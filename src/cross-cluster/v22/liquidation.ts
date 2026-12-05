@@ -25,15 +25,19 @@ import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { ComputeBudgetProgram } from "@solana/web3.js";
 import { LIQUIDATE_CRANK_CU, V22_CU_PER_WEIGHT, V22_LEG_COST } from "../positioned-refresh.ts";
 import type { PositionedPortfolio, RiskSnap } from "../positioned-refresh.ts";
-import { engineSlotBase } from "../market-layout.ts";
+import { V22_B_LAYER, engineSlotBase, v22LayerFor } from "../market-layout.ts";
 import type { MarketLayout } from "../market-layout.ts";
 import { addKeeperPriorityFee } from "../priority-fee.ts";
 
 /** Engine POS_SCALE (position units per token): sim/engine-offsets.json, verified against live v2.2 accounts. */
 export const POS_SCALE = 1_000_000n;
-/** Offsets relative to the group base (`layout.groupOff`) of the variant-B `V16ConfigAccount` (packed: u16, u32, u128, u128, u64 x 2, ...). */
-export const V22_MARGIN_CFG_OFF = { minNonzeroMmReq: 38, maintenanceMarginBps: 86 } as const;
-/** Offsets relative to the engine slot base: `a_long`, `a_short` (u128 each) of AssetStateV16Account; `effective_price` is in market-layout. */
+/**
+ * Offsets relative to the group base (`layout.groupOff`) of `V16ConfigAccount` (packed: u16, u32, u128, u128, u64 x 2, ...). These sit
+ * BEFORE the 16-byte field variant D removed, so B and D share them (market-layout.ts `V22_B_LAYER.margin` / `V22_D_LAYER.margin`);
+ * kept as the variant-B export for tests. readMarginParams takes them from the detected row.
+ */
+export const V22_MARGIN_CFG_OFF = V22_B_LAYER.margin;
+/** Offsets relative to the engine slot base: `a_long`, `a_short` (u128 each) of AssetStateV16Account (unchanged prefix in B and D); `effective_price` / `raw_oracle_target_price` are in market-layout. */
 export const V22_ASSET_A_OFF = { aLong: 49, aShort: 65, rawTarget: 17 } as const;
 
 /**
@@ -86,25 +90,28 @@ const rd64 = (d: Uint8Array, o: number): bigint => dv(d).getBigUint64(o, true);
 const rd128 = (d: Uint8Array, o: number): bigint => rd64(d, o) | (rd64(d, o + 8) << 64n);
 
 /**
- * Read the margin parameters of a variant-B market account (null on any other layout or on a value outside sanity:
+ * Read the margin parameters of a variant-B or variant-D market account, at the offsets of the detected row (null on any other layout or on a value outside sanity:
  * an unreadable market is never guessed at, the caller simply does not add a liquidation crank). Single-asset markets
  * are the registry norm; every asset slot in the account is read.
  */
 export function readMarginParams(data: Uint8Array, layout: MarketLayout, slots: number): MarginParams | null {
-  if (layout.id !== "v2.2-b") return null;
+  const v22 = v22LayerFor(layout);
+  if (!v22) return null;
+  const M = v22.margin;
+  const A = v22.assetA;
   const cfg = layout.groupOff;
-  if (data.length < cfg + V22_MARGIN_CFG_OFF.maintenanceMarginBps + 8) return null;
-  const mmrBps = rd64(data, cfg + V22_MARGIN_CFG_OFF.maintenanceMarginBps);
-  const minNonzeroMmReq = rd128(data, cfg + V22_MARGIN_CFG_OFF.minNonzeroMmReq);
+  if (data.length < cfg + M.maintenanceMarginBps + 8) return null;
+  const mmrBps = rd64(data, cfg + M.maintenanceMarginBps);
+  const minNonzeroMmReq = rd128(data, cfg + M.minNonzeroMmReq);
   if (mmrBps <= 0n || mmrBps > SANE_MMR_BPS_MAX) return null;
   const assets = new Map<number, AssetMarginParams>();
   for (let i = 0; i < slots; i++) {
     const e = engineSlotBase(layout, i);
-    if (data.length < e + V22_ASSET_A_OFF.aShort + 16) return null;
+    if (data.length < e + A.aShort + 16) return null;
     const priceE6 = rd64(data, e + layout.asset.effectivePrice);
-    const rawTargetE6 = rd64(data, e + V22_ASSET_A_OFF.rawTarget);
-    const aLong = rd128(data, e + V22_ASSET_A_OFF.aLong);
-    const aShort = rd128(data, e + V22_ASSET_A_OFF.aShort);
+    const rawTargetE6 = rd64(data, e + layout.asset.rawOracleTargetPrice);
+    const aLong = rd128(data, e + A.aLong);
+    const aShort = rd128(data, e + A.aShort);
     assets.set(i, { priceE6, rawTargetE6, aLong, aShort });
   }
   return { mmrBps, minNonzeroMmReq, assets };

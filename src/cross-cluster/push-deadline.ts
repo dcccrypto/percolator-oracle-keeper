@@ -34,9 +34,8 @@
 import { PublicKey } from "@solana/web3.js";
 import type { Connection } from "@solana/web3.js";
 import { decodeTerminalState, marketMode, staleResolveWindow } from "./market-state.ts";
-import { detectLayout, engineSlotBase } from "./market-layout.ts";
+import { detectLayout, engineSlotBase, v22LayerFor } from "./market-layout.ts";
 import { decodeMarketRefreshState } from "./positioned-refresh.ts";
-import { V22_ASSET_BAND_OFF, V22_CONFIG_OFF } from "./v22/market.ts";
 import { parsePushAuthMarkGenerationFields } from "./auth-mark-pusher.ts";
 
 const LIFECYCLE_ACTIVE = 2;
@@ -87,19 +86,21 @@ function closeTo(remaining: bigint, budget: bigint): boolean {
  */
 export function decodeBandPins(d: Uint8Array, readSlot: bigint): Array<NonNullable<PushDeadline["pin"]>> {
   const det = detectLayout(d);
-  if (!det.known || det.layout.id !== "v2.2-b") return [];
+  // Offsets of the TILED row (variant B 4059-B or variant D 4107-B); any other / unknown row: no pins (never a guess).
+  const v22 = det.known ? v22LayerFor(det.layout) : null;
+  if (!det.known || !v22) return [];
   const layout = det.layout;
   const g = layout.groupOff;
-  const bandBps = u64(d, g + V22_CONFIG_OFF.bandBps);
+  const bandBps = u64(d, g + v22.config.bandBps);
   if (bandBps === 0n) return [];
-  const maxPinSlots = u64(d, g + V22_CONFIG_OFF.bandMaxPinSlots);
+  const maxPinSlots = u64(d, g + v22.config.bandMaxPinSlots);
   const out: Array<NonNullable<PushDeadline["pin"]>> = [];
   for (let i = 0; i < det.slots; i++) {
     const lifecycle = decodeMarketRefreshState(d, i).lifecycle;
     if (lifecycle !== LIFECYCLE_ACTIVE && lifecycle !== LIFECYCLE_DRAIN_ONLY) continue;
     const e = engineSlotBase(layout, i);
-    if (u64(d, e + V22_ASSET_BAND_OFF.epoch) === 0n) continue;
-    const sinceSlot = u64(d, e + V22_ASSET_BAND_OFF.pinSinceSlot);
+    if (u64(d, e + v22.assetBand.epoch) === 0n) continue;
+    const sinceSlot = u64(d, e + v22.assetBand.pinSinceSlot);
     if (sinceSlot === 0n) continue;
     const durationSlots = readSlot > sinceSlot ? readSlot - sinceSlot : 0n;
     // engine: expired iff now - since > max_pin

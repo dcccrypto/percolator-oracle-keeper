@@ -43,6 +43,7 @@ import {
 import { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import { assetSlotOffset, selectMarketGroupOffset } from "../wrapper-market-group-offset.ts";
 import { groupOffsetsFor } from "./market-state.ts";
+import { engineSlotBase, tileMarketLayout, v22LayerFor } from "./market-layout.ts";
 import { confirmBySignature } from "./tx-confirm.ts";
 import type { ConfirmOptions } from "./tx-confirm.ts";
 import { describeProgramError } from "./fee-error.ts";
@@ -120,15 +121,38 @@ const u128At = (d: Uint8Array, o: number): bigint => {
  * @returns The cap in atoms (0 = nothing payable now).
  */
 export function creatorPayoutCap(data: Uint8Array, splVaultBalance: bigint): bigint {
+  return creatorPayoutCapOrNull(data, splVaultBalance) ?? 0n;
+}
+
+/**
+ * {@link creatorPayoutCap}, but null (not 0) when the market's layout cannot be read: a VERSION-19 length that tiles no row,
+ * tiles ambiguously / with a slot-count mismatch, or tiles a row with no money words (stage A). N2 (pr526-blind): the payee
+ * path turns that into a distinct "layout-unsupported" error, never a "no-surplus" that the wind-down counts as done.
+ */
+export function creatorPayoutCapOrNull(data: Uint8Array, splVaultBalance: bigint): bigint | null {
   // Audit 1205 C-07: VERSION 19 has two market layouts told apart only by length (variant B 4059, variant D 4107). The
   // non-strict SDK geometry reads a 4107-B market with B's offsets (insurance / vault / budget 16 B late), so VERSION 19
-  // is resolved STRICTLY: the pinned SDK (no variant D) refuses a D market, and the cap is then 0 (nothing paid, never a
-  // guessed amount). Once the SDK pin carries variant D (percolator-sdk #752) the strict resolve picks D's own row.
+  // is LENGTH-TILED first (market-layout.ts tileMarketLayout):
+  //  - variant D: computed keeper-side from D's own money / rent words (offset_of! engine 514e416d: vault 317, insurance 333,
+  //    source_insurance_credit_reserved_total_atoms 477, insurance_domain_budget_remaining_total 493, rent_unrouted_atoms
+  //    engine-slot + 643), after the SDK's magic / kind / VERSION guard. The pinned SDK has no variant-D table (SDK #752 is
+  //    not pinned), so nothing from its VERSION-19 (= B) table is used for D's offsets.
+  //  - variant B: the SDK's VERSION-19 table, strict, exactly as before (byte-for-byte the old cap).
+  //  - anything else: null.
+  if (wrapperVersion(data) === 19) {
+    const tile = tileMarketLayout(data);
+    if (!tile.ok) return null;
+    if (tile.layout.id === "v2.2-d") {
+      resolveMarketGeometry(data, { parser: "creatorPayoutCap", strictLength: false }); // magic / kind / VERSION guard (throws)
+      return variantDPayoutCap(data, tile.layout, tile.slots, splVaultBalance);
+    }
+    if (tile.layout.id !== "v2.2-b") return null;
+  }
   let g: ReturnType<typeof resolveMarketGeometry>;
   try {
     g = resolveMarketGeometry(data, { parser: "creatorPayoutCap", strictLength: wrapperVersion(data) === 19 });
   } catch (e) {
-    if (wrapperVersion(data) === 19) return 0n;
+    if (wrapperVersion(data) === 19) return null;
     throw e;
   }
   const L = g.layout;
@@ -146,6 +170,29 @@ export function creatorPayoutCap(data: Uint8Array, splVaultBalance: bigint): big
   );
   let cap = pool;
   const engineVault = u128At(data, G + L.group.vault);
+  if (engineVault < cap) cap = engineVault;
+  if (splVaultBalance < cap) cap = splVaultBalance;
+  return cap;
+}
+
+/**
+ * The K1 cap of a variant-D (4107-B) market from the tiled row's own offsets (market-layout.ts `V22_D_LAYER`); the same formula
+ * as the SDK path above: pool = insurance - reserved - sum(rent_unrouted over min(max_market_slots, slots)) - budget_remaining
+ * (each saturating), capped by the engine vault and the SPL vault balance.
+ */
+function variantDPayoutCap(data: Uint8Array, layout: Parameters<typeof engineSlotBase>[0], slots: number, splVaultBalance: bigint): bigint | null {
+  const v22 = v22LayerFor(layout);
+  if (!v22) return null;
+  const G = layout.groupOff;
+  const M = v22.money;
+  const sat = (a: bigint, b: bigint): bigint => (a > b ? a - b : 0n);
+  const maxSlots = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(G + layout.header.maxMarketSlots, true);
+  let rent = 0n;
+  const n = Math.min(maxSlots, slots);
+  for (let i = 0; i < n; i++) rent += u128At(data, engineSlotBase(layout, i) + v22.assetBand.rentUnrouted);
+  const pool = sat(sat(sat(u128At(data, G + M.insurance), u128At(data, G + M.sourceInsuranceReservedTotal)), rent), u128At(data, G + M.budgetRemainingTotal));
+  let cap = pool;
+  const engineVault = u128At(data, G + M.vault);
   if (engineVault < cap) cap = engineVault;
   if (splVaultBalance < cap) cap = splVaultBalance;
   return cap;
@@ -309,7 +356,9 @@ export async function payCreatorFeeToPayeeOnce(
     const vaultToken = deriveMarketVaultAccounts(programId, market, s.collateralMint).vaultToken;
     const vInfo = await conn.getAccountInfo(vaultToken, "confirmed");
     const splVault = vInfo && vInfo.data.length >= 72 ? Buffer.from(vInfo.data).readBigUInt64LE(64) : 0n;
-    const cap = creatorPayoutCap(new Uint8Array(info.data), splVault);
+    const cap = creatorPayoutCapOrNull(new Uint8Array(info.data), splVault);
+    // N2 (pr526-blind): an unreadable layout is NOT "no-surplus" (which the wind-down counts as done while the pot is owed).
+    if (cap === null) return { error: `layout-unsupported: the market's VERSION-19 length tiles no known row; the payable cap is unknown (owed ${s.owed} atoms, nothing sent)` };
     const amount = s.owed < cap ? s.owed : cap;
     if (amount === 0n) return "no-surplus";
     const tx = new Transaction();
