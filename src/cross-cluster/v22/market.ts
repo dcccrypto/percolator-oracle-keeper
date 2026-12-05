@@ -140,8 +140,13 @@ export function buildV22MarketCtx(p: {
   if (layout.id !== "v2.2-b") {
     return {
       ok: false,
-      reason: layout.id === "v2.2-drift" ? "layout-unsupported" : "not-v22",
-      detail: layout.id === "v2.2-drift" ? "stage-A v2.2 layout (10,091 B portfolios): the SDK parser reads variant B only" : `layout ${layout.id}`,
+      reason: layout.id === "v2.2-drift" || layout.id === "v2.2-d" ? "layout-unsupported" : "not-v22",
+      detail:
+        layout.id === "v2.2-drift"
+          ? "stage-A v2.2 layout (10,091 B portfolios): the SDK parser reads variant B only"
+          : layout.id === "v2.2-d"
+            ? "variant-D v2.2 layout (4107-B, engine 514e416d): detected, but the v2.2 layer's band / rent / leg offsets are variant-B only (not decoded, never misread as B)"
+            : `layout ${layout.id}`,
     };
   }
   let refresh: MarketRefreshState;

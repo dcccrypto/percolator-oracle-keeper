@@ -7,7 +7,9 @@
  * There is no silent fallback to another layout's offsets.
  *
  * Reason codes are the SDK's `LayoutErrorCode` plus the keeper's own: NO_ROW_FOR_LENGTH (VERSION known, length
- * matches no row), AMBIGUOUS_ROW, ROW_DISAGREES_WITH_SDK (the pinned SDK table and the keeper row differ).
+ * matches no row), AMBIGUOUS_ROW (the length tiles 2+ rows of the VERSION), SLOT_COUNT_MISMATCH (the length tiles one
+ * row but not with the header `max_market_slots`: a truncated read), ROW_DISAGREES_WITH_SDK (the pinned SDK table and
+ * the keeper row differ).
  */
 export interface LayoutGuardSnapshot {
   refusals: number;

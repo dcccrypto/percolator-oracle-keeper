@@ -174,6 +174,10 @@ export async function fetchOracleAuthority(
               `skipping (update MARKET_GROUP_OFF_BY_VERSION in wrapper-market-group-offset.ts)`,
           );
           return null;
+        case "untiled-length":
+          // VERSION 19 whose length tiles neither variant B nor D (or is ambiguous / truncated): never guess.
+          console.warn(`[pusher] ${marketAddress.slice(0, 8)}… ${groupOffResult.detail} — skipping`);
+          return null;
       }
     }
 

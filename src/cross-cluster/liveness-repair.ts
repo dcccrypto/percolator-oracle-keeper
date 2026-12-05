@@ -162,7 +162,10 @@ export function livenessOffsetsFor(layout: MarketLayout, assetIndex = 0): Livene
     pendingOblLong: layout.asset.pendingOblLong, pendingOblShort: layout.asset.pendingOblShort,
     modeLong: layout.asset.modeLong, modeShort: layout.asset.modeShort,
     barrierLong: layout.slot.barrierLong, barrierShort: layout.slot.barrierShort,
-    backingLong: t.engineSlot.backingLong, backingShort: t.engineSlot.backingShort,
+    // Variant D: the pinned SDK's VERSION-19 table is variant B (backing 1,075 / 1,172), 32 B early on D; the D row
+    // carries its own (1,107 / 1,204, offset_of! 514e416d).
+    backingLong: layout.slot.backingLong ?? t.engineSlot.backingLong,
+    backingShort: layout.slot.backingShort ?? t.engineSlot.backingShort,
   };
 }
 

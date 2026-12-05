@@ -1197,6 +1197,22 @@ export function layoutHealthFor(
       hasPositions,
     };
   }
+  // Variant D (4107-B, engine 514e416d): detected (market-layout.ts) so it is never misread as B, but NOT driven by any
+  // sweep yet. The legacy path is refused for every v2.2 layout (F-1), and the v2.2 layer (v22/market.ts) refuses D
+  // too until its variant-B-only band / rent / leg offsets are ported. Without this branch D's portfolio length
+  // (10,607 = SDK) would pass the check below and the LEGACY sweep would run on a v2.2 market.
+  if (L.id === "v2.2-d") {
+    return {
+      id: L.id,
+      problem:
+        "variant-D (VERSION 19, 4107-B, engine 514e416d) market: detected, but neither the legacy cranker nor the v2.2 layer " +
+        "decodes variant D yet (accrual crank only)",
+      kind: "unsupported",
+      accountLen,
+      provisional: L.provisional,
+      hasPositions,
+    };
+  }
   sdkPortfolioLen ??= LAYOUTS_BY_VERSION.get(L.wrapperVersion)?.portfolio.accountLen ?? V17_PORTFOLIO_ACCOUNT_LEN;
   if (L.portfolioAccountLen !== sdkPortfolioLen) {
     return {
