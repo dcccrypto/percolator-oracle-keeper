@@ -42,6 +42,7 @@ import {
 } from "@percolatorct/sdk";
 import { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import { assetSlotOffset, selectMarketGroupOffset } from "../wrapper-market-group-offset.ts";
+import { groupOffsetsFor } from "./market-state.ts";
 import { confirmBySignature } from "./tx-confirm.ts";
 import type { ConfirmOptions } from "./tx-confirm.ts";
 import { describeProgramError } from "./fee-error.ts";
@@ -119,7 +120,17 @@ const u128At = (d: Uint8Array, o: number): bigint => {
  * @returns The cap in atoms (0 = nothing payable now).
  */
 export function creatorPayoutCap(data: Uint8Array, splVaultBalance: bigint): bigint {
-  const g = resolveMarketGeometry(data, { parser: "creatorPayoutCap", strictLength: false });
+  // Audit 1205 C-07: VERSION 19 has two market layouts told apart only by length (variant B 4059, variant D 4107). The
+  // non-strict SDK geometry reads a 4107-B market with B's offsets (insurance / vault / budget 16 B late), so VERSION 19
+  // is resolved STRICTLY: the pinned SDK (no variant D) refuses a D market, and the cap is then 0 (nothing paid, never a
+  // guessed amount). Once the SDK pin carries variant D (percolator-sdk #752) the strict resolve picks D's own row.
+  let g: ReturnType<typeof resolveMarketGeometry>;
+  try {
+    g = resolveMarketGeometry(data, { parser: "creatorPayoutCap", strictLength: wrapperVersion(data) === 19 });
+  } catch (e) {
+    if (wrapperVersion(data) === 19) return 0n;
+    throw e;
+  }
   const L = g.layout;
   const G = g.groupOff;
   const sat = (a: bigint, b: bigint): bigint => (a > b ? a - b : 0n);
@@ -140,11 +151,17 @@ export function creatorPayoutCap(data: Uint8Array, splVaultBalance: bigint): big
   return cap;
 }
 
+/** Header VERSION (u16 LE at byte 8), or null for a buffer too short to carry one. */
+function wrapperVersion(data: Uint8Array): number | null {
+  return data.length < 10 ? null : new DataView(data.buffer, data.byteOffset, data.byteLength).getUint16(8, true);
+}
+
 /** prog #651 `CREATOR_PAYEE_GRACE_SLOTS` (7 x 216,000). */
 export const CREATOR_PAYEE_GRACE_SLOTS = 1_512_000n;
 /**
  * Engine header `resolved_slot` (u64 LE) on a VERSION 19 market, relative to the market-group header (rustc `offset_of!`
  * at prog bbaa0e7b / engine 2f05df8c, via the percolator-sdk #440 parity fixture; `mode` is at 674 = LAYOUT_V22.group.mode).
+ * VARIANT B ONLY: on a variant-D (4107-B) market it is 659; payeeGrace reads it from market-state's length-tiled table.
  * Only VERSION 19 markets can carry a payee (tag 125 exists only on the v2.2 wrapper).
  */
 export const V22_GROUP_RESOLVED_SLOT_OFF = 675;
@@ -160,10 +177,14 @@ export interface PayeeGrace {
 
 /** prog #651 `payee_grace_elapsed` read from market bytes. Null on a market layout that cannot carry a payee. */
 export function payeeGrace(data: Uint8Array, nowSlot: bigint | null): PayeeGrace | null {
-  const g = resolveMarketGeometry(data, { parser: "payeeGrace", strictLength: false });
-  if (g.layout.version !== 19) return null;
-  const resolved = data[g.groupOff + g.layout.group.mode] === 1;
-  const resolvedSlot = new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(g.groupOff + V22_GROUP_RESOLVED_SLOT_OFF, true);
+  resolveMarketGeometry(data, { parser: "payeeGrace", strictLength: false }); // magic / kind / VERSION guard (throws), as before
+  if (wrapperVersion(data) !== 19) return null;
+  // Audit 1205 C-07: mode / resolved_slot from the LENGTH-TILED header table (variant B 674/675, variant D 658/659); a
+  // VERSION-19 length that tiles neither is null (never a guessed Resolved / grace verdict).
+  const h = groupOffsetsFor(data);
+  if (!h) return null;
+  const resolved = data[h.groupOff + h.mode] === 1;
+  const resolvedSlot = new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(h.groupOff + h.resolvedSlot, true);
   const endSlot = resolvedSlot + CREATOR_PAYEE_GRACE_SLOTS;
   const over = nowSlot !== null && endSlot <= 0xffff_ffff_ffff_ffffn && resolved && nowSlot >= endSlot;
   return { resolved, resolvedSlot, endSlot, over };

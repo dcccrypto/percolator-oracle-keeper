@@ -33,6 +33,13 @@ import { layoutGuardSnapshot, resetLayoutGuardMetrics } from "./layout-guard-met
 import { layoutHealthFor } from "./recovery-cranker.ts";
 import { buildV22MarketCtx } from "./v22/market.ts";
 import { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
+import { selectMarketGroupOffset } from "../wrapper-market-group-offset.ts";
+import { parsePushAuthMarkGenerationFields } from "./auth-mark-pusher.ts";
+import { creatorPayoutCap, payeeGrace, readCreatorFeeState } from "./creator-fee-payee.ts";
+import { readFeeLegs } from "./fee-legs.ts";
+import { decodeLivenessState } from "./liveness-repair.ts";
+import { hedgedLockoutPlacement } from "./p2b-hedged-lockout.ts";
+import { asset0InsuranceAuthority } from "./terminal-insurance.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fx = (n: string): Uint8Array =>
@@ -64,7 +71,7 @@ const ENGINE = {
     headerLen: 790, engineSlotLen: 1701, assetLen: 659,
     header: { maxMarketSlots: 34, maxAccrualDtSlots: 150, insurance: 333, cTot: 349, srcInsRes: 477, budgetTotal: 493, materialized: 549, currentSlot: 645, lossStaleActive: 655, mode: 658, resolvedSlot: 659 },
     asset: { lifecycle: 16, rawOracleTargetPrice: 17, effectivePrice: 25, slotLast: 41, kfEpochLong: 145, kfEpochShort: 153, oiEffLong: 289, oiEffShort: 305, storedPosLong: 353, storedPosShort: 361, staleLong: 369, staleShort: 377, pendingOblLong: 385, pendingOblShort: 393, lossWeightSumLong: 401, lossWeightSumShort: 417, modeLong: 545, modeShort: 546 },
-    slot: { insBudgetLong: 659, insBudgetShort: 675, insSpentLong: 691, insSpentShort: 707, barrierLong: 723, barrierShort: 731, insReservationLong: 1301, insReservationShort: 1373, driftLong: 1445, driftShort: 1525 },
+    slot: { insBudgetLong: 659, insBudgetShort: 675, insSpentLong: 691, insSpentShort: 707, barrierLong: 723, barrierShort: 731, insReservationLong: 1301, insReservationShort: 1373, driftLong: 1445, driftShort: 1525, backingLong: 1107, backingShort: 1204 },
     rawBasisLong: 321, rawBasisShort: 337, floorLong: 1669, floorShort: 1685,
   },
 } as const;
@@ -157,14 +164,15 @@ describe("C-07 real fixtures: six live 4059-B accounts and their migrated 4107-B
       }
       const eb = engineSlotBase(B, 0), ed = engineSlotBase(D, 0);
       for (const sec of ["asset", "slot"] as const) {
-        for (const [k, ob] of Object.entries(ENGINE.B[sec])) {
+        for (const [k, ob] of Object.entries(ENGINE.B[sec]) as Array<[string, number]>) {
           const od = (ENGINE.D[sec] as Record<string, number>)[k];
           const vb = read(b, k, eb + ob);
           assert.equal(read(d, k, ed + od), vb, `${sec}.${k}`);
           if (vb !== 0n) nonZero++;
         }
       }
-      // the drift tails (80 B each) are byte-identical, just 32 B later in D
+      // the backing buckets (2 x 97 B) and the drift tails (80 B each) are byte-identical, just 32 B later in D
+      assert.deepEqual(d.subarray(ed + 1107, ed + 1107 + 194), b.subarray(eb + 1075, eb + 1075 + 194), "backing buckets");
       assert.deepEqual(d.subarray(ed + D.slot.driftLong!, ed + D.slot.driftLong! + 160), b.subarray(eb + B.slot.driftLong!, eb + B.slot.driftLong! + 160));
       // non-vacuous: real state, not a zero page (current_slot, slot_last, prices, max_accrual_dt ...)
       assert.ok(nonZero >= 6, `${name}: only ${nonZero} non-zero fields`);
@@ -428,5 +436,62 @@ describe("C-07 consumers: a detected D market is refused by every B-only path (n
       assert.equal(load.reason, "layout-unsupported");
       assert.match(load.detail, /variant-D/);
     }
+  });
+});
+
+describe("C-07 other VERSION-19 readers pick the tiled geometry (no B offsets on D bytes)", () => {
+  for (const name of NAMES) {
+    it(`${name}: wrapper-slot geometry, fee legs, payee, liveness repairs and the hedged-lockout band read the same values on B and D`, () => {
+      const b = fx(`${name}-4059`);
+      const d = fx(`${name}-4107`);
+      const gb = selectMarketGroupOffset(b);
+      const gd = selectMarketGroupOffset(d);
+      assert.ok(gb.ok && gd.ok);
+      assert.deepEqual([gb.marketGroupOff, gb.marketGroupLen, gb.assetSlotStride, gb.wrapperSlotLen], [592, 806, 2661, 1024]);
+      assert.deepEqual([gd.marketGroupOff, gd.marketGroupLen, gd.assetSlotStride, gd.wrapperSlotLen], [592, 790, 2725, 1024]);
+      assert.deepEqual(asset0InsuranceAuthority(d)?.toBase58(), asset0InsuranceAuthority(b)?.toBase58());
+      assert.deepEqual(parsePushAuthMarkGenerationFields(d, 0), parsePushAuthMarkGenerationFields(b, 0));
+      assert.notEqual(parsePushAuthMarkGenerationFields(b, 0), null);
+      assert.deepEqual(readCreatorFeeState(d), readCreatorFeeState(b));
+      assert.deepEqual(readFeeLegs(d), readFeeLegs(b));
+      assert.deepEqual(decodeLivenessState(d), decodeLivenessState(b), "liveness repairs: buckets + side reset state");
+      const hb = hedgedLockoutPlacement(b, 0, 7);
+      const hd = hedgedLockoutPlacement(d, 0, 7);
+      assert.equal(hd?.v22?.bandBps, hb?.v22?.bandBps, "band_bps (D group+265, B group+281)");
+      assert.equal(hd?.assetStateOff, engineSlotBase(D, 0));
+      // payee grace: Resolved at each layout's own offsets
+      const rb = new Uint8Array(b); rb[G + 674] = 1; dv(rb).setBigUint64(G + 675, 1_000n, true);
+      const rd = new Uint8Array(d); rd[G + 658] = 1; dv(rd).setBigUint64(G + 659, 1_000n, true);
+      const pb = payeeGrace(rb, 2_000_000n);
+      const pd = payeeGrace(rd, 2_000_000n);
+      assert.ok(pb?.resolved && pd?.resolved, `${pb?.resolved} / ${pd?.resolved}`);
+      assert.deepEqual(pd, pb);
+      assert.equal(payeeGrace(d, 2_000_000n)?.resolved, false);
+      // creator payout cap: the pinned SDK cannot place D's vault / rent words, so D pays nothing rather than a guess
+      assert.equal(creatorPayoutCap(d, 10n ** 18n), 0n);
+      assert.equal(typeof creatorPayoutCap(b, 10n ** 18n), "bigint");
+    });
+  }
+
+  it("hedged-lockout band_bps on D is read at group + 265 (B: 281); the live fixtures have band off, so set it", () => {
+    for (const [l, bandOff, nextOff] of [[B, 281, 297], [D, 265, 281]] as const) {
+      const m = synth(l, 1);
+      dv(m).setBigUint64(G + bandOff, 130n, true); // band_bps
+      dv(m).setBigUint64(G + nextOff, 9_000n, true); // band_max_pin_slots (D) / a later word (B): must not be read
+      assert.equal(hedgedLockoutPlacement(m, 0, 1)?.v22?.bandBps, 130, l.id);
+    }
+  });
+
+  it("a truncated multi-slot read or a non-tiling VERSION-19 length is refused by selectMarketGroupOffset (untiled-length)", () => {
+    const b = fxTop("v22-cap4b-market-v19-5assets");
+    for (const cut of [4107, 4059]) {
+      const r = selectMarketGroupOffset(b.subarray(0, cut));
+      assert.ok(!r.ok && r.reason === "untiled-length", `cut ${cut}`);
+      assert.equal(parsePushAuthMarkGenerationFields(b.subarray(0, cut), 0), null);
+    }
+    const g5 = selectMarketGroupOffset(b);
+    assert.ok(g5.ok && g5.marketGroupLen === 806);
+    const g5d = selectMarketGroupOffset(fx("v22-cap4b-market-v19-5assets-migrated-4107"));
+    assert.ok(g5d.ok && g5d.marketGroupLen === 790 && g5d.assetSlotStride === 2725);
   });
 });

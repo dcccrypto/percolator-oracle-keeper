@@ -162,6 +162,12 @@ export interface MarketLayout {
     /** kf_drift_long / kf_drift_short; null = this layout has no drift tail (no sweep, no coverage). */
     driftLong: number | null;
     driftShort: number | null;
+    /**
+     * backing_long / backing_short (BackingBucketV16Account). Keeper-side only where the pinned SDK has no table for the
+     * layout (variant D); absent = read the SDK's VERSION table (liveness-repair.ts livenessOffsetsFor).
+     */
+    backingLong?: number;
+    backingShort?: number;
   };
 }
 
@@ -278,8 +284,18 @@ export const V22_VARIANT_D_ROW: MarketLayout = {
     insReservationShort: 1373,
     driftLong: 1445,
     driftShort: 1525,
+    // offset_of! 514e416d: source_credit_long 739 (B 707), backing_long 1107 / backing_short 1204 (B 1075 / 1172).
+    backingLong: 1107,
+    backingShort: 1204,
   },
 };
+
+/**
+ * Variant-D band / rent config words, relative to the GROUP base (offset_of! 514e416d: config @32 + V16ConfigAccount
+ * field). The 16-byte `public_b_chunk_atoms` field sits before them, so each is -16 vs variant B (v22/market.ts
+ * V22_CONFIG_OFF: 281 / 289 / 297 / 305).
+ */
+export const V22_D_CONFIG_OFF = { bandBps: 265, bandMaxEpochSlots: 273, bandMaxPinSlots: 281, rentMaxE9PerSlot: 289 } as const;
 
 export const MARKET_LAYOUTS: ReadonlyArray<MarketLayout> = [
   {

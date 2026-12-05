@@ -51,7 +51,7 @@ import {
 import type { AssetGrowthV19, PortfolioV17 } from "@percolatorct/sdk";
 import { decodeAdlState, isV18MarketHeader } from "./adl-state.ts";
 import type { Alert } from "./alerting.ts";
-import { detectLayout, engineSlotBase } from "./market-layout.ts";
+import { V22_D_CONFIG_OFF, detectLayout, engineSlotBase } from "./market-layout.ts";
 import { V22_CONFIG_OFF } from "./v22/market.ts";
 import { readU64 } from "./p2b-markets.ts";
 import type { VaultMarketSnapshot } from "./p2b-markets.ts";
@@ -187,7 +187,8 @@ export function hedgedLockoutPlacement(data: Uint8Array, assetIndex: number, rea
   if (!det.known || det.layout.wrapperVersion < 19) return null;
   const l = det.layout;
   const off = engineSlotBase(l, assetIndex);
-  const bandOff = l.groupOff + V22_CONFIG_OFF.bandBps;
+  // Variant D's config is 16 B shorter (band_bps at group + 265, not 281): audit 1205 C-07.
+  const bandOff = l.groupOff + (l.id === "v2.2-d" ? V22_D_CONFIG_OFF.bandBps : V22_CONFIG_OFF.bandBps);
   if (data.length < off + AS_EFFECTIVE_PRICE + 8 || data.length < bandOff + 8) return null;
   const band = readU64(data, bandOff);
   return { assetStateOff: off, v22: { bandBps: band > 0xffff_ffffn ? Number.MAX_SAFE_INTEGER : Number(band), nowSlot: BigInt(readSlot) } };
