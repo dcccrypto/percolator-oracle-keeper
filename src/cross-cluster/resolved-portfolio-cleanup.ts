@@ -85,6 +85,7 @@ import {
   LAYOUTS_BY_VERSION,
 } from "@percolatorct/sdk";
 import { parseInstructionError } from "./positioned-refresh.ts";
+import { ENGINE_LOCK_ACTIVE } from "./lock-codes.ts";
 import { confirmBySignature } from "./tx-confirm.ts";
 import { getMultipleAccountsInfoChunked } from "./rpc-chunk.ts";
 import type { ConfirmOptions } from "./tx-confirm.ts";
@@ -96,6 +97,13 @@ export const WRAPPER_TAG_CLOSE_RESOLVED = 30;
 export const WRAPPER_ERR_UNAUTHORIZED = 8;
 /** Wrapper `ExpectedSigner` (enum position 6, b2b2559e): an escrowed terminal payout without the holder's signature. */
 export const WRAPPER_ERR_EXPECTED_SIGNER = 6;
+/** Wrapper / engine `EngineLockActive`. CloseResolved and tag 101 return this while add1d027 still holds loss weight (or a 101(1) has nothing pending). Wait and retry; never treat as a hard failure. */
+export { ENGINE_LOCK_ACTIVE };
+
+/** True when the instruction error is Custom(21) EngineLockActive. */
+export function isEngineLockActiveError(err: unknown): boolean {
+  return parseInstructionError(err)?.custom === ENGINE_LOCK_ACTIVE;
+}
 
 const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const ATA_PROGRAM = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
@@ -462,9 +470,16 @@ function why(err: unknown, logs: string[] | null, ixIndex: Record<number, string
     ? " — needs the owner's signature (force-close delay not elapsed, or NFT-escrowed)"
     : ie?.custom === WRAPPER_ERR_EXPECTED_SIGNER
       ? " — NFT-escrowed payout needs the NFT holder's signature (GH#496): not closable by any keeper"
+      : ie?.custom === ENGINE_LOCK_ACTIVE
+        ? " — EngineLockActive: wait and retry next cycle (not a failure)"
       : "";
   const log = (logs ?? []).filter((l) => /Error|failed/i.test(l)).slice(-1).join("");
   return `${where} ${detail}${hint}${log ? ` (${log.slice(0, 80)})` : ""}`;
+}
+
+/** Public alias of the cleanup error formatter (tests + callers). */
+export function formatCleanupWhy(err: unknown, logs: string[] | null, ixIndex: Record<number, string>): string {
+  return why(err, logs, ixIndex);
 }
 
 /**
@@ -943,8 +958,10 @@ export function isFinalizedReceiptOnly(d: Uint8Array): boolean {
 export interface FinalizedCleanupResult {
   /** Receipt-only portfolios closed by tag 8 this pass. */
   closed: string[];
-  /** Receipt-only portfolios that could not be closed this pass (retried next cycle). */
+  /** Hard failures this pass (unexpected program errors, discovery/RPC). Retried next cycle, but not a LockActive wait. */
   failed: Array<{ portfolio: string; reason: string }>;
+  /** Waits and budget/land misses: EngineLockActive (21), per-cycle cap, or a tx that did not land. Retry next cycle; not a failure. */
+  remaining: Array<{ portfolio: string; reason: string }>;
 }
 
 /**
@@ -970,7 +987,7 @@ export async function closeFinalizedReceiptPortfolios(
   dryRun: boolean,
   cfg: CleanupConfig,
 ): Promise<FinalizedCleanupResult> {
-  const out: FinalizedCleanupResult = { closed: [], failed: [] };
+  const out: FinalizedCleanupResult = { closed: [], failed: [], remaining: [] };
   let accs: Awaited<ReturnType<CleanupConnection["getProgramAccounts"]>>;
   try {
     accs = await conn.getProgramAccounts(cfg.wrapperProgramId, {
@@ -1000,7 +1017,7 @@ export async function closeFinalizedReceiptPortfolios(
   }
   for (const [i, a] of targets.entries()) {
     if (i >= cfg.maxPerCycle) {
-      out.failed.push({ portfolio: a.pubkey.toBase58(), reason: `over the ${cfg.maxPerCycle}-per-cycle bound; next cycle` });
+      out.remaining.push({ portfolio: a.pubkey.toBase58(), reason: `over the ${cfg.maxPerCycle}-per-cycle bound; next cycle` });
       continue;
     }
     try {
@@ -1017,14 +1034,16 @@ export async function closeFinalizedReceiptPortfolios(
       tx.sign(keeper);
       const s = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "confirmed" });
       if (s.value.err) {
-        out.failed.push({ portfolio: a.pubkey.toBase58(), reason: `tag 8 ${why(s.value.err, s.value.logs ?? null, { 1: "ClosePortfolio" })}` });
+        const reason = `tag 8 ${why(s.value.err, s.value.logs ?? null, { 1: "ClosePortfolio" })}`;
+        if (isEngineLockActiveError(s.value.err)) out.remaining.push({ portfolio: a.pubkey.toBase58(), reason });
+        else out.failed.push({ portfolio: a.pubkey.toBase58(), reason });
         continue;
       }
       if (!dryRun) {
         const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 2 });
         const c = await confirmBySignature(conn, sig, blockhash, lastValidBlockHeight, cfg.confirm);
         if (c.status !== "landed") {
-          out.failed.push({ portfolio: a.pubkey.toBase58(), reason: "tag 8 did not land; retry next cycle" });
+          out.remaining.push({ portfolio: a.pubkey.toBase58(), reason: "tag 8 did not land; retry next cycle" });
           continue;
         }
       }
