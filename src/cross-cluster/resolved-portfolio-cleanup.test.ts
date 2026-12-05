@@ -21,6 +21,7 @@ import {
   classifyCleanupProbe,
   buildClaimResolvedPayoutTopupIx,
   cleanupResolvedPortfolios,
+  closeFinalizedReceiptPortfolios,
   CleanupState,
   receiptOpen,
   RESOLVED_RECEIPT_OFF,
@@ -33,6 +34,9 @@ import {
   ownerAta,
   pdaGraceLeft,
   pdaOwnerKind,
+  formatCleanupWhy,
+  isEngineLockActiveError,
+  ENGINE_LOCK_ACTIVE,
 } from "./resolved-portfolio-cleanup.ts";
 import type { CleanupConfig, CleanupConnection } from "./resolved-portfolio-cleanup.ts";
 import { TerminalInsuranceState, windDownOnce } from "./terminal-insurance.ts";
@@ -607,5 +611,43 @@ describe("C-7: chunked resolved closes (CloseResolved / tag 101 advance one chun
     const r = await cleanupResolvedPortfolios(c.conn, KEEPER, SOL, MINT, false, CUCFG, new CleanupState(), AFTER_GRACE);
     assert.deepEqual(c.calls.sent, [[-1, 101], [101], [101], [1011], [8]]);
     assert.equal(r.closed, 1);
+  });
+});
+
+describe("LockActive (21) on CloseResolved / tag 8 is a wait, not a failure", () => {
+  it("formatCleanupWhy labels Custom(21) as retry-next-cycle", () => {
+    const err = { InstructionError: [1, { Custom: ENGINE_LOCK_ACTIVE }] };
+    assert.equal(isEngineLockActiveError(err), true);
+    assert.match(formatCleanupWhy(err, null, { 1: "CloseResolved" }), /EngineLockActive: wait and retry next cycle \(not a failure\)/);
+    assert.equal(isEngineLockActiveError({ InstructionError: [1, { Custom: 8 }] }), false);
+  });
+
+  it("cleanupResolvedPortfolios puts CloseResolved Custom(21) in remaining, never as a hard stop", async () => {
+    const pf = PF();
+    const { conn, calls } = cconn(
+      [{ pubkey: pf, data: withOwner(WALLET) }],
+      p3((t) => (t.includes(30) ? { err: { InstructionError: [1, { Custom: 21 }] } } : { err: { InstructionError: [1, { Custom: 61 }] } })),
+    );
+    const r = await cleanupResolvedPortfolios(conn, KEEPER, SOL, MINT, false, CUCFG, new CleanupState(), AFTER_GRACE);
+    assert.equal(r.closed, 0);
+    assert.ok(r.remaining.some((x) => x.portfolio === pf.toBase58() && /EngineLockActive: wait and retry next cycle/.test(x.reason)));
+    assert.equal(calls.sent.length, 0);
+  });
+
+  it("closeFinalizedReceiptPortfolios routes tag-8 Custom(21) to remaining, not failed", async () => {
+    const pf = PF();
+    const data = emptyPortfolio(WALLET);
+    data[RESOLVED_RECEIPT_OFF + 64] = 1;
+    data[RESOLVED_RECEIPT_OFF + 65] = 1;
+    const { conn } = cconn(
+      [{ pubkey: pf, data }],
+      () => ({ err: { InstructionError: [1, { Custom: 21 }] } }),
+    );
+    const r = await closeFinalizedReceiptPortfolios(conn, KEEPER, SOL, false, CUCFG);
+    assert.deepEqual(r.closed, []);
+    assert.deepEqual(r.failed, []);
+    assert.equal(r.remaining.length, 1);
+    assert.equal(r.remaining[0].portfolio, pf.toBase58());
+    assert.match(r.remaining[0].reason, /EngineLockActive: wait and retry next cycle \(not a failure\)/);
   });
 });
