@@ -412,7 +412,7 @@ describe("C-07 SDK pin gap: the D row is keeper-authoritative and not mis-refuse
   });
 });
 
-describe("C-07 consumers: a detected D market is refused by every B-only path (no legacy sweep, no B-offset v2.2 decode)", () => {
+describe("C-07 consumers: a detected D market never reaches the legacy sweep; the v2.2 layer loads it at D's offsets", () => {
   it("legacy cranker: variant D is 'unsupported' (otherwise its SDK-sized portfolios would pass and the legacy sweep would run)", () => {
     const h = layoutHealthFor(detectLayout(fx("sol-4107")), null);
     assert.equal(h.id, "v2.2-d");
@@ -421,20 +421,23 @@ describe("C-07 consumers: a detected D market is refused by every B-only path (n
     assert.equal(h.accountLen, 4107);
   });
 
-  it("v2.2 loader: variant D is layout-unsupported (loud), variant B still loads past the layout gate", () => {
-    const load = buildV22MarketCtx({
+  it("v2.2 loader (keeper-dlayer-1205): variant D now LOADS as v2.2-d (it was layout-unsupported under #526); variant B as v2.2-b", () => {
+    const load = (data: Uint8Array) => buildV22MarketCtx({
       marketAddress: "11111111111111111111111111111111",
       label: "TEST/D",
       programId: WRAPPER_PROGRAM_ID,
-      data: fx("sol-4107"),
+      data,
       readSlot: 1,
       registryData: null,
       vaultLpStateData: null,
     });
-    assert.equal(load.ok, false);
-    if (!load.ok) {
-      assert.equal(load.reason, "layout-unsupported");
-      assert.match(load.detail, /variant-D/);
+    const d = load(fx("sol-4107"));
+    const b = load(fx("sol-4059"));
+    assert.ok(d.ok && b.ok, JSON.stringify([d.ok ? "" : d.detail, b.ok ? "" : b.detail]));
+    if (d.ok && b.ok) {
+      assert.equal(d.ctx.layout.id, "v2.2-d");
+      assert.equal(b.ctx.layout.id, "v2.2-b");
+      assert.deepEqual(d.ctx.band, b.ctx.band, "band / rent words: same values, each at its own row's offsets");
     }
   });
 });
@@ -467,9 +470,10 @@ describe("C-07 other VERSION-19 readers pick the tiled geometry (no B offsets on
       assert.ok(pb?.resolved && pd?.resolved, `${pb?.resolved} / ${pd?.resolved}`);
       assert.deepEqual(pd, pb);
       assert.equal(payeeGrace(d, 2_000_000n)?.resolved, false);
-      // creator payout cap: the pinned SDK cannot place D's vault / rent words, so D pays nothing rather than a guess
-      assert.equal(creatorPayoutCap(d, 10n ** 18n), 0n);
+      // creator payout cap (keeper-dlayer-1205, N2): D's vault / insurance / reserved / budget / rent words are read keeper-side
+      // at D's offsets (engine 514e416d), so the migrated market has the SAME cap as its B original (it was 0 under #526).
       assert.equal(typeof creatorPayoutCap(b, 10n ** 18n), "bigint");
+      assert.equal(creatorPayoutCap(d, 10n ** 18n), creatorPayoutCap(b, 10n ** 18n));
     });
   }
 

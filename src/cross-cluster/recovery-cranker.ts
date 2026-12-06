@@ -675,7 +675,8 @@ export async function crankOneMarket(
      * only, so the clock lags up to about one accrual window plus a cycle and catches up in whole windows. (A
      * catch-up crank stops before the portfolio only while an observed asset can accrue; with none, it reaches the LP.)
      */
-    const v22Owned = sweepDelegate !== null && detection.known && detection.layout.id === "v2.2-b";
+    // Variant B (4059-B) and variant D (4107-B) are both owned by the v2.2 layer (it reads each at its tiled row's offsets).
+    const v22Owned = sweepDelegate !== null && detection.known && (detection.layout.id === "v2.2-b" || detection.layout.id === "v2.2-d");
     let clockOnly = false;
     if (v22Owned) {
       const handled = await sweepDelegate({ conn: devnetConn, keeper, entry, marketData: acct.value.data, slot: acct.context.slot, dryRun });
@@ -1197,16 +1198,17 @@ export function layoutHealthFor(
       hasPositions,
     };
   }
-  // Variant D (4107-B, engine 514e416d): detected (market-layout.ts) so it is never misread as B, but NOT driven by any
-  // sweep yet. The legacy path is refused for every v2.2 layout (F-1), and the v2.2 layer (v22/market.ts) refuses D
-  // too until its variant-B-only band / rent / leg offsets are ported. Without this branch D's portfolio length
-  // (10,607 = SDK) would pass the check below and the LEGACY sweep would run on a v2.2 market.
+  // Variant D (4107-B, engine 514e416d): driven by the v2.2 layer exactly like variant B (v22/market.ts reads it at D's own
+  // offsets; the sweep delegate takes it before this verdict and v22OwnedLayoutHealth reports it ok). Like B, the LEGACY
+  // sweep is refused for it (F-1): without this branch D's portfolio length (10,607 = SDK) would pass the check below and
+  // the legacy sweep would run on a v2.2 market. N3 (pr526-blind): this path still sends the accrual crank AND the liveness
+  // repairs / ADL observation (both read D at D's offsets), so the message says so instead of "accrual crank only".
   if (L.id === "v2.2-d") {
     return {
       id: L.id,
       problem:
-        "variant-D (VERSION 19, 4107-B, engine 514e416d) market: detected, but neither the legacy cranker nor the v2.2 layer " +
-        "decodes variant D yet (accrual crank only)",
+        "variant-D (VERSION 19, 4107-B) market on the legacy cranker: the legacy refresh / sweep is refused for v2.2. " +
+        "Set KEEPER_V22=on and KEEPER_V22_SWEEP=on (until then: accrual crank, liveness repairs and ADL observation only)",
       kind: "unsupported",
       accountLen,
       provisional: L.provisional,

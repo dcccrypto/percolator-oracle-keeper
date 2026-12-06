@@ -67,13 +67,13 @@ import { terminalKindOf } from "./band.ts";
 import { assessDepthCapacity, depthCapacityAlert, depthCapacityThresholdsFromEnv } from "./depth-capacity.ts";
 import type { DepthCapacity, DepthCapacityThresholds } from "./depth-capacity.ts";
 import { pushDepthEnabled } from "../push-depth.ts";
-import { decodeAssetGrowthV19 } from "@percolatorct/sdk";
+// AssetGrowthV19 is read through market-layout.ts decodeAssetGrowthTiled (length-tiled B / D).
 import { LP_CERT_ALERT_SCOPE, evaluateVaultLpCrankStaleness, lpCertLevelOf, lpCertStalenessOf, lpCertThresholdsFromEnv, readLpCertAssets } from "./lp-cert-liveness.ts";
 import type { LpCertThresholds } from "./lp-cert-liveness.ts";
 import { ADL_D1_ALERT_SCOPE, AdlEpisodeTracker, adlD1ThresholdsFromEnv, evaluateAdlD1 } from "./d1-watch.ts";
 import type { AdlAssetReading, AdlD1Thresholds, AdlEpisode } from "./d1-watch.ts";
 import { ADL_ONE, decodeAdlState } from "../adl-state.ts";
-import { engineSlotBase } from "../market-layout.ts";
+import { decodeAssetGrowthTiled, engineSlotBase } from "../market-layout.ts";
 import { LifecycleEngine } from "./lifecycle.ts";
 import { crankLpFeesOnce } from "../lp-fee-cranker.ts";
 import { pushStakeFeesOnce, stakeFeeConfigFromEnv } from "../stake-fee-pusher.ts";
@@ -328,9 +328,10 @@ export class V22Loop {
       const assets: DepthCapacity[] = [];
       const alerts: Alert[] = [];
       for (const assetIndex of observationAssetsFor(ctx.marketAddress)) {
-        let g: ReturnType<typeof decodeAssetGrowthV19>;
+        let g: ReturnType<typeof decodeAssetGrowthTiled>;
         try {
-          g = decodeAssetGrowthV19(ctx.data, assetIndex);
+          // Length-tiled (variant B -> the SDK decoder, unchanged; variant D -> D's wrapper slot).
+          g = decodeAssetGrowthTiled(ctx.data, assetIndex);
         } catch {
           continue; // an asset the account does not carry: not evaluated, the others are
         }
@@ -492,7 +493,7 @@ export class V22Loop {
   private noteLoad(entry: { marketAddress: string }, load: V22MarketLoad): V22MarketCtx | null {
     const r = this.rtFor(entry.marketAddress);
     if (load.ok) {
-      r.layoutNote = "v2.2-b";
+      r.layoutNote = load.ctx.layout.id; // "v2.2-b" or "v2.2-d" (the tiled row)
       this.layoutProblems.delete(entry.marketAddress);
       markV22Market(entry.marketAddress);
       return load.ctx;

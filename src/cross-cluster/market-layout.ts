@@ -52,14 +52,25 @@
  *                published release the keeper pins, so `rowAgreesWithSdk` checks the D row only on the fields the
  *                pinned SDK's VERSION-19 table shares with D (group offset, wrapper slot, portfolio length / leg),
  *                and checks the full geometry once the SDK exports `LAYOUT_V22_ROWS.variantD`.
+ *                The v2.2 layer (v22/market.ts, push-deadline, lp-cert-liveness, liquidation, creator payout, growth / depth,
+ *                hedged lockout) drives D like B: its extra offsets come from `v22LayerFor(row)` (V22_B_LAYER / V22_D_LAYER).
  *
  * Same-VERSION length collisions (B_n = 1398 + 2661 n, D_m = 1382 + 2725 m, stage A 1398 + 2597 n; v2.1 legacy
  * 1350 + 2325 n vs v2.1 drift 1350 + 2485 m) exist only at hundreds or thousands of slots (B n=2044 == D m=1996,
  * 5,440,482 B). `max_market_slots` would tell them apart, but by decision such a length is REFUSED as ambiguous
  * (AMBIGUOUS_ROW): two rows tiling the same byte count means one of them is being read at the wrong offsets if the
  * header word is ever wrong, and no real market is near that size. A length that tiles one row with a slot count
- * different from `max_market_slots` (a truncated / sliced read of a multi-slot account) is refused too, never
- * re-tiled as another row (the multi-slot-B-read-as-D bug of the blocked app PR).
+ * different from `max_market_slots` (a truncated / sliced read of a multi-slot account) is refused too, rather than
+ * re-tiled as another row with a different n (the multi-slot-B-read-as-D bug of the blocked app PR).
+ *
+ * SOUND ONLY ON FULL-ACCOUNT BYTES (pr526-blind N1). The tiler sees a length, not the account: a PREFIX of a longer row that
+ * happens to equal a shorter row's length with the SAME n is accepted as that shorter row. Real cases: a 4107-B variant-D
+ * account read through a 4059-byte slice tiles as variant B with n = 1 (a Resolved D then decodes "live": mode read at 674,
+ * not 658), and a 5-slot B read through 1398 + 5 * 2597 = 14,383 bytes tiles as stage A with n = 5. No header field can
+ * tell a slice from an account, so the guarantee is enforced at the READ: every market account the keeper decodes is
+ * fetched whole (getAccountInfo / getMultipleAccountsInfo / getProgramAccounts without `dataSlice`), and
+ * no-market-dataslice.test.ts fails the build if a new `dataSlice` appears outside its reviewed allowlist (none of which
+ * feeds a market decoder).
  *
  * Detection never guesses: a length that matches no row is "unknown", and the
  * caller must report the market unhealthy (see recovery-cranker.ts), not fall
@@ -68,8 +79,8 @@
  * in /health as `layoutGuard`, never as a silent fallback.
  */
 import * as sdkModule from "@percolatorct/sdk";
-import { LAYOUTS_BY_VERSION, LAYOUT_V22_VARIANT_B } from "@percolatorct/sdk";
-import type { LayoutTable } from "@percolatorct/sdk";
+import { ASSET_GROWTH_LEN, LAYOUTS_BY_VERSION, LAYOUT_V22_VARIANT_B, decodeAssetGrowthRecordV19, decodeAssetGrowthV19 } from "@percolatorct/sdk";
+import type { AssetGrowthV19, LayoutTable } from "@percolatorct/sdk";
 import { noteLayoutGuardRefusal } from "./layout-guard-metrics.ts";
 
 /** KfDriftSideV16Account field offsets (identical wherever the tail exists). */
@@ -295,7 +306,90 @@ export const V22_VARIANT_D_ROW: MarketLayout = {
  * field). The 16-byte `public_b_chunk_atoms` field sits before them, so each is -16 vs variant B (v22/market.ts
  * V22_CONFIG_OFF: 281 / 289 / 297 / 305).
  */
-export const V22_D_CONFIG_OFF = { bandBps: 265, bandMaxEpochSlots: 273, bandMaxPinSlots: 281, rentMaxE9PerSlot: 289 } as const;
+export const V22_D_CONFIG_OFF = { bandBps: 265, bandMaxEpochSlots: 273, bandMaxPinSlots: 281, rentMaxE9PerSlot: 289, bandMaxPositionsPerSide: 297, bandMinLegNotional: 305 } as const;
+
+/**
+ * Variant-B band / rent config words, relative to the GROUP base (config @32 + V16ConfigAccount field; offset_of! on engine
+ * db019142: band_bps 249 .. band_min_leg_notional 289). These are the numbers the keeper has always used on a 4059-B market
+ * (re-exported unchanged as v22/market.ts `V22_CONFIG_OFF`).
+ */
+export const V22_B_CONFIG_OFF = { bandBps: 281, bandMaxEpochSlots: 289, bandMaxPinSlots: 297, rentMaxE9PerSlot: 305, bandMaxPositionsPerSide: 313, bandMinLegNotional: 321 } as const;
+
+/**
+ * AssetStateV16Account band / rent words, relative to the ENGINE SLOT base (the asset state is the slot's first field).
+ * Variant B (db019142, asset state 627 B): band_anchor_price 515 .. rent_unrouted_atoms 611 (re-exported unchanged as
+ * v22/market.ts `V22_ASSET_BAND_OFF`). Variant D (514e416d, asset state 659 B): every word +32, because
+ * `raw_basis_sum_{long,short}_q` (32 B) sit before them: band_anchor_price 547 .. rent_unrouted_atoms 643.
+ */
+export const V22_B_ASSET_BAND_OFF = { anchorPrice: 515, anchorSlot: 523, epoch: 531, uncertifiedLong: 539, uncertifiedShort: 547, liqPendingLong: 555, liqPendingShort: 563, pinSinceSlot: 571, rentIndexLong: 579, rentIndexShort: 595, rentUnrouted: 611 } as const;
+export const V22_D_ASSET_BAND_OFF = { anchorPrice: 547, anchorSlot: 555, epoch: 563, uncertifiedLong: 571, uncertifiedShort: 579, liqPendingLong: 587, liqPendingShort: 595, pinSinceSlot: 603, rentIndexLong: 611, rentIndexShort: 627, rentUnrouted: 643 } as const;
+
+export type V22ConfigOffsets = { readonly [K in keyof typeof V22_B_CONFIG_OFF]: number };
+export type V22AssetBandOffsets = { readonly [K in keyof typeof V22_B_ASSET_BAND_OFF]: number };
+
+/**
+ * The v2.2 layer's offsets for ONE tiled row: everything the v2.2 crankers (v22/market.ts band / rent, push-deadline pins,
+ * lp-cert-liveness, v22/liquidation margin, creator payout cap, hedged lockout) read beyond the generic MarketLayout fields.
+ * Selected by the DETECTED ROW (tileMarketLayout / detectLayout), never by the header VERSION alone: B and D are both
+ * VERSION 19.
+ */
+export interface V22LayerOffsets {
+  /** Band / rent config words, group-relative. */
+  config: V22ConfigOffsets;
+  /** `min_nonzero_mm_req` (u128) / `maintenance_margin_bps` (u64), group-relative (config @32 + 6 / + 54: before the field D removed). */
+  margin: { minNonzeroMmReq: number; maintenanceMarginBps: number };
+  /** Asset band / rent words, engine-slot-relative. */
+  assetBand: V22AssetBandOffsets;
+  /** `a_long` / `a_short` (u128), engine-slot-relative (unchanged prefix: 49 / 65 in B and D). */
+  assetA: { aLong: number; aShort: number };
+  /** Engine header money words, group-relative (u128): `vault`, `insurance`, `source_insurance_credit_reserved_total_atoms`, `insurance_domain_budget_remaining_total`. */
+  money: { vault: number; insurance: number; sourceInsuranceReservedTotal: number; budgetRemainingTotal: number };
+  /** Wrapper oracle block: `AssetGrowthV19` record offset inside the per-asset wrapper slot (wrapper side unchanged B -> D). */
+  wrapperGrowth: number;
+}
+
+/** Variant B (4059-B): offset_of! engine db019142 (header 806 / slot 1637 / asset 627). */
+export const V22_B_LAYER: V22LayerOffsets = {
+  config: V22_B_CONFIG_OFF,
+  margin: { minNonzeroMmReq: 38, maintenanceMarginBps: 86 },
+  assetBand: V22_B_ASSET_BAND_OFF,
+  assetA: { aLong: 49, aShort: 65 },
+  money: { vault: 333, insurance: 349, sourceInsuranceReservedTotal: 493, budgetRemainingTotal: 509 },
+  wrapperGrowth: LAYOUT_V22_VARIANT_B.wrapperSlot.growth,
+};
+
+/** Variant D (4107-B): offset_of! engine 514e416d (header 790 / slot 1701 / asset 659). */
+export const V22_D_LAYER: V22LayerOffsets = {
+  config: V22_D_CONFIG_OFF,
+  margin: { minNonzeroMmReq: 38, maintenanceMarginBps: 86 },
+  assetBand: V22_D_ASSET_BAND_OFF,
+  assetA: { aLong: 49, aShort: 65 },
+  money: { vault: 317, insurance: 333, sourceInsuranceReservedTotal: 477, budgetRemainingTotal: 493 },
+  // The tag-126 migrator rewrites ONLY engine bytes (group header -16, asset state +32, slot tail +32); the 1,024-byte wrapper
+  // oracle block in front of each engine slot is byte-identical, so the growth record sits at the same in-block offset.
+  wrapperGrowth: LAYOUT_V22_VARIANT_B.wrapperSlot.growth,
+};
+
+/**
+ * The v2.2-layer offsets of a DETECTED row (B or D), null for every other row (v2.1, stage A): the caller then refuses /
+ * skips, it never falls back to B's numbers.
+ */
+export function v22LayerFor(layout: Pick<MarketLayout, "id"> | null | undefined): V22LayerOffsets | null {
+  if (!layout) return null;
+  if (layout.id === "v2.2-b") return V22_B_LAYER;
+  if (layout.id === "v2.2-d") return V22_D_LAYER;
+  return null;
+}
+
+/** True for a row the v2.2 layer drives (variant B or variant D). */
+export function isV22LayerRow(layout: Pick<MarketLayout, "id"> | null | undefined): boolean {
+  return v22LayerFor(layout) !== null;
+}
+
+/** Absolute offset of asset `assetIndex`'s wrapper oracle block (the per-asset slot start). */
+export function wrapperSlotBase(l: MarketLayout, assetIndex = 0): number {
+  return l.groupOff + l.headerLen + assetIndex * l.slotStride;
+}
 
 export const MARKET_LAYOUTS: ReadonlyArray<MarketLayout> = [
   {
@@ -543,8 +637,10 @@ export type LayoutTile =
  *  - length tiles no row of the VERSION                      -> NO_ROW_FOR_LENGTH
  *  - length tiles 2+ rows of the VERSION (for any n)          -> AMBIGUOUS_ROW (refused even if max_market_slots
  *    would pick one: see the collision note at the top of this file)
- *  - length tiles one row but with n != max_market_slots      -> SLOT_COUNT_MISMATCH (a truncated / sliced read is
- *    NEVER re-tiled as another row)
+ *  - length tiles one row but with n != max_market_slots      -> SLOT_COUNT_MISMATCH (a truncated / sliced read whose
+ *    length tiles a row with a DIFFERENT n is refused)
+ * Precondition: `data` is the WHOLE account (see "SOUND ONLY ON FULL-ACCOUNT BYTES" at the top of this file): a slice that
+ * equals a shorter row's length with the same n tiles as that row, and nothing in the bytes can detect it.
  * market-state.ts uses this directly (it must not count guard refusals on every decode); detectLayout wraps it.
  */
 export function tileMarketLayout(data: Uint8Array, rows: ReadonlyArray<MarketLayout> = MARKET_LAYOUTS): LayoutTile {
@@ -636,4 +732,28 @@ export function detectLayout(data: Uint8Array, sdkRegistry: ReadonlyMap<number, 
 /** One-line description of an unknown layout for logs / alerts. */
 export function describeUnknownLayout(d: Extract<LayoutDetection, { known: false }>): string {
   return `unknown market layout: ${d.reason}`;
+}
+
+/**
+ * `AssetGrowthV19` of `assetIndex`, read through the LENGTH-TILED row. The SDK's `decodeAssetGrowthV19` resolves VERSION 19
+ * with its variant-B table and `strictLength: false`, so on a variant-D (4107-B) market it reads 16 B early (header 790, not
+ * 806) and with B's stride for asset >= 1. Here:
+ *  - VERSION != 19: the SDK decoder, unchanged (v2.1 markets).
+ *  - VERSION 19 tiling variant B: the SDK decoder, unchanged (byte-for-byte the old result on every 4059-B market).
+ *  - VERSION 19 tiling variant D: the record at D's wrapper slot (`wrapperSlotBase` + the unchanged in-block growth offset).
+ *  - VERSION 19 that tiles no row / is ambiguous / slot-count mismatch / stage A: THROWS (the callers skip the asset).
+ * Returns what the SDK record decoder returns (null for an unconfigured record).
+ */
+export function decodeAssetGrowthTiled(data: Uint8Array, assetIndex: number): AssetGrowthV19 | null {
+  const version = data.length >= ABS_WRAPPER_VERSION + 2 ? new DataView(data.buffer, data.byteOffset, data.byteLength).getUint16(ABS_WRAPPER_VERSION, true) : null;
+  if (version !== 19) return decodeAssetGrowthV19(data, assetIndex);
+  const tile = tileMarketLayout(data);
+  if (!tile.ok) throw new Error(`decodeAssetGrowthTiled: ${tile.reason}`);
+  if (tile.layout.id === "v2.2-b") return decodeAssetGrowthV19(data, assetIndex);
+  const v22 = v22LayerFor(tile.layout);
+  if (!v22) throw new Error(`decodeAssetGrowthTiled: layout ${tile.layout.id} is not driven by the v2.2 layer`);
+  if (!Number.isInteger(assetIndex) || assetIndex < 0 || assetIndex >= tile.slots) throw new Error(`decodeAssetGrowthTiled: asset ${assetIndex} is not present (${tile.slots} slots)`);
+  const off = wrapperSlotBase(tile.layout, assetIndex) + v22.wrapperGrowth;
+  if (data.length < off + ASSET_GROWTH_LEN) throw new Error(`market account too short for asset ${assetIndex}`);
+  return decodeAssetGrowthRecordV19(data.subarray(off, off + ASSET_GROWTH_LEN));
 }
