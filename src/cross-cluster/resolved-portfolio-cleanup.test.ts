@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Keypair, PublicKey, VersionedTransaction } from "@solana/web3.js";
-import { deriveLpBackingLedger, deriveLpVaultRegistry, deriveMarketVaultAccounts, deriveStakePool, parsePortfolioV17, parseWrapperConfigV17 } from "@percolatorct/sdk";
+import { deriveLpBackingLedger, deriveLpVaultRegistry, deriveMarketVaultAccounts, deriveStakePool, parsePortfolioV17, parseWrapperConfigV17, LAYOUTS_BY_VERSION } from "@percolatorct/sdk";
 import {
   buildClosePortfolioIx,
   buildCloseResolvedIx,
@@ -717,4 +717,50 @@ describe("LockActive (21) on CloseResolved / tag 8 is a wait, not a failure", ()
     assert.equal(r.remaining[0].portfolio, pf.toBase58());
     assert.match(r.remaining[0].reason, /EngineLockActive: wait and retry next cycle \(not a failure\)/);
   });
+});
+
+describe("audit-1205 C-13: receipt-only close predicate matches the engine's emptiness check (fee_credits, source domains)", () => {
+  /** A finalized-receipt, empty portfolio (receipt present + finalized). */
+  const receiptOnly = (): Buffer => {
+    const d = emptyPortfolio(WALLET);
+    d[RESOLVED_RECEIPT_OFF + 64] = 1;
+    d[RESOLVED_RECEIPT_OFF + 65] = 1;
+    return d;
+  };
+  /** fee_credits i128 @ header 16 + provenance 100 + 192 (SDK PF_FEE_CREDITS_OFF). */
+  const withFeeCredits = (d: Buffer): Buffer => { d.fill(0, 308, 324); d[308] = 7; assert.equal(parsePortfolioV17(new Uint8Array(d)).feeCredits, 7n); return d; };
+  /** source domain 0 occupied: source_lien_fee_last_slot u64 @ +124 (engine is_occupied counts it). */
+  const withOccupiedDomain = (d: Buffer): Buffer => {
+    const L = LAYOUTS_BY_VERSION.get(new DataView(d.buffer, d.byteOffset).getUint16(8, true))!.portfolio;
+    d[L.sourceDomainsOff + 124] = 1;
+    assert.equal(parsePortfolioV17(new Uint8Array(d)).sourceDomains[0].sourceLienFeeLastSlot, 1n);
+    return d;
+  };
+
+  it("an EMPTY NFT-escrowed portfolio after grace with fee_credits != 0: no tag-8 sim each cycle (engine refuses 21)", async () => {
+    const escrow = nftEscrowAuthority(NFT);
+    const pf = PF();
+    const c = cconn([{ pubkey: pf, data: withFeeCredits(emptyPortfolio(escrow)) }], p3(() => ({ err: { InstructionError: [1, { Custom: 21 }] } })));
+    const r = await cleanupResolvedPortfolios(c.conn, KEEPER, SOL, MINT, false, CUCFG, new CleanupState(), AFTER_GRACE);
+    assert.equal(c.calls.sims.length - 1, 0, "no tag-8 simulation beyond the capability probe");
+    assert.equal(r.closed, 0);
+    assert.match(r.remaining[0].reason, /not engine-empty/);
+  });
+
+  for (const [name, mk] of [["fee_credits != 0", withFeeCredits], ["an occupied source domain", withOccupiedDomain]] as const) {
+    it(`a receipt-only portfolio with ${name} (engine LockActive 21) takes no sim and no per-cycle slot; the empty one behind it still closes`, async () => {
+      const busy = PF();
+      const clean = PF();
+      let c: ReturnType<typeof cconn>;
+      c = cconn(
+        [{ pubkey: busy, data: mk(receiptOnly()) }, { pubkey: clean, data: receiptOnly() }],
+        () => (c.calls.simKeys[c.calls.simKeys.length - 1].includes(busy.toBase58()) ? { err: { InstructionError: [1, { Custom: 21 }] } } : { err: null }),
+      );
+      const r = await closeFinalizedReceiptPortfolios(c.conn, KEEPER, SOL, false, { ...CUCFG, maxPerCycle: 1 });
+      const wastedSims = c.calls.simKeys.filter((k) => k.includes(busy.toBase58())).length;
+      assert.equal(wastedSims, 0, "no tag-8 simulation the engine refuses with 21");
+      assert.deepEqual(r.closed, [clean.toBase58()], "the empty portfolio behind it closes this cycle (slot not consumed)");
+      assert.ok(!r.remaining.some((x) => x.portfolio === busy.toBase58()), "not picked as 'empty, close now'");
+    });
+  }
 });

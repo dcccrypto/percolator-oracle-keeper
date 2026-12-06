@@ -783,6 +783,12 @@ export async function cleanupResolvedPortfolios(
         out.remaining.push({ portfolio: p.pubkey.toBase58(), reason: `EMPTY NFT-escrowed portfolio: left for the holder to unwrap/burn and reclaim the rent — grace period, ${graceLeft} slots left` });
         continue;
       }
+      const pp = parsePortfolioV17(p.data);
+      if (pp.feeCredits !== 0n || pp.sourceDomains.some(sourceDomainOccupied)) {
+        // audit-1205 C-13: the engine refuses tag 8 with 21 while these are set; no sim every cycle.
+        out.remaining.push({ portfolio: p.pubkey.toBase58(), reason: `EMPTY NFT-escrowed after grace, but not engine-empty (fee credits ${pp.feeCredits} / occupied source domain): tag 8 not attempted` });
+        continue;
+      }
       try {
         const close = mk([closeIx(p)]);
         const rc = await sim(close);
@@ -952,7 +958,19 @@ export function isFinalizedReceiptOnly(d: Uint8Array): boolean {
   const r = decodeResolvedPayoutReceiptP3(d);
   if (r.open) return false;
   const p = parsePortfolioV17(d);
-  return p.capital === 0n && p.pnl === 0n && p.reservedPnl === 0n && p.cancelDepositEscrow === 0n && !p.legs.some((l) => l.active);
+  // audit-1205 C-13: also fee_credits == 0 and no occupied source domain, as the engine's
+  // is_empty_for_dematerialization requires; else tag 8 is refused 21 every cycle and takes a slot.
+  // (Its stale / lock / close_progress flags are not decoded by the pinned SDK; not checked here.)
+  return p.capital === 0n && p.pnl === 0n && p.reservedPnl === 0n && p.cancelDepositEscrow === 0n && !p.legs.some((l) => l.active)
+    && p.feeCredits === 0n && !p.sourceDomains.some(sourceDomainOccupied);
+}
+
+/** Engine `SourceDomain::is_occupied`: any of the twelve numeric fields non-zero (domain / market id excluded). */
+function sourceDomainOccupied(s: ReturnType<typeof parsePortfolioV17>["sourceDomains"][number]): boolean {
+  return s.sourceClaimBoundNum !== 0n || s.sourceClaimLienedNum !== 0n || s.sourceClaimCounterpartyLienedNum !== 0n
+    || s.sourceClaimInsuranceLienedNum !== 0n || s.sourceLienEffectiveReserved !== 0n || s.sourceLienCounterpartyBackingNum !== 0n
+    || s.sourceLienInsuranceBackingNum !== 0n || s.sourceLienFeeLastSlot !== 0n || s.sourceClaimImpairedNum !== 0n
+    || s.sourceLienImpairedEffectiveReserved !== 0n || s.sourceLienCapitalAtRiskFeeRevenue !== 0n || s.sourceLienImpairedCapitalAtRiskFeeRevenue !== 0n;
 }
 
 export interface FinalizedCleanupResult {
