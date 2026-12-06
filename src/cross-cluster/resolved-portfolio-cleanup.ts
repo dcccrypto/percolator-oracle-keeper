@@ -979,8 +979,8 @@ export async function cleanupResolvedPortfolios(
 // skipped and the junior's tag 102 is refused with 21 (EngineLockActive). bd4fe5f8 lets the seniors'
 // Resolved 77 ignore receipt-only portfolios, but NOT 102. So every cycle, on every Resolved market
 // (stake-bound or not), the keeper closes each such receipt-only portfolio with the permissionless
-// tag 8 ([3] = the recorded owner, which receives the rent) — escrowed ones included, with no holder
-// grace: the holder has already been paid (bd4fe5f8 pays the proven holder), nothing is left to claim,
+// tag 8 ([3] = the recorded owner, which receives the rent) — escrowed ones with a present receipt
+// included, with no holder grace (C-08: escrowed with no receipt keep the PDA grace): the holder has already been paid (bd4fe5f8 pays the proven holder), nothing is left to claim,
 // and the NFT program tolerates the closed account on a later burn (nft db4aa09 #131). Then the caller
 // re-reads the market and runs 78 once terminal-flat, which unblocks the junior's 102.
 
@@ -1071,7 +1071,11 @@ export async function closeFinalizedReceiptPortfolios(
       }
       return false;
     }
-    return pdaOwnerKind(parsePortfolioV17(d).owner, market, cfg) !== "lp-registry";
+    const kind = pdaOwnerKind(parsePortfolioV17(d).owner, market, cfg);
+    // audit-1205 C-08: an escrowed portfolio with NO receipt (present 0) has not paid its holder through
+    // a receipt: leave it to cleanupResolvedPortfolios' pdaGraceSlots path (holder may Burn and reclaim the rent).
+    if (kind === "nft-escrow" && !decodeResolvedPayoutReceiptP3(d).present) return false;
+    return kind !== "lp-registry";
   });
   if (targets.length === 0) return out;
   let blockhash: string;
