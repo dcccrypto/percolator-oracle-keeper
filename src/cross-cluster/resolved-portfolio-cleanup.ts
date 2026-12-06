@@ -90,6 +90,7 @@ import { confirmBySignature } from "./tx-confirm.ts";
 import { getMultipleAccountsInfoChunked } from "./rpc-chunk.ts";
 import type { ConfirmOptions } from "./tx-confirm.ts";
 import { addKeeperPriorityFee } from "./priority-fee.ts";
+import { BLOCKHASH_MAX_AGE_MS } from "./blockhash-cache.ts";
 
 export const WRAPPER_TAG_CLOSE_PORTFOLIO = 8;
 export const WRAPPER_TAG_CLOSE_RESOLVED = 30;
@@ -549,15 +550,43 @@ export async function cleanupResolvedPortfolios(
     return out;
   }
 
+  // audit-1205 C-09: tag 30 / 101 can bump position_epoch when they detach legs; a landed chunk
+  // records the post-state epoch here so the same cycle's tag 8 does not fail Custom(19).
+  const epochAfter = new Map<string, bigint>();
   const closeIx = (p: Pf) =>
     buildClosePortfolioIx({
       wrapperProgramId: cfg.wrapperProgramId, closer: keeper.publicKey, market, portfolio: p.pubkey, owner: p.owner,
-      portfolioId: p.portfolioId, expectedSequence: p.matcherSequence, positionEpoch: p.positionEpoch,
+      portfolioId: p.portfolioId, expectedSequence: p.matcherSequence, positionEpoch: epochAfter.get(p.pubkey.toBase58()) ?? p.positionEpoch,
     });
   const resolvedIx = (p: Pf) =>
     buildCloseResolvedIx({ wrapperProgramId: cfg.wrapperProgramId, owner: p.owner, market, portfolio: p.pubkey, collateralMint });
 
-  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+  // audit-1205 C-12: the hash is refreshed (short TTL) per portfolio / chunk and refetched on
+  // BlockhashNotFound, instead of one hash for the whole pass (long chunk loops outlived it).
+  const nowMs = cfg.now ?? Date.now;
+  let { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+  let blockhashAt = nowMs();
+  const lastValidOf = new Map<string, number>([[blockhash, lastValidBlockHeight]]);
+  const refreshBlockhash = async (force = false): Promise<void> => {
+    if (!force && nowMs() - blockhashAt < BLOCKHASH_MAX_AGE_MS) return;
+    try {
+      ({ blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed"));
+      blockhashAt = nowMs();
+      lastValidOf.set(blockhash, lastValidBlockHeight);
+    } catch {
+      // keep the current hash; a stale one fails as before and is retried next cycle
+    }
+  };
+  /** Simulate; on BlockhashNotFound refetch, re-sign `tx` with the fresh hash (so a later send uses it) and retry once. */
+  const simulate = async (tx: Transaction, opts: Parameters<CleanupConnection["simulateTransaction"]>[1]) => {
+    const r = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), opts);
+    if (!/BlockhashNotFound/.test(JSON.stringify(r.value.err ?? null))) return r;
+    await refreshBlockhash(true);
+    if (tx.recentBlockhash === blockhash) return r;
+    tx.recentBlockhash = blockhash;
+    tx.sign(keeper);
+    return conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), opts);
+  };
   const mk = (ixs: TransactionInstruction[]): Transaction => {
     const tx = new Transaction();
     tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: COMPUTE_UNIT_LIMIT }));
@@ -569,7 +598,7 @@ export async function cleanupResolvedPortfolios(
     return tx;
   };
   const sim = async (tx: Transaction) => {
-    const r = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "confirmed" });
+    const r = await simulate(tx, { sigVerify: false, commitment: "confirmed" });
     return { err: r.value.err, logs: r.value.logs ?? null };
   };
   /** Chunk tx `n`: a distinct compute-unit limit per call so repeated chunks never share a signature. */
@@ -585,7 +614,7 @@ export async function cleanupResolvedPortfolios(
   };
   /** Simulate and return the post-state of `watch` (null if the RPC returned none). */
   const simWatch = async (tx: Transaction, watch: PublicKey) => {
-    const r = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), {
+    const r = await simulate(tx, {
       sigVerify: false,
       commitment: "confirmed",
       accounts: { encoding: "base64", addresses: [watch.toBase58()] },
@@ -610,6 +639,7 @@ export async function cleanupResolvedPortfolios(
     let current = p.data;
     let calls = 0;
     for (;;) {
+      await refreshBlockhash();
       if ((finishFirst || calls > 0) && (await finish())) return { closed: true, calls, stop: "closed" };
       if (calls >= chunkCap) return { closed: false, calls, stop: `per-cycle cap of ${chunkCap} ${label} chunk calls reached` };
       const tx = mkChunk(chunk(calls), calls);
@@ -623,6 +653,11 @@ export async function cleanupResolvedPortfolios(
       calls++;
       out.progressed++;
       current = r.post;
+      try {
+        epochAfter.set(p.pubkey.toBase58(), parsePortfolioV17(r.post).matcherPositionEpoch);
+      } catch {
+        // undecodable post-state: keep the cycle-start epoch (as before)
+      }
     }
   };
 
@@ -685,7 +720,8 @@ export async function cleanupResolvedPortfolios(
   const send = async (tx: Transaction): Promise<boolean> => {
     if (dryRun) return true;
     const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 2 });
-    const c = await confirmBySignature(conn, sig, blockhash, lastValidBlockHeight, cfg.confirm);
+    const h = tx.recentBlockhash!;
+    const c = await confirmBySignature(conn, sig, h, lastValidOf.get(h) ?? lastValidBlockHeight, cfg.confirm);
     return c.status === "landed";
   };
 
@@ -722,6 +758,7 @@ export async function cleanupResolvedPortfolios(
       out.remaining.push({ portfolio: p.pubkey.toBase58(), reason: `over the ${cfg.maxPerCycle}-per-cycle bound; next cycle` });
       continue;
     }
+    await refreshBlockhash();
     if (pdaKind === "lp-registry") {
       // §0.7: 101 topup=0 -> 101 topup=1 (21 = nothing pending, harmless) -> tag 8, at once.
       if (!vaultLp || !vaultLp.state.lpPortfolio.equals(p.pubkey)) {
@@ -781,6 +818,12 @@ export async function cleanupResolvedPortfolios(
       }
       if (graceLeft > 0n) {
         out.remaining.push({ portfolio: p.pubkey.toBase58(), reason: `EMPTY NFT-escrowed portfolio: left for the holder to unwrap/burn and reclaim the rent — grace period, ${graceLeft} slots left` });
+        continue;
+      }
+      const pp = parsePortfolioV17(p.data);
+      if (pp.feeCredits !== 0n || pp.sourceDomains.some(sourceDomainOccupied)) {
+        // audit-1205 C-13: the engine refuses tag 8 with 21 while these are set; no sim every cycle.
+        out.remaining.push({ portfolio: p.pubkey.toBase58(), reason: `EMPTY NFT-escrowed after grace, but not engine-empty (fee credits ${pp.feeCredits} / occupied source domain): tag 8 not attempted` });
         continue;
       }
       try {
@@ -892,6 +935,7 @@ export async function cleanupResolvedPortfolios(
         continue;
       }
       try {
+        await refreshBlockhash();
         // 46 first; if refused, a repeat CloseResolved (both permissionless).
         let t = mk([buildClaimResolvedPayoutTopupIx({ wrapperProgramId: cfg.wrapperProgramId, owner: q.owner, market, portfolio: q.pubkey, collateralMint })]);
         let rt = await sim(t);
@@ -952,7 +996,19 @@ export function isFinalizedReceiptOnly(d: Uint8Array): boolean {
   const r = decodeResolvedPayoutReceiptP3(d);
   if (r.open) return false;
   const p = parsePortfolioV17(d);
-  return p.capital === 0n && p.pnl === 0n && p.reservedPnl === 0n && p.cancelDepositEscrow === 0n && !p.legs.some((l) => l.active);
+  // audit-1205 C-13: also fee_credits == 0 and no occupied source domain, as the engine's
+  // is_empty_for_dematerialization requires; else tag 8 is refused 21 every cycle and takes a slot.
+  // (Its stale / lock / close_progress flags are not decoded by the pinned SDK; not checked here.)
+  return p.capital === 0n && p.pnl === 0n && p.reservedPnl === 0n && p.cancelDepositEscrow === 0n && !p.legs.some((l) => l.active)
+    && p.feeCredits === 0n && !p.sourceDomains.some(sourceDomainOccupied);
+}
+
+/** Engine `SourceDomain::is_occupied`: any of the twelve numeric fields non-zero (domain / market id excluded). */
+function sourceDomainOccupied(s: ReturnType<typeof parsePortfolioV17>["sourceDomains"][number]): boolean {
+  return s.sourceClaimBoundNum !== 0n || s.sourceClaimLienedNum !== 0n || s.sourceClaimCounterpartyLienedNum !== 0n
+    || s.sourceClaimInsuranceLienedNum !== 0n || s.sourceLienEffectiveReserved !== 0n || s.sourceLienCounterpartyBackingNum !== 0n
+    || s.sourceLienInsuranceBackingNum !== 0n || s.sourceLienFeeLastSlot !== 0n || s.sourceClaimImpairedNum !== 0n
+    || s.sourceLienImpairedEffectiveReserved !== 0n || s.sourceLienCapitalAtRiskFeeRevenue !== 0n || s.sourceLienImpairedCapitalAtRiskFeeRevenue !== 0n;
 }
 
 export interface FinalizedCleanupResult {
