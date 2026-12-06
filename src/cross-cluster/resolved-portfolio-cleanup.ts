@@ -550,10 +550,13 @@ export async function cleanupResolvedPortfolios(
     return out;
   }
 
+  // audit-1205 C-09: tag 30 / 101 can bump position_epoch when they detach legs; a landed chunk
+  // records the post-state epoch here so the same cycle's tag 8 does not fail Custom(19).
+  const epochAfter = new Map<string, bigint>();
   const closeIx = (p: Pf) =>
     buildClosePortfolioIx({
       wrapperProgramId: cfg.wrapperProgramId, closer: keeper.publicKey, market, portfolio: p.pubkey, owner: p.owner,
-      portfolioId: p.portfolioId, expectedSequence: p.matcherSequence, positionEpoch: p.positionEpoch,
+      portfolioId: p.portfolioId, expectedSequence: p.matcherSequence, positionEpoch: epochAfter.get(p.pubkey.toBase58()) ?? p.positionEpoch,
     });
   const resolvedIx = (p: Pf) =>
     buildCloseResolvedIx({ wrapperProgramId: cfg.wrapperProgramId, owner: p.owner, market, portfolio: p.pubkey, collateralMint });
@@ -650,6 +653,11 @@ export async function cleanupResolvedPortfolios(
       calls++;
       out.progressed++;
       current = r.post;
+      try {
+        epochAfter.set(p.pubkey.toBase58(), parsePortfolioV17(r.post).matcherPositionEpoch);
+      } catch {
+        // undecodable post-state: keep the cycle-start epoch (as before)
+      }
     }
   };
 

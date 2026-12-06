@@ -808,3 +808,92 @@ describe("audit-1205 C-12: the pass's blockhash is refreshed, and refetched on B
     assert.equal(r.closed, 3);
   });
 });
+
+describe("audit-1205 C-09: tag 8 uses the position_epoch after a landed tag 30, not the cycle-start one", () => {
+  /** Real trader portfolio (1 active leg, epoch 0) with matcher position_epoch = `epoch` (control bits 1..49). */
+  const atEpoch = (epoch: bigint): Buffer => {
+    const b = withOwner(WALLET);
+    const off = LAYOUTS_BY_VERSION.get(b.readUInt16LE(8))!.portfolio.matcherConfigOff + 96;
+    b.writeBigUInt64LE((b.readBigUInt64LE(off) & ~(((1n << 49n) - 1n) << 1n)) | (epoch << 1n), off);
+    assert.equal(parsePortfolioV17(new Uint8Array(b)).matcherPositionEpoch, epoch);
+    return b;
+  };
+
+  it("legs detach on the CloseResolved that lands this cycle: the portfolio closes in 1 cycle (was 2)", async () => {
+    const pf = PF();
+    // Engine model: tag 30 detaches the legs once and bumps position_epoch 0 -> 1; tag 8 needs no legs and the CURRENT epoch (else 19).
+    const chain = { epoch: 0n, legs: true, closed: false };
+    const tag8Epoch = (tx: VersionedTransaction): bigint | null => {
+      for (const ix of tx.message.compiledInstructions) if (ix.data[0] === 8 && ix.data.length === 25) return Buffer.from(ix.data).readBigUInt64LE(17);
+      return null;
+    };
+    const run = (tx: VersionedTransaction, apply: boolean): { err: unknown } => {
+      const s = { ...chain };
+      const ixs = nonComputeBudgetCompiled(tx.message.compiledInstructions, tx.message.staticAccountKeys);
+      for (const [k, ix] of ixs.entries()) {
+        if (ix.data[0] === 30) { if (s.legs) { s.legs = false; s.epoch++; } }
+        else if (ix.data[0] === 8) {
+          if (s.legs) return { err: { InstructionError: [k + 1, { Custom: 21 }] } };
+          if (tag8Epoch(tx) !== s.epoch) return { err: { InstructionError: [k + 1, { Custom: 19 }] } };
+          s.closed = true;
+        }
+      }
+      if (apply) Object.assign(chain, s);
+      return { err: null };
+    };
+    let cycles = 0;
+    for (; cycles < 3 && !chain.closed; ) {
+      cycles++;
+      const c = cconn([{ pubkey: pf, data: atEpoch(chain.epoch) }], () => ({ err: null }));
+      const conn = c.conn as unknown as Record<string, (...a: never[]) => Promise<unknown>>;
+      let probed = false;
+      conn.simulateTransaction = (async (tx: VersionedTransaction, o?: { accounts?: { addresses: string[] } }) => {
+        if (!probed) { probed = true; return { context: { slot: 1 }, value: { err: { InstructionError: [1, { Custom: 61 }] }, logs: [] } }; }
+        const before = { ...chain };
+        const r = run(tx, true);
+        const post = atEpoch(chain.epoch);
+        Object.assign(chain, before);
+        return { context: { slot: 1 }, value: { err: r.err, logs: [], accounts: o?.accounts ? [{ data: [post.toString("base64"), "base64"] }] : undefined } };
+      }) as never;
+      conn.sendRawTransaction = (async (raw: Buffer) => { run(VersionedTransaction.deserialize(raw), true); return "5ig1111111111111111111111111111111111111111111111111111111111111"; }) as never;
+      await cleanupResolvedPortfolios(c.conn, KEEPER, SOL, MINT, false, CUCFG, new CleanupState());
+    }
+    assert.equal(chain.closed, true);
+    assert.equal(cycles, 1, "closes in the same cycle the legs detach");
+  });
+  it("vault LP: tag 101(0) detaches its legs (epoch 0 -> 1); finish() tag 8 lands in the same cycle", async () => {
+    const reg = deriveLpVaultRegistry(WRAPPER, SOL)[0];
+    const lp = PF();
+    const lpAt = (epoch: bigint): Buffer => { const b = atEpoch(epoch); reg.toBuffer().copy(b, 80); reg.toBuffer().copy(b, 116); return b; };
+    const chain = { epoch: 0n, legs: true, closed: false };
+    const run = (tx: VersionedTransaction): { err: unknown; s: typeof chain } => {
+      const s = { ...chain };
+      for (const [k, ix] of nonComputeBudgetCompiled(tx.message.compiledInstructions, tx.message.staticAccountKeys).entries()) {
+        if (ix.data[0] === 101 && ix.data[1] === 0) { if (s.legs) { s.legs = false; s.epoch++; } }
+        else if (ix.data[0] === 101) { /* topup: nothing pending, ok */ }
+        else if (ix.data[0] === 8) {
+          if (s.legs) return { err: { InstructionError: [k + 1, { Custom: 21 }] }, s };
+          if (Buffer.from(ix.data).readBigUInt64LE(17) !== s.epoch) return { err: { InstructionError: [k + 1, { Custom: 19 }] }, s };
+          s.closed = true;
+        }
+      }
+      return { err: null, s };
+    };
+    let cycles = 0;
+    for (; cycles < 3 && !chain.closed; ) {
+      cycles++;
+      const c = cconn([{ pubkey: lp, data: lpAt(chain.epoch) }], () => ({ err: null }), { vaultLp: { state: vaultLpStateBuf(reg, lp, WALLET), registry: registryBuf() } });
+      const conn = c.conn as unknown as Record<string, (...a: never[]) => Promise<unknown>>;
+      let probed = false;
+      conn.simulateTransaction = (async (tx: VersionedTransaction, o?: { accounts?: { addresses: string[] } }) => {
+        if (!probed) { probed = true; return { context: { slot: 1 }, value: { err: { InstructionError: [1, { Custom: 61 }] }, logs: [] } }; }
+        const r = run(tx);
+        return { context: { slot: 1 }, value: { err: r.err, logs: [], accounts: o?.accounts ? [{ data: [lpAt(r.s.epoch).toString("base64"), "base64"] }] : undefined } };
+      }) as never;
+      conn.sendRawTransaction = (async (raw: Buffer) => { const r = run(VersionedTransaction.deserialize(raw)); if (!r.err) Object.assign(chain, r.s); return "5ig1111111111111111111111111111111111111111111111111111111111111"; }) as never;
+      await cleanupResolvedPortfolios(c.conn, KEEPER, SOL, MINT, false, CUCFG, new CleanupState(), AFTER_GRACE);
+    }
+    assert.equal(chain.closed, true);
+    assert.equal(cycles, 1, "vault LP closes in the cycle its legs detach");
+  });
+});
