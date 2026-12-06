@@ -764,3 +764,47 @@ describe("audit-1205 C-13: receipt-only close predicate matches the engine's emp
     });
   }
 });
+
+describe("audit-1205 C-12: the pass's blockhash is refreshed, and refetched on BlockhashNotFound", () => {
+  it("short TTL: once the hash is older than 15 s, the next portfolio is built on a fresh one (no failed sim needed)", async () => {
+    const H1 = Keypair.generate().publicKey.toBase58();
+    const H2 = Keypair.generate().publicKey.toBase58();
+    const pfs = [PF(), PF()];
+    const c = cconn(pfs.map((pubkey) => ({ pubkey, data: withOwner(WALLET) })), p3(() => ({ err: null })));
+    let fetches = 0;
+    let clock = 0;
+    const hashes: string[] = [];
+    const conn = c.conn as unknown as Record<string, (...a: never[]) => Promise<unknown>>;
+    conn.getLatestBlockhash = async () => ({ blockhash: fetches++ === 0 ? H1 : H2, lastValidBlockHeight: 9 });
+    const baseSend = conn.sendRawTransaction.bind(c.conn);
+    conn.sendRawTransaction = (async (raw: Buffer) => { hashes.push(VersionedTransaction.deserialize(raw).message.recentBlockhash); clock += 20_000; return baseSend(raw as never); }) as never;
+    const r = await cleanupResolvedPortfolios(c.conn, KEEPER, SOL, MINT, false, { ...CUCFG, now: () => clock }, new CleanupState());
+    assert.equal(r.closed, 2);
+    assert.deepEqual(hashes, [H1, H2], "second portfolio signed with the refreshed hash");
+  });
+  it("hash expires mid-pass: later portfolios are not deferred with BlockhashNotFound; they close with a fresh hash", async () => {
+    const H1 = Keypair.generate().publicKey.toBase58();
+    const H2 = Keypair.generate().publicKey.toBase58();
+    const pfs = [PF(), PF(), PF()];
+    const c = cconn(pfs.map((pubkey) => ({ pubkey, data: withOwner(WALLET) })), p3(() => ({ err: null })));
+    let fetches = 0;
+    let sends = 0;
+    const conn = c.conn as unknown as Record<string, (...a: never[]) => Promise<unknown>>;
+    conn.getLatestBlockhash = async () => ({ blockhash: fetches++ === 0 ? H1 : H2, lastValidBlockHeight: 9 });
+    const baseSim = conn.simulateTransaction.bind(c.conn);
+    conn.simulateTransaction = (async (tx: VersionedTransaction, o?: unknown) => {
+      // H1 expires once the first portfolio's close has landed.
+      if (sends >= 1 && tx.message.recentBlockhash === H1) {
+        c.calls.sims.push([]);
+        return { context: { slot: 1 }, value: { err: "BlockhashNotFound", logs: [], accounts: undefined } };
+      }
+      return baseSim(tx as never, o as never);
+    }) as never;
+    const baseSend = conn.sendRawTransaction.bind(c.conn);
+    conn.sendRawTransaction = (async (raw: Buffer) => { sends++; return baseSend(raw as never); }) as never;
+    const r = await cleanupResolvedPortfolios(c.conn, KEEPER, SOL, MINT, false, CUCFG, new CleanupState());
+    const deferred = r.remaining.filter((x) => /BlockhashNotFound/.test(x.reason)).length;
+    assert.equal(deferred, 0, "no portfolio deferred with BlockhashNotFound");
+    assert.equal(r.closed, 3);
+  });
+});

@@ -90,6 +90,7 @@ import { confirmBySignature } from "./tx-confirm.ts";
 import { getMultipleAccountsInfoChunked } from "./rpc-chunk.ts";
 import type { ConfirmOptions } from "./tx-confirm.ts";
 import { addKeeperPriorityFee } from "./priority-fee.ts";
+import { BLOCKHASH_MAX_AGE_MS } from "./blockhash-cache.ts";
 
 export const WRAPPER_TAG_CLOSE_PORTFOLIO = 8;
 export const WRAPPER_TAG_CLOSE_RESOLVED = 30;
@@ -557,7 +558,32 @@ export async function cleanupResolvedPortfolios(
   const resolvedIx = (p: Pf) =>
     buildCloseResolvedIx({ wrapperProgramId: cfg.wrapperProgramId, owner: p.owner, market, portfolio: p.pubkey, collateralMint });
 
-  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+  // audit-1205 C-12: the hash is refreshed (short TTL) per portfolio / chunk and refetched on
+  // BlockhashNotFound, instead of one hash for the whole pass (long chunk loops outlived it).
+  const nowMs = cfg.now ?? Date.now;
+  let { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+  let blockhashAt = nowMs();
+  const lastValidOf = new Map<string, number>([[blockhash, lastValidBlockHeight]]);
+  const refreshBlockhash = async (force = false): Promise<void> => {
+    if (!force && nowMs() - blockhashAt < BLOCKHASH_MAX_AGE_MS) return;
+    try {
+      ({ blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed"));
+      blockhashAt = nowMs();
+      lastValidOf.set(blockhash, lastValidBlockHeight);
+    } catch {
+      // keep the current hash; a stale one fails as before and is retried next cycle
+    }
+  };
+  /** Simulate; on BlockhashNotFound refetch, re-sign `tx` with the fresh hash (so a later send uses it) and retry once. */
+  const simulate = async (tx: Transaction, opts: Parameters<CleanupConnection["simulateTransaction"]>[1]) => {
+    const r = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), opts);
+    if (!/BlockhashNotFound/.test(JSON.stringify(r.value.err ?? null))) return r;
+    await refreshBlockhash(true);
+    if (tx.recentBlockhash === blockhash) return r;
+    tx.recentBlockhash = blockhash;
+    tx.sign(keeper);
+    return conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), opts);
+  };
   const mk = (ixs: TransactionInstruction[]): Transaction => {
     const tx = new Transaction();
     tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: COMPUTE_UNIT_LIMIT }));
@@ -569,7 +595,7 @@ export async function cleanupResolvedPortfolios(
     return tx;
   };
   const sim = async (tx: Transaction) => {
-    const r = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "confirmed" });
+    const r = await simulate(tx, { sigVerify: false, commitment: "confirmed" });
     return { err: r.value.err, logs: r.value.logs ?? null };
   };
   /** Chunk tx `n`: a distinct compute-unit limit per call so repeated chunks never share a signature. */
@@ -585,7 +611,7 @@ export async function cleanupResolvedPortfolios(
   };
   /** Simulate and return the post-state of `watch` (null if the RPC returned none). */
   const simWatch = async (tx: Transaction, watch: PublicKey) => {
-    const r = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), {
+    const r = await simulate(tx, {
       sigVerify: false,
       commitment: "confirmed",
       accounts: { encoding: "base64", addresses: [watch.toBase58()] },
@@ -610,6 +636,7 @@ export async function cleanupResolvedPortfolios(
     let current = p.data;
     let calls = 0;
     for (;;) {
+      await refreshBlockhash();
       if ((finishFirst || calls > 0) && (await finish())) return { closed: true, calls, stop: "closed" };
       if (calls >= chunkCap) return { closed: false, calls, stop: `per-cycle cap of ${chunkCap} ${label} chunk calls reached` };
       const tx = mkChunk(chunk(calls), calls);
@@ -685,7 +712,8 @@ export async function cleanupResolvedPortfolios(
   const send = async (tx: Transaction): Promise<boolean> => {
     if (dryRun) return true;
     const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 2 });
-    const c = await confirmBySignature(conn, sig, blockhash, lastValidBlockHeight, cfg.confirm);
+    const h = tx.recentBlockhash!;
+    const c = await confirmBySignature(conn, sig, h, lastValidOf.get(h) ?? lastValidBlockHeight, cfg.confirm);
     return c.status === "landed";
   };
 
@@ -722,6 +750,7 @@ export async function cleanupResolvedPortfolios(
       out.remaining.push({ portfolio: p.pubkey.toBase58(), reason: `over the ${cfg.maxPerCycle}-per-cycle bound; next cycle` });
       continue;
     }
+    await refreshBlockhash();
     if (pdaKind === "lp-registry") {
       // §0.7: 101 topup=0 -> 101 topup=1 (21 = nothing pending, harmless) -> tag 8, at once.
       if (!vaultLp || !vaultLp.state.lpPortfolio.equals(p.pubkey)) {
@@ -898,6 +927,7 @@ export async function cleanupResolvedPortfolios(
         continue;
       }
       try {
+        await refreshBlockhash();
         // 46 first; if refused, a repeat CloseResolved (both permissionless).
         let t = mk([buildClaimResolvedPayoutTopupIx({ wrapperProgramId: cfg.wrapperProgramId, owner: q.owner, market, portfolio: q.pubkey, collateralMint })]);
         let rt = await sim(t);
