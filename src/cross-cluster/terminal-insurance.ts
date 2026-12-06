@@ -394,6 +394,7 @@ export async function windDownOnce(
   // finalized) keeps the market off terminal-flat, so 78 is skipped and the junior's 102 = 21. Close
   // each with the permissionless tag 8 ([3] = owner), re-read, then 78 once terminal-flat.
   let lateNote = "";
+  let receiptClosed = 0; // C-11: receipt-only tag 8 closes this cycle count as progress at the B12 check
   if (cfg.receiptCleanup !== false && cfg.cleanup && state.kind === "resolved" && state.materializedPortfolios > 0n) {
     const lc = await closeFinalizedReceiptPortfolios(conn as CleanupConnection, keeper, market, dryRun, cfg.cleanup);
     for (const f of lc.failed) console.warn(`[terminal-insurance] ${marketAddress.slice(0, 8)}…: receipt-only portfolio ${f.portfolio} not closed: ${f.reason}`);
@@ -401,6 +402,7 @@ export async function windDownOnce(
     if (lc.closed.length > 0) {
       console.log(`[terminal-insurance] ${marketAddress.slice(0, 8)}…: closed ${lc.closed.length} receipt-only portfolio(s) (tag 8 after a late receipt finalize): ${lc.closed.join(", ")}`);
       lateNote = ` Late-finalize cleanup: tag 8 closed ${lc.closed.length} receipt-only portfolio(s).`;
+      receiptClosed = lc.closed.length;
       if (!dryRun) {
         try {
           const [mi2] = await conn.getMultipleAccountsInfo([market], "confirmed");
@@ -649,10 +651,14 @@ export async function windDownOnce(
       // until every owner closes, or the P3 wrapper fix lands.
       // C-7: the chunked wind-down made progress this cycle but is not done — continue next
       // cycle; that is not the B12 "blocked" condition (which is: nothing can make progress).
-      if (cleanup && cleanup.progressed > 0 && cleanup.waitingOnHolder.length === 0) {
+      // C-11: closing portfolios (B12 cleanup, vault LP, receipt-only tag 8) is progress too.
+      const closedNow = (cleanup?.closed ?? 0) + receiptClosed;
+      if (((cleanup?.progressed ?? 0) > 0 || closedNow > 0) && !(cleanup && cleanup.waitingOnHolder.length > 0)) {
         return res({
           kind: "skipped",
-          reason: `resolved-portfolio cleanup in progress (${cleanup.progressed} chunk call(s) this cycle, ${state.materializedPortfolios} portfolio(s) still materialized); continues next cycle.` + cleanupNote,
+          reason: `resolved-portfolio cleanup in progress (${cleanup?.progressed ?? 0} chunk call(s) this cycle, ${cleanup?.closed ?? 0} portfolio(s) closed` +
+            (receiptClosed > 0 ? ` + ${receiptClosed} receipt-only` : "") +
+            `, ${state.materializedPortfolios} portfolio(s) still materialized); continues next cycle.` + cleanupNote,
         }, { state, budget, stakeBound, support });
       }
       if (cleanup && cleanup.waitingOnHolder.length > 0) {

@@ -530,6 +530,73 @@ describe("wind-down: cleanup runs before stake tag 29", () => {
     assert.match((r.outcome as { reason: string }).reason, /cleanup in progress \(3 chunk call\(s\) this cycle/);
   });
 
+  // C-11: closing portfolios IS progress. A cycle that closes some but leaves others (count still > 0, so tag 29 -> 21)
+  // must report 'in progress', not the B12 'terminal-recovery-blocked-portfolios' alert. Only a cycle that closed
+  // nothing and progressed nothing is blocked; a holder wait keeps its own alert.
+  it("C-11: a cycle that CLOSES a portfolio with others left -> 'in progress' (skipped), NOT the B12 blocked alert", async () => {
+    const w = wconn(1n, { err: { InstructionError: [1, { Custom: 61 }] } }, true);
+    const r = await windDownOnce(w.conn, KEEPER, TEXTIT.toBase58(), false, TCFG, new TerminalInsuranceState());
+    assert.ok(w.order.includes("SEND"), `the close was sent: ${w.order.join(" ")}`);
+    assert.equal(w.reReads(), 1, "market re-read after the close (count still 1)");
+    assert.equal(r.outcome.kind, "skipped", JSON.stringify(r.outcome));
+    const reason = (r.outcome as { reason: string }).reason;
+    assert.match(reason, /cleanup in progress/);
+    assert.match(reason, /1 portfolio\(s\) closed,/);
+    assert.match(reason, /1 portfolio\(s\) still materialized/);
+  });
+
+  it("C-11: a cycle whose receipt-only tag 8 closes a portfolio with others left -> 'in progress', NOT blocked", async () => {
+    const data = emptyPortfolio(WALLET);
+    data[RESOLVED_RECEIPT_OFF + 64] = 1;
+    data[RESOLVED_RECEIPT_OFF + 65] = 1;
+    // receipt-only tag 8 succeeds (first sim); the B12 cleanup then finds nothing else to close (closed 0, progressed 0).
+    const w = wconn(1n, { err: null }, true, data);
+    let gpa = 0;
+    const base = w.conn.getProgramAccounts.bind(w.conn);
+    (w.conn as unknown as { getProgramAccounts: (p: PublicKey, o?: unknown) => Promise<unknown> }).getProgramAccounts = async (p, o) =>
+      gpa++ === 0 ? base(p as never, o as never) : [];
+    const r = await windDownOnce(w.conn, KEEPER, TEXTIT.toBase58(), false, TCFG, new TerminalInsuranceState());
+    assert.deepEqual(w.order.slice(0, 2), ["wrapper8", "SEND"], `receipt-only tag 8 sent first: ${w.order.join(" ")}`);
+    assert.equal(r.outcome.kind, "skipped", JSON.stringify(r.outcome));
+    assert.match((r.outcome as { reason: string }).reason, /cleanup in progress.*1 receipt-only/);
+  });
+
+  it("C-11: a STUCK cycle (nothing closed, nothing progressed) still raises the B12 blocked alert", async () => {
+    const w = wconn(1n, { err: { InstructionError: [1, { Custom: 61 }] } }, true);
+    const base = w.conn.simulateTransaction.bind(w.conn);
+    let first = true;
+    (w.conn as unknown as { simulateTransaction: (tx: VersionedTransaction, o?: unknown) => Promise<unknown> }).simulateTransaction = async (tx, o) => {
+      const tags = tx.message.compiledInstructions.map((ix) => (tx.message.staticAccountKeys[ix.programIdIndex].equals(WRAPPER) ? ix.data[0] : -1));
+      if (!first && (tags.includes(8) || tags.includes(30))) return { context: { slot: 1 }, value: { err: { InstructionError: [1, { Custom: 21 }] }, logs: [] } };
+      first = false;
+      return base(tx as never, o as never);
+    };
+    const r = await windDownOnce(w.conn, KEEPER, TEXTIT.toBase58(), false, TCFG, new TerminalInsuranceState());
+    assert.ok(!w.order.includes("SEND"), `nothing sent: ${w.order.join(" ")}`);
+    assert.equal(r.outcome.kind, "blocked", JSON.stringify(r.outcome));
+    const o = r.outcome as { alertKind?: string; reason: string };
+    assert.equal(o.alertKind, "terminal-recovery-blocked-portfolios");
+    assert.match(o.reason, /Cleanup: support=supported, closed 0, progressed 0, 1 left/);
+  });
+
+  it("C-11: a holder wait keeps precedence even when the same cycle closed another portfolio", async () => {
+    const w = wconn(1n, { err: { InstructionError: [1, { Custom: 61 }] } }, true, fx("escrowed-claim-portfolio-v18"), AFTER_GRACE.nowSlot, ESCROWED_CLAIM_PF);
+    const base = w.conn.getProgramAccounts.bind(w.conn);
+    const walletPf = PF();
+    (w.conn as unknown as { getProgramAccounts: (p: PublicKey, o?: unknown) => Promise<unknown> }).getProgramAccounts = async (prog, o) => {
+      if (prog.equals(NFT)) return [{ pubkey: PF(), account: { data: fx("escrowed-position-nft-record"), owner: NFT, lamports: 1, executable: false } }];
+      const rows = (await base(prog as never, o as never)) as unknown as unknown[];
+      return [{ pubkey: walletPf, account: { data: withOwner(WALLET), owner: WRAPPER, lamports: 67_000_000, executable: false } }, ...rows];
+    };
+    const r = await windDownOnce(w.conn, KEEPER, TEXTIT.toBase58(), false, TCFG, new TerminalInsuranceState());
+    assert.ok(w.order.includes("SEND"), `the wallet portfolio was closed: ${w.order.join(" ")}`);
+    assert.equal(r.outcome.kind, "blocked", JSON.stringify(r.outcome));
+    const o = r.outcome as { alertKind?: string; reason: string };
+    assert.equal(o.alertKind, "terminal-waiting-nft-holder");
+    assert.ok(o.reason.includes(ESCROW_NFT_HOLDER), o.reason);
+    assert.match(o.reason, /closed 1/);
+  });
+
   it("6377376a: cleanup is a no-op and the B12 alert names the count and the reason", async () => {
     // tag 29(budget) on a market that still has a portfolio answers 21
     const w = wconn(1n, { err: { InstructionError: [1, { Custom: 8 }] } }, true);
