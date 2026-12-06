@@ -760,7 +760,21 @@ describe("audit-1205 C-13: receipt-only close predicate matches the engine's emp
       const wastedSims = c.calls.simKeys.filter((k) => k.includes(busy.toBase58())).length;
       assert.equal(wastedSims, 0, "no tag-8 simulation the engine refuses with 21");
       assert.deepEqual(r.closed, [clean.toBase58()], "the empty portfolio behind it closes this cycle (slot not consumed)");
-      assert.ok(!r.remaining.some((x) => x.portfolio === busy.toBase58()), "not picked as 'empty, close now'");
+      assert.ok(!r.closed.includes(busy.toBase58()), "not picked as 'empty, close now'");
+    });
+
+    it(`keeper-fu-1206: a receipt-only portfolio with ${name} shows up in remaining with the reason (not silently dropped), no tag 8`, async () => {
+      const busy = PF();
+      const c = cconn([{ pubkey: busy, data: mk(receiptOnly()) }], () => ({ err: { InstructionError: [1, { Custom: 21 }] } }));
+      const r = await closeFinalizedReceiptPortfolios(c.conn, KEEPER, SOL, false, CUCFG);
+      assert.equal(c.calls.simKeys.filter((k) => k.includes(busy.toBase58())).length, 0, "no tag-8 simulation");
+      assert.equal(c.calls.sent.length, 0, "no tag-8 send");
+      assert.deepEqual(r.closed, []);
+      assert.deepEqual(r.failed, []);
+      const w = r.remaining.filter((x) => x.portfolio === busy.toBase58());
+      assert.equal(w.length, 1, "visible in remaining exactly once");
+      assert.match(w[0].reason, /receipt-only but not engine-empty/);
+      assert.match(w[0].reason, /fee credits|source domain/);
     });
   }
 });

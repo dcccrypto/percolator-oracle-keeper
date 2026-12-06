@@ -1059,7 +1059,18 @@ export async function closeFinalizedReceiptPortfolios(
   }
   const targets = accs.filter((a) => {
     const d = new Uint8Array(a.account.data);
-    if (!isFinalizedReceiptOnly(d)) return false;
+    if (!isFinalizedReceiptOnly(d)) {
+      // keeper-fu-1206 (#529 follow-up): receipt-only and claim-free but not engine-empty (C-13): no tag 8
+      // (refused 21), but report it so the log says why the market is not terminal-flat.
+      if (d.length >= RESOLVED_RECEIPT_ACCOUNT_OFF_P3 + RESOLVED_RECEIPT_LEN_P3 && !decodeResolvedPayoutReceiptP3(d).open) {
+        const p = parsePortfolioV17(d);
+        if (p.capital === 0n && p.pnl === 0n && p.reservedPnl === 0n && p.cancelDepositEscrow === 0n && !p.legs.some((l) => l.active)
+          && pdaOwnerKind(p.owner, market, cfg) !== "lp-registry") {
+          out.remaining.push({ portfolio: a.pubkey.toBase58(), reason: `receipt-only but not engine-empty (fee credits ${p.feeCredits} / occupied source domain ${p.sourceDomains.some(sourceDomainOccupied)}): tag 8 not attempted (engine refuses 21)` });
+        }
+      }
+      return false;
+    }
     return pdaOwnerKind(parsePortfolioV17(d).owner, market, cfg) !== "lp-registry";
   });
   if (targets.length === 0) return out;
