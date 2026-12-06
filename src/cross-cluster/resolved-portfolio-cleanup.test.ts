@@ -514,6 +514,15 @@ describe("wind-down: cleanup runs before stake tag 29", () => {
     assert.deepEqual(r.outcome.events ?? [], []);
   });
 
+  it("C-08: EMPTY escrowed (no receipt) WITHIN grace, tag 8 would succeed: still not closed (no SEND), B12 says grace", async () => {
+    const w = wconn(1n, { err: null }, true, emptyPortfolio(nftEscrowAuthority(NFT)), IN_GRACE.nowSlot);
+    const r = await windDownOnce(w.conn, KEEPER, TEXTIT.toBase58(), false, TCFG, new TerminalInsuranceState());
+    assert.ok(!w.order.includes("SEND"), `nothing sent inside the grace: ${w.order.join(" ")}`);
+    assert.equal(r.outcome.kind, "blocked");
+    assert.match((r.outcome as { reason: string }).reason, /grace period, 1 slots left/);
+    assert.deepEqual(r.outcome.events ?? [], []);
+  });
+
   it("C-7: a chunked close that progressed but is not done -> 'in progress' (skipped), NOT the B12 blocked alert", async () => {
     const w = wconn(1n, { err: { InstructionError: [1, { Custom: 61 }] } }, true);
     const base = w.conn.simulateTransaction.bind(w.conn);
@@ -760,9 +769,49 @@ describe("audit-1205 C-13: receipt-only close predicate matches the engine's emp
       const wastedSims = c.calls.simKeys.filter((k) => k.includes(busy.toBase58())).length;
       assert.equal(wastedSims, 0, "no tag-8 simulation the engine refuses with 21");
       assert.deepEqual(r.closed, [clean.toBase58()], "the empty portfolio behind it closes this cycle (slot not consumed)");
-      assert.ok(!r.remaining.some((x) => x.portfolio === busy.toBase58()), "not picked as 'empty, close now'");
+      assert.ok(!r.closed.includes(busy.toBase58()), "not picked as 'empty, close now'");
+    });
+
+    it(`keeper-fu-1206: a receipt-only portfolio with ${name} shows up in remaining with the reason (not silently dropped), no tag 8`, async () => {
+      const busy = PF();
+      const c = cconn([{ pubkey: busy, data: mk(receiptOnly()) }], () => ({ err: { InstructionError: [1, { Custom: 21 }] } }));
+      const r = await closeFinalizedReceiptPortfolios(c.conn, KEEPER, SOL, false, CUCFG);
+      assert.equal(c.calls.simKeys.filter((k) => k.includes(busy.toBase58())).length, 0, "no tag-8 simulation");
+      assert.equal(c.calls.sent.length, 0, "no tag-8 send");
+      assert.deepEqual(r.closed, []);
+      assert.deepEqual(r.failed, []);
+      const w = r.remaining.filter((x) => x.portfolio === busy.toBase58());
+      assert.equal(w.length, 1, "visible in remaining exactly once");
+      assert.match(w[0].reason, /receipt-only but not engine-empty/);
+      assert.match(w[0].reason, /fee credits|source domain/);
     });
   }
+});
+
+describe("audit-1205 C-08: an EMPTY NFT-escrowed portfolio with NO receipt keeps the holder grace (not closed by the receipt-only pass)", () => {
+  it("closeFinalizedReceiptPortfolios leaves an escrowed present==0 portfolio to the graced path: no tag-8 sim, not closed", async () => {
+    const escrow = nftEscrowAuthority(NFT);
+    const pf = PF();
+    const data = emptyPortfolio(escrow); // receipt present 0
+    assert.equal(data[RESOLVED_RECEIPT_OFF + 64], 0);
+    const c = cconn([{ pubkey: pf, data }], () => ({ err: null }));
+    const r = await closeFinalizedReceiptPortfolios(c.conn, KEEPER, SOL, false, CUCFG);
+    assert.equal(c.calls.simKeys.filter((k) => k.includes(pf.toBase58())).length, 0, "no tag-8 simulation");
+    assert.equal(c.calls.sent.length, 0);
+    assert.deepEqual(r.closed, []);
+    assert.deepEqual(r.failed, []);
+  });
+  it("still closes an escrowed portfolio whose receipt is present && finalized (holder already paid), and a wallet-owned present==0 one", async () => {
+    const escrow = nftEscrowAuthority(NFT);
+    const paid = PF();
+    const wallet = PF();
+    const d = emptyPortfolio(escrow);
+    d[RESOLVED_RECEIPT_OFF + 64] = 1;
+    d[RESOLVED_RECEIPT_OFF + 65] = 1;
+    const c = cconn([{ pubkey: paid, data: d }, { pubkey: wallet, data: emptyPortfolio(WALLET) }], () => ({ err: null }));
+    const r = await closeFinalizedReceiptPortfolios(c.conn, KEEPER, SOL, false, CUCFG);
+    assert.deepEqual(r.closed.sort(), [paid.toBase58(), wallet.toBase58()].sort());
+  });
 });
 
 describe("audit-1205 C-12: the pass's blockhash is refreshed, and refetched on BlockhashNotFound", () => {
