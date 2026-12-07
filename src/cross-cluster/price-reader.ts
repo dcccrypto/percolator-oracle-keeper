@@ -291,10 +291,20 @@ const slotWatermarks = new Map<string, number>();
 const consecutiveMinSlotFailures = new Map<string, number>();
 const MAX_CONSECUTIVE_MIN_SLOT_FAILURES = 3;
 
+/**
+ * Per-endpoint count of accepted reads (and watermark drops). An attempt records it when it starts; a min-slot failure
+ * counts toward the poisoned-watermark reset only if nothing was accepted while that attempt was in flight. Otherwise
+ * the failure was judged against an older watermark than the one now proven good, and three such stale failures from
+ * concurrent reads would drop a fresh watermark and let an old slot through (#269 B).
+ */
+const watermarkEpochs = new Map<string, number>();
+const bumpEpoch = (key: string) => watermarkEpochs.set(key, (watermarkEpochs.get(key) ?? 0) + 1);
+
 /** Test hook: forget every endpoint's watermark. */
 export function resetSlotWatermarksForTests(): void {
   slotWatermarks.clear();
   consecutiveMinSlotFailures.clear();
+  watermarkEpochs.clear();
 }
 
 function isMinContextSlotError(err: unknown): boolean {
@@ -329,6 +339,7 @@ export async function readAtWatermark<T>(
   const key = conn.rpcEndpoint;
   for (let attempt = 0; ; attempt++) {
     const watermark = slotWatermarks.get(key);
+    const epoch = watermarkEpochs.get(key) ?? 0;
     try {
       const res = await read(watermark);
       // ENFORCE client-side too: a provider that silently ignores
@@ -340,13 +351,22 @@ export async function readAtWatermark<T>(
           `Minimum context slot has not been reached (served ${res.context.slot} < watermark ${watermark})`,
         );
       }
-      // Re-read at set time: two concurrent reads may resolve out of order and
-      // the later .set must not lower the mark the earlier one just raised.
+      // Re-check against the watermark NOW: a concurrent read may have raised it
+      // while this one was in flight. Returning this response would hand the
+      // caller an older slot than one already accepted (#269 A), so it is
+      // rejected the same way and the retry re-reads at the current watermark.
+      // This also keeps the stored watermark from ever being lowered.
       const current = slotWatermarks.get(key);
+      if (current !== undefined && res.context.slot < current) {
+        throw new Error(
+          `Minimum context slot has not been reached (served ${res.context.slot} < watermark ${current}, raised by a concurrent read)`,
+        );
+      }
       if (current === undefined || res.context.slot > current) {
         slotWatermarks.set(key, res.context.slot);
       }
       consecutiveMinSlotFailures.delete(key);
+      bumpEpoch(key);
       return res.value;
     } catch (err) {
       if (isMinContextSlotError(err) && attempt < MIN_SLOT_RETRIES - 1) {
@@ -357,7 +377,8 @@ export async function readAtWatermark<T>(
         await new Promise((r) => setTimeout(r, MIN_SLOT_RETRY_DELAY_MS));
         continue;
       }
-      if (isMinContextSlotError(err)) {
+      // Only a failure judged against the newest accepted state counts (see watermarkEpochs).
+      if (isMinContextSlotError(err) && (watermarkEpochs.get(key) ?? 0) === epoch) {
         const fails = (consecutiveMinSlotFailures.get(key) ?? 0) + 1;
         consecutiveMinSlotFailures.set(key, fails);
         if (fails >= MAX_CONSECUTIVE_MIN_SLOT_FAILURES) {
@@ -368,6 +389,7 @@ export async function readAtWatermark<T>(
           );
           slotWatermarks.delete(key);
           consecutiveMinSlotFailures.delete(key);
+          bumpEpoch(key);
         }
       }
       throw err;
