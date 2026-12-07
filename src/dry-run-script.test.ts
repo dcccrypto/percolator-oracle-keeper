@@ -82,7 +82,7 @@ let n = 0;
 async function runDryRun(registry: object | undefined): Promise<string> {
   const regPath = join(tmp, `registry-${n++}.json`);
   if (registry !== undefined) writeFileSync(regPath, JSON.stringify(registry));
-  const env = { ...process.env, HELIUS_MAINNET_RPC_URL: rpcUrl, REGISTRY_PATH: regPath };
+  const env: NodeJS.ProcessEnv = { ...process.env, HELIUS_MAINNET_RPC_URL: rpcUrl, REGISTRY_PATH: regPath };
   delete env.MAINNET_RPC_URL;
   const child = spawn(process.execPath, ["--import", "tsx/esm", "src/dry-run.ts"], { env });
   let out = "";
