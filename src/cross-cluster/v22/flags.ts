@@ -27,6 +27,9 @@
  *   KEEPER_V22_DUST_SWEEP         tag 118 (OFF by default, own flag; band markets only)
  *   KEEPER_V22_ADL_WIND_DOWN      tag 104 AdlWindDown on close-only v2.2 assets (OFF by default, own flag; v22/adl-wind-down.ts): arm the episode,
  *                                 then force-close the reduce-only side's legs at the mark once the program says the bound expired
+ *   KEEPER_V22_RECOVERY_EXIT      tags 64 / 130 / 5 / 45 on RECOVERY assets of a Live v2.2 market (OFF by default, own flag; v22/recovery-exit.ts): after
+ *                                 last_good_oracle_slot + force_close_delay_slots, pair-close at the frozen mark (64), single-close the residue (130,
+ *                                 window max(delay,10)), crank retained zero-basis obligation legs (5), then FinalizeResetSide (45)
  *   KEEPER_V22_G9                 tag 111 propose -> wait 9,000 slots -> draw, and restore
  *   KEEPER_V22_G9_DRY_RUN         default ON: G9 logs only until this is set to "off" explicitly
  *   KEEPER_V22_G9_ALLOW_ANY_ORACLE_MODE  "on" skips the Hybrid-only gate (devnet testing; a mainnet wrapper refuses anyway)
@@ -137,6 +140,8 @@ export interface V22Flags {
   rentCadenceSlots: number;
   dustSweep: boolean;
   adlWindDown: boolean;
+  /** Recovery-asset exits (tags 64 / 130 / 5 / 45, v22/recovery-exit.ts). DEFAULT OFF like every other v2.2 sender. */
+  recoveryExit: boolean;
   g9: boolean;
   g9DryRun: boolean;
   g9AllowAnyOracleMode: boolean;
@@ -254,7 +259,7 @@ const U64_MAX = (1n << 64n) - 1n;
 /** Every v2.2 flag at its default (OFF; G9 dry-run ON; the lone LP crank ON = today). */
 export const V22_FLAG_DEFAULTS: V22Flags = {
   enabled: false, dryRun: false, tickMs: 20_000, feeCrankBond: false, sweep: false, liquidate: false, liquidatePadBps: 500, liquidateMaxPerTx: 4, liquidateMatchVaultLp: false, pairing: "prefer", holdingRent: false,
-  rentCadenceSlots: 9_000, dustSweep: false, adlWindDown: false, g9: false, g9DryRun: true, g9AllowAnyOracleMode: false, g9DrawCapAtoms: U64_MAX,
+  rentCadenceSlots: 9_000, dustSweep: false, adlWindDown: false, recoveryExit: false, g9: false, g9DryRun: true, g9AllowAnyOracleMode: false, g9DrawCapAtoms: U64_MAX,
   stakeSync: false, stakeSyncIntervalMs: 60_000, stakeCommitTarget: false, earnExit: false, loneLpCrank: true, mainnetBuild: false, lpMaxUnsettledMs: 300_000, lifecycle: LIFECYCLE_DEFAULTS,
 };
 
@@ -295,6 +300,7 @@ export function v22FlagsFromEnv(env: Env = process.env): V22Flags {
     rentCadenceSlots: posInt(env, "KEEPER_V22_RENT_CADENCE_SLOTS", 9_000),
     dustSweep: parseFlag(env, "KEEPER_V22_DUST_SWEEP", false),
     adlWindDown: parseFlag(env, "KEEPER_V22_ADL_WIND_DOWN", false),
+    recoveryExit: parseFlag(env, "KEEPER_V22_RECOVERY_EXIT", false),
     g9: parseFlag(env, "KEEPER_V22_G9", false),
     // default ON: only an explicit off arms real G9 sends
     g9DryRun: parseFlag(env, "KEEPER_V22_G9_DRY_RUN", true),
@@ -328,6 +334,7 @@ export function describeV22Flags(f: V22Flags): Record<string, string | number | 
     rentCadenceSlots: f.rentCadenceSlots,
     dustSweep: f.dustSweep,
     adlWindDown: f.adlWindDown,
+    recoveryExit: f.recoveryExit,
     g9: f.g9,
     g9DryRun: f.g9DryRun,
     stakeSync: f.stakeSync,
