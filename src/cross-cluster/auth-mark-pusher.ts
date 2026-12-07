@@ -173,6 +173,14 @@ export async function fetchOracleAuthority(
               `skipping (update MARKET_GROUP_OFF_BY_VERSION in wrapper-market-group-offset.ts)`,
           );
           return null;
+        case "unrecognized-length":
+          // VERSION 19 is two sizes (4,059 B variant B / 4,107 B variant D, by length). Any other length: FAIL LOUD.
+          console.warn(
+            `[pusher] ${marketAddress.slice(0, 8)}… VERSION=${groupOffResult.version} account length ` +
+              `${groupOffResult.length} is neither a variant-B (4,059 B) nor a variant-D (4,107 B) market layout — ` +
+              `oracle_authority offset unknown, skipping (update market-layout-v22d.ts / wrapper-market-group-offset.ts)`,
+          );
+          return null;
       }
     }
 

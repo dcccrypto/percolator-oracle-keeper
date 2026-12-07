@@ -1,0 +1,13 @@
+# offset_of! / size_of probe of the v2.2 engine structs behind the 4,107-byte market layout (variant D).
+# Output -> src/test-fixtures/v22d-rust-offsets.json (pinned by src/market-layout-v22d.test.ts). See README.md.
+[package]
+name = "v22d-layout-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# A checkout of dcccrypto/percolator at the engine the wrapper builds with (feat/v22-engine-rc23-2026-10-22).
+percolator = { path = "../../../percolator", features = ["fork-facade"] }
+
+[workspace]
