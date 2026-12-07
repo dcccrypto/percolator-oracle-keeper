@@ -867,22 +867,22 @@ describe("HOLDER JOB (KEEPER_LEV_HOLDER_JOB)", () => {
     assert.equal(h.k.stats.holderRuns, 2);
   });
 
-  it("holderTick: a malformed marketAddress in the middle is skipped with one log line; the markets after it still run", async () => {
+  it("holderTick: a malformed marketAddress is skipped with one log line, leaves no state, and the market after it still runs", async () => {
     const g = holderWorld();
     const c = levConn({ accounts: g.accounts, largest: g.largest, supply: SUPPLY });
     let now = 1_000;
     const { k, logs } = keeperOf(c.conn, cfg({ holderJob: true, holderIntervalMs: 3_600_000 }), { now: () => now });
-    const good = g.market.toBase58();
+    // the bad address comes FIRST and the only good market after it, so a throw on the bad one would starve the good one
     const mk = [
-      { marketAddress: good, label: "G1" },
       { marketAddress: "not-a-base58-key!!", label: "BAD" },
-      { marketAddress: good, label: "G3" },
+      { marketAddress: g.market.toBase58(), label: "G" },
     ];
     await k.holderTick(mk); // first sight: staggers
     now += 600_001;
     await k.holderTick(mk);
-    assert.ok(k.stats.holderRuns >= 1, "the market after the bad one still ran");
+    assert.equal(k.stats.holderRuns, 1, "the market after the bad one ran");
     assert.equal(logs.filter((l) => l.includes("BAD") && l.includes("bad market address")).length, 1);
+    assert.equal((k as unknown as { st: Map<string, unknown> }).st.has("not-a-base58-key!!"), false, "no per-market state for a bad address");
     now += 600_001;
     await k.holderTick(mk);
     assert.equal(logs.filter((l) => l.includes("BAD") && l.includes("bad market address")).length, 1, "logged once per bad address, not every tick");

@@ -459,21 +459,25 @@ export class LevGuardKeeper {
     if (!this.d.config.holderJob) return;
     const t = this.now();
     for (const mk of markets) {
-      const s = this.m(mk.marketAddress);
-      if (s.holderInflight) continue;
-      if (s.nextHolderAtMs === 0) {
-        // stagger: spread first runs across the interval by the key's first bytes
-        let first: number;
+      // Validate the address before creating per-market state (only when the stagger needs it): a malformed address must not
+      // stop the markets after it, and must not leave a permanent state entry. Skip it, log once per bad address.
+      const existing = this.st.get(mk.marketAddress);
+      let first = -1;
+      if (!existing || existing.nextHolderAtMs === 0) {
         try {
           first = new PublicKey(mk.marketAddress).toBytes()[1];
         } catch {
-          // a malformed address must not stop the markets after it; skip it, log once per bad address
           if (!this.badHolderKeys.has(mk.marketAddress)) {
             this.badHolderKeys.add(mk.marketAddress);
             this.log(`[lev-guard][holder] ${mk.label}: bad market address, skipped`);
           }
           continue;
         }
+      }
+      const s = this.m(mk.marketAddress);
+      if (s.holderInflight) continue;
+      if (s.nextHolderAtMs === 0) {
+        // stagger: spread first runs across the interval by the key's first bytes (validated above)
         const off = Number(first) / 256;
         s.nextHolderAtMs = t + Math.floor(off * Math.min(this.d.config.holderIntervalMs, 600_000));
       }
