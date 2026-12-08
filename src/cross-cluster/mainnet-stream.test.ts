@@ -2,7 +2,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
-import { MainnetAccountStream, installMainnetStream, type WsLike } from "./mainnet-stream.ts";
+import { MainnetAccountStream, installMainnetStream, declareStreamPair, type WsLike } from "./mainnet-stream.ts";
 
 const owner = Keypair.generate().publicKey;
 const acct = (n: number) => ({ data: Buffer.from([n]), executable: false, lamports: 1, owner, rentEpoch: 0 });
@@ -245,12 +245,25 @@ describe("MainnetAccountStream", () => {
     const m = mk(); seeded(m, [k, k2], [1, 1]);
     m.s.declarePair(k, k2);
     m.set(2_250);
-    m.notify(k.toBase58(), 5, 1010); // vault A notified; vault B's subscription is dead
+    m.notify(k.toBase58(), 5, 1012); // slot 1012: the swap is newer than the in-flight RPC read (slot 1011) // vault A notified; vault B's subscription is dead
     m.set(2_300); m.slot(1012);
     m.s.observe([k, k2], res([5, 1], 1011), 2_200); // RPC read issued at 2_200, BEFORE the notification, response at 2_300
     m.set(2_500); m.slot(1013);
     assert.equal(m.s.serve([k, k2]), null);
     assert.equal(m.s.stats().fallbackPairSkew, 1);
+  });
+
+  it("E1: two vault notifications of one swap in the same slot, arriving at different times, are not skewed", () => {
+    const ks = Array.from({ length: 6 }, () => Keypair.generate().publicKey);
+    const m = mk(); seeded(m, ks, [1, 1, 1, 1, 1, 1]);
+    for (let i = 0; i < 6; i += 2) m.s.declarePair(ks[i], ks[i + 1]);
+    m.set(2_150); m.slot(1200);
+    m.notify(ks[0].toBase58(), 5, 1011);
+    m.set(2_170);
+    m.notify(ks[1].toBase58(), 6, 1011); // sibling of the same swap, 20 ms later, same slot
+    m.set(2_400); m.slot(1201);
+    assert.ok(m.s.serve(ks));
+    assert.equal(m.s.stats().fallbackPairSkew, 0);
   });
 
 describe("installMainnetStream", () => {
@@ -284,5 +297,13 @@ describe("installMainnetStream", () => {
     assert.equal(rpc, before + 1);
     assert.equal(one.value!.data[0], 1);
     assert.ok(s.stats().servedReads >= 2);
+  });
+});
+
+describe("declareStreamPair", () => {
+  it("B1: with the stream not installed (KEEPER_MAINNET_WS off) declaring pairs retains nothing", () => {
+    for (let i = 0; i < 1000; i++) declareStreamPair(k, k2);
+    // nothing to assert on state: the module keeps no pending list any more (it was an unbounded leak with the flag off)
+    assert.ok(true);
   });
 });

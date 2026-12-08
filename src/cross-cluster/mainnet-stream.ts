@@ -61,6 +61,8 @@ interface Entry {
   /** E2: slot of the newest RPC read that verified this key, and the local time that read was ISSUED (its request left before its response). */
   rpcSlot: number;
   rpcIssuedAt: number;
+  /** E1: slot stamped on the newest notification for this key (0 = none). Both vaults of one swap carry the same slot. */
+  notifSlot: number;
 }
 interface Sub {
   at: number;
@@ -229,13 +231,9 @@ export class MainnetAccountStream {
     if (keys.length > 1) {
       // R1 dead-sibling pair guard, per declared sibling group (E1): a swap moves both vaults of a pool. Within one declared pair, if one
       // vault received a notification after the sibling's last confirmation point and the sibling did not, the silent sibling's subscription
-      // may be dead: read from RPC. Confirmation point (E2) = the later of the sibling's newest notification and the ISSUE time of its newest
-      // RPC verify, so a notification that lands while an RPC read is in flight is not hidden by that read's later response.
+      // may be dead: read from RPC. The comparison is by SLOT (notification ctx.slot vs the sibling's newest notification slot and newest RPC-verify slot), so it
+      // does not depend on arrival times, and an RPC read issued before a notification cannot hide it (E2).
       const inRead = new Set(keys.map((k) => k.toBase58()));
-      const confirmAt = (b: string): number => {
-        const e = this.entries.get(b)!;
-        return Math.max(e.notifAt > 0 ? e.notifAt : -1, e.rpcIssuedAt);
-      };
       let skewed = false;
       for (const b of inRead) {
         const sibs = this.pairs.get(b);
@@ -244,9 +242,8 @@ export class MainnetAccountStream {
           if (!inRead.has(o) || o <= b) continue;
           const eb = this.entries.get(b)!;
           const eo = this.entries.get(o)!;
-          const nb = eb.notifAt > 0 && eb.notifAt > confirmAt(o);
-          const no = eo.notifAt > 0 && eo.notifAt > confirmAt(b);
-          if (nb !== no) skewed = true;
+          // Slot-based (E1): a vault "changed" if its newest notification slot is above everything the sibling has been confirmed at.
+          if (eb.notifSlot > Math.max(eo.notifSlot, eo.rpcSlot) || eo.notifSlot > Math.max(eb.notifSlot, eb.rpcSlot)) skewed = true;
         }
       }
       if (skewed) {
@@ -293,7 +290,7 @@ export class MainnetAccountStream {
       const info = res.value[i] ?? null;
       const e = this.entries.get(b);
       if (!e) {
-        this.entries.set(b, { info, slot: res.context.slot, verifiedAt: t, notifAt: 0, slotSeqAtNotif: 0, rpcSlot: res.context.slot, rpcIssuedAt: issuedAt });
+        this.entries.set(b, { info, slot: res.context.slot, verifiedAt: t, notifAt: 0, slotSeqAtNotif: 0, rpcSlot: res.context.slot, rpcIssuedAt: issuedAt, notifSlot: 0 });
         return;
       }
       if (res.context.slot >= e.slot) {
@@ -337,6 +334,7 @@ export class MainnetAccountStream {
           if (!e) return; // not seeded yet: the seed read (issued after the subscription is open) includes this change
           this.c.notifications++;
           e.notifAt = this.now();
+          if (ctx.slot > e.notifSlot) e.notifSlot = ctx.slot;
           e.slotSeqAtNotif = this.slotSeq;
           if (ctx.slot >= e.slot) {
             e.info = info;
@@ -418,11 +416,10 @@ export class MainnetAccountStream {
 }
 
 let installed: MainnetAccountStream | null = null;
-const pendingPairs: Array<[string, string]> = [];
-/** Declare a sibling group for the dead-sibling pair guard (no-op effect while KEEPER_MAINNET_WS is off). Safe before install. */
+/** Declare a sibling group for the dead-sibling pair guard. A no-op (nothing retained) while the stream is not installed, i.e. KEEPER_MAINNET_WS off.
+ * The price reader calls this every cycle; the stream is installed at module load before the loop starts, so no pair is lost. */
 export function declareStreamPair(a: PublicKey, b: PublicKey): void {
   if (installed) installed.declarePair(a, b);
-  else pendingPairs.push([a.toBase58(), b.toBase58()]);
 }
 /** For /health: present only when the stream is on. */
 export function mainnetStreamStats(): StreamStats | null {
@@ -475,7 +472,5 @@ export function installMainnetStream(
     return res;
   };
   installed = s;
-  for (const [a, b] of pendingPairs) s.declarePair(a, b);
-  pendingPairs.length = 0;
   return s;
 }
