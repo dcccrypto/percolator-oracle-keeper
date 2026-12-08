@@ -64,6 +64,9 @@ import { mainnetStreamStats } from "./mainnet-stream.ts";
 /** KEEPER_PUSH_GATE=on: event-driven push (move >= KEEPER_PUSH_GATE_MIN_MOVE_BPS, aligned heartbeat every KEEPER_PUSH_GATE_HEARTBEAT_MS). Default OFF = every cycle pushes, exactly as before. */
 const pushGateCfg = pushGateConfigFromEnv();
 const pushGate = pushGateCfg ? new PushGate(pushGateCfg) : null;
+/** Gate deadline refresh: re-read a market's deadline when the cached one is older than this (well inside DEADLINE_FRESH_MS = 30 s). */
+const GATE_DEADLINE_REFRESH_MS = 15_000;
+const GATE_DEADLINE_WAIT_MS = 400;
 if (pushGate) console.log(`[keeper] push gate ON: min move ${pushGateCfg!.minMoveBps} bps, heartbeat ${pushGateCfg!.heartbeatMs} ms`);
 import type { PriceUnit } from "./multi-asset.ts";
 import { pushGenerationKey, startGenerationRead } from "./auth-mark-pusher.ts";
@@ -1620,6 +1623,16 @@ async function runCycle(
       pushGate.reconcile(gateNow, (gk) => pushEvidence(gk).landed);
     }
     // Unknown or stale deadline counts as urgent (the module's protective default): only a deadline we KNOW is not close may be gated.
+    // Steady state leaves most deadlines uncached (the priming read is empty once pools are primed, the cranker is off or has no LP
+    // portfolio), which would make every unit urgent and the gate a no-op. So refresh, in ONE batched devnet read, only the gate
+    // candidates whose cached deadline is missing or older than GATE_DEADLINE_REFRESH_MS, and await it at most GATE_DEADLINE_WAIT_MS so a
+    // slow read never delays a push (the result is then used by the next cycle; until then the unit stays urgent = pushed).
+    if (pushGate) {
+      const stale = [...new Set(pushes.filter((p) => getPushDeadline(p.marketAddress, gateNow, GATE_DEADLINE_REFRESH_MS) === undefined).map((p) => p.marketAddress))];
+      if (stale.length > 0) {
+        await Promise.race([refreshPushDeadlines(devnetConn, stale, gateNow), new Promise<void>((r) => setTimeout(r, GATE_DEADLINE_WAIT_MS))]);
+      }
+    }
     const kept = pushGate.select(pushes, gateNow, (p) => {
       const d = getPushDeadline(p.marketAddress, gateNow, DEADLINE_FRESH_MS);
       return d === undefined || d.urgent === true;
