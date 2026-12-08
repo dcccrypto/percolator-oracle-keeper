@@ -14,6 +14,13 @@ export interface PushGateConfig {
   minMoveBps: number;
   /** Always push when this long has passed since the last push (staleness bound). */
   heartbeatMs: number;
+  /**
+   * Heartbeat slack: a heartbeat is due once `heartbeatMs - slackMs` has passed. Without it a cycle that lands just short of the
+   * heartbeat waits a whole extra cycle, so the real gap is quantised UP to the next cycle boundary.
+   */
+  slackMs?: number;
+  /** A push we sent but have not seen land counts as the gate state for this long; after it the unit is due again. */
+  graceMs?: number;
 }
 
 export interface PushGateState {
@@ -25,7 +32,7 @@ export type PushReason = "first" | "move" | "heartbeat" | "skip";
 
 export function decidePush(state: PushGateState, priceE6: bigint, nowMs: number, cfg: PushGateConfig): PushReason {
   if (state.lastPushedE6 === null || state.lastPushMs === null) return "first";
-  if (nowMs - state.lastPushMs >= cfg.heartbeatMs) return "heartbeat";
+  if (nowMs - state.lastPushMs + (cfg.slackMs ?? 0) >= cfg.heartbeatMs) return "heartbeat";
   const last = state.lastPushedE6;
   if (last <= 0n) return priceE6 === last ? "skip" : "move";
   const diff = priceE6 > last ? priceE6 - last : last - priceE6;
@@ -71,22 +78,34 @@ export function createTtlSingleFlight<T>(fetch: () => Promise<T>, ttlMs: number,
 // ───────────────────────── wiring (flags, default OFF) ─────────────────────────
 
 /** Bounds: the gate may never widen the on-chain mark gap past what the fail-closed deadlines tolerate (push-deadline.ts). */
-export const PUSH_GATE_MAX_HEARTBEAT_MS = 60_000;
+export const PUSH_GATE_MAX_HEARTBEAT_MS = 30_000;
+export const PUSH_GATE_DEFAULT_HEARTBEAT_MS = 10_000;
+export const PUSH_GATE_DEFAULT_SLACK_MS = 500;
+export const PUSH_GATE_DEFAULT_GRACE_MS = 8_000;
 
 export interface PushGateEnv {
   KEEPER_PUSH_GATE?: string;
   KEEPER_PUSH_GATE_MIN_MOVE_BPS?: string;
   KEEPER_PUSH_GATE_HEARTBEAT_MS?: string;
+  KEEPER_PUSH_GATE_SLACK_MS?: string;
+  KEEPER_PUSH_GATE_GRACE_MS?: string;
 }
 
-/** `KEEPER_PUSH_GATE=on` enables it. Defaults: 10 bps, 30 s heartbeat (v22-perf-plan L1). Bad numbers fall back to the defaults; the heartbeat is clamped to [1 s, 60 s]. */
+/**
+ * `KEEPER_PUSH_GATE=on` enables it. Defaults: 10 bps move trigger, 10 s heartbeat, 0.5 s heartbeat slack, 8 s landing grace.
+ * Bad numbers fall back to the defaults; the heartbeat is clamped to [1 s, 30 s].
+ */
 export function pushGateConfigFromEnv(env: PushGateEnv = process.env): PushGateConfig | null {
   if ((env.KEEPER_PUSH_GATE ?? "off").toLowerCase() !== "on") return null;
   const bps = Number(env.KEEPER_PUSH_GATE_MIN_MOVE_BPS ?? 10);
-  const hb = Number(env.KEEPER_PUSH_GATE_HEARTBEAT_MS ?? 30_000);
+  const hb = Number(env.KEEPER_PUSH_GATE_HEARTBEAT_MS ?? PUSH_GATE_DEFAULT_HEARTBEAT_MS);
+  const sl = Number(env.KEEPER_PUSH_GATE_SLACK_MS ?? PUSH_GATE_DEFAULT_SLACK_MS);
+  const gr = Number(env.KEEPER_PUSH_GATE_GRACE_MS ?? PUSH_GATE_DEFAULT_GRACE_MS);
   const minMoveBps = Number.isFinite(bps) && bps >= 0 ? bps : 10;
-  const heartbeatMs = Math.min(PUSH_GATE_MAX_HEARTBEAT_MS, Math.max(1_000, Number.isFinite(hb) ? hb : 30_000));
-  return { minMoveBps, heartbeatMs };
+  const heartbeatMs = Math.min(PUSH_GATE_MAX_HEARTBEAT_MS, Math.max(1_000, Number.isFinite(hb) ? hb : PUSH_GATE_DEFAULT_HEARTBEAT_MS));
+  const slackMs = Math.min(heartbeatMs / 2, Math.max(0, Number.isFinite(sl) ? sl : PUSH_GATE_DEFAULT_SLACK_MS));
+  const graceMs = Math.min(60_000, Math.max(2_000, Number.isFinite(gr) ? gr : PUSH_GATE_DEFAULT_GRACE_MS));
+  return { minMoveBps, heartbeatMs, slackMs, graceMs };
 }
 
 export interface GateCandidate {
@@ -102,21 +121,39 @@ export interface GateCandidate {
  *  - if ANY gated unit is due for its first push or heartbeat, every gated unit is sent (one aligned, batched heartbeat);
  *  - otherwise only the units whose price moved >= minMoveBps;
  *  - a unit whose fail-closed deadline is known to be close (`urgent`) is always sent.
- * `recordLanded` must be called only for pushes that actually landed, so a dropped push is retried next cycle.
+ *
+ * State is recorded only for pushes that LANDED. A send accepted by the RPC is only "pending" (`markSent`): it holds the unit for at
+ * most `graceMs` so an unchanged price is not re-sent every cycle while the confirmation (the pusher's own getSignatureStatuses
+ * read-back, `landedSeq`) is in flight; `reconcile` promotes it to the confirmed state once the chain shows our observation
+ * sequence landed, and drops it if it did not land within `graceMs`, which makes the unit due again right away. The heartbeat
+ * reference is therefore always the last push seen on chain, never one that was merely accepted by an RPC node.
  */
 export class PushGate {
   private readonly state = new Map<string, PushGateState>();
+  private readonly pending = new Map<string, { priceE6: bigint; sentAtMs: number; genKey: string; seq: bigint }>();
   skipped = 0;
   sent = 0;
+  landedConfirmed = 0;
+  unconfirmed = 0;
   constructor(readonly cfg: PushGateConfig) {}
+
+  hasPending(): boolean {
+    return this.pending.size > 0;
+  }
+
+  /** The state a decision uses: the pending (provisional) push while inside its grace window, else the last confirmed one. */
+  private effective(key: string, nowMs: number): PushGateState {
+    const p = this.pending.get(key);
+    if (p && nowMs - p.sentAtMs < (this.cfg.graceMs ?? PUSH_GATE_DEFAULT_GRACE_MS)) return { lastPushedE6: p.priceE6, lastPushMs: p.sentAtMs };
+    return this.state.get(key) ?? { lastPushedE6: null, lastPushMs: null };
+  }
 
   select<T extends GateCandidate>(pushes: T[], nowMs: number, urgent: (c: T) => boolean = () => false): T[] {
     const reasons = new Map<T, PushReason>();
     let aligned = false;
     for (const p of pushes) {
       if (p.multi || p.depth) continue;
-      const s = this.state.get(p.key) ?? { lastPushedE6: null, lastPushMs: null };
-      const r = decidePush(s, p.priceE6, nowMs, this.cfg);
+      const r = decidePush(this.effective(p.key, nowMs), p.priceE6, nowMs, this.cfg);
       reasons.set(p, r);
       if (r === "first" || r === "heartbeat") aligned = true;
     }
@@ -130,14 +167,45 @@ export class PushGate {
     return out;
   }
 
+  /** The RPC accepted this push. It is NOT recorded as landed yet. `seq` is the observation sequence we sent for `genKey`. */
+  markSent(key: string, priceE6: bigint, nowMs: number, genKey: string, seq: bigint): void {
+    this.pending.set(key, { priceE6, sentAtMs: nowMs, genKey, seq });
+  }
+
+  /** Promote pending pushes that landed (chain-confirmed sequence >= ours); drop those that did not within the grace window. */
+  reconcile(nowMs: number, landedSeq: (genKey: string) => bigint): void {
+    for (const [key, p] of [...this.pending]) {
+      if (landedSeq(p.genKey) >= p.seq) {
+        let s = this.state.get(key);
+        if (!s) this.state.set(key, (s = { lastPushedE6: null, lastPushMs: null }));
+        recordPush(s, p.priceE6, p.sentAtMs);
+        this.pending.delete(key);
+        this.landedConfirmed++;
+      } else if (nowMs - p.sentAtMs >= (this.cfg.graceMs ?? PUSH_GATE_DEFAULT_GRACE_MS)) {
+        this.pending.delete(key);
+        this.unconfirmed++;
+      }
+    }
+  }
+
+  /** Direct record (tests, and callers that already hold landed evidence). */
   recordLanded(key: string, priceE6: bigint, nowMs: number): void {
     let s = this.state.get(key);
     if (!s) this.state.set(key, (s = { lastPushedE6: null, lastPushMs: null }));
     recordPush(s, priceE6, nowMs);
+    this.pending.delete(key);
   }
 
-  stats(): { skipped: number; sent: number; minMoveBps: number; heartbeatMs: number } {
-    return { skipped: this.skipped, sent: this.sent, minMoveBps: this.cfg.minMoveBps, heartbeatMs: this.cfg.heartbeatMs };
+  stats(): { skipped: number; sent: number; minMoveBps: number; heartbeatMs: number; pending: number; landedConfirmed: number; unconfirmed: number } {
+    return {
+      skipped: this.skipped,
+      sent: this.sent,
+      minMoveBps: this.cfg.minMoveBps,
+      heartbeatMs: this.cfg.heartbeatMs,
+      pending: this.pending.size,
+      landedConfirmed: this.landedConfirmed,
+      unconfirmed: this.unconfirmed,
+    };
   }
 }
 

@@ -67,12 +67,12 @@ describe("pushGateConfigFromEnv", () => {
   it("is off by default and on only for KEEPER_PUSH_GATE=on", () => {
     assert.equal(pushGateConfigFromEnv({}), null);
     assert.equal(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "off" }), null);
-    assert.deepEqual(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on" }), { minMoveBps: 10, heartbeatMs: 30_000 });
+    assert.deepEqual(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on" }), { minMoveBps: 10, heartbeatMs: 10_000, slackMs: 500, graceMs: 8_000 });
   });
-  it("clamps the heartbeat to [1 s, 60 s] and ignores junk", () => {
-    assert.equal(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "900000" })!.heartbeatMs, 60_000);
+  it("clamps the heartbeat to [1 s, 30 s] and ignores junk", () => {
+    assert.equal(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "900000" })!.heartbeatMs, 30_000);
     assert.equal(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "5" })!.heartbeatMs, 1_000);
-    assert.deepEqual(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "x", KEEPER_PUSH_GATE_MIN_MOVE_BPS: "-3" }), { minMoveBps: 10, heartbeatMs: 30_000 });
+    assert.deepEqual(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "x", KEEPER_PUSH_GATE_MIN_MOVE_BPS: "-3" }), { minMoveBps: 10, heartbeatMs: 10_000, slackMs: 500, graceMs: 8_000 });
   });
 });
 
@@ -88,6 +88,44 @@ describe("PushGate.select", () => {
     const moved = g.select([c("A", 100_200_000n), c("B", 200_000_000n)], 10_000); // A +20 bps
     assert.deepEqual(moved.map((x) => x.key), ["A"]);
     assert.equal(g.select([c("A", 100_000_000n), c("B", 200_000_000n)], 30_000).length, 2); // heartbeat: both
+  });
+  it("a send the RPC accepted is only pending: confirmed on landing, otherwise due again after the grace window", () => {
+    const g = new PushGate({ minMoveBps: 10, heartbeatMs: 10_000, slackMs: 0, graceMs: 8_000 });
+    const landed = new Map<string, bigint>();
+    const land = (gk: string) => landed.get(gk) ?? 0n;
+    assert.equal(g.select([c("A", 100_000_000n)], 0).length, 1);
+    g.markSent("A", 100_000_000n, 0, "A", 1n);
+    // inside the grace window an unchanged price is not re-sent every cycle ...
+    g.reconcile(2_000, land);
+    assert.equal(g.select([c("A", 100_000_000n)], 2_000).length, 0);
+    assert.equal(g.stats().pending, 1);
+    // ... but a move is still pushed right away
+    assert.equal(g.select([c("A", 100_200_000n)], 2_500).length, 1);
+    // never landed: after the grace window the pending push is dropped and the unit is 'first' again (retry, not skip)
+    g.reconcile(8_000, land);
+    assert.equal(g.stats().pending, 0);
+    assert.equal(g.stats().unconfirmed, 1);
+    assert.equal(g.select([c("A", 100_000_000n)], 8_000).length, 1);
+    // sent again and this time it lands: confirmed baseline is the SENT time and price
+    g.markSent("A", 100_000_000n, 8_000, "A", 2n);
+    landed.set("A", 2n);
+    g.reconcile(9_000, land);
+    assert.equal(g.stats().landedConfirmed, 1);
+    assert.equal(g.select([c("A", 100_000_000n)], 12_000).length, 0);
+    assert.equal(g.select([c("A", 100_000_000n)], 18_000).length, 1); // heartbeat measured from the landed push
+  });
+  it("a landed sequence of ANOTHER pusher or an older nonce does not confirm our push", () => {
+    const g = new PushGate({ minMoveBps: 10, heartbeatMs: 10_000, graceMs: 8_000 });
+    g.markSent("A", 100_000_000n, 0, "A", 5n);
+    g.reconcile(1_000, () => 4n);
+    assert.equal(g.stats().landedConfirmed, 0);
+    assert.equal(g.stats().pending, 1);
+  });
+  it("heartbeat slack stops the gap being quantised up to the next cycle", () => {
+    const g = new PushGate({ minMoveBps: 10, heartbeatMs: 10_000, slackMs: 500 });
+    g.recordLanded("A", 100_000_000n, 0);
+    assert.equal(g.select([c("A", 100_000_000n)], 9_400).length, 0);
+    assert.equal(g.select([c("A", 100_000_000n)], 9_500).length, 1);
   });
   it("a push that did not land is not recorded, so it is retried", () => {
     const g = new PushGate(cfg);

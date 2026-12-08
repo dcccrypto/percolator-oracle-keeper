@@ -27,7 +27,7 @@ import type { MarkSmoother } from "./mark-smoother.ts";
 import { createTickPublisher, type TickPublisher, type TickInput } from "./tick-publisher.ts";
 import { checkCircuitBreaker, markGap, recordMarkInForce } from "../circuit-breaker.ts";
 import type { CircuitBreakerState } from "../circuit-breaker.ts";
-import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState } from "./auth-mark-pusher.ts";
+import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState, reconcilePushOutcomes, pushEvidence } from "./auth-mark-pusher.ts";
 import { evaluateBandPinExpiry, evaluateMarketPush, evaluatePushCycle, getAlertSink } from "./alerting.ts";
 import type { Alert, BandPinSample, MarketPushSample } from "./alerting.ts";
 import { getCrankRefreshHealth, getLayoutProblemCounts, isPushHeld, pruneCrankRefreshHealth } from "./refresh-coordination.ts";
@@ -59,6 +59,7 @@ import { getMarketAccrual, laggingAssets, multiAssetKey, priceUnitsOfRegistry, p
 import { DEADLINE_FRESH_MS, getOnChainTokenPriceUsd, getPushDeadline, isKnownTerminal, markTerminal, prunePushDeadlines, refreshPushDeadlines } from "./push-deadline.ts";
 import type { PushDeadline } from "./push-deadline.ts";
 import { PushGate, pushGateConfigFromEnv } from "./push-gate.ts";
+import { mainnetStreamStats } from "./mainnet-stream.ts";
 
 /** KEEPER_PUSH_GATE=on: event-driven push (move >= KEEPER_PUSH_GATE_MIN_MOVE_BPS, aligned heartbeat every KEEPER_PUSH_GATE_HEARTBEAT_MS). Default OFF = every cycle pushes, exactly as before. */
 const pushGateCfg = pushGateConfigFromEnv();
@@ -831,6 +832,7 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
       ...(pushDepthEnabled() ? { pushDepth: true } : {}),
       // Present only with KEEPER_PUSH_GATE=on, so the flag-off payload keeps today's exact key set.
       ...(pushGate ? { pushGate: pushGate.stats() } : {}),
+      ...(mainnetStreamStats() ? { mainnetStream: mainnetStreamStats() } : {}),
       intervalMs: config.intervalMs,
       markets,
       // v2.1 (P2b), additive: `earnVaults` + `p2b`. `{}` (nothing added) unless the wrapper supports P2b.
@@ -1608,6 +1610,12 @@ async function runCycle(
   // as a cycle whose push did not land (breaker baseline stays at the last landed price, the next cycle re-evaluates).
   if (pushGate && pushes.length > 0) {
     const gateNow = Date.now();
+    if (pushGate.hasPending()) {
+      // Chain read-back of our own recent pushes (the pusher's getSignatureStatuses pass, a no-op until a push is 4 s old). A pushed
+      // price only becomes the gate's baseline once it is seen landed; one that did not land within the grace window is due again.
+      await reconcilePushOutcomes(devnetConn, gateNow);
+      pushGate.reconcile(gateNow, (gk) => pushEvidence(gk).landed);
+    }
     const kept = pushGate.select(pushes, gateNow, (p) => getPushDeadline(p.marketAddress, gateNow, DEADLINE_FRESH_MS)?.urgent === true);
     if (kept.length !== pushes.length) {
       state.cycleGated = pushes.length - kept.length;
@@ -1724,7 +1732,10 @@ async function runCycle(
           );
         }
         recordLandedPush(stat, stamp, res.signature);
-        pushGate?.recordLanded(p.marketAddress, p.priceE6, stamp);
+        if (pushGate) {
+          const gk = pushGenerationKey(p);
+          pushGate.markSent(p.marketAddress, p.priceE6, stamp, gk, pushEvidence(gk).sent);
+        }
         lifecycleLedger.recordPushLanded(p.marketAddress, stamp);
         stat.lastDepthE6 = dexPushed.has(p.marketAddress) ? null : (p.depth?.depthE6 ?? null);
         stat.lastDepthSource = dexPushed.has(p.marketAddress) ? DEPTH_SOURCE_ONCHAIN_DEX : (p.depth?.source ?? null);

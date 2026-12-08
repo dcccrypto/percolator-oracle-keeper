@@ -1016,6 +1016,11 @@ export const pushLandingStats = {
 let lastLateDuplicateLogMs = 0;
 let lateDuplicatesSinceLog = 0;
 
+/** Chain evidence for one generation key: the highest observation sequence we SENT and the highest seen LANDED OK. */
+export function pushEvidence(key: string): { sent: bigint; landed: bigint } {
+  return { sent: lastSentObservationSequence.get(key) ?? 0n, landed: landedObservationSequence.get(key) ?? 0n };
+}
+
 /** Test hook. */
 export function resetPushLandingState(): void {
   inFlightPushes.length = 0;

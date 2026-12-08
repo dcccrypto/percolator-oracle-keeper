@@ -127,6 +127,7 @@ import { LevGuardKeeper, levGuardConfigFromEnv, levGuardDryRunDecision, levGuard
 import { setLevGuardHealthProvider } from "./cross-cluster/v22/health.ts";
 import { countingFetch } from "./cross-cluster/rpc-metrics.ts";
 import { installReadCache } from "./cross-cluster/push-gate.ts";
+import { installMainnetStream } from "./cross-cluster/mainnet-stream.ts";
 import { failoverFromEnv, parseFallbackUrls } from "./rpc-failover.ts";
 import { readHealth, recordLaunch, restartConfig } from "./restart-escalation.ts";
 
@@ -773,6 +774,14 @@ if (SUPABASE_URL && SUPABASE_ANON_KEY) {
 // and a restart right after a re-seed reintroduces exactly the kind of
 // boot-time gap D5/D1 exist to close.
 // Flag on only: one boot warning per stablecoin row already in the registry (kept, never evicted).
+// KEEPER_MAINNET_WS=on (default off): serve mainnet pool reads from a websocket account stream (mainnet-stream.ts). The websocket
+// Connection is used only for subscriptions; every read the stream cannot serve safely still goes to the normal mainnet RPC.
+if ((process.env.KEEPER_MAINNET_WS ?? "off").toLowerCase() === "on") {
+  const wsUrl = process.env.KEEPER_MAINNET_WS_URL ?? "wss://api.mainnet-beta.solana.com";
+  const wsConn = new Connection("https://api.mainnet-beta.solana.com", { commitment: "confirmed", wsEndpoint: wsUrl });
+  installMainnetStream(mainnetConn, wsConn as never);
+  console.log("[keeper] mainnet websocket price stream ON (confirmed, RPC fallback)");
+}
 void warnBootStablecoinRows(registry, mainnetConn);
 void startRegistryReloadLoop(registry, {
   registryPath: REGISTRY_PATH,
