@@ -1,7 +1,7 @@
 /** Run with: node --import tsx/esm --test src/cross-cluster/push-gate.test.ts */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { decidePush, recordPush, createTtlSingleFlight, type PushGateState } from "./push-gate.ts";
+import { decidePush, recordPush, createTtlSingleFlight, PushGate, pushGateDepthEnabled, type PushGateState } from "./push-gate.ts";
 
 const cfg = { minMoveBps: 5, heartbeatMs: 15_000 };
 
@@ -154,6 +154,42 @@ describe("PushGate.select", () => {
     g.recordLanded("A", 100_000_000n, 0);
     g.select([c("A", 100_000_000n)], 1_000);
     assert.deepEqual([g.skipped, g.sent], [1, 0]);
+  });
+});
+
+describe("KEEPER_PUSH_GATE_DEPTH: depth-carrying pushes are gated", () => {
+  const dcfg = { minMoveBps: 10, heartbeatMs: 10_000, slackMs: 1_500, graceMs: 7_000 };
+  const dc = (key: string, price: bigint, depthE6: bigint) => ({ key, multi: false, priceE6: price, depth: { depthE6 } });
+  it("flag default off keeps the #537 behaviour (depth push sent every cycle)", () => {
+    assert.equal(pushGateDepthEnabled({}), false);
+    assert.equal(pushGateDepthEnabled({ KEEPER_PUSH_GATE_DEPTH: "on" }), true);
+    const g = new PushGate(dcfg);
+    g.markSent("D", 100_000_000n, 0, "D", 1n, 1_000n);
+    g.reconcile(5_000, () => 1n, 5_000);
+    assert.equal(g.select([dc("D", 100_000_000n, 1_000n)], 6_000).length, 1);
+  });
+  it("gates an unchanged depth push, sends on a >= 10 bps depth move, and on the heartbeat", () => {
+    const g = new PushGate(dcfg, true);
+    g.markSent("D", 100_000_000n, 0, "D", 1n, 1_000_000n);
+    g.reconcile(5_000, () => 1n, 5_000);
+    assert.equal(g.select([dc("D", 100_000_000n, 1_000_000n)], 3_000).length, 0); // unchanged
+    assert.equal(g.select([dc("D", 100_000_000n, 1_000_500n)], 3_000).length, 0); // +5 bps depth
+    assert.equal(g.select([dc("D", 100_000_000n, 1_001_000n)], 3_000).length, 1); // +10 bps depth
+    assert.equal(g.select([dc("D", 100_100_000n, 1_000_000n)], 3_000).length, 1); // +10 bps price
+    assert.equal(g.select([dc("D", 100_000_000n, 1_000_000n)], 8_600).length, 1); // heartbeat (10 s - 1.5 s slack)
+  });
+  it("a sent-but-unlanded depth push holds the unit inside the grace window (provisional depth)", () => {
+    const g = new PushGate(dcfg, true);
+    g.markSent("D", 100_000_000n, 0, "D", 1n, 1_000_000n);
+    g.reconcile(5_000, () => 1n, 5_000);
+    g.markSent("D", 100_000_000n, 6_000, "D", 2n, 1_010_000n); // sent with new depth, not yet landed
+    assert.equal(g.select([dc("D", 100_000_000n, 1_010_000n)], 7_000).length, 0);
+  });
+  it("multi-asset units are still never gated", () => {
+    const g = new PushGate(dcfg, true);
+    const m = { key: "M", multi: true, priceE6: 1n, depth: null };
+    g.recordLanded("M", 1n, 0);
+    assert.equal(g.select([m], 1_000).length, 1);
   });
 });
 
