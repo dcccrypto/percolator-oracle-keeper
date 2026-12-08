@@ -1023,6 +1023,7 @@ export function pushEvidence(key: string): { sent: bigint; landed: bigint } {
 
 /** Test hook. */
 export function resetPushLandingState(): void {
+  reconcileInFlight = null;
   inFlightPushes.length = 0;
   pushLandingStats.landedOk = 0;
   pushLandingStats.lateDuplicateReverts = 0;
@@ -1056,6 +1057,7 @@ export function resetPushLandingState(): void {
  * benign. While a newer push of ours for the failing asset is still unconfirmed,
  * the verdict waits for it.
  */
+const RECONCILE_TIMEOUT_MS = 5_000;
 let reconcileInFlight: Promise<void> | null = null;
 export function reconcilePushOutcomes(devnetConn: Connection, nowMs: number = Date.now()): Promise<void> {
   // Single flight: two overlapping passes over the same in-flight set would count one revert twice (noteLandedRevert reaches SOLO at 2).
@@ -1070,7 +1072,11 @@ async function reconcilePushOutcomesOnce(devnetConn: Connection, nowMs: number):
   try {
     const due = inFlightPushes.filter((f) => nowMs - f.sentAtMs >= PUSH_STATUS_MIN_AGE_MS);
     if (due.length === 0) return;
-    const { value } = await devnetConn.getSignatureStatuses(due.map((f) => f.signature));
+    // Bounded: a hung request must not stall every later (single-flight) pass; an abandoned pass is caught below and retried next cycle.
+    const { value } = await Promise.race([
+      devnetConn.getSignatureStatuses(due.map((f) => f.signature)),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error("getSignatureStatuses timeout")), RECONCILE_TIMEOUT_MS).unref?.()),
+    ]);
     // Pass 1: what landed OK, and which txs this pass settles (status known, or given up on).
     const settled = new Set<InFlightPush>();
     due.forEach((f, i) => {

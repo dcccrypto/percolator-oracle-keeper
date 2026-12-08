@@ -121,6 +121,15 @@ describe("PushGate.select", () => {
     assert.equal(g.stats().landedConfirmed, 0);
     assert.equal(g.stats().pending, 1);
   });
+  it("an abandoned older cycle cannot overwrite a newer pending push or re-promote over a newer landed one", () => {
+    const g = new PushGate({ minMoveBps: 10, heartbeatMs: 10_000, graceMs: 7_000 });
+    g.markSent("A", 101_000_000n, 5_000, "A", 2n);
+    g.markSent("A", 100_000_000n, 3_000, "A", 2n); // older stamp: ignored
+    g.reconcile(5_500, () => 2n);
+    assert.equal(g.select([c("A", 101_000_000n)], 6_000).length, 0); // baseline is the newer price
+    g.markSent("A", 100_000_000n, 3_000, "A", 3n); // older than the landed push: ignored
+    assert.equal(g.stats().pending, 0);
+  });
   it("heartbeat slack stops the gap being quantised up to the next cycle", () => {
     const g = new PushGate({ minMoveBps: 10, heartbeatMs: 10_000, slackMs: 500 });
     g.recordLanded("A", 100_000_000n, 0);

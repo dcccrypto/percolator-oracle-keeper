@@ -92,7 +92,9 @@ export interface PushGateEnv {
 }
 
 /**
- * `KEEPER_PUSH_GATE=on` enables it. Defaults: 10 bps move trigger, 10 s heartbeat, 1.5 s heartbeat slack (about one cycle), 7 s landing grace (<= heartbeat - slack).
+ * `KEEPER_PUSH_GATE=on` enables it. Note: a heartbeat below about 6 s is shorter than the landing read-back (4 s minimum age + one cycle), so nothing is
+ * ever confirmed and every unit stays due: the gate then fails open (gates nothing). Use >= 6 s.
+ * Defaults: 10 bps move trigger, 10 s heartbeat, 1.5 s heartbeat slack (about one cycle), 7 s landing grace (<= heartbeat - slack).
  * Bad numbers fall back to the defaults; the heartbeat is clamped to [1 s, 30 s].
  */
 export function pushGateConfigFromEnv(env: PushGateEnv = process.env): PushGateConfig | null {
@@ -172,6 +174,8 @@ export class PushGate {
   markSent(key: string, priceE6: bigint, nowMs: number, genKey: string, seq: bigint): void {
     const cur = this.pending.get(key);
     if (cur && cur.sentAtMs > nowMs) return; // an abandoned older cycle resuming after a newer one must not overwrite it
+    const done = this.state.get(key);
+    if (done && done.lastPushMs !== null && done.lastPushMs > nowMs) return; // ... nor re-promote over a newer landed push
     this.pending.set(key, { priceE6, sentAtMs: nowMs, genKey, seq });
   }
 

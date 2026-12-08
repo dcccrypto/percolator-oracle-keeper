@@ -780,6 +780,7 @@ if ((process.env.KEEPER_MAINNET_WS ?? "off").toLowerCase() === "on") {
   const wsUrl = process.env.KEEPER_MAINNET_WS_URL ?? "wss://api.mainnet-beta.solana.com";
   const wsConn = new Connection("https://api.mainnet-beta.solana.com", { commitment: "confirmed", wsEndpoint: wsUrl });
   const rw = (wsConn as unknown as { _rpcWebSocket?: { on?: (ev: string, cb: () => void) => void } })._rpcWebSocket;
+  if (!rw?.on) console.warn("[keeper] WARNING: web3.js websocket client not found: reconnects will NOT invalidate the stream cache (only slot-silence detection remains)");
   installMainnetStream(mainnetConn, {
     onAccountChange: (pk, cb, commitment) => wsConn.onAccountChange(pk, cb, commitment),
     onSlotChange: (cb) => wsConn.onSlotChange(cb),
