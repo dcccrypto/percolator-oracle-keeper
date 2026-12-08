@@ -50,6 +50,7 @@ import { isLiveMarket, isTerminalMarket } from "./market-state.ts";
 import { encodePushAuthMarkDexMode, encodePushAuthMarkMaybeDepth, type PushDepth } from "./push-depth.ts";
 import { WRAPPER_ERR_DEPTH_SOURCE_INVALID, type DexDepthPin } from "./depth-source.ts";
 import { getMultipleAccountsInfoChunked } from "./rpc-chunk.ts";
+import { fanoutSignedPush } from "./push-send-fanout.ts";
 import { decodeMarketRefreshState } from "./positioned-refresh.ts";
 
 /**
@@ -1428,7 +1429,9 @@ export async function pushAuthMarkBatch(
     addKeeperPriorityFee(tx); // S3-A2: optional CU price, appended last (OFF by default)
     tx.sign(keeper);
     try {
-      const signature = await devnetConn.sendRawTransaction(tx.serialize(), PUSH_SEND_OPTIONS);
+      const rawTx = tx.serialize();
+      const signature = await devnetConn.sendRawTransaction(rawTx, PUSH_SEND_OPTIONS);
+      fanoutSignedPush(rawTx); // KEEPER_PUSH_SEND_FANOUT=on: same signed tx to a vetted second devnet RPC (fire-and-forget)
       firstSig ??= signature;
       inFlightPushes.push({
         signature,

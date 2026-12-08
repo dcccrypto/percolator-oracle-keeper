@@ -1001,6 +1001,14 @@ export class RpcFailover {
 
   // ── observability ─────────────────────────────────────────────────────────
 
+  /** Non-active endpoints eligible to carry a write (same bar as the failover applies to sends: usable, confirmed, not refused). */
+  fanoutEndpoints(): Array<{ url: string; ok: boolean }> {
+    const t = this.now();
+    return this.eps
+      .filter((e, i) => i !== this.active)
+      .map((e) => ({ url: e.url, ok: !e.refused && e.confirmed && e.genesisOk && t >= e.downUntil }));
+  }
+
   isAllDown(): boolean {
     const t = this.now();
     return this.eps.every((e) => e.refused || t < e.downUntil);
@@ -1050,6 +1058,13 @@ export class RpcFailover {
 // ── process-wide registry (feeds /health) ────────────────────────────────────
 
 const registered = new Map<string, RpcFailover>();
+
+/** Push send fan-out: the non-active devnet endpoints that are vetted for writes (genesis ok, confirmed fresh, not down/refused). */
+export function devnetFanoutEndpoints(): Array<{ url: string; ok: boolean }> {
+  const f = registered.get("devnet");
+  if (!f) return [];
+  return f.fanoutEndpoints();
+}
 
 export function registerRpcFailover(label: string, f: RpcFailover): void {
   registered.set(label, f);
