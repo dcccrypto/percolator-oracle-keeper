@@ -500,6 +500,8 @@ export interface PushCycleSample {
   pushed: number;
   /** Pushes the KEEPER_PUSH_GATE deliberately withheld this cycle (0 / absent with the gate off). */
   gated?: number;
+  /** True only when the gate withheld EVERY push of this cycle (explicit from keeper-loop, not inferred). */
+  gatedAll?: boolean;
 }
 
 export function evaluatePushCycle(
@@ -507,9 +509,10 @@ export function evaluatePushCycle(
   prevZeroStreak: number,
   t: AlertThresholds,
 ): { active: Alert[]; zeroStreak: number } {
-  // A cycle in which the push gate withheld everything on purpose (nothing attempted) neither extends nor resets the streak:
-  // the gate's heartbeat bounds how long that can last, and a heartbeat that is attempted but does not land still counts.
-  const gatedHold = (s.gated ?? 0) > 0 && s.attempted === 0 && s.pushed === 0;
+  // A cycle in which the push gate withheld everything on purpose neither extends nor resets the streak: the gate's heartbeat bounds
+  // how long that can last. The hold needs the EXPLICIT flag: a cycle that gated only some pushes and then aborted (wallet low,
+  // slot/blockhash reject, timeout) also has gated > 0, attempted 0, pushed 0, and must count.
+  const gatedHold = s.gatedAll === true && s.attempted === 0 && s.pushed === 0;
   const zeroStreak = gatedHold ? prevZeroStreak : s.registered > 0 && s.pushed === 0 ? prevZeroStreak + 1 : 0;
   const active: Alert[] = [];
   if (zeroStreak >= t.zeroPushCycles) {

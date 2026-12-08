@@ -201,9 +201,9 @@ describe("zero-pushes alert with the gate", () => {
   const t = { ...DEFAULT_THRESHOLDS, zeroPushCycles: 3 };
   it("gated cycles hold the streak (no alert), a failed heartbeat attempt still counts, a landed push resets", () => {
     let z = 0;
-    for (let i = 0; i < 20; i++) z = evaluatePushCycle({ cycle: i, registered: 1, attempted: 0, pushed: 0, gated: 1 }, z, t).zeroStreak;
+    for (let i = 0; i < 20; i++) z = evaluatePushCycle({ cycle: i, registered: 1, attempted: 0, pushed: 0, gated: 1, gatedAll: true }, z, t).zeroStreak;
     assert.equal(z, 0);
-    assert.equal(evaluatePushCycle({ cycle: 21, registered: 1, attempted: 0, pushed: 0, gated: 1 }, z, t).active.length, 0);
+    assert.equal(evaluatePushCycle({ cycle: 21, registered: 1, attempted: 0, pushed: 0, gated: 1, gatedAll: true }, z, t).active.length, 0);
     for (let i = 0; i < 3; i++) z = evaluatePushCycle({ cycle: 30 + i, registered: 1, attempted: 1, pushed: 0, gated: 0 }, z, t).zeroStreak;
     assert.equal(z, 3);
     assert.equal(evaluatePushCycle({ cycle: 40, registered: 1, attempted: 1, pushed: 0 }, z, t).active.length, 1);
@@ -211,5 +211,18 @@ describe("zero-pushes alert with the gate", () => {
   });
   it("without gated the behaviour is unchanged (attempted 0, pushed 0 counts)", () => {
     assert.equal(evaluatePushCycle({ cycle: 1, registered: 1, attempted: 0, pushed: 0 }, 4, t).zeroStreak, 5);
+  });
+});
+
+describe("zero-pushes hold scope (N4) and explicit flag", () => {
+  it("a cycle that gated only SOME pushes and then aborted is counted, not held", () => {
+    const t = { zeroPushCycles: 10 } as never;
+    let z = 0;
+    for (let i = 0; i < 10; i++) z = evaluatePushCycle({ cycle: i, registered: 2, attempted: 0, pushed: 0, gated: 1 }, z, t).zeroStreak;
+    assert.equal(z, 10);
+    assert.equal(evaluatePushCycle({ cycle: 10, registered: 2, attempted: 0, pushed: 0, gated: 1 }, z, t).active.length, 1);
+    let w = 0;
+    for (let i = 0; i < 20; i++) w = evaluatePushCycle({ cycle: i, registered: 2, attempted: 0, pushed: 0, gated: 2, gatedAll: true }, w, t).zeroStreak;
+    assert.equal(w, 0);
   });
 });
