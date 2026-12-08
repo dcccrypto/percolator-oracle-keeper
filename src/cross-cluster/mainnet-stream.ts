@@ -241,12 +241,12 @@ export class MainnetAccountStream {
         return;
       }
       if (res.context.slot >= e.slot) {
-        if (!sameAccount(e.info, info) && res.context.slot - e.slot > MISSED_NOTIFICATION_SLOTS) {
+        if (!sameAccount(e.info, info)) { // R2: every mismatch is suspect (the 8-slot exemption hid misses once RPC reads refreshed e.slot)
           // Adopt the RPC value (it is the chain's) and wait suspectGraceMs for a late notification before calling it missed.
           if (!sub.suspect) sub.suspect = { since: t, rpcSlot: res.context.slot };
-        } else if (sameAccount(e.info, info)) {
-          sub.suspect = null;
         }
+        // B1: a matching RPC read must NOT clear a suspect. Only a notification proves the subscription delivers (the next ordinary RPC
+        // read returns the value already adopted above, so clearing here would hide a dead subscription at fast cycle rates).
         e.info = info;
         e.slot = res.context.slot;
       }
@@ -264,7 +264,9 @@ export class MainnetAccountStream {
         (info, ctx) => {
           if (sub.gen !== gen) return; // callback of a removed subscription
           const sus = sub.suspect;
-          if (sus && ctx.slot <= sus.rpcSlot) {
+          // B2: Agave stamps a notification with the confirmed bank slot, which can be ahead of the RPC slot of the read that saw the
+          // change, so any notification for this key within the grace clears the suspect: it proves the subscription is alive.
+          if (sus) {
             // A notification that explains the earlier RPC/stream difference: it was lag, not a missed notification.
             sub.suspect = null;
             this.c.lagCleared++;

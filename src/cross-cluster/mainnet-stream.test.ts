@@ -128,6 +128,30 @@ describe("MainnetAccountStream", () => {
     m.s.observe([k], res([7], 1499), 75_000);
     assert.ok(m.s.serve([k]));
   });
+  it("B1: an RPC read inside the grace window that matches the adopted value does not clear a suspect; a dead subscription is still confirmed missed", () => {
+    const m = mk(); seeded(m);
+    m.set(12_200); m.slot(1200);
+    m.s.observe([k], res([7], 1199), 12_150); // RPC differs: suspect
+    m.set(13_600); m.slot(1203);
+    m.s.observe([k], res([7], 1202), 13_550); // next cycle's RPC read, same value, inside the 2 s grace
+    assert.equal(m.s.serve([k]), null);
+    m.set(14_300); m.slot(1206);
+    assert.equal(m.s.serve([k]), null); // grace over: confirmed missed
+    const st = m.s.stats();
+    assert.equal(st.missedNotifications, 1);
+    assert.equal(st.rpcOnlyKeys, 1);
+  });
+  it("B2: a late notification stamped with a slot above the RPC slot still clears the suspect", () => {
+    const m = mk(); seeded(m);
+    m.set(12_200); m.slot(1200);
+    m.s.observe([k], res([7], 1199), 12_150);
+    m.set(12_600);
+    m.notify(k.toBase58(), 7, 1201); // notification context slot = confirmed bank, ahead of the RPC slot 1199
+    m.slot(1202);
+    assert.equal(m.s.stats().lagCleared, 1);
+    assert.equal(m.s.stats().missedNotifications, 0);
+    assert.ok(m.s.serve([k]));
+  });
   it("T1: a multi-account read waits for a slot message AFTER the newest notification and settleMs (arrival order, not slot distance)", () => {
     const m = mk(); seeded(m, [k, k2], [1, 1]);
     assert.ok(m.s.serve([k, k2]));
