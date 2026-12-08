@@ -141,7 +141,13 @@ export interface GateCandidate {
  */
 export class PushGate {
   private readonly state = new Map<string, PushGateState>();
-  private readonly pending = new Map<string, { priceE6: bigint; sentAtMs: number; genKey: string; seq: bigint }>();
+  private readonly pending = new Map<string, { priceE6: bigint; sentAtMs: number; genKey: string; seq: bigint; heldPastGrace?: boolean }>();
+  /** Pushes past the grace window that a completed status read (after they were old enough) showed neither landed nor superseded. */
+  recheckDropped = 0;
+  /** Pushes past the grace window that a completed status read showed landed (or superseded by a newer landed push of ours). */
+  lateConfirmed = 0;
+  /** Held-past-grace pending pushes replaced by a newer send before a covering status read came in (also counted in unconfirmed). */
+  heldSuperseded = 0;
   skipped = 0;
   sent = 0;
   landedConfirmed = 0;
@@ -155,7 +161,11 @@ export class PushGate {
   /** The state a decision uses: the pending (provisional) push while inside its grace window, else the last confirmed one. */
   private effective(key: string, nowMs: number): PushGateState {
     const p = this.pending.get(key);
-    if (p && nowMs - p.sentAtMs < (this.cfg.graceMs ?? PUSH_GATE_DEFAULT_GRACE_MS)) return { lastPushedE6: p.priceE6, lastPushMs: p.sentAtMs };
+    // Inside the grace window the pending push is provisional state. Past the grace window it is provisional only while it is
+    // being re-checked (heldPastGrace): a completed status read has not yet shown it lost.
+    if (p && (nowMs - p.sentAtMs < (this.cfg.graceMs ?? PUSH_GATE_DEFAULT_GRACE_MS) || p.heldPastGrace)) {
+      return { lastPushedE6: p.priceE6, lastPushMs: p.sentAtMs };
+    }
     return this.state.get(key) ?? { lastPushedE6: null, lastPushMs: null };
   }
 
@@ -184,23 +194,57 @@ export class PushGate {
     if (cur && cur.sentAtMs > nowMs) return; // an abandoned older cycle resuming after a newer one must not overwrite it
     const done = this.state.get(key);
     if (done && done.lastPushMs !== null && done.lastPushMs > nowMs) return; // ... nor re-promote over a newer landed push
+    if (cur?.heldPastGrace) {
+      // Review M2: a held-past-grace pending push replaced by a newer send before a covering status read came in is a re-send; count it (in unconfirmed too).
+      this.unconfirmed++;
+      this.heldSuperseded++;
+    }
     this.pending.set(key, { priceE6, sentAtMs: nowMs, genKey, seq });
   }
 
   /** Promote pending pushes that landed (chain-confirmed sequence >= ours); drop those that did not within the grace window. */
-  reconcile(nowMs: number, landedSeq: (genKey: string) => bigint): void {
+  reconcile(
+    nowMs: number,
+    landedSeq: (genKey: string) => bigint,
+    /**
+     * Completion time of the last SUCCESSFUL status read (ms). When given, a pending push past the grace window is not dropped
+     * (and so not re-sent) until a status read that could cover it has completed: one completed at or after
+     * `sentAtMs + statusMinAgeMs`. If that read shows it landed, or shows a newer push of ours landed for the asset
+     * (landedSeq >= seq), it is confirmed instead. Undefined = old behaviour (drop at the grace window).
+     */
+    statusReadCompletedAtMs?: number,
+    statusMinAgeMs = 4_000,
+    /** Upper bound on the extra hold while waiting for that status read, so a failing RPC cannot hold a unit forever. */
+    maxHoldMs = 5_000,
+  ): void {
     for (const [key, p] of [...this.pending]) {
+      const pastGrace = nowMs - p.sentAtMs >= (this.cfg.graceMs ?? PUSH_GATE_DEFAULT_GRACE_MS);
       if (landedSeq(p.genKey) >= p.seq) {
         let s = this.state.get(key);
         if (!s) this.state.set(key, (s = { lastPushedE6: null, lastPushMs: null }));
         recordPush(s, p.priceE6, p.sentAtMs);
         this.pending.delete(key);
         this.landedConfirmed++;
-      } else if (nowMs - p.sentAtMs >= (this.cfg.graceMs ?? PUSH_GATE_DEFAULT_GRACE_MS)) {
-        this.pending.delete(key);
-        this.unconfirmed++;
+        if (pastGrace) this.lateConfirmed++;
+      } else if (pastGrace) {
+        // Covered = a SUCCESSFUL read whose due cutoff includes this push: cutoff - minAge >= sentAt.
+        const covered = statusReadCompletedAtMs !== undefined && statusReadCompletedAtMs >= p.sentAtMs + statusMinAgeMs;
+        const holdExpired = nowMs - p.sentAtMs >= (this.cfg.graceMs ?? PUSH_GATE_DEFAULT_GRACE_MS) + maxHoldMs;
+        if (statusReadCompletedAtMs === undefined || covered || holdExpired) {
+          this.pending.delete(key);
+          this.unconfirmed++;
+          if (statusReadCompletedAtMs !== undefined && covered) this.recheckDropped++;
+        } else {
+          p.heldPastGrace = true;
+        }
       }
     }
+  }
+
+  /** Pending pushes that are past the grace window and waiting for a status read that covers them. */
+  awaitingRecheck(nowMs: number): boolean {
+    for (const p of this.pending.values()) if (p.heldPastGrace || nowMs - p.sentAtMs >= (this.cfg.graceMs ?? PUSH_GATE_DEFAULT_GRACE_MS)) return true;
+    return false;
   }
 
   /** Direct record (tests, and callers that already hold landed evidence). */
@@ -211,7 +255,7 @@ export class PushGate {
     this.pending.delete(key);
   }
 
-  stats(): { skipped: number; sent: number; minMoveBps: number; heartbeatMs: number; pending: number; landedConfirmed: number; unconfirmed: number } {
+  stats(): { skipped: number; sent: number; minMoveBps: number; heartbeatMs: number; pending: number; landedConfirmed: number; unconfirmed: number; lateConfirmed: number; recheckDropped: number; heldSuperseded: number } {
     return {
       skipped: this.skipped,
       sent: this.sent,
@@ -220,6 +264,9 @@ export class PushGate {
       pending: this.pending.size,
       landedConfirmed: this.landedConfirmed,
       unconfirmed: this.unconfirmed,
+      lateConfirmed: this.lateConfirmed,
+      recheckDropped: this.recheckDropped,
+      heldSuperseded: this.heldSuperseded,
     };
   }
 }
