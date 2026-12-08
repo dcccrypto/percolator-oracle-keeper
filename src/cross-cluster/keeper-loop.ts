@@ -27,7 +27,7 @@ import type { MarkSmoother } from "./mark-smoother.ts";
 import { createTickPublisher, type TickPublisher, type TickInput } from "./tick-publisher.ts";
 import { checkCircuitBreaker, markGap, recordMarkInForce } from "../circuit-breaker.ts";
 import type { CircuitBreakerState } from "../circuit-breaker.ts";
-import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState, reconcilePushOutcomes, pushEvidence } from "./auth-mark-pusher.ts";
+import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState, reconcilePushOutcomes, pushEvidence, statusReadIssuedWithin } from "./auth-mark-pusher.ts";
 import { evaluateBandPinExpiry, evaluateMarketPush, evaluatePushCycle, getAlertSink } from "./alerting.ts";
 import type { Alert, BandPinSample, MarketPushSample } from "./alerting.ts";
 import { getCrankRefreshHealth, getLayoutProblemCounts, isPushHeld, pruneCrankRefreshHealth } from "./refresh-coordination.ts";
@@ -58,7 +58,7 @@ import {
 import { getMarketAccrual, laggingAssets, multiAssetKey, priceUnitsOfRegistry, pruneMarketAccrual } from "./multi-asset.ts";
 import { DEADLINE_FRESH_MS, getOnChainTokenPriceUsd, getPushDeadline, isKnownTerminal, markTerminal, prunePushDeadlines, refreshPushDeadlines } from "./push-deadline.ts";
 import type { PushDeadline } from "./push-deadline.ts";
-import { PushGate, pushGateConfigFromEnv } from "./push-gate.ts";
+import { PushGate, pushGateConfigFromEnv, lazySlotReadEnabled } from "./push-gate.ts";
 import { mainnetStreamStats } from "./mainnet-stream.ts";
 
 /** KEEPER_PUSH_GATE=on: event-driven push (move >= KEEPER_PUSH_GATE_MIN_MOVE_BPS, aligned heartbeat every KEEPER_PUSH_GATE_HEARTBEAT_MS). Default OFF = every cycle pushes, exactly as before. */
@@ -66,6 +66,9 @@ const pushGateCfg = pushGateConfigFromEnv();
 const pushGate = pushGateCfg ? new PushGate(pushGateCfg) : null;
 /** Gate deadline refresh: re-read a market's deadline when the cached one is older than this (well inside DEADLINE_FRESH_MS = 30 s). */
 const GATE_DEADLINE_REFRESH_MS = 15_000;
+/** PERF (rpc-trim 2026-12-08): the gate reuses a status read issued within this window instead of issuing its own getSignatureStatuses.
+ * Well below the 7 s grace, so a landed push is still promoted in time. */
+const GATE_STATUS_REUSE_MS = 2_000;
 const GATE_DEADLINE_WAIT_MS = 400;
 if (pushGate) console.log(`[keeper] push gate ON: min move ${pushGateCfg!.minMoveBps} bps, heartbeat ${pushGateCfg!.heartbeatMs} ms`);
 import type { PriceUnit } from "./multi-asset.ts";
@@ -1283,8 +1286,17 @@ export function startPreSendReads(
     return p;
   };
   const call = <T>(f: () => Promise<T>): Promise<T> => handled(Promise.resolve().then(f));
+  // PERF (rpc-trim 2026-12-08): with the push gate on, the processed-slot read is LAZY: it is issued only when the
+  // push step awaits it. A cycle whose pushes the gate withholds returns before that point, so it no longer spends a getSlot on a slot
+  // nobody uses (the eager prefetch was started at the top of the cycle whenever the previous cycle reached the push step). Flag-off
+  // behaviour is unchanged: the read still starts here, concurrently with the price read.
+  const lazySlot = lazySlotReadEnabled();
+  let slotP: Promise<number> | null = lazySlot ? null : call(() => conn.getSlot("processed"));
   return {
-    slot: call(() => conn.getSlot("processed")),
+    get slot(): Promise<number> {
+      if (!slotP) slotP = call(() => conn.getSlot("processed"));
+      return slotP;
+    },
     blockhash: call(() => getCachedBlockhash(conn, "processed")),
     balance: shouldRefreshBalance(wallet, nowMs, balanceCheckIntervalMs)
       ? { nowMs, lamports: call(() => conn.getBalance(payer, "confirmed")) }
@@ -1615,11 +1627,13 @@ async function runCycle(
   // as a cycle whose push did not land (breaker baseline stays at the last landed price, the next cycle re-evaluates).
   if (pushGate && pushes.length > 0) {
     const gateNow = Date.now();
-    if (pushGate.hasPending()) {
+    if (pushGate.hasPending() && !statusReadIssuedWithin(GATE_STATUS_REUSE_MS, gateNow)) {
       // Chain read-back of our own recent pushes (the pusher's getSignatureStatuses pass, a no-op until a push is 4 s old). A pushed
       // price only becomes the gate's baseline once it is seen landed; one that did not land within the grace window is due again.
       // Bounded: a slow read-back must never delay a push (urgent ones included); the result is simply used next cycle.
       await Promise.race([reconcilePushOutcomes(devnetConn, gateNow), new Promise<void>((r) => setTimeout(r, 400))]);
+    }
+    if (pushGate.hasPending()) {
       pushGate.reconcile(gateNow, (gk) => pushEvidence(gk).landed);
     }
     // Unknown or stale deadline counts as urgent (the module's protective default): only a deadline we KNOW is not close may be gated.

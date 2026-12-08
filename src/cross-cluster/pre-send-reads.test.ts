@@ -98,4 +98,31 @@ describe("startPreSendReads", () => {
     await assert.rejects(r.slot, /sync boom/);
     invalidateBlockhash(conn);
   });
+
+  it("rpc-trim: with KEEPER_PUSH_GATE=on the slot read is lazy (no getSlot unless the push step awaits it); gate off stays eager", async () => {
+    const prev = process.env.KEEPER_PUSH_GATE;
+    try {
+      process.env.KEEPER_PUSH_GATE = "on";
+      const a = fakeConn("http://pre-send-lazy-1");
+      const lazy = startPreSendReads(a.conn, payer, createWalletBalanceState(), 60_000, 1_000_000);
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(a.calls.filter((c) => c.method === "getSlot").length, 0, "gated-all cycle: slot never awaited, no getSlot");
+      assert.equal(await lazy.slot, 123);
+      assert.equal(await lazy.slot, 123);
+      assert.equal(a.calls.filter((c) => c.method === "getSlot").length, 1, "awaited: exactly one getSlot");
+      invalidateBlockhash(a.conn);
+
+      delete process.env.KEEPER_PUSH_GATE;
+      const b = fakeConn("http://pre-send-lazy-2");
+      const eager = startPreSendReads(b.conn, payer, createWalletBalanceState(), 60_000, 1_000_000);
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      assert.equal(b.calls.filter((c) => c.method === "getSlot").length, 1, "flag off: slot read starts at once, as before");
+      await eager.slot;
+      invalidateBlockhash(b.conn);
+    } finally {
+      if (prev === undefined) delete process.env.KEEPER_PUSH_GATE;
+      else process.env.KEEPER_PUSH_GATE = prev;
+    }
+  });
 });
