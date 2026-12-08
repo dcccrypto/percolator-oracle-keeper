@@ -1,7 +1,7 @@
 /** Run with: node --import tsx/esm --test src/cross-cluster/push-gate.test.ts */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { decidePush, recordPush, createTtlSingleFlight, PushGate, pushGateDepthEnabled, type PushGateState } from "./push-gate.ts";
+import { decidePush, recordPush, createTtlSingleFlight, pushGateDepthEnabled, type PushGateState } from "./push-gate.ts";
 
 const cfg = { minMoveBps: 5, heartbeatMs: 15_000 };
 
