@@ -126,7 +126,45 @@ describe("MainnetAccountStream", () => {
     // back-off (60 s) over: the key may be seeded again
     m.set(12_200 + 2_100 + 61_000); m.slot(1500);
     m.s.observe([k], res([7], 1499), 75_000);
+    // R4: re-seeded after a confirmed miss, but HELD until a notification arrives on the new subscription
+    assert.equal(m.s.serve([k]), null);
+    assert.equal(m.s.stats().heldUntilNotifKeys, 1);
+    m.notify(k.toBase58(), 8, 1501);
+    m.slot(1504);
     assert.ok(m.s.serve([k]));
+    assert.equal(m.s.stats().heldUntilNotifKeys, 0);
+  });
+  it("R4: a notification on the new subscription BEFORE the re-seed also releases the hold", () => {
+    const m = mk(); seeded(m);
+    m.set(12_200); m.slot(1200);
+    m.s.observe([k], res([7], 1199), 12_150);
+    m.set(14_300); m.slot(1205);
+    assert.equal(m.s.serve([k]), null);
+    assert.equal(m.s.stats().missedNotifications, 1);
+    m.set(80_000); m.slot(1500);
+    m.notify(k.toBase58(), 9, 1498); // new subscription delivers before the seed read
+    m.s.observe([k], res([9], 1499), 79_000);
+    assert.ok(m.s.serve([k]));
+  });
+  it("R4: a reconnect re-seed (no confirmed miss) is not held", () => {
+    const m = mk(); seeded(m);
+    m.conn("close"); m.conn("open");
+    m.set(5_000); m.slot(1100);
+    m.s.observe([k], res([1], 1099), 4_900);
+    assert.ok(m.s.serve([k]));
+  });
+  it("R1: a multi-account read is refused when one key notified since its last RPC verify and the sibling did not", () => {
+    const m = mk(); seeded(m, [k, k2], [1, 1]);
+    m.set(2_150); m.slot(1200);
+    m.notify(k.toBase58(), 5, 1010); // only one vault notified: the sibling subscription may be dead
+    m.set(2_100 + 200); m.slot(1201); // arrival guard satisfied
+    assert.equal(m.s.serve([k, k2]), null);
+    assert.equal(m.s.stats().fallbackPairSkew, 1);
+    assert.ok(m.s.serve([k])); // single-account read unaffected
+    // an RPC verify of both keys after the notification resets the comparison: served again
+    m.set(13_000); m.slot(1230);
+    m.s.observe([k, k2], res([5, 1], 1229), 12_900); // resync RPC verify of both vaults, after the notification
+    assert.ok(m.s.serve([k, k2]));
   });
   it("B1: an RPC read inside the grace window that matches the adopted value does not clear a suspect; a dead subscription is still confirmed missed", () => {
     const m = mk(); seeded(m);
