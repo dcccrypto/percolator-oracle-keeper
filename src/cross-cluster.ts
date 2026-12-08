@@ -128,7 +128,8 @@ import { setLevGuardHealthProvider } from "./cross-cluster/v22/health.ts";
 import { countingFetch } from "./cross-cluster/rpc-metrics.ts";
 import { installReadCache } from "./cross-cluster/push-gate.ts";
 import { installMainnetStream } from "./cross-cluster/mainnet-stream.ts";
-import { failoverFromEnv, parseFallbackUrls } from "./rpc-failover.ts";
+import { devnetFanoutEndpoints, failoverFromEnv, parseFallbackUrls } from "./rpc-failover.ts";
+import { setPushSendFanoutProvider } from "./cross-cluster/push-send-fanout.ts";
 import { readHealth, recordLaunch, restartConfig } from "./restart-escalation.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -422,6 +423,7 @@ const mainnetConn = new Connection(MAINNET_RPC, { commitment: "confirmed", fetch
 // DEVNET_RPC_ORIGIN replaces the uncommitted `httpHeaders: { Origin }` edit the
 // live machine carried here (Origin-restricted Helius key; see rpc-headers.ts).
 const devnetConn = new Connection(DEVNET_RPC, { ...DEVNET_CONN_CONFIG, fetch: devnetFailover?.fetch ?? countingFetch("devnet") });
+setPushSendFanoutProvider(devnetFanoutEndpoints);
 
 // KEEPER_READ_CACHE=on (default off): one shared getSlot per ~400 ms and cached getBlockTime on the devnet connection. Nothing else is cached.
 const readCache = installReadCache(devnetConn as never);

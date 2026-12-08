@@ -1001,6 +1001,28 @@ export class RpcFailover {
 
   // ── observability ─────────────────────────────────────────────────────────
 
+  /**
+   * Non-active endpoints eligible to carry a fan-out copy of a write. Same bar as the failover's own write path:
+   * `usable(ep)` (re-vets when not verified or when the last vet is older than slotCheckIntervalMs) and `confirmed`.
+   * Review #543 finding 1/2: the fallbacks are vetted here (rate-limited by usable()), so they can qualify while the
+   * primary has been healthy since boot, and a stale `confirmed` on a frozen fallback no longer qualifies it.
+   */
+  async fanoutEndpoints(): Promise<Array<{ url: string; ok: boolean }>> {
+    const out: Array<{ url: string; ok: boolean }> = [];
+    for (let i = 0; i < this.eps.length; i++) {
+      if (i === this.active) continue;
+      const e = this.eps[i];
+      let usable = false;
+      try {
+        usable = await this.usable(e);
+      } catch {
+        usable = false;
+      }
+      out.push({ url: e.url, ok: usable && e.confirmed && !e.refused });
+    }
+    return out;
+  }
+
   isAllDown(): boolean {
     const t = this.now();
     return this.eps.every((e) => e.refused || t < e.downUntil);
@@ -1050,6 +1072,13 @@ export class RpcFailover {
 // ── process-wide registry (feeds /health) ────────────────────────────────────
 
 const registered = new Map<string, RpcFailover>();
+
+/** Push send fan-out: the non-active devnet endpoints that are vetted for writes (genesis ok, confirmed fresh, not down/refused). */
+export async function devnetFanoutEndpoints(): Promise<Array<{ url: string; ok: boolean }>> {
+  const f = registered.get("devnet");
+  if (!f) return [];
+  return f.fanoutEndpoints();
+}
 
 export function registerRpcFailover(label: string, f: RpcFailover): void {
   registered.set(label, f);
