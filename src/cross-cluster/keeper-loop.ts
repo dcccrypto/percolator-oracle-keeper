@@ -59,19 +59,19 @@ import {
 import { getMarketAccrual, laggingAssets, multiAssetKey, priceUnitsOfRegistry, pruneMarketAccrual } from "./multi-asset.ts";
 import { DEADLINE_FRESH_MS, getOnChainTokenPriceUsd, getPushDeadline, isKnownTerminal, markTerminal, prunePushDeadlines, refreshPushDeadlines } from "./push-deadline.ts";
 import type { PushDeadline } from "./push-deadline.ts";
-import { PushGate, pushGateConfigFromEnv, lazySlotReadEnabled } from "./push-gate.ts";
+import { PushGate, pushGateConfigFromEnv, lazySlotReadEnabled, pushGateDepthEnabled, pushGateDepthMoveBps, gateDepthE6 } from "./push-gate.ts";
 import { mainnetStreamStats } from "./mainnet-stream.ts";
 
 /** KEEPER_PUSH_GATE=on: event-driven push (move >= KEEPER_PUSH_GATE_MIN_MOVE_BPS, aligned heartbeat every KEEPER_PUSH_GATE_HEARTBEAT_MS). Default OFF = every cycle pushes, exactly as before. */
 const pushGateCfg = pushGateConfigFromEnv();
-const pushGate = pushGateCfg ? new PushGate(pushGateCfg) : null;
+const pushGate = pushGateCfg ? new PushGate(pushGateCfg, pushGateDepthEnabled(), pushGateDepthMoveBps()) : null;
 /** Gate deadline refresh: re-read a market's deadline when the cached one is older than this (well inside DEADLINE_FRESH_MS = 30 s). */
 const GATE_DEADLINE_REFRESH_MS = 15_000;
 /** PERF (rpc-trim 2026-12-08): the gate reuses a status read issued within this window instead of issuing its own getSignatureStatuses.
  * Well below the 7 s grace, so a landed push is still promoted in time. */
 const GATE_STATUS_REUSE_MS = 2_000;
 const GATE_DEADLINE_WAIT_MS = 400;
-if (pushGate) console.log(`[keeper] push gate ON: min move ${pushGateCfg!.minMoveBps} bps, heartbeat ${pushGateCfg!.heartbeatMs} ms`);
+if (pushGate) console.log(`[keeper] push gate ON: min move ${pushGateCfg!.minMoveBps} bps, heartbeat ${pushGateCfg!.heartbeatMs} ms, depth-carrying pushes ${pushGate.gateDepth ? `GATED (depth move ${pushGate.depthMoveBps} bps; mode-2 pinned units never)` : "ungated"}`);
 import type { PriceUnit } from "./multi-asset.ts";
 import { pushGenerationKey, startGenerationRead, type GenerationAccountsRead } from "./auth-mark-pusher.ts";
 
@@ -1800,7 +1800,7 @@ async function runCycle(
         recordLandedPush(stat, stamp, res.signature);
         if (pushGate) {
           const gk = pushGenerationKey(p);
-          pushGate.markSent(p.marketAddress, p.priceE6, stamp, gk, pushEvidence(gk).sent);
+          pushGate.markSent(p.marketAddress, p.priceE6, stamp, gk, pushEvidence(gk).sent, gateDepthE6(p.depth));
         }
         lifecycleLedger.recordPushLanded(p.marketAddress, stamp);
         stat.lastDepthE6 = dexPushed.has(p.marketAddress) ? null : (p.depth?.depthE6 ?? null);

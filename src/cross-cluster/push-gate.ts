@@ -112,6 +112,25 @@ export function pushGateConfigFromEnv(env: PushGateEnv = process.env): PushGateC
 }
 
 /**
+ * `KEEPER_PUSH_GATE_DEPTH=on` (default off; only meaningful with KEEPER_PUSH_GATE=on): gate pushes that carry a G8 depth attestation
+ * like any other unit (10 bps price move / heartbeat), and also send them when the attested depth moved >= minMoveBps. Off = the
+ * #537 behaviour, where every depth-carrying push is sent every cycle. Why: on the live 6-market keeper at the 1.5 s cycle the 4
+ * PumpSwap markets carry depth, so one batched push went out every cycle (~37 tx/min, ~409 RPC/min).
+ */
+export function pushGateDepthEnabled(env: { KEEPER_PUSH_GATE_DEPTH?: string } = process.env): boolean {
+  return (env.KEEPER_PUSH_GATE_DEPTH ?? "off").toLowerCase() === "on";
+}
+
+/** `KEEPER_PUSH_GATE_DEPTH_MOVE_BPS`: depth-move trigger, default 10, clamped to [1, 50] so a loose price threshold cannot
+ *  silently loosen the depth trigger (review 544 L2). */
+export const PUSH_GATE_DEPTH_MOVE_BPS_MAX = 50;
+export function pushGateDepthMoveBps(env: { KEEPER_PUSH_GATE_DEPTH_MOVE_BPS?: string } = process.env): number {
+  const v = Number(env.KEEPER_PUSH_GATE_DEPTH_MOVE_BPS ?? 10);
+  if (!Number.isFinite(v) || v <= 0) return 10;
+  return Math.min(PUSH_GATE_DEPTH_MOVE_BPS_MAX, Math.max(1, v));
+}
+
+/**
  * PERF (rpc-trim 2026-12-08): true when KEEPER_PUSH_GATE=on. Then the per-cycle processed-slot prefetch is lazy (keeper-loop
  * startPreSendReads): issued only when the push step awaits it, so a cycle whose pushes the gate withholds costs no getSlot.
  */
@@ -124,11 +143,30 @@ export interface GateCandidate {
   multi: boolean;
   priceE6: bigint;
   depth?: unknown;
+  /** Depth mode 2 (KEEPER_PUSH_DEPTH_ONCHAIN): the active same-cluster pin. The program reads that pool at push time, so the
+   *  unpredictable push timing is its only anti-bracketing defence (SEC-RC L-3): such units are never depth-gated. */
+  dex?: unknown;
+}
+
+/** Depth attestation value of a gate candidate (PushDepth.depthE6), or null when the push carries no depth. */
+export function gateDepthE6(depth: unknown): bigint | null {
+  if (depth && typeof depth === "object" && typeof (depth as { depthE6?: unknown }).depthE6 === "bigint") {
+    return (depth as { depthE6: bigint }).depthE6;
+  }
+  return null;
+}
+
+/** |a - b| / b >= bps, integer math. b <= 0: any change. */
+function movedBps(a: bigint, b: bigint, bps: number): boolean {
+  const diff = a > b ? a - b : b - a;
+  if (b <= 0n || bps <= 0) return diff > 0n;
+  return diff * 10_000n >= BigInt(Math.ceil(bps)) * b;
 }
 
 /**
  * Per-unit push gate. `select` returns the subset of this cycle's pushes to send:
- *  - multi-asset units and pushes that carry a depth attestation are always sent (not gated);
+ *  - multi-asset units are always sent (not gated); pushes that carry a depth attestation are always sent too, unless
+ *    KEEPER_PUSH_GATE_DEPTH=on (then they are gated like any unit, and are also due when the attested depth moved >= minMoveBps);
  *  - if ANY gated unit is due for its first push or heartbeat, every gated unit is sent (one aligned, batched heartbeat);
  *  - otherwise only the units whose price moved >= minMoveBps;
  *  - a unit whose fail-closed deadline is known to be close (`urgent`) is always sent.
@@ -141,7 +179,9 @@ export interface GateCandidate {
  */
 export class PushGate {
   private readonly state = new Map<string, PushGateState>();
-  private readonly pending = new Map<string, { priceE6: bigint; sentAtMs: number; genKey: string; seq: bigint; heldPastGrace?: boolean }>();
+  private readonly pending = new Map<string, { priceE6: bigint; sentAtMs: number; genKey: string; seq: bigint; heldPastGrace?: boolean; depthE6?: bigint | null }>();
+  /** Depth attested by the last confirmed push of a unit (KEEPER_PUSH_GATE_DEPTH). */
+  private readonly depthState = new Map<string, bigint | null>();
   /** Pushes past the grace window that a completed status read (after they were old enough) showed neither landed nor superseded. */
   recheckDropped = 0;
   /** Pushes past the grace window that a completed status read showed landed (or superseded by a newer landed push of ours). */
@@ -152,7 +192,16 @@ export class PushGate {
   sent = 0;
   landedConfirmed = 0;
   unconfirmed = 0;
-  constructor(readonly cfg: PushGateConfig) {}
+  constructor(readonly cfg: PushGateConfig, readonly gateDepth: boolean = false, readonly depthMoveBps: number = 10) {}
+
+  /** Effective (price, time, depth) a decision uses, mirroring effective(). */
+  private effectiveDepth(key: string, nowMs: number): { known: boolean; depthE6: bigint | null } {
+    const p = this.pending.get(key);
+    if (p && (nowMs - p.sentAtMs < (this.cfg.graceMs ?? PUSH_GATE_DEFAULT_GRACE_MS) || p.heldPastGrace)) {
+      return { known: p.depthE6 !== undefined, depthE6: p.depthE6 ?? null };
+    }
+    return { known: this.depthState.has(key), depthE6: this.depthState.get(key) ?? null };
+  }
 
   hasPending(): boolean {
     return this.pending.size > 0;
@@ -173,10 +222,24 @@ export class PushGate {
     const reasons = new Map<T, PushReason>();
     let aligned = false;
     for (const p of pushes) {
-      if (p.multi || p.depth) continue;
+      if (p.multi || (p.depth && !this.gateDepth)) continue;
+      if (this.gateDepth && p.dex) continue; // review 544 M1: depth mode 2 (pinned pool read on chain at push time) is never depth-gated
       const r = decidePush(this.effective(p.key, nowMs), p.priceE6, nowMs, this.cfg);
       reasons.set(p, r);
       if (r === "first" || r === "heartbeat") aligned = true;
+    }
+    // Depth-gated units (mode 1 only; mode-2 pinned units are never depth-gated, see GateCandidate.dex): a depth attestation
+    // that moved >= depthMoveBps since the unit's last (provisional) push makes that unit due. A depth move is a "move": it sends
+    // only that unit and does not trigger the aligned batch (only first/heartbeat align).
+    if (this.gateDepth) {
+      for (const p of pushes) {
+        if (p.multi || !p.depth || p.dex) continue;
+        const r = reasons.get(p);
+        if (r !== "skip") continue;
+        const d = gateDepthE6(p.depth);
+        const e = this.effectiveDepth(p.key, nowMs);
+        if (d !== null && (!e.known || e.depthE6 === null || movedBps(d, e.depthE6, this.depthMoveBps))) reasons.set(p, "move");
+      }
     }
     const out: T[] = [];
     for (const p of pushes) {
@@ -189,7 +252,7 @@ export class PushGate {
   }
 
   /** The RPC accepted this push. It is NOT recorded as landed yet. `seq` is the observation sequence we sent for `genKey`. */
-  markSent(key: string, priceE6: bigint, nowMs: number, genKey: string, seq: bigint): void {
+  markSent(key: string, priceE6: bigint, nowMs: number, genKey: string, seq: bigint, depthE6?: bigint | null): void {
     const cur = this.pending.get(key);
     if (cur && cur.sentAtMs > nowMs) return; // an abandoned older cycle resuming after a newer one must not overwrite it
     const done = this.state.get(key);
@@ -199,7 +262,7 @@ export class PushGate {
       this.unconfirmed++;
       this.heldSuperseded++;
     }
-    this.pending.set(key, { priceE6, sentAtMs: nowMs, genKey, seq });
+    this.pending.set(key, { priceE6, sentAtMs: nowMs, genKey, seq, ...(depthE6 !== undefined ? { depthE6 } : {}) });
   }
 
   /** Promote pending pushes that landed (chain-confirmed sequence >= ours); drop those that did not within the grace window. */
@@ -223,6 +286,7 @@ export class PushGate {
         let s = this.state.get(key);
         if (!s) this.state.set(key, (s = { lastPushedE6: null, lastPushMs: null }));
         recordPush(s, p.priceE6, p.sentAtMs);
+        if (p.depthE6 !== undefined) this.depthState.set(key, p.depthE6);
         this.pending.delete(key);
         this.landedConfirmed++;
         if (pastGrace) this.lateConfirmed++;
@@ -267,6 +331,7 @@ export class PushGate {
       lateConfirmed: this.lateConfirmed,
       recheckDropped: this.recheckDropped,
       heldSuperseded: this.heldSuperseded,
+      ...(this.gateDepth ? { gateDepth: true, depthMoveBps: this.depthMoveBps } : {}),
     };
   }
 }
