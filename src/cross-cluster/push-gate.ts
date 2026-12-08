@@ -146,6 +146,8 @@ export class PushGate {
   recheckDropped = 0;
   /** Pushes past the grace window that a completed status read showed landed (or superseded by a newer landed push of ours). */
   lateConfirmed = 0;
+  /** Held-past-grace pending pushes replaced by a newer send before a covering status read came in (also counted in unconfirmed). */
+  heldSuperseded = 0;
   skipped = 0;
   sent = 0;
   landedConfirmed = 0;
@@ -192,6 +194,11 @@ export class PushGate {
     if (cur && cur.sentAtMs > nowMs) return; // an abandoned older cycle resuming after a newer one must not overwrite it
     const done = this.state.get(key);
     if (done && done.lastPushMs !== null && done.lastPushMs > nowMs) return; // ... nor re-promote over a newer landed push
+    if (cur?.heldPastGrace) {
+      // Review M2: a held-past-grace pending push replaced by a newer send before a covering status read came in is a re-send; count it (in unconfirmed too).
+      this.unconfirmed++;
+      this.heldSuperseded++;
+    }
     this.pending.set(key, { priceE6, sentAtMs: nowMs, genKey, seq });
   }
 
@@ -220,6 +227,7 @@ export class PushGate {
         this.landedConfirmed++;
         if (pastGrace) this.lateConfirmed++;
       } else if (pastGrace) {
+        // Covered = a SUCCESSFUL read whose due cutoff includes this push: cutoff - minAge >= sentAt.
         const covered = statusReadCompletedAtMs !== undefined && statusReadCompletedAtMs >= p.sentAtMs + statusMinAgeMs;
         const holdExpired = nowMs - p.sentAtMs >= (this.cfg.graceMs ?? PUSH_GATE_DEFAULT_GRACE_MS) + maxHoldMs;
         if (statusReadCompletedAtMs === undefined || covered || holdExpired) {
@@ -247,7 +255,7 @@ export class PushGate {
     this.pending.delete(key);
   }
 
-  stats(): { skipped: number; sent: number; minMoveBps: number; heartbeatMs: number; pending: number; landedConfirmed: number; unconfirmed: number; lateConfirmed: number; recheckDropped: number } {
+  stats(): { skipped: number; sent: number; minMoveBps: number; heartbeatMs: number; pending: number; landedConfirmed: number; unconfirmed: number; lateConfirmed: number; recheckDropped: number; heldSuperseded: number } {
     return {
       skipped: this.skipped,
       sent: this.sent,
@@ -258,6 +266,7 @@ export class PushGate {
       unconfirmed: this.unconfirmed,
       lateConfirmed: this.lateConfirmed,
       recheckDropped: this.recheckDropped,
+      heldSuperseded: this.heldSuperseded,
     };
   }
 }

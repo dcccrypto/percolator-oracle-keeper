@@ -1062,10 +1062,15 @@ let reconcileInFlight: Promise<void> | null = null;
 /** PERF (rpc-trim 2026-12-08): when the last status read was ISSUED (any caller). */
 let lastStatusReadAtMs = Number.NEGATIVE_INFINITY;
 /** When the last status read COMPLETED successfully (a failed or timed-out read does not count as evidence). */
-let lastStatusReadOkAtMs = Number.NEGATIVE_INFINITY;
-/** Successful completion time of the status read covering pushes sent at or before `sentAtMs` that are >= min age. */
-export function lastStatusReadCompletedAtMs(): number {
-  return lastStatusReadOkAtMs;
+/**
+ * The due cutoff (`nowMs` the pass was issued with) of the last SUCCESSFUL status read. A successful read asked about every
+ * in-flight push with sentAt <= cutoff - PUSH_STATUS_MIN_AGE_MS, so a gate pending push p is covered iff cutoff - minAge >= p.sentAtMs.
+ * The cutoff is the pass's own nowMs (the gate's gateNow or Date.now() at issue), never its completion time, so a read that was
+ * issued before a push was old enough, or that was joined through single-flight, cannot count as covering that push.
+ */
+let lastStatusReadOkCutoffMs = Number.NEGATIVE_INFINITY;
+export function lastStatusReadCoverCutoffMs(): number {
+  return lastStatusReadOkCutoffMs;
 }
 /**
  * PERF (rpc-trim 2026-12-08): true when a status read was issued in the last `withinMs`. The push gate uses it to skip its own
@@ -1097,7 +1102,7 @@ async function reconcilePushOutcomesOnce(devnetConn: Connection, nowMs: number):
       devnetConn.getSignatureStatuses(due.map((f) => f.signature)),
       new Promise<never>((_, rej) => setTimeout(() => rej(new Error("getSignatureStatuses timeout")), RECONCILE_TIMEOUT_MS).unref?.()),
     ]);
-    lastStatusReadOkAtMs = Date.now();
+    lastStatusReadOkCutoffMs = Math.max(lastStatusReadOkCutoffMs, nowMs);
     // Pass 1: what landed OK, and which txs this pass settles (status known, or given up on).
     const settled = new Set<InFlightPush>();
     due.forEach((f, i) => {

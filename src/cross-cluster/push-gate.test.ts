@@ -278,4 +278,35 @@ describe("zero-pushes hold scope (N4) and explicit flag", () => {
       assert.equal(g.stats().unconfirmed, 1);
     }
   });
+
+  it("review M1/M2: a read whose due cutoff is before sent+4s does not cover; a held pending replaced by a newer send is counted", () => {
+    const cfg = { minMoveBps: 10, heartbeatMs: 10_000, slackMs: 1_500, graceMs: 7_000 };
+    // M1: cutoff 3_900 < 0 + 4_000 -> not covered -> held (the caller passes the read's issue cutoff, not its completion time)
+    {
+      const g = new PushGate(cfg);
+      g.markSent("a", 100n, 0, "a:0", 5n);
+      g.reconcile(7_500, () => 0n, 3_900, 4_000);
+      assert.equal(g.stats().pending, 1);
+      assert.equal(g.stats().unconfirmed, 0);
+      g.reconcile(7_600, () => 0n, 4_000, 4_000);
+      assert.equal(g.stats().unconfirmed, 1);
+    }
+    // M2: held, then re-sent (heartbeat) before a covering read -> counted as unconfirmed + heldSuperseded
+    {
+      const g = new PushGate(cfg);
+      g.markSent("a", 100n, 0, "a:0", 5n);
+      g.reconcile(7_500, () => 0n, 3_000, 4_000);
+      g.markSent("a", 100n, 8_700, "a:0", 6n);
+      assert.equal(g.stats().unconfirmed, 1);
+      assert.equal(g.stats().heldSuperseded, 1);
+    }
+    // in-grace replacement (not held) is not counted
+    {
+      const g = new PushGate(cfg);
+      g.markSent("a", 100n, 0, "a:0", 5n);
+      g.markSent("a", 100n, 3_000, "a:0", 6n);
+      assert.equal(g.stats().unconfirmed, 0);
+      assert.equal(g.stats().heldSuperseded, 0);
+    }
+  });
 });

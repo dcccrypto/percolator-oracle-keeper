@@ -27,7 +27,7 @@ import type { MarkSmoother } from "./mark-smoother.ts";
 import { createTickPublisher, type TickPublisher, type TickInput } from "./tick-publisher.ts";
 import { checkCircuitBreaker, markGap, recordMarkInForce } from "../circuit-breaker.ts";
 import type { CircuitBreakerState } from "../circuit-breaker.ts";
-import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState, reconcilePushOutcomes, pushEvidence, statusReadIssuedWithin, lastStatusReadCompletedAtMs, PUSH_STATUS_MIN_AGE_MS } from "./auth-mark-pusher.ts";
+import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState, reconcilePushOutcomes, pushEvidence, statusReadIssuedWithin, lastStatusReadCoverCutoffMs, PUSH_STATUS_MIN_AGE_MS } from "./auth-mark-pusher.ts";
 import { evaluateBandPinExpiry, evaluateMarketPush, evaluatePushCycle, getAlertSink } from "./alerting.ts";
 import type { Alert, BandPinSample, MarketPushSample } from "./alerting.ts";
 import { getCrankRefreshHealth, getLayoutProblemCounts, isPushHeld, pruneCrankRefreshHealth } from "./refresh-coordination.ts";
@@ -1660,7 +1660,7 @@ async function runCycle(
       await Promise.race([reconcilePushOutcomes(devnetConn, gateNow), new Promise<void>((r) => setTimeout(r, 400))]);
     }
     if (pushGate.hasPending()) {
-      pushGate.reconcile(gateNow, (gk) => pushEvidence(gk).landed, lastStatusReadCompletedAtMs(), PUSH_STATUS_MIN_AGE_MS);
+      pushGate.reconcile(gateNow, (gk) => pushEvidence(gk).landed, lastStatusReadCoverCutoffMs(), PUSH_STATUS_MIN_AGE_MS);
     }
     // Unknown or stale deadline counts as urgent (the module's protective default): only a deadline we KNOW is not close may be gated.
     // Steady state leaves most deadlines uncached (the priming read is empty once pools are primed, the cranker is off or has no LP
