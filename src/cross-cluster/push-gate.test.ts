@@ -225,4 +225,57 @@ describe("zero-pushes hold scope (N4) and explicit flag", () => {
     for (let i = 0; i < 20; i++) w = evaluatePushCycle({ cycle: i, registered: 2, attempted: 0, pushed: 0, gated: 2, gatedAll: true }, w, t).zeroStreak;
     assert.equal(w, 0);
   });
+
+  it("past-grace recheck: held (provisional) until a status read covering it completes; confirmed if landed or superseded; dropped if not", () => {
+    const cfg = { minMoveBps: 10, heartbeatMs: 10_000, slackMs: 1_500, graceMs: 7_000 };
+    const mk = () => new PushGate(cfg);
+    const cand = (key: string, price: bigint) => ({ key, marketAddress: key, priceE6: price, multi: false, depth: null }) as never;
+    // landed late: status read completed after sent+4s and shows landed -> confirmed, not unconfirmed
+    {
+      const g = mk();
+      g.markSent("a", 100n, 0, "a:0", 5n);
+      g.reconcile(7_500, () => 5n, 7_400, 4_000);
+      assert.equal(g.stats().lateConfirmed, 1);
+      assert.equal(g.stats().unconfirmed, 0);
+    }
+    // no covering read yet: held, still provisional so the unit is not re-sent
+    {
+      const g = mk();
+      g.markSent("a", 100n, 0, "a:0", 5n);
+      g.reconcile(7_500, () => 0n, 3_000, 4_000);
+      assert.equal(g.stats().pending, 1);
+      assert.equal(g.stats().unconfirmed, 0);
+      assert.equal(g.select([cand("a", 100n)], 7_600).length, 0, "held pending keeps the unit provisional");
+      assert.ok(g.awaitingRecheck(7_600));
+      // covering read completes, still not landed -> dropped -> due again
+      g.reconcile(8_000, () => 0n, 7_900, 4_000);
+      assert.equal(g.stats().pending, 0);
+      assert.equal(g.stats().unconfirmed, 1);
+      assert.equal(g.stats().recheckDropped, 1);
+    }
+    // superseded by a newer landed push of ours (landedSeq > seq) -> confirmed
+    {
+      const g = mk();
+      g.markSent("a", 100n, 0, "a:0", 5n);
+      g.reconcile(7_500, () => 9n, 3_000, 4_000);
+      assert.equal(g.stats().lateConfirmed, 1);
+    }
+    // RPC never completes: hold bounded by grace + 5 s
+    {
+      const g = mk();
+      g.markSent("a", 100n, 0, "a:0", 5n);
+      g.reconcile(11_000, () => 0n, Number.NEGATIVE_INFINITY, 4_000);
+      assert.equal(g.stats().pending, 1);
+      g.reconcile(12_000, () => 0n, Number.NEGATIVE_INFINITY, 4_000);
+      assert.equal(g.stats().pending, 0);
+      assert.equal(g.stats().unconfirmed, 1);
+    }
+    // old call signature (no status info): drops at grace as before
+    {
+      const g = mk();
+      g.markSent("a", 100n, 0, "a:0", 5n);
+      g.reconcile(7_500, () => 0n);
+      assert.equal(g.stats().unconfirmed, 1);
+    }
+  });
 });

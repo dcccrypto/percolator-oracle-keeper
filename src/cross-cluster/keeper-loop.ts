@@ -27,7 +27,7 @@ import type { MarkSmoother } from "./mark-smoother.ts";
 import { createTickPublisher, type TickPublisher, type TickInput } from "./tick-publisher.ts";
 import { checkCircuitBreaker, markGap, recordMarkInForce } from "../circuit-breaker.ts";
 import type { CircuitBreakerState } from "../circuit-breaker.ts";
-import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState, reconcilePushOutcomes, pushEvidence, statusReadIssuedWithin } from "./auth-mark-pusher.ts";
+import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState, reconcilePushOutcomes, pushEvidence, statusReadIssuedWithin, lastStatusReadCompletedAtMs, PUSH_STATUS_MIN_AGE_MS } from "./auth-mark-pusher.ts";
 import { evaluateBandPinExpiry, evaluateMarketPush, evaluatePushCycle, getAlertSink } from "./alerting.ts";
 import type { Alert, BandPinSample, MarketPushSample } from "./alerting.ts";
 import { getCrankRefreshHealth, getLayoutProblemCounts, isPushHeld, pruneCrankRefreshHealth } from "./refresh-coordination.ts";
@@ -72,7 +72,7 @@ const GATE_STATUS_REUSE_MS = 2_000;
 const GATE_DEADLINE_WAIT_MS = 400;
 if (pushGate) console.log(`[keeper] push gate ON: min move ${pushGateCfg!.minMoveBps} bps, heartbeat ${pushGateCfg!.heartbeatMs} ms`);
 import type { PriceUnit } from "./multi-asset.ts";
-import { pushGenerationKey, startGenerationRead } from "./auth-mark-pusher.ts";
+import { pushGenerationKey, startGenerationRead, type GenerationAccountsRead } from "./auth-mark-pusher.ts";
 
 /** PERF (v22-keep-1113): true while the last cycle reached the push; gates the generation prefetch (runCycle step 1b). */
 let generationPrefetchWarm = true;
@@ -1274,6 +1274,20 @@ let preSendWarm = true;
  * A prefetch whose cycle returns early (pool read failed, nothing to push) is simply dropped; its rejection is marked
  * handled here so it can never surface as an unhandledRejection, and it still throws where it is awaited.
  */
+/**
+ * PERF (2026-12-08): a thenable that starts the generation read on first await (once), so a cycle that never reaches the
+ * pusher never issues it. Resolves undefined when there is nothing to read (the pusher then reads itself, as before).
+ */
+function lazyGenerationRead(start: () => Promise<GenerationAccountsRead> | undefined): Promise<GenerationAccountsRead> {
+  let started: Promise<GenerationAccountsRead> | undefined;
+  const get = () => (started ??= Promise.resolve().then(start) as Promise<GenerationAccountsRead>);
+  return {
+    then: (onOk, onErr) => get().then(onOk, onErr),
+    catch: (onErr) => get().catch(onErr),
+    finally: (f) => get().finally(f),
+  } as Promise<GenerationAccountsRead>;
+}
+
 export function startPreSendReads(
   conn: Pick<Connection, "getSlot" | "getBalance" | "getLatestBlockhash" | "rpcEndpoint">,
   payer: PublicKey,
@@ -1380,9 +1394,19 @@ async function runCycle(
   // not covered. Read for the pushable, non-terminal units only (the authority check above has run), and only when the
   // previous cycle reached the push (steady state); after an early-return cycle the pusher reads at push time as before,
   // so a no-push streak costs no extra RPC calls.
-  const generationRead = generationPrefetchWarm
-    ? startGenerationRead(devnetConn, units.filter((u) => !notPushable.has(u.key) && !isTerminalForPush(state, u.marketAddress)).map((u) => u.marketAddress))
-    : undefined;
+  // PERF (2026-12-08): with the push gate on, this prefetch is LAZY: it starts only when the pusher awaits it, i.e. only in a
+  // cycle that reaches the push step. A cycle whose pushes the gate withholds no longer spends a devnet getMultipleAccounts on a
+  // generation read nobody uses. Same read, same commitment; only the start time moves (after the gate step instead of before the
+  // price read). Gate off: started here as before.
+  const genAddrs = units.filter((u) => !notPushable.has(u.key) && !isTerminalForPush(state, u.marketAddress)).map((u) => u.marketAddress);
+  let generationRead: Promise<GenerationAccountsRead> | undefined;
+  if (!generationPrefetchWarm) {
+    generationRead = undefined;
+  } else if (lazySlotReadEnabled()) {
+    generationRead = lazyGenerationRead(() => startGenerationRead(devnetConn, genAddrs));
+  } else {
+    generationRead = startGenerationRead(devnetConn, genAddrs);
+  }
   generationPrefetchWarm = false;
 
   // ── 2. Read ALL pool prices in ONE getMultipleAccounts (DEX-pool source) ────
@@ -1627,14 +1651,16 @@ async function runCycle(
   // as a cycle whose push did not land (breaker baseline stays at the last landed price, the next cycle re-evaluates).
   if (pushGate && pushes.length > 0) {
     const gateNow = Date.now();
-    if (pushGate.hasPending() && !statusReadIssuedWithin(GATE_STATUS_REUSE_MS, gateNow)) {
+    // Past the grace window with no landed evidence: always read back (no reuse skip), so the re-check below rests on a fresh read.
+    const recheck = pushGate.awaitingRecheck(gateNow);
+    if (pushGate.hasPending() && (recheck || !statusReadIssuedWithin(GATE_STATUS_REUSE_MS, gateNow))) {
       // Chain read-back of our own recent pushes (the pusher's getSignatureStatuses pass, a no-op until a push is 4 s old). A pushed
       // price only becomes the gate's baseline once it is seen landed; one that did not land within the grace window is due again.
       // Bounded: a slow read-back must never delay a push (urgent ones included); the result is simply used next cycle.
       await Promise.race([reconcilePushOutcomes(devnetConn, gateNow), new Promise<void>((r) => setTimeout(r, 400))]);
     }
     if (pushGate.hasPending()) {
-      pushGate.reconcile(gateNow, (gk) => pushEvidence(gk).landed);
+      pushGate.reconcile(gateNow, (gk) => pushEvidence(gk).landed, lastStatusReadCompletedAtMs(), PUSH_STATUS_MIN_AGE_MS);
     }
     // Unknown or stale deadline counts as urgent (the module's protective default): only a deadline we KNOW is not close may be gated.
     // Steady state leaves most deadlines uncached (the priming read is empty once pools are primed, the cranker is off or has no LP

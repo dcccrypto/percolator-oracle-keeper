@@ -998,7 +998,7 @@ const inFlightPushes: InFlightPush[] = [];
 const landedObservationSequence = new Map<string, bigint>();
 const MAX_IN_FLIGHT_PUSHES = 64;
 /** Do not ask about a tx until it has had time to land. */
-const PUSH_STATUS_MIN_AGE_MS = 4_000;
+export const PUSH_STATUS_MIN_AGE_MS = 4_000;
 /** A signature unknown to the cluster this long after sending is treated as dropped. */
 const PUSH_STATUS_GIVE_UP_MS = 90_000;
 const LATE_DUPLICATE_LOG_EVERY_MS = 60_000;
@@ -1061,10 +1061,20 @@ const RECONCILE_TIMEOUT_MS = 5_000;
 let reconcileInFlight: Promise<void> | null = null;
 /** PERF (rpc-trim 2026-12-08): when the last status read was ISSUED (any caller). */
 let lastStatusReadAtMs = Number.NEGATIVE_INFINITY;
+/** When the last status read COMPLETED successfully (a failed or timed-out read does not count as evidence). */
+let lastStatusReadOkAtMs = Number.NEGATIVE_INFINITY;
+/** Successful completion time of the status read covering pushes sent at or before `sentAtMs` that are >= min age. */
+export function lastStatusReadCompletedAtMs(): number {
+  return lastStatusReadOkAtMs;
+}
 /**
- * PERF (rpc-trim 2026-12-08): true when no status read was issued in the last . The push gate uses it to skip its own
+ * PERF (rpc-trim 2026-12-08): true when a status read was issued in the last `withinMs`. The push gate uses it to skip its own
  * extra read-back when the pusher (or an earlier gate pass) already read the same signatures moments ago.
  */
+const PUSHER_STATUS_REUSE_MS = 2_000;
+function skipRedundantPusherStatusRead(env: { KEEPER_PUSH_GATE?: string } = process.env): boolean {
+  return (env.KEEPER_PUSH_GATE ?? "off").toLowerCase() === "on";
+}
 export function statusReadIssuedWithin(withinMs: number, nowMs: number = Date.now()): boolean {
   return nowMs - lastStatusReadAtMs < withinMs;
 }
@@ -1087,6 +1097,7 @@ async function reconcilePushOutcomesOnce(devnetConn: Connection, nowMs: number):
       devnetConn.getSignatureStatuses(due.map((f) => f.signature)),
       new Promise<never>((_, rej) => setTimeout(() => rej(new Error("getSignatureStatuses timeout")), RECONCILE_TIMEOUT_MS).unref?.()),
     ]);
+    lastStatusReadOkAtMs = Date.now();
     // Pass 1: what landed OK, and which txs this pass settles (status known, or given up on).
     const settled = new Set<InFlightPush>();
     due.forEach((f, i) => {
@@ -1206,7 +1217,9 @@ export async function pushAuthMarkBatch(
   }
 
   // Read back the outcome of earlier cycles' txs (no-op unless some are old enough).
-  void reconcilePushOutcomes(devnetConn);
+  // PERF (2026-12-08): with the push gate on, the gate step earlier in this cycle already read the same signatures; skip this
+  // redundant read when one was issued within PUSHER_STATUS_REUSE_MS. Flag off: unchanged (reads every push step).
+  if (!(skipRedundantPusherStatusRead() && statusReadIssuedWithin(PUSHER_STATUS_REUSE_MS))) void reconcilePushOutcomes(devnetConn);
 
   // Drop markets currently quarantined for repeated reverts, so they cannot be
   // batched with healthy ones and freeze their prices. They re-enter
