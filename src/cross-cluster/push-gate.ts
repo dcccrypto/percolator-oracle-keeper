@@ -121,6 +121,15 @@ export function pushGateDepthEnabled(env: { KEEPER_PUSH_GATE_DEPTH?: string } = 
   return (env.KEEPER_PUSH_GATE_DEPTH ?? "off").toLowerCase() === "on";
 }
 
+/** `KEEPER_PUSH_GATE_DEPTH_MOVE_BPS`: depth-move trigger, default 10, clamped to [1, 50] so a loose price threshold cannot
+ *  silently loosen the depth trigger (review 544 L2). */
+export const PUSH_GATE_DEPTH_MOVE_BPS_MAX = 50;
+export function pushGateDepthMoveBps(env: { KEEPER_PUSH_GATE_DEPTH_MOVE_BPS?: string } = process.env): number {
+  const v = Number(env.KEEPER_PUSH_GATE_DEPTH_MOVE_BPS ?? 10);
+  if (!Number.isFinite(v) || v <= 0) return 10;
+  return Math.min(PUSH_GATE_DEPTH_MOVE_BPS_MAX, Math.max(1, v));
+}
+
 /**
  * PERF (rpc-trim 2026-12-08): true when KEEPER_PUSH_GATE=on. Then the per-cycle processed-slot prefetch is lazy (keeper-loop
  * startPreSendReads): issued only when the push step awaits it, so a cycle whose pushes the gate withholds costs no getSlot.
@@ -134,6 +143,9 @@ export interface GateCandidate {
   multi: boolean;
   priceE6: bigint;
   depth?: unknown;
+  /** Depth mode 2 (KEEPER_PUSH_DEPTH_ONCHAIN): the active same-cluster pin. The program reads that pool at push time, so the
+   *  unpredictable push timing is its only anti-bracketing defence (SEC-RC L-3): such units are never depth-gated. */
+  dex?: unknown;
 }
 
 /** Depth attestation value of a gate candidate (PushDepth.depthE6), or null when the push carries no depth. */
@@ -147,7 +159,7 @@ export function gateDepthE6(depth: unknown): bigint | null {
 /** |a - b| / b >= bps, integer math. b <= 0: any change. */
 function movedBps(a: bigint, b: bigint, bps: number): boolean {
   const diff = a > b ? a - b : b - a;
-  if (b <= 0n) return diff > 0n;
+  if (b <= 0n || bps <= 0) return diff > 0n;
   return diff * 10_000n >= BigInt(Math.ceil(bps)) * b;
 }
 
@@ -180,7 +192,7 @@ export class PushGate {
   sent = 0;
   landedConfirmed = 0;
   unconfirmed = 0;
-  constructor(readonly cfg: PushGateConfig, readonly gateDepth: boolean = false) {}
+  constructor(readonly cfg: PushGateConfig, readonly gateDepth: boolean = false, readonly depthMoveBps: number = 10) {}
 
   /** Effective (price, time, depth) a decision uses, mirroring effective(). */
   private effectiveDepth(key: string, nowMs: number): { known: boolean; depthE6: bigint | null } {
@@ -211,20 +223,22 @@ export class PushGate {
     let aligned = false;
     for (const p of pushes) {
       if (p.multi || (p.depth && !this.gateDepth)) continue;
+      if (this.gateDepth && p.dex) continue; // review 544 M1: depth mode 2 (pinned pool read on chain at push time) is never depth-gated
       const r = decidePush(this.effective(p.key, nowMs), p.priceE6, nowMs, this.cfg);
       reasons.set(p, r);
       if (r === "first" || r === "heartbeat") aligned = true;
     }
-    // Depth-gated units: a depth attestation that moved >= minMoveBps since the unit's last (provisional) push makes it due,
-    // and joins the aligned heartbeat like a price move's sibling would not: only heartbeat/first align, same as price moves.
+    // Depth-gated units (mode 1 only; mode-2 pinned units are never depth-gated, see GateCandidate.dex): a depth attestation
+    // that moved >= depthMoveBps since the unit's last (provisional) push makes that unit due. A depth move is a "move": it sends
+    // only that unit and does not trigger the aligned batch (only first/heartbeat align).
     if (this.gateDepth) {
       for (const p of pushes) {
-        if (p.multi || !p.depth) continue;
+        if (p.multi || !p.depth || p.dex) continue;
         const r = reasons.get(p);
         if (r !== "skip") continue;
         const d = gateDepthE6(p.depth);
         const e = this.effectiveDepth(p.key, nowMs);
-        if (d !== null && (!e.known || e.depthE6 === null || movedBps(d, e.depthE6, this.cfg.minMoveBps))) reasons.set(p, "move");
+        if (d !== null && (!e.known || e.depthE6 === null || movedBps(d, e.depthE6, this.depthMoveBps))) reasons.set(p, "move");
       }
     }
     const out: T[] = [];
@@ -317,6 +331,7 @@ export class PushGate {
       lateConfirmed: this.lateConfirmed,
       recheckDropped: this.recheckDropped,
       heldSuperseded: this.heldSuperseded,
+      ...(this.gateDepth ? { gateDepth: true, depthMoveBps: this.depthMoveBps } : {}),
     };
   }
 }
