@@ -9,8 +9,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export TSX_DISABLE_CACHE=1
 
-: "${MAINNET_RPC_URL:?[fatal] MAINNET_RPC_URL missing}"
-: "${DEVNET_RPC_URL:?[fatal] DEVNET_RPC_URL missing}"
+# Keeper-only names (KEEPER_MAINNET_RPC_URL / KEEPER_DEVNET_RPC_URL, src/keeper-rpc-env.ts) win over the generic ones; either satisfies this check.
+[[ -n "${KEEPER_MAINNET_RPC_URL:-}" || -n "${MAINNET_RPC_URL:-}" ]] || { echo "[fatal] KEEPER_MAINNET_RPC_URL (or MAINNET_RPC_URL) missing" >&2; exit 1; }
+[[ -n "${KEEPER_DEVNET_RPC_URL:-}" || -n "${DEVNET_RPC_URL:-}" ]] || { echo "[fatal] KEEPER_DEVNET_RPC_URL (or DEVNET_RPC_URL) missing" >&2; exit 1; }
 : "${WRAPPER_PROGRAM_ID:?[fatal] WRAPPER_PROGRAM_ID missing}"
 : "${KEEPER_KEYPAIR:?[fatal] KEEPER_KEYPAIR secret missing}"
 

@@ -33,6 +33,7 @@ import {
   PUSH_SEND_OPTIONS,
   getSoloMarkets,
 } from "./auth-mark-pusher.ts";
+import { pushLatencyHealthFields } from "./push-latency.ts";
 
 const BLOCKHASH = { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 };
 const PRICE = 1_000_000n;
@@ -278,5 +279,38 @@ describe("keepfix2: a landed Custom(19) is judged at the failing asset, on lande
     }
     assert.deepEqual([pushLandingStats.lateDuplicateReverts, pushLandingStats.otherReverts], [0, 2]);
     assert.deepEqual(getSoloMarkets(), [a], "two unexplained landed reverts isolate the market (K-7)");
+  });
+});
+
+/**
+ * Push-to-land latency + push CU (push-latency.ts) are taken from the data this path already reads: the slot stamped on
+ * the push (`nowSlot`) vs the landing slot `getSignatureStatuses` reports, and the preflight simulate's unitsConsumed.
+ */
+describe("push-latency: landing slots and preflight CU are recorded by the real push path", () => {
+  beforeEach(() => resetPushLandingState());
+
+  it("a landed push records landing slot - stamped slot; a revert / unknown records nothing; CU per tx and per push", async () => {
+    const ms = markets(3);
+    const c = chain(ms);
+    // The push preflight simulates a VersionedTransaction (ix 0 = compute budget, then one PushAuthMark per market).
+    (c.conn as Record<string, unknown>).simulateTransaction = async (tx: { message: { compiledInstructions: unknown[] } }) => ({
+      value: { err: null, unitsConsumed: 9_000 * (tx.message.compiledInstructions.length - 1) },
+    });
+    const keeper = Keypair.generate();
+    await pushAuthMarkBatch(c.conn as never, keeper, asPushes(ms), 500n, BLOCKHASH, false);
+    await pushAuthMarkBatch(c.conn as never, keeper, asPushes(ms), 504n, BLOCKHASH, false);
+    const [s0, s1] = c.sent.map((s) => s.sig);
+    const { conn } = statusConn({ [s0]: { err: null, slot: 506 } as never, [s1]: { err: { InstructionError: [1, { Custom: 7 }] }, slot: 509 } as never });
+    await reconcilePushOutcomes(conn as never, Date.now() + 10_000);
+    const h = pushLatencyHealthFields().pushLanding as { slotsToLand: { n: number; p50: number }; cuPerTx: { n: number; max: number }; cuPerPush: { max: number }; cuLimitPerPush: number };
+    assert.deepEqual([h.slotsToLand.n, h.slotsToLand.p50], [1, 6], "only the landed-OK tx: 506 - 500");
+    assert.equal(h.cuPerTx.n, 2, "one preflight per cycle");
+    assert.equal(h.cuPerTx.max, 27_000);
+    assert.equal(h.cuPerPush.max, 9_000);
+    assert.equal(h.cuLimitPerPush, 200_000);
+  });
+
+  it("nothing landed yet: /health gains no key", async () => {
+    assert.deepEqual(pushLatencyHealthFields(), {});
   });
 });

@@ -38,6 +38,7 @@ import { stakeFeeConfigFromEnv } from "./cross-cluster/stake-fee-pusher.ts";
 import { describeProgramIds } from "./program-ids.ts";
 import { devnetConnectionConfig } from "./rpc-headers.ts";
 import { loadSecretKey } from "./env-utils.ts";
+import { applyKeeperRpcEnv } from "./keeper-rpc-env.ts";
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -53,6 +54,7 @@ function loadKeypair(): Keypair {
 async function main(): Promise<number> {
   const market = arg("--market");
   const dryRun = process.argv.includes("--dry-run");
+  applyKeeperRpcEnv(process.env); // keeper-only names win (keeper-rpc-env.ts); throws, names only, in strict mode
   const rpc = process.env.DEVNET_RPC_URL;
   if (!market || !rpc) {
     console.error("usage: DEVNET_RPC_URL=… npm run pre-resolve -- --market <slab> [--dry-run]");

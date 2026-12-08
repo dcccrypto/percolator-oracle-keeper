@@ -28,6 +28,7 @@
  *   the keeper's own node_modules copy — and build/sign/send without going
  *   through the SDK's simulateOrSend.
  */
+import { recordPushCu, recordPushLanded, resetPushLatency } from "./push-latency.ts";
 import {
   Connection,
   Keypair,
@@ -1028,6 +1029,8 @@ export const PUSH_SEND_OPTIONS = { skipPreflight: true, maxRetries: 0 } as const
 interface InFlightPush {
   signature: string;
   sentAtMs: number;
+  /** The slot stamped on the push (the cycle's processed slot): landing slot - this = push-to-land in slots (push-latency.ts). */
+  sentSlot?: bigint;
   items: Array<{ key: string; market: string; seq: bigint }>;
 }
 const inFlightPushes: InFlightPush[] = [];
@@ -1064,6 +1067,7 @@ export function resetPushLandingState(): void {
   pushLandingStats.lateDuplicateReverts = 0;
   pushLandingStats.otherReverts = 0;
   pushLandingStats.unlanded = 0;
+  resetPushLatency();
   lastLateDuplicateLogMs = 0;
   lateDuplicatesSinceLog = 0;
   soloUntil.clear();
@@ -1113,6 +1117,7 @@ export async function reconcilePushOutcomes(devnetConn: Connection, nowMs: numbe
         pushLandingStats.unlanded++;
       } else if (!st.err) {
         pushLandingStats.landedOk++;
+        recordPushLanded(f.sentSlot, st.slot); // observability only (push-latency.ts)
       } else {
         const failing = parseFailingPush(st.err, f.items.length);
         const item = failing !== null && failing.custom === ENGINE_STALE_CUSTOM ? f.items[failing.position] : undefined;
@@ -1373,6 +1378,7 @@ export async function pushAuthMarkBatch(
         replaceRecentBlockhash: true,
       });
       simErr = sim.value.err;
+      recordPushCu(sim.value.unitsConsumed, chunk.length, COMPUTE_UNIT_LIMIT); // observability only (push-latency.ts)
     } catch (err) {
       // A simulate that cannot even run (RPC hiccup) must not drop the push —
       // fall through and send, which is the old behaviour. Logged (at most once a minute) so a preflight that
@@ -1425,6 +1431,7 @@ export async function pushAuthMarkBatch(
       inFlightPushes.push({
         signature,
         sentAtMs: Date.now(),
+        sentSlot: nowSlot,
         items: chunk.map((p) => ({ key: pushGenerationKey(p), market: p.marketAddress, seq: p.observationSequence })),
       });
       if (inFlightPushes.length > MAX_IN_FLIGHT_PUSHES) inFlightPushes.splice(0, inFlightPushes.length - MAX_IN_FLIGHT_PUSHES);
