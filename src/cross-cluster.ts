@@ -126,6 +126,8 @@ import { dryRunDecision } from "./dry-run-switch.ts";
 import { LevGuardKeeper, levGuardConfigFromEnv, levGuardDryRunDecision, levGuardEnabled, loadRiskKey } from "./cross-cluster/v22/lev-guard.ts";
 import { setLevGuardHealthProvider } from "./cross-cluster/v22/health.ts";
 import { countingFetch } from "./cross-cluster/rpc-metrics.ts";
+import { installReadCache } from "./cross-cluster/push-gate.ts";
+import { installMainnetStream } from "./cross-cluster/mainnet-stream.ts";
 import { failoverFromEnv, parseFallbackUrls } from "./rpc-failover.ts";
 import { readHealth, recordLaunch, restartConfig } from "./restart-escalation.ts";
 
@@ -420,6 +422,10 @@ const mainnetConn = new Connection(MAINNET_RPC, { commitment: "confirmed", fetch
 // DEVNET_RPC_ORIGIN replaces the uncommitted `httpHeaders: { Origin }` edit the
 // live machine carried here (Origin-restricted Helius key; see rpc-headers.ts).
 const devnetConn = new Connection(DEVNET_RPC, { ...DEVNET_CONN_CONFIG, fetch: devnetFailover?.fetch ?? countingFetch("devnet") });
+
+// KEEPER_READ_CACHE=on (default off): one shared getSlot per ~400 ms and cached getBlockTime on the devnet connection. Nothing else is cached.
+const readCache = installReadCache(devnetConn as never);
+if (readCache) console.log("[keeper] read cache ON (devnet getSlot/getBlockTime)");
 
 // Dry-run hard stop. Every write path is meant to honour `dryRun` on its own,
 // but there are a dozen send sites; a standby keeper that signs even one tx
@@ -768,6 +774,25 @@ if (SUPABASE_URL && SUPABASE_ANON_KEY) {
 // and a restart right after a re-seed reintroduces exactly the kind of
 // boot-time gap D5/D1 exist to close.
 // Flag on only: one boot warning per stablecoin row already in the registry (kept, never evicted).
+// KEEPER_MAINNET_WS=on (default off): serve mainnet pool reads from a websocket account stream (mainnet-stream.ts). The websocket
+// Connection is used only for subscriptions; every read the stream cannot serve safely still goes to the normal mainnet RPC.
+if ((process.env.KEEPER_MAINNET_WS ?? "off").toLowerCase() === "on") {
+  const wsUrl = process.env.KEEPER_MAINNET_WS_URL ?? "wss://api.mainnet-beta.solana.com";
+  const wsConn = new Connection("https://api.mainnet-beta.solana.com", { commitment: "confirmed", wsEndpoint: wsUrl });
+  const rw = (wsConn as unknown as { _rpcWebSocket?: { on?: (ev: string, cb: () => void) => void } })._rpcWebSocket;
+  if (!rw?.on) console.warn("[keeper] WARNING: web3.js websocket client not found: reconnects will NOT invalidate the stream cache (only slot-silence detection remains)");
+  installMainnetStream(mainnetConn, {
+    onAccountChange: (pk, cb, commitment) => wsConn.onAccountChange(pk, cb, commitment),
+    onSlotChange: (cb) => wsConn.onSlotChange(cb),
+    removeAccountChangeListener: (id) => wsConn.removeAccountChangeListener(id),
+    // web3.js re-subscribes after a reconnect but delivers no snapshot: the stream must drop its cache on every close/open.
+    onConnectionEvent: (cb) => {
+      rw?.on?.("open", () => cb("open"));
+      rw?.on?.("close", () => cb("close"));
+    },
+  });
+  console.log("[keeper] mainnet websocket price stream ON (confirmed, RPC fallback)");
+}
 void warnBootStablecoinRows(registry, mainnetConn);
 void startRegistryReloadLoop(registry, {
   registryPath: REGISTRY_PATH,

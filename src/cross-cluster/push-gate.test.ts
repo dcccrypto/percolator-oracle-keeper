@@ -1,0 +1,215 @@
+/** Run with: node --import tsx/esm --test src/cross-cluster/push-gate.test.ts */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { decidePush, recordPush, createTtlSingleFlight, type PushGateState } from "./push-gate.ts";
+
+const cfg = { minMoveBps: 5, heartbeatMs: 15_000 };
+
+describe("decidePush", () => {
+  it("first read pushes", () => {
+    assert.equal(decidePush({ lastPushedE6: null, lastPushMs: null }, 100_000_000n, 0, cfg), "first");
+  });
+  it("skips an unchanged or sub-threshold price inside the heartbeat", () => {
+    const s: PushGateState = { lastPushedE6: 100_000_000n, lastPushMs: 0 };
+    assert.equal(decidePush(s, 100_000_000n, 5_000, cfg), "skip");
+    assert.equal(decidePush(s, 100_049_999n, 5_000, cfg), "skip"); // 4.9999 bps
+  });
+  it("pushes on a move at or above the threshold, up or down", () => {
+    const s: PushGateState = { lastPushedE6: 100_000_000n, lastPushMs: 0 };
+    assert.equal(decidePush(s, 100_050_000n, 1_000, cfg), "move"); // exactly 5 bps
+    assert.equal(decidePush(s, 99_950_000n, 1_000, cfg), "move");
+  });
+  it("heartbeat bounds staleness even when the price is flat", () => {
+    const s: PushGateState = { lastPushedE6: 100_000_000n, lastPushMs: 0 };
+    assert.equal(decidePush(s, 100_000_000n, 14_999, cfg), "skip");
+    assert.equal(decidePush(s, 100_000_000n, 15_000, cfg), "heartbeat");
+  });
+  it("minMoveBps 0 pushes on any change", () => {
+    const s: PushGateState = { lastPushedE6: 100_000_000n, lastPushMs: 0 };
+    assert.equal(decidePush(s, 100_000_001n, 1, { minMoveBps: 0, heartbeatMs: 15_000 }), "move");
+    assert.equal(decidePush(s, 100_000_000n, 1, { minMoveBps: 0, heartbeatMs: 15_000 }), "skip");
+  });
+  it("recordPush resets the reference price and clock", () => {
+    const s: PushGateState = { lastPushedE6: null, lastPushMs: null };
+    recordPush(s, 7n, 42);
+    assert.deepEqual(s, { lastPushedE6: 7n, lastPushMs: 42 });
+  });
+});
+
+describe("createTtlSingleFlight", () => {
+  it("shares one in-flight call and reuses the value within the TTL", async () => {
+    let t = 0;
+    let n = 0;
+    const c = createTtlSingleFlight(async () => ++n, 400, () => t);
+    const [a, b, d] = await Promise.all([c.get(), c.get(), c.get()]);
+    assert.deepEqual([a, b, d], [1, 1, 1]);
+    t = 399;
+    assert.equal(await c.get(), 1);
+    t = 400;
+    assert.equal(await c.get(), 2);
+    assert.equal(c.upstreamCalls, 2);
+  });
+  it("never caches a rejection", async () => {
+    let n = 0;
+    const c = createTtlSingleFlight(async () => {
+      n++;
+      if (n === 1) throw new Error("rpc down");
+      return n;
+    }, 10_000);
+    await assert.rejects(c.get(), /rpc down/);
+    assert.equal(await c.get(), 2);
+  });
+});
+
+import { PushGate, pushGateConfigFromEnv, installReadCache } from "./push-gate.ts";
+
+describe("pushGateConfigFromEnv", () => {
+  it("is off by default and on only for KEEPER_PUSH_GATE=on", () => {
+    assert.equal(pushGateConfigFromEnv({}), null);
+    assert.equal(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "off" }), null);
+    assert.deepEqual(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on" }), { minMoveBps: 10, heartbeatMs: 10_000, slackMs: 1_500, graceMs: 7_000 });
+  });
+  it("clamps the heartbeat to [1 s, 30 s] and ignores junk", () => {
+    assert.equal(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "900000" })!.heartbeatMs, 30_000);
+    assert.equal(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "5" })!.heartbeatMs, 1_000);
+    assert.deepEqual(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "x", KEEPER_PUSH_GATE_MIN_MOVE_BPS: "-3" }), { minMoveBps: 10, heartbeatMs: 10_000, slackMs: 1_500, graceMs: 7_000 });
+  });
+});
+
+describe("PushGate.select", () => {
+  const cfg = { minMoveBps: 10, heartbeatMs: 30_000 };
+  const c = (key: string, p: bigint, extra: object = {}) => ({ key, multi: false, priceE6: p, ...extra });
+  it("sends everything the first time, then only moves, then an aligned heartbeat for all", () => {
+    const g = new PushGate(cfg);
+    const a = c("A", 100_000_000n), b = c("B", 200_000_000n);
+    assert.equal(g.select([a, b], 0).length, 2);
+    g.recordLanded("A", a.priceE6, 0); g.recordLanded("B", b.priceE6, 0);
+    assert.equal(g.select([c("A", 100_000_000n), c("B", 200_000_000n)], 5_000).length, 0);
+    const moved = g.select([c("A", 100_200_000n), c("B", 200_000_000n)], 10_000); // A +20 bps
+    assert.deepEqual(moved.map((x) => x.key), ["A"]);
+    assert.equal(g.select([c("A", 100_000_000n), c("B", 200_000_000n)], 30_000).length, 2); // heartbeat: both
+  });
+  it("a send the RPC accepted is only pending: confirmed on landing, otherwise due again after the grace window", () => {
+    const g = new PushGate({ minMoveBps: 10, heartbeatMs: 10_000, slackMs: 0, graceMs: 8_000 });
+    const landed = new Map<string, bigint>();
+    const land = (gk: string) => landed.get(gk) ?? 0n;
+    assert.equal(g.select([c("A", 100_000_000n)], 0).length, 1);
+    g.markSent("A", 100_000_000n, 0, "A", 1n);
+    // inside the grace window an unchanged price is not re-sent every cycle ...
+    g.reconcile(2_000, land);
+    assert.equal(g.select([c("A", 100_000_000n)], 2_000).length, 0);
+    assert.equal(g.stats().pending, 1);
+    // ... but a move is still pushed right away
+    assert.equal(g.select([c("A", 100_200_000n)], 2_500).length, 1);
+    // never landed: after the grace window the pending push is dropped and the unit is 'first' again (retry, not skip)
+    g.reconcile(8_000, land);
+    assert.equal(g.stats().pending, 0);
+    assert.equal(g.stats().unconfirmed, 1);
+    assert.equal(g.select([c("A", 100_000_000n)], 8_000).length, 1);
+    // sent again and this time it lands: confirmed baseline is the SENT time and price
+    g.markSent("A", 100_000_000n, 8_000, "A", 2n);
+    landed.set("A", 2n);
+    g.reconcile(9_000, land);
+    assert.equal(g.stats().landedConfirmed, 1);
+    assert.equal(g.select([c("A", 100_000_000n)], 12_000).length, 0);
+    assert.equal(g.select([c("A", 100_000_000n)], 18_000).length, 1); // heartbeat measured from the landed push
+  });
+  it("a landed sequence of ANOTHER pusher or an older nonce does not confirm our push", () => {
+    const g = new PushGate({ minMoveBps: 10, heartbeatMs: 10_000, graceMs: 8_000 });
+    g.markSent("A", 100_000_000n, 0, "A", 5n);
+    g.reconcile(1_000, () => 4n);
+    assert.equal(g.stats().landedConfirmed, 0);
+    assert.equal(g.stats().pending, 1);
+  });
+  it("an abandoned older cycle cannot overwrite a newer pending push or re-promote over a newer landed one", () => {
+    const g = new PushGate({ minMoveBps: 10, heartbeatMs: 10_000, graceMs: 7_000 });
+    g.markSent("A", 101_000_000n, 5_000, "A", 2n);
+    g.markSent("A", 100_000_000n, 3_000, "A", 2n); // older stamp: ignored
+    g.reconcile(5_500, () => 2n);
+    assert.equal(g.select([c("A", 101_000_000n)], 6_000).length, 0); // baseline is the newer price
+    g.markSent("A", 100_000_000n, 3_000, "A", 3n); // older than the landed push: ignored
+    assert.equal(g.stats().pending, 0);
+  });
+  it("heartbeat slack stops the gap being quantised up to the next cycle", () => {
+    const g = new PushGate({ minMoveBps: 10, heartbeatMs: 10_000, slackMs: 500 });
+    g.recordLanded("A", 100_000_000n, 0);
+    assert.equal(g.select([c("A", 100_000_000n)], 9_400).length, 0);
+    assert.equal(g.select([c("A", 100_000_000n)], 9_500).length, 1);
+  });
+  it("a push that did not land is not recorded, so it is retried", () => {
+    const g = new PushGate(cfg);
+    assert.equal(g.select([c("A", 100_000_000n)], 0).length, 1);
+    assert.equal(g.select([c("A", 100_000_000n)], 5_000).length, 1); // never recorded -> still 'first'
+  });
+  it("never gates multi-asset or depth-carrying pushes, and an urgent deadline always pushes", () => {
+    const g = new PushGate(cfg);
+    const m = c("M", 1n, { multi: true }), d = c("D", 1n, { depth: { depthE6: 1n } }), u = c("U", 100_000_000n);
+    g.recordLanded("U", 100_000_000n, 0);
+    const out = g.select([m, d, u], 1_000, (x) => x.key === "U");
+    assert.deepEqual(out.map((x) => x.key), ["M", "D", "U"]);
+    assert.equal(g.select([u], 2_000).length, 0);
+  });
+  it("counts sent and skipped", () => {
+    const g = new PushGate(cfg);
+    g.recordLanded("A", 100_000_000n, 0);
+    g.select([c("A", 100_000_000n)], 1_000);
+    assert.deepEqual([g.skipped, g.sent], [1, 0]);
+  });
+});
+
+describe("installReadCache", () => {
+  const mk = () => {
+    let slot = 100, slotCalls = 0, btCalls = 0, failNext = false;
+    const conn = {
+      async getSlot(_c?: unknown) { slotCalls++; if (failNext) { failNext = false; throw new Error("boom"); } return slot++; },
+      async getBlockTime(s: number) { btCalls++; return s === 999 ? null : 1_700_000_000 + s; },
+    };
+    return { conn, calls: () => [slotCalls, btCalls], fail: () => { failNext = true; } };
+  };
+  it("is off unless KEEPER_READ_CACHE=on", () => {
+    const { conn } = mk();
+    assert.equal(installReadCache(conn, {}), null);
+  });
+  it("dedups concurrent and TTL-window getSlot per commitment, refreshes after the TTL, never caches an error", async () => {
+    const { conn, calls, fail } = mk();
+    let t = 0;
+    installReadCache(conn, { KEEPER_READ_CACHE: "on", KEEPER_READ_CACHE_SLOT_MS: "400" }, () => t);
+    const [a, b] = await Promise.all([conn.getSlot("confirmed"), conn.getSlot("confirmed")]);
+    assert.equal(a, b);
+    assert.equal(calls()[0], 1);
+    await conn.getSlot("processed"); // other commitment: own entry
+    assert.equal(calls()[0], 2);
+    t = 399; await conn.getSlot("confirmed"); assert.equal(calls()[0], 2);
+    t = 400; const fresh = await conn.getSlot("confirmed"); assert.equal(calls()[0], 3); assert.ok(fresh > a);
+    t = 900; fail();
+    await assert.rejects(conn.getSlot("confirmed"));
+    assert.equal(await conn.getSlot("confirmed"), fresh + 1); // retried, error not cached
+  });
+  it("caches getBlockTime per slot but re-asks while the slot has no time yet", async () => {
+    const { conn, calls } = mk();
+    installReadCache(conn, { KEEPER_READ_CACHE: "on" });
+    await conn.getBlockTime(5); await conn.getBlockTime(5);
+    assert.equal(calls()[1], 1);
+    assert.equal(await conn.getBlockTime(999), null); await conn.getBlockTime(999);
+    assert.equal(calls()[1], 3);
+  });
+});
+
+import { evaluatePushCycle, DEFAULT_THRESHOLDS } from "./alerting.ts";
+
+describe("zero-pushes alert with the gate", () => {
+  const t = { ...DEFAULT_THRESHOLDS, zeroPushCycles: 3 };
+  it("gated cycles hold the streak (no alert), a failed heartbeat attempt still counts, a landed push resets", () => {
+    let z = 0;
+    for (let i = 0; i < 20; i++) z = evaluatePushCycle({ cycle: i, registered: 1, attempted: 0, pushed: 0, gated: 1 }, z, t).zeroStreak;
+    assert.equal(z, 0);
+    assert.equal(evaluatePushCycle({ cycle: 21, registered: 1, attempted: 0, pushed: 0, gated: 1 }, z, t).active.length, 0);
+    for (let i = 0; i < 3; i++) z = evaluatePushCycle({ cycle: 30 + i, registered: 1, attempted: 1, pushed: 0, gated: 0 }, z, t).zeroStreak;
+    assert.equal(z, 3);
+    assert.equal(evaluatePushCycle({ cycle: 40, registered: 1, attempted: 1, pushed: 0 }, z, t).active.length, 1);
+    assert.equal(evaluatePushCycle({ cycle: 41, registered: 1, attempted: 1, pushed: 1 }, z, t).zeroStreak, 0);
+  });
+  it("without gated the behaviour is unchanged (attempted 0, pushed 0 counts)", () => {
+    assert.equal(evaluatePushCycle({ cycle: 1, registered: 1, attempted: 0, pushed: 0 }, 4, t).zeroStreak, 5);
+  });
+});

@@ -27,7 +27,7 @@ import type { MarkSmoother } from "./mark-smoother.ts";
 import { createTickPublisher, type TickPublisher, type TickInput } from "./tick-publisher.ts";
 import { checkCircuitBreaker, markGap, recordMarkInForce } from "../circuit-breaker.ts";
 import type { CircuitBreakerState } from "../circuit-breaker.ts";
-import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState } from "./auth-mark-pusher.ts";
+import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState, reconcilePushOutcomes, pushEvidence } from "./auth-mark-pusher.ts";
 import { evaluateBandPinExpiry, evaluateMarketPush, evaluatePushCycle, getAlertSink } from "./alerting.ts";
 import type { Alert, BandPinSample, MarketPushSample } from "./alerting.ts";
 import { getCrankRefreshHealth, getLayoutProblemCounts, isPushHeld, pruneCrankRefreshHealth } from "./refresh-coordination.ts";
@@ -58,6 +58,13 @@ import {
 import { getMarketAccrual, laggingAssets, multiAssetKey, priceUnitsOfRegistry, pruneMarketAccrual } from "./multi-asset.ts";
 import { DEADLINE_FRESH_MS, getOnChainTokenPriceUsd, getPushDeadline, isKnownTerminal, markTerminal, prunePushDeadlines, refreshPushDeadlines } from "./push-deadline.ts";
 import type { PushDeadline } from "./push-deadline.ts";
+import { PushGate, pushGateConfigFromEnv } from "./push-gate.ts";
+import { mainnetStreamStats } from "./mainnet-stream.ts";
+
+/** KEEPER_PUSH_GATE=on: event-driven push (move >= KEEPER_PUSH_GATE_MIN_MOVE_BPS, aligned heartbeat every KEEPER_PUSH_GATE_HEARTBEAT_MS). Default OFF = every cycle pushes, exactly as before. */
+const pushGateCfg = pushGateConfigFromEnv();
+const pushGate = pushGateCfg ? new PushGate(pushGateCfg) : null;
+if (pushGate) console.log(`[keeper] push gate ON: min move ${pushGateCfg!.minMoveBps} bps, heartbeat ${pushGateCfg!.heartbeatMs} ms`);
 import type { PriceUnit } from "./multi-asset.ts";
 import { pushGenerationKey, startGenerationRead } from "./auth-mark-pusher.ts";
 
@@ -297,6 +304,8 @@ interface LoopState {
   wallet: WalletBalanceState;
   /** Ops track: markets in this cycle's push batch, and how many landed. Reset every cycle. */
   cycleAttempted: number;
+  /** Pushes the push gate withheld this cycle (alert accounting only). */
+  cycleGated: number;
   cyclePushed: number;
   /** Consecutive cycles with zero landed pushes (markets registered). */
   zeroPushStreak: number;
@@ -821,6 +830,9 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
       dryRun: config.dryRun,
       // G8: present only when KEEPER_PUSH_DEPTH is on, so the flag-off payload keeps today's exact key set.
       ...(pushDepthEnabled() ? { pushDepth: true } : {}),
+      // Present only with KEEPER_PUSH_GATE=on, so the flag-off payload keeps today's exact key set.
+      ...(pushGate ? { pushGate: pushGate.stats() } : {}),
+      ...(mainnetStreamStats() ? { mainnetStream: mainnetStreamStats() } : {}),
       intervalMs: config.intervalMs,
       markets,
       // v2.1 (P2b), additive: `earnVaults` + `p2b`. `{}` (nothing added) unless the wrapper supports P2b.
@@ -1594,6 +1606,24 @@ async function runCycle(
       ...(pushDepthOnchain ? { dex: depthSourceCache.get(entry.marketAddress) } : {}),
     });
   }
+  // Push gate (flag, default off). A market whose deadline is known to be close is always pushed; skipping is otherwise the same
+  // as a cycle whose push did not land (breaker baseline stays at the last landed price, the next cycle re-evaluates).
+  if (pushGate && pushes.length > 0) {
+    const gateNow = Date.now();
+    if (pushGate.hasPending()) {
+      // Chain read-back of our own recent pushes (the pusher's getSignatureStatuses pass, a no-op until a push is 4 s old). A pushed
+      // price only becomes the gate's baseline once it is seen landed; one that did not land within the grace window is due again.
+      // Bounded: a slow read-back must never delay a push (urgent ones included); the result is simply used next cycle.
+      await Promise.race([reconcilePushOutcomes(devnetConn, gateNow), new Promise<void>((r) => setTimeout(r, 400))]);
+      pushGate.reconcile(gateNow, (gk) => pushEvidence(gk).landed);
+    }
+    const kept = pushGate.select(pushes, gateNow, (p) => getPushDeadline(p.marketAddress, gateNow, DEADLINE_FRESH_MS)?.urgent === true);
+    if (kept.length !== pushes.length) {
+      state.cycleGated = pushes.length - kept.length;
+      pushes.length = 0;
+      pushes.push(...kept);
+    }
+  }
   if (pushes.length === 0) return;
 
   // ── 4. One slot + one (cached) blockhash for the whole batch ────────────────
@@ -1703,6 +1733,10 @@ async function runCycle(
           );
         }
         recordLandedPush(stat, stamp, res.signature);
+        if (pushGate) {
+          const gk = pushGenerationKey(p);
+          pushGate.markSent(p.marketAddress, p.priceE6, stamp, gk, pushEvidence(gk).sent);
+        }
         lifecycleLedger.recordPushLanded(p.marketAddress, stamp);
         stat.lastDepthE6 = dexPushed.has(p.marketAddress) ? null : (p.depth?.depthE6 ?? null);
         stat.lastDepthSource = dexPushed.has(p.marketAddress) ? DEPTH_SOURCE_ONCHAIN_DEX : (p.depth?.source ?? null);
@@ -1953,6 +1987,7 @@ async function reportPushCycle(state: LoopState, registered: number): Promise<vo
       registered,
       attempted: state.cycleAttempted,
       pushed: state.cyclePushed,
+      ...(state.cycleGated > 0 ? { gated: state.cycleGated } : {}),
     };
     const ev = evaluatePushCycle(sample, state.zeroPushStreak, sink.thresholds);
     state.zeroPushStreak = ev.zeroStreak;
@@ -2020,6 +2055,7 @@ export async function startKeeperLoop(
     wallet: createWalletBalanceState(),
     lastBatchReadError: null,
     cycleAttempted: 0,
+    cycleGated: 0,
     cyclePushed: 0,
     zeroPushStreak: 0,
     terminalMarkets: new Set(),
@@ -2086,6 +2122,7 @@ export async function startKeeperLoop(
     const cycleStart = Date.now();
     state.cycleCount++;
     state.cycleAttempted = 0;
+    state.cycleGated = 0;
     state.cyclePushed = 0;
     state.landedThisCycle = new Set();
     state.standbyThisCycle = new Set();
