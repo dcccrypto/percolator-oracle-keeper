@@ -21,7 +21,7 @@ import {
   V22D_SLOT,
   V22D_VERSION,
 } from "./market-layout-v22d.ts";
-import { layoutById, marketAccountLen, MARKET_LAYOUTS } from "./cross-cluster/market-layout.ts";
+import { layoutById, marketAccountLen, MARKET_LAYOUTS, v22LayerFor } from "./cross-cluster/market-layout.ts";
 
 const rust: Record<string, number> = JSON.parse(
   readFileSync(fileURLToPath(new URL("./test-fixtures/v22d-rust-offsets.json", import.meta.url)), "utf8"),
@@ -116,8 +116,8 @@ describe("variant D (4,107 B) offsets = the Rust layout (offset_of! probe)", () 
     assert.equal(d.slot.barrierLong, r("slot.pending_domain_loss_barrier_long"));
     assert.equal(d.slot.backingLong, r("slot.backing_long"));
     assert.equal(d.slot.driftShort, r("slot.kf_drift_short"));
-    assert.equal(d.band?.config.bandBps, cfg("band_bps"));
-    assert.equal(d.band?.asset.pinSinceSlot, r("asset.band_pin_since_slot"));
+    assert.equal(v22LayerFor(d)?.config.bandBps, cfg("band_bps"));
+    assert.equal(v22LayerFor(d)?.assetBand.pinSinceSlot, r("asset.band_pin_since_slot"));
   });
 });
 

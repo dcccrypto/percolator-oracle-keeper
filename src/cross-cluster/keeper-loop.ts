@@ -17,7 +17,7 @@
  *   Suitable for Railway / Render health checks.
  */
 import http from "http";
-import { Connection, Keypair } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { lifecycleLedger } from "./v22/lifecycle-ledger.ts";
 import type { DexType, Registry } from "./registry.ts";
 import type { DecimalsCache } from "./price-reader.ts";
@@ -59,8 +59,11 @@ import { getMarketAccrual, laggingAssets, multiAssetKey, priceUnitsOfRegistry, p
 import { DEADLINE_FRESH_MS, getOnChainTokenPriceUsd, getPushDeadline, isKnownTerminal, markTerminal, prunePushDeadlines, refreshPushDeadlines } from "./push-deadline.ts";
 import type { PushDeadline } from "./push-deadline.ts";
 import type { PriceUnit } from "./multi-asset.ts";
-import { pushGenerationKey, fetchUnitLotExps } from "./auth-mark-pusher.ts";
+import { pushGenerationKey, fetchUnitLotExps, startGenerationRead } from "./auth-mark-pusher.ts";
 import { dlmmDepthObserveEnabled, dlmmDepthObserver, startDlmmDepthObservation } from "./dlmm-depth-observe.ts";
+
+/** PERF (v22-keep-1113): true while the last cycle reached the push; gates the generation prefetch (runCycle step 1b). */
+let generationPrefetchWarm = true;
 
 /** Round 2: pins re-read every KEEPER_DEPTH_SRC_REFRESH_MS (default 5 min). */
 const depthSourceCache = new DepthSourceCache(Number(process.env.KEEPER_DEPTH_SRC_REFRESH_MS) > 0 ? Number(process.env.KEEPER_DEPTH_SRC_REFRESH_MS) : 5 * 60_000);
@@ -1288,6 +1291,50 @@ export function cloneCircuitBreakerState(state: CircuitBreakerState): CircuitBre
  * confirmation. ~3 RPC calls per cycle (was ~25), so the on-chain AuthMark can
  * refresh near per-slot. Price source is unchanged — the mainnet DEX pools.
  */
+/** The devnet reads a push cycle needs before it can sign, started early (see startPreSendReads). */
+export interface PreSendReads {
+  /** `getSlot("processed")`: the slot stamped on this cycle's pushes. */
+  slot: Promise<number>;
+  /** The process-wide cached blockhash (blockhash-cache.ts, 15 s). */
+  blockhash: Promise<{ blockhash: string; lastValidBlockHeight: number }>;
+  /** The wallet-balance read (#71), only when one is due; `nowMs` is the time the due-check was made. */
+  balance: { nowMs: number; lamports: Promise<number> } | null;
+}
+
+/** True while the last cycle reached the push step; gates the step-0 prefetch (see runCycle). One loop per process. */
+let preSendWarm = true;
+
+/**
+ * PERF (v22-keep-1113): start the devnet reads the push step needs — the processed slot, the cached blockhash and a
+ * due wallet-balance read — at the START of the cycle, so they run concurrently with the mainnet pool-price read
+ * instead of one after another behind it. None of them depends on the prices. Same calls, same commitments, same
+ * due-rule for the balance; the cycle still awaits each one at the point it used to read it, with the same error
+ * handling, so the wallet guard still decides after prices are computed and before anything is signed.
+ *
+ * A prefetch whose cycle returns early (pool read failed, nothing to push) is simply dropped; its rejection is marked
+ * handled here so it can never surface as an unhandledRejection, and it still throws where it is awaited.
+ */
+export function startPreSendReads(
+  conn: Pick<Connection, "getSlot" | "getBalance" | "getLatestBlockhash" | "rpcEndpoint">,
+  payer: PublicKey,
+  wallet: WalletBalanceState,
+  balanceCheckIntervalMs: number,
+  nowMs: number = Date.now(),
+): PreSendReads {
+  const handled = <T>(p: Promise<T>): Promise<T> => {
+    p.catch(() => undefined);
+    return p;
+  };
+  const call = <T>(f: () => Promise<T>): Promise<T> => handled(Promise.resolve().then(f));
+  return {
+    slot: call(() => conn.getSlot("processed")),
+    blockhash: call(() => getCachedBlockhash(conn, "processed")),
+    balance: shouldRefreshBalance(wallet, nowMs, balanceCheckIntervalMs)
+      ? { nowMs, lamports: call(() => conn.getBalance(payer, "confirmed")) }
+      : null,
+  };
+}
+
 export async function runCycle(
   mainnetConn: Connection,
   devnetConn: Connection,
@@ -1313,6 +1360,14 @@ export async function runCycle(
       state.stats.set(unit.key, unit.multi ? newMarketStat(unit) : newMarketStat(registry.markets.find((m) => m.marketAddress === unit.marketAddress) ?? unit));
     }
   }
+
+  // ── 0. Start the devnet reads the push step needs (slot, blockhash, a due balance read) now, so they run concurrently
+  // with the authority check and the mainnet price read below (see startPreSendReads) ─────────────────────────────
+  // Only when the previous cycle reached the push step (steady state: 99.7 % of live cycles). After a cycle that returned
+  // early (pool read failed, nothing to push, wallet low) the reads are made at step 4 as before, so a no-push streak
+  // costs no extra RPC calls and a due balance read is not repeated every cycle.
+  const preSend = preSendWarm ? startPreSendReads(devnetConn, keeper.publicKey, state.wallet, config.balanceCheckIntervalMs) : null;
+  preSendWarm = false;
 
   // ── 1. Oracle-authority check (only pushable markets go in a batch) ─────────
   // "One-time" per 30-minute window — see maybeResetAuthorityLatches. K-6: per unit (each asset has its own profile).
@@ -1353,6 +1408,18 @@ export async function runCycle(
       }),
     );
   }
+
+  // ── 1b. PERF (v22-keep-1113): start this cycle's generation read (market_id / observation_sequence slab bytes, the
+  // pusher's one devnet getMultipleAccounts) now, so it overlaps the mainnet price read instead of following it. It is
+  // still read fresh in THIS cycle (never cached across cycles); the pusher parses it, applies the local nonce
+  // watermark and classifies terminal / inactive exactly as before, and falls back to its own read if a pushed market is
+  // not covered. Read for the pushable, non-terminal units only (the authority check above has run), and only when the
+  // previous cycle reached the push (steady state); after an early-return cycle the pusher reads at push time as before,
+  // so a no-push streak costs no extra RPC calls.
+  const generationRead = generationPrefetchWarm
+    ? startGenerationRead(devnetConn, units.filter((u) => !notPushable.has(u.key) && !isTerminalForPush(state, u.marketAddress)).map((u) => u.marketAddress))
+    : undefined;
+  generationPrefetchWarm = false;
 
   // ── 2. Read ALL pool prices in ONE getMultipleAccounts (DEX-pool source) ────
   let prices: Map<string, bigint>;
@@ -1726,10 +1793,12 @@ export async function runCycle(
   if (pushes.length === 0) return;
 
   // ── 4. One slot + one (cached) blockhash for the whole batch ────────────────
-  const nowSlot = BigInt(await devnetConn.getSlot("processed"));
-  const now = Date.now();
+  // Started in step 0 alongside the price read (or here, after an early-return cycle); awaited where they used to be read.
+  preSendWarm = true;
+  const reads = preSend ?? startPreSendReads(devnetConn, keeper.publicKey, state.wallet, config.balanceCheckIntervalMs);
+  const nowSlot = BigInt(await reads.slot);
   // Shared with the cranker (blockhash-cache.ts): one fetch per 15 s for the whole process.
-  const cachedBlockhash = await getCachedBlockhash(devnetConn, "processed");
+  const cachedBlockhash = await reads.blockhash;
 
   // ── 4b. Wallet-balance guard (#71) ──────────────────────────────────────────
   // A keeper that cannot pay produces reverting transactions, not fresh marks.
@@ -1737,10 +1806,12 @@ export async function runCycle(
   // of the balance on transactions that fail. Checked here — after prices are
   // computed, before anything is signed — so a low wallet costs no RPC writes.
   {
-    const nowMs = Date.now();
-    if (shouldRefreshBalance(state.wallet, nowMs, config.balanceCheckIntervalMs)) {
+    // The read itself was started in step 0 when it was due (same rule: shouldRefreshBalance); the verdict is taken
+    // here, after prices are computed and before anything is signed, as before.
+    if (reads.balance) {
+      const nowMs = reads.balance.nowMs;
       try {
-        const lamports = await devnetConn.getBalance(keeper.publicKey, "confirmed");
+        const lamports = await reads.balance.lamports;
         const transition = applyBalanceReading(
           state.wallet,
           lamports,
@@ -1778,7 +1849,8 @@ export async function runCycle(
   // ── 5. One batched PushAuthMark tx, fire-and-forget ─────────────────────────
   try {
     state.cycleAttempted = pushes.length; // adjusted below for terminal markets
-    const res = await pushAuthMarkBatch(devnetConn, keeper, pushes, nowSlot, cachedBlockhash, config.dryRun, { cycle });
+    generationPrefetchWarm = true;
+    const res = await pushAuthMarkBatch(devnetConn, keeper, pushes, nowSlot, cachedBlockhash, config.dryRun, { cycle, generationRead });
     state.cycleAttempted = pushes.length - (res.terminalMarkets?.length ?? 0);
     state.cyclePushed = config.dryRun ? state.cycleAttempted : res.signature ? res.pushedMarkets.length : 0;
     const stamp = Date.now();

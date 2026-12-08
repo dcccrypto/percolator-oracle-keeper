@@ -33,7 +33,9 @@ import {
   V17_MARKET_ASSET_SLOT_LEN,
   V17_ASSET_ORACLE_WRAPPER_LEN,
   LAYOUT_V22,
+  LAYOUT_V22_VARIANT_B,
 } from "@percolatorct/sdk";
+import { tileMarketLayout } from "./cross-cluster/market-layout.ts";
 
 /** Byte offset of the 8-byte account magic within the header. */
 export const HEADER_MAGIC_OFF = 0;
@@ -78,10 +80,11 @@ export const VERSION_19 = 19;
 if (LAYOUT_V22.version !== VERSION_19) {
   throw new Error(`pinned SDK LAYOUT_V22 is VERSION ${LAYOUT_V22.version}, keeper expects ${VERSION_19}: update wrapper-market-group-offset.ts`);
 }
-export const V19_MARKET_GROUP_OFF = LAYOUT_V22.marketGroupOff;
-export const V19_MARKET_GROUP_LEN = LAYOUT_V22.marketGroupLen;
-export const V19_MARKET_ASSET_SLOT_LEN = LAYOUT_V22.assetSlotStride;
-export const V19_ASSET_ORACLE_WRAPPER_LEN = LAYOUT_V22.wrapperSlotLen;
+// The NAMED variant-B table, not the `LAYOUT_V22` alias (percolator-sdk #752 moves the alias to variant D).
+export const V19_MARKET_GROUP_OFF = LAYOUT_V22_VARIANT_B.marketGroupOff;
+export const V19_MARKET_GROUP_LEN = LAYOUT_V22_VARIANT_B.marketGroupLen;
+export const V19_MARKET_ASSET_SLOT_LEN = LAYOUT_V22_VARIANT_B.assetSlotStride;
+export const V19_ASSET_ORACLE_WRAPPER_LEN = LAYOUT_V22_VARIANT_B.wrapperSlotLen;
 
 /** The per-VERSION geometry every wrapper-slot-relative read needs. */
 export interface MarketGeometry {
@@ -119,7 +122,8 @@ export type MarketGroupOffsetResult =
   | ({ ok: true; version: number } & MarketGeometry)
   | { ok: false; reason: "too-short" }
   | { ok: false; reason: "bad-magic"; magic: bigint }
-  | { ok: false; reason: "unrecognized-version"; version: number };
+  | { ok: false; reason: "unrecognized-version"; version: number }
+  | { ok: false; reason: "untiled-length"; version: number; detail: string };
 
 /**
  * Read an account's header magic + VERSION and resolve the correct
@@ -130,6 +134,11 @@ export type MarketGroupOffsetResult =
  *   - "bad-magic": not a v16/v17 wrapper-owned account (magic mismatch).
  *   - "unrecognized-version": magic is right but VERSION isn't in the table —
  *     the on-chain layout changed again and this table needs a new entry.
+ *   - "untiled-length": VERSION 19 has two live market layouts (variant B 4059 = 592+806+n*2661, variant D 4107 =
+ *     592+790+n*2725, engine 514e416d) and no byte that tells them apart, so the geometry is chosen by exact length
+ *     tiling (market-layout.ts tileMarketLayout). A VERSION-19 buffer that tiles no row, is ambiguous, or disagrees
+ *     with max_market_slots (a truncated / sliced read) is refused: on variant D the B geometry reads every wrapper
+ *     slot (oracle profile) 16 B late (audit 1205 C-07).
  *
  * Callers should treat any `ok: false` result as "cannot safely compute a
  * wrapper-config-relative offset — skip, don't decode with a guessed offset."
@@ -147,6 +156,12 @@ export function selectMarketGroupOffset(data: Uint8Array): MarketGroupOffsetResu
   const geometry = MARKET_GEOMETRY_BY_VERSION[version];
   if (geometry === undefined) {
     return { ok: false, reason: "unrecognized-version", version };
+  }
+  if (version === VERSION_19) {
+    const t = tileMarketLayout(data);
+    if (!t.ok) return { ok: false, reason: "untiled-length", version, detail: t.reason };
+    const l = t.layout;
+    return { ok: true, version, marketGroupOff: l.groupOff, marketGroupLen: l.headerLen, assetSlotStride: l.slotStride, wrapperSlotLen: l.wrapperLen };
   }
   return { ok: true, version, ...geometry };
 }
