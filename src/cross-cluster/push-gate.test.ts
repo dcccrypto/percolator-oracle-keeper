@@ -147,3 +147,22 @@ describe("installReadCache", () => {
     assert.equal(calls()[1], 3);
   });
 });
+
+import { evaluatePushCycle, DEFAULT_THRESHOLDS } from "./alerting.ts";
+
+describe("zero-pushes alert with the gate", () => {
+  const t = { ...DEFAULT_THRESHOLDS, zeroPushCycles: 3 };
+  it("gated cycles hold the streak (no alert), a failed heartbeat attempt still counts, a landed push resets", () => {
+    let z = 0;
+    for (let i = 0; i < 20; i++) z = evaluatePushCycle({ cycle: i, registered: 1, attempted: 0, pushed: 0, gated: 1 }, z, t).zeroStreak;
+    assert.equal(z, 0);
+    assert.equal(evaluatePushCycle({ cycle: 21, registered: 1, attempted: 0, pushed: 0, gated: 1 }, z, t).active.length, 0);
+    for (let i = 0; i < 3; i++) z = evaluatePushCycle({ cycle: 30 + i, registered: 1, attempted: 1, pushed: 0, gated: 0 }, z, t).zeroStreak;
+    assert.equal(z, 3);
+    assert.equal(evaluatePushCycle({ cycle: 40, registered: 1, attempted: 1, pushed: 0 }, z, t).active.length, 1);
+    assert.equal(evaluatePushCycle({ cycle: 41, registered: 1, attempted: 1, pushed: 1 }, z, t).zeroStreak, 0);
+  });
+  it("without gated the behaviour is unchanged (attempted 0, pushed 0 counts)", () => {
+    assert.equal(evaluatePushCycle({ cycle: 1, registered: 1, attempted: 0, pushed: 0 }, 4, t).zeroStreak, 5);
+  });
+});

@@ -303,6 +303,8 @@ interface LoopState {
   wallet: WalletBalanceState;
   /** Ops track: markets in this cycle's push batch, and how many landed. Reset every cycle. */
   cycleAttempted: number;
+  /** Pushes the push gate withheld this cycle (alert accounting only). */
+  cycleGated: number;
   cyclePushed: number;
   /** Consecutive cycles with zero landed pushes (markets registered). */
   zeroPushStreak: number;
@@ -1608,6 +1610,7 @@ async function runCycle(
     const gateNow = Date.now();
     const kept = pushGate.select(pushes, gateNow, (p) => getPushDeadline(p.marketAddress, gateNow, DEADLINE_FRESH_MS)?.urgent === true);
     if (kept.length !== pushes.length) {
+      state.cycleGated = pushes.length - kept.length;
       pushes.length = 0;
       pushes.push(...kept);
     }
@@ -1972,6 +1975,7 @@ async function reportPushCycle(state: LoopState, registered: number): Promise<vo
       registered,
       attempted: state.cycleAttempted,
       pushed: state.cyclePushed,
+      ...(state.cycleGated > 0 ? { gated: state.cycleGated } : {}),
     };
     const ev = evaluatePushCycle(sample, state.zeroPushStreak, sink.thresholds);
     state.zeroPushStreak = ev.zeroStreak;
@@ -2039,6 +2043,7 @@ export async function startKeeperLoop(
     wallet: createWalletBalanceState(),
     lastBatchReadError: null,
     cycleAttempted: 0,
+    cycleGated: 0,
     cyclePushed: 0,
     zeroPushStreak: 0,
     terminalMarkets: new Set(),
@@ -2105,6 +2110,7 @@ export async function startKeeperLoop(
     const cycleStart = Date.now();
     state.cycleCount++;
     state.cycleAttempted = 0;
+    state.cycleGated = 0;
     state.cyclePushed = 0;
     state.landedThisCycle = new Set();
     state.standbyThisCycle = new Set();

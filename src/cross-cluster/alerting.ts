@@ -498,6 +498,8 @@ export interface PushCycleSample {
   registered: number;
   attempted: number;
   pushed: number;
+  /** Pushes the KEEPER_PUSH_GATE deliberately withheld this cycle (0 / absent with the gate off). */
+  gated?: number;
 }
 
 export function evaluatePushCycle(
@@ -505,7 +507,10 @@ export function evaluatePushCycle(
   prevZeroStreak: number,
   t: AlertThresholds,
 ): { active: Alert[]; zeroStreak: number } {
-  const zeroStreak = s.registered > 0 && s.pushed === 0 ? prevZeroStreak + 1 : 0;
+  // A cycle in which the push gate withheld everything on purpose (nothing attempted) neither extends nor resets the streak:
+  // the gate's heartbeat bounds how long that can last, and a heartbeat that is attempted but does not land still counts.
+  const gatedHold = (s.gated ?? 0) > 0 && s.attempted === 0 && s.pushed === 0;
+  const zeroStreak = gatedHold ? prevZeroStreak : s.registered > 0 && s.pushed === 0 ? prevZeroStreak + 1 : 0;
   const active: Alert[] = [];
   if (zeroStreak >= t.zeroPushCycles) {
     active.push({
