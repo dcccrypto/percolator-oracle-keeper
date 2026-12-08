@@ -60,3 +60,90 @@ describe("createTtlSingleFlight", () => {
     assert.equal(await c.get(), 2);
   });
 });
+
+import { PushGate, pushGateConfigFromEnv, installReadCache } from "./push-gate.ts";
+
+describe("pushGateConfigFromEnv", () => {
+  it("is off by default and on only for KEEPER_PUSH_GATE=on", () => {
+    assert.equal(pushGateConfigFromEnv({}), null);
+    assert.equal(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "off" }), null);
+    assert.deepEqual(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on" }), { minMoveBps: 10, heartbeatMs: 30_000 });
+  });
+  it("clamps the heartbeat to [1 s, 60 s] and ignores junk", () => {
+    assert.equal(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "900000" })!.heartbeatMs, 60_000);
+    assert.equal(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "5" })!.heartbeatMs, 1_000);
+    assert.deepEqual(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "x", KEEPER_PUSH_GATE_MIN_MOVE_BPS: "-3" }), { minMoveBps: 10, heartbeatMs: 30_000 });
+  });
+});
+
+describe("PushGate.select", () => {
+  const cfg = { minMoveBps: 10, heartbeatMs: 30_000 };
+  const c = (key: string, p: bigint, extra: object = {}) => ({ key, multi: false, priceE6: p, ...extra });
+  it("sends everything the first time, then only moves, then an aligned heartbeat for all", () => {
+    const g = new PushGate(cfg);
+    const a = c("A", 100_000_000n), b = c("B", 200_000_000n);
+    assert.equal(g.select([a, b], 0).length, 2);
+    g.recordLanded("A", a.priceE6, 0); g.recordLanded("B", b.priceE6, 0);
+    assert.equal(g.select([c("A", 100_000_000n), c("B", 200_000_000n)], 5_000).length, 0);
+    const moved = g.select([c("A", 100_200_000n), c("B", 200_000_000n)], 10_000); // A +20 bps
+    assert.deepEqual(moved.map((x) => x.key), ["A"]);
+    assert.equal(g.select([c("A", 100_000_000n), c("B", 200_000_000n)], 30_000).length, 2); // heartbeat: both
+  });
+  it("a push that did not land is not recorded, so it is retried", () => {
+    const g = new PushGate(cfg);
+    assert.equal(g.select([c("A", 100_000_000n)], 0).length, 1);
+    assert.equal(g.select([c("A", 100_000_000n)], 5_000).length, 1); // never recorded -> still 'first'
+  });
+  it("never gates multi-asset or depth-carrying pushes, and an urgent deadline always pushes", () => {
+    const g = new PushGate(cfg);
+    const m = c("M", 1n, { multi: true }), d = c("D", 1n, { depth: { depthE6: 1n } }), u = c("U", 100_000_000n);
+    g.recordLanded("U", 100_000_000n, 0);
+    const out = g.select([m, d, u], 1_000, (x) => x.key === "U");
+    assert.deepEqual(out.map((x) => x.key), ["M", "D", "U"]);
+    assert.equal(g.select([u], 2_000).length, 0);
+  });
+  it("counts sent and skipped", () => {
+    const g = new PushGate(cfg);
+    g.recordLanded("A", 100_000_000n, 0);
+    g.select([c("A", 100_000_000n)], 1_000);
+    assert.deepEqual([g.skipped, g.sent], [1, 0]);
+  });
+});
+
+describe("installReadCache", () => {
+  const mk = () => {
+    let slot = 100, slotCalls = 0, btCalls = 0, failNext = false;
+    const conn = {
+      async getSlot(_c?: unknown) { slotCalls++; if (failNext) { failNext = false; throw new Error("boom"); } return slot++; },
+      async getBlockTime(s: number) { btCalls++; return s === 999 ? null : 1_700_000_000 + s; },
+    };
+    return { conn, calls: () => [slotCalls, btCalls], fail: () => { failNext = true; } };
+  };
+  it("is off unless KEEPER_READ_CACHE=on", () => {
+    const { conn } = mk();
+    assert.equal(installReadCache(conn, {}), null);
+  });
+  it("dedups concurrent and TTL-window getSlot per commitment, refreshes after the TTL, never caches an error", async () => {
+    const { conn, calls, fail } = mk();
+    let t = 0;
+    installReadCache(conn, { KEEPER_READ_CACHE: "on", KEEPER_READ_CACHE_SLOT_MS: "400" }, () => t);
+    const [a, b] = await Promise.all([conn.getSlot("confirmed"), conn.getSlot("confirmed")]);
+    assert.equal(a, b);
+    assert.equal(calls()[0], 1);
+    await conn.getSlot("processed"); // other commitment: own entry
+    assert.equal(calls()[0], 2);
+    t = 399; await conn.getSlot("confirmed"); assert.equal(calls()[0], 2);
+    t = 400; const fresh = await conn.getSlot("confirmed"); assert.equal(calls()[0], 3); assert.ok(fresh > a);
+    t = 900; fail();
+    await assert.rejects(conn.getSlot("confirmed"));
+    assert.equal(await conn.getSlot("confirmed"), fresh + 1); // retried, error not cached
+  });
+  it("caches getBlockTime per slot but re-asks while the slot has no time yet", async () => {
+    const { conn, calls } = mk();
+    installReadCache(conn, { KEEPER_READ_CACHE: "on" });
+    await conn.getBlockTime(5); await conn.getBlockTime(5);
+    assert.equal(calls()[1], 1);
+    assert.equal(await conn.getBlockTime(999), null); await conn.getBlockTime(999);
+    assert.equal(calls()[1], 3);
+  });
+});

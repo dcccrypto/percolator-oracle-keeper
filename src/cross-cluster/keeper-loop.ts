@@ -58,6 +58,12 @@ import {
 import { getMarketAccrual, laggingAssets, multiAssetKey, priceUnitsOfRegistry, pruneMarketAccrual } from "./multi-asset.ts";
 import { DEADLINE_FRESH_MS, getOnChainTokenPriceUsd, getPushDeadline, isKnownTerminal, markTerminal, prunePushDeadlines, refreshPushDeadlines } from "./push-deadline.ts";
 import type { PushDeadline } from "./push-deadline.ts";
+import { PushGate, pushGateConfigFromEnv } from "./push-gate.ts";
+
+/** KEEPER_PUSH_GATE=on: event-driven push (move >= KEEPER_PUSH_GATE_MIN_MOVE_BPS, aligned heartbeat every KEEPER_PUSH_GATE_HEARTBEAT_MS). Default OFF = every cycle pushes, exactly as before. */
+const pushGateCfg = pushGateConfigFromEnv();
+const pushGate = pushGateCfg ? new PushGate(pushGateCfg) : null;
+if (pushGate) console.log(`[keeper] push gate ON: min move ${pushGateCfg!.minMoveBps} bps, heartbeat ${pushGateCfg!.heartbeatMs} ms`);
 import type { PriceUnit } from "./multi-asset.ts";
 import { pushGenerationKey, startGenerationRead } from "./auth-mark-pusher.ts";
 
@@ -821,6 +827,8 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
       dryRun: config.dryRun,
       // G8: present only when KEEPER_PUSH_DEPTH is on, so the flag-off payload keeps today's exact key set.
       ...(pushDepthEnabled() ? { pushDepth: true } : {}),
+      // Present only with KEEPER_PUSH_GATE=on, so the flag-off payload keeps today's exact key set.
+      ...(pushGate ? { pushGate: pushGate.stats() } : {}),
       intervalMs: config.intervalMs,
       markets,
       // v2.1 (P2b), additive: `earnVaults` + `p2b`. `{}` (nothing added) unless the wrapper supports P2b.
@@ -1594,6 +1602,16 @@ async function runCycle(
       ...(pushDepthOnchain ? { dex: depthSourceCache.get(entry.marketAddress) } : {}),
     });
   }
+  // Push gate (flag, default off). A market whose deadline is known to be close is always pushed; skipping is otherwise the same
+  // as a cycle whose push did not land (breaker baseline stays at the last landed price, the next cycle re-evaluates).
+  if (pushGate && pushes.length > 0) {
+    const gateNow = Date.now();
+    const kept = pushGate.select(pushes, gateNow, (p) => getPushDeadline(p.marketAddress, gateNow, DEADLINE_FRESH_MS)?.urgent === true);
+    if (kept.length !== pushes.length) {
+      pushes.length = 0;
+      pushes.push(...kept);
+    }
+  }
   if (pushes.length === 0) return;
 
   // ── 4. One slot + one (cached) blockhash for the whole batch ────────────────
@@ -1703,6 +1721,7 @@ async function runCycle(
           );
         }
         recordLandedPush(stat, stamp, res.signature);
+        pushGate?.recordLanded(p.marketAddress, p.priceE6, stamp);
         lifecycleLedger.recordPushLanded(p.marketAddress, stamp);
         stat.lastDepthE6 = dexPushed.has(p.marketAddress) ? null : (p.depth?.depthE6 ?? null);
         stat.lastDepthSource = dexPushed.has(p.marketAddress) ? DEPTH_SOURCE_ONCHAIN_DEX : (p.depth?.source ?? null);

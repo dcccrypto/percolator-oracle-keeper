@@ -126,6 +126,7 @@ import { dryRunDecision } from "./dry-run-switch.ts";
 import { LevGuardKeeper, levGuardConfigFromEnv, levGuardDryRunDecision, levGuardEnabled, loadRiskKey } from "./cross-cluster/v22/lev-guard.ts";
 import { setLevGuardHealthProvider } from "./cross-cluster/v22/health.ts";
 import { countingFetch } from "./cross-cluster/rpc-metrics.ts";
+import { installReadCache } from "./cross-cluster/push-gate.ts";
 import { failoverFromEnv, parseFallbackUrls } from "./rpc-failover.ts";
 import { readHealth, recordLaunch, restartConfig } from "./restart-escalation.ts";
 
@@ -420,6 +421,10 @@ const mainnetConn = new Connection(MAINNET_RPC, { commitment: "confirmed", fetch
 // DEVNET_RPC_ORIGIN replaces the uncommitted `httpHeaders: { Origin }` edit the
 // live machine carried here (Origin-restricted Helius key; see rpc-headers.ts).
 const devnetConn = new Connection(DEVNET_RPC, { ...DEVNET_CONN_CONFIG, fetch: devnetFailover?.fetch ?? countingFetch("devnet") });
+
+// KEEPER_READ_CACHE=on (default off): one shared getSlot per ~400 ms and cached getBlockTime on the devnet connection. Nothing else is cached.
+const readCache = installReadCache(devnetConn as never);
+if (readCache) console.log("[keeper] read cache ON (devnet getSlot/getBlockTime)");
 
 // Dry-run hard stop. Every write path is meant to honour `dryRun` on its own,
 // but there are a dozen send sites; a standby keeper that signs even one tx
