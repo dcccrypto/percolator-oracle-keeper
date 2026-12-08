@@ -477,7 +477,7 @@ export const V22_LEG_COST: LegCostModel = {
  */
 export function legCostModelFor(layout: Pick<MarketLayout, "id" | "wrapperVersion"> | null | undefined): LegCostModel | undefined {
   if (!layout) return undefined;
-  return layout.id === "v2.2-b" || layout.id === "v2.2-d" || layout.id === "v2.2-drift" ? V22_LEG_COST : undefined;
+  return layout.id === "v2.2-b" || layout.id === "v2.2-drift" ? V22_LEG_COST : undefined;
 }
 
 /**

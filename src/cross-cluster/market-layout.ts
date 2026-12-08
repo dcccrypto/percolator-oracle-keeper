@@ -34,10 +34,6 @@
  *                Every geometry number is READ FROM the SDK's VERSION-keyed LAYOUT_V22 (percolator-sdk#406),
  *                not typed here; only the in-slot drift-tail offsets (which the SDK table does not carry) are
  *                keeper-side, and `rowAgreesWithSdk` fails the row closed if the two ever disagree.
- *   v2.2-d       VARIANT D, the 4,107-byte market (engine 514e416d / wrapper feat/v22-rc23 migrate-4107, prog #808):
- *                header 790, engine slot 1,701, stride 2,725. SAME VERSION (19) as variant B, so B (4,059 B one-slot) and
- *                D (4,107 B one-slot) are told apart by exact length. Numbers from market-layout-v22d.ts (Rust offset_of!
- *                probe, pinned by market-layout-v22d.test.ts). The live keeper reads both; old markets are not migrated.
  *   v2.2-drift   (stage A) the earlier v2.2 numbers, kept so a stage-A account is still READ loudly rather than
  *                mis-decoded; its portfolios are 10,091 B which the SDK parser (VERSION 19 = variant B) refuses,
  *                so the cranker reports it "unsupported" (see layoutHealthFor).
@@ -51,7 +47,6 @@
 import { LAYOUTS_BY_VERSION, LAYOUT_V22 } from "@percolatorct/sdk";
 import type { LayoutTable } from "@percolatorct/sdk";
 import { noteLayoutGuardRefusal } from "./layout-guard-metrics.ts";
-import { V22D_ASSET, V22D_ASSET_BAND, V22D_CONFIG, V22D_GEOMETRY, V22D_GROUP, V22D_SLOT, V22D_VERSION } from "../market-layout-v22d.ts";
 
 /** KfDriftSideV16Account field offsets (identical wherever the tail exists). */
 export const KF_DRIFT_FIELDS = {
@@ -64,55 +59,7 @@ export const KF_DRIFT_FIELDS = {
   laggardWeight: 64,
 } as const;
 
-export type MarketLayoutId = "v2.1-legacy" | "v2.1-drift" | "v2.2-drift" | "v2.2-b" | "v2.2-d";
-
-/**
- * v2.2 band / rent words (wave B). `config` is relative to `groupOff` (V16ConfigAccount starts at +32), `asset` to the
- * engine slot base. Variant B (4,059 B) and variant D (4,107 B) differ: D drops 16 B of config before the band words
- * (-16) and inserts 32 B in the AssetState before the band words (+32).
- */
-export interface V22BandOffsets {
-  config: {
-    bandBps: number;
-    bandMaxEpochSlots: number;
-    bandMaxPinSlots: number;
-    rentMaxE9PerSlot: number;
-    bandMaxPositionsPerSide: number;
-    bandMinLegNotional: number;
-  };
-  asset: {
-    anchorPrice: number;
-    anchorSlot: number;
-    epoch: number;
-    uncertifiedLong: number;
-    uncertifiedShort: number;
-    liqPendingLong: number;
-    liqPendingShort: number;
-    pinSinceSlot: number;
-    rentIndexLong: number;
-    rentIndexShort: number;
-    rentUnrouted: number;
-  };
-}
-
-/** Variant-B (and stage-A) band / rent offsets: the numbers the keeper has read live 4,059-byte markets with. */
-export const V22B_BAND: V22BandOffsets = {
-  config: { bandBps: 281, bandMaxEpochSlots: 289, bandMaxPinSlots: 297, rentMaxE9PerSlot: 305, bandMaxPositionsPerSide: 313, bandMinLegNotional: 321 },
-  asset: { anchorPrice: 515, anchorSlot: 523, epoch: 531, uncertifiedLong: 539, uncertifiedShort: 547, liqPendingLong: 555, liqPendingShort: 563, pinSinceSlot: 571, rentIndexLong: 579, rentIndexShort: 595, rentUnrouted: 611 },
-};
-
-/** Variant-D (4,107 B) band / rent offsets, from market-layout-v22d.ts (Rust offset_of! probe). */
-export const V22D_BAND: V22BandOffsets = {
-  config: {
-    bandBps: V22D_CONFIG.bandBps,
-    bandMaxEpochSlots: V22D_CONFIG.bandMaxEpochSlots,
-    bandMaxPinSlots: V22D_CONFIG.bandMaxPinSlots,
-    rentMaxE9PerSlot: V22D_CONFIG.rentMaxE9PerSlot,
-    bandMaxPositionsPerSide: V22D_CONFIG.bandMaxPositionsPerSide,
-    bandMinLegNotional: V22D_CONFIG.bandMinLegNotional,
-  },
-  asset: { ...V22D_ASSET_BAND },
-};
+export type MarketLayoutId = "v2.1-legacy" | "v2.1-drift" | "v2.2-drift" | "v2.2-b";
 
 export interface MarketLayout {
   id: MarketLayoutId;
@@ -141,8 +88,6 @@ export interface MarketLayout {
    * the right bytes. They are skipped on a layout where this is false.
    */
   v21Decoders: boolean;
-  /** v2.2 band / rent words; null on v2.1 layouts (no band). */
-  band: V22BandOffsets | null;
   /** Offsets relative to `groupOff`. */
   header: {
     maxMarketSlots: number;
@@ -194,12 +139,6 @@ export interface MarketLayout {
     /** kf_drift_long / kf_drift_short; null = this layout has no drift tail (no sweep, no coverage). */
     driftLong: number | null;
     driftShort: number | null;
-    /**
-     * BackingBucketV16Account long / short. Absent = take them from the pinned SDK's table for the row's VERSION (every
-     * row the SDK carries); present where the SDK pin has no table for this layout (variant D).
-     */
-    backingLong?: number;
-    backingShort?: number;
   };
 }
 
@@ -261,7 +200,6 @@ export const MARKET_LAYOUTS: ReadonlyArray<MarketLayout> = [
     portfolioAccountLen: 9563,
     portfolioLegLen: 152,
     v21Decoders: true,
-    band: null,
     header: HEADER_V21,
     asset: ASSET_V21,
     slot: { ...SLOT_V21, driftLong: null, driftShort: null },
@@ -279,7 +217,6 @@ export const MARKET_LAYOUTS: ReadonlyArray<MarketLayout> = [
     portfolioAccountLen: 9563,
     portfolioLegLen: 152,
     v21Decoders: true,
-    band: null,
     header: HEADER_V21,
     asset: ASSET_V21,
     slot: { ...SLOT_V21, driftLong: 1301, driftShort: 1381 },
@@ -299,7 +236,6 @@ export const MARKET_LAYOUTS: ReadonlyArray<MarketLayout> = [
     portfolioAccountLen: 10091,
     portfolioLegLen: 185,
     v21Decoders: false,
-    band: V22B_BAND,
     // V16ConfigAccount +48 B (band_bps .. band_min_leg_notional): everything after the config moves.
     header: {
       maxMarketSlots: 34,
@@ -325,81 +261,7 @@ export const MARKET_LAYOUTS: ReadonlyArray<MarketLayout> = [
     },
   },
   v22VariantBRow(LAYOUT_V22),
-  v22VariantDRow(),
 ];
-
-/**
- * VARIANT D, the 4,107-byte v2.2 market (engine 514e416d / percolator-prog feat/v22-rc23 "migrate-4107", #808): header
- * 790 (config -16 B), engine slot 1,701 (AssetState +32 B raw_basis_sum after oi_eff_short, +32 B protection floor at
- * the end). Same wrapper VERSION (19) as variant B, so detection tells them apart by exact length only. Every number is
- * from market-layout-v22d.ts (Rust offset_of! probe, pinned by market-layout-v22d.test.ts); the keeper's pinned SDK has
- * no variant-D table yet, so `rowAgreesWithSdk` checks only what B and D share (group offset, wrapper slot, leg stride).
- */
-export function v22VariantDRow(): MarketLayout {
-  const G = V22D_GEOMETRY;
-  return {
-    id: "v2.2-d",
-    provisional: false,
-    source: "Rust offset_of! probe: engine feat/v22-engine-rc23-2026-10-22 @ e474de3d / wrapper feat/v22-rc23-2026-10-22 @ 33372277 (migrate_market_4107.rs)",
-    wrapperVersion: V22D_VERSION,
-    groupOff: G.marketGroupOff,
-    headerLen: G.marketGroupLen,
-    wrapperLen: G.wrapperSlotLen,
-    engineSlotLen: G.engineSlotLen,
-    slotStride: G.assetSlotStride,
-    portfolioAccountLen: G.portfolioAccountLen,
-    portfolioLegLen: G.portfolioLegLen,
-    v21Decoders: false,
-    band: V22D_BAND,
-    header: {
-      maxMarketSlots: V22D_GROUP.maxMarketSlots,
-      maxAccrualDtSlots: V22D_GROUP.maxAccrualDtSlots,
-      insurance: V22D_GROUP.insurance,
-      sourceInsuranceReservedTotal: V22D_GROUP.sourceInsuranceReservedTotal,
-      currentSlot: V22D_GROUP.currentSlot,
-      lossStaleActive: V22D_GROUP.lossStaleActive,
-    },
-    asset: {
-      lifecycle: V22D_ASSET.lifecycle,
-      rawOracleTargetPrice: V22D_ASSET.rawOracleTargetPrice,
-      effectivePrice: V22D_ASSET.effectivePrice,
-      slotLast: V22D_ASSET.slotLast,
-      kfEpochLong: V22D_ASSET.kfEpochLong,
-      kfEpochShort: V22D_ASSET.kfEpochShort,
-      oiEffLong: V22D_ASSET.oiEffLong,
-      oiEffShort: V22D_ASSET.oiEffShort,
-      storedPosLong: V22D_ASSET.storedPosLong,
-      storedPosShort: V22D_ASSET.storedPosShort,
-      staleLong: V22D_ASSET.staleLong,
-      staleShort: V22D_ASSET.staleShort,
-      pendingOblLong: V22D_ASSET.pendingOblLong,
-      pendingOblShort: V22D_ASSET.pendingOblShort,
-      lossWeightSumLong: V22D_ASSET.lossWeightSumLong,
-      lossWeightSumShort: V22D_ASSET.lossWeightSumShort,
-      modeLong: V22D_ASSET.modeLong,
-      modeShort: V22D_ASSET.modeShort,
-    },
-    slot: {
-      insBudgetLong: V22D_SLOT.insBudgetLong,
-      insBudgetShort: V22D_SLOT.insBudgetShort,
-      insSpentLong: V22D_SLOT.insSpentLong,
-      insSpentShort: V22D_SLOT.insSpentShort,
-      barrierLong: V22D_SLOT.barrierLong,
-      barrierShort: V22D_SLOT.barrierShort,
-      insReservationLong: V22D_SLOT.insReservationLong,
-      insReservationShort: V22D_SLOT.insReservationShort,
-      driftLong: V22D_SLOT.driftLong,
-      driftShort: V22D_SLOT.driftShort,
-      backingLong: V22D_SLOT.backingLong,
-      backingShort: V22D_SLOT.backingShort,
-    },
-  };
-}
-
-/** The v2.2 layouts the v2.2 layer drives (variant B 4,059 B and variant D 4,107 B). Stage A is read but unsupported. */
-export function isV22DrivenLayout(l: Pick<MarketLayout, "id">): boolean {
-  return l.id === "v2.2-b" || l.id === "v2.2-d";
-}
 
 
 /**
@@ -423,7 +285,6 @@ export function v22VariantBRow(t: LayoutTable): MarketLayout {
     portfolioAccountLen: t.portfolio.accountLen,
     portfolioLegLen: t.portfolio.legStride,
     v21Decoders: false,
-    band: V22B_BAND,
     header: {
       maxMarketSlots: 34,
       maxAccrualDtSlots: 150,
@@ -461,16 +322,8 @@ export function rowAgreesWithSdk(l: MarketLayout, sdk: ReadonlyMap<number, Layou
     if (a !== b) diffs.push(`${name} keeper ${a} != SDK ${b}`);
   };
   cmp("groupOff", l.groupOff, t.marketGroupOff);
-  cmp("wrapperLen", l.wrapperLen, t.wrapperSlotLen);
-  if (l.id === "v2.2-d") {
-    // The pinned SDK's VERSION-19 table is variant B: header / stride differ by design (790 / 2,725 vs 806 / 2,661), and
-    // so does the portfolio length (10,607 vs 10,603: engine #299 loss_provenance, discriminator 20), which the v2.2 layer
-    // gates on separately (v22/market.ts). The leg stride is shared. Every variant-D number is pinned against the Rust
-    // layout by market-layout-v22d.test.ts.
-    cmp("portfolioLegLen", l.portfolioLegLen, t.portfolio.legStride);
-    return diffs.length === 0 ? null : diffs.join("; ");
-  }
   cmp("headerLen", l.headerLen, t.marketGroupLen);
+  cmp("wrapperLen", l.wrapperLen, t.wrapperSlotLen);
   if (l.id === "v2.2-b") {
     cmp("slotStride", l.slotStride, t.assetSlotStride);
     cmp("portfolioAccountLen", l.portfolioAccountLen, t.portfolio.accountLen);

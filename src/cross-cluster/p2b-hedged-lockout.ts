@@ -40,6 +40,7 @@ import {
   V17_MARKET_GROUP_LEN,
   V17_MARKET_GROUP_OFF,
   conservativeEquity,
+  decodeAssetGrowthV19,
   growthCeilingView,
   nCapG8Q,
   nCapQ,
@@ -51,7 +52,7 @@ import type { AssetGrowthV19, PortfolioV17 } from "@percolatorct/sdk";
 import { decodeAdlState, isV18MarketHeader } from "./adl-state.ts";
 import type { Alert } from "./alerting.ts";
 import { detectLayout, engineSlotBase } from "./market-layout.ts";
-import { bandOffsetsOf, decodeAssetGrowthForMarket } from "./v22/market.ts";
+import { V22_CONFIG_OFF } from "./v22/market.ts";
 import { readU64 } from "./p2b-markets.ts";
 import type { VaultMarketSnapshot } from "./p2b-markets.ts";
 
@@ -183,10 +184,10 @@ export function hedgedLockoutPlacement(data: Uint8Array, assetIndex: number, rea
     return { assetStateOff: V17_MARKET_GROUP_OFF + V17_MARKET_GROUP_LEN + assetIndex * V17_MARKET_ASSET_SLOT_LEN + ASSET_WRAPPER_LEN };
   }
   const det = detectLayout(data);
-  if (!det.known || det.layout.wrapperVersion < 19 || det.layout.band === null) return null;
+  if (!det.known || det.layout.wrapperVersion < 19) return null;
   const l = det.layout;
   const off = engineSlotBase(l, assetIndex);
-  const bandOff = l.groupOff + bandOffsetsOf(l).config.bandBps;
+  const bandOff = l.groupOff + V22_CONFIG_OFF.bandBps;
   if (data.length < off + AS_EFFECTIVE_PRICE + 8 || data.length < bandOff + 8) return null;
   const band = readU64(data, bandOff);
   return { assetStateOff: off, v22: { bandBps: band > 0xffff_ffffn ? Number.MAX_SAFE_INTEGER : Number(band), nowSlot: BigInt(readSlot) } };
@@ -212,7 +213,7 @@ export async function evaluateHedgedLockouts(
   for (const s of snaps) {
     try {
       if (!s.bound || !s.vaultLp || !s.marketData) continue;
-      const growth = decodeAssetGrowthForMarket(s.marketData, s.ref.assetIndex);
+      const growth = decodeAssetGrowthV19(s.marketData, s.ref.assetIndex);
       if (growth === null) continue;
       // v2.1 (VERSION 18): the fixed v2.1 offsets and growth-1 N_cap. v2.2: the asset state through the detected layout (the
       // AssetStateV16Account prefix, effective price @25, is unchanged; K-9) and the G8 N_cap on the continuous curve.

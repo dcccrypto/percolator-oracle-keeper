@@ -45,7 +45,7 @@ import {
 import type { LevGuardV22 } from "@percolatorct/sdk";
 import { STAKE_PROGRAM_ID } from "../../program-ids.ts";
 import { fetchMarketPortfolios } from "../recovery-cranker.ts";
-import { SDK_PORTFOLIO_LENS, detectLayout } from "../market-layout.ts";
+import { detectLayout } from "../market-layout.ts";
 import { decodeVaultLpState } from "../resolved-portfolio-cleanup.ts";
 import { decodeActiveDepthSource } from "../depth-source.ts";
 import { simulateAndSend } from "./exec.ts";
@@ -679,9 +679,6 @@ export class LevGuardKeeper {
     if (!mdata) return "market unreadable";
     const det = detectLayout(new Uint8Array(mdata.data));
     if (!det.known) return "market layout unknown";
-    if (!SDK_PORTFOLIO_LENS.has(det.layout.portfolioAccountLen)) {
-      return `market layout ${det.layout.id}: ${det.layout.portfolioAccountLen}-byte portfolios are not readable by the pinned SDK parser`;
-    }
     const load = this.d.loadPortfolios ?? (async (m: PublicKey, len: number) => (await fetchMarketPortfolios(this.d.conn as unknown as Connection, m, len)).map((a) => ({ pubkey: a.pubkey, data: a.account.data })));
     const all = await load(market, det.layout.portfolioAccountLen);
     const s = this.m(marketAddress);

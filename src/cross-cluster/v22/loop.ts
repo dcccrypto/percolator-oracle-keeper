@@ -32,7 +32,7 @@ import { describeV22Flags, pairingActive } from "./flags.ts";
 import type { V22Flags } from "./flags.ts";
 import { allJobCounters, execFailure } from "./exec.ts";
 import type { ExecContext } from "./exec.ts";
-import { crankOracleAccounts, decodeAssetGrowthForMarket, loadV22Market } from "./market.ts";
+import { crankOracleAccounts, loadV22Market } from "./market.ts";
 import type { V22MarketCtx, V22MarketLoad } from "./market.ts";
 import { loadV22Positioned, parseAccrueAnchors } from "./positioned.ts";
 import { simulateAndSend, simulateOnly } from "./exec.ts";
@@ -71,6 +71,7 @@ import { terminalKindOf } from "./band.ts";
 import { assessDepthCapacity, depthCapacityAlert, depthCapacityThresholdsFromEnv } from "./depth-capacity.ts";
 import type { DepthCapacity, DepthCapacityThresholds } from "./depth-capacity.ts";
 import { pushDepthEnabled } from "../push-depth.ts";
+import { decodeAssetGrowthV19 } from "@percolatorct/sdk";
 import { LP_CERT_ALERT_SCOPE, evaluateVaultLpCrankStaleness, lpCertLevelOf, lpCertStalenessOf, lpCertThresholdsFromEnv, readLpCertAssets } from "./lp-cert-liveness.ts";
 import type { LpCertThresholds } from "./lp-cert-liveness.ts";
 import { ADL_D1_ALERT_SCOPE, AdlEpisodeTracker, adlD1ThresholdsFromEnv, evaluateAdlD1 } from "./d1-watch.ts";
@@ -366,9 +367,9 @@ export class V22Loop {
       const assets: DepthCapacity[] = [];
       const alerts: Alert[] = [];
       for (const assetIndex of observationAssetsFor(ctx.marketAddress)) {
-        let g: ReturnType<typeof decodeAssetGrowthForMarket>;
+        let g: ReturnType<typeof decodeAssetGrowthV19>;
         try {
-          g = decodeAssetGrowthForMarket(ctx.data, assetIndex);
+          g = decodeAssetGrowthV19(ctx.data, assetIndex);
         } catch {
           continue; // an asset the account does not carry: not evaluated, the others are
         }

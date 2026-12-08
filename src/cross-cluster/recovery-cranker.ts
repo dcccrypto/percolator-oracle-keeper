@@ -139,7 +139,7 @@ import { getSweepDelegate } from "./v22/delegation.ts";
 import { observationAssetsFor, recordMarketAccrual, refreshStateForMarket } from "./multi-asset.ts";
 import { formatProgramError } from "./v22/errors.ts";
 import type { CrankRefreshHealth, MarketLayoutHealth } from "./refresh-coordination.ts";
-import { SDK_PORTFOLIO_LENS, describeUnknownLayout, detectLayout, isV22DrivenLayout } from "./market-layout.ts";
+import { SDK_PORTFOLIO_LENS, describeUnknownLayout, detectLayout } from "./market-layout.ts";
 import type { LayoutDetection } from "./market-layout.ts";
 import {
   decodeSweepMarketState,
@@ -662,7 +662,7 @@ export async function crankOneMarket(
      * only, so the clock lags up to about one accrual window plus a cycle and catches up in whole windows. (A
      * catch-up crank stops before the portfolio only while an observed asset can accrue; with none, it reaches the LP.)
      */
-    const v22Owned = sweepDelegate !== null && detection.known && isV22DrivenLayout(detection.layout);
+    const v22Owned = sweepDelegate !== null && detection.known && detection.layout.id === "v2.2-b";
     let clockOnly = false;
     if (v22Owned) {
       const handled = await sweepDelegate({ conn: devnetConn, keeper, entry, marketData: acct.value.data, slot: acct.context.slot, dryRun });
@@ -1168,12 +1168,11 @@ export function layoutHealthFor(
   // shape SETTLE_PAIRING exists to avoid). The v2.2 layer takes the market through the sweep delegate BEFORE this
   // verdict is reached; anything that gets here (no KEEPER_V22 / KEEPER_V22_SWEEP) gets the accrual-only crank and a loud
   // "unsupported" status (security review F-1 / F-5). A cycle the delegate declined uses `v22OwnedLayoutHealth` instead.
-  if (isV22DrivenLayout(L)) {
+  if (L.id === "v2.2-b") {
     return {
       id: L.id,
       problem:
-        `variant-${L.id === "v2.2-d" ? "D" : "B"} (VERSION 19) market on the legacy cranker` +
-        ": the legacy sweep is refused for v2.2. " +
+        "variant-B (VERSION 19) market on the legacy cranker: the legacy sweep is refused for v2.2. " +
         "Set KEEPER_V22=on and KEEPER_V22_SWEEP=on (accrual crank only until then)",
       kind: "unsupported",
       accountLen,
