@@ -11,7 +11,7 @@ const reset = () => {
   pushSendFanoutStats.accepted = 0;
   pushSendFanoutStats.failed = 0;
 };
-const tick = () => new Promise((r) => setTimeout(r, 20));
+const tick = () => new Promise((r) => setTimeout(r, 40));
 
 test("flag off: no extra send", async () => {
   reset();
@@ -57,6 +57,23 @@ test("a failing extra endpoint is swallowed and counted", async () => {
   }) as typeof fetch);
   await tick();
   assert.equal(pushSendFanoutStats.failed, 1);
+  process.env.KEEPER_PUSH_SEND_FANOUT = "off";
+  setPushSendFanoutProvider(null);
+});
+
+test("dry-run: no extra send even with the flag on", async () => {
+  reset();
+  process.env.KEEPER_PUSH_SEND_FANOUT = "on";
+  process.env.DRY_RUN = "true";
+  setPushSendFanoutProvider(() => [{ url: "https://b.example", ok: true }]);
+  let calls = 0;
+  fanoutSignedPush(new Uint8Array([1]), (async () => {
+    calls++;
+    return new Response(JSON.stringify({ result: "sig" }));
+  }) as typeof fetch);
+  await tick();
+  assert.equal(calls, 0);
+  delete process.env.DRY_RUN;
   process.env.KEEPER_PUSH_SEND_FANOUT = "off";
   setPushSendFanoutProvider(null);
 });

@@ -33,6 +33,7 @@ import type { Alert, BandPinSample, MarketPushSample } from "./alerting.ts";
 import { getCrankRefreshHealth, getLayoutProblemCounts, isPushHeld, pruneCrankRefreshHealth } from "./refresh-coordination.ts";
 import { p2bHealthFields } from "./p2b-health.ts";
 import { rpcFailoverHealth } from "../rpc-failover.ts";
+import { pushSendFanoutHealth } from "./push-send-fanout.ts";
 import { restartHealth } from "../restart-escalation.ts";
 import { levGuardHealthFields, v22HealthFields } from "./v22/health.ts";
 import { layoutGuardSnapshot } from "./layout-guard-metrics.ts";
@@ -783,6 +784,7 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
     // the same restart-loop reason as above). A stalled-pricing verdict outranks it; fields name the active endpoint.
     // Restart escalation: N launches in M minutes is `restart-loop` (loud counter under `restarts`).
     const rpcFailover = rpcFailoverHealth();
+    const pushSendFanout = pushSendFanoutHealth();
     const restarts = restartHealth();
     const payload = JSON.stringify({
       walletLow: state.wallet.low,
@@ -808,6 +810,7 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
       // (present only when a failover / restart log is configured, so unconfigured deployments keep today's exact key set)
       ...(Object.keys(rpcFailover.fields).length > 0 ? { rpcStatus: rpcFailover.degraded ? "rpc-degraded" : "ok" } : {}),
       ...(restarts ? { restartLoop: restarts.escalated } : {}),
+      ...(pushSendFanout ? { pushSendFanout } : {}),
       lastSuccessfulPushAgo:
         state.lastSuccessfulPushAt !== null
           ? `${Math.floor((Date.now() - state.lastSuccessfulPushAt) / 1000)}s`

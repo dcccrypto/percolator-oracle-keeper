@@ -1029,3 +1029,34 @@ describe("rpc-failover: real chain speeds and keeper clocks (2026-10-29 dry run)
     assert.ok(s.f.snapshot().slotRate.ceiling <= 5 * 1.15 + 1e-9, JSON.stringify(s.f.snapshot().slotRate));
   });
 });
+
+describe("rpc-failover: push send fan-out targets (PR #543)", () => {
+  it("primary healthy since boot: the fallback is vetted on demand and becomes a fan-out target", async () => {
+    const { f, tick } = mk({ [P]: {}, [F1]: {} }, [P, F1]);
+    for (let i = 0; i < 5; i++) {
+      await call(f);
+      tick(11_000);
+    }
+    const t = await f.fanoutEndpoints();
+    assert.equal(t.length, 1);
+    assert.equal(t[0].ok, true, "fallback vetted for writes without any failover");
+  });
+
+  it("a fallback that stopped advancing is not a fan-out target", async () => {
+    const hosts: Record<string, Host> = { [P]: {}, [F1]: {} };
+    const { f, tick } = mk(hosts, [P, F1]);
+    for (let i = 0; i < 3; i++) {
+      await call(f);
+      tick(11_000);
+    }
+    assert.equal((await f.fanoutEndpoints())[0].ok, true);
+    hosts[F1].frozen = true;
+    hosts[F1].slot = 1000;
+    for (let i = 0; i < 60; i++) {
+      await call(f);
+      tick(10_000);
+    }
+    const t = await f.fanoutEndpoints();
+    assert.equal(t[0].ok, false, "frozen fallback excluded");
+  });
+});

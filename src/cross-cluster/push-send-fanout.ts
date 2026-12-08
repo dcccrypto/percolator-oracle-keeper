@@ -14,14 +14,16 @@
  * FLAG: KEEPER_PUSH_SEND_FANOUT=on (default off).
  */
 import { redactUrl } from "../rpc-failover.ts";
+import { dryRunDecision } from "../dry-run-switch.ts";
 
 export interface FanoutEndpoint {
   url: string;
   ok: boolean; // vetted: genesis ok, confirmed fresh, not down/refused
 }
 
-type Provider = () => FanoutEndpoint[];
+type Provider = () => Promise<FanoutEndpoint[]> | FanoutEndpoint[];
 let provider: Provider | null = null;
+let lastTargets: string[] = [];
 export const pushSendFanoutStats = { attempted: 0, accepted: 0, failed: 0 };
 
 export function pushSendFanoutEnabled(env: { KEEPER_PUSH_SEND_FANOUT?: string } = process.env): boolean {
@@ -34,43 +36,56 @@ export function setPushSendFanoutProvider(p: Provider | null): void {
 
 /** Extra endpoints to re-send to: vetted ones only, at most MAX_EXTRA. */
 const MAX_EXTRA = 2;
-export function fanoutTargets(): FanoutEndpoint[] {
+export async function fanoutTargets(): Promise<FanoutEndpoint[]> {
   if (!provider || !pushSendFanoutEnabled()) return [];
   try {
-    return provider().filter((e) => e.ok).slice(0, MAX_EXTRA);
+    const t = (await provider()).filter((e) => e.ok).slice(0, MAX_EXTRA);
+    lastTargets = t.map((e) => redactUrl(e.url));
+    return t;
   } catch {
     return [];
   }
 }
 
 export function fanoutSignedPush(raw: Uint8Array, fetchImpl: typeof fetch = fetch, timeoutMs = 3_000): void {
-  const targets = fanoutTargets();
-  if (targets.length === 0) return;
-  const body = JSON.stringify({
-    jsonrpc: "2.0",
-    id: 1,
-    method: "sendTransaction",
-    params: [Buffer.from(raw).toString("base64"), { encoding: "base64", skipPreflight: true, maxRetries: 0 }],
-  });
-  for (const t of targets) {
-    pushSendFanoutStats.attempted++;
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
-    (timer as unknown as { unref?: () => void }).unref?.();
-    fetchImpl(t.url, { method: "POST", headers: { "content-type": "application/json" }, body, signal: ctl.signal })
-      .then(async (res) => {
-        const j = (await res.json().catch(() => null)) as { result?: unknown; error?: unknown } | null;
-        if (res.ok && j && typeof j.result === "string") pushSendFanoutStats.accepted++;
-        else pushSendFanoutStats.failed++;
-      })
-      .catch(() => {
-        pushSendFanoutStats.failed++;
-      })
-      .finally(() => clearTimeout(timer));
+  // Never throws into the pusher (review #543 finding 6).
+  try {
+    if (!pushSendFanoutEnabled() || !provider) return;
+    // Explicit dry-run guard (review #543 finding 5): the fan-out uses fetch directly, outside the connection-level refusal.
+    if (dryRunDecision(process.env, process.argv).dryRun) return;
+    void fanoutTargets().then((targets) => {
+      if (targets.length === 0) return;
+      const body = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "sendTransaction",
+        params: [Buffer.from(raw).toString("base64"), { encoding: "base64", skipPreflight: true, maxRetries: 0 }],
+      });
+      for (const t of targets) {
+        pushSendFanoutStats.attempted++;
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), timeoutMs);
+        (timer as unknown as { unref?: () => void }).unref?.();
+        Promise.resolve()
+          .then(() => fetchImpl(t.url, { method: "POST", headers: { "content-type": "application/json" }, body, signal: ctl.signal }))
+          .then(async (res) => {
+            const j = (await res.json().catch(() => null)) as { result?: unknown; error?: unknown } | null;
+            if (res.ok && j && typeof j.result === "string") pushSendFanoutStats.accepted++;
+            else pushSendFanoutStats.failed++;
+          })
+          .catch(() => {
+            pushSendFanoutStats.failed++;
+          })
+          .finally(() => clearTimeout(timer));
+      }
+    }).catch(() => {});
+  } catch {
+    // observability only
   }
 }
 
+/** /health view (sync, no probing): counters + the redacted targets of the last fan-out decision. */
 export function pushSendFanoutHealth(): Record<string, unknown> | null {
   if (!pushSendFanoutEnabled()) return null;
-  return { ...pushSendFanoutStats, targets: fanoutTargets().map((t) => redactUrl(t.url)) };
+  return { ...pushSendFanoutStats, lastTargets };
 }

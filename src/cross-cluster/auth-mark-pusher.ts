@@ -1431,7 +1431,6 @@ export async function pushAuthMarkBatch(
     try {
       const rawTx = tx.serialize();
       const signature = await devnetConn.sendRawTransaction(rawTx, PUSH_SEND_OPTIONS);
-      fanoutSignedPush(rawTx); // KEEPER_PUSH_SEND_FANOUT=on: same signed tx to a vetted second devnet RPC (fire-and-forget)
       firstSig ??= signature;
       inFlightPushes.push({
         signature,
@@ -1455,6 +1454,12 @@ export async function pushAuthMarkBatch(
           const k = pushGenerationKey(p);
           if ((lastSentCycle.get(k) ?? Number.NEGATIVE_INFINITY) < opts.cycle) lastSentCycle.set(k, opts.cycle);
         }
+      }
+      // KEEPER_PUSH_SEND_FANOUT=on: same signed tx to a vetted second devnet RPC (fire-and-forget), after bookkeeping.
+      try {
+        fanoutSignedPush(rawTx);
+      } catch {
+        // never affects the push
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
