@@ -46,6 +46,12 @@
  *   DEVNET_RPC_ORIGIN       Origin header for an Origin-restricted devnet RPC key (optional)
  *   KEEPER_ALERT_WEBHOOK_URL  https webhook for [ALERT] lines (optional; Slack/Discord-compatible `text`)
  *   KEEPER_ALERT_TELEGRAM_BOT_TOKEN / KEEPER_ALERT_TELEGRAM_CHAT_ID  Telegram delivery for [ALERT] lines (optional; both or neither)
+ *   KEEPER_PAGE_HOOK          off (default) | file:/abs/path | cmd:/abs/path — operator paging hook for critical alerts
+ *                             (page-hook.ts; alert-only, never posts to a URL itself). KEEPER_PAGE_MIN_SEVERITY critical|warn
+ *   KEEPER_HEARTBEAT_MAX_CYCLE_AGE_MS / _MAX_PUSH_AGE_MS / _GRACE_MS / _CHECK_MS  dead-man heartbeat (heartbeat.ts):
+ *                             GET /heartbeat = 200 alive / 503 not; the in-process watch raises `keeper-deadman`
+ *   KEEPER_MAINNET_RPC_URL / KEEPER_DEVNET_RPC_URL (+ KEEPER_*_RPC_FALLBACK_URLS)  keeper-only RPC names, win over the
+ *                             generic ones; KEEPER_RPC_DEDICATED_ONLY=true refuses a boot without them (keeper-rpc-env.ts)
  *   ALERT_SLOT_LAG_WARN / ALERT_SLOT_LAG_CRITICAL / ALERT_CRANK_REVERTS / ALERT_ZERO_PUSH_CYCLES /
  *   ALERT_LAPSED_BUCKET_CYCLES / ALERT_BANKRUPT_CYCLES / ALERT_COOLDOWN_MS  alert thresholds (alerting.ts)
  *   ALERT_MARKET_NO_PUSH_CYCLES (default 40) / ALERT_MARK_LAG_MS (120000) / ALERT_MARK_LAG_PCT (10) /
@@ -130,6 +136,7 @@ import { failoverFromEnv, parseFallbackUrls } from "./rpc-failover.ts";
 import { readHealth, recordLaunch, restartConfig } from "./restart-escalation.ts";
 import { pushDepthOnchainEnabled } from "./cross-cluster/depth-source.ts";
 import { healthFileConfigFromEnv } from "./cross-cluster/health-file.ts";
+import { applyKeeperRpcEnv, describeKeeperRpcEnv } from "./keeper-rpc-env.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -161,6 +168,20 @@ process.on("uncaughtException", (err) => {
 });
 
 // ── RPC endpoints ─────────────────────────────────────────────────────────────
+// Keeper-only names (KEEPER_MAINNET_RPC_URL / KEEPER_DEVNET_RPC_URL / KEEPER_*_RPC_FALLBACK_URLS) win over the generic ones
+// and are written back into them here, before anything reads them. Unset = unchanged behaviour. KEEPER_RPC_DEDICATED_ONLY=true
+// refuses the boot unless both come from the KEEPER_* names and neither equals an app RPC variable. Names only are logged.
+{
+  let rpcEnv: ReturnType<typeof applyKeeperRpcEnv>;
+  try {
+    rpcEnv = applyKeeperRpcEnv(process.env);
+  } catch (err) {
+    console.error(`[fatal] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+  console.log(`[keeper] ${describeKeeperRpcEnv(rpcEnv)}`);
+  for (const p of rpcEnv.problems) console.warn(`[keeper] WARNING ${p}`);
+}
 const MAINNET_RPC = process.env.MAINNET_RPC_URL;
 const DEVNET_RPC = process.env.DEVNET_RPC_URL;
 
@@ -455,7 +476,7 @@ console.log(`  registry:  ${REGISTRY_PATH} (${registry.markets.length} markets)`
 console.log(`  mode:      ${DRY_RUN ? "DRY-RUN (no on-chain writes)" : "LIVE"}`);
 console.log(`  interval:  ${CC_INTERVAL_MS}ms`);
 for (const line of describeProgramIds()) console.log(`  program:   ${line}`);
-console.log(`  alerts:    webhook ${process.env.KEEPER_ALERT_WEBHOOK_URL ? "ON" : "off"}; telegram ${ALERT_SINK.telegramEnabled ? "ON" : "off"}; thresholds ${JSON.stringify(ALERT_SINK.thresholds)}`);
+console.log(`  alerts:    webhook ${process.env.KEEPER_ALERT_WEBHOOK_URL ? "ON" : "off"}; telegram ${ALERT_SINK.telegramEnabled ? "ON" : "off"}; page hook ${ALERT_SINK.pageHookEnabled ? "ON" : "off"}; thresholds ${JSON.stringify(ALERT_SINK.thresholds)}`);
 console.log(
   `  cranker:   ${CRANK_ENABLED ? `every ${CRANK_INTERVAL_MS}ms` : "disabled (CRANK_ENABLED=false)"}`,
   `  lp-fee:    ${LP_FEE_CRANK_ENABLED ? `every ${LP_FEE_CRANK_INTERVAL_MS}ms` : "disabled (LP_FEE_CRANK_ENABLED=false)"}`,

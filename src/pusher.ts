@@ -33,6 +33,7 @@ import { setHealthExtension, startKeeperLoop } from "./cross-cluster/keeper-loop
 import { startRegistryReloadLoop } from "./cross-cluster/registry-reload.ts";
 import { getAlertSink } from "./cross-cluster/alerting.ts";
 import { TakeoverGate, pusherConfigFromEnv, refreshTakeoverGate, rpcEndpointProblem } from "./cross-cluster/pusher-role.ts";
+import { applyKeeperRpcEnv, describeKeeperRpcEnv } from "./keeper-rpc-env.ts";
 
 process.on("unhandledRejection", (r) => console.error(`[pusher][unhandledRejection] ${r instanceof Error ? (r.stack ?? r.message) : String(r)}`));
 // Boot latch, as in cross-cluster.ts: a throw before the push loop starts is a failed boot and exits 1; after that it is
@@ -48,6 +49,17 @@ function fatal(msg: string): never {
   process.exit(1);
 }
 
+// Keeper-only RPC names win over the generic ones (keeper-rpc-env.ts); unset = unchanged behaviour. Names only are logged.
+{
+  let rpcEnv: ReturnType<typeof applyKeeperRpcEnv>;
+  try {
+    rpcEnv = applyKeeperRpcEnv(process.env);
+  } catch (err) {
+    fatal(err instanceof Error ? err.message : String(err));
+  }
+  console.log(`[pusher] ${describeKeeperRpcEnv(rpcEnv)}`);
+  for (const p of rpcEnv.problems) console.warn(`[pusher] WARNING ${p}`);
+}
 const MAINNET_RPC = process.env.MAINNET_RPC_URL;
 const DEVNET_RPC = process.env.DEVNET_RPC_URL;
 if (!MAINNET_RPC) fatal("MAINNET_RPC_URL is required");

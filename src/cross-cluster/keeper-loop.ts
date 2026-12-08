@@ -17,6 +17,9 @@
  *   Suitable for Railway / Render health checks.
  */
 import http from "http";
+import { DeadmanWatch, evaluateHeartbeat, heartbeatConfigFromEnv } from "./heartbeat.ts";
+import type { HeartbeatConfig, HeartbeatInput } from "./heartbeat.ts";
+import { pushLatencyHealthFields } from "./push-latency.ts";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { lifecycleLedger } from "./v22/lifecycle-ledger.ts";
 import type { DexType, Registry } from "./registry.ts";
@@ -95,6 +98,11 @@ export interface LoopConfig {
   healthBind: string;
   /** If true, build instructions and log them but do not send. */
   dryRun: boolean;
+  /**
+   * Dead-man heartbeat thresholds (heartbeat.ts). startKeeperLoop fills it from KEEPER_HEARTBEAT_* at boot (a bad value
+   * refuses the start); absent = the defaults for `intervalMs`.
+   */
+  heartbeat?: HeartbeatConfig;
   /**
    * D2a: max milliseconds to wait for a single runCycle() before giving up
    * on it and starting the next cycle anyway. Defaults to 10_000 if unset.
@@ -668,8 +676,27 @@ export function multiAssetMarketHealth(
   };
 }
 
+/** The heartbeat inputs from loop state: pushable = registered markets not last seen terminal. */
+export function heartbeatInputOf(
+  state: Pick<LoopState, "startedAt" | "lastCycleAt" | "lastSuccessfulPushAt" | "terminalMarkets">,
+  config: Pick<LoopConfig, "dryRun">,
+  registry: Registry,
+  nowMs: number = Date.now(),
+): HeartbeatInput {
+  const pushableMarkets = registry.markets.filter((m) => !state.terminalMarkets.has(m.marketAddress)).length;
+  return { nowMs, startedAt: state.startedAt, lastCycleAt: state.lastCycleAt, lastSuccessfulPushAt: state.lastSuccessfulPushAt, dryRun: config.dryRun, pushableMarkets };
+}
+
 export function makeHealthHandler(state: LoopState, config: LoopConfig, registry: Registry) {
+  const heartbeatCfg = config.heartbeat ?? heartbeatConfigFromEnv({}, config.intervalMs);
   return (req: http.IncomingMessage, res: http.ServerResponse): void => {
+    if (req.url === "/heartbeat") {
+      // Dead-man heartbeat (heartbeat.ts): tiny body, no market data; 200 alive / 503 not. Silence also means dead.
+      const v = evaluateHeartbeat(heartbeatInputOf(state, config, registry), heartbeatCfg, process.env.KEEPER_INSTANCE ?? process.env.BUILDTAG ?? "keeper");
+      res.writeHead(v.alive ? 200 : 503, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(v.body));
+      return;
+    }
     if (req.url !== "/health" && req.url !== "/") {
       res.writeHead(404);
       res.end();
@@ -842,6 +869,8 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
       // leverage guard (tag 124), additive: `levGuard`. `{}` unless a KEEPER_LEV_* flag is on.
       ...levGuardHealthFields(),
       ...healthExtensionFields(),
+      // push-to-land slots + push CU (push-latency.ts), additive: `pushLanding`. `{}` until the first sample.
+      ...pushLatencyHealthFields(),
     });
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(payload);
@@ -2205,6 +2234,8 @@ export async function startKeeperLoop(
   config: LoopConfig,
 ): Promise<void> {
   const cycleTimeoutMs = config.cycleTimeoutMs ?? DEFAULT_CYCLE_TIMEOUT_MS;
+  // Dead-man heartbeat: parsed once here, so a typo in KEEPER_HEARTBEAT_* refuses the start instead of failing per request.
+  config.heartbeat ??= heartbeatConfigFromEnv(process.env, config.intervalMs);
 
   // Initialise per-market stats
   const state: LoopState = {
@@ -2255,12 +2286,25 @@ export async function startKeeperLoop(
     console.log(`[keeper] Health file: ${healthFile.file} every ${healthFile.intervalMs}ms`);
   }
 
+  // Dead-man watchdog (heartbeat.ts): reconciles ONE critical `keeper-deadman` alert through the alert sink (log, webhook /
+  // Telegram if configured, paging hook if configured). Alert-only: it never restarts or changes anything. GET /heartbeat
+  // is the outside-poll half (a dead process cannot page for itself).
+  const instance = process.env.KEEPER_INSTANCE ?? process.env.BUILDTAG ?? "keeper";
+  const deadman = new DeadmanWatch(() => heartbeatInputOf(state, config, registry), config.heartbeat, getAlertSink(), instance, instance);
+  deadman.start();
+  console.log(
+    `[keeper] Heartbeat: http://${config.healthBind}:${config.healthPort}/heartbeat (cycle <= ${Math.floor(config.heartbeat.maxCycleAgeMs / 1000)}s, ` +
+      `push <= ${config.heartbeat.maxPushAgeMs > 0 ? `${Math.floor(config.heartbeat.maxPushAgeMs / 1000)}s` : "not required"}, grace ${Math.floor(config.heartbeat.graceMs / 1000)}s); ` +
+      `dead-man watch every ${Math.floor(config.heartbeat.checkMs / 1000)}s`,
+  );
+
   // Graceful shutdown
   let stopping = false;
   const shutdown = () => {
     if (stopping) return;
     stopping = true;
     console.log("[keeper] SIGINT/SIGTERM — shutting down…");
+    deadman.stop();
     server.close();
     process.exit(0);
   };

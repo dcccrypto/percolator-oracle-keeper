@@ -58,6 +58,7 @@
  * Evaluation is a pure function of (sample, thresholds, previous state) so it
  * is unit-testable without RPC; the sink owns dedupe/cooldown and delivery.
  */
+import { PageHook, pageHookConfigFromEnv } from "./page-hook.ts";
 
 export type AlertSeverity = "warn" | "critical";
 
@@ -90,6 +91,7 @@ export type AlertKind =
   | "hedged-lockout"
   | "earn-par-e3-gap"
   | "pusher-takeover"
+  | "keeper-deadman"
   | "band-pin-expiring"
   | "vault-lp-crank-stale"
   | "adl-close-only"
@@ -701,6 +703,8 @@ export interface AlertSinkOptions {
   thresholds: AlertThresholds;
   webhookUrl?: string;
   telegram?: TelegramTarget;
+  /** Operator paging hook (page-hook.ts): alert-only, off by default, never posts to the network itself. */
+  pageHook?: PageHook;
   post?: WebhookPoster;
   now?: () => number;
   log?: (line: string) => void;
@@ -796,13 +800,14 @@ export class AlertSink {
   private readonly webhookFails = new Map<string, number>();
   /** Active alert key -> the severity it last fired with (echoed on RESOLVED). */
   private readonly activeKeys = new Map<string, AlertSeverity>();
-  private readonly opts: Required<Omit<AlertSinkOptions, "webhookUrl" | "telegram">> & { webhookUrl?: string; telegram?: TelegramTarget };
+  private readonly opts: Required<Omit<AlertSinkOptions, "webhookUrl" | "telegram" | "pageHook">> & { webhookUrl?: string; telegram?: TelegramTarget; pageHook?: PageHook };
 
   constructor(opts: AlertSinkOptions) {
     this.opts = {
       thresholds: opts.thresholds,
       webhookUrl: opts.webhookUrl,
       telegram: opts.telegram,
+      pageHook: opts.pageHook,
       post: opts.post ?? defaultPost,
       now: opts.now ?? Date.now,
       log: opts.log ?? ((l) => console.log(l)),
@@ -866,6 +871,19 @@ export class AlertSink {
     this.lastSent.set(key, now);
     await this.deliver("ALERT", a, key, now);
     return true;
+  }
+
+  /** Paging hook configured (KEEPER_PAGE_HOOK != off). */
+  get pageHookEnabled(): boolean {
+    return this.opts.pageHook?.enabled === true;
+  }
+
+  /** Hand a page to the operator hook (alert-only; never throws, never awaits). Same whole-board rule as Telegram. */
+  private pageOut(tag: "ALERT" | "ALERT-RESOLVED", a: Alert, key: string): void {
+    const hook = this.opts.pageHook;
+    if (!hook?.enabled) return;
+    if (tag === "ALERT" && a.kind === "market-no-push" && this.zeroPushesActive()) return; // one page for a whole-board outage
+    hook.page(tag === "ALERT" ? "PAGE" : "RESOLVED", key, a);
   }
 
   /** Telegram delivery configured (and valid). */
@@ -933,6 +951,7 @@ export class AlertSink {
     const line = `[${tag}] ${JSON.stringify(a, bigintSafe)}`;
     if (tag === "ALERT") this.opts.logError(line);
     else this.opts.log(line);
+    this.pageOut(tag, a, key);
     if (!this.opts.webhookUrl && !this.opts.telegram) return;
     const text = `${tag === "ALERT" ? `[${a.severity.toUpperCase()}]` : "[RESOLVED]"} percolator-keeper ${a.kind} ${a.subject}: ${a.message}`;
     if (this.opts.webhookUrl) {
@@ -975,6 +994,7 @@ export function getAlertSink(): AlertSink {
       thresholds: thresholdsFromEnv(process.env),
       webhookUrl: validateWebhookUrl(process.env.KEEPER_ALERT_WEBHOOK_URL),
       telegram: telegramTargetOrOff(process.env),
+      pageHook: new PageHook(pageHookConfigFromEnv(process.env)),
     });
   }
   return shared;
