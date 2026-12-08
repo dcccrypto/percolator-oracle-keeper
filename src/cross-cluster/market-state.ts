@@ -7,6 +7,8 @@
  * 35ddd692 `MarketGroupV16HeaderAccount` source; see terminal-insurance.ts.
  */
 import { V17_MARKET_GROUP_LEN, V17_MARKET_GROUP_OFF } from "@percolatorct/sdk";
+import { V22D_GEOMETRY, V22D_GROUP } from "../market-layout-v22d.ts";
+import { V19_MARKET_ASSET_SLOT_LEN, V19_MARKET_GROUP_LEN } from "../wrapper-market-group-offset.ts";
 
 const WRAPPER_MAGIC = 0x5045_5243_5631_3600n;
 const KIND_MARKET = 1;
@@ -52,7 +54,33 @@ const GROUP_V19: GroupHeaderOffsets = {
   resolvedSlot: 675,
   cTot: 365,
 };
+/**
+ * VERSION 19, variant D (4,107-byte one-slot market, wrapper migrate-4107 / engine 514e416d): the config lost 16 B, so
+ * the header is 790 B and every field above moves -16 (Rust offset_of!, market-layout-v22d.ts). Same VERSION as
+ * GROUP_V19 (variant B): told apart by the exact account length, see {@link groupOffsetsFor}.
+ */
+const GROUP_V19_D: GroupHeaderOffsets = {
+  groupOff: V22D_GEOMETRY.marketGroupOff,
+  groupLen: V22D_GEOMETRY.marketGroupLen,
+  mode: V22D_GROUP.mode,
+  budgetRemainingTotal: V22D_GROUP.budgetRemainingTotal,
+  materializedPortfolioCount: V22D_GROUP.materializedPortfolioCount,
+  resolvedSlot: V22D_GROUP.resolvedSlot,
+  cTot: V22D_GROUP.cTot,
+};
+/** Variant-B (SDK LAYOUT_V22: 2,661) and variant-D (2,725) asset-slot strides. */
+const V19_B_STRIDE = V19_MARKET_ASSET_SLOT_LEN;
+const V19_D_STRIDE = V22D_GEOMETRY.assetSlotStride;
+if (V19_MARKET_GROUP_LEN !== GROUP_V19.groupLen) {
+  throw new Error(`pinned SDK LAYOUT_V22 header is ${V19_MARKET_GROUP_LEN} B, market-state.ts GROUP_V19 is ${GROUP_V19.groupLen} B: update market-state.ts`);
+}
 const GROUP_BY_VERSION: Readonly<Record<number, GroupHeaderOffsets>> = { 18: GROUP_V18, 19: GROUP_V19 };
+
+/** True when `len` is exactly groupOff + groupLen + n x stride, n >= 1. */
+function tilesV19(h: GroupHeaderOffsets, stride: number, len: number): boolean {
+  const rest = len - h.groupOff - h.groupLen;
+  return rest >= stride && rest % stride === 0;
+}
 /** Wrapper VERSIONs whose market header this module decodes. */
 export const TERMINAL_STATE_VERSIONS: ReadonlySet<number> = new Set(Object.keys(GROUP_BY_VERSION).map(Number));
 
@@ -76,12 +104,22 @@ function viewOf(d: Uint8Array): DataView {
   return v;
 }
 
-/** The header table for a wrapper account of a known VERSION (magic checked), else null. Never a guess. */
+/**
+ * The header table for a wrapper account of a known VERSION (magic checked), else null. Never a guess.
+ * A VERSION-19 MARKET (kind 1) must be exactly a variant-B (592 + 806 + n x 2,661) or variant-D (592 + 790 + n x 2,725)
+ * account; any other length is null (a D market read with B's offsets would see mode / c_tot 16 bytes late).
+ */
 function groupOffsetsFor(d: Uint8Array): GroupHeaderOffsets | null {
   if (d.length < 16) return null;
   const v = viewOf(d);
   if (v.getBigUint64(0, true) !== WRAPPER_MAGIC) return null;
-  return GROUP_BY_VERSION[v.getUint16(8, true)] ?? null;
+  const version = v.getUint16(8, true);
+  if (version === 19 && d[10] === KIND_MARKET) {
+    if (tilesV19(GROUP_V19, V19_B_STRIDE, d.length)) return GROUP_V19;
+    if (tilesV19(GROUP_V19_D, V19_D_STRIDE, d.length)) return GROUP_V19_D;
+    return null;
+  }
+  return GROUP_BY_VERSION[version] ?? null;
 }
 
 /**

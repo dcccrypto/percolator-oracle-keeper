@@ -25,7 +25,7 @@ import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { ComputeBudgetProgram } from "@solana/web3.js";
 import { LIQUIDATE_CRANK_CU, V22_CU_PER_WEIGHT, V22_LEG_COST } from "../positioned-refresh.ts";
 import type { PositionedPortfolio, RiskSnap } from "../positioned-refresh.ts";
-import { engineSlotBase } from "../market-layout.ts";
+import { engineSlotBase, isV22DrivenLayout } from "../market-layout.ts";
 import type { MarketLayout } from "../market-layout.ts";
 import { addKeeperPriorityFee } from "../priority-fee.ts";
 
@@ -91,7 +91,9 @@ const rd128 = (d: Uint8Array, o: number): bigint => rd64(d, o) | (rd64(d, o + 8)
  * are the registry norm; every asset slot in the account is read.
  */
 export function readMarginParams(data: Uint8Array, layout: MarketLayout, slots: number): MarginParams | null {
-  if (layout.id !== "v2.2-b") return null;
+  // Variant B (4,059 B) and D (4,107 B): mm_req @38 / maintenance_margin_bps @86 and a_long/a_short/raw_target sit
+  // before every field that moved between them (Rust offset_of!, market-layout-v22d.ts), so one table reads both.
+  if (!isV22DrivenLayout(layout)) return null;
   const cfg = layout.groupOff;
   if (data.length < cfg + V22_MARGIN_CFG_OFF.maintenanceMarginBps + 8) return null;
   const mmrBps = rd64(data, cfg + V22_MARGIN_CFG_OFF.maintenanceMarginBps);
