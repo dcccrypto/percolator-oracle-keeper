@@ -111,6 +111,14 @@ export function pushGateConfigFromEnv(env: PushGateEnv = process.env): PushGateC
   return { minMoveBps, heartbeatMs, slackMs, graceMs };
 }
 
+/**
+ * PERF (rpc-trim 2026-12-08): true when KEEPER_PUSH_GATE=on. Then the per-cycle processed-slot prefetch is lazy (keeper-loop
+ * startPreSendReads): issued only when the push step awaits it, so a cycle whose pushes the gate withholds costs no getSlot.
+ */
+export function lazySlotReadEnabled(env: { KEEPER_PUSH_GATE?: string } = process.env): boolean {
+  return (env.KEEPER_PUSH_GATE ?? "off").toLowerCase() === "on";
+}
+
 export interface GateCandidate {
   key: string;
   multi: boolean;

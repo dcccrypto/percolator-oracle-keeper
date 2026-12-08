@@ -1059,6 +1059,15 @@ export function resetPushLandingState(): void {
  */
 const RECONCILE_TIMEOUT_MS = 5_000;
 let reconcileInFlight: Promise<void> | null = null;
+/** PERF (rpc-trim 2026-12-08): when the last status read was ISSUED (any caller). */
+let lastStatusReadAtMs = Number.NEGATIVE_INFINITY;
+/**
+ * PERF (rpc-trim 2026-12-08): true when no status read was issued in the last . The push gate uses it to skip its own
+ * extra read-back when the pusher (or an earlier gate pass) already read the same signatures moments ago.
+ */
+export function statusReadIssuedWithin(withinMs: number, nowMs: number = Date.now()): boolean {
+  return nowMs - lastStatusReadAtMs < withinMs;
+}
 export function reconcilePushOutcomes(devnetConn: Connection, nowMs: number = Date.now()): Promise<void> {
   // Single flight: two overlapping passes over the same in-flight set would count one revert twice (noteLandedRevert reaches SOLO at 2).
   if (reconcileInFlight) return reconcileInFlight;
@@ -1072,6 +1081,7 @@ async function reconcilePushOutcomesOnce(devnetConn: Connection, nowMs: number):
   try {
     const due = inFlightPushes.filter((f) => nowMs - f.sentAtMs >= PUSH_STATUS_MIN_AGE_MS);
     if (due.length === 0) return;
+    lastStatusReadAtMs = Date.now();
     // Bounded: a hung request must not stall every later (single-flight) pass; an abandoned pass is caught below and retried next cycle.
     const { value } = await Promise.race([
       devnetConn.getSignatureStatuses(due.map((f) => f.signature)),
