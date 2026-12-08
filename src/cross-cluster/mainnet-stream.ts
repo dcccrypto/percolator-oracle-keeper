@@ -9,17 +9,24 @@
  *    delivers no snapshot, so changes during the gap would otherwise be missed).
  *  - Liveness: the cache is served only while the slot subscription ticked within `silenceMs` and the socket is up.
  *  - Bounded staleness: every key is re-verified against RPC at least every `resyncMs` (default 10 s). If that RPC read DIFFERS from the
- *    cached value although the key had been silent for > MISSED_NOTIFICATION_SLOTS slots, a notification was missed (for example an
- *    account subscription that failed while the slot subscription kept working): the whole stream is distrusted for `distrustMs`.
- *  - Torn reads: a multi-account read (the PumpSwap vault pair) is served only when its newest change is old enough that the sibling
- *    notification of the same slot has arrived, so two vaults can never be mixed across a swap. Single-account reads are atomic.
+ *    cached value although the key had been silent for > MISSED_NOTIFICATION_SLOTS slots, the difference may be a notification still in
+ *    flight (lag) or a missed one. The RPC value is adopted and the key is SUSPECT for `suspectGraceMs` (2 s). A notification that arrives
+ *    in that time with a slot at or below the RPC slot clears it (it was lag). If none arrives, a notification was missed (for example an
+ *    account subscription that failed while the slot subscription kept working).
+ *  - Missed notification: that key is dropped and its subscription is re-opened (remove, subscribe again). After the first miss the key
+ *    is RPC-only for 60 s; a second consecutive miss doubles that, up to 30 min. So a permanently dead subscription cannot cause recurring
+ *    windows of stale data. The key is probed again (re-seeded) when the back-off ends; a notification clears the miss count.
+ *  - Torn reads: a multi-account read (the PumpSwap vault pair) is served only when a slot message has arrived AFTER the newest
+ *    notification of any of its keys was received (local arrival order), and at least `settleMs` (150 ms) has passed since it. The sibling
+ *    notification of the same slot has then arrived, so two vaults are never mixed across a swap. Single-account reads are atomic.
  *  - Context slot: the slot reported is min(newest slot message - slotLag, newest slot a REAL RPC read returned). It never runs ahead of
  *    the RPC endpoint, so the price reader's per-endpoint slot watermark (`minContextSlot`) keeps working, and RPC fallbacks are not
  *    rejected as "behind watermark". The stream is bypassed when the watermark is higher.
  *  - Anything not cached, stale, not live, or at another commitment than "confirmed" goes to RPC exactly as before.
  *  - Keys not read for 6 resync intervals are unsubscribed and dropped.
  */
-import type { AccountInfo, Commitment, Connection, PublicKey, RpcResponseAndContext } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
+import type { AccountInfo, Commitment, Connection, RpcResponseAndContext } from "@solana/web3.js";
 
 export interface WsLike {
   onAccountChange(pk: PublicKey, cb: (info: AccountInfo<Buffer>, ctx: { slot: number }) => void, commitment?: Commitment): number;
@@ -35,22 +42,33 @@ export interface StreamOptions {
   resyncMs?: number;
   readyMs?: number;
   slotLag?: number;
-  distrustMs?: number;
+  suspectGraceMs?: number;
+  settleMs?: number;
 }
 
 interface Entry {
   info: AccountInfo<Buffer> | null;
   slot: number;
   verifiedAt: number;
+  /** Local time the newest notification for this key was received, and how many slot messages had arrived by then. */
+  notifAt: number;
+  slotSeqAtNotif: number;
 }
 interface Sub {
   at: number;
   id: number | null;
   lastReadAt: number;
+  /** Bumped on every (re)subscribe so callbacks of a removed subscription are ignored. */
+  gen: number;
+  suspect: { since: number; rpcSlot: number } | null;
+  misses: number;
+  rpcOnlyUntil: number;
 }
 
-/** A confirmed notification trails the processed slot by 1-2 slots; a changed value older than this many silent slots was missed. */
+/** A confirmed notification trails the processed slot by 1-2 slots; a changed value older than this many silent slots may have been missed. */
 export const MISSED_NOTIFICATION_SLOTS = 8;
+const BACKOFF_BASE_MS = 60_000;
+const BACKOFF_MAX_MS = 30 * 60_000;
 
 export interface StreamStats {
   servedReads: number;
@@ -65,6 +83,9 @@ export interface StreamStats {
   fallbackSettling: number;
   fallbackDistrust: number;
   missedNotifications: number;
+  lagCleared: number;
+  resubscribes: number;
+  rpcOnlyKeys: number;
   reconnects: number;
   pruned: number;
   live: boolean;
@@ -79,19 +100,20 @@ export class MainnetAccountStream {
   private readonly subs = new Map<string, Sub>();
   private lastSlot = 0;
   private lastSlotAt = 0;
+  private slotSeq = 0;
   private maxRpcSlot = 0;
   private wsUp = true;
-  private distrustUntil = 0;
   private lastPruneAt = 0;
   private readonly now: () => number;
   private readonly silenceMs: number;
   private readonly resyncMs: number;
   private readonly readyMs: number;
   private readonly slotLag: number;
-  private readonly distrustMs: number;
+  private readonly suspectGraceMs: number;
+  private readonly settleMs: number;
   private c = {
     servedReads: 0, rpcReads: 0, notifications: 0, fallbackNotLive: 0, fallbackNotSeeded: 0, fallbackResync: 0,
-    fallbackMinSlot: 0, fallbackSettling: 0, fallbackDistrust: 0, missedNotifications: 0, reconnects: 0, pruned: 0,
+    fallbackMinSlot: 0, fallbackSettling: 0, fallbackDistrust: 0, missedNotifications: 0, lagCleared: 0, resubscribes: 0, reconnects: 0, pruned: 0,
   };
 
   constructor(private readonly ws: WsLike, o: StreamOptions = {}) {
@@ -100,11 +122,13 @@ export class MainnetAccountStream {
     this.resyncMs = o.resyncMs ?? 10_000;
     this.readyMs = o.readyMs ?? 2_000;
     this.slotLag = o.slotLag ?? 2;
-    this.distrustMs = o.distrustMs ?? 60_000;
+    this.suspectGraceMs = o.suspectGraceMs ?? 2_000;
+    this.settleMs = o.settleMs ?? 150;
   }
 
   start(): void {
     this.ws.onSlotChange((u) => {
+      this.slotSeq++;
       if (u.slot > this.lastSlot) this.lastSlot = u.slot;
       this.lastSlotAt = this.now();
     });
@@ -120,7 +144,10 @@ export class MainnetAccountStream {
     this.c.reconnects++;
     this.entries.clear();
     const t = this.now();
-    for (const s of this.subs.values()) s.at = t;
+    for (const s of this.subs.values()) {
+      s.at = t;
+      s.suspect = null;
+    }
   }
 
   live(): boolean {
@@ -135,16 +162,12 @@ export class MainnetAccountStream {
   serve(keys: PublicKey[], minContextSlot?: number): RpcResponseAndContext<Array<AccountInfo<Buffer> | null>> | null {
     if (keys.length === 0) return null;
     const t = this.now();
-    if (t < this.distrustUntil) {
-      this.c.fallbackDistrust++;
-      return null;
-    }
+    this.checkSuspects(t);
     if (!this.live()) {
       this.c.fallbackNotLive++;
       return null;
     }
     const value: Array<AccountInfo<Buffer> | null> = [];
-    let newest = 0;
     for (const k of keys) {
       const b = k.toBase58();
       const e = this.entries.get(b);
@@ -157,14 +180,30 @@ export class MainnetAccountStream {
         return null;
       }
       const s = this.subs.get(b);
-      if (s) s.lastReadAt = t;
-      if (e.slot > newest) newest = e.slot;
+      if (s) {
+        s.lastReadAt = t;
+        if (t < s.rpcOnlyUntil) {
+          this.c.fallbackDistrust++;
+          return null;
+        }
+        // A suspect key may be missing a change that no notification delivered yet: do not serve it from the stream.
+        if (s.suspect) {
+          this.c.fallbackDistrust++;
+          return null;
+        }
+      }
       value.push(e.info);
     }
-    // Torn-read guard: two accounts changed by one swap notify as two messages; do not read between them.
-    if (keys.length > 1 && newest > this.lastSlot - this.slotLag - 1) {
-      this.c.fallbackSettling++;
-      return null;
+    // Torn-read guard by ARRIVAL: two accounts changed by one swap notify as two messages. Serve a multi-key read only once a slot message
+    // has arrived after the newest notification was received, and settleMs has passed since it.
+    if (keys.length > 1) {
+      for (const k of keys) {
+        const e = this.entries.get(k.toBase58())!;
+        if (e.notifAt > 0 && (this.slotSeq <= e.slotSeqAtNotif || t - e.notifAt < this.settleMs)) {
+          this.c.fallbackSettling++;
+          return null;
+        }
+      }
     }
     const slot = this.asOfSlot();
     if (minContextSlot !== undefined && slot < minContextSlot) {
@@ -177,7 +216,7 @@ export class MainnetAccountStream {
 
   /**
    * Called with the result of every real RPC read (`issuedAt` = when the request was sent): opens subscriptions for new keys, seeds the
-   * ready ones, re-verifies the cached ones, and notices a missed notification.
+   * ready ones, re-verifies the cached ones, and notices a possible missed notification.
    */
   observe(keys: PublicKey[], res: RpcResponseAndContext<Array<AccountInfo<Buffer> | null>>, issuedAt: number = this.now()): void {
     this.c.rpcReads++;
@@ -187,49 +226,94 @@ export class MainnetAccountStream {
       const b = k.toBase58();
       let sub = this.subs.get(b);
       if (!sub) {
-        sub = { at: t, id: null, lastReadAt: t };
+        sub = { at: t, id: null, lastReadAt: t, gen: 0, suspect: null, misses: 0, rpcOnlyUntil: 0 };
         this.subs.set(b, sub);
-        try {
-          sub.id = this.ws.onAccountChange(
-            k,
-            (info, ctx) => {
-              const e = this.entries.get(b);
-              if (!e) return; // not seeded yet: the seed read (issued after the subscription is open) includes this change
-              this.c.notifications++;
-              if (ctx.slot >= e.slot) {
-                e.info = info;
-                e.slot = ctx.slot;
-              }
-            },
-            "confirmed",
-          );
-        } catch {
-          this.subs.delete(b);
-        }
+        this.subscribe(b, k, sub);
         return;
       }
       sub.lastReadAt = t;
       if (issuedAt - sub.at < this.readyMs) return;
+      if (t < sub.rpcOnlyUntil) return; // backing off after a confirmed miss: RPC only, do not seed
       const info = res.value[i] ?? null;
       const e = this.entries.get(b);
       if (!e) {
-        this.entries.set(b, { info, slot: res.context.slot, verifiedAt: t });
+        this.entries.set(b, { info, slot: res.context.slot, verifiedAt: t, notifAt: 0, slotSeqAtNotif: 0 });
         return;
       }
       if (res.context.slot >= e.slot) {
-        if (!sameAccount(e.info, info) && res.context.slot - e.slot > MISSED_NOTIFICATION_SLOTS) {
-          // The value changed on chain, the key was silent for many slots, and no notification told us: the stream is not delivering.
-          this.c.missedNotifications++;
-          this.distrustUntil = t + this.distrustMs;
-          this.entries.clear();
-          return;
+        if (!sameAccount(e.info, info)) { // R2: every mismatch is suspect (the 8-slot exemption hid misses once RPC reads refreshed e.slot)
+          // Adopt the RPC value (it is the chain's) and wait suspectGraceMs for a late notification before calling it missed.
+          if (!sub.suspect) sub.suspect = { since: t, rpcSlot: res.context.slot };
         }
+        // B1: a matching RPC read must NOT clear a suspect. Only a notification proves the subscription delivers (the next ordinary RPC
+        // read returns the value already adopted above, so clearing here would hide a dead subscription at fast cycle rates).
         e.info = info;
         e.slot = res.context.slot;
       }
       e.verifiedAt = t;
     });
+    this.checkSuspects(t);
     this.prune(t);
+  }
+
+  private subscribe(b: string, k: PublicKey, sub: Sub): void {
+    const gen = ++sub.gen;
+    try {
+      sub.id = this.ws.onAccountChange(
+        k,
+        (info, ctx) => {
+          if (sub.gen !== gen) return; // callback of a removed subscription
+          const sus = sub.suspect;
+          // B2: Agave stamps a notification with the confirmed bank slot, which can be ahead of the RPC slot of the read that saw the
+          // change, so any notification for this key within the grace clears the suspect: it proves the subscription is alive.
+          if (sus) {
+            // A notification that explains the earlier RPC/stream difference: it was lag, not a missed notification.
+            sub.suspect = null;
+            this.c.lagCleared++;
+          }
+          sub.misses = 0;
+          const e = this.entries.get(b);
+          if (!e) return; // not seeded yet: the seed read (issued after the subscription is open) includes this change
+          this.c.notifications++;
+          e.notifAt = this.now();
+          e.slotSeqAtNotif = this.slotSeq;
+          if (ctx.slot >= e.slot) {
+            e.info = info;
+            e.slot = ctx.slot;
+          }
+        },
+        "confirmed",
+      );
+    } catch {
+      sub.id = null;
+    }
+  }
+
+  /** Suspects older than the grace are confirmed misses: drop the key, re-open its subscription, back off. */
+  private checkSuspects(t: number): void {
+    for (const [b, sub] of this.subs) {
+      const sus = sub.suspect;
+      if (!sus || t - sus.since < this.suspectGraceMs) continue;
+      sub.suspect = null;
+      this.c.missedNotifications++;
+      sub.misses++;
+      sub.rpcOnlyUntil = t + Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (sub.misses - 1));
+      this.entries.delete(b);
+      this.resubscribe(b, sub, t);
+    }
+  }
+
+  private resubscribe(b: string, sub: Sub, t: number): void {
+    this.c.resubscribes++;
+    if (sub.id !== null) {
+      try {
+        void Promise.resolve(this.ws.removeAccountChangeListener?.(sub.id)).catch(() => undefined);
+      } catch {
+        /* best effort */
+      }
+    }
+    sub.at = t; // a seed read must be issued >= readyMs after the new subscription is opened
+    this.subscribe(b, new PublicKey(b), sub);
   }
 
   private prune(t: number): void {
@@ -240,6 +324,7 @@ export class MainnetAccountStream {
       this.subs.delete(b);
       this.entries.delete(b);
       this.c.pruned++;
+      s.gen++;
       if (s.id !== null) {
         try {
           void Promise.resolve(this.ws.removeAccountChangeListener?.(s.id)).catch(() => undefined);
@@ -251,8 +336,12 @@ export class MainnetAccountStream {
   }
 
   stats(): StreamStats {
+    let rpcOnly = 0;
+    const t = this.now();
+    for (const s of this.subs.values()) if (t < s.rpcOnlyUntil) rpcOnly++;
     return {
       ...this.c,
+      rpcOnlyKeys: rpcOnly,
       subscribed: this.subs.size,
       seeded: this.entries.size,
       live: this.live(),

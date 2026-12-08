@@ -21,7 +21,7 @@ function mk() {
     removeAccountChangeListener: (id) => void removed.push(id),
     onConnectionEvent: (cb) => void (connCb = cb),
   };
-  const s = new MainnetAccountStream(ws, { now: () => t, silenceMs: 2_500, resyncMs: 10_000, readyMs: 2_000, slotLag: 2, distrustMs: 60_000 });
+  const s = new MainnetAccountStream(ws, { now: () => t, silenceMs: 2_500, resyncMs: 10_000, readyMs: 2_000, slotLag: 2, suspectGraceMs: 2_000, settleMs: 150 });
   s.start();
   return {
     s, removed, set: (x: number) => (t = x), slot: (n: number) => slotCb!({ slot: n }), conn: (e: "open" | "close") => connCb!(e),
@@ -93,36 +93,78 @@ describe("MainnetAccountStream", () => {
     assert.ok(m.s.serve([k]));
     assert.equal(m.s.stats().reconnects, 2);
   });
-  it("a missed notification (resync read differs after many silent slots) distrusts the stream for a minute", () => {
+  it("T2: an RPC/stream difference followed by a late notification is lag, not a missed notification", () => {
     const m = mk(); seeded(m);
     m.set(12_200); m.slot(1200);
-    m.s.observe([k], res([7], 1199), 12_150); // value changed, silent since slot 1005
-    assert.equal(m.s.stats().missedNotifications, 1);
-    assert.equal(m.s.serve([k]), null);
-    m.set(12_200 + 59_000); m.slot(1500);
-    assert.equal(m.s.serve([k]), null);
-    assert.equal(m.s.stats().fallbackDistrust >= 2, true);
-  });
-  it("a changed value that is only a slot or two ahead of the last notification is not a missed notification", () => {
-    const m = mk(); seeded(m);
-    m.notify(k.toBase58(), 2, 1100);
-    m.set(12_200); m.slot(1103);
-    m.s.observe([k], res([3], 1102), 12_150); // changed at 1101-1102, notification still in flight
+    m.s.observe([k], res([7], 1199), 12_150); // RPC shows a change, notification still in flight
     assert.equal(m.s.stats().missedNotifications, 0);
-    assert.equal(m.s.serve([k])!.value[0]!.data[0], 3);
+    assert.equal(m.s.serve([k]), null); // suspect: not served from the stream
+    m.set(12_250);
+    m.notify(k.toBase58(), 7, 1198); // the late notification arrives, slot <= RPC slot
+    assert.equal(m.s.stats().lagCleared, 1);
+    m.slot(1201);
+    assert.equal(m.s.serve([k])!.value[0]!.data[0], 7);
+    m.set(15_000);
+    assert.equal(m.s.stats().missedNotifications, 0);
   });
-  it("a multi-account read waits until the newest change has settled (no torn vault pair)", () => {
+  it("T3: a difference no notification explains is a missed notification: key dropped, re-subscribed, RPC-only with back-off", () => {
+    const m = mk(); seeded(m);
+    m.set(12_200); m.slot(1200);
+    m.s.observe([k], res([7], 1199), 12_150);
+    assert.equal(m.s.serve([k]), null);
+    m.set(14_300); m.slot(1205); // 2 s grace over, no notification
+    assert.equal(m.s.serve([k]), null);
+    const st = m.s.stats();
+    assert.equal(st.missedNotifications, 1);
+    assert.equal(st.resubscribes, 1);
+    assert.equal(st.rpcOnlyKeys, 1);
+    assert.deepEqual(m.removed, [1]); // old listener removed
+    // still RPC-only 30 s later even if re-seed conditions hold
+    m.set(44_000); m.slot(1300);
+    m.s.observe([k], res([7], 1299), 43_900);
+    assert.equal(m.s.serve([k]), null);
+    // back-off (60 s) over: the key may be seeded again
+    m.set(12_200 + 2_100 + 61_000); m.slot(1500);
+    m.s.observe([k], res([7], 1499), 75_000);
+    assert.ok(m.s.serve([k]));
+  });
+  it("B1: an RPC read inside the grace window that matches the adopted value does not clear a suspect; a dead subscription is still confirmed missed", () => {
+    const m = mk(); seeded(m);
+    m.set(12_200); m.slot(1200);
+    m.s.observe([k], res([7], 1199), 12_150); // RPC differs: suspect
+    m.set(13_600); m.slot(1203);
+    m.s.observe([k], res([7], 1202), 13_550); // next cycle's RPC read, same value, inside the 2 s grace
+    assert.equal(m.s.serve([k]), null);
+    m.set(14_300); m.slot(1206);
+    assert.equal(m.s.serve([k]), null); // grace over: confirmed missed
+    const st = m.s.stats();
+    assert.equal(st.missedNotifications, 1);
+    assert.equal(st.rpcOnlyKeys, 1);
+  });
+  it("B2: a late notification stamped with a slot above the RPC slot still clears the suspect", () => {
+    const m = mk(); seeded(m);
+    m.set(12_200); m.slot(1200);
+    m.s.observe([k], res([7], 1199), 12_150);
+    m.set(12_600);
+    m.notify(k.toBase58(), 7, 1201); // notification context slot = confirmed bank, ahead of the RPC slot 1199
+    m.slot(1202);
+    assert.equal(m.s.stats().lagCleared, 1);
+    assert.equal(m.s.stats().missedNotifications, 0);
+    assert.ok(m.s.serve([k]));
+  });
+  it("T1: a multi-account read waits for a slot message AFTER the newest notification and settleMs (arrival order, not slot distance)", () => {
     const m = mk(); seeded(m, [k, k2], [1, 1]);
     assert.ok(m.s.serve([k, k2]));
-    m.notify(k.toBase58(), 5, 1010); // one vault of a swap notified, the sibling has not yet
-    m.slot(1011);
+    m.slot(1200); // processed tip is far ahead of the change (confirmation lag >= 3 slots): the old slot-distance guard would pass
+    m.notify(k.toBase58(), 5, 1010); // one vault of a swap notified, the sibling has not arrived
     assert.equal(m.s.serve([k, k2]), null);
     assert.ok(m.s.serve([k])); // a single account is atomic
     m.notify(k2.toBase58(), 6, 1010);
-    m.slot(1014);
+    assert.equal(m.s.serve([k, k2]), null); // sibling arrived but no slot message since, and < settleMs
+    m.set(2_100 + 200); m.slot(1201);
     const hit = m.s.serve([k, k2])!;
     assert.deepEqual(hit.value.map((v) => v!.data[0]), [5, 6]);
-    assert.ok(m.s.stats().fallbackSettling >= 1);
+    assert.ok(m.s.stats().fallbackSettling >= 2);
   });
   it("unsubscribes and drops keys that are no longer read", () => {
     const m = mk(); seeded(m);
