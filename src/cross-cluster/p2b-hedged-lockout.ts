@@ -20,7 +20,7 @@
  * One side full is the normal "crowd side is full" state; an LP that is NOT flat is the normal
  * "LP is carrying the imbalance" state: neither alerts. No growth block -> no-op.
  *
- * Inputs: the SDK's growth helpers (`decodeAssetGrowthV19`, `usersSideOiQ`, `nCapQ`,
+ * Inputs: the SDK's growth helpers (`decodeAssetGrowthV19` via the length-tiled `decodeAssetGrowthTiled`, `usersSideOiQ`, `nCapQ`,
  * `utilizationBps`, `conservativeEquity`), the asset's engine OI and effective price from the
  * market account, and the bound vault LP portfolio (capital, pnl, fee credits, its ADL-effective
  * leg = `basis * A_side / a_basis`, floor: exact to +-1 unit, irrelevant at a few-percent
@@ -50,8 +50,7 @@ import {
 import type { AssetGrowthV19, PortfolioV17 } from "@percolatorct/sdk";
 import { decodeAdlState, isV18MarketHeader } from "./adl-state.ts";
 import type { Alert } from "./alerting.ts";
-import { detectLayout, engineSlotBase } from "./market-layout.ts";
-import { bandOffsetsOf, decodeAssetGrowthForMarket } from "./v22/market.ts";
+import { decodeAssetGrowthTiled, detectLayout, engineSlotBase, v22LayerFor } from "./market-layout.ts";
 import { readU64 } from "./p2b-markets.ts";
 import type { VaultMarketSnapshot } from "./p2b-markets.ts";
 
@@ -183,10 +182,14 @@ export function hedgedLockoutPlacement(data: Uint8Array, assetIndex: number, rea
     return { assetStateOff: V17_MARKET_GROUP_OFF + V17_MARKET_GROUP_LEN + assetIndex * V17_MARKET_ASSET_SLOT_LEN + ASSET_WRAPPER_LEN };
   }
   const det = detectLayout(data);
-  if (!det.known || det.layout.wrapperVersion < 19 || det.layout.band === null) return null;
+  if (!det.known || det.layout.wrapperVersion < 19) return null;
   const l = det.layout;
+  // band_bps of the TILED row (variant D's config is 16 B shorter: group + 265, not 281; audit 1205 C-07). A VERSION-19 row the
+  // v2.2 layer does not drive (stage A) is not evaluated.
+  const v22 = v22LayerFor(l);
+  if (!v22) return null;
   const off = engineSlotBase(l, assetIndex);
-  const bandOff = l.groupOff + bandOffsetsOf(l).config.bandBps;
+  const bandOff = l.groupOff + v22.config.bandBps;
   if (data.length < off + AS_EFFECTIVE_PRICE + 8 || data.length < bandOff + 8) return null;
   const band = readU64(data, bandOff);
   return { assetStateOff: off, v22: { bandBps: band > 0xffff_ffffn ? Number.MAX_SAFE_INTEGER : Number(band), nowSlot: BigInt(readSlot) } };
@@ -212,7 +215,8 @@ export async function evaluateHedgedLockouts(
   for (const s of snaps) {
     try {
       if (!s.bound || !s.vaultLp || !s.marketData) continue;
-      const growth = decodeAssetGrowthForMarket(s.marketData, s.ref.assetIndex);
+      // Length-tiled: the SDK decoder reads a 4107-B (variant D) market with B's geometry (16 B early).
+      const growth = decodeAssetGrowthTiled(s.marketData, s.ref.assetIndex);
       if (growth === null) continue;
       // v2.1 (VERSION 18): the fixed v2.1 offsets and growth-1 N_cap. v2.2: the asset state through the detected layout (the
       // AssetStateV16Account prefix, effective price @25, is unchanged; K-9) and the G8 N_cap on the continuous curve.

@@ -7,8 +7,8 @@
  * 35ddd692 `MarketGroupV16HeaderAccount` source; see terminal-insurance.ts.
  */
 import { V17_MARKET_GROUP_LEN, V17_MARKET_GROUP_OFF } from "@percolatorct/sdk";
-import { V22D_GEOMETRY, V22D_GROUP } from "../market-layout-v22d.ts";
-import { V19_MARKET_ASSET_SLOT_LEN, V19_MARKET_GROUP_LEN } from "../wrapper-market-group-offset.ts";
+import { tileMarketLayout } from "./market-layout.ts";
+import type { MarketLayoutId } from "./market-layout.ts";
 
 const WRAPPER_MAGIC = 0x5045_5243_5631_3600n;
 const KIND_MARKET = 1;
@@ -23,8 +23,19 @@ const KIND_CLOSED_MARKET = 8;
  * byte-aligned Pod. The VERSION-19 numbers equal the SDK LAYOUT_V22 `group` row (mode 674, materialized 565,
  * budget 509, c_tot 365) and were read off the fresh v2.2 slabs on 2026-10-10 (mode 0, resolved_slot 0, c_tot /
  * materialized / budget consistent with the seed state).
+ *
+ * VERSION 19 has TWO live market headers and no byte that tells them apart, so the VERSION alone no longer picks the
+ * table (audit 1205 C-07: on a 4107-B market `mode` is at +658, so the single 806-byte table read a Resolved market as
+ * Live and windDownOnce did nothing; budget / materialized / c_tot were read 16 B late):
+ *   variant B  (live 4059-B markets, engine db019142): header 806, mode 674 (GROUP_V19_B)
+ *   variant D  (4107-B, engine 514e416d / wrapper 30081c90, tag-126 migrated): header 790, the 16-byte
+ *              `public_b_chunk_atoms` config field removed, so every field after the config is -16: mode 658,
+ *              resolved_slot 659, materialized 549, budget 493, c_tot 349 (offset_of! on 514e416d) (GROUP_V19_D)
+ * The VERSION-19 table is chosen by exact length tiling (market-layout.ts tileMarketLayout: one row, n ==
+ * max_market_slots). A VERSION-19 account whose length tiles no row, or is ambiguous, decodes to null (fail closed):
+ * never Live, never Resolved.
  */
-interface GroupHeaderOffsets {
+export interface GroupHeaderOffsets {
   groupOff: number;
   groupLen: number;
   mode: number;
@@ -45,7 +56,8 @@ const GROUP_V18: GroupHeaderOffsets = {
   /** `c_tot` u128. Terminal-flat = materialized == 0 && c_tot == 0. */
   cTot: 317,
 };
-const GROUP_V19: GroupHeaderOffsets = {
+/** VERSION 19 variant B (engine db019142, live 4059-B markets; also stage A, same 806-byte header). */
+export const GROUP_V19_B: GroupHeaderOffsets = Object.freeze({
   groupOff: 592,
   groupLen: 806,
   mode: 674,
@@ -53,36 +65,25 @@ const GROUP_V19: GroupHeaderOffsets = {
   materializedPortfolioCount: 565,
   resolvedSlot: 675,
   cTot: 365,
+});
+/** VERSION 19 variant D (engine 514e416d, 4107-B markets): offset_of! MarketGroupV16HeaderAccount. */
+export const GROUP_V19_D: GroupHeaderOffsets = Object.freeze({
+  groupOff: 592,
+  groupLen: 790,
+  mode: 658,
+  budgetRemainingTotal: 493,
+  materializedPortfolioCount: 549,
+  resolvedSlot: 659,
+  cTot: 349,
+});
+/** VERSION-19 header table per tiled layout row. A row missing here decodes to null. */
+const GROUP_V19_BY_LAYOUT: Readonly<Partial<Record<MarketLayoutId, GroupHeaderOffsets>>> = {
+  "v2.2-drift": GROUP_V19_B,
+  "v2.2-b": GROUP_V19_B,
+  "v2.2-d": GROUP_V19_D,
 };
-/**
- * VERSION 19, variant D (4,107-byte one-slot market, wrapper migrate-4107 / engine 514e416d): the config lost 16 B, so
- * the header is 790 B and every field above moves -16 (Rust offset_of!, market-layout-v22d.ts). Same VERSION as
- * GROUP_V19 (variant B): told apart by the exact account length, see {@link groupOffsetsFor}.
- */
-const GROUP_V19_D: GroupHeaderOffsets = {
-  groupOff: V22D_GEOMETRY.marketGroupOff,
-  groupLen: V22D_GEOMETRY.marketGroupLen,
-  mode: V22D_GROUP.mode,
-  budgetRemainingTotal: V22D_GROUP.budgetRemainingTotal,
-  materializedPortfolioCount: V22D_GROUP.materializedPortfolioCount,
-  resolvedSlot: V22D_GROUP.resolvedSlot,
-  cTot: V22D_GROUP.cTot,
-};
-/** Variant-B (SDK LAYOUT_V22: 2,661) and variant-D (2,725) asset-slot strides. */
-const V19_B_STRIDE = V19_MARKET_ASSET_SLOT_LEN;
-const V19_D_STRIDE = V22D_GEOMETRY.assetSlotStride;
-if (V19_MARKET_GROUP_LEN !== GROUP_V19.groupLen) {
-  throw new Error(`pinned SDK LAYOUT_V22 header is ${V19_MARKET_GROUP_LEN} B, market-state.ts GROUP_V19 is ${GROUP_V19.groupLen} B: update market-state.ts`);
-}
-const GROUP_BY_VERSION: Readonly<Record<number, GroupHeaderOffsets>> = { 18: GROUP_V18, 19: GROUP_V19 };
-
-/** True when `len` is exactly groupOff + groupLen + n x stride, n >= 1. */
-function tilesV19(h: GroupHeaderOffsets, stride: number, len: number): boolean {
-  const rest = len - h.groupOff - h.groupLen;
-  return rest >= stride && rest % stride === 0;
-}
 /** Wrapper VERSIONs whose market header this module decodes. */
-export const TERMINAL_STATE_VERSIONS: ReadonlySet<number> = new Set(Object.keys(GROUP_BY_VERSION).map(Number));
+export const TERMINAL_STATE_VERSIONS: ReadonlySet<number> = new Set([18, 19]);
 
 /**
  * One DataView per buffer instead of one per read (same fix as SDK #451). A DataView over a Uint8Array is a live window
@@ -104,22 +105,25 @@ function viewOf(d: Uint8Array): DataView {
   return v;
 }
 
-/**
- * The header table for a wrapper account of a known VERSION (magic checked), else null. Never a guess.
- * A VERSION-19 MARKET (kind 1) must be exactly a variant-B (592 + 806 + n x 2,661) or variant-D (592 + 790 + n x 2,725)
- * account; any other length is null (a D market read with B's offsets would see mode / c_tot 16 bytes late).
- */
-function groupOffsetsFor(d: Uint8Array): GroupHeaderOffsets | null {
+/** Header VERSION of a wrapper account (magic checked), else null. */
+function wrapperVersionOf(d: Uint8Array): number | null {
   if (d.length < 16) return null;
   const v = viewOf(d);
   if (v.getBigUint64(0, true) !== WRAPPER_MAGIC) return null;
-  const version = v.getUint16(8, true);
-  if (version === 19 && d[10] === KIND_MARKET) {
-    if (tilesV19(GROUP_V19, V19_B_STRIDE, d.length)) return GROUP_V19;
-    if (tilesV19(GROUP_V19_D, V19_D_STRIDE, d.length)) return GROUP_V19_D;
-    return null;
-  }
-  return GROUP_BY_VERSION[version] ?? null;
+  return v.getUint16(8, true);
+}
+
+/**
+ * The header table for a wrapper market account (magic checked), else null. Never a guess: VERSION 18 has one header;
+ * VERSION 19 is chosen by exact length tiling and is null when the length tiles no row (or is ambiguous / truncated).
+ */
+export function groupOffsetsFor(d: Uint8Array): GroupHeaderOffsets | null {
+  const version = wrapperVersionOf(d);
+  if (version === 18) return GROUP_V18;
+  if (version !== 19) return null;
+  const t = tileMarketLayout(d);
+  if (!t.ok || t.version !== 19) return null;
+  return GROUP_V19_BY_LAYOUT[t.layout.id] ?? null;
 }
 
 /**
@@ -148,13 +152,16 @@ function u64(d: Uint8Array, off: number): bigint {
   return viewOf(d).getBigUint64(off, true);
 }
 
-/** null: not a VERSION-18/19 wrapper account of kind 1/8, or too short. Never a guess. */
+/** null: not a VERSION-18/19 wrapper account of kind 1/8, too short, or (VERSION 19) a length that tiles no layout. */
 export function decodeTerminalState(d: Uint8Array): TerminalState | null {
-  const h = groupOffsetsFor(d);
-  if (!h) return null;
+  const version = wrapperVersionOf(d);
+  if (version === null || !TERMINAL_STATE_VERSIONS.has(version)) return null;
   const kind = d[10];
+  // A CloseSlab tombstone is "closed" whatever its length (checked before the header table, as before).
   if (kind === KIND_CLOSED_MARKET) return { kind: "closed" };
   if (kind !== KIND_MARKET) return null;
+  const h = groupOffsetsFor(d);
+  if (!h) return null;
   const g = h.groupOff;
   if (d.length < g + h.groupLen) return null;
   const off = g + h.budgetRemainingTotal;

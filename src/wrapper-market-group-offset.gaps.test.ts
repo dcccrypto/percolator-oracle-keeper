@@ -20,6 +20,7 @@ import {
   V19_MARKET_ASSET_SLOT_LEN,
   VERSION_19,
 } from "./wrapper-market-group-offset.ts";
+import { ABS_MAX_MARKET_SLOTS } from "./cross-cluster/market-layout.ts";
 
 function header(version: number, len = 64): Uint8Array {
   const buf = new Uint8Array(len);
@@ -40,7 +41,10 @@ describe("wrapper-market-group-offset gaps", () => {
   it("VERSION 19 resolves to its own geometry, not v2.1's", () => {
     // A one-slot variant-B market (4,059 B): VERSION 19 is now chosen by exact length (variant B or D, see
     // wrapper-market-group-offset.dual-layout.test.ts); a 64-byte header alone is refused as "unrecognized-length".
-    const r = selectMarketGroupOffset(header(VERSION_19, V19_MARKET_GROUP_OFF + V19_MARKET_GROUP_LEN + V19_MARKET_ASSET_SLOT_LEN));
+    // release/v2.2 (ops #526 tiling): the length must also agree with max_market_slots, so the one-slot header says 1.
+    const buf = header(VERSION_19, V19_MARKET_GROUP_OFF + V19_MARKET_GROUP_LEN + V19_MARKET_ASSET_SLOT_LEN);
+    new DataView(buf.buffer).setUint32(ABS_MAX_MARKET_SLOTS, 1, true);
+    const r = selectMarketGroupOffset(buf);
     assert.equal(r.ok, true);
     if (r.ok) {
       assert.equal(r.marketGroupLen, V19_MARKET_GROUP_LEN);

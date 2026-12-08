@@ -1,13 +1,13 @@
 /**
  * cross-cluster/v22/market.ts
  *
- * Reads one v2.2 market into a typed context for the v2.2 crankers: layout (VERSION-keyed, variant B only),
+ * Reads one v2.2 market into a typed context for the v2.2 crankers: layout (VERSION 19, LENGTH-TILED: variant B 4059-B or
+ * variant D 4107-B, market-layout.ts tileMarketLayout; anything else is refused),
  * header / asset state, the LP-vault registry flags (bound / ext / BOND), the bound vault LP, the asset's oracle
  * profile, and the band / rent state.
  *
- * Offsets that are NOT in the SDK table and are derived here (source: engine release/v22-engine
- * src/v16.rs struct order, every field a byte-aligned Pod, `V16ConfigAccount` 7786-7829 and
- * `AssetStateV16Account` ~8120-8165). They are NOT verified against live v2.2 bytes (none exist yet):
+ * Offsets that are NOT in the SDK table live in market-layout.ts (`V22_B_LAYER` / `V22_D_LAYER`, selected per tiled row by
+ * `v22LayerFor`). Variant B (engine db019142 offset_of!, also verified on the six live 4059-B accounts):
  *   config band / rent words   header-relative 281..329:  band_bps 281, band_max_epoch_slots 289,
  *                              band_max_pin_slots 297, rent_max_e9_per_slot 305, band_max_positions_per_side 313,
  *                              band_min_leg_notional 321   (the config ends where asset_slot_capacity @329 begins)
@@ -15,16 +15,17 @@
  *                              band_anchor_price 515, band_anchor_slot 523, band_epoch 531,
  *                              band_uncertified_long 539 / short 547, band_liq_pending_long 555 / short 563,
  *                              band_pin_since_slot 571, rent_index_long 579 (u128), rent_index_short 595, rent_unrouted 611
+ *   Variant D (engine 514e416d offset_of!): config words -16 (band_bps 265 .. band_min_leg_notional 305) and asset band /
+ *   rent words +32 (band_anchor_price 547 .. rent_unrouted 643); see market-layout.ts.
  *   registry bond flag         `_reserved[2]` = struct byte 146 -> absolute 16 + 146 (bound 144, ext 145; Wave C review)
  */
 import { PublicKey } from "@solana/web3.js";
 import type { Connection } from "@solana/web3.js";
-import { ACCOUNT_KIND, UnknownLayoutError, decodeAssetGrowthFromSlotV19, decodeAssetGrowthV19, deriveLpVaultRegistry, parseAssetOracleProfileV17, parseLpVaultRegistry, resolveLayout } from "@percolatorct/sdk";
-import type { AssetGrowthV19 } from "@percolatorct/sdk";
+import { ACCOUNT_KIND, UnknownLayoutError, deriveLpVaultRegistry, parseAssetOracleProfileV17, parseLpVaultRegistry, resolveLayout } from "@percolatorct/sdk";
 import { noteLayoutGuardRefusal } from "../layout-guard-metrics.ts";
 import type { MarketV22 } from "@percolatorct/sdk";
-import { SDK_PORTFOLIO_LENS, V22B_BAND, assetSlotsOff, detectLayout, engineSlotBase, describeUnknownLayout, isV22DrivenLayout } from "../market-layout.ts";
-import type { MarketLayout, V22BandOffsets } from "../market-layout.ts";
+import { V22_B_ASSET_BAND_OFF, V22_B_CONFIG_OFF, assetSlotsOff, detectLayout, engineSlotBase, describeUnknownLayout, v22LayerFor } from "../market-layout.ts";
+import type { MarketLayout } from "../market-layout.ts";
 import { refreshStateForMarket } from "../multi-asset.ts";
 import type { MarketRefreshState } from "../positioned-refresh.ts";
 import { decodeVaultLpState, deriveVaultLpState } from "../resolved-portfolio-cleanup.ts";
@@ -36,17 +37,12 @@ export function lpVaultRegistryBondFlag(data: Uint8Array): boolean {
 }
 
 /**
- * Variant-B (4,059 B) band / rent offsets, kept as named exports for existing tests. Production reads go through
- * {@link bandOffsetsOf}(layout): variant D (4,107 B) has different numbers (config -16, asset +32).
+ * VARIANT-B offsets (unchanged numbers; the single source is now market-layout.ts `V22_B_LAYER`). Readers must NOT use these
+ * directly on a market account: they take the offsets of the DETECTED row (`v22LayerFor(layout)`), which is variant D's
+ * (`V22_D_LAYER`, every band word +32, config words -16) on a 4107-B market.
  */
-export const V22_CONFIG_OFF = V22B_BAND.config;
-export const V22_ASSET_BAND_OFF = V22B_BAND.asset;
-
-/** The band / rent offsets of a v2.2 layout. Throws on a layout without band words (v2.1): never a guess. */
-export function bandOffsetsOf(layout: Pick<MarketLayout, "id" | "band">): V22BandOffsets {
-  if (!layout.band) throw new Error(`layout ${layout.id} has no v2.2 band / rent words`);
-  return layout.band;
-}
+export const V22_CONFIG_OFF = V22_B_CONFIG_OFF;
+export const V22_ASSET_BAND_OFF = V22_B_ASSET_BAND_OFF;
 
 const dv = (d: Uint8Array) => new DataView(d.buffer, d.byteOffset, d.byteLength);
 const u64 = (d: Uint8Array, o: number): bigint => dv(d).getBigUint64(o, true);
@@ -104,11 +100,15 @@ export type V22MarketLoad =
   | { ok: true; ctx: V22MarketCtx }
   | { ok: false; reason: "not-v22" | "layout-unknown" | "layout-unsupported" | "unreadable"; detail: string };
 
+/** Band / rent state of `assetIndex`, at the offsets of the DETECTED row (B or D). Throws on a row the v2.2 layer does not drive. */
 export function readBand(data: Uint8Array, layout: MarketLayout, assetIndex = 0, currentSlot = 0n): BandState {
+  const v22 = v22LayerFor(layout);
+  if (!v22) throw new Error(`readBand: layout ${layout.id} has no v2.2 band / rent words`);
+  const C = v22.config;
+  const A = v22.assetBand;
   const g = layout.groupOff;
   const e = engineSlotBase(layout, assetIndex);
-  const { config: C, asset: B } = bandOffsetsOf(layout);
-  const pin = u64(data, e + B.pinSinceSlot);
+  const pin = u64(data, e + A.pinSinceSlot);
   void currentSlot;
   return {
     bandBps: u64(data, g + C.bandBps),
@@ -117,33 +117,12 @@ export function readBand(data: Uint8Array, layout: MarketLayout, assetIndex = 0,
     rentMaxE9PerSlot: u64(data, g + C.rentMaxE9PerSlot),
     maxPositionsPerSide: u64(data, g + C.bandMaxPositionsPerSide),
     pinSinceSlot: pin,
-    epoch: u64(data, e + B.epoch),
-    uncertifiedLong: u64(data, e + B.uncertifiedLong),
-    uncertifiedShort: u64(data, e + B.uncertifiedShort),
-    liqPendingLong: u64(data, e + B.liqPendingLong),
-    liqPendingShort: u64(data, e + B.liqPendingShort),
+    epoch: u64(data, e + A.epoch),
+    uncertifiedLong: u64(data, e + A.uncertifiedLong),
+    uncertifiedShort: u64(data, e + A.uncertifiedShort),
+    liqPendingLong: u64(data, e + A.liqPendingLong),
+    liqPendingShort: u64(data, e + A.liqPendingShort),
   };
-}
-
-/**
- * Asset `assetIndex`'s growth record (wrapper slot + 672), or null when growth is OFF.
- *
- * A VERSION-19 market is read through the keeper's layout table (VERSION + exact length): the pinned SDK's
- * `decodeAssetGrowthV19` knows only variant B and, with its non-strict length, would read a 4,107-byte variant-D
- * market's growth record 16 bytes late (592 + 806 instead of 592 + 790). An unknown VERSION-19 length throws (never a
- * guess). Every other VERSION keeps the SDK decoder (v2.1 behaviour unchanged).
- */
-export function decodeAssetGrowthForMarket(data: Uint8Array, assetIndex: number): AssetGrowthV19 | null {
-  if (data.length >= 10 && dv(data).getUint16(8, true) === 19) {
-    const det = detectLayout(data);
-    if (!det.known) throw new Error(`decodeAssetGrowthForMarket: ${describeUnknownLayout(det)}`);
-    if (!Number.isInteger(assetIndex) || assetIndex < 0 || assetIndex >= det.slots) {
-      throw new Error(`decodeAssetGrowthForMarket: asset ${assetIndex} out of range (${det.slots} slots)`);
-    }
-    const slot = assetSlotsOff(det.layout) + assetIndex * det.layout.slotStride;
-    return decodeAssetGrowthFromSlotV19(data.subarray(slot, slot + det.layout.wrapperLen));
-  }
-  return decodeAssetGrowthV19(data, assetIndex);
 }
 
 /** Build a context from account bytes already read (pure; tests use it). */
@@ -170,24 +149,13 @@ export function buildV22MarketCtx(p: {
   const det = detectLayout(p.data);
   if (!det.known) return { ok: false, reason: "layout-unknown", detail: describeUnknownLayout(det) };
   const layout = det.layout;
-  if (!isV22DrivenLayout(layout)) {
+  // Variant B (4059-B) and variant D (4107-B) are both driven: every band / rent / margin word below is read at the offsets
+  // of the row detectLayout TILED (v22LayerFor), never by VERSION. Stage A stays refused (its portfolios are 10,091 B).
+  if (!v22LayerFor(layout)) {
     return {
       ok: false,
       reason: layout.id === "v2.2-drift" ? "layout-unsupported" : "not-v22",
       detail: layout.id === "v2.2-drift" ? "stage-A v2.2 layout (10,091 B portfolios): the SDK parser reads variant B / D portfolios only" : `layout ${layout.id}`,
-    };
-  }
-  if (!SDK_PORTFOLIO_LENS.has(layout.portfolioAccountLen)) {
-    // Variant D (4,107 B) markets come with 10,607-byte portfolios (engine discriminator 20, wrapper
-    // PORTFOLIO_ACCOUNT_LEN 10603 -> 10607); the pinned SDK's parsePortfolioV17 reads VERSION-19 portfolios of
-    // 10,603 B / discriminator 19 only. The market itself is read (oracle push, accrual crank, terminal state), but no
-    // portfolio job (rounds, refresh, liquidation, wind-down) may run on portfolios it cannot decode: refused, loudly.
-    return {
-      ok: false,
-      reason: "layout-unsupported",
-      detail:
-        `${layout.id} market: its ${layout.portfolioAccountLen}-byte portfolios are not readable by the pinned SDK ` +
-        `portfolio parser (reads ${[...SDK_PORTFOLIO_LENS].sort((a, b) => a - b).join(" / ")} B); market read, portfolio jobs refused`,
     };
   }
   let refresh: MarketRefreshState;

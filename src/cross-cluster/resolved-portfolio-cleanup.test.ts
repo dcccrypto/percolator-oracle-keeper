@@ -14,13 +14,14 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Keypair, PublicKey, VersionedTransaction } from "@solana/web3.js";
-import { deriveLpBackingLedger, deriveLpVaultRegistry, deriveMarketVaultAccounts, deriveStakePool, parsePortfolioV17, parseWrapperConfigV17 } from "@percolatorct/sdk";
+import { deriveLpBackingLedger, deriveLpVaultRegistry, deriveMarketVaultAccounts, deriveStakePool, parsePortfolioV17, parseWrapperConfigV17, LAYOUTS_BY_VERSION } from "@percolatorct/sdk";
 import {
   buildClosePortfolioIx,
   buildCloseResolvedIx,
   classifyCleanupProbe,
   buildClaimResolvedPayoutTopupIx,
   cleanupResolvedPortfolios,
+  closeFinalizedReceiptPortfolios,
   CleanupState,
   receiptOpen,
   RESOLVED_RECEIPT_OFF,
@@ -33,6 +34,9 @@ import {
   ownerAta,
   pdaGraceLeft,
   pdaOwnerKind,
+  formatCleanupWhy,
+  isEngineLockActiveError,
+  ENGINE_LOCK_ACTIVE,
 } from "./resolved-portfolio-cleanup.ts";
 import type { CleanupConfig, CleanupConnection } from "./resolved-portfolio-cleanup.ts";
 import { TerminalInsuranceState, windDownOnce } from "./terminal-insurance.ts";
@@ -511,6 +515,15 @@ describe("wind-down: cleanup runs before stake tag 29", () => {
     assert.deepEqual(r.outcome.events ?? [], []);
   });
 
+  it("C-08: EMPTY escrowed (no receipt) WITHIN grace, tag 8 would succeed: still not closed (no SEND), B12 says grace", async () => {
+    const w = wconn(1n, { err: null }, true, emptyPortfolio(nftEscrowAuthority(NFT)), IN_GRACE.nowSlot);
+    const r = await windDownOnce(w.conn, KEEPER, TEXTIT.toBase58(), false, TCFG, new TerminalInsuranceState());
+    assert.ok(!w.order.includes("SEND"), `nothing sent inside the grace: ${w.order.join(" ")}`);
+    assert.equal(r.outcome.kind, "blocked");
+    assert.match((r.outcome as { reason: string }).reason, /grace period, 1 slots left/);
+    assert.deepEqual(r.outcome.events ?? [], []);
+  });
+
   it("C-7: a chunked close that progressed but is not done -> 'in progress' (skipped), NOT the B12 blocked alert", async () => {
     const w = wconn(1n, { err: { InstructionError: [1, { Custom: 61 }] } }, true);
     const base = w.conn.simulateTransaction.bind(w.conn);
@@ -525,6 +538,73 @@ describe("wind-down: cleanup runs before stake tag 29", () => {
     const r = await windDownOnce(w.conn, KEEPER, TEXTIT.toBase58(), false, cfg, new TerminalInsuranceState());
     assert.equal(r.outcome.kind, "skipped", JSON.stringify(r.outcome));
     assert.match((r.outcome as { reason: string }).reason, /cleanup in progress \(3 chunk call\(s\) this cycle/);
+  });
+
+  // C-11: closing portfolios IS progress. A cycle that closes some but leaves others (count still > 0, so tag 29 -> 21)
+  // must report 'in progress', not the B12 'terminal-recovery-blocked-portfolios' alert. Only a cycle that closed
+  // nothing and progressed nothing is blocked; a holder wait keeps its own alert.
+  it("C-11: a cycle that CLOSES a portfolio with others left -> 'in progress' (skipped), NOT the B12 blocked alert", async () => {
+    const w = wconn(1n, { err: { InstructionError: [1, { Custom: 61 }] } }, true);
+    const r = await windDownOnce(w.conn, KEEPER, TEXTIT.toBase58(), false, TCFG, new TerminalInsuranceState());
+    assert.ok(w.order.includes("SEND"), `the close was sent: ${w.order.join(" ")}`);
+    assert.equal(w.reReads(), 1, "market re-read after the close (count still 1)");
+    assert.equal(r.outcome.kind, "skipped", JSON.stringify(r.outcome));
+    const reason = (r.outcome as { reason: string }).reason;
+    assert.match(reason, /cleanup in progress/);
+    assert.match(reason, /1 portfolio\(s\) closed,/);
+    assert.match(reason, /1 portfolio\(s\) still materialized/);
+  });
+
+  it("C-11: a cycle whose receipt-only tag 8 closes a portfolio with others left -> 'in progress', NOT blocked", async () => {
+    const data = emptyPortfolio(WALLET);
+    data[RESOLVED_RECEIPT_OFF + 64] = 1;
+    data[RESOLVED_RECEIPT_OFF + 65] = 1;
+    // receipt-only tag 8 succeeds (first sim); the B12 cleanup then finds nothing else to close (closed 0, progressed 0).
+    const w = wconn(1n, { err: null }, true, data);
+    let gpa = 0;
+    const base = w.conn.getProgramAccounts.bind(w.conn);
+    (w.conn as unknown as { getProgramAccounts: (p: PublicKey, o?: unknown) => Promise<unknown> }).getProgramAccounts = async (p, o) =>
+      gpa++ === 0 ? base(p as never, o as never) : [];
+    const r = await windDownOnce(w.conn, KEEPER, TEXTIT.toBase58(), false, TCFG, new TerminalInsuranceState());
+    assert.deepEqual(w.order.slice(0, 2), ["wrapper8", "SEND"], `receipt-only tag 8 sent first: ${w.order.join(" ")}`);
+    assert.equal(r.outcome.kind, "skipped", JSON.stringify(r.outcome));
+    assert.match((r.outcome as { reason: string }).reason, /cleanup in progress.*1 receipt-only/);
+  });
+
+  it("C-11: a STUCK cycle (nothing closed, nothing progressed) still raises the B12 blocked alert", async () => {
+    const w = wconn(1n, { err: { InstructionError: [1, { Custom: 61 }] } }, true);
+    const base = w.conn.simulateTransaction.bind(w.conn);
+    let first = true;
+    (w.conn as unknown as { simulateTransaction: (tx: VersionedTransaction, o?: unknown) => Promise<unknown> }).simulateTransaction = async (tx, o) => {
+      const tags = tx.message.compiledInstructions.map((ix) => (tx.message.staticAccountKeys[ix.programIdIndex].equals(WRAPPER) ? ix.data[0] : -1));
+      if (!first && (tags.includes(8) || tags.includes(30))) return { context: { slot: 1 }, value: { err: { InstructionError: [1, { Custom: 21 }] }, logs: [] } };
+      first = false;
+      return base(tx as never, o as never);
+    };
+    const r = await windDownOnce(w.conn, KEEPER, TEXTIT.toBase58(), false, TCFG, new TerminalInsuranceState());
+    assert.ok(!w.order.includes("SEND"), `nothing sent: ${w.order.join(" ")}`);
+    assert.equal(r.outcome.kind, "blocked", JSON.stringify(r.outcome));
+    const o = r.outcome as { alertKind?: string; reason: string };
+    assert.equal(o.alertKind, "terminal-recovery-blocked-portfolios");
+    assert.match(o.reason, /Cleanup: support=supported, closed 0, progressed 0, 1 left/);
+  });
+
+  it("C-11: a holder wait keeps precedence even when the same cycle closed another portfolio", async () => {
+    const w = wconn(1n, { err: { InstructionError: [1, { Custom: 61 }] } }, true, fx("escrowed-claim-portfolio-v18"), AFTER_GRACE.nowSlot, ESCROWED_CLAIM_PF);
+    const base = w.conn.getProgramAccounts.bind(w.conn);
+    const walletPf = PF();
+    (w.conn as unknown as { getProgramAccounts: (p: PublicKey, o?: unknown) => Promise<unknown> }).getProgramAccounts = async (prog, o) => {
+      if (prog.equals(NFT)) return [{ pubkey: PF(), account: { data: fx("escrowed-position-nft-record"), owner: NFT, lamports: 1, executable: false } }];
+      const rows = (await base(prog as never, o as never)) as unknown as unknown[];
+      return [{ pubkey: walletPf, account: { data: withOwner(WALLET), owner: WRAPPER, lamports: 67_000_000, executable: false } }, ...rows];
+    };
+    const r = await windDownOnce(w.conn, KEEPER, TEXTIT.toBase58(), false, TCFG, new TerminalInsuranceState());
+    assert.ok(w.order.includes("SEND"), `the wallet portfolio was closed: ${w.order.join(" ")}`);
+    assert.equal(r.outcome.kind, "blocked", JSON.stringify(r.outcome));
+    const o = r.outcome as { alertKind?: string; reason: string };
+    assert.equal(o.alertKind, "terminal-waiting-nft-holder");
+    assert.ok(o.reason.includes(ESCROW_NFT_HOLDER), o.reason);
+    assert.match(o.reason, /closed 1/);
   });
 
   it("6377376a: cleanup is a no-op and the B12 alert names the count and the reason", async () => {
@@ -750,5 +830,262 @@ describe("per-cycle bound: the vault LP and every trader get a turn", () => {
     assert.deepEqual(got[1], keysOf(b.slice(8)));
     assert.deepEqual(got[2], keysOf(a.slice(4, 8)));
     assert.deepEqual(got[3], keysOf(b.slice(4, 8)));
+  });
+});
+
+describe("LockActive (21) on CloseResolved / tag 8 is a wait, not a failure", () => {
+  it("formatCleanupWhy labels Custom(21) as retry-next-cycle", () => {
+    const err = { InstructionError: [1, { Custom: ENGINE_LOCK_ACTIVE }] };
+    assert.equal(isEngineLockActiveError(err), true);
+    assert.match(formatCleanupWhy(err, null, { 1: "CloseResolved" }), /EngineLockActive: wait and retry next cycle \(not a failure\)/);
+    assert.equal(isEngineLockActiveError({ InstructionError: [1, { Custom: 8 }] }), false);
+  });
+
+  it("cleanupResolvedPortfolios puts CloseResolved Custom(21) in remaining, never as a hard stop", async () => {
+    const pf = PF();
+    const { conn, calls } = cconn(
+      [{ pubkey: pf, data: withOwner(WALLET) }],
+      p3((t) => (t.includes(30) ? { err: { InstructionError: [1, { Custom: 21 }] } } : { err: { InstructionError: [1, { Custom: 61 }] } })),
+    );
+    const r = await cleanupResolvedPortfolios(conn, KEEPER, SOL, MINT, false, CUCFG, new CleanupState(), AFTER_GRACE);
+    assert.equal(r.closed, 0);
+    assert.ok(r.remaining.some((x) => x.portfolio === pf.toBase58() && /EngineLockActive: wait and retry next cycle/.test(x.reason)));
+    assert.equal(calls.sent.length, 0);
+  });
+
+  it("closeFinalizedReceiptPortfolios routes tag-8 Custom(21) to remaining, not failed", async () => {
+    const pf = PF();
+    const data = emptyPortfolio(WALLET);
+    data[RESOLVED_RECEIPT_OFF + 64] = 1;
+    data[RESOLVED_RECEIPT_OFF + 65] = 1;
+    const { conn } = cconn(
+      [{ pubkey: pf, data }],
+      () => ({ err: { InstructionError: [1, { Custom: 21 }] } }),
+    );
+    const r = await closeFinalizedReceiptPortfolios(conn, KEEPER, SOL, false, CUCFG);
+    assert.deepEqual(r.closed, []);
+    assert.deepEqual(r.failed, []);
+    assert.equal(r.remaining.length, 1);
+    assert.equal(r.remaining[0].portfolio, pf.toBase58());
+    assert.match(r.remaining[0].reason, /EngineLockActive: wait and retry next cycle \(not a failure\)/);
+  });
+});
+
+describe("audit-1205 C-13: receipt-only close predicate matches the engine's emptiness check (fee_credits, source domains)", () => {
+  /** A finalized-receipt, empty portfolio (receipt present + finalized). */
+  const receiptOnly = (): Buffer => {
+    const d = emptyPortfolio(WALLET);
+    d[RESOLVED_RECEIPT_OFF + 64] = 1;
+    d[RESOLVED_RECEIPT_OFF + 65] = 1;
+    return d;
+  };
+  /** fee_credits i128 @ header 16 + provenance 100 + 192 (SDK PF_FEE_CREDITS_OFF). */
+  const withFeeCredits = (d: Buffer): Buffer => { d.fill(0, 308, 324); d[308] = 7; assert.equal(parsePortfolioV17(new Uint8Array(d)).feeCredits, 7n); return d; };
+  /** source domain 0 occupied: source_lien_fee_last_slot u64 @ +124 (engine is_occupied counts it). */
+  const withOccupiedDomain = (d: Buffer): Buffer => {
+    const L = LAYOUTS_BY_VERSION.get(new DataView(d.buffer, d.byteOffset).getUint16(8, true))!.portfolio;
+    d[L.sourceDomainsOff + 124] = 1;
+    assert.equal(parsePortfolioV17(new Uint8Array(d)).sourceDomains[0].sourceLienFeeLastSlot, 1n);
+    return d;
+  };
+
+  it("an EMPTY NFT-escrowed portfolio after grace with fee_credits != 0: no tag-8 sim each cycle (engine refuses 21)", async () => {
+    const escrow = nftEscrowAuthority(NFT);
+    const pf = PF();
+    const c = cconn([{ pubkey: pf, data: withFeeCredits(emptyPortfolio(escrow)) }], p3(() => ({ err: { InstructionError: [1, { Custom: 21 }] } })));
+    const r = await cleanupResolvedPortfolios(c.conn, KEEPER, SOL, MINT, false, CUCFG, new CleanupState(), AFTER_GRACE);
+    assert.equal(c.calls.sims.length - 1, 0, "no tag-8 simulation beyond the capability probe");
+    assert.equal(r.closed, 0);
+    assert.match(r.remaining[0].reason, /not engine-empty/);
+  });
+
+  for (const [name, mk] of [["fee_credits != 0", withFeeCredits], ["an occupied source domain", withOccupiedDomain]] as const) {
+    it(`a receipt-only portfolio with ${name} (engine LockActive 21) takes no sim and no per-cycle slot; the empty one behind it still closes`, async () => {
+      const busy = PF();
+      const clean = PF();
+      let c: ReturnType<typeof cconn>;
+      c = cconn(
+        [{ pubkey: busy, data: mk(receiptOnly()) }, { pubkey: clean, data: receiptOnly() }],
+        () => (c.calls.simKeys[c.calls.simKeys.length - 1].includes(busy.toBase58()) ? { err: { InstructionError: [1, { Custom: 21 }] } } : { err: null }),
+      );
+      const r = await closeFinalizedReceiptPortfolios(c.conn, KEEPER, SOL, false, { ...CUCFG, maxPerCycle: 1 });
+      const wastedSims = c.calls.simKeys.filter((k) => k.includes(busy.toBase58())).length;
+      assert.equal(wastedSims, 0, "no tag-8 simulation the engine refuses with 21");
+      assert.deepEqual(r.closed, [clean.toBase58()], "the empty portfolio behind it closes this cycle (slot not consumed)");
+      assert.ok(!r.closed.includes(busy.toBase58()), "not picked as 'empty, close now'");
+    });
+
+    it(`keeper-fu-1206: a receipt-only portfolio with ${name} shows up in remaining with the reason (not silently dropped), no tag 8`, async () => {
+      const busy = PF();
+      const c = cconn([{ pubkey: busy, data: mk(receiptOnly()) }], () => ({ err: { InstructionError: [1, { Custom: 21 }] } }));
+      const r = await closeFinalizedReceiptPortfolios(c.conn, KEEPER, SOL, false, CUCFG);
+      assert.equal(c.calls.simKeys.filter((k) => k.includes(busy.toBase58())).length, 0, "no tag-8 simulation");
+      assert.equal(c.calls.sent.length, 0, "no tag-8 send");
+      assert.deepEqual(r.closed, []);
+      assert.deepEqual(r.failed, []);
+      const w = r.remaining.filter((x) => x.portfolio === busy.toBase58());
+      assert.equal(w.length, 1, "visible in remaining exactly once");
+      assert.match(w[0].reason, /receipt-only but not engine-empty/);
+      assert.match(w[0].reason, /fee credits|source domain/);
+    });
+  }
+});
+
+describe("audit-1205 C-08: an EMPTY NFT-escrowed portfolio with NO receipt keeps the holder grace (not closed by the receipt-only pass)", () => {
+  it("closeFinalizedReceiptPortfolios leaves an escrowed present==0 portfolio to the graced path: no tag-8 sim, not closed", async () => {
+    const escrow = nftEscrowAuthority(NFT);
+    const pf = PF();
+    const data = emptyPortfolio(escrow); // receipt present 0
+    assert.equal(data[RESOLVED_RECEIPT_OFF + 64], 0);
+    const c = cconn([{ pubkey: pf, data }], () => ({ err: null }));
+    const r = await closeFinalizedReceiptPortfolios(c.conn, KEEPER, SOL, false, CUCFG);
+    assert.equal(c.calls.simKeys.filter((k) => k.includes(pf.toBase58())).length, 0, "no tag-8 simulation");
+    assert.equal(c.calls.sent.length, 0);
+    assert.deepEqual(r.closed, []);
+    assert.deepEqual(r.failed, []);
+  });
+  it("still closes an escrowed portfolio whose receipt is present && finalized (holder already paid), and a wallet-owned present==0 one", async () => {
+    const escrow = nftEscrowAuthority(NFT);
+    const paid = PF();
+    const wallet = PF();
+    const d = emptyPortfolio(escrow);
+    d[RESOLVED_RECEIPT_OFF + 64] = 1;
+    d[RESOLVED_RECEIPT_OFF + 65] = 1;
+    const c = cconn([{ pubkey: paid, data: d }, { pubkey: wallet, data: emptyPortfolio(WALLET) }], () => ({ err: null }));
+    const r = await closeFinalizedReceiptPortfolios(c.conn, KEEPER, SOL, false, CUCFG);
+    assert.deepEqual(r.closed.sort(), [paid.toBase58(), wallet.toBase58()].sort());
+  });
+});
+
+describe("audit-1205 C-12: the pass's blockhash is refreshed, and refetched on BlockhashNotFound", () => {
+  it("short TTL: once the hash is older than 15 s, the next portfolio is built on a fresh one (no failed sim needed)", async () => {
+    const H1 = Keypair.generate().publicKey.toBase58();
+    const H2 = Keypair.generate().publicKey.toBase58();
+    const pfs = [PF(), PF()];
+    const c = cconn(pfs.map((pubkey) => ({ pubkey, data: withOwner(WALLET) })), p3(() => ({ err: null })));
+    let fetches = 0;
+    let clock = 0;
+    const hashes: string[] = [];
+    const conn = c.conn as unknown as Record<string, (...a: never[]) => Promise<unknown>>;
+    conn.getLatestBlockhash = async () => ({ blockhash: fetches++ === 0 ? H1 : H2, lastValidBlockHeight: 9 });
+    const baseSend = conn.sendRawTransaction.bind(c.conn);
+    conn.sendRawTransaction = (async (raw: Buffer) => { hashes.push(VersionedTransaction.deserialize(raw).message.recentBlockhash); clock += 20_000; return baseSend(raw as never); }) as never;
+    const r = await cleanupResolvedPortfolios(c.conn, KEEPER, SOL, MINT, false, { ...CUCFG, now: () => clock }, new CleanupState());
+    assert.equal(r.closed, 2);
+    assert.deepEqual(hashes, [H1, H2], "second portfolio signed with the refreshed hash");
+  });
+  it("hash expires mid-pass: later portfolios are not deferred with BlockhashNotFound; they close with a fresh hash", async () => {
+    const H1 = Keypair.generate().publicKey.toBase58();
+    const H2 = Keypair.generate().publicKey.toBase58();
+    const pfs = [PF(), PF(), PF()];
+    const c = cconn(pfs.map((pubkey) => ({ pubkey, data: withOwner(WALLET) })), p3(() => ({ err: null })));
+    let fetches = 0;
+    let sends = 0;
+    const conn = c.conn as unknown as Record<string, (...a: never[]) => Promise<unknown>>;
+    conn.getLatestBlockhash = async () => ({ blockhash: fetches++ === 0 ? H1 : H2, lastValidBlockHeight: 9 });
+    const baseSim = conn.simulateTransaction.bind(c.conn);
+    conn.simulateTransaction = (async (tx: VersionedTransaction, o?: unknown) => {
+      // H1 expires once the first portfolio's close has landed.
+      if (sends >= 1 && tx.message.recentBlockhash === H1) {
+        c.calls.sims.push([]);
+        return { context: { slot: 1 }, value: { err: "BlockhashNotFound", logs: [], accounts: undefined } };
+      }
+      return baseSim(tx as never, o as never);
+    }) as never;
+    const baseSend = conn.sendRawTransaction.bind(c.conn);
+    conn.sendRawTransaction = (async (raw: Buffer) => { sends++; return baseSend(raw as never); }) as never;
+    const r = await cleanupResolvedPortfolios(c.conn, KEEPER, SOL, MINT, false, CUCFG, new CleanupState());
+    const deferred = r.remaining.filter((x) => /BlockhashNotFound/.test(x.reason)).length;
+    assert.equal(deferred, 0, "no portfolio deferred with BlockhashNotFound");
+    assert.equal(r.closed, 3);
+  });
+});
+
+describe("audit-1205 C-09: tag 8 uses the position_epoch after a landed tag 30, not the cycle-start one", () => {
+  /** Real trader portfolio (1 active leg, epoch 0) with matcher position_epoch = `epoch` (control bits 1..49). */
+  const atEpoch = (epoch: bigint): Buffer => {
+    const b = withOwner(WALLET);
+    const off = LAYOUTS_BY_VERSION.get(b.readUInt16LE(8))!.portfolio.matcherConfigOff + 96;
+    b.writeBigUInt64LE((b.readBigUInt64LE(off) & ~(((1n << 49n) - 1n) << 1n)) | (epoch << 1n), off);
+    assert.equal(parsePortfolioV17(new Uint8Array(b)).matcherPositionEpoch, epoch);
+    return b;
+  };
+
+  it("legs detach on the CloseResolved that lands this cycle: the portfolio closes in 1 cycle (was 2)", async () => {
+    const pf = PF();
+    // Engine model: tag 30 detaches the legs once and bumps position_epoch 0 -> 1; tag 8 needs no legs and the CURRENT epoch (else 19).
+    const chain = { epoch: 0n, legs: true, closed: false };
+    const tag8Epoch = (tx: VersionedTransaction): bigint | null => {
+      for (const ix of tx.message.compiledInstructions) if (ix.data[0] === 8 && ix.data.length === 25) return Buffer.from(ix.data).readBigUInt64LE(17);
+      return null;
+    };
+    const run = (tx: VersionedTransaction, apply: boolean): { err: unknown } => {
+      const s = { ...chain };
+      const ixs = nonComputeBudgetCompiled(tx.message.compiledInstructions, tx.message.staticAccountKeys);
+      for (const [k, ix] of ixs.entries()) {
+        if (ix.data[0] === 30) { if (s.legs) { s.legs = false; s.epoch++; } }
+        else if (ix.data[0] === 8) {
+          if (s.legs) return { err: { InstructionError: [k + 1, { Custom: 21 }] } };
+          if (tag8Epoch(tx) !== s.epoch) return { err: { InstructionError: [k + 1, { Custom: 19 }] } };
+          s.closed = true;
+        }
+      }
+      if (apply) Object.assign(chain, s);
+      return { err: null };
+    };
+    let cycles = 0;
+    for (; cycles < 3 && !chain.closed; ) {
+      cycles++;
+      const c = cconn([{ pubkey: pf, data: atEpoch(chain.epoch) }], () => ({ err: null }));
+      const conn = c.conn as unknown as Record<string, (...a: never[]) => Promise<unknown>>;
+      let probed = false;
+      conn.simulateTransaction = (async (tx: VersionedTransaction, o?: { accounts?: { addresses: string[] } }) => {
+        if (!probed) { probed = true; return { context: { slot: 1 }, value: { err: { InstructionError: [1, { Custom: 61 }] }, logs: [] } }; }
+        const before = { ...chain };
+        const r = run(tx, true);
+        const post = atEpoch(chain.epoch);
+        Object.assign(chain, before);
+        return { context: { slot: 1 }, value: { err: r.err, logs: [], accounts: o?.accounts ? [{ data: [post.toString("base64"), "base64"] }] : undefined } };
+      }) as never;
+      conn.sendRawTransaction = (async (raw: Buffer) => { run(VersionedTransaction.deserialize(raw), true); return "5ig1111111111111111111111111111111111111111111111111111111111111"; }) as never;
+      await cleanupResolvedPortfolios(c.conn, KEEPER, SOL, MINT, false, CUCFG, new CleanupState());
+    }
+    assert.equal(chain.closed, true);
+    assert.equal(cycles, 1, "closes in the same cycle the legs detach");
+  });
+  it("vault LP: tag 101(0) detaches its legs (epoch 0 -> 1); finish() tag 8 lands in the same cycle", async () => {
+    const reg = deriveLpVaultRegistry(WRAPPER, SOL)[0];
+    const lp = PF();
+    const lpAt = (epoch: bigint): Buffer => { const b = atEpoch(epoch); reg.toBuffer().copy(b, 80); reg.toBuffer().copy(b, 116); return b; };
+    const chain = { epoch: 0n, legs: true, closed: false };
+    const run = (tx: VersionedTransaction): { err: unknown; s: typeof chain } => {
+      const s = { ...chain };
+      for (const [k, ix] of nonComputeBudgetCompiled(tx.message.compiledInstructions, tx.message.staticAccountKeys).entries()) {
+        if (ix.data[0] === 101 && ix.data[1] === 0) { if (s.legs) { s.legs = false; s.epoch++; } }
+        else if (ix.data[0] === 101) { /* topup: nothing pending, ok */ }
+        else if (ix.data[0] === 8) {
+          if (s.legs) return { err: { InstructionError: [k + 1, { Custom: 21 }] }, s };
+          if (Buffer.from(ix.data).readBigUInt64LE(17) !== s.epoch) return { err: { InstructionError: [k + 1, { Custom: 19 }] }, s };
+          s.closed = true;
+        }
+      }
+      return { err: null, s };
+    };
+    let cycles = 0;
+    for (; cycles < 3 && !chain.closed; ) {
+      cycles++;
+      const c = cconn([{ pubkey: lp, data: lpAt(chain.epoch) }], () => ({ err: null }), { vaultLp: { state: vaultLpStateBuf(reg, lp, WALLET), registry: registryBuf() } });
+      const conn = c.conn as unknown as Record<string, (...a: never[]) => Promise<unknown>>;
+      let probed = false;
+      conn.simulateTransaction = (async (tx: VersionedTransaction, o?: { accounts?: { addresses: string[] } }) => {
+        if (!probed) { probed = true; return { context: { slot: 1 }, value: { err: { InstructionError: [1, { Custom: 61 }] }, logs: [] } }; }
+        const r = run(tx);
+        return { context: { slot: 1 }, value: { err: r.err, logs: [], accounts: o?.accounts ? [{ data: [lpAt(r.s.epoch).toString("base64"), "base64"] }] : undefined } };
+      }) as never;
+      conn.sendRawTransaction = (async (raw: Buffer) => { const r = run(VersionedTransaction.deserialize(raw)); if (!r.err) Object.assign(chain, r.s); return "5ig1111111111111111111111111111111111111111111111111111111111111"; }) as never;
+      await cleanupResolvedPortfolios(c.conn, KEEPER, SOL, MINT, false, CUCFG, new CleanupState(), AFTER_GRACE);
+    }
+    assert.equal(chain.closed, true);
+    assert.equal(cycles, 1, "vault LP closes in the cycle its legs detach");
   });
 });

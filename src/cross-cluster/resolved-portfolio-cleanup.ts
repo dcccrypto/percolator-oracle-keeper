@@ -85,10 +85,12 @@ import {
   LAYOUTS_BY_VERSION,
 } from "@percolatorct/sdk";
 import { parseInstructionError } from "./positioned-refresh.ts";
+import { ENGINE_LOCK_ACTIVE } from "./lock-codes.ts";
 import { confirmBySignature } from "./tx-confirm.ts";
 import { getMultipleAccountsInfoChunked } from "./rpc-chunk.ts";
 import type { ConfirmOptions } from "./tx-confirm.ts";
 import { addKeeperPriorityFee } from "./priority-fee.ts";
+import { BLOCKHASH_MAX_AGE_MS } from "./blockhash-cache.ts";
 
 export const WRAPPER_TAG_CLOSE_PORTFOLIO = 8;
 export const WRAPPER_TAG_CLOSE_RESOLVED = 30;
@@ -96,6 +98,13 @@ export const WRAPPER_TAG_CLOSE_RESOLVED = 30;
 export const WRAPPER_ERR_UNAUTHORIZED = 8;
 /** Wrapper `ExpectedSigner` (enum position 6, b2b2559e): an escrowed terminal payout without the holder's signature. */
 export const WRAPPER_ERR_EXPECTED_SIGNER = 6;
+/** Wrapper / engine `EngineLockActive`. CloseResolved and tag 101 return this while add1d027 still holds loss weight (or a 101(1) has nothing pending). Wait and retry; never treat as a hard failure. */
+export { ENGINE_LOCK_ACTIVE };
+
+/** True when the instruction error is Custom(21) EngineLockActive. */
+export function isEngineLockActiveError(err: unknown): boolean {
+  return parseInstructionError(err)?.custom === ENGINE_LOCK_ACTIVE;
+}
 
 const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const ATA_PROGRAM = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
@@ -468,15 +477,22 @@ function why(err: unknown, logs: string[] | null, ixIndex: Record<number, string
     ? " — needs the owner's signature (force-close delay not elapsed, or NFT-escrowed)"
     : ie?.custom === WRAPPER_ERR_EXPECTED_SIGNER
       ? " — NFT-escrowed payout needs the NFT holder's signature (GH#496): not closable by any keeper"
+      : ie?.custom === ENGINE_LOCK_ACTIVE
+        ? " — EngineLockActive: wait and retry next cycle (not a failure)"
       : "";
   const log = (logs ?? []).filter((l) => /Error|failed/i.test(l)).slice(-1).join("");
   return `${where} ${detail}${hint}${log ? ` (${log.slice(0, 80)})` : ""}`;
 }
 
+/** Public alias of the cleanup error formatter (tests + callers). */
+export function formatCleanupWhy(err: unknown, logs: string[] | null, ixIndex: Record<number, string>): string {
+  return why(err, logs, ixIndex);
+}
+
 /**
  * K-10: the portfolio account length of `market`'s program version, for the discovery scans below.
  *
- * Both scans filtered on the v2.1 length (9,563 B), so on a v2.2 market (VERSION 19, 10,603 B portfolios) they found
+ * Both scans filtered on the v2.1 length (9,563 B), so on a v2.2 market (VERSION 19, 10,607 B portfolios) they found
  * nothing and a Resolved v2.2 market was never wound down. The length now comes from the market account's own header
  * VERSION through the SDK layout table (the same table `parsePortfolioV17` / `decodeResolvedPayoutReceiptP3` already
  * resolve every portfolio with, so the receipt offset 9,369 / 10,409 needs no change here). The header survives a
@@ -540,15 +556,43 @@ export async function cleanupResolvedPortfolios(
     return out;
   }
 
+  // audit-1205 C-09: tag 30 / 101 can bump position_epoch when they detach legs; a landed chunk
+  // records the post-state epoch here so the same cycle's tag 8 does not fail Custom(19).
+  const epochAfter = new Map<string, bigint>();
   const closeIx = (p: Pf) =>
     buildClosePortfolioIx({
       wrapperProgramId: cfg.wrapperProgramId, closer: keeper.publicKey, market, portfolio: p.pubkey, owner: p.owner,
-      portfolioId: p.portfolioId, expectedSequence: p.matcherSequence, positionEpoch: p.positionEpoch,
+      portfolioId: p.portfolioId, expectedSequence: p.matcherSequence, positionEpoch: epochAfter.get(p.pubkey.toBase58()) ?? p.positionEpoch,
     });
   const resolvedIx = (p: Pf) =>
     buildCloseResolvedIx({ wrapperProgramId: cfg.wrapperProgramId, owner: p.owner, market, portfolio: p.pubkey, collateralMint });
 
-  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+  // audit-1205 C-12: the hash is refreshed (short TTL) per portfolio / chunk and refetched on
+  // BlockhashNotFound, instead of one hash for the whole pass (long chunk loops outlived it).
+  const nowMs = cfg.now ?? Date.now;
+  let { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+  let blockhashAt = nowMs();
+  const lastValidOf = new Map<string, number>([[blockhash, lastValidBlockHeight]]);
+  const refreshBlockhash = async (force = false): Promise<void> => {
+    if (!force && nowMs() - blockhashAt < BLOCKHASH_MAX_AGE_MS) return;
+    try {
+      ({ blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed"));
+      blockhashAt = nowMs();
+      lastValidOf.set(blockhash, lastValidBlockHeight);
+    } catch {
+      // keep the current hash; a stale one fails as before and is retried next cycle
+    }
+  };
+  /** Simulate; on BlockhashNotFound refetch, re-sign `tx` with the fresh hash (so a later send uses it) and retry once. */
+  const simulate = async (tx: Transaction, opts: Parameters<CleanupConnection["simulateTransaction"]>[1]) => {
+    const r = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), opts);
+    if (!/BlockhashNotFound/.test(JSON.stringify(r.value.err ?? null))) return r;
+    await refreshBlockhash(true);
+    if (tx.recentBlockhash === blockhash) return r;
+    tx.recentBlockhash = blockhash;
+    tx.sign(keeper);
+    return conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), opts);
+  };
   const mk = (ixs: TransactionInstruction[]): Transaction => {
     const tx = new Transaction();
     tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: COMPUTE_UNIT_LIMIT }));
@@ -560,7 +604,7 @@ export async function cleanupResolvedPortfolios(
     return tx;
   };
   const sim = async (tx: Transaction) => {
-    const r = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "confirmed" });
+    const r = await simulate(tx, { sigVerify: false, commitment: "confirmed" });
     return { err: r.value.err, logs: r.value.logs ?? null };
   };
   /** Chunk tx `n`: a distinct compute-unit limit per call so repeated chunks never share a signature. */
@@ -576,7 +620,7 @@ export async function cleanupResolvedPortfolios(
   };
   /** Simulate and return the post-state of `watch` (null if the RPC returned none). */
   const simWatch = async (tx: Transaction, watch: PublicKey) => {
-    const r = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), {
+    const r = await simulate(tx, {
       sigVerify: false,
       commitment: "confirmed",
       accounts: { encoding: "base64", addresses: [watch.toBase58()] },
@@ -601,6 +645,7 @@ export async function cleanupResolvedPortfolios(
     let current = p.data;
     let calls = 0;
     for (;;) {
+      await refreshBlockhash();
       if ((finishFirst || calls > 0) && (await finish())) return { closed: true, calls, stop: "closed" };
       if (calls >= chunkCap) return { closed: false, calls, stop: `per-cycle cap of ${chunkCap} ${label} chunk calls reached` };
       const tx = mkChunk(chunk(calls), calls);
@@ -614,6 +659,11 @@ export async function cleanupResolvedPortfolios(
       calls++;
       out.progressed++;
       current = r.post;
+      try {
+        epochAfter.set(p.pubkey.toBase58(), parsePortfolioV17(r.post).matcherPositionEpoch);
+      } catch {
+        // undecodable post-state: keep the cycle-start epoch (as before)
+      }
     }
   };
 
@@ -676,7 +726,8 @@ export async function cleanupResolvedPortfolios(
   const send = async (tx: Transaction): Promise<boolean> => {
     if (dryRun) return true;
     const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 2 });
-    const c = await confirmBySignature(conn, sig, blockhash, lastValidBlockHeight, cfg.confirm);
+    const h = tx.recentBlockhash!;
+    const c = await confirmBySignature(conn, sig, h, lastValidOf.get(h) ?? lastValidBlockHeight, cfg.confirm);
     return c.status === "landed";
   };
 
@@ -733,6 +784,7 @@ export async function cleanupResolvedPortfolios(
       out.remaining.push({ portfolio: p.pubkey.toBase58(), reason: `over the ${cfg.maxPerCycle}-per-cycle bound; next cycle` });
       continue;
     }
+    await refreshBlockhash();
     if (pdaKind === "lp-registry") {
       // §0.7: 101 topup=0 -> 101 topup=1 (21 = nothing pending, harmless) -> tag 8, at once.
       if (!vaultLp || !vaultLp.state.lpPortfolio.equals(p.pubkey)) {
@@ -791,6 +843,12 @@ export async function cleanupResolvedPortfolios(
       }
       if (graceLeft > 0n) {
         out.remaining.push({ portfolio: p.pubkey.toBase58(), reason: `EMPTY NFT-escrowed portfolio: left for the holder to unwrap/burn and reclaim the rent — grace period, ${graceLeft} slots left` });
+        continue;
+      }
+      const pp = parsePortfolioV17(p.data);
+      if (pp.feeCredits !== 0n || pp.sourceDomains.some(sourceDomainOccupied)) {
+        // audit-1205 C-13: the engine refuses tag 8 with 21 while these are set; no sim every cycle.
+        out.remaining.push({ portfolio: p.pubkey.toBase58(), reason: `EMPTY NFT-escrowed after grace, but not engine-empty (fee credits ${pp.feeCredits} / occupied source domain): tag 8 not attempted` });
         continue;
       }
       try {
@@ -898,6 +956,7 @@ export async function cleanupResolvedPortfolios(
         continue;
       }
       try {
+        await refreshBlockhash();
         // 46 first; if refused, a repeat CloseResolved (both permissionless).
         let t = mk([buildClaimResolvedPayoutTopupIx({ wrapperProgramId: cfg.wrapperProgramId, owner: q.owner, market, portfolio: q.pubkey, collateralMint })]);
         let rt = await sim(t);
@@ -941,8 +1000,8 @@ export async function cleanupResolvedPortfolios(
 // skipped and the junior's tag 102 is refused with 21 (EngineLockActive). bd4fe5f8 lets the seniors'
 // Resolved 77 ignore receipt-only portfolios, but NOT 102. So every cycle, on every Resolved market
 // (stake-bound or not), the keeper closes each such receipt-only portfolio with the permissionless
-// tag 8 ([3] = the recorded owner, which receives the rent) — escrowed ones included, with no holder
-// grace: the holder has already been paid (bd4fe5f8 pays the proven holder), nothing is left to claim,
+// tag 8 ([3] = the recorded owner, which receives the rent) — escrowed ones with a present receipt
+// included, with no holder grace (C-08: escrowed with no receipt keep the PDA grace): the holder has already been paid (bd4fe5f8 pays the proven holder), nothing is left to claim,
 // and the NFT program tolerates the closed account on a later burn (nft db4aa09 #131). Then the caller
 // re-reads the market and runs 78 once terminal-flat, which unblocks the junior's 102.
 
@@ -958,14 +1017,28 @@ export function isFinalizedReceiptOnly(d: Uint8Array): boolean {
   const r = decodeResolvedPayoutReceiptP3(d);
   if (r.open) return false;
   const p = parsePortfolioV17(d);
-  return p.capital === 0n && p.pnl === 0n && p.reservedPnl === 0n && p.cancelDepositEscrow === 0n && !p.legs.some((l) => l.active);
+  // audit-1205 C-13: also fee_credits == 0 and no occupied source domain, as the engine's
+  // is_empty_for_dematerialization requires; else tag 8 is refused 21 every cycle and takes a slot.
+  // (Its stale / lock / close_progress flags are not decoded by the pinned SDK; not checked here.)
+  return p.capital === 0n && p.pnl === 0n && p.reservedPnl === 0n && p.cancelDepositEscrow === 0n && !p.legs.some((l) => l.active)
+    && p.feeCredits === 0n && !p.sourceDomains.some(sourceDomainOccupied);
+}
+
+/** Engine `SourceDomain::is_occupied`: any of the twelve numeric fields non-zero (domain / market id excluded). */
+function sourceDomainOccupied(s: ReturnType<typeof parsePortfolioV17>["sourceDomains"][number]): boolean {
+  return s.sourceClaimBoundNum !== 0n || s.sourceClaimLienedNum !== 0n || s.sourceClaimCounterpartyLienedNum !== 0n
+    || s.sourceClaimInsuranceLienedNum !== 0n || s.sourceLienEffectiveReserved !== 0n || s.sourceLienCounterpartyBackingNum !== 0n
+    || s.sourceLienInsuranceBackingNum !== 0n || s.sourceLienFeeLastSlot !== 0n || s.sourceClaimImpairedNum !== 0n
+    || s.sourceLienImpairedEffectiveReserved !== 0n || s.sourceLienCapitalAtRiskFeeRevenue !== 0n || s.sourceLienImpairedCapitalAtRiskFeeRevenue !== 0n;
 }
 
 export interface FinalizedCleanupResult {
   /** Receipt-only portfolios closed by tag 8 this pass. */
   closed: string[];
-  /** Receipt-only portfolios that could not be closed this pass (retried next cycle). */
+  /** Hard failures this pass (unexpected program errors, discovery/RPC). Retried next cycle, but not a LockActive wait. */
   failed: Array<{ portfolio: string; reason: string }>;
+  /** Waits and budget/land misses: EngineLockActive (21), per-cycle cap, or a tx that did not land. Retry next cycle; not a failure. */
+  remaining: Array<{ portfolio: string; reason: string }>;
 }
 
 /**
@@ -991,7 +1064,7 @@ export async function closeFinalizedReceiptPortfolios(
   dryRun: boolean,
   cfg: CleanupConfig,
 ): Promise<FinalizedCleanupResult> {
-  const out: FinalizedCleanupResult = { closed: [], failed: [] };
+  const out: FinalizedCleanupResult = { closed: [], failed: [], remaining: [] };
   let accs: Awaited<ReturnType<CleanupConnection["getProgramAccounts"]>>;
   try {
     accs = await conn.getProgramAccounts(cfg.wrapperProgramId, {
@@ -1007,8 +1080,23 @@ export async function closeFinalizedReceiptPortfolios(
   }
   const targets = accs.filter((a) => {
     const d = new Uint8Array(a.account.data);
-    if (!isFinalizedReceiptOnly(d)) return false;
-    return pdaOwnerKind(parsePortfolioV17(d).owner, market, cfg) !== "lp-registry";
+    if (!isFinalizedReceiptOnly(d)) {
+      // keeper-fu-1206 (#529 follow-up): receipt-only and claim-free but not engine-empty (C-13): no tag 8
+      // (refused 21), but report it so the log says why the market is not terminal-flat.
+      if (d.length >= RESOLVED_RECEIPT_ACCOUNT_OFF_P3 + RESOLVED_RECEIPT_LEN_P3 && !decodeResolvedPayoutReceiptP3(d).open) {
+        const p = parsePortfolioV17(d);
+        if (p.capital === 0n && p.pnl === 0n && p.reservedPnl === 0n && p.cancelDepositEscrow === 0n && !p.legs.some((l) => l.active)
+          && pdaOwnerKind(p.owner, market, cfg) !== "lp-registry") {
+          out.remaining.push({ portfolio: a.pubkey.toBase58(), reason: `receipt-only but not engine-empty (fee credits ${p.feeCredits} / occupied source domain ${p.sourceDomains.some(sourceDomainOccupied)}): tag 8 not attempted (engine refuses 21)` });
+        }
+      }
+      return false;
+    }
+    const kind = pdaOwnerKind(parsePortfolioV17(d).owner, market, cfg);
+    // audit-1205 C-08: an escrowed portfolio with NO receipt (present 0) has not paid its holder through
+    // a receipt: leave it to cleanupResolvedPortfolios' pdaGraceSlots path (holder may Burn and reclaim the rent).
+    if (kind === "nft-escrow" && !decodeResolvedPayoutReceiptP3(d).present) return false;
+    return kind !== "lp-registry";
   });
   if (targets.length === 0) return out;
   let blockhash: string;
@@ -1021,7 +1109,7 @@ export async function closeFinalizedReceiptPortfolios(
   }
   for (const [i, a] of targets.entries()) {
     if (i >= cfg.maxPerCycle) {
-      out.failed.push({ portfolio: a.pubkey.toBase58(), reason: `over the ${cfg.maxPerCycle}-per-cycle bound; next cycle` });
+      out.remaining.push({ portfolio: a.pubkey.toBase58(), reason: `over the ${cfg.maxPerCycle}-per-cycle bound; next cycle` });
       continue;
     }
     try {
@@ -1038,14 +1126,16 @@ export async function closeFinalizedReceiptPortfolios(
       tx.sign(keeper);
       const s = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "confirmed" });
       if (s.value.err) {
-        out.failed.push({ portfolio: a.pubkey.toBase58(), reason: `tag 8 ${why(s.value.err, s.value.logs ?? null, { 1: "ClosePortfolio" })}` });
+        const reason = `tag 8 ${why(s.value.err, s.value.logs ?? null, { 1: "ClosePortfolio" })}`;
+        if (isEngineLockActiveError(s.value.err)) out.remaining.push({ portfolio: a.pubkey.toBase58(), reason });
+        else out.failed.push({ portfolio: a.pubkey.toBase58(), reason });
         continue;
       }
       if (!dryRun) {
         const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 2 });
         const c = await confirmBySignature(conn, sig, blockhash, lastValidBlockHeight, cfg.confirm);
         if (c.status !== "landed") {
-          out.failed.push({ portfolio: a.pubkey.toBase58(), reason: "tag 8 did not land; retry next cycle" });
+          out.remaining.push({ portfolio: a.pubkey.toBase58(), reason: "tag 8 did not land; retry next cycle" });
           continue;
         }
       }

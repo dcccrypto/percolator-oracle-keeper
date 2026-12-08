@@ -40,9 +40,8 @@
  */
 import { parsePortfolioV17 } from "@percolatorct/sdk";
 import type { Alert, AlertSeverity } from "../alerting.ts";
-import { engineSlotBase } from "../market-layout.ts";
+import { engineSlotBase, v22LayerFor } from "../market-layout.ts";
 import type { MarketLayout } from "../market-layout.ts";
-import { bandOffsetsOf } from "./market.ts";
 
 /** Engine `BAND_MIN_EPOCH_SLOTS` (1c96c22f src/band_rent.rs:83). Fallback E only. */
 export const FALLBACK_BAND_MAX_EPOCH_SLOTS = 150n;
@@ -148,7 +147,7 @@ export function lpCertStalenessOf(a: LpCertAsset, nowSlot: bigint): LpCertStalen
 const u64 = (d: Uint8Array, o: number): bigint => new DataView(d.buffer, d.byteOffset, d.byteLength).getBigUint64(o, true);
 
 /**
- * Decode the band words of `assetIndices` from a v2.2 (variant B or D) market and the LP leg epochs from the LP portfolio bytes.
+ * Decode the band words of `assetIndices` from a variant-B or variant-D market (offsets of the detected row) and the LP leg epochs from the LP portfolio bytes.
  * Assets outside the account are skipped. Throws only when the LP portfolio does not decode (the caller keeps the last
  * known state rather than clearing a live alert on a bad read).
  */
@@ -159,14 +158,17 @@ export function readLpCertAssets(
   lpPortfolioData: Uint8Array,
 ): LpCertAsset[] {
   const pf = parsePortfolioV17(lpPortfolioData);
+  // The band words of the DETECTED row (variant B or D); a row without them has no band assets to watch.
+  const v22 = v22LayerFor(layout);
+  if (!v22) return [];
+  const A = v22.assetBand;
   const g = layout.groupOff;
-  const { config: C, asset: B } = bandOffsetsOf(layout);
-  const maxEpochSlots = u64(marketData, g + C.bandMaxEpochSlots);
-  const maxPinSlots = u64(marketData, g + C.bandMaxPinSlots);
+  const maxEpochSlots = u64(marketData, g + v22.config.bandMaxEpochSlots);
+  const maxPinSlots = u64(marketData, g + v22.config.bandMaxPinSlots);
   const out: LpCertAsset[] = [];
   for (const assetIndex of assetIndices) {
     const e = engineSlotBase(layout, assetIndex);
-    if (e + B.pinSinceSlot + 8 > marketData.length) continue;
+    if (e + A.pinSinceSlot + 8 > marketData.length) continue;
     let snap: bigint | null = null;
     for (const leg of pf.legs) {
       if (!leg.active || leg.assetIndex !== assetIndex) continue;
@@ -176,9 +178,9 @@ export function readLpCertAssets(
     out.push({
       assetIndex,
       lifecycle: marketData[e + layout.asset.lifecycle],
-      epoch: u64(marketData, e + B.epoch),
-      anchorSlot: u64(marketData, e + B.anchorSlot),
-      pinSinceSlot: u64(marketData, e + B.pinSinceSlot),
+      epoch: u64(marketData, e + A.epoch),
+      anchorSlot: u64(marketData, e + A.anchorSlot),
+      pinSinceSlot: u64(marketData, e + A.pinSinceSlot),
       maxEpochSlots,
       maxPinSlots,
       lpLegEpochSnap: snap,

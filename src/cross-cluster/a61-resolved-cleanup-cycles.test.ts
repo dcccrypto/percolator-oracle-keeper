@@ -308,6 +308,15 @@ describe("terminal-insurance windDownOnce: cleanup side effects (K-COV)", () => 
     const ch = chain({ budget: 0n, pool: "bound", withPortfolios: false });
     const pf = mkPf("v22-codec-pf-5sx1tsw1", Keypair.generate().publicKey, nftEscrowAuthority(NFT_PROGRAM_ID));
     emptyClaim(pf);
+    // release/v2.2 (ops #529, audit-1205 C-13): tag 8 is only attempted on an ENGINE-empty portfolio (fee_credits 0, no
+    // occupied source domain), as the engine's is_empty_for_dematerialization requires. The codec fixture still carries a
+    // domain-0 source claim (bound 232e12), so release it here, as the chain does before such a portfolio can close.
+    for (const d of parsePortfolioV17(new Uint8Array(pf.data)).sourceDomains) {
+      if (d.sourceClaimBoundNum) { const i = pf.data.indexOf(le128(d.sourceClaimBoundNum)); assert.ok(i >= 0); pf.data.fill(0, i, i + 16); }
+    }
+    const e = parsePortfolioV17(new Uint8Array(pf.data));
+    assert.equal(e.feeCredits, 0n);
+    assert.ok(e.sourceDomains.every((d) => d.sourceClaimBoundNum === 0n), "engine-empty fixture");
     ch.pfs.set(pf.key.toBase58(), pf);
     ch.sync();
     return ch;

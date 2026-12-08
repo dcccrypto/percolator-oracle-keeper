@@ -37,7 +37,7 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import type { Connection, Keypair } from "@solana/web3.js";
-import { RECOMMENDED_CU_P3, buildVaultLpAllocateIxP2b, deriveLpVaultRegistry } from "@percolatorct/sdk";
+import { NAV_FLOW_COMPUTE_UNITS_V22, U128_MAX_P2B, buildVaultLpAllocateIxV22, deriveLpVaultRegistry } from "@percolatorct/sdk";
 import type { MarketEntry } from "./registry.ts";
 import { lpVaultRegistryBound } from "./registry-flags.ts";
 import { decodeVaultLpState, deriveVaultLpState } from "./resolved-portfolio-cleanup.ts";
@@ -234,16 +234,17 @@ export function makeTag103Probe(deps: {
       }
       const state = decodeVaultLpState(new Uint8Array(st.data));
       if (!bound || !state) continue;
-      const ix = buildVaultLpAllocateIxP2b(
+      // the v2.2 (#640) shape the allocator sends: [9] pad / bond tranche, [10] lev guard
+      const ix = buildVaultLpAllocateIxV22(
         { programId: deps.programId, market: pubs[i], registryDomain: domain, lpPortfolio: state.lpPortfolio },
         deps.keeper.publicKey,
-        undefined,
+        U128_MAX_P2B,
         // same accounts as the allocator: a bond-flagged market requires the tranche at [9]; without it the simulation
         // fails with a non-Custom error ("unknown"), and the gate stays off for every market
         { bondTranche: lpVaultRegistryBondFlag(new Uint8Array(reg.data)) },
       );
       const tx = new Transaction();
-      tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: RECOMMENDED_CU_P3.tradeCpi }));
+      tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: NAV_FLOW_COMPUTE_UNITS_V22[103].units }));
       tx.add(ix);
       const { blockhash } = await deps.conn.getLatestBlockhash("confirmed");
       tx.recentBlockhash = blockhash;

@@ -219,7 +219,8 @@ describe("every keeper market decoder reads the 4,107-byte market like the 4,059
   });
 
   it("growth record (wrapper slot + 672) is read from the variant-D wrapper slot", async () => {
-    const { decodeAssetGrowthForMarket } = await import("./v22/market.ts");
+    // release/v2.2: #533's decodeAssetGrowthForMarket == the ops line's decodeAssetGrowthTiled (#527)
+    const { decodeAssetGrowthTiled: decodeAssetGrowthForMarket } = await import("./market-layout.ts");
     const withGrowth = (m: Uint8Array, slotOff: number): Uint8Array => {
       const c = Buffer.from(m);
       c.writeUInt16LE(1, slotOff + 672 + 38); // AssetGrowthV19.version = GROWTH_VERSION
@@ -256,7 +257,10 @@ describe("a VERSION-19 market of any other size is refused, loudly", () => {
 });
 
 describe("v2.2 layer on a 4,107-byte market", () => {
-  it("is recognised as v2.2 and refuses portfolio jobs while the pinned SDK cannot parse its 10,607-byte portfolios", () => {
+  // release/v2.2: #533 (on SDK 9aff57df, 10,603 B portfolios) refused D portfolio jobs here. The release pins SDK d13e1a48
+  // (10,607 B / disc 20, the fresh devnet) and keeps the ops line's #527, which drives D through the v2.2 layer, so the
+  // gate is lifted: a D market builds a context exactly like its B twin, with D's own band words.
+  it("is driven by the v2.2 layer like its 4,059-byte twin (SDK pin reads 10,607-byte portfolios)", () => {
     const load = buildV22MarketCtx({
       marketAddress: new PublicKey(new Uint8Array(32).fill(7)).toBase58(),
       label: "D",
@@ -266,11 +270,7 @@ describe("v2.2 layer on a 4,107-byte market", () => {
       registryData: null,
       vaultLpStateData: null,
     });
-    assert.equal(load.ok, false);
-    if (!load.ok) {
-      assert.equal(load.reason, "layout-unsupported");
-      assert.match(load.detail, /v2\.2-d market: its 10607-byte portfolios/);
-    }
+    assert.equal(load.ok, true, load.ok ? "" : `${load.reason}: ${load.detail}`);
     // the 4,059-byte market is still accepted
     const b = buildV22MarketCtx({
       marketAddress: new PublicKey(new Uint8Array(32).fill(7)).toBase58(),
@@ -282,5 +282,6 @@ describe("v2.2 layer on a 4,107-byte market", () => {
       vaultLpStateData: null,
     });
     assert.equal(b.ok, true, b.ok ? "" : b.detail);
+    if (load.ok && b.ok) assert.deepEqual(load.ctx.band, b.ctx.band, "D's band words (+32 / -16) decode to B's values");
   });
 });
