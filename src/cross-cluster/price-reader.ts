@@ -29,6 +29,7 @@
  *   - Other errors: propagated to the caller (per-market isolation in the loop)
  */
 import { Connection, PublicKey } from "@solana/web3.js";
+import { declareStreamPair } from "./mainnet-stream.ts";
 import type { AccountInfo, RpcResponseAndContext } from "@solana/web3.js";
 import {
   detectDexType,
@@ -1222,6 +1223,10 @@ export async function readAllPoolPricesE6(
     // the pass-1 raydium/meteora prices already computed above — throwing
     // here used to abort the WHOLE cycle for every market. Now the pumpswap
     // markets skip this cycle ("no pool price") and everything else publishes.
+    // mainnet-ws E1: each PumpSwap pool's [baseVault, quoteVault] is a sibling group for the stream's dead-sibling pair guard
+    // (no effect while KEEPER_MAINNET_WS is off).
+    for (const c of pumpswapCandidates) declareStreamPair(c.baseVault, c.quoteVault);
+
     let extraInfos: Array<AccountInfo<Buffer> | null>;
     try {
       extraInfos = await getMultipleAccountsChunked(mainnetConn, extraAddrs);

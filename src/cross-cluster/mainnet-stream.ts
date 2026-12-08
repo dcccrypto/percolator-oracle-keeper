@@ -16,14 +16,14 @@
  *  - Missed notification: a suspect that no notification clears within the grace is a confirmed miss. That key is dropped and its
  *    subscription is re-opened (remove, subscribe again). After the first miss the key is RPC-only for 60 s; a second consecutive miss
  *    doubles that, up to 30 min. When the back-off ends the key may be re-seeded from RPC, but a re-seeded key is HELD (not served from
- *    the stream) until a notification arrives on its new subscription; RPC keeps serving it meanwhile. So neither a dead subscription nor
+ *    the stream) until a notification arrives on its new subscription; RPC keeps serving it meanwhile. So, after its first confirmed miss, neither a dead subscription nor
  *    a web3.js re-subscribe that reuses a dead server id can cause a window of stale streamed data.
  *  - Torn reads: a multi-account read (the PumpSwap vault pair) is served only when a slot message has arrived AFTER the newest
  *    notification of any of its keys was received (local arrival order), and at least `settleMs` (150 ms) has passed since it. The sibling
  *    notification of the same slot has then arrived, so two vaults are never mixed across a swap. Single-account reads are atomic.
- *  - Dead-sibling pair guard: a multi-account read is also refused when some, but not all, of its keys have received a notification since
- *    their last RPC verify. A swap moves both vaults, so one vault changing while the other stays silent can mean the sibling
- *    subscription is dead (and has not yet been detected).
+ *  - Dead-sibling pair guard: a read is also refused when, within a declared sibling group (a PumpSwap pool's base/quote vaults, declared by
+ *    the price reader via declareStreamPair), one vault received a notification after the sibling's last confirmation point and the
+ *    sibling did not. The confirmation point is the later of the sibling's newest notification and the ISSUE time of its newest RPC verify. A swap moves both vaults, so one vault changing while its sibling stays silent can mean the sibling subscription is dead.
  *  - Context slot: the slot reported is min(newest slot message - slotLag, newest slot a REAL RPC read returned). It never runs ahead of
  *    the RPC endpoint, so the price reader's per-endpoint slot watermark (`minContextSlot`) keeps working, and RPC fallbacks are not
  *    rejected as "behind watermark". The stream is bypassed when the watermark is higher.
@@ -58,6 +58,9 @@ interface Entry {
   /** Local time the newest notification for this key was received, and how many slot messages had arrived by then. */
   notifAt: number;
   slotSeqAtNotif: number;
+  /** E2: slot of the newest RPC read that verified this key, and the local time that read was ISSUED (its request left before its response). */
+  rpcSlot: number;
+  rpcIssuedAt: number;
 }
 interface Sub {
   at: number;
@@ -112,6 +115,8 @@ export class MainnetAccountStream {
   private maxRpcSlot = 0;
   private wsUp = true;
   private lastPruneAt = 0;
+  /** E1: declared sibling groups (PumpSwap base/quote vaults). The dead-sibling guard compares only within a group. */
+  private readonly pairs = new Map<string, Set<string>>();
   private readonly now: () => number;
   private readonly silenceMs: number;
   private readonly resyncMs: number;
@@ -167,6 +172,18 @@ export class MainnetAccountStream {
     return Math.max(0, Math.min(this.lastSlot - this.slotLag, this.maxRpcSlot));
   }
 
+  /** Declare a sibling group: accounts one swap always changes together (a PumpSwap pool's base and quote vaults). */
+  declarePair(a: PublicKey | string, b: PublicKey | string): void {
+    const x = typeof a === "string" ? a : a.toBase58();
+    const y = typeof b === "string" ? b : b.toBase58();
+    if (x === y) return;
+    for (const [k, o] of [[x, y], [y, x]] as const) {
+      let set = this.pairs.get(k);
+      if (!set) this.pairs.set(k, (set = new Set()));
+      set.add(o);
+    }
+  }
+
   serve(keys: PublicKey[], minContextSlot?: number): RpcResponseAndContext<Array<AccountInfo<Buffer> | null>> | null {
     if (keys.length === 0) return null;
     const t = this.now();
@@ -210,14 +227,29 @@ export class MainnetAccountStream {
     // Torn-read guard by ARRIVAL: two accounts changed by one swap notify as two messages. Serve a multi-key read only once a slot message
     // has arrived after the newest notification was received, and settleMs has passed since it.
     if (keys.length > 1) {
-      // R1 dead-sibling pair guard: a swap moves both vaults. If some keys notified since their last RPC verify and others did not, the
-      // silent sibling's subscription may be dead: read from RPC instead.
-      let notified = 0;
-      for (const k of keys) {
-        const e = this.entries.get(k.toBase58())!;
-        if (e.notifAt > 0 && e.notifAt > e.verifiedAt) notified++;
+      // R1 dead-sibling pair guard, per declared sibling group (E1): a swap moves both vaults of a pool. Within one declared pair, if one
+      // vault received a notification after the sibling's last confirmation point and the sibling did not, the silent sibling's subscription
+      // may be dead: read from RPC. Confirmation point (E2) = the later of the sibling's newest notification and the ISSUE time of its newest
+      // RPC verify, so a notification that lands while an RPC read is in flight is not hidden by that read's later response.
+      const inRead = new Set(keys.map((k) => k.toBase58()));
+      const confirmAt = (b: string): number => {
+        const e = this.entries.get(b)!;
+        return Math.max(e.notifAt > 0 ? e.notifAt : -1, e.rpcIssuedAt);
+      };
+      let skewed = false;
+      for (const b of inRead) {
+        const sibs = this.pairs.get(b);
+        if (!sibs) continue;
+        for (const o of sibs) {
+          if (!inRead.has(o) || o <= b) continue;
+          const eb = this.entries.get(b)!;
+          const eo = this.entries.get(o)!;
+          const nb = eb.notifAt > 0 && eb.notifAt > confirmAt(o);
+          const no = eo.notifAt > 0 && eo.notifAt > confirmAt(b);
+          if (nb !== no) skewed = true;
+        }
       }
-      if (notified > 0 && notified < keys.length) {
+      if (skewed) {
         this.c.fallbackPairSkew++;
         return null;
       }
@@ -261,7 +293,7 @@ export class MainnetAccountStream {
       const info = res.value[i] ?? null;
       const e = this.entries.get(b);
       if (!e) {
-        this.entries.set(b, { info, slot: res.context.slot, verifiedAt: t, notifAt: 0, slotSeqAtNotif: 0 });
+        this.entries.set(b, { info, slot: res.context.slot, verifiedAt: t, notifAt: 0, slotSeqAtNotif: 0, rpcSlot: res.context.slot, rpcIssuedAt: issuedAt });
         return;
       }
       if (res.context.slot >= e.slot) {
@@ -275,6 +307,10 @@ export class MainnetAccountStream {
         e.slot = res.context.slot;
       }
       e.verifiedAt = t;
+      if (res.context.slot >= e.rpcSlot) {
+        e.rpcSlot = res.context.slot;
+        e.rpcIssuedAt = Math.max(e.rpcIssuedAt, issuedAt);
+      }
     });
     this.checkSuspects(t);
     this.prune(t);
@@ -382,6 +418,12 @@ export class MainnetAccountStream {
 }
 
 let installed: MainnetAccountStream | null = null;
+const pendingPairs: Array<[string, string]> = [];
+/** Declare a sibling group for the dead-sibling pair guard (no-op effect while KEEPER_MAINNET_WS is off). Safe before install. */
+export function declareStreamPair(a: PublicKey, b: PublicKey): void {
+  if (installed) installed.declarePair(a, b);
+  else pendingPairs.push([a.toBase58(), b.toBase58()]);
+}
 /** For /health: present only when the stream is on. */
 export function mainnetStreamStats(): StreamStats | null {
   return installed ? installed.stats() : null;
@@ -433,5 +475,7 @@ export function installMainnetStream(
     return res;
   };
   installed = s;
+  for (const [a, b] of pendingPairs) s.declarePair(a, b);
+  pendingPairs.length = 0;
   return s;
 }

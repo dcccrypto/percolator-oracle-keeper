@@ -155,6 +155,7 @@ describe("MainnetAccountStream", () => {
   });
   it("R1: a multi-account read is refused when one key notified since its last RPC verify and the sibling did not", () => {
     const m = mk(); seeded(m, [k, k2], [1, 1]);
+    m.s.declarePair(k, k2);
     m.set(2_150); m.slot(1200);
     m.notify(k.toBase58(), 5, 1010); // only one vault notified: the sibling subscription may be dead
     m.set(2_100 + 200); m.slot(1201); // arrival guard satisfied
@@ -215,6 +216,43 @@ describe("MainnetAccountStream", () => {
 });
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+  it("E1: the pair guard is per declared sibling pair: a 6-key vault batch where one pool swaps is still served", () => {
+    const ks = Array.from({ length: 6 }, () => Keypair.generate().publicKey);
+    const m = mk(); seeded(m, ks, [1, 1, 1, 1, 1, 1]);
+    for (let i = 0; i < 6; i += 2) m.s.declarePair(ks[i], ks[i + 1]);
+    m.set(2_150); m.slot(1200);
+    m.notify(ks[0].toBase58(), 5, 1010);
+    m.notify(ks[1].toBase58(), 6, 1010); // both vaults of pool 0 swapped; pools 1 and 2 quiet
+    m.set(2_400); m.slot(1201);
+    assert.ok(m.s.serve(ks));
+    assert.equal(m.s.stats().fallbackPairSkew, 0);
+    // only one vault of pool 1 notified: that pair is skewed, the batch goes to RPC
+    m.set(2_500);
+    m.notify(ks[2].toBase58(), 7, 1011);
+    m.set(2_800); m.slot(1202);
+    assert.equal(m.s.serve(ks), null);
+    assert.equal(m.s.stats().fallbackPairSkew, 1);
+  });
+  it("E1: undeclared keys in a batch never trip the pair guard", () => {
+    const ks = Array.from({ length: 4 }, () => Keypair.generate().publicKey);
+    const m = mk(); seeded(m, ks, [1, 1, 1, 1]);
+    m.set(2_150); m.slot(1200);
+    m.notify(ks[3].toBase58(), 5, 1010); // e.g. the busy SOL/USD reference pool
+    m.set(2_400); m.slot(1201);
+    assert.ok(m.s.serve(ks));
+  });
+  it("E2: a notification that arrives while an RPC verify is in flight is not hidden by that read's later response", () => {
+    const m = mk(); seeded(m, [k, k2], [1, 1]);
+    m.s.declarePair(k, k2);
+    m.set(2_250);
+    m.notify(k.toBase58(), 5, 1010); // vault A notified; vault B's subscription is dead
+    m.set(2_300); m.slot(1012);
+    m.s.observe([k, k2], res([5, 1], 1011), 2_200); // RPC read issued at 2_200, BEFORE the notification, response at 2_300
+    m.set(2_500); m.slot(1013);
+    assert.equal(m.s.serve([k, k2]), null);
+    assert.equal(m.s.stats().fallbackPairSkew, 1);
+  });
+
 describe("installMainnetStream", () => {
   it("does nothing unless KEEPER_MAINNET_WS=on", () => {
     const conn = { getMultipleAccountsInfoAndContext: async () => res([1], 1), getAccountInfoAndContext: async () => ({ context: { slot: 1 }, value: acct(1) }) };
