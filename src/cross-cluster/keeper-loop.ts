@@ -64,6 +64,9 @@ import { mainnetStreamStats } from "./mainnet-stream.ts";
 /** KEEPER_PUSH_GATE=on: event-driven push (move >= KEEPER_PUSH_GATE_MIN_MOVE_BPS, aligned heartbeat every KEEPER_PUSH_GATE_HEARTBEAT_MS). Default OFF = every cycle pushes, exactly as before. */
 const pushGateCfg = pushGateConfigFromEnv();
 const pushGate = pushGateCfg ? new PushGate(pushGateCfg) : null;
+/** Gate deadline refresh: re-read a market's deadline when the cached one is older than this (well inside DEADLINE_FRESH_MS = 30 s). */
+const GATE_DEADLINE_REFRESH_MS = 15_000;
+const GATE_DEADLINE_WAIT_MS = 400;
 if (pushGate) console.log(`[keeper] push gate ON: min move ${pushGateCfg!.minMoveBps} bps, heartbeat ${pushGateCfg!.heartbeatMs} ms`);
 import type { PriceUnit } from "./multi-asset.ts";
 import { pushGenerationKey, startGenerationRead } from "./auth-mark-pusher.ts";
@@ -306,6 +309,8 @@ interface LoopState {
   cycleAttempted: number;
   /** Pushes the push gate withheld this cycle (alert accounting only). */
   cycleGated: number;
+  /** The push gate withheld every push of this cycle (explicit, not inferred from counts). */
+  cycleGatedAll: boolean;
   cyclePushed: number;
   /** Consecutive cycles with zero landed pushes (markets registered). */
   zeroPushStreak: number;
@@ -1617,9 +1622,26 @@ async function runCycle(
       await Promise.race([reconcilePushOutcomes(devnetConn, gateNow), new Promise<void>((r) => setTimeout(r, 400))]);
       pushGate.reconcile(gateNow, (gk) => pushEvidence(gk).landed);
     }
-    const kept = pushGate.select(pushes, gateNow, (p) => getPushDeadline(p.marketAddress, gateNow, DEADLINE_FRESH_MS)?.urgent === true);
+    // Unknown or stale deadline counts as urgent (the module's protective default): only a deadline we KNOW is not close may be gated.
+    // Steady state leaves most deadlines uncached (the priming read is empty once pools are primed, the cranker is off or has no LP
+    // portfolio), which would make every unit urgent and the gate a no-op. So refresh, in ONE batched devnet read, only the gate
+    // candidates whose cached deadline is missing or older than GATE_DEADLINE_REFRESH_MS, and await it at most GATE_DEADLINE_WAIT_MS so a
+    // slow read never delays a push (the result is then used by the next cycle; until then the unit stays urgent = pushed).
+    if (pushGate) {
+      const stale = [...new Set(pushes.filter((p) => getPushDeadline(p.marketAddress, gateNow, GATE_DEADLINE_REFRESH_MS) === undefined).map((p) => p.marketAddress))];
+      if (stale.length > 0) {
+        await Promise.race([refreshPushDeadlines(devnetConn, stale, gateNow), new Promise<void>((r) => setTimeout(r, GATE_DEADLINE_WAIT_MS))]);
+      }
+    }
+    const kept = pushGate.select(pushes, gateNow, (p) => {
+      const d = getPushDeadline(p.marketAddress, gateNow, DEADLINE_FRESH_MS);
+      return d === undefined || d.urgent === true;
+    });
     if (kept.length !== pushes.length) {
       state.cycleGated = pushes.length - kept.length;
+      // Explicit: the gate withheld EVERY push of this cycle. Only then may the zero-pushes streak be held; a cycle that gated
+      // some pushes and then aborted (wallet low, slot/blockhash reject, timeout) must still count as a zero-push cycle.
+      state.cycleGatedAll = kept.length === 0;
       pushes.length = 0;
       pushes.push(...kept);
     }
@@ -1988,6 +2010,7 @@ async function reportPushCycle(state: LoopState, registered: number): Promise<vo
       attempted: state.cycleAttempted,
       pushed: state.cyclePushed,
       ...(state.cycleGated > 0 ? { gated: state.cycleGated } : {}),
+      ...(state.cycleGatedAll ? { gatedAll: true } : {}),
     };
     const ev = evaluatePushCycle(sample, state.zeroPushStreak, sink.thresholds);
     state.zeroPushStreak = ev.zeroStreak;
@@ -2056,6 +2079,7 @@ export async function startKeeperLoop(
     lastBatchReadError: null,
     cycleAttempted: 0,
     cycleGated: 0,
+    cycleGatedAll: false,
     cyclePushed: 0,
     zeroPushStreak: 0,
     terminalMarkets: new Set(),
@@ -2123,6 +2147,7 @@ export async function startKeeperLoop(
     state.cycleCount++;
     state.cycleAttempted = 0;
     state.cycleGated = 0;
+    state.cycleGatedAll = false;
     state.cyclePushed = 0;
     state.landedThisCycle = new Set();
     state.standbyThisCycle = new Set();
