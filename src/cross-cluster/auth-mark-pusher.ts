@@ -1056,7 +1056,17 @@ export function resetPushLandingState(): void {
  * benign. While a newer push of ours for the failing asset is still unconfirmed,
  * the verdict waits for it.
  */
-export async function reconcilePushOutcomes(devnetConn: Connection, nowMs: number = Date.now()): Promise<void> {
+let reconcileInFlight: Promise<void> | null = null;
+export function reconcilePushOutcomes(devnetConn: Connection, nowMs: number = Date.now()): Promise<void> {
+  // Single flight: two overlapping passes over the same in-flight set would count one revert twice (noteLandedRevert reaches SOLO at 2).
+  if (reconcileInFlight) return reconcileInFlight;
+  const run = reconcilePushOutcomesOnce(devnetConn, nowMs).finally(() => {
+    if (reconcileInFlight === run) reconcileInFlight = null;
+  });
+  reconcileInFlight = run;
+  return run;
+}
+async function reconcilePushOutcomesOnce(devnetConn: Connection, nowMs: number): Promise<void> {
   try {
     const due = inFlightPushes.filter((f) => nowMs - f.sentAtMs >= PUSH_STATUS_MIN_AGE_MS);
     if (due.length === 0) return;

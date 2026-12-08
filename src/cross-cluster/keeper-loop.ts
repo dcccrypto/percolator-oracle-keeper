@@ -1613,7 +1613,8 @@ async function runCycle(
     if (pushGate.hasPending()) {
       // Chain read-back of our own recent pushes (the pusher's getSignatureStatuses pass, a no-op until a push is 4 s old). A pushed
       // price only becomes the gate's baseline once it is seen landed; one that did not land within the grace window is due again.
-      await reconcilePushOutcomes(devnetConn, gateNow);
+      // Bounded: a slow read-back must never delay a push (urgent ones included); the result is simply used next cycle.
+      await Promise.race([reconcilePushOutcomes(devnetConn, gateNow), new Promise<void>((r) => setTimeout(r, 400))]);
       pushGate.reconcile(gateNow, (gk) => pushEvidence(gk).landed);
     }
     const kept = pushGate.select(pushes, gateNow, (p) => getPushDeadline(p.marketAddress, gateNow, DEADLINE_FRESH_MS)?.urgent === true);

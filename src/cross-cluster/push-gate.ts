@@ -1,5 +1,5 @@
 /**
- * PERF prototype (v22-perf-plan-2026-12-08) — NOT wired into the live loop.
+ * PERF (v22-perf-plan-2026-12-08). Wired into the keeper loop behind KEEPER_PUSH_GATE / KEEPER_READ_CACHE, both default OFF.
  *
  * 1. `decidePush`: event-driven push gate. Push a price unit only when the
  *    source price moved by >= minMoveBps since the last pushed price, or when
@@ -80,8 +80,8 @@ export function createTtlSingleFlight<T>(fetch: () => Promise<T>, ttlMs: number,
 /** Bounds: the gate may never widen the on-chain mark gap past what the fail-closed deadlines tolerate (push-deadline.ts). */
 export const PUSH_GATE_MAX_HEARTBEAT_MS = 30_000;
 export const PUSH_GATE_DEFAULT_HEARTBEAT_MS = 10_000;
-export const PUSH_GATE_DEFAULT_SLACK_MS = 500;
-export const PUSH_GATE_DEFAULT_GRACE_MS = 8_000;
+export const PUSH_GATE_DEFAULT_SLACK_MS = 1_500;
+export const PUSH_GATE_DEFAULT_GRACE_MS = 7_000;
 
 export interface PushGateEnv {
   KEEPER_PUSH_GATE?: string;
@@ -92,7 +92,7 @@ export interface PushGateEnv {
 }
 
 /**
- * `KEEPER_PUSH_GATE=on` enables it. Defaults: 10 bps move trigger, 10 s heartbeat, 0.5 s heartbeat slack, 8 s landing grace.
+ * `KEEPER_PUSH_GATE=on` enables it. Defaults: 10 bps move trigger, 10 s heartbeat, 1.5 s heartbeat slack (about one cycle), 7 s landing grace (<= heartbeat - slack).
  * Bad numbers fall back to the defaults; the heartbeat is clamped to [1 s, 30 s].
  */
 export function pushGateConfigFromEnv(env: PushGateEnv = process.env): PushGateConfig | null {
@@ -104,7 +104,8 @@ export function pushGateConfigFromEnv(env: PushGateEnv = process.env): PushGateC
   const minMoveBps = Number.isFinite(bps) && bps >= 0 ? bps : 10;
   const heartbeatMs = Math.min(PUSH_GATE_MAX_HEARTBEAT_MS, Math.max(1_000, Number.isFinite(hb) ? hb : PUSH_GATE_DEFAULT_HEARTBEAT_MS));
   const slackMs = Math.min(heartbeatMs / 2, Math.max(0, Number.isFinite(sl) ? sl : PUSH_GATE_DEFAULT_SLACK_MS));
-  const graceMs = Math.min(60_000, Math.max(2_000, Number.isFinite(gr) ? gr : PUSH_GATE_DEFAULT_GRACE_MS));
+  // grace must stay inside the heartbeat, or a dropped push could hold the unit past its own staleness bound
+  const graceMs = Math.min(Math.max(1_000, heartbeatMs - slackMs), Math.max(2_000, Number.isFinite(gr) ? gr : PUSH_GATE_DEFAULT_GRACE_MS));
   return { minMoveBps, heartbeatMs, slackMs, graceMs };
 }
 
@@ -169,6 +170,8 @@ export class PushGate {
 
   /** The RPC accepted this push. It is NOT recorded as landed yet. `seq` is the observation sequence we sent for `genKey`. */
   markSent(key: string, priceE6: bigint, nowMs: number, genKey: string, seq: bigint): void {
+    const cur = this.pending.get(key);
+    if (cur && cur.sentAtMs > nowMs) return; // an abandoned older cycle resuming after a newer one must not overwrite it
     this.pending.set(key, { priceE6, sentAtMs: nowMs, genKey, seq });
   }
 

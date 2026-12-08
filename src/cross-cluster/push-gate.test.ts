@@ -67,12 +67,12 @@ describe("pushGateConfigFromEnv", () => {
   it("is off by default and on only for KEEPER_PUSH_GATE=on", () => {
     assert.equal(pushGateConfigFromEnv({}), null);
     assert.equal(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "off" }), null);
-    assert.deepEqual(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on" }), { minMoveBps: 10, heartbeatMs: 10_000, slackMs: 500, graceMs: 8_000 });
+    assert.deepEqual(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on" }), { minMoveBps: 10, heartbeatMs: 10_000, slackMs: 1_500, graceMs: 7_000 });
   });
   it("clamps the heartbeat to [1 s, 30 s] and ignores junk", () => {
     assert.equal(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "900000" })!.heartbeatMs, 30_000);
     assert.equal(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "5" })!.heartbeatMs, 1_000);
-    assert.deepEqual(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "x", KEEPER_PUSH_GATE_MIN_MOVE_BPS: "-3" }), { minMoveBps: 10, heartbeatMs: 10_000, slackMs: 500, graceMs: 8_000 });
+    assert.deepEqual(pushGateConfigFromEnv({ KEEPER_PUSH_GATE: "on", KEEPER_PUSH_GATE_HEARTBEAT_MS: "x", KEEPER_PUSH_GATE_MIN_MOVE_BPS: "-3" }), { minMoveBps: 10, heartbeatMs: 10_000, slackMs: 1_500, graceMs: 7_000 });
   });
 });
 

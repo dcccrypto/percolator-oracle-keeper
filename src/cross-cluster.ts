@@ -779,7 +779,17 @@ if (SUPABASE_URL && SUPABASE_ANON_KEY) {
 if ((process.env.KEEPER_MAINNET_WS ?? "off").toLowerCase() === "on") {
   const wsUrl = process.env.KEEPER_MAINNET_WS_URL ?? "wss://api.mainnet-beta.solana.com";
   const wsConn = new Connection("https://api.mainnet-beta.solana.com", { commitment: "confirmed", wsEndpoint: wsUrl });
-  installMainnetStream(mainnetConn, wsConn as never);
+  const rw = (wsConn as unknown as { _rpcWebSocket?: { on?: (ev: string, cb: () => void) => void } })._rpcWebSocket;
+  installMainnetStream(mainnetConn, {
+    onAccountChange: (pk, cb, commitment) => wsConn.onAccountChange(pk, cb, commitment),
+    onSlotChange: (cb) => wsConn.onSlotChange(cb),
+    removeAccountChangeListener: (id) => wsConn.removeAccountChangeListener(id),
+    // web3.js re-subscribes after a reconnect but delivers no snapshot: the stream must drop its cache on every close/open.
+    onConnectionEvent: (cb) => {
+      rw?.on?.("open", () => cb("open"));
+      rw?.on?.("close", () => cb("close"));
+    },
+  });
   console.log("[keeper] mainnet websocket price stream ON (confirmed, RPC fallback)");
 }
 void warnBootStablecoinRows(registry, mainnetConn);
