@@ -72,8 +72,6 @@ interface Sub {
   holdUntilNotif: boolean;
 }
 
-/** A confirmed notification trails the processed slot by 1-2 slots; a changed value older than this many silent slots may have been missed. */
-export const MISSED_NOTIFICATION_SLOTS = 8;
 const BACKOFF_BASE_MS = 60_000;
 const BACKOFF_MAX_MS = 30 * 60_000;
 
