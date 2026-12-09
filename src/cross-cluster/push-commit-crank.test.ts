@@ -187,6 +187,27 @@ describe("pushAuthMarkBatch with commit-on-push", () => {
     }
   });
 
+  it("J12: Custom(22) non-progress at a CRANK index: push goes out without that crank THIS tx, NO cooldown (next cycle cranks again)", async () => {
+    const [good, cur] = [pk(), pk()];
+    const [ag, ac] = [pk(), pk()];
+    const anchors = new Map([[good.toBase58(), ag], [cur.toBase58(), ac]]);
+    const nonProgress = (pushes: string[], cranks: string[]) => {
+      const k = cranks.indexOf(cur.toBase58());
+      return k >= 0 ? { InstructionError: [pushes.length + 1 + k, { Custom: 22 }] } : null;
+    };
+    resetCommitCrankState();
+    setCommitCrankConfig(cfgOf(anchors));
+    const f = fakeConn(nonProgress);
+    const res = await pushAuthMarkBatch(f.conn as never, Keypair.generate(), [good, cur].map(input), 300n, BLOCKHASH, false);
+    assert.equal(res.count, 2, "both pushes land");
+    const ixs = wrapperIxs(f.sent[0]);
+    assert.equal(ixs.length, 3, "2 pushes + only the good market's crank this tx");
+    assert.ok(!ixs.some((i, n) => n >= 2 && i.keys.some((k) => k.pubkey.equals(ac))), "the already-current market's crank dropped this tx");
+    // NEGATIVE CONTROL vs the Custom(5) case above: 22 is benign, so the market is NOT cooled down
+    assert.ok(commitPortfolioFor(cur.toBase58(), 0), "no cooldown after a non-progress answer");
+    assert.ok(!getQuarantinedMarkets().includes(cur.toBase58()));
+  });
+
   it("preflight error at a PUSH index: old behaviour (market skipped, struck), no cooldown", async () => {
     const [good, bad] = [pk(), pk()];
     const anchors = new Map([[good.toBase58(), pk()], [bad.toBase58(), pk()]]);

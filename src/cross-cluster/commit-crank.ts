@@ -84,7 +84,7 @@ export function commitCrankConfigFromEnv(env: NodeJS.ProcessEnv, dryRun: boolean
 
 let active: CommitCrankConfig | null = null;
 const cooldownUntil = new Map<string, number>();
-const commitStats = { appended: 0, refused: 0, cooledDown: 0 };
+const commitStats = { appended: 0, refused: 0, cooledDown: 0, nonProgress: 0 };
 
 /** Install (or clear, with null) the commit-on-push config. Called once at boot. */
 export function setCommitCrankConfig(cfg: CommitCrankConfig | null): void {
@@ -99,6 +99,7 @@ export function resetCommitCrankState(): void {
   commitStats.appended = 0;
   commitStats.refused = 0;
   commitStats.cooledDown = 0;
+  commitStats.nonProgress = 0;
 }
 
 /**
@@ -129,6 +130,26 @@ export function noteCommitCrankRefused(marketAddress: string, err: unknown, nowM
     `[commit-crank] ${marketAddress.slice(0, 8)}… commit crank refused in preflight (${JSON.stringify(err).slice(0, 100)}) — ` +
       `pushing without it for ${Math.round(ms / 1000)} s; the clock keeper keeps committing meanwhile`,
   );
+}
+
+/** Engine non-progress (Custom 22): the market is already accrued to this slot with this mark, so there is nothing to commit. */
+export const COMMIT_CRANK_NON_PROGRESS = 22;
+
+/** The custom program code of an InstructionError, or null. */
+export function instructionErrorCode(simErr: unknown): number | null {
+  if (typeof simErr !== "object" || simErr === null) return null;
+  const ie = (simErr as { InstructionError?: unknown }).InstructionError;
+  if (!Array.isArray(ie) || ie.length !== 2) return null;
+  const d = ie[1] as { Custom?: unknown } | null;
+  return d && typeof d === "object" && typeof d.Custom === "number" ? d.Custom : null;
+}
+
+/**
+ * The commit crank answered Custom(22) in preflight: the market is already current (the clock keeper or another tx cranked
+ * it this slot and the mark did not change). Benign: the push goes without the crank THIS tx only, no cooldown.
+ */
+export function noteCommitCrankNonProgress(): void {
+  commitStats.nonProgress++;
 }
 
 export function noteCommitCranksAppended(n: number): void {

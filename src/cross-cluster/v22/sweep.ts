@@ -360,6 +360,12 @@ export interface LiqTxOptions {
 
 export interface RunTxOptions {
   liq?: LiqTxOptions;
+  /**
+   * J12: the bound vault LP, appended to EVERY counterparty refresh of the tx whether or not Stage A flagged anyone. The
+   * wrapper's F1 follow-on liquidates an account that went underwater since its last settle INSIDE the plain refresh; without
+   * the tail that liquidation is unilateral (ADL + reduce-only latch). Null/absent = no tail (flag off / unbound LP).
+   */
+  lpTail?: PublicKey | null;
   oracleAccounts?: ReadonlyArray<PublicKey>;
   tail?: ReadonlyArray<TransactionInstruction>;
   /** Codes at the tail instruction that are expected (e.g. 38 for tag 78). */
@@ -431,7 +437,7 @@ export async function runPlannedTx(deps: SweepDeps, ctx: { market: PublicKey; la
   });
   for (let attempt = 0; attempt <= budget; attempt++) {
     const hasAccrue = accrue !== "none" && target !== null;
-    const plainArgs: BuildTxArgs = { accrue, accrueTarget: target, refresh, oracleAccounts: o.oracleAccounts, tail: o.tail, vaultLpCounterparty: liqCfg?.vaultLpCounterparty ?? null };
+    const plainArgs: BuildTxArgs = { accrue, accrueTarget: target, refresh, oracleAccounts: o.oracleAccounts, tail: o.tail, vaultLpCounterparty: liqCfg?.vaultLpCounterparty ?? o.lpTail ?? null };
     activeSlots = buildSweepTxSlots(owner, ctx.market, plainArgs);
     const ixs = activeSlots.map((sl) => sl.ix);
     chosen = new Map();
@@ -892,6 +898,7 @@ export async function runSettleRound(
         : undefined;
     const runOpts = (isLp: boolean): RunTxOptions => ({
       liq: liqTx,
+      lpTail: input.liq?.vaultLpCounterparty ?? null,
       oracleAccounts: input.oracleAccounts,
       lpGate: isLp
         ? (prunedNotSettled) =>

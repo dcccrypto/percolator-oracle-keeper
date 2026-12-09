@@ -33,12 +33,17 @@ def main(path):
             m = r["m"]
             P = per[m]
             sl, tg, mk, ms = int(r["slotLast"]), int(r["target"]), int(r["mark"]), int(r["markSlot"])
+            hi = P.setdefault("hi", [0, 0])
+            if ms < hi[0] or sl < hi[1]:
+                P["stale_reads"] = P.get("stale_reads", 0) + 1  # a lagging RPC node answered with older account state: not a sample
+                continue
+            hi[0], hi[1] = ms, sl
             P["clock"].append(slot - sl)
             if mk:
                 P["bps"].append((tg - mk) * 10000 / mk)
             if tg != mk:
                 P["pending"].append(slot - ms)
-            st = state.setdefault(m, {"ms": None, "open": None})
+            st = state.setdefault(m, {"ms": ms, "open": None})  # the state at the first sample is not a push we saw land
             if st["ms"] != ms:
                 if st["open"] is not None:
                     P["uncommitted_pushes"] += 1  # superseded before we saw it committed
@@ -59,11 +64,12 @@ def main(path):
             "clock_p50": pct(P["clock"], 50), "clock_p95": pct(P["clock"], 95), "clock_max": max(P["clock"]) if P["clock"] else None,
             "commit_p50": pct(P["push"], 50), "commit_p95": pct(P["push"], 95), "commit_max": max(P["push"]) if P["push"] else None, "commit_n": len(P["push"]),
             "pushes": P["pushes"], "superseded_uncommitted": P["uncommitted_pushes"], "pending_samples": len(P["pending"]), "samples": len(P["clock"]),
+            "pending_max": max(P["pending"]) if P["pending"] else 0, "stale_reads_dropped": P.get("stale_reads", 0),
             "bps_p50": round(pct(ab, 50), 2) if ab else None, "bps_p95": round(pct(ab, 95), 2) if ab else None, "bps_max": round(max(ab), 2) if ab else None,
         }
         out[m] = row
         print(f"{m:<11} {row['clock_p50']}/{row['clock_p95']}/{row['clock_max']:<12} {row['commit_p50']}/{row['commit_p95']}/{row['commit_max']} ({row['commit_n']})"
-              f"{'':<8}{row['pushes']:<12} {row['superseded_uncommitted']:<23} {row['pending_samples']}/{row['samples']:<12} {row['bps_p50']}/{row['bps_p95']}/{row['bps_max']}")
+              f"{'':<8}{row['pushes']:<12} {row['superseded_uncommitted']:<23} {row['pending_samples']}/{row['samples']} (max {row['pending_max']}){'':<3} {row['bps_p50']}/{row['bps_p95']}/{row['bps_max']}")
     if len(sys.argv) > 2:
         json.dump(out, open(sys.argv[2], "w"), indent=1)
 

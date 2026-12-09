@@ -82,7 +82,7 @@ export function resetTerminalPushLogForTests(): void {
 export { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import { addKeeperPriorityFee } from "./priority-fee.ts";
-import { buildCommitCrankIx, COMMIT_CRANK_CU, commitPortfolioFor, failingCommitCrank, noteCommitCrankRefused, noteCommitCranksAppended } from "./commit-crank.ts";
+import { buildCommitCrankIx, COMMIT_CRANK_CU, COMMIT_CRANK_NON_PROGRESS, commitPortfolioFor, failingCommitCrank, instructionErrorCode, noteCommitCrankNonProgress, noteCommitCrankRefused, noteCommitCranksAppended } from "./commit-crank.ts";
 
 const COMPUTE_UNIT_LIMIT = 200_000;
 
@@ -1530,7 +1530,8 @@ export async function pushAuthMarkBatch(
       // J12: a refused COMMIT crank never costs the push: drop that crank, cool the market down, re-preflight.
       const badCommit = failingCommitCrank(simErr, pending.length, buildPushTx(keeper, pending, nowSlot, blockhash).crankMarkets);
       if (badCommit !== null) {
-        noteCommitCrankRefused(badCommit, simErr);
+        if (instructionErrorCode(simErr) === COMMIT_CRANK_NON_PROGRESS) noteCommitCrankNonProgress();
+        else noteCommitCrankRefused(badCommit, simErr);
         pending = pending.map((p) => (p.marketAddress === badCommit ? { ...p, commit: undefined } : p));
         continue;
       }
