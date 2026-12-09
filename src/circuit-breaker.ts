@@ -321,6 +321,18 @@ function bandTarget(
  * Re-pushing the identical mark refreshes `last_good_oracle_slot` and changes
  * nothing about the price (PushAuthMark leaves the EWMA untouched when the
  * value is unchanged). Trip accounting is NOT reset by a hold.
+ *
+ * J1 (2026-12-09) — the "buys nothing on chain" argument above no longer holds
+ * once the wrapper carries percolator-prog #831: an AUTH_MARK open is refused
+ * (OracleStaleOpen, 140) when `last_good_oracle_slot` is > 150 slots old, while
+ * reduces, closes, withdrawals and liquidations never are. Re-pushing the held
+ * mark is exactly what keeps opens alive at a price the breaker refused. So the
+ * cross-cluster loop no longer SENDS a hold (or a clamp, or a frozen source):
+ * see cross-cluster/held-mark-guard.ts. This function still returns the held
+ * VALUE; nothing about the breaker's value logic changed. The liveness costs
+ * listed above are handled there: the v2.2 app allows closes on a stale mark
+ * (lib/oracle-stale-gate.ts) and a close stale-resolve / band-pin deadline
+ * (push-deadline.ts `urgent`) forces the push.
  */
 function holdMark(state: CircuitBreakerState): number {
   return state.lastPrice;
