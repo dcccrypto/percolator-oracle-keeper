@@ -105,6 +105,8 @@ export interface V22LoopDeps {
   depthCapacityThresholds?: DepthCapacityThresholds;
   now?: () => number;
   log?: (s: string) => void;
+  /** Timer for the J12 liquidation-check retry (tests inject; default setTimeout, unref'd). */
+  schedule?: (f: () => void, ms: number) => void;
 }
 
 interface MarketRuntime {
@@ -155,6 +157,8 @@ interface MarketRuntime {
   /** J12 liquidation watch: last mark-move check, and the P_last the last round ran at. */
   lastLiqCheckAtMs: number;
   liqRefPriceE6: bigint | null;
+  /** A liquidation check was skipped (round in flight / rate limit) and one retry is scheduled. */
+  liqCheckRetryPending: boolean;
   /** Active vault-LP crank liveness alerts from the last GOOD read (kept across a failed read, never cleared by one). */
   lpCertAlerts: Alert[];
   /** #174: active depth-capacity alerts from the last decodable read. */
@@ -182,7 +186,7 @@ export class V22Loop {
   private readonly rt = new Map<string, MarketRuntime>();
   /** J12: liquidatable accounts not yet liquidated, with their age (alert past ALERT_LIQ_TARGET_MAX_AGE_MS, default 30 s). */
   readonly liqTargets = new LiqTargetWatch(Number(process.env.ALERT_LIQ_TARGET_MAX_AGE_MS ?? "") > 0 ? Number(process.env.ALERT_LIQ_TARGET_MAX_AGE_MS) : DEFAULT_LIQ_TARGET_MAX_AGE_MS);
-  private readonly liqWatchStats = { checks: 0, rounds: 0, byCandidate: 0, byMove: 0, lastAt: null as string | null };
+  private readonly liqWatchStats = { checks: 0, rounds: 0, byCandidate: 0, byMove: 0, retries: 0, lastAt: null as string | null };
   private readonly log: (s: string) => void;
   private readonly now: () => number;
   private readonly lpCertThresholds: LpCertThresholds;
@@ -441,6 +445,7 @@ export class V22Loop {
         repairBackoffUntilMs: 0,
         lastLiqCheckAtMs: 0,
         liqRefPriceE6: null,
+        liqCheckRetryPending: false,
         deferrals: new Map(),
         escalated: new Map(),
         lastLpSettledAtMs: 0,
@@ -771,7 +776,21 @@ export class V22Loop {
       const r = this.rtFor(marketAddress);
       const t = this.now();
       const minMs = Number(process.env.KEEPER_V22_LIQ_WATCH_MIN_MS ?? "") > 0 ? Number(process.env.KEEPER_V22_LIQ_WATCH_MIN_MS) : 2_000;
-      if (r.sweepInflight || t - r.lastLiqCheckAtMs < minMs) return;
+      if (r.sweepInflight || t - r.lastLiqCheckAtMs < minMs) {
+        // J12 (devnet J12C 13:30 GMT: 85 slots / 21 s): a move that arrives while a round is in flight (that round read the
+        // OLD price) or inside the rate limit used to be dropped, and nothing re-triggers it until the next 30 s cycle. Retry
+        // once, after the rate limit, deduped per market.
+        if (!r.liqCheckRetryPending) {
+          r.liqCheckRetryPending = true;
+          this.liqWatchStats.retries++;
+          const wait = Math.max(250, minMs - (t - r.lastLiqCheckAtMs));
+          (this.d.schedule ?? ((f: () => void, ms: number) => void setTimeout(f, ms).unref?.()))(() => {
+            r.liqCheckRetryPending = false;
+            void this.liquidationCheck(marketAddress);
+          }, wait);
+        }
+        return;
+      }
       r.lastLiqCheckAtMs = t;
       this.liqWatchStats.checks++;
       const load = await loadV22Market(this.d.conn, entry, this.d.programId);
