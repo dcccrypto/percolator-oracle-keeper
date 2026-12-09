@@ -1524,7 +1524,7 @@ async function runCycle(
     }
     // longtail LT-2: never push a mark priced from a pool other than the one pinned on chain for this asset.
     // Reads the DECODED pin (kept across failed reads, independent of pool liveness); KEEPER_LT2_PIN_CHECK=0 disables.
-    const lt2 = lt2PinCheckEnabled() ? lt2PushDecision(depthSourceCache.pinnedPool(entry.marketAddress), entry.assetIndex ?? 0, entry.poolAddress) : { push: true as const };
+    const lt2 = lt2PinCheckEnabled() ? lt2PushDecision(depthSourceCache.pinState(entry.marketAddress), entry.assetIndex ?? 0, entry.poolAddress, entry.dexType) : { push: true as const };
     if (!lt2.push) {
       stat.totalErrors++;
       stat.lastErrorMsg = lt2.reason;
