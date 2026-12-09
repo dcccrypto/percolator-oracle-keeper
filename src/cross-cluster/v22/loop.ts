@@ -41,7 +41,8 @@ import { buildLivenessRepairIx, decodeLivenessState, describeRepair, planLivenes
 import type { LivenessRepair } from "../liveness-repair.ts";
 import { parseSeniorDrawLogs } from "../vault-lp-crank.ts";
 import type { V22Positioned } from "./positioned.ts";
-import { readMarginParams } from "./liquidation.ts";
+import { atOrBelowMaintenance, marginOf, readMarginParams } from "./liquidation.ts";
+import { DEFAULT_LIQ_TARGET_MAX_AGE_MS, LIQ_TARGET_SCOPE, LiqTargetWatch } from "./liq-target-watch.ts";
 import { RENT_SETTLES_PER_ROUND, DEFERRAL_ESCALATION_AFTER, DEFERRAL_ESCALATION_SLOTS, DEFAULT_SWEEP_ROUND_CONFIG, freshGapBackoff, pairingStats, runSettleRound } from "./sweep.ts";
 import type { GapBackoff, RentPlanInput as RoundInputRent, RoundResult, SweepDeps, SweepRoundConfig } from "./sweep.ts";
 import { redactErrorText } from "./redact.ts";
@@ -151,6 +152,9 @@ interface MarketRuntime {
   sweepInflight: boolean;
   /** Liveness repairs (tag 89 / 45) are not retried before this time after one did not land (ms). */
   repairBackoffUntilMs: number;
+  /** J12 liquidation watch: last mark-move check, and the P_last the last round ran at. */
+  lastLiqCheckAtMs: number;
+  liqRefPriceE6: bigint | null;
   /** Active vault-LP crank liveness alerts from the last GOOD read (kept across a failed read, never cleared by one). */
   lpCertAlerts: Alert[];
   /** #174: active depth-capacity alerts from the last decodable read. */
@@ -176,6 +180,9 @@ const CATCHUP_MEASURED_MARGIN = 1.08;
 
 export class V22Loop {
   private readonly rt = new Map<string, MarketRuntime>();
+  /** J12: liquidatable accounts not yet liquidated, with their age (alert past ALERT_LIQ_TARGET_MAX_AGE_MS, default 30 s). */
+  readonly liqTargets = new LiqTargetWatch(Number(process.env.ALERT_LIQ_TARGET_MAX_AGE_MS ?? "") > 0 ? Number(process.env.ALERT_LIQ_TARGET_MAX_AGE_MS) : DEFAULT_LIQ_TARGET_MAX_AGE_MS);
+  private readonly liqWatchStats = { checks: 0, rounds: 0, byCandidate: 0, byMove: 0, lastAt: null as string | null };
   private readonly log: (s: string) => void;
   private readonly now: () => number;
   private readonly lpCertThresholds: LpCertThresholds;
@@ -432,6 +439,8 @@ export class V22Loop {
         quarantineHistory: new Map(),
         anchorBadRounds: 0,
         repairBackoffUntilMs: 0,
+        lastLiqCheckAtMs: 0,
+        liqRefPriceE6: null,
         deferrals: new Map(),
         escalated: new Map(),
         lastLpSettledAtMs: 0,
@@ -744,6 +753,70 @@ export class V22Loop {
    * 30 s; after a protective round that did not settle the LP, the next one waits 5 s x 2^n (10, 20, 40, 80 s, cap 120 s),
    * reset on success. Latency without it: up to one crank cycle (default 20 s) plus a round; with it: about one round (1-5 s).
    */
+  /**
+   * J12 liquidation watch. Called by the clock keeper when a market's COMMITTED price moved (any pusher, no extra RPC on
+   * its side). Runs this market's ordinary round (the one the 30 s crank cycle runs: refresh, Stage-B measure, liquidation
+   * crank matched against the vault LP) NOW when either
+   *   - a counterparty is a Stage-A candidate on its account bytes (within the liquidation pad of maintenance), or
+   *   - P_last moved by at least half the pad since the last round (bytes are only as fresh as the last settlement),
+   * at most once per KEEPER_V22_LIQ_WATCH_MIN_MS (default 2000) per market. Markets with no vault LP or no positions: no-op.
+   * Also reconciles the liquidation-target age alerts. Never throws.
+   */
+  async liquidationCheck(marketAddress: string): Promise<void> {
+    try {
+      const f = this.d.flags;
+      if (!f.liquidate) return;
+      const entry = this.d.markets().find((m) => m.marketAddress === marketAddress);
+      if (!entry || !this.isV22(marketAddress)) return;
+      const r = this.rtFor(marketAddress);
+      const t = this.now();
+      const minMs = Number(process.env.KEEPER_V22_LIQ_WATCH_MIN_MS ?? "") > 0 ? Number(process.env.KEEPER_V22_LIQ_WATCH_MIN_MS) : 2_000;
+      if (r.sweepInflight || t - r.lastLiqCheckAtMs < minMs) return;
+      r.lastLiqCheckAtMs = t;
+      this.liqWatchStats.checks++;
+      const load = await loadV22Market(this.d.conn, entry, this.d.programId);
+      if (!load.ok) return;
+      const ctx = load.ctx;
+      if (!ctx.lpPortfolio || (ctx.refresh.lifecycle !== 2 && ctx.refresh.lifecycle !== 3)) return;
+      const positioned = await this.positionedFor(ctx, r);
+      if (!positioned || !positioned.lp || positioned.counterparties.length === 0) return;
+      const params = readMarginParams(ctx.data, ctx.layout, ctx.slots);
+      if (!params) return;
+      let candidates = 0;
+      for (const c of positioned.counterparties) {
+        if (!c.risk) continue;
+        const m = marginOf(c.risk, params);
+        if (atOrBelowMaintenance(m, 0)) this.liqTargets.noteLiquidatable(ctx.marketAddress, ctx.label, c.pubkey.toBase58(), t, "screen");
+        if (atOrBelowMaintenance(m, f.liquidatePadBps)) candidates++;
+      }
+      const px = params.assets.get(0)?.priceE6 ?? null;
+      const ref = r.liqRefPriceE6;
+      const moveBps = px !== null && ref !== null && ref > 0n ? Number(((px > ref ? px - ref : ref - px) * 10_000n) / ref) : 0;
+      const byMove = moveBps * 2 >= f.liquidatePadBps;
+      if (candidates === 0 && !byMove) return;
+      if (candidates > 0) this.liqWatchStats.byCandidate++;
+      else this.liqWatchStats.byMove++;
+      this.liqWatchStats.rounds++;
+      this.liqWatchStats.lastAt = new Date(t).toISOString();
+      this.log(`[v22][liq-watch] ${ctx.label}: committed price moved${byMove ? ` ${moveBps} bps since the last round` : ""}, ${candidates} candidate(s): running the round now`);
+      r.positionedCache = null;
+      await this.runRoundFor(this.d.conn, entry, false);
+    } catch {
+      // never breaks the caller
+    } finally {
+      await this.reconcileLiqTargets();
+    }
+  }
+
+  /** Raise / clear the liquidation-target age alerts (scope liq-targets). */
+  async reconcileLiqTargets(): Promise<void> {
+    try {
+      await (this.d.alertSink ?? getAlertSink()).reconcile(LIQ_TARGET_SCOPE, this.liqTargets.alerts(this.now()));
+    } catch {
+      // alerting never breaks the loop
+    }
+  }
+
   private async protectiveRound(marketAddress: string): Promise<void> {
     const entry = this.d.markets().find((m) => m.marketAddress === marketAddress);
     if (!entry || !this.isV22(marketAddress)) return;
@@ -779,6 +852,10 @@ export class V22Loop {
   }
 
   private recordRound(ctx: V22MarketCtx, r: MarketRuntime, res: RoundResult, positioned: V22Positioned, protective: boolean): void {
+    // J12: the round measured every planned counterparty exactly; feed the liquidation-target ages and remember the price.
+    this.liqTargets.noteRound(ctx.marketAddress, ctx.label, res.liq, this.now(), new Set(res.settled));
+    const mp = readMarginParams(ctx.data, ctx.layout, ctx.slots);
+    r.liqRefPriceE6 = mp?.assets.get(0)?.priceE6 ?? r.liqRefPriceE6;
     const misses = res.missing.filter((m) => m.why !== "current");
     r.lastRound = { paired: res.plan.paired && misses.length === 0, txs: res.plan.txs.length, lpSettled: res.lpSettled, gapSlots: res.gapSlots, abandoned: res.abandoned, settled: res.settled.length, missing: misses.length, protective, at: this.now() };
     const summary = `${r.lastRound.paired ? "PAIRED" : "UNPAIRED"}${protective ? " (protective)" : ""} ${res.merged ? `MERGED 1 tx (phased plan was ${res.plan.txs.length})` : `${res.plan.txs.length} tx(s)`}, lp ${res.lpSettled ? "settled" : res.plan.lpDeferred ? "deferred (strict)" : "not settled"}, settled ${res.settled.length}/${positioned.counterparties.length} counterparties, missing ${misses.length}, pruned ${res.pruned}${res.gapSlots !== null ? `, gap ${res.gapSlots} slots` : ""}${res.abandoned ? `, ${res.abandoned}` : ""}${res.liq.length > 0 ? `, liq ${res.liq.map((l) => l.result).join("/")}` : ""}`;
@@ -905,6 +982,7 @@ export class V22Loop {
     await this.reconcileLpCert();
     await this.reconcileAdlD1();
     await this.reconcileDepthCapacity();
+    await this.reconcileLiqTargets(); // J12: a target ages even when no price moves
     try {
       await this.lifecycle?.endTick();
     } catch (err) {
@@ -970,6 +1048,7 @@ export class V22Loop {
       lastTickAgoMs: this.lastTickAt === null ? null : this.now() - this.lastTickAt,
       d1: this.d1Rollup(),
       pairing: { ...pairingStats },
+      liquidationWatch: { ...this.liqWatchStats, targets: this.liqTargets.health(this.now()) },
       jobs: allJobCounters(),
       layoutProblems: Object.fromEntries([...this.layoutProblems].map(([k, v]) => [k, redactErrorText(v, 200)])),
       markets,

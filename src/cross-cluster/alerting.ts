@@ -98,7 +98,11 @@ export type AlertKind =
   | "market-dead-price"
   | "market-dead-interest"
   | "stale-resolve-held"
-  | "stale-resolve-sent";
+  | "stale-resolve-sent"
+  // J12 (commit-crank.ts, v22/liq-target-watch.ts): a pushed mark left uncommitted, the engine clock behind the chain, a liquidatable account left unliquidated.
+  | "commit-lag"
+  | "engine-clock-lag"
+  | "liquidation-target-stale";
 
 export interface Alert {
   kind: AlertKind;

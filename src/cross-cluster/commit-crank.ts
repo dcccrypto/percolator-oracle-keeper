@@ -1,0 +1,456 @@
+/**
+ * cross-cluster/commit-crank.ts   (J12, flags KEEPER_COMMIT_ON_PUSH / KEEPER_CLOCK_KEEPER, both default OFF)
+ *
+ * WHY. A PushAuthMark only writes the wrapper's `mark_ewma_e6`. The engine takes it as `raw_oracle_target_price` (and
+ * moves `slot_last`, P_last, funding) only inside a PermissionlessCrank. On devnet 8-9 Dec the keeper ran with
+ * CRANK_ENABLED=false (the cranker could only crank through a vault-LP portfolio, five of six markets had none, and
+ * looking for one cost a getProgramAccounts per market per cycle), so every push landed and none was committed: the
+ * engine clock fell ~475k slots behind and the committed price sat 2-6% off the pushed one.
+ *
+ * TWO PIECES, both on the keeper's OWN flat "accrue anchor" portfolio of each market (KEEPER_V22_ACCRUE_ANCHORS, the
+ * same anchors the v2.2 sweep already uses: keeper-owned, no legs, no matcher; an observation crank on it accrues the
+ * market and settles nobody, so it is never a lone LP crank):
+ *
+ *  1. COMMIT ON PUSH. pushAuthMarkBatch appends one observation crank per pushed market AFTER all the pushes of the
+ *     same transaction. The push and its commit land in the same slot (commit lag 0). A crank the program refuses in
+ *     preflight never costs the push: the pusher drops that crank, puts the market on a cooldown here and re-sends the
+ *     pushes alone (see auth-mark-pusher.ts pushChunk).
+ *  2. CLOCK KEEPER. A small supervised loop (one getMultipleAccounts per tick) that sends bounded catch-up cranks
+ *     (several observation cranks in one tx, each advances the clock by at most `max_accrual_dt_slots`) to any market
+ *     whose engine clock trails the chain by more than a threshold, or whose pushed mark is still uncommitted. It
+ *     covers the cases the commit-on-push path does not: a backlog (one crank moves a 110-slot market 110 slots), a
+ *     market whose push is withheld (held mark / exhausted backing), and a cooldown. It also reports lag on /health,
+ *     raises alerts, and tells the v2.2 layer when a committed price moved so liquidations do not wait for the 30 s
+ *     crank cycle.
+ *
+ * Self-healing: every RPC call is wrapped; a failing tick backs off exponentially (2 s .. 60 s, 401/429 included) and
+ * the loop never exits; a market whose catch-up simulation is refused backs off on its own (5 s .. 5 min).
+ */
+import { ComputeBudgetProgram, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
+import type { Connection, Keypair, TransactionInstruction } from "@solana/web3.js";
+import * as sdk from "@percolatorct/sdk";
+import { assetSlotsOff, detectLayout, engineSlotBase } from "./market-layout.ts";
+import { buildObservationCrankIx, CATCHUP_CRANK_CU, decodeMarketRefreshState, MAX_CATCHUP_CRANKS, MAX_TX_CU } from "./positioned-refresh.ts";
+import { parseAccrueAnchors } from "./v22/positioned.ts";
+import { terminalKindOf } from "./v22/band.ts";
+import { addKeeperPriorityFee } from "./priority-fee.ts";
+import type { Alert } from "./alerting.ts";
+
+// ── Config ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface CommitCrankConfig {
+  /** KEEPER_COMMIT_ON_PUSH: append the commit crank to every push. */
+  commitOnPush: boolean;
+  /** KEEPER_CLOCK_KEEPER: run the catch-up / lag loop. */
+  clockKeeper: boolean;
+  /** market -> the keeper's flat anchor (KEEPER_V22_ACCRUE_ANCHORS "market:anchor,..."). */
+  anchors: Map<string, PublicKey>;
+  /** Tick of the clock keeper (KEEPER_CLOCK_KEEPER_MS, default 2000). */
+  tickMs: number;
+  /** Catch up a market whose clock trails by more than this many slots (KEEPER_CLOCK_CATCHUP_SLOTS, default 60). */
+  catchupSlots: bigint;
+  /** Alert when a pushed mark stays uncommitted this many slots (KEEPER_COMMIT_LAG_ALERT_SLOTS, default 25 ~ 10 s). */
+  commitLagAlertSlots: bigint;
+  /** Alert when the engine clock trails by this many slots (KEEPER_CLOCK_LAG_ALERT_SLOTS, default 150). */
+  clockLagAlertSlots: bigint;
+  /** Cooldown of a market's commit crank after the program refused it (ms). */
+  commitCooldownMs: number;
+  dryRun: boolean;
+}
+
+function num(env: NodeJS.ProcessEnv, k: string, d: number): number {
+  const v = Number(env[k]);
+  return Number.isFinite(v) && v > 0 ? v : d;
+}
+function on(env: NodeJS.ProcessEnv, k: string): boolean {
+  return /^(on|true|1|yes)$/i.test((env[k] ?? "").trim());
+}
+
+export function commitCrankConfigFromEnv(env: NodeJS.ProcessEnv, dryRun: boolean): CommitCrankConfig {
+  return {
+    commitOnPush: on(env, "KEEPER_COMMIT_ON_PUSH"),
+    clockKeeper: on(env, "KEEPER_CLOCK_KEEPER"),
+    anchors: parseAccrueAnchors(env.KEEPER_V22_ACCRUE_ANCHORS),
+    tickMs: num(env, "KEEPER_CLOCK_KEEPER_MS", 2_000),
+    catchupSlots: BigInt(Math.floor(num(env, "KEEPER_CLOCK_CATCHUP_SLOTS", 60))),
+    commitLagAlertSlots: BigInt(Math.floor(num(env, "KEEPER_COMMIT_LAG_ALERT_SLOTS", 25))),
+    clockLagAlertSlots: BigInt(Math.floor(num(env, "KEEPER_CLOCK_LAG_ALERT_SLOTS", 150))),
+    commitCooldownMs: num(env, "KEEPER_COMMIT_COOLDOWN_MS", 5 * 60_000),
+    dryRun,
+  };
+}
+
+// ── Commit-on-push registry (module state read by the pusher) ─────────────────────────────────────────────────────
+
+let active: CommitCrankConfig | null = null;
+const cooldownUntil = new Map<string, number>();
+const commitStats = { appended: 0, refused: 0, cooledDown: 0 };
+
+/** Install (or clear, with null) the commit-on-push config. Called once at boot. */
+export function setCommitCrankConfig(cfg: CommitCrankConfig | null): void {
+  active = cfg;
+  cooldownUntil.clear();
+}
+
+/** Tests. */
+export function resetCommitCrankState(): void {
+  active = null;
+  cooldownUntil.clear();
+  commitStats.appended = 0;
+  commitStats.refused = 0;
+  commitStats.cooledDown = 0;
+}
+
+/**
+ * The portfolio to commit `marketAddress`'s push with, or null (flag off, no anchor, multi-asset push, cooldown).
+ * Asset 0 only: the observation hint this crank carries names asset 0 (every registry market today is single-asset).
+ */
+export function commitPortfolioFor(marketAddress: string, assetIndex: number, nowMs: number = Date.now()): PublicKey | null {
+  if (!active || !active.commitOnPush || assetIndex !== 0) return null;
+  const a = active.anchors.get(marketAddress);
+  if (!a) return null;
+  const until = cooldownUntil.get(marketAddress);
+  if (until !== undefined) {
+    if (until > nowMs) {
+      commitStats.cooledDown++;
+      return null;
+    }
+    cooldownUntil.delete(marketAddress);
+  }
+  return a;
+}
+
+/** The program refused this market's commit crank in preflight: push without it until the cooldown ends. */
+export function noteCommitCrankRefused(marketAddress: string, err: unknown, nowMs: number = Date.now()): void {
+  commitStats.refused++;
+  const ms = active?.commitCooldownMs ?? 5 * 60_000;
+  cooldownUntil.set(marketAddress, nowMs + ms);
+  console.warn(
+    `[commit-crank] ${marketAddress.slice(0, 8)}… commit crank refused in preflight (${JSON.stringify(err).slice(0, 100)}) — ` +
+      `pushing without it for ${Math.round(ms / 1000)} s; the clock keeper keeps committing meanwhile`,
+  );
+}
+
+export function noteCommitCranksAppended(n: number): void {
+  commitStats.appended += n;
+}
+
+/** CU reserved per commit crank in a push tx (a flat-anchor observation crank measured ~20k CU on devnet 30081c90). */
+export const COMMIT_CRANK_CU = 60_000;
+
+/** The commit crank instruction (observation crank, asset 0, AUTH_MARK: no oracle accounts). */
+export function buildCommitCrankIx(keeper: PublicKey, market: PublicKey, anchor: PublicKey): TransactionInstruction {
+  return buildObservationCrankIx(keeper, market, anchor);
+}
+
+/**
+ * Index of the push whose COMMIT crank failed, given a simulate error and how the tx was laid out
+ * ([ComputeBudget, push_0..push_{n-1}, crank_0..crank_{m-1}, (priority fee)]). null when the failing instruction is
+ * not a commit crank.
+ */
+export function failingCommitCrank(simErr: unknown, pushes: number, crankMarkets: ReadonlyArray<string>): string | null {
+  if (typeof simErr !== "object" || simErr === null) return null;
+  const ie = (simErr as { InstructionError?: unknown }).InstructionError;
+  if (!Array.isArray(ie) || typeof ie[0] !== "number") return null;
+  const k = ie[0] - 1 - pushes;
+  return k >= 0 && k < crankMarkets.length ? crankMarkets[k] : null;
+}
+
+// ── Market decode (pure) ──────────────────────────────────────────────────────────────────────────────────────────
+
+export interface CommitView {
+  /** Engine clock of asset 0. */
+  slotLast: bigint;
+  maxAccrualDtSlots: bigint;
+  lifecycle: number;
+  /** Committed target (`raw_oracle_target_price`) and the engine's walked price P_last. */
+  target: bigint;
+  effective: bigint;
+  /** Last pushed mark and the slot it was pushed at (wrapper oracle profile). */
+  mark: bigint;
+  markSlot: bigint;
+  terminal: "resolved" | "closed" | "recovery" | null;
+}
+
+function u64(d: Uint8Array, off: number): bigint {
+  return new DataView(d.buffer, d.byteOffset, d.byteLength).getBigUint64(off, true);
+}
+
+/** Decode what the clock keeper needs from a market account. null = a layout this keeper does not decode. */
+export function decodeCommitView(d: Uint8Array): CommitView | null {
+  const det = detectLayout(d);
+  if (!det.known) return null;
+  const L = det.layout;
+  try {
+    const r = decodeMarketRefreshState(d);
+    const e = engineSlotBase(L, 0);
+    const prof = (sdk as unknown as { parseAssetOracleProfileV17: (d: Uint8Array, off: number) => { markEwmaE6: bigint; markEwmaLastSlot: bigint } }).parseAssetOracleProfileV17(d, assetSlotsOff(L));
+    return {
+      slotLast: r.slotLast,
+      maxAccrualDtSlots: r.maxAccrualDtSlots,
+      lifecycle: r.lifecycle,
+      target: u64(d, e + L.asset.rawOracleTargetPrice),
+      effective: u64(d, e + L.asset.effectivePrice),
+      mark: prof.markEwmaE6,
+      markSlot: prof.markEwmaLastSlot,
+      terminal: terminalKindOf(d),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Slots the pushed mark has waited uncommitted at `readSlot` (0 when the committed target equals the mark). */
+export function pendingCommitSlots(v: CommitView, readSlot: bigint): bigint {
+  if (v.mark === 0n || v.target === v.mark) return 0n;
+  return readSlot > v.markSlot ? readSlot - v.markSlot : 0n;
+}
+
+export function clockLagSlots(v: CommitView, readSlot: bigint): bigint {
+  return readSlot > v.slotLast ? readSlot - v.slotLast : 0n;
+}
+
+/**
+ * Catch-up cranks to send now: enough to bring the clock within one window (each crank moves it at most
+ * max_accrual_dt_slots), at least 1 when the mark is uncommitted, capped by what one tx carries.
+ */
+export function catchupCranksFor(v: CommitView, readSlot: bigint, catchupSlots: bigint, cap: number): number {
+  const lag = clockLagSlots(v, readSlot);
+  const pending = pendingCommitSlots(v, readSlot) > 0n;
+  if (lag <= catchupSlots && !pending) return 0;
+  const dt = v.maxAccrualDtSlots > 0n ? v.maxAccrualDtSlots : 1n;
+  const need = Number((lag + dt - 1n) / dt);
+  return Math.max(pending || lag > catchupSlots ? 1 : 0, Math.min(cap, need));
+}
+
+/** The commit-lag / clock-lag alerts for one market read (the ops channel: log + /health, never an outside message). */
+export function lagAlerts(label: string, v: CommitView, readSlot: bigint, cfg: Pick<CommitCrankConfig, "commitLagAlertSlots" | "clockLagAlertSlots">): Alert[] {
+  const out: Alert[] = [];
+  const pending = pendingCommitSlots(v, readSlot);
+  const lag = clockLagSlots(v, readSlot);
+  if (pending > cfg.commitLagAlertSlots) {
+    out.push({
+      kind: "commit-lag",
+      severity: "warn",
+      subject: label,
+      message: `pushed mark ${v.mark} uncommitted for ${pending} slots (committed target ${v.target}); threshold ${cfg.commitLagAlertSlots}`,
+      data: { pendingSlots: Number(pending), mark: v.mark.toString(), target: v.target.toString() },
+    });
+  }
+  if (lag > cfg.clockLagAlertSlots) {
+    out.push({
+      kind: "engine-clock-lag",
+      severity: "critical",
+      subject: label,
+      message: `engine clock ${lag} slots behind the chain (slot_last ${v.slotLast}); threshold ${cfg.clockLagAlertSlots}`,
+      data: { lagSlots: Number(lag), slotLast: v.slotLast.toString() },
+    });
+  }
+  return out;
+}
+
+// ── Clock keeper ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface ClockKeeperDeps {
+  conn: Pick<Connection, "getMultipleAccountsInfoAndContext" | "getLatestBlockhash" | "simulateTransaction" | "sendRawTransaction">;
+  keeper: Keypair;
+  programId: PublicKey;
+  markets: () => ReadonlyArray<{ marketAddress: string; label: string; assetIndex?: number; assets?: unknown[] }>;
+  sink?: { reconcile(scope: string, active: Alert[]): Promise<unknown> } | null;
+  /** Called when a market's committed target or P_last changed since the last tick (liquidation trigger). */
+  onCommittedMove?: (marketAddress: string) => void;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  log?: (s: string) => void;
+}
+
+export interface MarketLagRecord {
+  label: string;
+  readSlot: number;
+  clockLagSlots: number;
+  pendingCommitSlots: number;
+  committedVsPushedBps: number | null;
+  catchingUp: boolean;
+  lastCatchup: string | null;
+  lastCatchupAt: string | null;
+  backoffUntil: string | null;
+}
+
+interface MarketRt {
+  lastTarget: bigint | null;
+  lastEffective: bigint | null;
+  backoffMs: number;
+  backoffUntilMs: number;
+  rec: MarketLagRecord | null;
+}
+
+const isRateLimited = (e: unknown): boolean => /\b(401|403|429)\b|rate.?limit|max usage|too many requests/i.test(e instanceof Error ? e.message : String(e));
+
+export class ClockKeeper {
+  private readonly rt = new Map<string, MarketRt>();
+  private tickBackoffMs = 0;
+  private stats = { ticks: 0, tickErrors: 0, catchupTxs: 0, catchupCranks: 0, catchupRefused: 0, lastTickAt: null as string | null, lastError: null as string | null };
+  private stopped = false;
+  private readonly now: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly log: (s: string) => void;
+
+  constructor(private readonly d: ClockKeeperDeps, private readonly cfg: CommitCrankConfig) {
+    this.now = d.now ?? Date.now;
+    this.sleep = d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.log = d.log ?? ((s) => console.log(s));
+  }
+
+  private rtFor(m: string): MarketRt {
+    let r = this.rt.get(m);
+    if (!r) {
+      r = { lastTarget: null, lastEffective: null, backoffMs: 0, backoffUntilMs: 0, rec: null };
+      this.rt.set(m, r);
+    }
+    return r;
+  }
+
+  /** One pass: read every anchored market, record lag, raise/clear alerts, catch up what is behind. Throws on RPC failure. */
+  async tick(): Promise<void> {
+    this.stats.ticks++;
+    this.stats.lastTickAt = new Date(this.now()).toISOString();
+    const entries = this.d.markets().filter((m) => this.cfg.anchors.has(m.marketAddress) && !(m.assets && m.assets.length > 0));
+    if (entries.length === 0) return;
+    const keys = entries.map((m) => new PublicKey(m.marketAddress));
+    const res = await this.d.conn.getMultipleAccountsInfoAndContext(keys, "processed");
+    const readSlot = BigInt(res.context.slot);
+    const alerts: Alert[] = [];
+    const due: Array<{ entry: (typeof entries)[number]; v: CommitView; n: number }> = [];
+    entries.forEach((entry, i) => {
+      const info = res.value[i];
+      const r = this.rtFor(entry.marketAddress);
+      if (!info || !info.owner.equals(this.d.programId)) return;
+      const v = decodeCommitView(new Uint8Array(info.data));
+      if (!v || v.terminal !== null || (v.lifecycle !== 2 && v.lifecycle !== 3)) return;
+      // committed-price move -> liquidation trigger (no extra RPC: same read)
+      if (r.lastTarget !== null && (r.lastTarget !== v.target || r.lastEffective !== v.effective)) {
+        try {
+          this.d.onCommittedMove?.(entry.marketAddress);
+        } catch {
+          // never breaks the clock keeper
+        }
+      }
+      r.lastTarget = v.target;
+      r.lastEffective = v.effective;
+      const n = catchupCranksFor(v, readSlot, this.cfg.catchupSlots, this.cranksPerTx());
+      r.rec = {
+        label: entry.label,
+        readSlot: Number(readSlot),
+        clockLagSlots: Number(clockLagSlots(v, readSlot)),
+        pendingCommitSlots: Number(pendingCommitSlots(v, readSlot)),
+        committedVsPushedBps: v.mark > 0n ? Number(((v.target - v.mark) * 10_000n) / v.mark) : null,
+        catchingUp: clockLagSlots(v, readSlot) > v.maxAccrualDtSlots,
+        lastCatchup: r.rec?.lastCatchup ?? null,
+        lastCatchupAt: r.rec?.lastCatchupAt ?? null,
+        backoffUntil: r.backoffUntilMs > this.now() ? new Date(r.backoffUntilMs).toISOString() : null,
+      };
+      alerts.push(...lagAlerts(entry.label, v, readSlot, this.cfg));
+      if (n > 0 && this.now() >= r.backoffUntilMs) due.push({ entry, v, n });
+    });
+    if (this.d.sink) await this.d.sink.reconcile("commit-crank", alerts);
+    for (const x of due) await this.catchup(x.entry.marketAddress, x.entry.label, x.n);
+  }
+
+  private cranksPerTx(): number {
+    return Math.max(1, Math.min(MAX_CATCHUP_CRANKS, Math.floor((MAX_TX_CU - 60_000) / CATCHUP_CRANK_CU)));
+  }
+
+  /** Simulate, then send `n` observation cranks on the market's anchor in one tx. Never throws. */
+  private async catchup(marketAddress: string, label: string, n: number): Promise<void> {
+    const r = this.rtFor(marketAddress);
+    const anchor = this.cfg.anchors.get(marketAddress)!;
+    const market = new PublicKey(marketAddress);
+    const stamp = (what: string) => {
+      if (r.rec) {
+        r.rec.lastCatchup = what;
+        r.rec.lastCatchupAt = new Date(this.now()).toISOString();
+      }
+    };
+    try {
+      const tx = new Transaction();
+      tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: Math.min(MAX_TX_CU, 60_000 + n * CATCHUP_CRANK_CU) }));
+      for (let i = 0; i < n; i++) tx.add(buildCommitCrankIx(this.d.keeper.publicKey, market, anchor));
+      addKeeperPriorityFee(tx);
+      const bh = await this.d.conn.getLatestBlockhash("confirmed");
+      tx.recentBlockhash = bh.blockhash;
+      tx.feePayer = this.d.keeper.publicKey;
+      tx.sign(this.d.keeper);
+      const sim = await this.d.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "processed" });
+      if (sim.value.err) {
+        this.stats.catchupRefused++;
+        r.backoffMs = Math.min(Math.max(5_000, r.backoffMs * 2), 5 * 60_000);
+        r.backoffUntilMs = this.now() + r.backoffMs;
+        stamp(`refused ${JSON.stringify(sim.value.err).slice(0, 80)}`);
+        this.log(`[clock-keeper] ${label}: ${n} catch-up crank(s) refused in simulation ${JSON.stringify(sim.value.err).slice(0, 100)} — backing off ${r.backoffMs / 1000} s`);
+        return;
+      }
+      if (this.cfg.dryRun) {
+        stamp(`dry-run ${n}`);
+        return;
+      }
+      await this.d.conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 2 });
+      r.backoffMs = 0;
+      r.backoffUntilMs = 0;
+      this.stats.catchupTxs++;
+      this.stats.catchupCranks += n;
+      stamp(`sent ${n}`);
+    } catch (err) {
+      r.backoffMs = Math.min(Math.max(5_000, r.backoffMs * 2), 5 * 60_000);
+      r.backoffUntilMs = this.now() + r.backoffMs;
+      stamp(`failed ${(err instanceof Error ? err.message : String(err)).slice(0, 80)}`);
+    }
+  }
+
+  /** Supervised forever-loop: a failing tick backs off 2 s .. 60 s (rate limits included); the loop never exits until stop(). */
+  async run(): Promise<void> {
+    while (!this.stopped) {
+      try {
+        await this.tick();
+        this.tickBackoffMs = 0;
+        this.stats.lastError = null;
+      } catch (err) {
+        this.stats.tickErrors++;
+        this.stats.lastError = (err instanceof Error ? err.message : String(err)).replace(/api-key=[^&\s"]+/gi, "api-key=***").slice(0, 160);
+        this.tickBackoffMs = Math.min(Math.max(2_000, this.tickBackoffMs * 2), 60_000);
+        this.log(`[clock-keeper] tick failed${isRateLimited(err) ? " (rate limited)" : ""}: ${this.stats.lastError} — next try in ${this.tickBackoffMs / 1000} s`);
+      }
+      await this.sleep(Math.max(this.cfg.tickMs, this.tickBackoffMs));
+    }
+  }
+
+  stop(): void {
+    this.stopped = true;
+  }
+
+  /** /health `commitCrank` block. */
+  health(): Record<string, unknown> {
+    const markets: Record<string, MarketLagRecord> = {};
+    for (const [m, r] of this.rt) if (r.rec) markets[m] = r.rec;
+    const worst = Object.values(markets).reduce((a, x) => Math.max(a, x.pendingCommitSlots), 0);
+    const worstClock = Object.values(markets).reduce((a, x) => Math.max(a, x.clockLagSlots), 0);
+    const status =
+      this.stats.lastTickAt === null
+        ? "starting"
+        : this.stats.lastError
+          ? "degraded"
+          : worstClock > Number(this.cfg.clockLagAlertSlots)
+            ? "catching-up"
+            : worst > Number(this.cfg.commitLagAlertSlots)
+              ? "commit-lagging"
+              : "ok";
+    return {
+      status,
+      commitOnPush: this.cfg.commitOnPush,
+      anchors: this.cfg.anchors.size,
+      thresholds: { commitLagAlertSlots: Number(this.cfg.commitLagAlertSlots), clockLagAlertSlots: Number(this.cfg.clockLagAlertSlots), catchupSlots: Number(this.cfg.catchupSlots) },
+      commit: { ...commitStats, cooldowns: [...cooldownUntil.keys()].filter((m) => (cooldownUntil.get(m) ?? 0) > this.now()) },
+      ...this.stats,
+      markets,
+    };
+  }
+}

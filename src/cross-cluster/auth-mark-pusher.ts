@@ -82,6 +82,7 @@ export function resetTerminalPushLogForTests(): void {
 export { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import { addKeeperPriorityFee } from "./priority-fee.ts";
+import { buildCommitCrankIx, COMMIT_CRANK_CU, commitPortfolioFor, failingCommitCrank, noteCommitCrankRefused, noteCommitCranksAppended } from "./commit-crank.ts";
 
 const COMPUTE_UNIT_LIMIT = 200_000;
 
@@ -600,6 +601,8 @@ type AuthMarkPushItem = AuthMarkPushInput & {
   lotExp: number;
   /** K-1: what PushAuthMark carries: `priceE6` (per token) x 10^lotExp. */
   markE6: bigint;
+  /** J12: the keeper's flat anchor of this market; when set the push is committed by a crank in the SAME tx (commit-crank.ts). */
+  commit?: PublicKey;
 };
 
 /**
@@ -611,11 +614,23 @@ function buildPushTx(
   pushes: AuthMarkPushItem[],
   nowSlot: bigint,
   blockhash: { blockhash: string; lastValidBlockHeight: number },
-): { tx: Transaction; size: number } {
+): { tx: Transaction; size: number; crankMarkets: string[] } {
+  // J12: one commit crank per market whose push carries an anchor, AFTER every push (so a failing instruction index
+  // still names a push as before: ix 0 = ComputeBudget, 1..n = pushes, n+1.. = commit cranks).
+  const crankMarkets: string[] = [];
+  const crankFor: PublicKey[] = [];
+  for (const p of pushes) {
+    if (p.commit && !crankMarkets.includes(p.marketAddress)) {
+      crankMarkets.push(p.marketAddress);
+      crankFor.push(p.commit);
+    }
+  }
   const tx = new Transaction();
   tx.add(
     ComputeBudgetProgram.setComputeUnitLimit({
-      units: Math.min(COMPUTE_UNIT_LIMIT * pushes.length, 1_200_000),
+      units: crankMarkets.length === 0
+        ? Math.min(COMPUTE_UNIT_LIMIT * pushes.length, 1_200_000)
+        : Math.min(Math.min(COMPUTE_UNIT_LIMIT * pushes.length, 1_200_000) + COMMIT_CRANK_CU * crankMarkets.length, 1_400_000),
     }),
   );
   for (const p of pushes) {
@@ -633,6 +648,7 @@ function buildPushTx(
       ),
     );
   }
+  crankMarkets.forEach((m, i) => tx.add(buildCommitCrankIx(keeper.publicKey, new PublicKey(m), crankFor[i])));
   // S3-A2: the optional CU price goes in BEFORE the size probe, so chunking accounts for its bytes.
   addKeeperPriorityFee(tx);
   tx.recentBlockhash = blockhash.blockhash;
@@ -647,7 +663,7 @@ function buildPushTx(
   } catch {
     size = Number.POSITIVE_INFINITY;
   }
-  return { tx, size };
+  return { tx, size, crankMarkets };
 }
 
 /**
@@ -1298,7 +1314,8 @@ export async function pushAuthMarkBatch(
     }
     // Mode 2 only for the pin made for THIS asset slot and generation; anything else stays on the attested path.
     const dex = p.dex && p.dex.assetIndex === p.assetIndex && p.dex.marketId === fields.marketId ? p.dex : undefined;
-    pushable.push({ ...p, dex, marketId: fields.marketId, observationSequence: fields.observationSequence, lotExp: fields.lotExp, markE6 });
+    const commit = commitPortfolioFor(p.marketAddress, p.assetIndex) ?? undefined;
+    pushable.push({ ...p, dex, marketId: fields.marketId, observationSequence: fields.observationSequence, lotExp: fields.lotExp, markE6, commit });
   }
   if (supersededKeys.length > 0) {
     console.warn(`[push] cycle ${opts.cycle} superseded by a later cycle — not sending its older price for ${supersededKeys.length} asset(s)`);
@@ -1425,11 +1442,12 @@ export async function pushAuthMarkBatch(
     // S3-B4: re-checked at send time; a later cycle may have sent while this one awaited its preflight.
     const chunk = chunkIn.filter((p) => !supersededByLaterCycle(pushGenerationKey(p), opts.cycle));
     if (chunk.length === 0) return;
-    const { tx } = buildPushTx(keeper, chunk, nowSlot, blockhash);
+    const { tx, crankMarkets } = buildPushTx(keeper, chunk, nowSlot, blockhash);
     addKeeperPriorityFee(tx); // S3-A2: optional CU price, appended last (OFF by default)
     tx.sign(keeper);
     try {
       const rawTx = tx.serialize();
+      if (crankMarkets.length > 0) noteCommitCranksAppended(crankMarkets.length);
       const signature = await devnetConn.sendRawTransaction(rawTx, PUSH_SEND_OPTIONS);
       firstSig ??= signature;
       inFlightPushes.push({
@@ -1508,6 +1526,13 @@ export async function pushAuthMarkBatch(
       if (!simErr) {
         await send(pending);
         return;
+      }
+      // J12: a refused COMMIT crank never costs the push: drop that crank, cool the market down, re-preflight.
+      const badCommit = failingCommitCrank(simErr, pending.length, buildPushTx(keeper, pending, nowSlot, blockhash).crankMarkets);
+      if (badCommit !== null) {
+        noteCommitCrankRefused(badCommit, simErr);
+        pending = pending.map((p) => (p.marketAddress === badCommit ? { ...p, commit: undefined } : p));
+        continue;
       }
       const failing = parseFailingPush(simErr, pending.length);
       if (failing === null) {

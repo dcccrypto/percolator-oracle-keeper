@@ -76,7 +76,8 @@ import { DEFAULT_REGISTRY_FILE, loadRegistryForProgramSet } from "./cross-cluste
 import { bindObservationRegistry, registryRowProblems } from "./cross-cluster/multi-asset.ts";
 import { bootPositiveNumberEnv, parsePositiveLamportsFromSolEnv, parsePositiveNumberEnv } from "./env-utils.ts";
 import { isExplicitTrue, validateRpcEndpoint } from "./rpc-url.ts";
-import { startKeeperLoop } from "./cross-cluster/keeper-loop.ts";
+import { setHealthExtension, startKeeperLoop } from "./cross-cluster/keeper-loop.ts";
+import { ClockKeeper, commitCrankConfigFromEnv, setCommitCrankConfig } from "./cross-cluster/commit-crank.ts";
 import { MIN_POOL_LIQUIDITY_USD_E6 } from "./cross-cluster/price-reader.ts";
 import { markCadenceCheck } from "./cross-cluster/mark-smoother.ts";
 import { crankAllOnce, startRecoveryCrankLoop } from "./cross-cluster/recovery-cranker.ts";
@@ -491,6 +492,8 @@ if (!REGISTER_SOURCE_URL && !DRY_RUN) {
 // Installed BEFORE the boot crank so the first crank of a variant-B market already goes through the v2.2 sweep
 // delegate. See cross-cluster/v22/loop.ts and the README "v2.2 keeper" section for every flag.
 const V22_FLAGS = v22FlagsFromEnv();
+/** J12: the v2.2 layer's liquidation watch, called by the clock keeper on a committed-price move (null with KEEPER_V22 off). */
+let j12LiqWatch: ((market: string) => void) | null = null;
 if (V22_FLAGS.enabled) {
   const v22Loop = new V22Loop({
     conn: devnetConn,
@@ -502,6 +505,7 @@ if (V22_FLAGS.enabled) {
     mainnetBuild: V22_FLAGS.mainnetBuild,
   });
   v22Loop.install();
+  j12LiqWatch = (m) => void v22Loop.liquidationCheck(m);
   console.log(`[v22] layer ON ${JSON.stringify(describeV22Flags(V22_FLAGS))}${DRY_RUN || V22_FLAGS.dryRun ? " (DRY-RUN: simulate and log, send nothing)" : ""}`);
   void startV22Loop(v22Loop, V22_FLAGS.tickMs).catch((err: unknown) => {
     console.error(`[v22] loop crashed (oracle push is unaffected): ${err instanceof Error ? err.message : String(err)}`);
@@ -556,6 +560,38 @@ if (levGuard) {
 }
 
 const bootCrankStates = CRANK_ENABLED ? await crankAllOnce(devnetConn, keeper, registry, DRY_RUN) : undefined;
+
+// J12 (commit-crank.ts): commit every push in its own tx (KEEPER_COMMIT_ON_PUSH) and keep every anchored market's engine
+// clock current (KEEPER_CLOCK_KEEPER), both on the keeper's flat accrue anchors (KEEPER_V22_ACCRUE_ANCHORS). The clock
+// keeper also tells the v2.2 layer when a committed price moved (liquidation watch). Supervised: it never exits.
+{
+  const commitCfg = commitCrankConfigFromEnv(process.env, DRY_RUN);
+  setCommitCrankConfig(commitCfg);
+  if (commitCfg.commitOnPush || commitCfg.clockKeeper) {
+    console.log(
+      `[commit-crank] commit-on-push ${commitCfg.commitOnPush ? "ON" : "off"}, clock keeper ${commitCfg.clockKeeper ? `ON every ${commitCfg.tickMs} ms` : "off"}, ` +
+        `${commitCfg.anchors.size} anchor(s); alerts: commit lag > ${commitCfg.commitLagAlertSlots} slots, clock lag > ${commitCfg.clockLagAlertSlots} slots`,
+    );
+    if (commitCfg.anchors.size === 0) console.warn("[commit-crank] KEEPER_V22_ACCRUE_ANCHORS is empty: nothing to commit with (the operator creates one flat anchor per market first, see docs/j12-crank-runbook.md)");
+  }
+  if (commitCfg.clockKeeper) {
+    const clockKeeper = new ClockKeeper(
+      {
+        conn: devnetConn,
+        keeper,
+        programId: CFG_WRAPPER_PROGRAM_ID,
+        markets: () => registry.markets,
+        sink: ALERT_SINK,
+        onCommittedMove: (m) => j12LiqWatch?.(m),
+      },
+      commitCfg,
+    );
+    setHealthExtension(() => ({ commitCrank: clockKeeper.health() }));
+    void clockKeeper.run().catch((err: unknown) => {
+      console.error(`[clock-keeper] loop crashed (oracle push is unaffected): ${err instanceof Error ? err.message : String(err)}`);
+    });
+  }
+}
 
 // Recovery crank loop runs concurrently on its own interval — deliberately
 // NOT awaited, and deliberately never allowed to throw out of this scope, so
