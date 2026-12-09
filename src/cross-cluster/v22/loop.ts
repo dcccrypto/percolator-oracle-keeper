@@ -182,6 +182,9 @@ const POSITIONED_TTL_MS = 10_000;
 /** Margin on a simulated one-crank catch-up cost when sizing the catch-up tx (per-crank cost varies a few % with state). */
 const CATCHUP_MEASURED_MARGIN = 1.08;
 
+/** J12: oldest positioned-set cache the liquidation watch trusts (ms). */
+export const LIQ_WATCH_POSITIONED_MAX_AGE_MS = 3_000;
+
 export class V22Loop {
   private readonly rt = new Map<string, MarketRuntime>();
   /** J12: liquidatable accounts not yet liquidated, with their age (alert past ALERT_LIQ_TARGET_MAX_AGE_MS, default 30 s). */
@@ -797,6 +800,10 @@ export class V22Loop {
       if (!load.ok) return;
       const ctx = load.ctx;
       if (!ctx.lpPortfolio || (ctx.refresh.lifecycle !== 2 && ctx.refresh.lifecycle !== 3)) return;
+      // J12 (devnet J12D 13:40 GMT, 74 slots): the positioned set is cached for POSITIONED_TTL_MS; a position opened after the
+      // cache was filled was invisible here (no counterparty -> silent return) until the 30 s cycle. Re-read when the cache is
+      // older than LIQ_WATCH_POSITIONED_MAX_AGE_MS (one getProgramAccounts, at most once per KEEPER_V22_LIQ_WATCH_MIN_MS per market).
+      if (r.positionedCache && t - r.positionedCache.at > LIQ_WATCH_POSITIONED_MAX_AGE_MS) r.positionedCache = null;
       const positioned = await this.positionedFor(ctx, r);
       if (!positioned || !positioned.lp || positioned.counterparties.length === 0) return;
       const params = readMarginParams(ctx.data, ctx.layout, ctx.slots);
@@ -808,9 +815,12 @@ export class V22Loop {
         if (atOrBelowMaintenance(m, 0)) this.liqTargets.noteLiquidatable(ctx.marketAddress, ctx.label, c.pubkey.toBase58(), t, "screen");
         if (atOrBelowMaintenance(m, f.liquidatePadBps)) candidates++;
       }
-      const px = params.assets.get(0)?.priceE6 ?? null;
+      // Move of P_last OR of the committed raw target since the last round: P_last walks at <= cap bps/slot, while the
+      // target-lag penalty (engine margin) applies the full raw move at once.
+      const a0 = params.assets.get(0);
       const ref = r.liqRefPriceE6;
-      const moveBps = px !== null && ref !== null && ref > 0n ? Number(((px > ref ? px - ref : ref - px) * 10_000n) / ref) : 0;
+      const bps = (x: bigint | undefined): number => (x !== undefined && ref !== null && ref > 0n ? Number(((x > ref ? x - ref : ref - x) * 10_000n) / ref) : 0);
+      const moveBps = Math.max(bps(a0?.priceE6), bps(a0?.rawTargetE6));
       const byMove = moveBps * 2 >= f.liquidatePadBps;
       if (candidates === 0 && !byMove) return;
       if (candidates > 0) this.liqWatchStats.byCandidate++;
