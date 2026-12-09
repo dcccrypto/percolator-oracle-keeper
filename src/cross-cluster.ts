@@ -494,6 +494,7 @@ if (!REGISTER_SOURCE_URL && !DRY_RUN) {
 const V22_FLAGS = v22FlagsFromEnv();
 /** J12: the v2.2 layer's liquidation watch, called by the clock keeper on a committed-price move (null with KEEPER_V22 off). */
 let j12LiqWatch: ((market: string) => void) | null = null;
+let j12LiqReconcile: (() => void) | null = null;
 if (V22_FLAGS.enabled) {
   const v22Loop = new V22Loop({
     conn: devnetConn,
@@ -506,6 +507,7 @@ if (V22_FLAGS.enabled) {
   });
   v22Loop.install();
   j12LiqWatch = (m) => void v22Loop.liquidationCheck(m);
+  j12LiqReconcile = () => void v22Loop.reconcileLiqTargets();
   console.log(`[v22] layer ON ${JSON.stringify(describeV22Flags(V22_FLAGS))}${DRY_RUN || V22_FLAGS.dryRun ? " (DRY-RUN: simulate and log, send nothing)" : ""}`);
   void startV22Loop(v22Loop, V22_FLAGS.tickMs).catch((err: unknown) => {
     console.error(`[v22] loop crashed (oracle push is unaffected): ${err instanceof Error ? err.message : String(err)}`);
@@ -583,6 +585,7 @@ const bootCrankStates = CRANK_ENABLED ? await crankAllOnce(devnetConn, keeper, r
         markets: () => registry.markets,
         sink: ALERT_SINK,
         onCommittedMove: (m) => j12LiqWatch?.(m),
+        onTick: () => j12LiqReconcile?.(),
       },
       commitCfg,
     );

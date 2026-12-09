@@ -296,6 +296,8 @@ export interface ClockKeeperDeps {
   sink?: { reconcile(scope: string, active: Alert[]): Promise<unknown> } | null;
   /** Called when a market's committed target or P_last changed since the last tick (liquidation trigger). */
   onCommittedMove?: (marketAddress: string) => void;
+  /** Called at the start of EVERY tick (no RPC): the liquidation-target age alerts are reconciled at the clock keeper's cadence, not the 30 s v2.2 tick's. */
+  onTick?: () => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   log?: (s: string) => void;
@@ -351,6 +353,11 @@ export class ClockKeeper {
   /** One pass: read every anchored market, record lag, raise/clear alerts, catch up what is behind. Throws on RPC failure. */
   async tick(): Promise<void> {
     this.stats.ticks++;
+    try {
+      this.d.onTick?.();
+    } catch {
+      // never breaks the clock keeper
+    }
     this.lastTickStartMs = this.now();
     this.stats.lastTickAt = new Date(this.lastTickStartMs).toISOString();
     const entries = this.d.markets().filter((m) => this.cfg.anchors.has(m.marketAddress) && !(m.assets && m.assets.length > 0));

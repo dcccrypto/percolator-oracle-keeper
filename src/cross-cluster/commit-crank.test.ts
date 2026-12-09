@@ -336,7 +336,7 @@ function fakeKeeperConn(program: PublicKey) {
   return { st, conn };
 }
 
-function setup(over: Partial<CommitCrankConfig> = {}, extra: { onCommittedMove?: (m: string) => void; sink?: { reconcile(s: string, a: Alert[]): Promise<unknown> }; sleep?: (ms: number) => Promise<void> } = {}) {
+function setup(over: Partial<CommitCrankConfig> = {}, extra: { onTick?: () => void; onCommittedMove?: (m: string) => void; sink?: { reconcile(s: string, a: Alert[]): Promise<unknown> }; sleep?: (ms: number) => Promise<void> } = {}) {
   const program = pk();
   const { st, conn } = fakeKeeperConn(program);
   const market = pk();
@@ -359,6 +359,7 @@ function setup(over: Partial<CommitCrankConfig> = {}, extra: { onCommittedMove?:
       sleep: extra.sleep ?? (async () => {}),
       log: (s) => logs.push(s),
       onCommittedMove: extra.onCommittedMove,
+      onTick: extra.onTick,
       sink: extra.sink ?? null,
     },
     cfg,
@@ -597,5 +598,27 @@ describe("ClockKeeper.health status", () => {
     st.readErr = new Error("503 upstream");
     await ck.run();
     assert.equal(status(ck), "degraded");
+  });
+});
+
+describe("ClockKeeper.onTick (J12): liquidation-target alerts reconcile at the clock keeper's cadence", () => {
+  beforeEach(() => resetCommitCrankState());
+  it("fires once per tick, including a tick with no anchored market; a throwing hook never breaks the tick", async () => {
+    let n = 0;
+    const a = setup({}, { onTick: () => void n++ });
+    await a.ck.tick();
+    await a.ck.tick();
+    assert.equal(n, 2, "once per tick");
+    const b = setup({ anchors: new Map() }, { onTick: () => void n++ });
+    await b.ck.tick(); // no anchored market: the early return must not skip the hook
+    assert.equal(n, 3);
+    const c = setup({}, { onTick: () => { throw new Error("boom"); } });
+    await c.ck.tick(); // must not throw
+    assert.ok(c.st.sent.length >= 1, "catch-up still ran after a throwing hook");
+  });
+  it("negative control: without a hook nothing changes", async () => {
+    const a = setup();
+    await a.ck.tick();
+    assert.ok(a.st.sent.length >= 1);
   });
 });
