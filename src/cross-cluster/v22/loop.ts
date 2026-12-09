@@ -41,7 +41,7 @@ import { buildLivenessRepairIx, decodeLivenessState, describeRepair, planLivenes
 import type { LivenessRepair } from "../liveness-repair.ts";
 import { parseSeniorDrawLogs } from "../vault-lp-crank.ts";
 import type { V22Positioned } from "./positioned.ts";
-import { atOrBelowMaintenance, marginOf, MATCH_VAULT_LP_EXTRA_CU, readMarginParams } from "./liquidation.ts";
+import { atOrBelowMaintenance, marginOf, MATCHED_F1_RESERVE_CU, readMarginParams } from "./liquidation.ts";
 import { DEFAULT_LIQ_TARGET_MAX_AGE_MS, LIQ_TARGET_SCOPE, LiqTargetWatch } from "./liq-target-watch.ts";
 import { RENT_SETTLES_PER_ROUND, DEFERRAL_ESCALATION_AFTER, DEFERRAL_ESCALATION_SLOTS, DEFAULT_SWEEP_ROUND_CONFIG, freshGapBackoff, pairingStats, runSettleRound } from "./sweep.ts";
 import type { GapBackoff, RentPlanInput as RoundInputRent, RoundResult, SweepDeps, SweepRoundConfig } from "./sweep.ts";
@@ -151,6 +151,11 @@ interface MarketRuntime {
   lastEarn: string | null;
   layoutNote: string | null;
   positionedCache: { at: number; value: V22Positioned } | null;
+  /** J12 r3: the last positioned set actually read (never nulled), and when: the liquidation watch's read budget. */
+  lastPositioned: { at: number; value: V22Positioned } | null;
+  /** J12 r3: the last watch-triggered round on candidates only (no price move): when, and the candidates' margins then. */
+  lastWatchRoundAtMs: number;
+  lastWatchCandidates: string | null;
   sweepInflight: boolean;
   /** Liveness repairs (tag 89 / 45) are not retried before this time after one did not land (ms). */
   repairBackoffUntilMs: number;
@@ -190,11 +195,19 @@ export function liqWatchPositionedMaxAgeMs(env: NodeJS.ProcessEnv = process.env)
   return Number.isFinite(v) && v >= LIQ_WATCH_POSITIONED_MAX_AGE_MS ? v : 5_000;
 }
 
+/** J12 r3: floor between two liquidation-watch rounds on the same unchanged candidates (no price move, none liquidatable). */
+export const LIQ_WATCH_CANDIDATE_REPEAT_MS = 10_000;
+
 export class V22Loop {
   private readonly rt = new Map<string, MarketRuntime>();
   /** J12: liquidatable accounts not yet liquidated, with their age (alert past ALERT_LIQ_TARGET_MAX_AGE_MS, default 30 s). */
   readonly liqTargets = new LiqTargetWatch(Number(process.env.ALERT_LIQ_TARGET_MAX_AGE_MS ?? "") > 0 ? Number(process.env.ALERT_LIQ_TARGET_MAX_AGE_MS) : DEFAULT_LIQ_TARGET_MAX_AGE_MS);
-  private readonly liqWatchStats = { checks: 0, rounds: 0, byCandidate: 0, byMove: 0, retries: 0, positionedReads: 0, lastAt: null as string | null };
+  /**
+   * positionedReads: EVERY getProgramAccounts positioned read by this loop (all callers; round-2 finding: the watch's own count
+   * missed the reads its rounds made). watchReads: the ones the liquidation watch asked for. candidateRepeatsSkipped: candidate-only
+   * rounds not repeated inside LIQ_WATCH_CANDIDATE_REPEAT_MS because the candidates' margins did not change.
+   */
+  private readonly liqWatchStats = { checks: 0, rounds: 0, byCandidate: 0, byMove: 0, retries: 0, positionedReads: 0, watchReads: 0, candidateRepeatsSkipped: 0, lastAt: null as string | null };
   private readonly log: (s: string) => void;
   private readonly now: () => number;
   private readonly lpCertThresholds: LpCertThresholds;
@@ -470,6 +483,9 @@ export class V22Loop {
         lastEarn: null,
         layoutNote: null,
         positionedCache: null,
+        lastPositioned: null,
+        lastWatchRoundAtMs: 0,
+        lastWatchCandidates: null,
         sweepInflight: false,
         lpCertAlerts: [],
         depthAlerts: [],
@@ -513,8 +529,12 @@ export class V22Loop {
   private async positionedFor(ctx: V22MarketCtx, r: MarketRuntime): Promise<V22Positioned | null> {
     const t = this.now();
     if (r.positionedCache && t - r.positionedCache.at < POSITIONED_TTL_MS) return r.positionedCache.value;
+    this.liqWatchStats.positionedReads++;
     const v = await loadV22Positioned(this.d.conn, ctx, (this.d.anchors ?? parseAccrueAnchors(process.env.KEEPER_V22_ACCRUE_ANCHORS)).get(ctx.market.toBase58()) ?? null, this.d.keeper.publicKey);
-    if (v) r.positionedCache = { at: t, value: v };
+    if (v) {
+      r.positionedCache = { at: t, value: v };
+      r.lastPositioned = { at: t, value: v };
+    }
     return v;
   }
 
@@ -634,8 +654,10 @@ export class V22Loop {
       if (hints > 1) roundCfg.weightBudget = Math.max(6, roundCfg.weightBudget - Math.ceil(((hints - 1) * EXTRA_HINT_ACCRUE_CU) / CU_PER_WEIGHT));
       // J12: every counterparty crank carries the vault-LP tail, so ANY of them may run a matched F1 liquidation
       // (+MATCH_VAULT_LP_EXTRA_CU) even when Stage A flagged nobody: reserve one such liquidation per tx.
-      if (f.liquidate && vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey)) {
-        roundCfg.weightBudget = Math.max(6, roundCfg.weightBudget - Math.ceil(MATCH_VAULT_LP_EXTRA_CU / CU_PER_WEIGHT));
+      // KEEPER_V22_LP_TAIL_ALL only (off = the pre-J12 budget). Sized for a FULL matched liquidation step, not only the match
+      // delta (round-2 finding 9: 175k reserved vs ~380-400k measured): MATCHED_F1_RESERVE_CU.
+      if (f.liquidate && f.lpTailAll && vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey)) {
+        roundCfg.weightBudget = Math.max(6, roundCfg.weightBudget - Math.ceil(MATCHED_F1_RESERVE_CU / CU_PER_WEIGHT));
       }
       const res = await runSettleRound(
         this.sweepDeps(),
@@ -653,6 +675,7 @@ export class V22Loop {
           gapBackoff: r.gapBackoff,
           rent,
           protective,
+          ...(f.lpTailAll ? { lpTailAll: true } : {}),
           liq: f.liquidate
             ? {
                 layout: ctx.layout,
@@ -676,7 +699,7 @@ export class V22Loop {
         const target = useAnchor ?? cp?.pubkey ?? null;
         if (!target) return false;
         // J12: an accrue on a counterparty can liquidate it (F1 follow-on): it carries the bound vault LP, as every round crank does.
-        const backoffLpTail = useAnchor ? null : vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey);
+        const backoffLpTail = useAnchor || !f.lpTailAll ? null : vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey);
         const out = await simulateAndSend(this.execCtx(), [buildObservationCrankIx(this.d.keeper.publicKey, ctx.market, target, crankOracleAccounts(ctx), backoffLpTail)], { job: "backoff-accrue", label: ctx.label, units: MAX_TX_CU });
         if (useAnchor) pairingStats.anchorAccrues++;
         else pairingStats.counterpartyAccrues++;
@@ -815,21 +838,35 @@ export class V22Loop {
       // J12 (devnet J12D 13:40 GMT, 74 slots): the positioned set is cached for POSITIONED_TTL_MS; a position opened after the
       // cache was filled was invisible here (no counterparty -> silent return) until the 30 s cycle. Re-read when the cache is
       // older than LIQ_WATCH_POSITIONED_MAX_AGE_MS (one getProgramAccounts, at most once per KEEPER_V22_LIQ_WATCH_MIN_MS per market).
-      if (r.positionedCache && t - r.positionedCache.at > liqWatchPositionedMaxAgeMs()) {
+      // J12 r3 (round-2 finding 4): the watch reads the positioned set at most once per liqWatchPositionedMaxAgeMs per market,
+      // whoever emptied the cache (every round empties it). Inside the budget it uses the last set read, even if a round has
+      // since nulled the cache; a position opened since then is seen at the next budget tick or by the 30 s cycle.
+      const maxAge = liqWatchPositionedMaxAgeMs();
+      let positioned: V22Positioned | null;
+      if (r.positionedCache && t - r.positionedCache.at <= maxAge) positioned = r.positionedCache.value;
+      else if (r.lastPositioned && t - r.lastPositioned.at < maxAge) positioned = r.lastPositioned.value;
+      else {
         r.positionedCache = null;
-        this.liqWatchStats.positionedReads++;
+        this.liqWatchStats.watchReads++;
+        positioned = await this.positionedFor(ctx, r);
       }
-      const positioned = await this.positionedFor(ctx, r);
       if (!positioned || !positioned.lp || positioned.counterparties.length === 0) return;
       const params = readMarginParams(ctx.data, ctx.layout, ctx.slots);
       if (!params) return;
       let candidates = 0;
+      const candidateSig: string[] = [];
+      let liquidatableNow = false;
       for (const c of positioned.counterparties) {
         if (!c.risk) continue;
         const m = marginOf(c.risk, params);
-        if (atOrBelowMaintenance(m, 0)) this.liqTargets.noteLiquidatable(ctx.marketAddress, ctx.label, c.pubkey.toBase58(), t, "screen");
-        else this.liqTargets.noteHealthy(ctx.marketAddress, c.pubkey.toBase58());
-        if (atOrBelowMaintenance(m, f.liquidatePadBps)) candidates++;
+        if (atOrBelowMaintenance(m, 0)) {
+          liquidatableNow = true;
+          this.liqTargets.noteLiquidatable(ctx.marketAddress, ctx.label, c.pubkey.toBase58(), t, "screen");
+        } else this.liqTargets.noteHealthy(ctx.marketAddress, c.pubkey.toBase58());
+        if (atOrBelowMaintenance(m, f.liquidatePadBps)) {
+          candidates++;
+          candidateSig.push(`${c.pubkey.toBase58()}:${JSON.stringify(m, (_k, v) => (typeof v === "bigint" ? v.toString() : v))}`);
+        }
       }
       // Move of P_last OR of the committed raw target since the last round: P_last walks at <= cap bps/slot, while the
       // target-lag penalty (engine margin) applies the full raw move at once.
@@ -839,12 +876,26 @@ export class V22Loop {
       const moveBps = Math.max(bps(a0?.priceE6), bps(a0?.rawTargetE6));
       const byMove = moveBps * 2 >= f.liquidatePadBps;
       if (candidates === 0 && !byMove) return;
+      // J12 r3 (round-2 finding 4): a counterparty can sit inside the pad without being liquidatable for a long time. Do not
+      // re-run a candidate-only round (no price move) for the same candidates at the same margins inside
+      // LIQ_WATCH_CANDIDATE_REPEAT_MS; a liquidatable account (pad 0), a price move or a margin change always runs.
+      const sig = candidateSig.sort().join("|");
+      if (!byMove && !liquidatableNow && sig === r.lastWatchCandidates && t - r.lastWatchRoundAtMs < LIQ_WATCH_CANDIDATE_REPEAT_MS) {
+        this.liqWatchStats.candidateRepeatsSkipped++;
+        return;
+      }
+      r.lastWatchCandidates = sig;
+      r.lastWatchRoundAtMs = t;
       if (candidates > 0) this.liqWatchStats.byCandidate++;
       else this.liqWatchStats.byMove++;
       this.liqWatchStats.rounds++;
       this.liqWatchStats.lastAt = new Date(t).toISOString();
       this.log(`[v22][liq-watch] ${ctx.label}: committed price moved${byMove ? ` ${moveBps} bps since the last round` : ""}, ${candidates} candidate(s): running the round now`);
-      r.positionedCache = null;
+      // J12 r3: a price move of at least pad/2 re-reads the positioned set in its round (a position opened since the last read
+      // must be seen: round-1 J12D, 74 slots). Such rounds need a genuine committed move each time, and the 2 s check rate
+      // limit still applies. A candidate-only round reuses the set this check just used: no second read for the same check.
+      if (byMove) r.positionedCache = null;
+      else if (!r.positionedCache && r.lastPositioned) r.positionedCache = r.lastPositioned;
       await this.runRoundFor(this.d.conn, entry, false);
     } catch {
       // never breaks the caller
