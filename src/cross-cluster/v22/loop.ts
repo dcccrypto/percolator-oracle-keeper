@@ -34,7 +34,7 @@ import { allJobCounters } from "./exec.ts";
 import type { ExecContext } from "./exec.ts";
 import { crankOracleAccounts, loadV22Market } from "./market.ts";
 import type { V22MarketCtx, V22MarketLoad } from "./market.ts";
-import { loadV22Positioned, parseAccrueAnchors } from "./positioned.ts";
+import { loadV22Positioned, parseAccrueAnchors, positionedFreshness } from "./positioned.ts";
 import { simulateAndSend, simulateOnly } from "./exec.ts";
 import { buildObservationCrankIx } from "../positioned-refresh.ts";
 import { buildLivenessRepairIx, decodeLivenessState, describeRepair, planLivenessRepairs } from "../liveness-repair.ts";
@@ -1194,7 +1194,7 @@ export class V22Loop {
       lastTickAgoMs: this.lastTickAt === null ? null : this.now() - this.lastTickAt,
       d1: this.d1Rollup(),
       pairing: { ...pairingStats },
-      liquidationWatch: { ...this.liqWatchStats, roundTiming: { ...roundTiming }, targets: this.liqTargets.health(this.now()) },
+      liquidationWatch: { ...this.liqWatchStats, roundTiming: { ...roundTiming }, positionedFreshness: { ...positionedFreshness }, targets: this.liqTargets.health(this.now()) },
       jobs: allJobCounters(),
       layoutProblems: Object.fromEntries([...this.layoutProblems].map(([k, v]) => [k, redactErrorText(v, 200)])),
       markets,

@@ -123,8 +123,13 @@ export async function loadV22Positioned(
 ): Promise<V22Positioned | null> {
   try {
     const accts = await fetchMarketPortfolios(conn, ctx.market, ctx.layout.portfolioAccountLen);
+    const fresh = await refreshPortfolioData(conn, accts.map((a) => a.pubkey), ctx.readSlot);
+    for (const a of accts) {
+      const f = sameShape(fresh.get(a.pubkey.toBase58()), a.account.data);
+      if (f && !Buffer.from(f).equals(Buffer.from(a.account.data))) positionedFreshness.changed++;
+    }
     const r = analysePortfolios(
-      accts.map((a) => ({ pubkey: a.pubkey, data: a.account.data })),
+      accts.map((a) => ({ pubkey: a.pubkey, data: sameShape(fresh.get(a.pubkey.toBase58()), a.account.data) ?? a.account.data })),
       { lpPortfolio: ctx.lpPortfolio, portfolioLen: ctx.layout.portfolioAccountLen, keeperOwner, anchorOverride, assetIndices: observationAssetsFor(ctx.marketAddress) },
     );
     if (r.anchorOverrideRejected) console.warn(`[v22] ${ctx.label}: KEEPER_V22_ACCRUE_ANCHORS ignored: ${r.anchorOverrideRejected}`);
@@ -133,6 +138,41 @@ export async function loadV22Positioned(
     console.warn(`[v22] ${ctx.label}: positioned-portfolio discovery failed: ${(err instanceof Error ? err.message : String(err)).slice(0, 120)}`);
     return null;
   }
+}
+
+/**
+ * J12 r3 (devnet 9 Dec, J12C/J12D): getProgramAccounts on the devnet RPC can serve STALE account bytes for ~15-20 s: a position
+ * opened seconds earlier read flat (not positioned) and an account liquidated earlier still read positioned, so rounds refreshed
+ * the wrong portfolio and the new underwater account waited 12-20 s (7 of 65 SLO samples). gPA stays the DISCOVERY step (which
+ * portfolios belong to the market: static), but the bytes that decide "positioned / candidate" are re-read with
+ * getMultipleAccounts (the read the clock keeper uses, current within a slot) at minContextSlot = the market read slot.
+ * Any failure keeps the gPA bytes for that portfolio (the old behaviour). Counted in positionedFreshness.
+ */
+/** The re-read bytes only when they are the same kind of account (length + 8-byte magic) as the gPA bytes; else undefined. */
+function sameShape(fresh: Buffer | undefined, gpa: Buffer | Uint8Array): Buffer | undefined {
+  if (!fresh || fresh.length !== gpa.length || fresh.length < 8) return undefined;
+  for (let i = 0; i < 8; i++) if (fresh[i] !== gpa[i]) return undefined;
+  return fresh;
+}
+export const positionedFreshness = { reads: 0, refreshed: 0, changed: 0, failed: 0 };
+export async function refreshPortfolioData(conn: Connection, keys: ReadonlyArray<PublicKey>, minContextSlot: number): Promise<Map<string, Buffer>> {
+  const out = new Map<string, Buffer>();
+  const c = conn as Partial<Pick<Connection, "getMultipleAccountsInfoAndContext">>;
+  if (keys.length === 0 || typeof c.getMultipleAccountsInfoAndContext !== "function") return out;
+  positionedFreshness.reads++;
+  try {
+    for (let i = 0; i < keys.length; i += 100) {
+      const chunk = keys.slice(i, i + 100);
+      const res = await c.getMultipleAccountsInfoAndContext!([...chunk], { commitment: "processed", ...(minContextSlot > 0 ? { minContextSlot } : {}) });
+      res.value.forEach((info, j) => {
+        if (info && info.data) out.set(chunk[j].toBase58(), info.data as Buffer);
+      });
+    }
+    positionedFreshness.refreshed += out.size;
+  } catch {
+    positionedFreshness.failed++;
+  }
+  return out;
 }
 
 /** KEEPER_V22_ACCRUE_ANCHORS="market:portfolio,market:portfolio". Malformed pairs are ignored. */
