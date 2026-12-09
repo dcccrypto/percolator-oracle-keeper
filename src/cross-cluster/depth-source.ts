@@ -59,6 +59,24 @@ export interface DexDepthPin {
 const isZero = (b: Uint8Array): boolean => b.every((x) => x === 0);
 
 /**
+ * longtail LT-2 (price source == pinned pool). The wrapper's in-transaction open gate and the G8 depth cap read the pool
+ * PINNED on chain (tag 123); the mark this keeper pushes is priced from the registry's `poolAddress`. If those differ for
+ * the pinned asset, the cap and the gate measure one pool while the mark follows another, possibly far thinner, one: a
+ * position sized against the deep pool can be closed at a mark pumped on the thin one (exits are never spot-gated). So a
+ * market whose active pin names a different pool than its price source is never pushed (fail closed: the mark goes
+ * stale and the wrapper's #831 bound refuses opens). Returns the reason, or `null` when the push may proceed (no pin, a
+ * pin for another asset, or the same pool).
+ */
+export function pinnedPoolMismatch(pin: DexDepthPin | null, assetIndex: number, poolAddress: string): string | null {
+  if (!pin || pin.assetIndex !== assetIndex) return null;
+  const pinned = pin.pool.toBase58();
+  if (pinned === poolAddress) return null;
+  return `price pool ${poolAddress || "(none)"} is not the pinned pool ${pinned}: push withheld (LT-2)`;
+}
+
+
+
+/**
  * Decode an ACTIVE `DepthSourceV22`; null for anything else (cleared, wrong header/length/kind/version, unknown flags,
  * non-zero reserved, zero or duplicate keys). Same structural checks as the wrapper's `validate_depth_source`.
  */

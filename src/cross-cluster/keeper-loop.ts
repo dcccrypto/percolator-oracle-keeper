@@ -44,7 +44,7 @@ import type { CrankRefreshHealth } from "./refresh-coordination.ts";
 import { healthFileConfigFromEnv, startHealthFileMirror } from "./health-file.ts";
 import type { SweepHealth } from "./positioned-sweep.ts";
 import { pushDepthEnabled, resolvePushDepth, type PushDepth } from "./push-depth.ts";
-import { DEPTH_SOURCE_ONCHAIN_DEX, DepthSourceCache, pushDepthOnchainEnabled, type DexDepthPin } from "./depth-source.ts";
+import { DEPTH_SOURCE_ONCHAIN_DEX, DepthSourceCache, pinnedPoolMismatch, pushDepthOnchainEnabled, type DexDepthPin } from "./depth-source.ts";
 import { WRAPPER_PROGRAM_ID as DEPTH_WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import {
   DepthSampleWindow,
@@ -1419,12 +1419,12 @@ async function runCycle(
   const quoteReservesUsdE6 = new Map<string, bigint>();
   const pushDepthOn = pushDepthEnabled();
   const pushDepthOnchain = pushDepthOnchainEnabled();
-  if (pushDepthOnchain) {
-    try {
-      await depthSourceCache.refresh(devnetConn, DEPTH_WRAPPER_PROGRAM_ID, registry.markets.map((m) => m.marketAddress));
-    } catch (err) {
-      console.warn(`[loop] depth-source refresh failed (attested path this cycle): ${(err instanceof Error ? err.message : String(err)).slice(0, 100)}`);
-    }
+  // longtail LT-2: pins are read on every cycle the cache is due (one getMultipleAccounts per 5 min), not only with
+  // mode-2 depth on, because the price-source check below needs them whatever the depth mode.
+  try {
+    await depthSourceCache.refresh(devnetConn, DEPTH_WRAPPER_PROGRAM_ID, registry.markets.map((m) => m.marketAddress));
+  } catch (err) {
+    console.warn(`[loop] depth-source refresh failed (attested path this cycle): ${(err instanceof Error ? err.message : String(err)).slice(0, 100)}`);
   }
   try {
     prices = await readAllPoolPricesE6(
@@ -1520,6 +1520,14 @@ async function runCycle(
       stat.lastPriceE6 = fixed;
       lifecycleLedger.recordSource(entry.marketAddress, true, smoothNowMs);
       pushes.push({ key: entry.key, multi: entry.multi, marketAddress: entry.marketAddress, assetIndex: entry.assetIndex, priceE6: fixed, depth: null });
+      continue;
+    }
+    // longtail LT-2: never push a mark priced from a pool other than the one pinned on chain for this asset.
+    const pinMismatch = pinnedPoolMismatch(depthSourceCache.get(entry.marketAddress), entry.assetIndex ?? 0, entry.poolAddress);
+    if (pinMismatch !== null) {
+      stat.totalErrors++;
+      stat.lastErrorMsg = pinMismatch;
+      stat.sourcePriceE6 = 0n;
       continue;
     }
     const rawPriceE6 = prices.get(entry.poolAddress);
