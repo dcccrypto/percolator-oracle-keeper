@@ -239,7 +239,7 @@ describe("J12 r3: in-flight same mark, landed crank reverts", () => {
     assert.equal(commitCrankStats().inFlightSameMark, 1);
   });
 
-  it("LANDED revert at the crank index: commit cooled down, push NOT struck (no SOLO); Custom(22) there is benign", async () => {
+  it("LANDED revert at the crank index (a program code, here 5): commit cooled down, push NOT struck (no SOLO); Custom(22) there is benign", async () => {
     const [m14, m22] = [pk(), pk()];
     setCommitCrankConfig(cfgOf(new Map([[m14.toBase58(), pk()], [m22.toBase58(), pk()]])));
     let statuses: unknown[] = [];
@@ -248,13 +248,47 @@ describe("J12 r3: in-flight same mark, landed crank reverts", () => {
     assert.equal(f.sent.length, 2);
     const order = f.sent.map((raw) => wrapperIxs(raw)[0].keys[1].pubkey.toBase58());
     // ix 0 = ComputeBudget, 1 = push, 2 = crank
-    statuses = order.map((mk) => ({ err: { InstructionError: [2, { Custom: mk === m14.toBase58() ? 14 : 22 }] } }));
+    statuses = order.map((mk) => ({ err: { InstructionError: [2, { Custom: mk === m14.toBase58() ? 5 : 22 }] } }));
     for (let i = 0; i < 3; i++) await reconcilePushOutcomes(f.conn as never, Date.now() + 5_000 + i);
     assert.equal(commitCrankStats().landedReverts, 1);
     assert.equal(commitCrankStats().landedNonProgress, 1);
-    assert.equal(commitPortfolioFor(m14.toBase58(), 0), null, "14 at the crank: commit cooled down");
+    assert.equal(commitPortfolioFor(m14.toBase58(), 0), null, "a program code at the crank: commit cooled down");
     assert.ok(commitPortfolioFor(m22.toBase58(), 0), "22 at the crank: no cooldown");
     assert.deepEqual(getSoloMarkets(), [], "never a push strike");
+  });
+
+  it("a single LANDED Custom(14) at the crank is a same-slot race: no cooldown; a second one within 30 s cools the commit down", async () => {
+    const m = pk();
+    setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), pk()]])));
+    const f = fakeConn(() => ({ err: null, slot: 1 }), () => [{ err: { InstructionError: [2, { Custom: 14 }] } }]);
+    const keeper = Keypair.generate();
+    await pushAuthMarkBatch(f.conn as never, keeper, [input(m)], 100n, BLOCKHASH, false);
+    await reconcilePushOutcomes(f.conn as never, Date.now() + 5_000);
+    assert.equal(commitCrankStats().landedSameSlot, 1);
+    assert.ok(commitPortfolioFor(m.toBase58(), 0), "one race: the next push carries its crank");
+    await pushAuthMarkBatch(f.conn as never, keeper, [input(m)], 101n, BLOCKHASH, false);
+    await reconcilePushOutcomes(f.conn as never, Date.now() + 10_000);
+    assert.equal(commitPortfolioFor(m.toBase58(), 0, Date.now() + 10_000), null, "a repeat within 30 s: cooled down");
+  });
+
+  it("a CHANGED mark pushed without its crank because of a cooldown wakes the clock keeper; a same-mark heartbeat does not", async () => {
+    const m = pk();
+    setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), pk()]])));
+    const wakes: number[] = [];
+    setClockKeeperWakeForTests((ms) => wakes.push(ms));
+    try {
+      // first cycle: refused twice (initial + later-slot retry) -> cooldown, push alone, one wake (commitDropped)
+      const f = fakeConn((pushes, cranks, cfg) => (cranks.length > 0 ? { err: crank14(pushes), slot: cfg?.minContextSlot ?? 50 } : { err: null, slot: 50 }));
+      const keeper = Keypair.generate();
+      await pushAuthMarkBatch(f.conn as never, keeper, [input(m, 3_000_000n)], 100n, BLOCKHASH, false);
+      assert.deepEqual(wakes, [800]);
+      // second cycle inside the cooldown, new mark: no crank, and the clock keeper is woken again
+      await pushAuthMarkBatch(f.conn as never, keeper, [input(m, 3_000_500n)], 101n, BLOCKHASH, false);
+      assert.equal(wrapperIxs(f.sent.at(-1)!).length, 1);
+      assert.deepEqual(wakes, [800, 800]);
+    } finally {
+      setClockKeeperWakeForTests(null);
+    }
   });
 
   it("control: a LANDED revert at the PUSH index is still a push revert (not a commit note)", async () => {

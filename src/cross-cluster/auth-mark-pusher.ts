@@ -86,6 +86,7 @@ import {
   buildCommitCrankIx,
   COMMIT_CRANK_CU,
   COMMIT_CRANK_NON_PROGRESS,
+  commitCooledDown,
   commitPortfolioFor,
   decodeCommitView,
   failingCommitCrank,
@@ -1331,6 +1332,8 @@ export async function pushAuthMarkBatch(
   }
   const terminalMarkets = [...terminal];
   const pushable: AuthMarkPushItem[] = [];
+  /** J12 r3: markets whose CHANGED mark goes without a crank this cycle because their commit is cooled down. */
+  const cooledDownChanged = new Set<string>();
   const missingGeneration: string[] = [];
   const supersededKeys: string[] = [];
   for (const p of eligible) {
@@ -1360,6 +1363,8 @@ export async function pushAuthMarkBatch(
     // Round 3: also skip when OUR in-flight push of the same mark (not yet visible on chain) will commit it.
     const sameMark = (fields.committedTarget !== undefined && fields.committedTarget === markE6) || sameMarkInFlight(p.marketAddress, markE6);
     const commit = sameMark ? undefined : (commitPortfolioFor(p.marketAddress, p.assetIndex) ?? undefined);
+    // A changed mark pushed without its crank because the market's commit is cooled down: wake the clock keeper after the send.
+    if (!sameMark && !commit && p.assetIndex === 0 && commitCooledDown(p.marketAddress)) cooledDownChanged.add(p.marketAddress);
     pushable.push({ ...p, dex, marketId: fields.marketId, observationSequence: fields.observationSequence, lotExp: fields.lotExp, markE6, commit });
   }
   if (supersededKeys.length > 0) {
@@ -1532,7 +1537,7 @@ export async function pushAuthMarkBatch(
       });
       for (const p of chunk) if (p.commit) noteCommitMarkSent(p.marketAddress, p.markE6);
       // A market whose commit crank was given up this cycle: the clock keeper commits it on its next read (~1 slot after landing).
-      if (chunk.some((p) => commitDropped.has(p.marketAddress))) requestClockKeeperTick(COMMIT_FALLBACK_TICK_MS);
+      if (chunk.some((p) => commitDropped.has(p.marketAddress) || cooledDownChanged.has(p.marketAddress))) requestClockKeeperTick(COMMIT_FALLBACK_TICK_MS);
       if (inFlightPushes.length > MAX_IN_FLIGHT_PUSHES) inFlightPushes.splice(0, inFlightPushes.length - MAX_IN_FLIGHT_PUSHES);
       for (const p of chunk) {
         pushedMarkets.push(p.marketAddress);

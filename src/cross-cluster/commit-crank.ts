@@ -85,7 +85,11 @@ export function commitCrankConfigFromEnv(env: NodeJS.ProcessEnv, dryRun: boolean
 let active: CommitCrankConfig | null = null;
 const cooldownUntil = new Map<string, number>();
 const refusalStrikes = new Map<string, number>();
-const commitStats = { appended: 0, refused: 0, cooledDown: 0, nonProgress: 0, sameSlotRetried: 0, sameSlotRetryOk: 0, inFlightSameMark: 0, landedReverts: 0, landedNonProgress: 0 };
+const commitStats = { appended: 0, refused: 0, cooledDown: 0, nonProgress: 0, sameSlotRetried: 0, sameSlotRetryOk: 0, inFlightSameMark: 0, landedReverts: 0, landedNonProgress: 0, landedSameSlot: 0 };
+/** market -> when its last LANDED Custom(14) (same-slot race) was seen. */
+const lastLandedSameSlot = new Map<string, number>();
+/** Engine InvalidConfig: on a commit crank, a second target change in the same slot (see noteSameSlotRetry). */
+export const COMMIT_CRANK_SAME_SLOT = 14;
 /** market -> the mark of our last push that carried (or was meant to carry) a commit, and when it was sent. */
 const lastSentCommitMark = new Map<string, { mark: bigint; atMs: number }>();
 /** Wakes the clock keeper early (registered by ClockKeeper.run); null when no clock keeper runs. */
@@ -111,6 +115,8 @@ export function resetCommitCrankState(): void {
   commitStats.inFlightSameMark = 0;
   commitStats.landedReverts = 0;
   commitStats.landedNonProgress = 0;
+  commitStats.landedSameSlot = 0;
+  lastLandedSameSlot.clear();
   lastSentCommitMark.clear();
   clockKeeperWake = null;
 }
@@ -161,6 +167,16 @@ export function noteCommitCrankLandedRevert(marketAddress: string, err: unknown,
     return;
   }
   commitStats.landedReverts++;
+  // A LANDED Custom(14) is a same-slot race (another commit of this market landed in the same slot first): the next push retries
+  // normally. Only a repeat within 30 s cools the market's commit down (a persistent cause must not keep costing pushes).
+  if (instructionErrorCode(err) === COMMIT_CRANK_SAME_SLOT) {
+    const prev = lastLandedSameSlot.get(marketAddress);
+    lastLandedSameSlot.set(marketAddress, nowMs);
+    if (prev === undefined || nowMs - prev > 30_000) {
+      commitStats.landedSameSlot++;
+      return;
+    }
+  }
   noteCommitCrankRefused(marketAddress, err, nowMs, null, "landed");
 }
 
@@ -221,6 +237,12 @@ export function noteCommitCrankRefused(
     `[commit-crank] ${marketAddress.slice(0, 8)}… commit crank refused ${where === "landed" ? "on chain (landed revert, this market's push only)" : "in preflight"} (${JSON.stringify(err).slice(0, 100)}) — ` +
       `pushing without it for ${Math.round(ms / 1000)} s (strike ${strikes}); the clock keeper keeps committing meanwhile${tail ? ` | logs: ${tail}` : ""}`,
   );
+}
+
+/** True while this market's commit crank is cooled down (its pushes go without a crank; the clock keeper commits them). */
+export function commitCooledDown(marketAddress: string, nowMs: number = Date.now()): boolean {
+  if (!active || !active.commitOnPush || !active.anchors.has(marketAddress)) return false;
+  return (cooldownUntil.get(marketAddress) ?? 0) > nowMs;
 }
 
 /** A commit crank went out clean for this market: its refusal ladder resets. */
