@@ -104,8 +104,11 @@ describe("J12 r1: pusher commit crank never costs a push", () => {
     setCommitCrankConfig(cfgOf(new Map([[same.toBase58(), pk()], [diff.toBase58(), pk()]])));
     const f = fakeConn();
     await pushAuthMarkBatch(f.conn as never, Keypair.generate(), [inputAt(same, TARGET), inputAt(diff, TARGET + 5n)], 100n, BLOCKHASH, false);
-    assert.deepEqual(f.sims[0].cranks, [diff.toBase58()]);
-    assert.equal(wrapperIxs(f.sent[0]).length, 3);
+    // Round 3: the commit-carrying push goes in its own tx; the same-mark push batches alone, with no crank.
+    assert.deepEqual(f.sims.flatMap((x) => x.cranks), [diff.toBase58()]);
+    assert.equal(f.sent.length, 2);
+    const shapes = f.sent.map((raw) => wrapperIxs(raw).map((i) => (i.data[0] === 63 ? "push" : "crank")).join("+"));
+    assert.deepEqual(shapes.sort(), ["push", "push+crank"]);
   });
 
   it("preflight simulate THROWS: the push goes out, with no commit crank", async () => {

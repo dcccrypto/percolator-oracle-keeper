@@ -102,10 +102,12 @@ export type AlertKind =
   // J12 (commit-crank.ts, v22/liq-target-watch.ts): a pushed mark left uncommitted, the engine clock behind the chain, a liquidatable account left unliquidated.
   | "commit-lag"
   | "engine-clock-lag"
-  | "liquidation-target-stale";
+  | "liquidation-target-stale"
+  // J12 round 3: the clock keeper loop has not started a tick for its stall window.
+  | "clock-keeper-stalled";
 
 /** J12 alert kinds delivered to the log + /health only (never webhook / Telegram) unless KEEPER_J12_ALERTS_EXTERNAL=on. */
-export const OPS_ONLY_ALERT_KINDS: ReadonlySet<AlertKind> = new Set<AlertKind>(["commit-lag", "engine-clock-lag", "liquidation-target-stale"]);
+export const OPS_ONLY_ALERT_KINDS: ReadonlySet<AlertKind> = new Set<AlertKind>(["commit-lag", "engine-clock-lag", "liquidation-target-stale", "clock-keeper-stalled"]);
 
 export interface Alert {
   kind: AlertKind;

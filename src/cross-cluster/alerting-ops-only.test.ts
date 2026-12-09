@@ -23,14 +23,14 @@ function sinkWith() {
   return { sink, posts, logs };
 }
 const mk = (kind: Alert["kind"]): Alert => ({ kind, severity: "critical", subject: "J12A", message: `${kind} test` });
-const J12_KINDS: Alert["kind"][] = ["commit-lag", "engine-clock-lag", "liquidation-target-stale"];
+const J12_KINDS: Alert["kind"][] = ["commit-lag", "engine-clock-lag", "liquidation-target-stale", "clock-keeper-stalled"];
 
 afterEach(() => {
   delete process.env.KEEPER_J12_ALERTS_EXTERNAL;
 });
 
 describe("J12 ops-only alerts", () => {
-  it("the ops-only set is exactly the three J12 kinds", () => {
+  it("the ops-only set is exactly the four J12 kinds (round 3 adds clock-keeper-stalled)", () => {
     assert.deepEqual([...OPS_ONLY_ALERT_KINDS].sort(), [...J12_KINDS].sort());
   });
 

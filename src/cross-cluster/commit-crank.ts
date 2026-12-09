@@ -85,7 +85,11 @@ export function commitCrankConfigFromEnv(env: NodeJS.ProcessEnv, dryRun: boolean
 let active: CommitCrankConfig | null = null;
 const cooldownUntil = new Map<string, number>();
 const refusalStrikes = new Map<string, number>();
-const commitStats = { appended: 0, refused: 0, cooledDown: 0, nonProgress: 0 };
+const commitStats = { appended: 0, refused: 0, cooledDown: 0, nonProgress: 0, sameSlotRetried: 0, sameSlotRetryOk: 0, inFlightSameMark: 0, landedReverts: 0, landedNonProgress: 0 };
+/** market -> the mark of our last push that carried (or was meant to carry) a commit, and when it was sent. */
+const lastSentCommitMark = new Map<string, { mark: bigint; atMs: number }>();
+/** Wakes the clock keeper early (registered by ClockKeeper.run); null when no clock keeper runs. */
+let clockKeeperWake: ((delayMs: number) => void) | null = null;
 
 /** Install (or clear, with null) the commit-on-push config. Called once at boot. */
 export function setCommitCrankConfig(cfg: CommitCrankConfig | null): void {
@@ -102,6 +106,76 @@ export function resetCommitCrankState(): void {
   commitStats.refused = 0;
   commitStats.cooledDown = 0;
   commitStats.nonProgress = 0;
+  commitStats.sameSlotRetried = 0;
+  commitStats.sameSlotRetryOk = 0;
+  commitStats.inFlightSameMark = 0;
+  commitStats.landedReverts = 0;
+  commitStats.landedNonProgress = 0;
+  lastSentCommitMark.clear();
+  clockKeeperWake = null;
+}
+
+/** Tests / health. */
+export function commitCrankStats(): Readonly<typeof commitStats> {
+  return { ...commitStats };
+}
+
+/**
+ * ROUND 3 ROOT CAUSE (devnet 9 Dec, reproduced by simulation on the live markets): the engine commits only ONE target change
+ * per market per slot. A second push + crank of a different mark in the slot where this market's previous commit landed is
+ * refused with Custom(14) (sims: pc / cpc / ppc pass; pcpc / cpcpc / ppcpc fail 14 at the second commit). The keeper's
+ * preflight simulates on the RPC's `confirmed` bank, which ~1.5 s after the previous push is often exactly the slot that push
+ * landed in, so the preflight refused a crank that would have landed clean a few slots later. The pusher therefore re-simulates
+ * a refused commit once on a LATER slot (`minContextSlot` = refused slot + 1) before giving the crank up.
+ */
+export function noteSameSlotRetry(ok: boolean): void {
+  commitStats.sameSlotRetried++;
+  if (ok) commitStats.sameSlotRetryOk++;
+}
+
+/** A commit-carrying push of `mark` for `market` was sent now. */
+export function noteCommitMarkSent(marketAddress: string, mark: bigint, nowMs: number = Date.now()): void {
+  lastSentCommitMark.set(marketAddress, { mark, atMs: nowMs });
+}
+
+/**
+ * True when our own push of the SAME mark for this market was sent less than `withinMs` ago and may still be in flight: its
+ * commit (or the clock keeper) commits that mark, so a second crank could only answer Custom(22) and revert this push.
+ * The chain read alone (committedTarget) cannot see an in-flight push (round-2 finding, auth-mark-pusher same-mark skip).
+ */
+export function sameMarkInFlight(marketAddress: string, mark: bigint, nowMs: number = Date.now(), withinMs: number = 4_000): boolean {
+  const l = lastSentCommitMark.get(marketAddress);
+  const hit = l !== undefined && l.mark === mark && nowMs - l.atMs < withinMs;
+  if (hit) commitStats.inFlightSameMark++;
+  return hit;
+}
+
+/**
+ * A push tx of ours LANDED and reverted at a COMMIT-crank index (not at a push). Each commit-carrying push goes in its own tx
+ * (round 3), so only this market's push was lost; the next cycle re-pushes it. Custom(22) is a benign duplicate commit; any
+ * other code cools the market's commit crank down like a preflight refusal. Never a push quarantine strike.
+ */
+export function noteCommitCrankLandedRevert(marketAddress: string, err: unknown, nowMs: number = Date.now()): void {
+  if (instructionErrorCode(err) === COMMIT_CRANK_NON_PROGRESS) {
+    commitStats.landedNonProgress++;
+    return;
+  }
+  commitStats.landedReverts++;
+  noteCommitCrankRefused(marketAddress, err, nowMs, null, "landed");
+}
+
+/** Tests: observe wake requests. */
+export function setClockKeeperWakeForTests(f: ((delayMs: number) => void) | null): void {
+  clockKeeperWake = f;
+}
+
+/** Ask the clock keeper to run a tick in `delayMs` (a push went out without its commit crank). No-op without a clock keeper. */
+export function requestClockKeeperTick(delayMs: number): void {
+  try {
+    clockKeeperWake?.(delayMs);
+  } catch {
+    // never affects the push path
+  }
 }
 
 /**
@@ -129,7 +203,13 @@ export function commitPortfolioFor(marketAddress: string, assetIndex: number, no
  * commit: a rare refusal (devnet 9 Dec: Custom(14) about 1 in 500 pushes) costs one heartbeat, not five minutes. The refusal
  * line carries the simulation's last logs so the cause can be read.
  */
-export function noteCommitCrankRefused(marketAddress: string, err: unknown, nowMs: number = Date.now(), logs?: ReadonlyArray<string> | null): void {
+export function noteCommitCrankRefused(
+  marketAddress: string,
+  err: unknown,
+  nowMs: number = Date.now(),
+  logs?: ReadonlyArray<string> | null,
+  where: "preflight" | "landed" = "preflight",
+): void {
   commitStats.refused++;
   const cap = active?.commitCooldownMs ?? 5 * 60_000;
   const strikes = (refusalStrikes.get(marketAddress) ?? 0) + 1;
@@ -138,7 +218,7 @@ export function noteCommitCrankRefused(marketAddress: string, err: unknown, nowM
   cooldownUntil.set(marketAddress, nowMs + ms);
   const tail = (logs ?? []).filter((l) => !/invoke|success|consumed/.test(l)).slice(-4).join(" | ").slice(0, 300);
   console.warn(
-    `[commit-crank] ${marketAddress.slice(0, 8)}… commit crank refused in preflight (${JSON.stringify(err).slice(0, 100)}) — ` +
+    `[commit-crank] ${marketAddress.slice(0, 8)}… commit crank refused ${where === "landed" ? "on chain (landed revert, this market's push only)" : "in preflight"} (${JSON.stringify(err).slice(0, 100)}) — ` +
       `pushing without it for ${Math.round(ms / 1000)} s (strike ${strikes}); the clock keeper keeps committing meanwhile${tail ? ` | logs: ${tail}` : ""}`,
   );
 }
@@ -301,6 +381,9 @@ export interface ClockKeeperDeps {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   log?: (s: string) => void;
+  /** Tests: override the tick timeout / stall window (defaults below). */
+  tickTimeoutMs?: number;
+  stallMs?: number;
 }
 
 export interface MarketLagRecord {
@@ -452,11 +535,86 @@ export class ClockKeeper {
     }
   }
 
+  /** A tick that has not finished in this long is abandoned as failed (round-2 finding 6: a hung RPC call must not stall the loop silently). */
+  tickTimeoutMs(): number {
+    return this.d.tickTimeoutMs ?? Math.max(10_000, 5 * this.cfg.tickMs);
+  }
+
+  /** No tick has STARTED for this long: the loop itself is stuck (blocked event loop, a sleep that never returns). */
+  stallMs(): number {
+    return this.d.stallMs ?? Math.max(15_000, 8 * this.cfg.tickMs);
+  }
+
+  private wakeResolve: (() => void) | null = null;
+
+  /** Cut the current sleep short after `delayMs` (a push went out without its commit). Never cuts a failure backoff short. */
+  wake(delayMs: number): void {
+    const r = this.wakeResolve;
+    if (!r || this.tickBackoffMs > 0) return;
+    const t = setTimeout(() => {
+      if (this.wakeResolve === r) r();
+    }, Math.max(0, delayMs));
+    (t as { unref?: () => void }).unref?.();
+  }
+
+  private nap(ms: number): Promise<void> {
+    return new Promise<void>((res) => {
+      let done = false;
+      const fin = () => {
+        if (done) return;
+        done = true;
+        if (this.wakeResolve === fin) this.wakeResolve = null;
+        res();
+      };
+      this.wakeResolve = fin;
+      void this.sleep(ms).then(fin, fin);
+    });
+  }
+
+  /**
+   * The stall alert (ops channel): raised when no tick has started for stallMs(), cleared when ticks resume. Checked from a
+   * timer independent of the loop, so a loop that is stuck still raises it. Exposed for tests.
+   */
+  async checkStall(): Promise<boolean> {
+    const since = this.lastTickStartMs;
+    const stalled = since !== null && this.now() - since > this.stallMs();
+    const alerts: Alert[] = stalled
+      ? [
+          {
+            kind: "clock-keeper-stalled",
+            severity: "critical",
+            subject: "clock-keeper",
+            message: `no clock-keeper tick has started for ${Math.round((this.now() - since!) / 1000)} s (threshold ${Math.round(this.stallMs() / 1000)} s); commits fall back to the 30 s crank loop`,
+            data: { sinceMs: this.now() - since! },
+          },
+        ]
+      : [];
+    try {
+      if (this.d.sink) await this.d.sink.reconcile("clock-keeper-stall", alerts);
+    } catch {
+      // observability only
+    }
+    return stalled;
+  }
+
   /** Supervised forever-loop: a failing tick backs off 2 s .. 60 s (rate limits included); the loop never exits until stop(). */
   async run(): Promise<void> {
+    clockKeeperWake = (ms) => this.wake(ms);
+    const stallTimer = setInterval(() => void this.checkStall(), Math.max(2_000, this.cfg.tickMs));
+    (stallTimer as { unref?: () => void }).unref?.();
     while (!this.stopped) {
       try {
-        await this.tick();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            this.tick(),
+            new Promise<never>((_, rej) => {
+              timer = setTimeout(() => rej(new Error(`tick timed out after ${this.tickTimeoutMs() / 1000} s`)), this.tickTimeoutMs());
+            }),
+          ]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
         this.tickBackoffMs = 0;
         this.stats.lastError = null;
       } catch (err) {
@@ -465,12 +623,15 @@ export class ClockKeeper {
         this.tickBackoffMs = Math.min(Math.max(2_000, this.tickBackoffMs * 2), 60_000);
         this.log(`[clock-keeper] tick failed${isRateLimited(err) ? " (rate limited)" : ""}: ${this.stats.lastError} — next try in ${this.tickBackoffMs / 1000} s`);
       }
-      await this.sleep(Math.max(this.cfg.tickMs, this.tickBackoffMs));
+      await this.nap(Math.max(this.cfg.tickMs, this.tickBackoffMs));
     }
+    clearInterval(stallTimer);
+    if (clockKeeperWake) clockKeeperWake = null;
   }
 
   stop(): void {
     this.stopped = true;
+    this.wakeResolve?.();
   }
 
   /** /health `commitCrank` block. */

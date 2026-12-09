@@ -90,7 +90,7 @@ const input = (m: PublicKey) => ({ marketAddress: m.toBase58(), assetIndex: 0, p
 describe("pushAuthMarkBatch with commit-on-push", () => {
   beforeEach(() => resetCommitCrankState());
 
-  it("sent tx = pushes FIRST, then one PermissionlessCrank per anchored market on that market's anchor; unanchored markets get none", async () => {
+  it("round 3: each anchored market's push goes in its OWN tx [push, its crank]; unanchored markets batch with no crank", async () => {
     const [m1, m2, m3] = [pk(), pk(), pk()];
     const [a1, a3] = [pk(), pk()];
     setCommitCrankConfig(cfgOf(new Map([[m1.toBase58(), a1], [m3.toBase58(), a3]])));
@@ -98,23 +98,21 @@ describe("pushAuthMarkBatch with commit-on-push", () => {
     const { conn, sent } = fakeConn();
     const res = await pushAuthMarkBatch(conn as never, keeper, [m1, m2, m3].map(input), 100n, BLOCKHASH, false);
     assert.equal(res.count, 3);
-    assert.equal(sent.length, 1, "one tx");
-    const ixs = wrapperIxs(sent[0]);
-    assert.equal(ixs.length, 5, "3 pushes + 2 cranks (m2 has no anchor)");
-    assert.deepEqual(ixs.slice(0, 3).map((i) => i.data[0]), [63, 63, 63], "pushes first");
-    assert.deepEqual(ixs.slice(0, 3).map((i) => i.keys[1].pubkey.toBase58()), [m1, m2, m3].map((m) => m.toBase58()));
-    const cranks = ixs.slice(3);
-    assert.ok(cranks.every((i) => i.data[0] !== 63), "the tail is not push ixs");
-    for (const [c, m, a] of [[cranks[0], m1, a1], [cranks[1], m3, a3]] as const) {
+    assert.equal(sent.length, 3, "m2 (no anchor) batched, m1 and m3 each alone");
+    const byPush = new Map(sent.map((raw) => [wrapperIxs(raw)[0].keys[1].pubkey.toBase58(), raw]));
+    assert.equal(wrapperIxs(byPush.get(m2.toBase58())!).length, 1, "unanchored: push only");
+    for (const [m, a] of [[m1, a1], [m3, a3]] as const) {
+      const raw = byPush.get(m.toBase58())!;
+      const ixs = wrapperIxs(raw);
+      assert.equal(ixs.length, 2, "push + its own crank, nothing else");
+      assert.equal(ixs[0].data[0], 63, "push first");
       const want = buildCommitCrankIx(keeper.publicKey, m, a);
-      assert.equal(Buffer.from(c.data).toString("hex"), Buffer.from(want.data).toString("hex"));
-      assert.deepEqual(c.keys.map((k) => k.pubkey.toBase58()), want.keys.map((k) => k.pubkey.toBase58()));
+      assert.equal(Buffer.from(ixs[1].data).toString("hex"), Buffer.from(want.data).toString("hex"));
+      assert.deepEqual(ixs[1].keys.map((k) => k.pubkey.toBase58()), want.keys.map((k) => k.pubkey.toBase58()));
+      const tx = Transaction.from(raw);
+      assert.ok(tx.instructions[0].programId.equals(ComputeBudgetProgram.programId));
+      assert.equal(tx.instructions[0].data.readUInt32LE(1), 200_000 + 60_000, "CU: one push + one crank");
     }
-    // ComputeBudget first, with the extra CU for the cranks
-    const tx = Transaction.from(sent[0]);
-    assert.ok(tx.instructions[0].programId.equals(ComputeBudgetProgram.programId));
-    const units = tx.instructions[0].data.readUInt32LE(1);
-    assert.equal(units, 200_000 * 3 + 60_000 * 2);
   });
 
   it("asset index != 0 gets no crank; asset 0 gets exactly one", async () => {
@@ -153,9 +151,14 @@ describe("pushAuthMarkBatch with commit-on-push", () => {
     assert.ok(wrapperIxs(none).every((i) => i.data[0] === 63));
     assert.equal(Transaction.from(none).instructions[0].data.readUInt32LE(1), 400_000, "CU limit unchanged: 200k per push");
     // control: the flag ON run differs
-    const on = await run(cfgOf(anchors));
-    assert.notDeepEqual(shape(on), shape(none));
-    assert.equal(wrapperIxs(on).length, 4);
+    // control: the flag ON run differs (round 3: two txs, each [push, crank])
+    resetCommitCrankState();
+    setCommitCrankConfig(cfgOf(anchors));
+    const fOn = fakeConn();
+    await pushAuthMarkBatch(fOn.conn as never, keeper, [m1, m2].map(input), 100n, BLOCKHASH, false);
+    assert.equal(fOn.sent.length, 2);
+    assert.notDeepEqual(shape(fOn.sent[0]), shape(none));
+    assert.deepEqual(fOn.sent.map((raw) => wrapperIxs(raw).length), [2, 2]);
   });
 
   it("preflight error at a CRANK index: push still goes out without that crank, market cooled down, no quarantine strike", async () => {
@@ -175,12 +178,14 @@ describe("pushAuthMarkBatch with commit-on-push", () => {
       assert.equal(res.count, 2, "both pushes land");
       assert.deepEqual(new Set(res.pushedMarkets), new Set([good.toBase58(), bad.toBase58()]));
       assert.deepEqual(res.skippedMarkets, []);
-      assert.equal(f.sent.length, 1);
-      const ixs = wrapperIxs(f.sent[0]);
-      assert.equal(ixs.length, 3, "2 pushes + only the good market's crank");
-      const crankKeys = ixs.slice(2)[0].keys.map((k) => k.pubkey.toBase58());
-      assert.ok(crankKeys.includes(ag.toBase58()));
-      assert.ok(!ixs.some((i, n) => n >= 2 && i.keys.some((k) => k.pubkey.equals(ab))), "bad market's crank dropped");
+      assert.equal(f.sent.length, 2, "round 3: one tx per commit-carrying market");
+      const byPush = new Map(f.sent.map((raw) => [wrapperIxs(raw)[0].keys[1].pubkey.toBase58(), wrapperIxs(raw)]));
+      const gi = byPush.get(good.toBase58())!;
+      assert.equal(gi.length, 2, "good: push + its crank");
+      assert.ok(gi[1].keys.some((k) => k.pubkey.equals(ag)));
+      const bi = byPush.get(bad.toBase58())!;
+      assert.equal(bi.length, 1, "bad: push only, its crank dropped");
+      assert.equal(bi[0].data[0], 63);
       assert.equal(commitPortfolioFor(bad.toBase58(), 0), null, "cooled down");
       assert.ok(commitPortfolioFor(good.toBase58(), 0), "the healthy market is not cooled down");
       assert.ok(!getQuarantinedMarkets().includes(bad.toBase58()), "a refused crank is not a push strike");
@@ -200,9 +205,9 @@ describe("pushAuthMarkBatch with commit-on-push", () => {
     const f = fakeConn(nonProgress);
     const res = await pushAuthMarkBatch(f.conn as never, Keypair.generate(), [good, cur].map(input), 300n, BLOCKHASH, false);
     assert.equal(res.count, 2, "both pushes land");
-    const ixs = wrapperIxs(f.sent[0]);
-    assert.equal(ixs.length, 3, "2 pushes + only the good market's crank this tx");
-    assert.ok(!ixs.some((i, n) => n >= 2 && i.keys.some((k) => k.pubkey.equals(ac))), "the already-current market's crank dropped this tx");
+    const byPush = new Map(f.sent.map((raw) => [wrapperIxs(raw)[0].keys[1].pubkey.toBase58(), wrapperIxs(raw)]));
+    assert.equal(byPush.get(good.toBase58())!.length, 2, "good: push + its crank");
+    assert.equal(byPush.get(cur.toBase58())!.length, 1, "the already-current market's crank dropped this tx");
     // NEGATIVE CONTROL vs the Custom(5) case above: 22 is benign, so the market is NOT cooled down
     assert.ok(commitPortfolioFor(cur.toBase58(), 0), "no cooldown after a non-progress answer");
     assert.ok(!getQuarantinedMarkets().includes(cur.toBase58()));
