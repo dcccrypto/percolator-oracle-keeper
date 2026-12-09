@@ -183,12 +183,12 @@ test("LT-2 cold start: short (failed) read stays unknown too", async () => {
   assert.equal(lt2PushDecision(cache.pinState(market), 0, rk().toBase58(), "pumpswap").push, false);
 });
 
-test("LT-2 cold start: unpinnable dex types (meteora-dlmm, raydium-clmm, fixed/undefined) still push", async () => {
+test("LT-2 cold start: the pin belongs to the market, not the price venue, so ANY dex type is withheld while unknown", async () => {
   const market = rk().toBase58();
   const cache = new DepthSourceCache(60_000, () => 0);
   await cache.refresh(throwingConn, WRAPPER_PROGRAM_ID, [market]).catch(() => undefined);
-  for (const dex of ["meteora-dlmm", "raydium-clmm", "", undefined]) {
-    assert.deepEqual(lt2PushDecision(cache.pinState(market), 0, rk().toBase58(), dex), { push: true }, String(dex));
+  for (const dex of ["meteora-dlmm", "raydium-clmm", "pumpswap", "", undefined]) {
+    assert.deepEqual(lt2PushDecision(cache.pinState(market), 0, rk().toBase58(), dex), { push: false, reason: "pin state unknown (LT-2)" }, String(dex));
   }
 });
 

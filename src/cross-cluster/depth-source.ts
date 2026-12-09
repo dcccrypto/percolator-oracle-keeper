@@ -93,7 +93,11 @@ export function isPinnableDexType(dexType: string | undefined): boolean {
  */
 export function lt2PushDecision(state: PinState, assetIndex: number, poolAddress: string, dexType?: string): { push: true } | { push: false; reason: string } {
   if (state.kind === "unknown") {
-    return isPinnableDexType(dexType) ? { push: false, reason: "pin state unknown (LT-2)" } : { push: true };
+    // A tag-123 pin belongs to the market asset, not to the keeper's price venue, so ANY market can be
+    // pinned: an unknown pin state withholds every market until its first definitive read (retried
+    // every cycle; only a keeper cold start with a failing depth_src read is affected).
+    void dexType;
+    return { push: false, reason: "pin state unknown (LT-2)" };
   }
   if (state.kind === "none" || state.assetIndex !== assetIndex || state.pool === poolAddress) return { push: true };
   return { push: false, reason: `price pool ${poolAddress || "(none)"} is not the pinned pool ${state.pool}: push withheld (LT-2)` };
