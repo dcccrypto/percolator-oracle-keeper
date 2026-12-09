@@ -69,9 +69,9 @@ describe("J12: bound vault LP tail on plain counterparty refreshes (no Stage-A c
     assert.equal(r.candidates.size, 0);
   });
 
-  it("vault LP bound + no candidate: every non-observing counterparty refresh has 4 accounts, the LP LAST; the LP/observation crank has 3", async () => {
+  it("with KEEPER_V22_LP_TAIL_ALL on, vault LP bound + no candidate: every non-observing counterparty refresh has 4 accounts, the LP LAST; the LP/observation crank has 3", async () => {
     const f = fakeExecConn();
-    const r = await run(f, { liq: { ...LIQ, vaultLpCounterparty: LP } });
+    const r = await run(f, { lpTailAll: true, liq: { ...LIQ, vaultLpCounterparty: LP } });
     assert.equal(r.liq.length, 0, "no liquidation attempt: nobody was a candidate");
     const all = cranks(f);
     assert.ok(all.length >= 2);
@@ -89,8 +89,8 @@ describe("J12: bound vault LP tail on plain counterparty refreshes (no Stage-A c
     for (const c of all) if (c.ks.length === 4) assert.ok(cpKeys.has(c.portfolio), "only counterparty refreshes carry the tail");
   });
 
-  it("the accrue/observation crank has no tail; every refresh behind it does", async () => {
-    const ixs = buildSweepTxIxs(key(1), MARKET, { accrue: "lp", accrueTarget: LP, refresh: [entry(3), entry(4)], vaultLpCounterparty: LP });
+  it("with KEEPER_V22_LP_TAIL_ALL on: the accrue/observation crank has no tail; every refresh behind it does", async () => {
+    const ixs = buildSweepTxIxs(key(1), MARKET, { accrue: "lp", accrueTarget: LP, refresh: [entry(3), entry(4)], vaultLpCounterparty: LP, lpTailAll: true });
     assert.deepEqual(ixs.map((i) => i.keys.length), [3, 4, 4]);
     for (const i of ixs.slice(1)) assert.ok(i.keys[3].pubkey.equals(LP));
   });

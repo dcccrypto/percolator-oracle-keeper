@@ -40,9 +40,9 @@ describe("bigtest F2: vault-LP counterparty on the liquidation cranks", () => {
     assert.equal(buildRefreshCrankIx(owner, MARKET, LP, LP).keys.length, 3, "the LP's own crank is unchanged");
   });
 
-  it("buildSweepTxSlots (J12): EVERY counterparty refresh + liq crank carries the LP; the accrue crank and the LP's own crank do not", () => {
+  it("buildSweepTxSlots (J12, lpTailAll on): EVERY counterparty refresh + liq crank carries the LP; the accrue crank and the LP's own crank do not", () => {
     const base = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a, t, c], liquidate: new Set([t.pubkey.toBase58()]) });
-    const s = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a, t, c], liquidate: new Set([t.pubkey.toBase58()]), vaultLpCounterparty: LP });
+    const s = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a, t, c], liquidate: new Set([t.pubkey.toBase58()]), vaultLpCounterparty: LP, lpTailAll: true });
     assert.deepEqual(s.map((x) => x.kind), base.map((x) => x.kind));
     const lens = s.map((x) => x.ix.keys.length);
     const baseLens = base.map((x) => x.ix.keys.length);
@@ -52,9 +52,9 @@ describe("bigtest F2: vault-LP counterparty on the liquidation cranks", () => {
     s.forEach((x, i) => assert.deepEqual(x.ix.data, base[i].ix.data, "instruction data unchanged"));
   });
 
-  it("buildSweepTxSlots (J12): the PLAIN tx (no liquidation set yet) carries the LP on every counterparty refresh, so the wrapper's F1 follow-on matches it", () => {
+  it("buildSweepTxSlots (J12, lpTailAll on): the PLAIN tx (no liquidation set yet) carries the LP on every counterparty refresh, so the wrapper's F1 follow-on matches it", () => {
     const base = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a, t, c] });
-    const s = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a, t, c], vaultLpCounterparty: LP });
+    const s = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a, t, c], vaultLpCounterparty: LP, lpTailAll: true });
     assert.equal(s[0].ix.keys.length, base[0].ix.keys.length, "accrue on the LP unchanged");
     for (const i of [1, 2, 3]) {
       assert.equal(s[i].ix.keys.length, base[i].ix.keys.length + 1);
@@ -65,15 +65,15 @@ describe("bigtest F2: vault-LP counterparty on the liquidation cranks", () => {
     assert.deepEqual(off.map((x) => x.ix.keys.map((k) => k.pubkey.toBase58())), base.map((x) => x.ix.keys.map((k) => k.pubkey.toBase58())));
   });
 
-  it("counterparty form (J12): the accrue-target observation crank AND its liq crank carry the LP (the F1 follow-on can liquidate inside the observation)", () => {
+  it("counterparty form (J12, lpTailAll on): the accrue-target observation crank AND its liq crank carry the LP (the F1 follow-on can liquidate inside the observation)", () => {
     const base = buildSweepTxSlots(owner, MARKET, { accrue: "counterparty", accrueTarget: t.pubkey, refresh: [a], liquidate: new Set([t.pubkey.toBase58()]) });
-    const s = buildSweepTxSlots(owner, MARKET, { accrue: "counterparty", accrueTarget: t.pubkey, refresh: [a], liquidate: new Set([t.pubkey.toBase58()]), vaultLpCounterparty: LP });
+    const s = buildSweepTxSlots(owner, MARKET, { accrue: "counterparty", accrueTarget: t.pubkey, refresh: [a], liquidate: new Set([t.pubkey.toBase58()]), vaultLpCounterparty: LP, lpTailAll: true });
     assert.equal(s[0].ix.keys.length, base[0].ix.keys.length + 1, "observation crank on the counterparty carries the LP");
     assert.deepEqual(last(s[0].ix), { pubkey: LP, isSigner: false, isWritable: true });
     assert.equal(s[1].kind, "liq");
     assert.equal(s[1].ix.keys.length, base[1].ix.keys.length + 1);
     // the LP's own accrue form never carries itself
-    const lpForm = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a], vaultLpCounterparty: LP });
+    const lpForm = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a], vaultLpCounterparty: LP, lpTailAll: true });
     const lpBase = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a] });
     assert.equal(lpForm[0].ix.keys.length, lpBase[0].ix.keys.length);
   });
