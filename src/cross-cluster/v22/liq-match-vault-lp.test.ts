@@ -40,22 +40,29 @@ describe("bigtest F2: vault-LP counterparty on the liquidation cranks", () => {
     assert.equal(buildRefreshCrankIx(owner, MARKET, LP, LP).keys.length, 3, "the LP's own crank is unchanged");
   });
 
-  it("buildSweepTxSlots: only the flagged account's refresh + liq cranks carry the LP; the accrue and other refreshes are unchanged", () => {
+  it("buildSweepTxSlots (J12): EVERY counterparty refresh + liq crank carries the LP; the accrue crank and the LP's own crank do not", () => {
     const base = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a, t, c], liquidate: new Set([t.pubkey.toBase58()]) });
     const s = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a, t, c], liquidate: new Set([t.pubkey.toBase58()]), vaultLpCounterparty: LP });
     assert.deepEqual(s.map((x) => x.kind), base.map((x) => x.kind));
     const lens = s.map((x) => x.ix.keys.length);
     const baseLens = base.map((x) => x.ix.keys.length);
-    // [accrue LP, refresh a, refresh t, liq t, refresh c]
-    assert.deepEqual(lens, [baseLens[0], baseLens[1], baseLens[2] + 1, baseLens[3] + 1, baseLens[4]]);
-    assert.ok(last(s[2].ix).pubkey.toBase58() === LP.toBase58() && last(s[3].ix).pubkey.toBase58() === LP.toBase58());
+    // [accrue LP, refresh a, refresh t, liq t, refresh c]: the accrue is the LP itself (unchanged); every counterparty crank +1
+    assert.deepEqual(lens, [baseLens[0], baseLens[1] + 1, baseLens[2] + 1, baseLens[3] + 1, baseLens[4] + 1]);
+    for (const i of [1, 2, 3, 4]) assert.equal(last(s[i].ix).pubkey.toBase58(), LP.toBase58());
     s.forEach((x, i) => assert.deepEqual(x.ix.data, base[i].ix.data, "instruction data unchanged"));
   });
 
-  it("buildSweepTxSlots: with no liquidation set the counterparty changes nothing (the plain tx is today's, byte for byte)", () => {
+  it("buildSweepTxSlots (J12): the PLAIN tx (no liquidation set yet) carries the LP on every counterparty refresh, so the wrapper's F1 follow-on matches it", () => {
     const base = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a, t, c] });
     const s = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a, t, c], vaultLpCounterparty: LP });
-    assert.deepEqual(s.map((x) => x.ix.keys.map((k) => k.pubkey.toBase58())), base.map((x) => x.ix.keys.map((k) => k.pubkey.toBase58())));
+    assert.equal(s[0].ix.keys.length, base[0].ix.keys.length, "accrue on the LP unchanged");
+    for (const i of [1, 2, 3]) {
+      assert.equal(s[i].ix.keys.length, base[i].ix.keys.length + 1);
+      assert.deepEqual(last(s[i].ix), { pubkey: LP, isSigner: false, isWritable: true });
+    }
+    // flag off (no counterparty): byte-for-byte today's plain tx
+    const off = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a, t, c], vaultLpCounterparty: null });
+    assert.deepEqual(off.map((x) => x.ix.keys.map((k) => k.pubkey.toBase58())), base.map((x) => x.ix.keys.map((k) => k.pubkey.toBase58())));
   });
 
   it("counterparty form: the liq crank after the accrue-target observation carries the LP, the observation crank does not", () => {

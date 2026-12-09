@@ -311,9 +311,13 @@ export function buildSweepTxSlots(owner: PublicKey, market: PublicKey, tx: Build
     const k = p.pubkey.toBase58();
     const observe = firstObserves && first;
     first = false;
-    // bigtest F2: the wrapper's F1 follow-on can liquidate inside the refresh itself, so a flagged account's refresh carries the
-    // vault LP too (an observing first crank does not: its oracle tail stays exactly as before).
-    const lpTail = liq.has(k) ? tx.vaultLpCounterparty : null;
+    // bigtest F2: the wrapper's F1 follow-on can liquidate inside the refresh itself, so a refresh carries the vault LP too (an
+    // observing first crank does not: its oracle tail stays exactly as before). J12 (devnet 9 Dec, J12A/J12B): EVERY counterparty
+    // refresh carries it, not only a Stage-B-flagged one. The PLAIN tx (no flags yet) is the one whose F1 follow-on liquidates an
+    // account that went underwater since its last settle; without the LP tail that liquidation is unilateral, ADL-scales the
+    // opposite side (a_short 0.84) and latches the market reduce-only (opens refused 120) — exactly what this flag exists to stop.
+    // The program strips a bound-LP tail on a crank that does not liquidate (split_vault_lp_counterparty), so it is inert there.
+    const lpTail = tx.vaultLpCounterparty ?? null;
     slots.push({ ix: observe ? buildObservationCrankIx(owner, market, p.pubkey, tx.oracleAccounts ?? []) : buildRefreshCrankIx(owner, market, p.pubkey, lpTail), kind: "refresh", key: k });
     if (liq.has(k)) slots.push({ ix: buildRefreshCrankIx(owner, market, p.pubkey, tx.vaultLpCounterparty), kind: "liq", key: k });
   }
