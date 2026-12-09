@@ -209,6 +209,8 @@ export class V22Loop {
    */
   private readonly liqWatchStats = { checks: 0, rounds: 0, byCandidate: 0, byMove: 0, retries: 0, positionedReads: 0, watchReads: 0, candidateRepeatsSkipped: 0, lastAt: null as string | null };
   private readonly log: (s: string) => void;
+  /** J12 r3: markets whose vault_lp_state LP differs from the wrapper's bound LP (warned once). */
+  private readonly lpMismatchLogged = new Set<string>();
   private readonly now: () => number;
   private readonly lpCertThresholds: LpCertThresholds;
   private readonly adlD1Thresholds: AdlD1Thresholds;
@@ -654,9 +656,15 @@ export class V22Loop {
       if (hints > 1) roundCfg.weightBudget = Math.max(6, roundCfg.weightBudget - Math.ceil(((hints - 1) * EXTRA_HINT_ACCRUE_CU) / CU_PER_WEIGHT));
       // J12: every counterparty crank carries the vault-LP tail, so ANY of them may run a matched F1 liquidation
       // (+MATCH_VAULT_LP_EXTRA_CU) even when Stage A flagged nobody: reserve one such liquidation per tx.
+      if (f.liquidateMatchVaultLp && ctx.bound && ctx.lpPortfolio && !(ctx.wrapperBoundLp && ctx.wrapperBoundLp.equals(ctx.lpPortfolio))) {
+        if (!this.lpMismatchLogged.has(ctx.marketAddress)) {
+          this.lpMismatchLogged.add(ctx.marketAddress);
+          this.log(`[v22][WARN] ${ctx.label}: vault_lp_state LP ${ctx.lpPortfolio.toBase58().slice(0, 8)}… is not the wrapper's bound LP (${ctx.wrapperBoundLp?.toBase58().slice(0, 8) ?? "none"}…): no vault-LP tail on this market's cranks (liquidations unmatched) until they agree`);
+        }
+      } else this.lpMismatchLogged.delete(ctx.marketAddress);
       // KEEPER_V22_LP_TAIL_ALL only (off = the pre-J12 budget). Sized for a FULL matched liquidation step, not only the match
       // delta (round-2 finding 9: 175k reserved vs ~380-400k measured): MATCHED_F1_RESERVE_CU.
-      if (f.liquidate && f.lpTailAll && vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey)) {
+      if (f.liquidate && f.lpTailAll && vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey, ctx.wrapperBoundLp)) {
         roundCfg.weightBudget = Math.max(6, roundCfg.weightBudget - Math.ceil(MATCHED_F1_RESERVE_CU / CU_PER_WEIGHT));
       }
       const res = await runSettleRound(
@@ -684,7 +692,7 @@ export class V22Loop {
                 padBps: f.liquidatePadBps,
                 maxPerTx: f.liquidateMaxPerTx,
                 // bigtest F2: only a REGISTRY-BOUND vault LP that is also this round's LP (the wrapper identifies it by key).
-                vaultLpCounterparty: vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey),
+                vaultLpCounterparty: vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey, ctx.wrapperBoundLp),
               }
             : undefined,
         },
@@ -699,7 +707,7 @@ export class V22Loop {
         const target = useAnchor ?? cp?.pubkey ?? null;
         if (!target) return false;
         // J12: an accrue on a counterparty can liquidate it (F1 follow-on): it carries the bound vault LP, as every round crank does.
-        const backoffLpTail = useAnchor || !f.lpTailAll ? null : vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey);
+        const backoffLpTail = useAnchor || !f.lpTailAll ? null : vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey, ctx.wrapperBoundLp);
         const out = await simulateAndSend(this.execCtx(), [buildObservationCrankIx(this.d.keeper.publicKey, ctx.market, target, crankOracleAccounts(ctx), backoffLpTail)], { job: "backoff-accrue", label: ctx.label, units: MAX_TX_CU });
         if (useAnchor) pairingStats.anchorAccrues++;
         else pairingStats.counterpartyAccrues++;
@@ -1190,7 +1198,19 @@ export function livenessRepairsFor(ctx: Pick<V22MarketCtx, "data" | "readSlot" |
  * the LP-vault registry says a vault LP is BOUND, and the vault_lp_state's LP is the round's LP: the wrapper treats only the
  * bound vault-LP key as a counterparty, and any other program-owned trailing portfolio as the cranker-reward slot.
  */
-export function vaultLpCounterpartyFor(flag: boolean, bound: boolean, stateLp: PublicKey | null, roundLp: PublicKey): PublicKey | null {
+export function vaultLpCounterpartyFor(
+  flag: boolean,
+  bound: boolean,
+  stateLp: PublicKey | null,
+  roundLp: PublicKey,
+  /**
+   * J12 r3 (round-2 finding 10): the LP the WRAPPER treats as the bound counterparty (ctx.wrapperBoundLp). When given (a
+   * decoded market), the tail is appended only if it equals the vault_lp_state LP: a mismatched trailing account would stay in
+   * the crank tail (InvalidInstruction on every counterparty crank, or read as the cranker-reward slot). undefined = not checked.
+   */
+  wrapperLp?: PublicKey | null,
+): PublicKey | null {
   if (!flag || !bound || !stateLp) return null;
+  if (wrapperLp !== undefined && (wrapperLp === null || !wrapperLp.equals(stateLp))) return null;
   return stateLp.equals(roundLp) ? stateLp : null;
 }

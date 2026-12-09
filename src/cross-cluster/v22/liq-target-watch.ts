@@ -5,7 +5,7 @@
  * requirement (a round's Stage-B record that did not land, or the pad-0 screen on account bytes) and that has not been
  * liquidated since. Under strict S1a-4 an account nobody liquidates walks to bankruptcy and the loss lands on insurance,
  * so a target older than the threshold (default 30 s, ALERT_LIQ_TARGET_MAX_AGE_MS) raises a critical alert on the ops
- * channel (log line + /health; webhook/telegram only when the operator configured them).
+ * channel (log line + /health; webhook/Telegram only with KEEPER_J12_ALERTS_EXTERNAL=on, see alerting.ts OPS_ONLY_ALERT_KINDS).
  *
  * Pure bookkeeping; the v2.2 loop feeds it and reconciles its alerts.
  */

@@ -281,7 +281,8 @@ export interface BuildTxArgs {
   liquidate?: ReadonlySet<string>;
   /**
    * bigtest F2 (KEEPER_V22_LIQUIDATE_MATCH_VAULT_LP): the market's bound vault-LP portfolio, appended to the refresh and the
-   * liquidation crank of every key in `liquidate` (never to the accrue / observation crank, never to the LP's own crank).
+   * liquidation crank of every key in `liquidate` (never to the LP's own crank). With `lpTailAll` (J12) it is appended to
+   * EVERY counterparty crank of the tx instead, including the observing crank and a counterparty accrue.
    */
   vaultLpCounterparty?: PublicKey | null;
   /** J12 (KEEPER_V22_LP_TAIL_ALL): every counterparty crank carries `vaultLpCounterparty`, not only the flagged ones. */
@@ -316,9 +317,9 @@ export function buildSweepTxSlots(owner: PublicKey, market: PublicKey, tx: Build
     const k = p.pubkey.toBase58();
     const observe = firstObserves && first;
     first = false;
-    // bigtest F2: the wrapper's F1 follow-on can liquidate inside the refresh itself, so a refresh carries the vault LP too (an
-    // observing first crank does not: its oracle tail stays exactly as before). J12 (devnet 9 Dec, J12A/J12B): EVERY counterparty
-    // refresh carries it, not only a Stage-B-flagged one. The PLAIN tx (no flags yet) is the one whose F1 follow-on liquidates an
+    // bigtest F2: the wrapper's F1 follow-on can liquidate inside the refresh itself, so a flagged account's refresh carries the
+    // vault LP too. J12 (KEEPER_V22_LP_TAIL_ALL; devnet 9 Dec, J12A/J12B): EVERY counterparty crank carries it, the observing
+    // first crank included (the wrapper splits the bound-LP tail off before the oracle tail), not only a Stage-B-flagged one. The PLAIN tx (no flags yet) is the one whose F1 follow-on liquidates an
     // account that went underwater since its last settle; without the LP tail that liquidation is unilateral, ADL-scales the
     // opposite side (a_short 0.84) and latches the market reduce-only (opens refused 120) — exactly what this flag exists to stop.
     // The program strips a bound-LP tail on a crank that does not liquidate (split_vault_lp_counterparty), so it is inert there.

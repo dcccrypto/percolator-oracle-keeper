@@ -5,7 +5,21 @@
 #   ./run-v22fresh1106.sh             LIVE (what launchd runs): requires a non-empty registry whose slabs are all owned by the fresh wrapper
 #
 # No secret lives in this file or in the plist: the Helius keeper key is read from deploy-tokens.env at runtime.
-# Overridable: REGISTRY_PATH, CC_HEALTH_PORT, CC_INTERVAL_MS, CC_MARK_WINDOW_MS, CRANK_INTERVAL_MS, KEEPER_V22_* flags.
+#
+# What can be overridden from the environment: only the lines written `X="${X:-default}"` below (CC_HEALTH_PORT,
+# CC_MARK_WINDOW_MS, CRANK_INTERVAL_MS, CRANK_ENABLED, the J12 KEEPER_COMMIT_* / KEEPER_CLOCK_* / KEEPER_V22_ACCRUE_ANCHORS /
+# KEEPER_V22_LP_TAIL_ALL lines, and most KEEPER_V22_* layer flags). HARD-SET (an env value is IGNORED): REGISTRY_PATH (forced,
+# 2026-12-08: the launchd plist still names the old 4059-B registry), CC_INTERVAL_MS=1500 and the push-gate / stream / depth-gate
+# block at the end (lane #542/#544), KEEPER_V22_LIQUIDATE_MATCH_VAULT_LP, KEEPER_V22_ADL_WIND_DOWN, KEEPER_V22_TICK_INGEST,
+# KEEPER_V22_RECOVERY_EXIT=off.
+#
+# Owners of the live settings in this file (one machine, one keeper, several lanes; see each block's dated comment):
+#   - J12 (this PR, dcccrypto/percolator-oracle-keeper#546): CRANK_ENABLED=true, KEEPER_V22_ACCRUE_ANCHORS, KEEPER_COMMIT_ON_PUSH,
+#     KEEPER_CLOCK_KEEPER(_MS), KEEPER_COMMIT_LAG_ALERT_SLOTS, KEEPER_CLOCK_LAG_ALERT_SLOTS, ALERT_LIQ_TARGET_MAX_AGE_MS,
+#     KEEPER_V22_LP_TAIL_ALL, KEEPER_V22_REFUSE_STABLECOIN_UNDERLYINGS (moved here from the plist, unchanged value).
+#   - lane #542/#544 (push gate, mainnet stream, depth gate, 1.5 s cadence, 2026-12-08): the block at the end. Not J12's.
+#   - keeper ops 2026-12-08 (RPC fallbacks, forced registry, 5 s / 30 s cadences): their dated blocks. Not J12's.
+#   - bigtest F2 (Khubair GO 2026-11-06): KEEPER_V22_LIQUIDATE_MATCH_VAULT_LP=on.
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -15,7 +29,13 @@ MODE=live
 [[ "${1:-}" == "--dry-run" ]] && MODE=dry
 
 # --- code identity + tsx cache isolation (stale-transpile hazard) ---
-BUILDTAG="v22fresh1106-$(git rev-parse --short HEAD)$([[ -n "$(git status --porcelain -- src package.json)" ]] && echo -dirty || true)"
+# J12 r3: a dirty tree is identified by CONTENT (sha256 of the tracked src diff + every untracked src file), so two different dirty
+# builds never log the same tag (round-2 finding: eight restarts all logged 56e6b14-dirty).
+_dirty=""
+if [[ -n "$(git status --porcelain -- src package.json)" ]]; then
+  _dirty="-dirty-$( { git diff HEAD -- src package.json; git ls-files --others --exclude-standard -- src | LC_ALL=C sort | while read -r f; do echo "$f"; cat "$f"; done; } | shasum -a 256 | cut -c1-8)"
+fi
+BUILDTAG="v22fresh1106-$(git rev-parse --short HEAD)${_dirty}"
 export BUILDTAG
 export TSX_DISABLE_CACHE=1
 export TMPDIR="$HOME/wt-fresh-1105/tmp-keeper-fresh1106"
@@ -91,6 +111,11 @@ export KEEPER_CLOCK_KEEPER_MS="${KEEPER_CLOCK_KEEPER_MS:-2000}"
 export KEEPER_COMMIT_LAG_ALERT_SLOTS="${KEEPER_COMMIT_LAG_ALERT_SLOTS:-25}"
 export KEEPER_CLOCK_LAG_ALERT_SLOTS="${KEEPER_CLOCK_LAG_ALERT_SLOTS:-150}"
 export ALERT_LIQ_TARGET_MAX_AGE_MS="${ALERT_LIQ_TARGET_MAX_AGE_MS:-30000}"
+# J12 r3: the bound vault LP rides on EVERY counterparty crank (not only flagged ones) + one matched-F1 CU reserve per tx.
+# Off = the pre-J12 round tx byte for byte (still needs KEEPER_V22_LIQUIDATE_MATCH_VAULT_LP below to do anything).
+export KEEPER_V22_LP_TAIL_ALL="${KEEPER_V22_LP_TAIL_ALL:-on}"
+# Was set only in the launchd plist; kept identical here so the script alone reproduces the live config.
+export KEEPER_V22_REFUSE_STABLECOIN_UNDERLYINGS="${KEEPER_V22_REFUSE_STABLECOIN_UNDERLYINGS:-1}"
 export CC_HEALTH_BIND="127.0.0.1"
 export CC_HEALTH_PORT="${CC_HEALTH_PORT:-18799}"
 

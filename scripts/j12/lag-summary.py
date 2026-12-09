@@ -6,7 +6,10 @@ Per market:
   pending         = readSlot - markSlot at samples where the pushed mark is not yet committed (target != mark)
   commit lag/push = for each new push (markSlot changes), slotLast - markSlot at the FIRST sample where that mark is
                     committed (target == mark, slotLast >= markSlot). An UPPER bound: a later crank before the sample
-                    moves slotLast further. A bundled commit lands in the push slot, so its lag is 0.
+                    moves slotLast further. A bundled commit lands in the push slot, so its lag is 0. A push superseded
+                    before it was seen committed counts as inf (a miss). Samples are ~2.5 slots apart, so this cannot
+                    resolve a 2-slot SLO and misses pushes superseded between samples: the commit SLO is measured from
+                    chain truth by commit-lag-chain.ts + chain-summary.py.
   committed vs pushed bps at every sample (target - mark) / mark.
 """
 import json, sys
@@ -47,6 +50,7 @@ def main(path):
             if st["ms"] != ms:
                 if st["open"] is not None:
                     P["uncommitted_pushes"] += 1  # superseded before we saw it committed
+                    P["push"].append(float("inf"))  # r3 (clerk): counted as a miss in the percentiles, never dropped
                 st["ms"] = ms
                 st["open"] = (ms, mk)
                 P["pushes"] += 1
