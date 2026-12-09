@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
 import type { PositionedPortfolio } from "../positioned-refresh.ts";
-import { buildRefreshCrankIx } from "../positioned-refresh.ts";
+import { buildObservationCrankIx, buildRefreshCrankIx } from "../positioned-refresh.ts";
 import { buildSweepTxSlots } from "./sweep.ts";
 import { vaultLpCounterpartyFor } from "./loop.ts";
 import { V22_FLAG_DEFAULTS, describeV22Flags, v22FlagsFromEnv } from "./flags.ts";
@@ -65,12 +65,27 @@ describe("bigtest F2: vault-LP counterparty on the liquidation cranks", () => {
     assert.deepEqual(off.map((x) => x.ix.keys.map((k) => k.pubkey.toBase58())), base.map((x) => x.ix.keys.map((k) => k.pubkey.toBase58())));
   });
 
-  it("counterparty form: the liq crank after the accrue-target observation carries the LP, the observation crank does not", () => {
+  it("counterparty form (J12): the accrue-target observation crank AND its liq crank carry the LP (the F1 follow-on can liquidate inside the observation)", () => {
     const base = buildSweepTxSlots(owner, MARKET, { accrue: "counterparty", accrueTarget: t.pubkey, refresh: [a], liquidate: new Set([t.pubkey.toBase58()]) });
     const s = buildSweepTxSlots(owner, MARKET, { accrue: "counterparty", accrueTarget: t.pubkey, refresh: [a], liquidate: new Set([t.pubkey.toBase58()]), vaultLpCounterparty: LP });
-    assert.equal(s[0].ix.keys.length, base[0].ix.keys.length, "observation crank unchanged");
+    assert.equal(s[0].ix.keys.length, base[0].ix.keys.length + 1, "observation crank on the counterparty carries the LP");
+    assert.deepEqual(last(s[0].ix), { pubkey: LP, isSigner: false, isWritable: true });
     assert.equal(s[1].kind, "liq");
     assert.equal(s[1].ix.keys.length, base[1].ix.keys.length + 1);
+    // the LP's own accrue form never carries itself
+    const lpForm = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a], vaultLpCounterparty: LP });
+    const lpBase = buildSweepTxSlots(owner, MARKET, { accrue: "lp", accrueTarget: LP, refresh: [a] });
+    assert.equal(lpForm[0].ix.keys.length, lpBase[0].ix.keys.length);
+  });
+
+  it("buildObservationCrankIx (J12): LP appended last after oracle accounts; never on the LP itself; absent = unchanged", () => {
+    const o1 = key(901), o2 = key(902);
+    const plain = buildObservationCrankIx(owner, MARKET, t.pubkey, [o1, o2]);
+    const withLp = buildObservationCrankIx(owner, MARKET, t.pubkey, [o1, o2], LP);
+    assert.equal(withLp.keys.length, plain.keys.length + 1);
+    assert.deepEqual(last(withLp), { pubkey: LP, isSigner: false, isWritable: true });
+    assert.deepEqual(withLp.data, plain.data);
+    assert.equal(buildObservationCrankIx(owner, MARKET, LP, [], LP).keys.length, buildObservationCrankIx(owner, MARKET, LP).keys.length);
   });
 
   it("vaultLpCounterpartyFor: flag AND registry bound AND vault_lp_state LP == the round's LP", () => {

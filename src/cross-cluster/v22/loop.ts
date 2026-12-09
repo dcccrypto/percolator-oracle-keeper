@@ -41,7 +41,7 @@ import { buildLivenessRepairIx, decodeLivenessState, describeRepair, planLivenes
 import type { LivenessRepair } from "../liveness-repair.ts";
 import { parseSeniorDrawLogs } from "../vault-lp-crank.ts";
 import type { V22Positioned } from "./positioned.ts";
-import { atOrBelowMaintenance, marginOf, readMarginParams } from "./liquidation.ts";
+import { atOrBelowMaintenance, marginOf, MATCH_VAULT_LP_EXTRA_CU, readMarginParams } from "./liquidation.ts";
 import { DEFAULT_LIQ_TARGET_MAX_AGE_MS, LIQ_TARGET_SCOPE, LiqTargetWatch } from "./liq-target-watch.ts";
 import { RENT_SETTLES_PER_ROUND, DEFERRAL_ESCALATION_AFTER, DEFERRAL_ESCALATION_SLOTS, DEFAULT_SWEEP_ROUND_CONFIG, freshGapBackoff, pairingStats, runSettleRound } from "./sweep.ts";
 import type { GapBackoff, RentPlanInput as RoundInputRent, RoundResult, SweepDeps, SweepRoundConfig } from "./sweep.ts";
@@ -184,12 +184,17 @@ const CATCHUP_MEASURED_MARGIN = 1.08;
 
 /** J12: oldest positioned-set cache the liquidation watch trusts (ms). */
 export const LIQ_WATCH_POSITIONED_MAX_AGE_MS = 3_000;
+/** The age actually used: KEEPER_V22_LIQ_WATCH_POSITIONED_MAX_AGE_MS (default 5000; one getProgramAccounts per LP market at most this often, only on committed moves). Never below the 3 s floor above. */
+export function liqWatchPositionedMaxAgeMs(env: NodeJS.ProcessEnv = process.env): number {
+  const v = Number(env.KEEPER_V22_LIQ_WATCH_POSITIONED_MAX_AGE_MS);
+  return Number.isFinite(v) && v >= LIQ_WATCH_POSITIONED_MAX_AGE_MS ? v : 5_000;
+}
 
 export class V22Loop {
   private readonly rt = new Map<string, MarketRuntime>();
   /** J12: liquidatable accounts not yet liquidated, with their age (alert past ALERT_LIQ_TARGET_MAX_AGE_MS, default 30 s). */
   readonly liqTargets = new LiqTargetWatch(Number(process.env.ALERT_LIQ_TARGET_MAX_AGE_MS ?? "") > 0 ? Number(process.env.ALERT_LIQ_TARGET_MAX_AGE_MS) : DEFAULT_LIQ_TARGET_MAX_AGE_MS);
-  private readonly liqWatchStats = { checks: 0, rounds: 0, byCandidate: 0, byMove: 0, retries: 0, lastAt: null as string | null };
+  private readonly liqWatchStats = { checks: 0, rounds: 0, byCandidate: 0, byMove: 0, retries: 0, positionedReads: 0, lastAt: null as string | null };
   private readonly log: (s: string) => void;
   private readonly now: () => number;
   private readonly lpCertThresholds: LpCertThresholds;
@@ -627,6 +632,11 @@ export class V22Loop {
       const roundCfg = this.roundConfig();
       const hints = observationAssetsFor(ctx.marketAddress).length;
       if (hints > 1) roundCfg.weightBudget = Math.max(6, roundCfg.weightBudget - Math.ceil(((hints - 1) * EXTRA_HINT_ACCRUE_CU) / CU_PER_WEIGHT));
+      // J12: every counterparty crank carries the vault-LP tail, so ANY of them may run a matched F1 liquidation
+      // (+MATCH_VAULT_LP_EXTRA_CU) even when Stage A flagged nobody: reserve one such liquidation per tx.
+      if (f.liquidate && vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey)) {
+        roundCfg.weightBudget = Math.max(6, roundCfg.weightBudget - Math.ceil(MATCH_VAULT_LP_EXTRA_CU / CU_PER_WEIGHT));
+      }
       const res = await runSettleRound(
         this.sweepDeps(),
         { market: ctx.market, label: ctx.label },
@@ -665,7 +675,9 @@ export class V22Loop {
         const cp = positioned.counterparties.filter((c) => !((r.quarantine.get(c.pubkey.toBase58()) ?? 0n) > nowSlot)).sort((x, y) => portfolioWeight(x) - portfolioWeight(y))[0];
         const target = useAnchor ?? cp?.pubkey ?? null;
         if (!target) return false;
-        const out = await simulateAndSend(this.execCtx(), [buildObservationCrankIx(this.d.keeper.publicKey, ctx.market, target, crankOracleAccounts(ctx))], { job: "backoff-accrue", label: ctx.label, units: MAX_TX_CU });
+        // J12: an accrue on a counterparty can liquidate it (F1 follow-on): it carries the bound vault LP, as every round crank does.
+        const backoffLpTail = useAnchor ? null : vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey);
+        const out = await simulateAndSend(this.execCtx(), [buildObservationCrankIx(this.d.keeper.publicKey, ctx.market, target, crankOracleAccounts(ctx), backoffLpTail)], { job: "backoff-accrue", label: ctx.label, units: MAX_TX_CU });
         if (useAnchor) pairingStats.anchorAccrues++;
         else pairingStats.counterpartyAccrues++;
         const what = out.kind === "sent" ? `sent ${out.landed}` : out.kind === "refused" ? `refused ${out.name}` : out.kind === "failed" ? `failed ${out.error}` : out.kind;
@@ -803,7 +815,10 @@ export class V22Loop {
       // J12 (devnet J12D 13:40 GMT, 74 slots): the positioned set is cached for POSITIONED_TTL_MS; a position opened after the
       // cache was filled was invisible here (no counterparty -> silent return) until the 30 s cycle. Re-read when the cache is
       // older than LIQ_WATCH_POSITIONED_MAX_AGE_MS (one getProgramAccounts, at most once per KEEPER_V22_LIQ_WATCH_MIN_MS per market).
-      if (r.positionedCache && t - r.positionedCache.at > LIQ_WATCH_POSITIONED_MAX_AGE_MS) r.positionedCache = null;
+      if (r.positionedCache && t - r.positionedCache.at > liqWatchPositionedMaxAgeMs()) {
+        r.positionedCache = null;
+        this.liqWatchStats.positionedReads++;
+      }
       const positioned = await this.positionedFor(ctx, r);
       if (!positioned || !positioned.lp || positioned.counterparties.length === 0) return;
       const params = readMarginParams(ctx.data, ctx.layout, ctx.slots);

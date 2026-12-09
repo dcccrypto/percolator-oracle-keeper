@@ -11,7 +11,9 @@ import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
 import { WRAPPER_PROGRAM_ID } from "../../program-ids.ts";
-import { LIQ_WATCH_POSITIONED_MAX_AGE_MS, V22Loop } from "./loop.ts";
+import { LIQ_WATCH_POSITIONED_MAX_AGE_MS, liqWatchPositionedMaxAgeMs, V22Loop } from "./loop.ts";
+// The age used is env-configurable (default 5000, floor 3000); these cases pin the 3000 ms floor explicitly.
+process.env.KEEPER_V22_LIQ_WATCH_POSITIONED_MAX_AGE_MS = String(LIQ_WATCH_POSITIONED_MAX_AGE_MS);
 import { v22FlagsFromEnv } from "./flags.ts";
 import { markV22Market, resetKnownV22Markets } from "./settle-pairing.ts";
 import { fakeLoopConn, key, portfolioBytes, registryBytes, v22MarketBytes } from "./test-helpers.ts";
@@ -81,7 +83,13 @@ afterEach(() => {
 });
 
 describe("J12 liquidationCheck: positioned-set freshness", () => {
-  it("the exported max age is 3000 ms", () => {
+  it("liqWatchPositionedMaxAgeMs: default 5000, env honoured at >= 3000, below the floor ignored", () => {
+    assert.equal(liqWatchPositionedMaxAgeMs({}), 5_000);
+    assert.equal(liqWatchPositionedMaxAgeMs({ KEEPER_V22_LIQ_WATCH_POSITIONED_MAX_AGE_MS: "8000" }), 8_000);
+    assert.equal(liqWatchPositionedMaxAgeMs({ KEEPER_V22_LIQ_WATCH_POSITIONED_MAX_AGE_MS: "1000" }), 5_000);
+  });
+
+  it("the exported floor is 3000 ms", () => {
     assert.equal(LIQ_WATCH_POSITIONED_MAX_AGE_MS, 3_000);
   });
 

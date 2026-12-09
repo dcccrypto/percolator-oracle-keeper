@@ -104,6 +104,9 @@ export type AlertKind =
   | "engine-clock-lag"
   | "liquidation-target-stale";
 
+/** J12 alert kinds delivered to the log + /health only (never webhook / Telegram) unless KEEPER_J12_ALERTS_EXTERNAL=on. */
+export const OPS_ONLY_ALERT_KINDS: ReadonlySet<AlertKind> = new Set<AlertKind>(["commit-lag", "engine-clock-lag", "liquidation-target-stale"]);
+
 export interface Alert {
   kind: AlertKind;
   severity: AlertSeverity;
@@ -937,6 +940,9 @@ export class AlertSink {
     if (tag === "ALERT") this.opts.logError(line);
     else this.opts.log(line);
     if (!this.opts.webhookUrl && !this.opts.telegram) return;
+    // J12: the commit / clock / liquidation-target alerts go to the ops channel only (this log line + /health) unless the
+    // operator opts them into the webhook / Telegram with KEEPER_J12_ALERTS_EXTERNAL=on.
+    if (OPS_ONLY_ALERT_KINDS.has(a.kind) && !/^(on|true|1|yes)$/i.test((process.env.KEEPER_J12_ALERTS_EXTERNAL ?? "").trim())) return;
     const text = `${tag === "ALERT" ? `[${a.severity.toUpperCase()}]` : "[RESOLVED]"} percolator-keeper ${a.kind} ${a.subject}: ${a.message}`;
     if (this.opts.webhookUrl) {
       try {

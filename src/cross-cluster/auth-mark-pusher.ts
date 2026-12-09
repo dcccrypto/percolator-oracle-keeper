@@ -82,7 +82,7 @@ export function resetTerminalPushLogForTests(): void {
 export { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import { addKeeperPriorityFee } from "./priority-fee.ts";
-import { buildCommitCrankIx, COMMIT_CRANK_CU, COMMIT_CRANK_NON_PROGRESS, commitPortfolioFor, failingCommitCrank, instructionErrorCode, noteCommitCrankNonProgress, noteCommitCrankRefused, noteCommitCranksAppended } from "./commit-crank.ts";
+import { buildCommitCrankIx, COMMIT_CRANK_CU, COMMIT_CRANK_NON_PROGRESS, commitPortfolioFor, decodeCommitView, failingCommitCrank, instructionErrorCode, noteCommitCrankNonProgress, noteCommitCrankOk, noteCommitCrankRefused, noteCommitCranksAppended } from "./commit-crank.ts";
 
 const COMPUTE_UNIT_LIMIT = 200_000;
 
@@ -813,7 +813,7 @@ export async function fetchPushAuthMarkGenerationFields(
    * otherwise the read below runs exactly as before. Parsing (terminal / inactive / nonce watermark) always runs here.
    */
   prefetched?: Promise<GenerationAccountsRead>,
-): Promise<Map<string, { marketId: bigint; observationSequence: bigint; lotExp: number }>> {
+): Promise<Map<string, { marketId: bigint; observationSequence: bigint; lotExp: number; committedTarget?: bigint }>> {
   const uniqueAddrs = [...new Set(pushes.map((p) => p.marketAddress))];
   let read = prefetched ? await prefetched : undefined;
   if (!read || uniqueAddrs.some((a) => !read!.requested.has(a))) read = await readGenerationAccounts(devnetConn, uniqueAddrs);
@@ -827,7 +827,7 @@ export async function fetchPushAuthMarkGenerationFields(
   }
   const dataByAddr = read.dataByAddr;
 
-  const result = new Map<string, { marketId: bigint; observationSequence: bigint; lotExp: number }>();
+  const result = new Map<string, { marketId: bigint; observationSequence: bigint; lotExp: number; committedTarget?: bigint }>();
   for (const p of pushes) {
     const key = pushGenerationKey(p);
     if (result.has(key)) continue;
@@ -849,6 +849,8 @@ export async function fetchPushAuthMarkGenerationFields(
         marketId: fields.marketId,
         observationSequence: nextObservationSequence(key, fields.observationSequence),
         lotExp: fields.lotExp,
+        // J12: the engine's committed target (asset 0) read this cycle; a push of the SAME mark carries no commit crank.
+        ...(p.assetIndex === 0 ? { committedTarget: decodeCommitView(data)?.target } : {}),
       });
     }
   }
@@ -1314,7 +1316,9 @@ export async function pushAuthMarkBatch(
     }
     // Mode 2 only for the pin made for THIS asset slot and generation; anything else stays on the attested path.
     const dex = p.dex && p.dex.assetIndex === p.assetIndex && p.dex.marketId === fields.marketId ? p.dex : undefined;
-    const commit = commitPortfolioFor(p.marketAddress, p.assetIndex) ?? undefined;
+    // J12: a push that does not change the committed mark has nothing to commit; its crank could only answer Custom(22) and,
+    // if another crank lands first in the same slot, revert the push with it. The clock keeper keeps that market's clock.
+    const commit = fields.committedTarget !== undefined && fields.committedTarget === markE6 ? undefined : (commitPortfolioFor(p.marketAddress, p.assetIndex) ?? undefined);
     pushable.push({ ...p, dex, marketId: fields.marketId, observationSequence: fields.observationSequence, lotExp: fields.lotExp, markE6, commit });
   }
   if (supersededKeys.length > 0) {
@@ -1383,11 +1387,16 @@ export async function pushAuthMarkBatch(
    * junk slab -> Unauthorized), so one bad market silently froze the price for
    * every market batched with it (the 2026-07-13 outage shape).
    */
+  /** J12: whether the last preflight actually ran (and was not BlockhashNotFound), and its logs. */
+  let preflightValidated = false;
+  let preflightLogs: ReadonlyArray<string> | null = null;
   const preflight = async (chunk: AuthMarkPushItem[]): Promise<unknown> => {
     const { tx } = buildPushTx(keeper, chunk, nowSlot, blockhash);
     addKeeperPriorityFee(tx); // S3-A2: optional CU price, appended last (OFF by default)
     tx.sign(keeper);
     let simErr: unknown = null;
+    preflightValidated = false;
+    preflightLogs = null;
     try {
       // PERF (v22-keep-1113): simulate the SAME message as a VersionedTransaction. A legacy Transaction makes web3.js
       // discard the tx's blockhash and fetch its own (getLatestBlockhash("finalized"), polled until it changes, every
@@ -1399,6 +1408,8 @@ export async function pushAuthMarkBatch(
         replaceRecentBlockhash: true,
       });
       simErr = sim.value.err;
+      preflightLogs = sim.value.logs ?? null;
+      preflightValidated = simErr === null || !/Blockhash\s*not\s*found/i.test(JSON.stringify(simErr));
     } catch (err) {
       // A simulate that cannot even run (RPC hiccup) must not drop the push —
       // fall through and send, which is the old behaviour. Logged (at most once a minute) so a preflight that
@@ -1447,7 +1458,10 @@ export async function pushAuthMarkBatch(
     tx.sign(keeper);
     try {
       const rawTx = tx.serialize();
-      if (crankMarkets.length > 0) noteCommitCranksAppended(crankMarkets.length);
+      if (crankMarkets.length > 0) {
+        noteCommitCranksAppended(crankMarkets.length);
+        for (const m of crankMarkets) noteCommitCrankOk(m);
+      }
       const signature = await devnetConn.sendRawTransaction(rawTx, PUSH_SEND_OPTIONS);
       firstSig ??= signature;
       inFlightPushes.push({
@@ -1516,6 +1530,9 @@ export async function pushAuthMarkBatch(
    *   the remainder as ONE tx, in the same cycle.
    * - an error that does not name a push ix -> fall back to one-at-a-time.
    */
+  /** J12: a push whose preflight could not run (or was BlockhashNotFound) is sent WITHOUT commit cranks: never an unvalidated crank. */
+  const withoutUnvalidatedCommits = (items: AuthMarkPushItem[]): AuthMarkPushItem[] =>
+    preflightValidated || !items.some((p) => p.commit) ? items : items.map((p) => (p.commit ? { ...p, commit: undefined } : p));
   const pushChunk = async (chunk: AuthMarkPushItem[]): Promise<void> => {
     let pending = chunk;
     let refreshed = false;
@@ -1524,14 +1541,14 @@ export async function pushAuthMarkBatch(
     for (let guard = 0; pending.length > 0 && guard <= 2 * chunk.length + 2; guard++) {
       const simErr = await preflight(pending);
       if (!simErr) {
-        await send(pending);
+        await send(withoutUnvalidatedCommits(pending));
         return;
       }
       // J12: a refused COMMIT crank never costs the push: drop that crank, cool the market down, re-preflight.
       const badCommit = failingCommitCrank(simErr, pending.length, buildPushTx(keeper, pending, nowSlot, blockhash).crankMarkets);
       if (badCommit !== null) {
         if (instructionErrorCode(simErr) === COMMIT_CRANK_NON_PROGRESS) noteCommitCrankNonProgress();
-        else noteCommitCrankRefused(badCommit, simErr);
+        else noteCommitCrankRefused(badCommit, simErr, Date.now(), preflightLogs);
         pending = pending.map((p) => (p.marketAddress === badCommit ? { ...p, commit: undefined } : p));
         continue;
       }
@@ -1545,10 +1562,18 @@ export async function pushAuthMarkBatch(
           `[push] chunk of ${pending.length} reverted in preflight (${JSON.stringify(simErr).slice(0, 80)}) ` +
             `— retrying individually to isolate the bad market`,
         );
-        for (const single of pending) {
-          const singleErr = await preflight([single]);
+        for (const single0 of pending) {
+          let single = single0;
+          let singleErr = await preflight([single]);
+          // J12: the single-push fallback must not strike a market for its COMMIT crank: drop the crank and retry once.
+          if (singleErr && single.commit && failingCommitCrank(singleErr, 1, [single.marketAddress]) !== null) {
+            if (instructionErrorCode(singleErr) === COMMIT_CRANK_NON_PROGRESS) noteCommitCrankNonProgress();
+            else noteCommitCrankRefused(single.marketAddress, singleErr, Date.now(), preflightLogs);
+            single = { ...single, commit: undefined };
+            singleErr = await preflight([single]);
+          }
           if (singleErr) strike(single, singleErr);
-          else await send([single]);
+          else await send(withoutUnvalidatedCommits([single]));
         }
         return;
       }

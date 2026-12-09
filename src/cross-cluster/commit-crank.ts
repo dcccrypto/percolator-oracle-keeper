@@ -84,6 +84,7 @@ export function commitCrankConfigFromEnv(env: NodeJS.ProcessEnv, dryRun: boolean
 
 let active: CommitCrankConfig | null = null;
 const cooldownUntil = new Map<string, number>();
+const refusalStrikes = new Map<string, number>();
 const commitStats = { appended: 0, refused: 0, cooledDown: 0, nonProgress: 0 };
 
 /** Install (or clear, with null) the commit-on-push config. Called once at boot. */
@@ -96,6 +97,7 @@ export function setCommitCrankConfig(cfg: CommitCrankConfig | null): void {
 export function resetCommitCrankState(): void {
   active = null;
   cooldownUntil.clear();
+  refusalStrikes.clear();
   commitStats.appended = 0;
   commitStats.refused = 0;
   commitStats.cooledDown = 0;
@@ -121,15 +123,29 @@ export function commitPortfolioFor(marketAddress: string, assetIndex: number, no
   return a;
 }
 
-/** The program refused this market's commit crank in preflight: push without it until the cooldown ends. */
-export function noteCommitCrankRefused(marketAddress: string, err: unknown, nowMs: number = Date.now()): void {
+/**
+ * The program refused this market's commit crank in preflight: push without it until the cooldown ends. The cooldown is short
+ * and grows per market on repeats (15 s, 30 s, ... up to KEEPER_COMMIT_COOLDOWN_MS, default 300 s) and resets after a clean
+ * commit: a rare refusal (devnet 9 Dec: Custom(14) about 1 in 500 pushes) costs one heartbeat, not five minutes. The refusal
+ * line carries the simulation's last logs so the cause can be read.
+ */
+export function noteCommitCrankRefused(marketAddress: string, err: unknown, nowMs: number = Date.now(), logs?: ReadonlyArray<string> | null): void {
   commitStats.refused++;
-  const ms = active?.commitCooldownMs ?? 5 * 60_000;
+  const cap = active?.commitCooldownMs ?? 5 * 60_000;
+  const strikes = (refusalStrikes.get(marketAddress) ?? 0) + 1;
+  refusalStrikes.set(marketAddress, strikes);
+  const ms = Math.min(cap, 15_000 * 2 ** Math.min(strikes - 1, 10));
   cooldownUntil.set(marketAddress, nowMs + ms);
+  const tail = (logs ?? []).filter((l) => !/invoke|success|consumed/.test(l)).slice(-4).join(" | ").slice(0, 300);
   console.warn(
     `[commit-crank] ${marketAddress.slice(0, 8)}… commit crank refused in preflight (${JSON.stringify(err).slice(0, 100)}) — ` +
-      `pushing without it for ${Math.round(ms / 1000)} s; the clock keeper keeps committing meanwhile`,
+      `pushing without it for ${Math.round(ms / 1000)} s (strike ${strikes}); the clock keeper keeps committing meanwhile${tail ? ` | logs: ${tail}` : ""}`,
   );
+}
+
+/** A commit crank went out clean for this market: its refusal ladder resets. */
+export function noteCommitCrankOk(marketAddress: string): void {
+  refusalStrikes.delete(marketAddress);
 }
 
 /** Engine non-progress (Custom 22): the market is already accrued to this slot with this mark, so there is nothing to commit. */
@@ -310,6 +326,7 @@ const isRateLimited = (e: unknown): boolean => /\b(401|403|429)\b|rate.?limit|ma
 export class ClockKeeper {
   private readonly rt = new Map<string, MarketRt>();
   private tickBackoffMs = 0;
+  private lastTickStartMs: number | null = null;
   private stats = { ticks: 0, tickErrors: 0, catchupTxs: 0, catchupCranks: 0, catchupRefused: 0, lastTickAt: null as string | null, lastError: null as string | null };
   private stopped = false;
   private readonly now: () => number;
@@ -334,7 +351,8 @@ export class ClockKeeper {
   /** One pass: read every anchored market, record lag, raise/clear alerts, catch up what is behind. Throws on RPC failure. */
   async tick(): Promise<void> {
     this.stats.ticks++;
-    this.stats.lastTickAt = new Date(this.now()).toISOString();
+    this.lastTickStartMs = this.now();
+    this.stats.lastTickAt = new Date(this.lastTickStartMs).toISOString();
     const entries = this.d.markets().filter((m) => this.cfg.anchors.has(m.marketAddress) && !(m.assets && m.assets.length > 0));
     if (entries.length === 0) return;
     const keys = entries.map((m) => new PublicKey(m.marketAddress));
@@ -454,10 +472,14 @@ export class ClockKeeper {
     for (const [m, r] of this.rt) if (r.rec) markets[m] = r.rec;
     const worst = Object.values(markets).reduce((a, x) => Math.max(a, x.pendingCommitSlots), 0);
     const worstClock = Object.values(markets).reduce((a, x) => Math.max(a, x.clockLagSlots), 0);
+    // A tick that has not started for max(10 s, 5 ticks) (hung RPC call, blocked loop) is "stalled", never "ok".
+    const stalled = this.lastTickStartMs !== null && this.now() - this.lastTickStartMs > Math.max(10_000, 5 * this.cfg.tickMs);
     const status =
       this.stats.lastTickAt === null
         ? "starting"
-        : this.stats.lastError
+        : stalled
+          ? "stalled"
+          : this.stats.lastError
           ? "degraded"
           : worstClock > Number(this.cfg.clockLagAlertSlots)
             ? "catching-up"
