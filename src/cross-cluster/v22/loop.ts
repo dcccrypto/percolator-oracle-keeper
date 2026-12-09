@@ -828,6 +828,7 @@ export class V22Loop {
         if (!c.risk) continue;
         const m = marginOf(c.risk, params);
         if (atOrBelowMaintenance(m, 0)) this.liqTargets.noteLiquidatable(ctx.marketAddress, ctx.label, c.pubkey.toBase58(), t, "screen");
+        else this.liqTargets.noteHealthy(ctx.marketAddress, c.pubkey.toBase58());
         if (atOrBelowMaintenance(m, f.liquidatePadBps)) candidates++;
       }
       // Move of P_last OR of the committed raw target since the last round: P_last walks at <= cap bps/slot, while the
@@ -897,7 +898,10 @@ export class V22Loop {
 
   private recordRound(ctx: V22MarketCtx, r: MarketRuntime, res: RoundResult, positioned: V22Positioned, protective: boolean): void {
     // J12: the round measured every planned counterparty exactly; feed the liquidation-target ages and remember the price.
-    this.liqTargets.noteRound(ctx.marketAddress, ctx.label, res.liq, this.now(), new Set(res.settled));
+    // A DRY-RUN round sends (and so records) nothing: it cannot tell "healthy" from "not attempted", so it never ends a target
+    // by omission (the pad-0 screen in liquidationCheck still ends it when the account is healthy).
+    const dry = this.d.dryRun || this.d.flags.dryRun;
+    this.liqTargets.noteRound(ctx.marketAddress, ctx.label, res.liq, this.now(), dry ? undefined : new Set(res.settled));
     const mp = readMarginParams(ctx.data, ctx.layout, ctx.slots);
     r.liqRefPriceE6 = mp?.assets.get(0)?.priceE6 ?? r.liqRefPriceE6;
     const misses = res.missing.filter((m) => m.why !== "current");

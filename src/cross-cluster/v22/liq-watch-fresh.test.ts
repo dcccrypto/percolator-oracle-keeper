@@ -176,3 +176,41 @@ describe("J12 liquidationCheck: move trigger on the raw target", () => {
     assert.equal(h.rounds(), 1);
   });
 });
+
+describe("J12 liquidation targets: screen ends a healthy target; a dry-run round never ends a target by omission", () => {
+  const targets = (h: ReturnType<typeof build>) => (h.loop as unknown as { liqTargets: { health(n: number): { open: Array<{ portfolio: string }> } } }).liqTargets.health(clock.t).open;
+
+  it("the pad-0 screen opens a target for an underwater account, and ends it once the SAME account reads healthy", async () => {
+    const h = build([UNDERWATER()]);
+    await h.loop.liquidationCheck(ADDR);
+    assert.equal(targets(h).length, 1, "target opened by the screen");
+    // the account is topped up on chain (same pubkey, healthy bytes): the next check ends the target
+    const healed = { pubkey: key(1), data: portfolioBytes({ owner: key(51), capital: 1_000_000_000_000n, legs: [{ side: 0, basis: 1_000_000_000n }] }) };
+    const h2 = build([healed]);
+    (h2.loop as unknown as { liqTargets: unknown }).liqTargets = (h.loop as unknown as { liqTargets: unknown }).liqTargets; // same watch, new chain view
+    clock.t += 6_000; // positioned cache older than the 5 s default
+    await h2.loop.liquidationCheck(ADDR);
+    assert.equal(targets(h2).length, 0, "ended by the healthy screen");
+  });
+
+  it("negative control: a still-underwater account keeps its target (and its first-seen age) across checks", async () => {
+    const h = build([UNDERWATER()]);
+    await h.loop.liquidationCheck(ADDR);
+    clock.t += 6_000;
+    await h.loop.liquidationCheck(ADDR);
+    const open = (h.loop as unknown as { liqTargets: { health(n: number): { open: Array<{ ageMs: number }> } } }).liqTargets.health(clock.t).open;
+    assert.equal(open.length, 1);
+    assert.ok(open[0].ageMs >= 6_000, "first-seen time kept");
+  });
+
+  it("dry-run recordRound: a round that recorded nothing does NOT end an open target (it measured, but dry sends/records nothing)", () => {
+    const h = build([UNDERWATER()]);
+    const watch = (h.loop as unknown as { liqTargets: { noteLiquidatable(m: string, l: string, p: string, n: number): void; health(n: number): { open: unknown[] } } }).liqTargets;
+    watch.noteLiquidatable(ADDR, "T/T", key(1).toBase58(), clock.t);
+    const ctx = { marketAddress: ADDR, label: "T/T", data: market(REF, REF), layout: L, slots: 1 } as never;
+    const res = { liq: [], settled: [key(1).toBase58()], plan: { paired: true, txs: [] }, missing: [], pruned: 0, gapSlots: null, abandoned: null, merged: false, lpSettled: true } as never;
+    const rt = (h.loop as unknown as { rtFor(a: string): unknown }).rtFor(ADDR);
+    (h.loop as unknown as { recordRound(...a: unknown[]): void }).recordRound(ctx, rt, res, { counterparties: [] } as never, false);
+    assert.equal(watch.health(clock.t).open.length, 1, "dry-run: still open");
+  });
+});

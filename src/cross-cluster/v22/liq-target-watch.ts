@@ -81,6 +81,11 @@ export class LiqTargetWatch {
     }
   }
 
+  /** The pad-0 screen says `portfolio` is NOT liquidatable now (price restored, topped up, closed): its target ends. */
+  noteHealthy(market: string, portfolio: string): void {
+    if (this.targets.delete(this.k(market, portfolio))) this.stats.cleared++;
+  }
+
   /** Forget every target of a market (resolved / removed from the registry). */
   dropMarket(market: string): void {
     for (const [key, t] of [...this.targets]) if (t.market === market) this.targets.delete(key);
