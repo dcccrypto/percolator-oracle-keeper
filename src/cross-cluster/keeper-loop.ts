@@ -44,7 +44,7 @@ import type { CrankRefreshHealth } from "./refresh-coordination.ts";
 import { healthFileConfigFromEnv, startHealthFileMirror } from "./health-file.ts";
 import type { SweepHealth } from "./positioned-sweep.ts";
 import { pushDepthEnabled, resolvePushDepth, type PushDepth } from "./push-depth.ts";
-import { DEPTH_SOURCE_ONCHAIN_DEX, DepthSourceCache, pinnedPoolMismatch, pushDepthOnchainEnabled, type DexDepthPin } from "./depth-source.ts";
+import { DEPTH_SOURCE_ONCHAIN_DEX, DepthSourceCache, lt2PinCheckEnabled, lt2PushDecision, pushDepthOnchainEnabled, type DexDepthPin } from "./depth-source.ts";
 import { WRAPPER_PROGRAM_ID as DEPTH_WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import {
   DepthSampleWindow,
@@ -1523,10 +1523,11 @@ async function runCycle(
       continue;
     }
     // longtail LT-2: never push a mark priced from a pool other than the one pinned on chain for this asset.
-    const pinMismatch = pinnedPoolMismatch(depthSourceCache.get(entry.marketAddress), entry.assetIndex ?? 0, entry.poolAddress);
-    if (pinMismatch !== null) {
+    // Reads the DECODED pin (kept across failed reads, independent of pool liveness); KEEPER_LT2_PIN_CHECK=0 disables.
+    const lt2 = lt2PinCheckEnabled() ? lt2PushDecision(depthSourceCache.pinnedPool(entry.marketAddress), entry.assetIndex ?? 0, entry.poolAddress) : { push: true as const };
+    if (!lt2.push) {
       stat.totalErrors++;
-      stat.lastErrorMsg = pinMismatch;
+      stat.lastErrorMsg = lt2.reason;
       stat.sourcePriceE6 = 0n;
       continue;
     }

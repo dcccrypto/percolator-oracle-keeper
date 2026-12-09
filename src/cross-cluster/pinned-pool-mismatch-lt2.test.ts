@@ -3,7 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PublicKey } from "@solana/web3.js";
-import { pinnedPoolMismatch, type DexDepthPin } from "./depth-source.ts";
+import { Keypair } from "@solana/web3.js";
+import {
+  pinnedPoolMismatch, lt2PushDecision, lt2PinCheckEnabled, DepthSourceCache, deriveDepthSource, DEPTH_SOURCE_ACCOUNT_LEN, type DexDepthPin,
+} from "./depth-source.ts";
+import { WRAPPER_PROGRAM_ID } from "./auth-mark-pusher.ts";
 
 const k = (n: number) => new PublicKey(new Uint8Array(32).fill(n));
 const pin = (pool: PublicKey, assetIndex = 0): DexDepthPin => ({
@@ -36,10 +40,125 @@ test("LT-2: an empty price-pool string with a pin is withheld (never pushed unpr
 
 test("LT-2: keeper-loop checks the pin BEFORE reading the pool price, and refreshes pins whatever the depth mode", () => {
   const src = readFileSync(new URL("./keeper-loop.ts", import.meta.url), "utf8");
-  const check = src.indexOf("pinnedPoolMismatch(depthSourceCache.get(entry.marketAddress)");
+  const check = src.indexOf("lt2PushDecision(depthSourceCache.pinnedPool(entry.marketAddress)");
   const read = src.indexOf("const rawPriceE6 = prices.get(entry.poolAddress);");
   assert.ok(check > 0 && read > 0 && check < read, "pin check precedes the price read");
   const between = src.slice(check, read);
   assert.match(between, /continue;/, "a mismatch skips the push");
   assert.doesNotMatch(src, /if \(pushDepthOnchain\) \{\s*try \{\s*await depthSourceCache\.refresh/, "refresh is not gated on mode-2 depth");
+});
+
+// ---- behavioural: DepthSourceCache decoded pin + lt2PushDecision ----
+const PUMP = new PublicKey("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA");
+const TOKEN = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+const rk = () => Keypair.generate().publicKey;
+function pinAccount(pool: PublicKey, bv: PublicKey, qv: PublicKey, assetIndex = 0): Buffer {
+  const b = Buffer.alloc(DEPTH_SOURCE_ACCOUNT_LEN);
+  b.writeBigUInt64LE(0x5045_5243_5631_3600n, 0);
+  b.writeUInt16LE(19, 8);
+  b[10] = 16;
+  const body = b.subarray(16);
+  rk().toBuffer().copy(body, 0);
+  PUMP.toBuffer().copy(body, 32);
+  pool.toBuffer().copy(body, 64);
+  bv.toBuffer().copy(body, 96);
+  qv.toBuffer().copy(body, 128);
+  rk().toBuffer().copy(body, 160);
+  rk().toBuffer().copy(body, 192);
+  body.writeBigUInt64LE(1n, 224);
+  body.writeUInt16LE(assetIndex, 240);
+  body[242] = 6; body[243] = 9; body[244] = 1; body[245] = 1; body[247] = 1;
+  return b;
+}
+const acct = (data: Buffer, owner: PublicKey) => ({ data, owner, lamports: 1, executable: false });
+
+test("LT-2 (a): a failed depth_src read keeps the decoded pin and lt2PushDecision still withholds", async () => {
+  const market = rk(), pool = rk(), bv = rk(), qv = rk();
+  const pda = deriveDepthSource(WRAPPER_PROGRAM_ID, market).toBase58();
+  const accts = new Map([
+    [pda, acct(pinAccount(pool, bv, qv), WRAPPER_PROGRAM_ID)],
+    [pool.toBase58(), acct(Buffer.alloc(301), PUMP)],
+    [bv.toBase58(), acct(Buffer.alloc(165), TOKEN)],
+    [qv.toBase58(), acct(Buffer.alloc(165), TOKEN)],
+  ]);
+  let mode: "ok" | "throw" | "short" = "ok";
+  const conn = {
+    async getMultipleAccountsInfo(keys: PublicKey[]) {
+      if (mode === "throw") throw new Error("rpc down");
+      if (mode === "short") return [];
+      return keys.map((x) => accts.get(x.toBase58()) ?? null);
+    },
+  };
+  let t = 0;
+  const cache = new DepthSourceCache(60_000, () => t);
+  await cache.refresh(conn, WRAPPER_PROGRAM_ID, [market.toBase58()]);
+  assert.equal(cache.pinnedPool(market.toBase58())?.pool, pool.toBase58());
+  for (const m of ["throw", "short"] as const) {
+    mode = m;
+    t += 61_000;
+    await cache.refresh(conn, WRAPPER_PROGRAM_ID, [market.toBase58()]);
+    assert.equal(cache.get(market.toBase58()), null, "mode-2 pin unusable on a failed read");
+    const pinned = cache.pinnedPool(market.toBase58());
+    assert.equal(pinned?.pool, pool.toBase58(), "decoded pin kept");
+    const d = lt2PushDecision(pinned, 0, rk().toBase58());
+    assert.equal(d.push, false);
+  }
+  // a failed read is not stamped fresh: the very next cycle retries, and a good read recovers
+  mode = "ok";
+  await cache.refresh(conn, WRAPPER_PROGRAM_ID, [market.toBase58()]);
+  assert.ok(cache.get(market.toBase58()));
+});
+
+test("LT-2 (a2): a failed pool/vault read keeps the decoded pin", async () => {
+  const market = rk(), pool = rk(), bv = rk(), qv = rk();
+  const pda = deriveDepthSource(WRAPPER_PROGRAM_ID, market).toBase58();
+  let calls = 0;
+  const conn = {
+    async getMultipleAccountsInfo(keys: PublicKey[]) {
+      if (++calls === 2) throw new Error("rpc down");
+      return keys.map((x) => (x.toBase58() === pda ? acct(pinAccount(pool, bv, qv), WRAPPER_PROGRAM_ID) : null));
+    },
+  };
+  const cache = new DepthSourceCache(60_000, () => 0);
+  await cache.refresh(conn, WRAPPER_PROGRAM_ID, [market.toBase58()]);
+  assert.equal(cache.get(market.toBase58()), null);
+  assert.equal(cache.pinnedPool(market.toBase58())?.pool, pool.toBase58());
+});
+
+test("LT-2 (b): pinned pool not on the push cluster -> mode-2 pin unusable, decoded pin still withholds a mismatched price pool", async () => {
+  const market = rk(), pool = rk(), bv = rk(), qv = rk();
+  const pda = deriveDepthSource(WRAPPER_PROGRAM_ID, market).toBase58();
+  const conn = { async getMultipleAccountsInfo(keys: PublicKey[]) { return keys.map((x) => (x.toBase58() === pda ? acct(pinAccount(pool, bv, qv), WRAPPER_PROGRAM_ID) : null)); } };
+  const cache = new DepthSourceCache(60_000, () => 0);
+  await cache.refresh(conn, WRAPPER_PROGRAM_ID, [market.toBase58()]);
+  assert.equal(cache.get(market.toBase58()), null);
+  assert.equal(cache.why(market.toBase58()), "pinned pool/vaults not on the push cluster");
+  const pinned = cache.pinnedPool(market.toBase58());
+  const d = lt2PushDecision(pinned, 0, rk().toBase58());
+  assert.equal(d.push, false);
+  assert.match((d as { reason: string }).reason, /push withheld \(LT-2\)/);
+});
+
+test("LT-2: never-read market and a cleared pin -> no pin (push)", async () => {
+  const market = rk();
+  const cache = new DepthSourceCache(60_000, () => 0);
+  assert.equal(cache.pinnedPool(market.toBase58()), null);
+  const conn = { async getMultipleAccountsInfo(keys: PublicKey[]) { return keys.map(() => null); } };
+  await cache.refresh(conn, WRAPPER_PROGRAM_ID, [market.toBase58()]);
+  assert.equal(cache.pinnedPool(market.toBase58()), null);
+  assert.deepEqual(lt2PushDecision(null, 0, rk().toBase58()), { push: true });
+});
+
+test("LT-2 (c): kill-switch KEEPER_LT2_PIN_CHECK=0 disables; default on", () => {
+  assert.equal(lt2PinCheckEnabled({}), true);
+  assert.equal(lt2PinCheckEnabled({ KEEPER_LT2_PIN_CHECK: "1" }), true);
+  assert.equal(lt2PinCheckEnabled({ KEEPER_LT2_PIN_CHECK: "0" }), false);
+  const src = readFileSync(new URL("./keeper-loop.ts", import.meta.url), "utf8");
+  assert.match(src, /lt2PinCheckEnabled\(\) \? lt2PushDecision/);
+});
+
+test("LT-2 (d): same pool -> push; other asset -> push", () => {
+  const p = { pool: k(1).toBase58(), assetIndex: 0 };
+  assert.deepEqual(lt2PushDecision(p, 0, k(1).toBase58()), { push: true });
+  assert.deepEqual(lt2PushDecision(p, 1, k(5).toBase58()), { push: true });
 });

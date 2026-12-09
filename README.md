@@ -46,6 +46,7 @@ npm start
 | `STALE_THRESHOLD_S` | — | `30` | Staleness alert threshold (seconds) |
 | `MIN_KEEPER_BALANCE_SOL` | — | `0.05` | Minimum wallet balance before pausing |
 | `ORACLE_KEEPER_BLOCKED_MARKETS` | — | — | Comma-separated slab addresses to skip |
+| `KEEPER_LT2_PIN_CHECK` | — | on | longtail LT-2: withhold the push when the price pool differs from the on-chain depth pin (tag 123). `0` disables (rollback only) |
 
 *One of `ADMIN_KEYPAIR` or `ADMIN_KEYPAIR_PATH` is required.
 

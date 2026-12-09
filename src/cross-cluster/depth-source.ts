@@ -75,6 +75,22 @@ export function pinnedPoolMismatch(pin: DexDepthPin | null, assetIndex: number, 
 }
 
 
+/** A decoded pin key: what the depth_src PDA alone says, independent of pool/vault liveness. */
+export interface PinnedPoolKey { pool: string; assetIndex: number }
+
+/**
+ * LT-2 push decision (pure). `pinned` comes from `DepthSourceCache.pinnedPool` (null = no pin known). Withholds when the
+ * active pin of this asset names a pool other than the price pool.
+ */
+export function lt2PushDecision(pinned: PinnedPoolKey | null, assetIndex: number, poolAddress: string): { push: true } | { push: false; reason: string } {
+  if (!pinned || pinned.assetIndex !== assetIndex || pinned.pool === poolAddress) return { push: true };
+  return { push: false, reason: `price pool ${poolAddress || "(none)"} is not the pinned pool ${pinned.pool}: push withheld (LT-2)` };
+}
+
+/** Kill-switch `KEEPER_LT2_PIN_CHECK` (default on; "0" disables the check for rollback without a code revert). */
+export function lt2PinCheckEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.KEEPER_LT2_PIN_CHECK?.trim() !== "0";
+}
 
 /**
  * Decode an ACTIVE `DepthSourceV22`; null for anything else (cleared, wrong header/length/kind/version, unknown flags,
@@ -118,10 +134,17 @@ type Entry = { pin: DexDepthPin | null; why: string; at: number };
  */
 export class DepthSourceCache {
   private readonly entries = new Map<string, Entry>();
+  /** LT-2: decoded pin keys, kept across failed reads and independent of pool/vault liveness. */
+  private readonly decoded = new Map<string, DexDepthPin>();
   constructor(private readonly refreshMs = 5 * 60_000, private readonly now: () => number = Date.now) {}
 
   get(market: string): DexDepthPin | null {
     return this.entries.get(market)?.pin ?? null;
+  }
+  /** LT-2: the active pin named by the depth_src PDA (last successful read), or null if none is known. */
+  pinnedPool(market: string): PinnedPoolKey | null {
+    const p = this.decoded.get(market);
+    return p ? { pool: p.pool.toBase58(), assetIndex: p.assetIndex } : null;
   }
   why(market: string): string | undefined {
     return this.entries.get(market)?.why;
@@ -144,10 +167,12 @@ export class DepthSourceCache {
     const pending: Array<{ market: string; pin: DexDepthPin }> = [];
     due.forEach((m, i) => {
       const info = got.infos[i];
-      if (info === undefined) return this.entries.set(m, { pin: null, why: "depth-source read failed", at: now }), undefined;
-      if (info === null || !info.owner.equals(programId)) return this.entries.set(m, { pin: null, why: "no depth source", at: now }), undefined;
+      // A failed read keeps the previous decoded pin (LT-2) and is retried next cycle (not stamped fresh).
+      if (info === undefined) return this.entries.set(m, { pin: null, why: "depth-source read failed", at: Number.NEGATIVE_INFINITY }), undefined;
+      if (info === null || !info.owner.equals(programId)) return this.decoded.delete(m), this.entries.set(m, { pin: null, why: "no depth source", at: now }), undefined;
       const pin = decodeActiveDepthSource(new Uint8Array(info.data), pdas[i]);
-      if (!pin) return this.entries.set(m, { pin: null, why: "depth source inactive or invalid", at: now }), undefined;
+      if (!pin) return this.decoded.delete(m), this.entries.set(m, { pin: null, why: "depth source inactive or invalid", at: now }), undefined;
+      this.decoded.set(m, pin);
       pending.push({ market: m, pin });
       return undefined;
     });
@@ -158,7 +183,7 @@ export class DepthSourceCache {
     pending.forEach((p, i) => {
       const pool = acc.infos[i * 3], bv = acc.infos[i * 3 + 1], qv = acc.infos[i * 3 + 2];
       if (pool === undefined || bv === undefined || qv === undefined) {
-        this.entries.set(p.market, { pin: null, why: "pool read failed", at: now });
+        this.entries.set(p.market, { pin: null, why: "pool read failed", at: Number.NEGATIVE_INFINITY });
       } else if (!pool || !pool.owner.equals(p.pin.ammProgram) || !isToken(bv) || !isToken(qv)) {
         this.entries.set(p.market, { pin: null, why: "pinned pool/vaults not on the push cluster", at: now });
       } else {
