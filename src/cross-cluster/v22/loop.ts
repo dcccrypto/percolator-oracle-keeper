@@ -151,6 +151,8 @@ interface MarketRuntime {
   lastEarn: string | null;
   layoutNote: string | null;
   positionedCache: { at: number; value: V22Positioned } | null;
+  /** J12 r3: when the round now in flight started (0 = none). */
+  sweepInflightSinceMs: number;
   /** J12 r3: the last positioned set actually read (never nulled), and when: the liquidation watch's read budget. */
   lastPositioned: { at: number; value: V22Positioned } | null;
   /** J12 r3: the last watch-triggered round on candidates only (no price move): when, and the candidates' margins then. */
@@ -195,6 +197,24 @@ export function liqWatchPositionedMaxAgeMs(env: NodeJS.ProcessEnv = process.env)
   return Number.isFinite(v) && v >= LIQ_WATCH_POSITIONED_MAX_AGE_MS ? v : 5_000;
 }
 
+/** J12 r3: bound on a round's market / positioned reads (a hung read must not hold sweepInflight and starve the liquidation watch). */
+export const ROUND_READ_TIMEOUT_MS = 5_000;
+/** J12 r3: a round at least this slow logs its phase timings. */
+export const SLOW_ROUND_LOG_MS = 4_000;
+/** J12 r3: a liquidation check deferred behind a round in flight this long is counted (/health deferredBehindLongRound). */
+export const LIQ_WATCH_LONG_DEFER_MS = 4_000;
+const roundTiming = { rounds: 0, slow: 0, maxMs: 0 };
+export function withReadTimeout<T>(p: Promise<T>, what: string, ms: number = ROUND_READ_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p,
+    new Promise<never>((_, rej) => {
+      timer = setTimeout(() => rej(new Error(`${what} timed out after ${ms} ms`)), ms);
+      (timer as { unref?: () => void }).unref?.();
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 /** J12 r3: floor between two liquidation-watch rounds on the same unchanged candidates (no price move, none liquidatable). */
 export const LIQ_WATCH_CANDIDATE_REPEAT_MS = 10_000;
 
@@ -207,7 +227,7 @@ export class V22Loop {
    * missed the reads its rounds made). watchReads: the ones the liquidation watch asked for. candidateRepeatsSkipped: candidate-only
    * rounds not repeated inside LIQ_WATCH_CANDIDATE_REPEAT_MS because the candidates' margins did not change.
    */
-  private readonly liqWatchStats = { checks: 0, rounds: 0, byCandidate: 0, byMove: 0, retries: 0, positionedReads: 0, watchReads: 0, candidateRepeatsSkipped: 0, lastAt: null as string | null };
+  private readonly liqWatchStats = { checks: 0, rounds: 0, byCandidate: 0, byMove: 0, retries: 0, positionedReads: 0, watchReads: 0, candidateRepeatsSkipped: 0, deferredBehindLongRound: 0, lastAt: null as string | null };
   private readonly log: (s: string) => void;
   /** J12 r3: markets whose vault_lp_state LP differs from the wrapper's bound LP (warned once). */
   private readonly lpMismatchLogged = new Set<string>();
@@ -485,6 +505,7 @@ export class V22Loop {
         lastEarn: null,
         layoutNote: null,
         positionedCache: null,
+        sweepInflightSinceMs: 0,
         lastPositioned: null,
         lastWatchRoundAtMs: 0,
         lastWatchCandidates: null,
@@ -578,8 +599,16 @@ export class V22Loop {
     const r = this.rtFor(entry.marketAddress);
     if (r.sweepInflight) return true; // a round is running and accrues the market
     r.sweepInflight = true;
+    // J12 r3: a round holds sweepInflight, and every liquidation-watch check on this market waits for it. Its reads are bounded
+    // (ROUND_READ_TIMEOUT_MS) and a round slower than SLOW_ROUND_LOG_MS logs where its time went (devnet 9 Dec: two J12C
+    // liquidations waited ~16 s behind a round that sent nothing).
+    const t0 = this.now();
+    const phases: string[] = [];
+    const mark = (what: string) => phases.push(`${what} ${this.now() - t0}ms`);
+    r.sweepInflightSinceMs = t0;
     try {
-      const load = await loadV22Market(conn, entry, this.d.programId);
+      const load = await withReadTimeout(loadV22Market(conn, entry, this.d.programId), "market read");
+      mark("load");
       const ctx = this.noteLoad(entry, load);
       if (!ctx) return false;
       r.lastBand = bandHealthFor(ctx);
@@ -606,7 +635,8 @@ export class V22Loop {
           r.repairBackoffUntilMs = this.now() + 60_000;
         }
       }
-      const positioned = await this.positionedFor(ctx, r);
+      const positioned = await withReadTimeout(this.positionedFor(ctx, r), "positioned read");
+      mark("positioned");
       if (!positioned || !positioned.lp) {
         this.log(`[v22][sweep] ${ctx.label}: no vault LP portfolio or the positioned set is unreadable; leaving this cycle to the legacy fallback`);
         return false;
@@ -760,6 +790,14 @@ export class V22Loop {
       return false;
     } finally {
       r.sweepInflight = false;
+      r.sweepInflightSinceMs = 0;
+      const ms = this.now() - t0;
+      roundTiming.rounds++;
+      roundTiming.maxMs = Math.max(roundTiming.maxMs, ms);
+      if (ms >= SLOW_ROUND_LOG_MS) {
+        roundTiming.slow++;
+        this.log(`[v22][slow-round] ${entry.label}: ${ms} ms (${phases.join(", ") || "no phase finished"}); liquidation checks on this market waited for it`);
+      }
     }
   }
 
@@ -822,6 +860,7 @@ export class V22Loop {
       const r = this.rtFor(marketAddress);
       const t = this.now();
       const minMs = Number(process.env.KEEPER_V22_LIQ_WATCH_MIN_MS ?? "") > 0 ? Number(process.env.KEEPER_V22_LIQ_WATCH_MIN_MS) : 2_000;
+      if (r.sweepInflight && r.sweepInflightSinceMs > 0 && t - r.sweepInflightSinceMs >= LIQ_WATCH_LONG_DEFER_MS) this.liqWatchStats.deferredBehindLongRound++;
       if (r.sweepInflight || t - r.lastLiqCheckAtMs < minMs) {
         // J12 (devnet J12C 13:30 GMT: 85 slots / 21 s): a move that arrives while a round is in flight (that round read the
         // OLD price) or inside the rate limit used to be dropped, and nothing re-triggers it until the next 30 s cycle. Retry
@@ -1155,7 +1194,7 @@ export class V22Loop {
       lastTickAgoMs: this.lastTickAt === null ? null : this.now() - this.lastTickAt,
       d1: this.d1Rollup(),
       pairing: { ...pairingStats },
-      liquidationWatch: { ...this.liqWatchStats, targets: this.liqTargets.health(this.now()) },
+      liquidationWatch: { ...this.liqWatchStats, roundTiming: { ...roundTiming }, targets: this.liqTargets.health(this.now()) },
       jobs: allJobCounters(),
       layoutProblems: Object.fromEntries([...this.layoutProblems].map(([k, v]) => [k, redactErrorText(v, 200)])),
       markets,
