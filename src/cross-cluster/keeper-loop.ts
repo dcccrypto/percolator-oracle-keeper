@@ -26,6 +26,7 @@ import { createMarkSmoother } from "./mark-smoother.ts";
 import type { MarkSmoother } from "./mark-smoother.ts";
 import { createTickPublisher, type TickPublisher, type TickInput } from "./tick-publisher.ts";
 import { checkCircuitBreaker, markGap, recordMarkInForce } from "../circuit-breaker.ts";
+import { heldMarkDecision, heldMarkMessage, heldMarkWithholdEnabled, parseFrozenSourceWithholdMs, type HeldMarkReason } from "./held-mark-guard.ts";
 import type { CircuitBreakerState } from "../circuit-breaker.ts";
 import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState, reconcilePushOutcomes, pushEvidence, statusReadIssuedWithin, lastStatusReadCoverCutoffMs, PUSH_STATUS_MIN_AGE_MS } from "./auth-mark-pusher.ts";
 import { evaluateBandPinExpiry, evaluateMarketPush, evaluatePushCycle, getAlertSink } from "./alerting.ts";
@@ -178,6 +179,12 @@ interface MarketStat {
   lastDepthSource: string | null;
   /** #174: unix ms since which a constant-product market sent no depth with depth push on (null = it sent one, or none expected). */
   depthAbsentSince: number | null;
+  /**
+   * J1: the push is being withheld because the breaker holds / clamps the mark or the source is frozen
+   * (held-mark-guard.ts); `since` = unix ms of the first withheld cycle of this run. Null when the last
+   * cycle queued a push (or never evaluated one). Absent on records built before J1 = null.
+   */
+  heldMark?: { reason: HeldMarkReason; since: number } | null;
 }
 
 /**
@@ -217,6 +224,7 @@ export function newMarketStat(m: {
     lastDepthE6: null,
     lastDepthSource: null,
     depthAbsentSince: null,
+    heldMark: null,
   };
 }
 
@@ -324,6 +332,8 @@ interface LoopState {
   landedThisCycle: Set<string>;
   /** F2: markets held on standby this cycle (not pushed on purpose). Reset every cycle. */
   standbyThisCycle?: Set<string>;
+  /** J1: units whose push was withheld this cycle by the held-mark guard (stat keys). Reset every cycle. */
+  heldMarkThisCycle?: Set<string>;
   /** Chart tick publisher; no-op unless TICK_INGEST_URL + TICK_INGEST_KEY are set. */
   tickPublisher: TickPublisher;
 }
@@ -690,6 +700,8 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
     const markLaggingMarkets: string[] = [];
     const sourceFrozenMarkets: string[] = [];
     const unregisteredMarkets: string[] = [];
+    /** J1: markets (or multi-asset units) whose push the held-mark guard is withholding. */
+    const markHeldMarkets: string[] = [];
     // K-6: assets of multi-asset markets are grouped under their market (one /health row per market, `assets` inside).
     const multiByMarket = new Map<string, MarketStat[]>();
     /** One {label} per MARKET (single-asset: its stat; multi-asset: the registry label) for the market-level lists. */
@@ -707,6 +719,7 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
       if (verdict.active.some((a) => a.kind === "mark-lagging")) markLaggingMarkets.push(stat.label || addr);
       if (verdict.active.some((a) => a.kind === "source-frozen")) sourceFrozenMarkets.push(stat.label || addr);
       if (verdict.status === "unregistered") unregisteredMarkets.push(stat.label || addr);
+      if (verdict.status === "mark-held") markHeldMarkets.push(stat.label || addr);
       // R3.24 (b): a terminal market reads "resolved" (or closed / recovery), never ok-with-a-stale-error.
       const terminalStatus = terminalHealthStatus(state, addr);
       markets[addr] = {
@@ -719,6 +732,8 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
         markGapAgo: stat.markGap ? `${Math.floor(stat.markGap.ageMs / 1000)}s` : null,
         sourceUnchangedFor:
           stat.sourceUnchangedSince !== null ? `${Math.floor((nowMs - stat.sourceUnchangedSince) / 1000)}s` : null,
+        // J1: present only while the held-mark guard withholds this market's push.
+        ...(stat.heldMark ? { heldMark: stat.heldMark.reason, heldFor: `${Math.floor((nowMs - stat.heldMark.since) / 1000)}s` } : {}),
         label: stat.label,
         lastPriceUsd:
           stat.lastPriceE6 > 0n
@@ -751,6 +766,7 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
         accrualLagWarnSlots: thresholds.slotLagWarn,
       });
       noPushMarkets.push(...h.noPush);
+      markHeldMarkets.push(...assetStats.filter((st) => st.heldMark != null).map((st) => st.label));
       markLaggingMarkets.push(...h.markLagging);
       sourceFrozenMarkets.push(...h.sourceFrozen);
       unregisteredMarkets.push(...h.unregistered);
@@ -779,7 +795,9 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
     // stalled-pricing outranks degraded-markets: a frozen mark on EVERY
     // market (free-option risk against the LPs for the whole outage) is the
     // condition the 2026-07-31 audit found completely invisible here.
-    const pricingStatus = pricingHealthStatus(state, registry.markets.length, Date.now());
+    // J1: a market whose every unit is withheld on purpose is not a stall (it reads "mark-held" in its own row).
+    const heldMarketCount = fullyHeldMarketCount(state.stats.values(), registry.markets.map((m) => m.marketAddress));
+    const pricingStatus = pricingHealthStatus(state, registry.markets.length - heldMarketCount, Date.now());
     // RPC fallback: running on a fallback endpoint, or every endpoint down, is `rpc-degraded` (still HTTP 200 for
     // the same restart-loop reason as above). A stalled-pricing verdict outranks it; fields name the active endpoint.
     // Restart escalation: N launches in M minutes is `restart-loop` (loud counter under `restarts`).
@@ -798,6 +816,7 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
               noPushMarkets.length > 0 ||
               markLaggingMarkets.length > 0 ||
               sourceFrozenMarkets.length > 0 ||
+              markHeldMarkets.length > 0 ||
               unregisteredMarkets.length > 0 ||
               accrualLaggingAssets.length > 0
             ? "degraded-markets"
@@ -823,6 +842,8 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
       markLaggingMarkets,
       // #214 / #184: present only when non-empty, so a healthy board keeps today's exact key set.
       ...(sourceFrozenMarkets.length > 0 ? { sourceFrozenMarkets } : {}),
+      // J1: present only when non-empty (a healthy board keeps today's exact key set).
+      ...(markHeldMarkets.length > 0 ? { markHeldMarkets } : {}),
       ...(unregisteredMarkets.length > 0 ? { unregisteredMarkets } : {}),
       // K-6: present only when a multi-asset market is registered (single-asset deployments keep today's key set).
       ...(multiByMarket.size > 0 ? { accrualLaggingAssets } : {}),
@@ -1070,6 +1091,20 @@ if (CROSS_CLUSTER_CIRCUIT_BREAKER_CONFIRM_TRIPS < 2) {
 }
 
 const crossClusterCircuitBreakerStates = new Map<string, CircuitBreakerState>();
+
+/**
+ * J1 (held-mark-guard.ts): withhold the push while the breaker holds or clamps the mark, or the source is frozen, so the
+ * wrapper's 150-slot open-staleness bound (#831) refuses opens. On unless KEEPER_HELD_MARK_WITHHOLD=off.
+ */
+const HELD_MARK_WITHHOLD = heldMarkWithholdEnabled(process.env.KEEPER_HELD_MARK_WITHHOLD);
+/** -1 = unset: use the source-frozen alert threshold (ALERT_SOURCE_FROZEN_MS). Validated at import, so garbage fails boot. */
+const FROZEN_SOURCE_WITHHOLD_MS_ENV = parseFrozenSourceWithholdMs(process.env.KEEPER_FROZEN_SOURCE_WITHHOLD_MS, -1);
+if (!HELD_MARK_WITHHOLD) {
+  console.warn("[keeper] KEEPER_HELD_MARK_WITHHOLD=off: held / clamped / frozen marks are re-pushed and stay openable on chain (J1 off)");
+}
+function frozenSourceWithholdMs(): number {
+  return FROZEN_SOURCE_WITHHOLD_MS_ENV >= 0 ? FROZEN_SOURCE_WITHHOLD_MS_ENV : getAlertSink().thresholds.sourceFrozenMs;
+}
 
 /**
  * GH#172: exported as a test seam (like `resetPrimedPools` below) so the SEEDING WIRING is covered,
@@ -1469,6 +1504,8 @@ async function runCycle(
   const smoothedThisCycle = new Map<string, bigint | null>();
   const smoothedE12ThisCycle = new Map<string, bigint | null>();
   const pendingCircuitBreakerStates = new Map<string, CircuitBreakerState>();
+  /** J1: markets withheld by the held-mark guard whose fail-closed deadline is not cached fresh (read after the loop). */
+  const heldDeadlineReads = new Set<string>();
   // R3.24: a market whose pool window is still priming would be withheld this cycle. Make sure its fail-closed
   // deadlines (push-deadline.ts) are known before deciding that: one read for all such markets, only while priming.
   await refreshPushDeadlines(devnetConn, deadlineReadsNeeded(units, state.terminalMarkets, primedPools, smoothNowMs));
@@ -1595,6 +1632,8 @@ async function runCycle(
       stat.totalErrors++;
       stat.lastErrorMsg =
         `circuit breaker blocked mark move at ${priceUsd.toFixed(6)}`;
+      // J1: an unconfirmed trip inside a held run is still the same deliberate no-push (keeps the run and its `since`).
+      if (stat.heldMark) (state.heldMarkThisCycle ??= new Set()).add(entry.key);
       continue;
     }
 
@@ -1629,6 +1668,32 @@ async function runCycle(
       publish.priceUsd,
     );
     crossClusterCircuitBreakerStates.set(entry.key, commitNow);
+    // J1: a hold, a clamp or a frozen source is NOT pushed (held-mark-guard.ts). The breaker bookkeeping above is
+    // committed exactly as for a push that did not land (trip accounting now, baseline never), so the value logic, the
+    // gap episode and the K-3 snap behave as before; only the send is skipped, and the on-chain mark ages into #831's
+    // open bound. A fail-closed deadline that is close (push-deadline.ts urgent) forces the push.
+    const deadline = getPushDeadline(entry.marketAddress, smoothNowMs, DEADLINE_FRESH_MS);
+    const held = heldMarkDecision({
+      smoothedUsd: priceUsd,
+      acceptedUsd,
+      baselineUsd: currentCircuitBreakerState.lastPrice,
+      sourceUnchangedSince: stat.sourceUnchangedSince,
+      nowMs: smoothNowMs,
+      frozenWithholdMs: frozenSourceWithholdMs(),
+      deadlineUrgent: deadline?.urgent === true,
+      enabled: HELD_MARK_WITHHOLD,
+    });
+    if (held.withhold && held.reason !== null) {
+      stat.heldMark = { reason: held.reason, since: stat.heldMark?.since ?? smoothNowMs };
+      stat.lastErrorMsg = heldMarkMessage(held.reason);
+      (state.heldMarkThisCycle ??= new Set()).add(entry.key);
+      if (deadline === undefined) heldDeadlineReads.add(entry.marketAddress);
+      continue;
+    }
+    if (held.urgentOverride) {
+      console.warn(`[loop] ${entry.label}: mark ${held.reason} but ${deadline?.urgentReason ?? "a fail-closed deadline is close"} — pushing anyway (J1 urgent override)`);
+    }
+    stat.heldMark = null;
     pendingCircuitBreakerStates.set(entry.key, deferred);
 
     stat.lastPriceE6 = publish.priceE6;
@@ -1649,6 +1714,11 @@ async function runCycle(
       // Round 2: the active, same-cluster pin (mode 2); the pusher re-checks it against the live generation.
       ...(pushDepthOnchain ? { dex: depthSourceCache.get(entry.marketAddress) } : {}),
     });
+  }
+  // J1: a withheld market must not run into a fail-closed deadline unseen. Read the uncached ones now (one batched read,
+  // bounded like the gate's) so the next cycle's urgent override has a fresh answer.
+  if (heldDeadlineReads.size > 0) {
+    await Promise.race([refreshPushDeadlines(devnetConn, [...heldDeadlineReads], Date.now()), new Promise<void>((r) => setTimeout(r, GATE_DEADLINE_WAIT_MS))]);
   }
   // Push gate (flag, default off). A market whose deadline is known to be close is always pushed; skipping is otherwise the same
   // as a cycle whose push did not land (breaker baseline stays at the last landed price, the next cycle re-evaluates).
@@ -1902,6 +1972,38 @@ async function rereadDepthAfterPush(
 }
 
 /**
+ * J1: after every cycle, a unit the held-mark guard did not withhold this cycle is no longer "held" (any other reason it
+ * did not push -- no pool price, priming, a dropped batch -- is an ordinary no-push again, and alerts as one).
+ */
+export function endHeldMarkRuns(
+  stats: Iterable<Pick<MarketStat, "marketAddress" | "heldMark"> & Partial<Pick<MarketStat, "key">>>,
+  heldThisCycle: ReadonlySet<string>,
+): void {
+  for (const stat of stats) {
+    if (stat.heldMark && !heldThisCycle.has(stat.key ?? stat.marketAddress)) stat.heldMark = null;
+  }
+}
+
+/**
+ * J1: registry markets every one of whose price units is currently withheld by the held-mark guard. They push nothing
+ * on purpose, so they must not read as a pricing stall (`pricingHealthStatus`).
+ */
+export function fullyHeldMarketCount(
+  stats: Iterable<Pick<MarketStat, "marketAddress" | "heldMark">>,
+  marketAddresses: Iterable<string>,
+): number {
+  const byMarket = new Map<string, boolean>();
+  for (const st of stats) {
+    const prev = byMarket.get(st.marketAddress);
+    const held = st.heldMark != null;
+    byMarket.set(st.marketAddress, prev === undefined ? held : prev && held);
+  }
+  let n = 0;
+  for (const m of new Set(marketAddresses)) if (byMarket.get(m) === true) n++;
+  return n;
+}
+
+/**
  * K-1: after every cycle (including a timed-out one), a market that did not
  * land a push extends its no-push streak. A landed push already reset it.
  */
@@ -2016,6 +2118,7 @@ export function marketPushSample(stat: MarketStat, terminal: boolean, unregister
     terminal,
     unregistered,
     depthAbsentSince: stat.depthAbsentSince,
+    heldMark: stat.heldMark ?? null,
   };
 }
 
@@ -2194,6 +2297,7 @@ export async function startKeeperLoop(
     state.cyclePushed = 0;
     state.landedThisCycle = new Set();
     state.standbyThisCycle = new Set();
+    state.heldMarkThisCycle = new Set();
     console.log(
       `\n[keeper] === Cycle ${state.cycleCount} ${new Date().toISOString()} ===`,
     );
@@ -2222,13 +2326,15 @@ export async function startKeeperLoop(
     }
 
     state.lastCycleAt = Date.now();
+    endHeldMarkRuns(state.stats.values(), state.heldMarkThisCycle ?? new Set());
     advanceNoPushStreaks(
       [...state.stats.values()].filter((st) => pushExpected(state, registry, st.marketAddress)),
       state.landedThisCycle,
     );
     // B20: terminal markets can never be pushed; a board of only terminal markets is not an outage.
     // K-6: counted per price unit (= per market when every market is single-asset).
-    await reportPushCycle(state, countPushableMarkets(priceUnitsOfRegistry(registry.markets), state.terminalMarkets) - (state.standbyThisCycle?.size ?? 0));
+    // J1: units withheld by the held-mark guard are not pushed on purpose (like standby): not a zero-push outage.
+    await reportPushCycle(state, countPushableMarkets(priceUnitsOfRegistry(registry.markets), state.terminalMarkets) - (state.standbyThisCycle?.size ?? 0) - (state.heldMarkThisCycle?.size ?? 0));
     await reportMarketPush(state, registry);
     const elapsed = Date.now() - cycleStart;
     // SEC-RC L-3: with depth pushes on, the cadence is jittered DOWNWARD only (never above intervalMs).

@@ -67,6 +67,7 @@ export type AlertKind =
   | "zero-pushes"
   | "market-no-push"
   | "mark-lagging"
+  | "mark-held"
   | "source-frozen"
   | "market-unregistered"
   | "depth-cap-zero"
@@ -551,9 +552,14 @@ export interface MarketPushSample {
   unregistered?: boolean;
   /** #174: unix ms since which this market (depth push on, constant-product venue) has sent no depth; null = it sent one / none expected. */
   depthAbsentSince?: number | null;
+  /**
+   * J1: the keeper is withholding this market's push on purpose (held-mark-guard.ts: breaker hold / clamp, frozen source)
+   * since `since` (unix ms). Absent / null = not withheld.
+   */
+  heldMark?: { reason: string; since: number } | null;
 }
 
-export type MarketPushStatus = "ok" | "no-push" | "mark-lagging" | "source-frozen" | "unregistered";
+export type MarketPushStatus = "ok" | "no-push" | "mark-held" | "mark-lagging" | "source-frozen" | "unregistered";
 
 /**
  * Per-market verdict for /health and the alert set. Pure. "no-push" outranks
@@ -587,7 +593,23 @@ export function evaluateMarketPush(
   }
   const active: Alert[] = [];
   let status: MarketPushStatus = "ok";
-  if (s.noPushCycles >= t.marketNoPushCycles) {
+  if (s.heldMark) {
+    // J1: a deliberate withhold is not the "frozen while the rest of the board pushes" outage below. The chain refuses
+    // opens 150 slots after the last landed push (#831) and keeps every exit open, so this is a warn; the mark-lagging
+    // and source-frozen alerts below still fire on their own thresholds.
+    status = "mark-held";
+    const heldS = Math.max(0, Math.floor((nowMs - s.heldMark.since) / 1000));
+    active.push({
+      kind: "mark-held",
+      severity: "warn",
+      subject: s.label,
+      message:
+        `price push withheld for ${heldS}s (${s.heldMark.reason}): the keeper will not re-publish a mark it is holding away from the source. ` +
+        "Opens are refused on chain once the mark is 150 slots old; reduces, closes, withdrawals and liquidations stay open. " +
+        "The first push of the source price re-opens the market",
+      data: { market: s.market, reason: s.heldMark.reason, heldSince: s.heldMark.since, noPushCycles: s.noPushCycles },
+    });
+  } else if (s.noPushCycles >= t.marketNoPushCycles) {
     status = "no-push";
     const ago = s.lastPushAt === null ? "never since keeper boot" : `${Math.floor((nowMs - s.lastPushAt) / 1000)}s ago`;
     active.push({
@@ -624,7 +646,9 @@ export function evaluateMarketPush(
       subject: s.label,
       message:
         `the pool price has not changed for ${mins} min — the pool may be dead or its active bin never moves; ` +
-        "the keeper keeps republishing it as a fresh mark",
+        (s.heldMark?.reason === "source-frozen"
+          ? "the keeper has stopped pushing it (J1), so opens are refused on chain and exits stay open"
+          : "the keeper keeps republishing it as a fresh mark"),
       data: { market: s.market, unchangedMinutes: mins },
     });
   }
