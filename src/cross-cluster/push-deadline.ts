@@ -201,13 +201,15 @@ export function recordOnChainMarks(marketAddress: string, data: Uint8Array): voi
       const base = engineSlotBase(det.layout, i);
       const lifecycle = data[base + det.layout.asset.lifecycle];
       // Only a tradable asset has a mark worth trusting as a baseline.
-      if (lifecycle !== LIFECYCLE_ACTIVE && lifecycle !== LIFECYCLE_DRAIN_ONLY) continue;
+      // A slot that is no longer trustworthy DROPS its seed: a stale baseline for a retired / recycled slot is worse than none.
+      const key = markUnitKey(marketAddress, i);
+      if (lifecycle !== LIFECYCLE_ACTIVE && lifecycle !== LIFECYCLE_DRAIN_ONLY) { marksByUnit.delete(key); continue; }
       // lot_exp of this asset: without it the per-lot mark cannot be compared with the breaker's per-token price (a lot_exp > 0 market would trip on every restart).
       const fields = parsePushAuthMarkGenerationFields(data, i);
-      if (fields === null) continue; // unknown unit: leave unseeded (fail-open, logged by the breaker)
+      if (fields === null) { marksByUnit.delete(key); continue; } // unknown unit: leave unseeded (fail-open, logged by the breaker)
       const mark = fields.pushedMarkE6 > 0n ? fields.pushedMarkE6 : u64(data, base + det.layout.asset.rawOracleTargetPrice);
-      if (mark <= 0n) continue;
-      marksByUnit.set(markUnitKey(marketAddress, i), { mark, lotExp: fields.lotExp });
+      if (mark <= 0n) { marksByUnit.delete(key); continue; }
+      marksByUnit.set(key, { mark, lotExp: fields.lotExp });
     }
   } catch {
     // leave unseeded
@@ -274,6 +276,8 @@ export async function refreshPushDeadlines(
 /** Drop markets no longer registered. */
 export function prunePushDeadlines(keep: ReadonlySet<string>): void {
   for (const m of [...byMarket.keys()]) if (!keep.has(m)) byMarket.delete(m);
+  // Unit keys are `market` or `market:assetIndex`; a seed lives only while its market is registered.
+  for (const k of [...marksByUnit.keys()]) if (!keep.has(k.split(":")[0])) marksByUnit.delete(k);
 }
 
 /** Test hook. */
