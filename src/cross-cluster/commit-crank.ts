@@ -428,10 +428,6 @@ interface MarketRt {
   rec: MarketLagRecord | null;
 }
 
-/** J12 r3 F1: catch-up backoff after an RPC / blockhash / send failure (not a simulation refusal): 15 s doubling to 120 s, reset on success. */
-export const CATCHUP_RPC_BACKOFF_MIN_MS = 15_000;
-export const CATCHUP_RPC_BACKOFF_MAX_MS = 120_000;
-
 /**
  * J12 r3 F1 (lead review 10 Dec): pure furthest-behind-first starved SOL/USDC (the one tradable market: clock lag p95 435,
  * max 738 slots while 5 markets carried a 150k-300k slot backlog). The engine caps one accrual at max_accrual_dt_slots, so a
@@ -441,8 +437,6 @@ export const CATCHUP_RPC_BACKOFF_MAX_MS = 120_000;
  *   2. the backlog: furthest behind first, with what is left of the pass.
  */
 export const NEAR_STALE_FACTOR = 4n;
-/** A near-stale market's RPC failure retries after this flat wait (2 ticks), never the 15-120 s backlog ladder: ~10 slots. */
-export const NEAR_STALE_RPC_RETRY_MS = 4_000;
 export function isNearStale(lag: bigint, maxDt: bigint): boolean {
   return lag <= NEAR_STALE_FACTOR * (maxDt > 0n ? maxDt : 1n);
 }
@@ -536,25 +530,22 @@ export class ClockKeeper {
     try {
       blockhash = (await this.d.conn.getLatestBlockhash("confirmed")).blockhash;
     } catch (err) {
-      // a failed blockhash read ends this pass: every due market waits the short RPC backoff, none hammers the endpoint again
-      for (const x of due) this.rpcFailed(x.entry.marketAddress, isNearStale(x.lag, x.maxDt), `failed to get recent blockhash: ${(err instanceof Error ? err.message : String(err)).slice(0, 60)}`);
-      return;
+      // An endpoint failure ends the pass and FAILS the tick: the loop's tick backoff (2 s doubling to 60 s, reset by the next
+      // good tick) paces the retry for every market alike. No market is parked for it (live 10 Dec 18:14-18:44: a per-market
+      // 15-120 s ladder parked the backlog while the near markets used the few calls that got through).
+      const what = `failed to get recent blockhash: ${(err instanceof Error ? err.message : String(err)).slice(0, 60)}`;
+      for (const x of due) this.stampRec(x.entry.marketAddress, what);
+      throw new Error(what);
     }
-    for (const x of due) await this.catchup(x.entry.marketAddress, x.entry.label, x.n, blockhash, isNearStale(x.lag, x.maxDt));
+    // in order; the first endpoint failure ends the pass (catchup rethrows it) so later markets are not tried on a failing endpoint
+    for (const x of due) await this.catchup(x.entry.marketAddress, x.entry.label, x.n, blockhash);
   }
 
-  /**
-   * An RPC / blockhash / send failure (not a simulation refusal): a backlog market waits 15 s doubling to 120 s; a near-stale
-   * market retries after a flat NEAR_STALE_RPC_RETRY_MS (it must not drift stale behind a backoff). Reset by the next send.
-   */
-  private rpcFailed(marketAddress: string, nearStale: boolean, what: string): void {
+  private stampRec(marketAddress: string, what: string): void {
     const r = this.rtFor(marketAddress);
-    r.backoffMs = nearStale ? NEAR_STALE_RPC_RETRY_MS : Math.min(Math.max(CATCHUP_RPC_BACKOFF_MIN_MS, r.backoffMs * 2), CATCHUP_RPC_BACKOFF_MAX_MS);
-    r.backoffUntilMs = this.now() + r.backoffMs;
     if (r.rec) {
-      r.rec.lastCatchup = `failed ${what.slice(0, 80)}`;
+      r.rec.lastCatchup = what.slice(0, 90);
       r.rec.lastCatchupAt = new Date(this.now()).toISOString();
-      r.rec.backoffUntil = new Date(r.backoffUntilMs).toISOString();
     }
   }
 
@@ -562,8 +553,11 @@ export class ClockKeeper {
     return Math.max(1, Math.min(MAX_CATCHUP_CRANKS, Math.floor((MAX_TX_CU - 60_000) / CATCHUP_CRANK_CU)));
   }
 
-  /** Simulate, then send `n` observation cranks on the market's anchor in one tx. Never throws. */
-  private async catchup(marketAddress: string, label: string, n: number, blockhash: string, nearStale = false): Promise<void> {
+  /**
+   * Simulate, then send `n` observation cranks on the market's anchor in one tx. A simulation REFUSAL is the market's own (its
+   * 5 s .. 300 s ladder, the pass goes on); an RPC / send error is the endpoint's: stamped, then rethrown to end the pass.
+   */
+  private async catchup(marketAddress: string, label: string, n: number, blockhash: string): Promise<void> {
     const r = this.rtFor(marketAddress);
     const anchor = this.cfg.anchors.get(marketAddress)!;
     const market = new PublicKey(marketAddress);
@@ -601,7 +595,8 @@ export class ClockKeeper {
       this.stats.catchupCranks += n;
       stamp(`sent ${n}`);
     } catch (err) {
-      this.rpcFailed(marketAddress, nearStale, (err instanceof Error ? err.message : String(err)).slice(0, 80));
+      stamp(`failed ${(err instanceof Error ? err.message : String(err)).slice(0, 80)}`);
+      throw err;
     }
   }
 

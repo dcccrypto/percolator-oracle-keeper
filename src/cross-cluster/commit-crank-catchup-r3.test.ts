@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
-import { CATCHUP_RPC_BACKOFF_MAX_MS, CATCHUP_RPC_BACKOFF_MIN_MS, ClockKeeper, NEAR_STALE_FACTOR, NEAR_STALE_RPC_RETRY_MS, catchupOrder, resetCommitCrankState } from "./commit-crank.ts";
+import { ClockKeeper, NEAR_STALE_FACTOR, catchupOrder, resetCommitCrankState } from "./commit-crank.ts";
 import type { CommitCrankConfig } from "./commit-crank.ts";
 import { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 
@@ -35,7 +35,7 @@ const SLOT = 1_000_000;
 function setup(lags: number[], maxDts: bigint[] = []) {
   const program = pk();
   const ms = lags.map((lag, i) => ({ market: pk(), anchor: pk(), label: `M${i}`, lag, maxDt: maxDts[i] ?? 100n }));
-  const st = { blockhashCalls: 0, blockhashErr: null as unknown, simulated: 0, sentMarkets: [] as string[] };
+  const st = { blockhashCalls: 0, blockhashErr: null as unknown, simulated: 0, sentMarkets: [] as string[], attempted: [] as string[], sendErrFor: new Set<string>() };
   const conn = {
     async getMultipleAccountsInfoAndContext(keys: PublicKey[]) {
       return {
@@ -57,7 +57,10 @@ function setup(lags: number[], maxDts: bigint[] = []) {
     },
     async sendRawTransaction(raw: Buffer) {
       const ix = Transaction.from(raw).instructions.find((i) => i.programId.equals(WRAPPER_PROGRAM_ID))!;
-      st.sentMarkets.push(ms.find((m) => ix.keys.some((k) => k.pubkey.equals(m.market)))!.label);
+      const label = ms.find((m) => ix.keys.some((k) => k.pubkey.equals(m.market)))!.label;
+      st.attempted.push(label);
+      if (st.sendErrFor.has(label)) throw new Error("rpc-degraded: all devnet RPC endpoints are down");
+      st.sentMarkets.push(label);
       return "sig";
     },
   };
@@ -83,9 +86,7 @@ function setup(lags: number[], maxDts: bigint[] = []) {
 describe("J12 r3 F1: clock-keeper catch-up after an RPC outage", () => {
   beforeEach(() => resetCommitCrankState());
 
-  it("constants: RPC-failure backoff 15 s .. 120 s; near-stale band 4 x max_accrual_dt", () => {
-    assert.equal(CATCHUP_RPC_BACKOFF_MIN_MS, 15_000);
-    assert.equal(CATCHUP_RPC_BACKOFF_MAX_MS, 120_000);
+  it("constants: near-stale band 4 x max_accrual_dt", () => {
     assert.equal(NEAR_STALE_FACTOR, 4n);
   });
 
@@ -125,67 +126,41 @@ describe("J12 r3 F1: clock-keeper catch-up after an RPC outage", () => {
     assert.equal(st.blockhashCalls, 1);
   });
 
-  it("a failed blockhash read ends the tick's pass (1 call, nothing simulated) and parks each due market 15 s, not 5 min", async () => {
-    const { st, ck, clock } = setup([5_000, 300_000]);
+  it("a failed blockhash read ends the pass (1 call, nothing simulated), the tick FAILS (the loop's 2-60 s tick backoff paces it) and NO market is parked", async () => {
+    const { st, ck } = setup([5_000, 300_000]);
     st.blockhashErr = new Error("429 Too Many Requests");
-    await ck.tick();
+    await assert.rejects(ck.tick(), /blockhash/);
     assert.equal(st.blockhashCalls, 1);
     assert.equal(st.simulated, 0);
-    const until = Object.values((ck.health() as { markets: Record<string, { backoffUntil: string | null }> }).markets).map((m) => m.backoffUntil);
+    const parked = Object.values((ck.health() as { markets: Record<string, { backoffUntil: string | null }> }).markets).filter((m) => m.backoffUntil !== null);
+    assert.equal(parked.length, 0, "an endpoint failure is not a market's fault");
     st.blockhashErr = null;
-    clock.t += 14_999;
     await ck.tick();
-    assert.equal(st.sentMarkets.length, 0, "inside 15 s: parked");
-    clock.t += 1;
-    await ck.tick();
-    assert.deepEqual(st.sentMarkets, ["M1", "M0"], "at 15 s both retry, furthest first");
-    assert.equal(until.length, 2);
+    assert.deepEqual(st.sentMarkets, ["M1", "M0"], "the very next tick serves both");
   });
 
-  it("RPC-failure backoff doubles 15 -> 30 -> 60 -> 120 s, capped at 120 s, and a success resets it", async () => {
-    const { st, ck, clock } = setup([300_000]);
-    st.blockhashErr = new Error("fetch failed");
+  it("a send failure ends the pass at that market (later markets are not tried on a failing endpoint); nobody is parked; the next tick serves all in order", async () => {
+    // live 10 Dec 18:14-18:44 (5ac5296): a per-market 15-120 s ladder parked the backlog after the near markets used the
+    // few calls that succeeded; PUMP/GATO/GLITCH/PENGU grew for 25 min. An endpoint failure now costs a tick, not a market.
+    const { st, ck } = setup([450, 300_000, 250_000], [500n, 110n, 110n]);
+    st.sendErrFor.add("M1");
+    await assert.rejects(ck.tick(), /rpc-degraded/);
+    assert.deepEqual(st.attempted, ["M0", "M1"], "M2 not tried after M1's endpoint failure");
+    assert.deepEqual(st.sentMarkets, ["M0"]);
+    st.sendErrFor.clear();
     await ck.tick();
-    assert.equal(st.blockhashCalls, 1);
-    const waits: number[] = [];
-    for (let i = 0; i < 5; i++) {
-      // the wait (1 s steps) until the next attempt; every attempt fails again
-      let w = 0;
-      const b: number = st.blockhashCalls;
-      while (st.blockhashCalls === b) {
-        clock.t += 1_000;
-        w += 1_000;
-        await ck.tick();
-        if (w > 400_000) assert.fail("never retried");
-      }
-      waits.push(w);
-    }
-    assert.deepEqual(waits.slice(0, 5), [15_000, 30_000, 60_000, 120_000, 120_000]);
-    st.blockhashErr = null;
-    clock.t += 120_000;
-    await ck.tick();
-    assert.equal(st.sentMarkets.length, 1, "recovered");
-    await ck.tick();
-    assert.equal(st.sentMarkets.length, 2, "success reset the backoff: next tick catches up again");
+    assert.deepEqual(st.sentMarkets, ["M0", "M0", "M1", "M2"]);
   });
 
-  it("a near-stale market's RPC failure retries after a flat 4 s (no 15-120 s ladder); a backlog market in the same pass gets 15 s", async () => {
-    assert.equal(NEAR_STALE_RPC_RETRY_MS, 4_000);
-    const { st, ck, clock } = setup([450, 300_000], [500n, 110n]);
-    st.blockhashErr = new Error("429 Too Many Requests");
-    await ck.tick(); // failure 1: near parked 4 s, backlog 15 s
-    clock.t += 4_000;
-    await ck.tick(); // failure 2 (near only is due): still a flat 4 s, no doubling
-    assert.equal(st.blockhashCalls, 2);
-    st.blockhashErr = null;
-    clock.t += 3_999;
+  it("a simulation REFUSAL is market-specific: that market backs off (5 s ladder), the pass continues to the next market", async () => {
+    const { st, ck } = setup([300_000, 250_000]);
+    const conn = (ck as unknown as { d: { conn: { simulateTransaction: () => Promise<unknown> } } }).d.conn;
+    let k = 0;
+    conn.simulateTransaction = async () => {
+      st.simulated++;
+      return { value: { err: k++ === 0 ? { InstructionError: [1, { Custom: 5 }] } : null } };
+    };
     await ck.tick();
-    assert.equal(st.sentMarkets.length, 0, "inside 4 s of the 2nd failure: nothing");
-    clock.t += 1;
-    await ck.tick();
-    assert.deepEqual(st.sentMarkets, ["M0"], "near market served at 4 s; the backlog market is still inside its 15 s");
-    clock.t += 7_000; // 15 s after failure 1
-    await ck.tick();
-    assert.deepEqual(st.sentMarkets.slice(-2), ["M0", "M1"]);
+    assert.deepEqual(st.sentMarkets, ["M1"], "M0 refused, M1 still served");
   });
 });
