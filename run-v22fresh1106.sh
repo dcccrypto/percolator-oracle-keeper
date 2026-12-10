@@ -31,11 +31,43 @@ MODE=live
 # --- code identity + tsx cache isolation (stale-transpile hazard) ---
 # J12 r3: a dirty tree is identified by CONTENT (sha256 of the tracked src diff + every untracked src file), so two different dirty
 # builds never log the same tag (round-2 finding: eight restarts all logged 56e6b14-dirty).
-_dirty=""
-if [[ -n "$(git status --porcelain -- src package.json)" ]]; then
-  _dirty="-dirty-$( { git diff HEAD -- src package.json; git ls-files --others --exclude-standard -- src | LC_ALL=C sort | while read -r f; do echo "$f"; cat "$f"; done; } | shasum -a 256 | cut -c1-8)"
+# J12 r3 F9: a tree assembled from merged/PR commits is named by THOSE commits. BUILD_SRC (untracked, next to this script):
+#   base <commit>                 every non-test src/*.ts + package.json must equal <commit>
+#   overlay <commit> <path>       except <path>, which must equal <commit>:<path>
+# Verified file by file at start (git blobs; no network). Any mismatch, or a non-test src .ts file the base does not have,
+# falls back to the content-addressed -dirty tag below. Tag: v22fresh1106-<base7>[+<overlay7>...].
+_verified=""
+if [[ -s "$HERE/BUILD_SRC" ]]; then
+  _base="$(awk '$1=="base"{print $2; exit}' "$HERE/BUILD_SRC")"
+  _ok=1; _tag=""; _ovpaths=""
+  if [[ -n "$_base" ]] && git cat-file -e "$_base^{commit}" 2>/dev/null; then
+    _tag="$(git rev-parse --short=7 "$_base")"
+    while read -r _k _c _p; do
+      [[ "$_k" == "overlay" ]] || continue
+      if git show "$_c:$_p" 2>/dev/null | cmp -s - "$_p"; then
+        _ovpaths="$_ovpaths|$_p|"; _s="$(git rev-parse --short=7 "$_c")"; [[ "$_tag" == *"+$_s"* ]] || _tag="$_tag+$_s"
+      else _ok=0; fi
+    done < "$HERE/BUILD_SRC"
+    while read -r _f; do
+      [[ "$_ovpaths" == *"|$_f|"* ]] && continue
+      git show "$_base:$_f" 2>/dev/null | cmp -s - "$_f" || { _ok=0; break; }
+    done < <(git ls-tree -r --name-only "$_base" -- src package.json | grep -v '\.test\.ts$')
+    while read -r _f; do
+      [[ "$_ovpaths" == *"|$_f|"* ]] && continue
+      git cat-file -e "$_base:$_f" 2>/dev/null || { _ok=0; break; }
+    done < <(find src -name '*.ts' ! -name '*.test.ts' | LC_ALL=C sort)
+    [[ "$_ok" == 1 ]] && _verified="$_tag"
+  fi
 fi
-BUILDTAG="v22fresh1106-$(git rev-parse --short HEAD)${_dirty}"
+if [[ -n "$_verified" ]]; then
+  BUILDTAG="v22fresh1106-$_verified"
+else
+  _dirty=""
+  if [[ -n "$(git status --porcelain -- src package.json)" ]]; then
+    _dirty="-dirty-$( { git diff HEAD -- src package.json; git ls-files --others --exclude-standard -- src | LC_ALL=C sort | while read -r f; do echo "$f"; cat "$f"; done; } | shasum -a 256 | cut -c1-8)"
+  fi
+  BUILDTAG="v22fresh1106-$(git rev-parse --short HEAD)${_dirty}"
+fi
 export BUILDTAG
 export TSX_DISABLE_CACHE=1
 export TMPDIR="$HOME/wt-fresh-1105/tmp-keeper-fresh1106"
@@ -114,6 +146,7 @@ export ALERT_LIQ_TARGET_MAX_AGE_MS="${ALERT_LIQ_TARGET_MAX_AGE_MS:-30000}"
 # J12 r3: the bound vault LP rides on EVERY counterparty crank (not only flagged ones) + one matched-F1 CU reserve per tx.
 # Off = the pre-J12 round tx byte for byte (still needs KEEPER_V22_LIQUIDATE_MATCH_VAULT_LP below to do anything).
 export KEEPER_V22_LP_TAIL_ALL="${KEEPER_V22_LP_TAIL_ALL:-on}"
+export KEEPER_V22_POSITIONED_FRESH_READ="${KEEPER_V22_POSITIONED_FRESH_READ:-on}"   # J12 r3: off = classify on gPA bytes (runbook step 4)
 # Was set only in the launchd plist; kept identical here so the script alone reproduces the live config.
 export KEEPER_V22_REFUSE_STABLECOIN_UNDERLYINGS="${KEEPER_V22_REFUSE_STABLECOIN_UNDERLYINGS:-1}"
 export CC_HEALTH_BIND="127.0.0.1"

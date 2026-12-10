@@ -123,7 +123,7 @@ export async function loadV22Positioned(
 ): Promise<V22Positioned | null> {
   try {
     const accts = await fetchMarketPortfolios(conn, ctx.market, ctx.layout.portfolioAccountLen);
-    const fresh = await refreshPortfolioData(conn, accts.map((a) => a.pubkey), ctx.readSlot);
+    const fresh = positionedFreshReadEnabled() ? await refreshPortfolioData(conn, accts.map((a) => a.pubkey), ctx.readSlot) : new Map<string, Buffer>();
     for (const a of accts) {
       const f = sameShape(fresh.get(a.pubkey.toBase58()), a.account.data);
       if (f && !Buffer.from(f).equals(Buffer.from(a.account.data))) positionedFreshness.changed++;
@@ -155,6 +155,13 @@ function sameShape(fresh: Buffer | undefined, gpa: Buffer | Uint8Array): Buffer 
   return fresh;
 }
 export const positionedFreshness = { reads: 0, refreshed: 0, changed: 0, failed: 0 };
+/**
+ * KEEPER_V22_POSITIONED_FRESH_READ (default on): "off" skips the getMultipleAccounts re-read and classifies on the gPA bytes
+ * (the pre-620ac55 read path, round-2 finding 5 rollback). Read at call time so a test / restart picks it up.
+ */
+export function positionedFreshReadEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return (env.KEEPER_V22_POSITIONED_FRESH_READ ?? "on").trim().toLowerCase() !== "off";
+}
 export async function refreshPortfolioData(conn: Connection, keys: ReadonlyArray<PublicKey>, minContextSlot: number): Promise<Map<string, Buffer>> {
   const out = new Map<string, Buffer>();
   const c = conn as Partial<Pick<Connection, "getMultipleAccountsInfoAndContext">>;

@@ -6,7 +6,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { PublicKey } from "@solana/web3.js";
-import { loadV22Positioned, positionedFreshness, refreshPortfolioData } from "./positioned.ts";
+import { loadV22Positioned, positionedFreshReadEnabled, positionedFreshness, refreshPortfolioData } from "./positioned.ts";
 import { key, portfolioBytes } from "./test-helpers.ts";
 
 const MARKET = key(300);
@@ -89,5 +89,28 @@ describe("J12 r3 positioned set on fresh bytes (620ac55)", () => {
     assert.deepEqual(sizes, [100, 50]);
     assert.equal(mcs, undefined);
     assert.equal(out.size, 150);
+  });
+});
+
+describe("KEEPER_V22_POSITIONED_FRESH_READ (round-2 finding 5 rollback)", () => {
+  it("default on; only the value \"off\" disables it", () => {
+    assert.equal(positionedFreshReadEnabled({}), true);
+    assert.equal(positionedFreshReadEnabled({ KEEPER_V22_POSITIONED_FRESH_READ: "on" }), true);
+    assert.equal(positionedFreshReadEnabled({ KEEPER_V22_POSITIONED_FRESH_READ: " OFF " }), false);
+    assert.equal(positionedFreshReadEnabled({ KEEPER_V22_POSITIONED_FRESH_READ: "0" }), true, "not a boolean parse: only off");
+  });
+  it("=off: no getMultipleAccounts call, classified on the gPA bytes (stale flat stays flat: the pre-620ac55 behaviour)", async () => {
+    const prev = process.env.KEEPER_V22_POSITIONED_FRESH_READ;
+    process.env.KEEPER_V22_POSITIONED_FRESH_READ = "off";
+    try {
+      const f = fakeConn(flat, () => [{ data: Buffer.from(positioned) }]);
+      const r = await loadV22Positioned(f.conn, ctx(5000));
+      assert.ok(r);
+      assert.equal(f.calls.length, 0);
+      assert.equal(r.counterparties.length, 0);
+    } finally {
+      if (prev === undefined) delete process.env.KEEPER_V22_POSITIONED_FRESH_READ;
+      else process.env.KEEPER_V22_POSITIONED_FRESH_READ = prev;
+    }
   });
 });
