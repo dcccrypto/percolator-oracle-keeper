@@ -27,13 +27,13 @@ describe("J1 classify / decide", () => {
     const d = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 70 }));
     assert.deepEqual(d, { withhold: true, reason: "hold", urgentOverride: false });
   });
-  it("clamp down: accepted strictly between baseline and a lower source", () => {
+  it("clamp down: accepted strictly between baseline and a lower source (D6: a new edge is pushed)", () => {
     const d = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 100 }));
-    assert.deepEqual(d, { withhold: true, reason: "clamp", urgentOverride: false });
+    assert.deepEqual(d, { withhold: false, reason: "clamp", urgentOverride: false });
   });
-  it("clamp up", () => {
+  it("clamp up (D6: pushed)", () => {
     const d = heldMarkDecision(base({ smoothedUsd: 140, acceptedUsd: 130, baselineUsd: 100 }));
-    assert.deepEqual(d, { withhold: true, reason: "clamp", urgentOverride: false });
+    assert.deepEqual(d, { withhold: false, reason: "clamp", urgentOverride: false });
   });
   it("in-threshold publish has no reason", () => {
     const d = heldMarkDecision(base({ smoothedUsd: 105, acceptedUsd: 105 }));
@@ -64,8 +64,8 @@ describe("J1 classify / decide", () => {
     assert.deepEqual(f, { withhold: false, reason: "source-frozen", urgentOverride: false });
   });
   it("urgent deadline overrides: pushes, flagged", () => {
-    const d = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 100, deadlineUrgent: true }));
-    assert.deepEqual(d, { withhold: false, reason: "clamp", urgentOverride: true });
+    const d = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 70, deadlineUrgent: true }));
+    assert.deepEqual(d, { withhold: false, reason: "hold", urgentOverride: true });
   });
   it("urgent with nothing held is not an override", () => {
     assert.deepEqual(heldMarkDecision(base({ deadlineUrgent: true })), { withhold: false, reason: null, urgentOverride: false });
@@ -98,8 +98,8 @@ const run = (priceAt: (t: number) => number, durationMs: number, extra: Partial<
 const E6 = (usd: number) => usd * 1e6;
 
 function snapAssertions(ev: TraceEvent[], target: number) {
-  const firstAfter = ev.find((e) => e.t_ms >= STEADY && e.push);
-  assert.ok(firstAfter, "a push happens after the move");
+  const firstAfter = ev.find((e) => e.t_ms >= STEADY && e.push && e.breaker === "snap");
+  assert.ok(firstAfter, "the snap is pushed after the move");
   assert.equal(firstAfter.breaker, "snap");
   assert.equal(firstAfter.price_e6, E6(target));
   assert.ok(firstAfter.t_ms - STEADY >= 300_000, `snap at ${firstAfter.t_ms - STEADY} ms after the move`);
@@ -111,14 +111,17 @@ function snapAssertions(ev: TraceEvent[], target: number) {
 }
 
 describe("J1 against the real circuit breaker (live config, 1.5 s cycles)", () => {
-  it("(a) RUG 100 -> 50: nothing pushed between the move and the K-3 snap", () => {
+  it("(a) RUG 100 -> 50: only the new band edge is pushed (once) between the move and the K-3 snap", () => {
     const ev = run((t) => (t < STEADY ? 100 : 50), STEADY + 400_000);
     assert.ok(ev.filter((e) => e.t_ms < STEADY).every((e) => e.push && e.price_e6 === E6(100)));
     const snap = snapAssertions(ev, 50);
     const gap = ev.filter((e) => e.t_ms >= STEADY && e.t_ms < snap.t_ms);
     assert.ok(gap.length > 0);
-    assert.ok(gap.every((e) => !e.push && (e.breaker === "null" || e.breaker === "clamp" || e.breaker === "hold")));
-    assert.ok(gap.some((e) => e.breaker === "clamp" && e.reason === "clamp"), "the band edge was reached and withheld");
+    assert.ok(gap.every((e) => e.breaker === "null" || e.breaker === "clamp" || e.breaker === "hold"));
+    const gapPushes = gap.filter((e) => e.push);
+    assert.equal(gapPushes.length, 1, "exactly the band edge is pushed, once");
+    assert.ok(gapPushes[0].breaker === "clamp" && gapPushes[0].price_e6 === E6(70));
+    assert.ok(gap.filter((e) => e.breaker === "hold").every((e) => !e.push), "the unchanged held value is withheld");
   });
 
   it("(a) RUG, enabled=false (pre-J1): the clamp edge and the held mark are pushed every cycle", () => {
@@ -144,8 +147,7 @@ describe("J1 against the real circuit breaker (live config, 1.5 s cycles)", () =
     const ev = run((t) => (t < STEADY ? 100 : 140), STEADY + 400_000);
     const snap = snapAssertions(ev, 140);
     const gap = ev.filter((e) => e.t_ms >= STEADY && e.t_ms < snap.t_ms);
-    assert.ok(gap.every((e) => !e.push));
-    assert.ok(gap.some((e) => e.breaker === "clamp" && e.reason === "clamp"));
+    assert.deepEqual(gap.filter((e) => e.push).map((e) => [e.breaker, e.price_e6]), [["clamp", E6(130)]], "the band edge is pushed once, nothing else");
     const off = run((t) => (t < STEADY ? 100 : 140), STEADY + 400_000, { enabled: false });
     const edge = off.find((e) => e.breaker === "clamp");
     assert.ok(edge && edge.push && edge.price_e6 === E6(130));
@@ -189,7 +191,8 @@ describe("J1 against the real circuit breaker (live config, 1.5 s cycles)", () =
     const pushed = inWin.filter((e) => e.breaker === "clamp" || e.breaker === "hold");
     assert.ok(pushed.length > 0 && pushed.every((e) => e.push && e.reason !== null), "held marks pushed while urgent");
     const before = ev.filter((e) => e.t_ms >= STEADY && e.t_ms < urgentFrom);
-    assert.ok(before.every((e) => !e.push));
+    assert.ok(before.filter((e) => e.push).every((e) => e.breaker === "clamp"), "only the new band edge");
+    assert.ok(before.filter((e) => e.breaker === "hold").every((e) => !e.push));
     const after = ev.filter((e) => e.t_ms >= urgentTo && e.t_ms < STEADY + 300_000);
     assert.ok(after.length > 0 && after.every((e) => !e.push), "withheld again once not urgent");
   });

@@ -12,7 +12,7 @@
  */
 import { checkCircuitBreaker, type CircuitBreakerConfig, type CircuitBreakerState } from "../circuit-breaker.ts";
 import {
-  acceptedPublishPrice, cloneCircuitBreakerState, commitPublishedBreakerState, recordRawPrice, splitBreakerCommit,
+  acceptedPublishPrice, cloneCircuitBreakerState, commitPublishedBreakerState, recordRawPrice, recordSourceMarker, sourceLiveSince, splitBreakerCommit,
 } from "./keeper-loop.ts";
 import { heldMarkDecision, type HeldMarkReason } from "./held-mark-guard.ts";
 
@@ -52,6 +52,8 @@ export interface TraceOptions {
   /** True while a fail-closed deadline is urgent. Default never. */
   urgentAt?: (tMs: number) => boolean;
   cycleMs?: number;
+  /** D6: the source's update marker at t ms (source-marker.ts); undefined = the adapter exposes none. Default none. */
+  markerAt?: (tMs: number) => bigint | undefined;
 }
 
 const toE6 = (usd: number): bigint => BigInt(Math.round(usd * 1_000_000));
@@ -61,13 +63,17 @@ export function runTrace(o: TraceOptions): TraceEvent[] {
   let persisted: CircuitBreakerState = {
     symbol: "T", lastPrice: 0, circuitBreakerTrips: 0, cbTripPrice: 0, cbConsecutiveTrips: 0,
   };
-  const raw = { sourceUnchangedSince: null as number | null, lastRawPriceE6: 0n };
+  const raw = {
+    sourceUnchangedSince: null as number | null, lastRawPriceE6: 0n,
+    lastSourceMarker: null as bigint | null, sourceMarkerAdvancedAt: null as number | null,
+  };
   const events: TraceEvent[] = [];
   for (let t = 0; t < o.durationMs; t += cycleMs) {
     const now = T0 + t;
     const e6 = toE6(o.priceAt(t));
     const usd = Number(e6) / 1e6;
     recordRawPrice(raw, e6, now);
+    recordSourceMarker(raw, o.markerAt?.(t), now);
     const candidate = cloneCircuitBreakerState(persisted);
     const cfg: CircuitBreakerConfig = { ...LIVE_BREAKER_CONFIG, now: () => now, log: () => {} };
     const accepted = checkCircuitBreaker(candidate, usd, cfg);
@@ -81,8 +87,9 @@ export function runTrace(o: TraceOptions): TraceEvent[] {
     const d = heldMarkDecision({
       smoothedUsd: usd,
       acceptedUsd: accepted,
+      publishE6: publish.priceE6,
       baselineUsd: persisted.lastPrice,
-      sourceUnchangedSince: raw.sourceUnchangedSince,
+      sourceUnchangedSince: sourceLiveSince(raw),
       nowMs: now,
       frozenWithholdMs: o.frozenWithholdMs,
       deadlineUrgent: o.urgentAt?.(t) === true,
@@ -91,7 +98,7 @@ export function runTrace(o: TraceOptions): TraceEvent[] {
     const breaker: BreakerOutcome =
       candidate.cbSnapPending ? "snap"
       : accepted === usd ? "accept"
-      : persisted.lastPrice > 0 && accepted === persisted.lastPrice ? "hold"
+      : persisted.lastPrice > 0 && (accepted === persisted.lastPrice || publish.priceE6 === toE6(persisted.lastPrice)) ? "hold"
       : "clamp";
     if (d.withhold) {
       persisted = commitNow;

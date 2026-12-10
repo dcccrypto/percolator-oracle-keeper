@@ -13,12 +13,20 @@
  * #831 never fired and opens stayed allowed at a price the keeper itself had refused to publish (the rug / relocation
  * window: at least 20 checks, up to the 300 s sustained-relocation snap; hours for a frozen source).
  *
- * The rule here: in those three cases the keeper sends NO push. The VALUE logic is untouched: the 15 s median, the 10 %
- * per-step breaker, the 30 % trailing band and the K-3 snap decide exactly what they decided before, and their
- * bookkeeping (trip counts, gap episode, trailing window) is committed exactly as for a push that did not land. Only the
+ * The rule here (decision D6, 2026-12-10): withhold only a RE-PUSH of a value the keeper already published, or a push
+ * derived from a source that is itself stale.
+ *   - hold          : the breaker re-publishes the unchanged held mark -> withhold.
+ *   - clamp         : the breaker publishes a band-edge value that differs from the last pushed value -> PUSH it once, so the
+ *                     mark steps toward the source and exits / liquidations progress at a price near the market. The next
+ *                     cycle returns the same edge (== the new baseline), which is a hold, and is withheld. A NEW edge is
+ *                     pushed again (once).
+ *   - source-frozen : the source's own update marker has not advanced for the frozen threshold -> withhold. A source
+ *                     without a marker (pumpswap) keeps the old rule: the raw price has not changed for the threshold.
+ * The VALUE logic is untouched: the 15 s median, the 10 % per-step breaker, the 30 % trailing band and the K-3 snap decide
+ * exactly what they decided before, and their bookkeeping is committed exactly as for a push that did not land. Only the
  * send is skipped. On chain the mark then ages, and 150 slots after the last landed push #831 refuses opens while every
- * exit keeps working at the last published mark. The first push of the source price (the hold ends, the source is back
- * inside the band, or the K-3 snap) re-opens the market.
+ * exit keeps working at the last published mark.
+ * Residual: after each pushed clamp edge, opens can fill at that edge price for up to 150 slots.
  *
  * One exception, fail-open on purpose: when a fail-closed on-chain deadline is close (push-deadline.ts `urgent`: the
  * stale-resolve window or a band-pin expiry is past half its budget), the keeper pushes as before. An irreversible
@@ -36,9 +44,19 @@ export interface HeldMarkInput {
   smoothedUsd: number;
   /** What the breaker accepted for publication (USD). Never null here: a null is already "no push". */
   acceptedUsd: number;
+  /**
+   * The E6 value this cycle would push (keeper-loop acceptedPublishPrice). A clamp edge is a float (1.3 * 0.7 =
+   * 0.9099999999999999) while the baseline is the E6-rounded value that was pushed (0.91), so "unchanged edge" has to be
+   * judged at E6, the granularity of what lands on chain. Absent = compare the USD numbers exactly (pre-D6 behaviour).
+   */
+  publishE6?: bigint;
   /** The breaker baseline BEFORE this check: the mark in force on chain (USD). 0 = unseeded. */
   baselineUsd: number;
-  /** Unix ms since which the RAW pool price has been bit-identical; null = no reading yet. */
+  /**
+   * Unix ms since which the SOURCE has shown no sign of life; null = no reading yet. Sources with an update marker:
+   * the later of "raw price last changed" and "marker last advanced" (keeper-loop.ts sourceLiveSince). Sources
+   * without one: the time the raw price has been bit-identical.
+   */
   sourceUnchangedSince: number | null;
   nowMs: number;
   /** Raw-price freeze after which the source counts as frozen; 0 or less disables the frozen rule. */
@@ -50,7 +68,7 @@ export interface HeldMarkInput {
 }
 
 export interface HeldMarkDecision {
-  /** True: send no push this cycle. */
+  /** True: send no push this cycle. Never true for a clamp (a new band edge is pushed once, D6). */
   withhold: boolean;
   /** The held condition, whether or not it was withheld (null = the source is published as-is). */
   reason: HeldMarkReason | null;
@@ -62,16 +80,14 @@ export interface HeldMarkDecision {
  * Classify one breaker-accepted candidate.
  *
  * - `hold`  : the breaker returned the current mark unchanged although the source is elsewhere (cumulative band spent).
- * - `clamp` : the breaker returned a price that is neither the source nor the current mark (band edge, #116 / #125).
- * - `source-frozen`: the breaker would publish the source as-is, but the raw pool price has not changed for
- *   `frozenWithholdMs` (the #214 source-frozen condition).
+ * - `source-frozen`: the source has shown no sign of life for `frozenWithholdMs` (#214).
+ * - `clamp` : the breaker returned a price that is neither the source nor the current mark (band edge, #116 / #125). This
+ *   is a NEW value (it differs from the baseline = the last pushed value) and is pushed, see heldMarkDecision.
  *
  * An unseeded breaker (baseline 0) publishes its first price as-is, so it is never a hold or clamp.
  */
-export function classifyHeldMark(i: Pick<HeldMarkInput, "smoothedUsd" | "acceptedUsd" | "baselineUsd" | "sourceUnchangedSince" | "nowMs" | "frozenWithholdMs">): HeldMarkReason | null {
-  if (i.acceptedUsd !== i.smoothedUsd) {
-    return i.baselineUsd > 0 && i.acceptedUsd === i.baselineUsd ? "hold" : "clamp";
-  }
+export function classifyHeldMark(i: Pick<HeldMarkInput, "smoothedUsd" | "acceptedUsd" | "baselineUsd" | "sourceUnchangedSince" | "nowMs" | "frozenWithholdMs"> & { publishE6?: bigint }): HeldMarkReason | null {
+  if (i.acceptedUsd !== i.smoothedUsd && i.baselineUsd > 0 && (i.acceptedUsd === i.baselineUsd || unchangedAtE6(i))) return "hold";
   if (
     i.frozenWithholdMs > 0 &&
     i.sourceUnchangedSince !== null &&
@@ -79,12 +95,19 @@ export function classifyHeldMark(i: Pick<HeldMarkInput, "smoothedUsd" | "accepte
   ) {
     return "source-frozen";
   }
-  return null;
+  return i.acceptedUsd !== i.smoothedUsd ? "clamp" : null;
+}
+
+/** True when the value this cycle would push is, at E6, the value already on chain (the baseline). */
+function unchangedAtE6(i: { publishE6?: bigint; baselineUsd: number }): boolean {
+  return i.publishE6 !== undefined && i.publishE6 === BigInt(Math.round(i.baselineUsd * 1_000_000));
 }
 
 export function heldMarkDecision(i: HeldMarkInput): HeldMarkDecision {
   const reason = classifyHeldMark(i);
   if (reason === null || !i.enabled) return { withhold: false, reason, urgentOverride: false };
+  // D6: a clamp edge that differs from the last pushed value is pushed (once: the next cycle sees it as the baseline = hold).
+  if (reason === "clamp") return { withhold: false, reason, urgentOverride: false };
   if (i.deadlineUrgent) return { withhold: false, reason, urgentOverride: true };
   return { withhold: true, reason, urgentOverride: false };
 }
@@ -93,10 +116,10 @@ export function heldMarkDecision(i: HeldMarkInput): HeldMarkDecision {
 export function heldMarkMessage(reason: HeldMarkReason): string {
   const what =
     reason === "hold"
-      ? "circuit breaker is holding the mark away from the source"
+      ? "circuit breaker is holding the mark away from the source (unchanged value, already pushed)"
       : reason === "clamp"
-        ? "circuit breaker would publish a band-edge price, not the source"
-        : "source price has not changed for the frozen-source window";
+        ? "circuit breaker band edge (new edges are pushed once)"
+        : "source has shown no update for the frozen-source window";
   return `push withheld: ${what} (J1: opens refused on chain 150 slots after the last push; exits stay open)`;
 }
 
