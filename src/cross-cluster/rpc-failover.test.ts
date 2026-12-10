@@ -1329,6 +1329,24 @@ describe("rpc-failover: 2026-12-10 lockout (sole answering endpoint, stale ceili
     assert.equal(f.snapshot().endpoints[0].downForMs, 25_000);
   });
 
+  it("transient 429: an HTTP-date Retry-After is measured against the injected clock, not Date.now()", async () => {
+    const { f, net } = mk({ [P]: {}, [F1]: {} }, [P, F1]);
+    await call(f);
+    const base0 = net.base;
+    let first = true;
+    // injected now = 1_000_000 ms; a Date.now()-based parse would see this date as long past (floor 1 s)
+    const at = new Date(1_000_000 + 20_000).toUTCString();
+    (f as unknown as { base: FetchLike }).base = async (i, init) => {
+      if (first && String(i) === P) {
+        first = false;
+        return new Response("Too Many Requests", { status: 429, headers: { "retry-after": at } });
+      }
+      return base0(i, init);
+    };
+    await call(f);
+    assert.equal(f.snapshot().endpoints[0].downForMs, 20_000);
+  });
+
   it("transient 429: Retry-After above 60 s is capped at 60 s; an unknown 429 body is a rate limit (2 s default, not the quota backoff)", async () => {
     const { f, net } = mk({ [P]: {}, [F1]: {} }, [P, F1]);
     await call(f);
