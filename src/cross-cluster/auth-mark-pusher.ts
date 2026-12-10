@@ -100,6 +100,7 @@ import {
   noteSameSlotRetry,
   requestClockKeeperTick,
   sameMarkInFlight,
+  noteUnvalidatedCommitSent,
 } from "./commit-crank.ts";
 
 const COMPUTE_UNIT_LIMIT = 200_000;
@@ -1599,9 +1600,20 @@ export async function pushAuthMarkBatch(
    *   the remainder as ONE tx, in the same cycle.
    * - an error that does not name a push ix -> fall back to one-at-a-time.
    */
-  /** J12: a push whose preflight could not run (or was BlockhashNotFound) is sent WITHOUT commit cranks: never an unvalidated crank. */
-  const withoutUnvalidatedCommits = (items: AuthMarkPushItem[]): AuthMarkPushItem[] =>
-    preflightValidated || !items.some((p) => p.commit) ? items : items.map((p) => (p.commit ? { ...p, commit: undefined } : p));
+  /**
+   * J12: a push whose preflight could not run (or was BlockhashNotFound). A 1-push tx keeps its commit crank: every commit-carrying
+   * push is its own tx (round 3), so a crank that reverts on chain costs only that push, while stripping it lands the mark
+   * uncommitted until the clock keeper's next tick (live 10 Dec 20:11-20:41 on 324c887: up to 93 slots). A multi-push tx is sent
+   * WITHOUT commit cranks: an unvalidated crank never shares a tx with another market's push.
+   */
+  const withoutUnvalidatedCommits = (items: AuthMarkPushItem[]): AuthMarkPushItem[] => {
+    if (preflightValidated || !items.some((p) => p.commit)) return items;
+    if (items.length === 1) {
+      noteUnvalidatedCommitSent();
+      return items;
+    }
+    return items.map((p) => (p.commit ? { ...p, commit: undefined } : p));
+  };
   /**
    * J12 round 3: re-simulate a refused commit crank on a LATER slot. Returns true when the chunk then preflights clean (it was
    * the one-target-change-per-slot refusal against the bank where this market's previous commit landed), false otherwise.

@@ -1,7 +1,7 @@
 /**
  * J12 council r1 (6811fec): pushAuthMarkBatch never lets a commit crank cost a push. Fake devnet connection, no network.
  *  1. same-mark push carries no commit crank (committed target == pushed per-lot mark); a different mark carries one
- *  2. preflight throws / BlockhashNotFound -> pushes go out, no commit crank
+ *  2. preflight throws / BlockhashNotFound -> pushes go out; a 1-push tx keeps its commit crank (r3, push-commit-unvalidated-r3.test.ts)
  *  3. single-push fallback: a COMMIT-crank refusal (Custom 5) is not a strike, the push goes out crank-less, market cooled down
  */
 import { describe, it, beforeEach } from "node:test";
@@ -111,7 +111,7 @@ describe("J12 r1: pusher commit crank never costs a push", () => {
     assert.deepEqual(shapes.sort(), ["push", "push+crank"]);
   });
 
-  it("preflight simulate THROWS: the push goes out, with no commit crank", async () => {
+  it("preflight simulate THROWS: the push goes out, in its own tx with its commit crank (r3)", async () => {
     const m = pk();
     setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), pk()]])));
     const f = fakeConn(() => "throw");
@@ -125,12 +125,12 @@ describe("J12 r1: pusher commit crank never costs a push", () => {
     assert.equal(res.count, 1);
     assert.equal(f.sent.length, 1);
     const ixs = wrapperIxs(f.sent[0]);
-    assert.equal(ixs.length, 1);
+    assert.equal(ixs.length, 2);
     assert.equal(ixs[0].data[0], 63);
     assert.ok(commitPortfolioFor(m.toBase58(), 0), "no cooldown either: nothing was refused");
   });
 
-  it("preflight BlockhashNotFound: the push goes out, with no commit crank", async () => {
+  it("preflight BlockhashNotFound: the push goes out, in its own tx with its commit crank (r3)", async () => {
     const m = pk();
     setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), pk()]])));
     const f = fakeConn(() => ({ err: "BlockhashNotFound" }));
@@ -138,7 +138,7 @@ describe("J12 r1: pusher commit crank never costs a push", () => {
     assert.equal(res.count, 1);
     assert.equal(f.sent.length, 1);
     const ixs = wrapperIxs(f.sent[0]);
-    assert.equal(ixs.length, 1);
+    assert.equal(ixs.length, 2);
     assert.equal(ixs[0].data[0], 63);
   });
 

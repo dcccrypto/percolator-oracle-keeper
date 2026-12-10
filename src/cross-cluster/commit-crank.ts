@@ -85,7 +85,7 @@ export function commitCrankConfigFromEnv(env: NodeJS.ProcessEnv, dryRun: boolean
 let active: CommitCrankConfig | null = null;
 const cooldownUntil = new Map<string, number>();
 const refusalStrikes = new Map<string, number>();
-const commitStats = { appended: 0, refused: 0, cooledDown: 0, nonProgress: 0, sameSlotRetried: 0, sameSlotRetryOk: 0, inFlightSameMark: 0, landedReverts: 0, landedNonProgress: 0, landedSameSlot: 0 };
+const commitStats = { appended: 0, refused: 0, cooledDown: 0, nonProgress: 0, sameSlotRetried: 0, sameSlotRetryOk: 0, inFlightSameMark: 0, landedReverts: 0, landedNonProgress: 0, landedSameSlot: 0, unvalidatedCommits: 0 };
 /** market -> when its last LANDED Custom(14) (same-slot race) was seen. */
 const lastLandedSameSlot = new Map<string, number>();
 /** Engine InvalidConfig: on a commit crank, a second target change in the same slot (see noteSameSlotRetry). */
@@ -116,9 +116,19 @@ export function resetCommitCrankState(): void {
   commitStats.landedReverts = 0;
   commitStats.landedNonProgress = 0;
   commitStats.landedSameSlot = 0;
+  commitStats.unvalidatedCommits = 0;
   lastLandedSameSlot.clear();
   lastSentCommitMark.clear();
   clockKeeperWake = null;
+}
+
+/**
+ * A commit-carrying push went out although its preflight could not run (RPC down / BlockhashNotFound). It is its own tx, so a
+ * crank that reverts on chain costs only this market's push (live 10 Dec 20:11-20:41: stripping the crank instead left the pushed
+ * mark uncommitted for up to 93 slots).
+ */
+export function noteUnvalidatedCommitSent(): void {
+  commitStats.unvalidatedCommits++;
 }
 
 /** Tests / health. */
