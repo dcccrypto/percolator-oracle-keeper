@@ -197,6 +197,11 @@ The keeper sends none of tags 74, 120, 121 or 122 and reads no G9 allowlist acco
 | `KEEPER_V22_LIFECYCLE_DISCOVERY_MS` | 600000 | keys-only gPA for wrapper markets with no registry row (0 = off) |
 | `KEEPER_V22_LIFECYCLE_STATE_FILE` | none | absolute path; persists the DEAD-INTEREST quiet clock across restarts |
 | `KEEPER_V22_WARN_BAND_FEES` / `_SPACING_MS` / `_MAX_PER_TICK` | **off** / 60000 / 4 | in the DEAD-PRICE warn band (>= 50% of the stale window) force tag 78 and tag 87 + stake 12 every spacing, because both are refused once matured and an uncranked staker leg is forfeited |
+| `KEEPER_HELD_MARK_WITHHOLD` | **on** | J1 (#545): while the circuit breaker holds the mark away from the source, or the source is frozen, the push is withheld so the wrapper's 150-slot open bound (`OracleStaleOpen` 140, prog#831) refuses opens; exits stay open. A NEW clamp band edge is still pushed once (D6). `off`/`0`/`false` = re-push as before (J1 off, no HELD flag). Read at boot |
+| `KEEPER_FROZEN_SOURCE_WITHHOLD_MS` | `ALERT_SOURCE_FROZEN_MS` (2 h) | J1: a source with no sign of life (its update marker, else its raw price) for this long is withheld. `0` disables only this rule; garbage fails boot |
+| `ALERT_MARK_HELD_CRITICAL_MS` | relocation + 60000 (360000) | J1: a withheld hold / clamp older than this alerts `critical` (`CROSS_CLUSTER_SUSTAINED_RELOCATION_MS` + 60 s) |
+| `ALERT_FROZEN_HELD_CRITICAL_MS` | 1800000 | J1: a frozen-source withhold older than this alerts `critical` |
+| `KEEPER_V22_PUSH_HELD_FLAG` | off | D8 (prog#838): every pushed clamp edge carries PushAuthMark's trailing HELD flag byte (36 B / 45 B): the mark steps (exits and liquidations price at the edge) but the wrapper does not advance `last_good_oracle_slot`, so opens are refused from 150 slots after the last UNHELD push however many edges follow. Holds and frozen sources stay withheld; a push forced by an urgent fail-closed deadline is sent UNHELD (it must advance the stale clock). Turn on only after the devnet wrapper accepts the flag: an older wrapper refuses every flagged push (InvalidInstructionData) |
 | `VAULT_LP_LONE_CRANK` | on | `off` suppresses the lone vault-LP crank after every landed push (works without `KEEPER_V22`) |
 
 **SETTLE_PAIRING.** Engine tag 5 on a portfolio settles only that portfolio, then accrues; a loss is booked at once, counterparties' gains

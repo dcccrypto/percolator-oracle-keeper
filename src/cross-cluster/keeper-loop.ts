@@ -26,7 +26,7 @@ import { createMarkSmoother } from "./mark-smoother.ts";
 import type { MarkSmoother } from "./mark-smoother.ts";
 import { createTickPublisher, type TickPublisher, type TickInput } from "./tick-publisher.ts";
 import { checkCircuitBreaker, markGap, recordMarkInForce } from "../circuit-breaker.ts";
-import { heldMarkDecision, heldMarkMessage, heldMarkWithholdEnabled, parseFrozenSourceWithholdMs, type HeldMarkReason } from "./held-mark-guard.ts";
+import { heldMarkDecision, heldMarkMessage, heldMarkWithholdEnabled, parseFrozenSourceWithholdMs, pushHeldFlagEnabled, type HeldMarkDecision, type HeldMarkInput, type HeldMarkReason } from "./held-mark-guard.ts";
 import type { CircuitBreakerState } from "../circuit-breaker.ts";
 import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState, reconcilePushOutcomes, pushEvidence, statusReadIssuedWithin, lastStatusReadCoverCutoffMs, PUSH_STATUS_MIN_AGE_MS } from "./auth-mark-pusher.ts";
 import { evaluateBandPinExpiry, evaluateMarketPush, evaluatePushCycle, getAlertSink, heldMarkIsCritical, type AlertThresholds } from "./alerting.ts";
@@ -1141,6 +1141,25 @@ const FROZEN_SOURCE_WITHHOLD_MS_ENV = parseFrozenSourceWithholdMs(process.env.KE
 if (!HELD_MARK_WITHHOLD) {
   console.warn("[keeper] KEEPER_HELD_MARK_WITHHOLD=off: held / clamped / frozen marks are re-pushed and stay openable on chain (J1 off)");
 }
+/**
+ * D8 (prog#838): send each pushed clamp edge with PushAuthMark's HELD flag byte, so it moves the mark without re-arming
+ * opens. Default OFF; turn on only once the devnet wrapper accepts the flag. Validated at import (garbage fails boot).
+ */
+const PUSH_HELD_FLAG = pushHeldFlagEnabled(process.env.KEEPER_V22_PUSH_HELD_FLAG);
+if (PUSH_HELD_FLAG && HELD_MARK_WITHHOLD) {
+  console.log("[keeper] KEEPER_V22_PUSH_HELD_FLAG=on: clamp-edge pushes carry the HELD flag (D8; needs the D8 wrapper)");
+}
+/**
+ * D8 runCycle seam: the held-mark decision exactly as runCycle makes it, with the boot-time switches
+ * (KEEPER_HELD_MARK_WITHHOLD, KEEPER_V22_PUSH_HELD_FLAG). Exported for the loop-wiring test.
+ */
+export function loopHeldMarkDecision(i: Omit<HeldMarkInput, "enabled" | "heldFlag">): HeldMarkDecision {
+  return heldMarkDecision({ ...i, enabled: HELD_MARK_WITHHOLD, heldFlag: PUSH_HELD_FLAG });
+}
+/** D8 runCycle seam: the push-item fields a decision adds (only `held: true` for a HELD push; nothing otherwise = today's item). */
+export function heldPushFields(d: Pick<HeldMarkDecision, "pushHeld">): { held?: true } {
+  return d.pushHeld ? { held: true } : {};
+}
 function frozenSourceWithholdMs(): number {
   return FROZEN_SOURCE_WITHHOLD_MS_ENV >= 0 ? FROZEN_SOURCE_WITHHOLD_MS_ENV : getAlertSink().thresholds.sourceFrozenMs;
 }
@@ -1716,7 +1735,7 @@ async function runCycle(
     // gap episode and the K-3 snap behave as before; only the send is skipped, and the on-chain mark ages into #831's
     // open bound. A fail-closed deadline that is close (push-deadline.ts urgent) forces the push.
     const deadline = getPushDeadline(entry.marketAddress, smoothNowMs, DEADLINE_FRESH_MS);
-    const held = heldMarkDecision({
+    const held = loopHeldMarkDecision({
       smoothedUsd: priceUsd,
       acceptedUsd,
       publishE6: publish.priceE6,
@@ -1725,7 +1744,6 @@ async function runCycle(
       nowMs: smoothNowMs,
       frozenWithholdMs: frozenSourceWithholdMs(),
       deadlineUrgent: deadline?.urgent === true,
-      enabled: HELD_MARK_WITHHOLD,
     });
     if (held.withhold && held.reason !== null) {
       stat.heldMark = { reason: held.reason, since: stat.heldMark?.since ?? smoothNowMs };
@@ -1735,7 +1753,10 @@ async function runCycle(
       continue;
     }
     if (held.reason === "clamp") {
-      console.log(`[loop] ${entry.label}: breaker band edge ${acceptedUsd} differs from the last pushed ${currentCircuitBreakerState.lastPrice} — pushing it once (D6)`);
+      console.log(`[loop] ${entry.label}: breaker band edge ${acceptedUsd} differs from the last pushed ${currentCircuitBreakerState.lastPrice} — pushing it once (D6)${held.pushHeld ? " with the HELD flag (D8)" : ""}`);
+      // D8: a HELD push does not advance the on-chain stale clock, so keep the fail-closed deadline read fresh for the
+      // next cycle's urgent check (an urgent clamp push goes out unheld).
+      if (held.pushHeld && deadline === undefined) heldDeadlineReads.add(entry.marketAddress);
     }
     if (held.urgentOverride) {
       console.warn(`[loop] ${entry.label}: mark ${held.reason} but ${deadline?.urgentReason ?? "a fail-closed deadline is close"} — pushing anyway (J1 urgent override)`);
@@ -1760,6 +1781,8 @@ async function runCycle(
       depth,
       // Round 2: the active, same-cluster pin (mode 2); the pusher re-checks it against the live generation.
       ...(pushDepthOnchain ? { dex: depthSourceCache.get(entry.marketAddress) } : {}),
+      // D8: only a clamp edge with KEEPER_V22_PUSH_HELD_FLAG on; absent = today's bytes.
+      ...heldPushFields(held),
     });
   }
   // J1: a withheld market must not run into a fail-closed deadline unseen. Read the uncached ones now (one batched read,

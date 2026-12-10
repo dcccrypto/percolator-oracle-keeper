@@ -26,7 +26,10 @@
  * exactly what they decided before, and their bookkeeping is committed exactly as for a push that did not land. Only the
  * send is skipped. On chain the mark then ages, and 150 slots after the last landed push #831 refuses opens while every
  * exit keeps working at the last published mark.
- * Residual: after each pushed clamp edge, opens can fill at that edge price for up to 150 slots.
+ * Residual (D6 alone): after each pushed clamp edge, opens can fill at that edge price for up to 150 slots, and a staircase
+ * edge (new every cycle) keeps them armed for the whole clamp (council r2). D8 closes it: with KEEPER_V22_PUSH_HELD_FLAG
+ * on, every clamp-edge push carries PushAuthMark's HELD flag byte, which writes the mark but leaves the wrapper's
+ * `last_good_oracle_slot`, so opens are refused from 150 slots after the last UNHELD push however many edges follow.
  *
  * One exception, fail-open on purpose: when a fail-closed on-chain deadline is close (push-deadline.ts `urgent`: the
  * stale-resolve window or a band-pin expiry is past half its budget), the keeper pushes as before. An irreversible
@@ -65,6 +68,12 @@ export interface HeldMarkInput {
   deadlineUrgent: boolean;
   /** Master switch (KEEPER_HELD_MARK_WITHHOLD). False = push exactly as before. */
   enabled: boolean;
+  /**
+   * D8 (KEEPER_V22_PUSH_HELD_FLAG, default off): the wrapper accepts PushAuthMark's trailing HELD flag byte. A pushed
+   * clamp edge then carries HELD, so it moves the mark (exits and liquidations price at the edge) without advancing
+   * `last_good_oracle_slot`: opens stay refused from 150 slots after the last UNHELD push. Absent = false.
+   */
+  heldFlag?: boolean;
 }
 
 export interface HeldMarkDecision {
@@ -72,8 +81,13 @@ export interface HeldMarkDecision {
   withhold: boolean;
   /** The held condition, whether or not it was withheld (null = the source is published as-is). */
   reason: HeldMarkReason | null;
-  /** True when a condition was found but an urgent deadline forced the push anyway. */
+  /** True when a condition was found but an urgent deadline forced the push anyway (with the HELD flag on: unheld). */
   urgentOverride: boolean;
+  /**
+   * D8: send this push with the HELD flag byte. Only a clamp edge (with `heldFlag` on and the guard enabled), never an
+   * urgent push: an urgent push exists to advance the on-chain stale clock, which a HELD push does not.
+   */
+  pushHeld: boolean;
 }
 
 /**
@@ -105,11 +119,30 @@ function unchangedAtE6(i: { publishE6?: bigint; baselineUsd: number }): boolean 
 
 export function heldMarkDecision(i: HeldMarkInput): HeldMarkDecision {
   const reason = classifyHeldMark(i);
-  if (reason === null || !i.enabled) return { withhold: false, reason, urgentOverride: false };
+  if (reason === null || !i.enabled) return { withhold: false, reason, urgentOverride: false, pushHeld: false };
   // D6: a clamp edge that differs from the last pushed value is pushed (once: the next cycle sees it as the baseline = hold).
-  if (reason === "clamp") return { withhold: false, reason, urgentOverride: false };
-  if (i.deadlineUrgent) return { withhold: false, reason, urgentOverride: true };
-  return { withhold: true, reason, urgentOverride: false };
+  // D8: with the HELD flag on it goes out HELD (moves the mark, does not re-arm opens), unless a deadline is urgent.
+  if (reason === "clamp") {
+    const flag = i.heldFlag === true;
+    return { withhold: false, reason, urgentOverride: flag && i.deadlineUrgent, pushHeld: flag && !i.deadlineUrgent };
+  }
+  if (i.deadlineUrgent) return { withhold: false, reason, urgentOverride: true, pushHeld: false };
+  // D8 call: a hold or a frozen source stays WITHHELD even with the HELD flag on (an unchanged value moves nothing for
+  // exits; withholding keeps tag 104's pause and the wrapper's volatility sample exactly as under D6).
+  return { withhold: true, reason, urgentOverride: false, pushHeld: false };
+}
+
+/**
+ * KEEPER_V22_PUSH_HELD_FLAG (D8): on/1/true/yes or off/0/false/no, case-insensitive; unset = OFF. Anything else throws
+ * (boot fails loudly). Turn on ONLY once the devnet wrapper accepts the 36 / 45-byte PushAuthMark (prog#838 D8): an old
+ * wrapper refuses the flagged push (InvalidInstructionData), so with the flag on there it would stop every clamp push.
+ */
+export function pushHeldFlagEnabled(raw: string | undefined): boolean {
+  if (raw === undefined || raw.trim() === "") return false;
+  const v = raw.trim().toLowerCase();
+  if (v === "on" || v === "1" || v === "true" || v === "yes") return true;
+  if (v === "off" || v === "0" || v === "false" || v === "no") return false;
+  throw new Error("KEEPER_V22_PUSH_HELD_FLAG must be on/off (1/0, true/false, yes/no)");
 }
 
 /** /health lastError for a withheld unit. Keeps the "push withheld:" prefix the other withhold paths use. */

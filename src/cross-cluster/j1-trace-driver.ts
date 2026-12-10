@@ -41,6 +41,8 @@ export interface TraceEvent {
   price_e6: number;
   reason: HeldMarkReason | null;
   breaker: BreakerOutcome;
+  /** D8: the push carried the HELD flag (does not advance the wrapper's open-freshness slot). False when not pushed. */
+  held: boolean;
 }
 
 export interface TraceOptions {
@@ -54,6 +56,8 @@ export interface TraceOptions {
   cycleMs?: number;
   /** D6: the source's update marker at t ms (source-marker.ts); undefined = the adapter exposes none. Default none. */
   markerAt?: (tMs: number) => bigint | undefined;
+  /** D8: KEEPER_V22_PUSH_HELD_FLAG. Default off. */
+  heldFlag?: boolean;
 }
 
 const toE6 = (usd: number): bigint => BigInt(Math.round(usd * 1_000_000));
@@ -79,7 +83,7 @@ export function runTrace(o: TraceOptions): TraceEvent[] {
     const accepted = checkCircuitBreaker(candidate, usd, cfg);
     if (accepted === null) {
       persisted = candidate;
-      events.push({ t_ms: t, push: false, price_e6: Number(toE6(persisted.lastPrice)), reason: null, breaker: "null" });
+      events.push({ t_ms: t, push: false, price_e6: Number(toE6(persisted.lastPrice)), reason: null, breaker: "null", held: false });
       continue;
     }
     const publish = acceptedPublishPrice(e6, usd, accepted, persisted.lastPrice);
@@ -94,6 +98,7 @@ export function runTrace(o: TraceOptions): TraceEvent[] {
       frozenWithholdMs: o.frozenWithholdMs,
       deadlineUrgent: o.urgentAt?.(t) === true,
       enabled: o.enabled,
+      heldFlag: o.heldFlag === true,
     });
     const breaker: BreakerOutcome =
       candidate.cbSnapPending ? "snap"
@@ -102,10 +107,10 @@ export function runTrace(o: TraceOptions): TraceEvent[] {
       : "clamp";
     if (d.withhold) {
       persisted = commitNow;
-      events.push({ t_ms: t, push: false, price_e6: Number(publish.priceE6), reason: d.reason, breaker });
+      events.push({ t_ms: t, push: false, price_e6: Number(publish.priceE6), reason: d.reason, breaker, held: false });
     } else {
       persisted = commitPublishedBreakerState(commitNow, deferred, now);
-      events.push({ t_ms: t, push: true, price_e6: Number(publish.priceE6), reason: d.reason, breaker });
+      events.push({ t_ms: t, push: true, price_e6: Number(publish.priceE6), reason: d.reason, breaker, held: d.pushHeld });
     }
   }
   return events;
@@ -127,3 +132,15 @@ export const SCENARIOS: Scenario[] = [
   // raw price bit-identical for 15 min, withhold after 10 min.
   { name: "frozen", priceAt: () => 100, durationMs: 900_000, frozenWithholdMs: FROZEN_WITHHOLD_MS },
 ];
+
+/**
+ * D8: the council r2 Attacker staircase (slow 5 %/h drift for an hour, then a rug to 10). Under D6 alone every cycle is a
+ * NEW clamp edge and is pushed; with the HELD flag every one of those pushes is HELD. Kept out of SCENARIOS (the D6 head
+ * policy is expected to fail it on chain).
+ */
+export const STAIRCASE: Scenario & { name: "rug" | "pump" | "frozen" | "staircase" } = {
+  name: "staircase" as never,
+  priceAt: (t) => (t < 3_600_000 ? 100 - (5 * t) / 3_600_000 : 10),
+  durationMs: 3_600_000 + 420_000,
+  frozenWithholdMs: FROZEN_WITHHOLD_MS,
+};

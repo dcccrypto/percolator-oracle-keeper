@@ -47,7 +47,7 @@ import {
 } from "@percolatorct/sdk";
 import { assetSlotOffset, selectMarketGroupOffset, VERSION_19 } from "../wrapper-market-group-offset.ts";
 import { isLiveMarket, isTerminalMarket } from "./market-state.ts";
-import { encodePushAuthMarkDexMode, encodePushAuthMarkMaybeDepth, type PushDepth } from "./push-depth.ts";
+import { encodePushAuthMarkDexMode, encodePushAuthMarkMaybeDepth, withHeldFlag, type PushDepth } from "./push-depth.ts";
 import { WRAPPER_ERR_DEPTH_SOURCE_INVALID, type DexDepthPin } from "./depth-source.ts";
 import { getMultipleAccountsInfoChunked } from "./rpc-chunk.ts";
 import { fanoutSignedPush } from "./push-send-fanout.ts";
@@ -358,6 +358,8 @@ export function buildPushAuthMarkIx(
   depth?: PushDepth | null,
   /** Round 2: on-chain DEX depth (mode 2: 44 B, depth 0, four read-only accounts). Takes precedence over `depth`. */
   dex?: DexDepthPin | null,
+  /** D8: append the HELD flag byte (36 B / 45 B). Omitted/false = today's bytes exactly. */
+  held?: boolean,
 ): TransactionInstruction {
   const accountMetas = buildAccountMetas(ACCOUNTS_PUSH_AUTH_MARK, {
     oracleAuthority,
@@ -369,7 +371,8 @@ export function buildPushAuthMarkIx(
       accountMetas.push({ pubkey, isSigner: false, isWritable: false });
     }
   }
-  const data = dex ? encodePushAuthMarkDexMode(pushArgs) : encodePushAuthMarkMaybeDepth(pushArgs, depth);
+  const body = dex ? encodePushAuthMarkDexMode(pushArgs) : encodePushAuthMarkMaybeDepth(pushArgs, depth);
+  const data = held ? withHeldFlag(body) : body;
   return new TransactionInstruction({
     programId: WRAPPER_PROGRAM_ID,
     keys: accountMetas,
@@ -584,6 +587,8 @@ type AuthMarkPushInput = {
    * Absent / false = the single-asset behaviour, unchanged.
    */
   multi?: boolean;
+  /** D8: send with PushAuthMark's HELD flag byte (keeper-loop sets it only for a clamp edge with KEEPER_V22_PUSH_HELD_FLAG on). */
+  held?: boolean;
 };
 
 /**
@@ -630,6 +635,7 @@ function buildPushTx(
         p.observationSequence,
         p.depth,
         p.dex,
+        p.held === true,
       ),
     );
   }

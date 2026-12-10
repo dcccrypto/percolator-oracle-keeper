@@ -25,19 +25,19 @@ const base = (over: Partial<HeldMarkInput> = {}): HeldMarkInput => ({
 describe("J1 classify / decide", () => {
   it("hold: accepted == baseline != smoothed", () => {
     const d = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 70 }));
-    assert.deepEqual(d, { withhold: true, reason: "hold", urgentOverride: false });
+    assert.deepEqual(d, { withhold: true, reason: "hold", urgentOverride: false, pushHeld: false });
   });
   it("clamp down: accepted strictly between baseline and a lower source (D6: a new edge is pushed)", () => {
     const d = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 100 }));
-    assert.deepEqual(d, { withhold: false, reason: "clamp", urgentOverride: false });
+    assert.deepEqual(d, { withhold: false, reason: "clamp", urgentOverride: false, pushHeld: false });
   });
   it("clamp up (D6: pushed)", () => {
     const d = heldMarkDecision(base({ smoothedUsd: 140, acceptedUsd: 130, baselineUsd: 100 }));
-    assert.deepEqual(d, { withhold: false, reason: "clamp", urgentOverride: false });
+    assert.deepEqual(d, { withhold: false, reason: "clamp", urgentOverride: false, pushHeld: false });
   });
   it("in-threshold publish has no reason", () => {
     const d = heldMarkDecision(base({ smoothedUsd: 105, acceptedUsd: 105 }));
-    assert.deepEqual(d, { withhold: false, reason: null, urgentOverride: false });
+    assert.deepEqual(d, { withhold: false, reason: null, urgentOverride: false, pushHeld: false });
   });
   it("unseeded baseline 0 is never a hold", () => {
     assert.equal(classifyHeldMark(base({ smoothedUsd: 50, acceptedUsd: 50, baselineUsd: 0 })), null);
@@ -59,16 +59,16 @@ describe("J1 classify / decide", () => {
   });
   it("enabled=false never withholds but still reports the reason", () => {
     const d = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 70, enabled: false }));
-    assert.deepEqual(d, { withhold: false, reason: "hold", urgentOverride: false });
+    assert.deepEqual(d, { withhold: false, reason: "hold", urgentOverride: false, pushHeld: false });
     const f = heldMarkDecision(base({ sourceUnchangedSince: 0, enabled: false }));
-    assert.deepEqual(f, { withhold: false, reason: "source-frozen", urgentOverride: false });
+    assert.deepEqual(f, { withhold: false, reason: "source-frozen", urgentOverride: false, pushHeld: false });
   });
   it("urgent deadline overrides: pushes, flagged", () => {
     const d = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 70, deadlineUrgent: true }));
-    assert.deepEqual(d, { withhold: false, reason: "hold", urgentOverride: true });
+    assert.deepEqual(d, { withhold: false, reason: "hold", urgentOverride: true, pushHeld: false });
   });
   it("urgent with nothing held is not an override", () => {
-    assert.deepEqual(heldMarkDecision(base({ deadlineUrgent: true })), { withhold: false, reason: null, urgentOverride: false });
+    assert.deepEqual(heldMarkDecision(base({ deadlineUrgent: true })), { withhold: false, reason: null, urgentOverride: false, pushHeld: false });
   });
   it("message keeps the push-withheld prefix for every reason", () => {
     for (const r of ["hold", "clamp", "source-frozen"] as const) assert.match(heldMarkMessage(r), /^push withheld: /);
