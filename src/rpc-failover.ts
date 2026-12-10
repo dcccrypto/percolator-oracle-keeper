@@ -179,6 +179,9 @@ export interface RpcFailoverOptions {
   floorReseedMs?: number;
   /** Log an [ALERT] once all endpoints have been down this long (and every 5 min after). Default 120_000. */
   allDownAlertMs?: number;
+  /** Cooldown after a transient rate-limit 429 (not a spent quota) when no Retry-After is given; capped at 60 s. Default 10_000
+   *  (public devnet limits per 10 s window). It does not escalate the backoff and does not force a re-vet. */
+  rateLimitCooldownMs?: number;
   /** Max tolerated keeper clock error (s) before block-time checks are disabled. Default 10. */
   clockSkewAllowanceSec?: number;
   log?: (line: string) => void;
@@ -203,6 +206,8 @@ interface Endpoint {
   laggingSince: number | null;
   /** Last raw reply of a genesis-verified endpoint, kept OUT of every comparison except the escape hatch. */
   rawSlot: number | null;
+  /** Transient 429s seen (rate limit, not quota). */
+  rateLimitedCount: number;
   rawAt: number;
   refused: boolean; // wrong cluster, permanent
   consecutiveFailures: number;
@@ -269,6 +274,7 @@ export class RpcFailover {
       | "pinMs"
       | "floorReseedMs"
       | "allDownAlertMs"
+      | "rateLimitCooldownMs"
       | "clockSkewAllowanceSec"
     >
   >;
@@ -326,6 +332,7 @@ export class RpcFailover {
       pinMs: opts.pinMs ?? 60_000,
       floorReseedMs: opts.floorReseedMs ?? 300_000,
       allDownAlertMs: opts.allDownAlertMs ?? 120_000,
+      rateLimitCooldownMs: opts.rateLimitCooldownMs ?? 10_000,
       clockSkewAllowanceSec: opts.clockSkewAllowanceSec ?? 10,
     };
     this.log = opts.log ?? ((l) => console.error(l));
@@ -341,6 +348,7 @@ export class RpcFailover {
       needsAgreement: false,
       laggingSince: null,
       rawSlot: null,
+      rateLimitedCount: 0,
       rawAt: 0,
       refused: false,
       consecutiveFailures: 0,
@@ -386,6 +394,11 @@ export class RpcFailover {
   }
 
   private markDown(ep: Endpoint, reason: string): void {
+    // probe paths (vet getSlot / getGenesisHash) report a 429 as "HTTP 429 <body>": same split as doFetch
+    if (/^HTTP 429\b/.test(reason) && !RpcFailover.is429Quota(reason)) {
+      this.markRateLimited(ep, null, reason);
+      return;
+    }
     const t = this.now();
     const wait = this.cooldown(ep);
     ep.backoffExp = Math.min(ep.backoffExp + 1, 30);
@@ -581,6 +594,42 @@ export class RpcFailover {
     }
   }
 
+  /**
+   * Escape hatch 2 (2026-12-10): ONE endpoint answers slots, every other is silent (quota / network / rate limit), and the
+   * one that answers has been rejected (suspect-ahead or lagging) for floorReseedMs. maybeReseedFloor needs two answering
+   * endpoints, so it can never fire, and the anchor/floor never moves again: on 2026-12-09/10 the Helius key ran out, the
+   * ceiling kept extrapolating a 2.85 slots/s measurement while devnet ran ~4.15, and public devnet (the only live endpoint)
+   * was "suspect-ahead" for ~15 h, with no pushes. The arbiter is the same one the boot path uses for a lone endpoint
+   * (floor === null): the endpoint's OWN block time for slot-20 must be fresh by the keeper's clock. A node can only pass
+   * that by serving a slot whose block time is now, i.e. the head. The re-seeded floor is uncorroborated (a peer that
+   * comes back and disagrees can overturn it through the existing agreement path).
+   */
+  private async maybeReseedFromBlockTime(ep: Endpoint, slot: number): Promise<boolean> {
+    const t = this.now();
+    if (ep.laggingSince === null || t - ep.laggingSince < this.cfg.floorReseedMs) return false;
+    if (this.blockTimeDisabled) return false; // clock untrusted: only agreement can repair the floor
+    const otherAnswered = this.eps.some(
+      (o) => o !== ep && !o.refused && o.genesisOk && o.rawSlot !== null && t - o.rawAt < this.cfg.floorReseedMs,
+    );
+    if (otherAnswered) return false; // a peer is answering slots: agreement (maybeReseedFloor) is the arbiter
+    if ((await this.blockTimeFresh(ep, slot, false)) !== "fresh") return false;
+    this.logLine(
+      `[ALERT] endpoint #${ep.idx} is the only endpoint answering and has been rejected for >= ${Math.round(this.cfg.floorReseedMs / 1000)}s, ` +
+        `but its own block time puts slot ${slot} at the chain head: the slot floor ${this.floorSlot} / ceiling was wrong, re-seeding it to ${slot} (uncorroborated)`,
+    );
+    this.floorSlot = slot;
+    this.anchor = { slot, at: this.now() };
+    this.floorCorroborated = false;
+    this.floorSource = ep.idx;
+    ep.laggingSince = null;
+    ep.suspectAhead = false;
+    // The stale measured speed is what drifted the ceiling: re-measure from this endpoint's own report (a lone report is
+    // capped at slotsPerSecond, so it cannot loosen the ceiling beyond the configured bound). Without this the guard trips
+    // again ~2 min later and the keeper flaps (down floorReseedMs of every few minutes).
+    await this.measureRate([ep], true);
+    return true;
+  }
+
   private isAuthFailure(err: string): boolean {
     return /\bHTTP (401|403)\b/.test(err) && !/max usage reached|rate limit|quota/i.test(err);
   }
@@ -677,11 +726,13 @@ export class RpcFailover {
         }
       }
       if (slot > ceil && aboveCeilingAgree.length === 0) {
-        ep.suspectAhead = true;
         if (ep.laggingSince === null) ep.laggingSince = this.now();
-        this.markDown(ep, `suspect-ahead: slot ${slot} exceeds what the chain can have reached (${Math.floor(ceil)}); floor ${this.floorSlot} unchanged`);
-        this.maybeReseedFloor();
-        return false;
+        if (!(await this.maybeReseedFromBlockTime(ep, slot))) {
+          ep.suspectAhead = true;
+          this.markDown(ep, `suspect-ahead: slot ${slot} exceeds what the chain can have reached (${Math.floor(ceil)}); floor ${this.floorSlot} unchanged`);
+          this.maybeReseedFloor();
+          return false;
+        }
       }
       ep.suspectAhead = false;
       const t = this.now();
@@ -850,6 +901,38 @@ export class RpcFailover {
     return (status === 402 || status === 403) && /max usage reached|rate limit|quota/i.test(body);
   }
 
+  /**
+   * A 429 is either a SPENT QUOTA (Helius "max usage reached": nothing will succeed for hours, so back off exponentially)
+   * or a TRANSIENT RATE LIMIT (public devnet "Connection rate limits exceeded" / "Too many requests": the window is ~10 s).
+   * 2026-12-10: treating every 429 as a spent quota parked public devnet and Triton for up to 300 s after one burst, so a
+   * keeper making ~1.4 devnet calls/s sat all-endpoints-down. Unknown 429 bodies are a rate limit (the cheap guess: a
+   * wrong guess costs one request per cooldown, the other way costs minutes of no pushes).
+   */
+  static is429Quota(body: string): boolean {
+    return /max usage reached|quota|credits|exceeded (your|the) (monthly|daily)|billing|plan limit/i.test(body);
+  }
+
+  /** Retry-After (seconds or HTTP date) in ms, or null. */
+  private retryAfterMs(res: Response): number | null {
+    const h = res.headers?.get?.("retry-after");
+    if (!h) return null;
+    const secs = Number(h);
+    if (Number.isFinite(secs) && secs >= 0) return secs * 1000;
+    const at = Date.parse(h);
+    return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
+  }
+
+  /** Transient rate limit: short fixed cooldown, no backoff escalation, no re-vet (the endpoint's freshness is unchanged). */
+  private markRateLimited(ep: Endpoint, wantMs: number | null, reason: string): void {
+    const t = this.now();
+    const wait = Math.min(60_000, Math.max(1_000, wantMs ?? this.cfg.rateLimitCooldownMs));
+    const was = t < ep.downUntil;
+    ep.downUntil = Math.max(ep.downUntil, t + wait);
+    ep.lastError = this.scrub(reason);
+    ep.rateLimitedCount++;
+    if (!was) this.logLine(`endpoint #${ep.idx} ${ep.label} RATE LIMITED (${ep.lastError.slice(0, 100)}); retry in ${Math.round(wait / 1000)}s (no backoff)`);
+  }
+
   /** Best slot known now: the freshest (<60 s) observation of any genesis-verified, confirmed endpoint, projected forward. */
   private bestKnownSlot(): number | null {
     const t = this.now();
@@ -936,16 +1019,21 @@ export class RpcFailover {
         continue;
       }
       let body = "";
-      if (res.status === 401 || res.status === 402 || res.status === 403) {
+      if (res.status === 401 || res.status === 402 || res.status === 403 || res.status === 429) {
         try {
           body = await res.clone().text();
         } catch {
           /* ignore */
         }
       }
+      if (res.status === 429 && !RpcFailover.is429Quota(body)) {
+        lastRes = res;
+        this.markRateLimited(ep, this.retryAfterMs(res), `HTTP 429 rate limit: ${body.slice(0, 80)}`);
+        continue;
+      }
       if (RpcFailover.isQuota(res.status, body)) {
         lastRes = res;
-        this.markDown(ep, `HTTP ${res.status} quota/rate limit (max usage reached)`);
+        this.markDown(ep, `HTTP ${res.status} quota spent (${body.slice(0, 60) || "max usage reached"})`);
         continue;
       }
       if (res.status === 401 || res.status === 403) {

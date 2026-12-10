@@ -168,7 +168,7 @@ describe("rpc-failover: primary recovery", () => {
 
 describe("rpc-failover: all endpoints down", () => {
   it("backs off with a capped exponential cooldown, fails fast, never throws out of band, reports all-endpoints-down", async () => {
-    const { f, net, tick, logs } = mk({ [P]: { status: 429 }, [F1]: { status: 429 } }, [P, F1], { backoffBaseMs: 2_000, backoffMaxMs: 20_000 });
+    const { f, net, tick, logs } = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: { status: 429, body: "max usage reached" } }, [P, F1], { backoffBaseMs: 2_000, backoffMaxMs: 20_000 });
     await assert.rejects(call(f), /rpc-degraded/); // probes 429: nothing usable, fail fast (thrown, no retry storm)
     assert.equal(f.snapshot().reason, "all-endpoints-down");
     assert.ok(logs.some((l) => /ALL ENDPOINTS DOWN/.test(l)));
@@ -380,7 +380,7 @@ describe("rpc-failover: R153 F2 probes are rate limited", () => {
 
 describe("rpc-failover: R153 F4 the round stays on the endpoint that took the send", () => {
   it("status polls follow the sending endpoint even after the primary recovers mid-round", async () => {
-    const { f, net, tick } = mk({ [P]: { status: 429 }, [F1]: {} }, [P, F1], { primaryRetryMs: 1_000, backoffBaseMs: 1_000, slotCheckIntervalMs: 1 });
+    const { f, net, tick } = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: {} }, [P, F1], { primaryRetryMs: 1_000, backoffBaseMs: 1_000, slotCheckIntervalMs: 1 });
     assert.equal(await who(await sendCall(f)), `ok:${F1}`); // send lands on the fallback
     net.hosts[P] = {}; // primary comes back
     tick(5_000);
@@ -632,7 +632,7 @@ describe("rpc-failover: R153 round 4 (corroborated raises, re-anchor, headroom, 
   it("(4) primary rejected as lagging while the active fallback is the sole floor source -> [ALERT] naming both slots", async () => {
     const { f, net, tick, logs } = mk({ [P]: { slotFn: honest }, [F1]: { slotFn: honest } }, [P, F1], { primaryRetryMs: 1, backoffBaseMs: 1 });
     await call(f);
-    net.hosts[P] = { status: 429 };
+    net.hosts[P] = { status: 429, body: "max usage reached" };
     net.hosts[F1] = { slotFn: (ms) => honest(ms) + 62 }; // leads by more than maxSlotLag, inside the clock-skew allowance
     tick(65_000);
     assert.equal(await who(await call(f)), `ok:${F1}`); // sole live endpoint: believed, floor raised (uncorroborated)
@@ -1058,5 +1058,135 @@ describe("rpc-failover: push send fan-out targets (PR #543)", () => {
     }
     const t = await f.fanoutEndpoints();
     assert.equal(t[0].ok, false, "frozen fallback excluded");
+  });
+});
+
+// 2026-12-10 devnet outage: the Helius key ran out (429 "max usage reached"), OnFinality 429'd every call, and public devnet
+// (answering, honest) was "suspect-ahead" for ~15 h: the ceiling kept extrapolating a 2.85 slots/s measurement from the
+// last time two endpoints agreed, while devnet ran ~4.15. The agreement reseed needs two answering endpoints, so it never
+// fired. Separately, every 429 (including public devnet's 10 s connection limit) parked an endpoint with an escalating
+// cooldown of up to 300 s.
+describe("rpc-failover: 2026-12-10 lockout (sole answering endpoint, stale ceiling, transient 429s)", () => {
+  const T0 = 1_000_000;
+  const SLOW = 2.85;
+  const FAST = 4.15;
+  const SWITCH = 60_000; // chain speeds up 60 s after boot
+  const chain = (ms: number) => {
+    const dt = ms - T0;
+    return 500_000_000 + Math.floor(dt <= SWITCH ? (dt * SLOW) / 1000 : (SWITCH * SLOW) / 1000 + ((dt - SWITCH) * FAST) / 1000);
+  };
+  const sendCall = (f: RpcFailover) => call(f, "sendTransaction");
+
+  it("public devnet alone, honest, block time fresh: re-seeded after floorReseedMs, sends resume, and it stays up (no flapping)", async () => {
+    const { f, net, tick, logs } = mk({ [P]: { slotFn: chain, rate: SLOW }, [F1]: { slotFn: chain, rate: SLOW } }, [P, F1]);
+    assert.equal(await who(await call(f)), `ok:${P}`); // boot: two endpoints agree at 2.85 slots/s
+    net.hosts[P] = { status: 429, body: "max usage reached" }; // Helius spent
+    net.hosts[F1] = { slotFn: chain, rate: FAST };
+    let firstDown = -1;
+    let firstBack = -1;
+    for (let s = 10; s <= 3_600; s += 10) {
+      tick(10_000);
+      const ok = await call(f).then(() => true, () => false);
+      if (!ok && firstDown < 0) firstDown = s;
+      if (ok && firstDown >= 0 && firstBack < 0) firstBack = s;
+    }
+    assert.ok(firstDown > 0, "the stale ceiling does trip (scenario sanity)");
+    assert.ok(logs.some((l) => /suspect-ahead: slot/.test(l)), logs.join("\n"));
+    // bound: floorReseedMs (300 s) + the existing suspect-ahead re-vet backoff (<= backoffMaxMs 300 s); before the fix: never
+    assert.ok(firstBack > 0 && firstBack - firstDown <= 600, `back after ${firstBack - firstDown}s`);
+    assert.ok(logs.some((l) => /only endpoint answering .* re-seeding it to/.test(l)), logs.join("\n"));
+    // last 30 min: every read and a send are served by public devnet (re-measured speed: no second lockout)
+    let fails = 0;
+    for (let s = 0; s < 1_800; s += 10) {
+      tick(10_000);
+      if (!(await call(f).then(() => true, () => false))) fails++;
+    }
+    assert.equal(fails, 0, logs.slice(-10).join("\n"));
+    assert.equal(await who(await sendCall(f)), `ok:${F1}`);
+  });
+
+  it("a lone endpoint ahead of the ceiling whose block time is NOT fresh is never re-seeded (no wall-clock proof, no floor move)", async () => {
+    const { f, net, tick, logs } = mk({ [P]: { slotFn: chain, rate: SLOW }, [F1]: { slotFn: chain, rate: SLOW } }, [P, F1]);
+    await call(f);
+    net.hosts[P] = { status: 429, body: "max usage reached" };
+    net.hosts[F1] = { slotFn: (ms) => chain(ms) + 1_000_000, rate: FAST, blockAgeSec: 3_600 }; // a liar far ahead, old block time
+    for (let s = 0; s < 1_200; s += 10) {
+      tick(10_000);
+      await call(f).catch(() => undefined);
+    }
+    assert.ok(!logs.some((l) => /re-seeding it to/.test(l)), logs.join("\n"));
+    await assert.rejects(sendCall(f), /rpc-degraded/);
+  });
+
+  it("a lone endpoint ahead with no block time available is never re-seeded", async () => {
+    const { f, net, tick, logs } = mk({ [P]: { slotFn: chain, rate: SLOW }, [F1]: { slotFn: chain, rate: SLOW } }, [P, F1]);
+    await call(f);
+    net.hosts[P] = { status: 429, body: "max usage reached" };
+    net.hosts[F1] = { slotFn: (ms) => chain(ms) + 1_000_000, rate: FAST, noBlockTime: true };
+    for (let s = 0; s < 1_200; s += 10) {
+      tick(10_000);
+      await call(f).catch(() => undefined);
+    }
+    assert.ok(!logs.some((l) => /re-seeding it to/.test(l)), logs.join("\n"));
+  });
+
+  it("while another endpoint still answers slots, the block-time hatch stays shut (agreement is the arbiter)", async () => {
+    const { f, net, tick, logs } = mk({ [P]: { slotFn: chain, rate: SLOW }, [F1]: { slotFn: chain, rate: SLOW } }, [P, F1]);
+    await call(f);
+    // P answers getSlot honestly but refuses real calls; F1 claims far ahead with a fresh-looking block time
+    net.hosts[P] = { slotFn: chain, rate: SLOW, callStatus: 503 };
+    net.hosts[F1] = { slotFn: (ms) => chain(ms) + 1_000_000, rate: FAST };
+    for (let s = 0; s < 1_200; s += 10) {
+      tick(10_000);
+      await call(f).catch(() => undefined);
+    }
+    assert.ok(!logs.some((l) => /only endpoint answering/.test(l)), logs.join("\n"));
+  });
+
+  it("transient 429 (public devnet 'Connection rate limits exceeded'): short fixed cooldown, no escalation, served again after it", async () => {
+    const { f, net, tick, logs } = mk({ [P]: {}, [F1]: {} }, [P, F1], { primaryRetryMs: 1 });
+    assert.equal(await who(await call(f)), `ok:${P}`);
+    for (let i = 0; i < 6; i++) {
+      assert.equal(f.snapshot().activeIndex, 0, `primary active before round ${i}`);
+      net.hosts[P] = { status: 429, body: '{"jsonrpc":"2.0","error":{"code": 429,"message":"Connection rate limits exceeded"}}' };
+      assert.equal(await who(await call(f)), `ok:${F1}`, "the fallback serves inside the window");
+      const d = f.snapshot().endpoints[0].downForMs;
+      assert.ok(d > 0 && d <= 10_000, `cooldown ${d} (round ${i})`);
+      net.hosts[P] = {};
+      tick(11_000);
+      await call(f);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.ok(logs.some((l) => /RATE LIMITED/.test(l)));
+    assert.equal(f.snapshot().activeIndex, 0, "primary back after each short window");
+  });
+
+  it("transient 429 honours Retry-After (capped at 60 s)", async () => {
+    const { f, net } = mk({ [P]: {}, [F1]: {} }, [P, F1]);
+    await call(f);
+    const base0 = net.base;
+    let first = true;
+    (f as unknown as { base: FetchLike }).base = async (i, init) => {
+      if (first && String(i) === P) {
+        first = false;
+        return new Response("Too Many Requests", { status: 429, headers: { "retry-after": "25" } });
+      }
+      return base0(i, init);
+    };
+    await call(f);
+    assert.equal(f.snapshot().endpoints[0].downForMs, 25_000);
+  });
+
+  it("spent quota 429 ('max usage reached') still backs off exponentially", async () => {
+    const { f, net, tick } = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: {} }, [P, F1], { backoffBaseMs: 2_000, backoffMaxMs: 300_000, primaryRetryMs: 1 });
+    const seen: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      await call(f);
+      await new Promise((r) => setTimeout(r, 5));
+      seen.push(f.snapshot().endpoints[0].downForMs);
+      tick(seen[seen.length - 1] + 1);
+    }
+    assert.ok(seen[4] > seen[0] * 4, `no escalation: ${seen.join(",")}`);
+    void net;
   });
 });
