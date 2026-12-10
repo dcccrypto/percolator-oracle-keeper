@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
-import { CATCHUP_RPC_BACKOFF_MAX_MS, CATCHUP_RPC_BACKOFF_MIN_MS, ClockKeeper, resetCommitCrankState } from "./commit-crank.ts";
+import { CATCHUP_RPC_BACKOFF_MAX_MS, CATCHUP_RPC_BACKOFF_MIN_MS, ClockKeeper, NEAR_STALE_FACTOR, NEAR_STALE_RPC_RETRY_MS, catchupOrder, resetCommitCrankState } from "./commit-crank.ts";
 import type { CommitCrankConfig } from "./commit-crank.ts";
 import { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 
@@ -20,11 +20,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const solBytes = (): Uint8Array =>
   new Uint8Array(Buffer.from(readFileSync(join(here, "__fixtures__", "markets-4059-4107", "sol-4107.b64"), "utf8").trim(), "base64"));
 const OFF = { maxAccrualDt: 742, mark: 1550, markSlot: 1558, target: 2423, effective: 2431, slotLast: 2447 } as const;
-function marketBytes(slotLast: bigint): Uint8Array {
+function marketBytes(slotLast: bigint, maxDt = 100n): Uint8Array {
   const d = solBytes();
   const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
   dv.setBigUint64(OFF.slotLast, slotLast, true);
-  dv.setBigUint64(OFF.maxAccrualDt, 100n, true);
+  dv.setBigUint64(OFF.maxAccrualDt, maxDt, true);
   for (const o of [OFF.mark, OFF.target, OFF.effective]) dv.setBigUint64(o, 50n, true);
   dv.setBigUint64(OFF.markSlot, slotLast, true);
   return d;
@@ -32,9 +32,9 @@ function marketBytes(slotLast: bigint): Uint8Array {
 const pk = (): PublicKey => Keypair.generate().publicKey;
 const SLOT = 1_000_000;
 
-function setup(lags: number[]) {
+function setup(lags: number[], maxDts: bigint[] = []) {
   const program = pk();
-  const ms = lags.map((lag, i) => ({ market: pk(), anchor: pk(), label: `M${i}`, lag }));
+  const ms = lags.map((lag, i) => ({ market: pk(), anchor: pk(), label: `M${i}`, lag, maxDt: maxDts[i] ?? 100n }));
   const st = { blockhashCalls: 0, blockhashErr: null as unknown, simulated: 0, sentMarkets: [] as string[] };
   const conn = {
     async getMultipleAccountsInfoAndContext(keys: PublicKey[]) {
@@ -42,7 +42,7 @@ function setup(lags: number[]) {
         context: { slot: SLOT },
         value: keys.map((k) => {
           const m = ms.find((x) => x.market.equals(k))!;
-          return { owner: program, data: Buffer.from(marketBytes(BigInt(SLOT - m.lag))), lamports: 1, executable: false };
+          return { owner: program, data: Buffer.from(marketBytes(BigInt(SLOT - m.lag), m.maxDt)), lamports: 1, executable: false };
         }),
       };
     },
@@ -83,15 +83,39 @@ function setup(lags: number[]) {
 describe("J12 r3 F1: clock-keeper catch-up after an RPC outage", () => {
   beforeEach(() => resetCommitCrankState());
 
-  it("constants: RPC-failure backoff 15 s .. 120 s", () => {
+  it("constants: RPC-failure backoff 15 s .. 120 s; near-stale band 4 x max_accrual_dt", () => {
     assert.equal(CATCHUP_RPC_BACKOFF_MIN_MS, 15_000);
     assert.equal(CATCHUP_RPC_BACKOFF_MAX_MS, 120_000);
+    assert.equal(NEAR_STALE_FACTOR, 4n);
   });
 
-  it("the furthest-behind market is caught up first (registry order is not lag order)", async () => {
+  it("catchupOrder boundary: lag == 4 x maxDt is near, 4 x maxDt + 1 is backlog", () => {
+    const xs = [{ id: "far", lag: 401n, maxDt: 100n }, { id: "edge", lag: 400n, maxDt: 100n }];
+    assert.deepEqual(catchupOrder(xs).map((x) => x.id), ["edge", "far"]);
+    const ys = [{ id: "b1", lag: 1_000n, maxDt: 100n }, { id: "b2", lag: 9_000n, maxDt: 100n }, { id: "n1", lag: 300n, maxDt: 100n }, { id: "n2", lag: 70n, maxDt: 100n }];
+    assert.deepEqual(catchupOrder(ys).map((x) => x.id), ["n2", "n1", "b2", "b1"]);
+  });
+
+  it("backlog (beyond the near-stale band) is caught up furthest-behind first; a near-stale market goes before it", async () => {
+    // maxDt 100 -> near-stale band = lag <= NEAR_STALE_FACTOR * 100; M2 (200) is near, the rest are backlog
     const { st, ck } = setup([5_000, 300_000, 200, 250_000]);
     await ck.tick();
-    assert.deepEqual(st.sentMarkets, ["M1", "M3", "M0", "M2"]);
+    assert.deepEqual(st.sentMarkets, ["M2", "M1", "M3", "M0"]);
+  });
+
+  it("lead's case: SOL near the stale threshold + 5 markets far behind -> SOL is served FIRST (a tradable market never goes stale)", async () => {
+    // SOL: maxDt 500, lag 450 (inside its threshold but due); the five: maxDt 110, 150k-300k behind (live 10 Dec shape)
+    const { st, ck } = setup([180_000, 300_000, 450, 220_000, 150_000, 260_000], [110n, 110n, 500n, 110n, 110n, 110n]);
+    await ck.tick();
+    assert.equal(st.sentMarkets[0], "M2", "SOL first");
+    assert.deepEqual(st.sentMarkets, ["M2", "M1", "M5", "M3", "M0", "M4"], "then the backlog furthest first");
+  });
+
+  it("several near-stale markets: smallest lag first; a market just past its threshold is still in the near band", async () => {
+    // maxDt 100: A 350 (past threshold, near), B 90 (within, but due because > catchupSlots 60), C 1_000 (backlog)
+    const { st, ck } = setup([350, 90, 1_000]);
+    await ck.tick();
+    assert.deepEqual(st.sentMarkets, ["M1", "M0", "M2"]);
   });
 
   it("one blockhash read per tick for all due markets", async () => {
@@ -143,5 +167,25 @@ describe("J12 r3 F1: clock-keeper catch-up after an RPC outage", () => {
     assert.equal(st.sentMarkets.length, 1, "recovered");
     await ck.tick();
     assert.equal(st.sentMarkets.length, 2, "success reset the backoff: next tick catches up again");
+  });
+
+  it("a near-stale market's RPC failure retries after a flat 4 s (no 15-120 s ladder); a backlog market in the same pass gets 15 s", async () => {
+    assert.equal(NEAR_STALE_RPC_RETRY_MS, 4_000);
+    const { st, ck, clock } = setup([450, 300_000], [500n, 110n]);
+    st.blockhashErr = new Error("429 Too Many Requests");
+    await ck.tick(); // failure 1: near parked 4 s, backlog 15 s
+    clock.t += 4_000;
+    await ck.tick(); // failure 2 (near only is due): still a flat 4 s, no doubling
+    assert.equal(st.blockhashCalls, 2);
+    st.blockhashErr = null;
+    clock.t += 3_999;
+    await ck.tick();
+    assert.equal(st.sentMarkets.length, 0, "inside 4 s of the 2nd failure: nothing");
+    clock.t += 1;
+    await ck.tick();
+    assert.deepEqual(st.sentMarkets, ["M0"], "near market served at 4 s; the backlog market is still inside its 15 s");
+    clock.t += 7_000; // 15 s after failure 1
+    await ck.tick();
+    assert.deepEqual(st.sentMarkets.slice(-2), ["M0", "M1"]);
   });
 });

@@ -432,6 +432,26 @@ interface MarketRt {
 export const CATCHUP_RPC_BACKOFF_MIN_MS = 15_000;
 export const CATCHUP_RPC_BACKOFF_MAX_MS = 120_000;
 
+/**
+ * J12 r3 F1 (lead review 10 Dec): pure furthest-behind-first starved SOL/USDC (the one tradable market: clock lag p95 435,
+ * max 738 slots while 5 markets carried a 150k-300k slot backlog). The engine caps one accrual at max_accrual_dt_slots, so a
+ * market more than that behind is stale for trading (the keeper's `catchingUp`). Order of a catch-up pass:
+ *   1. the near-stale band (lag <= NEAR_STALE_FACTOR x max_accrual_dt): smallest lag first, so a tradable market is served
+ *      before any backlog and never goes stale behind it;
+ *   2. the backlog: furthest behind first, with what is left of the pass.
+ */
+export const NEAR_STALE_FACTOR = 4n;
+/** A near-stale market's RPC failure retries after this flat wait (2 ticks), never the 15-120 s backlog ladder: ~10 slots. */
+export const NEAR_STALE_RPC_RETRY_MS = 4_000;
+export function isNearStale(lag: bigint, maxDt: bigint): boolean {
+  return lag <= NEAR_STALE_FACTOR * (maxDt > 0n ? maxDt : 1n);
+}
+export function catchupOrder<T extends { lag: bigint; maxDt: bigint }>(xs: ReadonlyArray<T>): T[] {
+  const near = (x: T) => isNearStale(x.lag, x.maxDt);
+  const cmp = (a: bigint, b: bigint) => (a === b ? 0 : a < b ? -1 : 1);
+  return [...xs.filter(near).sort((a, b) => cmp(a.lag, b.lag)), ...xs.filter((x) => !near(x)).sort((a, b) => cmp(b.lag, a.lag))];
+}
+
 const isRateLimited = (e: unknown): boolean => /\b(401|403|429)\b|rate.?limit|max usage|too many requests/i.test(e instanceof Error ? e.message : String(e));
 
 export class ClockKeeper {
@@ -475,7 +495,7 @@ export class ClockKeeper {
     const res = await this.d.conn.getMultipleAccountsInfoAndContext(keys, "processed");
     const readSlot = BigInt(res.context.slot);
     const alerts: Alert[] = [];
-    const due: Array<{ entry: (typeof entries)[number]; v: CommitView; n: number; lag: bigint }> = [];
+    let due: Array<{ entry: (typeof entries)[number]; v: CommitView; n: number; lag: bigint; maxDt: bigint }> = [];
     entries.forEach((entry, i) => {
       const info = res.value[i];
       const r = this.rtFor(entry.marketAddress);
@@ -505,28 +525,31 @@ export class ClockKeeper {
         backoffUntil: r.backoffUntilMs > this.now() ? new Date(r.backoffUntilMs).toISOString() : null,
       };
       alerts.push(...lagAlerts(entry.label, v, readSlot, this.cfg));
-      if (n > 0 && this.now() >= r.backoffUntilMs) due.push({ entry, v, n, lag: clockLagSlots(v, readSlot) });
+      if (n > 0 && this.now() >= r.backoffUntilMs) due.push({ entry, v, n, lag: clockLagSlots(v, readSlot), maxDt: v.maxAccrualDtSlots });
     });
     if (this.d.sink) await this.d.sink.reconcile("commit-crank", alerts);
     if (due.length === 0) return;
-    // J12 r3 F1: furthest-behind first (a tick cut short by the tick timeout or a rate limit still served the worst market),
-    // one blockhash for the whole pass (was one per market: 3 RPC calls per market per tick on a rate-limited endpoint).
-    due.sort((a, b) => (a.lag === b.lag ? 0 : a.lag > b.lag ? -1 : 1));
+    // J12 r3 F1: near-stale markets first (smallest lag), then the backlog furthest first (catchupOrder); one blockhash for
+    // the whole pass (was one per market: 3 RPC calls per market per tick on a rate-limited endpoint).
+    due = catchupOrder(due);
     let blockhash: string;
     try {
       blockhash = (await this.d.conn.getLatestBlockhash("confirmed")).blockhash;
     } catch (err) {
       // a failed blockhash read ends this pass: every due market waits the short RPC backoff, none hammers the endpoint again
-      for (const x of due) this.rpcFailed(x.entry.marketAddress, `failed to get recent blockhash: ${(err instanceof Error ? err.message : String(err)).slice(0, 60)}`);
+      for (const x of due) this.rpcFailed(x.entry.marketAddress, isNearStale(x.lag, x.maxDt), `failed to get recent blockhash: ${(err instanceof Error ? err.message : String(err)).slice(0, 60)}`);
       return;
     }
-    for (const x of due) await this.catchup(x.entry.marketAddress, x.entry.label, x.n, blockhash);
+    for (const x of due) await this.catchup(x.entry.marketAddress, x.entry.label, x.n, blockhash, isNearStale(x.lag, x.maxDt));
   }
 
-  /** An RPC / blockhash / send failure (not a simulation refusal): 15 s doubling to 120 s, reset by the next successful send. */
-  private rpcFailed(marketAddress: string, what: string): void {
+  /**
+   * An RPC / blockhash / send failure (not a simulation refusal): a backlog market waits 15 s doubling to 120 s; a near-stale
+   * market retries after a flat NEAR_STALE_RPC_RETRY_MS (it must not drift stale behind a backoff). Reset by the next send.
+   */
+  private rpcFailed(marketAddress: string, nearStale: boolean, what: string): void {
     const r = this.rtFor(marketAddress);
-    r.backoffMs = Math.min(Math.max(CATCHUP_RPC_BACKOFF_MIN_MS, r.backoffMs * 2), CATCHUP_RPC_BACKOFF_MAX_MS);
+    r.backoffMs = nearStale ? NEAR_STALE_RPC_RETRY_MS : Math.min(Math.max(CATCHUP_RPC_BACKOFF_MIN_MS, r.backoffMs * 2), CATCHUP_RPC_BACKOFF_MAX_MS);
     r.backoffUntilMs = this.now() + r.backoffMs;
     if (r.rec) {
       r.rec.lastCatchup = `failed ${what.slice(0, 80)}`;
@@ -540,7 +563,7 @@ export class ClockKeeper {
   }
 
   /** Simulate, then send `n` observation cranks on the market's anchor in one tx. Never throws. */
-  private async catchup(marketAddress: string, label: string, n: number, blockhash: string): Promise<void> {
+  private async catchup(marketAddress: string, label: string, n: number, blockhash: string, nearStale = false): Promise<void> {
     const r = this.rtFor(marketAddress);
     const anchor = this.cfg.anchors.get(marketAddress)!;
     const market = new PublicKey(marketAddress);
@@ -578,7 +601,7 @@ export class ClockKeeper {
       this.stats.catchupCranks += n;
       stamp(`sent ${n}`);
     } catch (err) {
-      this.rpcFailed(marketAddress, (err instanceof Error ? err.message : String(err)).slice(0, 80));
+      this.rpcFailed(marketAddress, nearStale, (err instanceof Error ? err.message : String(err)).slice(0, 80));
     }
   }
 
