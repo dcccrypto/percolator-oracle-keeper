@@ -1177,6 +1177,22 @@ describe("rpc-failover: 2026-12-10 lockout (sole answering endpoint, stale ceili
     assert.equal(f.snapshot().endpoints[0].downForMs, 25_000);
   });
 
+  it("transient 429: Retry-After above 60 s is capped at 60 s; an unknown 429 body is a rate limit (10 s, not the quota backoff)", async () => {
+    const { f, net } = mk({ [P]: {}, [F1]: {} }, [P, F1]);
+    await call(f);
+    const base0 = net.base;
+    let n = 0;
+    (f as unknown as { base: FetchLike }).base = async (i, init) => {
+      if (String(i) === P && n++ === 0) return new Response("slow down", { status: 429, headers: { "retry-after": "3600" } });
+      return base0(i, init);
+    };
+    await call(f);
+    assert.equal(f.snapshot().endpoints[0].downForMs, 60_000);
+    const g = mk({ [P]: { status: 429, body: "x" }, [F1]: {} }, [P, F1], { backoffBaseMs: 2_000 });
+    assert.equal(await who(await call(g.f)), `ok:${F1}`);
+    assert.equal(g.f.snapshot().endpoints[0].downForMs, 10_000);
+  });
+
   it("spent quota 429 ('max usage reached') still backs off exponentially", async () => {
     const { f, net, tick } = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: {} }, [P, F1], { backoffBaseMs: 2_000, backoffMaxMs: 300_000, primaryRetryMs: 1 });
     const seen: number[] = [];
