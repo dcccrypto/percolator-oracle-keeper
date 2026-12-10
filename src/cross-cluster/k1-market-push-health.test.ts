@@ -50,6 +50,19 @@ describe("K-1 market no-push", () => {
     assert.match(a.message, /no pool price this cycle/);
   });
 
+  it("LT-2: a push withheld because the price pool is not the pinned pool is named in the alert (grep key `LT-2 push withheld`)", () => {
+    for (const lastError of ["price pool P1 is not the pinned pool P2: push withheld (LT-2)", "pin state unknown (LT-2)"]) {
+      const r = evaluateMarketPush(sample({ noPushCycles: 500, lastError }), T, NOW);
+      const a = r.active.find((x) => x.kind === "market-no-push");
+      assert.ok(a);
+      assert.equal(a.severity, "critical");
+      assert.match(a.message, /^LT-2 push withheld: /);
+      assert.equal(a.data?.lt2, true);
+    }
+    const other = evaluateMarketPush(sample({ noPushCycles: 500, lastError: "no pool price this cycle" }), T, NOW).active.find((x) => x.kind === "market-no-push");
+    assert.doesNotMatch(other!.message, /LT-2/);
+  });
+
   it("a healthy market is ok with no alerts", () => {
     assert.deepEqual(evaluateMarketPush(sample(), T, NOW), { status: "ok", active: [] });
   });
