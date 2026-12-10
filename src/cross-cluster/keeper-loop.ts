@@ -290,7 +290,7 @@ export function recordLandedPush(
   stat.noPushCycles = 0;
 }
 
-interface LoopState {
+export interface LoopState {
   startedAt: number;
   lastCycleAt: number | null;
   cycleCount: number;
