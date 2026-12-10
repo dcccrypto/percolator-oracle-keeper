@@ -35,6 +35,8 @@ interface Host {
   rate?: number;
   /** getLatestBlockhash context slot as a function of the clock (a frozen blockhash: a constant). */
   bhSlotFn?: (nowMs: number) => number;
+  /** The next N getSlot probes fail like a 5 s probe timeout (public mainnet stalls 3-12 s on ~1 call in 10). */
+  slotProbeFailures?: number;
 }
 
 /** Scripted transport keyed by URL. Records every (url, method) it sees. */
@@ -48,6 +50,10 @@ function makeNet(hosts: Record<string, Host>, nowMs: () => number = () => 1_000_
     if (!h || h.throwNet) throw new Error(`ECONNRESET ${url}`);
     const probe = method === "getGenesisHash" || method === "getSlot" || method === "getBlockTime" || method === "getRecentPerformanceSamples";
     if (h.throwOnCall && !probe) throw new Error(`ECONNRESET ${url}`);
+    if (method === "getSlot" && (h.slotProbeFailures ?? 0) > 0) {
+      h.slotProbeFailures = (h.slotProbeFailures as number) - 1;
+      throw new Error("This operation was aborted");
+    }
     const rate = h.rate ?? 2.5;
     const slotNow = () => (h.slotFn ? h.slotFn(nowMs()) : (h.slot ?? 1000) + (h.frozen ? 0 : Math.floor(((nowMs() - 1_000_000) * rate) / 1000)));
     if (method === "getRecentPerformanceSamples") {
@@ -149,6 +155,73 @@ describe("rpc-failover: rotation", () => {
     const { f } = mk({ [P]: { status: 429 }, [F1]: { status: 429 }, [F2]: {} }, [P, F1, F2]);
     assert.equal(await who(await call(f)), `ok:${F2}`);
     assert.equal(f.snapshot().activeIndex, 2);
+  });
+});
+
+describe("rpc-failover: transient probe failures (keeper2 1210: one slow mainnet probe stalled pricing)", () => {
+  const MP = "https://solana-rpc.publicnode.com";
+  const MF = "https://api.mainnet-beta.solana.com";
+  const mainnet = { genesis: GENESIS_HASH.mainnet };
+
+  it("one timed-out slot probe on the SOLE live endpoint does not mark it down; it keeps serving", async () => {
+    // primary dead (quota), the fallback is the only live source: exactly the 10 Dec 16:35-17:18 mainnet shape
+    const { f, net, tick } = mk({ [MP]: { ...mainnet, status: 429, body: "max usage reached" }, [MF]: { ...mainnet } }, [MP, MF], { cluster: "mainnet" });
+    assert.equal(await who(await call(f)), `ok:${MF}`);
+    tick(11_000); // past slotCheckIntervalMs: the next call re-vets MF
+    net.hosts[MF].slotProbeFailures = 1;
+    const r = await call(f);
+    assert.equal(r.status, 200);
+    assert.equal(await who(r), `ok:${MF}`);
+    const e = f.snapshot().endpoints[1];
+    assert.notEqual(e.state, "down");
+    assert.notEqual(f.snapshot().reason, "all-endpoints-down");
+    tick(11_000); // next vet passes: the strike is cleared
+    assert.equal(await who(await call(f)), `ok:${MF}`);
+    tick(11_000);
+    net.hosts[MF].slotProbeFailures = 1;
+    assert.equal(await who(await call(f)), `ok:${MF}`, "a later single blip is again only one strike");
+  });
+
+  it("networkErrorThreshold consecutive failed probes still mark it down (freshness is never skipped for long)", async () => {
+    const { f, net, tick } = mk({ [MP]: { ...mainnet, status: 429, body: "max usage reached" }, [MF]: { ...mainnet } }, [MP, MF], { cluster: "mainnet", networkErrorThreshold: 3 });
+    assert.equal(await who(await call(f)), `ok:${MF}`);
+    net.hosts[MF].slotProbeFailures = 3;
+    tick(11_000);
+    assert.equal(await who(await call(f)), `ok:${MF}`); // strike 1
+    tick(11_000);
+    assert.equal(await who(await call(f)), `ok:${MF}`); // strike 2
+    tick(11_000);
+    await assert.rejects(call(f), /all mainnet RPC endpoints are down/); // strike 3: down
+    const e = f.snapshot().endpoints[1];
+    assert.equal(e.state, "down");
+    assert.match(e.lastError ?? "", /3 consecutive probe failures/);
+  });
+
+  it("successful real calls do NOT clear probe strikes (a node that only fails its slot check cannot dodge it)", async () => {
+    const { f, net, tick } = mk({ [MP]: { ...mainnet, status: 429, body: "max usage reached" }, [MF]: { ...mainnet } }, [MP, MF], { cluster: "mainnet", networkErrorThreshold: 2 });
+    await call(f);
+    net.hosts[MF].slotProbeFailures = 2;
+    tick(11_000);
+    assert.equal(await who(await call(f)), `ok:${MF}`); // strike 1 (vet), then the call itself succeeds
+    assert.equal(await who(await call(f)), `ok:${MF}`); // within the interval: no vet, plain success
+    tick(11_000);
+    await assert.rejects(call(f), /all mainnet RPC endpoints are down/);
+  });
+
+  it("an endpoint that never passed a vet is still marked down on its first failed probe", async () => {
+    const { f, net } = mk({ [P]: {}, [F1]: { slotProbeFailures: 1 } }, [P, F1]);
+    net.hosts[P] = { status: 429, body: "max usage reached" };
+    assert.equal((await call(f).catch((e: Error) => e)) instanceof Error, true);
+    assert.equal(f.snapshot().endpoints[1].state, "down");
+  });
+
+  it("a non-transient probe failure (401) on a verified endpoint is not softened", async () => {
+    const { f, net, tick } = mk({ [P]: {}, [F1]: {} }, [P, F1]);
+    assert.equal(await who(await call(f)), `ok:${P}`);
+    tick(11_000);
+    net.hosts[P] = { status: 401, body: "unauthorized" };
+    assert.equal(await who(await call(f)), `ok:${F1}`);
+    assert.equal(f.snapshot().endpoints[0].state, "down");
   });
 });
 

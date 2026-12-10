@@ -221,6 +221,8 @@ interface Endpoint {
   rawAt: number;
   refused: boolean; // wrong cluster, permanent
   consecutiveFailures: number;
+  /** Consecutive failed slot probes of an endpoint that passed its last vet. Cleared ONLY by a passing vet (not by calls). */
+  probeFailures: number;
   backoffExp: number;
   downUntil: number;
   lastError: string | null;
@@ -371,6 +373,7 @@ export class RpcFailover {
       rawAt: 0,
       refused: false,
       consecutiveFailures: 0,
+      probeFailures: 0,
       backoffExp: 0,
       downUntil: 0,
       lastError: null,
@@ -575,7 +578,7 @@ export class RpcFailover {
           }
           const r = await this.rpc(o, "getSlot");
           if (r.err === undefined && typeof r.result === "number") out.push({ ep: o, slot: r.result });
-          else this.markDown(o, r.err ?? "slot probe returned no slot");
+          else this.slotProbeFailed(o, r.err ?? "slot probe returned no slot"); // a struck peer just contributes no slot
         }),
     );
     return out;
@@ -649,6 +652,39 @@ export class RpcFailover {
     return true;
   }
 
+  /**
+   * A failed getSlot probe. A TRANSIENT failure (network error / probe timeout / HTTP 5xx) on an endpoint that passed
+   * its last vet is a strike, not an outage: it keeps serving on that check until networkErrorThreshold consecutive
+   * probes fail (the same tolerance a failed call gets). 10 Dec 2026: with the Helius mainnet key dead, public mainnet
+   * was the only live price source; it stalls 3-12 s on ~1 call in 10, and each 5 s probe timeout marked it DOWN, so
+   * every mainnet read failed ("all endpoints down") and no market could push. Strikes are cleared only by a passing
+   * vet, so an endpoint whose slot check keeps failing cannot keep serving on successful calls: freshness is skipped
+   * for at most (threshold - 1) probe intervals. Never-verified endpoints, 401/403, 429 and bad replies are unchanged.
+   * Returns true when the endpoint stays usable.
+   */
+  private slotProbeFailed(ep: Endpoint, err: string): boolean {
+    if (this.isAuthFailure(err)) {
+      this.authFail(ep, err);
+      return false;
+    }
+    const transient = /^network: /.test(err) || /^HTTP (500|502|503|504)\b/.test(err);
+    if (!transient || !ep.verified) {
+      this.markDown(ep, err);
+      return false;
+    }
+    ep.probeFailures++;
+    if (ep.probeFailures >= this.cfg.networkErrorThreshold) {
+      const n = ep.probeFailures;
+      ep.probeFailures = 0;
+      this.markDown(ep, `${n} consecutive probe failures: ${err}`);
+      return false;
+    }
+    ep.lastVetAt = this.now(); // next probe after the normal interval, not on every request
+    ep.lastError = this.scrub(err);
+    this.logLine(`endpoint #${ep.idx} ${ep.label} slot probe failed (${ep.lastError}); strike ${ep.probeFailures}/${this.cfg.networkErrorThreshold}, still serving on its last check`);
+    return true;
+  }
+
   private isAuthFailure(err: string): boolean {
     return /\bHTTP (401|403)\b/.test(err) && !/max usage reached|rate limit|quota/i.test(err);
   }
@@ -677,10 +713,7 @@ export class RpcFailover {
     }
     const s = await this.rpc(ep, "getSlot");
     if (s.err !== undefined || typeof s.result !== "number") {
-      const err = s.err ?? "slot probe returned no slot";
-      if (this.isAuthFailure(err)) this.authFail(ep, err);
-      else this.markDown(ep, err);
-      return false;
+      return this.slotProbeFailed(ep, s.err ?? "slot probe returned no slot");
     }
     const slot = s.result;
     ep.lastVetAt = this.now();
@@ -841,6 +874,7 @@ export class RpcFailover {
     ep.laggingSince = null;
     ep.confirmed = confirmed;
     ep.verified = true;
+    ep.probeFailures = 0;
     this.markGood(ep);
     return true;
   }
