@@ -509,7 +509,7 @@ describe("ClockKeeper.tick", () => {
 describe("ClockKeeper.run", () => {
   beforeEach(() => resetCommitCrankState());
 
-  it("(e) a 429 tick does not end the loop; sleeps >= 2000 ms, double on repeats, capped at 60000; recovery resets", async () => {
+  it("(e) a 429 tick does not end the loop; sleeps >= 2000 ms, double on repeats, capped at 8000 (J12 r3 F1, was 60000); recovery resets", async () => {
     const sleeps: number[] = [];
     let ckRef: ClockKeeper | null = null;
     let fail = true;
@@ -532,7 +532,7 @@ describe("ClockKeeper.run", () => {
       return real(k);
     };
     await ck.run();
-    assert.deepEqual(sleeps.slice(0, 9), [2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000, 60000]);
+    assert.deepEqual(sleeps.slice(0, 9), [2000, 4000, 8000, 8000, 8000, 8000, 8000, 8000, 8000]);
     assert.ok(sleeps.every((s) => s >= 2000));
     assert.equal(sleeps[9], 2000, "a good tick resets the backoff to tickMs");
     const h = ck.health() as { tickErrors: number; lastError: string | null; ticks: number };

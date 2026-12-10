@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
-import { ClockKeeper, NEAR_STALE_FACTOR, catchupOrder, resetCommitCrankState } from "./commit-crank.ts";
+import { ClockKeeper, NEAR_STALE_FACTOR, TICK_BACKOFF_MAX_MS, catchupOrder, resetCommitCrankState } from "./commit-crank.ts";
 import type { CommitCrankConfig } from "./commit-crank.ts";
 import { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 
@@ -35,9 +35,10 @@ const SLOT = 1_000_000;
 function setup(lags: number[], maxDts: bigint[] = []) {
   const program = pk();
   const ms = lags.map((lag, i) => ({ market: pk(), anchor: pk(), label: `M${i}`, lag, maxDt: maxDts[i] ?? 100n }));
-  const st = { blockhashCalls: 0, blockhashErr: null as unknown, simulated: 0, sentMarkets: [] as string[], attempted: [] as string[], sendErrFor: new Set<string>() };
+  const st = { readErr: null as unknown, blockhashCalls: 0, blockhashErr: null as unknown, simulated: 0, sentMarkets: [] as string[], attempted: [] as string[], sendErrFor: new Set<string>() };
   const conn = {
     async getMultipleAccountsInfoAndContext(keys: PublicKey[]) {
+      if (st.readErr) throw st.readErr;
       return {
         context: { slot: SLOT },
         value: keys.map((k) => {
@@ -80,7 +81,7 @@ function setup(lags: number[], maxDts: bigint[] = []) {
     { conn: conn as never, keeper: Keypair.generate(), programId: program, markets: () => ms.map((m) => ({ marketAddress: m.market.toBase58(), label: m.label })), now: () => clock.t, sleep: async () => {}, log: () => {} },
     cfg,
   );
-  return { st, ck, clock };
+  return { st, ck, clock, conn, cfg, program, ms };
 }
 
 describe("J12 r3 F1: clock-keeper catch-up after an RPC outage", () => {
@@ -126,10 +127,10 @@ describe("J12 r3 F1: clock-keeper catch-up after an RPC outage", () => {
     assert.equal(st.blockhashCalls, 1);
   });
 
-  it("a failed blockhash read ends the pass (1 call, nothing simulated), the tick FAILS (the loop's 2-60 s tick backoff paces it) and NO market is parked", async () => {
+  it("a failed blockhash read ends the pass (1 call, nothing simulated); the tick does not fail (no loop backoff) and NO market is parked", async () => {
     const { st, ck } = setup([5_000, 300_000]);
     st.blockhashErr = new Error("429 Too Many Requests");
-    await assert.rejects(ck.tick(), /blockhash/);
+    await ck.tick();
     assert.equal(st.blockhashCalls, 1);
     assert.equal(st.simulated, 0);
     const parked = Object.values((ck.health() as { markets: Record<string, { backoffUntil: string | null }> }).markets).filter((m) => m.backoffUntil !== null);
@@ -144,7 +145,7 @@ describe("J12 r3 F1: clock-keeper catch-up after an RPC outage", () => {
     // few calls that succeeded; PUMP/GATO/GLITCH/PENGU grew for 25 min. An endpoint failure now costs a tick, not a market.
     const { st, ck } = setup([450, 300_000, 250_000], [500n, 110n, 110n]);
     st.sendErrFor.add("M1");
-    await assert.rejects(ck.tick(), /rpc-degraded/);
+    await ck.tick();
     assert.deepEqual(st.attempted, ["M0", "M1"], "M2 not tried after M1's endpoint failure");
     assert.deepEqual(st.sentMarkets, ["M0"]);
     st.sendErrFor.clear();
@@ -162,5 +163,20 @@ describe("J12 r3 F1: clock-keeper catch-up after an RPC outage", () => {
     };
     await ck.tick();
     assert.deepEqual(st.sentMarkets, ["M1"], "M0 refused, M1 still served");
+  });
+
+  it("tick backoff (a failed market read) is 2 s, 4 s, 8 s, then capped at 8 s (was 60 s: live 18:50-19:00 on 21ed8cb, 22 ticks in 10 min, SOL lag 653 > 500)", async () => {
+    assert.equal(TICK_BACKOFF_MAX_MS, 8_000);
+    const naps: number[] = [];
+    const { st, conn, cfg, program, ms } = setup([450], [500n]);
+    st.readErr = new Error("429 Too Many Requests");
+    let ck2: ClockKeeper | null = null;
+    ck2 = new ClockKeeper(
+      { conn: conn as never, keeper: Keypair.generate(), programId: program, markets: () => ms.map((m) => ({ marketAddress: m.market.toBase58(), label: m.label })), log: () => {},
+        sleep: async (ms2: number) => { naps.push(ms2); if (naps.length >= 6) ck2!.stop(); } },
+      cfg,
+    );
+    await ck2.run();
+    assert.deepEqual(naps, [2_000, 4_000, 8_000, 8_000, 8_000, 8_000]);
   });
 });
