@@ -428,6 +428,10 @@ interface MarketRt {
   rec: MarketLagRecord | null;
 }
 
+/** J12 r3 F1: catch-up backoff after an RPC / blockhash / send failure (not a simulation refusal): 15 s doubling to 120 s, reset on success. */
+export const CATCHUP_RPC_BACKOFF_MIN_MS = 15_000;
+export const CATCHUP_RPC_BACKOFF_MAX_MS = 120_000;
+
 const isRateLimited = (e: unknown): boolean => /\b(401|403|429)\b|rate.?limit|max usage|too many requests/i.test(e instanceof Error ? e.message : String(e));
 
 export class ClockKeeper {
@@ -471,7 +475,7 @@ export class ClockKeeper {
     const res = await this.d.conn.getMultipleAccountsInfoAndContext(keys, "processed");
     const readSlot = BigInt(res.context.slot);
     const alerts: Alert[] = [];
-    const due: Array<{ entry: (typeof entries)[number]; v: CommitView; n: number }> = [];
+    const due: Array<{ entry: (typeof entries)[number]; v: CommitView; n: number; lag: bigint }> = [];
     entries.forEach((entry, i) => {
       const info = res.value[i];
       const r = this.rtFor(entry.marketAddress);
@@ -501,10 +505,34 @@ export class ClockKeeper {
         backoffUntil: r.backoffUntilMs > this.now() ? new Date(r.backoffUntilMs).toISOString() : null,
       };
       alerts.push(...lagAlerts(entry.label, v, readSlot, this.cfg));
-      if (n > 0 && this.now() >= r.backoffUntilMs) due.push({ entry, v, n });
+      if (n > 0 && this.now() >= r.backoffUntilMs) due.push({ entry, v, n, lag: clockLagSlots(v, readSlot) });
     });
     if (this.d.sink) await this.d.sink.reconcile("commit-crank", alerts);
-    for (const x of due) await this.catchup(x.entry.marketAddress, x.entry.label, x.n);
+    if (due.length === 0) return;
+    // J12 r3 F1: furthest-behind first (a tick cut short by the tick timeout or a rate limit still served the worst market),
+    // one blockhash for the whole pass (was one per market: 3 RPC calls per market per tick on a rate-limited endpoint).
+    due.sort((a, b) => (a.lag === b.lag ? 0 : a.lag > b.lag ? -1 : 1));
+    let blockhash: string;
+    try {
+      blockhash = (await this.d.conn.getLatestBlockhash("confirmed")).blockhash;
+    } catch (err) {
+      // a failed blockhash read ends this pass: every due market waits the short RPC backoff, none hammers the endpoint again
+      for (const x of due) this.rpcFailed(x.entry.marketAddress, `failed to get recent blockhash: ${(err instanceof Error ? err.message : String(err)).slice(0, 60)}`);
+      return;
+    }
+    for (const x of due) await this.catchup(x.entry.marketAddress, x.entry.label, x.n, blockhash);
+  }
+
+  /** An RPC / blockhash / send failure (not a simulation refusal): 15 s doubling to 120 s, reset by the next successful send. */
+  private rpcFailed(marketAddress: string, what: string): void {
+    const r = this.rtFor(marketAddress);
+    r.backoffMs = Math.min(Math.max(CATCHUP_RPC_BACKOFF_MIN_MS, r.backoffMs * 2), CATCHUP_RPC_BACKOFF_MAX_MS);
+    r.backoffUntilMs = this.now() + r.backoffMs;
+    if (r.rec) {
+      r.rec.lastCatchup = `failed ${what.slice(0, 80)}`;
+      r.rec.lastCatchupAt = new Date(this.now()).toISOString();
+      r.rec.backoffUntil = new Date(r.backoffUntilMs).toISOString();
+    }
   }
 
   private cranksPerTx(): number {
@@ -512,7 +540,7 @@ export class ClockKeeper {
   }
 
   /** Simulate, then send `n` observation cranks on the market's anchor in one tx. Never throws. */
-  private async catchup(marketAddress: string, label: string, n: number): Promise<void> {
+  private async catchup(marketAddress: string, label: string, n: number, blockhash: string): Promise<void> {
     const r = this.rtFor(marketAddress);
     const anchor = this.cfg.anchors.get(marketAddress)!;
     const market = new PublicKey(marketAddress);
@@ -527,8 +555,7 @@ export class ClockKeeper {
       tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: Math.min(MAX_TX_CU, 60_000 + n * CATCHUP_CRANK_CU) }));
       for (let i = 0; i < n; i++) tx.add(buildCommitCrankIx(this.d.keeper.publicKey, market, anchor));
       addKeeperPriorityFee(tx);
-      const bh = await this.d.conn.getLatestBlockhash("confirmed");
-      tx.recentBlockhash = bh.blockhash;
+      tx.recentBlockhash = blockhash;
       tx.feePayer = this.d.keeper.publicKey;
       tx.sign(this.d.keeper);
       const sim = await this.d.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "processed" });
@@ -551,9 +578,7 @@ export class ClockKeeper {
       this.stats.catchupCranks += n;
       stamp(`sent ${n}`);
     } catch (err) {
-      r.backoffMs = Math.min(Math.max(5_000, r.backoffMs * 2), 5 * 60_000);
-      r.backoffUntilMs = this.now() + r.backoffMs;
-      stamp(`failed ${(err instanceof Error ? err.message : String(err)).slice(0, 80)}`);
+      this.rpcFailed(marketAddress, (err instanceof Error ? err.message : String(err)).slice(0, 80));
     }
   }
 
