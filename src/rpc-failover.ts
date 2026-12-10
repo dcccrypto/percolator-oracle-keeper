@@ -238,6 +238,8 @@ export interface RpcFailoverSnapshot {
     confirmed: boolean; // freshness established; unconfirmed endpoints serve reads only
     state: EpState;
     consecutiveFailures: number;
+    /** Transient (non-quota) 429s seen since boot. */
+    rateLimitedCount: number;
     downForMs: number;
     lastError: string | null;
     slot: number | null;
@@ -919,7 +921,7 @@ export class RpcFailover {
     const secs = Number(h);
     if (Number.isFinite(secs) && secs >= 0) return secs * 1000;
     const at = Date.parse(h);
-    return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
+    return Number.isFinite(at) ? Math.max(0, at - this.now()) : null;
   }
 
   /** Transient rate limit: short fixed cooldown, no backoff escalation, no re-vet (the endpoint's freshness is unchanged). */
@@ -1135,6 +1137,7 @@ export class RpcFailover {
         suspectAhead: e.suspectAhead,
         state: e.refused ? "refused" : t < e.downUntil ? "down" : "ok",
         consecutiveFailures: e.consecutiveFailures,
+        rateLimitedCount: e.rateLimitedCount,
         downForMs: Math.max(0, e.downUntil - t),
         lastError: e.lastError,
         slot: e.slot,

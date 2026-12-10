@@ -1130,6 +1130,30 @@ describe("rpc-failover: 2026-12-10 lockout (sole answering endpoint, stale ceili
     assert.ok(!logs.some((l) => /re-seeding it to/.test(l)), logs.join("\n"));
   });
 
+  it("a lone liar with a FRESH block time can take the floor during the outage, but once the honest primary is back the floor is overturned and sends return to it (bounded capture)", async () => {
+    const { f, net, tick, logs } = mk({ [P]: { slotFn: chain, rate: SLOW }, [F1]: { slotFn: chain, rate: SLOW } }, [P, F1], { primaryRetryMs: 1_000 });
+    await call(f);
+    net.hosts[P] = { status: 429, body: "max usage reached" };
+    net.hosts[F1] = { slotFn: (ms) => chain(ms) + 1_000_000, rate: FAST }; // liar, fresh-looking block time
+    for (let s = 0; s < 1_200; s += 10) {
+      tick(10_000);
+      await call(f).catch(() => undefined);
+    }
+    assert.ok(logs.some((l) => /only endpoint answering .* re-seeding it to/.test(l)), "scenario: the liar re-seeds the floor");
+    net.hosts[P] = { slotFn: chain, rate: SLOW }; // honest primary returns
+    let backAt = -1;
+    for (let s = 10; s <= 900; s += 10) {
+      tick(10_000);
+      await call(f).catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 2));
+      if (backAt < 0 && f.snapshot().activeIndex === 0) {
+        const r = await sendCall(f).then(who, () => "");
+        if (r === `ok:${P}`) backAt = s;
+      }
+    }
+    assert.ok(backAt > 0 && backAt <= 600, `sends back on the honest primary after ${backAt}s`);
+  });
+
   it("while another endpoint still answers slots, the block-time hatch stays shut (agreement is the arbiter)", async () => {
     const { f, net, tick, logs } = mk({ [P]: { slotFn: chain, rate: SLOW }, [F1]: { slotFn: chain, rate: SLOW } }, [P, F1]);
     await call(f);
