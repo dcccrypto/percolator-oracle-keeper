@@ -80,8 +80,21 @@ function mk(hosts: Record<string, Host>, urls: string[], extra: Partial<Construc
   let t = 1_000_000;
   const net = makeNet(hosts, () => t);
   const logs: string[] = [];
-  const f = new RpcFailover({ cluster: "devnet", urls, base: net.base, now: () => t - skewMs, log: (l) => logs.push(l), ...extra });
-  return { f, net, logs, tick: (ms: number) => (t += ms) };
+  const sleeps: number[] = [];
+  const f = new RpcFailover({
+    cluster: "devnet",
+    urls,
+    base: net.base,
+    now: () => t - skewMs,
+    log: (l) => logs.push(l),
+    sleep: async (ms: number) => {
+      sleeps.push(ms);
+      t += ms;
+    },
+    rateLimitJitterMs: 0,
+    ...extra,
+  });
+  return { f, net, logs, sleeps, tick: (ms: number) => (t += ms) };
 }
 
 const call = (f: RpcFailover, method = "getBalance") =>
@@ -1201,7 +1214,7 @@ describe("rpc-failover: 2026-12-10 lockout (sole answering endpoint, stale ceili
     assert.equal(f.snapshot().endpoints[0].downForMs, 25_000);
   });
 
-  it("transient 429: Retry-After above 60 s is capped at 60 s; an unknown 429 body is a rate limit (10 s, not the quota backoff)", async () => {
+  it("transient 429: Retry-After above 60 s is capped at 60 s; an unknown 429 body is a rate limit (2 s default, not the quota backoff)", async () => {
     const { f, net } = mk({ [P]: {}, [F1]: {} }, [P, F1]);
     await call(f);
     const base0 = net.base;
@@ -1214,7 +1227,53 @@ describe("rpc-failover: 2026-12-10 lockout (sole answering endpoint, stale ceili
     assert.equal(f.snapshot().endpoints[0].downForMs, 60_000);
     const g = mk({ [P]: { status: 429, body: "x" }, [F1]: {} }, [P, F1], { backoffBaseMs: 2_000 });
     assert.equal(await who(await call(g.f)), `ok:${F1}`);
-    assert.equal(g.f.snapshot().endpoints[0].downForMs, 10_000);
+    assert.equal(g.f.snapshot().endpoints[0].downForMs, 2_000);
+  });
+
+  const RL = '{"jsonrpc":"2.0","error":{"code": 429,"message":"Connection rate limits exceeded"}}';
+
+  it("every endpoint only rate-limited: the request waits for the soonest cooldown once and is served (no 'all endpoints down')", async () => {
+    const { f, net, logs, sleeps } = mk({ [P]: {}, [F1]: {} }, [P, F1]);
+    await call(f);
+    const base0 = net.base;
+    let n = 0;
+    (f as unknown as { base: FetchLike }).base = async (i, init) => (n++ < 2 ? new Response(RL, { status: 429 }) : base0(i, init));
+    const r = await call(f);
+    assert.equal(r.status, 200);
+    assert.equal(sleeps.length, 1);
+    assert.ok(sleeps[0] > 0 && sleeps[0] <= 2_000, `waited ${sleeps[0]}`);
+    assert.ok(!logs.some((l) => /ALL ENDPOINTS DOWN/.test(l)), logs.join("\n"));
+  });
+
+  it("persistent rate limit: exactly one bounded wait, then the 429 is returned (no loop)", async () => {
+    const { f, net, sleeps } = mk({ [P]: {}, [F1]: {} }, [P, F1]);
+    await call(f);
+    (f as unknown as { base: FetchLike }).base = async () => new Response(RL, { status: 429 });
+    const r = await call(f);
+    assert.equal(r.status, 429);
+    assert.equal(sleeps.length, 1);
+    void net;
+  });
+
+  it("no wait when one endpoint is down for a spent quota (not only rate-limited)", async () => {
+    const { f, net, sleeps } = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: {} }, [P, F1]);
+    await call(f);
+    net.hosts[F1] = { status: 429, body: RL };
+    await call(f).catch(() => undefined);
+    assert.equal(sleeps.length, 0);
+  });
+
+  it("no wait when the soonest cooldown is beyond rateLimitWaitMaxMs (Retry-After 30 s), or when disabled", async () => {
+    const a = mk({ [P]: {} }, [P]); // one verified endpoint: the 429 lands on the request path (Retry-After honoured)
+    await call(a.f);
+    (a.f as unknown as { base: FetchLike }).base = async () => new Response(RL, { status: 429, headers: { "retry-after": "30" } });
+    assert.notEqual(await call(a.f).then((r) => r.status, () => "threw"), 200);
+    assert.equal(a.sleeps.length, 0);
+    const b = mk({ [P]: {} }, [P], { rateLimitWaitMaxMs: 0 });
+    await call(b.f);
+    (b.f as unknown as { base: FetchLike }).base = async () => new Response(RL, { status: 429 });
+    assert.notEqual(await call(b.f).then((r) => r.status, () => "threw"), 200);
+    assert.equal(b.sleeps.length, 0);
   });
 
   it("spent quota 429 ('max usage reached') still backs off exponentially", async () => {

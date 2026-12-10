@@ -156,6 +156,8 @@ export interface RpcFailoverOptions {
   /** The real transport (default global fetch). Wrap with countingFetch so every attempt is counted. */
   base?: FetchLike;
   now?: () => number;
+  /** Await a delay (default setTimeout). Injected by tests that drive a fake clock. */
+  sleep?: (ms: number) => Promise<void>;
   /** Override for tests / other clusters; defaults to GENESIS_HASH[cluster]. */
   expectedGenesis?: string;
   maxSlotLag?: number; // default 50
@@ -179,9 +181,15 @@ export interface RpcFailoverOptions {
   floorReseedMs?: number;
   /** Log an [ALERT] once all endpoints have been down this long (and every 5 min after). Default 120_000. */
   allDownAlertMs?: number;
-  /** Cooldown after a transient rate-limit 429 (not a spent quota) when no Retry-After is given; capped at 60 s. Default 10_000
+  /** Cooldown after a transient rate-limit 429 (not a spent quota) when no Retry-After is given; capped at 60 s. Default 2_000
    *  (public devnet limits per 10 s window). It does not escalate the backoff and does not force a re-vet. */
   rateLimitCooldownMs?: number;
+  /** When a request finds every endpoint unusable ONLY because of transient rate-limit cooldowns, wait for the soonest
+   *  to expire (if within this many ms) and try once more instead of failing the request ("all endpoints down").
+   *  2026-12-10: two keyless endpoints both 429-ing failed whole keeper cycles. Default 3_000; 0 disables. */
+  rateLimitWaitMaxMs?: number;
+  /** Random extra wait (0..this ms) before that retry, so concurrent requests do not burst together. Default 250. */
+  rateLimitJitterMs?: number;
   /** Max tolerated keeper clock error (s) before block-time checks are disabled. Default 10. */
   clockSkewAllowanceSec?: number;
   log?: (line: string) => void;
@@ -208,6 +216,8 @@ interface Endpoint {
   rawSlot: number | null;
   /** Transient 429s seen (rate limit, not quota). */
   rateLimitedCount: number;
+  /** End of the current transient rate-limit cooldown (0 = none). downUntil <= rlUntil means "down only for a 429". */
+  rlUntil: number;
   rawAt: number;
   refused: boolean; // wrong cluster, permanent
   consecutiveFailures: number;
@@ -277,12 +287,15 @@ export class RpcFailover {
       | "floorReseedMs"
       | "allDownAlertMs"
       | "rateLimitCooldownMs"
+      | "rateLimitWaitMaxMs"
+      | "rateLimitJitterMs"
       | "clockSkewAllowanceSec"
     >
   >;
   private readonly expectedGenesis: string;
   private readonly cluster: FailoverCluster;
   private readonly log: (line: string) => void;
+  private readonly sleep: (ms: number) => Promise<void>;
   private readonly urls: readonly string[];
   private active = 0;
   private switches = 0;
@@ -319,6 +332,7 @@ export class RpcFailover {
     this.urls = [...opts.urls];
     this.base = opts.base ?? ((i, init) => fetch(i, init));
     this.now = opts.now ?? Date.now;
+    this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.expectedGenesis = opts.expectedGenesis ?? GENESIS_HASH[opts.cluster];
     this.cfg = {
       maxSlotLag: opts.maxSlotLag ?? 50,
@@ -334,7 +348,9 @@ export class RpcFailover {
       pinMs: opts.pinMs ?? 60_000,
       floorReseedMs: opts.floorReseedMs ?? 300_000,
       allDownAlertMs: opts.allDownAlertMs ?? 120_000,
-      rateLimitCooldownMs: opts.rateLimitCooldownMs ?? 10_000,
+      rateLimitCooldownMs: opts.rateLimitCooldownMs ?? 2_000,
+      rateLimitWaitMaxMs: opts.rateLimitWaitMaxMs ?? 3_000,
+      rateLimitJitterMs: opts.rateLimitJitterMs ?? 250,
       clockSkewAllowanceSec: opts.clockSkewAllowanceSec ?? 10,
     };
     this.log = opts.log ?? ((l) => console.error(l));
@@ -351,6 +367,7 @@ export class RpcFailover {
       laggingSince: null,
       rawSlot: null,
       rateLimitedCount: 0,
+      rlUntil: 0,
       rawAt: 0,
       refused: false,
       consecutiveFailures: 0,
@@ -930,6 +947,7 @@ export class RpcFailover {
     const wait = Math.min(60_000, Math.max(1_000, wantMs ?? this.cfg.rateLimitCooldownMs));
     const was = t < ep.downUntil;
     ep.downUntil = Math.max(ep.downUntil, t + wait);
+    ep.rlUntil = Math.max(ep.rlUntil, t + wait);
     ep.lastError = this.scrub(reason);
     ep.rateLimitedCount++;
     if (!was) this.logLine(`endpoint #${ep.idx} ${ep.label} RATE LIMITED (${ep.lastError.slice(0, 100)}); retry in ${Math.round(wait / 1000)}s (no backoff)`);
@@ -991,6 +1009,7 @@ export class RpcFailover {
     const isWrite = /"method"\s*:\s*"(sendTransaction|requestAirdrop)"/.test(body0);
     const isStatusPoll = /"method"\s*:\s*"(getSignatureStatuses|getSignatureStatus|getTransaction|isBlockhashValid|getBlockHeight)"/.test(body0);
     const isBlockhash = /"method"\s*:\s*"getLatestBlockhash"/.test(body0);
+    for (let pass = 0; ; pass++) {
     const t0 = this.now();
     // F4: confirmation/status polls follow the endpoint that took the send (a different node may not know the signature yet).
     const first = isStatusPoll && this.pin && t0 < this.pin.until ? this.pin.idx : this.active;
@@ -1070,6 +1089,14 @@ export class RpcFailover {
     if (isBlockhash && staleBlockhash) {
       throw new Error(`rpc-degraded: no ${this.cluster} RPC endpoint is serving a fresh blockhash (stale beyond ${this.cfg.maxBlockhashLag} slots); not signing with a dead one`);
     }
+    // Every endpoint is only cooling down from a transient 429: wait for the soonest one (bounded) and retry once.
+    if (pass === 0) {
+      const waitMs = this.rateLimitOnlyWaitMs();
+      if (waitMs !== null) {
+        await this.sleep(waitMs + Math.floor(Math.random() * this.cfg.rateLimitJitterMs));
+        continue;
+      }
+    }
     // Nothing answered: fail loudly but rate-limited, never crash.
     const t = this.now();
     this.maybeReseedFloor();
@@ -1087,6 +1114,23 @@ export class RpcFailover {
     }
     if (lastRes) return lastRes; // let web3.js apply its own 429 retry; our cooldown makes repeats fail fast
     throw new Error(`rpc-degraded: all ${this.cluster} RPC endpoints are down${lastErr ? ` (last: ${this.scrub(lastErr instanceof Error ? lastErr.message : String(lastErr))})` : ""}`);
+    }
+  }
+
+  /** ms until the soonest rate-limit cooldown ends, when EVERY non-refused endpoint is down only for a transient 429
+   *  and that is within rateLimitWaitMaxMs; otherwise null (some endpoint is usable-but-failing or down for another reason). */
+  private rateLimitOnlyWaitMs(): number | null {
+    if (this.cfg.rateLimitWaitMaxMs <= 0) return null;
+    const t = this.now();
+    let soonest: number | null = null;
+    for (const e of this.eps) {
+      if (e.refused) continue;
+      if (t >= e.downUntil || e.downUntil > e.rlUntil) return null;
+      if (soonest === null || e.downUntil < soonest) soonest = e.downUntil;
+    }
+    if (soonest === null) return null;
+    const ms = soonest - t;
+    return ms <= this.cfg.rateLimitWaitMaxMs ? ms : null;
   }
 
   // ── observability ─────────────────────────────────────────────────────────
