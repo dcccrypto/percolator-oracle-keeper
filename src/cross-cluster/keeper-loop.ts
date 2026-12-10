@@ -1321,7 +1321,7 @@ export function startPreSendReads(
   };
 }
 
-async function runCycle(
+export async function runCycle(
   mainnetConn: Connection,
   devnetConn: Connection,
   keeper: Keypair,
