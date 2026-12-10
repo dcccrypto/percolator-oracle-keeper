@@ -949,6 +949,24 @@ export class RpcFailover {
     });
   }
 
+  /**
+   * A 403 whose body is a JSON-RPC error about the REQUEST (invalid params / method blocked / size cap) rather than the
+   * caller. 10 Dec 2026: PublicNode answers getMultipleAccounts over 10 keys with 403 {"code":-32602,"message":"A maximum
+   * of 10 accounts..."}; the keeper read that as a revoked key and parked the endpoint for 300 s. Quota and plain auth
+   * bodies are excluded, so a bad key or origin is still an auth failure.
+   */
+  static isRequestRejection(body: string): boolean {
+    if (/max usage reached|rate limit|quota|api[- ]?key|unauthori[sz]ed|origin/i.test(body)) return false;
+    try {
+      const j = JSON.parse(body) as { error?: { code?: unknown; message?: unknown } };
+      const code = j?.error?.code;
+      const msg = typeof j?.error?.message === "string" ? j.error.message : "";
+      return code === -32602 || code === -32601 || /maximum of \d+|request blocked|not (allowed|supported)/i.test(msg);
+    } catch {
+      return false;
+    }
+  }
+
   private static isQuota(status: number, body: string): boolean {
     if (status === 429) return true;
     return (status === 402 || status === 403) && /max usage reached|rate limit|quota/i.test(body);
@@ -1053,6 +1071,7 @@ export class RpcFailover {
     let lastRes: Response | null = null;
     let lastErr: unknown = null;
     let staleBlockhash = false;
+    let requestRejected = false;
     for (const ep of order) {
       if (isBlockhash && ep.bhStale && this.now() < ep.bhStaleUntil) {
         staleBlockhash = true;
@@ -1091,6 +1110,12 @@ export class RpcFailover {
         this.markDown(ep, `HTTP ${res.status} quota spent (${body.slice(0, 60) || "max usage reached"})`);
         continue;
       }
+      if (res.status === 403 && RpcFailover.isRequestRejection(body)) {
+        // This endpoint refuses THIS request (shape/size policy), not the keeper: try the next one, park nothing.
+        lastRes = res;
+        requestRejected = true;
+        continue;
+      }
       if (res.status === 401 || res.status === 403) {
         lastRes = res;
         this.authFail(ep, `HTTP ${res.status}`);
@@ -1115,7 +1140,10 @@ export class RpcFailover {
       this.allDownSince = null;
       if (isWrite) this.pin = { idx: ep.idx, until: this.now() + this.cfg.pinMs };
       // A blockhash served elsewhere because the active endpoint's was stale does not move `active` (its reads/sends are fine).
-      const pinnedServe = (isStatusPoll && ep.idx === first && first !== this.active) || (isBlockhash && this.eps[this.active].bhStale && ep.idx !== this.active);
+      const pinnedServe =
+        (isStatusPoll && ep.idx === first && first !== this.active) ||
+        (isBlockhash && this.eps[this.active].bhStale && ep.idx !== this.active) ||
+        requestRejected; // one refused request does not move `active` off an endpoint that serves everything else
       // Only the request that saw the current active endpoint fail may move it (a concurrent primary recovery wins).
       if (!pinnedServe && this.active === activeAtStart) this.setActive(ep, ep.idx === 0 ? "primary serving" : `failover from #${this.active}`);
       return res;

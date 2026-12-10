@@ -37,6 +37,8 @@ interface Host {
   bhSlotFn?: (nowMs: number) => number;
   /** The next N getSlot probes fail like a 5 s probe timeout (public mainnet stalls 3-12 s on ~1 call in 10). */
   slotProbeFailures?: number;
+  /** Refuse only this JSON-RPC method with this HTTP status + body (a per-request rejection, e.g. PublicNode's 10-key cap). */
+  rejectMethod?: { method: string; status: number; body: string };
 }
 
 /** Scripted transport keyed by URL. Records every (url, method) it sees. */
@@ -50,6 +52,7 @@ function makeNet(hosts: Record<string, Host>, nowMs: () => number = () => 1_000_
     if (!h || h.throwNet) throw new Error(`ECONNRESET ${url}`);
     const probe = method === "getGenesisHash" || method === "getSlot" || method === "getBlockTime" || method === "getRecentPerformanceSamples";
     if (h.throwOnCall && !probe) throw new Error(`ECONNRESET ${url}`);
+    if (h.rejectMethod && h.rejectMethod.method === method) return new Response(h.rejectMethod.body, { status: h.rejectMethod.status });
     if (method === "getSlot" && (h.slotProbeFailures ?? 0) > 0) {
       h.slotProbeFailures = (h.slotProbeFailures as number) - 1;
       throw new Error("This operation was aborted");
@@ -220,6 +223,45 @@ describe("rpc-failover: transient probe failures (keeper2 1210: one slow mainnet
     assert.equal(await who(await call(f)), `ok:${P}`);
     tick(11_000);
     net.hosts[P] = { status: 401, body: "unauthorized" };
+    assert.equal(await who(await call(f)), `ok:${F1}`);
+    assert.equal(f.snapshot().endpoints[0].state, "down");
+  });
+});
+
+describe("rpc-failover: a 403 that rejects ONE request is not a bad key (keeper2 1210, PublicNode)", () => {
+  const MP = "https://api.mainnet-beta.solana.com";
+  const PN = "https://solana-rpc.publicnode.com";
+  const mainnet = { genesis: GENESIS_HASH.mainnet };
+  const tooMany = JSON.stringify({ jsonrpc: "2.0", error: { code: -32602, message: "A maximum of 10 accounts can be fetched with getMultipleAccounts" }, id: 1 });
+
+  it("403 + JSON-RPC request error: that call goes to the next endpoint, the endpoint is NOT parked", async () => {
+    const { f, net } = mk({ [PN]: { ...mainnet, rejectMethod: { method: "getMultipleAccounts", status: 403, body: tooMany } }, [MP]: { ...mainnet } }, [PN, MP], { cluster: "mainnet" });
+    const r = await call(f, "getMultipleAccounts");
+    assert.equal(await who(r), `ok:${MP}`);
+    const e = f.snapshot().endpoints[0];
+    assert.notEqual(e.state, "down", "a request-shaped 403 must not park the endpoint");
+    assert.equal(await who(await call(f, "getBalance")), `ok:${PN}`, "the next ordinary call is served by it again");
+  });
+
+  it("403 with no request error (bad key / origin) is still an auth failure: parked", async () => {
+    const { f } = mk({ [P]: { callStatus: 403, body: "Forbidden" }, [F1]: {} }, [P, F1]);
+    assert.equal(await who(await call(f)), `ok:${F1}`);
+    assert.equal(f.snapshot().endpoints[0].state, "down");
+  });
+
+  it("isRequestRejection: request-shaped JSON-RPC errors only; key/origin/quota wording never counts", () => {
+    assert.equal(RpcFailover.isRequestRejection(tooMany), true);
+    assert.equal(RpcFailover.isRequestRejection('{"jsonrpc":"2.0","error":{"code":-32602,"message":"Request blocked"},"id":1}'), true);
+    assert.equal(RpcFailover.isRequestRejection('{"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found"},"id":1}'), true);
+    assert.equal(RpcFailover.isRequestRejection('{"jsonrpc":"2.0","error":{"code":-32602,"message":"invalid api key"},"id":1}'), false);
+    assert.equal(RpcFailover.isRequestRejection('{"jsonrpc":"2.0","error":{"code":-32602,"message":"origin not allowed"},"id":1}'), false);
+    assert.equal(RpcFailover.isRequestRejection('{"jsonrpc":"2.0","error":{"code":-32001,"message":"Unauthorized"},"id":1}'), false);
+    assert.equal(RpcFailover.isRequestRejection("Forbidden"), false);
+    assert.equal(RpcFailover.isRequestRejection(""), false);
+  });
+
+  it("403 'max usage reached' is still quota (parked), not a request rejection", async () => {
+    const { f } = mk({ [P]: { status: 403, body: JSON.stringify({ jsonrpc: "2.0", error: { code: -32429, message: "max usage reached" } }) }, [F1]: {} }, [P, F1]);
     assert.equal(await who(await call(f)), `ok:${F1}`);
     assert.equal(f.snapshot().endpoints[0].state, "down");
   });
