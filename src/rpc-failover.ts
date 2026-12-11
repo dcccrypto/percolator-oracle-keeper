@@ -451,7 +451,8 @@ export class RpcFailover {
     const t = this.now();
     const out: number[] = [];
     for (const o of this.eps) {
-      if (o === except || o.slot === null || o.refused || !o.genesisOk) continue;
+      // a lagging endpoint (laggingSince set) never counts as evidence that this one is ahead
+      if (o === except || o.slot === null || o.refused || !o.genesisOk || o.laggingSince !== null) continue;
       const age = t - o.slotAt;
       if (age > 60_000) continue;
       out.push(o.slot + Math.floor((age / 1000) * this.projRate()));
