@@ -329,8 +329,16 @@ export function buildObservationCrankIx(
    * legs: without them the wrapper answers NotEnoughAccountKeys (security review F-3).
    */
   oracleAccounts: ReadonlyArray<PublicKey> = [],
+  /**
+   * J12: the market's BOUND vault LP, appended LAST (writable) when `portfolio` is a counterparty, so the wrapper's F1
+   * follow-on inside this crank matches a liquidation against the LP instead of ADL-scaling (split_vault_lp_counterparty
+   * identifies it by key, after any oracle accounts). Never on the LP's own crank. Absent = byte-identical to before.
+   */
+  vaultLpCounterparty?: PublicKey | null,
 ): TransactionInstruction {
-  return buildPermissionlessCrankIx(owner, market, portfolio, true, oracleAccounts);
+  const ix = buildPermissionlessCrankIx(owner, market, portfolio, true, oracleAccounts);
+  if (vaultLpCounterparty && !vaultLpCounterparty.equals(portfolio)) ix.keys.push({ pubkey: vaultLpCounterparty, isSigner: false, isWritable: true });
+  return ix;
 }
 
 /**

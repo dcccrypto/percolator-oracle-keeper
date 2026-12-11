@@ -205,6 +205,8 @@ interface CrankMarketState {
    */
   seedRejected: boolean;
   lastDiscoveryAttemptAt: number;
+  /** J12: consecutive discoveries that found no LP portfolio (the retry backs off 20 s x 2^n, at most 10 min). */
+  discoveryMisses?: number;
   /** Cranks that PREFLIGHTED CLEAN and were submitted (real progress). */
   totalCranks: number;
   /** Send/RPC failures (not on-chain reverts). */
@@ -324,6 +326,10 @@ export function freshCrankMarketState(): CrankMarketState {
  * SOL/JUP/TRUMP deaths). 20s keeps every retry well inside the cliff.
  */
 const DISCOVERY_RETRY_MS = 20_000;
+/** J12: discovery retry after `misses` consecutive "no LP found" answers: 20 s x 2^misses, at most 10 min. Exported for tests. */
+export function discoveryRetryMs(misses: number): number {
+  return Math.min(DISCOVERY_RETRY_MS * 2 ** Math.max(0, Math.min(misses, 10)), 10 * 60_000);
+}
 
 /** Consecutive reverts on one market before we escalate to a loud ALERT log. */
 const REVERT_ALERT_THRESHOLD = 3;
@@ -599,14 +605,18 @@ export async function crankOneMarket(
 
   if (!state.lpPortfolio) {
     const now = Date.now();
-    if (now - state.lastDiscoveryAttemptAt < DISCOVERY_RETRY_MS) return; // recently failed, don't hammer getProgramAccounts
+    // recently failed, don't hammer getProgramAccounts. J12: a market that has NO LP backs off further each miss (20 s, 40 s, ...
+    // 10 min): five LP-less devnet markets cost a getProgramAccounts scan each every 20 s, which is why the crank was turned off.
+    if (now - state.lastDiscoveryAttemptAt < discoveryRetryMs(state.discoveryMisses ?? 0)) return;
     state.lastDiscoveryAttemptAt = now;
     try {
       state.lpPortfolio = await findLpPortfolio(devnetConn, market);
       if (!state.lpPortfolio) {
-        console.warn(`[cranker] ${label}: no LP-vault portfolio found yet — skipping until one exists`);
+        state.discoveryMisses = (state.discoveryMisses ?? 0) + 1;
+        console.warn(`[cranker] ${label}: no LP-vault portfolio found yet — skipping until one exists (next look in ${Math.round(discoveryRetryMs(state.discoveryMisses) / 1000)} s)`);
         return;
       }
+      state.discoveryMisses = 0;
       console.log(`[cranker] ${label}: discovered LP portfolio ${state.lpPortfolio.toBase58()}`);
     } catch (err) {
       state.lastErrorMsg = err instanceof Error ? err.message : String(err);

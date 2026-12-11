@@ -215,6 +215,8 @@ export interface RoundInput {
   protective?: boolean;
   /** F1: liquidation cranks in the sweep tx (KEEPER_V22_LIQUIDATE). Absent = today's tx shape, byte for byte. */
   liq?: LiqRoundInput;
+  /** J12 (KEEPER_V22_LP_TAIL_ALL): liq.vaultLpCounterparty rides on EVERY counterparty crank. False/absent = pre-J12 shape. */
+  lpTailAll?: boolean;
 }
 
 /** F1 settings of one market's round. `params` null = the market's margin parameters were unreadable: no candidates. */
@@ -279,9 +281,12 @@ export interface BuildTxArgs {
   liquidate?: ReadonlySet<string>;
   /**
    * bigtest F2 (KEEPER_V22_LIQUIDATE_MATCH_VAULT_LP): the market's bound vault-LP portfolio, appended to the refresh and the
-   * liquidation crank of every key in `liquidate` (never to the accrue / observation crank, never to the LP's own crank).
+   * liquidation crank of every key in `liquidate` (never to the LP's own crank). With `lpTailAll` (J12) it is appended to
+   * EVERY counterparty crank of the tx instead, including the observing crank and a counterparty accrue.
    */
   vaultLpCounterparty?: PublicKey | null;
+  /** J12 (KEEPER_V22_LP_TAIL_ALL): every counterparty crank carries `vaultLpCounterparty`, not only the flagged ones. */
+  lpTailAll?: boolean;
 }
 
 /** What each instruction of a sweep tx is (the simulation reports a refusal by instruction index). */
@@ -297,7 +302,8 @@ export function buildSweepTxSlots(owner: PublicKey, market: PublicKey, tx: Build
   const liq = tx.liquidate ?? new Set<string>();
   if (tx.accrue !== "none" && tx.accrueTarget) {
     const k = tx.accrueTarget.toBase58();
-    slots.push({ ix: buildObservationCrankIx(owner, market, tx.accrueTarget, tx.oracleAccounts ?? []), kind: "accrue", key: k });
+    // J12: an accrue on a COUNTERPARTY (the counterparty accrue form) can liquidate it via the F1 follow-on: it carries the LP.
+    slots.push({ ix: buildObservationCrankIx(owner, market, tx.accrueTarget, tx.oracleAccounts ?? [], tx.lpTailAll && tx.accrue === "counterparty" ? tx.vaultLpCounterparty : null), kind: "accrue", key: k });
     if (tx.accrue === "counterparty" && liq.has(k)) slots.push({ ix: buildRefreshCrankIx(owner, market, tx.accrueTarget, tx.vaultLpCounterparty), kind: "liq", key: k });
   }
   // A hint-less crank is valid ONLY in the same tx/slot as an observing crank. In a LATER slot it answers Custom(22) for a STALE
@@ -312,9 +318,14 @@ export function buildSweepTxSlots(owner: PublicKey, market: PublicKey, tx: Build
     const observe = firstObserves && first;
     first = false;
     // bigtest F2: the wrapper's F1 follow-on can liquidate inside the refresh itself, so a flagged account's refresh carries the
-    // vault LP too (an observing first crank does not: its oracle tail stays exactly as before).
-    const lpTail = liq.has(k) ? tx.vaultLpCounterparty : null;
-    slots.push({ ix: observe ? buildObservationCrankIx(owner, market, p.pubkey, tx.oracleAccounts ?? []) : buildRefreshCrankIx(owner, market, p.pubkey, lpTail), kind: "refresh", key: k });
+    // vault LP too. J12 (KEEPER_V22_LP_TAIL_ALL; devnet 9 Dec, J12A/J12B): EVERY counterparty crank carries it, the observing
+    // first crank included (the wrapper splits the bound-LP tail off before the oracle tail), not only a Stage-B-flagged one. The PLAIN tx (no flags yet) is the one whose F1 follow-on liquidates an
+    // account that went underwater since its last settle; without the LP tail that liquidation is unilateral, ADL-scales the
+    // opposite side (a_short 0.84) and latches the market reduce-only (opens refused 120) — exactly what this flag exists to stop.
+    // The program strips a bound-LP tail on a crank that does not liquidate (split_vault_lp_counterparty), so it is inert there.
+    // KEEPER_V22_LP_TAIL_ALL off: the pre-J12 rule (only a flagged account's refresh carries it; the observing crank never).
+    const lpTail = tx.lpTailAll ? (tx.vaultLpCounterparty ?? null) : liq.has(k) ? (tx.vaultLpCounterparty ?? null) : null;
+    slots.push({ ix: observe ? buildObservationCrankIx(owner, market, p.pubkey, tx.oracleAccounts ?? [], tx.lpTailAll ? lpTail : null) : buildRefreshCrankIx(owner, market, p.pubkey, lpTail), kind: "refresh", key: k });
     if (liq.has(k)) slots.push({ ix: buildRefreshCrankIx(owner, market, p.pubkey, tx.vaultLpCounterparty), kind: "liq", key: k });
   }
   for (const t of tx.tail ?? []) slots.push({ ix: t, kind: "tail", key: null });
@@ -356,6 +367,12 @@ export interface LiqTxOptions {
 
 export interface RunTxOptions {
   liq?: LiqTxOptions;
+  /**
+   * J12: the bound vault LP, appended to EVERY counterparty refresh of the tx whether or not Stage A flagged anyone. The
+   * wrapper's F1 follow-on liquidates an account that went underwater since its last settle INSIDE the plain refresh; without
+   * the tail that liquidation is unilateral (ADL + reduce-only latch). Null/absent = no tail (flag off / unbound LP).
+   */
+  lpTail?: PublicKey | null;
   oracleAccounts?: ReadonlyArray<PublicKey>;
   tail?: ReadonlyArray<TransactionInstruction>;
   /** Codes at the tail instruction that are expected (e.g. 38 for tag 78). */
@@ -427,7 +444,7 @@ export async function runPlannedTx(deps: SweepDeps, ctx: { market: PublicKey; la
   });
   for (let attempt = 0; attempt <= budget; attempt++) {
     const hasAccrue = accrue !== "none" && target !== null;
-    const plainArgs: BuildTxArgs = { accrue, accrueTarget: target, refresh, oracleAccounts: o.oracleAccounts, tail: o.tail, vaultLpCounterparty: liqCfg?.vaultLpCounterparty ?? null };
+    const plainArgs: BuildTxArgs = { accrue, accrueTarget: target, refresh, oracleAccounts: o.oracleAccounts, tail: o.tail, vaultLpCounterparty: liqCfg?.vaultLpCounterparty ?? o.lpTail ?? null, ...(o.lpTail ? { lpTailAll: true } : {}) };
     activeSlots = buildSweepTxSlots(owner, ctx.market, plainArgs);
     const ixs = activeSlots.map((sl) => sl.ix);
     chosen = new Map();
@@ -623,12 +640,14 @@ export async function runPlannedTx(deps: SweepDeps, ctx: { market: PublicKey; la
       // cut the tail, count nobody.
       if (!probed && hasAccrue && refresh.length > 0) {
         probed = true;
-        const accrueOnly = buildSweepTxIxs(owner, ctx.market, { accrue, accrueTarget: target, refresh: [], oracleAccounts: o.oracleAccounts });
+        // J12 (KEEPER_V22_LP_TAIL_ALL): probes see the same LP tail as the real tx; off: the pre-J12 probe, no tail.
+        const probeTail = o.lpTail ? { vaultLpCounterparty: liqCfg?.vaultLpCounterparty ?? o.lpTail, lpTailAll: true } : {};
+        const accrueOnly = buildSweepTxIxs(owner, ctx.market, { accrue, accrueTarget: target, refresh: [], oracleAccounts: o.oracleAccounts, ...probeTail });
         const base = await simulateOnly(deps.exec, accrueOnly, { units: SWEEP_TX_UNITS });
         if (base.err !== null && base.code === null) return fail(outcome); // the accrue itself fails: no blame
         const bad: PositionedPortfolio[] = [];
         for (const p of refresh.slice(0, MAX_PROBES)) {
-          const probe = await simulateOnly(deps.exec, buildSweepTxIxs(owner, ctx.market, { accrue, accrueTarget: target, refresh: [p], oracleAccounts: o.oracleAccounts }), { units: SWEEP_TX_UNITS });
+          const probe = await simulateOnly(deps.exec, buildSweepTxIxs(owner, ctx.market, { accrue, accrueTarget: target, refresh: [p], oracleAccounts: o.oracleAccounts, ...probeTail }), { units: SWEEP_TX_UNITS });
           if (probe.err !== null && probe.code === null) bad.push(p);
         }
         if (bad.length > 0) {
@@ -730,10 +749,11 @@ export interface MergedSlot {
 }
 
 /** [observing crank on cps[0], hint-less refresh of cps[1..], hint-less refresh of the LP LAST]. `cps` must not be empty. */
-export function buildMergedRoundSlots(owner: PublicKey, market: PublicKey, cps: ReadonlyArray<PublicKey>, lp: PublicKey, oracleAccounts: ReadonlyArray<PublicKey> = []): MergedSlot[] {
+export function buildMergedRoundSlots(owner: PublicKey, market: PublicKey, cps: ReadonlyArray<PublicKey>, lp: PublicKey, oracleAccounts: ReadonlyArray<PublicKey> = [], lpTail: PublicKey | null = null): MergedSlot[] {
   const slots: MergedSlot[] = [];
+  // J12: every counterparty crank of the merged round carries the bound vault LP (F1 follow-on matched, never ADL).
   cps.forEach((c, i) => {
-    slots.push(i === 0 ? { ix: buildObservationCrankIx(owner, market, c, oracleAccounts), key: c.toBase58(), role: "observe" } : { ix: buildRefreshCrankIx(owner, market, c), key: c.toBase58(), role: "refresh" });
+    slots.push(i === 0 ? { ix: buildObservationCrankIx(owner, market, c, oracleAccounts, lpTail), key: c.toBase58(), role: "observe" } : { ix: buildRefreshCrankIx(owner, market, c, lpTail), key: c.toBase58(), role: "refresh" });
   });
   slots.push({ ix: buildRefreshCrankIx(owner, market, lp), key: lp.toBase58(), role: "lp" });
   return slots;
@@ -757,10 +777,10 @@ function packetFits(owner: PublicKey, ixs: ReadonlyArray<TransactionInstruction>
 }
 
 /** Simulate (dropping Custom(22) cranks), gate on CU and size, then send. Never throws. Nothing is sent unless it returns `done` / `unlanded`. */
-async function runMergedRound(deps: SweepDeps, ctx: { market: PublicKey; label: string }, cps: ReadonlyArray<PublicKey>, lp: PublicKey, oracleAccounts: ReadonlyArray<PublicKey> | undefined): Promise<MergedResult> {
+async function runMergedRound(deps: SweepDeps, ctx: { market: PublicKey; label: string }, cps: ReadonlyArray<PublicKey>, lp: PublicKey, oracleAccounts: ReadonlyArray<PublicKey> | undefined, lpTail: PublicKey | null = null): Promise<MergedResult> {
   const owner = deps.exec.keeper.publicKey;
   try {
-    let slots = buildMergedRoundSlots(owner, ctx.market, cps, lp, oracleAccounts ?? []);
+    let slots = buildMergedRoundSlots(owner, ctx.market, cps, lp, oracleAccounts ?? [], lpTail);
     const dropped: string[] = [];
     for (let attempt = 0; attempt <= SWEEP_MAX_PRUNES; attempt++) {
       const ixs = slots.map((s) => s.ix);
@@ -888,6 +908,7 @@ export async function runSettleRound(
         : undefined;
     const runOpts = (isLp: boolean): RunTxOptions => ({
       liq: liqTx,
+      lpTail: input.lpTailAll ? (input.liq?.vaultLpCounterparty ?? null) : null,
       oracleAccounts: input.oracleAccounts,
       lpGate: isLp
         ? (prunedNotSettled) =>
@@ -991,7 +1012,7 @@ export async function runSettleRound(
         for (const r of t.refresh) cpKeys.push(r.pubkey);
       }
       if (cpKeys.length > 0) {
-        const m = await runMergedRound(deps, ctx, cpKeys, input.lp, input.oracleAccounts);
+        const m = await runMergedRound(deps, ctx, cpKeys, input.lp, input.oracleAccounts, input.lpTailAll ? (input.liq?.vaultLpCounterparty ?? null) : null);
         if (m.kind === "done") {
           res.outcomes.push(m.outcome);
           if (m.outcome.kind === "sent") res.txsSent++;

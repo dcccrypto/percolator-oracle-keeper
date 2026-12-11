@@ -34,12 +34,15 @@
 import { PublicKey } from "@solana/web3.js";
 import type { Connection } from "@solana/web3.js";
 import { decodeTerminalState, marketMode, staleResolveWindow } from "./market-state.ts";
-import { detectLayout, engineSlotBase, v22LayerFor } from "./market-layout.ts";
+import { assetSlotsOff, detectLayout, engineSlotBase, v22LayerFor } from "./market-layout.ts";
+import { parseAssetOracleProfileV17 } from "@percolatorct/sdk";
 import { decodeMarketRefreshState } from "./positioned-refresh.ts";
 import { parsePushAuthMarkGenerationFields } from "./auth-mark-pusher.ts";
 
 const LIFECYCLE_ACTIVE = 2;
 const LIFECYCLE_DRAIN_ONLY = 3;
+// oracle_mode values with a price-managed profile (wrapper ORACLE_MODE_HYBRID_AFTER_HOURS / EWMA_MARK / AUTH_MARK).
+const PRICE_MANAGED_MODES = new Set([1, 2, 3]);
 
 /**
  * A deadline is "close" once HALF of its budget is gone. Half, not a small margin: the keeper needs several push and
@@ -66,6 +69,19 @@ export interface PushDeadline {
   pin: { assetIndex: number; sinceSlot: bigint; durationSlots: bigint; maxPinSlots: bigint; remaining: bigint; expired: boolean } | null;
   /** True when withholding a push risks one of the two deadlines (see the module comment). */
   urgent: boolean;
+  /**
+   * J1 r3: true only when the STALE-RESOLVE window is past half its budget. Only this one needs an UNHELD push (a push
+   * that advances `last_good_oracle_slot`). A band pin is helped only by moving the target, which a HELD push does as
+   * well, so pin urgency alone never drops HELD (held-mark-guard.ts). Absent = false.
+   */
+  staleUrgent?: boolean;
+  /**
+   * J1 r6 (F3): `staleUrgent` PER ASSET, index = asset slot. The wrapper's resolve maturity is global OR per profile
+   * (v16_program.rs global_or_profile_resolve_matured_at_slot: cfg matured, or a price-managed profile whose own
+   * `last_good_oracle_slot` is `permissionless_resolve_stale_slots` old), so a non-base asset can be near maturity while
+   * asset 0 / cfg is fresh. Read it with `staleUrgentFor`. Absent = use `staleUrgent`.
+   */
+  staleUrgentByAsset?: boolean[];
   /** Why `urgent` (for the log line and /health); null when not urgent. */
   urgentReason: string | null;
 }
@@ -111,6 +127,47 @@ export function decodeBandPins(d: Uint8Array, readSlot: bigint): Array<NonNullab
   return out.sort((a, b) => (a.remaining < b.remaining ? -1 : a.remaining > b.remaining ? 1 : 0));
 }
 
+/**
+ * Per-asset stale urgency, mirroring `global_or_profile_resolve_matured_at_slot`: for asset 0 the cfg window close, OR the asset's own
+ * price-managed profile (`last_good_oracle_slot != 0`) past half of `permissionless_resolve_stale_slots`.
+ */
+function staleUrgentByAssetOf(d: Uint8Array, readSlot: bigint, staleSlots: bigint, cfgUrgent: boolean): boolean[] | undefined {
+  try {
+    const det = detectLayout(d);
+    if (!det.known) return undefined;
+    const off = assetSlotsOff(det.layout);
+    const out: boolean[] = [];
+    for (let i = 0; i < det.slots; i++) {
+      const lifecycle = decodeMarketRefreshState(d, i).lifecycle;
+      if (lifecycle !== LIFECYCLE_ACTIVE && lifecycle !== LIFECYCLE_DRAIN_ONLY) {
+        out.push(false);
+        continue;
+      }
+      // Only asset 0 writes cfg.last_good_oracle_slot (v16_program.rs ~31366/31496): the cfg window is asset 0's clock.
+      // A non-base asset is judged by its own profile only (a cfg-stale / fresh-asset-3 market keeps asset 3 HELD).
+      let urgent = i === 0 && cfgUrgent;
+      if (!urgent && staleSlots > 0n) {
+        const p = parseAssetOracleProfileV17(d, off + i * det.layout.slotStride);
+        if (PRICE_MANAGED_MODES.has(p.oracleMode) && p.lastGoodOracleSlot !== 0n) {
+          const elapsed = readSlot > p.lastGoodOracleSlot ? readSlot - p.lastGoodOracleSlot : 0n;
+          urgent = closeTo(elapsed >= staleSlots ? 0n : staleSlots - elapsed, staleSlots);
+        }
+      }
+      out.push(urgent);
+    }
+    return out;
+  } catch {
+    return undefined; // short / odd account: fall back to the cfg-level flag
+  }
+}
+
+/** The stale-resolve urgency of ONE asset (falls back to the market-level flag when the per-asset read is absent). */
+export function staleUrgentFor(dl: PushDeadline | undefined | null, assetIndex: number): boolean {
+  if (!dl) return false;
+  const v = dl.staleUrgentByAsset?.[assetIndex];
+  return v === undefined ? dl.staleUrgent === true : v;
+}
+
 /** Where a market stands against its fail-closed deadlines at `readSlot`. null = not a wrapper market this keeper decodes. */
 export function pushDeadlineOf(d: Uint8Array, readSlot: bigint): PushDeadline | null {
   const t = decodeTerminalState(d);
@@ -126,13 +183,20 @@ export function pushDeadlineOf(d: Uint8Array, readSlot: bigint): PushDeadline | 
     pin = null; // a short / odd account: the stale window alone decides
   }
   const reasons: string[] = [];
-  if (stale && closeTo(stale.remaining, stale.staleSlots)) {
+  const staleUrgent = stale !== null && closeTo(stale.remaining, stale.staleSlots);
+  const staleUrgentByAsset = stale ? staleUrgentByAssetOf(d, readSlot, stale.staleSlots, staleUrgent) : undefined;
+  const anyAssetStaleUrgent = staleUrgentByAsset?.some((u) => u) === true;
+  if (stale && staleUrgent) {
     reasons.push(stale.matured ? `stale-resolve window MATURED (oracle ${readSlot - stale.lastGoodOracleSlot} slots old)` : `stale-resolve window ${stale.remaining}/${stale.staleSlots} slots left`);
   }
   if (pin && closeTo(pin.remaining, pin.maxPinSlots)) {
     reasons.push(pin.expired ? `band pin EXPIRED on asset ${pin.assetIndex} (${pin.durationSlots} > ${pin.maxPinSlots} slots)` : `band pin on asset ${pin.assetIndex} ${pin.remaining}/${pin.maxPinSlots} slots left`);
   }
-  return { terminal: null, readSlot, stale, pin, urgent: reasons.length > 0, urgentReason: reasons.length > 0 ? reasons.join("; ") : null };
+  if (stale && !staleUrgent && anyAssetStaleUrgent) {
+    const a = staleUrgentByAsset!.findIndex((u) => u);
+    reasons.push(`asset ${a} stale-resolve window past half (own profile last_good_oracle_slot)`);
+  }
+  return { terminal: null, readSlot, stale, pin, urgent: reasons.length > 0, staleUrgent, ...(staleUrgentByAsset ? { staleUrgentByAsset } : {}), urgentReason: reasons.length > 0 ? reasons.join("; ") : null };
 }
 
 // ── Per-market cache ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -235,6 +299,15 @@ export function getPushDeadline(marketAddress: string, nowMs: number = Date.now(
   return nowMs - c.atMs <= maxAgeMs ? c.deadline : undefined;
 }
 
+/**
+ * Stale-resolve urgency for the HELD/withhold decision. Fail-safe: when the cache entry is older than `maxAgeMs` the last
+ * cached answer is KEPT (urgency only grows with time; the next refresh replaces it), never dropped because it aged.
+ */
+export function staleUrgentCached(marketAddress: string, assetIndex: number, nowMs: number, maxAgeMs: number): boolean {
+  const dl = getPushDeadline(marketAddress, nowMs, maxAgeMs) ?? getPushDeadline(marketAddress);
+  return staleUrgentFor(dl, assetIndex);
+}
+
 /** True once the market was seen Resolved / closed. */
 export function isKnownTerminal(marketAddress: string): boolean {
   return byMarket.get(marketAddress)?.deadline.terminal != null;
@@ -260,12 +333,62 @@ export async function refreshPushDeadlines(
   try {
     const res = await conn.getMultipleAccountsInfoAndContext(markets.map((m) => new PublicKey(m)), "processed");
     const slot = BigInt(res.context.slot);
+    let missing = 0;
     res.value.forEach((info, i) => {
       if (info) recordPushDeadline(markets[i], new Uint8Array(info.data), slot, atMs);
+      else missing++;
     });
+    if (missing > 0) noteDeadlineReadFailure(`${missing} market account(s) returned null`, atMs);
+    else deadlineReads.consecutiveFailures = 0;
   } catch (err) {
+    noteDeadlineReadFailure(err instanceof Error ? err.message : String(err), atMs);
     console.warn(`[loop] deadline read failed (${markets.length} market(s)); the smoother keeps its priming gate this cycle: ${(err instanceof Error ? err.message : String(err)).slice(0, 100)}`);
   }
+}
+
+// ── r9: an urgent answer served from an aged entry must not be silent ───────────────────────────────────────────────
+/** An urgent stale-resolve answer older than this (its last good read) raises the critical `urgent-aged` alert. */
+export const AGED_URGENT_ALERT_MS = 120_000;
+const deadlineReads = { consecutiveFailures: 0, totalFailures: 0, lastError: null as string | null, lastFailureAtMs: null as number | null };
+function noteDeadlineReadFailure(msg: string, atMs: number): void {
+  deadlineReads.consecutiveFailures++;
+  deadlineReads.totalFailures++;
+  deadlineReads.lastError = msg.slice(0, 100);
+  deadlineReads.lastFailureAtMs = atMs;
+}
+/** Live markets whose cached stale-resolve urgency (kept past DEADLINE_FRESH_MS, see staleUrgentCached) is older than `afterMs`. */
+export function agedUrgentMarkets(nowMs: number, afterMs: number = AGED_URGENT_ALERT_MS): Array<{ market: string; readAtMs: number }> {
+  const out: Array<{ market: string; readAtMs: number }> = [];
+  for (const [market, c] of byMarket) {
+    const d = c.deadline;
+    if (d.terminal) continue;
+    const urgent = d.staleUrgentByAsset ? d.staleUrgentByAsset.some((v) => v === true) : d.staleUrgent === true;
+    if (urgent && nowMs - c.atMs > afterMs) out.push({ market, readAtMs: c.atMs });
+  }
+  return out;
+}
+/** /health fields: `urgentStaleSince` = unix ms of the oldest aged urgent entry's last read (null = none), plus the read-failure counters. */
+export function agedUrgentHealth(nowMs: number): { urgentStaleSince: number | null; urgentStaleMarkets: string[]; deadlineReadFailures: { consecutive: number; total: number; lastError: string | null; lastAtMs: number | null } } {
+  const aged = agedUrgentMarkets(nowMs);
+  return {
+    urgentStaleSince: aged.length > 0 ? Math.min(...aged.map((a) => a.readAtMs)) : null,
+    urgentStaleMarkets: aged.map((a) => a.market),
+    deadlineReadFailures: { consecutive: deadlineReads.consecutiveFailures, total: deadlineReads.totalFailures, lastError: deadlineReads.lastError, lastAtMs: deadlineReads.lastFailureAtMs },
+  };
+}
+/** Critical alert (ops channel / log only) while any urgent answer is served from an entry older than AGED_URGENT_ALERT_MS. Empty otherwise. */
+export function agedUrgentAlerts(nowMs: number): Array<{ kind: "urgent-aged"; severity: "critical"; subject: string; message: string; data: Record<string, string | number | boolean | null> }> {
+  const h = agedUrgentHealth(nowMs);
+  if (h.urgentStaleSince === null) return [];
+  return [{
+    kind: "urgent-aged",
+    severity: "critical",
+    subject: "push",
+    message:
+      `stale-resolve urgency is being served from a deadline read older than ${AGED_URGENT_ALERT_MS / 1000}s on ${h.urgentStaleMarkets.length} market(s): ` +
+      "the deadline reads keep failing, so the keeper keeps pushing UNHELD (opens stay armed) because an unexpected resolution is worse. Fix the devnet RPC / market read.",
+    data: { markets: h.urgentStaleMarkets.join(","), sinceMs: h.urgentStaleSince, ageS: Math.round((nowMs - h.urgentStaleSince) / 1000), readFailures: h.deadlineReadFailures.consecutive, lastError: h.deadlineReadFailures.lastError },
+  }];
 }
 
 /** Drop markets no longer registered. */
@@ -276,4 +399,5 @@ export function prunePushDeadlines(keep: ReadonlySet<string>): void {
 /** Test hook. */
 export function resetPushDeadlines(): void {
   byMarket.clear();
+  deadlineReads.consecutiveFailures = 0; deadlineReads.totalFailures = 0; deadlineReads.lastError = null; deadlineReads.lastFailureAtMs = null;
 }
