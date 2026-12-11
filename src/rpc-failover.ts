@@ -208,8 +208,9 @@ interface Endpoint {
   genesisOk: boolean;
   /** Last vet reported a slot implausibly far ahead of the floor. */
   suspectAhead: boolean;
-  /** Overturned the floor on its own block time: unconfirmed for sends until a peer agrees (R153 round 5). */
-  needsAgreement: boolean;
+  /** D12: a fallback lagging only behind a floor another fallback re-seeded on its own block time, with its own block
+   *  time fresh. It serves (undecidable from data: liveness), but never raises the floor and is not evidence against others. */
+  contested: boolean;
   /** Since when this endpoint has been consecutively rejected as lagging (null otherwise). */
   laggingSince: number | null;
   /** Last raw reply of a genesis-verified endpoint, kept OUT of every comparison except the escape hatch. */
@@ -311,7 +312,10 @@ export class RpcFailover {
   /** Was the current floor corroborated by two agreeing genesis-verified endpoints (vs raised by a sole live one)? */
   private floorCorroborated = false;
   private floorSource: number | null = null;
-  private primaryAlertAt = 0;
+  /** D12: the floor was last set by a lone fallback's own block time (maybeReseedFromBlockTime), with no agreement since.
+   *  Such a floor only ranks fallbacks; while it stands, writes round-robin over the confirmed fallbacks. */
+  private floorReseeded = false;
+  private writeRR = 0;
   /** Keeper wall-clock error vs the chain, measured once from an endpoint that agrees with a peer (both at head). */
   private skewSec = 0;
   private skewMeasured = false;
@@ -365,7 +369,7 @@ export class RpcFailover {
       confirmed: false,
       genesisOk: false,
       suspectAhead: false,
-      needsAgreement: false,
+      contested: false,
       laggingSince: null,
       rawSlot: null,
       rateLimitedCount: 0,
@@ -453,7 +457,7 @@ export class RpcFailover {
     for (const o of this.eps) {
       if (o === except || o.slot === null || o.refused || !o.genesisOk) continue;
       // skipLagging: a lagging endpoint is never evidence that another one is ahead (but it still counts as agreement)
-      if (skipLagging && o.laggingSince !== null) continue;
+      if (skipLagging && (o.laggingSince !== null || o.contested)) continue;
       const age = t - o.slotAt;
       if (age > 60_000) continue;
       out.push(o.slot + Math.floor((age / 1000) * this.projRate()));
@@ -612,6 +616,7 @@ export class RpcFailover {
     this.floorSlot = median;
     this.anchor = { slot: median, at: t };
     this.floorCorroborated = true;
+    this.floorReseeded = false;
     for (const e of live) {
       e.laggingSince = null;
       e.downUntil = 0;
@@ -625,8 +630,9 @@ export class RpcFailover {
    * ceiling kept extrapolating a 2.85 slots/s measurement while devnet ran ~4.15, and public devnet (the only live endpoint)
    * was "suspect-ahead" for ~15 h, with no pushes. The arbiter is the same one the boot path uses for a lone endpoint
    * (floor === null): the endpoint's OWN block time for slot-20 must be fresh by the keeper's clock. A node can only pass
-   * that by serving a slot whose block time is now, i.e. the head. The re-seeded floor is uncorroborated (a peer that
-   * comes back and disagrees can overturn it through the existing agreement path).
+   * that by serving a slot whose block time is now, i.e. the head. The re-seeded floor is uncorroborated and (D12) only
+   * ranks fallbacks: the primary is never judged against it, and a fallback with its own fresh block time that lags it is
+   * served as `contested` (writes round-robin) instead of being locked out.
    */
   private async maybeReseedFromBlockTime(ep: Endpoint, slot: number): Promise<boolean> {
     const t = this.now();
@@ -644,6 +650,7 @@ export class RpcFailover {
     this.floorSlot = slot;
     this.anchor = { slot, at: this.now() };
     this.floorCorroborated = false;
+    this.floorReseeded = true; // D12: ranks fallbacks only; the primary never compares against it
     this.floorSource = ep.idx;
     ep.laggingSince = null;
     ep.suspectAhead = false;
@@ -756,7 +763,37 @@ export class RpcFailover {
           confirmed = ep.idx === 0;
         }
       }
+    } else if (ep.idx === 0) {
+      // D12 (11 Dec 2026): the primary is judged ONLY on its own evidence: transport failures (callers / markDown) and its
+      // own block time against the LOCAL clock (stale -> down). It is never compared with a fallback's slot, floor or block
+      // time: four council rounds (r6 MED1, r7 A2, fresh2 S1/S4) found a lying fallback holding sends through that
+      // comparison. A healthy primary resets the floor/anchor to its own slot (fallbacks are ranked against it).
+      const fresh = await this.blockTimeFresh(ep, slot);
+      if (fresh === "stale") return false;
+      const t = this.now();
+      const agreeing = this.recentOthers(ep).filter((o) => Math.abs(o - slot) <= this.cfg.maxSlotLag);
+      ep.slot = slot;
+      ep.slotAt = t;
+      this.floorSlot = slot;
+      this.anchor = { slot, at: t };
+      // The operator's primary is the reference while it is healthy (as with no failover, a lying primary is trusted).
+      this.floorCorroborated = true;
+      this.floorReseeded = false;
+      this.floorSource = 0;
+      if (agreeing.length > 0) await this.measureSkew(ep, slot);
+      // chain speed (ranks fallbacks via the ceiling; never judges the primary): refresh against an agreeing peer when due
+      // (a lone report is capped at slotsPerSecond; only a capped one asks a peer, to keep load off public fallbacks)
+      if (this.measuredRate === null || t - this.rateAt >= this.cfg.rateRefreshMs) {
+        await this.measureRate([ep], true);
+        if (this.measuredRate !== null && this.measuredRate >= this.cfg.slotsPerSecond) {
+          const peer = (await this.peerSlots(ep)).find((p) => Math.abs(p.slot - slot) <= this.cfg.maxSlotLag);
+          if (peer) await this.measureRate([ep, peer.ep], true);
+        }
+      }
+      ep.suspectAhead = false;
+      confirmed = true; // fresh, or block time unavailable (trusted as with no failover)
     } else {
+      // Fallbacks only from here (D12): floor / ceiling / agreement comparisons RANK fallbacks; they never touch the primary.
       // (a) plausibility: a reply far above what the chain could have reached since the floor was set is
       //     suspect-ahead. It is treated as down, logged, and NEVER raises the floor.
       const ceil = this.floorCeiling() as number;
@@ -804,50 +841,44 @@ export class RpcFailover {
       }
       // (b) lower bound: never more than maxSlotLag below the highest accepted slot (no expiry) ...
       const floor = this.floorSlot;
+      let contested = false;
       if (floor - slot > this.cfg.maxSlotLag) {
-        // ... unless that floor was raised by a SOLE live endpoint (uncorroborated) and is now contradicted: by two
-        // agreeing endpoints below it, or by this endpoint's own fresh block time with the floor beyond what the
-        // block-time window can explain. Then the floor was the lie: overturn it.
-        let why: string | null = null;
-        let base = slot;
-        let btOverturn = false;
+        // ... unless that floor was raised by a SOLE fallback (uncorroborated) and two agreeing endpoints contradict it:
+        // then the floor was the lie: overturn it. (D12: no endpoint's own block time overturns a floor any more.)
         if (!this.floorCorroborated && agreeing.length > 0) {
-          why = "agreement of two genesis-verified endpoints below it";
-          base = Math.min(slot, ...agreeing);
-        } else if (!this.floorCorroborated && ep.idx === 0) {
-          // Only the operator's primary may overturn on its own block time (the "returning primary" case); a fallback can
-          // only overturn through agreement of a second genesis-verified endpoint (maybeProbePeers re-vets idle fallbacks
-          // so two honest fallbacks do agree). A single fallback's own block time never overturns a floor: a lying-behind
-          // fallback with a fabricated fresh block time would otherwise take every send from the honest one (r6 MED1).
-          // Wall-clock arbiter: this endpoint's own block time dates its slot; the chain head cannot be further ahead
-          // than (slot-20) + age*speed. A floor beyond that by more than the lag bound (+ ~6 s of clock skew) is a lie.
-          const head = await this.headEstimate(ep, slot);
-          if (head !== null && floor - Math.max(slot, head) > this.cfg.maxSlotLag + (this.skewMeasured ? 8 : 15)) {
-            why = `this endpoint's block time (chain head ~${Math.floor(head)})`;
-            base = Math.min(slot, head);
-            btOverturn = true;
-          }
-        }
-        if (why !== null) {
-          this.logLine(`[ALERT] slot floor ${floor} (from sole-source endpoint #${this.floorSource}) overturned by ${why}: endpoint #${ep.idx} is at ${slot}; floor and anchor reset to ${base}`);
+          const base = Math.min(slot, ...agreeing);
+          this.logLine(`[ALERT] slot floor ${floor} (from sole-source endpoint #${this.floorSource}) overturned by agreement of two genesis-verified endpoints below it: endpoint #${ep.idx} is at ${slot}; floor and anchor reset to ${base}`);
           this.floorSlot = base;
           this.anchor = { slot: base, at: t };
-          this.floorCorroborated = agreeing.length > 0;
+          this.floorCorroborated = true;
+          this.floorReseeded = false;
           this.floorSource = ep.idx;
-          if (btOverturn && ep.idx !== 0) ep.needsAgreement = true; // a non-primary overturner would need a peer to agree before sending (unreachable today: only idx 0 overturns)
+        } else if (this.floorReseeded && this.floorSource !== ep.idx && (await this.blockTimeFresh(ep, slot, false)) === "fresh") {
+          // D12: the floor is one fallback's block-time claim and this fallback's own block time is just as fresh:
+          // undecidable from data. Serve it (writes round-robin), never let it raise the floor or count against others.
+          contested = true;
         } else {
           ep.slot = slot;
           ep.slotAt = t;
+          ep.contested = false;
           if (ep.laggingSince === null) ep.laggingSince = t;
-          if (ep.idx === 0 && !this.floorCorroborated && t - this.primaryAlertAt >= 300_000) {
-            this.primaryAlertAt = t;
-            this.logLine(`[ALERT] primary rejected as lagging: primary slot ${slot} vs floor ${floor} raised by sole-source endpoint #${this.floorSource}; if the fallback is the one that is wrong the keeper is stuck on it until the chain view agrees`);
-          }
           this.markDown(ep, `lagging: slot ${slot} is ${floor - slot} behind the highest slot seen ${floor} (max ${this.cfg.maxSlotLag})`);
           this.maybeReseedFloor();
           return false;
         }
       }
+      if (contested) {
+        ep.slot = slot;
+        ep.slotAt = t;
+        ep.contested = true;
+        ep.laggingSince = null;
+        ep.confirmed = true;
+        ep.verified = true;
+        ep.probeFailures = 0;
+        this.markGood(ep);
+        return true;
+      }
+      ep.contested = false;
       const raised = slot > (this.floorSlot ?? 0);
       this.accept(ep, slot);
       if (agreeing.length > 0) {
@@ -866,14 +897,13 @@ export class RpcFailover {
       }
       confirmed = agreeing.length > 0;
       if (agreeing.length > 0) {
-        ep.needsAgreement = false;
+        this.floorReseeded = false;
         await this.measureSkew(ep, slot);
       }
       if (!confirmed) {
         const fresh = await this.blockTimeFresh(ep, slot);
         if (fresh === "stale") return false;
-        // an endpoint that overturned the floor on its own block time stays send-less until a peer agrees
-        confirmed = ep.needsAgreement ? false : fresh === "fresh" ? true : ep.idx === 0;
+        confirmed = fresh === "fresh";
       }
     }
     ep.laggingSince = null;
@@ -912,13 +942,6 @@ export class RpcFailover {
     }
   }
 
-  /** Chain-head estimate from an endpoint's own block time: (slot-20) + seconds since that block * slots/s. */
-  private async headEstimate(ep: Endpoint, slot: number): Promise<number | null> {
-    if (!this.skewMeasured || this.blockTimeDisabled) return null;
-    const age = await this.blockAgeSec(ep, slot);
-    return age === null ? null : Math.max(0, slot - 20) + age * this.projRate();
-  }
-
   /** Wall-clock anchor: the block time of a recent slot must be close to now. */
   private async blockTimeFresh(ep: Endpoint, slot: number, markStale = true): Promise<"fresh" | "stale" | "unknown"> {
     const ageSec = await this.blockAgeSec(ep, slot);
@@ -949,7 +972,7 @@ export class RpcFailover {
    * `active` is only tried when the active one fails, so a liar that keeps answering keeps every send.
    */
   private maybeProbePeers(): void {
-    if (this.floorCorroborated || this.floorSlot === null || this.active === 0 || this.floorSource !== this.active) return;
+    if (this.floorCorroborated || this.floorSlot === null || this.active === 0) return;
     const t = this.now();
     for (const o of this.eps) {
       if (o.idx === 0 || o.idx === this.active || o.refused || t < o.downUntil) continue;
@@ -1092,7 +1115,21 @@ export class RpcFailover {
     const t0 = this.now();
     // F4: confirmation/status polls follow the endpoint that took the send (a different node may not know the signature yet).
     const first = isStatusPoll && this.pin && t0 < this.pin.until ? this.pin.idx : this.active;
-    const order = [this.eps[first], ...this.eps.filter((e) => e.idx !== first)];
+    let order = [this.eps[first], ...this.eps.filter((e) => e.idx !== first)];
+    // D12: a write goes to the primary whenever it is usable (healthy primary takes sends back at once, no floor/skew/
+    // agreement needed). Off the primary, while the floor is one fallback's block-time claim (undecidable), writes
+    // round-robin over the fallbacks so a lone liar cannot hold them.
+    let rotated = false;
+    if (isWrite) {
+      const fb = this.eps.filter((e) => e.idx !== 0);
+      if (this.floorReseeded && fb.length > 1) {
+        const k = this.writeRR++ % fb.length;
+        order = [this.eps[0], ...fb.slice(k), ...fb.slice(0, k)];
+        rotated = true;
+      } else {
+        order = [this.eps[0], ...order.filter((e) => e.idx !== 0)];
+      }
+    }
     let skippedUnconfirmed = false;
     const activeAtStart = this.active;
     let lastRes: Response | null = null;
@@ -1170,7 +1207,8 @@ export class RpcFailover {
       const pinnedServe =
         (isStatusPoll && ep.idx === first && first !== this.active) ||
         (isBlockhash && this.eps[this.active].bhStale && ep.idx !== this.active) ||
-        requestRejected; // one refused request does not move `active` off an endpoint that serves everything else
+        requestRejected || // one refused request does not move `active` off an endpoint that serves everything else
+        (rotated && ep.idx !== 0); // a round-robin write does not move `active`
       // Only the request that saw the current active endpoint fail may move it (a concurrent primary recovery wins).
       if (!pinnedServe && this.active === activeAtStart) this.setActive(ep, ep.idx === 0 ? "primary serving" : `failover from #${this.active}`);
       return res;

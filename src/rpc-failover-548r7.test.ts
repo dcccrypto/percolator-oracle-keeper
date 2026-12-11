@@ -130,8 +130,7 @@ describe("548r7", () => {
     assert.equal(sends[`ok:${P}`] ?? 0, 180, "primary lost sends to a lagging fallback: " + show(sends));
   });
 
-  // Mutant kill for the MED1 idx===0 guard: with the guard deleted a fallback would overturn the floor on its own block
-  // time. needsAgreement would still hide it from sends, so the observable is the floor overturn itself.
+  // D12: no endpoint's own block time overturns a floor; a lying-behind fallback must not reset it.
   it("MED1 guard idx===0: a lying-behind fallback's block time never overturns the floor (no overturn alert, floor not reset)", async () => {
     const { f, net, tick, logs } = mk({ [P]: { slot: 500_000_000 }, [F1]: { slot: 500_000_000 }, [F2]: { slot: 500_000_000 } }, [P, F1, F2], { primaryRetryMs: 1_000 });
     await call(f);
@@ -146,15 +145,4 @@ describe("548r7", () => {
     assert.ok(floor > 500_000_000, "floor was reset down to the liar's slot (~499,996,800): " + floor);
   });
 
-  // Mutant kill for the needsAgreement guard: an endpoint flagged needsAgreement stays send-less even with a fresh block time.
-  it("needsAgreement guard: a flagged endpoint with a fresh block time is not confirmed for sends until a peer agrees", async () => {
-    const { f } = mk({ [P]: { slotFn: head }, [F1]: { slotFn: head } }, [P, F1]);
-    await call(f);
-    const eps = (f as unknown as { eps: Array<{ idx: number; needsAgreement: boolean; verified: boolean; confirmed: boolean; slot: number | null; downUntil: number; slotAt: number }> }).eps;
-    // F1 alone (no peer observation): flag it, force a re-vet, and ask for a write.
-    eps[0].downUntil = Number.MAX_SAFE_INTEGER; eps[0].verified = false; eps[0].slot = null;
-    eps[1].needsAgreement = true; eps[1].verified = false; eps[1].confirmed = false;
-    const r = await call(f, "sendTransaction").then(who, () => "ERR");
-    assert.notEqual(r, `ok:${F1}`, "a needsAgreement endpoint took a send: " + r);
-  });
 });

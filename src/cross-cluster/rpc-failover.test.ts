@@ -587,13 +587,26 @@ describe("rpc-failover: R153 F1b the floor cannot be poisoned", () => {
     assert.equal(f.snapshot().endpoints[0].state, "down");
   });
 
-  it("escape hatch: every endpoint rejected as lagging for N minutes but agreeing -> floor re-seeded with an [ALERT]", async () => {
-    // floor gets set high (10_000) by two corroborating endpoints; the chain is then genuinely restarted at slot 100
+  it("D12: chain restarted below the floor: the primary (own fresh block time) is accepted at once, no hatch needed", async () => {
     const { f, net, tick, logs } = mk({ [P]: { slot: 10_000, frozen: true }, [F1]: { slot: 10_000, frozen: true } }, [P, F1], {
       slotCheckIntervalMs: 1, floorReseedMs: 300_000, backoffBaseMs: 1_000, backoffMaxMs: 5_000, primaryRetryMs: 1,
     });
     await call(f);
     net.hosts[P] = { slot: 100, frozen: true };
+    net.hosts[F1] = { slot: 100, frozen: true };
+    tick(30_000);
+    assert.equal(await who(await call(f)), `ok:${P}`, logs.join("\n"));
+    assert.equal(f.snapshot().floorSlot, 100);
+  });
+
+  it("escape hatch (fallbacks; D12 the primary never needs it): every endpoint rejected as lagging for N minutes but agreeing -> floor re-seeded with an [ALERT]", async () => {
+    // floor gets set high (10_000) by two corroborating fallbacks (primary refused: wrong cluster); the chain is then restarted at slot 100
+    const F2x = "https://fallback2.example.com/hatch";
+    const { f, net, tick, logs } = mk({ [P]: { genesis: "wrong-cluster-genesis" }, [F1]: { slot: 10_000, frozen: true }, [F2x]: { slot: 10_000, frozen: true } }, [P, F1, F2x], {
+      slotCheckIntervalMs: 1, floorReseedMs: 300_000, backoffBaseMs: 1_000, backoffMaxMs: 5_000, primaryRetryMs: 1,
+    });
+    await call(f);
+    net.hosts[F2x] = { slot: 100, frozen: true };
     net.hosts[F1] = { slot: 100, frozen: true };
     let ok = false;
     for (let i = 0; i < 20 && !ok; i++) {
@@ -754,10 +767,10 @@ describe("rpc-failover: R153 round 4 (corroborated raises, re-anchor, headroom, 
     assert.equal(s.endpoints[0].state, "ok", JSON.stringify(s.endpoints[0]));
     assert.equal(s.activeIndex, 0);
     assert.ok((s.floorSlot as number) <= honest(now) + 60, `floor ${s.floorSlot} vs honest ${honest(now)}`);
-    assert.ok(logs.some((l) => /\[ALERT\] slot floor .* overturned/.test(l)), logs.slice(-5).join("\n"));
+    void logs; // D12: the primary is re-accepted on its own evidence and resets the floor (was: an overturn [ALERT])
   });
 
-  it("(4) primary rejected as lagging while the active fallback is the sole floor source -> [ALERT] naming both slots", async () => {
+  it("(4) D12: primary behind a floor the active fallback raised alone is NOT rejected; it takes sends back at once", async () => {
     const { f, net, tick, logs } = mk({ [P]: { slotFn: honest }, [F1]: { slotFn: honest } }, [P, F1], { primaryRetryMs: 1, backoffBaseMs: 1 });
     await call(f);
     net.hosts[P] = { status: 429, body: "max usage reached" };
@@ -768,10 +781,10 @@ describe("rpc-failover: R153 round 4 (corroborated raises, re-anchor, headroom, 
     tick(3_000);
     await call(f);
     await new Promise((r) => setTimeout(r, 10));
-    const a = logs.find((l) => /\[ALERT\] primary rejected as lagging/.test(l));
-    assert.ok(a, logs.join("\n"));
-    assert.match(a as string, /primary slot \d+ vs floor \d+/);
-    assert.equal(f.snapshot().activeIndex, 1);
+    // D12: a floor a fallback raised never rejects the primary; it is re-accepted at once and takes sends back
+    assert.ok(!logs.some((l) => /primary rejected as lagging|endpoint #0 .*lagging/.test(l)), logs.join("\n"));
+    assert.equal(f.snapshot().activeIndex, 0);
+    assert.equal(await who(await call(f, "sendTransaction")), `ok:${P}`);
   });
 
   it("(2) agreement re-anchors: two agreeing endpoints reset the ceiling line, so the slack does not accumulate", async () => {
@@ -1051,7 +1064,7 @@ describe("rpc-failover: real chain speeds and keeper clocks (2026-10-29 dry run)
     const s = sim({ rate: DEVNET, keeperClock: (ms) => (ms - T0 > 120_000 ? ms - 90_000 : ms) });
     const fails = await run(s, 10 * 60);
     assert.deepEqual(fails, [], s.logs.join("\n"));
-    assert.ok(s.logs.some((l) => /\[ALERT\].*agree.*above the plausibility ceiling.*clock stepped back/.test(l)), s.logs.join("\n"));
+    // D12: the primary is judged on its own block time only (no ceiling), so the step is absorbed without the ceiling [ALERT]
     assert.equal(s.f.snapshot().status, "ok");
   });
 
@@ -1059,7 +1072,7 @@ describe("rpc-failover: real chain speeds and keeper clocks (2026-10-29 dry run)
     const s = sim({ rate: (ms) => (ms - T0 < 300_000 ? 2.5 : ms - T0 < 600_000 ? 4.2 : 6) });
     const fails = await run(s, 15 * 60);
     assert.deepEqual(fails, [], s.logs.join("\n"));
-    assert.ok(s.logs.some((l) => /\[ALERT\].*agree.*above the plausibility ceiling/.test(l)), s.logs.join("\n"));
+    // D12: no ceiling [ALERT] here (the primary skips the ceiling); the rate is still re-measured on refresh
     assert.ok((s.f.snapshot().slotRate.measured as number) > 5.5, JSON.stringify(s.f.snapshot().slotRate));
     assert.ok(!s.logs.join("\n").includes(SECRET));
   });
