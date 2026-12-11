@@ -167,6 +167,19 @@ export KEEPER_PUSH_DEPTH="${KEEPER_PUSH_DEPTH:-on}"
 export KEEPER_V22_LIQUIDATE_MATCH_VAULT_LP=on
 export KEEPER_V22_ADL_WIND_DOWN=on
 export KEEPER_V22_TICK_INGEST=off
+# J1 held mark (#545, D6/D8). Read at boot only: a change needs a restart.
+#   KEEPER_HELD_MARK_WITHHOLD        on   off/0/false = J1 off: held / clamped / frozen marks are re-pushed as before (and no HELD flag)
+#   KEEPER_FROZEN_SOURCE_WITHHOLD_MS unset = ALERT_SOURCE_FROZEN_MS (2 h); 0 disables only the frozen-source withhold
+#   ALERT_MARK_HELD_CRITICAL_MS      CROSS_CLUSTER_SUSTAINED_RELOCATION_MS (300000) + 60000: a hold past this alerts critical
+#   ALERT_FROZEN_HELD_CRITICAL_MS    1800000: a frozen-source withhold past this alerts critical
+#   KEEPER_V22_PUSH_HELD_FLAG        off  D8: clamp-edge pushes carry PushAuthMark's HELD flag byte (opens stay refused 150 slots after
+#                                         the last unheld push). Turn on ONLY after the devnet wrapper accepts the 36/45-byte form
+#                                         (prog#838 D8, and >= e44d73ee for OracleStaleOpen): an older wrapper refuses every flagged push.
+#                                         Order: wrapper with #838 live -> probe passes (/health pushHeldFlag.probe=supported) -> flag on.
+#                                         D8a: with the flag on HELD is always sent; the probe (boot + every KEEPER_V22_HELD_PROBE_MS) only
+#                                         alerts. A HELD push the wrapper refuses (InvalidInstructionData) goes out unheld, critical alert.
+export KEEPER_HELD_MARK_WITHHOLD="${KEEPER_HELD_MARK_WITHHOLD:-on}"
+export KEEPER_V22_PUSH_HELD_FLAG="${KEEPER_V22_PUSH_HELD_FLAG:-off}"
 
 if [[ "$MODE" == "dry" ]]; then
   export DRY_RUN=true KEEPER_V22_DRY_RUN=on

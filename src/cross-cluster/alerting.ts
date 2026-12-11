@@ -67,6 +67,9 @@ export type AlertKind =
   | "zero-pushes"
   | "market-no-push"
   | "mark-lagging"
+  | "mark-held"
+  | "held-flag-unsupported"
+  | "urgent-aged"
   | "source-frozen"
   | "market-unregistered"
   | "depth-cap-zero"
@@ -161,6 +164,13 @@ export interface AlertThresholds {
    */
   sourceDeadMs: number;
   /**
+   * D6: ms a breaker HOLD may be withheld before mark-held turns critical. Default = sustainedRelocationMs (the K-3 snap,
+   * 300 s) + 60 s: a hold the snap should have ended by now is stuck. Strictly greater-than.
+   */
+  markHeldCriticalMs: number;
+  /** D6: ms a FROZEN-SOURCE withhold may last before mark-held turns critical (default 30 min). */
+  frozenHeldCriticalMs: number;
+  /**
    * #174: ms a constant-product market may keep sending NO depth while KEEPER_PUSH_DEPTH is on (unreadable reserve / no SOL-USD rate this
    * cycle) before depth-unavailable fires. Each hour without a reading halves the on-chain sticky depth cap.
    */
@@ -188,6 +198,8 @@ export const DEFAULT_THRESHOLDS: AlertThresholds = {
   markLagPct: 10,
   sourceFrozenMs: 2 * 3_600_000,
   sourceDeadMs: 6 * 3_600_000,
+  markHeldCriticalMs: 300_000 + 60_000,
+  frozenHeldCriticalMs: 30 * 60_000,
   depthAbsentMs: 30 * 60_000,
   bandPinExpirySlots: 4_500,
 };
@@ -202,6 +214,14 @@ function envInt(env: Env, name: string, fallback: number): number {
     throw new Error(`${name}="${raw}" must be a positive integer`);
   }
   return n;
+}
+
+/** D6: sustainedRelocationMs (CROSS_CLUSTER_SUSTAINED_RELOCATION_MS, default 300 s; 0 = snap off -> default) + 60 s. */
+function defaultMarkHeldCriticalMs(env: Env): number {
+  const raw = env["CROSS_CLUSTER_SUSTAINED_RELOCATION_MS"];
+  const n = raw === undefined || raw.trim() === "" ? NaN : Number(raw);
+  const relocation = Number.isInteger(n) && n > 0 ? n : 300_000;
+  return relocation + 60_000;
 }
 
 /** Thresholds from env (ALERT_*), falling back to DEFAULT_THRESHOLDS. Throws on garbage. */
@@ -222,6 +242,8 @@ export function thresholdsFromEnv(env: Env): AlertThresholds {
     markLagPct: envInt(env, "ALERT_MARK_LAG_PCT", DEFAULT_THRESHOLDS.markLagPct),
     sourceFrozenMs: envInt(env, "ALERT_SOURCE_FROZEN_MS", DEFAULT_THRESHOLDS.sourceFrozenMs),
     sourceDeadMs: envInt(env, "ALERT_SOURCE_DEAD_MS", DEFAULT_THRESHOLDS.sourceDeadMs),
+    markHeldCriticalMs: envInt(env, "ALERT_MARK_HELD_CRITICAL_MS", defaultMarkHeldCriticalMs(env)),
+    frozenHeldCriticalMs: envInt(env, "ALERT_FROZEN_HELD_CRITICAL_MS", DEFAULT_THRESHOLDS.frozenHeldCriticalMs),
     depthAbsentMs: envInt(env, "ALERT_DEPTH_ABSENT_MS", DEFAULT_THRESHOLDS.depthAbsentMs),
     bandPinExpirySlots: envInt(env, "ALERT_BAND_PIN_EXPIRY_SLOTS", DEFAULT_THRESHOLDS.bandPinExpirySlots),
   };
@@ -560,9 +582,24 @@ export interface MarketPushSample {
   unregistered?: boolean;
   /** #174: unix ms since which this market (depth push on, constant-product venue) has sent no depth; null = it sent one / none expected. */
   depthAbsentSince?: number | null;
+  /**
+   * J1: the keeper is withholding this market's push on purpose (held-mark-guard.ts: breaker hold / clamp, frozen source)
+   * since `since` (unix ms). Absent / null = not withheld.
+   */
+  heldMark?: { reason: string; since: number } | null;
 }
 
-export type MarketPushStatus = "ok" | "no-push" | "mark-lagging" | "source-frozen" | "unregistered";
+/** D6: has a withheld mark been held long enough to be critical? hold: > markHeldCriticalMs; frozen source: >= frozenHeldCriticalMs. */
+export function heldMarkIsCritical(
+  held: { reason: string; since: number },
+  nowMs: number,
+  t: Pick<AlertThresholds, "markHeldCriticalMs" | "frozenHeldCriticalMs">,
+): boolean {
+  const heldMs = nowMs - held.since;
+  return held.reason === "source-frozen" ? heldMs >= t.frozenHeldCriticalMs : heldMs > t.markHeldCriticalMs;
+}
+
+export type MarketPushStatus = "ok" | "no-push" | "mark-held" | "mark-lagging" | "source-frozen" | "unregistered";
 
 /**
  * Per-market verdict for /health and the alert set. Pure. "no-push" outranks
@@ -596,7 +633,24 @@ export function evaluateMarketPush(
   }
   const active: Alert[] = [];
   let status: MarketPushStatus = "ok";
-  if (s.noPushCycles >= t.marketNoPushCycles) {
+  if (s.heldMark) {
+    // J1: a deliberate withhold is not the "frozen while the rest of the board pushes" outage below. The chain refuses
+    // opens 150 slots after the last landed push (#831) and keeps every exit open, so this is a warn; D6: critical once
+    // the hold outlasts the K-3 snap + 60 s (hold) or 30 min (frozen source). The mark-lagging and source-frozen alerts
+    // below still fire on their own thresholds.
+    status = "mark-held";
+    const heldS = Math.max(0, Math.floor((nowMs - s.heldMark.since) / 1000));
+    active.push({
+      kind: "mark-held",
+      severity: heldMarkIsCritical(s.heldMark, nowMs, t) ? "critical" : "warn",
+      subject: s.label,
+      message:
+        `price push withheld for ${heldS}s (${s.heldMark.reason}): the keeper will not re-publish a mark it is holding away from the source. ` +
+        "Opens are refused on chain once the mark is 150 slots old; reduces, closes, withdrawals and liquidations stay open. " +
+        "The first push of the source price re-opens the market",
+      data: { market: s.market, reason: s.heldMark.reason, heldSince: s.heldMark.since, noPushCycles: s.noPushCycles },
+    });
+  } else if (s.noPushCycles >= t.marketNoPushCycles) {
     status = "no-push";
     const ago = s.lastPushAt === null ? "never since keeper boot" : `${Math.floor((nowMs - s.lastPushAt) / 1000)}s ago`;
     active.push({
@@ -633,7 +687,9 @@ export function evaluateMarketPush(
       subject: s.label,
       message:
         `the pool price has not changed for ${mins} min — the pool may be dead or its active bin never moves; ` +
-        "the keeper keeps republishing it as a fresh mark",
+        (s.heldMark?.reason === "source-frozen"
+          ? "the keeper has stopped pushing it (J1), so opens are refused on chain and exits stay open"
+          : "the keeper keeps republishing it as a fresh mark"),
       data: { market: s.market, unchangedMinutes: mins },
     });
   }

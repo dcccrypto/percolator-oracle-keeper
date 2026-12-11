@@ -114,3 +114,20 @@ export function encodePushAuthMarkDexMode(args: PushAuthMarkArgs): Uint8Array {
   out[PUSH_AUTH_MARK_LEN] = 2;
   return out; // bytes 36..44 stay zero
 }
+
+/** D8: PushAuthMark's trailing flag byte value for HELD (0 = not held, which the keeper never sends: it omits the byte). */
+export const PUSH_AUTH_MARK_HELD = 1;
+
+/**
+ * D8 (prog#838): append the HELD flag byte to a 35 B or 44 B PushAuthMark body (-> 36 B / 45 B). The wrapper then writes
+ * the mark as usual but does not advance `last_good_oracle_slot`. Any other input length is a bug and throws.
+ */
+export function withHeldFlag(data: Uint8Array): Uint8Array {
+  if (data.length !== PUSH_AUTH_MARK_LEN && data.length !== PUSH_AUTH_MARK_WITH_DEPTH_LEN) {
+    throw new RangeError(`withHeldFlag: PushAuthMark body must be ${PUSH_AUTH_MARK_LEN} or ${PUSH_AUTH_MARK_WITH_DEPTH_LEN} bytes, got ${data.length}`);
+  }
+  const out = new Uint8Array(data.length + 1);
+  out.set(data, 0);
+  out[data.length] = PUSH_AUTH_MARK_HELD;
+  return out;
+}
