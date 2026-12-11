@@ -164,14 +164,14 @@ describe("548r8 (D12): primary judged on its own evidence only", () => {
     const base = await noFailoverShare([{ host: RL, secs: PH1 }, { host: { slotFn: head }, secs: 1_800 }]);
     assert.equal(ph2[`ok:${P}`] ?? 0, base, `primary share after recovery != no-failover share ${base}: ` + tally(ph2));
   });
-  it("fresh2 S1: dead primary, honest F1 429-ing 6 min while liar-ahead F2 re-seeds the floor; F1 back: the liar does not hold the sends (round-robin)", async () => {
+  it("fresh2 S1: dead primary, honest F1 429-ing 30 min while liar-ahead F2 re-seeds the floor; F1 back: the liar does not hold the sends (round-robin)", async () => {
     const { f, net, tick } = mk({ [P]: { slotFn: head }, [F1]: { slotFn: head }, [F2]: { slotFn: head } }, [P, F1, F2], { primaryRetryMs: 1_000 });
     await call(f);
     net.hosts[P] = { throwNet: true };
     net.hosts[F2] = { ...liarAhead };
     const ph1: Record<string, number> = {}, ph2: Record<string, number> = {};
     net.hosts[F1] = RL;
-    await run(f, tick, 360, ph1);
+    await run(f, tick, PH1, ph1);
     net.hosts[F1] = { slotFn: head };
     await run(f, tick, 1_800, ph2);
     const honest = ph2[`ok:${F1}`] ?? 0;
@@ -181,7 +181,7 @@ describe("548r8 (D12): primary judged on its own evidence only", () => {
     net.hosts[P] = { slotFn: head };
     const ph3: Record<string, number> = {};
     await run(f, tick, 600, ph3);
-    const base = await noFailoverShare([{ host: { throwNet: true }, secs: 360 + 1_800 }, { host: { slotFn: head }, secs: 600 }]);
+    const base = await noFailoverShare([{ host: { throwNet: true }, secs: PH1 + 1_800 }, { host: { slotFn: head }, secs: 600 }]);
     assert.equal(ph3[`ok:${P}`] ?? 0, base, `recovered primary share != no-failover share ${base} (its own backoff only): ` + tally(ph3));
   });
   it("r7 A2: honest primary + honestly lagging fallback (120 slots behind): primary 180/180 (== no failover)", async () => {
