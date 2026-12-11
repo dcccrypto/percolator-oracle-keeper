@@ -207,9 +207,11 @@ The keeper sends none of tags 74, 120, 121 or 122 and reads no G9 allowlist acco
 
 ### HELD flag rollout (J1 / D8, keeper#545 + prog#838)
 
-1. Deploy a wrapper that carries prog#838 (PushAuthMark HELD byte, and OracleStaleOpen >= e44d73ee). Devnet `5NGgnU2j` on 74fdf1a4 does not.
+1. Deploy a wrapper that carries prog#838 (PushAuthMark HELD byte, and OracleStaleOpen >= e44d73ee). Devnet `5NGgnU2j` is on 4e849bcf (upgraded 11 Dec 04:28:45Z, sig 2gr2JxXn...), which does NOT carry prog#838: HELD needs a wrapper with prog#838, and that is not on devnet yet. Until it is, leave `KEEPER_V22_PUSH_HELD_FLAG` off.
 2. Check it: simulate one 36 B tag-63 HELD PushAuthMark against a live market (the keeper's probe does exactly this at boot with the flag on; /health `pushHeldFlag.probe` must read `supported`).
 3. Only then set `KEEPER_V22_PUSH_HELD_FLAG=on` and restart. If the wrapper refuses HELD anyway, each refused push is re-sent unheld (pushes keep landing) and a critical alert fires: roll the wrapper forward or set the flag back off.
+
+**What merging keeper#545 turns on.** `KEEPER_HELD_MARK_WITHHOLD` defaults **on** (held-mark-guard.ts:174-177), so the D6 withhold is live from the keeper rollout itself, independent of the HELD flag and of the wrapper: a circuit-breaker hold or a frozen source is no longer re-pushed (the on-chain mark ages into the wrapper's open bound, exits stay open) and a new clamp edge is pushed once. The HELD flag stays off until step 3. Deployer order: (1) wrapper with prog#838 on the target cluster, (2) probe reads `supported` (/health `pushHeldFlag.probe`), (3) `KEEPER_V22_PUSH_HELD_FLAG=on`. To roll the withhold back without a code change set `KEEPER_HELD_MARK_WITHHOLD=off`. The stale-resolve urgency that forces an unheld push is read per asset (each asset's own profile `last_good_oracle_slot`, as the wrapper's resolve maturity does), so a stale non-base asset is not missed.
 
 Residuals (accepted, not fixed here): an urgent stale-resolve deadline re-pushes a held or frozen value UNHELD once, which re-arms opens for 150 slots; a keeper restart re-seeds the breaker band and held state from chain (no persistence), so a clamp in progress restarts from the on-chain mark; the frozen-source marker can be kept "live" by dust swaps on the source pool.
 

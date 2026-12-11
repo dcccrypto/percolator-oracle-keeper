@@ -59,7 +59,7 @@ import {
   recordPostPushReads,
 } from "./depth-bracketing.ts";
 import { getMarketAccrual, laggingAssets, multiAssetKey, priceUnitsOfRegistry, pruneMarketAccrual } from "./multi-asset.ts";
-import { DEADLINE_FRESH_MS, getOnChainTokenPriceUsd, getPushDeadline, isKnownTerminal, markTerminal, prunePushDeadlines, refreshPushDeadlines } from "./push-deadline.ts";
+import { DEADLINE_FRESH_MS, getOnChainTokenPriceUsd, getPushDeadline, isKnownTerminal, markTerminal, prunePushDeadlines, refreshPushDeadlines, staleUrgentFor } from "./push-deadline.ts";
 import type { PushDeadline } from "./push-deadline.ts";
 import { PushGate, pushGateConfigFromEnv, lazySlotReadEnabled, pushGateDepthEnabled, pushGateDepthMoveBps, gateDepthE6 } from "./push-gate.ts";
 import { mainnetStreamStats } from "./mainnet-stream.ts";
@@ -1794,7 +1794,7 @@ async function runCycle(
       nowMs: smoothNowMs,
       frozenWithholdMs: frozenSourceWithholdMs(),
       deadlineUrgent: deadline?.urgent === true,
-      staleDeadlineUrgent: deadline?.staleUrgent === true,
+      staleDeadlineUrgent: staleUrgentFor(deadline, entry.assetIndex ?? 0),
     });
     if (held.withhold && held.reason !== null) {
       stat.heldMark = { reason: held.reason, since: stat.heldMark?.since ?? smoothNowMs };

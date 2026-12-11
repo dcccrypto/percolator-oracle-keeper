@@ -34,12 +34,15 @@
 import { PublicKey } from "@solana/web3.js";
 import type { Connection } from "@solana/web3.js";
 import { decodeTerminalState, marketMode, staleResolveWindow } from "./market-state.ts";
-import { detectLayout, engineSlotBase, v22LayerFor } from "./market-layout.ts";
+import { assetSlotsOff, detectLayout, engineSlotBase, v22LayerFor } from "./market-layout.ts";
+import { parseAssetOracleProfileV17 } from "@percolatorct/sdk";
 import { decodeMarketRefreshState } from "./positioned-refresh.ts";
 import { parsePushAuthMarkGenerationFields } from "./auth-mark-pusher.ts";
 
 const LIFECYCLE_ACTIVE = 2;
 const LIFECYCLE_DRAIN_ONLY = 3;
+// oracle_mode values with a price-managed profile (wrapper ORACLE_MODE_HYBRID_AFTER_HOURS / EWMA_MARK / AUTH_MARK).
+const PRICE_MANAGED_MODES = new Set([1, 2, 3]);
 
 /**
  * A deadline is "close" once HALF of its budget is gone. Half, not a small margin: the keeper needs several push and
@@ -72,6 +75,13 @@ export interface PushDeadline {
    * well, so pin urgency alone never drops HELD (held-mark-guard.ts). Absent = false.
    */
   staleUrgent?: boolean;
+  /**
+   * J1 r6 (F3): `staleUrgent` PER ASSET, index = asset slot. The wrapper's resolve maturity is global OR per profile
+   * (v16_program.rs global_or_profile_resolve_matured_at_slot: cfg matured, or a price-managed profile whose own
+   * `last_good_oracle_slot` is `permissionless_resolve_stale_slots` old), so a non-base asset can be near maturity while
+   * asset 0 / cfg is fresh. Read it with `staleUrgentFor`. Absent = use `staleUrgent`.
+   */
+  staleUrgentByAsset?: boolean[];
   /** Why `urgent` (for the log line and /health); null when not urgent. */
   urgentReason: string | null;
 }
@@ -117,6 +127,45 @@ export function decodeBandPins(d: Uint8Array, readSlot: bigint): Array<NonNullab
   return out.sort((a, b) => (a.remaining < b.remaining ? -1 : a.remaining > b.remaining ? 1 : 0));
 }
 
+/**
+ * Per-asset stale urgency, mirroring `global_or_profile_resolve_matured_at_slot`: cfg window close, OR the asset's own
+ * price-managed profile (`last_good_oracle_slot != 0`) past half of `permissionless_resolve_stale_slots`.
+ */
+function staleUrgentByAssetOf(d: Uint8Array, readSlot: bigint, staleSlots: bigint, cfgUrgent: boolean): boolean[] | undefined {
+  try {
+    const det = detectLayout(d);
+    if (!det.known) return undefined;
+    const off = assetSlotsOff(det.layout);
+    const out: boolean[] = [];
+    for (let i = 0; i < det.slots; i++) {
+      const lifecycle = decodeMarketRefreshState(d, i).lifecycle;
+      if (lifecycle !== LIFECYCLE_ACTIVE && lifecycle !== LIFECYCLE_DRAIN_ONLY) {
+        out.push(false);
+        continue;
+      }
+      let urgent = cfgUrgent;
+      if (!urgent && staleSlots > 0n) {
+        const p = parseAssetOracleProfileV17(d, off + i * det.layout.slotStride);
+        if (PRICE_MANAGED_MODES.has(p.oracleMode) && p.lastGoodOracleSlot !== 0n) {
+          const elapsed = readSlot > p.lastGoodOracleSlot ? readSlot - p.lastGoodOracleSlot : 0n;
+          urgent = closeTo(elapsed >= staleSlots ? 0n : staleSlots - elapsed, staleSlots);
+        }
+      }
+      out.push(urgent);
+    }
+    return out;
+  } catch {
+    return undefined; // short / odd account: fall back to the cfg-level flag
+  }
+}
+
+/** The stale-resolve urgency of ONE asset (falls back to the market-level flag when the per-asset read is absent). */
+export function staleUrgentFor(dl: PushDeadline | undefined | null, assetIndex: number): boolean {
+  if (!dl) return false;
+  const v = dl.staleUrgentByAsset?.[assetIndex];
+  return v === undefined ? dl.staleUrgent === true : v;
+}
+
 /** Where a market stands against its fail-closed deadlines at `readSlot`. null = not a wrapper market this keeper decodes. */
 export function pushDeadlineOf(d: Uint8Array, readSlot: bigint): PushDeadline | null {
   const t = decodeTerminalState(d);
@@ -133,13 +182,19 @@ export function pushDeadlineOf(d: Uint8Array, readSlot: bigint): PushDeadline | 
   }
   const reasons: string[] = [];
   const staleUrgent = stale !== null && closeTo(stale.remaining, stale.staleSlots);
+  const staleUrgentByAsset = stale ? staleUrgentByAssetOf(d, readSlot, stale.staleSlots, staleUrgent) : undefined;
+  const anyAssetStaleUrgent = staleUrgentByAsset?.some((u) => u) === true;
   if (stale && staleUrgent) {
     reasons.push(stale.matured ? `stale-resolve window MATURED (oracle ${readSlot - stale.lastGoodOracleSlot} slots old)` : `stale-resolve window ${stale.remaining}/${stale.staleSlots} slots left`);
   }
   if (pin && closeTo(pin.remaining, pin.maxPinSlots)) {
     reasons.push(pin.expired ? `band pin EXPIRED on asset ${pin.assetIndex} (${pin.durationSlots} > ${pin.maxPinSlots} slots)` : `band pin on asset ${pin.assetIndex} ${pin.remaining}/${pin.maxPinSlots} slots left`);
   }
-  return { terminal: null, readSlot, stale, pin, urgent: reasons.length > 0, staleUrgent, urgentReason: reasons.length > 0 ? reasons.join("; ") : null };
+  if (stale && !staleUrgent && anyAssetStaleUrgent) {
+    const a = staleUrgentByAsset!.findIndex((u) => u);
+    reasons.push(`asset ${a} stale-resolve window past half (own profile last_good_oracle_slot)`);
+  }
+  return { terminal: null, readSlot, stale, pin, urgent: reasons.length > 0, staleUrgent, ...(staleUrgentByAsset ? { staleUrgentByAsset } : {}), urgentReason: reasons.length > 0 ? reasons.join("; ") : null };
 }
 
 // ── Per-market cache ────────────────────────────────────────────────────────────────────────────────────────────────

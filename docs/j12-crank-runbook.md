@@ -37,3 +37,10 @@ Why 25 slots: with commit on push the lag is 0; the fallback (clock keeper woken
 
 ## Measured on devnet
 Numbers, build tags and raw files: `~/jobs-1209/job12-REPORT.md` (section "Round 3"). This runbook does not repeat them, so it cannot go stale against the build.
+
+## J1 held-mark withhold: what the keeper rollout turns on (keeper#545)
+
+- `KEEPER_HELD_MARK_WITHHOLD` defaults on (`held-mark-guard.ts` 174-177). Deploying a keeper with #545 starts the D6 withhold at once: holds and frozen sources are not re-pushed, a new clamp edge is pushed once. No wrapper change is needed for this part.
+- `KEEPER_V22_PUSH_HELD_FLAG` stays off until the wrapper carries prog#838. Order: wrapper with #838 -> /health `pushHeldFlag.probe` = `supported` -> set the flag on and restart. Devnet is on 4e849bcf (no #838) as of 11 Dec.
+- Roll back the withhold: `KEEPER_HELD_MARK_WITHHOLD=off` and restart (read at boot).
+- Stale-resolve urgency (the only thing that forces an unheld push) is evaluated per asset from each asset's own profile `last_good_oracle_slot`.
