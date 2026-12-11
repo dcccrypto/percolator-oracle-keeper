@@ -26,6 +26,7 @@ import { createMarkSmoother } from "./mark-smoother.ts";
 import type { MarkSmoother } from "./mark-smoother.ts";
 import { createTickPublisher, type TickPublisher, type TickInput } from "./tick-publisher.ts";
 import { checkCircuitBreaker, markGap, recordMarkInForce } from "../circuit-breaker.ts";
+import { freshHeldProbeState, heldFlagEffective, heldProbeAlerts, heldProbeDue, heldProbeHealth, parseHeldProbeMs, runHeldProbe, type HeldProbeState } from "./held-flag-probe.ts";
 import { heldMarkDecision, heldMarkMessage, heldMarkWithholdEnabled, parseFrozenSourceWithholdMs, pushHeldFlagEnabled, type HeldMarkDecision, type HeldMarkInput, type HeldMarkReason } from "./held-mark-guard.ts";
 import type { CircuitBreakerState } from "../circuit-breaker.ts";
 import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState, reconcilePushOutcomes, pushEvidence, statusReadIssuedWithin, lastStatusReadCoverCutoffMs, PUSH_STATUS_MIN_AGE_MS } from "./auth-mark-pusher.ts";
@@ -869,6 +870,8 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
       ...(Object.keys(rpcFailover.fields).length > 0 ? { rpcStatus: rpcFailover.degraded ? "rpc-degraded" : "ok" } : {}),
       ...(restarts ? { restartLoop: restarts.escalated } : {}),
       ...(pushSendFanout ? { pushSendFanout } : {}),
+      // r3: present only with KEEPER_V22_PUSH_HELD_FLAG on (probe status; heldActive = HELD actually sent).
+      ...(PUSH_HELD_FLAG ? { pushHeldFlag: heldProbeHealth(PUSH_HELD_FLAG, heldProbe, nowMs) } : {}),
       lastSuccessfulPushAgo:
         state.lastSuccessfulPushAt !== null
           ? `${Math.floor((Date.now() - state.lastSuccessfulPushAt) / 1000)}s`
@@ -1147,14 +1150,36 @@ if (!HELD_MARK_WITHHOLD) {
  */
 const PUSH_HELD_FLAG = pushHeldFlagEnabled(process.env.KEEPER_V22_PUSH_HELD_FLAG);
 if (PUSH_HELD_FLAG && HELD_MARK_WITHHOLD) {
-  console.log("[keeper] KEEPER_V22_PUSH_HELD_FLAG=on: clamp-edge pushes carry the HELD flag (D8; needs the D8 wrapper)");
+  console.log("[keeper] KEEPER_V22_PUSH_HELD_FLAG=on: clamp-edge pushes carry the HELD flag once the wrapper probe confirms D8 (held-flag-probe.ts)");
+}
+/** r3: the wrapper HELD probe (held-flag-probe.ts). Runs only with KEEPER_V22_PUSH_HELD_FLAG on. */
+const HELD_PROBE_MS = parseHeldProbeMs(process.env.KEEPER_V22_HELD_PROBE_MS);
+const heldProbe: HeldProbeState = freshHeldProbeState();
+/** Test seam: the probe state the loop decides with. */
+export function heldProbeStateForTest(): HeldProbeState {
+  return heldProbe;
+}
+/** Boot + periodic probe (simulate only). Never throws; bounded so it cannot stall the loop. */
+export async function maybeRunHeldProbe(devnetConn: Connection, keeper: Keypair, registry: Registry, terminal: ReadonlySet<string>, nowMs: number = Date.now()): Promise<void> {
+  if (!heldProbeDue(PUSH_HELD_FLAG, heldProbe, nowMs, HELD_PROBE_MS)) return;
+  const candidates = registry.markets.filter((m) => !terminal.has(m.marketAddress)).map((m) => ({ marketAddress: m.marketAddress, assetIndex: 0 }));
+  await Promise.race([
+    runHeldProbe(devnetConn, keeper, candidates, heldProbe, nowMs),
+    new Promise<void>((r) => setTimeout(r, 10_000)),
+  ]);
+  try {
+    await getAlertSink().reconcile("held-probe", heldProbeAlerts(PUSH_HELD_FLAG, heldProbe));
+  } catch (err) {
+    console.error(`[keeper] held probe alert failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 /**
  * D8 runCycle seam: the held-mark decision exactly as runCycle makes it, with the boot-time switches
  * (KEEPER_HELD_MARK_WITHHOLD, KEEPER_V22_PUSH_HELD_FLAG). Exported for the loop-wiring test.
  */
 export function loopHeldMarkDecision(i: Omit<HeldMarkInput, "enabled" | "heldFlag">): HeldMarkDecision {
-  return heldMarkDecision({ ...i, enabled: HELD_MARK_WITHHOLD, heldFlag: PUSH_HELD_FLAG });
+  // r3 rollout safety: HELD only after the wrapper probe saw the 36 B form accepted (held-flag-probe.ts).
+  return heldMarkDecision({ ...i, enabled: HELD_MARK_WITHHOLD, heldFlag: heldFlagEffective(PUSH_HELD_FLAG, heldProbe) });
 }
 /** D8 runCycle seam: the push-item fields a decision adds (only `held: true` for a HELD push; nothing otherwise = today's item). */
 export function heldPushFields(d: Pick<HeldMarkDecision, "pushHeld">): { held?: true } {
@@ -1733,7 +1758,7 @@ async function runCycle(
     // J1/D6: a hold (unchanged value) or a frozen source is NOT pushed; a new clamp band edge is pushed once (held-mark-guard.ts). The breaker bookkeeping above is
     // committed exactly as for a push that did not land (trip accounting now, baseline never), so the value logic, the
     // gap episode and the K-3 snap behave as before; only the send is skipped, and the on-chain mark ages into #831's
-    // open bound. A fail-closed deadline that is close (push-deadline.ts urgent) forces the push.
+    // open bound. Only a close STALE-RESOLVE deadline (push-deadline.ts staleUrgent) forces an unheld push; pin urgency does not.
     const deadline = getPushDeadline(entry.marketAddress, smoothNowMs, DEADLINE_FRESH_MS);
     const held = loopHeldMarkDecision({
       smoothedUsd: priceUsd,
@@ -1744,6 +1769,7 @@ async function runCycle(
       nowMs: smoothNowMs,
       frozenWithholdMs: frozenSourceWithholdMs(),
       deadlineUrgent: deadline?.urgent === true,
+      staleDeadlineUrgent: deadline?.staleUrgent === true,
     });
     if (held.withhold && held.reason !== null) {
       stat.heldMark = { reason: held.reason, since: stat.heldMark?.since ?? smoothNowMs };
@@ -1755,7 +1781,7 @@ async function runCycle(
     if (held.reason === "clamp") {
       console.log(`[loop] ${entry.label}: breaker band edge ${acceptedUsd} differs from the last pushed ${currentCircuitBreakerState.lastPrice} — pushing it once (D6)${held.pushHeld ? " with the HELD flag (D8)" : ""}`);
       // D8: a HELD push does not advance the on-chain stale clock, so keep the fail-closed deadline read fresh for the
-      // next cycle's urgent check (an urgent clamp push goes out unheld).
+      // next cycle's stale-urgent check (a stale-urgent clamp push goes out unheld; pin urgency keeps HELD).
       if (held.pushHeld && deadline === undefined) heldDeadlineReads.add(entry.marketAddress);
     }
     if (held.urgentOverride) {
@@ -2389,6 +2415,7 @@ export async function startKeeperLoop(
       // D2a: race the cycle against a timeout so a black-holed RPC call can't
       // stall the loop silently forever — see timeoutAfter()'s doc comment
       // for exactly what this does and does not guarantee.
+      await maybeRunHeldProbe(devnetConn, keeper, registry, state.terminalMarkets);
       await Promise.race([
         runCycle(mainnetConn, devnetConn, keeper, registry, decimalsCache, state, config),
         timeoutAfter(cycleTimeoutMs),

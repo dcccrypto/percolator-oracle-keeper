@@ -93,10 +93,10 @@ describe("D8 decision: which pushes carry HELD", () => {
     const off = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 100, heldFlag: false }));
     assert.deepEqual(off, d);
   });
-  it("an urgent fail-closed deadline: the clamp edge goes out UNHELD (it must advance the stale clock)", () => {
-    const d = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 100, heldFlag: true, deadlineUrgent: true }));
+  it("an urgent stale-resolve deadline: the clamp edge goes out UNHELD (it must advance the stale clock)", () => {
+    const d = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 100, heldFlag: true, deadlineUrgent: true, staleDeadlineUrgent: true }));
     assert.deepEqual(d, { withhold: false, reason: "clamp", urgentOverride: true, pushHeld: false });
-    const hold = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 70, heldFlag: true, deadlineUrgent: true }));
+    const hold = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 70, heldFlag: true, deadlineUrgent: true, staleDeadlineUrgent: true }));
     assert.deepEqual(hold, { withhold: false, reason: "hold", urgentOverride: true, pushHeld: false });
   });
   it("a hold and a frozen source stay withheld with the flag on (not re-pushed HELD)", () => {

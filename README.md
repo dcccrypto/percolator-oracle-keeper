@@ -201,8 +201,17 @@ The keeper sends none of tags 74, 120, 121 or 122 and reads no G9 allowlist acco
 | `KEEPER_FROZEN_SOURCE_WITHHOLD_MS` | `ALERT_SOURCE_FROZEN_MS` (2 h) | J1: a source with no sign of life (its update marker, else its raw price) for this long is withheld. `0` disables only this rule; garbage fails boot |
 | `ALERT_MARK_HELD_CRITICAL_MS` | relocation + 60000 (360000) | J1: a withheld hold / clamp older than this alerts `critical` (`CROSS_CLUSTER_SUSTAINED_RELOCATION_MS` + 60 s) |
 | `ALERT_FROZEN_HELD_CRITICAL_MS` | 1800000 | J1: a frozen-source withhold older than this alerts `critical` |
-| `KEEPER_V22_PUSH_HELD_FLAG` | off | D8 (prog#838): every pushed clamp edge carries PushAuthMark's trailing HELD flag byte (36 B / 45 B): the mark steps (exits and liquidations price at the edge) but the wrapper does not advance `last_good_oracle_slot`, so opens are refused from 150 slots after the last UNHELD push however many edges follow. Holds and frozen sources stay withheld; a push forced by an urgent fail-closed deadline is sent UNHELD (it must advance the stale clock). Turn on only after the devnet wrapper accepts the flag: an older wrapper refuses every flagged push (InvalidInstructionData) |
+| `KEEPER_V22_PUSH_HELD_FLAG` | off | D8 (prog#838): every pushed clamp edge carries PushAuthMark's trailing HELD flag byte (36 B / 45 B): the mark steps (exits and liquidations price at the edge) but the wrapper does not advance `last_good_oracle_slot`, so opens are refused from 150 slots after the last UNHELD push however many edges follow. Holds and frozen sources stay withheld. Only an urgent STALE-RESOLVE deadline sends a push UNHELD (it must advance the stale clock); band-pin urgency keeps HELD and keeps holds withheld. HELD is sent only after the wrapper probe (below) saw the 36 B form accepted; until then, and whenever the probe says refused/unknown, clamp edges go out unheld (D6), /health `pushHeldFlag` shows it and a `held-flag-unsupported` alert fires (critical when refused) |
+| `KEEPER_V22_HELD_PROBE_MS` | 600000 | With `KEEPER_V22_PUSH_HELD_FLAG` on: how often the keeper re-checks wrapper HELD support. The probe SIMULATES one 36 B tag-63 HELD push and its 35 B twin (re-publishing the on-chain mark) and never sends. Min 10000 |
 | `VAULT_LP_LONE_CRANK` | on | `off` suppresses the lone vault-LP crank after every landed push (works without `KEEPER_V22`) |
+
+### HELD flag rollout (J1 / D8, keeper#545 + prog#838)
+
+1. Deploy a wrapper that carries prog#838 (PushAuthMark HELD byte, and OracleStaleOpen >= e44d73ee). Devnet `5NGgnU2j` on 74fdf1a4 does not.
+2. Check it: simulate one 36 B tag-63 HELD PushAuthMark against a live market (the keeper's probe does exactly this at boot with the flag on; /health `pushHeldFlag.probe` must read `supported`).
+3. Only then set `KEEPER_V22_PUSH_HELD_FLAG=on` and restart. If the probe reads `refused`, the keeper keeps HELD off by itself (pushes keep landing, unheld) and alerts critical: roll the wrapper forward or set the flag back off.
+
+Residuals (accepted, not fixed here): an urgent stale-resolve deadline re-pushes a held or frozen value UNHELD once, which re-arms opens for 150 slots; a keeper restart re-seeds the breaker band and held state from chain (no persistence), so a clamp in progress restarts from the on-chain mark; the frozen-source marker can be kept "live" by dust swaps on the source pool.
 
 **SETTLE_PAIRING.** Engine tag 5 on a portfolio settles only that portfolio, then accrues; a loss is booked at once, counterparties' gains
 only when they are settled. The LP settled alone at a peak strands value. Policy: the round tracks which counterparties ACTUALLY settled

@@ -51,8 +51,10 @@ export interface TraceOptions {
   durationMs: number;
   enabled: boolean;
   frozenWithholdMs: number;
-  /** True while a fail-closed deadline is urgent. Default never. */
+  /** True while a fail-closed deadline is urgent (any kind, e.g. a band pin). Default never. */
   urgentAt?: (tMs: number) => boolean;
+  /** True while the STALE-RESOLVE deadline is urgent (implies urgentAt). Default never. */
+  staleUrgentAt?: (tMs: number) => boolean;
   cycleMs?: number;
   /** D6: the source's update marker at t ms (source-marker.ts); undefined = the adapter exposes none. Default none. */
   markerAt?: (tMs: number) => bigint | undefined;
@@ -96,7 +98,8 @@ export function runTrace(o: TraceOptions): TraceEvent[] {
       sourceUnchangedSince: sourceLiveSince(raw),
       nowMs: now,
       frozenWithholdMs: o.frozenWithholdMs,
-      deadlineUrgent: o.urgentAt?.(t) === true,
+      deadlineUrgent: o.urgentAt?.(t) === true || o.staleUrgentAt?.(t) === true,
+      staleDeadlineUrgent: o.staleUrgentAt?.(t) === true,
       enabled: o.enabled,
       heldFlag: o.heldFlag === true,
     });

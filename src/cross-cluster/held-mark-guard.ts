@@ -31,10 +31,12 @@
  * on, every clamp-edge push carries PushAuthMark's HELD flag byte, which writes the mark but leaves the wrapper's
  * `last_good_oracle_slot`, so opens are refused from 150 slots after the last UNHELD push however many edges follow.
  *
- * One exception, fail-open on purpose: when a fail-closed on-chain deadline is close (push-deadline.ts `urgent`: the
- * stale-resolve window or a band-pin expiry is past half its budget), the keeper pushes as before. An irreversible
- * resolve or Recovery at a stale price is worse than reopening opens for one 150-slot window. With the stale-resolve
- * window off (InitMarket default) and no band pin, `urgent` is never set by a hold.
+ * One exception, fail-open on purpose: when the STALE-RESOLVE window is past half its budget (push-deadline.ts
+ * `staleUrgent`), the keeper pushes as before and UNHELD (that push exists to advance `last_good_oracle_slot`). An
+ * irreversible resolve at a stale price is worse than reopening opens for one 150-slot window (residual, recorded).
+ * Band-pin urgency alone (council j1-838-545-r3) does NOT drop HELD and does NOT un-withhold a hold: a push helps a pin
+ * only by moving the target (push-deadline.ts header), which a HELD clamp edge does, and an unchanged hold value moves
+ * nothing. With the stale-resolve window off (InitMarket default), no hold or clamp is ever pushed unheld.
  *
  * Pure: no I/O, no clock, no module state.
  */
@@ -64,8 +66,13 @@ export interface HeldMarkInput {
   nowMs: number;
   /** Raw-price freeze after which the source counts as frozen; 0 or less disables the frozen rule. */
   frozenWithholdMs: number;
-  /** A fail-closed on-chain deadline is close (push-deadline.ts `PushDeadline.urgent`). Unknown = false. */
+  /** A fail-closed on-chain deadline is close (push-deadline.ts `PushDeadline.urgent`). Unknown = false. Informational here. */
   deadlineUrgent: boolean;
+  /**
+   * The stale-resolve deadline is close (push-deadline.ts `PushDeadline.staleUrgent`). Unknown / absent = false. The ONLY
+   * input that pushes a held condition, and the only one that sends a clamp edge without HELD.
+   */
+  staleDeadlineUrgent?: boolean;
   /** Master switch (KEEPER_HELD_MARK_WITHHOLD). False = push exactly as before. */
   enabled: boolean;
   /**
@@ -81,11 +88,11 @@ export interface HeldMarkDecision {
   withhold: boolean;
   /** The held condition, whether or not it was withheld (null = the source is published as-is). */
   reason: HeldMarkReason | null;
-  /** True when a condition was found but an urgent deadline forced the push anyway (with the HELD flag on: unheld). */
+  /** True when a condition was found but the stale-resolve deadline forced the push anyway (unheld). */
   urgentOverride: boolean;
   /**
-   * D8: send this push with the HELD flag byte. Only a clamp edge (with `heldFlag` on and the guard enabled), never an
-   * urgent push: an urgent push exists to advance the on-chain stale clock, which a HELD push does not.
+   * D8: send this push with the HELD flag byte. Only a clamp edge (with `heldFlag` on and the guard enabled), never a
+   * stale-urgent push: that push exists to advance the on-chain stale clock, which a HELD push does not.
    */
   pushHeld: boolean;
 }
@@ -121,12 +128,16 @@ export function heldMarkDecision(i: HeldMarkInput): HeldMarkDecision {
   const reason = classifyHeldMark(i);
   if (reason === null || !i.enabled) return { withhold: false, reason, urgentOverride: false, pushHeld: false };
   // D6: a clamp edge that differs from the last pushed value is pushed (once: the next cycle sees it as the baseline = hold).
-  // D8: with the HELD flag on it goes out HELD (moves the mark, does not re-arm opens), unless a deadline is urgent.
+  // D8: with the HELD flag on it goes out HELD (moves the mark, does not re-arm opens), unless the STALE-RESOLVE deadline
+  // is urgent. A band-pin deadline keeps HELD (council j1-838-545-r3): the HELD edge moves the target just the same.
+  const staleUrgent = i.staleDeadlineUrgent === true;
   if (reason === "clamp") {
     const flag = i.heldFlag === true;
-    return { withhold: false, reason, urgentOverride: flag && i.deadlineUrgent, pushHeld: flag && !i.deadlineUrgent };
+    return { withhold: false, reason, urgentOverride: flag && staleUrgent, pushHeld: flag && !staleUrgent };
   }
-  if (i.deadlineUrgent) return { withhold: false, reason, urgentOverride: true, pushHeld: false };
+  // Only stale-resolve urgency re-pushes a hold / frozen value (unheld, to advance the stale clock). Pin urgency does not:
+  // an unchanged value does not move the target, so it cannot end a pin.
+  if (staleUrgent) return { withhold: false, reason, urgentOverride: true, pushHeld: false };
   // D8 call: a hold or a frozen source stays WITHHELD even with the HELD flag on (an unchanged value moves nothing for
   // exits; withholding keeps tag 104's pause and the wrapper's volatility sample exactly as under D6).
   return { withhold: true, reason, urgentOverride: false, pushHeld: false };

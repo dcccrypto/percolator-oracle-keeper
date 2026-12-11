@@ -15,12 +15,23 @@ const loop = await import("./keeper-loop.ts");
 const clamp = { smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 100, sourceUnchangedSince: null, nowMs: 1, frozenWithholdMs: 0, deadlineUrgent: false };
 
 describe("D8 runCycle seam with KEEPER_V22_PUSH_HELD_FLAG=on", () => {
+  it("r3 rollout: until the wrapper probe confirms D8 (pending / refused / unknown), a clamp edge carries no HELD", () => {
+    const probe = loop.heldProbeStateForTest();
+    for (const st of ["pending", "refused", "unknown"] as const) {
+      probe.status = st;
+      assert.deepEqual(loop.heldPushFields(loop.loopHeldMarkDecision(clamp)), {}, st);
+    }
+    probe.status = "supported";
+  });
   it("a clamp edge is pushed with { held: true }; a normal push and an urgent clamp push add nothing", () => {
+    loop.heldProbeStateForTest().status = "supported";
     const d = loop.loopHeldMarkDecision(clamp);
     assert.equal(d.withhold, false);
     assert.deepEqual(loop.heldPushFields(d), { held: true });
     assert.deepEqual(loop.heldPushFields(loop.loopHeldMarkDecision({ ...clamp, acceptedUsd: 50 })), {});
-    assert.deepEqual(loop.heldPushFields(loop.loopHeldMarkDecision({ ...clamp, deadlineUrgent: true })), {});
+    assert.deepEqual(loop.heldPushFields(loop.loopHeldMarkDecision({ ...clamp, deadlineUrgent: true, staleDeadlineUrgent: true })), {});
+    // J1 r3: band-pin urgency alone keeps HELD
+    assert.deepEqual(loop.heldPushFields(loop.loopHeldMarkDecision({ ...clamp, deadlineUrgent: true })), { held: true });
   });
   it("runCycle uses the seam (one decision call, its fields spread into the push item)", () => {
     const src = readFileSync(new URL("./keeper-loop.ts", import.meta.url), "utf8");

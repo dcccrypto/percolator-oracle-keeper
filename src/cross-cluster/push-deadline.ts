@@ -66,6 +66,12 @@ export interface PushDeadline {
   pin: { assetIndex: number; sinceSlot: bigint; durationSlots: bigint; maxPinSlots: bigint; remaining: bigint; expired: boolean } | null;
   /** True when withholding a push risks one of the two deadlines (see the module comment). */
   urgent: boolean;
+  /**
+   * J1 r3: true only when the STALE-RESOLVE window is past half its budget. Only this one needs an UNHELD push (a push
+   * that advances `last_good_oracle_slot`). A band pin is helped only by moving the target, which a HELD push does as
+   * well, so pin urgency alone never drops HELD (held-mark-guard.ts). Absent = false.
+   */
+  staleUrgent?: boolean;
   /** Why `urgent` (for the log line and /health); null when not urgent. */
   urgentReason: string | null;
 }
@@ -126,13 +132,14 @@ export function pushDeadlineOf(d: Uint8Array, readSlot: bigint): PushDeadline | 
     pin = null; // a short / odd account: the stale window alone decides
   }
   const reasons: string[] = [];
-  if (stale && closeTo(stale.remaining, stale.staleSlots)) {
+  const staleUrgent = stale !== null && closeTo(stale.remaining, stale.staleSlots);
+  if (stale && staleUrgent) {
     reasons.push(stale.matured ? `stale-resolve window MATURED (oracle ${readSlot - stale.lastGoodOracleSlot} slots old)` : `stale-resolve window ${stale.remaining}/${stale.staleSlots} slots left`);
   }
   if (pin && closeTo(pin.remaining, pin.maxPinSlots)) {
     reasons.push(pin.expired ? `band pin EXPIRED on asset ${pin.assetIndex} (${pin.durationSlots} > ${pin.maxPinSlots} slots)` : `band pin on asset ${pin.assetIndex} ${pin.remaining}/${pin.maxPinSlots} slots left`);
   }
-  return { terminal: null, readSlot, stale, pin, urgent: reasons.length > 0, urgentReason: reasons.length > 0 ? reasons.join("; ") : null };
+  return { terminal: null, readSlot, stale, pin, urgent: reasons.length > 0, staleUrgent, urgentReason: reasons.length > 0 ? reasons.join("; ") : null };
 }
 
 // ── Per-market cache ────────────────────────────────────────────────────────────────────────────────────────────────

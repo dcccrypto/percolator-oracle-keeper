@@ -68,6 +68,7 @@ export type AlertKind =
   | "market-no-push"
   | "mark-lagging"
   | "mark-held"
+  | "held-flag-unsupported"
   | "source-frozen"
   | "market-unregistered"
   | "depth-cap-zero"

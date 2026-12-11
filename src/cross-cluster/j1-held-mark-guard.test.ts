@@ -63,12 +63,12 @@ describe("J1 classify / decide", () => {
     const f = heldMarkDecision(base({ sourceUnchangedSince: 0, enabled: false }));
     assert.deepEqual(f, { withhold: false, reason: "source-frozen", urgentOverride: false, pushHeld: false });
   });
-  it("urgent deadline overrides: pushes, flagged", () => {
-    const d = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 70, deadlineUrgent: true }));
+  it("stale-resolve urgency overrides: pushes, flagged (pin-only urgency does not, j1c-pin-urgency-held.test.ts)", () => {
+    const d = heldMarkDecision(base({ smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 70, deadlineUrgent: true, staleDeadlineUrgent: true }));
     assert.deepEqual(d, { withhold: false, reason: "hold", urgentOverride: true, pushHeld: false });
   });
   it("urgent with nothing held is not an override", () => {
-    assert.deepEqual(heldMarkDecision(base({ deadlineUrgent: true })), { withhold: false, reason: null, urgentOverride: false, pushHeld: false });
+    assert.deepEqual(heldMarkDecision(base({ deadlineUrgent: true, staleDeadlineUrgent: true })), { withhold: false, reason: null, urgentOverride: false, pushHeld: false });
   });
   it("message keeps the push-withheld prefix for every reason", () => {
     for (const r of ["hold", "clamp", "source-frozen"] as const) assert.match(heldMarkMessage(r), /^push withheld: /);
@@ -184,9 +184,9 @@ describe("J1 against the real circuit breaker (live config, 1.5 s cycles)", () =
     assert.ok(longest <= 2, `longest silent run ${longest}`);
   });
 
-  it("(e) urgent deadline mid-hold: pushes resume while urgent, withheld again after", () => {
+  it("(e) stale-resolve urgency mid-hold: pushes resume while urgent, withheld again after", () => {
     const urgentFrom = 120_000, urgentTo = 150_000;
-    const ev = run((t) => (t < STEADY ? 100 : 50), STEADY + 200_000, { urgentAt: (t) => t >= urgentFrom && t < urgentTo });
+    const ev = run((t) => (t < STEADY ? 100 : 50), STEADY + 200_000, { staleUrgentAt: (t) => t >= urgentFrom && t < urgentTo });
     const inWin = ev.filter((e) => e.t_ms >= urgentFrom && e.t_ms < urgentTo);
     const pushed = inWin.filter((e) => e.breaker === "clamp" || e.breaker === "hold");
     assert.ok(pushed.length > 0 && pushed.every((e) => e.push && e.reason !== null), "held marks pushed while urgent");

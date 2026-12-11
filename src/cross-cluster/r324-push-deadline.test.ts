@@ -120,6 +120,8 @@ describe("R3.24 (a) push-deadline urgency", () => {
     assert.equal(dl.pin.remaining, 4_000n);
     assert.equal(dl.urgent, true);
     assert.match(dl.urgentReason ?? "", /band pin on asset 0 4000\/9000/);
+    // J1 r3: pin-only urgency is not stale urgency (it never drops HELD)
+    assert.equal(dl.staleUrgent, false);
   });
 
   it("a young pin and a fresh oracle are NOT urgent (the priming gate keeps its anti-manipulation job)", () => {
@@ -135,6 +137,8 @@ describe("R3.24 (a) push-deadline urgency", () => {
     assert.equal(pushDeadlineOf(fresh, SLOT_LAST_C4 + 8_999n)?.urgent, false);
     assert.equal(pushDeadlineOf(fresh, SLOT_LAST_C4 + 9_000n)?.urgent, true);
     assert.equal(pushDeadlineOf(fresh, SLOT_LAST_C4 + 9_000n)?.pin, null);
+    assert.equal(pushDeadlineOf(fresh, SLOT_LAST_C4 + 8_999n)?.staleUrgent, false);
+    assert.equal(pushDeadlineOf(fresh, SLOT_LAST_C4 + 9_000n)?.staleUrgent, true);
   });
 
   it("swordcat-T (the re-seed) is live, unpinned and not urgent now; after a long outage its stale window makes it urgent", () => {
