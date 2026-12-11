@@ -180,6 +180,13 @@ export KEEPER_V22_TICK_INGEST=off
 #                                         alerts. A HELD push the wrapper refuses (InvalidInstructionData) goes out unheld, critical alert.
 export KEEPER_HELD_MARK_WITHHOLD="${KEEPER_HELD_MARK_WITHHOLD:-on}"
 export KEEPER_V22_PUSH_HELD_FLAG="${KEEPER_V22_PUSH_HELD_FLAG:-off}"
+# longtail RC27 (#547). Read at boot only.
+#   KEEPER_LT1_HEARTBEAT_SLOTS       400  HELD heartbeat of the on-chain mark for a DEX-pinned unit this keeper withholds, once the chain
+#                                         shows no push for this many slots (keeps the wrapper's 1,500-slot LT-1 exit wait armed while
+#                                         the keeper is alive). 0/off disables. Sent only with KEEPER_V22_PUSH_HELD_FLAG=on (HELD only).
+#   KEEPER_LT2_PIN_STATE_FILE        $HERE/lt2-pins.json  last definitive depth_src pin per market, loaded at boot, so a cold start
+#                                         during a depth_src read outage withholds from the last-known pins, not "unknown" everywhere.
+export KEEPER_LT2_PIN_STATE_FILE="${KEEPER_LT2_PIN_STATE_FILE:-$HERE/lt2-pins.json}"
 
 if [[ "$MODE" == "dry" ]]; then
   export DRY_RUN=true KEEPER_V22_DRY_RUN=on

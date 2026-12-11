@@ -610,6 +610,18 @@ type AuthMarkPushInput = {
   multi?: boolean;
   /** D8: send with PushAuthMark's HELD flag byte (keeper-loop sets it only for a clamp edge with KEEPER_V22_PUSH_HELD_FLAG on). */
   held?: boolean;
+  /**
+   * RC27-1 LT-1 heartbeat (lt1-heartbeat.ts): the per-lot mark to send VERBATIM (the one already on chain), instead of
+   * `priceE6 x 10^lotExp`. Such a push is always HELD: if the market's previous HELD push was refused, it is skipped, never
+   * sent unheld (an unheld heartbeat would re-arm the open-staleness bound the withhold relies on).
+   */
+  markE6Exact?: bigint;
+  /**
+   * RC29-2 (heartbeat only): send with exactly this observation_sequence (the confirmed nonce + 1 of the read the mark came
+   * from). Never re-read or bumped: if a newer push landed first the heartbeat fails Custom(19) and is dropped (no strike),
+   * so it can never land an older mark over a newer one.
+   */
+  observationSequenceExact?: bigint;
 };
 
 /**
@@ -1080,6 +1092,11 @@ export function pushEvidence(key: string): { sent: bigint; landed: bigint } {
   return { sent: lastSentObservationSequence.get(key) ?? 0n, landed: landedObservationSequence.get(key) ?? 0n };
 }
 
+/** Test hook (RC29-2 loop tests): pretend this process already SENT `seq` for `key` (market:asset). */
+export function noteSentObservationSequenceForTest(key: string, seq: bigint): void {
+  lastSentObservationSequence.set(key, seq);
+}
+
 /** Test hook. */
 export function resetPushLandingState(): void {
   reconcileInFlight = null;
@@ -1276,6 +1293,8 @@ export async function pushAuthMarkBatch(
   pushedMarkets: string[];
   /** K-6: `${market}:${assetIndex}` of every push that went out (per asset; a multi-asset market has several). */
   pushedKeys?: string[];
+  /** Dry run only: the observation_sequence each pushed key would carry (same order as pushedKeys). */
+  observationSequences?: bigint[];
   /** K-6: `${market}:${assetIndex}` of multi-asset pushes skipped because the asset is not Active / DrainOnly. */
   inactiveKeys?: string[];
   /** Markets dropped this cycle (reverted in preflight, or quarantined). */
@@ -1359,7 +1378,7 @@ export async function pushAuthMarkBatch(
       missingGeneration.push(p.marketAddress);
       continue;
     }
-    const markE6 = perLotMarkFromE12(p.priceE6, p.priceE12, fields.lotExp);
+    const markE6 = p.markE6Exact !== undefined ? (p.markE6Exact > 0n ? p.markE6Exact : null) : perLotMarkFromE12(p.priceE6, p.priceE12, fields.lotExp);
     if (markE6 === null) {
       console.warn(
         `[push] ${p.marketAddress.slice(0, 8)}… per-lot mark out of range (price ${p.priceE6} x 10^${fields.lotExp}) — skipped this cycle`,
@@ -1377,8 +1396,12 @@ export async function pushAuthMarkBatch(
     // A changed mark pushed without its crank because the market's commit is cooled down: wake the clock keeper after the send.
     if (!sameMark && !commit && p.assetIndex === 0 && commitCooledDown(p.marketAddress)) cooledDownChanged.add(p.marketAddress);
     // D8a: the previous HELD push of this market was refused on chain: this one goes unheld (HELD again on the next edge).
-    if (p.held === true && takeUnheldOnce(p.marketAddress)) p = { ...p, held: false };
-    pushable.push({ ...p, dex, marketId: fields.marketId, observationSequence: fields.observationSequence, lotExp: fields.lotExp, markE6, commit });
+    if (p.markE6Exact !== undefined) {
+      // RC27-1: a heartbeat is HELD or not sent (and leaves the D8a unheld-once token to the next real push).
+      if (p.held !== true) continue;
+    } else if (p.held === true && takeUnheldOnce(p.marketAddress)) p = { ...p, held: false };
+    const observationSequence = p.observationSequenceExact ?? fields.observationSequence;
+    pushable.push({ ...p, dex, marketId: fields.marketId, observationSequence, lotExp: fields.lotExp, markE6, commit });
   }
   if (supersededKeys.length > 0) {
     console.warn(`[push] cycle ${opts.cycle} superseded by a later cycle — not sending its older price for ${supersededKeys.length} asset(s)`);
@@ -1425,6 +1448,7 @@ export async function pushAuthMarkBatch(
       count: pushable.length,
       pushedMarkets: pushable.map((p) => p.marketAddress),
       pushedKeys: pushable.map((p) => pushGenerationKey(p)),
+      observationSequences: pushable.map((p) => p.observationSequence),
       inactiveKeys,
       skippedMarkets: missingGeneration,
       terminalMarkets,
@@ -1592,6 +1616,7 @@ export async function pushAuthMarkBatch(
     try {
       const fresh = await fetchPushAuthMarkGenerationFields(devnetConn, items, terminal);
       return items.map((p) => {
+        if (p.observationSequenceExact !== undefined) return p; // RC29-2: never bumped (dropped below on Custom(19))
         const f = fresh.get(pushGenerationKey(p));
         const bumped = p.observationSequence + 1n;
         const seq = f && f.observationSequence > bumped ? f.observationSequence : bumped;
@@ -1707,6 +1732,12 @@ export async function pushAuthMarkBatch(
         return;
       }
       const culprit = pending[failing.position];
+      // RC29-2: a heartbeat whose exact nonce is stale means a newer push is on chain: drop it (no strike, no re-read).
+      if (failing.custom === ENGINE_STALE_CUSTOM && culprit.observationSequenceExact !== undefined) {
+        console.warn(`[push] ${culprit.marketAddress.slice(0, 8)}… LT-1 heartbeat superseded (Custom(19)) — dropped`);
+        pending = pending.filter((_, i) => i !== failing.position);
+        continue;
+      }
       if (failing.custom === ENGINE_STALE_CUSTOM && !refreshed) {
         refreshed = true;
         const next = await refreshSequences(pending);

@@ -15,3 +15,4 @@ logs/
 !deploy/registry.*.seed.json
 !src/cross-cluster/__fixtures__/*.json
 !vendor/bigint-buffer/dist/
+lt2-pins.json

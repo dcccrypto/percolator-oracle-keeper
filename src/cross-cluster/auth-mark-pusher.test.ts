@@ -391,4 +391,25 @@ describe("pushAuthMarkBatch — D8 HELD flag", () => {
     assert.equal(heldData[35], 1);
     assert.equal(heldData[0], 63);
   });
+  it("RC27-1 heartbeat: markE6Exact is sent verbatim as the mark (not priceE6 x 10^lotExp), HELD; an unheld heartbeat is never sent", async () => {
+    const [h, u] = markets(2);
+    const { conn, simulatedData } = fakeConn(new Set());
+    const res = await pushAuthMarkBatch(
+      conn as never,
+      Keypair.generate(),
+      [
+        { marketAddress: h, assetIndex: 0, priceE6: 1n, markE6Exact: 123_456_789n, held: true },
+        { marketAddress: u, assetIndex: 0, priceE6: 1n, markE6Exact: 5n, held: false },
+      ],
+      100n,
+      BLOCKHASH,
+      false,
+    );
+    assert.equal(res.count, 1, "only the HELD heartbeat goes out");
+    const d = simulatedData.flat();
+    assert.equal(d.length, 1);
+    assert.equal(d[0].length, 36);
+    assert.equal(d[0][35], 1, "HELD flag byte");
+    assert.equal(Buffer.from(d[0]).readBigUInt64LE(19), 123_456_789n, "mark field = markE6Exact verbatim");
+  });
 });
