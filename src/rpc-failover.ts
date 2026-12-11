@@ -811,9 +811,11 @@ export class RpcFailover {
         if (!this.floorCorroborated && agreeing.length > 0) {
           why = "agreement of two genesis-verified endpoints below it";
           base = Math.min(slot, ...agreeing);
-        } else if (!this.floorCorroborated && ep.idx === 0) {
-          // Only the operator's primary may overturn on its own block time (the "returning primary" case); a fallback can
-          // only overturn through agreement. A lying/lagging fallback that reports a fresh block time gets nothing.
+        } else if (!this.floorCorroborated && (ep.idx === 0 || (ep.idx !== this.floorSource && this.floorSource !== 0))) {
+          // The operator's primary (the "returning primary" case) or a fallback OTHER than the one that raised the
+          // floor, when that source is itself a fallback (an honest second fallback must be able to unseat a lying sole-source
+          // fallback, else sends stay on the liar until the primary returns). The floor's own source cannot vouch for itself,
+          // and a fallback cannot overturn a floor the operator's primary raised (a frozen fallback with a fresh block time).
           // Wall-clock arbiter: this endpoint's own block time dates its slot; the chain head cannot be further ahead
           // than (slot-20) + age*speed. A floor beyond that by more than the lag bound (+ ~6 s of clock skew) is a lie.
           const head = await this.headEstimate(ep, slot);
@@ -829,7 +831,6 @@ export class RpcFailover {
           this.anchor = { slot: base, at: t };
           this.floorCorroborated = agreeing.length > 0;
           this.floorSource = ep.idx;
-          if (btOverturn && ep.idx !== 0) ep.needsAgreement = true; // a non-primary overturner would need a peer to agree before sending (unreachable today: only idx 0 overturns)
         } else {
           ep.slot = slot;
           ep.slotAt = t;
@@ -937,7 +938,25 @@ export class RpcFailover {
     return this.vet(ep);
   }
 
+  private readonly lastPeerProbeAt = new Map<number, number>();
+  /**
+   * While the slot floor was raised by one endpoint alone (uncorroborated), vet the idle fallbacks now and then: an honest
+   * one that disagrees overturns a lying floor (see the overturn branch in vet). Without this a fallback that is not
+   * `active` is only tried when the active one fails, so a liar that keeps answering keeps every send.
+   */
+  private maybeProbePeers(): void {
+    if (this.floorCorroborated || this.floorSlot === null || this.active === 0 || this.floorSource !== this.active) return;
+    const t = this.now();
+    for (const o of this.eps) {
+      if (o.idx === 0 || o.idx === this.active || o.refused || t < o.downUntil) continue;
+      if (t - (this.lastPeerProbeAt.get(o.idx) ?? 0) < this.cfg.primaryRetryMs) continue;
+      this.lastPeerProbeAt.set(o.idx, t);
+      o.verified = false;
+      void this.vet(o);
+    }
+  }
   private maybeProbePrimary(): void {
+    this.maybeProbePeers();
     if (this.active === 0) return;
     const p = this.eps[0];
     const t = this.now();
@@ -957,6 +976,8 @@ export class RpcFailover {
    */
   static isRequestRejection(body: string): boolean {
     if (/max usage reached|rate limit|quota|api[- ]?key|unauthori[sz]ed|origin/i.test(body)) return false;
+    // auth / plan / IP refusals are about the caller, not the request: they must park the endpoint like a bad key
+    if (/\bip\b|token|\bplan\b|upgrade|subscription|allow-?list|white-?list|denied|permission|forbidden|credential|authenticat/i.test(body)) return false;
     try {
       const j = JSON.parse(body) as { error?: { code?: unknown; message?: unknown } };
       const code = j?.error?.code;
