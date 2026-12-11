@@ -333,12 +333,62 @@ export async function refreshPushDeadlines(
   try {
     const res = await conn.getMultipleAccountsInfoAndContext(markets.map((m) => new PublicKey(m)), "processed");
     const slot = BigInt(res.context.slot);
+    let missing = 0;
     res.value.forEach((info, i) => {
       if (info) recordPushDeadline(markets[i], new Uint8Array(info.data), slot, atMs);
+      else missing++;
     });
+    if (missing > 0) noteDeadlineReadFailure(`${missing} market account(s) returned null`, atMs);
+    else deadlineReads.consecutiveFailures = 0;
   } catch (err) {
+    noteDeadlineReadFailure(err instanceof Error ? err.message : String(err), atMs);
     console.warn(`[loop] deadline read failed (${markets.length} market(s)); the smoother keeps its priming gate this cycle: ${(err instanceof Error ? err.message : String(err)).slice(0, 100)}`);
   }
+}
+
+// ── r9: an urgent answer served from an aged entry must not be silent ───────────────────────────────────────────────
+/** An urgent stale-resolve answer older than this (its last good read) raises the critical `urgent-aged` alert. */
+export const AGED_URGENT_ALERT_MS = 120_000;
+const deadlineReads = { consecutiveFailures: 0, totalFailures: 0, lastError: null as string | null, lastFailureAtMs: null as number | null };
+function noteDeadlineReadFailure(msg: string, atMs: number): void {
+  deadlineReads.consecutiveFailures++;
+  deadlineReads.totalFailures++;
+  deadlineReads.lastError = msg.slice(0, 100);
+  deadlineReads.lastFailureAtMs = atMs;
+}
+/** Live markets whose cached stale-resolve urgency (kept past DEADLINE_FRESH_MS, see staleUrgentCached) is older than `afterMs`. */
+export function agedUrgentMarkets(nowMs: number, afterMs: number = AGED_URGENT_ALERT_MS): Array<{ market: string; readAtMs: number }> {
+  const out: Array<{ market: string; readAtMs: number }> = [];
+  for (const [market, c] of byMarket) {
+    const d = c.deadline;
+    if (d.terminal) continue;
+    const urgent = d.staleUrgentByAsset ? d.staleUrgentByAsset.some((v) => v === true) : d.staleUrgent === true;
+    if (urgent && nowMs - c.atMs > afterMs) out.push({ market, readAtMs: c.atMs });
+  }
+  return out;
+}
+/** /health fields: `urgentStaleSince` = unix ms of the oldest aged urgent entry's last read (null = none), plus the read-failure counters. */
+export function agedUrgentHealth(nowMs: number): { urgentStaleSince: number | null; urgentStaleMarkets: string[]; deadlineReadFailures: { consecutive: number; total: number; lastError: string | null; lastAtMs: number | null } } {
+  const aged = agedUrgentMarkets(nowMs);
+  return {
+    urgentStaleSince: aged.length > 0 ? Math.min(...aged.map((a) => a.readAtMs)) : null,
+    urgentStaleMarkets: aged.map((a) => a.market),
+    deadlineReadFailures: { consecutive: deadlineReads.consecutiveFailures, total: deadlineReads.totalFailures, lastError: deadlineReads.lastError, lastAtMs: deadlineReads.lastFailureAtMs },
+  };
+}
+/** Critical alert (ops channel / log only) while any urgent answer is served from an entry older than AGED_URGENT_ALERT_MS. Empty otherwise. */
+export function agedUrgentAlerts(nowMs: number): Array<{ kind: "urgent-aged"; severity: "critical"; subject: string; message: string; data: Record<string, string | number | boolean | null> }> {
+  const h = agedUrgentHealth(nowMs);
+  if (h.urgentStaleSince === null) return [];
+  return [{
+    kind: "urgent-aged",
+    severity: "critical",
+    subject: "push",
+    message:
+      `stale-resolve urgency is being served from a deadline read older than ${AGED_URGENT_ALERT_MS / 1000}s on ${h.urgentStaleMarkets.length} market(s): ` +
+      "the deadline reads keep failing, so the keeper keeps pushing UNHELD (opens stay armed) because an unexpected resolution is worse. Fix the devnet RPC / market read.",
+    data: { markets: h.urgentStaleMarkets.join(","), sinceMs: h.urgentStaleSince, ageS: Math.round((nowMs - h.urgentStaleSince) / 1000), readFailures: h.deadlineReadFailures.consecutive, lastError: h.deadlineReadFailures.lastError },
+  }];
 }
 
 /** Drop markets no longer registered. */
@@ -349,4 +399,5 @@ export function prunePushDeadlines(keep: ReadonlySet<string>): void {
 /** Test hook. */
 export function resetPushDeadlines(): void {
   byMarket.clear();
+  deadlineReads.consecutiveFailures = 0; deadlineReads.totalFailures = 0; deadlineReads.lastError = null; deadlineReads.lastFailureAtMs = null;
 }

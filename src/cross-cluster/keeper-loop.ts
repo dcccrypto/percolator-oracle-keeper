@@ -59,7 +59,7 @@ import {
   recordPostPushReads,
 } from "./depth-bracketing.ts";
 import { getMarketAccrual, laggingAssets, multiAssetKey, priceUnitsOfRegistry, pruneMarketAccrual } from "./multi-asset.ts";
-import { DEADLINE_FRESH_MS, getOnChainTokenPriceUsd, getPushDeadline, isKnownTerminal, markTerminal, prunePushDeadlines, refreshPushDeadlines, staleUrgentCached } from "./push-deadline.ts";
+import { DEADLINE_FRESH_MS, getOnChainTokenPriceUsd, getPushDeadline, isKnownTerminal, markTerminal, prunePushDeadlines, refreshPushDeadlines, staleUrgentCached, agedUrgentAlerts, agedUrgentHealth } from "./push-deadline.ts";
 import type { PushDeadline } from "./push-deadline.ts";
 import { PushGate, pushGateConfigFromEnv, lazySlotReadEnabled, pushGateDepthEnabled, pushGateDepthMoveBps, gateDepthE6 } from "./push-gate.ts";
 import { mainnetStreamStats } from "./mainnet-stream.ts";
@@ -874,6 +874,8 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
       ...(HELD_SENDABLE ? { pushHeldFlag: heldProbeHealth(HELD_SENDABLE, heldProbe, nowMs) } : {}),
       // r8: flag on but withhold off = HELD can never be sent; say so instead of staying silent.
       ...(PUSH_HELD_FLAG && !HELD_MARK_WITHHOLD ? { pushHeldFlag: heldFlagNotSendableHealth() } : {}),
+      // r9: urgentStaleSince / urgentStaleMarkets / deadlineReadFailures (withhold on only).
+      ...agedUrgentHealthFields(nowMs),
       lastSuccessfulPushAgo:
         state.lastSuccessfulPushAt !== null
           ? `${Math.floor((Date.now() - state.lastSuccessfulPushAt) / 1000)}s`
@@ -1222,6 +1224,28 @@ export function heldDeadlineReadWanted(
   if (held.withhold && held.reason !== null) return true;
   if (held.reason === "clamp" && held.pushHeld) return true;
   return held.urgentOverride;
+}
+/** r9 seam: runCycle's one place that queues a fail-closed deadline read for a market (withheld AND unheld-urgent pushes). */
+export function queueHeldDeadlineRead(held: Parameters<typeof heldDeadlineReadWanted>[0], deadline: Parameters<typeof heldDeadlineReadWanted>[1], marketAddress: string, reads: Set<string>): boolean {
+  if (!heldDeadlineReadWanted(held, deadline)) return false;
+  reads.add(marketAddress);
+  return true;
+}
+/** r9: /health fields for the withhold guard (aged urgent answer + deadline read failures). Empty with withhold off or while nothing is wrong. */
+export function agedUrgentHealthFields(nowMs: number): Record<string, unknown> {
+  if (!HELD_MARK_WITHHOLD) return {};
+  const h = agedUrgentHealth(nowMs);
+  // present only once something is wrong, so a healthy keeper's /health keeps today's exact key set
+  return h.urgentStaleSince !== null || h.deadlineReadFailures.total > 0 ? h : {};
+}
+/** r9: critical `urgent-aged` alert while an urgent answer is served from a deadline read older than 2 min. Never throws. */
+async function reconcileAgedUrgentAlerts(): Promise<void> {
+  if (!HELD_MARK_WITHHOLD) return;
+  try {
+    await getAlertSink().reconcile("urgent-aged", agedUrgentAlerts(Date.now()));
+  } catch (err) {
+    console.error(`[keeper] urgent-aged alert failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 /** r8 seam: the aged-cache stale-urgent answer exactly as runCycle feeds it to the held-mark decision. */
 export function loopStaleUrgentCached(marketAddress: string, assetIndex: number, nowMs: number): boolean {
@@ -1825,7 +1849,7 @@ async function runCycle(
       stat.heldMark = { reason: held.reason, since: stat.heldMark?.since ?? smoothNowMs };
       stat.lastErrorMsg = heldMarkMessage(held.reason);
       (state.heldMarkThisCycle ??= new Set()).add(entry.key);
-      if (heldDeadlineReadWanted(held, deadline)) heldDeadlineReads.add(entry.marketAddress);
+      queueHeldDeadlineRead(held, deadline, entry.marketAddress, heldDeadlineReads);
       continue;
     }
     if (held.reason === "clamp") {
@@ -1834,7 +1858,7 @@ async function runCycle(
       // next cycle's stale-urgent check (a stale-urgent clamp push goes out unheld; pin urgency keeps HELD).
     }
     // r8: an unheld push forced by the aged stale-urgent cache still needs a read, or the urgent answer sticks (zz-attacker-r7 Z1).
-    if (heldDeadlineReadWanted(held, deadline)) heldDeadlineReads.add(entry.marketAddress);
+    queueHeldDeadlineRead(held, deadline, entry.marketAddress, heldDeadlineReads);
     if (held.urgentOverride) {
       console.warn(`[loop] ${entry.label}: mark ${held.reason} but ${deadline?.urgentReason ?? "a fail-closed deadline is close"} — pushing anyway (J1 urgent override)`);
     }
@@ -2473,6 +2497,7 @@ export async function startKeeperLoop(
         timeoutAfter(cycleTimeoutMs),
       ]);
       await reconcileHeldRefusalAlerts();
+      await reconcileAgedUrgentAlerts();
     } catch (err) {
       if (err instanceof CycleTimeoutError) {
         state.timeoutCount++;
