@@ -447,12 +447,13 @@ export class RpcFailover {
   }
 
   /** Recent (<60 s) observations of the other genesis-verified endpoints, projected to now. */
-  private recentOthers(except: Endpoint): number[] {
+  private recentOthers(except: Endpoint, skipLagging = false): number[] {
     const t = this.now();
     const out: number[] = [];
     for (const o of this.eps) {
-      // a lagging endpoint (laggingSince set) never counts as evidence that this one is ahead
-      if (o === except || o.slot === null || o.refused || !o.genesisOk || o.laggingSince !== null) continue;
+      if (o === except || o.slot === null || o.refused || !o.genesisOk) continue;
+      // skipLagging: a lagging endpoint is never evidence that another one is ahead (but it still counts as agreement)
+      if (skipLagging && o.laggingSince !== null) continue;
       const age = t - o.slotAt;
       if (age > 60_000) continue;
       out.push(o.slot + Math.floor((age / 1000) * this.projRate()));
@@ -793,10 +794,11 @@ export class RpcFailover {
       const agreeing = [...others.filter((o) => Math.abs(o - slot) <= this.cfg.maxSlotLag), ...aboveCeilingAgree];
       // (a2) corroborated raises only: a reply more than maxSlotLag above EVERY other recent endpoint is believed only
       //      if another endpoint agrees with it, or if it is the only live endpoint (nothing to compare against).
-      if (others.length > 0 && agreeing.length === 0 && slot - Math.max(...others) > this.cfg.maxSlotLag) {
+      const aheadRef = this.recentOthers(ep, true);
+      if (aheadRef.length > 0 && agreeing.length === 0 && slot - Math.max(...aheadRef) > this.cfg.maxSlotLag) {
         ep.suspectAhead = true;
         if (ep.laggingSince === null) ep.laggingSince = t;
-        this.markDown(ep, `suspect-ahead: slot ${slot} is ${slot - Math.max(...others)} above every other endpoint and none agrees (uncorroborated)`);
+        this.markDown(ep, `suspect-ahead: slot ${slot} is ${slot - Math.max(...aheadRef)} above every other endpoint and none agrees (uncorroborated)`);
         this.maybeReseedFloor();
         return false;
       }
