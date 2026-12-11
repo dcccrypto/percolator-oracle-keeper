@@ -17,7 +17,8 @@
  *                                account measured at or below maintenance after the simulated refresh; simulate first, fall back to the plain refresh
  *   KEEPER_V22_LIQUIDATE_PAD_BPS  plan-time pad over maintenance, in bps of notional (default 500): accounts within it weigh more in the round plan
  *   KEEPER_V22_LIQUIDATE_MAX_PER_TX  most liquidation cranks one sweep tx carries (default 4; the 1.4M CU and 1,232 B limits bound it further)
- *   KEEPER_V22_LIQUIDATE_MATCH_VAULT_LP  bigtest F2 (DEFAULT OFF): append the market's BOUND vault-LP portfolio as the last account of the
+ *   KEEPER_V22_LIQUIDATE_MATCH_VAULT_LP  bigtest F2 (default off, but REQUIRED: with KEEPER_V22=on and not a dry run the keeper refuses to
+ *                                start without it, RC14 2 / engine #431 S1(a), see assertV22StartupGates): append the market's BOUND vault-LP portfolio as the last account of the
  *                                refresh + liquidation cranks of every flagged account, so the wrapper matches a clean liquidation against
  *                                the vault LP instead of ADL-scaling its side (no reduce-only latch, error 120). NEEDS a wrapper built
  *                                from percolator-prog feat/v22-wrap-liq-adl-latch: the deployed wrapper reads that account as the
@@ -359,4 +360,30 @@ export function describeV22Flags(f: V22Flags): Record<string, string | number | 
 /** True when the pairing policy is acting: it is part of the sweep, so the sweep flag gates it. */
 export function pairingActive(f: Pick<V22Flags, "enabled" | "sweep" | "pairing">): boolean {
   return f.enabled && f.sweep && f.pairing !== "off";
+}
+
+/**
+ * RC14 2 (engine percolator#431 + wrapper percolator-prog#837, A1-04 / percolator-lean 74d0e1b S1(a); council
+ * rc-port74d-r3 note 2). Every v2.2 market runs the S1(a) engine: a solvent liquidation at unit A is admitted ONLY as
+ * the matched close against the market's bound vault LP, which the wrapper uses only when the keeper appends that LP
+ * (KEEPER_V22_LIQUIDATE_MATCH_VAULT_LP). Without it every such liquidation is refused and a below-maintenance account
+ * waits until it is bankrupt (engine spec.md 11.2 S1a-4). So a SENDING v2.2 keeper refuses to start without the flag.
+ * A dry run sends nothing and is exempt. Called once at boot (cross-cluster.ts), after the flags parse.
+ */
+export class V22StartupGateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "V22StartupGateError";
+  }
+}
+
+export function assertV22StartupGates(f: V22Flags, processDryRun: boolean): void {
+  if (!f.enabled || f.dryRun || processDryRun) return;
+  if (!f.liquidateMatchVaultLp) {
+    throw new V22StartupGateError(
+      "KEEPER_V22=on requires KEEPER_V22_LIQUIDATE_MATCH_VAULT_LP=on: v2.2 markets run the S1(a) engine (percolator#431), " +
+        "where a solvent liquidation at unit A is only the matched close against the bound vault LP. Refusing to start " +
+        "(set the flag, or run with KEEPER_V22_DRY_RUN=on).",
+    );
+  }
 }

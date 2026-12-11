@@ -120,7 +120,7 @@ import { P2bLoop, p2bLoopConfigFromEnv, startP2bLoop } from "./cross-cluster/p2b
 import type { P2bLoopConfig } from "./cross-cluster/p2b-loop.ts";
 import { setP2bHealthProvider } from "./cross-cluster/p2b-health.ts";
 import { fetchMarketPortfolios } from "./cross-cluster/recovery-cranker.ts";
-import { v22FlagsFromEnv, describeV22Flags } from "./cross-cluster/v22/flags.ts";
+import { v22FlagsFromEnv, describeV22Flags, assertV22StartupGates } from "./cross-cluster/v22/flags.ts";
 import { V22Loop, startV22Loop } from "./cross-cluster/v22/loop.ts";
 import { setLoneLpCrankSuppressor } from "./cross-cluster/v22/delegation.ts";
 import { dryRunDecision } from "./dry-run-switch.ts";
@@ -492,6 +492,8 @@ if (!REGISTER_SOURCE_URL && !DRY_RUN) {
 // Installed BEFORE the boot crank so the first crank of a variant-B market already goes through the v2.2 sweep
 // delegate. See cross-cluster/v22/loop.ts and the README "v2.2 keeper" section for every flag.
 const V22_FLAGS = v22FlagsFromEnv();
+// RC14 2: a sending v2.2 keeper needs the bound-vault-LP liquidation match (engine #431 S1(a)); refuse to boot without it.
+assertV22StartupGates(V22_FLAGS, DRY_RUN);
 /** J12: the v2.2 layer's liquidation watch, called by the clock keeper on a committed-price move (null with KEEPER_V22 off). */
 let j12LiqWatch: ((market: string) => void) | null = null;
 let j12LiqReconcile: (() => void) | null = null;
