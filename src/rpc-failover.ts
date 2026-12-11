@@ -103,6 +103,8 @@ export const NOMINAL_SLOTS_PER_SECOND = 2.5;
 const MAX_MEASURED_SLOTS_PER_SECOND = 50;
 /** Two endpoints' rate reports corroborate each other when within this fraction of the larger. */
 const RATE_AGREEMENT = 0.2;
+/** D12: extra block-time age (s) tolerated for the primary before it is demoted as stale by the local clock. */
+const PRIMARY_BLOCK_AGE_SLACK_SEC = 30;
 
 export type FailoverCluster = keyof typeof GENESIS_HASH;
 
@@ -156,6 +158,8 @@ export interface RpcFailoverOptions {
   /** The real transport (default global fetch). Wrap with countingFetch so every attempt is counted. */
   base?: FetchLike;
   now?: () => number;
+  /** Await a delay (default setTimeout). Injected by tests that drive a fake clock. */
+  sleep?: (ms: number) => Promise<void>;
   /** Override for tests / other clusters; defaults to GENESIS_HASH[cluster]. */
   expectedGenesis?: string;
   maxSlotLag?: number; // default 50
@@ -179,6 +183,15 @@ export interface RpcFailoverOptions {
   floorReseedMs?: number;
   /** Log an [ALERT] once all endpoints have been down this long (and every 5 min after). Default 120_000. */
   allDownAlertMs?: number;
+  /** Cooldown after a transient rate-limit 429 (not a spent quota) when no Retry-After is given; capped at 60 s. Default 2_000
+   *  (public devnet limits per 10 s window). It does not escalate the backoff and does not force a re-vet. */
+  rateLimitCooldownMs?: number;
+  /** When a request finds every endpoint unusable ONLY because of transient rate-limit cooldowns, wait for the soonest
+   *  to expire (if within this many ms) and try once more instead of failing the request ("all endpoints down").
+   *  2026-12-10: two keyless endpoints both 429-ing failed whole keeper cycles. Default 3_000; 0 disables. */
+  rateLimitWaitMaxMs?: number;
+  /** Random extra wait (0..this ms) before that retry, so concurrent requests do not burst together. Default 250. */
+  rateLimitJitterMs?: number;
   /** Max tolerated keeper clock error (s) before block-time checks are disabled. Default 10. */
   clockSkewAllowanceSec?: number;
   log?: (line: string) => void;
@@ -197,15 +210,22 @@ interface Endpoint {
   genesisOk: boolean;
   /** Last vet reported a slot implausibly far ahead of the floor. */
   suspectAhead: boolean;
-  /** Overturned the floor on its own block time: unconfirmed for sends until a peer agrees (R153 round 5). */
-  needsAgreement: boolean;
+  /** D12: a fallback lagging only behind a floor another fallback re-seeded on its own block time, with its own block
+   *  time fresh. It serves (undecidable from data: liveness), but never raises the floor and is not evidence against others. */
+  contested: boolean;
   /** Since when this endpoint has been consecutively rejected as lagging (null otherwise). */
   laggingSince: number | null;
   /** Last raw reply of a genesis-verified endpoint, kept OUT of every comparison except the escape hatch. */
   rawSlot: number | null;
+  /** Transient 429s seen (rate limit, not quota). */
+  rateLimitedCount: number;
+  /** End of the current transient rate-limit cooldown (0 = none). downUntil <= rlUntil means "down only for a 429". */
+  rlUntil: number;
   rawAt: number;
   refused: boolean; // wrong cluster, permanent
   consecutiveFailures: number;
+  /** Consecutive failed slot probes of an endpoint that passed its last vet. Cleared ONLY by a passing vet (not by calls). */
+  probeFailures: number;
   backoffExp: number;
   downUntil: number;
   lastError: string | null;
@@ -218,6 +238,8 @@ interface Endpoint {
   bhStaleUntil: number;
   bhBackoffExp: number;
   bhLag: number | null;
+  /** The chain speed this endpoint itself last reported (getRecentPerformanceSamples), uncapped; null = never. Never shared with other endpoints. */
+  ownRate: number | null;
 }
 
 export interface RpcFailoverSnapshot {
@@ -233,6 +255,8 @@ export interface RpcFailoverSnapshot {
     confirmed: boolean; // freshness established; unconfirmed endpoints serve reads only
     state: EpState;
     consecutiveFailures: number;
+    /** Transient (non-quota) 429s seen since boot. */
+    rateLimitedCount: number;
     downForMs: number;
     lastError: string | null;
     slot: number | null;
@@ -269,12 +293,16 @@ export class RpcFailover {
       | "pinMs"
       | "floorReseedMs"
       | "allDownAlertMs"
+      | "rateLimitCooldownMs"
+      | "rateLimitWaitMaxMs"
+      | "rateLimitJitterMs"
       | "clockSkewAllowanceSec"
     >
   >;
   private readonly expectedGenesis: string;
   private readonly cluster: FailoverCluster;
   private readonly log: (line: string) => void;
+  private readonly sleep: (ms: number) => Promise<void>;
   private readonly urls: readonly string[];
   private active = 0;
   private switches = 0;
@@ -288,9 +316,14 @@ export class RpcFailover {
   /** Was the current floor corroborated by two agreeing genesis-verified endpoints (vs raised by a sole live one)? */
   private floorCorroborated = false;
   private floorSource: number | null = null;
-  private primaryAlertAt = 0;
+  /** D12: the floor was last set by a lone fallback's own block time (maybeReseedFromBlockTime), with no agreement since.
+   *  Such a floor only ranks fallbacks; while it stands, writes round-robin over the confirmed fallbacks. */
+  private floorReseeded = false;
+  private writeRR = 0;
   /** Keeper wall-clock error vs the chain, measured once from an endpoint that agrees with a peer (both at head). */
   private skewSec = 0;
+  /** D12: the skew was measured from endpoint #0's own block time. A fallback-measured skew never shifts the primary's block-age test. */
+  private skewFromPrimary = false;
   private skewMeasured = false;
   /** |skew| beyond the allowance: every block-time path is switched off (loudly). */
   private blockTimeDisabled = false;
@@ -311,6 +344,7 @@ export class RpcFailover {
     this.urls = [...opts.urls];
     this.base = opts.base ?? ((i, init) => fetch(i, init));
     this.now = opts.now ?? Date.now;
+    this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.expectedGenesis = opts.expectedGenesis ?? GENESIS_HASH[opts.cluster];
     this.cfg = {
       maxSlotLag: opts.maxSlotLag ?? 50,
@@ -326,6 +360,9 @@ export class RpcFailover {
       pinMs: opts.pinMs ?? 60_000,
       floorReseedMs: opts.floorReseedMs ?? 300_000,
       allDownAlertMs: opts.allDownAlertMs ?? 120_000,
+      rateLimitCooldownMs: opts.rateLimitCooldownMs ?? 2_000,
+      rateLimitWaitMaxMs: opts.rateLimitWaitMaxMs ?? 3_000,
+      rateLimitJitterMs: opts.rateLimitJitterMs ?? 250,
       clockSkewAllowanceSec: opts.clockSkewAllowanceSec ?? 10,
     };
     this.log = opts.log ?? ((l) => console.error(l));
@@ -338,12 +375,15 @@ export class RpcFailover {
       confirmed: false,
       genesisOk: false,
       suspectAhead: false,
-      needsAgreement: false,
+      contested: false,
       laggingSince: null,
       rawSlot: null,
+      rateLimitedCount: 0,
+      rlUntil: 0,
       rawAt: 0,
       refused: false,
       consecutiveFailures: 0,
+      probeFailures: 0,
       backoffExp: 0,
       downUntil: 0,
       lastError: null,
@@ -355,12 +395,30 @@ export class RpcFailover {
       bhStaleUntil: 0,
       bhBackoffExp: 0,
       bhLag: null,
+      ownRate: null,
     }));
   }
 
   /** Speed for the plausibility ceiling (before HEADROOM): measured, else the configured bound. */
   private ceilRate(): number {
     return this.measuredRate ?? this.cfg.slotsPerSecond;
+  }
+
+  /**
+   * D12: speed for the PRIMARY's block-age bound: the nominal speed (or the configured bound if lower), never the measured one.
+   * The bound is generous by design (its block time is the primary's only freshness test), so the slowest plausible speed is right.
+   */
+  private primaryAgeRate(): number {
+    return Math.min(this.cfg.slotsPerSecond, NOMINAL_SLOTS_PER_SECOND);
+  }
+
+  /**
+   * D12: speed for projecting the PRIMARY's own slot (its blockhash check) and for its 20-slot clock term: what #0 itself
+   * reported, capped at the configured bound, else the nominal speed. Never measuredRate: fallbacks can set that.
+   */
+  private primaryProjRate(): number {
+    const own = this.eps[0].ownRate;
+    return own === null ? this.primaryAgeRate() : Math.min(own, this.cfg.slotsPerSecond);
   }
 
   /** Speed for projecting an observation forward: measured, else the nominal speed (never the upper bound). */
@@ -386,6 +444,11 @@ export class RpcFailover {
   }
 
   private markDown(ep: Endpoint, reason: string): void {
+    // probe paths (vet getSlot / getGenesisHash) report a 429 as "HTTP 429 <body>": same split as doFetch
+    if (/^HTTP 429\b/.test(reason) && !RpcFailover.is429Quota(reason)) {
+      this.markRateLimited(ep, null, reason);
+      return;
+    }
     const t = this.now();
     const wait = this.cooldown(ep);
     ep.backoffExp = Math.min(ep.backoffExp + 1, 30);
@@ -412,11 +475,13 @@ export class RpcFailover {
   }
 
   /** Recent (<60 s) observations of the other genesis-verified endpoints, projected to now. */
-  private recentOthers(except: Endpoint): number[] {
+  private recentOthers(except: Endpoint, skipLagging = false): number[] {
     const t = this.now();
     const out: number[] = [];
     for (const o of this.eps) {
       if (o === except || o.slot === null || o.refused || !o.genesisOk) continue;
+      // skipLagging: a lagging endpoint is never evidence that another one is ahead (but it still counts as agreement)
+      if (skipLagging && (o.laggingSince !== null || o.contested)) continue;
       const age = t - o.slotAt;
       if (age > 60_000) continue;
       out.push(o.slot + Math.floor((age / 1000) * this.projRate()));
@@ -493,7 +558,9 @@ export class RpcFailover {
       secs += x.samplePeriodSecs;
     }
     const rate = secs > 0 ? slots / secs : NaN;
-    return Number.isFinite(rate) && rate > 0 ? rate : null;
+    if (!Number.isFinite(rate) || rate <= 0) return null;
+    ep.ownRate = rate;
+    return rate;
   }
 
   /**
@@ -543,7 +610,7 @@ export class RpcFailover {
           }
           const r = await this.rpc(o, "getSlot");
           if (r.err === undefined && typeof r.result === "number") out.push({ ep: o, slot: r.result });
-          else this.markDown(o, r.err ?? "slot probe returned no slot");
+          else this.slotProbeFailed(o, r.err ?? "slot probe returned no slot"); // a struck peer just contributes no slot
         }),
     );
     return out;
@@ -575,10 +642,82 @@ export class RpcFailover {
     this.floorSlot = median;
     this.anchor = { slot: median, at: t };
     this.floorCorroborated = true;
+    this.floorReseeded = false;
     for (const e of live) {
       e.laggingSince = null;
       e.downUntil = 0;
     }
+  }
+
+  /**
+   * Escape hatch 2 (2026-12-10): ONE endpoint answers slots, every other is silent (quota / network / rate limit), and the
+   * one that answers has been rejected (suspect-ahead or lagging) for floorReseedMs. maybeReseedFloor needs two answering
+   * endpoints, so it can never fire, and the anchor/floor never moves again: on 2026-12-09/10 the Helius key ran out, the
+   * ceiling kept extrapolating a 2.85 slots/s measurement while devnet ran ~4.15, and public devnet (the only live endpoint)
+   * was "suspect-ahead" for ~15 h, with no pushes. The arbiter is the same one the boot path uses for a lone endpoint
+   * (floor === null): the endpoint's OWN block time for slot-20 must be fresh by the keeper's clock. A node can only pass
+   * that by serving a slot whose block time is now, i.e. the head. The re-seeded floor is uncorroborated and (D12) only
+   * ranks fallbacks: the primary is never judged against it, and a fallback with its own fresh block time that lags it is
+   * served as `contested` (writes round-robin) instead of being locked out.
+   */
+  private async maybeReseedFromBlockTime(ep: Endpoint, slot: number): Promise<boolean> {
+    const t = this.now();
+    if (ep.laggingSince === null || t - ep.laggingSince < this.cfg.floorReseedMs) return false;
+    if (this.blockTimeDisabled) return false; // clock untrusted: only agreement can repair the floor
+    const otherAnswered = this.eps.some(
+      (o) => o !== ep && !o.refused && o.genesisOk && o.rawSlot !== null && t - o.rawAt < this.cfg.floorReseedMs,
+    );
+    if (otherAnswered) return false; // a peer is answering slots: agreement (maybeReseedFloor) is the arbiter
+    if ((await this.blockTimeFresh(ep, slot, false)) !== "fresh") return false;
+    this.logLine(
+      `[ALERT] endpoint #${ep.idx} is the only endpoint answering and has been rejected for >= ${Math.round(this.cfg.floorReseedMs / 1000)}s, ` +
+        `but its own block time puts slot ${slot} at the chain head: the slot floor ${this.floorSlot} / ceiling was wrong, re-seeding it to ${slot} (uncorroborated)`,
+    );
+    this.floorSlot = slot;
+    this.anchor = { slot, at: this.now() };
+    this.floorCorroborated = false;
+    this.floorReseeded = true; // D12: ranks fallbacks only; the primary never compares against it
+    this.floorSource = ep.idx;
+    ep.laggingSince = null;
+    ep.suspectAhead = false;
+    // The stale measured speed is what drifted the ceiling: re-measure from this endpoint's own report (a lone report is
+    // capped at slotsPerSecond, so it cannot loosen the ceiling beyond the configured bound). Without this the guard trips
+    // again ~2 min later and the keeper flaps (down floorReseedMs of every few minutes).
+    await this.measureRate([ep], true);
+    return true;
+  }
+
+  /**
+   * A failed getSlot probe. A TRANSIENT failure (network error / probe timeout / HTTP 5xx) on an endpoint that passed
+   * its last vet is a strike, not an outage: it keeps serving on that check until networkErrorThreshold consecutive
+   * probes fail (the same tolerance a failed call gets). 10 Dec 2026: with the Helius mainnet key dead, public mainnet
+   * was the only live price source; it stalls 3-12 s on ~1 call in 10, and each 5 s probe timeout marked it DOWN, so
+   * every mainnet read failed ("all endpoints down") and no market could push. Strikes are cleared only by a passing
+   * vet, so an endpoint whose slot check keeps failing cannot keep serving on successful calls: freshness is skipped
+   * for at most (threshold - 1) probe intervals. Never-verified endpoints, 401/403, 429 and bad replies are unchanged.
+   * Returns true when the endpoint stays usable.
+   */
+  private slotProbeFailed(ep: Endpoint, err: string): boolean {
+    if (this.isAuthFailure(err)) {
+      this.authFail(ep, err);
+      return false;
+    }
+    const transient = /^network: /.test(err) || /^HTTP (500|502|503|504)\b/.test(err);
+    if (!transient || !ep.verified) {
+      this.markDown(ep, err);
+      return false;
+    }
+    ep.probeFailures++;
+    if (ep.probeFailures >= this.cfg.networkErrorThreshold) {
+      const n = ep.probeFailures;
+      ep.probeFailures = 0;
+      this.markDown(ep, `${n} consecutive probe failures: ${err}`);
+      return false;
+    }
+    ep.lastVetAt = this.now(); // next probe after the normal interval, not on every request
+    ep.lastError = this.scrub(err);
+    this.logLine(`endpoint #${ep.idx} ${ep.label} slot probe failed (${ep.lastError}); strike ${ep.probeFailures}/${this.cfg.networkErrorThreshold}, still serving on its last check`);
+    return true;
   }
 
   private isAuthFailure(err: string): boolean {
@@ -609,10 +748,7 @@ export class RpcFailover {
     }
     const s = await this.rpc(ep, "getSlot");
     if (s.err !== undefined || typeof s.result !== "number") {
-      const err = s.err ?? "slot probe returned no slot";
-      if (this.isAuthFailure(err)) this.authFail(ep, err);
-      else this.markDown(ep, err);
-      return false;
+      return this.slotProbeFailed(ep, s.err ?? "slot probe returned no slot");
     }
     const slot = s.result;
     ep.lastVetAt = this.now();
@@ -653,7 +789,37 @@ export class RpcFailover {
           confirmed = ep.idx === 0;
         }
       }
+    } else if (ep.idx === 0) {
+      // D12 (11 Dec 2026): the primary is judged ONLY on its own evidence: transport failures (callers / markDown) and its
+      // own block time against the LOCAL clock (stale -> down). It is never compared with a fallback's slot, floor or block
+      // time: four council rounds (r6 MED1, r7 A2, fresh2 S1/S4) found a lying fallback holding sends through that
+      // comparison. A healthy primary resets the floor/anchor to its own slot (fallbacks are ranked against it).
+      const fresh = await this.blockTimeFresh(ep, slot);
+      if (fresh === "stale") return false;
+      const t = this.now();
+      const agreeing = this.recentOthers(ep).filter((o) => Math.abs(o - slot) <= this.cfg.maxSlotLag);
+      ep.slot = slot;
+      ep.slotAt = t;
+      this.floorSlot = slot;
+      this.anchor = { slot, at: t };
+      // The operator's primary is the reference while it is healthy (as with no failover, a lying primary is trusted).
+      this.floorCorroborated = true;
+      this.floorReseeded = false;
+      this.floorSource = 0;
+      if (agreeing.length > 0) await this.measureSkew(ep, slot);
+      // chain speed (ranks fallbacks via the ceiling; never judges the primary): refresh against an agreeing peer when due
+      // (a lone report is capped at slotsPerSecond; only a capped one asks a peer, to keep load off public fallbacks)
+      if (this.measuredRate === null || t - this.rateAt >= this.cfg.rateRefreshMs) {
+        await this.measureRate([ep], true);
+        if (this.measuredRate !== null && this.measuredRate >= this.cfg.slotsPerSecond) {
+          const peer = (await this.peerSlots(ep)).find((p) => Math.abs(p.slot - slot) <= this.cfg.maxSlotLag);
+          if (peer) await this.measureRate([ep, peer.ep], true);
+        }
+      }
+      ep.suspectAhead = false;
+      confirmed = true; // fresh, or block time unavailable (trusted as with no failover)
     } else {
+      // Fallbacks only from here (D12): floor / ceiling / agreement comparisons RANK fallbacks; they never touch the primary.
       // (a) plausibility: a reply far above what the chain could have reached since the floor was set is
       //     suspect-ahead. It is treated as down, logged, and NEVER raises the floor.
       const ceil = this.floorCeiling() as number;
@@ -677,11 +843,13 @@ export class RpcFailover {
         }
       }
       if (slot > ceil && aboveCeilingAgree.length === 0) {
-        ep.suspectAhead = true;
         if (ep.laggingSince === null) ep.laggingSince = this.now();
-        this.markDown(ep, `suspect-ahead: slot ${slot} exceeds what the chain can have reached (${Math.floor(ceil)}); floor ${this.floorSlot} unchanged`);
-        this.maybeReseedFloor();
-        return false;
+        if (!(await this.maybeReseedFromBlockTime(ep, slot))) {
+          ep.suspectAhead = true;
+          this.markDown(ep, `suspect-ahead: slot ${slot} exceeds what the chain can have reached (${Math.floor(ceil)}); floor ${this.floorSlot} unchanged`);
+          this.maybeReseedFloor();
+          return false;
+        }
       }
       ep.suspectAhead = false;
       const t = this.now();
@@ -689,57 +857,54 @@ export class RpcFailover {
       const agreeing = [...others.filter((o) => Math.abs(o - slot) <= this.cfg.maxSlotLag), ...aboveCeilingAgree];
       // (a2) corroborated raises only: a reply more than maxSlotLag above EVERY other recent endpoint is believed only
       //      if another endpoint agrees with it, or if it is the only live endpoint (nothing to compare against).
-      if (others.length > 0 && agreeing.length === 0 && slot - Math.max(...others) > this.cfg.maxSlotLag) {
+      const aheadRef = this.recentOthers(ep, true);
+      if (aheadRef.length > 0 && agreeing.length === 0 && slot - Math.max(...aheadRef) > this.cfg.maxSlotLag) {
         ep.suspectAhead = true;
         if (ep.laggingSince === null) ep.laggingSince = t;
-        this.markDown(ep, `suspect-ahead: slot ${slot} is ${slot - Math.max(...others)} above every other endpoint and none agrees (uncorroborated)`);
+        this.markDown(ep, `suspect-ahead: slot ${slot} is ${slot - Math.max(...aheadRef)} above every other endpoint and none agrees (uncorroborated)`);
         this.maybeReseedFloor();
         return false;
       }
       // (b) lower bound: never more than maxSlotLag below the highest accepted slot (no expiry) ...
       const floor = this.floorSlot;
+      let contested = false;
       if (floor - slot > this.cfg.maxSlotLag) {
-        // ... unless that floor was raised by a SOLE live endpoint (uncorroborated) and is now contradicted: by two
-        // agreeing endpoints below it, or by this endpoint's own fresh block time with the floor beyond what the
-        // block-time window can explain. Then the floor was the lie: overturn it.
-        let why: string | null = null;
-        let base = slot;
-        let btOverturn = false;
+        // ... unless that floor was raised by a SOLE fallback (uncorroborated) and two agreeing endpoints contradict it:
+        // then the floor was the lie: overturn it. (D12: no endpoint's own block time overturns a floor any more.)
         if (!this.floorCorroborated && agreeing.length > 0) {
-          why = "agreement of two genesis-verified endpoints below it";
-          base = Math.min(slot, ...agreeing);
-        } else if (!this.floorCorroborated && ep.idx === 0) {
-          // Only the operator's primary may overturn on its own block time (the "returning primary" case); a fallback can
-          // only overturn through agreement. A lying/lagging fallback that reports a fresh block time gets nothing.
-          // Wall-clock arbiter: this endpoint's own block time dates its slot; the chain head cannot be further ahead
-          // than (slot-20) + age*speed. A floor beyond that by more than the lag bound (+ ~6 s of clock skew) is a lie.
-          const head = await this.headEstimate(ep, slot);
-          if (head !== null && floor - Math.max(slot, head) > this.cfg.maxSlotLag + (this.skewMeasured ? 8 : 15)) {
-            why = `this endpoint's block time (chain head ~${Math.floor(head)})`;
-            base = Math.min(slot, head);
-            btOverturn = true;
-          }
-        }
-        if (why !== null) {
-          this.logLine(`[ALERT] slot floor ${floor} (from sole-source endpoint #${this.floorSource}) overturned by ${why}: endpoint #${ep.idx} is at ${slot}; floor and anchor reset to ${base}`);
+          const base = Math.min(slot, ...agreeing);
+          this.logLine(`[ALERT] slot floor ${floor} (from sole-source endpoint #${this.floorSource}) overturned by agreement of two genesis-verified endpoints below it: endpoint #${ep.idx} is at ${slot}; floor and anchor reset to ${base}`);
           this.floorSlot = base;
           this.anchor = { slot: base, at: t };
-          this.floorCorroborated = agreeing.length > 0;
+          this.floorCorroborated = true;
+          this.floorReseeded = false;
           this.floorSource = ep.idx;
-          if (btOverturn && ep.idx !== 0) ep.needsAgreement = true; // a non-primary overturner would need a peer to agree before sending (unreachable today: only idx 0 overturns)
+        } else if (this.floorReseeded && this.floorSource !== ep.idx && (await this.blockTimeFresh(ep, slot, false)) === "fresh") {
+          // D12: the floor is one fallback's block-time claim and this fallback's own block time is just as fresh:
+          // undecidable from data. Serve it (writes round-robin), never let it raise the floor or count against others.
+          contested = true;
         } else {
           ep.slot = slot;
           ep.slotAt = t;
+          ep.contested = false;
           if (ep.laggingSince === null) ep.laggingSince = t;
-          if (ep.idx === 0 && !this.floorCorroborated && t - this.primaryAlertAt >= 300_000) {
-            this.primaryAlertAt = t;
-            this.logLine(`[ALERT] primary rejected as lagging: primary slot ${slot} vs floor ${floor} raised by sole-source endpoint #${this.floorSource}; if the fallback is the one that is wrong the keeper is stuck on it until the chain view agrees`);
-          }
           this.markDown(ep, `lagging: slot ${slot} is ${floor - slot} behind the highest slot seen ${floor} (max ${this.cfg.maxSlotLag})`);
           this.maybeReseedFloor();
           return false;
         }
       }
+      if (contested) {
+        ep.slot = slot;
+        ep.slotAt = t;
+        ep.contested = true;
+        ep.laggingSince = null;
+        ep.confirmed = true;
+        ep.verified = true;
+        ep.probeFailures = 0;
+        this.markGood(ep);
+        return true;
+      }
+      ep.contested = false;
       const raised = slot > (this.floorSlot ?? 0);
       this.accept(ep, slot);
       if (agreeing.length > 0) {
@@ -758,19 +923,19 @@ export class RpcFailover {
       }
       confirmed = agreeing.length > 0;
       if (agreeing.length > 0) {
-        ep.needsAgreement = false;
+        this.floorReseeded = false;
         await this.measureSkew(ep, slot);
       }
       if (!confirmed) {
         const fresh = await this.blockTimeFresh(ep, slot);
         if (fresh === "stale") return false;
-        // an endpoint that overturned the floor on its own block time stays send-less until a peer agrees
-        confirmed = ep.needsAgreement ? false : fresh === "fresh" ? true : ep.idx === 0;
+        confirmed = fresh === "fresh";
       }
     }
     ep.laggingSince = null;
     ep.confirmed = confirmed;
     ep.verified = true;
+    ep.probeFailures = 0;
     this.markGood(ep);
     return true;
   }
@@ -780,7 +945,7 @@ export class RpcFailover {
     if (this.blockTimeDisabled) return null;
     const bt = await this.rpc(ep, "getBlockTime", [Math.max(0, slot - 20)]);
     if (bt.err !== undefined || typeof bt.result !== "number") return null;
-    return this.now() / 1000 - bt.result - this.skewSec;
+    return this.now() / 1000 - bt.result - (ep.idx === 0 && !this.skewFromPrimary ? 0 : this.skewSec);
   }
 
   /**
@@ -792,8 +957,9 @@ export class RpcFailover {
     if (this.skewMeasured || this.blockTimeDisabled) return;
     const bt = await this.rpc(ep, "getBlockTime", [Math.max(0, slot - 20)]);
     if (bt.err !== undefined || typeof bt.result !== "number") return;
-    const skew = this.now() / 1000 - bt.result - 20 / this.projRate();
+    const skew = this.now() / 1000 - bt.result - 20 / (ep.idx === 0 ? this.primaryProjRate() : this.projRate());
     this.skewMeasured = true;
+    this.skewFromPrimary = ep.idx === 0;
     this.logLine(`keeper clock vs chain: ${skew.toFixed(1)}s (allowance ${this.cfg.clockSkewAllowanceSec}s)`);
     if (Math.abs(skew) > this.cfg.clockSkewAllowanceSec) {
       this.blockTimeDisabled = true;
@@ -803,19 +969,13 @@ export class RpcFailover {
     }
   }
 
-  /** Chain-head estimate from an endpoint's own block time: (slot-20) + seconds since that block * slots/s. */
-  private async headEstimate(ep: Endpoint, slot: number): Promise<number | null> {
-    if (!this.skewMeasured || this.blockTimeDisabled) return null;
-    const age = await this.blockAgeSec(ep, slot);
-    return age === null ? null : Math.max(0, slot - 20) + age * this.projRate();
-  }
-
   /** Wall-clock anchor: the block time of a recent slot must be close to now. */
   private async blockTimeFresh(ep: Endpoint, slot: number, markStale = true): Promise<"fresh" | "stale" | "unknown"> {
     const ageSec = await this.blockAgeSec(ep, slot);
     if (ageSec === null) return "unknown";
     // lag bound + 20-slot offset (at the projection speed: lenient before measurement) + clock margin
-    const maxAge = (this.cfg.maxSlotLag + 20) / this.projRate() + (this.skewMeasured ? 4 : 10);
+    // D12: the primary gets a generous extra PRIMARY_BLOCK_AGE_SLACK_SEC (its block time is its only freshness test)
+    const maxAge = (this.cfg.maxSlotLag + 20) / (ep.idx === 0 ? this.primaryAgeRate() : this.projRate()) + ((ep.idx === 0 ? this.skewFromPrimary : this.skewMeasured) ? 4 : 10) + (ep.idx === 0 ? PRIMARY_BLOCK_AGE_SLACK_SEC : 0);
     if (ageSec > maxAge) {
       if (!markStale) return "stale";
       this.markDown(ep, `stale: block time of slot ${slot - 20} is ${Math.round(ageSec)}s old (max ${Math.round(maxAge)}s)`);
@@ -833,7 +993,25 @@ export class RpcFailover {
     return this.vet(ep);
   }
 
+  private readonly lastPeerProbeAt = new Map<number, number>();
+  /**
+   * While the slot floor was raised by one endpoint alone (uncorroborated), vet the idle fallbacks now and then: an honest
+   * one that disagrees overturns a lying floor (see the overturn branch in vet). Without this a fallback that is not
+   * `active` is only tried when the active one fails, so a liar that keeps answering keeps every send.
+   */
+  private maybeProbePeers(): void {
+    if (this.floorCorroborated || this.floorSlot === null || this.active === 0) return;
+    const t = this.now();
+    for (const o of this.eps) {
+      if (o.idx === 0 || o.idx === this.active || o.refused || t < o.downUntil) continue;
+      if (t - (this.lastPeerProbeAt.get(o.idx) ?? 0) < this.cfg.primaryRetryMs) continue;
+      this.lastPeerProbeAt.set(o.idx, t);
+      o.verified = false;
+      void this.vet(o);
+    }
+  }
   private maybeProbePrimary(): void {
+    this.maybeProbePeers();
     if (this.active === 0) return;
     const p = this.eps[0];
     const t = this.now();
@@ -845,28 +1023,84 @@ export class RpcFailover {
     });
   }
 
+  /**
+   * A 403 whose body is a JSON-RPC error about the REQUEST (invalid params / method blocked / size cap) rather than the
+   * caller. 10 Dec 2026: PublicNode answers getMultipleAccounts over 10 keys with 403 {"code":-32602,"message":"A maximum
+   * of 10 accounts..."}; the keeper read that as a revoked key and parked the endpoint for 300 s. Quota and plain auth
+   * bodies are excluded, so a bad key or origin is still an auth failure.
+   */
+  static isRequestRejection(body: string): boolean {
+    if (/max usage reached|rate limit|quota|api[- ]?key|unauthori[sz]ed|origin/i.test(body)) return false;
+    // whole-endpoint auth / plan / IP refusals are about the caller, not the request: they must park the endpoint like a
+    // bad key. Per-method refusals ("method not allowed", "request denied", "token mint ...") name no credential, plan or
+    // IP, so they stay request-shaped and only skip that request.
+    if (/\bip\b|invalid[\w ]{0,12}token|token[\w ]{0,12}(invalid|expired|missing|revoked)|(access|auth|bearer|jwt)[- ]?token|\bplan\b|upgrade|subscription|allow-?list|white-?list|credential|authenticat/i.test(body)) return false;
+    try {
+      const j = JSON.parse(body) as { error?: { code?: unknown; message?: unknown } };
+      const code = j?.error?.code;
+      const msg = typeof j?.error?.message === "string" ? j.error.message : "";
+      return code === -32602 || code === -32601 || /maximum of \d+|request blocked|not (allowed|supported)/i.test(msg);
+    } catch {
+      return false;
+    }
+  }
+
   private static isQuota(status: number, body: string): boolean {
     if (status === 429) return true;
     return (status === 402 || status === 403) && /max usage reached|rate limit|quota/i.test(body);
   }
 
+  /**
+   * A 429 is either a SPENT QUOTA (Helius "max usage reached": nothing will succeed for hours, so back off exponentially)
+   * or a TRANSIENT RATE LIMIT (public devnet "Connection rate limits exceeded" / "Too many requests": the window is ~10 s).
+   * 2026-12-10: treating every 429 as a spent quota parked public devnet and Triton for up to 300 s after one burst, so a
+   * keeper making ~1.4 devnet calls/s sat all-endpoints-down. Unknown 429 bodies are a rate limit (the cheap guess: a
+   * wrong guess costs one request per cooldown, the other way costs minutes of no pushes).
+   */
+  static is429Quota(body: string): boolean {
+    return /max usage reached|quota|credits|exceeded (your|the) (monthly|daily)|billing|plan limit/i.test(body);
+  }
+
+  /** Retry-After (seconds or HTTP date) in ms, or null. */
+  private retryAfterMs(res: Response): number | null {
+    const h = res.headers?.get?.("retry-after");
+    if (!h) return null;
+    const secs = Number(h);
+    if (Number.isFinite(secs) && secs >= 0) return secs * 1000;
+    const at = Date.parse(h);
+    return Number.isFinite(at) ? Math.max(0, at - this.now()) : null;
+  }
+
+  /** Transient rate limit: short fixed cooldown, no backoff escalation, no re-vet (the endpoint's freshness is unchanged). */
+  private markRateLimited(ep: Endpoint, wantMs: number | null, reason: string): void {
+    const t = this.now();
+    const wait = Math.min(60_000, Math.max(1_000, wantMs ?? this.cfg.rateLimitCooldownMs));
+    const was = t < ep.downUntil;
+    ep.downUntil = Math.max(ep.downUntil, t + wait);
+    ep.rlUntil = Math.max(ep.rlUntil, t + wait);
+    ep.lastError = this.scrub(reason);
+    ep.rateLimitedCount++;
+    if (!was) this.logLine(`endpoint #${ep.idx} ${ep.label} RATE LIMITED (${ep.lastError.slice(0, 100)}); retry in ${Math.round(wait / 1000)}s (no backoff)`);
+  }
+
   /** Best slot known now: the freshest (<60 s) observation of any genesis-verified, confirmed endpoint, projected forward. */
-  private bestKnownSlot(): number | null {
+  private bestKnownSlot(only?: Endpoint): number | null {
     const t = this.now();
     let best: number | null = null;
-    for (const o of this.eps) {
+    for (const o of only ? [only] : this.eps) {
       if (o.slot === null || o.refused || !o.genesisOk || !o.confirmed) continue;
       const age = t - o.slotAt;
       if (age > 60_000) continue;
-      const projected = o.slot + Math.floor((age / 1000) * this.projRate());
+      const projected = o.slot + Math.floor((age / 1000) * (o.idx === 0 ? this.primaryProjRate() : this.projRate()));
       if (best === null || projected > best) best = projected;
     }
     return best;
   }
 
   /** Slots a getLatestBlockhash reply is behind the best known slot, or null when it cannot be judged. */
-  private async blockhashLag(res: Response): Promise<number | null> {
-    const best = this.bestKnownSlot();
+  private async blockhashLag(res: Response, ep: Endpoint): Promise<number | null> {
+    // D12: the primary's blockhash is judged only against the primary's own slot history; a fallback's slot never rejects it.
+    const best = this.bestKnownSlot(ep.idx === 0 ? ep : undefined);
     if (best === null) return null;
     try {
       const j = (await res.clone().json()) as { result?: { context?: { slot?: unknown } } };
@@ -906,15 +1140,31 @@ export class RpcFailover {
     const isWrite = /"method"\s*:\s*"(sendTransaction|requestAirdrop)"/.test(body0);
     const isStatusPoll = /"method"\s*:\s*"(getSignatureStatuses|getSignatureStatus|getTransaction|isBlockhashValid|getBlockHeight)"/.test(body0);
     const isBlockhash = /"method"\s*:\s*"getLatestBlockhash"/.test(body0);
+    for (let pass = 0; ; pass++) {
     const t0 = this.now();
     // F4: confirmation/status polls follow the endpoint that took the send (a different node may not know the signature yet).
     const first = isStatusPoll && this.pin && t0 < this.pin.until ? this.pin.idx : this.active;
-    const order = [this.eps[first], ...this.eps.filter((e) => e.idx !== first)];
+    let order = [this.eps[first], ...this.eps.filter((e) => e.idx !== first)];
+    // D12: a write goes to the primary whenever it is usable (healthy primary takes sends back at once, no floor/skew/
+    // agreement needed). Off the primary, while the floor is one fallback's block-time claim (undecidable), writes
+    // round-robin over the fallbacks so a lone liar cannot hold them.
+    let rotated = false;
+    if (isWrite) {
+      const fb = this.eps.filter((e) => e.idx !== 0);
+      if (this.floorReseeded && fb.length > 1) {
+        const k = this.writeRR++ % fb.length;
+        order = [this.eps[0], ...fb.slice(k), ...fb.slice(0, k)];
+        rotated = true;
+      } else {
+        order = [this.eps[0], ...order.filter((e) => e.idx !== 0)];
+      }
+    }
     let skippedUnconfirmed = false;
     const activeAtStart = this.active;
     let lastRes: Response | null = null;
     let lastErr: unknown = null;
     let staleBlockhash = false;
+    let requestRejected = false;
     for (const ep of order) {
       if (isBlockhash && ep.bhStale && this.now() < ep.bhStaleUntil) {
         staleBlockhash = true;
@@ -936,16 +1186,27 @@ export class RpcFailover {
         continue;
       }
       let body = "";
-      if (res.status === 401 || res.status === 402 || res.status === 403) {
+      if (res.status === 401 || res.status === 402 || res.status === 403 || res.status === 429) {
         try {
           body = await res.clone().text();
         } catch {
           /* ignore */
         }
       }
+      if (res.status === 429 && !RpcFailover.is429Quota(body)) {
+        lastRes = res;
+        this.markRateLimited(ep, this.retryAfterMs(res), `HTTP 429 rate limit: ${body.slice(0, 80)}`);
+        continue;
+      }
       if (RpcFailover.isQuota(res.status, body)) {
         lastRes = res;
-        this.markDown(ep, `HTTP ${res.status} quota/rate limit (max usage reached)`);
+        this.markDown(ep, `HTTP ${res.status} quota spent (${body.slice(0, 60) || "max usage reached"})`);
+        continue;
+      }
+      if (res.status === 403 && RpcFailover.isRequestRejection(body)) {
+        // This endpoint refuses THIS request (shape/size policy), not the keeper: try the next one, park nothing.
+        lastRes = res;
+        requestRejected = true;
         continue;
       }
       if (res.status === 401 || res.status === 403) {
@@ -961,7 +1222,7 @@ export class RpcFailover {
       }
       ep.consecutiveFailures = 0;
       if (isBlockhash && res.status === 200) {
-        const lag = await this.blockhashLag(res);
+        const lag = await this.blockhashLag(res, ep);
         if (lag !== null && lag > this.cfg.maxBlockhashLag) {
           this.markBlockhashStale(ep, lag);
           staleBlockhash = true;
@@ -972,13 +1233,25 @@ export class RpcFailover {
       this.allDownSince = null;
       if (isWrite) this.pin = { idx: ep.idx, until: this.now() + this.cfg.pinMs };
       // A blockhash served elsewhere because the active endpoint's was stale does not move `active` (its reads/sends are fine).
-      const pinnedServe = (isStatusPoll && ep.idx === first && first !== this.active) || (isBlockhash && this.eps[this.active].bhStale && ep.idx !== this.active);
+      const pinnedServe =
+        (isStatusPoll && ep.idx === first && first !== this.active) ||
+        (isBlockhash && this.eps[this.active].bhStale && ep.idx !== this.active) ||
+        requestRejected || // one refused request does not move `active` off an endpoint that serves everything else
+        (rotated && ep.idx !== 0); // a round-robin write does not move `active`
       // Only the request that saw the current active endpoint fail may move it (a concurrent primary recovery wins).
       if (!pinnedServe && this.active === activeAtStart) this.setActive(ep, ep.idx === 0 ? "primary serving" : `failover from #${this.active}`);
       return res;
     }
     if (isBlockhash && staleBlockhash) {
       throw new Error(`rpc-degraded: no ${this.cluster} RPC endpoint is serving a fresh blockhash (stale beyond ${this.cfg.maxBlockhashLag} slots); not signing with a dead one`);
+    }
+    // Every endpoint is only cooling down from a transient 429: wait for the soonest one (bounded) and retry once.
+    if (pass === 0) {
+      const waitMs = this.rateLimitOnlyWaitMs();
+      if (waitMs !== null) {
+        await this.sleep(waitMs + Math.floor(Math.random() * this.cfg.rateLimitJitterMs));
+        continue;
+      }
     }
     // Nothing answered: fail loudly but rate-limited, never crash.
     const t = this.now();
@@ -997,6 +1270,23 @@ export class RpcFailover {
     }
     if (lastRes) return lastRes; // let web3.js apply its own 429 retry; our cooldown makes repeats fail fast
     throw new Error(`rpc-degraded: all ${this.cluster} RPC endpoints are down${lastErr ? ` (last: ${this.scrub(lastErr instanceof Error ? lastErr.message : String(lastErr))})` : ""}`);
+    }
+  }
+
+  /** ms until the soonest rate-limit cooldown ends, when EVERY non-refused endpoint is down only for a transient 429
+   *  and that is within rateLimitWaitMaxMs; otherwise null (some endpoint is usable-but-failing or down for another reason). */
+  private rateLimitOnlyWaitMs(): number | null {
+    if (this.cfg.rateLimitWaitMaxMs <= 0) return null;
+    const t = this.now();
+    let soonest: number | null = null;
+    for (const e of this.eps) {
+      if (e.refused) continue;
+      if (t >= e.downUntil || e.downUntil > e.rlUntil) return null;
+      if (soonest === null || e.downUntil < soonest) soonest = e.downUntil;
+    }
+    if (soonest === null) return null;
+    const ms = soonest - t;
+    return ms <= this.cfg.rateLimitWaitMaxMs ? ms : null;
   }
 
   // ── observability ─────────────────────────────────────────────────────────
@@ -1047,6 +1337,7 @@ export class RpcFailover {
         suspectAhead: e.suspectAhead,
         state: e.refused ? "refused" : t < e.downUntil ? "down" : "ok",
         consecutiveFailures: e.consecutiveFailures,
+        rateLimitedCount: e.rateLimitedCount,
         downForMs: Math.max(0, e.downUntil - t),
         lastError: e.lastError,
         slot: e.slot,
