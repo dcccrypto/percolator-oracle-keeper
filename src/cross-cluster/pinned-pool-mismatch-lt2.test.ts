@@ -1,11 +1,14 @@
 // longtail LT-2: the keeper never pushes a mark priced from a pool other than the one pinned on chain (tag 123).
 import { test } from "node:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PublicKey } from "@solana/web3.js";
 import { Keypair } from "@solana/web3.js";
 import {
-  pinnedPoolMismatch, lt2PushDecision, lt2PinCheckEnabled, DepthSourceCache, deriveDepthSource, DEPTH_SOURCE_ACCOUNT_LEN, type DexDepthPin,
+  pinnedPoolMismatch, lt2PushDecision, lt2PinCheckEnabled, DepthSourceCache, deriveDepthSource, DEPTH_SOURCE_ACCOUNT_LEN, readPinSnapshotFile, writePinSnapshotFile, type DexDepthPin,
 } from "./depth-source.ts";
 import { WRAPPER_PROGRAM_ID } from "./auth-mark-pusher.ts";
 
@@ -183,13 +186,50 @@ test("LT-2 cold start: short (failed) read stays unknown too", async () => {
   assert.equal(lt2PushDecision(cache.pinState(market), 0, rk().toBase58(), "pumpswap").push, false);
 });
 
-test("LT-2 cold start: the pin belongs to the market, not the price venue, so ANY dex type is withheld while unknown", async () => {
+test("LT-2 cold start (RC27-5): unknown state withholds ONLY pinnable venues; every other market pushes", async () => {
   const market = rk().toBase58();
   const cache = new DepthSourceCache(60_000, () => 0);
   await cache.refresh(throwingConn, WRAPPER_PROGRAM_ID, [market]).catch(() => undefined);
-  for (const dex of ["meteora-dlmm", "raydium-clmm", "pumpswap", "", undefined]) {
-    assert.deepEqual(lt2PushDecision(cache.pinState(market), 0, rk().toBase58(), dex), { push: false, reason: "pin state unknown (LT-2)" }, String(dex));
+  assert.deepEqual(cache.pinState(market), { kind: "unknown" });
+  for (const dex of ["pumpswap", "pumpswap-cpmm", "raydium-cpmm"]) {
+    assert.deepEqual(lt2PushDecision(cache.pinState(market), 0, rk().toBase58(), dex), { push: false, reason: "pin state unknown (LT-2)" }, dex);
   }
+  for (const dex of ["meteora-dlmm", "raydium-clmm", "", undefined]) {
+    assert.deepEqual(lt2PushDecision(cache.pinState(market), 0, rk().toBase58(), dex), { push: true }, String(dex));
+  }
+});
+
+test("LT-2 cold start (RC27-5): a loaded snapshot decides before any live read; a failed read keeps it; a live read overrides it", async () => {
+  const pinnedM = rk().toBase58(), noneM = rk().toBase58(), pinPool = rk().toBase58();
+  let t = 0;
+  const cache = new DepthSourceCache(60_000, () => t);
+  assert.equal(cache.loadSnapshot({ [pinnedM]: { pool: pinPool, assetIndex: 0 }, [noneM]: null }), 2);
+  assert.deepEqual(cache.pinState(pinnedM), { kind: "pinned", pool: pinPool, assetIndex: 0 });
+  assert.deepEqual(cache.pinState(noneM), { kind: "none" });
+  // mismatch vs the persisted pin is withheld with the pinned-pool reason, even for a non-pinnable venue
+  const d = lt2PushDecision(cache.pinState(pinnedM), 0, rk().toBase58(), "meteora-dlmm");
+  assert.equal(d.push, false);
+  assert.match((d as { reason: string }).reason, new RegExp(pinPool));
+  assert.deepEqual(lt2PushDecision(cache.pinState(noneM), 0, rk().toBase58(), "pumpswap"), { push: true });
+  await cache.refresh(throwingConn, WRAPPER_PROGRAM_ID, [pinnedM, noneM]).catch(() => undefined);
+  assert.deepEqual(cache.pinState(pinnedM), { kind: "pinned", pool: pinPool, assetIndex: 0 }, "failed read keeps the persisted pin");
+  t = 1;
+  await cache.refresh({ async getMultipleAccountsInfo(keys: PublicKey[]) { return keys.map(() => null); } }, WRAPPER_PROGRAM_ID, [pinnedM]);
+  assert.deepEqual(cache.pinState(pinnedM), { kind: "none" }, "a live definitive read overrides the persisted pin");
+  assert.deepEqual(cache.snapshot(), { [pinnedM]: null, [noneM]: null });
+});
+
+test("LT-2 (RC27-5): snapshot file round trip; malformed snapshot entries are ignored", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lt2-pins-"));
+  const f = join(dir, "pins.json");
+  assert.deepEqual(readPinSnapshotFile(f), {});
+  const m = rk().toBase58(), pool = rk().toBase58();
+  writePinSnapshotFile(f, { [m]: { pool, assetIndex: 1 } });
+  assert.deepEqual(readPinSnapshotFile(f), { [m]: { pool, assetIndex: 1 } });
+  const cache = new DepthSourceCache(60_000, () => 0);
+  assert.equal(cache.loadSnapshot({ a: { pool: 5, assetIndex: 0 } as never, b: { pool: "x", assetIndex: -1 }, c: null }), 1);
+  writeFileSync(f, "[1,2]");
+  assert.throws(() => readPinSnapshotFile(f));
 });
 
 test("LT-2 cold start: one successful 'no account' read -> definitive none -> push; later failed read keeps it", async () => {

@@ -46,7 +46,7 @@ import type { CrankRefreshHealth } from "./refresh-coordination.ts";
 import { healthFileConfigFromEnv, startHealthFileMirror } from "./health-file.ts";
 import type { SweepHealth } from "./positioned-sweep.ts";
 import { pushDepthEnabled, resolvePushDepth, type PushDepth } from "./push-depth.ts";
-import { DEPTH_SOURCE_ONCHAIN_DEX, DepthSourceCache, lt2PinCheckEnabled, lt2PushDecision, pushDepthOnchainEnabled, type DexDepthPin } from "./depth-source.ts";
+import { DEPTH_SOURCE_ONCHAIN_DEX, DepthSourceCache, lt2PinCheckEnabled, lt2PushDecision, pushDepthOnchainEnabled, readPinSnapshotFile, writePinSnapshotFile, type DexDepthPin } from "./depth-source.ts";
 import { WRAPPER_PROGRAM_ID as DEPTH_WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import {
   DepthSampleWindow,
@@ -76,12 +76,42 @@ const GATE_DEADLINE_WAIT_MS = 400;
 if (pushGate) console.log(`[keeper] push gate ON: min move ${pushGateCfg!.minMoveBps} bps, heartbeat ${pushGateCfg!.heartbeatMs} ms, depth-carrying pushes ${pushGate.gateDepth ? `GATED (depth move ${pushGate.depthMoveBps} bps; mode-2 pinned units never)` : "ungated"}`);
 import type { PriceUnit } from "./multi-asset.ts";
 import { pushGenerationKey, startGenerationRead, type GenerationAccountsRead } from "./auth-mark-pusher.ts";
+import { parseLt1HeartbeatSlots, planLt1Heartbeats, type Lt1HeartbeatUnit } from "./lt1-heartbeat.ts";
+import { getMultipleAccountsInfoChunked } from "./rpc-chunk.ts";
 
 /** PERF (v22-keep-1113): true while the last cycle reached the push; gates the generation prefetch (runCycle step 1b). */
 let generationPrefetchWarm = true;
 
 /** Round 2: pins re-read every KEEPER_DEPTH_SRC_REFRESH_MS (default 5 min). */
 const depthSourceCache = new DepthSourceCache(Number(process.env.KEEPER_DEPTH_SRC_REFRESH_MS) > 0 ? Number(process.env.KEEPER_DEPTH_SRC_REFRESH_MS) : 5 * 60_000);
+/**
+ * RC27-5: KEEPER_LT2_PIN_STATE_FILE (absolute path; unset = off) persists the last definitive pin state per market. It is
+ * loaded here, at import (boot), so a cold start decides LT-2 withholds from the last-known pins before the first live read
+ * answers, instead of withholding while the state is unknown. Rewritten after a refresh that changed it.
+ */
+const LT2_PIN_STATE_FILE = process.env.KEEPER_LT2_PIN_STATE_FILE?.trim() || null;
+if (LT2_PIN_STATE_FILE && !LT2_PIN_STATE_FILE.startsWith("/")) throw new Error(`KEEPER_LT2_PIN_STATE_FILE must be an absolute path, got "${LT2_PIN_STATE_FILE}"`);
+let lt2PinSnapshotJson = "";
+if (LT2_PIN_STATE_FILE) {
+  try {
+    const snap = readPinSnapshotFile(LT2_PIN_STATE_FILE);
+    lt2PinSnapshotJson = JSON.stringify(snap);
+    console.log(`[keeper] LT-2: loaded ${depthSourceCache.loadSnapshot(snap)} persisted pin state(s) from ${LT2_PIN_STATE_FILE}`);
+  } catch (err) {
+    console.warn(`[keeper] LT-2: pin state file unreadable, starting without it: ${(err instanceof Error ? err.message : String(err)).slice(0, 100)}`);
+  }
+}
+function persistLt2PinState(): void {
+  if (!LT2_PIN_STATE_FILE) return;
+  const json = JSON.stringify(depthSourceCache.snapshot());
+  if (json === lt2PinSnapshotJson) return;
+  try {
+    writePinSnapshotFile(LT2_PIN_STATE_FILE, JSON.parse(json));
+    lt2PinSnapshotJson = json;
+  } catch (err) {
+    console.warn(`[keeper] LT-2: could not write the pin state file: ${(err instanceof Error ? err.message : String(err)).slice(0, 100)}`);
+  }
+}
 /** SEC-RC L-3: short per-pool window of pre/post-push reserve reads; the attested (mode 1) reserve is its min. */
 const depthWindow = new DepthSampleWindow(depthMinWindowMs());
 import {
@@ -339,6 +369,8 @@ export function recordLandedPush(
 }
 
 export interface LoopState {
+  /** RC27-1 (lt1-heartbeat.ts): LT-1 HELD heartbeats sent / landed since start, and the last one. Absent until the first. */
+  lt1Heartbeat?: { sent: number; landed: number; lastAt: number | null; lastSig: string | null; lastError: string | null; lastMarkets: string[] };
   startedAt: number;
   lastCycleAt: number | null;
   cycleCount: number;
@@ -1155,6 +1187,20 @@ if (!HELD_MARK_WITHHOLD) {
 const PUSH_HELD_FLAG = pushHeldFlagEnabled(process.env.KEEPER_V22_PUSH_HELD_FLAG);
 /** HELD can only be sent when the flag is on AND the withhold guard is on (held-mark-guard.ts). Probe + its alerts run only then. */
 const HELD_SENDABLE = PUSH_HELD_FLAG && HELD_MARK_WITHHOLD;
+/**
+ * RC27-1 (lt1-heartbeat.ts): HELD heartbeat spacing in slots for DEX-pinned units this keeper withholds (default 400,
+ * < the wrapper's 1,500-slot LT-1 lapse / 3; KEEPER_LT1_HEARTBEAT_SLOTS=0 turns it off). Needs HELD (above) to be sendable.
+ */
+const LT1_HEARTBEAT_SLOTS = parseLt1HeartbeatSlots(process.env.KEEPER_LT1_HEARTBEAT_SLOTS);
+if (LT1_HEARTBEAT_SLOTS > 0n && !HELD_SENDABLE) {
+  console.warn("[keeper] LT-1 heartbeat needs KEEPER_V22_PUSH_HELD_FLAG=on and KEEPER_HELD_MARK_WITHHOLD on: no heartbeat is sent, so a withheld pinned market's LT-1 exit wait lapses after 1,500 slots");
+}
+/** RC27-1: at most one own liveness read per market per this many ms (the cycle's generation read is used when it has the market). */
+const LT1_READ_MIN_MS = 20_000;
+/** RC27-1: at least this long between two heartbeats of one unit (~ the spacing at 400 ms/slot), so an old wrapper that never stamps cannot cause a heartbeat every read. */
+const LT1_SEND_MIN_MS = Number(LT1_HEARTBEAT_SLOTS) * 400;
+const lt1LastReadAt = new Map<string, number>();
+const lt1LastSentAt = new Map<string, number>();
 if (PUSH_HELD_FLAG && !HELD_MARK_WITHHOLD) {
   console.warn("[keeper] KEEPER_V22_PUSH_HELD_FLAG=on has no effect with KEEPER_HELD_MARK_WITHHOLD=off (HELD is never sent): no HELD probe, no held-flag alerts");
 }
@@ -1617,6 +1663,7 @@ export async function runCycle(
   // mode-2 depth on, because the price-source check below needs them whatever the depth mode.
   try {
     await depthSourceCache.refresh(devnetConn, DEPTH_WRAPPER_PROGRAM_ID, registry.markets.map((m) => m.marketAddress));
+    persistLt2PinState();
   } catch (err) {
     console.warn(`[loop] depth-source refresh failed (attested path this cycle): ${(err instanceof Error ? err.message : String(err)).slice(0, 100)}`);
   }
@@ -1939,7 +1986,10 @@ export async function runCycle(
       pushes.push(...kept);
     }
   }
-  if (pushes.length === 0) return;
+  // RC27-1 (lt1-heartbeat.ts): DEX-pinned units this cycle does not push may be due a HELD heartbeat (decided below, after
+  // the slot read; no RPC here). Without any, the cycle ends here as before.
+  const lt1Candidates = lt1HeartbeatCandidates(units, pushes, state, config);
+  if (pushes.length === 0 && lt1Candidates.length === 0) return;
 
   // ── 4. One slot + one (cached) blockhash for the whole batch ────────────────
   // Started in step 0 alongside the price read (or here, after an early-return cycle); awaited where they used to be read.
@@ -1994,6 +2044,14 @@ export async function runCycle(
       return;
     }
   }
+
+  // RC27-1: the LT-1 HELD heartbeats go in their own tx, so none of the push accounting below (landed / no-push alerts,
+  // breaker baselines, ticks, the P3 hook) ever counts a heartbeat as a price push.
+  if (lt1Candidates.length > 0) {
+    const gen = pushes.length > 0 && generationRead ? await generationRead.catch(() => undefined) : undefined;
+    await sendLt1Heartbeats(devnetConn, keeper, lt1Candidates, nowSlot, cachedBlockhash, config.dryRun, cycle, gen, state);
+  }
+  if (pushes.length === 0) return;
 
   // ── 5. One batched PushAuthMark tx, fire-and-forget ─────────────────────────
   try {
@@ -2116,6 +2174,86 @@ export async function runCycle(
       s.totalErrors++;
       s.lastErrorMsg = msg;
     }
+  }
+}
+
+/**
+ * RC27-1 runCycle seam: the units that may need an LT-1 HELD heartbeat this cycle (no RPC). A DEX-pinned unit for its own
+ * asset, pushable, not terminal, not cranker-held, not P3-withheld, not on standby, not fixed, not already in `pushes`.
+ */
+export function lt1HeartbeatCandidates(
+  units: ReadonlyArray<PriceUnit>,
+  pushes: ReadonlyArray<{ key: string }>,
+  state: LoopState,
+  config: Pick<LoopConfig, "withholdPush" | "standby">,
+  nowMs: number = Date.now(),
+): PriceUnit[] {
+  if (LT1_HEARTBEAT_SLOTS <= 0n || !HELD_SENDABLE || !heldFlagEffective(PUSH_HELD_FLAG)) return [];
+  const pushed = new Set(pushes.map((p) => p.key));
+  return units.filter((u) => {
+    if (pushed.has(u.key) || u.source === "fixed" || notPushable.has(u.key)) return false;
+    if (isTerminalForPush(state, u.marketAddress) || isPushHeld(u.marketAddress)) return false;
+    if (withheldFromPush(u.marketAddress, config.withholdPush) || config.standby?.(u.marketAddress)) return false;
+    if (nowMs - (lt1LastSentAt.get(u.key) ?? Number.NEGATIVE_INFINITY) < LT1_SEND_MIN_MS) return false;
+    const pin = depthSourceCache.pinState(u.marketAddress);
+    return pin.kind === "pinned" && pin.assetIndex === (u.assetIndex ?? 0);
+  });
+}
+
+/** RC27-1: read liveness (cycle generation read, else a rate-limited own read), plan and send the HELD heartbeats. */
+async function sendLt1Heartbeats(
+  devnetConn: Connection,
+  keeper: Keypair,
+  candidates: ReadonlyArray<PriceUnit>,
+  nowSlot: bigint,
+  blockhash: { blockhash: string; lastValidBlockHeight: number },
+  dryRun: boolean,
+  cycle: number,
+  gen: GenerationAccountsRead | undefined,
+  state: LoopState,
+): Promise<void> {
+  const nowMs = Date.now();
+  const own = new Map<string, Uint8Array>();
+  const need = [...new Set(candidates.map((c) => c.marketAddress))].filter(
+    (m) => !gen?.dataByAddr.has(m) && nowMs - (lt1LastReadAt.get(m) ?? Number.NEGATIVE_INFINITY) >= LT1_READ_MIN_MS,
+  );
+  if (need.length > 0) {
+    for (const m of need) lt1LastReadAt.set(m, nowMs);
+    try {
+      const got = await getMultipleAccountsInfoChunked(devnetConn, need.map((m) => new PublicKey(m)), "processed");
+      need.forEach((m, i) => {
+        const info = got.infos[i];
+        if (info) own.set(m, new Uint8Array(info.data));
+      });
+    } catch (err) {
+      console.warn(`[loop] LT-1 heartbeat liveness read failed: ${(err instanceof Error ? err.message : String(err)).slice(0, 100)}`);
+    }
+  }
+  const items = planLt1Heartbeats(candidates as ReadonlyArray<Lt1HeartbeatUnit>, {
+    intervalSlots: LT1_HEARTBEAT_SLOTS,
+    heldSendable: HELD_SENDABLE && heldFlagEffective(PUSH_HELD_FLAG),
+    nowSlot,
+    pushedKeys: new Set(),
+    skip: () => false,
+    pinState: (m) => depthSourceCache.pinState(m),
+    marketData: (m) => gen?.dataByAddr.get(m) ?? own.get(m),
+  });
+  if (items.length === 0) return;
+  const hb = (state.lt1Heartbeat ??= { sent: 0, landed: 0, lastAt: null, lastSig: null, lastError: null, lastMarkets: [] });
+  for (const it of items) lt1LastSentAt.set(it.key, nowMs);
+  hb.sent += items.length;
+  hb.lastAt = nowMs;
+  hb.lastMarkets = items.map((it) => it.key);
+  try {
+    const res = await pushAuthMarkBatch(devnetConn, keeper, items, nowSlot, blockhash, dryRun, { cycle });
+    const landed = dryRun ? items.length : res.signature ? (res.pushedKeys ?? []).filter((k) => items.some((it) => pushGenerationKey(it) === k)).length : 0;
+    hb.landed += landed;
+    hb.lastSig = dryRun ? "DRY_RUN" : (res.signature ?? null);
+    hb.lastError = landed === items.length ? null : `${items.length - landed} heartbeat(s) not landed`;
+    console.log(`[loop] LT-1 HELD heartbeat x${items.length} (${landed} landed): ${items.map((it) => `${it.marketAddress.slice(0, 8)}:${it.assetIndex}@${it.markE6Exact}`).join(", ")}`);
+  } catch (err) {
+    hb.lastError = (err instanceof Error ? err.message : String(err)).slice(0, 160);
+    console.warn(`[loop] LT-1 heartbeat push failed: ${hb.lastError}`);
   }
 }
 

@@ -610,6 +610,12 @@ type AuthMarkPushInput = {
   multi?: boolean;
   /** D8: send with PushAuthMark's HELD flag byte (keeper-loop sets it only for a clamp edge with KEEPER_V22_PUSH_HELD_FLAG on). */
   held?: boolean;
+  /**
+   * RC27-1 LT-1 heartbeat (lt1-heartbeat.ts): the per-lot mark to send VERBATIM (the one already on chain), instead of
+   * `priceE6 x 10^lotExp`. Such a push is always HELD: if the market's previous HELD push was refused, it is skipped, never
+   * sent unheld (an unheld heartbeat would re-arm the open-staleness bound the withhold relies on).
+   */
+  markE6Exact?: bigint;
 };
 
 /**
@@ -1359,7 +1365,7 @@ export async function pushAuthMarkBatch(
       missingGeneration.push(p.marketAddress);
       continue;
     }
-    const markE6 = perLotMarkFromE12(p.priceE6, p.priceE12, fields.lotExp);
+    const markE6 = p.markE6Exact !== undefined ? (p.markE6Exact > 0n ? p.markE6Exact : null) : perLotMarkFromE12(p.priceE6, p.priceE12, fields.lotExp);
     if (markE6 === null) {
       console.warn(
         `[push] ${p.marketAddress.slice(0, 8)}… per-lot mark out of range (price ${p.priceE6} x 10^${fields.lotExp}) — skipped this cycle`,
@@ -1377,7 +1383,10 @@ export async function pushAuthMarkBatch(
     // A changed mark pushed without its crank because the market's commit is cooled down: wake the clock keeper after the send.
     if (!sameMark && !commit && p.assetIndex === 0 && commitCooledDown(p.marketAddress)) cooledDownChanged.add(p.marketAddress);
     // D8a: the previous HELD push of this market was refused on chain: this one goes unheld (HELD again on the next edge).
-    if (p.held === true && takeUnheldOnce(p.marketAddress)) p = { ...p, held: false };
+    if (p.markE6Exact !== undefined) {
+      // RC27-1: a heartbeat is HELD or not sent (and leaves the D8a unheld-once token to the next real push).
+      if (p.held !== true) continue;
+    } else if (p.held === true && takeUnheldOnce(p.marketAddress)) p = { ...p, held: false };
     pushable.push({ ...p, dex, marketId: fields.marketId, observationSequence: fields.observationSequence, lotExp: fields.lotExp, markE6, commit });
   }
   if (supersededKeys.length > 0) {
