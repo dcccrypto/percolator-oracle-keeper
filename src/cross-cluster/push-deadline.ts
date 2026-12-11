@@ -128,7 +128,7 @@ export function decodeBandPins(d: Uint8Array, readSlot: bigint): Array<NonNullab
 }
 
 /**
- * Per-asset stale urgency, mirroring `global_or_profile_resolve_matured_at_slot`: cfg window close, OR the asset's own
+ * Per-asset stale urgency, mirroring `global_or_profile_resolve_matured_at_slot`: for asset 0 the cfg window close, OR the asset's own
  * price-managed profile (`last_good_oracle_slot != 0`) past half of `permissionless_resolve_stale_slots`.
  */
 function staleUrgentByAssetOf(d: Uint8Array, readSlot: bigint, staleSlots: bigint, cfgUrgent: boolean): boolean[] | undefined {
@@ -143,7 +143,9 @@ function staleUrgentByAssetOf(d: Uint8Array, readSlot: bigint, staleSlots: bigin
         out.push(false);
         continue;
       }
-      let urgent = cfgUrgent;
+      // Only asset 0 writes cfg.last_good_oracle_slot (v16_program.rs ~31366/31496): the cfg window is asset 0's clock.
+      // A non-base asset is judged by its own profile only (a cfg-stale / fresh-asset-3 market keeps asset 3 HELD).
+      let urgent = i === 0 && cfgUrgent;
       if (!urgent && staleSlots > 0n) {
         const p = parseAssetOracleProfileV17(d, off + i * det.layout.slotStride);
         if (PRICE_MANAGED_MODES.has(p.oracleMode) && p.lastGoodOracleSlot !== 0n) {
@@ -295,6 +297,15 @@ export function getPushDeadline(marketAddress: string, nowMs: number = Date.now(
   if (!c) return undefined;
   if (c.deadline.terminal) return c.deadline;
   return nowMs - c.atMs <= maxAgeMs ? c.deadline : undefined;
+}
+
+/**
+ * Stale-resolve urgency for the HELD/withhold decision. Fail-safe: when the cache entry is older than `maxAgeMs` the last
+ * cached answer is KEPT (urgency only grows with time; the next refresh replaces it), never dropped because it aged.
+ */
+export function staleUrgentCached(marketAddress: string, assetIndex: number, nowMs: number, maxAgeMs: number): boolean {
+  const dl = getPushDeadline(marketAddress, nowMs, maxAgeMs) ?? getPushDeadline(marketAddress);
+  return staleUrgentFor(dl, assetIndex);
 }
 
 /** True once the market was seen Resolved / closed. */

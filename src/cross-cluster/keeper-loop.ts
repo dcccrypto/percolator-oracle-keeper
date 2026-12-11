@@ -59,7 +59,7 @@ import {
   recordPostPushReads,
 } from "./depth-bracketing.ts";
 import { getMarketAccrual, laggingAssets, multiAssetKey, priceUnitsOfRegistry, pruneMarketAccrual } from "./multi-asset.ts";
-import { DEADLINE_FRESH_MS, getOnChainTokenPriceUsd, getPushDeadline, isKnownTerminal, markTerminal, prunePushDeadlines, refreshPushDeadlines, staleUrgentFor } from "./push-deadline.ts";
+import { DEADLINE_FRESH_MS, getOnChainTokenPriceUsd, getPushDeadline, isKnownTerminal, markTerminal, prunePushDeadlines, refreshPushDeadlines, staleUrgentCached } from "./push-deadline.ts";
 import type { PushDeadline } from "./push-deadline.ts";
 import { PushGate, pushGateConfigFromEnv, lazySlotReadEnabled, pushGateDepthEnabled, pushGateDepthMoveBps, gateDepthE6 } from "./push-gate.ts";
 import { mainnetStreamStats } from "./mainnet-stream.ts";
@@ -871,7 +871,7 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
       ...(restarts ? { restartLoop: restarts.escalated } : {}),
       ...(pushSendFanout ? { pushSendFanout } : {}),
       // r3: present only with KEEPER_V22_PUSH_HELD_FLAG on (probe status; heldActive = HELD actually sent).
-      ...(PUSH_HELD_FLAG ? { pushHeldFlag: heldProbeHealth(PUSH_HELD_FLAG, heldProbe, nowMs) } : {}),
+      ...(HELD_SENDABLE ? { pushHeldFlag: heldProbeHealth(HELD_SENDABLE, heldProbe, nowMs) } : {}),
       lastSuccessfulPushAgo:
         state.lastSuccessfulPushAt !== null
           ? `${Math.floor((Date.now() - state.lastSuccessfulPushAt) / 1000)}s`
@@ -1149,6 +1149,11 @@ if (!HELD_MARK_WITHHOLD) {
  * opens. Default OFF; turn on only once the devnet wrapper accepts the flag. Validated at import (garbage fails boot).
  */
 const PUSH_HELD_FLAG = pushHeldFlagEnabled(process.env.KEEPER_V22_PUSH_HELD_FLAG);
+/** HELD can only be sent when the flag is on AND the withhold guard is on (held-mark-guard.ts). Probe + its alerts run only then. */
+const HELD_SENDABLE = PUSH_HELD_FLAG && HELD_MARK_WITHHOLD;
+if (PUSH_HELD_FLAG && !HELD_MARK_WITHHOLD) {
+  console.warn("[keeper] KEEPER_V22_PUSH_HELD_FLAG=on has no effect with KEEPER_HELD_MARK_WITHHOLD=off (HELD is never sent): no HELD probe, no held-flag alerts");
+}
 if (PUSH_HELD_FLAG && HELD_MARK_WITHHOLD) {
   console.log("[keeper] KEEPER_V22_PUSH_HELD_FLAG=on: every clamp-edge push carries the HELD flag (D8a); only a wrapper refusal of a HELD push sends that push unheld (held-flag-probe.ts)");
 }
@@ -1166,7 +1171,7 @@ export function heldProbeStateForTest(): HeldProbeState {
  */
 let heldProbeInFlight: Promise<void> | null = null;
 export function maybeRunHeldProbe(devnetConn: Connection, keeper: Keypair, registry: Registry, terminal: ReadonlySet<string>, nowMs: number = Date.now()): Promise<void> | null {
-  if (heldProbeInFlight !== null || !heldProbeDue(PUSH_HELD_FLAG, heldProbe, nowMs, HELD_PROBE_MS)) return null;
+  if (heldProbeInFlight !== null || !heldProbeDue(HELD_SENDABLE, heldProbe, nowMs, HELD_PROBE_MS)) return null;
   heldProbe.lastAttemptAt = nowMs;
   // Asset 0 of each live market; probeHeldFlagOnce skips any whose oracle mode is not AUTH_MARK.
   const candidates = registry.markets.filter((m) => !terminal.has(m.marketAddress) && (m.assetIndex ?? 0) === 0).map((m) => ({ marketAddress: m.marketAddress, assetIndex: 0 }));
@@ -1179,7 +1184,7 @@ export function maybeRunHeldProbe(devnetConn: Connection, keeper: Keypair, regis
     if (timer) clearTimeout(timer);
     if (timedOut) noteHeldProbeTimeout(heldProbe, Date.now());
     try {
-      await getAlertSink().reconcile("held-probe", heldProbeAlerts(PUSH_HELD_FLAG, heldProbe, Date.now(), HELD_PROBE_MS));
+      await getAlertSink().reconcile("held-probe", heldProbeAlerts(HELD_SENDABLE, heldProbe, Date.now(), HELD_PROBE_MS));
     } catch (err) {
       console.error(`[keeper] held probe alert failed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -1191,9 +1196,9 @@ export function maybeRunHeldProbe(devnetConn: Connection, keeper: Keypair, regis
 }
 /** D8a: critical alert while a wrapper refused a HELD push recently (local state, no RPC). Never throws. */
 async function reconcileHeldRefusalAlerts(): Promise<void> {
-  if (!PUSH_HELD_FLAG) return;
+  if (!HELD_SENDABLE) return;
   try {
-    await getAlertSink().reconcile("held-refusal", heldRefusalAlerts(PUSH_HELD_FLAG, Date.now()));
+    await getAlertSink().reconcile("held-refusal", heldRefusalAlerts(HELD_SENDABLE, Date.now()));
   } catch (err) {
     console.error(`[keeper] held refusal alert failed: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -1794,7 +1799,7 @@ async function runCycle(
       nowMs: smoothNowMs,
       frozenWithholdMs: frozenSourceWithholdMs(),
       deadlineUrgent: deadline?.urgent === true,
-      staleDeadlineUrgent: staleUrgentFor(deadline, entry.assetIndex ?? 0),
+      staleDeadlineUrgent: staleUrgentCached(entry.marketAddress, entry.assetIndex ?? 0, smoothNowMs, DEADLINE_FRESH_MS),
     });
     if (held.withhold && held.reason !== null) {
       stat.heldMark = { reason: held.reason, since: stat.heldMark?.since ?? smoothNowMs };
