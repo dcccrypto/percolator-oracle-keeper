@@ -366,3 +366,29 @@ describe("pushAuthMarkBatch — v18 market_id + observation_sequence", () => {
     assert.equal(calls, 1, "one batched call for N markets, not N individual getAccountInfo calls");
   });
 });
+
+// ── D8 (2026-12-10): the HELD flag reaches the wire through the batch pusher ─────────────────────
+describe("pushAuthMarkBatch — D8 HELD flag", () => {
+  it("a held item goes out as 36 B ending in 0x01; an unflagged item in the same batch stays 35 B", async () => {
+    const [h, n] = markets(2);
+    const { conn, simulatedData, sent } = fakeConn(new Set());
+    const res = await pushAuthMarkBatch(
+      conn as never,
+      Keypair.generate(),
+      [
+        { marketAddress: h, assetIndex: 0, priceE6: 700_000n, held: true },
+        { marketAddress: n, assetIndex: 0, priceE6: 1_000_000n },
+      ],
+      100n,
+      BLOCKHASH,
+      false,
+    );
+    assert.equal(res.count, 2);
+    assert.equal(sent.flat().length, 2);
+    const lens = simulatedData.flat().map((d) => d.length).sort();
+    assert.deepEqual(lens, [35, 36]);
+    const heldData = simulatedData.flat().find((d) => d.length === 36)!;
+    assert.equal(heldData[35], 1);
+    assert.equal(heldData[0], 63);
+  });
+});

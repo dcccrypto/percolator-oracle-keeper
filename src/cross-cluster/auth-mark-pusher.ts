@@ -47,7 +47,8 @@ import {
 } from "@percolatorct/sdk";
 import { assetSlotOffset, selectMarketGroupOffset, VERSION_19 } from "../wrapper-market-group-offset.ts";
 import { isLiveMarket, isTerminalMarket } from "./market-state.ts";
-import { encodePushAuthMarkDexMode, encodePushAuthMarkMaybeDepth, type PushDepth } from "./push-depth.ts";
+import { isHeldRefusal, noteHeldAccepted, noteHeldRefused, takeUnheldOnce } from "./held-flag-probe.ts";
+import { encodePushAuthMarkDexMode, encodePushAuthMarkMaybeDepth, withHeldFlag, type PushDepth } from "./push-depth.ts";
 import { WRAPPER_ERR_DEPTH_SOURCE_INVALID, type DexDepthPin } from "./depth-source.ts";
 import { getMultipleAccountsInfoChunked } from "./rpc-chunk.ts";
 import { fanoutSignedPush } from "./push-send-fanout.ts";
@@ -378,6 +379,8 @@ export function buildPushAuthMarkIx(
   depth?: PushDepth | null,
   /** Round 2: on-chain DEX depth (mode 2: 44 B, depth 0, four read-only accounts). Takes precedence over `depth`. */
   dex?: DexDepthPin | null,
+  /** D8: append the HELD flag byte (36 B / 45 B). Omitted/false = today's bytes exactly. */
+  held?: boolean,
 ): TransactionInstruction {
   const accountMetas = buildAccountMetas(ACCOUNTS_PUSH_AUTH_MARK, {
     oracleAuthority,
@@ -389,7 +392,8 @@ export function buildPushAuthMarkIx(
       accountMetas.push({ pubkey, isSigner: false, isWritable: false });
     }
   }
-  const data = dex ? encodePushAuthMarkDexMode(pushArgs) : encodePushAuthMarkMaybeDepth(pushArgs, depth);
+  const body = dex ? encodePushAuthMarkDexMode(pushArgs) : encodePushAuthMarkMaybeDepth(pushArgs, depth);
+  const data = held ? withHeldFlag(body) : body;
   return new TransactionInstruction({
     programId: WRAPPER_PROGRAM_ID,
     keys: accountMetas,
@@ -604,6 +608,8 @@ type AuthMarkPushInput = {
    * Absent / false = the single-asset behaviour, unchanged.
    */
   multi?: boolean;
+  /** D8: send with PushAuthMark's HELD flag byte (keeper-loop sets it only for a clamp edge with KEEPER_V22_PUSH_HELD_FLAG on). */
+  held?: boolean;
 };
 
 /**
@@ -664,6 +670,7 @@ function buildPushTx(
         p.observationSequence,
         p.depth,
         p.dex,
+        p.held === true,
       ),
     );
   }
@@ -1037,7 +1044,7 @@ export function setPushSleepForTests(f: ((ms: number) => Promise<void>) | null):
 interface InFlightPush {
   signature: string;
   sentAtMs: number;
-  items: Array<{ key: string; market: string; seq: bigint }>;
+  items: Array<{ key: string; market: string; seq: bigint; held?: true }>;
   /** J12: markets whose commit crank rides in this tx, in instruction order after the pushes (reconcile maps a crank index back). */
   crankMarkets?: string[];
 }
@@ -1181,6 +1188,9 @@ async function reconcilePushOutcomesOnce(devnetConn: Connection, nowMs: number):
         }
       } else {
         const failing = parseFailingPush(st.err, f.items.length);
+        // D8a: the wrapper refused a HELD push on chain (InvalidInstructionData at that ix): its next push goes unheld once.
+        const heldItem = failing !== null && failing.position < f.items.length ? f.items[failing.position] : undefined;
+        if (heldItem?.held === true && isHeldRefusal(st.err, failing!.position + 1)) noteHeldRefused(heldItem.market, st.err, nowMs, true);
         const item = failing !== null && failing.custom === ENGINE_STALE_CUSTOM ? f.items[failing.position] : undefined;
         const superseded = item !== undefined && (landedObservationSequence.get(item.key) ?? 0n) > item.seq;
         if (!superseded && item !== undefined && nowMs - f.sentAtMs < PUSH_STATUS_GIVE_UP_MS) {
@@ -1337,7 +1347,7 @@ export async function pushAuthMarkBatch(
   const cooledDownChanged = new Set<string>();
   const missingGeneration: string[] = [];
   const supersededKeys: string[] = [];
-  for (const p of eligible) {
+  for (let p of eligible) {
     if (terminal.has(p.marketAddress)) continue;
     if (inactive.has(pushGenerationKey(p))) continue;
     if (supersededByLaterCycle(pushGenerationKey(p), opts.cycle)) {
@@ -1366,6 +1376,8 @@ export async function pushAuthMarkBatch(
     const commit = sameMark ? undefined : (commitPortfolioFor(p.marketAddress, p.assetIndex) ?? undefined);
     // A changed mark pushed without its crank because the market's commit is cooled down: wake the clock keeper after the send.
     if (!sameMark && !commit && p.assetIndex === 0 && commitCooledDown(p.marketAddress)) cooledDownChanged.add(p.marketAddress);
+    // D8a: the previous HELD push of this market was refused on chain: this one goes unheld (HELD again on the next edge).
+    if (p.held === true && takeUnheldOnce(p.marketAddress)) p = { ...p, held: false };
     pushable.push({ ...p, dex, marketId: fields.marketId, observationSequence: fields.observationSequence, lotExp: fields.lotExp, markE6, commit });
   }
   if (supersededKeys.length > 0) {
@@ -1533,7 +1545,7 @@ export async function pushAuthMarkBatch(
       inFlightPushes.push({
         signature,
         sentAtMs: Date.now(),
-        items: chunk.map((p) => ({ key: pushGenerationKey(p), market: p.marketAddress, seq: p.observationSequence })),
+        items: chunk.map((p) => ({ key: pushGenerationKey(p), market: p.marketAddress, seq: p.observationSequence, ...(p.held === true ? { held: true as const } : {}) })),
         ...(crankMarkets.length > 0 ? { crankMarkets } : {}),
       });
       for (const p of chunk) if (p.commit) noteCommitMarkSent(p.marketAddress, p.markE6);
@@ -1549,6 +1561,8 @@ export async function pushAuthMarkBatch(
         }
         // A clean push clears any accumulated strikes…
         quarantineStrikes.delete(p.marketAddress);
+        // D8a: a HELD push that preflighted clean clears that market's refusal alert.
+        if (p.held === true && preflightValidated) noteHeldAccepted(p.marketAddress);
         // …and reserves its nonce, so the NEXT cycle proposes above it even if
         // this tx has not landed/confirmed by the time that cycle reads chain.
         recordSentObservationSequence(p);
@@ -1636,8 +1650,8 @@ export async function pushAuthMarkBatch(
     let refreshed = false;
     let sameSlotRetried = false;
     // Each non-refresh iteration removes one market, so this is bounded.
-    // (+ one downgrade per mode-2 market, which does not shrink `pending`.)
-    for (let guard = 0; pending.length > 0 && guard <= 2 * chunk.length + 2; guard++) {
+    // (+ one downgrade per mode-2 market and one HELD -> unheld per market (D8a), which do not shrink `pending`.)
+    for (let guard = 0; pending.length > 0 && guard <= 3 * chunk.length + 2; guard++) {
       const simErr = await preflight(pending);
       if (!simErr) {
         await send(withoutUnvalidatedCommits(pending));
@@ -1704,6 +1718,14 @@ export async function pushAuthMarkBatch(
           pending = next;
           continue;
         }
+      }
+      // D8a: the wrapper refused the HELD byte (InvalidInstructionData at this HELD push): not a bad market. Re-send THIS push
+      // unheld in the same cycle (the mark still steps; opens re-armed for 150 slots), critical alert, no strike. HELD is tried
+      // again on the next clamp edge. A thrown / transport simulate error never reaches here (preflight returns null for it).
+      if (culprit.held === true && isHeldRefusal(simErr, failing.position + 1)) {
+        noteHeldRefused(culprit.marketAddress, simErr, Date.now(), false);
+        pending = pending.map((p, i) => (i === failing.position ? { ...p, held: false } : p));
+        continue;
       }
       // Round 2: 129 on a mode-2 push = the pin no longer matches the chain. That is not a bad market: fall back to the
       // attested path (mode 1 if the cycle has a depth, else 35 B) for THIS cycle, log once, no strike, and let the

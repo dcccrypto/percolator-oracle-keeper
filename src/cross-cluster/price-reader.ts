@@ -39,6 +39,7 @@ import {
   SPL_MINT_DECIMALS_OFFSET,
   WSOL_MINT,
 } from "@percolatorct/sdk";
+import { sourceMarkerFor } from "./source-marker.ts";
 import type { PoolPriceSource } from "./registry.ts";
 import { redactUrl } from "../rpc-failover.ts";
 
@@ -974,6 +975,12 @@ export async function readAllPoolPricesE6(
    * constant-product) or when the reserve is unreadable or unconvertible - absence means "send no depth".
    */
   quoteReservesUsdE6?: Map<string, bigint>,
+  /**
+   * D6: optional sink for the source's own update marker (source-marker.ts), keyed by poolAddress. Filled for adapters
+   * that expose one (meteora-dlmm, raydium-clmm); absent for pumpswap. Lets the keeper tell a static-but-live pool
+   * (marker advances) from a dead one (marker frozen).
+   */
+  sourceMarkers?: Map<string, bigint>,
 ): Promise<Map<string, bigint>> {
   const out = new Map<string, bigint>();
   if (entries.length === 0) return out;
@@ -1053,6 +1060,8 @@ export async function readAllPoolPricesE6(
         const priceE6 = computeDexSpotPriceE6("raydium-clmm", data);
         if (priceE6 > 0n) {
           out.set(entry.poolAddress, priceE6);
+          const mk = sourceMarkers ? sourceMarkerFor("raydium-clmm", data) : null;
+          if (mk !== null) sourceMarkers?.set(entry.poolAddress, mk);
           if (solPriceE6 === undefined && isSolUsdEntry(entry) && poolIsSolUsd(parsedRay.baseMint, parsedRay.quoteMint)) solPriceE6 = priceE6;
         }
       } else if (entry.dexType === "meteora-dlmm") {
@@ -1084,6 +1093,10 @@ export async function readAllPoolPricesE6(
         // must never seed `solPriceE6` itself (it is not a SOL/USD quote), and
         // isSolUsdEntry only matches USDC/USDT-quoted SOL pools, which land in
         // the branch below and still resolve the rate exactly as before.
+        {
+          const mk = sourceMarkers ? sourceMarkerFor("meteora-dlmm", data) : null;
+          if (mk !== null) sourceMarkers?.set(entry.poolAddress, mk);
+        }
         if (parsed.quoteMint.equals(WSOL_MINT)) {
           meteoraWsolCandidates.push({ entry, poolData: data });
           continue;
