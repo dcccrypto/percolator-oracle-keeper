@@ -103,6 +103,8 @@ export const NOMINAL_SLOTS_PER_SECOND = 2.5;
 const MAX_MEASURED_SLOTS_PER_SECOND = 50;
 /** Two endpoints' rate reports corroborate each other when within this fraction of the larger. */
 const RATE_AGREEMENT = 0.2;
+/** D12: extra block-time age (s) tolerated for the primary before it is demoted as stale by the local clock. */
+const PRIMARY_BLOCK_AGE_SLACK_SEC = 30;
 
 export type FailoverCluster = keyof typeof GENESIS_HASH;
 
@@ -947,7 +949,8 @@ export class RpcFailover {
     const ageSec = await this.blockAgeSec(ep, slot);
     if (ageSec === null) return "unknown";
     // lag bound + 20-slot offset (at the projection speed: lenient before measurement) + clock margin
-    const maxAge = (this.cfg.maxSlotLag + 20) / this.projRate() + (this.skewMeasured ? 4 : 10);
+    // D12: the primary gets a generous extra PRIMARY_BLOCK_AGE_SLACK_SEC (its block time is its only freshness test)
+    const maxAge = (this.cfg.maxSlotLag + 20) / this.projRate() + (this.skewMeasured ? 4 : 10) + (ep.idx === 0 ? PRIMARY_BLOCK_AGE_SLACK_SEC : 0);
     if (ageSec > maxAge) {
       if (!markStale) return "stale";
       this.markDown(ep, `stale: block time of slot ${slot - 20} is ${Math.round(ageSec)}s old (max ${Math.round(maxAge)}s)`);
