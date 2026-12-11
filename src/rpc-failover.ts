@@ -1059,10 +1059,10 @@ export class RpcFailover {
   }
 
   /** Best slot known now: the freshest (<60 s) observation of any genesis-verified, confirmed endpoint, projected forward. */
-  private bestKnownSlot(): number | null {
+  private bestKnownSlot(only?: Endpoint): number | null {
     const t = this.now();
     let best: number | null = null;
-    for (const o of this.eps) {
+    for (const o of only ? [only] : this.eps) {
       if (o.slot === null || o.refused || !o.genesisOk || !o.confirmed) continue;
       const age = t - o.slotAt;
       if (age > 60_000) continue;
@@ -1073,8 +1073,9 @@ export class RpcFailover {
   }
 
   /** Slots a getLatestBlockhash reply is behind the best known slot, or null when it cannot be judged. */
-  private async blockhashLag(res: Response): Promise<number | null> {
-    const best = this.bestKnownSlot();
+  private async blockhashLag(res: Response, ep: Endpoint): Promise<number | null> {
+    // D12: the primary's blockhash is judged only against the primary's own slot history; a fallback's slot never rejects it.
+    const best = this.bestKnownSlot(ep.idx === 0 ? ep : undefined);
     if (best === null) return null;
     try {
       const j = (await res.clone().json()) as { result?: { context?: { slot?: unknown } } };
@@ -1196,7 +1197,7 @@ export class RpcFailover {
       }
       ep.consecutiveFailures = 0;
       if (isBlockhash && res.status === 200) {
-        const lag = await this.blockhashLag(res);
+        const lag = await this.blockhashLag(res, ep);
         if (lag !== null && lag > this.cfg.maxBlockhashLag) {
           this.markBlockhashStale(ep, lag);
           staleBlockhash = true;
