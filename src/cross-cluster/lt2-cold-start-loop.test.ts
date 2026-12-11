@@ -2,6 +2,8 @@
 // (a) a persisted pin state (KEEPER_LT2_PIN_STATE_FILE, loaded at import = boot) decides the withhold before any live read:
 //     the mismatching pinned market is withheld with the pinned-pool reason, the persisted "none" market is not withheld;
 // (b) without any state, only a pinnable venue is withheld; a non-pinnable venue is not (never "withhold every market").
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,8 +15,6 @@ const FILE = join(dir, "pins.json");
 writeFileSync(FILE, JSON.stringify({ [PINNED_M]: { pool: PIN_POOL, assetIndex: 0 }, [NONE_M]: null }));
 process.env.KEEPER_LT2_PIN_STATE_FILE = FILE;
 
-const { test } = await import("node:test");
-const assert = (await import("node:assert/strict")).default;
 const { runCycle } = await import("./keeper-loop.ts");
 import type { LoopState, LoopConfig } from "./keeper-loop.ts";
 import type { MarketEntry } from "./registry.ts";
