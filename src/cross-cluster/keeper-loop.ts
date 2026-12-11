@@ -26,7 +26,7 @@ import { createMarkSmoother } from "./mark-smoother.ts";
 import type { MarkSmoother } from "./mark-smoother.ts";
 import { createTickPublisher, type TickPublisher, type TickInput } from "./tick-publisher.ts";
 import { checkCircuitBreaker, markGap, recordMarkInForce } from "../circuit-breaker.ts";
-import { freshHeldProbeState, heldFlagEffective, heldProbeAlerts, heldProbeDue, heldProbeHealth, parseHeldProbeMs, runHeldProbe, type HeldProbeState } from "./held-flag-probe.ts";
+import { HELD_PROBE_TIMEOUT_MS, freshHeldProbeState, heldFlagEffective, heldProbeAlerts, heldProbeDue, heldProbeHealth, heldRefusalAlerts, noteHeldProbeTimeout, parseHeldProbeMs, runHeldProbe, type HeldProbeState } from "./held-flag-probe.ts";
 import { heldMarkDecision, heldMarkMessage, heldMarkWithholdEnabled, parseFrozenSourceWithholdMs, pushHeldFlagEnabled, type HeldMarkDecision, type HeldMarkInput, type HeldMarkReason } from "./held-mark-guard.ts";
 import type { CircuitBreakerState } from "../circuit-breaker.ts";
 import { pushAuthMarkBatch, fetchOracleAuthority, getQuarantinedMarkets, pruneAuthMarkPusherState, reconcilePushOutcomes, pushEvidence, statusReadIssuedWithin, lastStatusReadCoverCutoffMs, PUSH_STATUS_MIN_AGE_MS } from "./auth-mark-pusher.ts";
@@ -1150,7 +1150,7 @@ if (!HELD_MARK_WITHHOLD) {
  */
 const PUSH_HELD_FLAG = pushHeldFlagEnabled(process.env.KEEPER_V22_PUSH_HELD_FLAG);
 if (PUSH_HELD_FLAG && HELD_MARK_WITHHOLD) {
-  console.log("[keeper] KEEPER_V22_PUSH_HELD_FLAG=on: clamp-edge pushes carry the HELD flag once the wrapper probe confirms D8 (held-flag-probe.ts)");
+  console.log("[keeper] KEEPER_V22_PUSH_HELD_FLAG=on: every clamp-edge push carries the HELD flag (D8a); only a wrapper refusal of a HELD push sends that push unheld (held-flag-probe.ts)");
 }
 /** r3: the wrapper HELD probe (held-flag-probe.ts). Runs only with KEEPER_V22_PUSH_HELD_FLAG on. */
 const HELD_PROBE_MS = parseHeldProbeMs(process.env.KEEPER_V22_HELD_PROBE_MS);
@@ -1159,18 +1159,43 @@ const heldProbe: HeldProbeState = freshHeldProbeState();
 export function heldProbeStateForTest(): HeldProbeState {
   return heldProbe;
 }
-/** Boot + periodic probe (simulate only). Never throws; bounded so it cannot stall the loop. */
-export async function maybeRunHeldProbe(devnetConn: Connection, keeper: Keypair, registry: Registry, terminal: ReadonlySet<string>, nowMs: number = Date.now()): Promise<void> {
-  if (!heldProbeDue(PUSH_HELD_FLAG, heldProbe, nowMs, HELD_PROBE_MS)) return;
-  const candidates = registry.markets.filter((m) => !terminal.has(m.marketAddress)).map((m) => ({ marketAddress: m.marketAddress, assetIndex: 0 }));
-  await Promise.race([
-    runHeldProbe(devnetConn, keeper, candidates, heldProbe, nowMs),
-    new Promise<void>((r) => setTimeout(r, 10_000)),
-  ]);
+/**
+ * D8a: boot + periodic probe (simulate only, ALERT ONLY: it never changes what is pushed). Never throws. Not awaited by
+ * the loop: at most one probe in flight, started at most once per HELD_PROBE_MS (a timed-out one is not re-spawned), and
+ * bounded overall by HELD_PROBE_TIMEOUT_MS. Returns the in-flight run (tests await it), or null when none was started.
+ */
+let heldProbeInFlight: Promise<void> | null = null;
+export function maybeRunHeldProbe(devnetConn: Connection, keeper: Keypair, registry: Registry, terminal: ReadonlySet<string>, nowMs: number = Date.now()): Promise<void> | null {
+  if (heldProbeInFlight !== null || !heldProbeDue(PUSH_HELD_FLAG, heldProbe, nowMs, HELD_PROBE_MS)) return null;
+  heldProbe.lastAttemptAt = nowMs;
+  // Asset 0 of each live market; probeHeldFlagOnce skips any whose oracle mode is not AUTH_MARK.
+  const candidates = registry.markets.filter((m) => !terminal.has(m.marketAddress) && (m.assetIndex ?? 0) === 0).map((m) => ({ marketAddress: m.marketAddress, assetIndex: 0 }));
+  const run = (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = await Promise.race([
+      runHeldProbe(devnetConn, keeper, candidates, heldProbe, nowMs).then(() => false),
+      new Promise<boolean>((r) => { timer = setTimeout(() => r(true), HELD_PROBE_TIMEOUT_MS); timer.unref?.(); }),
+    ]).catch(() => false);
+    if (timer) clearTimeout(timer);
+    if (timedOut) noteHeldProbeTimeout(heldProbe, Date.now());
+    try {
+      await getAlertSink().reconcile("held-probe", heldProbeAlerts(PUSH_HELD_FLAG, heldProbe, Date.now(), HELD_PROBE_MS));
+    } catch (err) {
+      console.error(`[keeper] held probe alert failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  })().finally(() => {
+    heldProbeInFlight = null;
+  });
+  heldProbeInFlight = run;
+  return run;
+}
+/** D8a: critical alert while a wrapper refused a HELD push recently (local state, no RPC). Never throws. */
+async function reconcileHeldRefusalAlerts(): Promise<void> {
+  if (!PUSH_HELD_FLAG) return;
   try {
-    await getAlertSink().reconcile("held-probe", heldProbeAlerts(PUSH_HELD_FLAG, heldProbe));
+    await getAlertSink().reconcile("held-refusal", heldRefusalAlerts(PUSH_HELD_FLAG, Date.now()));
   } catch (err) {
-    console.error(`[keeper] held probe alert failed: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`[keeper] held refusal alert failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 /**
@@ -1178,8 +1203,8 @@ export async function maybeRunHeldProbe(devnetConn: Connection, keeper: Keypair,
  * (KEEPER_HELD_MARK_WITHHOLD, KEEPER_V22_PUSH_HELD_FLAG). Exported for the loop-wiring test.
  */
 export function loopHeldMarkDecision(i: Omit<HeldMarkInput, "enabled" | "heldFlag">): HeldMarkDecision {
-  // r3 rollout safety: HELD only after the wrapper probe saw the 36 B form accepted (held-flag-probe.ts).
-  return heldMarkDecision({ ...i, enabled: HELD_MARK_WITHHOLD, heldFlag: heldFlagEffective(PUSH_HELD_FLAG, heldProbe) });
+  // D8a: the flag alone decides HELD; no probe status gates it. A wrapper refusal is handled per push by the pusher.
+  return heldMarkDecision({ ...i, enabled: HELD_MARK_WITHHOLD, heldFlag: heldFlagEffective(PUSH_HELD_FLAG) });
 }
 /** D8 runCycle seam: the push-item fields a decision adds (only `held: true` for a HELD push; nothing otherwise = today's item). */
 export function heldPushFields(d: Pick<HeldMarkDecision, "pushHeld">): { held?: true } {
@@ -2415,11 +2440,13 @@ export async function startKeeperLoop(
       // D2a: race the cycle against a timeout so a black-holed RPC call can't
       // stall the loop silently forever — see timeoutAfter()'s doc comment
       // for exactly what this does and does not guarantee.
-      await maybeRunHeldProbe(devnetConn, keeper, registry, state.terminalMarkets);
+      // D8a: started in the background (alert only); never delays the cycle.
+      void maybeRunHeldProbe(devnetConn, keeper, registry, state.terminalMarkets);
       await Promise.race([
         runCycle(mainnetConn, devnetConn, keeper, registry, decimalsCache, state, config),
         timeoutAfter(cycleTimeoutMs),
       ]);
+      await reconcileHeldRefusalAlerts();
     } catch (err) {
       if (err instanceof CycleTimeoutError) {
         state.timeoutCount++;

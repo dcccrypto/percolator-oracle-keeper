@@ -9,8 +9,20 @@ import { fileURLToPath } from "node:url";
 import { Keypair, PublicKey, type VersionedTransaction } from "@solana/web3.js";
 import {
   classifyHeldProbe, freshHeldProbeState, heldFlagEffective, heldProbeAlerts, heldProbeDue, heldProbeHealth,
-  parseHeldProbeMs, probeHeldFlagOnce, runHeldProbe,
+  parseHeldProbeMs, probeHeldFlagOnce, runHeldProbe, ORACLE_MODE_AUTH_MARK,
 } from "./held-flag-probe.ts";
+import { assetSlotsOff, detectLayout } from "./market-layout.ts";
+import { parseAssetOracleProfileV17 } from "@percolatorct/sdk";
+
+/** The byte offset of the oracle-mode field: the one byte whose change flips the decoded mode (searched, not hard-coded). */
+function findModeOffset(data: Uint8Array, off: number): number {
+  for (let i = off; i < off + 512; i++) {
+    const c = new Uint8Array(data);
+    c[i] = 1;
+    if (parseAssetOracleProfileV17(c, off).oracleMode === 1) return i;
+  }
+  throw new Error("mode byte not found");
+}
 
 const here = dirname(fileURLToPath(import.meta.url));
 const market = new Uint8Array(Buffer.from(readFileSync(join(here, "__fixtures__", "gh172-market-v22-frvp.b64"), "utf8").trim(), "base64"));
@@ -63,38 +75,61 @@ describe("J1 r3: HELD wrapper probe", () => {
     assert.equal((await probeHeldFlagOnce(f.conn, keeper, MKT, 0)).status, "supported");
   });
 
-  it("refused: HELD stays off, /health shows it, critical alert; supported: HELD on, no alert", async () => {
+  it("D8a: refused -> critical alert, /health shows it; HELD is still sent (alert only); supported clears the alert", async () => {
     const s = freshHeldProbeState();
-    assert.equal(heldFlagEffective(true, s), false, "pending = off");
+    assert.equal(heldFlagEffective(true), true, "pending: HELD on");
     await runHeldProbe(fakeConn("old").conn, keeper, [{ marketAddress: MKT, assetIndex: 0 }], s, 1_000);
     assert.equal(s.status, "refused");
-    assert.equal(heldFlagEffective(true, s), false);
+    assert.equal(heldFlagEffective(true), true);
     const h = heldProbeHealth(true, s, 61_000)!;
     assert.equal(h.probe, "refused");
-    assert.equal(h.heldActive, "no");
+    assert.equal(h.heldActive, "yes");
     assert.equal(h.lastProbeAgo, "60s");
-    const a = heldProbeAlerts(true, s);
+    const a = heldProbeAlerts(true, s, 61_000, 600_000);
     assert.equal(a.length, 1);
     assert.equal(a[0].kind, "held-flag-unsupported");
     assert.equal(a[0].severity, "critical");
-    // the wrapper is upgraded: the next periodic probe turns HELD on and clears the alert
+    // the wrapper is upgraded: the next periodic probe clears the alert
     assert.equal(heldProbeDue(true, s, 1_000 + 599_999, 600_000), false);
     assert.equal(heldProbeDue(true, s, 1_000 + 600_000, 600_000), true);
     await runHeldProbe(fakeConn("d8").conn, keeper, [{ marketAddress: MKT, assetIndex: 0 }], s, 601_000);
     assert.equal(s.status, "supported");
-    assert.equal(heldFlagEffective(true, s), true);
-    assert.deepEqual(heldProbeAlerts(true, s), []);
-    assert.equal(heldProbeHealth(true, s, 601_000)!.heldActive, "yes");
+    assert.deepEqual(heldProbeAlerts(true, s, 601_000, 600_000), []);
   });
 
-  it("unknown (both sims fail): HELD off, warn; flag off: no probe, no field, no alert", async () => {
-    const s = await runHeldProbe(fakeConn("down").conn, keeper, [{ marketAddress: MKT, assetIndex: 0 }], freshHeldProbeState(), 1);
-    assert.equal(s.status, "unknown");
-    assert.equal(heldFlagEffective(true, s), false);
-    assert.equal(heldProbeAlerts(true, s)[0].severity, "warn");
+  it("D8a: unknown keeps the last definitive status; warn only after 2 intervals with no definitive answer; flag off: nothing", async () => {
+    const s = freshHeldProbeState();
+    s.status = "supported";
+    await runHeldProbe(fakeConn("down").conn, keeper, [{ marketAddress: MKT, assetIndex: 0 }], s, 1);
+    assert.equal(s.status, "supported");
+    assert.equal(s.lastResult, "unknown");
+    const p = await runHeldProbe(fakeConn("down").conn, keeper, [{ marketAddress: MKT, assetIndex: 0 }], freshHeldProbeState(), 1);
+    assert.equal(p.status, "pending");
+    assert.deepEqual(heldProbeAlerts(true, p, 1 + 1_199_999, 600_000), []);
+    assert.equal(heldProbeAlerts(true, p, 1 + 1_200_000, 600_000)[0].severity, "warn");
     assert.equal(heldProbeDue(false, freshHeldProbeState(), 0, 600_000), false);
-    assert.equal(heldProbeHealth(false, s, 0), null);
-    assert.deepEqual(heldProbeAlerts(false, s), []);
+    assert.equal(heldProbeHealth(false, p, 0), null);
+    assert.deepEqual(heldProbeAlerts(false, p, 1e9, 600_000), []);
+  });
+
+  it("probe candidates: a non-AUTH_MARK market is skipped (unknown), never classified", async () => {
+    const f = fakeConn("old");
+    const data = new Uint8Array(market);
+    const det = detectLayout(data);
+    assert.ok(det.known);
+    const off = assetSlotsOff(det.layout);
+    const mode = parseAssetOracleProfileV17(data, off).oracleMode;
+    assert.equal(mode, ORACLE_MODE_AUTH_MARK, "fixture is AUTH_MARK");
+    // flip the fixture's oracle mode byte to Hybrid (1) and probe it
+    const modeOff = findModeOffset(data, off);
+    const hybrid = new Uint8Array(data);
+    hybrid[modeOff] = 1;
+    assert.equal(parseAssetOracleProfileV17(hybrid, off).oracleMode, 1);
+    const conn = { ...f.conn as object, getAccountInfo: async () => ({ data: Buffer.from(hybrid), owner: PublicKey.default, lamports: 1, executable: false, rentEpoch: 0 }) };
+    const r = await probeHeldFlagOnce(conn as never, keeper, MKT, 0);
+    assert.equal(r.status, "unknown");
+    assert.match(r.detail, /not AUTH_MARK/);
+    assert.deepEqual(f.lens, [], "no simulate for a non-AUTH_MARK market");
   });
 
   it("KEEPER_V22_HELD_PROBE_MS parse", () => {

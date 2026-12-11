@@ -14,7 +14,7 @@ import { checkCircuitBreaker, type CircuitBreakerConfig, type CircuitBreakerStat
 import {
   acceptedPublishPrice, cloneCircuitBreakerState, commitPublishedBreakerState, recordRawPrice, recordSourceMarker, sourceLiveSince, splitBreakerCommit,
 } from "./keeper-loop.ts";
-import { heldMarkDecision, type HeldMarkReason } from "./held-mark-guard.ts";
+import { heldMarkDecision, type HeldMarkDecision, type HeldMarkInput, type HeldMarkReason } from "./held-mark-guard.ts";
 
 export const CYCLE_MS = 1_500;
 /** Frozen-source withhold used by the frozen scenario: 10 minutes. */
@@ -60,6 +60,11 @@ export interface TraceOptions {
   markerAt?: (tMs: number) => bigint | undefined;
   /** D8: KEEPER_V22_PUSH_HELD_FLAG. Default off. */
   heldFlag?: boolean;
+  /**
+   * D8a: decide with this instead of heldMarkDecision (e.g. keeper-loop's loopHeldMarkDecision, which applies the boot
+   * switches and, before D8a, the probe status). `enabled` / `heldFlag` are then the decider's own.
+   */
+  decide?: (i: Omit<HeldMarkInput, "enabled" | "heldFlag">) => HeldMarkDecision;
 }
 
 const toE6 = (usd: number): bigint => BigInt(Math.round(usd * 1_000_000));
@@ -90,7 +95,7 @@ export function runTrace(o: TraceOptions): TraceEvent[] {
     }
     const publish = acceptedPublishPrice(e6, usd, accepted, persisted.lastPrice);
     const { commitNow, deferred } = splitBreakerCommit(persisted, candidate, publish.priceUsd);
-    const d = heldMarkDecision({
+    const inp = {
       smoothedUsd: usd,
       acceptedUsd: accepted,
       publishE6: publish.priceE6,
@@ -100,9 +105,8 @@ export function runTrace(o: TraceOptions): TraceEvent[] {
       frozenWithholdMs: o.frozenWithholdMs,
       deadlineUrgent: o.urgentAt?.(t) === true || o.staleUrgentAt?.(t) === true,
       staleDeadlineUrgent: o.staleUrgentAt?.(t) === true,
-      enabled: o.enabled,
-      heldFlag: o.heldFlag === true,
-    });
+    };
+    const d = o.decide ? o.decide(inp) : heldMarkDecision({ ...inp, enabled: o.enabled, heldFlag: o.heldFlag === true });
     const breaker: BreakerOutcome =
       candidate.cbSnapPending ? "snap"
       : accepted === usd ? "accept"

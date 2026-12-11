@@ -15,13 +15,12 @@ const loop = await import("./keeper-loop.ts");
 const clamp = { smoothedUsd: 50, acceptedUsd: 70, baselineUsd: 100, sourceUnchangedSince: null, nowMs: 1, frozenWithholdMs: 0, deadlineUrgent: false };
 
 describe("D8 runCycle seam with KEEPER_V22_PUSH_HELD_FLAG=on", () => {
-  it("r3 rollout: until the wrapper probe confirms D8 (pending / refused / unknown), a clamp edge carries no HELD", () => {
+  it("D8a: HELD is sent whatever the probe says (pending / refused / unknown / supported)", () => {
     const probe = loop.heldProbeStateForTest();
-    for (const st of ["pending", "refused", "unknown"] as const) {
+    for (const st of ["pending", "refused", "unknown", "supported"] as const) {
       probe.status = st;
-      assert.deepEqual(loop.heldPushFields(loop.loopHeldMarkDecision(clamp)), {}, st);
+      assert.deepEqual(loop.heldPushFields(loop.loopHeldMarkDecision(clamp)), { held: true }, st);
     }
-    probe.status = "supported";
   });
   it("a clamp edge is pushed with { held: true }; a normal push and an urgent clamp push add nothing", () => {
     loop.heldProbeStateForTest().status = "supported";
