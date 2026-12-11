@@ -75,8 +75,8 @@ const GATE_STATUS_REUSE_MS = 2_000;
 const GATE_DEADLINE_WAIT_MS = 400;
 if (pushGate) console.log(`[keeper] push gate ON: min move ${pushGateCfg!.minMoveBps} bps, heartbeat ${pushGateCfg!.heartbeatMs} ms, depth-carrying pushes ${pushGate.gateDepth ? `GATED (depth move ${pushGate.depthMoveBps} bps; mode-2 pinned units never)` : "ungated"}`);
 import type { PriceUnit } from "./multi-asset.ts";
-import { pushGenerationKey, startGenerationRead, type GenerationAccountsRead } from "./auth-mark-pusher.ts";
-import { parseLt1HeartbeatSlots, planLt1Heartbeats, type Lt1HeartbeatUnit } from "./lt1-heartbeat.ts";
+import { parsePushAuthMarkGenerationFields, pushGenerationKey, startGenerationRead, type GenerationAccountsRead } from "./auth-mark-pusher.ts";
+import { lt1WithholdAlerts, parseLt1HeartbeatSlots, parseLt1WithholdAlertMs, planLt1Heartbeats, readLt1Liveness, type Lt1HeartbeatUnit, type Lt1WithholdObs } from "./lt1-heartbeat.ts";
 import { getMultipleAccountsInfoChunked } from "./rpc-chunk.ts";
 
 /** PERF (v22-keep-1113): true while the last cycle reached the push; gates the generation prefetch (runCycle step 1b). */
@@ -370,7 +370,15 @@ export function recordLandedPush(
 
 export interface LoopState {
   /** RC27-1 (lt1-heartbeat.ts): LT-1 HELD heartbeats sent / landed since start, and the last one. Absent until the first. */
-  lt1Heartbeat?: { sent: number; landed: number; lastAt: number | null; lastSig: string | null; lastError: string | null; lastMarkets: string[] };
+  lt1Heartbeat?: {
+    sent: number; landed: number; lastAt: number | null; lastSig: string | null; lastError: string | null; lastMarkets: string[];
+    /** RC29-2: the last heartbeat batch: key, the confirmed mark and the exact nonce it carried (strings for /health JSON). */
+    lastItems?: Array<{ key: string; markE6: string; seq: string }>;
+    /** Dry run: the nonces the pusher would actually send for the last heartbeat batch. */
+    lastSentSeqs?: string[];
+  };
+  /** RC29-4: subjects with an active `lt1-withhold-aged` alert (for /health). */
+  lt1WithholdAged?: string[];
   startedAt: number;
   lastCycleAt: number | null;
   cycleCount: number;
@@ -1201,6 +1209,10 @@ const LT1_READ_MIN_MS = 20_000;
 const LT1_SEND_MIN_MS = Number(LT1_HEARTBEAT_SLOTS) * 400;
 const lt1LastReadAt = new Map<string, number>();
 const lt1LastSentAt = new Map<string, number>();
+/** RC29-4: KEEPER_LT1_WITHHOLD_ALERT_MIN (default 120 min; 0/off disables) — `lt1-withhold-aged` after this long withheld. */
+const LT1_WITHHOLD_ALERT_MS = parseLt1WithholdAlertMs(process.env.KEEPER_LT1_WITHHOLD_ALERT_MIN);
+/** RC29-4: the last confirmed read of each withheld, heartbeated unit (by unit key). */
+const lt1WithholdObs = new Map<string, Lt1WithholdObs>();
 if (PUSH_HELD_FLAG && !HELD_MARK_WITHHOLD) {
   console.warn("[keeper] KEEPER_V22_PUSH_HELD_FLAG=on has no effect with KEEPER_HELD_MARK_WITHHOLD=off (HELD is never sent): no HELD probe, no held-flag alerts");
 }
@@ -1989,6 +2001,8 @@ export async function runCycle(
   // RC27-1 (lt1-heartbeat.ts): DEX-pinned units this cycle does not push may be due a HELD heartbeat (decided below, after
   // the slot read; no RPC here). Without any, the cycle ends here as before.
   const lt1Candidates = lt1HeartbeatCandidates(units, pushes, state, config);
+  // RC29-4: the withhold-age alert runs every cycle over the withheld set (so it also resolves when pushes resume).
+  if (LT1_WITHHOLD_ALERT_MS > 0) await reconcileLt1WithholdAlerts(lt1WithheldPinned(units, pushes, state, config), state, Date.now());
   if (pushes.length === 0 && lt1Candidates.length === 0) return;
 
   // ── 4. One slot + one (cached) blockhash for the whole batch ────────────────
@@ -2048,8 +2062,7 @@ export async function runCycle(
   // RC27-1: the LT-1 HELD heartbeats go in their own tx, so none of the push accounting below (landed / no-push alerts,
   // breaker baselines, ticks, the P3 hook) ever counts a heartbeat as a price push.
   if (lt1Candidates.length > 0) {
-    const gen = pushes.length > 0 && generationRead ? await generationRead.catch(() => undefined) : undefined;
-    await sendLt1Heartbeats(devnetConn, keeper, lt1Candidates, nowSlot, cachedBlockhash, config.dryRun, cycle, gen, state);
+    await sendLt1Heartbeats(devnetConn, keeper, lt1Candidates, nowSlot, cachedBlockhash, config.dryRun, cycle, state);
   }
   if (pushes.length === 0) return;
 
@@ -2188,19 +2201,51 @@ export function lt1HeartbeatCandidates(
   config: Pick<LoopConfig, "withholdPush" | "standby">,
   nowMs: number = Date.now(),
 ): PriceUnit[] {
+  return lt1WithheldPinned(units, pushes, state, config).filter(
+    (u) => nowMs - (lt1LastSentAt.get(u.key) ?? Number.NEGATIVE_INFINITY) >= LT1_SEND_MIN_MS,
+  );
+}
+
+/** RC29-4: the heartbeat-eligible units this cycle does not push, before the per-unit send spacing (the withheld set). */
+function lt1WithheldPinned(
+  units: ReadonlyArray<PriceUnit>,
+  pushes: ReadonlyArray<{ key: string }>,
+  state: LoopState,
+  config: Pick<LoopConfig, "withholdPush" | "standby">,
+): PriceUnit[] {
   if (LT1_HEARTBEAT_SLOTS <= 0n || !HELD_SENDABLE || !heldFlagEffective(PUSH_HELD_FLAG)) return [];
   const pushed = new Set(pushes.map((p) => p.key));
   return units.filter((u) => {
     if (pushed.has(u.key) || u.source === "fixed" || notPushable.has(u.key)) return false;
     if (isTerminalForPush(state, u.marketAddress) || isPushHeld(u.marketAddress)) return false;
     if (withheldFromPush(u.marketAddress, config.withholdPush) || config.standby?.(u.marketAddress)) return false;
-    if (nowMs - (lt1LastSentAt.get(u.key) ?? Number.NEGATIVE_INFINITY) < LT1_SEND_MIN_MS) return false;
     const pin = depthSourceCache.pinState(u.marketAddress);
     return pin.kind === "pinned" && pin.assetIndex === (u.assetIndex ?? 0);
   });
 }
 
-/** RC27-1: read liveness (cycle generation read, else a rate-limited own read), plan and send the HELD heartbeats. */
+/**
+ * RC29-4: reconcile `lt1-withhold-aged` over the units still withheld (others resolve; their observations are dropped).
+ * No RPC (uses the heartbeat path's confirmed reads). Never throws.
+ */
+async function reconcileLt1WithholdAlerts(withheld: ReadonlyArray<PriceUnit>, state: LoopState, nowMs: number): Promise<void> {
+  const keep = new Set(withheld.map((u) => u.key));
+  for (const k of [...lt1WithholdObs.keys()]) if (!keep.has(k)) lt1WithholdObs.delete(k);
+  const units = withheld.map((u) => ({ key: u.key, label: state.stats.get(u.key)?.label || u.key, marketAddress: u.marketAddress }));
+  const alerts = lt1WithholdAlerts(units, (k) => lt1WithholdObs.get(k), nowMs, LT1_WITHHOLD_ALERT_MS);
+  state.lt1WithholdAged = alerts.map((a) => a.subject);
+  try {
+    await getAlertSink().reconcile("lt1-withhold", alerts);
+  } catch (err) {
+    console.error(`[keeper] LT-1 withhold alert failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/**
+ * RC27-1: read liveness (a rate-limited own read), plan and send the HELD heartbeats.
+ * RC29-2: the read is at "confirmed" (never the cycle's "processed" generation read) and each heartbeat carries the confirmed
+ * mark with exactly the confirmed nonce + 1; a unit with an own push the confirmed read does not show yet gets none.
+ */
 async function sendLt1Heartbeats(
   devnetConn: Connection,
   keeper: Keypair,
@@ -2209,18 +2254,17 @@ async function sendLt1Heartbeats(
   blockhash: { blockhash: string; lastValidBlockHeight: number },
   dryRun: boolean,
   cycle: number,
-  gen: GenerationAccountsRead | undefined,
   state: LoopState,
 ): Promise<void> {
   const nowMs = Date.now();
   const own = new Map<string, Uint8Array>();
   const need = [...new Set(candidates.map((c) => c.marketAddress))].filter(
-    (m) => !gen?.dataByAddr.has(m) && nowMs - (lt1LastReadAt.get(m) ?? Number.NEGATIVE_INFINITY) >= LT1_READ_MIN_MS,
+    (m) => nowMs - (lt1LastReadAt.get(m) ?? Number.NEGATIVE_INFINITY) >= LT1_READ_MIN_MS,
   );
   if (need.length > 0) {
     for (const m of need) lt1LastReadAt.set(m, nowMs);
     try {
-      const got = await getMultipleAccountsInfoChunked(devnetConn, need.map((m) => new PublicKey(m)), "processed");
+      const got = await getMultipleAccountsInfoChunked(devnetConn, need.map((m) => new PublicKey(m)), "confirmed");
       need.forEach((m, i) => {
         const info = got.infos[i];
         if (info) own.set(m, new Uint8Array(info.data));
@@ -2236,16 +2280,26 @@ async function sendLt1Heartbeats(
     pushedKeys: new Set(),
     skip: () => false,
     pinState: (m) => depthSourceCache.pinState(m),
-    marketData: (m) => gen?.dataByAddr.get(m) ?? own.get(m),
+    marketData: (m) => own.get(m),
+    confirmedNextSeq: (_m, a, data) => parsePushAuthMarkGenerationFields(data, a)?.observationSequence ?? null,
+    ownSentSeq: (m, a) => pushEvidence(pushGenerationKey({ marketAddress: m, assetIndex: a })).sent,
   });
+  // RC29-4: remember each withheld unit's last fresh push slot from this confirmed read (the withhold-age alert input).
+  for (const c of candidates) {
+    const data = own.get(c.marketAddress);
+    const lv = data ? readLt1Liveness(data, c.assetIndex ?? 0) : null;
+    if (lv) lt1WithholdObs.set(c.key, { lastGoodSlot: lv.lastGoodSlot, readSlot: nowSlot, readAtMs: nowMs });
+  }
   if (items.length === 0) return;
   const hb = (state.lt1Heartbeat ??= { sent: 0, landed: 0, lastAt: null, lastSig: null, lastError: null, lastMarkets: [] });
   for (const it of items) lt1LastSentAt.set(it.key, nowMs);
   hb.sent += items.length;
   hb.lastAt = nowMs;
   hb.lastMarkets = items.map((it) => it.key);
+  hb.lastItems = items.map((it) => ({ key: it.key, markE6: it.markE6Exact.toString(), seq: it.observationSequenceExact.toString() }));
   try {
     const res = await pushAuthMarkBatch(devnetConn, keeper, items, nowSlot, blockhash, dryRun, { cycle });
+    if (dryRun) hb.lastSentSeqs = (res.observationSequences ?? []).map(String);
     const landed = dryRun ? items.length : res.signature ? (res.pushedKeys ?? []).filter((k) => items.some((it) => pushGenerationKey(it) === k)).length : 0;
     hb.landed += landed;
     hb.lastSig = dryRun ? "DRY_RUN" : (res.signature ?? null);

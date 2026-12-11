@@ -107,7 +107,9 @@ export type AlertKind =
   | "engine-clock-lag"
   | "liquidation-target-stale"
   // J12 round 3: the clock keeper loop has not started a tick for its stall window.
-  | "clock-keeper-stalled";
+  | "clock-keeper-stalled"
+  // RC29-4 (lt1-heartbeat.ts): a withheld, heartbeated DEX-pinned asset has had no fresh push for KEEPER_LT1_WITHHOLD_ALERT_MIN.
+  | "lt1-withhold-aged";
 
 /** J12 alert kinds delivered to the log + /health only (never webhook / Telegram) unless KEEPER_J12_ALERTS_EXTERNAL=on. */
 export const OPS_ONLY_ALERT_KINDS: ReadonlySet<AlertKind> = new Set<AlertKind>(["commit-lag", "engine-clock-lag", "liquidation-target-stale", "clock-keeper-stalled"]);

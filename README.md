@@ -47,6 +47,8 @@ npm start
 | `MIN_KEEPER_BALANCE_SOL` | — | `0.05` | Minimum wallet balance before pausing |
 | `ORACLE_KEEPER_BLOCKED_MARKETS` | — | — | Comma-separated slab addresses to skip |
 | `KEEPER_LT2_PIN_CHECK` | — | on | longtail LT-2: withhold the push when the price pool differs from the on-chain depth pin (tag 123). `0` disables (rollback only) |
+| `KEEPER_LT1_HEARTBEAT_SLOTS` | — | 400 | longtail LT-1 (RC27-1): HELD heartbeat spacing for a DEX-pinned asset whose fresh push is withheld (needs `KEEPER_V22_PUSH_HELD_FLAG=on`). `0`/`off` disables; 1..499. RC29-2: read at confirmed, sent with the confirmed nonce + 1, skipped while an own push is unconfirmed |
+| `KEEPER_LT1_WITHHOLD_ALERT_MIN` | — | 120 | RC29-4: critical `lt1-withhold-aged` once a heartbeated asset has had no fresh (unheld) push this many minutes. `0`/`off` disables; 1..10080 |
 
 *One of `ADMIN_KEYPAIR` or `ADMIN_KEYPAIR_PATH` is required.
 
