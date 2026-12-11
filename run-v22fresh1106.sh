@@ -176,8 +176,8 @@ export KEEPER_V22_TICK_INGEST=off
 #                                         the last unheld push). Turn on ONLY after the devnet wrapper accepts the 36/45-byte form
 #                                         (prog#838 D8, and >= e44d73ee for OracleStaleOpen): an older wrapper refuses every flagged push.
 #                                         Order: wrapper with #838 live -> probe passes (/health pushHeldFlag.probe=supported) -> flag on.
-#                                         The keeper probes by simulation at boot + every KEEPER_V22_HELD_PROBE_MS (600000) and keeps HELD
-#                                         off (critical alert) while the wrapper refuses it.
+#                                         D8a: with the flag on HELD is always sent; the probe (boot + every KEEPER_V22_HELD_PROBE_MS) only
+#                                         alerts. A HELD push the wrapper refuses (InvalidInstructionData) goes out unheld, critical alert.
 export KEEPER_HELD_MARK_WITHHOLD="${KEEPER_HELD_MARK_WITHHOLD:-on}"
 export KEEPER_V22_PUSH_HELD_FLAG="${KEEPER_V22_PUSH_HELD_FLAG:-off}"
 
