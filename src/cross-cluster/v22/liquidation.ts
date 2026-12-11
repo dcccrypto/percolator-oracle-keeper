@@ -48,6 +48,13 @@ export const V22_ASSET_A_OFF = { aLong: 49, aShort: 65, rawTarget: 17 } as const
  */
 export const MATCH_VAULT_LP_EXTRA_CU = 150_000;
 
+/**
+ * J12 r3 (KEEPER_V22_LP_TAIL_ALL): CU reserved per round tx for ONE unflagged matched F1 liquidation that any counterparty crank
+ * may run. A full 1-leg liquidation step (LIQUIDATE_CRANK_CU, 250k) plus the match delta (above): 400k. Round 2 reserved only the
+ * delta (175k after rounding) against ~380-400k measured (risk seat C9). The simulation stays the authority for heavier legs.
+ */
+export const MATCHED_F1_RESERVE_CU = LIQUIDATE_CRANK_CU + MATCH_VAULT_LP_EXTRA_CU;
+
 /** Most liquidation cranks one sweep tx carries (the 1.4M CU and 1,232 B limits bound it further). */
 export const DEFAULT_LIQ_MAX_PER_TX = 4;
 /** A liquidation crank must cut the account's notional by at least this many bps of it (0.5%) or it is a dust action and is not sent. */

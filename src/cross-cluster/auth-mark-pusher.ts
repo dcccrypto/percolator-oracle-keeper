@@ -82,6 +82,26 @@ export function resetTerminalPushLogForTests(): void {
 export { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import { addKeeperPriorityFee } from "./priority-fee.ts";
+import {
+  buildCommitCrankIx,
+  COMMIT_CRANK_CU,
+  COMMIT_CRANK_NON_PROGRESS,
+  commitCooledDown,
+  commitPortfolioFor,
+  decodeCommitView,
+  failingCommitCrank,
+  instructionErrorCode,
+  noteCommitCrankLandedRevert,
+  noteCommitCrankNonProgress,
+  noteCommitCrankOk,
+  noteCommitCrankRefused,
+  noteCommitCranksAppended,
+  noteCommitMarkSent,
+  noteSameSlotRetry,
+  requestClockKeeperTick,
+  sameMarkInFlight,
+  noteUnvalidatedCommitSent,
+} from "./commit-crank.ts";
 
 const COMPUTE_UNIT_LIMIT = 200_000;
 
@@ -605,6 +625,8 @@ type AuthMarkPushItem = AuthMarkPushInput & {
   lotExp: number;
   /** K-1: what PushAuthMark carries: `priceE6` (per token) x 10^lotExp. */
   markE6: bigint;
+  /** J12: the keeper's flat anchor of this market; when set the push is committed by a crank in the SAME tx (commit-crank.ts). */
+  commit?: PublicKey;
 };
 
 /**
@@ -616,11 +638,23 @@ function buildPushTx(
   pushes: AuthMarkPushItem[],
   nowSlot: bigint,
   blockhash: { blockhash: string; lastValidBlockHeight: number },
-): { tx: Transaction; size: number } {
+): { tx: Transaction; size: number; crankMarkets: string[] } {
+  // J12: one commit crank per market whose push carries an anchor, AFTER every push (so a failing instruction index
+  // still names a push as before: ix 0 = ComputeBudget, 1..n = pushes, n+1.. = commit cranks).
+  const crankMarkets: string[] = [];
+  const crankFor: PublicKey[] = [];
+  for (const p of pushes) {
+    if (p.commit && !crankMarkets.includes(p.marketAddress)) {
+      crankMarkets.push(p.marketAddress);
+      crankFor.push(p.commit);
+    }
+  }
   const tx = new Transaction();
   tx.add(
     ComputeBudgetProgram.setComputeUnitLimit({
-      units: Math.min(COMPUTE_UNIT_LIMIT * pushes.length, 1_200_000),
+      units: crankMarkets.length === 0
+        ? Math.min(COMPUTE_UNIT_LIMIT * pushes.length, 1_200_000)
+        : Math.min(Math.min(COMPUTE_UNIT_LIMIT * pushes.length, 1_200_000) + COMMIT_CRANK_CU * crankMarkets.length, 1_400_000),
     }),
   );
   for (const p of pushes) {
@@ -639,6 +673,7 @@ function buildPushTx(
       ),
     );
   }
+  crankMarkets.forEach((m, i) => tx.add(buildCommitCrankIx(keeper.publicKey, new PublicKey(m), crankFor[i])));
   // S3-A2: the optional CU price goes in BEFORE the size probe, so chunking accounts for its bytes.
   addKeeperPriorityFee(tx);
   tx.recentBlockhash = blockhash.blockhash;
@@ -653,7 +688,7 @@ function buildPushTx(
   } catch {
     size = Number.POSITIVE_INFINITY;
   }
-  return { tx, size };
+  return { tx, size, crankMarkets };
 }
 
 /**
@@ -803,7 +838,7 @@ export async function fetchPushAuthMarkGenerationFields(
    * otherwise the read below runs exactly as before. Parsing (terminal / inactive / nonce watermark) always runs here.
    */
   prefetched?: Promise<GenerationAccountsRead>,
-): Promise<Map<string, { marketId: bigint; observationSequence: bigint; lotExp: number }>> {
+): Promise<Map<string, { marketId: bigint; observationSequence: bigint; lotExp: number; committedTarget?: bigint }>> {
   const uniqueAddrs = [...new Set(pushes.map((p) => p.marketAddress))];
   let read = prefetched ? await prefetched : undefined;
   if (!read || uniqueAddrs.some((a) => !read!.requested.has(a))) read = await readGenerationAccounts(devnetConn, uniqueAddrs);
@@ -817,7 +852,7 @@ export async function fetchPushAuthMarkGenerationFields(
   }
   const dataByAddr = read.dataByAddr;
 
-  const result = new Map<string, { marketId: bigint; observationSequence: bigint; lotExp: number }>();
+  const result = new Map<string, { marketId: bigint; observationSequence: bigint; lotExp: number; committedTarget?: bigint }>();
   for (const p of pushes) {
     const key = pushGenerationKey(p);
     if (result.has(key)) continue;
@@ -839,6 +874,8 @@ export async function fetchPushAuthMarkGenerationFields(
         marketId: fields.marketId,
         observationSequence: nextObservationSequence(key, fields.observationSequence),
         lotExp: fields.lotExp,
+        // J12: the engine's committed target (asset 0) read this cycle; a push of the SAME mark carries no commit crank.
+        ...(p.assetIndex === 0 ? { committedTarget: decodeCommitView(data)?.target } : {}),
       });
     }
   }
@@ -990,11 +1027,25 @@ const dexRefusalLogged = new Set<string>();
 // node resend it: maxRetries 0. The next cycle (1.5s) is the retry.
 export const PUSH_SEND_OPTIONS = { skipPreflight: true, maxRetries: 0 } as const;
 
+/** J12 round 3: a refused commit is re-simulated on a later slot: wait this long between tries (~1 devnet slot)... */
+export const SAME_SLOT_RETRY_WAIT_MS = 400;
+/** ...at most this many times (the RPC's tip bank must pass the refused slot). */
+export const SAME_SLOT_RETRY_ATTEMPTS = 3;
+/** A push sent without its commit crank wakes the clock keeper this long after the send (the push has landed by then). */
+export const COMMIT_FALLBACK_TICK_MS = 800;
+let sleepMs = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/** Tests: replace the retry sleep. */
+export function setPushSleepForTests(f: ((ms: number) => Promise<void>) | null): void {
+  sleepMs = f ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+}
+
 /** One landed-or-not push tx we are still waiting to hear about. */
 interface InFlightPush {
   signature: string;
   sentAtMs: number;
   items: Array<{ key: string; market: string; seq: bigint }>;
+  /** J12: markets whose commit crank rides in this tx, in instruction order after the pushes (reconcile maps a crank index back). */
+  crankMarkets?: string[];
 }
 const inFlightPushes: InFlightPush[] = [];
 /**
@@ -1126,6 +1177,14 @@ async function reconcilePushOutcomesOnce(devnetConn: Connection, nowMs: number):
         pushLandingStats.unlanded++;
       } else if (!st.err) {
         pushLandingStats.landedOk++;
+      } else if (f.crankMarkets && f.crankMarkets.length > 0 && failingCommitCrank(st.err, f.items.length, f.crankMarkets) !== null) {
+        // J12 round 3: the revert is at a COMMIT crank, not a push. The tx carries one market (commit pushes go alone), so only
+        // that market's push was lost; cool its commit down (Custom 22 = benign duplicate), never a SOLO / quarantine strike.
+        const m = failingCommitCrank(st.err, f.items.length, f.crankMarkets)!;
+        noteCommitCrankLandedRevert(m, st.err, nowMs);
+        if (instructionErrorCode(st.err) !== COMMIT_CRANK_NON_PROGRESS) {
+          console.error(`[push] LANDED COMMIT-CRANK REVERT ${f.signature.slice(0, 16)}… ${JSON.stringify(st.err).slice(0, 100)} — market ${m.slice(0, 8)}… (its push only)`);
+        }
       } else {
         const failing = parseFailingPush(st.err, f.items.length);
         const item = failing !== null && failing.custom === ENGINE_STALE_CUSTOM ? f.items[failing.position] : undefined;
@@ -1280,6 +1339,8 @@ export async function pushAuthMarkBatch(
   }
   const terminalMarkets = [...terminal];
   const pushable: AuthMarkPushItem[] = [];
+  /** J12 r3: markets whose CHANGED mark goes without a crank this cycle because their commit is cooled down. */
+  const cooledDownChanged = new Set<string>();
   const missingGeneration: string[] = [];
   const supersededKeys: string[] = [];
   for (const p of eligible) {
@@ -1304,7 +1365,14 @@ export async function pushAuthMarkBatch(
     }
     // Mode 2 only for the pin made for THIS asset slot and generation; anything else stays on the attested path.
     const dex = p.dex && p.dex.assetIndex === p.assetIndex && p.dex.marketId === fields.marketId ? p.dex : undefined;
-    pushable.push({ ...p, dex, marketId: fields.marketId, observationSequence: fields.observationSequence, lotExp: fields.lotExp, markE6 });
+    // J12: a push that does not change the committed mark has nothing to commit; its crank could only answer Custom(22) and,
+    // if another crank lands first in the same slot, revert the push with it. The clock keeper keeps that market's clock.
+    // Round 3: also skip when OUR in-flight push of the same mark (not yet visible on chain) will commit it.
+    const sameMark = (fields.committedTarget !== undefined && fields.committedTarget === markE6) || sameMarkInFlight(p.marketAddress, markE6);
+    const commit = sameMark ? undefined : (commitPortfolioFor(p.marketAddress, p.assetIndex) ?? undefined);
+    // A changed mark pushed without its crank because the market's commit is cooled down: wake the clock keeper after the send.
+    if (!sameMark && !commit && p.assetIndex === 0 && commitCooledDown(p.marketAddress)) cooledDownChanged.add(p.marketAddress);
+    pushable.push({ ...p, dex, marketId: fields.marketId, observationSequence: fields.observationSequence, lotExp: fields.lotExp, markE6, commit });
   }
   if (supersededKeys.length > 0) {
     console.warn(`[push] cycle ${opts.cycle} superseded by a later cycle — not sending its older price for ${supersededKeys.length} asset(s)`);
@@ -1331,10 +1399,14 @@ export async function pushAuthMarkBatch(
   const solo = new Set(getSoloMarkets());
   // Mode-2 (on-chain depth) pushes are chunked apart from every other push, so a mode-2 failure can never share a
   // transaction with (and so can never fail) a market on the attested path.
+  // J12 round 3: a push that carries a commit crank goes in its OWN tx, so a crank refused or reverted on chain can only ever
+  // cost that one market's push (round-2 finding 3: a runtime crank revert took every push in the batch). Pushes without a
+  // commit crank (flag off, cooldown, same mark) batch exactly as before, so the flag-off txs are unchanged.
+  const ownTx = (p: AuthMarkPushItem) => solo.has(p.marketAddress) || p.commit !== undefined;
   const chunks = [
-    ...chunkPushes(keeper, pushable.filter((p) => !solo.has(p.marketAddress) && !p.dex), nowSlot, blockhash),
-    ...chunkPushes(keeper, pushable.filter((p) => !solo.has(p.marketAddress) && p.dex), nowSlot, blockhash),
-    ...pushable.filter((p) => solo.has(p.marketAddress)).map((p) => [p]),
+    ...chunkPushes(keeper, pushable.filter((p) => !ownTx(p) && !p.dex), nowSlot, blockhash),
+    ...chunkPushes(keeper, pushable.filter((p) => !ownTx(p) && p.dex), nowSlot, blockhash),
+    ...pushable.filter((p) => ownTx(p)).map((p) => [p]),
   ].filter((c) => c.length > 0);
 
   if (dryRun) {
@@ -1359,6 +1431,8 @@ export async function pushAuthMarkBatch(
   const dexPushedMarkets: string[] = [];
   const dexRefusedMarkets: string[] = [];
   const errors: string[] = [];
+  /** J12 round 3: markets whose commit crank was given up this cycle (the clock keeper is woken for them after the send). */
+  const commitDropped = new Set<string>();
 
   /**
    * Preflight one tx so an ON-CHAIN revert is visible before we send.
@@ -1372,11 +1446,21 @@ export async function pushAuthMarkBatch(
    * junk slab -> Unauthorized), so one bad market silently froze the price for
    * every market batched with it (the 2026-07-13 outage shape).
    */
-  const preflight = async (chunk: AuthMarkPushItem[]): Promise<unknown> => {
+  /** J12: whether the last preflight actually ran (and was not BlockhashNotFound), and its logs. */
+  let preflightValidated = false;
+  let preflightLogs: ReadonlyArray<string> | null = null;
+  /** J12 round 3: the bank slot the last preflight ran on (null when unknown), and whether it failed only on minContextSlot. */
+  let preflightSlot: number | null = null;
+  let preflightBehindMinSlot = false;
+  const preflight = async (chunk: AuthMarkPushItem[], at?: { minContextSlot: number }): Promise<unknown> => {
     const { tx } = buildPushTx(keeper, chunk, nowSlot, blockhash);
     addKeeperPriorityFee(tx); // S3-A2: optional CU price, appended last (OFF by default)
     tx.sign(keeper);
     let simErr: unknown = null;
+    preflightValidated = false;
+    preflightLogs = null;
+    preflightSlot = null;
+    preflightBehindMinSlot = false;
     try {
       // PERF (v22-keep-1113): simulate the SAME message as a VersionedTransaction. A legacy Transaction makes web3.js
       // discard the tx's blockhash and fetch its own (getLatestBlockhash("finalized"), polled until it changes, every
@@ -1386,9 +1470,19 @@ export async function pushAuthMarkBatch(
       const sim = await devnetConn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), {
         sigVerify: false,
         replaceRecentBlockhash: true,
+        // Round 3 same-slot retry only: the tip bank, at least one slot past the slot the refusal was simulated on.
+        ...(at ? { commitment: "processed" as const, minContextSlot: at.minContextSlot } : {}),
       });
       simErr = sim.value.err;
+      preflightSlot = typeof sim.context?.slot === "number" ? sim.context.slot : null;
+      preflightLogs = sim.value.logs ?? null;
+      preflightValidated = simErr === null || !/Blockhash\s*not\s*found/i.test(JSON.stringify(simErr));
     } catch (err) {
+      if (at && /minimum context slot/i.test(err instanceof Error ? err.message : String(err))) {
+        // The RPC's bank has not reached the retry slot yet: the caller waits and asks again.
+        preflightBehindMinSlot = true;
+        return null;
+      }
       // A simulate that cannot even run (RPC hiccup) must not drop the push —
       // fall through and send, which is the old behaviour. Logged (at most once a minute) so a preflight that
       // persistently cannot run (e.g. an RPC that rejects a simulate param) is visible rather than silently off.
@@ -1431,18 +1525,26 @@ export async function pushAuthMarkBatch(
     // S3-B4: re-checked at send time; a later cycle may have sent while this one awaited its preflight.
     const chunk = chunkIn.filter((p) => !supersededByLaterCycle(pushGenerationKey(p), opts.cycle));
     if (chunk.length === 0) return;
-    const { tx } = buildPushTx(keeper, chunk, nowSlot, blockhash);
+    const { tx, crankMarkets } = buildPushTx(keeper, chunk, nowSlot, blockhash);
     addKeeperPriorityFee(tx); // S3-A2: optional CU price, appended last (OFF by default)
     tx.sign(keeper);
     try {
       const rawTx = tx.serialize();
+      if (crankMarkets.length > 0) {
+        noteCommitCranksAppended(crankMarkets.length);
+        for (const m of crankMarkets) noteCommitCrankOk(m);
+      }
       const signature = await devnetConn.sendRawTransaction(rawTx, PUSH_SEND_OPTIONS);
       firstSig ??= signature;
       inFlightPushes.push({
         signature,
         sentAtMs: Date.now(),
         items: chunk.map((p) => ({ key: pushGenerationKey(p), market: p.marketAddress, seq: p.observationSequence })),
+        ...(crankMarkets.length > 0 ? { crankMarkets } : {}),
       });
+      for (const p of chunk) if (p.commit) noteCommitMarkSent(p.marketAddress, p.markE6);
+      // A market whose commit crank was given up this cycle: the clock keeper commits it on its next read (~1 slot after landing).
+      if (chunk.some((p) => commitDropped.has(p.marketAddress) || cooledDownChanged.has(p.marketAddress))) requestClockKeeperTick(COMMIT_FALLBACK_TICK_MS);
       if (inFlightPushes.length > MAX_IN_FLIGHT_PUSHES) inFlightPushes.splice(0, inFlightPushes.length - MAX_IN_FLIGHT_PUSHES);
       for (const p of chunk) {
         pushedMarkets.push(p.marketAddress);
@@ -1504,16 +1606,69 @@ export async function pushAuthMarkBatch(
    *   the remainder as ONE tx, in the same cycle.
    * - an error that does not name a push ix -> fall back to one-at-a-time.
    */
+  /**
+   * J12: a push whose preflight could not run (or was BlockhashNotFound). A 1-push tx keeps its commit crank: every commit-carrying
+   * push is its own tx (round 3), so a crank that reverts on chain costs only that push, while stripping it lands the mark
+   * uncommitted until the clock keeper's next tick (live 10 Dec 20:11-20:41 on 324c887: up to 93 slots). A multi-push tx is sent
+   * WITHOUT commit cranks: an unvalidated crank never shares a tx with another market's push.
+   */
+  const withoutUnvalidatedCommits = (items: AuthMarkPushItem[]): AuthMarkPushItem[] => {
+    if (preflightValidated || !items.some((p) => p.commit)) return items;
+    if (items.length === 1) {
+      noteUnvalidatedCommitSent();
+      return items;
+    }
+    return items.map((p) => (p.commit ? { ...p, commit: undefined } : p));
+  };
+  /**
+   * J12 round 3: re-simulate a refused commit crank on a LATER slot. Returns true when the chunk then preflights clean (it was
+   * the one-target-change-per-slot refusal against the bank where this market's previous commit landed), false otherwise.
+   */
+  const retryOnLaterSlot = async (items: AuthMarkPushItem[], refusedSlot: number | null): Promise<boolean> => {
+    if (refusedSlot === null) return false;
+    for (let attempt = 0; attempt < SAME_SLOT_RETRY_ATTEMPTS; attempt++) {
+      await sleepMs(SAME_SLOT_RETRY_WAIT_MS);
+      const err = await preflight(items, { minContextSlot: refusedSlot + 1 });
+      if (preflightBehindMinSlot) continue;
+      const ok = err === null && preflightValidated;
+      noteSameSlotRetry(ok);
+      return ok;
+    }
+    noteSameSlotRetry(false);
+    return false;
+  };
   const pushChunk = async (chunk: AuthMarkPushItem[]): Promise<void> => {
     let pending = chunk;
     let refreshed = false;
+    let sameSlotRetried = false;
     // Each non-refresh iteration removes one market, so this is bounded.
     // (+ one downgrade per mode-2 market, which does not shrink `pending`.)
     for (let guard = 0; pending.length > 0 && guard <= 2 * chunk.length + 2; guard++) {
       const simErr = await preflight(pending);
       if (!simErr) {
-        await send(pending);
+        await send(withoutUnvalidatedCommits(pending));
         return;
+      }
+      // J12: a refused COMMIT crank never costs the push: drop that crank, cool the market down, re-preflight.
+      const badCommit = failingCommitCrank(simErr, pending.length, buildPushTx(keeper, pending, nowSlot, blockhash).crankMarkets);
+      if (badCommit !== null) {
+        if (instructionErrorCode(simErr) === COMMIT_CRANK_NON_PROGRESS) noteCommitCrankNonProgress();
+        else {
+          // Round 3: first re-simulate on a later slot (one target change per market per slot, see commit-crank.ts).
+          if (!sameSlotRetried) {
+            sameSlotRetried = true;
+            const refusedLogs = preflightLogs;
+            if (await retryOnLaterSlot(pending, preflightSlot)) {
+              await send(pending);
+              return;
+            }
+            preflightLogs = refusedLogs;
+          }
+          noteCommitCrankRefused(badCommit, simErr, Date.now(), preflightLogs);
+          commitDropped.add(badCommit);
+        }
+        pending = pending.map((p) => (p.marketAddress === badCommit ? { ...p, commit: undefined } : p));
+        continue;
       }
       const failing = parseFailingPush(simErr, pending.length);
       if (failing === null) {
@@ -1525,10 +1680,21 @@ export async function pushAuthMarkBatch(
           `[push] chunk of ${pending.length} reverted in preflight (${JSON.stringify(simErr).slice(0, 80)}) ` +
             `— retrying individually to isolate the bad market`,
         );
-        for (const single of pending) {
-          const singleErr = await preflight([single]);
+        for (const single0 of pending) {
+          let single = single0;
+          let singleErr = await preflight([single]);
+          // J12: the single-push fallback must not strike a market for its COMMIT crank: drop the crank and retry once.
+          if (singleErr && single.commit && failingCommitCrank(singleErr, 1, [single.marketAddress]) !== null) {
+            if (instructionErrorCode(singleErr) === COMMIT_CRANK_NON_PROGRESS) noteCommitCrankNonProgress();
+            else {
+              noteCommitCrankRefused(single.marketAddress, singleErr, Date.now(), preflightLogs);
+              commitDropped.add(single.marketAddress);
+            }
+            single = { ...single, commit: undefined };
+            singleErr = await preflight([single]);
+          }
           if (singleErr) strike(single, singleErr);
-          else await send([single]);
+          else await send(withoutUnvalidatedCommits([single]));
         }
         return;
       }

@@ -135,6 +135,12 @@ export interface V22Flags {
   liquidateMaxPerTx: number;
   /** bigtest F2: the bound vault LP rides on the flagged accounts' refresh + liquidation cranks (needs the wrapper feature). */
   liquidateMatchVaultLp: boolean;
+  /**
+   * J12 (KEEPER_V22_LP_TAIL_ALL, default OFF): with liquidateMatchVaultLp, the bound vault LP rides on EVERY counterparty
+   * crank (observing first crank, refreshes, counterparty accrue, merged round, probes, backoff accrue) and one matched
+   * liquidation's CU is reserved per tx. Off = the pre-J12 round tx, byte for byte (round-2 finding 5).
+   */
+  lpTailAll: boolean;
   pairing: PairingMode;
   holdingRent: boolean;
   rentCadenceSlots: number;
@@ -258,7 +264,7 @@ const U64_MAX = (1n << 64n) - 1n;
 
 /** Every v2.2 flag at its default (OFF; G9 dry-run ON; the lone LP crank ON = today). */
 export const V22_FLAG_DEFAULTS: V22Flags = {
-  enabled: false, dryRun: false, tickMs: 20_000, feeCrankBond: false, sweep: false, liquidate: false, liquidatePadBps: 500, liquidateMaxPerTx: 4, liquidateMatchVaultLp: false, pairing: "prefer", holdingRent: false,
+  enabled: false, dryRun: false, tickMs: 20_000, feeCrankBond: false, sweep: false, liquidate: false, liquidatePadBps: 500, liquidateMaxPerTx: 4, liquidateMatchVaultLp: false, lpTailAll: false, pairing: "prefer", holdingRent: false,
   rentCadenceSlots: 9_000, dustSweep: false, adlWindDown: false, recoveryExit: false, g9: false, g9DryRun: true, g9AllowAnyOracleMode: false, g9DrawCapAtoms: U64_MAX,
   stakeSync: false, stakeSyncIntervalMs: 60_000, stakeCommitTarget: false, earnExit: false, loneLpCrank: true, mainnetBuild: false, lpMaxUnsettledMs: 300_000, lifecycle: LIFECYCLE_DEFAULTS,
 };
@@ -295,6 +301,7 @@ export function v22FlagsFromEnv(env: Env = process.env): V22Flags {
     liquidatePadBps: posInt(env, "KEEPER_V22_LIQUIDATE_PAD_BPS", 500),
     liquidateMaxPerTx: posInt(env, "KEEPER_V22_LIQUIDATE_MAX_PER_TX", 4),
     liquidateMatchVaultLp: parseFlag(env, "KEEPER_V22_LIQUIDATE_MATCH_VAULT_LP", false),
+    lpTailAll: parseFlag(env, "KEEPER_V22_LP_TAIL_ALL", false),
     pairing,
     holdingRent: parseFlag(env, "KEEPER_V22_HOLDING_RENT", false),
     rentCadenceSlots: posInt(env, "KEEPER_V22_RENT_CADENCE_SLOTS", 9_000),
@@ -329,6 +336,7 @@ export function describeV22Flags(f: V22Flags): Record<string, string | number | 
     liquidatePadBps: f.liquidatePadBps,
     liquidateMaxPerTx: f.liquidateMaxPerTx,
     liquidateMatchVaultLp: f.liquidateMatchVaultLp,
+    lpTailAll: f.lpTailAll,
     settlePairing: f.pairing,
     holdingRent: f.holdingRent,
     rentCadenceSlots: f.rentCadenceSlots,
