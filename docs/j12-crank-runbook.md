@@ -44,7 +44,7 @@ Numbers, build tags and raw files: `~/jobs-1209/job12-REPORT.md` (section "Round
 - `KEEPER_V22_PUSH_HELD_FLAG` stays off until the wrapper carries prog#838. Order: wrapper with #838 -> /health `pushHeldFlag.probe` = `supported` -> set the flag on and restart. Devnet is on 4e849bcf (no #838) as of 11 Dec.
 - Roll back the withhold: `KEEPER_HELD_MARK_WITHHOLD=off` and restart (read at boot).
 - Roll back the HELD flag: set `KEEPER_V22_PUSH_HELD_FLAG=off` and restart (read at boot). Pushes go back to the 35 B unheld form; the withhold is unchanged. The flag has no effect (no HELD sent, no probe, no held-flag alert, no `pushHeldFlag` in /health) while `KEEPER_HELD_MARK_WITHHOLD=off`; boot logs a warning.
-- Stale-resolve urgency (the only thing that forces an unheld push) is evaluated per asset: asset 0 from the cfg window or its own profile `last_good_oracle_slot`; every other asset from its own profile only (only asset 0 writes the cfg clock). An aged deadline cache (> 30 s) keeps its last stale-urgent answer until refreshed.
+- Stale-resolve urgency (the only thing that forces an unheld push) is evaluated per asset: asset 0 from the cfg window or its own profile `last_good_oracle_slot`; every other asset from its own profile only (only asset 0 writes the cfg clock). An aged deadline cache (> 30 s) keeps its last stale-urgent answer until refreshed. The refresh source is the withhold / urgent deadline read the loop queues every cycle for a market with no fresh cache (an unheld urgent push queues one too), or the cranker's own read (`recovery-cranker.ts`); with the crank off the loop read is the only source.
 
 | Alert kind | Severity | Meaning | Action |
 |---|---|---|---|

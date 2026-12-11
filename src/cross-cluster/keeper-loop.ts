@@ -872,6 +872,8 @@ export function makeHealthHandler(state: LoopState, config: LoopConfig, registry
       ...(pushSendFanout ? { pushSendFanout } : {}),
       // r3: present only with KEEPER_V22_PUSH_HELD_FLAG on (probe status; heldActive = HELD actually sent).
       ...(HELD_SENDABLE ? { pushHeldFlag: heldProbeHealth(HELD_SENDABLE, heldProbe, nowMs) } : {}),
+      // r8: flag on but withhold off = HELD can never be sent; say so instead of staying silent.
+      ...(PUSH_HELD_FLAG && !HELD_MARK_WITHHOLD ? { pushHeldFlag: heldFlagNotSendableHealth() } : {}),
       lastSuccessfulPushAgo:
         state.lastSuccessfulPushAt !== null
           ? `${Math.floor((Date.now() - state.lastSuccessfulPushAt) / 1000)}s`
@@ -1210,6 +1212,24 @@ async function reconcileHeldRefusalAlerts(): Promise<void> {
 export function loopHeldMarkDecision(i: Omit<HeldMarkInput, "enabled" | "heldFlag">): HeldMarkDecision {
   // D8a: the flag alone decides HELD; no probe status gates it. A wrapper refusal is handled per push by the pusher.
   return heldMarkDecision({ ...i, enabled: HELD_MARK_WITHHOLD, heldFlag: heldFlagEffective(PUSH_HELD_FLAG) });
+}
+/** r8 seam: queue a deadline read when none is cached and the market was withheld, is a HELD clamp push, or is an urgent unheld push. */
+export function heldDeadlineReadWanted(
+  held: Pick<HeldMarkDecision, "withhold" | "reason" | "pushHeld" | "urgentOverride">,
+  deadline: unknown,
+): boolean {
+  if (deadline !== undefined) return false;
+  if (held.withhold && held.reason !== null) return true;
+  if (held.reason === "clamp" && held.pushHeld) return true;
+  return held.urgentOverride;
+}
+/** r8 seam: the aged-cache stale-urgent answer exactly as runCycle feeds it to the held-mark decision. */
+export function loopStaleUrgentCached(marketAddress: string, assetIndex: number, nowMs: number): boolean {
+  return staleUrgentCached(marketAddress, assetIndex, nowMs, DEADLINE_FRESH_MS);
+}
+/** r8: /health pushHeldFlag when the flag is on but KEEPER_HELD_MARK_WITHHOLD=off (HELD never sent). */
+export function heldFlagNotSendableHealth(): Record<string, string | boolean> {
+  return { flag: "on", sendable: false, heldActive: "no", reason: "KEEPER_HELD_MARK_WITHHOLD=off: the HELD flag has no effect" };
 }
 /** D8 runCycle seam: the push-item fields a decision adds (only `held: true` for a HELD push; nothing otherwise = today's item). */
 export function heldPushFields(d: Pick<HeldMarkDecision, "pushHeld">): { held?: true } {
@@ -1799,21 +1819,22 @@ async function runCycle(
       nowMs: smoothNowMs,
       frozenWithholdMs: frozenSourceWithholdMs(),
       deadlineUrgent: deadline?.urgent === true,
-      staleDeadlineUrgent: staleUrgentCached(entry.marketAddress, entry.assetIndex ?? 0, smoothNowMs, DEADLINE_FRESH_MS),
+      staleDeadlineUrgent: loopStaleUrgentCached(entry.marketAddress, entry.assetIndex ?? 0, smoothNowMs),
     });
     if (held.withhold && held.reason !== null) {
       stat.heldMark = { reason: held.reason, since: stat.heldMark?.since ?? smoothNowMs };
       stat.lastErrorMsg = heldMarkMessage(held.reason);
       (state.heldMarkThisCycle ??= new Set()).add(entry.key);
-      if (deadline === undefined) heldDeadlineReads.add(entry.marketAddress);
+      if (heldDeadlineReadWanted(held, deadline)) heldDeadlineReads.add(entry.marketAddress);
       continue;
     }
     if (held.reason === "clamp") {
       console.log(`[loop] ${entry.label}: breaker band edge ${acceptedUsd} differs from the last pushed ${currentCircuitBreakerState.lastPrice} — pushing it once (D6)${held.pushHeld ? " with the HELD flag (D8)" : ""}`);
       // D8: a HELD push does not advance the on-chain stale clock, so keep the fail-closed deadline read fresh for the
       // next cycle's stale-urgent check (a stale-urgent clamp push goes out unheld; pin urgency keeps HELD).
-      if (held.pushHeld && deadline === undefined) heldDeadlineReads.add(entry.marketAddress);
     }
+    // r8: an unheld push forced by the aged stale-urgent cache still needs a read, or the urgent answer sticks (zz-attacker-r7 Z1).
+    if (heldDeadlineReadWanted(held, deadline)) heldDeadlineReads.add(entry.marketAddress);
     if (held.urgentOverride) {
       console.warn(`[loop] ${entry.label}: mark ${held.reason} but ${deadline?.urgentReason ?? "a fail-closed deadline is close"} — pushing anyway (J1 urgent override)`);
     }
