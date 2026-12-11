@@ -2,8 +2,8 @@
  * longtail LT-1 heartbeat (RC27-1, rc-longtail-fb finding 1).
  *
  * The wrapper's LT-1 exit wait (prog#841 spot_exit_refusal_view) lapses EXIT_WAIT_MAX_ORACLE_AGE_SLOTS (1,500) after
- * max(profile.last_good_oracle_slot, profile.exit_live_slot). exit_live_slot is stamped by EVERY PushAuthMark, HELD
- * included; last_good_oracle_slot only by an unheld one. While this keeper withholds a pinned asset's fresh mark
+ * max(profile.last_good_oracle_slot, profile.exit_live_slot): a HELD PushAuthMark stamps exit_live_slot, an unheld one
+ * stamps last_good_oracle_slot (and clears exit_live_slot), so the max is the slot of the last push of any kind. While this keeper withholds a pinned asset's fresh mark
  * (source frozen, breaker hold, LT-2 pin mismatch, ...) it sends no push at all, so the wait used to lapse on a quiet
  * pinned pool and a favourable close could book at the stale mark after a shock.
  *
@@ -27,7 +27,7 @@ export const LT1_HEARTBEAT_MAX_SLOTS = LT1_EXIT_WAIT_LAPSE_SLOTS / 3n - 1n;
 /** AssetOracleProfileV16 byte offsets (prog v16_program.rs; SDK parseAssetOracleProfileV17 for the u64s). */
 export const PROFILE_MARK_EWMA_E6_OFF = 168;
 export const PROFILE_LAST_GOOD_ORACLE_SLOT_OFF = 216;
-/** prog#841 RC27-1: the six bytes formerly `_padding1` (u48 LE); 0 on a wrapper that predates the stamp. */
+/** prog#841 RC27-1: the six bytes formerly `_padding1` (u48 LE): the last HELD push's slot, 0 after an unheld push or on a wrapper that predates it. */
 export const PROFILE_EXIT_LIVE_SLOT_OFF = 458;
 
 /**
