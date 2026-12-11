@@ -59,16 +59,25 @@ describe("J1 D8a: HELD does not depend on the probe (attacker A1/A1b)", () => {
     assert.equal(s.status, "supported", "an unknown result keeps the last definitive status");
   });
 
-  for (const [name, over] of [
-    ["after a 429 (unknown)", { status: "unknown" as const }],
-    ["after a probe timeout", { status: "supported" as const, lastResult: "timeout" as const }],
-    ["pending after a restart", { status: "pending" as const }],
-    ["probe says refused", { status: "refused" as const }],
+  const flaky = (msg: string) => ({
+    getSlot: async () => { throw new Error(msg); },
+    getAccountInfo: async () => null,
+    simulateTransaction: async () => { throw new Error("unreached"); },
+  }) as never;
+  const after = (msg: string) => async () => {
+    const s = setProbe({ status: "supported", lastProbeAt: 0 });
+    await runHeldProbe(flaky(msg), kp, [{ marketAddress: mkt, assetIndex: 0 }], s, 600_000);
+  };
+  for (const [name, setup] of [
+    ["after a 429 following supported", after("429 Too Many Requests")],
+    ["after an RPC timeout following supported", after("Request timed out after 30000ms")],
+    ["pending after a restart", async () => { setProbe({}); }],
+    ["probe says refused", async () => { setProbe({ status: "refused" }); }],
   ] as const) {
-    it(`A1b staircase ${name}: 66/66 HELD, armed <= 12%`, () => {
-      setProbe(over);
+    it(`A1b staircase ${name}: 66/66 HELD, armed <= 12%`, async () => {
+      await setup();
       const r = staircase();
-      console.log(`A1b ${name}`, JSON.stringify(r));
+      console.log(`A1b ${name}`, JSON.stringify({ probe: loop.heldProbeStateForTest().status, ...r }));
       assert.equal(r.unheld, 0, `${r.unheld} unheld clamp-edge pushes`);
       assert.equal(r.held, 66);
       assert.ok(r.armedPct <= 12, `armed ${r.armedPct}%`);
