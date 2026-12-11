@@ -15,6 +15,7 @@ import {
 const SECRET = "SUPERSECRETKEY1234567890";
 const P = `https://devnet.helius-rpc.com/?api-key=${SECRET}`;
 const F1 = "https://api.devnet.solana.com";
+const F3 = `https://fallback3.example.com/${SECRET}cd`;
 const F2 = `https://fallback2.example.com/${SECRET}ab`;
 
 interface Host {
@@ -116,22 +117,24 @@ describe("keeper#548 round-5 council findings", () => {
   const chain = (ms: number) => 500_000_000 + Math.floor(((ms - T0) * (ms - T0 <= 60_000 ? 2.85 : 4.15)) / 1000) + (ms - T0 > 60_000 ? Math.floor(60_000 * (2.85 - 4.15) / 1000) : 0);
   const sendCall = (f: RpcFailover) => call(f, "sendTransaction");
 
-  it("LOW2: a lying fallback that holds the floor while the primary is quota-dead is overturned by an honest second fallback", async () => {
-    const { f, net, tick, logs } = mk({ [P]: { slotFn: chain, rate: 2.85 }, [F1]: { slotFn: chain, rate: 2.85 }, [F2]: { slotFn: chain, rate: 2.85 } }, [P, F1, F2], { primaryRetryMs: 1_000 });
+  it("LOW2: a lying fallback that holds the floor while the primary is quota-dead is overturned by two honest fallbacks that agree (r6: one fallback's block time alone never overturns)", async () => {
+    const { f, net, tick, logs } = mk({ [P]: { slotFn: chain, rate: 2.85 }, [F1]: { slotFn: chain, rate: 2.85 }, [F2]: { slotFn: chain, rate: 2.85 }, [F3]: { slotFn: chain, rate: 2.85 } }, [P, F1, F2, F3], { primaryRetryMs: 1_000 });
     await call(f);
     net.hosts[P] = { status: 429, body: "max usage reached" };
     net.hosts[F2] = { status: 429, body: "max usage reached" };
+    net.hosts[F3] = { status: 429, body: "max usage reached" };
     net.hosts[F1] = { slotFn: (ms) => chain(ms) + 1_000_000, rate: 4.15 }; // liar ahead, fresh block time
     for (let s = 0; s < 1_200; s += 10) { tick(10_000); await call(f).catch(() => undefined); }
     assert.ok(logs.some((l) => /only endpoint answering .* re-seeding it to/.test(l)), "liar captured the floor");
-    net.hosts[F2] = { slotFn: chain, rate: 4.15 }; // honest fallback back; primary still dead
+    net.hosts[F2] = { slotFn: chain, rate: 4.15 }; // two honest fallbacks back; primary still dead
+    net.hosts[F3] = { slotFn: chain, rate: 4.15 };
     let honest = 0;
     for (let s = 0; s < 3_600; s += 10) {
       tick(10_000);
       await call(f).catch(() => undefined);
       await new Promise((r) => setTimeout(r, 1));
       const r = await sendCall(f).then(who, () => "ERR");
-      if (r === `ok:${F2}`) honest++;
+      if (r === `ok:${F2}` || r === `ok:${F3}`) honest++;
     }
     assert.ok(honest > 0, "honest F2 never took a send in 1 h: locked out by the liar-held floor");
   });

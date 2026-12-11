@@ -811,11 +811,11 @@ export class RpcFailover {
         if (!this.floorCorroborated && agreeing.length > 0) {
           why = "agreement of two genesis-verified endpoints below it";
           base = Math.min(slot, ...agreeing);
-        } else if (!this.floorCorroborated && (ep.idx === 0 || (ep.idx !== this.floorSource && this.floorSource !== 0))) {
-          // The operator's primary (the "returning primary" case) or a fallback OTHER than the one that raised the
-          // floor, when that source is itself a fallback (an honest second fallback must be able to unseat a lying sole-source
-          // fallback, else sends stay on the liar until the primary returns). The floor's own source cannot vouch for itself,
-          // and a fallback cannot overturn a floor the operator's primary raised (a frozen fallback with a fresh block time).
+        } else if (!this.floorCorroborated && ep.idx === 0) {
+          // Only the operator's primary may overturn on its own block time (the "returning primary" case); a fallback can
+          // only overturn through agreement of a second genesis-verified endpoint (maybeProbePeers re-vets idle fallbacks
+          // so two honest fallbacks do agree). A single fallback's own block time never overturns a floor: a lying-behind
+          // fallback with a fabricated fresh block time would otherwise take every send from the honest one (r6 MED1).
           // Wall-clock arbiter: this endpoint's own block time dates its slot; the chain head cannot be further ahead
           // than (slot-20) + age*speed. A floor beyond that by more than the lag bound (+ ~6 s of clock skew) is a lie.
           const head = await this.headEstimate(ep, slot);
@@ -831,6 +831,7 @@ export class RpcFailover {
           this.anchor = { slot: base, at: t };
           this.floorCorroborated = agreeing.length > 0;
           this.floorSource = ep.idx;
+          if (btOverturn && ep.idx !== 0) ep.needsAgreement = true; // a non-primary overturner would need a peer to agree before sending (unreachable today: only idx 0 overturns)
         } else {
           ep.slot = slot;
           ep.slotAt = t;
@@ -976,8 +977,10 @@ export class RpcFailover {
    */
   static isRequestRejection(body: string): boolean {
     if (/max usage reached|rate limit|quota|api[- ]?key|unauthori[sz]ed|origin/i.test(body)) return false;
-    // auth / plan / IP refusals are about the caller, not the request: they must park the endpoint like a bad key
-    if (/\bip\b|token|\bplan\b|upgrade|subscription|allow-?list|white-?list|denied|permission|forbidden|credential|authenticat/i.test(body)) return false;
+    // whole-endpoint auth / plan / IP refusals are about the caller, not the request: they must park the endpoint like a
+    // bad key. Per-method refusals ("method not allowed", "request denied", "token mint ...") name no credential, plan or
+    // IP, so they stay request-shaped and only skip that request.
+    if (/\bip\b|invalid[\w ]{0,12}token|token[\w ]{0,12}(invalid|expired|missing|revoked)|(access|auth|bearer|jwt)[- ]?token|\bplan\b|upgrade|subscription|allow-?list|white-?list|credential|authenticat/i.test(body)) return false;
     try {
       const j = JSON.parse(body) as { error?: { code?: unknown; message?: unknown } };
       const code = j?.error?.code;
