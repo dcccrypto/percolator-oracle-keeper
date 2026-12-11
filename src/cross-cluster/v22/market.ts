@@ -24,7 +24,8 @@ import type { Connection } from "@solana/web3.js";
 import { ACCOUNT_KIND, UnknownLayoutError, deriveLpVaultRegistry, parseAssetOracleProfileV17, parseLpVaultRegistry, resolveLayout } from "@percolatorct/sdk";
 import { noteLayoutGuardRefusal } from "../layout-guard-metrics.ts";
 import type { MarketV22 } from "@percolatorct/sdk";
-import { V22_B_ASSET_BAND_OFF, V22_B_CONFIG_OFF, assetSlotsOff, detectLayout, engineSlotBase, describeUnknownLayout, v22LayerFor } from "../market-layout.ts";
+import { V22_B_ASSET_BAND_OFF, V22_B_CONFIG_OFF, assetSlotsOff, detectLayout, engineSlotBase, describeUnknownLayout, v22LayerFor, wrapperSlotBase } from "../market-layout.ts";
+import * as sdk from "@percolatorct/sdk";
 import type { MarketLayout } from "../market-layout.ts";
 import { refreshStateForMarket } from "../multi-asset.ts";
 import type { MarketRefreshState } from "../positioned-refresh.ts";
@@ -86,6 +87,12 @@ export interface V22MarketCtx {
   ext: boolean;
   bond: boolean;
   lpPortfolio: PublicKey | null;
+  /**
+   * J12 r3 (round-2 finding 10): the bound vault LP exactly as the WRAPPER reads it for the crank tail
+   * (`split_vault_lp_counterparty`: the first asset whose AssetVaultLpV18 record has the bound flag, its vault_lp_portfolio).
+   * null = no bound record, or undecodable. The keeper appends the LP tail only when this equals the vault_lp_state LP.
+   */
+  wrapperBoundLp: PublicKey | null;
   vaultLpState: PublicKey;
   /** `senior_draw_outstanding_atoms` of the vault_lp_state (0 when unreadable): > 0 means a senior draw is pending. */
   seniorDrawOutstandingAtoms: bigint;
@@ -212,6 +219,7 @@ export function buildV22MarketCtx(p: {
     ext,
     bond,
     lpPortfolio,
+    wrapperBoundLp: wrapperBoundVaultLp(p.data, layout, det.slots),
     vaultLpState,
     seniorDrawOutstandingAtoms: st ? st.seniorDrawOutstandingAtoms : 0n,
     oracleMode: profile.oracleMode,
@@ -259,3 +267,28 @@ export async function loadV22Market(
     return { ok: false, reason: "unreadable", detail: err instanceof Error ? err.message : String(err) };
   }
 }
+
+/**
+ * J12 r3: the wrapper's bound vault LP (`market_bound_vault_asset` + `read_asset_vault_lp_from_view(..).vault_lp_portfolio`,
+ * percolator-prog 30081c90 :37784, :31990-31996): the first configured asset whose AssetVaultLpV18 record (128 B at
+ * ASSET_VAULT_LP_SLOT_OFF_P3 of the asset's wrapper slot) has the bound bit. null when none is bound or a record does not decode.
+ */
+export function wrapperBoundVaultLp(data: Uint8Array, layout: MarketLayout, slots: number): PublicKey | null {
+  const sdkAny = sdk as unknown as {
+    ASSET_VAULT_LP_SLOT_OFF_P3: number;
+    ASSET_VAULT_LP_LEN_P3: number;
+    decodeAssetVaultLpRecordP3: (rec: Uint8Array) => { bound: boolean; vaultLpPortfolio: PublicKey | null };
+  };
+  try {
+    for (let i = 0; i < slots; i++) {
+      const off = wrapperSlotBase(layout, i) + sdkAny.ASSET_VAULT_LP_SLOT_OFF_P3;
+      if (off + sdkAny.ASSET_VAULT_LP_LEN_P3 > data.length) return null;
+      const rec = sdkAny.decodeAssetVaultLpRecordP3(data.subarray(off, off + sdkAny.ASSET_VAULT_LP_LEN_P3));
+      if (rec.bound) return rec.vaultLpPortfolio ? new PublicKey(rec.vaultLpPortfolio.toBase58()) : null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+

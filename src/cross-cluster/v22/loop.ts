@@ -34,14 +34,15 @@ import { allJobCounters } from "./exec.ts";
 import type { ExecContext } from "./exec.ts";
 import { crankOracleAccounts, loadV22Market } from "./market.ts";
 import type { V22MarketCtx, V22MarketLoad } from "./market.ts";
-import { loadV22Positioned, parseAccrueAnchors } from "./positioned.ts";
+import { loadV22Positioned, parseAccrueAnchors, positionedFreshness } from "./positioned.ts";
 import { simulateAndSend, simulateOnly } from "./exec.ts";
 import { buildObservationCrankIx } from "../positioned-refresh.ts";
 import { buildLivenessRepairIx, decodeLivenessState, describeRepair, planLivenessRepairs } from "../liveness-repair.ts";
 import type { LivenessRepair } from "../liveness-repair.ts";
 import { parseSeniorDrawLogs } from "../vault-lp-crank.ts";
 import type { V22Positioned } from "./positioned.ts";
-import { readMarginParams } from "./liquidation.ts";
+import { atOrBelowMaintenance, marginOf, MATCHED_F1_RESERVE_CU, readMarginParams } from "./liquidation.ts";
+import { DEFAULT_LIQ_TARGET_MAX_AGE_MS, LIQ_TARGET_SCOPE, LiqTargetWatch } from "./liq-target-watch.ts";
 import { RENT_SETTLES_PER_ROUND, DEFERRAL_ESCALATION_AFTER, DEFERRAL_ESCALATION_SLOTS, DEFAULT_SWEEP_ROUND_CONFIG, freshGapBackoff, pairingStats, runSettleRound } from "./sweep.ts";
 import type { GapBackoff, RentPlanInput as RoundInputRent, RoundResult, SweepDeps, SweepRoundConfig } from "./sweep.ts";
 import { redactErrorText } from "./redact.ts";
@@ -104,6 +105,8 @@ export interface V22LoopDeps {
   depthCapacityThresholds?: DepthCapacityThresholds;
   now?: () => number;
   log?: (s: string) => void;
+  /** Timer for the J12 liquidation-check retry (tests inject; default setTimeout, unref'd). */
+  schedule?: (f: () => void, ms: number) => void;
 }
 
 interface MarketRuntime {
@@ -148,9 +151,21 @@ interface MarketRuntime {
   lastEarn: string | null;
   layoutNote: string | null;
   positionedCache: { at: number; value: V22Positioned } | null;
+  /** J12 r3: when the round now in flight started (0 = none). */
+  sweepInflightSinceMs: number;
+  /** J12 r3: the last positioned set actually read (never nulled), and when: the liquidation watch's read budget. */
+  lastPositioned: { at: number; value: V22Positioned } | null;
+  /** J12 r3: the last watch-triggered round on candidates only (no price move): when, and the candidates' margins then. */
+  lastWatchRoundAtMs: number;
+  lastWatchCandidates: string | null;
   sweepInflight: boolean;
   /** Liveness repairs (tag 89 / 45) are not retried before this time after one did not land (ms). */
   repairBackoffUntilMs: number;
+  /** J12 liquidation watch: last mark-move check, and the P_last the last round ran at. */
+  lastLiqCheckAtMs: number;
+  liqRefPriceE6: bigint | null;
+  /** A liquidation check was skipped (round in flight / rate limit) and one retry is scheduled. */
+  liqCheckRetryPending: boolean;
   /** Active vault-LP crank liveness alerts from the last GOOD read (kept across a failed read, never cleared by one). */
   lpCertAlerts: Alert[];
   /** #174: active depth-capacity alerts from the last decodable read. */
@@ -174,9 +189,48 @@ const POSITIONED_TTL_MS = 10_000;
 /** Margin on a simulated one-crank catch-up cost when sizing the catch-up tx (per-crank cost varies a few % with state). */
 const CATCHUP_MEASURED_MARGIN = 1.08;
 
+/** J12: oldest positioned-set cache the liquidation watch trusts (ms). */
+export const LIQ_WATCH_POSITIONED_MAX_AGE_MS = 3_000;
+/** The age actually used: KEEPER_V22_LIQ_WATCH_POSITIONED_MAX_AGE_MS (default 5000; one getProgramAccounts per LP market at most this often, only on committed moves). Never below the 3 s floor above. */
+export function liqWatchPositionedMaxAgeMs(env: NodeJS.ProcessEnv = process.env): number {
+  const v = Number(env.KEEPER_V22_LIQ_WATCH_POSITIONED_MAX_AGE_MS);
+  return Number.isFinite(v) && v >= LIQ_WATCH_POSITIONED_MAX_AGE_MS ? v : 5_000;
+}
+
+/** J12 r3: bound on a round's market / positioned reads (a hung read must not hold sweepInflight and starve the liquidation watch). */
+export const ROUND_READ_TIMEOUT_MS = 5_000;
+/** J12 r3: a round at least this slow logs its phase timings. */
+export const SLOW_ROUND_LOG_MS = 4_000;
+/** J12 r3: a liquidation check deferred behind a round in flight this long is counted (/health deferredBehindLongRound). */
+export const LIQ_WATCH_LONG_DEFER_MS = 4_000;
+const roundTiming = { rounds: 0, slow: 0, maxMs: 0 };
+export function withReadTimeout<T>(p: Promise<T>, what: string, ms: number = ROUND_READ_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p,
+    new Promise<never>((_, rej) => {
+      timer = setTimeout(() => rej(new Error(`${what} timed out after ${ms} ms`)), ms);
+      (timer as { unref?: () => void }).unref?.();
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/** J12 r3: floor between two liquidation-watch rounds on the same unchanged candidates (no price move, none liquidatable). */
+export const LIQ_WATCH_CANDIDATE_REPEAT_MS = 10_000;
+
 export class V22Loop {
   private readonly rt = new Map<string, MarketRuntime>();
+  /** J12: liquidatable accounts not yet liquidated, with their age (alert past ALERT_LIQ_TARGET_MAX_AGE_MS, default 30 s). */
+  readonly liqTargets = new LiqTargetWatch(Number(process.env.ALERT_LIQ_TARGET_MAX_AGE_MS ?? "") > 0 ? Number(process.env.ALERT_LIQ_TARGET_MAX_AGE_MS) : DEFAULT_LIQ_TARGET_MAX_AGE_MS);
+  /**
+   * positionedReads: EVERY getProgramAccounts positioned read by this loop (all callers; round-2 finding: the watch's own count
+   * missed the reads its rounds made). watchReads: the ones the liquidation watch asked for. candidateRepeatsSkipped: candidate-only
+   * rounds not repeated inside LIQ_WATCH_CANDIDATE_REPEAT_MS because the candidates' margins did not change.
+   */
+  private readonly liqWatchStats = { checks: 0, rounds: 0, byCandidate: 0, byMove: 0, retries: 0, positionedReads: 0, watchReads: 0, candidateRepeatsSkipped: 0, deferredBehindLongRound: 0, lastAt: null as string | null };
   private readonly log: (s: string) => void;
+  /** J12 r3: markets whose vault_lp_state LP differs from the wrapper's bound LP (warned once). */
+  private readonly lpMismatchLogged = new Set<string>();
   private readonly now: () => number;
   private readonly lpCertThresholds: LpCertThresholds;
   private readonly adlD1Thresholds: AdlD1Thresholds;
@@ -432,6 +486,9 @@ export class V22Loop {
         quarantineHistory: new Map(),
         anchorBadRounds: 0,
         repairBackoffUntilMs: 0,
+        lastLiqCheckAtMs: 0,
+        liqRefPriceE6: null,
+        liqCheckRetryPending: false,
         deferrals: new Map(),
         escalated: new Map(),
         lastLpSettledAtMs: 0,
@@ -448,6 +505,10 @@ export class V22Loop {
         lastEarn: null,
         layoutNote: null,
         positionedCache: null,
+        sweepInflightSinceMs: 0,
+        lastPositioned: null,
+        lastWatchRoundAtMs: 0,
+        lastWatchCandidates: null,
         sweepInflight: false,
         lpCertAlerts: [],
         depthAlerts: [],
@@ -491,8 +552,12 @@ export class V22Loop {
   private async positionedFor(ctx: V22MarketCtx, r: MarketRuntime): Promise<V22Positioned | null> {
     const t = this.now();
     if (r.positionedCache && t - r.positionedCache.at < POSITIONED_TTL_MS) return r.positionedCache.value;
+    this.liqWatchStats.positionedReads++;
     const v = await loadV22Positioned(this.d.conn, ctx, (this.d.anchors ?? parseAccrueAnchors(process.env.KEEPER_V22_ACCRUE_ANCHORS)).get(ctx.market.toBase58()) ?? null, this.d.keeper.publicKey);
-    if (v) r.positionedCache = { at: t, value: v };
+    if (v) {
+      r.positionedCache = { at: t, value: v };
+      r.lastPositioned = { at: t, value: v };
+    }
     return v;
   }
 
@@ -534,8 +599,16 @@ export class V22Loop {
     const r = this.rtFor(entry.marketAddress);
     if (r.sweepInflight) return true; // a round is running and accrues the market
     r.sweepInflight = true;
+    // J12 r3: a round holds sweepInflight, and every liquidation-watch check on this market waits for it. Its reads are bounded
+    // (ROUND_READ_TIMEOUT_MS) and a round slower than SLOW_ROUND_LOG_MS logs where its time went (devnet 9 Dec: two J12C
+    // liquidations waited ~16 s behind a round that sent nothing).
+    const t0 = this.now();
+    const phases: string[] = [];
+    const mark = (what: string) => phases.push(`${what} ${this.now() - t0}ms`);
+    r.sweepInflightSinceMs = t0;
     try {
-      const load = await loadV22Market(conn, entry, this.d.programId);
+      const load = await withReadTimeout(loadV22Market(conn, entry, this.d.programId), "market read");
+      mark("load");
       const ctx = this.noteLoad(entry, load);
       if (!ctx) return false;
       r.lastBand = bandHealthFor(ctx);
@@ -562,7 +635,8 @@ export class V22Loop {
           r.repairBackoffUntilMs = this.now() + 60_000;
         }
       }
-      const positioned = await this.positionedFor(ctx, r);
+      const positioned = await withReadTimeout(this.positionedFor(ctx, r), "positioned read");
+      mark("positioned");
       if (!positioned || !positioned.lp) {
         this.log(`[v22][sweep] ${ctx.label}: no vault LP portfolio or the positioned set is unreadable; leaving this cycle to the legacy fallback`);
         return false;
@@ -610,6 +684,19 @@ export class V22Loop {
       const roundCfg = this.roundConfig();
       const hints = observationAssetsFor(ctx.marketAddress).length;
       if (hints > 1) roundCfg.weightBudget = Math.max(6, roundCfg.weightBudget - Math.ceil(((hints - 1) * EXTRA_HINT_ACCRUE_CU) / CU_PER_WEIGHT));
+      // J12: every counterparty crank carries the vault-LP tail, so ANY of them may run a matched F1 liquidation
+      // (+MATCH_VAULT_LP_EXTRA_CU) even when Stage A flagged nobody: reserve one such liquidation per tx.
+      if (f.liquidateMatchVaultLp && ctx.bound && ctx.lpPortfolio && !(ctx.wrapperBoundLp && ctx.wrapperBoundLp.equals(ctx.lpPortfolio))) {
+        if (!this.lpMismatchLogged.has(ctx.marketAddress)) {
+          this.lpMismatchLogged.add(ctx.marketAddress);
+          this.log(`[v22][WARN] ${ctx.label}: vault_lp_state LP ${ctx.lpPortfolio.toBase58().slice(0, 8)}… is not the wrapper's bound LP (${ctx.wrapperBoundLp?.toBase58().slice(0, 8) ?? "none"}…): no vault-LP tail on this market's cranks (liquidations unmatched) until they agree`);
+        }
+      } else this.lpMismatchLogged.delete(ctx.marketAddress);
+      // KEEPER_V22_LP_TAIL_ALL only (off = the pre-J12 budget). Sized for a FULL matched liquidation step, not only the match
+      // delta (round-2 finding 9: 175k reserved vs ~380-400k measured): MATCHED_F1_RESERVE_CU.
+      if (f.liquidate && f.lpTailAll && vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey, ctx.wrapperBoundLp)) {
+        roundCfg.weightBudget = Math.max(6, roundCfg.weightBudget - Math.ceil(MATCHED_F1_RESERVE_CU / CU_PER_WEIGHT));
+      }
       const res = await runSettleRound(
         this.sweepDeps(),
         { market: ctx.market, label: ctx.label },
@@ -626,6 +713,7 @@ export class V22Loop {
           gapBackoff: r.gapBackoff,
           rent,
           protective,
+          ...(f.lpTailAll ? { lpTailAll: true } : {}),
           liq: f.liquidate
             ? {
                 layout: ctx.layout,
@@ -634,7 +722,7 @@ export class V22Loop {
                 padBps: f.liquidatePadBps,
                 maxPerTx: f.liquidateMaxPerTx,
                 // bigtest F2: only a REGISTRY-BOUND vault LP that is also this round's LP (the wrapper identifies it by key).
-                vaultLpCounterparty: vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey),
+                vaultLpCounterparty: vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey, ctx.wrapperBoundLp),
               }
             : undefined,
         },
@@ -648,7 +736,9 @@ export class V22Loop {
         const cp = positioned.counterparties.filter((c) => !((r.quarantine.get(c.pubkey.toBase58()) ?? 0n) > nowSlot)).sort((x, y) => portfolioWeight(x) - portfolioWeight(y))[0];
         const target = useAnchor ?? cp?.pubkey ?? null;
         if (!target) return false;
-        const out = await simulateAndSend(this.execCtx(), [buildObservationCrankIx(this.d.keeper.publicKey, ctx.market, target, crankOracleAccounts(ctx))], { job: "backoff-accrue", label: ctx.label, units: MAX_TX_CU });
+        // J12: an accrue on a counterparty can liquidate it (F1 follow-on): it carries the bound vault LP, as every round crank does.
+        const backoffLpTail = useAnchor || !f.lpTailAll ? null : vaultLpCounterpartyFor(f.liquidateMatchVaultLp, ctx.bound, ctx.lpPortfolio, positioned.lp.pubkey, ctx.wrapperBoundLp);
+        const out = await simulateAndSend(this.execCtx(), [buildObservationCrankIx(this.d.keeper.publicKey, ctx.market, target, crankOracleAccounts(ctx), backoffLpTail)], { job: "backoff-accrue", label: ctx.label, units: MAX_TX_CU });
         if (useAnchor) pairingStats.anchorAccrues++;
         else pairingStats.counterpartyAccrues++;
         const what = out.kind === "sent" ? `sent ${out.landed}` : out.kind === "refused" ? `refused ${out.name}` : out.kind === "failed" ? `failed ${out.error}` : out.kind;
@@ -700,6 +790,14 @@ export class V22Loop {
       return false;
     } finally {
       r.sweepInflight = false;
+      r.sweepInflightSinceMs = 0;
+      const ms = this.now() - t0;
+      roundTiming.rounds++;
+      roundTiming.maxMs = Math.max(roundTiming.maxMs, ms);
+      if (ms >= SLOW_ROUND_LOG_MS) {
+        roundTiming.slow++;
+        this.log(`[v22][slow-round] ${entry.label}: ${ms} ms (${phases.join(", ") || "no phase finished"}); liquidation checks on this market waited for it`);
+      }
     }
   }
 
@@ -744,6 +842,124 @@ export class V22Loop {
    * 30 s; after a protective round that did not settle the LP, the next one waits 5 s x 2^n (10, 20, 40, 80 s, cap 120 s),
    * reset on success. Latency without it: up to one crank cycle (default 20 s) plus a round; with it: about one round (1-5 s).
    */
+  /**
+   * J12 liquidation watch. Called by the clock keeper when a market's COMMITTED price moved (any pusher, no extra RPC on
+   * its side). Runs this market's ordinary round (the one the 30 s crank cycle runs: refresh, Stage-B measure, liquidation
+   * crank matched against the vault LP) NOW when either
+   *   - a counterparty is a Stage-A candidate on its account bytes (within the liquidation pad of maintenance), or
+   *   - P_last moved by at least half the pad since the last round (bytes are only as fresh as the last settlement),
+   * at most once per KEEPER_V22_LIQ_WATCH_MIN_MS (default 2000) per market. Markets with no vault LP or no positions: no-op.
+   * Also reconciles the liquidation-target age alerts. Never throws.
+   */
+  async liquidationCheck(marketAddress: string): Promise<void> {
+    try {
+      const f = this.d.flags;
+      if (!f.liquidate) return;
+      const entry = this.d.markets().find((m) => m.marketAddress === marketAddress);
+      if (!entry || !this.isV22(marketAddress)) return;
+      const r = this.rtFor(marketAddress);
+      const t = this.now();
+      const minMs = Number(process.env.KEEPER_V22_LIQ_WATCH_MIN_MS ?? "") > 0 ? Number(process.env.KEEPER_V22_LIQ_WATCH_MIN_MS) : 2_000;
+      if (r.sweepInflight && r.sweepInflightSinceMs > 0 && t - r.sweepInflightSinceMs >= LIQ_WATCH_LONG_DEFER_MS) this.liqWatchStats.deferredBehindLongRound++;
+      if (r.sweepInflight || t - r.lastLiqCheckAtMs < minMs) {
+        // J12 (devnet J12C 13:30 GMT: 85 slots / 21 s): a move that arrives while a round is in flight (that round read the
+        // OLD price) or inside the rate limit used to be dropped, and nothing re-triggers it until the next 30 s cycle. Retry
+        // once, after the rate limit, deduped per market.
+        if (!r.liqCheckRetryPending) {
+          r.liqCheckRetryPending = true;
+          this.liqWatchStats.retries++;
+          const wait = Math.max(250, minMs - (t - r.lastLiqCheckAtMs));
+          (this.d.schedule ?? ((f: () => void, ms: number) => void setTimeout(f, ms).unref?.()))(() => {
+            r.liqCheckRetryPending = false;
+            void this.liquidationCheck(marketAddress);
+          }, wait);
+        }
+        return;
+      }
+      r.lastLiqCheckAtMs = t;
+      this.liqWatchStats.checks++;
+      const load = await loadV22Market(this.d.conn, entry, this.d.programId);
+      if (!load.ok) return;
+      const ctx = load.ctx;
+      if (!ctx.lpPortfolio || (ctx.refresh.lifecycle !== 2 && ctx.refresh.lifecycle !== 3)) return;
+      // J12 (devnet J12D 13:40 GMT, 74 slots): the positioned set is cached for POSITIONED_TTL_MS; a position opened after the
+      // cache was filled was invisible here (no counterparty -> silent return) until the 30 s cycle. Re-read when the cache is
+      // older than LIQ_WATCH_POSITIONED_MAX_AGE_MS (one getProgramAccounts, at most once per KEEPER_V22_LIQ_WATCH_MIN_MS per market).
+      // J12 r3 (round-2 finding 4): the watch reads the positioned set at most once per liqWatchPositionedMaxAgeMs per market,
+      // whoever emptied the cache (every round empties it). Inside the budget it uses the last set read, even if a round has
+      // since nulled the cache; a position opened since then is seen at the next budget tick or by the 30 s cycle.
+      const maxAge = liqWatchPositionedMaxAgeMs();
+      let positioned: V22Positioned | null;
+      if (r.positionedCache && t - r.positionedCache.at <= maxAge) positioned = r.positionedCache.value;
+      else if (r.lastPositioned && t - r.lastPositioned.at < maxAge) positioned = r.lastPositioned.value;
+      else {
+        r.positionedCache = null;
+        this.liqWatchStats.watchReads++;
+        positioned = await this.positionedFor(ctx, r);
+      }
+      if (!positioned || !positioned.lp || positioned.counterparties.length === 0) return;
+      const params = readMarginParams(ctx.data, ctx.layout, ctx.slots);
+      if (!params) return;
+      let candidates = 0;
+      const candidateSig: string[] = [];
+      let liquidatableNow = false;
+      for (const c of positioned.counterparties) {
+        if (!c.risk) continue;
+        const m = marginOf(c.risk, params);
+        if (atOrBelowMaintenance(m, 0)) {
+          liquidatableNow = true;
+          this.liqTargets.noteLiquidatable(ctx.marketAddress, ctx.label, c.pubkey.toBase58(), t, "screen");
+        } else this.liqTargets.noteHealthy(ctx.marketAddress, c.pubkey.toBase58());
+        if (atOrBelowMaintenance(m, f.liquidatePadBps)) {
+          candidates++;
+          candidateSig.push(`${c.pubkey.toBase58()}:${JSON.stringify(m, (_k, v) => (typeof v === "bigint" ? v.toString() : v))}`);
+        }
+      }
+      // Move of P_last OR of the committed raw target since the last round: P_last walks at <= cap bps/slot, while the
+      // target-lag penalty (engine margin) applies the full raw move at once.
+      const a0 = params.assets.get(0);
+      const ref = r.liqRefPriceE6;
+      const bps = (x: bigint | undefined): number => (x !== undefined && ref !== null && ref > 0n ? Number(((x > ref ? x - ref : ref - x) * 10_000n) / ref) : 0);
+      const moveBps = Math.max(bps(a0?.priceE6), bps(a0?.rawTargetE6));
+      const byMove = moveBps * 2 >= f.liquidatePadBps;
+      if (candidates === 0 && !byMove) return;
+      // J12 r3 (round-2 finding 4): a counterparty can sit inside the pad without being liquidatable for a long time. Do not
+      // re-run a candidate-only round (no price move) for the same candidates at the same margins inside
+      // LIQ_WATCH_CANDIDATE_REPEAT_MS; a liquidatable account (pad 0), a price move or a margin change always runs.
+      const sig = candidateSig.sort().join("|");
+      if (!byMove && !liquidatableNow && sig === r.lastWatchCandidates && t - r.lastWatchRoundAtMs < LIQ_WATCH_CANDIDATE_REPEAT_MS) {
+        this.liqWatchStats.candidateRepeatsSkipped++;
+        return;
+      }
+      r.lastWatchCandidates = sig;
+      r.lastWatchRoundAtMs = t;
+      if (candidates > 0) this.liqWatchStats.byCandidate++;
+      else this.liqWatchStats.byMove++;
+      this.liqWatchStats.rounds++;
+      this.liqWatchStats.lastAt = new Date(t).toISOString();
+      this.log(`[v22][liq-watch] ${ctx.label}: committed price moved${byMove ? ` ${moveBps} bps since the last round` : ""}, ${candidates} candidate(s): running the round now`);
+      // J12 r3: a price move of at least pad/2 re-reads the positioned set in its round (a position opened since the last read
+      // must be seen: round-1 J12D, 74 slots). Such rounds need a genuine committed move each time, and the 2 s check rate
+      // limit still applies. A candidate-only round reuses the set this check just used: no second read for the same check.
+      if (byMove) r.positionedCache = null;
+      else if (!r.positionedCache && r.lastPositioned) r.positionedCache = r.lastPositioned;
+      await this.runRoundFor(this.d.conn, entry, false);
+    } catch {
+      // never breaks the caller
+    } finally {
+      await this.reconcileLiqTargets();
+    }
+  }
+
+  /** Raise / clear the liquidation-target age alerts (scope liq-targets). */
+  async reconcileLiqTargets(): Promise<void> {
+    try {
+      await (this.d.alertSink ?? getAlertSink()).reconcile(LIQ_TARGET_SCOPE, this.liqTargets.alerts(this.now()));
+    } catch {
+      // alerting never breaks the loop
+    }
+  }
+
   private async protectiveRound(marketAddress: string): Promise<void> {
     const entry = this.d.markets().find((m) => m.marketAddress === marketAddress);
     if (!entry || !this.isV22(marketAddress)) return;
@@ -779,6 +995,13 @@ export class V22Loop {
   }
 
   private recordRound(ctx: V22MarketCtx, r: MarketRuntime, res: RoundResult, positioned: V22Positioned, protective: boolean): void {
+    // J12: the round measured every planned counterparty exactly; feed the liquidation-target ages and remember the price.
+    // A DRY-RUN round sends (and so records) nothing: it cannot tell "healthy" from "not attempted", so it never ends a target
+    // by omission (the pad-0 screen in liquidationCheck still ends it when the account is healthy).
+    const dry = this.d.dryRun || this.d.flags.dryRun;
+    this.liqTargets.noteRound(ctx.marketAddress, ctx.label, res.liq, this.now(), dry ? undefined : new Set(res.settled));
+    const mp = readMarginParams(ctx.data, ctx.layout, ctx.slots);
+    r.liqRefPriceE6 = mp?.assets.get(0)?.priceE6 ?? r.liqRefPriceE6;
     const misses = res.missing.filter((m) => m.why !== "current");
     r.lastRound = { paired: res.plan.paired && misses.length === 0, txs: res.plan.txs.length, lpSettled: res.lpSettled, gapSlots: res.gapSlots, abandoned: res.abandoned, settled: res.settled.length, missing: misses.length, protective, at: this.now() };
     const summary = `${r.lastRound.paired ? "PAIRED" : "UNPAIRED"}${protective ? " (protective)" : ""} ${res.merged ? `MERGED 1 tx (phased plan was ${res.plan.txs.length})` : `${res.plan.txs.length} tx(s)`}, lp ${res.lpSettled ? "settled" : res.plan.lpDeferred ? "deferred (strict)" : "not settled"}, settled ${res.settled.length}/${positioned.counterparties.length} counterparties, missing ${misses.length}, pruned ${res.pruned}${res.gapSlots !== null ? `, gap ${res.gapSlots} slots` : ""}${res.abandoned ? `, ${res.abandoned}` : ""}${res.liq.length > 0 ? `, liq ${res.liq.map((l) => l.result).join("/")}` : ""}`;
@@ -905,6 +1128,7 @@ export class V22Loop {
     await this.reconcileLpCert();
     await this.reconcileAdlD1();
     await this.reconcileDepthCapacity();
+    await this.reconcileLiqTargets(); // J12: a target ages even when no price moves
     try {
       await this.lifecycle?.endTick();
     } catch (err) {
@@ -970,6 +1194,7 @@ export class V22Loop {
       lastTickAgoMs: this.lastTickAt === null ? null : this.now() - this.lastTickAt,
       d1: this.d1Rollup(),
       pairing: { ...pairingStats },
+      liquidationWatch: { ...this.liqWatchStats, roundTiming: { ...roundTiming }, positionedFreshness: { ...positionedFreshness }, targets: this.liqTargets.health(this.now()) },
       jobs: allJobCounters(),
       layoutProblems: Object.fromEntries([...this.layoutProblems].map(([k, v]) => [k, redactErrorText(v, 200)])),
       markets,
@@ -1012,7 +1237,19 @@ export function livenessRepairsFor(ctx: Pick<V22MarketCtx, "data" | "readSlot" |
  * the LP-vault registry says a vault LP is BOUND, and the vault_lp_state's LP is the round's LP: the wrapper treats only the
  * bound vault-LP key as a counterparty, and any other program-owned trailing portfolio as the cranker-reward slot.
  */
-export function vaultLpCounterpartyFor(flag: boolean, bound: boolean, stateLp: PublicKey | null, roundLp: PublicKey): PublicKey | null {
+export function vaultLpCounterpartyFor(
+  flag: boolean,
+  bound: boolean,
+  stateLp: PublicKey | null,
+  roundLp: PublicKey,
+  /**
+   * J12 r3 (round-2 finding 10): the LP the WRAPPER treats as the bound counterparty (ctx.wrapperBoundLp). When given (a
+   * decoded market), the tail is appended only if it equals the vault_lp_state LP: a mismatched trailing account would stay in
+   * the crank tail (InvalidInstruction on every counterparty crank, or read as the cranker-reward slot). undefined = not checked.
+   */
+  wrapperLp?: PublicKey | null,
+): PublicKey | null {
   if (!flag || !bound || !stateLp) return null;
+  if (wrapperLp !== undefined && (wrapperLp === null || !wrapperLp.equals(stateLp))) return null;
   return stateLp.equals(roundLp) ? stateLp : null;
 }
