@@ -399,6 +399,14 @@ export class RpcFailover {
     return this.measuredRate ?? this.cfg.slotsPerSecond;
   }
 
+  /**
+   * D12: speed used to judge the PRIMARY (its blockhash vs its own slot, its block-age bound). Purely local config, never the
+   * measured chain speed: that is corroborated by fallbacks, so colluding fallbacks could inflate it and reject a healthy primary.
+   */
+  private primaryRate(): number {
+    return Math.min(this.cfg.slotsPerSecond, NOMINAL_SLOTS_PER_SECOND);
+  }
+
   /** Speed for projecting an observation forward: measured, else the nominal speed (never the upper bound). */
   private projRate(): number {
     return this.measuredRate ?? Math.min(this.cfg.slotsPerSecond, NOMINAL_SLOTS_PER_SECOND);
@@ -950,7 +958,7 @@ export class RpcFailover {
     if (ageSec === null) return "unknown";
     // lag bound + 20-slot offset (at the projection speed: lenient before measurement) + clock margin
     // D12: the primary gets a generous extra PRIMARY_BLOCK_AGE_SLACK_SEC (its block time is its only freshness test)
-    const maxAge = (this.cfg.maxSlotLag + 20) / this.projRate() + (this.skewMeasured ? 4 : 10) + (ep.idx === 0 ? PRIMARY_BLOCK_AGE_SLACK_SEC : 0);
+    const maxAge = (this.cfg.maxSlotLag + 20) / (ep.idx === 0 ? this.primaryRate() : this.projRate()) + (this.skewMeasured ? 4 : 10) + (ep.idx === 0 ? PRIMARY_BLOCK_AGE_SLACK_SEC : 0);
     if (ageSec > maxAge) {
       if (!markStale) return "stale";
       this.markDown(ep, `stale: block time of slot ${slot - 20} is ${Math.round(ageSec)}s old (max ${Math.round(maxAge)}s)`);
@@ -1066,7 +1074,7 @@ export class RpcFailover {
       if (o.slot === null || o.refused || !o.genesisOk || !o.confirmed) continue;
       const age = t - o.slotAt;
       if (age > 60_000) continue;
-      const projected = o.slot + Math.floor((age / 1000) * this.projRate());
+      const projected = o.slot + Math.floor((age / 1000) * (o.idx === 0 ? this.primaryRate() : this.projRate()));
       if (best === null || projected > best) best = projected;
     }
     return best;
