@@ -238,6 +238,8 @@ interface Endpoint {
   bhStaleUntil: number;
   bhBackoffExp: number;
   bhLag: number | null;
+  /** The chain speed this endpoint itself last reported (getRecentPerformanceSamples), uncapped; null = never. Never shared with other endpoints. */
+  ownRate: number | null;
 }
 
 export interface RpcFailoverSnapshot {
@@ -320,6 +322,8 @@ export class RpcFailover {
   private writeRR = 0;
   /** Keeper wall-clock error vs the chain, measured once from an endpoint that agrees with a peer (both at head). */
   private skewSec = 0;
+  /** D12: the skew was measured from endpoint #0's own block time. A fallback-measured skew never shifts the primary's block-age test. */
+  private skewFromPrimary = false;
   private skewMeasured = false;
   /** |skew| beyond the allowance: every block-time path is switched off (loudly). */
   private blockTimeDisabled = false;
@@ -391,6 +395,7 @@ export class RpcFailover {
       bhStaleUntil: 0,
       bhBackoffExp: 0,
       bhLag: null,
+      ownRate: null,
     }));
   }
 
@@ -400,20 +405,20 @@ export class RpcFailover {
   }
 
   /**
-   * D12: speed used to judge the PRIMARY (its blockhash vs its own slot, its block-age bound): the projection speed, but never
-   * above the configured bound. The measured chain speed is corroborated by fallbacks, so colluding fallbacks could otherwise
-   * inflate it (up to MAX_MEASURED_SLOTS_PER_SECOND) and reject a healthy primary; the bound keeps their influence small.
-   */
-  private primaryRate(): number {
-    return Math.min(this.projRate(), this.cfg.slotsPerSecond);
-  }
-
-  /**
    * D12: speed for the PRIMARY's block-age bound: the nominal speed (or the configured bound if lower), never the measured one.
    * The bound is generous by design (its block time is the primary's only freshness test), so the slowest plausible speed is right.
    */
   private primaryAgeRate(): number {
     return Math.min(this.cfg.slotsPerSecond, NOMINAL_SLOTS_PER_SECOND);
+  }
+
+  /**
+   * D12: speed for projecting the PRIMARY's own slot (its blockhash check) and for its 20-slot clock term: what #0 itself
+   * reported, capped at the configured bound, else the nominal speed. Never measuredRate: fallbacks can set that.
+   */
+  private primaryProjRate(): number {
+    const own = this.eps[0].ownRate;
+    return own === null ? this.primaryAgeRate() : Math.min(own, this.cfg.slotsPerSecond);
   }
 
   /** Speed for projecting an observation forward: measured, else the nominal speed (never the upper bound). */
@@ -553,7 +558,9 @@ export class RpcFailover {
       secs += x.samplePeriodSecs;
     }
     const rate = secs > 0 ? slots / secs : NaN;
-    return Number.isFinite(rate) && rate > 0 ? rate : null;
+    if (!Number.isFinite(rate) || rate <= 0) return null;
+    ep.ownRate = rate;
+    return rate;
   }
 
   /**
@@ -938,7 +945,7 @@ export class RpcFailover {
     if (this.blockTimeDisabled) return null;
     const bt = await this.rpc(ep, "getBlockTime", [Math.max(0, slot - 20)]);
     if (bt.err !== undefined || typeof bt.result !== "number") return null;
-    return this.now() / 1000 - bt.result - this.skewSec;
+    return this.now() / 1000 - bt.result - (ep.idx === 0 && !this.skewFromPrimary ? 0 : this.skewSec);
   }
 
   /**
@@ -950,8 +957,9 @@ export class RpcFailover {
     if (this.skewMeasured || this.blockTimeDisabled) return;
     const bt = await this.rpc(ep, "getBlockTime", [Math.max(0, slot - 20)]);
     if (bt.err !== undefined || typeof bt.result !== "number") return;
-    const skew = this.now() / 1000 - bt.result - 20 / this.projRate();
+    const skew = this.now() / 1000 - bt.result - 20 / (ep.idx === 0 ? this.primaryProjRate() : this.projRate());
     this.skewMeasured = true;
+    this.skewFromPrimary = ep.idx === 0;
     this.logLine(`keeper clock vs chain: ${skew.toFixed(1)}s (allowance ${this.cfg.clockSkewAllowanceSec}s)`);
     if (Math.abs(skew) > this.cfg.clockSkewAllowanceSec) {
       this.blockTimeDisabled = true;
@@ -967,7 +975,7 @@ export class RpcFailover {
     if (ageSec === null) return "unknown";
     // lag bound + 20-slot offset (at the projection speed: lenient before measurement) + clock margin
     // D12: the primary gets a generous extra PRIMARY_BLOCK_AGE_SLACK_SEC (its block time is its only freshness test)
-    const maxAge = (this.cfg.maxSlotLag + 20) / (ep.idx === 0 ? this.primaryAgeRate() : this.projRate()) + (this.skewMeasured ? 4 : 10) + (ep.idx === 0 ? PRIMARY_BLOCK_AGE_SLACK_SEC : 0);
+    const maxAge = (this.cfg.maxSlotLag + 20) / (ep.idx === 0 ? this.primaryAgeRate() : this.projRate()) + ((ep.idx === 0 ? this.skewFromPrimary : this.skewMeasured) ? 4 : 10) + (ep.idx === 0 ? PRIMARY_BLOCK_AGE_SLACK_SEC : 0);
     if (ageSec > maxAge) {
       if (!markStale) return "stale";
       this.markDown(ep, `stale: block time of slot ${slot - 20} is ${Math.round(ageSec)}s old (max ${Math.round(maxAge)}s)`);
@@ -1083,7 +1091,7 @@ export class RpcFailover {
       if (o.slot === null || o.refused || !o.genesisOk || !o.confirmed) continue;
       const age = t - o.slotAt;
       if (age > 60_000) continue;
-      const projected = o.slot + Math.floor((age / 1000) * (o.idx === 0 ? this.primaryRate() : this.projRate()));
+      const projected = o.slot + Math.floor((age / 1000) * (o.idx === 0 ? this.primaryProjRate() : this.projRate()));
       if (best === null || projected > best) best = projected;
     }
     return best;
