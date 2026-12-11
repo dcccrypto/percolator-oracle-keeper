@@ -27,8 +27,7 @@
  *   ComputeBudgetProgram directly from "@solana/web3.js" here — they resolve to
  *   the keeper's own node_modules copy — and build/sign/send without going
  *   through the SDK's simulateOrSend.
- */import { isHeldRefusal, noteHeldAccepted, noteHeldRefused, takeUnheldOnce } from "./held-flag-probe.ts";
-
+ */
 import {
   Connection,
   Keypair,
@@ -48,6 +47,7 @@ import {
 } from "@percolatorct/sdk";
 import { assetSlotOffset, selectMarketGroupOffset, VERSION_19 } from "../wrapper-market-group-offset.ts";
 import { isLiveMarket, isTerminalMarket } from "./market-state.ts";
+import { isHeldRefusal, noteHeldAccepted, noteHeldRefused, takeUnheldOnce } from "./held-flag-probe.ts";
 import { encodePushAuthMarkDexMode, encodePushAuthMarkMaybeDepth, withHeldFlag, type PushDepth } from "./push-depth.ts";
 import { WRAPPER_ERR_DEPTH_SOURCE_INVALID, type DexDepthPin } from "./depth-source.ts";
 import { getMultipleAccountsInfoChunked } from "./rpc-chunk.ts";
