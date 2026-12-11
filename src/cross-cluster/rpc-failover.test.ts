@@ -738,7 +738,7 @@ describe("rpc-failover: R153 round 4 (corroborated raises, re-anchor, headroom, 
     assert.equal(f.snapshot().activeIndex, 0);
   });
 
-  it("2 h of a rogue fallback pacing the ceiling, then the honest primary returns: it is re-accepted and an [ALERT] is logged", async () => {
+  it("2 h of a rogue fallback pacing the ceiling, then the honest primary returns: it is re-accepted on its own evidence (D12)", async () => {
     const { f, net, tick, logs } = mk({ [P]: { slotFn: honest }, [F1]: { slotFn: honest } }, [P, F1], { slotCheckIntervalMs: 1, primaryRetryMs: 1, backoffBaseMs: 1, backoffMaxMs: 1 });
     await call(f);
     const a0 = honest(T0);

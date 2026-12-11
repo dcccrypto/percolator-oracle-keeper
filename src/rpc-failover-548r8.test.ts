@@ -212,4 +212,15 @@ describe("548r8 (D12): primary judged on its own evidence only", () => {
     const base = await noFailoverShare([{ host: RL, secs: PH1 }, { host: { slotFn: head }, secs: 1_800 }]);
     assert.equal(ph2[`ok:${P}`] ?? 0, base, `primary share after recovery != no-failover share ${base}: ` + tally(ph2));
   });
+  it("healthy primary takes sends back at once, without waiting for the recovery probe (primaryRetryMs never fires)", async () => {
+    const { f, net, tick } = mk({ [P]: { slotFn: head }, [F1]: { slotFn: head } }, [P, F1], { primaryRetryMs: 1e12 });
+    await call(f);
+    net.hosts[P] = RL;
+    const ph1: Record<string, number> = {}, ph2: Record<string, number> = {};
+    await run(f, tick, 120, ph1);
+    net.hosts[P] = { slotFn: head };
+    await run(f, tick, 600, ph2);
+    const base = await noFailoverShare([{ host: RL, secs: 120 }, { host: { slotFn: head }, secs: 600 }]);
+    assert.equal(ph2[`ok:${P}`] ?? 0, base, `primary share != no-failover share ${base}: ` + tally(ph2));
+  });
 });
