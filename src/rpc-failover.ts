@@ -240,6 +240,8 @@ interface Endpoint {
   bhLag: number | null;
   /** The chain speed this endpoint itself last reported (getRecentPerformanceSamples), uncapped; null = never. Never shared with other endpoints. */
   ownRate: number | null;
+  /** When this endpoint's own chain-speed report was last ATTEMPTED (kept even if the call failed); null = never. #0's refresh is timed from this, never from the shared rateAt. */
+  ownRateAt: number | null;
 }
 
 export interface RpcFailoverSnapshot {
@@ -396,6 +398,7 @@ export class RpcFailover {
       bhBackoffExp: 0,
       bhLag: null,
       ownRate: null,
+      ownRateAt: null,
     }));
   }
 
@@ -548,6 +551,7 @@ export class RpcFailover {
 
   /** One endpoint's own report of the chain's speed: slots per second over its last five ~60 s samples. */
   private async reportedRate(ep: Endpoint): Promise<number | null> {
+    ep.ownRateAt = this.now();
     const r = await this.rpc(ep, "getRecentPerformanceSamples", [5]);
     if (r.err !== undefined || !Array.isArray(r.result)) return null;
     let slots = 0;
@@ -815,6 +819,10 @@ export class RpcFailover {
           const peer = (await this.peerSlots(ep)).find((p) => Math.abs(p.slot - slot) <= this.cfg.maxSlotLag);
           if (peer) await this.measureRate([ep, peer.ep], true);
         }
+      } else if (ep.ownRateAt === null || t - ep.ownRateAt >= this.cfg.rateRefreshMs) {
+        // D12 (timing): #0's own speed (it projects #0's slot) refreshes on #0's own clock. The shared rateAt is reset by
+        // fallbacks' vets, so it must not delay this; the shared measuredRate (which ranks fallbacks) is left alone.
+        await this.reportedRate(ep);
       }
       ep.suspectAhead = false;
       confirmed = true; // fresh, or block time unavailable (trusted as with no failover)
