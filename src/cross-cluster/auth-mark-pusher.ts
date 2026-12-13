@@ -84,6 +84,7 @@ export { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import { WRAPPER_PROGRAM_ID } from "../program-ids.ts";
 import { addKeeperPriorityFee } from "./priority-fee.ts";
 import {
+  buildCatchupCrankIx,
   buildCommitCrankIx,
   COMMIT_CRANK_CU,
   COMMIT_CRANK_NON_PROGRESS,
@@ -92,6 +93,7 @@ import {
   decodeCommitView,
   failingCommitCrank,
   instructionErrorCode,
+  invalidInstructionDataAt,
   noteCommitCrankLandedRevert,
   noteCommitCrankNonProgress,
   noteCommitCrankOk,
@@ -109,10 +111,13 @@ import {
   pushCatchupInFlight,
 } from "./commit-crank.ts";
 import { CATCHUP_CRANK_CU } from "./positioned-refresh.ts";
+import { catchupCrankCuFor, observationAssetsFor } from "./multi-asset.ts";
 import {
   decodeInv045View,
   failingCatchupCrank,
+  INV045_MIN_COVER_SLOTS,
   inv045CatchupCranks,
+  inv045CoverSlots,
   inv045NeedsCatchup,
   inv045RefusesAfterCranks,
   inv045SlackSlots,
@@ -664,7 +669,7 @@ type AuthMarkPushItem = AuthMarkPushInput & {
  * Build one PushAuthMark tx for a slice of markets and return it with its
  * serialized size, so the caller can size-check BEFORE sending.
  */
-function buildPushTx(
+export function buildPushTx(
   keeper: Keypair,
   pushes: AuthMarkPushItem[],
   nowSlot: bigint,
@@ -674,7 +679,11 @@ function buildPushTx(
   // still names a push as before: ix 0 = ComputeBudget, 1..n = pushes, n+1.. = commit cranks).
   // INV-045: a push with catch-up cranks (always alone in its tx) puts them BEFORE the push: ix 0 = ComputeBudget,
   // 1..c = catch-up cranks, c+1 = the push, c+2 = its commit crank. `lead` = index of the first push (1 + c; 1 without catch-up).
+  // Round 2: the catch-up cranks before the push are the wrapper's catch-up crank (flag byte 1): a surplus one is a no-op at the
+  // landing slot, never Custom 22. The commit crank after the push stays the plain crank: it stages the pushed mark (always
+  // progress) and runs the engine step the catch-up cranks leave due. CU per crank grows with the row's hints (multi-asset).
   const catchupCranks = pushes.reduce((a, p) => a + (p.catchup?.cranks ?? 0), 0);
+  const catchupCu = pushes.reduce((a, p) => a + (p.catchup ? p.catchup.cranks * catchupCrankCuFor(CATCHUP_CRANK_CU, observationAssetsFor(p.marketAddress).length) : 0), 0);
   const crankMarkets: string[] = [];
   const crankFor: PublicKey[] = [];
   for (const p of pushes) {
@@ -688,12 +697,12 @@ function buildPushTx(
     ComputeBudgetProgram.setComputeUnitLimit({
       units: crankMarkets.length === 0 && catchupCranks === 0
         ? Math.min(COMPUTE_UNIT_LIMIT * pushes.length, 1_200_000)
-        : Math.min(Math.min(COMPUTE_UNIT_LIMIT * pushes.length, 1_200_000) + COMMIT_CRANK_CU * crankMarkets.length + CATCHUP_CRANK_CU * catchupCranks, 1_400_000),
+        : Math.min(Math.min(COMPUTE_UNIT_LIMIT * pushes.length, 1_200_000) + COMMIT_CRANK_CU * crankMarkets.length + catchupCu, 1_400_000),
     }),
   );
   for (const p of pushes) {
     if (!p.catchup) continue;
-    for (let i = 0; i < p.catchup.cranks; i++) tx.add(buildCommitCrankIx(keeper.publicKey, new PublicKey(p.marketAddress), p.catchup.anchor));
+    for (let i = 0; i < p.catchup.cranks; i++) tx.add(buildCatchupCrankIx(keeper.publicKey, new PublicKey(p.marketAddress), p.catchup.anchor));
   }
   for (const p of pushes) {
     tx.add(
@@ -1335,6 +1344,61 @@ export function parseFailingPush(
   return { position, custom };
 }
 
+/**
+ * INV-045 round 2: one catch-up-only tx for a backlog beyond one push tx: [ComputeBudget, as many catch-up cranks as fit the CU
+ * and size budget]. Fire and forget (preflighted by the RPC); the market is marked in flight so the next cycle re-plans after
+ * CATCHUP_IN_FLIGHT_MS. Exported for tests (the tx it builds).
+ */
+export function buildInv045CatchupOnlyTx(
+  keeper: Keypair,
+  marketAddress: string,
+  anchor: PublicKey,
+  blockhash: { blockhash: string; lastValidBlockHeight: number },
+): Transaction {
+  const hints = observationAssetsFor(marketAddress).length;
+  const per = catchupCrankCuFor(CATCHUP_CRANK_CU, hints);
+  let n = maxPushCatchupCranks(0, 0, false, hints);
+  const build = (k: number) => {
+    const tx = new Transaction();
+    tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: Math.min(1_400_000, per * k) }));
+    for (let i = 0; i < k; i++) tx.add(buildCatchupCrankIx(keeper.publicKey, new PublicKey(marketAddress), anchor));
+    addKeeperPriorityFee(tx);
+    tx.recentBlockhash = blockhash.blockhash;
+    tx.feePayer = keeper.publicKey;
+    return tx;
+  };
+  const size = (tx: Transaction) => {
+    try {
+      return tx.serialize({ requireAllSignatures: false, verifySignatures: false }).length;
+    } catch {
+      return Number.POSITIVE_INFINITY;
+    }
+  };
+  let tx = build(n);
+  while (n > 1 && size(tx) > MAX_TX_BYTES - TX_SIZE_MARGIN) tx = build(--n);
+  return tx;
+}
+
+async function sendInv045CatchupOnly(
+  conn: Connection,
+  keeper: Keypair,
+  marketAddress: string,
+  anchor: PublicKey,
+  blockhash: { blockhash: string; lastValidBlockHeight: number },
+): Promise<void> {
+  try {
+    const tx = buildInv045CatchupOnlyTx(keeper, marketAddress, anchor, blockhash);
+    tx.sign(keeper);
+    notePushCatchupSent(marketAddress);
+    inv045Stats.catchupOnlySent++;
+    // Preflighted (unlike the pushes): a wrapper without the catch-up flag refuses it here, not on chain.
+    await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false, preflightCommitment: "processed", maxRetries: 0 });
+  } catch (err) {
+    if (/invalid instruction data|InvalidInstructionData/i.test(err instanceof Error ? err.message : String(err))) noteCatchupUnsupported();
+    console.warn(`[push][INV-045] ${marketAddress.slice(0, 8)}… catch-up-only tx not sent: ${err instanceof Error ? err.message.slice(0, 120) : String(err).slice(0, 120)}`);
+  }
+}
+
 // ── INV-045: crank before a changed push (inv045-catchup.ts) ───────────────────────────────────────────────────────
 //
 // A changed mark on an exposed asset more than one window (max_accrual_dt_slots) behind is refused Custom(19) before any
@@ -1355,7 +1419,25 @@ export function parseFailingPush(
 export type Inv045Plan =
   | { kind: "none" }
   | { kind: "catchup"; catchup: { anchor: PublicKey; cranks: number } }
-  | { kind: "defer"; reason: "no-anchor" | "in-flight" | "backlog" | "catchup-refused"; detail: string };
+  | { kind: "defer"; reason: "no-anchor" | "in-flight" | "backlog" | "catchup-refused" | "catchup-unsupported"; detail: string };
+
+/**
+ * Round 2: the wrapper refused the catch-up flag byte (InvalidInstructionData). Only a wrapper WITHOUT INV-045 does (the flag
+ * ships with it), so its pushes go alone, on a validated clean preflight (inv045Risk), as before INV-045. Rechecked every 10 min
+ * (a redeploy to the INV-045 wrapper needs the catch-up again).
+ */
+let catchupUnsupportedUntilMs = 0;
+const CATCHUP_UNSUPPORTED_RECHECK_MS = 10 * 60_000;
+export function noteCatchupUnsupported(nowMs: number = Date.now()): void {
+  if (catchupUnsupportedUntilMs <= nowMs) {
+    inv045Stats.catchupUnsupported++;
+    console.warn("[push][INV-045] the wrapper refused the catch-up crank flag (InvalidInstructionData: no INV-045 there) — pushes go alone; rechecked in 10 min");
+  }
+  catchupUnsupportedUntilMs = nowMs + CATCHUP_UNSUPPORTED_RECHECK_MS;
+}
+export function catchupUnsupported(nowMs: number = Date.now()): boolean {
+  return catchupUnsupportedUntilMs > nowMs;
+}
 
 export function planInv045Catchup(
   p: { marketAddress: string; assetIndex: number; multi?: boolean },
@@ -1368,16 +1450,21 @@ export function planInv045Catchup(
   if (!v || !inv045NeedsCatchup(v, markE6, readSlot, slack)) return { kind: "none" };
   const lag = readSlot > v.slotLast ? readSlot - v.slotLast : 0n;
   const what = `changed mark ${markE6} (staged ${v.stagedTarget}) on an exposed asset ${lag} slots behind (window ${v.maxAccrualDtSlots}, slack ${slack})`;
-  const anchor = p.multi ? null : catchupAnchorFor(p.marketAddress, p.assetIndex);
-  if (!anchor) return { kind: "defer", reason: "no-anchor", detail: `${what}; no accrue anchor to crank with (KEEPER_V22_ACCRUE_ANCHORS, asset 0 only)` };
+  if (catchupUnsupported(nowMs)) return { kind: "defer", reason: "catchup-unsupported", detail: `${what}; the wrapper has no catch-up crank (no INV-045)` };
+  const anchor = catchupAnchorFor(p.marketAddress, p.assetIndex);
+  if (!anchor) return { kind: "defer", reason: "no-anchor", detail: `${what}; no accrue anchor to crank with (KEEPER_V22_ACCRUE_ANCHORS)` };
   if (clockCatchupInFlight(p.marketAddress, nowMs) || pushCatchupInFlight(p.marketAddress, nowMs)) {
     return { kind: "defer", reason: "in-flight", detail: `${what}; a catch-up of this market is in flight` };
   }
-  const cranks = inv045CatchupCranks(v, readSlot, slack);
+  const want = inv045CatchupCranks(v, readSlot, slack);
   // A catch-up tx always carries the commit crank after the push (see the pushable loop), so its budget always reserves it.
-  const max = maxPushCatchupCranks(COMPUTE_UNIT_LIMIT, COMMIT_CRANK_CU, true);
-  if (cranks > max) return { kind: "defer", reason: "backlog", detail: `${what}; needs ${cranks} cranks, one push tx carries ${max}` };
-  return { kind: "catchup", catchup: { anchor, cranks } };
+  const max = maxPushCatchupCranks(COMPUTE_UNIT_LIMIT, COMMIT_CRANK_CU, true, observationAssetsFor(p.marketAddress).length);
+  if (want <= max) return { kind: "catchup", catchup: { anchor, cranks: want } };
+  // Fewer cranks than the slack asks for: still sent while they cover INV045_MIN_COVER_SLOTS of landing delay (a later landing is
+  // refused 19, classified, re-planned); below that, a catch-up-only tx goes first (backlog) and the push follows next cycle.
+  const cover = inv045CoverSlots(v, readSlot, max);
+  if (cover >= INV045_MIN_COVER_SLOTS) return { kind: "catchup", catchup: { anchor, cranks: max } };
+  return { kind: "defer", reason: "backlog", detail: `${what}; needs ${want} cranks, one push tx carries ${max} (covers ${cover} slots)` };
 }
 
 const inv045DeferLoggedAt = new Map<string, number>();
@@ -1544,11 +1631,29 @@ export async function pushAuthMarkBatch(
     // D8a: the previous HELD push of this market was refused on chain: this one goes unheld (HELD again on the next edge).
     if (p.held === true && takeUnheldOnce(p.marketAddress)) p = { ...p, held: false };
     const base: AuthMarkPushItem = { ...p, dex, marketId: fields.marketId, observationSequence: fields.observationSequence, lotExp: fields.lotExp, markE6, commit };
-    // A catch-up tx must fit the 1232-byte limit too (the planner checks the CU budget); else it is a backlog for the clock keeper.
-    if (plan.kind === "catchup" && buildPushTx(keeper, [{ ...base, commit: base.commit ?? plan.catchup.anchor, catchup: plan.catchup }], nowSlot, blockhash).size > MAX_TX_BYTES - TX_SIZE_MARGIN) {
-      plan = { kind: "defer", reason: "backlog", detail: `${plan.catchup.cranks} catch-up cranks do not fit one tx` };
+    // A catch-up tx must fit the 1232-byte limit too (the planner checks the CU budget): fewer cranks while they still cover
+    // INV045_MIN_COVER_SLOTS of landing delay, else it is a backlog.
+    if (plan.kind === "catchup") {
+      const cu0 = plan.catchup;
+      const fits = (cranks: number) =>
+        buildPushTx(keeper, [{ ...base, commit: base.commit ?? cu0.anchor, catchup: { ...cu0, cranks } }], nowSlot, blockhash).size <=
+        MAX_TX_BYTES - TX_SIZE_MARGIN;
+      let cranks = cu0.cranks;
+      while (cranks > 1 && !fits(cranks)) cranks--;
+      if (!fits(cranks) || (cranks < cu0.cranks && fields.inv045 && inv045CoverSlots(fields.inv045, nowSlot, cranks) < INV045_MIN_COVER_SLOTS)) {
+        plan = { kind: "defer", reason: "backlog", detail: `${cu0.cranks} catch-up cranks do not fit one tx` };
+      } else if (cranks < cu0.cranks) {
+        plan = { kind: "catchup", catchup: { ...cu0, cranks } };
+      }
     }
-    if (plan.kind === "defer" && plan.reason === "backlog") requestClockKeeperTick(0);
+    if (plan.kind === "defer" && plan.reason === "backlog") {
+      requestClockKeeperTick(0);
+      // Round 2: the clock keeper does not serve multi-asset rows, and on a 1-slot window one of its passes may not outrun the
+      // clock. Send a catch-up-only tx of catch-up cranks now (never refused 22: a no-op once at the clock); the push follows on
+      // a later cycle (in flight for CATCHUP_IN_FLIGHT_MS, then re-planned from a fresh read).
+      const anchor = catchupAnchorFor(p.marketAddress, p.assetIndex);
+      if (anchor && !dryRun) void sendInv045CatchupOnly(devnetConn, keeper, p.marketAddress, anchor, blockhash);
+    }
     pushable.push({
       ...base,
       // INV-045: a catch-up tx ALWAYS carries the commit crank after the push (even with KEEPER_COMMIT_ON_PUSH off or the
@@ -1880,6 +1985,18 @@ export async function pushAuthMarkBatch(
       // surplus crank has nothing to do). Never a strike: re-read the asset once and re-plan, else defer this push.
       if (layout.lead > 1 && failingCatchupCrank(simErr, layout.lead - 1)) {
         const item = pending.find((p) => p.catchup !== undefined)!;
+        // Round 2: InvalidInstructionData at a catch-up crank = a wrapper without the catch-up flag, i.e. without INV-045 (the
+        // live pre-INV-045 one). Its push needs no catch-up there: send it alone on a validated clean preflight.
+        if (invalidInstructionDataAt(simErr, 1, layout.lead - 1)) {
+          noteCatchupUnsupported();
+          const { catchup: _c, commit: _m, ...rest } = item;
+          const alone: AuthMarkPushItem = {
+            ...rest,
+            inv045Risk: { kind: "defer", reason: "catchup-unsupported", detail: "the wrapper refused the catch-up crank flag (no INV-045)" },
+          };
+          pending = pending.map((p) => (p === item ? alone : p));
+          continue;
+        }
         if (!catchupReplanned) {
           catchupReplanned = true;
           inv045Stats.catchupReplanned++;

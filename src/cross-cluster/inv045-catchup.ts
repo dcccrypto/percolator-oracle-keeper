@@ -12,13 +12,18 @@
  * observation cranks on the keeper's flat accrue anchor (KEEPER_V22_ACCRUE_ANCHORS) BEFORE the push to bring the asset within one
  * window (auth-mark-pusher.ts buildPushTx: [ComputeBudget, catch-up cranks, push, commit crank]).
  *
- * The clock is the LANDING slot, not the slot the keeper read, so the decision uses the read slot plus a small slack
- * (KEEPER_INV045_SLACK_SLOTS, default 16): the cranks leave at most `window - slack` of lag at the read slot, and the commit crank
- * after the push (always in a catch-up tx) applies the pushed mark to that residual in the push slot. Pure (no RPC); the pusher
- * owns the state and the sends.
+ * The clock is the LANDING slot, not the slot the keeper read. Round 2 (council inv045-pr848-r1 finding 2): the cranks are the
+ * wrapper's CATCH-UP crank (tag 5 + trailing flag byte 1, `PermissionlessCrankCatchup`): the observation pass only, at most one
+ * window per hinted asset, and a no-op (not Custom 22) on an asset already at the clock. So the tx carries enough of them for a
+ * landing up to KEEPER_INV045_SLACK_SLOTS (default 24) slots after the read, k = ceil(max(0, lag + slack - window) / window); the
+ * surplus ones do nothing when it lands sooner. With an exact count of plain cranks the push was refused 19 once it landed more
+ * than about one window late (window 1: delay >= 2) and a surplus plain crank answered 22. A wrapper without the flag (pre-INV-045,
+ * the live devnet one) refuses it InvalidInstructionData; the pusher then sends the push alone (that wrapper has no INV-045 rule).
+ * Pure (no RPC); the pusher owns the state and the sends.
  */
 import { detectLayout, engineSlotBase } from "./market-layout.ts";
 import { decodeMarketRefreshState, CATCHUP_CRANK_CU, MAX_CATCHUP_CRANKS, MAX_TX_CU } from "./positioned-refresh.ts";
+import { EXTRA_HINT_CATCHUP_CU } from "./multi-asset.ts";
 
 /** What the INV-045 rule reads from one asset of a market account. */
 export interface Inv045View {
@@ -63,9 +68,18 @@ export function inv045Refuses(v: Inv045View, mark: bigint, clockSlot: bigint): b
   return clockSlot > v.slotLast && clockSlot - v.slotLast > v.maxAccrualDtSlots;
 }
 
-export const INV045_DEFAULT_SLACK_SLOTS = 16n;
+export const INV045_DEFAULT_SLACK_SLOTS = 24n;
 
-/** KEEPER_INV045_SLACK_SLOTS: slots between the read and the landing the decision allows for (default 16, 0 = none). */
+/** The wrapper's tag-5 trailing flag byte that makes an observation crank the catch-up crank (no-op at the clock). */
+export const CRANK_FLAG_CATCHUP = 1;
+
+/**
+ * A catch-up tx is still sent with fewer cranks than the slack asks for (CU / size cap) while it covers at least this many slots
+ * of landing delay; below that it is a backlog (a catch-up-only tx first).
+ */
+export const INV045_MIN_COVER_SLOTS = 8n;
+
+/** KEEPER_INV045_SLACK_SLOTS: slots between the read and the landing the decision allows for (default 24, 0 = none). */
 export function inv045SlackSlots(env: NodeJS.ProcessEnv = process.env): bigint {
   const raw = (env.KEEPER_INV045_SLACK_SLOTS ?? "").trim();
   if (!/^\d+$/.test(raw)) return INV045_DEFAULT_SLACK_SLOTS;
@@ -89,32 +103,38 @@ export function inv045NeedsCatchup(v: Inv045View, mark: bigint, readSlot: bigint
 }
 
 /**
- * Observation cranks to put BEFORE the push: just enough that the lag left at `readSlot` is at most `window - slack`, i.e.
- * k = ceil(max(0, lag - (window - slack)) / window), at least 1. The push then lands within one window as long as it lands at
- * most `slack` slots after the read, and the commit crank that follows it in the same tx accrues that residual lag toward the
- * pushed mark, so the new price takes effect in the push slot (LiteSVM on the rc23 wrapper, 13 Dec: cranking to the clock
- * instead leaves the effective price unmoved until the next slot, and tag 104 / liquidations refuse 21 in that slot).
- * When `window <= slack` there is no residual to leave: crank to the clock (ceil(lag / window)).
- * Every crank makes progress at any landing slot >= readSlot (each starts below readSlot), so none can answer Custom(22)
- * unless someone else cranks the asset between the read and the landing.
+ * Catch-up cranks to put BEFORE the push: enough that the push is accepted when the tx lands up to `slack` slots after `readSlot`,
+ * k = ceil(max(0, lag + slack - window) / window), at least 1. Each catch-up crank accrues min(window, clock - slot_last) at the
+ * LANDING slot, so after k of them the lag is max(0, lag + delay - k x window) <= window for every delay <= slack; a surplus one
+ * is a no-op (the catch-up crank never answers Custom 22). When the tx lands sooner the commit crank after the push still applies
+ * the pushed mark to whatever residual is left in the push slot (none when the cranks reached the clock: the price then moves
+ * from the next slot).
  */
 export function inv045CatchupCranks(v: Inv045View, readSlot: bigint, slack: bigint): number {
   const lag = readSlot > v.slotLast ? readSlot - v.slotLast : 0n;
   const dt = v.maxAccrualDtSlots > 0n ? v.maxAccrualDtSlots : 1n;
-  const residual = dt > slack ? dt - slack : 0n;
-  const excess = lag > residual ? lag - residual : 0n;
+  const reach = lag + slack;
+  const excess = reach > dt ? reach - dt : 0n;
   const n = (excess + dt - 1n) / dt;
   if (n < 1n) return 1;
   return n > 1_000_000n ? 1_000_000 : Number(n);
+}
+
+/** Landing delay (slots after `readSlot`) up to which `cranks` catch-up cranks keep the push accepted; < 0: refused even at once. */
+export function inv045CoverSlots(v: Inv045View, readSlot: bigint, cranks: number): bigint {
+  const lag = readSlot > v.slotLast ? readSlot - v.slotLast : 0n;
+  const dt = v.maxAccrualDtSlots > 0n ? v.maxAccrualDtSlots : 1n;
+  return BigInt(Math.max(0, cranks) + 1) * dt - lag;
 }
 
 /**
  * Most catch-up cranks one push tx carries next to its push (`pushCu`) and, when `withCommit`, its commit crank (`commitCu`):
  * the 1.4M CU cap minus those reservations, at CATCHUP_CRANK_CU per crank (200k + 60k reserved -> 25 cranks; push only -> 26).
  */
-export function maxPushCatchupCranks(pushCu: number, commitCu: number, withCommit: boolean): number {
+export function maxPushCatchupCranks(pushCu: number, commitCu: number, withCommit: boolean, hints: number = 1): number {
   const room = MAX_TX_CU - pushCu - (withCommit ? commitCu : 0);
-  return Math.max(0, Math.min(MAX_CATCHUP_CRANKS, Math.floor(room / CATCHUP_CRANK_CU)));
+  const per = CATCHUP_CRANK_CU + Math.max(0, hints - 1) * EXTRA_HINT_CATCHUP_CU;
+  return Math.max(0, Math.min(MAX_CATCHUP_CRANKS, Math.floor(room / per)));
 }
 
 /** True when `err` names one of the `cranks` catch-up cranks (instructions 1..cranks; ix 0 is ComputeBudget). */
@@ -139,6 +159,10 @@ export const inv045Stats = {
   preflightReclassified: 0,
   /** A catch-up crank refused in preflight (someone else cranked first): re-planned once from a fresh read. */
   catchupReplanned: 0,
+  /** Round 2: catch-up-only txs sent for a backlog beyond one push tx (no push in them; the push follows next cycle). */
+  catchupOnlySent: 0,
+  /** Round 2: a wrapper refused the catch-up flag (InvalidInstructionData: no INV-045 there); its pushes then go alone. */
+  catchupUnsupported: 0,
   /** Landed push txs that reverted under INV-045 at the push, or at a catch-up crank (a concurrent crank won the race). */
   landedInv045: 0,
   landedCatchupRace: 0,

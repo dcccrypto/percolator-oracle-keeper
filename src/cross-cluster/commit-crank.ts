@@ -26,8 +26,8 @@
  * Self-healing: every RPC call is wrapped; a failing tick backs off exponentially (2 s .. 60 s, 401/429 included) and
  * the loop never exits; a market whose catch-up simulation is refused backs off on its own (5 s .. 5 min).
  */
-import { ComputeBudgetProgram, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
-import type { Connection, Keypair, TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
+import type { Connection, Keypair } from "@solana/web3.js";
 import * as sdk from "@percolatorct/sdk";
 import { assetSlotsOff, detectLayout, engineSlotBase } from "./market-layout.ts";
 import { buildObservationCrankIx, CATCHUP_CRANK_CU, decodeMarketRefreshState, MAX_CATCHUP_CRANKS, MAX_TX_CU } from "./positioned-refresh.ts";
@@ -35,7 +35,7 @@ import { parseAccrueAnchors } from "./v22/positioned.ts";
 import { terminalKindOf } from "./v22/band.ts";
 import { addKeeperPriorityFee } from "./priority-fee.ts";
 import type { Alert } from "./alerting.ts";
-import { inv045Stats } from "./inv045-catchup.ts";
+import { CRANK_FLAG_CATCHUP, inv045Stats } from "./inv045-catchup.ts";
 
 // ── Config ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -254,12 +254,14 @@ export function commitPortfolioFor(marketAddress: string, assetIndex: number, no
 }
 
 /**
- * INV-045: the flat anchor to crank `marketAddress` with BEFORE a push that would otherwise be refused, or null (no config,
- * no anchor, asset != 0: the anchor's observation hint names asset 0). Unlike {@link commitPortfolioFor} it needs neither
- * KEEPER_COMMIT_ON_PUSH nor a cooled-down-free market: without these cranks the push is refused, so they are not optional.
+ * INV-045: the flat anchor to crank `marketAddress` with BEFORE a push that would otherwise be refused, or null (no config, no
+ * anchor). Any asset: the catch-up crank carries the observation hints of every asset of the row (observationAssetsFor), so it
+ * accrues the pushed asset whatever its index (round 2, council finding 3: asset != 0 / multi-asset had no catch-up). Unlike
+ * {@link commitPortfolioFor} it needs neither KEEPER_COMMIT_ON_PUSH nor a cooled-down-free market: without these cranks the push
+ * is refused, so they are not optional.
  */
-export function catchupAnchorFor(marketAddress: string, assetIndex: number): PublicKey | null {
-  if (!active || assetIndex !== 0) return null;
+export function catchupAnchorFor(marketAddress: string, _assetIndex: number): PublicKey | null {
+  if (!active) return null;
   return active.anchors.get(marketAddress) ?? null;
 }
 
@@ -330,6 +332,28 @@ export const COMMIT_CRANK_CU = 60_000;
 /** The commit crank instruction (observation crank, asset 0, AUTH_MARK: no oracle accounts). */
 export function buildCommitCrankIx(keeper: PublicKey, market: PublicKey, anchor: PublicKey): TransactionInstruction {
   return buildObservationCrankIx(keeper, market, anchor);
+}
+
+/**
+ * INV-045 round 2: the wrapper's CATCH-UP crank on `anchor`: the same observation crank (same accounts, same hints: every asset
+ * of a multi-asset row) with the trailing flag byte CRANK_FLAG_CATCHUP. It accrues each hinted asset at most one window at the
+ * landing slot, never touches the portfolio and is a no-op (not Custom 22) on an asset already at the clock, so a push tx can
+ * carry a surplus of them. A wrapper without the flag refuses it InvalidInstructionData.
+ */
+export function buildCatchupCrankIx(keeper: PublicKey, market: PublicKey, anchor: PublicKey): TransactionInstruction {
+  const ix = buildObservationCrankIx(keeper, market, anchor);
+  return new TransactionInstruction({
+    programId: ix.programId,
+    keys: ix.keys,
+    data: Buffer.concat([Buffer.from(ix.data), Buffer.from([CRANK_FLAG_CATCHUP])]),
+  });
+}
+
+/** True when a simulate / landed error is InvalidInstructionData at one of instructions lo..hi (inclusive). */
+export function invalidInstructionDataAt(err: unknown, lo: number, hi: number): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const ie = (err as { InstructionError?: unknown }).InstructionError;
+  return Array.isArray(ie) && typeof ie[0] === "number" && ie[0] >= lo && ie[0] <= hi && ie[1] === "InvalidInstructionData";
 }
 
 /**
