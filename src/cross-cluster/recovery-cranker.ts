@@ -118,7 +118,7 @@ import type { CrankObservationHint } from "@percolatorct/sdk";
 import type { MarketEntry, Registry } from "./registry.ts";
 import {
   catchupAllowsRefresh,
-  catchupCrankCount,
+  catchupCrankCountFor,
   isBankruptPortfolio,
   REFRESH_ASSET_INDEX,
   decodeMarketRefreshState,
@@ -717,7 +717,7 @@ export async function crankOneMarket(
     else state.lastLayoutProblem = null;
     /** The keeper's other v2.1 decoders (liveness repairs, ADL) only read v2.1-compatible headers. */
     const v21Decoders = detection.known && detection.layout.v21Decoders;
-    const catchup = pre ? catchupCrankCount(BigInt(acct.context.slot) - pre.slotLast, pre.maxAccrualDtSlots) : 0;
+    const catchup = pre ? catchupCrankCountFor(pre, BigInt(acct.context.slot)) : 0;
     const positionedAll = pre && !v22Owned && !layoutHealth.problem && marketHasPositions(pre) && catchupAllowsRefresh(catchup)
       ? await positionedPortfoliosFor(devnetConn, market, label, pre, state)
       : [];

@@ -31,6 +31,8 @@ import type { Connection, Keypair, TransactionInstruction } from "@solana/web3.j
 import * as sdk from "@percolatorct/sdk";
 import { assetSlotsOff, detectLayout, engineSlotBase } from "./market-layout.ts";
 import { buildObservationCrankIx, CATCHUP_CRANK_CU, decodeMarketRefreshState, MAX_CATCHUP_CRANKS, MAX_TX_CU } from "./positioned-refresh.ts";
+import { crankStopsOf, observeCrankCalls } from "./crank-schedule.ts";
+import type { ProfileStopFields } from "./crank-schedule.ts";
 import { parseAccrueAnchors } from "./v22/positioned.ts";
 import { terminalKindOf } from "./v22/band.ts";
 import { addKeeperPriorityFee } from "./priority-fee.ts";
@@ -326,52 +328,8 @@ export interface CommitView {
   crankStops?: readonly bigint[];
 }
 
-/** Profile fields the stop decode reads (sdk parseAssetOracleProfileV17). */
-interface ProfileStopFields {
-  oracleMode: number;
-  markEwmaLastSlot: bigint;
-  fundingMarkPendingE6: bigint;
-  fundingMarkPendingSlot: bigint;
-}
-
-/**
- * The crank stops of asset 0 (see {@link CommitView.crankStops}). Only boundaries the program is certain to stop at:
- * price-managed oracle mode (hybrid 1 / EWMA 2 / auth mark 3), `max_abs_funding_e9_per_slot` != 0 (read through the sdk
- * v2.2 decoder, which throws on another layout: then none), a mark pending past `slotLast`. One stop too few only costs
- * the next tick; one too many sends a crank with nothing to accrue, refused 22.
- */
-export function crankStopsOf(d: Uint8Array, prof: ProfileStopFields, slotLast: bigint): bigint[] {
-  if (![1, 2, 3].includes(prof.oracleMode) || prof.fundingMarkPendingE6 === 0n || prof.fundingMarkPendingSlot <= slotLast) return [];
-  let maxAbs = 0n;
-  try {
-    maxAbs = (sdk as unknown as { decodeMarketFundingV22: (d: Uint8Array) => { maxAbsFundingE9PerSlot: bigint } }).decodeMarketFundingV22(d).maxAbsFundingE9PerSlot;
-  } catch {
-    return [];
-  }
-  if (maxAbs === 0n) return [];
-  const p = prof.fundingMarkPendingSlot;
-  return prof.markEwmaLastSlot > p ? [p, prof.markEwmaLastSlot] : [p];
-}
-
-/**
- * Observe-crank calls from `slotLast` to `now`: one per `dt` window, and a call ends early at the first stop strictly
- * inside its segment, so the count can exceed ceil(lag / dt) by up to 2 (prog tests/fundfix_crank_pending_mark.rs
- * fundfix_1..7: 2,2,2,2,1,-,3 calls). Exact, never padded: a crank at `slot_last == now` is refused 22 (fundfix_6).
- */
-export function observeCrankCalls(slotLast: bigint, now: bigint, dt: bigint, stops: readonly bigint[]): number {
-  let slot = slotLast;
-  let calls = 0;
-  let i = 0;
-  while (slot < now && dt > 0n) {
-    while (i < stops.length && stops[i]! <= slot) i++;
-    const cap = slot + dt;
-    const end = cap < now ? cap : now;
-    const stop = stops[i];
-    slot = stop !== undefined && stop > slot && stop < end ? stop : end;
-    calls++;
-  }
-  return calls;
-}
+// Re-exported: the schedule lives in crank-schedule.ts (shared with positioned-refresh.ts).
+export { crankStopsOf, observeCrankCalls };
 
 function u64(d: Uint8Array, off: number): bigint {
   return new DataView(d.buffer, d.byteOffset, d.byteLength).getBigUint64(off, true);

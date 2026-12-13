@@ -23,7 +23,7 @@ import type { Connection, Keypair } from "@solana/web3.js";
 import { deriveInsuranceUnitsV22, deriveStakePool } from "@percolatorct/sdk";
 import type { MarketEntry } from "../registry.ts";
 import { STAKE_PROGRAM_ID } from "../../program-ids.ts";
-import { ACCRUAL_TX_CU_HEADROOM, CATCHUP_CRANK_CU, MAX_CATCHUP_CRANKS, MAX_TX_CU, catchupCrankCount, isAssetLossStale } from "../positioned-refresh.ts";
+import { ACCRUAL_TX_CU_HEADROOM, CATCHUP_CRANK_CU, MAX_CATCHUP_CRANKS, MAX_TX_CU, catchupCrankCountFor, isAssetLossStale } from "../positioned-refresh.ts";
 import { CU_PER_WEIGHT } from "./settle-pairing.ts";
 import { EXTRA_HINT_ACCRUE_CU, accrueCrankCuFor, catchupCrankCuFor, isMultiAssetMarket, maxCatchupCranksFor, observationAssetsFor, refreshStateForMarket } from "../multi-asset.ts";
 import { setCrankRefreshHealth } from "../refresh-coordination.ts";
@@ -649,7 +649,7 @@ export class V22Loop {
       // before settling anyone, so the LP is never settled alone. The round runs on the next cycle, inside one window.
       // In steady state the gap is below one window, so n is 0 and nothing changes.
       {
-        const n = catchupCrankCount(BigInt(ctx.readSlot) - ctx.refresh.slotLast, ctx.refresh.maxAccrualDtSlots);
+        const n = catchupCrankCountFor(ctx.refresh, BigInt(ctx.readSlot));
         if (n > 0) {
           // v22price 2026-10-22: pace catch-up across markets. After an outage every market is behind at once; one
           // catch-up tx per market per cycle (each with two simulations, a send and status polls) hit the RPC key's rate
