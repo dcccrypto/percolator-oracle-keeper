@@ -324,10 +324,10 @@ export class RpcFailover {
   private writeRR = 0;
   /** Keeper wall-clock error vs the chain, measured once from an endpoint that agrees with a peer (both at head). */
   private skewSec = 0;
-  /** D12: the skew was measured from endpoint #0's own block time. A fallback-measured skew never shifts the primary's block-age test. */
+  /** Whether the skew came from #0's own block time (kept for diagnostics). D12: no measured skew ever enters #0's block-age test, whoever measured it. */
   private skewFromPrimary = false;
   private skewMeasured = false;
-  /** |skew| beyond the allowance: every block-time path is switched off (loudly). */
+  /** |skew| beyond the allowance: every FALLBACK block-time path is switched off (loudly). #0's own test is never switched off (D12). */
   private blockTimeDisabled = false;
   private anchor: { slot: number; at: number } | null = null;
   private allDownSince: number | null = null;
@@ -337,7 +337,7 @@ export class RpcFailover {
   private measuredRate: number | null = null;
   /** Measured from two agreeing endpoints (may exceed the bound) or from one (capped at the bound). */
   private rateCorroborated = false;
-  private rateAt = 0;
+  private rateAt = Number.NEGATIVE_INFINITY; // when the shared chain-speed measurement was last ATTEMPTED
   private aboveCeilingAlertAt = 0;
 
   constructor(opts: RpcFailoverOptions) {
@@ -767,6 +767,8 @@ export class RpcFailover {
       const agreePeers = peers.filter((p) => Math.abs(p.slot - slot) <= this.cfg.maxSlotLag);
       const agree = agreePeers.map((p) => p.slot);
       if (agree.length > 0) {
+        // D12: #0 is judged by its own block time on the first vet too; a fallback that agrees with its slot must not skip that test.
+        if (ep.idx === 0 && (await this.blockTimeFresh(ep, slot)) === "stale") return false;
         this.accept(ep, slot);
         await this.measureRate([ep, agreePeers[0].ep]);
         const hi = Math.max(slot, ...agree);
@@ -813,7 +815,7 @@ export class RpcFailover {
       if (agreeing.length > 0) await this.measureSkew(ep, slot);
       // chain speed (ranks fallbacks via the ceiling; never judges the primary): refresh against an agreeing peer when due
       // (a lone report is capped at slotsPerSecond; only a capped one asks a peer, to keep load off public fallbacks)
-      if (this.measuredRate === null || t - this.rateAt >= this.cfg.rateRefreshMs) {
+      if (t - this.rateAt >= this.cfg.rateRefreshMs) {
         await this.measureRate([ep], true);
         if (this.measuredRate !== null && this.measuredRate >= this.cfg.slotsPerSecond) {
           const peer = (await this.peerSlots(ep)).find((p) => Math.abs(p.slot - slot) <= this.cfg.maxSlotLag);
@@ -921,7 +923,7 @@ export class RpcFailover {
         this.floorCorroborated = true;
         this.floorSource = ep.idx;
         // a rate that was never measured / is due for a refresh: measure against an endpoint that just agreed
-        if (this.measuredRate === null || t - this.rateAt >= this.cfg.rateRefreshMs) {
+        if (t - this.rateAt >= this.cfg.rateRefreshMs) {
           const peer = this.eps.find((o) => o !== ep && o.genesisOk && !o.refused && o.slot !== null && t - o.slotAt <= 60_000);
           if (peer) await this.measureRate([ep, peer]);
         }
@@ -950,16 +952,18 @@ export class RpcFailover {
 
   /** Block time of slot-20 as seconds-old, corrected for the measured keeper clock error. null = unavailable/disabled. */
   private async blockAgeSec(ep: Endpoint, slot: number): Promise<number | null> {
-    if (this.blockTimeDisabled) return null;
+    // D12: #0's block time is its only freshness test and is never corrected by a measured skew, so a skew measurement (which a
+    // fallback can make, or force past the allowance with a bogus block time) can never switch it off.
+    if (this.blockTimeDisabled && ep.idx !== 0) return null;
     const bt = await this.rpc(ep, "getBlockTime", [Math.max(0, slot - 20)]);
     if (bt.err !== undefined || typeof bt.result !== "number") return null;
-    return this.now() / 1000 - bt.result - (ep.idx === 0 && !this.skewFromPrimary ? 0 : this.skewSec);
+    return this.now() / 1000 - bt.result - (ep.idx === 0 ? 0 : this.skewSec); // D12: #0's age is its own block time vs the local clock, never corrected by a measured skew
   }
 
   /**
    * Measure the keeper's clock error ONCE, from an endpoint that agrees with a peer (so it is at the chain head):
-   * the block 20 slots back should be 20/speed s old (8 s at 2.5/s). Beyond the allowance every block-time path is disabled with an [ALERT]
-   * (a skewed clock would let a lagging node pass as fresh, or a fresh one look stale).
+   * the block 20 slots back should be 20/speed s old (8 s at 2.5/s). Beyond the allowance every fallback block-time path is disabled with an [ALERT]
+   * (a skewed clock would let a lagging node pass as fresh, or a fresh one look stale). #0's own test uses neither the skew nor this switch (D12).
    */
   private async measureSkew(ep: Endpoint, slot: number): Promise<void> {
     if (this.skewMeasured || this.blockTimeDisabled) return;
@@ -983,7 +987,7 @@ export class RpcFailover {
     if (ageSec === null) return "unknown";
     // lag bound + 20-slot offset (at the projection speed: lenient before measurement) + clock margin
     // D12: the primary gets a generous extra PRIMARY_BLOCK_AGE_SLACK_SEC (its block time is its only freshness test)
-    const maxAge = (this.cfg.maxSlotLag + 20) / (ep.idx === 0 ? this.primaryAgeRate() : this.projRate()) + ((ep.idx === 0 ? this.skewFromPrimary : this.skewMeasured) ? 4 : 10) + (ep.idx === 0 ? PRIMARY_BLOCK_AGE_SLACK_SEC : 0);
+    const maxAge = (this.cfg.maxSlotLag + 20) / (ep.idx === 0 ? this.primaryAgeRate() : this.projRate()) + (ep.idx !== 0 && this.skewMeasured ? 4 : 10) + (ep.idx === 0 ? PRIMARY_BLOCK_AGE_SLACK_SEC : 0);
     if (ageSec > maxAge) {
       if (!markStale) return "stale";
       this.markDown(ep, `stale: block time of slot ${slot - 20} is ${Math.round(ageSec)}s old (max ${Math.round(maxAge)}s)`);

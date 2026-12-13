@@ -317,8 +317,26 @@ describe("548r12 F2 N2/N5: the primary's block-age margin when ITS OWN clock ske
     assert.equal(r.out.LANDED, 30, H(r.out));
     assert.deepEqual(staleLogs(r.logs), []);
   });
-  it("n2_n5_primary_with_own_skew_and_66s_old_block_is_stale_margin_4_not_10", async () => {
-    const r = await own(66); // corrected age 66 > 62 (margin 4); a margin of 10 (bound 68) or no skew correction (66 + 2 <= 68) would pass it
+  // (the 60 s test above no longer relies on a skew correction: #0's bound is the no-failover one, 68 s.)
+  // 548r13 (keeper548-r12 N1, D12): fallback agreement turned on #0's skew measurement and so tightened #0's bound from 68 s to 62 s.
+  // #0's bound is now always the no-failover one (68 s on the keeper's clock, which reads 2 s fast here), whatever the fallbacks say.
+  it("n2_n5_primary_with_own_skew_and_65s_old_block_lands_exactly_as_with_no_failover_bound_68", async () => {
+    const r = await own(65); // keeper-clock age 67 <= 68: passes, as with no failover (the old margin-4 bound 62 demoted it)
+    const nf = mk({ [P]: { slotFn: head, bhLag: 0, blockAgeSec: 65 } }, [P], { primaryRetryMs: 1_000 }, -2_000);
+    const nout: Record<string, number> = {};
+    await call(nf.f).catch(() => undefined);
+    await runGap(nf.f, nf.tick, 300, 0, new Set([P]), nout);
+    assert.deepEqual(staleLogs(nf.logs), [], `setup: no failover lands a 67 s keeper-clock age: ${H(nout)}`);
+    assert.deepEqual(staleLogs(r.logs), [], H(r.out));
+    assert.equal(r.out.LANDED, 30, H(r.out));
+  });
+  it("n2_n5_primary_with_own_skew_and_67s_old_block_is_still_stale_at_the_no_failover_bound", async () => {
+    const r = await own(67); // keeper-clock age 69 > 68: the stale check still bites, with and without fallbacks
+    const nf = mk({ [P]: { slotFn: head, bhLag: 0, blockAgeSec: 67 } }, [P], { primaryRetryMs: 1_000 }, -2_000);
+    const nout: Record<string, number> = {};
+    await call(nf.f).catch(() => undefined);
+    await runGap(nf.f, nf.tick, 300, 0, new Set([P]), nout);
+    assert.ok(staleLogs(nf.logs).length > 0, `setup: no failover demotes a 69 s old block: ${H(nout)}`);
     assert.ok(staleLogs(r.logs).length > 0, `#0 must be demoted: ${H(r.out)}`);
     assert.ok((r.out.LANDED ?? 0) < 30, H(r.out));
   });
