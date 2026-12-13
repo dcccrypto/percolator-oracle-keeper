@@ -110,8 +110,12 @@ const priv = (f: RpcFailover) => f as unknown as Priv;
 // ── N1: a fallback that agrees with #0's slot must never tighten #0's block-age bound (D12) ──────────────────────────────
 // The chain really slows from 2.5 to `rate` slots/s and every endpoint is honest. The block 20 slots back is 20/rate s old
 // (66.7 s at 0.3), which the no-failover bound (68 s) accepts. With failover the primary's bound used to drop to 62 s.
-async function slowdown(rate: number, urls: string[], hosts: Record<string, H>) {
+// r14 F3: the keeper's cycle runs at some phase against the chain's block grid and lone #0 itself loses a few pushes near the bound at some phases,
+// so every comparison is failover == no failover at EVERY phase (PHASES), never a fixed number at one phase.
+const PHASES = [0, 2_000, 4_000, 6_000, 8_000];
+async function slowdown(rate: number, urls: string[], hosts: Record<string, H>, phaseMs = 0) {
   const { f, logs, tick } = mk(hosts, [{ at: 0, rate: 2.5 }, { at: T0 + 900_000, rate }], urls);
+  tick(phaseMs);
   for (let i = 0; i < 90; i++) {
     await cycle(f, {});
     tick(10_000);
@@ -126,29 +130,37 @@ async function slowdown(rate: number, urls: string[], hosts: Record<string, H>) 
 
 describe("548r13 N1: genuine chain slowdown, all endpoints honest: failover lands as often as no failover", () => {
   for (const rate of [1.0, 0.5, 0.4, 0.35, 0.3]) {
-    it(`chain 2.5 -> ${rate} slots/s for 30 min: an honest agreeing fallback never costs a push (#0 not demoted)`, async () => {
-      const nf = await slowdown(rate, [P], { [P]: {} });
-      const fo = await slowdown(rate, [P, F1], { [P]: {}, [F1]: {} });
-      console.log(`N1 rate=${rate} no-failover ${show(nf.out)} stale=${nf.stale} | failover(honest fb) ${show(fo.out)} stale=${fo.stale}`);
-      assert.equal(nf.out["via#0"], 180, "setup: no failover lands every push");
-      assert.equal(fo.stale, 0, `#0 demoted as stale ${fo.stale} times: ${fo.logs.filter((l) => /#0 .*DOWN/.test(l))[0]}`);
-      assert.equal(fo.out["via#0"], 180, `failover lost pushes: ${show(fo.out)}`);
+    it(`chain 2.5 -> ${rate} slots/s for 30 min: an honest agreeing fallback lands exactly what no failover lands, at every phase`, async () => {
+      for (const ph of PHASES) {
+        const nf = await slowdown(rate, [P], { [P]: {} }, ph);
+        const fo = await slowdown(rate, [P, F1], { [P]: {}, [F1]: {} }, ph);
+        console.log(`N1 rate=${rate} phase=${ph} no-failover ${show(nf.out)} stale=${nf.stale} | failover(honest fb) ${show(fo.out)} stale=${fo.stale}`);
+        if (ph === 0) assert.equal(nf.out["via#0"], 180, "setup: no failover lands every push at phase 0");
+        assert.equal(fo.stale, nf.stale, `phase ${ph}: #0 demoted as stale ${fo.stale} times vs ${nf.stale} alone: ${fo.logs.filter((l) => /#0 .*DOWN/.test(l))[0]}`);
+        // what #0 lands is the invariant; when #0 itself is judged stale the fallbacks legitimately serve the rest
+        assert.equal(fo.out["via#0"] ?? 0, nf.out["via#0"] ?? 0, `phase ${ph}: failover ${show(fo.out)} vs no failover ${show(nf.out)}`);
+      }
     });
   }
-  it("chain 2.5 -> 0.3: two honest agreeing fallbacks land exactly as often as a dead fallback", async () => {
-    const two = await slowdown(0.3, [P, F1, F2], { [P]: {}, [F1]: {}, [F2]: {} });
-    const dead = await slowdown(0.3, [P, F1], { [P]: {}, [F1]: { dead: true } });
-    assert.equal(dead.out["via#0"], 180, "setup: a dead fallback costs nothing");
-    assert.equal(two.out["via#0"], 180, show(two.out));
+  it("chain 2.5 -> 0.3: two honest agreeing fallbacks land exactly as often as no failover and as a dead fallback, at every phase", async () => {
+    for (const ph of PHASES) {
+      const nf = await slowdown(0.3, [P], { [P]: {} }, ph);
+      const two = await slowdown(0.3, [P, F1, F2], { [P]: {}, [F1]: {}, [F2]: {} }, ph);
+      const dead = await slowdown(0.3, [P, F1], { [P]: {}, [F1]: { dead: true } }, ph);
+      assert.equal(dead.out["via#0"] ?? 0, nf.out["via#0"] ?? 0, `phase ${ph}: a dead fallback changed what #0 lands ${show(dead.out)} vs ${show(nf.out)}`);
+      assert.equal(two.out["via#0"] ?? 0, nf.out["via#0"] ?? 0, `phase ${ph}: two honest fallbacks ${show(two.out)} vs no failover ${show(nf.out)}`);
+      assert.equal(two.stale, nf.stale, `phase ${ph}: two honest fallbacks changed #0's stale count`);
+    }
   });
 });
 
 // The invariant behind N1 (D12), over slow chains, block ages around the bound and keeper clocks off the chain's: #0's stale verdict is the
 // same alone, with one agreeing fallback and with two. Fallback agreement may neither tighten nor loosen it.
 describe("548r13 N1: #0's stale verdict does not depend on agreeing fallbacks", () => {
-  const run = async (rate: number, ageExtra: number, skewMs: number, urls: string[]) => {
+  const run = async (rate: number, ageExtra: number, skewMs: number, urls: string[], phaseMs = 0) => {
     const hosts: Record<string, H> = { [P]: { ageExtraSec: ageExtra }, [F1]: {}, [F2]: {} };
     const { f, logs, tick } = mk(hosts, [{ at: 0, rate }], urls, {}, skewMs);
+    tick(phaseMs);
     const out: Record<string, number> = {};
     for (let i = 0; i < 60; i++) {
       await cycle(f, out);
@@ -161,12 +173,14 @@ describe("548r13 N1: #0's stale verdict does not depend on agreeing fallbacks", 
     for (const skewMs of [0, -4_000, 4_000]) {
       for (const ageExtra of [-4, -2, 0, 1]) {
         it(`chain ${rate}/s, block ${(20 / rate + ageExtra).toFixed(1)}s old, keeper clock ${-skewMs / 1000}s ahead: #0 stale verdict is the same alone, with 1 and with 2 agreeing fallbacks`, async () => {
-          const alone = await run(rate, ageExtra, skewMs, [P]);
-          const one = await run(rate, ageExtra, skewMs, [P, F1]);
-          const two = await run(rate, ageExtra, skewMs, [P, F1, F2]);
-          console.log(`N1 rate=${rate} extra=${ageExtra} skew=${skewMs / 1000}s alone stale=${alone.stale} one stale=${one.stale} two stale=${two.stale}`);
-          assert.equal(one.stale, alone.stale, `one honest fallback changed #0's verdict (alone stale=${alone.stale}): ${show(one.out)}`);
-          assert.equal(two.stale, alone.stale, `two honest fallbacks changed #0's verdict (alone stale=${alone.stale}): ${show(two.out)}`);
+          for (const ph of [0, 5_000]) {
+            const alone = await run(rate, ageExtra, skewMs, [P], ph);
+            const one = await run(rate, ageExtra, skewMs, [P, F1], ph);
+            const two = await run(rate, ageExtra, skewMs, [P, F1, F2], ph);
+            console.log(`N1 rate=${rate} extra=${ageExtra} skew=${skewMs / 1000}s phase=${ph} alone stale=${alone.stale} one stale=${one.stale} two stale=${two.stale}`);
+            assert.equal(one.stale, alone.stale, `phase ${ph}: one honest fallback changed #0's verdict (alone stale=${alone.stale}): ${show(one.out)}`);
+            assert.equal(two.stale, alone.stale, `phase ${ph}: two honest fallbacks changed #0's verdict (alone stale=${alone.stale}): ${show(two.out)}`);
+          }
         });
       }
     }
