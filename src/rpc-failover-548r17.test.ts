@@ -32,7 +32,9 @@ function mk(urls: string[], fb: Fb, retryAfter = "1") {
     }
     return rpc(m === "getBalance" ? "bal:p" : "ok");
   };
-  return new RpcFailover({ cluster: "devnet", urls, base, log: () => undefined, rateLimitJitterMs: 0 });
+  // A few ms of wait jitter (the default has more): with none, a wait timer that fires 1 ms before #0's cooldown ends makes the retry find #0 still
+  // cooling down, in a lone #0 as well (seen in 1 of 4 runs of a lone #0), which is a timer edge unrelated to what is tested here.
+  return new RpcFailover({ cluster: "devnet", urls, base, log: () => undefined, rateLimitJitterMs: 25 });
 }
 const call = (f: RpcFailover, method: string) => f.fetch(P, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: ["x"] }) });
 const guarded = async <T,>(p: Promise<T>, ms: number): Promise<T | "HELD"> => {
