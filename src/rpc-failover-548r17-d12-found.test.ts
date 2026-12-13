@@ -28,7 +28,7 @@ describe("548r17 D12 differential property, found-cooling worlds: a fallback nev
       if (r.diff) failures.push({ seed, diff: r.diff });
     }
     console.log(`D12 found-cooling worlds: ${n} worlds from seed ${base}, ${invalid} skipped, ${failures.length} differ; P2/P3 compared on ${compared}/${total} steps; stopped: ${JSON.stringify(cuts)}`);
-    console.log(`D12 found-cooling evaluated: P1 strict ${looked.p1Strict}, P1 cumulative ${looked.p1Cum}, P2+P3 ${looked.p2p3}, P4 retry pairs ${looked.p4Pairs}, P4 found-cooling pairs ${looked.p4Found} (left out, #0's own timeline differs between the worlds: ${looked.p4Skipped}), P5 ${looked.p5}, R per-call ${looked.rCalls}, R per-step ${looked.rObs}`);
+    console.log(`D12 found-cooling evaluated: P1 strict ${looked.p1Strict}, P1 cumulative ${looked.p1Cum}, P2+P3 ${looked.p2p3}, P4 retry pairs ${looked.p4Pairs}, P4 found-cooling pairs ${looked.p4Found} (not compared: ${looked.p4Skipped} own-429 retry gaps, which the r16 worlds judge, and found-cooling pairs where #0's cooldown end or the call's start differs between the worlds), P5 ${looked.p5}, R per-call ${looked.rCalls}, R per-step ${looked.rObs}`);
     if (failures.length > 0) {
       const first = failures[0];
       const min = await shrink({ ...genFoundWorld(first.seed) }, first.diff.kind);
