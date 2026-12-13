@@ -35,6 +35,7 @@ import { parseAccrueAnchors } from "./v22/positioned.ts";
 import { terminalKindOf } from "./v22/band.ts";
 import { addKeeperPriorityFee } from "./priority-fee.ts";
 import type { Alert } from "./alerting.ts";
+import { inv045Stats } from "./inv045-catchup.ts";
 
 // ── Config ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -94,6 +95,33 @@ export const COMMIT_CRANK_SAME_SLOT = 14;
 const lastSentCommitMark = new Map<string, { mark: bigint; atMs: number }>();
 /** Wakes the clock keeper early (registered by ClockKeeper.run); null when no clock keeper runs. */
 let clockKeeperWake: ((delayMs: number) => void) | null = null;
+/**
+ * INV-045 (inv045-catchup.ts): who is catching a market up right now. Two catch-up txs for the same market that both land
+ * over-crank it: the later one's surplus crank answers Custom(22) and reverts its whole tx (for a push tx: the push). So the
+ * pusher does not send its own catch-up while a clock-keeper catch-up of that market is in flight (it defers the push one
+ * cycle), and the clock keeper skips a market whose push tx carries catch-up cranks in flight.
+ */
+export const CATCHUP_IN_FLIGHT_MS = 2_500;
+const clockCatchupSentAt = new Map<string, number>();
+const pushCatchupSentAt = new Map<string, number>();
+export function noteClockCatchupSent(marketAddress: string, nowMs: number = Date.now()): void {
+  clockCatchupSentAt.set(marketAddress, nowMs);
+}
+export function clockCatchupInFlight(marketAddress: string, nowMs: number = Date.now(), withinMs: number = CATCHUP_IN_FLIGHT_MS): boolean {
+  const t = clockCatchupSentAt.get(marketAddress);
+  return t !== undefined && nowMs - t < withinMs;
+}
+export function notePushCatchupSent(marketAddress: string, nowMs: number = Date.now()): void {
+  pushCatchupSentAt.set(marketAddress, nowMs);
+}
+export function pushCatchupInFlight(marketAddress: string, nowMs: number = Date.now(), withinMs: number = CATCHUP_IN_FLIGHT_MS): boolean {
+  const t = pushCatchupSentAt.get(marketAddress);
+  return t !== undefined && nowMs - t < withinMs;
+}
+/** True while a ClockKeeper loop is running (it registered its wake hook). */
+export function clockKeeperRunning(): boolean {
+  return clockKeeperWake !== null;
+}
 
 /** Install (or clear, with null) the commit-on-push config. Called once at boot. */
 export function setCommitCrankConfig(cfg: CommitCrankConfig | null): void {
@@ -120,6 +148,8 @@ export function resetCommitCrankState(): void {
   lastLandedSameSlot.clear();
   lastSentCommitMark.clear();
   clockKeeperWake = null;
+  clockCatchupSentAt.clear();
+  pushCatchupSentAt.clear();
 }
 
 /**
@@ -224,6 +254,16 @@ export function commitPortfolioFor(marketAddress: string, assetIndex: number, no
 }
 
 /**
+ * INV-045: the flat anchor to crank `marketAddress` with BEFORE a push that would otherwise be refused, or null (no config,
+ * no anchor, asset != 0: the anchor's observation hint names asset 0). Unlike {@link commitPortfolioFor} it needs neither
+ * KEEPER_COMMIT_ON_PUSH nor a cooled-down-free market: without these cranks the push is refused, so they are not optional.
+ */
+export function catchupAnchorFor(marketAddress: string, assetIndex: number): PublicKey | null {
+  if (!active || assetIndex !== 0) return null;
+  return active.anchors.get(marketAddress) ?? null;
+}
+
+/**
  * The program refused this market's commit crank in preflight: push without it until the cooldown ends. The cooldown is short
  * and grows per market on repeats (15 s, 30 s, ... up to KEEPER_COMMIT_COOLDOWN_MS, default 300 s) and resets after a clean
  * commit: a rare refusal (devnet 9 Dec: Custom(14) about 1 in 500 pushes) costs one heartbeat, not five minutes. The refusal
@@ -297,11 +337,17 @@ export function buildCommitCrankIx(keeper: PublicKey, market: PublicKey, anchor:
  * ([ComputeBudget, push_0..push_{n-1}, crank_0..crank_{m-1}, (priority fee)]). null when the failing instruction is
  * not a commit crank.
  */
-export function failingCommitCrank(simErr: unknown, pushes: number, crankMarkets: ReadonlyArray<string>): string | null {
+export function failingCommitCrank(
+  simErr: unknown,
+  pushes: number,
+  crankMarkets: ReadonlyArray<string>,
+  /** INV-045: index of the first push (1 + catch-up cranks before it; 1 when there are none). */
+  lead = 1,
+): string | null {
   if (typeof simErr !== "object" || simErr === null) return null;
   const ie = (simErr as { InstructionError?: unknown }).InstructionError;
   if (!Array.isArray(ie) || typeof ie[0] !== "number") return null;
-  const k = ie[0] - 1 - pushes;
+  const k = ie[0] - lead - pushes;
   return k >= 0 && k < crankMarkets.length ? crankMarkets[k] : null;
 }
 
@@ -535,7 +581,8 @@ export class ClockKeeper {
         backoffUntil: r.backoffUntilMs > this.now() ? new Date(r.backoffUntilMs).toISOString() : null,
       };
       alerts.push(...lagAlerts(entry.label, v, readSlot, this.cfg));
-      if (n > 0 && this.now() >= r.backoffUntilMs) due.push({ entry, v, n, lag: clockLagSlots(v, readSlot), maxDt: v.maxAccrualDtSlots });
+      // INV-045: a push tx of ours with catch-up cranks for this market is in flight; a second catch-up would over-crank it.
+      if (n > 0 && this.now() >= r.backoffUntilMs && !pushCatchupInFlight(entry.marketAddress, this.now())) due.push({ entry, v, n, lag: clockLagSlots(v, readSlot), maxDt: v.maxAccrualDtSlots });
     });
     if (this.d.sink) await this.d.sink.reconcile("commit-crank", alerts);
     if (due.length === 0) return;
@@ -611,6 +658,7 @@ export class ClockKeeper {
         return true;
       }
       await this.d.conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 2 });
+      noteClockCatchupSent(marketAddress, this.now());
       r.backoffMs = 0;
       r.backoffUntilMs = 0;
       this.stats.catchupTxs++;
@@ -748,6 +796,8 @@ export class ClockKeeper {
       anchors: this.cfg.anchors.size,
       thresholds: { commitLagAlertSlots: Number(this.cfg.commitLagAlertSlots), clockLagAlertSlots: Number(this.cfg.clockLagAlertSlots), catchupSlots: Number(this.cfg.catchupSlots) },
       commit: { ...commitStats, cooldowns: [...cooldownUntil.keys()].filter((m) => (cooldownUntil.get(m) ?? 0) > this.now()) },
+      /** INV-045: catch-up cranks before pushes, deferred pushes, reclassified Custom(19)s (inv045-catchup.ts). */
+      inv045: { ...inv045Stats },
       ...this.stats,
       markets,
     };
