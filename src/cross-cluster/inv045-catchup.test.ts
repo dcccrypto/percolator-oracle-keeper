@@ -21,7 +21,12 @@ import {
   maxPushCatchupCranks,
   type Inv045View,
 } from "./inv045-catchup.ts";
+import * as c045 from "./inv045-catchup.ts";
 import { parseFailingPush, planInv045Catchup } from "./auth-mark-pusher.ts";
+// Round-2-only exports are read through namespaces, so this file still loads on round 1 (418e5513) and fails there by test.
+import * as pusher from "./auth-mark-pusher.ts";
+import { bindObservationRegistry, observationAssetsFor } from "./multi-asset.ts";
+import type { MarketEntry } from "./registry.ts";
 import {
   catchupAnchorFor,
   ClockKeeper,
@@ -88,24 +93,37 @@ describe("inv045Refuses (the program predicate)", () => {
     assert.equal(inv045RefusesAfterCranks(v, 51n, 1750n, 4), false, "the cranks run at the landing slot: 4 reach 1600, the push may land up to 1750");
     assert.equal(inv045RefusesAfterCranks(v, 51n, 1751n, 4), true, "not later");
   });
-  it("catch-up cranks leave at most window - slack of lag at the read slot: k = ceil(max(0, lag - (window - slack)) / window), >= 1", () => {
-    const v = view(); // window 150, slack 16 -> residual 134
-    assert.equal(inv045CatchupCranks(v, 1000n + 135n, 16n), 1, "lag 135: one crank leaves 0 (< 134)");
-    assert.equal(inv045CatchupCranks(v, 1000n + 134n + 150n, 16n), 1, "lag 284: one crank leaves exactly 134");
-    assert.equal(inv045CatchupCranks(v, 1000n + 134n + 151n, 16n), 2, "lag 285: one crank would leave 135");
-    assert.equal(inv045CatchupCranks(v, 1451n, 16n), 3, "lag 451: ceil(317 / 150)");
-    assert.equal(inv045CatchupCranks(v, 1000n, 16n), 1, "at least one");
-    for (const lag of [135n, 284n, 285n, 451n, 3884n]) {
-      const k = inv045CatchupCranks(v, 1000n + lag, 16n);
-      const residual = lag - BigInt(k) * 150n;
-      assert.ok(residual <= 134n, `lag ${lag}: residual ${residual} <= window - slack`);
-      assert.ok(k === 1 || lag - BigInt(k - 1) * 150n > 134n, `lag ${lag}: one crank fewer would not do (no surplus crank)`);
-      assert.equal(inv045RefusesAfterCranks(v, 51n, 1000n + lag + 16n, k), false, `lag ${lag}: accepted landing slack slots after the read`);
+  // Round 2 (deliberate change): the cranks are the wrapper's catch-up crank (no-op at the clock, never Custom 22), so the count
+  // now COVERS the slack instead of leaving `window - slack` of residual at the read: k = ceil(max(0, lag + slack - window) / window).
+  // Same properties kept: at least one, minimal (one fewer would not cover the slack), and accepted landing `slack` slots after
+  // the read; stricter: accepted at EVERY delay 0..slack (round 1 checked delay == slack only) and inv045CoverSlots agrees.
+  it("catch-up cranks cover a landing up to slack slots after the read: k = ceil(max(0, lag + slack - window) / window), >= 1, minimal", () => {
+    const v = view(); // window 150, slack 24
+    const S = 24n;
+    assert.equal(inv045CatchupCranks(v, 1000n + 127n, S), 1, "lag 127: 127 + 24 = 151 > 150, one crank");
+    assert.equal(inv045CatchupCranks(v, 1000n + 276n, S), 1, "lag 276: reach 300, one crank covers it exactly");
+    assert.equal(inv045CatchupCranks(v, 1000n + 277n, S), 2, "lag 277: reach 301, one crank would leave 151 at +24");
+    assert.equal(inv045CatchupCranks(v, 1451n, S), 3, "lag 451: ceil(325 / 150)");
+    assert.equal(inv045CatchupCranks(v, 1000n, S), 1, "at least one");
+    for (const lag of [127n, 276n, 277n, 451n, 3876n, 3884n]) {
+      const k = inv045CatchupCranks(v, 1000n + lag, S);
+      for (let d = 0n; d <= S; d++) {
+        assert.equal(inv045RefusesAfterCranks(v, 51n, 1000n + lag + d, k), false, `lag ${lag}: ${k} cranks accepted landing +${d}`);
+      }
+      assert.ok(k === 1 || inv045RefusesAfterCranks(v, 51n, 1000n + lag + S, k - 1), `lag ${lag}: one crank fewer would not cover the slack`);
+      const cover = c045.inv045CoverSlots(v, 1000n + lag, k);
+      assert.ok(cover >= S, `lag ${lag}: cover ${cover} >= slack`);
+      assert.ok(k === 1 || c045.inv045CoverSlots(v, 1000n + lag, k - 1) < S, `lag ${lag}: k - 1 cranks cover less than the slack`);
+      // cover is exact: accepted at +cover, refused at +cover + 1
+      assert.equal(inv045RefusesAfterCranks(v, 51n, 1000n + lag + cover, k), false);
+      assert.equal(inv045RefusesAfterCranks(v, 51n, 1000n + lag + cover + 1n, k), true);
     }
-    assert.equal(inv045CatchupCranks(view({ maxAccrualDtSlots: 10n }), 1095n, 16n), 10, "window 10 <= slack 16: crank to the clock, ceil(95 / 10)");
-    assert.equal(inv045CatchupCranks(view({ maxAccrualDtSlots: 16n }), 1095n, 16n), 6, "window == slack: to the clock, ceil(95 / 16)");
-    assert.equal(inv045CatchupCranks(view({ maxAccrualDtSlots: 0n }), 1010n, 16n), 10, "a zero window is treated as 1 (never divides by 0)");
-    assert.equal(inv045CatchupCranks(v, 1451n, 0n), 3, "slack 0: residual = window, ceil(301 / 150)");
+    // window <= slack: round 1 cranked exactly to the clock at the read (10 for window 10); round 2 adds the surplus that covers
+    // the slack (a surplus catch-up crank is a no-op when the tx lands sooner).
+    assert.equal(inv045CatchupCranks(view({ maxAccrualDtSlots: 10n }), 1095n, S), 11, "window 10, lag 95: ceil(109 / 10)");
+    assert.equal(inv045CatchupCranks(view({ maxAccrualDtSlots: 16n }), 1095n, S), 7, "window 16, lag 95: ceil(103 / 16)");
+    assert.equal(inv045CatchupCranks(view({ maxAccrualDtSlots: 0n }), 1010n, S), 33, "a zero window is treated as 1 (never divides by 0): 10 + 24 - 1");
+    assert.equal(inv045CatchupCranks(v, 1451n, 0n), 3, "slack 0: the exact rule, ceil(301 / 150)");
   });
   it("the read-time decision adds the landing slack", () => {
     const v = view();
@@ -113,22 +131,30 @@ describe("inv045Refuses (the program predicate)", () => {
     assert.equal(inv045NeedsCatchup(v, 51n, 1135n, 16n), true);
     assert.equal(inv045NeedsCatchup(v, 51n, 1150n, 0n), false);
   });
-  it("KEEPER_INV045_SLACK_SLOTS: default 16, digits only, capped", () => {
-    assert.equal(INV045_DEFAULT_SLACK_SLOTS, 16n);
-    assert.equal(inv045SlackSlots({}), 16n);
+  // Round 2 (deliberate change): default 16 -> 24 slots (covers a landing up to 24 slots late); parsing unchanged.
+  it("KEEPER_INV045_SLACK_SLOTS: default 24, digits only, capped", () => {
+    assert.equal(INV045_DEFAULT_SLACK_SLOTS, 24n);
+    assert.equal(inv045SlackSlots({}), 24n);
     assert.equal(inv045SlackSlots({ KEEPER_INV045_SLACK_SLOTS: "0" }), 0n);
     assert.equal(inv045SlackSlots({ KEEPER_INV045_SLACK_SLOTS: "40" }), 40n);
-    assert.equal(inv045SlackSlots({ KEEPER_INV045_SLACK_SLOTS: "-3" }), 16n);
-    assert.equal(inv045SlackSlots({ KEEPER_INV045_SLACK_SLOTS: "x" }), 16n);
+    assert.equal(inv045SlackSlots({ KEEPER_INV045_SLACK_SLOTS: "-3" }), 24n);
+    assert.equal(inv045SlackSlots({ KEEPER_INV045_SLACK_SLOTS: "x" }), 24n);
     assert.equal(inv045SlackSlots({ KEEPER_INV045_SLACK_SLOTS: "99999999" }), 10_000n);
   });
 });
 
 describe("crank budget and instruction-index attribution", () => {
-  it("one push tx carries 25 catch-up cranks with its commit crank, 26 without (1.4M CU, 200k push, 60k commit, 45k each)", () => {
-    assert.equal(maxPushCatchupCranks(200_000, 60_000, true), 25);
-    assert.equal(maxPushCatchupCranks(200_000, 60_000, false), 26);
-    assert.ok(200_000 + 60_000 + 25 * 45_000 <= 1_400_000 && 200_000 + 60_000 + 26 * 45_000 > 1_400_000);
+  // Round 2b (deliberate change): a catch-up crank reserves INV045_CATCHUP_CRANK_CU 20k (LiteSVM: 15,435), not 45k, so one tx
+  // carries MAX_CATCHUP_CRANKS (40) with or without the commit crank; the commit reservation is still visible at 5 hints (16 / 17).
+  it("one push tx carries 40 catch-up cranks (the MAX_CATCHUP_CRANKS cap) with or without its commit crank (1.4M CU, 200k push, 60k commit, 20k each)", () => {
+    assert.equal(c045.INV045_CATCHUP_CRANK_CU, 20_000);
+    assert.equal(maxPushCatchupCranks(200_000, 60_000, true), 40, "min(40, floor(1.14M / 20k) = 57)");
+    assert.equal(maxPushCatchupCranks(200_000, 60_000, false), 40, "min(40, floor(1.2M / 20k) = 60)");
+    assert.ok(200_000 + 60_000 + 40 * 20_000 <= 1_400_000);
+    assert.equal(maxPushCatchupCranks(200_000, 60_000, true, 5), 16, "5 hints, commit reserved: floor(1.14M / 68k)");
+    assert.equal(maxPushCatchupCranks(200_000, 60_000, false, 5), 17, "5 hints, no commit: floor(1.2M / 68k)");
+    assert.equal(maxPushCatchupCranks(0, 0, false), 40, "catch-up-only tx, 1 hint");
+    assert.equal(maxPushCatchupCranks(0, 0, false, 5), 20, "catch-up-only tx, 5 hints: floor(1.4M / 68k)");
   });
   it("layout [CB, c1..cN, push, commit]: catch-up cranks are 1..N, the push N+1, the commit N+2", () => {
     const at = (i: number) => ({ InstructionError: [i, { Custom: 19 }] });
@@ -149,38 +175,89 @@ describe("crank budget and instruction-index attribution", () => {
 });
 
 describe("planInv045Catchup", () => {
-  beforeEach(() => resetCommitCrankState());
+  beforeEach(() => {
+    resetCommitCrankState();
+    (pusher as { resetInv045PusherState?: () => void }).resetInv045PusherState?.();
+  });
   const m = pk();
   const p = { marketAddress: m.toBase58(), assetIndex: 0 };
 
-  it("none / catchup / defer (no-anchor, multi-asset, asset != 0, in-flight, backlog)", () => {
+  // Round 2 (deliberate changes): a multi-asset row and asset != 0 are now planned (the catch-up crank carries every hint of the
+  // row); a wrapper that refused the catch-up flag defers as "catchup-unsupported". Round 2b: one push tx carries 40; beyond that
+  // the capped push goes only when it still covers the FULL slack (inv045RequiredCover; the 8-slot relaxation right after a
+  // catch-up-only tx is tested in inv045-crank-before-push.test.ts), else it is a backlog.
+  // Kept: undecoded / no catch-up needed -> none; no anchor for the market -> no-anchor; in-flight (clock keeper or our own).
+  it("none / catchup / defer (no-anchor, in-flight, backlog, catchup-unsupported); multi-asset and asset != 0 are planned", () => {
+    pusher.noteCatchupUnsupported(0); // clear a flag left by another test (expires at 10 min after epoch)
     const v = view();
     const anchor = pk();
+    const S = 24n;
     setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), anchor]])));
-    assert.deepEqual(planInv045Catchup(p, undefined, 51n, 5000n, 16n), { kind: "none" }, "undecoded layout: as before");
-    assert.deepEqual(planInv045Catchup(p, v, 51n, 1100n, 16n), { kind: "none" });
-    assert.deepEqual(planInv045Catchup(p, v, 51n, 1451n, 16n), { kind: "catchup", catchup: { anchor, cranks: 3 } });
+    assert.deepEqual(planInv045Catchup(p, undefined, 51n, 5000n, S), { kind: "none" }, "undecoded layout: as before");
+    assert.deepEqual(planInv045Catchup(p, v, 51n, 1126n, S), { kind: "none" }, "lag 126 + slack 24 = window");
+    assert.deepEqual(planInv045Catchup(p, v, 51n, 1451n, S), { kind: "catchup", catchup: { anchor, cranks: 3 } });
     const reason = (x: ReturnType<typeof planInv045Catchup>) => (x.kind === "defer" ? x.reason : x.kind);
-    assert.equal(reason(planInv045Catchup({ ...p, multi: true }, v, 51n, 1451n, 16n)), "no-anchor");
-    assert.equal(reason(planInv045Catchup({ ...p, assetIndex: 1 }, v, 51n, 1451n, 16n)), "no-anchor");
-    assert.equal(reason(planInv045Catchup({ marketAddress: pk().toBase58(), assetIndex: 0 }, v, 51n, 1451n, 16n)), "no-anchor");
-    assert.equal(reason(planInv045Catchup(p, v, 51n, 1000n + 134n + 25n * 150n, 16n)), "catchup", "25 cranks fit next to the push and its commit");
-    assert.equal(reason(planInv045Catchup(p, v, 51n, 1000n + 134n + 25n * 150n + 1n, 16n)), "backlog", "26 do not (the commit crank is always reserved)");
+    const cranks = (x: ReturnType<typeof planInv045Catchup>) => (x.kind === "catchup" ? x.catchup.cranks : -1);
+    assert.deepEqual(planInv045Catchup({ ...p, multi: true }, v, 51n, 1451n, S), { kind: "catchup", catchup: { anchor, cranks: 3 } }, "multi-asset row: planned (round 2)");
+    assert.deepEqual(planInv045Catchup({ ...p, assetIndex: 1 }, v, 51n, 1451n, S), { kind: "catchup", catchup: { anchor, cranks: 3 } }, "asset 1: planned (round 2)");
+    assert.equal(reason(planInv045Catchup({ marketAddress: pk().toBase58(), assetIndex: 0 }, v, 51n, 1451n, S)), "no-anchor");
+    // one push tx carries 40 (round 2b): lag 6126 wants exactly 40 and covers the slack; lag 6127 wants 41, 40 cover 23 < 24
+    assert.equal(cranks(planInv045Catchup(p, v, 51n, 1000n + 6126n, S)), 40, "wants 40: all of them");
+    assert.equal(c045.inv045CoverSlots(v, 1000n + 6126n, 40), 24n);
+    assert.equal(reason(planInv045Catchup(p, v, 51n, 1000n + 6127n, S)), "backlog", "wants 41: 40 cover 23 < the 24-slot slack: backlog");
+    assert.equal(c045.inv045CoverSlots(v, 1000n + 6127n, 40), 23n);
+    assert.equal(c045.INV045_MIN_COVER_SLOTS, 8n);
+    assert.equal(pusher.inv045RequiredCover(m.toBase58(), S), S, "no catch-up-only tx sent: the full slack");
+    assert.equal(pusher.inv045RequiredCover(m.toBase58(), 4n), 4n, "a slack below 8 is its own requirement");
     const now = 1_000_000;
     noteClockCatchupSent(m.toBase58(), now);
-    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, 16n, now + 1_000)), "in-flight", "the clock keeper is catching it up");
-    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, 16n, now + 3_000)), "catchup", "its catch-up has had time to land");
+    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, S, now + 1_000)), "in-flight", "the clock keeper is catching it up");
+    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, S, now + 3_000)), "catchup", "its catch-up has had time to land");
     resetCommitCrankState();
     setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), anchor]])));
     notePushCatchupSent(m.toBase58(), now);
-    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, 16n, now + 1_000)), "in-flight", "our own catch-up push is in flight");
+    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, S, now + 1_000)), "in-flight", "our own catch-up push is in flight");
+    // a wrapper that refused the catch-up flag: deferred (the push then goes alone on a validated preflight) for 10 min
+    resetCommitCrankState();
+    setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), anchor]])));
+    const t0 = 5_000_000_000;
+    pusher.noteCatchupUnsupported(t0);
+    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, S, t0 + 1_000)), "catchup-unsupported");
+    assert.deepEqual(planInv045Catchup(p, v, 51n, 1100n, S, t0 + 1_000), { kind: "none" }, "a push needing no catch-up is unaffected");
+    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, S, t0 + 10 * 60_000 + 1)), "catchup", "rechecked after 10 min");
+    pusher.noteCatchupUnsupported(0);
   });
 
-  it("the catch-up anchor does not need KEEPER_COMMIT_ON_PUSH and ignores the commit cooldown", () => {
+  // Round 2b (deliberate change): 20k + 4 x 12k = 68k per 5-hint catch-up crank, so 16 per push tx (was 12 at 93k); the capped
+  // push needs the full slack (was 8 slots).
+  it("round 2: with a 5-asset row bound, one push tx carries 16 catch-up cranks (68k CU each), and the planner caps at that", () => {
+    const M2XHS = "2xhsLP9NLkUMMsCsyzkHM9R1zsVU2V2vDo6v9WuPBzVw";
+    const additions = JSON.parse(readFileSync(join(here, "..", "..", "registry-additions-v22-multiasset.json"), "utf8")) as { markets: MarketEntry[] };
+    bindObservationRegistry(() => additions.markets.filter((x) => x.marketAddress === M2XHS));
+    try {
+      assert.deepEqual([...observationAssetsFor(M2XHS)], [0, 1, 2, 3, 4]);
+      assert.equal(maxPushCatchupCranks(200_000, 60_000, true, 5), 16, "1.14M / (20k + 4 x 12k)");
+      const anchor = pk();
+      setCommitCrankConfig(cfgOf(new Map([[M2XHS, anchor]])));
+      const v = view();
+      const q = { marketAddress: M2XHS, assetIndex: 1, multi: true };
+      // lag 2526 wants 16 (covers 24); lag 2527 wants 17 and 16 cover 23 < 24: backlog
+      assert.deepEqual(planInv045Catchup(q, v, 51n, 1000n + 2526n, 24n), { kind: "catchup", catchup: { anchor, cranks: 16 } });
+      const b = planInv045Catchup(q, v, 51n, 1000n + 2527n, 24n);
+      assert.equal(b.kind === "defer" ? b.reason : b.kind, "backlog");
+    } finally {
+      bindObservationRegistry(null);
+    }
+  });
+
+  // Round 2 (deliberate change): any asset index has the anchor (the catch-up crank carries every hint of the row); round 1
+  // returned null for asset != 0. Kept: needs neither KEEPER_COMMIT_ON_PUSH nor a non-cooled-down market; no config -> null.
+  it("the catch-up anchor does not need KEEPER_COMMIT_ON_PUSH, ignores the commit cooldown, and serves any asset index", () => {
     const anchor = pk();
     setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), anchor]]), { commitOnPush: false }));
     assert.ok(catchupAnchorFor(m.toBase58(), 0)?.equals(anchor));
-    assert.equal(catchupAnchorFor(m.toBase58(), 1), null);
+    assert.ok(catchupAnchorFor(m.toBase58(), 1)?.equals(anchor), "asset 1: the same anchor (round 2)");
+    assert.equal(catchupAnchorFor(pk().toBase58(), 0), null, "a market without an anchor");
     setCommitCrankConfig(null);
     assert.equal(catchupAnchorFor(m.toBase58(), 0), null);
   });

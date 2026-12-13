@@ -22,7 +22,7 @@
  * Pure (no RPC); the pusher owns the state and the sends.
  */
 import { detectLayout, engineSlotBase } from "./market-layout.ts";
-import { decodeMarketRefreshState, CATCHUP_CRANK_CU, MAX_CATCHUP_CRANKS, MAX_TX_CU } from "./positioned-refresh.ts";
+import { decodeMarketRefreshState, MAX_CATCHUP_CRANKS, MAX_TX_CU } from "./positioned-refresh.ts";
 import { EXTRA_HINT_CATCHUP_CU } from "./multi-asset.ts";
 
 /** What the INV-045 rule reads from one asset of a market account. */
@@ -74,10 +74,19 @@ export const INV045_DEFAULT_SLACK_SLOTS = 24n;
 export const CRANK_FLAG_CATCHUP = 1;
 
 /**
- * A catch-up tx is still sent with fewer cranks than the slack asks for (CU / size cap) while it covers at least this many slots
- * of landing delay; below that it is a backlog (a catch-up-only tx first).
+ * A push tx whose cranks (CU / size capped) cover less than the slack is not sent: a catch-up-only tx goes first (backlog). Only
+ * right after such a catch-up-only tx (INV045_CATCHUP_ONLY_RECENT_MS) is a push that covers at least this many slots sent anyway,
+ * so a market whose read lag stays above the cap cannot loop on catch-up-only txs.
  */
 export const INV045_MIN_COVER_SLOTS = 8n;
+export const INV045_CATCHUP_ONLY_RECENT_MS = 30_000;
+
+/**
+ * CU reserved per catch-up crank (single hint). LiteSVM on prog#848 cd3ffc42 (inv045_catchup_crank.rs): 15,435 CU for one lagging
+ * catch-up crank, 25 catch-up cranks + push + commit 403,705-412,725, 31 catch-up cranks alone 468,621. The plain observation crank
+ * keeps CATCHUP_CRANK_CU (45k): it may run the portfolio step.
+ */
+export const INV045_CATCHUP_CRANK_CU = 20_000;
 
 /** KEEPER_INV045_SLACK_SLOTS: slots between the read and the landing the decision allows for (default 24, 0 = none). */
 export function inv045SlackSlots(env: NodeJS.ProcessEnv = process.env): bigint {
@@ -129,11 +138,12 @@ export function inv045CoverSlots(v: Inv045View, readSlot: bigint, cranks: number
 
 /**
  * Most catch-up cranks one push tx carries next to its push (`pushCu`) and, when `withCommit`, its commit crank (`commitCu`):
- * the 1.4M CU cap minus those reservations, at CATCHUP_CRANK_CU per crank (200k + 60k reserved -> 25 cranks; push only -> 26).
+ * the 1.4M CU cap minus those reservations, at INV045_CATCHUP_CRANK_CU per crank (+ EXTRA_HINT_CATCHUP_CU per extra hint), at most
+ * MAX_CATCHUP_CRANKS (40). The tx size (1232 B) is checked by the caller.
  */
 export function maxPushCatchupCranks(pushCu: number, commitCu: number, withCommit: boolean, hints: number = 1): number {
   const room = MAX_TX_CU - pushCu - (withCommit ? commitCu : 0);
-  const per = CATCHUP_CRANK_CU + Math.max(0, hints - 1) * EXTRA_HINT_CATCHUP_CU;
+  const per = INV045_CATCHUP_CRANK_CU + Math.max(0, hints - 1) * EXTRA_HINT_CATCHUP_CU;
   return Math.max(0, Math.min(MAX_CATCHUP_CRANKS, Math.floor(room / per)));
 }
 
