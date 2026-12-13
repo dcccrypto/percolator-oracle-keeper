@@ -60,8 +60,16 @@ interface AssetModel {
 }
 
 /** The program rule over one tx's instructions at `clock` (a copy of each market's state; the bank is not mutated). */
-function runModel(ixs: TransactionInstruction[], states: Map<string, AssetModel>, clock: bigint, mark: bigint, inv045Rule = true): unknown {
+function runModel(
+  ixs: TransactionInstruction[],
+  states: Map<string, AssetModel>,
+  clock: bigint,
+  mark: bigint,
+  inv045Rule = true,
+  out?: Map<string, AssetModel>,
+): unknown {
   const st = new Map([...states].map(([k, v]) => [k, { ...v }]));
+  if (out) for (const [k, v] of st) out.set(k, v);
   for (let i = 0; i < ixs.length; i++) {
     const ix = ixs[i];
     if (!ix.programId.equals(WRAPPER_PROGRAM_ID)) continue;
@@ -169,7 +177,7 @@ const cuLimit = (raw: Buffer) => {
   return cb.data.readUInt32LE(1);
 };
 /** The model run on what was SENT, at a landing slot later than the read. */
-const acceptedAt = (raw: Buffer, data: Uint8Array, m: PublicKey, clock: bigint, mark = NEW_MARK) => {
+const acceptedAt = (raw: Buffer, data: Uint8Array, m: PublicKey, clock: bigint, mark = NEW_MARK, out?: Map<string, AssetModel>) => {
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const t = dv.getBigUint64(OFF.target, true);
   const st: AssetModel = {
@@ -179,7 +187,7 @@ const acceptedAt = (raw: Buffer, data: Uint8Array, m: PublicKey, clock: bigint, 
     markEwma: t,
     exposed: dv.getBigUint64(OFF.oiLong, true) !== 0n,
   };
-  return runModel(Transaction.from(raw).instructions, new Map([[m.toBase58(), st]]), clock, mark);
+  return runModel(Transaction.from(raw).instructions, new Map([[m.toBase58(), st]]), clock, mark, true, out);
 };
 
 describe("INV-045: crank before a changed push on an exposed asset more than one window behind", () => {
@@ -196,52 +204,64 @@ describe("INV-045: crank before a changed push on an exposed asset more than one
     setClockKeeperWakeForTests(null);
   });
 
-  it("(a) lag > window: [ComputeBudget, ceil(lag/window) catch-up cranks, push, commit crank], accepted at a later landing slot", async () => {
+  it("(a) lag > window: [ComputeBudget, k catch-up cranks (residual <= window - slack), push, commit crank]; the mark takes effect in the push slot", async () => {
     const m = pk();
     const anchor = pk();
     const keeper = Keypair.generate();
     setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), anchor]])));
     const data = market();
-    const nowSlot = S0 + 1234n; // 1234 slots behind, window 500 -> 3 cranks
+    const nowSlot = S0 + 1234n; // 1234 behind, window 500, slack 16: ceil((1234 - 484) / 500) = 2 cranks leave 234
     const f = rpc({ accounts: () => data, bank: () => nowSlot });
     const res = await pushAuthMarkBatch(f.conn as never, keeper, [input(m)], nowSlot, BLOCKHASH, false);
     assert.deepEqual(res.pushedMarkets, [m.toBase58()]);
     assert.equal(f.sent.length, 1);
     const raw = f.sent[0];
-    assert.equal(sentShape(raw), "CCCPC", "3 catch-up cranks, the push, then its commit crank");
+    assert.equal(sentShape(raw), "CCPC", "2 catch-up cranks, the push, then its commit crank");
     const tx = Transaction.from(raw);
     assert.ok(tx.instructions[0].programId.equals(ComputeBudgetProgram.programId), "ix 0 is still ComputeBudget");
     const want = buildCommitCrankIx(keeper.publicKey, m, anchor);
     const wrapper = tx.instructions.filter((i) => i.programId.equals(WRAPPER_PROGRAM_ID));
-    for (const c of [wrapper[0], wrapper[1], wrapper[2], wrapper[4]]) {
+    for (const c of [wrapper[0], wrapper[1], wrapper[3]]) {
       assert.equal(Buffer.from(c.data).toString("hex"), Buffer.from(want.data).toString("hex"), "observation crank on the anchor");
       assert.deepEqual(c.keys.map((k) => k.pubkey.toBase58()), want.keys.map((k) => k.pubkey.toBase58()));
     }
-    assert.equal(cuLimit(raw), 200_000 + 60_000 + 3 * 45_000, "CU: push + commit + 3 catch-up cranks");
-    for (const landing of [nowSlot, nowSlot + 20n, nowSlot + WINDOW]) {
-      assert.equal(acceptedAt(raw, data, m, landing), null, `accepted landing at +${landing - nowSlot}`);
+    assert.equal(cuLimit(raw), 200_000 + 60_000 + 2 * 45_000, "CU: push + commit + 2 catch-up cranks");
+    // accepted landing up to 266 slots after the read (>= the 16-slot slack); the commit crank then applies the pushed mark
+    // to the residual lag IN THE PUSH SLOT (staged target = mark, slot_last = landing), which crank-to-clock would not.
+    for (const landing of [nowSlot, nowSlot + 16n, nowSlot + 266n]) {
+      const out = new Map<string, AssetModel>();
+      assert.equal(acceptedAt(raw, data, m, landing, NEW_MARK, out), null, `accepted landing at +${landing - nowSlot}`);
+      assert.equal(out.get(m.toBase58())!.target, NEW_MARK, "the commit crank staged the pushed mark");
+      assert.equal(out.get(m.toBase58())!.slotLast, landing, "and accrued the residual toward it in the push slot");
     }
+    assert.deepEqual(acceptedAt(raw, data, m, nowSlot + 267n), { InstructionError: [3, { Custom: 19 }] }, "not later: the push is ix 3");
     // control: the base layout [push, commit] is refused by the same rule
-    const plain = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 1 }), wrapper[3], wrapper[4]);
+    const plain = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 1 }), wrapper[2], wrapper[3]);
     assert.deepEqual(runModel(plain.instructions, new Map([[m.toBase58(), { slotLast: S0, maxDt: WINDOW, target: TARGET, markEwma: TARGET, exposed: true }]]), nowSlot, NEW_MARK), {
       InstructionError: [1, { Custom: 19 }],
     });
     assert.ok(!getQuarantinedMarkets().includes(m.toBase58()));
   });
 
-  it("(a) HELD push with KEEPER_COMMIT_ON_PUSH off (anchor configured): cranks first, then the HELD push, no commit crank", async () => {
+  it("(a) HELD push with KEEPER_COMMIT_ON_PUSH off (anchor configured): cranks first, the HELD push, and the commit crank anyway", async () => {
     const m = pk();
     setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), pk()]]), { commitOnPush: false }));
     const data = market();
-    const nowSlot = S0 + 1001n; // -> 3 cranks
+    const nowSlot = S0 + 1001n; // ceil((1001 - 484) / 500) = 2 cranks
     const f = rpc({ accounts: () => data, bank: () => nowSlot });
     const res = await pushAuthMarkBatch(f.conn as never, Keypair.generate(), [input(m, NEW_MARK, true)], nowSlot, BLOCKHASH, false);
     assert.deepEqual(res.pushedMarkets, [m.toBase58()]);
-    assert.equal(sentShape(f.sent[0]), "CCCP");
-    const push = Transaction.from(f.sent[0]).instructions.filter((i) => i.programId.equals(WRAPPER_PROGRAM_ID))[3];
+    assert.equal(sentShape(f.sent[0]), "CCPC", "a catch-up tx always ends with the commit crank");
+    const push = Transaction.from(f.sent[0]).instructions.filter((i) => i.programId.equals(WRAPPER_PROGRAM_ID))[2];
     assert.equal(push.data[0], 63);
     assert.equal(push.data.length, 36, "the HELD form (35 B + HELD byte)");
-    assert.equal(cuLimit(f.sent[0]), 200_000 + 3 * 45_000);
+    assert.equal(cuLimit(f.sent[0]), 200_000 + 60_000 + 2 * 45_000);
+    // control: the same market, flag off, within the window: no crank at all (flag-off bytes unchanged)
+    resetCommitCrankState();
+    setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), pk()]]), { commitOnPush: false }));
+    const g = rpc({ accounts: () => data, bank: () => S0 + 10n });
+    await pushAuthMarkBatch(g.conn as never, Keypair.generate(), [input(m, NEW_MARK, true)], S0 + 10n, BLOCKHASH, false);
+    assert.deepEqual(g.sent.map(sentShape), ["P"]);
     assert.equal(acceptedAt(f.sent[0], data, m, nowSlot + 10n), null);
   });
 
@@ -256,14 +276,14 @@ describe("INV-045: crank before a changed push on an exposed asset more than one
       assert.deepEqual(res.pushedMarkets, [m.toBase58()]);
       return f.sent.map(sentShape);
     };
-    assert.deepEqual(await run(market(), S0 + 1234n), ["CCCPC"], "control: exposed, changed, 1234 behind");
+    assert.deepEqual(await run(market(), S0 + 1234n), ["CCPC"], "control: exposed, changed, 1234 behind");
     assert.deepEqual(await run(market(), S0 + WINDOW - 16n), ["PC"], "within the window minus the 16-slot landing slack");
     assert.deepEqual(await run(market(), S0 + 10n), ["PC"], "a few slots behind");
     assert.deepEqual(await run(market({ exposed: false }), S0 + 1234n), ["PC"], "no effective OI: never refused");
     assert.deepEqual(await run(market(), S0 + 1234n, TARGET), ["P"], "same mark as the staged target: never refused (and nothing to commit)");
   });
 
-  it("(b) the landing slack: lag + 16 > window cranks once; KEEPER_INV045_SLACK_SLOTS=0 uses the exact rule (lag > window)", async () => {
+  it("(b) crank-count boundary: lag + 16 > window cranks once; each window more adds one; slack 0 is the exact rule; window <= slack cranks to the clock", async () => {
     const m = pk();
     const once = async (nowSlot: bigint) => {
       resetCommitCrankState();
@@ -274,9 +294,14 @@ describe("INV-045: crank before a changed push on an exposed asset more than one
     };
     assert.equal(await once(S0 + WINDOW - 16n), "PC");
     assert.equal(await once(S0 + WINDOW - 15n), "CPC");
+    assert.equal(await once(S0 + WINDOW - 16n + WINDOW), "CPC", "984 behind: one crank leaves exactly 484");
+    assert.equal(await once(S0 + WINDOW - 15n + WINDOW), "CCPC", "985 behind: one crank would leave 485");
     process.env.KEEPER_INV045_SLACK_SLOTS = "0";
     assert.equal(await once(S0 + WINDOW), "PC", "lag == window is within one window");
-    assert.equal(await once(S0 + WINDOW + 1n), "CCPC", "501 behind: ceil(501 / 500) = 2 cranks reach the clock");
+    assert.equal(await once(S0 + WINDOW + 1n), "CPC", "501 behind: one crank leaves 1");
+    process.env.KEEPER_INV045_SLACK_SLOTS = "600"; // window 500 <= slack: no residual to leave, crank to the clock
+    assert.equal(await once(S0 + 10n), "CPC", "10 behind: at risk under a 600-slot slack, ceil(10 / 500) = 1");
+    assert.equal(await once(S0 + 1234n), "CCCPC", "1234 behind: ceil(1234 / 500) = 3, to the clock");
   });
 
   it("(c) Custom(19) in preflight: INV-045 (lag at the bank slot > window) is retried with catch-up first; within the window it is the sequence race (nonce bump, no crank)", async () => {
@@ -294,7 +319,7 @@ describe("INV-045: crank before a changed push on an exposed asset more than one
       const res = await pushAuthMarkBatch(f.conn as never, Keypair.generate(), [input(m)], nowSlot, BLOCKHASH, false);
       assert.deepEqual(res.pushedMarkets, [m.toBase58()], `cycle ${cycle}: pushed`);
       assert.equal(f.sent.length, before + 1);
-      assert.equal(sentShape(f.sent[f.sent.length - 1]), "CCPC", "ceil(650/500) = 2 cranks before the push, commit after");
+      assert.equal(sentShape(f.sent[f.sent.length - 1]), "CPC", "planned at the bank slot: ceil((650 - 484) / 500) = 1 crank before the push, commit after");
     }
     assert.ok(!getQuarantinedMarkets().includes(m.toBase58()), "never a strike");
     // Sequence-race half: within the window at the bank; the first preflight answers 19 (our own nonce raced), the retry passes.
@@ -320,7 +345,7 @@ describe("INV-045: crank before a changed push on an exposed asset more than one
     assert.deepEqual(new Set(res.pushedMarkets), new Set([m1.toBase58(), m2.toBase58()]));
     const byMarket = new Map(f.sent.map((raw) => [Transaction.from(raw).instructions.filter((i) => i.programId.equals(WRAPPER_PROGRAM_ID) && i.data[0] === 63)[0].keys[1].pubkey.toBase58(), sentShape(raw)]));
     assert.equal(byMarket.get(m2.toBase58()), "P", "healthy market: plain push, batch of one after the split");
-    assert.equal(byMarket.get(m1.toBase58()), "CCP", "ceil(700/500) = 2 cranks, alone");
+    assert.equal(byMarket.get(m1.toBase58()), "CPC", "ceil((700 - 484) / 500) = 1 crank, alone, commit crank even with the flag off");
     assert.ok(!getQuarantinedMarkets().includes(m1.toBase58()));
   });
 
@@ -335,7 +360,7 @@ describe("INV-045: crank before a changed push on an exposed asset more than one
       override: (n) => (n === 1 ? { InstructionError: [2, { Custom: 22 }] } : undefined),
     });
     const res = await pushAuthMarkBatch(f.conn as never, Keypair.generate(), [input(m)], nowSlot, BLOCKHASH, false);
-    assert.equal(f.sims[0], "CCCPC", "the catch-up was planned from the first read");
+    assert.equal(f.sims[0], "CCPC", "the catch-up was planned from the first read");
     assert.equal(f.sims[f.sims.length - 1], "PC", "re-planned: nothing left to catch up");
     assert.deepEqual(res.pushedMarkets, [m.toBase58()]);
     assert.equal(sentShape(f.sent[0]), "PC");
@@ -352,9 +377,9 @@ describe("INV-045: crank before a changed push on an exposed asset more than one
       setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), pk()]])));
       await pushAuthMarkBatch(f.conn as never, keeper, [input(m)], nowSlot, BLOCKHASH, false);
     }
-    assert.deepEqual(f.sent.map(sentShape), ["CCCPC", "CCCPC"]);
-    // tx 1 landed far past the window (slot_last after 3 cranks is S0 + 1500): refused at the push (ix 4); tx 2 at a catch-up crank (ix 2)
-    const landedTooLate = { err: { InstructionError: [4, { Custom: 19 }] }, slot: Number(S0 + 1500n + WINDOW + 1n) };
+    assert.deepEqual(f.sent.map(sentShape), ["CCPC", "CCPC"]);
+    // tx 1 landed far past the window (slot_last after 2 cranks is S0 + 1000): refused at the push (ix 3); tx 2 at a catch-up crank (ix 2)
+    const landedTooLate = { err: { InstructionError: [3, { Custom: 19 }] }, slot: Number(S0 + 1000n + WINDOW + 1n) };
     const raced = { err: { InstructionError: [2, { Custom: 22 }] }, slot: Number(nowSlot + 3n) };
     const statuses: Record<string, unknown> = { sig1: landedTooLate, sig2: raced };
     await reconcilePushOutcomes({ getSignatureStatuses: async (s: string[]) => ({ value: s.map((x) => statuses[x] ?? null) }) } as never, Date.now() + 10_000);
@@ -378,14 +403,14 @@ describe("INV-045: crank before a changed push on an exposed asset more than one
     assert.ok(getSoloMarkets().includes(r.toBase58()));
   });
 
-  it("(d) CU / crank budget: 25 cranks + push + commit fit (<= 1.4M CU, <= 1232 B); 26 wake the clock keeper and are deferred on refusal; push-only fits 26, not 27", async () => {
+  it("(d) CU / crank budget: 25 cranks + push + commit fit (<= 1.4M CU, <= 1232 B), flag on or off; 26 wake the clock keeper and are deferred on refusal", async () => {
     const wakes: number[] = [];
     const m = pk();
     const go = async (cranksNeeded: bigint, commitOnPush: boolean, inv045Rule = true) => {
       resetCommitCrankState();
       setClockKeeperWakeForTests((ms) => wakes.push(ms));
       setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), pk()]]), { commitOnPush }));
-      const nowSlot = S0 + (cranksNeeded - 1n) * WINDOW + 1n; // ceil(lag / 500) = cranksNeeded
+      const nowSlot = S0 + 484n + (cranksNeeded - 1n) * WINDOW + 1n; // ceil((lag - 484) / 500) = cranksNeeded
       const f = rpc({ accounts: () => market(), bank: () => nowSlot, inv045Rule });
       const res = await pushAuthMarkBatch(f.conn as never, Keypair.generate(), [input(m)], nowSlot, BLOCKHASH, false);
       return { f, res, nowSlot };
@@ -404,11 +429,11 @@ describe("INV-045: crank before a changed push on an exposed asset more than one
     assert.deepEqual((b.res as { inv045DeferredMarkets?: string[] }).inv045DeferredMarkets, [m.toBase58()]);
     assert.ok(wakes.includes(0), "the clock keeper is woken to catch the backlog up");
     assert.ok(!getQuarantinedMarkets().includes(m.toBase58()));
-    const c = await go(26n, false);
-    assert.equal(sentShape(c.f.sent[0]), "C".repeat(26) + "P");
-    assert.equal(cuLimit(c.f.sent[0]), 200_000 + 26 * 45_000);
-    const d = await go(27n, false);
-    assert.equal(d.f.sent.length, 0);
+    const c = await go(25n, false);
+    assert.equal(sentShape(c.f.sent[0]), "C".repeat(25) + "PC", "flag off: the same tx, commit crank included");
+    assert.equal(cuLimit(c.f.sent[0]), 200_000 + 60_000 + 25 * 45_000);
+    const d = await go(26n, false);
+    assert.equal(d.f.sent.length, 0, "flag off: the commit crank is reserved too, so 26 do not fit");
     // a wrapper WITHOUT INV-045 accepts the same 26-window push: it is sent (alone), exactly as the base would
     const old = await go(26n, true, false);
     assert.deepEqual(old.f.sent.map(sentShape), ["PC"]);

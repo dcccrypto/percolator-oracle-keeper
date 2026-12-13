@@ -79,17 +79,33 @@ describe("inv045Refuses (the program predicate)", () => {
     assert.equal(inv045Refuses(view({ exposed: false }), 51n, 99_999n), false, "no effective OI");
     assert.equal(inv045Refuses(v, 51n, 999n), false, "clock behind slot_last: checked_sub None -> within");
   });
-  it("after k cranks slot_last is min(slot_last + k x window, clock); ceil(lag / window) cranks always reach the clock", () => {
+  it("after k cranks slot_last is min(slot_last + k x window, clock)", () => {
     const v = view(); // clock 1451: lag 451
     assert.equal(inv045RefusesAfterCranks(v, 51n, 1451n, 0), true);
     assert.equal(inv045RefusesAfterCranks(v, 51n, 1451n, 2), true, "2 cranks leave 151 > 150");
     assert.equal(inv045RefusesAfterCranks(v, 51n, 1451n, 3), false, "3 cranks leave 1");
-    assert.equal(inv045CatchupCranks(v, 1451n), 4, "ceil(451 / 150): to the clock");
     assert.equal(inv045RefusesAfterCranks(v, 51n, 1451n + 150n, 4), false, "still accepted landing one window after the read");
     assert.equal(inv045RefusesAfterCranks(v, 51n, 1750n, 4), false, "the cranks run at the landing slot: 4 reach 1600, the push may land up to 1750");
     assert.equal(inv045RefusesAfterCranks(v, 51n, 1751n, 4), true, "not later");
-    assert.equal(inv045CatchupCranks(v, 1000n), 1, "at least one");
-    assert.equal(inv045CatchupCranks(view({ maxAccrualDtSlots: 0n }), 1010n), 10, "a zero window is treated as 1 (never divides by 0)");
+  });
+  it("catch-up cranks leave at most window - slack of lag at the read slot: k = ceil(max(0, lag - (window - slack)) / window), >= 1", () => {
+    const v = view(); // window 150, slack 16 -> residual 134
+    assert.equal(inv045CatchupCranks(v, 1000n + 135n, 16n), 1, "lag 135: one crank leaves 0 (< 134)");
+    assert.equal(inv045CatchupCranks(v, 1000n + 134n + 150n, 16n), 1, "lag 284: one crank leaves exactly 134");
+    assert.equal(inv045CatchupCranks(v, 1000n + 134n + 151n, 16n), 2, "lag 285: one crank would leave 135");
+    assert.equal(inv045CatchupCranks(v, 1451n, 16n), 3, "lag 451: ceil(317 / 150)");
+    assert.equal(inv045CatchupCranks(v, 1000n, 16n), 1, "at least one");
+    for (const lag of [135n, 284n, 285n, 451n, 3884n]) {
+      const k = inv045CatchupCranks(v, 1000n + lag, 16n);
+      const residual = lag - BigInt(k) * 150n;
+      assert.ok(residual <= 134n, `lag ${lag}: residual ${residual} <= window - slack`);
+      assert.ok(k === 1 || lag - BigInt(k - 1) * 150n > 134n, `lag ${lag}: one crank fewer would not do (no surplus crank)`);
+      assert.equal(inv045RefusesAfterCranks(v, 51n, 1000n + lag + 16n, k), false, `lag ${lag}: accepted landing slack slots after the read`);
+    }
+    assert.equal(inv045CatchupCranks(view({ maxAccrualDtSlots: 10n }), 1095n, 16n), 10, "window 10 <= slack 16: crank to the clock, ceil(95 / 10)");
+    assert.equal(inv045CatchupCranks(view({ maxAccrualDtSlots: 16n }), 1095n, 16n), 6, "window == slack: to the clock, ceil(95 / 16)");
+    assert.equal(inv045CatchupCranks(view({ maxAccrualDtSlots: 0n }), 1010n, 16n), 10, "a zero window is treated as 1 (never divides by 0)");
+    assert.equal(inv045CatchupCranks(v, 1451n, 0n), 3, "slack 0: residual = window, ceil(301 / 150)");
   });
   it("the read-time decision adds the landing slack", () => {
     const v = view();
@@ -141,24 +157,23 @@ describe("planInv045Catchup", () => {
     const v = view();
     const anchor = pk();
     setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), anchor]])));
-    assert.deepEqual(planInv045Catchup(p, undefined, 51n, 5000n, true, 16n), { kind: "none" }, "undecoded layout: as before");
-    assert.deepEqual(planInv045Catchup(p, v, 51n, 1100n, true, 16n), { kind: "none" });
-    assert.deepEqual(planInv045Catchup(p, v, 51n, 1451n, true, 16n), { kind: "catchup", catchup: { anchor, cranks: 4 } });
+    assert.deepEqual(planInv045Catchup(p, undefined, 51n, 5000n, 16n), { kind: "none" }, "undecoded layout: as before");
+    assert.deepEqual(planInv045Catchup(p, v, 51n, 1100n, 16n), { kind: "none" });
+    assert.deepEqual(planInv045Catchup(p, v, 51n, 1451n, 16n), { kind: "catchup", catchup: { anchor, cranks: 3 } });
     const reason = (x: ReturnType<typeof planInv045Catchup>) => (x.kind === "defer" ? x.reason : x.kind);
-    assert.equal(reason(planInv045Catchup({ ...p, multi: true }, v, 51n, 1451n, true, 16n)), "no-anchor");
-    assert.equal(reason(planInv045Catchup({ ...p, assetIndex: 1 }, v, 51n, 1451n, true, 16n)), "no-anchor");
-    assert.equal(reason(planInv045Catchup({ marketAddress: pk().toBase58(), assetIndex: 0 }, v, 51n, 1451n, true, 16n)), "no-anchor");
-    assert.equal(reason(planInv045Catchup(p, v, 51n, 1000n + 25n * 150n, true, 16n)), "catchup", "25 cranks fit with a commit");
-    assert.equal(reason(planInv045Catchup(p, v, 51n, 1000n + 25n * 150n + 1n, true, 16n)), "backlog", "26 do not");
-    assert.equal(reason(planInv045Catchup(p, v, 51n, 1000n + 25n * 150n + 1n, false, 16n)), "catchup", "26 fit without a commit");
+    assert.equal(reason(planInv045Catchup({ ...p, multi: true }, v, 51n, 1451n, 16n)), "no-anchor");
+    assert.equal(reason(planInv045Catchup({ ...p, assetIndex: 1 }, v, 51n, 1451n, 16n)), "no-anchor");
+    assert.equal(reason(planInv045Catchup({ marketAddress: pk().toBase58(), assetIndex: 0 }, v, 51n, 1451n, 16n)), "no-anchor");
+    assert.equal(reason(planInv045Catchup(p, v, 51n, 1000n + 134n + 25n * 150n, 16n)), "catchup", "25 cranks fit next to the push and its commit");
+    assert.equal(reason(planInv045Catchup(p, v, 51n, 1000n + 134n + 25n * 150n + 1n, 16n)), "backlog", "26 do not (the commit crank is always reserved)");
     const now = 1_000_000;
     noteClockCatchupSent(m.toBase58(), now);
-    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, true, 16n, now + 1_000)), "in-flight", "the clock keeper is catching it up");
-    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, true, 16n, now + 3_000)), "catchup", "its catch-up has had time to land");
+    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, 16n, now + 1_000)), "in-flight", "the clock keeper is catching it up");
+    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, 16n, now + 3_000)), "catchup", "its catch-up has had time to land");
     resetCommitCrankState();
     setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), anchor]])));
     notePushCatchupSent(m.toBase58(), now);
-    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, true, 16n, now + 1_000)), "in-flight", "our own catch-up push is in flight");
+    assert.equal(reason(planInv045Catchup(p, v, 51n, 1451n, 16n, now + 1_000)), "in-flight", "our own catch-up push is in flight");
   });
 
   it("the catch-up anchor does not need KEEPER_COMMIT_ON_PUSH and ignores the commit cooldown", () => {
