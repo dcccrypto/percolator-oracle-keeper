@@ -574,11 +574,11 @@ export class RpcFailover {
    * believed (the larger, so the ceiling stays an upper bound); a lone report, or two that disagree, is capped at the
    * configured bound, so no single endpoint can loosen the ceiling. A failed measurement keeps the previous one.
    */
-  private async measureRate(eps: readonly Endpoint[], force = false, recordPrimary = false): Promise<void> {
+  private async measureRate(eps: readonly Endpoint[], force = false, recordPrimary = false, known?: { ep: Endpoint; rate: number | null }): Promise<void> {
     const t = this.now();
     if (!force && this.measuredRate !== null && t - this.rateAt < this.cfg.rateRefreshMs) return;
     this.rateAt = t; // also rate-limits retries when no endpoint answers
-    const rates = (await Promise.all(eps.slice(0, 2).map((e) => this.reportedRate(e, e.idx !== 0 || recordPrimary)))).filter((r): r is number => r !== null);
+    const rates = (await Promise.all(eps.slice(0, 2).map((e) => known !== undefined && known.ep === e ? known.rate : this.reportedRate(e, e.idx !== 0 || recordPrimary)))).filter((r): r is number => r !== null);
     if (rates.length === 0) return;
     const hi = Math.max(...rates);
     const corroborated = rates.length === 2 && hi - Math.min(...rates) <= RATE_AGREEMENT * hi;
@@ -781,7 +781,8 @@ export class RpcFailover {
       // #0's age or observation time; nothing a fallback does may change how #0 is judged.
       const ownFresh = ep.idx === 0 ? await this.blockTimeFresh(ep, slot) : null;
       if (ownFresh === "stale") return false;
-      if (ep.idx === 0 && (ep.ownRateAt === null || this.now() - ep.ownRateAt >= this.cfg.rateRefreshMs)) await this.reportedRate(ep, true);
+      let ownRateNow: { ep: Endpoint; rate: number | null } | undefined;
+      if (ep.idx === 0 && (ep.ownRateAt === null || this.now() - ep.ownRateAt >= this.cfg.rateRefreshMs)) ownRateNow = { ep, rate: await this.reportedRate(ep, true) };
       const answeredAt = ep.idx === 0 ? this.now() : null;
       const peers = await this.peerSlots(ep);
       const agreePeers = peers.filter((p) => Math.abs(p.slot - slot) <= this.cfg.maxSlotLag);
@@ -789,7 +790,7 @@ export class RpcFailover {
       if (agree.length > 0) {
         // D12: #0 is judged by its own block time on the first vet too (above); a fallback that agrees with its slot must not skip that test.
         this.accept(ep, slot, answeredAt ?? undefined);
-        await this.measureRate([ep, agreePeers[0].ep]);
+        await this.measureRate([ep, agreePeers[0].ep], false, false, ownRateNow);
         const hi = Math.max(slot, ...agree);
         if (hi > (this.floorSlot ?? 0)) this.floorSlot = hi; // corroborated by a second genesis-verified endpoint
         this.floorCorroborated = true;
@@ -1184,12 +1185,17 @@ export class RpcFailover {
     const isStatusPoll = /"method"\s*:\s*"(getSignatureStatuses|getSignatureStatus|getTransaction|isBlockhashValid|getBlockHeight)"/.test(body0);
     const isBlockhash = /"method"\s*:\s*"getLatestBlockhash"/.test(body0);
     // D12: what #0 itself answered with a transient 429 on this request (the cooldown it was given, when it ends, its response).
-    let p0Rl: { ms: number; until: number; res: Response } | null = null;
+    let p0Rl: { ms: number; until: number; res: Response | null } | null = null;
     for (let pass = 0; ; pass++) {
     const t0 = this.now();
     // F4: confirmation/status polls follow the endpoint that took the send (a different node may not know the signature yet).
     const first = isStatusPoll && this.pin && t0 < this.pin.until ? this.pin.idx : this.active;
     let order = [this.eps[first], ...this.eps.filter((e) => e.idx !== first)];
+    // D12: a request that FINDS #0 already cooling down from a transient 429 (another request took it) waits for #0's cooldown exactly as the
+    // request that got the 429 does: the decision is #0's alone, taken from #0's state at the start of the pass, before any fallback is tried.
+    if (!this.eps[0].refused && t0 < this.eps[0].downUntil && this.eps[0].downUntil <= this.eps[0].rlUntil && p0Rl === null) {
+      p0Rl = { ms: this.eps[0].downUntil - t0, until: this.eps[0].downUntil, res: null };
+    }
     // D12: a verified #0 that is not cooling down but has an open failure streak (consecutiveFailures > 0: transient errors / 5xx that did not
     // demote it) is consulted first whichever endpoint is `active`. Only a success on #0 ends a streak, so if reads skipped it while a fallback
     // is active, three scattered failures would demote #0 here but not for a lone #0 whose reads keep resetting the streak. (A healthy #0 with
@@ -1225,6 +1231,12 @@ export class RpcFailover {
     for (const ep of order) {
       if (isBlockhash && ep.bhStale && this.now() < ep.bhStaleUntil) {
         staleBlockhash = true;
+        continue;
+      }
+      // D12: a blockhash feeds a push that #0 takes: while #0's own short 429 cooldown can be waited out, a fallback's blockhash (whose value
+      // cannot be judged: a made-up hash with a current slot looks fine, and a push signed with it is dropped) is not used; #0 is retried
+      // after its cooldown first (as a lone #0 would be) and the fallbacks serve only if that retry fails too.
+      if (isBlockhash && pass === 0 && ep.idx !== 0 && p0Rl !== null && p0Rl.ms <= this.cfg.rateLimitWaitMaxMs && this.cfg.rateLimitWaitMaxMs > 0) {
         continue;
       }
       if (!(await this.usable(ep))) continue;
@@ -1334,7 +1346,7 @@ export class RpcFailover {
     if (skippedUnconfirmed && !lastRes) {
       throw new Error(`rpc-degraded: no slot-confirmed ${this.cluster} RPC endpoint available for a write (reads still served)`);
     }
-    if (p0Rl !== null && isWrite) return p0Rl.res; // D12: what a lone #0 returns (web3.js then applies its own 429 retry)
+    if (p0Rl?.res && isWrite) return p0Rl.res; // D12: what a lone #0 returns (web3.js then applies its own 429 retry)
     if (lastRes) return lastRes; // let web3.js apply its own 429 retry; our cooldown makes repeats fail fast
     throw new Error(`rpc-degraded: all ${this.cluster} RPC endpoints are down${lastErr ? ` (last: ${this.scrub(lastErr instanceof Error ? lastErr.message : String(lastErr))})` : ""}`);
     }

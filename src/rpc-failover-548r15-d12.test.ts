@@ -42,6 +42,7 @@ describe("548r15 D12 differential property: fallbacks never change how #0 is jud
       console.log(`failing seeds (first 20): ${failures.slice(0, 20).map((f) => `${f.seed}:${f.diff.kind}`).join(" ")}`);
     }
     assert.equal(failures.length, 0, `${failures.length}/${n} worlds: a fallback changed how #0 was judged (see log above for the shrunk case)`);
+    assert.equal(cuts["other-routing"] ?? 0, 0, `${cuts["other-routing"]} worlds stopped at a routing difference that is neither a rescued 429 nor the documented carve-out: ${JSON.stringify(cuts)}`);
     assert.ok(compared >= total * 0.4, `the oracle compared only ${compared}/${total} steps: too many worlds stop early`);
     assert.ok(invalid <= n * 0.25, `too many skipped worlds: ${invalid}/${n}`);
   });

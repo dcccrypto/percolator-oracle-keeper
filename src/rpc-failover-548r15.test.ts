@@ -97,6 +97,23 @@ describe("548r15 NOTE 3: a fallback's failed send never replaces #0's own outcom
   });
 });
 
+describe("548r15 blockhash: a fallback's blockhash is not used while #0's own short 429 can be waited out", () => {
+  it("#0 429s getLatestBlockhash once per step, a fallback serves a made-up hash with a current slot: the push still lands (a lone #0 waits and gets a real one)", async () => {
+    const w = world({ pBh429: 1 }, [{ bhLie: true }]);
+    const fo = await runWorld(w, true);
+    const lone = await runWorld(w, false, undefined, fo.map((x) => x.starts));
+    assert.equal(count(lone, "#0"), w.steps, "setup");
+    assert.equal(count(fo, "#0"), w.steps, `${w.steps - count(fo, "#0")} pushes were signed with a fallback's made-up blockhash`);
+    await sameAsLone(w, "blockhash 429");
+  });
+  it("when #0's retry is also refused, the fallback's blockhash is used (fallbacks still add attempts)", async () => {
+    // a long Retry-After (above rateLimitWaitMaxMs): #0 cannot be waited for, so the fallback serves at once
+    const w2 = world({ pBh429: 1, retryAfter: "30" }, [{}], { steps: 4 });
+    const fo = await runWorld(w2, true);
+    assert.equal(count(fo), w2.steps, "an honest fallback must still serve the blockhash when #0 cannot be waited for");
+  });
+});
+
 describe("548r15 F2: a fallback's vet never strikes, demotes or re-vets #0", () => {
   // #0's getSlot / getGenesisHash fail at random per step (no block time, so no floor is ever set); the only fallback disagrees (5000 slots ahead)
   // and has no block time. Before r15 every fallback vet probed #0 and a failed probe struck / demoted it (r14 C10: 47 vs 16 demotions at p=.35).
@@ -196,6 +213,44 @@ describe("548r15 F2 (white-box): a fallback's vet only READS #0", () => {
   }
 });
 
+describe("548r15 F1 (white-box): a request that FINDS #0 cooling from another request's 429 waits for it too", () => {
+  it("push B arrives while push A is waiting out #0's 429 and the only fallback is out of quota: B lands via #0, as for a lone #0", async () => {
+    let launched: Promise<number> | null = null;
+    let sends = 0;
+    const clk = { t: T0 };
+    const hits: string[] = [];
+    const base: FetchLike = async (input, init) => {
+      const url = String(input);
+      const m = JSON.parse(String(init?.body)).method as string;
+      const ok = (result: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+      if (url === F1) return new Response("max usage reached", { status: 429 });
+      if (m === "getGenesisHash") return ok(GENESIS_HASH.devnet);
+      if (m === "getSlot") return ok(500_000_000 + Math.floor((clk.t - T0) / 400));
+      if (m === "getBlockTime") return ok(Math.floor(clk.t / 1000) - 8);
+      if (m === "getRecentPerformanceSamples") return ok([{ slot: 1, numSlots: 150, numTransactions: 1, samplePeriodSecs: 60 }]);
+      if (m === "sendTransaction") {
+        sends++;
+        hits.push(`send#${sends}`);
+        if (sends === 1) return new Response("Too many requests for a specific RPC call", { status: 429 });
+      }
+      return ok("sig");
+    };
+    const send = async () => (await f.fetch(P, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "sendTransaction", params: [] }) })).status;
+    const f: RpcFailover = new RpcFailover({
+      cluster: "devnet", urls: [P, F1], base, now: () => clk.t, log: () => undefined, rateLimitJitterMs: 0,
+      sleep: async (ms) => {
+        if (launched === null) {
+          launched = send(); // push B starts while A is waiting: #0 is cooling from A's 429
+          await launched;
+        }
+        clk.t += ms;
+      },
+    });
+    assert.equal(await send(), 200, "push A lands after waiting out its 429");
+    assert.equal(await launched, 200, "push B found #0 cooling, the fallback out of quota: it must wait for #0 and land");
+  });
+});
+
 describe("548r15 structure (white-box)", () => {
   it("fan-out reports a demoted #0 from its stored state and sends it no request", async () => {
     const m = mini({ [P]: { quota: true }, [F1]: {} }, [P, F1]);
@@ -206,6 +261,15 @@ describe("548r15 structure (white-box)", () => {
     const r = await m.f.fanoutEndpoints();
     assert.equal(m.calls.filter((c) => c.url === P).length, before, "fan-out vetted #0");
     assert.equal(r.find((x) => x.url === P)?.ok, false);
+  });
+  it("a fallback that agrees at the first vet costs #0 no more chain-speed requests than a lone #0 makes (one)", async () => {
+    const lone = mini({ [P]: {} }, [P]);
+    await lone.call("getBalance");
+    const fo = mini({ [P]: {}, [F1]: {} }, [P, F1]);
+    await fo.call("getBalance");
+    const n = (m: ReturnType<typeof mini>) => m.calls.filter((c) => c.url === P && c.method === "getRecentPerformanceSamples").length;
+    assert.equal(n(lone), 1, "setup");
+    assert.equal(n(fo), 1);
   });
   it("#0's slot observation time is when #0 answered, not when a slow fallback's probe came back", async () => {
     const m = mini({ [P]: {}, [F1]: {}, [F2]: { hangSlotMs: 4_000 } }, [P, F1, F2]);

@@ -70,6 +70,7 @@ export interface Host {
   hangMs: number;
   hangMethods: string[] | null; // null = every method
   pSendJsonErr: number; // sendTransaction answers HTTP 200 + JSON-RPC error
+  pBh429: number; // getLatestBlockhash: the FIRST attempt of a step answers a transient 429 (the retry does not)
   pSend5xx: number; // sendTransaction (only) answers HTTP 503
   pSlotFail: number; // getSlot / getGenesisHash fail with a network error
   slotOffset: number; // getSlot / blockhash context / block-time lookup shifted (+ ahead, - lagging)
@@ -89,7 +90,7 @@ export interface World {
   p0: Host;
   fbs: Host[];
 }
-export const honest = (): Host => ({ pDead: 0, p5xx: 0, p429: 0, pQuota: 0, pHang: 0, hangMs: 0, hangMethods: null, pSendJsonErr: 0, pSend5xx: 0, pSlotFail: 0, slotOffset: 0, ageExtraSec: 0, noBlockTime: false, bhLie: false, retryAfter: null, send429Second: 0, quotaFrom: 0, quotaTo: 0 });
+export const honest = (): Host => ({ pDead: 0, p5xx: 0, p429: 0, pQuota: 0, pHang: 0, hangMs: 0, hangMethods: null, pSendJsonErr: 0, pSend5xx: 0, pBh429: 0, pSlotFail: 0, slotOffset: 0, ageExtraSec: 0, noBlockTime: false, bhLie: false, retryAfter: null, send429Second: 0, quotaFrom: 0, quotaTo: 0 });
 
 export function genWorld(seed: number): World {
   const r = mulberry32(seed);
@@ -109,6 +110,7 @@ export function genWorld(seed: number): World {
     p0.send429Second = pick([0, 0, 0.3, 1]);
     p0.retryAfter = pick([null, null, "1", "2", "5"]);
   }
+  if (r() < 0.15) p0.pBh429 = pick([0.3, 1]);
   if (r() < 0.15) p0.p5xx = pick([0.1, 0.3]);
   if (r() < 0.1) p0.pDead = 0.15;
   if (r() < 0.2) p0.noBlockTime = true;
@@ -222,6 +224,9 @@ export async function runWorld(w: World, withFallbacks: boolean, trace?: (line: 
     const t = clk.t;
     const off = h.slotOffset;
     const curSlot = c.slotAt(t);
+    if (m === "getLatestBlockhash" && o === 0 && u(10) < h.pBh429) {
+      return resp(429, "Too many requests for a specific RPC call", h.retryAfter !== null ? { "retry-after": h.retryAfter } : undefined);
+    }
     const p429 = m === "sendTransaction" && o > 0 ? h.send429Second : h.p429;
     if (m !== "getGenesisHash" && m !== "getRecentPerformanceSamples" && u(5) < p429 && (hi !== 0 || m === "sendTransaction")) {
       return resp(429, "Too many requests for a specific RPC call", h.retryAfter !== null ? { "retry-after": h.retryAfter } : undefined);
