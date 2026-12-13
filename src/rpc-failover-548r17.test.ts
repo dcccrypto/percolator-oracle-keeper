@@ -117,7 +117,7 @@ describe("548r17 F1: a request that finds #0 cooling down is bounded by #0's coo
 describe("548r17 F3: the retry-time property (P4) covers found-cooling retries", () => {
   // #0 rate-limits every send and its retry (cooldown 2 s), so each push ends with #0 cooling and nothing rescued it; the keeper's next request in the
   // cycle FINDS #0 cooling. The fallback rate-limits half its calls with a 5 s cooldown (longer than #0's).
-  const pinned: World = { seed: 17, segs: [{ at: 0, rate: 2.5 }], spacingMs: 30_000, steps: 3, p0: { ...honest(), p429: 1, send429Second: 1, retryAfter: "2" }, fbs: [{ ...honest(), p429: 0.5, retryAfter: "5" }] };
+  const pinned: World = { seed: 17, segs: [{ at: 0, rate: 2.5 }], spacingMs: 30_000, steps: 3, p0: { ...honest(), p429: 1, send429Second: 1, retryAfter: "2" }, fbs: [{ ...honest(), p429: 0.5, retryAfter: "5" }], followUp: true };
   it("pinned world: the real failover holds P4 on the found-cooling call, and the check looked at it (not vacuous)", async () => {
     const r = await check(pinned);
     assert.equal(r.invalid, false);

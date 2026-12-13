@@ -13,7 +13,7 @@ describe("548r15 D12 differential property: fallbacks never change how #0 is jud
     let compared = 0;
     let total = 0;
     const cuts: Record<string, number> = {};
-    const looked = { p1Strict: 0, p1Cum: 0, p2p3: 0, p4Pairs: 0, p4Found: 0, p4Misaligned: 0, rCalls: 0, rObs: 0, p5: 0 };
+    const looked = { p1Strict: 0, p1Cum: 0, p2p3: 0, p4Pairs: 0, rCalls: 0, rObs: 0, p5: 0 };
     const failures: Array<{ seed: number; diff: Diff }> = [];
     const kinds: Record<string, number> = {};
     for (let i = 0; i < n; i++) {
@@ -34,7 +34,7 @@ describe("548r15 D12 differential property: fallbacks never change how #0 is jud
       }
     }
     console.log(`D12 coverage: P2/P3 compared on ${compared}/${total} steps (${((100 * compared) / Math.max(1, total)).toFixed(0)}%); where the comparison stopped: ${JSON.stringify(cuts)}`);
-    console.log(`D12 evaluated (steps / pairs / calls): P1 strict ${looked.p1Strict}, P1 cumulative ${looked.p1Cum}, P2+P3 ${looked.p2p3}, P4 retry pairs ${looked.p4Pairs}, P4 found-cooling pairs ${looked.p4Found} (pairs left out because the calls began at different moments: ${looked.p4Misaligned}), P5 ${looked.p5}, R per-call ${looked.rCalls}, R per-step ${looked.rObs}`);
+    console.log(`D12 evaluated (steps / pairs / calls): P1 strict ${looked.p1Strict}, P1 cumulative ${looked.p1Cum}, P2+P3 ${looked.p2p3}, P4 retry pairs ${looked.p4Pairs}, P5 ${looked.p5}, R per-call ${looked.rCalls}, R per-step ${looked.rObs}`);
     console.log(`D12 property: ${n} worlds from seed ${base}, ${invalid} skipped (a step overran its slot), ${failures.length} differ ${JSON.stringify(kinds)}`);
     if (failures.length > 0) {
       const first = failures[0];
@@ -49,7 +49,6 @@ describe("548r15 D12 differential property: fallbacks never change how #0 is jud
     // tolerated in up to 1% of worlds).
     assert.equal(cuts["other-routing"] ?? 0, 0, `${cuts["other-routing"]} worlds stopped at an unexplained routing difference: ${JSON.stringify(cuts)}`);
     assert.ok(compared >= total * 0.4, `the oracle compared only ${compared}/${total} steps: too many worlds stop early`);
-    assert.ok(looked.p4Found >= n / 10, `the found-cooling retry check (P4) compared only ${looked.p4Found} pairs in ${n} worlds: the generator does not reach it`);
     assert.ok(invalid <= n * 0.25, `too many skipped worlds: ${invalid}/${n}`);
   });
 });

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { check, genWorld, type FailoverImpl } from "./rpc-failover-548r15.harness.ts";
+import { check, genFoundWorld, genWorld, type FailoverImpl } from "./rpc-failover-548r15.harness.ts";
 
 // 548r16: planted D12 breaches ("mutants") of src/rpc-failover.ts. The differential property (rpc-failover-548r15.harness.ts) is the evidence that
 // D12 holds; this file is the evidence that the property would NOTICE a breach. Each mutant is a list of [exact old text, new text] edits to the
@@ -13,6 +13,8 @@ export interface Mutant {
   what: string;
   /** a world seed of the property in which this breach shows (tried first; the breach is still searched for over all the worlds when it is not there) */
   witness?: number;
+  /** r17: the worlds this breach is looked for in: "found" = genFoundWorld (the worlds with a request that finds #0 cooling down), default genWorld */
+  worlds?: "found";
   edits: Array<[string, string]>;
 }
 const FRESH = `      const fresh = await this.blockTimeFresh(ep, slot);
@@ -55,6 +57,7 @@ export const MUTANTS: Record<string, Mutant> = {
   },
   // r17 (council keeper548-r16, F3, attacker plant N1): the request that FINDS #0 cooling down waits for the longest cooldown of any endpoint.
   "N1-found-cooling-wait-stretched-by-fallback-cooldown": {
+    worlds: "found",
     what: "a request that finds #0 cooling down from another request's 429 waits for a fallback's longer 429 cooldown too (#0's retry moves)",
     edits: [
       [
@@ -159,7 +162,7 @@ export async function killCount(name: string, opts: { n: number; base: number; s
   const out = { kills: 0, seen: 0, first: -1, kinds: {} as Record<string, number> };
   const tryWorld = async (seed: number) => {
     out.seen++;
-    const r = await check(genWorld(seed), Impl);
+    const r = await check((m.worlds === "found" ? genFoundWorld : genWorld)(seed), Impl);
     if (r.diff) {
       out.kills++;
       if (out.first < 0) out.first = seed;
