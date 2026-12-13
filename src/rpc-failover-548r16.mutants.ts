@@ -53,6 +53,16 @@ export const MUTANTS: Record<string, Mutant> = {
       ],
     ],
   },
+  // r17 (council keeper548-r16, F3, attacker plant N1): the request that FINDS #0 cooling down waits for the longest cooldown of any endpoint.
+  "N1-found-cooling-wait-stretched-by-fallback-cooldown": {
+    what: "a request that finds #0 cooling down from another request's 429 waits for a fallback's longer 429 cooldown too (#0's retry moves)",
+    edits: [
+      [
+        "      p0Rl = { ms: this.eps[0].downUntil - t0, until: this.eps[0].downUntil, res: null };",
+        "      { const u = Math.max(this.eps[0].downUntil, ...this.eps.filter((e) => e.idx !== 0 && t0 < e.downUntil && e.downUntil <= e.rlUntil).map((e) => e.downUntil)); p0Rl = { ms: u - t0, until: u, res: null }; }",
+      ],
+    ],
+  },
   "X10-fallback-short-429-cooldown-cancels-p0-wait": {
     what: "a fallback's shorter 429 cooldown shortens #0's own 429 wait",
     edits: [
