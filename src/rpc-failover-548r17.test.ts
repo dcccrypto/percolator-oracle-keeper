@@ -87,7 +87,7 @@ describe("548r17 F1: a request that finds #0 cooling down is bounded by #0's coo
       await call(f, "getBalance");
       if (urls.length > 1) await f.fanoutEndpoints();
       const r1 = await call(f, "getBalance");
-      assert.equal(r1.status, 429);
+      if (urls.length === 1) assert.equal(r1.status, 429, "setup: a lone #0's read gets the 429 (with a fallback the read is served by it)");
       await sleep(1_500); // the next keeper cycle: the push finds #0 still cooling 2.5 s (<= 3 s: waited for)
       return { f, r: await guarded(timed(call(f, "sendTransaction")), 7_000) };
     };
