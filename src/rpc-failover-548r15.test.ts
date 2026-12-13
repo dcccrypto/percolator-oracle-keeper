@@ -106,11 +106,15 @@ describe("548r15 blockhash: a fallback's blockhash is not used while #0's own sh
     assert.equal(count(fo, "#0"), w.steps, `${w.steps - count(fo, "#0")} pushes were signed with a fallback's made-up blockhash`);
     await sameAsLone(w, "blockhash 429");
   });
-  it("when #0's retry is also refused, the fallback's blockhash is used (fallbacks still add attempts)", async () => {
-    // a long Retry-After (above rateLimitWaitMaxMs): #0 cannot be waited for, so the fallback serves at once
-    const w2 = world({ pBh429: 1, retryAfter: "30" }, [{}], { steps: 4 });
+  it("when #0's retry is also refused (a long Retry-After), the fallback's blockhash is used by the requests that find #0 in that cooldown (fallbacks still add attempts)", async () => {
+    // a long Retry-After (above rateLimitWaitMaxMs): #0 cannot be waited for. r19 (council keeper548-r18 #1): the request that got #0's own 429
+    // gets it back at once, as from a lone #0 (web3.js retries it; this harness has no caller retry, so that step does not land here; with the
+    // real web3.js caller it is served on the retry: rpc-failover-548r19.test.ts "trade-off kept"). The requests that FIND #0 in that cooldown
+    // (a lone #0 fails them) are served by the fallback at once. (Was: 30 s spacing, every step served by the fallback in the same fetch.)
+    const w2 = world({ pBh429: 1, retryAfter: "30" }, [{}], { steps: 4, spacingMs: 10_000 });
     const fo = await runWorld(w2, true);
-    assert.equal(count(fo), w2.steps, "an honest fallback must still serve the blockhash when #0 cannot be waited for");
+    assert.deepEqual(fo.map((x) => x.landed), [false, true, true, false], "steps 1 and 4 get #0's own 30 s 429; steps 2-3 find #0 cooling");
+    assert.equal(count(fo), 2, "an honest fallback must still serve the blockhash when #0 cannot be waited for");
   });
 });
 

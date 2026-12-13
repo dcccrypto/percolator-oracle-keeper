@@ -745,7 +745,7 @@ describe("rpc-failover: R153 round 4 (corroborated raises, re-anchor, headroom, 
     await call(f);
     const a0 = honest(T0);
     let now = T0;
-    net.hosts[P] = { status: 429 };
+    net.hosts[P] = { status: 429, body: "max usage reached" }; // r19: #0 out by its own evidence (quota), as in soleSource: a transient 429's waits would move the test clock past `now`
     // the rogue reports exactly the (new, 1.15x) ceiling of the anchor set at t0
     const rogue = (ms: number) => Math.floor(a0 + ((ms - T0) / 1000) * 2.5 * 1.15 + 100 - 1);
     net.hosts[F1] = { slotFn: rogue };
@@ -815,7 +815,7 @@ describe("rpc-failover: R153 round 5 (block-time overturn is primary-only; clock
   async function soleSource(skewMs = 0) {
     const m = mk({ [P]: { slotFn: honest }, [F1]: { slotFn: honest }, [FALLBACK3]: { slotFn: honest } }, [P, F1, FALLBACK3], { slotCheckIntervalMs: 1, backoffBaseMs: 1, backoffMaxMs: 1 }, skewMs);
     await call(m.f);
-    m.net.hosts[P] = { status: 429 };
+    m.net.hosts[P] = { status: 429, body: "max usage reached" }; // r19: #0 is out by its own evidence (quota); a transient 429 is now waited out like a lone #0 (2 s sleeps on the test clock)
     for (let i = 0; i < 25; i++) {
       m.tick(11_000);
       await call(m.f).catch(() => undefined);

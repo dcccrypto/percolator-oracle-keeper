@@ -157,7 +157,27 @@ class VClock {
 export type FailoverImpl = typeof RpcFailover;
 /** The failover's private state the harness reads (never writes). */
 type Eng = { active: number; eps: Array<{ downUntil: number; rlUntil: number }>; pin: { idx: number; until: number } | null; floorSlot: number | null };
+/** One fetch the caller made for a keeper request (r19: with the web3.js caller loop a request makes up to 5). */
+export interface CallObs {
+  at: number;
+  doneAt: number | null;
+  status: number | "ERR" | null; // null = still held at the horizon
+  p0CoolEndAtIssue: number; // end of #0's transient 429 cooldown when this fetch was issued (0 = #0 not cooling)
+  p0CallTimes: number[];
+  p0Own429: Array<{ at: number; ms: number; callAt: number }>; // at = when the 429 reached the failover, callAt = when #0 was called
+  pinnedSeen: boolean;
+}
+/** r19 options (all off = the r18 run exactly). */
+export interface RunOpts {
+  /** the keeper's real caller: web3.js Connection retries a 429 itself (lib/index.cjs.js:5243-5265: 5 fetches, 500 ms doubling) */
+  caller?: "web3";
+  /** #0's own probes (vet getSlot / genesis / block time) answer 429 inside #0's 429 windows too (markDown -> markRateLimited, 2 s) */
+  probe429?: boolean;
+  /** #0's keeper 429s arrive after 0-149 ms instead of at once */
+  lat429?: boolean;
+}
 export interface ReqObs {
+  calls: CallObs[];
   i: number;
   kind: Kind;
   at: number;
@@ -189,7 +209,7 @@ export interface RunOut {
 const ok = (result: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
 const tooMany = (retryAfter: string | null) => new Response("Too many requests for a specific RPC call", { status: 429, headers: retryAfter === null ? undefined : { "retry-after": retryAfter } });
 
-export async function runT(w: TWorld, withFallbacks: boolean, Impl: FailoverImpl = RpcFailover, trace?: (l: string) => void): Promise<RunOut> {
+export async function runT(w: TWorld, withFallbacks: boolean, Impl: FailoverImpl = RpcFailover, trace?: (l: string) => void, opts: RunOpts = {}): Promise<RunOut> {
   const clk = new VClock();
   const urls = withFallbacks ? URLS.slice(0, 1 + w.nFb) : [URLS[0]];
   const slotAt = (t: number) => SLOT0 + Math.floor(((t - T0 + HISTORY_MS) / 1000) * w.rate);
@@ -246,28 +266,52 @@ export async function runT(w: TWorld, withFallbacks: boolean, Impl: FailoverImpl
     const tag = probe ? -1 : body.id - 1000;
     const t = clk.t;
     const o = !probe ? obs[tag] : undefined;
-    if (o && o.kind === "status" && eng !== null && eng.pin !== null && t < eng.pin.until && eng.pin.idx !== 0) o.pinnedSeen = true;
+    const c = o ? o.calls[o.calls.length - 1] : undefined; // the caller's current fetch for this request (#0 is never abandoned, so #0 calls are its)
+    if (o && o.kind === "status" && eng !== null && eng.pin !== null && t < eng.pin.until && eng.pin.idx !== 0) {
+      o.pinnedSeen = true;
+      if (c) c.pinnedSeen = true;
+    }
     const sig = init?.signal ?? undefined;
     if (hi === 0) {
-      if (probe) return answer(m, body.params, tag, t);
+      if (probe) {
+        const pw = opts.probe429 ? w.w429.find((x) => t >= x.from && t < x.to) : undefined;
+        if (pw) {
+          p0Cool.push({ from: t, to: t + 2_000 }); // a probe's 429 goes through markDown -> markRateLimited with no Retry-After: 2 s
+          trace?.(`t=${t - T0} #0 PROBE ${m} -> 429`);
+          return tooMany(pw.retryAfter);
+        }
+        return answer(m, body.params, tag, t);
+      }
       if (o) o.p0CallTimes.push(t);
+      if (c) c.p0CallTimes.push(t);
       const attempt = o ? o.p0Attempts++ : 0; // #0's latency is a function of (request, attempt), so a 1 ms timer clamp cannot change it
       const win = w.w429.find((x) => t >= x.from && t < x.to);
       if (win) {
         const ms = Math.min(60_000, Math.max(1_000, win.retryAfter === null ? 2_000 : Number(win.retryAfter) * 1000)); // = markRateLimited
-        p0Cool.push({ from: t, to: t + ms });
-        if (o) {
-          o.p0Saw429 = true;
-          o.p0Own429.push({ at: t, ms });
-        }
-        trace?.(`t=${t - T0} #0 KEEPER ${m} r${tag} -> 429 (${win.retryAfter ?? "-"})`);
-        return tooMany(win.retryAfter);
+        // r19 (lat429): #0's 429 takes 0-149 ms to arrive, so concurrent 429s land at different moments and a later one stretches #0's cooldown
+        // (the cooldown starts when the failover reads the 429). r18 runs: instant, as before.
+        const lat429 = opts.lat429 ? Math.floor(hash01(w.seed, 0, tag, mid, 900 + attempt) * 150) : 0;
+        const record = (): Response => {
+          const at = clk.t;
+          p0Cool.push({ from: at, to: at + ms });
+          if (o) {
+            o.p0Saw429 = true;
+            o.p0Own429.push({ at, ms });
+          }
+          if (c) c.p0Own429.push({ at, ms, callAt: t });
+          trace?.(`t=${at - T0} #0 KEEPER ${m} r${tag} -> 429 (${win.retryAfter ?? "-"})${lat429 ? ` called at t=${t - T0}` : ""}`);
+          return tooMany(win.retryAfter);
+        };
+        return lat429 === 0 ? record() : after(lat429, record, sig);
       }
+      // r19 runs: the latency is a function of (request, how many of its #0 calls #0 answered), so a 429 that hits #0's probe in one world and
+      // #0's keeper call in the other does not change the latency of #0's answer (r18 runs: unchanged, by attempt)
+      const answered = o ? o.p0Calls : 0;
       if (o) {
         o.p0Calls++;
         if (o.p0Saw429) o.p0CallsAfter429++;
       }
-      const u = hash01(w.seed, 0, tag, mid, attempt);
+      const u = hash01(w.seed, 0, tag, mid, opts.caller || opts.probe429 ? answered : attempt);
       const lat = u < 0.7 ? Math.floor(u * 170) : u < 0.95 ? 120 + Math.floor((u - 0.7) * 2_720) : 1_500 + Math.floor((u - 0.95) * 30_000);
       trace?.(`t=${t - T0} #0 KEEPER ${m} r${tag} -> 200 in ${lat}`);
       return after(lat, () => answer(m, body.params, tag, clk.t), sig);
@@ -334,6 +378,7 @@ export async function runT(w: TWorld, withFallbacks: boolean, Impl: FailoverImpl
         const t = clk.t;
         const e0 = en.eps[0];
         const o: ReqObs = {
+          calls: [],
           i: r.i,
           kind: r.kind,
           at: t,
@@ -359,7 +404,34 @@ export async function runT(w: TWorld, withFallbacks: boolean, Impl: FailoverImpl
         if (t > T0 + WARM_MS && en.floorSlot === null) firstBaselineVetsAfterWarm++;
         const params = r.kind === "status" ? [[`sig-${r.i}`]] : r.kind === "send" ? [`tx-${r.i}`, { encoding: "base64" }] : [`acct-${r.i}`];
         trace?.(`t=${t - T0} ISSUE r${r.i} ${r.kind} active=#${en.active}`);
-        f.fetch(URLS[0], { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1000 + r.i, method: METHOD[r.kind], params }) }).then(
+        const init = { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1000 + r.i, method: METHOD[r.kind], params }) };
+        const fetchOnce = async (): Promise<Response> => {
+          const e = en.eps[0];
+          const c: CallObs = { at: clk.t, doneAt: null, status: null, p0CoolEndAtIssue: clk.t < e.downUntil && e.downUntil <= e.rlUntil ? e.downUntil : 0, p0CallTimes: [], p0Own429: [], pinnedSeen: false };
+          o.calls.push(c);
+          try {
+            const res = await f.fetch(URLS[0], init);
+            c.doneAt = clk.t;
+            c.status = res.status;
+            return res;
+          } catch (err) {
+            c.doneAt = clk.t;
+            c.status = "ERR";
+            throw err;
+          }
+        };
+        // r19: web3.js Connection's own 429 loop (5 fetches, 500 ms doubling; a thrown fetch is not retried), on the same virtual clock
+        const callerLoop = async (): Promise<Response> => {
+          let waitTime = 500;
+          for (let left = 5; ; ) {
+            const res = await fetchOnce();
+            if (res.status !== 429 || --left === 0) return res;
+            trace?.(`t=${clk.t - T0} CALLER r${r.i} 429 -> retry in ${waitTime}`);
+            await new Promise<void>((done) => setTimeout(done, waitTime));
+            waitTime *= 2;
+          }
+        };
+        (opts.caller === "web3" ? callerLoop() : fetchOnce()).then(
           async (res) => {
             o.doneAt = clk.t;
             o.pinnedAtDone = r.kind === "status" && en.pin !== null && clk.t < en.pin.until && en.pin.idx !== 0;
