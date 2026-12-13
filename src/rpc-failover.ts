@@ -1221,12 +1221,16 @@ export class RpcFailover {
     if (!this.eps[0].refused && t0 < this.eps[0].downUntil && this.eps[0].downUntil <= this.eps[0].rlUntil && p0Rl === null) {
       p0Rl = { ms: this.eps[0].downUntil - t0, until: this.eps[0].downUntil, res: null };
     }
-    // D12: a verified #0 that is not cooling down but has an open failure streak (consecutiveFailures > 0: transient errors / 5xx that did not
-    // demote it) is consulted first whichever endpoint is `active`. Only a success on #0 ends a streak, so if reads skipped it while a fallback
-    // is active, three scattered failures would demote #0 here but not for a lone #0 whose reads keep resetting the streak. (A healthy #0 with
-    // no streak is left alone while a fallback is active, as before: it is re-probed at primaryRetryMs; a confirmation poll follows its pin.)
+    // D12 (r18), the one routing rule: #0 is tried FIRST on every request, whichever endpoint is `active`, whenever #0's own state lets it serve
+    // (not refused, not cooling down, verified), and on the retry pass after #0's own transient 429 or after a wait for #0's cooldown (pass > 0
+    // with p0Rl set). `active` only orders the fallbacks. So a fallback that took over during #0's short 429 cooldown (a rescue: a read, a
+    // send, a blockhash), or that #0 lost to a failure streak (consecutiveFailures > 0), never stands in front of #0 once #0's cooldown is over,
+    // and a fallback that hangs cannot hold a request a lone #0 would serve (r17b F5, risk variants B/C). Left as before: a #0 DEMOTED by its
+    // own evidence (markDown clears `verified`) with a fallback active is re-probed at primaryRetryMs (the documented carve-out), and a
+    // confirmation poll follows the endpoint that took its send (F4).
     const p0 = this.eps[0];
-    if (first !== 0 && !p0.refused && p0.verified && p0.consecutiveFailures > 0 && t0 >= p0.downUntil && !(isStatusPoll && this.pin && t0 < this.pin.until)) {
+    const pinnedPoll = isStatusPoll && this.pin !== null && t0 < this.pin.until && this.pin.idx !== 0;
+    if (first !== 0 && !p0.refused && t0 >= p0.downUntil && !pinnedPoll && (p0.verified || (pass > 0 && p0Rl !== null))) {
       order = [p0, ...order.filter((e) => e.idx !== 0)];
     }
     // D12: a write goes to the primary whenever it is usable (healthy primary takes sends back at once, no floor/skew/
@@ -1268,8 +1272,9 @@ export class RpcFailover {
       // p0Rl.res is null then), #0 is retried at the moment its own cooldown ends (p0Rl.until), whatever the fallbacks tried in between did or
       // took. So a fallback is tried only while that moment is ahead and only if it can answer without a vet (a vet probes it, and a slow probe is
       // time #0's retry would wait for); its request is abandoned at that moment (below). Once the moment has passed the remaining fallbacks are
-      // not tried before the retry. Confirmation polls follow their pin and are not bounded.
-      const retryAt = pass === 0 && ep.idx !== 0 && !isStatusPoll && p0Rl !== null ? this.p0RetryAt(p0Rl) : null;
+      // not tried before the retry. A confirmation poll pinned to the fallback that took its send follows its pin and is not bounded; any other
+      // confirmation poll is bounded like every other request (r18).
+      const retryAt = pass === 0 && ep.idx !== 0 && !pinnedPoll && p0Rl !== null ? this.p0RetryAt(p0Rl) : null;
       if (retryAt !== null) {
         if (retryAt - this.now() <= 0) break; // #0's cooldown is over: retry #0 now
         if (!this.usableWithoutVet(ep)) continue;
@@ -1378,7 +1383,8 @@ export class RpcFailover {
     if (pass === 0) {
       const waitMs = this.rateLimitOnlyWaitMs(p0Rl);
       if (waitMs !== null) {
-        await this.sleep(waitMs + Math.floor(Math.random() * this.cfg.rateLimitJitterMs));
+        const ms = waitMs + Math.floor(Math.random() * this.cfg.rateLimitJitterMs);
+        if (ms > 0) await this.sleep(ms); // (r18) no 0 ms timer: it fires 1 ms late, after #0's cooldown end, so the retry would start late
         continue;
       }
     }
