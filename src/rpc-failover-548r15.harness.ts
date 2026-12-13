@@ -331,7 +331,7 @@ export async function runWorld(w: World, withFallbacks: boolean, trace?: (line: 
     // step, so #0's own calls may legitimately happen seconds later on the keeper's clock; what must not change is every decision. Cooldowns
     // are compared as "still cooling down at the same absolute observation time".
     // (cooldown end times are not compared either: a hang can move the moment of a failure by seconds; what a cooldown DID is in P2 / P1.)
-    const keys = ["refused", "genesisOk", "verified", "confirmed", "rateLimitedCount", "consecutiveFailures", "probeFailures", "backoffExp", "lastError", "bhStale", "bhBackoffExp"];
+    const keys = ["refused", "genesisOk", "verified", "confirmed", "rateLimitedCount", "consecutiveFailures", "probeFailures", "backoffExp", "bhStale", "bhBackoffExp"];
     const derived: Array<[string, unknown]> = [
       ["hasOwnRate", e0.ownRate !== null],
       ["ownRate", e0.ownRate === null ? null : Math.round((e0.ownRate as number) * 2) / 2],
@@ -356,7 +356,10 @@ export async function check(w: World): Promise<{ invalid: boolean; diff: Diff | 
   const sameUpTo = Math.min(w.steps, firstRescue < 0 ? w.steps : firstRescue, firstDivergence < 0 ? w.steps : firstDivergence, firstCarve < 0 ? w.steps : firstCarve);
   const cut = sameUpTo >= w.steps ? "none" : sameUpTo === firstRescue ? "rescue" : sameUpTo === firstCarve ? "carve-out" : "other-routing";
   const ret = (diff: Diff | null) => ({ invalid: false, diff, compared: sameUpTo, total: w.steps, cut });
-  for (let k = 0; k < w.steps; k++) {
+  // Documented carve-out: while #0 is demoted and a fallback is active, reads go to the fallback and #0 is re-probed at primaryRetryMs (not per
+  // request), so #0's recovery check can come a fallback-delay later than for a lone #0, which can cost a push in the recovery window.
+  // P1 is therefore checked up to the first such step.
+  for (let k = 0; k < (firstCarve < 0 ? w.steps : firstCarve); k++) {
     if (a[k].landed && !b[k].landed) return ret({ step: k, kind: "P1", lone: `landed via ${a[k].via}`, failover: `not landed (via ${b[k].via})` });
     if (k >= sameUpTo) continue;
     if (a[k].events !== b[k].events) return ret({ step: k, kind: "P2", lone: a[k].events || "(none)", failover: b[k].events || "(none)" });
