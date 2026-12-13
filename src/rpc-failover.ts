@@ -194,6 +194,9 @@ export interface RpcFailoverOptions {
   rateLimitJitterMs?: number;
   /** Max tolerated keeper clock error (s) before block-time checks are disabled. Default 10. */
   clockSkewAllowanceSec?: number;
+  /** A deadline for one request: its `signal` aborts after `ms`; `cancel` disarms it. Default: AbortController + setTimeout.
+   *  Injected by tests that drive a virtual clock. */
+  deadline?: (ms: number) => { signal: AbortSignal; cancel: () => void };
   log?: (line: string) => void;
 }
 
@@ -242,6 +245,8 @@ interface Endpoint {
   ownRate: number | null;
   /** When this endpoint's own chain-speed report was last ATTEMPTED (kept even if the call failed); null = never. #0's refresh is timed from this, never from the shared rateAt. */
   ownRateAt: number | null;
+  /** #0 only: what its own getBlockTime(param) last answered, so that the clock-skew measurement inside the same vet does not ask #0 the same question again. */
+  lastBlockTime: { param: number; res: { status: number; result?: unknown; err?: string } } | null;
 }
 
 export interface RpcFailoverSnapshot {
@@ -305,6 +310,7 @@ export class RpcFailover {
   private readonly cluster: FailoverCluster;
   private readonly log: (line: string) => void;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly deadline: (ms: number) => { signal: AbortSignal; cancel: () => void };
   private readonly urls: readonly string[];
   private active = 0;
   private switches = 0;
@@ -347,6 +353,13 @@ export class RpcFailover {
     this.base = opts.base ?? ((i, init) => fetch(i, init));
     this.now = opts.now ?? Date.now;
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.deadline =
+      opts.deadline ??
+      ((ms) => {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), Math.max(0, ms));
+        return { signal: ctl.signal, cancel: () => clearTimeout(timer) };
+      });
     this.expectedGenesis = opts.expectedGenesis ?? GENESIS_HASH[opts.cluster];
     this.cfg = {
       maxSlotLag: opts.maxSlotLag ?? 50,
@@ -399,6 +412,7 @@ export class RpcFailover {
       bhLag: null,
       ownRate: null,
       ownRateAt: null,
+      lastBlockTime: null,
     }));
   }
 
@@ -749,6 +763,7 @@ export class RpcFailover {
   }
 
   private async doVet(ep: Endpoint): Promise<boolean> {
+    if (ep.idx === 0) ep.lastBlockTime = null; // (only an answer given during THIS vet may stand in for a second request)
     if (!ep.genesisOk) {
       const g = await this.rpc(ep, "getGenesisHash");
       if (g.err !== undefined || typeof g.result !== "string") {
@@ -984,6 +999,7 @@ export class RpcFailover {
     // fallback can make, or force past the allowance with a bogus block time) can never switch it off.
     if (this.blockTimeDisabled && ep.idx !== 0) return null;
     const bt = await this.rpc(ep, "getBlockTime", [Math.max(0, slot - 20)]);
+    if (ep.idx === 0) ep.lastBlockTime = { param: Math.max(0, slot - 20), res: bt };
     if (bt.err !== undefined || typeof bt.result !== "number") return null;
     return this.now() / 1000 - bt.result - (ep.idx === 0 ? 0 : this.skewSec); // D12: #0's age is its own block time vs the local clock, never corrected by a measured skew
   }
@@ -995,7 +1011,10 @@ export class RpcFailover {
    */
   private async measureSkew(ep: Endpoint, slot: number): Promise<void> {
     if (this.skewMeasured || this.blockTimeDisabled) return;
-    const bt = await this.rpc(ep, "getBlockTime", [Math.max(0, slot - 20)]);
+    // D12 (timing): #0's own vet already asked #0 for this very block time; a fallback agreeing with #0 must not make #0's vet ask it again
+    // (that second request, and whatever it costs when #0 is slow, would be time #0's next request waits for because a fallback exists).
+    const param = Math.max(0, slot - 20);
+    const bt = ep.idx === 0 && ep.lastBlockTime?.param === param ? ep.lastBlockTime.res : await this.rpc(ep, "getBlockTime", [param]);
     if (bt.err !== undefined || typeof bt.result !== "number") return;
     const skew = this.now() / 1000 - bt.result - 20 / (ep.idx === 0 ? this.primaryProjRate() : this.projRate());
     this.skewMeasured = true;
@@ -1022,6 +1041,12 @@ export class RpcFailover {
       return "stale";
     }
     return "fresh";
+  }
+
+  /** Would usable() answer true without probing the endpoint (no vet needed)? */
+  private usableWithoutVet(ep: Endpoint): boolean {
+    const t = this.now();
+    return !ep.refused && t >= ep.downUntil && ep.verified && t - ep.lastVetAt < this.cfg.slotCheckIntervalMs;
   }
 
   private async usable(ep: Endpoint): Promise<boolean> {
@@ -1239,20 +1264,45 @@ export class RpcFailover {
       if (isBlockhash && pass === 0 && ep.idx !== 0 && p0Rl !== null && p0Rl.ms <= this.cfg.rateLimitWaitMaxMs && this.cfg.rateLimitWaitMaxMs > 0) {
         continue;
       }
-      if (!(await this.usable(ep))) continue;
+      // D12 (timing): after #0's own transient 429 on THIS request, #0 is retried at the moment its own cooldown ends (p0Rl.until), whatever the
+      // fallbacks tried in between did or took. So a fallback is tried only while that moment is ahead and only if it can answer without a
+      // vet (a vet probes it, and a slow probe is time #0's retry would wait for); its request is abandoned at that moment (below). Once the
+      // moment has passed the remaining fallbacks are not tried before the retry. Confirmation polls follow their pin and are not bounded.
+      const retryAt = pass === 0 && ep.idx !== 0 && !isStatusPoll && p0Rl !== null && p0Rl.res !== null ? this.p0RetryAt(p0Rl) : null;
+      if (retryAt !== null) {
+        if (retryAt - this.now() <= 0) break; // #0's cooldown is over: retry #0 now
+        if (!this.usableWithoutVet(ep)) continue;
+      } else if (!(await this.usable(ep))) continue;
       if (isWrite && !ep.confirmed) {
         skippedUnconfirmed = true; // F1: never send through an endpoint whose freshness could not be established
         continue;
       }
-      let res: Response;
-      try {
-        res = await this.base(ep.url, init);
-      } catch (e) {
+      const failed = (e: unknown): void => {
         lastErr = e;
         if (++ep.consecutiveFailures >= this.cfg.networkErrorThreshold) {
           this.markDown(ep, `${ep.consecutiveFailures} consecutive network errors: ${e instanceof Error ? e.message : String(e)}`);
         }
-        continue;
+      };
+      let res: Response;
+      if (retryAt !== null) {
+        // The fallback's request, reply included, is abandoned at that moment (its reply, if it ever comes, is not used). (An abandoned send may
+        // still have been broadcast; the retry sends the same signed bytes.)
+        let r: Response | null;
+        try {
+          r = await this.requestUntil(ep, init, retryAt);
+        } catch (e) {
+          failed(e);
+          continue;
+        }
+        if (r === null) continue; // #0's retry moment came first: not a failure of this endpoint, no strike
+        res = r;
+      } else {
+        try {
+          res = await this.base(ep.url, init);
+        } catch (e) {
+          failed(e);
+          continue;
+        }
       }
       let body = "";
       if (res.status === 401 || res.status === 402 || res.status === 403 || res.status === 429) {
@@ -1363,6 +1413,61 @@ export class RpcFailover {
     }
   }
 
+  /** When #0 is retried after its own transient 429, or null when it is not (cooldown too long to wait for, waiting disabled, #0 refused / down for another reason). */
+  private p0RetryAt(p0Rl: { ms: number; until: number }): number | null {
+    const primary = this.eps[0];
+    if (this.cfg.rateLimitWaitMaxMs <= 0 || primary.refused || primary.downUntil > primary.rlUntil || p0Rl.ms > this.cfg.rateLimitWaitMaxMs) return null;
+    return p0Rl.until;
+  }
+
+  /** One request to a fallback that must not outlive `until` (D12 timing): resolves to the reply, fully read, or to null when that moment came first
+   *  (the request is then aborted; a transport that ignores its signal is raced, so it cannot hold the caller either). A caller's own signal is kept. */
+  private async requestUntil(ep: Endpoint, init: RequestInit | undefined, until: number): Promise<Response | null> {
+    const bound = this.deadline(Math.max(0, until - this.now()));
+    const callerSignal = init?.signal ?? undefined;
+    const merged = callerSignal ? RpcFailover.anySignal(bound.signal, callerSignal) : null;
+    let onAbort: (() => void) | null = null;
+    const expired = new Promise<null>((resolve) => {
+      onAbort = () => resolve(null);
+      if (bound.signal.aborted) resolve(null);
+      else bound.signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      const work = (async () => RpcFailover.buffered(await this.base(ep.url, { ...init, signal: merged ? merged.signal : bound.signal })))();
+      work.catch(() => undefined); // abandoned: a later failure of it is not an unhandled rejection
+      return await Promise.race([work, expired]);
+    } catch (e) {
+      if (bound.signal.aborted && !callerSignal?.aborted) return null; // our own deadline, not a failure of this endpoint
+      throw e;
+    } finally {
+      bound.cancel();
+      merged?.dispose();
+      if (onAbort) bound.signal.removeEventListener("abort", onAbort);
+    }
+  }
+
+  /** The reply with its body read now (so a body that stalls after the headers is inside the bound too). */
+  private static async buffered(res: Response): Promise<Response> {
+    const buf = await res.arrayBuffer();
+    const nullBody = res.status === 204 || res.status === 205 || res.status === 304;
+    return new Response(nullBody ? null : buf, { status: res.status, statusText: res.statusText, headers: res.headers });
+  }
+
+  private static anySignal(a: AbortSignal, b: AbortSignal): { signal: AbortSignal; dispose: () => void } {
+    const ctl = new AbortController();
+    const fire = () => ctl.abort();
+    const subs: AbortSignal[] = [];
+    for (const sig of [a, b]) {
+      if (sig.aborted) {
+        ctl.abort();
+        break;
+      }
+      sig.addEventListener("abort", fire, { once: true });
+      subs.push(sig);
+    }
+    return { signal: ctl.signal, dispose: () => subs.forEach((sig) => sig.removeEventListener("abort", fire)) };
+  }
+
   /** ms to wait before the one retry: #0's own transient-429 cooldown when that is within rateLimitWaitMaxMs (D12: depends on #0 alone);
    *  otherwise the soonest cooldown when EVERY non-refused endpoint is down only for a transient 429 within rateLimitWaitMaxMs;
    *  otherwise null (some endpoint is usable-but-failing or down for another reason). */
@@ -1374,8 +1479,7 @@ export class RpcFailover {
     // were tried in between took: a slow fallback neither cancels the retry (its cooldown already over: retry at once, wait 0) nor
     // stretches it, and a fallback's own (shorter or longer) 429 cooldown never enters. A fallback that is down for any other reason
     // (dead, quota spent, lying, slow) is irrelevant too. Only when #0 did not 429 itself may a fallback's short 429 cooldown be waited for.
-    const primary = this.eps[0];
-    if (p0Rl !== null && !primary.refused && primary.downUntil <= primary.rlUntil && p0Rl.ms <= this.cfg.rateLimitWaitMaxMs) return Math.max(0, p0Rl.until - t);
+    if (p0Rl !== null && this.p0RetryAt(p0Rl) !== null) return Math.max(0, p0Rl.until - t);
     let soonest: number | null = null;
     for (const e of this.eps) {
       if (e.refused) continue;
