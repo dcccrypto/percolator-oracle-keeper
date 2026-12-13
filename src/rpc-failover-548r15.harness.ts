@@ -146,6 +146,8 @@ export function genWorld(seed: number): World {
 export interface StepObs {
   landed: boolean;
   via: string;
+  /** What the keeper's send got back: "sig:<host>:<valid>", "HTTP429", "RPCERR", "ERR" ... */
+  sendRes: string;
   events: string;
   state: string;
   overrun: boolean;
@@ -295,12 +297,14 @@ export async function runWorld(w: World, withFallbacks: boolean, trace?: (line: 
     done();
     let landed = false;
     let via = "none";
+    let sendRes = "none";
     // The driver is BLIND: it issues the same calls whatever the earlier ones returned (a send without a blockhash is dropped by every host),
     // so the stream of keeper requests is identical in both worlds and #0 differs only through what the failover under test does.
     {
       at(3);
       reachedNow = false;
       const s = await post("sendTransaction", [bhs ?? "bh:none"]);
+      sendRes = String(s);
       if (typeof s === "string" && s.startsWith("sig:")) {
         const [, who, v] = s.split(":");
         landed = v === "1";
@@ -326,7 +330,7 @@ export async function runWorld(w: World, withFallbacks: boolean, trace?: (line: 
       ["ownRate", e0.ownRate === null ? null : Math.round((e0.ownRate as number) * 2) / 2],
     ];
     const state = JSON.stringify([...keys.map((k) => [k, k === "lastError" && typeof e0[k] === "string" ? (e0[k] as string).replace(/slot \d+/g, "slot N").replace(/\d+s old/g, "Ns old") : e0[k]]), ...derived]);
-    out.push({ landed, via, events, state, overrun, rescued: rescuedThisStep, starts, reached0, carve });
+    out.push({ landed, via, sendRes, events, state, overrun, rescued: rescuedThisStep, starts, reached0, carve });
   }
   return out;
 }

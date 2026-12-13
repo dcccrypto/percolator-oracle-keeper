@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { check, honest, runWorld, type Host, type World } from "./rpc-failover-548r15.harness.ts";
+import { GENESIS_HASH, RpcFailover, type FetchLike } from "./rpc-failover.ts";
 
 // 548r15 (keeper548-r14 F1, F2, X10, NOTE 3). D12: the primary (#0) is judged only by its own evidence; a fallback only ADDS attempts.
 // Worlds come from the harness (rpc-failover-548r15.harness.ts): every host's behaviour is a pure function of (seed, host, step, method,
@@ -76,6 +77,8 @@ describe("548r15 NOTE 3: a fallback's failed send never replaces #0's own outcom
     const fo = await runWorld(w, true);
     const lone = await runWorld(w, false, undefined, fo.map((x) => x.starts));
     assert.deepEqual(fo.map((x) => x.landed), lone.map((x) => x.landed));
+    assert.deepEqual(lone.map((x) => x.sendRes), Array(w.steps).fill("HTTP429"), "setup: a lone #0 hands its 429 back");
+    assert.deepEqual(fo.map((x) => x.sendRes), lone.map((x) => x.sendRes), "the caller must get #0's 429, not the fallback's 200 + error");
     await sameAsLone(w, "NOTE3 double 429");
   });
   it("a fallback that lands the push after #0's 429 still counts: fallbacks only add attempts (no push lost, none needed to wait)", async () => {
@@ -112,8 +115,95 @@ describe("548r15 structure: #0's own chain speed, observation time and failure s
     const w = world({}, [{}], { steps: 3, segs: [{ at: 0, rate: 4.2 }] });
     await sameAsLone(w, "ownRate");
   });
-  it("a hanging fallback probe does not move #0's slot observation time", async () => {
-    const w = world({ noBlockTime: true }, [{ pHang: 1, hangMs: 4_000, hangMethods: ["getSlot"] }], { spacingMs: 60_000, steps: 6 });
-    await sameAsLone(w, "slotAt");
+  it("an intermittently failing #0 (blockhash and send fail, reads succeed) is never demoted because a fallback is active: its streak is ended by the same reads", async () => {
+    // Lone: read ok (streak 0), blockhash fails (1), send fails (2), next step's read ends the streak: never 3, never DOWN. With a fallback serving
+    // the failed blockhash, #0 stays verified; if reads then skipped #0 (fallback active) the streak would reach 3 and demote it.
+    const w = world({ pHang: 1, hangMs: 1_000, hangMethods: ["getLatestBlockhash", "sendTransaction"] }, [{}], { steps: 12 });
+    const fo = await runWorld(w, true);
+    assert.equal(fo.filter((x) => /endpoint #0 .* DOWN/.test(x.events)).length, 0, "#0 was demoted only because a fallback was active");
+    await sameAsLone(w, "streak");
+  });
+});
+
+// ── white-box: what a fallback's flow may and may not do to #0's own state ─────────────────────────────────────────────
+const P = "https://primary.example.com/";
+const F1 = "https://fallback1.example.com/";
+const F2 = "https://fallback2.example.com/";
+const T0 = 5_000_000;
+type Mode = { genesis?: "ok" | "err" | "other" | "429"; slot?: "ok" | "err" | "garbage"; hangSlotMs?: number; quota?: boolean };
+function mini(hosts: Record<string, Mode>, urls: string[]) {
+  const clk = { t: T0 };
+  const calls: Array<{ url: string; method: string; at: number }> = [];
+  const base: FetchLike = async (input, init) => {
+    const url = String(input);
+    const m = JSON.parse(String(init?.body)).method as string;
+    calls.push({ url, method: m, at: clk.t });
+    const h = hosts[url] ?? {};
+    const ok = (result: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+    if (h.quota) return new Response("max usage reached", { status: 429 });
+    if (m === "getGenesisHash") {
+      if (h.genesis === "err") throw new Error("ECONNRESET");
+      if (h.genesis === "429") return new Response("slow down", { status: 429 });
+      return ok(h.genesis === "other" ? GENESIS_HASH.mainnet : GENESIS_HASH.devnet);
+    }
+    if (m === "getSlot") {
+      if (h.hangSlotMs) {
+        await new Promise((r) => setImmediate(r));
+        clk.t += h.hangSlotMs;
+        throw new Error("This operation was aborted");
+      }
+      if (h.slot === "err") throw new Error("ECONNRESET");
+      if (h.slot === "garbage") return ok("nope");
+      return ok(500_000_000 + Math.floor((clk.t - T0) / 400));
+    }
+    if (m === "getBlockTime") return ok(Math.floor(clk.t / 1000) - 8);
+    if (m === "getRecentPerformanceSamples") return ok([{ slot: 1, numSlots: 150, numTransactions: 1, samplePeriodSecs: 60 }]);
+    return ok(`ok:${url}`);
+  };
+  const f = new RpcFailover({ cluster: "devnet", urls, base, now: () => clk.t, log: () => undefined, sleep: async (ms) => { clk.t += ms; }, rateLimitJitterMs: 0 });
+  const e0 = () => (f as unknown as { eps: Array<Record<string, unknown>> }).eps[0];
+  const vet = (i: number) => (f as unknown as { vet(e: unknown): Promise<boolean> }).vet((f as unknown as { eps: unknown[] }).eps[i]);
+  const call = async (method: string) => (await f.fetch(P, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [] }) })).status;
+  return { f, clk, calls, e0, vet, call };
+}
+const ownState = (e: Record<string, unknown>) => JSON.stringify(["refused", "genesisOk", "verified", "confirmed", "downUntil", "rlUntil", "backoffExp", "probeFailures", "consecutiveFailures", "lastError", "lastVetAt", "rateLimitedCount", "slot", "slotAt", "ownRate", "ownRateAt"].map((k) => [k, e[k]]));
+
+describe("548r15 F2 (white-box): a fallback's vet only READS #0", () => {
+  // The fallback (#1) is vetted BEFORE #0 has ever been (no floor yet), so it probes #0 as a peer. Whatever #0 answers, #0's state is untouched.
+  const cases: Array<[string, Mode]> = [
+    ["#0's getGenesisHash fails (network)", { genesis: "err" }],
+    ["#0's getGenesisHash answers 429", { genesis: "429" }],
+    ["#0's genesis is another cluster's", { genesis: "other" }],
+    ["#0's getSlot fails (network)", { slot: "err" }],
+    ["#0's getSlot answers garbage", { slot: "garbage" }],
+    ["#0 answers everything correctly", {}],
+    ["#0 is out of quota", { quota: true }],
+  ];
+  for (const [name, p0] of cases) {
+    it(`${name}: #0's own state is exactly what it was before the fallback's vet`, async () => {
+      const m = mini({ [P]: p0, [F1]: {} }, [P, F1]);
+      const before = ownState(m.e0());
+      await m.vet(1);
+      assert.equal(ownState(m.e0()), before, `a fallback's vet changed #0: ${ownState(m.e0())}`);
+    });
+  }
+});
+
+describe("548r15 structure (white-box)", () => {
+  it("fan-out reports a demoted #0 from its stored state and sends it no request", async () => {
+    const m = mini({ [P]: { quota: true }, [F1]: {} }, [P, F1]);
+    await m.call("getBalance"); // #0 spent quota -> markDown; F1 serves; active = #1
+    assert.equal(m.e0().verified, false);
+    m.clk.t += 10_000; // its cooldown is over, so a usable() would re-vet it
+    const before = m.calls.filter((c) => c.url === P).length;
+    const r = await m.f.fanoutEndpoints();
+    assert.equal(m.calls.filter((c) => c.url === P).length, before, "fan-out vetted #0");
+    assert.equal(r.find((x) => x.url === P)?.ok, false);
+  });
+  it("#0's slot observation time is when #0 answered, not when a slow fallback's probe came back", async () => {
+    const m = mini({ [P]: {}, [F1]: {}, [F2]: { hangSlotMs: 4_000 } }, [P, F1, F2]);
+    assert.equal(await m.call("getBalance"), 200); // first vet of #0 (no floor): peers are probed in parallel, F2's getSlot hangs 4 s
+    assert.ok(m.clk.t >= T0 + 4_000, "setup: the hang moved the keeper's clock");
+    assert.equal(m.e0().slotAt, T0, `#0's observation was stamped ${(m.e0().slotAt as number) - T0} ms after it answered`);
   });
 });
