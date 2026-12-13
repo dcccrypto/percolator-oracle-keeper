@@ -70,6 +70,7 @@ export interface Host {
   hangMs: number;
   hangMethods: string[] | null; // null = every method
   pSendJsonErr: number; // sendTransaction answers HTTP 200 + JSON-RPC error
+  pSend5xx: number; // sendTransaction (only) answers HTTP 503
   pSlotFail: number; // getSlot / getGenesisHash fail with a network error
   slotOffset: number; // getSlot / blockhash context / block-time lookup shifted (+ ahead, - lagging)
   ageExtraSec: number; // its block times are this much older
@@ -88,7 +89,7 @@ export interface World {
   p0: Host;
   fbs: Host[];
 }
-export const honest = (): Host => ({ pDead: 0, p5xx: 0, p429: 0, pQuota: 0, pHang: 0, hangMs: 0, hangMethods: null, pSendJsonErr: 0, pSlotFail: 0, slotOffset: 0, ageExtraSec: 0, noBlockTime: false, bhLie: false, retryAfter: null, send429Second: 0, quotaFrom: 0, quotaTo: 0 });
+export const honest = (): Host => ({ pDead: 0, p5xx: 0, p429: 0, pQuota: 0, pHang: 0, hangMs: 0, hangMethods: null, pSendJsonErr: 0, pSend5xx: 0, pSlotFail: 0, slotOffset: 0, ageExtraSec: 0, noBlockTime: false, bhLie: false, retryAfter: null, send429Second: 0, quotaFrom: 0, quotaTo: 0 });
 
 export function genWorld(seed: number): World {
   const r = mulberry32(seed);
@@ -240,6 +241,7 @@ export async function runWorld(w: World, withFallbacks: boolean, trace?: (line: 
       return ok({ context: { slot: s }, value: { blockhash: h.bhLie ? "bh:bogus" : `bh:${Math.min(s, curSlot)}`, lastValidBlockHeight: s + 150 } });
     }
     if (m === "sendTransaction") {
+      if (u(9) < h.pSend5xx) return resp(503, "unavailable");
       if (u(8) < h.pSendJsonErr) return resp(200, JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32002, message: "Blockhash not found" } }));
       const bh = String((body.params as unknown[])?.[0] ?? "");
       const bs = /^bh:(\d+)$/.exec(bh);

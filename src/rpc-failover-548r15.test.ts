@@ -81,6 +81,13 @@ describe("548r15 NOTE 3: a fallback's failed send never replaces #0's own outcom
     assert.deepEqual(fo.map((x) => x.sendRes), lone.map((x) => x.sendRes), "the caller must get #0's 429, not the fallback's 200 + error");
     await sameAsLone(w, "NOTE3 double 429");
   });
+  it("when #0 429s twice and the fallback answers 503, the caller still gets #0's 429 (web3.js retries a 429, not a 503)", async () => {
+    const w = world({ p429: 1, send429Second: 1 }, [{ pSend5xx: 1 }], { steps: 6 });
+    const fo = await runWorld(w, true);
+    const lone = await runWorld(w, false, undefined, fo.map((x) => x.starts));
+    assert.deepEqual(lone.map((x) => x.sendRes), Array(w.steps).fill("HTTP429"), "setup");
+    assert.deepEqual(fo.map((x) => x.sendRes), lone.map((x) => x.sendRes));
+  });
   it("a fallback that lands the push after #0's 429 still counts: fallbacks only add attempts (no push lost, none needed to wait)", async () => {
     const w = world({ p429: 1, send429Second: 1 }, [{}]);
     const fo = await runWorld(w, true);
@@ -118,7 +125,7 @@ describe("548r15 structure: #0's own chain speed, observation time and failure s
   it("an intermittently failing #0 (blockhash and send fail, reads succeed) is never demoted because a fallback is active: its streak is ended by the same reads", async () => {
     // Lone: read ok (streak 0), blockhash fails (1), send fails (2), next step's read ends the streak: never 3, never DOWN. With a fallback serving
     // the failed blockhash, #0 stays verified; if reads then skipped #0 (fallback active) the streak would reach 3 and demote it.
-    const w = world({ pHang: 1, hangMs: 1_000, hangMethods: ["getLatestBlockhash", "sendTransaction"] }, [{}], { steps: 12 });
+    const w = world({ pHang: 1, hangMs: 1_000, hangMethods: ["getLatestBlockhash", "sendTransaction"] }, [{}], { steps: 12, spacingMs: 5_000 }); // steps closer than slotCheckIntervalMs: no vet resets the streak, only the reads do
     const fo = await runWorld(w, true);
     assert.equal(fo.filter((x) => /endpoint #0 .* DOWN/.test(x.events)).length, 0, "#0 was demoted only because a fallback was active");
     await sameAsLone(w, "streak");

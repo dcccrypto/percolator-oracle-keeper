@@ -550,7 +550,7 @@ export class RpcFailover {
   }
 
   /** One endpoint's own report of the chain's speed: slots per second over its last five ~60 s samples. */
-  private async reportedRate(ep: Endpoint, record = ep.idx !== 0): Promise<number | null> {
+  private async reportedRate(ep: Endpoint, record: boolean): Promise<number | null> {
     // D12: #0's own speed (ownRate / ownRateAt) is written only by #0's own vet (record = true); a fallback's flow may read #0's report
     // (it ranks fallbacks) but never stores it, so its timing and its presence cannot move what #0's own state says.
     if (record) ep.ownRateAt = this.now();
