@@ -147,6 +147,9 @@ describe("548r16 A1 (production defaults: real timers and AbortSignal)", () => {
     const f = new RpcFailover({ cluster: "devnet", urls: [P, F], base, log: () => undefined, rateLimitJitterMs: 0 });
     await f.fetch(P, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getBalance", params: [] }) });
     await f.fanoutEndpoints();
+    // r18: the poll is pinned to the fallback by a send the fallback took after #0's 429 (a poll that is NOT pinned to a fallback is bounded like
+    // any read since r18: rpc-failover-548r18.test.ts, the last case).
+    assert.equal((await send(f, "sendTransaction")).status, 200);
     const r = await send(f, "getSignatureStatuses");
     assert.equal(r.status, 200);
     assert.deepEqual(sigs, [false], "the fallback's poll must not carry a deadline signal");
