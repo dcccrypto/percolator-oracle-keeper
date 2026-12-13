@@ -225,10 +225,39 @@ export function genWorld(seed: number): World {
     const lag = pick2(rate >= 8 ? [-250, -300, -400] : rate >= 5 ? [-250, -300] : [-200, -250]);
     p0.phases = [...(p0.phases ?? []), { from, to: Math.min(steps, from + 3 + Math.floor(r2() * 5)), offset: lag }];
   }
+  // r17 (council keeper548-r16, F3): the family where a request FINDS #0 cooling down from a transient 429 that an earlier request took (P4's found-cooling
+  // retries). #0 rate-limits every send AND its retry (so the push ends with #0 cooling and nothing rescued it), and a fallback rate-limits with a cooldown
+  // longer than #0's, so a wait that a fallback's cooldown stretches (plant N1) moves #0's retry. Drawn from a THIRD stream, after everything above,
+  // so a world outside this family is exactly what it was in r16.
+  const r3 = mulberry32((seed ^ 0x85ebca6b) | 0);
+  if (r3() < 0.1) {
+    p0.p429 = 1;
+    p0.send429Second = 1;
+    p0.retryAfter = r3() < 0.5 ? "1" : "2";
+    const h = fbs[0];
+    h.p429 = r3() < 0.5 ? 0.5 : 1;
+    h.retryAfter = r3() < 0.5 ? "3" : "5";
+    if (r3() < 0.3) {
+      h.pHang = 1;
+      h.hangMs = [1000, 2500, 5000][Math.floor(r3() * 3)];
+      h.hangMethods = ["sendTransaction"];
+    }
+  }
   return { seed, segs, spacingMs, steps, p0, fbs };
 }
 
 // ── simulated hosts and keeper ──────────────────────────────────────────────
+/** r16: #0 answered a keeper request with a transient 429 at `rlAt`; `nextAt` is when the next keeper request reached #0 in the same call (null = none).
+ *  r17 (`found`): the call FOUND #0 already cooling down from a transient 429 (another request's) at its start (`rlAt`); `until` is when that cooldown
+ *  ends and `nextAt` is when a keeper request first reached #0 in the call. `served`: a fallback served the call (a request that finds #0 cooling may
+ *  be answered by a fallback that needs no vet; #0 is then not asked in that call, as for a rescued 429). */
+export interface P0Req {
+  rlAt: number;
+  nextAt: number | null;
+  found?: boolean;
+  until?: number;
+  served?: boolean;
+}
 export interface StepObs {
   landed: boolean;
   via: string;
@@ -249,7 +278,7 @@ export interface StepObs {
   carve: boolean;
   /** r16: per call, the virtual times at which #0 answered a keeper request with a transient 429, and the time of the keeper request that reached
    *  #0 next in the same call (null = none). A fallback's timing / cooldown must never move that retry. */
-  p0Retry: Array<Array<{ rlAt: number; nextAt: number | null }>>;
+  p0Retry: P0Req[][];
   /** r16: the failover's active endpoint at the end of the step, and whether #0 was healthy by its own state then. */
   active: number;
   h0: boolean;
@@ -263,6 +292,8 @@ export interface StepObs {
   routeAt: Array<{ active: number; ok0: boolean; vetted: boolean }>;
   /** r16: the observation time of the step (virtual). */
   obsAt: number;
+  /** r17: a fallback served a keeper request that found #0 cooling down from a transient 429 (#0 was not asked in that call). */
+  foundServed: boolean;
 }
 const URLS = ["https://primary.example.com/", "https://fallback1.example.com/", "https://fallback2.example.com/"];
 const OBS_OFFSET_FRAC = 0.85;
@@ -283,7 +314,8 @@ export async function runWorld(w: World, withFallbacks: boolean, trace?: (line: 
   let p0FailedNow = false;
   let fbTookNow = false;
   // r16: #0's 429 answers and the next request that reaches #0 in the same call (P4)
-  let retryNow: Array<{ rlAt: number; nextAt: number | null }> = [];
+  let retryNow: P0Req[] = [];
+  let foundServedNow = false;
   // r16: a deadline the failover puts on a request (A1) is virtual: the abort time is recorded here and a hang is cut there.
   const deadlineAt = new WeakMap<AbortSignal, { at: number; ctl: AbortController }>();
   const deadline = (ms: number) => {
@@ -323,6 +355,10 @@ export async function runWorld(w: World, withFallbacks: boolean, trace?: (line: 
         retryNow.push({ rlAt: clk.t, nextAt: null });
       }
       if (hi > 0 && res0.status === 200 && p0Answered429.has(callId) && !/"error"/.test(await res0.clone().text())) rescuedThisStep = true;
+      if (hi > 0 && res0.status === 200 && retryNow[0]?.found === true) {
+        retryNow[0].served = true;
+        foundServedNow = true;
+      }
     }
     return res0;
   };
@@ -405,11 +441,13 @@ export async function runWorld(w: World, withFallbacks: boolean, trace?: (line: 
   // (`deadline` is the failover's injectable request-deadline factory; passed through a variable so this file also compiles against sources without it)
   const opts = { cluster: "devnet", urls, base, now: () => clk.t, log: (l: string) => logs.push(l), sleep: async (ms: number) => { clk.t += ms; }, rateLimitJitterMs: 0, deadline } as const;
   const f = new Impl(opts);
-  const callRetries: Array<Array<{ rlAt: number; nextAt: number | null }>> = [];
+  const callRetries: P0Req[][] = [];
   const post = async (method: string, params: unknown[] = []): Promise<unknown> => {
     callId++;
     retryNow = [];
     callRetries.push(retryNow);
+    // r17 (P4): a call that FINDS #0 cooling down from a transient 429 (taken by an earlier request) waits for #0's cooldown like the request that got it
+    if (!e0.refused && clk.t < (e0.downUntil as number) && (e0.downUntil as number) <= (e0.rlUntil as number)) retryNow.push({ rlAt: clk.t, nextAt: null, found: true, until: e0.downUntil as number, served: false });
     try {
       const r = await f.fetch(URLS[0], { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
       if (r.status !== 200) return `HTTP${r.status}`;
@@ -427,7 +465,7 @@ export async function runWorld(w: World, withFallbacks: boolean, trace?: (line: 
     rescuedThisStep = false;
     p0FailedNow = false;
     fbTookNow = false;
-    fbTookNow = false;
+    foundServedNow = false;
     const S = T0 + step * w.spacingMs;
     clk.t = Math.max(clk.t, S);
     const logStart = logs.length;
@@ -436,7 +474,7 @@ export async function runWorld(w: World, withFallbacks: boolean, trace?: (line: 
     // fallback does to the judgement of #0, not merely that time has passed.
     const starts: number[] = [];
     const at = (i: number) => {
-      if (schedule) clk.t = Math.max(clk.t, schedule[step][i]);
+      if (schedule && schedule[step][i] !== undefined) clk.t = Math.max(clk.t, schedule[step][i]);
       starts.push(clk.t);
     };
     // r16: at the start of a call: which endpoint is active, and is #0 healthy by its own state with no request to #0 having failed so far this step?
@@ -490,6 +528,15 @@ export async function runWorld(w: World, withFallbacks: boolean, trace?: (line: 
       }
     }
     done();
+    // r17: the keeper's next request in the cycle (a concurrent read in production) when #0 is still cooling down from a transient 429 after the push:
+    // it FINDS #0 cooling (P4's found-cooling retries). The lone run makes it where the failover run did, so the request streams stay the same.
+    const followUp = schedule ? schedule[step].length > 5 : !e0.refused && clk.t < (e0.downUntil as number) && (e0.downUntil as number) <= (e0.rlUntil as number);
+    if (followUp) {
+      at(5);
+      reachedNow = false;
+      await post("getBalance");
+      done();
+    }
     const obsAt = S + Math.floor(w.spacingMs * OBS_OFFSET_FRAC);
     const overrun = clk.t > obsAt;
     clk.t = Math.max(clk.t, obsAt);
@@ -509,16 +556,16 @@ export async function runWorld(w: World, withFallbacks: boolean, trace?: (line: 
     ];
     const state = JSON.stringify([...keys.map((k) => [k, k === "lastError" && typeof e0[k] === "string" ? (e0[k] as string).replace(/slot \d+/g, "slot N").replace(/\d+s old/g, "Ns old") : e0[k]]), ...derived]);
     const h0 = e0.refused === false && e0.verified === true && e0.confirmed === true && obsAt >= (e0.downUntil as number) && (e0.consecutiveFailures as number) === 0 && (e0.probeFailures as number) === 0;
-    out.push({ landed, via, sendRes, events, state, overrun, rescued: rescuedThisStep, starts, reached0, carve, routeAt, p0Retry: callRetries.splice(0), active: eng.active, h0, p0Failed: p0FailedNow, fbTook: fbTookNow, obsAt });
+    out.push({ landed, via, sendRes, events, state, overrun, rescued: rescuedThisStep, starts, reached0, carve, routeAt, p0Retry: callRetries.splice(0), active: eng.active, h0, p0Failed: p0FailedNow, fbTook: fbTookNow, obsAt, foundServed: foundServedNow });
   }
   return out;
 }
 
 export interface Diff { step: number; kind: "P1" | "P2" | "P3" | "P4" | "P5" | "R"; lone: string; failover: string }
 /** What a check actually looked at (r16): how many steps / pairs each property was evaluated on. */
-export interface CheckStats { p1Strict: number; p1Cum: number; p2p3: number; p4Pairs: number; rCalls: number; rObs: number; p5: number }
+export interface CheckStats { p1Strict: number; p1Cum: number; p2p3: number; p4Pairs: number; p4Found: number; p4Misaligned: number; rCalls: number; rObs: number; p5: number }
 export async function check(w: World, Impl: FailoverImpl = RpcFailover): Promise<{ invalid: boolean; diff: Diff | null; compared: number; total: number; cut: string; stats: CheckStats }> {
-  const stats: CheckStats = { p1Strict: 0, p1Cum: 0, p2p3: 0, p4Pairs: 0, rCalls: 0, rObs: 0, p5: 0 };
+  const stats: CheckStats = { p1Strict: 0, p1Cum: 0, p2p3: 0, p4Pairs: 0, p4Found: 0, p4Misaligned: 0, rCalls: 0, rObs: 0, p5: 0 };
   const b = await runWorld(w, true, undefined, undefined, Impl);
   const a = await runWorld(w, false, undefined, b.map((x) => x.starts), Impl);
   if (a.some((x) => x.overrun) || b.some((x) => x.overrun)) return { invalid: true, diff: null, compared: 0, total: w.steps, cut: "overrun", stats };
@@ -528,8 +575,10 @@ export async function check(w: World, Impl: FailoverImpl = RpcFailover): Promise
   // stream from there on, so P2 / P3 are compared up to the first step where a keeper request reached #0 in only one of the two worlds.
   const firstDivergence = a.findIndex((x, k) => x.reached0.join() !== b[k].reached0.join());
   const firstCarve = b.findIndex((x) => x.carve);
-  const sameUpTo = Math.min(w.steps, firstRescue < 0 ? w.steps : firstRescue, firstDivergence < 0 ? w.steps : firstDivergence, firstCarve < 0 ? w.steps : firstCarve);
-  const cut = sameUpTo >= w.steps ? "none" : sameUpTo === firstRescue ? "rescue" : sameUpTo === firstCarve ? "carve-out" : "other-routing";
+  // r17: a fallback that served a request which found #0 cooling down (a rescue of the same kind: #0 was not asked in that call)
+  const firstFound = b.findIndex((x) => x.foundServed);
+  const sameUpTo = Math.min(w.steps, firstRescue < 0 ? w.steps : firstRescue, firstDivergence < 0 ? w.steps : firstDivergence, firstCarve < 0 ? w.steps : firstCarve, firstFound < 0 ? w.steps : firstFound);
+  const cut = sameUpTo >= w.steps ? "none" : sameUpTo === firstRescue ? "rescue" : sameUpTo === firstCarve ? "carve-out" : sameUpTo === firstFound ? "found-cooling" : "other-routing";
   // (P1 / P4 / R and P5 below run on every step, whatever the cut)
   const ret = (diff: Diff | null) => ({ invalid: false, diff, compared: sameUpTo, total: w.steps, cut, stats });
   let cumLone = 0;
@@ -572,18 +621,44 @@ export async function check(w: World, Impl: FailoverImpl = RpcFailover): Promise
     // P4 (r16): a fallback's timing, timeout or cooldown never moves when #0 is retried. For every call in which #0 answered a transient 429
     // and a later keeper request reached #0 again, the gap between the two is the same in both worlds (it is #0's own cooldown). A call a
     // fallback rescued (clean 200 right after #0's 429: the keeper stops there) has no retry in the failover world and is not compared.
+    // r17: the same for a call that FOUND #0 cooling down from a transient 429 that an earlier request took (`found`): #0 is asked again when ITS cooldown ends,
+    // however long a fallback's request in that call took and whatever cooldown a fallback has. The gap from the end of #0's cooldown to the request that reaches
+    // #0 is the same in both worlds; a call a fallback served (clean 200 before that moment) has no retry in the failover world and is not compared.
     for (let c = 0; c < a[k].p0Retry.length; c++) {
-      const la = a[k].p0Retry[c];
-      const fa = b[k].p0Retry[c] ?? [];
+      // The gaps are only comparable when the call began at the same moment in both worlds. A lone #0 whose own hang delayed the call (the failover keeper
+      // got its answer from a fallback at once) is on a later timeline, and a decision of #0's own that depends on the moment (its vet is due slotCheckIntervalMs
+      // after the last one) can then fall inside the gap in one world only: that is #0's own clock, not a fallback's influence. (`p0Retry` has one entry per
+      // post; `starts` also has the fan-out at 2.) A retry that did not happen at all is judged whatever the moment.
+      const si = c < 2 ? c : c + 1;
+      const aligned = a[k].starts[si] === b[k].starts[si];
+      const la = a[k].p0Retry[c].filter((r) => r.found !== true);
+      const fa = (b[k].p0Retry[c] ?? []).filter((r) => r.found !== true);
       for (let j = 0; j < Math.min(la.length, fa.length); j++) {
         // a retry the lone keeper made and the failover keeper did not, with no rescue to explain it: #0 was never retried
         if (la[j].nextAt !== null && fa[j].nextAt === null && !b[k].rescued) return ret({ step: k, kind: "P4", lone: `call ${c}: #0 429 at ${la[j].rlAt - T0}, retried ${la[j].nextAt! - la[j].rlAt} ms later`, failover: `call ${c}: #0 429 at ${fa[j].rlAt - T0}, never retried (no rescue)` });
         if (la[j].nextAt === null || fa[j].nextAt === null) continue;
+        if (!aligned) {
+          stats.p4Misaligned++;
+          continue;
+        }
         stats.p4Pairs++;
         const gl = la[j].nextAt! - la[j].rlAt;
         const gf = fa[j].nextAt! - fa[j].rlAt;
         if (gl !== gf) return ret({ step: k, kind: "P4", lone: `call ${c}: #0 429 at ${la[j].rlAt - T0}, retried ${gl} ms later`, failover: `call ${c}: #0 429 at ${fa[j].rlAt - T0}, retried ${gf} ms later` });
       }
+      const lf = a[k].p0Retry[c].find((r) => r.found === true);
+      const ff = (b[k].p0Retry[c] ?? []).find((r) => r.found === true);
+      if (lf === undefined || ff === undefined || ff.served === true) continue; // found in one world only (#0's state differs: P1 / P2 / P3 / P5 judge that), or served by a fallback
+      if (lf.nextAt !== null && ff.nextAt === null) return ret({ step: k, kind: "P4", lone: `call ${c}: found #0 cooling until ${lf.until! - T0}, retried ${lf.nextAt - lf.until!} ms after it ended`, failover: `call ${c}: found #0 cooling until ${ff.until! - T0}, never retried (no fallback served it)` });
+      if (lf.nextAt === null || ff.nextAt === null) continue;
+      if (!aligned) {
+        stats.p4Misaligned++;
+        continue;
+      }
+      stats.p4Found++;
+      const gl = lf.nextAt - lf.until!;
+      const gf = ff.nextAt - ff.until!;
+      if (gl !== gf) return ret({ step: k, kind: "P4", lone: `call ${c}: found #0 cooling until ${lf.until! - T0}, retried ${gl} ms after it ended`, failover: `call ${c}: found #0 cooling until ${ff.until! - T0}, retried ${gf} ms after it ended` });
     }
     // R (r16): the route follows #0's health. #0 has been "quiet" when it was healthy at every observation and no request to #0 failed for
     // primaryRetryMs + slotCheckIntervalMs + one step (a failed or rescued request legitimately leaves `active` on a fallback until the next probe,

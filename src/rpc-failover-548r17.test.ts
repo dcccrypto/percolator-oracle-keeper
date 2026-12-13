@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { GENESIS_HASH, RpcFailover, type FetchLike } from "./rpc-failover.ts";
+import { check, honest, type World } from "./rpc-failover-548r15.harness.ts";
+import { loadMutant } from "./rpc-failover-548r16.mutants.ts";
 
 // 548r17 (council keeper548-r16, F1): a request that FINDS #0 cooling down from a transient 429 that ANOTHER request took waits for #0's cooldown
 // exactly as the request that got the 429 does (D12 timing): a fallback it tries meanwhile is abandoned when #0's cooldown ends, so a fallback
@@ -108,5 +110,24 @@ describe("548r17 F1: a request that finds #0 cooling down is bounded by #0's coo
     assert.equal(b.status, 200);
     assert.match(b.body, /bal:f/, "served by the fallback");
     assert.ok(b.ms < 500, `took ${b.ms} ms`);
+  });
+});
+
+// ── F3 (council keeper548-r16): P4 covers a call that FINDS #0 cooling down, and the property kills plant N1 ─────────────────────────────────
+describe("548r17 F3: the retry-time property (P4) covers found-cooling retries", () => {
+  // #0 rate-limits every send and its retry (cooldown 2 s), so each push ends with #0 cooling and nothing rescued it; the keeper's next request in the
+  // cycle FINDS #0 cooling. The fallback rate-limits half its calls with a 5 s cooldown (longer than #0's).
+  const pinned: World = { seed: 17, segs: [{ at: 0, rate: 2.5 }], spacingMs: 30_000, steps: 3, p0: { ...honest(), p429: 1, send429Second: 1, retryAfter: "2" }, fbs: [{ ...honest(), p429: 0.5, retryAfter: "5" }] };
+  it("pinned world: the real failover holds P4 on the found-cooling call, and the check looked at it (not vacuous)", async () => {
+    const r = await check(pinned);
+    assert.equal(r.invalid, false);
+    assert.equal(r.diff, null, JSON.stringify(r.diff));
+    assert.ok(r.stats.p4Found >= 1, `no found-cooling pair was compared (${r.stats.p4Found})`);
+  });
+  it("pinned world: plant N1 (the found-cooling wait is stretched by a fallback's longer cooldown) is killed by P4", async () => {
+    const N1 = await loadMutant("N1-found-cooling-wait-stretched-by-fallback-cooldown");
+    const r = await check(pinned, N1);
+    assert.equal(r.diff?.kind, "P4", `the property did not notice N1: ${JSON.stringify(r.diff)}`);
+    assert.match(r.diff?.lone ?? "", /found #0 cooling/);
   });
 });
