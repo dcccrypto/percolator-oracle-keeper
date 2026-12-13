@@ -10,6 +10,9 @@ describe("548r15 D12 differential property: fallbacks never change how #0 is jud
     const base = Number(process.env.D12_SEED ?? 20261213);
     const n = Number(process.env.D12_CASES ?? 3000);
     let invalid = 0;
+    let compared = 0;
+    let total = 0;
+    const cuts: Record<string, number> = {};
     const failures: Array<{ seed: number; diff: Diff }> = [];
     const kinds: Record<string, number> = {};
     for (let i = 0; i < n; i++) {
@@ -17,12 +20,18 @@ describe("548r15 D12 differential property: fallbacks never change how #0 is jud
       const w = genWorld(seed);
       const r = await check(w);
       if (r.invalid) invalid++;
+      else {
+        compared += r.compared;
+        total += r.total;
+        cuts[r.cut] = (cuts[r.cut] ?? 0) + 1;
+      }
       if (r.diff) {
         failures.push({ seed, diff: r.diff });
         const k = r.diff.kind === "P3" ? `P3:${r.diff.lone.split(" ").map((x) => x.split("=")[0]).join(",")}` : r.diff.kind;
         kinds[k] = (kinds[k] ?? 0) + 1;
       }
     }
+    console.log(`D12 coverage: P2/P3 compared on ${compared}/${total} steps (${((100 * compared) / Math.max(1, total)).toFixed(0)}%); where the comparison stopped: ${JSON.stringify(cuts)}`);
     console.log(`D12 property: ${n} worlds from seed ${base}, ${invalid} skipped (a step overran its slot), ${failures.length} differ ${JSON.stringify(kinds)}`);
     if (failures.length > 0) {
       const first = failures[0];
@@ -33,6 +42,7 @@ describe("548r15 D12 differential property: fallbacks never change how #0 is jud
       console.log(`failing seeds (first 20): ${failures.slice(0, 20).map((f) => `${f.seed}:${f.diff.kind}`).join(" ")}`);
     }
     assert.equal(failures.length, 0, `${failures.length}/${n} worlds: a fallback changed how #0 was judged (see log above for the shrunk case)`);
+    assert.ok(compared >= total * 0.4, `the oracle compared only ${compared}/${total} steps: too many worlds stop early`);
     assert.ok(invalid <= n * 0.25, `too many skipped worlds: ${invalid}/${n}`);
   });
 });

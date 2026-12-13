@@ -531,8 +531,8 @@ export class RpcFailover {
   }
 
   /** Record an ACCEPTED slot (genesis-verified, plausible). Only here may the floor move. */
-  private accept(ep: Endpoint, slot: number): void {
-    const t = this.now();
+  private accept(ep: Endpoint, slot: number, at?: number): void {
+    const t = at ?? this.now();
     ep.slot = slot;
     ep.slotAt = t;
     if (this.floorSlot === null) this.anchor = { slot, at: t };
@@ -550,8 +550,10 @@ export class RpcFailover {
   }
 
   /** One endpoint's own report of the chain's speed: slots per second over its last five ~60 s samples. */
-  private async reportedRate(ep: Endpoint): Promise<number | null> {
-    ep.ownRateAt = this.now();
+  private async reportedRate(ep: Endpoint, record = ep.idx !== 0): Promise<number | null> {
+    // D12: #0's own speed (ownRate / ownRateAt) is written only by #0's own vet (record = true); a fallback's flow may read #0's report
+    // (it ranks fallbacks) but never stores it, so its timing and its presence cannot move what #0's own state says.
+    if (record) ep.ownRateAt = this.now();
     const r = await this.rpc(ep, "getRecentPerformanceSamples", [5]);
     if (r.err !== undefined || !Array.isArray(r.result)) return null;
     let slots = 0;
@@ -563,7 +565,7 @@ export class RpcFailover {
     }
     const rate = secs > 0 ? slots / secs : NaN;
     if (!Number.isFinite(rate) || rate <= 0) return null;
-    ep.ownRate = rate;
+    if (record) ep.ownRate = rate;
     return rate;
   }
 
@@ -572,11 +574,11 @@ export class RpcFailover {
    * believed (the larger, so the ceiling stays an upper bound); a lone report, or two that disagree, is capped at the
    * configured bound, so no single endpoint can loosen the ceiling. A failed measurement keeps the previous one.
    */
-  private async measureRate(eps: readonly Endpoint[], force = false): Promise<void> {
+  private async measureRate(eps: readonly Endpoint[], force = false, recordPrimary = false): Promise<void> {
     const t = this.now();
     if (!force && this.measuredRate !== null && t - this.rateAt < this.cfg.rateRefreshMs) return;
     this.rateAt = t; // also rate-limits retries when no endpoint answers
-    const rates = (await Promise.all(eps.slice(0, 2).map((e) => this.reportedRate(e)))).filter((r): r is number => r !== null);
+    const rates = (await Promise.all(eps.slice(0, 2).map((e) => this.reportedRate(e, e.idx !== 0 || recordPrimary)))).filter((r): r is number => r !== null);
     if (rates.length === 0) return;
     const hi = Math.max(...rates);
     const corroborated = rates.length === 2 && hi - Math.min(...rates) <= RATE_AGREEMENT * hi;
@@ -592,6 +594,8 @@ export class RpcFailover {
   /**
    * Quiet probes of the other endpoints for a first baseline. Each peer is GENESIS-checked first (a wrong-cluster
    * peer is refused and contributes nothing); slots are returned, not stored, so nothing here can touch the floor.
+   * D12: this is a FALLBACK's flow, so #0 is only ever READ here: a probe of #0 that fails, mismatches or answers nonsense contributes no
+   * slot and changes nothing about #0 (no strike, no markDown, no refuse, no genesisOk, no lastVetAt); #0 is judged by its own vet only.
    */
   private async peerSlots(except: Endpoint): Promise<Array<{ ep: Endpoint; slot: number }>> {
     const t = this.now();
@@ -600,6 +604,15 @@ export class RpcFailover {
       this.eps
         .filter((o) => o !== except && !o.refused && t >= o.downUntil)
         .map(async (o) => {
+          if (o.idx === 0) {
+            if (!o.genesisOk) {
+              const g = await this.rpc(o, "getGenesisHash");
+              if (g.err !== undefined || g.result !== this.expectedGenesis) return; // not recorded, not refused: #0's own vet decides
+            }
+            const r = await this.rpc(o, "getSlot");
+            if (r.err === undefined && typeof r.result === "number") out.push({ ep: o, slot: r.result });
+            return;
+          }
           if (!o.genesisOk) {
             const g = await this.rpc(o, "getGenesisHash");
             if (g.err !== undefined || typeof g.result !== "string") {
@@ -763,16 +776,19 @@ export class RpcFailover {
     if (this.floorSlot === null) {
       // First baseline: this endpoint's slot must be corroborated by another GENESIS-VERIFIED endpoint within
       // maxSlotLag, or by a fresh block time. A lone (possibly bogus) reply never sets the floor.
-      // D12 (timing): #0's block age is read right after #0 answered, BEFORE the peers are probed. A fallback that is slow (a probe that
-      // hangs until its timeout) must not add its delay to #0's age; nothing a fallback does may change how #0 is judged.
+      // D12 (timing): everything about #0 that is read from #0 (its block age, its own chain speed, when it answered) is read right after #0
+      // answered, BEFORE the peers are probed. A fallback that is slow (a probe that hangs until its timeout) must not add its delay to
+      // #0's age or observation time; nothing a fallback does may change how #0 is judged.
       const ownFresh = ep.idx === 0 ? await this.blockTimeFresh(ep, slot) : null;
       if (ownFresh === "stale") return false;
+      if (ep.idx === 0 && (ep.ownRateAt === null || this.now() - ep.ownRateAt >= this.cfg.rateRefreshMs)) await this.reportedRate(ep, true);
+      const answeredAt = ep.idx === 0 ? this.now() : null;
       const peers = await this.peerSlots(ep);
       const agreePeers = peers.filter((p) => Math.abs(p.slot - slot) <= this.cfg.maxSlotLag);
       const agree = agreePeers.map((p) => p.slot);
       if (agree.length > 0) {
         // D12: #0 is judged by its own block time on the first vet too (above); a fallback that agrees with its slot must not skip that test.
-        this.accept(ep, slot);
+        this.accept(ep, slot, answeredAt ?? undefined);
         await this.measureRate([ep, agreePeers[0].ep]);
         const hi = Math.max(slot, ...agree);
         if (hi > (this.floorSlot ?? 0)) this.floorSlot = hi; // corroborated by a second genesis-verified endpoint
@@ -786,7 +802,7 @@ export class RpcFailover {
         // (A lone peer ahead of this endpoint is NOT used as a lower bound: one uncorroborated reply must never be able to
         // make an honest endpoint look lagging. R153 round 4 reverted the N3 lower-bound behaviour.)
         if (fresh === "fresh") {
-          this.accept(ep, slot);
+          this.accept(ep, slot, answeredAt ?? undefined);
           this.floorCorroborated = false;
           this.floorSource = ep.idx;
           confirmed = true;
@@ -794,7 +810,7 @@ export class RpcFailover {
           // Nothing to corroborate with. The operator's primary is trusted as before (no floor is set from an
           // unverified lone reply); an uncorroborated fallback may be read from, never sent through.
           ep.slot = slot;
-          ep.slotAt = this.now();
+          ep.slotAt = answeredAt ?? this.now();
           confirmed = ep.idx === 0;
         }
       }
@@ -816,18 +832,16 @@ export class RpcFailover {
       this.floorReseeded = false;
       this.floorSource = 0;
       if (agreeing.length > 0) await this.measureSkew(ep, slot);
-      // chain speed (ranks fallbacks via the ceiling; never judges the primary): refresh against an agreeing peer when due
-      // (a lone report is capped at slotsPerSecond; only a capped one asks a peer, to keep load off public fallbacks)
+      // #0's own chain speed (it projects #0's slot) refreshes on #0's OWN clock (ownRateAt) and is recorded here only. The shared
+      // measuredRate (ranks fallbacks via the ceiling; never judges the primary) is refreshed when ITS clock is due, from #0's report
+      // (not recorded again) and, if that is capped, an agreeing peer: that peer work (fallback I/O) runs detached, so no fallback
+      // delays #0's vet or what #0 is judged by.
+      const ownDue = ep.ownRateAt === null || t - ep.ownRateAt >= this.cfg.rateRefreshMs;
       if (t - this.rateAt >= this.cfg.rateRefreshMs) {
-        await this.measureRate([ep], true);
-        if (this.measuredRate !== null && this.measuredRate >= this.cfg.slotsPerSecond) {
-          const peer = (await this.peerSlots(ep)).find((p) => Math.abs(p.slot - slot) <= this.cfg.maxSlotLag);
-          if (peer) await this.measureRate([ep, peer.ep], true);
-        }
-      } else if (ep.ownRateAt === null || t - ep.ownRateAt >= this.cfg.rateRefreshMs) {
-        // D12 (timing): #0's own speed (it projects #0's slot) refreshes on #0's own clock. The shared rateAt is reset by
-        // fallbacks' vets, so it must not delay this; the shared measuredRate (which ranks fallbacks) is left alone.
-        await this.reportedRate(ep);
+        await this.measureRate([ep], true, ownDue);
+        if (this.measuredRate !== null && this.measuredRate >= this.cfg.slotsPerSecond) void this.corroborateRate(ep, slot);
+      } else if (ownDue) {
+        await this.reportedRate(ep, true);
       }
       ep.suspectAhead = false;
       confirmed = true; // fresh, or block time unavailable (trusted as with no failover)
@@ -879,7 +893,7 @@ export class RpcFailover {
         return false;
       }
       // (b) lower bound: never more than maxSlotLag below the highest accepted slot (no expiry) ...
-      const floor = this.floorSlot;
+      const floor = this.floorSlot as number; // non-null: the first-baseline branch took every vet with no floor
       let contested = false;
       if (floor - slot > this.cfg.maxSlotLag) {
         // ... unless that floor was raised by a SOLE fallback (uncorroborated) and two agreeing endpoints contradict it:
@@ -951,6 +965,16 @@ export class RpcFailover {
     ep.probeFailures = 0;
     this.markGood(ep);
     return true;
+  }
+
+  /** Detached (D12): ask a peer to corroborate a capped chain speed. Never awaited by #0's vet; never records #0's own speed. */
+  private async corroborateRate(ep: Endpoint, slot: number): Promise<void> {
+    try {
+      const peer = (await this.peerSlots(ep)).find((p) => Math.abs(p.slot - slot) <= this.cfg.maxSlotLag);
+      if (peer) await this.measureRate([ep, peer.ep], true);
+    } catch {
+      /* ranking only: a failure changes nothing */
+    }
   }
 
   /** Block time of slot-20 as seconds-old, corrected for the measured keeper clock error. null = unavailable/disabled. */
@@ -1031,8 +1055,12 @@ export class RpcFailover {
     const p = this.eps[0];
     const t = this.now();
     if (p.refused || t < p.downUntil || t - this.lastPrimaryProbeAt < this.cfg.primaryRetryMs) return;
+    // D12: a probe is one more sample of #0's own evidence that a lone #0 would not have had at this moment: only at #0's own vet cadence
+    // (a verified #0 that was vetted less than slotCheckIntervalMs ago is not probed again just because a fallback is active).
+    if (p.verified && t - p.lastVetAt < this.cfg.slotCheckIntervalMs) return;
     this.lastPrimaryProbeAt = t;
-    p.verified = false; // full vet: genesis + slot
+    // D12: a background probe is a vet like any other: it must not clear #0's `verified` (that would turn a transient getSlot failure,
+    // a strike for a lone #0, into an immediate demotion only because a fallback happens to be active). Genesis is checked once (genesisOk).
     void this.vet(p).then((ok) => {
       if (ok) this.setActive(p, "primary recovered");
     });
@@ -1155,11 +1183,21 @@ export class RpcFailover {
     const isWrite = /"method"\s*:\s*"(sendTransaction|requestAirdrop)"/.test(body0);
     const isStatusPoll = /"method"\s*:\s*"(getSignatureStatuses|getSignatureStatus|getTransaction|isBlockhashValid|getBlockHeight)"/.test(body0);
     const isBlockhash = /"method"\s*:\s*"getLatestBlockhash"/.test(body0);
+    // D12: what #0 itself answered with a transient 429 on this request (the cooldown it was given, when it ends, its response).
+    let p0Rl: { ms: number; until: number; res: Response } | null = null;
     for (let pass = 0; ; pass++) {
     const t0 = this.now();
     // F4: confirmation/status polls follow the endpoint that took the send (a different node may not know the signature yet).
     const first = isStatusPoll && this.pin && t0 < this.pin.until ? this.pin.idx : this.active;
     let order = [this.eps[first], ...this.eps.filter((e) => e.idx !== first)];
+    // D12: a verified #0 that is not cooling down but has an open failure streak (consecutiveFailures > 0: transient errors / 5xx that did not
+    // demote it) is consulted first whichever endpoint is `active`. Only a success on #0 ends a streak, so if reads skipped it while a fallback
+    // is active, three scattered failures would demote #0 here but not for a lone #0 whose reads keep resetting the streak. (A healthy #0 with
+    // no streak is left alone while a fallback is active, as before: it is re-probed at primaryRetryMs; a confirmation poll follows its pin.)
+    const p0 = this.eps[0];
+    if (first !== 0 && !p0.refused && p0.verified && p0.consecutiveFailures > 0 && t0 >= p0.downUntil && !(isStatusPoll && this.pin && t0 < this.pin.until)) {
+      order = [p0, ...order.filter((e) => e.idx !== 0)];
+    }
     // D12: a write goes to the primary whenever it is usable (healthy primary takes sends back at once, no floor/skew/
     // agreement needed). Off the primary, while the floor is one fallback's block-time claim (undecidable), writes
     // round-robin over the fallbacks so a lone liar cannot hold them.
@@ -1174,6 +1212,10 @@ export class RpcFailover {
         order = [this.eps[0], ...order.filter((e) => e.idx !== 0)];
       }
     }
+    // D12: a blockhash is part of a push that goes to #0 (writes always try #0 first), so it comes from #0 first too, whichever endpoint is
+    // `active`: a fallback's blockhash (lagging, made up, a few slots behind) must not decide whether a push #0 would land is dropped.
+    // #0 is vetted inline here exactly as the write that follows would vet it; its own stale-blockhash cooldown still skips it.
+    if (isBlockhash && order[0].idx !== 0) order = [this.eps[0], ...order.filter((e) => e.idx !== 0)];
     let skippedUnconfirmed = false;
     const activeAtStart = this.active;
     let lastRes: Response | null = null;
@@ -1210,7 +1252,9 @@ export class RpcFailover {
       }
       if (res.status === 429 && !RpcFailover.is429Quota(body)) {
         lastRes = res;
+        const answeredAt = this.now();
         this.markRateLimited(ep, this.retryAfterMs(res), `HTTP 429 rate limit: ${body.slice(0, 80)}`);
+        if (ep.idx === 0) p0Rl = { ms: ep.downUntil - answeredAt, until: ep.downUntil, res };
         continue;
       }
       if (RpcFailover.isQuota(res.status, body)) {
@@ -1233,6 +1277,13 @@ export class RpcFailover {
       if (res.status === 500 || (res.status >= 502 && res.status <= 504)) {
         lastRes = res;
         if (++ep.consecutiveFailures >= this.cfg.networkErrorThreshold) this.markDown(ep, `HTTP ${res.status}`);
+        continue;
+      }
+      // D12: once #0 itself answered a transient 429 to this write, a fallback's reply that is not a clean 200 (a JSON-RPC error such as
+      // "Blockhash not found" from a node a few slots behind, a 4xx) is only a failed EXTRA attempt: it never replaces #0's own outcome. #0 is
+      // retried after its own cooldown below, exactly as a lone #0 would be; if that fails too, #0's own 429 is what the caller gets.
+      if (isWrite && p0Rl !== null && ep.idx !== 0 && !(await RpcFailover.isCleanSend(res))) {
+        lastRes = lastRes ?? res;
         continue;
       }
       ep.consecutiveFailures = 0;
@@ -1262,7 +1313,7 @@ export class RpcFailover {
     }
     // Every endpoint is only cooling down from a transient 429: wait for the soonest one (bounded) and retry once.
     if (pass === 0) {
-      const waitMs = this.rateLimitOnlyWaitMs();
+      const waitMs = this.rateLimitOnlyWaitMs(p0Rl);
       if (waitMs !== null) {
         await this.sleep(waitMs + Math.floor(Math.random() * this.cfg.rateLimitJitterMs));
         continue;
@@ -1283,21 +1334,36 @@ export class RpcFailover {
     if (skippedUnconfirmed && !lastRes) {
       throw new Error(`rpc-degraded: no slot-confirmed ${this.cluster} RPC endpoint available for a write (reads still served)`);
     }
+    if (p0Rl !== null && isWrite) return p0Rl.res; // D12: what a lone #0 returns (web3.js then applies its own 429 retry)
     if (lastRes) return lastRes; // let web3.js apply its own 429 retry; our cooldown makes repeats fail fast
     throw new Error(`rpc-degraded: all ${this.cluster} RPC endpoints are down${lastErr ? ` (last: ${this.scrub(lastErr instanceof Error ? lastErr.message : String(lastErr))})` : ""}`);
+    }
+  }
+
+  /** A send reply that succeeded as a transport AND as JSON-RPC: HTTP 200 and no `error` member. */
+  private static async isCleanSend(res: Response): Promise<boolean> {
+    if (res.status !== 200) return false;
+    try {
+      const j = (await res.clone().json()) as { error?: unknown };
+      return j?.error === undefined || j?.error === null;
+    } catch {
+      return false;
     }
   }
 
   /** ms to wait before the one retry: #0's own transient-429 cooldown when that is within rateLimitWaitMaxMs (D12: depends on #0 alone);
    *  otherwise the soonest cooldown when EVERY non-refused endpoint is down only for a transient 429 within rateLimitWaitMaxMs;
    *  otherwise null (some endpoint is usable-but-failing or down for another reason). */
-  private rateLimitOnlyWaitMs(): number | null {
+  private rateLimitOnlyWaitMs(p0Rl: { ms: number; until: number } | null): number | null {
     if (this.cfg.rateLimitWaitMaxMs <= 0) return null;
     const t = this.now();
-    // D12: whether to wait out #0's own transient 429 depends on #0 alone: a fallback that is down for any other reason (dead, quota
-    // spent, lying, slow) must not cancel that wait. Only when #0 is not waitable itself may a fallback's short 429 cooldown be waited for.
+    // D12: whether to wait out #0's own transient 429, and for how long, depends on #0 alone. The decision is made on the cooldown #0
+    // gave when it answered (p0Rl.ms), and the wait runs to the moment that cooldown ends (p0Rl.until), however long the fallbacks that
+    // were tried in between took: a slow fallback neither cancels the retry (its cooldown already over: retry at once, wait 0) nor
+    // stretches it, and a fallback's own (shorter or longer) 429 cooldown never enters. A fallback that is down for any other reason
+    // (dead, quota spent, lying, slow) is irrelevant too. Only when #0 did not 429 itself may a fallback's short 429 cooldown be waited for.
     const primary = this.eps[0];
-    if (!primary.refused && t < primary.downUntil && primary.downUntil <= primary.rlUntil && primary.downUntil - t <= this.cfg.rateLimitWaitMaxMs) return primary.downUntil - t;
+    if (p0Rl !== null && !primary.refused && primary.downUntil <= primary.rlUntil && p0Rl.ms <= this.cfg.rateLimitWaitMaxMs) return Math.max(0, p0Rl.until - t);
     let soonest: number | null = null;
     for (const e of this.eps) {
       if (e.refused) continue;
@@ -1324,7 +1390,8 @@ export class RpcFailover {
       const e = this.eps[i];
       let usable = false;
       try {
-        usable = await this.usable(e);
+        // D12: fan-out (a fallback-driven flow) never vets #0: it reports #0's own stored state; #0 is re-vetted by its own traffic / probe.
+        usable = i === 0 ? !e.refused && e.verified && this.now() >= e.downUntil : await this.usable(e);
       } catch {
         usable = false;
       }

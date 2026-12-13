@@ -28,8 +28,8 @@ describe("548r15 F1: #0's own 429 retry does not depend on how long a fallback t
   for (const hangMs of [1_000, 1_999, 2_000, 2_001, 3_000, 5_000]) {
     it(`a fallback whose send hangs ${hangMs} ms and then fails: every push still lands via #0, as with no failover`, async () => {
       const w = world({ p429: 1, send429Second: 0 }, [{ pHang: 1, hangMs, hangMethods: ["sendTransaction"] }]);
-      const lone = await runWorld(w, false);
       const fo = await runWorld(w, true);
+      const lone = await runWorld(w, false, undefined, fo.map((x) => x.starts));
       console.log(`F1 hang=${hangMs}: lone landed ${count(lone)} (via #0 ${count(lone, "#0")}) | failover landed ${count(fo)} (via #0 ${count(fo, "#0")})`);
       assert.equal(count(lone, "#0"), w.steps, "setup: a lone #0 lands every push after waiting out its 429");
       assert.equal(count(fo, "#0"), w.steps, `failover lost ${w.steps - count(fo, "#0")} pushes that a lone #0 lands`);
@@ -46,8 +46,8 @@ describe("548r15 F1: #0's own 429 retry does not depend on how long a fallback t
 describe("548r15 X10: a fallback's shorter 429 cooldown does not shorten #0's own wait", () => {
   it("#0 429s with a 2 s cooldown, the fallback 429s every call with Retry-After 1: the retry still waits for #0", async () => {
     const w = world({ p429: 1 }, [{ p429: 1, retryAfter: "1" }]);
-    const lone = await runWorld(w, false);
     const fo = await runWorld(w, true);
+    const lone = await runWorld(w, false, undefined, fo.map((x) => x.starts));
     console.log(`X10: lone landed ${count(lone)} | failover landed ${count(fo)} (via #0 ${count(fo, "#0")})`);
     assert.equal(count(lone, "#0"), w.steps, "setup");
     assert.equal(count(fo, "#0"), w.steps, "failover shortened #0's wait to the fallback's cooldown");
@@ -63,8 +63,8 @@ describe("548r15 X10: a fallback's shorter 429 cooldown does not shorten #0's ow
 describe("548r15 NOTE 3: a fallback's failed send never replaces #0's own outcome", () => {
   it("after #0's 429 a fallback answers HTTP 200 + JSON-RPC error: the push is retried on #0 and lands, as with no failover", async () => {
     const w = world({ p429: 1 }, [{ pSendJsonErr: 1 }]);
-    const lone = await runWorld(w, false);
     const fo = await runWorld(w, true);
+    const lone = await runWorld(w, false, undefined, fo.map((x) => x.starts));
     console.log(`NOTE3: lone landed ${count(lone)} | failover landed ${count(fo)} (via #0 ${count(fo, "#0")})`);
     assert.equal(count(lone, "#0"), w.steps, "setup");
     assert.equal(count(fo, "#0"), w.steps, "the fallback's JSON-RPC send error cost pushes that #0 alone lands");
@@ -73,15 +73,15 @@ describe("548r15 NOTE 3: a fallback's failed send never replaces #0's own outcom
   it("when #0 429s again on the retry, #0's 429 is what comes back (so web3.js retries), not the fallback's 200 error", async () => {
     // #0: first send 429, retry 429 again; fallback: 200 + JSON-RPC error. Lone returns #0's 429 (HTTP429 -> not landed, via none).
     const w = world({ p429: 1, send429Second: 1 }, [{ pSendJsonErr: 1 }], { steps: 6 });
-    const lone = await runWorld(w, false);
     const fo = await runWorld(w, true);
+    const lone = await runWorld(w, false, undefined, fo.map((x) => x.starts));
     assert.deepEqual(fo.map((x) => x.landed), lone.map((x) => x.landed));
     await sameAsLone(w, "NOTE3 double 429");
   });
   it("a fallback that lands the push after #0's 429 still counts: fallbacks only add attempts (no push lost, none needed to wait)", async () => {
     const w = world({ p429: 1, send429Second: 1 }, [{}]);
-    const lone = await runWorld(w, false);
     const fo = await runWorld(w, true);
+    const lone = await runWorld(w, false, undefined, fo.map((x) => x.starts));
     assert.equal(count(lone), 0, "setup: a lone #0 that 429s twice lands nothing");
     assert.equal(count(fo), w.steps, "an honest fallback rescues every push");
   });
@@ -93,8 +93,8 @@ describe("548r15 F2: a fallback's vet never strikes, demotes or re-vets #0", () 
   for (const p of [0.2, 0.35, 0.5]) {
     it(`#0 getSlot fails with p=${p}: #0's strikes, demotions and pushes are those of a lone #0`, async () => {
       const w = world({ noBlockTime: true, pSlotFail: p }, [{ noBlockTime: true, slotOffset: 5_000 }], { spacingMs: 10_000, steps: 360 });
-      const lone = await runWorld(w, false);
       const fo = await runWorld(w, true);
+      const lone = await runWorld(w, false, undefined, fo.map((x) => x.starts));
       const downs = (xs: typeof lone) => xs.filter((x) => /endpoint #0 .* DOWN/.test(x.events)).length;
       console.log(`F2 p=${p}: lone DOWN steps ${downs(lone)} landed via #0 ${count(lone, "#0")} | failover DOWN steps ${downs(fo)} landed via #0 ${count(fo, "#0")}`);
       assert.equal(downs(fo), downs(lone), "#0 demotions differ");

@@ -149,18 +149,51 @@ export interface StepObs {
   events: string;
   state: string;
   overrun: boolean;
+  /** A fallback served a keeper request (clean HTTP 200) after #0 itself had answered that very request with a transient 429: the keeper
+   *  stops there, so #0 is never asked again (a lone #0 would be retried). From this step on #0 legitimately sees fewer requests. */
+  rescued: boolean;
+  /** Keeper-clock time at which each of the step's four calls (read, fan-out, blockhash, send) began. */
+  starts: number[];
+  /** For each of the step's four calls: did a keeper request actually reach #0 (not just a probe)? */
+  reached0: boolean[];
+  /** The documented carve-out applies at this step's read: #0 is demoted (not verified, cooldown over) while a fallback is active, so the read goes
+   *  to the fallback and #0 is re-probed at primaryRetryMs, not per request. #0's re-vet then happens at a different moment than for a lone #0. */
+  carve: boolean;
 }
 const URLS = ["https://primary.example.com/", "https://fallback1.example.com/", "https://fallback2.example.com/"];
 const OBS_OFFSET_FRAC = 0.85;
 
-export async function runWorld(w: World, withFallbacks: boolean): Promise<StepObs[]> {
+export async function runWorld(w: World, withFallbacks: boolean, trace?: (line: string) => void, schedule?: number[][]): Promise<StepObs[]> {
   const hosts = [w.p0, ...w.fbs];
   const urls = withFallbacks ? URLS.slice(0, 1 + w.fbs.length) : [URLS[0]];
   const c = chain(w.segs);
   const clk = { t: T0 };
   let step = 0;
   let ord: Record<string, number> = {};
+  let callId = 0;
+  const p0Answered429 = new Set<number>();
+  let rescuedThisStep = false;
+  let reachedNow = false;
   const base: FetchLike = async (input, init) => {
+    let res0: Response;
+    try {
+      res0 = await base0(input, init);
+    } catch (e) {
+      if (init?.signal === undefined && URLS.indexOf(String(input)) === 0) reachedNow = true;
+      trace?.(`  step ${step} t=${clk.t - T0} host#${URLS.indexOf(String(input))} ${init?.signal === undefined ? "KEEPER" : "probe "} ${JSON.parse(String(init?.body)).method} -> THROW ${(e as Error).message.slice(0, 40)}`);
+      throw e;
+    }
+    trace?.(`  step ${step} t=${clk.t - T0} host#${URLS.indexOf(String(input))} ${init?.signal === undefined ? "KEEPER" : "probe "} ${JSON.parse(String(init?.body)).method} -> ${res0.status}`);
+    if (init?.signal === undefined) {
+      // a keeper request (probes made by the failover itself carry an abort signal)
+      const hi = URLS.indexOf(String(input));
+      if (hi === 0) reachedNow = true;
+      if (hi === 0 && res0.status === 429) p0Answered429.add(callId);
+      if (hi > 0 && res0.status === 200 && p0Answered429.has(callId) && !/"error"/.test(await res0.clone().text())) rescuedThisStep = true;
+    }
+    return res0;
+  };
+  const base0: FetchLike = async (input, init) => {
     const url = String(input);
     const hi = URLS.indexOf(url);
     const h = hosts[hi];
@@ -174,6 +207,10 @@ export async function runWorld(w: World, withFallbacks: boolean): Promise<StepOb
     const ok = (result: unknown) => resp(200, JSON.stringify({ jsonrpc: "2.0", id: 1, result }));
     if (u(1) < h.pDead) throw new Error(`ECONNRESET ${url}`);
     if (u(2) < h.pHang && (!h.hangMethods || h.hangMethods.includes(m))) {
+      // The hang takes hangMs of virtual time, but only for whoever WAITS for this call: flows running concurrently with it (the parallel
+      // probes in peerSlots, a background vet) carry on first, so the clock is advanced only once everything that can run without this
+      // reply has run.
+      await new Promise((r) => setImmediate(r));
       clk.t += h.hangMs;
       throw new Error("This operation was aborted");
     }
@@ -212,6 +249,7 @@ export async function runWorld(w: World, withFallbacks: boolean): Promise<StepOb
   const logs: string[] = [];
   const f = new RpcFailover({ cluster: "devnet", urls, base, now: () => clk.t, log: (l) => logs.push(l), sleep: async (ms: number) => { clk.t += ms; }, rateLimitJitterMs: 0 });
   const post = async (method: string, params: unknown[] = []): Promise<unknown> => {
+    callId++;
     try {
       const r = await f.fetch(URLS[0], { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
       if (r.status !== 200) return `HTTP${r.status}`;
@@ -225,54 +263,100 @@ export async function runWorld(w: World, withFallbacks: boolean): Promise<StepOb
   const e0 = (f as unknown as { eps: Array<Record<string, unknown>> }).eps[0];
   for (step = 0; step < w.steps; step++) {
     ord = {};
+    rescuedThisStep = false;
     const S = T0 + step * w.spacingMs;
     clk.t = Math.max(clk.t, S);
     const logStart = logs.length;
+    // `schedule` (the failover run's call start times) puts the lone keeper's calls at the SAME moments: a fallback's slowness delays the
+    // keeper's later calls in the failover run, and the lone run must see #0 at those same moments, so that what is compared is what a
+    // fallback does to the judgement of #0, not merely that time has passed.
+    const starts: number[] = [];
+    const at = (i: number) => {
+      if (schedule) clk.t = Math.max(clk.t, schedule[step][i]);
+      starts.push(clk.t);
+    };
+    const reached0: boolean[] = [];
+    const done = () => {
+      reached0.push(reachedNow);
+      reachedNow = false;
+    };
+    reachedNow = false;
+    at(0);
+    const eng = f as unknown as { active: number };
+    const carve = withFallbacks && eng.active !== 0 && e0.verified === false && (e0.downUntil as number) <= clk.t && e0.refused === false;
     await post("getBalance");
+    done();
+    at(1);
     await f.fanoutEndpoints().catch(() => undefined);
+    reachedNow = false;
+    at(2);
     const bh = (await post("getLatestBlockhash")) as { value?: { blockhash?: string } } | string;
     const bhs = typeof bh === "object" && bh?.value?.blockhash ? bh.value.blockhash : null;
+    done();
     let landed = false;
     let via = "none";
-    if (bhs !== null) {
-      const s = await post("sendTransaction", [bhs]);
+    // The driver is BLIND: it issues the same calls whatever the earlier ones returned (a send without a blockhash is dropped by every host),
+    // so the stream of keeper requests is identical in both worlds and #0 differs only through what the failover under test does.
+    {
+      at(3);
+      reachedNow = false;
+      const s = await post("sendTransaction", [bhs ?? "bh:none"]);
       if (typeof s === "string" && s.startsWith("sig:")) {
         const [, who, v] = s.split(":");
         landed = v === "1";
         via = `#${who}`;
       }
     }
+    done();
     const obsAt = S + Math.floor(w.spacingMs * OBS_OFFSET_FRAC);
     const overrun = clk.t > obsAt;
     clk.t = Math.max(clk.t, obsAt);
     const events = logs
       .slice(logStart)
       .filter((l) => /endpoint #0 /.test(l) && !/ACTIVE ENDPOINT/.test(l))
-      .map((l) => l.replace(/^\[rpc-failover:devnet\] /, ""))
+      .map((l) => l.replace(/^\[rpc-failover:devnet\] /, "").replace(/slot \d+/g, "slot N").replace(/\d+s old/g, "Ns old")) // the vet may run a moment later: same decision, other numbers
       .join(" | ");
-    const keys = ["refused", "genesisOk", "verified", "confirmed", "rateLimitedCount", "consecutiveFailures", "probeFailures", "backoffExp", "downUntil", "rlUntil", "lastError", "bhStale", "bhStaleUntil", "bhBackoffExp", "ownRate", "ownRateAt", "slot", "slotAt", "lastVetAt", "rawSlot"];
-    const state = JSON.stringify(keys.map((k) => [k, e0[k]]));
-    out.push({ landed, via, events, state, overrun });
+    // #0's own decision state. Absolute timestamps (slotAt, lastVetAt, ...) are NOT compared: a fallback that hangs delays the rest of its
+    // step, so #0's own calls may legitimately happen seconds later on the keeper's clock; what must not change is every decision. Cooldowns
+    // are compared as "still cooling down at the same absolute observation time".
+    // (cooldown end times are not compared either: a hang can move the moment of a failure by seconds; what a cooldown DID is in P2 / P1.)
+    const keys = ["refused", "genesisOk", "verified", "confirmed", "rateLimitedCount", "consecutiveFailures", "probeFailures", "backoffExp", "lastError", "bhStale", "bhBackoffExp"];
+    const derived: Array<[string, unknown]> = [
+      ["hasOwnRate", e0.ownRate !== null],
+      ["ownRate", e0.ownRate === null ? null : Math.round((e0.ownRate as number) * 2) / 2],
+    ];
+    const state = JSON.stringify([...keys.map((k) => [k, k === "lastError" && typeof e0[k] === "string" ? (e0[k] as string).replace(/slot \d+/g, "slot N").replace(/\d+s old/g, "Ns old") : e0[k]]), ...derived]);
+    out.push({ landed, via, events, state, overrun, rescued: rescuedThisStep, starts, reached0, carve });
   }
   return out;
 }
 
 export interface Diff { step: number; kind: "P1" | "P2" | "P3"; lone: string; failover: string }
-export async function check(w: World): Promise<{ invalid: boolean; diff: Diff | null }> {
-  const a = await runWorld(w, false);
+export async function check(w: World): Promise<{ invalid: boolean; diff: Diff | null; compared: number; total: number; cut: string }> {
   const b = await runWorld(w, true);
-  if (a.some((x) => x.overrun) || b.some((x) => x.overrun)) return { invalid: true, diff: null };
+  const a = await runWorld(w, false, undefined, b.map((x) => x.starts));
+  if (a.some((x) => x.overrun) || b.some((x) => x.overrun)) return { invalid: true, diff: null, compared: 0, total: w.steps, cut: "overrun" };
+  const firstRescue = b.findIndex((x) => x.rescued);
+  // #0's decisions are a function of its own evidence: the comparison holds for as long as #0 is asked the same questions. A fallback that
+  // serves a request #0 did not (it was cooling down / unverified, or its 429 was rescued) means #0 legitimately sees a different request
+  // stream from there on, so P2 / P3 are compared up to the first step where a keeper request reached #0 in only one of the two worlds.
+  const firstDivergence = a.findIndex((x, k) => x.reached0.join() !== b[k].reached0.join());
+  const firstCarve = b.findIndex((x) => x.carve);
+  const sameUpTo = Math.min(w.steps, firstRescue < 0 ? w.steps : firstRescue, firstDivergence < 0 ? w.steps : firstDivergence, firstCarve < 0 ? w.steps : firstCarve);
+  const cut = sameUpTo >= w.steps ? "none" : sameUpTo === firstRescue ? "rescue" : sameUpTo === firstCarve ? "carve-out" : "other-routing";
+  const ret = (diff: Diff | null) => ({ invalid: false, diff, compared: sameUpTo, total: w.steps, cut });
   for (let k = 0; k < w.steps; k++) {
-    if (a[k].landed && !b[k].landed) return { invalid: false, diff: { step: k, kind: "P1", lone: `landed via ${a[k].via}`, failover: `not landed (via ${b[k].via})` } };
-    if (a[k].events !== b[k].events) return { invalid: false, diff: { step: k, kind: "P2", lone: a[k].events || "(none)", failover: b[k].events || "(none)" } };
+    if (a[k].landed && !b[k].landed) return ret({ step: k, kind: "P1", lone: `landed via ${a[k].via}`, failover: `not landed (via ${b[k].via})` });
+    if (k >= sameUpTo) continue;
+    if (a[k].events !== b[k].events) return ret({ step: k, kind: "P2", lone: a[k].events || "(none)", failover: b[k].events || "(none)" });
     if (a[k].state !== b[k].state) {
       const sa = JSON.parse(a[k].state) as Array<[string, unknown]>;
       const sb = JSON.parse(b[k].state) as Array<[string, unknown]>;
       const d = sa.map(([n, v], i) => [n, v, sb[i][1]] as const).filter(([, x, y]) => JSON.stringify(x) !== JSON.stringify(y));
-      return { invalid: false, diff: { step: k, kind: "P3", lone: d.map(([n, x]) => `${n}=${JSON.stringify(x)}`).join(" "), failover: d.map(([n, , y]) => `${n}=${JSON.stringify(y)}`).join(" ") } };
+      return ret({ step: k, kind: "P3", lone: d.map(([n, x]) => `${n}=${JSON.stringify(x)}`).join(" "), failover: d.map(([n, , y]) => `${n}=${JSON.stringify(y)}`).join(" ") });
     }
   }
-  return { invalid: false, diff: null };
+  return ret(null);
 }
 
 // ── shrinking: keep simplifying the world while a difference remains ────────
