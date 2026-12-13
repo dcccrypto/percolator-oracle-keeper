@@ -1264,11 +1264,12 @@ export class RpcFailover {
       if (isBlockhash && pass === 0 && ep.idx !== 0 && p0Rl !== null && p0Rl.ms <= this.cfg.rateLimitWaitMaxMs && this.cfg.rateLimitWaitMaxMs > 0) {
         continue;
       }
-      // D12 (timing): after #0's own transient 429 on THIS request, #0 is retried at the moment its own cooldown ends (p0Rl.until), whatever the
-      // fallbacks tried in between did or took. So a fallback is tried only while that moment is ahead and only if it can answer without a
-      // vet (a vet probes it, and a slow probe is time #0's retry would wait for); its request is abandoned at that moment (below). Once the
-      // moment has passed the remaining fallbacks are not tried before the retry. Confirmation polls follow their pin and are not bounded.
-      const retryAt = pass === 0 && ep.idx !== 0 && !isStatusPoll && p0Rl !== null && p0Rl.res !== null ? this.p0RetryAt(p0Rl) : null;
+      // D12 (timing): after #0's own transient 429 on THIS request, or once this request found #0 cooling down from another request's 429 (r17:
+      // p0Rl.res is null then), #0 is retried at the moment its own cooldown ends (p0Rl.until), whatever the fallbacks tried in between did or
+      // took. So a fallback is tried only while that moment is ahead and only if it can answer without a vet (a vet probes it, and a slow probe is
+      // time #0's retry would wait for); its request is abandoned at that moment (below). Once the moment has passed the remaining fallbacks are
+      // not tried before the retry. Confirmation polls follow their pin and are not bounded.
+      const retryAt = pass === 0 && ep.idx !== 0 && !isStatusPoll && p0Rl !== null ? this.p0RetryAt(p0Rl) : null;
       if (retryAt !== null) {
         if (retryAt - this.now() <= 0) break; // #0's cooldown is over: retry #0 now
         if (!this.usableWithoutVet(ep)) continue;
