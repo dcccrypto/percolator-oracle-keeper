@@ -227,10 +227,10 @@ export function genWorld(seed: number): World {
   }
   // r17 (council keeper548-r16, F3): the family where a request FINDS #0 cooling down from a transient 429 that an earlier request took (P4's found-cooling
   // retries). #0 rate-limits every send AND its retry (so the push ends with #0 cooling and nothing rescued it), and a fallback rate-limits with a cooldown
-  // longer than #0's, so a wait that a fallback's cooldown stretches (plant N1) moves #0's retry. Drawn from a THIRD stream, after everything above,
-  // so a world outside this family is exactly what it was in r16.
+  // longer than #0's, so a wait that a fallback's cooldown stretches (plant N1) moves #0's retry. Drawn from a THIRD stream, after everything above, and
+  // only for the worlds whose seed ends in 5 (one in ten), so every other world, the pinned witness worlds of the r16 plants included, is exactly what it was in r16.
   const r3 = mulberry32((seed ^ 0x85ebca6b) | 0);
-  if (r3() < 0.1) {
+  if (seed % 10 === 5) {
     p0.p429 = 1;
     p0.send429Second = 1;
     p0.retryAfter = r3() < 0.5 ? "1" : "2";
