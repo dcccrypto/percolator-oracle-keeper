@@ -559,7 +559,9 @@ describe("rpc-failover: R153 F1b the floor cannot be poisoned", () => {
     // force the fallback to be re-vetted with a bogus reply
     const snap0 = f.snapshot();
     assert.equal(snap0.endpoints[0].state, "ok");
-    net.hosts[P] = { status: 429 };
+    // r18: the primary is DEMOTED by its own evidence (quota spent), so F1 stays active while it is re-vetted below (D12 since r18: a primary that
+    // only had a transient 429 is tried first again once its cooldown is over, so it would serve and F1 would not be re-vetted at all)
+    net.hosts[P] = { status: 429, body: "max usage reached" };
     tick(2_000);
     assert.equal(await who(await call(f)), `ok:${F1}`); // now on F1
     net.hosts[F1] = { slot: 100_000_000 }; // one bogus reply
@@ -1080,7 +1082,8 @@ describe("rpc-failover: real chain speeds and keeper clocks (2026-10-29 dry run)
   it("devnet 4.2: a LONE endpoint above the ceiling is still suspect-ahead (its honest peer disagrees); the floor never moves for it", async () => {
     const s = sim({ rate: DEVNET, extra: { slotCheckIntervalMs: 1_000, primaryRetryMs: 1e9 } });
     await run(s, 120);
-    s.net.hosts[P] = { status: 429 };
+    // r18: demoted by its own evidence (quota spent), so F1 stays active (a transient 429 alone no longer keeps an honest primary out once its cooldown is over)
+    s.net.hosts[P] = { status: 429, body: "max usage reached" };
     s.tick(2_000);
     await call(s.f); // F1 active
     const floor0 = s.f.snapshot().floorSlot as number;
