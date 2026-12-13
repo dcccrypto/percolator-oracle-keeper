@@ -763,12 +763,15 @@ export class RpcFailover {
     if (this.floorSlot === null) {
       // First baseline: this endpoint's slot must be corroborated by another GENESIS-VERIFIED endpoint within
       // maxSlotLag, or by a fresh block time. A lone (possibly bogus) reply never sets the floor.
+      // D12 (timing): #0's block age is read right after #0 answered, BEFORE the peers are probed. A fallback that is slow (a probe that
+      // hangs until its timeout) must not add its delay to #0's age; nothing a fallback does may change how #0 is judged.
+      const ownFresh = ep.idx === 0 ? await this.blockTimeFresh(ep, slot) : null;
+      if (ownFresh === "stale") return false;
       const peers = await this.peerSlots(ep);
       const agreePeers = peers.filter((p) => Math.abs(p.slot - slot) <= this.cfg.maxSlotLag);
       const agree = agreePeers.map((p) => p.slot);
       if (agree.length > 0) {
-        // D12: #0 is judged by its own block time on the first vet too; a fallback that agrees with its slot must not skip that test.
-        if (ep.idx === 0 && (await this.blockTimeFresh(ep, slot)) === "stale") return false;
+        // D12: #0 is judged by its own block time on the first vet too (above); a fallback that agrees with its slot must not skip that test.
         this.accept(ep, slot);
         await this.measureRate([ep, agreePeers[0].ep]);
         const hi = Math.max(slot, ...agree);
@@ -778,7 +781,7 @@ export class RpcFailover {
         confirmed = true;
         await this.measureSkew(ep, slot);
       } else {
-        const fresh = await this.blockTimeFresh(ep, slot);
+        const fresh = ownFresh ?? (await this.blockTimeFresh(ep, slot));
         if (fresh === "stale") return false;
         // (A lone peer ahead of this endpoint is NOT used as a lower bound: one uncorroborated reply must never be able to
         // make an honest endpoint look lagging. R153 round 4 reverted the N3 lower-bound behaviour.)
@@ -1285,11 +1288,16 @@ export class RpcFailover {
     }
   }
 
-  /** ms until the soonest rate-limit cooldown ends, when EVERY non-refused endpoint is down only for a transient 429
-   *  and that is within rateLimitWaitMaxMs; otherwise null (some endpoint is usable-but-failing or down for another reason). */
+  /** ms to wait before the one retry: #0's own transient-429 cooldown when that is within rateLimitWaitMaxMs (D12: depends on #0 alone);
+   *  otherwise the soonest cooldown when EVERY non-refused endpoint is down only for a transient 429 within rateLimitWaitMaxMs;
+   *  otherwise null (some endpoint is usable-but-failing or down for another reason). */
   private rateLimitOnlyWaitMs(): number | null {
     if (this.cfg.rateLimitWaitMaxMs <= 0) return null;
     const t = this.now();
+    // D12: whether to wait out #0's own transient 429 depends on #0 alone: a fallback that is down for any other reason (dead, quota
+    // spent, lying, slow) must not cancel that wait. Only when #0 is not waitable itself may a fallback's short 429 cooldown be waited for.
+    const primary = this.eps[0];
+    if (!primary.refused && t < primary.downUntil && primary.downUntil <= primary.rlUntil && primary.downUntil - t <= this.cfg.rateLimitWaitMaxMs) return primary.downUntil - t;
     let soonest: number | null = null;
     for (const e of this.eps) {
       if (e.refused) continue;

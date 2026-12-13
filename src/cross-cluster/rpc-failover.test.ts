@@ -1144,8 +1144,9 @@ describe("rpc-failover: real chain speeds and keeper clocks (2026-10-29 dry run)
     s.net.hosts[F1] = { slotFn: () => frozenAt, rate: DEVNET };
     await run(s, 15); // the primary keeps serving and raising the floor: 63 slots past the frozen fallback (> maxSlotLag)
     s.net.hosts[P] = { status: 429 };
-    const r = await call(s.f);
-    assert.equal(r.status, 429, "the primary's own 429 is handed back (web3.js retries); the frozen fallback does not serve");
+    // D12 (r14 F2): the primary's own 429 is waited out exactly as with no failover (the frozen fallback being down does not cancel that wait);
+    // the primary still answers 429 afterwards, so nothing is served; the frozen fallback does not serve.
+    await assert.rejects(call(s.f), /rpc-degraded/);
     assert.match(s.f.snapshot().endpoints[1].lastError ?? "", /lagging: slot \d+ is 6\d behind/);
     assert.ok(!s.net.calls.some((c) => c.url === F1 && c.method === "getBalance"));
     await assert.rejects(call(s.f), /rpc-degraded/);
