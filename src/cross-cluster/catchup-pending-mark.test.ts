@@ -86,13 +86,16 @@ const portfolios = () => [
   { pubkey: new PublicKey(TAKER), data: fx("k6-2xhs-taker-GV86syBh-v22") },
 ];
 
-async function delegate(data: Uint8Array) {
+async function delegate(data: Uint8Array | ((sentCount: number) => Uint8Array)) {
   const { V22Loop } = await import("./v22/loop.ts");
   const { v22FlagsFromEnv } = await import("./v22/flags.ts");
   const { fakeLoopConn } = await import("./v22/test-helpers.ts");
   const row = row2xhs();
   bindObservationRegistry(() => [row]);
-  const f = fakeLoopConn({ market: data, portfolios: portfolios() });
+  // eslint-disable-next-line prefer-const
+  let f: ReturnType<typeof fakeLoopConn>;
+  const o = { get market() { return typeof data === "function" ? data(f ? f.sent.length : 0) : data; }, portfolios: portfolios() };
+  f = fakeLoopConn(o as never);
   const logs: string[] = [];
   const loop = new V22Loop({ conn: f.conn as never, keeper: Keypair.generate(), programId: WRAPPER_PROGRAM_ID, markets: () => [row], flags: v22FlagsFromEnv({ KEEPER_V22: "on", KEEPER_V22_SWEEP: "on" }), dryRun: false, log: (s) => logs.push(s) });
   const handled = await loop.sweepDelegate({ conn: f.conn as never, keeper: Keypair.generate(), entry: row, marketData: new Uint8Array(), slot: Number(READ_SLOT), dryRun: false } as never);
@@ -143,6 +146,24 @@ describe("v22 loop: catch-up cranks count the program's pending-mark stops (loop
       const r = await delegate(market(patch));
       assert.equal(r.catchupSent, 0, r.logs.join("\n"));
     }
+  });
+});
+
+describe("v22 loop: a catch-up that only crosses a pending mark does not starve the round", () => {
+  const behind = (extra: Record<number, AssetPatch> = {}) => market({ 0: { lag: 120n, pending: { after: 2n } }, 1: { lag: 120n }, 2: { lag: 120n }, 3: { lag: 120n }, 4: { lag: 120n }, ...extra });
+  const committed = () => market({});
+  it("the catch-up lands, the market is re-read and the SAME cycle runs the round (red: the cycle ended after the catch-up, the next one met a fresh push)", async () => {
+    const r = await delegate((sent) => (sent > 0 ? committed() : behind()));
+    assert.equal(r.handled, true);
+    assert.ok(r.sent.length >= 2, `catch-up AND round expected, got ${r.sent.length}: ${r.logs.join("\n")}`);
+    assert.deepEqual(r.sent[0].tags, [CRANK_TAG], "first: the one catch-up crank");
+    assert.ok(r.sent.slice(1).some((s) => s.tags.length >= 2), "then the paired round (counterparty observe + LP refresh)");
+  });
+  it("a fresh push each time keeps a stop in the gap: bounded, never a loop (<= 3 catch-up txs per cycle)", async () => {
+    const r = await delegate(() => behind());
+    assert.equal(r.handled, true);
+    assert.ok(r.sent.length >= 1 && r.sent.length <= 3, `${r.sent.length} sends`);
+    assert.ok(r.sent.every((s) => s.tags.length === 1 && s.tags[0] === CRANK_TAG), "catch-up cranks only while a stop keeps appearing");
   });
 });
 

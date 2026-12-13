@@ -23,7 +23,7 @@ import type { Connection, Keypair } from "@solana/web3.js";
 import { deriveInsuranceUnitsV22, deriveStakePool } from "@percolatorct/sdk";
 import type { MarketEntry } from "../registry.ts";
 import { STAKE_PROGRAM_ID } from "../../program-ids.ts";
-import { ACCRUAL_TX_CU_HEADROOM, CATCHUP_CRANK_CU, MAX_CATCHUP_CRANKS, MAX_TX_CU, catchupCrankCountFor, isAssetLossStale } from "../positioned-refresh.ts";
+import { ACCRUAL_TX_CU_HEADROOM, CATCHUP_CRANK_CU, MAX_CATCHUP_CRANKS, MAX_TX_CU, catchupCrankCount, catchupCrankCountFor, isAssetLossStale } from "../positioned-refresh.ts";
 import { CU_PER_WEIGHT } from "./settle-pairing.ts";
 import { EXTRA_HINT_ACCRUE_CU, accrueCrankCuFor, catchupCrankCuFor, isMultiAssetMarket, maxCatchupCranksFor, observationAssetsFor, refreshStateForMarket } from "../multi-asset.ts";
 import { setCrankRefreshHealth } from "../refresh-coordination.ts";
@@ -116,6 +116,8 @@ interface MarketRuntime {
   /** KEEPER_V22_RECOVERY_EXIT (recovery-exit.ts). */
   recoveryExit: ReturnType<typeof freshRecoveryExitState>;
   lastRecoveryExit: string | null;
+  /** prog#852: the catch-up just landed crossed only a pending funding mark (the gap is under one window): the same cycle re-reads and runs the round. */
+  reRoundAfterStopCatchup: boolean;
   /** Last tag-104 turn, for /health (null = never acted). */
   lastWindDown: string | null;
   g9: ReturnType<typeof freshG9State>;
@@ -473,6 +475,7 @@ export class V22Loop {
         lastWindDown: null,
         recoveryExit: freshRecoveryExitState(),
         lastRecoveryExit: null,
+        reRoundAfterStopCatchup: false,
         g9: freshG9State(),
         stake: freshStakeSyncState(),
         commitTarget: freshStakeCommitTargetState(),
@@ -588,7 +591,18 @@ export class V22Loop {
    * this cycle's own read failed.
    */
   async sweepDelegate(a: SweepDelegateArgs): Promise<boolean | "clock-only"> {
-    if (await this.runRoundFor(a.conn, a.entry, false)) return true;
+    let handled = await this.runRoundFor(a.conn, a.entry, false);
+    // prog#852: a catch-up that only crossed a pending funding mark (gap under one window) leaves the market one read away
+    // from a round. Ending the cycle there lets the next push put a stop back in the gap before the next cycle, so the round
+    // could starve. Re-read and run the round now; a stop that keeps reappearing is paced by the catch-up spacing and the
+    // retry is bounded.
+    const rt = this.rtFor(a.entry.marketAddress);
+    for (let i = 0; handled && rt.reRoundAfterStopCatchup && i < 2; i++) {
+      rt.reRoundAfterStopCatchup = false;
+      handled = await this.runRoundFor(a.conn, a.entry, false);
+    }
+    rt.reRoundAfterStopCatchup = false;
+    if (handled) return true;
     const f = this.d.flags;
     if (!loneLpCrankSuppressed({ loneLpCrankFlag: f.loneLpCrank, pairingActive: pairingActive(f), isV22Market: true })) return false;
     pairingStats.declinedClockOnly++;
@@ -598,6 +612,7 @@ export class V22Loop {
   private async runRoundFor(conn: Connection, entry: { marketAddress: string; label: string; lpPortfolio?: string }, protective: boolean): Promise<boolean> {
     const r = this.rtFor(entry.marketAddress);
     if (r.sweepInflight) return true; // a round is running and accrues the market
+    r.reRoundAfterStopCatchup = false;
     r.sweepInflight = true;
     // J12 r3: a round holds sweepInflight, and every liquidation-watch check on this market waits for it. Its reads are bounded
     // (ROUND_READ_TIMEOUT_MS) and a round slower than SLOW_ROUND_LOG_MS logs where its time went (devnet 9 Dec: two J12C
@@ -659,7 +674,9 @@ export class V22Loop {
           const paced = this.now() - this.lastCatchupAtMs < spacing;
           if (!paced) {
             this.lastCatchupAtMs = this.now();
-            await this.multiAssetCatchup(ctx, positioned.flatAnchor ?? positioned.lp.pubkey, n);
+            const landed = await this.multiAssetCatchup(ctx, positioned.flatAnchor ?? positioned.lp.pubkey, n);
+            // stop-only: the plain window count is 0 (the gap is under one window); only a pending mark made it n > 0
+            if (landed && catchupCrankCount(BigInt(ctx.readSlot) - ctx.refresh.slotLast, ctx.refresh.maxAccrualDtSlots) === 0) r.reRoundAfterStopCatchup = true;
           }
           // A9-1: no round this cycle, so publish this cycle's read as the crank-health record. Without it /health kept the
           // last round's record for as long as the market stayed behind (a refused catch-up: for good).
@@ -806,7 +823,7 @@ export class V22Loop {
    * dry-run = simulate only). `n` is capped to what fits the compute budget at the multi-hint cost; a further gap is
    * covered on the next cycles. Never throws.
    */
-  private async multiAssetCatchup(ctx: V22MarketCtx, target: PublicKey, wanted: number): Promise<void> {
+  private async multiAssetCatchup(ctx: V22MarketCtx, target: PublicKey, wanted: number): Promise<boolean> {
     const hints = observationAssetsFor(ctx.marketAddress).length;
     const crank = () => buildObservationCrankIx(this.d.keeper.publicKey, ctx.market, target, crankOracleAccounts(ctx));
     // v22price 2026-10-22: the per-crank cost depends on the market's config (v2.2 single-asset 36,350 CU; a band market
@@ -828,6 +845,7 @@ export class V22Loop {
     const gap = BigInt(ctx.readSlot) - ctx.refresh.slotLast;
     const what = out.kind === "sent" ? `sent ${out.landed}` : out.kind === "refused" ? `refused ${out.name}` : out.kind === "failed" ? `failed ${out.error}` : out.kind;
     this.log(`[v22][catchup] ${ctx.label}: ${hints} assets, oldest ${gap} slots behind: ${n} catch-up crank(s) (${wanted} wanted) on ${target.toBase58().slice(0, 8)}…: ${what}`);
+    return out.kind === "sent" && out.landed === "landed";
   }
 
   /**
