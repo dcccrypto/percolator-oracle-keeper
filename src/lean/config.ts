@@ -1,0 +1,121 @@
+/**
+ * lean/config.ts — Lean keeper configuration: the deployment manifest (Toly's `lean-v2-deploy` manifest shape) plus env.
+ *
+ * Pure: no RPC, no file reads (callers pass the parsed manifest and `process.env`). Every error is a config mistake that
+ * must be loud at boot, never a runtime surprise.
+ *
+ *   LEAN_MANIFEST            path of the deployment manifest (read by the entry point)
+ *   LEAN_CLUSTER             local | devnet | mainnet   (default: the manifest's `cluster`; "local" = a loopback simnet)
+ *   LEAN_SYMBOLS             comma list restricting the manifest's markets
+ *   LEAN_PRICE_SOURCE        pyth | mock              (default pyth; mock = test/devnet feed writer, refused on mainnet)
+ *   LEAN_LIQ_MODE            takeover | bankrupt-only (default takeover when the manifest names a takeover portfolio)
+ *   LEAN_POLL_MS             liquidation/refresh tick interval (default 2000)
+ *   LEAN_PRICE_POLL_MS       price tick interval per market (default 1000)
+ */
+import { PublicKey } from "@solana/web3.js";
+
+export type LeanCluster = "local" | "devnet" | "mainnet";
+export type LeanPriceSource = "pyth" | "mock";
+
+export interface LeanMarketCfg {
+  symbol: string;
+  market: PublicKey;
+  /** oracle_adapter config account + the price account it reads (manifest.pythOracle.markets[SYM]) */
+  adapterCfg: PublicKey | null;
+  feedAccount: PublicKey | null;
+  /** hex Pyth feed id */
+  feedId: string | null;
+}
+
+export interface LeanKeeperConfig {
+  cluster: LeanCluster;
+  percolator: PublicKey;
+  dex: PublicKey;
+  oracleAdapter: PublicKey | null;
+  markets: LeanMarketCfg[];
+  /** takeover portfolios (mode 1) named by the manifest or LIQ_PORTFOLIO* env */
+  takeoverPortfolios: PublicKey[];
+  /** our own portfolios whose winning legs are refreshed (prize / LP portfolios) */
+  ownPortfolios: string[];
+  priceSource: LeanPriceSource;
+  liqMode: "takeover" | "bankrupt-only";
+  pollMs: number;
+  pricePollMs: number;
+  /** keeper identity in logs / health */
+  name: string;
+}
+
+function envNum(env: Readonly<Record<string, string | undefined>>, name: string, def: number, min: number, max: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return def;
+  const v = Number(raw);
+  if (!Number.isFinite(v) || v < min || v > max) throw new Error(`${name} must be a number in [${min}, ${max}], got "${raw}"`);
+  return v;
+}
+
+const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const pk = (v: unknown, what: string): PublicKey => {
+  if (typeof v !== "string" || !B58.test(v)) throw new Error(`manifest: ${what} is not a base58 public key`);
+  return new PublicKey(v);
+};
+
+export function parseLeanCluster(raw: string | undefined, manifestCluster: unknown): LeanCluster {
+  const v = (raw ?? (typeof manifestCluster === "string" ? manifestCluster : "")).trim().toLowerCase();
+  if (v === "local" || v === "devnet" || v === "mainnet") return v;
+  if (v === "") throw new Error("LEAN_CLUSTER (local | devnet | mainnet) is required: the manifest names no cluster");
+  throw new Error(`LEAN_CLUSTER must be local | devnet | mainnet, got "${v}"`);
+}
+
+export function loadLeanConfig(manifest: any, env: Readonly<Record<string, string | undefined>>): LeanKeeperConfig {
+  if (!manifest || typeof manifest !== "object") throw new Error("manifest is not an object");
+  const cluster = parseLeanCluster(env.LEAN_CLUSTER, manifest.cluster);
+  const percolator = pk(manifest.percolator, "percolator");
+  const dex = pk(manifest.dex, "dex");
+  const want = (env.LEAN_SYMBOLS ?? "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+  const markets: LeanMarketCfg[] = [];
+  for (const [sym, v] of Object.entries<any>(manifest.markets ?? {})) {
+    if (!v?.market) continue;
+    const S = sym.toUpperCase();
+    if (want.length && !want.includes(S)) continue;
+    const po = manifest.pythOracle?.markets?.[sym] ?? manifest.pythOracle?.markets?.[S];
+    markets.push({
+      symbol: S,
+      market: pk(v.market, `markets.${sym}.market`),
+      adapterCfg: v.adapterCfg ? pk(v.adapterCfg, `markets.${sym}.adapterCfg`) : po?.adapterCfg ? pk(po.adapterCfg, `pythOracle.markets.${sym}.adapterCfg`) : null,
+      feedAccount: po?.priceFeedAccount ? pk(po.priceFeedAccount, `pythOracle.markets.${sym}.priceFeedAccount`) : null,
+      feedId: typeof po?.feedId === "string" ? po.feedId.replace(/^0x/, "") : null,
+    });
+  }
+  if (!markets.length) throw new Error(`manifest has no market${want.length ? ` for LEAN_SYMBOLS=${want.join(",")}` : ""}`);
+
+  const priceSource = (env.LEAN_PRICE_SOURCE ?? "pyth").trim().toLowerCase();
+  if (priceSource !== "pyth" && priceSource !== "mock") throw new Error(`LEAN_PRICE_SOURCE must be pyth | mock, got "${priceSource}"`);
+  if (priceSource === "mock" && cluster === "mainnet") throw new Error("LEAN_PRICE_SOURCE=mock is a test fixture and is refused on mainnet");
+  for (const m of markets) if (!m.adapterCfg || !m.feedAccount) throw new Error(`market ${m.symbol}: the manifest names no oracle adapter config / price feed account (pythOracle.markets.${m.symbol})`);
+
+  const liqEnv = [env.LIQ_PORTFOLIO, env.LIQ_PORTFOLIO_LONG, env.LIQ_PORTFOLIO_SHORT].filter((x): x is string => !!x && x.trim() !== "");
+  const lp = manifest.liquidator?.portfolios ?? {};
+  const liqMani = [lp.shared, lp.long, lp.short].filter((x): x is string => typeof x === "string" && x.length > 0);
+  const takeoverPortfolios = [...new Set(liqEnv.length ? liqEnv : liqMani)].map((k) => pk(k, "takeover portfolio"));
+  const modeRaw = (env.LEAN_LIQ_MODE ?? (takeoverPortfolios.length ? "takeover" : "bankrupt-only")).trim().toLowerCase();
+  if (modeRaw !== "takeover" && modeRaw !== "bankrupt-only") throw new Error(`LEAN_LIQ_MODE must be takeover | bankrupt-only, got "${modeRaw}"`);
+  if (modeRaw === "takeover" && !takeoverPortfolios.length) throw new Error("LEAN_LIQ_MODE=takeover needs a takeover portfolio (manifest liquidator.portfolios or LIQ_PORTFOLIO)");
+
+  const pz = manifest.prizes ?? {};
+  const own = [...Object.values(pz), pz.cross?.portfolio, manifest.ammVault?.lpPortfolio].filter((x): x is string => typeof x === "string" && B58.test(x))
+    .filter((k) => !markets.some((m) => m.market.toBase58() === k));
+  const ownOverride = (env.OWN_PORTFOLIOS ?? "").trim();
+
+  return {
+    cluster, percolator, dex,
+    oracleAdapter: manifest.oracleAdapter ? pk(manifest.oracleAdapter, "oracleAdapter") : null,
+    markets,
+    takeoverPortfolios,
+    ownPortfolios: ownOverride.toLowerCase() === "off" ? [] : ownOverride ? ownOverride.split(",").map((s) => s.trim()).filter(Boolean) : [...new Set(own)],
+    priceSource: priceSource as LeanPriceSource,
+    liqMode: modeRaw as "takeover" | "bankrupt-only",
+    pollMs: envNum(env, "LEAN_POLL_MS", 2_000, 250, 600_000),
+    pricePollMs: envNum(env, "LEAN_PRICE_POLL_MS", 1_000, 200, 600_000),
+    name: env.LEAN_KEEPER_NAME?.trim() || "lean-keeper",
+  };
+}

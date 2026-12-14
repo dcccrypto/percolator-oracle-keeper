@@ -1,0 +1,158 @@
+/**
+ * lean/keeper.ts — the Lean keeper: one price loop per market (Toly's QuoteKeeper) + one crank/liquidation loop
+ * (lean/liquidation.ts) over every market of the manifest, one health view.
+ *
+ *   price loop      QuoteKeeper (vendored, byte-identical): spot sources -> SpotGuard -> decidePush (gap / liveness
+ *                   heartbeat at 0.4 x maxStaleness / feed-age) -> AdapterPushHook.push = [feed post, adapter Crank].
+ *                   pyth mode: hook = PythAdapterPusher (real Pyth through Hermes, cross-checked against Coinbase/Kraken);
+ *                   mock mode: hook = MockFeedHook (Toly's mock_pyth devnet fixture / local simnet), prices from a file.
+ *   crank loop      LeanLiquidator: RefreshLeg of losing legs, Liquidate mode 1 (solvent takeover) / mode 0 (bankrupt).
+ *   stale oracle    reported per market (health code 1, ALARM line); the price loop's liveness push is what prevents it.
+ *                   The keeper never winds a market down.
+ *
+ * Health codes (all loops): 0 ok, 1 degraded, 2 failing (RPC / stale oracle), 3 blind or not reporting.
+ */
+import type { Connection, Keypair } from "@solana/web3.js";
+import {
+  DEFAULT_PYTH_DISAGREE_BPS, DEFAULT_SPOT_GUARD, PythAdapterPusher, QuoteKeeper, SPOT_PAIRS, coinbaseSource, krakenSource, pythCheckedSource,
+  spotSanityBand, type PythCheckedSource, type QuoteKeeperConfig, type SpotSource, type AdapterPushHook, maskSecrets,
+} from "./vendor/percolator-cli/lean/index.js";
+import type { LeanKeeperConfig, LeanMarketCfg } from "./config.js";
+import { LeanLiquidator, type LeanHealthCode } from "./liquidation.js";
+import { MockFeedHook, targetPriceE6, targetsFileSource } from "./mock-feed.js";
+
+export interface LeanKeeperDeps {
+  cfg: LeanKeeperConfig;
+  conn: Connection;
+  /** fee payer + liquidator + takeover-portfolio owner + oracle funder */
+  payer: Keypair;
+  /** mock mode: key that signs the mock_pyth write (the funder that created the feeds); default payer */
+  feedKey?: Keypair;
+  live: boolean;
+  /** mock mode: JSON price file {"BTC": 50000.0, ...} */
+  targetsFile?: string;
+  /** local simnet: RPC URL of the surfpool cheatcode used to write the mock feed account */
+  localAdminRpc?: string;
+  env?: Readonly<Record<string, string | undefined>>;
+  log?: (line: string) => void;
+  now?: () => number;
+  /** test seam */
+  quoteKeeperFactory?: (o: ConstructorParameters<typeof QuoteKeeper>[0]) => Pick<QuoteKeeper, "run" | "health" | "stats" | "tick">;
+}
+
+const envNum = (env: Readonly<Record<string, string | undefined>>, name: string, def: number, min: number, max: number): number => {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return def;
+  const v = Number(raw);
+  if (!Number.isFinite(v) || v < min || v > max) throw new Error(`${name} must be a number in [${min}, ${max}], got "${raw}"`);
+  return v;
+};
+
+export class LeanKeeper {
+  readonly liquidator: LeanLiquidator;
+  readonly priceLoops: { symbol: string; keeper: Pick<QuoteKeeper, "run" | "health" | "stats" | "tick"> }[] = [];
+  private readonly d: LeanKeeperDeps;
+  private readonly log: (l: string) => void;
+  private readonly now: () => number;
+  private startedMs = 0;
+
+  constructor(d: LeanKeeperDeps) {
+    this.d = d;
+    this.now = d.now ?? Date.now;
+    this.log = (l) => (d.log ?? console.log)(maskSecrets(l));
+    this.liquidator = new LeanLiquidator({
+      conn: d.conn, percolator: d.cfg.percolator, dex: d.cfg.dex, targets: d.cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market })), payer: d.payer,
+      takeoverPortfolios: d.cfg.liqMode === "takeover" ? d.cfg.takeoverPortfolios : [], ownPortfolios: d.cfg.ownPortfolios, live: d.live, log: this.log, now: this.now,
+      pollMs: d.cfg.pollMs,
+    });
+  }
+
+  private quoteConfig(): Partial<QuoteKeeperConfig> {
+    const env = this.d.env ?? {};
+    return {
+      live: this.d.live, pollMs: this.d.cfg.pricePollMs, fastPollMs: 400,
+      thresholdBps: envNum(env, "LEAN_THRESHOLD_BPS", 10, 0.1, 10_000),
+      minIntervalMs: envNum(env, "LEAN_MIN_INTERVAL_MS", 10_000, 0, 3_600_000),
+      maxPushesPerHour: envNum(env, "LEAN_MAX_PUSHES_PER_HOUR", 120, 1, 100_000),
+      heartbeatFraction: envNum(env, "LEAN_HEARTBEAT_FRACTION", 0.4, 0.05, 0.9),
+      statsMs: envNum(env, "LEAN_STATS_MS", 300_000, 1_000, 86_400_000),
+      guard: {},
+    };
+  }
+
+  /** Build the price loop of one market for the configured source. */
+  async buildPriceLoop(m: LeanMarketCfg): Promise<Pick<QuoteKeeper, "run" | "health" | "stats" | "tick">> {
+    const { cfg, conn, payer, live } = this.d, env = this.d.env ?? {};
+    if (!cfg.oracleAdapter) throw new Error("manifest names no oracleAdapter program");
+    const qcfg = this.quoteConfig();
+    let sources: SpotSource[], adapter: AdapterPushHook;
+    const onError = (name: string, err: string, retryInMs: number) => this.log(`WARNING source ${name} failed: ${err} (retry in ${Math.round(retryInMs / 1000)}s)`);
+    if (cfg.priceSource === "mock") {
+      if (!this.d.targetsFile) throw new Error("LEAN_PRICE_SOURCE=mock needs LEAN_TARGETS_FILE (JSON {\"BTC\": 50000.0, ...})");
+      const file = this.d.targetsFile;
+      this.log(`WARNING ${m.symbol}: MOCK price source (${file}) — a test fixture, not market data`);
+      sources = [targetsFileSource("mockA", m.symbol, file), targetsFileSource("mockB", m.symbol, file)];
+      adapter = new MockFeedHook({ conn, payer: this.d.feedKey ?? payer, adapterProgram: cfg.oracleAdapter, adapterCfg: m.adapterCfg!, percolator: cfg.percolator, market: m.market,
+        feed: m.feedAccount!, feedId: m.feedId ?? "", price: () => targetPriceE6(file, m.symbol), log: this.log, ...(this.d.localAdminRpc ? { localAdminRpc: this.d.localAdminRpc } : {}) });
+    } else {
+      const spotSymbol = m.symbol as keyof typeof SPOT_PAIRS;
+      if (!(spotSymbol in SPOT_PAIRS)) throw new Error(`no Coinbase/Kraken cross-check pair for ${m.symbol} (vendored SPOT_PAIRS: ${Object.keys(SPOT_PAIRS).join(",")})`);
+      const minFetchMs = Math.min(1_000, cfg.pricePollMs);
+      const exchanges = [coinbaseSource({ onError, minFetchMs, symbol: spotSymbol }), krakenSource({ onError, minFetchMs, symbol: spotSymbol })];
+      if (!m.feedId) throw new Error(`market ${m.symbol}: pyth mode needs pythOracle.markets.${m.symbol}.feedId in the manifest`);
+      let src: PythCheckedSource | null = null;
+      const pusher = new PythAdapterPusher({ conn, payer, adapterProgram: cfg.oracleAdapter, adapterCfg: m.adapterCfg!, percolator: cfg.percolator, market: m.market, feedId: m.feedId,
+        source: { latest: () => src?.latest() ?? null }, reuseBps: 2, maxUpdateAgeMs: 8_000, log: this.log });
+      const ac = await pusher.init();
+      src = pythCheckedSource({ feedId: m.feedId, hermes: { apiKey: env.PYTH_KEY, url: env.HERMES_URL, timeoutMs: 4_000 }, exchanges, maxDisagreeBps: envNum(env, "PYTH_DISAGREE_BPS", DEFAULT_PYTH_DISAGREE_BPS, 1, 1_000),
+        maxConfBps: ac.maxConfBps, minFetchMs, log: this.log });
+      sources = [src];
+      adapter = pusher;
+      // the exchange cross-check is inside the pyth source: lift the guard's single-source rule exactly as Toly's keeper does
+      qcfg.guard = { singleSourceMaxGapBps: DEFAULT_SPOT_GUARD.maxMarkGapBps, ...spotSanityBand(spotSymbol) };
+    }
+    const mk = (this.d.quoteKeeperFactory ?? ((o) => new QuoteKeeper(o)));
+    return mk({ conn, programId: cfg.percolator, market: m.market, oracle: live ? payer : null, funder: live ? payer : null, sources, adapter, config: qcfg,
+      log: (l) => this.log(`[${m.symbol}] ${l}`), now: this.now });
+  }
+
+  async init(): Promise<void> {
+    await this.liquidator.init();
+    for (const m of this.d.cfg.markets) this.priceLoops.push({ symbol: m.symbol, keeper: await this.buildPriceLoop(m) });
+  }
+
+  /** Run every loop until `signal` aborts. A loop that dies is logged and restarted after a pause (liveness over purity). */
+  async run(signal: AbortSignal, onTick?: () => void): Promise<void> {
+    this.startedMs = this.now();
+    const guarded = (name: string, f: () => Promise<void>) => (async () => {
+      while (!signal.aborted) {
+        try { await f(); return; } catch (e) {
+          this.log(`ERROR ${name} loop crashed: ${maskSecrets(String((e as Error)?.message ?? e)).slice(0, 240)} — restarting in 3 s`);
+          await new Promise<void>((r) => setTimeout(r, 3_000));
+        }
+      }
+    })();
+    await Promise.all([
+      ...this.priceLoops.map((p) => guarded(`price:${p.symbol}`, () => p.keeper.run(signal, () => onTick?.()))),
+      guarded("crank", () => this.liquidator.run(signal, onTick)),
+    ]);
+  }
+
+  /** Aggregate health JSON (no secrets). `code` = the worst of the loops. */
+  health(): { code: LeanHealthCode; name: string; cluster: string; live: boolean; uptimeSec: number; markets: Record<string, unknown>; crank: unknown; reasons: string[] } {
+    const reasons: string[] = [];
+    let code: LeanHealthCode = 0;
+    const markets: Record<string, unknown> = {};
+    for (const p of this.priceLoops) {
+      const h = p.keeper.health();
+      markets[p.symbol] = { code: h.code, worst: h.worst, pushes: p.keeper.stats.pushesTotal, sendFailures: p.keeper.stats.sendFailures, lastPushMs: p.keeper.stats.lastPushMs, maxAgeFraction: p.keeper.stats.maxAgeFraction };
+      if (h.code > code) code = h.code as LeanHealthCode;
+      if (h.code > 0) reasons.push(`${p.symbol} price loop code ${h.code}`);
+    }
+    const ch = this.liquidator.health(this.d.cfg.pollMs);
+    if (ch.code > code) code = ch.code;
+    reasons.push(...ch.reasons);
+    return { code, name: this.d.cfg.name, cluster: this.d.cfg.cluster, live: this.d.live, uptimeSec: this.startedMs ? Math.round((this.now() - this.startedMs) / 1000) : 0, markets, crank: { ...this.liquidator.stats, health: ch }, reasons };
+  }
+}
+
