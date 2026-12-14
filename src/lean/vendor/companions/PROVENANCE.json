@@ -1,0 +1,8 @@
+{
+  "repo": "local git ~/leanmig/companions (dcccrypto/percolator-lean#2 companions, not yet a published package)",
+  "commit": "675a8df (HEAD when vendored; client/feedrelay.ts is unchanged by every commit since 3b8ac89)",
+  "file": "client/feedrelay.ts",
+  "sha256": "e6c66f95b71abe06320b6901a2dd2e7d8b9570b354ef301b281ed2bca6d1b996",
+  "deployedElf": "feed relay ELF 2ecefa40 (commit 0670a1a, devnet program 29m7kBynxCcxLqSezT1D5BwX6ybYUbYYM5Tr7UF9ztsQ)",
+  "note": "byte for byte `git show HEAD:client/feedrelay.ts`. The working tree of the companions repo carries an UNCOMMITTED v2 edit (minFundDt default, fundCarry/carrySign in parseRelayCfg); relay.ts reads the carry bytes itself and works with v1 and v2. Re-vendor from a commit, never from the working tree."
+}
