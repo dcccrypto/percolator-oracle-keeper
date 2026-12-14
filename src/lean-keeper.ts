@@ -33,7 +33,7 @@ async function main() {
   const cfg = loadLeanConfig(manifest, env);
   if (cfg.cluster === "mainnet" && !(live && env.CONFIRM_MAINNET === "yes")) throw new Error("mainnet needs --live and CONFIRM_MAINNET=yes; this keeper is for local / devnet");
   txDefaults.pollMs = Number(env.LEAN_CONFIRM_POLL_MS ?? (cfg.cluster === "local" ? 400 : 1_500));
-  const { conn, pacer } = await buildLeanRpc({ cluster: cfg.cluster, primary: need("LEAN_RPC_URL"), env, log });
+  const { conn, pacer, keepAlive } = await buildLeanRpc({ cluster: cfg.cluster, primary: need("LEAN_RPC_URL"), env, log });
   await retryTransient(() => assertLeanCluster(conn, cfg.cluster), { log, what: "genesis check" });
   const payer = loadKey(need("LEAN_KEYPAIR"));
   const feedKey = env.LEAN_FEED_KEYPAIR ? loadKey(env.LEAN_FEED_KEYPAIR) : undefined;
@@ -51,7 +51,7 @@ async function main() {
     timer = setInterval(() => { void writeHealthSnapshot(healthJson, hf, "lean-keeper"); }, Number(env.LEAN_HEALTH_MS ?? 5_000));
     timer.unref?.();
   }
-  const statsTimer = setInterval(() => { const h = keeper.health(); log(`health code ${h.code}${h.reasons.length ? ` (${h.reasons.join("; ").slice(0, 300)})` : ""} | crank ticks ${keeper.liquidator.stats.ticks} (${keeper.liquidator.stats.tickErrors} failed) liquidations m0 ${keeper.liquidator.stats.liquidations.mode0} m1 ${keeper.liquidator.stats.liquidations.mode1} refreshed ${keeper.liquidator.stats.refreshLegs} | ${pacer ? `rpc paced: ${Object.entries(pacer.stats.calls).map(([k, v]) => `${k.replace(/^get/, "")} ${v}`).join(" ")} | delayed ${pacer.stats.delayed} (${Math.round(pacer.stats.waitedMs / 1000)}s) 429 ${pacer.stats.http429} overrun ${pacer.stats.overrun} | ` : ""}${cfg.markets.map((m) => `${m.symbol} pushes ${keeper.priceLoops.find((p) => p.symbol === m.symbol)?.keeper.stats.pushesTotal ?? 0}`).join(" ")}`); }, Number(env.LEAN_STATS_MS ?? 60_000));
+  const statsTimer = setInterval(() => { const h = keeper.health(); log(`health code ${h.code}${h.reasons.length ? ` (${h.reasons.join("; ").slice(0, 300)})` : ""} | crank ticks ${keeper.liquidator.stats.ticks} (${keeper.liquidator.stats.tickErrors} failed) liquidations m0 ${keeper.liquidator.stats.liquidations.mode0} m1 ${keeper.liquidator.stats.liquidations.mode1} refreshed ${keeper.liquidator.stats.refreshLegs} | ${pacer ? `rpc paced: ${Object.entries(pacer.stats.calls).map(([k, v]) => `${k.replace(/^get/, "")} ${v}`).join(" ")} | sockets ${keepAlive?.socketsCreated ?? "-"}/${keepAlive?.requests ?? "-"} req | delayed ${pacer.stats.delayed} (${Math.round(pacer.stats.waitedMs / 1000)}s) 429 ${pacer.stats.http429} overrun ${pacer.stats.overrun} | ` : ""}${cfg.markets.map((m) => `${m.symbol} pushes ${keeper.priceLoops.find((p) => p.symbol === m.symbol)?.keeper.stats.pushesTotal ?? 0}`).join(" ")}`); }, Number(env.LEAN_STATS_MS ?? 60_000));
   statsTimer.unref?.();
   try { await keeper.run(ac.signal); } finally { clearInterval(statsTimer); if (timer) clearInterval(timer); if (hf) await writeHealthSnapshot(healthJson, hf, "lean-keeper"); }
   log("stopped");
