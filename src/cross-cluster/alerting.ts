@@ -107,7 +107,9 @@ export type AlertKind =
   | "engine-clock-lag"
   | "liquidation-target-stale"
   // J12 round 3: the clock keeper loop has not started a tick for its stall window.
-  | "clock-keeper-stalled";
+  | "clock-keeper-stalled"
+  // RC29-4 (lt1-heartbeat.ts): a withheld, heartbeated DEX-pinned asset has had no fresh push for KEEPER_LT1_WITHHOLD_ALERT_MIN.
+  | "lt1-withhold-aged";
 
 /** J12 alert kinds delivered to the log + /health only (never webhook / Telegram) unless KEEPER_J12_ALERTS_EXTERNAL=on. */
 export const OPS_ONLY_ALERT_KINDS: ReadonlySet<AlertKind> = new Set<AlertKind>(["commit-lag", "engine-clock-lag", "liquidation-target-stale", "clock-keeper-stalled"]);
@@ -652,15 +654,18 @@ export function evaluateMarketPush(
     });
   } else if (s.noPushCycles >= t.marketNoPushCycles) {
     status = "no-push";
+    // longtail LT-2: the keeper withholds a push whose price pool is not the pinned pool (or whose pin state is unknown); named so it can be paged on.
+    const lt2 = (s.lastError ?? "").includes("(LT-2)");
     const ago = s.lastPushAt === null ? "never since keeper boot" : `${Math.floor((nowMs - s.lastPushAt) / 1000)}s ago`;
     active.push({
       kind: "market-no-push",
       severity: "critical",
       subject: s.label,
       message:
+        (lt2 ? "LT-2 push withheld: " : "") +
         `no price push landed for ${s.noPushCycles} consecutive cycles (last push ${ago}; last error: ${s.lastError ?? "none"}) — ` +
         "this market's AuthMark is frozen while the rest of the board pushes",
-      data: { market: s.market, noPushCycles: s.noPushCycles, lastPushAt: s.lastPushAt, lastError: s.lastError },
+      data: { market: s.market, noPushCycles: s.noPushCycles, lastPushAt: s.lastPushAt, lastError: s.lastError, ...(lt2 ? { lt2: true } : {}) },
     });
   }
   const g = s.markGap;

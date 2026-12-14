@@ -18,6 +18,7 @@ import { deriveDepthSourceV22 } from "@percolatorct/sdk";
 import type { AccountInfo, Connection } from "@solana/web3.js";
 import { pushDepthEnabled } from "./push-depth.ts";
 import { parseFlag } from "./v22/flags.ts";
+import nodeFs from "node:fs";
 import { getMultipleAccountsInfoChunked } from "./rpc-chunk.ts";
 
 /** Wrapper `DepthSourceInvalid`. */
@@ -57,6 +58,76 @@ export interface DexDepthPin {
 }
 
 const isZero = (b: Uint8Array): boolean => b.every((x) => x === 0);
+
+/**
+ * longtail LT-2 (price source == pinned pool). The wrapper's in-transaction open gate and the G8 depth cap read the pool
+ * PINNED on chain (tag 123); the mark this keeper pushes is priced from the registry's `poolAddress`. If those differ for
+ * the pinned asset, the cap and the gate measure one pool while the mark follows another, possibly far thinner, one: a
+ * position sized against the deep pool can be closed at a mark pumped on the thin one (exits are never spot-gated). So a
+ * market whose active pin names a different pool than its price source is never pushed (fail closed: the mark goes
+ * stale and the wrapper's #831 bound refuses opens). Returns the reason, or `null` when the push may proceed (no pin, a
+ * pin for another asset, or the same pool).
+ */
+export function pinnedPoolMismatch(pin: DexDepthPin | null, assetIndex: number, poolAddress: string): string | null {
+  if (!pin || pin.assetIndex !== assetIndex) return null;
+  const pinned = pin.pool.toBase58();
+  if (pinned === poolAddress) return null;
+  return `price pool ${poolAddress || "(none)"} is not the pinned pool ${pinned}: push withheld (LT-2)`;
+}
+
+
+/** A decoded pin key: what the depth_src PDA alone says, independent of pool/vault liveness. */
+export interface PinnedPoolKey { pool: string; assetIndex: number }
+
+/** RC27-5: persisted pin state per market (null = definitively no active pin). */
+export type PinSnapshot = Record<string, PinnedPoolKey | null>;
+
+/** RC27-5: read a snapshot file; {} when absent; throws on unreadable / malformed JSON (the caller logs and starts empty). */
+export function readPinSnapshotFile(file: string, fsMod: { existsSync(p: string): boolean; readFileSync(p: string, e: "utf8"): string } = nodeFs): PinSnapshot {
+  if (!fsMod.existsSync(file)) return {};
+  const j = JSON.parse(fsMod.readFileSync(file, "utf8")) as unknown;
+  if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error("pin snapshot is not an object");
+  return j as PinSnapshot;
+}
+
+/** RC27-5: write a snapshot atomically (tmp + rename). */
+export function writePinSnapshotFile(file: string, snap: PinSnapshot): void {
+  const tmp = `${file}.tmp`;
+  nodeFs.writeFileSync(tmp, JSON.stringify(snap));
+  nodeFs.renameSync(tmp, file);
+}
+
+/** What the cache knows of a market's on-chain pin since start: no definitive read yet, definitively none, or pinned. */
+export type PinState = { kind: "unknown" } | { kind: "none" } | { kind: "pinned"; pool: string; assetIndex: number };
+
+/** Registry dex types the wrapper can pin (tag 123 allow-list). Everything else can never carry a pin. */
+const PINNABLE_DEX_TYPES: ReadonlySet<string> = new Set(["pumpswap", "pumpswap-cpmm", "raydium-cpmm"]);
+export function isPinnableDexType(dexType: string | undefined): boolean {
+  return !!dexType && PINNABLE_DEX_TYPES.has(dexType);
+}
+
+/**
+ * LT-2 push decision (pure). `state` comes from `DepthSourceCache.pinState`. Withholds when the active pin of this asset
+ * names a pool other than the price pool, or (pinnable dex types only, RC27-5) when the pin state is unknown: no read has
+ * definitively answered since start and no persisted last-known state was loaded.
+ */
+export function lt2PushDecision(state: PinState, assetIndex: number, poolAddress: string, dexType?: string): { push: true } | { push: false; reason: string } {
+  if (state.kind === "unknown") {
+    // RC27-5: unknown = no definitive read since start AND no persisted last-known state (DepthSourceCache.loadSnapshot).
+    // Only a market priced from a pinnable venue (the pool a long-tail pin names in practice) is withheld then; the rest
+    // push, so a cold start during a depth_src read outage never freezes every market. The on-chain spot gate still
+    // judges every open / favourable close against the PINNED pool whatever this keeper pushes.
+    if (!isPinnableDexType(dexType)) return { push: true };
+    return { push: false, reason: "pin state unknown (LT-2)" };
+  }
+  if (state.kind === "none" || state.assetIndex !== assetIndex || state.pool === poolAddress) return { push: true };
+  return { push: false, reason: `price pool ${poolAddress || "(none)"} is not the pinned pool ${state.pool}: push withheld (LT-2)` };
+}
+
+/** Kill-switch `KEEPER_LT2_PIN_CHECK` (default on; "0" disables the check for rollback without a code revert). */
+export function lt2PinCheckEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.KEEPER_LT2_PIN_CHECK?.trim() !== "0";
+}
 
 /**
  * Decode an ACTIVE `DepthSourceV22`; null for anything else (cleared, wrong header/length/kind/version, unknown flags,
@@ -100,10 +171,49 @@ type Entry = { pin: DexDepthPin | null; why: string; at: number };
  */
 export class DepthSourceCache {
   private readonly entries = new Map<string, Entry>();
+  /** LT-2: decoded pin keys, kept across failed reads and independent of pool/vault liveness. */
+  private readonly decoded = new Map<string, DexDepthPin>();
+  /** LT-2: markets with a DEFINITIVE answer since start (active pin, inactive/cleared record, or no account). */
+  private readonly definitive = new Set<string>();
   constructor(private readonly refreshMs = 5 * 60_000, private readonly now: () => number = Date.now) {}
+  /** RC27-5: last-known pin state loaded at boot (KEEPER_LT2_PIN_STATE_FILE); null = definitively none. Used until a live read answers. */
+  private readonly persisted = new Map<string, PinnedPoolKey | null>();
+  /** RC27-5: load a snapshot (`snapshot()` of a previous run). Entries never override a live definitive read. */
+  loadSnapshot(snap: PinSnapshot): number {
+    let n = 0;
+    for (const [m, v] of Object.entries(snap)) {
+      if (v === null) this.persisted.set(m, null), n++;
+      else if (v && typeof v.pool === "string" && Number.isInteger(v.assetIndex) && v.assetIndex >= 0) this.persisted.set(m, { pool: v.pool, assetIndex: v.assetIndex }), n++;
+    }
+    return n;
+  }
+  /** RC27-5: the definitive pin state of every market read since start (persisted entries carried for the rest). */
+  snapshot(): PinSnapshot {
+    const out: PinSnapshot = {};
+    for (const [m, v] of this.persisted) out[m] = v;
+    for (const m of this.definitive) out[m] = this.pinnedPool(m);
+    return out;
+  }
 
   get(market: string): DexDepthPin | null {
     return this.entries.get(market)?.pin ?? null;
+  }
+  /** LT-2: the active pin named by the depth_src PDA (last successful read), or null if none is known. */
+  pinnedPool(market: string): PinnedPoolKey | null {
+    const p = this.decoded.get(market);
+    return p ? { pool: p.pool.toBase58(), assetIndex: p.assetIndex } : null;
+  }
+  /** LT-2: pin state; "unknown" until a read has definitively answered (a failed read never does). */
+  pinState(market: string): PinState {
+    const p = this.pinnedPool(market);
+    if (p) return { kind: "pinned", ...p };
+    if (this.definitive.has(market)) return { kind: "none" };
+    // RC27-5: no live answer yet: the persisted last-known state (cold start) before "unknown".
+    if (this.persisted.has(market)) {
+      const q = this.persisted.get(market);
+      return q ? { kind: "pinned", ...q } : { kind: "none" };
+    }
+    return { kind: "unknown" };
   }
   why(market: string): string | undefined {
     return this.entries.get(market)?.why;
@@ -126,10 +236,13 @@ export class DepthSourceCache {
     const pending: Array<{ market: string; pin: DexDepthPin }> = [];
     due.forEach((m, i) => {
       const info = got.infos[i];
-      if (info === undefined) return this.entries.set(m, { pin: null, why: "depth-source read failed", at: now }), undefined;
-      if (info === null || !info.owner.equals(programId)) return this.entries.set(m, { pin: null, why: "no depth source", at: now }), undefined;
+      // A failed read keeps the previous decoded pin (LT-2) and is retried next cycle (not stamped fresh).
+      if (info === undefined) return this.entries.set(m, { pin: null, why: "depth-source read failed", at: Number.NEGATIVE_INFINITY }), undefined;
+      if (info === null || !info.owner.equals(programId)) return this.decoded.delete(m), this.definitive.add(m), this.entries.set(m, { pin: null, why: "no depth source", at: now }), undefined;
       const pin = decodeActiveDepthSource(new Uint8Array(info.data), pdas[i]);
-      if (!pin) return this.entries.set(m, { pin: null, why: "depth source inactive or invalid", at: now }), undefined;
+      if (!pin) return this.decoded.delete(m), this.definitive.add(m), this.entries.set(m, { pin: null, why: "depth source inactive or invalid", at: now }), undefined;
+      this.decoded.set(m, pin);
+      this.definitive.add(m);
       pending.push({ market: m, pin });
       return undefined;
     });
@@ -140,7 +253,7 @@ export class DepthSourceCache {
     pending.forEach((p, i) => {
       const pool = acc.infos[i * 3], bv = acc.infos[i * 3 + 1], qv = acc.infos[i * 3 + 2];
       if (pool === undefined || bv === undefined || qv === undefined) {
-        this.entries.set(p.market, { pin: null, why: "pool read failed", at: now });
+        this.entries.set(p.market, { pin: null, why: "pool read failed", at: Number.NEGATIVE_INFINITY });
       } else if (!pool || !pool.owner.equals(p.pin.ammProgram) || !isToken(bv) || !isToken(qv)) {
         this.entries.set(p.market, { pin: null, why: "pinned pool/vaults not on the push cluster", at: now });
       } else {
