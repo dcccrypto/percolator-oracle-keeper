@@ -31,6 +31,8 @@ import type { Connection, Keypair, TransactionInstruction } from "@solana/web3.j
 import * as sdk from "@percolatorct/sdk";
 import { assetSlotsOff, detectLayout, engineSlotBase } from "./market-layout.ts";
 import { buildObservationCrankIx, CATCHUP_CRANK_CU, decodeMarketRefreshState, MAX_CATCHUP_CRANKS, MAX_TX_CU } from "./positioned-refresh.ts";
+import { crankStopsOf, observeCrankCalls } from "./crank-schedule.ts";
+import type { ProfileStopFields } from "./crank-schedule.ts";
 import { parseAccrueAnchors } from "./v22/positioned.ts";
 import { terminalKindOf } from "./v22/band.ts";
 import { addKeeperPriorityFee } from "./priority-fee.ts";
@@ -319,7 +321,15 @@ export interface CommitView {
   mark: bigint;
   markSlot: bigint;
   terminal: "resolved" | "closed" | "recovery" | null;
+  /**
+   * Slots where one observe-crank segment ends early at a funding mark activating strictly inside it (pending mark
+   * and the EWMA slot a later push re-arms; percolator-prog#852). Absent / empty: none known.
+   */
+  crankStops?: readonly bigint[];
 }
+
+// Re-exported: the schedule lives in crank-schedule.ts (shared with positioned-refresh.ts).
+export { crankStopsOf, observeCrankCalls };
 
 function u64(d: Uint8Array, off: number): bigint {
   return new DataView(d.buffer, d.byteOffset, d.byteLength).getBigUint64(off, true);
@@ -333,7 +343,7 @@ export function decodeCommitView(d: Uint8Array): CommitView | null {
   try {
     const r = decodeMarketRefreshState(d);
     const e = engineSlotBase(L, 0);
-    const prof = (sdk as unknown as { parseAssetOracleProfileV17: (d: Uint8Array, off: number) => { markEwmaE6: bigint; markEwmaLastSlot: bigint } }).parseAssetOracleProfileV17(d, assetSlotsOff(L));
+    const prof = (sdk as unknown as { parseAssetOracleProfileV17: (d: Uint8Array, off: number) => { markEwmaE6: bigint; markEwmaLastSlot: bigint } & Partial<ProfileStopFields> }).parseAssetOracleProfileV17(d, assetSlotsOff(L));
     return {
       slotLast: r.slotLast,
       maxAccrualDtSlots: r.maxAccrualDtSlots,
@@ -343,6 +353,11 @@ export function decodeCommitView(d: Uint8Array): CommitView | null {
       mark: prof.markEwmaE6,
       markSlot: prof.markEwmaLastSlot,
       terminal: terminalKindOf(d),
+      crankStops: crankStopsOf(
+        d,
+        { oracleMode: prof.oracleMode ?? 0, markEwmaLastSlot: prof.markEwmaLastSlot, fundingMarkPendingE6: prof.fundingMarkPendingE6 ?? 0n, fundingMarkPendingSlot: prof.fundingMarkPendingSlot ?? 0n },
+        r.slotLast,
+      ),
     };
   } catch {
     return null;
@@ -361,14 +376,16 @@ export function clockLagSlots(v: CommitView, readSlot: bigint): bigint {
 
 /**
  * Catch-up cranks to send now: enough to bring the clock within one window (each crank moves it at most
- * max_accrual_dt_slots), at least 1 when the mark is uncommitted, capped by what one tx carries.
+ * max_accrual_dt_slots and stops at a pending funding mark inside its segment: observeCrankCalls), at least 1 when
+ * the mark is uncommitted, capped by what one tx carries. The loop is the 2 s tick: it re-reads and re-plans, so a
+ * count one short (a mark that became pending after the read) is made up on the next tick.
  */
 export function catchupCranksFor(v: CommitView, readSlot: bigint, catchupSlots: bigint, cap: number): number {
   const lag = clockLagSlots(v, readSlot);
   const pending = pendingCommitSlots(v, readSlot) > 0n;
   if (lag <= catchupSlots && !pending) return 0;
   const dt = v.maxAccrualDtSlots > 0n ? v.maxAccrualDtSlots : 1n;
-  const need = Number((lag + dt - 1n) / dt);
+  const need = observeCrankCalls(v.slotLast, readSlot, dt, v.crankStops ?? []);
   return Math.max(pending || lag > catchupSlots ? 1 : 0, Math.min(cap, need));
 }
 

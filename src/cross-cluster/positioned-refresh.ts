@@ -53,6 +53,8 @@ import {
   parsePortfolioV17,
 } from "@percolatorct/sdk";
 
+import { assetCrankStops, catchupCranksBeforeAccrual } from "./crank-schedule.ts";
+import type { AssetCrankSchedule } from "./crank-schedule.ts";
 import { SDK_PORTFOLIO_LENS, describeUnknownLayout, detectLayout, engineSlotBase, layoutById } from "./market-layout.ts";
 import type { MarketLayout } from "./market-layout.ts";
 import { buildLivenessRepairIx } from "./liveness-repair.ts";
@@ -92,6 +94,12 @@ export interface MarketRefreshState {
   staleShort: bigint;
   /** asset_contributes_to_loss_stale_summary (v16.rs ~7542). */
   contributesToLossStale: boolean;
+  /**
+   * Observe-crank schedules of the observed Active/DrainOnly assets, set ONLY when some asset has a stop (a funding mark
+   * pending inside its lag, percolator-prog#852; see crank-schedule.ts). Absent = no stop anywhere: the plain
+   * floor((readSlot - slotLast) / maxAccrualDtSlots) count holds.
+   */
+  crankSchedules?: ReadonlyArray<AssetCrankSchedule>;
 }
 
 function u64(d: Uint8Array, off: number): bigint {
@@ -136,12 +144,14 @@ export function decodeMarketRefreshState(
       u64(data, a + A.pendingOblShort) !== 0n ||
       u128(data, a + A.lossWeightSumLong) !== 0n ||
       u128(data, a + A.lossWeightSumShort) !== 0n);
+  const slotLast = u64(data, a + A.slotLast);
+  const stops = lifecycle === LIFECYCLE_ACTIVE || lifecycle === LIFECYCLE_DRAIN_ONLY ? assetCrankStops(data, assetIndex, slotLast) : [];
   return {
     maxAccrualDtSlots: u64(data, g + L.header.maxAccrualDtSlots),
     currentSlot: u64(data, g + L.header.currentSlot),
     lossStaleActive: data[g + L.header.lossStaleActive] !== 0,
     lifecycle,
-    slotLast: u64(data, a + A.slotLast),
+    slotLast,
     kfEpochLong: u64(data, a + A.kfEpochLong),
     kfEpochShort: u64(data, a + A.kfEpochShort),
     storedPosLong,
@@ -149,6 +159,7 @@ export function decodeMarketRefreshState(
     staleLong,
     staleShort,
     contributesToLossStale,
+    ...(stops.length > 0 ? { crankSchedules: [{ slotLast, stops }] } : {}),
   };
 }
 
@@ -584,17 +595,37 @@ export interface CrankPlan {
 
 /**
  * Number of bounded catch-up cranks to put before the full accrual. Each one
- * advances `slot_last` by exactly `maxDt` and returns early; the crank after
- * them sees a gap below `maxDt`, accrues to `now`, and runs the engine
+ * advances `slot_last` by `maxDt` (or less: it ends early at a funding mark
+ * pending inside its segment, see `catchupCrankCountFor`) and returns early; the
+ * crank after them sees a gap below `maxDt`, accrues to `now`, and runs the engine
  * dispatch, so the refreshes behind it see `dt == 0`. The count is computed
  * from the slot the market was read at; if the chain crosses another
  * multiple of `maxDt` before the transaction lands, the pre-simulation or the
  * landing fails cleanly and the next cycle recomputes it.
+ *
+ * This is the stop-free count (floor(gap / maxDt)). Callers that hold a decoded market use
+ * `catchupCrankCountFor`, which also counts the stops.
  */
 export function catchupCrankCount(gap: bigint, maxDt: bigint): number {
   if (maxDt <= 0n || gap <= 0n) return 0;
   const n = gap / maxDt;
   return Number(n > BigInt(MAX_CATCHUP_CRANKS) ? BigInt(MAX_CATCHUP_CRANKS) : n);
+}
+
+/**
+ * The catch-up count for a decoded market at `readSlot`, on the program's exact crank schedule (percolator-prog#852). A
+ * crank also ends at a funding mark pending strictly inside its segment, so with a mark pending inside a sub-window gap
+ * the accrual crank would stop at that slot and the refreshes behind it be refused `refresh_refused_asset_lags` (Custom
+ * 22), reverting the transaction; the count is then 1, not 0. Equal to `catchupCrankCount(readSlot - slotLast, maxDt)`
+ * when no asset has a stop. Over several observed assets it is the maximum of their schedules (a faster asset's surplus
+ * calls do nothing and are accepted while any hinted asset still moves). Capped at MAX_CATCHUP_CRANKS.
+ */
+export function catchupCrankCountFor(s: Pick<MarketRefreshState, "slotLast" | "maxAccrualDtSlots" | "crankSchedules">, readSlot: bigint): number {
+  if (s.maxAccrualDtSlots <= 0n) return 0;
+  if (!s.crankSchedules || s.crankSchedules.length === 0) return catchupCrankCount(readSlot - s.slotLast, s.maxAccrualDtSlots);
+  // assets without a stop are covered by the oldest slot_last (s.slotLast)
+  const n = catchupCranksBeforeAccrual([{ slotLast: s.slotLast, stops: [] }, ...s.crankSchedules], readSlot, s.maxAccrualDtSlots);
+  return Math.min(n, MAX_CATCHUP_CRANKS);
 }
 
 /** True when this cycle's catch-up leaves room to accrue and refresh in the same transaction. */

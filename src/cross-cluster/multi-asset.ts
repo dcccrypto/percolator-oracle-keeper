@@ -352,8 +352,13 @@ export function decodeMarketRefreshStateFor(data: Uint8Array, assets: ReadonlyAr
     }
   }
   const slotLast = oldestActive ?? base.slotLast;
+  // observe-crank schedules of the Active/DrainOnly observed assets, only when one of them has a stop (prog#852)
+  const crankSchedules = per.flatMap(({ state: s }) => (s.crankSchedules && (s.lifecycle === LIFECYCLE_ACTIVE || s.lifecycle === LIFECYCLE_DRAIN_ONLY) ? s.crankSchedules : []));
+  const { crankSchedules: _baseSchedules, ...baseRest } = base;
+  void _baseSchedules;
   return {
-    ...base,
+    ...baseRest,
+    ...(crankSchedules.length > 0 ? { crankSchedules } : {}),
     slotLast,
     storedPosLong,
     storedPosShort,
