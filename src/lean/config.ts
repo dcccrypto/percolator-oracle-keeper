@@ -31,6 +31,9 @@ export interface LeanMarketCfg {
   feedId: string | null;
 }
 
+/** FeedRelay mode-1 markets (manifest `feedRelay` or the file named by LEAN_RELAY_FILE): { program, markets: [{ name, symbol, cfg, market }] } */
+export interface LeanRelayCfg { program: PublicKey; markets: { name: string; symbol: string; cfg: PublicKey; market: PublicKey }[] }
+
 export interface LeanKeeperConfig {
   cluster: LeanCluster;
   percolator: PublicKey;
@@ -48,8 +51,11 @@ export interface LeanKeeperConfig {
   pricePollMs: number;
   discoverMs: number;
   discovery: "legs" | "dex";
+  /** LEAN_SNAPSHOT=active|full (default: active with dex discovery) */
+  snapshot: "active" | "full" | null;
   /** keeper identity in logs / health */
   name: string;
+  relay: LeanRelayCfg | null;
 }
 
 function envNum(env: Readonly<Record<string, string | undefined>>, name: string, def: number, min: number, max: number): number {
@@ -116,6 +122,17 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
     .filter((k) => !markets.some((m) => m.market.toBase58() === k));
   const ownOverride = (env.OWN_PORTFOLIOS ?? "").trim();
 
+  let relay: LeanRelayCfg | null = null;
+  if (manifest.feedRelay) {
+    const fr = manifest.feedRelay;
+    const rm = Array.isArray(fr.markets) ? fr.markets : [];
+    if (!rm.length) throw new Error("manifest.feedRelay names no markets");
+    relay = { program: pk(fr.program, "feedRelay.program"), markets: rm.map((x: any, i: number) => ({
+      name: typeof x?.name === "string" && x.name ? x.name : `relay${i}`, symbol: String(x?.symbol ?? x?.name ?? "").toUpperCase(),
+      cfg: pk(x?.cfg, `feedRelay.markets[${i}].cfg`), market: pk(x?.market, `feedRelay.markets[${i}].market`) })) };
+    for (const x of relay.markets) if (!x.symbol) throw new Error(`feedRelay market ${x.name}: no symbol`);
+  }
+
   return {
     cluster, percolator, dex,
     oracleAdapter: manifest.oracleAdapter ? pk(manifest.oracleAdapter, "oracleAdapter") : null,
@@ -129,6 +146,8 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
     pricePollMs: envNum(env, "LEAN_PRICE_POLL_MS", 1_000, 200, 600_000),
     discoverMs: envNum(env, "LEAN_DISCOVER_MS", 30_000, 1_000, 86_400_000),
     discovery: (env.LEAN_DISCOVERY ?? "legs").trim().toLowerCase() === "dex" ? "dex" : "legs",
+    snapshot: (env.LEAN_SNAPSHOT ?? "").trim().toLowerCase() === "active" ? "active" : (env.LEAN_SNAPSHOT ?? "").trim().toLowerCase() === "full" ? "full" : null,
     name: env.LEAN_KEEPER_NAME?.trim() || "lean-keeper",
+    relay,
   };
 }

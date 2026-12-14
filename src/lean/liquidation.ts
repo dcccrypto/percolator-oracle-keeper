@@ -46,6 +46,8 @@ export interface LeanLiquidatorOptions {
   discoverMs?: number;
   /** `legs` (one filtered getProgramAccounts per market x leg slot; precise) or `dex` (one scan of the dex's portfolios; fewer calls, for a rate-limited public endpoint) */
   discovery?: "legs" | "dex";
+  /** `active` (default with discovery=dex): between discoveries read only the portfolios that had an open leg at the last full read (+ liquidator, payer, markets): ONE getMultipleAccounts per tick, slot from its context. `full`: read every discovered portfolio each tick. */
+  snapshot?: "full" | "active";
   /** slice a takeover when the whole leg does not fit (Toly default on) */
   slice?: boolean;
   safetyBps?: bigint;
@@ -81,6 +83,8 @@ export class LeanLiquidator {
   private readonly symOf: Map<string, string>;
   private readonly known = new Map<string, PublicKey>();
   private lastDiscoverMs = 0;
+  /** portfolios that had an open leg on a served market at the last full read (the `active` snapshot reads only these) */
+  private activeKeys: Set<string> | null = null;
   private readonly backoff = new Map<string, { fails: number; untilMs: number; why: string }>();
   private readonly said = new Map<string, { sig: string; atMs: number }>();
   private readonly held = new Map<string, string>();
@@ -158,33 +162,43 @@ export class LeanLiquidator {
     if (this.known.size !== before) this.log(`discovery (${how}): ${this.known.size} portfolio(s) with a leg slot on ${targets.map((t) => t.symbol).join("/")}`);
   }
 
-  private async getMany(keys: PublicKey[]) {
+  private async getMany(keys: PublicKey[]): Promise<{ accts: ({ data: Buffer; owner: PublicKey; lamports: number } | null)[]; slot: bigint | null }> {
     const out: ({ data: Buffer; owner: PublicKey; lamports: number } | null)[] = [];
+    let slot: bigint | null = null;
     for (let i = 0; i < keys.length; i += 100) {
-      const part = await this.o.conn.getMultipleAccountsInfo(keys.slice(i, i + 100), "confirmed");
-      for (const a of part) out.push(a ? { data: Buffer.from(a.data), owner: a.owner, lamports: a.lamports } : null);
+      const part = await this.o.conn.getMultipleAccountsInfoAndContext(keys.slice(i, i + 100), "confirmed");
+      if (slot === null) slot = BigInt(part.context.slot);
+      for (const a of part.value) out.push(a ? { data: Buffer.from(a.data), owner: a.owner, lamports: a.lamports } : null);
     }
-    return out;
+    return { accts: out, slot };
   }
   private isPfl(a: { data: Buffer; owner: PublicKey } | null) { return !!a && a.owner.equals(this.o.percolator) && a.data.length === PORTFOLIO_SIZE && a.data.readUInt32LE(0) === MAGIC.PORTFOLIO; }
   private isMkt(a: { data: Buffer; owner: PublicKey } | null) { return !!a && a.owner.equals(this.o.percolator) && a.data.length === MARKET_SIZE && a.data.readUInt32LE(0) === MAGIC.MARKET; }
 
   private async snapshot(): Promise<Snapshot> {
     const { conn, targets, dex } = this.o;
-    if (this.now() - this.lastDiscoverMs >= (this.o.discoverMs ?? 30_000)) await this.discover();
-    const slot = BigInt(await conn.getSlot("confirmed"));
-    const keys = [...this.known.values()], liq = this.o.takeoverPortfolios;
-    const accts = await this.getMany([...keys, ...liq, this.o.payer.publicKey]);
+    let full = this.now() - this.lastDiscoverMs >= (this.o.discoverMs ?? 30_000);
+    if (full) await this.discover();
+    const activeMode = (this.o.snapshot ?? (this.o.discovery === "dex" ? "active" : "full")) === "active";
+    if (!activeMode || this.activeKeys === null) full = true;
+    const keys = [...this.known.values()].filter((k) => full || this.activeKeys!.has(k.toBase58())), liq = this.o.takeoverPortfolios;
+    const tkeys = targets.map((t) => t.key);
+    // ONE call: portfolios, liquidator portfolios, payer, served markets (the slot is the call's context slot)
+    const { accts: all, slot: ctxSlot } = await this.getMany([...keys, ...liq, this.o.payer.publicKey, ...tkeys]);
+    const accts = all.slice(0, keys.length + liq.length + 1), tacc = all.slice(keys.length + liq.length + 1);
+    const slot = ctxSlot ?? BigInt(await conn.getSlot("confirmed"));
     const pfls: PflState[] = [], liqPfls: PflState[] = [];
     keys.forEach((k, i) => { const a = accts[i]; if (this.isPfl(a)) { const p = portfolioState(k, a!.data); if (p.dex === dex.toBase58()) pfls.push(p); } });
     liq.forEach((k, i) => { const a = accts[keys.length + i]; if (this.isPfl(a)) liqPfls.push(portfolioState(k, a!.data)); });
     const solLamports = BigInt(accts[keys.length + liq.length]?.lamports ?? 0);
-    const mkeys = new Map<string, PublicKey>(targets.map((t) => [t.key.toBase58(), t.key]));
-    for (const p of [...pfls, ...liqPfls]) for (const l of p.legs) if (l.side !== SIDE.FLAT && !mkeys.has(l.market)) mkeys.set(l.market, new PublicKey(l.market));
-    const mlist = [...mkeys.values()], maccts = await this.getMany(mlist);
     const markets = new Map<string, MktState>();
-    mlist.forEach((k, i) => { if (this.isMkt(maccts[i])) markets.set(k.toBase58(), marketState(k, maccts[i]!.data)); });
+    tkeys.forEach((k, i) => { if (this.isMkt(tacc[i])) markets.set(k.toBase58(), marketState(k, tacc[i]!.data)); });
+    // markets named by a leg but not served (rare): one more read
+    const extra = new Map<string, PublicKey>();
+    for (const p of [...pfls, ...liqPfls]) for (const l of p.legs) if (l.side !== SIDE.FLAT && !markets.has(l.market) && !extra.has(l.market)) extra.set(l.market, new PublicKey(l.market));
+    if (extra.size) { const ek = [...extra.values()], { accts: ea } = await this.getMany(ek); ek.forEach((k, i) => { if (this.isMkt(ea[i])) markets.set(k.toBase58(), marketState(k, ea[i]!.data)); }); }
     for (const t of targets) if (!markets.has(t.key.toBase58())) throw new Error(`market ${t.symbol} ${t.key.toBase58()} is not a Market account of the program`);
+    if (full) this.activeKeys = new Set(pfls.filter((p) => p.legs.some((l) => l.side !== SIDE.FLAT && l.rawBasis > 0n)).map((p) => p.key));
     return { slot, pfls, markets, liqPfls, solLamports };
   }
 

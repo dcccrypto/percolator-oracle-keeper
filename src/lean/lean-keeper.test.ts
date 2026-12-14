@@ -136,6 +136,8 @@ function fakeConn(over: { fix?: any;  slot?: () => number; failGetSlot?: () => b
     getSlot: async () => { if (over.failGetSlot?.()) throw new Error("fetch failed: ECONNRESET"); return over.slot ? over.slot() : base + 20; },
     getAccountInfo: async (k: PublicKey) => mk(byKey.get(k.toBase58())),
     getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => mk(byKey.get(k.toBase58()))),
+    // the snapshot's one call per tick: accounts + the slot they were read at (here the fake slot clock; fails with it)
+    getMultipleAccountsInfoAndContext: async (ks: PublicKey[]) => { const slot = await conn.getSlot(); return { context: { slot }, value: ks.map((k) => mk(byKey.get(k.toBase58()))) }; },
     getProgramAccounts: async (_p: PublicKey, o: any) => (fx.accounts as Row[]).filter((r) => r.owner === fx.percolator).map((r) => ({ pubkey: new PublicKey(r.address), account: { data: Buffer.alloc(0), owner: new PublicKey(r.owner), lamports: r.lamports, executable: false } })).slice(0, o?.filters ? 1000 : 1000),
     getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1_000_000 }),
     simulateTransaction: async (tx: unknown) => (over.sim ? over.sim(tx) : { value: { err: null, logs: [] } }),
@@ -225,4 +227,36 @@ test("bankrupt leg: a failing simulation is not sent, is counted and backs off",
   assert.equal(l.stats.liquidations.failed >= 1, true);
   assert.ok(lines.some((x) => /FAILED \(simulation\) LIQUIDATE mode 0/.test(x)));
   assert.ok(lines.some((x) => /BLOCKED liquidation/.test(x)), "second tick backs off");
+});
+
+test("liquidator snapshot (dex discovery): ticks between discoveries read only portfolios with an open leg, in ONE getMultipleAccounts call that also carries the slot", async () => {
+  const { conn } = fakeConn();
+  const dust = Array.from({ length: 150 }, () => Keypair.generate().publicKey); // discovered, not (or no longer) portfolios with open legs
+  const origGpa = conn.getProgramAccounts;
+  conn.getProgramAccounts = async (...a: unknown[]) => [...(await origGpa(...a)), ...dust.map((pubkey) => ({ pubkey, account: { data: Buffer.alloc(0), owner: PublicKey.default, lamports: 1, executable: false } }))];
+  const reads: number[] = []; let slotCalls = 0;
+  const origCtx = conn.getMultipleAccountsInfoAndContext; const origSlot = conn.getSlot;
+  conn.getMultipleAccountsInfoAndContext = async (ks: PublicKey[]) => { reads.push(ks.length); return origCtx(ks); };
+  conn.getSlot = async () => { slotCalls++; return origSlot(); };
+  const { l } = liquidator(conn, { discovery: "dex", discoverMs: 100_000, pollMs: 1000 });
+  assert.equal(await l.safeTick(), true);   // full read: every discovered portfolio (>150 keys = 2 calls)
+  const first = reads.slice(); reads.length = 0;
+  assert.ok(first.reduce((a, b) => a + b, 0) > 150 && first.length >= 2, `first tick reads everything: ${first}`);
+  assert.equal(await l.safeTick(), true);   // active only
+  assert.equal(await l.safeTick(), true);
+  assert.equal(reads.length, 2, `one call per tick, got ${reads}`);
+  assert.ok(reads.every((n) => n < 20), `only the portfolios with open legs + markets + payer: ${reads}`);
+  assert.equal(l.stats.portfolios >= 2, true);
+  assert.ok(slotCalls >= 3); // fakeConn serves the context slot from getSlot; the production path makes no separate getSlot call
+});
+test("liquidator snapshot: LEAN_SNAPSHOT=full keeps reading every portfolio each tick", async () => {
+  const { conn } = fakeConn();
+  const dust = Array.from({ length: 40 }, () => Keypair.generate().publicKey);
+  const origGpa = conn.getProgramAccounts;
+  conn.getProgramAccounts = async (...a: unknown[]) => [...(await origGpa(...a)), ...dust.map((pubkey) => ({ pubkey, account: { data: Buffer.alloc(0), owner: PublicKey.default, lamports: 1, executable: false } }))];
+  const reads: number[] = []; const origCtx = conn.getMultipleAccountsInfoAndContext;
+  conn.getMultipleAccountsInfoAndContext = async (ks: PublicKey[]) => { reads.push(ks.length); return origCtx(ks); };
+  const { l } = liquidator(conn, { discovery: "dex", snapshot: "full", discoverMs: 100_000 });
+  await l.safeTick(); await l.safeTick();
+  assert.equal(reads.length, 2); assert.ok(reads[1] >= 40);
 });
