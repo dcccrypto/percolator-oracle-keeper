@@ -4,17 +4,19 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { loadLeanConfig, parseLeanCluster } from "./config.ts";
 import { customCode, errLabel } from "./tx.ts";
 import { MOCK_PYTH, mockPythBytes, surfnetSetFeed, targetPriceE6, targetsFileSource } from "./mock-feed.ts";
 import { LeanLiquidator } from "./liquidation.ts";
 import { assertLeanCluster, buildLeanRpc } from "./rpc.ts";
 import { GENESIS_HASH } from "../rpc-failover.ts";
-import { parsePriceUpdateV2, parseMarket, PYTH_FEED_IDS } from "./vendor/percolator-cli/lean/index.js";
+import { IX, parsePriceUpdateV2, parseMarket, PYTH_FEED_IDS } from "./vendor/percolator-cli/lean/index.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIX = JSON.parse(fs.readFileSync(path.join(HERE, "__fixtures__/local-opened.json"), "utf8"));
+// captured from a real local run while no crank was running and ETH had fallen 9 %: ben's 17.5x long is bankrupt
+const BANK = JSON.parse(fs.readFileSync(path.join(HERE, "__fixtures__/local-bankrupt.json"), "utf8"));
 
 // ------------------------------------------------------------------ vendoring
 test("vendored percolator-cli src/lean is byte-identical to the pin in UPSTREAM.json", () => {
@@ -111,25 +113,28 @@ test("assertLeanCluster: genesis must match the cluster; local must be neither p
 
 // ------------------------------------------------------------------ liquidator on a captured real snapshot
 type Row = { address: string; owner: string; lamports: number; b64: string };
-function fakeConn(over: { slot?: () => number; failGetSlot?: () => boolean; sim?: (tx: unknown) => any } = {}) {
-  const byKey = new Map<string, Row>((FIX.accounts as Row[]).map((r) => [r.address, r]));
+function fakeConn(over: { fix?: any;  slot?: () => number; failGetSlot?: () => boolean; sim?: (tx: unknown) => any } = {}) {
+  const fx = over.fix ?? FIX;
+  const byKey = new Map<string, Row>((fx.accounts as Row[]).map((r) => [r.address, r]));
   const sent: unknown[] = [];
   const mk = (r: Row | undefined) => (r ? { data: Buffer.from(r.b64, "base64"), owner: new PublicKey(r.owner), lamports: r.lamports, executable: false } : null);
-  const base = Math.max(...Object.values<any>(FIX.markets).map((m) => Number(parseMarket(Buffer.from(byKey.get(m.market)!.b64, "base64")).lastOracleSlot)));
+  const base = Math.max(...Object.values<any>(fx.markets).map((m) => Number(parseMarket(Buffer.from(byKey.get(m.market)!.b64, "base64")).lastOracleSlot)));
   const conn: any = {
     rpcEndpoint: "http://127.0.0.1:1",
     getSlot: async () => { if (over.failGetSlot?.()) throw new Error("fetch failed: ECONNRESET"); return over.slot ? over.slot() : base + 20; },
     getAccountInfo: async (k: PublicKey) => mk(byKey.get(k.toBase58())),
     getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => mk(byKey.get(k.toBase58()))),
-    getProgramAccounts: async (_p: PublicKey, o: any) => (FIX.accounts as Row[]).filter((r) => r.owner === FIX.percolator).map((r) => ({ pubkey: new PublicKey(r.address), account: { data: Buffer.alloc(0), owner: new PublicKey(r.owner), lamports: r.lamports, executable: false } })).slice(0, o?.filters ? 1000 : 1000),
+    getProgramAccounts: async (_p: PublicKey, o: any) => (fx.accounts as Row[]).filter((r) => r.owner === fx.percolator).map((r) => ({ pubkey: new PublicKey(r.address), account: { data: Buffer.alloc(0), owner: new PublicKey(r.owner), lamports: r.lamports, executable: false } })).slice(0, o?.filters ? 1000 : 1000),
     getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1_000_000 }),
     simulateTransaction: async (tx: unknown) => (over.sim ? over.sim(tx) : { value: { err: null, logs: [] } }),
     sendRawTransaction: async (raw: Buffer) => { sent.push(raw); return "sig"; },
+    getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] }),
+    getBlockHeight: async () => 1,
   };
   return { conn, sent, base };
 }
-function liquidator(conn: any, extra: Record<string, unknown> = {}) {
-  const cfg = loadLeanConfig(FIX, env());
+function liquidator(conn: any, extra: Record<string, unknown> = {}, fix: any = FIX) {
+  const cfg = loadLeanConfig(fix, env());
   const lines: string[] = [];
   let t = 1_000_000;
   const l = new LeanLiquidator({ conn, percolator: cfg.percolator, dex: cfg.dex, targets: cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market })), payer: Keypair.generate(), takeoverPortfolios: [],
@@ -178,4 +183,34 @@ test("liquidator: RPC failures are counted, never thrown; 3 in a row = health 2;
 test("liquidator: health is 3 until the first successful tick", () => {
   const { conn } = fakeConn(); const { l } = liquidator(conn);
   assert.equal(l.health(2000).code, 3);
+});
+
+// the first live tick also creates the fee token account (init): look at the percolator instructions only
+const ixOf = (raw: Buffer) => Transaction.from(raw).instructions.filter((i) => i.programId.toBase58() === BANK.percolator);
+test("bankrupt leg (captured): dry run simulates the mode-0 Liquidate and sends nothing", async () => {
+  let simulated = 0;
+  const f = fakeConn({ fix: BANK, sim: () => { simulated++; return { value: { err: null, logs: [] } }; } });
+  const { l, lines } = liquidator(f.conn, { live: false }, BANK);
+  await l.tick();
+  assert.equal(f.sent.length, 0); assert.ok(simulated >= 1);
+  assert.ok(lines.some((x) => /DRY would LIQUIDATE mode 0 \[bankrupt\] ETH long/.test(x)), lines.join("\n"));
+  assert.equal(l.stats.atRisk >= 1, true);
+});
+test("bankrupt leg (captured): live sends exactly one mode-0 Liquidate (+ sibling refreshes) and counts it", async () => {
+  const f = fakeConn({ fix: BANK });
+  const { l } = liquidator(f.conn, { live: true }, BANK);
+  await l.tick();
+  const liq = f.sent.flatMap((r) => ixOf(r as Buffer)).filter((i) => i.data[0] === IX.Liquidate);
+  assert.equal(liq.length, 1, "one Liquidate");
+  assert.equal(liq[0].data[1], 0, "mode 0");
+  assert.equal(l.stats.liquidations.mode0, 1); assert.equal(l.stats.liquidations.mode1, 0);
+});
+test("bankrupt leg: a failing simulation is not sent, is counted and backs off", async () => {
+  const f = fakeConn({ fix: BANK, sim: () => ({ value: { err: { InstructionError: [1, { Custom: 106 }] }, logs: ["x"] } }) });
+  const { l, lines } = liquidator(f.conn, { live: true }, BANK);
+  await l.tick(); await l.tick();
+  assert.equal(f.sent.flatMap((r) => ixOf(r as Buffer)).length, 0, "nothing of the core was sent");
+  assert.equal(l.stats.liquidations.failed >= 1, true);
+  assert.ok(lines.some((x) => /FAILED \(simulation\) LIQUIDATE mode 0/.test(x)));
+  assert.ok(lines.some((x) => /BLOCKED liquidation/.test(x)), "second tick backs off");
 });
