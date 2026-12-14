@@ -15,7 +15,7 @@
  * method is nearly spent) hold the method back too. It never rejects a call: after `maxWaitMs` the call goes through and the
  * failover's own 429 handling applies.
  */
-import type { FetchLike } from "../rpc-failover.ts";
+import { RpcFailover, type FetchLike } from "../rpc-failover.ts";
 
 /** published free-tier per-method limits per window (calls), read from the endpoint's own headers on 2026-12-14 */
 export const FREE_DEVNET_LIMITS: Readonly<Record<string, number>> = {
@@ -37,6 +37,13 @@ export interface PacerOptions {
   totalPerWindow?: number;
   /** longest a call waits for a slot before it goes through anyway (default 20 s) */
   maxWaitMs?: number;
+  /** a transient 429 (not a spent quota) is retried this many times with jittered exponential backoff before it is handed up (default 3; 0 = never).
+   *  The free endpoints shed ~15-30% of requests in short bursts even far below their limits; a retry 0.7-3 s later usually lands, and the
+   *  failover above would otherwise park the endpoint for the 10 s Retry-After and fail the whole tick. */
+  retries429?: number;
+  retryBaseMs?: number;
+  /** test seam */
+  random?: () => number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   log?: (l: string) => void;
@@ -44,6 +51,8 @@ export interface PacerOptions {
 
 export interface PacerStats {
   calls: Record<string, number>;
+  /** 429s absorbed by an in-pacer retry (the caller never saw them) */
+  retried: number;
   /** calls that had to wait for a slot */
   delayed: number;
   /** total ms spent waiting */
@@ -79,7 +88,7 @@ export function createPacer(base: FetchLike, o: PacerOptions = {}): Pacer {
   const totalCap = Math.max(1, Math.floor(total * share));
   /** per limiter group: send timestamps per method + overall, and a hold-until per method */
   const groups = new Map<string, { byMethod: Map<string, number[]>; all: number[]; hold: Map<string, number> }>();
-  const stats: PacerStats = { calls: {}, delayed: 0, waitedMs: 0, http429: 0, overrun: 0 };
+  const stats: PacerStats = { calls: {}, retried: 0, delayed: 0, waitedMs: 0, http429: 0, overrun: 0 };
   const grp = (k: string) => { let g = groups.get(k); if (!g) { g = { byMethod: new Map(), all: [], hold: new Map() }; groups.set(k, g); } return g; };
   const prune = (a: number[], t: number) => { while (a.length && a[0] <= t - windowMs) a.shift(); };
 
@@ -99,37 +108,47 @@ export function createPacer(base: FetchLike, o: PacerOptions = {}): Pacer {
     return w;
   }
 
+  const retries = o.retries429 ?? 3, retryBase = o.retryBaseMs ?? 700, rnd = o.random ?? Math.random;
   const paced: FetchLike = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
     const ms = methodsOf(init?.body);
     if (!ms) return base(input, init);
     const g = grp(limiterKey(url));
-    const start = now();
-    let delayed = false;
-    for (;;) {
-      const t = now(), w = waitFor(g, ms, t);
-      if (w <= 0) break;
-      if (t - start + w > maxWait) { stats.overrun++; break; }
-      delayed = true;
-      await sleep(Math.min(w, 1_000) + 5);
-    }
-    if (delayed) { stats.delayed++; stats.waitedMs += now() - start; }
-    const t = now();
-    for (const m of ms) { (g.byMethod.get(m) ?? g.byMethod.set(m, []).get(m)!).push(t); g.all.push(t); stats.calls[m] = (stats.calls[m] ?? 0) + 1; }
-    const res = await base(input, init);
-    try {
-      if (res.status === 429) {
-        stats.http429++;
-        const ra = Number(res.headers?.get?.("retry-after"));
-        const hold = Number.isFinite(ra) && ra > 0 ? Math.min(ra, 30) * 1000 : 2_000;
-        for (const m of new Set(ms)) g.hold.set(m, Math.max(g.hold.get(m) ?? 0, now() + hold));
-      } else {
-        // the endpoint says this method is (nearly) spent: hold it for the rest of the window
-        const rem = Number(res.headers?.get?.("x-ratelimit-method-remaining"));
-        if (res.headers?.get?.("x-ratelimit-method-remaining") != null && Number.isFinite(rem) && rem <= 1 && ms.length === 1) g.hold.set(ms[0], Math.max(g.hold.get(ms[0]) ?? 0, now() + 1_500));
+    for (let attempt = 0; ; attempt++) {
+      const start = now();
+      let delayed = false;
+      for (;;) {
+        const t = now(), w = waitFor(g, ms, t);
+        if (w <= 0) break;
+        if (t - start + w > maxWait) { stats.overrun++; break; }
+        delayed = true;
+        await sleep(Math.min(w, 1_000) + 5);
       }
-    } catch { /* headers are a hint only */ }
-    return res;
+      if (delayed) { stats.delayed++; stats.waitedMs += now() - start; }
+      const t = now();
+      for (const m of ms) { (g.byMethod.get(m) ?? g.byMethod.set(m, []).get(m)!).push(t); g.all.push(t); stats.calls[m] = (stats.calls[m] ?? 0) + 1; }
+      const res = await base(input, init);
+      try {
+        if (res.status === 429) {
+          stats.http429++;
+          let quota = false;
+          try { quota = RpcFailover.is429Quota(await res.clone().text()); } catch { /* unreadable body: treat as transient */ }
+          if (!quota && attempt < retries) {
+            stats.retried++;
+            await sleep(Math.round(retryBase * 2 ** attempt * (0.7 + 0.6 * rnd())));
+            continue; // pace and send again; the 429 is absorbed
+          }
+          const ra = Number(res.headers?.get?.("retry-after"));
+          const hold = Number.isFinite(ra) && ra > 0 ? Math.min(ra, 30) * 1000 : 2_000;
+          for (const m of new Set(ms)) g.hold.set(m, Math.max(g.hold.get(m) ?? 0, now() + hold));
+        } else {
+          // the endpoint says this method is (nearly) spent: hold it for the rest of the window
+          const rem = Number(res.headers?.get?.("x-ratelimit-method-remaining"));
+          if (res.headers?.get?.("x-ratelimit-method-remaining") != null && Number.isFinite(rem) && rem <= 1 && ms.length === 1) g.hold.set(ms[0], Math.max(g.hold.get(ms[0]) ?? 0, now() + 1_500));
+        }
+      } catch { /* headers are a hint only */ }
+      return res;
+    }
   };
-  return { fetch: paced, stats, reset: () => { groups.clear(); stats.calls = {}; stats.delayed = 0; stats.waitedMs = 0; stats.http429 = 0; stats.overrun = 0; } };
+  return { fetch: paced, stats, reset: () => { groups.clear(); stats.calls = {}; stats.retried = 0; stats.delayed = 0; stats.waitedMs = 0; stats.http429 = 0; stats.overrun = 0; } };
 }

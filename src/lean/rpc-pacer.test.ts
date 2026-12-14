@@ -40,7 +40,7 @@ describe("rpc pacer", () => {
   });
   it("a 429 with Retry-After holds that method (not the others)", async () => {
     let first = true;
-    const h = harness({}, (m) => { if (m === "getAccountInfo" && first) { first = false; return new Response("{}", { status: 429, headers: { "retry-after": "5" } }); } return new Response("{}", { status: 200 }); });
+    const h = harness({ retries429: 0 }, (m) => { if (m === "getAccountInfo" && first) { first = false; return new Response("{}", { status: 429, headers: { "retry-after": "5" } }); } return new Response("{}", { status: 200 }); });
     await h.call("getAccountInfo");
     const t0 = h.clock();
     await h.call("getSlot"); assert.equal(h.clock() - t0, 0);
@@ -62,4 +62,24 @@ describe("rpc pacer", () => {
     await h.p.fetch("https://api.devnet.solana.com", { method: "POST" });
     assert.equal(h.sent.length, 2);
   });
+});
+
+it("a transient 429 is retried below the failover (jittered backoff) and the caller sees the 200; a spent quota and an exhausted retry budget are handed up", async () => {
+  let n = 0;
+  const h = harness({ random: () => 0.5 }, () => (++n <= 2 ? new Response("{\"error\":{\"code\": 429, \"message\":\"Connection rate limits exceeded\"}}", { status: 429, headers: { "retry-after": "10" } }) : new Response("{}", { status: 200 })));
+  const t0 = h.clock();
+  const r = await h.call("getAccountInfo");
+  assert.equal(r.status, 200);
+  assert.equal(h.sent.length, 3);
+  assert.equal(h.p.stats.retried, 2);
+  assert.ok(h.clock() - t0 >= 700 + 1400 - 1 && h.clock() - t0 < 5_000, `backoff 0.7 s then 1.4 s, got ${h.clock() - t0} ms`);
+  const q = harness({}, () => new Response("{\"error\":{\"code\": 429, \"message\":\"max usage reached\"}}", { status: 429 }));
+  assert.equal((await q.call("getSlot")).status, 429);
+  assert.equal(q.sent.length, 1, "a spent quota is not hammered");
+  const x = harness({ retries429: 3 }, () => new Response("{}", { status: 429, headers: { "retry-after": "10" } }));
+  assert.equal((await x.call("getSlot")).status, 429);
+  assert.equal(x.sent.length, 4, "1 + 3 retries");
+  const t1 = x.clock();
+  await x.call("getSlot");
+  assert.ok(x.clock() - t1 >= 1_000, "after the budget is spent the method is held for the Retry-After");
 });
