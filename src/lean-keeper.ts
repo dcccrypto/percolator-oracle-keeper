@@ -17,7 +17,7 @@ import { Keypair } from "@solana/web3.js";
 import { maskSecrets } from "./lean/vendor/percolator-cli/lean/index.js";
 import { loadLeanConfig } from "./lean/config.ts";
 import { LeanKeeper } from "./lean/keeper.ts";
-import { assertLeanCluster, buildLeanRpc } from "./lean/rpc.ts";
+import { assertLeanCluster, buildLeanRpc, retryTransient } from "./lean/rpc.ts";
 import { writeHealthSnapshot } from "./cross-cluster/health-file.ts";
 import { rpcFailoverHealth } from "./rpc-failover.ts";
 
@@ -32,14 +32,14 @@ async function main() {
   const cfg = loadLeanConfig(manifest, env);
   if (cfg.cluster === "mainnet" && !(live && env.CONFIRM_MAINNET === "yes")) throw new Error("mainnet needs --live and CONFIRM_MAINNET=yes; this keeper is for local / devnet");
   const { conn } = await buildLeanRpc({ cluster: cfg.cluster, primary: need("LEAN_RPC_URL"), env, log });
-  await assertLeanCluster(conn, cfg.cluster);
+  await retryTransient(() => assertLeanCluster(conn, cfg.cluster), { log, what: "genesis check" });
   const payer = loadKey(need("LEAN_KEYPAIR"));
   const feedKey = env.LEAN_FEED_KEYPAIR ? loadKey(env.LEAN_FEED_KEYPAIR) : undefined;
   log(`lean keeper "${cfg.name}" ${live ? "LIVE" : "DRY"} on ${cfg.cluster}: program ${cfg.percolator.toBase58()} dex ${cfg.dex.toBase58()} markets ${cfg.markets.map((m) => m.symbol).join(",")} price source ${cfg.priceSource} signer ${payer.publicKey.toBase58()}`);
   const keeper = new LeanKeeper({ cfg, conn, payer, ...(feedKey ? { feedKey } : {}), live, env, log,
     ...(env.LEAN_TARGETS_FILE ? { targetsFile: env.LEAN_TARGETS_FILE } : {}),
     ...(cfg.cluster === "local" && cfg.priceSource === "mock" ? { localAdminRpc: env.LEAN_LOCAL_ADMIN_RPC ?? need("LEAN_RPC_URL") } : {}) });
-  await keeper.init();
+  await retryTransient(() => keeper.init(), { log, what: "keeper init" });
   const ac = new AbortController();
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { log(`${sig}: stopping`); ac.abort(); });
   const healthJson = async () => JSON.stringify({ ...keeper.health(), rpc: rpcFailoverHealth().fields });

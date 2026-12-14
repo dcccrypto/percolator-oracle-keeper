@@ -9,7 +9,7 @@ import { loadLeanConfig, parseLeanCluster } from "./config.ts";
 import { customCode, errLabel } from "./tx.ts";
 import { MOCK_PYTH, mockPythBytes, surfnetSetFeed, targetPriceE6, targetsFileSource } from "./mock-feed.ts";
 import { LeanLiquidator } from "./liquidation.ts";
-import { assertLeanCluster, buildLeanRpc } from "./rpc.ts";
+import { assertLeanCluster, buildLeanRpc, retryTransient } from "./rpc.ts";
 import { GENESIS_HASH } from "../rpc-failover.ts";
 import { IX, parsePriceUpdateV2, parseMarket, PYTH_FEED_IDS } from "./vendor/percolator-cli/lean/index.js";
 
@@ -109,6 +109,18 @@ test("assertLeanCluster: genesis must match the cluster; local must be neither p
   await assertLeanCluster(conn("LocalGenesis11111111111111111111111111111111"), "local");
   await assert.rejects(() => assertLeanCluster(conn(GENESIS_HASH.mainnet), "devnet"), /not devnet/);
   await assert.rejects(() => assertLeanCluster(conn(GENESIS_HASH.mainnet), "local"), /public cluster/);
+});
+
+test("retryTransient: retries 429 / network errors, gives up on a real error, and after `tries`", async () => {
+  let n = 0;
+  assert.equal(await retryTransient(async () => { if (++n < 3) throw new Error("429 Too Many Requests"); return "ok"; }, { baseMs: 1 }), "ok");
+  assert.equal(n, 3);
+  let m = 0;
+  await assert.rejects(() => retryTransient(async () => { m++; throw new Error("custom program error: 0x7a"); }, { baseMs: 1 }), /0x7a/);
+  assert.equal(m, 1);
+  let k = 0;
+  await assert.rejects(() => retryTransient(async () => { k++; throw new Error("fetch failed"); }, { tries: 3, baseMs: 1 }), /fetch failed/);
+  assert.equal(k, 3);
 });
 
 // ------------------------------------------------------------------ liquidator on a captured real snapshot

@@ -8,7 +8,7 @@
  *   LEAN_LOCAL_GENESIS      local only: expected genesis hash of the simnet (default: read from the primary at boot)
  */
 import { Connection } from "@solana/web3.js";
-import { GENESIS_HASH, RpcFailover, parseFallbackUrls, redactUrl, registerRpcFailover, type FetchLike } from "../rpc-failover.ts";
+import { GENESIS_HASH, RpcFailover, isTransientRpcError, parseFallbackUrls, redactUrl, registerRpcFailover, type FetchLike } from "../rpc-failover.ts";
 import type { LeanCluster } from "./config.ts";
 
 const LOOPBACK = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/;
@@ -32,7 +32,9 @@ export async function buildLeanRpc(a: {
   const genesis = a.cluster === "local" ? (a.env.LEAN_LOCAL_GENESIS?.trim() || await rawGenesis(a.primary, base)) : GENESIS_HASH[a.cluster];
   if (a.cluster === "local" && (genesis === GENESIS_HASH.devnet || genesis === GENESIS_HASH.mainnet)) throw new Error("LEAN_CLUSTER=local but the RPC is devnet/mainnet (genesis hash)");
   let failover: RpcFailover | null = null;
-  if (fallbacks.length) {
+  // devnet/mainnet always get the failover wrapper, even with one endpoint: it carries the transient-429 handling and the sole-endpoint
+  // freshness rules of #548 (a public free-tier endpoint 429s under load). Local simnets use it only when fallbacks are given.
+  if (fallbacks.length || a.cluster !== "local") {
     failover = new RpcFailover({
       cluster: a.cluster === "mainnet" ? "mainnet" : "devnet", urls: [a.primary, ...fallbacks], base, expectedGenesis: genesis,
       ...(a.cluster === "local" ? { slotsPerSecond: 5 } : {}), log: a.log,
@@ -45,6 +47,19 @@ export async function buildLeanRpc(a: {
   } else a.log?.(`[rpc] single endpoint ${redactUrl(a.primary)} (no fallback configured)`);
   const conn = new Connection(a.primary, { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: (failover?.fetch ?? base) as typeof fetch });
   return { conn, failover, genesis };
+}
+
+/** Retry a boot-time RPC step on transient errors (429 / 5xx / network), up to `tries` times with a growing pause. */
+export async function retryTransient<T>(f: () => Promise<T>, o: { tries?: number; baseMs?: number; log?: (l: string) => void; what?: string } = {}): Promise<T> {
+  const tries = o.tries ?? 8;
+  for (let i = 0; ; i++) {
+    try { return await f(); } catch (e) {
+      if (i + 1 >= tries || !isTransientRpcError(e)) throw e;
+      const wait = Math.min(30_000, (o.baseMs ?? 1_000) * 2 ** i);
+      o.log?.(`boot: ${o.what ?? "RPC call"} failed transiently (${String((e as Error).message).slice(0, 100)}); retry ${i + 1}/${tries - 1} in ${Math.round(wait / 1000)}s`);
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
 }
 
 /** Refuse to sign against the wrong cluster: mainnet/devnet by genesis hash, local = loopback + a genesis that is neither. */
