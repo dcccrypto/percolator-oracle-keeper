@@ -50,8 +50,12 @@ export async function sendIxs(conn: Connection, payer: Keypair, ixs: Transaction
     try {
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
       const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: cuLimit }), ...ixs);
+      // sign with the payer and with the extra keys that SOME instruction asks to sign: web3.js throws "unknown signer" for a key no
+      // instruction needs (the price loop always offers the oracle key; on devnet the feed writer is a different key, so its pushes
+      // that carry no extra instruction would all fail)
+      const needed = new Set(ixs.flatMap((i) => i.keys.filter((k) => k.isSigner).map((k) => k.pubkey.toBase58())));
       const uniq = new Map<string, Keypair>([[payer.publicKey.toBase58(), payer]]);
-      for (const s of signers) uniq.set(s.publicKey.toBase58(), s);
+      for (const s of signers) if (needed.has(s.publicKey.toBase58())) uniq.set(s.publicKey.toBase58(), s);
       tx.sign(...uniq.values());
       const raw = tx.serialize();
       const sig = await conn.sendRawTransaction(raw, { preflightCommitment: "confirmed", maxRetries: 0 });

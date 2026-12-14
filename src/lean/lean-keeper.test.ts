@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import { Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { loadLeanConfig, parseLeanCluster } from "./config.ts";
 import { customCode, errLabel } from "./tx.ts";
 import { MOCK_PYTH, mockPythBytes, surfnetSetFeed, targetPriceE6, targetsFileSource } from "./mock-feed.ts";
@@ -259,4 +259,18 @@ test("liquidator snapshot: LEAN_SNAPSHOT=full keeps reading every portfolio each
   const { l } = liquidator(conn, { discovery: "dex", snapshot: "full", discoverMs: 100_000 });
   await l.safeTick(); await l.safeTick();
   assert.equal(reads.length, 2); assert.ok(reads[1] >= 40);
+});
+
+test("sendIxs signs only with keys an instruction needs: an offered extra signer nobody asks for does not break the send (devnet: feed writer != liquidator key)", async () => {
+  const { conn, sent } = fakeConn();
+  const payer = Keypair.generate(), unused = Keypair.generate(), needed = Keypair.generate();
+  const noop = (extra: Keypair[]) => new TransactionInstruction({ programId: PublicKey.default, keys: extra.map((k) => ({ pubkey: k.publicKey, isSigner: true, isWritable: false })), data: Buffer.alloc(0) });
+  const { sendIxs } = await import("./tx.ts");
+  await sendIxs(conn, payer, [noop([])], 100_000, [unused], { pollMs: 1 });
+  assert.equal(sent.length, 1);
+  await sendIxs(conn, payer, [noop([needed])], 100_000, [unused, needed], { pollMs: 1 });
+  assert.equal(sent.length, 2);
+  const tx = Transaction.from(sent[1] as Buffer);
+  assert.deepEqual(tx.signatures.map((s) => s.publicKey.toBase58()).sort(), [payer.publicKey.toBase58(), needed.publicKey.toBase58()].sort());
+  assert.ok(tx.signatures.every((s) => s.signature !== null), "every required signature present");
 });
