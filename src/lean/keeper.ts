@@ -73,7 +73,8 @@ export class LeanKeeper {
       live: this.d.live, pollMs: this.d.cfg.pricePollMs, fastPollMs: 400,
       thresholdBps: envNum(env, "LEAN_THRESHOLD_BPS", 10, 0.1, 10_000),
       minIntervalMs: envNum(env, "LEAN_MIN_INTERVAL_MS", 10_000, 0, 3_600_000),
-      maxPushesPerHour: envNum(env, "LEAN_MAX_PUSHES_PER_HOUR", 120, 1, 100_000),
+      // 600 not Toly's 120: the core clamps a push to maxMoveBps (5 bps in the fixture), so a 6 % move is 120 pushes and the brake would stop a real move halfway
+      maxPushesPerHour: envNum(env, "LEAN_MAX_PUSHES_PER_HOUR", 600, 1, 100_000),
       heartbeatFraction: envNum(env, "LEAN_HEARTBEAT_FRACTION", 0.4, 0.05, 0.9),
       statsMs: envNum(env, "LEAN_STATS_MS", 300_000, 1_000, 86_400_000),
       guard: {},
@@ -117,8 +118,8 @@ export class LeanKeeper {
   }
 
   async init(): Promise<void> {
-    await this.liquidator.init();
-    for (const m of this.d.cfg.markets) this.priceLoops.push({ symbol: m.symbol, keeper: await this.buildPriceLoop(m) });
+    if (this.d.cfg.role !== "price") await this.liquidator.init();
+    if (this.d.cfg.role !== "crank") for (const m of this.d.cfg.markets) this.priceLoops.push({ symbol: m.symbol, keeper: await this.buildPriceLoop(m) });
   }
 
   /** Run every loop until `signal` aborts. A loop that dies is logged and restarted after a pause (liveness over purity). */
@@ -134,7 +135,7 @@ export class LeanKeeper {
     })();
     await Promise.all([
       ...this.priceLoops.map((p) => guarded(`price:${p.symbol}`, () => p.keeper.run(signal, () => onTick?.()))),
-      guarded("crank", () => this.liquidator.run(signal, onTick)),
+      ...(this.d.cfg.role === "price" ? [] : [guarded("crank", () => this.liquidator.run(signal, onTick))]),
     ]);
   }
 
@@ -149,7 +150,7 @@ export class LeanKeeper {
       if (h.code > code) code = h.code as LeanHealthCode;
       if (h.code > 0) reasons.push(`${p.symbol} price loop code ${h.code}`);
     }
-    const ch = this.liquidator.health(this.d.cfg.pollMs);
+    const ch = this.d.cfg.role === "price" ? { code: 0 as LeanHealthCode, reasons: [] as string[] } : this.liquidator.health(this.d.cfg.pollMs);
     if (ch.code > code) code = ch.code;
     reasons.push(...ch.reasons);
     return { code, name: this.d.cfg.name, cluster: this.d.cfg.cluster, live: this.d.live, uptimeSec: this.startedMs ? Math.round((this.now() - this.startedMs) / 1000) : 0, markets, crank: { ...this.liquidator.stats, health: ch }, reasons };

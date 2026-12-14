@@ -1,0 +1,181 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import { loadLeanConfig, parseLeanCluster } from "./config.ts";
+import { customCode, errLabel } from "./tx.ts";
+import { MOCK_PYTH, mockPythBytes, surfnetSetFeed, targetPriceE6, targetsFileSource } from "./mock-feed.ts";
+import { LeanLiquidator } from "./liquidation.ts";
+import { assertLeanCluster, buildLeanRpc } from "./rpc.ts";
+import { GENESIS_HASH } from "../rpc-failover.ts";
+import { parsePriceUpdateV2, parseMarket, PYTH_FEED_IDS } from "./vendor/percolator-cli/lean/index.js";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const FIX = JSON.parse(fs.readFileSync(path.join(HERE, "__fixtures__/local-opened.json"), "utf8"));
+
+// ------------------------------------------------------------------ vendoring
+test("vendored percolator-cli src/lean is byte-identical to the pin in UPSTREAM.json", () => {
+  const out = execFileSync(process.execPath, [path.join(HERE, "../../scripts/sync-lean-upstream.mjs"), "--check"], { encoding: "utf8" });
+  assert.match(out, /vendor check ok: \d+ files == percolator-cli e522b980/);
+});
+
+// ------------------------------------------------------------------ config
+const env = (o: Record<string, string> = {}) => ({ ...o });
+test("config: the fixture manifest loads, both markets, takeover mode, own portfolios", () => {
+  const c = loadLeanConfig(FIX, env());
+  assert.equal(c.cluster, "local");
+  assert.deepEqual(c.markets.map((m) => m.symbol), ["BTC", "ETH"]);
+  assert.equal(c.liqMode, "takeover");
+  assert.equal(c.takeoverPortfolios.length, 1);
+  assert.equal(c.priceSource, "pyth");
+  assert.equal(c.role, "all");
+  assert.ok(c.markets.every((m) => m.adapterCfg && m.feedAccount && m.feedId));
+});
+test("config: cluster is mandatory and validated", () => {
+  assert.throws(() => parseLeanCluster(undefined, undefined), /LEAN_CLUSTER/);
+  assert.throws(() => parseLeanCluster("moon", undefined), /local \| devnet \| mainnet/);
+  assert.equal(parseLeanCluster(undefined, "devnet"), "devnet");
+});
+test("config: the mock price source is refused on mainnet", () => {
+  assert.throws(() => loadLeanConfig(FIX, env({ LEAN_CLUSTER: "mainnet", LEAN_PRICE_SOURCE: "mock" })), /refused on mainnet/);
+});
+test("config: LEAN_SYMBOLS restricts, an unknown symbol leaves no market", () => {
+  assert.deepEqual(loadLeanConfig(FIX, env({ LEAN_SYMBOLS: "eth" })).markets.map((m) => m.symbol), ["ETH"]);
+  assert.throws(() => loadLeanConfig(FIX, env({ LEAN_SYMBOLS: "SOL" })), /no market for LEAN_SYMBOLS=SOL/);
+});
+test("config: takeover mode needs a takeover portfolio; bankrupt-only does not; bad role/poll rejected", () => {
+  const noLiq = { ...FIX, liquidator: undefined };
+  assert.equal(loadLeanConfig(noLiq, env()).liqMode, "bankrupt-only");
+  assert.throws(() => loadLeanConfig(noLiq, env({ LEAN_LIQ_MODE: "takeover" })), /needs a takeover portfolio/);
+  assert.throws(() => loadLeanConfig(FIX, env({ LEAN_ROLE: "boss" })), /LEAN_ROLE/);
+  assert.throws(() => loadLeanConfig(FIX, env({ LEAN_POLL_MS: "5" })), /LEAN_POLL_MS/);
+});
+test("config: a market without adapter/feed is a boot error unless the role is crank", () => {
+  const broken = JSON.parse(JSON.stringify(FIX)); delete broken.pythOracle; for (const k of Object.keys(broken.markets)) delete broken.markets[k].adapterCfg;
+  assert.throws(() => loadLeanConfig(broken, env()), /no oracle adapter config/);
+  assert.equal(loadLeanConfig(broken, env({ LEAN_ROLE: "crank" })).role, "crank");
+});
+
+// ------------------------------------------------------------------ tx helpers
+test("customCode / errLabel read both error shapes and name the core's error", () => {
+  assert.equal(customCode("Transaction simulation failed: custom program error: 0x7a"), 122);
+  assert.equal(customCode(JSON.stringify({ InstructionError: [1, { Custom: 106 }] })), 106);
+  assert.equal(customCode("nothing"), null);
+  assert.match(errLabel(new Error('{"InstructionError":[0,{"Custom":122}]}')), /^122 \w+/);
+});
+
+// ------------------------------------------------------------------ mock feed
+test("mockPythBytes parse back as a fully verified PriceUpdateV2 with the exact price", () => {
+  const auth = Keypair.generate().publicKey;
+  const b = mockPythBytes({ authority: auth, feedId: PYTH_FEED_IDS.BTC, priceE6: 49_500_123_456n, confE6: 19_800_000n, publishTime: 1_800_000_000n, postedSlot: 777n });
+  const p = parsePriceUpdateV2(b);
+  assert.equal(p.full, true); assert.equal(p.priceE6, 49_500_123_456n); assert.equal(p.publishTime, 1_800_000_000n); assert.equal(p.postedSlot, 777n);
+  assert.equal(b.length, 133);
+});
+test("targets file: source + exact E6 price; missing / unreadable / non-positive = null", async () => {
+  const f = path.join(fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "lk-")), "t.json");
+  fs.writeFileSync(f, JSON.stringify({ BTC: 50123.45, ETH: -1, SOL: "x" }));
+  assert.equal(targetPriceE6(f, "BTC"), 50_123_450_000n);
+  assert.equal(targetPriceE6(f, "ETH"), null); assert.equal(targetPriceE6(f, "SOL"), null); assert.equal(targetPriceE6(f, "DOGE"), null);
+  const s = targetsFileSource("mockA", "BTC", f);
+  assert.equal((await s.read(5))?.price, 50123.45);
+  assert.equal(await targetsFileSource("x", "BTC", f + ".missing").read(5), null);
+});
+test("surfnetSetFeed writes a mock_pyth-owned account via the cheatcode and surfaces an RPC error", async () => {
+  let seen: any = null;
+  const ok = (async (_u: string, init: any) => { seen = JSON.parse(init.body); return { json: async () => ({ result: {} }) } as Response; }) as unknown as typeof fetch;
+  const feed = Keypair.generate().publicKey;
+  await surfnetSetFeed("http://127.0.0.1:1", feed, Buffer.alloc(133, 7), ok);
+  assert.equal(seen.method, "surfnet_setAccount"); assert.equal(seen.params[0], feed.toBase58()); assert.equal(seen.params[1].owner, MOCK_PYTH.toBase58());
+  assert.equal(seen.params[1].data.length, 200 * 2);
+  const bad = (async () => ({ json: async () => ({ error: { message: "no" } }) }) as Response) as unknown as typeof fetch;
+  await assert.rejects(() => surfnetSetFeed("http://127.0.0.1:1", feed, Buffer.alloc(1), bad), /surfnet_setAccount/);
+});
+
+// ------------------------------------------------------------------ rpc layer
+test("buildLeanRpc: local needs a loopback RPC; a public genesis is refused as local", async () => {
+  await assert.rejects(() => buildLeanRpc({ cluster: "local", primary: "https://example.com", env: {} }), /loopback/);
+  const devnetNode = (async () => ({ json: async () => ({ result: GENESIS_HASH.devnet }) }) as Response) as unknown as typeof fetch;
+  await assert.rejects(() => buildLeanRpc({ cluster: "local", primary: "http://127.0.0.1:1", env: {}, base: devnetNode as any }), /devnet\/mainnet/);
+});
+test("assertLeanCluster: genesis must match the cluster; local must be neither public cluster", async () => {
+  const conn = (g: string) => ({ getGenesisHash: async () => g, rpcEndpoint: "http://127.0.0.1:1" });
+  await assertLeanCluster(conn(GENESIS_HASH.devnet), "devnet");
+  await assertLeanCluster(conn("LocalGenesis11111111111111111111111111111111"), "local");
+  await assert.rejects(() => assertLeanCluster(conn(GENESIS_HASH.mainnet), "devnet"), /not devnet/);
+  await assert.rejects(() => assertLeanCluster(conn(GENESIS_HASH.mainnet), "local"), /public cluster/);
+});
+
+// ------------------------------------------------------------------ liquidator on a captured real snapshot
+type Row = { address: string; owner: string; lamports: number; b64: string };
+function fakeConn(over: { slot?: () => number; failGetSlot?: () => boolean; sim?: (tx: unknown) => any } = {}) {
+  const byKey = new Map<string, Row>((FIX.accounts as Row[]).map((r) => [r.address, r]));
+  const sent: unknown[] = [];
+  const mk = (r: Row | undefined) => (r ? { data: Buffer.from(r.b64, "base64"), owner: new PublicKey(r.owner), lamports: r.lamports, executable: false } : null);
+  const base = Math.max(...Object.values<any>(FIX.markets).map((m) => Number(parseMarket(Buffer.from(byKey.get(m.market)!.b64, "base64")).lastOracleSlot)));
+  const conn: any = {
+    rpcEndpoint: "http://127.0.0.1:1",
+    getSlot: async () => { if (over.failGetSlot?.()) throw new Error("fetch failed: ECONNRESET"); return over.slot ? over.slot() : base + 20; },
+    getAccountInfo: async (k: PublicKey) => mk(byKey.get(k.toBase58())),
+    getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => mk(byKey.get(k.toBase58()))),
+    getProgramAccounts: async (_p: PublicKey, o: any) => (FIX.accounts as Row[]).filter((r) => r.owner === FIX.percolator).map((r) => ({ pubkey: new PublicKey(r.address), account: { data: Buffer.alloc(0), owner: new PublicKey(r.owner), lamports: r.lamports, executable: false } })).slice(0, o?.filters ? 1000 : 1000),
+    getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1_000_000 }),
+    simulateTransaction: async (tx: unknown) => (over.sim ? over.sim(tx) : { value: { err: null, logs: [] } }),
+    sendRawTransaction: async (raw: Buffer) => { sent.push(raw); return "sig"; },
+  };
+  return { conn, sent, base };
+}
+function liquidator(conn: any, extra: Record<string, unknown> = {}) {
+  const cfg = loadLeanConfig(FIX, env());
+  const lines: string[] = [];
+  let t = 1_000_000;
+  const l = new LeanLiquidator({ conn, percolator: cfg.percolator, dex: cfg.dex, targets: cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market })), payer: Keypair.generate(), takeoverPortfolios: [],
+    live: false, log: (x) => lines.push(x), now: () => (t += 1000), ...extra });
+  return { l, lines };
+}
+
+test("liquidator on a captured snapshot of two open positions: healthy tick, no transaction, health ok", async () => {
+  const { conn, sent } = fakeConn();
+  const { l } = liquidator(conn);
+  assert.equal(await l.safeTick(), true);
+  assert.equal(l.stats.portfolios >= 2, true);
+  assert.ok(l.stats.legs >= 2);
+  assert.equal(l.stats.atRisk, 0);
+  assert.equal(sent.length, 0);
+  assert.equal(l.health(2000).code, 0);
+});
+test("liquidator: an ACTIVE market whose oracle age passes maxStaleness is reported stale (health 1), and clears when fresh", async () => {
+  let slot = 0; const f = fakeConn({ slot: () => slot }); slot = f.base + 20;
+  const { l, lines } = liquidator(f.conn);
+  await l.safeTick(); assert.equal(l.staleAlarms.size, 0);
+  const maxSt = Number(parseMarket(Buffer.from((FIX.accounts as Row[]).find((r) => r.address === FIX.markets.BTC.market)!.b64, "base64")).maxStaleness);
+  slot = f.base + maxSt + 50;
+  await l.safeTick();
+  assert.ok(l.staleAlarms.has("BTC") || l.staleAlarms.has("ETH"));
+  assert.ok(lines.some((x) => /ALARM \w+ oracle STALE/.test(x)));
+  assert.equal(l.health(2000).code, 1);
+  slot = f.base + 30; await l.safeTick();
+  assert.equal(l.staleAlarms.size, 0);
+  assert.ok(lines.some((x) => /oracle is fresh again/.test(x)));
+});
+test("liquidator: RPC failures are counted, never thrown; 3 in a row = health 2; the next good tick recovers", async () => {
+  let fail = false; const f = fakeConn({ failGetSlot: () => fail });
+  const { l, lines } = liquidator(f.conn);
+  assert.equal(await l.safeTick(), true);
+  fail = true;
+  for (let i = 0; i < 3; i++) assert.equal(await l.safeTick(), false);
+  assert.equal(l.stats.consecutiveErrors, 3); assert.equal(l.stats.tickErrors, 3);
+  assert.equal(l.health(2000).code, 2);
+  assert.ok(lines.some((x) => /liquidation tick failed \(3 in a row\)/.test(x)));
+  fail = false;
+  assert.equal(await l.safeTick(), true);
+  assert.equal(l.stats.consecutiveErrors, 0);
+  assert.equal(l.health(2000).code, 0);
+});
+test("liquidator: health is 3 until the first successful tick", () => {
+  const { conn } = fakeConn(); const { l } = liquidator(conn);
+  assert.equal(l.health(2000).code, 3);
+});

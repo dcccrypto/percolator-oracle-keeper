@@ -9,6 +9,8 @@
  *   LEAN_SYMBOLS             comma list restricting the manifest's markets
  *   LEAN_PRICE_SOURCE        pyth | mock              (default pyth; mock = test/devnet feed writer, refused on mainnet)
  *   LEAN_LIQ_MODE            takeover | bankrupt-only (default takeover when the manifest names a takeover portfolio)
+ *   LEAN_ROLE                all | price | crank      (default all; price = oracle pushes only, crank = refresh/liquidate only: two
+ *                            independent processes, as the v2.2 keeper's KEEPER_ROLE=pusher)
  *   LEAN_POLL_MS             liquidation/refresh tick interval (default 2000)
  *   LEAN_PRICE_POLL_MS       price tick interval per market (default 1000)
  */
@@ -16,6 +18,7 @@ import { PublicKey } from "@solana/web3.js";
 
 export type LeanCluster = "local" | "devnet" | "mainnet";
 export type LeanPriceSource = "pyth" | "mock";
+export type LeanRole = "all" | "price" | "crank";
 
 export interface LeanMarketCfg {
   symbol: string;
@@ -38,6 +41,7 @@ export interface LeanKeeperConfig {
   /** our own portfolios whose winning legs are refreshed (prize / LP portfolios) */
   ownPortfolios: string[];
   priceSource: LeanPriceSource;
+  role: LeanRole;
   liqMode: "takeover" | "bankrupt-only";
   pollMs: number;
   pricePollMs: number;
@@ -91,7 +95,10 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
   const priceSource = (env.LEAN_PRICE_SOURCE ?? "pyth").trim().toLowerCase();
   if (priceSource !== "pyth" && priceSource !== "mock") throw new Error(`LEAN_PRICE_SOURCE must be pyth | mock, got "${priceSource}"`);
   if (priceSource === "mock" && cluster === "mainnet") throw new Error("LEAN_PRICE_SOURCE=mock is a test fixture and is refused on mainnet");
-  for (const m of markets) if (!m.adapterCfg || !m.feedAccount) throw new Error(`market ${m.symbol}: the manifest names no oracle adapter config / price feed account (pythOracle.markets.${m.symbol})`);
+  if ((env.LEAN_ROLE ?? "all").trim().toLowerCase() !== "crank") for (const m of markets) if (!m.adapterCfg || !m.feedAccount) throw new Error(`market ${m.symbol}: the manifest names no oracle adapter config / price feed account (pythOracle.markets.${m.symbol})`);
+
+  const role = (env.LEAN_ROLE ?? "all").trim().toLowerCase();
+  if (role !== "all" && role !== "price" && role !== "crank") throw new Error(`LEAN_ROLE must be all | price | crank, got "${role}"`);
 
   const liqEnv = [env.LIQ_PORTFOLIO, env.LIQ_PORTFOLIO_LONG, env.LIQ_PORTFOLIO_SHORT].filter((x): x is string => !!x && x.trim() !== "");
   const lp = manifest.liquidator?.portfolios ?? {};
@@ -113,6 +120,7 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
     takeoverPortfolios,
     ownPortfolios: ownOverride.toLowerCase() === "off" ? [] : ownOverride ? ownOverride.split(",").map((s) => s.trim()).filter(Boolean) : [...new Set(own)],
     priceSource: priceSource as LeanPriceSource,
+    role: role as LeanRole,
     liqMode: modeRaw as "takeover" | "bankrupt-only",
     pollMs: envNum(env, "LEAN_POLL_MS", 2_000, 250, 600_000),
     pricePollMs: envNum(env, "LEAN_PRICE_POLL_MS", 1_000, 200, 600_000),
