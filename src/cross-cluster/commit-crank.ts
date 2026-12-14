@@ -26,8 +26,8 @@
  * Self-healing: every RPC call is wrapped; a failing tick backs off exponentially (2 s .. 60 s, 401/429 included) and
  * the loop never exits; a market whose catch-up simulation is refused backs off on its own (5 s .. 5 min).
  */
-import { ComputeBudgetProgram, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
-import type { Connection, Keypair, TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
+import type { Connection, Keypair } from "@solana/web3.js";
 import * as sdk from "@percolatorct/sdk";
 import { assetSlotsOff, detectLayout, engineSlotBase } from "./market-layout.ts";
 import { buildObservationCrankIx, CATCHUP_CRANK_CU, decodeMarketRefreshState, MAX_CATCHUP_CRANKS, MAX_TX_CU } from "./positioned-refresh.ts";
@@ -35,6 +35,7 @@ import { parseAccrueAnchors } from "./v22/positioned.ts";
 import { terminalKindOf } from "./v22/band.ts";
 import { addKeeperPriorityFee } from "./priority-fee.ts";
 import type { Alert } from "./alerting.ts";
+import { CRANK_FLAG_CATCHUP, inv045Stats } from "./inv045-catchup.ts";
 
 // ── Config ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -94,6 +95,33 @@ export const COMMIT_CRANK_SAME_SLOT = 14;
 const lastSentCommitMark = new Map<string, { mark: bigint; atMs: number }>();
 /** Wakes the clock keeper early (registered by ClockKeeper.run); null when no clock keeper runs. */
 let clockKeeperWake: ((delayMs: number) => void) | null = null;
+/**
+ * INV-045 (inv045-catchup.ts): who is catching a market up right now. Two catch-up txs for the same market that both land
+ * over-crank it: the later one's surplus crank answers Custom(22) and reverts its whole tx (for a push tx: the push). So the
+ * pusher does not send its own catch-up while a clock-keeper catch-up of that market is in flight (it defers the push one
+ * cycle), and the clock keeper skips a market whose push tx carries catch-up cranks in flight.
+ */
+export const CATCHUP_IN_FLIGHT_MS = 2_500;
+const clockCatchupSentAt = new Map<string, number>();
+const pushCatchupSentAt = new Map<string, number>();
+export function noteClockCatchupSent(marketAddress: string, nowMs: number = Date.now()): void {
+  clockCatchupSentAt.set(marketAddress, nowMs);
+}
+export function clockCatchupInFlight(marketAddress: string, nowMs: number = Date.now(), withinMs: number = CATCHUP_IN_FLIGHT_MS): boolean {
+  const t = clockCatchupSentAt.get(marketAddress);
+  return t !== undefined && nowMs - t < withinMs;
+}
+export function notePushCatchupSent(marketAddress: string, nowMs: number = Date.now()): void {
+  pushCatchupSentAt.set(marketAddress, nowMs);
+}
+export function pushCatchupInFlight(marketAddress: string, nowMs: number = Date.now(), withinMs: number = CATCHUP_IN_FLIGHT_MS): boolean {
+  const t = pushCatchupSentAt.get(marketAddress);
+  return t !== undefined && nowMs - t < withinMs;
+}
+/** True while a ClockKeeper loop is running (it registered its wake hook). */
+export function clockKeeperRunning(): boolean {
+  return clockKeeperWake !== null;
+}
 
 /** Install (or clear, with null) the commit-on-push config. Called once at boot. */
 export function setCommitCrankConfig(cfg: CommitCrankConfig | null): void {
@@ -120,6 +148,8 @@ export function resetCommitCrankState(): void {
   lastLandedSameSlot.clear();
   lastSentCommitMark.clear();
   clockKeeperWake = null;
+  clockCatchupSentAt.clear();
+  pushCatchupSentAt.clear();
 }
 
 /**
@@ -224,6 +254,18 @@ export function commitPortfolioFor(marketAddress: string, assetIndex: number, no
 }
 
 /**
+ * INV-045: the flat anchor to crank `marketAddress` with BEFORE a push that would otherwise be refused, or null (no config, no
+ * anchor). Any asset: the catch-up crank carries the observation hints of every asset of the row (observationAssetsFor), so it
+ * accrues the pushed asset whatever its index (round 2, council finding 3: asset != 0 / multi-asset had no catch-up). Unlike
+ * {@link commitPortfolioFor} it needs neither KEEPER_COMMIT_ON_PUSH nor a cooled-down-free market: without these cranks the push
+ * is refused, so they are not optional.
+ */
+export function catchupAnchorFor(marketAddress: string, _assetIndex: number): PublicKey | null {
+  if (!active) return null;
+  return active.anchors.get(marketAddress) ?? null;
+}
+
+/**
  * The program refused this market's commit crank in preflight: push without it until the cooldown ends. The cooldown is short
  * and grows per market on repeats (15 s, 30 s, ... up to KEEPER_COMMIT_COOLDOWN_MS, default 300 s) and resets after a clean
  * commit: a rare refusal (devnet 9 Dec: Custom(14) about 1 in 500 pushes) costs one heartbeat, not five minutes. The refusal
@@ -293,15 +335,46 @@ export function buildCommitCrankIx(keeper: PublicKey, market: PublicKey, anchor:
 }
 
 /**
+ * INV-045: the wrapper's CATCH-UP crank on `anchor` (tag 5 + the trailing flag byte CRANK_FLAG_CATCHUP), the same accounts as the
+ * observation crank. It accrues each hinted asset at most one window at the landing slot (at most V16_MAX_ACCRUAL_PATH_STEPS = 32
+ * on the carry path, inv045-catchup.ts inv045CrankModel), never touches the portfolio and is a no-op (not Custom 22) on an asset
+ * already at the clock, so a push tx can carry a surplus of them. A wrapper without the flag refuses it InvalidInstructionData.
+ * Round 3 (council inv045-r2c finding 3): it hints ONLY `assetIndex`, the pushed asset (INV-045 checks that asset's lag), so its
+ * cost does not grow with a multi-asset row's hint count. AUTH_MARK only: no oracle accounts.
+ */
+export function buildCatchupCrankIx(keeper: PublicKey, market: PublicKey, anchor: PublicKey, assetIndex = 0): TransactionInstruction {
+  const ix = buildObservationCrankIx(keeper, market, anchor);
+  const data = sdk.encodePermissionlessCrank({ nowSlot: 0n, observations: [{ assetIndex, oracleAccounts: 0 }] });
+  return new TransactionInstruction({
+    programId: ix.programId,
+    keys: ix.keys,
+    data: Buffer.concat([Buffer.from(data), Buffer.from([CRANK_FLAG_CATCHUP])]),
+  });
+}
+
+/** True when a simulate / landed error is InvalidInstructionData at one of instructions lo..hi (inclusive). */
+export function invalidInstructionDataAt(err: unknown, lo: number, hi: number): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const ie = (err as { InstructionError?: unknown }).InstructionError;
+  return Array.isArray(ie) && typeof ie[0] === "number" && ie[0] >= lo && ie[0] <= hi && ie[1] === "InvalidInstructionData";
+}
+
+/**
  * Index of the push whose COMMIT crank failed, given a simulate error and how the tx was laid out
  * ([ComputeBudget, push_0..push_{n-1}, crank_0..crank_{m-1}, (priority fee)]). null when the failing instruction is
  * not a commit crank.
  */
-export function failingCommitCrank(simErr: unknown, pushes: number, crankMarkets: ReadonlyArray<string>): string | null {
+export function failingCommitCrank(
+  simErr: unknown,
+  pushes: number,
+  crankMarkets: ReadonlyArray<string>,
+  /** INV-045: index of the first push (1 + catch-up cranks before it; 1 when there are none). */
+  lead = 1,
+): string | null {
   if (typeof simErr !== "object" || simErr === null) return null;
   const ie = (simErr as { InstructionError?: unknown }).InstructionError;
   if (!Array.isArray(ie) || typeof ie[0] !== "number") return null;
-  const k = ie[0] - 1 - pushes;
+  const k = ie[0] - lead - pushes;
   return k >= 0 && k < crankMarkets.length ? crankMarkets[k] : null;
 }
 
@@ -535,7 +608,8 @@ export class ClockKeeper {
         backoffUntil: r.backoffUntilMs > this.now() ? new Date(r.backoffUntilMs).toISOString() : null,
       };
       alerts.push(...lagAlerts(entry.label, v, readSlot, this.cfg));
-      if (n > 0 && this.now() >= r.backoffUntilMs) due.push({ entry, v, n, lag: clockLagSlots(v, readSlot), maxDt: v.maxAccrualDtSlots });
+      // INV-045: a push tx of ours with catch-up cranks for this market is in flight; a second catch-up would over-crank it.
+      if (n > 0 && this.now() >= r.backoffUntilMs && !pushCatchupInFlight(entry.marketAddress, this.now())) due.push({ entry, v, n, lag: clockLagSlots(v, readSlot), maxDt: v.maxAccrualDtSlots });
     });
     if (this.d.sink) await this.d.sink.reconcile("commit-crank", alerts);
     if (due.length === 0) return;
@@ -611,6 +685,7 @@ export class ClockKeeper {
         return true;
       }
       await this.d.conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 2 });
+      noteClockCatchupSent(marketAddress, this.now());
       r.backoffMs = 0;
       r.backoffUntilMs = 0;
       this.stats.catchupTxs++;
@@ -748,6 +823,8 @@ export class ClockKeeper {
       anchors: this.cfg.anchors.size,
       thresholds: { commitLagAlertSlots: Number(this.cfg.commitLagAlertSlots), clockLagAlertSlots: Number(this.cfg.clockLagAlertSlots), catchupSlots: Number(this.cfg.catchupSlots) },
       commit: { ...commitStats, cooldowns: [...cooldownUntil.keys()].filter((m) => (cooldownUntil.get(m) ?? 0) > this.now()) },
+      /** INV-045: catch-up cranks before pushes, deferred pushes, reclassified Custom(19)s (inv045-catchup.ts). */
+      inv045: { ...inv045Stats },
       ...this.stats,
       markets,
     };
