@@ -39,7 +39,9 @@ export function releasePushes(market: string): void {
 export function isPushHeld(market: string, nowMs: number = Date.now()): boolean {
   const until = holds.get(market);
   if (until === undefined) return false;
-  if (nowMs >= until) {
+  // Also cap at now+MAX so a wall clock stepped backwards after the hold cannot extend it, and a NaN
+  // deadline (NaN clock at hold time) reads as expired instead of holding forever.
+  if (!(nowMs < until) || until - nowMs > MAX_PUSH_HOLD_MS) {
     holds.delete(market);
     return false;
   }

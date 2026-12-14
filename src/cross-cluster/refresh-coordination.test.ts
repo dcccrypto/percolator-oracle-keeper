@@ -28,10 +28,13 @@ test("lead 2: a second hold replaces (not max-merges) the first", () => {
   assert.equal(isPushHeld("m", 3_000), false);
 });
 
-test("lead 3: expiry is fixed at set time; a clock step back only extends by the step", () => {
+test("lead 3: expiry is fixed at set time; a clock step back cannot stretch a hold past MAX_PUSH_HOLD_MS", () => {
   holdPushes("m", 5_000, 100_000);
-  // clock stepped back 60s: still "held" until the wall clock catches up. Bounded, no code path re-extends it.
-  assert.equal(isPushHeld("m", 40_000), true);
+  // clock stepped back 60s: the remaining 65s exceeds MAX_PUSH_HOLD_MS, so the read drops the hold (was: held until the clock caught up).
+  assert.equal(isPushHeld("m", 40_000), false);
+  // a small step back keeps a hold whose remaining time is still within the cap
+  holdPushes("s", 5_000, 100_000);
+  assert.equal(isPushHeld("s", 99_000), true);
   // a hold made at the stepped-back clock is capped relative to that clock
   holdPushes("k", 10 * 60_000, 40_000);
   assert.equal(isPushHeld("k", 40_000 + MAX_PUSH_HOLD_MS), false);
