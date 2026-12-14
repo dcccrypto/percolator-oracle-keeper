@@ -216,6 +216,20 @@ describe("548r19 #0's own 429 on any pass: a fallback never holds a request a lo
     assert.ok(r.fo <= r.lone + LATE_MS, `failover returned #0's 429 after ${r.fo} ms, a lone #0 after ${r.lone} ms`);
   });
 
+  it("liveness kept: in a 429 storm on #0 (every call 429s), a fallback whose last vet is stale serves the caller's retry (vetted in the background)", { timeout: 30_000 }, async () => {
+    const r = await quiet(() =>
+      both(async (urls) => {
+        // a vet stays fresh for 3 s here (production: slotCheckIntervalMs 10 s); web3.js's retry comes ~2.5 s after the first try
+        const { conn, arm } = mk(urls, (url, _m, probe) => (url === P && !probe ? tooMany("2") : null), { slotCheckIntervalMs: 3_000 });
+        await arm();
+        await sleep(3_100); // the fallback's vet is stale: it may not serve inside #0's window without one
+        return servedIn(read(conn));
+      }),
+    );
+    assert.equal(r.lone, Infinity, "a lone #0 fails (every try 429s)");
+    assert.ok(r.fo < 3_500, `failover served the read after ${r.fo} ms`);
+  });
+
   it("trade-off kept: #0's own long 429 (10 s): the lone #0 fails; the failover still rescues the read through a healthy fallback (on web3.js's retry)", { timeout: 30_000 }, async () => {
     const r = await quiet(() =>
       both(async (urls) => {

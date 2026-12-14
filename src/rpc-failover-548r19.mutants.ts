@@ -46,9 +46,13 @@ export const R19_MUTANTS: Record<string, Mutant> = {
     what: "#0 placed after a fallback that was cut at #0's retry moment is asked on the same (first) pass, so its 429 there is waited out once more",
     edits: [["this.now() >= p0Rl.until) break;", "this.now() >= p0Rl.until && (false as boolean)) break;"]],
   },
-  "R19k-window-vet-unbounded": {
-    what: "inside #0's retry window a stale fallback is vetted inline and the request waits for the whole vet (its slow probe is time #0's retry waits for)",
-    edits: [["        if (!this.usableWithoutVet(ep)) await this.vetBefore(ep, retryAt);", "        if (!this.usableWithoutVet(ep)) await this.vet(ep);"]],
+  "R19k-window-vet-waited-for": {
+    what: "inside #0's retry window the request waits for a stale fallback's vet and then uses the fallback (its slow probe is time #0's retry waits for)",
+    edits: [["          this.vetInBackground(ep);\n          continue;", "          if (!(await this.usable(ep))) continue;"]],
+  },
+  "R19l-no-background-vet": {
+    what: "inside #0's retry window a stale fallback is skipped without starting its vet (liveness: in a 429 storm on #0 it is never vetted, so it never rescues)",
+    edits: [["          this.vetInBackground(ep);\n          continue;", "          continue;"]],
   },
   "R19j-hand-back-20ms-late": {
     what: "a hand-back returns #0's 429 20 ms late",

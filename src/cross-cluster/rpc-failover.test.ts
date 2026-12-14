@@ -1320,7 +1320,16 @@ describe("rpc-failover: 2026-12-10 lockout (sole answering endpoint, stale ceili
     for (let i = 0; i < 6; i++) {
       assert.equal(f.snapshot().activeIndex, 0, `primary active before round ${i}`);
       net.hosts[P] = { status: 429, body: '{"jsonrpc":"2.0","error":{"code": 429,"message":"Connection rate limits exceeded"}}' };
-      assert.equal(await who(await call(f)), `ok:${F1}`, "the fallback serves inside the window");
+      // r19: called as web3.js calls it (a 429 is retried after 500 ms, doubling, 5 tries): #0's repeat 429 on the failover's own retry goes back
+      // to the caller as from a lone #0, and the fallback (vetted in the background meanwhile) serves the caller's retry inside #0's window
+      const web3Call = async () => {
+        for (let wait = 500, left = 5; ; wait *= 2) {
+          const r = await call(f);
+          if (r.status !== 429 || --left === 0) return r;
+          tick(wait);
+        }
+      };
+      assert.equal(await who(await web3Call()), `ok:${F1}`, "the fallback serves inside the window");
       const d = f.snapshot().endpoints[0].downForMs;
       assert.ok(d > 0 && d <= 10_000, `cooldown ${d} (round ${i})`);
       net.hosts[P] = {};
