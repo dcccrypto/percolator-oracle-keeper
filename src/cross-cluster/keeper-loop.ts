@@ -1970,6 +1970,7 @@ export function pruneDeregisteredMarkets(
   pruneMarketAccrual(keep);
   pruneMergedSkipLog(keep);
   prunePushDeadlines(keep);
+  lifecycleLedger.prune(keep); // usableAt / pushLandedAt are keyed by market address; ObservationLedger.prune had no caller
   return removed;
 }
 
