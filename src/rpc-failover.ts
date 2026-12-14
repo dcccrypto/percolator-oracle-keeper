@@ -1290,6 +1290,11 @@ export class RpcFailover {
       const retryAt = pass === 0 && ep.idx !== 0 && !pinnedPoll && p0Rl !== null ? this.p0RetryAt(p0Rl) : null;
       if (retryAt !== null) {
         if (retryAt - this.now() <= 0) break; // #0's cooldown is over: retry #0 now
+        // D12 (r19): a fallback whose last vet is too old is vetted inside the window, and this request stops waiting for that vet at #0's
+        // retry moment (the vet runs on; a slow probe is never time #0's retry waits for). Without it, once #0's own 429s are handed back to the
+        // caller (above), a fallback whose vet went stale would never be vetted while #0 keeps 429ing, so it could never rescue.
+        if (!this.usableWithoutVet(ep)) await this.vetBefore(ep, retryAt);
+        if (this.now() >= retryAt) break;
         if (!this.usableWithoutVet(ep)) continue;
       } else if (!(await this.usable(ep))) {
         // D12 (r19): #0's own vet probe answered a transient 429 (markDown -> markRateLimited): the same evidence as #0's own 429 to the
@@ -1443,6 +1448,32 @@ export class RpcFailover {
       return j?.error === undefined || j?.error === null;
     } catch {
       return false;
+    }
+  }
+
+  /** D12 (r19): vet `ep` (deduplicated by vet()) but wait for it only until `until`; the vet itself runs on and records its result. */
+  private async vetBefore(ep: Endpoint, until: number): Promise<void> {
+    const left = until - this.now();
+    if (ep.refused || this.now() < ep.downUntil || left <= 0) return;
+    const v = this.vet(ep);
+    v.catch(() => undefined);
+    const bound = this.deadline(left);
+    let onAbort: (() => void) | null = null;
+    try {
+      await Promise.race([
+        v.then(
+          () => undefined,
+          () => undefined,
+        ),
+        new Promise<void>((resolve) => {
+          onAbort = () => resolve();
+          if (bound.signal.aborted) resolve();
+          else bound.signal.addEventListener("abort", onAbort, { once: true });
+        }),
+      ]);
+    } finally {
+      bound.cancel();
+      if (onAbort) bound.signal.removeEventListener("abort", onAbort);
     }
   }
 

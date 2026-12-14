@@ -16,7 +16,9 @@ import { checkT, emptyStats, genTWorld, type FailoverImpl, type TDiff } from "./
 export const T_MUTANTS: Record<string, Mutant> = {
   "mE-found-window-vets-a-fallback-inline": {
     what: "inside #0's found-cooling window a fallback that needs a vet is vetted inline (its slow probe is time #0's retry waits for)",
-    edits: [["        if (!this.usableWithoutVet(ep)) continue;", "        if (!(p0Rl!.res === null ? await this.usable(ep) : this.usableWithoutVet(ep))) continue;"]],
+    // r19: the product now vets a stale fallback inline WITHIN the window (vetBefore, abandoned at #0's retry moment), so the r17b plant (an
+    // unbounded inline vet in the found window) is planted on that line: same breach, and the line it used to edit is now behind that vet.
+    edits: [["        if (!this.usableWithoutVet(ep)) await this.vetBefore(ep, retryAt);", "        if (!this.usableWithoutVet(ep)) { if (p0Rl!.res === null) await this.usable(ep); else await this.vetBefore(ep, retryAt); }"]],
   },
   "mA-found-cooling-fallback-request-not-cut": {
     what: "a request that found #0 cooling sends to a fallback without the bound at #0's cooldown end (plain base())",

@@ -46,6 +46,10 @@ export const R19_MUTANTS: Record<string, Mutant> = {
     what: "#0 placed after a fallback that was cut at #0's retry moment is asked on the same (first) pass, so its 429 there is waited out once more",
     edits: [["this.now() >= p0Rl.until) break;", "this.now() >= p0Rl.until && (false as boolean)) break;"]],
   },
+  "R19k-window-vet-unbounded": {
+    what: "inside #0's retry window a stale fallback is vetted inline and the request waits for the whole vet (its slow probe is time #0's retry waits for)",
+    edits: [["        if (!this.usableWithoutVet(ep)) await this.vetBefore(ep, retryAt);", "        if (!this.usableWithoutVet(ep)) await this.vet(ep);"]],
+  },
   "R19j-hand-back-20ms-late": {
     what: "a hand-back returns #0's 429 20 ms late",
     edits: [["if (p0Rl?.res && (isWrite || handBack)) return p0Rl.res;", "if (p0Rl?.res && (isWrite || handBack)) { if (handBack) await this.sleep(20); return p0Rl.res; }"]],

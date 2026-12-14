@@ -1148,8 +1148,10 @@ describe("rpc-failover: real chain speeds and keeper clocks (2026-10-29 dry run)
     await run(s, 15); // the primary keeps serving and raising the floor: 63 slots past the frozen fallback (> maxSlotLag)
     s.net.hosts[P] = { status: 429 };
     // D12 (r14 F2): the primary's own 429 is waited out exactly as with no failover (the frozen fallback being down does not cancel that wait);
-    // the primary still answers 429 afterwards, so nothing is served; the frozen fallback does not serve.
-    await assert.rejects(call(s.f), /rpc-degraded/);
+    // the primary still answers 429 afterwards, so nothing is served; the frozen fallback does not serve. (r19: the read gets #0's own 429 back,
+    // as from a lone #0, so web3.js retries it; it used to throw rpc-degraded. This test's clock does not move while the failover sleeps, so the
+    // retry pass finds #0 still cooling with #0's 429 in hand.)
+    assert.equal((await call(s.f)).status, 429);
     assert.match(s.f.snapshot().endpoints[1].lastError ?? "", /lagging: slot \d+ is 6\d behind/);
     assert.ok(!s.net.calls.some((c) => c.url === F1 && c.method === "getBalance"));
     await assert.rejects(call(s.f), /rpc-degraded/);
