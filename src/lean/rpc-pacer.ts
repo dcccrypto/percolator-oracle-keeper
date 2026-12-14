@@ -1,0 +1,135 @@
+/**
+ * lean/rpc-pacer.ts — client-side pacing of JSON-RPC calls for free public endpoints.
+ *
+ * WHY (2026-12-14, measured on the devnet deployment): the free public devnet endpoints meter PER METHOD per IP, in a
+ * ~10 s window, and answer 429 beyond it. Response headers (`x-ratelimit-method-limit`): getSignatureStatuses 10,
+ * sendTransaction 20, getProgramAccounts 10, getAccountInfo / getMultipleAccounts 50, getLatestBlockhash 100,
+ * getSlot / simulateTransaction / getBalance 150, whole IP 250 (`x-ratelimit-rps-limit`). The keeper's confirm loop polled
+ * getSignatureStatuses every 400 ms (25 per 10 s) so a single push could exhaust a window, and every other lane on this
+ * machine shares the same IP. api.devnet.solana.com and devnet.rpcpool.com are ONE limiter (the remaining counter
+ * continues across the two hosts), so rotating between them adds resilience but no quota.
+ *
+ * The pacer sits under RpcFailover (it is the `base` fetch): each call to a limited method waits for a slot in a sliding
+ * window sized at `share` (default 0.6) of the published limit, so the keeper stays inside its part of the quota and leaves
+ * room for the other processes on the IP. A 429's Retry-After and the `x-ratelimit-method-remaining` header (when it says the
+ * method is nearly spent) hold the method back too. It never rejects a call: after `maxWaitMs` the call goes through and the
+ * failover's own 429 handling applies.
+ */
+import type { FetchLike } from "../rpc-failover.ts";
+
+/** published free-tier per-method limits per window (calls), read from the endpoint's own headers on 2026-12-14 */
+export const FREE_DEVNET_LIMITS: Readonly<Record<string, number>> = {
+  getSignatureStatuses: 10, sendTransaction: 20, getProgramAccounts: 10, getAccountInfo: 50, getMultipleAccounts: 50,
+  getLatestBlockhash: 100, getSlot: 150, simulateTransaction: 150, getBalance: 150, getBlockHeight: 100, getBlockTime: 50,
+  getRecentPerformanceSamples: 40, getGenesisHash: 40, getTokenAccountBalance: 50,
+};
+export const FREE_DEVNET_DEFAULT_LIMIT = 40;
+export const FREE_DEVNET_TOTAL = 250;
+/** hosts that share ONE limiter (verified: the method counter continues across them) */
+export const SHARED_LIMITER_HOSTS: Readonly<Record<string, string>> = { "devnet.rpcpool.com": "api.devnet.solana.com" };
+
+export interface PacerOptions {
+  windowMs?: number;
+  /** fraction of the published limit this process may use (default 0.6) */
+  share?: number;
+  limits?: Readonly<Record<string, number>>;
+  defaultLimit?: number;
+  totalPerWindow?: number;
+  /** longest a call waits for a slot before it goes through anyway (default 20 s) */
+  maxWaitMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  log?: (l: string) => void;
+}
+
+export interface PacerStats {
+  calls: Record<string, number>;
+  /** calls that had to wait for a slot */
+  delayed: number;
+  /** total ms spent waiting */
+  waitedMs: number;
+  /** HTTP 429 answers seen (with the pacer in front: the unplanned ones) */
+  http429: number;
+  /** calls let through after maxWaitMs */
+  overrun: number;
+}
+
+export interface Pacer { fetch: FetchLike; stats: PacerStats; reset(): void }
+
+function methodsOf(body: unknown): string[] | null {
+  if (typeof body !== "string") return null;
+  try {
+    const j = JSON.parse(body);
+    if (Array.isArray(j)) return j.map((x) => String(x?.method ?? "?"));
+    return [String(j?.method ?? "?")];
+  } catch { return null; }
+}
+
+export function limiterKey(url: string): string {
+  try { const h = new URL(url).host; return SHARED_LIMITER_HOSTS[h] ?? h; } catch { return url; }
+}
+
+export function createPacer(base: FetchLike, o: PacerOptions = {}): Pacer {
+  const windowMs = o.windowMs ?? 10_000, share = o.share ?? 0.6;
+  const limits = { ...FREE_DEVNET_LIMITS, ...(o.limits ?? {}) };
+  const dflt = o.defaultLimit ?? FREE_DEVNET_DEFAULT_LIMIT, total = o.totalPerWindow ?? FREE_DEVNET_TOTAL;
+  const maxWait = o.maxWaitMs ?? 20_000;
+  const now = o.now ?? Date.now, sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const cap = (m: string) => Math.max(1, Math.floor((limits[m] ?? dflt) * share));
+  const totalCap = Math.max(1, Math.floor(total * share));
+  /** per limiter group: send timestamps per method + overall, and a hold-until per method */
+  const groups = new Map<string, { byMethod: Map<string, number[]>; all: number[]; hold: Map<string, number> }>();
+  const stats: PacerStats = { calls: {}, delayed: 0, waitedMs: 0, http429: 0, overrun: 0 };
+  const grp = (k: string) => { let g = groups.get(k); if (!g) { g = { byMethod: new Map(), all: [], hold: new Map() }; groups.set(k, g); } return g; };
+  const prune = (a: number[], t: number) => { while (a.length && a[0] <= t - windowMs) a.shift(); };
+
+  /** ms to wait before these methods may all be sent, 0 = now */
+  function waitFor(g: ReturnType<typeof grp>, ms: string[], t: number): number {
+    let w = 0;
+    prune(g.all, t);
+    const need = new Map<string, number>();
+    for (const m of ms) need.set(m, (need.get(m) ?? 0) + 1);
+    for (const [m, n] of need) {
+      const arr = g.byMethod.get(m) ?? []; prune(arr, t);
+      const c = cap(m);
+      if (arr.length + n > c) w = Math.max(w, arr[Math.min(arr.length - 1, arr.length + n - c - 1)] + windowMs - t);
+      const h = g.hold.get(m) ?? 0; if (h > t) w = Math.max(w, h - t);
+    }
+    if (g.all.length + ms.length > totalCap) w = Math.max(w, g.all[Math.min(g.all.length - 1, g.all.length + ms.length - totalCap - 1)] + windowMs - t);
+    return w;
+  }
+
+  const paced: FetchLike = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
+    const ms = methodsOf(init?.body);
+    if (!ms) return base(input, init);
+    const g = grp(limiterKey(url));
+    const start = now();
+    let delayed = false;
+    for (;;) {
+      const t = now(), w = waitFor(g, ms, t);
+      if (w <= 0) break;
+      if (t - start + w > maxWait) { stats.overrun++; break; }
+      delayed = true;
+      await sleep(Math.min(w, 1_000) + 5);
+    }
+    if (delayed) { stats.delayed++; stats.waitedMs += now() - start; }
+    const t = now();
+    for (const m of ms) { (g.byMethod.get(m) ?? g.byMethod.set(m, []).get(m)!).push(t); g.all.push(t); stats.calls[m] = (stats.calls[m] ?? 0) + 1; }
+    const res = await base(input, init);
+    try {
+      if (res.status === 429) {
+        stats.http429++;
+        const ra = Number(res.headers?.get?.("retry-after"));
+        const hold = Number.isFinite(ra) && ra > 0 ? Math.min(ra, 30) * 1000 : 2_000;
+        for (const m of new Set(ms)) g.hold.set(m, Math.max(g.hold.get(m) ?? 0, now() + hold));
+      } else {
+        // the endpoint says this method is (nearly) spent: hold it for the rest of the window
+        const rem = Number(res.headers?.get?.("x-ratelimit-method-remaining"));
+        if (res.headers?.get?.("x-ratelimit-method-remaining") != null && Number.isFinite(rem) && rem <= 1 && ms.length === 1) g.hold.set(ms[0], Math.max(g.hold.get(ms[0]) ?? 0, now() + 1_500));
+      }
+    } catch { /* headers are a hint only */ }
+    return res;
+  };
+  return { fetch: paced, stats, reset: () => { groups.clear(); stats.calls = {}; stats.delayed = 0; stats.waitedMs = 0; stats.http429 = 0; stats.overrun = 0; } };
+}

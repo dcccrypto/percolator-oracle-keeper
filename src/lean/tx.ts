@@ -38,6 +38,9 @@ export async function simulateIxs(conn: Connection, payer: Keypair, ixs: Transac
   return { err: c === null ? JSON.stringify(r.value.err) : `${c} ${leanErrorName(c)} ${JSON.stringify(r.value.err)}`, logs: r.value.logs ?? [] };
 }
 
+/** confirm-poll interval; the entry point sets it from LEAN_CONFIRM_POLL_MS (free public endpoints allow ~10 getSignatureStatuses per 10 s) */
+export const txDefaults = { pollMs: 400 };
+
 export interface SendOpts { pollMs?: number; maxAttempts?: number; expiredProcessedChecks?: number; backoffMs?: number }
 
 /** Send + confirm with a fresh blockhash. Retries only transport-level problems / an expired blockhash. */
@@ -54,7 +57,7 @@ export async function sendIxs(conn: Connection, payer: Keypair, ixs: Transaction
       const sig = await conn.sendRawTransaction(raw, { preflightCommitment: "confirmed", maxRetries: 0 });
       let expiredProcessed = 0;
       for (let i = 0; ; i++) {
-        await sleep(opt.pollMs ?? 400);
+        await sleep(opt.pollMs ?? txDefaults.pollMs);
         const st = (await conn.getSignatureStatuses([sig]).catch(() => null))?.value[0];
         if (st?.err) throw new Error(`transaction failed: ${JSON.stringify(st.err)} (${sig})`);
         if (isConfirmed(st)) return sig;
