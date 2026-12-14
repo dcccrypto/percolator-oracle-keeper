@@ -30,8 +30,43 @@ this PR** (see "Not covered").
 
 ## Roles
 
-`LEAN_ROLE=all` (default) runs both loops. `price` runs only the oracle pushes, `crank` only refresh/liquidate: two
-independent processes (as the v2.2 keeper's `KEEPER_ROLE=pusher`), so a crank outage cannot stop the oracle and vice versa.
+`LEAN_ROLE=all` (default) runs the price loops, the crank (and the relay crank when configured). `price` runs only the oracle
+pushes, `crank` only refresh/liquidate: two independent processes (as the v2.2 keeper's `KEEPER_ROLE=pusher`), so a crank
+outage cannot stop the oracle and vice versa. `relay` runs only the FeedRelay crank below.
+
+## FeedRelay markets (`src/lean/relay.ts`)
+
+A launcher market whose `oracleAuth` is the FeedRelay PDA (mode 1, companion `Companions/FeedRelay.lean`) is moved by the
+relay's permissionless `Crank` (op 3): price step by Toly's `computeCrankStep`, premium funding from Core's own `premiumEwma`,
+one CPI into Core `UpdateOracle`. Nobody pays for that crank, so the keeper does. `LEAN_RELAY_FILE` (or `manifest.feedRelay`) =
+`{ "program": "<relay program>", "markets": [{ "name", "symbol", "cfg", "market" }] }`. Per tick ONE `getMultipleAccounts`
+reads every relay's cfg + market + source; a market is cranked when its price gap passes `LEAN_THRESHOLD_BPS`, its oracle age
+passes `LEAN_HEARTBEAT_FRACTION` x `maxStaleness`, or funding is due (open interest on both sides, funding enabled,
+`LEAN_RELAY_FUND_MS` since the last crank; funding accrues only when a crank lands, in chunks >= the relay's `minFundDt`).
+Mock source (`LEAN_PRICE_SOURCE=mock`, prices from `LEAN_RELAY_TARGETS_FILE`): the source price account is written in the same
+transaction. A halted relay (guardian `SetHalt`) is reported, never cranked; the log line of every crank shows the relay's own
+`cumFundE6` / `crankCount` before and after. The relay client is vendored from the companions repo
+(`src/lean/vendor/companions/PROVENANCE.json`, sha256-pinned by a unit test).
+
+## Free public RPC (devnet): what the endpoints really do
+
+Measured on 14 Dec 2026 from one IP (response headers `x-ratelimit-*`): `api.devnet.solana.com` and `devnet.rpcpool.com` are ONE
+limiter (the per-method counter continues across the two hosts), metered per method per ~10 s window (getSignatureStatuses 10,
+sendTransaction 20, getProgramAccounts 10, getAccountInfo / getMultipleAccounts 50, getLatestBlockhash 100, getSlot /
+simulateTransaction / getBalance 150, whole IP 250) and per new connection (40), and they shed 15-30 % of requests with
+`429 Retry-After: 10` in short bursts even far below those limits. The public OnFinality endpoint answers 429 to everything,
+Tatum's gateway allows 5 requests per minute, dRPC / Ankr / Alchemy need a key. So "rotating free endpoints" adds resilience to
+one host's outage, not quota. What the keeper does about it (all on by default for devnet/mainnet, off for a local simnet):
+
+* `lean/rpc-pacer.ts` under the failover: per-method sliding windows at `LEAN_RPC_SHARE` (0.6) of the limits, shared limiter
+  groups, Retry-After holds, and jittered retries of a transient 429 (3 x, 0.7 s doubling) so the failover is not asked to park
+  the endpoint for 10 s because of one shed request. A spent quota (not transient) is never retried.
+* `lean/keepalive-fetch.ts`: at most `LEAN_RPC_SOCKETS` (3) long-lived TLS connections instead of undici's 4 s keep-alive.
+* One `getMultipleAccounts` per crank tick: after a full read every `LEAN_DISCOVER_MS`, only portfolios with an open leg (plus the
+  takeover portfolios, the payer and the markets) are read (`LEAN_SNAPSHOT=active`, default with `LEAN_DISCOVERY=dex`); the slot
+  is the call's context slot. `LEAN_SNAPSHOT=full` reads everything each tick.
+* `LEAN_CONFIRM_POLL_MS` (1500 on devnet) for the signature-status poll (it was 400 ms = 25 calls per 10 s against a limit of 10).
+* The stats line prints the calls per method, delayed calls, 429s seen and absorbed.
 
 ## Run
 
@@ -68,5 +103,7 @@ Re-sync: `node scripts/sync-lean-upstream.mjs --from <percolator-cli clone>`.
   stays in the takeover portfolio, no further slice is taken on that market meanwhile, health says HOLDING. Mode 0 is unaffected.
 * ClearDeadLeg / wind-down completion / resolved-market claims.
 * Spend budget governor (Toly's `SpendLedger`); the per-tick caps and the hourly push brake are the only limits.
-* Long-tail price sources and the mark smoothing standing rule (needs the FeedRelay companion and a `SpotSource` per source).
+* Long-tail price sources and the mark smoothing standing rule (a `SpotSource` per long-tail source; the relay crank above takes its price
+  from the relay's source account).
+* FeedRelay mode-0 relays (Push + the oracle adapter crank), SetHalt/unhalt (guardian only), choosing a relay source.
 * Mainnet.
