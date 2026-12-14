@@ -9,7 +9,7 @@
  *   LEAN_MANIFEST (required)  LEAN_CLUSTER  LEAN_SYMBOLS  LEAN_PRICE_SOURCE=pyth|mock  LEAN_TARGETS_FILE (mock)
  *   LEAN_RPC_URL (required)   LEAN_RPC_FALLBACKS  LEAN_KEYPAIR (required: liquidator / fee payer / takeover owner)
  *   LEAN_FEED_KEYPAIR (mock: signs the mock_pyth write; default LEAN_KEYPAIR)  LEAN_LOCAL_ADMIN_RPC (local mock: cheatcode URL)
- *   LEAN_RELAY_FILE (FeedRelay mode-1 markets: {"program","markets":[{"name","symbol","cfg","market"}]}; LEAN_RELAY_POLL_MS, LEAN_RELAY_FUND_MS)
+ *   LEAN_RELAY_FILE (FeedRelay mode-1 markets: {"program","markets":[{"name","symbol","cfg","market"}]}; LEAN_RELAY_POLL_MS, LEAN_RELAY_FUND_MS, LEAN_RELAY_TARGETS_FILE = mock prices of the relay markets, default LEAN_TARGETS_FILE)
  *   LEAN_HEALTH_FILE (absolute path, JSON snapshot every LEAN_HEALTH_MS = 5000)
  * MAINNET: refused unless CONFIRM_MAINNET=yes AND --live; this branch is for local / devnet.
  */

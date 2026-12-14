@@ -161,3 +161,13 @@ test("config: manifest.feedRelay names the relay program and markets; the liquid
   assert.equal(loadLeanConfig(FIX, { LEAN_CLUSTER: "local", LEAN_PRICE_SOURCE: "mock" }).relay, null);
   assert.throws(() => loadLeanConfig({ ...FIX, feedRelay: { program: RP.toBase58(), markets: [] } }, { LEAN_CLUSTER: "local" }), /names no markets/);
 });
+
+test("relay: ONE getMultipleAccounts call per tick however many markets (cfg + market [+ source] each); the slot is the call's context slot", async () => {
+  const c = chain({ mkt: { lastOracleSlot: 1090n } });
+  let calls = 0, keysSeen = 0; const orig = c.conn.getMultipleAccountsInfoAndContext;
+  c.conn.getMultipleAccountsInfoAndContext = async (ks: PublicKey[]) => { calls++; keysSeen = ks.length; return orig(ks); };
+  const { rc } = cranker(c, {}, 100.01);
+  await rc.safeTick(); assert.equal(calls, 1); assert.equal(keysSeen, 2);          // first read: source not known yet
+  await rc.safeTick(); assert.equal(calls, 2); assert.equal(keysSeen, 3);          // then cfg, market, source
+  assert.equal(c.sent.length, 0);
+});

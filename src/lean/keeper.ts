@@ -68,11 +68,11 @@ export class LeanKeeper {
       takeoverPortfolios: d.cfg.liqMode === "takeover" ? d.cfg.takeoverPortfolios : [], ownPortfolios: d.cfg.ownPortfolios, live: d.live, log: this.log, now: this.now,
       pollMs: d.cfg.pollMs, discoverMs: d.cfg.discoverMs, discovery: d.cfg.discovery, ...(d.cfg.snapshot ? { snapshot: d.cfg.snapshot } : {}),
     });
-    if (d.cfg.relay && d.cfg.role !== "crank") {
+    if (d.cfg.relay && d.cfg.role !== "crank") { // all | price | relay
       const env = d.env ?? {};
       (this as { relay: RelayCranker | null }).relay = new RelayCranker({
         conn: d.conn, payer: d.payer, ...(d.feedKey ? { feedKey: d.feedKey } : {}), percolator: d.cfg.percolator, markets: d.cfg.relay.markets.map((m) => ({ name: m.name, symbol: m.symbol, relayProgram: d.cfg.relay!.program, cfg: m.cfg, market: m.market })),
-        priceSource: d.cfg.priceSource === "mock" ? "mock" : "external", ...(d.targetsFile ? { targetsFile: d.targetsFile } : {}), ...(d.localAdminRpc ? { localAdminRpc: d.localAdminRpc } : {}),
+        priceSource: d.cfg.priceSource === "mock" ? "mock" : "external", ...((env.LEAN_RELAY_TARGETS_FILE ?? d.targetsFile) ? { targetsFile: (env.LEAN_RELAY_TARGETS_FILE ?? d.targetsFile)! } : {}), ...(d.localAdminRpc ? { localAdminRpc: d.localAdminRpc } : {}),
         live: d.live, log: this.log, now: this.now, pollMs: envNum(env, "LEAN_RELAY_POLL_MS", Math.max(d.cfg.pricePollMs, 4_000), 500, 600_000),
         thresholdBps: envNum(env, "LEAN_THRESHOLD_BPS", 10, 0.1, 10_000), heartbeatFraction: envNum(env, "LEAN_HEARTBEAT_FRACTION", 0.4, 0.05, 0.9),
         fundEveryMs: envNum(env, "LEAN_RELAY_FUND_MS", 20_000, 1_000, 3_600_000),
@@ -131,8 +131,8 @@ export class LeanKeeper {
   }
 
   async init(): Promise<void> {
-    if (this.d.cfg.role !== "price") await this.liquidator.init();
-    if (this.d.cfg.role !== "crank") for (const m of this.d.cfg.markets) this.priceLoops.push({ symbol: m.symbol, keeper: await this.buildPriceLoop(m) });
+    if (this.d.cfg.role === "all" || this.d.cfg.role === "crank") await this.liquidator.init();
+    if (this.d.cfg.role === "all" || this.d.cfg.role === "price") for (const m of this.d.cfg.markets) this.priceLoops.push({ symbol: m.symbol, keeper: await this.buildPriceLoop(m) });
   }
 
   /** Run every loop until `signal` aborts. A loop that dies is logged and restarted after a pause (liveness over purity). */
@@ -148,7 +148,7 @@ export class LeanKeeper {
     })();
     await Promise.all([
       ...this.priceLoops.map((p) => guarded(`price:${p.symbol}`, () => p.keeper.run(signal, () => onTick?.()))),
-      ...(this.d.cfg.role === "price" ? [] : [guarded("crank", () => this.liquidator.run(signal, onTick))]),
+      ...(this.d.cfg.role === "price" || this.d.cfg.role === "relay" ? [] : [guarded("crank", () => this.liquidator.run(signal, onTick))]),
       ...(this.relay ? [guarded("relay", () => this.relay!.run(signal, onTick))] : []),
     ]);
   }
@@ -164,7 +164,7 @@ export class LeanKeeper {
       if (h.code > code) code = h.code as LeanHealthCode;
       if (h.code > 0) reasons.push(`${p.symbol} price loop code ${h.code}`);
     }
-    const ch = this.d.cfg.role === "price" ? { code: 0 as LeanHealthCode, reasons: [] as string[] } : this.liquidator.health(this.d.cfg.pollMs);
+    const ch = this.d.cfg.role === "price" || this.d.cfg.role === "relay" ? { code: 0 as LeanHealthCode, reasons: [] as string[] } : this.liquidator.health(this.d.cfg.pollMs);
     if (ch.code > code) code = ch.code;
     reasons.push(...ch.reasons);
     let relayHealth: unknown = null;

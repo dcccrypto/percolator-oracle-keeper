@@ -19,7 +19,7 @@
  * NOT done: mode-0 relays (Push + the adapter crank: those go through the ordinary price loop), halt/unhalt (guardian only),
  * choosing a source. The relay client is vendored byte for byte from the companions repo (vendor/companions/PROVENANCE.json).
  */
-import { Connection, Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, type AccountInfo, type TransactionInstruction } from "@solana/web3.js";
 import { STATUS, errText, parseMarket, parsePriceUpdateV2, type Market } from "./vendor/percolator-cli/lean/index.js";
 import { RERR, RELAY_CFG_SIZE, crank, deriveRelayPda, parseRelayCfg } from "./vendor/companions/feedrelay.js";
 import { mockPythBytes, mockPythWrite, surfnetSetFeed, targetPriceE6, clusterClock, MOCK_CONF_BPS } from "./mock-feed.js";
@@ -83,6 +83,7 @@ export class RelayCranker {
   private readonly said = new Map<string, { sig: string; atMs: number }>();
   private clock: { off: number; atMs: number } | null = null;
   private nonce = 0;
+  private errored = false;
 
   constructor(o: RelayCrankerOptions) {
     this.o = o;
@@ -124,13 +125,10 @@ export class RelayCranker {
     return { slot: c.slot, unixTs: c.unixTs };
   }
 
-  private async tickMarket(m: RelayMarketCfg): Promise<void> {
+  private async tickMarket(m: RelayMarketCfg, pre: { cfgA: AccountInfo<Buffer> | null; mktA: AccountInfo<Buffer> | null; srcA: AccountInfo<Buffer> | null; slot: bigint }): Promise<void> {
     const { conn, live } = this.o;
     const cached = this.cache.get(m.name);
-    const keys = [m.cfg, m.market, ...(cached ? [cached.cfg.sourceAccount] : [])];
-    const r = await conn.getMultipleAccountsInfoAndContext(keys, "confirmed");
-    const [cfgA, mktA, srcA] = r.value;
-    const slot = BigInt(r.context.slot);
+    const { cfgA, mktA, srcA, slot } = pre;
     if (!cfgA || cfgA.owner.toBase58() !== m.relayProgram.toBase58() || cfgA.data.length !== RELAY_CFG_SIZE) throw new Error(`relay ${m.name}: cfg ${m.cfg.toBase58()} is not a RelayCfg of ${m.relayProgram.toBase58()}`);
     if (!mktA || !mktA.owner.equals(this.o.percolator)) throw new Error(`relay ${m.name}: market ${m.market.toBase58()} is not an account of ${this.o.percolator.toBase58()}`);
     const mkt = parseMarket(Buffer.from(mktA.data));
@@ -219,8 +217,21 @@ export class RelayCranker {
     }
   }
 
+  /** ONE getMultipleAccounts per tick for every relay market: [cfg, market, source?] each (the source key is known after the first bind) */
   async tick(): Promise<void> {
-    for (const m of this.o.markets) await this.tickMarket(m);
+    const keys: PublicKey[] = [], at: { cfg: number; mkt: number; src: number }[] = [];
+    for (const m of this.o.markets) {
+      const c = this.cache.get(m.name);
+      at.push({ cfg: keys.length, mkt: keys.length + 1, src: c ? keys.length + 2 : -1 });
+      keys.push(m.cfg, m.market, ...(c ? [c.cfg.sourceAccount] : []));
+    }
+    const r = await this.o.conn.getMultipleAccountsInfoAndContext(keys, "confirmed");
+    const slot = BigInt(r.context.slot);
+    for (const [i, m] of this.o.markets.entries()) {
+      try { await this.tickMarket(m, { cfgA: r.value[at[i].cfg], mktA: r.value[at[i].mkt], srcA: at[i].src >= 0 ? r.value[at[i].src] : null, slot }); }
+      catch (e) { this.stats.failed++; this.log(`WARNING RELAY ${m.name}: ${errLabel(e).slice(0, 220)}`); this.errored = true; }
+    }
+    if (this.errored) { this.errored = false; throw new Error("one or more relay markets failed this tick (see WARNING lines)"); }
     this.stats.lastOkMs = this.now();
   }
 

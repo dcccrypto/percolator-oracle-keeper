@@ -19,7 +19,7 @@ import { PublicKey } from "@solana/web3.js";
 
 export type LeanCluster = "local" | "devnet" | "mainnet";
 export type LeanPriceSource = "pyth" | "mock";
-export type LeanRole = "all" | "price" | "crank";
+export type LeanRole = "all" | "price" | "crank" | "relay";
 
 export interface LeanMarketCfg {
   symbol: string;
@@ -104,10 +104,11 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
   const priceSource = (env.LEAN_PRICE_SOURCE ?? "pyth").trim().toLowerCase();
   if (priceSource !== "pyth" && priceSource !== "mock") throw new Error(`LEAN_PRICE_SOURCE must be pyth | mock, got "${priceSource}"`);
   if (priceSource === "mock" && cluster === "mainnet") throw new Error("LEAN_PRICE_SOURCE=mock is a test fixture and is refused on mainnet");
-  if ((env.LEAN_ROLE ?? "all").trim().toLowerCase() !== "crank") for (const m of markets) if (!m.adapterCfg || !m.feedAccount) throw new Error(`market ${m.symbol}: the manifest names no oracle adapter config / price feed account (pythOracle.markets.${m.symbol})`);
+  if (!["crank", "relay"].includes((env.LEAN_ROLE ?? "all").trim().toLowerCase())) for (const m of markets) if (!m.adapterCfg || !m.feedAccount) throw new Error(`market ${m.symbol}: the manifest names no oracle adapter config / price feed account (pythOracle.markets.${m.symbol})`);
 
   const role = (env.LEAN_ROLE ?? "all").trim().toLowerCase();
-  if (role !== "all" && role !== "price" && role !== "crank") throw new Error(`LEAN_ROLE must be all | price | crank, got "${role}"`);
+  if (role !== "all" && role !== "price" && role !== "crank" && role !== "relay") throw new Error(`LEAN_ROLE must be all | price | crank | relay, got "${role}"`);
+  if (role === "relay" && !manifest.feedRelay) throw new Error("LEAN_ROLE=relay needs manifest.feedRelay (or LEAN_RELAY_FILE)");
 
   const liqEnv = [env.LIQ_PORTFOLIO, env.LIQ_PORTFOLIO_LONG, env.LIQ_PORTFOLIO_SHORT].filter((x): x is string => !!x && x.trim() !== "");
   const lp = manifest.liquidator?.portfolios ?? {};
