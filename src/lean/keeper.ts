@@ -64,7 +64,7 @@ export class LeanKeeper {
     this.now = d.now ?? Date.now;
     this.log = (l) => (d.log ?? console.log)(maskSecrets(l));
     this.liquidator = new LeanLiquidator({
-      conn: d.conn, percolator: d.cfg.percolator, dex: d.cfg.dex, targets: [...d.cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market })), ...(d.cfg.relay?.markets ?? []).map((m) => ({ symbol: m.name, key: m.market }))], payer: d.payer,
+      conn: d.conn, percolator: d.cfg.percolator, dex: d.cfg.dex, targets: [...(d.cfg.role === "relay" ? [] : d.cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market }))), ...(d.cfg.relay?.markets ?? []).map((m) => ({ symbol: m.name, key: m.market }))], payer: d.payer,
       takeoverPortfolios: d.cfg.liqMode === "takeover" ? d.cfg.takeoverPortfolios : [], ownPortfolios: d.cfg.ownPortfolios, live: d.live, log: this.log, now: this.now,
       pollMs: d.cfg.pollMs, discoverMs: d.cfg.discoverMs, discovery: d.cfg.discovery, ...(d.cfg.snapshot ? { snapshot: d.cfg.snapshot } : {}),
     });
@@ -131,7 +131,7 @@ export class LeanKeeper {
   }
 
   async init(): Promise<void> {
-    if (this.d.cfg.role === "all" || this.d.cfg.role === "crank") await this.liquidator.init();
+    if (this.d.cfg.role !== "price") await this.liquidator.init();
     if (this.d.cfg.role === "all" || this.d.cfg.role === "price") for (const m of this.d.cfg.markets) this.priceLoops.push({ symbol: m.symbol, keeper: await this.buildPriceLoop(m) });
   }
 
@@ -148,7 +148,7 @@ export class LeanKeeper {
     })();
     await Promise.all([
       ...this.priceLoops.map((p) => guarded(`price:${p.symbol}`, () => p.keeper.run(signal, () => onTick?.()))),
-      ...(this.d.cfg.role === "price" || this.d.cfg.role === "relay" ? [] : [guarded("crank", () => this.liquidator.run(signal, onTick))]),
+      ...(this.d.cfg.role === "price" ? [] : [guarded("crank", () => this.liquidator.run(signal, onTick))]),
       ...(this.relay ? [guarded("relay", () => this.relay!.run(signal, onTick))] : []),
     ]);
   }
@@ -164,7 +164,7 @@ export class LeanKeeper {
       if (h.code > code) code = h.code as LeanHealthCode;
       if (h.code > 0) reasons.push(`${p.symbol} price loop code ${h.code}`);
     }
-    const ch = this.d.cfg.role === "price" || this.d.cfg.role === "relay" ? { code: 0 as LeanHealthCode, reasons: [] as string[] } : this.liquidator.health(this.d.cfg.pollMs);
+    const ch = this.d.cfg.role === "price" ? { code: 0 as LeanHealthCode, reasons: [] as string[] } : this.liquidator.health(this.d.cfg.pollMs);
     if (ch.code > code) code = ch.code;
     reasons.push(...ch.reasons);
     let relayHealth: unknown = null;

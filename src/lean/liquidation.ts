@@ -193,12 +193,15 @@ export class LeanLiquidator {
     const solLamports = BigInt(accts[keys.length + liq.length]?.lamports ?? 0);
     const markets = new Map<string, MktState>();
     tkeys.forEach((k, i) => { if (this.isMkt(tacc[i])) markets.set(k.toBase58(), marketState(k, tacc[i]!.data)); });
-    // markets named by a leg but not served (rare): one more read
+    // markets named by a leg of a portfolio that has a leg on a served market (its siblings are refreshed with it) but not served itself: one more read.
+    // Portfolios with legs on other markets only are never evaluated, so their markets are not read.
+    const served = new Set(tkeys.map((k) => k.toBase58()));
+    const hasServedLeg = (p: PflState) => p.legs.some((l) => l.side !== SIDE.FLAT && l.rawBasis > 0n && served.has(l.market));
     const extra = new Map<string, PublicKey>();
-    for (const p of [...pfls, ...liqPfls]) for (const l of p.legs) if (l.side !== SIDE.FLAT && !markets.has(l.market) && !extra.has(l.market)) extra.set(l.market, new PublicKey(l.market));
+    for (const p of [...pfls.filter(hasServedLeg), ...liqPfls]) for (const l of p.legs) if (l.side !== SIDE.FLAT && !markets.has(l.market) && !extra.has(l.market)) extra.set(l.market, new PublicKey(l.market));
     if (extra.size) { const ek = [...extra.values()], { accts: ea } = await this.getMany(ek); ek.forEach((k, i) => { if (this.isMkt(ea[i])) markets.set(k.toBase58(), marketState(k, ea[i]!.data)); }); }
     for (const t of targets) if (!markets.has(t.key.toBase58())) throw new Error(`market ${t.symbol} ${t.key.toBase58()} is not a Market account of the program`);
-    if (full) this.activeKeys = new Set(pfls.filter((p) => p.legs.some((l) => l.side !== SIDE.FLAT && l.rawBasis > 0n)).map((p) => p.key));
+    if (full) this.activeKeys = new Set(pfls.filter(hasServedLeg).map((p) => p.key));
     return { slot, pfls, markets, liqPfls, solLamports };
   }
 

@@ -9,7 +9,7 @@
  *   LEAN_SYMBOLS             comma list restricting the manifest's markets
  *   LEAN_PRICE_SOURCE        pyth | mock              (default pyth; mock = test/devnet feed writer, refused on mainnet)
  *   LEAN_LIQ_MODE            takeover | bankrupt-only (default takeover when the manifest names a takeover portfolio)
- *   LEAN_ROLE                all | price | crank      (default all; price = oracle pushes only, crank = refresh/liquidate only: two
+ *   LEAN_ROLE                all | price | crank | relay (relay = the FeedRelay markets only: their crank + liquidation; default all; price = oracle pushes only, crank = refresh/liquidate only: two
  *                            independent processes, as the v2.2 keeper's KEEPER_ROLE=pusher)
  *   LEAN_POLL_MS             liquidation/refresh tick interval (default 2000)
  *   LEAN_PRICE_POLL_MS       price tick interval per market (default 1000)
