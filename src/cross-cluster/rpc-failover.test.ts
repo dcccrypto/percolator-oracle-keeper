@@ -106,6 +106,8 @@ function mk(hosts: Record<string, Host>, urls: string[], extra: Partial<Construc
   return { f, net, logs, sleeps, tick: (ms: number) => (t += ms) };
 }
 
+// r20: a bare `{ status: 429 }` on #0 is a transient rate limit (2 s, the caller retries #0's 429 as with a lone #0); a test whose #0 is out
+// (down, not just rate limited) gives it the quota body "max usage reached".
 const call = (f: RpcFailover, method = "getBalance") =>
   f.fetch(P, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [] }) });
 const who = async (r: Response) => ((await r.json()) as { result: string }).result;
@@ -155,7 +157,7 @@ describe("rpc-failover: rotation", () => {
   });
 
   it("skips a down fallback and uses the next one (ordered)", async () => {
-    const { f } = mk({ [P]: { status: 429 }, [F1]: { status: 429 }, [F2]: {} }, [P, F1, F2]);
+    const { f } = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: { status: 429 }, [F2]: {} }, [P, F1, F2]);
     assert.equal(await who(await call(f)), `ok:${F2}`);
     assert.equal(f.snapshot().activeIndex, 2);
   });
@@ -269,7 +271,7 @@ describe("rpc-failover: a 403 that rejects ONE request is not a bad key (keeper2
 
 describe("rpc-failover: primary recovery", () => {
   it("re-probes the primary after the cooldown and switches back once it passes", async () => {
-    const { f, net, tick } = mk({ [P]: { status: 429 }, [F1]: {} }, [P, F1], { primaryRetryMs: 30_000, backoffBaseMs: 2_000 });
+    const { f, net, tick } = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: {} }, [P, F1], { primaryRetryMs: 30_000, backoffBaseMs: 2_000 });
     await call(f);
     assert.equal(f.snapshot().activeIndex, 1);
     net.hosts[P] = {}; // quota restored
@@ -282,7 +284,7 @@ describe("rpc-failover: primary recovery", () => {
   });
 
   it("does not hammer a still-broken primary (probe cadence + exponential cooldown)", async () => {
-    const { f, net, tick } = mk({ [P]: { status: 429 }, [F1]: {} }, [P, F1], { primaryRetryMs: 30_000 });
+    const { f, net, tick } = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: {} }, [P, F1], { primaryRetryMs: 30_000 });
     await call(f);
     const probes = () => net.calls.filter((c) => c.url === P && c.method === "getGenesisHash").length;
     for (let i = 0; i < 20; i++) {
@@ -316,7 +318,7 @@ describe("rpc-failover: all endpoints down", () => {
   });
 
   it("recovers when an endpoint comes back after the cooldown", async () => {
-    const { f, net, tick } = mk({ [P]: { status: 429 }, [F1]: { status: 429 } }, [P, F1], { backoffBaseMs: 2_000 });
+    const { f, net, tick } = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: { status: 429 } }, [P, F1], { backoffBaseMs: 2_000 });
     await call(f).catch(() => undefined);
     net.hosts[F1] = {};
     tick(10_000);
@@ -328,7 +330,7 @@ describe("rpc-failover: all endpoints down", () => {
 describe("rpc-failover: cluster check per endpoint", () => {
   it("a fallback on the wrong cluster is refused and never carries traffic", async () => {
     const { f, net, logs } = mk(
-      { [P]: { status: 429 }, [F1]: { genesis: GENESIS_HASH.mainnet } }, // F1 is actually mainnet
+      { [P]: { status: 429, body: "max usage reached" }, [F1]: { genesis: GENESIS_HASH.mainnet } }, // F1 is actually mainnet
       [P, F1],
     );
     await assert.rejects(call(f), /rpc-degraded/);
@@ -353,7 +355,7 @@ describe("rpc-failover: slot freshness", () => {
     // primary answers (slot 10_000) so the best slot is known; then quota hits, fallback is 500 slots behind
     const { f, net, tick } = mk({ [P]: { slot: 10_000 }, [F1]: { slot: 9_500, blockAgeSec: 200 } }, [P, F1], { maxSlotLag: 50, slotCheckIntervalMs: 1 }); // a node 500 slots behind has a ~200 s old block time
     await call(f); // vets primary: records slot 10_000
-    net.hosts[P] = { status: 429 };
+    net.hosts[P] = { status: 429, body: "max usage reached" };
     tick(1_000);
     await assert.rejects(call(f), /rpc-degraded/, "lagging fallback must not carry the request");
     assert.equal(f.snapshot().endpoints[1].state, "down");
@@ -364,7 +366,7 @@ describe("rpc-failover: slot freshness", () => {
   it("a fallback within the bound is used", async () => {
     const { f, net, tick } = mk({ [P]: { slot: 10_000 }, [F1]: { slot: 9_970 } }, [P, F1], { maxSlotLag: 50, slotCheckIntervalMs: 1 });
     await call(f);
-    net.hosts[P] = { status: 429 };
+    net.hosts[P] = { status: 429, body: "max usage reached" };
     tick(1_000);
     assert.equal(await who(await call(f)), `ok:${F1}`);
   });
@@ -372,13 +374,13 @@ describe("rpc-failover: slot freshness", () => {
   it("the bound is configurable", async () => {
     const { f, net, tick } = mk({ [P]: { slot: 10_000 }, [F1]: { slot: 9_970, blockAgeSec: 20 } }, [P, F1], { maxSlotLag: 10, slotCheckIntervalMs: 1 });
     await call(f);
-    net.hosts[P] = { status: 429 };
+    net.hosts[P] = { status: 429, body: "max usage reached" };
     tick(1_000);
     await assert.rejects(call(f), /rpc-degraded/);
   });
 
   it("a recovering primary that is fresh replaces a fallback; one that is far behind is kept down", async () => {
-    const { f, net, tick } = mk({ [P]: { status: 429 }, [F1]: { slot: 10_000 } }, [P, F1], { maxSlotLag: 50, primaryRetryMs: 1_000, backoffBaseMs: 1_000 });
+    const { f, net, tick } = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: { slot: 10_000 } }, [P, F1], { maxSlotLag: 50, primaryRetryMs: 1_000, backoffBaseMs: 1_000 });
     await call(f);
     assert.equal(f.snapshot().activeIndex, 1);
     net.hosts[P] = { slot: 9_000, blockAgeSec: 400 }; // back, but 1000+ slots (400 s) behind the fallback
@@ -452,7 +454,7 @@ describe("rpc-failover: R153 F1 slot guard survives a long outage / a baseline-l
   it("primary 429 for 120 s, then a fallback 5000 slots behind is NOT served", async () => {
     const { f, net, tick } = mk({ [P]: { slot: 10_000 }, [F1]: { slot: 5_000, frozen: true, blockAgeSec: 2_000 } }, [P, F1], { slotCheckIntervalMs: 1 });
     await call(f); // primary vetted: floor slot 10_000
-    net.hosts[P] = { status: 429 };
+    net.hosts[P] = { status: 429, body: "max usage reached" };
     tick(120_000); // > the 60 s window in which a peer observation counts
     await assert.rejects(call(f), /rpc-degraded/);
     assert.equal(f.snapshot().endpoints[1].state, "down");
@@ -462,23 +464,23 @@ describe("rpc-failover: R153 F1 slot guard survives a long outage / a baseline-l
 
   it("boot with the primary down: the baseline comes from the other endpoints; a lagging fallback is refused", async () => {
     // F1 lags F2 by 3000 slots; the primary is dead from the first call
-    const { f, net } = mk({ [P]: { status: 429 }, [F1]: { slot: 7_000, blockAgeSec: 1_200 }, [F2]: { slot: 10_000 } }, [P, F1, F2]);
+    const { f, net } = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: { slot: 7_000, blockAgeSec: 1_200 }, [F2]: { slot: 10_000 } }, [P, F1, F2]);
     assert.equal(await who(await call(f)), `ok:${F2}`);
     assert.equal(f.snapshot().endpoints[1].state, "down");
     assert.ok(!net.calls.some((c) => c.url === F1 && c.method === "getBalance"));
   });
 
   it("boot with the primary down and no peer: block time anchors freshness; a stale-block node is refused", async () => {
-    const stale = mk({ [P]: { status: 429 }, [F1]: { blockAgeSec: 600 } }, [P, F1]);
+    const stale = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: { blockAgeSec: 600 } }, [P, F1]);
     await assert.rejects(call(stale.f), /rpc-degraded/);
     assert.match(stale.f.snapshot().endpoints[1].lastError ?? "", /stale: block time/);
-    const fresh = mk({ [P]: { status: 429 }, [F1]: { blockAgeSec: 5 } }, [P, F1]);
+    const fresh = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: { blockAgeSec: 5 } }, [P, F1]);
     assert.equal(await who(await call(fresh.f)), `ok:${F1}`);
     assert.equal(await who(await sendCall(fresh.f)), `ok:${F1}`, "block-time-confirmed fallback may send");
   });
 
   it("unconfirmed fallback (no peer, no block time): reads are served, sends are refused; the primary stays trusted", async () => {
-    const { f, net } = mk({ [P]: { status: 429 }, [F1]: { noBlockTime: true } }, [P, F1]);
+    const { f, net } = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: { noBlockTime: true } }, [P, F1]);
     assert.equal(await who(await call(f)), `ok:${F1}`);
     await assert.rejects(sendCall(f), /no slot-confirmed devnet RPC endpoint available for a write/);
     assert.ok(!net.calls.some((c) => c.url === F1 && c.method === "sendTransaction"));
@@ -683,7 +685,7 @@ describe("rpc-failover: N1/N2/N3 follow-ups", () => {
   });
 
   it("N3: an implausibly-high peer is still discarded (it cannot take the floor)", async () => {
-    const { f } = mk({ [P]: { status: 429 }, [F1]: { slot: 10_000 }, [F2]: { slot: 4_000_000 } }, [P, F1, F2]);
+    const { f } = mk({ [P]: { status: 429, body: "max usage reached" }, [F1]: { slot: 10_000 }, [F2]: { slot: 4_000_000 } }, [P, F1, F2]);
     assert.equal(await who(await call(f)), `ok:${F1}`);
     assert.ok((f.snapshot().floorSlot as number) < 20_000);
   });
@@ -725,7 +727,7 @@ describe("rpc-failover: R153 round 4 (corroborated raises, re-anchor, headroom, 
   it("a fallback +100 ahead is refused as uncorroborated once the primary's slot is known (never carries a send)", async () => {
     const { f, net, tick } = mk({ [P]: { slotFn: honest }, [F1]: { slotFn: (ms) => honest(ms) + 100 } }, [P, F1], { slotCheckIntervalMs: 1 });
     await call(f);
-    net.hosts[P] = { status: 429 };
+    net.hosts[P] = { status: 429, body: "max usage reached" };
     tick(5_000);
     // while the primary's observation is fresh (<60 s) the +100 fallback is NOT believed (uncorroborated)
     await assert.rejects(call(f), /rpc-degraded/);
@@ -861,7 +863,7 @@ describe("rpc-failover: R153 round 5 (block-time overturn is primary-only; clock
   it("a lagging fallback with a fresh mock block time is refused against a CORROBORATED floor too", async () => {
     const { f, net, tick } = mk({ [P]: { slotFn: honest }, [F1]: { slotFn: honest }, [FALLBACK3]: { slotFn: (ms) => honest(ms) - 3_000, blockAgeSec: 1 } }, [P, F1, FALLBACK3], { slotCheckIntervalMs: 1 });
     await call(f); // P and F1 agree: corroborated floor
-    net.hosts[P] = { status: 429 };
+    net.hosts[P] = { status: 429, body: "max usage reached" };
     net.hosts[F1] = { status: 429 };
     tick(11_000);
     await assert.rejects(call(f), /rpc-degraded/);
@@ -1387,8 +1389,13 @@ describe("rpc-failover: 2026-12-10 lockout (sole answering endpoint, stale ceili
     await call(f);
     assert.equal(f.snapshot().endpoints[0].downForMs, 60_000);
     const g = mk({ [P]: { status: 429, body: "x" }, [F1]: {} }, [P, F1], { backoffBaseMs: 2_000 });
-    assert.equal(await who(await call(g.f)), `ok:${F1}`);
+    // r20 (D12, council r19 #1): at boot #0's own probe 429 is waited out once (2 s) and then goes back to the caller as #0's 429, as a lone #0's
+    // would; the unvetted fallback is vetted meanwhile and serves the caller's retry.
+    const r0 = await call(g.f);
+    assert.equal(r0.status, 429);
     assert.equal(g.f.snapshot().endpoints[0].downForMs, 2_000);
+    await new Promise((r) => setTimeout(r, 5)); // the caller's retry pause (web3.js: 500 ms): the background vet lands first
+    assert.equal(await who(await call(g.f)), `ok:${F1}`);
   });
 
   const RL = '{"jsonrpc":"2.0","error":{"code": 429,"message":"Connection rate limits exceeded"}}';

@@ -115,7 +115,7 @@ async function cycle(f: RpcFailover, sends: Record<string, number>) {
   await call(f).catch(() => undefined);
   await f.fanoutEndpoints().catch(() => undefined); // live keeper vets fallbacks for write fan-out every cycle
   await new Promise((r) => setTimeout(r, 1));
-  const r = await call(f, "sendTransaction").then(who, () => "ERR");
+  const r = await call(f, "sendTransaction").then(async (x) => (x.status === 200 ? who(x) : `HTTP${x.status}`), () => "ERR"); // r20: #0's own 429 comes back as a 429 (the caller retries it)
   sends[r] = (sends[r] ?? 0) + 1;
 }
 const show = (x: unknown) => JSON.stringify(x).replaceAll(SECRET, "***");
@@ -132,8 +132,8 @@ async function cycleBh(f: RpcFailover, honest: Set<string>, out: Record<string, 
   await call(f).catch(() => undefined);
   await f.fanoutEndpoints().catch(() => undefined);
   await new Promise((r) => setTimeout(r, 1));
-  const bh = await call(f, "getLatestBlockhash").then(bhWho, (e) => "BHERR:" + String(e).slice(0, 40));
-  const s = await call(f, "sendTransaction").then(who, () => "ERR");
+  const bh = await call(f, "getLatestBlockhash").then(async (x) => (x.status === 200 ? bhWho(x) : `BHERR:HTTP${x.status}`), (e) => "BHERR:" + String(e).slice(0, 40));
+  const s = await call(f, "sendTransaction").then(async (x) => (x.status === 200 ? who(x) : `HTTP${x.status}`), () => "ERR"); // r20: #0's own 429 comes back as a 429 (the caller retries it)
   const bhFrom = bh.startsWith("bh:") ? bh.slice(3) : bh;
   const sendTo = s.startsWith("ok:") ? s.slice(3) : s;
   const key = honest.has(bhFrom) && honest.has(sendTo) ? "LANDED" : `lost(bh=${bhFrom.startsWith("BHERR") ? "ERR" : honest.has(bhFrom) ? "honest" : "LIAR"},send=${honest.has(sendTo) ? "honest" : sendTo})`;

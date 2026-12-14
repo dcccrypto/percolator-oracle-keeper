@@ -339,6 +339,8 @@ export class RpcFailover {
   private allDownSince: number | null = null;
   private allDownAlertedAt = 0;
   private pin: { idx: number; until: number } | null = null;
+  /** r20: the last transient 429 #0's OWN vet probe got (seq counts them), kept so the request that asked #0 through that vet gets it back. */
+  private p0Probe429: { seq: number; body: string; retryAfter: string | null } = { seq: 0, body: "", retryAfter: null };
   /** Chain speed (slots/s) from getRecentPerformanceSamples; null until measured. */
   private measuredRate: number | null = null;
   /** Measured from two agreeing endpoints (may exceed the bound) or from one (capped at the bound). */
@@ -460,10 +462,11 @@ export class RpcFailover {
     return Math.min(this.cfg.backoffMaxMs, this.cfg.backoffBaseMs * 2 ** ep.backoffExp);
   }
 
-  private markDown(ep: Endpoint, reason: string): void {
-    // probe paths (vet getSlot / getGenesisHash) report a 429 as "HTTP 429 <body>": same split as doFetch
+  private markDown(ep: Endpoint, reason: string, retryMs: number | null = null): void {
+    // probe paths (vet getSlot / getGenesisHash) report a 429 as "HTTP 429 <body>": same split as doFetch, and (r20) the same cooldown: the
+    // probe's own Retry-After (a fixed 2 s ignored it: council keeper548-r19 #3)
     if (/^HTTP 429\b/.test(reason) && !RpcFailover.is429Quota(reason)) {
-      this.markRateLimited(ep, null, reason);
+      this.markRateLimited(ep, retryMs, reason);
       return;
     }
     const t = this.now();
@@ -506,7 +509,14 @@ export class RpcFailover {
     return out;
   }
 
-  private async rpc(ep: Endpoint, method: string, params?: unknown[]): Promise<{ status: number; result?: unknown; err?: string }> {
+  /**
+   * One probe. `peerRead`: the call is a FALLBACK's flow reading #0 (its slot / chain speed ranks fallbacks). D12 (r20): such a read is not
+   * made while #0 is cooling down (a transient 429's Retry-After, or down by its own evidence): a lone #0 is not asked then, and #0 is judged
+   * by its own vet only, so the read could only cost #0 a request inside the window its server asked us to stay out of.
+   * A non-200 reply's Retry-After is returned (retryMs) so a probe's 429 gets the cooldown it asks for, as a keeper request's 429 does.
+   */
+  private async rpc(ep: Endpoint, method: string, params?: unknown[], peerRead = false): Promise<{ status: number; result?: unknown; err?: string; retryMs?: number | null }> {
+    if (peerRead && ep.idx === 0 && this.now() < ep.downUntil) return { status: 0, err: "not asked: #0 is cooling down" };
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), this.cfg.probeTimeoutMs);
     try {
@@ -523,7 +533,10 @@ export class RpcFailover {
         } catch {
           /* ignore */
         }
-        return { status: res.status, err: `HTTP ${res.status} ${body}`.trim() };
+        if (ep.idx === 0 && !peerRead && res.status === 429 && !RpcFailover.is429Quota(body)) {
+          this.p0Probe429 = { seq: this.p0Probe429.seq + 1, body, retryAfter: res.headers?.get?.("retry-after") ?? null };
+        }
+        return { status: res.status, err: `HTTP ${res.status} ${body}`.trim(), retryMs: this.retryAfterMs(res) };
       }
       const j = (await res.json()) as { result?: unknown; error?: { message?: string } };
       if (j.error) return { status: 200, err: `rpc error: ${j.error.message ?? "unknown"}` };
@@ -568,7 +581,7 @@ export class RpcFailover {
     // D12: #0's own speed (ownRate / ownRateAt) is written only by #0's own vet (record = true); a fallback's flow may read #0's report
     // (it ranks fallbacks) but never stores it, so its timing and its presence cannot move what #0's own state says.
     if (record) ep.ownRateAt = this.now();
-    const r = await this.rpc(ep, "getRecentPerformanceSamples", [5]);
+    const r = await this.rpc(ep, "getRecentPerformanceSamples", [5], ep.idx === 0 && !record);
     if (r.err !== undefined || !Array.isArray(r.result)) return null;
     let slots = 0;
     let secs = 0;
@@ -620,17 +633,17 @@ export class RpcFailover {
         .map(async (o) => {
           if (o.idx === 0) {
             if (!o.genesisOk) {
-              const g = await this.rpc(o, "getGenesisHash");
+              const g = await this.rpc(o, "getGenesisHash", undefined, true);
               if (g.err !== undefined || g.result !== this.expectedGenesis) return; // not recorded, not refused: #0's own vet decides
             }
-            const r = await this.rpc(o, "getSlot");
+            const r = await this.rpc(o, "getSlot", undefined, true);
             if (r.err === undefined && typeof r.result === "number") out.push({ ep: o, slot: r.result });
             return;
           }
           if (!o.genesisOk) {
             const g = await this.rpc(o, "getGenesisHash");
             if (g.err !== undefined || typeof g.result !== "string") {
-              this.markDown(o, g.err ?? "genesis probe returned no hash"); // N2: backoff, so dead peers are not re-probed every vet
+              this.markDown(o, g.err ?? "genesis probe returned no hash", g.retryMs ?? null); // N2: backoff, so dead peers are not re-probed every vet
               return;
             }
             if (g.result !== this.expectedGenesis) {
@@ -641,7 +654,7 @@ export class RpcFailover {
           }
           const r = await this.rpc(o, "getSlot");
           if (r.err === undefined && typeof r.result === "number") out.push({ ep: o, slot: r.result });
-          else this.slotProbeFailed(o, r.err ?? "slot probe returned no slot"); // a struck peer just contributes no slot
+          else this.slotProbeFailed(o, r.err ?? "slot probe returned no slot", r.retryMs ?? null); // a struck peer just contributes no slot
         }),
     );
     return out;
@@ -728,14 +741,14 @@ export class RpcFailover {
    * for at most (threshold - 1) probe intervals. Never-verified endpoints, 401/403, 429 and bad replies are unchanged.
    * Returns true when the endpoint stays usable.
    */
-  private slotProbeFailed(ep: Endpoint, err: string): boolean {
+  private slotProbeFailed(ep: Endpoint, err: string, retryMs: number | null = null): boolean {
     if (this.isAuthFailure(err)) {
       this.authFail(ep, err);
       return false;
     }
     const transient = /^network: /.test(err) || /^HTTP (500|502|503|504)\b/.test(err);
     if (!transient || !ep.verified) {
-      this.markDown(ep, err);
+      this.markDown(ep, err, retryMs);
       return false;
     }
     ep.probeFailures++;
@@ -769,7 +782,7 @@ export class RpcFailover {
       if (g.err !== undefined || typeof g.result !== "string") {
         const err = g.err ?? "genesis probe returned no hash";
         if (this.isAuthFailure(err)) this.authFail(ep, err);
-        else this.markDown(ep, err);
+        else this.markDown(ep, err, g.retryMs ?? null);
         return false;
       }
       if (g.result !== this.expectedGenesis) {
@@ -780,7 +793,7 @@ export class RpcFailover {
     }
     const s = await this.rpc(ep, "getSlot");
     if (s.err !== undefined || typeof s.result !== "number") {
-      return this.slotProbeFailed(ep, s.err ?? "slot probe returned no slot");
+      return this.slotProbeFailed(ep, s.err ?? "slot probe returned no slot", s.retryMs ?? null);
     }
     const slot = s.result;
     ep.lastVetAt = this.now();
@@ -957,7 +970,8 @@ export class RpcFailover {
         this.floorSource = ep.idx;
         // a rate that was never measured / is due for a refresh: measure against an endpoint that just agreed
         if (t - this.rateAt >= this.cfg.rateRefreshMs) {
-          const peer = this.eps.find((o) => o !== ep && o.genesisOk && !o.refused && o.slot !== null && t - o.slotAt <= 60_000);
+          // D12 (r20, council r19 #4): never an endpoint that is cooling down (#0's transient 429 window above all): a lone #0 is not asked then
+          const peer = this.eps.find((o) => o !== ep && o.genesisOk && !o.refused && t >= o.downUntil && o.slot !== null && t - o.slotAt <= 60_000);
           if (peer) await this.measureRate([ep, peer]);
         }
       } else if (raised) {
@@ -1230,7 +1244,12 @@ export class RpcFailover {
     // confirmation poll follows the endpoint that took its send (F4).
     const p0 = this.eps[0];
     const pinnedPoll = isStatusPoll && this.pin !== null && t0 < this.pin.until && this.pin.idx !== 0;
-    if (first !== 0 && !p0.refused && t0 >= p0.downUntil && !pinnedPoll && (p0.verified || (pass > 0 && p0Rl !== null))) {
+    // r20 (council r19 #1, the class): "verified" here means "not demoted by its own evidence". A #0 that is unverified only because it was never
+    // vetted (boot) or because its vet probes got only transient 429s (which never clear `verified` and set no backoff) has no evidence against
+    // it: a lone #0 vets it inline on this request, so it goes first too. Only markDown (a non-429 failure: backoffExp > 0 until a vet passes)
+    // makes the carve-out.
+    const p0Demoted = !p0.verified && p0.backoffExp > 0;
+    if (first !== 0 && !p0.refused && t0 >= p0.downUntil && !pinnedPoll && (!p0Demoted || (pass > 0 && p0Rl !== null))) {
       order = [p0, ...order.filter((e) => e.idx !== 0)];
     }
     // D12 (r19), hand-back: a lone #0 waits for its own transient 429 cooldown only once per call (pass 0, cooldown within rateLimitWaitMaxMs).
@@ -1266,6 +1285,7 @@ export class RpcFailover {
     let lastErr: unknown = null;
     let staleBlockhash = false;
     let requestRejected = false;
+    let u0: { ok: boolean; own429: { body: string; retryAfter: string | null } | null } = { ok: true, own429: null };
     for (const ep of order) {
       if (handBack && ep.idx !== 0) continue; // D12 (r19): #0's own 429 goes back to the caller now (above)
       // D12 (r19): #0 comes after a fallback that was cut at #0's retry moment (`active` was that fallback): the retry is the next pass, where #0
@@ -1297,13 +1317,23 @@ export class RpcFailover {
           this.vetInBackground(ep);
           continue;
         }
-      } else if (!(await this.usable(ep))) {
-        // D12 (r19): #0's own vet probe answered a transient 429 (markDown -> markRateLimited): the same evidence as #0's own 429 to the
-        // request. On pass 0 the fallbacks are bounded at that cooldown's end and #0 is retried there (as a lone #0 waits it out), for a
-        // verified #0 (an unverified #0 is the documented carve-out: re-probed at primaryRetryMs); on the retry pass, with #0's own 429 to this
-        // request in hand, that 429 goes back to the caller now.
+      } else if (!(u0 = await this.usableNoting429(ep)).ok) {
+        // D12 (r19, r20): #0 is cooling down now and this request could not use it.
+        //  - #0's own vet probe, asked for THIS request (or for a concurrent one whose vet this request waited on), answered a transient 429:
+        //    that is #0's own 429 to this request, handled exactly as #0's 429 to the request itself (r20, council r19 #3: a rescue shifts when
+        //    #0 is vetted, so the same 429 lands on #0's probe in one world and on the request in the other; a lone #0 too). Its cooldown is its
+        //    Retry-After (markDown), it is waited out once on pass 0 when within rateLimitWaitMaxMs (fallbacks bounded at its end), and otherwise
+        //    it goes back to the caller now as a 429 (web3.js retries it; before, a lone #0 threw rpc-degraded here, which it does not retry).
+        //    Verified or not (r20, council r19 #1: at boot #0 is unverified; the demoted-#0 carve-out is #0's own non-429 evidence).
+        //  - otherwise #0 was found cooling (another request's 429): on pass 0 the fallbacks are bounded at that cooldown's end; on the retry
+        //    pass, with #0's own 429 to this request in hand, that 429 goes back to the caller now.
         if (ep.idx === 0 && !pinnedPoll && p0RateLimited(this.now())) {
-          if (pass === 0 && p0Rl === null && p0.verified) p0Rl = { ms: p0.downUntil - this.now(), until: p0.downUntil, res: null };
+          const own = u0.own429;
+          if (own !== null) {
+            const now = this.now();
+            p0Rl = { ms: p0.downUntil - now, until: p0.downUntil, res: new Response(own.body, { status: 429, headers: own.retryAfter === null ? undefined : { "retry-after": own.retryAfter } }) };
+            if (pass > 0 || this.p0RetryAt(p0Rl) === null) handBack = true;
+          } else if (pass === 0 && p0Rl === null) p0Rl = { ms: p0.downUntil - this.now(), until: p0.downUntil, res: null };
           else if (pass > 0 && p0Rl !== null && p0Rl.res !== null) handBack = true;
         }
         continue;
@@ -1450,6 +1480,15 @@ export class RpcFailover {
     } catch {
       return false;
     }
+  }
+
+  /** usable(), with #0's own vet-probe 429 (own429) when #0's vet answered a transient 429 while this call waited on it (r20). */
+  private async usableNoting429(ep: Endpoint): Promise<{ ok: boolean; own429: { body: string; retryAfter: string | null } | null }> {
+    const seq = this.p0Probe429.seq;
+    const coolingBefore = this.now() < ep.downUntil; // then usable() asks nothing: a 429 that lands meanwhile is another request's
+    const ok = await this.usable(ep);
+    const own429 = ep.idx === 0 && !ok && !coolingBefore && this.p0Probe429.seq !== seq ? { body: this.p0Probe429.body, retryAfter: this.p0Probe429.retryAfter } : null;
+    return { ok, own429 };
   }
 
   /** D12 (r19): start a vet of a fallback (deduplicated by vet()) without waiting for it; it records its own result. */

@@ -20,7 +20,8 @@ export const R19_MUTANTS: Record<string, Mutant> = {
   },
   "R19c-long-first-429-not-handed-back": {
     what: "#0's first-pass 429 longer than rateLimitWaitMaxMs: the fallbacks run unbounded (3829f61)",
-    edits: [["(pass > 0 || this.p0RetryAt(p0Rl) === null)", "pass > 0"]],
+    // r20: anchored on the keeper-429 line (the same condition now also appears on the probe-429 line)
+    edits: [["if (!pinnedPoll && (pass > 0 || this.p0RetryAt(p0Rl) === null)) handBack = true;", "if (!pinnedPoll && pass > 0) handBack = true;"]],
   },
   "R19d-found-cooling-again-not-handed-back": {
     what: "the retry pass finds #0 cooling again with #0's own 429 in hand: the fallbacks run unbounded (3829f61)",
@@ -28,11 +29,16 @@ export const R19_MUTANTS: Record<string, Mutant> = {
   },
   "R19e-probe-429-first-pass-ignored": {
     what: "#0's own vet probe answers 429 at #0's turn on the first pass: the fallbacks run unbounded (3829f61)",
-    edits: [["if (pass === 0 && p0Rl === null && p0.verified) p0Rl = {", "if (false && pass === 0 && p0Rl === null && p0.verified) p0Rl = {"]],
+    // r20: the line moved (#0's own probe 429 is now handled as #0's 429 to the request); same breach: no bound on the first pass
+    edits: [
+      ["          if (own !== null) {", "          if (own !== null && pass > 0) {"],
+      ["} else if (pass === 0 && p0Rl === null) p0Rl = {", "} else if (own === null && pass === 0 && p0Rl === null) p0Rl = {"],
+    ],
   },
   "R19f-probe-429-retry-pass-not-handed-back": {
     what: "#0's own vet probe answers 429 on the retry pass with #0's 429 in hand: the fallbacks run unbounded (3829f61)",
-    edits: [["else if (pass > 0 && p0Rl !== null && p0Rl.res !== null) handBack = true;", "else if (false) handBack = true;"]],
+    // r20: the line moved (#0's own probe 429 is now handed back as #0's 429 to the request); same breach
+    edits: [["            if (pass > 0 || this.p0RetryAt(p0Rl) === null) handBack = true;", "            if (pass === 0 && this.p0RetryAt(p0Rl) === null) handBack = true;"]],
   },
   "R19g-reads-not-handed-back": {
     what: "a read handed back returns the last reply / throws instead of #0's own 429 (3829f61: only writes returned it)",

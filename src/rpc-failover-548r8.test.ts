@@ -115,7 +115,7 @@ async function cycle(f: RpcFailover, sends: Record<string, number>) {
   await call(f).catch(() => undefined);
   await f.fanoutEndpoints().catch(() => undefined); // live keeper vets fallbacks for write fan-out every cycle
   await new Promise((r) => setTimeout(r, 1));
-  const r = await call(f, "sendTransaction").then(who, () => "ERR");
+  const r = await call(f, "sendTransaction").then(async (x) => (x.status === 200 ? who(x) : `HTTP${x.status}`), () => "ERR"); // r20: #0's own 429 comes back as a 429 (the caller retries it)
   sends[r] = (sends[r] ?? 0) + 1;
 }
 const show = (x: unknown) => JSON.stringify(x).replaceAll(SECRET, "***");

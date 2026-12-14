@@ -156,7 +156,25 @@ class VClock {
 
 export type FailoverImpl = typeof RpcFailover;
 /** The failover's private state the harness reads (never writes). */
-type Eng = { active: number; eps: Array<{ downUntil: number; rlUntil: number }>; pin: { idx: number; until: number } | null; floorSlot: number | null };
+type Eng = {
+  active: number;
+  eps: Array<{ downUntil: number; rlUntil: number; verified: boolean; lastVetAt: number; vetting: Promise<boolean> | null }>;
+  pin: { idx: number; until: number } | null;
+  floorSlot: number | null;
+};
+/** r20: one transient 429 #0 answered (to a keeper call, to a probe of #0's own vet, or to a fallback's flow reading #0). `cools`: #0's own state
+ *  takes a cooldown from it by the D12 spec (a keeper call; a vet's genesis / slot probe), ms = what its Retry-After asks (markRateLimited). */
+export interface P0Ev {
+  callAt: number;
+  at: number;
+  ms: number;
+  cls: "keeper" | "vet" | "peer";
+  m: string;
+  cools: boolean;
+}
+/** markRateLimited's cooldown for a Retry-After value (null = rateLimitCooldownMs, 2 s) */
+const raMs = (ra: string | null): number => Math.min(60_000, Math.max(1_000, ra === null ? 2_000 : Number(ra) * 1000));
+const SLOT_CHECK_MS = 10_000; // RpcFailover default slotCheckIntervalMs
 /** One fetch the caller made for a keeper request (r19: with the web3.js caller loop a request makes up to 5). */
 export interface CallObs {
   at: number;
@@ -201,7 +219,18 @@ export interface ReqObs {
 }
 export interface RunOut {
   obs: ReqObs[];
-  p0Cool: Array<{ from: number; to: number }>;
+  /** #0's own transient-429 cooldowns by the spec (P0Ev.cools), with when #0 was asked (callAt) */
+  p0Cool: Array<{ from: number; to: number; callAt: number }>;
+  /** r20: every transient 429 #0 answered */
+  p0Events: P0Ev[];
+  /** r20: each probe of a vet of #0, from when it went out to when its answer landed (#0 is being asked then, on #0's own clock); ev = its 429 */
+  p0VetCall: Array<{ from: number; to: number; ev: P0Ev | null }>;
+  /** r20 T4 (#0 contact discipline, this world): a #0 vet started while #0 was cooling down or before its own vet was due; a fallback's flow read #0 while it was cooling */
+  contact: string[];
+  /** r20 T5 (#0's cooldown is #0's own answer, this world): #0's cooldown rose with no own 429 of #0 at that moment, or past what that 429 asked */
+  attrib: string[];
+  /** keeper calls that reached #0 while #0 was cooling down (counted; a lone #0 does it only when the call passed #0's checks before another request's 429 landed) */
+  keeperWhileCooling: number;
   firstBaselineVetsAfterWarm: number;
   logs: string[];
 }
@@ -218,7 +247,15 @@ export async function runT(w: TWorld, withFallbacks: boolean, Impl: FailoverImpl
   const logs: string[] = [];
   let firstBaselineVetsAfterWarm = 0;
   let eng: Eng | null = null;
-  const p0Cool: Array<{ from: number; to: number }> = []; // every transient 429 cooldown #0 gave (any request)
+  const p0Cool: Array<{ from: number; to: number; callAt: number }> = []; // every transient 429 cooldown #0's own state takes by the spec
+  const p0Events: P0Ev[] = [];
+  const p0VetCall: Array<{ from: number; to: number; ev: P0Ev | null }> = [];
+  const contact: string[] = [];
+  const attrib: string[] = [];
+  let keeperWhileCooling = 0;
+  // r19 lat429: #0's 429s take 0-149 ms to arrive; r20: the same for #0's probes, as a function of the moment #0 was asked
+  const lat429At = (callAt: number): number => (opts.lat429 ? Math.floor(hash01(w.seed, 0, callAt - T0, 0, 901) * 150) : 0);
+  const coolsBySpec = (e: P0Ev) => e.cls === "keeper" || (e.cls === "vet" && (e.m === "getGenesisHash" || e.m === "getSlot"));
   const answer = (m: string, params: unknown[] | undefined, tag: number, t: number): Response => {
     const cur = slotAt(t);
     switch (m) {
@@ -273,14 +310,50 @@ export async function runT(w: TWorld, withFallbacks: boolean, Impl: FailoverImpl
     }
     const sig = init?.signal ?? undefined;
     if (hi === 0) {
+      const e0 = eng?.eps[0];
+      const coolingNow = e0 !== undefined && t < e0.downUntil;
       if (probe) {
+        // r20: which flow asked #0. Inside a vet of #0 already running: that vet. Otherwise a vet of #0 starts with this very call (vet() sets
+        // `vetting` right after doVet's first probe goes out, before any other code runs) or it is a fallback's flow reading #0.
+        const inVet = e0 !== undefined && e0.vetting !== null;
+        const due = e0 === undefined || !e0.verified || t - e0.lastVetAt >= SLOT_CHECK_MS;
         const pw = opts.probe429 ? w.w429.find((x) => t >= x.from && t < x.to) : undefined;
+        const ev: P0Ev | null = pw ? { callAt: t, at: t, ms: raMs(pw.retryAfter), cls: "vet", m, cools: false } : null;
+        const lat = pw ? lat429At(t) : 0;
+        let cls: "vet" | "peer" | null = inVet ? "vet" : null;
+        const vc = { from: t, to: t, ev };
+        const land = () => {
+          if (!ev) return;
+          ev.at = clk.t;
+          vc.to = clk.t;
+          ev.cls = cls ?? "vet";
+          ev.cools = coolsBySpec(ev);
+          p0Events.push(ev);
+          if (ev.cools) p0Cool.push({ from: ev.at, to: ev.at + ev.ms, callAt: ev.callAt });
+          trace?.(`t=${clk.t - T0} #0 PROBE ${m} -> 429 (${pw?.retryAfter ?? "-"}, ${ev.cls})${lat ? ` called at t=${t - T0}` : ""}`);
+        };
+        if (inVet) {
+          p0VetCall.push(vc);
+          if (lat === 0) land();
+        } else
+          queueMicrotask(() => {
+            const started = e0 !== undefined && e0.vetting !== null;
+            if (started && coolingNow) contact.push(`t=${t - T0} a vet of #0 started (${m}) while #0 was cooling down to t=${(e0 as { downUntil: number }).downUntil - T0}`);
+            else if (started && !due) contact.push(`t=${t - T0} a vet of #0 started (${m}) before #0's own vet was due`);
+            else if (!started && coolingNow) contact.push(`t=${t - T0} a fallback's flow read #0 (${m}) while #0 was cooling down to t=${(e0 as { downUntil: number }).downUntil - T0}`);
+            cls = started ? "vet" : "peer";
+            if (started) p0VetCall.push(vc);
+            if (lat === 0) land();
+          });
         if (pw) {
-          p0Cool.push({ from: t, to: t + 2_000 }); // a probe's 429 goes through markDown -> markRateLimited with no Retry-After: 2 s
-          trace?.(`t=${t - T0} #0 PROBE ${m} -> 429`);
-          return tooMany(pw.retryAfter);
+          if (lat === 0) return tooMany(pw.retryAfter);
+          return after(lat, () => (land(), tooMany(pw.retryAfter)), sig);
         }
         return answer(m, body.params, tag, t);
+      }
+      if (coolingNow) {
+        keeperWhileCooling++;
+        contact.push(`t=${t - T0} a keeper ${m} (r${tag}) reached #0 while #0 was cooling down to t=${(e0 as { downUntil: number }).downUntil - T0}`);
       }
       if (o) o.p0CallTimes.push(t);
       if (c) c.p0CallTimes.push(t);
@@ -290,10 +363,12 @@ export async function runT(w: TWorld, withFallbacks: boolean, Impl: FailoverImpl
         const ms = Math.min(60_000, Math.max(1_000, win.retryAfter === null ? 2_000 : Number(win.retryAfter) * 1000)); // = markRateLimited
         // r19 (lat429): #0's 429 takes 0-149 ms to arrive, so concurrent 429s land at different moments and a later one stretches #0's cooldown
         // (the cooldown starts when the failover reads the 429). r18 runs: instant, as before.
-        const lat429 = opts.lat429 ? Math.floor(hash01(w.seed, 0, tag, mid, 900 + attempt) * 150) : 0;
+        // r20: a function of the moment #0 is asked (probes and keeper calls alike), so one moment's 429 lands at one time in both worlds
+        const lat429 = lat429At(t);
         const record = (): Response => {
           const at = clk.t;
-          p0Cool.push({ from: at, to: at + ms });
+          p0Cool.push({ from: at, to: at + ms, callAt: t });
+          p0Events.push({ callAt: t, at, ms, cls: "keeper", m, cools: true });
           if (o) {
             o.p0Saw429 = true;
             o.p0Own429.push({ at, ms });
@@ -458,7 +533,22 @@ export async function runT(w: TWorld, withFallbacks: boolean, Impl: FailoverImpl
       }, r.at - T0);
     }
     // a confirmation poll is pinned when the pin pointed to a fallback at any moment while it was open (the pin moves with every send)
+    // r20 T5: every rise of #0's cooldown (engine state, read after each moment's work has run) is #0's own 429 at that moment (by the spec),
+    // and goes no further than that 429 asked
+    let lastDown = en.eps[0].downUntil;
+    const sampleP0 = () => {
+      const d = en.eps[0].downUntil;
+      if (d > lastDown) {
+        const now = clk.t;
+        const own = p0Events.filter((e) => e.cools && e.at === now);
+        const exp = own.length === 0 ? null : Math.max(...own.map((e) => e.at + e.ms));
+        if (exp === null) attrib.push(`t=${now - T0} #0's cooldown rose to t=${d - T0} with no own 429 of #0 at that moment`);
+        else if (d > exp) attrib.push(`t=${now - T0} #0's cooldown rose to t=${d - T0}, past the t=${exp - T0} its own 429 asked`);
+      }
+      lastDown = d;
+    };
     const pinWatch = () => {
+      sampleP0();
       if (en.pin === null || clk.t >= en.pin.until || en.pin.idx === 0) return;
       for (const o of obs) if (o !== undefined && o.kind === "status" && o.doneAt === null) o.pinnedSeen = true;
     };
@@ -466,7 +556,7 @@ export async function runT(w: TWorld, withFallbacks: boolean, Impl: FailoverImpl
   } finally {
     clk.uninstall();
   }
-  return { obs, p0Cool, firstBaselineVetsAfterWarm, logs };
+  return { obs, p0Cool, p0Events, p0VetCall, contact, attrib, keeperWhileCooling, firstBaselineVetsAfterWarm, logs };
 }
 
 function pickMode(u: number): FbMode {

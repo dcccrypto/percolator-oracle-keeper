@@ -30,11 +30,11 @@ export const T_MUTANTS: Record<string, Mutant> = {
   },
   "R18a-ebed1cd-routing-rule": {
     what: "the ebed1cd routing rule: `active` orders every pass; only a failure streak puts a verified #0 first",
-    edits: [["(p0.verified || (pass > 0 && p0Rl !== null))", "p0.verified && p0.consecutiveFailures > 0"]],
+    edits: [["(!p0Demoted || (pass > 0 && p0Rl !== null))", "p0.verified && p0.consecutiveFailures > 0"]],
   },
   "R18b-only-the-pass1-one-liner": {
     what: "the one-line F5 fix alone: #0 first on the retry pass, but a fallback that took over during #0's cooldown stays first after it",
-    edits: [["(p0.verified || (pass > 0 && p0Rl !== null))", "((p0.verified && p0.consecutiveFailures > 0) || (pass > 0 && p0Rl !== null))"]],
+    edits: [["(!p0Demoted || (pass > 0 && p0Rl !== null))", "((p0.verified && p0.consecutiveFailures > 0) || (pass > 0 && p0Rl !== null))"]],
   },
   "R18c-unpinned-poll-unbounded": {
     what: "a confirmation poll that is not pinned to a fallback still uses a fallback without #0's bound (ebed1cd: every poll was excluded)",
