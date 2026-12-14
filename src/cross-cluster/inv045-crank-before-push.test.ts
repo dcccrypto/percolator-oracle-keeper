@@ -772,7 +772,9 @@ describe("INV-045 round 2: catch-up crank flag, landing delays, multi-asset, pre
     assert.deepEqual(violations, [], `${violations.length} follow-up push(es) of ${followUps} refused inside 0..20; first: ${violations[0]}`);
   });
 
-  it("(ii) multi-asset row (2xhs, 5 assets): asset 1's catch-up cranks carry every hint [0..4] and the push lands; assets 0 and 1 in one cycle both land", async () => {
+  // Round 3 (deliberate change, council inv045-r2c finding 3): asset 1's catch-up cranks hint only asset 1 (was every hint [0..4]),
+  // 20k each (was 68k); the plain commit crank after the push still carries every hint. Kept: shape, anchor, flag, push, landing.
+  it("(ii) multi-asset row (2xhs, 5 assets): asset 1's catch-up cranks hint only asset 1 and the push lands; assets 0 and 1 in one cycle both land", async () => {
     bindObservationRegistry(() => [row2xhs()]);
     const M = new PublicKey(M2XHS);
     const anchor = pk();
@@ -790,12 +792,13 @@ describe("INV-045 round 2: catch-up crank flag, landing delays, multi-asset, pre
     const raw = f.sent[0];
     assert.equal(sentFlagShape(raw), "KKKPC", "ceil((1500 + 24 - 500) / 500) = 3 catch-up cranks, push, commit crank");
     const ws = wrapperIxs(Transaction.from(raw).instructions);
-    for (const c of [ws[0], ws[1], ws[2], ws[4]]) assert.deepEqual(crankOf(c.data).hints, [0, 1, 2, 3, 4], "every crank carries every hint of the row");
+    for (const c of [ws[0], ws[1], ws[2]]) assert.deepEqual(crankOf(c.data).hints, [1], "a catch-up crank hints only the pushed asset (round 3)");
+    assert.deepEqual(crankOf(ws[4].data).hints, [0, 1, 2, 3, 4], "the commit crank carries every hint of the row");
     for (const c of [ws[0], ws[1], ws[2]]) assert.deepEqual(crankOf(c.data).trailing, [1]);
     assert.deepEqual(crankOf(ws[4].data).trailing, [], "the commit crank is plain");
     for (const c of ws.filter((i) => i.data[0] === 5)) assert.ok(c.keys[2].pubkey.equals(anchor), "on the anchor");
     assert.deepEqual(pushOf(raw), { asset: 1, mark: mark1 });
-    assert.equal(cuLimit(raw), 200_000 + 60_000 + 3 * (KCU + 4 * 12_000), "CU: 3 cranks at 68k (5 hints; round 2b, was 93k)");
+    assert.equal(cuLimit(raw), 200_000 + 60_000 + 3 * KCU, "CU: 3 single-hint cranks at 20k (round 3; round 2b: 68k with 5 hints)");
     for (let d = 0n; d <= SLACK; d++) {
       const out: States = new Map();
       assert.equal(runModel(Transaction.from(raw).instructions, chain.states(), read + d, true, out), null, `accepted at +${d}`);
@@ -999,5 +1002,101 @@ describe("INV-045 round 2: catch-up crank flag, landing delays, multi-asset, pre
     assert.equal(acceptedAt(on[0], data, m, nowSlot + 10n, undefined, false), null, "accepted by the old wrapper");
     const off = await run(false);
     assert.deepEqual(off.map(sentFlagShape), ["P"], "flag off: the push alone");
+  });
+});
+
+// ── Round 3 (council inv045-r2c findings 1, 2): carry-path assets ──────────────────────────────────────────────────────────────
+// LiteSVM market bytes (prog#848 world carry-w100-lag150): AuthMark at 99, 1 bps per slot, window 100, exposed, target 59 staged at
+// slot 5 (the mark walking down to it). On the wrapper each crank of it accrues at most 32 slots (carry path) at ~3k CU a step
+// (prog#848 inv045r3_carry_path_catchup_crank_advance_and_cu); the fake RPC here does not model that, the replay on the .so does
+// (prog#848 inv045r2_replay_keeper_tx_bytes, worlds carry-*). These tests check what the keeper builds and how it classifies.
+describe("INV-045 round 3: carry-path asset (32 slots and ~3k CU a step per crank), no strike on an INV-045 Custom(19)", () => {
+  const carry = (): Uint8Array =>
+    new Uint8Array(Buffer.from(readFileSync(join(here, "__fixtures__", "inv045r3-carry-99x1bps-w100.b64"), "utf8").trim(), "base64"));
+  const READ = 155n; // slot_last 5 + lag 150
+  const MARK = 49n;
+  const pushIndex = (ixs: TransactionInstruction[]) => ixs.findIndex((i) => i.programId.equals(WRAPPER_PROGRAM_ID) && i.data[0] === 63);
+  beforeEach(() => {
+    resetCommitCrankState();
+    resetPushLandingState();
+    clearCatchupUnsupported();
+    resetInv045Pusher();
+    delete process.env.KEEPER_INV045_SLACK_SLOTS;
+  });
+
+  it("F1/F2: window 100, lag 150: ceil((150 + 24 - 32) / 32) = 5 single-hint catch-up cranks, CU covering 5 x 104,607 + push + 125,274 commit", async () => {
+    const m = pk();
+    const anchor = pk();
+    setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), anchor]])));
+    const f = rpc({ accounts: () => carry(), bank: () => READ });
+    const res = await pushAuthMarkBatch(f.conn as never, Keypair.generate(), [input(m, MARK)], READ, BLOCKHASH, false);
+    assert.deepEqual(res.pushedMarkets, [m.toBase58()]);
+    assert.equal(f.sent.length, 1);
+    const raw = f.sent[0];
+    assert.equal(sentFlagShape(raw), "KKKKKPC", "5 catch-up cranks (10f20cd3: 1, refused 19 on the .so), push, commit");
+    for (const c of wrapperIxs(Transaction.from(raw).instructions).filter((i) => i.data[0] === 5)) assert.ok(c.keys[2].pubkey.equals(anchor));
+    assert.deepEqual(pushOf(raw), { asset: 0, mark: MARK });
+    assert.ok(cuLimit(raw) >= 5 * 104_607 + 4_910 + 125_274, `CU limit ${cuLimit(raw)} covers the measured carry-path cost`);
+    assert.ok(cuLimit(raw) <= 1_400_000);
+    assert.ok(raw.length <= 1232);
+  });
+
+  it("F2: a carry-path backlog (lag 600) sends a catch-up-only tx sized at >= 104,607 CU per crank (10f20cd3: 20k), the push deferred", async () => {
+    const m = pk();
+    setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), pk()]])));
+    const f = rpc({ accounts: () => carry(), bank: () => 605n });
+    const res = await pushAuthMarkBatch(f.conn as never, Keypair.generate(), [input(m, MARK)], 605n, BLOCKHASH, false);
+    assert.deepEqual(res.pushedMarkets, []);
+    assert.deepEqual((res as { inv045DeferredMarkets?: string[] }).inv045DeferredMarkets, [m.toBase58()]);
+    assert.equal(f.sent.length, 1, "one catch-up-only tx");
+    const tx = f.sent[0];
+    assert.match(sentFlagShape(tx), /^K+$/);
+    const n = catchupsOf(tx);
+    assert.equal(n, 11, "floor(1.4M / 122.4k)");
+    assert.ok(cuLimit(tx) >= n * 104_607, `CU ${cuLimit(tx)} for ${n} carry-path cranks`);
+    for (const c of wrapperIxs(Transaction.from(tx).instructions)) assert.deepEqual(crankOf(c.data).hints, [0]);
+  });
+
+  it("F1: a Custom(19) at an INV-045-eligible push is never a strike, even when the cranks were planned to cover it (3 cycles: no quarantine); a 19 within the window still is", async () => {
+    const m = pk();
+    for (let cycle = 0; cycle < 3; cycle++) {
+      resetCommitCrankState();
+      resetInv045Pusher();
+      setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), pk()]])));
+      const f = rpc({ accounts: () => carry(), bank: () => READ, override: (_n, ixs) => ({ InstructionError: [pushIndex(ixs), { Custom: 19 }] }) });
+      const res = await pushAuthMarkBatch(f.conn as never, Keypair.generate(), [input(m, MARK)], READ, BLOCKHASH, false);
+      assert.deepEqual(res.pushedMarkets, [], `cycle ${cycle}: not sent`);
+      assert.ok(((res as { inv045DeferredMarkets?: string[] }).inv045DeferredMarkets ?? []).includes(m.toBase58()), `cycle ${cycle}: deferred`);
+      assert.equal(f.sent.length, 0);
+    }
+    assert.ok(!getQuarantinedMarkets().includes(m.toBase58()), "never quarantined");
+    // control: within the window (read at slot_last + 50 < 100) a persistent 19 is not INV-045: it is struck, quarantined after 3
+    const r = pk();
+    for (let cycle = 0; cycle < 3; cycle++) {
+      resetCommitCrankState();
+      setCommitCrankConfig(cfgOf(new Map([[r.toBase58(), pk()]])));
+      const g = rpc({ accounts: () => carry(), bank: () => 55n, override: (_n, ixs) => ({ InstructionError: [pushIndex(ixs), { Custom: 19 }] }) });
+      await pushAuthMarkBatch(g.conn as never, Keypair.generate(), [input(r, MARK)], 55n, BLOCKHASH, false);
+    }
+    assert.ok(getQuarantinedMarkets().includes(r.toBase58()), "control: struck");
+  });
+
+  it("F1: a LANDED Custom(19) at a carry-path push past one window of the slot_last it read is INV-045, never SOLO (10f20cd3 counted 5 + 1 x 100)", async () => {
+    const m = pk();
+    const keeper = Keypair.generate();
+    const f = rpc({ accounts: () => carry(), bank: () => READ });
+    for (let i = 0; i < 2; i++) {
+      resetCommitCrankState();
+      resetInv045Pusher();
+      setCommitCrankConfig(cfgOf(new Map([[m.toBase58(), pk()]])));
+      await pushAuthMarkBatch(f.conn as never, keeper, [input(m, MARK + BigInt(i))], READ, BLOCKHASH, false);
+    }
+    assert.equal(f.sent.length, 2);
+    const at = pushIndex(Transaction.from(f.sent[0]).instructions);
+    const landed = { err: { InstructionError: [at, { Custom: 19 }] }, slot: Number(READ + 3n) };
+    await reconcilePushOutcomes({ getSignatureStatuses: async (s: string[]) => ({ value: s.map(() => landed) }) } as never, Date.now() + 10_000);
+    assert.equal((pushLandingStats as Record<string, number>).inv045Reverts, 2);
+    assert.equal(pushLandingStats.otherReverts, 0);
+    assert.ok(!getSoloMarkets().includes(m.toBase58()));
   });
 });

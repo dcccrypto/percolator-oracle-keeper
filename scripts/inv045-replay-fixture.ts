@@ -68,7 +68,7 @@ for (const c of dump.cases) {
     commitCooldownMs: 300_000,
     dryRun: false,
   });
-  // A multi-asset row: every asset of it (the observation cranks hint them all).
+  // A multi-asset row: every asset of it (the commit crank hints them all; round 3: the catch-up cranks only the pushed asset).
   bindObservationRegistry(
     c.assets > 1
       ? () => [

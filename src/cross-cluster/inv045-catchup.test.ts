@@ -28,6 +28,7 @@ import * as pusher from "./auth-mark-pusher.ts";
 import { bindObservationRegistry, observationAssetsFor } from "./multi-asset.ts";
 import type { MarketEntry } from "./registry.ts";
 import {
+  buildCatchupCrankIx,
   catchupAnchorFor,
   ClockKeeper,
   clockCatchupInFlight,
@@ -44,7 +45,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const sol = (): Uint8Array =>
   new Uint8Array(Buffer.from(readFileSync(join(here, "__fixtures__", "markets-4059-4107", "sol-4107.b64"), "utf8").trim(), "base64"));
 const pk = () => Keypair.generate().publicKey;
-const view = (over: Partial<Inv045View> = {}): Inv045View => ({ slotLast: 1000n, maxAccrualDtSlots: 150n, exposed: true, stagedTarget: 50n, ...over });
+// Round 3: the walked mark at the staged target and a cap that moves it (50 x 10_000 bps >= 10_000): never the carry path.
+const view = (over: Partial<Inv045View> = {}): Inv045View => ({ slotLast: 1000n, maxAccrualDtSlots: 150n, exposed: true, stagedTarget: 50n, effectivePrice: 50n, fundPxLast: 50n, capBps: 10_000n, ...over });
 const cfgOf = (anchors: Map<string, PublicKey>, over: Partial<CommitCrankConfig> = {}): CommitCrankConfig => ({
   commitOnPush: true,
   clockKeeper: true,
@@ -61,7 +63,16 @@ const cfgOf = (anchors: Map<string, PublicKey>, over: Partial<CommitCrankConfig>
 describe("decodeInv045View", () => {
   it("reads slot_last, max_accrual_dt_slots, effective OI and the staged target of the real sol-4107 bytes", () => {
     // cross-checked against commit-crank.test.ts SOL (slotLast 528394757, maxDt 500, target 55920558) and OI 555540 per side
-    assert.deepEqual(decodeInv045View(sol(), 0), { slotLast: 528_394_757n, maxAccrualDtSlots: 500n, exposed: true, stagedTarget: 55_920_558n });
+    // Round 3: + the walked mark, the cap anchor and the cap (devnet SOL 4107: at its target, 1 bps per slot).
+    assert.deepEqual(decodeInv045View(sol(), 0), {
+      slotLast: 528_394_757n,
+      maxAccrualDtSlots: 500n,
+      exposed: true,
+      stagedTarget: 55_920_558n,
+      effectivePrice: 55_920_558n,
+      fundPxLast: 55_920_558n,
+      capBps: 1n,
+    });
   });
   it("no effective OI on either side -> not exposed (either side alone -> exposed); unknown layout / asset out of range -> null", () => {
     const d = sol();
@@ -145,16 +156,21 @@ describe("inv045Refuses (the program predicate)", () => {
 
 describe("crank budget and instruction-index attribution", () => {
   // Round 2b (deliberate change): a catch-up crank reserves INV045_CATCHUP_CRANK_CU 20k (LiteSVM: 15,435), not 45k, so one tx
-  // carries MAX_CATCHUP_CRANKS (40) with or without the commit crank; the commit reservation is still visible at 5 hints (16 / 17).
+  // carries MAX_CATCHUP_CRANKS (40) with or without the commit crank. Round 3 (deliberate change, council inv045-r2c findings 2,
+  // 3): the 4th argument is the CU per crank (inv045CrankModel), not the row's hint count: a catch-up crank hints one asset.
+  // A 68k crank (the old 5-hint figure) still gives 16 / 17 / 20; a carry-path crank at 32 steps (122.4k) next to its 162.4k
+  // commit gives 8, alone 11.
   it("one push tx carries 40 catch-up cranks (the MAX_CATCHUP_CRANKS cap) with or without its commit crank (1.4M CU, 200k push, 60k commit, 20k each)", () => {
     assert.equal(c045.INV045_CATCHUP_CRANK_CU, 20_000);
     assert.equal(maxPushCatchupCranks(200_000, 60_000, true), 40, "min(40, floor(1.14M / 20k) = 57)");
     assert.equal(maxPushCatchupCranks(200_000, 60_000, false), 40, "min(40, floor(1.2M / 20k) = 60)");
     assert.ok(200_000 + 60_000 + 40 * 20_000 <= 1_400_000);
-    assert.equal(maxPushCatchupCranks(200_000, 60_000, true, 5), 16, "5 hints, commit reserved: floor(1.14M / 68k)");
-    assert.equal(maxPushCatchupCranks(200_000, 60_000, false, 5), 17, "5 hints, no commit: floor(1.2M / 68k)");
-    assert.equal(maxPushCatchupCranks(0, 0, false), 40, "catch-up-only tx, 1 hint");
-    assert.equal(maxPushCatchupCranks(0, 0, false, 5), 20, "catch-up-only tx, 5 hints: floor(1.4M / 68k)");
+    assert.equal(maxPushCatchupCranks(200_000, 60_000, true, 68_000), 16, "68k per crank, commit reserved: floor(1.14M / 68k)");
+    assert.equal(maxPushCatchupCranks(200_000, 60_000, false, 68_000), 17, "68k per crank, no commit: floor(1.2M / 68k)");
+    assert.equal(maxPushCatchupCranks(0, 0, false), 40, "catch-up-only tx, 20k cranks");
+    assert.equal(maxPushCatchupCranks(0, 0, false, 68_000), 20, "catch-up-only tx, 68k cranks: floor(1.4M / 68k)");
+    assert.equal(maxPushCatchupCranks(200_000, 60_000 + 102_400, true, 122_400), 8, "carry path: floor(1.0376M / 122.4k)");
+    assert.equal(maxPushCatchupCranks(0, 0, false, 122_400), 11, "carry path, catch-up-only: floor(1.4M / 122.4k)");
   });
   it("layout [CB, c1..cN, push, commit]: catch-up cranks are 1..N, the push N+1, the commit N+2", () => {
     const at = (i: number) => ({ InstructionError: [i, { Custom: 19 }] });
@@ -182,8 +198,8 @@ describe("planInv045Catchup", () => {
   const m = pk();
   const p = { marketAddress: m.toBase58(), assetIndex: 0 };
 
-  // Round 2 (deliberate changes): a multi-asset row and asset != 0 are now planned (the catch-up crank carries every hint of the
-  // row); a wrapper that refused the catch-up flag defers as "catchup-unsupported". Round 2b: one push tx carries 40; beyond that
+  // Round 2 (deliberate changes): a multi-asset row and asset != 0 are now planned (round 3: the catch-up crank hints only the
+  // pushed asset); a wrapper that refused the catch-up flag defers as "catchup-unsupported". Round 2b: one push tx carries 40; beyond that
   // the capped push goes only when it still covers the FULL slack (inv045RequiredCover; the 8-slot relaxation right after a
   // catch-up-only tx is tested in inv045-crank-before-push.test.ts), else it is a backlog.
   // Kept: undecoded / no catch-up needed -> none; no anchor for the market -> no-anchor; in-flight (clock keeper or our own).
@@ -229,21 +245,22 @@ describe("planInv045Catchup", () => {
   });
 
   // Round 2b (deliberate change): 20k + 4 x 12k = 68k per 5-hint catch-up crank, so 16 per push tx (was 12 at 93k); the capped
-  // push needs the full slack (was 8 slots).
-  it("round 2: with a 5-asset row bound, one push tx carries 16 catch-up cranks (68k CU each), and the planner caps at that", () => {
+  // push needs the full slack (was 8 slots). Round 3 (deliberate change, council inv045-r2c finding 3): a catch-up crank hints
+  // only the pushed asset, so a 5-asset row is planned like a single asset: 40 per push tx (20k each), lag 6126 is the boundary.
+  it("round 3: with a 5-asset row bound, one push tx carries 40 single-hint catch-up cranks (20k CU each), as a single asset", () => {
     const M2XHS = "2xhsLP9NLkUMMsCsyzkHM9R1zsVU2V2vDo6v9WuPBzVw";
     const additions = JSON.parse(readFileSync(join(here, "..", "..", "registry-additions-v22-multiasset.json"), "utf8")) as { markets: MarketEntry[] };
     bindObservationRegistry(() => additions.markets.filter((x) => x.marketAddress === M2XHS));
     try {
       assert.deepEqual([...observationAssetsFor(M2XHS)], [0, 1, 2, 3, 4]);
-      assert.equal(maxPushCatchupCranks(200_000, 60_000, true, 5), 16, "1.14M / (20k + 4 x 12k)");
       const anchor = pk();
       setCommitCrankConfig(cfgOf(new Map([[M2XHS, anchor]])));
       const v = view();
       const q = { marketAddress: M2XHS, assetIndex: 1, multi: true };
-      // lag 2526 wants 16 (covers 24); lag 2527 wants 17 and 16 cover 23 < 24: backlog
+      // lag 2526 wants 16 (round 2b: the cap); lag 6126 wants 40 (covers 24); lag 6127 wants 41 and 40 cover 23 < 24: backlog
       assert.deepEqual(planInv045Catchup(q, v, 51n, 1000n + 2526n, 24n), { kind: "catchup", catchup: { anchor, cranks: 16 } });
-      const b = planInv045Catchup(q, v, 51n, 1000n + 2527n, 24n);
+      assert.deepEqual(planInv045Catchup(q, v, 51n, 1000n + 6126n, 24n), { kind: "catchup", catchup: { anchor, cranks: 40 } });
+      const b = planInv045Catchup(q, v, 51n, 1000n + 6127n, 24n);
       assert.equal(b.kind === "defer" ? b.reason : b.kind, "backlog");
     } finally {
       bindObservationRegistry(null);
@@ -309,5 +326,133 @@ describe("clock keeper / pusher catch-up coordination", () => {
     assert.equal(st.sent.length, 1, "control: once ours has had time to land, the clock keeper catches up as before");
     assert.ok(clockCatchupInFlight(market.toBase58(), clock.t + 1_000), "the pusher sees the clock keeper's catch-up in flight");
     assert.equal(pushCatchupInFlight(market.toBase58(), clock.t + 1_000), false);
+  });
+});
+
+// ── Round 3 (council inv045-r2c findings 1, 2, 3) ─────────────────────────────────────────────────────────────────────────────
+// Round-3-only exports are read through the c045 namespace, so this block loads on 10f20cd3 and fails there by assertion
+// (~/audit2/inv045r3/logs/keeper-r3-on-10f20cd3.log).
+describe("round 3: the carry path (at most 32 slots and ~3k CU a step per crank), single-hint catch-up cranks", () => {
+  beforeEach(() => {
+    resetCommitCrankState();
+    (pusher as { resetInv045PusherState?: () => void }).resetInv045PusherState?.();
+    pusher.noteCatchupUnsupported(0);
+  });
+  // LiteSVM market bytes (prog#848 inv045r2_dump_worlds, world carry-w100-lag150): AuthMark at 99, 1 bps per slot, window 100,
+  // open interest, a target of 59 staged at slot 5 (the mark walking down to it), read at slot 155.
+  const carryBytes = (): Uint8Array =>
+    new Uint8Array(Buffer.from(readFileSync(join(here, "__fixtures__", "inv045r3-carry-99x1bps-w100.b64"), "utf8").trim(), "base64"));
+  const withWindow = (d: Uint8Array, w: bigint): Uint8Array => {
+    const out = new Uint8Array(d);
+    new DataView(out.buffer).setBigUint64(592 + 150, w, true); // variant-D groupOff 592 + max_accrual_dt_slots
+    return out;
+  };
+  // Measured (LiteSVM, prog#848 inv045r3_carry_path_catchup_crank_advance_and_cu, ~/audit2/inv045r3/logs/t-inv045r3-2.log):
+  // one catch-up crank at S path steps, and the commit crank at residual r on the carry path.
+  const CATCHUP_CU: Array<[number, number]> = [[1, 14_147], [2, 17_065], [4, 22_901], [8, 34_573], [16, 57_917], [32, 104_607]];
+  const COMMIT_CU: Array<[number, number]> = [[1, 34_784], [8, 55_217], [16, 78_569], [32, 125_274]];
+  const PUSH_CU = 4_910;
+
+  /** The wrapper's rule, independently: d = min(w, clock - slot); stuck at d when price x cap x d < 10_000; a stuck crank accrues min(d, 32). */
+  function wrapperRun(v: Inv045View, mark: bigint, clock: bigint, k: number): { accepted: boolean; commitAtClock: boolean } {
+    const lo = [v.effectivePrice, v.stagedTarget, mark].reduce((a, b) => (b < a ? b : a));
+    const step = (slot: bigint): bigint => {
+      const d0 = clock - slot;
+      const d = d0 < v.maxAccrualDtSlots ? d0 : v.maxAccrualDtSlots;
+      const stuck = lo * v.capBps * d < 10_000n;
+      return slot + (stuck && d > 32n ? 32n : d);
+    };
+    let slot = v.slotLast;
+    for (let i = 0; i < k; i++) slot = step(slot);
+    const accepted = clock - slot <= v.maxAccrualDtSlots;
+    return { accepted, commitAtClock: accepted && step(slot) === clock };
+  }
+
+  it("F1: on the carry path the planner counts min(window, 32) slots per crank; every planned push is accepted and its commit reaches the clock at every delay 0..24", () => {
+    assert.equal(typeof (c045 as Record<string, unknown>).inv045CrankModel, "function", "round 3 carry-path model");
+    const v = decodeInv045View(carryBytes(), 0)!;
+    assert.deepEqual(
+      { w: v.maxAccrualDtSlots, s: v.slotLast, eff: v.effectivePrice, staged: v.stagedTarget, px: v.fundPxLast, cap: v.capBps, exposed: v.exposed },
+      { w: 100n, s: 5n, eff: 99n, staged: 59n, px: 99n, cap: 1n, exposed: true },
+      "decoded from the wrapper's bytes",
+    );
+    const anchor = pk();
+    const m = pk().toBase58();
+    setCommitCrankConfig(cfgOf(new Map([[m, anchor]])));
+    const p = { marketAddress: m, assetIndex: 0 };
+    // the council's repro: window 100, lag 150, mark 49 -> ceil((150 + 24 - 32) / 32) = 5 cranks (10f20cd3: 1, refused 19)
+    assert.deepEqual(planInv045Catchup(p, v, 49n, 155n, 24n), { kind: "catchup", catchup: { anchor, cranks: 5 } });
+    assert.equal(inv045RefusesAfterCranks(v, 49n, 155n, 1), true, "one crank accrues 32, not 100: still 118 behind");
+    assert.equal(inv045RefusesAfterCranks(v, 49n, 155n, 2), false);
+    let planned = 0;
+    for (const w of [33n, 50n, 64n, 100n, 500n]) {
+      const vw = decodeInv045View(withWindow(carryBytes(), w), 0)!;
+      for (let lag = 0n; lag <= 400n; lag += 3n) {
+        const plan = planInv045Catchup(p, vw, 49n, vw.slotLast + lag, 24n);
+        if (plan.kind !== "catchup") continue;
+        planned++;
+        for (let d = 0n; d <= 24n; d++) {
+          const r = wrapperRun(vw, 49n, vw.slotLast + lag + d, plan.catchup.cranks);
+          assert.ok(r.accepted && r.commitAtClock, `window ${w} lag ${lag} delay ${d}: ${plan.catchup.cranks} cranks -> ${JSON.stringify(r)}`);
+        }
+      }
+    }
+    assert.ok(planned > 300, `pushes planned: ${planned}`);
+    // control: the same bytes with a cap that moves the price toward every target (49 x 300 bps >= 10_000): one full window per
+    // crank, as before. (At 200 bps the commit crank toward 49 could still be stuck at d = 1: 1 path step, 23.2k.)
+    const fast = { ...v, capBps: 300n };
+    assert.equal(c045.inv045CrankModel({ ...v, capBps: 200n }, 49n).pathSteps, 1n);
+    assert.equal(inv045CatchupCranks(fast, 155n, 24n, 49n), 1, "ceil((150 + 24 - 100) / 100)");
+    assert.deepEqual(c045.inv045CrankModel(fast, 49n), { advance: 100n, residual: 100n, pathSteps: 0n, crankCu: 20_000, commitExtraCu: 0 });
+  });
+
+  it("F2: CU per catch-up crank and per commit crank cover the measured carry-path cost at every step count", () => {
+    assert.equal(typeof (c045 as Record<string, unknown>).inv045CrankModel, "function", "round 3 carry-path model");
+    const v = decodeInv045View(carryBytes(), 0)!;
+    for (const [steps, cu] of CATCHUP_CU) {
+      const mdl = c045.inv045CrankModel({ ...v, maxAccrualDtSlots: BigInt(steps) }, 49n);
+      assert.equal(mdl.pathSteps, BigInt(steps));
+      assert.ok(mdl.crankCu >= cu, `catch-up crank at ${steps} steps: reserved ${mdl.crankCu} >= measured ${cu}`);
+    }
+    for (const [r, cu] of COMMIT_CU) {
+      const mdl = c045.inv045CrankModel({ ...v, maxAccrualDtSlots: BigInt(r) }, 49n);
+      assert.ok(60_000 + mdl.commitExtraCu >= cu, `commit crank at residual ${r}: reserved ${60_000 + mdl.commitExtraCu} >= measured ${cu}`);
+    }
+    // window 100: 32 steps per crank; the push tx's cranks fit next to the push and the commit; the catch-up-only tx carries 11
+    const mdl = c045.inv045CrankModel(v, 49n);
+    assert.deepEqual([mdl.advance, mdl.residual, mdl.pathSteps], [32n, 32n, 32n]);
+    const max = maxPushCatchupCranks(200_000, 60_000 + mdl.commitExtraCu, true, mdl.crankCu);
+    assert.ok(200_000 + 60_000 + mdl.commitExtraCu + max * mdl.crankCu <= 1_400_000);
+    assert.ok(PUSH_CU + 125_274 + max * 104_607 <= 200_000 + 60_000 + mdl.commitExtraCu + max * mdl.crankCu, "the measured cost fits the reserved budget");
+  });
+
+  it("F3: a 16-asset row at window 1 plans a changed push like a single asset; its catch-up crank hints only the pushed asset", () => {
+    const addr = pk().toBase58();
+    const anchor = pk();
+    const POOL = "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6";
+    const row = {
+      label: "r3", marketAddress: addr, assetIndex: 0, symbol: "X", registeredAt: "2026-12-14",
+      assets: Array.from({ length: 16 }, (_, i) => ({ assetIndex: i, symbol: `A${i}`, source: "pool", poolAddress: POOL, dexType: "meteora-dlmm" })),
+    } as unknown as MarketEntry;
+    bindObservationRegistry(() => [row]);
+    try {
+      assert.equal(observationAssetsFor(addr).length, 16);
+      setCommitCrankConfig(cfgOf(new Map([[addr, anchor]])));
+      const q = { marketAddress: addr, assetIndex: 15, multi: true };
+      for (const w of [1n, 2n]) {
+        const vw = view({ maxAccrualDtSlots: w });
+        let maxLag = -1n;
+        for (let lag = 0n; lag <= 200n; lag++) if (planInv045Catchup(q, vw, 51n, 1000n + lag, 24n).kind === "catchup") maxLag = lag;
+        // single asset (council probe): w1 17, w2 58: 40 cranks x w + w - 24
+        assert.equal(maxLag, 40n * w + w - 24n, `window ${w}: a push is planned up to that read lag, as for one asset`);
+      }
+      const ix = buildCatchupCrankIx(pk(), new PublicKey(addr), anchor, 15);
+      const n = ix.data[9];
+      assert.equal(n, 1, "one hint");
+      assert.equal(ix.data[10] | (ix.data[11] << 8), 15, "the pushed asset");
+      assert.deepEqual([...ix.data.subarray(13)], [1], "the catch-up flag");
+    } finally {
+      bindObservationRegistry(null);
+    }
   });
 });

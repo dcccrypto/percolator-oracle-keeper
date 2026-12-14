@@ -335,17 +335,20 @@ export function buildCommitCrankIx(keeper: PublicKey, market: PublicKey, anchor:
 }
 
 /**
- * INV-045 round 2: the wrapper's CATCH-UP crank on `anchor`: the same observation crank (same accounts, same hints: every asset
- * of a multi-asset row) with the trailing flag byte CRANK_FLAG_CATCHUP. It accrues each hinted asset at most one window at the
- * landing slot, never touches the portfolio and is a no-op (not Custom 22) on an asset already at the clock, so a push tx can
- * carry a surplus of them. A wrapper without the flag refuses it InvalidInstructionData.
+ * INV-045: the wrapper's CATCH-UP crank on `anchor` (tag 5 + the trailing flag byte CRANK_FLAG_CATCHUP), the same accounts as the
+ * observation crank. It accrues each hinted asset at most one window at the landing slot (at most V16_MAX_ACCRUAL_PATH_STEPS = 32
+ * on the carry path, inv045-catchup.ts inv045CrankModel), never touches the portfolio and is a no-op (not Custom 22) on an asset
+ * already at the clock, so a push tx can carry a surplus of them. A wrapper without the flag refuses it InvalidInstructionData.
+ * Round 3 (council inv045-r2c finding 3): it hints ONLY `assetIndex`, the pushed asset (INV-045 checks that asset's lag), so its
+ * cost does not grow with a multi-asset row's hint count. AUTH_MARK only: no oracle accounts.
  */
-export function buildCatchupCrankIx(keeper: PublicKey, market: PublicKey, anchor: PublicKey): TransactionInstruction {
+export function buildCatchupCrankIx(keeper: PublicKey, market: PublicKey, anchor: PublicKey, assetIndex = 0): TransactionInstruction {
   const ix = buildObservationCrankIx(keeper, market, anchor);
+  const data = sdk.encodePermissionlessCrank({ nowSlot: 0n, observations: [{ assetIndex, oracleAccounts: 0 }] });
   return new TransactionInstruction({
     programId: ix.programId,
     keys: ix.keys,
-    data: Buffer.concat([Buffer.from(ix.data), Buffer.from([CRANK_FLAG_CATCHUP])]),
+    data: Buffer.concat([Buffer.from(data), Buffer.from([CRANK_FLAG_CATCHUP])]),
   });
 }
 
