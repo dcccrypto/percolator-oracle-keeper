@@ -1233,6 +1233,15 @@ export class RpcFailover {
     if (first !== 0 && !p0.refused && t0 >= p0.downUntil && !pinnedPoll && (p0.verified || (pass > 0 && p0Rl !== null))) {
       order = [p0, ...order.filter((e) => e.idx !== 0)];
     }
+    // D12 (r19), hand-back: a lone #0 waits for its own transient 429 cooldown only once per call (pass 0, cooldown within rateLimitWaitMaxMs).
+    // Everywhere else it hands #0's own 429 straight back to the caller, whose own retry (web3.js: 500 ms doubling) runs on the caller's clock.
+    // The failover hands it back at that same moment: no fallback is tried after it and no other wait is added, on every pass. (Bounding the
+    // fallback at #0's next cooldown end and handing back at the cut would still be late: the caller's retry would start at the cut, not at
+    // #0's 429.) The cases: #0 answers 429 on the retry pass; #0 answers a 429 longer than the failover waits; the retry pass finds #0 cooling
+    // again (another request's 429) with #0's own 429 to this request in hand; #0's own probe 429 when this retry pass vets #0 inline.
+    // A confirmation poll pinned to the fallback that took its send follows its pin (F4), as it does for the bound.
+    const p0RateLimited = (t: number): boolean => !p0.refused && t < p0.downUntil && p0.downUntil <= p0.rlUntil;
+    let handBack = pass > 0 && !pinnedPoll && p0Rl !== null && p0Rl.res !== null && p0RateLimited(t0);
     // D12: a write goes to the primary whenever it is usable (healthy primary takes sends back at once, no floor/skew/
     // agreement needed). Off the primary, while the floor is one fallback's block-time claim (undecidable), writes
     // round-robin over the fallbacks so a lone liar cannot hold them.
@@ -1258,6 +1267,10 @@ export class RpcFailover {
     let staleBlockhash = false;
     let requestRejected = false;
     for (const ep of order) {
+      if (handBack && ep.idx !== 0) continue; // D12 (r19): #0's own 429 goes back to the caller now (above)
+      // D12 (r19): #0 comes after a fallback that was cut at #0's retry moment (`active` was that fallback): the retry is the next pass, where #0
+      // is first, exactly as for a lone #0 (a 429 there goes back to the caller; asked here it would be waited out once more, which a lone #0 does not do).
+      if (ep.idx === 0 && pass === 0 && !pinnedPoll && p0Rl !== null && this.p0RetryAt(p0Rl) !== null && this.now() >= p0Rl.until) break;
       if (isBlockhash && ep.bhStale && this.now() < ep.bhStaleUntil) {
         staleBlockhash = true;
         continue;
@@ -1278,7 +1291,17 @@ export class RpcFailover {
       if (retryAt !== null) {
         if (retryAt - this.now() <= 0) break; // #0's cooldown is over: retry #0 now
         if (!this.usableWithoutVet(ep)) continue;
-      } else if (!(await this.usable(ep))) continue;
+      } else if (!(await this.usable(ep))) {
+        // D12 (r19): #0's own vet probe answered a transient 429 (markDown -> markRateLimited): the same evidence as #0's own 429 to the
+        // request. On pass 0 the fallbacks are bounded at that cooldown's end and #0 is retried there (as a lone #0 waits it out), for a
+        // verified #0 (an unverified #0 is the documented carve-out: re-probed at primaryRetryMs); on the retry pass, with #0's own 429 to this
+        // request in hand, that 429 goes back to the caller now.
+        if (ep.idx === 0 && !pinnedPoll && p0RateLimited(this.now())) {
+          if (pass === 0 && p0Rl === null && p0.verified) p0Rl = { ms: p0.downUntil - this.now(), until: p0.downUntil, res: null };
+          else if (pass > 0 && p0Rl !== null && p0Rl.res !== null) handBack = true;
+        }
+        continue;
+      }
       if (isWrite && !ep.confirmed) {
         skippedUnconfirmed = true; // F1: never send through an endpoint whose freshness could not be established
         continue;
@@ -1322,7 +1345,10 @@ export class RpcFailover {
         lastRes = res;
         const answeredAt = this.now();
         this.markRateLimited(ep, this.retryAfterMs(res), `HTTP 429 rate limit: ${body.slice(0, 80)}`);
-        if (ep.idx === 0) p0Rl = { ms: ep.downUntil - answeredAt, until: ep.downUntil, res };
+        if (ep.idx === 0) {
+          p0Rl = { ms: ep.downUntil - answeredAt, until: ep.downUntil, res };
+          if (!pinnedPoll && (pass > 0 || this.p0RetryAt(p0Rl) === null)) handBack = true; // D12 (r19): a lone #0 returns this 429 now
+        }
         continue;
       }
       if (RpcFailover.isQuota(res.status, body)) {
@@ -1380,7 +1406,7 @@ export class RpcFailover {
       throw new Error(`rpc-degraded: no ${this.cluster} RPC endpoint is serving a fresh blockhash (stale beyond ${this.cfg.maxBlockhashLag} slots); not signing with a dead one`);
     }
     // Every endpoint is only cooling down from a transient 429: wait for the soonest one (bounded) and retry once.
-    if (pass === 0) {
+    if (pass === 0 && !handBack) {
       const waitMs = this.rateLimitOnlyWaitMs(p0Rl);
       if (waitMs !== null) {
         const ms = waitMs + Math.floor(Math.random() * this.cfg.rateLimitJitterMs);
@@ -1403,7 +1429,7 @@ export class RpcFailover {
     if (skippedUnconfirmed && !lastRes) {
       throw new Error(`rpc-degraded: no slot-confirmed ${this.cluster} RPC endpoint available for a write (reads still served)`);
     }
-    if (p0Rl?.res && isWrite) return p0Rl.res; // D12: what a lone #0 returns (web3.js then applies its own 429 retry)
+    if (p0Rl?.res && (isWrite || handBack)) return p0Rl.res; // D12: what a lone #0 returns (web3.js then applies its own 429 retry); r19: reads too
     if (lastRes) return lastRes; // let web3.js apply its own 429 retry; our cooldown makes repeats fail fast
     throw new Error(`rpc-degraded: all ${this.cluster} RPC endpoints are down${lastErr ? ` (last: ${this.scrub(lastErr instanceof Error ? lastErr.message : String(lastErr))})` : ""}`);
     }
