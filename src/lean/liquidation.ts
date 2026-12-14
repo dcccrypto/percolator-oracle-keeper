@@ -44,6 +44,8 @@ export interface LeanLiquidatorOptions {
   pollMs?: number;
   refreshBatch?: number;
   discoverMs?: number;
+  /** `legs` (one filtered getProgramAccounts per market x leg slot; precise) or `dex` (one scan of the dex's portfolios; fewer calls, for a rate-limited public endpoint) */
+  discovery?: "legs" | "dex";
   /** slice a takeover when the whole leg does not fit (Toly default on) */
   slice?: boolean;
   safetyBps?: bigint;
@@ -138,14 +140,15 @@ export class LeanLiquidator {
     const found = new Map<string, PublicKey>();
     const add = (rows: readonly { pubkey: PublicKey }[]) => { for (const r of rows) found.set(r.pubkey.toBase58(), r.pubkey); };
     const slim = { commitment: "confirmed" as const, dataSlice: { offset: 0, length: 0 } };
-    let how = "legs";
+    let how = this.o.discovery ?? "legs";
     try {
+      if (how === "dex") throw new Error("configured: dex scan");
       const jobs: Promise<void>[] = [];
       for (const t of targets) for (let s = 0; s < MAX_LEGS; s++) jobs.push(conn.getProgramAccounts(P, { ...slim, filters: portfolioLegFilters(t.key, s) }).then(add));
       await Promise.all(jobs);
     } catch (e) {
       how = "dex"; found.clear();
-      this.log(`WARNING discovery by leg market failed (${errText(e).slice(0, 120)}): scanning every portfolio of the dex`);
+      if (this.o.discovery !== "dex") this.log(`WARNING discovery by leg market failed (${errText(e).slice(0, 120)}): scanning every portfolio of the dex`);
       add(await conn.getProgramAccounts(P, { ...slim, filters: portfolioDexFilters(dex) }));
     }
     const before = this.known.size;

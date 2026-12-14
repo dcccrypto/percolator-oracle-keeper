@@ -13,6 +13,7 @@
  *                            independent processes, as the v2.2 keeper's KEEPER_ROLE=pusher)
  *   LEAN_POLL_MS             liquidation/refresh tick interval (default 2000)
  *   LEAN_PRICE_POLL_MS       price tick interval per market (default 1000)
+ *   LEAN_DISCOVER_MS         portfolio re-discovery interval (default 30000); LEAN_DISCOVERY=legs|dex (dex = one scan, for a rate-limited endpoint)
  */
 import { PublicKey } from "@solana/web3.js";
 
@@ -45,6 +46,8 @@ export interface LeanKeeperConfig {
   liqMode: "takeover" | "bankrupt-only";
   pollMs: number;
   pricePollMs: number;
+  discoverMs: number;
+  discovery: "legs" | "dex";
   /** keeper identity in logs / health */
   name: string;
 }
@@ -124,6 +127,8 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
     liqMode: modeRaw as "takeover" | "bankrupt-only",
     pollMs: envNum(env, "LEAN_POLL_MS", 2_000, 250, 600_000),
     pricePollMs: envNum(env, "LEAN_PRICE_POLL_MS", 1_000, 200, 600_000),
+    discoverMs: envNum(env, "LEAN_DISCOVER_MS", 30_000, 1_000, 86_400_000),
+    discovery: (env.LEAN_DISCOVERY ?? "legs").trim().toLowerCase() === "dex" ? "dex" : "legs",
     name: env.LEAN_KEEPER_NAME?.trim() || "lean-keeper",
   };
 }

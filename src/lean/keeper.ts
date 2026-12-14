@@ -63,7 +63,7 @@ export class LeanKeeper {
     this.liquidator = new LeanLiquidator({
       conn: d.conn, percolator: d.cfg.percolator, dex: d.cfg.dex, targets: d.cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market })), payer: d.payer,
       takeoverPortfolios: d.cfg.liqMode === "takeover" ? d.cfg.takeoverPortfolios : [], ownPortfolios: d.cfg.ownPortfolios, live: d.live, log: this.log, now: this.now,
-      pollMs: d.cfg.pollMs,
+      pollMs: d.cfg.pollMs, discoverMs: d.cfg.discoverMs, discovery: d.cfg.discovery,
     });
   }
 
