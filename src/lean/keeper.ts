@@ -15,11 +15,12 @@
 import type { Connection, Keypair } from "@solana/web3.js";
 import {
   DEFAULT_PYTH_DISAGREE_BPS, DEFAULT_SPOT_GUARD, PythAdapterPusher, QuoteKeeper, SPOT_PAIRS, coinbaseSource, krakenSource, pythCheckedSource,
-  spotSanityBand, type PythCheckedSource, type QuoteKeeperConfig, type SpotSource, type AdapterPushHook, maskSecrets,
+  spotSanityBand, parseMarket, type PythCheckedSource, type QuoteKeeperConfig, type SpotSource, type AdapterPushHook, maskSecrets,
 } from "./vendor/percolator-cli/lean/index.js";
 import type { LeanKeeperConfig, LeanMarketCfg } from "./config.js";
 import { LeanLiquidator, type LeanHealthCode } from "./liquidation.js";
 import { RelayCranker } from "./relay.js";
+import { adapterHeartbeatFraction, ensureSpotPairs, pythShardFor } from "./cadence.js";
 import { MockFeedHook, targetPriceE6, targetsFileSource } from "./mock-feed.js";
 
 export interface LeanKeeperDeps {
@@ -80,15 +81,19 @@ export class LeanKeeper {
     }
   }
 
-  private quoteConfig(): Partial<QuoteKeeperConfig> {
+  /** price-loop config of a market whose Core maxStaleness is `maxStaleness`: the adapter heartbeat is capped at 100 slots (Launcher v10
+   *  markAgeLimit 150 / unverify 316) and, on a real Pyth feed, the price account's own age is bounded (LEAN_FEED_MAX_AGE_S, default 45 s < the launcher's 60 s) */
+  quoteConfig(maxStaleness?: bigint): Partial<QuoteKeeperConfig> {
     const env = this.d.env ?? {};
+    const frac = envNum(env, "LEAN_HEARTBEAT_FRACTION", 0.4, 0.05, 0.9);
     return {
       live: this.d.live, pollMs: this.d.cfg.pricePollMs, fastPollMs: 400,
       thresholdBps: envNum(env, "LEAN_THRESHOLD_BPS", 10, 0.1, 10_000),
       minIntervalMs: envNum(env, "LEAN_MIN_INTERVAL_MS", 10_000, 0, 3_600_000),
       // 600 not Toly's 120: the core clamps a push to maxMoveBps (5 bps in the fixture), so a 6 % move is 120 pushes and the brake would stop a real move halfway
       maxPushesPerHour: envNum(env, "LEAN_MAX_PUSHES_PER_HOUR", 600, 1, 100_000),
-      heartbeatFraction: envNum(env, "LEAN_HEARTBEAT_FRACTION", 0.4, 0.05, 0.9),
+      heartbeatFraction: maxStaleness === undefined ? frac : adapterHeartbeatFraction(maxStaleness, frac),
+      feedMaxAgeS: this.d.cfg.priceSource === "pyth" ? envNum(env, "LEAN_FEED_MAX_AGE_S", 45, 0, 3_600) : 0,
       statsMs: envNum(env, "LEAN_STATS_MS", 300_000, 1_000, 86_400_000),
       guard: {},
     };
@@ -98,7 +103,9 @@ export class LeanKeeper {
   async buildPriceLoop(m: LeanMarketCfg): Promise<Pick<QuoteKeeper, "run" | "health" | "stats" | "tick">> {
     const { cfg, conn, payer, live } = this.d, env = this.d.env ?? {};
     if (!cfg.oracleAdapter) throw new Error("manifest names no oracleAdapter program");
-    const qcfg = this.quoteConfig();
+    const mktAcct = await conn.getAccountInfo(m.market, "confirmed");
+    if (!mktAcct) throw new Error(`market ${m.symbol}: account ${m.market.toBase58()} not found`);
+    const qcfg = this.quoteConfig(parseMarket(Buffer.from(mktAcct.data)).maxStaleness);
     let sources: SpotSource[], adapter: AdapterPushHook;
     const onError = (name: string, err: string, retryInMs: number) => this.log(`WARNING source ${name} failed: ${err} (retry in ${Math.round(retryInMs / 1000)}s)`);
     if (cfg.priceSource === "mock") {
@@ -109,13 +116,14 @@ export class LeanKeeper {
       adapter = new MockFeedHook({ conn, payer: this.d.feedKey ?? payer, adapterProgram: cfg.oracleAdapter, adapterCfg: m.adapterCfg!, percolator: cfg.percolator, market: m.market,
         feed: m.feedAccount!, feedId: m.feedId ?? "", price: () => targetPriceE6(file, m.symbol), log: this.log, ...(this.d.localAdminRpc ? { localAdminRpc: this.d.localAdminRpc } : {}) });
     } else {
+      ensureSpotPairs();
       const spotSymbol = m.symbol as keyof typeof SPOT_PAIRS;
       if (!(spotSymbol in SPOT_PAIRS)) throw new Error(`no Coinbase/Kraken cross-check pair for ${m.symbol} (vendored SPOT_PAIRS: ${Object.keys(SPOT_PAIRS).join(",")})`);
       const minFetchMs = Math.min(1_000, cfg.pricePollMs);
       const exchanges = [coinbaseSource({ onError, minFetchMs, symbol: spotSymbol }), krakenSource({ onError, minFetchMs, symbol: spotSymbol })];
       if (!m.feedId) throw new Error(`market ${m.symbol}: pyth mode needs pythOracle.markets.${m.symbol}.feedId in the manifest`);
       let src: PythCheckedSource | null = null;
-      const pusher = new PythAdapterPusher({ conn, payer, adapterProgram: cfg.oracleAdapter, adapterCfg: m.adapterCfg!, percolator: cfg.percolator, market: m.market, feedId: m.feedId,
+      const pusher = new PythAdapterPusher({ conn, payer, adapterProgram: cfg.oracleAdapter, adapterCfg: m.adapterCfg!, percolator: cfg.percolator, market: m.market, feedId: m.feedId, ...(pythShardFor(m) !== undefined ? { shardId: pythShardFor(m)! } : {}),
         source: { latest: () => src?.latest() ?? null }, reuseBps: 2, maxUpdateAgeMs: 8_000, log: this.log });
       const ac = await pusher.init();
       src = pythCheckedSource({ feedId: m.feedId, hermes: { apiKey: env.PYTH_KEY, url: env.HERMES_URL, timeoutMs: 4_000 }, exchanges, maxDisagreeBps: envNum(env, "PYTH_DISAGREE_BPS", DEFAULT_PYTH_DISAGREE_BPS, 1, 1_000),

@@ -29,6 +29,8 @@ export interface LeanMarketCfg {
   feedAccount: PublicKey | null;
   /** hex Pyth feed id */
   feedId: string | null;
+  /** Pyth push-oracle shard of feedAccount (manifest pythOracle.markets.SYM.shardId); null = derive (0 for sponsored feeds, else our shard 7) */
+  shardId: number | null;
 }
 
 /** FeedRelay mode-1 markets (manifest `feedRelay` or the file named by LEAN_RELAY_FILE): { program, markets: [{ name, symbol, cfg, market }] } */
@@ -97,6 +99,7 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
       adapterCfg: v.adapterCfg ? pk(v.adapterCfg, `markets.${sym}.adapterCfg`) : po?.adapterCfg ? pk(po.adapterCfg, `pythOracle.markets.${sym}.adapterCfg`) : null,
       feedAccount: po?.priceFeedAccount ? pk(po.priceFeedAccount, `pythOracle.markets.${sym}.priceFeedAccount`) : null,
       feedId: typeof po?.feedId === "string" ? po.feedId.replace(/^0x/, "") : null,
+      shardId: Number.isInteger(po?.shardId) && po.shardId >= 0 && po.shardId <= 0xffff ? po.shardId : null,
     });
   }
   if (!markets.length) throw new Error(`manifest has no market${want.length ? ` for LEAN_SYMBOLS=${want.join(",")}` : ""}`);
@@ -104,6 +107,7 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
   const priceSource = (env.LEAN_PRICE_SOURCE ?? "pyth").trim().toLowerCase();
   if (priceSource !== "pyth" && priceSource !== "mock") throw new Error(`LEAN_PRICE_SOURCE must be pyth | mock, got "${priceSource}"`);
   if (priceSource === "mock" && cluster === "mainnet") throw new Error("LEAN_PRICE_SOURCE=mock is a test fixture and is refused on mainnet");
+  if (priceSource === "mock" && manifest.feedRelay && cluster !== "local") throw new Error("LEAN_PRICE_SOURCE=mock with feedRelay markets is local-only: FeedRelay v3 refuses mock_pyth (979/981), use LEAN_PRICE_SOURCE=pyth on devnet");
   if (!["crank", "relay"].includes((env.LEAN_ROLE ?? "all").trim().toLowerCase())) for (const m of markets) if (!m.adapterCfg || !m.feedAccount) throw new Error(`market ${m.symbol}: the manifest names no oracle adapter config / price feed account (pythOracle.markets.${m.symbol})`);
 
   const role = (env.LEAN_ROLE ?? "all").trim().toLowerCase();
