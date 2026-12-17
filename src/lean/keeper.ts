@@ -20,6 +20,7 @@ import {
 import type { LeanKeeperConfig, LeanMarketCfg } from "./config.js";
 import { LeanLiquidator, type LeanHealthCode } from "./liquidation.js";
 import { RelayCranker } from "./relay.js";
+import { RiskControllerKeeper } from "./rc.js";
 import { adapterHeartbeatFraction, ensureSpotPairs, pythShardFor } from "./cadence.js";
 import { MockFeedHook, targetPriceE6, targetsFileSource } from "./mock-feed.js";
 
@@ -54,6 +55,8 @@ export class LeanKeeper {
   readonly liquidator: LeanLiquidator;
   /** FeedRelay mode-1 crank (price + premium funding); null when the manifest names no relay market or role = crank */
   readonly relay: RelayCranker | null = null;
+  /** RiskController v8 permissionless cranks (crank, drain, syncRec); null without manifest.riskController */
+  readonly rc: RiskControllerKeeper | null = null;
   readonly priceLoops: { symbol: string; keeper: Pick<QuoteKeeper, "run" | "health" | "stats" | "tick"> }[] = [];
   private readonly d: LeanKeeperDeps;
   private readonly log: (l: string) => void;
@@ -69,7 +72,12 @@ export class LeanKeeper {
       takeoverPortfolios: d.cfg.liqMode === "takeover" ? d.cfg.takeoverPortfolios : [], ownPortfolios: d.cfg.ownPortfolios, live: d.live, log: this.log, now: this.now,
       pollMs: d.cfg.pollMs, discoverMs: d.cfg.discoverMs, discovery: d.cfg.discovery, ...(d.cfg.snapshot ? { snapshot: d.cfg.snapshot } : {}),
     });
-    if (d.cfg.relay && d.cfg.role !== "crank") { // all | price | relay
+    if (d.cfg.rc && (d.cfg.role === "rc" || d.cfg.role === "all")) {
+      const env = d.env ?? {};
+      (this as { rc: RiskControllerKeeper | null }).rc = new RiskControllerKeeper({ conn: d.conn, payer: d.payer, program: d.cfg.rc.program, markets: d.cfg.rc.markets, live: d.live, log: this.log, now: this.now,
+        crankEveryMs: envNum(env, "LEAN_RC_CRANK_MS", 30_000, 1_000, 3_600_000), syncEveryMs: envNum(env, "LEAN_RC_SYNC_MS", 120_000, 5_000, 86_400_000), pollMs: envNum(env, "LEAN_RC_POLL_MS", 10_000, 500, 600_000) });
+    }
+    if (d.cfg.relay && d.cfg.role !== "crank" && d.cfg.role !== "rc") { // all | price | relay
       const env = d.env ?? {};
       (this as { relay: RelayCranker | null }).relay = new RelayCranker({
         conn: d.conn, payer: d.payer, ...(d.feedKey ? { feedKey: d.feedKey } : {}), percolator: d.cfg.percolator, markets: d.cfg.relay.markets.map((m) => ({ name: m.name, symbol: m.symbol, relayProgram: d.cfg.relay!.program, cfg: m.cfg, market: m.market })),
@@ -139,7 +147,7 @@ export class LeanKeeper {
   }
 
   async init(): Promise<void> {
-    if (this.d.cfg.role !== "price") await this.liquidator.init();
+    if (this.d.cfg.role !== "price" && this.d.cfg.role !== "rc") await this.liquidator.init();
     if (this.d.cfg.role === "all" || this.d.cfg.role === "price") for (const m of this.d.cfg.markets) this.priceLoops.push({ symbol: m.symbol, keeper: await this.buildPriceLoop(m) });
   }
 
@@ -156,13 +164,14 @@ export class LeanKeeper {
     })();
     await Promise.all([
       ...this.priceLoops.map((p) => guarded(`price:${p.symbol}`, () => p.keeper.run(signal, () => onTick?.()))),
-      ...(this.d.cfg.role === "price" ? [] : [guarded("crank", () => this.liquidator.run(signal, onTick))]),
+      ...(this.d.cfg.role === "price" || this.d.cfg.role === "rc" ? [] : [guarded("crank", () => this.liquidator.run(signal, onTick))]),
       ...(this.relay ? [guarded("relay", () => this.relay!.run(signal, onTick))] : []),
+      ...(this.rc ? [guarded("rc", () => this.rc!.run(signal, onTick))] : []),
     ]);
   }
 
   /** Aggregate health JSON (no secrets). `code` = the worst of the loops. */
-  health(): { code: LeanHealthCode; name: string; cluster: string; live: boolean; uptimeSec: number; markets: Record<string, unknown>; crank: unknown; relay: unknown; reasons: string[] } {
+  health(): { code: LeanHealthCode; name: string; cluster: string; live: boolean; uptimeSec: number; markets: Record<string, unknown>; crank: unknown; relay: unknown; rc: unknown; reasons: string[] } {
     const reasons: string[] = [];
     let code: LeanHealthCode = 0;
     const markets: Record<string, unknown> = {};
@@ -172,7 +181,7 @@ export class LeanKeeper {
       if (h.code > code) code = h.code as LeanHealthCode;
       if (h.code > 0) reasons.push(`${p.symbol} price loop code ${h.code}`);
     }
-    const ch = this.d.cfg.role === "price" ? { code: 0 as LeanHealthCode, reasons: [] as string[] } : this.liquidator.health(this.d.cfg.pollMs);
+    const ch = this.d.cfg.role === "price" || this.d.cfg.role === "rc" ? { code: 0 as LeanHealthCode, reasons: [] as string[] } : this.liquidator.health(this.d.cfg.pollMs);
     if (ch.code > code) code = ch.code;
     reasons.push(...ch.reasons);
     let relayHealth: unknown = null;
@@ -182,7 +191,14 @@ export class LeanKeeper {
       reasons.push(...rh.reasons);
       relayHealth = { ...this.relay.stats, fundE6Sent: this.relay.stats.fundE6Sent.toString(), health: rh };
     }
-    return { code, name: this.d.cfg.name, cluster: this.d.cfg.cluster, live: this.d.live, uptimeSec: this.startedMs ? Math.round((this.now() - this.startedMs) / 1000) : 0, markets, crank: { ...this.liquidator.stats, health: ch }, relay: relayHealth, reasons };
+    let rcHealth: unknown = null;
+    if (this.rc) {
+      const rh = this.rc.health(10_000);
+      if (rh.code > code) code = rh.code;
+      reasons.push(...rh.reasons);
+      rcHealth = { ...this.rc.stats, health: rh };
+    }
+    return { code, name: this.d.cfg.name, cluster: this.d.cfg.cluster, live: this.d.live, uptimeSec: this.startedMs ? Math.round((this.now() - this.startedMs) / 1000) : 0, markets, crank: { ...this.liquidator.stats, health: ch }, relay: relayHealth, rc: rcHealth, reasons };
   }
 }
 

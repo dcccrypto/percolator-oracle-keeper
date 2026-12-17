@@ -9,6 +9,7 @@
  *   LEAN_MANIFEST (required)  LEAN_CLUSTER  LEAN_SYMBOLS  LEAN_PRICE_SOURCE=pyth|mock  LEAN_TARGETS_FILE (mock)
  *   LEAN_RPC_URL (required)   LEAN_RPC_FALLBACKS  LEAN_KEYPAIR (required: liquidator / fee payer / takeover owner)
  *   LEAN_FEED_KEYPAIR (mock: signs the mock_pyth write; default LEAN_KEYPAIR)  LEAN_LOCAL_ADMIN_RPC (local mock: cheatcode URL)
+ *   LEAN_RC_FILE (RiskController v8 markets: {"program","markets":[{"name","cfg"}]}; LEAN_ROLE=rc runs only that loop; LEAN_RC_CRANK_MS, LEAN_RC_SYNC_MS, LEAN_RC_POLL_MS),
  *   LEAN_RELAY_FILE (FeedRelay mode-1 markets: {"program","markets":[{"name","symbol","cfg","market"}]}; LEAN_RELAY_POLL_MS, LEAN_RELAY_FUND_MS, LEAN_RELAY_TARGETS_FILE = mock prices of the relay markets, default LEAN_TARGETS_FILE)
  *   LEAN_HEALTH_FILE (absolute path, JSON snapshot every LEAN_HEALTH_MS = 5000)
  * MAINNET: refused unless CONFIRM_MAINNET=yes AND --live; this branch is for local / devnet.
@@ -32,6 +33,7 @@ async function main() {
   const env = process.env, live = process.argv.includes("--live") || env.LEAN_LIVE === "1";
   const manifest = JSON.parse(fs.readFileSync(need("LEAN_MANIFEST"), "utf8"));
   if (env.LEAN_RELAY_FILE?.trim()) manifest.feedRelay = JSON.parse(fs.readFileSync(env.LEAN_RELAY_FILE.trim(), "utf8"));
+  if (env.LEAN_RC_FILE?.trim()) manifest.riskController = JSON.parse(fs.readFileSync(env.LEAN_RC_FILE.trim(), "utf8"));
   const cfg = loadLeanConfig(manifest, env);
   if (cfg.cluster === "mainnet" && !(live && env.CONFIRM_MAINNET === "yes")) throw new Error("mainnet needs --live and CONFIRM_MAINNET=yes; this keeper is for local / devnet");
   txDefaults.pollMs = Number(env.LEAN_CONFIRM_POLL_MS ?? (cfg.cluster === "local" ? 400 : 1_500));

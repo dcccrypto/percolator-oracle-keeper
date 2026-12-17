@@ -9,7 +9,7 @@
  *   LEAN_SYMBOLS             comma list restricting the manifest's markets
  *   LEAN_PRICE_SOURCE        pyth | mock              (default pyth; mock = test/devnet feed writer, refused on mainnet)
  *   LEAN_LIQ_MODE            takeover | bankrupt-only (default takeover when the manifest names a takeover portfolio)
- *   LEAN_ROLE                all | price | crank | relay (relay = the FeedRelay markets only: their crank + liquidation; default all; price = oracle pushes only, crank = refresh/liquidate only: two
+ *   LEAN_ROLE                all | price | crank | relay | rc (rc = the RiskController permissionless cranks only, needs manifest.riskController or LEAN_RC_FILE; relay = the FeedRelay markets only: their crank + liquidation; default all; price = oracle pushes only, crank = refresh/liquidate only: two
  *                            independent processes, as the v2.2 keeper's KEEPER_ROLE=pusher)
  *   LEAN_POLL_MS             liquidation/refresh tick interval (default 2000)
  *   LEAN_PRICE_POLL_MS       price tick interval per market (default 1000)
@@ -19,7 +19,7 @@ import { PublicKey } from "@solana/web3.js";
 
 export type LeanCluster = "local" | "devnet" | "mainnet";
 export type LeanPriceSource = "pyth" | "mock";
-export type LeanRole = "all" | "price" | "crank" | "relay";
+export type LeanRole = "all" | "price" | "crank" | "relay" | "rc";
 
 export interface LeanMarketCfg {
   symbol: string;
@@ -35,6 +35,9 @@ export interface LeanMarketCfg {
 
 /** FeedRelay mode-1 markets (manifest `feedRelay` or the file named by LEAN_RELAY_FILE): { program, markets: [{ name, symbol, cfg, market }] } */
 export interface LeanRelayCfg { program: PublicKey; markets: { name: string; symbol: string; cfg: PublicKey; market: PublicKey }[] }
+
+/** RiskController v8 markets (manifest `riskController` or the file named by LEAN_RC_FILE): { program, markets: [{ name, cfg }] }; the rest is read from the RiskCfg */
+export interface LeanRcCfg { program: PublicKey; markets: { name: string; cfg: PublicKey }[] }
 
 export interface LeanKeeperConfig {
   cluster: LeanCluster;
@@ -58,6 +61,7 @@ export interface LeanKeeperConfig {
   /** keeper identity in logs / health */
   name: string;
   relay: LeanRelayCfg | null;
+  rc: LeanRcCfg | null;
 }
 
 function envNum(env: Readonly<Record<string, string | undefined>>, name: string, def: number, min: number, max: number): number {
@@ -108,12 +112,13 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
   if (priceSource !== "pyth" && priceSource !== "mock") throw new Error(`LEAN_PRICE_SOURCE must be pyth | mock, got "${priceSource}"`);
   if (priceSource === "mock" && cluster === "mainnet") throw new Error("LEAN_PRICE_SOURCE=mock is a test fixture and is refused on mainnet");
   if (priceSource === "mock" && manifest.feedRelay && cluster !== "local") throw new Error("LEAN_PRICE_SOURCE=mock with feedRelay markets is local-only: FeedRelay v3 refuses mock_pyth (979/981), use LEAN_PRICE_SOURCE=pyth on devnet");
-  if (!["crank", "relay"].includes((env.LEAN_ROLE ?? "all").trim().toLowerCase())) for (const m of markets) if (!m.adapterCfg || !m.feedAccount) throw new Error(`market ${m.symbol}: the manifest names no oracle adapter config / price feed account (pythOracle.markets.${m.symbol})`);
+  if (!["crank", "relay", "rc"].includes((env.LEAN_ROLE ?? "all").trim().toLowerCase())) for (const m of markets) if (!m.adapterCfg || !m.feedAccount) throw new Error(`market ${m.symbol}: the manifest names no oracle adapter config / price feed account (pythOracle.markets.${m.symbol})`);
 
   const role = (env.LEAN_ROLE ?? "all").trim().toLowerCase();
-  if (role !== "all" && role !== "price" && role !== "crank" && role !== "relay") throw new Error(`LEAN_ROLE must be all | price | crank | relay, got "${role}"`);
+  if (role !== "all" && role !== "price" && role !== "crank" && role !== "relay" && role !== "rc") throw new Error(`LEAN_ROLE must be all | price | crank | relay | rc, got "${role}"`);
   if (role === "relay" && !manifest.feedRelay) throw new Error("LEAN_ROLE=relay needs manifest.feedRelay (or LEAN_RELAY_FILE)");
 
+  if (role === "rc" && !manifest.riskController) throw new Error("LEAN_ROLE=rc needs manifest.riskController (or LEAN_RC_FILE)");
   const liqEnv = [env.LIQ_PORTFOLIO, env.LIQ_PORTFOLIO_LONG, env.LIQ_PORTFOLIO_SHORT].filter((x): x is string => !!x && x.trim() !== "");
   const lp = manifest.liquidator?.portfolios ?? {};
   const liqMani = [lp.shared, lp.long, lp.short].filter((x): x is string => typeof x === "string" && x.length > 0);
@@ -138,6 +143,13 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
     for (const x of relay.markets) if (!x.symbol) throw new Error(`feedRelay market ${x.name}: no symbol`);
   }
 
+  let rc: LeanRcCfg | null = null;
+  if (manifest.riskController) {
+    const x = manifest.riskController, rm = Array.isArray(x.markets) ? x.markets : [];
+    if (!rm.length) throw new Error("manifest.riskController names no markets");
+    rc = { program: pk(x.program, "riskController.program"), markets: rm.map((y: any, i: number) => ({ name: typeof y?.name === "string" && y.name ? y.name : `rc${i}`, cfg: pk(y?.cfg, `riskController.markets[${i}].cfg`) })) };
+  }
+
   return {
     cluster, percolator, dex,
     oracleAdapter: manifest.oracleAdapter ? pk(manifest.oracleAdapter, "oracleAdapter") : null,
@@ -154,5 +166,6 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
     snapshot: (env.LEAN_SNAPSHOT ?? "").trim().toLowerCase() === "active" ? "active" : (env.LEAN_SNAPSHOT ?? "").trim().toLowerCase() === "full" ? "full" : null,
     name: env.LEAN_KEEPER_NAME?.trim() || "lean-keeper",
     relay,
+    rc,
   };
 }
