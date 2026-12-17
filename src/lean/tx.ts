@@ -52,20 +52,23 @@ const programs = new Map<string, CompanionName>();
 export function registerCompanionPrograms(m: Partial<Record<CompanionName, { toBase58(): string }>>): void {
   for (const [n, k] of Object.entries(m) as [CompanionName, { toBase58(): string } | undefined][]) if (k) programs.set(k.toBase58(), n);
 }
-/** the program id that failed with a custom error, from "Program <id> failed: custom program error: 0x.." in the logs / message */
-export function failingProgramOf(e: unknown, logs?: readonly string[]): string | null {
+/**
+ * the program that raised a custom error, from "Program <id> failed: custom program error: 0x.." in the logs / message. A CPI chain logs the origin first and every caller
+ * after it with the same code, so the origin is the FIRST failure line that carries the transaction's code (default: `customCode(e)`); with no such line, the last one.
+ */
+export function failingProgramOf(e: unknown, logs?: readonly string[], code: number | null = customCode(e)): string | null {
   const parts: string[] = [...(logs ?? [])];
   if (e && typeof e === "object") { const o = e as { message?: unknown; logs?: unknown }; if (Array.isArray(o.logs)) parts.push(...o.logs.map(String)); if (typeof o.message === "string") parts.push(o.message); }
   else if (typeof e === "string") parts.push(e);
-  let found: string | null = null;
-  for (const m of parts.join("\n").matchAll(/Program (\w{32,44}) failed: custom program error: 0x[0-9a-f]+/gi)) found = m[1];
-  return found;
+  const fails = [...parts.join("\n").matchAll(/Program (\w{32,44}) failed: custom program error: 0x([0-9a-f]+)/gi)].map((m) => ({ id: m[1], code: parseInt(m[2], 16) }));
+  if (fails.length === 0) return null;
+  return (code === null ? undefined : fails.find((f) => f.code === code))?.id ?? fails[fails.length - 1].id;
 }
 /** "123 stalePortfolioLeg" for a core error, "980 feedRelay.notUpgradeAuth" for a companion error (by the failing program), else the first 160 characters of the (masked) text. */
 export function errLabel(e: unknown, logs?: readonly string[]): string {
   const c = customCode(e);
   if (c === null) return errText(e).replace(/\s+/g, " ").slice(0, 160);
-  const pid = failingProgramOf(e, logs), ce = describeCompanionError(c, (pid ? programs.get(pid) : undefined));
+  const pid = failingProgramOf(e, logs, c), ce = describeCompanionError(c, (pid ? programs.get(pid) : undefined));
   return ce ? `${c} ${ce.companion ? `${ce.companion}.${ce.name}` : ce.name}` : `${c} ${leanErrorName(c)}`;
 }
 

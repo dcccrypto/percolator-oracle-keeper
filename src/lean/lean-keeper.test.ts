@@ -301,3 +301,14 @@ test("errLabel names the companion error of the program that failed, taken from 
   assert.match(errLabel(new Error('{"InstructionError":[1,{"Custom":980}]}')), /ambiguous/);
   assert.match(errLabel(new Error('{"InstructionError":[1,{"Custom":1029}]}')), /riskController\.oiLock/);
 });
+test("errLabel: a CPI chain logs the origin first and every caller after it with the same code: the origin is the failing program", () => {
+  const relay = Keypair.generate().publicKey, cust = Keypair.generate().publicKey;
+  registerCompanionPrograms({ feedRelay: relay, positionCustody: cust });
+  const logs = [`Program ${cust.toBase58()} invoke [1]`, `Program ${relay.toBase58()} invoke [2]`, `Program ${relay.toBase58()} failed: custom program error: 0x3d4`, `Program ${cust.toBase58()} failed: custom program error: 0x3d4`];
+  const e = Object.assign(new Error('{"InstructionError":[1,{"Custom":980}]}'), { logs });
+  assert.equal(failingProgramOf(e), relay.toBase58());
+  assert.match(errLabel(e), /^980 feedRelay\.notUpgradeAuth/);
+  // a caller that returns its own code after an inner failure (0x6b = 107) is named for the code it returned (0x3d4 = 980 here)
+  const own = Object.assign(new Error('{"InstructionError":[1,{"Custom":980}]}'), { logs: [`Program ${relay.toBase58()} failed: custom program error: 0x6b`, `Program ${cust.toBase58()} failed: custom program error: 0x3d4`] });
+  assert.equal(failingProgramOf(own), cust.toBase58());
+});
