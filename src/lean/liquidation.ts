@@ -1,0 +1,403 @@
+/**
+ * lean/liquidation.ts — the Lean keeper's crank side: liquidations (mode 1 solvent takeover, mode 0 bankrupt), RefreshLeg
+ * cranks of losing legs, and stale-oracle reporting. One instance serves every market of the manifest.
+ *
+ * WHAT IS REUSED: the arithmetic and the policy are Toly's, byte-identical (vendor/percolator-cli/lean/liquidator.ts:
+ * exact port of the program's settlement, `planTick`, `planTakeoverSlice`) and so are the instruction builders. This file is
+ * the I/O around them (discovery, snapshot, simulate-then-send, backoff, health), written against our RPC layer.
+ *
+ * WHY A KEEPER IS MANDATORY (docs: PRODUCT.md): a bankrupt liquidation pays the liquidator 0 (TL:259-263), so nobody has
+ * a profit motive to do mode 0; a market whose oracle is not cranked for `maxStaleness` slots (<= 9000, about 1 h) can be
+ * wound down by anyone (Op 14), and while it is stale only mode-1 reduces work.
+ *
+ * NOT DONE HERE (out of this PR's scope, see RESULT.md): unloading a taken-over slice to an AMM, capital recycling /
+ * top-ups, ClearDeadLeg / wind-down completion. A taken-over slice stays in the takeover portfolio; while one is held on
+ * a market the keeper takes no further slice there (health alarm HOLDING) — the same default as Toly's
+ * TAKEOVER_WHEN_STUCK=stop.
+ */
+import { ComputeBudgetProgram, Connection, Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import {
+  DEFAULT_LIQUIDATOR_POLICY, MAGIC, MARKET_SIZE, MAX_LEGS, PORTFOLIO_SIZE, SIDE, STATUS, appendLegMarkets, deriveDexVault, errText, evaluatePortfolio, liquidate,
+  marketState, parseDex, planTakeoverSlice, planTick, portfolioDexFilters, portfolioLegFilters, portfolioState, refreshLeg, refreshLegProbe,
+  type LegEval, type LiquidatorPolicy, type MktState, type PflState, type PlannedLiquidation, type PlannedRefresh, type TakeoverSlicePlan, type VaultAccounts,
+} from "./vendor/percolator-cli/lean/index.js";
+import { errLabel, sendIxs, simulateIxs, sleep } from "./tx.js";
+
+export interface LeanLiquidatorOptions {
+  conn: Connection;
+  percolator: PublicKey;
+  dex: PublicKey;
+  /** markets served (manifest) */
+  targets: { symbol: string; key: PublicKey }[];
+  /** the liquidator key: fee payer, takeover-portfolio owner, receiver of the liquidation fee */
+  payer: Keypair;
+  takeoverPortfolios: PublicKey[];
+  ownPortfolios?: string[];
+  /** false = plans are simulated and logged, nothing is sent */
+  live: boolean;
+  log?: (line: string) => void;
+  now?: () => number;
+  policy?: Partial<LiquidatorPolicy>;
+  cuLimit?: number;
+  /** tick interval of run() (default 2000 ms) */
+  pollMs?: number;
+  refreshBatch?: number;
+  discoverMs?: number;
+  /** `legs` (one filtered getProgramAccounts per market x leg slot; precise) or `dex` (one scan of the dex's portfolios; fewer calls, for a rate-limited public endpoint) */
+  discovery?: "legs" | "dex";
+  /** `active` (default with discovery=dex): between discoveries read only the portfolios that had an open leg at the last full read (+ liquidator, payer, markets): ONE getMultipleAccounts per tick, slot from its context. `full`: read every discovered portfolio each tick. */
+  snapshot?: "full" | "active";
+  /** slice a takeover when the whole leg does not fit (Toly default on) */
+  slice?: boolean;
+  safetyBps?: bigint;
+}
+
+export interface LiquidatorStats {
+  ticks: number; tickErrors: number; consecutiveErrors: number;
+  portfolios: number; legs: number; atRisk: number;
+  liquidations: { mode0: number; mode1: number; failed: number };
+  refreshLegs: number; refreshTxs: number; refreshFailed: number;
+  unserved: number; held: number; staleMarkets: number; lastOkMs: number | null; lastSlot: string | null;
+}
+
+export type LeanHealthCode = 0 | 1 | 2 | 3;
+interface Snapshot { slot: bigint; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[]; solLamports: bigint | null }
+
+const U = (x: bigint) => `${x < 0n ? "-" : ""}${(x < 0n ? -x : x) / 1_000_000n}.${((x < 0n ? -x : x) % 1_000_000n).toString().padStart(6, "0")}`;
+const sideName = (s: number) => (s === SIDE.LONG ? "long" : s === SIDE.SHORT ? "short" : "flat");
+const short = (k: string) => `${k.slice(0, 6)}…`;
+
+export class LeanLiquidator {
+  readonly stats: LiquidatorStats = {
+    ticks: 0, tickErrors: 0, consecutiveErrors: 0, portfolios: 0, legs: 0, atRisk: 0, liquidations: { mode0: 0, mode1: 0, failed: 0 },
+    refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, unserved: 0, held: 0, staleMarkets: 0, lastOkMs: null, lastSlot: null,
+  };
+  /** market symbol -> why the oracle is not fresh (empty while fresh); read by the orchestrator's health */
+  readonly staleAlarms = new Map<string, string>();
+  readonly policy: LiquidatorPolicy;
+  private readonly o: LeanLiquidatorOptions;
+  private readonly log: (l: string) => void;
+  private readonly now: () => number;
+  private readonly targetSet: Set<string>;
+  private readonly symOf: Map<string, string>;
+  private readonly known = new Map<string, PublicKey>();
+  private lastDiscoverMs = 0;
+  /** portfolios that had an open leg on a served market at the last full read (the `active` snapshot reads only these) */
+  private activeKeys: Set<string> | null = null;
+  private readonly backoff = new Map<string, { fails: number; untilMs: number; why: string }>();
+  private readonly said = new Map<string, { sig: string; atMs: number }>();
+  private readonly held = new Map<string, string>();
+  private vault: VaultAccounts | null = null;
+  private feeAta: PublicKey | null = null;
+  private ataReady = false;
+  private nonce = 0;
+
+  constructor(o: LeanLiquidatorOptions) {
+    this.o = o;
+    this.log = o.log ?? ((l) => console.log(l));
+    this.now = o.now ?? Date.now;
+    this.targetSet = new Set(o.targets.map((t) => t.key.toBase58()));
+    this.symOf = new Map(o.targets.map((t) => [t.key.toBase58(), t.symbol]));
+    this.policy = {
+      ...DEFAULT_LIQUIDATOR_POLICY, takeover: o.takeoverPortfolios.length > 0,
+      exclude: new Set(o.takeoverPortfolios.map((k) => k.toBase58())), ownPortfolios: new Set(o.ownPortfolios ?? []), ...(o.policy ?? {}),
+    };
+  }
+
+  private sym(k: string) { return this.symOf.get(k) ?? short(k); }
+  private sayOnce(key: string, line: string, everyMs = 120_000, sig = line) {
+    const p = this.said.get(key), t = this.now();
+    if (p && p.sig === sig && t - p.atMs < everyMs) return;
+    this.said.set(key, { sig, atMs: t });
+    this.log(line);
+  }
+  private blocked(k: string) { const b = this.backoff.get(k); return b !== undefined && b.untilMs > this.now(); }
+  private fail(k: string, why: string, baseMs = 15_000, capMs = 600_000) {
+    const b = this.backoff.get(k) ?? { fails: 0, untilMs: 0, why };
+    b.fails++; b.why = why; b.untilMs = this.now() + Math.min(capMs, baseMs * 2 ** (b.fails - 1));
+    this.backoff.set(k, b);
+  }
+
+  /** Read the dex once: quote mint, vault accounts, fee token account. Idempotent; call before the first tick. */
+  async init(): Promise<void> {
+    const { conn, percolator: P, dex } = this.o;
+    const dexInfo = await conn.getAccountInfo(dex, "confirmed");
+    if (!dexInfo || !dexInfo.owner.equals(P)) throw new Error(`dex ${dex.toBase58()} is not an account of program ${P.toBase58()}`);
+    const dexState = parseDex(Buffer.from(dexInfo.data));
+    const mintInfo = await conn.getAccountInfo(dexState.quoteMint, "confirmed");
+    if (!mintInfo) throw new Error(`quote mint ${dexState.quoteMint.toBase58()} not found`);
+    this.vault = { dex, mint: dexState.quoteMint, vault: deriveDexVault(P, dex)[0], tokenProgram: mintInfo.owner };
+    this.feeAta = getAssociatedTokenAddressSync(dexState.quoteMint, this.o.payer.publicKey, false, mintInfo.owner);
+    this.ataReady = (await conn.getAccountInfo(this.feeAta, "confirmed")) !== null;
+    if (!this.ataReady && this.o.live) {
+      const ix = createAssociatedTokenAccountIdempotentInstruction(this.o.payer.publicKey, this.feeAta, this.o.payer.publicKey, dexState.quoteMint, mintInfo.owner);
+      await sendIxs(conn, this.o.payer, [ix], 60_000);
+      this.ataReady = true;
+      this.log(`created the liquidator's fee token account ${this.feeAta.toBase58()}`);
+    }
+    this.log(`liquidator ${this.o.live ? "LIVE" : "DRY (nothing is sent)"}: program ${P.toBase58()} dex ${dex.toBase58()} markets ${this.o.targets.map((t) => `${t.symbol}=${t.key.toBase58()}`).join(" ")} payer ${this.o.payer.publicKey.toBase58()} takeover ${this.o.takeoverPortfolios.map((k) => short(k.toBase58())).join("/") || "none (mode 0 for bankrupt legs only)"}`);
+  }
+
+  private async discover(): Promise<void> {
+    const { conn, percolator: P, dex, targets } = this.o;
+    const found = new Map<string, PublicKey>();
+    const add = (rows: readonly { pubkey: PublicKey }[]) => { for (const r of rows) found.set(r.pubkey.toBase58(), r.pubkey); };
+    const slim = { commitment: "confirmed" as const, dataSlice: { offset: 0, length: 0 } };
+    let how = this.o.discovery ?? "legs";
+    try {
+      if (how === "dex") throw new Error("configured: dex scan");
+      const jobs: Promise<void>[] = [];
+      for (const t of targets) for (let s = 0; s < MAX_LEGS; s++) jobs.push(conn.getProgramAccounts(P, { ...slim, filters: portfolioLegFilters(t.key, s) }).then(add));
+      await Promise.all(jobs);
+    } catch (e) {
+      how = "dex"; found.clear();
+      if (this.o.discovery !== "dex") this.log(`WARNING discovery by leg market failed (${errText(e).slice(0, 120)}): scanning every portfolio of the dex`);
+      add(await conn.getProgramAccounts(P, { ...slim, filters: portfolioDexFilters(dex) }));
+    }
+    const before = this.known.size;
+    for (const [k, v] of found) this.known.set(k, v);
+    for (const k of [...this.known.keys()]) if (!found.has(k)) this.known.delete(k);
+    this.lastDiscoverMs = this.now();
+    if (this.known.size !== before) this.log(`discovery (${how}): ${this.known.size} portfolio(s) with a leg slot on ${targets.map((t) => t.symbol).join("/")}`);
+  }
+
+  private async getMany(keys: PublicKey[]): Promise<{ accts: ({ data: Buffer; owner: PublicKey; lamports: number } | null)[]; slot: bigint | null }> {
+    const out: ({ data: Buffer; owner: PublicKey; lamports: number } | null)[] = [];
+    let slot: bigint | null = null;
+    for (let i = 0; i < keys.length; i += 100) {
+      const part = await this.o.conn.getMultipleAccountsInfoAndContext(keys.slice(i, i + 100), "confirmed");
+      if (slot === null) slot = BigInt(part.context.slot);
+      for (const a of part.value) out.push(a ? { data: Buffer.from(a.data), owner: a.owner, lamports: a.lamports } : null);
+    }
+    return { accts: out, slot };
+  }
+  private isPfl(a: { data: Buffer; owner: PublicKey } | null) { return !!a && a.owner.equals(this.o.percolator) && a.data.length === PORTFOLIO_SIZE && a.data.readUInt32LE(0) === MAGIC.PORTFOLIO; }
+  private isMkt(a: { data: Buffer; owner: PublicKey } | null) { return !!a && a.owner.equals(this.o.percolator) && a.data.length === MARKET_SIZE && a.data.readUInt32LE(0) === MAGIC.MARKET; }
+
+  private async snapshot(): Promise<Snapshot> {
+    const { conn, targets, dex } = this.o;
+    let full = this.now() - this.lastDiscoverMs >= (this.o.discoverMs ?? 30_000);
+    if (full) await this.discover();
+    const activeMode = (this.o.snapshot ?? (this.o.discovery === "dex" ? "active" : "full")) === "active";
+    if (!activeMode || this.activeKeys === null) full = true;
+    const keys = [...this.known.values()].filter((k) => full || this.activeKeys!.has(k.toBase58())), liq = this.o.takeoverPortfolios;
+    const tkeys = targets.map((t) => t.key);
+    // ONE call: portfolios, liquidator portfolios, payer, served markets (the slot is the call's context slot)
+    const { accts: all, slot: ctxSlot } = await this.getMany([...keys, ...liq, this.o.payer.publicKey, ...tkeys]);
+    const accts = all.slice(0, keys.length + liq.length + 1), tacc = all.slice(keys.length + liq.length + 1);
+    const slot = ctxSlot ?? BigInt(await conn.getSlot("confirmed"));
+    const pfls: PflState[] = [], liqPfls: PflState[] = [];
+    keys.forEach((k, i) => { const a = accts[i]; if (this.isPfl(a)) { const p = portfolioState(k, a!.data); if (p.dex === dex.toBase58()) pfls.push(p); } });
+    liq.forEach((k, i) => { const a = accts[keys.length + i]; if (this.isPfl(a)) liqPfls.push(portfolioState(k, a!.data)); });
+    const solLamports = BigInt(accts[keys.length + liq.length]?.lamports ?? 0);
+    const markets = new Map<string, MktState>();
+    tkeys.forEach((k, i) => { if (this.isMkt(tacc[i])) markets.set(k.toBase58(), marketState(k, tacc[i]!.data)); });
+    // markets named by a leg of a portfolio that has a leg on a served market (its siblings are refreshed with it) but not served itself: one more read.
+    // Portfolios with legs on other markets only are never evaluated, so their markets are not read.
+    const served = new Set(tkeys.map((k) => k.toBase58()));
+    const hasServedLeg = (p: PflState) => p.legs.some((l) => l.side !== SIDE.FLAT && l.rawBasis > 0n && served.has(l.market));
+    const extra = new Map<string, PublicKey>();
+    for (const p of [...pfls.filter(hasServedLeg), ...liqPfls]) for (const l of p.legs) if (l.side !== SIDE.FLAT && !markets.has(l.market) && !extra.has(l.market)) extra.set(l.market, new PublicKey(l.market));
+    if (extra.size) { const ek = [...extra.values()], { accts: ea } = await this.getMany(ek); ek.forEach((k, i) => { if (this.isMkt(ea[i])) markets.set(k.toBase58(), marketState(k, ea[i]!.data)); }); }
+    for (const t of targets) if (!markets.has(t.key.toBase58())) throw new Error(`market ${t.symbol} ${t.key.toBase58()} is not a Market account of the program`);
+    if (full) this.activeKeys = new Set(pfls.filter(hasServedLeg).map((p) => p.key));
+    return { slot, pfls, markets, liqPfls, solLamports };
+  }
+
+  private liquidationIxs(e: LegEval, mode: 0 | 1, liqPfl: PflState | null, reqQty: bigint): TransactionInstruction[] {
+    const { percolator: P, dex, payer } = this.o, V = this.vault!;
+    const market = new PublicKey(e.market), portfolio = new PublicKey(e.portfolio);
+    const ixs: TransactionInstruction[] = [], trailing: PublicKey[] = [];
+    for (const s of e.siblings) {
+      const a = { dex, market: new PublicKey(s.market), portfolio };
+      ixs.push(s.kind === "probe" ? refreshLegProbe(P, a) : refreshLeg(P, a));
+      trailing.push(a.market);
+    }
+    if (mode === 1 && liqPfl) {
+      for (const l of liqPfl.legs) {
+        if (l.side === SIDE.FLAT || l.market === e.market) continue;
+        ixs.push(refreshLeg(P, { dex, market: new PublicKey(l.market), portfolio: new PublicKey(liqPfl.key) }));
+        trailing.push(new PublicKey(l.market));
+      }
+    }
+    const liq = liquidate(P, V, { market, portfolio, liquidatorToken: this.feeAta!, mode, reqQty, ...(mode === 1 ? { liqPortfolio: new PublicKey(liqPfl!.key), liqOwner: payer.publicKey } : {}) });
+    ixs.push(appendLegMarkets(liq, trailing));
+    return ixs;
+  }
+
+  private pickTakeover(e: LegEval, snap: Snapshot): { pfl: PflState | null; plan: TakeoverSlicePlan | null; problem: string | null } {
+    if (!snap.liqPfls.length) return { pfl: null, plan: null, problem: this.o.takeoverPortfolios.length ? "no configured takeover portfolio is a Portfolio of this dex" : "no takeover portfolio is configured" };
+    const victim = snap.pfls.find((p) => p.key === e.portfolio);
+    if (!victim) return { pfl: null, plan: null, problem: "the victim portfolio is not in this tick's snapshot" };
+    const probs: string[] = [];
+    let best: { pfl: PflState; plan: TakeoverSlicePlan } | null = null;
+    for (const p of snap.liqPfls) {
+      if (p.owner !== this.o.payer.publicKey.toBase58()) { probs.push(`${short(p.key)}: not owned by the liquidator key`); continue; }
+      const held = this.held.get(`${p.key}:${e.market}`);
+      if (held) { probs.push(`${short(p.key)}: holds a slice on ${this.sym(e.market)} (${held}) — no further slice there`); continue; }
+      const plan = planTakeoverSlice(victim, e.legIndex, snap.markets, p, snap.slot + 1n, { slice: this.o.slice ?? true, safetyBps: this.o.safetyBps ?? 100n });
+      if (!plan.feasible) { probs.push(`${short(p.key)}: ${plan.reason} — ${plan.detail}`); continue; }
+      if (!best || plan.rawClose > best.plan.rawClose) best = { pfl: p, plan };
+    }
+    return best ? { ...best, problem: null } : { pfl: null, plan: null, problem: probs.join("; ") };
+  }
+
+  private async doLiquidation(x: PlannedLiquidation, snap: Snapshot): Promise<0 | 1 | null> {
+    const { conn, payer, live } = this.o, e = x.eval, cu = this.o.cuLimit ?? 400_000;
+    const key = `liq:${e.portfolio}:${e.legIndex}`;
+    const what = `${this.sym(e.market)} ${sideName(e.side)} ${e.rawBasis} of ${e.portfolio} (notional $${U(e.notional)}, eq $${U(e.liq.eq)} vs MM $${U(e.liq.mm)}, bad debt $${U(e.liq.settle.badDebt)})`;
+    if (this.blocked(key)) { this.sayOnce(key, `BLOCKED liquidation of ${what}: backing off after ${this.backoff.get(key)!.fails} failure(s): ${this.backoff.get(key)!.why}`); return null; }
+    const mode = x.decision.mode;
+    let liqPfl: PflState | null = null, slice: TakeoverSlicePlan | null = null;
+    if (mode === 1) {
+      const pick = this.pickTakeover(e, snap);
+      liqPfl = pick.pfl; slice = pick.plan;
+      if (pick.problem) {
+        this.stats.unserved++;
+        this.sayOnce(key, `ALARM UNSERVED at-risk leg ${what}: takeover impossible (${pick.problem}); there is no mode-0 liquidation of a solvent leg`, 120_000, pick.problem.replace(/\d+/g, "#"));
+        return null;
+      }
+    }
+    const reqQty = mode === 1 && slice ? slice.reqQty : 0n;
+    const plan = `LIQUIDATE mode ${mode} [${x.decision.reason}] ${what}${mode === 1 && slice && !slice.full ? ` [SLICE ${slice.rawClose} of ${e.rawBasis}]` : ""}`;
+    const ixs = this.liquidationIxs(e, mode, liqPfl, reqQty);
+    const sim = await simulateIxs(conn, payer, ixs, cu + this.bump());
+    if (sim.err) {
+      this.fail(key, sim.err.slice(0, 120), mode === 1 ? 1_000 : 15_000, mode === 1 ? 8_000 : 600_000);
+      this.stats.liquidations.failed++;
+      this.log(`FAILED (simulation) ${plan}: ${sim.err.slice(0, 200)} | ${sim.logs.slice(-3).join(" | ").slice(0, 300)}`);
+      return null;
+    }
+    if (!live) { this.log(`DRY would ${plan} (simulation OK)`); return null; }
+    try {
+      const sig = await sendIxs(conn, payer, ixs, cu + this.bump());
+      this.backoff.delete(key);
+      if (mode === 1) {
+        this.stats.liquidations.mode1++;
+        if (liqPfl) this.held.set(`${liqPfl.key}:${e.market}`, `taken over at ${new Date(this.now()).toISOString()}`);
+        if (slice && liqPfl) { const i = snap.liqPfls.findIndex((p) => p.key === liqPfl!.key); if (i >= 0) snap.liqPfls[i] = { ...slice.liqAfter, key: liqPfl.key, owner: liqPfl.owner, dex: liqPfl.dex }; }
+      } else this.stats.liquidations.mode0++;
+      this.log(`LIQUIDATED ${plan} | ${sig}`);
+      return mode;
+    } catch (err) {
+      this.fail(key, errLabel(err), mode === 1 ? 1_000 : 15_000, mode === 1 ? 8_000 : 600_000);
+      this.stats.liquidations.failed++;
+      this.log(`FAILED ${plan}: ${errText(err).slice(0, 300)}`);
+      return null;
+    }
+  }
+
+  private bump() { this.nonce = (this.nonce + 1) % 1000; return this.nonce; }
+
+  private async doRefreshes(list: PlannedRefresh[], snap: Snapshot): Promise<void> {
+    const { conn, payer, percolator: P, dex, live } = this.o, cu = this.o.cuLimit ?? 400_000, batchN = this.o.refreshBatch ?? 4;
+    const byMkt = new Map<string, PlannedRefresh[]>();
+    for (const r of list) { if (this.blocked(`ref:${r.eval.portfolio}:${r.eval.legIndex}`)) continue; (byMkt.get(r.eval.market) ?? byMkt.set(r.eval.market, []).get(r.eval.market)!).push(r); }
+    for (const [mk, rs] of byMkt) {
+      for (let i = 0; i < rs.length; i += batchN) {
+        let batch = rs.slice(i, i + batchN);
+        const build = (b: PlannedRefresh[]) => b.map((r) => refreshLeg(P, { dex, market: new PublicKey(mk), portfolio: new PublicKey(r.eval.portfolio) }));
+        const desc = (b: PlannedRefresh[]) => `${this.sym(mk)} ${b.map((r) => `${short(r.eval.portfolio)} ${sideName(r.eval.side)} loss $${U(r.loss)} [${r.trigger}] last refreshed ${snap.slot - r.eval.lastRefreshSlot} slots ago`).join("; ")}`;
+        let sim = await simulateIxs(conn, payer, build(batch), cu + this.bump());
+        if (sim.err && batch.length > 1) {
+          const good: PlannedRefresh[] = [];
+          for (const r of batch) {
+            const s1 = await simulateIxs(conn, payer, build([r]), cu + this.bump());
+            if (s1.err) { this.fail(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, s1.err.slice(0, 120)); this.stats.refreshFailed++; this.log(`FAILED (simulation) REFRESH ${desc([r])}: ${s1.err.slice(0, 160)}`); } else good.push(r);
+          }
+          batch = good; if (!batch.length) continue;
+          sim = await simulateIxs(conn, payer, build(batch), cu + this.bump());
+        }
+        if (sim.err) { for (const r of batch) this.fail(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, sim.err.slice(0, 120)); this.stats.refreshFailed += batch.length; this.log(`FAILED (simulation) REFRESH ${desc(batch)}: ${sim.err.slice(0, 200)}`); continue; }
+        if (!live) { this.log(`DRY would REFRESH ${desc(batch)} (simulation OK)`); continue; }
+        try {
+          const sig = await sendIxs(conn, payer, build(batch), cu + this.bump());
+          this.stats.refreshTxs++; this.stats.refreshLegs += batch.length;
+          for (const b of batch) this.backoff.delete(`ref:${b.eval.portfolio}:${b.eval.legIndex}`);
+          this.log(`REFRESHED ${desc(batch)} | ${sig}`);
+        } catch (err) {
+          for (const b of batch) this.fail(`ref:${b.eval.portfolio}:${b.eval.legIndex}`, errLabel(err));
+          this.stats.refreshFailed += batch.length;
+          this.log(`FAILED REFRESH ${desc(batch)}: ${errText(err).slice(0, 300)}`);
+        }
+      }
+    }
+  }
+
+  /** Oracle freshness per manifest market: ALARM while ACTIVE and older than maxStaleness (Liquidate is impossible; anyone may wind it down). */
+  private checkStale(snap: Snapshot): void {
+    let n = 0;
+    for (const t of this.o.targets) {
+      const m = snap.markets.get(t.key.toBase58())!;
+      const age = snap.slot > m.lastOracleSlot ? snap.slot - m.lastOracleSlot : 0n;
+      if (m.status === STATUS.ACTIVE && age > m.maxStaleness) {
+        n++;
+        const why = `oracle STALE (${age} > ${m.maxStaleness} slots): Liquidate is impossible on it until the oracle is pushed; after ${m.maxStaleness} slots anyone can wind the market down (Op 14)`;
+        this.staleAlarms.set(t.symbol, why);
+        this.sayOnce(`stale:${t.symbol}`, `ALARM ${t.symbol} ${why}`, 60_000, "stale");
+      } else if (m.status !== STATUS.ACTIVE) {
+        n++;
+        const why = `market status ${m.status} (not ACTIVE): the keeper does not complete wind-downs`;
+        this.staleAlarms.set(t.symbol, why);
+        this.sayOnce(`status:${t.symbol}:${m.status}`, `ALARM ${t.symbol} ${why}`, 600_000);
+      } else if (this.staleAlarms.delete(t.symbol)) this.log(`${t.symbol} oracle is fresh again (age ${age} slots)`);
+    }
+    this.stats.staleMarkets = n;
+  }
+
+  /** One pass: snapshot -> evaluate -> liquidate -> refresh. Throws on RPC trouble (the caller counts and retries). */
+  async tick(): Promise<void> {
+    if (!this.vault) await this.init();
+    const snap = await this.snapshot();
+    const curSlot = snap.slot + 1n;
+    this.checkStale(snap);
+    const evals: LegEval[] = [];
+    for (const p of snap.pfls) evals.push(...evaluatePortfolio(p, snap.markets, curSlot, this.targetSet));
+    const plan = planTick(evals, snap.markets, this.policy);
+    this.stats.portfolios = snap.pfls.length; this.stats.legs = plan.legs; this.stats.atRisk = plan.atRisk; this.stats.unserved = 0;
+    // a held slice leaves when its leg is gone
+    for (const k of [...this.held.keys()]) { const [pk, mk] = k.split(":"); const lp = snap.liqPfls.find((p) => p.key === pk); if (!lp || !lp.legs.some((l) => l.market === mk && l.side !== SIDE.FLAT && l.rawBasis > 0n)) this.held.delete(k); }
+    this.stats.held = this.held.size;
+    for (const s of plan.skipped) this.sayOnce(`skip:${s.eval.portfolio}:${s.eval.legIndex}`, `SKIP [${s.decision.reason}] ${this.sym(s.eval.market)} ${sideName(s.eval.side)} ${s.eval.rawBasis} of ${s.eval.portfolio}: ${s.decision.detail}`, 600_000, s.decision.reason);
+    let todo = plan.liquidations.slice();
+    while (todo.length) await this.doLiquidation(todo.shift()!, snap);
+    if (plan.refreshes.length) await this.doRefreshes(plan.refreshes, snap);
+    this.stats.lastSlot = snap.slot.toString();
+    this.stats.lastOkMs = this.now();
+  }
+
+  /** tick() that never throws: counts the failure, keeps the loop alive. Returns true when the tick succeeded. */
+  async safeTick(): Promise<boolean> {
+    try { await this.tick(); this.stats.ticks++; this.stats.consecutiveErrors = 0; return true; }
+    catch (e) {
+      this.stats.ticks++; this.stats.tickErrors++; this.stats.consecutiveErrors++;
+      this.log(`WARNING liquidation tick failed (${this.stats.consecutiveErrors} in a row): ${errText(e).slice(0, 240)}`);
+      return false;
+    }
+  }
+
+  async run(signal: AbortSignal, onTick?: () => void): Promise<void> {
+    while (!signal.aborted) {
+      const t0 = this.now();
+      await this.safeTick();
+      try { onTick?.(); } catch { /* observers never stop the loop */ }
+      const wait = Math.max(250, (this.o.pollMs ?? 2_000) - (this.now() - t0));
+      await new Promise<void>((res) => { const t = setTimeout(done, wait); function done() { clearTimeout(t); signal.removeEventListener("abort", done); res(); } signal.addEventListener("abort", done, { once: true }); });
+    }
+  }
+
+  /** 0 ok / 1 degraded (unserved at-risk leg, backed-off failures, stale/non-active market, held slice, low SOL) / 2 ticks failing (RPC) / 3 never succeeded */
+  health(pollMs: number): { code: LeanHealthCode; reasons: string[] } {
+    const reasons: string[] = [];
+    const s = this.stats, t = this.now();
+    if (s.lastOkMs === null) return { code: s.consecutiveErrors >= 3 ? 2 : 3, reasons: ["no successful tick yet"] };
+    if (s.consecutiveErrors >= 3 || t - s.lastOkMs > Math.max(60_000, 10 * pollMs)) return { code: 2, reasons: [`ticks failing (${s.consecutiveErrors} in a row), last ok ${Math.round((t - s.lastOkMs) / 1000)}s ago`] };
+    if (s.unserved > 0) reasons.push(`${s.unserved} at-risk leg(s) unserved`);
+    const blocked = [...this.backoff.values()].filter((b) => b.untilMs > t).length;
+    if (blocked > 0) reasons.push(`${blocked} action(s) backing off`);
+    for (const [sym, why] of this.staleAlarms) reasons.push(`${sym}: ${why.slice(0, 80)}`);
+    if (s.held > 0) reasons.push(`HOLDING ${s.held} taken-over slice(s) (no unload in this keeper)`);
+    return { code: reasons.length ? 1 : 0, reasons };
+  }
+}
