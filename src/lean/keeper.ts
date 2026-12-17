@@ -74,7 +74,7 @@ export class LeanKeeper {
         conn: d.conn, payer: d.payer, ...(d.feedKey ? { feedKey: d.feedKey } : {}), percolator: d.cfg.percolator, markets: d.cfg.relay.markets.map((m) => ({ name: m.name, symbol: m.symbol, relayProgram: d.cfg.relay!.program, cfg: m.cfg, market: m.market })),
         priceSource: d.cfg.priceSource === "mock" ? "mock" : "external", ...((env.LEAN_RELAY_TARGETS_FILE ?? d.targetsFile) ? { targetsFile: (env.LEAN_RELAY_TARGETS_FILE ?? d.targetsFile)! } : {}), ...(d.localAdminRpc ? { localAdminRpc: d.localAdminRpc } : {}),
         live: d.live, log: this.log, now: this.now, pollMs: envNum(env, "LEAN_RELAY_POLL_MS", Math.max(d.cfg.pricePollMs, 4_000), 500, 600_000),
-        thresholdBps: envNum(env, "LEAN_THRESHOLD_BPS", 10, 0.1, 10_000), heartbeatFraction: envNum(env, "LEAN_HEARTBEAT_FRACTION", 0.4, 0.05, 0.9),
+        thresholdBps: envNum(env, "LEAN_THRESHOLD_BPS", 10, 0.1, 10_000), fastPollMs: envNum(env, "LEAN_RELAY_FAST_POLL_MS", 800, 250, 60_000),
         fundEveryMs: envNum(env, "LEAN_RELAY_FUND_MS", 20_000, 1_000, 3_600_000),
       });
     }

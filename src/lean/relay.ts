@@ -5,7 +5,9 @@
  * oracleAuth. Its permissionless `Crank` (op 3) reads the source price account, computes the clamped price step with Toly's
  * `computeCrankStep` and the premium funding rate from Core's own `premiumEwma`, and CPIs Core `UpdateOracle` with
  * (price, fundSign, fundE6). Nobody pays for that crank, so the keeper does. Funding is paid only when the crank lands, in
- * chunks of at least `minFundDt` slots (a crank of an unchanged price sooner than that is refused: 971 tooSoon).
+ * chunks of at least `minFundDt` slots. FeedRelay v3: the gate HOLDS a crank it does not want (simulation succeeds, program logs
+ * EVT_HOLD 127, crankCount unchanged); the keeper reads that from the simulation logs and sends nothing, then confirms every send
+ * by the read-back of crankCount (client `crankLanded`). The liveness heartbeat is the client's `holdSlots(maxStaleness)`.
  *
  * What this module does, per relay market and tick (1 getMultipleAccounts):
  *   - reads RelayCfg + Market (+ the source price account), skips with an ALARM when the relay is halted / the market is not
@@ -20,8 +22,9 @@
  * choosing a source. The relay client is vendored byte for byte from the companions repo (vendor/companions/PROVENANCE.json).
  */
 import { Connection, Keypair, PublicKey, type AccountInfo, type TransactionInstruction } from "@solana/web3.js";
-import { STATUS, errText, parseMarket, parsePriceUpdateV2, type Market } from "./vendor/percolator-cli/lean/index.js";
-import { RERR, RELAY_CFG_SIZE, crank, deriveRelayPda, parseRelayCfg } from "./vendor/companions/feedrelay.js";
+import { STATUS, decodeSolLog64, errText, parseMarket, parsePriceUpdateV2, type Market } from "./vendor/percolator-cli/lean/index.js";
+import { RERR, RELAY_CFG_SIZE, RELAY_VERSION, EVT_CRANK, EVT_HOLD, crank, crankLanded, deriveRelayPda, deriveRelayRoot, holdNotActive, holdSlots, parseRelayCfg, relayAcceptsType } from "./vendor/companions/feedrelay.js";
+import { ORACLE_CLASS, markAgeLimit } from "./vendor/companions/launcher.js";
 import { mockPythBytes, mockPythWrite, surfnetSetFeed, targetPriceE6, clusterClock, MOCK_CONF_BPS } from "./mock-feed.js";
 import { errLabel, sendIxs, simulateIxs } from "./tx.js";
 
@@ -52,7 +55,8 @@ export interface RelayCrankerOptions {
   now?: () => number;
   pollMs?: number;
   thresholdBps?: number;
-  heartbeatFraction?: number;
+  /** poll interval while some market's gap to its source is at or above thresholdBps (catch-up; default 800 ms) */
+  fastPollMs?: number;
   /** funding crank cadence while OI is open on both sides */
   fundEveryMs?: number;
   cuLimit?: number;
@@ -61,19 +65,30 @@ export interface RelayCrankerOptions {
 export interface RelayStats {
   ticks: number; tickErrors: number; consecutiveErrors: number;
   cranks: number; fundingCranks: number; failed: number; halted: number;
+  /** simulations that succeeded with EVT_HOLD (127): the gate held the crank, nothing was sent */
+  holds: number;
+  /** sent and confirmed, but the relay's crankCount did not grow */
+  notLanded: number;
+  /** refusals 974-981 (source identity): the operator must act; retryable: Core / source hiccups (300, 965, 114, ...) */
+  terminal: number; retryable: number;
   /** Σ over cranks of the relay's own cumFundE6 delta (E6 of price, summed over cranks) */
   fundE6Sent: bigint;
   lastOkMs: number | null;
   perMarket: Record<string, { crankCount: string; cumFundE6: string; lastFundSign: number | null; markPrice: string; age: string; halted: boolean; lastSig: string | null }>;
 }
 
-/** v2 layout (uncommitted at the vendored commit): unpaid-funding carry @336 (u64) and its sign @344; both read 0 on a v1 relay */
-const carryOf = (b: Buffer): { fundCarry: bigint; carrySign: number } => ({ fundCarry: b.length >= 345 ? b.readBigUInt64LE(336) : 0n, carrySign: b.length >= 345 ? b[344] : 0 });
+/** the price heartbeat of a v3 relay: from this age on the crank gate no longer holds (client `holdSlots`); always below the launcher's relay markAgeLimit */
+export const heartbeatSlots = (maxStaleness: bigint): bigint => holdSlots(maxStaleness);
+/** relay refusals that mean the source identity / registry is wrong: only an operator fixes them (client RERR 974..981) */
+export const TERMINAL_CODES: ReadonlySet<number> = new Set([RERR.notRegistrar, RERR.badRoot, RERR.notRegistered, RERR.sourceRetired, RERR.sourceDrift, RERR.notPushFeed, RERR.notUpgradeAuth, RERR.notPinnable]);
+/** Core / source refusals that clear by themselves: 300 feedStale, 965 wideConf, 114 (Core) */
+export const RETRYABLE_CODES: ReadonlySet<number> = new Set([300, RERR.wideConf, 114]);
+const TERMINAL_NAME: Record<number, string> = { 974: "notRegistrar", 975: "badRoot", 976: "notRegistered", 977: "sourceRetired", 978: "sourceDrift", 979: "notPushFeed", 980: "notUpgradeAuth", 981: "notPinnable" };
 
 interface Cached { cfg: ReturnType<typeof parseRelayCfg>; pda: PublicKey; feedId: string }
 
 export class RelayCranker {
-  readonly stats: RelayStats = { ticks: 0, tickErrors: 0, consecutiveErrors: 0, cranks: 0, fundingCranks: 0, failed: 0, halted: 0, fundE6Sent: 0n, lastOkMs: null, perMarket: {} };
+  readonly stats: RelayStats = { ticks: 0, tickErrors: 0, consecutiveErrors: 0, cranks: 0, fundingCranks: 0, failed: 0, halted: 0, holds: 0, notLanded: 0, terminal: 0, retryable: 0, fundE6Sent: 0n, lastOkMs: null, perMarket: {} };
   readonly alarms = new Map<string, string>();
   private readonly o: RelayCrankerOptions;
   private readonly log: (l: string) => void;
@@ -84,6 +99,8 @@ export class RelayCranker {
   private clock: { off: number; atMs: number } | null = null;
   private nonce = 0;
   private errored = false;
+  /** some market is at or above the gap threshold: poll fast */
+  private behind = false;
 
   constructor(o: RelayCrankerOptions) {
     this.o = o;
@@ -109,6 +126,8 @@ export class RelayCranker {
   /** first read of each relay: the immutable cfg fields; the relay must be mode 1 and its PDA the market's oracleAuth */
   private async bind(m: RelayMarketCfg, cfgData: Buffer, mkt: Market): Promise<Cached> {
     const cfg = parseRelayCfg(cfgData);
+    if (cfg.version !== RELAY_VERSION) throw new Error(`relay ${m.name}: cfg ${m.cfg.toBase58()} is version ${cfg.version}, not ${RELAY_VERSION}: this keeper cranks FeedRelay v${RELAY_VERSION} only (older cfgs are refused by the program too)`);
+    if (!relayAcceptsType(cfg.sourceType)) throw new Error(`relay ${m.name}: cfg ${m.cfg.toBase58()} has source type ${cfg.sourceType}; the relay accepts Pyth (1) only`);
     if (cfg.mode !== 1) throw new Error(`relay ${m.name}: cfg ${m.cfg.toBase58()} is mode ${cfg.mode}, not 1 (mode-0 relays are cranked through the oracle adapter)`);
     if (!cfg.market.equals(m.market)) throw new Error(`relay ${m.name}: cfg is bound to market ${cfg.market.toBase58()}, not ${m.market.toBase58()}`);
     const [pda, bump] = deriveRelayPda(m.relayProgram, m.cfg);
@@ -160,8 +179,11 @@ export class RelayCranker {
       target = p.priceE6;
     }
     const gapBps = mkt.markPrice === 0n ? 10_000n : (((target > mkt.markPrice ? target - mkt.markPrice : mkt.markPrice - target) * 10_000n) / mkt.markPrice);
-    const heartbeatSlots = BigInt(Math.floor(Number(mkt.maxStaleness) * (this.o.heartbeatFraction ?? 0.4)));
-    const priceDue = gapBps >= BigInt(Math.round((this.o.thresholdBps ?? 10) * 1)) || age >= heartbeatSlots;
+    const hb = heartbeatSlots(mkt.maxStaleness), limit = markAgeLimit(ORACLE_CLASS.feedRelay, mkt.maxStaleness);
+    this.alarm(m, "heartbeat", hb >= limit ? `heartbeat ${hb} slots is not below the launcher markAgeLimit ${limit} (maxStaleness ${mkt.maxStaleness}): isOurMarket cannot hold` : null);
+    const thr = BigInt(Math.round(this.o.thresholdBps ?? 10));
+    if (gapBps >= thr) this.behind = true;
+    const priceDue = gapBps >= thr || age >= hb;
     const hasOi = mkt.oiLong > 0n && mkt.oiShort > 0n && mkt.fundingCfg !== 0n;
     const lastF = this.lastFundCrankMs.get(m.name) ?? 0;
     const fundDue = hasOi && this.now() - lastF >= (this.o.fundEveryMs ?? 20_000) && age >= cfg.minFundDt;
@@ -177,7 +199,7 @@ export class RelayCranker {
         if (live) await surfnetSetFeed(this.o.localAdminRpc, cfg.sourceAccount, mockPythBytes({ authority: writer.publicKey, feedId: c.feedId, priceE6: target, confE6: (target * MOCK_CONF_BPS) / 10_000n, publishTime: ck.unixTs, postedSlot: ck.slot }));
       } else ixs.push(mockPythWrite({ feed: cfg.sourceAccount, authority: writer.publicKey, feedId: c.feedId, priceE6: target, publishTime: ck.unixTs, postedSlot: ck.slot }));
     }
-    ixs.push(crank(m.relayProgram, { cfg: m.cfg, market: m.market, source: cfg.sourceAccount, relayPda: c.pda, percolator: this.o.percolator }));
+    ixs.push(crank(m.relayProgram, { cfg: m.cfg, market: m.market, source: cfg.sourceAccount, relayPda: c.pda, percolator: this.o.percolator, root: deriveRelayRoot(m.relayProgram)[0] }));
     const signers = this.o.priceSource === "mock" && this.o.feedKey && !this.o.feedKey.publicKey.equals(this.o.payer.publicKey) ? [this.o.feedKey] : [];
     const cu = (this.o.cuLimit ?? 400_000) + this.bump();
     const sim = await simulateIxs(conn, this.o.payer, ixs, cu);
@@ -186,30 +208,52 @@ export class RelayCranker {
       const code = /^(\d+) /.exec(sim.err)?.[1];
       if (code === String(RERR.tooSoon)) { this.sayOnce(`soon:${m.name}`, `${tag}: refused tooSoon (971): price unchanged and less than minFundDt (${cfg.minFundDt}) slots since the last crank`, 60_000); this.lastFundCrankMs.set(m.name, this.now()); return; }
       if (code === String(RERR.halted)) { this.alarm(m, "halted", "halted (961)"); return; }
+      const n = code === undefined ? null : Number(code);
+      if (n !== null && TERMINAL_CODES.has(n)) {
+        this.stats.terminal++; this.stats.failed++;
+        this.alarm(m, "terminal", `TERMINAL relay refusal ${n} ${TERMINAL_NAME[n]}: the source identity / relay root is wrong for this market; the keeper will not get past it, an operator must act`);
+        return;
+      }
+      if (n !== null && RETRYABLE_CODES.has(n)) this.stats.retryable++;
       this.stats.failed++;
-      this.alarm(m, "crank", `crank fails in simulation: ${sim.err.slice(0, 160)}`);
+      this.alarm(m, "crank", `crank fails in simulation: ${sim.err.slice(0, 160)}${n !== null && RETRYABLE_CODES.has(n) ? " (transient: retried next tick)" : ""}`);
       this.log(`FAILED (simulation) ${tag}: ${sim.err.slice(0, 200)} | ${sim.logs.slice(-3).join(" | ").slice(0, 240)}`);
       return;
     }
-    this.alarm(m, "crank", null);
+    this.alarm(m, "crank", null); this.alarm(m, "terminal", null);
+    // v3: a hold SUCCEEDS (err null) and logs EVT_HOLD (127) without touching crankCount: sending it would only burn a fee
+    const evs = decodeSolLog64(sim.logs, { program: m.relayProgram });
+    const hold = evs.find((e) => e.tag === EVT_HOLD);
+    if (hold && !evs.some((e) => e.tag === EVT_CRANK)) {
+      this.stats.holds++;
+      const notActive = holdNotActive([hold.tag, ...hold.args]);
+      if (notActive) { this.alarm(m, "status", `relay holds: market not ACTIVE (status ${hold.args[3]})`); return; }
+      this.sayOnce(`hold:${m.name}`, `HOLD ${tag}: the gate holds this crank (target ${hold.args[0]} dt ${hold.args[1]} need ${hold.args[2]} fundE6 ${hold.args[3]}); nothing sent, retried next tick`, 60_000);
+      return;
+    }
     if (!live) { this.log(`DRY would ${tag} (simulation OK)`); return; }
     try {
       const sig = await sendIxs(conn, this.o.payer, ixs, cu, signers);
-      this.stats.cranks++; pm.lastSig = sig;
+      pm.lastSig = sig;
       this.lastFundCrankMs.set(m.name, this.now());
-      // effect, read back from the relay's own counters (one more read; a failed read-back never fails the crank)
-      let eff = "";
+      // effect, read back from the relay's own counters: the read-back decides whether a crank LANDED (crankCount grew)
+      let eff = "", landed: boolean | null = null;
       try {
         const [c2, m2] = (await conn.getMultipleAccountsInfo([m.cfg, m.market], "confirmed")).map((a) => (a ? Buffer.from(a.data) : null));
         if (c2 && m2) {
           const a = parseRelayCfg(c2), mk2 = parseMarket(m2), dF = a.cumFundE6 - cfg.cumFundE6;
-          this.stats.fundE6Sent += dF > 0n ? dF : 0n;
-          if (dF > 0n) { this.stats.fundingCranks++; pm.lastFundSign = carryOf(c2).carrySign; }
+          landed = crankLanded(cfg, a);
+          if (landed) {
+            this.stats.fundE6Sent += dF > 0n ? dF : 0n;
+            if (dF > 0n) { this.stats.fundingCranks++; pm.lastFundSign = a.carrySign; }
+          }
           pm.crankCount = a.crankCount.toString(); pm.cumFundE6 = a.cumFundE6.toString(); pm.markPrice = mk2.markPrice.toString();
-          eff = ` | mark ${mkt.markPrice} -> ${mk2.markPrice} funding sent ${dF} (cumFundE6 ${cfg.cumFundE6} -> ${a.cumFundE6}, carry ${carryOf(c2).fundCarry}, crankCount ${a.crankCount}) oi ${mk2.oiLong}/${mk2.oiShort}`;
+          eff = ` | mark ${mkt.markPrice} -> ${mk2.markPrice} funding sent ${dF} (cumFundE6 ${cfg.cumFundE6} -> ${a.cumFundE6}, carry ${a.fundCarry}, crankCount ${a.crankCount}) oi ${mk2.oiLong}/${mk2.oiShort}`;
         }
       } catch { /* optional */ }
-      this.log(`CRANKED ${tag}${eff} | ${sig}`);
+      if (landed === false) { this.stats.notLanded++; this.log(`NOT LANDED ${tag}${eff} | ${sig}: confirmed but crankCount did not grow (a hold at execution time, or another cranker landed first)`); return; }
+      this.stats.cranks++;
+      this.log(`CRANKED ${tag}${eff}${landed === null ? " | landing not verified (read-back failed)" : ""} | ${sig}`);
     } catch (e) {
       this.stats.failed++;
       this.log(`FAILED ${tag}: ${errText(e).slice(0, 300)}`);
@@ -219,6 +263,7 @@ export class RelayCranker {
 
   /** ONE getMultipleAccounts per tick for every relay market: [cfg, market, source?] each (the source key is known after the first bind) */
   async tick(): Promise<void> {
+    this.behind = false;
     const keys: PublicKey[] = [], at: { cfg: number; mkt: number; src: number }[] = [];
     for (const m of this.o.markets) {
       const c = this.cache.get(m.name);
@@ -243,12 +288,15 @@ export class RelayCranker {
     }
   }
 
+  /** poll interval for the next tick: fast while a market's gap to its source is at or above the threshold */
+  nextPollMs(): number { return this.behind ? (this.o.fastPollMs ?? 800) : (this.o.pollMs ?? 5_000); }
+
   async run(signal: AbortSignal, onTick?: () => void): Promise<void> {
     while (!signal.aborted) {
       const t0 = this.now();
       await this.safeTick();
       try { onTick?.(); } catch { /* observers never stop the loop */ }
-      const wait = Math.max(250, (this.o.pollMs ?? 5_000) - (this.now() - t0));
+      const wait = Math.max(250, this.nextPollMs() - (this.now() - t0));
       await new Promise<void>((res) => { const t = setTimeout(done, wait); function done() { clearTimeout(t); signal.removeEventListener("abort", done); res(); } signal.addEventListener("abort", done, { once: true }); });
     }
   }

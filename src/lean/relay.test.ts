@@ -7,7 +7,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { MktOff, parseMarket } from "./vendor/percolator-cli/lean/index.js";
-import { RELAY_CFG_SIZE, RELAY_VERSION, RERR, deriveRelayPda, parseRelayCfg } from "./vendor/companions/feedrelay.ts";
+import { RELAY_CFG_SIZE, RELAY_VERSION, RERR, deriveRelayPda, deriveRelayRoot, holdSlots, parseRelayCfg } from "./vendor/companions/feedrelay.ts";
 import { RelayCranker } from "./relay.ts";
 import { loadLeanConfig } from "./config.ts";
 import { MOCK_PYTH } from "./mock-feed.ts";
@@ -29,11 +29,12 @@ test("vendored companions clients (FeedRelay v3, Launcher v10, RC v8) are byte-i
 // ------------------------------------------------------------------ a fake chain with one relay market
 const RP = Keypair.generate().publicKey, PERC = new PublicKey(FIX.percolator), CFG = Keypair.generate().publicKey, MKT = Keypair.generate().publicKey, SRC = Keypair.generate().publicKey;
 const [PDA, BUMP] = deriveRelayPda(RP, CFG);
+const [ROOT] = deriveRelayRoot(RP);
 const FEED_ID = Buffer.alloc(32, 7);
 
-function relayCfgBytes(o: { mode?: number; halt?: number; minFundDt?: bigint; crankCount?: bigint; cumFundE6?: bigint; market?: PublicKey; bump?: number } = {}): Buffer {
+function relayCfgBytes(o: { version?: number; sourceType?: number; mode?: number; halt?: number; minFundDt?: bigint; crankCount?: bigint; cumFundE6?: bigint; market?: PublicKey; bump?: number } = {}): Buffer {
   const b = Buffer.alloc(RELAY_CFG_SIZE);
-  b.write("FRLY", 0, "latin1"); b[4] = 2; b[5] = 1; b[6] = o.mode ?? 1; b[7] = o.halt ?? 0;
+  b.write("FRLY", 0, "latin1"); b[4] = o.version ?? 3; b[5] = o.sourceType ?? 1; b[6] = o.mode ?? 1; b[7] = o.halt ?? 0;
   PERC.toBuffer().copy(b, 8); SRC.toBuffer().copy(b, 72); MOCK_PYTH.toBuffer().copy(b, 104); FEED_ID.copy(b, 136);
   b.writeBigUInt64LE(60n, 200); b.writeBigUInt64LE(50n, 208);
   (o.market ?? MKT).toBuffer().copy(b, 232); b.writeBigUInt64LE(9n, 264); b[272] = o.bump ?? BUMP;
@@ -52,18 +53,18 @@ function marketBytes(o: { auth?: PublicKey; mark?: bigint; lastOracleSlot: bigin
 }
 function chain(init: { cfg?: Parameters<typeof relayCfgBytes>[0]; mkt?: Parameters<typeof marketBytes>[0] } = {}) {
   const st = { cfg: relayCfgBytes(init.cfg), mkt: marketBytes(init.mkt ?? { lastOracleSlot: 1000n }), slot: 1100 };
-  const sent: Buffer[] = []; let simErr: string | null = null; let onSend: (() => void) | null = null;
+  const sent: Buffer[] = []; let simErr: string | null = null; let simLogs: string[] = []; let onSend: (() => void) | null = null;
   const acct = (k: PublicKey) => k.equals(CFG) ? { data: st.cfg, owner: RP, lamports: 1, executable: false } : k.equals(MKT) ? { data: st.mkt, owner: PERC, lamports: 1, executable: false } : k.equals(SRC) ? { data: Buffer.alloc(200), owner: MOCK_PYTH, lamports: 1, executable: false } : null;
   const conn: any = {
     getMultipleAccountsInfoAndContext: async (ks: PublicKey[]) => ({ context: { slot: st.slot }, value: ks.map(acct) }),
     getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(acct),
     getSlot: async () => st.slot, getBlockTime: async () => 1_800_000_000,
     getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1e6 }),
-    simulateTransaction: async () => ({ value: simErr === null ? { err: null, logs: [] } : { err: { InstructionError: [1, { Custom: Number(simErr) }] }, logs: ["Program log: refused"] } }),
+    simulateTransaction: async () => ({ value: simErr === null ? { err: null, logs: simLogs } : { err: { InstructionError: [1, { Custom: Number(simErr) }] }, logs: ["Program log: refused"] } }),
     sendRawTransaction: async (raw: Buffer) => { sent.push(raw); onSend?.(); return "sig1"; },
     getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] }), getBlockHeight: async () => 1,
   };
-  return { conn, st, sent, setSim: (c: string | null) => { simErr = c; }, onSend: (f: () => void) => { onSend = f; } };
+  return { conn, st, sent, setSim: (c: string | null) => { simErr = c; }, setLogs: (l: string[]) => { simLogs = l; }, onSend: (f: () => void) => { onSend = f; } };
 }
 function cranker(c: ReturnType<typeof chain>, o: Partial<ConstructorParameters<typeof RelayCranker>[0]> = {}, price = 100) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-")); const tf = path.join(dir, "t.json"); fs.writeFileSync(tf, JSON.stringify({ RLY: price }));
@@ -85,7 +86,7 @@ test("relay: price gap above the threshold -> ONE tx [mock_pyth write, relay Cra
   assert.deepEqual(tx.instructions.map((i) => i.programId.toBase58()).slice(-2), [MOCK_PYTH.toBase58(), RP.toBase58()]);
   const crank = tx.instructions[tx.instructions.length - 1];
   assert.deepEqual([...crank.data], [3], "Crank is op 3");
-  assert.deepEqual(crank.keys.map((k) => k.pubkey.toBase58()), [CFG, MKT, SRC, PDA, PERC].map((k) => k.toBase58()));
+  assert.deepEqual(crank.keys.map((k) => k.pubkey.toBase58()), [CFG, MKT, SRC, PDA, PERC, ROOT].map((k) => k.toBase58()));
   assert.equal(rc.stats.cranks, 1);
   assert.ok(lines.some((l) => /^CRANKED RELAY RLY crank \[price gap 50 bps\]/.test(l) && /crankCount 1/.test(l) && /\| sig1$/.test(l)), lines.join("\n"));
 });
@@ -174,4 +175,109 @@ test("relay: ONE getMultipleAccounts call per tick however many markets (cfg + m
   await rc.safeTick(); assert.equal(calls, 1); assert.equal(keysSeen, 2);          // first read: source not known yet
   await rc.safeTick(); assert.equal(calls, 2); assert.equal(keysSeen, 3);          // then cfg, market, source
   assert.equal(c.sent.length, 0);
+});
+
+// ------------------------------------------------------------------ FeedRelay v3
+const evt = (tag: number, ...a: number[]) => [`Program ${RP.toBase58()} invoke [1]`, `Program log: 0x${tag.toString(16)}, ${[0, 1, 2, 3].map((i) => "0x" + (a[i] ?? 0).toString(16)).join(", ")}`, `Program ${RP.toBase58()} success`];
+
+test("relay v3: the crank is built with SIX accounts, the 6th being the relay root PDA [frrt]", async () => {
+  const c = chain({ mkt: { lastOracleSlot: 1090n } });
+  const { rc } = cranker(c, {}, 100.5);
+  c.onSend(() => { c.st.cfg = relayCfgBytes({ crankCount: 1n }); });
+  await rc.safeTick();
+  const crank = Transaction.from(c.sent[0]).instructions.at(-1)!;
+  assert.equal(crank.keys.length, 6);
+  assert.equal(crank.keys[5].pubkey.toBase58(), ROOT.toBase58());
+  assert.equal(crank.keys[5].isWritable, false);
+});
+
+test("relay v3: a simulation that SUCCEEDS with EVT_HOLD (127) is a hold: nothing is sent, no crank is counted", async () => {
+  const c = chain({ mkt: { lastOracleSlot: 1090n } });
+  const { rc, lines } = cranker(c, { live: true }, 100.5);   // 50 bps gap: due
+  c.setLogs(evt(127, 100_500_000, 3, 5, 0));
+  assert.equal(await rc.safeTick(), true);
+  assert.equal(c.sent.length, 0);
+  assert.equal(rc.stats.cranks, 0);
+  assert.equal(rc.stats.holds, 1);
+  assert.ok(lines.some((l) => /HOLD/.test(l)), lines.join("\n"));
+  assert.equal(rc.alarms.size, 0, "a hold is the protocol working, not an alarm");
+});
+
+test("relay v3: a hold of a market that is not ACTIVE (EVT_HOLD with target 0) raises the status alarm, sends nothing", async () => {
+  const c = chain({ mkt: { lastOracleSlot: 1090n } });
+  const { rc } = cranker(c, {}, 100.5);
+  c.setLogs(evt(127, 0, 0, 0, 2));
+  await rc.safeTick();
+  assert.equal(c.sent.length, 0);
+  assert.ok(rc.alarms.has("RLY:status"));
+});
+
+test("relay v3: a transaction that confirms but did not grow crankCount is NOT counted as a crank (read-back decides)", async () => {
+  const c = chain({ mkt: { lastOracleSlot: 1090n } });
+  const { rc, lines } = cranker(c, {}, 100.5);               // onSend does not change the cfg: crankCount stays 0
+  await rc.safeTick();
+  assert.equal(c.sent.length, 1);
+  assert.equal(rc.stats.cranks, 0);
+  assert.equal(rc.stats.notLanded, 1);
+  assert.ok(lines.some((l) => /NOT LANDED/.test(l)), lines.join("\n"));
+});
+
+test("relay v3: a cfg of version 1 or 2, or a source type the relay refuses (Chainlink), is refused at bind and never cranked", async () => {
+  for (const [label, init, re] of [
+    ["version 2", { cfg: { version: 2 } }, /version 2/],
+    ["version 1", { cfg: { version: 1 } }, /version 1/],
+    ["chainlink source", { cfg: { sourceType: 2 } }, /source type 2/],
+  ] as const) {
+    const c = chain(init as any); const { rc, lines } = cranker(c, {}, 130);
+    assert.equal(await rc.safeTick(), false, label);
+    assert.ok(lines.some((l) => re.test(l)), `${label}: ${lines.join("|")}`);
+    assert.equal(c.sent.length, 0);
+  }
+});
+
+test("relay v3: the liveness heartbeat is holdSlots(maxStaleness), not 0.4 x maxStaleness: age 299 of 300 is not due, age 300 is", async () => {
+  assert.equal(holdSlots(600n), 300n);
+  const c = chain({ mkt: { lastOracleSlot: 801n, maxStaleness: 600n } });   // slot 1100: age 299
+  const { rc } = cranker(c, {}, 100);
+  await rc.safeTick(); assert.equal(c.sent.length, 0);
+  c.st.mkt = marketBytes({ lastOracleSlot: 800n, maxStaleness: 600n });      // age 300
+  await rc.safeTick(); assert.equal(c.sent.length, 1);
+});
+
+test("relay v3: the heartbeat stays under the launcher's relay markAgeLimit for every canonical maxStaleness (300..1500)", async () => {
+  const { heartbeatSlots } = await import("./relay.ts");
+  const { markAgeLimit, ORACLE_CLASS } = await import("./vendor/companions/launcher.ts");
+  assert.equal(heartbeatSlots(600n), 300n);
+  assert.equal(heartbeatSlots(1500n), 1200n);
+  for (let ms = 300n; ms <= 1500n; ms++) assert.ok(heartbeatSlots(ms) < markAgeLimit(ORACLE_CLASS.feedRelay, ms), `ms ${ms}`);
+});
+
+test("relay v3: errors 974-981 (source identity) are TERMINAL alarms, 300 / 965 / 114 are retryable", async () => {
+  for (const code of [974, 975, 976, 977, 978, 979, 980, 981]) {
+    const c = chain({ mkt: { lastOracleSlot: 1090n } }); const { rc } = cranker(c, {}, 100.5);
+    c.setSim(String(code)); await rc.safeTick();
+    assert.equal(c.sent.length, 0, String(code));
+    assert.ok(rc.alarms.get("RLY:terminal")?.includes(String(code)), `${code}: ${[...rc.alarms.entries()]}`);
+    assert.equal(rc.stats.terminal, 1);
+    assert.equal(rc.stats.retryable, 0);
+  }
+  for (const code of [300, 965, 114]) {
+    const c = chain({ mkt: { lastOracleSlot: 1090n } }); const { rc } = cranker(c, {}, 100.5);
+    c.setSim(String(code)); await rc.safeTick();
+    assert.equal(rc.stats.retryable, 1, String(code));
+    assert.equal(rc.stats.terminal, 0);
+    assert.ok(!rc.alarms.has("RLY:terminal"));
+  }
+});
+
+test("relay v3: fast catch-up poll while the gap to the source is at or above the threshold, normal poll once closed", async () => {
+  const c = chain({ mkt: { lastOracleSlot: 1090n } });
+  const { rc } = cranker(c, { pollMs: 4000, fastPollMs: 800 }, 101);   // 100 bps
+  c.setLogs(evt(127, 101_000_000, 3, 5, 0));                            // held: the gap stays
+  await rc.safeTick();
+  assert.equal(rc.nextPollMs(), 800);
+  const c2 = chain({ mkt: { lastOracleSlot: 1090n } });
+  const r2 = cranker(c2, { pollMs: 4000, fastPollMs: 800 }, 100.01);
+  await r2.rc.safeTick();
+  assert.equal(r2.rc.nextPollMs(), 4000);
 });
