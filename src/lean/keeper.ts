@@ -21,6 +21,7 @@ import type { LeanKeeperConfig, LeanMarketCfg } from "./config.js";
 import { LeanLiquidator, type LeanHealthCode } from "./liquidation.js";
 import { RelayCranker } from "./relay.js";
 import { RiskControllerKeeper } from "./rc.js";
+import { registerCompanionPrograms } from "./tx.js";
 import { adapterHeartbeatFraction, ensureSpotPairs, pythShardFor } from "./cadence.js";
 import { MockFeedHook, targetPriceE6, targetsFileSource } from "./mock-feed.js";
 
@@ -67,6 +68,7 @@ export class LeanKeeper {
     this.d = d;
     this.now = d.now ?? Date.now;
     this.log = (l) => (d.log ?? console.log)(maskSecrets(l));
+    registerCompanionPrograms({ ...(d.cfg.relay ? { feedRelay: d.cfg.relay.program } : {}), ...(d.cfg.rc ? { riskController: d.cfg.rc.program } : {}) });
     this.liquidator = new LeanLiquidator({
       conn: d.conn, percolator: d.cfg.percolator, dex: d.cfg.dex, targets: [...(d.cfg.role === "relay" ? [] : d.cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market }))), ...(d.cfg.relay?.markets ?? []).map((m) => ({ symbol: m.name, key: m.market }))], payer: d.payer,
       takeoverPortfolios: d.cfg.liqMode === "takeover" ? d.cfg.takeoverPortfolios : [], ownPortfolios: d.cfg.ownPortfolios, live: d.live, log: this.log, now: this.now,

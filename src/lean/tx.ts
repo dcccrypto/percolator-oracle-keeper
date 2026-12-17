@@ -7,6 +7,9 @@
  */
 import { ComputeBudgetProgram, Connection, Keypair, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { errText, leanErrorName } from "./vendor/percolator-cli/lean/index.js";
+import { LERR as LAUNCHER_ERR } from "./vendor/companions/launcher.js";
+import { RERR as RELAY_ERR } from "./vendor/companions/feedrelay.js";
+import { RERR as RC_ERR } from "./vendor/companions/risk.js";
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -18,10 +21,52 @@ export function customCode(e: unknown): number | null {
   const dec = /"Custom":\s*(\d+)/.exec(s);
   return dec ? Number(dec[1]) : null;
 }
-/** "123 stalePortfolioLeg" for a program error, else the first 160 characters of the (masked) text. */
-export function errLabel(e: unknown): string {
+// ---- companion error bands (specs/README.md): a code alone can be ambiguous (980/981: FeedRelay notUpgradeAuth/notPinnable vs PositionCustody), so it is
+// resolved by the FAILING PROGRAM when it is known (registerCompanionPrograms + the "Program <id> failed" log line). Names come from the vendored client
+// tables; companions this keeper does not vendor (custody, beta-gate, earn-tranche, long-tail-vault, buffer-tranche) are labelled by band only.
+export type CompanionName = "launcher" | "betaGate" | "feedRelay" | "positionCustody" | "earnTranche" | "riskController" | "longTailVault" | "bufferTranche";
+export interface CompanionBand { ranges: readonly (readonly [number, number])[]; names: Readonly<Record<string, number>> | null }
+export const COMPANION_BANDS: Readonly<Record<CompanionName, CompanionBand>> = {
+  launcher: { ranges: [[900, 919], [1090, 1099], [1130, 1135]], names: LAUNCHER_ERR },
+  betaGate: { ranges: [[920, 939]], names: null },
+  feedRelay: { ranges: [[960, 979], [980, 981]], names: RELAY_ERR },
+  positionCustody: { ranges: [[980, 999]], names: null },
+  earnTranche: { ranges: [[1000, 1019], [1100, 1115]], names: null },
+  riskController: { ranges: [[1020, 1039]], names: RC_ERR },
+  longTailVault: { ranges: [[1040, 1059], [1120, 1127]], names: null },
+  bufferTranche: { ranges: [[1060, 1089]], names: null },
+};
+export interface CompanionError { companion: CompanionName | null; code: number; name: string }
+const inBand = (b: CompanionBand, c: number) => b.ranges.some(([lo, hi]) => c >= lo && c <= hi);
+const bandName = (b: CompanionBand, c: number) => (b.names ? Object.entries(b.names).filter(([, v]) => v === c).map(([k]) => k).join(" | ") || `unnamed(${c})` : `unvendored(${c})`);
+/** With `companion`, only that companion's band; without, a code of exactly one companion resolves to it and a shared code is "ambiguous". Null outside every band. */
+export function describeCompanionError(code: number, companion?: CompanionName): CompanionError | null {
+  if (companion) { const b = COMPANION_BANDS[companion]; return inBand(b, code) ? { companion, code, name: bandName(b, code) } : null; }
+  const hits = (Object.entries(COMPANION_BANDS) as [CompanionName, CompanionBand][]).filter(([, b]) => inBand(b, code));
+  if (!hits.length) return null;
+  if (hits.length === 1) return { companion: hits[0][0], code, name: bandName(hits[0][1], code) };
+  return { companion: null, code, name: `ambiguous: ${hits.map(([c, b]) => `${c}.${bandName(b, code)}`).join(" | ")}` };
+}
+const programs = new Map<string, CompanionName>();
+/** tell the error map which program id is which companion in this deployment (the keeper registers its relay / RC / launcher programs at start-up) */
+export function registerCompanionPrograms(m: Partial<Record<CompanionName, { toBase58(): string }>>): void {
+  for (const [n, k] of Object.entries(m) as [CompanionName, { toBase58(): string } | undefined][]) if (k) programs.set(k.toBase58(), n);
+}
+/** the program id that failed with a custom error, from "Program <id> failed: custom program error: 0x.." in the logs / message */
+export function failingProgramOf(e: unknown, logs?: readonly string[]): string | null {
+  const parts: string[] = [...(logs ?? [])];
+  if (e && typeof e === "object") { const o = e as { message?: unknown; logs?: unknown }; if (Array.isArray(o.logs)) parts.push(...o.logs.map(String)); if (typeof o.message === "string") parts.push(o.message); }
+  else if (typeof e === "string") parts.push(e);
+  let found: string | null = null;
+  for (const m of parts.join("\n").matchAll(/Program (\w{32,44}) failed: custom program error: 0x[0-9a-f]+/gi)) found = m[1];
+  return found;
+}
+/** "123 stalePortfolioLeg" for a core error, "980 feedRelay.notUpgradeAuth" for a companion error (by the failing program), else the first 160 characters of the (masked) text. */
+export function errLabel(e: unknown, logs?: readonly string[]): string {
   const c = customCode(e);
-  return c === null ? errText(e).replace(/\s+/g, " ").slice(0, 160) : `${c} ${leanErrorName(c)}`;
+  if (c === null) return errText(e).replace(/\s+/g, " ").slice(0, 160);
+  const pid = failingProgramOf(e, logs), ce = describeCompanionError(c, (pid ? programs.get(pid) : undefined));
+  return ce ? `${c} ${ce.companion ? `${ce.companion}.${ce.name}` : ce.name}` : `${c} ${leanErrorName(c)}`;
 }
 
 const isConfirmed = (st: { confirmationStatus?: string | null } | null | undefined) => !!st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized");
@@ -35,7 +80,7 @@ export async function simulateIxs(conn: Connection, payer: Keypair, ixs: Transac
   const r = await conn.simulateTransaction(tx);
   if (!r.value.err) return { err: null, logs: r.value.logs ?? [] };
   const c = customCode(JSON.stringify(r.value.err));
-  return { err: c === null ? JSON.stringify(r.value.err) : `${c} ${leanErrorName(c)} ${JSON.stringify(r.value.err)}`, logs: r.value.logs ?? [] };
+  return { err: c === null ? JSON.stringify(r.value.err) : `${errLabel(JSON.stringify(r.value.err), r.value.logs ?? [])} ${JSON.stringify(r.value.err)}`, logs: r.value.logs ?? [] };
 }
 
 /** confirm-poll interval; the entry point sets it from LEAN_CONFIRM_POLL_MS (free public endpoints allow ~10 getSignatureStatuses per 10 s) */

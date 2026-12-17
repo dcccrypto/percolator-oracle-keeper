@@ -274,3 +274,30 @@ test("sendIxs signs only with keys an instruction needs: an offered extra signer
   assert.deepEqual(tx.signatures.map((s) => s.publicKey.toBase58()).sort(), [payer.publicKey.toBase58(), needed.publicKey.toBase58()].sort());
   assert.ok(tx.signatures.every((s) => s.signature !== null), "every required signature present");
 });
+
+// ------------------------------------------------------------------ companion error map (keyed by the failing program)
+import { COMPANION_BANDS, describeCompanionError, failingProgramOf, registerCompanionPrograms } from "./tx.ts";
+test("companion errors 900-1135 are named per program: 980/981 differ between FeedRelay and PositionCustody", () => {
+  assert.equal(describeCompanionError(980, "feedRelay")!.name, "notUpgradeAuth");
+  assert.equal(describeCompanionError(981, "feedRelay")!.name, "notPinnable");
+  assert.match(describeCompanionError(980, "positionCustody")!.name, /^unvendored|PositionCustody/);
+  assert.equal(describeCompanionError(980)!.companion, null);
+  assert.match(describeCompanionError(980)!.name, /ambiguous: feedRelay\.notUpgradeAuth/);
+  assert.equal(describeCompanionError(1029, "riskController")!.name, "oiLock");
+  assert.equal(describeCompanionError(909, "launcher")!.name, "nothingAccrued");
+  assert.equal(describeCompanionError(1135)!.name, "markStale");
+  assert.equal(describeCompanionError(1135)!.companion, "launcher");
+  assert.equal(describeCompanionError(131), null, "Core codes are not companion codes");
+  assert.ok(Object.keys(COMPANION_BANDS).includes("feedRelay"));
+});
+test("errLabel names the companion error of the program that failed, taken from the logs; unregistered programs stay ambiguous", () => {
+  const relay = Keypair.generate().publicKey, cust = Keypair.generate().publicKey;
+  registerCompanionPrograms({ feedRelay: relay, positionCustody: cust });
+  const logs = (p: PublicKey) => [`Program ${p.toBase58()} invoke [1]`, `Program ${p.toBase58()} failed: custom program error: 0x3d4`];
+  const e = (p: PublicKey) => Object.assign(new Error('{"InstructionError":[1,{"Custom":980}]}'), { logs: logs(p) });
+  assert.equal(failingProgramOf(e(relay)), relay.toBase58());
+  assert.match(errLabel(e(relay)), /^980 feedRelay\.notUpgradeAuth/);
+  assert.match(errLabel(e(cust)), /^980 positionCustody\./);
+  assert.match(errLabel(new Error('{"InstructionError":[1,{"Custom":980}]}')), /ambiguous/);
+  assert.match(errLabel(new Error('{"InstructionError":[1,{"Custom":1029}]}')), /riskController\.oiLock/);
+});
