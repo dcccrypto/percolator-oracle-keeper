@@ -147,12 +147,15 @@ export class RelayCranker {
   private async tickMarket(m: RelayMarketCfg, pre: { cfgA: AccountInfo<Buffer> | null; mktA: AccountInfo<Buffer> | null; srcA: AccountInfo<Buffer> | null; slot: bigint }): Promise<void> {
     const { conn, live } = this.o;
     const cached = this.cache.get(m.name);
-    const { cfgA, mktA, srcA, slot } = pre;
+    const { cfgA, mktA, slot } = pre;
+    let srcA = pre.srcA;
     if (!cfgA || cfgA.owner.toBase58() !== m.relayProgram.toBase58() || cfgA.data.length !== RELAY_CFG_SIZE) throw new Error(`relay ${m.name}: cfg ${m.cfg.toBase58()} is not a RelayCfg of ${m.relayProgram.toBase58()}`);
     if (!mktA || !mktA.owner.equals(this.o.percolator)) throw new Error(`relay ${m.name}: market ${m.market.toBase58()} is not an account of ${this.o.percolator.toBase58()}`);
     const mkt = parseMarket(Buffer.from(mktA.data));
     const c = cached ?? await this.bind(m, Buffer.from(cfgA.data), mkt);
     const cfg = parseRelayCfg(Buffer.from(cfgA.data));
+    // the source key is only known after bind(), so the batched read of the FIRST tick carries no source: read it now (else a healthy feed raises a spurious 'not verified' alarm at every start)
+    if (!srcA && !cached && this.o.priceSource !== "mock") srcA = await conn.getAccountInfo(cfg.sourceAccount, "confirmed");
     const age = slot > mkt.lastOracleSlot ? slot - mkt.lastOracleSlot : 0n;
     const pm = this.stats.perMarket[m.name] ?? (this.stats.perMarket[m.name] = { crankCount: "0", cumFundE6: "0", lastFundSign: null, markPrice: "0", age: "0", halted: false, lastSig: null });
     pm.crankCount = cfg.crankCount.toString(); pm.cumFundE6 = cfg.cumFundE6.toString(); pm.markPrice = mkt.markPrice.toString(); pm.age = age.toString(); pm.halted = cfg.halt === 1;

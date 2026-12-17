@@ -10,7 +10,7 @@ import { MktOff, parseMarket } from "./vendor/percolator-cli/lean/index.js";
 import { RELAY_CFG_SIZE, RELAY_VERSION, RERR, deriveRelayPda, deriveRelayRoot, holdSlots, parseRelayCfg } from "./vendor/companions/feedrelay.ts";
 import { RelayCranker } from "./relay.ts";
 import { loadLeanConfig } from "./config.ts";
-import { MOCK_PYTH } from "./mock-feed.ts";
+import { MOCK_PYTH, mockPythBytes } from "./mock-feed.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIX = JSON.parse(fs.readFileSync(path.join(HERE, "__fixtures__/local-opened.json"), "utf8"));
@@ -280,4 +280,17 @@ test("relay v3: fast catch-up poll while the gap to the source is at or above th
   const r2 = cranker(c2, { pollMs: 4000, fastPollMs: 800 }, 100.01);
   await r2.rc.safeTick();
   assert.equal(r2.rc.nextPollMs(), 4000);
+});
+
+test("relay (external source): the FIRST tick reads the source too, so a healthy Pyth feed raises no 'not a verified PriceUpdateV2' alarm at startup", async () => {
+  const c = chain({ mkt: { lastOracleSlot: 1090n } });
+  const pyth = Buffer.concat([mockPythBytes({ authority: SRC, feedId: FEED_ID.toString("hex"), priceE6: 100_000_000n, confE6: 40_000n, publishTime: 1_800_000_000n, postedSlot: 1099n }), Buffer.alloc(1)]);
+  const wrap = (f: (ks: PublicKey[]) => any) => async (ks: PublicKey[]) => f(ks);
+  const orig = c.conn.getMultipleAccountsInfoAndContext;
+  c.conn.getMultipleAccountsInfoAndContext = wrap(async (ks: PublicKey[]) => { const r = await orig(ks); r.value = r.value.map((v: any, i: number) => (ks[i].equals(SRC) ? { data: pyth, owner: MOCK_PYTH, lamports: 1, executable: false } : v)); return r; });
+  c.conn.getAccountInfo = async (k: PublicKey) => (k.equals(SRC) ? { data: pyth, owner: MOCK_PYTH, lamports: 1, executable: false } : null);
+  const { rc, lines } = cranker(c, { priceSource: "external" }, 100);
+  assert.equal(await rc.safeTick(), true);
+  assert.ok(!lines.some((l) => /ALARM/.test(l)), lines.join("\n"));
+  assert.equal(c.sent.length, 0);
 });
