@@ -7,7 +7,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { MktOff, parseMarket } from "./vendor/percolator-cli/lean/index.js";
-import { RELAY_CFG_SIZE, RERR, deriveRelayPda, parseRelayCfg } from "./vendor/companions/feedrelay.ts";
+import { RELAY_CFG_SIZE, RELAY_VERSION, RERR, deriveRelayPda, parseRelayCfg } from "./vendor/companions/feedrelay.ts";
 import { RelayCranker } from "./relay.ts";
 import { loadLeanConfig } from "./config.ts";
 import { MOCK_PYTH } from "./mock-feed.ts";
@@ -16,10 +16,14 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIX = JSON.parse(fs.readFileSync(path.join(HERE, "__fixtures__/local-opened.json"), "utf8"));
 type Row = { address: string; owner: string; lamports: number; b64: string };
 
-test("vendored companions feedrelay client is byte-identical to PROVENANCE.json", () => {
+test("vendored companions clients (FeedRelay v3, Launcher v10, RC v8) are byte-identical to PROVENANCE.json", () => {
   const prov = JSON.parse(fs.readFileSync(path.join(HERE, "vendor/companions/PROVENANCE.json"), "utf8"));
-  const sha = crypto.createHash("sha256").update(fs.readFileSync(path.join(HERE, "vendor/companions/feedrelay.ts"))).digest("hex");
-  assert.equal(sha, prov.sha256);
+  assert.match(prov.commit, /^[0-9a-f]{40}$/);
+  for (const f of ["feedrelay.ts", "launcher.ts", "risk.ts", "risk-keeper.ts", "risk-plan.ts", "risk-exit.ts"]) {
+    const sha = crypto.createHash("sha256").update(fs.readFileSync(path.join(HERE, "vendor/companions", f))).digest("hex");
+    assert.equal(sha, prov.files[f]?.sha256, f);
+  }
+  assert.equal(RELAY_VERSION, 3, "the vendored relay client is v3 (6-account crank)");
 });
 
 // ------------------------------------------------------------------ a fake chain with one relay market
