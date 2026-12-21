@@ -89,16 +89,18 @@ interface Cached { cfg: ReturnType<typeof parseRelayCfg>; pda: PublicKey; feedId
 
 /**
  * Order in which one tick visits the relay markets. Cranks are sent one after another and each costs a simulation and a confirmation (seconds), while the devnet price source is only
- * fresh enough for a few seconds after every post: with dozens of markets the first few get the window. So: markets with open interest first (users hold positions; the longest-waiting first), then the market whose
- * oracle was moved most recently (a market that just lived is a user's market; one dead for days goes last), ties by input order.
+ * fresh enough for a few seconds after every post: with dozens of markets only the first one or two get the window. So the order must ROTATE (the market cranked last goes to the back) and put users first:
+ *   1. markets with open interest (users hold positions), the longest-waiting first;
+ *   2. markets that are alive (oracle age <= `deadSlots`), the longest-waiting first (a user's new market is here; the one just cranked is not first again);
+ *   3. markets dead for longer than that, the most recently moved first (a market dead for days only matters once revived);
+ *   4. unreadable markets. Ties by input order.
  */
-export function crankOrder(items: readonly { hasOi: boolean; age: bigint | null }[]): number[] {
-  return items.map((x, i) => ({ ...x, i })).sort((a, b) => {
-    if (a.hasOi !== b.hasOi) return a.hasOi ? -1 : 1;
-    if (a.age === b.age) return a.i - b.i;
-    if (a.age === null) return 1; if (b.age === null) return -1;
-    // positions at stake: the market that waited longest first (the one just cranked must not keep going first); otherwise the most recently alive first
-    return a.hasOi ? (a.age > b.age ? -1 : 1) : (a.age < b.age ? -1 : 1);
+export function crankOrder(items: readonly { hasOi: boolean; age: bigint | null }[], deadSlots = 3_000n): number[] {
+  const rank = (x: { hasOi: boolean; age: bigint | null }) => (x.age === null ? 3 : x.hasOi ? 0 : x.age <= deadSlots ? 1 : 2);
+  return items.map((x, i) => ({ ...x, i, r: rank(x) })).sort((a, b) => {
+    if (a.r !== b.r) return a.r - b.r;
+    if (a.r !== 3 && a.age !== b.age) { const longest = a.r <= 1; return longest ? (a.age! > b.age! ? -1 : 1) : (a.age! < b.age! ? -1 : 1); }
+    return a.i - b.i;
   }).map((x) => x.i);
 }
 

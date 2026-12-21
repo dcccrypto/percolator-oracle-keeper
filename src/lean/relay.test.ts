@@ -321,14 +321,17 @@ test("relay (external source): a source older than maxSourceAge costs NO simulat
   }
 });
 
-test("crankOrder: open interest first (longest waiting first), then the most recently moved oracle, unknown last, ties by input order", () => {
+test("crankOrder: OI first, then alive markets longest-waiting first (rotation), then long-dead most recent first, unreadable last", () => {
   const order = crankOrder([
     { hasOi: false, age: 5_000_000n },   // 0 dead for days
-    { hasOi: false, age: 300n },         // 1 a market that just lived (a user's)
+    { hasOi: false, age: 300n },         // 1 alive, cranked recently
     { hasOi: true, age: 9_000n },        // 2 users hold positions, waited longest
-    { hasOi: true, age: 40n },           // 3 users hold positions, just cranked: not first
+    { hasOi: true, age: 40n },           // 3 users hold positions, just cranked
     { hasOi: false, age: null },         // 4 unreadable
-    { hasOi: false, age: 300n },         // 5 tie with 1
+    { hasOi: false, age: 900n },         // 5 alive, waited longer than 1 (a user's new market): before 1
+    { hasOi: false, age: 4_000n },       // 6 dead (> 3000 slots) but less dead than 0
   ]);
-  assert.deepEqual(order, [2, 3, 1, 5, 0, 4]);
+  assert.deepEqual(order, [2, 3, 5, 1, 6, 0, 4]);
+  // rotation: after market 5 is cranked its age drops and it goes behind market 1
+  assert.deepEqual(crankOrder([{ hasOi: false, age: 20n }, { hasOi: false, age: 300n }]), [1, 0]);
 });
