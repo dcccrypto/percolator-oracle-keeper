@@ -8,8 +8,9 @@ import { dryRunDecision } from "../dry-run-switch.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-export function leanLiveDecision(env: Env, argv: readonly string[]): { live: boolean; asked: boolean; dryRequested: boolean; warnings: string[]; notice: string } {
-  const sw = dryRunDecision(env, argv), asked = argv.includes("--live") || env.LEAN_LIVE === "1";
+/** `askedOverride`: whether the run is asked to sign, when the caller has already resolved it (mainnet-guard resolveLive: on mainnet only `--live` asks, never LEAN_LIVE=1) */
+export function leanLiveDecision(env: Env, argv: readonly string[], askedOverride?: boolean): { live: boolean; asked: boolean; dryRequested: boolean; warnings: string[]; notice: string } {
+  const sw = dryRunDecision(env, argv), asked = askedOverride ?? (argv.includes("--live") || env.LEAN_LIVE === "1");
   const live = asked && !sw.dryRun;
   const notice = live ? "LIVE"
     : sw.dryRun ? `DRY${asked ? " (--live / LEAN_LIVE ignored" : " (--live not given"}: the dry-run switch is on (DRY_RUN / KEEPER_DRY_RUN / --dry-run); every transaction is simulated, nothing is signed or sent)`

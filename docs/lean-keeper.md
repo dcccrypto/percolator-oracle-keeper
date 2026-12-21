@@ -81,7 +81,7 @@ Other env: `LEAN_SYMBOLS`, `LEAN_TARGETS_FILE` + `LEAN_FEED_KEYPAIR` + `LEAN_LOC
 `LEAN_PRICE_POLL_MS` (1000), `LEAN_THRESHOLD_BPS` (10), `LEAN_MIN_INTERVAL_MS` (10000), `LEAN_HEARTBEAT_FRACTION` (0.4),
 `LEAN_MAX_PUSHES_PER_HOUR` (600; Toly's default 120 stops a >6 % move halfway at a 5 bps clamp), `LEAN_HEALTH_FILE`.
 The cluster is asserted by genesis hash before anything is signed (`local` = loopback + a genesis that is neither
-devnet nor mainnet). **Mainnet needs `--live` and `CONFIRM_MAINNET=yes`; this branch was proven on local/devnet only.**
+devnet nor mainnet). **Mainnet needs `LEAN_CLUSTER=mainnet-beta` and `CONFIRM_MAINNET=yes` (and `--live` to sign; default is DRY); see `lean-keeper-mainnet.md`. This branch was proven on local/devnet only.**
 
 ## Health
 

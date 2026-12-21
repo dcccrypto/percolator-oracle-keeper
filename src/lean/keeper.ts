@@ -24,6 +24,7 @@ import { RiskControllerKeeper } from "./rc.js";
 import { registerCompanionPrograms } from "./tx.js";
 import { adapterHeartbeatFraction, ensureSpotPairs, pythShardFor } from "./cadence.js";
 import { MockFeedHook, targetPriceE6, targetsFileSource } from "./mock-feed.js";
+import { PayerBalanceWatch, balanceThresholds } from "./payer-balance.ts";
 
 export interface LeanKeeperDeps {
   cfg: LeanKeeperConfig;
@@ -58,6 +59,8 @@ export class LeanKeeper {
   readonly relay: RelayCranker | null = null;
   /** RiskController v8 permissionless cranks (crank, drain, syncRec); null without manifest.riskController */
   readonly rc: RiskControllerKeeper | null = null;
+  /** fee-payer low-balance alarm; null when no threshold applies (devnet / local default) or the keeper is dry (a dry run signs nothing, its payer may be empty) */
+  readonly balance: PayerBalanceWatch | null = null;
   readonly priceLoops: { symbol: string; keeper: Pick<QuoteKeeper, "run" | "health" | "stats" | "tick"> }[] = [];
   private readonly d: LeanKeeperDeps;
   private readonly log: (l: string) => void;
@@ -68,6 +71,8 @@ export class LeanKeeper {
     this.d = d;
     this.now = d.now ?? Date.now;
     this.log = (l) => (d.log ?? console.log)(maskSecrets(l));
+    const thresholds = d.live ? balanceThresholds(d.cfg.cluster, d.env ?? {}) : null;
+    if (thresholds) (this as { balance: PayerBalanceWatch | null }).balance = new PayerBalanceWatch({ conn: d.conn, payer: d.payer.publicKey, thresholds, log: this.log, now: this.now });
     registerCompanionPrograms({ ...(d.cfg.relay ? { feedRelay: d.cfg.relay.program } : {}), ...(d.cfg.rc ? { riskController: d.cfg.rc.program } : {}) });
     this.liquidator = new LeanLiquidator({
       conn: d.conn, percolator: d.cfg.percolator, dex: d.cfg.dex, targets: LeanKeeper.liquidatorTargets(d.cfg), payer: d.payer,
@@ -189,11 +194,12 @@ export class LeanKeeper {
       ...(this.d.cfg.role === "price" || this.d.cfg.role === "rc" ? [] : [guarded("crank", () => this.liquidator.run(signal, onTick))]),
       ...(this.relay ? [guarded("relay", () => this.relay!.run(signal, onTick))] : []),
       ...(this.rc ? [guarded("rc", () => this.rc!.run(signal, onTick))] : []),
+      ...(this.balance ? [guarded("balance", () => this.balance!.run(signal))] : []),
     ]);
   }
 
   /** Aggregate health JSON (no secrets). `code` = the worst of the loops. */
-  health(): { code: LeanHealthCode; name: string; cluster: string; live: boolean; uptimeSec: number; markets: Record<string, unknown>; crank: unknown; relay: unknown; rc: unknown; reasons: string[] } {
+  health(): { code: LeanHealthCode; name: string; cluster: string; live: boolean; uptimeSec: number; markets: Record<string, unknown>; crank: unknown; relay: unknown; rc: unknown; payerBalance: unknown; reasons: string[] } {
     const reasons: string[] = [];
     let code: LeanHealthCode = 0;
     const markets: Record<string, unknown> = {};
@@ -220,7 +226,14 @@ export class LeanKeeper {
       reasons.push(...rh.reasons);
       rcHealth = { ...this.rc.stats, health: rh };
     }
-    return { code, name: this.d.cfg.name, cluster: this.d.cfg.cluster, live: this.d.live, uptimeSec: this.startedMs ? Math.round((this.now() - this.startedMs) / 1000) : 0, markets, crank: { ...this.liquidator.stats, health: ch }, relay: relayHealth, rc: rcHealth, reasons };
+    let balanceHealth: unknown = null;
+    if (this.balance) {
+      const bh = this.balance.health();
+      if (bh.code > code) code = bh.code;
+      reasons.push(...bh.reasons);
+      balanceHealth = { level: this.balance.level, lamports: this.balance.lamports, ...bh };
+    }
+    return { code, name: this.d.cfg.name, cluster: this.d.cfg.cluster, live: this.d.live, uptimeSec: this.startedMs ? Math.round((this.now() - this.startedMs) / 1000) : 0, markets, crank: { ...this.liquidator.stats, health: ch }, relay: relayHealth, rc: rcHealth, payerBalance: balanceHealth, reasons };
   }
 }
 
