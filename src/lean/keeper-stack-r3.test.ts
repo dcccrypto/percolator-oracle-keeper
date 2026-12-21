@@ -71,7 +71,7 @@ async function ticks(l: LeanLiquidator, c: { t: number }, n: number) { for (let 
 // ---- (i) the LAST send of a call has an unknown outcome (r2 convener-last-attempt + attacker t2) ----
 test("(i) sendIxs: 429 x3 then a lost answer on a taken send: the error is in-flight (never transient) and carries the one signed tx", async () => {
   const ch = chain({ send: (n) => (n <= 3 ? "refuse:429 Too Many Requests" : n === 4 ? "take-throw:fetch failed: ETIMEDOUT" : "take"), status: () => false });
-  let err: any; await sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1, settleChecks: 8 }).catch((e) => (err = e));
+  let err: any; await sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1, budgetMs: 30_000, settleChecks: 8 }).catch((e) => (err = e));
   assert.ok(err, "settled although every status lookup failed");
   assert.match(String(err.message), /UNCONFIRMED/);
   assert.equal(isTransientInfraError(err), false, "an unknown outcome is not a transient error (the caller would re-sign in 2 s)");
@@ -105,7 +105,7 @@ test("(ii) sendIxs: every lost-answer shape after a TAKEN send settles that one 
   const broke: string[] = [];
   for (const msg of LOST) {
     const ch = chain({ send: (n) => (n === 1 ? `take-throw:${msg}` : "take") });
-    const sig = await sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1 });
+    const sig = await sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1, budgetMs: 30_000 });
     if (new Set(ch.sent.map(sigOf)).size !== 1 || sig !== sigOf(ch.sent[0])) broke.push(msg.slice(0, 30));
   }
   assert.deepEqual(broke, []);
@@ -166,7 +166,7 @@ for (const reply of ["alreadyProcessed", "blockhashNotFound", "503", "429"] as R
     const conn = new Connection(P0, { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: fo.fetch as typeof fetch });
     const ix = { programId: new PublicKey("11111111111111111111111111111111"), keys: [], data: Buffer.from([7, 0]) } as any;
     let threw: unknown = null;
-    const sig = await sendIxs(conn, Keypair.generate(), [ix], 200_000, [], { pollMs: 1, settleChecks: 8 }).catch((e) => { threw = e; return null; });
+    const sig = await sendIxs(conn, Keypair.generate(), [ix], 200_000, [], { pollMs: 1, budgetMs: 30_000, settleChecks: 8 }).catch((e) => { threw = e; return null; });
     assert.equal(new Set(net.sentSigs).size, 1, `distinct signed txs reaching the leader: ${new Set(net.sentSigs).size}; threw ${threw ? String((threw as Error).message).slice(0, 100) : "no"}`);
     assert.equal(sig, net.sentSigs[0]);
   });
@@ -182,7 +182,7 @@ test("429 storm: 2 of 3 sends and every other status lookup answer 429: the Liqu
 });
 test("429 storm, sendIxs alone: 9 of 10 sends refused, status lookups flaky: confirms with one signature inside the budget", async () => {
   const ch = chain({ send: (n) => (n % 10 === 0 ? "take" : "refuse:429 Too Many Requests"), status: (n) => n % 3 !== 0 });
-  const sig = await sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1 });
+  const sig = await sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1, budgetMs: 30_000 });
   assert.equal(new Set(ch.sent.map(sigOf)).size, 1); assert.equal(sig, sigOf(ch.sent[0]));
 });
 
@@ -213,7 +213,7 @@ test("expiry proof: a history node BEHIND the bank that showed the expired heigh
   ch.conn.getEpochInfo = async () => ({ blockHeight: 10_000_000, absoluteSlot: 9_000_000_000 });
   ch.conn.getBlockHeight = async () => 10_000_000; // (what the r1/r2 code asked: a height from one node, then a history lookup from any node)
   ch.conn.sendRawTransaction = async (raw: Buffer) => { ch.sent.push(raw); throw new Error("fetch failed: ETIMEDOUT"); };
-  await assert.rejects(() => sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1, settleChecks: 12 }), /UNCONFIRMED/);
+  await assert.rejects(() => sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1, budgetMs: 30_000, settleChecks: 12 }), /UNCONFIRMED/);
   assert.equal(new Set(ch.sent.map(sigOf)).size, 1);
 });
 test("health: a signed transaction unsettled for longer than one blockhash lifetime is reported, and still not re-signed", async () => {
@@ -293,9 +293,38 @@ test("r2 LOW 3/4: the devnet pyth pusher is opt-in (--live or LEAN_LIVE=1, dry-r
 test("r3 regression: 429s on getLatestBlockhash before signing are retried in the same call; one signature, no error", async () => {
   const ch = chain(); let bh = 0; const real = ch.conn.getLatestBlockhash;
   ch.conn.getLatestBlockhash = async (...a: any[]) => { if (++bh <= 2) throw new Error("failed to get recent blockhash: Error: 429 Too Many Requests: rate limited"); return real(...a); };
-  const sig = await sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1, backoffMs: 1 });
+  const sig = await sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1, budgetMs: 30_000, backoffMs: 1 });
   assert.equal(bh, 3); assert.equal(new Set(ch.sent.map(sigOf)).size, 1); assert.equal(sig, sigOf(ch.sent[0]));
   // a non-transient error before signing (e.g. a bad signer set) is not retried
   let n = 0; ch.conn.getLatestBlockhash = async () => { n++; throw new Error("invalid params: something structural"); };
-  await assert.rejects(() => sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1, backoffMs: 1 }), /structural/); assert.equal(n, 1);
+  await assert.rejects(() => sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1, budgetMs: 30_000, backoffMs: 1 }), /structural/); assert.equal(n, 1);
+});
+
+// ---- r3 localnet run 3 finding: under a status outage every send waited the full in-call budget, serially: refreshes held the liquidation tick for minutes ----
+test("r3 regression: status outage: a liquidation send is handed back in flight within the SHORT liquidator budget (not 12 s) and the tick's remaining refreshes are deferred", async () => {
+  const saved = { ...txDefaults };
+  txDefaults.pollMs = 400; txDefaults.budgetMs = 12_000; // production defaults (local cluster)
+  try {
+    const ch = chain();
+    const { l, c, lines } = liquidator(ch.conn);
+    await l.init(); // (fee token account created while statuses still answer)
+    ch.conn.getSignatureStatuses = async () => { throw new Error("503 Service Unavailable"); }; // from now nothing can be confirmed; sends still land
+    const t0 = Date.now(); await l.tick(); const ms = Date.now() - t0; c.t += 3_000;
+    assert.equal(l.stats.inFlight, 1, lines.join("\n"));
+    assert.ok(lines.some((x) => /^IN FLIGHT LIQUIDATE/.test(x)), lines.join("\n"));
+    assert.ok(lines.some((x) => /^DEFERRED refreshes/.test(x)), lines.join("\n"));
+    assert.equal(ch.sent.filter((r) => !isLiq(r)).length, 1, "only the init's fee-account create; no refresh was signed in a tick whose send outcome cannot be read");
+    assert.ok(ms < 6_000, `one liquidation tick under a status outage took ${ms} ms (budget max(3 s, 3 polls))`);
+  } finally { Object.assign(txDefaults, saved); }
+});
+
+test("init: a fee-account create whose outcome is unknown makes init run again next tick (re-read, create only if still missing)", async () => {
+  const ch = chain(); let ataSends = 0;
+  const st = ch.conn.getSignatureStatuses;
+  ch.conn.getSignatureStatuses = async (sigs: string[]) => { if (ch.sent.some((r) => !isLiq(r) && sigOf(r) === sigs[0]) && ataSends < 2) throw new Error("503"); return st(sigs); };
+  const send = ch.conn.sendRawTransaction; ch.conn.sendRawTransaction = async (raw: Buffer, o: any) => { if (!isLiq(raw)) ataSends = new Set(ch.sent.filter((r) => !isLiq(r)).map(sigOf).concat(sigOf(raw))).size; return send(raw, o); };
+  const { l, c, lines } = liquidator(ch.conn);
+  await l.tick().catch(() => undefined); c.t += 3_000;
+  await l.tick().catch(() => undefined); c.t += 3_000;
+  assert.ok(lines.some((x) => /created the liquidator's fee token account/.test(x)), lines.join("\n"));
 });

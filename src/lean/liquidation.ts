@@ -24,7 +24,7 @@ import {
   marketState, parseDex, planTakeoverSlice, planTick, portfolioDexFilters, portfolioLegFilters, portfolioState, refreshLeg, refreshLegProbe,
   type LegEval, type LiquidatorPolicy, type MktState, type PflState, type PlannedLiquidation, type PlannedRefresh, type TakeoverSlicePlan, type VaultAccounts,
 } from "./vendor/percolator-cli/lean/index.js";
-import { errLabel, isTransientInfraError, isTxInFlight, sendIxs, settleTx, simulateIxs, sleep, type SignedTx } from "./tx.js";
+import { errLabel, isTransientInfraError, isTxInFlight, sendIxs, settleTx, simulateIxs, sleep, txDefaults, type SendOpts, type SignedTx } from "./tx.js";
 
 export interface LeanLiquidatorOptions {
   conn: Connection;
@@ -58,6 +58,11 @@ export interface LeanLiquidatorOptions {
    * a restarted keeper settles them before it signs anything new for the same leg. Unset = in memory only (a restart forgets them).
    */
   inflightFile?: string;
+  /**
+   * how long ONE liquidation / refresh send is driven inside the tick before it is handed back in flight (default max(3 s, 3 confirm polls), never above txDefaults.budgetMs).
+   * Short on purpose: an unconfirmed send keeps its signature and is settled on the next ticks, so a status outage costs each send this budget, not the whole tick.
+   */
+  sendBudgetMs?: number;
 }
 
 export interface LiquidatorStats {
@@ -119,6 +124,9 @@ export class LeanLiquidator {
   /** signed inside a sendIxs call that has not returned yet (journaled too: a crash in that window must not forget them) */
   private readonly signing = new Map<string, InFlight>();
   private journalError: string | null = null;
+  /** set when a send of THIS tick was handed back in flight (the outcome of a send cannot be read now): the remaining refresh batches wait for the next tick */
+  private tickInFlight = false;
+  private journalRestored = false;
   private vault: VaultAccounts | null = null;
   private feeAta: PublicKey | null = null;
   private ataReady = false;
@@ -187,7 +195,8 @@ export class LeanLiquidator {
     this.ataReady = (await conn.getAccountInfo(this.feeAta, "confirmed")) !== null;
     if (!this.ataReady && this.o.live) {
       const ix = createAssociatedTokenAccountIdempotentInstruction(this.o.payer.publicKey, this.feeAta, this.o.payer.publicKey, dexState.quoteMint, mintInfo.owner);
-      await sendIxs(conn, this.o.payer, [ix], 60_000);
+      // an idempotent create: if its outcome is unknown (or it failed) init runs again next tick, which re-reads the account and creates it only if still missing
+      try { await sendIxs(conn, this.o.payer, [ix], 60_000, [], this.sendOpts()); } catch (e) { this.vault = null; throw e; }
       this.ataReady = true;
       this.log(`created the liquidator's fee token account ${this.feeAta.toBase58()}`);
     }
@@ -343,7 +352,7 @@ export class LeanLiquidator {
     }
     if (!live) { this.log(`DRY would ${plan} (simulation OK)`); return null; }
     try {
-      const sig = await sendIxs(conn, payer, ixs, cu + this.bump(), [], { onSigned: (tx) => this.recordSigned({ tx, keys: [key], kind: "liq", plan, mode, liqPfl: liqPfl ? liqPfl.key : null, market: e.market, sinceMs: this.now(), slice, checks: 0 }) });
+      const sig = await sendIxs(conn, payer, ixs, cu + this.bump(), [], { ...this.sendOpts(), onSigned: (tx) => this.recordSigned({ tx, keys: [key], kind: "liq", plan, mode, liqPfl: liqPfl ? liqPfl.key : null, market: e.market, sinceMs: this.now(), slice, checks: 0 }) });
       this.doneSigning([key]);
       this.landedLiq(key, mode, liqPfl ? liqPfl.key : null, e.market, slice, snap);
       this.log(`LIQUIDATED ${plan} | ${sig}`);
@@ -352,7 +361,7 @@ export class LeanLiquidator {
       if (isTxInFlight(err)) {
         // signed and possibly landed, outcome unknown: the leg is held on THIS signature (settled each tick), never re-planned or re-signed meanwhile
         this.inflight.set(key, { tx: err.tx, keys: [key], kind: "liq", plan, mode, liqPfl: liqPfl ? liqPfl.key : null, market: e.market, sinceMs: this.now(), slice, checks: 0 });
-        this.doneSigning([key]);
+        this.doneSigning([key]); this.tickInFlight = true;
         this.stats.inFlight = new Set(this.inflight.values()).size;
         this.log(`IN FLIGHT ${plan} | ${err.tx.sig}: ${errText(err).slice(0, 240)}`);
         return null;
@@ -372,6 +381,7 @@ export class LeanLiquidator {
   }
 
   private bump() { this.nonce = (this.nonce + 1) % 1000; return this.nonce; }
+  private sendOpts(): SendOpts { return { budgetMs: this.o.sendBudgetMs ?? Math.min(txDefaults.budgetMs, Math.max(3_000, 3 * txDefaults.pollMs)) }; }
 
   /** a liquidation that confirmed (now, or later from the in-flight set): counts, the held slice, the snapshot's takeover portfolio */
   private landedLiq(key: string, mode: 0 | 1 | null, liqPflKey: string | null, market: string, slice: TakeoverSlicePlan | null, snap: Snapshot | null): void {
@@ -427,7 +437,8 @@ export class LeanLiquidator {
 
   /** read the restart journal (init): its transactions are settled before anything new is signed for their legs. Entries of another payer / program are ignored. */
   private restoreJournal(): void {
-    const file = this.o.inflightFile; if (!file || !fs.existsSync(file)) return;
+    const file = this.o.inflightFile; if (!file || this.journalRestored || !fs.existsSync(file)) return;
+    this.journalRestored = true;
     let j: any;
     try { j = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { this.log(`ALARM the in-flight journal ${file} is unreadable (${errText(e).slice(0, 120)}); starting without it`); return; }
     if (j?.v !== 1 || j.payer !== this.o.payer.publicKey.toBase58() || j.percolator !== this.o.percolator.toBase58() || !Array.isArray(j.entries)) { this.log(`in-flight journal ${file} is for another payer / program; ignored`); return; }
@@ -470,9 +481,10 @@ export class LeanLiquidator {
         }
         if (sim.err) { for (const r of batch) { if (sim.transient) this.failTransient(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, sim.err.slice(0, 120)); else this.fail(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, sim.err.slice(0, 120)); } if (!sim.transient) this.stats.refreshFailed += batch.length; this.log(`FAILED (simulation) REFRESH ${desc(batch)}: ${sim.err.slice(0, 200)}`); continue; }
         if (!live) { this.log(`DRY would REFRESH ${desc(batch)} (simulation OK)`); continue; }
+        if (this.tickInFlight) { this.sayOnce("refresh-deferred", `DEFERRED refreshes: a send of this tick could not be confirmed (outcome unknown, held in flight); the remaining refresh batches wait for the next tick`, 60_000); return; }
         try {
           const rkeys = batch.map((b) => `ref:${b.eval.portfolio}:${b.eval.legIndex}`);
-          const sig = await sendIxs(conn, payer, build(batch), cu + this.bump(), [], { onSigned: (tx) => this.recordSigned({ tx, keys: rkeys, kind: "ref", plan: `REFRESH ${desc(batch)}`, mode: null, liqPfl: null, market: mk, sinceMs: this.now(), slice: null, checks: 0 }) });
+          const sig = await sendIxs(conn, payer, build(batch), cu + this.bump(), [], { ...this.sendOpts(), onSigned: (tx) => this.recordSigned({ tx, keys: rkeys, kind: "ref", plan: `REFRESH ${desc(batch)}`, mode: null, liqPfl: null, market: mk, sinceMs: this.now(), slice: null, checks: 0 }) });
           this.doneSigning(rkeys);
           this.stats.refreshTxs++; this.stats.refreshLegs += batch.length;
           for (const b of batch) this.backoff.delete(`ref:${b.eval.portfolio}:${b.eval.legIndex}`);
@@ -481,7 +493,7 @@ export class LeanLiquidator {
           if (isTxInFlight(err)) {
             const f: InFlight = { tx: err.tx, keys: batch.map((b) => `ref:${b.eval.portfolio}:${b.eval.legIndex}`), kind: "ref", plan: `REFRESH ${desc(batch)}`, mode: null, liqPfl: null, market: mk, sinceMs: this.now(), slice: null, checks: 0 };
             for (const k of f.keys) this.inflight.set(k, f);
-            this.doneSigning(f.keys);
+            this.doneSigning(f.keys); this.tickInFlight = true;
             this.stats.inFlight = new Set(this.inflight.values()).size;
             this.log(`IN FLIGHT REFRESH ${desc(batch)} | ${err.tx.sig}: ${errText(err).slice(0, 200)}`);
             continue;
@@ -521,6 +533,7 @@ export class LeanLiquidator {
   /** One pass: snapshot -> evaluate -> liquidate -> refresh. Throws on RPC trouble (the caller counts and retries). */
   async tick(): Promise<void> {
     if (!this.vault) await this.init();
+    this.tickInFlight = false;
     if (this.inflight.size) await this.settleInflight();
     const snap = await this.snapshot();
     const curSlot = snap.slot + 1n;
