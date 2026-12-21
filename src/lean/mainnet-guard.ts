@@ -4,12 +4,14 @@
  *
  *   manifest vs cluster   the manifest's own cluster (`cluster` of a keeper manifest, `network` of a stack manifest) and its `genesisHash` must agree with LEAN_CLUSTER
  *                         and with the cluster's genesis hash; on mainnet the manifest MUST carry the genesis hash and no UNSET / <placeholder> / mock value
- *   mainnet run           CONFIRM_MAINNET=yes for any mainnet run, `--live` (or LEAN_LIVE=1) to sign: without it the keeper only simulates
+ *   mainnet run           CONFIRM_MAINNET=yes for any mainnet run, `--live` (the argv flag only: LEAN_LIVE is ignored on mainnet) to sign: without it the keeper only simulates
  *   price source          pyth only; no mock fixtures (LEAN_TARGETS_FILE, LEAN_RELAY_TARGETS_FILE, LEAN_FEED_KEYPAIR, LEAN_LOCAL_ADMIN_RPC); a Hermes credential
  *                         (PYTH_KEY or HERMES_KEY_FILE) or a non-default HERMES_URL, because the public Hermes answers 401 without a key
- *   key files             mode 0600 or tighter (mainnet: refuse; elsewhere: warn); a malformed key file never has its content echoed
+ *   key files             owned by the current user, mode 0600 or tighter, and (macOS) no extended ACL (mainnet: refuse; elsewhere: warn); a malformed key file never has its content echoed
+ *   rpc urls              mainnet: https only (plain http only for 127.0.0.1 / localhost)
  */
 import * as fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import { Keypair } from "@solana/web3.js";
 import { GENESIS_HASH } from "../rpc-failover.ts";
 import type { LeanCluster } from "./config.ts";
@@ -79,12 +81,44 @@ export function resolveStackCluster(stack: any, env: Readonly<Record<string, str
   return cluster;
 }
 
+/**
+ * Does this run sign? `--live` on the command line. On mainnet that is the ONLY switch: an inherited LEAN_LIVE=1 (old .env, shell export, plist) is ignored there, so the
+ * service's dry default cannot be defeated by the environment. Elsewhere LEAN_LIVE=1 is accepted too (devnet / local).
+ */
+export function resolveLive(cluster: LeanCluster, argv: readonly string[], env: Readonly<Record<string, string | undefined>>): { live: boolean; ignoredLiveEnv: boolean } {
+  const flag = argv.includes("--live");
+  if (cluster === "mainnet") return { live: flag, ignoredLiveEnv: !flag && env.LEAN_LIVE === "1" };
+  return { live: flag || env.LEAN_LIVE === "1", ignoredLiveEnv: false };
+}
+
+/** an RPC url on mainnet: https, or plain http only to loopback (the host is parsed: `http://localhost.example.com` is not loopback). Never echoes the url. */
+export function assertMainnetRpcUrl(url: string, what: string): void {
+  let u: URL;
+  try { u = new URL(url); } catch { throw new Error(`${what} is not a URL (value withheld: it may carry a key)`); }
+  const loopback = u.hostname === "127.0.0.1" || u.hostname === "localhost";
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) throw new Error(`${what} must be https on mainnet (http only for 127.0.0.1 / localhost)`);
+}
+
+/** `ls -led` output of a path: an extended ACL shows as a `+` after the mode string and/or as numbered entry lines (`0: group:everyone allow read`) */
+export function lsShowsAcl(out: string): boolean {
+  const lines = out.split("\n");
+  return /^\S+\+(\s|$)/.test(lines[0] ?? "") || lines.slice(1).some((l) => /^\s*\d+:\s/.test(l));
+}
+function darwinHasAcl(p: string): boolean { return lsShowsAcl(execFileSync("/bin/ls", ["-led", p], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); }
+
+/** url masking for logs: `api-key=` values and long path tokens always; `strict` (mainnet) keeps only origin + `/***` for every url */
+export function maskUrls(t: string, strict = false): string {
+  return t.replace(/api-key=[^&\s"']+/gi, "api-key=***").replace(/https?:\/\/[^\s"']*/gi, (u) => {
+    try { const x = new URL(u); return strict ? `${x.origin}/***` : `${x.origin}${x.pathname.length > 24 ? "/***" : x.pathname}${x.search ? "?***" : ""}`; } catch { return "url"; }
+  });
+}
+
 export interface RunMode { live: boolean }
 /** mainnet: CONFIRM_MAINNET=yes for any run (a dry run reads and simulates real accounts); signing additionally needs `live` */
 export function assertMainnetRun(cluster: LeanCluster, env: Readonly<Record<string, string | undefined>>, live: boolean): void {
   if (cluster !== "mainnet") return;
   if (!env.LEAN_CLUSTER?.trim()) throw new Error("mainnet must be chosen explicitly: set LEAN_CLUSTER=mainnet-beta (a manifest alone never selects it)");
-  if (env.CONFIRM_MAINNET !== "yes") throw new Error(`mainnet needs CONFIRM_MAINNET=yes (${live ? "live" : "dry run"}); the keeper runs DRY unless --live / LEAN_LIVE=1`);
+  if (env.CONFIRM_MAINNET !== "yes") throw new Error(`mainnet needs CONFIRM_MAINNET=yes (${live ? "live" : "dry run"}); the keeper runs DRY unless --live`);
 }
 
 /** mock fixtures and a missing Hermes credential on mainnet */
@@ -99,22 +133,31 @@ export function assertMainnetPriceSetup(cluster: LeanCluster, env: Readonly<Reco
 
 export type FsLike = Pick<typeof fs, "statSync" | "readFileSync">;
 
-/** read a secret file: on mainnet it must not be readable by group / others (0600 or tighter); elsewhere a loose mode only warns. Returns the text. Never echoes content. */
-export function readSecretFile(path: string, o: { cluster: LeanCluster; what: string; warn?: (l: string) => void; fsx?: FsLike }): string {
+/**
+ * read a secret file: on mainnet it must be owned by the current user, not readable by group / others (0600 or tighter) and (macOS) carry no extended ACL; elsewhere a problem only warns.
+ * Returns the text. Never echoes content. `acl` overrides the ACL probe (default: `ls -led` on darwin, none elsewhere; none when a fake `fsx` is given).
+ */
+export function readSecretFile(path: string, o: { cluster: LeanCluster; what: string; warn?: (l: string) => void; fsx?: FsLike; acl?: (p: string) => boolean }): string {
   const x = o.fsx ?? fs;
   let st: fs.Stats;
   try { st = x.statSync(path); } catch { throw new Error(`${o.what}: cannot read ${path}`); }
   if (!st.isFile()) throw new Error(`${o.what}: ${path} is not a regular file`);
-  if (st.mode & 0o077) {
-    const msg = `${o.what}: ${path} has mode ${(st.mode & 0o777).toString(8)}; it must be 0600 (chmod 600)`;
-    if (o.cluster === "mainnet") throw new Error(msg);
-    o.warn?.(`WARNING ${msg}`);
+  const problem = (msg: string) => { if (o.cluster === "mainnet") throw new Error(msg); o.warn?.(`WARNING ${msg}`); };
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  if (uid !== null && st.uid !== uid) problem(`${o.what}: ${path} is owned by uid ${st.uid}, not the current user (uid ${uid}); the key file must be yours`);
+  if (st.mode & 0o077) problem(`${o.what}: ${path} has mode ${(st.mode & 0o777).toString(8)}; it must be 0600 (chmod 600)`);
+  const probe = o.acl ?? (o.fsx || process.platform !== "darwin" ? null : darwinHasAcl);
+  if (probe) {
+    let acl: boolean | null = null;
+    try { acl = probe(path); } catch { /* cannot tell */ }
+    if (acl === null) problem(`${o.what}: cannot check ${path} for an extended ACL (ls -led failed)`);
+    else if (acl) problem(`${o.what}: ${path} has an extended ACL (ls -le shows it); remove it (chmod -N) so only the owner can read the key`);
   }
   try { return x.readFileSync(path, "utf8"); } catch { throw new Error(`${o.what}: cannot read ${path}`); }
 }
 
 /** a Solana keypair file (JSON array of 64 bytes). A bad file reports its path and the problem, never a byte of it (a JSON.parse error message quotes the input). */
-export function loadKeypairFile(path: string, o: { cluster: LeanCluster; what: string; warn?: (l: string) => void; fsx?: FsLike }): Keypair {
+export function loadKeypairFile(path: string, o: { cluster: LeanCluster; what: string; warn?: (l: string) => void; fsx?: FsLike; acl?: (p: string) => boolean }): Keypair {
   const text = readSecretFile(path, o);
   let arr: unknown;
   try { arr = JSON.parse(text); } catch { throw new Error(`${o.what}: ${path} is not a JSON keypair file`); }

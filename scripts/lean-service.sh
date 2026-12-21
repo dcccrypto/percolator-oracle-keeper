@@ -11,13 +11,15 @@
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE"
 : "${LEAN_STACK_MANIFEST:?}" "${LEAN_KEYPAIR:?}" "${SVC_DIR:?}"
+# mainnet-beta endpoint rule: https, or plain http only to loopback (anchored: http://localhost.example.com is NOT loopback)
+rpc_ok() { case "$1" in https://*|http://127.0.0.1|http://127.0.0.1:*|http://127.0.0.1/*|http://localhost|http://localhost:*|http://localhost/*) return 0 ;; *) return 1 ;; esac; }
 case "${LEAN_CLUSTER:-devnet}" in
   devnet) CLUSTER=devnet; LIVE_ARG=--live ;;
   mainnet|mainnet-beta) CLUSTER=mainnet-beta; LIVE_ARG=""
     [ -n "${LEAN_RPC_URL:-}" ] || { echo "lean-service: LEAN_RPC_URL is required on mainnet-beta (no default endpoint)"; exit 2; }
     [ "${CONFIRM_MAINNET:-}" = yes ] || { echo "lean-service: mainnet-beta needs CONFIRM_MAINNET=yes"; exit 2; }
-    case "$LEAN_RPC_URL" in https://*|http://127.0.0.1*|http://localhost*) ;; *) echo "lean-service: the mainnet-beta RPC url must be https"; exit 2 ;; esac
-    [ "${LEAN_SERVICE_LIVE:-0}" = 1 ] && LIVE_ARG=--live ;;
+    rpc_ok "$LEAN_RPC_URL" || { echo "lean-service: the mainnet-beta RPC url must be https"; exit 2; }
+    if [ "${LEAN_SERVICE_LIVE:-0}" = 1 ]; then LIVE_ARG=--live; else unset LEAN_LIVE; fi ;;  # an inherited LEAN_LIVE=1 must not make the keeper sign: dry unless LEAN_SERVICE_LIVE=1
   *) echo "lean-service: LEAN_CLUSTER must be devnet | mainnet-beta"; exit 2 ;;
 esac
 [ "${LEAN_PRICE_SOURCE:-pyth}" = pyth ] || { echo "lean-service: the service runs LEAN_PRICE_SOURCE=pyth only"; exit 2; }
@@ -25,7 +27,14 @@ export LEAN_CLUSTER=$CLUSTER LEAN_PRICE_SOURCE=pyth
 if [ "$CLUSTER" = devnet ]; then export LEAN_RPC_URL=${LEAN_RPC_URL:-https://api.devnet.solana.com}; FB=${LEAN_RPC_FALLBACKS:-https://devnet.rpcpool.com}; else FB=${LEAN_RPC_FALLBACKS:-}; fi
 [ -n "${LEAN_RPC_FALLBACK_FILE:-}" ] && [ -f "$LEAN_RPC_FALLBACK_FILE" ] && FB="${FB:+$FB,}$(head -1 "$LEAN_RPC_FALLBACK_FILE" | tr -d ' \r\n')"
 export LEAN_RPC_FALLBACKS="${FB:-off}"
-if [ "${LEAN_SERVICE_CHECK_ONLY:-0}" = 1 ]; then echo "lean-service: cluster=$CLUSTER mode=$([ -n "$LIVE_ARG" ] && echo live || echo dry) price=pyth fallbacks=$(echo "$LEAN_RPC_FALLBACKS" | tr ',' '\n' | grep -vc '^off$')"; exit 0; fi
+# mainnet-beta: the same https rule for every fallback (LEAN_RPC_FALLBACKS and the first line of LEAN_RPC_FALLBACK_FILE)
+if [ "$CLUSTER" = mainnet-beta ] && [ "$LEAN_RPC_FALLBACKS" != off ]; then
+  IFS=',' read -r -a FBS <<< "$LEAN_RPC_FALLBACKS"
+  for u in "${FBS[@]}"; do u=$(echo "$u" | tr -d ' '); [ -z "$u" ] || [ "$u" = off ] || rpc_ok "$u" || { echo "lean-service: every mainnet-beta RPC fallback url must be https"; exit 2; }; done
+fi
+# the effective mode: what the keeper will really do (--live on its command line; on mainnet LEAN_LIVE is unset above and the keeper ignores it anyway)
+EFFECTIVE=dry; { [ -n "$LIVE_ARG" ] || { [ "$CLUSTER" != mainnet-beta ] && [ "${LEAN_LIVE:-0}" = 1 ]; }; } && EFFECTIVE=live
+if [ "${LEAN_SERVICE_CHECK_ONLY:-0}" = 1 ]; then echo "lean-service: cluster=$CLUSTER mode=$EFFECTIVE price=pyth fallbacks=$(echo "$LEAN_RPC_FALLBACKS" | tr ',' '\n' | grep -vc '^off$')"; exit 0; fi
 DISCOVER_SECS=${DISCOVER_SECS:-180}
 mkdir -p "$SVC_DIR/run" "$SVC_DIR/logs"; R="$SVC_DIR/run"
 TSX="$HERE/node_modules/.bin/tsx"

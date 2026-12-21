@@ -12,7 +12,7 @@
  *   LEAN_RC_FILE (RiskController v8 markets: {"program","markets":[{"name","cfg"}]}; LEAN_ROLE=rc runs only that loop; LEAN_RC_CRANK_MS, LEAN_RC_SYNC_MS, LEAN_RC_POLL_MS),
  *   LEAN_RELAY_FILE (FeedRelay mode-1 markets: {"program","markets":[{"name","symbol","cfg","market"}]}; LEAN_RELAY_POLL_MS, LEAN_RELAY_FUND_MS, LEAN_RELAY_TARGETS_FILE = mock prices of the relay markets, default LEAN_TARGETS_FILE)
  *   LEAN_HEALTH_FILE (absolute path, JSON snapshot every LEAN_HEALTH_MS = 5000)
- * MAINNET (docs/lean-keeper-mainnet.md): LEAN_CLUSTER=mainnet-beta explicit + CONFIRM_MAINNET=yes for any run; signs only with --live (default DRY); the manifest must carry the
+ * MAINNET (docs/lean-keeper-mainnet.md): LEAN_CLUSTER=mainnet-beta explicit + CONFIRM_MAINNET=yes for any run; signs only with --live (default DRY; LEAN_LIVE=1 is ignored on mainnet); the manifest must carry the
  * mainnet genesis hash and no UNSET value; price source pyth with a Hermes credential (HERMES_KEY_FILE / PYTH_KEY); key files 0600; fee-payer balance alarm
  * (LEAN_PAYER_WARN_SOL / LEAN_PAYER_CRIT_SOL, src/lean/payer-balance.ts). The genesis hash of the RPC is asserted against the cluster AND the manifest before any key is read.
  */
@@ -22,7 +22,7 @@ import { loadLeanConfig } from "./lean/config.ts";
 import { watchMarketFiles, filesSignature, reloadRefusal } from "./lean/reload.ts";
 import { LeanKeeper } from "./lean/keeper.ts";
 import { assertBootCluster, buildLeanRpc, retryTransient } from "./lean/rpc.ts";
-import { assertMainnetPriceSetup, assertMainnetRun, assertManifestForCluster, loadKeypairFile, withHermesKey } from "./lean/mainnet-guard.ts";
+import { assertMainnetPriceSetup, assertMainnetRun, assertManifestForCluster, loadKeypairFile, resolveLive, withHermesKey } from "./lean/mainnet-guard.ts";
 import { txDefaults } from "./lean/tx.ts";
 import { writeHealthSnapshot } from "./cross-cluster/health-file.ts";
 import { rpcFailoverHealth } from "./rpc-failover.ts";
@@ -32,7 +32,7 @@ const log = (l: string) => console.log(`${ts()} ${maskSecrets(l)}`);
 const need = (name: string): string => { const v = process.env[name]?.trim(); if (!v) { console.error(`${name} is required`); process.exit(2); } return v; };
 
 async function main() {
-  const env0 = process.env, live = process.argv.includes("--live") || env0.LEAN_LIVE === "1";
+  const env0 = process.env;
   const manifest = JSON.parse(fs.readFileSync(need("LEAN_MANIFEST"), "utf8"));
   if (env0.LEAN_RELAY_FILE?.trim()) manifest.feedRelay = JSON.parse(fs.readFileSync(env0.LEAN_RELAY_FILE.trim(), "utf8"));
   if (env0.LEAN_RC_FILE?.trim()) manifest.riskController = JSON.parse(fs.readFileSync(env0.LEAN_RC_FILE.trim(), "utf8"));
@@ -40,6 +40,9 @@ async function main() {
   const reloadFiles = [env0.LEAN_RELAY_FILE?.trim(), env0.LEAN_RC_FILE?.trim()].filter((f): f is string => !!f);
   const startSig = filesSignature(reloadFiles);
   const cfg0 = loadLeanConfig(manifest, process.env);
+  // mainnet signs only with the --live argv flag: an inherited LEAN_LIVE=1 is ignored there (elsewhere LEAN_LIVE=1 still works)
+  const { live, ignoredLiveEnv } = resolveLive(cfg0.cluster, process.argv.slice(2), env0);
+  if (ignoredLiveEnv) log("WARNING LEAN_LIVE=1 is ignored on mainnet: the keeper signs only with the --live argument (staying DRY)");
   // the guards run before the RPC is built and before any key file is read; a mainnet run is explicit, complete and DRY unless --live
   assertMainnetRun(cfg0.cluster, process.env, live);
   const check = assertManifestForCluster(cfg0.cluster, manifest, "LEAN_MANIFEST");

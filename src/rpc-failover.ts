@@ -112,10 +112,12 @@ export type FailoverCluster = keyof typeof GENESIS_HASH;
 
 const TOKEN_SEGMENT_RE = /^[A-Za-z0-9_\-.~%]{16,}$/;
 
-/** `https://host/path?api-key=SECRET` -> `https://host/path?***`; long path tokens become `***`. Never throws. */
-export function redactUrl(raw: string): string {
+/** `https://host/path?api-key=SECRET` -> `https://host/path?***`; long path tokens become `***`; `strict`: `https://host/***` whatever the path. Never throws. */
+export function redactUrl(raw: string, strict = false): string {
   try {
     const u = new URL(raw);
+    // strict (mainnet): origin only; a short path token (`/v2/<13 chars>`) must not survive either
+    if (strict) return `${u.protocol}//${u.host}/***`;
     const p = u.pathname
       .split("/")
       .map((seg) => (TOKEN_SEGMENT_RE.test(seg) ? "***" : seg))
@@ -127,20 +129,20 @@ export function redactUrl(raw: string): string {
 }
 
 /** Scrub free text (error messages): every known endpoint URL/secret, any URL, any `api-key=`-style param. */
-export function redactText(text: string, knownUrls: readonly string[] = []): string {
+export function redactText(text: string, knownUrls: readonly string[] = [], strict = false): string {
   let out = text;
   for (const raw of knownUrls) {
-    out = out.split(raw).join(redactUrl(raw));
+    out = out.split(raw).join(redactUrl(raw, strict));
     try {
       const u = new URL(raw);
-      for (const v of u.searchParams.values()) if (v.length >= 6) out = out.split(v).join("***");
-      for (const seg of u.pathname.split("/")) if (TOKEN_SEGMENT_RE.test(seg)) out = out.split(seg).join("***");
+      for (const v of u.searchParams.values()) if (v.length >= (strict ? 4 : 6)) out = out.split(v).join("***");
+      for (const seg of u.pathname.split("/")) if (strict ? seg.length >= 4 : TOKEN_SEGMENT_RE.test(seg)) out = out.split(seg).join("***");
     } catch {
       /* not a URL: nothing further to scrub */
     }
   }
   // ws(s) too: web3.js derives its websocket endpoint (same host, same path key) from the RPC URL.
-  out = out.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>),]+/gi, (m) => redactUrl(m));
+  out = out.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>),]+/gi, (m) => redactUrl(m, strict));
   // A scheme-less `host.tld/<long token>` (some HTTP clients print the target without its scheme).
   out = out.replace(/\b((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?)\/[^\s"'<>),]*[A-Za-z0-9_-]{16,}[^\s"'<>),]*/gi, "$1/***");
   out = out.replace(/\bBearer\s+[A-Za-z0-9._~+\/=-]+/gi, "Bearer ***");
@@ -153,6 +155,8 @@ export function redactText(text: string, knownUrls: readonly string[] = []): str
 
 export interface RpcFailoverOptions {
   cluster: FailoverCluster;
+  /** Log every endpoint as origin + `/***` (no path, no query): the Lean keeper sets it on mainnet, where a short path token must not reach a log. Default off. */
+  strictRedact?: boolean;
   /** Ordered: [0] is the primary. */
   urls: readonly string[];
   /** The real transport (default global fetch). Wrap with countingFetch so every attempt is counted. */
@@ -308,6 +312,7 @@ export class RpcFailover {
   >;
   private readonly expectedGenesis: string;
   private readonly cluster: FailoverCluster;
+  private readonly strict: boolean;
   private readonly log: (line: string) => void;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly deadline: (ms: number) => { signal: AbortSignal; cancel: () => void };
@@ -351,6 +356,7 @@ export class RpcFailover {
   constructor(opts: RpcFailoverOptions) {
     if (opts.urls.length === 0) throw new Error("RpcFailover: at least one endpoint URL is required");
     this.cluster = opts.cluster;
+    this.strict = opts.strictRedact === true;
     this.urls = [...opts.urls];
     this.base = opts.base ?? ((i, init) => fetch(i, init));
     this.now = opts.now ?? Date.now;
@@ -386,7 +392,7 @@ export class RpcFailover {
     this.eps = opts.urls.map((url, idx) => ({
       idx,
       url,
-      label: redactUrl(url),
+      label: redactUrl(url, this.strict),
       // EVERY endpoint (primary included) is vetted (genesis + slot) before first use.
       verified: false,
       confirmed: false,
@@ -451,7 +457,7 @@ export class RpcFailover {
   // ── helpers ───────────────────────────────────────────────────────────────
 
   private scrub(msg: string): string {
-    return redactText(msg, this.urls);
+    return redactText(msg, this.urls, this.strict);
   }
 
   private logLine(msg: string): void {
@@ -1709,7 +1715,7 @@ export function failoverFromEnv(
     allDownAlertMs: envNumber(env.RPC_ALL_DOWN_ALERT_MS, 120_000),
   });
   registerRpcFailover(cluster, f);
-  console.log(`[rpc-failover:${cluster}] ordered endpoints: ${[primaryUrl, ...fallbacks].map(redactUrl).join(" > ")}`);
+  console.log(`[rpc-failover:${cluster}] ordered endpoints: ${[primaryUrl, ...fallbacks].map((u) => redactUrl(u)).join(" > ")}`);
   return f;
 }
 

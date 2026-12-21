@@ -20,7 +20,7 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import { parseMarket } from "../src/lean/vendor/percolator-cli/lean/index.js";
 import { RELAY_CFG_SIZE, RELAY_VERSION, parseRelayCfg } from "../src/lean/vendor/companions/feedrelay.js";
 import { admittedAfter, deployedProgramId, isEligibleRecord, oneCfgPerMarket, selectServedRelays } from "../src/lean/discover.js";
-import { resolveStackCluster } from "../src/lean/mainnet-guard.ts";
+import { maskUrls, normalizeLeanCluster, resolveStackCluster } from "../src/lean/mainnet-guard.ts";
 import { GENESIS_HASH } from "../src/rpc-failover.ts";
 import { MARKET_RECORD_SIZE, MARKET_RECORD_SIZE_V3, MARKET_RECORD_SIZE_V5, parseMarketRecord } from "../src/lean/vendor/companions/launcher.js";
 import { RC_CFG_SIZE, parseRiskCfg } from "../src/lean/vendor/companions/risk.js";
@@ -28,7 +28,7 @@ import { RC_CFG_SIZE, parseRiskCfg } from "../src/lean/vendor/companions/risk.js
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
 const need = (v: string | undefined, what: string) => { if (!v) { console.error(`${what} is required`); process.exit(2); } return v; };
 /** secrets in a url (api-key query, long path token) never reach a log */
-const mask = (t: string) => t.replace(/api-key=[^&\s"']+/gi, "api-key=***").replace(/https?:\/\/[^\s"']*/gi, (u) => { try { const x = new URL(u); return `${x.origin}${x.pathname.length > 24 ? "/***" : x.pathname}${x.search ? "?***" : ""}`; } catch { return "url"; } });
+const mask = (t: string) => maskUrls(t, normalizeLeanCluster(process.env.LEAN_CLUSTER) === "mainnet"); // mainnet: origin + /*** only
 
 async function main() {
   const stack = JSON.parse(fs.readFileSync(need(arg("--stack"), "--stack"), "utf8"));
