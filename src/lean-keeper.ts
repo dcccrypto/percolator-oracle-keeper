@@ -13,6 +13,7 @@
  *   LEAN_RC_FILE (RiskController v8 markets: {"program","markets":[{"name","cfg"}]}; LEAN_ROLE=rc runs only that loop; LEAN_RC_CRANK_MS, LEAN_RC_SYNC_MS, LEAN_RC_POLL_MS),
  *   LEAN_RELAY_FILE (FeedRelay mode-1 markets: {"program","markets":[{"name","symbol","cfg","market"}]}; LEAN_RELAY_POLL_MS, LEAN_RELAY_FUND_MS, LEAN_RELAY_TARGETS_FILE = mock prices of the relay markets, default LEAN_TARGETS_FILE)
  *   LEAN_HEALTH_FILE (absolute path, JSON snapshot every LEAN_HEALTH_MS = 5000)
+ *   LEAN_INFLIGHT_FILE (live only; default <health file>.inflight.json): restart journal of signed liquidations whose outcome is unknown
  * MAINNET (docs/lean-keeper-mainnet.md): LEAN_CLUSTER=mainnet-beta explicit + CONFIRM_MAINNET=yes for any run; signs only with --live (default DRY; LEAN_LIVE=1 is ignored on mainnet); the manifest must carry the
  * mainnet genesis hash and no UNSET value; price source pyth with a Hermes credential (HERMES_KEY_FILE / PYTH_KEY); key files 0600; fee-payer balance alarm
  * (LEAN_PAYER_WARN_SOL / LEAN_PAYER_CRIT_SOL, src/lean/payer-balance.ts). The genesis hash of the RPC is asserted against the cluster AND the manifest before any key is read.
@@ -67,7 +68,9 @@ async function main() {
   const payer = loadKeypairFile(need("LEAN_KEYPAIR"), { cluster: cfg.cluster, what: "LEAN_KEYPAIR", warn: log });
   const feedKey = env.LEAN_FEED_KEYPAIR ? loadKeypairFile(env.LEAN_FEED_KEYPAIR, { cluster: cfg.cluster, what: "LEAN_FEED_KEYPAIR", warn: log }) : undefined;
   log(`lean keeper "${cfg.name}" ${live ? "LIVE" : "DRY"} on ${cfg.cluster}: program ${cfg.percolator.toBase58()} dex ${cfg.dex.toBase58()} markets ${cfg.markets.map((m) => m.symbol).join(",")}${cfg.relay ? ` relay ${cfg.relay.program.toBase58()} markets ${cfg.relay.markets.map((m) => m.name).join(",")}` : ""} price source ${cfg.priceSource} signer ${payer.publicKey.toBase58()}`);
-  const keeper = new LeanKeeper({ cfg, conn, payer, ...(feedKey ? { feedKey } : {}), live, env, log,
+  // restart journal of unsettled liquidations: LEAN_INFLIGHT_FILE, else next to the health file (one per role process), else none
+  const inflightFile = env.LEAN_INFLIGHT_FILE?.trim() || (env.LEAN_HEALTH_FILE?.trim() ? env.LEAN_HEALTH_FILE.trim().replace(/(\.json)?$/, ".inflight.json") : "");
+  const keeper = new LeanKeeper({ cfg, conn, payer, ...(feedKey ? { feedKey } : {}), live, env, log, ...(inflightFile && live ? { inflightFile } : {}),
     ...(env.LEAN_TARGETS_FILE ? { targetsFile: env.LEAN_TARGETS_FILE } : {}),
     ...(cfg.cluster === "local" && cfg.priceSource === "mock" ? { localAdminRpc: env.LEAN_LOCAL_ADMIN_RPC ?? need("LEAN_RPC_URL") } : {}) });
   await retryTransient(() => keeper.init(), { log, what: "keeper init" });

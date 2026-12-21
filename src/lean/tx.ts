@@ -125,7 +125,11 @@ export const txDefaults = { pollMs: 400, budgetMs: 12_000 };
  * (TxInFlightError, carrying the signed bytes): a scheduling bound for the caller, never a reason to sign again. backoffMs / maxAttempts /
  * expiredProcessedChecks are accepted and ignored (the r1/r2 retry loop is gone).
  */
-export interface SendOpts { pollMs?: number; budgetMs?: number; settleChecks?: number; maxAttempts?: number; expiredProcessedChecks?: number; backoffMs?: number }
+export interface SendOpts {
+  pollMs?: number; budgetMs?: number; settleChecks?: number; maxAttempts?: number; expiredProcessedChecks?: number; backoffMs?: number;
+  /** called with each signed transaction BEFORE its first send (a caller records it, e.g. in a restart journal); a throw aborts the send (nothing is in flight then) */
+  onSigned?: (tx: SignedTx) => void;
+}
 
 /**
  * One signed transaction. Whatever is sent for it is these exact bytes (one signature), so re-sending can never make a second transaction:
@@ -253,6 +257,7 @@ function settled(out: TxOutcome): string {
 export async function sendIxs(conn: Connection, payer: Keypair, ixs: TransactionInstruction[], cuLimit: number, signers: Keypair[] = [], opt: SendOpts = {}): Promise<string> {
   for (let copy = 0; copy < 2; copy++) {
     const tx = await signIxs(conn, payer, ixs, cuLimit, signers);
+    opt.onSigned?.(tx);
     const out = await driveTx(conn, tx, opt);
     if (out.state === "pending") throw new TxInFlightError(tx, out.why);
     if (out.state !== "expired") return settled(out);

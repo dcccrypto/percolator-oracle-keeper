@@ -225,3 +225,36 @@ test("health: a signed transaction unsettled for longer than one blockhash lifet
   assert.ok(h.reasons.some((r) => /in flight/.test(r)), JSON.stringify(h));
   assert.equal(ch.liqSigs().size, 1);
 });
+
+// ---- restart: the in-flight set survives a keeper restart (journal written BEFORE the first send) ----
+test("restart: an unsettled Liquidate is journaled before its first send; a restarted keeper settles it and signs nothing new for that leg meanwhile", async () => {
+  const os = await import("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kr3-journal-")), file = path.join(dir, "health-crank.inflight.json");
+  let lookupsOk = false, journaledAtFirstSend = false, liq = 0;
+  const ch = chain({ send: (_n, raw) => {
+    if (!isLiq(raw)) return "take";
+    if (++liq === 1) journaledAtFirstSend = fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8")).entries.some((e: any) => e.sig === sigOf(raw));
+    return "take-throw:fetch failed: ETIMEDOUT";
+  } });
+  const st = ch.conn.getSignatureStatuses; ch.conn.getSignatureStatuses = async (sigs: string[]) => { if (!lookupsOk && ch.sent.filter(isLiq).some((r) => sigOf(r) === sigs[0])) throw new Error("fetch failed"); return st(sigs); };
+  const cfg = loadLeanConfig(BANK, { LEAN_CLUSTER: "local" }), payer = Keypair.generate(), c = { t: 1_000_000 };
+  const mkL = (lines: string[]) => new LeanLiquidator({ conn: ch.conn, percolator: cfg.percolator, dex: cfg.dex, targets: cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market })), payer, takeoverPortfolios: [], live: true, log: (x) => lines.push(x), now: () => c.t, inflightFile: file });
+  const l1lines: string[] = [], l1 = mkL(l1lines);
+  await ticks(l1, c, 2);
+  assert.ok(journaledAtFirstSend, "the signed Liquidate was journaled before it was first sent");
+  assert.equal(ch.liqSigs().size, 1);
+  // restart: a new process (new liquidator object) with the same journal
+  const l2lines: string[] = [], l2 = mkL(l2lines);
+  await ticks(l2, c, 3);
+  assert.ok(l2lines.some((x) => /^restored 1 unsettled transaction/.test(x)), l2lines.join("\n"));
+  assert.equal(ch.liqSigs().size, 1, `a restarted keeper signed a new Liquidate while the first was unsettled\n${l2lines.join("\n")}`);
+  lookupsOk = true;
+  let atSettle = -1; const push = l2lines.push.bind(l2lines);
+  l2lines.push = (...x: string[]) => { if (x.some((y) => /^LIQUIDATED \(settled late/.test(y))) atSettle = ch.liqSigs().size; return push(...x); };
+  await ticks(l2, c, 1);
+  assert.equal(atSettle, 1);
+  // a journal of another payer is ignored
+  const other = new LeanLiquidator({ conn: ch.conn, percolator: cfg.percolator, dex: cfg.dex, targets: [], payer: Keypair.generate(), takeoverPortfolios: [], live: true, log: () => {}, now: () => c.t, inflightFile: file });
+  await other.init(); assert.equal(other.stats.inFlight, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

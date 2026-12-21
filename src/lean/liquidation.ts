@@ -15,7 +15,9 @@
  * a market the keeper takes no further slice there (health alarm HOLDING) — the same default as Toly's
  * TAKEOVER_WHEN_STUCK=stop.
  */
-import { ComputeBudgetProgram, Connection, Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import * as fs from "node:fs";
+import bs58 from "bs58";
+import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import {
   DEFAULT_LIQUIDATOR_POLICY, MAGIC, MARKET_SIZE, MAX_LEGS, PORTFOLIO_SIZE, SIDE, STATUS, appendLegMarkets, deriveDexVault, errText, evaluatePortfolio, liquidate,
@@ -51,6 +53,11 @@ export interface LeanLiquidatorOptions {
   /** slice a takeover when the whole leg does not fit (Toly default on) */
   slice?: boolean;
   safetyBps?: bigint;
+  /**
+   * restart journal of signed liquidations / refreshes whose outcome is unknown (written before each first send, rewritten when one settles, read at init):
+   * a restarted keeper settles them before it signs anything new for the same leg. Unset = in memory only (a restart forgets them).
+   */
+  inflightFile?: string;
 }
 
 export interface LiquidatorStats {
@@ -109,6 +116,9 @@ export class LeanLiquidator {
   private readonly held = new Map<string, string>();
   /** key (liq:pfl:leg / ref:pfl:leg) -> the signed transaction that may still land for it */
   private readonly inflight = new Map<string, InFlight>();
+  /** signed inside a sendIxs call that has not returned yet (journaled too: a crash in that window must not forget them) */
+  private readonly signing = new Map<string, InFlight>();
+  private journalError: string | null = null;
   private vault: VaultAccounts | null = null;
   private feeAta: PublicKey | null = null;
   private ataReady = false;
@@ -173,6 +183,7 @@ export class LeanLiquidator {
     if (!mintInfo) throw new Error(`quote mint ${dexState.quoteMint.toBase58()} not found`);
     this.vault = { dex, mint: dexState.quoteMint, vault: deriveDexVault(P, dex)[0], tokenProgram: mintInfo.owner };
     this.feeAta = getAssociatedTokenAddressSync(dexState.quoteMint, this.o.payer.publicKey, false, mintInfo.owner);
+    this.restoreJournal();
     this.ataReady = (await conn.getAccountInfo(this.feeAta, "confirmed")) !== null;
     if (!this.ataReady && this.o.live) {
       const ix = createAssociatedTokenAccountIdempotentInstruction(this.o.payer.publicKey, this.feeAta, this.o.payer.publicKey, dexState.quoteMint, mintInfo.owner);
@@ -332,7 +343,8 @@ export class LeanLiquidator {
     }
     if (!live) { this.log(`DRY would ${plan} (simulation OK)`); return null; }
     try {
-      const sig = await sendIxs(conn, payer, ixs, cu + this.bump());
+      const sig = await sendIxs(conn, payer, ixs, cu + this.bump(), [], { onSigned: (tx) => this.recordSigned({ tx, keys: [key], kind: "liq", plan, mode, liqPfl: liqPfl ? liqPfl.key : null, market: e.market, sinceMs: this.now(), slice, checks: 0 }) });
+      this.doneSigning([key]);
       this.landedLiq(key, mode, liqPfl ? liqPfl.key : null, e.market, slice, snap);
       this.log(`LIQUIDATED ${plan} | ${sig}`);
       return mode;
@@ -340,10 +352,12 @@ export class LeanLiquidator {
       if (isTxInFlight(err)) {
         // signed and possibly landed, outcome unknown: the leg is held on THIS signature (settled each tick), never re-planned or re-signed meanwhile
         this.inflight.set(key, { tx: err.tx, keys: [key], kind: "liq", plan, mode, liqPfl: liqPfl ? liqPfl.key : null, market: e.market, sinceMs: this.now(), slice, checks: 0 });
+        this.doneSigning([key]);
         this.stats.inFlight = new Set(this.inflight.values()).size;
         this.log(`IN FLIGHT ${plan} | ${err.tx.sig}: ${errText(err).slice(0, 240)}`);
         return null;
       }
+      this.doneSigning([key]);
       if (isTransientInfraError(err)) {
         // sendIxs already retried the transport itself; nothing says the instructions are wrong
         this.failTransient(key, errLabel(err));
@@ -395,6 +409,41 @@ export class LeanLiquidator {
       } else this.log(`EXPIRED unlanded ${f.plan} | ${f.tx.sig}: its blockhash provably expired (block height past ${f.tx.lastValid}, signature unknown to the cluster); the ${f.kind === "liq" ? "leg" : "refresh"} may be planned again`);
     }
     this.stats.inFlight = new Set(this.inflight.values()).size;
+    this.writeJournal();
+  }
+
+  private recordSigned(f: InFlight): void { for (const k of f.keys) this.signing.set(k, f); this.writeJournal(); }
+  private doneSigning(keys: string[]): void { let ch = false; for (const k of keys) ch = this.signing.delete(k) || ch; if (ch) this.writeJournal(); }
+
+  /** the restart journal: every signed transaction whose outcome is unknown (in flight, or inside a running send). Atomic rewrite; a failure is an ALARM, never a stop. */
+  private writeJournal(): void {
+    const file = this.o.inflightFile; if (!file) return;
+    const all = [...new Set([...this.inflight.values(), ...this.signing.values()])];
+    const body = JSON.stringify({ v: 1, payer: this.o.payer.publicKey.toBase58(), percolator: this.o.percolator.toBase58(),
+      entries: all.map((f) => ({ keys: f.keys, kind: f.kind, plan: f.plan, mode: f.mode, liqPfl: f.liqPfl, market: f.market, sinceMs: f.sinceMs, sig: f.tx.sig, raw: f.tx.raw.toString("base64"), blockhash: f.tx.blockhash, lastValid: f.tx.lastValid })) });
+    try { const tmp = `${file}.tmp`; fs.writeFileSync(tmp, body, { mode: 0o600 }); fs.renameSync(tmp, file); this.journalError = null; }
+    catch (e) { this.journalError = errText(e).slice(0, 160); this.sayOnce("journal", `ALARM could not write the in-flight journal ${file}: ${this.journalError} (a restart now would forget unsettled transactions)`, 60_000); }
+  }
+
+  /** read the restart journal (init): its transactions are settled before anything new is signed for their legs. Entries of another payer / program are ignored. */
+  private restoreJournal(): void {
+    const file = this.o.inflightFile; if (!file || !fs.existsSync(file)) return;
+    let j: any;
+    try { j = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { this.log(`ALARM the in-flight journal ${file} is unreadable (${errText(e).slice(0, 120)}); starting without it`); return; }
+    if (j?.v !== 1 || j.payer !== this.o.payer.publicKey.toBase58() || j.percolator !== this.o.percolator.toBase58() || !Array.isArray(j.entries)) { this.log(`in-flight journal ${file} is for another payer / program; ignored`); return; }
+    let n = 0;
+    for (const e of j.entries) {
+      try {
+        const raw = Buffer.from(String(e.raw), "base64"), sig = bs58.encode(Transaction.from(raw).signature!);
+        if (sig !== e.sig || !Array.isArray(e.keys) || !e.keys.length) continue;
+        const tx: SignedTx = { sig, raw, blockhash: String(e.blockhash), lastValid: Number(e.lastValid), signedAtMs: Number(e.sinceMs), sends: 1, sendErrors: 1, lastSendError: "restored from the restart journal", stopResend: false };
+        const f: InFlight = { tx, keys: e.keys.map(String), kind: e.kind === "ref" ? "ref" : "liq", plan: String(e.plan), mode: e.mode === 0 || e.mode === 1 ? e.mode : null, liqPfl: e.liqPfl ?? null, market: String(e.market), sinceMs: Number(e.sinceMs), slice: null, checks: 0 };
+        for (const k of f.keys) this.inflight.set(k, f);
+        n++;
+      } catch { /* a damaged entry is skipped */ }
+    }
+    this.stats.inFlight = new Set(this.inflight.values()).size;
+    if (n) this.log(`restored ${n} unsettled transaction(s) from the in-flight journal ${file}: they are settled before their legs are planned again`);
   }
 
   private async doRefreshes(list: PlannedRefresh[], snap: Snapshot): Promise<void> {
@@ -419,7 +468,9 @@ export class LeanLiquidator {
         if (sim.err) { for (const r of batch) { if (sim.transient) this.failTransient(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, sim.err.slice(0, 120)); else this.fail(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, sim.err.slice(0, 120)); } if (!sim.transient) this.stats.refreshFailed += batch.length; this.log(`FAILED (simulation) REFRESH ${desc(batch)}: ${sim.err.slice(0, 200)}`); continue; }
         if (!live) { this.log(`DRY would REFRESH ${desc(batch)} (simulation OK)`); continue; }
         try {
-          const sig = await sendIxs(conn, payer, build(batch), cu + this.bump());
+          const rkeys = batch.map((b) => `ref:${b.eval.portfolio}:${b.eval.legIndex}`);
+          const sig = await sendIxs(conn, payer, build(batch), cu + this.bump(), [], { onSigned: (tx) => this.recordSigned({ tx, keys: rkeys, kind: "ref", plan: `REFRESH ${desc(batch)}`, mode: null, liqPfl: null, market: mk, sinceMs: this.now(), slice: null, checks: 0 }) });
+          this.doneSigning(rkeys);
           this.stats.refreshTxs++; this.stats.refreshLegs += batch.length;
           for (const b of batch) this.backoff.delete(`ref:${b.eval.portfolio}:${b.eval.legIndex}`);
           this.log(`REFRESHED ${desc(batch)} | ${sig}`);
@@ -427,10 +478,12 @@ export class LeanLiquidator {
           if (isTxInFlight(err)) {
             const f: InFlight = { tx: err.tx, keys: batch.map((b) => `ref:${b.eval.portfolio}:${b.eval.legIndex}`), kind: "ref", plan: `REFRESH ${desc(batch)}`, mode: null, liqPfl: null, market: mk, sinceMs: this.now(), slice: null, checks: 0 };
             for (const k of f.keys) this.inflight.set(k, f);
+            this.doneSigning(f.keys);
             this.stats.inFlight = new Set(this.inflight.values()).size;
             this.log(`IN FLIGHT REFRESH ${desc(batch)} | ${err.tx.sig}: ${errText(err).slice(0, 200)}`);
             continue;
           }
+          this.doneSigning(batch.map((b) => `ref:${b.eval.portfolio}:${b.eval.legIndex}`));
           const transient = isTransientInfraError(err);
           for (const b of batch) { if (transient) this.failTransient(`ref:${b.eval.portfolio}:${b.eval.legIndex}`, errLabel(err)); else this.fail(`ref:${b.eval.portfolio}:${b.eval.legIndex}`, errLabel(err)); }
           if (!transient) this.stats.refreshFailed += batch.length;
@@ -516,6 +569,7 @@ export class LeanLiquidator {
     if (blocked > 0) reasons.push(`${blocked} action(s) backing off`);
     for (const [sym, why] of this.staleAlarms) reasons.push(`${sym}: ${why.slice(0, 80)}`);
     const fls = [...new Set(this.inflight.values())], old = fls.filter((f) => t - f.sinceMs > INFLIGHT_ALARM_MS);
+    if (this.journalError) reasons.push(`in-flight journal not written: ${this.journalError.slice(0, 80)}`);
     if (old.length) reasons.push(`${old.length} signed tx(s) in flight > ${INFLIGHT_ALARM_MS / 1000}s, outcome unknown (not re-signed)`);
     if (s.held > 0) reasons.push(`HOLDING ${s.held} taken-over slice(s) (no unload in this keeper)`);
     return { code: reasons.length ? 1 : 0, reasons };
