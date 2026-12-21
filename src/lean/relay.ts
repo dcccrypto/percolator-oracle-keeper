@@ -87,6 +87,20 @@ const TERMINAL_NAME: Record<number, string> = { 974: "notRegistrar", 975: "badRo
 
 interface Cached { cfg: ReturnType<typeof parseRelayCfg>; pda: PublicKey; feedId: string }
 
+/**
+ * Order in which one tick visits the relay markets. Cranks are sent one after another and each costs a simulation and a confirmation (seconds), while the devnet price source is only
+ * fresh enough for a few seconds after every post: with dozens of markets the first few get the window. So: markets with open interest first (users hold positions), then the market whose
+ * oracle was moved most recently (a market that just lived is a user's market; one dead for days goes last), ties by input order.
+ */
+export function crankOrder(items: readonly { hasOi: boolean; age: bigint | null }[]): number[] {
+  return items.map((x, i) => ({ ...x, i })).sort((a, b) => {
+    if (a.hasOi !== b.hasOi) return a.hasOi ? -1 : 1;
+    if (a.age === b.age) return a.i - b.i;
+    if (a.age === null) return 1; if (b.age === null) return -1;
+    return a.age < b.age ? -1 : 1;
+  }).map((x) => x.i);
+}
+
 export class RelayCranker {
   readonly stats: RelayStats = { ticks: 0, tickErrors: 0, consecutiveErrors: 0, cranks: 0, fundingCranks: 0, failed: 0, halted: 0, holds: 0, notLanded: 0, terminal: 0, retryable: 0, fundE6Sent: 0n, lastOkMs: null, perMarket: {} };
   readonly alarms = new Map<string, string>();
@@ -285,7 +299,13 @@ export class RelayCranker {
     const r = { value };
     const slot = BigInt(minSlot === Number.MAX_SAFE_INTEGER ? 0 : minSlot);
     const unixTs = this.o.priceSource === "mock" ? undefined : (await this.clockUnix()).unixTs;
-    for (const [i, m] of this.o.markets.entries()) {
+    const order = crankOrder(this.o.markets.map((_, i) => {
+      const a = r.value[at[i].mkt];
+      if (!a || !a.owner.equals(this.o.percolator)) return { hasOi: false, age: null };
+      try { const mk = parseMarket(Buffer.from(a.data)); return { hasOi: mk.oiLong > 0n || mk.oiShort > 0n, age: slot > mk.lastOracleSlot ? slot - mk.lastOracleSlot : 0n }; } catch { return { hasOi: false, age: null }; }
+    }));
+    for (const i of order) {
+      const m = this.o.markets[i];
       try { await this.tickMarket(m, { cfgA: r.value[at[i].cfg], mktA: r.value[at[i].mkt], srcA: at[i].src >= 0 ? r.value[at[i].src] : null, slot, ...(unixTs !== undefined ? { unixTs } : {}) }); }
       catch (e) { this.stats.failed++; this.log(`WARNING RELAY ${m.name}: ${errLabel(e).slice(0, 220)}`); this.errored = true; }
     }

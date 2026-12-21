@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { MktOff, parseMarket } from "./vendor/percolator-cli/lean/index.js";
 import { RELAY_CFG_SIZE, RELAY_VERSION, RERR, deriveRelayPda, deriveRelayRoot, holdSlots, parseRelayCfg } from "./vendor/companions/feedrelay.ts";
-import { RelayCranker } from "./relay.ts";
+import { RelayCranker, crankOrder } from "./relay.ts";
 import { loadLeanConfig } from "./config.ts";
 import { MOCK_PYTH, mockPythBytes } from "./mock-feed.ts";
 
@@ -319,4 +319,15 @@ test("relay (external source): a source older than maxSourceAge costs NO simulat
     assert.equal(sims > 0, expectSim, `publishTime ${publishTime}: simulations ${sims}`);
     if (!expectSim) assert.equal(rc.nextPollMs(), 800, "due but the source is too old: poll fast to catch the next post");
   }
+});
+
+test("crankOrder: open interest first, then the most recently moved oracle, unknown last, ties by input order", () => {
+  const order = crankOrder([
+    { hasOi: false, age: 5_000_000n },   // 0 dead for days
+    { hasOi: false, age: 300n },         // 1 a market that just lived (a user's)
+    { hasOi: true, age: 9_000n },        // 2 users hold positions
+    { hasOi: false, age: null },         // 3 unreadable
+    { hasOi: false, age: 300n },         // 4 tie with 1
+  ]);
+  assert.deepEqual(order, [2, 1, 4, 0, 3]);
 });
