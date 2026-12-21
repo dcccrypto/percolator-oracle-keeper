@@ -144,7 +144,7 @@ export class RelayCranker {
     return { slot: c.slot, unixTs: c.unixTs };
   }
 
-  private async tickMarket(m: RelayMarketCfg, pre: { cfgA: AccountInfo<Buffer> | null; mktA: AccountInfo<Buffer> | null; srcA: AccountInfo<Buffer> | null; slot: bigint }): Promise<void> {
+  private async tickMarket(m: RelayMarketCfg, pre: { cfgA: AccountInfo<Buffer> | null; mktA: AccountInfo<Buffer> | null; srcA: AccountInfo<Buffer> | null; slot: bigint; unixTs?: bigint }): Promise<void> {
     const { conn, live } = this.o;
     const cached = this.cache.get(m.name);
     const { cfgA, mktA, slot } = pre;
@@ -167,7 +167,7 @@ export class RelayCranker {
     this.alarm(m, "stale", age > mkt.maxStaleness ? `oracle STALE (${age} > ${mkt.maxStaleness} slots): trading and liquidation revert until a crank lands; anyone can wind the market down` : null);
 
     // ---- what is due
-    let target: bigint;
+    let target: bigint, staleSource = false;
     if (this.o.priceSource === "mock") {
       const t = targetPriceE6(this.o.targetsFile!, m.symbol);
       if (t === null) throw new Error(`relay ${m.name}: no ${m.symbol} price in ${this.o.targetsFile}`);
@@ -176,12 +176,11 @@ export class RelayCranker {
       const src = srcA ? Buffer.from(srcA.data) : null;
       const p = src ? (() => { try { return parsePriceUpdateV2(src.subarray(0, 134)); } catch { return null; } })() : null;
       if (!p || !p.full || p.priceE6 === null) { this.alarm(m, "source", `source account ${cfg.sourceAccount.toBase58()} is not a verified PriceUpdateV2`); return; }
-      const { unixTs } = await this.clockUnix();
+      const unixTs = pre.unixTs ?? (await this.clockUnix()).unixTs;   // external source: ONE clock read per tick, shared by every market (was one getSlot per market per tick)
       const srcAge = unixTs - p.publishTime;
       this.alarm(m, "source", srcAge > cfg.maxSourceAge ? `source price is ${srcAge}s old (> maxSourceAge ${cfg.maxSourceAge}s): the relay will refuse (feedStale); the source must be updated by its own pusher` : null);
       target = p.priceE6;
-      // the relay refuses a source older than maxSourceAge (feedStale 300): do not spend a simulation (an RPC call) on it every tick. +2 s margin so clock skew never skips a crank that would have landed.
-      if (srcAge > cfg.maxSourceAge + 2n) return;
+      staleSource = srcAge > cfg.maxSourceAge + 2n;   // the relay refuses it (feedStale 300); +2 s margin so clock skew never skips a crank that would have landed
     }
     const gapBps = mkt.markPrice === 0n ? 10_000n : (((target > mkt.markPrice ? target - mkt.markPrice : mkt.markPrice - target) * 10_000n) / mkt.markPrice);
     const hb = heartbeatSlots(mkt.maxStaleness), limit = markAgeLimit(ORACLE_CLASS.feedRelay, mkt.maxStaleness);
@@ -193,6 +192,8 @@ export class RelayCranker {
     const lastF = this.lastFundCrankMs.get(m.name) ?? 0;
     const fundDue = hasOi && this.now() - lastF >= (this.o.fundEveryMs ?? 20_000) && age >= cfg.minFundDt;
     if (!priceDue && !fundDue) return;
+    // due, but the source is too old for the relay: no simulation (an RPC call) on it. Poll fast while waiting: a pusher that posts a price already ~55 s old leaves only seconds in which a crank can land.
+    if (staleSource) { this.behind = true; return; }
     const reason = priceDue ? (gapBps >= BigInt(Math.round(this.o.thresholdBps ?? 10)) ? `price gap ${gapBps} bps` : `heartbeat age ${age}`) : "funding";
 
     // ---- build [source write (mock)] + crank
@@ -283,8 +284,9 @@ export class RelayCranker {
     }
     const r = { value };
     const slot = BigInt(minSlot === Number.MAX_SAFE_INTEGER ? 0 : minSlot);
+    const unixTs = this.o.priceSource === "mock" ? undefined : (await this.clockUnix()).unixTs;
     for (const [i, m] of this.o.markets.entries()) {
-      try { await this.tickMarket(m, { cfgA: r.value[at[i].cfg], mktA: r.value[at[i].mkt], srcA: at[i].src >= 0 ? r.value[at[i].src] : null, slot }); }
+      try { await this.tickMarket(m, { cfgA: r.value[at[i].cfg], mktA: r.value[at[i].mkt], srcA: at[i].src >= 0 ? r.value[at[i].src] : null, slot, ...(unixTs !== undefined ? { unixTs } : {}) }); }
       catch (e) { this.stats.failed++; this.log(`WARNING RELAY ${m.name}: ${errLabel(e).slice(0, 220)}`); this.errored = true; }
     }
     if (this.errored) { this.errored = false; throw new Error("one or more relay markets failed this tick (see WARNING lines)"); }

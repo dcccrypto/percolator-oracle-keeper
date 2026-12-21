@@ -317,5 +317,6 @@ test("relay (external source): a source older than maxSourceAge costs NO simulat
     const { rc } = cranker(c, { priceSource: "external" }, 100);
     await rc.safeTick();
     assert.equal(sims > 0, expectSim, `publishTime ${publishTime}: simulations ${sims}`);
+    if (!expectSim) assert.equal(rc.nextPollMs(), 800, "due but the source is too old: poll fast to catch the next post");
   }
 });
