@@ -6,6 +6,7 @@ dist/
 # a live secrets backup.
 .env*
 !.env.example
+!.env.mainnet.example
 logs/
 *.json
 !package-lock.json

@@ -2,18 +2,43 @@
 # lean-service.sh — persistent Lean keeper service for a devnet stack (run by launchd; see docs/lean-keeper-service.md).
 # Loop: discover the markets users created (scripts/lean-discover.ts) -> run TWO lean-keeper processes (LEAN_ROLE=relay: FeedRelay crank + funding + liquidations;
 # LEAN_ROLE=rc: RiskController crank / drain / syncRec) on exactly that set -> re-discover every DISCOVER_SECS; when the served set changes the keepers restart on the new files.
-# Devnet only (the genesis hash is asserted by the keeper and by lean-discover). Keys are files; nothing secret is printed.
+# Cluster by env: LEAN_CLUSTER=devnet (default) | mainnet-beta (alias mainnet). The genesis hash is asserted by the keeper and by lean-discover against the cluster AND the manifest.
+# mainnet-beta (docs/lean-keeper-mainnet.md): LEAN_RPC_URL required (no public default), CONFIRM_MAINNET=yes required, price source pyth only (HERMES_KEY_FILE / PYTH_KEY / HERMES_URL for the keeper),
+#   DRY unless LEAN_SERVICE_LIVE=1 (devnet keeps --live). LEAN_SERVICE_CHECK_ONLY=1 prints the resolved settings (no urls, no keys) and exits 0 before anything starts. Keys are files; nothing secret is printed.
 #   required env: LEAN_STACK_MANIFEST (public stack manifest json, has programs/dex/genesisHash), LEAN_KEYPAIR (liquidator/payer key file), SVC_DIR (state + logs)
 #   optional env: LEAN_RPC_URL (default https://api.devnet.solana.com), LEAN_RPC_FALLBACKS, LEAN_RPC_FALLBACK_FILE (file whose first line is one more fallback url; never logged),
 #                 LIQ_PORTFOLIO_FILE (takeover portfolio address), DISCOVER_SECS (180)
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE"
 : "${LEAN_STACK_MANIFEST:?}" "${LEAN_KEYPAIR:?}" "${SVC_DIR:?}"
-export LEAN_CLUSTER=devnet LEAN_PRICE_SOURCE=pyth
-export LEAN_RPC_URL=${LEAN_RPC_URL:-https://api.devnet.solana.com}
-FB=${LEAN_RPC_FALLBACKS:-https://devnet.rpcpool.com}
-[ -n "${LEAN_RPC_FALLBACK_FILE:-}" ] && [ -f "$LEAN_RPC_FALLBACK_FILE" ] && FB="$FB,$(head -1 "$LEAN_RPC_FALLBACK_FILE" | tr -d ' \r\n')"
-export LEAN_RPC_FALLBACKS="$FB"
+# mainnet-beta endpoint rule: https, or plain http only to loopback (anchored: http://localhost.example.com is NOT loopback)
+# a userinfo '@' anywhere in the authority (http://localhost:1@evil.example.com) is refused for http; https is not loopback-checked here, the keeper parses the host
+rpc_ok() { case "$1" in
+    http://*) auth=${1#http://}; auth=${auth%%/*}; auth=${auth%%\?*}; auth=${auth%%#*}; case "$auth" in *@*|*\\*) return 1 ;; esac ;;
+  esac
+  case "$1" in https://*|http://127.0.0.1|http://127.0.0.1:*|http://127.0.0.1/*|http://localhost|http://localhost:*|http://localhost/*) return 0 ;; *) return 1 ;; esac; }
+case "${LEAN_CLUSTER:-devnet}" in
+  devnet) CLUSTER=devnet; LIVE_ARG=--live ;;
+  mainnet|mainnet-beta) CLUSTER=mainnet-beta; LIVE_ARG=""
+    [ -n "${LEAN_RPC_URL:-}" ] || { echo "lean-service: LEAN_RPC_URL is required on mainnet-beta (no default endpoint)"; exit 2; }
+    [ "${CONFIRM_MAINNET:-}" = yes ] || { echo "lean-service: mainnet-beta needs CONFIRM_MAINNET=yes"; exit 2; }
+    rpc_ok "$LEAN_RPC_URL" || { echo "lean-service: the mainnet-beta RPC url must be https"; exit 2; }
+    if [ "${LEAN_SERVICE_LIVE:-0}" = 1 ]; then LIVE_ARG=--live; else unset LEAN_LIVE; fi ;;  # an inherited LEAN_LIVE=1 must not make the keeper sign: dry unless LEAN_SERVICE_LIVE=1
+  *) echo "lean-service: LEAN_CLUSTER must be devnet | mainnet-beta"; exit 2 ;;
+esac
+[ "${LEAN_PRICE_SOURCE:-pyth}" = pyth ] || { echo "lean-service: the service runs LEAN_PRICE_SOURCE=pyth only"; exit 2; }
+export LEAN_CLUSTER=$CLUSTER LEAN_PRICE_SOURCE=pyth
+if [ "$CLUSTER" = devnet ]; then export LEAN_RPC_URL=${LEAN_RPC_URL:-https://api.devnet.solana.com}; FB=${LEAN_RPC_FALLBACKS:-https://devnet.rpcpool.com}; else FB=${LEAN_RPC_FALLBACKS:-}; fi
+[ -n "${LEAN_RPC_FALLBACK_FILE:-}" ] && [ -f "$LEAN_RPC_FALLBACK_FILE" ] && FB="${FB:+$FB,}$(head -1 "$LEAN_RPC_FALLBACK_FILE" | tr -d ' \r\n')"
+export LEAN_RPC_FALLBACKS="${FB:-off}"
+# mainnet-beta: the same https rule for every fallback (LEAN_RPC_FALLBACKS and the first line of LEAN_RPC_FALLBACK_FILE)
+if [ "$CLUSTER" = mainnet-beta ] && [ "$LEAN_RPC_FALLBACKS" != off ]; then
+  IFS=',' read -r -a FBS <<< "$LEAN_RPC_FALLBACKS"
+  for u in "${FBS[@]}"; do u=$(echo "$u" | tr -d ' '); [ -z "$u" ] || [ "$u" = off ] || rpc_ok "$u" || { echo "lean-service: every mainnet-beta RPC fallback url must be https"; exit 2; }; done
+fi
+# the effective mode: what the keeper will really do (--live on its command line; on mainnet LEAN_LIVE is unset above and the keeper ignores it anyway)
+EFFECTIVE=dry; { [ -n "$LIVE_ARG" ] || { [ "$CLUSTER" != mainnet-beta ] && [ "${LEAN_LIVE:-0}" = 1 ]; }; } && EFFECTIVE=live
+if [ "${LEAN_SERVICE_CHECK_ONLY:-0}" = 1 ]; then echo "lean-service: cluster=$CLUSTER mode=$EFFECTIVE price=pyth fallbacks=$(echo "$LEAN_RPC_FALLBACKS" | tr ',' '\n' | grep -vc '^off$')"; exit 0; fi
 DISCOVER_SECS=${DISCOVER_SECS:-180}
 mkdir -p "$SVC_DIR/run" "$SVC_DIR/logs"; R="$SVC_DIR/run"
 TSX="$HERE/node_modules/.bin/tsx"
@@ -44,7 +69,7 @@ start_keeper() { # role
   rotate "$SVC_DIR/logs/keeper-$role.log"
   # exec: the background pid IS the node process running the keeper (a tsx wrapper pid would leave the real keeper behind on a kill)
   ( exec env LEAN_MANIFEST="$R/manifest.json" LEAN_ROLE=$role LEAN_HEALTH_FILE="$R/health-$role.json" LEAN_HEALTH_MS=5000 LEAN_STATS_MS=60000 LEAN_KEEPER_NAME="lean-keeper-$role" "${extra[@]}" \
-    node --import tsx/esm src/lean-keeper.ts --live >> "$SVC_DIR/logs/keeper-$role.log" 2>&1 ) &
+    node --import tsx/esm src/lean-keeper.ts $LIVE_ARG >> "$SVC_DIR/logs/keeper-$role.log" 2>&1 ) &
   PIDS+=($!); [ "$role" = relay ] && PID_RELAY=$! || PID_RC=$!; say "started $role keeper pid $!"
 }
 # restart a keeper that died, on the files already written: independent of discovery (a failing RPC must not leave the keepers dead)

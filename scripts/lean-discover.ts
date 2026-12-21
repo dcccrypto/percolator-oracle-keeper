@@ -19,14 +19,16 @@ import * as path from "node:path";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { parseMarket } from "../src/lean/vendor/percolator-cli/lean/index.js";
 import { RELAY_CFG_SIZE, RELAY_VERSION, parseRelayCfg } from "../src/lean/vendor/companions/feedrelay.js";
-import { admittedAfter, isEligibleRecord, oneCfgPerMarket, selectServedRelays } from "../src/lean/discover.js";
+import { admittedAfter, deployedProgramId, isEligibleRecord, oneCfgPerMarket, selectServedRelays } from "../src/lean/discover.js";
+import { maskUrls, normalizeLeanCluster, resolveStackCluster } from "../src/lean/mainnet-guard.ts";
+import { GENESIS_HASH } from "../src/rpc-failover.ts";
 import { MARKET_RECORD_SIZE, MARKET_RECORD_SIZE_V3, MARKET_RECORD_SIZE_V5, parseMarketRecord } from "../src/lean/vendor/companions/launcher.js";
 import { RC_CFG_SIZE, parseRiskCfg } from "../src/lean/vendor/companions/risk.js";
 
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
 const need = (v: string | undefined, what: string) => { if (!v) { console.error(`${what} is required`); process.exit(2); } return v; };
 /** secrets in a url (api-key query, long path token) never reach a log */
-const mask = (t: string) => t.replace(/api-key=[^&\s"']+/gi, "api-key=***").replace(/https?:\/\/[^\s"']*/gi, (u) => { try { const x = new URL(u); return `${x.origin}${x.pathname.length > 24 ? "/***" : x.pathname}${x.search ? "?***" : ""}`; } catch { return "url"; } });
+const mask = (t: string) => maskUrls(t, normalizeLeanCluster(process.env.LEAN_CLUSTER) === "mainnet"); // mainnet: origin + /*** only
 
 async function main() {
   const stack = JSON.parse(fs.readFileSync(need(arg("--stack"), "--stack"), "utf8"));
@@ -34,7 +36,9 @@ async function main() {
   const rpc = need(process.env.LEAN_RPC_URL, "LEAN_RPC_URL");
   const maxN = Number(process.env.LEAN_DISCOVER_MAX ?? 40);
   if (!Number.isInteger(maxN) || maxN <= 0) { console.error("LEAN_DISCOVER_MAX must be a positive integer"); process.exit(2); }
-  const P = new PublicKey(stack.programs.percolator.id), RP = new PublicKey(stack.programs.feed_relay.id), RC = new PublicKey(stack.programs.risk_controller.id), DEX = new PublicKey(stack.dex), LAUNCHER = new PublicKey(stack.programs.launcher.id);
+  const cluster = resolveStackCluster(stack, process.env); // the manifest and LEAN_CLUSTER agree; mainnet: explicit, complete, with the mainnet genesis hash
+  const rcId = deployedProgramId(stack, "risk_controller"); // NOT_DEPLOYED in a release that leaves RiskController out: no RC keeper
+  const P = new PublicKey(stack.programs.percolator.id), RP = new PublicKey(stack.programs.feed_relay.id), RC = rcId ? new PublicKey(rcId) : null, DEX = new PublicKey(stack.dex), LAUNCHER = new PublicKey(stack.programs.launcher.id);
   const s1 = stack.singletons ?? {};
   const canonicalCfgs = new Set<string>([s1.launcherCfg, s1.launcherCfgDelay300].filter((x: unknown): x is string => typeof x === "string"));
   if (!canonicalCfgs.size) { console.error("the stack manifest names no launcher cfg (singletons.launcherCfg)"); process.exit(2); }
@@ -45,7 +49,9 @@ async function main() {
   for (const url of urls) {
     try {
       const conn = new Connection(url, "confirmed");
-      if (stack.genesisHash && (await conn.getGenesisHash()) !== stack.genesisHash) throw new Error("genesis hash differs from the stack manifest");
+      const g = await conn.getGenesisHash();
+      if (cluster === "local" ? false : g !== GENESIS_HASH[cluster]) throw new Error(`an endpoint is not ${cluster}`);
+      if (stack.genesisHash && g !== stack.genesisHash) throw new Error("genesis hash differs from the stack manifest");
       const slot = await conn.getSlot("confirmed");
       const relays = (await conn.getProgramAccounts(RP, { commitment: "confirmed", filters: [{ dataSize: RELAY_CFG_SIZE }] }))
         .flatMap((a) => { try { const c = parseRelayCfg(Buffer.from(a.account.data)); return c.version === RELAY_VERSION && c.mode === 1 && c.percolator.equals(P) ? [{ key: a.pubkey, c }] : []; } catch { return []; } });
@@ -74,16 +80,16 @@ async function main() {
       const { served, cut } = selectServedRelays(launched.map((r) => ({ ...r, key: r.key, market: r.c.market, launchSlot: recs.get(r.c.market.toBase58())!.launchSlot })), mk, { dex: DEX, max: maxN });
       if (cut > 0) console.error(`ALARM DISCOVER served set capped at ${maxN}: ${cut} eligible market(s) are NOT served (raise LEAN_DISCOVER_MAX)`);
       const servedMarkets = new Set(served.map((r) => r.c.market.toBase58()));
-      const rcAll = (await conn.getProgramAccounts(RC, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }] }))
+      const rcAll = !RC ? [] : (await conn.getProgramAccounts(RC, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }] }))
         .flatMap((a) => { try { const c = parseRiskCfg(Buffer.from(a.account.data)); return c.percolator.equals(P) && c.dex.equals(DEX) && servedMarkets.has(c.market.toBase58()) ? [{ key: a.pubkey, market: c.market }] : []; } catch { return []; } });
       const { picked: rcs, ambiguous } = oneCfgPerMarket(rcAll);
       if (ambiguous.length) console.error(`ALARM DISCOVER ${ambiguous.length} market(s) have several RiskCfgs and get no RC keeper: ${ambiguous.map((m) => m.slice(0, 8)).join(",")}`);
       const nm = (k: PublicKey) => k.toBase58();
       const relayJson = { program: RP.toBase58(), markets: served.map((r) => ({ name: `relay-${nm(r.c.market)}`, symbol: nm(r.c.market).toUpperCase(), cfg: r.key.toBase58(), market: r.c.market.toBase58() })) };
-      const rcJson = { program: RC.toBase58(), markets: rcs.map((r) => ({ name: `rc-${nm(r.market)}`, cfg: r.key.toBase58() })) };
+      const rcJson = { program: RC?.toBase58() ?? "", markets: rcs.map((r) => ({ name: `rc-${nm(r.market)}`, cfg: r.key.toBase58() })) };
       if (new Set(relayJson.markets.map((m) => m.name)).size !== relayJson.markets.length) throw new Error("duplicate keeper names");
       if (!relayJson.markets.length) { console.log(`DISCOVER ${new Date().toISOString()} relay cfgs ${relays.length} launcher-bound ${launched.length} served 0 rc 0 (nothing to serve yet)`); }
-      const manifest = { cluster: stack.network ?? "devnet", percolator: P.toBase58(), dex: DEX.toBase58(), markets: relayJson.markets.length ? { [relayJson.markets[0].symbol]: { market: relayJson.markets[0].market } } : {},
+      const manifest = { cluster, ...(cluster === "local" ? {} : { genesisHash: GENESIS_HASH[cluster] }), percolator: P.toBase58(), dex: DEX.toBase58(), markets: relayJson.markets.length ? { [relayJson.markets[0].symbol]: { market: relayJson.markets[0].market } } : {},
         ...(stack.liquidatorPortfolio ? { liquidator: { portfolios: { shared: stack.liquidatorPortfolio } } } : {}) };
       fs.mkdirSync(outDir, { recursive: true });
       const put = (f: string, o: unknown) => { const s = JSON.stringify(o, null, 1) + "\n", p = path.join(outDir, f); if (!fs.existsSync(p) || fs.readFileSync(p, "utf8") !== s) { fs.writeFileSync(p + ".tmp", s); fs.renameSync(p + ".tmp", p); return true; } return false; };
