@@ -62,7 +62,7 @@ export interface LiquidatorStats {
 }
 
 export type LeanHealthCode = 0 | 1 | 2 | 3;
-interface Snapshot { slot: bigint; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[]; solLamports: bigint | null }
+interface Snapshot { targets: { symbol: string; key: PublicKey }[]; slot: bigint; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[]; solLamports: bigint | null }
 
 const U = (x: bigint) => `${x < 0n ? "-" : ""}${(x < 0n ? -x : x) / 1_000_000n}.${((x < 0n ? -x : x) % 1_000_000n).toString().padStart(6, "0")}`;
 const sideName = (s: number) => (s === SIDE.LONG ? "long" : s === SIDE.SHORT ? "short" : "flat");
@@ -79,10 +79,12 @@ export class LeanLiquidator {
   private readonly o: LeanLiquidatorOptions;
   private readonly log: (l: string) => void;
   private readonly now: () => number;
-  private readonly targetSet: Set<string>;
-  private readonly symOf: Map<string, string>;
+  private targetSet: Set<string>;
+  private symOf: Map<string, string>;
   private readonly known = new Map<string, PublicKey>();
   private lastDiscoverMs = 0;
+  /** bumped by setTargets: a discovery that started before a swap must not mark the new targets as discovered */
+  private targetsVersion = 0;
   /** portfolios that had an open leg on a served market at the last full read (the `active` snapshot reads only these) */
   private activeKeys: Set<string> | null = null;
   private readonly backoff = new Map<string, { fails: number; untilMs: number; why: string }>();
@@ -103,6 +105,17 @@ export class LeanLiquidator {
       ...DEFAULT_LIQUIDATOR_POLICY, takeover: o.takeoverPortfolios.length > 0,
       exclude: new Set(o.takeoverPortfolios.map((k) => k.toBase58())), ownPortfolios: new Set(o.ownPortfolios ?? []), ...(o.policy ?? {}),
     };
+  }
+
+  /** Serve a different set of markets from the next snapshot on, without a restart: the next read is a full one (portfolio discovery re-runs for the new targets). */
+  setTargets(targets: { symbol: string; key: PublicKey }[]): { added: string[]; removed: string[] } {
+    const was = new Set(this.o.targets.map((t) => t.key.toBase58())), now = new Set(targets.map((t) => t.key.toBase58()));
+    const added = [...now].filter((k) => !was.has(k)), removed = [...was].filter((k) => !now.has(k));
+    (this.o as { targets: { symbol: string; key: PublicKey }[] }).targets = [...targets];
+    this.targetSet = now; this.symOf = new Map(targets.map((t) => [t.key.toBase58(), t.symbol]));
+    for (const sym of [...this.staleAlarms.keys()]) if (!targets.some((t) => t.symbol === sym)) this.staleAlarms.delete(sym);
+    if (added.length || removed.length) { this.targetsVersion++; this.activeKeys = null; this.lastDiscoverMs = 0; }
+    return { added, removed };
   }
 
   private sym(k: string) { return this.symOf.get(k) ?? short(k); }
@@ -140,6 +153,7 @@ export class LeanLiquidator {
   }
 
   private async discover(): Promise<void> {
+    const version = this.targetsVersion;
     const { conn, percolator: P, dex, targets } = this.o;
     const found = new Map<string, PublicKey>();
     const add = (rows: readonly { pubkey: PublicKey }[]) => { for (const r of rows) found.set(r.pubkey.toBase58(), r.pubkey); };
@@ -158,7 +172,7 @@ export class LeanLiquidator {
     const before = this.known.size;
     for (const [k, v] of found) this.known.set(k, v);
     for (const k of [...this.known.keys()]) if (!found.has(k)) this.known.delete(k);
-    this.lastDiscoverMs = this.now();
+    if (version === this.targetsVersion) this.lastDiscoverMs = this.now(); // else the targets changed during the scan: scan again for the new ones on the next snapshot
     if (this.known.size !== before) this.log(`discovery (${how}): ${this.known.size} portfolio(s) with a leg slot on ${targets.map((t) => t.symbol).join("/")}`);
   }
 
@@ -202,7 +216,7 @@ export class LeanLiquidator {
     if (extra.size) { const ek = [...extra.values()], { accts: ea } = await this.getMany(ek); ek.forEach((k, i) => { if (this.isMkt(ea[i])) markets.set(k.toBase58(), marketState(k, ea[i]!.data)); }); }
     for (const t of targets) if (!markets.has(t.key.toBase58())) throw new Error(`market ${t.symbol} ${t.key.toBase58()} is not a Market account of the program`);
     if (full) this.activeKeys = new Set(pfls.filter(hasServedLeg).map((p) => p.key));
-    return { slot, pfls, markets, liqPfls, solLamports };
+    return { targets, slot, pfls, markets, liqPfls, solLamports };
   }
 
   private liquidationIxs(e: LegEval, mode: 0 | 1, liqPfl: PflState | null, reqQty: bigint): TransactionInstruction[] {
@@ -328,7 +342,7 @@ export class LeanLiquidator {
   /** Oracle freshness per manifest market: ALARM while ACTIVE and older than maxStaleness (Liquidate is impossible; anyone may wind it down). */
   private checkStale(snap: Snapshot): void {
     let n = 0;
-    for (const t of this.o.targets) {
+    for (const t of snap.targets) {
       const m = snap.markets.get(t.key.toBase58())!;
       const age = snap.slot > m.lastOracleSlot ? snap.slot - m.lastOracleSlot : 0n;
       if (m.status === STATUS.ACTIVE && age > m.maxStaleness) {
@@ -343,6 +357,7 @@ export class LeanLiquidator {
         this.sayOnce(`status:${t.symbol}:${m.status}`, `ALARM ${t.symbol} ${why}`, 600_000);
       } else if (this.staleAlarms.delete(t.symbol)) this.log(`${t.symbol} oracle is fresh again (age ${age} slots)`);
     }
+    for (const sym of [...this.staleAlarms.keys()]) if (!this.o.targets.some((t) => t.symbol === sym)) this.staleAlarms.delete(sym); // a swap while the snapshot was read
     this.stats.staleMarkets = n;
   }
 
@@ -353,7 +368,8 @@ export class LeanLiquidator {
     const curSlot = snap.slot + 1n;
     this.checkStale(snap);
     const evals: LegEval[] = [];
-    for (const p of snap.pfls) evals.push(...evaluatePortfolio(p, snap.markets, curSlot, this.targetSet));
+    const snapTargets = new Set(snap.targets.map((t) => t.key.toBase58())); // the set the snapshot was read for (setTargets may have changed this.targetSet since)
+    for (const p of snap.pfls) evals.push(...evaluatePortfolio(p, snap.markets, curSlot, snapTargets));
     const plan = planTick(evals, snap.markets, this.policy);
     this.stats.portfolios = snap.pfls.length; this.stats.legs = plan.legs; this.stats.atRisk = plan.atRisk; this.stats.unserved = 0;
     // a held slice leaves when its leg is gone

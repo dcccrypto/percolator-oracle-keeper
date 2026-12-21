@@ -36,13 +36,31 @@ export class RiskControllerKeeper {
   readonly stats: RcStats = { ticks: 0, tickErrors: 0, consecutiveErrors: 0, cranks: 0, drains: 0, drainNoops: 0, syncs: 0, failed: 0, lastOkMs: null };
   readonly alarms = new Map<string, string>();
   private readonly o: RcOptions;
+  private markets: RcMarketCfg[];
   private readonly log: (l: string) => void;
   private readonly now: () => number;
   private readonly lastCrank = new Map<string, number>();
   private readonly lastSync = new Map<string, number>();
   private nonce = 0;
 
-  constructor(o: RcOptions) { this.o = o; this.log = o.log ?? ((l) => console.log(l)); this.now = o.now ?? Date.now; }
+  constructor(o: RcOptions) { this.o = o; this.markets = [...o.markets]; this.log = o.log ?? ((l) => console.log(l)); this.now = o.now ?? Date.now; }
+
+  /** Serve a different set of markets from the next tick on, without a restart (state of a market that stays with the same cfg is kept). */
+  setMarkets(next: readonly RcMarketCfg[]): { added: string[]; removed: string[] } {
+    const was = new Map(this.markets.map((m) => [m.name, m])), now = new Map(next.map((m) => [m.name, m]));
+    const same = (x: RcMarketCfg, y: RcMarketCfg) => x.cfg.equals(y.cfg);
+    const removed = [...was.keys()].filter((n) => !now.has(n) || !same(was.get(n)!, now.get(n)!));
+    const added = [...now.keys()].filter((n) => !was.has(n) || !same(was.get(n)!, now.get(n)!));
+    this.markets = [...next];
+    this.prune(new Set(removed));
+    return { added, removed };
+  }
+  private prune(gone: Set<string> = new Set()) {
+    const keep = new Set(this.markets.map((m) => m.name)), dead = (n: string) => gone.has(n) || !keep.has(n);
+    for (const n of [...this.lastCrank.keys()]) if (dead(n)) this.lastCrank.delete(n);
+    for (const n of [...this.lastSync.keys()]) if (dead(n)) this.lastSync.delete(n);
+    for (const k of [...this.alarms.keys()]) if (dead(k.slice(0, k.indexOf(":")))) this.alarms.delete(k);
+  }
 
   private async send(ixs: TransactionInstruction[]): Promise<string> { return sendIxs(this.o.conn, this.o.payer, ixs, (this.o.cuLimit ?? 1_400_000) - (this.nonce = (this.nonce + 1) % 1000), []); }
 
@@ -98,7 +116,12 @@ export class RiskControllerKeeper {
 
   async tick(): Promise<void> {
     let bad = 0;
-    for (const m of this.o.markets) { try { await this.tickMarket(m); } catch (e) { bad++; this.stats.failed++; this.log(`WARNING RC ${m.name}: ${errLabel(e).slice(0, 220)}`); } }
+    const served = this.markets;
+    for (const m of [...served]) { try { await this.tickMarket(m); } catch (e) { bad++; this.stats.failed++; this.log(`WARNING RC ${m.name}: ${errLabel(e).slice(0, 220)}`); } }
+    if (served !== this.markets) { // the set changed while this tick ran (a market gone, or back under the same name with another cfg: its writes must not stay)
+      const cur = new Map(this.markets.map((x) => [x.name, x]));
+      this.prune(new Set(served.filter((old) => { const c = cur.get(old.name); return !c || !c.cfg.equals(old.cfg); }).map((x) => x.name)));
+    }
     if (bad) throw new Error("one or more rc markets failed this tick (see WARNING lines)");
     this.stats.lastOkMs = this.now();
   }

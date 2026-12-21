@@ -54,20 +54,27 @@ ensure_children() {
   if [ -n "$PID_RC" ] && ! kill -0 "$PID_RC" 2>/dev/null && grep -q '"cfg"' "$R/rc.json" 2>/dev/null; then say "rc keeper died: restarting on the current files"; start_keeper rc; fi
   PIDS=(); [ -n "$PID_RELAY" ] && PIDS+=("$PID_RELAY"); [ -n "$PID_RC" ] && PIDS+=("$PID_RC"); return 0
 }
-LAST=""
+LAST=""; LASTPROG=""; PROG=""
 while true; do
   rotate "$SVC_DIR/logs/discover.log"
   if "$TSX" scripts/lean-discover.ts --stack "$LEAN_STACK_MANIFEST" --out "$R" >> "$SVC_DIR/logs/discover.log" 2>&1; then rc=0; else rc=$?; fi
   tail -1 "$SVC_DIR/logs/discover.log" > "$R/last-discover.txt"; date +%s > "$R/last-discover-ts"
   [ $rc = 0 ] && date +%s > "$R/last-discover-ok-ts"   # health reads THIS one: a failing discovery must not look healthy
   if [ $rc = 0 ]; then
-    SIG=$(cat "$R/relay.json" "$R/rc.json" 2>/dev/null | shasum | cut -c1-16); N=$(grep -c '"cfg"' "$R/relay.json" 2>/dev/null || true); N=${N:-0}
+    SIG=$(cat "$R/relay.json" "$R/rc.json" 2>/dev/null | shasum | cut -c1-16); PROG=$({ grep -h '"program"' "$R/relay.json" "$R/rc.json"; grep -h '"percolator"\|"dex"' "$R/manifest.json"; } 2>/dev/null | tr -d ' \n'); N=$(grep -c '"cfg"' "$R/relay.json" 2>/dev/null || true); N=${N:-0}
     dead=0; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null && dead=1; done
     if [ "$N" -eq 0 ]; then
       if [ ${#PIDS[@]} -gt 0 ]; then say "nothing to serve: stopping keepers"; stop_all; fi; LAST=""
-    elif [ "$SIG" != "$LAST" ] || [ $dead = 1 ] || [ ${#PIDS[@]} = 0 ]; then
-      say "serving $N relay market(s) (set $SIG, was ${LAST:-none}, dead child $dead): (re)starting keepers"
-      stop_all; start_keeper relay; grep -q '"cfg"' "$R/rc.json" && start_keeper rc; LAST=$SIG
+    elif [ $dead = 1 ] || [ ${#PIDS[@]} = 0 ] || [ "$PROG" != "$LASTPROG" ]; then
+      say "serving $N relay market(s) (set $SIG, was ${LAST:-none}, dead child $dead, programs changed $([ "$PROG" != "$LASTPROG" ] && echo yes || echo no)): (re)starting keepers"
+      stop_all; start_keeper relay; grep -q '"cfg"' "$R/rc.json" && start_keeper rc; LAST=$SIG; LASTPROG=$PROG
+    elif [ "$SIG" != "$LAST" ]; then
+      # same programs, other markets: the running keepers re-read relay.json / rc.json themselves (LEAN_RELOAD_MS, default 5 s) - no restart, no lost cranks
+      say "serving $N relay market(s) (set $SIG, was $LAST): the keepers reload in place"
+      if [ -z "$PID_RC" ] || ! kill -0 "$PID_RC" 2>/dev/null; then grep -q '"cfg"' "$R/rc.json" 2>/dev/null && start_keeper rc; fi
+      # no RC markets left: the rc keeper (which would keep serving its old set: an empty list is refused as a reload) is stopped
+      if ! grep -q '"cfg"' "$R/rc.json" 2>/dev/null && [ -n "$PID_RC" ] && kill -0 "$PID_RC" 2>/dev/null; then say "no rc markets: stopping the rc keeper"; kill "$PID_RC" 2>/dev/null; PID_RC=""; PIDS=(); [ -n "$PID_RELAY" ] && PIDS+=("$PID_RELAY"); fi
+      LAST=$SIG
     fi
   else say "discover rc=$rc (keeping the running keepers)"; fi
   # sleep in 5 s steps: a signal is handled quickly; every 30 s a crashed keeper is restarted (no discovery needed)

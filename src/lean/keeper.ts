@@ -12,7 +12,7 @@
  *
  * Health codes (all loops): 0 ok, 1 degraded, 2 failing (RPC / stale oracle), 3 blind or not reporting.
  */
-import type { Connection, Keypair } from "@solana/web3.js";
+import type { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import {
   DEFAULT_PYTH_DISAGREE_BPS, DEFAULT_SPOT_GUARD, PythAdapterPusher, QuoteKeeper, SPOT_PAIRS, coinbaseSource, krakenSource, pythCheckedSource,
   spotSanityBand, parseMarket, type PythCheckedSource, type QuoteKeeperConfig, type SpotSource, type AdapterPushHook, maskSecrets,
@@ -70,7 +70,7 @@ export class LeanKeeper {
     this.log = (l) => (d.log ?? console.log)(maskSecrets(l));
     registerCompanionPrograms({ ...(d.cfg.relay ? { feedRelay: d.cfg.relay.program } : {}), ...(d.cfg.rc ? { riskController: d.cfg.rc.program } : {}) });
     this.liquidator = new LeanLiquidator({
-      conn: d.conn, percolator: d.cfg.percolator, dex: d.cfg.dex, targets: [...(d.cfg.role === "relay" ? [] : d.cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market }))), ...(d.cfg.relay?.markets ?? []).map((m) => ({ symbol: m.name, key: m.market }))], payer: d.payer,
+      conn: d.conn, percolator: d.cfg.percolator, dex: d.cfg.dex, targets: LeanKeeper.liquidatorTargets(d.cfg), payer: d.payer,
       takeoverPortfolios: d.cfg.liqMode === "takeover" ? d.cfg.takeoverPortfolios : [], ownPortfolios: d.cfg.ownPortfolios, live: d.live, log: this.log, now: this.now,
       pollMs: d.cfg.pollMs, discoverMs: d.cfg.discoverMs, discovery: d.cfg.discovery, ...(d.cfg.snapshot ? { snapshot: d.cfg.snapshot } : {}),
     });
@@ -82,7 +82,7 @@ export class LeanKeeper {
     if (d.cfg.relay && d.cfg.role !== "crank" && d.cfg.role !== "rc") { // all | price | relay
       const env = d.env ?? {};
       (this as { relay: RelayCranker | null }).relay = new RelayCranker({
-        conn: d.conn, payer: d.payer, ...(d.feedKey ? { feedKey: d.feedKey } : {}), percolator: d.cfg.percolator, markets: d.cfg.relay.markets.map((m) => ({ name: m.name, symbol: m.symbol, relayProgram: d.cfg.relay!.program, cfg: m.cfg, market: m.market })),
+        conn: d.conn, payer: d.payer, ...(d.feedKey ? { feedKey: d.feedKey } : {}), percolator: d.cfg.percolator, markets: LeanKeeper.relayMarkets(d.cfg),
         priceSource: d.cfg.priceSource === "mock" ? "mock" : "external", ...((env.LEAN_RELAY_TARGETS_FILE ?? d.targetsFile) ? { targetsFile: (env.LEAN_RELAY_TARGETS_FILE ?? d.targetsFile)! } : {}), ...(d.localAdminRpc ? { localAdminRpc: d.localAdminRpc } : {}),
         live: d.live, log: this.log, now: this.now, pollMs: envNum(env, "LEAN_RELAY_POLL_MS", Math.max(d.cfg.pricePollMs, 4_000), 500, 600_000),
         thresholdBps: envNum(env, "LEAN_THRESHOLD_BPS", 10, 0.1, 10_000), fastPollMs: envNum(env, "LEAN_RELAY_FAST_POLL_MS", 800, 250, 60_000),
@@ -90,6 +90,24 @@ export class LeanKeeper {
         concurrency: envNum(env, "LEAN_RELAY_CONCURRENCY", 4, 1, 16),
       });
     }
+  }
+
+  static liquidatorTargets(cfg: LeanKeeperConfig): { symbol: string; key: PublicKey }[] {
+    return [...(cfg.role === "relay" ? [] : cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market }))), ...(cfg.relay?.markets ?? []).map((m) => ({ symbol: m.name, key: m.market }))];
+  }
+  static relayMarkets(cfg: LeanKeeperConfig) {
+    return (cfg.relay?.markets ?? []).map((m) => ({ name: m.name, symbol: m.symbol, relayProgram: cfg.relay!.program, cfg: m.cfg, market: m.market }));
+  }
+
+  /** Apply a changed relay / RC market set to the running loops (no restart): `next` is a config parsed from the new files. Price loops are not reloaded (only the relay and rc roles are). */
+  reload(next: LeanKeeperConfig): { relay: { added: string[]; removed: string[] } | null; rc: { added: string[]; removed: string[] } | null; liquidator: { added: string[]; removed: string[] } | null } {
+    const out = { relay: null as { added: string[]; removed: string[] } | null, rc: null as { added: string[]; removed: string[] } | null, liquidator: null as { added: string[]; removed: string[] } | null };
+    if (this.d.cfg.role === "price" || this.d.cfg.role === "all" || this.d.cfg.role === "crank") throw new Error("reload is for the relay and rc roles");
+    if (this.relay && next.relay) out.relay = this.relay.setMarkets(LeanKeeper.relayMarkets(next));
+    if (this.rc && next.rc) out.rc = this.rc.setMarkets(next.rc.markets);
+    if (this.d.cfg.role !== "rc") out.liquidator = this.liquidator.setTargets(LeanKeeper.liquidatorTargets(next));
+    this.d.cfg.relay = next.relay; this.d.cfg.rc = next.rc;
+    return out;
   }
 
   /** price-loop config of a market whose Core maxStaleness is `maxStaleness`: the adapter heartbeat is capped at 100 slots (Launcher v10
