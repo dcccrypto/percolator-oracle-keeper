@@ -36,8 +36,16 @@ if [ "$CLUSTER" = mainnet-beta ] && [ "$LEAN_RPC_FALLBACKS" != off ]; then
   IFS=',' read -r -a FBS <<< "$LEAN_RPC_FALLBACKS"
   for u in "${FBS[@]}"; do u=$(echo "$u" | tr -d ' '); [ -z "$u" ] || [ "$u" = off ] || rpc_ok "$u" || { echo "lean-service: every mainnet-beta RPC fallback url must be https"; exit 2; }; done
 fi
-# the effective mode: what the keeper will really do (--live on its command line; on mainnet LEAN_LIVE is unset above and the keeper ignores it anyway)
-EFFECTIVE=dry; { [ -n "$LIVE_ARG" ] || { [ "$CLUSTER" != mainnet-beta ] && [ "${LEAN_LIVE:-0}" = 1 ]; }; } && EFFECTIVE=live
+# the shared fail-safe dry-run switch (src/dry-run-switch.ts): DRY_RUN / KEEPER_DRY_RUN unset, empty, off, 0, false or no = off; ANYTHING ELSE = dry. A dry service starts its keepers
+# with --dry-run and never --live (a standby service must not sign or race the primary); the keeper entry point applies the same rule itself, this keeps the intent visible in the process list.
+# MODE_ARG is what the keepers get: the cluster's LIVE_ARG (devnet --live; mainnet-beta only with LEAN_SERVICE_LIVE=1), replaced by --dry-run when the switch is on.
+MODE_ARG=$LIVE_ARG; DRY_SWITCH=0
+for v in "${DRY_RUN:-}" "${KEEPER_DRY_RUN:-}"; do
+  v=$(printf %s "$v" | tr -d ' \t\r\n' | tr '[:upper:]' '[:lower:]')
+  case "$v" in ""|off|0|false|no) ;; *) MODE_ARG=--dry-run; DRY_SWITCH=1; unset LEAN_LIVE ;; esac
+done
+# the effective mode: what the keeper will really do (--live on its command line; on mainnet LEAN_LIVE is unset above and the keeper ignores it anyway; the dry-run switch wins over everything)
+EFFECTIVE=dry; { [ "$DRY_SWITCH" = 0 ] && { [ -n "$LIVE_ARG" ] || { [ "$CLUSTER" != mainnet-beta ] && [ "${LEAN_LIVE:-0}" = 1 ]; }; }; } && EFFECTIVE=live
 if [ "${LEAN_SERVICE_CHECK_ONLY:-0}" = 1 ]; then echo "lean-service: cluster=$CLUSTER mode=$EFFECTIVE price=pyth fallbacks=$(echo "$LEAN_RPC_FALLBACKS" | tr ',' '\n' | grep -vc '^off$')"; exit 0; fi
 DISCOVER_SECS=${DISCOVER_SECS:-180}
 mkdir -p "$SVC_DIR/run" "$SVC_DIR/logs"; R="$SVC_DIR/run"
@@ -59,6 +67,7 @@ echo $$ > "$R/lock/pid"
 ts() { date -u +%FT%TZ; }
 rotate() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 20000000 ] && mv -f "$1" "$1.1"; return 0; }
 say() { echo "$(ts) svc: $*"; }
+[ "$MODE_ARG" = --dry-run ] && say "DRY-RUN (DRY_RUN / KEEPER_DRY_RUN is set): the keepers run without --live; nothing is signed or sent"
 PIDS=(); PID_RELAY=""; PID_RC=""
 stop_all() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done; for i in $(seq 1 25); do alive=0; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && alive=1; done; [ $alive = 0 ] && break; sleep 1; done; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null; done; PIDS=(); PID_RELAY=""; PID_RC=""; }
 trap 'say "signal: stopping keepers"; stop_all; [ "$(cat "$R/lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$R/lock"; exit 0' INT TERM
@@ -73,7 +82,7 @@ start_keeper() { # role
   rotate "$SVC_DIR/logs/keeper-$role.log"
   # exec: the background pid IS the node process running the keeper (a tsx wrapper pid would leave the real keeper behind on a kill)
   ( exec env LEAN_MANIFEST="$R/manifest.json" LEAN_ROLE=$role LEAN_HEALTH_FILE="$R/health-$role.json" LEAN_HEALTH_MS=5000 LEAN_STATS_MS=60000 LEAN_KEEPER_NAME="lean-keeper-$role" "${extra[@]}" \
-    node --import tsx/esm src/lean-keeper.ts $LIVE_ARG >> "$SVC_DIR/logs/keeper-$role.log" 2>&1 ) &
+    node --import tsx/esm src/lean-keeper.ts $MODE_ARG >> "$SVC_DIR/logs/keeper-$role.log" 2>&1 ) &
   PIDS+=($!); [ "$role" = relay ] && PID_RELAY=$! || PID_RC=$!; say "started $role keeper pid $!"
 }
 # restart a keeper that died, on the files already written: independent of discovery (a failing RPC must not leave the keepers dead)
