@@ -18,7 +18,7 @@ import * as fs from "node:fs";
 import { Keypair } from "@solana/web3.js";
 import { maskSecrets } from "./lean/vendor/percolator-cli/lean/index.js";
 import { loadLeanConfig } from "./lean/config.ts";
-import { watchMarketFiles, filesSignature } from "./lean/reload.ts";
+import { watchMarketFiles, filesSignature, reloadRefusal } from "./lean/reload.ts";
 import { LeanKeeper } from "./lean/keeper.ts";
 import { assertLeanCluster, buildLeanRpc, retryTransient } from "./lean/rpc.ts";
 import { txDefaults } from "./lean/tx.ts";
@@ -35,6 +35,9 @@ async function main() {
   const manifest = JSON.parse(fs.readFileSync(need("LEAN_MANIFEST"), "utf8"));
   if (env.LEAN_RELAY_FILE?.trim()) manifest.feedRelay = JSON.parse(fs.readFileSync(env.LEAN_RELAY_FILE.trim(), "utf8"));
   if (env.LEAN_RC_FILE?.trim()) manifest.riskController = JSON.parse(fs.readFileSync(env.LEAN_RC_FILE.trim(), "utf8"));
+  // the signature of the market files the keeper STARTS with: taken before anything slow, so a rewrite during startup is seen by the first poll
+  const reloadFiles = [env.LEAN_RELAY_FILE?.trim(), env.LEAN_RC_FILE?.trim()].filter((f): f is string => !!f);
+  const startSig = filesSignature(reloadFiles);
   const cfg = loadLeanConfig(manifest, env);
   if (cfg.cluster === "mainnet" && !(live && env.CONFIRM_MAINNET === "yes")) throw new Error("mainnet needs --live and CONFIRM_MAINNET=yes; this keeper is for local / devnet");
   txDefaults.pollMs = Number(env.LEAN_CONFIRM_POLL_MS ?? (cfg.cluster === "local" ? 400 : 1_500));
@@ -49,16 +52,16 @@ async function main() {
   await retryTransient(() => keeper.init(), { log, what: "keeper init" });
   const ac = new AbortController();
   // the service rewrites relay.json / rc.json when the set of served markets changes: apply it in place (no restart, no lost cranks)
-  const reloadMs = Number(env.LEAN_RELOAD_MS ?? 5_000), files = [env.LEAN_RELAY_FILE?.trim(), env.LEAN_RC_FILE?.trim()].filter((f): f is string => !!f);
+  const reloadMs = Number(env.LEAN_RELOAD_MS ?? 5_000), files = reloadFiles;
   const watcher = (cfg.role === "relay" || cfg.role === "rc") && files.length && reloadMs > 0
     ? watchMarketFiles({
-      files, intervalMs: reloadMs, log, initial: filesSignature(files),
+      files, intervalMs: reloadMs, log, initial: startSig,
       load: () => {
         const m = JSON.parse(fs.readFileSync(need("LEAN_MANIFEST"), "utf8"));
         if (env.LEAN_RELAY_FILE?.trim()) m.feedRelay = JSON.parse(fs.readFileSync(env.LEAN_RELAY_FILE.trim(), "utf8"));
         if (env.LEAN_RC_FILE?.trim()) m.riskController = JSON.parse(fs.readFileSync(env.LEAN_RC_FILE.trim(), "utf8"));
         const next = loadLeanConfig(m, env);
-        if (!!next.relay !== !!cfg.relay || !!next.rc !== !!cfg.rc || next.relay?.program.toBase58() !== cfg.relay?.program.toBase58() || next.rc?.program.toBase58() !== cfg.rc?.program.toBase58()) throw new Error("the relay / rc program changed: a restart is needed");
+        const why = reloadRefusal(cfg, next); if (why) throw new Error(why);
         return next;
       },
       apply: (next) => { const r = keeper.reload(next); const f = (n: string, x: { added: string[]; removed: string[] } | null) => (x ? `${n} +${x.added.length} -${x.removed.length}` : ""); return [f("relay", r.relay), f("rc", r.rc), f("liquidator", r.liquidator)].filter(Boolean).join(", "); },

@@ -33,3 +33,11 @@ export function watchMarketFiles<C>(o: ReloadOpts<C>): { stop: () => void; poll:
   t?.unref?.();
   return { stop: () => { if (t) clearInterval(t); }, poll };
 }
+
+/** Why `next` cannot be applied to a keeper running with `cur` without a restart (null = it can). Only the SET of markets may change in place. */
+export function reloadRefusal(cur: { percolator: { toBase58(): string }; dex: { toBase58(): string }; relay: { program: { toBase58(): string } } | null; rc: { program: { toBase58(): string } } | null },
+  next: { percolator: { toBase58(): string }; dex: { toBase58(): string }; relay: { program: { toBase58(): string } } | null; rc: { program: { toBase58(): string } } | null }): string | null {
+  if (!!next.relay !== !!cur.relay || !!next.rc !== !!cur.rc || next.relay?.program.toBase58() !== cur.relay?.program.toBase58() || next.rc?.program.toBase58() !== cur.rc?.program.toBase58()) return "the relay / rc program changed: a restart is needed";
+  if (next.percolator.toBase58() !== cur.percolator.toBase58() || next.dex.toBase58() !== cur.dex.toBase58()) return "the Core program or the dex changed: a restart is needed";
+  return null;
+}

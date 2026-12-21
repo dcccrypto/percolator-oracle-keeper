@@ -68,3 +68,43 @@ test("a relay tick that straddles setMarkets works on the set it started with (n
   assert.ok(!warns.some((w) => /is bound to market/.test(w)), "no cfg/market mix-up");
   assert.deepEqual(r.setMarkets([c, d]), { added: [], removed: [] }, "the new set is in place for the next tick");
 });
+
+// ---- review of c72200d (rv/REVIEW-keeper-556-c72200d.md)
+test("F2: a tick that straddles setMarkets does not leave state of a removed market behind (relay)", async () => {
+  const mk = (n: string) => ({ name: n, symbol: n.toUpperCase(), relayProgram: k(), cfg: k(), market: k() });
+  const a = mk("a"), b = mk("b"); let r!: RelayCranker;
+  const conn = { getMultipleAccountsInfoAndContext: async (keys: unknown[]) => { r.setMarkets([a]); return { value: keys.map(() => null), context: { slot: 100 } }; }, getSlot: async () => 100 } as never;
+  r = new RelayCranker({ conn, payer: Keypair.generate(), percolator: k(), markets: [a, b], priceSource: "mock", targetsFile: "/dev/null", feedKey: Keypair.generate(), live: false, log: () => {} } as never);
+  const x = r as unknown as { tickMarket: (m: { name: string }) => Promise<void>; alarm: (m: unknown, key: string, why: string | null) => void };
+  x.tickMarket = async (m) => { if (m.name === "b") x.alarm(m, "status", "market status 2 (not ACTIVE)"); };
+  await r.tick().catch(() => {});
+  assert.ok(![...r.alarms.keys()].some((key) => key.startsWith("b:")), "no ghost alarm of the removed market");
+});
+
+test("F3: a liquidator discovery that straddles setTargets does not mark the new targets as discovered", async () => {
+  const t1 = { symbol: "s1", key: k() }, t2 = { symbol: "s2", key: k() }; let l!: LeanLiquidator; let once = false;
+  const conn = { getProgramAccounts: async () => { if (!once) { once = true; l.setTargets([t1, t2]); } return []; },
+    getMultipleAccountsInfoAndContext: async (keys: unknown[]) => ({ value: keys.map(() => null), context: { slot: 1 } }) } as never;
+  l = new LeanLiquidator({ conn, percolator: k(), dex: k(), targets: [t1], payer: Keypair.generate(), takeoverPortfolios: [], live: false, log: () => {}, now: () => 1_000_000 } as never);
+  (l as unknown as { vault: object }).vault = {};
+  await l.tick().catch(() => {});
+  assert.equal((l as unknown as { lastDiscoverMs: number }).lastDiscoverMs, 0, "the next snapshot discovers again for the new target");
+});
+
+test("F6: a market whose cfg or market account changed under the same name is treated as removed + added", () => {
+  const a = { name: "a", symbol: "A", relayProgram: k(), cfg: k(), market: k() };
+  const r = new RelayCranker({ conn: {} as never, payer: Keypair.generate(), percolator: k(), markets: [a], priceSource: "external", live: false, log: () => {} });
+  assert.deepEqual(r.setMarkets([{ ...a, cfg: k() }]), { added: ["a"], removed: ["a"] });
+  const rc = new RiskControllerKeeper({ conn: {} as never, payer: Keypair.generate(), program: k(), markets: [{ name: "r", cfg: k() }], live: false, log: () => {} });
+  assert.deepEqual(rc.setMarkets([{ name: "r", cfg: k() }]), { added: ["r"], removed: ["r"] });
+});
+
+test("F1: a new dex or Core with the same relay / rc programs is refused for in-place reload (restart needed)", async () => {
+  const { reloadRefusal } = await import("./reload.ts");
+  const P = k(), D = k(), R = k(), C = k(), cur = { percolator: P, dex: D, relay: { program: R }, rc: { program: C } };
+  assert.equal(reloadRefusal(cur, { ...cur }), null);
+  assert.match(reloadRefusal(cur, { ...cur, dex: k() })!, /dex changed/);
+  assert.match(reloadRefusal(cur, { ...cur, percolator: k() })!, /Core program or the dex changed/);
+  assert.match(reloadRefusal(cur, { ...cur, relay: { program: k() } })!, /program changed/);
+  assert.match(reloadRefusal(cur, { ...cur, rc: null })!, /program changed/);
+});

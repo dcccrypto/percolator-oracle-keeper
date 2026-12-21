@@ -83,6 +83,8 @@ export class LeanLiquidator {
   private symOf: Map<string, string>;
   private readonly known = new Map<string, PublicKey>();
   private lastDiscoverMs = 0;
+  /** bumped by setTargets: a discovery that started before a swap must not mark the new targets as discovered */
+  private targetsVersion = 0;
   /** portfolios that had an open leg on a served market at the last full read (the `active` snapshot reads only these) */
   private activeKeys: Set<string> | null = null;
   private readonly backoff = new Map<string, { fails: number; untilMs: number; why: string }>();
@@ -112,7 +114,7 @@ export class LeanLiquidator {
     (this.o as { targets: { symbol: string; key: PublicKey }[] }).targets = [...targets];
     this.targetSet = now; this.symOf = new Map(targets.map((t) => [t.key.toBase58(), t.symbol]));
     for (const sym of [...this.staleAlarms.keys()]) if (!targets.some((t) => t.symbol === sym)) this.staleAlarms.delete(sym);
-    if (added.length || removed.length) { this.activeKeys = null; this.lastDiscoverMs = 0; }
+    if (added.length || removed.length) { this.targetsVersion++; this.activeKeys = null; this.lastDiscoverMs = 0; }
     return { added, removed };
   }
 
@@ -151,6 +153,7 @@ export class LeanLiquidator {
   }
 
   private async discover(): Promise<void> {
+    const version = this.targetsVersion;
     const { conn, percolator: P, dex, targets } = this.o;
     const found = new Map<string, PublicKey>();
     const add = (rows: readonly { pubkey: PublicKey }[]) => { for (const r of rows) found.set(r.pubkey.toBase58(), r.pubkey); };
@@ -169,7 +172,7 @@ export class LeanLiquidator {
     const before = this.known.size;
     for (const [k, v] of found) this.known.set(k, v);
     for (const k of [...this.known.keys()]) if (!found.has(k)) this.known.delete(k);
-    this.lastDiscoverMs = this.now();
+    if (version === this.targetsVersion) this.lastDiscoverMs = this.now(); // else the targets changed during the scan: scan again for the new ones on the next snapshot
     if (this.known.size !== before) this.log(`discovery (${how}): ${this.known.size} portfolio(s) with a leg slot on ${targets.map((t) => t.symbol).join("/")}`);
   }
 
@@ -354,6 +357,7 @@ export class LeanLiquidator {
         this.sayOnce(`status:${t.symbol}:${m.status}`, `ALARM ${t.symbol} ${why}`, 600_000);
       } else if (this.staleAlarms.delete(t.symbol)) this.log(`${t.symbol} oracle is fresh again (age ${age} slots)`);
     }
+    for (const sym of [...this.staleAlarms.keys()]) if (!this.o.targets.some((t) => t.symbol === sym)) this.staleAlarms.delete(sym); // a swap while the snapshot was read
     this.stats.staleMarkets = n;
   }
 

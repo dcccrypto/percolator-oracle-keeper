@@ -132,16 +132,24 @@ export class RelayCranker {
     if (o.priceSource === "mock" && !o.feedKey && !o.localAdminRpc) throw new Error("relay: mock source on devnet needs the feed authority key");
   }
 
-  /** Serve a different set of markets from the next tick on, without a restart: state of the markets that stay is kept, that of the ones that go is dropped. */
+  /** Serve a different set of markets from the next tick on, without a restart: state of the markets that stay (same name, same cfg and market accounts) is kept, that of the ones that go or changed is dropped. */
   setMarkets(next: readonly RelayMarketCfg[]): { added: string[]; removed: string[] } {
-    const was = new Set(this.markets.map((m) => m.name)), now = new Set(next.map((m) => m.name));
-    const removed = [...was].filter((n) => !now.has(n)), added = [...now].filter((n) => !was.has(n));
-    for (const n of removed) {
-      this.cache.delete(n); this.lastFundCrankMs.delete(n); delete this.stats.perMarket[n];
-      for (const k of [...this.alarms.keys()]) if (k.startsWith(`${n}:`)) this.alarms.delete(k);
-    }
+    const was = new Map(this.markets.map((m) => [m.name, m])), now = new Map(next.map((m) => [m.name, m]));
+    const same = (a: RelayMarketCfg, b: RelayMarketCfg) => a.cfg.equals(b.cfg) && a.market.equals(b.market);
+    const removed = [...was.keys()].filter((n) => !now.has(n) || !same(was.get(n)!, now.get(n)!));
+    const added = [...now.keys()].filter((n) => !was.has(n) || !same(was.get(n)!, now.get(n)!));
     this.markets = [...next];
+    this.prune(new Set(removed));
     return { added, removed };
+  }
+  /** drop the state of `gone` markets and of every market that is not served any more (a tick that was running during a swap writes state after it) */
+  private prune(gone: Set<string> = new Set()) {
+    const keep = new Set(this.markets.map((m) => m.name));
+    const dead = (n: string) => gone.has(n) || !keep.has(n);
+    for (const n of [...this.cache.keys()]) if (dead(n)) this.cache.delete(n);
+    for (const n of [...this.lastFundCrankMs.keys()]) if (dead(n)) this.lastFundCrankMs.delete(n);
+    for (const n of Object.keys(this.stats.perMarket)) if (dead(n)) delete this.stats.perMarket[n];
+    for (const k of [...this.alarms.keys()]) if (dead(k.slice(0, k.indexOf(":")))) this.alarms.delete(k);
   }
 
   private sayOnce(key: string, line: string, everyMs = 120_000) {
@@ -333,6 +341,7 @@ export class RelayCranker {
     };
     let next = 0;
     await Promise.all(Array.from({ length: Math.max(1, Math.min(this.o.concurrency ?? 4, order.length)) }, async () => { while (next < order.length) await work(order[next++]); }));
+    if (markets !== this.markets) this.prune(); // the set changed while this tick ran: its writes for markets that are gone must not stay
     if (this.errored) { this.errored = false; throw new Error("one or more relay markets failed this tick (see WARNING lines)"); }
     this.stats.lastOkMs = this.now();
   }
