@@ -15,6 +15,13 @@ FB=${LEAN_RPC_FALLBACKS:-https://devnet.rpcpool.com}
 [ -n "${LEAN_RPC_FALLBACK_FILE:-}" ] && [ -f "$LEAN_RPC_FALLBACK_FILE" ] && FB="$FB,$(head -1 "$LEAN_RPC_FALLBACK_FILE" | tr -d ' \r\n')"
 export LEAN_RPC_FALLBACKS="$FB"
 DISCOVER_SECS=${DISCOVER_SECS:-180}
+# the shared fail-safe dry-run switch (src/dry-run-switch.ts): DRY_RUN / KEEPER_DRY_RUN unset, empty, off, 0, false or no = off; ANYTHING ELSE = dry. A dry service starts its keepers
+# with --dry-run and never --live (a standby service must not sign or race the primary); the keeper entry point applies the same rule itself, this keeps the intent visible in the process list.
+MODE_ARG=--live
+for v in "${DRY_RUN:-}" "${KEEPER_DRY_RUN:-}"; do
+  v=$(printf %s "$v" | tr -d ' \t\r\n' | tr '[:upper:]' '[:lower:]')
+  case "$v" in ""|off|0|false|no) ;; *) MODE_ARG=--dry-run ;; esac
+done
 mkdir -p "$SVC_DIR/run" "$SVC_DIR/logs"; R="$SVC_DIR/run"
 TSX="$HERE/node_modules/.bin/tsx"
 # single instance per SVC_DIR (two services would crank the same markets twice)
@@ -34,6 +41,7 @@ echo $$ > "$R/lock/pid"
 ts() { date -u +%FT%TZ; }
 rotate() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 20000000 ] && mv -f "$1" "$1.1"; return 0; }
 say() { echo "$(ts) svc: $*"; }
+[ "$MODE_ARG" = --dry-run ] && say "DRY-RUN (DRY_RUN / KEEPER_DRY_RUN is set): the keepers run without --live; nothing is signed or sent"
 PIDS=(); PID_RELAY=""; PID_RC=""
 stop_all() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done; for i in $(seq 1 25); do alive=0; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && alive=1; done; [ $alive = 0 ] && break; sleep 1; done; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null; done; PIDS=(); PID_RELAY=""; PID_RC=""; }
 trap 'say "signal: stopping keepers"; stop_all; [ "$(cat "$R/lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$R/lock"; exit 0' INT TERM
@@ -48,7 +56,7 @@ start_keeper() { # role
   rotate "$SVC_DIR/logs/keeper-$role.log"
   # exec: the background pid IS the node process running the keeper (a tsx wrapper pid would leave the real keeper behind on a kill)
   ( exec env LEAN_MANIFEST="$R/manifest.json" LEAN_ROLE=$role LEAN_HEALTH_FILE="$R/health-$role.json" LEAN_HEALTH_MS=5000 LEAN_STATS_MS=60000 LEAN_KEEPER_NAME="lean-keeper-$role" "${extra[@]}" \
-    node --import tsx/esm src/lean-keeper.ts --live >> "$SVC_DIR/logs/keeper-$role.log" 2>&1 ) &
+    node --import tsx/esm src/lean-keeper.ts $MODE_ARG >> "$SVC_DIR/logs/keeper-$role.log" 2>&1 ) &
   PIDS+=($!); [ "$role" = relay ] && PID_RELAY=$! || PID_RC=$!; say "started $role keeper pid $!"
 }
 # restart a keeper that died, on the files already written: independent of discovery (a failing RPC must not leave the keepers dead)
