@@ -110,6 +110,8 @@ export class RelayCranker {
   readonly stats: RelayStats = { ticks: 0, tickErrors: 0, consecutiveErrors: 0, cranks: 0, fundingCranks: 0, failed: 0, halted: 0, holds: 0, notLanded: 0, terminal: 0, retryable: 0, fundE6Sent: 0n, lastOkMs: null, perMarket: {} };
   readonly alarms = new Map<string, string>();
   private readonly o: RelayCrankerOptions;
+  /** the served markets: replaced in place by setMarkets (a tick works on the array it started with) */
+  private markets: RelayMarketCfg[];
   private readonly log: (l: string) => void;
   private readonly now: () => number;
   private readonly cache = new Map<string, Cached>();
@@ -123,10 +125,31 @@ export class RelayCranker {
 
   constructor(o: RelayCrankerOptions) {
     this.o = o;
+    this.markets = [...o.markets];
     this.log = o.log ?? ((l) => console.log(l));
     this.now = o.now ?? Date.now;
     if (o.priceSource === "mock" && !o.targetsFile) throw new Error("relay: mock source needs a targets file");
     if (o.priceSource === "mock" && !o.feedKey && !o.localAdminRpc) throw new Error("relay: mock source on devnet needs the feed authority key");
+  }
+
+  /** Serve a different set of markets from the next tick on, without a restart: state of the markets that stay (same name, same cfg and market accounts) is kept, that of the ones that go or changed is dropped. */
+  setMarkets(next: readonly RelayMarketCfg[]): { added: string[]; removed: string[] } {
+    const was = new Map(this.markets.map((m) => [m.name, m])), now = new Map(next.map((m) => [m.name, m]));
+    const same = (a: RelayMarketCfg, b: RelayMarketCfg) => a.cfg.equals(b.cfg) && a.market.equals(b.market);
+    const removed = [...was.keys()].filter((n) => !now.has(n) || !same(was.get(n)!, now.get(n)!));
+    const added = [...now.keys()].filter((n) => !was.has(n) || !same(was.get(n)!, now.get(n)!));
+    this.markets = [...next];
+    this.prune(new Set(removed));
+    return { added, removed };
+  }
+  /** drop the state of `gone` markets and of every market that is not served any more (a tick that was running during a swap writes state after it) */
+  private prune(gone: Set<string> = new Set()) {
+    const keep = new Set(this.markets.map((m) => m.name));
+    const dead = (n: string) => gone.has(n) || !keep.has(n);
+    for (const n of [...this.cache.keys()]) if (dead(n)) this.cache.delete(n);
+    for (const n of [...this.lastFundCrankMs.keys()]) if (dead(n)) this.lastFundCrankMs.delete(n);
+    for (const n of Object.keys(this.stats.perMarket)) if (dead(n)) delete this.stats.perMarket[n];
+    for (const k of [...this.alarms.keys()]) if (dead(k.slice(0, k.indexOf(":")))) this.alarms.delete(k);
   }
 
   private sayOnce(key: string, line: string, everyMs = 120_000) {
@@ -289,8 +312,9 @@ export class RelayCranker {
   /** ONE getMultipleAccounts per tick for every relay market: [cfg, market, source?] each (the source key is known after the first bind) */
   async tick(): Promise<void> {
     this.behind = false;
+    const markets = this.markets; // setMarkets may swap the array while this tick awaits: one tick works on one set
     const keys: PublicKey[] = [], at: { cfg: number; mkt: number; src: number }[] = [];
-    for (const m of this.o.markets) {
+    for (const m of markets) {
       const c = this.cache.get(m.name);
       at.push({ cfg: keys.length, mkt: keys.length + 1, src: c ? keys.length + 2 : -1 });
       keys.push(m.cfg, m.market, ...(c ? [c.cfg.sourceAccount] : []));
@@ -304,19 +328,23 @@ export class RelayCranker {
     const r = { value };
     const slot = BigInt(minSlot === Number.MAX_SAFE_INTEGER ? 0 : minSlot);
     const unixTs = this.o.priceSource === "mock" ? undefined : (await this.clockUnix()).unixTs;
-    const order = crankOrder(this.o.markets.map((_, i) => {
+    const order = crankOrder(markets.map((_, i) => {
       const a = r.value[at[i].mkt];
       if (!a || !a.owner.equals(this.o.percolator)) return { hasOi: false, age: null };
       try { const mk = parseMarket(Buffer.from(a.data)); return { hasOi: mk.oiLong > 0n || mk.oiShort > 0n, age: slot > mk.lastOracleSlot ? slot - mk.lastOracleSlot : 0n }; } catch { return { hasOi: false, age: null }; }
     }));
     // up to `concurrency` markets at once, taken from the front of `order`: the devnet price source is fresh for only a few seconds after each post, one crank at a time lets just one or two markets use that window
     const work = async (i: number) => {
-      const m = this.o.markets[i];
+      const m = markets[i];
       try { await this.tickMarket(m, { cfgA: r.value[at[i].cfg], mktA: r.value[at[i].mkt], srcA: at[i].src >= 0 ? r.value[at[i].src] : null, slot, ...(unixTs !== undefined ? { unixTs } : {}) }); }
       catch (e) { this.stats.failed++; this.log(`WARNING RELAY ${m.name}: ${errLabel(e).slice(0, 220)}`); this.errored = true; }
     };
     let next = 0;
     await Promise.all(Array.from({ length: Math.max(1, Math.min(this.o.concurrency ?? 4, order.length)) }, async () => { while (next < order.length) await work(order[next++]); }));
+    if (markets !== this.markets) { // the set changed while this tick ran: its writes for markets that are gone, or that came back under the same name with another cfg, must not stay
+      const cur = new Map(this.markets.map((x) => [x.name, x]));
+      this.prune(new Set(markets.filter((old) => { const c = cur.get(old.name); return !c || !c.cfg.equals(old.cfg) || !c.market.equals(old.market); }).map((x) => x.name)));
+    }
     if (this.errored) { this.errored = false; throw new Error("one or more relay markets failed this tick (see WARNING lines)"); }
     this.stats.lastOkMs = this.now();
   }
