@@ -48,3 +48,29 @@ test("admission is sticky: a record reset to verified 0 stays eligible once admi
   assert.equal(isEligibleRecord(1, "C", adm), true);
   assert.deepEqual(admittedAfter(["B", "A"], ["C", "A"]), ["A", "B", "C"]);
 });
+
+// K-4: the cap must rank by real notional (OI x mark), a dust floor keeps dust OI from outranking real OI, and the cut says how many OI-bearing markets it dropped
+test("K-4: a market with real notional beats newer dust-OI markets, an empty newer market never beats an OI market, and the cut counts OI-bearing markets", () => {
+  const FLOOR = 1_000_000n;
+  const big = { m: mk({ oiLong: 4_000_000n, oiShort: 4_000_000n, markPrice: 2_000_000n }), launch: 10n };      // notional 8e6 (>= floor)
+  const small = { m: mk({ oiLong: 2_000_000n, oiShort: 2_000_000n, markPrice: 1_000_000n }), launch: 20n };    // notional 2e6 (>= floor)
+  const dust = Array.from({ length: 5 }, (_, i) => ({ m: mk({ oiLong: 1n, oiShort: 1n, markPrice: 1_000_000n }), launch: 5_000n + BigInt(i) })); // notional 1
+  const empty = Array.from({ length: 5 }, (_, i) => ({ m: mk({}), launch: 9_000n + BigInt(i) }));
+  const { relays, map } = setup([...empty, ...dust, small, big]);
+  const r = selectServedRelays(relays, map, { dex: DEX, max: 2, dustNotional: FLOOR });
+  assert.deepEqual(new Set(r.served.map((x) => x.key.toBase58())), new Set([relays[11].key, relays[10].key].map((x) => x.toBase58())));
+  assert.equal(r.cut, 10); assert.equal(r.cutWithOi, 5, "the 5 dust-OI markets are OI-bearing and cut"); assert.equal(r.cutRealOi, 0);
+  const r3 = selectServedRelays(relays, map, { dex: DEX, max: 1, dustNotional: FLOOR });
+  assert.deepEqual(r3.served.map((x) => x.key.toBase58()), [relays[11].key.toBase58()], "the larger notional wins even though the smaller one launched later");
+  assert.equal(r3.cutRealOi, 1, "a market with real OI was cut: the caller alarms loudly");
+  // with room for the real ones plus some, OI-bearing dust is served before any empty market
+  const r4 = selectServedRelays(relays, map, { dex: DEX, max: 4, dustNotional: FLOOR });
+  assert.equal(r4.served.filter((x) => { const m = map.get(x.market.toBase58())!; return m.oiLong > 0n; }).length, 4);
+});
+test("K-4: oi is ranked by the larger side times the mark, not by the raw atom count of a cheap asset", () => {
+  const cheap = { m: mk({ oiLong: 9_000_000n, oiShort: 0n, markPrice: 1n }), launch: 1n };                    // 9 atoms of notional
+  const real = { m: mk({ oiLong: 5_000_000n, oiShort: 5_000_000n, markPrice: 3_000_000n }), launch: 1n };      // 1.5e7
+  const { relays, map } = setup([cheap, real]);
+  const r = selectServedRelays(relays, map, { dex: DEX, max: 1, dustNotional: 1_000_000n });
+  assert.deepEqual(r.served.map((x) => x.key.toBase58()), [relays[1].key.toBase58()]);
+});

@@ -5,20 +5,38 @@
  * record.adapterCfg == the relay cfg, record.cfg a canonical cfg of the stack). A stranger's CreateMarket + InitRelay on the same dex never gets there.
  * A served market is Active and on the stack's dex. It is NEVER dropped for being old or idle: an activated market can hold user deposits and LP funds, and a market nobody cranks goes stale in minutes
  * and can be wound down by anyone. (The caller only passes ACTIVATED records, record.verified 1 or 2: an un-activated launch carries the launcher's unchecked parameters.)
- * Open-interest markets first, then newest launch, ties by market key; at most `max` (the number cut is returned so the caller must alarm: a cut market is not cranked).
+ * Ranking under the cap: markets whose open interest is REAL (notional = larger side x mark >= `dustNotional`) first, biggest notional first; then markets with any dust OI (biggest notional first);
+ * then empty markets, newest launch first; ties by market key. A newer or emptier market never outranks one with real open interest, so launching many cheap markets cannot push an
+ * established one out of the served set. At most `max` are served; the numbers cut are returned (`cut`, those with any OI, those with real OI) so the caller must alarm: a cut market is not cranked or liquidated.
  * The returned list is ordered by market key, never by priority, so the written files do not change when only a priority changes (no keeper restarts).
  */
 import type { PublicKey } from "@solana/web3.js";
 
-export interface MarketLite { dex: PublicKey; statusName: string; oiLong: bigint; oiShort: bigint }
+export interface MarketLite { dex: PublicKey; statusName: string; oiLong: bigint; oiShort: bigint; /** E6; absent or 0 = rank by raw OI */ markPrice?: bigint }
 export interface RelayLite { key: PublicKey; market: PublicKey; launchSlot: bigint }
 
-export function selectServedRelays<R extends RelayLite>(relays: readonly R[], markets: ReadonlyMap<string, MarketLite>, o: { dex: PublicKey; max: number }): { served: R[]; cut: number } {
-  const hasOi = (r: R) => { const m = markets.get(r.market.toBase58())!; return m.oiLong > 0n || m.oiShort > 0n; };
+/** default dust floor: notional (quote atoms) below which open interest does not count as real (about 1 USD at 6 decimals) */
+export const DEFAULT_DUST_NOTIONAL = 1_000_000n;
+const E6 = 1_000_000n;
+
+export function selectServedRelays<R extends RelayLite>(relays: readonly R[], markets: ReadonlyMap<string, MarketLite>, o: { dex: PublicKey; max: number; dustNotional?: bigint }): { served: R[]; cut: number; cutWithOi: number; cutRealOi: number } {
+  const dust = o.dustNotional ?? DEFAULT_DUST_NOTIONAL;
   const eligible = relays.filter((r) => { const m = markets.get(r.market.toBase58()); return !!m && m.dex.equals(o.dex) && m.statusName === "Active"; });
-  const prio = [...eligible].sort((a, b) => { const ao = hasOi(a), bo = hasOi(b); if (ao !== bo) return ao ? -1 : 1; if (a.launchSlot !== b.launchSlot) return a.launchSlot > b.launchSlot ? -1 : 1; return a.market.toBase58() < b.market.toBase58() ? -1 : 1; });
-  const served = prio.slice(0, Math.max(0, o.max)).sort((a, b) => (a.market.toBase58() < b.market.toBase58() ? -1 : a.market.toBase58() > b.market.toBase58() ? 1 : 0));
-  return { served, cut: prio.length - served.length };
+  const info = new Map(eligible.map((r) => {
+    const m = markets.get(r.market.toBase58())!, oi = m.oiLong > m.oiShort ? m.oiLong : m.oiShort;
+    const notional = (oi * (m.markPrice && m.markPrice > 0n ? m.markPrice : E6)) / E6;
+    return [r, { hasOi: oi > 0n, real: oi > 0n && notional >= dust, notional }] as const;
+  }));
+  const tier = (r: R) => { const i = info.get(r)!; return i.real ? 2 : i.hasOi ? 1 : 0; };
+  const prio = [...eligible].sort((a, b) => {
+    const ta = tier(a), tb = tier(b); if (ta !== tb) return tb - ta;
+    const na = info.get(a)!.notional, nb = info.get(b)!.notional; if (ta > 0 && na !== nb) return na > nb ? -1 : 1;
+    if (a.launchSlot !== b.launchSlot) return a.launchSlot > b.launchSlot ? -1 : 1;
+    return a.market.toBase58() < b.market.toBase58() ? -1 : 1;
+  });
+  const kept = prio.slice(0, Math.max(0, o.max)), dropped = prio.slice(kept.length);
+  const served = [...kept].sort((a, b) => (a.market.toBase58() < b.market.toBase58() ? -1 : a.market.toBase58() > b.market.toBase58() ? 1 : 0));
+  return { served, cut: dropped.length, cutWithOi: dropped.filter((r) => info.get(r)!.hasOi).length, cutRealOi: dropped.filter((r) => info.get(r)!.real).length };
 }
 
 /** one RC cfg per served market: a market with zero or several cfgs is not served by the RC keeper (several = the creator made more than one: ambiguous, as pickCanonicalCfg treats it) */
