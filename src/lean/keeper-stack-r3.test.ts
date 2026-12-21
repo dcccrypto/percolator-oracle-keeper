@@ -258,3 +258,33 @@ test("restart: an unsettled Liquidate is journaled before its first send; a rest
   await other.init(); assert.equal(other.stats.inFlight, 0);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// ---- r2 LOW/NOTE items closed in r3 ----
+test("r2 note 7: a THROWN simulation of a refresh batch backs that refresh off and does not abort the tick", async () => {
+  const ch = chain();
+  ch.conn.simulateTransaction = async (tx: any) => {
+    const hasLiq = (tx.instructions ?? []).some((i: any) => i.programId.toBase58() === BANK.percolator && i.data[0] === IX.Liquidate);
+    if (!hasLiq) throw new Error("Transaction too large: 1290 > 1232");
+    return { value: { err: null, logs: [] } };
+  };
+  const { l, c, lines } = liquidator(ch.conn);
+  let threw: unknown = null;
+  await l.tick().catch((e) => { threw = e; }); c.t += 3_000;
+  assert.equal(threw, null, `the tick threw: ${String((threw as Error | null)?.message)}`);
+  assert.ok(lines.some((x) => /^FAILED \(simulation\) REFRESH .*simulation threw/.test(x)), lines.join("\n"));
+  assert.ok(l.health(2_000).reasons.some((r) => /backing off/.test(r)));
+});
+test("r2 LOW 3/4: the devnet pyth pusher is opt-in (--live or LEAN_LIVE=1, dry-run switch wins) and says DRY before anything else", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const ROOT = path.join(HERE, "../..");
+  const run = (args: string[], env: Record<string, string>) => { const r = spawnSync(process.execPath, ["--import", "tsx/esm", path.join(ROOT, "src/lean-pyth-pusher.ts"), ...args], { cwd: ROOT, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "/tmp", ...env }, encoding: "utf8", timeout: 30_000 }); return { out: `${r.stdout}\n${r.stderr}`, code: r.status }; };
+  const cases: [string[], Record<string, string>, RegExp][] = [
+    [[], {}, /pyth pusher mode: DRY \(no --live/], [["--live"], {}, /pyth pusher mode: LIVE/], [[], { LEAN_LIVE: "1" }, /pyth pusher mode: LIVE/],
+    [["--live"], { DRY_RUN: "true" }, /pyth pusher mode: DRY/], [["--live", "--dry-run"], {}, /pyth pusher mode: DRY/], [[], { LEAN_LIVE: "1", KEEPER_DRY_RUN: "1" }, /pyth pusher mode: DRY/],
+  ];
+  for (const [args, env, want] of cases) {
+    const r = run(args, env);
+    assert.match(r.out, want, JSON.stringify({ args, env }) + r.out);
+    assert.match(r.out, /LEAN_STACK_MANIFEST is required/, "the mode is decided before any file or network is touched"); assert.equal(r.code, 2);
+  }
+});

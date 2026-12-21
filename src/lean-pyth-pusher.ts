@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { Connection, Keypair } from "@solana/web3.js";
 import { maskPythSecrets } from "./lean/vendor/percolator-cli/lean/pyth.js";
 import { PythPusher, type PusherFeed } from "./lean/pyth-pusher.ts";
-import { dryRunDecision } from "./dry-run-switch.ts";
+import { leanLiveDecision } from "./lean/live-switch.ts";
 
 /** maskPythSecrets plus the literal Hermes key and any api-key / key= in a URL path */
 const mask = (x: unknown): string => { let t = maskPythSecrets(String(x)).replace(/(https?:\/\/[^\s"')]*?)\/[A-Za-z0-9_-]{24,}/g, "$1/***"); if (literalKey.length >= 8) t = t.split(literalKey).join("***"); return t; };
@@ -20,6 +20,11 @@ const log = (l: string) => console.log(`${new Date().toISOString()} ${mask(l)}`)
 const need = (n: string): string => { const v = process.env[n]?.trim(); if (!v) { console.error(`${n} is required`); process.exit(2); } return v; };
 
 async function main() {
+  // opt-in, exactly as the Lean keeper (live-switch.ts): it signs only when asked (--live, or LEAN_LIVE=1) AND the shared dry-run switch (DRY_RUN / KEEPER_DRY_RUN /
+  // --dry-run) is off. Decided and logged before anything is read or asked over the network.
+  const mode = leanLiveDecision(process.env, process.argv.slice(2)), dry = !mode.live;
+  for (const w of mode.warnings) log(w);
+  log(`pyth pusher mode: ${mode.notice}`);
   const env = process.env, m = JSON.parse(fs.readFileSync(need("LEAN_STACK_MANIFEST"), "utf8"));
   const payer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(need("LEAN_KEYPAIR"), "utf8"))));
   const urls = [need("LEAN_RPC_URL"), ...(env.LEAN_RPC_FALLBACKS ?? "").split(",").map((s) => s.trim()).filter(Boolean)];
@@ -39,12 +44,8 @@ async function main() {
   literalKey = hermesKey ?? "";
   if (env.HERMES_URL && !/^https:\/\//.test(env.HERMES_URL)) throw new Error("HERMES_URL must be https");
   const every = Number(env.PUSH_EVERY_MS ?? 20_000), hf = env.PUSH_HEALTH_FILE?.trim();
-  // the shared fail-safe dry-run switch (DRY_RUN / KEEPER_DRY_RUN / --dry-run): a standby pusher must not sign or race the primary
-  const sw = dryRunDecision(env, process.argv.slice(2)), dry = sw.dryRun;
-  for (const w of sw.warnings) log(w);
-  if (dry) log("DRY-RUN: the dry-run switch is on; Hermes is read and every post is planned, nothing is signed or sent");
   log(`pyth pusher: devnet, payer ${payer.publicKey.toBase58()}, feeds ${names.join(",")}, every ${every} ms, ${urls.length} rpc endpoint(s)`);
-  const stats = { startedAt: new Date().toISOString(), pushes: 0, fails: 0, consecutiveFails: 0, lastOkAt: "", lastError: "", ageSec: {} as Record<string, number>, lastPosted: [] as string[] };
+  const stats = { startedAt: new Date().toISOString(), dry, pushes: 0, fails: 0, consecutiveFails: 0, lastOkAt: "", lastError: "", ageSec: {} as Record<string, number>, lastPosted: [] as string[] };
   const write = () => { if (hf) { try { fs.writeFileSync(hf + ".tmp", JSON.stringify({ ...stats, at: new Date().toISOString(), everyMs: every })); fs.renameSync(hf + ".tmp", hf); } catch { /* health is best effort */ } } };
   let stop = false;
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { log(`${s}: stopping`); stop = true; });
@@ -53,7 +54,7 @@ async function main() {
     try {
       const r = await new PythPusher({ conn, payer, feeds, ...(dry ? { dry: true } : {}), ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log }).pushOnce();
       stats.pushes++; stats.consecutiveFails = 0; stats.lastOkAt = new Date().toISOString(); stats.ageSec = r.ageSec; stats.lastPosted = r.posted; stats.lastError = "";
-      if (r.posted.length) log(`pushed ${r.posted.join(",")} in ${r.txs} tx (${Date.now() - t0} ms); ages ${JSON.stringify(r.ageSec)}`);
+      if (r.posted.length) log(`${dry ? "DRY planned (nothing signed or sent)" : "pushed"} ${r.posted.join(",")} in ${r.txs} tx (${Date.now() - t0} ms); ages ${JSON.stringify(r.ageSec)}`);
     } catch (e) {
       stats.fails++; stats.consecutiveFails++; stats.lastError = mask((e as Error)?.message ?? e).slice(0, 300);
       log(`push failed (${stats.consecutiveFails} in a row): ${stats.lastError}`);

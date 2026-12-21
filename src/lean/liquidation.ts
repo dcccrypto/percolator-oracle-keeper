@@ -448,6 +448,9 @@ export class LeanLiquidator {
 
   private async doRefreshes(list: PlannedRefresh[], snap: Snapshot): Promise<void> {
     const { conn, payer, percolator: P, dex, live } = this.o, cu = this.o.cuLimit ?? 400_000, batchN = this.o.refreshBatch ?? 4;
+    // a simulation that THROWS (an error nothing classifies) is that batch's failure, never the tick's (r2 note 7): the same handling as a simulation error
+    const simulate = (ixs: TransactionInstruction[]) => simulateIxs(conn, payer, ixs, cu + this.bump(), { retries: SIM_RETRIES })
+      .catch((e): Awaited<ReturnType<typeof simulateIxs>> => ({ err: `simulation threw: ${errLabel(e)}`, logs: [], ...(isTransientInfraError(e) ? { transient: true } : {}) }));
     const byMkt = new Map<string, PlannedRefresh[]>();
     for (const r of list) { if (this.blocked(`ref:${r.eval.portfolio}:${r.eval.legIndex}`)) continue; (byMkt.get(r.eval.market) ?? byMkt.set(r.eval.market, []).get(r.eval.market)!).push(r); }
     for (const [mk, rs] of byMkt) {
@@ -455,15 +458,15 @@ export class LeanLiquidator {
         let batch = rs.slice(i, i + batchN);
         const build = (b: PlannedRefresh[]) => b.map((r) => refreshLeg(P, { dex, market: new PublicKey(mk), portfolio: new PublicKey(r.eval.portfolio) }));
         const desc = (b: PlannedRefresh[]) => `${this.sym(mk)} ${b.map((r) => `${short(r.eval.portfolio)} ${sideName(r.eval.side)} loss $${U(r.loss)} [${r.trigger}] last refreshed ${snap.slot - r.eval.lastRefreshSlot} slots ago`).join("; ")}`;
-        let sim = await simulateIxs(conn, payer, build(batch), cu + this.bump(), { retries: SIM_RETRIES });
+        let sim = await simulate(build(batch));
         if (sim.err && batch.length > 1) {
           const good: PlannedRefresh[] = [];
           for (const r of batch) {
-            const s1 = await simulateIxs(conn, payer, build([r]), cu + this.bump(), { retries: SIM_RETRIES });
+            const s1 = await simulate(build([r]));
             if (s1.err) { if (s1.transient) this.failTransient(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, s1.err.slice(0, 120)); else { this.fail(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, s1.err.slice(0, 120)); this.stats.refreshFailed++; } this.log(`FAILED (simulation) REFRESH ${desc([r])}: ${s1.err.slice(0, 160)}`); } else good.push(r);
           }
           batch = good; if (!batch.length) continue;
-          sim = await simulateIxs(conn, payer, build(batch), cu + this.bump(), { retries: SIM_RETRIES });
+          sim = await simulate(build(batch));
         }
         if (sim.err) { for (const r of batch) { if (sim.transient) this.failTransient(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, sim.err.slice(0, 120)); else this.fail(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, sim.err.slice(0, 120)); } if (!sim.transient) this.stats.refreshFailed += batch.length; this.log(`FAILED (simulation) REFRESH ${desc(batch)}: ${sim.err.slice(0, 200)}`); continue; }
         if (!live) { this.log(`DRY would REFRESH ${desc(batch)} (simulation OK)`); continue; }
