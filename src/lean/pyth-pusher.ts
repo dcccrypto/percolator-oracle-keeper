@@ -27,7 +27,8 @@ export function groupInstructions(ixs: TransactionInstruction[], payer: PublicKe
   const cu = ComputeBudgetProgram.setComputeUnitLimit({ units });
   const size = (list: TransactionInstruction[]) => {
     const t = new Transaction({ feePayer: payer, recentBlockhash: "11111111111111111111111111111111" }).add(cu, ...list);
-    return t.serialize({ requireAllSignatures: false, verifySignatures: false }).length;
+    const msg = t.compileMessage(); // not serialize(): that throws once the transaction passes 1232 bytes, and the packer must see the size to decide where to cut
+    return msg.serialize().length + 1 + 64 * msg.header.numRequiredSignatures;
   };
   const out: TransactionInstruction[][] = []; let cur: TransactionInstruction[] = [];
   for (const ix of ixs) {

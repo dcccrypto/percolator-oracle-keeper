@@ -2,10 +2,11 @@
  * lean-pyth-pusher.ts — long-running devnet Pyth pusher (see src/lean/pyth-pusher.ts).
  *   env: LEAN_STACK_MANIFEST (stack manifest json: .pythFeeds, .genesisHash), LEAN_KEYPAIR (devnet payer key file),
  *        LEAN_RPC_URL (+ LEAN_RPC_FALLBACKS, comma list), PUSH_EVERY_MS (20000), PUSH_FEEDS (default BTC,SOL,ETH),
- *        PUSH_HEALTH_FILE (JSON snapshot), HERMES_URL, HERMES_KEY_FILE (file with the Hermes API key; public Hermes answers 401 without one) or HERMES_API_KEY
+ *        PUSH_HEALTH_FILE (JSON snapshot), HERMES_URL, HERMES_KEYCHAIN_SERVICE (macOS keychain item, Bearer key; public Hermes answers 401 without one) or HERMES_KEY_FILE or HERMES_API_KEY
  *   Devnet only: the genesis hash of the RPC is checked against the manifest. Nothing secret is printed.
  */
 import * as fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import { Connection, Keypair } from "@solana/web3.js";
 import { maskPythSecrets } from "./lean/vendor/percolator-cli/lean/pyth.js";
 import { PythPusher, type PusherFeed } from "./lean/pyth-pusher.ts";
@@ -24,7 +25,10 @@ async function main() {
   const names = (env.PUSH_FEEDS ?? "BTC,SOL,ETH").split(",").map((s) => s.trim()).filter(Boolean);
   const feeds: PusherFeed[] = names.map((n) => { const f = m.pythFeeds?.[n]; if (!f) throw new Error(`manifest has no pythFeeds.${n}`); return { name: n, feedId: f.feedId, pda: f.pda }; });
   const hkFile = env.HERMES_KEY_FILE?.trim();
-  const hermesKey = hkFile ? fs.readFileSync(hkFile, "utf8").split("\n")[0]!.trim() : env.HERMES_API_KEY?.trim();
+  // The key comes from, in order: the macOS keychain (HERMES_KEYCHAIN_SERVICE [+ HERMES_KEYCHAIN_ACCOUNT, default "percolator"]: read here, kept in memory only, never in the environment or a file), a key file, or HERMES_API_KEY.
+  const kcService = env.HERMES_KEYCHAIN_SERVICE?.trim();
+  const fromKeychain = (): string => execFileSync("security", ["find-generic-password", "-a", env.HERMES_KEYCHAIN_ACCOUNT?.trim() || "percolator", "-s", kcService!, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const hermesKey = kcService ? fromKeychain() : hkFile ? fs.readFileSync(hkFile, "utf8").split("\n")[0]!.trim() : env.HERMES_API_KEY?.trim();
   const every = Number(env.PUSH_EVERY_MS ?? 20_000), hf = env.PUSH_HEALTH_FILE?.trim();
   log(`pyth pusher: devnet, payer ${payer.publicKey.toBase58()}, feeds ${names.join(",")}, every ${every} ms, ${urls.length} rpc endpoint(s)`);
   const stats = { startedAt: new Date().toISOString(), pushes: 0, fails: 0, consecutiveFails: 0, lastOkAt: "", lastError: "", ageSec: {} as Record<string, number>, lastPosted: [] as string[] };

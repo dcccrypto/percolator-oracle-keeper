@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Keypair, SystemProgram } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { groupInstructions, feedsNeedingUpdate, PythPusher, MAX_TX_BYTES } from "./pyth-pusher.ts";
 import { derivePythPriceFeedAccount } from "./vendor/percolator-cli/lean/pyth.js";
 
@@ -19,6 +19,19 @@ test("groupInstructions keeps every transaction under the packet limit and prese
   assert.ok(groups.length > 1);
   assert.deepEqual(groups.flat().map((x) => Number(x.data.readBigUInt64LE(4))), ixs.map((_, i) => i + 1));
   assert.ok(MAX_TX_BYTES < 1232);
+});
+
+test("groupInstructions cuts BEFORE a transaction passes 1232 bytes (instructions as big as the real verify-and-update ones) and every group really serializes", () => {
+  const p = Keypair.generate(), prog = Keypair.generate().publicKey;
+  const big = () => new TransactionInstruction({ programId: prog, keys: Array.from({ length: 7 }, () => ({ pubkey: Keypair.generate().publicKey, isSigner: false, isWritable: true })), data: Buffer.alloc(376, 1) });
+  const ixs = [big(), big(), big(), big()];
+  const groups = groupInstructions(ixs, p.publicKey, 315_000); // 3 of these together are ~1295 bytes: the old size check threw instead of cutting
+  assert.ok(groups.length >= 2);
+  for (const g of groups) {
+    const t = new Transaction({ feePayer: p.publicKey, blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: 315_000 }), ...g);
+    t.sign(p);
+    assert.ok(t.serialize().length <= 1232);
+  }
 });
 
 test("the pusher refuses a feed account that is not the shard push-oracle account", () => {
