@@ -1,0 +1,28 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Keypair, SystemProgram } from "@solana/web3.js";
+import { groupInstructions, feedsNeedingUpdate, PythPusher, MAX_TX_BYTES } from "./pyth-pusher.ts";
+import { derivePythPriceFeedAccount } from "./vendor/percolator-cli/lean/pyth.js";
+
+const BTC = "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43";
+
+test("feedsNeedingUpdate: only feeds Hermes has newer data for", () => {
+  const feeds = [{ name: "BTC", feedId: "a", pda: "x" }, { name: "SOL", feedId: "b", pda: "y" }, { name: "ETH", feedId: "c", pda: "z" }];
+  const got = feedsNeedingUpdate(feeds, { BTC: 100n, SOL: 100n, ETH: 100n }, { BTC: 90n, SOL: 100n, ETH: null });
+  assert.deepEqual(got.map((f) => f.name), ["BTC", "ETH"]);
+});
+
+test("groupInstructions keeps every transaction under the packet limit and preserves order", () => {
+  const p = Keypair.generate().publicKey;
+  const ixs = Array.from({ length: 40 }, (_, i) => SystemProgram.transfer({ fromPubkey: p, toPubkey: Keypair.generate().publicKey, lamports: i + 1 }));
+  const groups = groupInstructions(ixs, p, 600_000);
+  assert.ok(groups.length > 1);
+  assert.deepEqual(groups.flat().map((x) => Number(x.data.readBigUInt64LE(4))), ixs.map((_, i) => i + 1));
+  assert.ok(MAX_TX_BYTES < 1232);
+});
+
+test("the pusher refuses a feed account that is not the shard push-oracle account", () => {
+  const good = derivePythPriceFeedAccount(0, BTC).toBase58();
+  assert.doesNotThrow(() => new PythPusher({ conn: {} as never, payer: Keypair.generate(), feeds: [{ name: "BTC", feedId: BTC, pda: good }] }));
+  assert.throws(() => new PythPusher({ conn: {} as never, payer: Keypair.generate(), feeds: [{ name: "BTC", feedId: BTC, pda: Keypair.generate().publicKey.toBase58() }] }), /not the shard-0/);
+});
