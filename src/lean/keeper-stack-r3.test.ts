@@ -328,3 +328,20 @@ test("init: a fee-account create whose outcome is unknown makes init run again n
   await l.tick().catch(() => undefined); c.t += 3_000;
   assert.ok(lines.some((x) => /created the liquidator's fee token account/.test(x)), lines.join("\n"));
 });
+
+test("r3 localnet run 4: a 429 (plain-text body) or 503 on the boot-time local genesis read is retried, not FATAL; a non-JSON 200 still fails", async () => {
+  const { buildLeanRpc } = await import("./rpc.ts");
+  const G = "LocalGenesis11111111111111111111111111111111";
+  const answers: Array<() => Response> = [
+    () => new Response("rate limited", { status: 429, headers: { "retry-after": "1" } }),
+    () => new Response("unavailable", { status: 503 }),
+    () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: G }), { status: 200 }),
+  ];
+  let calls = 0; const logs: string[] = [];
+  const node = (async () => answers[Math.min(calls++, answers.length - 1)]()) as any;
+  const rpc = await buildLeanRpc({ cluster: "local", primary: "http://127.0.0.1:1", env: {}, base: node, log: (l) => logs.push(l) });
+  assert.equal(rpc.genesis, G); assert.equal(calls, 3);
+  assert.equal(logs.filter((l) => /local genesis read failed transiently/.test(l)).length, 2);
+  const html = (async () => new Response("<html>not an rpc</html>", { status: 200 })) as any;
+  await assert.rejects(() => buildLeanRpc({ cluster: "local", primary: "http://127.0.0.1:1", env: {}, base: html }), /getGenesisHash: HTTP 200 \(no JSON answer\)/);
+});
