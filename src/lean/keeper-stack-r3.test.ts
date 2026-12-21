@@ -211,6 +211,7 @@ test("expiry proof: a history node BEHIND the bank that showed the expired heigh
   ch.landed.clear();
   // the bank that says "past lastValid" is at slot 9e9; every history answer is from an earlier slot
   ch.conn.getEpochInfo = async () => ({ blockHeight: 10_000_000, absoluteSlot: 9_000_000_000 });
+  ch.conn.getBlockHeight = async () => 10_000_000; // (what the r1/r2 code asked: a height from one node, then a history lookup from any node)
   ch.conn.sendRawTransaction = async (raw: Buffer) => { ch.sent.push(raw); throw new Error("fetch failed: ETIMEDOUT"); };
   await assert.rejects(() => sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1, settleChecks: 12 }), /UNCONFIRMED/);
   assert.equal(new Set(ch.sent.map(sigOf)).size, 1);
