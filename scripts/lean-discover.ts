@@ -56,7 +56,13 @@ async function main() {
       }
       // Launcher MarketRecords of the stack's canonical cfgs: the only way a market is served (CreateMarket / InitRelay are permissionless, a record is written by the Launcher alone)
       const admittedFile = path.join(outDir, "admitted.json");
-      let prevAdmitted: string[] = []; try { const a = JSON.parse(fs.readFileSync(admittedFile, "utf8")); if (Array.isArray(a)) prevAdmitted = a.filter((x) => typeof x === "string"); } catch { /* first run */ }
+      // admitted.json: absent = first run; present but unreadable / not a string list = REFUSE (exit 3, files and running keepers untouched): reading it as empty would silently drop every admitted market that Unverify reset
+      let prevAdmitted: string[] = [];
+      if (fs.existsSync(admittedFile)) {
+        const a = JSON.parse(fs.readFileSync(admittedFile, "utf8"));
+        if (!Array.isArray(a) || !a.every((x) => typeof x === "string")) throw new Error("admitted.json is not a list of market keys: refusing to continue without it");
+        prevAdmitted = a;
+      }
       const admitted = new Set(prevAdmitted), verifiedNow: string[] = [];
       const recs = new Map<string, { launchSlot: bigint; adapterCfg: string }>();
       for (const size of [MARKET_RECORD_SIZE, MARKET_RECORD_SIZE_V5, MARKET_RECORD_SIZE_V3]) {

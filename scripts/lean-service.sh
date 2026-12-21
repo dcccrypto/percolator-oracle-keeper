@@ -20,6 +20,8 @@ TSX="$HERE/node_modules/.bin/tsx"
 # single instance per SVC_DIR (two services would crank the same markets twice)
 if ! mkdir "$R/lock" 2>/dev/null; then
   op=$(cat "$R/lock/pid" 2>/dev/null)
+  # a lock with no pid yet is a starter that is still writing it: leave it alone unless it is older than a minute
+  if [ -z "$op" ] && [ -n "$(find "$R/lock" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then echo "lean-service: a starter holds a fresh lock"; exit 1; fi
   # alive AND really a lean-service (a reused pid after a reboot must not lock the service out for ever)
   if [ -n "$op" ] && kill -0 "$op" 2>/dev/null && ps -p "$op" -o command= 2>/dev/null | grep -q "lean-service.sh"; then echo "lean-service already running (pid $op)"; exit 1; fi
   # take over the stale lock: only the starter whose rename succeeds goes on, and only if the lock it moved is the stale one it judged (not a fresh lock another starter just made)
@@ -34,7 +36,7 @@ rotate() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 20000000 ] && mv -f "$1" "$1.1
 say() { echo "$(ts) svc: $*"; }
 PIDS=(); PID_RELAY=""; PID_RC=""
 stop_all() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done; for i in $(seq 1 25); do alive=0; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && alive=1; done; [ $alive = 0 ] && break; sleep 1; done; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null; done; PIDS=(); PID_RELAY=""; PID_RC=""; }
-trap 'say "signal: stopping keepers"; stop_all; rm -rf "$R/lock"; exit 0' INT TERM
+trap 'say "signal: stopping keepers"; stop_all; [ "$(cat "$R/lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$R/lock"; exit 0' INT TERM
 start_keeper() { # role
   local role=$1 extra=()
   if [ "$role" = relay ]; then extra=(LEAN_RELAY_FILE="$R/relay.json" LEAN_RELAY_POLL_MS=${LEAN_RELAY_POLL_MS:-6000} LEAN_RELAY_FUND_MS=${LEAN_RELAY_FUND_MS:-60000} LEAN_RPC_SHARE=${LEAN_RELAY_RPC_SHARE:-0.35}); else extra=(LEAN_RC_FILE="$R/rc.json" LEAN_RC_POLL_MS=${LEAN_RC_POLL_MS:-10000} LEAN_RC_CRANK_MS=${LEAN_RC_CRANK_MS:-60000} LEAN_RC_SYNC_MS=${LEAN_RC_SYNC_MS:-300000} LEAN_RPC_SHARE=${LEAN_RC_RPC_SHARE:-0.2}); fi
