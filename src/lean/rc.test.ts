@@ -96,6 +96,53 @@ test("rc: a stale TakerRec (mag above the live position) gets syncRec (op 6) wit
   assert.equal(s.rc.stats.syncs, 1);
 });
 
+/** N markets whose cfg read and keeperTick are counted: for the concurrency and the cfg cache */
+function multi(n: number, o: { concurrency?: number; cfgTtlMs?: number; failTickOnce?: boolean } = {}) {
+  const cfgs = Array.from({ length: n }, () => Keypair.generate().publicKey);
+  const reads = new Map<string, number>(); let inFlight = 0, maxInFlight = 0, sent = 0; let failed = false;
+  const conn: any = {
+    getAccountInfo: async (k: PublicKey) => { reads.set(k.toBase58(), (reads.get(k.toBase58()) ?? 0) + 1); return { data: cfgBytes(), owner: RCP, lamports: 1, executable: false }; },
+    getMultipleAccountsInfo: async () => [], getProgramAccounts: async () => [],
+    getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1e6 }),
+    simulateTransaction: async () => ({ value: { err: null, logs: [] } }),
+    sendRawTransaction: async () => { sent++; return "sig"; },
+    getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] }), getBlockHeight: async () => 1,
+  };
+  let t = 1_000_000;
+  const rc = new RiskControllerKeeper({ conn, payer: Keypair.generate(), program: RCP, markets: cfgs.map((cfg, i) => ({ name: `RC${i}`, cfg })), live: true, log: () => undefined, now: () => (t += 1000),
+    ...(o.concurrency !== undefined ? { concurrency: o.concurrency } : {}), ...(o.cfgTtlMs !== undefined ? { cfgTtlMs: o.cfgTtlMs } : {}), crankEveryMs: 1,
+    keeperTick: async () => {
+      inFlight++; maxInFlight = Math.max(maxInFlight, inFlight); await new Promise((r) => setTimeout(r, 5)); inFlight--;
+      if (o.failTickOnce && !failed) { failed = true; throw new Error("boom"); }
+      return [{ what: "crank", ixs: [new TransactionInstruction({ programId: RCP, data: Buffer.from([2]), keys: [] })], lands: true, note: "RC Crank" }];
+    } });
+  return { rc, cfgs, reads, sent: () => sent, maxInFlight: () => maxInFlight };
+}
+
+test("rc: markets are ticked concurrently up to `concurrency` (default 1 = sequential); every market is still cranked once per tick", async () => {
+  const a = multi(6, { concurrency: 3 }); await a.rc.safeTick();
+  assert.equal(a.maxInFlight(), 3); assert.equal(a.sent(), 6); assert.equal(a.rc.stats.cranks, 6);
+  const b = multi(6); await b.rc.safeTick();
+  assert.equal(b.maxInFlight(), 1); assert.equal(b.sent(), 6);
+  const c = multi(2, { concurrency: 16 }); await c.rc.safeTick();
+  assert.equal(c.maxInFlight(), 2, "never wider than the number of markets");
+});
+
+test("rc: one market failing in a concurrent tick does not stop the others; the tick still reports the failure", async () => {
+  const a = multi(5, { concurrency: 4, failTickOnce: true });
+  assert.equal(await a.rc.safeTick(), false);
+  assert.equal(a.sent(), 4); assert.equal(a.rc.stats.failed, 1);
+});
+
+test("rc: a RiskCfg with both receivers set is read once per cfgTtlMs, not every tick; ttl 0 reads every tick; a failed market is re-read", async () => {
+  const a = multi(2, { cfgTtlMs: 300_000 }); await a.rc.safeTick(); await a.rc.safeTick(); await a.rc.safeTick();
+  assert.deepEqual(a.cfgs.map((k) => a.reads.get(k.toBase58())), [1, 1]);
+  const b = multi(2, { cfgTtlMs: 0 }); await b.rc.safeTick(); await b.rc.safeTick();
+  assert.deepEqual(b.cfgs.map((k) => b.reads.get(k.toBase58())), [2, 2]);
+  const c = multi(1, { failTickOnce: true }); await c.rc.safeTick(); await c.rc.safeTick();
+  assert.equal(c.reads.get(c.cfgs[0].toBase58()), 2, "the cached cfg of a market whose tick threw is dropped");
+});
+
 test("config: LEAN_RC_FILE names the RC program and cfgs; role rc needs it", () => {
   const FIX = JSON.parse(require_fix());
   const km = { ...FIX, riskController: { program: RCP.toBase58(), markets: [{ name: "RC1", cfg: CFG.toBase58() }] } };

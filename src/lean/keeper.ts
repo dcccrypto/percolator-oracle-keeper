@@ -77,6 +77,7 @@ export class LeanKeeper {
     if (d.cfg.rc && (d.cfg.role === "rc" || d.cfg.role === "all")) {
       const env = d.env ?? {};
       (this as { rc: RiskControllerKeeper | null }).rc = new RiskControllerKeeper({ conn: d.conn, payer: d.payer, program: d.cfg.rc.program, markets: d.cfg.rc.markets, live: d.live, log: this.log, now: this.now,
+        concurrency: envNum(env, "LEAN_RC_CONCURRENCY", 8, 1, 32), cfgTtlMs: envNum(env, "LEAN_RC_CFG_TTL_MS", 300_000, 0, 86_400_000),
         crankEveryMs: envNum(env, "LEAN_RC_CRANK_MS", 30_000, 1_000, 3_600_000), syncEveryMs: envNum(env, "LEAN_RC_SYNC_MS", 120_000, 5_000, 86_400_000), pollMs: envNum(env, "LEAN_RC_POLL_MS", 10_000, 500, 600_000) });
     }
     if (d.cfg.relay && d.cfg.role !== "crank" && d.cfg.role !== "rc") { // all | price | relay

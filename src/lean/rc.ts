@@ -20,6 +20,10 @@ export interface RcOptions {
   conn: Connection; payer: Keypair; program: PublicKey; markets: RcMarketCfg[]; live: boolean;
   log?: (l: string) => void; now?: () => number;
   crankEveryMs?: number; syncEveryMs?: number; pollMs?: number; cuLimit?: number;
+  /** markets ticked at the same time within one tick (default 1 = the old sequential loop; the entry point passes LEAN_RC_CONCURRENCY, default 8): a tick over N markets takes ~N x (6 round trips) sequentially, so at 150 ms RTT 200 markets are cranked every ~400 s instead of every crankEveryMs */
+  concurrency?: number;
+  /** how long a RiskCfg that parsed with both receivers set is reused instead of re-read every tick (default 300 000 ms; 0 = read every tick). Those fields are written once by InitRisk / InitReceiver. */
+  cfgTtlMs?: number;
   /** test seams */
   keeperTick?: (conn: Connection, k: KeeperCtx) => Promise<KeeperStep[]>;
   livePosition?: (portfolioData: Buffer, market: PublicKey, portfolio: PublicKey) => { mag: bigint; long: boolean };
@@ -41,6 +45,7 @@ export class RiskControllerKeeper {
   private readonly now: () => number;
   private readonly lastCrank = new Map<string, number>();
   private readonly lastSync = new Map<string, number>();
+  private readonly cfgCache = new Map<string, { cfg: PublicKey; c: ReturnType<typeof parseRiskCfg>; atMs: number }>();
   private nonce = 0;
 
   constructor(o: RcOptions) { this.o = o; this.markets = [...o.markets]; this.log = o.log ?? ((l) => console.log(l)); this.now = o.now ?? Date.now; }
@@ -59,6 +64,7 @@ export class RiskControllerKeeper {
     const keep = new Set(this.markets.map((m) => m.name)), dead = (n: string) => gone.has(n) || !keep.has(n);
     for (const n of [...this.lastCrank.keys()]) if (dead(n)) this.lastCrank.delete(n);
     for (const n of [...this.lastSync.keys()]) if (dead(n)) this.lastSync.delete(n);
+    for (const n of [...this.cfgCache.keys()]) if (dead(n)) this.cfgCache.delete(n);
     for (const k of [...this.alarms.keys()]) if (dead(k.slice(0, k.indexOf(":")))) this.alarms.delete(k);
   }
 
@@ -66,10 +72,17 @@ export class RiskControllerKeeper {
 
   private async tickMarket(m: RcMarketCfg): Promise<void> {
     const { conn, program, live } = this.o, t = this.now();
-    const a = await conn.getAccountInfo(m.cfg, "confirmed");
-    if (!a || !a.owner.equals(program)) throw new Error(`rc ${m.name}: cfg ${m.cfg.toBase58()} is not an account of ${program.toBase58()}`);
-    const c = parseRiskCfg(Buffer.from(a.data));
-    if (c.rxLong.equals(PublicKey.default) || c.rxShort.equals(PublicKey.default)) { this.alarms.set(`${m.name}:rx`, "receivers not initialised (Op 12)"); return; }
+    const hit = this.cfgCache.get(m.name), ttl = this.o.cfgTtlMs ?? 300_000;
+    let c: ReturnType<typeof parseRiskCfg>;
+    if (hit && hit.cfg.equals(m.cfg) && t - hit.atMs < ttl) c = hit.c;
+    else {
+      this.cfgCache.delete(m.name);
+      const a = await conn.getAccountInfo(m.cfg, "confirmed");
+      if (!a || !a.owner.equals(program)) throw new Error(`rc ${m.name}: cfg ${m.cfg.toBase58()} is not an account of ${program.toBase58()}`);
+      c = parseRiskCfg(Buffer.from(a.data));
+      if (c.rxLong.equals(PublicKey.default) || c.rxShort.equals(PublicKey.default)) { this.alarms.set(`${m.name}:rx`, "receivers not initialised (Op 12)"); return; }
+      if (ttl > 0) this.cfgCache.set(m.name, { cfg: m.cfg, c, atMs: t });
+    }
     this.alarms.delete(`${m.name}:rx`);
     const ctx: KeeperCtx = { program, cfg: m.cfg, percolator: c.percolator, dex: c.dex, market: c.market, lpPortfolio: c.lpPortfolio, rxLong: c.rxLong, rxShort: c.rxShort, rcPda: deriveRcPda(program, m.cfg)[0], payer: this.o.payer.publicKey };
     const steps = await (this.o.keeperTick ?? keeperTick)(conn, ctx);
@@ -117,7 +130,12 @@ export class RiskControllerKeeper {
   async tick(): Promise<void> {
     let bad = 0;
     const served = this.markets;
-    for (const m of [...served]) { try { await this.tickMarket(m); } catch (e) { bad++; this.stats.failed++; this.log(`WARNING RC ${m.name}: ${errLabel(e).slice(0, 220)}`); } }
+    const queue = [...served], width = Math.max(1, Math.min(Math.floor(this.o.concurrency ?? 1), queue.length));
+    await Promise.all(Array.from({ length: width }, async () => {
+      for (let m = queue.shift(); m; m = queue.shift()) {
+        try { await this.tickMarket(m); } catch (e) { bad++; this.stats.failed++; this.cfgCache.delete(m.name); this.log(`WARNING RC ${m.name}: ${errLabel(e).slice(0, 220)}`); }
+      }
+    }));
     if (served !== this.markets) { // the set changed while this tick ran (a market gone, or back under the same name with another cfg: its writes must not stay)
       const cur = new Map(this.markets.map((x) => [x.name, x]));
       this.prune(new Set(served.filter((old) => { const c = cur.get(old.name); return !c || !c.cfg.equals(old.cfg); }).map((x) => x.name)));
