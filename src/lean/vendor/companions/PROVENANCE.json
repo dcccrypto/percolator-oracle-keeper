@@ -1,13 +1,13 @@
 {
-  "repo": "local git ~/leanmig/companions-int (dcccrypto/percolator-lean companions, not yet a published package)",
+  "repo": "dcccrypto/percolator-lean (path companions/), same bytes as the SDK vendor dir (percolator-sdk lean/vendor/companions, UPSTREAM.json)",
   "branch": "int/lean-1217",
-  "commit": "15a9790c47156461eca4126f4b0f1b1d7fcb8d94",
+  "commit": "6d01bec810629a1935dfbb787481d2ca39494c08",
   "transform": "\"../../work/percolator-cli-local/src/lean/\" -> \"../percolator-cli/lean/\" in import paths only (the dev-tree path of Toly's lean/ parsers -> the keeper's vendored copy); nothing else is edited",
-  "coreLeanRev": "d8dee78",
+  "coreLeanRev": "a653dcf",
   "files": {
     "feedrelay.ts": {
-      "sha256": "1884dedf8245757f683ae2741c8f2ade900f1f90f4c4c4162294002ad6f71a63",
-      "sourceSha256": "1884dedf8245757f683ae2741c8f2ade900f1f90f4c4c4162294002ad6f71a63",
+      "sha256": "c6e5ca7c6d238fb7fba81e83146d76a1f6985977e81e6f3f1b918aad828d5842",
+      "sourceSha256": "c6e5ca7c6d238fb7fba81e83146d76a1f6985977e81e6f3f1b918aad828d5842",
       "importRewritten": false
     },
     "launcher.ts": {
@@ -16,8 +16,8 @@
       "importRewritten": false
     },
     "risk.ts": {
-      "sha256": "c8a3ca7962eef90332ddc598cb35732f2a476bef85a4ccdcded89419a5aee63a",
-      "sourceSha256": "c8a3ca7962eef90332ddc598cb35732f2a476bef85a4ccdcded89419a5aee63a",
+      "sha256": "ec761c928d9aa9e6c8bf6aff88a2281d0ea504b4e7f38de8297acf0fceb98bc7",
+      "sourceSha256": "ec761c928d9aa9e6c8bf6aff88a2281d0ea504b4e7f38de8297acf0fceb98bc7",
       "importRewritten": false
     },
     "risk-keeper.ts": {

@@ -1,0 +1,29 @@
+#!/bin/bash
+# lean-health.sh SVC_DIR  — exit 0 healthy, 1 degraded (keepers up, some warning), 2 down. Prints one JSON line. Used by launchd (com.percolator.lean-keeper-health) and by hand.
+SVC=${1:?svc dir}; R="$SVC/run"
+python3 - "$R" <<'PY'
+import json,sys,time,os
+R=sys.argv[1]; now=time.time(); out={"checkedAt":time.strftime("%FT%TZ",time.gmtime(now)),"problems":[],"warnings":[]}
+def rd(f):
+    try: return json.load(open(os.path.join(R,f)))
+    except Exception as e: return None
+def served(f,key="markets"):
+    d=rd(f); return len(d.get(key,[])) if d else 0
+out["relayMarkets"]=served("relay.json"); out["rcMarkets"]=served("rc.json")
+try: ts=int(open(os.path.join(R,"last-discover-ts")).read()); out["discoverAgeSec"]=int(now-ts)
+except Exception: ts=None
+if ts is None or now-ts>600: out["problems"].append("discover loop silent >10 min")
+try: out["lastDiscover"]=open(os.path.join(R,"last-discover.txt")).read().strip()[:200]
+except Exception: pass
+for role,n in (("relay",out["relayMarkets"]),("rc",out["rcMarkets"])):
+    if n==0: continue
+    d=rd(f"health-{role}.json")
+    if not d: out["problems"].append(f"{role}: no health file"); continue
+    age=now-os.path.getmtime(os.path.join(R,f"health-{role}.json")); h=d.get("health",d)
+    out[role]={"fileAgeSec":int(age),"code":h.get("code"),"uptimeSec":h.get("uptimeSec"),"reasons":(h.get("reasons") or [])[:3]}
+    if age>90: out["problems"].append(f"{role}: health file stale {int(age)}s")
+    elif h.get("code") in (2,3): out["problems"].append(f"{role}: code {h.get('code')} {(h.get('reasons') or [''])[0][:100]}")
+    elif h.get("code")==1: out["warnings"].append(f"{role}: degraded {(h.get('reasons') or [''])[0][:100]}")
+out["status"]="DOWN" if out["problems"] else ("DEGRADED" if out["warnings"] else "OK")
+print(json.dumps(out)); sys.exit(2 if out["problems"] else (1 if out["warnings"] else 0))
+PY
