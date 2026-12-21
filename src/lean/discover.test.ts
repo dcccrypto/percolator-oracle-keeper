@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
-import { oneCfgPerMarket, selectServedRelays, type MarketLite } from "./discover.ts";
+import { admittedAfter, isEligibleRecord, oneCfgPerMarket, selectServedRelays, type MarketLite } from "./discover.ts";
 
 const k = () => Keypair.generate().publicKey, DEX = k(), OTHER = k();
 const mk = (o: Partial<MarketLite> & { dex?: typeof DEX }): MarketLite => ({ dex: DEX, statusName: "Active", oiLong: 0n, oiShort: 0n, ...o });
@@ -39,4 +39,12 @@ test("oneCfgPerMarket: a market with several RC cfgs is ambiguous and not served
   const { picked, ambiguous } = oneCfgPerMarket([a, b, b2]);
   assert.deepEqual(picked.map((x) => x.key.toBase58()), [a.key.toBase58()]);
   assert.deepEqual(ambiguous, [m2.toBase58()]);
+});
+test("admission is sticky: a record reset to verified 0 stays eligible once admitted; a never-activated one is not", () => {
+  const adm = new Set(admittedAfter([], ["A", "B"]));
+  assert.equal(isEligibleRecord(2, "A", adm), true);
+  assert.equal(isEligibleRecord(0, "A", adm), true, "admitted, later unverified: still served");
+  assert.equal(isEligibleRecord(0, "C", adm), false, "never activated: not served");
+  assert.equal(isEligibleRecord(1, "C", adm), true);
+  assert.deepEqual(admittedAfter(["B", "A"], ["C", "A"]), ["A", "B", "C"]);
 });

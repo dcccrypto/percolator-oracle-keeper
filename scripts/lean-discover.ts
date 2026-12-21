@@ -10,7 +10,7 @@
  * A market is served when ALL of: it has a FeedRelay v3 mode-1 cfg (guardian = the stack's protocolOwner) of the stack's relay program; a Launcher
  * MarketRecord (owned by the stack's launcher program, canonical cfg of the stack, record.market == market, record.adapterCfg == the relay cfg) names
  * it, so a stranger's own CreateMarket + InitRelay is never served; the Market is a Core market of the stack's Core + dex, status Active; and either it
- * ACTIVATED (record.verified 1 or 2: Activate runs the canonical checks; an un-activated launch carries the creator's own parameters). It is never dropped for age or idleness (it can hold user funds). At most LEAN_DISCOVER_MAX (default 40; the number cut is logged as ALARM). RC cfgs are served
+ * ACTIVATED (record.verified 1 or 2 when first seen: Activate runs the canonical checks; an un-activated launch carries the creator's own parameters); once admitted (admitted.json in --out) a market stays served even if Unverify later resets record.verified to 0. It is never dropped for age or idleness (it can hold user funds). At most LEAN_DISCOVER_MAX (default 40; the number cut is logged as ALARM). RC cfgs are served
  * for a served market only when exactly ONE cfg of the pinned RC binds it. Files are written in market-key order (a priority change restarts nothing).
  * Read-only on chain: it only issues getProgramAccounts / getMultipleAccounts.
  */
@@ -19,7 +19,7 @@ import * as path from "node:path";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { parseMarket } from "../src/lean/vendor/percolator-cli/lean/index.js";
 import { RELAY_CFG_SIZE, RELAY_VERSION, parseRelayCfg } from "../src/lean/vendor/companions/feedrelay.js";
-import { oneCfgPerMarket, selectServedRelays } from "../src/lean/discover.js";
+import { admittedAfter, isEligibleRecord, oneCfgPerMarket, selectServedRelays } from "../src/lean/discover.js";
 import { MARKET_RECORD_SIZE, MARKET_RECORD_SIZE_V3, MARKET_RECORD_SIZE_V5, parseMarketRecord } from "../src/lean/vendor/companions/launcher.js";
 import { RC_CFG_SIZE, parseRiskCfg } from "../src/lean/vendor/companions/risk.js";
 
@@ -55,10 +55,13 @@ async function main() {
         infos.forEach((a, k) => { if (a && a.owner.equals(P)) { try { mk.set(relays[i + k].c.market.toBase58(), parseMarket(Buffer.from(a.data))); } catch { /* not a market */ } } });
       }
       // Launcher MarketRecords of the stack's canonical cfgs: the only way a market is served (CreateMarket / InitRelay are permissionless, a record is written by the Launcher alone)
+      const admittedFile = path.join(outDir, "admitted.json");
+      let prevAdmitted: string[] = []; try { const a = JSON.parse(fs.readFileSync(admittedFile, "utf8")); if (Array.isArray(a)) prevAdmitted = a.filter((x) => typeof x === "string"); } catch { /* first run */ }
+      const admitted = new Set(prevAdmitted), verifiedNow: string[] = [];
       const recs = new Map<string, { launchSlot: bigint; adapterCfg: string }>();
       for (const size of [MARKET_RECORD_SIZE, MARKET_RECORD_SIZE_V5, MARKET_RECORD_SIZE_V3]) {
         for (const a of await conn.getProgramAccounts(LAUNCHER, { commitment: "confirmed", filters: [{ dataSize: size }] })) {
-          try { const r = parseMarketRecord(Buffer.from(a.account.data)); if (canonicalCfgs.has(r.cfg.toBase58()) && r.oracleClass === 1 && (r.verified === 1 || r.verified === 2)) recs.set(r.market.toBase58(), { launchSlot: r.launchSlot, adapterCfg: r.adapterCfg.toBase58() }); } catch { /* not a record */ }
+          try { const r = parseMarketRecord(Buffer.from(a.account.data)); if (canonicalCfgs.has(r.cfg.toBase58()) && r.oracleClass === 1 && isEligibleRecord(r.verified, r.market.toBase58(), admitted)) { if (r.verified === 1 || r.verified === 2) verifiedNow.push(r.market.toBase58()); recs.set(r.market.toBase58(), { launchSlot: r.launchSlot, adapterCfg: r.adapterCfg.toBase58() }); } } catch { /* not a record */ }
         }
       }
       const launched = relays.filter((r) => { const x = recs.get(r.c.market.toBase58()); return !!x && x.adapterCfg === r.key.toBase58() && r.c.guardian.toBase58() === owner; });
@@ -78,7 +81,7 @@ async function main() {
         ...(stack.liquidatorPortfolio ? { liquidator: { portfolios: { shared: stack.liquidatorPortfolio } } } : {}) };
       fs.mkdirSync(outDir, { recursive: true });
       const put = (f: string, o: unknown) => { const s = JSON.stringify(o, null, 1) + "\n", p = path.join(outDir, f); if (!fs.existsSync(p) || fs.readFileSync(p, "utf8") !== s) { fs.writeFileSync(p + ".tmp", s); fs.renameSync(p + ".tmp", p); return true; } return false; };
-      const changed = [put("relay.json", relayJson), put("rc.json", rcJson), put("manifest.json", manifest)].some(Boolean);
+      const changed = [put("admitted.json", admittedAfter(prevAdmitted, verifiedNow)), put("relay.json", relayJson), put("rc.json", rcJson), put("manifest.json", manifest)].some(Boolean);
       console.log(`DISCOVER ${new Date().toISOString()} slot ${slot} relay cfgs ${relays.length} launcher-bound ${launched.length} served ${served.length} (cut ${cut}) (oi>0: ${served.filter((r) => { const m = mk.get(r.c.market.toBase58())!; return m.oiLong > 0n || m.oiShort > 0n; }).length}) rc cfgs served ${rcs.length} (ambiguous ${ambiguous.length}) ${changed ? "CHANGED" : "same"}`);
       return;
     } catch (e) { lastErr = e; }

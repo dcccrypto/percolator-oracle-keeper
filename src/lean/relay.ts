@@ -180,6 +180,8 @@ export class RelayCranker {
       const srcAge = unixTs - p.publishTime;
       this.alarm(m, "source", srcAge > cfg.maxSourceAge ? `source price is ${srcAge}s old (> maxSourceAge ${cfg.maxSourceAge}s): the relay will refuse (feedStale); the source must be updated by its own pusher` : null);
       target = p.priceE6;
+      // the relay refuses a source older than maxSourceAge (feedStale 300): do not spend a simulation (an RPC call) on it every tick. +2 s margin so clock skew never skips a crank that would have landed.
+      if (srcAge > cfg.maxSourceAge + 2n) return;
     }
     const gapBps = mkt.markPrice === 0n ? 10_000n : (((target > mkt.markPrice ? target - mkt.markPrice : mkt.markPrice - target) * 10_000n) / mkt.markPrice);
     const hb = heartbeatSlots(mkt.maxStaleness), limit = markAgeLimit(ORACLE_CLASS.feedRelay, mkt.maxStaleness);
@@ -273,8 +275,14 @@ export class RelayCranker {
       at.push({ cfg: keys.length, mkt: keys.length + 1, src: c ? keys.length + 2 : -1 });
       keys.push(m.cfg, m.market, ...(c ? [c.cfg.sourceAccount] : []));
     }
-    const r = await this.o.conn.getMultipleAccountsInfoAndContext(keys, "confirmed");
-    const slot = BigInt(r.context.slot);
+    // the RPC refuses more than 100 keys per getMultipleAccounts: split (3 keys per market -> 33 markets per call), keep the OLDEST context slot
+    const value: (AccountInfo<Buffer> | null)[] = []; let minSlot = Number.MAX_SAFE_INTEGER;
+    for (let i = 0; i < keys.length; i += 99) {
+      const part = await this.o.conn.getMultipleAccountsInfoAndContext(keys.slice(i, i + 99), "confirmed");
+      value.push(...part.value); minSlot = Math.min(minSlot, part.context.slot);
+    }
+    const r = { value };
+    const slot = BigInt(minSlot === Number.MAX_SAFE_INTEGER ? 0 : minSlot);
     for (const [i, m] of this.o.markets.entries()) {
       try { await this.tickMarket(m, { cfgA: r.value[at[i].cfg], mktA: r.value[at[i].mkt], srcA: at[i].src >= 0 ? r.value[at[i].src] : null, slot }); }
       catch (e) { this.stats.failed++; this.log(`WARNING RELAY ${m.name}: ${errLabel(e).slice(0, 220)}`); this.errored = true; }

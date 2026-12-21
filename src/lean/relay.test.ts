@@ -294,3 +294,28 @@ test("relay (external source): the FIRST tick reads the source too, so a healthy
   assert.ok(!lines.some((l) => /ALARM/.test(l)), lines.join("\n"));
   assert.equal(c.sent.length, 0);
 });
+
+test("relay: more markets than one getMultipleAccounts allows -> the read is split (<= 100 keys per call) and every market is read", async () => {
+  const c = chain({ mkt: { lastOracleSlot: 1090n } });
+  const sizes: number[] = []; const orig = c.conn.getMultipleAccountsInfoAndContext;
+  c.conn.getMultipleAccountsInfoAndContext = async (ks: PublicKey[], cm: unknown) => { sizes.push(ks.length); if (ks.length > 100) throw new Error("too many keys"); return orig(ks, cm); };
+  const markets = Array.from({ length: 80 }, (_, i) => ({ name: `RLY${i}`, symbol: "RLY", relayProgram: RP, cfg: CFG, market: MKT }));
+  const { rc } = cranker(c, { markets }, 100.05);
+  assert.equal(await rc.safeTick(), true);
+  assert.ok(sizes.length >= 2 && Math.max(...sizes) <= 100, `call sizes ${sizes.join(",")}`);
+  assert.equal(sizes.reduce((a, b) => a + b, 0), 160, "every cfg+market read once (no source key before the first bind)");
+});
+
+test("relay (external source): a source older than maxSourceAge costs NO simulation (the relay would refuse it, feedStale); a fresh one is simulated", async () => {
+  for (const [publishTime, expectSim] of [[1_799_999_000n, false], [1_799_999_990n, true]] as const) {
+    const c = chain({ mkt: { lastOracleSlot: 100n } });                         // oracle age 1000 slots: a heartbeat crank is due
+    const pyth = Buffer.concat([mockPythBytes({ authority: SRC, feedId: FEED_ID.toString("hex"), priceE6: 100_000_000n, confE6: 40_000n, publishTime, postedSlot: 1099n }), Buffer.alloc(1)]);
+    const orig = c.conn.getMultipleAccountsInfoAndContext;
+    c.conn.getMultipleAccountsInfoAndContext = async (ks: PublicKey[]) => { const r = await orig(ks); r.value = r.value.map((v: any, i: number) => (ks[i].equals(SRC) ? { data: pyth, owner: MOCK_PYTH, lamports: 1, executable: false } : v)); return r; };
+    c.conn.getAccountInfo = async (k: PublicKey) => (k.equals(SRC) ? { data: pyth, owner: MOCK_PYTH, lamports: 1, executable: false } : null);
+    let sims = 0; const osim = c.conn.simulateTransaction; c.conn.simulateTransaction = async (...a: unknown[]) => { sims++; return osim(...a); };
+    const { rc } = cranker(c, { priceSource: "external" }, 100);
+    await rc.safeTick();
+    assert.equal(sims > 0, expectSim, `publishTime ${publishTime}: simulations ${sims}`);
+  }
+});

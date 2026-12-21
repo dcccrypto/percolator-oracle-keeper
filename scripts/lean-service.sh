@@ -22,7 +22,10 @@ if ! mkdir "$R/lock" 2>/dev/null; then
   op=$(cat "$R/lock/pid" 2>/dev/null)
   # alive AND really a lean-service (a reused pid after a reboot must not lock the service out for ever)
   if [ -n "$op" ] && kill -0 "$op" 2>/dev/null && ps -p "$op" -o command= 2>/dev/null | grep -q "lean-service.sh"; then echo "lean-service already running (pid $op)"; exit 1; fi
-  mv "$R/lock" "$R/lock.stale.$$" 2>/dev/null && rm -rf "$R/lock.stale.$$"   # one starter wins the rename; the other fails mkdir below
+  # take over the stale lock: only the starter whose rename succeeds goes on, and only if the lock it moved is the stale one it judged (not a fresh lock another starter just made)
+  mv "$R/lock" "$R/lock.stale.$$" 2>/dev/null || { echo "lean-service: another starter is taking the lock"; exit 1; }
+  if [ "$(cat "$R/lock.stale.$$/pid" 2>/dev/null)" != "$op" ]; then mv "$R/lock.stale.$$" "$R/lock" 2>/dev/null; echo "lean-service: the lock changed hands"; exit 1; fi
+  rm -rf "$R/lock.stale.$$"
   mkdir "$R/lock" 2>/dev/null || { echo "lean-service: another instance took the lock"; exit 1; }
 fi
 echo $$ > "$R/lock/pid"

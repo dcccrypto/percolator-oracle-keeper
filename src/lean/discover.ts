@@ -29,3 +29,16 @@ export function oneCfgPerMarket<C extends { key: PublicKey; market: PublicKey }>
   for (const [m, l] of [...by.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) { if (l.length === 1) picked.push(l[0]); else ambiguous.push(m); }
   return { picked, ambiguous };
 }
+
+/**
+ * Admission is sticky. A market is ADMITTED the first time discovery sees its Launcher record activated (verified 1 or 2). `Unverify` can reset record.verified to 0 later
+ * (for example after a keeper outage lets the mark age out, or a mark-to-spot gap), and that is exactly when the market most needs its keeper: a dropped market goes stale
+ * and anyone can wind it down at a stale price. So an admitted market stays served for as long as its record still names it (same canonical cfg, market, relay cfg) and it is Active.
+ * `verified` therefore gates ADMISSION only; it is never consulted again for an admitted market.
+ */
+export function admittedAfter(previous: readonly string[], verifiedNow: readonly string[]): string[] {
+  return [...new Set([...previous, ...verifiedNow])].sort();
+}
+export function isEligibleRecord(verified: number, market: string, admitted: ReadonlySet<string>): boolean {
+  return verified === 1 || verified === 2 || admitted.has(market);
+}
