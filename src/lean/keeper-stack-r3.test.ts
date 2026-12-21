@@ -288,3 +288,14 @@ test("r2 LOW 3/4: the devnet pyth pusher is opt-in (--live or LEAN_LIVE=1, dry-r
     assert.match(r.out, /LEAN_STACK_MANIFEST is required/, "the mode is decided before any file or network is touched"); assert.equal(r.code, 2);
   }
 });
+
+// ---- r3 localnet finding: the blockhash fetch BEFORE signing is retried inside the call (nothing is signed yet, so a retry cannot duplicate) ----
+test("r3 regression: 429s on getLatestBlockhash before signing are retried in the same call; one signature, no error", async () => {
+  const ch = chain(); let bh = 0; const real = ch.conn.getLatestBlockhash;
+  ch.conn.getLatestBlockhash = async (...a: any[]) => { if (++bh <= 2) throw new Error("failed to get recent blockhash: Error: 429 Too Many Requests: rate limited"); return real(...a); };
+  const sig = await sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1, backoffMs: 1 });
+  assert.equal(bh, 3); assert.equal(new Set(ch.sent.map(sigOf)).size, 1); assert.equal(sig, sigOf(ch.sent[0]));
+  // a non-transient error before signing (e.g. a bad signer set) is not retried
+  let n = 0; ch.conn.getLatestBlockhash = async () => { n++; throw new Error("invalid params: something structural"); };
+  await assert.rejects(() => sendIxs(ch.conn, Keypair.generate(), [liqIx()], 200_000, [], { pollMs: 1, backoffMs: 1 }), /structural/); assert.equal(n, 1);
+});

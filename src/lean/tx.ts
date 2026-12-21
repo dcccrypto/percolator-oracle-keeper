@@ -122,8 +122,8 @@ export const txDefaults = { pollMs: 400, budgetMs: 12_000 };
 
 /**
  * pollMs: pause between rounds. budgetMs / settleChecks: how long ONE sendIxs call drives its transaction before handing it back unsettled
- * (TxInFlightError, carrying the signed bytes): a scheduling bound for the caller, never a reason to sign again. backoffMs / maxAttempts /
- * expiredProcessedChecks are accepted and ignored (the r1/r2 retry loop is gone).
+ * (TxInFlightError, carrying the signed bytes): a scheduling bound for the caller, never a reason to sign again. maxAttempts (4) / backoffMs (500, growing)
+ * apply only to the blockhash fetch BEFORE signing; expiredProcessedChecks is accepted and ignored (the r1/r2 re-sign loop is gone).
  */
 export interface SendOpts {
   pollMs?: number; budgetMs?: number; settleChecks?: number; maxAttempts?: number; expiredProcessedChecks?: number; backoffMs?: number;
@@ -241,6 +241,20 @@ export async function driveTx(conn: Connection, tx: SignedTx, opt: SendOpts = {}
   }
 }
 
+/**
+ * signIxs, retrying a failed blockhash fetch (a 429, a reset) up to maxAttempts times with backoffMs between them: nothing is signed before the blockhash
+ * arrives, so a retry here can never duplicate anything (r3 localnet run: without it, 20% injected 429s failed hundreds of relay cranks at this step).
+ */
+async function signWithRetry(conn: Connection, payer: Keypair, ixs: TransactionInstruction[], cuLimit: number, signers: Keypair[], opt: SendOpts): Promise<SignedTx> {
+  const attempts = Math.max(1, opt.maxAttempts ?? 4);
+  for (let i = 0; ; i++) {
+    try { return await signIxs(conn, payer, ixs, cuLimit, signers); } catch (e) {
+      if (i + 1 >= attempts || !isTransientInfraError(e)) throw e;
+      await sleep((opt.backoffMs ?? 500) * (i + 1));
+    }
+  }
+}
+
 /** A settled outcome as sendIxs reports it: the signature, or a throw ("transaction failed" = landed with an error, never retried). */
 function settled(out: TxOutcome): string {
   if (out.state === "confirmed") return out.sig;
@@ -256,7 +270,7 @@ function settled(out: TxOutcome): string {
  */
 export async function sendIxs(conn: Connection, payer: Keypair, ixs: TransactionInstruction[], cuLimit: number, signers: Keypair[] = [], opt: SendOpts = {}): Promise<string> {
   for (let copy = 0; copy < 2; copy++) {
-    const tx = await signIxs(conn, payer, ixs, cuLimit, signers);
+    const tx = await signWithRetry(conn, payer, ixs, cuLimit, signers, opt);
     opt.onSigned?.(tx);
     const out = await driveTx(conn, tx, opt);
     if (out.state === "pending") throw new TxInFlightError(tx, out.why);
