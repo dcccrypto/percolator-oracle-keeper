@@ -42,3 +42,11 @@ export function admittedAfter(previous: readonly string[], verifiedNow: readonly
 export function isEligibleRecord(verified: number, market: string, admitted: ReadonlySet<string>): boolean {
   return verified === 1 || verified === 2 || admitted.has(market);
 }
+
+/** a program of the stack manifest that a release may leave out (`NOT_DEPLOYED`, e.g. RiskController while its design is open): null when it is not deployed; throws when it is UNSET / malformed */
+export function deployedProgramId(stack: any, name: string): string | null {
+  const id = stack?.programs?.[name]?.id;
+  if (id === "NOT_DEPLOYED") return null;
+  if (typeof id !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(id)) throw new Error(`the stack manifest has no usable programs.${name}.id`);
+  return id;
+}

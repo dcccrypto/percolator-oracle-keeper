@@ -73,11 +73,25 @@ export async function retryTransient<T>(f: () => Promise<T>, o: { tries?: number
 }
 
 /** Refuse to sign against the wrong cluster: mainnet/devnet by genesis hash, local = loopback + a genesis that is neither. */
-export async function assertLeanCluster(conn: Pick<Connection, "getGenesisHash" | "rpcEndpoint">, cluster: LeanCluster): Promise<void> {
+export async function assertLeanCluster(conn: Pick<Connection, "getGenesisHash" | "rpcEndpoint">, cluster: LeanCluster, manifestGenesis: string | null = null): Promise<void> {
   const g = await conn.getGenesisHash();
+  // the manifest's own genesis hash is asserted too (mainnet manifests must carry it, mainnet-guard.ts): a manifest of one cluster against an RPC of another never signs
+  if (manifestGenesis && g !== manifestGenesis) throw new Error(`refusing to sign: the RPC's genesis (${g.slice(0, 8)}...) is not the manifest's (${manifestGenesis.slice(0, 8)}...)`);
   if (cluster === "local") {
     if (g === GENESIS_HASH.devnet || g === GENESIS_HASH.mainnet) throw new Error("refusing to sign: LEAN_CLUSTER=local but the RPC is a public cluster");
     return;
   }
   if (g !== GENESIS_HASH[cluster]) throw new Error(`refusing to sign: the RPC is not ${cluster} (genesis ${g})`);
+}
+
+/**
+ * assertLeanCluster for boot: when EVERY endpoint was refused by the failover as another cluster (cluster mismatch is permanent, "it will never be used"), the check fails at once
+ * instead of reading as "all endpoints down" and being retried as a transient fault for a minute and a half.
+ */
+export async function assertBootCluster(rpc: Pick<LeanRpc, "conn" | "failover">, cluster: LeanCluster, manifestGenesis: string | null): Promise<void> {
+  try { await assertLeanCluster(rpc.conn, cluster, manifestGenesis); } catch (e) {
+    const eps = rpc.failover?.snapshot().endpoints ?? [];
+    if (eps.length > 0 && eps.every((x) => x.state === "refused")) throw new Error(`refusing to sign: every RPC endpoint answers for another cluster than ${cluster} (${eps.map((x) => x.lastError ?? "").join("; ").slice(0, 200)})`);
+    throw e;
+  }
 }

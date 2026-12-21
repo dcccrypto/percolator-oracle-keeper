@@ -5,7 +5,7 @@
  * must be loud at boot, never a runtime surprise.
  *
  *   LEAN_MANIFEST            path of the deployment manifest (read by the entry point)
- *   LEAN_CLUSTER             local | devnet | mainnet   (default: the manifest's `cluster`; "local" = a loopback simnet)
+ *   LEAN_CLUSTER             local | devnet | mainnet (alias mainnet-beta)  (default: the manifest's `cluster` / `network`, except mainnet: explicit only; "local" = a loopback simnet)
  *   LEAN_SYMBOLS             comma list restricting the manifest's markets
  *   LEAN_PRICE_SOURCE        pyth | mock              (default pyth; mock = test/devnet feed writer, refused on mainnet)
  *   LEAN_LIQ_MODE            takeover | bankrupt-only (default takeover when the manifest names a takeover portfolio)
@@ -81,13 +81,14 @@ const pk = (v: unknown, what: string): PublicKey => {
 export function parseLeanCluster(raw: string | undefined, manifestCluster: unknown): LeanCluster {
   const v = (raw ?? (typeof manifestCluster === "string" ? manifestCluster : "")).trim().toLowerCase();
   if (v === "local" || v === "devnet" || v === "mainnet") return v;
-  if (v === "") throw new Error("LEAN_CLUSTER (local | devnet | mainnet) is required: the manifest names no cluster");
-  throw new Error(`LEAN_CLUSTER must be local | devnet | mainnet, got "${v}"`);
+  if (v === "mainnet-beta") return "mainnet"; // the stack manifests' and Solana's name for the same cluster
+  if (v === "") throw new Error("LEAN_CLUSTER (local | devnet | mainnet | mainnet-beta) is required: the manifest names no cluster");
+  throw new Error(`LEAN_CLUSTER must be local | devnet | mainnet (alias mainnet-beta), got "${v}"`);
 }
 
 export function loadLeanConfig(manifest: any, env: Readonly<Record<string, string | undefined>>): LeanKeeperConfig {
   if (!manifest || typeof manifest !== "object") throw new Error("manifest is not an object");
-  const cluster = parseLeanCluster(env.LEAN_CLUSTER, manifest.cluster);
+  const cluster = parseLeanCluster(env.LEAN_CLUSTER, manifest.cluster ?? manifest.network);
   const percolator = pk(manifest.percolator, "percolator");
   const dex = pk(manifest.dex, "dex");
   const want = (env.LEAN_SYMBOLS ?? "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
