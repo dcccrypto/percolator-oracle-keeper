@@ -23,13 +23,13 @@ import { maskSecrets } from "./lean/vendor/percolator-cli/lean/index.js";
 import { loadLeanConfig } from "./lean/config.ts";
 import { watchMarketFiles, filesSignature, reloadRefusal } from "./lean/reload.ts";
 import { LeanKeeper } from "./lean/keeper.ts";
-import { inflightJournalFile } from "./lean/liquidation.ts";
 import { leanLiveDecision } from "./lean/live-switch.ts";
 import { assertBootCluster, buildLeanRpc, retryTransient } from "./lean/rpc.ts";
 import { assertMainnetPriceSetup, assertMainnetRun, assertManifestForCluster, loadKeypairFile, resolveLive, scrubMainnetLine, withHermesKey } from "./lean/mainnet-guard.ts";
 import { txDefaults } from "./lean/tx.ts";
 import { writeHealthSnapshot } from "./cross-cluster/health-file.ts";
 import { rpcFailoverHealth } from "./rpc-failover.ts";
+import { inflightJournalFile } from "./lean/liquidation.ts";
 
 const ts = () => new Date().toISOString();
 // mainnet: every line also goes through the strict endpoint scrub (an RPC error may echo the request path with a short key in it); set once the cluster is known
