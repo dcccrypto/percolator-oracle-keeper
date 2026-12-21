@@ -89,7 +89,7 @@ interface Cached { cfg: ReturnType<typeof parseRelayCfg>; pda: PublicKey; feedId
 
 /**
  * Order in which one tick visits the relay markets. Cranks are sent one after another and each costs a simulation and a confirmation (seconds), while the devnet price source is only
- * fresh enough for a few seconds after every post: with dozens of markets the first few get the window. So: markets with open interest first (users hold positions), then the market whose
+ * fresh enough for a few seconds after every post: with dozens of markets the first few get the window. So: markets with open interest first (users hold positions; the longest-waiting first), then the market whose
  * oracle was moved most recently (a market that just lived is a user's market; one dead for days goes last), ties by input order.
  */
 export function crankOrder(items: readonly { hasOi: boolean; age: bigint | null }[]): number[] {
@@ -97,7 +97,8 @@ export function crankOrder(items: readonly { hasOi: boolean; age: bigint | null 
     if (a.hasOi !== b.hasOi) return a.hasOi ? -1 : 1;
     if (a.age === b.age) return a.i - b.i;
     if (a.age === null) return 1; if (b.age === null) return -1;
-    return a.age < b.age ? -1 : 1;
+    // positions at stake: the market that waited longest first (the one just cranked must not keep going first); otherwise the most recently alive first
+    return a.hasOi ? (a.age > b.age ? -1 : 1) : (a.age < b.age ? -1 : 1);
   }).map((x) => x.i);
 }
 
