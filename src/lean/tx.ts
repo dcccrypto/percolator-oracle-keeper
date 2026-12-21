@@ -12,6 +12,7 @@ import { errText, leanErrorName } from "./vendor/percolator-cli/lean/index.js";
 import { LERR as LAUNCHER_ERR } from "./vendor/companions/launcher.js";
 import { RERR as RELAY_ERR } from "./vendor/companions/feedrelay.js";
 import { RERR as RC_ERR } from "./vendor/companions/risk.js";
+import { assertLeaseAllows } from "./lease-guard.js";
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -162,6 +163,8 @@ const PROGRAM_REFUSAL = /custom program error|"Custom"|InstructionError|Error pr
 /** Sign once with a fresh blockhash (payer + the extra keys an instruction asks to sign). Nothing is sent. */
 export async function signIxs(conn: Connection, payer: Keypair, ixs: TransactionInstruction[], cuLimit: number, signers: Keypair[] = []): Promise<SignedTx> {
   const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+  // redundant keepers: refuse (before signing) unless the lease allows a transaction valid up to this height (lease-guard.ts; no-op without LEAN_LEASE_FILE)
+  assertLeaseAllows(lastValidBlockHeight);
   const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: cuLimit }), ...ixs);
   // sign with the payer and with the extra keys that SOME instruction asks to sign: web3.js throws "unknown signer" for a key no
   // instruction needs (the price loop always offers the oracle key; on devnet the feed writer is a different key, so its pushes

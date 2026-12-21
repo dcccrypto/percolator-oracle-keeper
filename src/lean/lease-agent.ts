@@ -1,0 +1,217 @@
+/**
+ * lean/lease-agent.ts — runs the keeper service only while this host holds the lease, so two redundant keeper hosts never double-sign
+ * (v22-infra LEASE-DESIGN.md; the sign-time check is lease-guard.ts).
+ *
+ *   standby  -> acquire (holder = LEASE_HOST/<random per instance>) until granted (epoch e, drainFloor f)
+ *   draining -> keep renewing (ceiling unchanged) until the chain's confirmed block height > f + EXPIRY_MARGIN: every transaction of the
+ *               previous epochs had lastValid <= f, so each is landed or dead for ever before this host signs anything
+ *   leader   -> every renewMs: L = lastValidBlockHeight of the latest blockhash; renew with ceiling L + slack; on the ack, write the lease file
+ *               {epoch, ceiling = ACKED ceiling, deadlineMs = send time + ttl - margin} (atomic rename); start the child once (env LEAN_LEASE_FILE,
+ *               LEAN_LEASE_EPOCH). A renewal refused, or none acked before the deadline -> lose.
+ *   lose     -> delete the lease file FIRST (the guard refuses at once), SIGTERM the child's process group, SIGKILL after killAfterMs, release,
+ *               new instance id (a reacquire is always a new epoch with a drain), back to standby after a pause.
+ *   child exits by itself while leader -> lose (strict: the next leader, maybe the other host, drains first).
+ *   SIGTERM/SIGINT to the agent -> lose, then exit 0.
+ *
+ * Env: LEASE_URL (https://lease.percolator.trade), LEASE_NAME (e.g. devnet/keeper), LEASE_SECRET_FILE (HMAC secret, first line; never printed),
+ *      LEASE_HOST (default hostname), LEASE_TTL_MS (15000), LEASE_RENEW_MS (3000), LEASE_SLACK_BLOCKS (60), LEASE_STATE_FILE (status json for health),
+ *      LEAN_LEASE_FILE (where the guard reads the lease; default $SVC_DIR/run/lease.json), plus the keeper's RPC env (LEAN_CLUSTER, LEAN_RPC_URL, LEAN_RPC_FALLBACKS).
+ * Usage: tsx src/lean/lease-agent.ts -- <child command...>
+ */
+import { spawn, type ChildProcess } from "node:child_process";
+import { createHmac, randomUUID } from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { EXPIRY_MARGIN } from "./tx.ts";
+
+export interface LeaseReply { granted?: boolean; lost?: boolean; released?: boolean; holder: string | null; epoch: number; expiresInMs: number; ceiling: number; drainFloor: number }
+export interface Arbiter {
+  acquire(holder: string, ttlMs: number): Promise<LeaseReply>;
+  renew(holder: string, epoch: number, ceiling: number): Promise<LeaseReply>;
+  release(holder: string, epoch: number): Promise<LeaseReply>;
+}
+export interface Chain { blockHeight(): Promise<number>; latestLastValid(): Promise<number> }
+export interface ChildHandle { pid: number | undefined; exited: boolean; onExit(cb: (code: number | null, sig: string | null) => void): void; signal(sig: NodeJS.Signals): void }
+export interface AgentDeps {
+  arbiter: Arbiter; chain: Chain;
+  startChild(env: Record<string, string>): ChildHandle;
+  writeLease(file: string, body: object): void; removeLease(file: string): void; writeState(body: object): void;
+  now(): number; sleep(ms: number): Promise<void>; log(l: string): void; newInstance(): string;
+}
+export interface AgentOpts { host: string; ttlMs: number; renewMs: number; slack: number; leaseFile: string; killAfterMs: number; marginMs: number; standbyPauseMs: number; drainPollMs: number }
+
+type Phase = "standby" | "draining" | "leader" | "stopping";
+
+export class LeaseAgent {
+  phase: Phase = "standby";
+  holder: string; epoch = 0; drainFloor = 0; ceiling = 0; deadlineMs = 0;
+  child: ChildHandle | null = null;
+  private stopRequested = false; private childDied = false;
+  readonly history: string[] = [];
+
+  constructor(readonly d: AgentDeps, readonly o: AgentOpts) { this.holder = `${o.host}/${d.newInstance()}`; }
+
+  private state(extra: object = {}) {
+    this.d.writeState({ at: new Date(this.d.now()).toISOString(), phase: this.phase, holder: this.holder, epoch: this.epoch, ceiling: this.ceiling, drainFloor: this.drainFloor, childPid: this.child?.pid ?? null, ...extra });
+  }
+  private note(l: string) { this.history.push(`${this.phase}: ${l}`); this.d.log(`lease-agent [${this.phase} e${this.epoch}] ${l}`); }
+
+  requestStop() { this.stopRequested = true; }
+
+  /** one acquire attempt; true when granted (phase -> draining) */
+  async tryAcquire(): Promise<boolean> {
+    let r: LeaseReply;
+    try { r = await this.d.arbiter.acquire(this.holder, this.o.ttlMs); } catch (e) { this.note(`acquire failed: ${(e as Error).message}`); return false; }
+    if (!r.granted) { this.state({ leader: r.holder, leaderExpiresInMs: r.expiresInMs }); return false; }
+    this.epoch = r.epoch; this.drainFloor = r.drainFloor; this.ceiling = r.ceiling; this.deadlineMs = this.d.now() + this.o.ttlMs - this.o.marginMs;
+    this.phase = "draining"; this.note(`granted epoch ${r.epoch}; draining until block height > ${r.drainFloor + EXPIRY_MARGIN}`); this.state();
+    return true;
+  }
+
+  /** renew; ceiling 0 = keep the stored one. Returns the acked ceiling, or null when the lease is lost / not acked */
+  async renew(ceiling: number): Promise<number | null> {
+    const sent = this.d.now();
+    let r: LeaseReply;
+    try { r = await this.d.arbiter.renew(this.holder, this.epoch, ceiling); } catch (e) { this.note(`renew failed: ${(e as Error).message}`); return null; }
+    if (!r.granted || r.epoch !== this.epoch) { this.note(`renew refused (holder ${r.holder}, epoch ${r.epoch})`); this.deadlineMs = 0; return null; }
+    this.deadlineMs = sent + this.o.ttlMs - this.o.marginMs; // measured from the SEND time: the arbiter's expiry is later than this
+    return r.ceiling;
+  }
+
+  /** lose the lease: the file first (the guard refuses at once), then the child, then release */
+  async lose(why: string): Promise<void> {
+    const wasEpoch = this.epoch;
+    this.note(`losing lease: ${why}`);
+    this.d.removeLease(this.o.leaseFile);
+    const c = this.child;
+    if (c && !c.exited) {
+      c.signal("SIGTERM");
+      const t0 = this.d.now();
+      while (!c.exited && this.d.now() - t0 < this.o.killAfterMs) await this.d.sleep(200);
+      if (!c.exited) { this.note("child ignored SIGTERM: SIGKILL"); c.signal("SIGKILL"); while (!c.exited) await this.d.sleep(100); }
+    }
+    this.child = null;
+    if (wasEpoch > 0) { try { await this.d.arbiter.release(this.holder, wasEpoch); } catch { /* expiry frees it anyway */ } }
+    this.holder = `${this.o.host}/${this.d.newInstance()}`; // never reacquire under the old identity: a new epoch, a new drain
+    this.epoch = 0; this.ceiling = 0; this.deadlineMs = 0; this.childDied = false;
+    this.phase = this.stopRequested ? "stopping" : "standby"; this.state({ lost: why });
+  }
+
+  /** one step of the state machine; the runner calls it in a loop */
+  async step(): Promise<void> {
+    if (this.stopRequested && this.phase !== "stopping") { await this.lose("agent stopping"); return; }
+    if (this.phase === "standby") {
+      if (!(await this.tryAcquire())) await this.d.sleep(this.o.renewMs);
+      return;
+    }
+    if (this.phase === "draining") {
+      if (this.d.now() >= this.deadlineMs) { await this.lose("lease deadline passed while draining"); await this.d.sleep(this.o.standbyPauseMs); return; }
+      if ((await this.renew(0)) === null) { if (this.deadlineMs === 0 || this.d.now() >= this.deadlineMs) { await this.lose("renewal refused while draining"); await this.d.sleep(this.o.standbyPauseMs); } return; }
+      let h: number;
+      try { h = await this.d.chain.blockHeight(); } catch (e) { this.note(`block height unknown: ${(e as Error).message}`); await this.d.sleep(this.o.drainPollMs); return; }
+      if (h > this.drainFloor + EXPIRY_MARGIN) { this.phase = "leader"; this.note(`drained at block height ${h}`); }
+      else { this.state({ blockHeight: h, waitBlocks: this.drainFloor + EXPIRY_MARGIN + 1 - h }); await this.d.sleep(this.o.drainPollMs); return; }
+    }
+    if (this.phase === "leader") {
+      if (this.childDied) { await this.lose("keeper service exited"); await this.d.sleep(this.o.standbyPauseMs); return; }
+      let L: number | null = null;
+      try { L = await this.d.chain.latestLastValid(); } catch (e) { this.note(`latest blockhash unknown: ${(e as Error).message}`); }
+      // without a fresh L, renew with the ceiling unchanged (liveness of the lease; the guard keeps refusing above it)
+      const acked = await this.renew(L === null ? 0 : L + this.o.slack);
+      if (acked === null) {
+        if (this.deadlineMs === 0 || this.d.now() >= this.deadlineMs) { await this.lose("renewal refused or not acked before the deadline"); await this.d.sleep(this.o.standbyPauseMs); return; }
+        await this.d.sleep(Math.min(this.o.renewMs, 1000)); return; // retry soon; the file keeps its old (shorter) deadline
+      }
+      this.ceiling = acked;
+      this.d.writeLease(this.o.leaseFile, { epoch: this.epoch, ceiling: acked, deadlineMs: this.deadlineMs, holder: this.holder });
+      if (!this.child) {
+        const c = this.d.startChild({ LEAN_LEASE_FILE: this.o.leaseFile, LEAN_LEASE_EPOCH: String(this.epoch) });
+        c.onExit((code, sig) => { if (this.child === c) { this.childDied = true; this.note(`child exited code ${code} signal ${sig}`); } });
+        this.child = c; this.note(`started keeper service pid ${c.pid}`);
+      }
+      this.state({ deadlineInMs: this.deadlineMs - this.d.now() });
+      await this.d.sleep(this.o.renewMs);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- real dependencies
+
+/** HMAC client for the arbiter (arbiter/src/index.ts in percolator-infra) */
+export function httpArbiter(url: string, name: string, secret: string, fetchImpl: typeof fetch = fetch, timeoutMs = 4000): Arbiter {
+  const call = async (op: string, body: object): Promise<LeaseReply> => {
+    const raw = JSON.stringify({ ...body, ts: Date.now(), nonce: randomUUID() });
+    const sig = createHmac("sha256", secret).update(`${name}\n${op}\n${raw}`).digest("hex");
+    const r = await fetchImpl(`${url.replace(/\/$/, "")}/v1/lease/${name}/${op}`, { method: "POST", body: raw, headers: { "x-lease-sig": sig, "content-type": "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
+    const j = (await r.json().catch(() => null)) as (LeaseReply & { error?: string }) | null;
+    if (!r.ok || !j || typeof j.epoch !== "number") throw new Error(`arbiter ${op}: HTTP ${r.status}${j?.error ? ` ${j.error}` : ""}`);
+    return j;
+  };
+  return {
+    acquire: (holder, ttlMs) => call("acquire", { holder, ttlMs }),
+    renew: (holder, epoch, ceiling) => call("renew", { holder, epoch, ceiling }),
+    release: (holder, epoch) => call("release", { holder, epoch }),
+  };
+}
+
+export function atomicWriteJson(file: string, body: object): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(body), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  const sep = argv.indexOf("--");
+  const cmd = sep >= 0 ? argv.slice(sep + 1) : [];
+  if (!cmd.length) throw new Error("usage: lease-agent.ts -- <child command...>");
+  const env = process.env;
+  const need = (k: string) => { const v = env[k]?.trim(); if (!v) throw new Error(`${k} is required`); return v; };
+  const secret = fs.readFileSync(need("LEASE_SECRET_FILE"), "utf8").split("\n")[0].trim();
+  if (secret.length < 32) throw new Error("LEASE_SECRET_FILE: secret too short");
+  const svc = env.SVC_DIR ?? "/data";
+  const leaseFile = env.LEAN_LEASE_FILE ?? path.join(svc, "run", "lease.json");
+  const stateFile = env.LEASE_STATE_FILE ?? path.join(svc, "run", "lease-agent.json");
+  fs.mkdirSync(path.dirname(leaseFile), { recursive: true });
+  try { fs.unlinkSync(leaseFile); } catch { /* none */ } // a file left by a previous run never authorises this one (its epoch differs anyway)
+  const { buildLeanRpc } = await import("./rpc.ts");
+  const cluster = (env.LEAN_CLUSTER ?? "devnet") as "devnet" | "mainnet" | "local";
+  const rpc = await buildLeanRpc({ cluster, primary: env.LEAN_RPC_URL ?? "https://api.devnet.solana.com", env, log: (l) => console.log(l) });
+  const chain: Chain = {
+    blockHeight: async () => (await rpc.conn.getEpochInfo("confirmed")).blockHeight ?? Promise.reject(new Error("no blockHeight")),
+    latestLastValid: async () => (await rpc.conn.getLatestBlockhash("confirmed")).lastValidBlockHeight,
+  };
+  const deps: AgentDeps = {
+    arbiter: httpArbiter(need("LEASE_URL"), need("LEASE_NAME"), secret),
+    chain,
+    startChild: (extra) => {
+      const p: ChildProcess = spawn(cmd[0], cmd.slice(1), { stdio: "inherit", detached: true, env: { ...env, ...extra } });
+      const h: ChildHandle = {
+        pid: p.pid, exited: false,
+        onExit: (cb) => { p.on("exit", (code, sig) => { h.exited = true; cb(code, sig); }); },
+        signal: (s) => { try { if (p.pid) process.kill(-p.pid, s); } catch { /* gone */ } }, // the whole process group: lean-service.sh and its keepers
+      };
+      p.on("exit", () => { h.exited = true; });
+      return h;
+    },
+    writeLease: atomicWriteJson,
+    removeLease: (f) => { try { fs.unlinkSync(f); } catch { /* none */ } },
+    writeState: (b) => { try { atomicWriteJson(stateFile, b); } catch { /* health only */ } },
+    now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), log: (l) => console.log(`${new Date().toISOString()} ${l}`), newInstance: () => randomUUID().slice(0, 8),
+  };
+  const num = (k: string, d: number) => { const v = Number(env[k] ?? d); if (!Number.isFinite(v) || v <= 0) throw new Error(`${k} invalid`); return v; };
+  const opts: AgentOpts = {
+    host: env.LEASE_HOST ?? os.hostname(), ttlMs: num("LEASE_TTL_MS", 15_000), renewMs: num("LEASE_RENEW_MS", 3_000), slack: num("LEASE_SLACK_BLOCKS", 60),
+    leaseFile, killAfterMs: num("LEASE_KILL_AFTER_MS", 20_000), marginMs: num("LEASE_MARGIN_MS", 2_000), standbyPauseMs: num("LEASE_STANDBY_PAUSE_MS", 10_000), drainPollMs: 2_000,
+  };
+  if (opts.renewMs * 3 > opts.ttlMs) throw new Error("LEASE_RENEW_MS must be at most a third of LEASE_TTL_MS");
+  const agent = new LeaseAgent(deps, opts);
+  const stop = () => agent.requestStop();
+  process.on("SIGTERM", stop); process.on("SIGINT", stop);
+  deps.log(`lease-agent: host ${opts.host}, lease ${env.LEASE_NAME}, ttl ${opts.ttlMs} ms, renew ${opts.renewMs} ms, slack ${opts.slack} blocks`);
+  while (agent.phase !== "stopping") await agent.step();
+  process.exit(0);
+}
+
+if (process.argv[1] && /lease-agent\.ts$/.test(process.argv[1])) main().catch((e) => { console.error(`lease-agent: ${(e as Error).message}`); process.exit(1); });
