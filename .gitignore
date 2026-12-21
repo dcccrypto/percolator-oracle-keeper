@@ -14,5 +14,7 @@ logs/
 !registry.json
 !deploy/registry.*.seed.json
 !src/cross-cluster/__fixtures__/*.json
+!src/lean/__fixtures__/*.json
+!src/lean/vendor/percolator-cli/UPSTREAM.json
 !vendor/bigint-buffer/dist/
 lt2-pins.json
