@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import bs58 from "bs58";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { loadLeanConfig } from "./config.ts";
 import { LeanLiquidator } from "./liquidation.ts";
@@ -85,26 +86,30 @@ test("R3 an unclassified thrown simulation error on one leg backs that leg off a
   assert.equal(threw, 0, "a per-leg simulation error must not abort the tick (later legs / refreshes are skipped)");
 });
 
-// R4: the blockhash of the first copy PROVABLY expires (height past lastValid + 5 and the history lookup answers "unknown"): only then is a second copy built
+// R4: the blockhash of the first copy PROVABLY expires (a confirmed bank past lastValid + 5, then a history lookup from a node at least that far that does not
+// know the signature): only then is a second copy signed. (r3: the first copy's bytes may be re-sent meanwhile; they are the same transaction.)
 test("R4 a copy whose blockhash provably expired is rebuilt once (a new signature), not before", async () => {
-  const f = fakeConn(BANK); const raws: Buffer[] = [];
-  let height = 1; f.conn.getBlockHeight = async () => height;
+  const f = fakeConn(BANK); const raws: Buffer[] = []; const ok = new Set<string>();
+  const sigOf = (r: Buffer) => Transaction.from(r).signature!.toString("hex");
+  let height = 1; f.conn.getBlockHeight = async () => height; f.conn.getEpochInfo = async () => ({ blockHeight: height, absoluteSlot: 1_000 });
   f.conn.getLatestBlockhash = async () => ({ blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 100 });
-  f.conn.sendRawTransaction = async (raw: Buffer) => { raws.push(raw); if (raws.length === 1) { height = 200; throw new Error("ETIMEDOUT"); } return "s"; };
-  f.conn.getSignatureStatuses = async (sigs: string[]) => ({ value: [raws.length >= 2 ? { confirmationStatus: "confirmed", err: null } : null] });
+  f.conn.sendRawTransaction = async (raw: Buffer) => { raws.push(raw); if (raws.length === 1) { height = 200; throw new Error("ETIMEDOUT"); } if (new Set(raws.map(sigOf)).size > 1) ok.add(sigOf(raw)); return "s"; };
+  f.conn.getSignatureStatuses = async (sigs: string[]) => ({ context: { slot: 1_000 }, value: sigs.map((s) => ([...ok].some((h) => Buffer.from(h, "hex").equals(Buffer.from(bs58.decode(s)))) ? { confirmationStatus: "confirmed", err: null } : null)) });
   const ix = { programId: new PublicKey(BANK.percolator), keys: [], data: Buffer.from([IX.Liquidate, 0]) } as any;
   await sendIxs(f.conn, Keypair.generate(), [ix], 200_000, [], { pollMs: 1, backoffMs: 1 });
-  const sigs = new Set(raws.map((r) => Transaction.from(r).signature!.toString("hex")));
-  assert.equal(raws.length, 2); assert.equal(sigs.size, 2);
+  const order = raws.map(sigOf), first = order[0], second = order.find((x) => x !== first);
+  assert.equal(new Set(order).size, 2, "exactly one rebuild after the proven expiry");
+  assert.ok(order.lastIndexOf(first) < order.indexOf(second!), "no send of copy 1 after copy 2 was signed");
 });
-// R5: the first copy may have landed and its status cannot be established: nothing more is signed; the outcome is UNCONFIRMED
+// R5: the first copy may have landed and its status cannot be established: nothing more is signed; the outcome is UNCONFIRMED (in flight)
 test("R5 a status/height lookup that keeps failing after a send timeout never signs a second copy", async () => {
   const f = fakeConn(BANK); const raws: Buffer[] = [];
   f.conn.sendRawTransaction = async (raw: Buffer) => { raws.push(raw); throw new Error("ETIMEDOUT"); };
   f.conn.getSignatureStatuses = async () => { throw new Error("fetch failed"); };
   const ix = { programId: new PublicKey(BANK.percolator), keys: [], data: Buffer.from([IX.Liquidate, 0]) } as any;
   await assert.rejects(() => sendIxs(f.conn, Keypair.generate(), [ix], 200_000, [], { pollMs: 1, backoffMs: 1, settleChecks: 5 }), /UNCONFIRMED/);
-  assert.equal(raws.length, 1);
+  // r3: the same bytes are re-sent (one transaction); before r3 this asserted raws.length === 1, i.e. no re-send at all
+  assert.equal(new Set(raws.map((r) => Transaction.from(r).signature!.toString("hex"))).size, 1, "a second signed copy");
 });
 // R6: a throwing history lookup in the confirmation loop is not an expiry and not a reason to rebuild
 test("R6 a history lookup that throws after the blockhash expired keeps polling and does not rebuild", async () => {
@@ -114,19 +119,21 @@ test("R6 a history lookup that throws after the blockhash expired keeps polling 
   f.conn.getSignatureStatuses = async (_s: string[], o?: any) => { calls++; if (o?.searchTransactionHistory) { if (calls < 12) throw new Error("fetch failed"); return { value: [{ confirmationStatus: "confirmed", err: null }] }; } return { value: [null] }; };
   const ix = { programId: new PublicKey(BANK.percolator), keys: [], data: Buffer.from([IX.Liquidate, 0]) } as any;
   const sig = await sendIxs(f.conn, Keypair.generate(), [ix], 200_000, [], { pollMs: 1, backoffMs: 1 });
-  assert.equal(raws.length, 1); assert.equal(sig, "s");
+  assert.equal(raws.length, 1); assert.equal(sig, bs58.encode(Transaction.from(raws[0]).signature!)); // r3: the signature tx.ts signed (the fake node replies "s")
 });
 
-// R7: a send the node REFUSED (429 / 5xx gateway / preflight failure) never reached the leader: the next copy goes out at once, without waiting for an expiry that cannot matter
-test("R7 a refused send (HTTP 429, 503, BlockhashNotFound preflight) is retried at once with a new copy, no settling wait", async () => {
+// R7: a send the node REFUSED (429 / 5xx gateway / preflight failure) is re-sent at once, no settling wait. r3: re-sent as the SAME bytes (before r3: a new
+// copy, which was safe only if the refusal text was true; a 5xx / failover reply can hide a send that was taken, council r2 finding 1 (ii)/(iii)).
+test("R7 a refused send (HTTP 429, 503, BlockhashNotFound preflight) is retried at once with the same bytes, no settling wait", async () => {
   for (const refusal of ["429 Too Many Requests: slow down", "503 Service Unavailable", "failed to send transaction: Transaction simulation failed: Blockhash not found"]) {
-    const f = fakeConn(BANK); const raws: Buffer[] = []; let statusCalls = 0;
-    f.conn.sendRawTransaction = async (raw: Buffer) => { raws.push(raw); if (raws.length === 1) throw new Error(refusal); return "s"; };
-    const ok = f.conn.getSignatureStatuses; f.conn.getSignatureStatuses = async (...a: any[]) => { statusCalls++; return ok(...a); };
+    const f = fakeConn(BANK); const raws: Buffer[] = []; let taken = false;
+    f.conn.sendRawTransaction = async (raw: Buffer) => { raws.push(raw); if (raws.length === 1) throw new Error(refusal); taken = true; return "s"; };
+    f.conn.getSignatureStatuses = async () => ({ value: [taken ? { confirmationStatus: "confirmed", err: null } : null] });
     const ix = { programId: new PublicKey(BANK.percolator), keys: [], data: Buffer.from([IX.Liquidate, 0]) } as any;
     const t0 = Date.now();
     await sendIxs(f.conn, Keypair.generate(), [ix], 200_000, [], { pollMs: 1, backoffMs: 1 });
-    assert.equal(raws.length, 2, refusal); assert.equal(statusCalls, 1, `${refusal}: only the confirmation poll of the second copy asks for a status`);
+    assert.equal(raws.length, 2, refusal);
+    assert.equal(new Set(raws.map((r) => Transaction.from(r).signature!.toString("hex"))).size, 1, `${refusal}: the retry is the same transaction`);
     assert.ok(Date.now() - t0 < 2_000);
   }
 });

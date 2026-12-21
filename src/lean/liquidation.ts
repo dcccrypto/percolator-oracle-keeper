@@ -22,7 +22,7 @@ import {
   marketState, parseDex, planTakeoverSlice, planTick, portfolioDexFilters, portfolioLegFilters, portfolioState, refreshLeg, refreshLegProbe,
   type LegEval, type LiquidatorPolicy, type MktState, type PflState, type PlannedLiquidation, type PlannedRefresh, type TakeoverSlicePlan, type VaultAccounts,
 } from "./vendor/percolator-cli/lean/index.js";
-import { errLabel, isTransientInfraError, sendIxs, simulateIxs, sleep } from "./tx.js";
+import { errLabel, isTransientInfraError, isTxInFlight, sendIxs, settleTx, simulateIxs, sleep, type SignedTx } from "./tx.js";
 
 export interface LeanLiquidatorOptions {
   conn: Connection;
@@ -60,10 +60,23 @@ export interface LiquidatorStats {
   refreshLegs: number; refreshTxs: number; refreshFailed: number;
   /** simulations / sends that ended in an infrastructure error (not counted as failures, retried after TRANSIENT_RETRY_MS) */
   simTransient: number;
+  /** signed transactions whose outcome is not established yet (each blocks its leg / refresh until it confirms, fails or provably expires) */
+  inFlight: number;
   unserved: number; held: number; staleMarkets: number; lastOkMs: number | null; lastSlot: string | null;
 }
 
 export type LeanHealthCode = 0 | 1 | 2 | 3;
+/**
+ * A signed liquidation / refresh whose outcome is unknown (council keeper-stack r1/r2 finding 1). While it is here, nothing else is signed for any of
+ * its keys: the leg (or refresh batch) is neither re-planned nor re-sent as a new transaction; settleInflight re-sends its IDENTICAL bytes and looks
+ * at the chain once per tick, until it confirms, fails on chain, or its blockhash provably expires (tx.ts checkTx). The bound is the chain's
+ * (lastValidBlockHeight), not a poll count or a delay.
+ */
+interface InFlight { tx: SignedTx; keys: string[]; kind: "liq" | "ref"; plan: string; mode: 0 | 1 | null; liqPfl: string | null; market: string; sinceMs: number; slice: TakeoverSlicePlan | null; checks: number }
+
+/** an in-flight transaction older than this is reported in health (it should settle within one blockhash lifetime, ~60-90 s) */
+const INFLIGHT_ALARM_MS = 150_000;
+
 interface Snapshot { targets: { symbol: string; key: PublicKey }[]; slot: bigint; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[]; solLamports: bigint | null }
 
 /** immediate extra simulation attempts after an infrastructure error, then the fixed delay before the next tick tries again */
@@ -75,7 +88,7 @@ const short = (k: string) => `${k.slice(0, 6)}…`;
 export class LeanLiquidator {
   readonly stats: LiquidatorStats = {
     ticks: 0, tickErrors: 0, consecutiveErrors: 0, portfolios: 0, legs: 0, atRisk: 0, liquidations: { mode0: 0, mode1: 0, failed: 0 },
-    refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, simTransient: 0, unserved: 0, held: 0, staleMarkets: 0, lastOkMs: null, lastSlot: null,
+    refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, simTransient: 0, inFlight: 0, unserved: 0, held: 0, staleMarkets: 0, lastOkMs: null, lastSlot: null,
   };
   /** market symbol -> why the oracle is not fresh (empty while fresh); read by the orchestrator's health */
   readonly staleAlarms = new Map<string, string>();
@@ -94,6 +107,8 @@ export class LeanLiquidator {
   private readonly backoff = new Map<string, { fails: number; untilMs: number; why: string }>();
   private readonly said = new Map<string, { sig: string; atMs: number }>();
   private readonly held = new Map<string, string>();
+  /** key (liq:pfl:leg / ref:pfl:leg) -> the signed transaction that may still land for it */
+  private readonly inflight = new Map<string, InFlight>();
   private vault: VaultAccounts | null = null;
   private feeAta: PublicKey | null = null;
   private ataReady = false;
@@ -129,7 +144,7 @@ export class LeanLiquidator {
     this.said.set(key, { sig, atMs: t });
     this.log(line);
   }
-  private blocked(k: string) { const b = this.backoff.get(k); return b !== undefined && b.untilMs > this.now(); }
+  private blocked(k: string) { if (this.inflight.has(k)) return true; const b = this.backoff.get(k); return b !== undefined && b.untilMs > this.now(); }
   private fail(k: string, why: string, baseMs = 15_000, capMs = 600_000) {
     const b = this.backoff.get(k) ?? { fails: 0, untilMs: 0, why };
     b.fails++; b.why = why; b.untilMs = this.now() + Math.min(capMs, baseMs * 2 ** (b.fails - 1));
@@ -264,7 +279,9 @@ export class LeanLiquidator {
     let best: { pfl: PflState; plan: TakeoverSlicePlan } | null = null;
     for (const p of snap.liqPfls) {
       if (p.owner !== this.o.payer.publicKey.toBase58()) { probs.push(`${short(p.key)}: not owned by the liquidator key`); continue; }
-      const held = this.held.get(`${p.key}:${e.market}`);
+      // a slice signed into this portfolio on this market whose outcome is unknown counts as held: the plan below cannot see it in the snapshot
+      const pending = [...this.inflight.values()].find((f) => f.mode === 1 && f.liqPfl === p.key && f.market === e.market);
+      const held = this.held.get(`${p.key}:${e.market}`) ?? (pending ? `a slice in flight, ${pending.tx.sig}` : undefined);
       if (held) { probs.push(`${short(p.key)}: holds a slice on ${this.sym(e.market)} (${held}) — no further slice there`); continue; }
       const plan = planTakeoverSlice(victim, e.legIndex, snap.markets, p, snap.slot + 1n, { slice: this.o.slice ?? true, safetyBps: this.o.safetyBps ?? 100n });
       if (!plan.feasible) { probs.push(`${short(p.key)}: ${plan.reason} — ${plan.detail}`); continue; }
@@ -277,6 +294,8 @@ export class LeanLiquidator {
     const { conn, payer, live } = this.o, e = x.eval, cu = this.o.cuLimit ?? 400_000;
     const key = `liq:${e.portfolio}:${e.legIndex}`;
     const what = `${this.sym(e.market)} ${sideName(e.side)} ${e.rawBasis} of ${e.portfolio} (notional $${U(e.notional)}, eq $${U(e.liq.eq)} vs MM $${U(e.liq.mm)}, bad debt $${U(e.liq.settle.badDebt)})`;
+    const fl = this.inflight.get(key);
+    if (fl) { this.sayOnce(`${key}:inflight`, `IN FLIGHT liquidation of ${what}: ${fl.tx.sig} is not settled yet; nothing new is signed for this leg until it confirms, fails or its blockhash expires`, 30_000, fl.tx.sig); return null; }
     if (this.blocked(key)) { this.sayOnce(key, `BLOCKED liquidation of ${what}: backing off after ${this.backoff.get(key)!.fails} failure(s): ${this.backoff.get(key)!.why}`); return null; }
     const mode = x.decision.mode;
     let liqPfl: PflState | null = null, slice: TakeoverSlicePlan | null = null;
@@ -314,15 +333,17 @@ export class LeanLiquidator {
     if (!live) { this.log(`DRY would ${plan} (simulation OK)`); return null; }
     try {
       const sig = await sendIxs(conn, payer, ixs, cu + this.bump());
-      this.backoff.delete(key);
-      if (mode === 1) {
-        this.stats.liquidations.mode1++;
-        if (liqPfl) this.held.set(`${liqPfl.key}:${e.market}`, `taken over at ${new Date(this.now()).toISOString()}`);
-        if (slice && liqPfl) { const i = snap.liqPfls.findIndex((p) => p.key === liqPfl!.key); if (i >= 0) snap.liqPfls[i] = { ...slice.liqAfter, key: liqPfl.key, owner: liqPfl.owner, dex: liqPfl.dex }; }
-      } else this.stats.liquidations.mode0++;
+      this.landedLiq(key, mode, liqPfl ? liqPfl.key : null, e.market, slice, snap);
       this.log(`LIQUIDATED ${plan} | ${sig}`);
       return mode;
     } catch (err) {
+      if (isTxInFlight(err)) {
+        // signed and possibly landed, outcome unknown: the leg is held on THIS signature (settled each tick), never re-planned or re-signed meanwhile
+        this.inflight.set(key, { tx: err.tx, keys: [key], kind: "liq", plan, mode, liqPfl: liqPfl ? liqPfl.key : null, market: e.market, sinceMs: this.now(), slice, checks: 0 });
+        this.stats.inFlight = new Set(this.inflight.values()).size;
+        this.log(`IN FLIGHT ${plan} | ${err.tx.sig}: ${errText(err).slice(0, 240)}`);
+        return null;
+      }
       if (isTransientInfraError(err)) {
         // sendIxs already retried the transport itself; nothing says the instructions are wrong
         this.failTransient(key, errLabel(err));
@@ -337,6 +358,44 @@ export class LeanLiquidator {
   }
 
   private bump() { this.nonce = (this.nonce + 1) % 1000; return this.nonce; }
+
+  /** a liquidation that confirmed (now, or later from the in-flight set): counts, the held slice, the snapshot's takeover portfolio */
+  private landedLiq(key: string, mode: 0 | 1 | null, liqPflKey: string | null, market: string, slice: TakeoverSlicePlan | null, snap: Snapshot | null): void {
+    this.backoff.delete(key);
+    if (mode === 1) {
+      this.stats.liquidations.mode1++;
+      if (liqPflKey) this.held.set(`${liqPflKey}:${market}`, `taken over at ${new Date(this.now()).toISOString()}`);
+      if (snap && slice && liqPflKey) { const i = snap.liqPfls.findIndex((p) => p.key === liqPflKey); if (i >= 0) { const was = snap.liqPfls[i]; snap.liqPfls[i] = { ...slice.liqAfter, key: was.key, owner: was.owner, dex: was.dex }; } }
+    } else if (mode === 0) this.stats.liquidations.mode0++;
+  }
+
+  /**
+   * One settling round for every signed transaction still in flight (before this tick plans anything): its identical bytes again, one look at the
+   * chain. confirmed -> counted as done (late); failed on chain -> the usual failure backoff; provably expired -> released (the leg may be planned
+   * again from this tick's snapshot: the old transaction can no longer land); still unknown -> stays, and its keys stay blocked.
+   */
+  private async settleInflight(): Promise<void> {
+    const seen = new Set<InFlight>();
+    for (const f of this.inflight.values()) {
+      if (seen.has(f)) continue; seen.add(f);
+      f.checks++;
+      const out = await settleTx(this.o.conn, f.tx).catch((e) => ({ state: "pending" as const, sig: f.tx.sig, why: `settle threw: ${errText(e).slice(0, 120)}` }));
+      if (out.state === "pending") {
+        if (this.now() - f.sinceMs > INFLIGHT_ALARM_MS) this.sayOnce(`inflight:${f.tx.sig}`, `ALARM IN FLIGHT ${Math.round((this.now() - f.sinceMs) / 1000)}s ${f.plan} | ${f.tx.sig}: ${out.why}; not re-signed`, 60_000);
+        continue;
+      }
+      for (const k of f.keys) this.inflight.delete(k);
+      if (out.state === "confirmed") {
+        if (f.kind === "liq") { this.landedLiq(f.keys[0], f.mode, f.liqPfl, f.market, f.slice, null); this.log(`LIQUIDATED (settled late, after ${f.checks} check(s)) ${f.plan} | ${f.tx.sig}`); }
+        else { this.stats.refreshTxs++; this.stats.refreshLegs += f.keys.length; for (const k of f.keys) this.backoff.delete(k); this.log(`REFRESHED (settled late) ${f.plan} | ${f.tx.sig}`); }
+      } else if (out.state === "failed") {
+        for (const k of f.keys) { if (f.kind === "liq") this.fail(k, out.err.slice(0, 120), f.mode === 1 ? 1_000 : 15_000, f.mode === 1 ? 8_000 : 600_000); else this.fail(k, out.err.slice(0, 120)); }
+        if (f.kind === "liq") this.stats.liquidations.failed++; else this.stats.refreshFailed += f.keys.length;
+        this.log(`FAILED (on chain, settled late) ${f.plan} | ${f.tx.sig}: ${out.err.slice(0, 200)}`);
+      } else this.log(`EXPIRED unlanded ${f.plan} | ${f.tx.sig}: its blockhash provably expired (block height past ${f.tx.lastValid}, signature unknown to the cluster); the ${f.kind === "liq" ? "leg" : "refresh"} may be planned again`);
+    }
+    this.stats.inFlight = new Set(this.inflight.values()).size;
+  }
 
   private async doRefreshes(list: PlannedRefresh[], snap: Snapshot): Promise<void> {
     const { conn, payer, percolator: P, dex, live } = this.o, cu = this.o.cuLimit ?? 400_000, batchN = this.o.refreshBatch ?? 4;
@@ -365,6 +424,13 @@ export class LeanLiquidator {
           for (const b of batch) this.backoff.delete(`ref:${b.eval.portfolio}:${b.eval.legIndex}`);
           this.log(`REFRESHED ${desc(batch)} | ${sig}`);
         } catch (err) {
+          if (isTxInFlight(err)) {
+            const f: InFlight = { tx: err.tx, keys: batch.map((b) => `ref:${b.eval.portfolio}:${b.eval.legIndex}`), kind: "ref", plan: `REFRESH ${desc(batch)}`, mode: null, liqPfl: null, market: mk, sinceMs: this.now(), slice: null, checks: 0 };
+            for (const k of f.keys) this.inflight.set(k, f);
+            this.stats.inFlight = new Set(this.inflight.values()).size;
+            this.log(`IN FLIGHT REFRESH ${desc(batch)} | ${err.tx.sig}: ${errText(err).slice(0, 200)}`);
+            continue;
+          }
           const transient = isTransientInfraError(err);
           for (const b of batch) { if (transient) this.failTransient(`ref:${b.eval.portfolio}:${b.eval.legIndex}`, errLabel(err)); else this.fail(`ref:${b.eval.portfolio}:${b.eval.legIndex}`, errLabel(err)); }
           if (!transient) this.stats.refreshFailed += batch.length;
@@ -399,6 +465,7 @@ export class LeanLiquidator {
   /** One pass: snapshot -> evaluate -> liquidate -> refresh. Throws on RPC trouble (the caller counts and retries). */
   async tick(): Promise<void> {
     if (!this.vault) await this.init();
+    if (this.inflight.size) await this.settleInflight();
     const snap = await this.snapshot();
     const curSlot = snap.slot + 1n;
     this.checkStale(snap);
@@ -448,6 +515,8 @@ export class LeanLiquidator {
     const blocked = [...this.backoff.values()].filter((b) => b.untilMs > t).length;
     if (blocked > 0) reasons.push(`${blocked} action(s) backing off`);
     for (const [sym, why] of this.staleAlarms) reasons.push(`${sym}: ${why.slice(0, 80)}`);
+    const fls = [...new Set(this.inflight.values())], old = fls.filter((f) => t - f.sinceMs > INFLIGHT_ALARM_MS);
+    if (old.length) reasons.push(`${old.length} signed tx(s) in flight > ${INFLIGHT_ALARM_MS / 1000}s, outcome unknown (not re-signed)`);
     if (s.held > 0) reasons.push(`HOLDING ${s.held} taken-over slice(s) (no unload in this keeper)`);
     return { code: reasons.length ? 1 : 0, reasons };
   }

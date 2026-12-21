@@ -1,8 +1,9 @@
 /**
  * lean/tx.ts — simulate / send / confirm for the Lean keeper.
  *
- * Semantics follow Toly's scripts/_lean-lib.ts `sendTx`: a transaction that may have landed is NEVER rebuilt unless its
- * blockhash has provably expired; a program error is never retried; transport hiccups while polling are swallowed.
+ * Send semantics (council keeper-stack r3): a transaction is signed ONCE and only its identical bytes are ever re-sent, so it can never be
+ * duplicated; a second one is signed only after the first PROVABLY expired (block height + history lookup, checkTx). Whether a send landed is
+ * decided by the chain (status lookup), never by the text of a send error. A program error is never retried.
  * Everything goes through the `Connection` it is given, so the RPC failover (src/rpc-failover.ts) applies to every call.
  */
 import bs58 from "bs58";
@@ -117,88 +118,156 @@ export async function simulateIxs(conn: Connection, payer: Keypair, ixs: Transac
 }
 
 /** confirm-poll interval; the entry point sets it from LEAN_CONFIRM_POLL_MS (free public endpoints allow ~10 getSignatureStatuses per 10 s) */
-export const txDefaults = { pollMs: 400 };
-
-export interface SendOpts { pollMs?: number; maxAttempts?: number; expiredProcessedChecks?: number; backoffMs?: number; settleChecks?: number }
-
-/** A send that failed in a way that says the node may HAVE accepted the transaction (the request or its answer was lost): a timeout, a reset, a hang-up. Not an answer from the node. */
-const SEND_OUTCOME_UNKNOWN = /fetch failed|ETIMEDOUT|ECONNRESET|ECONNABORTED|EPIPE|socket hang up|UND_ERR\w*|aborted|timed? ?out/i;
-/** A send the node (or its gateway) ANSWERED with a refusal: it did not take the transaction, so another copy cannot duplicate it. */
-const SEND_REFUSED = /\b429\b|Too Many Requests|\b50[234]\b|BlockhashNotFound|Blockhash not found|simulation failed|Service Unavailable|Bad Gateway|node is (unhealthy|behind)/i;
-export function sendMayHaveLanded(e: unknown): boolean { const t = typeof e === "string" ? e : errText(e); return SEND_OUTCOME_UNKNOWN.test(t) && !SEND_REFUSED.test(t); }
+export const txDefaults = { pollMs: 400, budgetMs: 12_000 };
 
 /**
- * A transaction that may have landed (it was handed to sendRawTransaction, whether or not the call returned) is settled before another one is built:
- * returns its signature once confirmed, throws "transaction failed" if it landed with an error, returns null only once its blockhash has PROVABLY expired
- * (block height past lastValid + 5 and a successful history lookup that does not know the signature). If that cannot be established it throws UNCONFIRMED
- * (never retried by sendIxs): the outcome is unknown, so a second copy must not be signed.
+ * pollMs: pause between rounds. budgetMs / settleChecks: how long ONE sendIxs call drives its transaction before handing it back unsettled
+ * (TxInFlightError, carrying the signed bytes): a scheduling bound for the caller, never a reason to sign again. backoffMs / maxAttempts /
+ * expiredProcessedChecks are accepted and ignored (the r1/r2 retry loop is gone).
  */
-async function settleInflight(conn: Connection, f: { sig: string; lastValid: number }, opt: SendOpts): Promise<string | null> {
-  for (let i = 0; i < (opt.settleChecks ?? 40); i++) {
-    const res = await conn.getSignatureStatuses([f.sig], { searchTransactionHistory: true }).catch(() => null);
-    const st = res?.value[0];
-    if (st?.err) throw new Error(`transaction failed: ${JSON.stringify(st.err)} (${f.sig})`);
-    if (isConfirmed(st)) return f.sig;
-    if (res && !st && (await conn.getBlockHeight("confirmed").catch(() => 0)) > f.lastValid + 5) return null;
-    await sleep(opt.pollMs ?? txDefaults.pollMs);
+export interface SendOpts { pollMs?: number; budgetMs?: number; settleChecks?: number; maxAttempts?: number; expiredProcessedChecks?: number; backoffMs?: number }
+
+/**
+ * One signed transaction. Whatever is sent for it is these exact bytes (one signature), so re-sending can never make a second transaction:
+ * the chain runs a signature at most once.
+ */
+export interface SignedTx { sig: string; raw: Buffer; blockhash: string; lastValid: number; signedAtMs: number; sends: number; sendErrors: number; lastSendError: string | null; stopResend: boolean }
+
+/** the outcome of a signed transaction, established ONLY from the chain (a status lookup, a block height): never from the text of a send error */
+export type TxOutcome =
+  | { state: "confirmed"; sig: string }
+  | { state: "failed"; sig: string; err: string }
+  /** its blockhash provably expired and the signature is unknown: it can never land */
+  | { state: "expired"; sig: string }
+  | { state: "pending"; sig: string; why: string };
+
+/** A signed transaction whose outcome is not established yet. It may land; nothing else may be signed for the same intent until it is settled (driveTx / settleTx). */
+export class TxInFlightError extends Error {
+  constructor(readonly tx: SignedTx, why: string) {
+    super(`UNCONFIRMED: ${tx.sig} is in flight (${why}); not re-signed until it confirms, fails, or its blockhash provably expires (lastValidBlockHeight ${tx.lastValid})`);
+    this.name = "TxInFlightError";
   }
-  throw new Error(`UNCONFIRMED: ${f.sig} may have landed and neither its status nor the expiry of its blockhash could be established; not re-sent`);
+}
+export const isTxInFlight = (e: unknown): e is TxInFlightError => e instanceof TxInFlightError;
+
+/** block height past lastValidBlockHeight by more than this = the blockhash is dead on the cluster (a node a few blocks behind cannot still take it) */
+export const EXPIRY_MARGIN = 5;
+/** a send error after which re-sending the same bytes cannot help: the node simulated it and the PROGRAM refused it (re-sent without preflight it would only land as a failure) */
+const PROGRAM_REFUSAL = /custom program error|"Custom"|InstructionError|Error processing Instruction|insufficient (funds|lamports)/i;
+
+/** Sign once with a fresh blockhash (payer + the extra keys an instruction asks to sign). Nothing is sent. */
+export async function signIxs(conn: Connection, payer: Keypair, ixs: TransactionInstruction[], cuLimit: number, signers: Keypair[] = []): Promise<SignedTx> {
+  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+  const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: cuLimit }), ...ixs);
+  // sign with the payer and with the extra keys that SOME instruction asks to sign: web3.js throws "unknown signer" for a key no
+  // instruction needs (the price loop always offers the oracle key; on devnet the feed writer is a different key, so its pushes
+  // that carry no extra instruction would all fail)
+  const needed = new Set(ixs.flatMap((i) => i.keys.filter((k) => k.isSigner).map((k) => k.pubkey.toBase58())));
+  const uniq = new Map<string, Keypair>([[payer.publicKey.toBase58(), payer]]);
+  for (const s of signers) if (needed.has(s.publicKey.toBase58())) uniq.set(s.publicKey.toBase58(), s);
+  tx.sign(...uniq.values());
+  return { sig: bs58.encode(tx.signature!), raw: tx.serialize(), blockhash, lastValid: lastValidBlockHeight, signedAtMs: Date.now(), sends: 0, sendErrors: 0, lastSendError: null, stopResend: false };
 }
 
-/** Send + confirm with a fresh blockhash. Retries only transport-level problems / a PROVABLY expired blockhash (a transaction that may have landed is never rebuilt before it is settled). */
-export async function sendIxs(conn: Connection, payer: Keypair, ixs: TransactionInstruction[], cuLimit: number, signers: Keypair[] = [], opt: SendOpts = {}): Promise<string> {
-  let lastErr: unknown;
-  let inflight: { sig: string; lastValid: number } | null = null;
-  for (let attempt = 0; attempt < (opt.maxAttempts ?? 4); attempt++) {
-    try {
-      if (inflight) { const done = await settleInflight(conn, inflight, opt); if (done) return done; inflight = null; }
-      const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
-      const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: cuLimit }), ...ixs);
-      // sign with the payer and with the extra keys that SOME instruction asks to sign: web3.js throws "unknown signer" for a key no
-      // instruction needs (the price loop always offers the oracle key; on devnet the feed writer is a different key, so its pushes
-      // that carry no extra instruction would all fail)
-      const needed = new Set(ixs.flatMap((i) => i.keys.filter((k) => k.isSigner).map((k) => k.pubkey.toBase58())));
-      const uniq = new Map<string, Keypair>([[payer.publicKey.toBase58(), payer]]);
-      for (const s of signers) if (needed.has(s.publicKey.toBase58())) uniq.set(s.publicKey.toBase58(), s);
-      tx.sign(...uniq.values());
-      const raw = tx.serialize();
-      // from here the transaction may land, even if sendRawTransaction throws (a timeout after the node accepted it): remember it so no second copy is signed before this one is settled
-      inflight = { sig: bs58.encode(tx.signature!), lastValid: lastValidBlockHeight };
-      let sig: string;
-      try { sig = await conn.sendRawTransaction(raw, { preflightCommitment: "confirmed", maxRetries: 0 }); }
-      catch (e) { if (!sendMayHaveLanded(e)) inflight = null; throw e; } // the node answered with a refusal: nothing is in flight
-      let expiredProcessed = 0, lookupFails = 0;
-      for (let i = 0; ; i++) {
-        await sleep(opt.pollMs ?? txDefaults.pollMs);
-        const st = (await conn.getSignatureStatuses([sig]).catch(() => null))?.value[0];
-        if (st?.err) throw new Error(`transaction failed: ${JSON.stringify(st.err)} (${sig})`);
-        if (isConfirmed(st)) return sig;
-        if (i % 4 === 3) {
-          const h = await conn.getBlockHeight("confirmed").catch(() => 0);
-          if (h > lastValidBlockHeight + 5) {
-            const finRes = await conn.getSignatureStatuses([sig], { searchTransactionHistory: true }).catch(() => null);
-            // a failed history lookup says nothing about the transaction: keep polling (bounded), never conclude "expired" from it
-            if (!finRes) { if (++lookupFails >= 20) throw new Error(`UNCONFIRMED: ${sig} status lookup keeps failing after its blockhash expired; outcome unknown`); continue; }
-            const fin = finRes.value[0];
-            if (fin?.err) throw new Error(`transaction failed: ${JSON.stringify(fin.err)} (${sig})`);
-            if (isConfirmed(fin)) return sig;
-            if (fin) {
-              if (++expiredProcessed >= (opt.expiredProcessedChecks ?? 20)) throw new Error(`UNCONFIRMED: ${sig} is still only "processed" after its blockhash expired; outcome unknown`);
-              continue;
-            }
-            inflight = null; // provably expired: the one copy we signed can no longer land
-            throw new Error("block height exceeded");
-          }
-          await conn.sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 }).catch(() => undefined);
-        }
-      }
-    } catch (e) {
-      lastErr = e;
-      const t = errText(e);
-      // never retry a program error / an unconfirmed-but-possibly-landed transaction
-      if (/transaction failed|UNCONFIRMED|custom program error|"Custom"/.test(t)) throw e;
-      if (attempt + 1 < (opt.maxAttempts ?? 4)) await sleep(opt.backoffMs ?? 1_000);
-    }
+/**
+ * Hand the SAME bytes to the node. Never throws. The reply only decides whether to keep re-sending (a program refusal in preflight stops it);
+ * it never decides whether the transaction landed: a lost answer, a gateway 5xx, a 429, or a failover that re-sent these bytes to another
+ * endpoint and returned that endpoint's reply all look alike here, and the status lookup settles them.
+ */
+export async function pushTx(conn: Connection, tx: SignedTx, preflight: boolean): Promise<void> {
+  tx.sends++;
+  try {
+    await conn.sendRawTransaction(tx.raw, preflight ? { preflightCommitment: "confirmed", maxRetries: 0 } : { skipPreflight: true, maxRetries: 0 });
+    tx.lastSendError = null;
+  } catch (e) {
+    tx.sendErrors++;
+    tx.lastSendError = errText(e).replace(/\s+/g, " ").slice(0, 200);
+    if (PROGRAM_REFUSAL.test(tx.lastSendError) && !/already been processed/i.test(tx.lastSendError)) tx.stopResend = true;
   }
-  throw lastErr;
+}
+
+type StatusReply = { context?: { slot?: number }; value: ({ err?: unknown; confirmationStatus?: string | null } | null)[] };
+/** a lookup that fails in any way (a throw, a rejected promise, a missing method on a stand-in connection) is "no answer", never an answer */
+const ask = <T>(f: () => Promise<T>): Promise<T | null> => Promise.resolve().then(f).catch(() => null);
+const statusOf = (conn: Connection, sig: string) => ask(() => conn.getSignatureStatuses([sig], { searchTransactionHistory: true }) as Promise<StatusReply>);
+
+/**
+ * One look at the chain. confirmed / failed from a status; expired only when ALL of: a confirmed bank (getEpochInfo: one node, one answer)
+ * is past lastValid + EXPIRY_MARGIN, then a SUCCESSFUL history lookup whose own context slot is at or after that bank's slot does not know the
+ * signature (so the node that answered "unknown" had seen every block in which the transaction could have landed). Anything else is pending.
+ * `heightKnownLive` tells the caller that the blockhash is still valid (re-sending can help).
+ */
+export async function checkTx(conn: Connection, tx: SignedTx, proveExpiry: boolean): Promise<TxOutcome & { heightKnownLive?: boolean }> {
+  const r = await statusOf(conn, tx.sig);
+  const st = r?.value?.[0];
+  if (st?.err) return { state: "failed", sig: tx.sig, err: JSON.stringify(st.err) };
+  if (isConfirmed(st)) return { state: "confirmed", sig: tx.sig };
+  if (!proveExpiry) return { state: "pending", sig: tx.sig, why: r ? (st ? `status ${st.confirmationStatus ?? "processed"}` : "not seen yet") : "status lookup failed" };
+  const ei = await ask(() => conn.getEpochInfo("confirmed"));
+  if (!ei || typeof ei.blockHeight !== "number" || typeof ei.absoluteSlot !== "number") return { state: "pending", sig: tx.sig, why: "block height unknown" };
+  if (ei.blockHeight <= tx.lastValid + EXPIRY_MARGIN) return { state: "pending", sig: tx.sig, why: st ? `status ${st.confirmationStatus ?? "processed"}` : "not seen yet", heightKnownLive: ei.blockHeight <= tx.lastValid };
+  const h = await statusOf(conn, tx.sig);
+  const hs = h?.value?.[0];
+  if (hs?.err) return { state: "failed", sig: tx.sig, err: JSON.stringify(hs.err) };
+  if (isConfirmed(hs)) return { state: "confirmed", sig: tx.sig };
+  if (!h || !Array.isArray(h.value)) return { state: "pending", sig: tx.sig, why: "history lookup failed after expiry" };
+  if (hs) return { state: "pending", sig: tx.sig, why: `still ${hs.confirmationStatus ?? "processed"} after its blockhash expired` };
+  const ctx = h.context?.slot;
+  if (typeof ctx !== "number" || ctx < ei.absoluteSlot) return { state: "pending", sig: tx.sig, why: `history node behind (context ${ctx ?? "none"} < ${ei.absoluteSlot})` };
+  return { state: "expired", sig: tx.sig };
+}
+
+/**
+ * Drive ONE signed transaction: re-send its identical bytes (after a send error at once, else every 4th round while its blockhash is known to be
+ * live) and look at the chain each round, until it settles or the budget is spent. Returns the outcome; `pending` = still in flight.
+ */
+export async function driveTx(conn: Connection, tx: SignedTx, opt: SendOpts = {}): Promise<TxOutcome> {
+  const pollMs = opt.pollMs ?? txDefaults.pollMs, budgetMs = opt.budgetMs ?? txDefaults.budgetMs, t0 = Date.now();
+  let last: TxOutcome = { state: "pending", sig: tx.sig, why: "not looked at yet" };
+  for (let round = 0; ; round++) {
+    if (round > 0) {
+      if ((opt.settleChecks !== undefined && round > opt.settleChecks) || Date.now() - t0 >= budgetMs) return last;
+      await sleep(pollMs);
+    }
+    if (tx.sends === 0 || (tx.lastSendError !== null && !tx.stopResend)) await pushTx(conn, tx, tx.sends === 0);
+    const out = await checkTx(conn, tx, round % 4 === 3);
+    if (out.state !== "pending") return out;
+    if (out.heightKnownLive && !tx.stopResend && tx.lastSendError === null) await pushTx(conn, tx, false); // the leader may have dropped it: same bytes again
+    last = { state: "pending", sig: tx.sig, why: `${out.why}${tx.lastSendError ? `; last send error: ${tx.lastSendError.slice(0, 120)}` : ""}` };
+  }
+}
+
+/** A settled outcome as sendIxs reports it: the signature, or a throw ("transaction failed" = landed with an error, never retried). */
+function settled(out: TxOutcome): string {
+  if (out.state === "confirmed") return out.sig;
+  if (out.state === "failed") throw new Error(`transaction failed: ${out.err} (${out.sig})`);
+  throw new Error(`internal: not settled (${out.state})`);
+}
+
+/**
+ * Sign ONCE, then drive those bytes until they settle. Invariant (council keeper-stack r1/r2 finding 1): after the signature exists, no second
+ * transaction is signed while the first could still land. A second one is signed only after the first PROVABLY expired (checkTx), and at most once
+ * per call. If the budget runs out first, TxInFlightError hands the signed bytes to the caller, which must keep settling them (settleTx) before it
+ * signs anything else for the same intent. Errors before the signature exists (the blockhash fetch) are plain errors: nothing is in flight then.
+ */
+export async function sendIxs(conn: Connection, payer: Keypair, ixs: TransactionInstruction[], cuLimit: number, signers: Keypair[] = [], opt: SendOpts = {}): Promise<string> {
+  for (let copy = 0; copy < 2; copy++) {
+    const tx = await signIxs(conn, payer, ixs, cuLimit, signers);
+    const out = await driveTx(conn, tx, opt);
+    if (out.state === "pending") throw new TxInFlightError(tx, out.why);
+    if (out.state !== "expired") return settled(out);
+  }
+  throw new Error("block height exceeded: both copies provably expired unlanded (nothing in flight)");
+}
+
+/**
+ * One settling round for a transaction a caller holds in flight (TxInFlightError.tx), for a caller that comes back every tick: the same bytes
+ * again (after a send error, or while its blockhash is known to be live), one look at the chain with the expiry proof. Never signs.
+ */
+export async function settleTx(conn: Connection, tx: SignedTx): Promise<TxOutcome> {
+  if (!tx.stopResend && (tx.sends === 0 || tx.lastSendError !== null)) await pushTx(conn, tx, false);
+  const out = await checkTx(conn, tx, true);
+  if (out.state !== "pending") return out;
+  if (out.heightKnownLive && !tx.stopResend && tx.lastSendError === null) await pushTx(conn, tx, false);
+  return { state: "pending", sig: tx.sig, why: `${out.why}${tx.lastSendError ? `; last send error: ${tx.lastSendError.slice(0, 120)}` : ""}` };
 }
