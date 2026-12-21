@@ -4,6 +4,7 @@
  * and nothing of its wrapper-specific crank path.
  *
  *   pnpm lean-keeper [--live]          default is DRY: every transaction is simulated, nothing is signed or sent
+ *                                      DRY_RUN / KEEPER_DRY_RUN / --dry-run (the shared switch, src/dry-run-switch.ts) win over --live and LEAN_LIVE=1
  *
  * Env (see src/lean/config.ts, src/lean/rpc.ts):
  *   LEAN_MANIFEST (required)  LEAN_CLUSTER  LEAN_SYMBOLS  LEAN_PRICE_SOURCE=pyth|mock  LEAN_TARGETS_FILE (mock)
@@ -20,6 +21,7 @@ import { maskSecrets } from "./lean/vendor/percolator-cli/lean/index.js";
 import { loadLeanConfig } from "./lean/config.ts";
 import { watchMarketFiles, filesSignature, reloadRefusal } from "./lean/reload.ts";
 import { LeanKeeper } from "./lean/keeper.ts";
+import { leanLiveDecision } from "./lean/live-switch.ts";
 import { assertLeanCluster, buildLeanRpc, retryTransient } from "./lean/rpc.ts";
 import { txDefaults } from "./lean/tx.ts";
 import { writeHealthSnapshot } from "./cross-cluster/health-file.ts";
@@ -31,7 +33,9 @@ const need = (name: string): string => { const v = process.env[name]?.trim(); if
 const loadKey = (p: string): Keypair => Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(p, "utf8"))));
 
 async function main() {
-  const env = process.env, live = process.argv.includes("--live") || env.LEAN_LIVE === "1";
+  const env = process.env, mode = leanLiveDecision(env, process.argv), live = mode.live;
+  for (const w of mode.warnings) log(w);
+  log(`lean keeper mode: ${mode.notice}`);
   const manifest = JSON.parse(fs.readFileSync(need("LEAN_MANIFEST"), "utf8"));
   if (env.LEAN_RELAY_FILE?.trim()) manifest.feedRelay = JSON.parse(fs.readFileSync(env.LEAN_RELAY_FILE.trim(), "utf8"));
   if (env.LEAN_RC_FILE?.trim()) manifest.riskController = JSON.parse(fs.readFileSync(env.LEAN_RC_FILE.trim(), "utf8"));
