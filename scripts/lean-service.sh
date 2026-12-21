@@ -12,7 +12,11 @@ set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE"
 : "${LEAN_STACK_MANIFEST:?}" "${LEAN_KEYPAIR:?}" "${SVC_DIR:?}"
 # mainnet-beta endpoint rule: https, or plain http only to loopback (anchored: http://localhost.example.com is NOT loopback)
-rpc_ok() { case "$1" in https://*|http://127.0.0.1|http://127.0.0.1:*|http://127.0.0.1/*|http://localhost|http://localhost:*|http://localhost/*) return 0 ;; *) return 1 ;; esac; }
+# a userinfo '@' anywhere in the authority (http://localhost:1@evil.example.com) is refused for http; https is not loopback-checked here, the keeper parses the host
+rpc_ok() { case "$1" in
+    http://*) auth=${1#http://}; auth=${auth%%/*}; auth=${auth%%\?*}; auth=${auth%%#*}; case "$auth" in *@*|*\\*) return 1 ;; esac ;;
+  esac
+  case "$1" in https://*|http://127.0.0.1|http://127.0.0.1:*|http://127.0.0.1/*|http://localhost|http://localhost:*|http://localhost/*) return 0 ;; *) return 1 ;; esac; }
 case "${LEAN_CLUSTER:-devnet}" in
   devnet) CLUSTER=devnet; LIVE_ARG=--live ;;
   mainnet|mainnet-beta) CLUSTER=mainnet-beta; LIVE_ARG=""

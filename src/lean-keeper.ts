@@ -22,13 +22,16 @@ import { loadLeanConfig } from "./lean/config.ts";
 import { watchMarketFiles, filesSignature, reloadRefusal } from "./lean/reload.ts";
 import { LeanKeeper } from "./lean/keeper.ts";
 import { assertBootCluster, buildLeanRpc, retryTransient } from "./lean/rpc.ts";
-import { assertMainnetPriceSetup, assertMainnetRun, assertManifestForCluster, loadKeypairFile, resolveLive, withHermesKey } from "./lean/mainnet-guard.ts";
+import { assertMainnetPriceSetup, assertMainnetRun, assertManifestForCluster, loadKeypairFile, resolveLive, scrubMainnetLine, withHermesKey } from "./lean/mainnet-guard.ts";
 import { txDefaults } from "./lean/tx.ts";
 import { writeHealthSnapshot } from "./cross-cluster/health-file.ts";
 import { rpcFailoverHealth } from "./rpc-failover.ts";
 
 const ts = () => new Date().toISOString();
-const log = (l: string) => console.log(`${ts()} ${maskSecrets(l)}`);
+// mainnet: every line also goes through the strict endpoint scrub (an RPC error may echo the request path with a short key in it); set once the cluster is known
+let mainnetUrls: string[] | null = null;
+const scrub = (l: string) => (mainnetUrls ? scrubMainnetLine(maskSecrets(l), mainnetUrls) : maskSecrets(l));
+const log = (l: string) => console.log(`${ts()} ${scrub(l)}`);
 const need = (name: string): string => { const v = process.env[name]?.trim(); if (!v) { console.error(`${name} is required`); process.exit(2); } return v; };
 
 async function main() {
@@ -44,6 +47,7 @@ async function main() {
   const { live, ignoredLiveEnv } = resolveLive(cfg0.cluster, process.argv.slice(2), env0);
   if (ignoredLiveEnv) log("WARNING LEAN_LIVE=1 is ignored on mainnet: the keeper signs only with the --live argument (staying DRY)");
   // the guards run before the RPC is built and before any key file is read; a mainnet run is explicit, complete and DRY unless --live
+  if (cfg0.cluster === "mainnet") mainnetUrls = [process.env.LEAN_RPC_URL ?? "", ...(process.env.LEAN_RPC_FALLBACKS ?? "").split(",").map((u) => u.trim())].filter((u) => u && u !== "off" && u !== "none");
   assertMainnetRun(cfg0.cluster, process.env, live);
   const check = assertManifestForCluster(cfg0.cluster, manifest, "LEAN_MANIFEST");
   if (process.env.LEAN_STACK_MANIFEST?.trim()) assertManifestForCluster(cfg0.cluster, JSON.parse(fs.readFileSync(process.env.LEAN_STACK_MANIFEST.trim(), "utf8")), "LEAN_STACK_MANIFEST");
@@ -92,4 +96,4 @@ async function main() {
   try { await keeper.run(ac.signal); } finally { watcher?.stop(); clearInterval(statsTimer); if (timer) clearInterval(timer); if (hf) await writeHealthSnapshot(healthJson, hf, "lean-keeper"); }
   log("stopped");
 }
-main().then(() => process.exit(0)).catch((e) => { console.error(`${ts()} FATAL ${maskSecrets(String((e as Error)?.message ?? e)).slice(0, 600)}`); process.exit(1); });
+main().then(() => process.exit(0)).catch((e) => { console.error(`${ts()} FATAL ${scrub(String((e as Error)?.message ?? e)).slice(0, 600)}`); process.exit(1); });

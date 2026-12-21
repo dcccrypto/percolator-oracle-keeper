@@ -71,11 +71,11 @@ test("F1 service: CHECK_ONLY reports the effective mode (mainnet: dry whatever L
 });
 
 // ---------------------------------------------------------------- F1: the keeper entry itself (the real process against a fake node)
-async function fakeNode(genesis: string): Promise<{ url: string; methods: string[]; close: () => void }> {
+async function fakeNode(genesis: string, echo = false): Promise<{ url: string; methods: string[]; close: () => void }> {
   const methods: string[] = [];
   const srv = http.createServer((req, res) => {
     let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => {
-      const one = (r: any) => { methods.push(r.method); return r.method === "getGenesisHash" ? { jsonrpc: "2.0", id: r.id, result: genesis } : r.method === "getSlot" ? { jsonrpc: "2.0", id: r.id, result: 1000 } : { jsonrpc: "2.0", id: r.id, error: { code: -32000, message: "fake node" } }; };
+      const one = (r: any) => { methods.push(r.method); return r.method === "getGenesisHash" ? { jsonrpc: "2.0", id: r.id, result: genesis } : r.method === "getSlot" ? { jsonrpc: "2.0", id: r.id, result: 1000 } : { jsonrpc: "2.0", id: r.id, error: { code: -32000, message: "fake node" + (echo ? ` for ${req.url}` : "") } }; };
       const q = JSON.parse(b || "{}");
       res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(Array.isArray(q) ? q.map(one) : one(q)));
     });
@@ -150,6 +150,33 @@ test("F2 key file (macOS): chmod 600 plus an `everyone allow read` ACL is refuse
   assert.doesNotThrow(() => guard.loadKeypairFile(p, { cluster: "mainnet", what: "LEAN_KEYPAIR" }));
 });
 
+test("N1 key file (macOS): a symlink to a 0600 + ACL file is refused on mainnet (the probe runs on the resolved target); same for HERMES_KEY_FILE", { skip: process.platform !== "darwin" }, () => {
+  const p = keyFile(); const link = path.join(tmp(), "link.json"); fs.symlinkSync(p, link);
+  assert.equal(spawnSync("/bin/chmod", ["+a", "everyone allow read", p]).status, 0);
+  assert.throws(() => guard.loadKeypairFile(link, { cluster: "mainnet", what: "LEAN_KEYPAIR" }), /extended ACL/);
+  assert.throws(() => guard.withHermesKey({ HERMES_KEY_FILE: link }, "mainnet"), /extended ACL/);
+  // symlink chain and a symlinked parent directory
+  const l2 = path.join(tmp(), "l2.json"); fs.symlinkSync(link, l2);
+  assert.throws(() => guard.loadKeypairFile(l2, { cluster: "mainnet", what: "LEAN_KEYPAIR" }), /extended ACL/);
+  spawnSync("/bin/chmod", ["-N", p]);
+  assert.doesNotThrow(() => guard.loadKeypairFile(link, { cluster: "mainnet", what: "LEAN_KEYPAIR" })); // a clean symlinked 0600 key still loads
+});
+test("N1 key file (macOS): a relative path starting with '-' is not read as an ls option (it is resolved first)", { skip: process.platform !== "darwin" }, () => {
+  const d = tmp(); const old = process.cwd();
+  fs.writeFileSync(path.join(d, "-1"), JSON.stringify([...Keypair.generate().secretKey]), { mode: 0o600 });
+  assert.equal(spawnSync("/bin/chmod", ["+a", "everyone allow read", path.join(d, "-1")]).status, 0);
+  try { process.chdir(d); assert.throws(() => guard.loadKeypairFile("-1", { cluster: "mainnet", what: "LEAN_KEYPAIR" }), /extended ACL/); } finally { process.chdir(old); }
+});
+test("N1 key file: the checks and the read act on the resolved target (a symlink to a 0644 file is refused; a dangling link is refused)", () => {
+  const p = keyFile(0o644), link = path.join(tmp(), "l.json"); fs.symlinkSync(p, link);
+  assert.throws(() => guard.loadKeypairFile(link, { cluster: "mainnet", what: "LEAN_KEYPAIR", acl: () => false } as any), /mode 644/);
+  assert.throws(() => guard.loadKeypairFile(path.join(tmp(), "nope.json"), { cluster: "mainnet", what: "LEAN_KEYPAIR" }), /cannot read/);
+  const seen: string[] = [];
+  const good = keyFile(), gl = path.join(tmp(), "g.json"); fs.symlinkSync(good, gl);
+  guard.loadKeypairFile(gl, { cluster: "mainnet", what: "LEAN_KEYPAIR", acl: (q: string) => { seen.push(q); return false; } } as any);
+  assert.equal(seen[0], fs.realpathSync(good), "the ACL probe gets the realpath");
+});
+
 // ---------------------------------------------------------------- F4: https rule
 test("F4 service: mainnet-beta primary must be https or a real loopback host (anchored patterns)", () => {
   for (const u of ["http://localhost.example.com/", "http://localhost.example.com:8899", "http://127.0.0.1.example.com", "http://localhostevil.com", "http://127.0.0.1evil.com", "http://plain.example.com"]) {
@@ -173,6 +200,16 @@ test("F4 service: the https rule covers every fallback (LEAN_RPC_FALLBACKS and L
   assert.match(checkOnly({ ...MAIN, LEAN_RPC_FALLBACK_FILE: f }).out, /fallbacks=1/);
   // devnet is unchanged: its fallbacks keep the keeper's own rule
   assert.match(checkOnly({ LEAN_CLUSTER: "devnet" }).out, /cluster=devnet mode=live price=pyth fallbacks=1/);
+});
+test("N3 service: a userinfo '@' in an http url is refused for the primary and every fallback; exact loopback hosts still pass", () => {
+  for (const u of ["http://localhost:1@evil.example.com/", "http://127.0.0.1:80@evil.example.com/k", "http://localhost@evil.example.com", "http://127.0.0.1:8899@evil.invalid", "http://user:pw@localhost/", "http://localhost\\@evil.example.com"]) {
+    const a = checkOnly({ ...MAIN, LEAN_RPC_URL: u }); assert.equal(a.code, 2, `primary ${u}: ${a.out}`);
+    const b = checkOnly({ ...MAIN, LEAN_RPC_FALLBACKS: `https://a.invalid,${u}` }); assert.equal(b.code, 2, `fallback ${u}: ${b.out}`);
+    const f = path.join(tmp(), "fb.txt"); fs.writeFileSync(f, `${u}\n`, { mode: 0o600 });
+    assert.equal(checkOnly({ ...MAIN, LEAN_RPC_FALLBACK_FILE: f }).code, 2, `file ${u}`);
+  }
+  assert.equal(checkOnly({ ...MAIN, LEAN_RPC_URL: "http://127.0.0.1:8899/p@th" }).code, 0, "an @ in the path is not userinfo");
+  assert.equal(checkOnly({ ...MAIN, LEAN_RPC_URL: "http://localhost:8899/?a=b@c" }).code, 0, "an @ in the query is not userinfo");
 });
 const okFetch = async () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: GENESIS_HASH.mainnet }), { status: 200, headers: { "content-type": "application/json" } });
 test("F4 buildLeanRpc: mainnet refuses a plain-http primary or fallback (loopback http allowed); devnet unchanged", async () => {
@@ -213,6 +250,34 @@ test("F5 rpc-failover on mainnet (strictRedact): DOWN / REFUSED lines and error 
   const f2 = new RpcFailover({ cluster: "mainnet", urls: [`https://rpc.invalid/v2/${TOKEN}`], base: (async () => { throw new Error("boom"); }) as any, log: (l) => l2.push(l), backoffBaseMs: 1, sleep: async () => {} });
   await assert.rejects(() => f2.fetch(`https://rpc.invalid/v2/${TOKEN}`, { method: "POST", body: "{}" }) as any);
   assert.ok(l2.join("\n").includes(`/v2/${TOKEN}`), "non-strict keeps short path segments (existing behaviour)");
+});
+test("N2 buildLeanRpc on mainnet turns strict redaction on for the failover itself: DOWN lines and snapshot labels hold no short path token", async () => {
+  const lines: string[] = [];
+  const url = `https://rpc.invalid/v2/${TOKEN}`;
+  const r = await buildLeanRpc({ cluster: "mainnet", primary: url, env: { LEAN_RPC_FALLBACKS: "off", LEAN_RPC_PACE: "0", LEAN_RPC_KEEPALIVE: "0" }, base: (async () => { throw new Error(`connect ECONNREFUSED ${url}`); }) as any, log: (l) => lines.push(l) });
+  await assert.rejects(() => r.failover!.fetch(url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getSlot" }) }) as any);
+  const all = lines.join("\n");
+  assert.match(all, /DOWN|ECONNREFUSED|REFUSED/, all);
+  assert.ok(!all.includes(TOKEN), all);
+  assert.ok(!JSON.stringify(r.failover!.snapshot()).includes(TOKEN));
+});
+test("N4 mainnet log scrub: an RPC error that echoes the request path / query / password of a known endpoint is cut out of the line", () => {
+  const urls = [`https://rpc.invalid/v2/${TOKEN}?k=${TOKEN}z`, `https://u:pw0rdSecret@fb.invalid/${TOKEN}y`];
+  const line = `failed to get info: fake node for /v2/${TOKEN} and ?k=${TOKEN}z and /${TOKEN}y pw0rdSecret`;
+  const out = g.scrubMainnetLine(line, urls);
+  for (const bad of [TOKEN, "pw0rdSecret"]) assert.ok(!out.includes(bad), out);
+  assert.match(g.scrubMainnetLine(`x https://rpc.invalid/v2/${TOKEN}`, urls), /https:\/\/rpc\.invalid\/\*\*\*/);
+});
+test("N4 keeper (real process): mainnet FATAL / log lines do not carry a short path token echoed in an RPC error", async () => {
+  const d = tmp();
+  const mf = path.join(d, "m.json"); fs.writeFileSync(mf, JSON.stringify({ ...structuredClone(FIX), cluster: "mainnet-beta", genesisHash: GENESIS_HASH.mainnet }));
+  const key = path.join(d, "k.json"); fs.writeFileSync(key, JSON.stringify([...Keypair.generate().secretKey]), { mode: 0o600 }); fs.chmodSync(key, 0o600);
+  const hk = path.join(d, "h.key"); fs.writeFileSync(hk, "k\n", { mode: 0o600 });
+  const n = await fakeNode(GENESIS_HASH.mainnet, true);
+  const r = await runKeeper({ LEAN_MANIFEST: mf, LEAN_CLUSTER: "mainnet-beta", CONFIRM_MAINNET: "yes", HERMES_KEY_FILE: hk, LEAN_RPC_URL: `${n.url}/v2/${TOKEN}`, LEAN_RPC_FALLBACKS: "off", LEAN_KEYPAIR: key, LEAN_RPC_PACE: "0" });
+  n.close();
+  assert.match(r.out, /DRY on mainnet|FATAL/, r.out);
+  assert.ok(!r.out.includes(TOKEN), r.out);
 });
 test("F5 lean-discover masking: on mainnet origin + /*** for every url, api-key values always", () => {
   const t = `DISCOVER FAILED on all 1 endpoint(s): fetch failed https://rpc.invalid/v2/${TOKEN}?api-key=abc123 and https://b.invalid/${TOKEN}`;

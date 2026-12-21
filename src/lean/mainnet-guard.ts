@@ -13,7 +13,7 @@
 import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { Keypair } from "@solana/web3.js";
-import { GENESIS_HASH } from "../rpc-failover.ts";
+import { GENESIS_HASH, redactText } from "../rpc-failover.ts";
 import type { LeanCluster } from "./config.ts";
 
 export const isUnsetValue = (v: unknown): boolean => v === "UNSET" || (typeof v === "string" && /^<[^>]*>$/.test(v));
@@ -104,7 +104,8 @@ export function lsShowsAcl(out: string): boolean {
   const lines = out.split("\n");
   return /^\S+\+(\s|$)/.test(lines[0] ?? "") || lines.slice(1).some((l) => /^\s*\d+:\s/.test(l));
 }
-function darwinHasAcl(p: string): boolean { return lsShowsAcl(execFileSync("/bin/ls", ["-led", p], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); }
+/** `p` is an absolute realpath here (readSecretFile resolves it first); `--` keeps even an odd name from being read as an option */
+function darwinHasAcl(p: string): boolean { return lsShowsAcl(execFileSync("/bin/ls", ["-led", "--", p], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); }
 
 /** url masking for logs: `api-key=` values and long path tokens always; `strict` (mainnet) keeps only origin + `/***` for every url */
 export function maskUrls(t: string, strict = false): string {
@@ -131,7 +132,18 @@ export function assertMainnetPriceSetup(cluster: LeanCluster, env: Readonly<Reco
   if (!hasKey && !customUrl) throw new Error("mainnet needs a Hermes credential: HERMES_KEY_FILE (a 0600 file with the key) or PYTH_KEY, or HERMES_URL of your own / a provider's Hermes (the public hermes.pyth.network answers 401 without a key)");
 }
 
-export type FsLike = Pick<typeof fs, "statSync" | "readFileSync">;
+export type FsLike = Pick<typeof fs, "statSync" | "readFileSync"> & { realpathSync?: (p: string) => string };
+
+/** mainnet log line: urls keep origin + /***, and any bare path / query / password of a known endpoint (an RPC error that echoes the request path) is cut out too */
+export function scrubMainnetLine(line: string, knownUrls: readonly string[]): string {
+  let out = redactText(line, knownUrls, true);
+  for (const raw of knownUrls) {
+    let u: URL; try { u = new URL(raw); } catch { continue; }
+    for (const frag of [u.pathname, u.search, u.password, u.username]) if (frag.length > 1 && frag !== "/") out = out.split(frag).join("***");
+    for (const seg of u.pathname.split("/")) if (seg.length >= 4) out = out.split(seg).join("***");
+  }
+  return out;
+}
 
 /**
  * read a secret file: on mainnet it must be owned by the current user, not readable by group / others (0600 or tighter) and (macOS) carry no extended ACL; elsewhere a problem only warns.
@@ -139,6 +151,11 @@ export type FsLike = Pick<typeof fs, "statSync" | "readFileSync">;
  */
 export function readSecretFile(path: string, o: { cluster: LeanCluster; what: string; warn?: (l: string) => void; fsx?: FsLike; acl?: (p: string) => boolean }): string {
   const x = o.fsx ?? fs;
+  // resolve symlinks (and any relative / option-like name) FIRST: owner, mode, ACL probe and the read all act on the same absolute target
+  const shown = path;
+  let rp = path;
+  if (x.realpathSync || !o.fsx) { try { rp = (x.realpathSync ?? fs.realpathSync)(path); } catch { throw new Error(`${o.what}: cannot read ${shown}`); } }
+  path = rp;
   let st: fs.Stats;
   try { st = x.statSync(path); } catch { throw new Error(`${o.what}: cannot read ${path}`); }
   if (!st.isFile()) throw new Error(`${o.what}: ${path} is not a regular file`);
