@@ -196,7 +196,7 @@ const ask = <T>(f: () => Promise<T>): Promise<T | null> => Promise.resolve().the
 const statusOf = (conn: Connection, sig: string) => ask(() => conn.getSignatureStatuses([sig], { searchTransactionHistory: true }) as Promise<StatusReply>);
 
 /**
- * One look at the chain. confirmed / failed from a status; expired only when ALL of: a confirmed bank (getEpochInfo: one node, one answer)
+ * One look at the chain. confirmed from a confirmed/finalized status; failed only from a FINALIZED error status (or any error status once the blockhash is provably expired); expired only when ALL of: a confirmed bank (getEpochInfo: one node, one answer)
  * is past lastValid + EXPIRY_MARGIN, then a SUCCESSFUL history lookup whose own context slot is at or after that bank's slot does not know the
  * signature (so the node that answered "unknown" had seen every block in which the transaction could have landed). Anything else is pending.
  * `heightKnownLive` tells the caller that the blockhash is still valid (re-sending can help).
@@ -204,14 +204,18 @@ const statusOf = (conn: Connection, sig: string) => ask(() => conn.getSignatureS
 export async function checkTx(conn: Connection, tx: SignedTx, proveExpiry: boolean): Promise<TxOutcome & { heightKnownLive?: boolean }> {
   const r = await statusOf(conn, tx.sig);
   const st = r?.value?.[0];
-  if (st?.err) return { state: "failed", sig: tx.sig, err: JSON.stringify(st.err) };
-  if (isConfirmed(st)) return { state: "confirmed", sig: tx.sig };
-  if (!proveExpiry) return { state: "pending", sig: tx.sig, why: r ? (st ? `status ${st.confirmationStatus ?? "processed"}` : "not seen yet") : "status lookup failed" };
+  // a failure is final only when FINALIZED: a block at processed/confirmed that carries the error can be dropped with its fork, and the same bytes
+  // can then land elsewhere while their blockhash lives (council r3 F1). Until finalized, or until the blockhash provably expired (below), it is pending.
+  if (st?.err && st.confirmationStatus === "finalized") return { state: "failed", sig: tx.sig, err: JSON.stringify(st.err) };
+  if (!st?.err && isConfirmed(st)) return { state: "confirmed", sig: tx.sig };
+  const seen = (x: { err?: unknown; confirmationStatus?: string | null }) => `${x.err ? "failed at " : "status "}${x.confirmationStatus ?? "processed"}${x.err ? " (not final)" : ""}`;
+  if (!proveExpiry) return { state: "pending", sig: tx.sig, why: r ? (st ? seen(st) : "not seen yet") : "status lookup failed" };
   const ei = await ask(() => conn.getEpochInfo("confirmed"));
   if (!ei || typeof ei.blockHeight !== "number" || typeof ei.absoluteSlot !== "number") return { state: "pending", sig: tx.sig, why: "block height unknown" };
-  if (ei.blockHeight <= tx.lastValid + EXPIRY_MARGIN) return { state: "pending", sig: tx.sig, why: st ? `status ${st.confirmationStatus ?? "processed"}` : "not seen yet", heightKnownLive: ei.blockHeight <= tx.lastValid };
+  if (ei.blockHeight <= tx.lastValid + EXPIRY_MARGIN) return { state: "pending", sig: tx.sig, why: st ? seen(st) : "not seen yet", heightKnownLive: ei.blockHeight <= tx.lastValid };
   const h = await statusOf(conn, tx.sig);
   const hs = h?.value?.[0];
+  // past expiry no node can include these bytes again: a failure seen now is final at any commitment (its block stays, or it is dropped and can never land)
   if (hs?.err) return { state: "failed", sig: tx.sig, err: JSON.stringify(hs.err) };
   if (isConfirmed(hs)) return { state: "confirmed", sig: tx.sig };
   if (!h || !Array.isArray(h.value)) return { state: "pending", sig: tx.sig, why: "history lookup failed after expiry" };

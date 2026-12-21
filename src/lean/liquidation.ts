@@ -93,6 +93,18 @@ interface Snapshot { targets: { symbol: string; key: PublicKey }[]; slot: bigint
 
 /** immediate extra simulation attempts after an infrastructure error, then the fixed delay before the next tick tries again */
 const SIM_RETRIES = 2, TRANSIENT_RETRY_MS = 2_000;
+/**
+ * The restart journal of a keeper process: LEAN_INFLIGHT_FILE, else next to the health file (<health>.inflight.json, one per role process).
+ * LIVE without either is refused (council r3 F2: after a crash the keeper would forget a signed, possibly landing transaction and sign the leg again).
+ * DRY signs nothing and needs none ("").
+ */
+export function inflightJournalFile(env: Readonly<Record<string, string | undefined>>, live: boolean): string {
+  const f = env.LEAN_INFLIGHT_FILE?.trim() || (env.LEAN_HEALTH_FILE?.trim() ? env.LEAN_HEALTH_FILE.trim().replace(/(\.json)?$/, ".inflight.json") : "");
+  if (live && !f) throw new Error("refusing to run LIVE without an in-flight journal: set LEAN_INFLIGHT_FILE or LEAN_HEALTH_FILE (the service script sets LEAN_HEALTH_FILE); without it a restart forgets unsettled liquidations");
+  return live ? f : "";
+}
+/** the restart journal could not record a signed transaction before its first send: the send is refused (nothing in flight) */
+export class JournalWriteError extends Error { constructor(m: string) { super(m); this.name = "JournalWriteError"; } }
 const U = (x: bigint) => `${x < 0n ? "-" : ""}${(x < 0n ? -x : x) / 1_000_000n}.${((x < 0n ? -x : x) % 1_000_000n).toString().padStart(6, "0")}`;
 const sideName = (s: number) => (s === SIDE.LONG ? "long" : s === SIDE.SHORT ? "short" : "flat");
 const short = (k: string) => `${k.slice(0, 6)}…`;
@@ -192,6 +204,7 @@ export class LeanLiquidator {
     this.vault = { dex, mint: dexState.quoteMint, vault: deriveDexVault(P, dex)[0], tokenProgram: mintInfo.owner };
     this.feeAta = getAssociatedTokenAddressSync(dexState.quoteMint, this.o.payer.publicKey, false, mintInfo.owner);
     this.restoreJournal();
+    if (this.o.live && !this.o.inflightFile) this.sayOnce("no-journal", "WARNING live liquidator WITHOUT an in-flight journal (inflightFile): a restart would forget unsettled liquidations; the lean-keeper entry point refuses this", 3_600_000);
     this.ataReady = (await conn.getAccountInfo(this.feeAta, "confirmed")) !== null;
     if (!this.ataReady && this.o.live) {
       const ix = createAssociatedTokenAccountIdempotentInstruction(this.o.payer.publicKey, this.feeAta, this.o.payer.publicKey, dexState.quoteMint, mintInfo.owner);
@@ -367,6 +380,7 @@ export class LeanLiquidator {
         return null;
       }
       this.doneSigning([key]);
+      if (err instanceof JournalWriteError) { this.failTransient(key, "journal not writable"); this.log(`NOT SENT ${plan}: ${err.message.slice(0, 300)}`); return null; }
       if (isTransientInfraError(err)) {
         // sendIxs already retried the transport itself; nothing says the instructions are wrong
         this.failTransient(key, errLabel(err));
@@ -422,17 +436,24 @@ export class LeanLiquidator {
     this.writeJournal();
   }
 
-  private recordSigned(f: InFlight): void { for (const k of f.keys) this.signing.set(k, f); this.writeJournal(); }
+  /** before the FIRST send of a signed transaction: it must be in the restart journal, or it is not sent (council r3 F2): a throw here aborts sendIxs with nothing in flight */
+  private recordSigned(f: InFlight): void {
+    for (const k of f.keys) this.signing.set(k, f);
+    if (this.writeJournal()) return;
+    for (const k of f.keys) if (this.signing.get(k) === f) this.signing.delete(k);
+    throw new JournalWriteError(`NOT SENT: the in-flight journal ${this.o.inflightFile} could not be written (${this.journalError}); ${f.tx.sig} was signed but never sent, so nothing is in flight`);
+  }
   private doneSigning(keys: string[]): void { let ch = false; for (const k of keys) ch = this.signing.delete(k) || ch; if (ch) this.writeJournal(); }
 
-  /** the restart journal: every signed transaction whose outcome is unknown (in flight, or inside a running send). Atomic rewrite; a failure is an ALARM, never a stop. */
-  private writeJournal(): void {
-    const file = this.o.inflightFile; if (!file) return;
+  /** the restart journal: every signed transaction whose outcome is unknown (in flight, or inside a running send). Atomic rewrite. Returns false on a failed
+   * write (and ALARMs): recordSigned then refuses the send; a failed rewrite after a settle only leaves stale entries, which a restart settles. */
+  private writeJournal(): boolean {
+    const file = this.o.inflightFile; if (!file) return true;
     const all = [...new Set([...this.inflight.values(), ...this.signing.values()])];
     const body = JSON.stringify({ v: 1, payer: this.o.payer.publicKey.toBase58(), percolator: this.o.percolator.toBase58(),
       entries: all.map((f) => ({ keys: f.keys, kind: f.kind, plan: f.plan, mode: f.mode, liqPfl: f.liqPfl, market: f.market, sinceMs: f.sinceMs, sig: f.tx.sig, raw: f.tx.raw.toString("base64"), blockhash: f.tx.blockhash, lastValid: f.tx.lastValid })) });
-    try { const tmp = `${file}.tmp`; fs.writeFileSync(tmp, body, { mode: 0o600 }); fs.renameSync(tmp, file); this.journalError = null; }
-    catch (e) { this.journalError = errText(e).slice(0, 160); this.sayOnce("journal", `ALARM could not write the in-flight journal ${file}: ${this.journalError} (a restart now would forget unsettled transactions)`, 60_000); }
+    try { const tmp = `${file}.tmp`; fs.writeFileSync(tmp, body, { mode: 0o600 }); fs.renameSync(tmp, file); this.journalError = null; return true; }
+    catch (e) { this.journalError = errText(e).slice(0, 160); this.sayOnce("journal", `ALARM could not write the in-flight journal ${file}: ${this.journalError} (nothing new is sent until it can be written)`, 60_000); return false; }
   }
 
   /** read the restart journal (init): its transactions are settled before anything new is signed for their legs. Entries of another payer / program are ignored. */
@@ -499,6 +520,7 @@ export class LeanLiquidator {
             continue;
           }
           this.doneSigning(batch.map((b) => `ref:${b.eval.portfolio}:${b.eval.legIndex}`));
+          if (err instanceof JournalWriteError) { for (const b of batch) this.failTransient(`ref:${b.eval.portfolio}:${b.eval.legIndex}`, "journal not writable"); this.log(`NOT SENT REFRESH ${desc(batch)}: ${err.message.slice(0, 300)}`); return; }
           const transient = isTransientInfraError(err);
           for (const b of batch) { if (transient) this.failTransient(`ref:${b.eval.portfolio}:${b.eval.legIndex}`, errLabel(err)); else this.fail(`ref:${b.eval.portfolio}:${b.eval.legIndex}`, errLabel(err)); }
           if (!transient) this.stats.refreshFailed += batch.length;
