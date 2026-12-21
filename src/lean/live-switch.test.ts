@@ -12,9 +12,10 @@ const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(HERE
 const SERVICE = path.join(ROOT, "scripts/lean-service.sh");
 const CLEAN = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "/tmp" };
 
-/** run the REAL entry point up to its first lines: it fails on the missing manifest right after the mode decision, before any network */
+/** run the REAL entry point up to its first lines: it reads the fixture manifest (the cluster is needed for the mainnet guards), logs the mode decision, then fails on the missing LEAN_RPC_URL before any network */
+const FIXTURE_MANIFEST = path.join(HERE, "__fixtures__/local-opened.json");
 function entry(args: string[], env: Record<string, string>) {
-  const r = spawnSync(process.execPath, ["--import", "tsx/esm", path.join(ROOT, "src/lean-keeper.ts"), ...args], { cwd: ROOT, env: { ...CLEAN, ...env }, encoding: "utf8", timeout: 30_000 });
+  const r = spawnSync(process.execPath, ["--import", "tsx/esm", path.join(ROOT, "src/lean-keeper.ts"), ...args], { cwd: ROOT, env: { ...CLEAN, LEAN_MANIFEST: FIXTURE_MANIFEST, ...env }, encoding: "utf8", timeout: 30_000 });
   return `${r.stdout}\n${r.stderr}`;
 }
 test("lean-keeper entry: --live with DRY_RUN=true / KEEPER_DRY_RUN=1 / an unrecognised value is DRY and says so", () => {
