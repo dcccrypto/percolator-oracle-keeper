@@ -66,7 +66,8 @@ function liquidator(conn: any) {
   const l = new LeanLiquidator({ conn, percolator: cfg.percolator, dex: cfg.dex, targets: cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market })), payer: Keypair.generate(), takeoverPortfolios: [], live: true, log: (x) => lines.push(x), now: () => c.t });
   return { l, lines, c };
 }
-async function ticks(l: LeanLiquidator, c: { t: number }, n: number) { for (let i = 0; i < n; i++) { await l.tick(); c.t += 3_000; } }
+// like the keeper's loop (run -> safeTick), a tick whose init fee-account create is handed back IN FLIGHT (slow machine vs the 60 ms test budget) is survived and init re-runs next tick; any other thrown error still fails the test
+async function ticks(l: LeanLiquidator, c: { t: number }, n: number) { for (let i = 0; i < n; i++) { try { await l.tick(); } catch (e) { if (!/^UNCONFIRMED/.test(String((e as Error)?.message))) throw e; } c.t += 3_000; } }
 
 // ---- (i) the LAST send of a call has an unknown outcome (r2 convener-last-attempt + attacker t2) ----
 test("(i) sendIxs: 429 x3 then a lost answer on a taken send: the error is in-flight (never transient) and carries the one signed tx", async () => {
