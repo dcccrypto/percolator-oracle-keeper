@@ -126,11 +126,11 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
   // LIQ_PORTFOLIOS: comma list of takeover portfolios. One takeover portfolio has 8 leg slots and a taken-over slice is never unloaded by this keeper, so after 8 takeovers it is full
   // ("takeover impossible: the takeover portfolio has no free leg slot"); a keeper that serves N markets needs enough portfolios for the takeovers it may have to hold (the liquidator picks one with a free slot).
   const liqList = (env.LIQ_PORTFOLIOS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-  if (liqList.length > MAX_TAKEOVER_PORTFOLIOS) throw new Error(`LIQ_PORTFOLIOS names ${liqList.length} portfolios, at most ${MAX_TAKEOVER_PORTFOLIOS} (one getMultipleAccounts of them is read every tick)`);
   const liqEnv = [env.LIQ_PORTFOLIO, env.LIQ_PORTFOLIO_LONG, env.LIQ_PORTFOLIO_SHORT, ...liqList].filter((x): x is string => !!x && x.trim() !== "");
   const lp = manifest.liquidator?.portfolios ?? {};
   const liqMani = [lp.shared, lp.long, lp.short].filter((x): x is string => typeof x === "string" && x.length > 0);
-  const takeoverPortfolios = [...new Set(liqEnv.length ? liqEnv : liqMani)].map((k) => pk(k, "takeover portfolio"));
+  const takeoverPortfolios = [...new Set((liqEnv.length ? liqEnv : liqMani).map((x) => x.trim()))].map((k) => pk(k, "takeover portfolio"));
+  if (takeoverPortfolios.length > MAX_TAKEOVER_PORTFOLIOS) throw new Error(`${takeoverPortfolios.length} takeover portfolios configured, at most ${MAX_TAKEOVER_PORTFOLIOS} (all are read every tick)`);
   const modeRaw = (env.LEAN_LIQ_MODE ?? (takeoverPortfolios.length ? "takeover" : "bankrupt-only")).trim().toLowerCase();
   if (modeRaw !== "takeover" && modeRaw !== "bankrupt-only") throw new Error(`LEAN_LIQ_MODE must be takeover | bankrupt-only, got "${modeRaw}"`);
   if (modeRaw === "takeover" && !takeoverPortfolios.length) throw new Error("LEAN_LIQ_MODE=takeover needs a takeover portfolio (manifest liquidator.portfolios or LIQ_PORTFOLIO)");
