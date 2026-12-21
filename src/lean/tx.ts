@@ -121,6 +121,12 @@ export const txDefaults = { pollMs: 400 };
 
 export interface SendOpts { pollMs?: number; maxAttempts?: number; expiredProcessedChecks?: number; backoffMs?: number; settleChecks?: number }
 
+/** A send that failed in a way that says the node may HAVE accepted the transaction (the request or its answer was lost): a timeout, a reset, a hang-up. Not an answer from the node. */
+const SEND_OUTCOME_UNKNOWN = /fetch failed|ETIMEDOUT|ECONNRESET|ECONNABORTED|EPIPE|socket hang up|UND_ERR\w*|aborted|timed? ?out/i;
+/** A send the node (or its gateway) ANSWERED with a refusal: it did not take the transaction, so another copy cannot duplicate it. */
+const SEND_REFUSED = /\b429\b|Too Many Requests|\b50[234]\b|BlockhashNotFound|Blockhash not found|simulation failed|Service Unavailable|Bad Gateway|node is (unhealthy|behind)/i;
+export function sendMayHaveLanded(e: unknown): boolean { const t = typeof e === "string" ? e : errText(e); return SEND_OUTCOME_UNKNOWN.test(t) && !SEND_REFUSED.test(t); }
+
 /**
  * A transaction that may have landed (it was handed to sendRawTransaction, whether or not the call returned) is settled before another one is built:
  * returns its signature once confirmed, throws "transaction failed" if it landed with an error, returns null only once its blockhash has PROVABLY expired
@@ -158,7 +164,9 @@ export async function sendIxs(conn: Connection, payer: Keypair, ixs: Transaction
       const raw = tx.serialize();
       // from here the transaction may land, even if sendRawTransaction throws (a timeout after the node accepted it): remember it so no second copy is signed before this one is settled
       inflight = { sig: bs58.encode(tx.signature!), lastValid: lastValidBlockHeight };
-      const sig = await conn.sendRawTransaction(raw, { preflightCommitment: "confirmed", maxRetries: 0 });
+      let sig: string;
+      try { sig = await conn.sendRawTransaction(raw, { preflightCommitment: "confirmed", maxRetries: 0 }); }
+      catch (e) { if (!sendMayHaveLanded(e)) inflight = null; throw e; } // the node answered with a refusal: nothing is in flight
       let expiredProcessed = 0, lookupFails = 0;
       for (let i = 0; ; i++) {
         await sleep(opt.pollMs ?? txDefaults.pollMs);

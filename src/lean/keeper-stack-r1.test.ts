@@ -116,3 +116,17 @@ test("R6 a history lookup that throws after the blockhash expired keeps polling 
   const sig = await sendIxs(f.conn, Keypair.generate(), [ix], 200_000, [], { pollMs: 1, backoffMs: 1 });
   assert.equal(raws.length, 1); assert.equal(sig, "s");
 });
+
+// R7: a send the node REFUSED (429 / 5xx gateway / preflight failure) never reached the leader: the next copy goes out at once, without waiting for an expiry that cannot matter
+test("R7 a refused send (HTTP 429, 503, BlockhashNotFound preflight) is retried at once with a new copy, no settling wait", async () => {
+  for (const refusal of ["429 Too Many Requests: slow down", "503 Service Unavailable", "failed to send transaction: Transaction simulation failed: Blockhash not found"]) {
+    const f = fakeConn(BANK); const raws: Buffer[] = []; let statusCalls = 0;
+    f.conn.sendRawTransaction = async (raw: Buffer) => { raws.push(raw); if (raws.length === 1) throw new Error(refusal); return "s"; };
+    const ok = f.conn.getSignatureStatuses; f.conn.getSignatureStatuses = async (...a: any[]) => { statusCalls++; return ok(...a); };
+    const ix = { programId: new PublicKey(BANK.percolator), keys: [], data: Buffer.from([IX.Liquidate, 0]) } as any;
+    const t0 = Date.now();
+    await sendIxs(f.conn, Keypair.generate(), [ix], 200_000, [], { pollMs: 1, backoffMs: 1 });
+    assert.equal(raws.length, 2, refusal); assert.equal(statusCalls, 1, `${refusal}: only the confirmation poll of the second copy asks for a status`);
+    assert.ok(Date.now() - t0 < 2_000);
+  }
+});
