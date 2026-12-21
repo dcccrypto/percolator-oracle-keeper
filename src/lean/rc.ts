@@ -36,6 +36,13 @@ const defaultLive = (data: Buffer, market: PublicKey): { mag: bigint; long: bool
   return l ? { mag: l.rawBasis, long: l.sideName === "long" } : { mag: 0n, long: false };
 };
 
+/** one entry per market name and per cfg: a duplicate would be ticked twice at the same time under concurrency > 1 (both workers read lastCrank before either writes it); the first one wins */
+function uniqueMarkets(ms: readonly RcMarketCfg[]): RcMarketCfg[] {
+  const names = new Set<string>(), cfgs = new Set<string>(), out: RcMarketCfg[] = [];
+  for (const m of ms) { const c = m.cfg.toBase58(); if (names.has(m.name) || cfgs.has(c)) continue; names.add(m.name); cfgs.add(c); out.push(m); }
+  return out;
+}
+
 export class RiskControllerKeeper {
   readonly stats: RcStats = { ticks: 0, tickErrors: 0, consecutiveErrors: 0, cranks: 0, drains: 0, drainNoops: 0, syncs: 0, failed: 0, lastOkMs: null };
   readonly alarms = new Map<string, string>();
@@ -48,15 +55,15 @@ export class RiskControllerKeeper {
   private readonly cfgCache = new Map<string, { cfg: PublicKey; c: ReturnType<typeof parseRiskCfg>; atMs: number }>();
   private nonce = 0;
 
-  constructor(o: RcOptions) { this.o = o; this.markets = [...o.markets]; this.log = o.log ?? ((l) => console.log(l)); this.now = o.now ?? Date.now; }
+  constructor(o: RcOptions) { this.o = o; this.markets = uniqueMarkets(o.markets); this.log = o.log ?? ((l) => console.log(l)); this.now = o.now ?? Date.now; }
 
   /** Serve a different set of markets from the next tick on, without a restart (state of a market that stays with the same cfg is kept). */
   setMarkets(next: readonly RcMarketCfg[]): { added: string[]; removed: string[] } {
-    const was = new Map(this.markets.map((m) => [m.name, m])), now = new Map(next.map((m) => [m.name, m]));
+    const uniq = uniqueMarkets(next), was = new Map(this.markets.map((m) => [m.name, m])), now = new Map(uniq.map((m) => [m.name, m]));
     const same = (x: RcMarketCfg, y: RcMarketCfg) => x.cfg.equals(y.cfg);
     const removed = [...was.keys()].filter((n) => !now.has(n) || !same(was.get(n)!, now.get(n)!));
     const added = [...now.keys()].filter((n) => !was.has(n) || !same(was.get(n)!, now.get(n)!));
-    this.markets = [...next];
+    this.markets = uniq;
     this.prune(new Set(removed));
     return { added, removed };
   }
@@ -89,7 +96,7 @@ export class RiskControllerKeeper {
     for (const st of steps) {
       if (st.what === "crank") {
         if (t - (this.lastCrank.get(m.name) ?? -Infinity) < (this.o.crankEveryMs ?? 30_000)) continue;
-        if (!st.lands) { this.stats.failed++; this.log(`FAILED rc ${m.name}: ${st.note} does not simulate`); continue; }
+        if (!st.lands) { this.stats.failed++; this.cfgCache.delete(m.name); this.log(`FAILED rc ${m.name}: ${st.note} does not simulate`); continue; } // a crank that no longer simulates may mean the cached cfg is no longer the account's: read it again next tick
         if (!live) { this.log(`DRY would rc ${m.name} ${st.note}`); this.lastCrank.set(m.name, t); continue; }
         const sig = await this.send(st.ixs); this.lastCrank.set(m.name, t); this.stats.cranks++; this.log(`RC ${m.name} crank | ${sig}`);
       } else {
