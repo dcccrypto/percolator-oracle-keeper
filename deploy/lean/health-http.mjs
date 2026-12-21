@@ -3,6 +3,8 @@
 //   env: HEALTH_ROLE (keeper | pusher), SVC_DIR (/data), HEALTH_PORT (8080), HEALTH_BIND (0.0.0.0), PUSH_HEALTH_FILE (default SVC_DIR/run/pusher-health.json)
 //   keeper: scripts/lean-health.sh SVC_DIR exit code 0 ok, 1 degraded, 2+ down; cached 5 s.
 //   pusher: PUSH_HEALTH_FILE lastOkAt age < 90 s and consecutiveFails < 3 (same rule as health-all.sh).
+//   keeper-leased: the lease agent's state file (LEASE_STATE_FILE, default SVC_DIR/run/lease-agent.json) must be fresh (< 30 s); standby / draining
+//   = healthy (a standby is doing its job); leader = the keeper rule above, with the lease phase in the body.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -39,11 +41,29 @@ function keeperHealth() {
   });
 }
 
+const leaseFile = process.env.LEASE_STATE_FILE || path.join(svc, "run", "lease-agent.json");
+const LEASE_MAX_AGE_S = 30;
+export function leaseState(file, now = Date.now()) {
+  let j;
+  try { j = JSON.parse(fs.readFileSync(file, "utf8")); } catch { return { ok: false, phase: null, problem: "no readable lease agent state file" }; }
+  const t = Date.parse(j.at || ""); const age = Number.isFinite(t) ? Math.round((now - t) / 1000) : null;
+  if (age === null || age > LEASE_MAX_AGE_S) return { ok: false, phase: j.phase ?? null, problem: `lease agent state is ${age ?? "?"} s old` };
+  if (j.arbiterError) return { ok: false, phase: j.phase ?? null, problem: `lease arbiter unreachable: ${j.arbiterError}` };
+  return { ok: true, phase: j.phase, epoch: j.epoch ?? null, ageSec: age, leader: j.leader ?? null };
+}
+async function leasedKeeperHealth() {
+  const l = leaseState(leaseFile);
+  if (!l.ok) return { code: 2, body: { status: "DOWN", role: "keeper-leased", lease: l, problems: [l.problem] } };
+  if (l.phase !== "leader") return { code: 0, body: { status: "OK", role: "keeper-leased", lease: l } };
+  const k = await keeperHealth();
+  return { code: k.code, body: { ...k.body, role: "keeper-leased", lease: l } };
+}
+
 let cache = null;
 async function check() {
   const now = Date.now();
   if (cache && now - cache.at < CACHE_MS) return cache.res;
-  const res = role === "pusher" ? pusherHealth(pushFile, now) : await keeperHealth();
+  const res = role === "pusher" ? pusherHealth(pushFile, now) : role === "keeper-leased" ? await leasedKeeperHealth() : await keeperHealth();
   cache = { at: Date.now(), res };
   return res;
 }

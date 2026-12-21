@@ -1,5 +1,5 @@
 #!/bin/bash
-# smoke.sh IMAGE ROLE   (ROLE = keeper | pusher). Runs the image with throwaway secrets and a stub / dead RPC, then checks for 20 s that the container
+# smoke.sh IMAGE ROLE   (ROLE = keeper | keeper-leased | pusher). keeper-leased: dead arbiter -> stays standby, /health 503 "arbiter unreachable", never starts the service. Runs the image with throwaway secrets and a stub / dead RPC, then checks for 20 s that the container
 # stays up (no crash loop), /health answers (200 or 503), and no secret reached the logs. Needs docker, curl, node on the host. Exit 0 = pass.
 set -u
 IMG=${1:?image}; ROLE=${2:?role}; HERE=$(cd "$(dirname "$0")" && pwd)
@@ -10,7 +10,8 @@ trap cleanup EXIT
 fail() { echo "SMOKE FAIL ($ROLE): $*"; echo "--- container logs"; docker logs "$NAME" 2>&1 | tail -60; [ -n "$STUB" ] && { echo "--- stub rpc (alive: $(kill -0 $STUB 2>/dev/null && echo yes || echo no))"; tail -20 "$T/stub.log" 2>/dev/null; echo "--- direct web3 probe"; docker run --rm --network host --entrypoint node -w /app "$IMG" --input-type=module -e "import {Connection} from '@solana/web3.js'; try { console.log(await new Connection('http://127.0.0.1:$RPC_PORT/x','confirmed').getGenesisHash()) } catch (e) { console.log('DEBUG', e.message, e.cause && e.cause.message) }" 2>&1 | tail -5; }; exit 1; }
 GEN=EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG
 # throwaway keypair, generated with the image's own @solana/web3.js
-docker run --rm --entrypoint node -w /app "$IMG" --input-type=module -e "import {Keypair} from '@solana/web3.js'; process.stdout.write(JSON.stringify([...Keypair.generate().secretKey]))" > "$T/secrets/$ROLE-keypair.json" || fail "keypair generation"
+docker run --rm --entrypoint node -w /app "$IMG" --input-type=module -e "import {Keypair} from '@solana/web3.js'; process.stdout.write(JSON.stringify([...Keypair.generate().secretKey]))" > "$T/secrets/${ROLE%-leased}-keypair.json" || fail "keypair generation"
+openssl rand -hex 32 > "$T/secrets/lease.secret"
 echo "smoke-hermes-key-$RANDOM$RANDOM" > "$T/secrets/hermes-key"
 F='"feedId":"0x0000000000000000000000000000000000000000000000000000000000000001","pda":"11111111111111111111111111111111"'
 echo "{\"schema\":\"percolator-lean-stack/1\",\"network\":\"devnet\",\"genesisHash\":\"$GEN\",\"pythFeeds\":{\"BTC\":{$F},\"SOL\":{$F},\"ETH\":{$F}},\"programs\":{}}" > "$T/config/stack-manifest.public.json"
@@ -19,7 +20,7 @@ if [ "$ROLE" = pusher ]; then node "$HERE/fake-rpc.mjs" $RPC_PORT $GEN >"$T/stub
 echo "$RPC/secret-path-$RANDOM" > "$T/secrets/rpc-url"; chmod 644 "$T/secrets/rpc-url"
 docker run -d --name "$NAME" --network host --tmpfs /data:uid=10001,gid=10001,mode=0755 \
   -v "$T/secrets:/run/secrets:ro" -v "$T/config:/config:ro" \
-  -e HEALTH_PORT=$PORT -e LEAN_RPC_URL_FILE=/run/secrets/rpc-url -e LEAN_RPC_FALLBACKS=$([ "$ROLE" = pusher ] && echo "$RPC" || echo off) -e PUSH_EVERY_MS=3000 \
+  -e HEALTH_PORT=$PORT -e LEAN_RPC_URL_FILE=/run/secrets/rpc-url -e LEAN_RPC_FALLBACKS=$([ "$ROLE" = pusher ] && echo "$RPC" || echo off) -e PUSH_EVERY_MS=3000 -e LEASE_URL=http://127.0.0.1:9 -e LEASE_NAME=test/smoke -e LEAN_CLUSTER=devnet \
   "$IMG" "$ROLE" >/dev/null || fail "docker run"
 ANSWERED=""; i=0
 while [ $i -lt $WAIT ]; do
@@ -29,6 +30,10 @@ while [ $i -lt $WAIT ]; do
   case "$c" in 200|503) ANSWERED="$c"; BODY=$(head -c 400 "$T/h.json") ;; esac
 done
 [ -n "$ANSWERED" ] || fail "/health never answered"
+if [ "$ROLE" = keeper-leased ]; then
+  grep -q 'arbiter unreachable' "$T/h.json" || fail "keeper-leased health does not report the dead arbiter: $(head -c 300 "$T/h.json")"
+  docker logs "$NAME" 2>&1 | grep -q 'started keeper service' && fail "keeper-leased started the keeper service without a lease"
+fi
 [ "$(docker inspect -f '{{.State.Running}}' "$NAME")" = true ] || fail "container not running at the end"
 docker logs "$NAME" > "$T/logs.txt" 2>&1
 for f in "$T"/secrets/*; do while read -r line; do [ ${#line} -ge 12 ] && grep -qF -- "$line" "$T/logs.txt" && fail "a secret file's content appears in the logs ($(basename "$f"))"; done < "$f"; done

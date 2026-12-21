@@ -1,5 +1,9 @@
 #!/bin/bash
-# entry.sh ROLE   (ROLE = keeper | pusher; or env ROLE)
+# entry.sh ROLE   (ROLE = keeper | keeper-leased | pusher; or env ROLE)
+# keeper-leased: the keeper service runs under src/lean/lease-agent.ts (needs LEASE_URL, LEASE_NAME, LEASE_SECRET_FILE): it signs only while this
+#   container holds the lease, so two hosts can run it at once (v22-infra docs/LEASE-DESIGN.md).
+# SECRET_FILES="file=VAR ...": platforms without secret FILES (Railway) pass secrets as env vars; each is written to SECRETS_DIR/file (0400)
+#   and the variable is unset before anything else starts.
 # Starts the role and the HTTP health server (health-http.mjs); if either dies the container exits non-zero so the restart policy restarts it.
 # Secrets are FILES (default dir /run/secrets): never env values, never printed. This script must not run with `set -x`.
 #   keeper-keypair.json / pusher-keypair.json  LEAN_KEYPAIR (default by role)
@@ -12,13 +16,25 @@ ROLE=${1:-${ROLE:-}}
 SECRETS_DIR=${SECRETS_DIR:-/run/secrets}
 export SVC_DIR=${SVC_DIR:-/data}
 die() { echo "entry: $*" >&2; exit 2; }
-case "$ROLE" in keeper|pusher) ;; *) die "ROLE must be keeper or pusher (got '${ROLE}')" ;; esac
+case "$ROLE" in keeper|keeper-leased|pusher) ;; *) die "ROLE must be keeper, keeper-leased or pusher (got '${ROLE}')" ;; esac
+if [ -n "${SECRET_FILES:-}" ]; then
+  mkdir -p "$SECRETS_DIR" && chmod 0700 "$SECRETS_DIR" || die "SECRETS_DIR $SECRETS_DIR is not writable (SECRET_FILES needs it)"
+  for pair in $SECRET_FILES; do
+    f=${pair%%=*}; v=${pair#*=}
+    [[ $f =~ ^[a-z0-9][a-z0-9._-]*$ && $v =~ ^[A-Z_][A-Z0-9_]*$ ]] || die "bad SECRET_FILES entry"
+    [ -n "${!v:-}" ] || die "SECRET_FILES: $v is empty"
+    ( umask 0377; printf '%s' "${!v}" > "$SECRETS_DIR/$f" ) || die "cannot write $SECRETS_DIR/$f"
+    unset "$v"
+  done
+  unset pair f v SECRET_FILES
+fi
 
 [ -d "$SVC_DIR" ] && [ -w "$SVC_DIR" ] || die "SVC_DIR $SVC_DIR is not a writable directory"
 mkdir -p "$SVC_DIR/run" "$SVC_DIR/logs" || die "cannot create $SVC_DIR/run, $SVC_DIR/logs"
 
 # keypair: a file, by role unless LEAN_KEYPAIR is already set
-export LEAN_KEYPAIR=${LEAN_KEYPAIR:-$SECRETS_DIR/$ROLE-keypair.json}
+KROLE=${ROLE%-leased}
+export LEAN_KEYPAIR=${LEAN_KEYPAIR:-$SECRETS_DIR/$KROLE-keypair.json}
 [ -r "$LEAN_KEYPAIR" ] || die "keypair file $LEAN_KEYPAIR is not readable"
 [ -r "${LEAN_STACK_MANIFEST:?}" ] || die "stack manifest $LEAN_STACK_MANIFEST is not readable"
 
@@ -58,12 +74,18 @@ stop_all() {
 trap 'echo "entry: signal received, stopping"; stop_all; exit 0' TERM INT
 
 node deploy/lean/health-http.mjs & HEALTH_PID=$!; PIDS+=("$HEALTH_PID")
-if [ "$ROLE" = keeper ]; then
+if [ "$ROLE" = keeper ] || [ "$ROLE" = keeper-leased ]; then
   # the keeper service logs to files; mirror them to stdout (docker logs)
   for f in discover keeper-relay keeper-rc; do touch "$SVC_DIR/logs/$f.log"; done
   # a lock left by a previous container on this volume (its pid means nothing in a new pid namespace) is stale: one container per volume
   rm -rf "$SVC_DIR/run/lock"
-  /bin/bash scripts/lean-service.sh & ROLE_PID=$!; PIDS+=("$ROLE_PID")
+  if [ "$ROLE" = keeper-leased ]; then
+    : "${LEASE_URL:?keeper-leased needs LEASE_URL}" "${LEASE_NAME:?}" "${LEASE_SECRET_FILE:=$SECRETS_DIR/lease.secret}"; export LEASE_SECRET_FILE
+    [ -r "$LEASE_SECRET_FILE" ] || die "LEASE_SECRET_FILE $LEASE_SECRET_FILE is not readable"
+    node --import tsx/esm src/lean/lease-agent.ts -- /bin/bash scripts/lean-service.sh & ROLE_PID=$!; PIDS+=("$ROLE_PID")
+  else
+    /bin/bash scripts/lean-service.sh & ROLE_PID=$!; PIDS+=("$ROLE_PID")
+  fi
   tail -n 0 -F "$SVC_DIR/logs/discover.log" "$SVC_DIR/logs/keeper-relay.log" "$SVC_DIR/logs/keeper-rc.log" 2>/dev/null & PIDS+=("$!")
 else
   ./node_modules/.bin/tsx src/lean-pyth-pusher.ts --live & ROLE_PID=$!; PIDS+=("$ROLE_PID")

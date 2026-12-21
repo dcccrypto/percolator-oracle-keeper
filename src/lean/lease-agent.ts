@@ -62,7 +62,7 @@ export class LeaseAgent {
   /** one acquire attempt; true when granted (phase -> draining) */
   async tryAcquire(): Promise<boolean> {
     let r: LeaseReply;
-    try { r = await this.d.arbiter.acquire(this.holder, this.o.ttlMs); } catch (e) { this.note(`acquire failed: ${(e as Error).message}`); return false; }
+    try { r = await this.d.arbiter.acquire(this.holder, this.o.ttlMs); } catch (e) { this.note(`acquire failed: ${(e as Error).message}`); this.state({ arbiterError: (e as Error).message.slice(0, 120) }); return false; }
     if (!r.granted) { this.state({ leader: r.holder, leaderExpiresInMs: r.expiresInMs }); return false; }
     this.epoch = r.epoch; this.drainFloor = r.drainFloor; this.ceiling = r.ceiling; this.deadlineMs = this.d.now() + this.o.ttlMs - this.o.marginMs;
     this.phase = "draining"; this.note(`granted epoch ${r.epoch}; draining until block height > ${r.drainFloor + EXPIRY_MARGIN}`); this.state();

@@ -43,6 +43,8 @@ jobs:
           cache-to: type=gha,scope=lean-keeper,mode=max
       - name: smoke keeper
         run: bash deploy/lean/smoke/smoke.sh lean-keeper:ci keeper
+      - name: smoke keeper-leased (no arbiter -> standby, never signs)
+        run: bash deploy/lean/smoke/smoke.sh lean-keeper:ci keeper-leased
       - name: smoke pusher
         run: bash deploy/lean/smoke/smoke.sh lean-keeper:ci pusher
       - name: registry login (push events only)
