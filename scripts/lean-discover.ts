@@ -10,7 +10,7 @@
  * A market is served when ALL of: it has a FeedRelay v3 mode-1 cfg (guardian = the stack's protocolOwner) of the stack's relay program; a Launcher
  * MarketRecord (owned by the stack's launcher program, canonical cfg of the stack, record.market == market, record.adapterCfg == the relay cfg) names
  * it, so a stranger's own CreateMarket + InitRelay is never served; the Market is a Core market of the stack's Core + dex, status Active; and either it
- * has open interest or it was launched within LEAN_DISCOVER_RECENT_DAYS. At most LEAN_DISCOVER_MAX (the number cut is logged as ALARM). RC cfgs are served
+ * ACTIVATED (record.verified 1 or 2: Activate runs the canonical checks; an un-activated launch carries the creator's own parameters). It is never dropped for age or idleness (it can hold user funds). At most LEAN_DISCOVER_MAX (default 40; the number cut is logged as ALARM). RC cfgs are served
  * for a served market only when exactly ONE cfg of the pinned RC binds it. Files are written in market-key order (a priority change restarts nothing).
  * Read-only on chain: it only issues getProgramAccounts / getMultipleAccounts.
  */
@@ -27,19 +27,19 @@ const arg = (n: string) => { const i = process.argv.indexOf(n); return i > 0 ? p
 const need = (v: string | undefined, what: string) => { if (!v) { console.error(`${what} is required`); process.exit(2); } return v; };
 /** secrets in a url (api-key query, long path token) never reach a log */
 const mask = (t: string) => t.replace(/api-key=[^&\s"']+/gi, "api-key=***").replace(/https?:\/\/[^\s"']*/gi, (u) => { try { const x = new URL(u); return `${x.origin}${x.pathname.length > 24 ? "/***" : x.pathname}${x.search ? "?***" : ""}`; } catch { return "url"; } });
-const SLOTS_PER_DAY = 216_000; // 0.4 s slots
 
 async function main() {
   const stack = JSON.parse(fs.readFileSync(need(arg("--stack"), "--stack"), "utf8"));
   const outDir = need(arg("--out"), "--out");
   const rpc = need(process.env.LEAN_RPC_URL, "LEAN_RPC_URL");
-  const days = Number(process.env.LEAN_DISCOVER_RECENT_DAYS ?? 3), maxN = Number(process.env.LEAN_DISCOVER_MAX ?? 25);
-  if (!Number.isFinite(days) || days <= 0 || !Number.isInteger(maxN) || maxN <= 0) { console.error("LEAN_DISCOVER_RECENT_DAYS must be a positive number and LEAN_DISCOVER_MAX a positive integer"); process.exit(2); }
+  const maxN = Number(process.env.LEAN_DISCOVER_MAX ?? 40);
+  if (!Number.isInteger(maxN) || maxN <= 0) { console.error("LEAN_DISCOVER_MAX must be a positive integer"); process.exit(2); }
   const P = new PublicKey(stack.programs.percolator.id), RP = new PublicKey(stack.programs.feed_relay.id), RC = new PublicKey(stack.programs.risk_controller.id), DEX = new PublicKey(stack.dex), LAUNCHER = new PublicKey(stack.programs.launcher.id);
   const s1 = stack.singletons ?? {};
   const canonicalCfgs = new Set<string>([s1.launcherCfg, s1.launcherCfgDelay300].filter((x: unknown): x is string => typeof x === "string"));
   if (!canonicalCfgs.size) { console.error("the stack manifest names no launcher cfg (singletons.launcherCfg)"); process.exit(2); }
   const owner = stack.protocolOwner ? String(stack.protocolOwner) : "";
+  if (!owner) { console.error("the stack manifest names no protocolOwner: refusing (the relay guardian check needs it)"); process.exit(2); }
   const urls = [rpc, ...(process.env.LEAN_RPC_FALLBACKS ?? "").split(",").map((s) => s.trim()).filter((s) => s && s !== "off")];
   let lastErr: unknown;
   for (const url of urls) {
@@ -58,11 +58,11 @@ async function main() {
       const recs = new Map<string, { launchSlot: bigint; adapterCfg: string }>();
       for (const size of [MARKET_RECORD_SIZE, MARKET_RECORD_SIZE_V5, MARKET_RECORD_SIZE_V3]) {
         for (const a of await conn.getProgramAccounts(LAUNCHER, { commitment: "confirmed", filters: [{ dataSize: size }] })) {
-          try { const r = parseMarketRecord(Buffer.from(a.account.data)); if (canonicalCfgs.has(r.cfg.toBase58()) && r.oracleClass === 1) recs.set(r.market.toBase58(), { launchSlot: r.launchSlot, adapterCfg: r.adapterCfg.toBase58() }); } catch { /* not a record */ }
+          try { const r = parseMarketRecord(Buffer.from(a.account.data)); if (canonicalCfgs.has(r.cfg.toBase58()) && r.oracleClass === 1 && (r.verified === 1 || r.verified === 2)) recs.set(r.market.toBase58(), { launchSlot: r.launchSlot, adapterCfg: r.adapterCfg.toBase58() }); } catch { /* not a record */ }
         }
       }
-      const launched = relays.filter((r) => { const x = recs.get(r.c.market.toBase58()); return !!x && x.adapterCfg === r.key.toBase58() && (!owner || r.c.guardian.toBase58() === owner); });
-      const { served, cut } = selectServedRelays(launched.map((r) => ({ ...r, key: r.key, market: r.c.market, launchSlot: recs.get(r.c.market.toBase58())!.launchSlot })), mk, { dex: DEX, slot, recentSlots: BigInt(Math.round(days * SLOTS_PER_DAY)), max: maxN });
+      const launched = relays.filter((r) => { const x = recs.get(r.c.market.toBase58()); return !!x && x.adapterCfg === r.key.toBase58() && r.c.guardian.toBase58() === owner; });
+      const { served, cut } = selectServedRelays(launched.map((r) => ({ ...r, key: r.key, market: r.c.market, launchSlot: recs.get(r.c.market.toBase58())!.launchSlot })), mk, { dex: DEX, max: maxN });
       if (cut > 0) console.error(`ALARM DISCOVER served set capped at ${maxN}: ${cut} eligible market(s) are NOT served (raise LEAN_DISCOVER_MAX)`);
       const servedMarkets = new Set(served.map((r) => r.c.market.toBase58()));
       const rcAll = (await conn.getProgramAccounts(RC, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }] }))

@@ -9,29 +9,29 @@ const SLOT = 1_100_000, RECENT = 216_000n * 3n;
 function setup(specs: Array<{ m: MarketLite; launch: bigint }>) { const relays = specs.map((s) => ({ key: k(), market: k(), launchSlot: s.launch, m: s.m })); const map = new Map(relays.map((r) => [r.market.toBase58(), r.m])); return { relays, map }; }
 const L = 1_000_000n;
 
-test("serves active recently-launched markets of the stack dex; drops other dex, wind-down, and long-idle markets", () => {
+test("serves active markets of the stack dex however old or idle; drops other dex and wind-down", () => {
   const { relays, map } = setup([{ m: mk({}), launch: L }, { m: mk({ dex: OTHER }), launch: L }, { m: mk({ statusName: "WindDown" }), launch: L }, { m: mk({}), launch: 1_000n }]);
-  const { served, cut } = selectServedRelays(relays, map, { dex: DEX, slot: SLOT, recentSlots: RECENT, max: 10 });
-  assert.deepEqual(served.map((r) => r.key.toBase58()), [relays[0].key.toBase58()]);
+  const { served, cut } = selectServedRelays(relays, map, { dex: DEX, max: 10 });
+  assert.deepEqual(new Set(served.map((r) => r.key.toBase58())), new Set([relays[0].key.toBase58(), relays[3].key.toBase58()]));
   assert.equal(cut, 0);
 });
 test("open interest keeps a market served however old its launch is and wins the cap; the cut count is reported", () => {
   const { relays, map } = setup([{ m: mk({}), launch: 1_090_000n }, { m: mk({ oiLong: 7n }), launch: 5n }, { m: mk({}), launch: 1_050_000n }, { m: mk({}), launch: 1_080_000n }]);
-  const { served, cut } = selectServedRelays(relays, map, { dex: DEX, slot: SLOT, recentSlots: RECENT, max: 3 });
+  const { served, cut } = selectServedRelays(relays, map, { dex: DEX, max: 3 });
   assert.deepEqual(new Set(served.map((r) => r.key.toBase58())), new Set([relays[1].key, relays[0].key, relays[3].key].map((x) => x.toBase58())));
   assert.equal(cut, 1);
 });
 test("the output order depends only on the served set (market key), not on priorities: no restart on a reorder", () => {
   const { relays, map } = setup([{ m: mk({}), launch: 1_090_000n }, { m: mk({}), launch: 1_080_000n }, { m: mk({ oiLong: 1n }), launch: 1_000_001n }]);
-  const a = selectServedRelays(relays, map, { dex: DEX, slot: SLOT, recentSlots: RECENT, max: 10 }).served.map((r) => r.market.toBase58());
+  const a = selectServedRelays(relays, map, { dex: DEX, max: 10 }).served.map((r) => r.market.toBase58());
   map.set(relays[1].market.toBase58(), mk({ oiLong: 9n })); // priorities change
-  const b = selectServedRelays(relays, map, { dex: DEX, slot: SLOT, recentSlots: RECENT, max: 10 }).served.map((r) => r.market.toBase58());
+  const b = selectServedRelays(relays, map, { dex: DEX, max: 10 }).served.map((r) => r.market.toBase58());
   assert.deepEqual(a, b);
   assert.deepEqual(a, [...a].sort());
 });
 test("a relay whose market account is missing is not served", () => {
   const { relays } = setup([{ m: mk({}), launch: L }]);
-  assert.deepEqual(selectServedRelays(relays, new Map(), { dex: DEX, slot: SLOT, recentSlots: RECENT, max: 10 }).served, []);
+  assert.deepEqual(selectServedRelays(relays, new Map(), { dex: DEX, max: 10 }).served, []);
 });
 test("oneCfgPerMarket: a market with several RC cfgs is ambiguous and not served", () => {
   const m1 = k(), m2 = k(), c = (market: typeof m1) => ({ key: k(), market });

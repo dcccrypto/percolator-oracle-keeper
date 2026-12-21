@@ -19,15 +19,18 @@ mkdir -p "$SVC_DIR/run" "$SVC_DIR/logs"; R="$SVC_DIR/run"
 TSX="$HERE/node_modules/.bin/tsx"
 # single instance per SVC_DIR (two services would crank the same markets twice)
 if ! mkdir "$R/lock" 2>/dev/null; then
-  op=$(cat "$R/lock/pid" 2>/dev/null); if [ -n "$op" ] && kill -0 "$op" 2>/dev/null; then echo "lean-service already running (pid $op)"; exit 1; fi
-  rm -rf "$R/lock"; mkdir "$R/lock" || exit 1
+  op=$(cat "$R/lock/pid" 2>/dev/null)
+  # alive AND really a lean-service (a reused pid after a reboot must not lock the service out for ever)
+  if [ -n "$op" ] && kill -0 "$op" 2>/dev/null && ps -p "$op" -o command= 2>/dev/null | grep -q "lean-service.sh"; then echo "lean-service already running (pid $op)"; exit 1; fi
+  mv "$R/lock" "$R/lock.stale.$$" 2>/dev/null && rm -rf "$R/lock.stale.$$"   # one starter wins the rename; the other fails mkdir below
+  mkdir "$R/lock" 2>/dev/null || { echo "lean-service: another instance took the lock"; exit 1; }
 fi
 echo $$ > "$R/lock/pid"
 ts() { date -u +%FT%TZ; }
 rotate() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 20000000 ] && mv -f "$1" "$1.1"; return 0; }
 say() { echo "$(ts) svc: $*"; }
-PIDS=()
-stop_all() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done; for i in $(seq 1 25); do alive=0; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && alive=1; done; [ $alive = 0 ] && break; sleep 1; done; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null; done; PIDS=(); }
+PIDS=(); PID_RELAY=""; PID_RC=""
+stop_all() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done; for i in $(seq 1 25); do alive=0; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && alive=1; done; [ $alive = 0 ] && break; sleep 1; done; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null; done; PIDS=(); PID_RELAY=""; PID_RC=""; }
 trap 'say "signal: stopping keepers"; stop_all; rm -rf "$R/lock"; exit 0' INT TERM
 start_keeper() { # role
   local role=$1 extra=()
@@ -37,7 +40,14 @@ start_keeper() { # role
   # exec: the background pid IS the node process running the keeper (a tsx wrapper pid would leave the real keeper behind on a kill)
   ( exec env LEAN_MANIFEST="$R/manifest.json" LEAN_ROLE=$role LEAN_HEALTH_FILE="$R/health-$role.json" LEAN_HEALTH_MS=5000 LEAN_STATS_MS=60000 LEAN_KEEPER_NAME="lean-keeper-$role" "${extra[@]}" \
     node --import tsx/esm src/lean-keeper.ts --live >> "$SVC_DIR/logs/keeper-$role.log" 2>&1 ) &
-  PIDS+=($!); say "started $role keeper pid $!"
+  PIDS+=($!); [ "$role" = relay ] && PID_RELAY=$! || PID_RC=$!; say "started $role keeper pid $!"
+}
+# restart a keeper that died, on the files already written: independent of discovery (a failing RPC must not leave the keepers dead)
+ensure_children() {
+  local p
+  if [ -n "$PID_RELAY" ] && ! kill -0 "$PID_RELAY" 2>/dev/null && grep -q '"cfg"' "$R/relay.json" 2>/dev/null; then say "relay keeper died: restarting on the current files"; start_keeper relay; fi
+  if [ -n "$PID_RC" ] && ! kill -0 "$PID_RC" 2>/dev/null && grep -q '"cfg"' "$R/rc.json" 2>/dev/null; then say "rc keeper died: restarting on the current files"; start_keeper rc; fi
+  PIDS=(); [ -n "$PID_RELAY" ] && PIDS+=("$PID_RELAY"); [ -n "$PID_RC" ] && PIDS+=("$PID_RC"); return 0
 }
 LAST=""
 while true; do
@@ -55,9 +65,9 @@ while true; do
       stop_all; start_keeper relay; grep -q '"cfg"' "$R/rc.json" && start_keeper rc; LAST=$SIG
     fi
   else say "discover rc=$rc (keeping the running keepers)"; fi
-  # sleep in 5 s steps: a signal is handled quickly and a crashed keeper is noticed within ~30 s instead of the next full discovery
+  # sleep in 5 s steps: a signal is handled quickly; every 30 s a crashed keeper is restarted (no discovery needed)
   waited=0; while [ $waited -lt "$DISCOVER_SECS" ]; do
     sleep 5; waited=$((waited + 5))
-    if [ $waited -ge 30 ]; then for p in "${PIDS[@]:-}"; do [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null && { say "a keeper child died: re-running discovery now"; waited=$DISCOVER_SECS; break; }; done; fi
+    [ $((waited % 30)) -eq 0 ] && ensure_children
   done
 done
