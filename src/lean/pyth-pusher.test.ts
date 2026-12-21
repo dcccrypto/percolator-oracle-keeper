@@ -39,3 +39,55 @@ test("the pusher refuses a feed account that is not the shard push-oracle accoun
   assert.doesNotThrow(() => new PythPusher({ conn: {} as never, payer: Keypair.generate(), feeds: [{ name: "BTC", feedId: BTC, pda: good }] }));
   assert.throws(() => new PythPusher({ conn: {} as never, payer: Keypair.generate(), feeds: [{ name: "BTC", feedId: BTC, pda: Keypair.generate().publicKey.toBase58() }] }), /not the shard-0/);
 });
+
+// ---- one feed Hermes will not serve (403 Not entitled) must not stop the others
+const SOLID = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d", ETHID = "ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace", WIFID = "4ca4beeca86f0d164160323817a4e42b10010a724c2217c6ee41b54cd4cc61fc";
+function perFeedHarness(onBatch?: () => void) {
+  const feeds = [["BTC", BTC], ["SOL", SOLID], ["WIF", WIFID], ["ETH", ETHID]].map(([name, feedId]) => ({ name: name!, feedId: feedId!, pda: derivePythPriceFeedAccount(0, feedId!).toBase58() }));
+  const calls: string[][] = [];
+  const hermesFetch = (async (ids: (string | Buffer)[]) => {
+    const l = ids.map((i) => String(i)); calls.push(l);
+    if (l.length > 1) onBatch?.();
+    if (l.includes(WIFID)) throw new Error("hermes: HTTP 403");
+    return { binary: Buffer.alloc(0), fetchedMs: 0, update: { vaa: Buffer.alloc(100, 1), guardianSetIndex: 0, numSignatures: 1,
+      updates: l.map((id) => ({ feedId: Buffer.from(id, "hex"), message: Buffer.alloc(85), proof: [], price: 1n, conf: 1n, expo: 0, publishTime: 1_000n, prevPublishTime: 0n, priceE6: 1n, confE6: 1n })) } };
+  }) as never;
+  const sent: number[] = [];
+  const conn = {
+    getMultipleAccountsInfo: async (k: unknown[]) => k.map(() => null), getAccountInfo: async () => null, getMinimumBalanceForRentExemption: async () => 1_000_000,
+    getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 }),
+    sendRawTransaction: async () => { sent.push(1); return "sig"; }, getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "confirmed" }] }),
+  } as never;
+  return { feeds, calls, sent, hermesFetch, conn };
+}
+
+test("one feed 403 (not entitled): the other feeds are still posted and the failure is reported by name", async () => {
+  const h = perFeedHarness();
+  let t = 0;
+  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => 2_000_000 + t });
+  const r = await p.pushOnce();
+  assert.deepEqual(r.posted.sort(), ["BTC", "ETH", "SOL"]);
+  assert.deepEqual(Object.keys(r.feedErrors), ["WIF"]);
+  assert.match(r.feedErrors.WIF!, /403/);
+  assert.ok(h.sent.length >= 1);
+  // next cycle: the bad feed is not in the batch (no failed batch, no delay), and is still reported
+  h.calls.length = 0; t = 20_000;
+  const r2 = await p.pushOnce();
+  assert.ok(h.calls.every((c) => !c.includes(WIFID)), "bad feed must not be requested again inside the retry window");
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(Object.keys(r2.feedErrors), ["WIF"]);
+  // after the retry window it is probed again alone, and the good feeds are still not blocked
+  h.calls.length = 0; t = 400_000;
+  const r3 = await p.pushOnce();
+  assert.ok(h.calls.some((c) => c.length === 1 && c[0] === WIFID));
+  assert.deepEqual(Object.keys(r3.feedErrors), ["WIF"]);
+  assert.equal(r3.feedErrors.WIF && r3.posted.includes("WIF"), false);
+});
+
+test("every feed failing with 4xx, or a non-4xx error, still throws (no silent success)", async () => {
+  const h = perFeedHarness();
+  const all = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds.filter((f) => f.name === "WIF"), hermesFetch: h.hermesFetch });
+  await assert.rejects(all.pushOnce(), /every feed failed/);
+  const net = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: (async () => { throw new Error("hermes: HTTP 503"); }) as never });
+  await assert.rejects(net.pushOnce(), /503/);
+});

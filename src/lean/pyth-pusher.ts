@@ -17,9 +17,13 @@ import {
 export interface PusherFeed { name: string; feedId: string; pda: string }
 export interface PusherOpts {
   conn: Connection; payer: Keypair; feeds: PusherFeed[]; shardId?: number; hermesUrl?: string; hermesKey?: string;
+  /** test seam: replaces fetchHermesLatest */
+  hermesFetch?: typeof fetchHermesLatest;
+  /** a feed that failed with a 4xx is not asked for again in the batch for this long (it is re-probed after) */
+  badFeedRetryMs?: number;
   log?: (l: string) => void; sleep?: (ms: number) => Promise<void>; now?: () => number; confirmTimeoutMs?: number;
 }
-export interface PushResult { posted: string[]; skipped: string[]; ageSec: Record<string, number>; txs: number }
+export interface PushResult { posted: string[]; skipped: string[]; ageSec: Record<string, number>; txs: number; feedErrors: Record<string, string> }
 
 export const MAX_TX_BYTES = 1180;
 /** Pure: split `ixs` in order into transactions that each fit one packet (the compute-budget instruction is added to every one). */
@@ -63,17 +67,55 @@ export class PythPusher {
     return out;
   }
 
+  private badSince = new Map<string, number>();
+  private hermesOpts() { return { ...(this.o.hermesUrl ? { url: this.o.hermesUrl } : {}), ...(this.o.hermesKey ? { apiKey: this.o.hermesKey } : {}), timeoutMs: 5_000 }; }
+
+  /**
+   * Hermes answers a whole batched request with 403 "Not entitled" when ONE feed is not entitled. So: ask for the feeds
+   * not known bad in one request (1 request, 1 VAA, the normal case). If that fails with a per-feed (4xx / missing feed)
+   * error, probe each feed alone IN PARALLEL (N requests, once), then re-fetch the good ones as one batch. Feeds that
+   * failed are left out of the batch and re-probed every badFeedRetryMs (default 5 min), so a bad feed costs the others nothing.
+   * Other errors (network, 5xx, timeout) are not per-feed: they throw as before. All feeds bad: throws.
+   */
+  private async fetchFeeds(nowMs: number): Promise<{ hermes: Awaited<ReturnType<typeof fetchHermesLatest>>; feedErrors: Record<string, string>; live: PusherFeed[] }> {
+    const fetchH = this.o.hermesFetch ?? fetchHermesLatest, retry = this.o.badFeedRetryMs ?? 300_000, o = this.hermesOpts();
+    const feedErrors: Record<string, string> = {};
+    const perFeed = (e: unknown) => /HTTP 4\d\d|missing feed/.test(String((e as Error)?.message ?? e));
+    const short = (e: unknown) => maskPythSecrets(String((e as Error)?.message ?? e)).replace(/^hermes:\s*/, "").slice(0, 120);
+    const probe = async (fs: PusherFeed[]) => {
+      const rs = await Promise.all(fs.map(async (f) => { try { await fetchH([f.feedId], o); return null; } catch (e) { return perFeed(e) ? short(e) : (() => { throw e; })(); } }));
+      return fs.filter((f, i) => { const m = rs[i]; if (m) { feedErrors[f.name] = m; this.badSince.set(f.name, nowMs); this.log(`pyth pusher: feed ${f.name} failed alone: ${m}`); return false; } this.badSince.delete(f.name); return true; });
+    };
+    // known-bad feeds inside their retry window are skipped; the rest are asked for as a batch
+    let live = this.o.feeds.filter((f) => { const t = this.badSince.get(f.name); return t === undefined || nowMs - t >= retry; });
+    for (const f of this.o.feeds) if (!live.includes(f)) feedErrors[f.name] = this.lastErr.get(f.name) ?? "failed earlier";
+    const retried = live.filter((f) => this.badSince.has(f.name));
+    if (retried.length) { const ok = await probe(retried); live = live.filter((f) => !retried.includes(f) || ok.includes(f)); }
+    for (const [k, v] of Object.entries(feedErrors)) this.lastErr.set(k, v);
+    const tryBatch = async (fs: PusherFeed[]) => fetchH(fs.map((f) => f.feedId), o);
+    if (!live.length) throw new Error(`pyth pusher: every feed failed: ${JSON.stringify(feedErrors)}`);
+    try { return { hermes: await tryBatch(live), feedErrors, live }; } catch (e) {
+      if (!perFeed(e)) throw e;
+      this.log(`pyth pusher: batched request failed (${short(e)}); probing feeds one by one`);
+      const ok = await probe(live);
+      if (!ok.length) throw new Error(`pyth pusher: every feed failed: ${JSON.stringify(feedErrors)}`);
+      for (const [k, v] of Object.entries(feedErrors)) this.lastErr.set(k, v);
+      return { hermes: await tryBatch(ok), feedErrors, live: ok };
+    }
+  }
+  private lastErr = new Map<string, string>();
+
   async pushOnce(): Promise<PushResult> {
     const { conn, payer } = this.o, now = this.o.now ?? Date.now;
-    const hermes = await fetchHermesLatest(this.o.feeds.map((f) => f.feedId), { ...(this.o.hermesUrl ? { url: this.o.hermesUrl } : {}), ...(this.o.hermesKey ? { apiKey: this.o.hermesKey } : {}), timeoutMs: 5_000 });
+    const { hermes, feedErrors, live } = await this.fetchFeeds(now());
     const hp: Record<string, bigint> = {};
-    for (const f of this.o.feeds) { const u = hermes.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "")); if (u) hp[f.name] = u.publishTime; }
+    for (const f of live) { const u = hermes.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "")); if (u) hp[f.name] = u.publishTime; }
     const chain = await this.chainPublishTimes();
-    const need = feedsNeedingUpdate(this.o.feeds, hp, chain);
-    const skipped = this.o.feeds.filter((f) => !need.includes(f)).map((f) => f.name);
+    const need = feedsNeedingUpdate(live, hp, chain);
+    const skipped = live.filter((f) => !need.includes(f)).map((f) => f.name);
     const ageSec: Record<string, number> = {};
-    for (const f of this.o.feeds) ageSec[f.name] = Math.round(now() / 1000 - Number(need.includes(f) ? hp[f.name] : (chain[f.name] ?? 0n)));
-    if (!need.length) return { posted: [], skipped, ageSec, txs: 0 };
+    for (const f of live) ageSec[f.name] = Math.round(now() / 1000 - Number(need.includes(f) ? hp[f.name] : (chain[f.name] ?? 0n)));
+    if (!need.length) return { posted: [], skipped, ageSec, txs: 0, feedErrors };
 
     const scratch = await encodedVaaAddress(payer.publicKey);
     const info = await conn.getAccountInfo(scratch, "confirmed");
@@ -83,7 +125,7 @@ export class PythPusher {
     // `open` and `close` stay with their neighbours; every group is sent and confirmed in order
     const groups = groupInstructions([...plan.open, ...plan.verifyAndUpdate, plan.close], payer.publicKey, units);
     for (const g of groups) await this.send([ComputeBudgetProgram.setComputeUnitLimit({ units }), ...g]);
-    return { posted: need.map((f) => f.name), skipped, ageSec, txs: groups.length };
+    return { posted: need.map((f) => f.name), skipped, ageSec, txs: groups.length, feedErrors };
   }
 
   private async send(ixs: TransactionInstruction[]): Promise<string> {
