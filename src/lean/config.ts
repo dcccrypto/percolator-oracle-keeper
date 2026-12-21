@@ -13,9 +13,13 @@
  *                            independent processes, as the v2.2 keeper's KEEPER_ROLE=pusher)
  *   LEAN_POLL_MS             liquidation/refresh tick interval (default 2000)
  *   LEAN_PRICE_POLL_MS       price tick interval per market (default 1000)
+ *   LIQ_PORTFOLIO / LIQ_PORTFOLIO_LONG / LIQ_PORTFOLIO_SHORT / LIQ_PORTFOLIOS (comma list, at most 64) takeover portfolios (8 leg slots each, slices are not unloaded)
  *   LEAN_DISCOVER_MS         portfolio re-discovery interval (default 30000); LEAN_DISCOVERY=legs|dex (dex = one scan, for a rate-limited endpoint)
  */
 import { PublicKey } from "@solana/web3.js";
+
+/** upper bound of LIQ_PORTFOLIOS */
+export const MAX_TAKEOVER_PORTFOLIOS = 64;
 
 export type LeanCluster = "local" | "devnet" | "mainnet";
 export type LeanPriceSource = "pyth" | "mock";
@@ -119,7 +123,11 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
   if (role === "relay" && !manifest.feedRelay) throw new Error("LEAN_ROLE=relay needs manifest.feedRelay (or LEAN_RELAY_FILE)");
 
   if (role === "rc" && !manifest.riskController) throw new Error("LEAN_ROLE=rc needs manifest.riskController (or LEAN_RC_FILE)");
-  const liqEnv = [env.LIQ_PORTFOLIO, env.LIQ_PORTFOLIO_LONG, env.LIQ_PORTFOLIO_SHORT].filter((x): x is string => !!x && x.trim() !== "");
+  // LIQ_PORTFOLIOS: comma list of takeover portfolios. One takeover portfolio has 8 leg slots and a taken-over slice is never unloaded by this keeper, so after 8 takeovers it is full
+  // ("takeover impossible: the takeover portfolio has no free leg slot"); a keeper that serves N markets needs enough portfolios for the takeovers it may have to hold (the liquidator picks one with a free slot).
+  const liqList = (env.LIQ_PORTFOLIOS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (liqList.length > MAX_TAKEOVER_PORTFOLIOS) throw new Error(`LIQ_PORTFOLIOS names ${liqList.length} portfolios, at most ${MAX_TAKEOVER_PORTFOLIOS} (one getMultipleAccounts of them is read every tick)`);
+  const liqEnv = [env.LIQ_PORTFOLIO, env.LIQ_PORTFOLIO_LONG, env.LIQ_PORTFOLIO_SHORT, ...liqList].filter((x): x is string => !!x && x.trim() !== "");
   const lp = manifest.liquidator?.portfolios ?? {};
   const liqMani = [lp.shared, lp.long, lp.short].filter((x): x is string => typeof x === "string" && x.length > 0);
   const takeoverPortfolios = [...new Set(liqEnv.length ? liqEnv : liqMani)].map((k) => pk(k, "takeover portfolio"));
