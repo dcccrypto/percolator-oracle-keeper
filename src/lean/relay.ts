@@ -341,7 +341,10 @@ export class RelayCranker {
     };
     let next = 0;
     await Promise.all(Array.from({ length: Math.max(1, Math.min(this.o.concurrency ?? 4, order.length)) }, async () => { while (next < order.length) await work(order[next++]); }));
-    if (markets !== this.markets) this.prune(); // the set changed while this tick ran: its writes for markets that are gone must not stay
+    if (markets !== this.markets) { // the set changed while this tick ran: its writes for markets that are gone, or that came back under the same name with another cfg, must not stay
+      const cur = new Map(this.markets.map((x) => [x.name, x]));
+      this.prune(new Set(markets.filter((old) => { const c = cur.get(old.name); return !c || !c.cfg.equals(old.cfg) || !c.market.equals(old.market); }).map((x) => x.name)));
+    }
     if (this.errored) { this.errored = false; throw new Error("one or more relay markets failed this tick (see WARNING lines)"); }
     this.stats.lastOkMs = this.now();
   }

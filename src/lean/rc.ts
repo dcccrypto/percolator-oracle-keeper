@@ -118,7 +118,10 @@ export class RiskControllerKeeper {
     let bad = 0;
     const served = this.markets;
     for (const m of [...served]) { try { await this.tickMarket(m); } catch (e) { bad++; this.stats.failed++; this.log(`WARNING RC ${m.name}: ${errLabel(e).slice(0, 220)}`); } }
-    if (served !== this.markets) this.prune(); // the set changed while this tick ran
+    if (served !== this.markets) { // the set changed while this tick ran (a market gone, or back under the same name with another cfg: its writes must not stay)
+      const cur = new Map(this.markets.map((x) => [x.name, x]));
+      this.prune(new Set(served.filter((old) => { const c = cur.get(old.name); return !c || !c.cfg.equals(old.cfg); }).map((x) => x.name)));
+    }
     if (bad) throw new Error("one or more rc markets failed this tick (see WARNING lines)");
     this.stats.lastOkMs = this.now();
   }

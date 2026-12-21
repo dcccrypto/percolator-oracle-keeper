@@ -108,3 +108,14 @@ test("F1: a new dex or Core with the same relay / rc programs is refused for in-
   assert.match(reloadRefusal(cur, { ...cur, relay: { program: k() } })!, /program changed/);
   assert.match(reloadRefusal(cur, { ...cur, rc: null })!, /program changed/);
 });
+
+test("N1 (round 2): a tick that straddles a cfg change under the same name does not write the old binding back", async () => {
+  const mk = (n: string) => ({ name: n, symbol: n.toUpperCase(), relayProgram: k(), cfg: k(), market: k() });
+  const a = mk("a"), a2 = { ...a, cfg: k() }; let r!: RelayCranker;
+  const conn = { getMultipleAccountsInfoAndContext: async (keys: unknown[]) => { r.setMarkets([a2]); return { value: keys.map(() => null), context: { slot: 100 } }; }, getSlot: async () => 100 } as never;
+  r = new RelayCranker({ conn, payer: Keypair.generate(), percolator: k(), markets: [a], priceSource: "mock", targetsFile: "/dev/null", feedKey: Keypair.generate(), live: false, log: () => {} } as never);
+  const x = r as unknown as { tickMarket: (m: { name: string }) => Promise<void>; cache: Map<string, unknown> };
+  x.tickMarket = async (m) => { x.cache.set(m.name, { stale: "old binding" }); };
+  await r.tick().catch(() => {});
+  assert.equal(x.cache.has("a"), false, "the old cfg's cache entry is gone");
+});
