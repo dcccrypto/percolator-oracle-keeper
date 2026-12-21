@@ -96,6 +96,126 @@ test("rc: a stale TakerRec (mag above the live position) gets syncRec (op 6) wit
   assert.equal(s.rc.stats.syncs, 1);
 });
 
+/** N markets whose cfg read and keeperTick are counted: for the concurrency and the cfg cache */
+function multi(n: number, o: { concurrency?: number; cfgTtlMs?: number; failTickOnce?: boolean } = {}) {
+  const cfgs = Array.from({ length: n }, () => Keypair.generate().publicKey);
+  const reads = new Map<string, number>(); let inFlight = 0, maxInFlight = 0, sent = 0; let failed = false;
+  const conn: any = {
+    getAccountInfo: async (k: PublicKey) => { reads.set(k.toBase58(), (reads.get(k.toBase58()) ?? 0) + 1); return { data: cfgBytes(), owner: RCP, lamports: 1, executable: false }; },
+    getMultipleAccountsInfo: async () => [], getProgramAccounts: async () => [],
+    getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1e6 }),
+    simulateTransaction: async () => ({ value: { err: null, logs: [] } }),
+    sendRawTransaction: async () => { sent++; return "sig"; },
+    getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] }), getBlockHeight: async () => 1,
+  };
+  let t = 1_000_000;
+  const rc = new RiskControllerKeeper({ conn, payer: Keypair.generate(), program: RCP, markets: cfgs.map((cfg, i) => ({ name: `RC${i}`, cfg })), live: true, log: () => undefined, now: () => (t += 1000),
+    ...(o.concurrency !== undefined ? { concurrency: o.concurrency } : {}), ...(o.cfgTtlMs !== undefined ? { cfgTtlMs: o.cfgTtlMs } : {}), crankEveryMs: 1,
+    keeperTick: async () => {
+      inFlight++; maxInFlight = Math.max(maxInFlight, inFlight); await new Promise((r) => setTimeout(r, 5)); inFlight--;
+      if (o.failTickOnce && !failed) { failed = true; throw new Error("boom"); }
+      return [{ what: "crank", ixs: [new TransactionInstruction({ programId: RCP, data: Buffer.from([2]), keys: [] })], lands: true, note: "RC Crank" }];
+    } });
+  return { rc, cfgs, reads, sent: () => sent, maxInFlight: () => maxInFlight };
+}
+
+test("rc: markets are ticked concurrently up to `concurrency` (default 1 = sequential); every market is still cranked once per tick", async () => {
+  const a = multi(6, { concurrency: 3 }); await a.rc.safeTick();
+  assert.equal(a.maxInFlight(), 3); assert.equal(a.sent(), 6); assert.equal(a.rc.stats.cranks, 6);
+  const b = multi(6); await b.rc.safeTick();
+  assert.equal(b.maxInFlight(), 1); assert.equal(b.sent(), 6);
+  const c = multi(2, { concurrency: 16 }); await c.rc.safeTick();
+  assert.equal(c.maxInFlight(), 2, "never wider than the number of markets");
+});
+
+test("rc: one market failing in a concurrent tick does not stop the others; the tick still reports the failure", async () => {
+  const a = multi(5, { concurrency: 4, failTickOnce: true });
+  assert.equal(await a.rc.safeTick(), false);
+  assert.equal(a.sent(), 4); assert.equal(a.rc.stats.failed, 1);
+});
+
+test("rc: a RiskCfg with both receivers set is read once per cfgTtlMs, not every tick; ttl 0 reads every tick; a failed market is re-read", async () => {
+  const a = multi(2, { cfgTtlMs: 300_000 }); await a.rc.safeTick(); await a.rc.safeTick(); await a.rc.safeTick();
+  assert.deepEqual(a.cfgs.map((k) => a.reads.get(k.toBase58())), [1, 1]);
+  const b = multi(2, { cfgTtlMs: 0 }); await b.rc.safeTick(); await b.rc.safeTick();
+  assert.deepEqual(b.cfgs.map((k) => b.reads.get(k.toBase58())), [2, 2]);
+  const c = multi(1, { failTickOnce: true }); await c.rc.safeTick(); await c.rc.safeTick();
+  assert.equal(c.reads.get(c.cfgs[0].toBase58()), 2, "the cached cfg of a market whose tick threw is dropped");
+});
+
+// ---- cfg cache: TTL expiry, same-name swap, drop on a crank that stops simulating, duplicates, entry-point wiring (review of #559 N1-N4, N2)
+function world(o: { markets: { name: string; cfg: PublicKey }[]; data: Map<string, Buffer | null>; concurrency?: number; cfgTtlMs?: number; lands?: () => boolean }) {
+  const reads: string[] = []; const ctxs: any[] = []; let clock = 1_000_000; let sent = 0;
+  const conn: any = {
+    getAccountInfo: async (k: PublicKey) => { reads.push(k.toBase58()); const d = o.data.get(k.toBase58()); return d ? { data: d, owner: RCP, lamports: 1, executable: false } : null; },
+    getMultipleAccountsInfo: async () => [], getProgramAccounts: async () => [],
+    getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1e6 }),
+    simulateTransaction: async () => ({ value: { err: null, logs: [] } }),
+    sendRawTransaction: async () => { sent++; return "sig"; },
+    getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] }), getBlockHeight: async () => 1,
+  };
+  const rc = new RiskControllerKeeper({ conn, payer: Keypair.generate(), program: RCP, markets: o.markets, live: true, log: () => undefined, now: () => clock, crankEveryMs: 1,
+    ...(o.concurrency !== undefined ? { concurrency: o.concurrency } : {}), ...(o.cfgTtlMs !== undefined ? { cfgTtlMs: o.cfgTtlMs } : {}),
+    keeperTick: async (_c: any, k: any) => { ctxs.push(k); await new Promise((r) => setTimeout(r, 2));
+      return [{ what: "crank", ixs: [new TransactionInstruction({ programId: RCP, data: Buffer.from([2]), keys: [] })], lands: o.lands ? o.lands() : true, note: "RC Crank" }]; } });
+  return { rc, reads, ctxs, sent: () => sent, adv: (ms: number) => { clock += ms; } };
+}
+const bound = () => ({ perc: Keypair.generate().publicKey, dex: Keypair.generate().publicKey, mkt: Keypair.generate().publicKey, lp: Keypair.generate().publicKey, rxl: Keypair.generate().publicKey, rxs: Keypair.generate().publicKey });
+function cfgOf(x: ReturnType<typeof bound>): Buffer {
+  const b = Buffer.alloc(RC_CFG_SIZE); b.writeUInt32LE(0x43524c50, 0); b[7] = 6;
+  x.perc.toBuffer().copy(b, 8); x.dex.toBuffer().copy(b, 40); x.mkt.toBuffer().copy(b, 72); x.lp.toBuffer().copy(b, 104); x.rxl.toBuffer().copy(b, 464); x.rxs.toBuffer().copy(b, 504);
+  return b;
+}
+
+test("rc cache: a cached cfg is re-read once cfgTtlMs has passed, not before", async () => {
+  const cfg = Keypair.generate().publicKey, w = world({ markets: [{ name: "X", cfg }], data: new Map([[cfg.toBase58(), cfgOf(bound())]]), cfgTtlMs: 10_000 });
+  await w.rc.tick(); w.adv(9_999); await w.rc.tick(); w.adv(1); await w.rc.tick();
+  assert.equal(w.reads.length, 2);
+});
+
+test("rc cache: the same market name moved to another cfg (setMarkets) is read fresh and acts on the NEW cfg's market / LP / receivers", async () => {
+  const a = bound(), b = bound(), A = Keypair.generate().publicKey, B = Keypair.generate().publicKey;
+  const w = world({ markets: [{ name: "X", cfg: A }], data: new Map([[A.toBase58(), cfgOf(a)], [B.toBase58(), cfgOf(b)]]) });
+  await w.rc.tick(); w.rc.setMarkets([{ name: "X", cfg: B }]); w.adv(1000); await w.rc.tick();
+  const last = w.ctxs.at(-1); assert.ok(last.cfg.equals(B)); assert.ok(last.market.equals(b.mkt)); assert.ok(last.lpPortfolio.equals(b.lp)); assert.ok(last.rxLong.equals(b.rxl)); assert.ok(last.rxShort.equals(b.rxs));
+});
+
+test("rc cache: a swap that lands while a concurrent tick is in flight never mixes the old cfg key with another binding", async () => {
+  const a = bound(), b = bound(), c = bound(), A = Keypair.generate().publicKey, B = Keypair.generate().publicKey, C = Keypair.generate().publicKey;
+  const w = world({ markets: [{ name: "X", cfg: A }, { name: "Y", cfg: C }], data: new Map([[A.toBase58(), cfgOf(a)], [B.toBase58(), cfgOf(b)], [C.toBase58(), cfgOf(c)]]), concurrency: 2 });
+  const p = w.rc.tick(); await new Promise((r) => setImmediate(r)); w.rc.setMarkets([{ name: "X", cfg: B }, { name: "Y", cfg: C }]); await p;
+  w.adv(1000); await w.rc.tick();
+  const last = w.ctxs.filter((k) => k.cfg.equals(B)).at(-1); assert.ok(last && last.market.equals(b.mkt));
+  assert.equal(w.ctxs.filter((k) => k.cfg.equals(A) && !k.market.equals(a.mkt)).length, 0);
+});
+
+test("rc cache: a crank that stops simulating drops the cached cfg (read again next tick)", async () => {
+  let ok = true; const cfg = Keypair.generate().publicKey;
+  const w = world({ markets: [{ name: "X", cfg }], data: new Map([[cfg.toBase58(), cfgOf(bound())]]), lands: () => ok });
+  await w.rc.tick(); w.adv(1000); await w.rc.tick(); assert.equal(w.reads.length, 1);
+  ok = false; w.adv(1000); await w.rc.tick(); assert.equal(w.reads.length, 1, "this tick still used the cached cfg");
+  ok = true; w.adv(1000); await w.rc.tick();
+  assert.equal(w.reads.length, 2);
+});
+
+test("rc: duplicate market names or cfgs are served once (concurrent workers would crank both before either records lastCrank)", async () => {
+  const cfg = Keypair.generate().publicKey, other = Keypair.generate().publicKey, d = new Map([[cfg.toBase58(), cfgOf(bound())], [other.toBase58(), cfgOf(bound())]]);
+  const w = world({ markets: [{ name: "X", cfg }, { name: "X", cfg: other }, { name: "Z", cfg }], data: d, concurrency: 4 });
+  await w.rc.tick(); assert.equal(w.sent(), 1);
+  const w2 = world({ markets: [{ name: "X", cfg }], data: d, concurrency: 4 });
+  w2.rc.setMarkets([{ name: "X", cfg }, { name: "X", cfg }, { name: "Y", cfg }]); await w2.rc.tick(); assert.equal(w2.sent(), 1);
+});
+
+test("keeper entry: LEAN_RC_CONCURRENCY (default 8) and LEAN_RC_CFG_TTL_MS (default 300000) reach the RC keeper; bad values are refused", async () => {
+  const { LeanKeeper } = await import("./keeper.ts");
+  const mk = (env: Record<string, string> = {}) => new LeanKeeper({ cfg: { priceSource: "pyth", role: "rc", markets: [], relay: null, rc: { program: RCP, markets: [{ name: "X", cfg: CFG }] }, pricePollMs: 1000, pollMs: 2000, takeoverPortfolios: [], ownPortfolios: [], liqMode: "bankrupt-only", discoverMs: 1, discovery: "legs", snapshot: null } as any,
+    conn: {} as any, payer: Keypair.generate(), live: false, env, log: () => {} });
+  const o = (k: any) => (k.rc as any).o;
+  assert.equal(o(mk()).concurrency, 8); assert.equal(o(mk()).cfgTtlMs, 300_000);
+  assert.equal(o(mk({ LEAN_RC_CONCURRENCY: "3", LEAN_RC_CFG_TTL_MS: "0" })).concurrency, 3); assert.equal(o(mk({ LEAN_RC_CONCURRENCY: "3", LEAN_RC_CFG_TTL_MS: "0" })).cfgTtlMs, 0);
+  assert.throws(() => mk({ LEAN_RC_CONCURRENCY: "0" }), /LEAN_RC_CONCURRENCY/); assert.throws(() => mk({ LEAN_RC_CONCURRENCY: "abc" }), /LEAN_RC_CONCURRENCY/);
+});
+
 test("config: LEAN_RC_FILE names the RC program and cfgs; role rc needs it", () => {
   const FIX = JSON.parse(require_fix());
   const km = { ...FIX, riskController: { program: RCP.toBase58(), markets: [{ name: "RC1", cfg: CFG.toBase58() }] } };
