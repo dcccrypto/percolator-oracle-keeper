@@ -125,7 +125,7 @@ test("retryTransient: retries 429 / network errors, gives up on a real error, an
 
 // ------------------------------------------------------------------ liquidator on a captured real snapshot
 type Row = { address: string; owner: string; lamports: number; b64: string };
-function fakeConn(over: { fix?: any;  slot?: () => number; failGetSlot?: () => boolean; sim?: (tx: unknown) => any } = {}) {
+function fakeConn(over: { fix?: any;  slot?: () => number; failGetSlot?: () => boolean; sim?: (tx: unknown, cfg?: any) => any } = {}) {
   const fx = over.fix ?? FIX;
   const byKey = new Map<string, Row>((fx.accounts as Row[]).map((r) => [r.address, r]));
   const sent: unknown[] = [];
@@ -140,7 +140,7 @@ function fakeConn(over: { fix?: any;  slot?: () => number; failGetSlot?: () => b
     getMultipleAccountsInfoAndContext: async (ks: PublicKey[]) => { const slot = await conn.getSlot(); return { context: { slot }, value: ks.map((k) => mk(byKey.get(k.toBase58()))) }; },
     getProgramAccounts: async (_p: PublicKey, o: any) => (fx.accounts as Row[]).filter((r) => r.owner === fx.percolator).map((r) => ({ pubkey: new PublicKey(r.address), account: { data: Buffer.alloc(0), owner: new PublicKey(r.owner), lamports: r.lamports, executable: false } })).slice(0, o?.filters ? 1000 : 1000),
     getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1_000_000 }),
-    simulateTransaction: async (tx: unknown) => (over.sim ? over.sim(tx) : { value: { err: null, logs: [] } }),
+    simulateTransaction: async (tx: unknown, cfg?: unknown) => (over.sim ? over.sim(tx, cfg) : { value: { err: null, logs: [] } }),
     sendRawTransaction: async (raw: Buffer) => { sent.push(raw); return "sig"; },
     getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] }),
     getBlockHeight: async () => 1,
@@ -311,4 +311,66 @@ test("errLabel: a CPI chain logs the origin first and every caller after it with
   // a caller that returns its own code after an inner failure (0x6b = 107) is named for the code it returned (0x3d4 = 980 here)
   const own = Object.assign(new Error('{"InstructionError":[1,{"Custom":980}]}'), { logs: [`Program ${relay.toBase58()} failed: custom program error: 0x6b`, `Program ${cust.toBase58()} failed: custom program error: 0x3d4`] });
   assert.equal(failingProgramOf(own), cust.toBase58());
+});
+
+// ------------------------------------------------------------------ K-1: an infrastructure error is not a failed liquidation
+const liqIxs = (f: { sent: unknown[] }) => f.sent.flatMap((r) => ixOf(r as Buffer)).filter((i) => i.data[0] === IX.Liquidate);
+const clocked = (conn: any, live = true) => { const c = { t: 1_000_000 }; const r = liquidator(conn, { live, now: () => c.t }, BANK); return { ...r, c }; };
+/** does a simulated tx (legacy Transaction, or a VersionedTransaction when the retry asks for replaceRecentBlockhash) carry the core Liquidate */
+const simHasLiquidate = (tx: any) => tx.instructions
+  ? (tx.instructions as TransactionInstruction[]).some((i) => i.programId.toBase58() === BANK.percolator && i.data[0] === IX.Liquidate)
+  : (tx.message.compiledInstructions as { programIdIndex: number; data: Uint8Array }[]).some((i) => tx.message.staticAccountKeys[i.programIdIndex].toBase58() === BANK.percolator && i.data[0] === IX.Liquidate);
+const simErr = (e: unknown) => ({ value: { err: e, logs: [] as string[] } });
+test("K-1: BlockhashNotFound in the simulation is retried at once (replaceRecentBlockhash) and the mode-0 liquidation is sent in the same tick", async () => {
+  const cfgs: any[] = []; let n = 0;
+  const f = fakeConn({ fix: BANK, sim: (tx: unknown, cfg?: any) => { if (!simHasLiquidate(tx)) return simErr(null); cfgs.push(cfg); return ++n === 1 ? simErr("BlockhashNotFound") : simErr(null); } });
+  const { l, lines } = clocked(f.conn);
+  await l.tick();
+  assert.equal(liqIxs(f).length, 1, "the Liquidate was sent despite the first simulation answering BlockhashNotFound\n" + lines.join("\n"));
+  assert.equal(l.stats.liquidations.mode0, 1); assert.equal(l.stats.liquidations.failed, 0);
+  assert.equal(cfgs[1]?.replaceRecentBlockhash, true, "the retry asks the node to substitute a blockhash it knows");
+  assert.equal(cfgs[1]?.sigVerify, false);
+});
+test("K-1: an account-lock error and a thrown transport error in the simulation are retried at once too", async () => {
+  for (const first of [() => simErr("AccountInUse"), () => { throw new Error("failed to simulate transaction: fetch failed"); }]) {
+    let n = 0;
+    const f = fakeConn({ fix: BANK, sim: (tx: unknown) => (!simHasLiquidate(tx) ? simErr(null) : ++n === 1 ? first() : simErr(null)) });
+    const { l } = clocked(f.conn);
+    await l.tick();
+    assert.equal(liqIxs(f).length, 1);
+    assert.equal(l.stats.liquidations.failed, 0);
+  }
+});
+test("K-1: while the infrastructure keeps failing the leg is retried after a short FIXED delay, never the exponential 15 s .. 600 s backoff", async () => {
+  let sims = 0;
+  const f = fakeConn({ fix: BANK, sim: (tx: unknown) => { if (simHasLiquidate(tx)) sims++; return simErr("BlockhashNotFound"); } });
+  const { l, lines, c } = clocked(f.conn);
+  for (let i = 0; i < 8; i++) {
+    const before = sims;
+    await l.tick();
+    assert.ok(sims > before, `tick ${i}: the leg was simulated again (not blocked)\n${lines.slice(-3).join("\n")}`);
+    c.t += 3_000;
+  }
+  assert.equal(liqIxs(f).length, 0, "nothing is sent while no simulation succeeded");
+  assert.ok(!lines.some((x) => /BLOCKED liquidation/.test(x)));
+  assert.ok(lines.some((x) => /TRANSIENT/.test(x)), "the log says it is an infrastructure error");
+});
+test("K-1: a program error still backs off exponentially (15 s, then 30 s ...) and is never retried", async () => {
+  let sims = 0;
+  const f = fakeConn({ fix: BANK, sim: (tx: unknown) => { if (simHasLiquidate(tx)) sims++; return simErr({ InstructionError: [1, { Custom: 106 }] }); } });
+  const { l, lines, c } = clocked(f.conn);
+  await l.tick(); assert.equal(sims, 1, "a program error is simulated once, not retried");
+  c.t += 3_000; await l.tick(); assert.equal(sims, 1); assert.ok(lines.some((x) => /BLOCKED liquidation/.test(x)));
+  c.t += 13_000; await l.tick(); assert.equal(sims, 2, "after the 15 s base the leg is tried again");
+  c.t += 20_000; await l.tick(); assert.equal(sims, 2, "the second failure doubled the delay to 30 s");
+  assert.equal(liqIxs(f).length, 0); assert.equal(l.stats.liquidations.failed, 2);
+});
+test("K-1: a send that fails on transport (no program error) is retried on the next tick, not backed off", async () => {
+  const f = fakeConn({ fix: BANK }); let sends = 0;
+  const okSend = f.conn.sendRawTransaction;
+  f.conn.sendRawTransaction = async (raw: Buffer) => { if (!ixOf(raw).some((i) => i.data[0] === IX.Liquidate)) return okSend(raw); sends++; throw new Error("fetch failed"); };
+  const { l, c } = clocked(f.conn);
+  await l.tick(); const first = sends; assert.ok(first >= 1);
+  c.t += 3_000; await l.tick();
+  assert.ok(sends > first, "the second tick sent again instead of BLOCKED");
 });

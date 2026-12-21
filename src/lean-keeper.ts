@@ -4,6 +4,7 @@
  * and nothing of its wrapper-specific crank path.
  *
  *   pnpm lean-keeper [--live]          default is DRY: every transaction is simulated, nothing is signed or sent
+ *                                      DRY_RUN / KEEPER_DRY_RUN / --dry-run (the shared switch, src/dry-run-switch.ts) win over --live and LEAN_LIVE=1
  *
  * Env (see src/lean/config.ts, src/lean/rpc.ts):
  *   LEAN_MANIFEST (required)  LEAN_CLUSTER  LEAN_SYMBOLS  LEAN_PRICE_SOURCE=pyth|mock  LEAN_TARGETS_FILE (mock)
@@ -21,6 +22,7 @@ import { maskSecrets } from "./lean/vendor/percolator-cli/lean/index.js";
 import { loadLeanConfig } from "./lean/config.ts";
 import { watchMarketFiles, filesSignature, reloadRefusal } from "./lean/reload.ts";
 import { LeanKeeper } from "./lean/keeper.ts";
+import { leanLiveDecision } from "./lean/live-switch.ts";
 import { assertBootCluster, buildLeanRpc, retryTransient } from "./lean/rpc.ts";
 import { assertMainnetPriceSetup, assertMainnetRun, assertManifestForCluster, loadKeypairFile, resolveLive, scrubMainnetLine, withHermesKey } from "./lean/mainnet-guard.ts";
 import { txDefaults } from "./lean/tx.ts";
@@ -44,7 +46,11 @@ async function main() {
   const startSig = filesSignature(reloadFiles);
   const cfg0 = loadLeanConfig(manifest, process.env);
   // mainnet signs only with the --live argv flag: an inherited LEAN_LIVE=1 is ignored there (elsewhere LEAN_LIVE=1 still works)
-  const { live, ignoredLiveEnv } = resolveLive(cfg0.cluster, process.argv.slice(2), env0);
+  const { live: liveAsked, ignoredLiveEnv } = resolveLive(cfg0.cluster, process.argv.slice(2), env0);
+  // the shared dry-run switch (DRY_RUN / KEEPER_DRY_RUN / --dry-run, src/dry-run-switch.ts) wins over --live and LEAN_LIVE=1: a standby keeper must never sign
+  const mode = leanLiveDecision(env0, process.argv.slice(2), liveAsked), live = mode.live;
+  for (const w of mode.warnings) log(w);
+  log(`lean keeper mode: ${mode.notice}`);
   if (ignoredLiveEnv) log("WARNING LEAN_LIVE=1 is ignored on mainnet: the keeper signs only with the --live argument (staying DRY)");
   // the guards run before the RPC is built and before any key file is read; a mainnet run is explicit, complete and DRY unless --live
   if (cfg0.cluster === "mainnet") mainnetUrls = [process.env.LEAN_RPC_URL ?? "", ...(process.env.LEAN_RPC_FALLBACKS ?? "").split(",").map((u) => u.trim())].filter((u) => u && u !== "off" && u !== "none");
