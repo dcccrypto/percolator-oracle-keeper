@@ -16,12 +16,18 @@ importers:
       '@percolatorct/sdk':
         specifier: github:dcccrypto/percolator-sdk#d13e1a484449554a667fb7f6376de858f1367a4d
         version: https://codeload.github.com/dcccrypto/percolator-sdk/tar.gz/d13e1a484449554a667fb7f6376de858f1367a4d(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@5.9.3)(utf-8-validate@6.0.6)
+      '@solana/spl-token':
+        specifier: 0.4.14
+        version: 0.4.14(@solana/web3.js@1.99.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6))(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@5.9.3)(utf-8-validate@6.0.6)
       '@solana/web3.js':
         specifier: 1.99.0
         version: 1.99.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6)
       '@supabase/supabase-js':
         specifier: ^2.111.0
         version: 2.111.0
+      bs58:
+        specifier: 4.0.1
+        version: 4.0.1
       tsx:
         specifier: 4.19.1
         version: 4.19.1

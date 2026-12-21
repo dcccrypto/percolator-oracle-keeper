@@ -12,14 +12,18 @@
     "cross-cluster": "tsx src/cross-cluster.ts",
     "cross-cluster:dry-run": "tsx src/dry-run.ts",
     "cross-cluster:live": "tsx src/cross-cluster.ts",
+    "lean-keeper": "tsx src/lean-keeper.ts",
+    "lean:vendor-check": "node scripts/sync-lean-upstream.mjs --check",
     "pre-resolve": "tsx src/pre-resolve-drain.ts",
     "refund-plan": "tsx scripts/refund-plan.ts",
     "rotate-logs": "bash scripts/rotate-keeper-logs.sh"
   },
   "dependencies": {
     "@percolatorct/sdk": "github:dcccrypto/percolator-sdk#d13e1a484449554a667fb7f6376de858f1367a4d",
+    "@solana/spl-token": "0.4.14",
     "@solana/web3.js": "1.99.0",
     "@supabase/supabase-js": "^2.111.0",
+    "bs58": "4.0.1",
     "tsx": "4.19.1"
   },
   "devDependencies": {

@@ -1,0 +1,127 @@
+/**
+ * lean/rc.ts — permissionless keeper loop of Companions.RiskController v8 (one LP + two receivers per market).
+ *
+ *   crank   (Op 2)  stress snapshot + ratchet, every `crankEveryMs`
+ *   drain   (Op 14) a receiver's leg into the LP; sent ONLY when its simulation logs EVT_DRAIN (167) with landed == 1
+ *                   (a case that needs Core ClearDeadLeg or a Split lands as a no-op: a no-op is never sent)
+ *   syncRec (Op 6)  clamp a TakerRec to its portfolio's live position (stale records block the LP lock and LTV `syncStaleRecords`)
+ *
+ * Not done: the riskKey-signed `report` (Op 3). No exit depends on this loop (ExitV8.solo_exit_v8 routes every exit without a keeper).
+ * Step construction is the vendored risk-keeper.ts `keeperTick`; this module adds cadence, the EVT_DRAIN check, sending and the record scan.
+ */
+import { Connection, Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import { decodeSolLog64, errText, parsePortfolio } from "./vendor/percolator-cli/lean/index.js";
+import { EVT_DRAIN, REC_SIZE, deriveRcPda, parseRiskCfg, parseTakerRec, syncRec } from "./vendor/companions/risk.js";
+import { keeperTick, type KeeperCtx, type KeeperStep } from "./vendor/companions/risk-keeper.js";
+import { errLabel, sendIxs, simulateIxs } from "./tx.js";
+
+export interface RcMarketCfg { name: string; cfg: PublicKey }
+export interface RcOptions {
+  conn: Connection; payer: Keypair; program: PublicKey; markets: RcMarketCfg[]; live: boolean;
+  log?: (l: string) => void; now?: () => number;
+  crankEveryMs?: number; syncEveryMs?: number; pollMs?: number; cuLimit?: number;
+  /** test seams */
+  keeperTick?: (conn: Connection, k: KeeperCtx) => Promise<KeeperStep[]>;
+  livePosition?: (portfolioData: Buffer, market: PublicKey, portfolio: PublicKey) => { mag: bigint; long: boolean };
+}
+export interface RcStats { ticks: number; tickErrors: number; consecutiveErrors: number; cranks: number; drains: number; drainNoops: number; syncs: number; failed: number; lastOkMs: number | null }
+
+/** raw basis of the portfolio's leg on `market` and its side (0 / flat when there is none) */
+const defaultLive = (data: Buffer, market: PublicKey): { mag: bigint; long: boolean } => {
+  const l = parsePortfolio(data).legs.find((x) => x.market.equals(market) && x.sideName !== "flat");
+  return l ? { mag: l.rawBasis, long: l.sideName === "long" } : { mag: 0n, long: false };
+};
+
+export class RiskControllerKeeper {
+  readonly stats: RcStats = { ticks: 0, tickErrors: 0, consecutiveErrors: 0, cranks: 0, drains: 0, drainNoops: 0, syncs: 0, failed: 0, lastOkMs: null };
+  readonly alarms = new Map<string, string>();
+  private readonly o: RcOptions;
+  private readonly log: (l: string) => void;
+  private readonly now: () => number;
+  private readonly lastCrank = new Map<string, number>();
+  private readonly lastSync = new Map<string, number>();
+  private nonce = 0;
+
+  constructor(o: RcOptions) { this.o = o; this.log = o.log ?? ((l) => console.log(l)); this.now = o.now ?? Date.now; }
+
+  private async send(ixs: TransactionInstruction[]): Promise<string> { return sendIxs(this.o.conn, this.o.payer, ixs, (this.o.cuLimit ?? 1_400_000) - (this.nonce = (this.nonce + 1) % 1000), []); }
+
+  private async tickMarket(m: RcMarketCfg): Promise<void> {
+    const { conn, program, live } = this.o, t = this.now();
+    const a = await conn.getAccountInfo(m.cfg, "confirmed");
+    if (!a || !a.owner.equals(program)) throw new Error(`rc ${m.name}: cfg ${m.cfg.toBase58()} is not an account of ${program.toBase58()}`);
+    const c = parseRiskCfg(Buffer.from(a.data));
+    if (c.rxLong.equals(PublicKey.default) || c.rxShort.equals(PublicKey.default)) { this.alarms.set(`${m.name}:rx`, "receivers not initialised (Op 12)"); return; }
+    this.alarms.delete(`${m.name}:rx`);
+    const ctx: KeeperCtx = { program, cfg: m.cfg, percolator: c.percolator, dex: c.dex, market: c.market, lpPortfolio: c.lpPortfolio, rxLong: c.rxLong, rxShort: c.rxShort, rcPda: deriveRcPda(program, m.cfg)[0], payer: this.o.payer.publicKey };
+    const steps = await (this.o.keeperTick ?? keeperTick)(conn, ctx);
+    for (const st of steps) {
+      if (st.what === "crank") {
+        if (t - (this.lastCrank.get(m.name) ?? -Infinity) < (this.o.crankEveryMs ?? 30_000)) continue;
+        if (!st.lands) { this.stats.failed++; this.log(`FAILED rc ${m.name}: ${st.note} does not simulate`); continue; }
+        if (!live) { this.log(`DRY would rc ${m.name} ${st.note}`); this.lastCrank.set(m.name, t); continue; }
+        const sig = await this.send(st.ixs); this.lastCrank.set(m.name, t); this.stats.cranks++; this.log(`RC ${m.name} crank | ${sig}`);
+      } else {
+        if (!st.lands) { this.stats.drainNoops++; continue; }
+        // the vendored step only knows the simulation succeeded: the event says whether anything moved
+        const sim = await simulateIxs(conn, this.o.payer, st.ixs, this.o.cuLimit ?? 1_400_000);
+        const ev = decodeSolLog64(sim.logs, { program }).find((e) => e.tag === BigInt(EVT_DRAIN));
+        if (sim.err || !ev || ev.args[0] !== 1n) { this.stats.drainNoops++; continue; }
+        if (!live) { this.log(`DRY would rc ${m.name} ${st.note} (EVT_DRAIN landed=1 qty ${ev.args[1]} case ${ev.args[2]})`); continue; }
+        const sig = await this.send(st.ixs); this.stats.drains++; this.log(`RC ${m.name} ${st.note}: qty ${ev.args[1]} case ${ev.args[2]} | ${sig}`);
+      }
+    }
+    if (t - (this.lastSync.get(m.name) ?? -Infinity) >= (this.o.syncEveryMs ?? 120_000)) { this.lastSync.set(m.name, t); await this.syncRecords(m, c.market); }
+  }
+
+  /** every TakerRec of this cfg whose magnitude exceeds its portfolio's live position (or whose side no longer matches) */
+  private async syncRecords(m: RcMarketCfg, market: PublicKey): Promise<void> {
+    const { conn, program, live } = this.o;
+    const recs = (await conn.getProgramAccounts(program, { commitment: "confirmed", filters: [{ dataSize: REC_SIZE }, { memcmp: { offset: 16, bytes: m.cfg.toBase58() } }] }))
+      .map((r) => { try { return { key: r.pubkey, rec: parseTakerRec(Buffer.from(r.account.data)) }; } catch { return null; } })
+      .filter((x): x is NonNullable<typeof x> => !!x && x.rec.cfg.equals(m.cfg) && x.rec.version === 2); // version 1 records are in effective units: not comparable to raw basis
+    if (!recs.length) return;
+    const pf = await conn.getMultipleAccountsInfo(recs.map((r) => r.rec.portfolio), "confirmed");
+    const live_ = this.o.livePosition ?? defaultLive;
+    for (const [i, r] of recs.entries()) {
+      let pos = { mag: 0n, long: r.rec.isLong };
+      const d = pf[i];
+      if (d) { try { pos = live_(Buffer.from(d.data), market, r.rec.portfolio); } catch { continue; } }
+      if (!(r.rec.mag > pos.mag || (r.rec.mag > 0n && pos.mag > 0n && pos.long !== r.rec.isLong))) continue;
+      const ix = syncRec(program, { cfg: m.cfg, takerPortfolio: r.rec.portfolio, market, takerRec: r.key });
+      const sim = await simulateIxs(conn, this.o.payer, [ix], this.o.cuLimit ?? 1_400_000);
+      if (sim.err) { this.stats.failed++; this.log(`WARNING rc ${m.name}: syncRec of ${r.key.toBase58()} fails in simulation: ${sim.err.slice(0, 120)}`); continue; }
+      if (!live) { this.log(`DRY would rc ${m.name} syncRec ${r.key.toBase58()} (rec ${r.rec.mag} > live ${pos.mag})`); continue; }
+      const sig = await this.send([ix]); this.stats.syncs++; this.log(`RC ${m.name} syncRec ${r.key.toBase58()} rec ${r.rec.mag} -> live ${pos.mag} | ${sig}`);
+    }
+  }
+
+  async tick(): Promise<void> {
+    let bad = 0;
+    for (const m of this.o.markets) { try { await this.tickMarket(m); } catch (e) { bad++; this.stats.failed++; this.log(`WARNING RC ${m.name}: ${errLabel(e).slice(0, 220)}`); } }
+    if (bad) throw new Error("one or more rc markets failed this tick (see WARNING lines)");
+    this.stats.lastOkMs = this.now();
+  }
+  async safeTick(): Promise<boolean> {
+    try { await this.tick(); this.stats.ticks++; this.stats.consecutiveErrors = 0; return true; } catch (e) {
+      this.stats.ticks++; this.stats.tickErrors++; this.stats.consecutiveErrors++;
+      this.log(`WARNING rc tick failed (${this.stats.consecutiveErrors} in a row): ${errText(e).slice(0, 200)}`); return false;
+    }
+  }
+  async run(signal: AbortSignal, onTick?: () => void): Promise<void> {
+    while (!signal.aborted) {
+      const t0 = this.now();
+      await this.safeTick();
+      try { onTick?.(); } catch { /* observers never stop the loop */ }
+      const wait = Math.max(250, (this.o.pollMs ?? 10_000) - (this.now() - t0));
+      await new Promise<void>((res) => { const t = setTimeout(done, wait); function done() { clearTimeout(t); signal.removeEventListener("abort", done); res(); } signal.addEventListener("abort", done, { once: true }); });
+    }
+  }
+  health(pollMs: number): { code: 0 | 1 | 2 | 3; reasons: string[] } {
+    const s = this.stats, t = this.now();
+    if (s.lastOkMs === null) return { code: s.consecutiveErrors >= 3 ? 2 : 3, reasons: ["rc: no successful tick yet"] };
+    if (s.consecutiveErrors >= 3 || t - s.lastOkMs > Math.max(60_000, 10 * pollMs)) return { code: 2, reasons: [`rc ticks failing (${s.consecutiveErrors} in a row)`] };
+    const reasons = [...this.alarms.entries()].map(([k, v]) => `${k}: ${v.slice(0, 90)}`);
+    return { code: reasons.length ? 1 : 0, reasons };
+  }
+}
