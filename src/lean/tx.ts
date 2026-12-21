@@ -5,7 +5,7 @@
  * blockhash has provably expired; a program error is never retried; transport hiccups while polling are swallowed.
  * Everything goes through the `Connection` it is given, so the RPC failover (src/rpc-failover.ts) applies to every call.
  */
-import { ComputeBudgetProgram, Connection, Keypair, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Connection, Keypair, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import { errText, leanErrorName } from "./vendor/percolator-cli/lean/index.js";
 import { LERR as LAUNCHER_ERR } from "./vendor/companions/launcher.js";
 import { RERR as RELAY_ERR } from "./vendor/companions/feedrelay.js";
@@ -74,16 +74,45 @@ export function errLabel(e: unknown, logs?: readonly string[]): string {
 
 const isConfirmed = (st: { confirmationStatus?: string | null } | null | undefined) => !!st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized");
 
-export interface SimResult { err: string | null; logs: string[] }
+/** `transient`: the error says nothing about the instructions (see isTransientInfraError); set only when retries were asked for and every one ended in such an error */
+export interface SimResult { err: string | null; logs: string[]; transient?: boolean }
+
+/** A text that names a program / instruction failure, or a transaction whose outcome is unknown: never an infrastructure blip, whatever else the text says. */
+const PROGRAM_FAILURE = /transaction failed|UNCONFIRMED|custom program error|"Custom"|InstructionError|Error processing Instruction|insufficient (funds|lamports)/i;
+/** Errors of the node or the path to it, not of the transaction: an unknown / expired blockhash (a node behind, an RPC failover), an account lock, a transport or rate-limit failure. */
+const INFRA_ERROR = /BlockhashNotFound|Blockhash not found|block height exceeded|AccountInUse|ProgramCacheHitMaxLimit|fetch failed|ECONN\w*|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|UND_ERR\w*|socket hang up|timed? ?out|\b429\b|Too Many Requests|\b50[0234]\b|Service Unavailable|Bad Gateway|node is (unhealthy|behind)/i;
+/** True only for a POSITIVELY identified infrastructure error that is not also a program failure; everything else keeps being treated as a real failure. */
+export function isTransientInfraError(e: unknown): boolean {
+  const t = typeof e === "string" ? e : errText(e);
+  return !PROGRAM_FAILURE.test(t) && INFRA_ERROR.test(t);
+}
+
+export interface SimOpts {
+  /** extra attempts after an infrastructure error, each at once; the retries ask the node to substitute a blockhash it knows (replaceRecentBlockhash). 0 (default) = one attempt, errors thrown as before. */
+  retries?: number;
+}
 
 /** RPC simulation of exactly what would be sent. `err` null = ok, else the program error (code + name). */
-export async function simulateIxs(conn: Connection, payer: Keypair, ixs: TransactionInstruction[], cuLimit: number): Promise<SimResult> {
-  const { blockhash } = await conn.getLatestBlockhash("confirmed");
-  const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: cuLimit }), ...ixs);
-  const r = await conn.simulateTransaction(tx);
-  if (!r.value.err) return { err: null, logs: r.value.logs ?? [] };
-  const c = customCode(JSON.stringify(r.value.err));
-  return { err: c === null ? JSON.stringify(r.value.err) : `${errLabel(JSON.stringify(r.value.err), r.value.logs ?? [])} ${JSON.stringify(r.value.err)}`, logs: r.value.logs ?? [] };
+export async function simulateIxs(conn: Connection, payer: Keypair, ixs: TransactionInstruction[], cuLimit: number, opt: SimOpts = {}): Promise<SimResult> {
+  const retries = Math.max(0, Math.floor(opt.retries ?? 0));
+  let blockhash: string | null = null, last: SimResult = { err: null, logs: [] };
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      blockhash ??= (await conn.getLatestBlockhash("confirmed")).blockhash;
+      const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: cuLimit }), ...ixs);
+      // the first attempt is the plain simulation; a retry lets the node substitute its own recent blockhash (the one taken from another node may be unknown here)
+      const r = attempt === 0 ? await conn.simulateTransaction(tx) : await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed" });
+      if (!r.value.err) return { err: null, logs: r.value.logs ?? [] };
+      const c = customCode(JSON.stringify(r.value.err));
+      const res: SimResult = { err: c === null ? JSON.stringify(r.value.err) : `${errLabel(JSON.stringify(r.value.err), r.value.logs ?? [])} ${JSON.stringify(r.value.err)}`, logs: r.value.logs ?? [] };
+      if (retries === 0 || !isTransientInfraError(res.err!)) return res;
+      last = { ...res, transient: true };
+    } catch (e) {
+      if (retries === 0 || !isTransientInfraError(e)) throw e;
+      last = { err: `transport: ${errText(e).replace(/\s+/g, " ").slice(0, 160)}`, logs: [], transient: true };
+    }
+  }
+  return last;
 }
 
 /** confirm-poll interval; the entry point sets it from LEAN_CONFIRM_POLL_MS (free public endpoints allow ~10 getSignatureStatuses per 10 s) */
