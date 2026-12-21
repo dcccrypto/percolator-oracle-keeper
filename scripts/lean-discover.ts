@@ -87,6 +87,8 @@ async function main() {
         ...(stack.liquidatorPortfolio ? { liquidator: { portfolios: { shared: stack.liquidatorPortfolio } } } : {}) };
       fs.mkdirSync(outDir, { recursive: true });
       const put = (f: string, o: unknown) => { const s = JSON.stringify(o, null, 1) + "\n", p = path.join(outDir, f); if (!fs.existsSync(p) || fs.readFileSync(p, "utf8") !== s) { fs.writeFileSync(p + ".tmp", s); fs.renameSync(p + ".tmp", p); return true; } return false; };
+      // health reads this: a market cut by LEAN_DISCOVER_MAX is NOT cranked, and keepers that are up must not hide that
+      fs.writeFileSync(path.join(outDir, "discover-cut"), `${cut}\n`);
       const changed = [put("admitted.json", admittedAfter(prevAdmitted, verifiedNow)), put("relay.json", relayJson), put("rc.json", rcJson), put("manifest.json", manifest)].some(Boolean);
       console.log(`DISCOVER ${new Date().toISOString()} slot ${slot} relay cfgs ${relays.length} launcher-bound ${launched.length} served ${served.length} (cut ${cut}) (oi>0: ${served.filter((r) => { const m = mk.get(r.c.market.toBase58())!; return m.oiLong > 0n || m.oiShort > 0n; }).length}) rc cfgs served ${rcs.length} (ambiguous ${ambiguous.length}) ${changed ? "CHANGED" : "same"}`);
       return;

@@ -15,6 +15,10 @@ except Exception: ts=None
 if ts is None or now-ts>600: out["problems"].append("no successful discovery for >10 min (new markets are not picked up)")
 try: out["lastDiscover"]=open(os.path.join(R,"last-discover.txt")).read().strip()[:200]
 except Exception: pass
+try: cut=int(open(os.path.join(R,"discover-cut")).read().strip() or 0)
+except Exception: cut=0
+out["cutMarkets"]=cut
+if cut>0: out["warnings"].append(f"{cut} eligible market(s) are NOT served and NOT cranked (served set capped by LEAN_DISCOVER_MAX): raise it")
 for role,n in (("relay",out["relayMarkets"]),("rc",out["rcMarkets"])):
     if n==0: continue
     d=rd(f"health-{role}.json")
