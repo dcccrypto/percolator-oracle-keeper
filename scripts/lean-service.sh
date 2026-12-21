@@ -7,7 +7,7 @@
 #   DRY unless LEAN_SERVICE_LIVE=1 (devnet keeps --live). LEAN_SERVICE_CHECK_ONLY=1 prints the resolved settings (no urls, no keys) and exits 0 before anything starts. Keys are files; nothing secret is printed.
 #   required env: LEAN_STACK_MANIFEST (public stack manifest json, has programs/dex/genesisHash), LEAN_KEYPAIR (liquidator/payer key file), SVC_DIR (state + logs)
 #   optional env: LEAN_RPC_URL (default https://api.devnet.solana.com), LEAN_RPC_FALLBACKS, LEAN_RPC_FALLBACK_FILE (file whose first line is one more fallback url; never logged),
-#                 LIQ_PORTFOLIO_FILE (takeover portfolio address), DISCOVER_SECS (180)
+#                 LIQ_PORTFOLIO_FILE (takeover portfolio addresses, one per line), DISCOVER_SECS (180)
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE"
 : "${LEAN_STACK_MANIFEST:?}" "${LEAN_KEYPAIR:?}" "${SVC_DIR:?}"
@@ -65,7 +65,11 @@ trap 'say "signal: stopping keepers"; stop_all; [ "$(cat "$R/lock/pid" 2>/dev/nu
 start_keeper() { # role
   local role=$1 extra=()
   if [ "$role" = relay ]; then extra=(LEAN_RELAY_FILE="$R/relay.json" LEAN_RELAY_POLL_MS=${LEAN_RELAY_POLL_MS:-6000} LEAN_RELAY_FUND_MS=${LEAN_RELAY_FUND_MS:-60000} LEAN_RPC_SHARE=${LEAN_RELAY_RPC_SHARE:-0.35}); else extra=(LEAN_RC_FILE="$R/rc.json" LEAN_RC_POLL_MS=${LEAN_RC_POLL_MS:-10000} LEAN_RC_CRANK_MS=${LEAN_RC_CRANK_MS:-60000} LEAN_RC_SYNC_MS=${LEAN_RC_SYNC_MS:-300000} LEAN_RPC_SHARE=${LEAN_RC_RPC_SHARE:-0.2}); fi
-  [ -n "${LIQ_PORTFOLIO_FILE:-}" ] && [ -f "$LIQ_PORTFOLIO_FILE" ] && extra+=(LIQ_PORTFOLIO="$(head -1 "$LIQ_PORTFOLIO_FILE" | tr -d ' \r\n')")
+  # LIQ_PORTFOLIO_FILE: one takeover portfolio address per line (8 leg slots each; the first line is also LIQ_PORTFOLIO for older keepers)
+  if [ -n "${LIQ_PORTFOLIO_FILE:-}" ] && [ -f "$LIQ_PORTFOLIO_FILE" ]; then
+    local liqs; liqs=$(sed 's/#.*//' "$LIQ_PORTFOLIO_FILE" | tr -d '\r' | awk '{gsub(/[[:space:]]/,""); if ($0!="") print}')
+    [ -n "$liqs" ] && extra+=(LIQ_PORTFOLIO="$(printf '%s\n' "$liqs" | head -1)" LIQ_PORTFOLIOS="$(printf '%s\n' "$liqs" | paste -sd, -)")
+  fi
   rotate "$SVC_DIR/logs/keeper-$role.log"
   # exec: the background pid IS the node process running the keeper (a tsx wrapper pid would leave the real keeper behind on a kill)
   ( exec env LEAN_MANIFEST="$R/manifest.json" LEAN_ROLE=$role LEAN_HEALTH_FILE="$R/health-$role.json" LEAN_HEALTH_MS=5000 LEAN_STATS_MS=60000 LEAN_KEEPER_NAME="lean-keeper-$role" "${extra[@]}" \
