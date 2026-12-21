@@ -28,3 +28,13 @@ test("lean-health: markets cut by LEAN_DISCOVER_MAX (not cranked) make the servi
   assert.equal(r.code, 1); assert.equal(r.out.status, "DEGRADED"); assert.equal(r.out.cutMarkets, 10);
   assert.match(r.out.warnings.join(" "), /10 eligible market\(s\) are NOT served and NOT cranked/);
 });
+test("lean-health: an unreadable or negative discover-cut file is a warning, not a silent OK", () => {
+  for (const c of ["abc\n", "", "-3\n"]) { const r = svc(c); assert.equal(r.code, 1, JSON.stringify(c)); assert.equal(r.out.status, "DEGRADED"); }
+});
+test("lean-health: a failing discovery (no discovery for over 10 min) is DOWN even when discover-cut is non-zero", () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "lean-health-")), r = path.join(d, "run"); fs.mkdirSync(r);
+  fs.writeFileSync(path.join(r, "relay.json"), JSON.stringify({ markets: [] })); fs.writeFileSync(path.join(r, "rc.json"), JSON.stringify({ markets: [] }));
+  fs.writeFileSync(path.join(r, "last-discover-ok-ts"), String(Math.floor(Date.now() / 1000) - 3600)); fs.writeFileSync(path.join(r, "discover-cut"), "10\n");
+  const res = spawnSync("bash", [SCRIPT, d], { encoding: "utf8" });
+  assert.equal(res.status, 2); assert.equal(JSON.parse(res.stdout.trim().split("\n").pop()!).status, "DOWN");
+});
