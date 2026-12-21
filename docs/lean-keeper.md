@@ -42,7 +42,7 @@ one CPI into Core `UpdateOracle`. Nobody pays for that crank, so the keeper does
 `{ "program": "<relay program>", "markets": [{ "name", "symbol", "cfg", "market" }] }`. Per tick ONE `getMultipleAccounts`
 reads every relay's cfg + market + source; a market is cranked when its price gap passes `LEAN_THRESHOLD_BPS`, its oracle age
 passes `LEAN_HEARTBEAT_FRACTION` x `maxStaleness`, or funding is due (open interest on both sides, funding enabled,
-`LEAN_RELAY_FUND_MS` since the last crank; funding accrues only when a crank lands, in chunks >= the relay's `minFundDt`).
+`LEAN_RELAY_FUND_MS` since the last crank; up to `LEAN_RELAY_CONCURRENCY` (4) markets are cranked at the same time; funding accrues only when a crank lands, in chunks >= the relay's `minFundDt`).
 Mock source (`LEAN_PRICE_SOURCE=mock`, prices from `LEAN_RELAY_TARGETS_FILE`): the source price account is written in the same
 transaction. A halted relay (guardian `SetHalt`) is reported, never cranked; the log line of every crank shows the relay's own
 `cumFundE6` / `crankCount` before and after. The relay client is vendored from the companions repo

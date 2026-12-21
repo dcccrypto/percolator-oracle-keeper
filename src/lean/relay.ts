@@ -59,6 +59,8 @@ export interface RelayCrankerOptions {
   fastPollMs?: number;
   /** funding crank cadence while OI is open on both sides */
   fundEveryMs?: number;
+  /** markets cranked at the same time within one tick (default 4) */
+  concurrency?: number;
   cuLimit?: number;
 }
 
@@ -307,11 +309,14 @@ export class RelayCranker {
       if (!a || !a.owner.equals(this.o.percolator)) return { hasOi: false, age: null };
       try { const mk = parseMarket(Buffer.from(a.data)); return { hasOi: mk.oiLong > 0n || mk.oiShort > 0n, age: slot > mk.lastOracleSlot ? slot - mk.lastOracleSlot : 0n }; } catch { return { hasOi: false, age: null }; }
     }));
-    for (const i of order) {
+    // up to `concurrency` markets at once, taken from the front of `order`: the devnet price source is fresh for only a few seconds after each post, one crank at a time lets just one or two markets use that window
+    const work = async (i: number) => {
       const m = this.o.markets[i];
       try { await this.tickMarket(m, { cfgA: r.value[at[i].cfg], mktA: r.value[at[i].mkt], srcA: at[i].src >= 0 ? r.value[at[i].src] : null, slot, ...(unixTs !== undefined ? { unixTs } : {}) }); }
       catch (e) { this.stats.failed++; this.log(`WARNING RELAY ${m.name}: ${errLabel(e).slice(0, 220)}`); this.errored = true; }
-    }
+    };
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(this.o.concurrency ?? 4, order.length)) }, async () => { while (next < order.length) await work(order[next++]); }));
     if (this.errored) { this.errored = false; throw new Error("one or more relay markets failed this tick (see WARNING lines)"); }
     this.stats.lastOkMs = this.now();
   }

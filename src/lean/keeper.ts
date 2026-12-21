@@ -87,6 +87,7 @@ export class LeanKeeper {
         live: d.live, log: this.log, now: this.now, pollMs: envNum(env, "LEAN_RELAY_POLL_MS", Math.max(d.cfg.pricePollMs, 4_000), 500, 600_000),
         thresholdBps: envNum(env, "LEAN_THRESHOLD_BPS", 10, 0.1, 10_000), fastPollMs: envNum(env, "LEAN_RELAY_FAST_POLL_MS", 800, 250, 60_000),
         fundEveryMs: envNum(env, "LEAN_RELAY_FUND_MS", 20_000, 1_000, 3_600_000),
+        concurrency: envNum(env, "LEAN_RELAY_CONCURRENCY", 4, 1, 16),
       });
     }
   }

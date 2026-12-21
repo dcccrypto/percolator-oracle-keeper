@@ -335,3 +335,14 @@ test("crankOrder: OI first, then alive markets longest-waiting first (rotation),
   // rotation: after market 5 is cranked its age drops and it goes behind market 1
   assert.deepEqual(crankOrder([{ hasOi: false, age: 20n }, { hasOi: false, age: 300n }]), [1, 0]);
 });
+
+test("relay: due markets are cranked up to `concurrency` at a time (several markets use one short source window), never more", async () => {
+  const c = chain({ mkt: { lastOracleSlot: 1090n } });
+  let inflight = 0, peak = 0; const osim = c.conn.simulateTransaction;
+  c.conn.simulateTransaction = async (...a: unknown[]) => { inflight++; peak = Math.max(peak, inflight); await new Promise((r) => setTimeout(r, 15)); try { return await osim(...a); } finally { inflight--; } };
+  const markets = Array.from({ length: 9 }, (_, i) => ({ name: `RLY${i}`, symbol: "RLY", relayProgram: RP, cfg: CFG, market: MKT }));
+  const { rc } = cranker(c, { markets, concurrency: 3 }, 100.5);   // 50 bps gap: every market is due
+  assert.equal(await rc.safeTick(), true);
+  assert.equal(peak, 3, "three at a time");
+  assert.equal(c.sent.length, 9, "all nine cranked");
+});
