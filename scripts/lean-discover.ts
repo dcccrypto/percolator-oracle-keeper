@@ -10,7 +10,7 @@
  * A market is served when ALL of: it has a FeedRelay v3 mode-1 cfg (guardian = the stack's protocolOwner) of the stack's relay program; a Launcher
  * MarketRecord (owned by the stack's launcher program, canonical cfg of the stack, record.market == market, record.adapterCfg == the relay cfg) names
  * it, so a stranger's own CreateMarket + InitRelay is never served; the Market is a Core market of the stack's Core + dex, status Active; and either it
- * ACTIVATED (record.verified 1 or 2 when first seen: Activate runs the canonical checks; an un-activated launch carries the creator's own parameters); once admitted (admitted.json in --out) a market stays served even if Unverify later resets record.verified to 0. It is never dropped for age or idleness (it can hold user funds). At most LEAN_DISCOVER_MAX (default 40; the number cut is logged as ALARM). RC cfgs are served
+ * ACTIVATED (record.verified 1 or 2 when first seen: Activate runs the canonical checks; an un-activated launch carries the creator's own parameters); once admitted (admitted.json in --out) a market stays served even if Unverify later resets record.verified to 0. It is never dropped for age or idleness (it can hold user funds). At most LEAN_DISCOVER_MAX (default 40), ranked by real notional (open interest x mark; LEAN_DISCOVER_DUST_NOTIONAL is the dust floor, default 1000000 quote atoms) so dust markets never push out a market with real open interest; the number cut is logged as ALARM (CRITICAL when a market with real open interest is cut). RC cfgs are served
  * for a served market only when exactly ONE cfg of the pinned RC binds it. Files are written in market-key order (a priority change restarts nothing).
  * Read-only on chain: it only issues getProgramAccounts / getMultipleAccounts.
  */
@@ -19,7 +19,7 @@ import * as path from "node:path";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { parseMarket } from "../src/lean/vendor/percolator-cli/lean/index.js";
 import { RELAY_CFG_SIZE, RELAY_VERSION, parseRelayCfg } from "../src/lean/vendor/companions/feedrelay.js";
-import { admittedAfter, isEligibleRecord, oneCfgPerMarket, selectServedRelays } from "../src/lean/discover.js";
+import { DEFAULT_DUST_NOTIONAL, admittedAfter, isEligibleRecord, oneCfgPerMarket, selectServedRelays } from "../src/lean/discover.js";
 import { MARKET_RECORD_SIZE, MARKET_RECORD_SIZE_V3, MARKET_RECORD_SIZE_V5, parseMarketRecord } from "../src/lean/vendor/companions/launcher.js";
 import { RC_CFG_SIZE, parseRiskCfg } from "../src/lean/vendor/companions/risk.js";
 
@@ -34,6 +34,10 @@ async function main() {
   const rpc = need(process.env.LEAN_RPC_URL, "LEAN_RPC_URL");
   const maxN = Number(process.env.LEAN_DISCOVER_MAX ?? 40);
   if (!Number.isInteger(maxN) || maxN <= 0) { console.error("LEAN_DISCOVER_MAX must be a positive integer"); process.exit(2); }
+  // open interest below this notional (quote atoms) is dust: it ranks behind every market with real open interest when the cap cuts
+  const dustRaw = process.env.LEAN_DISCOVER_DUST_NOTIONAL ?? String(DEFAULT_DUST_NOTIONAL);
+  if (!/^\d+$/.test(dustRaw)) { console.error("LEAN_DISCOVER_DUST_NOTIONAL must be a non-negative integer (quote atoms)"); process.exit(2); }
+  const dustNotional = BigInt(dustRaw);
   const P = new PublicKey(stack.programs.percolator.id), RP = new PublicKey(stack.programs.feed_relay.id), RC = new PublicKey(stack.programs.risk_controller.id), DEX = new PublicKey(stack.dex), LAUNCHER = new PublicKey(stack.programs.launcher.id);
   const s1 = stack.singletons ?? {};
   const canonicalCfgs = new Set<string>([s1.launcherCfg, s1.launcherCfgDelay300].filter((x: unknown): x is string => typeof x === "string"));
@@ -71,8 +75,9 @@ async function main() {
         }
       }
       const launched = relays.filter((r) => { const x = recs.get(r.c.market.toBase58()); return !!x && x.adapterCfg === r.key.toBase58() && r.c.guardian.toBase58() === owner; });
-      const { served, cut } = selectServedRelays(launched.map((r) => ({ ...r, key: r.key, market: r.c.market, launchSlot: recs.get(r.c.market.toBase58())!.launchSlot })), mk, { dex: DEX, max: maxN });
-      if (cut > 0) console.error(`ALARM DISCOVER served set capped at ${maxN}: ${cut} eligible market(s) are NOT served (raise LEAN_DISCOVER_MAX)`);
+      const { served, cut, cutWithOi, cutRealOi } = selectServedRelays(launched.map((r) => ({ ...r, key: r.key, market: r.c.market, launchSlot: recs.get(r.c.market.toBase58())!.launchSlot })), mk, { dex: DEX, max: maxN, dustNotional });
+      if (cut > 0) console.error(`ALARM DISCOVER served set capped at ${maxN}: ${cut} eligible market(s) are NOT served and NOT cranked (${cutWithOi} with open interest, ${cutRealOi} above the dust floor); raise LEAN_DISCOVER_MAX`);
+      if (cutRealOi > 0) console.error(`ALARM DISCOVER CRITICAL ${cutRealOi} market(s) with real open interest are cut by the cap: no crank, no liquidation for them (raise LEAN_DISCOVER_MAX now)`);
       const servedMarkets = new Set(served.map((r) => r.c.market.toBase58()));
       const rcAll = (await conn.getProgramAccounts(RC, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }] }))
         .flatMap((a) => { try { const c = parseRiskCfg(Buffer.from(a.account.data)); return c.percolator.equals(P) && c.dex.equals(DEX) && servedMarkets.has(c.market.toBase58()) ? [{ key: a.pubkey, market: c.market }] : []; } catch { return []; } });
