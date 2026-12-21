@@ -1,16 +1,30 @@
 /**
  * lean/discover.ts — the pure selection rule of scripts/lean-discover.ts (which markets the persistent keeper serves).
- * A relay market is served when its Market is a Core market of the stack's dex, status Active, and either has open interest or its oracle moved within `recentSlots`.
- * Newest oracle first, at most `max`. RC cfgs are served when they bind a served market and the stack's Core + dex.
+ *
+ * Only LAUNCHER markets are served: the caller passes relays that already carry a Launcher MarketRecord (owned by the stack's launcher program, record.market == market,
+ * record.adapterCfg == the relay cfg, record.cfg a canonical cfg of the stack). A stranger's CreateMarket + InitRelay on the same dex never gets there.
+ * A served market is Active, on the stack's dex, and either has open interest or was LAUNCHED within `recentSlots` (launch slot: the keeper's own heartbeat cranks must not count as activity).
+ * Open-interest markets first, then newest launch, ties by market key; at most `max` (the number cut is returned so the caller can alarm).
+ * The returned list is ordered by market key, never by priority, so the written files do not change when only a priority changes (no keeper restarts).
  */
 import type { PublicKey } from "@solana/web3.js";
 
-export interface MarketLite { dex: PublicKey; statusName: string; oiLong: bigint; oiShort: bigint; lastOracleSlot: bigint }
-export interface RelayLite { key: PublicKey; market: PublicKey }
+export interface MarketLite { dex: PublicKey; statusName: string; oiLong: bigint; oiShort: bigint }
+export interface RelayLite { key: PublicKey; market: PublicKey; launchSlot: bigint }
 
-export function selectServedRelays<R extends RelayLite>(relays: readonly R[], markets: ReadonlyMap<string, MarketLite>, o: { dex: PublicKey; slot: number; recentSlots: bigint; max: number }): R[] {
-  return relays
-    .filter((r) => { const m = markets.get(r.market.toBase58()); return !!m && m.dex.equals(o.dex) && m.statusName === "Active" && (m.oiLong > 0n || m.oiShort > 0n || BigInt(o.slot) - m.lastOracleSlot < o.recentSlots); })
-    .sort((a, b) => { const x = markets.get(a.market.toBase58())!, y = markets.get(b.market.toBase58())!; const ao = x.oiLong > 0n || x.oiShort > 0n, bo = y.oiLong > 0n || y.oiShort > 0n; return ao !== bo ? (ao ? -1 : 1) : Number(y.lastOracleSlot - x.lastOracleSlot); })
-    .slice(0, o.max);
+export function selectServedRelays<R extends RelayLite>(relays: readonly R[], markets: ReadonlyMap<string, MarketLite>, o: { dex: PublicKey; slot: number; recentSlots: bigint; max: number }): { served: R[]; cut: number } {
+  const hasOi = (r: R) => { const m = markets.get(r.market.toBase58())!; return m.oiLong > 0n || m.oiShort > 0n; };
+  const eligible = relays.filter((r) => { const m = markets.get(r.market.toBase58()); return !!m && m.dex.equals(o.dex) && m.statusName === "Active" && (hasOi(r) || BigInt(o.slot) - r.launchSlot < o.recentSlots); });
+  const prio = [...eligible].sort((a, b) => { const ao = hasOi(a), bo = hasOi(b); if (ao !== bo) return ao ? -1 : 1; if (a.launchSlot !== b.launchSlot) return a.launchSlot > b.launchSlot ? -1 : 1; return a.market.toBase58() < b.market.toBase58() ? -1 : 1; });
+  const served = prio.slice(0, Math.max(0, o.max)).sort((a, b) => (a.market.toBase58() < b.market.toBase58() ? -1 : a.market.toBase58() > b.market.toBase58() ? 1 : 0));
+  return { served, cut: prio.length - served.length };
+}
+
+/** one RC cfg per served market: a market with zero or several cfgs is not served by the RC keeper (several = the creator made more than one: ambiguous, as pickCanonicalCfg treats it) */
+export function oneCfgPerMarket<C extends { key: PublicKey; market: PublicKey }>(cfgs: readonly C[]): { picked: C[]; ambiguous: string[] } {
+  const by = new Map<string, C[]>();
+  for (const c of cfgs) by.set(c.market.toBase58(), [...(by.get(c.market.toBase58()) ?? []), c]);
+  const picked: C[] = [], ambiguous: string[] = [];
+  for (const [m, l] of [...by.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) { if (l.length === 1) picked.push(l[0]); else ambiguous.push(m); }
+  return { picked, ambiguous };
 }

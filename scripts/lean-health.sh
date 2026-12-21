@@ -1,6 +1,6 @@
 #!/bin/bash
 # lean-health.sh SVC_DIR  — exit 0 healthy, 1 degraded (keepers up, some warning), 2 down. Prints one JSON line. Used by launchd (com.percolator.lean-keeper-health) and by hand.
-SVC=${1:?svc dir}; R="$SVC/run"
+SVC=${1:-}; [ -n "$SVC" ] || { echo '{"status":"DOWN","problems":["usage: lean-health.sh SVC_DIR"]}'; exit 2; }; R="$SVC/run"
 python3 - "$R" <<'PY'
 import json,sys,time,os
 R=sys.argv[1]; now=time.time(); out={"checkedAt":time.strftime("%FT%TZ",time.gmtime(now)),"problems":[],"warnings":[]}
@@ -10,9 +10,9 @@ def rd(f):
 def served(f,key="markets"):
     d=rd(f); return len(d.get(key,[])) if d else 0
 out["relayMarkets"]=served("relay.json"); out["rcMarkets"]=served("rc.json")
-try: ts=int(open(os.path.join(R,"last-discover-ts")).read()); out["discoverAgeSec"]=int(now-ts)
+try: ts=int(open(os.path.join(R,"last-discover-ok-ts")).read()); out["discoverOkAgeSec"]=int(now-ts)
 except Exception: ts=None
-if ts is None or now-ts>600: out["problems"].append("discover loop silent >10 min")
+if ts is None or now-ts>600: out["problems"].append("no successful discovery for >10 min (new markets are not picked up)")
 try: out["lastDiscover"]=open(os.path.join(R,"last-discover.txt")).read().strip()[:200]
 except Exception: pass
 for role,n in (("relay",out["relayMarkets"]),("rc",out["rcMarkets"])):
