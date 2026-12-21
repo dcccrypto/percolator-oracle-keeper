@@ -5,6 +5,7 @@
  * blockhash has provably expired; a program error is never retried; transport hiccups while polling are swallowed.
  * Everything goes through the `Connection` it is given, so the RPC failover (src/rpc-failover.ts) applies to every call.
  */
+import bs58 from "bs58";
 import { ComputeBudgetProgram, Connection, Keypair, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import { errText, leanErrorName } from "./vendor/percolator-cli/lean/index.js";
 import { LERR as LAUNCHER_ERR } from "./vendor/companions/launcher.js";
@@ -118,13 +119,33 @@ export async function simulateIxs(conn: Connection, payer: Keypair, ixs: Transac
 /** confirm-poll interval; the entry point sets it from LEAN_CONFIRM_POLL_MS (free public endpoints allow ~10 getSignatureStatuses per 10 s) */
 export const txDefaults = { pollMs: 400 };
 
-export interface SendOpts { pollMs?: number; maxAttempts?: number; expiredProcessedChecks?: number; backoffMs?: number }
+export interface SendOpts { pollMs?: number; maxAttempts?: number; expiredProcessedChecks?: number; backoffMs?: number; settleChecks?: number }
 
-/** Send + confirm with a fresh blockhash. Retries only transport-level problems / an expired blockhash. */
+/**
+ * A transaction that may have landed (it was handed to sendRawTransaction, whether or not the call returned) is settled before another one is built:
+ * returns its signature once confirmed, throws "transaction failed" if it landed with an error, returns null only once its blockhash has PROVABLY expired
+ * (block height past lastValid + 5 and a successful history lookup that does not know the signature). If that cannot be established it throws UNCONFIRMED
+ * (never retried by sendIxs): the outcome is unknown, so a second copy must not be signed.
+ */
+async function settleInflight(conn: Connection, f: { sig: string; lastValid: number }, opt: SendOpts): Promise<string | null> {
+  for (let i = 0; i < (opt.settleChecks ?? 40); i++) {
+    const res = await conn.getSignatureStatuses([f.sig], { searchTransactionHistory: true }).catch(() => null);
+    const st = res?.value[0];
+    if (st?.err) throw new Error(`transaction failed: ${JSON.stringify(st.err)} (${f.sig})`);
+    if (isConfirmed(st)) return f.sig;
+    if (res && !st && (await conn.getBlockHeight("confirmed").catch(() => 0)) > f.lastValid + 5) return null;
+    await sleep(opt.pollMs ?? txDefaults.pollMs);
+  }
+  throw new Error(`UNCONFIRMED: ${f.sig} may have landed and neither its status nor the expiry of its blockhash could be established; not re-sent`);
+}
+
+/** Send + confirm with a fresh blockhash. Retries only transport-level problems / a PROVABLY expired blockhash (a transaction that may have landed is never rebuilt before it is settled). */
 export async function sendIxs(conn: Connection, payer: Keypair, ixs: TransactionInstruction[], cuLimit: number, signers: Keypair[] = [], opt: SendOpts = {}): Promise<string> {
   let lastErr: unknown;
+  let inflight: { sig: string; lastValid: number } | null = null;
   for (let attempt = 0; attempt < (opt.maxAttempts ?? 4); attempt++) {
     try {
+      if (inflight) { const done = await settleInflight(conn, inflight, opt); if (done) return done; inflight = null; }
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
       const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: cuLimit }), ...ixs);
       // sign with the payer and with the extra keys that SOME instruction asks to sign: web3.js throws "unknown signer" for a key no
@@ -135,8 +156,10 @@ export async function sendIxs(conn: Connection, payer: Keypair, ixs: Transaction
       for (const s of signers) if (needed.has(s.publicKey.toBase58())) uniq.set(s.publicKey.toBase58(), s);
       tx.sign(...uniq.values());
       const raw = tx.serialize();
+      // from here the transaction may land, even if sendRawTransaction throws (a timeout after the node accepted it): remember it so no second copy is signed before this one is settled
+      inflight = { sig: bs58.encode(tx.signature!), lastValid: lastValidBlockHeight };
       const sig = await conn.sendRawTransaction(raw, { preflightCommitment: "confirmed", maxRetries: 0 });
-      let expiredProcessed = 0;
+      let expiredProcessed = 0, lookupFails = 0;
       for (let i = 0; ; i++) {
         await sleep(opt.pollMs ?? txDefaults.pollMs);
         const st = (await conn.getSignatureStatuses([sig]).catch(() => null))?.value[0];
@@ -145,13 +168,17 @@ export async function sendIxs(conn: Connection, payer: Keypair, ixs: Transaction
         if (i % 4 === 3) {
           const h = await conn.getBlockHeight("confirmed").catch(() => 0);
           if (h > lastValidBlockHeight + 5) {
-            const fin = (await conn.getSignatureStatuses([sig], { searchTransactionHistory: true })).value[0];
+            const finRes = await conn.getSignatureStatuses([sig], { searchTransactionHistory: true }).catch(() => null);
+            // a failed history lookup says nothing about the transaction: keep polling (bounded), never conclude "expired" from it
+            if (!finRes) { if (++lookupFails >= 20) throw new Error(`UNCONFIRMED: ${sig} status lookup keeps failing after its blockhash expired; outcome unknown`); continue; }
+            const fin = finRes.value[0];
             if (fin?.err) throw new Error(`transaction failed: ${JSON.stringify(fin.err)} (${sig})`);
             if (isConfirmed(fin)) return sig;
             if (fin) {
               if (++expiredProcessed >= (opt.expiredProcessedChecks ?? 20)) throw new Error(`UNCONFIRMED: ${sig} is still only "processed" after its blockhash expired; outcome unknown`);
               continue;
             }
+            inflight = null; // provably expired: the one copy we signed can no longer land
             throw new Error("block height exceeded");
           }
           await conn.sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 }).catch(() => undefined);

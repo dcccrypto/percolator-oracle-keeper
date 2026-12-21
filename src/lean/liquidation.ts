@@ -292,7 +292,14 @@ export class LeanLiquidator {
     const reqQty = mode === 1 && slice ? slice.reqQty : 0n;
     const plan = `LIQUIDATE mode ${mode} [${x.decision.reason}] ${what}${mode === 1 && slice && !slice.full ? ` [SLICE ${slice.rawClose} of ${e.rawBasis}]` : ""}`;
     const ixs = this.liquidationIxs(e, mode, liqPfl, reqQty);
-    const sim = await simulateIxs(conn, payer, ixs, cu + this.bump(), { retries: SIM_RETRIES });
+    let sim: Awaited<ReturnType<typeof simulateIxs>>;
+    try { sim = await simulateIxs(conn, payer, ixs, cu + this.bump(), { retries: SIM_RETRIES }); } catch (err) {
+      // an error nothing here classifies (not a program failure, not a known infrastructure error): this leg backs off like any failed leg; the tick, the other legs and the refreshes go on
+      this.fail(key, errLabel(err), mode === 1 ? 1_000 : 15_000, mode === 1 ? 8_000 : 600_000);
+      this.stats.liquidations.failed++;
+      this.log(`FAILED (simulation threw) ${plan}: ${errText(err).slice(0, 300)}`);
+      return null;
+    }
     if (sim.err && sim.transient) {
       this.failTransient(key, sim.err.slice(0, 120));
       this.log(`TRANSIENT (simulation) ${plan}: ${sim.err.slice(0, 200)}: not a program failure, retrying in ${TRANSIENT_RETRY_MS / 1000}s`);

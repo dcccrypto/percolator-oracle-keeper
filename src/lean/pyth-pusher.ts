@@ -18,6 +18,8 @@ export interface PusherFeed { name: string; feedId: string; pda: string }
 export interface PusherOpts {
   conn: Connection; payer: Keypair; feeds: PusherFeed[]; shardId?: number; hermesUrl?: string; hermesKey?: string;
   log?: (l: string) => void; sleep?: (ms: number) => Promise<void>; now?: () => number; confirmTimeoutMs?: number;
+  /** the shared dry-run switch is on (src/dry-run-switch.ts): every post is planned and logged, nothing is signed or sent */
+  dry?: boolean;
 }
 export interface PushResult { posted: string[]; skipped: string[]; ageSec: Record<string, number>; txs: number }
 
@@ -87,6 +89,7 @@ export class PythPusher {
   }
 
   private async send(ixs: TransactionInstruction[]): Promise<string> {
+    if (this.o.dry) { this.o.log?.(`DRY would send a ${ixs.length}-instruction pyth transaction (dry-run switch on: nothing is signed or sent)`); return "dry-run"; }
     const { conn, payer } = this.o, sleep = this.o.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
     const bh = await conn.getLatestBlockhash("confirmed");
     const tx = new Transaction({ feePayer: payer.publicKey, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight }).add(...ixs);

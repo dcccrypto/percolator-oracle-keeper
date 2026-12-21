@@ -39,3 +39,14 @@ test("the pusher refuses a feed account that is not the shard push-oracle accoun
   assert.doesNotThrow(() => new PythPusher({ conn: {} as never, payer: Keypair.generate(), feeds: [{ name: "BTC", feedId: BTC, pda: good }] }));
   assert.throws(() => new PythPusher({ conn: {} as never, payer: Keypair.generate(), feeds: [{ name: "BTC", feedId: BTC, pda: Keypair.generate().publicKey.toBase58() }] }), /not the shard-0/);
 });
+
+test("dry-run switch: a dry pusher signs and sends nothing (council keeper-stack-r1 note 5)", async () => {
+  const good = derivePythPriceFeedAccount(0, BTC).toBase58(), lines: string[] = [];
+  const boom = () => { throw new Error("a dry pusher touched the chain"); };
+  const conn = { getLatestBlockhash: boom, sendRawTransaction: boom, getSignatureStatuses: boom } as never;
+  const p = new PythPusher({ conn, payer: Keypair.generate(), feeds: [{ name: "BTC", feedId: BTC, pda: good }], dry: true, log: (l) => lines.push(l) });
+  assert.equal(await (p as unknown as { send(i: TransactionInstruction[]): Promise<string> }).send([]), "dry-run");
+  assert.match(lines.join("\n"), /DRY would send/);
+  const live = new PythPusher({ conn, payer: Keypair.generate(), feeds: [{ name: "BTC", feedId: BTC, pda: good }] });
+  await assert.rejects(() => (live as unknown as { send(i: TransactionInstruction[]): Promise<string> }).send([]), /touched the chain/);
+});
