@@ -36,13 +36,23 @@ export class RiskControllerKeeper {
   readonly stats: RcStats = { ticks: 0, tickErrors: 0, consecutiveErrors: 0, cranks: 0, drains: 0, drainNoops: 0, syncs: 0, failed: 0, lastOkMs: null };
   readonly alarms = new Map<string, string>();
   private readonly o: RcOptions;
+  private markets: RcMarketCfg[];
   private readonly log: (l: string) => void;
   private readonly now: () => number;
   private readonly lastCrank = new Map<string, number>();
   private readonly lastSync = new Map<string, number>();
   private nonce = 0;
 
-  constructor(o: RcOptions) { this.o = o; this.log = o.log ?? ((l) => console.log(l)); this.now = o.now ?? Date.now; }
+  constructor(o: RcOptions) { this.o = o; this.markets = [...o.markets]; this.log = o.log ?? ((l) => console.log(l)); this.now = o.now ?? Date.now; }
+
+  /** Serve a different set of markets from the next tick on, without a restart. */
+  setMarkets(next: readonly RcMarketCfg[]): { added: string[]; removed: string[] } {
+    const was = new Set(this.markets.map((m) => m.name)), now = new Set(next.map((m) => m.name));
+    const removed = [...was].filter((n) => !now.has(n)), added = [...now].filter((n) => !was.has(n));
+    for (const n of removed) { this.lastCrank.delete(n); this.lastSync.delete(n); for (const k of [...this.alarms.keys()]) if (k.startsWith(`${n}:`)) this.alarms.delete(k); }
+    this.markets = [...next];
+    return { added, removed };
+  }
 
   private async send(ixs: TransactionInstruction[]): Promise<string> { return sendIxs(this.o.conn, this.o.payer, ixs, (this.o.cuLimit ?? 1_400_000) - (this.nonce = (this.nonce + 1) % 1000), []); }
 
@@ -98,7 +108,7 @@ export class RiskControllerKeeper {
 
   async tick(): Promise<void> {
     let bad = 0;
-    for (const m of this.o.markets) { try { await this.tickMarket(m); } catch (e) { bad++; this.stats.failed++; this.log(`WARNING RC ${m.name}: ${errLabel(e).slice(0, 220)}`); } }
+    for (const m of [...this.markets]) { try { await this.tickMarket(m); } catch (e) { bad++; this.stats.failed++; this.log(`WARNING RC ${m.name}: ${errLabel(e).slice(0, 220)}`); } }
     if (bad) throw new Error("one or more rc markets failed this tick (see WARNING lines)");
     this.stats.lastOkMs = this.now();
   }
