@@ -22,7 +22,7 @@ import {
   marketState, parseDex, planTakeoverSlice, planTick, portfolioDexFilters, portfolioLegFilters, portfolioState, refreshLeg, refreshLegProbe,
   type LegEval, type LiquidatorPolicy, type MktState, type PflState, type PlannedLiquidation, type PlannedRefresh, type TakeoverSlicePlan, type VaultAccounts,
 } from "./vendor/percolator-cli/lean/index.js";
-import { errLabel, sendIxs, simulateIxs, sleep } from "./tx.js";
+import { errLabel, isTransientInfraError, sendIxs, simulateIxs, sleep } from "./tx.js";
 
 export interface LeanLiquidatorOptions {
   conn: Connection;
@@ -58,12 +58,16 @@ export interface LiquidatorStats {
   portfolios: number; legs: number; atRisk: number;
   liquidations: { mode0: number; mode1: number; failed: number };
   refreshLegs: number; refreshTxs: number; refreshFailed: number;
+  /** simulations / sends that ended in an infrastructure error (not counted as failures, retried after TRANSIENT_RETRY_MS) */
+  simTransient: number;
   unserved: number; held: number; staleMarkets: number; lastOkMs: number | null; lastSlot: string | null;
 }
 
 export type LeanHealthCode = 0 | 1 | 2 | 3;
 interface Snapshot { targets: { symbol: string; key: PublicKey }[]; slot: bigint; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[]; solLamports: bigint | null }
 
+/** immediate extra simulation attempts after an infrastructure error, then the fixed delay before the next tick tries again */
+const SIM_RETRIES = 2, TRANSIENT_RETRY_MS = 2_000;
 const U = (x: bigint) => `${x < 0n ? "-" : ""}${(x < 0n ? -x : x) / 1_000_000n}.${((x < 0n ? -x : x) % 1_000_000n).toString().padStart(6, "0")}`;
 const sideName = (s: number) => (s === SIDE.LONG ? "long" : s === SIDE.SHORT ? "short" : "flat");
 const short = (k: string) => `${k.slice(0, 6)}…`;
@@ -71,7 +75,7 @@ const short = (k: string) => `${k.slice(0, 6)}…`;
 export class LeanLiquidator {
   readonly stats: LiquidatorStats = {
     ticks: 0, tickErrors: 0, consecutiveErrors: 0, portfolios: 0, legs: 0, atRisk: 0, liquidations: { mode0: 0, mode1: 0, failed: 0 },
-    refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, unserved: 0, held: 0, staleMarkets: 0, lastOkMs: null, lastSlot: null,
+    refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, simTransient: 0, unserved: 0, held: 0, staleMarkets: 0, lastOkMs: null, lastSlot: null,
   };
   /** market symbol -> why the oracle is not fresh (empty while fresh); read by the orchestrator's health */
   readonly staleAlarms = new Map<string, string>();
@@ -130,6 +134,18 @@ export class LeanLiquidator {
     const b = this.backoff.get(k) ?? { fails: 0, untilMs: 0, why };
     b.fails++; b.why = why; b.untilMs = this.now() + Math.min(capMs, baseMs * 2 ** (b.fails - 1));
     this.backoff.set(k, b);
+  }
+
+  /**
+   * An infrastructure error (unknown blockhash after a failover, account lock, transport) says nothing about the leg: retry after a short FIXED delay and do not count it as a
+   * failure, so it never climbs the exponential backoff (mode 0 has no other liquidator: 15 s .. 600 s of delay on a bankrupt leg is the cost of one RPC blip).
+   * An existing program-failure backoff keeps its failure count.
+   */
+  private failTransient(k: string, why: string) {
+    const b = this.backoff.get(k) ?? { fails: 0, untilMs: 0, why };
+    b.why = why; b.untilMs = this.now() + TRANSIENT_RETRY_MS;
+    this.backoff.set(k, b);
+    this.stats.simTransient++;
   }
 
   /** Read the dex once: quote mint, vault accounts, fee token account. Idempotent; call before the first tick. */
@@ -276,7 +292,12 @@ export class LeanLiquidator {
     const reqQty = mode === 1 && slice ? slice.reqQty : 0n;
     const plan = `LIQUIDATE mode ${mode} [${x.decision.reason}] ${what}${mode === 1 && slice && !slice.full ? ` [SLICE ${slice.rawClose} of ${e.rawBasis}]` : ""}`;
     const ixs = this.liquidationIxs(e, mode, liqPfl, reqQty);
-    const sim = await simulateIxs(conn, payer, ixs, cu + this.bump());
+    const sim = await simulateIxs(conn, payer, ixs, cu + this.bump(), { retries: SIM_RETRIES });
+    if (sim.err && sim.transient) {
+      this.failTransient(key, sim.err.slice(0, 120));
+      this.log(`TRANSIENT (simulation) ${plan}: ${sim.err.slice(0, 200)}: not a program failure, retrying in ${TRANSIENT_RETRY_MS / 1000}s`);
+      return null;
+    }
     if (sim.err) {
       this.fail(key, sim.err.slice(0, 120), mode === 1 ? 1_000 : 15_000, mode === 1 ? 8_000 : 600_000);
       this.stats.liquidations.failed++;
@@ -295,6 +316,12 @@ export class LeanLiquidator {
       this.log(`LIQUIDATED ${plan} | ${sig}`);
       return mode;
     } catch (err) {
+      if (isTransientInfraError(err)) {
+        // sendIxs already retried the transport itself; nothing says the instructions are wrong
+        this.failTransient(key, errLabel(err));
+        this.log(`TRANSIENT (send) ${plan}: ${errText(err).slice(0, 300)}: not a program failure, retrying in ${TRANSIENT_RETRY_MS / 1000}s`);
+        return null;
+      }
       this.fail(key, errLabel(err), mode === 1 ? 1_000 : 15_000, mode === 1 ? 8_000 : 600_000);
       this.stats.liquidations.failed++;
       this.log(`FAILED ${plan}: ${errText(err).slice(0, 300)}`);
@@ -313,17 +340,17 @@ export class LeanLiquidator {
         let batch = rs.slice(i, i + batchN);
         const build = (b: PlannedRefresh[]) => b.map((r) => refreshLeg(P, { dex, market: new PublicKey(mk), portfolio: new PublicKey(r.eval.portfolio) }));
         const desc = (b: PlannedRefresh[]) => `${this.sym(mk)} ${b.map((r) => `${short(r.eval.portfolio)} ${sideName(r.eval.side)} loss $${U(r.loss)} [${r.trigger}] last refreshed ${snap.slot - r.eval.lastRefreshSlot} slots ago`).join("; ")}`;
-        let sim = await simulateIxs(conn, payer, build(batch), cu + this.bump());
+        let sim = await simulateIxs(conn, payer, build(batch), cu + this.bump(), { retries: SIM_RETRIES });
         if (sim.err && batch.length > 1) {
           const good: PlannedRefresh[] = [];
           for (const r of batch) {
-            const s1 = await simulateIxs(conn, payer, build([r]), cu + this.bump());
-            if (s1.err) { this.fail(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, s1.err.slice(0, 120)); this.stats.refreshFailed++; this.log(`FAILED (simulation) REFRESH ${desc([r])}: ${s1.err.slice(0, 160)}`); } else good.push(r);
+            const s1 = await simulateIxs(conn, payer, build([r]), cu + this.bump(), { retries: SIM_RETRIES });
+            if (s1.err) { if (s1.transient) this.failTransient(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, s1.err.slice(0, 120)); else { this.fail(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, s1.err.slice(0, 120)); this.stats.refreshFailed++; } this.log(`FAILED (simulation) REFRESH ${desc([r])}: ${s1.err.slice(0, 160)}`); } else good.push(r);
           }
           batch = good; if (!batch.length) continue;
-          sim = await simulateIxs(conn, payer, build(batch), cu + this.bump());
+          sim = await simulateIxs(conn, payer, build(batch), cu + this.bump(), { retries: SIM_RETRIES });
         }
-        if (sim.err) { for (const r of batch) this.fail(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, sim.err.slice(0, 120)); this.stats.refreshFailed += batch.length; this.log(`FAILED (simulation) REFRESH ${desc(batch)}: ${sim.err.slice(0, 200)}`); continue; }
+        if (sim.err) { for (const r of batch) { if (sim.transient) this.failTransient(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, sim.err.slice(0, 120)); else this.fail(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, sim.err.slice(0, 120)); } if (!sim.transient) this.stats.refreshFailed += batch.length; this.log(`FAILED (simulation) REFRESH ${desc(batch)}: ${sim.err.slice(0, 200)}`); continue; }
         if (!live) { this.log(`DRY would REFRESH ${desc(batch)} (simulation OK)`); continue; }
         try {
           const sig = await sendIxs(conn, payer, build(batch), cu + this.bump());
@@ -331,8 +358,9 @@ export class LeanLiquidator {
           for (const b of batch) this.backoff.delete(`ref:${b.eval.portfolio}:${b.eval.legIndex}`);
           this.log(`REFRESHED ${desc(batch)} | ${sig}`);
         } catch (err) {
-          for (const b of batch) this.fail(`ref:${b.eval.portfolio}:${b.eval.legIndex}`, errLabel(err));
-          this.stats.refreshFailed += batch.length;
+          const transient = isTransientInfraError(err);
+          for (const b of batch) { if (transient) this.failTransient(`ref:${b.eval.portfolio}:${b.eval.legIndex}`, errLabel(err)); else this.fail(`ref:${b.eval.portfolio}:${b.eval.legIndex}`, errLabel(err)); }
+          if (!transient) this.stats.refreshFailed += batch.length;
           this.log(`FAILED REFRESH ${desc(batch)}: ${errText(err).slice(0, 300)}`);
         }
       }
