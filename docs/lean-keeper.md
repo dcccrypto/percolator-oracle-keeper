@@ -98,9 +98,9 @@ failure), each send is exactly the simulated instruction list, and a failed simu
 Run it in ONE process per cluster (two processes only waste fees).
 
 * `deadleg`: **Core Op 13 ClearDeadLeg** for a leg of an ACTIVE market whose side has no open interest, or whose close cap is 0 after an ADL
-  (`legCloseCap = floor(rawB * oi / raw)`, the program's own `oi == 0 || cap == 0`; percolator-lean#45 / Toly #236, #237, #192). The leg is settled at its frozen K;
+  (`legCloseCap = floor(rawB * oi / raw)`, the program's own `oi == 0 || cap == 0`; percolator-lean#45 / Toly #236, #237, #192). The leg is settled at the market's K as it stands (frozen only while the side's oi is 0);
   a loss beyond the owner's capital and locked margin goes to the market's buffer, no fee. A clear that would empty the buffer (the program then winds the market
-  down) is **held and raised**, never sent: this keeper does not wind markets down. Wind-down closes (WINDDOWN markets) are not this loop's.
+  down) is **held and raised**, never sent: this keeper does not wind markets down. The buffer is judged clear by clear in send order (two legs that fit alone but not together are one clear and one hold) and at most one clear that charges the buffer is sent per market per tick, so the next tick reads the chain again; a charge by another party between the read and the send is not seen (simulation cannot see a wind-down: it is a successful instruction). Op 13 on a cap-0 leg is accepted by the a653dcf Core already (`closeSingleLegSide`), so `deadleg` needs no program upgrade. Wind-down closes (WINDDOWN markets) are not this loop's.
 * `vault9`: **PercolatorVault Op 9 SettleMaturedWithdrawVault** (percolator-lean#44 / Toly #194) for a receipt whose unlock slot and lockup have passed, paid to the
   receipt owner's ATA of the quote mint (missing or foreign account: the receipt is reported, nothing is created), only while the vault's portfolio is flat and only for a vault with `withdrawDelaySlots > 0`: Op 9 always pays `min(live, request-time exit cap)`, which on a delay-0 vault is less than Op 3 pays and lets a caller who moves NAV profit (percolator-lean#44 council r1), so delay-0 vaults are reported (`vault-delay-0`), not served.
   `LEAN_CLEANUP_VAULTS` is a JSON file `[{"program": "<vault program>", "vault": "<vault>", "matcherCtx": "<OracleAmm ctx, optional>"}]`. With `matcherCtx`, after the
@@ -108,6 +108,8 @@ Run it in ONE process per cluster (two processes only waste fees).
   Needs the Op 9 vault program (percolator-lean#44 adopted); against the release vault (593c60c7) every Op 9 fails in simulation and is not sent.
   Known limit (Toly percolator-lean#367, ours): Op 9 does not unblock Op 8 if the LP keeps topping up the receipt (lockup restarts) or cancels and re-queues
   (timer restarts), about every `lockupSlots` / `withdrawDelaySlots`; this loop can only settle what has matured.
+
+The hourly send cap lives in the process: a restart, or a second keeper process, starts a new budget. Receipts are tried least-recently-tried first, so a few that keep reappearing cannot take the whole budget.
 
 Health: a hold, a skipped receipt (open legs, delay-0 vault, no payout account) or a target that keeps failing gives code 1 (`cleanup ...` reason).
 

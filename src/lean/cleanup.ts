@@ -5,7 +5,7 @@
  *   Core Op 13 ClearDeadLeg   a leg whose side has no open interest, or whose close cap is 0. The program (a653dcf Kernels.closeSingleLegSide, ACTIVE market):
  *                             `oi == 0 || legCloseCap(rawB, oi, raw) == 0`; the vendored planDeadLegs / simWindDownCloseLeg know only `oi == 0` (their text says 118
  *                             otherwise, which was true before 6ad27d5e0), so a cap-0 leg left behind by an ADL is never planned there. Planned here with the exact formula.
- *                             The leg is settled at its frozen K (a loss beyond its capital and locked margin is charged to the market's buffer, no liquidation, no fee).
+ *                             The leg is settled at the market's K as it stands (frozen only while the side's oi is 0; a cap-0 leg is dust-sized but the K can still move) (a loss beyond its capital and locked margin is charged to the market's buffer, no liquidation, no fee).
  *                             A clear whose settlement would empty the buffer (the program then winds the ACTIVE market down) is HELD and raised: this keeper never winds a market down.
  *   Vault Op 9 SettleMaturedWithdrawVault   a queued withdrawal whose unlock slot and lockup have passed is settled by anyone and PAID TO THE RECEIPT OWNER'S token account
  *                             (never the caller). The caller needs no signature from the owner. Only for a vault whose portfolio is flat (the plain 11-account form);
@@ -98,21 +98,41 @@ export interface ClearPlan extends DeadLegPlan { kind: "oi0" | "cap0" }
  * insurance front) does not read oi, so the simulated result is that of the program. A clear that would put the market into WINDDOWN is a hold ("would-wind-down").
  */
 export function planClears(pfls: readonly PflState[], markets: ReadonlyMap<string, MktState>, curSlot: bigint): ClearPlan[] {
-  const out: ClearPlan[] = [];
+  const evalLeg = (p: PflState, l: LegState, kind: "oi0" | "cap0", view: ReadonlyMap<string, MktState>): ClearPlan | null => {
+    const m = view.get(l.market)!;
+    const v = kind === "oi0" ? view : new Map(view).set(m.key, l.side === SIDE.LONG ? { ...m, oiLong: 0n } : { ...m, oiShort: 0n });
+    const item = planDeadLegs([p], v, curSlot).find((x) => x.legIndex === l.index);
+    if (!item) return null;
+    if (item.action === "clear" && item.close.ok && item.close.settle.windDownTriggered)
+      return { ...item, kind, action: "hold", reason: "would-wind-down", detail: `the settlement leaves the market's buffer at 0: the program would wind the market down (bad debt ${item.close.settle.shortfall})` };
+    return { ...item, kind };
+  };
+  // pass 1: every clearable leg judged on the buffer as read; this fixes the ORDER (bankrupt first, the biggest loser first)
+  const cand: { p: PflState; l: LegState; kind: "oi0" | "cap0"; first: ClearPlan }[] = [];
   for (const p of pfls) for (const l of p.legs) {
     const m = markets.get(l.market);
     if (!m) continue;
     const kind = isClearableLeg(m, l);
     if (!kind) continue;
-    const view = kind === "oi0" ? markets : new Map(markets).set(m.key, l.side === SIDE.LONG ? { ...m, oiLong: 0n } : { ...m, oiShort: 0n });
-    const item = planDeadLegs([p], view, curSlot).find((x) => x.legIndex === l.index);
-    if (!item) continue;
-    if (item.action === "clear" && item.close.ok && item.close.settle.windDownTriggered)
-      out.push({ ...item, kind, action: "hold", reason: "would-wind-down", detail: `the settlement leaves the market's buffer at 0: the program would wind the market down (bad debt ${item.close.settle.shortfall})` });
-    else out.push({ ...item, kind });
+    const first = evalLeg(p, l, kind, markets);
+    if (first) cand.push({ p, l, kind, first });
   }
   const rank = (d: ClearPlan) => (d.bankrupt ? 0 : d.pnl < 0n ? 1 : 2);
-  return out.sort((a, b) => rank(a) - rank(b) || (a.pnl < b.pnl ? -1 : a.pnl > b.pnl ? 1 : 0));
+  cand.sort((a, b) => rank(a.first) - rank(b.first) || (a.first.pnl < b.first.pnl ? -1 : a.first.pnl > b.first.pnl ? 1 : 0));
+  // pass 2 (council r1 F1): in that order, each clear is judged on the buffer the clears before it leave. A clear that lands takes `bufferPaid` out of its market's buffer, so two
+  // bankrupt legs that each fit alone but not together are one clear and one hold, never two clears that empty the buffer and wind the market down.
+  const running = new Map(markets);
+  const out: ClearPlan[] = [];
+  for (const c of cand) {
+    const plan = evalLeg(c.p, c.l, c.kind, running);
+    if (!plan) continue;
+    out.push(plan);
+    if (plan.action === "clear" && plan.close.ok && plan.close.settle.bufferPaid > 0n) {
+      const m = running.get(plan.market)!;
+      running.set(plan.market, { ...m, buffer: m.buffer - plan.close.settle.bufferPaid });
+    }
+  }
+  return out;
 }
 /** [RefreshLeg / probe of the portfolio's other open legs when the close leaves a shortfall, then Op 13 with their markets trailing]; every one a plain instruction, nobody signs but the fee payer. */
 export function clearIxs(plan: ClearPlan, percolator: PublicKey, dex: PublicKey): TransactionInstruction[] {
@@ -153,7 +173,7 @@ export function settleIx(t: SettleTarget & { dest: PublicKey }, v: VaultView): T
 }
 
 // ---------------------------------------------------------------- the loop
-export interface CleanupSnapshot { slot: bigint; pfls: PflState[]; markets: Map<string, MktState>; vaults: VaultView[] }
+export interface CleanupSnapshot { slot: bigint; pfls: PflState[]; markets: Map<string, MktState>; vaults: VaultView[]; /** raised by the read itself (a configured vault that cannot be served); kept until the next read no longer reports it */ alarms?: Record<string, string> }
 export interface CleanupStats { ticks: number; tickErrors: number; consecutiveErrors: number; clears: number; settles: number; cancels: number; holds: number; failed: number; lastOkMs: number | null }
 export interface CleanupOptions {
   conn: Connection; payer: Keypair; percolator: PublicKey; dex: PublicKey;
@@ -179,6 +199,7 @@ export class CleanupKeeper {
   private readonly now: () => number;
   private readonly until = new Map<string, number>();
   private readonly fails = new Map<string, { n: number; why: string }>();
+  private readonly lastTry = new Map<string, number>();
   private readonly sentAt: number[] = [];
   private readonly cancelDue = new Set<string>();
   private readonly said = new Map<string, number>();
@@ -197,6 +218,7 @@ export class CleanupKeeper {
   /** simulate, then (live) send exactly those instructions; never sends what failed to simulate */
   private async attempt(k: string, what: string, ixs: TransactionInstruction[]): Promise<Attempt> {
     let sim: SimResult;
+    this.lastTry.set(k, this.now());
     try { sim = await this.simulate(ixs); } catch (e) { this.log(`WARNING cleanup ${what}: simulation unavailable (${errText(e).slice(0, 120)}), retried next tick`); return "transient"; }
     if (sim.err) {
       if (sim.transient) { this.log(`WARNING cleanup ${what}: simulation hit an infrastructure error, retried next tick`); return "transient"; }
@@ -242,7 +264,7 @@ export class CleanupKeeper {
         part.value.forEach((a, j) => { if (a && a.owner.equals(P) && a.data.length === MARKET_SIZE && Buffer.from(a.data).readUInt32LE(0) === MAGIC.MARKET) markets.set(keys[i + j].toBase58(), marketState(keys[i + j], Buffer.from(a.data))); });
       }
     }
-    const vaults: VaultView[] = [];
+    const vaults: VaultView[] = [], alarms: Record<string, string> = {};
     if (ops.has("vault9")) {
       const dexAcc = await conn.getAccountInfo(dex, "confirmed");
       if (!dexAcc) throw new Error(`dex ${dex.toBase58()} not found`);
@@ -251,9 +273,9 @@ export class CleanupKeeper {
       if (!mintAcc) throw new Error(`quote mint ${quoteMint.toBase58()} not found`);
       for (const cfg of this.o.cfg.vaults) {
         const va = await conn.getAccountInfo(cfg.vault, "confirmed");
-        if (!va || !va.owner.equals(cfg.program)) { this.alarms.set(`vault:${short(cfg.vault.toBase58())}`, "not an account of the configured vault program"); continue; }
+        if (!va || !va.owner.equals(cfg.program)) { alarms[`vault:${short(cfg.vault.toBase58())}`] = "not an account of the configured vault program"; continue; }
         const vault = parsePvVault(Buffer.from(va.data));
-        if (!vault.percolatorProgram.equals(P) || !vault.dex.equals(dex)) { this.alarms.set(`vault:${short(cfg.vault.toBase58())}`, "belongs to another core program or dex"); continue; }
+        if (!vault.percolatorProgram.equals(P) || !vault.dex.equals(dex)) { alarms[`vault:${short(cfg.vault.toBase58())}`] = "belongs to another core program or dex"; continue; }
         const pa = await conn.getAccountInfo(vault.vaultPortfolio, "confirmed");
         const pf = pa ? parsePortfolio(Buffer.from(pa.data)) : null;
         const flat = !!pf && pf.totalIm === 0n && pf.legs.every((l) => l.sideName === "flat" || l.rawBasis === 0n);
@@ -272,35 +294,40 @@ export class CleanupKeeper {
         vaults.push({ cfg, vault, accts: { dex, mint: quoteMint, vault: deriveDexVault(P, dex)[0], tokenProgram: mintAcc.owner }, flat, receipts, payout });
       }
     }
-    return { slot: slot ?? BigInt(await conn.getSlot("confirmed")), pfls, markets, vaults };
+    return { slot: slot ?? BigInt(await conn.getSlot("confirmed")), pfls, markets, vaults, alarms };
   }
 
   async tick(): Promise<void> {
     const snap = await (this.o.load ?? (() => this.loadChain()))();
     const curSlot = snap.slot + 1n, ops = this.o.cfg.ops, cfg = this.o.cfg;
     this.alarms.clear();
+    for (const [k, v] of Object.entries(snap.alarms ?? {})) this.alarms.set(k, v);
     for (const [k, f] of this.fails) if (this.cooling(k)) this.alarms.set(`fail:${k.slice(0, 40)}`, f.why);
     let budget = Math.min(cfg.maxPerTick, Math.max(0, cfg.maxPerHour - this.hourly()));
     const attempted = () => { budget--; return budget >= 0; };
     let holds = 0;
-    const used = new Set<string>();
+    const used = new Set<string>(), charged = new Set<string>();
     if (ops.has("deadleg")) {
       for (const plan of planClears(snap.pfls, snap.markets, curSlot)) {
         const sym = `${short(plan.market)} ${plan.kind} leg ${plan.legIndex} of ${short(plan.portfolio)}`;
         if (plan.action === "hold") { holds++; this.alarms.set(`hold:${plan.portfolio.slice(0, 12)}:${plan.legIndex}`, `${sym}: ${plan.reason}`); this.sayOnce(`hold:${plan.portfolio}:${plan.legIndex}:${plan.reason}`, `HOLD cleanup ${sym} [${plan.reason}] ${plan.detail}`); continue; }
         const k = `clear:${plan.portfolio}:${plan.legIndex}`;
         if (this.cooling(k) || used.has(plan.portfolio) || budget <= 0) continue;
+        const charges = plan.close.ok && plan.close.settle.bufferPaid > 0n;
+        if (charges && charged.has(plan.market)) continue; // the next tick re-reads the chain: the buffer another clear just took is seen, not guessed
         used.add(plan.portfolio);
         attempted();
         const r = await this.attempt(k, `Op 13 ClearDeadLeg ${sym} (${plan.reason}, ${plan.detail})`, clearIxs(plan, this.o.percolator, this.o.dex));
         if (r === "sent") this.stats.clears++;
+        if (charges && (r === "sent" || r === "dry" || r === "inflight")) charged.add(plan.market);
       }
     }
     if (ops.has("vault9")) {
       for (const v of snap.vaults) {
         const vk = v.cfg.vault.toBase58();
         let settled = 0n;
-        for (const t of planVaultSettles(v, curSlot)) {
+        const tried = (t: SettleTarget) => this.lastTry.get(`settle:${t.receipt.toBase58()}`) ?? 0;
+        for (const t of planVaultSettles(v, curSlot).sort((a, b) => tried(a) - tried(b))) {
           const sym = `receipt ${short(t.receipt.toBase58())} of vault ${short(vk)} (${t.shares} shares to ${short(t.owner.toBase58())})`;
           if (t.skip || !t.dest) { holds++; this.alarms.set(`skip:${t.receipt.toBase58().slice(0, 12)}`, `${sym}: ${t.skip}`); this.sayOnce(`skip:${t.receipt.toBase58()}:${t.skip}`, `SKIP cleanup ${sym} [${t.skip}]`); continue; }
           const k = `settle:${t.receipt.toBase58()}`;
@@ -348,7 +375,7 @@ export class CleanupKeeper {
   health(pollMs: number): { code: 0 | 1 | 2 | 3; reasons: string[] } {
     const s = this.stats, t = this.now();
     if (s.lastOkMs === null) return { code: s.consecutiveErrors >= 3 ? 2 : 3, reasons: ["cleanup: no successful tick yet"] };
-    const lim = Math.max(180_000, 5 * pollMs), sinceOk = Math.round((t - s.lastOkMs) / 1000);
+    const lim = Math.max(180_000, 5 * Math.max(pollMs, this.o.cfg.pollMs)), sinceOk = Math.round((t - s.lastOkMs) / 1000);
     if (s.consecutiveErrors >= 3) return { code: 2, reasons: [`cleanup ticks failing (${s.consecutiveErrors} in a row)`] };
     if (t - s.lastOkMs > lim) {
       if (this.tickStartMs !== null && t - this.tickStartMs <= 3 * lim) return { code: 1, reasons: [`cleanup tick slow: running ${Math.round((t - this.tickStartMs) / 1000)}s`] };

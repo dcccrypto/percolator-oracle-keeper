@@ -354,3 +354,69 @@ test("wiring: the keeper has no clean-up loop unless LEAN_CLEANUP names one, and
   assert.ok("cleanup" in h && h.cleanup && h.cleanup.health, "the clean-up loop is part of the health view");
   assert.equal((mkKeeper("all", {}).health() as any).cleanup, null);
 });
+
+// ---------------------------------------------------------------- council r1 on keeper#573 (F1, F2, F3, F5)
+const broke = (k: PublicKey) => pfl([leg(0, k, SIDE.SHORT, 1n, { entryK: 500n * K_DEN })], { capital: 0n }); // loss 500, locked 10: bad debt 490
+
+test("F1 planClears: clears are judged on the buffer the earlier clears of the same tick leave: two legs of 490 on a buffer of 900, the second is held", () => {
+  const k = key();
+  const a = broke(k), b = broke(k);
+  const plans = planClears([a, b], mm(mkt(k, { buffer: 900n })), 101n);
+  assert.deepEqual(plans.map((x) => x.action).sort(), ["clear", "hold"], "the buffer covers one, not both");
+  assert.equal(plans.find((x) => x.action === "hold")!.reason, "would-wind-down");
+  const both = planClears([broke(k), broke(k)], mm(mkt(k, { buffer: 1_000_000n })), 101n);
+  assert.deepEqual(both.map((x) => x.action), ["clear", "clear"], "a buffer that covers both plans both");
+  const exact = planClears([broke(k), broke(k)], mm(mkt(k, { buffer: 980n })), 101n);
+  assert.deepEqual(exact.map((x) => x.action).sort(), ["clear", "hold"], "exact cover (bad debt == remaining buffer) empties the buffer: held");
+});
+
+test("F1 loop: two bankrupt dead legs on one market with a buffer for one: ONE Op 13 is sent, the other is held (never both in one tick)", async () => {
+  const k = key();
+  const h = harness(snapOf([broke(k), broke(k)], [mkt(k, { buffer: 900n })]));
+  await h.keeper.tick();
+  assert.equal(h.sends.length, 1);
+  assert.equal(h.keeper.stats.holds, 1);
+});
+
+test("F1 loop: even when the buffer covers both, a second buffer-charging clear on the same market waits for the next tick (the chain is re-read between them)", async () => {
+  const k = key();
+  const h = harness(snapOf([broke(k), broke(k)], [mkt(k, { buffer: 1_000_000n })]));
+  await h.keeper.tick();
+  assert.equal(h.sends.length, 1, "one buffer-charging clear per market per tick");
+  h.clock.t += 61_000;
+  await h.keeper.tick();
+  assert.equal(h.sends.length, 2, "the next tick sends the other");
+});
+
+test("F2 health: the stall limit follows the cleanup loop's own poll, not the caller's: poll 600 s, 181 s after a good tick is code 0 (caller passes 30 s)", async () => {
+  const k = key();
+  const h = harness(snapOf([], [mkt(k)]), { cfg: CFG({ pollMs: 600_000 }) });
+  await h.keeper.tick();
+  h.clock.t += 181_000;
+  assert.equal(h.keeper.health(30_000).code, 0, "caller passes the crank poll (30 s); the loop polls every 600 s");
+  h.clock.t += 3_000_000;
+  assert.equal(h.keeper.health(30_000).code, 2, "but 5 polls without a tick is down");
+});
+
+test("F3 alarms: a configured vault that cannot be served (load-time alarm) stays raised after the tick", async () => {
+  const k = key();
+  const snap = { ...snapOf([], [mkt(k)]), alarms: { "vault:Abc": "not an account of the configured vault program" } };
+  const h = harness(snap);
+  await h.keeper.tick();
+  const hl = h.keeper.health(30_000);
+  assert.equal(hl.code, 1);
+  assert.ok(hl.reasons.some((r) => /vault:Abc/.test(r)), hl.reasons.join("|"));
+  h.snap.v = snapOf([], [mkt(k)]);
+  h.clock.t += 1_000;
+  await h.keeper.tick();
+  assert.equal(h.keeper.health(30_000).code, 0, "gone when the next read no longer reports it");
+});
+
+test("F5 fairness: with more matured receipts than the budget, every receipt is served in turn (least recently tried first); the same first ones are not retried forever", async () => {
+  const recs = Array.from({ length: 13 }, () => rcpt());
+  const v = vaultView(recs);
+  const h = harness({ slot: 200n, pfls: [], markets: new Map(), vaults: [v] }, { cfg: CFG({ ops: new Set(["vault9"]), maxPerTick: 2, maxPerHour: 120, cooldownMs: 1_000 }) });
+  for (let i = 0; i < 7; i++) { await h.keeper.tick(); h.clock.t += 5_000; }
+  const served = new Set(h.sends.map((s) => (s[0] as any).keys[1].pubkey.toBase58()));
+  assert.equal(served.size, 13, `every one of the 13 receipts was sent within 7 ticks (got ${served.size})`);
+});
