@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ComputeBudgetProgram, Keypair, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { groupInstructions, feedsNeedingUpdate, PythPusher, MAX_TX_BYTES } from "./pyth-pusher.ts";
-import { derivePythPriceFeedAccount } from "./vendor/percolator-cli/lean/pyth.js";
+import { derivePythPriceFeedAccount, PRICE_UPDATE_V2_DISC } from "./vendor/percolator-cli/lean/pyth.js";
 
 const BTC = "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43";
 
@@ -209,4 +209,46 @@ test("the good batch fails after the probes (5xx): the cycle throws, the bad fee
   assert.ok(!h.calls[0]!.includes(WIFID));
   assert.deepEqual(r.posted.sort(), ["BTC", "SOL"]);
   assert.match(r.feedErrors.WIF!, /403/);
+});
+
+/** a fully verified PriceUpdateV2 account with the given publishTime (layout: disc 0, level byte 40 = 1, then feedId, price..., publishTime at 41 + 52) */
+function chainAcct(publishTime: bigint): { data: Buffer } {
+  const d = Buffer.alloc(134); d.writeBigUInt64LE(PRICE_UPDATE_V2_DISC, 0); d[40] = 1; d.writeBigInt64LE(publishTime, 41 + 52);
+  return { data: d };
+}
+
+test("each feed is judged by its OWN Hermes publishTime (updates in another order, distinct times): only the feed Hermes has newer data for is posted", async () => {
+  // Hermes returns updates REVERSED and with distinct times: BTC 5000, SOL 2000, ETH 9000. Chain: BTC 4000 (older -> post), SOL 2000 (equal -> skip), ETH 9500 (newer on chain -> skip)
+  const h = r2Harness(() => {});
+  const feeds = h.feeds.filter((f) => f.name !== "WIF").concat(perFeedHarness().feeds.filter((f) => f.name === "ETH"));
+  const times: Record<string, bigint> = { [BTC]: 5000n, [SOLID]: 2000n, [ETHID]: 9000n };
+  const hermesFetch = (async (ids: string[]) => ({ binary: Buffer.alloc(0), fetchedMs: 0, update: { vaa: Buffer.alloc(100, 1), guardianSetIndex: 0, numSignatures: 1,
+    updates: ids.map((id) => ({ feedId: Buffer.from(id, "hex"), message: Buffer.alloc(85), proof: [], price: 1n, conf: 1n, expo: 0, publishTime: times[id]!, prevPublishTime: 0n, priceE6: 1n, confE6: 1n })).reverse() } })) as never;
+  const chain: Record<string, bigint> = { BTC: 4000n, SOL: 2000n, ETH: 9500n };
+  const conn = { ...(h.conn as object), getMultipleAccountsInfo: async (k: { toBase58(): string }[]) => k.map((key) => { const f = feeds.find((x) => x.pda === key.toBase58()); return f ? chainAcct(chain[f.name]!) : null; }) } as never;
+  const p = new PythPusher({ conn, payer: Keypair.generate(), feeds, hermesFetch, now: () => 10_000_000 });
+  const r = await p.pushOnce();
+  assert.deepEqual(r.posted, ["BTC"]);
+  assert.deepEqual(r.skipped.sort(), ["ETH", "SOL"]);
+});
+
+test("a failing feed keeps the ON-CHAIN age it has (not just absent)", async () => {
+  const h = r2Harness((l) => { if (l.includes(WIFID)) throw new Error("hermes: HTTP 403"); });
+  const wif = h.feeds.find((f) => f.name === "WIF")!;
+  const conn = { ...(h.conn as object), getMultipleAccountsInfo: async (k: { toBase58(): string }[]) => k.map((key) => (key.toBase58() === wif.pda ? chainAcct(1_999_000n) : null)) } as never;
+  const p = new PythPusher({ conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => 2_000_000_000 });
+  const r = await p.pushOnce();
+  assert.equal(r.ageSec.WIF, 1000, "now 2000000 s minus chain publishTime 1999000 s");
+  assert.match(r.feedErrors.WIF!, /403/);
+});
+
+test("every feed parked (second cycle, inside the window) throws 'every feed failed'; a 404 is per-feed like a 403", async () => {
+  const h = r2Harness((l) => { throw new Error("hermes: HTTP 404"); });
+  let t = 2_000_000;
+  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
+  await assert.rejects(p.pushOnce(), /every feed failed/);
+  assert.equal(h.calls.length, 1 + h.feeds.length, "404 on the batch blames per feed: batch + one probe each (a 404 treated as transient would stop after 1)");
+  h.calls.length = 0; t += 20_000;
+  await assert.rejects(p.pushOnce(), /every feed failed/);
+  assert.equal(h.calls.length, 0, "all parked: no request at all inside the window");
 });
