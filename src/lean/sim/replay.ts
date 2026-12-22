@@ -9,16 +9,16 @@ import { deriveAdl } from "../vendor/percolator-cli/lean/core-math.js";
 import { cloneMkt, clonePfl, planTakeoverSlice, simLiquidationBundle, simSettleLeg, simSyncLegMargins, simTakeoverCredit } from "../vendor/percolator-cli/lean/index.js";
 const T = 2_000_000_000n, sl = (s: State) => BigInt(s.slot) + 1n, { LONG, SHORT } = SIDE;
 export const need = (v: PflState, s: State) => planTakeoverSlice(v, 0, s.m, taker(100_000_000_000_000n), sl(s), { slice: true, safetyBps: 100n }).liqAfter.totalIm;
-const add = (s: State, ...p: PflState[]) => { for (const x of p) s.p.set(x.key, x); }, r1 = (x: number | null) => (x === null ? null : Math.round(x * 10) / 10);
+export const add = (s: State, ...p: PflState[]) => { for (const x of p) s.p.set(x.key, x); }, r1 = (x: number | null) => (x === null ? null : Math.round(x * 10) / 10);
 /** the zero-latency tick world of rounds 1..4: a send executes at once; its status, a simulation and a preflight see it at once, a read from the next tick on */
 /** those harnesses handed the keeper every portfolio on every read: no discovery delay */
 const seeAll = { discoverMs: 0 };
 /** r4/r5 emulated -32016 by a snapshot that returns null at once: the keeper's own 1.5 s wait for a node to catch up never ran */
 const noWait = { behindWaitMs: 0 };
-const quick = (o: Net = {}): Net => ({ land: () => "next", ...o, lag: (m, ms, n) => (m === "status" ? -1 : o.lag?.(m, ms, n) || (m === "sim" || m === "pre" ? -1 : 0)) });
-const fixtureMarkets = (ps: PflState[] = []): [State, MktState, MktState] => { // r4 "chain": the fixture market twice, OI = what the victims hold + a ghost
+export const quick = (o: Net = {}): Net => ({ land: () => "next", ...o, lag: (m, ms, n) => (m === "status" ? -1 : o.lag?.(m, ms, n) || (m === "sim" || m === "pre" ? -1 : 0)) });
+export const fixtureMarkets = (ps: PflState[] = []): [State, MktState, MktState] => { // r4 "chain": the fixture market twice, OI = what the victims hold + a ghost
   const a = cloneMkt(BTC0), b: MktState = { ...cloneMkt(BTC0), key: newKey(), marketId: BTC0.marketId + 1000n }, s = mkState([a, b], Number(BTC0.lastOracleSlot) + 6); void ps; return [s, a, b]; };
-const ghostOi = (s: State) => { for (const m of s.m.values()) { let L = 0n, S = 0n; for (const p of s.p.values()) for (const l of p.legs) if (l.market === m.key) { if (l.side === LONG) L += l.rawBasis; else S += l.rawBasis; } m.oiLong = m.oiShort = m.rawBasisLong = m.rawBasisShort = (L > S ? L : S) + 1_000_000n; } };
+export const ghostOi = (s: State) => { for (const m of s.m.values()) { let L = 0n, S = 0n; for (const p of s.p.values()) for (const l of p.legs) if (l.market === m.key) { if (l.side === LONG) L += l.rawBasis; else S += l.rawBasis; } m.oiLong = m.oiShort = m.rawBasisLong = m.rawBasisShort = (L > S ? L : S) + 1_000_000n; } };
 export type Out = Record<string, unknown>;
 type Sc = (rev: Rev) => Promise<Out>;
 export const S: Record<string, Sc> = {};
@@ -48,7 +48,7 @@ const v1 = (seen: boolean, tagged: boolean): Sc => async (rev) => { const [s, a]
   const w = new World({ rev, st: s, takers: tagged ? [A.key, B.key] : [A.key], sides: tagged ? { [A.key]: "short", [B.key]: "long" } : {}, net: quick(), keeper: seeAll }); w.op(seen ? 3_200 : 1_200, (q) => { const p = q.p.get(A.key)!; p.legs = []; p.capital = T; p.totalLockedMm = p.totalMm = p.totalIm = 0n; }); w.op(at, (q) => add(q, lv)); await w.run(130_000); return { waitS: r1(w.sentAt(lv.key)! - at / 1000) }; };
 /** C6: price up until the short is taken; the slice leaves by a third party's Liquidate or the owner's Trade; a long is opened with full margin; the price turns */
 const relayParams = { imBps: 1000n, mmBps: 500n, maxMoveBps: 50n };
-const c6 = (perTick: bigint, how: "liquidate" | "trade"): Sc => async (rev) => {
+export const c6 = (perTick: bigint, how: "liquidate" | "trade"): Sc => async (rev) => {
   const s = mkState([mkMarket(0, { ...relayParams, buffer: 20_000_000n }), mkMarket(1)]), k = [...s.m.keys()][0], notl = (q: State, raw: bigint) => (raw * q.m.get(k)!.markPrice) / 1_000_000n, m = s.m.get(k)!, N = 19_000n;
   const A = taker((notl(s, N) * 1200n) / 10_000n), v = flat((notl(s, N) * 1001n) / 10_000n), L = flat(0n); openLeg(s, v, m, SHORT, N); add(s, A, v); let phase: "up" | "held" | "down" = "up", heldTicks = 0, gone = 0;
   const w = new World({ rev, st: s, takers: [A.key], net: quick(), served: [k], keeper: seeAll });
@@ -77,7 +77,7 @@ const e4 = (N: number, lag: number): Sc => async (rev) => { const s = mkState([m
 /** E5: E4 on the relay market's numbers, the price falls `speed` bps per tick. torn = the harness's reads (old portfolios, current markets) */
 const e5 = (N: number, lag: number, speed = 125n): Sc => async (rev) => { const s = mkState([mkMarket(0, { ...relayParams, buffer: 2_000_000_000n })]), m = [...s.m.values()][0], A = taker(40_000_000_000n), vs = longs(s, m, N); add(s, ...vs, A); const f = frozen(lag);
   const w = new World({ rev, st: s, takers: [A.key], net: quick({ lag: f.lag, torn: true, floorOnReadsOnly: true }), keeper: noWait }); f.bind(w); for (let i = 1; i < 45; i++) w.op(i * 2000, (q) => move(q, m.key, -speed, true)); await w.run(90_000, (x) => vs.every((v) => !x.open(v.key))); return { buffer: w.bufferPaid(), mode0: w.served.filter((x) => x.mode === 0).length }; };
-const longs = (s: State, m: MktState, N: number) => Array.from({ length: N }, (_, i) => { const v = flat((((5_000n * m.markPrice) / 1_000_000n) * (1001n + BigInt(i % 4))) / 10_000n); openLeg(s, v, m, LONG, 5_000n); return v; });
+export const longs = (s: State, m: MktState, N: number) => Array.from({ length: N }, (_, i) => { const v = flat((((5_000n * m.markPrice) / 1_000_000n) * (1001n + BigInt(i % 4))) / 10_000n); openLeg(s, v, m, LONG, 5_000n); return v; });
 /** N5 of round 4: 16 longs, every read `lag` ticks old, sends and simulations current, no latency */
 const n5 = (lag: number): Sc => async (rev) => { const [s, a] = fixtureMarkets(), vs = Array.from({ length: 16 }, (_, i) => fixtureVictim(a, LONG, i % 5)), P = [taker(), taker()]; add(s, ...vs, ...P); ghostOi(s); const w = new World({ rev, st: s, takers: P.map((p) => p.key), sides: { [P[0].key]: "long", [P[1].key]: "long" }, net: quick({ floorOnReadsOnly: true, lag: (m) => (m === "read" || m === "gpa" ? lag * 5 : 0) }), keeper: noWait });
   await w.run(120_000, (x) => vs.every((v) => x.at(v.key) !== null)); const t = vs.map((v) => w.sentAt(v.key)); return { lastS: t.some((x) => x === null) ? null : r1(Math.max(...(t as number[]))) }; };
@@ -104,7 +104,7 @@ const s6 = (at: number, snapshot: "active" | "full"): Sc => async (rev) => { con
 /** S8: one long; reads current, the node that simulates and preflights `lag` slots behind */
 const s8 = (lag: number): Sc => async (rev) => { const s = mkState([mkMarket(0)]), v = shavedVictim(s, [...s.m.values()][0], LONG, 100_000_000n), P = taker(5_000_000_000_000n); add(s, v, P); const w = await new World({ rev, st: s, takers: [P.key], net: { latency: wire, land: () => 2, lag: (m) => (m === "sim" || m === "pre" ? lag : 0) } }).run(120_000); const t = w.at(v.key); return { servedS: t, silent: t === null && w.health.every((h) => h.code === 0) }; };
 const lat40: Net["latency"] = (m) => (m === "acct" || m === "gpa" ? 0 : 40);
-const relayish = (o: Partial<MktState> = {}) => { const s = mkState([mkMarket(0, { imBps: 1000n, mmBps: 500n, buffer: 2_000_000_000n, ...o })]); return [s, [...s.m.values()][0]] as const; };
+export const relayish = (o: Partial<MktState> = {}) => { const s = mkState([mkMarket(0, { imBps: 1000n, mmBps: 500n, buffer: 2_000_000_000n, ...o })]); return [s, [...s.m.values()][0]] as const; };
 /** N5 on the real path: 16 longs at risk, the price stands still, every read / simulation / preflight node `lagMs` behind and honouring minContextSlot */
 const n5real = (lagMs: number, flaw = false): Sc => async (rev) => { const [s, m] = relayish(), P = taker(40_000_000_000n), vs = longs(s, m, 16); add(s, ...vs, P); move(s, m.key, -650n, true); const L = lagMs / 400; const w = await new World({ rev, st: s, takers: [P.key], net: { latency: lat40, clip: true, land: () => "next", floorOnReadsOnly: flaw, lag: (q) => (q === "read" || q === "sim" || q === "pre" || q === "gpa" ? L : 0) } }).run(200_000, (x) => vs.every((v) => x.at(v.key) !== null));
   const last = Math.max(...vs.map((v) => w.sentAt(v.key) ?? 999)); return { lastS: r1(last), alarmTicks: w.health.filter((h) => h.reasons.some((r) => /no node has reached/.test(r))).length }; };

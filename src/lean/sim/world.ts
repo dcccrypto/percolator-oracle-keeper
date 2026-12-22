@@ -41,7 +41,7 @@ export interface Wait { key: string; fromMs: number; servableMs: number; maxRunM
 export class World {
   readonly clk = new VClock(); readonly c: Chain; readonly o: WorldOpt; readonly net: Net; l: any; gen = 0; lines: string[] = [];
   readonly served: Served[] = []; readonly sent: { sig: string; victim: string; ms: number; market: string; mode: number; to: string | null; why?: string }[] = [];
-  readonly cnt = { sims: 0, simRefused: 0, preRefused: 0, landRefused: 0, behindRead: 0, behindSim: 0, behindPre: 0, reads: 0, refusedWhy: {} as Record<string, number> };
+  readonly cnt = { sims: 0, simRefused: 0, preRefused: 0, landRefused: 0, behindRead: 0, behindSim: 0, behindPre: 0, reads: 0, refusedWhy: {} as Record<string, number>, calls: {} as Record<string, number> };
   /** a second signature for a leg while an earlier one for it could still land */ doubleLive = 0;
   /** signatures signed for a leg whose earlier signature had already landed and closed it */ signedAfterLanding = 0;
   readonly health: { ms: number; code: number; reasons: string[] }[] = []; readonly ticks: { ms: number; dur: number }[] = [];
@@ -57,10 +57,12 @@ export class World {
   /** schedule a change of the chain at virtual time `ms` */
   op(ms: number, fn: (s: State) => void) { this.c.op(this.slotAt(ms), fn); }
   buffers() { return [...this.c.st.m.values()].reduce((a, m) => a + m.buffer, 0n); }
+  /** RPC requests per second of virtual time */
+  rps() { return Object.values(this.cnt.calls).reduce((a, b) => a + b, 0) / Math.max(1, this.clk.ms / 1000); }
   bufferPaid() { return Number(this.buf0 - this.buffers()) / 1e6; }
   private roll() { this.c.to(this.tip()); }
   private node(m: Method) { this.roll(); const at = this.tip() - Math.floor(this.net.lag?.(m, this.clk.ms, this.nreq++) ?? 0); return this.net.clip ? Math.max(this.c.slot0, at) : at; }
-  private async rpc(m: Method) { await this.clk.sleep(this.net.latency?.(m) ?? 0); const f = this.net.fail?.(m, this.clk.ms); if (f) throw new Error(f); this.roll(); }
+  private async rpc(m: Method) { this.cnt.calls[m] = (this.cnt.calls[m] ?? 0) + 1; await this.clk.sleep(this.net.latency?.(m) ?? 0); const f = this.net.fail?.(m, this.clk.ms); if (f) throw new Error(f); this.roll(); }
   private behind(k: "behindRead" | "behindSim" | "behindPre", at: number, cfg: any) { const f = cfg && typeof cfg === "object" ? cfg.minContextSlot : undefined; if (typeof f === "number" && f > at) { this.cnt[k]++; throw Object.assign(new Error("failed: Minimum context slot has not been reached"), { code: -32016, data: { contextSlot: at } }); } }
   private legKey(st: State, l: { victim: string; market: string }) { const x = st.p.get(l.victim)?.legs.find((y) => y.market === l.market); return x ? `${l.victim}:${l.market}:${x.index}` : `${l.victim}:${l.market}:-`; }
 
