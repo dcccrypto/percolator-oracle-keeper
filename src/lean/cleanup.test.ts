@@ -200,7 +200,7 @@ function harness(snap: CleanupSnapshot, o: { cfg?: CleanupCfg; live?: boolean; s
   });
   return { keeper, sims, sends, logs, clock, snap: ref };
 }
-const snapOf = (pfls: PflState[], ms: MktState[], vaults: VaultView[] = []): CleanupSnapshot => ({ slot: 100n, pfls, markets: mm(...ms), vaults });
+const snapOf = (pfls: PflState[], ms: MktState[], vaults: VaultView[] = []): CleanupSnapshot => ({ slot: 200n, pfls, markets: mm(...ms), vaults });
 
 test("loop: a cap-0 leg is simulated, then ONE Op 13 is sent (live)", async () => {
   const k = key(), p = pfl([leg(0, k, SIDE.SHORT, 1n)]);
@@ -323,4 +323,27 @@ test("loop: nothing at all to do is a healthy tick that sends nothing", async ()
   assert.equal(h.sends.length + h.sims.length, 0);
   assert.equal(h.keeper.health(30_000).code, 0, "a tick that planned nothing must still count as a successful tick");
   assert.equal(h.keeper.stats.lastOkMs, h.clock.t);
+});
+
+// ---------------------------------------------------------------- wiring
+import { LeanKeeper } from "./keeper.ts";
+import { loadLeanConfig } from "./config.ts";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+const FIX = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "__fixtures__/local-opened.json"), "utf8"));
+const mkKeeper = (role: string, env: Record<string, string>) => new LeanKeeper({
+  cfg: loadLeanConfig(FIX, { LEAN_CLUSTER: "local", LEAN_ROLE: role, ...env }), conn: { getBalance: async () => 1 } as any, payer: Keypair.generate(), live: false, env: { LEAN_CLUSTER: "local", ...env }, log: () => {} });
+
+test("wiring: the keeper has no clean-up loop unless LEAN_CLEANUP names one, and only in roles that crank", () => {
+  assert.equal(mkKeeper("all", {}).cleanup, null, "default off");
+  assert.equal(mkKeeper("all", { LEAN_CLEANUP: "off" }).cleanup, null);
+  assert.ok(mkKeeper("all", { LEAN_CLEANUP: "deadleg" }).cleanup instanceof CleanupKeeper);
+  assert.ok(mkKeeper("crank", { LEAN_CLEANUP: "deadleg" }).cleanup);
+  assert.equal(mkKeeper("price", { LEAN_CLEANUP: "deadleg" }).cleanup, null, "a price-only process never sends clean-up ops");
+  assert.throws(() => mkKeeper("all", { LEAN_CLEANUP: "sweep" }), /LEAN_CLEANUP/);
+  const k = mkKeeper("all", { LEAN_CLEANUP: "deadleg" });
+  const h = k.health() as any;
+  assert.ok("cleanup" in h && h.cleanup && h.cleanup.health, "the clean-up loop is part of the health view");
+  assert.equal((mkKeeper("all", {}).health() as any).cleanup, null);
 });

@@ -90,6 +90,27 @@ reasons: an at-risk leg nobody can serve, actions backing off, a stale or non-AC
 = three crank ticks in a row failed or no success for `max(60 s, 10 polls)`; the price loops report 3 when the Market cannot
 be read for 10 s. `rpc` carries the failover snapshot (active endpoint, switches).
 
+## Clean-up ops (`src/lean/cleanup.ts`, off by default)
+
+Two permissionless ops nothing sent before. `LEAN_CLEANUP=off` (default) | `deadleg` | `vault9` | `deadleg,vault9`; roles `all`, `crank`, `relay`.
+Both are rate limited (`LEAN_CLEANUP_MAX_PER_TICK` 2, `LEAN_CLEANUP_MAX_PER_HOUR` 12, per-target cooldown `LEAN_CLEANUP_COOLDOWN_MS` 10 min, doubling after a
+failure), each send is exactly the simulated instruction list, and a failed simulation is never sent. A duplicate is harmless on chain and costs a fee.
+Run it in ONE process per cluster (two processes only waste fees).
+
+* `deadleg`: **Core Op 13 ClearDeadLeg** for a leg of an ACTIVE market whose side has no open interest, or whose close cap is 0 after an ADL
+  (`legCloseCap = floor(rawB * oi / raw)`, the program's own `oi == 0 || cap == 0`; percolator-lean#45 / Toly #236, #237, #192). The leg is settled at its frozen K;
+  a loss beyond the owner's capital and locked margin goes to the market's buffer, no fee. A clear that would empty the buffer (the program then winds the market
+  down) is **held and raised**, never sent: this keeper does not wind markets down. Wind-down closes (WINDDOWN markets) are not this loop's.
+* `vault9`: **PercolatorVault Op 9 SettleMaturedWithdrawVault** (percolator-lean#44 / Toly #194) for a receipt whose unlock slot and lockup have passed, paid to the
+  receipt owner's ATA of the quote mint (missing or foreign account: the receipt is reported, nothing is created), only while the vault's portfolio is flat.
+  `LEAN_CLEANUP_VAULTS` is a JSON file `[{"program": "<vault program>", "vault": "<vault>", "matcherCtx": "<OracleAmm ctx, optional>"}]`. With `matcherCtx`, after the
+  last queued share was settled the loop simulates **Op 8 CancelVaultAmmExit** and sends it only if it passes (no armed exit = quiet no-op).
+  Needs the Op 9 vault program (percolator-lean#44 adopted); against the release vault (593c60c7) every Op 9 fails in simulation and is not sent.
+  Known limit (Toly percolator-lean#367, ours): Op 9 does not unblock Op 8 if the LP keeps topping up the receipt (lockup restarts) or cancels and re-queues
+  (timer restarts), about every `lockupSlots` / `withdrawDelaySlots`; this loop can only settle what has matured.
+
+Health: a hold, a skipped receipt (open legs, no payout account) or a target that keeps failing gives code 1 (`cleanup ...` reason).
+
 ## Vendored code
 
 `src/lean/vendor/percolator-cli/` is `aeyakovenko/percolator-cli` `src/lean` at `e522b98`, byte for byte (sha256 per file in
@@ -101,7 +122,7 @@ Re-sync: `node scripts/sync-lean-upstream.mjs --from <percolator-cli clone>`.
 
 * Unloading a taken-over slice (Toly's `UNLOAD` to the OracleAmm), capital recycling and funder top-ups: a taken-over slice
   stays in the takeover portfolio, no further slice is taken on that market meanwhile, health says HOLDING. Mode 0 is unaffected.
-* ClearDeadLeg / wind-down completion / resolved-market claims.
+* Wind-down completion / resolved-market claims (ClearDeadLeg of ACTIVE dead legs is the opt-in clean-up loop above).
 * Spend budget governor (Toly's `SpendLedger`); the per-tick caps and the hourly push brake are the only limits.
 * Long-tail price sources and the mark smoothing standing rule (a `SpotSource` per long-tail source; the relay crank above takes its price
   from the relay's source account).
