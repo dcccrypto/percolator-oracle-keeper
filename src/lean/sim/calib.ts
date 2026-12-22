@@ -1,8 +1,10 @@
 /**
- * lean/sim/calib.ts — the two numbers of the liquidator that are chosen, not derived: the margin steps after a refusal and the failed-sends alarm.
+ * lean/sim/calib.ts — the numbers of the liquidator that are chosen, not derived: the margin steps after a refusal, the failed-sends alarm, after how many slots
+ * an unlanded transaction counts as lost for its takeover portfolio, and how long a simulation is waited for.
  *   node --import tsx/esm src/lean/sim/calib.ts final|ladder|ladder2 SEED N [1 = no lag]      node --import tsx/esm src/lean/sim/calib.ts alarm SEED N
+ *   node --import tsx/esm src/lean/sim/calib.ts lost|sim SEED N [profile]
  */
-import { randomWorlds, revOf, tightWorlds } from "./invariants.js";
+import { randomWorlds, revOf, tightWorlds, type Profile } from "./invariants.js";
 import { World } from "./world.js";
 
 const what = process.argv[2], seed = Number(process.argv[3]), n = Number(process.argv[4]), rev = await revOf("head");
@@ -22,6 +24,10 @@ if (SETS[what]) {
   }
 }
 
+if (what === "lost" || what === "sim") for (const v of what === "lost" ? [10, 20, 30, 50, 75, 1e9] : [1_500, 3_000, 5_000, 8_000, 1e9]) {
+  rev.LeanLiquidator[what === "lost" ? "LOST_SLOTS" : "SIM_MS"] = v; const z = await randomWorlds(rev, n, seed, (process.argv[5] ?? "assumed") as Profile);
+  console.log(`seed ${seed} n ${n} ${process.argv[5] ?? "assumed"} ${what} ${v}: buffer $${z.buffer.toFixed(2)} all bad debt $${z.badDebt.toFixed(2)} mode0 ${z.mode0} sends ${z.sigs} refused on chain ${z.landRefused} servable ${z.servableS.toFixed(0)}s longest ${z.maxServableS}s broken ${z.broken.length} second signatures ${z.doubleLive}`);
+}
 if (what === "alarm") {
   type Ev = { ms: number; ok: boolean };
   const all: Ev[][] = [], run = World.prototype.run;

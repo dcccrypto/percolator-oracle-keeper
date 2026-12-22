@@ -10,8 +10,10 @@ import * as path from "node:path";
 import { Keypair, Transaction } from "@solana/web3.js";
 import { loadLeanConfig } from "./config.ts";
 import * as mod from "./liquidation.ts";
+import { buildLeanRpc } from "./rpc.ts";
 import { txDefaults } from "./tx.ts";
-import { CASES, randomWorlds, std } from "./sim/invariants.ts";
+import { GENESIS_HASH } from "../rpc-failover.ts";
+import { CASES, crashFuzz, randomWorlds, std } from "./sim/invariants.ts";
 import { World, type Rev, type WorldOpt } from "./sim/world.ts";
 import { BANK, SIDE, STATUS, fixtureVictim, flat, mkMarket, mkState, move, openLeg, payerKey, resetKeys, shavedVictim, taker, two, type PflState, type State } from "./sim/chain.ts";
 import { add, fixtureMarkets, longs, need, relayish } from "./sim/replay.ts";
@@ -24,6 +26,7 @@ const W = (st: State, takers: PflState[], o: Partial<WorldOpt> = {}) => new Worl
 // ---- 1
 for (const c of CASES) test(`${c.id} [${c.from}]`, async () => { resetKeys(); const r = await c.run(rev); assert.ok(r.ok, `${r.got} <- ${r.bad.join("; ")}`); });
 test("60 random worlds: no second live signature, no silent wait, nothing servable left", async () => { const z = await randomWorlds(rev, 60, 7); assert.deepEqual(z.broken, []); assert.equal(z.doubleLive, 0); });
+test("40 worlds of crashes, dropped forks, late confirmations and outages: never a second signature that could land, nothing servable left", async () => { const z = await crashFuzz(rev, 40, 1); assert.ok(z.crashes > 60 && z.signatures > 80, JSON.stringify(z)); assert.deepEqual([z.doubleLive, z.afterLanding, z.servableLeft], [0, 0, 0]); });
 
 // ---- 2
 test("both sides at risk on two markets, one long and one short portfolio: four legs, each into its own side", async () => {
@@ -110,6 +113,55 @@ test("free takeover capital per side is exposed; at zero health says so before a
   const w = await W(s, [L, H], { sides: { [L.key]: "long", [H.key]: "short" } }).run(5_000);
   assert.deepEqual(w.l.stats.freeTakeover, { long: "5000000", short: "0" });
   const r = w.health[w.health.length - 1].reasons; assert.ok(r.some((x) => /no free takeover capital for shorts/.test(x)) && !r.some((x) => /for longs/.test(x)), r.join("\n"));
+});
+
+// ---- council round 1 of #576: what its mutants and probes showed no row for
+test("the real RPC failover wrapper with only simulateTransaction rate-limited (429, retry-after 10): every leg is still signed in the outage", async () => {
+  resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n), vs = longs(s, m, 6), OUT = 60_000; add(s, ...vs, P); move(s, m.key, -650n); const texts = new Set<string>(); let rpc: any = null;
+  const w = W(s, [P]), start = w.start.bind(w), ok = (id: unknown, result: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), { status: 200, headers: { "content-type": "application/json" } });
+  for (let t = 2; t < 118; t += 2) w.op(t * 1000, (q) => { if (q.m.get(m.key)!.markPrice > 1_000n) move(q, m.key, -40n); });
+  const base = async (_u: unknown, init?: RequestInit) => { const j = JSON.parse(String(init?.body)); await w.clk.sleep(40); const slot = w.tip(), context = { slot }; if (j.method === "getGenesisHash") return ok(j.id, GENESIS_HASH.devnet); if (j.method === "getSlot") return ok(j.id, slot); if (j.method === "isBlockhashValid") return ok(j.id, { context, value: true }); if (j.method === "simulateTransaction" && w.clk.ms < OUT) return new Response("Too Many Requests", { status: 429, headers: { "retry-after": "10" } }); return ok(j.id, { context, value: null }); };
+  w.start = () => { start(); const c = w.l.o.conn, sim = c.simulateTransaction; c.simulateTransaction = async (t: unknown, cfg: unknown) => { try { rpc ??= await buildLeanRpc({ cluster: "devnet", primary: "https://primary.example", env: { LEAN_RPC_FALLBACKS: "off" }, base: base as never, log: () => undefined }); const r = await rpc.conn._rpcRequest("simulateTransaction", ["AA==", { encoding: "base64" }]); if (r.error) throw new Error(r.error.message); } catch (e) { texts.add(String((e as Error).message)); throw e; } return sim(t, cfg); }; return w; };
+  await w.run(120_000); assert.ok(texts.size > 0, "the outage reached the liquidator");
+  assert.equal(w.sent.filter((x) => x.ms < OUT).length, 6); assert.equal(w.served.filter((x) => x.mode === 1).length, 6); assert.equal(w.bufferPaid(), 0); assert.ok(!w.health.some((h) => h.reasons.some((r) => /refused/.test(r))));
+});
+test("a leg that cannot use the portfolio, or is always refused, does not keep it from the others (rule 3's turn)", async () => {
+  for (const kind of ["too big", "refused"] as const) {
+    resetKeys(); const s = mkState([mkMarket(0), mkMarket(1)]), [x, y] = [...s.m.values()], P = taker(0n); openLeg(s, P, x, LONG, 1_000n); const xs = Array.from({ length: 24 }, () => shavedVictim(s, x, LONG, 1_000_000n)), yv = shavedVictim(s, y, LONG, kind === "too big" ? 100_000_000n : 1_000_000n); P.capital = xs.reduce((t, v) => t + need(v, s), 0n) * 2n; add(s, P, yv);
+    const w = W(s, [P], { sampleMs: 400, keeper: { discoverMs: 1_000, slice: false }, net: std({ land: () => 5, refuse: (g, t) => kind === "refused" && g === "sim" && t.victim === yv.key }) }); xs.forEach((v, i) => w.op(1_000 + i * 800, (q) => add(q, v))); await w.run(40_000);
+    const worst = Math.max(...[...w.doneWaits, ...w.waits.values()].filter((k) => !k.key.startsWith(yv.key)).map((k) => k.maxRunMs)) / 1000; assert.ok(xs.every((v) => w.at(v.key) !== null), kind); assert.ok(worst <= (kind === "too big" ? 5 : 9), `${kind}: longest wait of another leg ${worst}s`);
+  }
+});
+test("restart on a journal that does not say when a transaction was signed: it counts as lost for its portfolio 30 slots after the restart, never for its victim", async () => {
+  resetKeys(); const [s, a, b] = fixtureMarkets(), v = fixtureVictim(a, LONG, 6), v2 = fixtureVictim(b, LONG), P = taker(); add(s, v, v2, P); const w = W(s, [P], { net: std({ land: (t) => (t.liq?.victim === v.key ? null : 2) }) });
+  w.clk.at(w.clk.t0 + 2_000, () => { w.crash(); const f = path.join(w.dir!, "j.json"), j = JSON.parse(fs.readFileSync(f, "utf8")); for (const e of j.entries) delete e.atSlot; fs.writeFileSync(f, JSON.stringify(j)); w.start(); }); await w.run(55_000);
+  const t = w.at(v2.key)!; assert.ok(t >= 13 && t <= 17, `second victim ${t}s`); assert.equal(w.sent.filter((x) => x.victim === v.key).length, 1);
+});
+test("alarm: reads over 15 slots behind the newest bank heard of, not 15", async () => {
+  for (const [lag, on] of [[15, false], [18, true]] as const) { resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n); add(s, ...longs(s, m, 1), P); const w = await W(s, [P], { keeper: { discoverMs: 1_000 }, net: std({ lag: (q) => (q === "read" ? lag : 0) }) }).run(12_000); assert.equal(w.health[w.health.length - 1].reasons.some((r) => /slots behind the newest bank/.test(r)), on, `lag ${lag}`); }
+});
+test("alarm: a transaction whose fate is unknown for over 75 s", async () => {
+  resetKeys(); const [s, a] = fixtureMarkets(), v = fixtureVictim(a, LONG), P = taker(); add(s, v, P); const w = await W(s, [P], { net: std({ fail: (q, ms) => ((q === "status" || q === "height") && ms > 500 && ms < 100_000 ? "503 Service Unavailable" : null) }) }).run(120_000);
+  const first = w.health.find((h) => h.reasons.some((r) => /in flight > 75s/.test(r))); assert.ok(first && first.ms >= 75_000 && first.ms <= 80_000, `first at ${first?.ms}`); assert.equal(w.sent.length, 1); assert.ok(!w.health[w.health.length - 1].reasons.some((r) => /in flight/.test(r)));
+});
+test("alarm: failed sends need 6 failures AND 40 % of what was settled in the last 10 minutes", async () => {
+  resetKeys(); const [s, m] = relayish(), P = taker(); add(s, ...longs(s, m, 1), P); const w = await W(s, [P]).run(3_000), t = w.clk.t, row = (bad: number, good: number, agoMs = 1_000) => { w.l.results = [...Array(bad).fill({ ms: t - agoMs, ok: false }), ...Array(good).fill({ ms: t - agoMs, ok: true })]; return w.l.health(2_000).reasons.some((r: string) => /failed on chain/.test(r)); };
+  assert.deepEqual([row(6, 9), row(6, 10), row(5, 0), row(20, 0, 601_000)], [true, false, false, false]);
+});
+test("nodes 20 slots apart answer in turn after a landing: no read is refused as too old to correct", async () => {
+  resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n); add(s, ...longs(s, m, 3), P); move(s, m.key, -650n); let n = 0; const w = await W(s, [P], { net: std({ lag: (q) => (q === "read" ? [0, 20][n++ % 2] : 0) }) }).run(40_000); assert.equal(w.served.length, 3); assert.equal(w.l.stats.tickErrors, 0);
+});
+test("with more legs than the cap, a small bankrupt leg goes before solvent ones with a larger shortfall", async () => {
+  resetKeys(); const [s, m] = relayish(), big = longs(s, m, 6), small = flat(1n); openLeg(s, small, s.m.get(m.key)!, LONG, 20n); small.capital = 1n; const P = taker(40_000_000_000n); add(s, ...big, small, P); move(s, m.key, -650n);
+  const w = await W(s, [P]).run(10_000), first = w.sent.slice(0, 4); assert.ok(first.some((x) => x.victim === small.key && x.mode === 0), JSON.stringify(first.map((x) => [x.victim.slice(0, 6), x.mode])));
+});
+test("a swallowed transaction is handed over again about every 2 s, not in every tick; one that failed is only asked about at that pace", async () => {
+  resetKeys(); const [s, a] = fixtureMarkets(), v = fixtureVictim(a, LONG), P = taker(); add(s, v, P); const w = await W(s, [P], { net: std({ land: (_t, _n, ms) => (ms < 20_000 ? null : 2) }) }).run(30_000), n = [...w.c.txs.values()][0].sends; assert.ok(n >= 7 && n <= 11, `${n} hand-overs in 20 s`);
+  resetKeys(); const [s2, a2] = fixtureMarkets(), v2 = fixtureVictim(a2, LONG), P2 = taker(); add(s2, v2, P2); let k = 0; const w2 = await W(s2, [P2], { net: std({ refuse: (g) => g === "land" && k++ === 0 }) }).run(12_000); assert.ok(w2.cnt.calls.height <= 7, `${w2.cnt.calls.height} height lookups in 12 s while the failure is not final`);
+});
+test("a refresh whose simulation meets an outage of our own RPC layer waits for it and is not backed off", async () => {
+  resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n), vs = longs(s, m, 2); for (const v of vs) v.capital += 1_000_000_000n; add(s, ...vs, P); move(s, m.key, -500n); const w = await W(s, [P], { net: std({ fail: (q, ms) => (q === "sim" && ms < 20_000 ? "rpc-degraded: all devnet RPC endpoints are down" : null) }) }).run(26_000);
+  const first = [...w.c.txs.values()][0]; assert.ok(first && first.signedMs >= 20_000 && first.signedMs <= 23_000, `signed at ${first?.signedMs}`); assert.ok(!w.health.some((h) => h.reasons.some((r) => /backing off/.test(r))));
 });
 
 // ---- 3

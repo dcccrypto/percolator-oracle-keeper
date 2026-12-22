@@ -39,6 +39,8 @@ export interface Net {
 export interface WorldOpt { rev: Rev; st: State; takers: string[]; sides?: Record<string, "long" | "short">; net?: Net; pollMs?: number; journal?: boolean; keeper?: Record<string, unknown>; served?: string[]; confirmPollMs?: number; sampleMs?: number; onTick?: (w: World, n: number) => void; seed?: number }
 export interface Served { victim: string; market: string; side: number; ms: number; mode: 0 | 1; closed: bigint; to: string | null; sig: string }
 export interface Wait { key: string; fromMs: number; servableMs: number; maxRunMs: number; run: number }
+/** why the keeper says a servable leg is not signed yet, in classes */
+const REASONS: [RegExp, string][] = [[/^sending|sent again$/, "being signed"], [/^sent, fate|liquidated by us/, "own transaction on that victim"], [/^queued behind/, "cap of 4 per tick"], [/another leg of the same portfolio/, "own transaction on that victim"], [/^takeover waits/, "rule 3: own transaction into its portfolio"], [/^refused/, "refused leg behind the others"], [/^takeover impossible/, "does not fit by the keeper's read"]];
 
 export class World {
   readonly clk = new VClock(); readonly c: Chain; readonly o: WorldOpt; readonly net: Net; l: any; gen = 0; lines: string[] = [];
@@ -48,7 +50,7 @@ export class World {
   /** signatures signed for a leg whose earlier signature had already landed and closed it */ signedAfterLanding = 0;
   readonly health: { ms: number; code: number; reasons: string[] }[] = []; readonly ticks: { ms: number; dur: number }[] = [];
   private ac: AbortController | null = null; private hashes = new Map<string, number>(); private ghosts = new Map<string, { from: number; to: number; err: boolean; level: string }>(); private nreq = 0; readonly dir: string | null; readonly buf0: bigint; private tick0 = 0;
-  /** at-risk accounting, sampled from the chain every sampleMs */ readonly waits = new Map<string, Wait>(); readonly doneWaits: Wait[] = []; silentMs = 0; maxSilentMs = 0; private silentRun = 0; riskMs = 0;
+  /** at-risk accounting, sampled from the chain every sampleMs */ readonly waits = new Map<string, Wait>(); readonly doneWaits: Wait[] = []; silentMs = 0; maxSilentMs = 0; private silentRun = 0; private unnamed = new Map<string, number>(); riskMs = 0; /** servable seconds by the keeper's own reason (revisions that name legs) */ readonly waitWhy: Record<string, number> = {};
   constructor(o: WorldOpt) {
     this.o = o; this.net = o.net ?? {}; this.c = new Chain(o.st); this.dir = o.journal === false ? null : fs.mkdtempSync(path.join(os.tmpdir(), "liqsim-")); this.buf0 = this.buffers();
     this.c.onLand = (r, before) => { if (!r.liq) return; if (r.err) { this.cnt.landRefused++; this.why(`land: ${r.err}`); return; } const leg = before.p.get(r.liq.victim)!.legs.find((x) => x.market === r.liq!.market)!; this.served.push({ victim: r.liq.victim, market: r.liq.market, side: leg.side, ms: (r.slot! - this.c.slot0) * 400, mode: r.liq.mode, closed: r.closed, to: r.liq.to, sig: r.sig }); };
@@ -115,19 +117,22 @@ export class World {
     void l.run(this.ac.signal, () => { if (g !== this.gen) return; const ms = this.clk.ms, h = l.health(o.pollMs ?? 2_000); this.health.push({ ms, code: h.code, reasons: h.reasons }); this.ticks.push({ ms: this.tick0, dur: ms - this.tick0 }); this.tick0 = ms + Math.max(250, (o.pollMs ?? 2_000) - (ms - this.tick0)); o.onTick?.(this, this.ticks.length); });
     return this;
   }
-  /** kill -9 at this instant: nothing the old process awaits ever returns */
-  crash() { this.gen++; this.ac?.abort(); }
+  /** kill -9 at this instant: nothing the old process awaits ever returns, and none of its timers fires */
+  crash() { this.gen++; this.ac?.abort(); this.clk.killTimers(); }
   /** a chain-side look at every at-risk leg of a victim: how long it has been servable (a takeover portfolio of its side could take it now, or it is bankrupt) and whether the keeper says anything */
   private sample(every: number) {
-    this.roll(); const st = this.c.view(this.tip()), own = new Set(this.o.takers), now = new Set<string>(); let any = 0;
+    this.roll(); const st = this.c.view(this.tip()), own = new Set(this.o.takers), now = new Set<string>(), names = this.o.rev.name === "head", late: string[] = []; let any = 0;
     for (const p of st.p.values()) { if (own.has(p.key) || !p.legs.length) continue;
       for (const e of evaluatePortfolio(p, st.m, BigInt(st.slot) + 1n)) { if (!e.liq.ok || !e.liq.liquidatable || e.blocked || st.m.get(e.market)!.status !== STATUS.ACTIVE) continue; const k = `${e.portfolio}:${e.market}`, bankrupt = e.liq.settle.badDebt > 0n; now.add(k);
         const can = bankrupt || this.canServe(st, e.portfolio, e.legIndex, e.side); let x = this.waits.get(k); if (!x) { x = { key: k, fromMs: this.clk.ms, servableMs: 0, maxRunMs: 0, run: 0 }; this.waits.set(k, x); }
+        if (can && names) { const y = this.l.risk?.get(k)?.why as string | undefined, c = y === undefined ? "not in the keeper's reads yet" : REASONS.find(([re]) => re.test(y))?.[1] ?? y.slice(0, 60); this.waitWhy[c] = (this.waitWhy[c] ?? 0) + every / 1000; }
+        if (this.clk.ms - x.fromMs > ALARM_AFTER_MS) late.push(k);
         if (can) { x.servableMs += every; x.run += every; x.maxRunMs = Math.max(x.maxRunMs, x.run); } else x.run = 0; any = Math.max(any, this.clk.ms - x.fromMs); } }
     for (const [k, x] of this.waits) if (!now.has(k)) { this.waits.delete(k); this.doneWaits.push(x); }
     if (any > 0) this.riskMs += every;
-    // silent = a leg has been at risk for longer than ALARM_AFTER and health still says code 0 (a standing condition is not an alarm about this leg)
-    if (any > ALARM_AFTER_MS) { const h = this.l.health(this.o.pollMs ?? 2_000) as { code: number; reasons: string[] }; if (!h.reasons.some((r) => !STANDING.test(r))) { this.silentMs += every; this.silentRun += every; this.maxSilentMs = Math.max(this.maxSilentMs, this.silentRun); } else this.silentRun = 0; } else this.silentRun = 0;
+    // silent = a leg has been at risk for longer than ALARM_AFTER and health does not name it (for the older revisions, which never name one: says nothing but a standing condition)
+    if (any > ALARM_AFTER_MS) { const h = this.l.health(this.o.pollMs ?? 2_000) as { code: number; reasons: string[] }; if (names) { const mute = late.filter((k) => !h.reasons.some((r) => r.includes(k.slice(0, 6)))); this.unnamed = new Map(mute.map((k) => [k, (this.unnamed.get(k) ?? 0) + every])); if (mute.length) this.silentMs += every; this.maxSilentMs = Math.max(this.maxSilentMs, ...this.unnamed.values()); }
+      else if (!h.reasons.some((r) => !STANDING.test(r))) { this.silentMs += every; this.silentRun += every; this.maxSilentMs = Math.max(this.maxSilentMs, this.silentRun); } else this.silentRun = 0; } else this.silentRun = 0;
   }
   canServe(st: State, victim: string, legIndex: number, side: number) { const v = st.p.get(victim)!; return this.o.takers.some((k) => { const p = st.p.get(k)!, role = this.o.sides?.[k]; if (p.dex !== DEX || p.owner !== payerKey || (role && role !== (side === SIDE.LONG ? "long" : "short"))) return false; return planTakeoverSlice(v, legIndex, st.m, p, BigInt(st.slot) + 1n, { slice: true, safetyBps: 100n }).feasible; }); }
   open(k: string) { return this.c.st.p.get(k)?.legs.some((l) => l.side !== SIDE.FLAT) ?? false; }

@@ -15,8 +15,11 @@
  *   1. a victim is left alone while a transaction of ours on it is open, or landed in a slot the read of that victim has not reached;
  *   2. a takeover portfolio is shown with our own credits added for every transaction its read has not reached;
  *   3. a transaction names every leg of its takeover portfolio, so while one is open the set of legs must not change: the portfolio takes only markets it already holds or,
- *      if the open one gives it a new leg, only more of that market and side (then every open transaction stays valid, whichever lands first or not at all);
- *   4. a simulation refuses a plan only from a bank at least as new as the plan; without such a verdict a liquidation is sent and the program judges it.
+ *      if the open one gives it a new leg, only more of that market and side (then every open transaction stays valid, whichever lands first or not at all). Two bounds keep
+ *      that from shutting a leg out: a leg that only waits for this gets the portfolio next (nothing else enters it until then), and an open transaction that has not landed
+ *      within LOST_SLOTS counts as lost for its portfolio (never for its victim, rule 1);
+ *   4. only a bank at least as new as the plan can refuse a plan. No answer, an error of any node or of our own RPC layer, an answer that takes over SIM_MS or one from an
+ *      older bank is no verdict: a liquidation is sent and the program judges it.
  * One alarm rule: a leg at risk for more than AT_RISK_ALARM_MS in our own reads is reported with its reason, whatever the cause.
  *
  * NOT DONE HERE: unloading a taken-over slice to an AMM, capital recycling / top-ups, ClearDeadLeg / wind-down completion. A taken-over slice stays in the
@@ -31,6 +34,7 @@ import {
   marketState, parseDex, planTakeoverSlice, planTick, portfolioDexFilters, portfolioLegFilters, portfolioState, refreshLeg, refreshLegProbe, simTakeoverCredit, takeoverFreeCapital,
   type LegEval, type LiqDecision, type LiquidatorPolicy, type MktState, type PflState, type PlannedRefresh, type TakeoverSlicePlan, type VaultAccounts,
 } from "./vendor/percolator-cli/lean/index.js";
+import { isTransientRpcError } from "../rpc-failover.js";
 import { EXPIRY_MARGIN, customCode, errLabel, isTransientInfraError, sendIxs, txDefaults } from "./tx.js";
 
 export interface LeanLiquidatorOptions {
@@ -106,9 +110,12 @@ interface Rec {
   /** slot it landed in; null = fate unknown */ slot: number | null;
   /** landed with this error, not final yet */ err: string | null;
   /** sent without a verdict (rule 4) */ unjudged: boolean;
+  /** newest bank known when it was signed (null = restored from a journal that did not say: counted from the first plan after the restart) */ atSlot: number | null;
 }
 interface Snapshot { targets: { symbol: string; key: PublicKey }[]; /** the oldest bank any part of it came from */ slot: number; /** account -> slot of the bank it was read from */ at: Map<string, number>; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[] }
 interface Job { kind: "liq" | "ref"; ixs: TransactionInstruction[]; plan: string; keys: string[]; mode: 0 | 1 | null; market: string; victim: string | null; liqPfl: string | null; side: number | null; qty: bigint | null; /** a bank older than this cannot judge it */ needs: number }
+type Scan = { found: Map<string, PublicKey>; /** the newest bank an answer came from */ bank: number; how: "legs" | "dex"; version: number };
+interface ScanRun { sinceMs: number; out: Scan | Error | null; end: Promise<void> }
 type Verdict = { ok: true; /** from a bank at least as new as the plan */ current: boolean } | { ok: false; err: string; logs: string[] } | null;
 
 /** a leg at risk for longer than this is in the health output, with its reason */
@@ -123,6 +130,10 @@ const INFLIGHT_ALARM_MS = 75_000;
 const KEEP_SLOTS = 512;
 /** immediate extra simulation attempts after an infrastructure error */
 const SIM_RETRIES = 2;
+/** a hand-over that takes longer is not waited for: the same bytes are sent again in the next tick */
+const PUSH_MS = 8_000;
+/** a portfolio scan may take this long before the tick goes on without it; it is repeated this long after it failed, and reported when it runs longer than SCAN_SLOW_MS */
+const SCAN_WAIT_MS = 1_000, SCAN_RETRY_MS = 5_000, SCAN_SLOW_MS = 20_000;
 /** a leg refused this often is only probed: one such leg per tick, and it does not speed the loop up (a leg that can never pass must not use up the RPC budget or pay fees at full speed) */
 const PROBE_AFTER = 3;
 /** failed-sends alarm: at least FAIL_MIN liquidations failed on chain in the last FAIL_WINDOW_MS and they are at least FAIL_RATE of those settled in it */
@@ -145,6 +156,15 @@ const short = (k: string) => `${k.slice(0, 6)}…`;
 
 /** a lookup that fails in any way is "no answer", never an answer */
 const ask = <T>(f: () => Promise<T>): Promise<T | null> => Promise.resolve().then(f).catch(() => null);
+/** the answer, or an error after `ms` (a late answer is dropped) */
+const within = <T>(ms: number, p: Promise<T>): Promise<T> => { let h: ReturnType<typeof setTimeout>; return Promise.race([p, new Promise<never>((_, no) => { h = setTimeout(() => no(new Error(`timed out: no answer within ${ms / 1000} s`)), ms); })]).finally(() => clearTimeout(h)); };
+/** the highest slot heard in the last NEWEST_MS to 2 x NEWEST_MS: one answer that claims a slot far ahead is forgotten instead of making every later read look old */
+const NEWEST_MS = 20_000;
+class Newest {
+  private cur = 0; private prev = 0; private from = -Infinity;
+  get slot() { return Math.max(this.cur, this.prev); }
+  add(slot: number, t: number) { if (t - this.from >= NEWEST_MS) { this.prev = this.cur; this.cur = 0; this.from = t; } if (slot > this.cur) this.cur = slot; }
+}
 /** the open transactions into a takeover portfolio add no leg to it */
 const HELD = "held";
 const hasLeg = (p: PflState, market: string) => p.legs.some((l) => l.market === market && l.side !== SIDE.FLAT && l.rawBasis > 0n);
@@ -154,6 +174,10 @@ const LADDER: readonly bigint[] = [100n, 500n, 1_600n];
 export class LeanLiquidator {
   /** a read this many slots behind the newest bank seen is old (normal jitter is 1 to 3); static so that sim/calib.ts can switch the rule off */
   static OLD_READ_SLOTS = 4;
+  /** rule 3: an open transaction counts as lost for its takeover portfolio this many slots after it was signed (sim/calib.ts lost has the measurements) */
+  static LOST_SLOTS = 30;
+  /** rule 4: a simulation (all attempts together) is waited for this long: the plan ages meanwhile, and the signature must still have most of its blockhash's life left (sim/calib.ts sim) */
+  static SIM_MS = 1_500;
   readonly stats: LiquidatorStats = {
     ticks: 0, tickErrors: 0, consecutiveErrors: 0, portfolios: 0, legs: 0, atRisk: 0, liquidations: { mode0: 0, mode1: 0, failed: 0 },
     refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, simTransient: 0, inFlight: 0, liqSent: 0, liqFailedOnChain: 0, liqUnjudged: 0, liqUnjudgedFailed: 0,
@@ -169,6 +193,8 @@ export class LeanLiquidator {
   private symOf: Map<string, string>;
   private readonly known = new Map<string, PublicKey>();
   private lastDiscoverMs = 0;
+  /** the scan that is running or whose result is not used yet; when the last one failed; why and since when they fail */
+  private scanning: ScanRun | null = null; private scanFailMs = -Infinity; private scanBad: { sinceMs: number; why: string } | null = null;
   /** bumped by setTargets: a discovery that started before a swap must not mark the new targets as discovered */
   private targetsVersion = 0;
   /** portfolios that had an open leg on a served market at the last full read (the `active` snapshot reads only these); null = the next read is a full one */
@@ -182,13 +208,16 @@ export class LeanLiquidator {
   private recs: Rec[] = [];
   /** legs at risk in the last read: since when, and why each is not liquidated yet */
   private readonly risk = new Map<string, { sinceMs: number; why: string; text: string }>();
+  /** takeover portfolio -> the market and side it is kept for (rule 3): a leg there waits only for our own open transactions to end, so nothing else enters it first */
+  private turns = new Map<string, string>();
   /** leg -> how often a liquidation of it was refused (simulation or chain) since it fell at risk */
   private readonly refused = new Map<string, number>();
   /** outcome of the liquidations settled lately (the failed-sends alarm) */
   private results: { ms: number; ok: boolean }[] = [];
   private readonly roleAlarms = new Map<string, string>();
   /** newest bank any answer came from; newest bank read, when it last advanced, how long it has not; slots the last read was behind */
-  private seen = 0; private readSlot = 0; private movedMs = 0; private stillMs = 0; private lagSlots = 0;
+  private readonly heard = new Newest(); private readonly read = new Newest(); private movedMs = 0; private stillMs = 0; private lagSlots = 0;
+  private lastError = "";
   /** landing slot of the newest record dropped (KEEP_SLOTS) */
   private dropped = 0;
   private hot = false;
@@ -220,7 +249,7 @@ export class LeanLiquidator {
     (this.o as { targets: { symbol: string; key: PublicKey }[] }).targets = [...targets];
     this.targetSet = now; this.symOf = new Map(targets.map((t) => [t.key.toBase58(), t.symbol]));
     for (const sym of [...this.staleAlarms.keys()]) if (!targets.some((t) => t.symbol === sym)) this.staleAlarms.delete(sym);
-    if (added.length || removed.length) { this.targetsVersion++; this.activeKeys = null; this.lastDiscoverMs = 0; }
+    if (added.length || removed.length) { this.targetsVersion++; this.activeKeys = null; this.lastDiscoverMs = 0; this.scanFailMs = -Infinity; }
     return { added, removed };
   }
 
@@ -238,7 +267,7 @@ export class LeanLiquidator {
     this.backoff.set(k, b);
   }
 
-  private see(slot: unknown) { if (typeof slot === "number" && slot > this.seen) this.seen = slot; }
+  private see(slot: unknown) { if (typeof slot === "number") this.heard.add(slot, this.now()); }
 
   /** Read the dex once: quote mint, vault accounts, fee token account. Idempotent; call before the first tick. */
   async init(): Promise<void> {
@@ -263,7 +292,8 @@ export class LeanLiquidator {
     this.log(`liquidator ${this.o.live ? "LIVE" : "DRY (nothing is sent)"}: program ${P.toBase58()} dex ${dex.toBase58()} markets ${this.o.targets.map((t) => `${t.symbol}=${t.key.toBase58()}`).join(" ")} payer ${this.o.payer.publicKey.toBase58()} takeover ${this.o.takeoverPortfolios.map((k) => short(k.toBase58())).join("/") || "none (mode 0 for bankrupt legs only)"}`);
   }
 
-  private async discover(): Promise<void> {
+  /** ask for every portfolio that may hold a leg on a served market; changes nothing (see `discover`) */
+  private async scan(): Promise<Scan> {
     const version = this.targetsVersion;
     const { conn, percolator: P, dex, targets } = this.o;
     const found = new Map<string, PublicKey>();
@@ -284,12 +314,34 @@ export class LeanLiquidator {
       if (this.o.discovery !== "dex") this.log(`WARNING discovery by leg market failed (${errText(e).slice(0, 120)}): scanning every portfolio of the dex`);
       await scan(portfolioDexFilters(dex));
     }
-    const before = this.known.size, legs = this.activeKeys; // a leg the last full read showed is not forgotten because one scan came back short
+    return { found, bank, how, version };
+  }
+
+  /**
+   * Portfolio discovery, when due. Only the very first scan is waited for: a later one gets SCAN_WAIT_MS, then the tick goes on with the portfolios it knows and the result is used by the
+   * read that comes after it. A scan that fails is repeated after SCAN_RETRY_MS, and health says that new portfolios are not seen.
+   */
+  private async discover(): Promise<void> {
+    const t = this.now();
+    if (!this.scanning) {
+      if (t - this.lastDiscoverMs < (this.o.discoverMs ?? 30_000) || t - this.scanFailMs < SCAN_RETRY_MS) return;
+      const x: ScanRun = { sinceMs: t, out: null, end: Promise.resolve() };
+      x.end = this.scan().then((r) => { x.out = r; }, (e) => { x.out = e instanceof Error ? e : new Error(String(e)); }); this.scanning = x;
+      await (this.known.size ? within(SCAN_WAIT_MS, x.end).catch(() => {}) : x.end);
+    }
+    const x = this.scanning, r = x.out; if (!r) return; // still running
+    this.scanning = null;
+    if (r instanceof Error) {
+      if (!this.known.size) throw r;
+      this.scanFailMs = this.now(); this.scanBad = { sinceMs: this.scanBad?.sinceMs ?? x.sinceMs, why: errText(r).replace(/\s+/g, " ").slice(0, 120) };
+      this.sayOnce("scan", `WARNING portfolio discovery failed (${this.scanBad.why}): the ${this.known.size} known portfolio(s) are served, a new one is not seen`, 60_000, "scan"); return;
+    }
+    const { found } = r, before = this.known.size, legs = this.activeKeys; // a leg the last full read showed is not forgotten because one scan came back short
     for (const [k, v] of found) this.known.set(k, v);
     for (const k of [...this.known.keys()]) if (!found.has(k) && !legs?.has(k)) this.known.delete(k);
-    this.activeKeys = null; this.fullUntil = bank; // the next read is a full one, whatever happens to this tick
-    if (version === this.targetsVersion) this.lastDiscoverMs = this.now(); // else the targets changed during the scan: scan again for the new ones on the next snapshot
-    if (this.known.size !== before) this.log(`discovery (${how}): ${this.known.size} portfolio(s) with a leg slot on ${targets.map((t) => t.symbol).join("/")}`);
+    this.scanBad = null; this.activeKeys = null; this.fullUntil = r.bank; // the next read is a full one, whatever happens to this tick
+    if (r.version === this.targetsVersion) this.lastDiscoverMs = this.now(); // else the targets changed during the scan: scan again for the new ones on the next snapshot
+    if (this.known.size !== before) this.log(`discovery (${r.how}): ${this.known.size} portfolio(s) with a leg slot on ${this.o.targets.map((y) => y.symbol).join("/")}`);
   }
 
   /** every account remembers the slot of the call it came in: two batches may be answered by two nodes */
@@ -307,7 +359,7 @@ export class LeanLiquidator {
 
   private async snapshot(): Promise<Snapshot> {
     const { targets, dex } = this.o;
-    if (this.now() - this.lastDiscoverMs >= (this.o.discoverMs ?? 30_000)) await this.discover();
+    await this.discover();
     const full = (this.o.snapshot ?? (this.o.discovery === "dex" ? "active" : "full")) !== "active" || this.activeKeys === null;
     const keys = [...this.known.values()].filter((k) => full || this.activeKeys!.has(k.toBase58())), liq = this.o.takeoverPortfolios, tkeys = targets.map((t) => t.key);
     const s: Snapshot = { targets, slot: Infinity, at: new Map(), pfls: [], markets: new Map(), liqPfls: [] };
@@ -327,8 +379,8 @@ export class LeanLiquidator {
     for (const t of targets) if (!s.markets.has(t.key.toBase58())) throw new Error(`market ${t.symbol} ${t.key.toBase58()} is not a Market account of the program`);
     // a read from before a landed transaction whose record is gone cannot be corrected: it is refused. (Compared with that record, not with the newest slot ever read: one node that claims a slot far ahead must not stop the keeper.)
     if (s.slot < this.dropped) throw new Error(`the read is from slot ${s.slot}, before a transaction of ours in slot ${this.dropped} whose record is gone: nothing is planned on it`);
-    if (s.slot > this.readSlot) { this.readSlot = s.slot; this.movedMs = this.now(); }
-    this.stillMs = this.now() - this.movedMs; this.lagSlots = Math.max(0, this.seen - s.slot);
+    if (s.slot > this.read.slot) this.movedMs = this.now();
+    this.read.add(s.slot, this.now()); this.stillMs = this.now() - this.movedMs; this.lagSlots = Math.max(0, this.heard.slot - s.slot);
     if (full && s.slot >= this.fullUntil) this.activeKeys = new Set(s.pfls.filter(hasServedLeg).map((p) => p.key));
     return s;
   }
@@ -378,11 +430,11 @@ export class LeanLiquidator {
     /** true = closed (landed for good, or failed for good) */
     const take = (x: Rec, st: St, expired: boolean): boolean => {
       if (st?.err) { x.err = JSON.stringify(st.err); x.slot = st.slot ?? null; if (st.confirmationStatus !== "finalized" && !expired) return false; this.failedOnChain(x); return true; }
-      if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) { this.landed(x, st.slot ?? this.seen); return true; }
+      if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) { this.landed(x, st.slot ?? this.heard.slot); return true; }
       x.err = null; x.slot = null; return false; // not known, or only processed: open
     };
     const first = await look(open), left = first ? open.filter((x, i) => !take(x, first.value[i] ?? null, false)) : open;
-    const due = left.filter((x) => t - (x.err ? x.sinceMs + 40_000 : x.sentMs) >= RESEND_MS);
+    const due = left.filter((x) => t - x.sentMs >= RESEND_MS);
     if (due.length) {
       const h = await ask(() => conn.getEpochInfo("confirmed")), height = typeof h?.blockHeight === "number" ? h.blockHeight : null, bank = h?.absoluteSlot ?? Infinity;
       this.see(h?.absoluteSlot);
@@ -392,6 +444,7 @@ export class LeanLiquidator {
         this.recs = this.recs.filter((r) => r !== x);
         this.log(`EXPIRED unlanded ${x.plan} | ${x.sig}: its blockhash provably expired (block height past ${x.lastValid}, signature unknown to the cluster); it may be planned again`);
       });
+      for (const x of due) if (x.err) x.sentMs = t; // nothing to send again while an error may still be final: only the question is repeated
       await Promise.all(due.filter((x) => !x.err && x.raw.length && !(height !== null && height > x.lastValid)).map((x) => this.push(x)));
     }
     this.stats.inFlight = this.open().length;
@@ -400,7 +453,7 @@ export class LeanLiquidator {
 
   /** hand the bytes to a node. The reply decides nothing about the fate; a refused hand-over is repeated in the next tick */
   private async push(x: Rec): Promise<void> {
-    try { await this.o.conn.sendRawTransaction(x.raw, { skipPreflight: true, maxRetries: 0 }); x.sentMs = this.now(); }
+    try { await within(PUSH_MS, this.o.conn.sendRawTransaction(x.raw, { skipPreflight: true, maxRetries: 0 })); x.sentMs = this.now(); }
     catch (e) { this.sayOnce(`push:${x.sig}`, `SEND not taken ${x.sig}: ${errText(e).replace(/\s+/g, " ").slice(0, 160)}; the same bytes are sent again`, 15_000); }
   }
 
@@ -445,7 +498,7 @@ export class LeanLiquidator {
         const slot = typeof e.slot === "number" ? e.slot : null, raw = Buffer.from(String(e.raw), "base64"), kind = e.kind === "ref" ? "ref" as const : "liq" as const;
         if (!Array.isArray(e.keys) || !e.keys.length || ((slot === null || e.err) && bs58.encode(Transaction.from(raw).signature!) !== e.sig)) continue;
         this.recs.push({ sig: String(e.sig), raw, blockhash: String(e.blockhash), lastValid: Number(e.lastValid), sinceMs: Number(e.sinceMs), sentMs: 0, kind, plan: String(e.plan), keys: e.keys.map(String), mode: e.mode === 0 || e.mode === 1 ? e.mode : null, market: String(e.market),
-          victim: kind === "liq" ? String(e.keys[0]).split(":")[1] ?? null : null, liqPfl: e.liqPfl ?? null, side: typeof e.side === "number" ? e.side : null, qty: typeof e.qty === "string" ? BigInt(e.qty) : null, slot, err: e.err ?? null, unjudged: e.unjudged === true });
+          victim: kind === "liq" ? String(e.keys[0]).split(":")[1] ?? null : null, liqPfl: e.liqPfl ?? null, side: typeof e.side === "number" ? e.side : null, qty: typeof e.qty === "string" ? BigInt(e.qty) : null, slot, err: e.err ?? null, unjudged: e.unjudged === true, atSlot: typeof e.atSlot === "number" ? e.atSlot : null });
       } catch { /* a damaged entry is skipped */ }
     }
     this.stats.inFlight = this.open().length;
@@ -460,24 +513,28 @@ export class LeanLiquidator {
     return side;
   }
 
-  /** The best takeover portfolio for a leg on the projected states `T`, or why there is none. A whole leg beats a slice; then a tagged portfolio, one that holds only this side, a flat one, any other. */
-  private pick(e: LegEval, victim: PflState, s: Snapshot, T: ReadonlyMap<string, PflState>, pend: ReadonlyMap<string, string>): { pfl: PflState; plan: TakeoverSlicePlan } | string {
-    if (!T.size) return this.o.takeoverPortfolios.length ? `takeover impossible (none of the ${this.o.takeoverPortfolios.length} configured takeover portfolios is a Portfolio of this dex owned by the liquidator key)` : "takeover impossible (no takeover portfolio is configured)";
-    const want = sideName(e.side), ladder = this.o.safetyLadderBps ?? LADDER; let probs: string[] = [], waits = false;
+  /**
+   * The best takeover portfolio for a leg on the projected states `T`, or why there is none. A whole leg beats a slice; then a tagged portfolio, one that holds only this side, a flat one,
+   * any other. `wait` = a portfolio that could take it but for rule 3.
+   */
+  private pick(e: LegEval, victim: PflState, s: Snapshot, T: ReadonlyMap<string, PflState>, pend: ReadonlyMap<string, string>): { pfl: PflState; plan: TakeoverSlicePlan } | { why: string; wait: string | null } {
+    if (!T.size) return { wait: null, why: this.o.takeoverPortfolios.length ? `takeover impossible (none of the ${this.o.takeoverPortfolios.length} configured takeover portfolios is a Portfolio of this dex owned by the liquidator key)` : "takeover impossible (no takeover portfolio is configured)" };
+    const want = sideName(e.side), mine = `${e.market}:${e.side}`, ladder = this.o.safetyLadderBps ?? LADDER; let probs: string[] = [], wait: string | null = null;
     for (let i = Math.min((this.refused.get(legKey(e)) ?? 0) + (this.lagSlots >= LeanLiquidator.OLD_READ_SLOTS ? 1 : 0), ladder.length - 1); i >= 0; i--) {
-      let best: { pfl: PflState; plan: TakeoverSlicePlan; score: number } | null = null; probs = []; waits = false;
+      let best: { pfl: PflState; plan: TakeoverSlicePlan; score: number } | null = null; probs = []; wait = null;
       for (const p of T.values()) {
-        const role = this.o.takeoverSides?.get(p.key), b = pend.get(p.key);
+        const role = this.o.takeoverSides?.get(p.key), b = pend.get(p.key), turn = this.turns.get(p.key);
         if (role && role !== want) { probs.push(`${short(p.key)}: a ${role} takeover portfolio`); continue; }
-        if (b !== undefined && b !== `${e.market}:${e.side}` && !(b === HELD && hasLeg(p, e.market))) { probs.push(`${short(p.key)}: waits for the fate of our own transaction into it`); waits = true; continue; }
         const plan = planTakeoverSlice(victim, e.legIndex, s.markets, p, BigInt(s.slot) + 1n, { slice: this.o.slice ?? true, safetyBps: ladder[i] });
         if (!plan.feasible) { probs.push(`${short(p.key)}: ${plan.reason} — ${plan.detail}`); continue; }
+        const shut = b !== undefined && b !== mine && !(b === HELD && hasLeg(p, e.market));
+        if (shut || (turn !== undefined && turn !== mine)) { probs.push(`${short(p.key)}: ${shut ? "waits for the fate of our own transaction into it" : "kept for a leg on another market that waited for it"}`); if (wait === null || turn === mine) wait = p.key; continue; }
         const held = this.legSide(p), score = (plan.full ? 0 : 10) + (role ? 0 : held === e.side ? 1 : held === SIDE.FLAT ? 2 : 3);
         if (!best || score < best.score || (score === best.score && plan.rawClose > best.plan.rawClose)) best = { pfl: p, plan, score };
       }
       if (best) return best;
     }
-    return waits ? `takeover waits (${probs.join("; ")})` : `takeover impossible: no ${want} takeover portfolio can take this ${this.sym(e.market)} leg; add capital to one or a funded portfolio as LIQ_PORTFOLIOS_${want.toUpperCase()} (${probs.join("; ")})`;
+    return { wait, why: wait !== null ? `takeover waits (${probs.join("; ")})` : `takeover impossible: no ${want} takeover portfolio can take this ${this.sym(e.market)} leg; add capital to one or a funded portfolio as LIQ_PORTFOLIOS_${want.toUpperCase()} (${probs.join("; ")})` };
   }
 
   /** The whole tick on one projected state (rules 1-3 of the header): what we sent or planned already counts, whether or not the read shows it. */
@@ -490,6 +547,7 @@ export class LeanLiquidator {
       if (open || ahead(r.victim)) hold.set(r.victim!, open ? `sent, fate unknown (${r.sig.slice(0, 8)}…)` : "liquidated by us, no read shows it yet");
       if (r.err !== null) continue;
       if (r.slot !== null) for (const k of [r.victim, r.liqPfl]) if (k) needs.set(k, Math.max(needs.get(k) ?? 0, r.slot));
+      if (r.slot === null && s.slot - (r.atSlot ??= s.slot) >= LeanLiquidator.LOST_SLOTS) continue; // probably lost: the portfolio is planned without it (should it land after all, the program judges both)
       const p = r.liqPfl && ahead(r.liqPfl) ? T.get(r.liqPfl) : undefined, m = s.markets.get(r.market); if (!p) continue;
       const had = hasLeg(p, r.market);
       // a credit that does not fit the read (or a record that does not say what it was) leaves the state of that portfolio unknown: it waits for a read that shows it
@@ -505,7 +563,7 @@ export class LeanLiquidator {
     }
     const tries = (e: LegEval) => this.refused.get(legKey(e)) ?? 0;
     risk.sort((a, b) => tries(a.e) - tries(b.e) || Number(b.d.bankrupt) - Number(a.d.bankrupt) || (b.urgency > a.urgency ? 1 : b.urgency < a.urgency ? -1 : 0));
-    this.stats.unserved = 0; let queued = false, probes = 0, fresh = 0;
+    this.stats.unserved = 0; let queued = false, probes = 0, fresh = 0; const kept = new Set<string>();
     for (const { e, d } of risk) {
       const k = legKey(e), what = `${this.sym(e.market)} ${sideName(e.side)} ${e.rawBasis} of ${e.portfolio} (notional $${U(e.notional)}, eq $${U(e.liq.eq)} vs MM $${U(e.liq.mm)}, bad debt $${U(e.liq.settle.badDebt)})`;
       if (d.action === "skip") { this.sayOnce(`skip:${k}`, `SKIP [${d.reason}] ${what}: ${d.detail}`, 600_000, d.reason); continue; }
@@ -517,17 +575,22 @@ export class LeanLiquidator {
       let best: { pfl: PflState; plan: TakeoverSlicePlan } | null = null;
       if (d.mode === 1) {
         const x = this.pick(e, pfl.get(e.portfolio)!, s, T, pend);
-        if (typeof x === "string") { why.set(k, x); this.stats.unserved++; if (x.startsWith("takeover waits")) queued = true; this.sayOnce(`unserved:${k}`, `ALARM UNSERVED at-risk leg ${what}: ${x}; there is no mode-0 liquidation of a solvent leg`, 120_000, x.replace(/\d+/g, "#")); continue; }
+        if ("why" in x) {
+          // rule 3: the portfolio this leg waits for is kept for it (one portfolio per market and side; a leg that is only probed keeps none)
+          if (x.wait !== null) { queued = true; const mine = `${e.market}:${e.side}`, has = [...this.turns].find(([, v]) => v === mine)?.[0]; if (!probe) { if (has === undefined && !this.turns.has(x.wait)) { this.turns.set(x.wait, mine); kept.add(x.wait); } else if (has === x.wait) kept.add(has); } }
+          why.set(k, x.why); this.stats.unserved++; this.sayOnce(`unserved:${k}`, `ALARM UNSERVED at-risk leg ${what}: ${x.why}; there is no mode-0 liquidation of a solvent leg`, 120_000, x.why.replace(/\d+/g, "#")); continue;
+        }
         best = x;
       }
       why.set(k, tries(e) ? `refused ${tries(e)} time(s), sent again` : "sending"); used.add(e.portfolio); if (probe) probes++; else fresh++;
       liqs.push({ kind: "liq", ixs: this.liquidationIxs(e, d.mode, best?.pfl ?? null, best?.plan.reqQty ?? 0n), keys: [`liq:${e.portfolio}:${e.legIndex}`], mode: d.mode, market: e.market, victim: e.portfolio, liqPfl: best?.pfl.key ?? null, side: e.side, qty: best?.plan.rawClose ?? null,
         plan: `LIQUIDATE mode ${d.mode} [${d.reason}] ${what}${best ? ` into ${short(best.pfl.key)}${best.plan.full ? "" : ` [SLICE ${best.plan.rawClose} of ${e.rawBasis}]`}` : ""}`, needs: Math.max(at(e.market), ...[e.portfolio, ...(best ? [best.pfl.key] : [])].flatMap((x) => [at(x), needs.get(x) ?? 0])) });
       if (best) {
-        pend.set(best.pfl.key, pend.get(best.pfl.key) ?? (hasLeg(best.pfl, e.market) ? HELD : `${e.market}:${e.side}`));
+        this.turns.delete(best.pfl.key); pend.set(best.pfl.key, pend.get(best.pfl.key) ?? (hasLeg(best.pfl, e.market) ? HELD : `${e.market}:${e.side}`));
         T.set(best.pfl.key, { ...best.plan.liqAfter, key: best.pfl.key, owner: best.pfl.owner, dex: best.pfl.dex });
       }
     }
+    for (const k of [...this.turns.keys()]) if (!kept.has(k)) this.turns.delete(k); // whoever it was kept for no longer waits for it
     // the one alarm rule: since when each leg is at risk, and why it still is
     const live = new Set(risk.map((x) => legKey(x.e))), t = this.now();
     for (const { e } of risk) { const k = legKey(e); this.risk.set(k, { sinceMs: this.risk.get(k)?.sinceMs ?? t, why: why.get(k)!, text: `${this.sym(e.market)} ${sideName(e.side)} of ${short(e.portfolio)}` }); }
@@ -548,17 +611,23 @@ export class LeanLiquidator {
   }
 
   // ---------------------------------------------------------------- simulate, sign, journal, send
-  /** null = no verdict: no node answered, or the refusal comes from a bank older than the plan */
-  private async judge(tx: Transaction, needs: number): Promise<Verdict> {
-    for (let i = 0; i <= SIM_RETRIES; i++) {
+  /** null = no verdict: no bank answered in time, or the refusal comes from a bank older than the plan. Only a bank's own answer can refuse a liquidation: an error thrown on the way never does, whatever it says (a refresh can wait: it backs off after one that is not an outage) */
+  private async judge(tx: Transaction, needs: number, liq: boolean): Promise<Verdict> {
+    const until = this.now() + LeanLiquidator.SIM_MS;
+    for (let i = 0; i <= SIM_RETRIES && this.now() < until; i++) {
       try {
         // the node puts its own recent blockhash in: ours may come from another node
-        const r = await this.o.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed" });
+        const r = await within(until - this.now(), this.o.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed" }));
         const current = (r.context?.slot ?? Infinity) >= needs;
         this.see(r.context?.slot); if (!r.value.err) return { ok: true, current };
         const text = JSON.stringify(r.value.err), logs = r.value.logs ?? [];
         if (!isTransientInfraError(text)) return !current ? null : { ok: false, err: customCode(text) === null ? text : `${errLabel(text, logs)} ${text}`, logs };
-      } catch (e) { if (!isTransientInfraError(e)) return { ok: false, err: `simulation threw: ${errLabel(e)}`, logs: [] }; }
+      } catch (e) {
+        const text = errLabel(e), outage = isTransientInfraError(e) || isTransientRpcError(e);
+        if (!liq && !outage) return { ok: false, err: `simulation threw: ${text}`, logs: [] };
+        if (liq) this.sayOnce("sim-threw", `WARNING no simulation answer (${text}): liquidations are sent without one`, 60_000, "sim-threw");
+        if (!outage) { this.stats.simTransient++; return null; }
+      }
       this.stats.simTransient++;
     }
     return null;
@@ -569,12 +638,12 @@ export class LeanLiquidator {
     const refused = (why: string) => { if (liq) { this.refuse(`${j.victim}:${j.market}`); this.stats.liquidations.failed++; } else { for (const k of j.keys) this.fail(k, why.slice(0, 120)); this.stats.refreshFailed += j.keys.length; } this.sayOnce(`refused:${j.keys.join()}`, `FAILED (simulation) ${liq ? "" : "REFRESH "}${j.plan}: ${why.slice(0, 400)}`, 60_000, why.slice(0, 60)); };
     try {
       const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: bh.blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: (this.o.cuLimit ?? 400_000) + (this.nonce = (this.nonce + 1) % 1000) }), ...j.ixs);
-      const v = await this.judge(tx, j.needs);
+      const v = await this.judge(tx, j.needs, liq);
       if (v && !v.ok) { refused(`${v.err.slice(0, 200)} | ${v.logs.slice(-3).join(" | ")}`); return; }
       if (!v && !liq) return; // a refresh can wait for a node that judges it
       if (!live) { this.log(`DRY would ${liq ? "" : "REFRESH "}${j.plan} (${v ? "simulation OK" : "no verdict from a simulation"})`); return; }
       tx.sign(payer);
-      const r: Rec = { sig: bs58.encode(tx.signature!), raw: tx.serialize(), blockhash: bh.blockhash, lastValid: bh.lastValidBlockHeight, sinceMs: this.now(), sentMs: 0, kind: j.kind, plan: j.plan, keys: j.keys, mode: j.mode, market: j.market, victim: j.victim, liqPfl: j.liqPfl, side: j.side, qty: j.qty, slot: null, err: null, unjudged: !v?.current };
+      const r: Rec = { sig: bs58.encode(tx.signature!), raw: tx.serialize(), blockhash: bh.blockhash, lastValid: bh.lastValidBlockHeight, sinceMs: this.now(), sentMs: 0, kind: j.kind, plan: j.plan, keys: j.keys, mode: j.mode, market: j.market, victim: j.victim, liqPfl: j.liqPfl, side: j.side, qty: j.qty, slot: null, err: null, unjudged: !v?.current, atSlot: this.heard.slot };
       // in the journal BEFORE the first send, or not sent at all (council keeper-stack r3 F2)
       this.recs.push(r);
       if (!this.writeJournal()) { this.recs = this.recs.filter((x) => x !== r); this.log(`NOT SENT ${j.plan}: the in-flight journal ${this.o.inflightFile} could not be written (${this.journalError})`); return; }
@@ -648,7 +717,7 @@ export class LeanLiquidator {
     this.tickStartMs = this.now();
     try { await this.tick(); this.stats.ticks++; this.stats.consecutiveErrors = 0; return true; }
     catch (e) {
-      this.stats.ticks++; this.stats.tickErrors++; this.stats.consecutiveErrors++;
+      this.stats.ticks++; this.stats.tickErrors++; this.stats.consecutiveErrors++; this.lastError = errText(e).replace(/\s+/g, " ").slice(0, 120);
       this.log(`WARNING liquidation tick failed (${this.stats.consecutiveErrors} in a row): ${errText(e).slice(0, 240)}`);
       return false;
     } finally { this.tickStartMs = null; }
@@ -668,20 +737,24 @@ export class LeanLiquidator {
   health(pollMs: number): { code: LeanHealthCode; reasons: string[] } {
     const reasons: string[] = [];
     const s = this.stats, t = this.now();
-    if (s.lastOkMs === null) return { code: s.consecutiveErrors >= 3 ? 2 : 3, reasons: ["no successful tick yet"] };
+    // every leg at risk for too long, by reason (also when the ticks fail: what the last plan knew)
+    const by = new Map<string, { names: string[]; ms: number; why: string }>(), sec = (ms: number) => Math.round(ms / 1000);
+    for (const x of [...this.risk.values()].filter((y) => t - y.sinceMs > AT_RISK_ALARM_MS).sort((a, b) => a.sinceMs - b.sinceMs)) { const why = x.why.slice(0, 160), k = why.replace(/\d+/g, "#"), g = by.get(k); if (g) g.names.push(x.text); else by.set(k, { names: [x.text], ms: t - x.sinceMs, why }); }
+    const late = [...by.values()].map((g) => `ALARM ${g.names.join(", ")} at risk for ${g.names.length > 1 ? "up to " : ""}${sec(g.ms)}s: ${g.why}`);
+    if (s.lastOkMs === null) return { code: s.consecutiveErrors >= 3 ? 2 : 3, reasons: [`no successful tick yet${this.lastError ? `: ${this.lastError}` : ""}`, ...late] };
     const lim = Math.max(60_000, 10 * pollMs), sinceOk = Math.round((t - s.lastOkMs) / 1000);
-    if (s.consecutiveErrors >= 3) return { code: 2, reasons: [`ticks failing (${s.consecutiveErrors} in a row), last ok ${sinceOk}s ago`] };
+    if (s.consecutiveErrors >= 3) return { code: 2, reasons: [`ticks failing (${s.consecutiveErrors} in a row), last ok ${sinceOk}s ago: ${this.lastError}`, ...late] };
     if (t - s.lastOkMs > lim) {
       // no error, no completed tick: a tick that is still running (paced RPC, a refresh batch) and younger than 3x the limit is slow, not down
-      if (this.tickStartMs !== null && t - this.tickStartMs <= 3 * lim) return { code: 1, reasons: [`crank tick slow: running ${Math.round((t - this.tickStartMs) / 1000)}s, last completed ${sinceOk}s ago`] };
-      return { code: 2, reasons: [`crank: no tick completed for ${sinceOk}s (${s.consecutiveErrors} errors in a row)`] };
+      if (this.tickStartMs !== null && t - this.tickStartMs <= 3 * lim) return { code: 1, reasons: [`crank tick slow: running ${Math.round((t - this.tickStartMs) / 1000)}s, last completed ${sinceOk}s ago`, ...late] };
+      return { code: 2, reasons: [`crank: no tick completed for ${sinceOk}s (${s.consecutiveErrors} errors in a row)`, ...late] };
     }
     if (s.unserved > 0) reasons.push(`${s.unserved} at-risk leg(s) unserved`);
-    const late = [...this.risk.values()].filter((x) => t - x.sinceMs > AT_RISK_ALARM_MS).sort((a, b) => a.sinceMs - b.sinceMs), sec = (ms: number) => Math.round(ms / 1000);
-    for (const x of late.slice(0, 5)) reasons.push(`ALARM ${x.text} at risk for ${sec(t - x.sinceMs)}s: ${x.why.slice(0, 160)}`);
-    if (late.length > 5) reasons.push(`ALARM ${late.length - 5} more leg(s) at risk for over ${sec(AT_RISK_ALARM_MS)}s`);
+    reasons.push(...late);
+    const scan = this.scanBad ?? (this.scanning && t - this.scanning.sinceMs > SCAN_SLOW_MS ? { sinceMs: this.scanning.sinceMs, why: "no answer yet" } : null);
+    if (scan && t - scan.sinceMs > AT_RISK_ALARM_MS) reasons.push(`ALARM portfolio discovery failing for ${sec(t - scan.sinceMs)}s: a new portfolio at risk is not seen (${scan.why})`);
     if (this.lagSlots > LAG_ALARM_SLOTS) reasons.push(`ALARM the last read was ${this.lagSlots} slots behind the newest bank seen`);
-    if (this.stillMs > AT_RISK_ALARM_MS) reasons.push(`ALARM reads stand still at slot ${this.readSlot} for ${sec(this.stillMs)}s`);
+    if (this.stillMs > AT_RISK_ALARM_MS) reasons.push(`ALARM reads stand still at slot ${this.read.slot} for ${sec(this.stillMs)}s`);
     const old = this.open().filter((r) => t - r.sinceMs > INFLIGHT_ALARM_MS);
     if (old.length) reasons.push(`${old.length} signed tx(s) in flight > ${sec(INFLIGHT_ALARM_MS)}s, outcome unknown (not re-signed)`);
     this.results = this.results.filter((x) => t - x.ms <= FAIL_WINDOW_MS); const bad = this.results.filter((x) => !x.ok).length;
