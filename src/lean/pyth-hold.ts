@@ -10,11 +10,13 @@
  * the two entry checks; the hold's own checks still run on the real on-chain account. Calls without `hold` behave exactly as
  * the vendored class.
  *
- * WHEN: only while `holdAllowed()` says so. The keeper passes "the last read of the Pyth source failed because Hermes could not be
- * reached, and no read has been rejected since the last good one" (trackFailureKind below). When Hermes answered and its price FAILED
- * the exchange cross-check, the hold is NOT served, and stays off through later Hermes failures until a read is good again: the
- * call is the vendored one and is refused ("REFUSING to push: no cross-checked Pyth update"), as before. Cranking toward a price the
- * exchanges disagree with, even within the hold tolerance, is a decision this change does not make.
+ * WHEN: only while `holdAllowed()` says so. The keeper passes "the verdict of the last ANSWERED read of the Pyth source is accepted"
+ * (trackVerdict below). One rule: Hermes answered and the price passed the exchange cross-check = accepted; Hermes answered and it
+ * did not = rejected; a read that got no answer (Hermes error, throttled) never changes the verdict. After a restart there is no
+ * verdict, so no hold is served until one read has been accepted. A rejection therefore latches until Hermes gives a price the
+ * exchanges accept, and the hold never cranks toward a price they rejected. COST: rejected and then Hermes down (or restart with
+ * Hermes down) means no hold: the call is the vendored refusal ("REFUSING to push: no cross-checked Pyth update") and the market can
+ * age out, the same as before this change.
  *
  * When a vendor bump makes the pinned test in pyth-hold.test.ts fail, upstream changed this: delete this file.
  */
@@ -58,30 +60,28 @@ export class HoldAwarePythAdapterPusher extends PythAdapterPusher {
 }
 
 /**
- * Wraps a pythCheckedSource so the keeper can tell WHY its reads gave no update: Hermes could not be reached ("hermes"), or Hermes
- * answered and the price failed the exchange cross-check / publish-age / confidence check ("rejected"), or the read was fine ("ok").
- * The vendored source counts both failures in `stats` and keeps `latest() === null` in both cases.
- *
- * `hermesUnreachable()` is true only when the most recent outcome is a Hermes failure AND no read has been rejected since the last
- * good read. A rejection is sticky: a failed Hermes request right after Hermes handed over a price the exchanges rejected does not
- * make the hold crank toward that price (the vendored source also drops the exchange prices it read on a Hermes error, so the
- * failure itself says nothing about the price). Only a good read clears a rejection. Outcomes are ordered by when their READ
- * STARTED, so a slow older read that ends after a newer one can neither re-open nor hide anything.
- * Nothing else about the source changes.
+ * Wraps a pythCheckedSource and keeps the verdict of the last ANSWERED read: "accepted" (Hermes answered, the price passed the
+ * exchange cross-check, age and confidence checks), "rejected" (Hermes answered, a check failed) or "none" (nothing answered yet,
+ * e.g. after a restart). A read that got no answer (Hermes error, 429/500, unreadable reply, throttled) leaves `latest()` null (or unchanged) and changes nothing.
+ * `accepted()` is true only for "accepted". Reads are ordered by when they STARTED: a slow older read that ends after a newer one
+ * cannot override it. The vendored source counts rejections in `stats.rejected`; a read is "rejected" if that moved inside its own window
+ * and "accepted" if it did not and `latest()` holds a price (reads that overlap share the counter, which can only turn an accepted
+ * read into a rejection, never the other way round). Nothing else about the source changes.
  */
-export function trackFailureKind(src: PythCheckedSource): { source: PythCheckedSource; hermesUnreachable: () => boolean } {
-  let seq = 0, okSeq = -1, rejSeq = -1, hermSeq = -1;
+export function trackVerdict(src: PythCheckedSource): { source: PythCheckedSource; accepted: () => boolean } {
+  let seq = 0, verdictSeq = -1, verdict: "none" | "accepted" | "rejected" = "none";
   const source: PythCheckedSource = {
     ...src,
     async read(nowMs: number): Promise<SourceReading | null> {
       const mine = seq++;
-      const h0 = src.stats.hermesErrors, r0 = src.stats.rejected;
+      const r0 = src.stats.rejected;
       const out = await src.read(nowMs);
-      if (src.stats.rejected > r0) rejSeq = Math.max(rejSeq, mine);
-      else if (src.stats.hermesErrors > h0) hermSeq = Math.max(hermSeq, mine);
-      else if (src.latest() !== null) okSeq = Math.max(okSeq, mine);
+      let v: "accepted" | "rejected" | null = null;
+      if (src.stats.rejected > r0) v = "rejected";
+      else if (src.latest() !== null) v = "accepted";
+      if (v !== null && mine > verdictSeq) { verdictSeq = mine; verdict = v; }
       return out;
     },
   };
-  return { source, hermesUnreachable: () => hermSeq > okSeq && rejSeq <= okSeq };
+  return { source, accepted: () => verdict === "accepted" };
 }

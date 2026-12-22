@@ -1,8 +1,8 @@
 /**
  * The keeper's price loop end to end: the real LeanKeeper.buildPriceLoop (keeper.ts wiring, the vendored QuoteKeeper, pythCheckedSource,
  * Hermes/Coinbase/Kraken readers, the pusher). Only global fetch and the Connection are stubs: no network, no chain.
- * Pins WHEN the liveness hold cranks: Hermes unreachable with no rejected price since the last good read; never toward a price the
- * exchanges rejected (also not after a Hermes failure that follows the rejection).
+ * Pins WHEN the liveness hold cranks: only while the verdict of the last ANSWERED read is "accepted" (a failed read never changes it; a
+ * rejection latches until an accepted read; after a restart no hold until one read was accepted). Never toward a price the exchanges rejected.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -83,6 +83,14 @@ for (const fail of ["net", "500", "429", "malformed200", "notAccumulator200"] as
 test("loop: a rejected price, then Hermes down for good: still no crank (the rejection is only cleared by a good read)", async () => {
   const { out } = await scenario(bp(90), ["rej", "net", "net", "net", "net"]);
   assert.ok(out.every((r) => sentCount(r) === 0 && markBps(r) === 0), out.join("\n"));
+});
+
+test("loop: after a restart (nothing answered yet) with Hermes down: no hold, no crank; after one accepted read the hold works again", async () => {
+  const e = await build();   // no "ok" step first: this keeper has never had an answered read
+  const r1 = await e.step("net"), r2 = await e.step("net");
+  assert.ok(sentCount(r1) === 0 && sentCount(r2) === 0, `${r1}\n${r2}`);
+  const r3 = await e.step("ok", 0), r4 = await e.step("net");
+  assert.equal(sentCount(r4), 1, `${r3}\n${r4}`);
 });
 
 test("loop: rejected, then a good read, then Hermes down: the hold cranks again (the good read cleared the rejection)", async () => {
