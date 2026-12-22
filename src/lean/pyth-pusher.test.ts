@@ -61,30 +61,92 @@ function perFeedHarness(onBatch?: () => void) {
   return { feeds, calls, sent, hermesFetch, conn };
 }
 
-test("one feed 403 (not entitled): the other feeds are still posted and the failure is reported by name", async () => {
+test("one feed 403 (not entitled): the other feeds are posted every cycle, the failure is reported by name, no memory between cycles", async () => {
   const h = perFeedHarness();
-  let t = 0;
-  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => 2_000_000 + t });
-  const r = await p.pushOnce();
-  assert.deepEqual(r.posted.sort(), ["BTC", "ETH", "SOL"]);
-  assert.deepEqual(Object.keys(r.feedErrors), ["WIF"]);
-  assert.match(r.feedErrors.WIF!, /403/);
+  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => 2_000_000 });
+  for (let c = 0; c < 3; c++) {
+    h.calls.length = 0;
+    const r = await p.pushOnce();
+    assert.deepEqual(r.posted.sort(), ["BTC", "ETH", "SOL"], `cycle ${c}`);
+    assert.deepEqual(Object.keys(r.feedErrors), ["WIF"]);
+    assert.match(r.feedErrors.WIF!, /403/);
+    assert.equal(h.calls.length, 1 + h.feeds.length + 1, "failed batch + one probe each + one batch of the rest: the cost of a never-entitled feed (take it out of PUSH_FEEDS)");
+  }
   assert.ok(h.sent.length >= 1);
-  assert.match(r.feedErrors.WIF!, /1st strike/);
-  // second strike in a row: parked
-  t = 10_000; await p.pushOnce();
-  // next cycle: the bad feed is not in the batch (no failed batch, no delay), and is still reported
-  h.calls.length = 0; t = 20_000;
-  const r2 = await p.pushOnce();
-  assert.ok(h.calls.every((c) => !c.includes(WIFID)), "bad feed must not be requested again inside the retry window");
-  assert.equal(h.calls.length, 1);
-  assert.deepEqual(Object.keys(r2.feedErrors), ["WIF"]);
-  // after the retry window it is probed again alone, and the good feeds are still not blocked
-  h.calls.length = 0; t = 400_000;
-  const r3 = await p.pushOnce();
-  assert.ok(h.calls.some((c) => c.length === 1 && c[0] === WIFID));
-  assert.deepEqual(Object.keys(r3.feedErrors), ["WIF"]);
-  assert.equal(r3.feedErrors.WIF && r3.posted.includes("WIF"), false);
+});
+
+// ---- stateless cycles: a transient error costs a healthy feed about one cycle BY CONSTRUCTION (council r1b MED1, r2 MED1; seat repros B1 B2 B3 B5 R3 R4)
+type Rig = { run(n: number): Promise<{ posted: string[]; threw: boolean }[]>; calls: string[][] };
+function rig(names: string[], fault: (ids: string[], cycle: number) => string | null): Rig {
+  const all: Record<string, string> = { BTC, SOL: SOLID, ETH: ETHID, WIF: WIFID };
+  const feeds = names.map((n) => ({ name: n, feedId: all[n]!, pda: derivePythPriceFeedAccount(0, all[n]!).toBase58() }));
+  const calls: string[][] = []; let cycle = 0;
+  const h = r2Harness(() => {}); // only for its conn
+  const hermesFetch = (async (ids: string[]) => {
+    const l = ids.map(String); calls.push(l);
+    const nm = l.map((i) => names.find((n) => all[n] === i)!);
+    const f = fault(nm, cycle); if (f) throw new Error(f);
+    return { binary: Buffer.alloc(0), fetchedMs: 0, update: { vaa: Buffer.alloc(100, 1), guardianSetIndex: 0, numSignatures: 1,
+      updates: l.map((id) => ({ feedId: Buffer.from(id, "hex"), message: Buffer.alloc(85), proof: [], price: 1n, conf: 1n, expo: 0, publishTime: 1_000n, prevPublishTime: 0n, priceE6: 1n, confE6: 1n })) } };
+  }) as never;
+  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds, hermesFetch, now: () => 2_000_000 });
+  return { calls, async run(n) { const out = []; for (cycle = 0; cycle < n; cycle++) { try { out.push({ posted: (await p.pushOnce()).posted, threw: false }); } catch { out.push({ posted: [], threw: true }); } } return out; } };
+}
+const missed = (rs: { posted: string[] }[], name: string) => rs.filter((r) => !r.posted.includes(name)).length;
+
+test("B1: one blip (batch 404, BTC and ETH probes 404, SOL probe ok), healthy ever after: BTC and ETH miss exactly that one cycle", async () => {
+  const rs = await rig(["BTC", "SOL", "ETH"], (n, c) => c === 0 && !(n.length === 1 && n[0] === "SOL") ? "hermes: HTTP 404" : null).run(18);
+  assert.equal(missed(rs, "BTC"), 1); assert.equal(missed(rs, "ETH"), 1); assert.equal(missed(rs, "SOL"), 0);
+});
+
+test("B2: WIF 403 for ever + one transient 404 on BTC's own probe in cycle 0: BTC misses only cycle 0, SOL and ETH never miss", async () => {
+  const rs = await rig(["BTC", "SOL", "ETH", "WIF"], (n, c) => n.includes("WIF") ? "hermes: HTTP 403" : c === 0 && n.length === 1 && n[0] === "BTC" ? "hermes: HTTP 404" : null).run(18);
+  assert.equal(missed(rs, "BTC"), 1); assert.equal(missed(rs, "SOL"), 0); assert.equal(missed(rs, "ETH"), 0);
+});
+
+test("B3: WIF 403 and the good feeds' probes are rate limited (429): the good feeds are still served by the batch of the rest, every cycle", async () => {
+  const r = rig(["BTC", "SOL", "ETH", "WIF"], (n) => n.includes("WIF") ? "hermes: HTTP 403" : n.length === 1 ? "hermes: HTTP 429" : null);
+  const rs = await r.run(16);
+  assert.equal(missed(rs, "BTC"), 0); assert.equal(missed(rs, "SOL"), 0); assert.equal(missed(rs, "ETH"), 0);
+});
+
+test("B5: a 401 outage of 3 cycles (every feed, batch and probes), then healthy: nobody is parked, the very next cycle posts all", async () => {
+  const rs = await rig(["BTC", "SOL", "ETH"], (_n, c) => c < 3 ? "hermes: HTTP 401" : null).run(6);
+  assert.deepEqual(rs.map((r) => r.threw), [true, true, true, false, false, false]);
+  assert.deepEqual(rs[3]!.posted.sort(), ["BTC", "ETH", "SOL"]);
+});
+
+test("R3: one transient 404 for BTC alone in one cycle (with and without a permanently 403 WIF): BTC misses only that cycle", async () => {
+  for (const wif of [true, false]) {
+    const names = wif ? ["BTC", "SOL", "ETH", "WIF"] : ["BTC", "SOL", "ETH"];
+    const rs = await rig(names, (n, c) => n.includes("WIF") ? "hermes: HTTP 403" : c === 2 && n.includes("BTC") && n.length <= 2 && !n.includes("SOL") ? "hermes: HTTP 404" : null).run(12);
+    assert.ok(missed(rs, "BTC") <= 1, `wif=${wif}: BTC missed ${missed(rs, "BTC")}`);
+    assert.equal(missed(rs, "SOL"), 0);
+  }
+});
+
+test("R4: partial outage, 401 on the BTC and SOL probes, ETH served, one cycle: BTC and SOL are back the next cycle", async () => {
+  const rs = await rig(["BTC", "SOL", "ETH"], (n, c) => c === 0 && (n.length > 1 || n[0] !== "ETH") ? "hermes: HTTP 401" : null).run(8);
+  assert.deepEqual(rs[0]!.posted, ["ETH"]);
+  for (const n of ["BTC", "SOL"]) assert.equal(missed(rs, n), 1);
+});
+
+test("property: random transient 403/404 faults on single probes, any pattern: after the faults stop, the NEXT cycle posts every feed with one batch", async () => {
+  let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let round = 0; round < 40; round++) {
+    const names = ["BTC", "SOL", "WIF"]; let faulty = new Set<string>(); let healthy = false;
+    const r = rig(names, (n) => {
+      if (healthy) return null;
+      const bad = n.filter((x) => faulty.has(x));
+      return bad.length ? (rnd() < 0.5 ? "hermes: HTTP 404" : "hermes: HTTP 403") : null;
+    });
+    // drive cycles by hand: rig.run resets its counter, so use one cycle per call on a fresh pusher is wrong; run 8 faulty cycles through run(1) loops
+    for (let c = 0; c < 8; c++) { faulty = new Set(names.filter(() => rnd() < 0.5)); if (faulty.size === names.length) faulty.delete("SOL"); await r.run(1); }
+    healthy = true; faulty = new Set(); r.calls.length = 0;
+    const last = await r.run(1);
+    assert.deepEqual(last[0]!.posted.sort(), ["BTC", "SOL", "WIF"], `round ${round}`);
+    assert.equal(r.calls.length, 1, `round ${round}: one batch`);
+  }
 });
 
 test("every feed failing with 4xx, or a non-4xx error, still throws (no silent success)", async () => {
@@ -108,36 +170,6 @@ function r2Harness(behave: (ids: string[]) => void) {
   return { feeds, calls, hermesFetch, conn: h.conn };
 }
 
-test("long-lived instance across cycles: a bad feed costs 1 request next cycle and is re-probed after 5 min (injected clock)", async () => {
-  const h = r2Harness((l) => { if (l.includes(WIFID)) throw new Error("hermes: HTTP 403"); });
-  let t = 2_000_000;
-  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
-  await p.pushOnce();
-  t += 20_000; await p.pushOnce(); // second strike in a row: parked
-  h.calls.length = 0; t += 20_000;
-  const r2 = await p.pushOnce();
-  assert.equal(h.calls.length, 1);
-  assert.ok(!h.calls[0]!.includes(WIFID));
-  assert.match(r2.feedErrors.WIF!, /403/);
-  h.calls.length = 0; t += 20_000 * 3;
-  await p.pushOnce();
-  assert.equal(h.calls.length, 1, "still inside the 5 min window");
-  h.calls.length = 0; t += 300_000;
-  await p.pushOnce();
-  assert.ok(h.calls.some((c) => c.length === 1 && c[0] === WIFID), "re-probed after the window");
-});
-
-test("shared memory survives a rebuilt pusher (RPC failover)", async () => {
-  const h = r2Harness((l) => { if (l.includes(WIFID)) throw new Error("hermes: HTTP 403"); });
-  const memory = { badSince: new Map<string, number>(), lastErr: new Map<string, string>(), strikes: new Map<string, number>() };
-  const mk = () => new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => 2_000_000, memory } as never);
-  await mk().pushOnce();
-  await mk().pushOnce(); // second strike, carried over the rebuild: parked
-  h.calls.length = 0;
-  await mk().pushOnce();
-  assert.equal(h.calls.length, 1);
-});
-
 test("429 on the batch: nobody is marked bad, the cycle throws, and the next cycle posts everything", async () => {
   let limited = true;
   const h = r2Harness(() => { if (limited) throw new Error("hermes: HTTP 429"); });
@@ -151,39 +183,16 @@ test("429 on the batch: nobody is marked bad, the cycle throws, and the next cyc
   assert.deepEqual(r.feedErrors, {});
 });
 
-test("one probe timing out does not fail the good feeds and does not mark that feed bad", async () => {
-  let timeoutSol = true;
+test("one probe timing out does not drop the good feed: it stays in the batch of the rest (the batch decides), WIF is reported", async () => {
   const h = r2Harness((l) => {
     if (l.includes(WIFID)) throw new Error("hermes: HTTP 403");
-    if (timeoutSol && l.length === 1 && l[0] === SOLID) throw new Error("hermes: timeout after 5000 ms");
+    if (l.length === 1 && l[0] === SOLID) throw new Error("hermes: timeout after 5000 ms");
   });
-  let t = 2_000_000;
-  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
+  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => 2_000_000 });
   const r = await p.pushOnce();
-  assert.deepEqual(r.posted, ["BTC"]);
-  assert.match(r.feedErrors.WIF!, /403/);
-  assert.match(r.feedErrors.SOL!, /unavailable/);
-  timeoutSol = false; t += 20_000; h.calls.length = 0;
-  const r2 = await p.pushOnce();
-  assert.ok(h.calls[0]!.includes(SOLID), "SOL is back in the next batch");
-  assert.ok(r2.posted.includes("SOL") && r2.posted.includes("BTC"));
+  assert.deepEqual(r.posted.sort(), ["BTC", "SOL"]);
+  assert.deepEqual(Object.keys(r.feedErrors), ["WIF"]);
 });
-
-test("a bad feed that becomes good is posted again after its skip window", async () => {
-  let wifBad = true;
-  const h = r2Harness((l) => { if (wifBad && l.includes(WIFID)) throw new Error("hermes: HTTP 403"); });
-  let t = 2_000_000;
-  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
-  await p.pushOnce();
-  t += 20_000; await p.pushOnce(); // second strike: parked
-  wifBad = false; t += 20_000;
-  assert.ok(!(await p.pushOnce()).posted.includes("WIF"), "still skipped inside the window");
-  t += 300_000;
-  const r = await p.pushOnce();
-  assert.ok(r.posted.includes("WIF"));
-  assert.deepEqual(r.feedErrors, {});
-});
-
 test("a failing feed keeps its on-chain age in ageSec", async () => {
   const h = r2Harness((l) => { if (l.includes(WIFID)) throw new Error("hermes: HTTP 403"); });
   const conn = { ...(h.conn as object), getMultipleAccountsInfo: async (k: unknown[]) => k.map(() => null) } as never;
@@ -198,24 +207,6 @@ test("a 200 that lacks one feed ('missing feed') isolates that feed like a 403: 
   const r = await p.pushOnce();
   assert.deepEqual(r.posted.sort(), ["BTC", "SOL"]);
   assert.match(r.feedErrors.WIF!, /missing feed/);
-});
-
-test("the good batch fails after the probes (5xx): the cycle throws, the bad feed stays parked, the next cycle is ONE request for the good feeds", async () => {
-  let batchDown = true;
-  const h = r2Harness((l) => {
-    if (l.includes(WIFID)) throw new Error("hermes: HTTP 403");
-    if (batchDown && l.length === 2) throw new Error("hermes: HTTP 503");   // the re-fetch of [BTC, SOL] after the probes
-  });
-  let t = 2_000_000;
-  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
-  await assert.rejects(p.pushOnce(), /503/);
-  t += 20_000; await assert.rejects(p.pushOnce(), /503/); // second strike: WIF parked
-  batchDown = false; t += 20_000; h.calls.length = 0;
-  const r = await p.pushOnce();
-  assert.equal(h.calls.length, 1, "WIF stays parked: no second probe round");
-  assert.ok(!h.calls[0]!.includes(WIFID));
-  assert.deepEqual(r.posted.sort(), ["BTC", "SOL"]);
-  assert.match(r.feedErrors.WIF!, /403/);
 });
 
 /** a fully verified PriceUpdateV2 account with the given publishTime (layout: disc 0, level byte 40 = 1, then feedId, price..., publishTime at 41 + 52) */
@@ -247,78 +238,6 @@ test("a failing feed keeps the ON-CHAIN age it has (not just absent)", async () 
   const r = await p.pushOnce();
   assert.equal(r.ageSec.WIF, 1000, "now 2000000 s minus chain publishTime 1999000 s");
   assert.match(r.feedErrors.WIF!, /403/);
-});
-
-test("nothing is parked when EVERY probe fails (bad key / Hermes-wide 404): the next healthy cycle posts again at once (council r1b MED 1)", async () => {
-  let down = true;
-  const h = r2Harness(() => { if (down) throw new Error("hermes: HTTP 404"); });
-  let t = 2_000_000;
-  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
-  await assert.rejects(p.pushOnce(), /every feed failed/);
-  assert.equal(h.calls.length, 1 + h.feeds.length, "404 on the batch is per-feed-shaped: batch + one probe each");
-  h.calls.length = 0; t += 20_000;
-  await assert.rejects(p.pushOnce(), /every feed failed/);
-  assert.equal(h.calls.length, 1 + h.feeds.length, "nobody was parked: the next cycle asks again");
-  down = false; h.calls.length = 0; t += 20_000;
-  const r = await p.pushOnce();
-  assert.equal(h.calls.length, 1, "Hermes is healthy again: ONE batch for all feeds, one cycle after the outage");
-  assert.deepEqual(h.calls[0]!.sort(), h.feeds.map((f) => f.feedId).sort());
-  assert.deepEqual(r.feedErrors, {});
-});
-
-test("a feed is parked on its SECOND strike in a row, and only when another feed was served beside it", async () => {
-  const h = r2Harness((l) => { if (l.includes(WIFID)) throw new Error("hermes: HTTP 403"); });
-  let t = 2_000_000;
-  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
-  const r1 = await p.pushOnce();
-  assert.match(r1.feedErrors.WIF!, /1st strike/);
-  h.calls.length = 0; t += 20_000;
-  assert.ok((await p.pushOnce()).feedErrors.WIF);
-  assert.ok(h.calls.length > 1, "strike 2 is probed like strike 1");
-  h.calls.length = 0; t += 20_000;
-  const r = await p.pushOnce();
-  assert.equal(h.calls.length, 1);
-  assert.ok(!h.calls[0]!.includes(WIFID), "WIF is parked: the others were served beside it");
-  assert.match(r.feedErrors.WIF!, /403/);
-});
-
-test("a transient mixed 4xx costs a healthy feed ONE cycle, not the park window (council r2 MED 1: batch 404, BTC+ETH probes 404, SOL probe ok)", async () => {
-  let glitch = true;
-  const h = r2Harness((l) => { if (glitch && (l.length > 1 || l[0] !== SOLID)) throw new Error("hermes: HTTP 404"); });
-  let t = 2_000_000;
-  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
-  const r1 = await p.pushOnce();
-  assert.deepEqual(r1.posted, ["SOL"]);
-  glitch = false; t += 20_000; h.calls.length = 0;
-  const r2 = await p.pushOnce();
-  assert.equal(h.calls.length, 1, "ONE batch for everyone: nobody is parked");
-  assert.deepEqual(r2.posted.sort(), ["BTC", "SOL", "WIF"]);
-  assert.deepEqual(r2.feedErrors, {});
-});
-
-test("property: random transient 4xx/429 faults that never hit the same feed's probe twice in a row park nobody; the first healthy cycle posts every feed", async () => {
-  let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-  for (let round = 0; round < 40; round++) {
-    const names = ["BTC", "SOL", "WIF"]; const idOf: Record<string, string> = { BTC, SOL: SOLID, WIF: WIFID };
-    let faulty = new Set<string>(); let prev = new Set<string>(); let healthy = false;
-    const h = r2Harness((l) => {
-      if (healthy) return;
-      if (l.length === 1) { const nm = names.find((n) => idOf[n] === l[0])!; if (faulty.has(nm)) throw new Error(rnd() < 0.5 ? "hermes: HTTP 404" : "hermes: HTTP 403"); return; }
-      if (faulty.size) throw new Error("hermes: HTTP 403"); // a batch that holds a faulty feed fails like Hermes does
-    });
-    let t = 2_000_000;
-    const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
-    for (let c = 0; c < 8; c++) {
-      faulty = new Set(names.filter((n) => !prev.has(n) && rnd() < 0.4)); if (faulty.size === names.length) faulty.delete("SOL");
-      prev = faulty; t += 20_000;
-      try { await p.pushOnce(); } catch { /* an all-bad cycle throws */ }
-    }
-    healthy = true; faulty = new Set(); t += 20_000; h.calls.length = 0;
-    const r = await p.pushOnce();
-    assert.deepEqual(r.posted.sort(), ["BTC", "SOL", "WIF"], `round ${round}: every feed posts on the first healthy cycle`);
-    assert.deepEqual(r.feedErrors, {}, `round ${round}: nobody is parked`);
-    assert.equal(h.calls.length, 1);
-  }
 });
 
 test("an upper-case feed id in the manifest still matches Hermes' lower-case id (council r1b LOW 5)", async () => {

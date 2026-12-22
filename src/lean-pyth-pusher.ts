@@ -9,8 +9,8 @@ import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { Connection, Keypair } from "@solana/web3.js";
 import { maskPythSecrets } from "./lean/vendor/percolator-cli/lean/pyth.js";
-import { PythPusher, type PusherFeed, type PusherMemory } from "./lean/pyth-pusher.ts";
-import { recordOk, recordFail, type PusherStats } from "./lean/pusher-health.ts";
+import type { PusherFeed } from "./lean/pyth-pusher.ts";
+import { PusherService } from "./lean/pusher-service.ts";
 import { leanLiveDecision } from "./lean/live-switch.ts";
 
 /** maskPythSecrets plus the literal Hermes key and any api-key / key= in a URL path */
@@ -47,30 +47,14 @@ async function main() {
   if (env.HERMES_URL && !/^https:\/\//.test(env.HERMES_URL)) throw new Error("HERMES_URL must be https");
   const every = Number(env.PUSH_EVERY_MS ?? 20_000), hf = env.PUSH_HEALTH_FILE?.trim();
   log(`pyth pusher: devnet, payer ${payer.publicKey.toBase58()}, feeds ${names.join(",")}, every ${every} ms, ${urls.length} rpc endpoint(s)`);
-  const stats: PusherStats = { startedAt: new Date().toISOString(), dry, pushes: 0, fails: 0, consecutiveFails: 0, lastOkAt: "", lastError: "", feedErrors: {} as Record<string, string>, ageSec: {} as Record<string, number>, lastPosted: [] as string[] };
-  const write = () => { if (hf) { try { fs.writeFileSync(hf + ".tmp", JSON.stringify({ ...stats, at: new Date().toISOString(), everyMs: every })); fs.renameSync(hf + ".tmp", hf); } catch { /* health is best effort */ } } };
-  let lastGoodAge: Record<string, number> = {};
+  const svc = new PusherService({ payer, feeds, dry, urls, ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log, mask, genesisOk }, conn);
+  svc.ci = ci;
+  const write = () => { if (hf) { try { fs.writeFileSync(hf + ".tmp", JSON.stringify({ ...svc.stats, at: new Date().toISOString(), everyMs: every })); fs.renameSync(hf + ".tmp", hf); } catch { /* health is best effort */ } } };
   let stop = false;
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { log(`${s}: stopping`); stop = true; });
-  // one pusher across cycles (its bad-feed memory must survive); rebuilt only when the RPC connection changes, memory carried over
-  const memory: PusherMemory = { badSince: new Map(), lastErr: new Map(), strikes: new Map() };
-  const build = () => new PythPusher({ conn, payer, feeds, memory, ...(dry ? { dry: true } : {}), ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log });
-  let pusher = build();
   while (!stop) {
     const t0 = Date.now();
-    try {
-      const r = await pusher.pushOnce();
-      lastGoodAge = recordOk(stats, r, new Date().toISOString(), mask).lastGoodAge;
-      if (Object.keys(r.feedErrors).length) log(`feed errors: ${JSON.stringify(stats.feedErrors)}`);
-      if (r.posted.length) log(`${dry ? "DRY planned (nothing signed or sent)" : "pushed"} ${r.posted.join(",")} in ${r.txs} tx (${Date.now() - t0} ms); ages ${JSON.stringify(r.ageSec)}`);
-    } catch (e) {
-      recordFail(stats, names, lastGoodAge, Date.now(), mask((e as Error)?.message ?? e));
-      log(`push failed (${stats.consecutiveFails} in a row): ${stats.lastError}`);
-      if (stats.consecutiveFails % 2 === 0 && urls.length > 1) {
-        const next = (ci + 1) % urls.length;
-        if (await genesisOk(urls[next]!)) { ci = next; conn = new Connection(urls[ci]!, "confirmed"); pusher = build(); log(`switching to rpc endpoint #${ci}`); } else log(`not switching to rpc endpoint #${next}: it does not report the devnet genesis (or is unreachable)`);
-      }
-    }
+    await svc.cycle();
     write();
     await new Promise((r) => setTimeout(r, Math.max(1_000, every - (Date.now() - t0))));
   }

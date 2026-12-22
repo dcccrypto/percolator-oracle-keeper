@@ -15,15 +15,11 @@ import {
 } from "./vendor/percolator-cli/lean/pyth.js";
 
 export interface PusherFeed { name: string; feedId: string; pda: string }
-export interface PusherMemory { badSince: Map<string, number>; lastErr: Map<string, string>; strikes?: Map<string, number> }
 export interface PusherOpts {
   conn: Connection; payer: Keypair; feeds: PusherFeed[]; shardId?: number; hermesUrl?: string; hermesKey?: string;
   /** test seam: replaces fetchHermesLatest */
   hermesFetch?: typeof fetchHermesLatest;
   /** a feed that failed with a 4xx is not asked for again in the batch for this long (it is re-probed after) */
-  badFeedRetryMs?: number;
-  /** bad-feed memory; pass the same object to a rebuilt pusher (RPC failover) to keep it */
-  memory?: PusherMemory;
   log?: (l: string) => void; sleep?: (ms: number) => Promise<void>; now?: () => number; confirmTimeoutMs?: number;
   /** the shared dry-run switch is on (src/dry-run-switch.ts): every post is planned and logged, nothing is signed or sent */
   dry?: boolean;
@@ -58,7 +54,6 @@ export class PythPusher {
   private readonly shard: number;
   constructor(private readonly o: PusherOpts) {
     this.shard = o.shardId ?? 0;
-    this.badSince = o.memory?.badSince ?? new Map(); this.lastErr = o.memory?.lastErr ?? new Map(); this.strikes = o.memory?.strikes ?? new Map();
     for (const f of o.feeds) {
       const want = derivePythPriceFeedAccount(this.shard, f.feedId).toBase58();
       if (want !== f.pda) throw new Error(`pyth pusher: feed ${f.name} account ${f.pda} is not the shard-${this.shard} push-oracle account ${want}`);
@@ -73,63 +68,45 @@ export class PythPusher {
     return out;
   }
 
-  private strikes: Map<string, number>;
-  private badSince: Map<string, number>;
-  private lastErr: Map<string, string>;
   private hermesOpts() { return { ...(this.o.hermesUrl ? { url: this.o.hermesUrl } : {}), ...(this.o.hermesKey ? { apiKey: this.o.hermesKey } : {}), timeoutMs: 5_000 }; }
 
   /**
-   * Hermes answers a whole batched request with 403 "Not entitled" when ONE feed is not entitled. So: ask for the feeds
-   * not known bad in one request (1 request, 1 VAA, the normal case). If that fails with a per-feed error (HTTP 400/401/403/404
-   * or a feed missing from a 200), probe each feed alone in parallel, then re-fetch the good ones as one batch. A feed that
-   * failed per-feed is left out of the batch for badFeedRetryMs (default 5 min), then asked for again with the batch (it is
-   * cleared when the batch succeeds, probed again when it fails). Anything else (429, 5xx, timeout, network) is "Hermes
-   * unavailable this cycle": no feed is blamed, the cycle throws on a batch failure and retries next cycle; a probe that
-   * hits it only drops that feed from this cycle. A feed is struck only when another feed was served in the same cycle and parked on its second strike in a row (a served batch clears the strike); if every probe fails, nobody is struck and the cycle throws (next cycle asks again).
+   * Hermes answers a whole batched request with 403 "Not entitled" when ONE feed is not entitled. No memory crosses cycles: every cycle asks for all
+   * feeds in one request (1 request, 1 VAA, the normal case). If that fails with a per-feed-shaped error (HTTP 400/401/403/404, or a feed missing from a
+   * 200), probe each feed alone in parallel; feeds whose OWN probe was per-feed-shaped this cycle are left out, and one batch of the rest is fetched and posted
+   * (a feed whose probe was only rate limited / timed out stays in: the batch decides). Anything else (429, 5xx, timeout, network) on the first batch is "Hermes
+   * unavailable this cycle": nobody is blamed and the cycle throws. If every feed's probe is per-feed-shaped (bad key, Hermes-wide 404) the cycle throws too.
+   * The next cycle starts clean, so a transient error costs a healthy feed about one cycle. A feed that is never entitled costs 1+N+1 requests per cycle:
+   * take it out of PUSH_FEEDS.
    */
-  private async fetchFeeds(nowMs: number): Promise<{ hermes: Awaited<ReturnType<typeof fetchHermesLatest>>; feedErrors: Record<string, string>; live: PusherFeed[] }> {
-    const fetchH = this.o.hermesFetch ?? fetchHermesLatest, retry = this.o.badFeedRetryMs ?? 300_000, o = this.hermesOpts();
+  private async fetchFeeds(): Promise<{ hermes: Awaited<ReturnType<typeof fetchHermesLatest>>; feedErrors: Record<string, string>; live: PusherFeed[] }> {
+    const fetchH = this.o.hermesFetch ?? fetchHermesLatest, o = this.hermesOpts();
     const feedErrors: Record<string, string> = {};
     const perFeed = (e: unknown) => /HTTP (400|401|403|404)\b|missing feed/.test(String((e as Error)?.message ?? e));
     const short = (e: unknown) => maskPythSecrets(String((e as Error)?.message ?? e)).replace(/^hermes:\s*/, "").slice(0, 120);
-    const markBad = (f: PusherFeed, m: string) => { feedErrors[f.name] = m; this.badSince.set(f.name, nowMs); this.lastErr.set(f.name, m); this.log(`pyth pusher: feed ${f.name} failed alone: ${m}`); };
-    const live = this.o.feeds.filter((f) => { const t = this.badSince.get(f.name); return t === undefined || nowMs - t >= retry; });
-    for (const f of this.o.feeds) if (!live.includes(f)) feedErrors[f.name] = this.lastErr.get(f.name) ?? "failed earlier";
-    if (!live.length) throw new Error(`pyth pusher: every feed failed: ${JSON.stringify(feedErrors)}`);
+    const live = this.o.feeds;
     const tryBatch = async (fs: PusherFeed[]) => fetchH(fs.map((f) => f.feedId), o);
     try {
-      const hermes = await tryBatch(live);
-      for (const f of live) { this.badSince.delete(f.name); this.lastErr.delete(f.name); this.strikes.delete(f.name); }
-      return { hermes, feedErrors, live };
+      return { hermes: await tryBatch(live), feedErrors, live };
     } catch (e) {
       if (!perFeed(e)) throw e; // 429 / 5xx / timeout / network: Hermes unavailable this cycle, nobody is blamed
       this.log(`pyth pusher: batched request failed (${short(e)}); probing feeds one by one`);
       const rs = await Promise.all(live.map(async (f): Promise<{ r: "ok" | "bad" | "unknown"; m: string }> => {
         try { await fetchH([f.feedId], o); return { r: "ok", m: "" }; } catch (pe) { return { r: perFeed(pe) ? "bad" : "unknown", m: short(pe) }; }
       }));
-      const ok = live.filter((_, i) => rs[i]!.r === "ok");
-      // A feed is blamed only if some OTHER feed was served in the same cycle (a bad key / outage answers 401/403/404 for everything), and it is
-      // PARKED only on its second strike in a row (a transient mixed 4xx costs a healthy feed this one cycle: the next cycle asks for it again with the batch,
-      // and a served batch clears its strike). Until then a struck feed is just left out of this cycle.
-      live.forEach((f, i) => {
-        const x = rs[i]!;
-        if (x.r === "ok") { this.badSince.delete(f.name); this.lastErr.delete(f.name); this.strikes.delete(f.name); }
-        else if (x.r === "bad" && ok.length) {
-          const n = (this.strikes.get(f.name) ?? 0) + 1; this.strikes.set(f.name, n);
-          if (n >= 2) markBad(f, x.m); else feedErrors[f.name] = `suspect (1st strike): ${x.m}`;
-        } else feedErrors[f.name] = x.r === "bad" ? x.m : `unavailable this cycle: ${x.m}`;
-      });
-      if (!ok.length) {
-        if (rs.some((x) => x.r === "unknown")) throw new Error(`pyth pusher: hermes unavailable, no feed usable this cycle: ${JSON.stringify(feedErrors)}`);
-        throw new Error(`pyth pusher: every feed failed: ${JSON.stringify(feedErrors)}`);
-      }
-      return { hermes: await tryBatch(ok), feedErrors, live: ok };
+      const keep = live.filter((_, i) => rs[i]!.r !== "bad");
+      live.forEach((f, i) => { const x = rs[i]!; if (x.r === "bad") { feedErrors[f.name] = x.m; this.log(`pyth pusher: feed ${f.name} failed alone: ${x.m}`); } });
+      if (!keep.length) throw new Error(`pyth pusher: every feed failed: ${JSON.stringify(feedErrors)}`);
+      for (const f of keep) if (!rs[live.indexOf(f)]!.r.startsWith("ok")) feedErrors[f.name] = `unavailable this cycle: ${rs[live.indexOf(f)]!.m}`;
+      const hermes = await tryBatch(keep);
+      for (const f of keep) delete feedErrors[f.name]; // the batch served them
+      return { hermes, feedErrors, live: keep };
     }
   }
 
   async pushOnce(): Promise<PushResult> {
     const { conn, payer } = this.o, now = this.o.now ?? Date.now;
-    const { hermes, feedErrors, live } = await this.fetchFeeds(now());
+    const { hermes, feedErrors, live } = await this.fetchFeeds();
     const hp: Record<string, bigint> = {};
     for (const f of live) { const u = hermes.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "").toLowerCase()); if (u) hp[f.name] = u.publishTime; }
     const chain = await this.chainPublishTimes();
