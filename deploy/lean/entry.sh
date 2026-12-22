@@ -44,7 +44,11 @@ if [ -n "${LEAN_RPC_URL_FILE:-}" ]; then
   K=$(head -1 "$LEAN_RPC_URL_FILE" | tr -d ' \r\n')
   [ -n "$K" ] || die "LEAN_RPC_URL_FILE is empty"
   export LEAN_RPC_URL="$K"
-  export LEAN_RPC_FALLBACKS=${LEAN_RPC_FALLBACKS:-https://api.devnet.solana.com,https://devnet.rpcpool.com}
+  # public DEVNET fallbacks only on devnet; any other cluster must name its own (an empty list = primary only)
+  case "${LEAN_CLUSTER:-devnet}" in
+    devnet) export LEAN_RPC_FALLBACKS=${LEAN_RPC_FALLBACKS:-https://api.devnet.solana.com,https://devnet.rpcpool.com} ;;
+    *) export LEAN_RPC_FALLBACKS=${LEAN_RPC_FALLBACKS:-off} ;;
+  esac
   unset K
 fi
 
