@@ -125,7 +125,7 @@ test("F1 liveness: an error status that never finalizes is released once the blo
   await ticks(l, c, 3);
   assert.equal(ch.liqSigs().size, 1, liqLines(lines));
   ch.setHeight(1_000); // far past lastValid + 5
-  await ticks(l, c, 14); // (looked at for expiry from 42 s after signing)
+  await ticks(l, c, 4);
   assert.ok(lines.some((x) => /^FAILED on chain LIQUIDATE/.test(x)), liqLines(lines));
 });
 
