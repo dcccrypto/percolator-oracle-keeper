@@ -90,7 +90,7 @@ export type LeanHealthCode = 0 | 1 | 2 | 3;
  * at the chain once per tick, until it confirms, fails on chain, or its blockhash provably expires (tx.ts checkTx). The bound is the chain's
  * (lastValidBlockHeight), not a poll count or a delay.
  */
-interface InFlight { tx: SignedTx; keys: string[]; kind: "liq" | "ref"; plan: string; mode: 0 | 1 | null; liqPfl: string | null; market: string; sinceMs: number; slice: TakeoverSlicePlan | null; checks: number; victimRaw?: bigint }
+interface InFlight { tx: SignedTx; keys: string[]; kind: "liq" | "ref"; plan: string; mode: 0 | 1 | null; liqPfl: string | null; market: string; sinceMs: number; slice: TakeoverSlicePlan | null; checks: number; victim?: { raw: bigint; side: number } }
 
 /** a slice that landed in this process stays held this long even when a read does not show its leg yet (a lagging node) */
 const HELD_GRACE_MS = 60_000;
@@ -142,8 +142,9 @@ export class LeanLiquidator {
   private readonly held = new Map<string, string>();
   /** when this process saw a slice land, and its side (a lagging read may not show it yet: for HELD_GRACE_MS the other side is not given that portfolio and market) */
   private readonly heldAtMs = new Map<string, { ms: number; side: number }>();
-  /** a mode-1 slice of this victim leg landed in this process: until the snapshot shows a different size, a read that still shows `raw` is a lagging one (no second slice from it) */
-  private readonly landedVictim = new Map<string, { raw: bigint; ms: number }>();
+  /** a mode-1 slice of this victim leg (key liq:<portfolio>:<slot>) landed in this process: while a read still shows that very leg (market, side, size) it is a lagging read (no second slice from it).
+   *  The first read that shows the slot empty or different clears it, so a leg opened later in the slot is never held back. */
+  private readonly landedVictim = new Map<string, { raw: bigint; side: number; market: string; ms: number }>();
   /** tagged takeover portfolios that hold a leg of the other side (misconfiguration or an old slice): reported in health */
   private readonly roleAlarms = new Map<string, string>();
   /** key (liq:pfl:leg / ref:pfl:leg) -> the signed transaction that may still land for it */
@@ -404,15 +405,15 @@ export class LeanLiquidator {
     }
     if (!live) { this.log(`DRY would ${plan} (simulation OK)`); return null; }
     try {
-      const sig = await sendIxs(conn, payer, ixs, cu + this.bump(), [], { ...this.sendOpts(), onSigned: (tx) => this.recordSigned({ tx, keys: [key], kind: "liq", plan, mode, liqPfl: liqPfl ? liqPfl.key : null, market: e.market, sinceMs: this.now(), slice, checks: 0, victimRaw: e.rawBasis }) });
+      const sig = await sendIxs(conn, payer, ixs, cu + this.bump(), [], { ...this.sendOpts(), onSigned: (tx) => this.recordSigned({ tx, keys: [key], kind: "liq", plan, mode, liqPfl: liqPfl ? liqPfl.key : null, market: e.market, sinceMs: this.now(), slice, checks: 0, victim: { raw: e.rawBasis, side: e.side } }) });
       this.doneSigning([key]);
-      this.landedLiq(key, mode, liqPfl ? liqPfl.key : null, e.market, slice, snap, e.rawBasis);
+      this.landedLiq(key, mode, liqPfl ? liqPfl.key : null, e.market, slice, snap, { raw: e.rawBasis, side: e.side });
       this.log(`LIQUIDATED ${plan} | ${sig}`);
       return mode;
     } catch (err) {
       if (isTxInFlight(err)) {
         // signed and possibly landed, outcome unknown: the leg is held on THIS signature (settled each tick), never re-planned or re-signed meanwhile
-        this.inflight.set(key, { tx: err.tx, keys: [key], kind: "liq", plan, mode, liqPfl: liqPfl ? liqPfl.key : null, market: e.market, sinceMs: this.now(), slice, checks: 0, victimRaw: e.rawBasis });
+        this.inflight.set(key, { tx: err.tx, keys: [key], kind: "liq", plan, mode, liqPfl: liqPfl ? liqPfl.key : null, market: e.market, sinceMs: this.now(), slice, checks: 0, victim: { raw: e.rawBasis, side: e.side } });
         this.doneSigning([key]); this.tickInFlight = true;
         this.stats.inFlight = new Set(this.inflight.values()).size;
         this.log(`IN FLIGHT ${plan} | ${err.tx.sig}: ${errText(err).slice(0, 240)}`);
@@ -437,9 +438,9 @@ export class LeanLiquidator {
   private sendOpts(): SendOpts { return { budgetMs: this.o.sendBudgetMs ?? Math.min(txDefaults.budgetMs, Math.max(3_000, 3 * txDefaults.pollMs)) }; }
 
   /** a liquidation that confirmed (now, or later from the in-flight set): counts, the held slice, the snapshot's takeover portfolio */
-  private landedLiq(key: string, mode: 0 | 1 | null, liqPflKey: string | null, market: string, slice: TakeoverSlicePlan | null, snap: Snapshot | null, victimRaw?: bigint): void {
+  private landedLiq(key: string, mode: 0 | 1 | null, liqPflKey: string | null, market: string, slice: TakeoverSlicePlan | null, snap: Snapshot | null, victim?: { raw: bigint; side: number }): void {
     this.backoff.delete(key);
-    if (mode === 1 && victimRaw !== undefined) this.landedVictim.set(key, { raw: victimRaw, ms: this.now() });
+    if (mode === 1 && victim) this.landedVictim.set(key, { raw: victim.raw, side: victim.side, market, ms: this.now() });
     if (mode === 1) {
       this.stats.liquidations.mode1++;
       if (liqPflKey) { this.held.set(`${liqPflKey}:${market}`, `taken over at ${new Date(this.now()).toISOString()}`); this.heldAtMs.set(`${liqPflKey}:${market}`, { ms: this.now(), side: slice?.liqAfter.legs.find((l) => l.market === market)?.side ?? SIDE.FLAT }); }
@@ -464,7 +465,7 @@ export class LeanLiquidator {
       }
       for (const k of f.keys) this.inflight.delete(k);
       if (out.state === "confirmed") {
-        if (f.kind === "liq") { this.landedLiq(f.keys[0], f.mode, f.liqPfl, f.market, f.slice, null, f.victimRaw); this.log(`LIQUIDATED (settled late, after ${f.checks} check(s)) ${f.plan} | ${f.tx.sig}`); }
+        if (f.kind === "liq") { this.landedLiq(f.keys[0], f.mode, f.liqPfl, f.market, f.slice, null, f.victim); this.log(`LIQUIDATED (settled late, after ${f.checks} check(s)) ${f.plan} | ${f.tx.sig}`); }
         else { this.stats.refreshTxs++; this.stats.refreshLegs += f.keys.length; for (const k of f.keys) this.backoff.delete(k); this.log(`REFRESHED (settled late) ${f.plan} | ${f.tx.sig}`); }
       } else if (out.state === "failed") {
         for (const k of f.keys) { if (f.kind === "liq") this.fail(k, out.err.slice(0, 120), f.mode === 1 ? 1_000 : 15_000, f.mode === 1 ? 8_000 : 600_000); else this.fail(k, out.err.slice(0, 120)); }
@@ -612,7 +613,11 @@ export class LeanLiquidator {
     for (const [k, why] of this.held) if (!onChain.has(k) && this.now() - (this.heldAtMs.get(k)?.ms ?? 0) < HELD_GRACE_MS) onChain.set(k, why);
     this.held.clear(); for (const [k, why] of onChain) this.held.set(k, why);
     for (const k of [...this.heldAtMs.keys()]) if (!this.held.has(k)) this.heldAtMs.delete(k);
-    for (const [k, v] of this.landedVictim) if (this.now() - v.ms >= HELD_GRACE_MS) this.landedVictim.delete(k);
+    // a read that shows the victim's slot empty or holding something else has caught up with our slice: the guard is over (a leg opened later in that slot is a new leg)
+    for (const [k, v] of this.landedVictim) {
+      const [, pk, slot] = k.split(":"), leg = snap.pfls.find((p) => p.key === pk)?.legs.find((l) => String(l.index) === slot);
+      if (this.now() - v.ms >= HELD_GRACE_MS || !leg || leg.market !== v.market || leg.side !== v.side || leg.rawBasis !== v.raw) this.landedVictim.delete(k);
+    }
     // a tagged portfolio that holds a leg of the other side serves that market's other side never (the program refuses it): say so
     this.roleAlarms.clear();
     for (const p of snap.liqPfls) { const role = this.o.takeoverSides?.get(p.key); if (!role) continue; for (const l of p.legs) if (l.side !== SIDE.FLAT && l.rawBasis > 0n && sideName(l.side) !== role) { const why = `${short(p.key)} is a ${role} takeover portfolio but holds a ${sideName(l.side)} leg on ${this.sym(l.market)}`; this.roleAlarms.set(p.key, why); this.sayOnce(`role:${p.key}`, `ALARM ${why}: that market cannot take a ${role} there until it is closed`, 600_000); } }

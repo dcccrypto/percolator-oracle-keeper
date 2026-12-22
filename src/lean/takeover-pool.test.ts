@@ -436,3 +436,77 @@ test("(20) legs whose earlier send is still in flight (outcome unknown) do not u
   await t.tick();
   assert.deepEqual(takeovers(t.sent).filter(([v]) => v === lv.key).map(([, to]) => to), [l.key], "the new leg is served in this tick: " + log(t, /LIQUID|UNSERVED|FLIGHT|per-tick/));
 });
+
+const withRaw = (p: PflState, raw: bigint): PflState => { const q = clone(p); q.legs[0].rawBasis = raw; return q; };
+for (const [name, mk] of [
+  ["same side, same size", (r: bigint) => withRaw(vLong(BTC), r)],
+  ["the OPPOSITE side, same size", (r: bigint) => withRaw(vShort(BTC), r)],
+  ["another market, same size", (r: bigint) => withRaw(vLong(M2), r)],
+] as const) test(`(21) a leg opened in the slot after a read showed it closed is a new leg and is taken at once: ${name}`, async () => {
+  const v = vLong(BTC), a = takeoverPfl(), b = takeoverPfl();
+  const t = make({ takeover: [a.key, b.key] });
+  const w = t.world([v], [a, b]);
+  await t.tick();
+  assert.equal(takeovers(t.sent).length, 1, "setup: the first takeover");
+  const liq = w.liqPfls;
+  t.sent.length = 0; t.c.t += 2_000;
+  t.world([{ ...clone(v), legs: [], totalLockedMm: 0n, totalMm: 0n, totalIm: 0n }], liq); // a fresh read: the leg is gone
+  await t.tick();
+  const n = { ...mk(v.legs[0].rawBasis), key: v.key };
+  assert.equal(ordered([n]).length, 1, "setup: the new leg is at risk and solvent");
+  t.c.t += 8_000; t.world([n], liq);
+  await t.tick();
+  assert.equal(takeovers(t.sent).length, 1, log(t, /WAIT|UNSERVED|LIQUID/));
+  assert.equal(t.l.stats.unserved, 0);
+});
+
+for (const [name, mk] of [["a different market", () => vLong(M2)], ["the opposite side", () => vShort(BTC)]] as const) test(`(22) the slot is reused by ${name} of the same size between two reads, no read showed it empty: a new leg, taken at once`, async () => {
+  const v = vLong(BTC), a = takeoverPfl(), b = takeoverPfl();
+  const t = make({ takeover: [a.key, b.key] });
+  const w = t.world([v], [a, b]);
+  await t.tick();
+  const liq = w.liqPfls; t.sent.length = 0; t.c.t += 5_000;
+  t.world([{ ...withRaw(mk(), v.legs[0].rawBasis), key: v.key }], liq);
+  await t.tick();
+  assert.equal(takeovers(t.sent).length, 1, log(t, /WAIT|UNSERVED|LIQUID/));
+});
+
+test("(23) a takeover portfolio owned by another key is never used (the program would refuse it), and a usable one is", async () => {
+  const lv = vLong(), x = { ...takeoverPfl(), owner: new Keypair().publicKey.toBase58() }, u = takeoverPfl();
+  const t = make({ takeover: [x.key, u.key] });
+  t.world([lv], [x, u]);
+  await t.tick();
+  assert.deepEqual(did(t.sent, nm([lv, "long"], [u, "U"], [x, "X"])), ["long -> U"]);
+  const t2 = make({ takeover: [x.key] });
+  t2.world([lv], [x]);
+  await t2.tick();
+  assert.deepEqual(takeovers(t2.sent), []);
+  assert.match(log(t2, /UNSERVED/), /not owned by the liquidator key/);
+});
+
+test("(24) a slice in flight into a portfolio blocks that portfolio on THAT market only: a leg on another market is still served by it", async () => {
+  const s1 = vShort(BTC, 6), s2 = vShort(BTC, 6), m2 = vShort(M2, 0), a = takeoverPfl();
+  const t = make({ takeover: [a.key], statusThrows: true });
+  t.world([s1], [a]);
+  await t.tick();
+  assert.equal(takeovers(t.sent).length, 1, "setup: the first slice is signed and its outcome is unknown");
+  t.sent.length = 0; t.c.t += 5_000;
+  t.world([s1, s2, m2], [a]);
+  await t.tick();
+  assert.deepEqual(takeovers(t.sent).filter(([v]) => v === s2.key), [], "no second slice into A on BTC while the first is in flight");
+  assert.deepEqual(takeovers(t.sent).filter(([v]) => v === m2.key).map(([, to]) => to), [a.key], "M2 is not blocked: " + log(t, /LIQUID|UNSERVED|FLIGHT/));
+});
+
+test("(25) a leg whose earlier send is in flight holds back the other legs of the same victim for this tick (its state is not known)", async () => {
+  const v = twoLegs(vShort(BTC, 6), vShort(M2, 0)), a = takeoverPfl();
+  const t = make({ takeover: [a.key], statusThrows: true });
+  t.world([v], [a]);
+  await t.tick();
+  const sig = (raws: Buffer[]) => uniq(raws).map((r) => Transaction.from(r).signature!.toString("base64"));
+  const first = sig(t.sent);
+  assert.equal(first.length, 1, "setup: one leg signed (one liquidation per victim per tick)");
+  t.sent.length = 0; t.c.t += 5_000;
+  t.world([v], [a]);
+  await t.tick();
+  assert.deepEqual(sig(t.sent), first, "only the first signature is on the wire (its bytes are re-sent); nothing new for this victim while it is unknown: " + log(t, /LIQUID|UNSERVED|FLIGHT/));
+});
