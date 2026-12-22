@@ -66,6 +66,13 @@ test("config: required env, flags, https-only data URLs, mainnet genesis overrid
   assert.equal(k.jupiter.url, "https://api.jup.ag"); assert.equal(k.coingecko.url, "https://pro-api.coingecko.com");
   assert.deepEqual(secretsOf(k).sort(), ["cg-12345678", "hermes-key-123", "jk-12345678"]);
 });
+test("RPC URL keys are secrets: path segment and query value (council pushfeed-addon-r1 note)", () => {
+  const base = { PFP_KEYPAIR: "/k.json", PFP_PROGRAM_ID: "p", PFP_SET: "s", PFP_POLICY_DIR: "/p" };
+  const c = parseConfig({ ...base, PFP_RPC_URL: "https://rpc.example/k9x2short", PFP_RPC_FALLBACKS: "https://rpc2.example/?token=abcd1234", PFP_POOL_RPC_URL: "https://m.example/v2/0123456789abcdef" }, []);
+  assert.deepEqual(secretsOf(c).sort(), ["0123456789abcdef", "abcd1234", "k9x2short"]);
+  const g = parseConfig({ ...base, PFP_RPC_URL: "http://127.0.0.1:8821/pushfeed" }, []);
+  assert.deepEqual(secretsOf(g), []);
+});
 test("hermes key order: keychain > key file > env; none = keyless", () => {
   const kc = (s: string, a: string) => `kc:${s}:${a}`;
   assert.equal(readHermesKey({ HERMES_KEYCHAIN_SERVICE: "svc", HERMES_API_KEY: "env" }, kc), "kc:svc:percolator");

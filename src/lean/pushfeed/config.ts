@@ -45,4 +45,11 @@ export function parseConfig(env: Env, argv: string[], hermesKey?: string): PfpCo
     coingecko: { url: https(env.COINGECKO_URL?.trim() || (plan === "pro" && ckey ? "https://pro-api.coingecko.com" : "https://api.coingecko.com"), "COINGECKO_URL"), plan, ...(ckey ? { key: ckey } : {}) },
   };
 }
-export const secretsOf = (c: PfpConfig): string[] => [c.hermes.key, c.jupiter.key, c.coingecko.key].filter((x): x is string => !!x);
+/** token-like parts of an RPC URL (a key in a path segment or a query value): 12+ chars, or 8+ with a digit */
+export function urlSecrets(u: string): string[] {
+  let url: URL; try { url = new URL(u); } catch { return []; }
+  const tok = (x: string) => x.length >= 12 || (x.length >= 8 && /\d/.test(x));
+  return [...url.pathname.split("/").map((x) => decodeURIComponent(x)), ...[...url.searchParams.values()]].filter(tok);
+}
+export const secretsOf = (c: PfpConfig): string[] =>
+  [...new Set([c.hermes.key, c.jupiter.key, c.coingecko.key, ...[...c.rpcUrls, c.poolRpcUrl ?? ""].flatMap(urlSecrets)].filter((x): x is string => !!x))];
