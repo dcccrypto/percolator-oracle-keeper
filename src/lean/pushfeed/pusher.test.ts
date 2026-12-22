@@ -259,6 +259,34 @@ test("run loop: ticks never overlap and start at least tickMs apart; stop() ends
   assert.equal(starts.length, 4);
   for (let i = 1; i < starts.length; i++) assert.ok(starts[i]! - starts[i - 1]! >= 2000, `${starts[i]! - starts[i - 1]!}`);
 });
+
+test("tick phase: every tick starts on a multiple of tickMs + phase (the first too), never overlaps, and a slow tick skips to the next slot instead of bursting", async () => {
+  const tickMs = 30_000, phase = 4_000;
+  const r = rig({ opts: { tickMs, tickPhaseMs: phase } }); await r.pusher.init();
+  r.now.ms = T0 + 7_123; // an arbitrary start inside a slot
+  const starts: number[] = [], ends: number[] = []; const orig = r.pusher.tick.bind(r.pusher);
+  r.pusher.tick = async () => {
+    starts.push(r.now.ms);
+    if (starts.length === 3) r.now.ms += 41_000; // an overrunning tick: it spans slot 4's start
+    const x = await orig(); ends.push(r.now.ms); if (starts.length === 6) r.pusher.stop(); return x;
+  };
+  await r.pusher.run();
+  assert.equal(starts.length, 6);
+  for (const t of starts) assert.equal(((t - phase) % tickMs + tickMs) % tickMs, 0, `start ${t} is not on the slot grid`);
+  assert.ok(starts[0]! >= T0 + 7_123 && starts[0]! - (T0 + 7_123) < tickMs, "the first tick waits for the next slot");
+  for (let i = 1; i < starts.length; i++) assert.ok(starts[i]! >= ends[i - 1]!, "ticks never overlap");
+  assert.deepEqual([1, 2].map((i) => starts[i]! - starts[i - 1]!), [30_000, 30_000]);
+  assert.equal(starts[3]! - starts[2]!, 60_000, "the 41 s tick covered one slot start: the next tick is the slot after it, one tick (not two back to back)");
+  assert.equal(starts[4]! - starts[3]!, 30_000);
+});
+test("config: PFP_TICK_PHASE_MS unset = no phase (today's loop); set = a number in [0, 3600000]", async () => {
+  const { parseConfig } = await import("./config.ts");
+  const env = { PFP_RPC_URL: "http://127.0.0.1:8821/pushfeed", PFP_KEYPAIR: "k", PFP_PROGRAM_ID: "p", PFP_SET: "s", PFP_POLICY_DIR: "d" };
+  assert.equal(parseConfig(env, []).tickPhaseMs, undefined);
+  assert.equal(parseConfig({ ...env, PFP_TICK_PHASE_MS: "17000", PFP_TICK_MS: "30000" }, []).tickPhaseMs, 17_000);
+  assert.equal(parseConfig({ ...env, PFP_TICK_PHASE_MS: "0" }, []).tickPhaseMs, 0);
+  assert.throws(() => parseConfig({ ...env, PFP_TICK_PHASE_MS: "-1" }, []), /PFP_TICK_PHASE_MS/);
+});
 void KEYS_MAX; void parseFeed;
 
 test("blockhash: a failed fetch backs off (no call while it lasts), a recent blockhash is reused so the Post still goes out, and the back-off ends", async () => {

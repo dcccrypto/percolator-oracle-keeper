@@ -22,7 +22,7 @@ export const BLOCKHASH_BACKOFF_BASE_MS = 2_000, BLOCKHASH_BACKOFF_MAX_MS = 30_00
 export interface Hub { fetch(policies: LoadedPolicy["policy"][]): Promise<HubResult> }
 export interface PusherOpts {
   conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; hub: Hub; live: boolean; log: Log;
-  tickMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
+  tickMs?: number; tickPhaseMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
   healthFile?: string; archiveDir?: string; lut?: AddressLookupTableAccount | null;
   lowBalanceLamports?: number; balanceEveryMs?: number; landWaitMs?: number; maxEntries?: number; logRepeatMs?: number;
 }
@@ -253,14 +253,31 @@ export class PushFeedPusher {
     } catch (e) { this.o.log(pfp("FAIL", { stage: "balance", err: ((e as Error)?.message ?? "").slice(0, 120) })); }
   }
 
-  /** Tick loop: ticks never overlap and start at least tickMs apart. */
+  /**
+   * Tick loop: ticks never overlap and start at least tickMs apart.
+   * With `tickPhaseMs` set, every tick (the first too) starts on the wall clock at a multiple of tickMs plus the phase: pushers with different phases (key i: 2 s * i) then post
+   * in a fixed order, so the k-th key's post lands inside the set's age window of the earlier ones. A tick that overruns its slot skips to the next slot (no catch-up burst).
+   */
   async run(): Promise<void> {
     const every = this.o.tickMs ?? 2_000;
-    while (!this.stopped) {
-      const t0 = this.now();
-      await this.tick();
-      const wait = every - (this.now() - t0);
-      if (wait > 0 && !this.stopped) await this.sleep(wait);
+    if (this.o.tickPhaseMs === undefined) {
+      while (!this.stopped) {
+        const t0 = this.now();
+        await this.tick();
+        const wait = every - (this.now() - t0);
+        if (wait > 0 && !this.stopped) await this.sleep(wait);
+      }
+    } else {
+      const phase = ((this.o.tickPhaseMs % every) + every) % every;
+      const slotAtOrAfter = (t: number) => Math.ceil((t - phase) / every) * every + phase;
+      let last = -Infinity;
+      while (!this.stopped) {
+        const slot = slotAtOrAfter(Math.max(this.now(), last + 1));
+        for (let w = slot - this.now(); w > 0 && !this.stopped; w = slot - this.now()) await this.sleep(Math.min(w, 1_000)); // in 1 s steps so a stop signal is honoured at once
+        if (this.stopped) break;
+        last = slot;
+        await this.tick();
+      }
     }
     this.o.log(pfp("STOP", {}));
   }

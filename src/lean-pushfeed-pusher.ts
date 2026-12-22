@@ -38,7 +38,7 @@ async function main() {
   const hub = new SourceHub({ fetchFn: fetch, nowMs: Date.now, timeoutMs: 4_000, hermes: cfg.hermes, jupiter: cfg.jupiter, coingecko: cfg.coingecko, ...(pool ? { pool } : {}), allowFixed: cfg.allowFixed }, undefined, undefined, cfg.sourceCacheDir ? new SourceCache(cfg.sourceCacheDir, log) : undefined);
 
   const pusher = new PushFeedPusher({
-    conn: ring, programId, set, payer, policies, hub, live: cfg.live, log, tickMs: cfg.tickMs, landWaitMs: cfg.landWaitMs,
+    conn: ring, programId, set, payer, policies, hub, live: cfg.live, log, tickMs: cfg.tickMs, ...(cfg.tickPhaseMs !== undefined ? { tickPhaseMs: cfg.tickPhaseMs } : {}), landWaitMs: cfg.landWaitMs,
     lowBalanceLamports: Math.round(cfg.lowBalanceSol * LAMPORTS_PER_SOL),
     ...(cfg.healthFile ? { healthFile: cfg.healthFile } : {}), ...(cfg.archiveDir ? { archiveDir: cfg.archiveDir } : {}),
   });

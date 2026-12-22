@@ -6,7 +6,7 @@ import { expectedGenesis } from "./endpoints.ts";
 
 export interface PfpConfig {
   live: boolean; once: boolean; rpcUrls: string[]; genesis: string; keypairFile: string; programId: string; set: string; policyDir: string;
-  tickMs: number; healthFile?: string; archiveDir?: string; lutFile?: string; sourceCacheDir?: string; poolRpcUrl?: string; landWaitMs: number; rpcShare: number; lowBalanceSol: number; allowFixed: boolean;
+  tickMs: number; tickPhaseMs?: number; healthFile?: string; archiveDir?: string; lutFile?: string; sourceCacheDir?: string; poolRpcUrl?: string; landWaitMs: number; rpcShare: number; lowBalanceSol: number; allowFixed: boolean;
   hermes: { url: string; key?: string }; jupiter: { url: string; key?: string }; coingecko: { url: string; key?: string; plan: "demo" | "pro" };
 }
 type Env = Readonly<Record<string, string | undefined>>;
@@ -35,7 +35,7 @@ export function parseConfig(env: Env, argv: string[], hermesKey?: string): PfpCo
   const tickMs = numEnv(env, "PFP_TICK_MS", 2_000, 1_000, 60_000);
   return {
     live, once, rpcUrls, genesis: expectedGenesis(env.PFP_EXPECT_GENESIS), keypairFile: need(env, "PFP_KEYPAIR"), programId: need(env, "PFP_PROGRAM_ID"), set: need(env, "PFP_SET"),
-    policyDir: need(env, "PFP_POLICY_DIR"), tickMs,
+    policyDir: need(env, "PFP_POLICY_DIR"), tickMs, ...(env.PFP_TICK_PHASE_MS?.trim() ? { tickPhaseMs: numEnv(env, "PFP_TICK_PHASE_MS", 0, 0, 3_600_000) } : {}),
     ...(env.PFP_HEALTH_FILE?.trim() ? { healthFile: env.PFP_HEALTH_FILE.trim() } : {}), ...(env.PFP_ARCHIVE_DIR?.trim() ? { archiveDir: env.PFP_ARCHIVE_DIR.trim() } : {}),
     ...(env.PFP_LUT_FILE?.trim() ? { lutFile: env.PFP_LUT_FILE.trim() } : {}), ...(env.PFP_SOURCE_CACHE_DIR?.trim() ? { sourceCacheDir: env.PFP_SOURCE_CACHE_DIR.trim() } : {}), ...(env.PFP_POOL_RPC_URL?.trim() ? { poolRpcUrl: env.PFP_POOL_RPC_URL.trim() } : {}),
     landWaitMs: numEnv(env, "PFP_LAND_WAIT_MS", 10_000, 2_000, 120_000), rpcShare: numEnv(env, "PFP_RPC_SHARE", 0.3, 0.05, 1), lowBalanceSol: numEnv(env, "PFP_LOW_BALANCE_SOL", 0.5, 0, 1_000), allowFixed: env.PFP_ALLOW_FIXED === "1",
