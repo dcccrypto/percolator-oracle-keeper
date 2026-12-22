@@ -1,0 +1,78 @@
+# PushFeed pusher (devnet)
+
+Off-chain pusher for the on-chain PushFeed program (`Companions.PushFeed`; k-of-N lower median across pushers). One process = one ed25519 key, which is also
+its fee payer. Run N >= 3 copies on >= 2 hosts with different keys; they share nothing and need no coordination. **Devnet only.**
+
+Each tick (default 2 s): read the set and every feed in one RPC call -> fetch each distinct source once (independently) -> one value per market ->
+`Post` for the due markets (moved > `moveBps` since this pusher's last landed post, or `heartbeatSec` elapsed; never posted yet = due).
+Batches are split by **measured** serialized size (<= 1232 B) and at most 28 entries; legacy tx when it fits, else v0 with the pusher's own lookup table
+(created / extended once at startup with `--live`). No compute-budget instruction is added (saves 32+ B; ~2-4k CU per entry is well inside the default).
+
+## Run
+
+```
+npm run lean-pushfeed-pusher                 # dry-run: prints `PFP DRYRUN ...` for what it would post, sends nothing
+npm run lean-pushfeed-pusher -- --once       # one tick, then exit
+npm run lean-pushfeed-pusher -- --live       # sends (also creates / extends the lookup table)
+```
+Refuses to start when: any RPC endpoint (primary and every fallback) does not report the devnet genesis (mainnet is always refused); the key is not a
+**live** key in the set; the policy dir is empty or a policy is invalid; a policy has a `pool` source and `PFP_POOL_RPC_URL` is unset.
+
+## Environment
+
+| var | meaning |
+|---|---|
+| `PFP_RPC_URL` (+ `PFP_RPC_FALLBACKS`, comma list) | devnet RPC for reads/sends; every endpoint's genesis is checked at start and before each switch |
+| `PFP_EXPECT_GENESIS` | override the expected genesis (local validator); mainnet's is refused |
+| `PFP_KEYPAIR` | pusher key file (JSON array; owner-only mode); never printed |
+| `PFP_PROGRAM_ID`, `PFP_SET` | PushFeed program and the set account this pusher posts to |
+| `PFP_POLICY_DIR` | allowlist dir of `*.json` policies (default `config/pushfeed/devnet`) |
+| `PFP_POOL_RPC_URL` | read-only RPC for `pool` sources (pools live on mainnet; this connection only calls `getMultipleAccountsInfo`) |
+| `PFP_TICK_MS` (2000, 1000-60000), `PFP_CONFIRM_MS` (10000) | tick spacing; wait for confirmation |
+| `PFP_HEALTH_FILE` | JSON health snapshot, written every tick |
+| `PFP_ARCHIVE_DIR` | audit archive dir (live only) |
+| `PFP_LUT_FILE` | file that remembers this pusher's lookup table address (default `./pfp-lut-<key8>.json`) |
+| `PFP_LOW_BALANCE_SOL` | low-balance alert threshold (default 0.5) |
+| `HERMES_URL`, `HERMES_KEYCHAIN_SERVICE` [+ `_ACCOUNT`], `HERMES_KEY_FILE`, `HERMES_API_KEY` | Pyth Hermes (Bearer key; public Hermes answers 401 without one) |
+| `JUPITER_API_KEY`, `JUPITER_URL` | optional; keyless uses `lite-api.jup.ag` (0.5 RPS: the hub calls it at most every 2.5 s) |
+| `COINGECKO_API_KEY`, `COINGECKO_PLAN` (`demo`\|`pro`), `COINGECKO_URL` | optional; keyless works (called at most every 10 s) |
+| `PFP_ALLOW_FIXED=1` | allow the `fixed` source (tests only) |
+
+## Policy
+
+`policyHash = sha256(JCS(policy))` (RFC 8785, our subset: objects, arrays, strings, finite numbers); `policyTag` = first 4 bytes of the hash, little-endian u32.
+A market is served only when the on-chain `feed.policyHash` equals the hash of a policy file in the policy dir (otherwise `PFP SKIP reason=allowlist`, never posted).
+A pending `SetPolicy` on a feed logs `PFP ALERT kind=setpolicy_pending`. The feed must also belong to `PFP_SET` and carry the policy's `unitExp`.
+Hashes of the example files are pinned in `policy.test.ts`; any edit changes the hash and needs a new on-chain `SetPolicy`.
+
+```
+{ "market": "SOL-USD", "feed": "<feed pubkey>", "class": "major"|"longtail", "unitExp": -6,
+  "sources": [ {kind, ..., "maxAgeSec": N}, ... ],            // 2-6; birdeye / CEX kinds are rejected
+  "maxSpreadBps": 100, "minSources": 2, "moveBps": 10, "heartbeatSec": 8 }
+```
+Sources (`price` = USD; the pusher stores `round(usd * 10^-unitExp)`, so `unitExp` -6 = E6):
+- `{"kind":"pyth-hermes","feedId":"<64 hex>"}` time = publish_time
+- `{"kind":"jupiter-v3","mint":"<mint>"}` Price API v3; no timestamp, so time = arrival
+- `{"kind":"coingecko","coinId":"solana"}` simple/price; time = `last_updated_at` (often 30-60 s old: size `maxAgeSec` for it)
+- `{"kind":"pool","dex":"raydium-cpmm"|"orca-whirlpool","pool","baseMint","quoteMint","baseDecimals","quoteDecimals","twapSec":15..30,"quote":{...leg}}`
+  pinned pool account (mints must match or the read fails); optional `quote` leg converts the quote token to USD (e.g. SOL/USDC); without it the quote token
+  is taken as 1 USD. The value is a TWAP of the last `twapSec` of reads; less than half the window covered (start-up, RPC trouble) = no price.
+- `{"kind":"fixed","price":N,"ageSec":N}` tests only.
+
+Value: median of the fresh prices (even count: mean of the middle two, rounded down); `conf` = half (max - min); `pubTime` = the oldest used source time.
+A source older than its own `maxAgeSec` (or errored) is dropped, never carried. No value (skip + metric) when fewer than `minSources` are fresh, spread >
+`maxSpreadBps`, `conf*1e4 > confCapBps*price` (read from the set), the oldest source is older than the set's `maxAgeSecs`, or `pubTime` would be older than
+this key's stored post. `maxAgeSec` of every source should therefore stay below the set's `maxAgeSecs` (20-60 s).
+
+## Logs, health, audit
+
+- Every log line is `PFP <EVENT> k=v ...`: START, SKIP (market, reason, detail), DRYRUN, POST, LAND, FAIL (stage=post|balance|tick), SOURCE (kind ok/err on change),
+  ALERT (`kind=` low_balance | key_not_live | setpolicy_pending | entry_skipped_onchain), RPC, LUT, STOP. Repeats of the same SKIP/ALERT are rate-limited to one per 30 s.
+- Health file: `{pusher, keyIdx, dryRun, ticks, payerLamports, payerLow, consecutiveTxFailures, txLanded, txFailed, lastError, sourceKinds, markets: {M: {lastValue,
+  sourcesFresh, sourcesTotal, lastLandedSlot, onchainPostSlot, skips{reason:n}, consecutiveFailures, servable, lastReason}}}`.
+- Audit: per Post, `digest = sha256(JCS({v,pusher,tickSec,markets:[{market,feed,policyHash,sources:[raw reads],value}]}))` goes in the Post data; the same document is
+  appended as one JSON line `{digest, doc}` to `$PFP_ARCHIVE_DIR/<first 8 hex of digest>.jsonl` (live only; R2/S3 later).
+- A landed Post whose entry the program skipped (our stored record is still older than the landing slot) raises `entry_skipped_onchain` and is retried next tick.
+
+`client.ts` is a verbatim copy of `pushfeed-build/wt/companions/client/pushfeed.ts` (see its header); re-copy it, don't edit it. Tests: `npm test`
+(`src/lean/pushfeed/*.test.ts`; pool decoders are checked against real mainnet account bytes in `__fixtures__/pools.json`).

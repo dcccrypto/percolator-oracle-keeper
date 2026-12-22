@@ -1,0 +1,91 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { computeValue, evalObs, isDue, medianUnits, toUnits, type Obs } from "./value.ts";
+import type { Policy } from "./policy.ts";
+
+const NOW = 1_800_000_000;
+const policy = (o: Partial<Policy> = {}): Policy => ({ market: "X", feed: "f", class: "major", unitExp: -6, sources: [], maxSpreadBps: 100, minSources: 2, moveBps: 10, heartbeatSec: 8, ...o });
+const ob = (price: number | undefined, ageSec = 1, maxAgeSec = 15, kind = "fixed"): Obs => ({ kind, id: `${kind}:${price}:${ageSec}`, maxAgeSec, ...(price !== undefined ? { price, time: NOW - ageSec } : { err: "boom" }) });
+
+test("toUnits: E6 integer scaled by unitExp; zero / absurd prices are refused", () => {
+  assert.equal(toUnits(57.123456, -6), 57_123_456n);
+  assert.equal(toUnits(1.9e-6, -12), 1_900_000n);
+  assert.equal(toUnits(0, -6), null);
+  assert.equal(toUnits(0.0000001, -6), null);
+  assert.equal(toUnits(2e7, -6), null); // > 1e12 units
+  assert.equal(toUnits(NaN, -6), null);
+});
+test("median: odd = the middle; even = mean of the two middle values (rounded down)", () => {
+  assert.equal(medianUnits([5n, 1n, 3n]), 3n);
+  assert.equal(medianUnits([4n, 1n, 2n, 10n]), 3n);
+  assert.equal(medianUnits([1n, 2n]), 1n);
+  assert.equal(medianUnits([7n]), 7n);
+});
+test("value: 3 fresh sources -> median, conf = half the spread, pubTime = the OLDEST used source time", () => {
+  const v = computeValue(policy(), [ob(100.0, 1), ob(100.4, 6), ob(100.2, 3)], NOW);
+  assert.ok(v.ok);
+  assert.equal(v.price, 100_200_000n);
+  assert.equal(v.conf, 200_000n); // (100.4 - 100.0) / 2
+  assert.equal(v.pubTime, BigInt(NOW - 6));
+  assert.equal(v.used.length, 3);
+});
+test("value: 2 sources (even count) -> mean of both, conf = half the spread", () => {
+  const v = computeValue(policy(), [ob(100.0), ob(100.4)], NOW);
+  assert.ok(v.ok);
+  assert.equal(v.price, 100_200_000n); assert.equal(v.conf, 200_000n);
+});
+test("a stale source is DROPPED, not carried: its outlier price does not count, its time does not set pubTime", () => {
+  const v = computeValue(policy(), [ob(100.0, 1), ob(100.2, 2), ob(500, 60)], NOW);
+  assert.ok(v.ok);
+  assert.equal(v.used.length, 2);
+  assert.equal(v.all.find((x) => x.price === 500)!.state, "stale");
+  assert.equal(v.price, 100_100_000n);
+  assert.equal(v.pubTime, BigInt(NOW - 2));
+});
+test("each source has its OWN max age", () => {
+  const a = ob(100, 20, 30), b = ob(100, 20, 15);
+  assert.equal(evalObs(policy(), a, NOW).state, "fresh");
+  assert.equal(evalObs(policy(), b, NOW).state, "stale");
+});
+test("failed (error) sources and future-dated sources are dropped; one failing source never fails the market", () => {
+  const f = { ...ob(100, 0), time: NOW + 60 };
+  const v = computeValue(policy({ minSources: 2 }), [ob(undefined), f, ob(100, 1), ob(100.1, 1)], NOW);
+  assert.ok(v.ok); assert.equal(v.used.length, 2);
+  assert.deepEqual(v.all.map((x) => x.state), ["error", "future", "fresh", "fresh"]);
+});
+test("minSources: fewer fresh than required -> skip with reason min_sources", () => {
+  const v = computeValue(policy({ minSources: 3 }), [ob(100, 1), ob(100, 1), ob(100, 99)], NOW);
+  assert.ok(!v.ok); assert.equal(v.reason, "min_sources");
+});
+test("spread wider than maxSpreadBps -> skip (reason spread); exactly at the limit passes", () => {
+  const wide = computeValue(policy({ maxSpreadBps: 100 }), [ob(100), ob(102)], NOW);
+  assert.ok(!wide.ok); assert.equal(wide.reason, "spread");
+  const edge = computeValue(policy({ maxSpreadBps: 100 }), [ob(100), ob(101)], NOW); // 1.0 / 100.5 = 99.5 bps
+  assert.ok(edge.ok);
+});
+test("conf cap: conf*1e4 > confCapBps*price is skipped locally (the program would skip the entry)", () => {
+  const p = policy({ maxSpreadBps: 1000 });
+  // spread 0.6 of price 100.3 -> conf 0.3 -> 29.9 bps
+  assert.ok(!computeValue(p, [ob(100), ob(100.6)], NOW, { confCapBps: 25n }).ok);
+  const r = computeValue(p, [ob(100), ob(100.6)], NOW, { confCapBps: 25n }); assert.ok(!r.ok); assert.equal(r.reason, "conf_cap");
+  assert.ok(computeValue(p, [ob(100), ob(100.6)], NOW, { confCapBps: 30n }).ok);
+});
+test("on-chain age / regress rules are applied locally", () => {
+  const p = policy();
+  const old = computeValue(p, [ob(100, 40, 60), ob(100, 41, 60)], NOW, { maxAgeSecs: 30n });
+  assert.ok(!old.ok); assert.equal(old.reason, "too_old");
+  const reg = computeValue(p, [ob(100, 5), ob(100, 6)], NOW, { storedPubTime: BigInt(NOW - 1) });
+  assert.ok(!reg.ok); assert.equal(reg.reason, "pubtime_regress");
+  assert.ok(computeValue(p, [ob(100, 5), ob(100, 6)], NOW, { storedPubTime: BigInt(NOW - 6) }).ok);
+});
+test("due: first post, move > moveBps, heartbeat; not due otherwise", () => {
+  const p = { moveBps: 10, heartbeatSec: 8 };
+  const last = { price: 100_000_000n, atSec: NOW };
+  assert.deepEqual(isDue(p, 100_000_000n, undefined, NOW), { due: true, why: "first" });
+  assert.equal(isDue(p, 100_000_000n, last, NOW + 1).due, false);
+  assert.equal(isDue(p, 100_100_000n, last, NOW + 1).due, false); // exactly 10 bps: not more than moveBps
+  assert.deepEqual(isDue(p, 100_100_001n, last, NOW + 1), { due: true, why: "move" });
+  assert.deepEqual(isDue(p, 99_899_000n, last, NOW + 1), { due: true, why: "move" });
+  assert.equal(isDue(p, 100_000_000n, last, NOW + 7).due, false);
+  assert.deepEqual(isDue(p, 100_000_000n, last, NOW + 8), { due: true, why: "heartbeat" });
+});
