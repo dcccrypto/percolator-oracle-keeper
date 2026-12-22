@@ -562,15 +562,18 @@ test("(29) a slice whose send was unknown and that settles later arms the stale-
   const t = make({ takeover: [a.key], statusThrows: true });
   t.world([v], [a]);
   await t.tick();
-  assert.equal(takeovers(t.sent).length, 1, "setup: the slice is signed, outcome unknown");
+  const sig = (raws: Buffer[]) => uniq(raws).map((r) => Transaction.from(r).signature!.toString("base64"));
+  const first = sig(t.sent);
+  assert.equal(first.length, 1, "setup: the slice is signed, outcome unknown");
   t.ctl.statusThrows = false; t.sent.length = 0; t.c.t += 5_000;
-  t.world([v], [a]); // the read still shows the victim at its old size; the late confirmation lands now
+  t.world([v], [a]); // the read still shows the victim at its old size; the late confirmation lands in this tick
   await t.tick();
   assert.ok(t.lines.some((x) => /settled late/.test(x)), "setup: settled late: " + t.lines.slice(-6).join(" // ").slice(0, 400));
+  assert.ok(sig(t.sent).every((x) => first.includes(x)), "no second slice in the tick that settles the first from a read that still shows the old size: " + log(t, /LIQUID|WAIT|UNSERVED/));
   t.sent.length = 0; t.c.t += 5_000;
   t.world([v], [a]);
   await t.tick();
-  assert.deepEqual(takeovers(t.sent), [], "no second slice from a read that still shows the old size: " + log(t, /LIQUID|WAIT|UNSERVED/));
+  assert.deepEqual(sig(t.sent), [], "nor a tick later: " + log(t, /LIQUID|WAIT|UNSERVED/));
   assert.match(log(t, /WAIT/), /still shows the old size/);
 });
 
