@@ -16,6 +16,8 @@ import type { HubResult } from "./sources/index.ts";
 import { computeValue, isDue, type LastPost, type SkipReason } from "./value.ts";
 
 export const LAMPORTS_PER_SOL = 1_000_000_000;
+/** balance check cadence: a Post costs 5,000 lamports, so 1.5 SOL lasts months; one getBalance per 5 min keeps the shared devnet RPC budget for Posts */
+export const BALANCE_EVERY_MS = 300_000;
 /** a blockhash is valid ~150 slots (~60 s): while the fetch is failing / backing off, one fetched less than this ago is reused so a Post still goes out */
 export const BLOCKHASH_REUSE_MS = 40_000;
 export const BLOCKHASH_BACKOFF_BASE_MS = 2_000, BLOCKHASH_BACKOFF_MAX_MS = 30_000;
@@ -244,7 +246,7 @@ export class PushFeedPusher {
   }
 
   private async balance(nowMs: number) {
-    if (nowMs - this.lastBalanceMs < (this.o.balanceEveryMs ?? 60_000)) return;
+    if (nowMs - this.lastBalanceMs < (this.o.balanceEveryMs ?? BALANCE_EVERY_MS)) return;
     this.lastBalanceMs = nowMs;
     try {
       const lamports = await this.o.conn.getBalance(this.o.payer.publicKey, "confirmed");
