@@ -460,13 +460,15 @@ for (const [name, mk] of [
   assert.equal(t.l.stats.unserved, 0);
 });
 
-for (const [name, mk] of [["a different market", () => vLong(M2)], ["the opposite side", () => vShort(BTC)]] as const) test(`(22) the slot is reused by ${name} of the same size between two reads, no read showed it empty: a new leg, taken at once`, async () => {
+for (const [name, mk] of [["a different market", () => vLong(M2)], ["the opposite side", () => vShort(BTC)], ["the opposite side with the very same entry K and refresh slot (only the side differs)", () => { const q = clone(vLong(BTC)); q.legs[0].side = SIDE.SHORT; return q; }]] as const) test(`(22) the slot is reused by ${name} of the same size between two reads, no read showed it empty: a new leg, taken at once`, async () => {
   const v = vLong(BTC), a = takeoverPfl(), b = takeoverPfl();
   const t = make({ takeover: [a.key, b.key] });
   const w = t.world([v], [a, b]);
   await t.tick();
   const liq = w.liqPfls; t.sent.length = 0; t.c.t += 5_000;
-  t.world([{ ...withRaw(mk(), v.legs[0].rawBasis), key: v.key }], liq);
+  const n = { ...withRaw(mk(), v.legs[0].rawBasis), key: v.key };
+  const o = ordered([n]); assert.ok(o.length === 1 && o[0].decision.mode === 1 && o[0].eval.liq.settle.badDebt === 0n, "setup: the new leg is at risk and solvent");
+  t.world([n], liq);
   await t.tick();
   assert.equal(takeovers(t.sent).length, 1, log(t, /WAIT|UNSERVED|LIQUID/));
 });
