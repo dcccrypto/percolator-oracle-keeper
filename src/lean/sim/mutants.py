@@ -35,7 +35,8 @@ M = [
     ('M22 sent before it is journaled', 'if (!this.writeJournal()) { this.recs', 'if (false) { this.recs'),
     ('M23 landed records are not kept over a restart', 'entries: this.recs.map(', 'entries: this.recs.filter((r) => r.slot === null).map('),
     ('M24 a restored record forgets side and quantity', "side: typeof e.side === \"number\" ? e.side : null", 'side: null'),
-    ('M25 a read from long ago is planned on', 'if (s.slot + KEEP_SLOTS < this.readSlot) throw', 'if (false) throw'),
+    ('M25 a read from before a dropped record is planned on', 'if (s.slot < this.dropped) throw', 'if (false) throw'),
+    ('M46 one read that claims a far slot stops the keeper', 'if (s.slot < this.dropped) throw', 'if (s.slot + KEEP_SLOTS < this.readSlot) throw'),
     ('M26 the discovery read is used up by a failed or old read', 'if (full && s.slot >= this.fullUntil) this.activeKeys', 'if (full) this.activeKeys'),
     ('M27 every account is taken to be as new as the newest answer', 's.at.set(k.toBase58(), slot);', 's.at.set(k.toBase58(), this.seen);'),
     ('M28 no at-risk alarm', '.filter((x) => t - x.sinceMs > AT_RISK_ALARM_MS)', '.filter(() => false)'),
@@ -53,6 +54,8 @@ M = [
     ('M40 a tick waits for its transactions', 'await this.push(r);\n    } catch', 'await this.push(r); await new Promise<void>((z) => setTimeout(z, 3_000));\n    } catch'),
     ('M41 the refusal count is never cleared', 'for (const k of [...this.refused.keys()]) if (!live.has(k)) this.refused.delete(k);', ''),
     ('M45 an open refresh speeds the loop up', 'if (this.open().some((r) => r.kind === "liq")) this.hot = true;', 'if (this.open().length) this.hot = true;'),
+    ('M47 the clock may run backwards', 'if (t < last) { ahead += last - t; return last; }', 'if (t < -last) { ahead += last - t; return last; }'),
+    ('M48 one short scan forgets known legs', '&& !legs?.has(k)', ''),
     ('M42 a simulation OK from an older bank passes as current', 'unjudged: !v?.current', 'unjudged: !v'),
 ]
 if len(sys.argv) > 2: M = [m for m in M if m[0].split()[0] in sys.argv[2:]]

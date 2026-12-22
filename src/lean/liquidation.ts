@@ -119,7 +119,7 @@ const LAG_ALARM_SLOTS = 15;
 const RESEND_MS = 2_000;
 /** a transaction whose fate is still unknown after this is reported (a blockhash lives about 60 s) */
 const INFLIGHT_ALARM_MS = 75_000;
-/** a landed record is kept until reads are this many slots past it; a read older than that behind an earlier one is refused, so no record is ever dropped too early */
+/** a landed record is kept until a read is this many slots past it; a read older than the newest record dropped is refused, so a plan never misses a transaction of ours */
 const KEEP_SLOTS = 512;
 /** immediate extra simulation attempts after an infrastructure error */
 const SIM_RETRIES = 2;
@@ -189,6 +189,8 @@ export class LeanLiquidator {
   private readonly roleAlarms = new Map<string, string>();
   /** newest bank any answer came from; newest bank read, when it last advanced, how long it has not; slots the last read was behind */
   private seen = 0; private readSlot = 0; private movedMs = 0; private stillMs = 0; private lagSlots = 0;
+  /** landing slot of the newest record dropped (KEEP_SLOTS) */
+  private dropped = 0;
   private hot = false;
   private journalError: string | null = null;
   private journalRestored = false;
@@ -200,7 +202,9 @@ export class LeanLiquidator {
   constructor(o: LeanLiquidatorOptions) {
     this.o = o;
     this.log = o.log ?? ((l) => console.log(l));
-    this.now = o.now ?? Date.now;
+    // time for this keeper never runs backwards: a wall clock set back (NTP step, wake from sleep) would otherwise stop re-sends, discovery and the loop itself until it has caught up
+    const clock = o.now ?? Date.now; let last = -Infinity, ahead = 0;
+    this.now = () => { const t = clock() + ahead; if (t < last) { ahead += last - t; return last; } return (last = t); };
     this.targetSet = new Set(o.targets.map((t) => t.key.toBase58()));
     this.symOf = new Map(o.targets.map((t) => [t.key.toBase58(), t.symbol]));
     this.policy = {
@@ -280,9 +284,9 @@ export class LeanLiquidator {
       if (this.o.discovery !== "dex") this.log(`WARNING discovery by leg market failed (${errText(e).slice(0, 120)}): scanning every portfolio of the dex`);
       await scan(portfolioDexFilters(dex));
     }
-    const before = this.known.size;
+    const before = this.known.size, legs = this.activeKeys; // a leg the last full read showed is not forgotten because one scan came back short
     for (const [k, v] of found) this.known.set(k, v);
-    for (const k of [...this.known.keys()]) if (!found.has(k)) this.known.delete(k);
+    for (const k of [...this.known.keys()]) if (!found.has(k) && !legs?.has(k)) this.known.delete(k);
     this.activeKeys = null; this.fullUntil = bank; // the next read is a full one, whatever happens to this tick
     if (version === this.targetsVersion) this.lastDiscoverMs = this.now(); // else the targets changed during the scan: scan again for the new ones on the next snapshot
     if (this.known.size !== before) this.log(`discovery (${how}): ${this.known.size} portfolio(s) with a leg slot on ${targets.map((t) => t.symbol).join("/")}`);
@@ -321,8 +325,8 @@ export class LeanLiquidator {
     for (const p of [...s.pfls.filter(hasServedLeg), ...s.liqPfls]) for (const l of p.legs) if (l.side !== SIDE.FLAT && !s.markets.has(l.market)) extra.set(l.market, new PublicKey(l.market));
     if (extra.size) { const ek = [...extra.values()], ea = await this.getMany(ek, s); ek.forEach((k, i) => market(k, ea[i])); }
     for (const t of targets) if (!s.markets.has(t.key.toBase58())) throw new Error(`market ${t.symbol} ${t.key.toBase58()} is not a Market account of the program`);
-    // a read so far behind an earlier one that records of our own landed transactions are already dropped cannot be corrected: it is refused (KEEP_SLOTS)
-    if (s.slot + KEEP_SLOTS < this.readSlot) throw new Error(`the reading node is ${this.readSlot - s.slot} slots behind an earlier read: nothing is planned on it`);
+    // a read from before a landed transaction whose record is gone cannot be corrected: it is refused. (Compared with that record, not with the newest slot ever read: one node that claims a slot far ahead must not stop the keeper.)
+    if (s.slot < this.dropped) throw new Error(`the read is from slot ${s.slot}, before a transaction of ours in slot ${this.dropped} whose record is gone: nothing is planned on it`);
     if (s.slot > this.readSlot) { this.readSlot = s.slot; this.movedMs = this.now(); }
     this.stillMs = this.now() - this.movedMs; this.lagSlots = Math.max(0, this.seen - s.slot);
     if (full && s.slot >= this.fullUntil) this.activeKeys = new Set(s.pfls.filter(hasServedLeg).map((p) => p.key));
@@ -620,8 +624,8 @@ export class LeanLiquidator {
     if (!this.vault) await this.init();
     this.hot = false;
     await this.settle();
-    const snap = await this.snapshot(), n = this.recs.length;
-    this.recs = this.recs.filter((r) => r.slot === null || r.err !== null || r.slot + KEEP_SLOTS > this.readSlot); if (this.recs.length !== n) this.writeJournal();
+    const snap = await this.snapshot(), old = this.recs.filter((r) => r.slot !== null && r.err === null && r.slot + KEEP_SLOTS <= snap.slot);
+    if (old.length) { this.dropped = Math.max(this.dropped, ...old.map((r) => r.slot!)); this.recs = this.recs.filter((r) => !old.includes(r)); this.writeJournal(); }
     this.checkStale(snap); this.checkTakeover(snap);
     const served = new Set(snap.targets.map((t) => t.key.toBase58())); // the set the snapshot was read for (setTargets may have changed this.targetSet since)
     const evals = snap.pfls.flatMap((p) => evaluatePortfolio(p, snap.markets, BigInt(snap.slot) + 1n, served)), { liqs, refs } = this.plan(snap, evals);

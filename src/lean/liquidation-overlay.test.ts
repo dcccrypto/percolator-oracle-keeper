@@ -120,10 +120,10 @@ test("journal: a file of the previous version (no landing slot, no side, no quan
   w.clk.at(w.clk.t0 + 2_000, () => { w.start(); first = false; }); await w.run(40_000); assert.equal(first, false);
   assert.equal(w.sent.filter((x) => x.victim === v.key).length, 1, "the journaled signature is the only one"); assert.equal(w.cnt.landRefused, 0); assert.ok(w.at(v2.key) !== null);
 });
-test("a read more than 512 slots behind an earlier one is refused (records it would need are gone): the tick fails loudly", async () => {
-  resetKeys(); const [s, m] = relayish(), P = taker(); add(s, ...longs(s, m, 1), P);
-  const w = await W(s, [P], { net: std({ lag: (q, ms) => (q === "read" && ms > 10_000 && ms < 30_000 ? 700 : 0) }) }).run(40_000);
-  const during = w.health.filter((h) => h.ms > 20_000 && h.ms < 30_000); assert.ok(during.length && during.every((h) => h.code === 2), JSON.stringify(during[0])); assert.ok(w.lines.some((x) => /slots behind an earlier read/.test(x))); assert.equal(w.health[w.health.length - 1].code, 0);
+test("a read from before a transaction of ours whose record is already dropped (512 slots later) is refused: the tick fails loudly", async () => {
+  resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n); add(s, ...longs(s, m, 1), P); move(s, m.key, -650n);
+  const w = await W(s, [P], { net: std({ lag: (q, ms) => (q === "read" && ms > 215_000 && ms < 235_000 ? 600 : 0) }) }).run(250_000); assert.equal(w.served.length, 1);
+  const during = w.health.filter((h) => h.ms > 225_000 && h.ms < 234_000); assert.ok(during.length && during.every((h) => h.code === 2), JSON.stringify(during[0])); assert.ok(w.lines.some((x) => /whose record is gone/.test(x))); assert.ok(w.health[w.health.length - 1].reasons.every((r) => /^HOLDING/.test(r)), "and recovers");
 });
 test("a winding-down market: its bankrupt leg is not touched and the log says why", async () => {
   resetKeys(); const s = mkState([mkMarket(0)]), m = [...s.m.values()][0], v = shavedVictim(s, m, LONG, 1_000_000n); add(s, v, taker(4_000_000_000_000n)); m.status = STATUS.WINDDOWN;
