@@ -129,6 +129,14 @@ ensure_fast() {
   if [ -z "$PID_FAST" ] || ! kill -0 "$PID_FAST" 2>/dev/null; then [ -n "$PID_FAST" ] && say "fast path died: restarting"; start_fast; fi
 }
 LAST=""; LASTPROG=""; PROG=""
+# Restart on the files of the last full discovery: the relay markets are cranked within seconds, not after the 3-10 min discovery pass (soak 22 Dec: markets were
+# 1,400 slots old, past maxStaleness, after a keeper restart). The first discovery then reloads in place or restarts only if the programs changed.
+# LEAN_START_FROM_FILES=0 turns it off; on mainnet-beta it is off unless LEAN_START_FROM_FILES=1 is set on purpose.
+if [ "${LEAN_START_FROM_FILES:-$([ "$CLUSTER" = mainnet-beta ] && echo 0 || echo 1)}" = 1 ] && [ -s "$R/manifest.json" ] && grep -q '"cfg"' "$R/relay.json" 2>/dev/null; then
+  LAST=$(cat "$R/relay.json" "$R/rc.json" 2>/dev/null | shasum | cut -c1-16); LASTPROG=$({ grep -h '"program"' "$R/relay.json" "$R/rc.json"; grep -h '"percolator"\|"dex"' "$R/manifest.json"; } 2>/dev/null | tr -d ' \n')
+  say "starting keepers from the files of the last discovery (set $LAST) before the first discovery pass"
+  start_keeper relay; grep -q '"cfg"' "$R/rc.json" 2>/dev/null && start_keeper rc
+fi
 while true; do
   ensure_fast   # the fast path runs beside the discover loop (started before the first, slow, pass)
   rotate "$SVC_DIR/logs/discover.log"
