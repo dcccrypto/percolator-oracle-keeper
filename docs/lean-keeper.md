@@ -149,8 +149,8 @@ margin; then the keeper closes it in mode 0, the market's buffer pays what is mi
 
 Counters in `crank`: `liqSent`, `liqFailedOnChain`, `liqUnjudged` (sent although no simulation ran on a bank as new as the plan) and `liqUnjudgedFailed`.
 
-The failed-sends alarm: on devnet 0.4 % of sends had trouble; in 500 hostile simulated worlds 19.6 % of liquidations failed on chain and 3 worlds raised the alarm; when the program refuses
-everything it comes after 14 s with 8 legs at risk. A failed transaction costs its fee and holds its victim about 13 s.
+The failed-sends alarm: in 500 hostile simulated worlds (`sim/calib.ts alarm 101 250`) 14.8 % of liquidations failed on chain and 1 world raised the alarm; when the program refuses
+everything it comes within a minute with 8 legs at risk. A failed transaction costs its fee and holds its victim about 13 s.
 
 What no alarm can show: every node equally behind with nothing in flight, and a leg opened and bankrupt between two portfolio discoveries. `LEAN_DISCOVER_MS` is therefore 10000 on mainnet
 with one scan of the dex (`LEAN_DISCOVERY=dex`), and 30000 with `legs` on the other clusters, which run on shared free endpoints; set `LEAN_DISCOVER_MS=10000 LEAN_DISCOVERY=dex` once devnet has a keyed one.
