@@ -5,7 +5,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import bs58 from "bs58";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
+const sigOf = (raw: Buffer) => bs58.encode(Transaction.from(raw).signature!);
 import { MktOff, parseMarket } from "./vendor/percolator-cli/lean/index.js";
 import { RELAY_CFG_SIZE, RELAY_VERSION, RERR, deriveRelayPda, deriveRelayRoot, holdSlots, parseRelayCfg } from "./vendor/companions/feedrelay.ts";
 import { RelayCranker, crankOrder } from "./relay.ts";
@@ -61,7 +63,8 @@ function chain(init: { cfg?: Parameters<typeof relayCfgBytes>[0]; mkt?: Paramete
     getSlot: async () => st.slot, getBlockTime: async () => 1_800_000_000,
     getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1e6 }),
     simulateTransaction: async () => ({ value: simErr === null ? { err: null, logs: simLogs } : { err: { InstructionError: [1, { Custom: Number(simErr) }] }, logs: ["Program log: refused"] } }),
-    sendRawTransaction: async (raw: Buffer) => { sent.push(raw); onSend?.(); return "sig1"; },
+    // a node answers with the transaction's own signature (tx.ts reports the signature it signed and tracks, not the reply text)
+    sendRawTransaction: async (raw: Buffer) => { sent.push(raw); onSend?.(); return sigOf(raw); },
     getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] }), getBlockHeight: async () => 1,
   };
   return { conn, st, sent, setSim: (c: string | null) => { simErr = c; }, setLogs: (l: string[]) => { simLogs = l; }, onSend: (f: () => void) => { onSend = f; } };
@@ -88,7 +91,7 @@ test("relay: price gap above the threshold -> ONE tx [mock_pyth write, relay Cra
   assert.deepEqual([...crank.data], [3], "Crank is op 3");
   assert.deepEqual(crank.keys.map((k) => k.pubkey.toBase58()), [CFG, MKT, SRC, PDA, PERC, ROOT].map((k) => k.toBase58()));
   assert.equal(rc.stats.cranks, 1);
-  assert.ok(lines.some((l) => /^CRANKED RELAY RLY crank \[price gap 50 bps\]/.test(l) && /crankCount 1/.test(l) && /\| sig1$/.test(l)), lines.join("\n"));
+  assert.ok(lines.some((l) => /^CRANKED RELAY RLY crank \[price gap 50 bps\]/.test(l) && /crankCount 1/.test(l) && new RegExp(`\\| ${sigOf(c.sent[0])}$`).test(l)), lines.join("\n"));
 });
 
 test("relay: nothing due (price within the threshold, fresh oracle, no open interest) -> no transaction", async () => {
@@ -345,4 +348,20 @@ test("relay: due markets are cranked up to `concurrency` at a time (several mark
   assert.equal(await rc.safeTick(), true);
   assert.equal(peak, 3, "three at a time");
   assert.equal(c.sent.length, 9, "all nine cranked");
+});
+
+test("relay health: a tick that is slow (running, no error) is code 1 'slow', a stalled loop with no tick running is code 2, 3 errors in a row is code 2", async () => {
+  const c = chain({ mkt: { lastOracleSlot: 1090n } });
+  const { rc } = cranker(c, {}, 100);
+  const now = (rc as any).now as () => number;
+  rc.stats.lastOkMs = now() - 90_000;                       // last completed tick 90 s ago, no error
+  rc.tickStartMs = now() - 85_000;                          // and a tick has been running for 85 s (paced RPC, many markets)
+  let h = rc.health(6000);
+  assert.equal(h.code, 1); assert.match(h.reasons[0], /tick slow: running 8\ds, last completed 9\ds ago/); assert.doesNotMatch(h.reasons[0], /failing/);
+  rc.tickStartMs = now() - 400_000;                          // running for 400 s (> 3x the 60 s limit): stuck
+  h = rc.health(6000); assert.equal(h.code, 2); assert.match(h.reasons[0], /no tick completed for/);
+  rc.tickStartMs = null;                                     // nothing running and nothing completed for 90 s
+  h = rc.health(6000); assert.equal(h.code, 2);
+  rc.stats.lastOkMs = now(); rc.stats.consecutiveErrors = 3;
+  h = rc.health(6000); assert.equal(h.code, 2); assert.match(h.reasons[0], /ticks failing \(3 in a row\)/);
 });

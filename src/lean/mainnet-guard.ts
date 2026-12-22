@@ -23,10 +23,13 @@ export function unsetPaths(o: unknown, path = ""): string[] {
   if (o && typeof o === "object") return Object.entries(o).flatMap(([k, v]) => unsetPaths(v, path ? `${path}.${k}` : k));
   return isUnsetValue(o) ? [path] : [];
 }
-/** every path whose key or string value names a mock price mode */
+/** an account address, or its upper-cased form (discovery writes both: 32-44 alphanumerics): anyone can grind one that contains any short substring, so it is never evidence of a mock mode */
+const ADDRESS_TOKEN = /[A-Za-z0-9]{32,44}/g;
+const namesMock = (t: string): boolean => /mock/i.test(t.replace(ADDRESS_TOKEN, ""));
+/** every path whose key or string value names a mock price mode (account addresses inside a key or value are ignored: a market launcher chooses its own addresses) */
 export function mockPaths(o: unknown, path = ""): string[] {
-  if (o && typeof o === "object") return Object.entries(o).flatMap(([k, v]) => (/mock/i.test(k) ? [path ? `${path}.${k}` : k] : mockPaths(v, path ? `${path}.${k}` : k)));
-  return typeof o === "string" && /mock/i.test(o) ? [path] : [];
+  if (o && typeof o === "object") return Object.entries(o).flatMap(([k, v]) => (namesMock(k) ? [path ? `${path}.${k}` : k] : mockPaths(v, path ? `${path}.${k}` : k)));
+  return typeof o === "string" && namesMock(o) ? [path] : [];
 }
 
 /** `mainnet-beta` is the stack manifests' / Solana's name, `mainnet` the keeper's: both mean mainnet */

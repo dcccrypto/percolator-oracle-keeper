@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createPacer, limiterKey } from "./rpc-pacer.ts";
+import { createPacer, limiterKey, parseHostScale } from "./rpc-pacer.ts";
 
 function harness(opts: Parameters<typeof createPacer>[1] = {}, reply: (m: string) => Response = () => new Response("{}", { status: 200 })) {
   let t = 1_000_000;
@@ -82,4 +82,18 @@ it("a transient 429 is retried below the failover (jittered backoff) and the cal
   const t1 = x.clock();
   await x.call("getSlot");
   assert.ok(x.clock() - t1 >= 1_000, "after the budget is spent the method is held for the Retry-After");
+});
+
+describe("rpc pacer: keyed host scale", () => {
+  it("hostScale raises the caps of one keyed host only; parseHostScale ignores junk", async () => {
+    assert.deepEqual(parseHostScale("devnet.helius-rpc.com=4, x=0, y=99, =3, z=abc, w"), { "devnet.helius-rpc.com": 4 });
+    assert.deepEqual(parseHostScale(undefined), {});
+    const h = harness({ hostScale: { "keyed.example": 4 } });
+    const t0 = h.clock();
+    for (let i = 0; i < 24; i++) await h.call("getSignatureStatuses", "https://keyed.example/?k=1"); // 10 x 0.6 = 6, x4 = 24 in one window
+    assert.equal(h.clock() - t0, 0);
+    const t1 = h.clock();
+    for (let i = 0; i < 7; i++) await h.call("getSignatureStatuses", "https://api.devnet.solana.com"); // free host stays at 6 per window: the 7th waits
+    assert.ok(h.clock() - t1 > 0);
+  });
 });

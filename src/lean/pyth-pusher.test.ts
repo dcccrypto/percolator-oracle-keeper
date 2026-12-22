@@ -242,13 +242,51 @@ test("a failing feed keeps the ON-CHAIN age it has (not just absent)", async () 
   assert.match(r.feedErrors.WIF!, /403/);
 });
 
-test("every feed parked (second cycle, inside the window) throws 'every feed failed'; a 404 is per-feed like a 403", async () => {
-  const h = r2Harness((l) => { throw new Error("hermes: HTTP 404"); });
+test("nothing is parked when EVERY probe fails (bad key / Hermes-wide 404): the next healthy cycle posts again at once (council r1b MED 1)", async () => {
+  let down = true;
+  const h = r2Harness(() => { if (down) throw new Error("hermes: HTTP 404"); });
   let t = 2_000_000;
   const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
   await assert.rejects(p.pushOnce(), /every feed failed/);
-  assert.equal(h.calls.length, 1 + h.feeds.length, "404 on the batch blames per feed: batch + one probe each (a 404 treated as transient would stop after 1)");
+  assert.equal(h.calls.length, 1 + h.feeds.length, "404 on the batch is per-feed-shaped: batch + one probe each");
   h.calls.length = 0; t += 20_000;
   await assert.rejects(p.pushOnce(), /every feed failed/);
-  assert.equal(h.calls.length, 0, "all parked: no request at all inside the window");
+  assert.equal(h.calls.length, 1 + h.feeds.length, "nobody was parked: the next cycle asks again");
+  down = false; h.calls.length = 0; t += 20_000;
+  const r = await p.pushOnce();
+  assert.equal(h.calls.length, 1, "Hermes is healthy again: ONE batch for all feeds, one cycle after the outage");
+  assert.deepEqual(h.calls[0]!.sort(), h.feeds.map((f) => f.feedId).sort());
+  assert.deepEqual(r.feedErrors, {});
+});
+
+test("a feed is parked only when another feed was served in the same cycle", async () => {
+  const h = r2Harness((l) => { if (l.includes(WIFID)) throw new Error("hermes: HTTP 403"); });
+  let t = 2_000_000;
+  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
+  await p.pushOnce();
+  h.calls.length = 0; t += 20_000;
+  const r = await p.pushOnce();
+  assert.equal(h.calls.length, 1);
+  assert.ok(!h.calls[0]!.includes(WIFID), "WIF is parked: the others were served beside it");
+  assert.match(r.feedErrors.WIF!, /403/);
+});
+
+test("an upper-case feed id in the manifest still matches Hermes' lower-case id (council r1b LOW 5)", async () => {
+  const h = r2Harness(() => {});
+  const feeds = h.feeds.map((f) => f.name === "BTC" ? { ...f, feedId: f.feedId.toUpperCase() } : f);
+  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds, hermesFetch: h.hermesFetch, now: () => 2_000_000 });
+  const r = await p.pushOnce();
+  assert.ok(!r.skipped.includes("BTC"), "BTC has a newer Hermes price than the chain (none): it must be due, not silently skipped");
+  assert.equal(r.ageSec.BTC, 1000, "now 2000 s minus Hermes publishTime 1000 s");
+});
+
+test("dry-run switch: a dry pusher signs and sends nothing (council keeper-stack-r1 note 5)", async () => {
+  const good = derivePythPriceFeedAccount(0, BTC).toBase58(), lines: string[] = [];
+  const boom = () => { throw new Error("a dry pusher touched the chain"); };
+  const conn = { getLatestBlockhash: boom, sendRawTransaction: boom, getSignatureStatuses: boom } as never;
+  const p = new PythPusher({ conn, payer: Keypair.generate(), feeds: [{ name: "BTC", feedId: BTC, pda: good }], dry: true, log: (l) => lines.push(l) });
+  assert.equal(await (p as unknown as { send(i: TransactionInstruction[]): Promise<string> }).send([]), "dry-run");
+  assert.match(lines.join("\n"), /DRY would send/);
+  const live = new PythPusher({ conn, payer: Keypair.generate(), feeds: [{ name: "BTC", feedId: BTC, pda: good }] });
+  await assert.rejects(() => (live as unknown as { send(i: TransactionInstruction[]): Promise<string> }).send([]), /touched the chain/);
 });

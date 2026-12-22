@@ -25,6 +25,8 @@ export interface PusherOpts {
   /** bad-feed memory; pass the same object to a rebuilt pusher (RPC failover) to keep it */
   memory?: PusherMemory;
   log?: (l: string) => void; sleep?: (ms: number) => Promise<void>; now?: () => number; confirmTimeoutMs?: number;
+  /** the shared dry-run switch is on (src/dry-run-switch.ts): every post is planned and logged, nothing is signed or sent */
+  dry?: boolean;
 }
 export interface PushResult { posted: string[]; skipped: string[]; ageSec: Record<string, number>; txs: number; feedErrors: Record<string, string> }
 
@@ -82,7 +84,7 @@ export class PythPusher {
    * failed per-feed is left out of the batch for badFeedRetryMs (default 5 min), then asked for again with the batch (it is
    * cleared when the batch succeeds, probed again when it fails). Anything else (429, 5xx, timeout, network) is "Hermes
    * unavailable this cycle": no feed is blamed, the cycle throws on a batch failure and retries next cycle; a probe that
-   * hits it only drops that feed from this cycle. All feeds bad: throws.
+   * hits it only drops that feed from this cycle. A feed is parked only when another feed was served in the same cycle; if every probe fails, nobody is parked and the cycle throws (next cycle asks again).
    */
   private async fetchFeeds(nowMs: number): Promise<{ hermes: Awaited<ReturnType<typeof fetchHermesLatest>>; feedErrors: Record<string, string>; live: PusherFeed[] }> {
     const fetchH = this.o.hermesFetch ?? fetchHermesLatest, retry = this.o.badFeedRetryMs ?? 300_000, o = this.hermesOpts();
@@ -101,16 +103,20 @@ export class PythPusher {
     } catch (e) {
       if (!perFeed(e)) throw e; // 429 / 5xx / timeout / network: Hermes unavailable this cycle, nobody is blamed
       this.log(`pyth pusher: batched request failed (${short(e)}); probing feeds one by one`);
-      const rs = await Promise.all(live.map(async (f): Promise<"ok" | "bad" | "unknown"> => {
-        try { await fetchH([f.feedId], o); return "ok"; } catch (pe) {
-          if (perFeed(pe)) { markBad(f, short(pe)); return "bad"; }
-          feedErrors[f.name] = `unavailable this cycle: ${short(pe)}`; return "unknown";
-        }
+      const rs = await Promise.all(live.map(async (f): Promise<{ r: "ok" | "bad" | "unknown"; m: string }> => {
+        try { await fetchH([f.feedId], o); return { r: "ok", m: "" }; } catch (pe) { return { r: perFeed(pe) ? "bad" : "unknown", m: short(pe) }; }
       }));
-      const ok = live.filter((_, i) => rs[i] === "ok");
-      for (const f of ok) { this.badSince.delete(f.name); this.lastErr.delete(f.name); }
+      const ok = live.filter((_, i) => rs[i]!.r === "ok");
+      // A feed is parked only if some OTHER feed was served in the same cycle: that is what shows the error is about the feed and not
+      // about Hermes or our key (a bad key / outage answers 401/403/404 for everything, and parking everything would stop the posts for the whole window).
+      live.forEach((f, i) => {
+        const x = rs[i]!;
+        if (x.r === "ok") { this.badSince.delete(f.name); this.lastErr.delete(f.name); }
+        else if (x.r === "bad" && ok.length) markBad(f, x.m);
+        else feedErrors[f.name] = x.r === "bad" ? x.m : `unavailable this cycle: ${x.m}`;
+      });
       if (!ok.length) {
-        if (rs.includes("unknown")) throw new Error(`pyth pusher: hermes unavailable, no feed usable this cycle: ${JSON.stringify(feedErrors)}`);
+        if (rs.some((x) => x.r === "unknown")) throw new Error(`pyth pusher: hermes unavailable, no feed usable this cycle: ${JSON.stringify(feedErrors)}`);
         throw new Error(`pyth pusher: every feed failed: ${JSON.stringify(feedErrors)}`);
       }
       return { hermes: await tryBatch(ok), feedErrors, live: ok };
@@ -121,7 +127,7 @@ export class PythPusher {
     const { conn, payer } = this.o, now = this.o.now ?? Date.now;
     const { hermes, feedErrors, live } = await this.fetchFeeds(now());
     const hp: Record<string, bigint> = {};
-    for (const f of live) { const u = hermes.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "")); if (u) hp[f.name] = u.publishTime; }
+    for (const f of live) { const u = hermes.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "").toLowerCase()); if (u) hp[f.name] = u.publishTime; }
     const chain = await this.chainPublishTimes();
     const need = feedsNeedingUpdate(live, hp, chain);
     const skipped = live.filter((f) => !need.includes(f)).map((f) => f.name);
@@ -143,6 +149,7 @@ export class PythPusher {
   }
 
   private async send(ixs: TransactionInstruction[]): Promise<string> {
+    if (this.o.dry) { this.o.log?.(`DRY would send a ${ixs.length}-instruction pyth transaction (dry-run switch on: nothing is signed or sent)`); return "dry-run"; }
     const { conn, payer } = this.o, sleep = this.o.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
     const bh = await conn.getLatestBlockhash("confirmed");
     const tx = new Transaction({ feePayer: payer.publicKey, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight }).add(...ixs);

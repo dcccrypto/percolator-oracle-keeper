@@ -7,6 +7,7 @@
  *   LEAN_RPC_FALLBACKS      comma list of fallback endpoints, `off` = none; default none for local, the public endpoint for devnet
  *   LEAN_RPC_PACE           1|0: per-method client-side pacing under the failover (default 1 on devnet/mainnet, 0 local); see rpc-pacer.ts
  *   LEAN_RPC_KEEPALIVE / LEAN_RPC_SOCKETS  1|0 and max sockets per host (default 1 / 3): a long keep-alive pool for public https endpoints
+ *   LEAN_RPC_HOST_SCALE     "host=factor,..." multiplies the published free-tier limits for a keyed provider host (default none), see rpc-pacer.ts hostScale
  *   LEAN_RPC_SHARE          fraction of the free-tier per-method limit this keeper may use (default 0.6; other processes share the IP)
  *   LEAN_LOCAL_GENESIS      local only: expected genesis hash of the simnet (default: read from the primary at boot)
  */
@@ -14,14 +15,18 @@ import { Connection } from "@solana/web3.js";
 import { GENESIS_HASH, RpcFailover, isTransientRpcError, parseFallbackUrls, redactUrl, registerRpcFailover, type FetchLike } from "../rpc-failover.ts";
 import type { LeanCluster } from "./config.ts";
 import { assertMainnetRpcUrl } from "./mainnet-guard.ts";
-import { createPacer, type Pacer } from "./rpc-pacer.ts";
+import { createPacer, parseHostScale, type Pacer } from "./rpc-pacer.ts";
 import { createKeepAliveFetch, type KeepAliveStats } from "./keepalive-fetch.ts";
 
 const LOOPBACK = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/;
 
 async function rawGenesis(url: string, base: FetchLike): Promise<string> {
   const r = await base(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getGenesisHash" }) });
-  const j: any = await r.json();
+  // a 429 / 5xx answer (often a plain-text body) is an HTTP error the boot retry can classify, not a JSON parse failure that kills the process
+  const status = typeof (r as { status?: unknown }).status === "number" ? (r as { status: number }).status : 200;
+  let j: any = null;
+  try { j = await r.json(); } catch { j = null; }
+  if (status >= 400 || j === null) throw new Error(`getGenesisHash: HTTP ${status}${j === null ? " (no JSON answer)" : ""}`);
   if (typeof j?.result !== "string") throw new Error("getGenesisHash: no result");
   return j.result;
 }
@@ -35,14 +40,14 @@ export async function buildLeanRpc(a: {
   const ka = !a.base && a.cluster !== "local" && (a.env.LEAN_RPC_KEEPALIVE ?? "1").trim() !== "0" ? createKeepAliveFetch({ maxSockets: Number(a.env.LEAN_RPC_SOCKETS ?? 3) }) : null;
   const raw: FetchLike = a.base ?? ka?.fetch ?? ((i, init) => fetch(i, init));
   const paceOn = (a.env.LEAN_RPC_PACE ?? (a.cluster === "local" ? "0" : "1")).trim() !== "0";
-  const pacer = paceOn ? createPacer(raw, { ...(a.env.LEAN_RPC_SHARE ? { share: Number(a.env.LEAN_RPC_SHARE) } : {}), log: a.log }) : null;
+  const pacer = paceOn ? createPacer(raw, { ...(a.env.LEAN_RPC_SHARE ? { share: Number(a.env.LEAN_RPC_SHARE) } : {}), hostScale: parseHostScale(a.env.LEAN_RPC_HOST_SCALE), log: a.log }) : null;
   const base: FetchLike = pacer?.fetch ?? raw;
   const dflt = a.cluster === "devnet" ? ["https://api.devnet.solana.com", "https://devnet.rpcpool.com"] : [];
   const fallbacks = parseFallbackUrls(a.env.LEAN_RPC_FALLBACKS, dflt).filter((u) => u !== a.primary);
   // mainnet: every endpoint is https (plain http only to loopback): a keyed url over http leaks its key, and a man in the middle could lie about the genesis
   if (a.cluster === "mainnet") { assertMainnetRpcUrl(a.primary, "LEAN_RPC_URL"); fallbacks.forEach((u, i) => assertMainnetRpcUrl(u, `LEAN_RPC_FALLBACKS entry ${i + 1}`)); }
   if (a.cluster === "local" && !LOOPBACK.test(a.primary)) throw new Error("LEAN_CLUSTER=local needs a loopback LEAN_RPC_URL");
-  const genesis = a.cluster === "local" ? (a.env.LEAN_LOCAL_GENESIS?.trim() || await rawGenesis(a.primary, raw)) : GENESIS_HASH[a.cluster];
+  const genesis = a.cluster === "local" ? (a.env.LEAN_LOCAL_GENESIS?.trim() || await retryTransient(() => rawGenesis(a.primary, raw), { log: a.log, what: "local genesis read" })) : GENESIS_HASH[a.cluster];
   if (a.cluster === "local" && (genesis === GENESIS_HASH.devnet || genesis === GENESIS_HASH.mainnet)) throw new Error("LEAN_CLUSTER=local but the RPC is devnet/mainnet (genesis hash)");
   let failover: RpcFailover | null = null;
   // devnet/mainnet always get the failover wrapper, even with one endpoint: it carries the transient-429 handling and the sole-endpoint
