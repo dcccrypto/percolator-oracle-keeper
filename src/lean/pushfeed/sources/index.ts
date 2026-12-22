@@ -6,6 +6,7 @@ import { fixed } from "./fixed.ts";
 import { jupiterV3 } from "./jupiter.ts";
 import { poolSource } from "./pool.ts";
 import { pythHermes } from "./pyth-hermes.ts";
+import type { SourceCache } from "./cache.ts";
 import type { Fetcher, RawQuote, Req, SourceCtx } from "./types.ts";
 
 export type Kind = SourceSpec["kind"];
@@ -14,6 +15,8 @@ const FETCHERS: Record<Kind, Fetcher<any>> = { "pyth-hermes": pythHermes, "jupit
 export const DEFAULT_MIN_INTERVAL_MS: Record<Kind, number> = { "pyth-hermes": 1_000, "jupiter-v3": 4_000, coingecko: 10_000, pool: 3_000, fixed: 0 };
 
 export const RATE_LIMIT_BACKOFF_MS = 10_000;
+/** the kinds that call a keyless HTTP API shared by every pusher on the host: they go through the file cache when one is configured (pool reads keep per-process TWAP samples; fixed is local) */
+export const SHARED_CACHE_KINDS: ReadonlySet<Kind> = new Set<Kind>(["pyth-hermes", "jupiter-v3", "coingecko"]);
 export interface KindStatus { ok: boolean; err?: string; requests: number }
 export interface HubResult { obs: Map<string, Obs[]>; kinds: Map<Kind, KindStatus> }
 
@@ -21,7 +24,27 @@ export class SourceHub {
   private cache = new Map<Kind, { atMs: number; ids: string; results: Map<string, RawQuote | Error> }>();
   /** after an HTTP 429 a kind is left alone for this long (quotes already read keep ageing and are dropped at their maxAgeSec) */
   private backoffUntil = new Map<Kind, number>();
-  constructor(private ctx: SourceCtx, private minIntervalMs: Record<Kind, number> = DEFAULT_MIN_INTERVAL_MS, private kindTimeoutMs = 8_000) {}
+  /** `fileCache` (opt-in, PFP_SOURCE_CACHE_DIR): a per-host cache shared with the other pusher processes; unset = every process fetches on its own */
+  constructor(private ctx: SourceCtx, private minIntervalMs: Record<Kind, number> = DEFAULT_MIN_INTERVAL_MS, private kindTimeoutMs = 8_000, private fileCache?: SourceCache) {}
+
+  /** Through the shared cache: sources with a usable entry are not fetched; the rest go out in ONE call per kind and every result (error too) is stored. */
+  private async fetchShared(kind: Kind, reqs: Req[]): Promise<Map<string, RawQuote | Error>> {
+    const fc = this.fileCache!, out = new Map<string, RawQuote | Error>(), stale: Req[] = [];
+    for (const r of reqs) { const hit = fc.lookup(r.id, this.minIntervalMs[kind], this.ctx.nowMs()); if (hit) out.set(r.id, hit); else stale.push(r); }
+    if (!stale.length) return out;
+    let got: Map<string, RawQuote | Error>, thrown: Error | undefined;
+    try { got = await FETCHERS[kind](stale, this.ctx); }
+    catch (e) { thrown = e instanceof Error ? e : new Error(String(e)); got = new Map(stale.map((r) => [r.id, thrown!])); }
+    const t = this.ctx.nowMs();
+    for (const r of stale) {
+      const v = got.get(r.id) ?? new Error("no result");
+      fc.store(r.id, v, t);
+      // a rate-limited source keeps serving its last good quote (it ages out by itself), like the in-process path
+      out.set(r.id, v instanceof Error && /HTTP 429/.test(v.message) ? fc.lookup(r.id, this.minIntervalMs[kind], t) ?? v : v);
+    }
+    if (thrown && stale.length === reqs.length) throw thrown;
+    return out;
+  }
 
   async fetch(policies: Policy[]): Promise<HubResult> {
     const byKind = new Map<Kind, Map<string, Req>>();
@@ -35,7 +58,17 @@ export class SourceHub {
       const c = this.cache.get(kind);
       let got: Map<string, RawQuote | Error>;
       const backoff = (this.backoffUntil.get(kind) ?? 0) > now;
-      if (c && c.ids === ids && (now - c.atMs < this.minIntervalMs[kind] || backoff)) got = c.results;
+      if (this.fileCache && SHARED_CACHE_KINDS.has(kind)) {
+        // the file cache carries the pacing and the 429 back-off for the whole host, so the in-process copies are bypassed
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          got = await Promise.race([
+            this.fetchShared(kind, reqs),
+            new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(`${kind}: timed out`)), this.kindTimeoutMs); }),
+          ]);
+        } catch (e) { const err = e instanceof Error ? e : new Error(String(e)); got = new Map(reqs.map((r) => [r.id, err])); }
+        finally { clearTimeout(timer); }
+      } else if (c && c.ids === ids && (now - c.atMs < this.minIntervalMs[kind] || backoff)) got = c.results;
       else if (backoff) got = new Map(reqs.map((r) => [r.id, new Error(`${kind}: backing off after HTTP 429`)]));
       else {
         try {

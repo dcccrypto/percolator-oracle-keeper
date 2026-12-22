@@ -16,10 +16,13 @@ import type { HubResult } from "./sources/index.ts";
 import { computeValue, isDue, type LastPost, type SkipReason } from "./value.ts";
 
 export const LAMPORTS_PER_SOL = 1_000_000_000;
+/** a blockhash is valid ~150 slots (~60 s): while the fetch is failing / backing off, one fetched less than this ago is reused so a Post still goes out */
+export const BLOCKHASH_REUSE_MS = 40_000;
+export const BLOCKHASH_BACKOFF_BASE_MS = 2_000, BLOCKHASH_BACKOFF_MAX_MS = 30_000;
 export interface Hub { fetch(policies: LoadedPolicy["policy"][]): Promise<HubResult> }
 export interface PusherOpts {
   conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; hub: Hub; live: boolean; log: Log;
-  tickMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>;
+  tickMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
   healthFile?: string; archiveDir?: string; lut?: AddressLookupTableAccount | null;
   lowBalanceLamports?: number; balanceEveryMs?: number; landWaitMs?: number; maxEntries?: number; logRepeatMs?: number;
 }
@@ -40,6 +43,8 @@ export class PushFeedPusher {
   private lastBalanceMs = -Infinity;
   private kindState = new Map<string, boolean>();
   private stopped = false;
+  private bh: { v: { blockhash: string; lastValidBlockHeight: number }; atMs: number } | null = null;
+  private bhFails = 0; private bhRetryAt = 0;
   constructor(private o: PusherOpts) {
     this.h = {
       startedAt: new Date((o.now ?? Date.now)()).toISOString(), at: "", pusher: o.payer.publicKey.toBase58(), keyIdx: null, dryRun: !o.live, tickMs: o.tickMs ?? 2_000, ticks: 0,
@@ -49,6 +54,27 @@ export class PushFeedPusher {
   }
   private now() { return (this.o.now ?? Date.now)(); }
   private sleep(ms: number) { return (this.o.sleep ?? ((m: number) => new Promise<void>((r) => setTimeout(r, m))))(ms); }
+  /**
+   * Latest blockhash. A failed fetch (the free RPC rate-limits it) starts a back-off (2 s, 4 s ... 30 s, +0..25 % jitter): no call is made until it ends, instead of one more call per tick.
+   * Meanwhile a blockhash fetched < BLOCKHASH_REUSE_MS ago is reused (the Post is built and sent as usual); without one the tick fails fast with a clear error.
+   */
+  private async blockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
+    const t = this.now(), recent = this.bh && t - this.bh.atMs < BLOCKHASH_REUSE_MS ? this.bh.v : null;
+    if (this.bhFails > 0 && t < this.bhRetryAt) {
+      if (recent) return recent;
+      throw new Error(`blockhash fetch backing off after ${this.bhFails} failure(s), next try in ${Math.ceil((this.bhRetryAt - t) / 1000)}s`);
+    }
+    try {
+      const v = await this.o.conn.getLatestBlockhash("confirmed");
+      this.bh = { v, atMs: this.now() }; this.bhFails = 0;
+      return v;
+    } catch (e) {
+      this.bhFails++;
+      this.bhRetryAt = this.now() + Math.round(Math.min(BLOCKHASH_BACKOFF_BASE_MS * 2 ** (this.bhFails - 1), BLOCKHASH_BACKOFF_MAX_MS) * (1 + 0.25 * (this.o.random ?? Math.random)()));
+      if (recent) return recent;
+      throw e;
+    }
+  }
   /** log on change, and again at most every logRepeatMs while the same condition holds */
   private logOnce(key: string, line: string) {
     const t = this.now(), prev = this.lastLog.get(key);
@@ -157,7 +183,7 @@ export class PushFeedPusher {
     const c: Ctx = { prog: this.o.programId, pusher: payer.publicKey, set: this.o.set, keyIdx: idx };
     const batches = entries.length ? planBatches(entries, (b) => minPostSize(c, b, this.o.lut), Math.min(this.o.maxEntries ?? BATCH_MAX, BATCH_MAX)) : [];
     if (batches.length) {
-      const bh = this.o.live ? await conn.getLatestBlockhash("confirmed") : { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0 };
+      const bh = this.o.live ? await this.blockhash() : { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0 };
       for (const b of batches) {
         const doc: BatchDoc = { v: 1, pusher: payer.publicKey.toBase58(), tickSec: nowSec, markets: b.map((e) => obsByMarket.get(e.market)!) };
         const digest = digestOf(doc);

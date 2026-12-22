@@ -11,6 +11,7 @@ import { makeMasker, pfp } from "./lean/pushfeed/log.ts";
 import { loadPolicyDir } from "./lean/pushfeed/policy.ts";
 import { PushFeedPusher, LAMPORTS_PER_SOL } from "./lean/pushfeed/pusher.ts";
 import { PoolReader, SourceHub } from "./lean/pushfeed/sources/index.ts";
+import { SourceCache } from "./lean/pushfeed/sources/cache.ts";
 import { makeConnectionFactory, retryTransient } from "./lean/pushfeed/rpcfetch.ts";
 
 const { mask, addSecret } = makeMasker();
@@ -34,7 +35,7 @@ async function main() {
   if (needPool && !cfg.poolRpcUrl) throw new Error("a policy has a pool source: PFP_POOL_RPC_URL (a read-only RPC for the pool accounts' cluster) is required");
   // the pool reader only ever calls getMultipleAccountsInfo: it cannot send
   const pool = cfg.poolRpcUrl ? new PoolReader(makeConnectionFactory({ share: cfg.rpcShare, log })(cfg.poolRpcUrl)) : undefined;
-  const hub = new SourceHub({ fetchFn: fetch, nowMs: Date.now, timeoutMs: 4_000, hermes: cfg.hermes, jupiter: cfg.jupiter, coingecko: cfg.coingecko, ...(pool ? { pool } : {}), allowFixed: cfg.allowFixed });
+  const hub = new SourceHub({ fetchFn: fetch, nowMs: Date.now, timeoutMs: 4_000, hermes: cfg.hermes, jupiter: cfg.jupiter, coingecko: cfg.coingecko, ...(pool ? { pool } : {}), allowFixed: cfg.allowFixed }, undefined, undefined, cfg.sourceCacheDir ? new SourceCache(cfg.sourceCacheDir, log) : undefined);
 
   const pusher = new PushFeedPusher({
     conn: ring, programId, set, payer, policies, hub, live: cfg.live, log, tickMs: cfg.tickMs, landWaitMs: cfg.landWaitMs,
