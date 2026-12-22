@@ -52,7 +52,7 @@ export interface LeanKeeperConfig {
   markets: LeanMarketCfg[];
   /** takeover portfolios (mode 1) named by the manifest or LIQ_PORTFOLIO* env */
   takeoverPortfolios: PublicKey[];
-  /** takeover portfolio (base58) -> the side it takes over (LIQ_PORTFOLIO[S]_LONG / _SHORT); a portfolio not listed has no role and is locked to the side it holds */
+  /** takeover portfolio (base58) -> the side it takes over (LIQ_PORTFOLIO[S]_LONG / _SHORT); a portfolio not listed has no role (it serves either side where the program accepts it, after the tagged ones) */
   takeoverSides: Map<string, "long" | "short">;
   /** our own portfolios whose winning legs are refreshed (prize / LP portfolios) */
   ownPortfolios: string[];
@@ -132,7 +132,7 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
   // SIDES (keeper-takeover-1222): Liquidate mode 1 credits the VICTIM's side to the takeover portfolio, and the program refuses a portfolio that holds the opposite side on that market
   // (TradeAndLiqOps.lean:324), so one pool shared by both sides ends up holding one side only and the other side is starved. LIQ_PORTFOLIO_LONG / LIQ_PORTFOLIOS_LONG name portfolios that only
   // take over LONG legs (they hold longs), LIQ_PORTFOLIO_SHORT / LIQ_PORTFOLIOS_SHORT only SHORT legs (manifest liquidator.portfolios.long / .short likewise, when no LIQ_PORTFOLIO* env is set).
-  // A portfolio named plainly (LIQ_PORTFOLIO, LIQ_PORTFOLIOS, manifest shared) has no role: the liquidator locks it to the side it already holds.
+  // A portfolio named plainly (LIQ_PORTFOLIO, LIQ_PORTFOLIOS, manifest shared) has no role: it serves either side wherever the program accepts it (not the opposite side on a market it holds), after the tagged ones.
   const csv = (x: string | undefined) => (x ?? "").split(",").map((t) => t.trim()).filter(Boolean);
   const nonEmpty = (x: string | undefined): x is string => !!x && x.trim() !== "";
   const liqList = csv(env.LIQ_PORTFOLIOS);

@@ -195,30 +195,33 @@ test("(4) restart: a keeper that has just started knows a held slice from the ch
   assert.match(t.l.health(2_000).reasons.join("|"), /HOLDING 1/);
 });
 
-test("(5) an untagged portfolio is locked to the side it holds, on every market (it would otherwise end up with both sides and serve neither)", async () => {
-  const lv = vLong(M2), a = takeoverPfl();
+test("(5) an untagged portfolio that holds a short on BTC still serves a long on ANOTHER market (the program only refuses the opposite side on the same market); the long on BTC itself is reported as an exhausted pool", async () => {
+  const lm2 = vLong(M2), lbtc = vLong(BTC), a = takeoverPfl();
   const ah = holding(a, vShort(BTC, 6));
   const t = make({ takeover: [a.key] });
-  t.world([lv], [ah]);
+  const names = nm([lm2, "longM2"], [lbtc, "longBTC"], [ah, "A"]);
+  t.world([lm2, lbtc], [ah]);
   await t.tick();
-  assert.deepEqual(takeovers(t.sent), [], log(t, /LIQUID|UNSERVED|FAILED/));
-  assert.match(log(t, /UNSERVED/), /locked to short|holds short/i);
+  assert.deepEqual(did(t.sent, names), ["longM2 -> A"], log(t, /LIQUID|UNSERVED|FAILED/));
+  assert.equal(t.l.stats.unserved, 1);
+  assert.match(log(t, /UNSERVED/), /no long takeover portfolio can take this .* leg \(the long pool is exhausted/);
 });
 
-test("(6) crash between sign and landing: the restored journal keeps an untagged portfolio out of the opposite side's hands until the first takeover settles", async () => {
+test("(6) crash between sign and landing: after a restart from the journal the signed slice still blocks a second slice into the same portfolio and market, and its bytes are re-sent unchanged", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tk-")), journal = path.join(dir, "inflight.json");
-  const s = vShort(BTC, 6), lv = vLong(M2), b = takeoverPfl();
+  const s1 = vShort(BTC, 6), s2 = vShort(BTC, 6), b = takeoverPfl();
   const t1 = make({ takeover: [b.key], journal, statusThrows: true });
-  t1.world([s], [b]);
+  t1.world([s1], [b]);
   await t1.tick();
   assert.equal(takeovers(t1.sent).length, 1, log(t1, /LIQUID|UNSERVED|FAILED|FLIGHT/));
   assert.ok(fs.existsSync(journal) && JSON.parse(fs.readFileSync(journal, "utf8")).entries.some((e: any) => e.liqPfl === b.key), "the signed slice is journaled with its takeover portfolio");
   // process dies here. The new process: the chain does not show the slice yet (it may still land)
   const t2 = make({ takeover: [b.key], journal, statusThrows: true });
-  t2.world([lv], [b]);
+  t2.world([s2], [b]);
   await t2.tick();
-  // (the restored in-flight transaction is re-sent with its identical bytes: that one is the short's; nothing NEW is signed for the long)
-  assert.deepEqual(takeovers(t2.sent).filter(([v]) => v === lv.key), [], `the opposite side must wait: ${t2.lines.slice(-12).join(" // ").slice(0, 2500)}`);
+  // (the restored in-flight transaction is re-sent with its identical bytes: that one is the first short's; nothing NEW is signed for the second)
+  assert.deepEqual(takeovers(t2.sent).filter(([v]) => v === s2.key), [], `no second slice into B while the first may land: ${t2.lines.slice(-12).join(" // ").slice(0, 2500)}`);
+  assert.deepEqual(uniq(t2.sent).map((r) => Transaction.from(r).signature!.toString("base64")), uniq(t1.sent).map((r) => Transaction.from(r).signature!.toString("base64")), "only the journaled signature is on the wire");
   assert.match(log(t2, /restored 1 unsettled/), /restored 1/);
   fs.rmSync(dir, { recursive: true });
 });
@@ -250,6 +253,16 @@ test("(8) order of use: the portfolio tagged for the side first, then an untagge
   t2.world([lv2], [flat2, lockedLong]);
   await t2.tick();
   assert.deepEqual(did(t2.sent, nm([lv2, "long"], [flat2, "flat"], [lockedLong, "locked"])), ["long -> locked"], log(t2, /LIQUID|UNSERVED|FAILED/));
+  // an untagged portfolio that holds the OTHER side elsewhere is the last resort: a flat one is used first, and it is still used when it is the only one
+  const heldShort = holding(takeoverPfl(), vShort(M2, 6)), flat3 = takeoverPfl(), lv3 = vLong();
+  const t3 = make({ takeover: [heldShort.key, flat3.key] });
+  t3.world([lv3], [heldShort, flat3]);
+  await t3.tick();
+  assert.deepEqual(did(t3.sent, nm([lv3, "long"], [heldShort, "otherSide"], [flat3, "flat"])), ["long -> flat"], log(t3, /LIQUID|UNSERVED|FAILED/));
+  const lv4 = vLong(), heldShort4 = holding(takeoverPfl(), vShort(M2, 6)), t4 = make({ takeover: [heldShort4.key] });
+  t4.world([lv4], [heldShort4]);
+  await t4.tick();
+  assert.deepEqual(did(t4.sent, nm([lv4, "long"], [heldShort4, "otherSide"])), ["long -> otherSide"], "served when it is the only one: the program accepts it");
 });
 
 test("(9) a slice that landed in this process stays held for a minute even if the next read does not show it yet (lagging node); then the chain decides", async () => {

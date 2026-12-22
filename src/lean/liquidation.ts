@@ -38,7 +38,7 @@ export interface LeanLiquidatorOptions {
   /**
    * takeover portfolio (base58) -> the side it takes over. Liquidate mode 1 credits the VICTIM's side to the takeover portfolio and the program refuses one that holds the
    * opposite side on that market (TradeAndLiqOps.lean:324), so a pool shared by both sides fills up with one side and starves the other. A tagged portfolio only takes
-   * its side; an untagged one is locked to the side it holds (a flat one may take either, after the tagged and the locked ones). Unset = no tags.
+   * its side; an untagged one serves either side wherever the program accepts it, after the tagged ones (one-sided, then flat, then holding the other side elsewhere). Unset = no tags.
    */
   takeoverSides?: ReadonlyMap<string, "long" | "short">;
   ownPortfolios?: string[];
@@ -332,17 +332,12 @@ export class LeanLiquidator {
     let best: { pfl: PflState; plan: TakeoverSlicePlan; rank: number } | null = null, eligible = 0, structural = 0;
     for (const p of snap.liqPfls) {
       if (p.owner !== this.o.payer.publicKey.toBase58()) { probs.push(`${short(p.key)}: not owned by the liquidator key`); continue; }
-      // rank 0 = a portfolio tagged for this side, 1 = an untagged one already holding this side, 2 = an untagged flat (or mixed) one: the roles are used before the flexible ones
+      // rank 0 = a portfolio tagged for this side, 1 = an untagged one that holds only this side, 2 = an untagged flat one, 3 = an untagged one that holds the other side on some OTHER market
+      // (or both): the program only refuses the opposite side on the SAME market, so every rank may serve this leg; the order keeps the roles and the one-sided portfolios for later
       let rank = 0;
       const role = this.o.takeoverSides?.get(p.key);
       if (role) { if (role !== want) { probs.push(`${short(p.key)}: a ${role} takeover portfolio, this leg is ${want}`); continue; } }
-      else {
-        const held = this.legSide(p);
-        if (held === SIDE.LONG || held === SIDE.SHORT) { if (held !== e.side) { probs.push(`${short(p.key)}: locked to ${sideName(held)} (it holds ${sideName(held)} legs; it would hold both sides)`); continue; } rank = 1; } else rank = 2;
-        // a slice signed into this portfolio whose outcome is unknown (its side is not known after a restart): the portfolio waits for it, whatever the market
-        const pendingAny = [...this.inflight.values()].find((f) => f.mode === 1 && f.liqPfl === p.key);
-        if (pendingAny) { probs.push(`${short(p.key)}: a slice in flight (${pendingAny.tx.sig}) — it is not given to another leg until that settles`); continue; }
-      }
+      else { const held = this.legSide(p); rank = held === e.side ? 1 : held === SIDE.FLAT ? 2 : 3; }
       // a slice signed into this portfolio on this market whose outcome is unknown counts as held: the plan below cannot see it in the snapshot
       const pending = [...this.inflight.values()].find((f) => f.mode === 1 && f.liqPfl === p.key && f.market === e.market);
       const held = this.held.get(`${p.key}:${e.market}`) ?? (pending ? `a slice in flight, ${pending.tx.sig}` : undefined);
