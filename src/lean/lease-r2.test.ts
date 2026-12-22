@@ -123,12 +123,12 @@ test("ATK2-A6c lease-agent main() with LEAN_CLUSTER=mainnet-beta (the documented
   const env = { LEAN_RPC_FALLBACKS: "off", LEAN_RPC_PACE: "0", LEAN_RPC_KEEPALIVE: "0" };
   // control: the canonical name works against a mainnet node
   const ok = await buildLeanRpc({ cluster: "mainnet", primary: "https://rpc.mainnet.invalid", env, base: fakeNode(GENESIS_HASH.mainnet) as never });
-  const hOk = (await within(ok.conn.getEpochInfo("confirmed"), 5_000)).blockHeight;
+  const hOk = (await within(ok.conn.getEpochInfo("confirmed"), 5_000)).blockHeight ?? -1;
   assert.ok(hOk > 0, "control: mainnet cluster name reads the block height");
   // what main() does: `(env.LEAN_CLUSTER ?? "devnet") as "devnet" | "mainnet" | "local"`, no alias mapping (config.ts maps mainnet-beta -> mainnet, the agent does not)
   const agentRpc = await buildLeanRpc({ cluster: "mainnet-beta" as never, primary: "https://rpc.mainnet.invalid", env, base: fakeNode(GENESIS_HASH.mainnet) as never });
   let h: number | string;
-  try { h = (await within(agentRpc.conn.getEpochInfo("confirmed"), 8_000)).blockHeight; } catch (e) { h = `error: ${(e as Error).message.slice(0, 160)}`; }
+  try { h = (await within(agentRpc.conn.getEpochInfo("confirmed"), 8_000)).blockHeight ?? "no blockHeight"; } catch (e) { h = `error: ${(e as Error).message.slice(0, 160)}`; }
   assert.equal(typeof h, "number", `agent chain.blockHeight() under LEAN_CLUSTER=mainnet-beta against a real-mainnet-genesis node: ${h}`);
 });
 
@@ -165,7 +165,7 @@ test("ATK2-A1b LEAN_CLUSTER=mainnet-beta + entry.sh default devnet fallbacks: th
   const env = { LEAN_RPC_FALLBACKS: "https://api.devnet.solana.com,https://devnet.rpcpool.com", LEAN_RPC_PACE: "0", LEAN_RPC_KEEPALIVE: "0" };
   const agentRpc = await buildLeanRpc({ cluster: "mainnet-beta" as never, primary: "https://rpc.mainnet.invalid", env, base: base as never });
   let h: number | string;
-  try { h = (await within(agentRpc.conn.getEpochInfo("confirmed"), 8_000)).blockHeight; } catch (e) { h = `error: ${(e as Error).message.slice(0, 160)}`; }
+  try { h = (await within(agentRpc.conn.getEpochInfo("confirmed"), 8_000)).blockHeight ?? "no blockHeight"; } catch (e) { h = `error: ${(e as Error).message.slice(0, 160)}`; }
   // property needed: the agent's drain/ceiling heights come from the chain its keepers sign on (mainnet), or it reads nothing
   assert.notEqual(h, DEV_H, `the lease agent's chain.blockHeight() answered ${h} = the DEVNET height (mainnet is at ${MAIN_H}): drain floor and ceiling are measured on another chain`);
 });
