@@ -577,8 +577,8 @@ export class LeanLiquidator {
       if (d.mode === 1) {
         const x = this.pick(e, pfl.get(e.portfolio)!, s, T, pend);
         if ("why" in x) {
-          // rule 3: the portfolio this leg waits for is kept for it (one portfolio per market and side; a leg that is only probed keeps none)
-          if (x.wait !== null) { queued = true; const mine = `${e.market}:${e.side}`, has = [...this.turns].find(([, v]) => v === mine)?.[0]; if (!probe) { if (has === undefined && !this.turns.has(x.wait)) { this.turns.set(x.wait, mine); kept.add(x.wait); } else if (has === x.wait) kept.add(has); } }
+          // rule 3: the portfolio this leg waits for is kept for it (one portfolio per market and side)
+          if (x.wait !== null) { queued = true; const mine = `${e.market}:${e.side}`, has = [...this.turns].find(([, v]) => v === mine)?.[0]; if (has === undefined && !this.turns.has(x.wait)) { this.turns.set(x.wait, mine); kept.add(x.wait); } else if (has === x.wait) kept.add(has); }
           why.set(k, x.why); this.stats.unserved++; this.sayOnce(`unserved:${k}`, `ALARM UNSERVED at-risk leg ${what}: ${x.why}; there is no mode-0 liquidation of a solvent leg`, 120_000, x.why.replace(/\d+/g, "#")); continue;
         }
         best = x;

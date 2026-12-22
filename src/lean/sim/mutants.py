@@ -61,7 +61,6 @@ M = [
     ('M49 a leg shut out by our own transactions gets no turn', 'if (has === undefined && !this.turns.has(x.wait))', 'if (has === undefined && !this.turns.has(x.wait) && this.nonce < 0)'),
     ('M50 a turn is not respected', '(turn !== undefined && turn !== mine)', '(turn === "never")'),
     ('M51 a turn outlives the leg it was given to', 'if (!kept.has(k)) this.turns.delete(k);', 'void k;'),
-    ('M71 an always refused leg keeps getting the turn', 'if (!probe) { if (has', 'if (true) { if (has'),
     ('M52 an open transaction shuts its portfolio until its blockhash is dead', '>= LeanLiquidator.LOST_SLOTS) continue;', '>= 1e9) continue;'),
     ('M53 a transaction that counts as lost frees its victim too', 'if (open || ahead(r.victim)) hold.set', 'if (open ? s.slot - (r.atSlot ?? s.slot) < LeanLiquidator.LOST_SLOTS : ahead(r.victim)) hold.set'),
     ('M72 a restored transaction never counts as lost', '(r.atSlot ??= s.slot)', '(r.atSlot ?? s.slot)'),

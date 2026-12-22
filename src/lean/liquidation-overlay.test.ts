@@ -125,7 +125,7 @@ test("the real RPC failover wrapper with only simulateTransaction rate-limited (
   await w.run(120_000); assert.ok(texts.size > 0, "the outage reached the liquidator");
   assert.equal(w.sent.filter((x) => x.ms < OUT).length, 6); assert.equal(w.served.filter((x) => x.mode === 1).length, 6); assert.equal(w.bufferPaid(), 0); assert.ok(!w.health.some((h) => h.reasons.some((r) => /refused/.test(r))));
 });
-test("a leg that cannot use the portfolio, or is always refused, does not keep it from the others (rule 3's turn)", async () => {
+test("a leg that cannot use the portfolio takes no turn, and one that is always refused does not stall the others (rule 3)", async () => {
   for (const kind of ["too big", "refused"] as const) {
     resetKeys(); const s = mkState([mkMarket(0), mkMarket(1)]), [x, y] = [...s.m.values()], P = taker(0n); openLeg(s, P, x, LONG, 1_000n); const xs = Array.from({ length: 24 }, () => shavedVictim(s, x, LONG, 1_000_000n)), yv = shavedVictim(s, y, LONG, kind === "too big" ? 100_000_000n : 1_000_000n); P.capital = xs.reduce((t, v) => t + need(v, s), 0n) * 2n; add(s, P, yv);
     const w = W(s, [P], { sampleMs: 400, keeper: { discoverMs: 1_000, slice: false }, net: std({ land: () => 5, refuse: (g, t) => kind === "refused" && g === "sim" && t.victim === yv.key }) }); xs.forEach((v, i) => w.op(1_000 + i * 800, (q) => add(q, v))); await w.run(40_000);
