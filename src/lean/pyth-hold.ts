@@ -11,7 +11,8 @@
  * the vendored class.
  *
  * WHEN: only while `holdAllowed()` says so. The keeper passes "the last read of the Pyth source failed because Hermes could not be
- * reached" (trackFailureKind below). When Hermes answered but its price FAILED the exchange cross-check, the hold is NOT served: the
+ * reached, and no read has been rejected since the last good one" (trackFailureKind below). When Hermes answered and its price FAILED
+ * the exchange cross-check, the hold is NOT served, and stays off through later Hermes failures until a read is good again: the
  * call is the vendored one and is refused ("REFUSING to push: no cross-checked Pyth update"), as before. Cranking toward a price the
  * exchanges disagree with, even within the hold tolerance, is a decision this change does not make.
  *
@@ -57,23 +58,30 @@ export class HoldAwarePythAdapterPusher extends PythAdapterPusher {
 }
 
 /**
- * Wraps a pythCheckedSource so the keeper can tell WHY its last read gave no update: Hermes could not be reached ("hermes"), or Hermes
+ * Wraps a pythCheckedSource so the keeper can tell WHY its reads gave no update: Hermes could not be reached ("hermes"), or Hermes
  * answered and the price failed the exchange cross-check / publish-age / confidence check ("rejected"), or the read was fine ("ok").
- * The vendored source counts both in `stats` and keeps `latest() === null` in both cases; the kind of the most recent failure is
- * what `hermesUnreachable()` reports. Nothing else about the source changes.
+ * The vendored source counts both failures in `stats` and keeps `latest() === null` in both cases.
+ *
+ * `hermesUnreachable()` is true only when the most recent outcome is a Hermes failure AND no read has been rejected since the last
+ * good read. A rejection is sticky: a failed Hermes request right after Hermes handed over a price the exchanges rejected does not
+ * make the hold crank toward that price (the vendored source also drops the exchange prices it read on a Hermes error, so the
+ * failure itself says nothing about the price). Only a good read clears a rejection. Outcomes are ordered by when their READ
+ * STARTED, so a slow older read that ends after a newer one can neither re-open nor hide anything.
+ * Nothing else about the source changes.
  */
 export function trackFailureKind(src: PythCheckedSource): { source: PythCheckedSource; hermesUnreachable: () => boolean } {
-  let kind: "none" | "ok" | "hermes" | "rejected" = "none";
+  let seq = 0, okSeq = -1, rejSeq = -1, hermSeq = -1;
   const source: PythCheckedSource = {
     ...src,
     async read(nowMs: number): Promise<SourceReading | null> {
+      const mine = seq++;
       const h0 = src.stats.hermesErrors, r0 = src.stats.rejected;
       const out = await src.read(nowMs);
-      if (src.stats.rejected > r0) kind = "rejected";
-      else if (src.stats.hermesErrors > h0) kind = "hermes";
-      else if (src.latest() !== null) kind = "ok";
+      if (src.stats.rejected > r0) rejSeq = Math.max(rejSeq, mine);
+      else if (src.stats.hermesErrors > h0) hermSeq = Math.max(hermSeq, mine);
+      else if (src.latest() !== null) okSeq = Math.max(okSeq, mine);
       return out;
     },
   };
-  return { source, hermesUnreachable: () => kind === "hermes" };
+  return { source, hermesUnreachable: () => hermSeq > okSeq && rejSeq <= okSeq };
 }

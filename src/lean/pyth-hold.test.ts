@@ -102,7 +102,7 @@ test("holdAllowed() false (Hermes answered, its price failed the cross-check): t
   } finally { allowed.v = true; }
 });
 
-test("trackFailureKind: only the most recent FAILURE kind counts: Hermes unreachable -> true; cross-check rejected -> false; a good read -> false; a throttled read keeps the last kind", async () => {
+test("trackFailureKind: Hermes unreachable -> true; a rejection is sticky (later Hermes failures stay false) until a good read; a throttled read keeps the state", async () => {
   const stats = { reads: 0, ok: 0, rejected: 0, hermesErrors: 0, maxDevBps: 0 };
   let latest: unknown = null, next: "hermes" | "rejected" | "ok" | "cached" = "hermes";
   const src = { name: "pyth", stats, latest: () => latest, read: async () => {
@@ -113,7 +113,7 @@ test("trackFailureKind: only the most recent FAILURE kind counts: Hermes unreach
   } } as never;
   const t = trackFailureKind(src);
   assert.equal(t.hermesUnreachable(), false, "nothing read yet");
-  for (const [k, want] of [["hermes", true], ["cached", true], ["rejected", false], ["cached", false], ["hermes", true], ["ok", false], ["cached", false]] as const) {
+  for (const [k, want] of [["hermes", true], ["cached", true], ["rejected", false], ["cached", false], ["hermes", false], ["hermes", false], ["rejected", false], ["ok", false], ["cached", false], ["hermes", true], ["rejected", false], ["hermes", false]] as const) {
     next = k; await t.source.read(0); assert.equal(t.hermesUnreachable(), want, k);
   }
   assert.equal(t.source.name, "pyth"); assert.equal(t.source.stats, stats); assert.equal(t.source.latest(), latest);
@@ -139,4 +139,34 @@ test("a LIVE hold sends one transaction: [compute budget, adapter Crank] signed 
   const progs = tx.instructions.map((i) => i.programId.toBase58());
   assert.equal(progs.filter((x) => x === adapterProgram.toBase58()).length, 1, "exactly one adapter instruction (the Crank)");
   assert.deepEqual([...new Set(progs.filter((x) => x !== adapterProgram.toBase58()))], [ComputeBudgetProgram.programId.toBase58()], "everything else is compute budget");
+});
+
+test("trackFailureKind: reads that overlap and finish in any order: a rejection is never hidden by an older read, and never re-opened by an older Hermes failure", async () => {
+  // three reads start in order 0,1,2; each ends hermes / rejected / ok; every completion order is tried
+  const kinds = ["hermes", "rejected", "ok"] as const;
+  const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  let cases = 0;
+  for (const k0 of kinds) for (const k1 of kinds) for (const k2 of kinds) for (const order of orders) {
+    const ks = [k0, k1, k2];
+    const stats = { reads: 0, ok: 0, rejected: 0, hermesErrors: 0, maxDevBps: 0 };
+    let latest: unknown = null; const gates: (() => void)[] = [], waits: Promise<void>[] = [];
+    let started = 0;
+    const src = { name: "pyth", stats, latest: () => latest, read: async () => {
+      const me = started++; await new Promise<void>((r) => { gates[me] = r; });
+      if (ks[me] === "hermes") { stats.hermesErrors++; latest = null; return null; }
+      if (ks[me] === "rejected") { stats.rejected++; latest = null; return null; }
+      latest = { priceE6: 1n }; return { price: 1, tsMs: 1, fetchedMs: 1 };
+    } } as never;
+    const t = trackFailureKind(src);
+    for (let i = 0; i < 3; i++) waits.push(t.source.read(0).then(() => undefined));
+    for (const i of order) { gates[i](); await waits[i]; }
+    // Safety: a read that ended rejected is always marked rejected (its own counter moved inside its window), so if the newest
+    // outcome by start order is a rejection (no later good read), the hold is never allowed, whatever the completion order.
+    // (Liveness is checked by the sequential test above; overlapping reads share the source's counters, so a good read that overlaps
+    // another read's failure may be counted as that failure: that never allows a hold toward a rejected price and is not asserted.)
+    const lastOk = ks.lastIndexOf("ok"), lastRej = ks.lastIndexOf("rejected");
+    if (lastRej > lastOk) assert.equal(t.hermesUnreachable(), false, `rejected is newest: ${ks.join(",")} completing in order ${order.join(",")}`);
+    cases++;
+  }
+  assert.equal(cases, 162);
 });
