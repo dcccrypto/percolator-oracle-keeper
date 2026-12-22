@@ -69,8 +69,8 @@ rotate() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 20000000 ] && mv -f "$1" "$1.1
 say() { echo "$(ts) svc: $*"; }
 [ "$MODE_ARG" = --dry-run ] && say "DRY-RUN (DRY_RUN / KEEPER_DRY_RUN is set): the keepers run without --live; nothing is signed or sent"
 PIDS=(); PID_RELAY=""; PID_RC=""; PID_FAST=""
-# LEAN_FASTPATH=0 (also off / false / no) turns the new-market fast path off
-fast_off() { case "${LEAN_FASTPATH:-1}" in 0|off|false|no) return 0;; esac; return 1; }
+# LEAN_FASTPATH=0 (also off / false / no, any case) turns the new-market fast path off
+fast_off() { case "$(printf %s "${LEAN_FASTPATH:-1}" | tr A-Z a-z)" in 0|off|false|no) return 0;; esac; return 1; }
 # keepers re-read relay.json / rc.json every LEAN_RELOAD_MS: 2 s with the new-market fast path (a fast admission is served within seconds), the old 5 s without it (LEAN_FASTPATH=0 = the old behaviour)
 RELOAD_DEFAULT=2000
 if fast_off; then
@@ -144,7 +144,7 @@ while true; do
       say "serving $N relay market(s) (set $SIG, was ${LAST:-none}, dead child $dead, programs changed $([ "$PROG" != "$LASTPROG" ] && echo yes || echo no)): (re)starting keepers"
       stop_all; start_keeper relay; grep -q '"cfg"' "$R/rc.json" && start_keeper rc; LAST=$SIG; LASTPROG=$PROG
     elif [ "$SIG" != "$LAST" ]; then
-      # same programs, other markets: the running keepers re-read relay.json / rc.json themselves (LEAN_RELOAD_MS, default 5 s) - no restart, no lost cranks
+      # same programs, other markets: the running keepers re-read relay.json / rc.json themselves (LEAN_RELOAD_MS, default 2 s, or 5 s with LEAN_FASTPATH=0) - no restart, no lost cranks
       say "serving $N relay market(s) (set $SIG, was $LAST): the keepers reload in place"
       if [ -z "$PID_RC" ] || ! kill -0 "$PID_RC" 2>/dev/null; then grep -q '"cfg"' "$R/rc.json" 2>/dev/null && start_keeper rc; fi
       # no RC markets left: the rc keeper (which would keep serving its old set: an empty list is refused as a reload) is stopped
