@@ -42,13 +42,28 @@ export async function ensureLut(o: EnsureLutOpts): Promise<AddressLookupTableAcc
   const missing = lutMissing(existing?.have ?? [], o.want);
   if (existing && !missing.length) return existing.acct;
   if (!o.live) { o.log(`PFP LUT dryrun: table ${existing ? "is missing " + missing.length + " address(es)" : "does not exist"}; legacy transactions will be used (needs --live to create)`); return null; }
-  const plan = lutPlan({ authority: o.payer.publicKey, recentSlot: await o.conn.getSlot("finalized"), existing: existing ? { address: existing.address, have: existing.have } : null, want: o.want });
-  for (const g of plan.groups) await o.send(g);
-  fs.writeFileSync(o.file, JSON.stringify({ address: plan.address.toBase58() }), { mode: 0o600 });
+  const authority = o.payer.publicKey, want = o.want;
+  // Startup sends can fail transiently on a free, load-balanced RPC (429, a node that has not seen the slot yet: "is not a recent slot"): retry each step.
+  const attempts = 8;
+  const tryN = async <T>(what: string, f: (attempt: number) => Promise<T>): Promise<T> => {
+    for (let a = 1; ; a++) {
+      try { return await f(a); } catch (e) { if (a >= attempts) throw e; o.log(`PFP LUT retry step=${what} attempt=${a} err=${String((e as Error)?.message ?? e).split("\n")[0]!.slice(0, 100)}`); await sleep(Math.min(1000 * a, 8000)); }
+    }
+  };
+  let address: PublicKey, rest: TransactionInstruction[][];
+  if (existing) { address = existing.address; rest = lutPlan({ authority, recentSlot: 0, existing: { address, have: existing.have }, want }).groups; }
+  else {
+    // a fresh recent slot on every attempt, a few slots behind the finalized tip
+    const plan = await tryN("create", async (a) => { const p = lutPlan({ authority, recentSlot: (await o.conn.getSlot("finalized")) - 2 * (a - 1), existing: null, want }); await o.send(p.groups[0]!); return p; });
+    address = plan.address; rest = plan.groups.slice(1);
+    fs.writeFileSync(o.file, JSON.stringify({ address: address.toBase58() }), { mode: 0o600 });
+  }
+  for (const [i, g] of rest.entries()) await tryN(`extend${i}`, () => o.send(g));
+  fs.writeFileSync(o.file, JSON.stringify({ address: address.toBase58() }), { mode: 0o600 });
   // an address added to a table is usable from the next slot on
   for (let i = 0; i < 60; i++) {
-    const acct = (await o.conn.getAddressLookupTable(plan.address, { commitment: "confirmed" })).value;
-    if (acct && !lutMissing(acct.state.addresses, o.want).length && (await o.conn.getSlot("confirmed")) > acct.state.lastExtendedSlot) { o.log(`PFP LUT ready address=${plan.address.toBase58()} entries=${acct.state.addresses.length}`); return acct; }
+    const acct = (await o.conn.getAddressLookupTable(address, { commitment: "confirmed" })).value;
+    if (acct && !lutMissing(acct.state.addresses, o.want).length && (await o.conn.getSlot("confirmed")) > acct.state.lastExtendedSlot) { o.log(`PFP LUT ready address=${address.toBase58()} entries=${acct.state.addresses.length}`); return acct; }
     await sleep(500);
   }
   throw new Error("lookup table did not become active in time");

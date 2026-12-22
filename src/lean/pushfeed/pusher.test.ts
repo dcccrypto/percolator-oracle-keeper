@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Keypair, PublicKey, VersionedTransaction, type AccountInfo } from "@solana/web3.js";
+import { AddressLookupTableAccount, Keypair, PublicKey, VersionedTransaction, type AccountInfo } from "@solana/web3.js";
 import { KEYS_MAX, KIND, parseFeed } from "./client.ts";
 import type { PusherConn } from "./endpoints.ts";
 import { loadPolicy, type LoadedPolicy, type Policy } from "./policy.ts";
@@ -20,14 +20,35 @@ const mkPolicy = (market: string, over: Partial<Policy> = {}): LoadedPolicy => l
   sources: [{ kind: "fixed", price: 100, maxAgeSec: 10 }, { kind: "fixed", price: 100.2, maxAgeSec: 10 }, { kind: "fixed", price: 100.1, maxAgeSec: 10 }], ...over,
 });
 
+/** A tiny chain: a sent Post writes this key's record into each feed (like the program) unless `mode` says otherwise. */
 class FakeConn implements PusherConn {
-  sent: Buffer[] = []; slot = 1000; bhCalls = 0; balance = 2_000_000_000; failSend = false; status: "confirmed" | "none" = "confirmed";
+  sent: Buffer[] = []; slot = 1000; bhCalls = 0; statusCalls = 0; balance = 2_000_000_000; failSend = false;
+  /** land: record written, tx confirmed | skip: tx confirmed, program skipped the entries | drop: nothing happens | error: tx fails */
+  mode: "land" | "skip" | "drop" | "error" = "land";
+  luts: AddressLookupTableAccount[] = [];
+  sigs = new Map<string, number>();
   accounts = new Map<string, AccountInfo<Buffer> | null>();
   async getMultipleAccountsInfoAndContext(keys: PublicKey[]) { return { context: { slot: this.slot }, value: keys.map((k) => this.accounts.get(k.toBase58()) ?? null) }; }
   async getBalance() { return this.balance; }
   async getLatestBlockhash() { this.bhCalls++; return { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 99 }; }
-  async sendRawTransaction(raw: Buffer | Uint8Array) { if (this.failSend) throw new Error("rpc down"); this.sent.push(Buffer.from(raw)); return "5".repeat(64).slice(0, 88).padEnd(88, "5"); }
-  async getSignatureStatuses() { this.slot++; return { value: [this.status === "confirmed" ? ({ slot: this.slot, confirmations: 1, err: null, confirmationStatus: "confirmed" } as never) : null] }; }
+  async sendRawTransaction(raw: Buffer | Uint8Array) {
+    if (this.failSend) throw new Error("rpc down");
+    this.sent.push(Buffer.from(raw));
+    const tx = VersionedTransaction.deserialize(raw), ix = tx.message.compiledInstructions[0]!, data = Buffer.from(ix.data);
+    const keys = tx.message.getAccountKeys({ addressLookupTableAccounts: this.luts });
+    const sig = `sig${this.sent.length}`.padEnd(88, "x");
+    this.slot += 2; if (this.mode !== "drop") this.sigs.set(sig, this.slot);
+    if (this.mode === "land") for (let i = 0; i < data[2]!; i++) {
+      const feed = this.accounts.get(keys.get(ix.accountKeyIndexes[2 + i]!)!.toBase58())!, off = 120 + 40 * data[1]!, e = 40 + 32 * i;
+      feed.data.writeBigUInt64LE(data.readBigUInt64LE(e), off); feed.data.writeBigUInt64LE(data.readBigUInt64LE(e + 8), off + 8);
+      feed.data.writeBigUInt64LE(data.readBigUInt64LE(e + 16), off + 16); feed.data.writeBigUInt64LE(BigInt(this.slot), off + 24); feed.data.writeUInt32LE(1, off + 32);
+    }
+    return sig;
+  }
+  async getSignatureStatuses(sigs: string[]) {
+    this.statusCalls++;
+    return { value: sigs.map((s) => (!this.sigs.has(s) ? null : ({ slot: this.sigs.get(s)!, confirmations: 1, err: this.mode === "error" ? { InstructionError: [0, { Custom: 1306 }] } : null, confirmationStatus: "confirmed" } as never))) };
+  }
 }
 const hubOf = (f: (market: string, p: Policy) => Obs[]): Hub => ({ async fetch(ps): Promise<HubResult> { return { obs: new Map(ps.map((p) => [p.market, f(p.market, p)])), kinds: new Map([["fixed", { ok: true, requests: ps.length }]]) }; } });
 const fixedObs = (nowSec: number, prices: number[] = [100, 100.2, 100.1], ageSec = 1): Obs[] => prices.map((price, i) => ({ kind: "fixed", id: `fixed:${price}:${i}`, maxAgeSec: 10, price, time: nowSec - ageSec }));
@@ -79,7 +100,11 @@ test("live tick: one Post with the right entry, digest = sha256(JCS of the archi
   assert.equal(sha256(jcs(rec.doc)).toString("hex"), digestHex);
   assert.equal(rec.doc.markets.length, 2); assert.equal(rec.doc.markets[0].sources.length, 3);
   assert.equal(rec.doc.markets[0].value.price, "100100000");
-  assert.ok(r.logs.some((l) => l.startsWith("PFP POST ")) && r.logs.some((l) => l.startsWith("PFP LAND ")));
+  assert.ok(r.logs.some((l) => l.startsWith("PFP POST ")));
+  assert.ok(!r.logs.some((l) => l.startsWith("PFP LAND ")), "landing is read back from the feed on the NEXT tick, nothing blocks this one");
+  assert.equal(r.conn.statusCalls, 0);
+  r.now.ms += 2000; await r.pusher.tick();
+  assert.ok(r.logs.some((l) => l.startsWith("PFP LAND ")) && r.conn.statusCalls === 0); // landed, seen without any getSignatureStatuses call
   assert.ok(r.logs.every((l) => !l.includes(r.kp.secretKey.toString())));
 });
 test("dry-run sends nothing: no transaction, no blockhash fetch, no archive file; it prints what it would post", async () => {
@@ -157,7 +182,8 @@ test("batch cap of 28 with a lookup table big enough: 28 entries in one Post, 29
   const r = rig({ markets: 29, opts: { maxEntries: 28 } }); await r.pusher.init();
   // pretend every account is in a lookup table so only the 28 cap and the size matter
   const { AddressLookupTableAccount } = await import("@solana/web3.js");
-  r.pusher.setLut(new AddressLookupTableAccount({ key: Keypair.generate().publicKey, state: { deactivationSlot: 0xffffffffffffffffn, lastExtendedSlot: 1, lastExtendedSlotStartIndex: 0, authority: r.kp.publicKey, addresses: [SET, ...r.policies.map((p) => new PublicKey(p.policy.feed))] } }));
+  const lut = new AddressLookupTableAccount({ key: Keypair.generate().publicKey, state: { deactivationSlot: 0xffffffffffffffffn, lastExtendedSlot: 1, lastExtendedSlotStartIndex: 0, authority: r.kp.publicKey, addresses: [SET, ...r.policies.map((p) => new PublicKey(p.policy.feed))] } });
+  r.pusher.setLut(lut); r.conn.luts = [lut];
   const res = await r.pusher.tick();
   assert.ok(res.batches.every((b) => b.entries <= 28));
   assert.equal(res.batches.reduce((a, b) => a + b.entries, 0), 29);
@@ -170,32 +196,49 @@ test("a failed send is not 'landed': the market stays due and is re-sent next ti
   assert.equal(r.pusher.health.consecutiveTxFailures, 1); assert.equal(r.pusher.health.markets.M0!.consecutiveFailures, 1);
   assert.ok(r.logs.some((l) => l.startsWith("PFP FAIL stage=post")));
   r.conn.failSend = false; r.now.ms += 2000;
-  const b = await r.pusher.tick(); assert.equal(b.sent, 1); assert.equal(r.pusher.health.consecutiveTxFailures, 0); assert.equal(r.conn.bhCalls, 2);
+  const b = await r.pusher.tick(); assert.equal(b.sent, 1); assert.equal(r.conn.bhCalls, 2);
+  r.now.ms += 2000; await r.pusher.tick();
+  assert.equal(r.pusher.health.consecutiveTxFailures, 0); assert.equal(r.pusher.health.txLanded, 1);
 });
-test("unconfirmed transaction (timeout) is a failure, not a landing", async () => {
-  const r = rig({ opts: { confirmMs: 1000 } }); await r.pusher.init(); r.conn.status = "none";
-  const a = await r.pusher.tick(); assert.equal(a.sent, 0); assert.match(r.pusher.health.lastError, /not confirmed in time/);
+test("a Post that never shows up on chain: no re-send while it may still land; after landWaitMs it is a failure (status asked once) and the market is re-sent", async () => {
+  const r = rig({ opts: { landWaitMs: 10_000 } }); await r.pusher.init(); r.conn.mode = "drop";
+  assert.equal((await r.pusher.tick()).sent, 1);
+  r.now.ms += 4000; const t2 = await r.pusher.tick(); assert.equal(t2.sent, 0); assert.deepEqual(t2.notDue, ["M0"]); assert.equal(r.conn.statusCalls, 0);
+  r.now.ms += 7000; r.conn.mode = "land"; const t3 = await r.pusher.tick();
+  assert.equal(r.conn.statusCalls, 1); assert.equal(r.pusher.health.txFailed, 1); assert.equal(r.pusher.health.consecutiveTxFailures, 1);
+  assert.match(r.pusher.health.lastError, /not on chain/); assert.equal(t3.sent, 1);
+  r.now.ms += 2000; await r.pusher.tick(); assert.equal(r.pusher.health.consecutiveTxFailures, 0);
+});
+test("a transaction the chain rejected is reported with its error, then the market is retried", async () => {
+  const r = rig({ opts: { landWaitMs: 5_000 } }); await r.pusher.init(); r.conn.mode = "error";
+  await r.pusher.tick(); r.now.ms += 6000; const t = await r.pusher.tick();
+  assert.match(r.pusher.health.lastError, /failed: .*1306/); assert.equal(t.sent, 1);
+  assert.ok(r.logs.some((l) => l.startsWith("PFP FAIL stage=post") && l.includes("1306")));
 });
 test("health file: per-market value, sources fresh/total, landed slot, skips, failures, payer balance; low balance alerts", async () => {
   const r = rig({ markets: 2, hashOverride: (i, h) => (i === 1 ? Buffer.alloc(32, 3) : h) }); r.conn.balance = 100_000_000; await r.pusher.init();
-  await r.pusher.tick();
+  await r.pusher.tick(); r.now.ms += 2000; await r.pusher.tick();
   const h = JSON.parse(fs.readFileSync(path.join(r.dir, "health.json"), "utf8"));
   assert.equal(h.pusher, r.kp.publicKey.toBase58()); assert.equal(h.keyIdx, 1); assert.equal(h.payerLamports, 100_000_000); assert.equal(h.payerLow, true);
   assert.equal(h.markets.M0.sourcesFresh, 3); assert.equal(h.markets.M0.sourcesTotal, 3); assert.equal(h.markets.M0.lastValue.price, "100100000");
-  assert.ok(h.markets.M0.lastLandedSlot > 1000); assert.equal(h.markets.M1.skips.allowlist, 1); assert.equal(h.markets.M1.servable, false);
-  assert.equal(h.markets.M0.consecutiveFailures, 0);
+  assert.ok(h.markets.M0.lastLandedSlot > 1000); assert.equal(h.markets.M1.skips.allowlist, 2); assert.equal(h.markets.M1.servable, false);
+  assert.equal(h.markets.M0.consecutiveFailures, 0); assert.equal(h.txLanded, 1);
   assert.ok(r.logs.some((l) => l.startsWith("PFP ALERT kind=low_balance")));
   assert.ok(!JSON.stringify(h).includes(Buffer.from(r.kp.secretKey).toString("hex")));
 });
-test("a landed Post the program skipped (record for our key still older than the landing slot) is alerted and re-sent", async () => {
-  const r = rig(); await r.pusher.init();
-  await r.pusher.tick(); // lands at slot ~1001; the fake feed keeps no post for our key
-  r.now.ms += 2000; r.conn.slot += 5;
-  const t = await r.pusher.tick();
+test("a landed Post whose entry the program skipped (confirmed, but our record did not move) is alerted and retried at the heartbeat, not every tick", async () => {
+  const r = rig({ opts: { landWaitMs: 4_000 } }); await r.pusher.init(); r.conn.mode = "skip";
+  assert.equal((await r.pusher.tick()).sent, 1);
+  r.now.ms += 5000; const t = await r.pusher.tick(); // status says confirmed, the feed record never changed
   assert.ok(r.logs.some((l) => l.startsWith("PFP ALERT kind=entry_skipped_onchain market=M0")));
-  assert.equal(r.pusher.health.markets.M0!.skips.onchain_skip, 1);
-  r.now.ms += 2000; assert.equal((await r.pusher.tick()).sent, 1); // retried
-  assert.ok(t.sent === 0);
+  assert.equal(r.pusher.health.markets.M0!.skips.onchain_skip, 1); assert.equal(r.pusher.health.txFailed, 0);
+  assert.equal(t.sent, 0); assert.deepEqual(t.notDue, ["M0"]); // 5 s since the send < heartbeat 8 s
+  r.now.ms += 4000; assert.equal((await r.pusher.tick()).sent, 1);
+});
+test("sources are judged at the time they answered: a slow tick (rate-limited RPC) does not turn fresh sources into 'future'", async () => {
+  const r = rig({ hub: { async fetch(ps) { r.now.ms += 15_000; const nowSec = Math.floor(r.now.ms / 1000); return { obs: new Map(ps.map((p) => [p.market, fixedObs(nowSec, [100, 100.2, 100.1], 0)])), kinds: new Map() }; } } });
+  await r.pusher.init(); const t = await r.pusher.tick();
+  assert.equal(t.sent, 1); assert.deepEqual(t.skipped, {});
 });
 test("key removed from the set mid-run: ALERT and no post", async () => {
   const r = rig(); await r.pusher.init();

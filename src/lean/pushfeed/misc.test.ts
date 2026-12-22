@@ -30,6 +30,16 @@ test("every RPC endpoint is checked at start: a fallback on mainnet (or unreacha
   await assert.rejects(new EndpointRing(["https://a", "https://zzz"], DEVNET_GENESIS, get, stub).verifyAll(), /endpoint #1/);
   await assert.rejects(new EndpointRing(["https://b"], DEVNET_GENESIS, get, stub).verifyAll(), /endpoint #0/);
 });
+test("genesis check retries an unreachable / rate-limited endpoint, but a wrong genesis is final (no retry) and a dead endpoint still refuses", async () => {
+  let n = 0; const sleeps: number[] = [];
+  const flaky = async () => { if (++n <= 3) throw new Error("429"); return DEVNET_GENESIS; };
+  await new EndpointRing(["https://a"], DEVNET_GENESIS, flaky, stub, () => {}, async (ms) => { sleeps.push(ms); }).verifyAll();
+  assert.equal(n, 4); assert.deepEqual(sleeps, [500, 1000, 2000]);
+  let m = 0; await assert.rejects(new EndpointRing(["https://a"], DEVNET_GENESIS, async () => { m++; return MAINNET_GENESIS; }, stub, () => {}, async () => {}).verifyAll(), /does not report/);
+  assert.equal(m, 1);
+  let d = 0; await assert.rejects(new EndpointRing(["https://a"], DEVNET_GENESIS, async () => { d++; throw new Error("down"); }, stub, () => {}, async () => {}).verifyAll(), /does not report/);
+  assert.equal(d, 6);
+});
 test("failover: switches only after 2 failures AND only to an endpoint that reports the devnet genesis", async () => {
   const g: Record<string, string> = { "https://a": DEVNET_GENESIS, "https://b": DEVNET_GENESIS };
   const logs: string[] = [];
@@ -87,6 +97,19 @@ test("lut dry-run: no table and no --live -> no table (legacy txs), and nothing 
   let sends = 0;
   const r = await ensureLut({ conn: { getSlot: async () => 1, getAddressLookupTable: async () => ({ value: null }) }, payer: Keypair.generate(), want: [SET], file, live: false, log: () => {}, send: async () => { sends++; } });
   assert.equal(r, null); assert.equal(sends, 0); assert.equal(fs.existsSync(file), false);
+});
+test("lut live: a transient failure of the create send (stale node / 429) is retried with a fresh, older slot; extends are retried too", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-lut-")), file = path.join(dir, "lut.json");
+  const { AddressLookupTableAccount } = await import("@solana/web3.js");
+  const payer = Keypair.generate(), want = [SET, Keypair.generate().publicKey];
+  const slots: number[] = []; let n = 0, createdAt: PublicKey | undefined;
+  const conn = { getSlot: async () => { slots.push(1000); return 1000; }, getAddressLookupTable: async (a: PublicKey) => ({ value: new AddressLookupTableAccount({ key: a, state: { deactivationSlot: 0xffffffffffffffffn, lastExtendedSlot: 10, lastExtendedSlotStartIndex: 0, authority: payer.publicKey, addresses: want } }) }) };
+  const logs: string[] = [];
+  const r = await ensureLut({ conn, payer, want, file, live: true, log: (l) => logs.push(l), sleep: async () => {},
+    send: async (ixs) => { n++; if (n === 1) throw new Error("Simulation failed. 1000 is not a recent slot"); if (n === 3) throw new Error("429"); createdAt ??= ixs[0]!.keys[0]!.pubkey; } });
+  assert.ok(r); assert.equal(n, 4); // create(fail) create extend(fail) extend
+  assert.equal(logs.filter((l) => l.startsWith("PFP LUT retry")).length, 2);
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).address, createdAt!.toBase58());
 });
 test("lut live: creates, extends, writes the address file, waits until the table is active", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-lut-")), file = path.join(dir, "lut.json");
@@ -171,4 +194,18 @@ test("entry dry-run (no --live): reads, prints PFP DRYRUN with the value, writes
     assert.equal(JSON.parse(fs.readFileSync(path.join(f.dir, "h.json"), "utf8")).dryRun, true);
     assert.equal(fs.existsSync(path.join(f.dir, "lut.json")), false);
   } finally { rpc.server.close(); }
+});
+
+import { isTransient, retryTransient } from "./rpcfetch.ts";
+test("start-up retry: rate limits / network blips are retried with backoff; a refusal is final and never retried", async () => {
+  let n = 0; const sleeps: number[] = [];
+  const r = await retryTransient("x", async () => { if (++n < 4) throw new Error("429 Too Many Requests"); return "ok"; }, { sleep: async (ms) => { sleeps.push(ms); } });
+  assert.equal(r, "ok"); assert.deepEqual(sleeps, [1000, 2000, 3000]);
+  let m = 0;
+  await assert.rejects(retryTransient("x", async () => { m++; throw new Error("refusing to start: pusher key is not a live key in the set"); }, { sleep: async () => {} }), /refusing to start/);
+  assert.equal(m, 1);
+  let k = 0;
+  await assert.rejects(retryTransient("x", async () => { k++; throw new Error("fetch failed"); }, { attempts: 3, sleep: async () => {} }), /fetch failed/);
+  assert.equal(k, 3);
+  assert.ok(isTransient(new Error("failed to get recent blockhash: x")) && !isTransient(new Error("not a PushFeed set account")));
 });

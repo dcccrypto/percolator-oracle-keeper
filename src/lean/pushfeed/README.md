@@ -4,7 +4,7 @@ Off-chain pusher for the on-chain PushFeed program (`Companions.PushFeed`; k-of-
 its fee payer. A Post names one set, so one process serves one set (one policy dir): run one process per set per key. Run N >= 3 copies on >= 2 hosts with different keys; they share nothing and need no coordination. **Devnet only.**
 
 Each tick (default 2 s): read the set and every feed in one RPC call -> fetch each distinct source once (independently) -> one value per market ->
-`Post` for the due markets (moved > `moveBps` since this pusher's last landed post, or `heartbeatSec` elapsed; never posted yet = due).
+`Post` for the due markets (a Post still in flight is waited for; moved > `moveBps` since this pusher's last landed post, or `heartbeatSec` elapsed; never posted yet = due).
 Batches are split by **measured** serialized size (<= 1232 B) and at most 28 entries; legacy tx when it fits, else v0 with the pusher's own lookup table
 (created / extended once at startup with `--live`). No compute-budget instruction is added (saves 32+ B; ~2-4k CU per entry is well inside the default).
 
@@ -28,7 +28,8 @@ Refuses to start when: any RPC endpoint (primary and every fallback) does not re
 | `PFP_PROGRAM_ID`, `PFP_SET` | PushFeed program and the set account this pusher posts to |
 | `PFP_POLICY_DIR` | allowlist dir of `*.json` policies, all for the one set in `PFP_SET` (examples: `config/pushfeed/devnet/major`, `.../longtail`) |
 | `PFP_POOL_RPC_URL` | read-only RPC for `pool` sources (pools live on mainnet; this connection only calls `getMultipleAccountsInfo`) |
-| `PFP_TICK_MS` (2000, 1000-60000), `PFP_CONFIRM_MS` (10000) | tick spacing; wait for confirmation |
+| `PFP_RPC_SHARE` (0.3) | fraction of the free RPC's published per-method quota this process may use (keep-alive sockets + `rpc-pacer`); several pushers share one IP |
+| `PFP_TICK_MS` (2000, 1000-60000), `PFP_LAND_WAIT_MS` (10000) | tick spacing; how long a sent Post may stay unseen on chain before it counts as failed |
 | `PFP_HEALTH_FILE` | JSON health snapshot, written every tick |
 | `PFP_ARCHIVE_DIR` | audit archive dir (live only) |
 | `PFP_LUT_FILE` | file that remembers this pusher's lookup table address (default `./pfp-lut-<key8>.json`) |
@@ -72,7 +73,7 @@ this key's stored post. `maxAgeSec` of every source should therefore stay below 
   sourcesFresh, sourcesTotal, lastLandedSlot, onchainPostSlot, skips{reason:n}, consecutiveFailures, servable, lastReason}}}`.
 - Audit: per Post, `digest = sha256(JCS({v,pusher,tickSec,markets:[{market,feed,policyHash,sources:[raw reads],value}]}))` goes in the Post data; the same document is
   appended as one JSON line `{digest, doc}` to `$PFP_ARCHIVE_DIR/<first 8 hex of digest>.jsonl` (live only; R2/S3 later).
-- A landed Post whose entry the program skipped (our stored record is still older than the landing slot) raises `entry_skipped_onchain` and is retried next tick.
+- Landing is read back from the feed on a later tick (our key's record has a newer post slot and a pubTime >= ours): no per-transaction status polling (the free RPC allows ~10 `getSignatureStatuses` per 10 s per IP), and a tick never waits for a confirmation. A market with a Post in flight is not re-sent. Unseen after `PFP_LAND_WAIT_MS` the status is asked once: failed / dropped = `PFP FAIL stage=post` and the market is re-sent; confirmed but our record did not move = the program skipped the entry (`PFP ALERT kind=entry_skipped_onchain`), retried at the heartbeat.
 
 `client.ts` is a verbatim copy of `pushfeed-build/wt/companions/client/pushfeed.ts` (see its header); re-copy it, don't edit it. Tests: `npm test`
 (`src/lean/pushfeed/*.test.ts`; pool decoders are checked against real mainnet account bytes in `__fixtures__/pools.json`).

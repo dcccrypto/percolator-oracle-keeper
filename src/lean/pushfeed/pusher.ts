@@ -21,14 +21,20 @@ export interface PusherOpts {
   conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; hub: Hub; live: boolean; log: Log;
   tickMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>;
   healthFile?: string; archiveDir?: string; lut?: AddressLookupTableAccount | null;
-  lowBalanceLamports?: number; balanceEveryMs?: number; confirmMs?: number; maxEntries?: number; logRepeatMs?: number;
+  lowBalanceLamports?: number; balanceEveryMs?: number; landWaitMs?: number; maxEntries?: number; logRepeatMs?: number;
 }
 export interface BatchResult { markets: string[]; entries: number; bytes: number; mode: TxMode; digest: string; dataHex: string; sig?: string; slot?: number }
 export interface TickResult { skipped: Record<string, string>; notDue: string[]; batches: BatchResult[]; sent: number; error?: string }
 
+type PostRecLite = { price: bigint; pubTime: bigint; postSlot: bigint; gen: number };
+interface PendingPost { price: bigint; pubTime: bigint; sig: string; sentMs: number; sentSec: number; ctxSlot: number }
+
 export class PushFeedPusher {
   keyIdx = -1;
+  /** last post of this pusher that is known to have landed (read back from the feed) */
   private lastPost = new Map<string, LastPost & { slot?: number }>();
+  /** sent, not yet seen on chain: resolved from the account read at the start of a later tick (no per-tx status polling: the free RPC allows ~10 getSignatureStatuses per 10 s per IP) */
+  private pending = new Map<string, PendingPost>();
   private h: HealthDoc;
   private lastLog = new Map<string, { text: string; atMs: number }>();
   private lastBalanceMs = -Infinity;
@@ -83,7 +89,8 @@ export class PushFeedPusher {
     return res;
   }
 
-  private async tickInner(res: TickResult, nowMs: number, nowSec: number) {
+  private async tickInner(res: TickResult, nowMs: number, nowSec0: number) {
+    let nowSec = nowSec0;
     const { conn, policies, payer } = this.o;
     const feedKeys = policies.map((p) => new PublicKey(p.policy.feed));
     const { context, value } = await conn.getMultipleAccountsInfoAndContext([this.o.set, ...feedKeys], "confirmed");
@@ -98,7 +105,7 @@ export class PushFeedPusher {
     if (keyEnt.activeFrom > BigInt(context.slot)) { dropAll("key_inactive", `key becomes active at slot ${keyEnt.activeFrom}`); await this.balance(nowMs); return; }
 
     // 1. which markets may be served
-    const servable: LoadedPolicy[] = [], stored = new Map<string, bigint>();
+    const servable: LoadedPolicy[] = [], stored = new Map<string, bigint>(), mineBy = new Map<string, PostRecLite>();
     policies.forEach((lp, i) => {
       const m = this.h.markets[lp.policy.market]!, info = value[i + 1];
       m.servable = false;
@@ -112,14 +119,18 @@ export class PushFeedPusher {
       if (f.paused) return this.skip(lp.policy.market, "paused", "feed is paused", res);
       const mine = f.posts[idx]!;
       m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;
+      mineBy.set(lp.policy.market, mine);
       if (mine.gen === keyEnt.gen && mine.pubTime > 0n) stored.set(lp.policy.market, mine.pubTime);
       m.servable = true; servable.push(lp);
     });
+
+    await this.resolvePending(mineBy, keyEnt.gen, nowMs);
 
     // 2. sources and values
     const obsByMarket = new Map<string, MarketObs>(), entries: (PostEntry & { market: string })[] = [], dueInfo = new Map<string, string>();
     if (servable.length) {
       const hub = await this.o.hub.fetch(servable.map((l) => l.policy));
+      nowSec = Math.floor(this.now() / 1000); // the fetch can be slow (free RPC pacing): values and ages are judged at the time the sources answered
       for (const [kind, st] of hub.kinds) {
         const prev = this.kindState.get(kind);
         this.h.sourceKinds[kind] = { ok: st.ok, ...(st.err ? { err: st.err.slice(0, 200) } : {}) };
@@ -128,6 +139,7 @@ export class PushFeedPusher {
       }
       for (const lp of servable) {
         const p = lp.policy, m = this.h.markets[p.market]!;
+        if (this.pending.has(p.market)) { res.notDue.push(p.market); m.lastReason = "pending"; continue; }
         const v = computeValue(p, hub.obs.get(p.market) ?? [], nowSec, { confCapBps: set.params.confCapBps, maxAgeSecs: set.params.maxAgeSecs, ...(stored.has(p.market) ? { storedPubTime: stored.get(p.market)! } : {}) });
         m.sourcesTotal = p.sources.length; m.sourcesFresh = v.all.filter((x) => x.state === "fresh").length;
         if (!v.ok) { this.skip(p.market, v.reason, v.detail, res); continue; }
@@ -157,16 +169,9 @@ export class PushFeedPusher {
         try {
           if (this.o.archiveDir) appendArchive(this.o.archiveDir, digest, doc);
           const sig = await conn.sendRawTransaction(built.tx.serialize(), { skipPreflight: true, maxRetries: 3 });
-          br.sig = sig;
+          br.sig = sig; res.sent++;
           this.o.log(pfp("POST", { markets: br.markets.length, bytes: br.bytes, mode: br.mode, digest: br.digest.slice(0, 16), sig: sig.slice(0, 12), post: list }));
-          const slot = await this.confirm(sig);
-          br.slot = slot; res.sent++;
-          this.h.txLanded++; this.h.consecutiveTxFailures = 0;
-          for (const e of b) {
-            this.lastPost.set(e.market, { price: e.price, atSec: nowSec, slot });
-            const m = this.h.markets[e.market]!; m.lastLandedSlot = slot; m.consecutiveFailures = 0; m.lastReason = "posted";
-          }
-          this.o.log(pfp("LAND", { sig: sig.slice(0, 12), slot, markets: br.markets.length }));
+          for (const e of b) { this.pending.set(e.market, { price: e.price, pubTime: e.pubTime, sig, sentMs: this.now(), sentSec: nowSec, ctxSlot: context.slot }); this.h.markets[e.market]!.lastReason = "sent"; }
         } catch (e) {
           this.h.txFailed++; this.h.consecutiveTxFailures++;
           const err = ((e as Error)?.message ?? String(e)).slice(0, 300); this.h.lastError = err;
@@ -176,32 +181,39 @@ export class PushFeedPusher {
         }
       }
     }
-    this.checkOnchainSkips(value, keyEnt.gen, idx, context.slot);
     await this.balance(nowMs);
   }
 
-  /** A landed tx whose entry the program skipped (EVT 164): the feed's record for our key is still older than the landing slot. Counted and alerted, not re-sent faster than the heartbeat. */
-  private checkOnchainSkips(value: ({ data: Buffer } | null)[], gen: number, idx: number, ctxSlot: number) {
-    this.o.policies.forEach((lp, i) => {
-      const lp1 = this.lastPost.get(lp.policy.market), info = value[i + 1];
-      if (!lp1?.slot || !info || ctxSlot < lp1.slot || info.data.length !== FEED_SIZE) return;
-      const mine = parseFeed(Buffer.from(info.data)).posts[idx]!;
-      if (mine.gen !== gen || mine.postSlot < BigInt(lp1.slot)) {
-        const m = this.h.markets[lp.policy.market]!; m.skips.onchain_skip = (m.skips.onchain_skip ?? 0) + 1;
-        this.logOnce(`alert:onchain:${lp.policy.market}`, pfp("ALERT", { kind: "entry_skipped_onchain", market: lp.policy.market, landedSlot: lp1.slot, storedPostSlot: mine.postSlot }));
-        this.lastPost.delete(lp.policy.market); // retry on the next tick (still at most one tx per tick)
+  /**
+   * Did the Posts sent on earlier ticks land? Read back from the feed: our key's record has a post slot after the state we sent from and a pubTime >= ours.
+   * Not visible after landWaitMs: ask for the signature status once, to tell "failed" / "landed but the program skipped the entry" / "dropped".
+   */
+  private async resolvePending(mineBy: Map<string, PostRecLite>, gen: number, nowMs: number) {
+    if (!this.pending.size) return;
+    const landedSigs = new Set<string>(), status = new Map<string, Awaited<ReturnType<PusherConn["getSignatureStatuses"]>>["value"][0] | "error">();
+    for (const [market, p] of [...this.pending]) {
+      const mine = mineBy.get(market), m = this.h.markets[market]!;
+      if (mine && mine.gen === gen && mine.postSlot > BigInt(p.ctxSlot) && mine.pubTime >= p.pubTime) {
+        this.pending.delete(market);
+        this.lastPost.set(market, { price: p.price, atSec: p.sentSec, slot: Number(mine.postSlot) });
+        m.lastLandedSlot = Number(mine.postSlot); m.consecutiveFailures = 0; m.lastReason = "posted";
+        if (!landedSigs.has(p.sig)) { landedSigs.add(p.sig); this.h.txLanded++; this.h.consecutiveTxFailures = 0; this.o.log(pfp("LAND", { sig: p.sig.slice(0, 12), slot: mine.postSlot, market })); }
+        continue;
       }
-    });
-  }
-
-  private async confirm(sig: string): Promise<number> {
-    const deadline = this.now() + (this.o.confirmMs ?? 10_000);
-    for (;;) {
-      const st = (await this.o.conn.getSignatureStatuses([sig])).value[0];
-      if (st?.err) throw new Error(`transaction ${sig.slice(0, 12)} failed: ${JSON.stringify(st.err)}`);
-      if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) return st.slot;
-      if (this.now() > deadline) throw new Error(`transaction ${sig.slice(0, 12)} not confirmed in time`);
-      await this.sleep(400);
+      if (nowMs - p.sentMs < (this.o.landWaitMs ?? 10_000)) continue;
+      this.pending.delete(market);
+      if (!status.has(p.sig)) { try { status.set(p.sig, (await this.o.conn.getSignatureStatuses([p.sig])).value[0] ?? null); } catch { status.set(p.sig, "error"); } }
+      const st = status.get(p.sig);
+      if (st && st !== "error" && !st.err && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) {
+        // the transaction landed but the program skipped this entry (EVT 164: conf cap, age, same slot, policy tag ...). Retry at the heartbeat, not every tick.
+        m.skips.onchain_skip = (m.skips.onchain_skip ?? 0) + 1; m.lastReason = "onchain_skip";
+        this.lastPost.set(market, { price: p.price, atSec: p.sentSec, slot: st.slot });
+        this.logOnce(`alert:onchain:${market}`, pfp("ALERT", { kind: "entry_skipped_onchain", market, sig: p.sig.slice(0, 12), landedSlot: st.slot, storedPostSlot: mine?.postSlot }));
+      } else {
+        const err = st && st !== "error" && st.err ? `failed: ${JSON.stringify(st.err)}` : st === "error" ? "status unavailable" : "not on chain (dropped or expired)";
+        this.h.txFailed++; this.h.consecutiveTxFailures++; m.consecutiveFailures++; m.lastReason = "tx_failed"; this.h.lastError = err;
+        this.o.log(pfp("FAIL", { stage: "post", consecutive: this.h.consecutiveTxFailures, markets: market, sig: p.sig.slice(0, 12), err }));
+      }
     }
   }
 
