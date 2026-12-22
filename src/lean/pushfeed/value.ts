@@ -1,0 +1,90 @@
+/**
+ * Value per market from the fresh source prices.
+ *   price   = median of the fresh prices (even count: mean of the two middle values, rounded down), integer units of 10^unitExp
+ *   conf    = half the spread (max - min) of the used prices
+ *   pubTime = the OLDEST used source time (unix s), never in the future
+ * A source past its own max age is dropped (never carried). Fewer than minSources fresh, spread > maxSpreadBps, a value the program would skip
+ * (conf*1e4 > confCapBps*price, or older than maxAgeSecs) -> no value this tick, with the reason.
+ */
+import { MAX_PRICE } from "./client.ts";
+import type { Policy } from "./policy.ts";
+
+export interface Obs {
+  kind: string; id: string; maxAgeSec: number;
+  /** USD price as read; undefined when the fetch failed */
+  price?: number; /** unix seconds of the data (see each source for what it means) */ time?: number; err?: string;
+}
+export type ObsState = "fresh" | "stale" | "future" | "error" | "bad_price";
+export interface ObsEval extends Obs { state: ObsState; units?: bigint }
+
+export type SkipReason = "min_sources" | "spread" | "conf_cap" | "too_old" | "pubtime_regress" | "allowlist" | "feed_mismatch" | "paused" | "key_inactive" | "not_due" | "no_data";
+export type ValueResult =
+  | { ok: true; price: bigint; conf: bigint; pubTime: bigint; used: ObsEval[]; all: ObsEval[] }
+  | { ok: false; reason: SkipReason; detail: string; all: ObsEval[] };
+
+/** how far ahead of our clock a source time may be before the source is dropped (clock skew between hosts) */
+export const FUTURE_SLACK_SEC = 5;
+
+export function toUnits(usd: number, unitExp: number): bigint | null {
+  const x = usd * 10 ** -unitExp;
+  if (!Number.isFinite(x) || x < 1) return null;
+  const r = Math.round(x);
+  if (!Number.isSafeInteger(r) || BigInt(r) > MAX_PRICE) return null;
+  return BigInt(r);
+}
+
+/** a Post lands a few seconds after the read: sources must still be inside the program's maxAgeSecs when it does */
+export const LANDING_MARGIN_SEC = 3;
+
+export function evalObs(policy: Pick<Policy, "unitExp">, o: Obs, nowSec: number, maxAgeCapSec = Infinity): ObsEval {
+  if (o.price === undefined || o.time === undefined) return { ...o, state: "error" };
+  const units = toUnits(o.price, policy.unitExp);
+  if (units === null) return { ...o, state: "bad_price" };
+  if (o.time > nowSec + FUTURE_SLACK_SEC) return { ...o, state: "future", units };
+  if (nowSec - o.time > Math.min(o.maxAgeSec, maxAgeCapSec)) return { ...o, state: "stale", units };
+  return { ...o, state: "fresh", units };
+}
+
+export function medianUnits(xs: bigint[]): bigint {
+  if (!xs.length) throw new Error("median of nothing");
+  const s = [...xs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const n = s.length;
+  return n % 2 ? s[(n - 1) / 2]! : (s[n / 2 - 1]! + s[n / 2]!) / 2n;
+}
+
+export interface ValueOpts {
+  /** on-chain set params: skip locally what the program would skip */
+  confCapBps?: bigint; maxAgeSecs?: bigint;
+  /** this pusher's stored post (same key generation): the program skips a pubTime older than this */
+  storedPubTime?: bigint;
+}
+export function computeValue(policy: Policy, obs: Obs[], nowSec: number, o: ValueOpts = {}): ValueResult {
+  // a source too old for the program's maxAgeSecs (minus the landing margin) is dropped like any stale source, instead of making the whole market too old
+  const cap = o.maxAgeSecs !== undefined ? Math.max(1, Number(o.maxAgeSecs) - LANDING_MARGIN_SEC) : Infinity;
+  const all = obs.map((x) => evalObs(policy, x, nowSec, cap));
+  const used = all.filter((x) => x.state === "fresh");
+  const states = all.map((x) => `${x.kind}=${x.state}`).join(",");
+  if (used.length < policy.minSources) return { ok: false, reason: "min_sources", detail: `${used.length} fresh < minSources ${policy.minSources} (${states})`, all };
+  const prices = used.map((x) => x.units!);
+  const price = medianUnits(prices);
+  const min = prices.reduce((a, b) => (b < a ? b : a)), max = prices.reduce((a, b) => (b > a ? b : a));
+  const spread = max - min;
+  if (spread * 10_000_000n > BigInt(Math.round(policy.maxSpreadBps * 1_000)) * price) return { ok: false, reason: "spread", detail: `spread ${spread} of ${price} > ${policy.maxSpreadBps} bps`, all };
+  const conf = spread / 2n;
+  if (o.confCapBps !== undefined && conf * 10_000n > o.confCapBps * price) return { ok: false, reason: "conf_cap", detail: `conf ${conf} of ${price} > confCapBps ${o.confCapBps}`, all };
+  const oldest = used.reduce((a, b) => (b.time! < a ? b.time! : a), Infinity);
+  const pubTime = BigInt(Math.floor(Math.min(oldest, nowSec)));
+  if (o.maxAgeSecs !== undefined && BigInt(Math.floor(nowSec)) > pubTime + o.maxAgeSecs) return { ok: false, reason: "too_old", detail: `oldest used source is ${BigInt(Math.floor(nowSec)) - pubTime}s old > on-chain maxAgeSecs ${o.maxAgeSecs}`, all };
+  if (o.storedPubTime !== undefined && pubTime < o.storedPubTime) return { ok: false, reason: "pubtime_regress", detail: `pubTime ${pubTime} < stored ${o.storedPubTime}`, all };
+  return { ok: true, price, conf, pubTime, used, all };
+}
+
+export interface LastPost { price: bigint; atSec: number }
+/** Due when never posted, moved more than moveBps since the last landed post, or heartbeatSec elapsed. */
+export function isDue(policy: Pick<Policy, "moveBps" | "heartbeatSec">, price: bigint, last: LastPost | undefined, nowSec: number): { due: boolean; why: "first" | "move" | "heartbeat" | "none" } {
+  if (!last) return { due: true, why: "first" };
+  const diff = price > last.price ? price - last.price : last.price - price;
+  if (diff * 10_000_000n > BigInt(Math.round(policy.moveBps * 1_000)) * last.price) return { due: true, why: "move" };
+  if (nowSec - last.atSec >= policy.heartbeatSec) return { due: true, why: "heartbeat" };
+  return { due: false, why: "none" };
+}

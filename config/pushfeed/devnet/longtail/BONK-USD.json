@@ -1,0 +1,41 @@
+{
+  "class": "longtail",
+  "heartbeatSec": 8,
+  "market": "BONK-USD",
+  "maxSpreadBps": 200,
+  "minSources": 2,
+  "moveBps": 40,
+  "sources": [
+    {
+      "kind": "pool",
+      "dex": "orca-whirlpool",
+      "pool": "3ne4mWqdYuNiYrYZC9TrA3FcfuFdErghH97vNPbjicr1",
+      "baseMint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+      "quoteMint": "So11111111111111111111111111111111111111112",
+      "baseDecimals": 5,
+      "quoteDecimals": 9,
+      "twapSec": 20,
+      "maxAgeSec": 15,
+      "quote": {
+        "dex": "orca-whirlpool",
+        "pool": "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE",
+        "baseMint": "So11111111111111111111111111111111111111112",
+        "quoteMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "baseDecimals": 9,
+        "quoteDecimals": 6
+      }
+    },
+    {
+      "kind": "jupiter-v3",
+      "mint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+      "maxAgeSec": 15
+    },
+    {
+      "kind": "coingecko",
+      "coinId": "bonk",
+      "maxAgeSec": 45
+    }
+  ],
+  "unitExp": -12,
+  "feed": "7EGVFci4MjYe6GZL3bqSpfuy2Mn2PPbhCEptA8mCJnbA"
+}

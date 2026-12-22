@@ -97,3 +97,20 @@ describe("rpc pacer: keyed host scale", () => {
     assert.ok(h.clock() - t1 > 0);
   });
 });
+
+it("connRateBackoff (opt-in): a 'Connection rate limits exceeded' 429 is handed up un-retried and holds EVERY method of the limiter for Retry-After (+ jitter); off = the old in-pacer retries", async () => {
+  const body = '{"error":{"code": 429, "message":"Connection rate limits exceeded"}}';
+  let n = 0;
+  const h = harness({ connRateBackoff: true, random: () => 0.5 }, () => (++n === 1 ? new Response(body, { status: 429, headers: { "retry-after": "10" } }) : new Response("{}", { status: 200 })));
+  assert.equal((await h.call("getAccountInfo")).status, 429);
+  assert.equal(h.sent.length, 1, "no retry: a retry is one more new connection");
+  assert.equal(h.p.stats.connRateHolds, 1); assert.equal(h.p.stats.retried, 0);
+  const t0 = h.clock();
+  assert.equal((await h.call("getLatestBlockhash")).status, 200); // another method, same limiter
+  assert.ok(h.clock() - t0 >= 12_500 - 1_100 && h.clock() - t0 <= 12_500 + 1_100, `held 10 s x 1.25, waited ${h.clock() - t0}`);
+  assert.equal((await h.call("getBalance", "https://other.example")).status, 200); // another limiter: unaffected
+  // a spent quota is still not a connection-rate case, and without the option the retry path is unchanged
+  let m = 0;
+  const off = harness({ random: () => 0.5 }, () => (++m <= 1 ? new Response(body, { status: 429 }) : new Response("{}", { status: 200 })));
+  assert.equal((await off.call("getSlot")).status, 200); assert.equal(off.p.stats.retried, 1);
+});
