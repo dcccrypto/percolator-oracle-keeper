@@ -68,9 +68,9 @@ ts() { date -u +%FT%TZ; }
 rotate() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 20000000 ] && mv -f "$1" "$1.1"; return 0; }
 say() { echo "$(ts) svc: $*"; }
 [ "$MODE_ARG" = --dry-run ] && say "DRY-RUN (DRY_RUN / KEEPER_DRY_RUN is set): the keepers run without --live; nothing is signed or sent"
-PIDS=(); PID_RELAY=""; PID_RC=""
+PIDS=(); PID_RELAY=""; PID_RC=""; PID_FAST=""
 stop_all() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done; for i in $(seq 1 25); do alive=0; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && alive=1; done; [ $alive = 0 ] && break; sleep 1; done; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null; done; PIDS=(); PID_RELAY=""; PID_RC=""; }
-trap 'say "signal: stopping keepers"; stop_all; [ "$(cat "$R/lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$R/lock"; exit 0' INT TERM
+trap 'say "signal: stopping keepers"; stop_all; [ -n "$PID_FAST" ] && kill "$PID_FAST" 2>/dev/null; [ "$(cat "$R/lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$R/lock"; exit 0' INT TERM
 start_keeper() { # role
   local role=$1 extra=()
   if [ "$role" = relay ]; then extra=(LEAN_RELAY_FILE="$R/relay.json" LEAN_RELAY_POLL_MS=${LEAN_RELAY_POLL_MS:-6000} LEAN_RELAY_FUND_MS=${LEAN_RELAY_FUND_MS:-60000} LEAN_RPC_SHARE=${LEAN_RELAY_RPC_SHARE:-0.35}); else extra=(LEAN_RC_FILE="$R/rc.json" LEAN_RC_POLL_MS=${LEAN_RC_POLL_MS:-10000} LEAN_RC_CRANK_MS=${LEAN_RC_CRANK_MS:-60000} LEAN_RC_SYNC_MS=${LEAN_RC_SYNC_MS:-300000} LEAN_RPC_SHARE=${LEAN_RC_RPC_SHARE:-0.2}); fi
@@ -81,7 +81,7 @@ start_keeper() { # role
   fi
   rotate "$SVC_DIR/logs/keeper-$role.log"
   # exec: the background pid IS the node process running the keeper (a tsx wrapper pid would leave the real keeper behind on a kill)
-  ( exec env LEAN_MANIFEST="$R/manifest.json" LEAN_ROLE=$role LEAN_HEALTH_FILE="$R/health-$role.json" LEAN_HEALTH_MS=5000 LEAN_STATS_MS=60000 LEAN_KEEPER_NAME="lean-keeper-$role" "${extra[@]}" \
+  ( exec env LEAN_MANIFEST="$R/manifest.json" LEAN_ROLE=$role LEAN_HEALTH_FILE="$R/health-$role.json" LEAN_HEALTH_MS=5000 LEAN_STATS_MS=60000 LEAN_RELOAD_MS=${LEAN_RELOAD_MS:-2000} LEAN_KEEPER_NAME="lean-keeper-$role" "${extra[@]}" \
     node --import tsx/esm src/lean-keeper.ts $MODE_ARG >> "$SVC_DIR/logs/keeper-$role.log" 2>&1 ) &
   PIDS+=($!); [ "$role" = relay ] && PID_RELAY=$! || PID_RC=$!; say "started $role keeper pid $!"
 }
@@ -90,10 +90,24 @@ ensure_children() {
   local p
   if [ -n "$PID_RELAY" ] && ! kill -0 "$PID_RELAY" 2>/dev/null && grep -q '"cfg"' "$R/relay.json" 2>/dev/null; then say "relay keeper died: restarting on the current files"; start_keeper relay; fi
   if [ -n "$PID_RC" ] && ! kill -0 "$PID_RC" 2>/dev/null && grep -q '"cfg"' "$R/rc.json" 2>/dev/null; then say "rc keeper died: restarting on the current files"; start_keeper rc; fi
-  PIDS=(); [ -n "$PID_RELAY" ] && PIDS+=("$PID_RELAY"); [ -n "$PID_RC" ] && PIDS+=("$PID_RC"); return 0
+  PIDS=(); [ -n "$PID_RELAY" ] && PIDS+=("$PID_RELAY"); [ -n "$PID_RC" ] && PIDS+=("$PID_RC"); ensure_fast; return 0
+}
+# the new-market fast path (scripts/lean-fastpath.ts, docs/lean-keeper.md): polls the Launcher cfg's marketCount every LEAN_FASTPATH_MS (2 s) and appends a newly launched + activated market to
+# relay.json within seconds, instead of waiting for the next full discover pass (3-4.5 min on devnet; a market goes stale after maxStaleness slots). Read-only on chain; the full pass below stays the
+# safety net and merges its output. LEAN_FASTPATH=0 turns it off (the pre-fast-path behaviour). It is independent of the keepers: a keeper restart does not touch it.
+start_fast() {
+  [ "${LEAN_FASTPATH:-1}" = 0 ] && return 0
+  rotate "$SVC_DIR/logs/fastpath.log"
+  ( exec node --import tsx/esm scripts/lean-fastpath.ts --stack "$LEAN_STACK_MANIFEST" --out "$R" >> "$SVC_DIR/logs/fastpath.log" 2>&1 ) &
+  PID_FAST=$!; say "started fast path pid $PID_FAST"
+}
+ensure_fast() {
+  [ "${LEAN_FASTPATH:-1}" = 0 ] && return 0
+  if [ -z "$PID_FAST" ] || ! kill -0 "$PID_FAST" 2>/dev/null; then [ -n "$PID_FAST" ] && say "fast path died: restarting"; start_fast; fi
 }
 LAST=""; LASTPROG=""; PROG=""
 while true; do
+  ensure_fast   # the fast path runs beside the discover loop (started before the first, slow, pass)
   rotate "$SVC_DIR/logs/discover.log"
   if "$TSX" scripts/lean-discover.ts --stack "$LEAN_STACK_MANIFEST" --out "$R" >> "$SVC_DIR/logs/discover.log" 2>&1; then rc=0; else rc=$?; fi
   tail -1 "$SVC_DIR/logs/discover.log" > "$R/last-discover.txt"; date +%s > "$R/last-discover-ts"
