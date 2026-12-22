@@ -54,7 +54,7 @@ M = [
     ('M40 a tick waits for its transactions', 'await this.push(r);\n    } catch', 'await this.push(r); await new Promise<void>((z) => setTimeout(z, 3_000));\n    } catch'),
     ('M41 the refusal count is never cleared', 'for (const k of [...this.refused.keys()]) if (!live.has(k)) this.refused.delete(k);', ''),
     ('M45 an open refresh speeds the loop up', 'if (this.open().some((r) => r.kind === "liq")) this.hot = true;', 'if (this.open().length) this.hot = true;'),
-    ('M47 the clock may run backwards', 'if (t < last) { ahead += last - t; return last; }', 'if (t < -last) { ahead += last - t; return last; }'),
+    ('M47 the clock may run backwards', 'if (t < last) { ahead += last - t; return last; }', 'if (t < last && this.nonce < 0) { ahead += last - t; return last; }'),
     ('M48 one short scan forgets known legs', '&& !legs?.has(k)', ''),
     ('M42 a simulation OK from an older bank passes as current', 'unjudged: !v?.current', 'unjudged: !v'),
 ]
@@ -66,7 +66,7 @@ def run(m):
     d = f'{OUT}/{mid}'; shutil.copytree(ROOT, d, ignore=shutil.ignore_patterns('node_modules', '.git')); os.symlink(os.path.realpath(f'{ROOT}/node_modules'), f'{d}/node_modules')
     open(f'{d}/src/lean/liquidation.ts', 'w').write(SRC.replace(a, b) if a else SRC)
     try: r = subprocess.run(['node', '--import', 'tsx/esm', '--test', *TESTS], cwd=d, capture_output=True, text=True, timeout=900).stdout
-    except subprocess.TimeoutExpired: return f'KILLED   {name}: timeout'
+    except subprocess.TimeoutExpired: return f'TIMEOUT  {name}: no verdict'
     tail = r.split('failing tests:')[-1] if 'failing tests:' in r else ''
     if not re.search(r'^ℹ pass \d+', r, re.M): return f'NO RUN   {name}'
     f = re.findall(r'^✖ (.*?) \([\d.]+ms\)', tail, re.M)
