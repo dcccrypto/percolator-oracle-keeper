@@ -160,6 +160,22 @@ test("SourceHub: identical sources of two markets are fetched once per call; min
   assert.equal(calls, 1);
   now += 2; await hub.fetch([mk("A")]); assert.equal(calls, 2);
 });
+test("SourceHub: after an HTTP 429 a kind backs off (no hammering); the last good quote keeps being served and ages out on its own", async () => {
+  let calls = 0, now = 1_800_000_000_000, limited = false;
+  const f = (async () => { calls++; return limited ? json({}, 429) : json({ m1: { usdPrice: 2 } }); }) as unknown as typeof fetch;
+  const hub = new SourceHub(ctxWith(f, { nowMs: () => now }));
+  const p = pol("A", [{ kind: "jupiter-v3", mint: "m1", maxAgeSec: 30 }, { kind: "fixed", price: 1, maxAgeSec: 5 }]);
+  assert.equal((await hub.fetch([p])).obs.get("A")![0]!.price, 2); assert.equal(calls, 1);
+  limited = true; now += DEFAULT_MIN_INTERVAL_MS["jupiter-v3"] + 1;
+  const r = await hub.fetch([p]); assert.equal(calls, 2);
+  assert.equal(r.obs.get("A")![0]!.price, 2); assert.equal(r.obs.get("A")![0]!.time, 1_800_000_000); // the old quote, with its original time
+  now += 5_000; await hub.fetch([p]); assert.equal(calls, 2); // still backing off
+  now += 6_000; limited = false; await hub.fetch([p]); assert.equal(calls, 3);
+  // no good quote to fall back on: an error, still without calling
+  const hub2 = new SourceHub(ctxWith((async () => { calls++; return json({}, 429); }) as unknown as typeof fetch, { nowMs: () => now }));
+  limited = true; const c0 = calls; const r2 = await hub2.fetch([p]); assert.match(r2.obs.get("A")![0]!.err!, /429/);
+  now += 1000; const r3 = await hub2.fetch([p]); assert.equal(calls, c0 + 1); assert.match(r3.obs.get("A")![0]!.err!, /backing off/);
+});
 test("SourceHub: a hung kind times out without blocking the others", async () => {
   const f = (async (url: string) => { if (url.includes("c.example")) await new Promise((r) => setTimeout(r, 400)); return json({ m1: { usdPrice: 1 } }); }) as unknown as typeof fetch;
   const hub = new SourceHub(ctxWith(f), DEFAULT_MIN_INTERVAL_MS, 100);

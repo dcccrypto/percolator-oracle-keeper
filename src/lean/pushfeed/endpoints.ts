@@ -20,7 +20,7 @@ export function expectedGenesis(override?: string): string {
 
 export class EndpointRing implements PusherConn {
   private i = 0; private fails = 0; private conns: PusherConn[];
-  constructor(private urls: string[], private expected: string, private getGenesis: (url: string) => Promise<string>, private make: (url: string) => PusherConn = (u) => new Connection(u, "confirmed"), private log: (l: string) => void = () => {}) {
+  constructor(private urls: string[], private expected: string, private getGenesis: (url: string) => Promise<string>, private make: (url: string) => PusherConn = (u) => new Connection(u, { commitment: "confirmed", disableRetryOnRateLimit: true }), private log: (l: string) => void = () => {}) {
     if (!urls.length) throw new Error("no rpc endpoint");
     this.conns = urls.map((u) => this.make(u));
   }

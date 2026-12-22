@@ -42,11 +42,12 @@ test("failover: switches only after 2 failures AND only to an endpoint that repo
 });
 
 test("config: required env, flags, https-only data URLs, mainnet genesis override refused, keyed Jupiter uses api.jup.ag", () => {
-  const base = { PFP_RPC_URL: "https://devnet.example", PFP_KEYPAIR: "/k.json", PFP_PROGRAM_ID: "p", PFP_SET: "s" };
+  const base = { PFP_RPC_URL: "https://devnet.example", PFP_KEYPAIR: "/k.json", PFP_PROGRAM_ID: "p", PFP_SET: "s", PFP_POLICY_DIR: "/p" };
   const c = parseConfig(base, []);
   assert.equal(c.live, false); assert.equal(c.tickMs, 2000); assert.equal(c.jupiter.url, "https://lite-api.jup.ag"); assert.equal(c.coingecko.url, "https://api.coingecko.com");
   assert.equal(parseConfig(base, ["--live"]).live, true);
   assert.throws(() => parseConfig(base, ["--yolo"]), /unknown argument/);
+  assert.throws(() => parseConfig({ ...base, PFP_POLICY_DIR: "" }, []), /PFP_POLICY_DIR is required/);
   assert.throws(() => parseConfig({ ...base, PFP_RPC_URL: "" }, []), /PFP_RPC_URL is required/);
   assert.throws(() => parseConfig({ ...base, HERMES_URL: "http://h" }, []), /must be https/);
   assert.throws(() => parseConfig({ ...base, PFP_EXPECT_GENESIS: MAINNET_GENESIS }, []), /mainnet/);

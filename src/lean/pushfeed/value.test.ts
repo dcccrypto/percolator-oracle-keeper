@@ -70,10 +70,17 @@ test("conf cap: conf*1e4 > confCapBps*price is skipped locally (the program woul
   const r = computeValue(p, [ob(100), ob(100.6)], NOW, { confCapBps: 25n }); assert.ok(!r.ok); assert.equal(r.reason, "conf_cap");
   assert.ok(computeValue(p, [ob(100), ob(100.6)], NOW, { confCapBps: 30n }).ok);
 });
-test("on-chain age / regress rules are applied locally", () => {
+test("on-chain maxAgeSecs: a source older than it (minus the landing margin) is DROPPED, so the market still posts from the others; if too few remain it is skipped", () => {
+  const p = policy({ minSources: 2 });
+  const v = computeValue(p, [ob(100, 2, 60), ob(100.1, 3, 60), ob(100.2, 32, 60)], NOW, { maxAgeSecs: 30n });
+  assert.ok(v.ok); assert.equal(v.used.length, 2); assert.equal(v.all[2]!.state, "stale"); assert.equal(v.pubTime, BigInt(NOW - 3));
+  const edge = computeValue(p, [ob(100, 2, 60), ob(100.1, 27, 60), ob(100.2, 28, 60)], NOW, { maxAgeSecs: 30n }); // 30 s - 3 s landing margin = 27 s is the last fresh age
+  assert.ok(edge.ok); assert.deepEqual(edge.all.map((x) => x.state), ["fresh", "fresh", "stale"]);
+  const few = computeValue(p, [ob(100, 2, 60), ob(100.1, 40, 60)], NOW, { maxAgeSecs: 30n });
+  assert.ok(!few.ok); assert.equal(few.reason, "min_sources");
+});
+test("pubTime older than this key's stored post is skipped locally (the program would skip it)", () => {
   const p = policy();
-  const old = computeValue(p, [ob(100, 40, 60), ob(100, 41, 60)], NOW, { maxAgeSecs: 30n });
-  assert.ok(!old.ok); assert.equal(old.reason, "too_old");
   const reg = computeValue(p, [ob(100, 5), ob(100, 6)], NOW, { storedPubTime: BigInt(NOW - 1) });
   assert.ok(!reg.ok); assert.equal(reg.reason, "pubtime_regress");
   assert.ok(computeValue(p, [ob(100, 5), ob(100, 6)], NOW, { storedPubTime: BigInt(NOW - 6) }).ok);

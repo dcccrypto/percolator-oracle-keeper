@@ -10,14 +10,17 @@ import type { Fetcher, RawQuote, Req, SourceCtx } from "./types.ts";
 
 export type Kind = SourceSpec["kind"];
 const FETCHERS: Record<Kind, Fetcher<any>> = { "pyth-hermes": pythHermes, "jupiter-v3": jupiterV3, coingecko, pool: poolSource, fixed };
-/** Don't call a kind more often than this: Jupiter keyless allows 0.5 RPS, CoinGecko's free data moves every 30-60 s. A reused quote keeps its own time, so it ages and is dropped at its maxAgeSec. */
-export const DEFAULT_MIN_INTERVAL_MS: Record<Kind, number> = { "pyth-hermes": 1_000, "jupiter-v3": 2_500, coingecko: 10_000, pool: 0, fixed: 0 };
+/** Don't call a kind more often than this: Jupiter keyless allows 0.5 RPS per IP (several pusher processes may share one), CoinGecko's free data moves every 30-60 s, the pool reads share a free RPC (a 20 s TWAP needs a sample every few seconds, not every tick). A reused quote keeps its own time, so it ages and is dropped at its maxAgeSec. */
+export const DEFAULT_MIN_INTERVAL_MS: Record<Kind, number> = { "pyth-hermes": 1_000, "jupiter-v3": 4_000, coingecko: 10_000, pool: 3_000, fixed: 0 };
 
+export const RATE_LIMIT_BACKOFF_MS = 10_000;
 export interface KindStatus { ok: boolean; err?: string; requests: number }
 export interface HubResult { obs: Map<string, Obs[]>; kinds: Map<Kind, KindStatus> }
 
 export class SourceHub {
   private cache = new Map<Kind, { atMs: number; ids: string; results: Map<string, RawQuote | Error> }>();
+  /** after an HTTP 429 a kind is left alone for this long (quotes already read keep ageing and are dropped at their maxAgeSec) */
+  private backoffUntil = new Map<Kind, number>();
   constructor(private ctx: SourceCtx, private minIntervalMs: Record<Kind, number> = DEFAULT_MIN_INTERVAL_MS, private kindTimeoutMs = 8_000) {}
 
   async fetch(policies: Policy[]): Promise<HubResult> {
@@ -31,7 +34,9 @@ export class SourceHub {
       const reqs = [...reqMap.values()], ids = reqs.map((r) => r.id).sort().join("|"), now = this.ctx.nowMs();
       const c = this.cache.get(kind);
       let got: Map<string, RawQuote | Error>;
-      if (c && c.ids === ids && now - c.atMs < this.minIntervalMs[kind]) got = c.results;
+      const backoff = (this.backoffUntil.get(kind) ?? 0) > now;
+      if (c && c.ids === ids && (now - c.atMs < this.minIntervalMs[kind] || backoff)) got = c.results;
+      else if (backoff) got = new Map(reqs.map((r) => [r.id, new Error(`${kind}: backing off after HTTP 429`)]));
       else {
         try {
           let timer: NodeJS.Timeout | undefined;
@@ -39,11 +44,15 @@ export class SourceHub {
             FETCHERS[kind](reqs, this.ctx),
             new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(`${kind}: timed out`)), this.kindTimeoutMs); }),
           ]).finally(() => clearTimeout(timer));
-          this.cache.set(kind, { atMs: now, ids, results: got });
+          if ([...got.values()].some((v) => v instanceof Error && /HTTP 429/.test(v.message))) {
+            this.backoffUntil.set(kind, now + RATE_LIMIT_BACKOFF_MS);
+            if (c && c.ids === ids) got = c.results; // keep serving the last good quotes; they age out on their own
+          } else this.cache.set(kind, { atMs: now, ids, results: got });
         } catch (e) {
           const err = e instanceof Error ? e : new Error(String(e));
           got = new Map(reqs.map((r) => [r.id, err]));
-          this.cache.delete(kind);
+          if (/429/.test(err.message)) this.backoffUntil.set(kind, now + RATE_LIMIT_BACKOFF_MS);
+          else this.cache.delete(kind);
         }
       }
       let bad: Error | undefined;

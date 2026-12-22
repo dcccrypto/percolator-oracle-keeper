@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { allowlistCheck, jcs, loadPolicy, loadPolicyDir, policyHashOf, policyTagOf, sourceId, validatePolicy } from "./policy.ts";
 
 const DIR = path.join(import.meta.dirname, "..", "..", "..", "config", "pushfeed", "devnet");
-const good = () => JSON.parse(fs.readFileSync(path.join(DIR, "SOL-USD.json"), "utf8"));
+const good = () => JSON.parse(fs.readFileSync(path.join(DIR, "major", "SOL-USD.json"), "utf8"));
 
 test("JCS golden vector: keys sorted, no whitespace; sha256 + LE u32 tag are stable (vectors from python json.dumps(sort_keys, separators))", () => {
   const v = { b: 1, a: [true, null, "x"], c: { z: 0.5, y: -3 } };
@@ -23,13 +23,16 @@ test("JCS: key order of the input does not matter; undefined fields vanish; non-
   assert.equal(jcs("é\n"), '"é\\n"');
 });
 test("example policies: hashes are pinned (a change to a policy file changes its hash and needs a new on-chain SetPolicy)", () => {
-  const ls = loadPolicyDir(DIR);
-  assert.deepEqual(ls.map((l) => l.policy.market), ["BONK-USD", "JUP-USD", "SOL-USD"]);
-  const by = Object.fromEntries(ls.map((l) => [l.policy.market, l]));
-  assert.equal(by["SOL-USD"]!.hashHex, "19ec539acae20fc27e1455a17978c60b1ea89a28268c773981637b6804116129");
-  assert.equal(by["SOL-USD"]!.tag, 2589191193);
-  assert.equal(by["JUP-USD"]!.hashHex, "ba8420197919f18a90626fc1c7f6c407afce8f04a21b459b9a02eaef4bde17f2");
-  assert.equal(by["BONK-USD"]!.hashHex, "3dc7fc32064bdd5ccb579371605904052e165f06d51c7fcc6caba395b885f33b");
+  const major = loadPolicyDir(path.join(DIR, "major")), lt = loadPolicyDir(path.join(DIR, "longtail"));
+  assert.deepEqual(major.map((l) => l.policy.market), ["SOL-USD"]);
+  assert.deepEqual(lt.map((l) => l.policy.market), ["BONK-USD", "JUP-USD"]);
+  const by = Object.fromEntries([...major, ...lt].map((l) => [l.policy.market, l]));
+  // these equal the on-chain feed.policyHash of the devnet test feeds
+  assert.equal(by["SOL-USD"]!.hashHex, "39150919c4f6996f9ca7f8c861fe971ac644ab3e9fb71495576910f4209146dd");
+  assert.equal(by["SOL-USD"]!.tag, 420025657);
+  assert.equal(by["JUP-USD"]!.hashHex, "1af55ab5aa9e3a60373f4cb2a438a112bb0b59ffd6e27301e5c7a5ac2bfd8801");
+  assert.equal(by["BONK-USD"]!.hashHex, "c122b4f6090ca24759a1b52b54add81f8d6046b65d0e4fac4b9f06128717bc3c");
+  assert.ok([...major, ...lt].every((l) => l.policy.class === "major" ? l.policy.maxSpreadBps === 100 : l.policy.maxSpreadBps === 200));
 });
 test("allowlist: an on-chain policyHash that differs from the local policy is refused; the same hash passes", () => {
   const l = loadPolicy(good());
@@ -49,7 +52,7 @@ test("validatePolicy refuses bad shapes: unknown field, birdeye / CEX kinds, one
   assert.throws(f((p) => { p.feed = "nope"; }), /public key/);
   assert.throws(f((p) => { p.class = "mid"; }), /class/);
   assert.throws(f((p) => { p.sources[2] = { ...p.sources[1] }; }), /duplicates/);
-  const lt = () => JSON.parse(fs.readFileSync(path.join(DIR, "JUP-USD.json"), "utf8"));
+  const lt = () => JSON.parse(fs.readFileSync(path.join(DIR, "longtail", "JUP-USD.json"), "utf8"));
   assert.doesNotThrow(() => validatePolicy(lt()));
   const long = lt(); long.sources[0].twapSec = 31; assert.throws(() => validatePolicy(long), /twapSec/);
   const short = lt(); short.sources[0].twapSec = 14; assert.throws(() => validatePolicy(short), /twapSec/);

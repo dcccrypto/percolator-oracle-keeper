@@ -1,7 +1,7 @@
 # PushFeed pusher (devnet)
 
 Off-chain pusher for the on-chain PushFeed program (`Companions.PushFeed`; k-of-N lower median across pushers). One process = one ed25519 key, which is also
-its fee payer. Run N >= 3 copies on >= 2 hosts with different keys; they share nothing and need no coordination. **Devnet only.**
+its fee payer. A Post names one set, so one process serves one set (one policy dir): run one process per set per key. Run N >= 3 copies on >= 2 hosts with different keys; they share nothing and need no coordination. **Devnet only.**
 
 Each tick (default 2 s): read the set and every feed in one RPC call -> fetch each distinct source once (independently) -> one value per market ->
 `Post` for the due markets (moved > `moveBps` since this pusher's last landed post, or `heartbeatSec` elapsed; never posted yet = due).
@@ -26,7 +26,7 @@ Refuses to start when: any RPC endpoint (primary and every fallback) does not re
 | `PFP_EXPECT_GENESIS` | override the expected genesis (local validator); mainnet's is refused |
 | `PFP_KEYPAIR` | pusher key file (JSON array; owner-only mode); never printed |
 | `PFP_PROGRAM_ID`, `PFP_SET` | PushFeed program and the set account this pusher posts to |
-| `PFP_POLICY_DIR` | allowlist dir of `*.json` policies (default `config/pushfeed/devnet`) |
+| `PFP_POLICY_DIR` | allowlist dir of `*.json` policies, all for the one set in `PFP_SET` (examples: `config/pushfeed/devnet/major`, `.../longtail`) |
 | `PFP_POOL_RPC_URL` | read-only RPC for `pool` sources (pools live on mainnet; this connection only calls `getMultipleAccountsInfo`) |
 | `PFP_TICK_MS` (2000, 1000-60000), `PFP_CONFIRM_MS` (10000) | tick spacing; wait for confirmation |
 | `PFP_HEALTH_FILE` | JSON health snapshot, written every tick |

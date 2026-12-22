@@ -33,12 +33,15 @@ export function toUnits(usd: number, unitExp: number): bigint | null {
   return BigInt(r);
 }
 
-export function evalObs(policy: Pick<Policy, "unitExp">, o: Obs, nowSec: number): ObsEval {
+/** a Post lands a few seconds after the read: sources must still be inside the program's maxAgeSecs when it does */
+export const LANDING_MARGIN_SEC = 3;
+
+export function evalObs(policy: Pick<Policy, "unitExp">, o: Obs, nowSec: number, maxAgeCapSec = Infinity): ObsEval {
   if (o.price === undefined || o.time === undefined) return { ...o, state: "error" };
   const units = toUnits(o.price, policy.unitExp);
   if (units === null) return { ...o, state: "bad_price" };
   if (o.time > nowSec + FUTURE_SLACK_SEC) return { ...o, state: "future", units };
-  if (nowSec - o.time > o.maxAgeSec) return { ...o, state: "stale", units };
+  if (nowSec - o.time > Math.min(o.maxAgeSec, maxAgeCapSec)) return { ...o, state: "stale", units };
   return { ...o, state: "fresh", units };
 }
 
@@ -56,7 +59,9 @@ export interface ValueOpts {
   storedPubTime?: bigint;
 }
 export function computeValue(policy: Policy, obs: Obs[], nowSec: number, o: ValueOpts = {}): ValueResult {
-  const all = obs.map((x) => evalObs(policy, x, nowSec));
+  // a source too old for the program's maxAgeSecs (minus the landing margin) is dropped like any stale source, instead of making the whole market too old
+  const cap = o.maxAgeSecs !== undefined ? Math.max(1, Number(o.maxAgeSecs) - LANDING_MARGIN_SEC) : Infinity;
+  const all = obs.map((x) => evalObs(policy, x, nowSec, cap));
   const used = all.filter((x) => x.state === "fresh");
   const states = all.map((x) => `${x.kind}=${x.state}`).join(",");
   if (used.length < policy.minSources) return { ok: false, reason: "min_sources", detail: `${used.length} fresh < minSources ${policy.minSources} (${states})`, all };

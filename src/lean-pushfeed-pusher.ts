@@ -25,13 +25,13 @@ async function main() {
   const policies = loadPolicyDir(cfg.policyDir);
 
   // fail closed: every endpoint reports the devnet genesis, before anything is read for real or sent
-  const ring = new EndpointRing(cfg.rpcUrls, cfg.genesis, (u) => new Connection(u, "confirmed").getGenesisHash(), undefined, log);
+  const ring = new EndpointRing(cfg.rpcUrls, cfg.genesis, (u) => new Connection(u, { commitment: "confirmed", disableRetryOnRateLimit: true }).getGenesisHash(), undefined, log);
   await ring.verifyAll();
 
   const needPool = policies.some((l) => l.policy.sources.some((s) => s.kind === "pool"));
   if (needPool && !cfg.poolRpcUrl) throw new Error("a policy has a pool source: PFP_POOL_RPC_URL (a read-only RPC for the pool accounts' cluster) is required");
   // the pool reader only ever calls getMultipleAccountsInfo: it cannot send
-  const pool = cfg.poolRpcUrl ? new PoolReader(new Connection(cfg.poolRpcUrl, "confirmed")) : undefined;
+  const pool = cfg.poolRpcUrl ? new PoolReader(new Connection(cfg.poolRpcUrl, { commitment: "confirmed", disableRetryOnRateLimit: true })) : undefined;
   const hub = new SourceHub({ fetchFn: fetch, nowMs: Date.now, timeoutMs: 4_000, hermes: cfg.hermes, jupiter: cfg.jupiter, coingecko: cfg.coingecko, ...(pool ? { pool } : {}), allowFixed: cfg.allowFixed });
 
   const pusher = new PushFeedPusher({

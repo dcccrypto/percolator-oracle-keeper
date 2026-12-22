@@ -77,7 +77,7 @@ export class PushFeedPusher {
     const nowMs = this.now(), nowSec = Math.floor(nowMs / 1000);
     this.h.ticks++;
     try { await this.tickInner(res, nowMs, nowSec); }
-    catch (e) { res.error = (e as Error)?.message ?? String(e); this.h.lastError = res.error.slice(0, 300); this.o.log(pfp("FAIL", { stage: "tick", err: this.h.lastError })); }
+    catch (e) { res.error = (e as Error)?.message ?? String(e); this.h.lastError = res.error.slice(0, 300); this.logOnce("fail:tick", pfp("FAIL", { stage: "tick", err: this.h.lastError })); }
     this.h.at = new Date(this.now()).toISOString();
     writeHealth(this.o.healthFile, this.h);
     return res;
