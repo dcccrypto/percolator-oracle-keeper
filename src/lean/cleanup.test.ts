@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { K_SCALE, POS_SCALE, SIDE, STATUS, TOKEN_PROGRAM_ID, type LegState, type MktState, type PflState, type PvReceipt, type PvVault } from "./vendor/percolator-cli/lean/index.js";
+import { DEX_SIZE, MAGIC, K_SCALE, POS_SCALE, SIDE, STATUS, TOKEN_PROGRAM_ID, type LegState, type MktState, type PflState, type PvReceipt, type PvVault } from "./vendor/percolator-cli/lean/index.js";
 import { CleanupKeeper, clearIxs, isClearableLeg, legCloseCap, parseCleanupEnv, planClears, planVaultSettles, settleIx, type CleanupCfg, type CleanupSnapshot, type VaultView } from "./cleanup.ts";
 import { TxInFlightError } from "./tx.ts";
 
@@ -419,4 +419,16 @@ test("F5 fairness: with more matured receipts than the budget, every receipt is 
   for (let i = 0; i < 7; i++) { await h.keeper.tick(); h.clock.t += 5_000; }
   const served = new Set(h.sends.map((s) => (s[0] as any).keys[1].pubkey.toBase58()));
   assert.equal(served.size, 13, `every one of the 13 receipts was sent within 7 ticks (got ${served.size})`);
+});
+
+test("F3 real loadChain: a configured vault owned by another program is raised and the alarm survives the tick (convener repro of council r1)", async () => {
+  const PERC2 = key(), DEX2 = key(), vault = key();
+  const dex = Buffer.alloc(DEX_SIZE); dex.writeUInt32LE(MAGIC.DEX, 0);
+  const conn: any = { getAccountInfo: async (a: PublicKey) => a.equals(DEX2) ? { data: dex, owner: PERC2 } : { data: Buffer.alloc(300), owner: key() }, getSlot: async () => 200 };
+  const logs: string[] = [];
+  const c = new CleanupKeeper({ conn, payer: Keypair.generate(), percolator: PERC2, dex: DEX2, targets: [], live: true, log: (l) => logs.push(l), cfg: CFG({ ops: new Set(["vault9"]), vaults: [{ program: key(), vault }] }) });
+  assert.equal(await c.safeTick(), true);
+  const h = c.health(60_000);
+  assert.equal(h.code, 1, logs.join("|"));
+  assert.ok(h.reasons.some((r) => /not an account of the configured vault program/.test(r)), h.reasons.join("|"));
 });
