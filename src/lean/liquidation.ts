@@ -632,7 +632,7 @@ export class LeanLiquidator {
       await Promise.all(refs.map((j) => this.launch(j, bh)));
     }
     this.stats.inFlight = this.open().length;
-    if (this.open().some((r) => r.kind === "liq")) this.hot = true; // an open refresh can wait for the normal tick: it must not make the next refresh come sooner
+    if (this.open().some((r) => r.kind === "liq")) this.hot = true; // an open refresh can wait for the normal tick: faster ticks would only cost requests
     this.stats.lastSlot = String(snap.slot);
     this.stats.lastOkMs = this.now();
   }
