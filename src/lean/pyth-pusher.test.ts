@@ -185,3 +185,28 @@ test("a failing feed keeps its on-chain age in ageSec", async () => {
   const r = await p.pushOnce();
   assert.ok("WIF" in r.feedErrors && !("WIF" in r.ageSec), "unknown chain age: absent, but visible in feedErrors");
 });
+
+test("a 200 that lacks one feed ('missing feed') isolates that feed like a 403: the others are posted", async () => {
+  const h = r2Harness((l) => { if (l.includes(WIFID)) throw new Error(`hermes: missing feed ${WIFID}`); });
+  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => 2_000_000 });
+  const r = await p.pushOnce();
+  assert.deepEqual(r.posted.sort(), ["BTC", "SOL"]);
+  assert.match(r.feedErrors.WIF!, /missing feed/);
+});
+
+test("the good batch fails after the probes (5xx): the cycle throws, the bad feed stays parked, the next cycle is ONE request for the good feeds", async () => {
+  let batchDown = true;
+  const h = r2Harness((l) => {
+    if (l.includes(WIFID)) throw new Error("hermes: HTTP 403");
+    if (batchDown && l.length === 2) throw new Error("hermes: HTTP 503");   // the re-fetch of [BTC, SOL] after the probes
+  });
+  let t = 2_000_000;
+  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
+  await assert.rejects(p.pushOnce(), /503/);
+  batchDown = false; t += 20_000; h.calls.length = 0;
+  const r = await p.pushOnce();
+  assert.equal(h.calls.length, 1, "WIF stays parked: no second probe round");
+  assert.ok(!h.calls[0]!.includes(WIFID));
+  assert.deepEqual(r.posted.sort(), ["BTC", "SOL"]);
+  assert.match(r.feedErrors.WIF!, /403/);
+});
