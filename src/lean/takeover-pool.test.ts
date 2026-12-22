@@ -422,3 +422,17 @@ test("(19) a lagging read that still shows a victim leg at the size it had befor
   await t.tick();
   assert.equal(takeovers(t.sent).length, 1, "a minute later the read is believed");
 });
+
+test("(20) legs whose earlier send is still in flight (outcome unknown) do not use per-tick slots: a servable leg with a smaller deficit is sent in the next tick", async () => {
+  // 4 shorts with the largest deficits, 4 flat short portfolios: tick 1 signs all four, none can be confirmed (status reads fail), so they stay in flight for the next ticks
+  const shorts = Array.from({ length: 4 }, () => vShort(BTC, 6)), pfls = Array.from({ length: 4 }, () => takeoverPfl()), lv = vLong(M2, 0);
+  const l = takeoverPfl();
+  const t = make({ takeover: [...pfls.map((p) => p.key), l.key], sides: { ...Object.fromEntries(pfls.map((p) => [p.key, "short"])), [l.key]: "long" }, statusThrows: true });
+  t.world(shorts, [...pfls, l]);
+  await t.tick();
+  assert.equal(uniq(t.sent).length, 4, log(t, /LIQUID|UNSERVED|FLIGHT/));
+  t.sent.length = 0; t.c.t += 5_000;
+  t.world([...shorts, lv], [...pfls, l]); // the same four victims (their sends unknown), and one more at risk with a smaller deficit
+  await t.tick();
+  assert.deepEqual(takeovers(t.sent).filter(([v]) => v === lv.key).map(([, to]) => to), [l.key], "the new leg is served in this tick: " + log(t, /LIQUID|UNSERVED|FLIGHT|per-tick/));
+});

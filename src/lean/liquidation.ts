@@ -359,13 +359,13 @@ export class LeanLiquidator {
     return { pfl: null, plan: null, problem: pool + probs.join("; ") };
   }
 
-  /** "idle" = nothing was signed for this leg and it consumed nothing: unserved, or backing off */
-  private async doLiquidation(x: PlannedLiquidation, snap: Snapshot): Promise<0 | 1 | null | "idle"> {
+  /** "idle" = nothing was signed for this leg and it consumed nothing: unserved, or backing off. "waiting" = an earlier send of this leg is in flight: nothing new is signed, no slot is used, and the victim is left alone this tick */
+  private async doLiquidation(x: PlannedLiquidation, snap: Snapshot): Promise<0 | 1 | null | "idle" | "waiting"> {
     const { conn, payer, live } = this.o, e = x.eval, cu = this.o.cuLimit ?? 400_000;
     const key = `liq:${e.portfolio}:${e.legIndex}`;
     const what = `${this.sym(e.market)} ${sideName(e.side)} ${e.rawBasis} of ${e.portfolio} (notional $${U(e.notional)}, eq $${U(e.liq.eq)} vs MM $${U(e.liq.mm)}, bad debt $${U(e.liq.settle.badDebt)})`;
     const fl = this.inflight.get(key);
-    if (fl) { this.sayOnce(`${key}:inflight`, `IN FLIGHT liquidation of ${what}: ${fl.tx.sig} is not settled yet; nothing new is signed for this leg until it confirms, fails or its blockhash expires`, 30_000, fl.tx.sig); return null; }
+    if (fl) { this.sayOnce(`${key}:inflight`, `IN FLIGHT liquidation of ${what}: ${fl.tx.sig} is not settled yet; nothing new is signed for this leg until it confirms, fails or its blockhash expires`, 30_000, fl.tx.sig); return "waiting"; }
     if (this.blocked(key)) { this.sayOnce(key, `BLOCKED liquidation of ${what}: backing off after ${this.backoff.get(key)!.fails} failure(s): ${this.backoff.get(key)!.why}`); return "idle"; }
     const mode = x.decision.mode;
     const lag = this.landedVictim.get(key);
@@ -625,7 +625,10 @@ export class LeanLiquidator {
     for (let round = 0; todo.length && round <= evals.length; round++) {
       let setAside = 0;
       for (const x of todo) {
-        if ((await this.doLiquidation(x, snap)) === "idle") { idle.add(key(x)); setAside++; } else { used.add(x.eval.portfolio); cap--; }
+        const r = await this.doLiquidation(x, snap);
+        if (r === "idle") { idle.add(key(x)); setAside++; }
+        else if (r === "waiting") { idle.add(key(x)); used.add(x.eval.portfolio); setAside++; } // an unknown send: no slot, and the victim's state is not known, so its other legs wait too
+        else { used.add(x.eval.portfolio); cap--; }
       }
       if (!setAside || cap <= 0) break;
       const rest = evals.filter((e) => !idle.has(`${e.portfolio}:${e.legIndex}`) && !used.has(e.portfolio));
