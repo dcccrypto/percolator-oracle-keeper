@@ -471,6 +471,21 @@ for (const [name, mk] of [["a different market", () => vLong(M2)], ["the opposit
   assert.equal(takeovers(t.sent).length, 1, log(t, /WAIT|UNSERVED|LIQUID/));
 });
 
+for (const [name, tweak] of [["a different entry K", (l: PflState["legs"][number]) => { l.entryK += 1_000n; }], ["a different last-refresh slot", (l: PflState["legs"][number]) => { l.lastRefreshSlot += 1n; }]] as const) test(`(26) no read showed the slot empty, the new leg has the same market, side and size but ${name}: it is a new leg, taken at once; the identical leg read again stays guarded (row 19)`, async () => {
+  const v = vLong(BTC), a = takeoverPfl(), b = takeoverPfl();
+  const t = make({ takeover: [a.key, b.key] });
+  const w = t.world([v], [a, b]);
+  await t.tick();
+  assert.equal(takeovers(t.sent).length, 1, "setup: the first takeover");
+  const liq = w.liqPfls; t.sent.length = 0; t.c.t += 5_000;
+  const n = clone(v); tweak(n.legs[0]);
+  assert.equal(ordered([n]).length, 1, "setup: the new leg is at risk and solvent");
+  t.world([n], liq);
+  await t.tick();
+  assert.equal(takeovers(t.sent).length, 1, log(t, /WAIT|UNSERVED|LIQUID/));
+  assert.equal(t.l.stats.unserved, 0);
+});
+
 test("(23) a takeover portfolio owned by another key is never used (the program would refuse it), and a usable one is", async () => {
   const lv = vLong(), x = { ...takeoverPfl(), owner: new Keypair().publicKey.toBase58() }, u = takeoverPfl();
   const t = make({ takeover: [x.key, u.key] });
