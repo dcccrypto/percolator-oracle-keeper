@@ -577,13 +577,16 @@ export class LeanLiquidator {
   }
 
   /** tick() that never throws: counts the failure, keeps the loop alive. Returns true when the tick succeeded. */
+  /** start of the tick that is running now (null between ticks), see RelayKeeper.tickStartMs */
+  tickStartMs: number | null = null;
   async safeTick(): Promise<boolean> {
+    this.tickStartMs = this.now();
     try { await this.tick(); this.stats.ticks++; this.stats.consecutiveErrors = 0; return true; }
     catch (e) {
       this.stats.ticks++; this.stats.tickErrors++; this.stats.consecutiveErrors++;
       this.log(`WARNING liquidation tick failed (${this.stats.consecutiveErrors} in a row): ${errText(e).slice(0, 240)}`);
       return false;
-    }
+    } finally { this.tickStartMs = null; }
   }
 
   async run(signal: AbortSignal, onTick?: () => void): Promise<void> {
@@ -601,7 +604,13 @@ export class LeanLiquidator {
     const reasons: string[] = [];
     const s = this.stats, t = this.now();
     if (s.lastOkMs === null) return { code: s.consecutiveErrors >= 3 ? 2 : 3, reasons: ["no successful tick yet"] };
-    if (s.consecutiveErrors >= 3 || t - s.lastOkMs > Math.max(60_000, 10 * pollMs)) return { code: 2, reasons: [`ticks failing (${s.consecutiveErrors} in a row), last ok ${Math.round((t - s.lastOkMs) / 1000)}s ago`] };
+    const lim = Math.max(60_000, 10 * pollMs), sinceOk = Math.round((t - s.lastOkMs) / 1000);
+    if (s.consecutiveErrors >= 3) return { code: 2, reasons: [`ticks failing (${s.consecutiveErrors} in a row), last ok ${sinceOk}s ago`] };
+    if (t - s.lastOkMs > lim) {
+      // no error, no completed tick: a tick that is still running (paced RPC, a refresh batch) and younger than 3x the limit is slow, not down
+      if (this.tickStartMs !== null && t - this.tickStartMs <= 3 * lim) return { code: 1, reasons: [`crank tick slow: running ${Math.round((t - this.tickStartMs) / 1000)}s, last completed ${sinceOk}s ago`] };
+      return { code: 2, reasons: [`crank: no tick completed for ${sinceOk}s (${s.consecutiveErrors} errors in a row)`] };
+    }
     if (s.unserved > 0) reasons.push(`${s.unserved} at-risk leg(s) unserved`);
     const blocked = [...this.backoff.values()].filter((b) => b.untilMs > t).length;
     if (blocked > 0) reasons.push(`${blocked} action(s) backing off`);
