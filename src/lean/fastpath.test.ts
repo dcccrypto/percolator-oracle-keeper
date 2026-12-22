@@ -254,7 +254,11 @@ test("B3: SEVERAL PROCESSES over one stale lock never hold it together (real con
   const { spawn } = await import("node:child_process");
   for (let round = 0; round < 3; round++) {
     const base = tmp(), d = path.join(base, "x.lock"), flag = path.join(base, "inside"); fs.mkdirSync(d); fs.writeFileSync(path.join(d, "pid"), "999999"); const old = new Date(Date.now() - 120_000); fs.utimesSync(d, old, old);
+    // every child busy-waits on ONE shared go-time (after its imports are loaded), so all six reach the stale lock in the same few ms; without
+    // the barrier the first tsx process breaks the lock before the others have even started and the race is never exercised
+    const go = Date.now() + 3_000;
     const code = `import { withDirLock } from ${JSON.stringify(path.join(path.dirname(new URL(import.meta.url).pathname), "runlock.ts"))}; import * as fs from "node:fs";
+      while (Date.now() < ${go}) { /* barrier */ }
       let bad = 0; for (let i = 0; i < 15; i++) await withDirLock(${JSON.stringify(d)}, () => { if (fs.existsSync(${JSON.stringify(flag)})) bad++; fs.writeFileSync(${JSON.stringify(flag)}, "1"); const e = Date.now() + 3; while (Date.now() < e) { /* hold */ } fs.rmSync(${JSON.stringify(flag)}); }, { staleMs: 1000 });
       process.exit(bad ? 3 : 0);`;
     const codes = await Promise.all(Array.from({ length: 6 }, () => new Promise<number | null>((res) => { const c = spawn(process.execPath, ["--import", "tsx/esm", "--input-type=module", "-e", code], { stdio: "ignore", cwd: path.join(path.dirname(new URL(import.meta.url).pathname), "../..") }); c.on("exit", (x) => res(x)); })));

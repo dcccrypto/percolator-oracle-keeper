@@ -77,7 +77,6 @@ async function main() {
         return a;
       };
       readAdmitted(); // refuse early (before the RPC scans) when it is unusable
-      const passStartedMs = Date.now();
       const recs = new Map<string, { launchSlot: bigint; adapterCfg: string; verified: number }>();
       for (const size of [MARKET_RECORD_SIZE, MARKET_RECORD_SIZE_V5, MARKET_RECORD_SIZE_V3]) {
         for (const a of await conn.getProgramAccounts(LAUNCHER, { commitment: "confirmed", filters: [{ dataSize: size }] })) {

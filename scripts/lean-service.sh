@@ -69,9 +69,11 @@ rotate() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 20000000 ] && mv -f "$1" "$1.1
 say() { echo "$(ts) svc: $*"; }
 [ "$MODE_ARG" = --dry-run ] && say "DRY-RUN (DRY_RUN / KEEPER_DRY_RUN is set): the keepers run without --live; nothing is signed or sent"
 PIDS=(); PID_RELAY=""; PID_RC=""; PID_FAST=""
+# LEAN_FASTPATH=0 (also off / false / no) turns the new-market fast path off
+fast_off() { case "${LEAN_FASTPATH:-1}" in 0|off|false|no) return 0;; esac; return 1; }
 # keepers re-read relay.json / rc.json every LEAN_RELOAD_MS: 2 s with the new-market fast path (a fast admission is served within seconds), the old 5 s without it (LEAN_FASTPATH=0 = the old behaviour)
 RELOAD_DEFAULT=2000
-if [ "${LEAN_FASTPATH:-1}" = 0 ]; then
+if fast_off; then
   RELOAD_DEFAULT=5000
   # no leftovers of an earlier run with the fast path: lean-health.sh would report a stale fast path, and a stale fast.json would still be merged by the discover pass
   rm -f "$R/fastpath-health.json" "$R/fast.json" "$R/fast-state.json"
@@ -107,7 +109,7 @@ prog_sig() { { grep -h '"program"' "$R/relay.json" "$R/rc.json"; grep -h '"perco
 # the fast path appended a market to an EMPTY relay.json (the first market of a stack, or after every market was wound down): no keeper is running yet (the pass below starts them only after IT
 # found something), so start them on the current files now instead of waiting for the next pass. Checked every 5 s in the sleep loop; a no-op while a keeper runs or LEAN_FASTPATH=0.
 ensure_relay_keeper() {
-  [ "${LEAN_FASTPATH:-1}" = 0 ] && return 0
+  fast_off && return 0
   [ -n "${OKONCE:-}" ] || return 0   # only after a pass succeeded in THIS run: a failing first pass must not start keepers on files left by an earlier run
   [ -z "$PID_RELAY" ] || return 0
   grep -q '"cfg"' "$R/relay.json" 2>/dev/null || return 0
@@ -117,13 +119,13 @@ ensure_relay_keeper() {
   LAST=$(cat "$R/relay.json" "$R/rc.json" 2>/dev/null | shasum | cut -c1-16); LASTPROG=$(prog_sig)
 }
 start_fast() {
-  [ "${LEAN_FASTPATH:-1}" = 0 ] && return 0
+  fast_off && return 0
   rotate "$SVC_DIR/logs/fastpath.log"
   ( exec node --import tsx/esm scripts/lean-fastpath.ts --stack "$LEAN_STACK_MANIFEST" --out "$R" >> "$SVC_DIR/logs/fastpath.log" 2>&1 ) &
   PID_FAST=$!; say "started fast path pid $PID_FAST"
 }
 ensure_fast() {
-  [ "${LEAN_FASTPATH:-1}" = 0 ] && return 0
+  fast_off && return 0
   if [ -z "$PID_FAST" ] || ! kill -0 "$PID_FAST" 2>/dev/null; then [ -n "$PID_FAST" ] && say "fast path died: restarting"; start_fast; fi
 }
 LAST=""; LASTPROG=""; PROG=""
