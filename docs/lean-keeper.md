@@ -101,25 +101,27 @@ Re-sync: `node scripts/sync-lean-upstream.mjs --from <percolator-cli clone>`.
 
 Liquidate mode 1 credits the victim's side to the takeover portfolio and the program refuses a portfolio that holds the opposite side on that market
 (`TradeAndLiqOps.lean:324`, `liqSide == FLAT || liqSide == side`): there is no netting. A portfolio that took a short slice of market M can never take a long of M
-until that leg is closed, and this keeper never closes it. So the pool is split by side and a slice is never stacked on the same market:
+until that leg is closed, and this keeper never closes it. So the pool is split by side. A second slice of the SAME side stacks onto the leg the portfolio already holds (the program credits the same slot) as long as the capital fits:
 
 * `LIQ_PORTFOLIO_LONG` / `LIQ_PORTFOLIOS_LONG` (comma list): portfolios that only take over LONG legs (they hold longs). `LIQ_PORTFOLIO_SHORT` / `LIQ_PORTFOLIOS_SHORT`: SHORT legs only.
   Manifest `liquidator.portfolios.long` / `.short` do the same when no `LIQ_PORTFOLIO*` env is set. A key named both ways is refused at start.
 * `LIQ_PORTFOLIO` / `LIQ_PORTFOLIOS` / `LIQ_PORTFOLIO_FILE` (manifest `shared`): untagged. An untagged portfolio serves either side wherever the program accepts it (the program refuses only the opposite side on a market the
   portfolio already holds), after the tagged ones: first one that holds only this side, then a flat one, last one that holds the other side on another market. Untagged pools work but give no isolation:
   they can all fill with one side of a market, so tag the pool when both sides can be at risk (the singular `LIQ_PORTFOLIO_LONG` / `_SHORT` are read by older keepers too, as plain portfolios).
-* What a portfolio holds is read from the chain every tick (a restart forgets nothing); a signed slice in flight (journal) counts as held on its market until it settles.
-* Capacity: one portfolio holds one slice per market (no stacking) and 8 legs in all. A side serves at most (portfolios of that side) concurrent takeovers per market, and (8 x portfolios) markets
-  with a held slice. Capital per portfolio: the initial margin of the slices it holds (`sliceReachBps` in `vendor/.../liquidator.ts` gives the adverse move a given capital covers).
-* POOL EXHAUSTED for a side (every portfolio of that side holds a slice on that market, is the other side's, holds the other side on that market, is full, or has a slice in flight): the leg stays unliquidated, the log says
-  `ALARM UNSERVED ... no <side> takeover portfolio can take this <market> leg (the <side> pool is exhausted: add a funded portfolio as LIQ_PORTFOLIOS_<SIDE>)`, health is code 1
-  (`N at-risk leg(s) unserved`), the other side is unaffected. The deficit grows with the price until the leg is bankrupt; then mode 0 liquidates it (zero liquidator fee, ADL of the counterparty).
+* What a portfolio holds is read from the chain every tick (a restart forgets nothing). A signed slice in flight (journal) into a portfolio blocks a second one into that portfolio and market until it settles (its capital use is unknown). A slice that landed in this process is not offered to the OTHER side on that market for 60 s even if a read lags, and its victim leg is not sliced again from a read that still shows the old size.
+* Capacity: a portfolio holds 8 legs (markets) in all, each leg stacked while its capital lasts. A side can hold a slice on at most (8 x portfolios of that side) markets, and on one market it can take
+  slices until the capital of its portfolios is used. Capital per portfolio: the initial margin of all the slices it holds (`sliceReachBps` in `vendor/.../liquidator.ts` gives the adverse move a given capital covers).
+* Per tick the keeper liquidates at most `maxLiquidationsPerTick` legs, one per victim, the largest deficit first. A leg nothing can be signed for (unserved, or backing off after a failure) does not use a slot and
+  does not hide a servable leg: the tick is planned again without it. A leg whose simulation fails, or that is in flight, still uses its slot until its backoff ends or it settles.
+* POOL EXHAUSTED for a side (every portfolio of that side is out of capital for another slice, is the other side's, holds the other side on that market, is full, is of another dex, or has a slice in flight on it): the leg stays unliquidated, the log says
+  `ALARM UNSERVED ... no <side> takeover portfolio can take this <market> leg (the <side> pool is exhausted: add capital to a <side> takeover portfolio or a funded portfolio as LIQ_PORTFOLIOS_<SIDE>)`, health is code 1
+  (`N at-risk leg(s) unserved`), the legs of the other side and of other markets are still served in the same tick. The deficit grows with the price until the leg is bankrupt; then mode 0 liquidates it (zero liquidator fee, ADL of the counterparty).
   The remedy is a new funded portfolio (owner = the liquidator key) in the list and a keeper restart; closing a held leg needs an unload, which this keeper does not do.
 
 ## Not covered
 
 * Unloading a taken-over slice (Toly's `UNLOAD` to the OracleAmm), capital recycling and funder top-ups: a taken-over slice
-  stays in the takeover portfolio, no further slice is taken on that market meanwhile, health says HOLDING. Mode 0 is unaffected.
+  stays in the takeover portfolio (further slices of the same side stack onto it while the capital lasts), health says HOLDING. Mode 0 is unaffected.
 * ClearDeadLeg / wind-down completion / resolved-market claims.
 * Spend budget governor (Toly's `SpendLedger`); the per-tick caps and the hourly push brake are the only limits.
 * Long-tail price sources and the mark smoothing standing rule (a `SpotSource` per long-tail source; the relay crank above takes its price
