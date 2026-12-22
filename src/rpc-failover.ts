@@ -1291,6 +1291,9 @@ export class RpcFailover {
     let lastErr: unknown = null;
     let staleBlockhash = false;
     let requestRejected = false;
+    let behindServed = false;
+    let behindRes: Response | null = null;
+    const minFloor = body0.includes("minContextSlot");
     let u0: { ok: boolean; own429: { body: string; retryAfter: string | null } | null } = { ok: true, own429: null };
     for (const ep of order) {
       if (handBack && ep.idx !== 0) continue; // D12 (r19): #0's own 429 goes back to the caller now (above)
@@ -1415,6 +1418,15 @@ export class RpcFailover {
         if (++ep.consecutiveFailures >= this.cfg.networkErrorThreshold) this.markDown(ep, `HTTP ${res.status}`);
         continue;
       }
+      // keeper#571 r5: a read or simulation carrying `minContextSlot` that this node answers -32016 ("Minimum context slot has not been reached")
+      // asks for a slot the node has not seen yet: it is behind, not broken. The next endpoint is asked (it may already have the slot); nothing is
+      // parked, no failure is counted, and `active` is not moved for it. When every endpoint is behind the caller gets the -32016 reply itself.
+      if (!isWrite && res.status === 200 && minFloor && (await RpcFailover.isBehindReply(res))) {
+        behindRes = behindRes ?? res;
+        behindServed = true;
+        ep.consecutiveFailures = 0;
+        continue;
+      }
       // D12: once #0 itself answered a transient 429 to this write, a fallback's reply that is not a clean 200 (a JSON-RPC error such as
       // "Blockhash not found" from a node a few slots behind, a 4xx) is only a failed EXTRA attempt: it never replaces #0's own outcome. #0 is
       // retried after its own cooldown below, exactly as a lone #0 would be; if that fails too, #0's own 429 is what the caller gets.
@@ -1438,6 +1450,7 @@ export class RpcFailover {
       const pinnedServe =
         (isStatusPoll && ep.idx === first && first !== this.active) ||
         (isBlockhash && this.eps[this.active].bhStale && ep.idx !== this.active) ||
+        behindServed || // a node that was behind the floor does not move `active` off the endpoint that answers the rest
         requestRejected || // one refused request does not move `active` off an endpoint that serves everything else
         (rotated && ep.idx !== 0); // a round-robin write does not move `active`
       // Only the request that saw the current active endpoint fail may move it (a concurrent primary recovery wins).
@@ -1455,6 +1468,11 @@ export class RpcFailover {
         if (ms > 0) await this.sleep(ms); // (r18) no 0 ms timer: it fires 1 ms late, after #0's cooldown end, so the retry would start late
         continue;
       }
+    }
+    // Every endpoint that answered was behind the floor (-32016): that is the answer (the keeper waits for a node to catch up); not an outage.
+    if (behindRes !== null && lastRes === null) {
+      this.allDownSince = null;
+      return behindRes;
     }
     // Nothing answered: fail loudly but rate-limited, never crash.
     const t = this.now();
@@ -1474,6 +1492,16 @@ export class RpcFailover {
     if (p0Rl?.res && (isWrite || handBack)) return p0Rl.res; // D12: what a lone #0 returns (web3.js then applies its own 429 retry); r19: reads too
     if (lastRes) return lastRes; // let web3.js apply its own 429 retry; our cooldown makes repeats fail fast
     throw new Error(`rpc-degraded: all ${this.cluster} RPC endpoints are down${lastErr ? ` (last: ${this.scrub(lastErr instanceof Error ? lastErr.message : String(lastErr))})` : ""}`);
+    }
+  }
+
+  /** HTTP 200 whose JSON-RPC body is the -32016 "Minimum context slot has not been reached" error. */
+  private static async isBehindReply(res: Response): Promise<boolean> {
+    try {
+      const j = (await res.clone().json()) as { error?: { code?: unknown } };
+      return j?.error?.code === -32016;
+    } catch {
+      return false;
     }
   }
 

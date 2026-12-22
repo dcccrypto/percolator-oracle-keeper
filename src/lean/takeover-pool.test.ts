@@ -280,7 +280,7 @@ test("(8) order of use: the portfolio tagged for the side first, then an untagge
   assert.deepEqual(did(t4.sent, nm([lv4, "long"], [heldShort4, "otherSide"])), ["long -> otherSide"], "served when it is the only one: the program accepts it");
 });
 
-test("(9) a read that lags a slice that just landed is not guarded against: the other side is offered the portfolio at once (the program refuses it, as on base) and the next read decides", async () => {
+test("(9) the keeper keeps no memory of a landed slice: the plan follows whatever read it is given (the read contract keeps that read at or after our own landed slot: rows 19, 28, 31); an older read offers the other side the portfolio (the program refuses it) and the next read decides", async () => {
   const s1 = vShort(BTC, 6), l1 = vLong(), a = takeoverPfl(), b = takeoverPfl();
   const t = make({ takeover: [a.key, b.key] }); // both untagged and flat: A is listed first and ranks level with B
   const names = nm([s1, "short1"], [l1, "long1"], [a, "A"], [b, "B"]);
