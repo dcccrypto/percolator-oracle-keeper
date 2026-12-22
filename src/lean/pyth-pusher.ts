@@ -15,7 +15,7 @@ import {
 } from "./vendor/percolator-cli/lean/pyth.js";
 
 export interface PusherFeed { name: string; feedId: string; pda: string }
-export interface PusherMemory { badSince: Map<string, number>; lastErr: Map<string, string> }
+export interface PusherMemory { badSince: Map<string, number>; lastErr: Map<string, string>; strikes?: Map<string, number> }
 export interface PusherOpts {
   conn: Connection; payer: Keypair; feeds: PusherFeed[]; shardId?: number; hermesUrl?: string; hermesKey?: string;
   /** test seam: replaces fetchHermesLatest */
@@ -58,7 +58,7 @@ export class PythPusher {
   private readonly shard: number;
   constructor(private readonly o: PusherOpts) {
     this.shard = o.shardId ?? 0;
-    this.badSince = o.memory?.badSince ?? new Map(); this.lastErr = o.memory?.lastErr ?? new Map();
+    this.badSince = o.memory?.badSince ?? new Map(); this.lastErr = o.memory?.lastErr ?? new Map(); this.strikes = o.memory?.strikes ?? new Map();
     for (const f of o.feeds) {
       const want = derivePythPriceFeedAccount(this.shard, f.feedId).toBase58();
       if (want !== f.pda) throw new Error(`pyth pusher: feed ${f.name} account ${f.pda} is not the shard-${this.shard} push-oracle account ${want}`);
@@ -73,6 +73,7 @@ export class PythPusher {
     return out;
   }
 
+  private strikes: Map<string, number>;
   private badSince: Map<string, number>;
   private lastErr: Map<string, string>;
   private hermesOpts() { return { ...(this.o.hermesUrl ? { url: this.o.hermesUrl } : {}), ...(this.o.hermesKey ? { apiKey: this.o.hermesKey } : {}), timeoutMs: 5_000 }; }
@@ -84,7 +85,7 @@ export class PythPusher {
    * failed per-feed is left out of the batch for badFeedRetryMs (default 5 min), then asked for again with the batch (it is
    * cleared when the batch succeeds, probed again when it fails). Anything else (429, 5xx, timeout, network) is "Hermes
    * unavailable this cycle": no feed is blamed, the cycle throws on a batch failure and retries next cycle; a probe that
-   * hits it only drops that feed from this cycle. A feed is parked only when another feed was served in the same cycle; if every probe fails, nobody is parked and the cycle throws (next cycle asks again).
+   * hits it only drops that feed from this cycle. A feed is struck only when another feed was served in the same cycle and parked on its second strike in a row (a served batch clears the strike); if every probe fails, nobody is struck and the cycle throws (next cycle asks again).
    */
   private async fetchFeeds(nowMs: number): Promise<{ hermes: Awaited<ReturnType<typeof fetchHermesLatest>>; feedErrors: Record<string, string>; live: PusherFeed[] }> {
     const fetchH = this.o.hermesFetch ?? fetchHermesLatest, retry = this.o.badFeedRetryMs ?? 300_000, o = this.hermesOpts();
@@ -98,7 +99,7 @@ export class PythPusher {
     const tryBatch = async (fs: PusherFeed[]) => fetchH(fs.map((f) => f.feedId), o);
     try {
       const hermes = await tryBatch(live);
-      for (const f of live) { this.badSince.delete(f.name); this.lastErr.delete(f.name); }
+      for (const f of live) { this.badSince.delete(f.name); this.lastErr.delete(f.name); this.strikes.delete(f.name); }
       return { hermes, feedErrors, live };
     } catch (e) {
       if (!perFeed(e)) throw e; // 429 / 5xx / timeout / network: Hermes unavailable this cycle, nobody is blamed
@@ -107,13 +108,16 @@ export class PythPusher {
         try { await fetchH([f.feedId], o); return { r: "ok", m: "" }; } catch (pe) { return { r: perFeed(pe) ? "bad" : "unknown", m: short(pe) }; }
       }));
       const ok = live.filter((_, i) => rs[i]!.r === "ok");
-      // A feed is parked only if some OTHER feed was served in the same cycle: that is what shows the error is about the feed and not
-      // about Hermes or our key (a bad key / outage answers 401/403/404 for everything, and parking everything would stop the posts for the whole window).
+      // A feed is blamed only if some OTHER feed was served in the same cycle (a bad key / outage answers 401/403/404 for everything), and it is
+      // PARKED only on its second strike in a row (a transient mixed 4xx costs a healthy feed this one cycle: the next cycle asks for it again with the batch,
+      // and a served batch clears its strike). Until then a struck feed is just left out of this cycle.
       live.forEach((f, i) => {
         const x = rs[i]!;
-        if (x.r === "ok") { this.badSince.delete(f.name); this.lastErr.delete(f.name); }
-        else if (x.r === "bad" && ok.length) markBad(f, x.m);
-        else feedErrors[f.name] = x.r === "bad" ? x.m : `unavailable this cycle: ${x.m}`;
+        if (x.r === "ok") { this.badSince.delete(f.name); this.lastErr.delete(f.name); this.strikes.delete(f.name); }
+        else if (x.r === "bad" && ok.length) {
+          const n = (this.strikes.get(f.name) ?? 0) + 1; this.strikes.set(f.name, n);
+          if (n >= 2) markBad(f, x.m); else feedErrors[f.name] = `suspect (1st strike): ${x.m}`;
+        } else feedErrors[f.name] = x.r === "bad" ? x.m : `unavailable this cycle: ${x.m}`;
       });
       if (!ok.length) {
         if (rs.some((x) => x.r === "unknown")) throw new Error(`pyth pusher: hermes unavailable, no feed usable this cycle: ${JSON.stringify(feedErrors)}`);

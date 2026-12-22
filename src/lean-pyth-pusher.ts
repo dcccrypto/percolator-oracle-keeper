@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { Connection, Keypair } from "@solana/web3.js";
 import { maskPythSecrets } from "./lean/vendor/percolator-cli/lean/pyth.js";
 import { PythPusher, type PusherFeed, type PusherMemory } from "./lean/pyth-pusher.ts";
+import { recordOk, recordFail, type PusherStats } from "./lean/pusher-health.ts";
 import { leanLiveDecision } from "./lean/live-switch.ts";
 
 /** maskPythSecrets plus the literal Hermes key and any api-key / key= in a URL path */
@@ -41,29 +42,29 @@ async function main() {
   const kcService = env.HERMES_KEYCHAIN_SERVICE?.trim();
   const fromKeychain = (): string => execFileSync("security", ["find-generic-password", "-a", env.HERMES_KEYCHAIN_ACCOUNT?.trim() || "percolator", "-s", kcService!, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   const hermesKey = kcService ? fromKeychain() : hkFile ? fs.readFileSync(hkFile, "utf8").split("\n")[0]!.trim() : env.HERMES_API_KEY?.trim();
+  if (hermesKey && /\s/.test(hermesKey)) throw new Error("the Hermes key contains whitespace (refusing to run; nothing is printed)");
   literalKey = hermesKey ?? "";
   if (env.HERMES_URL && !/^https:\/\//.test(env.HERMES_URL)) throw new Error("HERMES_URL must be https");
   const every = Number(env.PUSH_EVERY_MS ?? 20_000), hf = env.PUSH_HEALTH_FILE?.trim();
   log(`pyth pusher: devnet, payer ${payer.publicKey.toBase58()}, feeds ${names.join(",")}, every ${every} ms, ${urls.length} rpc endpoint(s)`);
-  const stats = { startedAt: new Date().toISOString(), dry, pushes: 0, fails: 0, consecutiveFails: 0, lastOkAt: "", lastError: "", feedErrors: {} as Record<string, string>, ageSec: {} as Record<string, number>, lastPosted: [] as string[] };
+  const stats: PusherStats = { startedAt: new Date().toISOString(), dry, pushes: 0, fails: 0, consecutiveFails: 0, lastOkAt: "", lastError: "", feedErrors: {} as Record<string, string>, ageSec: {} as Record<string, number>, lastPosted: [] as string[] };
   const write = () => { if (hf) { try { fs.writeFileSync(hf + ".tmp", JSON.stringify({ ...stats, at: new Date().toISOString(), everyMs: every })); fs.renameSync(hf + ".tmp", hf); } catch { /* health is best effort */ } } };
+  let lastGoodAge: Record<string, number> = {};
   let stop = false;
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { log(`${s}: stopping`); stop = true; });
   // one pusher across cycles (its bad-feed memory must survive); rebuilt only when the RPC connection changes, memory carried over
-  const memory: PusherMemory = { badSince: new Map(), lastErr: new Map() };
+  const memory: PusherMemory = { badSince: new Map(), lastErr: new Map(), strikes: new Map() };
   const build = () => new PythPusher({ conn, payer, feeds, memory, ...(dry ? { dry: true } : {}), ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log });
   let pusher = build();
   while (!stop) {
     const t0 = Date.now();
     try {
       const r = await pusher.pushOnce();
-      stats.pushes++; stats.consecutiveFails = 0; stats.lastOkAt = new Date().toISOString(); stats.ageSec = r.ageSec; stats.lastPosted = r.posted; stats.lastError = ""; stats.feedErrors = Object.fromEntries(Object.entries(r.feedErrors).map(([k, v]) => [k, mask(v)]));
+      lastGoodAge = recordOk(stats, r, new Date().toISOString(), mask).lastGoodAge;
       if (Object.keys(r.feedErrors).length) log(`feed errors: ${JSON.stringify(stats.feedErrors)}`);
       if (r.posted.length) log(`${dry ? "DRY planned (nothing signed or sent)" : "pushed"} ${r.posted.join(",")} in ${r.txs} tx (${Date.now() - t0} ms); ages ${JSON.stringify(r.ageSec)}`);
     } catch (e) {
-      stats.fails++; stats.consecutiveFails++; stats.lastError = mask((e as Error)?.message ?? e).slice(0, 300);
-      // a failed cycle must not leave the last good cycle's ages / feed errors in the health file: show the blackout per feed
-      stats.lastPosted = []; stats.feedErrors = Object.fromEntries(names.map((n) => [n, `cycle failed: ${stats.lastError}`.slice(0, 160)]));
+      recordFail(stats, names, lastGoodAge, Date.now(), mask((e as Error)?.message ?? e));
       log(`push failed (${stats.consecutiveFails} in a row): ${stats.lastError}`);
       if (stats.consecutiveFails % 2 === 0 && urls.length > 1) {
         const next = (ci + 1) % urls.length;
