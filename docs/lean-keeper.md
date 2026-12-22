@@ -86,7 +86,7 @@ devnet nor mainnet). **Mainnet needs `LEAN_CLUSTER=mainnet-beta` and `CONFIRM_MA
 ## Health
 
 `LEAN_HEALTH_FILE` gets `{ writtenAt, source, health }` every 5 s: `code` 0 ok / 1 degraded / 2 failing / 3 blind. Degraded
-reasons: an at-risk leg nobody can serve, actions backing off, a stale or non-ACTIVE market, a held taken-over slice. Code 2
+reasons: see "Liquidator alarms" below. Code 2
 = three crank ticks in a row failed or no success for `max(60 s, 10 polls)`; the price loops report 3 when the Market cannot
 be read for 10 s. `rpc` carries the failover snapshot (active endpoint, switches).
 
@@ -97,10 +97,67 @@ be read for 10 s. `rpc` carries the failover snapshot (active endpoint, switches
 that package). `pnpm lean:vendor-check` (also a unit test) fails on any local edit; behaviour changes go in `src/lean/*.ts`.
 Re-sync: `node scripts/sync-lean-upstream.mjs --from <percolator-cli clone>`.
 
+## How the liquidator plans
+
+A tick never waits for a transaction. It asks for the fate of everything it has open (one call), reads, plans the whole tick on one projected state, simulates and sends
+in parallel, and returns. The next tick comes after `LEAN_POLL_MS`, or after one confirm-poll interval while something is open or queued.
+
+The only memory of its own actions is one record per signed transaction; the same list is the restart journal (`LEAN_INFLIGHT_FILE`). A read may be old, so the plan
+corrects it for what it cannot show yet. The rules compare slots; none is a timer:
+
+1. A victim is left alone while a transaction of ours on it is open, or landed in a slot the read has not reached.
+2. A takeover portfolio is shown with our own credits added for every transaction its read has not reached.
+3. While the fate of a transaction into a takeover portfolio is unknown, that portfolio takes only more of the same market and side.
+4. A simulation can refuse a plan only from a bank at least as new as the plan. Without such a verdict (older bank, no answer) a **liquidation is sent and the program judges it**; a refresh waits.
+
+An open transaction is settled only by the chain: confirmed; an error once it is **finalized**; or unlanded once its blockhash provably expired. Until then the same bytes are sent
+again every 2 s. There is no preflight: our own simulation replaces it. At most 4 liquidations are signed per tick, one per victim. A refused leg goes behind the others; after three
+refusals one such leg per tick is tried.
+
+A slice leaves 1 % of the takeover portfolio's equity unused, 5 % after a refusal or on a read known to be 4 or more slots old, 16 % after more. If nothing fits with that much room the
+smaller margin is used.
+
+`src/lean/sim/` is a simulator of all this (chain, lagging nodes, lost sends, restarts) that runs the real liquidator source on a virtual clock. Try a case of your own in `sim/invariants.ts`.
+
+## Takeover portfolios
+
+Liquidate mode 1 credits the victim's side to the takeover portfolio, and the program refuses a portfolio that holds the opposite side on that market. This keeper never unloads a slice.
+So split the pool by side:
+
+* `LIQ_PORTFOLIO_LONG` / `LIQ_PORTFOLIOS_LONG` (comma list): take over long legs only. `LIQ_PORTFOLIO_SHORT` / `LIQ_PORTFOLIOS_SHORT`: short legs only. The manifest's
+  `liquidator.portfolios.long` / `.short` do the same when no `LIQ_PORTFOLIO*` env is set. A key named both ways is refused at start.
+* `LIQ_PORTFOLIO` / `LIQ_PORTFOLIOS`: either side, wherever the program accepts it. They can all fill up with one side.
+* A portfolio holds at most 8 markets. A whole leg is preferred over a slice, then a tagged portfolio, then one that already holds only this side, then a flat one.
+
+**With no free takeover capital** a solvent leg under maintenance margin cannot be liquidated at all: the program allows only a takeover. It stays open until the price has used up its
+margin; then the keeper closes it in mode 0, the market's buffer pays what is missing, and the other side is deleveraged. Health says so before anything is at risk
+(`ALARM no free takeover capital for longs`), and `crank.freeTakeover` shows what is left per side. Add capital to a portfolio or add a funded one (owner = the liquidator key) and restart.
+
+## Liquidator alarms
+
+| Health reason (code 1) | Meaning |
+|---|---|
+| `N at-risk leg(s) unserved` | no takeover portfolio can take them now; the log names the side and what to add |
+| `ALARM <leg> at risk for Ns: <why>` | any leg at risk for over 6 s, whatever the cause |
+| `ALARM the last read was N slots behind ...` | over 15 slots behind the newest bank any answer came from |
+| `ALARM reads stand still at slot S` | reads have not advanced for over 6 s |
+| `N signed tx(s) in flight > 75s` | fate unknown for longer than a blockhash lives |
+| `ALARM b of the last n liquidations failed on chain` | at least 6 and at least 40 % in 10 min |
+| `ALARM no free takeover capital for <side>s` | see above |
+| `N refresh(es) backing off`, stale or non-ACTIVE market, journal not written, wrong side in a tagged portfolio, `HOLDING` | as named |
+
+Counters in `crank`: `liqSent`, `liqFailedOnChain`, `liqUnjudged` (sent although no simulation ran on a bank as new as the plan) and `liqUnjudgedFailed`.
+
+The failed-sends alarm: on devnet 0.4 % of sends had trouble; in 500 hostile simulated worlds 19.6 % of liquidations failed on chain and 3 worlds raised the alarm; when the program refuses
+everything it comes after 14 s with 8 legs at risk. A failed transaction costs its fee and holds its victim about 13 s.
+
+What no alarm can show: every node equally behind with nothing in flight, and a leg opened and bankrupt between two portfolio discoveries. `LEAN_DISCOVER_MS` is therefore 10000 on mainnet
+with one scan of the dex (`LEAN_DISCOVERY=dex`), and 30000 with `legs` on the other clusters, which run on shared free endpoints; set `LEAN_DISCOVER_MS=10000 LEAN_DISCOVERY=dex` once devnet has a keyed one.
+
 ## Not covered
 
 * Unloading a taken-over slice (Toly's `UNLOAD` to the OracleAmm), capital recycling and funder top-ups: a taken-over slice
-  stays in the takeover portfolio, no further slice is taken on that market meanwhile, health says HOLDING. Mode 0 is unaffected.
+  stays in the takeover portfolio (more of the same side stacks onto it while the capital lasts), health says HOLDING.
 * ClearDeadLeg / wind-down completion / resolved-market claims.
 * Spend budget governor (Toly's `SpendLedger`); the per-tick caps and the hourly push brake are the only limits.
 * Long-tail price sources and the mark smoothing standing rule (a `SpotSource` per long-tail source; the relay crank above takes its price
