@@ -24,6 +24,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { EXPIRY_MARGIN } from "./tx.ts";
+import type { FetchLike } from "../rpc-failover.ts";
+import type { LeanCluster } from "./config.ts";
 
 /** A blockhash's lastValidBlockHeight is ~150 above the current block height. An answer further ahead than this is a broken or foreign
  *  endpoint: the agent never sends it to the arbiter, whose ceiling is a max that every later epoch must drain past (one bad value
@@ -59,6 +61,8 @@ export interface AgentDeps {
   startChild(env: Record<string, string>): ChildHandle;
   writeLease(file: string, body: object): void; removeLease(file: string): void; writeState(body: object): void;
   now(): number; sleep(ms: number): Promise<void>; log(l: string): void; newInstance(): string;
+  /** monotonic milliseconds (performance.now in production) for elapsed-time rules; absent = now() with backward steps ignored */
+  mono?(): number;
 }
 export interface AgentOpts {
   host: string; ttlMs: number; renewMs: number; slack: number; leaseFile: string; killAfterMs: number; marginMs: number; standbyPauseMs: number; drainPollMs: number;
@@ -77,8 +81,11 @@ export class LeaseAgent {
   holder: string; epoch = 0; drainFloor = 0; ceiling = 0; deadlineMs = 0;
   child: ChildHandle | null = null;
   private stopRequested = false; private childDied = false;
-  /** last accepted block height and when it was read (any phase; the chain height is global, so it survives a lost lease) */
-  private lastH = -1; private lastHAt = 0;
+  /** last accepted block height and when it was read (any phase; the chain height is global, so it survives a lost lease), and the FIRST accepted
+   *  read of this process (the anchor: a run of answers each just inside the per-read bound cannot drift further than the anchor bound) */
+  private lastH = -1; private lastHAt = 0; private anchorH = -1; private anchorAt = 0;
+  /** monotonic clock state when deps.mono is absent: wall-clock steps backwards are ignored */
+  private monoBase = 0; private monoPrevWall: number | null = null;
   /** draining: since when no usable height read; leader: when the ceiling was last raised */
   private blindSince = 0; private raisedAt = 0;
   readonly history: string[] = [];
@@ -97,10 +104,21 @@ export class LeaseAgent {
 
   private get minBlockMs() { return this.o.minBlockMs ?? DEFAULT_MIN_BLOCK_MS; }
   private get blindMs() { return this.o.blindMs ?? DEFAULT_BLIND_MS; }
-  /** the highest block height the chain can have reached by now, given the last accepted read (null before the first read) */
+  /** elapsed-time base for every rule that measures durations (height bound, blind timers): never runs backwards, so an NTP step of the wall clock
+   *  cannot make true heights look implausible or postpone a blind release. Deadlines in the lease file stay wall-clock (the guard reads Date.now). */
+  private mono(): number {
+    if (this.d.mono) return this.d.mono();
+    const w = this.d.now();
+    if (this.monoPrevWall !== null && w > this.monoPrevWall) this.monoBase += w - this.monoPrevWall;
+    this.monoPrevWall = w;
+    return this.monoBase;
+  }
+  /** the highest block height the chain can have reached by now (null before the first read): within elapsed / minBlockMs of the last accepted read,
+   *  or of the first read of this process plus HEIGHT_SLACK (a lagging node read earlier) */
   private maxPlausibleHeight(): number | null {
     if (this.lastH < 0) return null;
-    return this.lastH + Math.ceil(Math.max(0, this.d.now() - this.lastHAt) / this.minBlockMs) + HEIGHT_SLACK;
+    const t = this.mono(), blocks = (since: number) => Math.ceil(Math.max(0, t - since) / this.minBlockMs);
+    return Math.max(this.lastH + blocks(this.lastHAt), this.anchorH + blocks(this.anchorAt) + HEIGHT_SLACK);
   }
   /** one block height read; null when it fails or is implausible (ahead of what the chain can have reached). A LOWER height than the last one
    *  (a lagging node) is returned as read, which only lengthens a drain, but does not lower lastH. */
@@ -109,7 +127,8 @@ export class LeaseAgent {
     try { h = await this.d.chain.blockHeight(); } catch (e) { this.note(`block height unknown: ${(e as Error).message}`); return null; }
     const max = this.maxPlausibleHeight();
     if (!Number.isSafeInteger(h) || h < 0 || (max !== null && h > max)) { this.note(`implausible block height ${h} (at most ${max} reachable since the last read): ignored`); return null; }
-    if (h > this.lastH) { this.lastH = h; this.lastHAt = this.d.now(); }
+    if (this.anchorH < 0) { this.anchorH = h; this.anchorAt = this.mono(); }
+    if (h > this.lastH) { this.lastH = h; this.lastHAt = this.mono(); }
     return h;
   }
 
@@ -144,12 +163,12 @@ export class LeaseAgent {
       // anyway once the file is gone, but they would share the restart journal with this host's next epoch)
       const alive = () => !c.exited || (c.groupAlive?.() ?? false);
       c.signal("SIGTERM");
-      const t0 = this.d.now();
-      while (alive() && this.d.now() - t0 < this.o.killAfterMs) await this.d.sleep(200);
+      const t0 = this.mono();
+      while (alive() && this.mono() - t0 < this.o.killAfterMs) await this.d.sleep(200);
       if (alive()) {
         this.note("keeper service ignored SIGTERM: SIGKILL"); c.signal("SIGKILL");
-        const t1 = this.d.now();
-        while (alive() && this.d.now() - t1 < this.o.killAfterMs) await this.d.sleep(100);
+        const t1 = this.mono();
+        while (alive() && this.mono() - t1 < this.o.killAfterMs) await this.d.sleep(100);
         // a SIGKILLed process never runs user code again (it can sign nothing new); what it already sent is covered by the next drain.
         // A member still visible here is a zombie (exited, not yet reaped) or stuck in the kernel: go on rather than hold the host for ever.
         if (alive()) this.note("process group still visible after SIGKILL (zombie / uninterruptible): continuing");
@@ -158,7 +177,7 @@ export class LeaseAgent {
     this.child = null;
     if (wasEpoch > 0) { try { await this.d.arbiter.release(this.holder, wasEpoch); } catch { /* expiry frees it anyway */ } }
     this.holder = `${this.o.host}/${this.d.newInstance()}`; // never reacquire under the old identity: a new epoch, a new drain
-    this.epoch = 0; this.ceiling = 0; this.deadlineMs = 0; this.childDied = false;
+    this.epoch = 0; this.ceiling = 0; this.deadlineMs = 0; this.childDied = false; this.blindSince = 0; this.raisedAt = 0;
     this.phase = this.stopRequested ? "stopping" : "standby"; this.state({ lost: why });
   }
 
@@ -166,6 +185,8 @@ export class LeaseAgent {
   async step(): Promise<void> {
     if (this.stopRequested && this.phase !== "stopping") { await this.lose("agent stopping"); return; }
     if (this.phase === "standby") {
+      // keep the height bound fresh while waiting, so the first read of a takeover is already bounded (its failure is harmless here)
+      await this.readHeight();
       if (!(await this.tryAcquire())) await this.d.sleep(this.o.renewMs);
       return;
     }
@@ -178,12 +199,13 @@ export class LeaseAgent {
       }
       const h = await this.readHeight();
       if (h === null) {
-        if (this.blindSince === 0) this.blindSince = this.d.now();
-        if (this.d.now() - this.blindSince >= this.blindMs) { await this.lose(`no usable block height for ${Math.round((this.d.now() - this.blindSince) / 1000)} s while draining`); await this.d.sleep(this.o.standbyPauseMs); return; }
-        this.state({ heightUnknownMs: this.d.now() - this.blindSince }); await this.d.sleep(this.o.drainPollMs); return;
+        const t = this.mono();
+        if (this.blindSince === 0) this.blindSince = t;
+        if (t - this.blindSince >= this.blindMs) { await this.lose(`no usable block height for ${Math.round((t - this.blindSince) / 1000)} s while draining`); await this.d.sleep(this.o.standbyPauseMs); return; }
+        this.state({ heightUnknownMs: t - this.blindSince }); await this.d.sleep(this.o.drainPollMs); return;
       }
       this.blindSince = 0;
-      if (h > this.drainFloor + EXPIRY_MARGIN) { this.phase = "leader"; this.raisedAt = this.d.now(); this.note(`drained at block height ${h}`); }
+      if (h > this.drainFloor + EXPIRY_MARGIN) { this.phase = "leader"; this.raisedAt = this.mono(); this.note(`drained at block height ${h}`); }
       else {
         const waitBlocks = this.drainFloor + EXPIRY_MARGIN + 1 - h;
         // never shortened (that would break the no-double-sign proof): an operator renames the lease (runbook) after checking the old holder is dead
@@ -205,8 +227,8 @@ export class LeaseAgent {
         if (Number.isSafeInteger(lv) && lo >= 0 && lv > lo && lv <= hi) L = lv;
         else this.note(`implausible lastValidBlockHeight ${lv} (block height ${h ?? `unknown, last ${this.lastH}`}): ceiling not raised`);
       }
-      if (L === null && this.d.now() - this.raisedAt >= this.blindMs) {
-        await this.lose(`ceiling not raised for ${Math.round((this.d.now() - this.raisedAt) / 1000)} s (chain unreadable from this host)`); await this.d.sleep(this.o.standbyPauseMs); return;
+      if (L === null && this.mono() - this.raisedAt >= this.blindMs) {
+        await this.lose(`ceiling not raised for ${Math.round((this.mono() - this.raisedAt) / 1000)} s (chain unreadable from this host)`); await this.d.sleep(this.o.standbyPauseMs); return;
       }
       // without a fresh L, renew with the ceiling unchanged (liveness of the lease; the guard keeps refusing above it)
       const acked = await this.renew(L === null ? 0 : L + this.o.slack);
@@ -215,7 +237,7 @@ export class LeaseAgent {
         await this.d.sleep(Math.min(this.o.renewMs, 1000)); return; // retry soon; the file keeps its old (shorter) deadline
       }
       this.ceiling = acked;
-      if (L !== null) this.raisedAt = this.d.now();
+      if (L !== null) this.raisedAt = this.mono();
       this.d.writeLease(this.o.leaseFile, { epoch: this.epoch, ceiling: acked, deadlineMs: this.deadlineMs, holder: this.holder });
       if (!this.child) {
         const c = this.d.startChild({ ...(this.o.childEnv ?? {}), LEAN_LEASE_FILE: this.o.leaseFile, LEAN_LEASE_EPOCH: String(this.epoch) });
@@ -247,6 +269,33 @@ export function httpArbiter(url: string, name: string, secret: string, fetchImpl
   };
 }
 
+/**
+ * The agent's view of the chain: the keeper's cluster name rules (mainnet-beta = mainnet), the cluster's genesis checked before anything else, and
+ * block heights only from that RPC. A transient RPC failure at boot is retried (onWait reports it, e.g. to health); a cluster MISMATCH is permanent
+ * and thrown (never measure a drain on another chain).
+ */
+export async function agentChain(env: Readonly<Record<string, string | undefined>>, o: { base?: FetchLike; log?: (l: string) => void; onWait?: (why: string) => void; sleep?: (ms: number) => Promise<void>; retryMs?: number } = {}): Promise<{ chain: Chain; genesis: string; cluster: LeanCluster }> {
+  const { buildLeanRpc, assertBootCluster } = await import("./rpc.ts");
+  const { parseLeanCluster } = await import("./config.ts");
+  const cluster = parseLeanCluster(env.LEAN_CLUSTER ?? "devnet", undefined);
+  if (cluster !== "devnet" && !env.LEAN_RPC_URL?.trim()) throw new Error(`LEAN_RPC_URL is required for LEAN_CLUSTER=${cluster}`);
+  const rpc = await buildLeanRpc({ cluster, primary: env.LEAN_RPC_URL?.trim() || "https://api.devnet.solana.com", env, log: o.log, base: o.base });
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let genesis: string;
+  for (;;) {
+    try { await assertBootCluster(rpc, cluster, null); genesis = await rpc.conn.getGenesisHash(); break; } catch (e) {
+      const m = (e as Error).message;
+      if (/refusing to sign/i.test(m)) throw e; // another cluster: permanent
+      o.onWait?.(`rpc not ready: ${m}`); await sleep(o.retryMs ?? 5_000);
+    }
+  }
+  const chain: Chain = {
+    blockHeight: async () => (await rpc.conn.getEpochInfo("confirmed")).blockHeight ?? Promise.reject(new Error("no blockHeight")),
+    latestLastValid: async () => (await rpc.conn.getLatestBlockhash("confirmed")).lastValidBlockHeight,
+  };
+  return { chain, genesis, cluster };
+}
+
 /** true while any process of group `pgid` exists (kill(-pgid, 0)); EPERM = it exists but belongs to another user */
 export function processGroupAlive(pgid: number, kill: (pid: number, sig: number) => void = process.kill): boolean {
   try { kill(-pgid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
@@ -272,18 +321,8 @@ async function main(): Promise<void> {
   const stateFile = env.LEASE_STATE_FILE ?? path.join(svc, "run", "lease-agent.json");
   fs.mkdirSync(path.dirname(leaseFile), { recursive: true });
   try { fs.unlinkSync(leaseFile); } catch { /* none */ } // a file left by a previous run never authorises this one (its epoch differs anyway)
-  const { buildLeanRpc, assertBootCluster } = await import("./rpc.ts");
-  const { parseLeanCluster } = await import("./config.ts");
-  // the SAME cluster name rules as the keeper (mainnet-beta = mainnet); the heights the agent drains on must come from the chain its keepers sign on
-  const cluster = parseLeanCluster(env.LEAN_CLUSTER ?? "devnet", undefined);
-  if (cluster !== "devnet" && !env.LEAN_RPC_URL?.trim()) throw new Error(`LEAN_RPC_URL is required for LEAN_CLUSTER=${cluster}`);
-  const rpc = await buildLeanRpc({ cluster, primary: env.LEAN_RPC_URL?.trim() || "https://api.devnet.solana.com", env, log: (l) => console.log(l) });
-  await assertBootCluster(rpc, cluster, null);
-  const genesis = await rpc.conn.getGenesisHash();
-  const chain: Chain = {
-    blockHeight: async () => (await rpc.conn.getEpochInfo("confirmed")).blockHeight ?? Promise.reject(new Error("no blockHeight")),
-    latestLastValid: async () => (await rpc.conn.getLatestBlockhash("confirmed")).lastValidBlockHeight,
-  };
+  const writeBoot = (bootError: string) => { try { atomicWriteJson(stateFile, { at: new Date().toISOString(), phase: "booting", bootError: bootError.slice(0, 160) }); } catch { /* health only */ } };
+  const { chain, genesis } = await agentChain(env, { log: (l) => console.log(l), onWait: writeBoot });
   const deps: AgentDeps = {
     arbiter: httpArbiter(need("LEASE_URL"), need("LEASE_NAME"), secret),
     chain,
@@ -302,6 +341,7 @@ async function main(): Promise<void> {
     removeLease: (f) => { try { fs.unlinkSync(f); } catch { /* none */ } },
     writeState: (b) => { try { atomicWriteJson(stateFile, b); } catch { /* health only */ } },
     now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), log: (l) => console.log(`${new Date().toISOString()} ${l}`), newInstance: () => randomUUID().slice(0, 8),
+    mono: () => performance.now(),
   };
   const num = (k: string, d: number) => { const v = Number(env[k] ?? d); if (!Number.isFinite(v) || v <= 0) throw new Error(`${k} invalid`); return v; };
   const slack = Number(env.LEASE_SLACK_BLOCKS ?? 60);

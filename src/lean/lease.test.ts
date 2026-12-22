@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assertLeaseAllows, LeaseRefusal, parseLeaseFile } from "./lease-guard.ts";
-import { LeaseAgent, DRAIN_STUCK_BLOCKS, MAX_LASTVALID_AHEAD, processGroupAlive, type AgentDeps, type AgentOpts, type Arbiter, type ChildHandle, type LeaseReply } from "./lease-agent.ts";
+import { LeaseAgent, DRAIN_STUCK_BLOCKS, MAX_LASTVALID_AHEAD, processGroupAlive, agentChain, type AgentDeps, type AgentOpts, type Arbiter, type ChildHandle, type LeaseReply } from "./lease-agent.ts";
 import { canonicalCluster } from "./rpc.ts";
+import { GENESIS_HASH } from "../rpc-failover.ts";
 import { EXPIRY_MARGIN } from "./tx.ts";
 
 // ---------------------------------------------------------------- guard
@@ -413,5 +414,78 @@ test("processGroupAlive: exists -> true, ESRCH -> false, EPERM (another user's g
 test("canonicalCluster: mainnet-beta = mainnet; unknown names refused", () => {
   assert.equal(canonicalCluster("mainnet-beta"), "mainnet"); assert.equal(canonicalCluster(" Devnet "), "devnet"); assert.equal(canonicalCluster("local"), "local");
   assert.throws(() => canonicalCluster("testnet"), /unknown cluster/);
+});
+
+// ---------------------------------------------------------------- round 4 (council r3 findings)
+
+function agentWith(o: { height: () => number; lastValid: () => number; drainFloor?: number; wallStep?: () => number; childEnv?: Record<string, string> }) {
+  let t = 0; const ev: string[] = []; const renews: number[] = []; let childEnv: Record<string, string> | null = null;
+  const rep = (x: object): LeaseReply => ({ holder: "h", epoch: 1, expiresInMs: 15000, ceiling: 0, drainFloor: o.drainFloor ?? 0, ...x });
+  const deps: AgentDeps = {
+    arbiter: { acquire: async () => rep({ granted: true }), renew: async (_h, _e, c) => { renews.push(c); return rep({ granted: true, ceiling: c }); }, release: async () => { ev.push("release"); return rep({ released: true }); } },
+    chain: { blockHeight: async () => o.height(), latestLastValid: async () => o.lastValid() },
+    startChild: (env) => { childEnv = env; const c: ChildHandle = { pid: 1, exited: false, onExit: () => {}, signal: () => { c.exited = true; } }; return c; },
+    writeLease: () => {}, removeLease: () => {}, writeState: () => {},
+    now: () => t + (o.wallStep?.() ?? 0), sleep: async (ms) => { t += ms; }, log: () => {}, newInstance: () => "i",
+  };
+  const a = new LeaseAgent(deps, { host: "A", ttlMs: 15000, renewMs: 3000, slack: 60, leaseFile: "/f", killAfterMs: 20000, marginMs: 2000, standbyPauseMs: 10000, drainPollMs: 2000, childEnv: o.childEnv });
+  return { a, ev, renews, child: () => childEnv, t: () => t };
+}
+
+test("agent: childEnv (LEAN_LEASE_GENESIS) reaches the keeper child next to the lease variables", async () => {
+  const x = agentWith({ height: () => 1000, lastValid: () => 1150, childEnv: { LEAN_LEASE_GENESIS: "G" } });
+  for (let i = 0; i < 10 && x.a.phase !== "leader"; i++) await x.a.step();
+  await x.a.step();
+  assert.deepEqual(x.child(), { LEAN_LEASE_GENESIS: "G", LEAN_LEASE_FILE: "/f", LEAN_LEASE_EPOCH: "1" });
+});
+
+test("agent: the leader blind timer starts at the end of the drain and restarts at every raise (a long drain or a long healthy run never counts)", async () => {
+  let h = 1000, lvDown = true; // the blockhash read fails from the start: the step that ends the drain cannot raise the ceiling
+  const x = agentWith({ height: () => h, lastValid: () => { if (lvDown) throw new Error("503"); return h + 150; }, drainFloor: 1000 + 200 });
+  await x.a.step(); // granted
+  for (let i = 0; i < 60 && x.a.phase !== "leader"; i++) { h += 5; await x.a.step(); } // a drain of ~80 s (> blindMs); the last step leads
+  assert.equal(x.a.phase, "leader", "released in the step that ended a long drain (raisedAt not set at the drain end)");
+  lvDown = false; for (let i = 0; i < 30; i++) { h += 7; await x.a.step(); } // 90 s of healthy raises
+  lvDown = true; await x.a.step();
+  assert.equal(x.a.phase, "leader", "released on one failed raise after a long healthy run (raisedAt not refreshed by raises)");
+});
+
+test("agent: when the height read fails, lastValid is bounded by the height reachable since the last read, not by the last height", async () => {
+  let h = 1000, hDown = false;
+  const x = agentWith({ height: () => { if (hDown) throw new Error("getEpochInfo 429"); return h; }, lastValid: () => h + 150 });
+  for (let i = 0; i < 10 && x.a.phase !== "leader"; i++) await x.a.step();
+  await x.a.step();
+  hDown = true;
+  for (let i = 0; i < 20; i++) { h += 8; await x.a.step(); } // 60 s at ~2.7 blocks/s: true lastValid ends ~310 above the last read height
+  assert.equal(x.renews.at(-1), h + 150 + 60, `ceiling not raised to ${h + 150 + 60} (last raise ${x.renews.filter((c) => c > 0).at(-1)})`);
+});
+
+test("agent: a wall clock stepped back does not make true heights implausible (elapsed time is monotonic)", async () => {
+  let step = 0; let h = 1000;
+  const x = agentWith({ height: () => h, lastValid: () => h + 150, wallStep: () => step });
+  for (let i = 0; i < 10 && x.a.phase !== "leader"; i++) await x.a.step();
+  await x.a.step();
+  step = -3_600_000; // NTP steps the host clock back 1 h
+  for (let i = 0; i < 40; i++) { h += 8; await x.a.step(); }
+  assert.equal(x.renews.at(-1), h + 150 + 60, "true heights after a backward clock step were rejected");
+});
+
+const fakeNode = (genesis: string, failFirst = 0) => { let calls = 0; return (async (_u: string, init?: { body?: string }) => {
+  const req = JSON.parse(String(init?.body ?? "{}"));
+  const one = (r: { id: number; method: string }) => ({ jsonrpc: "2.0", id: r.id, result: r.method === "getGenesisHash" ? genesis : r.method === "getSlot" ? 1000 : r.method === "getHealth" ? "ok" : r.method === "getEpochInfo" ? { absoluteSlot: 1000, blockHeight: 900, epoch: 1, slotIndex: 1, slotsInEpoch: 432000, transactionCount: 1 } : null });
+  if (calls++ < failFirst) throw new TypeError("fetch failed");
+  return new Response(JSON.stringify(Array.isArray(req) ? req.map(one) : one(req)), { status: 200, headers: { "content-type": "application/json" } });
+}) as unknown as typeof fetch; };
+
+test("agentChain: mainnet-beta = mainnet (mainnet genesis), another cluster is refused for good, a dead RPC at boot is retried", { timeout: 20_000 }, async () => {
+  const env = { LEAN_CLUSTER: "mainnet-beta", LEAN_RPC_URL: "https://rpc.mainnet.invalid", LEAN_RPC_FALLBACKS: "off", LEAN_RPC_PACE: "0", LEAN_RPC_KEEPALIVE: "0" };
+  const ok = await agentChain(env, { base: fakeNode(GENESIS_HASH.mainnet) as never });
+  assert.equal(ok.cluster, "mainnet"); assert.equal(ok.genesis, GENESIS_HASH.mainnet); assert.equal(await ok.chain.blockHeight(), 900);
+  let spins = 0; // a mismatch is permanent: it must throw at once, not be retried as an outage
+  await assert.rejects(agentChain(env, { base: fakeNode(GENESIS_HASH.devnet) as never, sleep: async () => { if (++spins > 3) throw new Error("retried a permanent cluster mismatch"); } }), /refusing to sign|another cluster/);
+  assert.equal(spins, 0);
+  const waits: string[] = [];
+  const late = await agentChain({ ...env, LEAN_CLUSTER: "devnet", LEAN_RPC_URL: "https://devnet.example.invalid" }, { base: fakeNode(GENESIS_HASH.devnet, 2) as never, sleep: async () => {}, onWait: (w) => waits.push(w) });
+  assert.equal(late.genesis, GENESIS_HASH.devnet); assert.ok(waits.length >= 1, "a dead RPC at boot was not reported/retried");
 });
 
