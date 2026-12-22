@@ -4,7 +4,7 @@
  *
  *   price loop      QuoteKeeper (vendored, byte-identical): spot sources -> SpotGuard -> decidePush (gap / liveness
  *                   heartbeat at 0.4 x maxStaleness / feed-age) -> AdapterPushHook.push = [feed post, adapter Crank].
- *                   pyth mode: hook = PythAdapterPusher (real Pyth through Hermes, cross-checked against Coinbase/Kraken);
+ *                   pyth mode: hook = HoldAwarePythAdapterPusher (vendored PythAdapterPusher + a liveness hold that works with Hermes down; real Pyth through Hermes, cross-checked against Coinbase/Kraken);
  *                   mock mode: hook = MockFeedHook (Toly's mock_pyth devnet fixture / local simnet), prices from a file.
  *   crank loop      LeanLiquidator: RefreshLeg of losing legs, Liquidate mode 1 (solvent takeover) / mode 0 (bankrupt).
  *   stale oracle    reported per market (health code 1, ALARM line); the price loop's liveness push is what prevents it.
@@ -14,10 +14,11 @@
  */
 import type { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import {
-  DEFAULT_PYTH_DISAGREE_BPS, DEFAULT_SPOT_GUARD, PythAdapterPusher, QuoteKeeper, SPOT_PAIRS, coinbaseSource, krakenSource, pythCheckedSource,
+  DEFAULT_PYTH_DISAGREE_BPS, DEFAULT_SPOT_GUARD, QuoteKeeper, SPOT_PAIRS, coinbaseSource, krakenSource, pythCheckedSource,
   spotSanityBand, parseMarket, type PythCheckedSource, type QuoteKeeperConfig, type SpotSource, type AdapterPushHook, maskSecrets,
 } from "./vendor/percolator-cli/lean/index.js";
 import type { LeanKeeperConfig, LeanMarketCfg } from "./config.js";
+import { HoldAwarePythAdapterPusher } from "./pyth-hold.js";
 import { LeanLiquidator, type LeanHealthCode } from "./liquidation.js";
 import { RelayCranker } from "./relay.js";
 import { RiskControllerKeeper } from "./rc.js";
@@ -161,7 +162,7 @@ export class LeanKeeper {
       const exchanges = [coinbaseSource({ onError, minFetchMs, symbol: spotSymbol }), krakenSource({ onError, minFetchMs, symbol: spotSymbol })];
       if (!m.feedId) throw new Error(`market ${m.symbol}: pyth mode needs pythOracle.markets.${m.symbol}.feedId in the manifest`);
       let src: PythCheckedSource | null = null;
-      const pusher = new PythAdapterPusher({ conn, payer, adapterProgram: cfg.oracleAdapter, adapterCfg: m.adapterCfg!, percolator: cfg.percolator, market: m.market, feedId: m.feedId, ...(pythShardFor(m) !== undefined ? { shardId: pythShardFor(m)! } : {}),
+      const pusher = new HoldAwarePythAdapterPusher({ conn, payer, adapterProgram: cfg.oracleAdapter, adapterCfg: m.adapterCfg!, percolator: cfg.percolator, market: m.market, feedId: m.feedId, ...(pythShardFor(m) !== undefined ? { shardId: pythShardFor(m)! } : {}),
         source: { latest: () => src?.latest() ?? null }, reuseBps: 2, maxUpdateAgeMs: 8_000, log: this.log });
       const ac = await pusher.init();
       src = pythCheckedSource({ feedId: m.feedId, hermes: { apiKey: env.PYTH_KEY, url: env.HERMES_URL, timeoutMs: 4_000 }, exchanges, maxDisagreeBps: envNum(env, "PYTH_DISAGREE_BPS", DEFAULT_PYTH_DISAGREE_BPS, 1, 1_000),
