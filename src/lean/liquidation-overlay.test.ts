@@ -1,0 +1,119 @@
+// The liquidator core against the simulator (src/lean/sim): the real LeanLiquidator, its own run() loop, its own reads / simulations / sends, on a virtual clock, against nodes that lag
+// and a program that accepts or refuses every transaction with the vendored arithmetic. Three parts:
+//   1. every invariant case (sim/invariants.ts CASES: the findings of keeper#571 rounds 1-5 and what came after) as one test each, then random worlds;
+//   2. rows of the keeper#571 test file that are not already a case;
+//   3. the parts the simulator cannot show: journal formats, a read too old to correct, configuration.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { Keypair } from "@solana/web3.js";
+import { loadLeanConfig } from "./config.ts";
+import * as mod from "./liquidation.ts";
+import { txDefaults } from "./tx.ts";
+import { CASES, randomWorlds, std } from "./sim/invariants.ts";
+import { World, type Rev, type WorldOpt } from "./sim/world.ts";
+import { BANK, SIDE, STATUS, fixtureVictim, flat, mkMarket, mkState, openLeg, payerKey, resetKeys, shavedVictim, taker, two, type PflState, type State } from "./sim/chain.ts";
+import { add, fixtureMarkets, longs, relayish } from "./sim/replay.ts";
+
+const saved = { ...txDefaults };
+test.after(() => { Object.assign(txDefaults, saved); });
+const rev: Rev = { name: "head", LeanLiquidator: mod.LeanLiquidator, txDefaults }, { LONG, SHORT } = SIDE;
+const W = (st: State, takers: PflState[], o: Partial<WorldOpt> = {}) => new World({ rev, st, takers: takers.map((p) => p.key), net: std(), ...o });
+
+// ---- 1
+for (const c of CASES) test(`${c.id} [${c.from}]`, async () => { resetKeys(); const r = await c.run(rev); assert.ok(r.ok, `${r.got} <- ${r.bad.join("; ")}`); });
+test("60 random worlds: no second live signature, no silent wait, nothing servable left", async () => { const z = await randomWorlds(rev, 60, 7); assert.deepEqual(z.broken, []); assert.equal(z.doubleLive, 0); });
+
+// ---- 2
+test("both sides at risk on two markets, one long and one short portfolio: four legs, each into its own side", async () => {
+  resetKeys(); const [s, a, b] = fixtureMarkets(), vs = [fixtureVictim(a, LONG), fixtureVictim(a, SHORT, 6), fixtureVictim(b, LONG), fixtureVictim(b, SHORT, 6)], L = taker(), H = taker(); add(s, ...vs, L, H);
+  const w = await W(s, [H, L], { sides: { [L.key]: "long", [H.key]: "short" } }).run(20_000);
+  assert.deepEqual(w.served.map((x) => [x.victim, x.to]).sort(), vs.map((v) => [v.key, v.legs[0].side === LONG ? L.key : H.key]).sort());
+});
+test("a side without capital: that side is named in the log and in health, the other side is served at once", async () => {
+  resetKeys(); const [s, a] = fixtureMarkets(), lv = fixtureVictim(a, LONG), sv = fixtureVictim(a, SHORT), L = taker(), H = taker(1_000_000n); add(s, lv, sv, L, H);
+  const w = await W(s, [L, H], { sides: { [L.key]: "long", [H.key]: "short" } }).run(12_000);
+  assert.deepEqual(w.served.map((x) => x.victim), [lv.key]);
+  assert.ok(w.lines.some((x) => /ALARM UNSERVED at-risk leg M0 short .*no short takeover portfolio can take this M0 leg; add capital to one or a funded portfolio as LIQ_PORTFOLIOS_SHORT/.test(x)), w.lines.join("\n"));
+  const h = w.health[w.health.length - 1]; assert.equal(h.code, 1); assert.ok(h.reasons.some((r) => /^1 at-risk leg\(s\) unserved/.test(r))); assert.ok(h.reasons.some((r) => /^ALARM M0 short of .* at risk for \d+s: takeover impossible/.test(r)), h.reasons.join("\n"));
+});
+test("an untagged portfolio that holds a short on one market serves a long on another, never a long on the same one", async () => {
+  resetKeys(); const [s, a, b] = fixtureMarkets(), same = fixtureVictim(a, LONG, 6), other = fixtureVictim(b, LONG), P = taker(); openLeg(s, P, s.m.get(a.key)!, SHORT, 50n); add(s, same, other, P);
+  const w = await W(s, [P]).run(15_000); assert.deepEqual(w.served.map((x) => x.victim), [other.key]); assert.equal(w.sent.length, 1);
+});
+test("order of use: tagged for the side, then one that holds only this side, then a flat one", async () => {
+  for (const [who, k] of [[["tagged", "holder", "flat"], 0], [["holder", "flat"], 0], [["flat"], 0]] as const) {
+    resetKeys(); const [s, a, b] = fixtureMarkets(), v = fixtureVictim(a, LONG), all: Record<string, PflState> = { flat: taker(), holder: taker(), tagged: taker() }; openLeg(s, all.holder, s.m.get(b.key)!, LONG, 50n);
+    const P = [...who].reverse().map((n) => all[n]); add(s, v, ...P); const w = await W(s, P, { sides: { [all.tagged.key]: "long" } }).run(8_000); assert.equal(w.served[0]?.to, all[who[k]].key, who.join());
+  }
+});
+test("a portfolio tagged for one side that holds the other is reported; one owned by another key is never used", async () => {
+  resetKeys(); const [s, a] = fixtureMarkets(), v = fixtureVictim(a, LONG), wrong = taker(), alien = { ...flat(2_000_000_000n) }, ok = taker(); openLeg(s, wrong, s.m.get(a.key)!, SHORT, 50n); add(s, v, wrong, alien, ok); assert.notEqual(alien.owner, payerKey);
+  const w = await W(s, [alien, wrong, ok], { sides: { [wrong.key]: "long" } }).run(12_000); assert.equal(w.served[0]?.to, ok.key); assert.equal(w.sent.length, 1);
+  assert.ok(w.health[w.health.length - 1].reasons.some((r) => /is a long takeover portfolio but holds a short leg on M0/.test(r)));
+});
+test("a portfolio with all 8 leg slots in use takes nothing on a ninth market, and more of a side it already holds", async () => {
+  resetKeys(); const s = mkState(Array.from({ length: 9 }, (_, i) => mkMarket(i))), ms = [...s.m.values()], P = taker(4_000_000_000_000n); for (let i = 0; i < 8; i++) openLeg(s, P, ms[i], LONG, 1_000n);
+  const v9 = shavedVictim(s, ms[8], LONG, 1_000_000n), v3 = shavedVictim(s, ms[3], LONG, 1_000_000n); add(s, v9, v3, P); const w = await W(s, [P]).run(15_000);
+  assert.deepEqual(w.served.map((x) => x.victim), [v3.key]); assert.ok(w.lines.some((x) => /no free leg slot/.test(x)));
+});
+test("at most 4 liquidations are signed per tick and never two for one victim; a portfolio being liquidated is not refreshed", async () => {
+  resetKeys(); const [s, a, b] = fixtureMarkets(), P = [taker(), taker()], vs = [two(fixtureVictim(a, LONG, 6), fixtureVictim(b, SHORT)), ...Array.from({ length: 9 }, (_, i) => fixtureVictim(a, LONG, i % 5))]; add(s, ...vs, ...P);
+  const per: { n: number; v: string[] }[] = []; let seen = 0;
+  const w = await W(s, P, { onTick: (x) => { const now = x.sent.slice(seen); seen = x.sent.length; per.push({ n: now.length, v: now.map((y) => y.victim) }); } }).run(40_000);
+  assert.ok(per.every((x) => x.n <= 4 && new Set(x.v).size === x.v.length), JSON.stringify(per.map((x) => x.n))); assert.equal(per[0].n, 4);
+  for (const t of w.c.txs.values()) if (!t.liq) assert.fail("a refresh was signed for a victim being liquidated");
+  assert.ok(vs.slice(1).every((v) => !w.open(v.key)));
+});
+
+// ---- decision 2: sends without a verdict are counted, and the failed-sends alarm
+test("sends without a simulation verdict are counted apart from the judged ones, and so are their failures", async () => {
+  resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n), vs = longs(s, m, 2); add(s, ...vs, P); const { move } = await import("./sim/chain.ts"); move(s, m.key, -650n); let n = 0;
+  const w = W(s, [P], { net: std({ fail: (q, ms) => (q === "sim" && ms < 3_000 ? "503 Service Unavailable" : null), refuse: (g, t) => g === "land" && t.victim === vs[0].key && n++ === 0 }) }); await w.run(60_000);
+  const st = w.l.stats; assert.deepEqual([st.liqSent, st.liqUnjudged, st.liqUnjudgedFailed, st.liqFailedOnChain, st.liquidations.mode1], [3, 2, 1, 1, 2]);
+  assert.ok(!w.health.some((h) => h.reasons.some((r) => /failed on chain/.test(r))), "one failure is no alarm");
+});
+test("free takeover capital per side is exposed; at zero health says so before anything is at risk", async () => {
+  resetKeys(); const [s, m] = relayish(), L = taker(5_000_000n), H = taker(0n); add(s, ...longs(s, m, 1), L, H);
+  const w = await W(s, [L, H], { sides: { [L.key]: "long", [H.key]: "short" } }).run(5_000);
+  assert.deepEqual(w.l.stats.freeTakeover, { long: "5000000", short: "0" });
+  const r = w.health[w.health.length - 1].reasons; assert.ok(r.some((x) => /no free takeover capital for shorts/.test(x)) && !r.some((x) => /for longs/.test(x)), r.join("\n"));
+});
+
+// ---- 3
+test("journal: a file of the previous version (no landing slot, no side, no quantity) is settled, holds its victim and its portfolio, and is dropped once reads have passed it", async () => {
+  resetKeys(); const [s, a, b] = fixtureMarkets(), v = fixtureVictim(a, LONG), v2 = fixtureVictim(b, LONG), P = taker(); add(s, v, v2, P); let first = true;
+  const w = W(s, [P], { net: std({ lag: (q, ms) => (["read", "sim", "pre"].includes(q) && ms > 500 && ms < 9_000 ? 15 : 0) }) });
+  w.clk.at(w.clk.t0 + 450, () => { w.crash(); const f = path.join(w.dir!, "j.json"), j = JSON.parse(fs.readFileSync(f, "utf8")); j.entries = j.entries.filter((e: any) => e.victim === v.key).map(({ slot, side, qty, victim, err, unjudged, sentMs, ...old }: any) => old); assert.equal(j.entries.length, 1); fs.writeFileSync(f, JSON.stringify(j)); });
+  w.clk.at(w.clk.t0 + 2_000, () => { w.start(); first = false; }); await w.run(40_000); assert.equal(first, false);
+  assert.equal(w.sent.filter((x) => x.victim === v.key).length, 1, "the journaled signature is the only one"); assert.equal(w.cnt.landRefused, 0); assert.ok(w.at(v2.key) !== null);
+});
+test("a read more than 512 slots behind an earlier one is refused (records it would need are gone): the tick fails loudly", async () => {
+  resetKeys(); const [s, m] = relayish(), P = taker(); add(s, ...longs(s, m, 1), P);
+  const w = await W(s, [P], { net: std({ lag: (q, ms) => (q === "read" && ms > 10_000 && ms < 30_000 ? 700 : 0) }) }).run(40_000);
+  const during = w.health.filter((h) => h.ms > 20_000 && h.ms < 30_000); assert.ok(during.length && during.every((h) => h.code === 2), JSON.stringify(during[0])); assert.ok(w.lines.some((x) => /slots behind an earlier read/.test(x))); assert.equal(w.health[w.health.length - 1].code, 0);
+});
+test("a winding-down market: its bankrupt leg is not touched and the log says why", async () => {
+  resetKeys(); const s = mkState([mkMarket(0)]), m = [...s.m.values()][0], v = shavedVictim(s, m, LONG, 1_000_000n); add(s, v, taker(4_000_000_000_000n)); m.status = STATUS.WINDDOWN;
+  const w = await W(s, [...s.p.values()].filter((p) => p.owner === payerKey)).run(8_000); assert.equal(w.sent.length, 0); assert.ok(w.lines.some((x) => /ALARM M0 market status 1/.test(x)));
+});
+test("DRY signs and sends nothing, and says what it would do", async () => {
+  resetKeys(); const [s, a] = fixtureMarkets(), v = fixtureVictim(a, LONG), P = taker(); add(s, v, P);
+  const w = await W(s, [P], { keeper: { live: false } }).run(6_000); assert.equal(w.c.txs.size, 0); assert.ok(w.lines.some((x) => /DRY would LIQUIDATE mode 1/.test(x)));
+});
+
+test("config: LIQ_PORTFOLIO_LONG / _SHORT (and the plural lists) tag portfolios; a key tagged both ways is refused; a plain duplicate of a tagged key keeps the tag; the 64 cap counts the union", () => {
+  const key = () => new Keypair().publicKey.toBase58(), ks = Array.from({ length: 4 }, key), env = (e: Record<string, string>) => loadLeanConfig(BANK, { LEAN_CLUSTER: "local", ...e });
+  const c = env({ LIQ_PORTFOLIO: ks[0], LIQ_PORTFOLIO_LONG: ks[1], LIQ_PORTFOLIOS_SHORT: `${ks[2]},${ks[3]}`, LIQ_PORTFOLIOS_LONG: ks[0] });
+  assert.equal(c.takeoverPortfolios.length, 4); assert.deepEqual([...c.takeoverSides].sort(), [[ks[0], "long"], [ks[1], "long"], [ks[2], "short"], [ks[3], "short"]].sort());
+  assert.throws(() => env({ LIQ_PORTFOLIO_LONG: ks[0], LIQ_PORTFOLIOS_SHORT: ks[0] }), /both long and short/); assert.equal(env({ LIQ_PORTFOLIO: ks[0] }).takeoverSides.size, 0);
+  assert.throws(() => env({ LIQ_PORTFOLIOS_LONG: Array.from({ length: 33 }, key).join(), LIQ_PORTFOLIOS_SHORT: Array.from({ length: 32 }, key).join() }), /at most 64/);
+  const m = { ...structuredClone(BANK), liquidator: { portfolios: { long: ks[0], short: ks[1], shared: ks[2] } } }, d = loadLeanConfig(m, { LEAN_CLUSTER: "local" });
+  assert.deepEqual([...d.takeoverSides].sort(), [[ks[0], "long"], [ks[1], "short"]].sort()); assert.equal(d.takeoverPortfolios.length, 3); assert.equal(loadLeanConfig(m, { LEAN_CLUSTER: "local", LIQ_PORTFOLIO: ks[0] }).takeoverSides.size, 0);
+});
+test("config: portfolio discovery is every 10 s with one scan on mainnet, every 30 s elsewhere; env overrides both", () => {
+  const load = (cluster: string, e: Record<string, string> = {}) => { const c = loadLeanConfig(BANK, { LEAN_CLUSTER: cluster, LEAN_PRICE_SOURCE: "pyth", ...e }); return [c.discoverMs, c.discovery]; };
+  assert.deepEqual(load("mainnet"), [10_000, "dex"]); assert.deepEqual(load("devnet"), [30_000, "legs"]); assert.deepEqual(load("local"), [30_000, "legs"]);
+  assert.deepEqual(load("devnet", { LEAN_DISCOVER_MS: "10000", LEAN_DISCOVERY: "dex" }), [10_000, "dex"]); assert.deepEqual(load("mainnet", { LEAN_DISCOVER_MS: "30000", LEAN_DISCOVERY: "legs" }), [30_000, "legs"]);
+});

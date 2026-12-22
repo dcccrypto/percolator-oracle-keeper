@@ -27,6 +27,8 @@ export interface Net {
   /** an infrastructure failure instead of an answer */ fail?: (m: Method, ms: number) => string | null;
   /** slots from a send to landing for this attempt, "next" = executes at once and is visible from the next slot, null = dropped */
   land?: (t: TxRec, attempt: number, ms: number) => number | "next" | null;
+  /** slots from landing to "confirmed" (default 0): until then a status says "processed" */ confirmAfter?: number;
+  /** the block this attempt landed in is dropped: the transaction was never executed on the surviving fork, but a node reports it (ok or failed) at processed level for this many slots */ ghost?: (t: TxRec, attempt: number, ms: number) => { slots: number; err: boolean; level?: "processed" | "confirmed" } | null;
   /** the node refuses a blockhash newer than its bank (BlockhashNotFound) unless it may substitute its own; the council harnesses did not model this */ strictBlockhash?: boolean;
   /** a refusal forced at a stage (what the council injected) */ refuse?: (stage: "sim" | "pre" | "land", t: { victim: string | null }, ms: number) => boolean;
   /** the r5 builder harness flaw: a simulation and a preflight answer whatever floor they are given (only for reproducing the numbers that came out of it) */ floorOnReadsOnly?: boolean;
@@ -45,7 +47,7 @@ export class World {
   /** a second signature for a leg while an earlier one for it could still land */ doubleLive = 0;
   /** signatures signed for a leg whose earlier signature had already landed and closed it */ signedAfterLanding = 0;
   readonly health: { ms: number; code: number; reasons: string[] }[] = []; readonly ticks: { ms: number; dur: number }[] = [];
-  private ac: AbortController | null = null; private hashes = new Map<string, number>(); private nreq = 0; readonly dir: string | null; readonly buf0: bigint; private tick0 = 0;
+  private ac: AbortController | null = null; private hashes = new Map<string, number>(); private ghosts = new Map<string, { from: number; to: number; err: boolean; level: string }>(); private nreq = 0; readonly dir: string | null; readonly buf0: bigint; private tick0 = 0;
   /** at-risk accounting, sampled from the chain every sampleMs */ readonly waits = new Map<string, Wait>(); readonly doneWaits: Wait[] = []; silentMs = 0; maxSilentMs = 0; private silentRun = 0; riskMs = 0;
   constructor(o: WorldOpt) {
     this.o = o; this.net = o.net ?? {}; this.c = new Chain(o.st); this.dir = o.journal === false ? null : fs.mkdtempSync(path.join(os.tmpdir(), "liqsim-")); this.buf0 = this.buffers();
@@ -96,16 +98,16 @@ export class World {
         }
         await s.rpc("pre"); s.net.onSend?.(r);
         if (!cfg?.skipPreflight) { const at = s.node("pre"); if (!s.net.floorOnReadsOnly) s.behind("behindPre", at, cfg); if (blockhashErr(tx, at)) throw new Error("failed to send transaction: Transaction simulation failed: Blockhash not found"); const e = s.net.refuse?.("pre", { victim: l?.victim ?? null }, s.clk.ms) ? "forced" : r.slot === null ? s.dry(at, tx) : null; if (e) { if (l) { s.cnt.preRefused++; s.why(`pre: ${e}`); } throw new Error(`failed to send transaction: Transaction simulation failed: Error processing Instruction 1: custom program error: 0x67 (${e})`); } }
-        const n = r.sends++; if (r.slot !== null) return sig; const d = s.net.land ? s.net.land(r, n, s.clk.ms) : "next";
+        const n = r.sends++; if (r.slot !== null) return sig; const gh = s.net.ghost?.(r, n, s.clk.ms); if (gh) { s.ghosts.set(sig, { from: s.tip() + 1, to: s.tip() + 1 + gh.slots, err: gh.err, level: gh.level ?? "processed" }); return sig; } const d = s.net.land ? s.net.land(r, n, s.clk.ms) : "next";
         if (s.net.refuse?.("land", { victim: l?.victim ?? null }, s.clk.ms)) { r.slot = s.tip() + 1; r.err = "forced"; s.cnt.landRefused++; return sig; }
         if (d === "next") s.c.landNext(r, s.tip()); else if (d !== null) r.landAt = Math.min(r.landAt ?? Infinity, s.tip() + d); return sig;
       }),
-      getSignatureStatuses: (sigs: string[]) => live(async () => { await s.rpc("status"); const at = s.node("status"); return { context: { slot: at }, value: sigs.map((g) => { const r = s.c.txs.get(g); if (!r || r.slot === null || r.slot > at) return null; return { slot: r.slot, err: r.err ? { InstructionError: [1, { Custom: 103 }] } : null, confirmationStatus: at - r.slot >= 31 ? "finalized" : "confirmed", confirmations: null }; }) }; }),
+      getSignatureStatuses: (sigs: string[]) => live(async () => { await s.rpc("status"); const at = s.node("status"); return { context: { slot: at }, value: sigs.map((g) => { const r = s.c.txs.get(g), gh = s.ghosts.get(g); if (gh && at >= gh.from && at < gh.to && (!r || r.slot === null)) return { slot: gh.from, err: gh.err ? { InstructionError: [1, { Custom: 103 }] } : null, confirmationStatus: gh.level, confirmations: 0 }; if (!r || r.slot === null || r.slot > at) return null; if (at - r.slot < (s.net.confirmAfter ?? 0)) return { slot: r.slot, err: r.err ? { InstructionError: [1, { Custom: 103 }] } : null, confirmationStatus: "processed", confirmations: 0 }; return { slot: r.slot, err: r.err ? { InstructionError: [1, { Custom: 103 }] } : null, confirmationStatus: at - r.slot >= 31 ? "finalized" : "confirmed", confirmations: null }; }) }; }),
     };
   }
   /** start a keeper process (the first, or one after a crash: the same journal, a new instance) */
   start() {
-    const o = this.o; this.gen++; const g = this.gen; o.rev.txDefaults.pollMs = o.confirmPollMs ?? 400; o.rev.txDefaults.budgetMs = 12_000;
+    const o = this.o; this.gen++; const g = this.gen; o.rev.txDefaults.pollMs = o.confirmPollMs ?? Number(process.env.POLL ?? 400); o.rev.txDefaults.budgetMs = 12_000;
     const served = o.served ?? [...this.c.st.m.keys()]; this.ac = new AbortController();
     this.l = new o.rev.LeanLiquidator({ conn: this.conn(g), percolator: new PublicKey(PROG), dex: new PublicKey(DEX), targets: served.map((k, i) => ({ symbol: `M${i}`, key: new PublicKey(k) })), payer: PAYER, takeoverPortfolios: o.takers.map((k) => new PublicKey(k)), takeoverSides: new Map(Object.entries(o.sides ?? {})), live: true,
       log: (x: string) => { if (g === this.gen) this.lines.push(`${(this.clk.ms / 1000).toFixed(2)}s ${x}`); }, now: () => this.clk.t, pollMs: o.pollMs ?? 2_000, ...(this.dir ? { inflightFile: path.join(this.dir, "j.json") } : {}), ...(o.keeper ?? {}) });
@@ -124,8 +126,8 @@ export class World {
         if (can) { x.servableMs += every; x.run += every; x.maxRunMs = Math.max(x.maxRunMs, x.run); } else x.run = 0; any = Math.max(any, this.clk.ms - x.fromMs); } }
     for (const [k, x] of this.waits) if (!now.has(k)) { this.waits.delete(k); this.doneWaits.push(x); }
     if (any > 0) this.riskMs += every;
-    // silent = a leg has been at risk for longer than ALARM_AFTER and health still says code 0 (the constant HOLDING line is not an alarm)
-    if (any > ALARM_AFTER_MS) { const h = this.l.health(this.o.pollMs ?? 2_000) as { code: number; reasons: string[] }; if (!h.reasons.some((r) => !/^HOLDING/.test(r))) { this.silentMs += every; this.silentRun += every; this.maxSilentMs = Math.max(this.maxSilentMs, this.silentRun); } else this.silentRun = 0; } else this.silentRun = 0;
+    // silent = a leg has been at risk for longer than ALARM_AFTER and health still says code 0 (a standing condition is not an alarm about this leg)
+    if (any > ALARM_AFTER_MS) { const h = this.l.health(this.o.pollMs ?? 2_000) as { code: number; reasons: string[] }; if (!h.reasons.some((r) => !STANDING.test(r))) { this.silentMs += every; this.silentRun += every; this.maxSilentMs = Math.max(this.maxSilentMs, this.silentRun); } else this.silentRun = 0; } else this.silentRun = 0;
   }
   canServe(st: State, victim: string, legIndex: number, side: number) { const v = st.p.get(victim)!; return this.o.takers.some((k) => { const p = st.p.get(k)!, role = this.o.sides?.[k]; if (p.dex !== DEX || p.owner !== payerKey || (role && role !== (side === SIDE.LONG ? "long" : "short"))) return false; return planTakeoverSlice(v, legIndex, st.m, p, BigInt(st.slot) + 1n, { slice: true, safetyBps: 100n }).feasible; }); }
   open(k: string) { return this.c.st.p.get(k)?.legs.some((l) => l.side !== SIDE.FLAT) ?? false; }
@@ -147,6 +149,7 @@ export class World {
   badDebtLeft(own: boolean) { const st = this.c.view(this.tip()), mine = new Set(this.o.takers); let b = 0n; for (const p of st.p.values()) if (mine.has(p.key) === own && p.legs.length) for (const e of evaluatePortfolio(p, st.m, BigInt(st.slot) + 1n)) b += e.liq.settle.badDebt; return Number(b) / 1e6; }
   badDebtBooked() { let b = 0n; for (const t of this.c.txs.values()) b += t.badDebt; return Number(b) / 1e6; }
 }
+const STANDING = /^HOLDING|no free takeover capital|is a (long|short) takeover portfolio but/;
 /** how long a leg may be at risk before the health output must say something other than "HOLDING" */
 export const ALARM_AFTER_MS = 6_000;
 export { exec, wants, type PflState, type State };

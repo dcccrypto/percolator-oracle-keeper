@@ -107,14 +107,14 @@ test("F1: the same at `confirmed` + err: still held (only finalized is final)", 
   await ticks(l, c, 8);
   assert.equal(ch.liqSigs().size, 1, liqLines(lines));
 });
-test("F1 liveness: once the error is FINALIZED the leg is released as failed (backoff, then planned again)", async () => {
+test("F1 liveness: once the error is FINALIZED the leg is released as failed (and planned again)", async () => {
   let first: string | null = null, fin = false;
   const ch = chain({ statusOf: (s) => { if (first === null) first = s; return s === first ? { confirmationStatus: fin ? "finalized" : "processed", err: FORK_ERR } : null; } });
   const { l, lines, c } = mkLiq(ch.conn);
   await ticks(l, c, 3);
   assert.equal(ch.liqSigs().size, 1, liqLines(lines));
   fin = true;
-  await ticks(l, c, 10); // the failure backoff of a mode-0 leg is 15 s
+  await ticks(l, c, 2);
   assert.ok(lines.some((x) => /FAILED/.test(x)), liqLines(lines));
   assert.ok(ch.liqSigs().size >= 2, `after a finalized failure the leg is planned and signed again\n${liqLines(lines)}`);
 });
@@ -125,8 +125,8 @@ test("F1 liveness: an error status that never finalizes is released once the blo
   await ticks(l, c, 3);
   assert.equal(ch.liqSigs().size, 1, liqLines(lines));
   ch.setHeight(1_000); // far past lastValid + 5
-  await ticks(l, c, 4);
-  assert.ok(lines.some((x) => /FAILED \(on chain, settled late\)/.test(x)), liqLines(lines));
+  await ticks(l, c, 14); // (looked at for expiry from 42 s after signing)
+  assert.ok(lines.some((x) => /^FAILED on chain LIQUIDATE/.test(x)), liqLines(lines));
 });
 
 // ================= F2 =================

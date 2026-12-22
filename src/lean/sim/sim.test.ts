@@ -5,9 +5,10 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { marketState, portfolioState } from "../vendor/percolator-cli/lean/index.js";
 import { SIDE, encM, encP, fixtureVictim, mkMarket, mkState, move, resetKeys, shavedVictim, taker, type State } from "./chain.js";
 import { World, type Net, type Rev } from "./world.js";
-import * as C from "./cands.js";
+import { LeanLiquidator } from "../liquidation.js";
+import { txDefaults } from "../tx.js";
 
-const rev: Rev = { name: "B", LeanLiquidator: C.CandB, txDefaults: C.txDefaults };
+const rev: Rev = { name: "head", LeanLiquidator, txDefaults };
 const setup = () => { resetKeys(); const s = mkState([mkMarket(0)]), m = [...s.m.values()][0], v = shavedVictim(s, m, SIDE.LONG, 1_000_000n), p = taker(4_000_000_000_000n); s.p.set(v.key, v); s.p.set(p.key, p); return { s, m, v, p }; };
 /** a keeper that only hands its connection out */
 const probe = (st: State, net: Net) => { let conn: any = null; const w = new World({ rev: { ...rev, LeanLiquidator: class { constructor(o: any) { conn = o.conn; } async run() { /* nothing */ } health() { return { code: 0, reasons: [] }; } } }, st, takers: [], net }); w.start(); return { w, conn }; };

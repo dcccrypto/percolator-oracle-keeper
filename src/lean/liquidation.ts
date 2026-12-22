@@ -64,8 +64,9 @@ export interface LeanLiquidatorOptions {
   /** slice a takeover when the whole leg does not fit (Toly default on) */
   slice?: boolean;
   /**
-   * Share of a takeover portfolio's equity left unused (bps) when a slice is planned, by how often this leg has been refused since it fell at risk (last entry = any more).
-   * The mark moves between the read and the landing: after a refusal the same tight plan would be refused again.
+   * Share of a takeover portfolio's equity left unused (bps) when a slice is planned: the mark moves between the read and the landing. One step further for every refusal of this leg since
+   * it fell at risk (the same tight plan would be refused again) and one for a read known to be OLD_READ_SLOTS or more behind; the last entry covers any more. Default 1 / 5 / 16 %.
+   * If nothing fits with that much room, the smaller steps are tried: the margin never costs a takeover (sim/calib.ts has the measurements).
    */
   safetyLadderBps?: readonly bigint[];
   /**
@@ -121,6 +122,8 @@ const INFLIGHT_ALARM_MS = 75_000;
 const KEEP_SLOTS = 512;
 /** immediate extra simulation attempts after an infrastructure error */
 const SIM_RETRIES = 2;
+/** a leg refused this often is only probed: one such leg per tick, and it does not speed the loop up (a leg that can never pass must not use up the RPC budget or pay fees at full speed) */
+const PROBE_AFTER = 3;
 /** failed-sends alarm: at least FAIL_MIN liquidations failed on chain in the last FAIL_WINDOW_MS and they are at least FAIL_RATE of those settled in it */
 const FAIL_WINDOW_MS = 600_000, FAIL_MIN = 6, FAIL_RATE = 0.4;
 /**
@@ -142,9 +145,11 @@ const short = (k: string) => `${k.slice(0, 6)}…`;
 /** a lookup that fails in any way is "no answer", never an answer */
 const ask = <T>(f: () => Promise<T>): Promise<T | null> => Promise.resolve().then(f).catch(() => null);
 const legKey = (e: Pick<LegEval, "portfolio" | "market">) => `${e.portfolio}:${e.market}`;
-const FIXED_LADDER: readonly bigint[] = [100n, 800n, 3_200n];
+const LADDER: readonly bigint[] = [100n, 500n, 1_600n];
 
 export class LeanLiquidator {
+  /** a read this many slots behind the newest bank seen is old (normal jitter is 1 to 3); static so that sim/calib.ts can switch the rule off */
+  static OLD_READ_SLOTS = 4;
   readonly stats: LiquidatorStats = {
     ticks: 0, tickErrors: 0, consecutiveErrors: 0, portfolios: 0, legs: 0, atRisk: 0, liquidations: { mode0: 0, mode1: 0, failed: 0 },
     refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, simTransient: 0, inFlight: 0, liqSent: 0, liqFailedOnChain: 0, liqUnjudged: 0, liqUnjudgedFailed: 0,
@@ -361,7 +366,7 @@ export class LeanLiquidator {
     /** true = closed (landed for good, or failed for good) */
     const take = (x: Rec, st: St, expired: boolean): boolean => {
       if (st?.err) { x.err = JSON.stringify(st.err); x.slot = st.slot ?? null; if (st.confirmationStatus !== "finalized" && !expired) return false; this.failedOnChain(x); return true; }
-      if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) { this.landed(x, st.slot ?? 0); return true; }
+      if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) { this.landed(x, st.slot ?? this.seen); return true; }
       x.err = null; x.slot = null; return false; // not known, or only processed: open
     };
     const first = await look(open), left = first ? open.filter((x, i) => !take(x, first.value[i] ?? null, false)) : open;
@@ -446,9 +451,8 @@ export class LeanLiquidator {
   /** The best takeover portfolio for a leg on the projected states `T`, or why there is none. A whole leg beats a slice; then a tagged portfolio, one that holds only this side, a flat one, any other. */
   private pick(e: LegEval, victim: PflState, s: Snapshot, T: ReadonlyMap<string, PflState>, pend: ReadonlyMap<string, string>): { pfl: PflState; plan: TakeoverSlicePlan } | string {
     if (!T.size) return this.o.takeoverPortfolios.length ? `takeover impossible (none of the ${this.o.takeoverPortfolios.length} configured takeover portfolios is a Portfolio of this dex owned by the liquidator key)` : "takeover impossible (no takeover portfolio is configured)";
-    const want = sideName(e.side), ladder = this.o.safetyLadderBps ?? FIXED_LADDER; let probs: string[] = [], waits = false;
-    // after refusals the plan leaves more room; when nothing fits with that much room, less
-    for (let i = Math.min(this.refused.get(legKey(e)) ?? 0, ladder.length - 1); i >= 0; i--) {
+    const want = sideName(e.side), ladder = this.o.safetyLadderBps ?? LADDER; let probs: string[] = [], waits = false;
+    for (let i = Math.min((this.refused.get(legKey(e)) ?? 0) + (this.lagSlots >= LeanLiquidator.OLD_READ_SLOTS ? 1 : 0), ladder.length - 1); i >= 0; i--) {
       let best: { pfl: PflState; plan: TakeoverSlicePlan; score: number } | null = null; probs = []; waits = false;
       for (const p of T.values()) {
         const role = this.o.takeoverSides?.get(p.key), b = pend.get(p.key);
@@ -488,20 +492,22 @@ export class LeanLiquidator {
     }
     const tries = (e: LegEval) => this.refused.get(legKey(e)) ?? 0;
     risk.sort((a, b) => tries(a.e) - tries(b.e) || Number(b.d.bankrupt) - Number(a.d.bankrupt) || (b.urgency > a.urgency ? 1 : b.urgency < a.urgency ? -1 : 0));
-    this.stats.unserved = 0; let queued = false;
+    this.stats.unserved = 0; let queued = false, probes = 0, fresh = 0;
     for (const { e, d } of risk) {
       const k = legKey(e), what = `${this.sym(e.market)} ${sideName(e.side)} ${e.rawBasis} of ${e.portfolio} (notional $${U(e.notional)}, eq $${U(e.liq.eq)} vs MM $${U(e.liq.mm)}, bad debt $${U(e.liq.settle.badDebt)})`;
       if (d.action === "skip") { this.sayOnce(`skip:${k}`, `SKIP [${d.reason}] ${what}: ${d.detail}`, 600_000, d.reason); continue; }
       const h = hold.get(e.portfolio); if (h) { why.set(k, h); continue; }
       if (used.has(e.portfolio)) { why.set(k, "waits for another leg of the same portfolio"); queued = true; continue; }
       if (liqs.length >= Math.max(0, this.policy.maxLiquidationsPerTick)) { why.set(k, "queued behind the per-tick cap"); queued = true; continue; }
+      const probe = tries(e) >= PROBE_AFTER;
+      if (probe && probes) { why.set(k, `refused ${tries(e)} times, waits for its turn to be tried again`); continue; }
       let best: { pfl: PflState; plan: TakeoverSlicePlan } | null = null;
       if (d.mode === 1) {
         const x = this.pick(e, pfl.get(e.portfolio)!, s, T, pend);
         if (typeof x === "string") { why.set(k, x); this.stats.unserved++; if (x.startsWith("takeover waits")) queued = true; this.sayOnce(`unserved:${k}`, `ALARM UNSERVED at-risk leg ${what}: ${x}; there is no mode-0 liquidation of a solvent leg`, 120_000, x.replace(/\d+/g, "#")); continue; }
         best = x;
       }
-      why.set(k, tries(e) ? `refused ${tries(e)} time(s), sent again` : "sending"); used.add(e.portfolio);
+      why.set(k, tries(e) ? `refused ${tries(e)} time(s), sent again` : "sending"); used.add(e.portfolio); if (probe) probes++; else fresh++;
       liqs.push({ kind: "liq", ixs: this.liquidationIxs(e, d.mode, best?.pfl ?? null, best?.plan.reqQty ?? 0n), keys: [`liq:${e.portfolio}:${e.legIndex}`], mode: d.mode, market: e.market, victim: e.portfolio, liqPfl: best?.pfl.key ?? null, side: e.side, qty: best?.plan.rawClose ?? null,
         plan: `LIQUIDATE mode ${d.mode} [${d.reason}] ${what}${best ? ` into ${short(best.pfl.key)}${best.plan.full ? "" : ` [SLICE ${best.plan.rawClose} of ${e.rawBasis}]`}` : ""}`, needs: Math.max(s.slot, at(e.portfolio), needs.get(e.portfolio) ?? 0, best ? needs.get(best.pfl.key) ?? 0 : 0) });
       if (best) { T.set(best.pfl.key, { ...best.plan.liqAfter, key: best.pfl.key, owner: best.pfl.owner, dex: best.pfl.dex }); pend.set(best.pfl.key, `${e.market}:${e.side}`); }
@@ -511,7 +517,7 @@ export class LeanLiquidator {
     for (const { e } of risk) { const k = legKey(e); this.risk.set(k, { sinceMs: this.risk.get(k)?.sinceMs ?? t, why: why.get(k)!, text: `${this.sym(e.market)} ${sideName(e.side)} of ${short(e.portfolio)}` }); }
     for (const k of [...this.risk.keys()]) if (!live.has(k)) this.risk.delete(k);
     for (const k of [...this.refused.keys()]) if (!live.has(k)) this.refused.delete(k);
-    this.hot = queued || liqs.length > 0;
+    this.hot = queued || fresh > 0;
     // ---- refreshes: never a portfolio whose state we are changing
     const refKey = (e: LegEval) => `ref:${e.portfolio}:${e.legIndex}`, byMkt = new Map<string, PlannedRefresh[]>(), refs: Job[] = [];
     const cand = evals.filter((e) => !hold.has(e.portfolio) && !used.has(e.portfolio) && !flying.has(refKey(e)) && !this.blocked(refKey(e)));
