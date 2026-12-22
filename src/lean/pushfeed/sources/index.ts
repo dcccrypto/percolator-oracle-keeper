@@ -1,0 +1,107 @@
+/** SourceHub: fetch every distinct source once per tick (one batched call per kind), independently: one failing kind or source never fails the others. */
+import { sourceId, type Policy, type SourceSpec } from "../policy.ts";
+import type { Obs } from "../value.ts";
+import { coingecko } from "./coingecko.ts";
+import { fixed } from "./fixed.ts";
+import { jupiterV3 } from "./jupiter.ts";
+import { poolSource } from "./pool.ts";
+import { pythHermes } from "./pyth-hermes.ts";
+import type { SourceCache } from "./cache.ts";
+import type { Fetcher, RawQuote, Req, SourceCtx } from "./types.ts";
+
+export type Kind = SourceSpec["kind"];
+const FETCHERS: Record<Kind, Fetcher<any>> = { "pyth-hermes": pythHermes, "jupiter-v3": jupiterV3, coingecko, pool: poolSource, fixed };
+/** Don't call a kind more often than this: Jupiter keyless allows 0.5 RPS per IP (several pusher processes may share one), CoinGecko's free data moves every 30-60 s, the pool reads share a free RPC (a 20 s TWAP needs a sample every few seconds, not every tick). A reused quote keeps its own time, so it ages and is dropped at its maxAgeSec. */
+export const DEFAULT_MIN_INTERVAL_MS: Record<Kind, number> = { "pyth-hermes": 1_000, "jupiter-v3": 4_000, coingecko: 10_000, pool: 3_000, fixed: 0 };
+
+export const RATE_LIMIT_BACKOFF_MS = 10_000;
+/** the kinds that call a keyless HTTP API shared by every pusher on the host: they go through the file cache when one is configured (pool reads keep per-process TWAP samples; fixed is local) */
+export const SHARED_CACHE_KINDS: ReadonlySet<Kind> = new Set<Kind>(["pyth-hermes", "jupiter-v3", "coingecko"]);
+export interface KindStatus { ok: boolean; err?: string; requests: number }
+export interface HubResult { obs: Map<string, Obs[]>; kinds: Map<Kind, KindStatus> }
+
+export class SourceHub {
+  private cache = new Map<Kind, { atMs: number; ids: string; results: Map<string, RawQuote | Error> }>();
+  /** after an HTTP 429 a kind is left alone for this long (quotes already read keep ageing and are dropped at their maxAgeSec) */
+  private backoffUntil = new Map<Kind, number>();
+  /** `fileCache` (opt-in, PFP_SOURCE_CACHE_DIR): a per-host cache shared with the other pusher processes; unset = every process fetches on its own */
+  constructor(private ctx: SourceCtx, private minIntervalMs: Record<Kind, number> = DEFAULT_MIN_INTERVAL_MS, private kindTimeoutMs = 8_000, private fileCache?: SourceCache) {}
+
+  /** Through the shared cache: sources with a usable entry are not fetched; the rest go out in ONE call per kind and every result (error too) is stored. */
+  private async fetchShared(kind: Kind, reqs: Req[]): Promise<Map<string, RawQuote | Error>> {
+    const fc = this.fileCache!, out = new Map<string, RawQuote | Error>(), stale: Req[] = [];
+    for (const r of reqs) { const hit = fc.lookup(r.id, this.minIntervalMs[kind], this.ctx.nowMs()); if (hit) out.set(r.id, hit); else stale.push(r); }
+    if (!stale.length) return out;
+    let got: Map<string, RawQuote | Error>, thrown: Error | undefined;
+    try { got = await FETCHERS[kind](stale, this.ctx); }
+    catch (e) { thrown = e instanceof Error ? e : new Error(String(e)); got = new Map(stale.map((r) => [r.id, thrown!])); }
+    const t = this.ctx.nowMs();
+    for (const r of stale) {
+      const v = got.get(r.id) ?? new Error("no result");
+      fc.store(r.id, v, t);
+      // a rate-limited source keeps serving its last good quote (it ages out by itself), like the in-process path
+      out.set(r.id, v instanceof Error && /HTTP 429/.test(v.message) ? fc.lookup(r.id, this.minIntervalMs[kind], t) ?? v : v);
+    }
+    if (thrown && stale.length === reqs.length) throw thrown;
+    return out;
+  }
+
+  async fetch(policies: Policy[]): Promise<HubResult> {
+    const byKind = new Map<Kind, Map<string, Req>>();
+    for (const p of policies) for (const s of p.sources) {
+      const m = byKind.get(s.kind) ?? new Map<string, Req>();
+      m.set(sourceId(s), { id: sourceId(s), spec: s }); byKind.set(s.kind, m);
+    }
+    const results = new Map<string, RawQuote | Error>(), kinds = new Map<Kind, KindStatus>();
+    await Promise.all([...byKind].map(async ([kind, reqMap]) => {
+      const reqs = [...reqMap.values()], ids = reqs.map((r) => r.id).sort().join("|"), now = this.ctx.nowMs();
+      const c = this.cache.get(kind);
+      let got: Map<string, RawQuote | Error>;
+      const backoff = (this.backoffUntil.get(kind) ?? 0) > now;
+      if (this.fileCache && SHARED_CACHE_KINDS.has(kind)) {
+        // the file cache carries the pacing and the 429 back-off for the whole host, so the in-process copies are bypassed
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          got = await Promise.race([
+            this.fetchShared(kind, reqs),
+            new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(`${kind}: timed out`)), this.kindTimeoutMs); }),
+          ]);
+        } catch (e) { const err = e instanceof Error ? e : new Error(String(e)); got = new Map(reqs.map((r) => [r.id, err])); }
+        finally { clearTimeout(timer); }
+      } else if (c && c.ids === ids && (now - c.atMs < this.minIntervalMs[kind] || backoff)) got = c.results;
+      else if (backoff) got = new Map(reqs.map((r) => [r.id, new Error(`${kind}: backing off after HTTP 429`)]));
+      else {
+        try {
+          let timer: NodeJS.Timeout | undefined;
+          got = await Promise.race([
+            FETCHERS[kind](reqs, this.ctx),
+            new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(`${kind}: timed out`)), this.kindTimeoutMs); }),
+          ]).finally(() => clearTimeout(timer));
+          if ([...got.values()].some((v) => v instanceof Error && /HTTP 429/.test(v.message))) {
+            this.backoffUntil.set(kind, now + RATE_LIMIT_BACKOFF_MS);
+            if (c && c.ids === ids) got = c.results; // keep serving the last good quotes; they age out on their own
+          } else this.cache.set(kind, { atMs: now, ids, results: got });
+        } catch (e) {
+          const err = e instanceof Error ? e : new Error(String(e));
+          got = new Map(reqs.map((r) => [r.id, err]));
+          if (/429/.test(err.message)) this.backoffUntil.set(kind, now + RATE_LIMIT_BACKOFF_MS);
+          else this.cache.delete(kind);
+        }
+      }
+      let bad: Error | undefined;
+      for (const r of reqs) { const v = got.get(r.id) ?? new Error("no result"); results.set(r.id, v); if (v instanceof Error) bad ??= v; }
+      kinds.set(kind, { ok: !bad, ...(bad ? { err: bad.message } : {}), requests: reqs.length });
+    }));
+    const obs = new Map<string, Obs[]>();
+    for (const p of policies) {
+      obs.set(p.market, p.sources.map((s) => {
+        const v = results.get(sourceId(s));
+        const base = { kind: s.kind, id: sourceId(s), maxAgeSec: s.maxAgeSec };
+        return v && !(v instanceof Error) ? { ...base, price: v.price, time: v.time } : { ...base, err: (v as Error | undefined)?.message ?? "no result" };
+      }));
+    }
+    return { obs, kinds };
+  }
+}
+export { PoolReader } from "./pool.ts";
+export type { SourceCtx } from "./types.ts";

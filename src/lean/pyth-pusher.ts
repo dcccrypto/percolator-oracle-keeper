@@ -18,11 +18,14 @@ import { assertLeaseAllows } from "./lease-guard.js";
 export interface PusherFeed { name: string; feedId: string; pda: string }
 export interface PusherOpts {
   conn: Connection; payer: Keypair; feeds: PusherFeed[]; shardId?: number; hermesUrl?: string; hermesKey?: string;
+  /** test seam: replaces fetchHermesLatest */
+  hermesFetch?: typeof fetchHermesLatest;
+  /** a feed that failed with a 4xx is not asked for again in the batch for this long (it is re-probed after) */
   log?: (l: string) => void; sleep?: (ms: number) => Promise<void>; now?: () => number; confirmTimeoutMs?: number;
   /** the shared dry-run switch is on (src/dry-run-switch.ts): every post is planned and logged, nothing is signed or sent */
   dry?: boolean;
 }
-export interface PushResult { posted: string[]; skipped: string[]; ageSec: Record<string, number>; txs: number }
+export interface PushResult { posted: string[]; skipped: string[]; ageSec: Record<string, number>; txs: number; feedErrors: Record<string, string> }
 
 export const MAX_TX_BYTES = 1180;
 /** Pure: split `ixs` in order into transactions that each fit one packet (the compute-budget instruction is added to every one). */
@@ -66,17 +69,55 @@ export class PythPusher {
     return out;
   }
 
+  private hermesOpts() { return { ...(this.o.hermesUrl ? { url: this.o.hermesUrl } : {}), ...(this.o.hermesKey ? { apiKey: this.o.hermesKey } : {}), timeoutMs: 5_000 }; }
+
+  /**
+   * Hermes answers a whole batched request with 403 "Not entitled" when ONE feed is not entitled. No memory crosses cycles: every cycle asks for all
+   * feeds in one request (1 request, 1 VAA, the normal case). If that fails with a per-feed-shaped error (HTTP 400/401/403/404, or a feed missing from a
+   * 200), probe each feed alone in parallel; feeds whose OWN probe was per-feed-shaped this cycle are left out, and one batch of the rest is fetched and posted
+   * (a feed whose probe was only rate limited / timed out stays in: the batch decides). Anything else (429, 5xx, timeout, network) on the first batch is "Hermes
+   * unavailable this cycle": nobody is blamed and the cycle throws. If every feed's probe is per-feed-shaped (bad key, Hermes-wide 404) the cycle throws too.
+   * The next cycle starts clean, so a transient error costs a healthy feed about one cycle. A feed that is never entitled costs 1+N+1 requests per cycle:
+   * take it out of PUSH_FEEDS.
+   */
+  private async fetchFeeds(): Promise<{ hermes: Awaited<ReturnType<typeof fetchHermesLatest>>; feedErrors: Record<string, string>; live: PusherFeed[] }> {
+    const fetchH = this.o.hermesFetch ?? fetchHermesLatest, o = this.hermesOpts();
+    const feedErrors: Record<string, string> = {};
+    const perFeed = (e: unknown) => /HTTP (400|401|403|404)\b|missing feed/.test(String((e as Error)?.message ?? e));
+    const short = (e: unknown) => maskPythSecrets(String((e as Error)?.message ?? e)).replace(/^hermes:\s*/, "").slice(0, 120);
+    const live = this.o.feeds;
+    const tryBatch = async (fs: PusherFeed[]) => fetchH(fs.map((f) => f.feedId), o);
+    try {
+      return { hermes: await tryBatch(live), feedErrors, live };
+    } catch (e) {
+      if (!perFeed(e)) throw e; // 429 / 5xx / timeout / network: Hermes unavailable this cycle, nobody is blamed
+      this.log(`pyth pusher: batched request failed (${short(e)}); probing feeds one by one`);
+      const rs = await Promise.all(live.map(async (f): Promise<{ r: "ok" | "bad" | "unknown"; m: string }> => {
+        try { await fetchH([f.feedId], o); return { r: "ok", m: "" }; } catch (pe) { return { r: perFeed(pe) ? "bad" : "unknown", m: short(pe) }; }
+      }));
+      const keep = live.filter((_, i) => rs[i]!.r !== "bad");
+      live.forEach((f, i) => { const x = rs[i]!; if (x.r === "bad") { feedErrors[f.name] = x.m; this.log(`pyth pusher: feed ${f.name} failed alone: ${x.m}`); } });
+      if (!keep.length) throw new Error(`pyth pusher: every feed failed: ${JSON.stringify(feedErrors)}`);
+      for (const f of keep) if (!rs[live.indexOf(f)]!.r.startsWith("ok")) feedErrors[f.name] = `unavailable this cycle: ${rs[live.indexOf(f)]!.m}`;
+      const hermes = await tryBatch(keep);
+      for (const f of keep) delete feedErrors[f.name]; // the batch served them
+      return { hermes, feedErrors, live: keep };
+    }
+  }
+
   async pushOnce(): Promise<PushResult> {
     const { conn, payer } = this.o, now = this.o.now ?? Date.now;
-    const hermes = await fetchHermesLatest(this.o.feeds.map((f) => f.feedId), { ...(this.o.hermesUrl ? { url: this.o.hermesUrl } : {}), ...(this.o.hermesKey ? { apiKey: this.o.hermesKey } : {}), timeoutMs: 5_000 });
+    const { hermes, feedErrors, live } = await this.fetchFeeds();
     const hp: Record<string, bigint> = {};
-    for (const f of this.o.feeds) { const u = hermes.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "")); if (u) hp[f.name] = u.publishTime; }
+    for (const f of live) { const u = hermes.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "").toLowerCase()); if (u) hp[f.name] = u.publishTime; }
     const chain = await this.chainPublishTimes();
-    const need = feedsNeedingUpdate(this.o.feeds, hp, chain);
-    const skipped = this.o.feeds.filter((f) => !need.includes(f)).map((f) => f.name);
+    const need = feedsNeedingUpdate(live, hp, chain);
+    const skipped = live.filter((f) => !need.includes(f)).map((f) => f.name);
     const ageSec: Record<string, number> = {};
-    for (const f of this.o.feeds) ageSec[f.name] = Math.round(now() / 1000 - Number(need.includes(f) ? hp[f.name] : (chain[f.name] ?? 0n)));
-    if (!need.length) return { posted: [], skipped, ageSec, txs: 0 };
+    for (const f of live) ageSec[f.name] = Math.round(now() / 1000 - Number(need.includes(f) ? hp[f.name] : (chain[f.name] ?? 0n)));
+    // a failing feed keeps its on-chain age (if known) so staleness monitors still see it
+    for (const f of this.o.feeds) if (!live.includes(f) && chain[f.name] != null) ageSec[f.name] = Math.round(now() / 1000 - Number(chain[f.name]));
+    if (!need.length) return { posted: [], skipped, ageSec, txs: 0, feedErrors };
 
     const scratch = await encodedVaaAddress(payer.publicKey);
     const info = await conn.getAccountInfo(scratch, "confirmed");
@@ -86,7 +127,7 @@ export class PythPusher {
     // `open` and `close` stay with their neighbours; every group is sent and confirmed in order
     const groups = groupInstructions([...plan.open, ...plan.verifyAndUpdate, plan.close], payer.publicKey, units);
     for (const g of groups) await this.send([ComputeBudgetProgram.setComputeUnitLimit({ units }), ...g]);
-    return { posted: need.map((f) => f.name), skipped, ageSec, txs: groups.length };
+    return { posted: need.map((f) => f.name), skipped, ageSec, txs: groups.length, feedErrors };
   }
 
   private async send(ixs: TransactionInstruction[]): Promise<string> {

@@ -68,3 +68,41 @@ export function deployedProgramId(stack: any, name: string): string | null {
   if (typeof id !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(id)) throw new Error(`the stack manifest has no usable programs.${name}.id`);
   return id;
 }
+
+// ---------------------------------------------------------------- shared by the full pass (scripts/lean-discover.ts) and the new-market fast path (lean/fastpath.ts)
+// ONE copy of the identity rules: a market is served only when a Launcher MarketRecord of a canonical cfg names it AND its relay cfg, the relay is a v3 mode-1 relay of
+// this Core with the protocol owner as guardian, and the Core market is Active on the stack's dex. A stranger's own CreateMarket + InitRelay never gets there.
+import type { PublicKey as PK } from "@solana/web3.js";
+
+export interface RelayEntry { name: string; symbol: string; cfg: string; market: string }
+/** the relay.json row of a served market (the keeper reads exactly this shape) */
+export const relayEntry = (market: PK | string, cfg: PK | string): RelayEntry => {
+  const m = typeof market === "string" ? market : market.toBase58();
+  return { name: `relay-${m}`, symbol: m.toUpperCase(), cfg: typeof cfg === "string" ? cfg : cfg.toBase58(), market: m };
+};
+/** a FeedRelay cfg the keeper can crank for this Core: right version, mode 1, bound to `percolator` */
+export const isServedRelayCfg = (c: { version: number; mode: number; percolator: PK }, percolator: PK, version: number): boolean => c.version === version && c.mode === 1 && c.percolator.equals(percolator);
+/** the Launcher record names this relay cfg and market, and the relay's guardian is the protocol owner */
+export const recordBindsRelay = (rec: { market: PK; adapterCfg: PK | string }, relayKey: PK, relay: { market: PK; guardian: PK }, owner: string): boolean =>
+  (typeof rec.adapterCfg === "string" ? rec.adapterCfg : rec.adapterCfg.toBase58()) === relayKey.toBase58() && relay.market.equals(rec.market) && relay.guardian.toBase58() === owner;
+/** the Core market is on the stack's dex and Active */
+export const isServableMarket = (m: { dex: PK; statusName: string }, dex: PK): boolean => m.dex.equals(dex) && m.statusName === "Active";
+
+export interface FastEntry extends RelayEntry { atMs: number; recordLaunchSlot?: string }
+/**
+ * The full pass's served set plus the markets the fast path admitted that the pass may not have seen. The pass took its chain snapshot some time ago; a market the fast
+ * path admitted since then must not vanish from relay.json for the minutes until the next pass (that is the staleness bug). A fast entry is kept while it is younger than
+ * `keepMs` and the pass did not see its Core market in a state that excludes it (`excluded`: not Active / other dex). Older entries are the pass's to decide.
+ * Output is in market-key order, like the pass's own output (a reorder restarts nothing).
+ */
+export function mergeFastEntries(served: readonly RelayEntry[], fast: readonly FastEntry[], o: { nowMs: number; keepMs: number; excluded: ReadonlySet<string>; /** the served cap: fast entries only fill the room the pass left (the pass's own ranking is never exceeded) */ max?: number }): RelayEntry[] {
+  const by = new Map(served.map((e) => [e.market, e] as const));
+  let room = o.max === undefined ? Infinity : Math.max(0, o.max - served.length);
+  const valid = fast.filter((f) => !!f && typeof f.market === "string" && typeof f.atMs === "number" && Number.isFinite(f.atMs));   // fast.json is a file: never trust its shape
+  for (const f of [...valid].sort((a, b) => b.atMs - a.atMs)) {   // newest first
+    if (room <= 0) break;
+    if (by.has(f.market) || o.excluded.has(f.market) || o.nowMs - f.atMs > o.keepMs || f.atMs > o.nowMs + 60_000) continue;
+    by.set(f.market, { name: f.name, symbol: f.symbol, cfg: f.cfg, market: f.market }); room--;
+  }
+  return [...by.values()].sort((a, b) => (a.market < b.market ? -1 : a.market > b.market ? 1 : 0));
+}

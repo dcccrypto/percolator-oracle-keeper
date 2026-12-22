@@ -9,8 +9,10 @@ import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { Connection, Keypair } from "@solana/web3.js";
 import { maskPythSecrets } from "./lean/vendor/percolator-cli/lean/pyth.js";
-import { PythPusher, type PusherFeed } from "./lean/pyth-pusher.ts";
+import type { PusherFeed } from "./lean/pyth-pusher.ts";
+import { PusherService } from "./lean/pusher-service.ts";
 import { leanLiveDecision } from "./lean/live-switch.ts";
+import { txDefaults } from "./lean/tx.ts";
 
 /** maskPythSecrets plus the literal Hermes key and any api-key / key= in a URL path */
 const mask = (x: unknown): string => { let t = maskPythSecrets(String(x)).replace(/(https?:\/\/[^\s"')]*?)\/[A-Za-z0-9_-]{24,}/g, "$1/***"); if (literalKey.length >= 8) t = t.split(literalKey).join("***"); return t; };
@@ -41,28 +43,21 @@ async function main() {
   const kcService = env.HERMES_KEYCHAIN_SERVICE?.trim();
   const fromKeychain = (): string => execFileSync("security", ["find-generic-password", "-a", env.HERMES_KEYCHAIN_ACCOUNT?.trim() || "percolator", "-s", kcService!, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   const hermesKey = kcService ? fromKeychain() : hkFile ? fs.readFileSync(hkFile, "utf8").split("\n")[0]!.trim() : env.HERMES_API_KEY?.trim();
+  if (hermesKey && /\s/.test(hermesKey)) throw new Error("the Hermes key contains whitespace (refusing to run; nothing is printed)");
   literalKey = hermesKey ?? "";
   if (env.HERMES_URL && !/^https:\/\//.test(env.HERMES_URL)) throw new Error("HERMES_URL must be https");
+  // confirm-poll pacing: the 400 ms txDefaults polls getSignatureStatuses ~2.5/s per send; shared free RPC budgets need ~1.5 s (same knob as lean-keeper)
+  { const p = Number(env.LEAN_CONFIRM_POLL_MS ?? 1_500); if (!Number.isFinite(p) || p < 100) throw new Error("LEAN_CONFIRM_POLL_MS must be a number >= 100"); txDefaults.pollMs = p; }
   const every = Number(env.PUSH_EVERY_MS ?? 20_000), hf = env.PUSH_HEALTH_FILE?.trim();
   log(`pyth pusher: devnet, payer ${payer.publicKey.toBase58()}, feeds ${names.join(",")}, every ${every} ms, ${urls.length} rpc endpoint(s)`);
-  const stats = { startedAt: new Date().toISOString(), dry, pushes: 0, fails: 0, consecutiveFails: 0, lastOkAt: "", lastError: "", ageSec: {} as Record<string, number>, lastPosted: [] as string[] };
-  const write = () => { if (hf) { try { fs.writeFileSync(hf + ".tmp", JSON.stringify({ ...stats, at: new Date().toISOString(), everyMs: every })); fs.renameSync(hf + ".tmp", hf); } catch { /* health is best effort */ } } };
+  const svc = new PusherService({ payer, feeds, dry, urls, ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log, mask, genesisOk }, conn);
+  svc.ci = ci;
+  const write = () => { if (hf) { try { fs.writeFileSync(hf + ".tmp", JSON.stringify({ ...svc.stats, at: new Date().toISOString(), everyMs: every })); fs.renameSync(hf + ".tmp", hf); } catch { /* health is best effort */ } } };
   let stop = false;
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { log(`${s}: stopping`); stop = true; });
   while (!stop) {
     const t0 = Date.now();
-    try {
-      const r = await new PythPusher({ conn, payer, feeds, ...(dry ? { dry: true } : {}), ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log }).pushOnce();
-      stats.pushes++; stats.consecutiveFails = 0; stats.lastOkAt = new Date().toISOString(); stats.ageSec = r.ageSec; stats.lastPosted = r.posted; stats.lastError = "";
-      if (r.posted.length) log(`${dry ? "DRY planned (nothing signed or sent)" : "pushed"} ${r.posted.join(",")} in ${r.txs} tx (${Date.now() - t0} ms); ages ${JSON.stringify(r.ageSec)}`);
-    } catch (e) {
-      stats.fails++; stats.consecutiveFails++; stats.lastError = mask((e as Error)?.message ?? e).slice(0, 300);
-      log(`push failed (${stats.consecutiveFails} in a row): ${stats.lastError}`);
-      if (stats.consecutiveFails % 2 === 0 && urls.length > 1) {
-        const next = (ci + 1) % urls.length;
-        if (await genesisOk(urls[next]!)) { ci = next; conn = new Connection(urls[ci]!, "confirmed"); log(`switching to rpc endpoint #${ci}`); } else log(`not switching to rpc endpoint #${next}: it does not report the devnet genesis (or is unreachable)`);
-      }
-    }
+    await svc.cycle();
     write();
     await new Promise((r) => setTimeout(r, Math.max(1_000, every - (Date.now() - t0))));
   }

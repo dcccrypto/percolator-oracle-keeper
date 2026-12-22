@@ -43,8 +43,8 @@ async function serviceArgs(env: Record<string, string>): Promise<string[]> {
 out=""; while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done
 mkdir -p "$out"; echo '{"program":"RP","markets":[{"name":"relay-m","cfg":"C","market":"M"}]}' > "$out/relay.json"; echo '{"program":"RC","markets":[]}' > "$out/rc.json"; echo '{"percolator":"P","dex":"D"}' > "$out/manifest.json"
 `, { mode: 0o755 });
-  // stub node: records its arguments, then waits
-  fs.writeFileSync(path.join(d, "bin/node"), `#!/bin/bash\necho "$@" >> "${d}/node-args.txt"\nexec sleep 30\n`, { mode: 0o755 });
+  // stub node: records the arguments of the KEEPER (the service also starts the new-market fast path with node: not recorded), then waits
+  fs.writeFileSync(path.join(d, "bin/node"), `#!/bin/bash\ncase "$*" in *lean-keeper.ts*) echo "$@" >> "${d}/node-args.txt";; esac\nexec sleep 30\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(d, "key.json"), "[]"); fs.writeFileSync(path.join(d, "stack.json"), "{}");
   const p = spawn("bash", [path.join(d, "scripts/lean-service.sh")], { cwd: d, env: { ...CLEAN, PATH: `${path.join(d, "bin")}:${CLEAN.PATH}`, LEAN_STACK_MANIFEST: path.join(d, "stack.json"), LEAN_KEYPAIR: path.join(d, "key.json"), SVC_DIR: path.join(d, "svc"), DISCOVER_SECS: "600", ...env }, stdio: "ignore" });
   const f = path.join(d, "node-args.txt");

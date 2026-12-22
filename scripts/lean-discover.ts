@@ -2,7 +2,7 @@
  * lean-discover.ts — which markets of a Lean stack should the persistent keeper serve right now?
  *
  *   tsx scripts/lean-discover.ts --stack <public stack manifest json> --out <dir>
- *   env: LEAN_RPC_URL (required), LEAN_RPC_FALLBACKS (comma list), LEAN_DISCOVER_RECENT_DAYS (default 3), LEAN_DISCOVER_MAX (default 25)
+ *   env: LEAN_RPC_URL (required), LEAN_RPC_FALLBACKS (comma list), LEAN_DISCOVER_RECENT_DAYS (default 3), LEAN_DISCOVER_MAX (default 40)
  *
  * Writes <dir>/{manifest,relay,rc}.json in the formats `lean-keeper` reads (LEAN_MANIFEST, LEAN_RELAY_FILE, LEAN_RC_FILE) and prints one summary line.
  * Exit 0 = wrote files (or left them unchanged when the served set is the same); 3 = RPC trouble (files untouched); 2 = bad input.
@@ -19,7 +19,8 @@ import * as path from "node:path";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { parseMarket } from "../src/lean/vendor/percolator-cli/lean/index.js";
 import { RELAY_CFG_SIZE, RELAY_VERSION, parseRelayCfg } from "../src/lean/vendor/companions/feedrelay.js";
-import { DEFAULT_DUST_NOTIONAL, admittedAfter, deployedProgramId, isEligibleRecord, oneCfgPerMarket, selectServedRelays } from "../src/lean/discover.js";
+import { DEFAULT_DUST_NOTIONAL, admittedAfter, deployedProgramId, isEligibleRecord, isServableMarket, isServedRelayCfg, mergeFastEntries, oneCfgPerMarket, recordBindsRelay, relayEntry, selectServedRelays, type FastEntry } from "../src/lean/discover.js";
+import { putJson, withDirLock } from "../src/lean/runlock.ts";
 import { maskUrls, normalizeLeanCluster, resolveStackCluster } from "../src/lean/mainnet-guard.ts";
 import { GENESIS_HASH } from "../src/rpc-failover.ts";
 import { MARKET_RECORD_SIZE, MARKET_RECORD_SIZE_V3, MARKET_RECORD_SIZE_V5, parseMarketRecord } from "../src/lean/vendor/companions/launcher.js";
@@ -58,50 +59,70 @@ async function main() {
       if (stack.genesisHash && g !== stack.genesisHash) throw new Error("genesis hash differs from the stack manifest");
       const slot = await conn.getSlot("confirmed");
       const relays = (await conn.getProgramAccounts(RP, { commitment: "confirmed", filters: [{ dataSize: RELAY_CFG_SIZE }] }))
-        .flatMap((a) => { try { const c = parseRelayCfg(Buffer.from(a.account.data)); return c.version === RELAY_VERSION && c.mode === 1 && c.percolator.equals(P) ? [{ key: a.pubkey, c }] : []; } catch { return []; } });
+        .flatMap((a) => { try { const c = parseRelayCfg(Buffer.from(a.account.data)); return isServedRelayCfg(c, P, RELAY_VERSION) ? [{ key: a.pubkey, c }] : []; } catch { return []; } });
       const mk = new Map<string, ReturnType<typeof parseMarket>>();
       for (let i = 0; i < relays.length; i += 90) {
         const infos = await conn.getMultipleAccountsInfo(relays.slice(i, i + 90).map((r) => r.c.market), "confirmed");
         infos.forEach((a, k) => { if (a && a.owner.equals(P)) { try { mk.set(relays[i + k].c.market.toBase58(), parseMarket(Buffer.from(a.data))); } catch { /* not a market */ } } });
       }
       // Launcher MarketRecords of the stack's canonical cfgs: the only way a market is served (CreateMarket / InitRelay are permissionless, a record is written by the Launcher alone)
+      // ALL class-1 records of the canonical cfgs are read here with their `verified` byte; admission (sticky, admitted.json) is applied LATER, under the run lock, from a fresh read of
+      // admitted.json: the new-market fast path (scripts/lean-fastpath.ts) may have admitted a market while this pass was running, and this pass must neither lose nor overwrite that.
       const admittedFile = path.join(outDir, "admitted.json");
       // admitted.json: absent = first run; present but unreadable / not a string list = REFUSE (exit 3, files and running keepers untouched): reading it as empty would silently drop every admitted market that Unverify reset
-      let prevAdmitted: string[] = [];
-      if (fs.existsSync(admittedFile)) {
+      const readAdmitted = (): string[] => {
+        if (!fs.existsSync(admittedFile)) return [];
         const a = JSON.parse(fs.readFileSync(admittedFile, "utf8"));
         if (!Array.isArray(a) || !a.every((x) => typeof x === "string")) throw new Error("admitted.json is not a list of market keys: refusing to continue without it");
-        prevAdmitted = a;
-      }
-      const admitted = new Set(prevAdmitted), verifiedNow: string[] = [];
-      const recs = new Map<string, { launchSlot: bigint; adapterCfg: string }>();
+        return a;
+      };
+      readAdmitted(); // refuse early (before the RPC scans) when it is unusable
+      const recs = new Map<string, { launchSlot: bigint; adapterCfg: string; verified: number }>();
       for (const size of [MARKET_RECORD_SIZE, MARKET_RECORD_SIZE_V5, MARKET_RECORD_SIZE_V3]) {
         for (const a of await conn.getProgramAccounts(LAUNCHER, { commitment: "confirmed", filters: [{ dataSize: size }] })) {
-          try { const r = parseMarketRecord(Buffer.from(a.account.data)); if (canonicalCfgs.has(r.cfg.toBase58()) && r.oracleClass === 1 && isEligibleRecord(r.verified, r.market.toBase58(), admitted)) { if (r.verified === 1 || r.verified === 2) verifiedNow.push(r.market.toBase58()); recs.set(r.market.toBase58(), { launchSlot: r.launchSlot, adapterCfg: r.adapterCfg.toBase58() }); } } catch { /* not a record */ }
+          try { const r = parseMarketRecord(Buffer.from(a.account.data)); if (canonicalCfgs.has(r.cfg.toBase58()) && r.oracleClass === 1) {
+            // one market, two records (a stranger can hold a second, un-activated one): an ACTIVATED record is never displaced by an un-activated one (the pre-fast-path code only kept activated or admitted records)
+            const m = r.market.toBase58(), prev = recs.get(m), act = (v: number) => v === 1 || v === 2;
+            if (!(prev && act(prev.verified) && !act(r.verified))) recs.set(m, { launchSlot: r.launchSlot, adapterCfg: r.adapterCfg.toBase58(), verified: r.verified });
+          } } catch { /* not a record */ }
         }
       }
-      const launched = relays.filter((r) => { const x = recs.get(r.c.market.toBase58()); return !!x && x.adapterCfg === r.key.toBase58() && r.c.guardian.toBase58() === owner; });
-      const { served, cut, cutWithOi, cutRealOi } = selectServedRelays(launched.map((r) => ({ ...r, key: r.key, market: r.c.market, launchSlot: recs.get(r.c.market.toBase58())!.launchSlot })), mk, { dex: DEX, max: maxN, dustNotional });
-      if (cut > 0) console.error(`ALARM DISCOVER served set capped at ${maxN}: ${cut} eligible market(s) are NOT served and NOT cranked (${cutWithOi} with open interest, ${cutRealOi} above the dust floor); raise LEAN_DISCOVER_MAX`);
-      if (cutRealOi > 0) console.error(`ALARM DISCOVER CRITICAL ${cutRealOi} market(s) with real open interest are cut by the cap: no crank, no liquidation for them (raise LEAN_DISCOVER_MAX now)`);
-      const servedMarkets = new Set(served.map((r) => r.c.market.toBase58()));
+      const launchedAll = relays.filter((r) => { const x = recs.get(r.c.market.toBase58()); return !!x && recordBindsRelay({ market: r.c.market, adapterCfg: x.adapterCfg }, r.key, r.c, owner); });
+      // RC cfgs of this Core + dex (the served subset is picked after the selection)
       const rcAll = !RC ? [] : (await conn.getProgramAccounts(RC, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }] }))
-        .flatMap((a) => { try { const c = parseRiskCfg(Buffer.from(a.account.data)); return c.percolator.equals(P) && c.dex.equals(DEX) && servedMarkets.has(c.market.toBase58()) ? [{ key: a.pubkey, market: c.market }] : []; } catch { return []; } });
-      const { picked: rcs, ambiguous } = oneCfgPerMarket(rcAll);
-      if (ambiguous.length) console.error(`ALARM DISCOVER ${ambiguous.length} market(s) have several RiskCfgs and get no RC keeper: ${ambiguous.map((m) => m.slice(0, 8)).join(",")}`);
+        .flatMap((a) => { try { const c = parseRiskCfg(Buffer.from(a.account.data)); return c.percolator.equals(P) && c.dex.equals(DEX) ? [{ key: a.pubkey, market: c.market }] : []; } catch { return []; } });
       const nm = (k: PublicKey) => k.toBase58();
-      const relayJson = { program: RP.toBase58(), markets: served.map((r) => ({ name: `relay-${nm(r.c.market)}`, symbol: nm(r.c.market).toUpperCase(), cfg: r.key.toBase58(), market: r.c.market.toBase58() })) };
-      const rcJson = { program: RC?.toBase58() ?? "", markets: rcs.map((r) => ({ name: `rc-${nm(r.market)}`, cfg: r.key.toBase58() })) };
-      if (new Set(relayJson.markets.map((m) => m.name)).size !== relayJson.markets.length) throw new Error("duplicate keeper names");
-      if (!relayJson.markets.length) { console.log(`DISCOVER ${new Date().toISOString()} relay cfgs ${relays.length} launcher-bound ${launched.length} served 0 rc 0 (nothing to serve yet)`); }
-      const manifest = { cluster, ...(cluster === "local" ? {} : { genesisHash: GENESIS_HASH[cluster] }), percolator: P.toBase58(), dex: DEX.toBase58(), markets: relayJson.markets.length ? { [relayJson.markets[0].symbol]: { market: relayJson.markets[0].market } } : {},
-        ...(stack.liquidatorPortfolio ? { liquidator: { portfolios: { shared: stack.liquidatorPortfolio } } } : {}) };
       fs.mkdirSync(outDir, { recursive: true });
-      const put = (f: string, o: unknown) => { const s = JSON.stringify(o, null, 1) + "\n", p = path.join(outDir, f); if (!fs.existsSync(p) || fs.readFileSync(p, "utf8") !== s) { fs.writeFileSync(p + ".tmp", s); fs.renameSync(p + ".tmp", p); return true; } return false; };
-      // health reads this: a market cut by LEAN_DISCOVER_MAX is NOT cranked, and keepers that are up must not hide that
-      fs.writeFileSync(path.join(outDir, "discover-cut.tmp"), `${cut}\n`); fs.renameSync(path.join(outDir, "discover-cut.tmp"), path.join(outDir, "discover-cut"));
-      const changed = [put("admitted.json", admittedAfter(prevAdmitted, verifiedNow)), put("relay.json", relayJson), put("rc.json", rcJson), put("manifest.json", manifest)].some(Boolean);
-      console.log(`DISCOVER ${new Date().toISOString()} slot ${slot} relay cfgs ${relays.length} launcher-bound ${launched.length} served ${served.length} (cut ${cut}) (oi>0: ${served.filter((r) => { const m = mk.get(r.c.market.toBase58())!; return m.oiLong > 0n || m.oiShort > 0n; }).length}) rc cfgs served ${rcs.length} (ambiguous ${ambiguous.length}) ${changed ? "CHANGED" : "same"}`);
+      const put = (f: string, o: unknown) => putJson(path.join(outDir, f), o);
+      // ---- the short critical section (files only, no RPC): fresh admitted.json + fast.json, selection, merge, write
+      const done = await withDirLock(path.join(outDir, "relay.lock"), () => {
+        const prevAdmitted = readAdmitted(), admitted = new Set(prevAdmitted);
+        const verifiedNow = [...recs.entries()].filter(([, v]) => v.verified === 1 || v.verified === 2).map(([m]) => m);
+        const launched = launchedAll.filter((r) => isEligibleRecord(recs.get(r.c.market.toBase58())!.verified, r.c.market.toBase58(), admitted));
+        const { served, cut, cutWithOi, cutRealOi } = selectServedRelays(launched.map((r) => ({ ...r, key: r.key, market: r.c.market, launchSlot: recs.get(r.c.market.toBase58())!.launchSlot })), mk, { dex: DEX, max: maxN, dustNotional });
+        if (cut > 0) console.error(`ALARM DISCOVER served set capped at ${maxN}: ${cut} eligible market(s) are NOT served and NOT cranked (${cutWithOi} with open interest, ${cutRealOi} above the dust floor); raise LEAN_DISCOVER_MAX`);
+        if (cutRealOi > 0) console.error(`ALARM DISCOVER CRITICAL ${cutRealOi} market(s) with real open interest are cut by the cap: no crank, no liquidation for them (raise LEAN_DISCOVER_MAX now)`);
+        const servedMarkets = new Set(served.map((r) => r.c.market.toBase58()));
+        const { picked: rcs, ambiguous } = oneCfgPerMarket(rcAll.filter((c) => servedMarkets.has(c.market.toBase58())));
+        if (ambiguous.length) console.error(`ALARM DISCOVER ${ambiguous.length} market(s) have several RiskCfgs and get no RC keeper: ${ambiguous.map((m) => m.slice(0, 8)).join(",")}`);
+        // markets the fast path admitted since this pass took its snapshot stay served (see mergeFastEntries); one this pass saw as not Active / on another dex is excluded
+        const fastEntries = (() => { try { const f = JSON.parse(fs.readFileSync(path.join(outDir, "fast.json"), "utf8")); return Array.isArray(f?.markets) ? f.markets as FastEntry[] : []; } catch { return []; } })();
+        const excluded = new Set(fastEntries.filter((f) => { const m = mk.get(f.market); return !!m && !isServableMarket(m, DEX); }).map((f) => f.market));
+        const baseEntries = served.map((r) => relayEntry(r.c.market, r.key));
+        const entries = mergeFastEntries(baseEntries, fastEntries, { nowMs: Date.now(), keepMs: Number(process.env.LEAN_FASTPATH_KEEP_MS ?? 15 * 60_000), excluded, max: maxN });
+        const fastKept = entries.length - baseEntries.length;
+        const relayJson = { program: RP.toBase58(), markets: entries };
+        const rcJson = { program: RC?.toBase58() ?? "", markets: rcs.map((r) => ({ name: `rc-${nm(r.market)}`, cfg: r.key.toBase58() })) };
+        if (new Set(relayJson.markets.map((m) => m.name)).size !== relayJson.markets.length) throw new Error("duplicate keeper names");
+        const manifest = { cluster, ...(cluster === "local" ? {} : { genesisHash: GENESIS_HASH[cluster] }), percolator: P.toBase58(), dex: DEX.toBase58(), markets: relayJson.markets.length ? { [relayJson.markets[0].symbol]: { market: relayJson.markets[0].market } } : {},
+          ...(stack.liquidatorPortfolio ? { liquidator: { portfolios: { shared: stack.liquidatorPortfolio } } } : {}) };
+        // health reads this: a market cut by LEAN_DISCOVER_MAX is NOT cranked, and keepers that are up must not hide that
+        fs.writeFileSync(path.join(outDir, "discover-cut.tmp"), `${cut}\n`); fs.renameSync(path.join(outDir, "discover-cut.tmp"), path.join(outDir, "discover-cut"));
+        const changed = [put("admitted.json", admittedAfter(prevAdmitted, verifiedNow)), put("relay.json", relayJson), put("rc.json", rcJson), put("manifest.json", manifest)].some(Boolean);
+        return { served, cut, rcs, ambiguous, changed, fastKept, nServed: entries.length };
+      });
+      if (!done.nServed) { console.log(`DISCOVER ${new Date().toISOString()} relay cfgs ${relays.length} launcher-bound ${launchedAll.length} served 0 rc 0 (nothing to serve yet)`); }
+      console.log(`DISCOVER ${new Date().toISOString()} slot ${slot} relay cfgs ${relays.length} launcher-bound ${launchedAll.length} served ${done.served.length} (cut ${done.cut}) (oi>0: ${done.served.filter((r) => { const m = mk.get(r.c.market.toBase58())!; return m.oiLong > 0n || m.oiShort > 0n; }).length}) rc cfgs served ${done.rcs.length} (ambiguous ${done.ambiguous.length}) ${done.fastKept ? `fast-admitted kept ${done.fastKept} ` : ""}${done.changed ? "CHANGED" : "same"}`);
       return;
     } catch (e) { lastErr = e; }
   }

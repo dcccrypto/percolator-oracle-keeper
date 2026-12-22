@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createPacer, limiterKey } from "./rpc-pacer.ts";
+import { createPacer, limiterKey, parseHostScale } from "./rpc-pacer.ts";
 
 function harness(opts: Parameters<typeof createPacer>[1] = {}, reply: (m: string) => Response = () => new Response("{}", { status: 200 })) {
   let t = 1_000_000;
@@ -82,4 +82,35 @@ it("a transient 429 is retried below the failover (jittered backoff) and the cal
   const t1 = x.clock();
   await x.call("getSlot");
   assert.ok(x.clock() - t1 >= 1_000, "after the budget is spent the method is held for the Retry-After");
+});
+
+describe("rpc pacer: keyed host scale", () => {
+  it("hostScale raises the caps of one keyed host only; parseHostScale ignores junk", async () => {
+    assert.deepEqual(parseHostScale("devnet.helius-rpc.com=4, x=0, y=99, =3, z=abc, w"), { "devnet.helius-rpc.com": 4 });
+    assert.deepEqual(parseHostScale(undefined), {});
+    const h = harness({ hostScale: { "keyed.example": 4 } });
+    const t0 = h.clock();
+    for (let i = 0; i < 24; i++) await h.call("getSignatureStatuses", "https://keyed.example/?k=1"); // 10 x 0.6 = 6, x4 = 24 in one window
+    assert.equal(h.clock() - t0, 0);
+    const t1 = h.clock();
+    for (let i = 0; i < 7; i++) await h.call("getSignatureStatuses", "https://api.devnet.solana.com"); // free host stays at 6 per window: the 7th waits
+    assert.ok(h.clock() - t1 > 0);
+  });
+});
+
+it("connRateBackoff (opt-in): a 'Connection rate limits exceeded' 429 is handed up un-retried and holds EVERY method of the limiter for Retry-After (+ jitter); off = the old in-pacer retries", async () => {
+  const body = '{"error":{"code": 429, "message":"Connection rate limits exceeded"}}';
+  let n = 0;
+  const h = harness({ connRateBackoff: true, random: () => 0.5 }, () => (++n === 1 ? new Response(body, { status: 429, headers: { "retry-after": "10" } }) : new Response("{}", { status: 200 })));
+  assert.equal((await h.call("getAccountInfo")).status, 429);
+  assert.equal(h.sent.length, 1, "no retry: a retry is one more new connection");
+  assert.equal(h.p.stats.connRateHolds, 1); assert.equal(h.p.stats.retried, 0);
+  const t0 = h.clock();
+  assert.equal((await h.call("getLatestBlockhash")).status, 200); // another method, same limiter
+  assert.ok(h.clock() - t0 >= 12_500 - 1_100 && h.clock() - t0 <= 12_500 + 1_100, `held 10 s x 1.25, waited ${h.clock() - t0}`);
+  assert.equal((await h.call("getBalance", "https://other.example")).status, 200); // another limiter: unaffected
+  // a spent quota is still not a connection-rate case, and without the option the retry path is unchanged
+  let m = 0;
+  const off = harness({ random: () => 0.5 }, () => (++m <= 1 ? new Response(body, { status: 429 }) : new Response("{}", { status: 200 })));
+  assert.equal((await off.call("getSlot")).status, 200); assert.equal(off.p.stats.retried, 1);
 });
