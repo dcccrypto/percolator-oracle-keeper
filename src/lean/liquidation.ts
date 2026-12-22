@@ -329,7 +329,7 @@ export class LeanLiquidator {
     const victim = snap.pfls.find((p) => p.key === e.portfolio);
     if (!victim) return { pfl: null, plan: null, problem: "the victim portfolio is not in this tick's snapshot" };
     const probs: string[] = [], want = sideName(e.side);
-    let best: { pfl: PflState; plan: TakeoverSlicePlan; rank: number } | null = null, eligible = 0;
+    let best: { pfl: PflState; plan: TakeoverSlicePlan; rank: number } | null = null, eligible = 0, structural = 0;
     for (const p of snap.liqPfls) {
       if (p.owner !== this.o.payer.publicKey.toBase58()) { probs.push(`${short(p.key)}: not owned by the liquidator key`); continue; }
       // rank 0 = a portfolio tagged for this side, 1 = an untagged one already holding this side, 2 = an untagged flat (or mixed) one: the roles are used before the flexible ones
@@ -349,12 +349,12 @@ export class LeanLiquidator {
       if (held) { probs.push(`${short(p.key)}: holds a slice on ${this.sym(e.market)} (${held}) — no further slice there`); continue; }
       eligible++;
       const plan = planTakeoverSlice(victim, e.legIndex, snap.markets, p, snap.slot + 1n, { slice: this.o.slice ?? true, safetyBps: this.o.safetyBps ?? 100n });
-      if (!plan.feasible) { probs.push(`${short(p.key)}: ${plan.reason} — ${plan.detail}`); continue; }
+      if (!plan.feasible) { if (plan.reason === "liquidator-leg") structural++; probs.push(`${short(p.key)}: ${plan.reason} — ${plan.detail}`); continue; }
       if (!best || rank < best.rank || (rank === best.rank && plan.rawClose > best.plan.rawClose)) best = { pfl: p, plan, rank };
     }
     if (best) return { pfl: best.pfl, plan: best.plan, problem: null };
-    // no portfolio is even a candidate (role, lock, held, in flight): the POOL of this side is exhausted — the keeper never unloads a slice, so only another portfolio helps
-    const pool = eligible === 0 ? `no ${want} takeover portfolio can take this ${this.sym(e.market)} leg (the ${want} pool is exhausted: add a funded portfolio as LIQ_PORTFOLIOS_${want.toUpperCase()}); ` : "";
+    // no portfolio is even a candidate (role, lock, held, in flight, the opposite side on this market, no free leg slot): the POOL of this side is exhausted — the keeper never unloads a slice, so only another portfolio helps
+    const pool = eligible - structural === 0 ? `no ${want} takeover portfolio can take this ${this.sym(e.market)} leg (the ${want} pool is exhausted: add a funded portfolio as LIQ_PORTFOLIOS_${want.toUpperCase()}); ` : "";
     return { pfl: null, plan: null, problem: pool + probs.join("; ") };
   }
 

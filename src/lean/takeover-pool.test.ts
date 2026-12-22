@@ -280,3 +280,17 @@ test("(10) a portfolio tagged for one side that holds a leg of the other (miscon
   const names = nm([lv, "long"], [aShort, "A"], [b, "B"]);
   assert.deepEqual(did(t.sent, names), ["long -> B"], "the long goes to the clean long portfolio");
 });
+
+test("(11) a takeover portfolio with all 8 leg slots in use is an exhausted pool (add a portfolio), not a capital problem", async () => {
+  const lv = vLong(), first = holding(takeoverPfl(), vLong(M2));
+  const extra = Array.from({ length: 7 }, (_, i) => ({ ...clone(M2), key: new Keypair().publicKey.toBase58(), marketId: M2.marketId + BigInt(i + 1) }));
+  const leg = first.legs.find((l) => l.market === M2.key)!;
+  const legs = [leg, ...extra.map((m, i) => ({ ...clone(leg), index: i + 1, market: m.key, marketId: m.marketId }))];
+  const full: PflState = { ...first, legs, totalLockedMm: first.totalLockedMm * 8n, totalMm: first.totalMm * 8n, totalIm: first.totalIm * 8n, capital: 2_000_000_000n };
+  const t = make({ takeover: [full.key] });
+  const w = t.world([lv], [full]);
+  for (const m of extra) w.markets.set(m.key, clone(m));
+  await t.tick();
+  assert.deepEqual(takeovers(t.sent), [], log(t, /LIQUID|UNSERVED|FAILED/));
+  assert.match(log(t, /UNSERVED/), /no long takeover portfolio can take this .* leg \(the long pool is exhausted.*no free leg slot/);
+});
