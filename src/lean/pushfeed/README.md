@@ -44,7 +44,7 @@ Refuses to start when: any RPC endpoint (primary and every fallback) does not re
 ## Policy
 
 `policyHash = sha256(JCS(policy))` (RFC 8785, our subset: objects, arrays, strings, finite numbers); `policyTag` = first 4 bytes of the hash, little-endian u32.
-A market is served only when the on-chain `feed.policyHash` equals the hash of a policy file read from the policy dir at start-up (otherwise `PFP SKIP reason=allowlist`, never posted).
+A market is served only when the on-chain `feed.policyHash` equals the hash of a policy file read from the policy dir at start-up (otherwise `PFP SKIP reason=allowlist`, never posted). Editing or removing a policy file takes effect only after a restart.
 A pending `SetPolicy` on a feed logs `PFP ALERT kind=setpolicy_pending`. The feed must also belong to `PFP_SET` and carry the policy's `unitExp`.
 Hashes of the example files are pinned in `policy.test.ts`; any edit changes the hash and needs a new on-chain `SetPolicy`.
 
