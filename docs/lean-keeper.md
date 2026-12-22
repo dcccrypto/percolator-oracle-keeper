@@ -107,7 +107,8 @@ corrects it for what it cannot show yet. The rules compare slots; none is a time
 
 1. A victim is left alone while a transaction of ours on it is open, or landed in a slot the read has not reached.
 2. A takeover portfolio is shown with our own credits added for every transaction its read has not reached.
-3. While the fate of a transaction into a takeover portfolio is unknown, that portfolio takes only more of the same market and side.
+3. A transaction names every leg of its takeover portfolio, so while one is open the set of legs must not change: the portfolio takes only markets it already holds or,
+   if the open one gives it a new leg, only more of that market and side.
 4. A simulation can refuse a plan only from a bank at least as new as the plan. Without such a verdict (older bank, no answer) a **liquidation is sent and the program judges it**; a refresh waits.
 
 An open transaction is settled only by the chain: confirmed; an error once it is **finalized**; or unlanded once its blockhash provably expired. Until then the same bytes are sent

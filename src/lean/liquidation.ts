@@ -14,7 +14,8 @@
  * also the restart journal. A read may be old, so the plan corrects it for what it cannot show yet. Every rule compares SLOTS, none is a timer:
  *   1. a victim is left alone while a transaction of ours on it is open, or landed in a slot the read of that victim has not reached;
  *   2. a takeover portfolio is shown with our own credits added for every transaction its read has not reached;
- *   3. while the fate of a transaction into a takeover portfolio is unknown, that portfolio takes only more of the same market and side (valid either way);
+ *   3. a transaction names every leg of its takeover portfolio, so while one is open the set of legs must not change: the portfolio takes only markets it already holds or,
+ *      if the open one gives it a new leg, only more of that market and side (then every open transaction stays valid, whichever lands first or not at all);
  *   4. a simulation refuses a plan only from a bank at least as new as the plan; without such a verdict a liquidation is sent and the program judges it.
  * One alarm rule: a leg at risk for more than AT_RISK_ALARM_MS in our own reads is reported with its reason, whatever the cause.
  *
@@ -144,6 +145,9 @@ const short = (k: string) => `${k.slice(0, 6)}…`;
 
 /** a lookup that fails in any way is "no answer", never an answer */
 const ask = <T>(f: () => Promise<T>): Promise<T | null> => Promise.resolve().then(f).catch(() => null);
+/** the open transactions into a takeover portfolio add no leg to it */
+const HELD = "held";
+const hasLeg = (p: PflState, market: string) => p.legs.some((l) => l.market === market && l.side !== SIDE.FLAT && l.rawBasis > 0n);
 const legKey = (e: Pick<LegEval, "portfolio" | "market">) => `${e.portfolio}:${e.market}`;
 const LADDER: readonly bigint[] = [100n, 500n, 1_600n];
 
@@ -461,7 +465,7 @@ export class LeanLiquidator {
       for (const p of T.values()) {
         const role = this.o.takeoverSides?.get(p.key), b = pend.get(p.key);
         if (role && role !== want) { probs.push(`${short(p.key)}: a ${role} takeover portfolio`); continue; }
-        if (b !== undefined && b !== `${e.market}:${e.side}`) { probs.push(`${short(p.key)}: waits for the fate of our own transaction into it`); waits = true; continue; }
+        if (b !== undefined && b !== `${e.market}:${e.side}` && !(b === HELD && hasLeg(p, e.market))) { probs.push(`${short(p.key)}: waits for the fate of our own transaction into it`); waits = true; continue; }
         const plan = planTakeoverSlice(victim, e.legIndex, s.markets, p, BigInt(s.slot) + 1n, { slice: this.o.slice ?? true, safetyBps: ladder[i] });
         if (!plan.feasible) { probs.push(`${short(p.key)}: ${plan.reason} — ${plan.detail}`); continue; }
         const held = this.legSide(p), score = (plan.full ? 0 : 10) + (role ? 0 : held === e.side ? 1 : held === SIDE.FLAT ? 2 : 3);
@@ -483,9 +487,10 @@ export class LeanLiquidator {
       if (r.err !== null) continue;
       if (r.slot !== null) for (const k of [r.victim, r.liqPfl]) if (k) needs.set(k, Math.max(needs.get(k) ?? 0, r.slot));
       const p = r.liqPfl && ahead(r.liqPfl) ? T.get(r.liqPfl) : undefined, m = s.markets.get(r.market); if (!p) continue;
+      const had = hasLeg(p, r.market);
       // a credit that does not fit the read (or a record that does not say what it was) leaves the state of that portfolio unknown: it waits for a read that shows it
       if (r.side === null || r.qty === null || !m || !simTakeoverCredit(cloneMkt(m), p, r.side, r.qty, cur, new Map([...s.markets].map(([k, x]) => [k, cloneMkt(x)]))).ok) pend.set(p.key, "unknown");
-      else if (open && pend.get(p.key) !== "unknown") pend.set(p.key, `${r.market}:${r.side}`);
+      else if (open) pend.set(p.key, pend.get(p.key) ?? (had ? HELD : `${r.market}:${r.side}`));
     }
     // ---- liquidations
     const risk: { e: LegEval; d: LiqDecision; urgency: bigint }[] = [], why = new Map<string, string>(), pfl = new Map(s.pfls.map((p) => [p.key, p])), liqs: Job[] = [], used = new Set<string>();
@@ -514,7 +519,10 @@ export class LeanLiquidator {
       why.set(k, tries(e) ? `refused ${tries(e)} time(s), sent again` : "sending"); used.add(e.portfolio); if (probe) probes++; else fresh++;
       liqs.push({ kind: "liq", ixs: this.liquidationIxs(e, d.mode, best?.pfl ?? null, best?.plan.reqQty ?? 0n), keys: [`liq:${e.portfolio}:${e.legIndex}`], mode: d.mode, market: e.market, victim: e.portfolio, liqPfl: best?.pfl.key ?? null, side: e.side, qty: best?.plan.rawClose ?? null,
         plan: `LIQUIDATE mode ${d.mode} [${d.reason}] ${what}${best ? ` into ${short(best.pfl.key)}${best.plan.full ? "" : ` [SLICE ${best.plan.rawClose} of ${e.rawBasis}]`}` : ""}`, needs: Math.max(at(e.market), ...[e.portfolio, ...(best ? [best.pfl.key] : [])].flatMap((x) => [at(x), needs.get(x) ?? 0])) });
-      if (best) { T.set(best.pfl.key, { ...best.plan.liqAfter, key: best.pfl.key, owner: best.pfl.owner, dex: best.pfl.dex }); pend.set(best.pfl.key, `${e.market}:${e.side}`); }
+      if (best) {
+        pend.set(best.pfl.key, pend.get(best.pfl.key) ?? (hasLeg(best.pfl, e.market) ? HELD : `${e.market}:${e.side}`));
+        T.set(best.pfl.key, { ...best.plan.liqAfter, key: best.pfl.key, owner: best.pfl.owner, dex: best.pfl.dex });
+      }
     }
     // the one alarm rule: since when each leg is at risk, and why it still is
     const live = new Set(risk.map((x) => legKey(x.e))), t = this.now();
