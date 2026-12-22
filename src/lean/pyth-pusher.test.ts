@@ -91,3 +91,97 @@ test("every feed failing with 4xx, or a non-4xx error, still throws (no silent s
   const net = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: (async () => { throw new Error("hermes: HTTP 503"); }) as never });
   await assert.rejects(net.pushOnce(), /503/);
 });
+
+// ---- round 2: one long-lived instance across cycles, 429 / timeout are not per-feed, recovery
+function r2Harness(behave: (ids: string[]) => void) {
+  const h = perFeedHarness();
+  const feeds = h.feeds.filter((f) => f.name !== "ETH"); // BTC, SOL, WIF
+  const calls: string[][] = [];
+  const hermesFetch = (async (ids: (string | Buffer)[]) => {
+    const l = ids.map((i) => String(i)); calls.push(l); behave(l);
+    return { binary: Buffer.alloc(0), fetchedMs: 0, update: { vaa: Buffer.alloc(100, 1), guardianSetIndex: 0, numSignatures: 1,
+      updates: l.map((id) => ({ feedId: Buffer.from(id, "hex"), message: Buffer.alloc(85), proof: [], price: 1n, conf: 1n, expo: 0, publishTime: 1_000n, prevPublishTime: 0n, priceE6: 1n, confE6: 1n })) } };
+  }) as never;
+  return { feeds, calls, hermesFetch, conn: h.conn };
+}
+
+test("long-lived instance across cycles: a bad feed costs 1 request next cycle and is re-probed after 5 min (injected clock)", async () => {
+  const h = r2Harness((l) => { if (l.includes(WIFID)) throw new Error("hermes: HTTP 403"); });
+  let t = 2_000_000;
+  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
+  await p.pushOnce();
+  h.calls.length = 0; t += 20_000;
+  const r2 = await p.pushOnce();
+  assert.equal(h.calls.length, 1);
+  assert.ok(!h.calls[0]!.includes(WIFID));
+  assert.match(r2.feedErrors.WIF!, /403/);
+  h.calls.length = 0; t += 20_000 * 3;
+  await p.pushOnce();
+  assert.equal(h.calls.length, 1, "still inside the 5 min window");
+  h.calls.length = 0; t += 300_000;
+  await p.pushOnce();
+  assert.ok(h.calls.some((c) => c.length === 1 && c[0] === WIFID), "re-probed after the window");
+});
+
+test("shared memory survives a rebuilt pusher (RPC failover)", async () => {
+  const h = r2Harness((l) => { if (l.includes(WIFID)) throw new Error("hermes: HTTP 403"); });
+  const memory = { badSince: new Map<string, number>(), lastErr: new Map<string, string>() };
+  const mk = () => new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => 2_000_000, memory } as never);
+  await mk().pushOnce();
+  h.calls.length = 0;
+  await mk().pushOnce();
+  assert.equal(h.calls.length, 1);
+});
+
+test("429 on the batch: nobody is marked bad, the cycle throws, and the next cycle posts everything", async () => {
+  let limited = true;
+  const h = r2Harness(() => { if (limited) throw new Error("hermes: HTTP 429"); });
+  let t = 2_000_000;
+  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
+  await assert.rejects(p.pushOnce(), /429/);
+  assert.equal(h.calls.length, 1, "no probes while rate limited");
+  limited = false; t += 20_000; h.calls.length = 0;
+  const r = await p.pushOnce();
+  assert.deepEqual(r.posted.sort(), ["BTC", "SOL", "WIF"]);
+  assert.deepEqual(r.feedErrors, {});
+});
+
+test("one probe timing out does not fail the good feeds and does not mark that feed bad", async () => {
+  let timeoutSol = true;
+  const h = r2Harness((l) => {
+    if (l.includes(WIFID)) throw new Error("hermes: HTTP 403");
+    if (timeoutSol && l.length === 1 && l[0] === SOLID) throw new Error("hermes: timeout after 5000 ms");
+  });
+  let t = 2_000_000;
+  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
+  const r = await p.pushOnce();
+  assert.deepEqual(r.posted, ["BTC"]);
+  assert.match(r.feedErrors.WIF!, /403/);
+  assert.match(r.feedErrors.SOL!, /unavailable/);
+  timeoutSol = false; t += 20_000; h.calls.length = 0;
+  const r2 = await p.pushOnce();
+  assert.ok(h.calls[0]!.includes(SOLID), "SOL is back in the next batch");
+  assert.ok(r2.posted.includes("SOL") && r2.posted.includes("BTC"));
+});
+
+test("a bad feed that becomes good is posted again after its skip window", async () => {
+  let wifBad = true;
+  const h = r2Harness((l) => { if (wifBad && l.includes(WIFID)) throw new Error("hermes: HTTP 403"); });
+  let t = 2_000_000;
+  const p = new PythPusher({ conn: h.conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => t });
+  await p.pushOnce();
+  wifBad = false; t += 20_000;
+  assert.ok(!(await p.pushOnce()).posted.includes("WIF"), "still skipped inside the window");
+  t += 300_000;
+  const r = await p.pushOnce();
+  assert.ok(r.posted.includes("WIF"));
+  assert.deepEqual(r.feedErrors, {});
+});
+
+test("a failing feed keeps its on-chain age in ageSec", async () => {
+  const h = r2Harness((l) => { if (l.includes(WIFID)) throw new Error("hermes: HTTP 403"); });
+  const conn = { ...(h.conn as object), getMultipleAccountsInfo: async (k: unknown[]) => k.map(() => null) } as never;
+  const p = new PythPusher({ conn, payer: Keypair.generate(), feeds: h.feeds, hermesFetch: h.hermesFetch, now: () => 2_000_000 });
+  const r = await p.pushOnce();
+  assert.ok("WIF" in r.feedErrors && !("WIF" in r.ageSec), "unknown chain age: absent, but visible in feedErrors");
+});

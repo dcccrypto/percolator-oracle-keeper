@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { Connection, Keypair } from "@solana/web3.js";
 import { maskPythSecrets } from "./lean/vendor/percolator-cli/lean/pyth.js";
-import { PythPusher, type PusherFeed } from "./lean/pyth-pusher.ts";
+import { PythPusher, type PusherFeed, type PusherMemory } from "./lean/pyth-pusher.ts";
 
 /** maskPythSecrets plus the literal Hermes key and any api-key / key= in a URL path */
 const mask = (x: unknown): string => { let t = maskPythSecrets(String(x)).replace(/(https?:\/\/[^\s"')]*?)\/[A-Za-z0-9_-]{24,}/g, "$1/***"); if (literalKey.length >= 8) t = t.split(literalKey).join("***"); return t; };
@@ -43,10 +43,14 @@ async function main() {
   const write = () => { if (hf) { try { fs.writeFileSync(hf + ".tmp", JSON.stringify({ ...stats, at: new Date().toISOString(), everyMs: every })); fs.renameSync(hf + ".tmp", hf); } catch { /* health is best effort */ } } };
   let stop = false;
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { log(`${s}: stopping`); stop = true; });
+  // one pusher across cycles (its bad-feed memory must survive); rebuilt only when the RPC connection changes, memory carried over
+  const memory: PusherMemory = { badSince: new Map(), lastErr: new Map() };
+  const build = () => new PythPusher({ conn, payer, feeds, memory, ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log });
+  let pusher = build();
   while (!stop) {
     const t0 = Date.now();
     try {
-      const r = await new PythPusher({ conn, payer, feeds, ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log }).pushOnce();
+      const r = await pusher.pushOnce();
       stats.pushes++; stats.consecutiveFails = 0; stats.lastOkAt = new Date().toISOString(); stats.ageSec = r.ageSec; stats.lastPosted = r.posted; stats.lastError = ""; stats.feedErrors = Object.fromEntries(Object.entries(r.feedErrors).map(([k, v]) => [k, mask(v)]));
       if (Object.keys(r.feedErrors).length) log(`feed errors: ${JSON.stringify(stats.feedErrors)}`);
       if (r.posted.length) log(`pushed ${r.posted.join(",")} in ${r.txs} tx (${Date.now() - t0} ms); ages ${JSON.stringify(r.ageSec)}`);
@@ -55,7 +59,7 @@ async function main() {
       log(`push failed (${stats.consecutiveFails} in a row): ${stats.lastError}`);
       if (stats.consecutiveFails % 2 === 0 && urls.length > 1) {
         const next = (ci + 1) % urls.length;
-        if (await genesisOk(urls[next]!)) { ci = next; conn = new Connection(urls[ci]!, "confirmed"); log(`switching to rpc endpoint #${ci}`); } else log(`not switching to rpc endpoint #${next}: it does not report the devnet genesis (or is unreachable)`);
+        if (await genesisOk(urls[next]!)) { ci = next; conn = new Connection(urls[ci]!, "confirmed"); pusher = build(); log(`switching to rpc endpoint #${ci}`); } else log(`not switching to rpc endpoint #${next}: it does not report the devnet genesis (or is unreachable)`);
       }
     }
     write();
