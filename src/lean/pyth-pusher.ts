@@ -13,6 +13,7 @@ import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, type
 import {
   classifyPythScratch, derivePythPriceFeedAccount, encodedVaaAddress, fetchHermesLatest, maskPythSecrets, parsePriceUpdateV2, planPythPost,
 } from "./vendor/percolator-cli/lean/pyth.js";
+import { assertLeaseAllows } from "./lease-guard.js";
 
 export interface PusherFeed { name: string; feedId: string; pda: string }
 export interface PusherOpts {
@@ -92,6 +93,7 @@ export class PythPusher {
     if (this.o.dry) { this.o.log?.(`DRY would send a ${ixs.length}-instruction pyth transaction (dry-run switch on: nothing is signed or sent)`); return "dry-run"; }
     const { conn, payer } = this.o, sleep = this.o.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
     const bh = await conn.getLatestBlockhash("confirmed");
+    assertLeaseAllows(bh.lastValidBlockHeight); // single-writer pushers: refuse before signing unless the lease allows it (no-op without LEAN_LEASE_FILE)
     const tx = new Transaction({ feePayer: payer.publicKey, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight }).add(...ixs);
     tx.sign(payer);
     // skipPreflight: the node that preflights tx N+1 can still be behind tx N (the leader is not)

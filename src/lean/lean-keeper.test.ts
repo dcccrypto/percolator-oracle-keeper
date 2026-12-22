@@ -55,6 +55,13 @@ test("config: takeover mode needs a takeover portfolio; bankrupt-only does not; 
   assert.throws(() => loadLeanConfig(FIX, env({ LEAN_ROLE: "boss" })), /LEAN_ROLE/);
   assert.throws(() => loadLeanConfig(FIX, env({ LEAN_POLL_MS: "5" })), /LEAN_POLL_MS/);
 });
+test("config: a leased keeper refuses the price roles (their vendored signers bypass the lease guard)", () => {
+  const leased = { LEAN_LEASE_FILE: "/run/lease.json", LEAN_LEASE_EPOCH: "1" };
+  assert.throws(() => loadLeanConfig(FIX, env({ ...leased })), /lease guard does not cover/);
+  assert.throws(() => loadLeanConfig(FIX, env({ ...leased, LEAN_ROLE: "price" })), /lease guard does not cover/);
+  assert.equal(loadLeanConfig(FIX, env({ ...leased, LEAN_ROLE: "crank" })).role, "crank");
+  assert.equal(loadLeanConfig(FIX, env({ LEAN_ROLE: "all" })).role, "all"); // single host: unchanged
+});
 test("config: a market without adapter/feed is a boot error unless the role is crank", () => {
   const broken = JSON.parse(JSON.stringify(FIX)); delete broken.pythOracle; for (const k of Object.keys(broken.markets)) delete broken.markets[k].adapterCfg;
   assert.throws(() => loadLeanConfig(broken, env()), /no oracle adapter config/);
@@ -373,4 +380,33 @@ test("K-1: a send that fails on transport (no program error) is retried on the n
   await l.tick(); const first = sends; assert.ok(first >= 1);
   c.t += 3_000; await l.tick();
   assert.ok(sends > first, "the second tick sent again instead of BLOCKED");
+});
+
+test("lean-keeper boot: a leased keeper refuses to start without the lease agent's genesis, and starts past the check with a matching one", async () => {
+  const http = await import("node:http");
+  const { spawn } = await import("node:child_process");
+  const GEN = "LocaLGenesis1111111111111111111111111111111";
+  const srv = http.createServer((req, res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+    let id = 1, m = ""; try { const j = JSON.parse(b); id = j.id; m = j.method; } catch { /* none */ }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(m === "getGenesisHash" ? { jsonrpc: "2.0", id, result: GEN } : { jsonrpc: "2.0", id, error: { code: -32601, message: "stub: " + m } }));
+  }); });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  const port = (srv.address() as { port: number }).port;
+  const run = (extra: Record<string, string>) => new Promise<string>((resolve) => {
+    const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", LEAN_MANIFEST: path.join(HERE, "__fixtures__/local-opened.json"), LEAN_CLUSTER: "local", LEAN_ROLE: "crank",
+      LEAN_RPC_URL: `http://127.0.0.1:${port}`, LEAN_RPC_FALLBACKS: "off", LEAN_LOCAL_GENESIS: GEN, LEAN_KEYPAIR: "/nonexistent/keeper.json", LEAN_LEASE_FILE: "/tmp/lease-boot-test.json", LEAN_LEASE_EPOCH: "1", ...extra };
+    const c = spawn(process.execPath, ["--import", "tsx/esm", path.join(HERE, "../lean-keeper.ts")], { env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = ""; c.stdout.on("data", (d) => (out += d)); c.stderr.on("data", (d) => (out += d));
+    const t = setTimeout(() => c.kill("SIGKILL"), 60_000);
+    c.on("exit", () => { clearTimeout(t); resolve(out); });
+  });
+  try {
+    const missing = await run({});
+    assert.match(missing, /LEAN_LEASE_GENESIS missing/, missing.slice(-600));
+    const other = await run({ LEAN_LEASE_GENESIS: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG" });
+    assert.match(other, /lease agent measures block heights on genesis/, other.slice(-600));
+    const same = await run({ LEAN_LEASE_GENESIS: GEN });
+    assert.doesNotMatch(same, /LEAN_LEASE_GENESIS|lease agent measures/, same.slice(-600)); // gets past the check (fails later on the missing keypair)
+  } finally { srv.close(); }
 });

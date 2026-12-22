@@ -25,6 +25,7 @@ import {
   type LegEval, type LiquidatorPolicy, type MktState, type PflState, type PlannedLiquidation, type PlannedRefresh, type TakeoverSlicePlan, type VaultAccounts,
 } from "./vendor/percolator-cli/lean/index.js";
 import { errLabel, isTransientInfraError, isTxInFlight, sendIxs, settleTx, simulateIxs, sleep, txDefaults, type SendOpts, type SignedTx } from "./tx.js";
+import { LeaseRefusal } from "./lease-guard.js";
 
 export interface LeanLiquidatorOptions {
   conn: Connection;
@@ -380,6 +381,12 @@ export class LeanLiquidator {
         return null;
       }
       this.doneSigning([key]);
+      if (err instanceof LeaseRefusal) {
+        // not the leader (or renewal behind): nothing was signed; says nothing about the leg, so no failure backoff
+        this.failTransient(key, "lease");
+        this.log(`NOT SIGNED (lease) ${plan}: ${err.message.slice(0, 200)}`);
+        return null;
+      }
       if (err instanceof JournalWriteError) { this.failTransient(key, "journal not writable"); this.log(`NOT SENT ${plan}: ${err.message.slice(0, 300)}`); return null; }
       if (isTransientInfraError(err)) {
         // sendIxs already retried the transport itself; nothing says the instructions are wrong
