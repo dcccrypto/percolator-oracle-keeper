@@ -347,7 +347,7 @@ export class LeanLiquidator {
       // the same side stacks onto a leg the portfolio already holds (planTakeoverSlice below checks the capital, the program credits the same slot); the OTHER side on this market is refused by the
       // program: the plan below sees that from the chain, this covers a slice that landed in this process and that a lagging read does not show yet
       const recent = this.heldAtMs.get(`${p.key}:${e.market}`);
-      if (recent && recent.side !== e.side && this.now() - recent.ms < HELD_GRACE_MS && !p.legs.some((l) => l.market === e.market && l.side !== SIDE.FLAT && l.rawBasis > 0n)) { probs.push(`${short(p.key)}: took a ${sideName(recent.side)} slice on ${this.sym(e.market)} a moment ago (the read has not caught up), not the other side`); structural++; eligible++; continue; }
+      if (recent && recent.side !== e.side && !p.legs.some((l) => l.market === e.market && l.side !== SIDE.FLAT && l.rawBasis > 0n)) { probs.push(`${short(p.key)}: took a ${sideName(recent.side)} slice on ${this.sym(e.market)} a moment ago (the read has not caught up), not the other side`); structural++; eligible++; continue; }
       eligible++;
       const plan = planTakeoverSlice(victim, e.legIndex, snap.markets, p, snap.slot + 1n, { slice: this.o.slice ?? true, safetyBps: this.o.safetyBps ?? 100n });
       if (!plan.feasible) { if (plan.reason === "liquidator-leg" || plan.reason === "no-capital" || plan.reason === "deficit-too-large") structural++; probs.push(`${short(p.key)}: ${plan.reason} — ${plan.detail}`); continue; }
