@@ -33,15 +33,18 @@ export function parseLeaseFile(text: string): LeaseFile | null {
   return o as LeaseFile;
 }
 
-export interface GuardEnv { LEAN_LEASE_FILE?: string; LEAN_LEASE_EPOCH?: string }
+export interface GuardEnv { LEAN_LEASE_FILE?: string; LEAN_LEASE_EPOCH?: string; LEAN_LEASE_GENESIS?: string }
 
 /**
  * Throws LeaseRefusal unless this process may sign a transaction whose blockhash is valid up to `lastValidBlockHeight`.
  * `env` / `now` / `read` are injectable for tests.
  */
+/** the ONE rule for "this process runs under a lease" (config.ts uses it too): LEAN_LEASE_FILE set and not empty (no trimming: " " is a path) */
+export function leaseConfigured(env: GuardEnv = process.env): boolean { const f = env.LEAN_LEASE_FILE; return f !== undefined && f !== ""; }
+
 export function assertLeaseAllows(lastValidBlockHeight: number, env: GuardEnv = process.env, now: number = Date.now(), read: (p: string) => string = (p) => fs.readFileSync(p, "utf8")): void {
-  const file = env.LEAN_LEASE_FILE;
-  if (file === undefined || file === "") return; // no lease configured: single-host behaviour, unchanged
+  if (!leaseConfigured(env)) return; // no lease configured: single-host behaviour, unchanged
+  const file = env.LEAN_LEASE_FILE as string;
   const want = Number(env.LEAN_LEASE_EPOCH);
   if (!Number.isSafeInteger(want) || want < 1) throw new LeaseRefusal("LEAN_LEASE_EPOCH missing or invalid");
   if (!isInt(lastValidBlockHeight)) throw new LeaseRefusal(`bad lastValidBlockHeight ${String(lastValidBlockHeight)}`);
@@ -53,3 +56,15 @@ export function assertLeaseAllows(lastValidBlockHeight: number, env: GuardEnv = 
   if (lastValidBlockHeight > l.ceiling) throw new LeaseRefusal(`lastValidBlockHeight ${lastValidBlockHeight} above the acked ceiling ${l.ceiling} (renewal behind)`);
   if (now >= l.deadlineMs) throw new LeaseRefusal("lease deadline passed (renewal not acked in time)");
 }
+
+/**
+ * Boot check of a leased keeper: the lease agent measures the drain and the ceiling on ITS chain (LEAN_LEASE_GENESIS, set by the agent after its own
+ * genesis check); the keeper signs on the chain behind `ownGenesis`. They must be the same chain, or the drain proves nothing. No-op without a lease.
+ */
+export function assertLeaseChain(ownGenesis: string, env: GuardEnv = process.env): void {
+  if (!leaseConfigured(env)) return;
+  const want = env.LEAN_LEASE_GENESIS?.trim();
+  if (!want) throw new LeaseRefusal("LEAN_LEASE_GENESIS missing: a leased keeper needs the lease agent's chain (start it through lease-agent.ts)");
+  if (want !== ownGenesis) throw new LeaseRefusal(`the lease agent measures block heights on genesis ${want} but this keeper's RPC is on ${ownGenesis}: refusing to start`);
+}
+

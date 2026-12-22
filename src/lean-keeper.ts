@@ -27,6 +27,7 @@ import { leanLiveDecision } from "./lean/live-switch.ts";
 import { assertBootCluster, buildLeanRpc, retryTransient } from "./lean/rpc.ts";
 import { assertMainnetPriceSetup, assertMainnetRun, assertManifestForCluster, loadKeypairFile, resolveLive, scrubMainnetLine, withHermesKey } from "./lean/mainnet-guard.ts";
 import { txDefaults } from "./lean/tx.ts";
+import { assertLeaseChain, leaseConfigured } from "./lean/lease-guard.ts";
 import { writeHealthSnapshot } from "./cross-cluster/health-file.ts";
 import { rpcFailoverHealth } from "./rpc-failover.ts";
 import { inflightJournalFile } from "./lean/liquidation.ts";
@@ -66,6 +67,7 @@ async function main() {
   const rpc = await buildLeanRpc({ cluster: cfg.cluster, primary: need("LEAN_RPC_URL"), env, log });
   const { conn, pacer, keepAlive } = rpc;
   await retryTransient(() => assertBootCluster(rpc, cfg.cluster, check.genesis), { log, what: "genesis check" });
+  if (leaseConfigured(process.env)) assertLeaseChain(await retryTransient(() => conn.getGenesisHash(), { log, what: "genesis read" }), process.env); // same chain as the lease agent
   const payer = loadKeypairFile(need("LEAN_KEYPAIR"), { cluster: cfg.cluster, what: "LEAN_KEYPAIR", warn: log });
   const feedKey = env.LEAN_FEED_KEYPAIR ? loadKeypairFile(env.LEAN_FEED_KEYPAIR, { cluster: cfg.cluster, what: "LEAN_FEED_KEYPAIR", warn: log }) : undefined;
   log(`lean keeper "${cfg.name}" ${live ? "LIVE" : "DRY"} on ${cfg.cluster}: program ${cfg.percolator.toBase58()} dex ${cfg.dex.toBase58()} markets ${cfg.markets.map((m) => m.symbol).join(",")}${cfg.relay ? ` relay ${cfg.relay.program.toBase58()} markets ${cfg.relay.markets.map((m) => m.name).join(",")}` : ""} price source ${cfg.priceSource} signer ${payer.publicKey.toBase58()}`);
