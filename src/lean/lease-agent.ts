@@ -61,7 +61,7 @@ export interface AgentDeps {
   startChild(env: Record<string, string>): ChildHandle;
   writeLease(file: string, body: object): void; removeLease(file: string): void; writeState(body: object): void;
   now(): number; sleep(ms: number): Promise<void>; log(l: string): void; newInstance(): string;
-  /** monotonic milliseconds (performance.now in production) for elapsed-time rules; absent = now() with backward steps ignored */
+  /** monotonic milliseconds (performance.now in production) for elapsed-time rules; absent = now() with backward steps ignored. A suspended host stops it, so mono() also counts the forward wall delta */
   mono?(): number;
 }
 export interface AgentOpts {
@@ -84,8 +84,8 @@ export class LeaseAgent {
   /** last accepted block height and when it was read (any phase; the chain height is global, so it survives a lost lease), and the FIRST accepted
    *  read of this process (the anchor: a run of answers each just inside the per-read bound cannot drift further than the anchor bound) */
   private lastH = -1; private lastHAt = 0; private anchorH = -1; private anchorAt = 0;
-  /** monotonic clock state when deps.mono is absent: wall-clock steps backwards are ignored */
-  private monoBase = 0; private monoPrevWall: number | null = null;
+  /** elapsed-time clock state (see mono()) */
+  private monoBase = 0; private monoPrev: number | null = null; private wallPrev: number | null = null;
   /** draining: since when no usable height read; leader: when the ceiling was last raised */
   private blindSince = 0; private raisedAt = 0;
   readonly history: string[] = [];
@@ -104,13 +104,18 @@ export class LeaseAgent {
 
   private get minBlockMs() { return this.o.minBlockMs ?? DEFAULT_MIN_BLOCK_MS; }
   private get blindMs() { return this.o.blindMs ?? DEFAULT_BLIND_MS; }
-  /** elapsed-time base for every rule that measures durations (height bound, blind timers): never runs backwards, so an NTP step of the wall clock
-   *  cannot make true heights look implausible or postpone a blind release. Deadlines in the lease file stay wall-clock (the guard reads Date.now). */
+  /** elapsed-time base for every rule that measures durations (height bound, blind timers, kill wait): never runs backwards. Each interval between two
+   *  calls counts as the LARGER of the monotonic delta and the forward wall-clock delta. A wall clock stepped BACK adds nothing (the monotonic delta
+   *  counts), so true heights stay plausible (r3 finding 1). A HOST SUSPEND stops the monotonic clock but not the wall clock or the chain, so the wall
+   *  delta counts and the first read after resume is not rejected as implausible (r4: the standby was blind for ~3x the suspend). Price: a wall clock
+   *  stepped FORWARD by F with no suspend loosens the height bound by F / minBlockMs blocks (relies on the RPC being honest, like the first read).
+   *  Deadlines in the lease file stay wall-clock (the guard reads Date.now). */
   private mono(): number {
-    if (this.d.mono) return this.d.mono();
-    const w = this.d.now();
-    if (this.monoPrevWall !== null && w > this.monoPrevWall) this.monoBase += w - this.monoPrevWall;
-    this.monoPrevWall = w;
+    const m = this.d.mono ? this.d.mono() : null, w = this.d.now();
+    const dm = m !== null && this.monoPrev !== null ? Math.max(0, m - this.monoPrev) : 0;
+    const dw = this.wallPrev !== null ? Math.max(0, w - this.wallPrev) : 0;
+    this.monoBase += Math.max(dm, dw);
+    this.monoPrev = m; this.wallPrev = w;
     return this.monoBase;
   }
   /** the highest block height the chain can have reached by now (null before the first read): within elapsed / minBlockMs of the last accepted read,
