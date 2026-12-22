@@ -12,7 +12,7 @@ import { buildLeanRpc } from "./rpc.ts";
 const GEN = "LocalGenesisHash1111111111111111111111111111";
 const U0 = "http://127.0.0.1:18901", U1 = "http://127.0.0.1:18902";
 
-function world(slots: Record<string, number>) {
+function world(slots: Record<string, number>, httpFail: Record<string, number> = {}) {
   const asked: { url: string; method: string; floor?: number }[] = [];
   const base = async (input: any, init?: any) => {
     const body = JSON.parse(String(init?.body ?? "{}")), url = String(input), m = String(body.method);
@@ -26,6 +26,7 @@ function world(slots: Record<string, number>) {
     if (m === "getEpochInfo") return ok({ absoluteSlot: slot, blockHeight: slot, epoch: 1, slotIndex: 1, slotsInEpoch: 432000 });
     if (m === "getLatestBlockhash") return ok({ context: { slot }, value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: slot + 150 } });
     if (m === "getMultipleAccounts") {
+      if (httpFail[url]) return new Response(JSON.stringify({ error: "upstream" }), { status: httpFail[url], headers: { "content-type": "application/json" } });
       if (cfg?.minContextSlot !== undefined && slot < cfg.minContextSlot) return reply({ error: { code: -32016, message: "Minimum context slot has not been reached", data: { contextSlot: slot } } });
       return ok({ context: { slot }, value: [null] });
     }
@@ -71,4 +72,13 @@ test("every node is behind the floor: the caller gets the -32016 error itself, n
   assert.ok(!logs.some((l) => /ALL ENDPOINTS DOWN|ALERT/.test(l)), logs.join("\n"));
   const r = await rpc.conn.getMultipleAccountsInfoAndContext(K, { commitment: "confirmed" });
   assert.equal(r.context.slot, 500, "a read without a floor is served as before");
+});
+
+for (const status of [429, 500]) test(`#0 is behind the floor and #1 answers HTTP ${status}: the caller gets the -32016 (a node that is only behind is not an outage), no outage is reported`, async () => {
+  const w = world({ [U0]: 500, [U1]: 520 }, { [U1]: status });
+  const logs: string[] = [];
+  const rpc = await buildLeanRpc({ cluster: "local", primary: U0, env: { LEAN_LOCAL_GENESIS: GEN, LEAN_RPC_FALLBACKS: U1 }, base: w.base as any, log: (l) => logs.push(l) });
+  await assert.rejects(() => rpc.conn.getMultipleAccountsInfoAndContext(K, { commitment: "confirmed", minContextSlot: 510 }), (e: any) => e?.code === -32016 || /minimum context slot/i.test(String(e?.message)), "the keeper must see -32016 (wait, then skip with the BEHIND alarm), not the fallback's HTTP error");
+  assert.deepEqual(reads(w.asked).map((x) => x.url), [U0, U1]);
+  assert.ok(!logs.some((l) => /ALL ENDPOINTS DOWN|ALERT/.test(l)), logs.join("\n"));
 });

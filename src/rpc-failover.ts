@@ -1469,8 +1469,9 @@ export class RpcFailover {
         continue;
       }
     }
-    // Every endpoint that answered was behind the floor (-32016): that is the answer (the keeper waits for a node to catch up); not an outage.
-    if (behindRes !== null && lastRes === null) {
+    // A node answered -32016 and no endpoint served the read: that is the answer (the keeper waits for a node to catch up); not an outage, even when
+    // another endpoint answered an HTTP error (a fallback's 429/5xx must not hide that a live node is only behind). #0's own 429 hand-back stays first.
+    if (behindRes !== null && !handBack) {
       this.allDownSince = null;
       return behindRes;
     }
