@@ -4,9 +4,9 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { PythAdapterPusher, type AdapterConfig, type Market } from "./vendor/percolator-cli/lean/index.js";
-import { HoldAwarePythAdapterPusher } from "./pyth-hold.ts";
+import { HoldAwarePythAdapterPusher, trackFailureKind } from "./pyth-hold.ts";
 import { mockPythBytes } from "./mock-feed.ts";
 import { PYTH_RECEIVER_PROGRAM_ID } from "./vendor/percolator-cli/lean/pyth.js";
 
@@ -22,10 +22,11 @@ function build(Cls: typeof PythAdapterPusher, onchain: { priceE6: bigint; ageSec
   const conn = { getMultipleAccountsInfo: async (keys: PublicKey[]) => keys.map((k) => (onchain && k.equals(pusher.feedAccount)
     ? { data: mockPythBytes({ authority: Keypair.generate().publicKey, feedId: BTC, priceE6: onchain.priceE6, confE6: 1_000n, publishTime: BigInt(Math.floor(NOW_MS / 1000) - onchain.ageSec), postedSlot: SLOT - 1n }),
         owner: PYTH_RECEIVER_PROGRAM_ID, lamports: 1, executable: false } : null)) } as never;
-  pusher = new Cls({ conn, adapterProgram, adapterCfg, percolator, market, feedId: BTC, source: { latest } as never, now: () => NOW_MS, reuseBps: 2, maxUpdateAgeMs: 8_000 } as never);
+  pusher = new Cls({ conn, adapterProgram, adapterCfg, percolator, market, feedId: BTC, source: { latest } as never, holdAllowed: () => allowed.v, now: () => NOW_MS, reuseBps: 2, maxUpdateAgeMs: 8_000 } as never);
   pusher.cfg = { maxFeedAge: 60n, maxConfBps: 100n, fundingBpsPerStep: 0n } as unknown as AdapterConfig;
   return pusher;
 }
+const allowed = { v: true };
 const hold = (price: bigint, tolBps = 50n) => ({ price, tolBps });
 const push = (p: PythAdapterPusher, m: Market, h?: { price: bigint; tolBps: bigint }) => p.push({ m, slot: SLOT, dry: true, ...(h ? { hold: h } : {}) });
 
@@ -70,6 +71,8 @@ test("the keeper's price loop builds the hold-aware pusher, not the vendored one
   const src = readFileSync(new URL("./keeper.ts", import.meta.url), "utf8");
   assert.match(src, /new HoldAwarePythAdapterPusher\(/);
   assert.doesNotMatch(src, /new PythAdapterPusher\(/);
+  assert.match(src, /holdAllowed: \(\) => tracked\?\.hermesUnreachable\(\) \?\? false/, "the hold is served only while Hermes is unreachable");
+  assert.match(src, /sources = \[tracked\.source\]/, "the quote keeper reads the tracked source");
 });
 
 test("the placeholder is not visible to a second push on the same pusher, before or after a hold, even while the hold is still awaiting", async () => {
@@ -90,4 +93,50 @@ test("a hold on a pusher whose adapter cfg is not loaded yet loads it first and 
   assert.equal(h.status, "fulfilled");
   assert.equal(n1.status, "rejected");
   assert.ok(inits >= 1);
+});
+
+test("holdAllowed() false (Hermes answered, its price failed the cross-check): the hold is NOT served, the call is the vendored refusal and nothing is cranked", async () => {
+  allowed.v = false;
+  try {
+    await assert.rejects(push(build(HoldAwarePythAdapterPusher as never, { priceE6: 100_000_000_000n, ageSec: 5 }, () => null as never), mkt(99_990_000_000n), hold(100_000_000_000n)), /REFUSING to push: no cross-checked Pyth update/);
+  } finally { allowed.v = true; }
+});
+
+test("trackFailureKind: only the most recent FAILURE kind counts: Hermes unreachable -> true; cross-check rejected -> false; a good read -> false; a throttled read keeps the last kind", async () => {
+  const stats = { reads: 0, ok: 0, rejected: 0, hermesErrors: 0, maxDevBps: 0 };
+  let latest: unknown = null, next: "hermes" | "rejected" | "ok" | "cached" = "hermes";
+  const src = { name: "pyth", stats, latest: () => latest, read: async () => {
+    if (next === "hermes") { stats.hermesErrors++; latest = null; return null; }
+    if (next === "rejected") { stats.rejected++; latest = null; return null; }
+    if (next === "ok") { stats.ok++; latest = { priceE6: 1n }; return { price: 1, tsMs: 1, fetchedMs: 1 }; }
+    return null;
+  } } as never;
+  const t = trackFailureKind(src);
+  assert.equal(t.hermesUnreachable(), false, "nothing read yet");
+  for (const [k, want] of [["hermes", true], ["cached", true], ["rejected", false], ["cached", false], ["hermes", true], ["ok", false], ["cached", false]] as const) {
+    next = k; await t.source.read(0); assert.equal(t.hermesUnreachable(), want, k);
+  }
+  assert.equal(t.source.name, "pyth"); assert.equal(t.source.stats, stats); assert.equal(t.source.latest(), latest);
+});
+
+test("a LIVE hold sends one transaction: [compute budget, adapter Crank] signed by the payer alone, no Pyth post, no scratch account, no system transfer", async () => {
+  const payer = Keypair.generate(); let sent: Buffer | null = null;
+  let pusher!: HoldAwarePythAdapterPusher;
+  const conn = {
+    getMultipleAccountsInfo: async (keys: PublicKey[]) => keys.map((k) => (k.equals(pusher.feedAccount)
+      ? { data: mockPythBytes({ authority: Keypair.generate().publicKey, feedId: BTC, priceE6: 100_000_000_000n, confE6: 1_000n, publishTime: BigInt(Math.floor(NOW_MS / 1000) - 5), postedSlot: SLOT - 1n }), owner: PYTH_RECEIVER_PROGRAM_ID, lamports: 1, executable: false } : null)),
+    getLatestBlockhashAndContext: async () => ({ context: { slot: Number(SLOT) }, value: { blockhash: "11111111111111111111111111111111" } }),
+    simulateTransaction: async () => ({ context: { slot: Number(SLOT) }, value: { err: null, logs: [] } }),
+    sendRawTransaction: async (raw: Buffer) => { sent = Buffer.from(raw); return "sig"; },
+    getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "confirmed", slot: Number(SLOT) + 1, err: null }] }),
+  } as never;
+  pusher = new HoldAwarePythAdapterPusher({ conn, payer, adapterProgram, adapterCfg, percolator, market, feedId: BTC, source: { latest: () => null } as never, holdAllowed: () => true, now: () => NOW_MS, confirmTimeoutMs: 5_000 } as never);
+  pusher.cfg = { maxFeedAge: 60n, maxConfBps: 100n, fundingBpsPerStep: 0n } as unknown as AdapterConfig;
+  const r = await pusher.push({ m: mkt(99_990_000_000n), slot: SLOT, hold: hold(100_000_000_000n) });
+  assert.equal(r.posted, false); assert.equal(r.txs, 1); assert.equal(r.signatures, 1);
+  const tx = Transaction.from(sent!);
+  assert.deepEqual(tx.signatures.map((x) => x.publicKey.toBase58()), [payer.publicKey.toBase58()]);
+  const progs = tx.instructions.map((i) => i.programId.toBase58());
+  assert.equal(progs.filter((x) => x === adapterProgram.toBase58()).length, 1, "exactly one adapter instruction (the Crank)");
+  assert.deepEqual([...new Set(progs.filter((x) => x !== adapterProgram.toBase58()))], [ComputeBudgetProgram.programId.toBase58()], "everything else is compute budget");
 });
