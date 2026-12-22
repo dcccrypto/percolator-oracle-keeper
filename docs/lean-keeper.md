@@ -102,14 +102,14 @@ Run it in ONE process per cluster (two processes only waste fees).
   a loss beyond the owner's capital and locked margin goes to the market's buffer, no fee. A clear that would empty the buffer (the program then winds the market
   down) is **held and raised**, never sent: this keeper does not wind markets down. Wind-down closes (WINDDOWN markets) are not this loop's.
 * `vault9`: **PercolatorVault Op 9 SettleMaturedWithdrawVault** (percolator-lean#44 / Toly #194) for a receipt whose unlock slot and lockup have passed, paid to the
-  receipt owner's ATA of the quote mint (missing or foreign account: the receipt is reported, nothing is created), only while the vault's portfolio is flat.
+  receipt owner's ATA of the quote mint (missing or foreign account: the receipt is reported, nothing is created), only while the vault's portfolio is flat and only for a vault with `withdrawDelaySlots > 0`: Op 9 always pays `min(live, request-time exit cap)`, which on a delay-0 vault is less than Op 3 pays and lets a caller who moves NAV profit (percolator-lean#44 council r1), so delay-0 vaults are reported (`vault-delay-0`), not served.
   `LEAN_CLEANUP_VAULTS` is a JSON file `[{"program": "<vault program>", "vault": "<vault>", "matcherCtx": "<OracleAmm ctx, optional>"}]`. With `matcherCtx`, after the
   last queued share was settled the loop simulates **Op 8 CancelVaultAmmExit** and sends it only if it passes (no armed exit = quiet no-op).
   Needs the Op 9 vault program (percolator-lean#44 adopted); against the release vault (593c60c7) every Op 9 fails in simulation and is not sent.
   Known limit (Toly percolator-lean#367, ours): Op 9 does not unblock Op 8 if the LP keeps topping up the receipt (lockup restarts) or cancels and re-queues
   (timer restarts), about every `lockupSlots` / `withdrawDelaySlots`; this loop can only settle what has matured.
 
-Health: a hold, a skipped receipt (open legs, no payout account) or a target that keeps failing gives code 1 (`cleanup ...` reason).
+Health: a hold, a skipped receipt (open legs, delay-0 vault, no payout account) or a target that keeps failing gives code 1 (`cleanup ...` reason).
 
 ## Vendored code
 

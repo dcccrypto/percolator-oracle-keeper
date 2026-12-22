@@ -146,6 +146,13 @@ test("planVaultSettles: a vault that holds open legs is not settled by this loop
   assert.deepEqual(nodest.map((x) => [x.dest, x.skip]), [[null, "no-payout-account"]]);
 });
 
+test("planVaultSettles: a vault with withdrawDelaySlots == 0 is not served (Op 9 always pays min(live, request-time cap), Op 3 pays live there: council r1 on percolator-lean#44, finding 1)", () => {
+  const r = rcpt();
+  const d0 = planVaultSettles(vaultView([r], { vault: { withdrawDelaySlots: 0n } }), 200n);
+  assert.deepEqual(d0.map((x) => x.skip), ["vault-delay-0"]);
+  assert.deepEqual(planVaultSettles(vaultView([r], { vault: { withdrawDelaySlots: 1n } }), 200n).map((x) => x.skip), [null], "delay 1 is served");
+});
+
 test("settleIx: Op 9 account list = Op 3 with the owner NOT signing, data [9] (boring_96: `ix.accounts[2].is_signer = false; ix.data = [9]`)", () => {
   const r = rcpt();
   const v = vaultView([r]);

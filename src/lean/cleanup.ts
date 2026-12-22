@@ -142,7 +142,7 @@ export function planVaultSettles(v: VaultView, curSlot: bigint): SettleTarget[] 
     if (curSlot < r.withdrawUnlockSlot) continue;
     if (curSlot < r.lastDepositSlot + v.vault.lockupSlots) continue;
     const dest = v.payout.get(r.owner.toBase58()) ?? null;
-    out.push({ receipt: address, owner: r.owner, dest, shares: r.pendingWithdrawShares, skip: !v.flat ? "vault-has-open-legs" : dest === null ? "no-payout-account" : null });
+    out.push({ receipt: address, owner: r.owner, dest, shares: r.pendingWithdrawShares, skip: !v.flat ? "vault-has-open-legs" : v.vault.withdrawDelaySlots === 0n ? "vault-delay-0" : dest === null ? "no-payout-account" : null });
   }
   return out;
 }
