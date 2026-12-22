@@ -112,7 +112,7 @@ corrects it for what it cannot show yet. The rules compare slots; none is a time
    (legs that were refused before share one such turn per 10 slots, so legs that always refuse cannot shut a market out). A
    transaction that has not landed 30 slots after it was signed counts as lost for its portfolio (not for its victim, see 1); should it land after all, it may fail once.
 4. Only a bank at least as new as the plan can refuse a plan. An older bank, no answer in 1.5 s, or any error of a node or of our own RPC layer is no verdict: a
-   **liquidation is sent and the program judges it**; a refresh waits.
+   **liquidation is sent and the program judges it**. A refresh is sent only on a verdict; it gets 8 s for one, without holding up the tick.
 
 An open transaction is settled only by the chain: confirmed; an error once it is **finalized**; or unlanded once its blockhash provably expired. Until then the same bytes are sent
 again every 2 s. There is no preflight: our own simulation replaces it. At most 4 liquidations are signed per tick, one per victim. A refused leg goes behind the others; after three

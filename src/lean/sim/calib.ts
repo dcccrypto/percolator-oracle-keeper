@@ -26,7 +26,7 @@ if (SETS[what]) {
 
 if (what === "lost" || what === "sim") for (const v of what === "lost" ? [10, 20, 30, 50, 75, 1e9] : [1_500, 3_000, 5_000, 8_000, 1e9]) {
   rev.LeanLiquidator[what === "lost" ? "LOST_SLOTS" : "SIM_MS"] = v; const z = await randomWorlds(rev, n, seed, (process.argv[5] ?? "assumed") as Profile);
-  console.log(`seed ${seed} n ${n} ${process.argv[5] ?? "assumed"} ${what} ${v}: buffer $${z.buffer.toFixed(2)} all bad debt $${z.badDebt.toFixed(2)} mode0 ${z.mode0} sends ${z.sigs} refused on chain ${z.landRefused} servable ${z.servableS.toFixed(0)}s longest ${z.maxServableS}s broken ${z.broken.length} second signatures ${z.doubleLive}`);
+  console.log(`seed ${seed} n ${n} ${process.argv[5] ?? "assumed"} ${what} ${v}: buffer $${z.buffer.toFixed(2)} all bad debt $${z.badDebt.toFixed(2)} mode0 ${z.mode0} sends ${z.sigs} refused on chain ${z.landRefused} servable ${z.servableS.toFixed(0)}s longest ${z.maxServableS}s broken ${z.broken.length} refreshes ${z.refreshes} second signatures ${z.doubleLive}`);
 }
 if (what === "alarm") {
   type Ev = { ms: number; ok: boolean };

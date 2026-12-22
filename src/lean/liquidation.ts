@@ -20,7 +20,7 @@
  *      AGAIN_SLOTS, so that legs which always refuse cannot keep a market out), and an open transaction that has not landed
  *      within LOST_SLOTS counts as lost for its portfolio (never for its victim, rule 1);
  *   4. only a bank at least as new as the plan can refuse a plan. No answer, an error of any node or of our own RPC layer, an answer that takes over SIM_MS or one from an
- *      older bank is no verdict: a liquidation is sent and the program judges it.
+ *      older bank is no verdict: a liquidation is sent and the program judges it. A refresh needs the verdict and gets REFRESH_SIM_MS for it, in the background.
  * One alarm rule: a leg at risk for more than AT_RISK_ALARM_MS in our own reads is reported with its reason, whatever the cause.
  *
  * NOT DONE HERE: unloading a taken-over slice to an AMM, capital recycling / top-ups, ClearDeadLeg / wind-down completion. A taken-over slice stays in the
@@ -181,6 +181,8 @@ export class LeanLiquidator {
   static AGAIN_SLOTS = 10;
   /** rule 4: a simulation (all attempts together) is waited for this long: the plan ages meanwhile, and the signature must still have most of its blockhash's life left (sim/calib.ts sim) */
   static SIM_MS = 1_500;
+  /** the same for a refresh: it is sent only on a verdict, so it gets time for one where requests take seconds; the tick waits SIM_MS for it, not longer */
+  static REFRESH_SIM_MS = 8_000;
   readonly stats: LiquidatorStats = {
     ticks: 0, tickErrors: 0, consecutiveErrors: 0, portfolios: 0, legs: 0, atRisk: 0, liquidations: { mode0: 0, mode1: 0, failed: 0 },
     refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, simTransient: 0, inFlight: 0, liqSent: 0, liqFailedOnChain: 0, liqUnjudged: 0, liqUnjudgedFailed: 0,
@@ -209,6 +211,8 @@ export class LeanLiquidator {
   private readonly backoff = new Map<string, { fails: number; untilMs: number; why: string }>();
   /** our own transactions (see Rec) */
   private recs: Rec[] = [];
+  /** refreshes whose simulation has not answered yet (they may outlive the tick that planned them) */
+  private readonly asking = new Set<string>();
   /** legs at risk in the last read: since when, and why each is not liquidated yet */
   private readonly risk = new Map<string, { sinceMs: number; why: string; text: string }>();
   /** takeover portfolio -> the market and side it is kept for (rule 3): a leg there waits only for our own open transactions to end, so nothing else enters it first */
@@ -605,7 +609,7 @@ export class LeanLiquidator {
     this.hot = queued || fresh > 0;
     // ---- refreshes: never a portfolio whose state we are changing
     const refKey = (e: LegEval) => `ref:${e.portfolio}:${e.legIndex}`, byMkt = new Map<string, PlannedRefresh[]>(), refs: Job[] = [];
-    const cand = evals.filter((e) => !hold.has(e.portfolio) && !used.has(e.portfolio) && !flying.has(refKey(e)) && !this.blocked(refKey(e)));
+    const cand = evals.filter((e) => !hold.has(e.portfolio) && !used.has(e.portfolio) && !flying.has(refKey(e)) && !this.asking.has(refKey(e)) && !this.blocked(refKey(e)));
     for (const r of planTick(cand, s.markets, { ...this.policy, maxLiquidationsPerTick: 0 }).refreshes) (byMkt.get(r.eval.market) ?? byMkt.set(r.eval.market, []).get(r.eval.market)!).push(r);
     for (const [mk, L] of byMkt) {
       // a leg whose refresh failed before goes alone, so it cannot take a batch down with it
@@ -619,7 +623,7 @@ export class LeanLiquidator {
   // ---------------------------------------------------------------- simulate, sign, journal, send
   /** null = no verdict: no bank answered in time, or the refusal comes from a bank older than the plan. Only a bank's own answer can refuse a liquidation: an error thrown on the way never does, whatever it says (a refresh can wait: it backs off after one that is not an outage) */
   private async judge(tx: Transaction, needs: number, liq: boolean): Promise<Verdict> {
-    const until = this.now() + LeanLiquidator.SIM_MS;
+    const until = this.now() + (liq ? LeanLiquidator.SIM_MS : LeanLiquidator.REFRESH_SIM_MS);
     for (let i = 0; i <= SIM_RETRIES && this.now() < until; i++) {
       try {
         // the node puts its own recent blockhash in: ours may come from another node
@@ -647,6 +651,7 @@ export class LeanLiquidator {
       const v = await this.judge(tx, j.needs, liq);
       if (v && !v.ok) { refused(`${v.err.slice(0, 200)} | ${v.logs.slice(-3).join(" | ")}`); return; }
       if (!v && !liq) return; // a refresh can wait for a node that judges it
+      if (!liq && j.keys.some((k) => this.open().some((r) => r.kind === "liq" && [r.victim, r.liqPfl].includes(k.split(":")[1])))) return; // a later tick has begun to change that portfolio
       if (!live) { this.log(`DRY would ${liq ? "" : "REFRESH "}${j.plan} (${v ? "simulation OK" : "no verdict from a simulation"})`); return; }
       tx.sign(payer);
       const r: Rec = { sig: bs58.encode(tx.signature!), raw: tx.serialize(), blockhash: bh.blockhash, lastValid: bh.lastValidBlockHeight, sinceMs: this.now(), sentMs: 0, kind: j.kind, plan: j.plan, keys: j.keys, mode: j.mode, market: j.market, victim: j.victim, liqPfl: j.liqPfl, side: j.side, qty: j.qty, slot: null, err: null, unjudged: !v?.current, atSlot: this.heard.slot };
@@ -708,7 +713,8 @@ export class LeanLiquidator {
     if (liqs.length || refs.length) {
       const bh = await this.o.conn.getLatestBlockhash("confirmed");
       await Promise.all(liqs.map((j) => this.launch(j, bh)));
-      await Promise.all(refs.map((j) => this.launch(j, bh)));
+      const refresh1 = async (j: Job) => { for (const k of j.keys) this.asking.add(k); await this.launch(j, bh); for (const k of j.keys) this.asking.delete(k); }; // launch() never throws
+      if (refs.length) await within(LeanLiquidator.SIM_MS, Promise.all(refs.map(refresh1))).catch(() => {}); // what takes longer goes on by itself
     }
     this.stats.inFlight = this.open().length;
     if (this.open().some((r) => r.kind === "liq")) this.hot = true; // an open refresh can wait for the normal tick: faster ticks would only cost requests
