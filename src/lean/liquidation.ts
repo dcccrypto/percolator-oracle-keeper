@@ -632,7 +632,7 @@ export class LeanLiquidator {
       await Promise.all(refs.map((j) => this.launch(j, bh)));
     }
     this.stats.inFlight = this.open().length;
-    if (this.stats.inFlight) this.hot = true;
+    if (this.open().some((r) => r.kind === "liq")) this.hot = true; // an open refresh can wait for the normal tick: it must not make the next refresh come sooner
     this.stats.lastSlot = String(snap.slot);
     this.stats.lastOkMs = this.now();
   }
@@ -650,7 +650,7 @@ export class LeanLiquidator {
     } finally { this.tickStartMs = null; }
   }
 
-  /** the next tick comes after pollMs, or after one confirm-poll interval while something is open or waits for its turn */
+  /** the next tick comes after pollMs, or after one confirm-poll interval while a liquidation is open or waits for its turn */
   async run(signal: AbortSignal, onTick?: () => void): Promise<void> {
     while (!signal.aborted) {
       const t0 = this.now(), ok = await this.safeTick(), poll = this.o.pollMs ?? 2_000;

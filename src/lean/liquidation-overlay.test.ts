@@ -87,6 +87,11 @@ test("the refusal count of a leg ends when it is healthy again", async () => {
 test("an OK from a simulation bank older than the plan still counts as sent without a current simulation", async () => {
   for (const [lag, n] of [[0, 0], [5, 1]] as const) { resetKeys(); const [s, a] = fixtureMarkets(), P = taker(); add(s, fixtureVictim(a, LONG), P); const w = await W(s, [P], { net: std({ lag: (q) => (q === "sim" ? lag : 0) }) }).run(6_000); assert.equal(w.served.length, 1); assert.equal(w.l.stats.liqUnjudged, n, `lag ${lag}`); }
 });
+test("a moving price does not make refreshes come faster than the poll interval: an open refresh does not speed the loop up", async () => {
+  resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n), vs = longs(s, m, 4); for (const v of vs) v.capital += 1_000_000_000n; add(s, ...vs, P);
+  const w = W(s, [P]); for (let t = 400; t < 40_000; t += 400) w.op(t, (q) => move(q, m.key, -5n)); await w.run(40_000);
+  const n = [...w.c.txs.values()].length; assert.ok(n >= 10 && n <= 21, `${n} refreshes in 40 s at a 2 s poll`);
+});
 test("a portfolio we are liquidating is never refreshed in the same tick or while its transaction is open", async () => {
   resetKeys(); const [s, m] = relayish(), vs = longs(s, m, 7), P = taker(40_000_000_000n); add(s, ...vs, P); move(s, m.key, -650n); const w = await W(s, [P], { net: std({ land: () => 6 }) }).run(25_000); let refs = 0;
   for (const t of w.c.txs.values()) if (!t.liq) for (const i of Transaction.from(t.raw).instructions.filter((x) => x.keys.length === 3)) { refs++; const k = i.keys[2].pubkey.toBase58(); assert.ok(![...w.c.txs.values()].some((x) => x.liq?.victim === k && x.signedMs <= t.signedMs), "refreshed after its liquidation was signed"); }

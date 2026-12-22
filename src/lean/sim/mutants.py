@@ -52,6 +52,7 @@ M = [
     ('M39 no warning at zero capital', 's.freeTakeover[k] === "0"', 'false'),
     ('M40 a tick waits for its transactions', 'await this.push(r);\n    } catch', 'await this.push(r); await new Promise<void>((z) => setTimeout(z, 3_000));\n    } catch'),
     ('M41 the refusal count is never cleared', 'for (const k of [...this.refused.keys()]) if (!live.has(k)) this.refused.delete(k);', ''),
+    ('M45 an open refresh speeds the loop up', 'if (this.open().some((r) => r.kind === "liq")) this.hot = true;', 'if (this.open().length) this.hot = true;'),
     ('M42 a simulation OK from an older bank passes as current', 'unjudged: !v?.current', 'unjudged: !v'),
 ]
 if len(sys.argv) > 2: M = [m for m in M if m[0].split()[0] in sys.argv[2:]]

@@ -100,7 +100,7 @@ Re-sync: `node scripts/sync-lean-upstream.mjs --from <percolator-cli clone>`.
 ## How the liquidator plans
 
 A tick never waits for a transaction. It asks for the fate of everything it has open (one call), reads, plans the whole tick on one projected state, simulates and sends
-in parallel, and returns. The next tick comes after `LEAN_POLL_MS`, or after one confirm-poll interval while something is open or queued.
+in parallel, and returns. The next tick comes after `LEAN_POLL_MS`, or after one confirm-poll interval while a liquidation is open or queued.
 
 The only memory of its own actions is one record per signed transaction; the same list is the restart journal (`LEAN_INFLIGHT_FILE`). A read may be old, so the plan
 corrects it for what it cannot show yet. The rules compare slots; none is a timer:
