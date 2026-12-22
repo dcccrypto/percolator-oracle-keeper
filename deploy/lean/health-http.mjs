@@ -4,7 +4,7 @@
 //   keeper: scripts/lean-health.sh SVC_DIR exit code 0 ok, 1 degraded, 2+ down; cached 5 s.
 //   pusher: PUSH_HEALTH_FILE lastOkAt age < 90 s and consecutiveFails < 3 (same rule as health-all.sh).
 //   keeper-leased: the lease agent's state file (LEASE_STATE_FILE, default SVC_DIR/run/lease-agent.json) must be fresh (< 30 s); standby / draining
-//   = healthy (a standby is doing its job); leader = the keeper rule above, with the lease phase in the body.
+//   = healthy (a standby is doing its job) unless the agent reports arbiterError or drainStuck; leader = the keeper rule above, with the lease phase in the body.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -49,6 +49,7 @@ export function leaseState(file, now = Date.now()) {
   const t = Date.parse(j.at || ""); const age = Number.isFinite(t) ? Math.round((now - t) / 1000) : null;
   if (age === null || age > LEASE_MAX_AGE_S) return { ok: false, phase: j.phase ?? null, problem: `lease agent state is ${age ?? "?"} s old` };
   if (j.arbiterError) return { ok: false, phase: j.phase ?? null, problem: `lease arbiter unreachable: ${j.arbiterError}` };
+  if (j.drainStuck) return { ok: false, phase: j.phase ?? null, problem: `drain floor ${j.drainFloor ?? "?"} unreachable (${j.waitBlocks ?? "?"} blocks ahead): operator action, runbook 5a` };
   return { ok: true, phase: j.phase, epoch: j.epoch ?? null, ageSec: age, leader: j.leader ?? null };
 }
 async function leasedKeeperHealth() {
