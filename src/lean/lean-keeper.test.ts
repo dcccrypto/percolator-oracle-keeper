@@ -55,6 +55,13 @@ test("config: takeover mode needs a takeover portfolio; bankrupt-only does not; 
   assert.throws(() => loadLeanConfig(FIX, env({ LEAN_ROLE: "boss" })), /LEAN_ROLE/);
   assert.throws(() => loadLeanConfig(FIX, env({ LEAN_POLL_MS: "5" })), /LEAN_POLL_MS/);
 });
+test("config: a leased keeper refuses the price roles (their vendored signers bypass the lease guard)", () => {
+  const leased = { LEAN_LEASE_FILE: "/run/lease.json", LEAN_LEASE_EPOCH: "1" };
+  assert.throws(() => loadLeanConfig(FIX, env({ ...leased })), /lease guard does not cover/);
+  assert.throws(() => loadLeanConfig(FIX, env({ ...leased, LEAN_ROLE: "price" })), /lease guard does not cover/);
+  assert.equal(loadLeanConfig(FIX, env({ ...leased, LEAN_ROLE: "crank" })).role, "crank");
+  assert.equal(loadLeanConfig(FIX, env({ LEAN_ROLE: "all" })).role, "all"); // single host: unchanged
+});
 test("config: a market without adapter/feed is a boot error unless the role is crank", () => {
   const broken = JSON.parse(JSON.stringify(FIX)); delete broken.pythOracle; for (const k of Object.keys(broken.markets)) delete broken.markets[k].adapterCfg;
   assert.throws(() => loadLeanConfig(broken, env()), /no oracle adapter config/);

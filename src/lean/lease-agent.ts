@@ -25,6 +25,15 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { EXPIRY_MARGIN } from "./tx.ts";
 
+/** A blockhash's lastValidBlockHeight is ~150 above the current block height. An answer further ahead than this is a broken or foreign
+ *  endpoint: the agent never sends it to the arbiter, whose ceiling is a max that every later epoch must drain past (one bad value
+ *  would otherwise block every future leader). */
+export const MAX_LASTVALID_AHEAD = 300;
+/** LEASE_SLACK_BLOCKS upper bound (integer 0..MAX_SLACK_BLOCKS) */
+export const MAX_SLACK_BLOCKS = 150;
+/** a drain longer than this many blocks cannot come from a healthy previous epoch (<= MAX_LASTVALID_AHEAD + slack + margin): flag it for an operator */
+export const DRAIN_STUCK_BLOCKS = 2 * (MAX_LASTVALID_AHEAD + MAX_SLACK_BLOCKS);
+
 export interface LeaseReply { granted?: boolean; lost?: boolean; released?: boolean; holder: string | null; epoch: number; expiresInMs: number; ceiling: number; drainFloor: number }
 export interface Arbiter {
   acquire(holder: string, ttlMs: number): Promise<LeaseReply>;
@@ -32,7 +41,13 @@ export interface Arbiter {
   release(holder: string, epoch: number): Promise<LeaseReply>;
 }
 export interface Chain { blockHeight(): Promise<number>; latestLastValid(): Promise<number> }
-export interface ChildHandle { pid: number | undefined; exited: boolean; onExit(cb: (code: number | null, sig: string | null) => void): void; signal(sig: NodeJS.Signals): void }
+export interface ChildHandle {
+  pid: number | undefined; exited: boolean; onExit(cb: (code: number | null, sig: string | null) => void): void;
+  /** signal the child's whole process group (the service and every keeper it started) */
+  signal(sig: NodeJS.Signals): void;
+  /** true while any member of the child's process group is alive (the group leader may have exited alone); absent = the child only */
+  groupAlive?(): boolean;
+}
 export interface AgentDeps {
   arbiter: Arbiter; chain: Chain;
   startChild(env: Record<string, string>): ChildHandle;
@@ -50,7 +65,10 @@ export class LeaseAgent {
   private stopRequested = false; private childDied = false;
   readonly history: string[] = [];
 
-  constructor(readonly d: AgentDeps, readonly o: AgentOpts) { this.holder = `${o.host}/${d.newInstance()}`; }
+  constructor(readonly d: AgentDeps, readonly o: AgentOpts) {
+    if (!Number.isSafeInteger(o.slack) || o.slack < 0 || o.slack > MAX_SLACK_BLOCKS) throw new Error(`slack must be an integer 0..${MAX_SLACK_BLOCKS} blocks`);
+    this.holder = `${o.host}/${d.newInstance()}`;
+  }
 
   private state(extra: object = {}) {
     this.d.writeState({ at: new Date(this.d.now()).toISOString(), phase: this.phase, holder: this.holder, epoch: this.epoch, ceiling: this.ceiling, drainFloor: this.drainFloor, childPid: this.child?.pid ?? null, ...extra });
@@ -85,11 +103,14 @@ export class LeaseAgent {
     this.note(`losing lease: ${why}`);
     this.d.removeLease(this.o.leaseFile);
     const c = this.child;
-    if (c && !c.exited) {
+    if (c) {
+      // the WHOLE group, even when its leader already exited: keepers outliving lean-service.sh must not run on (the guard refuses them
+      // anyway once the file is gone, but they would share the restart journal with this host's next epoch)
+      const alive = () => !c.exited || (c.groupAlive?.() ?? false);
       c.signal("SIGTERM");
       const t0 = this.d.now();
-      while (!c.exited && this.d.now() - t0 < this.o.killAfterMs) await this.d.sleep(200);
-      if (!c.exited) { this.note("child ignored SIGTERM: SIGKILL"); c.signal("SIGKILL"); while (!c.exited) await this.d.sleep(100); }
+      while (alive() && this.d.now() - t0 < this.o.killAfterMs) await this.d.sleep(200);
+      if (alive()) { this.note("keeper service ignored SIGTERM: SIGKILL"); c.signal("SIGKILL"); while (alive()) await this.d.sleep(100); }
     }
     this.child = null;
     if (wasEpoch > 0) { try { await this.d.arbiter.release(this.holder, wasEpoch); } catch { /* expiry frees it anyway */ } }
@@ -107,16 +128,30 @@ export class LeaseAgent {
     }
     if (this.phase === "draining") {
       if (this.d.now() >= this.deadlineMs) { await this.lose("lease deadline passed while draining"); await this.d.sleep(this.o.standbyPauseMs); return; }
-      if ((await this.renew(0)) === null) { if (this.deadlineMs === 0 || this.d.now() >= this.deadlineMs) { await this.lose("renewal refused while draining"); await this.d.sleep(this.o.standbyPauseMs); } return; }
+      if ((await this.renew(0)) === null) {
+        if (this.deadlineMs === 0 || this.d.now() >= this.deadlineMs) { await this.lose("renewal refused while draining"); await this.d.sleep(this.o.standbyPauseMs); }
+        else await this.d.sleep(Math.min(this.o.renewMs, 1000)); // an arbiter failing fast: retry at a bounded rate, not a hot loop
+        return;
+      }
       let h: number;
       try { h = await this.d.chain.blockHeight(); } catch (e) { this.note(`block height unknown: ${(e as Error).message}`); await this.d.sleep(this.o.drainPollMs); return; }
       if (h > this.drainFloor + EXPIRY_MARGIN) { this.phase = "leader"; this.note(`drained at block height ${h}`); }
-      else { this.state({ blockHeight: h, waitBlocks: this.drainFloor + EXPIRY_MARGIN + 1 - h }); await this.d.sleep(this.o.drainPollMs); return; }
+      else {
+        const waitBlocks = this.drainFloor + EXPIRY_MARGIN + 1 - h;
+        // never shortened (that would break the no-double-sign proof): an operator renames the lease (runbook) after checking the old holder is dead
+        const drainStuck = waitBlocks > DRAIN_STUCK_BLOCKS;
+        if (drainStuck) this.note(`drain floor ${this.drainFloor} is ${waitBlocks} blocks ahead of the chain: not reachable by a healthy previous epoch (operator action)`);
+        this.state({ blockHeight: h, waitBlocks, ...(drainStuck ? { drainStuck: true } : {}) }); await this.d.sleep(this.o.drainPollMs); return;
+      }
     }
     if (this.phase === "leader") {
       if (this.childDied) { await this.lose("keeper service exited"); await this.d.sleep(this.o.standbyPauseMs); return; }
       let L: number | null = null;
-      try { L = await this.d.chain.latestLastValid(); } catch (e) { this.note(`latest blockhash unknown: ${(e as Error).message}`); }
+      try {
+        const [lv, h] = await Promise.all([this.d.chain.latestLastValid(), this.d.chain.blockHeight()]);
+        if (Number.isSafeInteger(lv) && Number.isSafeInteger(h) && lv > h && lv <= h + MAX_LASTVALID_AHEAD) L = lv;
+        else this.note(`implausible lastValidBlockHeight ${lv} at block height ${h}: ceiling not raised`);
+      } catch (e) { this.note(`latest blockhash unknown: ${(e as Error).message}`); }
       // without a fresh L, renew with the ceiling unchanged (liveness of the lease; the guard keeps refusing above it)
       const acked = await this.renew(L === null ? 0 : L + this.o.slack);
       if (acked === null) {
@@ -191,6 +226,7 @@ async function main(): Promise<void> {
         pid: p.pid, exited: false,
         onExit: (cb) => { p.on("exit", (code, sig) => { h.exited = true; cb(code, sig); }); },
         signal: (s) => { try { if (p.pid) process.kill(-p.pid, s); } catch { /* gone */ } }, // the whole process group: lean-service.sh and its keepers
+        groupAlive: () => { if (!p.pid) return false; try { process.kill(-p.pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } },
       };
       p.on("exit", () => { h.exited = true; });
       return h;
@@ -201,8 +237,10 @@ async function main(): Promise<void> {
     now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), log: (l) => console.log(`${new Date().toISOString()} ${l}`), newInstance: () => randomUUID().slice(0, 8),
   };
   const num = (k: string, d: number) => { const v = Number(env[k] ?? d); if (!Number.isFinite(v) || v <= 0) throw new Error(`${k} invalid`); return v; };
+  const slack = Number(env.LEASE_SLACK_BLOCKS ?? 60);
+  if (!Number.isSafeInteger(slack) || slack < 0 || slack > MAX_SLACK_BLOCKS) throw new Error(`LEASE_SLACK_BLOCKS must be an integer 0..${MAX_SLACK_BLOCKS}`);
   const opts: AgentOpts = {
-    host: env.LEASE_HOST ?? os.hostname(), ttlMs: num("LEASE_TTL_MS", 15_000), renewMs: num("LEASE_RENEW_MS", 3_000), slack: num("LEASE_SLACK_BLOCKS", 60),
+    host: env.LEASE_HOST ?? os.hostname(), ttlMs: num("LEASE_TTL_MS", 15_000), renewMs: num("LEASE_RENEW_MS", 3_000), slack,
     leaseFile, killAfterMs: num("LEASE_KILL_AFTER_MS", 20_000), marginMs: num("LEASE_MARGIN_MS", 2_000), standbyPauseMs: num("LEASE_STANDBY_PAUSE_MS", 10_000), drainPollMs: 2_000,
   };
   if (opts.renewMs * 3 > opts.ttlMs) throw new Error("LEASE_RENEW_MS must be at most a third of LEASE_TTL_MS");
