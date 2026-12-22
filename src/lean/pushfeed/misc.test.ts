@@ -72,6 +72,11 @@ test("RPC URL keys are secrets: path segment and query value (council pushfeed-a
   assert.deepEqual(secretsOf(c).sort(), ["0123456789abcdef", "abcd1234", "k9x2short"]);
   const g = parseConfig({ ...base, PFP_RPC_URL: "http://127.0.0.1:8821/pushfeed" }, []);
   assert.deepEqual(secretsOf(g), []);
+  const h = parseConfig({ ...base, PFP_RPC_URL: "https://user:pa55word99@k3y4host9x.rpc.example/a%2Fb%zz/v1%3Dtok3n123?x=1" }, []);
+  const sec = secretsOf(h);
+  for (const want of ["pa55word99", "k3y4host9x", "v1%3Dtok3n123", "v1=tok3n123"]) assert.ok(sec.includes(want), `${want} in ${sec}`);
+  const { mask, addSecret } = makeMasker(); sec.forEach(addSecret);
+  assert.equal(mask("fetch failed https://user:pa55word99@k3y4host9x.rpc.example/v1%3Dtok3n123"), "fetch failed https://user:***@***.rpc.example/***");
 });
 test("hermes key order: keychain > key file > env; none = keyless", () => {
   const kc = (s: string, a: string) => `kc:${s}:${a}`;
