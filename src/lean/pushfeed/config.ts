@@ -50,7 +50,8 @@ export function urlSecrets(u: string): string[] {
   let url: URL; try { url = new URL(u); } catch { return []; }
   const dec = (x: string) => { try { return decodeURIComponent(x); } catch { return x; } };
   const tok = (x: string) => x.length >= 12 || (x.length >= 8 && /\d/.test(x));
-  const raw = [url.username, url.password, ...url.hostname.split("."), ...url.pathname.split("/"), ...url.search.slice(1).split("&").map((kv) => kv.slice(kv.indexOf("=") + 1))];
+  const typedHost = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?([^/:?#]+)/i.exec(u)?.[1] ?? ""; // as typed: URL() lower-cases the host
+  const raw = [url.username, url.password, ...url.hostname.split("."), ...typedHost.split("."), ...url.pathname.split("/"), ...url.search.slice(1).split("&").map((kv) => kv.slice(kv.indexOf("=") + 1))];
   return [...new Set(raw.flatMap((x) => [x, dec(x)]))].filter(tok);
 }
 export const secretsOf = (c: PfpConfig): string[] =>
