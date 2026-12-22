@@ -38,6 +38,8 @@ export interface LeanKeeperDeps {
   targetsFile?: string;
   /** local simnet: RPC URL of the surfpool cheatcode used to write the mock feed account */
   localAdminRpc?: string;
+  /** restart journal of unsettled liquidations (LeanLiquidatorOptions.inflightFile) */
+  inflightFile?: string;
   env?: Readonly<Record<string, string | undefined>>;
   log?: (line: string) => void;
   now?: () => number;
@@ -78,6 +80,7 @@ export class LeanKeeper {
       conn: d.conn, percolator: d.cfg.percolator, dex: d.cfg.dex, targets: LeanKeeper.liquidatorTargets(d.cfg), payer: d.payer,
       takeoverPortfolios: d.cfg.liqMode === "takeover" ? d.cfg.takeoverPortfolios : [], ownPortfolios: d.cfg.ownPortfolios, live: d.live, log: this.log, now: this.now,
       pollMs: d.cfg.pollMs, discoverMs: d.cfg.discoverMs, discovery: d.cfg.discovery, ...(d.cfg.snapshot ? { snapshot: d.cfg.snapshot } : {}),
+      ...(d.inflightFile ? { inflightFile: d.inflightFile } : {}),
     });
     if (d.cfg.rc && (d.cfg.role === "rc" || d.cfg.role === "all")) {
       const env = d.env ?? {};

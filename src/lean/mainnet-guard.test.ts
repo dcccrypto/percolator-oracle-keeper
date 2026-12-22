@@ -60,6 +60,11 @@ test("LEAN_CLUSTER=mainnet needs a manifest with no UNSET / placeholder value an
   assert.doesNotThrow(() => assertManifestForCluster("devnet", { ...FIX, cluster: "devnet", funder: "UNSET" }));
   assert.deepEqual(unsetPaths({ a: ["UNSET"], b: "<x>", c: "ok" }), ["a.0", "b"]);
   assert.deepEqual(mockPaths({ a: { mode: "mock-pyth" }, b: "fine" }), ["a.mode"]);
+  // council keeper-stack-r1 #3: an address chosen by a market launcher that happens to contain "mock" (any case) is not a mock mode; a real mock word still is, even next to an address
+  const ADDR = "7mockZ4wLq9V8xT2yUe3Hn5RdKjC6pXaBfQs1GtMv9Ye", RELAY = `relay-${ADDR}`;
+  assert.deepEqual(mockPaths({ market: ADDR, name: RELAY, cfg: { [ADDR]: ADDR.toUpperCase() } }), []);
+  assert.deepEqual(mockPaths({ priceSource: `mock ${ADDR}` }), ["priceSource"]);
+  assert.deepEqual(mockPaths({ mockFeed: ADDR }), ["mockFeed"]);
 });
 test("stack manifest cluster for discovery: env must agree, mainnet only explicitly", () => {
   const dev = { network: "devnet", genesisHash: GENESIS_HASH.devnet };

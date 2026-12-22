@@ -22,7 +22,11 @@ const LOOPBACK = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/;
 
 async function rawGenesis(url: string, base: FetchLike): Promise<string> {
   const r = await base(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getGenesisHash" }) });
-  const j: any = await r.json();
+  // a 429 / 5xx answer (often a plain-text body) is an HTTP error the boot retry can classify, not a JSON parse failure that kills the process
+  const status = typeof (r as { status?: unknown }).status === "number" ? (r as { status: number }).status : 200;
+  let j: any = null;
+  try { j = await r.json(); } catch { j = null; }
+  if (status >= 400 || j === null) throw new Error(`getGenesisHash: HTTP ${status}${j === null ? " (no JSON answer)" : ""}`);
   if (typeof j?.result !== "string") throw new Error("getGenesisHash: no result");
   return j.result;
 }
@@ -43,7 +47,7 @@ export async function buildLeanRpc(a: {
   // mainnet: every endpoint is https (plain http only to loopback): a keyed url over http leaks its key, and a man in the middle could lie about the genesis
   if (a.cluster === "mainnet") { assertMainnetRpcUrl(a.primary, "LEAN_RPC_URL"); fallbacks.forEach((u, i) => assertMainnetRpcUrl(u, `LEAN_RPC_FALLBACKS entry ${i + 1}`)); }
   if (a.cluster === "local" && !LOOPBACK.test(a.primary)) throw new Error("LEAN_CLUSTER=local needs a loopback LEAN_RPC_URL");
-  const genesis = a.cluster === "local" ? (a.env.LEAN_LOCAL_GENESIS?.trim() || await rawGenesis(a.primary, raw)) : GENESIS_HASH[a.cluster];
+  const genesis = a.cluster === "local" ? (a.env.LEAN_LOCAL_GENESIS?.trim() || await retryTransient(() => rawGenesis(a.primary, raw), { log: a.log, what: "local genesis read" })) : GENESIS_HASH[a.cluster];
   if (a.cluster === "local" && (genesis === GENESIS_HASH.devnet || genesis === GENESIS_HASH.mainnet)) throw new Error("LEAN_CLUSTER=local but the RPC is devnet/mainnet (genesis hash)");
   let failover: RpcFailover | null = null;
   // devnet/mainnet always get the failover wrapper, even with one endpoint: it carries the transient-429 handling and the sole-endpoint
