@@ -22,6 +22,13 @@ except Exception: out["warnings"].append("discover-cut is unreadable: cannot tel
 if cut<0: cut=0; out["warnings"].append("discover-cut is negative: cannot tell whether eligible markets are being cut")
 out["cutMarkets"]=cut
 if cut>0: out["warnings"].append(f"{cut} eligible market(s) are NOT served and NOT cranked (served set capped by LEAN_DISCOVER_MAX): raise it")
+# new-market fast path (scripts/lean-fastpath.ts): absent file = not enabled (LEAN_FASTPATH=0 / older service); present but stale or failing = new markets wait for the next full pass (minutes; a market goes stale after maxStaleness slots)
+fp=rd("fastpath-health.json")
+if fp is not None:
+    fage=now-os.path.getmtime(os.path.join(R,"fastpath-health.json")); out["fastPath"]={"fileAgeSec":int(fage),"admittedTotal":fp.get("admittedTotal"),"pending":fp.get("pending"),"errors":fp.get("errors")}
+    lok=fp.get("lastOkMs") or 0
+    if fage>60: out["warnings"].append(f"fast path is not running (health file {int(fage)}s old): a new market is served only by the next full discover pass")
+    elif lok and now*1000-lok>60000: out["warnings"].append(f"fast path has had no successful poll for {int((now*1000-lok)/1000)}s ({str(fp.get('lastErr') or '')[:80]}): a new market is served only by the next full discover pass")
 for role,n in (("relay",out["relayMarkets"]),("rc",out["rcMarkets"])):
     if n==0: continue
     d=rd(f"health-{role}.json")

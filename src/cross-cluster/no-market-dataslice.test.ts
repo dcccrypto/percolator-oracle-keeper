@@ -23,6 +23,7 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
   "cross-cluster/pusher-role.ts": { count: 1, why: "176-byte wrapper header slice for the takeover gate; never passed to a layout decoder (asserted below)" },
   "cross-cluster/bankrupt-close-watch.ts": { count: 2, why: "PORTFOLIO close-ledger slices (dataSize-filtered by the portfolio length, offsets from the SDK portfolio table)" },
   "lean/liquidation.ts": { count: 1, why: "keys-only portfolio discovery (length 0, filtered by leg market); Lean markets/portfolios are then read whole with getMultipleAccountsInfo and decoded by the vendored percolator-lean parsers (not the v2.2 tiler)" },
+  "lean/fastpath.ts": { count: 2, why: "keys-only (length 0) scan of Launcher MarketRecord accounts by cfg (type + one call); every new record is then read whole with getMultipleAccountsInfo and decoded; Core market accounts are never sliced" },
   "cross-cluster/v22/lifecycle.ts": { count: 1, why: "keys-only discovery scan (length 0); every market found is then read whole (batched getMultipleAccountsInfoAndContext) and decoded by buildV22MarketCtx" },
 };
 

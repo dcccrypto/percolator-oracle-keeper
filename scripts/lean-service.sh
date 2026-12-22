@@ -68,9 +68,18 @@ ts() { date -u +%FT%TZ; }
 rotate() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 20000000 ] && mv -f "$1" "$1.1"; return 0; }
 say() { echo "$(ts) svc: $*"; }
 [ "$MODE_ARG" = --dry-run ] && say "DRY-RUN (DRY_RUN / KEEPER_DRY_RUN is set): the keepers run without --live; nothing is signed or sent"
-PIDS=(); PID_RELAY=""; PID_RC=""
+PIDS=(); PID_RELAY=""; PID_RC=""; PID_FAST=""
+# LEAN_FASTPATH=0 (also off / false / no, any case) turns the new-market fast path off
+fast_off() { case "$(printf %s "${LEAN_FASTPATH:-1}" | tr A-Z a-z)" in 0|off|false|no) return 0;; esac; return 1; }
+# keepers re-read relay.json / rc.json every LEAN_RELOAD_MS: 2 s with the new-market fast path (a fast admission is served within seconds), the old 5 s without it (LEAN_FASTPATH=0 = the old behaviour)
+RELOAD_DEFAULT=2000
+if fast_off; then
+  RELOAD_DEFAULT=5000
+  # no leftovers of an earlier run with the fast path: lean-health.sh would report a stale fast path, and a stale fast.json would still be merged by the discover pass
+  rm -f "$R/fastpath-health.json" "$R/fast.json" "$R/fast-state.json"
+fi
 stop_all() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done; for i in $(seq 1 25); do alive=0; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && alive=1; done; [ $alive = 0 ] && break; sleep 1; done; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null; done; PIDS=(); PID_RELAY=""; PID_RC=""; }
-trap 'say "signal: stopping keepers"; stop_all; [ "$(cat "$R/lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$R/lock"; exit 0' INT TERM
+trap 'say "signal: stopping keepers"; stop_all; [ -n "$PID_FAST" ] && kill "$PID_FAST" 2>/dev/null; [ "$(cat "$R/lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$R/lock"; exit 0' INT TERM
 start_keeper() { # role
   local role=$1 extra=()
   if [ "$role" = relay ]; then extra=(LEAN_RELAY_FILE="$R/relay.json" LEAN_RELAY_POLL_MS=${LEAN_RELAY_POLL_MS:-6000} LEAN_RELAY_FUND_MS=${LEAN_RELAY_FUND_MS:-60000} LEAN_RPC_SHARE=${LEAN_RELAY_RPC_SHARE:-0.35}); else extra=(LEAN_RC_FILE="$R/rc.json" LEAN_RC_POLL_MS=${LEAN_RC_POLL_MS:-10000} LEAN_RC_CRANK_MS=${LEAN_RC_CRANK_MS:-60000} LEAN_RC_SYNC_MS=${LEAN_RC_SYNC_MS:-300000} LEAN_RPC_SHARE=${LEAN_RC_RPC_SHARE:-0.2}); fi
@@ -81,7 +90,7 @@ start_keeper() { # role
   fi
   rotate "$SVC_DIR/logs/keeper-$role.log"
   # exec: the background pid IS the node process running the keeper (a tsx wrapper pid would leave the real keeper behind on a kill)
-  ( exec env LEAN_MANIFEST="$R/manifest.json" LEAN_ROLE=$role LEAN_HEALTH_FILE="$R/health-$role.json" LEAN_HEALTH_MS=5000 LEAN_STATS_MS=60000 LEAN_KEEPER_NAME="lean-keeper-$role" "${extra[@]}" \
+  ( exec env LEAN_MANIFEST="$R/manifest.json" LEAN_ROLE=$role LEAN_HEALTH_FILE="$R/health-$role.json" LEAN_HEALTH_MS=5000 LEAN_STATS_MS=60000 LEAN_RELOAD_MS=${LEAN_RELOAD_MS:-$RELOAD_DEFAULT} LEAN_KEEPER_NAME="lean-keeper-$role" "${extra[@]}" \
     node --import tsx/esm src/lean-keeper.ts $MODE_ARG >> "$SVC_DIR/logs/keeper-$role.log" 2>&1 ) &
   PIDS+=($!); [ "$role" = relay ] && PID_RELAY=$! || PID_RC=$!; say "started $role keeper pid $!"
 }
@@ -90,16 +99,44 @@ ensure_children() {
   local p
   if [ -n "$PID_RELAY" ] && ! kill -0 "$PID_RELAY" 2>/dev/null && grep -q '"cfg"' "$R/relay.json" 2>/dev/null; then say "relay keeper died: restarting on the current files"; start_keeper relay; fi
   if [ -n "$PID_RC" ] && ! kill -0 "$PID_RC" 2>/dev/null && grep -q '"cfg"' "$R/rc.json" 2>/dev/null; then say "rc keeper died: restarting on the current files"; start_keeper rc; fi
-  PIDS=(); [ -n "$PID_RELAY" ] && PIDS+=("$PID_RELAY"); [ -n "$PID_RC" ] && PIDS+=("$PID_RC"); return 0
+  PIDS=(); [ -n "$PID_RELAY" ] && PIDS+=("$PID_RELAY"); [ -n "$PID_RC" ] && PIDS+=("$PID_RC"); ensure_fast; return 0
+}
+# the new-market fast path (scripts/lean-fastpath.ts, docs/lean-keeper.md): polls the Launcher cfg's marketCount every LEAN_FASTPATH_MS (2 s) and appends a newly launched + activated market to
+# relay.json within seconds, instead of waiting for the next full discover pass (3-4.5 min on devnet; a market goes stale after maxStaleness slots). Read-only on chain; the full pass below stays the
+# safety net and merges its output. LEAN_FASTPATH=0 turns it off (the pre-fast-path behaviour). It is independent of the keepers: a keeper restart does not touch it.
+# the signature of the programs the keepers run with: a change needs a restart (same text the pass below compares)
+prog_sig() { { grep -h '"program"' "$R/relay.json" "$R/rc.json"; grep -h '"percolator"\|"dex"' "$R/manifest.json"; } 2>/dev/null | tr -d ' \n'; }
+# the fast path appended a market to an EMPTY relay.json (the first market of a stack, or after every market was wound down): no keeper is running yet (the pass below starts them only after IT
+# found something), so start them on the current files now instead of waiting for the next pass. Checked every 5 s in the sleep loop; a no-op while a keeper runs or LEAN_FASTPATH=0.
+ensure_relay_keeper() {
+  fast_off && return 0
+  [ -n "${OKONCE:-}" ] || return 0   # only after a pass succeeded in THIS run: a failing first pass must not start keepers on files left by an earlier run
+  [ -z "$PID_RELAY" ] || return 0
+  grep -q '"cfg"' "$R/relay.json" 2>/dev/null || return 0
+  [ -f "$R/manifest.json" ] || return 0
+  say "relay.json has markets but no relay keeper is running (fast-path admission into an empty set): starting the keepers on the current files"
+  start_keeper relay; grep -q '"cfg"' "$R/rc.json" 2>/dev/null && start_keeper rc
+  LAST=$(cat "$R/relay.json" "$R/rc.json" 2>/dev/null | shasum | cut -c1-16); LASTPROG=$(prog_sig)
+}
+start_fast() {
+  fast_off && return 0
+  rotate "$SVC_DIR/logs/fastpath.log"
+  ( exec node --import tsx/esm scripts/lean-fastpath.ts --stack "$LEAN_STACK_MANIFEST" --out "$R" >> "$SVC_DIR/logs/fastpath.log" 2>&1 ) &
+  PID_FAST=$!; say "started fast path pid $PID_FAST"
+}
+ensure_fast() {
+  fast_off && return 0
+  if [ -z "$PID_FAST" ] || ! kill -0 "$PID_FAST" 2>/dev/null; then [ -n "$PID_FAST" ] && say "fast path died: restarting"; start_fast; fi
 }
 LAST=""; LASTPROG=""; PROG=""
 while true; do
+  ensure_fast   # the fast path runs beside the discover loop (started before the first, slow, pass)
   rotate "$SVC_DIR/logs/discover.log"
   if "$TSX" scripts/lean-discover.ts --stack "$LEAN_STACK_MANIFEST" --out "$R" >> "$SVC_DIR/logs/discover.log" 2>&1; then rc=0; else rc=$?; fi
   tail -1 "$SVC_DIR/logs/discover.log" > "$R/last-discover.txt"; date +%s > "$R/last-discover-ts"
-  [ $rc = 0 ] && date +%s > "$R/last-discover-ok-ts"   # health reads THIS one: a failing discovery must not look healthy
+  [ $rc = 0 ] && { date +%s > "$R/last-discover-ok-ts"; OKONCE=1; }   # health reads THIS one: a failing discovery must not look healthy
   if [ $rc = 0 ]; then
-    SIG=$(cat "$R/relay.json" "$R/rc.json" 2>/dev/null | shasum | cut -c1-16); PROG=$({ grep -h '"program"' "$R/relay.json" "$R/rc.json"; grep -h '"percolator"\|"dex"' "$R/manifest.json"; } 2>/dev/null | tr -d ' \n'); N=$(grep -c '"cfg"' "$R/relay.json" 2>/dev/null || true); N=${N:-0}
+    SIG=$(cat "$R/relay.json" "$R/rc.json" 2>/dev/null | shasum | cut -c1-16); PROG=$(prog_sig); N=$(grep -c '"cfg"' "$R/relay.json" 2>/dev/null || true); N=${N:-0}
     dead=0; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null && dead=1; done
     if [ "$N" -eq 0 ]; then
       if [ ${#PIDS[@]} -gt 0 ]; then say "nothing to serve: stopping keepers"; stop_all; fi; LAST=""
@@ -107,7 +144,7 @@ while true; do
       say "serving $N relay market(s) (set $SIG, was ${LAST:-none}, dead child $dead, programs changed $([ "$PROG" != "$LASTPROG" ] && echo yes || echo no)): (re)starting keepers"
       stop_all; start_keeper relay; grep -q '"cfg"' "$R/rc.json" && start_keeper rc; LAST=$SIG; LASTPROG=$PROG
     elif [ "$SIG" != "$LAST" ]; then
-      # same programs, other markets: the running keepers re-read relay.json / rc.json themselves (LEAN_RELOAD_MS, default 5 s) - no restart, no lost cranks
+      # same programs, other markets: the running keepers re-read relay.json / rc.json themselves (LEAN_RELOAD_MS, default 2 s, or 5 s with LEAN_FASTPATH=0) - no restart, no lost cranks
       say "serving $N relay market(s) (set $SIG, was $LAST): the keepers reload in place"
       if [ -z "$PID_RC" ] || ! kill -0 "$PID_RC" 2>/dev/null; then grep -q '"cfg"' "$R/rc.json" 2>/dev/null && start_keeper rc; fi
       # no RC markets left: the rc keeper (which would keep serving its old set: an empty list is refused as a reload) is stopped
@@ -118,6 +155,7 @@ while true; do
   # sleep in 5 s steps: a signal is handled quickly; every 30 s a crashed keeper is restarted (no discovery needed)
   waited=0; while [ $waited -lt "$DISCOVER_SECS" ]; do
     sleep 5; waited=$((waited + 5))
+    ensure_relay_keeper
     [ $((waited % 30)) -eq 0 ] && ensure_children
   done
 done
