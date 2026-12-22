@@ -81,7 +81,7 @@ export class World {
       rpcEndpoint: "http://127.0.0.1:1", commitment: "confirmed",
       getSlot: () => live(async () => { await s.rpc("height"); return s.node("height"); }),
       getAccountInfo: (k: PublicKey) => live(async () => { await s.rpc("acct"); const q = k.toBase58(); if (q === fee) return { data: Buffer.alloc(165), owner: tp, lamports: 1, executable: false }; const r = ROW.get(q); return r ? { data: Buffer.from(r.b64, "base64"), owner: new PublicKey(r.owner), lamports: r.lamports, executable: false } : null; }),
-      getProgramAccounts: () => live(async () => { await s.rpc("gpa"); const st = s.c.view(s.node("gpa")); return [...st.p.values()].filter((p) => p.legs.length).map((p) => ({ pubkey: new PublicKey(p.key) })); }),
+      getProgramAccounts: (_p: unknown, cfg?: any) => live(async () => { await s.rpc("gpa"); const at = s.node("gpa"), v = [...s.c.view(at).p.values()].filter((p) => p.legs.length).map((p) => ({ pubkey: new PublicKey(p.key) })); return cfg?.withContext ? { context: { slot: at }, value: v } : v; }),
       getMultipleAccountsInfoAndContext: (ks: PublicKey[], cfg: any) => live(async () => { await s.rpc("read"); s.cnt.reads++; const at = s.node("read"); s.behind("behindRead", at, cfg); const st = s.c.view(at), tip = s.net.torn ? s.c.view(s.tip()) : st; return { context: { slot: at }, value: ks.map((k) => account(st, tip, k.toBase58())) }; }),
       getLatestBlockhash: () => live(async () => { await s.rpc("blockhash"); const at = s.node("blockhash"), h = newKey(); s.hashes.set(h, at); return { blockhash: h, lastValidBlockHeight: at + 150 }; }),
       getEpochInfo: () => live(async () => { await s.rpc("height"); const at = s.node("height"); return { blockHeight: at, absoluteSlot: at }; }),

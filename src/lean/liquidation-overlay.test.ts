@@ -7,14 +7,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Keypair } from "@solana/web3.js";
+import { Keypair, Transaction } from "@solana/web3.js";
 import { loadLeanConfig } from "./config.ts";
 import * as mod from "./liquidation.ts";
 import { txDefaults } from "./tx.ts";
 import { CASES, randomWorlds, std } from "./sim/invariants.ts";
 import { World, type Rev, type WorldOpt } from "./sim/world.ts";
-import { BANK, SIDE, STATUS, fixtureVictim, flat, mkMarket, mkState, openLeg, payerKey, resetKeys, shavedVictim, taker, two, type PflState, type State } from "./sim/chain.ts";
-import { add, fixtureMarkets, longs, relayish } from "./sim/replay.ts";
+import { BANK, SIDE, STATUS, fixtureVictim, flat, mkMarket, mkState, move, openLeg, payerKey, resetKeys, shavedVictim, taker, two, type PflState, type State } from "./sim/chain.ts";
+import { add, fixtureMarkets, longs, need, relayish } from "./sim/replay.ts";
 
 const saved = { ...txDefaults };
 test.after(() => { Object.assign(txDefaults, saved); });
@@ -59,7 +59,7 @@ test("a portfolio with all 8 leg slots in use takes nothing on a ninth market, a
   assert.deepEqual(w.served.map((x) => x.victim), [v3.key]); assert.ok(w.lines.some((x) => /no free leg slot/.test(x)));
 });
 test("at most 4 liquidations are signed per tick and never two for one victim; a portfolio being liquidated is not refreshed", async () => {
-  resetKeys(); const [s, a, b] = fixtureMarkets(), P = [taker(), taker()], vs = [two(fixtureVictim(a, LONG, 6), fixtureVictim(b, SHORT)), ...Array.from({ length: 9 }, (_, i) => fixtureVictim(a, LONG, i % 5))]; add(s, ...vs, ...P);
+  resetKeys(); const [s, a, b] = fixtureMarkets(), P = [taker(), taker()], vs = [two(fixtureVictim(a, LONG, 6), fixtureVictim(b, LONG, 6)), ...Array.from({ length: 9 }, () => fixtureVictim(a, LONG))]; add(s, ...vs, ...P);
   const per: { n: number; v: string[] }[] = []; let seen = 0;
   const w = await W(s, P, { onTick: (x) => { const now = x.sent.slice(seen); seen = x.sent.length; per.push({ n: now.length, v: now.map((y) => y.victim) }); } }).run(40_000);
   assert.ok(per.every((x) => x.n <= 4 && new Set(x.v).size === x.v.length), JSON.stringify(per.map((x) => x.n))); assert.equal(per[0].n, 4);
@@ -67,9 +67,35 @@ test("at most 4 liquidations are signed per tick and never two for one victim; a
   assert.ok(vs.slice(1).every((v) => !w.open(v.key)));
 });
 
+// ---- the margin of a slice: 1 % on a fresh read, one step further for a refusal or an old read, never at the price of the takeover
+const slack = async (o: Partial<WorldOpt>, capBps = 8_000n, keeper: Record<string, unknown> = {}) => {
+  resetKeys(); const [s, m] = relayish(), [v] = longs(s, m, 1), P = taker(1n); add(s, v, P); move(s, m.key, -650n); P.capital = (need(v, s) * capBps) / 10_000n;
+  const w = await W(s, [P], { ...o, keeper }).run(30_000, (x) => x.served.length > 0), p = w.c.st.p.get(P.key)!; return { w, bps: Number(((p.capital + p.totalLockedMm - p.totalIm) * 10_000n) / (p.capital + p.totalLockedMm)) };
+};
+test("margin: about 1 % is left on a fresh read, 5 % after one refusal, 5 % on a read known to be old", async () => {
+  const fresh = await slack({}); assert.ok(fresh.bps >= 95 && fresh.bps < 200, `fresh ${fresh.bps}`);
+  let n = 0; const again = await slack({ net: std({ refuse: (g) => g === "sim" && n++ === 0 }) }); assert.ok(again.bps >= 495 && again.bps < 600, `after a refusal ${again.bps}`);
+  const old = await slack({ net: std({ lag: (q) => (q === "read" || q === "sim" ? 8 : 0) }) }); assert.ok(old.bps >= 495 && old.bps < 600, `old read ${old.bps}`);
+});
+test("margin: a whole leg that only fits with 1 % left is still taken on an old read", async () => {
+  const r = await slack({ net: std({ lag: (q) => (q === "read" || q === "sim" ? 8 : 0) }) }, 10_200n, { slice: false }); assert.equal(r.w.served.length, 1); assert.ok(r.w.served[0].ms <= 1_600, `in the first tick, not ${r.w.served[0].ms} ms`);
+});
+test("the refusal count of a leg ends when it is healthy again", async () => {
+  resetKeys(); const [s, m] = relayish(), [v] = longs(s, m, 1), P = taker(40_000_000_000n); add(s, v, P); move(s, m.key, -650n);
+  const w = W(s, [P], { net: std({ refuse: (g) => g === "sim" }) }); let before = 0; w.clk.at(w.clk.t0 + 7_000, () => { before = w.l.refused.size; }); w.op(8_000, (q) => { q.p.get(v.key)!.capital += 1_000_000_000n; }); await w.run(14_000); assert.equal(before, 1); assert.equal(w.l.refused.size, 0);
+});
+test("an OK from a simulation bank older than the plan still counts as sent without a current simulation", async () => {
+  for (const [lag, n] of [[0, 0], [5, 1]] as const) { resetKeys(); const [s, a] = fixtureMarkets(), P = taker(); add(s, fixtureVictim(a, LONG), P); const w = await W(s, [P], { net: std({ lag: (q) => (q === "sim" ? lag : 0) }) }).run(6_000); assert.equal(w.served.length, 1); assert.equal(w.l.stats.liqUnjudged, n, `lag ${lag}`); }
+});
+test("a portfolio we are liquidating is never refreshed in the same tick or while its transaction is open", async () => {
+  resetKeys(); const [s, m] = relayish(), vs = longs(s, m, 7), P = taker(40_000_000_000n); add(s, ...vs, P); move(s, m.key, -650n); const w = await W(s, [P], { net: std({ land: () => 6 }) }).run(25_000); let refs = 0;
+  for (const t of w.c.txs.values()) if (!t.liq) for (const i of Transaction.from(t.raw).instructions.filter((x) => x.keys.length === 3)) { refs++; const k = i.keys[2].pubkey.toBase58(); assert.ok(![...w.c.txs.values()].some((x) => x.liq?.victim === k && x.signedMs <= t.signedMs), "refreshed after its liquidation was signed"); }
+  assert.ok(refs > 0, "the queued ones were refreshed");
+});
+
 // ---- decision 2: sends without a verdict are counted, and the failed-sends alarm
 test("sends without a simulation verdict are counted apart from the judged ones, and so are their failures", async () => {
-  resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n), vs = longs(s, m, 2); add(s, ...vs, P); const { move } = await import("./sim/chain.ts"); move(s, m.key, -650n); let n = 0;
+  resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n), vs = longs(s, m, 2); add(s, ...vs, P); move(s, m.key, -650n); let n = 0;
   const w = W(s, [P], { net: std({ fail: (q, ms) => (q === "sim" && ms < 3_000 ? "503 Service Unavailable" : null), refuse: (g, t) => g === "land" && t.victim === vs[0].key && n++ === 0 }) }); await w.run(60_000);
   const st = w.l.stats; assert.deepEqual([st.liqSent, st.liqUnjudged, st.liqUnjudgedFailed, st.liqFailedOnChain, st.liquidations.mode1], [3, 2, 1, 1, 2]);
   assert.ok(!w.health.some((h) => h.reasons.some((r) => /failed on chain/.test(r))), "one failure is no alarm");

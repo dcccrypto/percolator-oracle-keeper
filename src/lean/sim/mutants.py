@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Mutants of src/lean/liquidation.ts: every rule is broken once, the named tests must notice. Works on a COPY of the tree (argv[1] = an empty directory), never on this checkout.
+   python3 src/lean/sim/mutants.py /tmp/liq-mutants [M3 M7 ...]"""
+import os, re, shutil, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../..'))
+OUT = os.path.abspath(sys.argv[1])
+SRC = open(f'{ROOT}/src/lean/liquidation.ts').read()
+TESTS = ['src/lean/liquidation-overlay.test.ts', 'src/lean/lean-keeper.test.ts', 'src/lean/keeper-stack-r3.test.ts', 'src/lean/keeper-stack-r3-fix.test.ts']
+M = [
+    ('M1 a victim with an open transaction is planned again', 'if (open || ahead(r.victim)) hold.set', 'if (!open && ahead(r.victim)) hold.set'),
+    ('M2 a landed liquidation the read does not show is planned again', 'if (open || ahead(r.victim)) hold.set', 'if (open) hold.set'),
+    ('M3 our own unseen slices are not credited', 'const p = r.liqPfl && ahead(r.liqPfl) ? T.get(r.liqPfl) : undefined', 'const p = r.liqPfl && ahead(r.liqPfl) && false ? T.get(r.liqPfl) : undefined'),
+    ('M4 a portfolio with an unknown fate takes another market or side', 'if (b !== undefined && b !== `${e.market}:${e.side}`)', 'if (b === "never")'),
+    ('M5 a refusal from an older bank counts', 'return !current ? null : { ok: false,', 'return { ok: false,'),
+    ('M6 the plan does not see its own earlier plans', 'if (best) { T.set(best.pfl.key,', 'if (best && false) { T.set(best!.pfl.key,'),
+    ('M7 effects end by a timer, not by a read', 'ahead = (k: string | null) => r.slot === null || r.slot > at(k);', 'ahead = (k: string | null) => r.slot === null || (void k, this.now() - r.sinceMs < 60_000);'),
+    ('M8 a refused leg stays first', 'tries(a.e) - tries(b.e) || ', ''),
+    ('M9 unservable legs take a slot', 'this.stats.unserved++; if (x', 'this.stats.unserved++; liqs.length = Math.max(liqs.length, 99); if (x'),
+    ('M10 no probe limit', 'if (probe && probes)', 'if (false && probe && probes)'),
+    ('M11 a probe keeps the loop hot', 'if (probe) probes++; else fresh++;', 'if (probe) probes++; fresh++;'),
+    ('M12 the cap is not kept', 'if (liqs.length >= Math.max(0, this.policy.maxLiquidationsPerTick))', 'if (liqs.length >= 99)'),
+    ('M13 two legs of one victim in one tick', 'if (used.has(e.portfolio)) {', 'if (false) {'),
+    ('M14 a slice beats a whole leg', '(plan.full ? 0 : 10)', '(plan.full ? 10 : 0)'),
+    ('M15 the side tag is ignored', 'if (role && role !== want)', 'if (role && role !== want && false)'),
+    ('M16 portfolios of another key or dex are used', 'filter((p) => p.owner === me && p.dex === dex.toBase58())', 'filter(() => me !== "")'),
+    ('M17 a credit that does not fit is ignored', 'pend.set(p.key, "unknown");\n      else', 'void 0;\n      else'),
+    ('M18 processed counts as landed', '(st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")', 'st.confirmationStatus !== undefined'),
+    ('M19 a failure is final before it is finalized', 'if (st.confirmationStatus !== "finalized" && !expired) return false;', ''),
+    ('M20 expiry without the margin and the history proof', 'if (proof && proof.slot >= bank) dead', 'if (proof) dead'),
+    ('M21 dropped sends are not sent again', 'await Promise.all(due.filter((x) => !x.err', 'await Promise.all(due.filter((x) => false && !x.err'),
+    ('M22 sent before it is journaled', 'if (!this.writeJournal()) { this.recs', 'if (false) { this.recs'),
+    ('M23 landed records are not kept over a restart', 'entries: this.recs.map(', 'entries: this.recs.filter((r) => r.slot === null).map('),
+    ('M24 a restored record forgets side and quantity', "side: typeof e.side === \"number\" ? e.side : null", 'side: null'),
+    ('M25 a read from long ago is planned on', 'if (s.slot + KEEP_SLOTS < this.readSlot) throw', 'if (false) throw'),
+    ('M26 the discovery read is used up by a failed or old read', 'if (full && s.slot >= this.fullUntil) this.activeKeys', 'if (full) this.activeKeys'),
+    ('M27 every account is taken to be as new as the newest answer', 's.at.set(k.toBase58(), slot);', 's.at.set(k.toBase58(), this.seen);'),
+    ('M28 no at-risk alarm', '.filter((x) => t - x.sinceMs > AT_RISK_ALARM_MS)', '.filter(() => false)'),
+    ('M29 no alarm when reads stand still', 'if (this.stillMs > AT_RISK_ALARM_MS)', 'if (false)'),
+    ('M30 no failed-sends alarm', 'if (bad >= FAIL_MIN', 'if (false && bad >= FAIL_MIN'),
+    ('M31 one failed send is an alarm', 'if (bad >= FAIL_MIN && bad >= FAIL_RATE * this.results.length)', 'if (bad >= 1)'),
+    ('M32 sends without a verdict are not counted', 'if (r.unjudged) this.stats.liqUnjudged++;', ''),
+    ('M33 no answer from a simulation stops the liquidation', 'if (!v && !liq) return;', 'if (!v) return;'),
+    ('M34 a refresh is sent without a verdict', 'if (!v && !liq) return;', ''),
+    ('M35 a victim being liquidated is refreshed', '!hold.has(e.portfolio) && !used.has(e.portfolio) && !flying', '!flying'),
+    ('M36 no margin step after a refusal', '(this.refused.get(legKey(e)) ?? 0) + (this.lagSlots', '0 + (this.lagSlots'),
+    ('M37 no margin step for an old read', '(this.lagSlots >= LeanLiquidator.OLD_READ_SLOTS ? 1 : 0)', '0'),
+    ('M38 the margin can cost a takeover', 'i >= 0; i--) {\n      let best', 'i >= 0; i = -1) {\n      let best'),
+    ('M39 no warning at zero capital', 's.freeTakeover[k] === "0"', 'false'),
+    ('M40 a tick waits for its transactions', 'await this.push(r);\n    } catch', 'await this.push(r); await new Promise<void>((z) => setTimeout(z, 3_000));\n    } catch'),
+    ('M41 the refusal count is never cleared', 'for (const k of [...this.refused.keys()]) if (!live.has(k)) this.refused.delete(k);', ''),
+    ('M42 a simulation OK from an older bank passes as current', 'unjudged: !v?.current', 'unjudged: !v'),
+]
+if len(sys.argv) > 2: M = [m for m in M if m[0].split()[0] in sys.argv[2:]]
+
+def run(m):
+    name, a, b = m; mid = name.split()[0]
+    if a and SRC.count(a) != 1: return f'PATTERN  {name}: x{SRC.count(a)}'
+    d = f'{OUT}/{mid}'; shutil.copytree(ROOT, d, ignore=shutil.ignore_patterns('node_modules', '.git')); os.symlink(os.path.realpath(f'{ROOT}/node_modules'), f'{d}/node_modules')
+    open(f'{d}/src/lean/liquidation.ts', 'w').write(SRC.replace(a, b) if a else SRC)
+    try: r = subprocess.run(['node', '--import', 'tsx/esm', '--test', *TESTS], cwd=d, capture_output=True, text=True, timeout=900).stdout
+    except subprocess.TimeoutExpired: return f'KILLED   {name}: timeout'
+    tail = r.split('failing tests:')[-1] if 'failing tests:' in r else ''
+    if not re.search(r'^ℹ pass \d+', r, re.M): return f'NO RUN   {name}'
+    f = re.findall(r'^✖ (.*?) \([\d.]+ms\)', tail, re.M)
+    return f"{'KILLED  ' if f else 'SURVIVED'} {name}: {len(f)} test(s){' e.g. ' + f[0][:100] if f else ''}"
+
+os.makedirs(OUT)
+control = run(('M0 control: the unchanged file', '', ''))
+print(control, flush=True)
+if not control.startswith('SURVIVED'): sys.exit('the control is not green: no mutant can be scored')
+with ThreadPoolExecutor(5) as ex:
+    res = []
+    for x in ex.map(run, M): print(x, flush=True); res.append(x)
+print(f"{sum(x.startswith('KILLED') for x in res)} of {len(res)} killed")
+sys.exit(0 if all(x.startswith('KILLED') for x in res) else 1)

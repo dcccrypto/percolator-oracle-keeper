@@ -85,7 +85,7 @@ export interface LiquidatorStats {
   simTransient: number;
   /** signed transactions whose fate is not established yet */
   inFlight: number;
-  /** liquidations signed; failed on chain; sent without a verdict of a simulation on a bank as new as the plan (rule 4), and how many of those failed */
+  /** liquidations signed; failed on chain; sent although no simulation ran on a bank as new as the plan (rule 4), whatever an older one said, and how many of those failed */
   liqSent: number; liqFailedOnChain: number; liqUnjudged: number; liqUnjudgedFailed: number;
   /** legs at risk no takeover portfolio can take now */
   unserved: number; held: number; staleMarkets: number; lastOkMs: number | null; lastSlot: string | null;
@@ -108,7 +108,7 @@ interface Rec {
 }
 interface Snapshot { targets: { symbol: string; key: PublicKey }[]; /** the oldest bank any part of it came from */ slot: number; /** account -> slot of the bank it was read from */ at: Map<string, number>; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[] }
 interface Job { kind: "liq" | "ref"; ixs: TransactionInstruction[]; plan: string; keys: string[]; mode: 0 | 1 | null; market: string; victim: string | null; liqPfl: string | null; side: number | null; qty: bigint | null; /** a bank older than this cannot judge it */ needs: number }
-type Verdict = { ok: true } | { ok: false; err: string; logs: string[] } | null;
+type Verdict = { ok: true; /** from a bank at least as new as the plan */ current: boolean } | { ok: false; err: string; logs: string[] } | null;
 
 /** a leg at risk for longer than this is in the health output, with its reason */
 const AT_RISK_ALARM_MS = 6_000;
@@ -169,7 +169,7 @@ export class LeanLiquidator {
   private targetsVersion = 0;
   /** portfolios that had an open leg on a served market at the last full read (the `active` snapshot reads only these); null = the next read is a full one */
   private activeKeys: Set<string> | null = null;
-  /** reads stay full until one comes from this slot: a node behind the discovery does not show the legs it found */
+  /** the bank the last discovery came from: reads stay full until one is that new (a node behind it does not show the legs the discovery found) */
   private fullUntil = 0;
   private readonly said = new Map<string, { sig: string; atMs: number }>();
   /** refresh key -> backoff after a refused refresh (liquidations have none: a refused leg goes behind the others) */
@@ -259,23 +259,27 @@ export class LeanLiquidator {
     const version = this.targetsVersion;
     const { conn, percolator: P, dex, targets } = this.o;
     const found = new Map<string, PublicKey>();
-    const add = (rows: readonly { pubkey: PublicKey }[]) => { for (const r of rows) found.set(r.pubkey.toBase58(), r.pubkey); };
-    const slim = { commitment: "confirmed" as const, dataSlice: { offset: 0, length: 0 } };
+    let bank = 0;
+    const scan = async (filters: ReturnType<typeof portfolioLegFilters>) => {
+      const r = await conn.getProgramAccounts(P, { commitment: "confirmed", dataSlice: { offset: 0, length: 0 }, filters, withContext: true }) as { context: { slot: number }; value: readonly { pubkey: PublicKey }[] } | readonly { pubkey: PublicKey }[];
+      if ("context" in r) { this.see(r.context.slot); bank = Math.max(bank, r.context.slot); } // (a node that ignores withContext answers the bare list)
+      for (const x of "value" in r ? r.value : r) found.set(x.pubkey.toBase58(), x.pubkey);
+    };
     let how = this.o.discovery ?? "legs";
     try {
       if (how === "dex") throw new Error("configured: dex scan");
       const jobs: Promise<void>[] = [];
-      for (const t of targets) for (let s = 0; s < MAX_LEGS; s++) jobs.push(conn.getProgramAccounts(P, { ...slim, filters: portfolioLegFilters(t.key, s) }).then(add));
+      for (const t of targets) for (let s = 0; s < MAX_LEGS; s++) jobs.push(scan(portfolioLegFilters(t.key, s)));
       await Promise.all(jobs);
     } catch (e) {
       how = "dex"; found.clear();
       if (this.o.discovery !== "dex") this.log(`WARNING discovery by leg market failed (${errText(e).slice(0, 120)}): scanning every portfolio of the dex`);
-      add(await conn.getProgramAccounts(P, { ...slim, filters: portfolioDexFilters(dex) }));
+      await scan(portfolioDexFilters(dex));
     }
     const before = this.known.size;
     for (const [k, v] of found) this.known.set(k, v);
     for (const k of [...this.known.keys()]) if (!found.has(k)) this.known.delete(k);
-    this.activeKeys = null; this.fullUntil = this.seen; // the next read is a full one, whatever happens to this tick
+    this.activeKeys = null; this.fullUntil = bank; // the next read is a full one, whatever happens to this tick
     if (version === this.targetsVersion) this.lastDiscoverMs = this.now(); // else the targets changed during the scan: scan again for the new ones on the next snapshot
     if (this.known.size !== before) this.log(`discovery (${how}): ${this.known.size} portfolio(s) with a leg slot on ${targets.map((t) => t.symbol).join("/")}`);
   }
@@ -509,7 +513,7 @@ export class LeanLiquidator {
       }
       why.set(k, tries(e) ? `refused ${tries(e)} time(s), sent again` : "sending"); used.add(e.portfolio); if (probe) probes++; else fresh++;
       liqs.push({ kind: "liq", ixs: this.liquidationIxs(e, d.mode, best?.pfl ?? null, best?.plan.reqQty ?? 0n), keys: [`liq:${e.portfolio}:${e.legIndex}`], mode: d.mode, market: e.market, victim: e.portfolio, liqPfl: best?.pfl.key ?? null, side: e.side, qty: best?.plan.rawClose ?? null,
-        plan: `LIQUIDATE mode ${d.mode} [${d.reason}] ${what}${best ? ` into ${short(best.pfl.key)}${best.plan.full ? "" : ` [SLICE ${best.plan.rawClose} of ${e.rawBasis}]`}` : ""}`, needs: Math.max(s.slot, at(e.portfolio), needs.get(e.portfolio) ?? 0, best ? needs.get(best.pfl.key) ?? 0 : 0) });
+        plan: `LIQUIDATE mode ${d.mode} [${d.reason}] ${what}${best ? ` into ${short(best.pfl.key)}${best.plan.full ? "" : ` [SLICE ${best.plan.rawClose} of ${e.rawBasis}]`}` : ""}`, needs: Math.max(at(e.market), ...[e.portfolio, ...(best ? [best.pfl.key] : [])].flatMap((x) => [at(x), needs.get(x) ?? 0])) });
       if (best) { T.set(best.pfl.key, { ...best.plan.liqAfter, key: best.pfl.key, owner: best.pfl.owner, dex: best.pfl.dex }); pend.set(best.pfl.key, `${e.market}:${e.side}`); }
     }
     // the one alarm rule: since when each leg is at risk, and why it still is
@@ -538,9 +542,10 @@ export class LeanLiquidator {
       try {
         // the node puts its own recent blockhash in: ours may come from another node
         const r = await this.o.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed" });
-        this.see(r.context?.slot); if (!r.value.err) return { ok: true };
+        const current = (r.context?.slot ?? Infinity) >= needs;
+        this.see(r.context?.slot); if (!r.value.err) return { ok: true, current };
         const text = JSON.stringify(r.value.err), logs = r.value.logs ?? [];
-        if (!isTransientInfraError(text)) return (r.context?.slot ?? Infinity) < needs ? null : { ok: false, err: customCode(text) === null ? text : `${errLabel(text, logs)} ${text}`, logs };
+        if (!isTransientInfraError(text)) return !current ? null : { ok: false, err: customCode(text) === null ? text : `${errLabel(text, logs)} ${text}`, logs };
       } catch (e) { if (!isTransientInfraError(e)) return { ok: false, err: `simulation threw: ${errLabel(e)}`, logs: [] }; }
       this.stats.simTransient++;
     }
@@ -549,7 +554,7 @@ export class LeanLiquidator {
 
   private async launch(j: Job, bh: { blockhash: string; lastValidBlockHeight: number }): Promise<void> {
     const { payer, live } = this.o, liq = j.kind === "liq";
-    const refused = (why: string) => { if (liq) { this.refuse(`${j.victim}:${j.market}`); this.stats.liquidations.failed++; } else { for (const k of j.keys) this.fail(k, why.slice(0, 120)); this.stats.refreshFailed += j.keys.length; } this.log(`FAILED (simulation) ${liq ? "" : "REFRESH "}${j.plan}: ${why.slice(0, 400)}`); };
+    const refused = (why: string) => { if (liq) { this.refuse(`${j.victim}:${j.market}`); this.stats.liquidations.failed++; } else { for (const k of j.keys) this.fail(k, why.slice(0, 120)); this.stats.refreshFailed += j.keys.length; } this.sayOnce(`refused:${j.keys.join()}`, `FAILED (simulation) ${liq ? "" : "REFRESH "}${j.plan}: ${why.slice(0, 400)}`, 60_000, why.slice(0, 60)); };
     try {
       const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: bh.blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: (this.o.cuLimit ?? 400_000) + (this.nonce = (this.nonce + 1) % 1000) }), ...j.ixs);
       const v = await this.judge(tx, j.needs);
@@ -557,11 +562,11 @@ export class LeanLiquidator {
       if (!v && !liq) return; // a refresh can wait for a node that judges it
       if (!live) { this.log(`DRY would ${liq ? "" : "REFRESH "}${j.plan} (${v ? "simulation OK" : "no verdict from a simulation"})`); return; }
       tx.sign(payer);
-      const r: Rec = { sig: bs58.encode(tx.signature!), raw: tx.serialize(), blockhash: bh.blockhash, lastValid: bh.lastValidBlockHeight, sinceMs: this.now(), sentMs: 0, kind: j.kind, plan: j.plan, keys: j.keys, mode: j.mode, market: j.market, victim: j.victim, liqPfl: j.liqPfl, side: j.side, qty: j.qty, slot: null, err: null, unjudged: !v };
+      const r: Rec = { sig: bs58.encode(tx.signature!), raw: tx.serialize(), blockhash: bh.blockhash, lastValid: bh.lastValidBlockHeight, sinceMs: this.now(), sentMs: 0, kind: j.kind, plan: j.plan, keys: j.keys, mode: j.mode, market: j.market, victim: j.victim, liqPfl: j.liqPfl, side: j.side, qty: j.qty, slot: null, err: null, unjudged: !v?.current };
       // in the journal BEFORE the first send, or not sent at all (council keeper-stack r3 F2)
       this.recs.push(r);
       if (!this.writeJournal()) { this.recs = this.recs.filter((x) => x !== r); this.log(`NOT SENT ${j.plan}: the in-flight journal ${this.o.inflightFile} could not be written (${this.journalError})`); return; }
-      if (liq) { this.stats.liqSent++; if (!v) this.stats.liqUnjudged++; this.log(`SENT ${j.plan} | ${r.sig}${v ? "" : " (no simulation on a bank as new as the plan: the program judges it)"}`); }
+      if (liq) { this.stats.liqSent++; if (r.unjudged) this.stats.liqUnjudged++; this.log(`SENT ${j.plan} | ${r.sig}${r.unjudged ? " (no simulation on a bank as new as the plan: the program judges it)" : ""}`); }
       await this.push(r);
     } catch (e) { refused(`could not be built: ${errText(e)}`); }
   }
