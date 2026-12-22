@@ -117,3 +117,12 @@ test("SERVICE: LEAN_FASTPATH=0 leaves nothing of the fast path behind (stale hea
     });
   }
 });
+
+test("SERVICE: a FAILING first discovery does not start keepers on files an earlier run left behind (the fast-path keeper start waits for one successful pass)", { timeout: 60_000 }, async () => {
+  const chain = new FakeChain(newIds()); chain.launch({ verified: 2 }); chain.fail = { n: 100_000, status: 500 };
+  await withService(chain, { seed: (run) => { fs.writeFileSync(path.join(run, "relay.json"), JSON.stringify({ program: "p", markets: [{ name: "relay-x", symbol: "X", cfg: "c", market: "x" }] })); fs.writeFileSync(path.join(run, "manifest.json"), JSON.stringify({ percolator: "p", dex: "d", markets: { X: { market: "x" } } })); } }, async ({ svc, log }) => {
+    assert.ok(await until(() => /discover rc=/.test(log()), 30_000), log());
+    await sleep(8_000);   // > one 5 s step of the sleep loop
+    assert.equal(fs.existsSync(path.join(svc, "logs/keeper-relay.log")), false, `no keeper while discovery has never succeeded in this run\n${log()}`);
+  });
+});

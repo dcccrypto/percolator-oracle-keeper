@@ -108,6 +108,7 @@ prog_sig() { { grep -h '"program"' "$R/relay.json" "$R/rc.json"; grep -h '"perco
 # found something), so start them on the current files now instead of waiting for the next pass. Checked every 5 s in the sleep loop; a no-op while a keeper runs or LEAN_FASTPATH=0.
 ensure_relay_keeper() {
   [ "${LEAN_FASTPATH:-1}" = 0 ] && return 0
+  [ -n "${OKONCE:-}" ] || return 0   # only after a pass succeeded in THIS run: a failing first pass must not start keepers on files left by an earlier run
   [ -z "$PID_RELAY" ] || return 0
   grep -q '"cfg"' "$R/relay.json" 2>/dev/null || return 0
   [ -f "$R/manifest.json" ] || return 0
@@ -131,7 +132,7 @@ while true; do
   rotate "$SVC_DIR/logs/discover.log"
   if "$TSX" scripts/lean-discover.ts --stack "$LEAN_STACK_MANIFEST" --out "$R" >> "$SVC_DIR/logs/discover.log" 2>&1; then rc=0; else rc=$?; fi
   tail -1 "$SVC_DIR/logs/discover.log" > "$R/last-discover.txt"; date +%s > "$R/last-discover-ts"
-  [ $rc = 0 ] && date +%s > "$R/last-discover-ok-ts"   # health reads THIS one: a failing discovery must not look healthy
+  [ $rc = 0 ] && { date +%s > "$R/last-discover-ok-ts"; OKONCE=1; }   # health reads THIS one: a failing discovery must not look healthy
   if [ $rc = 0 ]; then
     SIG=$(cat "$R/relay.json" "$R/rc.json" 2>/dev/null | shasum | cut -c1-16); PROG=$(prog_sig); N=$(grep -c '"cfg"' "$R/relay.json" 2>/dev/null || true); N=${N:-0}
     dead=0; for p in "${PIDS[@]:-}"; do [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null && dead=1; done

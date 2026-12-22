@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { PublicKey } from "@solana/web3.js";
 import { FastPath, readAdmittedStrict } from "./fastpath.ts";
 import { mergeFastEntries, relayEntry, type FastEntry } from "./discover.ts";
 import { withDirLock } from "./runlock.ts";
+import { loadLeanConfig } from "./config.ts";
+import { GENESIS_HASH } from "../rpc-failover.ts";
 import { FakeChain, key, launcherCfgBytes, newIds } from "./fastpath-test-helpers.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "fastpath-"));
@@ -176,7 +177,6 @@ test("withDirLock: mutual exclusion across async sections, a stale lock is broke
   fs.mkdirSync(d); fs.writeFileSync(path.join(d, "pid"), String(process.pid));
   await assert.rejects(() => withDirLock(d, () => 1, { waitMs: 100, staleMs: 60_000 }), /is held/);
   fs.rmSync(d, { recursive: true });
-  void PublicKey;
 });
 
 test("F1: a record that gPA lists but getMultipleAccounts cannot read yet does NOT move the cursor: the scan repeats and the market is admitted once it is readable", async () => {
@@ -224,4 +224,40 @@ test("a launcher cfg that does not parse is logged (ALARM) instead of silently n
   const A = relayEntry(key(), key());
   const out = mergeFastEntries([A], [{ ...relayEntry(key(), key()), atMs: NaN } as FastEntry, { market: 5 } as never, null as never], { nowMs: 5_000, keepMs: 900_000, excluded: new Set() });
   assert.deepEqual(out.map((e) => e.market), [A.market]);
+});
+
+test("B1: the first fast admission into an EMPTY stack fills manifest.json's markets, and the real keeper config then loads (it refuses a manifest with no market)", async () => {
+  const s = setup(), fp = s.mk();
+  // what a pass that served nothing leaves behind (scripts/lean-discover.ts): relay.json empty, manifest.json with `markets: {}`
+  const manifest0 = { cluster: "devnet", genesisHash: GENESIS_HASH.devnet, percolator: s.ids.percolator.toBase58(), dex: s.ids.dex.toBase58(), markets: {} };
+  fs.writeFileSync(path.join(s.dir, "manifest.json"), JSON.stringify(manifest0));
+  const env = { LEAN_ROLE: "relay", LEAN_RELAY_FILE: path.join(s.dir, "relay.json"), LEAN_CLUSTER: "devnet", LEAN_PRICE_SOURCE: "pyth" };
+  const m = s.chain.launch({ verified: 2 }); await fp.tick();
+  const man = rd<{ markets: Record<string, { market: string }> }>(s.dir, "manifest.json");
+  assert.deepEqual(Object.values(man.markets).map((x) => x.market), [m.market.toBase58()]);
+  // lean-keeper.ts (line 44) merges the relay file into the manifest before loadLeanConfig
+  const withRelay = (mm: object) => ({ ...mm, feedRelay: JSON.parse(fs.readFileSync(path.join(s.dir, "relay.json"), "utf8")) });
+  assert.doesNotThrow(() => loadLeanConfig(withRelay(man), env), "the keeper can start on the files the fast path left");
+  assert.throws(() => loadLeanConfig(withRelay(manifest0), env), /manifest has no market/, "and could not on the empty manifest");
+  // a manifest that already names a market is the pass's to rewrite
+  const m2 = s.chain.launch({ verified: 2 }); await fp.tick();
+  assert.deepEqual(Object.values(rd<{ markets: Record<string, { market: string }> }>(s.dir, "manifest.json").markets).map((x) => x.market), [m.market.toBase58()]);
+  assert.equal(served(s.dir).length, 2); void m2;
+});
+
+test("B2: a stale lock directory that has no pid file (its holder died before writing it) is broken by age, promptly", async () => {
+  const d = path.join(tmp(), "x.lock"); fs.mkdirSync(d); const old = new Date(Date.now() - 60_000); fs.utimesSync(d, old, old);
+  const t0 = Date.now(); assert.equal(await withDirLock(d, () => "ok", { staleMs: 5_000, waitMs: 5_000 }), "ok"); assert.ok(Date.now() - t0 < 1_000, `took ${Date.now() - t0} ms`);
+});
+
+test("B3: SEVERAL PROCESSES over one stale lock never hold it together (real concurrency, not one event loop)", async () => {
+  const { spawn } = await import("node:child_process");
+  for (let round = 0; round < 3; round++) {
+    const base = tmp(), d = path.join(base, "x.lock"), flag = path.join(base, "inside"); fs.mkdirSync(d); fs.writeFileSync(path.join(d, "pid"), "999999"); const old = new Date(Date.now() - 120_000); fs.utimesSync(d, old, old);
+    const code = `import { withDirLock } from ${JSON.stringify(path.join(path.dirname(new URL(import.meta.url).pathname), "runlock.ts"))}; import * as fs from "node:fs";
+      let bad = 0; for (let i = 0; i < 15; i++) await withDirLock(${JSON.stringify(d)}, () => { if (fs.existsSync(${JSON.stringify(flag)})) bad++; fs.writeFileSync(${JSON.stringify(flag)}, "1"); const e = Date.now() + 3; while (Date.now() < e) { /* hold */ } fs.rmSync(${JSON.stringify(flag)}); }, { staleMs: 1000 });
+      process.exit(bad ? 3 : 0);`;
+    const codes = await Promise.all(Array.from({ length: 6 }, () => new Promise<number | null>((res) => { const c = spawn(process.execPath, ["--import", "tsx/esm", "--input-type=module", "-e", code], { stdio: "ignore", cwd: path.join(path.dirname(new URL(import.meta.url).pathname), "../..") }); c.on("exit", (x) => res(x)); })));
+    assert.deepEqual(codes, [0, 0, 0, 0, 0, 0], `round ${round}`);
+  }
 });

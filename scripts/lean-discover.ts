@@ -81,7 +81,11 @@ async function main() {
       const recs = new Map<string, { launchSlot: bigint; adapterCfg: string; verified: number }>();
       for (const size of [MARKET_RECORD_SIZE, MARKET_RECORD_SIZE_V5, MARKET_RECORD_SIZE_V3]) {
         for (const a of await conn.getProgramAccounts(LAUNCHER, { commitment: "confirmed", filters: [{ dataSize: size }] })) {
-          try { const r = parseMarketRecord(Buffer.from(a.account.data)); if (canonicalCfgs.has(r.cfg.toBase58()) && r.oracleClass === 1) recs.set(r.market.toBase58(), { launchSlot: r.launchSlot, adapterCfg: r.adapterCfg.toBase58(), verified: r.verified }); } catch { /* not a record */ }
+          try { const r = parseMarketRecord(Buffer.from(a.account.data)); if (canonicalCfgs.has(r.cfg.toBase58()) && r.oracleClass === 1) {
+            // one market, two records (a stranger can hold a second, un-activated one): an ACTIVATED record is never displaced by an un-activated one (the pre-fast-path code only kept activated or admitted records)
+            const m = r.market.toBase58(), prev = recs.get(m), act = (v: number) => v === 1 || v === 2;
+            if (!(prev && act(prev.verified) && !act(r.verified))) recs.set(m, { launchSlot: r.launchSlot, adapterCfg: r.adapterCfg.toBase58(), verified: r.verified });
+          } } catch { /* not a record */ }
         }
       }
       const launchedAll = relays.filter((r) => { const x = recs.get(r.c.market.toBase58()); return !!x && recordBindsRelay({ market: r.c.market, adapterCfg: x.adapterCfg }, r.key, r.c, owner); });

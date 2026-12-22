@@ -10,7 +10,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FastPath } from "./fastpath.ts";
 import { relayEntry } from "./discover.ts";
-import { FakeChain, newIds, serveRpc } from "./fastpath-test-helpers.ts";
+import { FakeChain, key, newIds, recordBytes, serveRpc } from "./fastpath-test-helpers.ts";
 import { GENESIS_HASH } from "../rpc-failover.ts";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -84,5 +84,17 @@ test("STICKY: a market the fast path admitted and Unverify then reset to verifie
     let so = ""; child.stdout!.on("data", (x) => (so += x)); child.stderr!.on("data", (x) => (so += x));
     assert.equal(await new Promise<number | null>((res) => child.on("exit", (c) => res(c))), 0, so);
     assert.deepEqual(served(run), [m.market.toBase58()], `sticky admission carried over from the fast path\n${so}`);
+  } finally { await srv.close(); }
+});
+
+test("B4: a second, un-activated record for the same market (held by a stranger) never displaces the activated one in the full pass", { timeout: 60_000 }, async () => {
+  const ids = newIds(), chain = new FakeChain(ids), srv = await rpc(chain), dir = tmp(), run = path.join(dir, "run");
+  try {
+    const a = chain.launch({ verified: 2 });
+    chain.set(key(), ids.launcher, recordBytes({ cfg: ids.cfg, market: a.market, adapterCfg: key(), verified: 0, launchSlot: 1n }));   // later in scan order, un-activated, other relay cfg
+    const child = spawn(process.execPath, ["--import", "tsx/esm", "scripts/lean-discover.ts", "--stack", manifestFile(chain, dir), "--out", run], { cwd: ROOT, env: ENV(srv.url), stdio: ["ignore", "pipe", "pipe"] });
+    let so = ""; child.stdout!.on("data", (x) => (so += x)); child.stderr!.on("data", (x) => (so += x));
+    assert.equal(await new Promise<number | null>((res) => child.on("exit", (c) => res(c))), 0, so);
+    assert.deepEqual(served(run), [a.market.toBase58()], so);
   } finally { await srv.close(); }
 });

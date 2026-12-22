@@ -27,11 +27,13 @@ export async function withDirLock<T>(lockDir: string, fn: () => T | Promise<T>, 
         if (got) {
           try {
             let age2 = 0, holder2 = NaN, exists = true;
-            try { age2 = Date.now() - fs.statSync(lockDir).mtimeMs; holder2 = Number(fs.readFileSync(path.join(lockDir, "pid"), "utf8").trim()); } catch { exists = false; }
+            try { age2 = Date.now() - fs.statSync(lockDir).mtimeMs; } catch { exists = false; }
+            if (exists) { try { holder2 = Number(fs.readFileSync(path.join(lockDir, "pid"), "utf8").trim()); } catch { /* no pid file (holder died before writing it): stale by age alone */ } }
             const stillStale = exists && (age2 > staleMs || (Number.isFinite(holder2) && holder2 !== process.pid && !alive(holder2) && age2 > 1_000)) && (!Number.isFinite(holder) || holder2 === holder || age2 > staleMs);
             if (stillStale) fs.rmSync(lockDir, { recursive: true, force: true });
           } finally { fs.rmSync(brk, { recursive: true, force: true }); }
         } else await sleep(25);
+        await sleep(2);
         if (Date.now() > until) throw new Error(`run lock ${path.basename(lockDir)} could not be taken over (stale, pid ${Number.isFinite(holder) ? holder : "?"})`);
         continue;
       }

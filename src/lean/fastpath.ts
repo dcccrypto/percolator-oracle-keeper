@@ -208,7 +208,12 @@ export class FastPath {
       const prevAdm = readAdmittedStrict(dir);
       putJson(path.join(dir, "admitted.json"), [...new Set([...prevAdm, ...added])].sort());
       putJson(path.join(dir, "fast.json"), { markets: fast });
-      putJson(relayFile, { program: cur.program, markets: [...have.values()].sort((a, b) => (a.market < b.market ? -1 : a.market > b.market ? 1 : 0)) });
+      const all = [...have.values()].sort((a, b) => (a.market < b.market ? -1 : a.market > b.market ? 1 : 0));
+      // the keeper refuses a manifest with no market (config.ts "manifest has no market"): after a pass that served nothing the manifest's `markets` is empty, so the first fast admission fills it in
+      // exactly as the pass does (first served market in market-key order); a manifest that already names a market is the pass's to rewrite
+      const mf = path.join(dir, "manifest.json"), man = readJson<Record<string, unknown>>(mf);
+      if (man && typeof man === "object" && (!man.markets || Object.keys(man.markets as object).length === 0)) putJson(mf, { ...man, markets: { [all[0].symbol]: { market: all[0].market } } });
+      putJson(relayFile, { program: cur.program, markets: all });
       for (const a of admit) if (added.includes(a.entry.market)) { delete this.st.pending[a.record]; this.addKnown(a.record); }
     });
     for (const a of admit) if (added.includes(a.entry.market)) this.log(`FASTPATH admitted ${a.entry.market} (launch slot ${a.launchSlot}${slot !== null ? `, ${BigInt(slot) - a.launchSlot} slots after launch` : ""}): added to relay.json, the keeper reloads it`);
