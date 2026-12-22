@@ -346,3 +346,19 @@ test("relay: due markets are cranked up to `concurrency` at a time (several mark
   assert.equal(peak, 3, "three at a time");
   assert.equal(c.sent.length, 9, "all nine cranked");
 });
+
+test("relay health: a tick that is slow (running, no error) is code 1 'slow', a stalled loop with no tick running is code 2, 3 errors in a row is code 2", async () => {
+  const c = chain({ mkt: { lastOracleSlot: 1090n } });
+  const { rc } = cranker(c, {}, 100);
+  const now = (rc as any).now as () => number;
+  rc.stats.lastOkMs = now() - 90_000;                       // last completed tick 90 s ago, no error
+  rc.tickStartMs = now() - 85_000;                          // and a tick has been running for 85 s (paced RPC, many markets)
+  let h = rc.health(6000);
+  assert.equal(h.code, 1); assert.match(h.reasons[0], /tick slow: running 8\ds, last completed 9\ds ago/); assert.doesNotMatch(h.reasons[0], /failing/);
+  rc.tickStartMs = now() - 400_000;                          // running for 400 s (> 3x the 60 s limit): stuck
+  h = rc.health(6000); assert.equal(h.code, 2); assert.match(h.reasons[0], /no tick completed for/);
+  rc.tickStartMs = null;                                     // nothing running and nothing completed for 90 s
+  h = rc.health(6000); assert.equal(h.code, 2);
+  rc.stats.lastOkMs = now(); rc.stats.consecutiveErrors = 3;
+  h = rc.health(6000); assert.equal(h.code, 2); assert.match(h.reasons[0], /ticks failing \(3 in a row\)/);
+});

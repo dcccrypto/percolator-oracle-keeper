@@ -200,6 +200,7 @@ export class LeanKeeper {
 
   /** Aggregate health JSON (no secrets). `code` = the worst of the loops. */
   health(): { code: LeanHealthCode; name: string; cluster: string; live: boolean; uptimeSec: number; markets: Record<string, unknown>; crank: unknown; relay: unknown; rc: unknown; payerBalance: unknown; reasons: string[] } {
+    const parts: { code: number; reasons: string[] }[] = [];
     const reasons: string[] = [];
     let code: LeanHealthCode = 0;
     const markets: Record<string, unknown> = {};
@@ -211,28 +212,31 @@ export class LeanKeeper {
     }
     const ch = this.d.cfg.role === "price" || this.d.cfg.role === "rc" ? { code: 0 as LeanHealthCode, reasons: [] as string[] } : this.liquidator.health(this.d.cfg.pollMs);
     if (ch.code > code) code = ch.code;
-    reasons.push(...ch.reasons);
+    reasons.push(...ch.reasons); parts.push({ code: ch.code, reasons: ch.reasons });
     let relayHealth: unknown = null;
     if (this.relay) {
       const rh = this.relay.health(this.d.cfg.pricePollMs);
       if (rh.code > code) code = rh.code;
-      reasons.push(...rh.reasons);
+      reasons.push(...rh.reasons); parts.push({ code: rh.code, reasons: rh.reasons });
       relayHealth = { ...this.relay.stats, fundE6Sent: this.relay.stats.fundE6Sent.toString(), health: rh };
     }
     let rcHealth: unknown = null;
     if (this.rc) {
       const rh = this.rc.health(10_000);
       if (rh.code > code) code = rh.code;
-      reasons.push(...rh.reasons);
+      reasons.push(...rh.reasons); parts.push({ code: rh.code, reasons: rh.reasons });
       rcHealth = { ...this.rc.stats, health: rh };
     }
     let balanceHealth: unknown = null;
     if (this.balance) {
       const bh = this.balance.health();
       if (bh.code > code) code = bh.code;
-      reasons.push(...bh.reasons);
+      reasons.push(...bh.reasons); parts.push({ code: bh.code, reasons: bh.reasons });
       balanceHealth = { level: this.balance.level, lamports: this.balance.lamports, ...bh };
     }
+    // reasons[0] is what the monitor prints next to the code: the component with the worst code goes first (a held slice must not be the stated reason of a "down")
+    const ordered = [...reasons.filter((r) => r.includes("price loop code")), ...parts.slice().sort((a, b) => b.code - a.code).flatMap((x) => x.reasons)];
+    reasons.length = 0; reasons.push(...ordered);
     return { code, name: this.d.cfg.name, cluster: this.d.cfg.cluster, live: this.d.live, uptimeSec: this.startedMs ? Math.round((this.now() - this.startedMs) / 1000) : 0, markets, crank: { ...this.liquidator.stats, health: ch }, relay: relayHealth, rc: rcHealth, payerBalance: balanceHealth, reasons };
   }
 }

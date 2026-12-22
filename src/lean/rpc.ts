@@ -7,6 +7,7 @@
  *   LEAN_RPC_FALLBACKS      comma list of fallback endpoints, `off` = none; default none for local, the public endpoint for devnet
  *   LEAN_RPC_PACE           1|0: per-method client-side pacing under the failover (default 1 on devnet/mainnet, 0 local); see rpc-pacer.ts
  *   LEAN_RPC_KEEPALIVE / LEAN_RPC_SOCKETS  1|0 and max sockets per host (default 1 / 3): a long keep-alive pool for public https endpoints
+ *   LEAN_RPC_HOST_SCALE     "host=factor,..." multiplies the published free-tier limits for a keyed provider host (default none), see rpc-pacer.ts hostScale
  *   LEAN_RPC_SHARE          fraction of the free-tier per-method limit this keeper may use (default 0.6; other processes share the IP)
  *   LEAN_LOCAL_GENESIS      local only: expected genesis hash of the simnet (default: read from the primary at boot)
  */
@@ -14,7 +15,7 @@ import { Connection } from "@solana/web3.js";
 import { GENESIS_HASH, RpcFailover, isTransientRpcError, parseFallbackUrls, redactUrl, registerRpcFailover, type FetchLike } from "../rpc-failover.ts";
 import type { LeanCluster } from "./config.ts";
 import { assertMainnetRpcUrl } from "./mainnet-guard.ts";
-import { createPacer, type Pacer } from "./rpc-pacer.ts";
+import { createPacer, parseHostScale, type Pacer } from "./rpc-pacer.ts";
 import { createKeepAliveFetch, type KeepAliveStats } from "./keepalive-fetch.ts";
 
 const LOOPBACK = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/;
@@ -35,7 +36,7 @@ export async function buildLeanRpc(a: {
   const ka = !a.base && a.cluster !== "local" && (a.env.LEAN_RPC_KEEPALIVE ?? "1").trim() !== "0" ? createKeepAliveFetch({ maxSockets: Number(a.env.LEAN_RPC_SOCKETS ?? 3) }) : null;
   const raw: FetchLike = a.base ?? ka?.fetch ?? ((i, init) => fetch(i, init));
   const paceOn = (a.env.LEAN_RPC_PACE ?? (a.cluster === "local" ? "0" : "1")).trim() !== "0";
-  const pacer = paceOn ? createPacer(raw, { ...(a.env.LEAN_RPC_SHARE ? { share: Number(a.env.LEAN_RPC_SHARE) } : {}), log: a.log }) : null;
+  const pacer = paceOn ? createPacer(raw, { ...(a.env.LEAN_RPC_SHARE ? { share: Number(a.env.LEAN_RPC_SHARE) } : {}), hostScale: parseHostScale(a.env.LEAN_RPC_HOST_SCALE), log: a.log }) : null;
   const base: FetchLike = pacer?.fetch ?? raw;
   const dflt = a.cluster === "devnet" ? ["https://api.devnet.solana.com", "https://devnet.rpcpool.com"] : [];
   const fallbacks = parseFallbackUrls(a.env.LEAN_RPC_FALLBACKS, dflt).filter((u) => u !== a.primary);
