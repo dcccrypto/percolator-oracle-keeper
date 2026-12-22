@@ -32,9 +32,18 @@ async function rawGenesis(url: string, base: FetchLike): Promise<string> {
 
 export interface LeanRpc { conn: Connection; failover: RpcFailover | null; genesis: string; pacer: Pacer | null; keepAlive: KeepAliveStats | null }
 
+/** "mainnet-beta" (Solana's and the manifests' name) = "mainnet"; anything else that is not a known cluster is refused */
+export function canonicalCluster(c: string): LeanCluster {
+  const v = String(c).trim().toLowerCase();
+  if (v === "local" || v === "devnet" || v === "mainnet") return v;
+  if (v === "mainnet-beta") return "mainnet";
+  throw new Error(`unknown cluster "${c}" (local | devnet | mainnet | mainnet-beta)`);
+}
+
 export async function buildLeanRpc(a: {
   cluster: LeanCluster; primary: string; env: Readonly<Record<string, string | undefined>>; base?: FetchLike; log?: (l: string) => void;
 }): Promise<LeanRpc> {
+  a = { ...a, cluster: canonicalCluster(a.cluster) }; // a caller passing Solana's "mainnet-beta" must get the mainnet genesis rules, never devnet's
   // public https endpoints: a long keep-alive pool (new connections are metered too); a test passes its own `base`
   const ka = !a.base && a.cluster !== "local" && (a.env.LEAN_RPC_KEEPALIVE ?? "1").trim() !== "0" ? createKeepAliveFetch({ maxSockets: Number(a.env.LEAN_RPC_SOCKETS ?? 3) }) : null;
   const raw: FetchLike = a.base ?? ka?.fetch ?? ((i, init) => fetch(i, init));

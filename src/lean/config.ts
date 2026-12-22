@@ -17,6 +17,7 @@
  *   LEAN_DISCOVER_MS         portfolio re-discovery interval (default 30000); LEAN_DISCOVERY=legs|dex (dex = one scan, for a rate-limited endpoint)
  */
 import { PublicKey } from "@solana/web3.js";
+import { leaseConfigured } from "./lease-guard.js";
 
 /** upper bound of LIQ_PORTFOLIOS */
 export const MAX_TAKEOVER_PORTFOLIOS = 64;
@@ -123,7 +124,7 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
   if (role !== "all" && role !== "price" && role !== "crank" && role !== "relay" && role !== "rc") throw new Error(`LEAN_ROLE must be all | price | crank | relay | rc, got "${role}"`);
   // the lease guard sits in tx.ts signIxs and pyth-pusher send only; the price roles also sign through vendored signers (quote-keeper,
   // pyth-keeper) that it does not cover, so a leased (multi-host) process may not run them
-  if (env.LEAN_LEASE_FILE?.trim() && (role === "all" || role === "price")) throw new Error(`LEAN_ROLE=${role} signs through code the lease guard does not cover: a leased keeper runs crank | relay | rc only`);
+  if (leaseConfigured(env) && (role === "all" || role === "price")) throw new Error(`LEAN_ROLE=${role} signs through code the lease guard does not cover: a leased keeper runs crank | relay | rc only`);
   if (role === "relay" && !manifest.feedRelay) throw new Error("LEAN_ROLE=relay needs manifest.feedRelay (or LEAN_RELAY_FILE)");
 
   if (role === "rc" && !manifest.riskController) throw new Error("LEAN_ROLE=rc needs manifest.riskController (or LEAN_RC_FILE)");

@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assertLeaseAllows, LeaseRefusal, parseLeaseFile } from "./lease-guard.ts";
-import { LeaseAgent, type AgentDeps, type AgentOpts, type Arbiter, type ChildHandle, type LeaseReply } from "./lease-agent.ts";
+import { LeaseAgent, DRAIN_STUCK_BLOCKS, MAX_LASTVALID_AHEAD, processGroupAlive, type AgentDeps, type AgentOpts, type Arbiter, type ChildHandle, type LeaseReply } from "./lease-agent.ts";
+import { canonicalCluster } from "./rpc.ts";
 import { EXPIRY_MARGIN } from "./tx.ts";
 
 // ---------------------------------------------------------------- guard
@@ -320,3 +321,97 @@ test("agent: refuses a slack outside 0..150 blocks", () => {
   const deps = {} as AgentDeps;
   for (const slack of [-1, 151, 1.5, Number.NaN]) assert.throws(() => new LeaseAgent(deps, { host: "A", ttlMs: 15000, renewMs: 3000, slack, leaseFile: "/f", killAfterMs: 1, marginMs: 1, standbyPauseMs: 1, drainPollMs: 1 }), /slack/);
 });
+
+// ---------------------------------------------------------------- round 3 (council r2 findings): one agent against a scripted arbiter + chain
+
+function scripted(o: { height: () => number; lastValid: () => number; drainFloor?: number }) {
+  let t = 0; const states: Record<string, unknown>[] = []; const renews: number[] = []; const ev: string[] = [];
+  const rep = (x: object): LeaseReply => ({ holder: "h", epoch: 1, expiresInMs: 15000, ceiling: 0, drainFloor: o.drainFloor ?? 0, ...x });
+  const deps: AgentDeps = {
+    arbiter: { acquire: async () => rep({ granted: true }), renew: async (_h, _e, c) => { renews.push(c); return rep({ granted: true, ceiling: c }); }, release: async () => { ev.push("release"); return rep({ released: true }); } },
+    chain: { blockHeight: async () => o.height(), latestLastValid: async () => o.lastValid() },
+    startChild: () => { const c: ChildHandle = { pid: 1, exited: false, onExit: () => {}, signal: (sg) => { ev.push(sg); c.exited = true; } }; return c; },
+    writeLease: () => {}, removeLease: () => {}, writeState: (b) => { states.push(b as Record<string, unknown>); },
+    now: () => t, sleep: async (ms) => { t += ms; }, log: () => {}, newInstance: () => "i",
+  };
+  const a = new LeaseAgent(deps, { host: "A", ttlMs: 15000, renewMs: 3000, slack: 60, leaseFile: "/f", killAfterMs: 20000, marginMs: 2000, standbyPauseMs: 10000, drainPollMs: 2000 });
+  return { a, states, renews, ev, now: () => t };
+}
+
+test("agent: the ceiling is raised only with h < lastValid <= h + 300 (lastValid == h is refused)", async () => {
+  let lvOff = 150; const real = () => 1000;
+  const x = scripted({ height: real, lastValid: () => real() + lvOff });
+  for (let i = 0; i < 10 && x.a.phase !== "leader"; i++) await x.a.step();
+  await x.a.step(); assert.equal(x.renews.at(-1), 1150 + 60);
+  lvOff = 0; await x.a.step(); assert.equal(x.renews.at(-1), 0, "lastValid == height raised the ceiling");
+  lvOff = MAX_LASTVALID_AHEAD; await x.a.step(); assert.equal(x.renews.at(-1), 1000 + MAX_LASTVALID_AHEAD + 60);
+  lvOff = MAX_LASTVALID_AHEAD + 1; await x.a.step(); assert.equal(x.renews.at(-1), 0, "lastValid > h + 300 raised the ceiling");
+});
+
+test("agent: a drain floor more than DRAIN_STUCK_BLOCKS ahead is reported as drainStuck (and never shortened)", async () => {
+  const x = scripted({ height: () => 1000, lastValid: () => 1150, drainFloor: 1000 + DRAIN_STUCK_BLOCKS + 10 });
+  for (let i = 0; i < 5; i++) await x.a.step();
+  assert.equal(x.a.phase, "draining");
+  assert.ok(x.states.some((st) => st.drainStuck === true), JSON.stringify(x.states.at(-1)));
+  const y = scripted({ height: () => 1000, lastValid: () => 1150, drainFloor: 1000 + DRAIN_STUCK_BLOCKS - 10 });
+  for (let i = 0; i < 5; i++) await y.a.step();
+  assert.ok(!y.states.some((st) => st.drainStuck === true), "a reachable floor flagged as stuck");
+});
+
+test("agent: a block height further ahead than the chain can have moved is ignored: it never ends a drain", async () => {
+  let wild = false; const real = () => 1000;
+  const x = scripted({ height: () => (wild ? 50_000 : real()), lastValid: () => real() + 150, drainFloor: 20_000 });
+  await x.a.step(); await x.a.step(); // granted, then one honest read (lastH = 1000)
+  assert.equal(x.a.phase, "draining");
+  wild = true; for (let i = 0; i < 3; i++) await x.a.step(); // 50 000 > floor + 5, but only ~6 s passed since height 1000
+  assert.equal(x.a.phase, "draining", "an implausible height ended the drain");
+});
+
+test("agent: a draining host that cannot read the block height gives the lease up after blindMs", async () => {
+  const x = scripted({ height: () => { throw new Error("getEpochInfo: 429"); }, lastValid: () => 1150, drainFloor: 0 });
+  for (let i = 0; i < 100 && x.a.phase === "draining" || i === 0; i++) await x.a.step();
+  assert.equal(x.a.phase, "standby"); assert.ok(x.ev.includes("release"));
+  assert.ok(x.now() >= 60_000 && x.now() < 90_000, `released at ${x.now()} ms`);
+});
+
+test("agent: a leader whose ceiling cannot be raised for blindMs gives the lease up (another host may see the chain)", async () => {
+  let down = false; let t0 = 0;
+  const x = scripted({ height: () => 1000, lastValid: () => { if (down) throw new Error("getLatestBlockhash: 503"); return 1150; } });
+  for (let i = 0; i < 10 && x.a.phase !== "leader"; i++) await x.a.step();
+  await x.a.step(); assert.equal(x.a.phase, "leader");
+  down = true; t0 = x.now();
+  for (let i = 0; i < 100 && x.a.phase === "leader"; i++) await x.a.step();
+  assert.equal(x.a.phase, "standby");
+  assert.ok(x.now() - t0 >= 60_000 && x.now() - t0 < 80_000, `gave up after ${x.now() - t0} ms`);
+});
+
+test("agent: after SIGKILL a group that stays visible (zombie) does not hold the host for ever", async () => {
+  let t = 0; const ev: string[] = []; let exitCb: ((c: number | null, s: string | null) => void) | null = null;
+  const rep = (x: object): LeaseReply => ({ holder: "h", epoch: 1, expiresInMs: 15000, ceiling: 0, drainFloor: 0, ...x });
+  const child: ChildHandle = { pid: 1, exited: false, onExit: (cb) => { exitCb = cb; }, signal: (sg) => { ev.push(sg); }, groupAlive: () => true };
+  const deps: AgentDeps = {
+    arbiter: { acquire: async () => rep({ granted: true }), renew: async (_h, _e, c) => rep({ granted: true, ceiling: c }), release: async () => { ev.push("release"); return rep({ released: true }); } },
+    chain: { blockHeight: async () => 1000, latestLastValid: async () => 1150 },
+    startChild: () => child, writeLease: () => {}, removeLease: () => {}, writeState: () => {},
+    now: () => t, sleep: async (ms) => { t += ms; }, log: () => {}, newInstance: () => "i",
+  };
+  const a = new LeaseAgent(deps, { host: "A", ttlMs: 15000, renewMs: 3000, slack: 60, leaseFile: "/f", killAfterMs: 20000, marginMs: 2000, standbyPauseMs: 10000, drainPollMs: 2000 });
+  for (let i = 0; i < 10 && a.phase !== "leader"; i++) await a.step();
+  await a.step(); assert.equal(a.phase, "leader");
+  child.exited = true; exitCb!(1, null);
+  await a.step();
+  assert.deepEqual(ev, ["SIGTERM", "SIGKILL", "release"]); assert.equal(a.phase, "standby");
+});
+
+test("processGroupAlive: exists -> true, ESRCH -> false, EPERM (another user's group) -> true", () => {
+  const err = (code: string) => () => { const e = new Error(code) as NodeJS.ErrnoException; e.code = code; throw e; };
+  assert.equal(processGroupAlive(42, () => {}), true);
+  assert.equal(processGroupAlive(42, err("ESRCH")), false);
+  assert.equal(processGroupAlive(42, err("EPERM")), true);
+});
+
+test("canonicalCluster: mainnet-beta = mainnet; unknown names refused", () => {
+  assert.equal(canonicalCluster("mainnet-beta"), "mainnet"); assert.equal(canonicalCluster(" Devnet "), "devnet"); assert.equal(canonicalCluster("local"), "local");
+  assert.throws(() => canonicalCluster("testnet"), /unknown cluster/);
+});
+
