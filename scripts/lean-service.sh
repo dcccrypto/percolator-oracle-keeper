@@ -129,6 +129,15 @@ ensure_fast() {
   if [ -z "$PID_FAST" ] || ! kill -0 "$PID_FAST" 2>/dev/null; then [ -n "$PID_FAST" ] && say "fast path died: restarting"; start_fast; fi
 }
 LAST=""; LASTPROG=""; PROG=""
+# Restart on the files of the last full discovery: the relay markets are cranked within seconds, not after the 3-10 min discovery pass (soak 22 Dec: markets were
+# 1,400 slots old, past maxStaleness, after a keeper restart). The first discovery then reloads in place or restarts only if the programs changed.
+# OPT-IN (LEAN_START_FROM_FILES=1): by default the service waits for one successful discovery before it starts keepers, because files an earlier run left behind
+# can be for another stack (test "a FAILING first discovery does not start keepers on files an earlier run left behind"). Devnet soak sets it in keeper-run.sh.
+if [ "${LEAN_START_FROM_FILES:-0}" = 1 ] && [ -s "$R/manifest.json" ] && grep -q '"cfg"' "$R/relay.json" 2>/dev/null; then
+  LAST=$(cat "$R/relay.json" "$R/rc.json" 2>/dev/null | shasum | cut -c1-16); LASTPROG=$({ grep -h '"program"' "$R/relay.json" "$R/rc.json"; grep -h '"percolator"\|"dex"' "$R/manifest.json"; } 2>/dev/null | tr -d ' \n')
+  say "starting keepers from the files of the last discovery (set $LAST) before the first discovery pass"
+  start_keeper relay; grep -q '"cfg"' "$R/rc.json" 2>/dev/null && start_keeper rc
+fi
 while true; do
   ensure_fast   # the fast path runs beside the discover loop (started before the first, slow, pass)
   rotate "$SVC_DIR/logs/discover.log"
