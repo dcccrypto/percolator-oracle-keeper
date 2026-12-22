@@ -84,7 +84,7 @@ function drained(v: PflState, p: PflState = takeoverPfl()): PflState {
 
 type Snap = { targets: { symbol: string; key: PublicKey }[]; slot: bigint; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[]; solLamports: bigint | null };
 
-function fakeConn(o: { statusThrows?: boolean } = {}) {
+function fakeConn(o: { statusThrows?: boolean } = {}) { // `o` is read at call time: a test can flip o.statusThrows
   const byKey = new Map<string, Row>((BANK.accounts as Row[]).map((r) => [r.address, r]));
   const mk = (r: Row | undefined) => (r ? { data: Buffer.from(r.b64, "base64"), owner: new PublicKey(r.owner), lamports: r.lamports, executable: false } : null);
   const sent: Buffer[] = [];
@@ -115,7 +115,7 @@ const takeovers = (sent: Buffer[]) => uniq(sent).flatMap((raw) => liqIxs(raw).ma
 
 function make(opts: { statusThrows?: boolean; sides?: Record<string, "long" | "short">; journal?: string; takeover: string[] } ) {
   const cfg = loadLeanConfig(BANK, { LEAN_CLUSTER: "local" });
-  const { conn, sent } = fakeConn({ statusThrows: opts.statusThrows });
+  const ctl = { statusThrows: opts.statusThrows }, { conn, sent } = fakeConn(ctl);
   const lines: string[] = []; const c = { t: 1_000_000 };
   const l = new LeanLiquidator({
     conn, percolator: cfg.percolator, dex: cfg.dex, targets: cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market })), payer,
@@ -129,7 +129,7 @@ function make(opts: { statusThrows?: boolean; sides?: Record<string, "long" | "s
     return snap;
   };
   const tick = async () => { for (let i = 0; i < 3; i++) { try { await l.tick(); return; } catch (e) { if (!/^UNCONFIRMED/.test(String((e as Error)?.message))) throw e; } c.t += 3_000; } };
-  return { l, lines, sent, c, world, tick };
+  return { l, lines, sent, c, world, tick, ctl };
 }
 const side = (s: number) => (s === SIDE.LONG ? "long" : "short");
 /** what each sent Liquidate did, by name: "<victim name> -> <takeover portfolio name>" */
@@ -526,4 +526,60 @@ test("(25) a leg whose earlier send is in flight holds back the other legs of th
   t.world([v], [a]);
   await t.tick();
   assert.deepEqual(sig(t.sent), first, "only the first signature is on the wire (its bytes are re-sent); nothing new for this victim while it is unknown: " + log(t, /LIQUID|UNSERVED|FLIGHT/));
+});
+
+test("(27) the other-side overlay ends when a read that showed our slice no longer shows it (someone else closed the leg): a long on that market is served at once, not after 60 s", async () => {
+  const s1 = vShort(BTC, 6), lv = vLong(), a = takeoverPfl();
+  const t = make({ takeover: [a.key] });
+  const w = t.world([s1], [a]);
+  await t.tick();
+  assert.equal(takeovers(t.sent).length, 1, "setup: A took the short");
+  const aShort = w.liqPfls[0];
+  t.sent.length = 0; t.c.t += 5_000;
+  t.world([], [aShort]); await t.tick(); // a read shows the slice
+  t.c.t += 5_000;
+  t.world([lv], [a]); // someone else closed the leg: A is flat again, and a long on the same market falls under margin
+  await t.tick();
+  assert.deepEqual(did(t.sent, nm([lv, "long"], [a, "A"])), ["long -> A"], log(t, /UNSERVED|LIQUID|WAIT/));
+});
+
+test("(28) while the overlay holds (a read has not shown our slice yet) the alarm says so and does not ask for capital", async () => {
+  const s1 = vShort(BTC, 6), lv = vLong(), a = takeoverPfl();
+  const t = make({ takeover: [a.key] });
+  t.world([s1], [a]);
+  await t.tick();
+  t.sent.length = 0; t.c.t += 5_000;
+  t.world([lv], [a]); // lagging read: A flat
+  await t.tick();
+  assert.deepEqual(takeovers(t.sent), []);
+  const m = log(t, /UNSERVED/);
+  assert.match(m, /the read has not caught up/);
+  assert.doesNotMatch(m, /add capital|pool is exhausted/);
+});
+
+test("(29) a slice whose send was unknown and that settles later arms the stale-read guard on its victim leg like a direct one (the victim record travels with the in-flight entry)", async () => {
+  const v = vShort(BTC, 6), a = takeoverPfl();
+  const t = make({ takeover: [a.key], statusThrows: true });
+  t.world([v], [a]);
+  await t.tick();
+  assert.equal(takeovers(t.sent).length, 1, "setup: the slice is signed, outcome unknown");
+  t.ctl.statusThrows = false; t.sent.length = 0; t.c.t += 5_000;
+  t.world([v], [a]); // the read still shows the victim at its old size; the late confirmation lands now
+  await t.tick();
+  assert.ok(t.lines.some((x) => /settled late/.test(x)), "setup: settled late: " + t.lines.slice(-6).join(" // ").slice(0, 400));
+  t.sent.length = 0; t.c.t += 5_000;
+  t.world([v], [a]);
+  await t.tick();
+  assert.deepEqual(takeovers(t.sent), [], "no second slice from a read that still shows the old size: " + log(t, /LIQUID|WAIT|UNSERVED/));
+  assert.match(log(t, /WAIT/), /still shows the old size/);
+});
+
+test("(30) config: the manifest's liquidator.portfolios.long / .short tag portfolios when no LIQ_PORTFOLIO* env is set", () => {
+  const ks = Array.from({ length: 3 }, () => new Keypair().publicKey.toBase58());
+  const m = { ...clone(BANK), liquidator: { portfolios: { long: ks[0], short: ks[1], shared: ks[2] } } };
+  const c = loadLeanConfig(m, { LEAN_CLUSTER: "local" } as any) as any;
+  assert.deepEqual([...c.takeoverSides.entries()].sort(), [[ks[0], "long"], [ks[1], "short"]].sort(), "shared stays untagged");
+  assert.equal(c.takeoverPortfolios.length, 3);
+  const e = loadLeanConfig(m, { LEAN_CLUSTER: "local", LIQ_PORTFOLIO: ks[0] } as any) as any;
+  assert.equal(e.takeoverSides.size, 0, "an env portfolio list replaces the manifest's");
 });

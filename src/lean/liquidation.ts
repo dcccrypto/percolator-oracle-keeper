@@ -141,7 +141,7 @@ export class LeanLiquidator {
   /** `portfolio:market` of every leg a takeover portfolio holds, rebuilt from the chain each tick (a restart forgets nothing); the text is when/what */
   private readonly held = new Map<string, string>();
   /** when this process saw a slice land, and its side (a lagging read may not show it yet: for HELD_GRACE_MS the other side is not given that portfolio and market) */
-  private readonly heldAtMs = new Map<string, { ms: number; side: number }>();
+  private readonly heldAtMs = new Map<string, { ms: number; side: number; seen?: boolean }>();
   /** a mode-1 slice of this victim leg (key liq:<portfolio>:<slot>) landed in this process: while a read still shows that very leg (market, side, size) it is a lagging read (no second slice from it).
    *  A read shows "that very leg" when market, side, size, entry K and last-refresh slot all match: a leg opened later in the slot (even with the same market, side and size) has another entry K / refresh slot
    *  and is never held back; the first read that shows the slot empty or different clears the guard. */
@@ -339,7 +339,7 @@ export class LeanLiquidator {
     const victim = snap.pfls.find((p) => p.key === e.portfolio);
     if (!victim) return { pfl: null, plan: null, problem: "the victim portfolio is not in this tick's snapshot" };
     const probs: string[] = [], want = sideName(e.side);
-    let best: { pfl: PflState; plan: TakeoverSlicePlan; rank: number } | null = null, eligible = 0, structural = 0;
+    let best: { pfl: PflState; plan: TakeoverSlicePlan; rank: number } | null = null, eligible = 0, structural = 0, lagged = 0;
     for (const p of snap.liqPfls) {
       if (p.owner !== this.o.payer.publicKey.toBase58()) { probs.push(`${short(p.key)}: not owned by the liquidator key`); continue; }
       if (p.dex !== this.o.dex.toBase58()) { probs.push(`${short(p.key)}: a Portfolio of another dex (${short(p.dex)}), the program refuses it`); continue; }
@@ -355,7 +355,7 @@ export class LeanLiquidator {
       // the same side stacks onto a leg the portfolio already holds (planTakeoverSlice below checks the capital, the program credits the same slot); the OTHER side on this market is refused by the
       // program: the plan below sees that from the chain, this covers a slice that landed in this process and that a lagging read does not show yet
       const recent = this.heldAtMs.get(`${p.key}:${e.market}`);
-      if (recent && recent.side !== e.side && !p.legs.some((l) => l.market === e.market && l.side !== SIDE.FLAT && l.rawBasis > 0n)) { probs.push(`${short(p.key)}: took a ${sideName(recent.side)} slice on ${this.sym(e.market)} a moment ago (the read has not caught up), not the other side`); structural++; eligible++; continue; }
+      if (recent && recent.side !== e.side && !p.legs.some((l) => l.market === e.market && l.side !== SIDE.FLAT && l.rawBasis > 0n)) { probs.push(`${short(p.key)}: took a ${sideName(recent.side)} slice on ${this.sym(e.market)} a moment ago (the read has not caught up), not the other side`); lagged++; continue; }
       eligible++;
       const plan = planTakeoverSlice(victim, e.legIndex, snap.markets, p, snap.slot + 1n, { slice: this.o.slice ?? true, safetyBps: this.o.safetyBps ?? 100n });
       if (!plan.feasible) { if (plan.reason === "liquidator-leg" || plan.reason === "no-capital" || plan.reason === "deficit-too-large") structural++; probs.push(`${short(p.key)}: ${plan.reason} — ${plan.detail}`); continue; }
@@ -363,7 +363,7 @@ export class LeanLiquidator {
     }
     if (best) return { pfl: best.pfl, plan: best.plan, problem: null };
     // no portfolio can take this leg (role, in flight, the opposite side on this market, no free leg slot, no capital left): the POOL of this side is exhausted — the keeper never unloads a slice, so only capital or another portfolio helps
-    const pool = eligible - structural === 0 ? `no ${want} takeover portfolio can take this ${this.sym(e.market)} leg (the ${want} pool is exhausted: add capital to a ${want} takeover portfolio or a funded portfolio as LIQ_PORTFOLIOS_${want.toUpperCase()}); ` : "";
+    const pool = eligible - structural === 0 && lagged === 0 ? `no ${want} takeover portfolio can take this ${this.sym(e.market)} leg (the ${want} pool is exhausted: add capital to a ${want} takeover portfolio or a funded portfolio as LIQ_PORTFOLIOS_${want.toUpperCase()}); ` : "";
     return { pfl: null, plan: null, problem: pool + probs.join("; ") };
   }
 
@@ -615,8 +615,10 @@ export class LeanLiquidator {
     this.stats.portfolios = snap.pfls.length; this.stats.legs = plan.legs; this.stats.atRisk = plan.atRisk; this.stats.unserved = 0;
     // held = what the chain shows in the takeover portfolios, every tick (a restarted keeper used to forget its slices and stack a second one into the same portfolio and market, and
     // it could not tell a portfolio's side); a slice that landed in this process stays held for HELD_GRACE_MS, a lagging read may not show it yet
-    const onChain = new Map<string, string>();
-    for (const p of snap.liqPfls) for (const l of p.legs) if (l.side !== SIDE.FLAT && l.rawBasis > 0n) { const k = `${p.key}:${l.market}`; onChain.set(k, this.held.get(k) ?? `${sideName(l.side)} ${l.rawBasis}, read from the chain`); }
+    const onChain = new Map<string, string>(), shown = new Set<string>();
+    for (const p of snap.liqPfls) for (const l of p.legs) if (l.side !== SIDE.FLAT && l.rawBasis > 0n) { const k = `${p.key}:${l.market}`; shown.add(k); onChain.set(k, this.held.get(k) ?? `${sideName(l.side)} ${l.rawBasis}, read from the chain`); }
+    // a read that has shown our slice has caught up: if a later read no longer shows it (someone else closed the leg), the overlay is over, not kept for the rest of its 60 s
+    for (const [k, v] of [...this.heldAtMs]) { if (shown.has(k)) v.seen = true; else if (v.seen) this.heldAtMs.delete(k); }
     for (const [k, why] of this.held) if (!onChain.has(k) && this.now() - (this.heldAtMs.get(k)?.ms ?? 0) < HELD_GRACE_MS) onChain.set(k, why);
     this.held.clear(); for (const [k, why] of onChain) this.held.set(k, why);
     for (const k of [...this.heldAtMs.keys()]) if (!this.held.has(k)) this.heldAtMs.delete(k);
