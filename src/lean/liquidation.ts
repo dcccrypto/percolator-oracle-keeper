@@ -515,13 +515,14 @@ export class LeanLiquidator {
 
   /**
    * The best takeover portfolio for a leg on the projected states `T`, or why there is none. A whole leg beats a slice; then a tagged portfolio, one that holds only this side, a flat one,
-   * any other. `wait` = a portfolio that could take it but for rule 3.
+   * any other; among equals the one with the most free capital, so that a fall does not hit one portfolio while the others are idle. `wait` = a portfolio that could take it but for rule 3.
    */
   private pick(e: LegEval, victim: PflState, s: Snapshot, T: ReadonlyMap<string, PflState>, pend: ReadonlyMap<string, string>): { pfl: PflState; plan: TakeoverSlicePlan } | { why: string; wait: string | null } {
     if (!T.size) return { wait: null, why: this.o.takeoverPortfolios.length ? `takeover impossible (none of the ${this.o.takeoverPortfolios.length} configured takeover portfolios is a Portfolio of this dex owned by the liquidator key)` : "takeover impossible (no takeover portfolio is configured)" };
     const want = sideName(e.side), mine = `${e.market}:${e.side}`, ladder = this.o.safetyLadderBps ?? LADDER; let probs: string[] = [], wait: string | null = null;
+    const flats = [...T.values()].filter((p) => !this.o.takeoverSides?.get(p.key) && this.legSide(p) === SIDE.FLAT).length;
     for (let i = Math.min((this.refused.get(legKey(e)) ?? 0) + (this.lagSlots >= LeanLiquidator.OLD_READ_SLOTS ? 1 : 0), ladder.length - 1); i >= 0; i--) {
-      let best: { pfl: PflState; plan: TakeoverSlicePlan; score: number } | null = null; probs = []; wait = null;
+      let best: { pfl: PflState; plan: TakeoverSlicePlan; score: number; free: bigint } | null = null; probs = []; wait = null;
       for (const p of T.values()) {
         const role = this.o.takeoverSides?.get(p.key), b = pend.get(p.key), turn = this.turns.get(p.key);
         if (role && role !== want) { probs.push(`${short(p.key)}: a ${role} takeover portfolio`); continue; }
@@ -529,8 +530,8 @@ export class LeanLiquidator {
         if (!plan.feasible) { probs.push(`${short(p.key)}: ${plan.reason} — ${plan.detail}`); continue; }
         const shut = b !== undefined && b !== mine && !(b === HELD && hasLeg(p, e.market));
         if (shut || (turn !== undefined && turn !== mine)) { probs.push(`${short(p.key)}: ${shut ? "waits for the fate of our own transaction into it" : "kept for a leg on another market that waited for it"}`); if (wait === null || turn === mine) wait = p.key; continue; }
-        const held = this.legSide(p), score = (plan.full ? 0 : 10) + (role ? 0 : held === e.side ? 1 : held === SIDE.FLAT ? 2 : 3);
-        if (!best || score < best.score || (score === best.score && plan.rawClose > best.plan.rawClose)) best = { pfl: p, plan, score };
+        const held = this.legSide(p), free = takeoverFreeCapital(p), score = (plan.full ? 0 : 10) + (role ? 0 : held === e.side ? 1 : held === SIDE.FLAT ? (flats > 1 ? 1 : 2) : 3);
+        if (!best || score < best.score || (score === best.score && (plan.rawClose > best.plan.rawClose || (plan.rawClose === best.plan.rawClose && free > best.free)))) best = { pfl: p, plan, score, free };
       }
       if (best) return best;
     }

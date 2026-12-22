@@ -132,6 +132,10 @@ test("a leg that cannot use the portfolio, or is always refused, does not keep i
     const worst = Math.max(...[...w.doneWaits, ...w.waits.values()].filter((k) => !k.key.startsWith(yv.key)).map((k) => k.maxRunMs)) / 1000; assert.ok(xs.every((v) => w.at(v.key) !== null), kind); assert.ok(worst <= (kind === "too big" ? 5 : 9), `${kind}: longest wait of another leg ${worst}s`);
   }
 });
+test("a turn ends with the leg it was given to: the leg recovers while it waits, the others go on at once", async () => {
+  resetKeys(); const s = mkState([mkMarket(0), mkMarket(1)]), [x, y] = [...s.m.values()], P = taker(8_000_000_000_000n); openLeg(s, P, x, LONG, 1_000n); const [x1, x2] = [0, 1].map(() => shavedVictim(s, x, LONG, 1_000_000n)), yv = shavedVictim(s, y, LONG, 1_000_000n); add(s, x1, yv, P);
+  const w = W(s, [P], { sampleMs: 400, keeper: { discoverMs: 500 }, net: std({ land: () => 8 }) }); w.op(2_000, (q) => { q.p.get(yv.key)!.capital += 1_000_000_000_000n; add(q, x2); }); await w.run(20_000); assert.equal(w.at(yv.key), null); assert.ok(w.at(x2.key) !== null && w.at(x2.key)! <= 8, `the next leg on the held market: ${w.at(x2.key)}s`);
+});
 test("restart on a journal that does not say when a transaction was signed: it counts as lost for its portfolio 30 slots after the restart, never for its victim", async () => {
   resetKeys(); const [s, a, b] = fixtureMarkets(), v = fixtureVictim(a, LONG, 6), v2 = fixtureVictim(b, LONG), P = taker(); add(s, v, v2, P); const w = W(s, [P], { net: std({ land: (t) => (t.liq?.victim === v.key ? null : 2) }) });
   w.clk.at(w.clk.t0 + 2_000, () => { w.crash(); const f = path.join(w.dir!, "j.json"), j = JSON.parse(fs.readFileSync(f, "utf8")); for (const e of j.entries) delete e.atSlot; fs.writeFileSync(f, JSON.stringify(j)); w.start(); }); await w.run(55_000);

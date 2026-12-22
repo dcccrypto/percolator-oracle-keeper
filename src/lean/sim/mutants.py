@@ -81,6 +81,9 @@ M = [
     ('M67 bankrupt legs do not go first', 'Number(b.d.bankrupt) - Number(a.d.bankrupt) || ', ''),
     ('M68 the bytes are sent again in every tick', 'const RESEND_MS = 2_000;', 'const RESEND_MS = 0;'),
     ('M69 a failure that is not final is looked up in every tick', 'if (x.err) x.sentMs = t;', 'void x;'),
+    ('M73 takeovers pile up in one portfolio', '(plan.rawClose === best.plan.rawClose && free > best.free)', 'false'),
+    ('M74 the last flat untagged portfolio is used like the others', 'flats > 1 ? 1 : 2', '1'),
+    ('M75 untagged flat portfolios stay idle', 'flats > 1 ? 1 : 2', '2'),
     ('M70 an outage of our RPC layer backs a refresh off', 'isTransientInfraError(e) || isTransientRpcError(e)', 'isTransientInfraError(e)'),
 ]
 if len(sys.argv) > 2: M = [m for m in M if m[0].split()[0] in sys.argv[2:]]

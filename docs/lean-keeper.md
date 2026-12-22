@@ -108,12 +108,19 @@ corrects it for what it cannot show yet. The rules compare slots; none is a time
 1. A victim is left alone while a transaction of ours on it is open, or landed in a slot the read has not reached.
 2. A takeover portfolio is shown with our own credits added for every transaction its read has not reached.
 3. A transaction names every leg of its takeover portfolio, so while one is open the set of legs must not change: the portfolio takes only markets it already holds or,
-   if the open one gives it a new leg, only more of that market and side.
-4. A simulation can refuse a plan only from a bank at least as new as the plan. Without such a verdict (older bank, no answer) a **liquidation is sent and the program judges it**; a refresh waits.
+   if the open one gives it a new leg, only more of that market and side. A leg that waits only for this gets the portfolio next: nothing else enters it before. A
+   transaction that has not landed 30 slots after it was signed counts as lost for its portfolio (not for its victim, see 1); should it land after all, it may fail once.
+4. Only a bank at least as new as the plan can refuse a plan. An older bank, no answer in 1.5 s, or any error of a node or of our own RPC layer is no verdict: a
+   **liquidation is sent and the program judges it**; a refresh waits.
 
 An open transaction is settled only by the chain: confirmed; an error once it is **finalized**; or unlanded once its blockhash provably expired. Until then the same bytes are sent
 again every 2 s. There is no preflight: our own simulation replaces it. At most 4 liquidations are signed per tick, one per victim. A refused leg goes behind the others; after three
 refusals one such leg per tick is tried.
+
+Portfolio discovery never holds up a tick: a scan gets 1 s, then its result is used by a later read. If scans fail, the known portfolios are served as before and health says so.
+
+Among portfolios that can take a whole leg the one with the most free capital is used, so a pool shares what it takes over. An untagged pool keeps its last flat portfolio for
+the other side as long as another one can take the leg.
 
 A slice leaves 1 % of the takeover portfolio's equity unused, 5 % after a refusal or on a read known to be 4 or more slots old, 16 % after more. If nothing fits with that much room the
 smaller margin is used.
@@ -139,8 +146,9 @@ margin; then the keeper closes it in mode 0, the market's buffer pays what is mi
 | Health reason (code 1) | Meaning |
 |---|---|
 | `N at-risk leg(s) unserved` | no takeover portfolio can take them now; the log names the side and what to add |
-| `ALARM <leg> at risk for Ns: <why>` | any leg at risk for over 6 s, whatever the cause |
-| `ALARM the last read was N slots behind ...` | over 15 slots behind the newest bank any answer came from |
+| `ALARM <legs> at risk for Ns: <why>` | every leg at risk for over 6 s, by reason, whatever the cause; also while the ticks fail (code 2) |
+| `ALARM portfolio discovery failing for Ns` | known portfolios are served, a new one at risk is not seen |
+| `ALARM the last read was N slots behind ...` | over 15 slots behind the newest bank any answer came from in the last 20 to 40 s |
 | `ALARM reads stand still at slot S` | reads have not advanced for over 6 s |
 | `N signed tx(s) in flight > 75s` | fate unknown for longer than a blockhash lives |
 | `ALARM b of the last n liquidations failed on chain` | at least 6 and at least 40 % in 10 min |
