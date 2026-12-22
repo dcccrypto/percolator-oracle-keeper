@@ -41,6 +41,8 @@ export class FakeChain implements FastConn {
   delayMs: Record<string, number> = {};
   /** a node that does not show new accounts yet: these keys are invisible to reads and to gPA */
   hidden = new Set<string>();
+  /** listed by getProgramAccounts but not readable yet by getMultipleAccounts (two nodes / two slots behind a load balancer) */
+  hiddenRead = new Set<string>();
   constructor(public ids: Ids) { this.set(ids.cfg, ids.launcher, launcherCfgBytes(0n)); this.set(ids.cfg2, ids.launcher, launcherCfgBytes(0n)); }
   set(k: PublicKey, owner: PublicKey, data: Buffer) { this.accts.set(k.toBase58(), { owner, data }); }
   count(cfg: PublicKey = this.ids.cfg): bigint { return this.accts.get(cfg.toBase58())!.data.readBigUInt64LE(240); }
@@ -62,7 +64,7 @@ export class FakeChain implements FastConn {
     if (this.fail && this.fail.n > 0 && (!this.fail.method || this.fail.method === method)) { this.fail.n--; throw Object.assign(new Error(`${this.fail.status ?? 429} Too Many Requests`), { status: this.fail.status ?? 429 }); }
   }
   private info(a: Acct, slice?: { offset: number; length: number }): AccountInfo<Buffer> { return { executable: false, lamports: 1, owner: a.owner, rentEpoch: 0, data: slice ? a.data.subarray(slice.offset, slice.offset + slice.length) : a.data }; }
-  async getMultipleAccountsInfo(keys: PublicKey[]) { await this.gate("getMultipleAccounts"); return keys.map((k) => { const a = this.accts.get(k.toBase58()); return a && !this.hidden.has(k.toBase58()) ? this.info(a) : null; }); }
+  async getMultipleAccountsInfo(keys: PublicKey[]) { await this.gate("getMultipleAccounts"); return keys.map((k) => { const a = this.accts.get(k.toBase58()); return a && !this.hidden.has(k.toBase58()) && !this.hiddenRead.has(k.toBase58()) ? this.info(a) : null; }); }
   async getSlot() { await this.gate("getSlot"); return this.slot; }
   async getProgramAccounts(program: PublicKey, config: { dataSlice?: { offset: number; length: number }; filters?: ({ dataSize: number } | { memcmp: { offset: number; bytes: string } })[] }) {
     await this.gate("getProgramAccounts");

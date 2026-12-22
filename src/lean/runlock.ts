@@ -18,10 +18,21 @@ export async function withDirLock<T>(lockDir: string, fn: () => T | Promise<T>, 
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       let age = 0, holder = NaN;
       try { age = Date.now() - fs.statSync(lockDir).mtimeMs; holder = Number(fs.readFileSync(path.join(lockDir, "pid"), "utf8").trim()); } catch { /* released or not yet written */ }
-      // dead holder (pid known and gone) or a lock nobody has refreshed for staleMs: take it over by renaming it away first, so only ONE waiter breaks it
+      // dead holder (pid known and gone) or a lock nobody has refreshed for staleMs: break it. Breaking is itself exclusive (a `.break` mutex) and re-checks, under that mutex, that the lock
+      // is STILL the stale one that was judged: a waiter that lost the race finds a fresh live lock (or none) and does not touch it.
       if (age > staleMs || (Number.isFinite(holder) && holder !== process.pid && !alive(holder) && age > 1_000)) {
-        const tomb = `${lockDir}.stale.${process.pid}.${Date.now()}`;
-        try { fs.renameSync(lockDir, tomb); fs.rmSync(tomb, { recursive: true, force: true }); } catch { /* another waiter won */ }
+        const brk = `${lockDir}.break`;
+        try { if (Date.now() - fs.statSync(brk).mtimeMs > staleMs) fs.rmSync(brk, { recursive: true, force: true }); } catch { /* none */ }
+        let got = false; try { fs.mkdirSync(brk); got = true; } catch { /* another waiter is breaking */ }
+        if (got) {
+          try {
+            let age2 = 0, holder2 = NaN, exists = true;
+            try { age2 = Date.now() - fs.statSync(lockDir).mtimeMs; holder2 = Number(fs.readFileSync(path.join(lockDir, "pid"), "utf8").trim()); } catch { exists = false; }
+            const stillStale = exists && (age2 > staleMs || (Number.isFinite(holder2) && holder2 !== process.pid && !alive(holder2) && age2 > 1_000)) && (!Number.isFinite(holder) || holder2 === holder || age2 > staleMs);
+            if (stillStale) fs.rmSync(lockDir, { recursive: true, force: true });
+          } finally { fs.rmSync(brk, { recursive: true, force: true }); }
+        } else await sleep(25);
+        if (Date.now() > until) throw new Error(`run lock ${path.basename(lockDir)} could not be taken over (stale, pid ${Number.isFinite(holder) ? holder : "?"})`);
         continue;
       }
       if (Date.now() > until) throw new Error(`run lock ${path.basename(lockDir)} is held (pid ${Number.isFinite(holder) ? holder : "?"}, ${Math.round(age)} ms)`);

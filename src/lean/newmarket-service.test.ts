@@ -33,13 +33,14 @@ const ENV = (url: string) => ({ PATH: process.env.PATH ?? "", HOME: process.env.
 /** a `node` shim: the keeper stub for src/lean-keeper.ts, the real node for everything else (tsx, the fast path) */
 function nodeShim(): string {
   const bin = path.join(tmp(), "bin"); fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, "node"), `#!/bin/sh\ncase "$*" in *lean-keeper.ts*) echo "keeper stub $*"; exec sleep 600;; esac\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "node"), `#!/bin/sh\ncase "$*" in *lean-keeper.ts*) echo "keeper stub reload=$LEAN_RELOAD_MS $*"; exec sleep 600;; esac\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
   return bin;
 }
 
-async function withService<T>(chain: FakeChain, o: { env?: Record<string, string>; fast?: boolean }, f: (ctx: { run: string; svc: string; log: () => string }) => Promise<T>): Promise<T> {
+async function withService<T>(chain: FakeChain, o: { env?: Record<string, string>; fast?: boolean; seed?: (run: string) => void }, f: (ctx: { run: string; svc: string; log: () => string }) => Promise<T>): Promise<T> {
   const srv = await rpc(chain), dir = tmp(), svc = path.join(dir, "svc"), bin = nodeShim();
   const keypair = path.join(dir, "k.json"); fs.writeFileSync(keypair, "[]");
+  if (o.seed) { fs.mkdirSync(path.join(svc, "run"), { recursive: true }); o.seed(path.join(svc, "run")); }
   let out = "";
   const p: ChildProcess = spawn("bash", [path.join(ROOT, "scripts/lean-service.sh")], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"],
     env: { ...ENV(srv.url), PATH: `${bin}:${process.env.PATH}`, LEAN_STACK_MANIFEST: manifestFile(chain, dir), LEAN_KEYPAIR: keypair, SVC_DIR: svc, DISCOVER_SECS: "120", LEAN_FASTPATH_MS: "300", LEAN_DISCOVER_MAX: "40", ...(o.fast === false ? { LEAN_FASTPATH: "0" } : {}), ...o.env } });
@@ -92,3 +93,27 @@ test("SERVICE: the fast path is restarted when it dies, and a market launched wh
   });
 });
 
+
+test("SERVICE: the first market of an EMPTY stack (no keeper running yet) is served by the fast path: relay.json AND a started relay keeper within ~15 s", { timeout: 90_000 }, async () => {
+  const chain = new FakeChain(newIds());   // no market at all: the first pass finds nothing to serve, no keeper is started
+  await withService(chain, {}, async ({ run, svc, log }) => {
+    assert.ok(await until(() => fs.existsSync(path.join(run, "last-discover-ok-ts")) && fs.existsSync(path.join(run, "relay.json")), 30_000), log());
+    assert.equal(served(run).length, 0); assert.equal(fs.existsSync(path.join(svc, "logs/keeper-relay.log")), false, "no keeper while nothing is served");
+    const m = chain.launch({ verified: 2 });
+    assert.ok(await until(() => served(run).includes(m.market.toBase58()), 15_000, 50), `fast path admits it\n${log()}`);
+    assert.ok(await until(() => { try { return /keeper stub/.test(fs.readFileSync(path.join(svc, "logs/keeper-relay.log"), "utf8")); } catch { return false; } }, 15_000), `the relay keeper is started on the current files, not after the next pass\n${log()}`);
+  });
+});
+
+test("SERVICE: LEAN_FASTPATH=0 leaves nothing of the fast path behind (stale health file and fast.json removed) and keeps the old 5 s keeper reload; enabled it is 2 s", { timeout: 90_000 }, async () => {
+  for (const fast of [false, true]) {
+    const chain = new FakeChain(newIds()); const first = chain.launch({ verified: 2 });
+    await withService(chain, { fast, seed: (run) => { fs.writeFileSync(path.join(run, "fastpath-health.json"), "{}"); fs.writeFileSync(path.join(run, "fast.json"), JSON.stringify({ markets: [{ name: "relay-x", symbol: "X", cfg: "c", market: "x", atMs: Date.now() }] })); fs.writeFileSync(path.join(run, "fast-state.json"), "{}"); } }, async ({ run, svc, log }) => {
+      assert.ok(await until(() => served(run).includes(first.market.toBase58()), 30_000), log());
+      assert.ok(await until(() => { try { return /keeper stub/.test(fs.readFileSync(path.join(svc, "logs/keeper-relay.log"), "utf8")); } catch { return false; } }, 15_000), log());
+      const k = fs.readFileSync(path.join(svc, "logs/keeper-relay.log"), "utf8");
+      assert.match(k, new RegExp(`reload=${fast ? 2000 : 5000} `));
+      if (!fast) { assert.equal(fs.existsSync(path.join(run, "fastpath-health.json")), false); assert.equal(fs.existsSync(path.join(run, "fast.json")), false); assert.ok(!served(run).includes("x")); }
+    });
+  }
+});

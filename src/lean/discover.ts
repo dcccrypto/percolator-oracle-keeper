@@ -98,7 +98,8 @@ export interface FastEntry extends RelayEntry { atMs: number; recordLaunchSlot?:
 export function mergeFastEntries(served: readonly RelayEntry[], fast: readonly FastEntry[], o: { nowMs: number; keepMs: number; excluded: ReadonlySet<string>; /** the served cap: fast entries only fill the room the pass left (the pass's own ranking is never exceeded) */ max?: number }): RelayEntry[] {
   const by = new Map(served.map((e) => [e.market, e] as const));
   let room = o.max === undefined ? Infinity : Math.max(0, o.max - served.length);
-  for (const f of [...fast].sort((a, b) => b.atMs - a.atMs)) {   // newest first
+  const valid = fast.filter((f) => !!f && typeof f.market === "string" && typeof f.atMs === "number" && Number.isFinite(f.atMs));   // fast.json is a file: never trust its shape
+  for (const f of [...valid].sort((a, b) => b.atMs - a.atMs)) {   // newest first
     if (room <= 0) break;
     if (by.has(f.market) || o.excluded.has(f.market) || o.nowMs - f.atMs > o.keepMs || f.atMs > o.nowMs + 60_000) continue;
     by.set(f.market, { name: f.name, symbol: f.symbol, cfg: f.cfg, market: f.market }); room--;

@@ -71,3 +71,18 @@ test("full pass equivalence: with no fast.json the pass writes exactly the entri
   assert.deepEqual(got, { program: ids.relayProgram.toBase58(), markets: [relayEntry(a.market, a.relay)] }, "only the activated, canonical, owner-guarded market; b is not activated, c has a stranger guardian");
   void b; void c;
 });
+
+test("STICKY: a market the fast path admitted and Unverify then reset to verified 0 stays served after the next full pass", { timeout: 60_000 }, async () => {
+  const ids = newIds(), chain = new FakeChain(ids), srv = await rpc(chain), dir = tmp(), run = path.join(dir, "run"); fs.mkdirSync(run);
+  fs.writeFileSync(path.join(run, "relay.json"), JSON.stringify({ program: ids.relayProgram.toBase58(), markets: [] }));
+  try {
+    const m = chain.launch({ verified: 2 });
+    const fp = new FastPath({ conn: chain, outDir: run, log: () => {}, stack: { percolator: ids.percolator, relayProgram: ids.relayProgram, dex: ids.dex, launcher: ids.launcher, cfgs: [ids.cfg, ids.cfg2], protocolOwner: ids.owner.toBase58(), max: 40 } });
+    assert.deepEqual((await fp.tick()).admitted, [m.market.toBase58()]);
+    chain.activate(m.record, 0);      // Unverify: the pass has NEVER seen this record verified
+    const child = spawn(process.execPath, ["--import", "tsx/esm", "scripts/lean-discover.ts", "--stack", manifestFile(chain, dir), "--out", run], { cwd: ROOT, env: ENV(srv.url), stdio: ["ignore", "pipe", "pipe"] });
+    let so = ""; child.stdout!.on("data", (x) => (so += x)); child.stderr!.on("data", (x) => (so += x));
+    assert.equal(await new Promise<number | null>((res) => child.on("exit", (c) => res(c))), 0, so);
+    assert.deepEqual(served(run), [m.market.toBase58()], `sticky admission carried over from the fast path\n${so}`);
+  } finally { await srv.close(); }
+});

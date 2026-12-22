@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PublicKey } from "@solana/web3.js";
-import { FastPath } from "./fastpath.ts";
+import { FastPath, readAdmittedStrict } from "./fastpath.ts";
 import { mergeFastEntries, relayEntry, type FastEntry } from "./discover.ts";
 import { withDirLock } from "./runlock.ts";
 import { FakeChain, key, launcherCfgBytes, newIds } from "./fastpath-test-helpers.ts";
@@ -155,12 +155,6 @@ test("scale: an idle tick costs ONE read at 100 and at 1,000 served markets; one
   }
 });
 
-test("unverified-after-admission: a market the fast path admitted stays in admitted.json (sticky) so a later Unverify cannot drop it from the full pass", async () => {
-  const s = setup(), fp = s.mk(); const m = s.chain.launch({ verified: 2 }); await fp.tick();
-  s.chain.activate(m.record, 0);
-  assert.ok(rd<string[]>(s.dir, "admitted.json").includes(m.market.toBase58()));
-});
-
 test("mergeFastEntries: a fast entry the pass has not seen is kept while young; a pass that saw its market not Active drops it; old entries are the pass's call", () => {
   const A = relayEntry(key(), key()), F1 = relayEntry(key(), key()), F2 = relayEntry(key(), key()), F3 = relayEntry(key(), key());
   const fe = (e: typeof A, atMs: number): FastEntry => ({ ...e, atMs });
@@ -183,4 +177,51 @@ test("withDirLock: mutual exclusion across async sections, a stale lock is broke
   await assert.rejects(() => withDirLock(d, () => 1, { waitMs: 100, staleMs: 60_000 }), /is held/);
   fs.rmSync(d, { recursive: true });
   void PublicKey;
+});
+
+test("F1: a record that gPA lists but getMultipleAccounts cannot read yet does NOT move the cursor: the scan repeats and the market is admitted once it is readable", async () => {
+  let t = 1_000; const s = setup(), fp = s.mk({ now: () => t, rescanEveryMs: 1_000 });
+  const m = s.chain.launch({ verified: 2 }); s.chain.hiddenRead.add(m.record.toBase58());
+  for (let i = 0; i < 4; i++) { t += 1_000; assert.deepEqual((await fp.tick()).admitted, []); }
+  assert.deepEqual(served(s.dir), []);
+  s.chain.hiddenRead.delete(m.record.toBase58()); t += 1_000;
+  assert.deepEqual((await fp.tick()).admitted, [m.market.toBase58()], "the unread record was retried, not forgotten");
+  t += 5_000; s.chain.calls.length = 0; await fp.tick(); assert.equal(s.chain.reads(), 1, "and the cursor then moved: back to one read per idle tick");
+});
+
+test("F3: an unreadable admitted.json is never treated as empty: the fast path refuses (tick throws), relay.json and admitted.json are left as they were", async () => {
+  const s = setup(), fp = s.mk(); const m = s.chain.launch({ verified: 2 });
+  for (const bad of ["{not json", JSON.stringify({ a: 1 }), JSON.stringify([1, 2])]) {
+    fs.writeFileSync(path.join(s.dir, "admitted.json"), bad);
+    await assert.rejects(() => s.mk().tick(), /admitted\.json/);
+    assert.equal(fs.readFileSync(path.join(s.dir, "admitted.json"), "utf8"), bad); assert.deepEqual(served(s.dir), []);
+  }
+  assert.throws(() => readAdmittedStrict(s.dir), /not a list/);
+  fs.rmSync(path.join(s.dir, "admitted.json"));
+  assert.deepEqual((await fp.tick()).admitted, [m.market.toBase58()]);
+});
+
+test("F8: under un-activated spam the newest LAUNCH is evaluated first (maxPending bounds the work, discovery order does not decide)", async () => {
+  const s = setup(), fp = s.mk({ maxPending: 3 });
+  for (let i = 0; i < 6; i++) { s.chain.slot += 10; s.chain.launch({ verified: 0 }); }
+  s.chain.slot += 10; const real = s.chain.launch({ verified: 2 });   // the real launch is the newest, found in the same scan as the spam
+  assert.deepEqual((await fp.tick()).admitted, [real.market.toBase58()]);
+});
+
+test("F6: many waiters over one stale lock never hold it together", async () => {
+  for (let round = 0; round < 5; round++) {
+    const d = path.join(tmp(), "x.lock"); fs.mkdirSync(d); fs.writeFileSync(path.join(d, "pid"), "999999"); const old = new Date(Date.now() - 120_000); fs.utimesSync(d, old, old);
+    let inside = 0, max = 0, done = 0;
+    await Promise.all(Array.from({ length: 12 }, () => withDirLock(d, async () => { inside++; max = Math.max(max, inside); await new Promise((r) => setTimeout(r, 5)); inside--; done++; }, { staleMs: 1_000 })));
+    assert.equal(max, 1, `round ${round}`); assert.equal(done, 12);
+  }
+});
+
+test("a launcher cfg that does not parse is logged (ALARM) instead of silently never watched; fast.json entries of the wrong shape are ignored by the merge", async () => {
+  const s = setup(), fp = s.mk(); s.chain.accts.get(s.ids.cfg2.toBase58())!.data = Buffer.alloc(10);
+  s.chain.launch({ verified: 2 }); await fp.tick();
+  assert.match(s.logs.join("\n"), /ALARM FASTPATH launcher cfg .* does not parse/);
+  const A = relayEntry(key(), key());
+  const out = mergeFastEntries([A], [{ ...relayEntry(key(), key()), atMs: NaN } as FastEntry, { market: 5 } as never, null as never], { nowMs: 5_000, keepMs: 900_000, excluded: new Set() });
+  assert.deepEqual(out.map((e) => e.market), [A.market]);
 });

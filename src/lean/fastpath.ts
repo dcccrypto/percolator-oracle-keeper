@@ -47,11 +47,20 @@ export interface FastOpts {
   /** fast.json entries are kept this long for the full pass to merge (default 15 min) */
   keepMs?: number;
 }
-interface State { v: 1; counts: Record<string, string>; known: string[]; pending: Record<string, { since: number }> }
+interface State { v: 1; counts: Record<string, string>; known: string[]; pending: Record<string, { since: number; launchSlot?: string }> }
 export interface TickResult { admitted: string[]; scanned: boolean; pending: number; reads: number; skippedAtCap: string[] }
 
 const B58 = (k: PublicKey) => k.toBase58();
 const readJson = <T>(f: string): T | null => { try { return JSON.parse(fs.readFileSync(f, "utf8")) as T; } catch { return null; } };
+/** admitted.json: absent = []; present but not a list of market keys = THROW (the full pass refuses too: reading it as empty would drop every sticky admission when it is rewritten) */
+export function readAdmittedStrict(dir: string): string[] {
+  const f = path.join(dir, "admitted.json");
+  if (!fs.existsSync(f)) return [];
+  let a: unknown;
+  try { a = JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { throw new Error(`admitted.json is unreadable (${String((e as Error).message).slice(0, 80)}): refusing to continue without it`); }
+  if (!Array.isArray(a) || !a.every((x) => typeof x === "string")) throw new Error("admitted.json is not a list of market keys: refusing to continue without it");
+  return a;
+}
 const chunks = <T>(a: readonly T[], n: number): T[][] => { const o: T[][] = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
 
 export class FastPath {
@@ -77,7 +86,7 @@ export class FastPath {
     // 1. the level: one read of the canonical cfgs
     const cfgInfos = await this.rpc(() => conn.getMultipleAccountsInfo(stack.cfgs, "confirmed"));
     const counts: Record<string, bigint> = {};
-    stack.cfgs.forEach((k, i) => { const a = cfgInfos[i]; if (!a || !a.owner.equals(stack.launcher)) return; try { counts[B58(k)] = parseLauncherCfg(Buffer.from(a.data)).marketCount; } catch { /* not a cfg */ } });
+    stack.cfgs.forEach((k, i) => { const a = cfgInfos[i]; if (!a || !a.owner.equals(stack.launcher)) return; try { counts[B58(k)] = parseLauncherCfg(Buffer.from(a.data)).marketCount; } catch { if (!this.alarmed.has(`cfg:${B58(k)}`)) { this.alarmed.add(`cfg:${B58(k)}`); this.log(`ALARM FASTPATH launcher cfg ${B58(k).slice(0, 8)} (${a.data.length} B) does not parse: it is NOT watched; new markets of that cfg wait for the full pass`); } } });
     const behind = stack.cfgs.map(B58).filter((k) => counts[k] !== undefined && (this.st.counts[k] === undefined || BigInt(this.st.counts[k]) !== counts[k]));
     // 2. new records: scan when a cfg's count is ahead of the cursor (first sight at once; a scan that came up short is repeated every rescanEveryMs)
     if (behind.length && (this.dirtySince === null || t - this.lastScanMs >= this.o.rescanEveryMs)) {
@@ -86,14 +95,17 @@ export class FastPath {
       const served = new Set((readJson<{ markets: RelayEntry[] }>(path.join(this.o.outDir, "relay.json"))?.markets ?? []).map((m) => m.market));
       let complete = true;
       for (const cfgK of behind) {
+        let cfgComplete = true;
         const keys = (await this.rpc(() => conn.getProgramAccounts(stack.launcher, { commitment: "confirmed", dataSlice: { offset: 0, length: 0 }, filters: [{ memcmp: { offset: 8, bytes: cfgK } }] }))).map((a) => a.pubkey);
         const fresh = keys.filter((k) => !this.knownSet().has(B58(k)) && !(B58(k) in this.st.pending));
         for (const part of chunks(fresh, 100)) {
           const infos = await this.rpc(() => conn.getMultipleAccountsInfo(part, "confirmed"));
-          part.forEach((k, i) => { if (!this.classify(k, infos[i], t, BigInt(slot), served)) complete = false; });
+          part.forEach((k, i) => { if (!this.classify(k, infos[i], t, BigInt(slot), served)) cfgComplete = false; });
         }
-        // the count says how many launches this cfg has seen: if the node showed fewer records than that (a lagging node), do not move the cursor; retry soon.
-        if (BigInt(keys.length) < counts[cfgK]) complete = false; else this.st.counts[cfgK] = counts[cfgK].toString();
+        // the count says how many launches this cfg has seen. The cursor moves ONLY when the node showed at least that many records AND every new one was read and classified: a record that was
+        // listed but not readable yet (gPA / gMA on different nodes or slots) stays "behind" and the scan is repeated (rescanEveryMs) until it is read.
+        if (BigInt(keys.length) < counts[cfgK]) cfgComplete = false;
+        if (cfgComplete) this.st.counts[cfgK] = counts[cfgK].toString(); else complete = false;
       }
       if (complete) this.dirtySince = null;
       else if (this.dirtySince === null) this.dirtySince = t;
@@ -128,7 +140,7 @@ export class FastPath {
       // already served, or an un-activated launch older than the watch window: the full pass owns it
       const ttlSlots = BigInt(Math.ceil(this.o.pendingTtlMs / 400));
       if (served.has(B58(r.market)) || (r.verified === 0 && slot > r.launchSlot + ttlSlots)) { this.addKnown(k); return true; }
-      this.st.pending[k] = { since: t };
+      this.st.pending[k] = { since: t, launchSlot: r.launchSlot.toString() };
     } catch { this.addKnown(k); }
     return true;
   }
@@ -136,10 +148,11 @@ export class FastPath {
   private async evaluatePending(t: number): Promise<Array<{ entry: RelayEntry; record: string; launchSlot: bigint }>> {
     const { conn, stack } = this.o;
     for (const [k, v] of Object.entries(this.st.pending)) if (t - v.since > this.o.pendingTtlMs) { delete this.st.pending[k]; this.addKnown(k); this.log(`FASTPATH record ${k.slice(0, 8)} not activated within ${Math.round(this.o.pendingTtlMs / 60000)} min: left to the full pass`); }
-    // newest first (a stranger's old un-activated spam must not starve a fresh launch)
-    const keys = Object.keys(this.st.pending).sort((a, b) => this.st.pending[b].since - this.st.pending[a].since).slice(0, this.o.maxPending);
+    // newest LAUNCH first (a stranger's un-activated spam found in the same scan must not starve a fresh launch: a record's launchSlot is set by the Launcher, discovery time is not)
+    const ls = (k: string) => { try { return BigInt(this.st.pending[k].launchSlot ?? "0"); } catch { return 0n; } };
+    const keys = Object.keys(this.st.pending).sort((a, b) => (ls(b) > ls(a) ? 1 : ls(b) < ls(a) ? -1 : this.st.pending[b].since - this.st.pending[a].since)).slice(0, this.o.maxPending);
     if (!keys.length) return [];
-    const admittedBefore = new Set(readJson<string[]>(path.join(this.o.outDir, "admitted.json")) ?? []);
+    const admittedBefore = new Set(readAdmittedStrict(this.o.outDir));
     const recInfos: (AccountInfo<Buffer> | null)[] = [];
     for (const part of chunks(keys, 100)) recInfos.push(...(await this.rpc(() => conn.getMultipleAccountsInfo(part.map((k) => new PublicKey(k)), "confirmed"))));
     type Cand = { k: string; rec: ReturnType<typeof parseMarketRecord>; relayKey: PublicKey };
@@ -192,7 +205,7 @@ export class FastPath {
       }
       if (!added.length) { if (admit.length) putJson(path.join(dir, "fast.json"), { markets: fast }); return; }
       // sticky admission (the full pass reads admitted.json): a market Unverify resets before the pass ever saw it verified must stay served
-      const prevAdm = readJson<string[]>(path.join(dir, "admitted.json")) ?? [];
+      const prevAdm = readAdmittedStrict(dir);
       putJson(path.join(dir, "admitted.json"), [...new Set([...prevAdm, ...added])].sort());
       putJson(path.join(dir, "fast.json"), { markets: fast });
       putJson(relayFile, { program: cur.program, markets: [...have.values()].sort((a, b) => (a.market < b.market ? -1 : a.market > b.market ? 1 : 0)) });
