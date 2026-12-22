@@ -228,3 +228,18 @@ test("config: LEAN_RC_FILE names the RC program and cfgs; role rc needs it", () 
 import * as fs from "node:fs"; import * as path from "node:path"; import { fileURLToPath } from "node:url";
 function require_fix() { return fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "__fixtures__/local-opened.json"), "utf8"); }
 void RCPDA; void RXL; void RXS; void LP; void DEX;
+
+test("rc / liquidation health: a slow running tick is code 1, a stalled loop code 2, 3 errors code 2 (same rule as the relay)", async () => {
+  const { LeanLiquidator } = await import("./liquidation.ts");
+  for (const [label, proto, lead] of [["rc", RiskControllerKeeper.prototype, /rc tick slow: running 8\ds, last completed 9\ds ago/], ["crank", LeanLiquidator.prototype, /crank tick slow: running 8\ds, last completed 9\ds ago/]] as const) {
+    let t = 10_000_000;
+    const k: any = Object.create(proto);
+    Object.assign(k, { stats: { lastOkMs: t - 90_000, consecutiveErrors: 0, held: 0, unserved: 0 }, alarms: new Map(), staleAlarms: new Map(), backoff: new Map(), now: () => t, tickStartMs: t - 85_000 });
+    let h = k.health(6000);
+    assert.equal(h.code, 1, label); assert.match(h.reasons[0], lead, label); assert.doesNotMatch(h.reasons[0], /failing/, label);
+    k.tickStartMs = t - 400_000; h = k.health(6000); assert.equal(h.code, 2, label); assert.match(h.reasons[0], /no tick completed for/, label);
+    k.tickStartMs = null; h = k.health(6000); assert.equal(h.code, 2, label);
+    k.stats.lastOkMs = t; k.stats.consecutiveErrors = 3; h = k.health(6000); assert.equal(h.code, 2, label); assert.match(h.reasons[0], /failing \(3 in a row\)/, label);
+    k.stats.consecutiveErrors = 0; k.stats.held = 1; h = k.health(6000); assert.equal(h.code, label === "crank" ? 1 : 0, label);
+  }
+});
