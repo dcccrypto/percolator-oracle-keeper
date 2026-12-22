@@ -12,6 +12,7 @@ import { maskPythSecrets } from "./lean/vendor/percolator-cli/lean/pyth.js";
 import type { PusherFeed } from "./lean/pyth-pusher.ts";
 import { PusherService } from "./lean/pusher-service.ts";
 import { leanLiveDecision } from "./lean/live-switch.ts";
+import { txDefaults } from "./lean/tx.ts";
 
 /** maskPythSecrets plus the literal Hermes key and any api-key / key= in a URL path */
 const mask = (x: unknown): string => { let t = maskPythSecrets(String(x)).replace(/(https?:\/\/[^\s"')]*?)\/[A-Za-z0-9_-]{24,}/g, "$1/***"); if (literalKey.length >= 8) t = t.split(literalKey).join("***"); return t; };
@@ -45,6 +46,8 @@ async function main() {
   if (hermesKey && /\s/.test(hermesKey)) throw new Error("the Hermes key contains whitespace (refusing to run; nothing is printed)");
   literalKey = hermesKey ?? "";
   if (env.HERMES_URL && !/^https:\/\//.test(env.HERMES_URL)) throw new Error("HERMES_URL must be https");
+  // confirm-poll pacing: the 400 ms txDefaults polls getSignatureStatuses ~2.5/s per send; shared free RPC budgets need ~1.5 s (same knob as lean-keeper)
+  { const p = Number(env.LEAN_CONFIRM_POLL_MS ?? 1_500); if (!Number.isFinite(p) || p < 100) throw new Error("LEAN_CONFIRM_POLL_MS must be a number >= 100"); txDefaults.pollMs = p; }
   const every = Number(env.PUSH_EVERY_MS ?? 20_000), hf = env.PUSH_HEALTH_FILE?.trim();
   log(`pyth pusher: devnet, payer ${payer.publicKey.toBase58()}, feeds ${names.join(",")}, every ${every} ms, ${urls.length} rpc endpoint(s)`);
   const svc = new PusherService({ payer, feeds, dry, urls, ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log, mask, genesisOk }, conn);
