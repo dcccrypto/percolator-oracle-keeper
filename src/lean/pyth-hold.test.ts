@@ -71,3 +71,23 @@ test("the keeper's price loop builds the hold-aware pusher, not the vendored one
   assert.match(src, /new HoldAwarePythAdapterPusher\(/);
   assert.doesNotMatch(src, /new PythAdapterPusher\(/);
 });
+
+test("the placeholder is not visible to a second push on the same pusher, before or after a hold, even while the hold is still awaiting", async () => {
+  const p = build(HoldAwarePythAdapterPusher as never, { priceE6: 100_000_000_000n, ageSec: 5 }, () => null as never);
+  const m = mkt(99_990_000_000n);
+  const [h, n1] = await Promise.allSettled([push(p, m, hold(100_000_000_000n)), push(p, m)]);   // started together
+  assert.equal(h.status, "fulfilled");
+  assert.equal(n1.status, "rejected");
+  assert.match(String((n1 as PromiseRejectedResult).reason), /REFUSING to push: no cross-checked Pyth update/);
+  await assert.rejects(push(p, m), /REFUSING to push: no cross-checked Pyth update/);           // and after it
+});
+
+test("a hold on a pusher whose adapter cfg is not loaded yet loads it first and still leaves no placeholder behind", async () => {
+  const p = build(HoldAwarePythAdapterPusher as never, { priceE6: 100_000_000_000n, ageSec: 5 }, () => null as never);
+  const cfg = p.cfg!; p.cfg = null; let inits = 0;
+  p.init = async () => { inits++; p.cfg = cfg; return cfg; };
+  const [h, n1] = await Promise.allSettled([push(p, mkt(99_990_000_000n), hold(100_000_000_000n)), push(p, mkt(99_990_000_000n))]);
+  assert.equal(h.status, "fulfilled");
+  assert.equal(n1.status, "rejected");
+  assert.ok(inits >= 1);
+});

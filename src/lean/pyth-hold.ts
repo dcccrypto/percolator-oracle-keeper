@@ -34,9 +34,17 @@ export class HoldAwarePythAdapterPusher extends PythAdapterPusher {
     this.gate = gate;
   }
 
+  /**
+   * The placeholder is visible only inside the synchronous part of the vendored push(): that is where it reads `source.latest()`,
+   * once, before its first await (when the adapter cfg is already loaded, which is made sure of first). The gate is closed again
+   * before this method yields, so a second push on the same pusher can never see it, whatever it is awaiting.
+   */
   override async push(a: PushArgs) {
     if (!a.hold) return super.push(a);
+    if (this.cfg === null) await this.init();
     this.gate.price = a.hold.price;
-    try { return await super.push(a); } finally { this.gate.price = null; }
+    let p: ReturnType<PythAdapterPusher["push"]>;
+    try { p = super.push(a); } finally { this.gate.price = null; }
+    return p;
   }
 }
