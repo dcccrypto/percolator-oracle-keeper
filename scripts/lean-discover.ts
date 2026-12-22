@@ -2,7 +2,7 @@
  * lean-discover.ts — which markets of a Lean stack should the persistent keeper serve right now?
  *
  *   tsx scripts/lean-discover.ts --stack <public stack manifest json> --out <dir>
- *   env: LEAN_RPC_URL (required), LEAN_RPC_FALLBACKS (comma list), LEAN_DISCOVER_RECENT_DAYS (default 3), LEAN_DISCOVER_MAX (default 25)
+ *   env: LEAN_RPC_URL (required), LEAN_RPC_FALLBACKS (comma list), LEAN_DISCOVER_RECENT_DAYS (default 3), LEAN_DISCOVER_MAX (default 40)
  *
  * Writes <dir>/{manifest,relay,rc}.json in the formats `lean-keeper` reads (LEAN_MANIFEST, LEAN_RELAY_FILE, LEAN_RC_FILE) and prints one summary line.
  * Exit 0 = wrote files (or left them unchanged when the served set is the same); 3 = RPC trouble (files untouched); 2 = bad input.
