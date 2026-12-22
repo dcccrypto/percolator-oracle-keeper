@@ -16,7 +16,8 @@
  *   2. a takeover portfolio is shown with our own credits added for every transaction its read has not reached;
  *   3. a transaction names every leg of its takeover portfolio, so while one is open the set of legs must not change: the portfolio takes only markets it already holds or,
  *      if the open one gives it a new leg, only more of that market and side (then every open transaction stays valid, whichever lands first or not at all). Two bounds keep
- *      that from shutting a leg out: a leg that only waits for this gets the portfolio next (nothing else enters it until then), and an open transaction that has not landed
+ *      that from shutting a leg out: a leg that only waits for this gets the portfolio next (nothing else enters it until then; legs refused before share one such turn per
+ *      AGAIN_SLOTS, so that legs which always refuse cannot keep a market out), and an open transaction that has not landed
  *      within LOST_SLOTS counts as lost for its portfolio (never for its victim, rule 1);
  *   4. only a bank at least as new as the plan can refuse a plan. No answer, an error of any node or of our own RPC layer, an answer that takes over SIM_MS or one from an
  *      older bank is no verdict: a liquidation is sent and the program judges it.
@@ -176,6 +177,8 @@ export class LeanLiquidator {
   static OLD_READ_SLOTS = 4;
   /** rule 3: an open transaction counts as lost for its takeover portfolio this many slots after it was signed (sim/calib.ts lost has the measurements) */
   static LOST_SLOTS = 30;
+  /** rule 3: all legs that were refused before get one turn together per this many slots */
+  static AGAIN_SLOTS = 10;
   /** rule 4: a simulation (all attempts together) is waited for this long: the plan ages meanwhile, and the signature must still have most of its blockhash's life left (sim/calib.ts sim) */
   static SIM_MS = 1_500;
   readonly stats: LiquidatorStats = {
@@ -210,6 +213,8 @@ export class LeanLiquidator {
   private readonly risk = new Map<string, { sinceMs: number; why: string; text: string }>();
   /** takeover portfolio -> the market and side it is kept for (rule 3): a leg there waits only for our own open transactions to end, so nothing else enters it first */
   private turns = new Map<string, string>();
+  /** the read in which a leg that was refused before last got a turn (a distance either way counts: one node may claim a slot far ahead) */
+  private againSlot = -Infinity;
   /** leg -> how often a liquidation of it was refused (simulation or chain) since it fell at risk */
   private readonly refused = new Map<string, number>();
   /** outcome of the liquidations settled lately (the failed-sends alarm) */
@@ -578,7 +583,7 @@ export class LeanLiquidator {
         const x = this.pick(e, pfl.get(e.portfolio)!, s, T, pend);
         if ("why" in x) {
           // rule 3: the portfolio this leg waits for is kept for it (one portfolio per market and side)
-          if (x.wait !== null) { queued = true; const mine = `${e.market}:${e.side}`, has = [...this.turns].find(([, v]) => v === mine)?.[0]; if (has === undefined && !this.turns.has(x.wait)) { this.turns.set(x.wait, mine); kept.add(x.wait); } else if (has === x.wait) kept.add(has); }
+          if (x.wait !== null) { queued = true; const mine = `${e.market}:${e.side}`, has = [...this.turns].find(([, v]) => v === mine)?.[0]; if (has === undefined && !this.turns.has(x.wait) && (!tries(e) || Math.abs(s.slot - this.againSlot) >= LeanLiquidator.AGAIN_SLOTS)) { this.turns.set(x.wait, mine); kept.add(x.wait); if (tries(e)) this.againSlot = s.slot; } else if (has === x.wait) kept.add(has); }
           why.set(k, x.why); this.stats.unserved++; this.sayOnce(`unserved:${k}`, `ALARM UNSERVED at-risk leg ${what}: ${x.why}; there is no mode-0 liquidation of a solvent leg`, 120_000, x.why.replace(/\d+/g, "#")); continue;
         }
         best = x;

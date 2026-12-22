@@ -58,7 +58,11 @@ M = [
     ('M48 one short scan forgets known legs', '&& !legs?.has(k)', ''),
     ('M42 a simulation OK from an older bank passes as current', 'unjudged: !v?.current', 'unjudged: !v'),
     # council round 1 of #576
-    ('M49 a leg shut out by our own transactions gets no turn', 'if (has === undefined && !this.turns.has(x.wait))', 'if (has === undefined && !this.turns.has(x.wait) && this.nonce < 0)'),
+    ('M49 a leg shut out by our own transactions gets no turn', 'if (has === undefined && !this.turns.has(x.wait) &&', 'if (has === undefined && !this.turns.has(x.wait) && this.nonce < 0 &&'),
+    ('M76 refused legs take turns as often as others', '(!tries(e) || Math.abs(s.slot - this.againSlot) >= LeanLiquidator.AGAIN_SLOTS)', '(this.againSlot <= Infinity)'),
+    ('M77 a leg refused once never gets a turn', '(!tries(e) || Math.abs(s.slot - this.againSlot) >= LeanLiquidator.AGAIN_SLOTS)', '!tries(e)'),
+    ('M78 refused legs get one turn, never another', 'if (tries(e)) this.againSlot = s.slot;', 'if (tries(e)) this.againSlot = NaN;'),
+    ('M79 one far slot ends the turns of refused legs', 'Math.abs(s.slot - this.againSlot)', '(s.slot - this.againSlot)'),
     ('M50 a turn is not respected', '(turn !== undefined && turn !== mine)', '(turn === "never")'),
     ('M51 a turn outlives the leg it was given to', 'if (!kept.has(k)) this.turns.delete(k);', 'void k;'),
     ('M52 an open transaction shuts its portfolio until its blockhash is dead', '>= LeanLiquidator.LOST_SLOTS) continue;', '>= 1e9) continue;'),

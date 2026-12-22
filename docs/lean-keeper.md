@@ -108,7 +108,8 @@ corrects it for what it cannot show yet. The rules compare slots; none is a time
 1. A victim is left alone while a transaction of ours on it is open, or landed in a slot the read has not reached.
 2. A takeover portfolio is shown with our own credits added for every transaction its read has not reached.
 3. A transaction names every leg of its takeover portfolio, so while one is open the set of legs must not change: the portfolio takes only markets it already holds or,
-   if the open one gives it a new leg, only more of that market and side. A leg that waits only for this gets the portfolio next: nothing else enters it before. A
+   if the open one gives it a new leg, only more of that market and side. A leg that waits only for this gets the portfolio next: nothing else enters it before
+   (legs that were refused before share one such turn per 10 slots, so legs that always refuse cannot shut a market out). A
    transaction that has not landed 30 slots after it was signed counts as lost for its portfolio (not for its victim, see 1); should it land after all, it may fail once.
 4. Only a bank at least as new as the plan can refuse a plan. An older bank, no answer in 1.5 s, or any error of a node or of our own RPC layer is no verdict: a
    **liquidation is sent and the program judges it**; a refresh waits.
