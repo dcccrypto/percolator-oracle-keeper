@@ -24,7 +24,7 @@ import {
   marketState, parseDex, planTakeoverSlice, planTick, portfolioDexFilters, portfolioLegFilters, portfolioState, refreshLeg, refreshLegProbe,
   type LegEval, type LiquidatorPolicy, type MktState, type PflState, type PlannedLiquidation, type PlannedRefresh, type TakeoverSlicePlan, type VaultAccounts,
 } from "./vendor/percolator-cli/lean/index.js";
-import { errLabel, isTransientInfraError, isTxInFlight, sendIxs, settleTx, simulateIxs, sleep, txDefaults, type SendOpts, type SignedTx } from "./tx.js";
+import { errLabel, isMinContextSlotError, isTransientInfraError, isTxInFlight, sendIxs, settleTx, simulateIxs, sleep, txDefaults, type SendOpts, type SignedTx } from "./tx.js";
 
 export interface LeanLiquidatorOptions {
   conn: Connection;
@@ -64,6 +64,8 @@ export interface LeanLiquidatorOptions {
    * a restarted keeper settles them before it signs anything new for the same leg. Unset = in memory only (a restart forgets them).
    */
   inflightFile?: string;
+  /** how long a read waits for a node that has reached the slot of this keeper's own last confirmed transaction (-32016 answers are retried every 120 ms) before the tick is skipped (default 1500 ms) */
+  behindWaitMs?: number;
   /**
    * how long ONE liquidation / refresh send is driven inside the tick before it is handed back in flight (default max(3 s, 3 confirm polls), never above txDefaults.budgetMs).
    * Short on purpose: an unconfirmed send keeps its signature and is settled on the next ticks, so a status outage costs each send this budget, not the whole tick.
@@ -81,6 +83,8 @@ export interface LiquidatorStats {
   /** signed transactions whose outcome is not established yet (each blocks its leg / refresh until it confirms, fails or provably expires) */
   inFlight: number;
   unserved: number; held: number; staleMarkets: number; lastOkMs: number | null; lastSlot: string | null;
+  /** ticks skipped because no node had reached our own last landed transaction (nothing planned, nothing signed); `behindStreak` = in a row now; `behindRetries` = -32016 answers waited out */
+  behindSkips: number; behindStreak: number; behindRetries: number;
 }
 
 export type LeanHealthCode = 0 | 1 | 2 | 3;
@@ -118,8 +122,10 @@ const short = (k: string) => `${k.slice(0, 6)}…`;
 export class LeanLiquidator {
   readonly stats: LiquidatorStats = {
     ticks: 0, tickErrors: 0, consecutiveErrors: 0, portfolios: 0, legs: 0, atRisk: 0, liquidations: { mode0: 0, mode1: 0, failed: 0 },
-    refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, simTransient: 0, inFlight: 0, unserved: 0, held: 0, staleMarkets: 0, lastOkMs: null, lastSlot: null,
+    refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, simTransient: 0, inFlight: 0, unserved: 0, held: 0, staleMarkets: 0, lastOkMs: null, lastSlot: null, behindSkips: 0, behindStreak: 0, behindRetries: 0,
   };
+  /** the highest slot a transaction of THIS keeper was confirmed in (a confirmed/finalized status `slot`, never a context slot): no read that a plan rests on, no simulation and no preflight runs on an older bank. Persisted in the restart journal. */
+  minSlot = 0;
   /** market symbol -> why the oracle is not fresh (empty while fresh); read by the orchestrator's health */
   readonly staleAlarms = new Map<string, string>();
   readonly policy: LiquidatorPolicy;
@@ -249,20 +255,41 @@ export class LeanLiquidator {
     if (this.known.size !== before) this.log(`discovery (${how}): ${this.known.size} portfolio(s) with a leg slot on ${targets.map((t) => t.symbol).join("/")}`);
   }
 
-  private async getMany(keys: PublicKey[]): Promise<{ accts: ({ data: Buffer; owner: PublicKey; lamports: number } | null)[]; slot: bigint | null }> {
+  /** a transaction of ours was confirmed in `slot`: from now on nothing is planned on a read older than it */
+  private noteLanded(slot: number | undefined): void {
+    if (typeof slot !== "number" || !Number.isFinite(slot) || slot <= this.minSlot) return;
+    this.minSlot = slot; this.writeJournal();
+  }
+  private simFloor(snap: Snapshot): number { return Math.max(Number(snap.slot), this.minSlot); }
+
+  /** One batched read at or after `this.minSlot`. A node behind it answers -32016: retried every 120 ms for behindWaitMs, then `null` = behind (the tick is skipped). The slot is the lowest context slot of the batches. */
+  private async getMany(keys: PublicKey[]): Promise<{ accts: ({ data: Buffer; owner: PublicKey; lamports: number } | null)[]; slot: bigint | null } | null> {
     const out: ({ data: Buffer; owner: PublicKey; lamports: number } | null)[] = [];
+    const floor = this.minSlot, cfg = floor > 0 ? { commitment: "confirmed" as const, minContextSlot: floor } : "confirmed" as const, wait = this.o.behindWaitMs ?? 1_500, t0 = Date.now();
     let slot: bigint | null = null;
     for (let i = 0; i < keys.length; i += 100) {
-      const part = await this.o.conn.getMultipleAccountsInfoAndContext(keys.slice(i, i + 100), "confirmed");
-      if (slot === null) slot = BigInt(part.context.slot);
-      for (const a of part.value) out.push(a ? { data: Buffer.from(a.data), owner: a.owner, lamports: a.lamports } : null);
+      for (;;) {
+        try {
+          const part = await this.o.conn.getMultipleAccountsInfoAndContext(keys.slice(i, i + 100), cfg);
+          const cs = BigInt(part.context.slot);
+          if (slot === null || cs < slot) slot = cs;
+          for (const a of part.value) out.push(a ? { data: Buffer.from(a.data), owner: a.owner, lamports: a.lamports } : null);
+          break;
+        } catch (e) {
+          if (floor <= 0 || !isMinContextSlotError(e)) throw e;
+          if (Date.now() - t0 >= wait) return null;
+          this.stats.behindRetries++;
+          await sleep(120);
+        }
+      }
     }
     return { accts: out, slot };
   }
   private isPfl(a: { data: Buffer; owner: PublicKey } | null) { return !!a && a.owner.equals(this.o.percolator) && a.data.length === PORTFOLIO_SIZE && a.data.readUInt32LE(0) === MAGIC.PORTFOLIO; }
   private isMkt(a: { data: Buffer; owner: PublicKey } | null) { return !!a && a.owner.equals(this.o.percolator) && a.data.length === MARKET_SIZE && a.data.readUInt32LE(0) === MAGIC.MARKET; }
 
-  private async snapshot(): Promise<Snapshot> {
+  /** null = no node has reached this keeper's own last landed transaction yet (see getMany): the tick is skipped */
+  private async snapshot(): Promise<Snapshot | null> {
     const { conn, targets, dex } = this.o;
     let full = this.now() - this.lastDiscoverMs >= (this.o.discoverMs ?? 30_000);
     if (full) await this.discover();
@@ -271,7 +298,9 @@ export class LeanLiquidator {
     const keys = [...this.known.values()].filter((k) => full || this.activeKeys!.has(k.toBase58())), liq = this.o.takeoverPortfolios;
     const tkeys = targets.map((t) => t.key);
     // ONE call: portfolios, liquidator portfolios, payer, served markets (the slot is the call's context slot)
-    const { accts: all, slot: ctxSlot } = await this.getMany([...keys, ...liq, this.o.payer.publicKey, ...tkeys]);
+    const first = await this.getMany([...keys, ...liq, this.o.payer.publicKey, ...tkeys]);
+    if (!first) return null;
+    const { accts: all, slot: ctxSlot } = first;
     const accts = all.slice(0, keys.length + liq.length + 1), tacc = all.slice(keys.length + liq.length + 1);
     const slot = ctxSlot ?? BigInt(await conn.getSlot("confirmed"));
     const pfls: PflState[] = [], liqPfls: PflState[] = [];
@@ -286,7 +315,7 @@ export class LeanLiquidator {
     const hasServedLeg = (p: PflState) => p.legs.some((l) => l.side !== SIDE.FLAT && l.rawBasis > 0n && served.has(l.market));
     const extra = new Map<string, PublicKey>();
     for (const p of [...pfls.filter(hasServedLeg), ...liqPfls]) for (const l of p.legs) if (l.side !== SIDE.FLAT && !markets.has(l.market) && !extra.has(l.market)) extra.set(l.market, new PublicKey(l.market));
-    if (extra.size) { const ek = [...extra.values()], { accts: ea } = await this.getMany(ek); ek.forEach((k, i) => { if (this.isMkt(ea[i])) markets.set(k.toBase58(), marketState(k, ea[i]!.data)); }); }
+    if (extra.size) { const ek = [...extra.values()], more = await this.getMany(ek); if (!more) return null; const ea = more.accts; ek.forEach((k, i) => { if (this.isMkt(ea[i])) markets.set(k.toBase58(), marketState(k, ea[i]!.data)); }); }
     for (const t of targets) if (!markets.has(t.key.toBase58())) throw new Error(`market ${t.symbol} ${t.key.toBase58()} is not a Market account of the program`);
     if (full) this.activeKeys = new Set(pfls.filter(hasServedLeg).map((p) => p.key));
     return { targets, slot, pfls, markets, liqPfls, solLamports };
@@ -335,9 +364,6 @@ export class LeanLiquidator {
       const role = this.o.takeoverSides?.get(p.key);
       if (role) { if (role !== want) { probs.push(`${short(p.key)}: a ${role} takeover portfolio, this leg is ${want}`); continue; } }
       else { const held = this.legSide(p); rank = held === e.side ? 1 : held === SIDE.FLAT ? 2 : 3; }
-      // a slice signed into this portfolio on this market whose outcome is unknown counts as held: the plan below cannot see it in the snapshot
-      const pending = [...this.inflight.values()].find((f) => f.mode === 1 && f.liqPfl === p.key && f.market === e.market);
-      if (pending) { probs.push(`${short(p.key)}: a slice into it on ${this.sym(e.market)} is in flight (${pending.tx.sig}) — its outcome decides what room is left`); continue; }
       // the same side stacks onto a leg the portfolio already holds (planTakeoverSlice below checks the capital, the program credits the same slot); the OTHER side on this market is refused by the
       // program: the plan below sees that from the chain. A read that lags behind a slice that just landed may not show it: the send is then refused by the program (as on base) and retried
       eligible++;
@@ -374,13 +400,14 @@ export class LeanLiquidator {
     const plan = `LIQUIDATE mode ${mode} [${x.decision.reason}] ${what}${mode === 1 && slice && !slice.full ? ` [SLICE ${slice.rawClose} of ${e.rawBasis}]` : ""}`;
     const ixs = this.liquidationIxs(e, mode, liqPfl, reqQty);
     let sim: Awaited<ReturnType<typeof simulateIxs>>;
-    try { sim = await simulateIxs(conn, payer, ixs, cu + this.bump(), { retries: SIM_RETRIES }); } catch (err) {
+    try { sim = await simulateIxs(conn, payer, ixs, cu + this.bump(), { retries: SIM_RETRIES, minContextSlot: this.simFloor(snap), ...(this.o.behindWaitMs !== undefined ? { behindWaitMs: this.o.behindWaitMs } : {}) }); } catch (err) {
       // an error nothing here classifies (not a program failure, not a known infrastructure error): this leg backs off like any failed leg; the tick, the other legs and the refreshes go on
       this.fail(key, errLabel(err), mode === 1 ? 1_000 : 15_000, mode === 1 ? 8_000 : 600_000);
       this.stats.liquidations.failed++;
       this.log(`FAILED (simulation threw) ${plan}: ${errText(err).slice(0, 300)}`);
       return null;
     }
+    if (sim.behind) { this.stats.behindRetries++; this.sayOnce(`${key}:behind`, `BEHIND no node has reached slot ${this.simFloor(snap)} to simulate ${plan}: not signed, no backoff, planned again next tick`, 30_000); return "idle"; }
     if (sim.err && sim.transient) {
       this.failTransient(key, sim.err.slice(0, 120));
       this.log(`TRANSIENT (simulation) ${plan}: ${sim.err.slice(0, 200)}: not a program failure, retrying in ${TRANSIENT_RETRY_MS / 1000}s`);
@@ -394,7 +421,9 @@ export class LeanLiquidator {
     }
     if (!live) { this.log(`DRY would ${plan} (simulation OK)`); return null; }
     try {
-      const sig = await sendIxs(conn, payer, ixs, cu + this.bump(), [], { ...this.sendOpts(), onSigned: (tx) => this.recordSigned({ tx, keys: [key], kind: "liq", plan, mode, liqPfl: liqPfl ? liqPfl.key : null, market: e.market, sinceMs: this.now(), slice, checks: 0 }) });
+      let sent: SignedTx | null = null;
+      const sig = await sendIxs(conn, payer, ixs, cu + this.bump(), [], { ...this.sendOpts(), minContextSlot: this.simFloor(snap), onSigned: (tx) => { sent = tx; this.recordSigned({ tx, keys: [key], kind: "liq", plan, mode, liqPfl: liqPfl ? liqPfl.key : null, market: e.market, sinceMs: this.now(), slice, checks: 0 }); } });
+      this.noteLanded((sent as SignedTx | null)?.landedSlot); // the floor first: doneSigning writes the journal
       this.doneSigning([key]);
       this.landedLiq(key, mode, liqPfl ? liqPfl.key : null, e.market, slice, snap);
       this.log(`LIQUIDATED ${plan} | ${sig}`);
@@ -453,6 +482,7 @@ export class LeanLiquidator {
       }
       for (const k of f.keys) this.inflight.delete(k);
       if (out.state === "confirmed") {
+        this.noteLanded(f.tx.landedSlot);
         if (f.kind === "liq") { this.landedLiq(f.keys[0], f.mode, f.liqPfl, f.market, f.slice, null); this.log(`LIQUIDATED (settled late, after ${f.checks} check(s)) ${f.plan} | ${f.tx.sig}`); }
         else { this.stats.refreshTxs++; this.stats.refreshLegs += f.keys.length; for (const k of f.keys) this.backoff.delete(k); this.log(`REFRESHED (settled late) ${f.plan} | ${f.tx.sig}`); }
       } else if (out.state === "failed") {
@@ -479,7 +509,7 @@ export class LeanLiquidator {
   private writeJournal(): boolean {
     const file = this.o.inflightFile; if (!file) return true;
     const all = [...new Set([...this.inflight.values(), ...this.signing.values()])];
-    const body = JSON.stringify({ v: 1, payer: this.o.payer.publicKey.toBase58(), percolator: this.o.percolator.toBase58(),
+    const body = JSON.stringify({ v: 1, minSlot: this.minSlot, payer: this.o.payer.publicKey.toBase58(), percolator: this.o.percolator.toBase58(),
       entries: all.map((f) => ({ keys: f.keys, kind: f.kind, plan: f.plan, mode: f.mode, liqPfl: f.liqPfl, market: f.market, sinceMs: f.sinceMs, sig: f.tx.sig, raw: f.tx.raw.toString("base64"), blockhash: f.tx.blockhash, lastValid: f.tx.lastValid })) });
     try { const tmp = `${file}.tmp`; fs.writeFileSync(tmp, body, { mode: 0o600 }); fs.renameSync(tmp, file); this.journalError = null; return true; }
     catch (e) { this.journalError = errText(e).slice(0, 160); this.sayOnce("journal", `ALARM could not write the in-flight journal ${file}: ${this.journalError} (nothing new is sent until it can be written)`, 60_000); return false; }
@@ -492,6 +522,7 @@ export class LeanLiquidator {
     let j: any;
     try { j = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { this.log(`ALARM the in-flight journal ${file} is unreadable (${errText(e).slice(0, 120)}); starting without it`); return; }
     if (j?.v !== 1 || j.payer !== this.o.payer.publicKey.toBase58() || j.percolator !== this.o.percolator.toBase58() || !Array.isArray(j.entries)) { this.log(`in-flight journal ${file} is for another payer / program; ignored`); return; }
+    if (Number.isFinite(Number(j.minSlot)) && Number(j.minSlot) > this.minSlot) this.minSlot = Number(j.minSlot);
     let n = 0;
     for (const e of j.entries) {
       try {
@@ -510,7 +541,7 @@ export class LeanLiquidator {
   private async doRefreshes(list: PlannedRefresh[], snap: Snapshot): Promise<void> {
     const { conn, payer, percolator: P, dex, live } = this.o, cu = this.o.cuLimit ?? 400_000, batchN = this.o.refreshBatch ?? 4;
     // a simulation that THROWS (an error nothing classifies) is that batch's failure, never the tick's (r2 note 7): the same handling as a simulation error
-    const simulate = (ixs: TransactionInstruction[]) => simulateIxs(conn, payer, ixs, cu + this.bump(), { retries: SIM_RETRIES })
+    const simulate = (ixs: TransactionInstruction[]) => simulateIxs(conn, payer, ixs, cu + this.bump(), { retries: SIM_RETRIES, minContextSlot: this.simFloor(snap), ...(this.o.behindWaitMs !== undefined ? { behindWaitMs: this.o.behindWaitMs } : {}) })
       .catch((e): Awaited<ReturnType<typeof simulateIxs>> => ({ err: `simulation threw: ${errLabel(e)}`, logs: [], ...(isTransientInfraError(e) ? { transient: true } : {}) }));
     const byMkt = new Map<string, PlannedRefresh[]>();
     for (const r of list) { if (this.blocked(`ref:${r.eval.portfolio}:${r.eval.legIndex}`)) continue; (byMkt.get(r.eval.market) ?? byMkt.set(r.eval.market, []).get(r.eval.market)!).push(r); }
@@ -529,12 +560,15 @@ export class LeanLiquidator {
           batch = good; if (!batch.length) continue;
           sim = await simulate(build(batch));
         }
+        if (sim.behind) { this.stats.behindRetries++; this.sayOnce(`ref:${mk}:behind`, `BEHIND no node has reached slot ${this.simFloor(snap)} to simulate a REFRESH on ${this.sym(mk)}: not signed, no backoff`, 30_000); continue; }
         if (sim.err) { for (const r of batch) { if (sim.transient) this.failTransient(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, sim.err.slice(0, 120)); else this.fail(`ref:${r.eval.portfolio}:${r.eval.legIndex}`, sim.err.slice(0, 120)); } if (!sim.transient) this.stats.refreshFailed += batch.length; this.log(`FAILED (simulation) REFRESH ${desc(batch)}: ${sim.err.slice(0, 200)}`); continue; }
         if (!live) { this.log(`DRY would REFRESH ${desc(batch)} (simulation OK)`); continue; }
         if (this.tickInFlight) { this.sayOnce("refresh-deferred", `DEFERRED refreshes: a send of this tick could not be confirmed (outcome unknown, held in flight); the remaining refresh batches wait for the next tick`, 60_000); return; }
         try {
           const rkeys = batch.map((b) => `ref:${b.eval.portfolio}:${b.eval.legIndex}`);
-          const sig = await sendIxs(conn, payer, build(batch), cu + this.bump(), [], { ...this.sendOpts(), onSigned: (tx) => this.recordSigned({ tx, keys: rkeys, kind: "ref", plan: `REFRESH ${desc(batch)}`, mode: null, liqPfl: null, market: mk, sinceMs: this.now(), slice: null, checks: 0 }) });
+          let sentRef: SignedTx | null = null;
+          const sig = await sendIxs(conn, payer, build(batch), cu + this.bump(), [], { ...this.sendOpts(), minContextSlot: this.simFloor(snap), onSigned: (tx) => { sentRef = tx; this.recordSigned({ tx, keys: rkeys, kind: "ref", plan: `REFRESH ${desc(batch)}`, mode: null, liqPfl: null, market: mk, sinceMs: this.now(), slice: null, checks: 0 }); } });
+          this.noteLanded((sentRef as SignedTx | null)?.landedSlot);
           this.doneSigning(rkeys);
           this.stats.refreshTxs++; this.stats.refreshLegs += batch.length;
           for (const b of batch) this.backoff.delete(`ref:${b.eval.portfolio}:${b.eval.legIndex}`);
@@ -587,6 +621,8 @@ export class LeanLiquidator {
     this.tickInFlight = false;
     if (this.inflight.size) await this.settleInflight();
     const snap = await this.snapshot();
+    if (!snap) { this.stats.behindSkips++; this.stats.behindStreak++; this.sayOnce("behind", `BEHIND no node has reached slot ${this.minSlot}, the slot of our own last landed transaction: nothing is planned on an older read, tick skipped (${this.stats.behindStreak} in a row)`, 30_000); return; }
+    this.stats.behindStreak = 0;
     const curSlot = snap.slot + 1n;
     this.checkStale(snap);
     const evals: LegEval[] = [];
@@ -660,8 +696,9 @@ export class LeanLiquidator {
     if (t - s.lastOkMs > lim) {
       // no error, no completed tick: a tick that is still running (paced RPC, a refresh batch) and younger than 3x the limit is slow, not down
       if (this.tickStartMs !== null && t - this.tickStartMs <= 3 * lim) return { code: 1, reasons: [`crank tick slow: running ${Math.round((t - this.tickStartMs) / 1000)}s, last completed ${sinceOk}s ago`] };
-      return { code: 2, reasons: [`crank: no tick completed for ${sinceOk}s (${s.consecutiveErrors} errors in a row)`] };
+      return { code: 2, reasons: [`crank: no tick completed for ${sinceOk}s (${s.consecutiveErrors} errors in a row${s.behindStreak > 0 ? `; ${s.behindStreak} tick(s) skipped: no node has reached slot ${this.minSlot}, our own last landed transaction` : ""})`] };
     }
+    if (s.behindStreak > 0) reasons.push(`ALARM no node has reached slot ${this.minSlot} (our own last landed transaction): ${s.behindStreak} tick(s) skipped in a row, nothing planned on an older read`);
     if (s.unserved > 0) reasons.push(`${s.unserved} at-risk leg(s) unserved`);
     const blocked = [...this.backoff.values()].filter((b) => b.untilMs > t).length;
     if (blocked > 0) reasons.push(`${blocked} action(s) backing off`);

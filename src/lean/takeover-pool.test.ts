@@ -84,26 +84,31 @@ function drained(v: PflState, p: PflState = takeoverPfl()): PflState {
 
 type Snap = { targets: { symbol: string; key: PublicKey }[]; slot: bigint; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[]; solLamports: bigint | null };
 
-function fakeConn(o: { statusThrows?: boolean } = {}) { // `o` is read at call time: a test can flip o.statusThrows
+/** what the fake node answers and what it was asked (read at call time: a test flips `nodeSlot` to make the node catch up).
+ *  A request that carries a minContextSlot above `nodeSlot` is answered -32016, as the RPC contract says; `reads`/`sims`/`pushes` record the floor each call carried. */
+interface Ctl { statusThrows?: boolean; nodeSlot: number; landSlot?: number; simSlot?: number; reads: (number | undefined)[]; sims: (number | undefined)[]; pushes: (number | undefined)[] }
+const behindErr = () => Object.assign(new Error("failed to get info about account: Minimum context slot has not been reached"), { code: -32016 });
+const floorOf = (cfg: unknown): number | undefined => (cfg && typeof cfg === "object" ? (cfg as { minContextSlot?: number }).minContextSlot : undefined);
+function fakeConn(o: Ctl) {
   const byKey = new Map<string, Row>((BANK.accounts as Row[]).map((r) => [r.address, r]));
   const mk = (r: Row | undefined) => (r ? { data: Buffer.from(r.b64, "base64"), owner: new PublicKey(r.owner), lamports: r.lamports, executable: false } : null);
   const sent: Buffer[] = [];
   const feeAta = getAssociatedTokenAddressSync(new PublicKey(BANK.usdc), payer.publicKey, false, new PublicKey(byKey.get(BANK.usdc)!.owner)).toBase58();
   const conn: any = {
     rpcEndpoint: "http://127.0.0.1:1",
-    getSlot: async () => Number(SLOT),
+    getSlot: async () => o.nodeSlot,
     getAccountInfo: async (k: PublicKey) => (k.toBase58() === feeAta ? { data: Buffer.alloc(165), owner: new PublicKey(byKey.get(BANK.usdc)!.owner), lamports: 1, executable: false } : mk(byKey.get(k.toBase58()))),
     getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => mk(byKey.get(k.toBase58()))),
-    getMultipleAccountsInfoAndContext: async (ks: PublicKey[]) => ({ context: { slot: Number(SLOT) }, value: ks.map((k) => mk(byKey.get(k.toBase58()))) }),
+    getMultipleAccountsInfoAndContext: async (ks: PublicKey[], cfg?: unknown) => { const f = floorOf(cfg); o.reads.push(f); if (f !== undefined && f > o.nodeSlot) throw behindErr(); return { context: { slot: o.nodeSlot }, value: ks.map((k) => mk(byKey.get(k.toBase58()))) }; },
     getProgramAccounts: async () => [],
     getLatestBlockhash: async () => ({ blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 1_000_000 }),
-    simulateTransaction: async () => ({ value: { err: null, logs: [] } }),
-    sendRawTransaction: async (raw: Buffer) => { sent.push(raw); return "sig"; },
+    simulateTransaction: async (_tx: unknown, cfg?: unknown) => { const f = floorOf(cfg); o.sims.push(f); if (f !== undefined && f > (o.simSlot ?? o.nodeSlot)) throw behindErr(); return { value: { err: null, logs: [] } }; },
+    sendRawTransaction: async (raw: Buffer, opts?: unknown) => { o.pushes.push(floorOf(opts)); sent.push(raw); return "sig"; },
     getSignatureStatuses: async (sigs: string[]) => {
       if (o.statusThrows) throw new Error("429 Too Many Requests");
-      return { context: { slot: Number(SLOT) }, value: sigs.map(() => ({ confirmationStatus: "confirmed", err: null })) };
+      return { context: { slot: o.nodeSlot }, value: sigs.map(() => ({ confirmationStatus: "confirmed", err: null, slot: o.landSlot ?? o.nodeSlot })) };
     },
-    getEpochInfo: async () => ({ blockHeight: 1, absoluteSlot: Number(SLOT) }),
+    getEpochInfo: async () => ({ blockHeight: 1, absoluteSlot: o.nodeSlot }),
     getBlockHeight: async () => 1,
   };
   return { conn, sent };
@@ -113,19 +118,21 @@ const liqIxs = (raw: Buffer) => Transaction.from(raw).instructions.filter((i) =>
 const uniq = (sent: Buffer[]) => [...new Map(sent.map((raw) => [Transaction.from(raw).signature!.toString("base64"), raw])).values()];
 const takeovers = (sent: Buffer[]) => uniq(sent).flatMap((raw) => liqIxs(raw).map((i) => [i.keys[2].pubkey.toBase58(), i.keys[7]?.pubkey.toBase58() ?? ""] as const));
 
-function make(opts: { statusThrows?: boolean; sides?: Record<string, "long" | "short">; journal?: string; takeover: string[] } ) {
+function make(opts: { statusThrows?: boolean; sides?: Record<string, "long" | "short">; journal?: string; takeover: string[]; gated?: boolean; behindWaitMs?: number } ) {
   const cfg = loadLeanConfig(BANK, { LEAN_CLUSTER: "local" });
-  const ctl = { statusThrows: opts.statusThrows }, { conn, sent } = fakeConn(ctl);
+  const ctl: Ctl = { statusThrows: opts.statusThrows, nodeSlot: Number(SLOT), reads: [], sims: [], pushes: [] }, { conn, sent } = fakeConn(ctl);
   const lines: string[] = []; const c = { t: 1_000_000 };
   const l = new LeanLiquidator({
     conn, percolator: cfg.percolator, dex: cfg.dex, targets: cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market })), payer,
     takeoverPortfolios: opts.takeover.map((k) => new PublicKey(k)), takeoverSides: new Map(Object.entries(opts.sides ?? {})), live: true, log: (x: string) => lines.push(x), now: () => c.t,
-    ...(opts.journal ? { inflightFile: opts.journal } : {}),
+    ...(opts.journal ? { inflightFile: opts.journal } : {}), ...(opts.behindWaitMs !== undefined ? { behindWaitMs: opts.behindWaitMs } : {}),
   } as any);
+  const realSnapshot = (l as any).snapshot.bind(l) as () => Promise<unknown>;
   const targets = [{ symbol: "BTC", key: new PublicKey(BTC.key) }, { symbol: "M2", key: new PublicKey(M2.key) }];
   const world = (pfls: PflState[], liqPfls: PflState[]) => {
     const snap: Snap = { targets, slot: SLOT, pfls, markets: mkts(), liqPfls, solLamports: 10_000_000_000n };
-    (l as any).snapshot = async () => snap;
+    // gated: the REAL snapshot() runs its read (floor, -32016 wait) and its answer decides: a null (no node has reached our own last landed transaction) skips the tick, else the world below is planned on
+    (l as any).snapshot = opts.gated ? async () => ((await realSnapshot()) ? { ...snap, slot: BigInt(ctl.nodeSlot) } : null) : async () => snap;
     return snap;
   };
   const tick = async () => { for (let i = 0; i < 3; i++) { try { await l.tick(); return; } catch (e) { if (!/^UNCONFIRMED/.test(String((e as Error)?.message))) throw e; } c.t += 3_000; } };
@@ -215,7 +222,7 @@ test("(5) an untagged portfolio that holds a short on BTC still serves a long on
   assert.match(log(t, /UNSERVED/), /no long takeover portfolio can take this .* leg \(the long pool is exhausted/);
 });
 
-test("(6) crash between sign and landing: after a restart from the journal the signed slice still blocks a second slice into the same portfolio and market, and its bytes are re-sent unchanged", async () => {
+test("(6) crash between sign and landing: after a restart from the journal the signed slice's own victim leg is not signed again, its bytes are re-sent unchanged, and another victim is still served", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tk-")), journal = path.join(dir, "inflight.json");
   const s1 = vShort(BTC, 6), s2 = vShort(BTC, 6), b = takeoverPfl();
   const t1 = make({ takeover: [b.key], journal, statusThrows: true });
@@ -223,13 +230,13 @@ test("(6) crash between sign and landing: after a restart from the journal the s
   await t1.tick();
   assert.equal(takeovers(t1.sent).length, 1, log(t1, /LIQUID|UNSERVED|FAILED|FLIGHT/));
   assert.ok(fs.existsSync(journal) && JSON.parse(fs.readFileSync(journal, "utf8")).entries.some((e: any) => e.liqPfl === b.key), "the signed slice is journaled with its takeover portfolio");
-  // process dies here. The new process: the chain does not show the slice yet (it may still land)
+  // process dies here. The new process: the chain does not show the slice yet (it may still land); s1 is still read at its old size
   const t2 = make({ takeover: [b.key], journal, statusThrows: true });
-  t2.world([s2], [b]);
+  t2.world([s1, s2], [b]);
   await t2.tick();
-  // (the restored in-flight transaction is re-sent with its identical bytes: that one is the first short's; nothing NEW is signed for the second)
-  assert.deepEqual(takeovers(t2.sent).filter(([v]) => v === s2.key), [], `no second slice into B while the first may land: ${t2.lines.slice(-12).join(" // ").slice(0, 2500)}`);
-  assert.deepEqual(uniq(t2.sent).map((r) => Transaction.from(r).signature!.toString("base64")), uniq(t1.sent).map((r) => Transaction.from(r).signature!.toString("base64")), "only the journaled signature is on the wire");
+  // the restored in-flight transaction is re-sent with its identical bytes (the first short's); nothing NEW is signed for s1, the program arbitrates the stacked s2
+  assert.deepEqual(takeovers(t2.sent).filter(([v]) => v === s1.key).length, 1, "s1: only the journaled transaction is on the wire, once per process: " + t2.lines.slice(-12).join(" // ").slice(0, 2000));
+  assert.deepEqual(takeovers(t2.sent).filter(([v]) => v === s2.key).map(([, to]) => to), [b.key], "the other victim is not held by the first slice: " + log(t2, /LIQUID|UNSERVED|FLIGHT/));
   assert.match(log(t2, /restored 1 unsettled/), /restored 1/);
   fs.rmSync(dir, { recursive: true });
 });
@@ -437,7 +444,7 @@ test("(23) a takeover portfolio owned by another key is never used (the program 
   assert.match(log(t2, /UNSERVED/), /not owned by the liquidator key/);
 });
 
-test("(24) a slice in flight into a portfolio blocks that portfolio on THAT market only: a leg on another market is still served by it", async () => {
+test("(24) a slice whose fate is unknown holds only its own victim leg: another victim on the same market and one on another market are served into the same portfolio", async () => {
   const s1 = vShort(BTC, 6), s2 = vShort(BTC, 6), m2 = vShort(M2, 0), a = takeoverPfl();
   const t = make({ takeover: [a.key], statusThrows: true });
   t.world([s1], [a]);
@@ -446,8 +453,10 @@ test("(24) a slice in flight into a portfolio blocks that portfolio on THAT mark
   t.sent.length = 0; t.c.t += 5_000;
   t.world([s1, s2, m2], [a]);
   await t.tick();
-  assert.deepEqual(takeovers(t.sent).filter(([v]) => v === s2.key), [], "no second slice into A on BTC while the first is in flight");
-  assert.deepEqual(takeovers(t.sent).filter(([v]) => v === m2.key).map(([, to]) => to), [a.key], "M2 is not blocked: " + log(t, /LIQUID|UNSERVED|FLIGHT/));
+  assert.deepEqual(takeovers(t.sent).filter(([v]) => v === s1.key).length, 1, "s1 itself is only re-sent with its identical bytes, never signed again");
+  assert.deepEqual(takeovers(t.sent).filter(([v]) => v === s2.key).map(([, to]) => to), [a.key], "s2 is not held by s1's slice: " + log(t, /LIQUID|UNSERVED|FLIGHT/));
+  assert.deepEqual(takeovers(t.sent).filter(([v]) => v === m2.key).map(([, to]) => to), [a.key], "M2 is not held either");
+  assert.doesNotMatch(log(t, /UNSERVED/), /exhausted/, "no leg is told the pool is exhausted");
 });
 
 test("(25) a leg whose earlier send is in flight holds back the other legs of the same victim for this tick (its state is not known)", async () => {
@@ -491,20 +500,26 @@ for (const [name, o] of [
   assert.equal(t.l.stats.liquidations.mode0, 0, "mode 1, not a bankruptcy close: the buffer pays nothing");
 });
 
-test("(19) K3: a read that keeps showing the victim at its old size after our slice is not guarded against: one send per tick for that leg (the program refuses it, the leg was already reduced), never more than one per tick", async () => {
-  const v = vShort(BTC, 6), a = takeoverPfl();
-  const t = make({ takeover: [a.key] });
-  const w = t.world([v], [a]);
+const S_LAND = Number(SLOT) + 4; // the slot a status reply says our first transaction landed in
+test("(19) a read that no node has brought up to our own last landed transaction is not planned on: nothing is sent, the skip is counted and shown in health, the floor rides on the read, the leg is served on the first caught-up read", async () => {
+  const s1 = vShort(BTC, 6), lv = vLong(), a = takeoverPfl(), b = takeoverPfl();
+  const t = make({ takeover: [a.key, b.key], gated: true, behindWaitMs: 250 });
+  t.ctl.landSlot = S_LAND; // the status of our transaction says it landed in S_LAND, a slot the read node (at SLOT) has not reached
+  t.world([s1], [a, b]);
+  await t.tick(); // the first read has no floor yet
+  assert.equal(takeovers(t.sent).length, 1, "setup: the first slice");
+  assert.equal(t.l.minSlot, S_LAND, "the floor is the landing slot of the confirmed status");
+  t.sent.length = 0; t.ctl.reads.length = 0; t.c.t += 2_000;
+  t.world([lv], [a, b]);
   await t.tick();
-  assert.equal(takeovers(t.sent).length, 1, log(t, /LIQUID|UNSERVED|FAILED/));
-  const aNow = w.liqPfls[0];
-  for (let i = 0; i < 3; i++) {
-    t.sent.length = 0; t.c.t += 2_000;
-    t.world([v], [aNow]); // the victim is read at its old size
-    await t.tick();
-    assert.ok(takeovers(t.sent).length <= 1, log(t, /LIQUID|UNSERVED|FAILED/));
-  }
-  assert.equal(t.l.stats.unserved, 0);
+  assert.deepEqual(t.sent, [], "no node has reached S_LAND: nothing is planned, nothing is signed");
+  assert.equal(t.l.stats.behindSkips, 1); assert.ok(t.l.stats.behindRetries >= 1, "the -32016 answers were waited out first");
+  assert.ok(t.ctl.reads.length >= 2 && t.ctl.reads.every((f) => f === S_LAND), `every read carried the floor: ${JSON.stringify(t.ctl.reads)}`);
+  assert.match(t.l.health(2_000).reasons.join(" "), /no node has reached slot/);
+  t.ctl.nodeSlot = S_LAND; t.c.t += 2_000;
+  await t.tick();
+  assert.equal(t.l.stats.behindStreak, 0);
+  assert.deepEqual(did(t.sent, nm([lv, "long"], [a, "A"], [b, "B"])).length, 1, "the long is served in the first tick the read has caught up: " + log(t, /LIQUID|UNSERVED|BEHIND/));
 });
 
 test("(26) K4: a read that shows the victim's slot empty, then a new leg in it: nothing is signed for the empty read, the new leg is served in the first tick it is at risk", async () => {
@@ -522,6 +537,61 @@ test("(26) K4: a read that shows the victim's slot empty, then a new leg in it: 
 });
 
 
+
+test("(28) a node that is only a moment behind (-32016) is waited for inside the tick: the tick is planned on the caught-up read, no skip", async () => {
+  const s1 = vShort(BTC, 6), lv = vLong(), a = takeoverPfl(), b = takeoverPfl();
+  const t = make({ takeover: [a.key, b.key], gated: true, behindWaitMs: 2_000 });
+  t.ctl.landSlot = S_LAND;
+  t.world([s1], [a, b]); await t.tick();
+  t.sent.length = 0; t.c.t += 2_000; t.world([lv], [a, b]);
+  setTimeout(() => { t.ctl.nodeSlot = S_LAND; }, 300); // the node catches up while the read waits
+  await t.tick();
+  assert.equal(t.l.stats.behindSkips, 0); assert.ok(t.l.stats.behindRetries >= 1);
+  assert.equal(takeovers(t.sent).length, 1, log(t, /LIQUID|UNSERVED|BEHIND/));
+});
+
+test("(29) the floor is persisted in the restart journal and read back: the restarted keeper's first read carries it", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tk-")), journal = path.join(dir, "inflight.json");
+  const s1 = vShort(BTC, 6), a = takeoverPfl();
+  const t1 = make({ takeover: [a.key], journal, gated: true });
+  t1.ctl.landSlot = S_LAND;
+  t1.world([s1], [a]); await t1.tick();
+  assert.equal(t1.l.minSlot, S_LAND);
+  assert.equal(JSON.parse(fs.readFileSync(journal, "utf8")).minSlot, S_LAND, "the journal carries the floor after the landing");
+  const t2 = make({ takeover: [a.key], journal, gated: true, behindWaitMs: 150 });
+  t2.world([], [a]); // a new process; its node is still behind the old process's last landed transaction
+  await t2.tick();
+  assert.equal(t2.l.minSlot, S_LAND, "restored");
+  assert.ok(t2.ctl.reads.length >= 1 && t2.ctl.reads.every((f) => f === S_LAND), `its first read carried the floor: ${JSON.stringify(t2.ctl.reads)}`);
+  assert.equal(t2.l.stats.behindSkips, 1, "and the tick was skipped because its node is behind");
+  fs.rmSync(dir, { recursive: true });
+});
+
+test("(31) a transaction of unknown fate gives no floor; when it settles confirmed its status slot becomes the floor before the next plan", async () => {
+  const s1 = vShort(BTC, 6), a = takeoverPfl();
+  const t = make({ takeover: [a.key], statusThrows: true, gated: true, behindWaitMs: 150 });
+  t.world([s1], [a]); await t.tick();
+  assert.equal(takeovers(t.sent).length, 1); assert.equal(t.l.minSlot, 0, "unknown fate: no landing slot, no floor");
+  t.ctl.statusThrows = false; t.ctl.landSlot = S_LAND; t.c.t += 2_000; t.ctl.reads.length = 0;
+  t.world([s1], [a]); await t.tick(); // settleInflight runs first: the status says confirmed in S_LAND
+  assert.equal(t.l.minSlot, S_LAND);
+  assert.ok(t.ctl.reads.every((f) => f === S_LAND), `the read after the settle carried the floor: ${JSON.stringify(t.ctl.reads)}`);
+  assert.equal(t.l.stats.behindSkips, 1, "this node is behind S_LAND: skipped, not planned on a read that may not show the slice");
+});
+
+test("(32) the simulation and the preflight of a plan run on a bank at or after the snapshot (and our own last landing); a node behind that is waited for, then the leg is left for the next tick with no failure backoff", async () => {
+  const s1 = vShort(BTC, 6), a = takeoverPfl();
+  const t = make({ takeover: [a.key], gated: true, behindWaitMs: 150 });
+  t.ctl.simSlot = Number(SLOT) - 1; // the node that simulates is behind the one that was read
+  t.world([s1], [a]); await t.tick();
+  assert.deepEqual(t.sent, [], "not simulated, not signed");
+  assert.ok(t.ctl.sims.every((f) => f === Number(SLOT)), `the simulation asked for the snapshot's slot: ${JSON.stringify(t.ctl.sims)}`);
+  assert.match(log(t, /BEHIND/), /to simulate/);
+  assert.equal(t.l.health(2_000).reasons.join(" ").includes("backing off"), false, "no failure backoff");
+  delete t.ctl.simSlot; t.c.t += 2_000; t.world([s1], [a]); await t.tick();
+  assert.equal(takeovers(t.sent).length, 1, log(t, /LIQUID|FAILED|BEHIND/));
+  assert.ok(t.ctl.pushes.every((f) => f === Number(SLOT)), `the preflight carried the same floor: ${JSON.stringify(t.ctl.pushes)}`);
+});
 
 test("(30) config: the manifest's liquidator.portfolios.long / .short tag portfolios when no LIQ_PORTFOLIO* env is set", () => {
   const ks = Array.from({ length: 3 }, () => new Keypair().publicKey.toBase58());

@@ -77,7 +77,10 @@ export function errLabel(e: unknown, logs?: readonly string[]): string {
 const isConfirmed = (st: { confirmationStatus?: string | null } | null | undefined) => !!st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized");
 
 /** `transient`: the error says nothing about the instructions (see isTransientInfraError); set only when retries were asked for and every one ended in such an error */
-export interface SimResult { err: string | null; logs: string[]; transient?: boolean }
+export interface SimResult { err: string | null; logs: string[]; transient?: boolean; /** no node had reached `minContextSlot` within the wait: nothing was simulated, nothing is known about the instructions */ behind?: boolean }
+
+/** a node that has not reached the minContextSlot of a request answers -32016 (it never answers from an older bank) */
+export const isMinContextSlotError = (e: unknown): boolean => (e as { code?: number } | null)?.code === -32016 || /minimum context slot/i.test(String((e as Error)?.message ?? e));
 
 /** A text that names a program / instruction failure, or a transaction whose outcome is unknown: never an infrastructure blip, whatever else the text says. */
 const PROGRAM_FAILURE = /transaction failed|UNCONFIRMED|custom program error|"Custom"|InstructionError|Error processing Instruction|insufficient (funds|lamports)/i;
@@ -92,24 +95,32 @@ export function isTransientInfraError(e: unknown): boolean {
 export interface SimOpts {
   /** extra attempts after an infrastructure error, each at once; the retries ask the node to substitute a blockhash it knows (replaceRecentBlockhash). 0 (default) = one attempt, errors thrown as before. */
   retries?: number;
+  /** simulate on a bank at or after this slot (the context slot of the snapshot the plan was made on): a node behind it answers -32016, which is retried every 120 ms for `behindWaitMs` (default 1500), then reported as `behind` */
+  minContextSlot?: number; behindWaitMs?: number;
 }
 
 /** RPC simulation of exactly what would be sent. `err` null = ok, else the program error (code + name). */
 export async function simulateIxs(conn: Connection, payer: Keypair, ixs: TransactionInstruction[], cuLimit: number, opt: SimOpts = {}): Promise<SimResult> {
-  const retries = Math.max(0, Math.floor(opt.retries ?? 0));
+  const retries = Math.max(0, Math.floor(opt.retries ?? 0)), floor = opt.minContextSlot ?? 0, waitMs = opt.behindWaitMs ?? 1_500, t0 = Date.now();
   let blockhash: string | null = null, last: SimResult = { err: null, logs: [] };
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       blockhash ??= (await conn.getLatestBlockhash("confirmed")).blockhash;
       const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: cuLimit }), ...ixs);
-      // the first attempt is the plain simulation; a retry lets the node substitute its own recent blockhash (the one taken from another node may be unknown here)
-      const r = attempt === 0 ? await conn.simulateTransaction(tx) : await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed" });
+      // the first attempt is the plain simulation; a retry lets the node substitute its own recent blockhash (the one taken from another node may be unknown here).
+      // With a floor the node must substitute its own blockhash too (the one asked from another node may be unknown on the node that has reached the floor): the versioned form carries the config.
+      const r = floor > 0 ? await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed", minContextSlot: floor })
+        : attempt === 0 ? await conn.simulateTransaction(tx) : await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed" });
       if (!r.value.err) return { err: null, logs: r.value.logs ?? [] };
       const c = customCode(JSON.stringify(r.value.err));
       const res: SimResult = { err: c === null ? JSON.stringify(r.value.err) : `${errLabel(JSON.stringify(r.value.err), r.value.logs ?? [])} ${JSON.stringify(r.value.err)}`, logs: r.value.logs ?? [] };
       if (retries === 0 || !isTransientInfraError(res.err!)) return res;
       last = { ...res, transient: true };
     } catch (e) {
+      if (floor > 0 && isMinContextSlotError(e)) {
+        if (Date.now() - t0 >= waitMs) return { err: null, logs: [], behind: true };
+        await sleep(120); attempt--; continue;
+      }
       if (retries === 0 || !isTransientInfraError(e)) throw e;
       last = { err: `transport: ${errText(e).replace(/\s+/g, " ").slice(0, 160)}`, logs: [], transient: true };
     }
@@ -129,13 +140,17 @@ export interface SendOpts {
   pollMs?: number; budgetMs?: number; settleChecks?: number; maxAttempts?: number; expiredProcessedChecks?: number; backoffMs?: number;
   /** called with each signed transaction BEFORE its first send (a caller records it, e.g. in a restart journal); a throw aborts the send (nothing is in flight then) */
   onSigned?: (tx: SignedTx) => void;
+  /** the first send is preflighted on a bank at or after this slot (a node behind it answers -32016: the re-send that follows goes without preflight) */
+  minContextSlot?: number;
 }
 
 /**
  * One signed transaction. Whatever is sent for it is these exact bytes (one signature), so re-sending can never make a second transaction:
  * the chain runs a signature at most once.
  */
-export interface SignedTx { sig: string; raw: Buffer; blockhash: string; lastValid: number; signedAtMs: number; sends: number; sendErrors: number; lastSendError: string | null; stopResend: boolean }
+export interface SignedTx { sig: string; raw: Buffer; blockhash: string; lastValid: number; signedAtMs: number; sends: number; sendErrors: number; lastSendError: string | null; stopResend: boolean;
+  /** the slot a confirmed/finalized status says it landed in (set by checkTx): a read that must show this transaction is read at or after it */
+  landedSlot?: number }
 
 /** the outcome of a signed transaction, established ONLY from the chain (a status lookup, a block height): never from the text of a send error */
 export type TxOutcome =
@@ -178,10 +193,10 @@ export async function signIxs(conn: Connection, payer: Keypair, ixs: Transaction
  * it never decides whether the transaction landed: a lost answer, a gateway 5xx, a 429, or a failover that re-sent these bytes to another
  * endpoint and returned that endpoint's reply all look alike here, and the status lookup settles them.
  */
-export async function pushTx(conn: Connection, tx: SignedTx, preflight: boolean): Promise<void> {
+export async function pushTx(conn: Connection, tx: SignedTx, preflight: boolean, minContextSlot?: number): Promise<void> {
   tx.sends++;
   try {
-    await conn.sendRawTransaction(tx.raw, preflight ? { preflightCommitment: "confirmed", maxRetries: 0 } : { skipPreflight: true, maxRetries: 0 });
+    await conn.sendRawTransaction(tx.raw, preflight ? { preflightCommitment: "confirmed", maxRetries: 0, ...(minContextSlot ? { minContextSlot } : {}) } : { skipPreflight: true, maxRetries: 0 });
     tx.lastSendError = null;
   } catch (e) {
     tx.sendErrors++;
@@ -190,7 +205,7 @@ export async function pushTx(conn: Connection, tx: SignedTx, preflight: boolean)
   }
 }
 
-type StatusReply = { context?: { slot?: number }; value: ({ err?: unknown; confirmationStatus?: string | null } | null)[] };
+type StatusReply = { context?: { slot?: number }; value: ({ err?: unknown; confirmationStatus?: string | null; slot?: number } | null)[] };
 /** a lookup that fails in any way (a throw, a rejected promise, a missing method on a stand-in connection) is "no answer", never an answer */
 const ask = <T>(f: () => Promise<T>): Promise<T | null> => Promise.resolve().then(f).catch(() => null);
 const statusOf = (conn: Connection, sig: string) => ask(() => conn.getSignatureStatuses([sig], { searchTransactionHistory: true }) as Promise<StatusReply>);
@@ -207,7 +222,7 @@ export async function checkTx(conn: Connection, tx: SignedTx, proveExpiry: boole
   // a failure is final only when FINALIZED: a block at processed/confirmed that carries the error can be dropped with its fork, and the same bytes
   // can then land elsewhere while their blockhash lives (council r3 F1). Until finalized, or until the blockhash provably expired (below), it is pending.
   if (st?.err && st.confirmationStatus === "finalized") return { state: "failed", sig: tx.sig, err: JSON.stringify(st.err) };
-  if (!st?.err && isConfirmed(st)) return { state: "confirmed", sig: tx.sig };
+  if (!st?.err && isConfirmed(st)) { if (typeof st?.slot === "number") tx.landedSlot = st.slot; return { state: "confirmed", sig: tx.sig }; }
   const seen = (x: { err?: unknown; confirmationStatus?: string | null }) => `${x.err ? "failed at " : "status "}${x.confirmationStatus ?? "processed"}${x.err ? " (not final)" : ""}`;
   if (!proveExpiry) return { state: "pending", sig: tx.sig, why: r ? (st ? seen(st) : "not seen yet") : "status lookup failed" };
   const ei = await ask(() => conn.getEpochInfo("confirmed"));
@@ -217,7 +232,7 @@ export async function checkTx(conn: Connection, tx: SignedTx, proveExpiry: boole
   const hs = h?.value?.[0];
   // past expiry no node can include these bytes again: a failure seen now is final at any commitment (its block stays, or it is dropped and can never land)
   if (hs?.err) return { state: "failed", sig: tx.sig, err: JSON.stringify(hs.err) };
-  if (isConfirmed(hs)) return { state: "confirmed", sig: tx.sig };
+  if (isConfirmed(hs)) { if (typeof hs?.slot === "number") tx.landedSlot = hs.slot; return { state: "confirmed", sig: tx.sig }; }
   if (!h || !Array.isArray(h.value)) return { state: "pending", sig: tx.sig, why: "history lookup failed after expiry" };
   if (hs) return { state: "pending", sig: tx.sig, why: `still ${hs.confirmationStatus ?? "processed"} after its blockhash expired` };
   const ctx = h.context?.slot;
@@ -237,7 +252,7 @@ export async function driveTx(conn: Connection, tx: SignedTx, opt: SendOpts = {}
       if ((opt.settleChecks !== undefined && round > opt.settleChecks) || Date.now() - t0 >= budgetMs) return last;
       await sleep(pollMs);
     }
-    if (tx.sends === 0 || (tx.lastSendError !== null && !tx.stopResend)) await pushTx(conn, tx, tx.sends === 0);
+    if (tx.sends === 0 || (tx.lastSendError !== null && !tx.stopResend)) await pushTx(conn, tx, tx.sends === 0, opt.minContextSlot);
     const out = await checkTx(conn, tx, round % 4 === 3);
     if (out.state !== "pending") return out;
     if (out.heightKnownLive && !tx.stopResend && tx.lastSendError === null) await pushTx(conn, tx, false); // the leader may have dropped it: same bytes again
