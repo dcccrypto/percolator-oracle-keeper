@@ -273,21 +273,22 @@ test("(8) order of use: the portfolio tagged for the side first, then an untagge
   assert.deepEqual(did(t4.sent, nm([lv4, "long"], [heldShort4, "otherSide"])), ["long -> otherSide"], "served when it is the only one: the program accepts it");
 });
 
-test("(9) a slice that landed in this process is not offered to the OTHER side on that market for a minute even if the next read does not show it yet (lagging node); then the chain decides", async () => {
+test("(9) a read that lags a slice that just landed is not guarded against: the other side is offered the portfolio at once (the program refuses it, as on base) and the next read decides", async () => {
   const s1 = vShort(BTC, 6), l1 = vLong(), a = takeoverPfl(), b = takeoverPfl();
   const t = make({ takeover: [a.key, b.key] }); // both untagged and flat: A is listed first and ranks level with B
   const names = nm([s1, "short1"], [l1, "long1"], [a, "A"], [b, "B"]);
-  t.world([s1], [a, b]);
+  const w = t.world([s1], [a, b]);
   await t.tick();
   assert.deepEqual(did(t.sent, names), ["short1 -> A"]);
-  t.sent.length = 0; t.c.t += 10_000;
+  const [aShort, bFlat] = w.liqPfls;
+  t.sent.length = 0; t.c.t += 2_000;
   t.world([l1], [a, b]); // a node that has not seen the slice: A is flat in this read
   await t.tick();
-  assert.deepEqual(did(t.sent, names), ["long1 -> B"], `within the grace A is not given the long on the market it just took a short on: ${log(t, /LIQUID|UNSERVED|FAILED/)}`);
-  t.sent.length = 0; t.c.t += 120_000;
-  t.world([l1], [a]); // only A is in the read now
+  assert.deepEqual(did(t.sent, names), ["long1 -> A"], `nothing remembers the slice: ${log(t, /LIQUID|UNSERVED|FAILED/)}`);
+  t.sent.length = 0; t.c.t += 20_000; // past the failed send's backoff (1 s)
+  t.world([l1], [aShort, bFlat]); // the read has caught up: A holds a short on BTC, B is free
   await t.tick();
-  assert.deepEqual(did(t.sent, names), ["long1 -> A"], "a minute later the chain is the truth (A shows no leg): A takes the long");
+  assert.deepEqual(did(t.sent, names), ["long1 -> B"], "the chain decides from the first read that shows the slice");
 });
 
 test("(10) a portfolio tagged for one side that holds a leg of the other (misconfiguration, an old slice) is reported in the log and in health; the market stays blocked for that side only", async () => {
@@ -405,23 +406,6 @@ test("(18) a victim liquidated in a later planning round is not refreshed in the
   assert.equal(t.l.stats.refreshLegs + t.l.stats.refreshTxs, 0, "V is not refreshed after its takeover: " + log(t, /REFRESH/));
 });
 
-test("(19) a lagging read that still shows a victim leg at the size it had before our slice does not get a second slice for a minute; after that the chain decides", async () => {
-  const v = vShort(BTC, 6), a = takeoverPfl();
-  const t = make({ takeover: [a.key] });
-  const w = t.world([v], [a]);
-  await t.tick();
-  assert.equal(takeovers(t.sent).length, 1, log(t, /LIQUID|UNSERVED|FAILED/));
-  const aNow = w.liqPfls[0];
-  t.sent.length = 0; t.c.t += 10_000;
-  t.world([v], [aNow]); // the victim is read at its old size
-  await t.tick();
-  assert.deepEqual(takeovers(t.sent), [], log(t, /LIQUID|UNSERVED|FAILED|WAIT/));
-  assert.match(log(t, /WAIT/), /still shows the old size/);
-  t.c.t += 120_000;
-  t.world([v], [aNow]);
-  await t.tick();
-  assert.equal(takeovers(t.sent).length, 1, "a minute later the read is believed");
-});
 
 test("(20) legs whose earlier send is still in flight (outcome unknown) do not use per-tick slots: a servable leg with a smaller deficit is sent in the next tick", async () => {
   // 4 shorts with the largest deficits, 4 flat short portfolios: tick 1 signs all four, none can be confirmed (status reads fail), so they stay in flight for the next ticks
@@ -437,56 +421,8 @@ test("(20) legs whose earlier send is still in flight (outcome unknown) do not u
   assert.deepEqual(takeovers(t.sent).filter(([v]) => v === lv.key).map(([, to]) => to), [l.key], "the new leg is served in this tick: " + log(t, /LIQUID|UNSERVED|FLIGHT|per-tick/));
 });
 
-const withRaw = (p: PflState, raw: bigint): PflState => { const q = clone(p); q.legs[0].rawBasis = raw; return q; };
-for (const [name, mk] of [
-  ["same side, same size", (r: bigint) => withRaw(vLong(BTC), r)],
-  ["the OPPOSITE side, same size", (r: bigint) => withRaw(vShort(BTC), r)],
-  ["another market, same size", (r: bigint) => withRaw(vLong(M2), r)],
-] as const) test(`(21) a leg opened in the slot after a read showed it closed is a new leg and is taken at once: ${name}`, async () => {
-  const v = vLong(BTC), a = takeoverPfl(), b = takeoverPfl();
-  const t = make({ takeover: [a.key, b.key] });
-  const w = t.world([v], [a, b]);
-  await t.tick();
-  assert.equal(takeovers(t.sent).length, 1, "setup: the first takeover");
-  const liq = w.liqPfls;
-  t.sent.length = 0; t.c.t += 2_000;
-  t.world([{ ...clone(v), legs: [], totalLockedMm: 0n, totalMm: 0n, totalIm: 0n }], liq); // a fresh read: the leg is gone
-  await t.tick();
-  const n = { ...mk(v.legs[0].rawBasis), key: v.key };
-  assert.equal(ordered([n]).length, 1, "setup: the new leg is at risk and solvent");
-  t.c.t += 8_000; t.world([n], liq);
-  await t.tick();
-  assert.equal(takeovers(t.sent).length, 1, log(t, /WAIT|UNSERVED|LIQUID/));
-  assert.equal(t.l.stats.unserved, 0);
-});
 
-for (const [name, mk] of [["a different market", () => vLong(M2)], ["the opposite side", () => vShort(BTC)], ["the opposite side with the very same entry K and refresh slot (only the side differs)", () => { const q = clone(vLong(BTC)); q.legs[0].side = SIDE.SHORT; return q; }]] as const) test(`(22) the slot is reused by ${name} of the same size between two reads, no read showed it empty: a new leg, taken at once`, async () => {
-  const v = vLong(BTC), a = takeoverPfl(), b = takeoverPfl();
-  const t = make({ takeover: [a.key, b.key] });
-  const w = t.world([v], [a, b]);
-  await t.tick();
-  const liq = w.liqPfls; t.sent.length = 0; t.c.t += 5_000;
-  const n = { ...withRaw(mk(), v.legs[0].rawBasis), key: v.key };
-  const o = ordered([n]); assert.ok(o.length === 1 && o[0].decision.mode === 1 && o[0].eval.liq.settle.badDebt === 0n, "setup: the new leg is at risk and solvent");
-  t.world([n], liq);
-  await t.tick();
-  assert.equal(takeovers(t.sent).length, 1, log(t, /WAIT|UNSERVED|LIQUID/));
-});
 
-for (const [name, tweak] of [["a different entry K", (l: PflState["legs"][number]) => { l.entryK += 1_000n; }], ["a different last-refresh slot", (l: PflState["legs"][number]) => { l.lastRefreshSlot += 1n; }]] as const) test(`(26) no read showed the slot empty, the new leg has the same market, side and size but ${name}: it is a new leg, taken at once; the identical leg read again stays guarded (row 19)`, async () => {
-  const v = vLong(BTC), a = takeoverPfl(), b = takeoverPfl();
-  const t = make({ takeover: [a.key, b.key] });
-  const w = t.world([v], [a, b]);
-  await t.tick();
-  assert.equal(takeovers(t.sent).length, 1, "setup: the first takeover");
-  const liq = w.liqPfls; t.sent.length = 0; t.c.t += 5_000;
-  const n = clone(v); tweak(n.legs[0]);
-  assert.equal(ordered([n]).length, 1, "setup: the new leg is at risk and solvent");
-  t.world([n], liq);
-  await t.tick();
-  assert.equal(takeovers(t.sent).length, 1, log(t, /WAIT|UNSERVED|LIQUID/));
-  assert.equal(t.l.stats.unserved, 0);
-});
 
 test("(23) a takeover portfolio owned by another key is never used (the program would refuse it), and a usable one is", async () => {
   const lv = vLong(), x = { ...takeoverPfl(), owner: new Keypair().publicKey.toBase58() }, u = takeoverPfl();
@@ -528,54 +464,64 @@ test("(25) a leg whose earlier send is in flight holds back the other legs of th
   assert.deepEqual(sig(t.sent), first, "only the first signature is on the wire (its bytes are re-sent); nothing new for this victim while it is unknown: " + log(t, /LIQUID|UNSERVED|FLIGHT/));
 });
 
-test("(27) the other-side overlay ends when a read that showed our slice no longer shows it (someone else closed the leg): a long on that market is served at once, not after 60 s", async () => {
-  const s1 = vShort(BTC, 6), lv = vLong(), a = takeoverPfl();
-  const t = make({ takeover: [a.key] });
-  const w = t.world([s1], [a]);
+/** V1-V4 / C6 of council round 3: A took a short, a read SHOWED A holding it, then the slice left A outside this keeper (someone's Liquidate or A's owner's Trade), then a solvent long on that market falls at risk.
+ *  The long is served at once, by mode 1 (no bad debt, the buffer pays 0): the keeper keeps no memory of a slice beyond what the chain shows. On 44b03a6 V1 waited 54 s and C6 ended in mode 0. */
+for (const [name, o] of [
+  ["V1 one untagged portfolio", { two: false, tagged: false, market: "BTC" }],
+  ["V2 the long is on another market", { two: false, tagged: false, market: "M2" }],
+  ["V3 two untagged portfolios", { two: true, tagged: false, market: "BTC" }],
+  ["V4 A tagged short, B tagged long", { two: true, tagged: true, market: "BTC" }],
+] as const) test(`(27) ${name}: the slice is gone, the long is served in the first tick it is at risk, by mode 1`, async () => {
+  const s1 = vShort(BTC, 6), lv = vLong(o.market === "BTC" ? BTC : M2), a = takeoverPfl(), b = takeoverPfl();
+  const all = o.two ? [a, b] : [a];
+  const t = make({ takeover: all.map((x) => x.key), sides: o.tagged ? { [a.key]: "short", [b.key]: "long" } : {} });
+  const names = nm([s1, "short"], [lv, "long"], [a, "A"], [b, "B"]);
+  const w = t.world([s1], [...all]); // the keeper updates the array it is given in place
   await t.tick();
-  assert.equal(takeovers(t.sent).length, 1, "setup: A took the short");
+  assert.deepEqual(did(t.sent, names), ["short -> A"], "setup: A took the short");
   const aShort = w.liqPfls[0];
-  t.sent.length = 0; t.c.t += 5_000;
-  t.world([], [aShort]); await t.tick(); // a read shows the slice
-  t.c.t += 5_000;
-  t.world([lv], [a]); // someone else closed the leg: A is flat again, and a long on the same market falls under margin
+  t.sent.length = 0; t.c.t += 2_000;
+  t.world([], [aShort, ...all.slice(1)]); await t.tick(); // a read shows the slice
+  t.c.t += 4_000;
+  t.world([lv], [...all]); // the slice left A: A is flat again, the long falls under margin
+  const o1 = ordered([lv]); assert.ok(o1.length === 1 && o1[0].decision.mode === 1 && o1[0].eval.liq.settle.badDebt === 0n, "setup: the long is at risk and solvent");
   await t.tick();
-  assert.deepEqual(did(t.sent, nm([lv, "long"], [a, "A"])), ["long -> A"], log(t, /UNSERVED|LIQUID|WAIT/));
+  assert.deepEqual(did(t.sent, names), [o.tagged ? "long -> B" : "long -> A"] /* untagged: A is flat again and listed first */, log(t, /UNSERVED|LIQUID|WAIT/));
+  assert.equal(t.l.stats.unserved, 0);
+  assert.equal(t.l.stats.liquidations.mode0, 0, "mode 1, not a bankruptcy close: the buffer pays nothing");
 });
 
-test("(28) while the overlay holds (a read has not shown our slice yet) the alarm says so and does not ask for capital", async () => {
-  const s1 = vShort(BTC, 6), lv = vLong(), a = takeoverPfl();
-  const t = make({ takeover: [a.key] });
-  t.world([s1], [a]);
-  await t.tick();
-  t.sent.length = 0; t.c.t += 5_000;
-  t.world([lv], [a]); // lagging read: A flat
-  await t.tick();
-  assert.deepEqual(takeovers(t.sent), []);
-  const m = log(t, /UNSERVED/);
-  assert.match(m, /the read has not caught up/);
-  assert.doesNotMatch(m, /add capital|pool is exhausted/);
-});
-
-test("(29) a slice whose send was unknown and that settles later arms the stale-read guard on its victim leg like a direct one (the victim record travels with the in-flight entry)", async () => {
+test("(19) K3: a read that keeps showing the victim at its old size after our slice is not guarded against: one send per tick for that leg (the program refuses it, the leg was already reduced), never more than one per tick", async () => {
   const v = vShort(BTC, 6), a = takeoverPfl();
-  const t = make({ takeover: [a.key], statusThrows: true });
-  t.world([v], [a]);
+  const t = make({ takeover: [a.key] });
+  const w = t.world([v], [a]);
   await t.tick();
-  const sig = (raws: Buffer[]) => uniq(raws).map((r) => Transaction.from(r).signature!.toString("base64"));
-  const first = sig(t.sent);
-  assert.equal(first.length, 1, "setup: the slice is signed, outcome unknown");
-  t.ctl.statusThrows = false; t.sent.length = 0; t.c.t += 5_000;
-  t.world([v], [a]); // the read still shows the victim at its old size; the late confirmation lands in this tick
-  await t.tick();
-  assert.ok(t.lines.some((x) => /settled late/.test(x)), "setup: settled late: " + t.lines.slice(-6).join(" // ").slice(0, 400));
-  assert.ok(sig(t.sent).every((x) => first.includes(x)), "no second slice in the tick that settles the first from a read that still shows the old size: " + log(t, /LIQUID|WAIT|UNSERVED/));
-  t.sent.length = 0; t.c.t += 5_000;
-  t.world([v], [a]);
-  await t.tick();
-  assert.deepEqual(sig(t.sent), [], "nor a tick later: " + log(t, /LIQUID|WAIT|UNSERVED/));
-  assert.match(log(t, /WAIT/), /still shows the old size/);
+  assert.equal(takeovers(t.sent).length, 1, log(t, /LIQUID|UNSERVED|FAILED/));
+  const aNow = w.liqPfls[0];
+  for (let i = 0; i < 3; i++) {
+    t.sent.length = 0; t.c.t += 2_000;
+    t.world([v], [aNow]); // the victim is read at its old size
+    await t.tick();
+    assert.ok(takeovers(t.sent).length <= 1, log(t, /LIQUID|UNSERVED|FAILED/));
+  }
+  assert.equal(t.l.stats.unserved, 0);
 });
+
+test("(26) K4: a read that shows the victim's slot empty, then a new leg in it: nothing is signed for the empty read, the new leg is served in the first tick it is at risk", async () => {
+  const v = vLong(BTC), a = takeoverPfl(), b = takeoverPfl();
+  const t = make({ takeover: [a.key, b.key] });
+  const w = t.world([v], [a, b]);
+  await t.tick();
+  assert.equal(takeovers(t.sent).length, 1, "setup: the first takeover");
+  const liq = w.liqPfls; t.sent.length = 0; t.c.t += 2_000;
+  t.world([{ ...clone(v), legs: [], totalLockedMm: 0n, totalMm: 0n, totalIm: 0n }], liq); await t.tick();
+  assert.deepEqual(takeovers(t.sent), []);
+  t.c.t += 2_000; t.world([v], liq); await t.tick();
+  assert.equal(takeovers(t.sent).length, 1, log(t, /UNSERVED|LIQUID|WAIT/));
+  assert.equal(t.l.stats.unserved, 0);
+});
+
+
 
 test("(30) config: the manifest's liquidator.portfolios.long / .short tag portfolios when no LIQ_PORTFOLIO* env is set", () => {
   const ks = Array.from({ length: 3 }, () => new Keypair().publicKey.toBase58());
