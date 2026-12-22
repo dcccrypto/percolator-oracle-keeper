@@ -7,7 +7,7 @@ import { Keypair, type PublicKey } from "@solana/web3.js";
 import { loadPolicyDir } from "./policy.ts"; import { PushFeedPusher } from "./pusher.ts";
 import { PROG, SET, feedAccount, setAccount } from "./testkit.ts";
 
-test("policy dir is read at start-up only: edit/removal under a running pusher does not stop it; restart refuses; on-chain hash change refuses", async () => {
+test("policy dir is read at start-up only: edit or removal under a running pusher does not stop it; a restart with no file refuses; a changed on-chain hash stops the market", async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-pol-")); const feed = Keypair.generate().publicKey.toBase58();
   const pol = { market: "M0", feed, class: "major", unitExp: -6, maxSpreadBps: 100, minSources: 2, moveBps: 0, heartbeatSec: 1, sources: [{ kind: "fixed", price: 100, maxAgeSec: 10 }, { kind: "fixed", price: 100.2, maxAgeSec: 10 }] };
   fs.writeFileSync(path.join(d, "m0.json"), JSON.stringify(pol));
