@@ -16,7 +16,7 @@ M = [
     ('M43 a new leg is taken while a transaction on a held one is open', 'pend.get(p.key) ?? (had ? HELD : `${r.market}:${r.side}`)', '(had ? "" : `${r.market}:${r.side}`) || (undefined as any)'),
     ('M44 a held market waits for every open transaction', '&& !(b === HELD && hasLeg(p, e.market))', ''),
     ('M5 a refusal from an older bank counts', 'return !current ? null : { ok: false,', 'return { ok: false,'),
-    ('M6 the plan does not see its own earlier plans', 'if (best) { T.set(best.pfl.key,', 'if (best && false) { T.set(best!.pfl.key,'),
+    ('M6 the plan does not see its own earlier plans', 'if (best) {\n        pend.set(best.pfl.key', 'if (best && this.nonce < 0) {\n        pend.set(best.pfl.key'),
     ('M7 effects end by a timer, not by a read', 'ahead = (k: string | null) => r.slot === null || r.slot > at(k);', 'ahead = (k: string | null) => r.slot === null || (void k, this.now() - r.sinceMs < 60_000);'),
     ('M8 a refused leg stays first', 'tries(a.e) - tries(b.e) || ', ''),
     ('M9 unservable legs take a slot', 'this.stats.unserved++; if (x', 'this.stats.unserved++; liqs.length = Math.max(liqs.length, 99); if (x'),
