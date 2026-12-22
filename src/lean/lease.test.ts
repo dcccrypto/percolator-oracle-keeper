@@ -70,11 +70,12 @@ class FakeArbiter {
   }
 }
 
+let instanceSeq = 0;
+
 interface Signed { host: string; epoch: number; lastValid: number; atHeight: number; at: number; child: string; childStart: number }
 
 /** one host: agent + a fake keeper child that tries to sign every 500 ms through the REAL guard, reading this host's lease file */
-function host(name: string, sim: Sim, arb: FakeArbiter, height: () => number, signed: Signed[], o: Partial<AgentOpts> = {}) {
-  const files = new Map<string, string>();
+function host(name: string, sim: Sim, arb: FakeArbiter, height: () => number, signed: Signed[], o: Partial<AgentOpts> = {}, files = new Map<string, string>()) {
   const h = { frozen: false, childFrozen: false, orphanChild: false, agent: null as unknown as LeaseAgent, kills: 0, childClockSkewMs: 0, files };
   let n = 0;
   const deps: AgentDeps = {
@@ -82,7 +83,7 @@ function host(name: string, sim: Sim, arb: FakeArbiter, height: () => number, si
     chain: { blockHeight: async () => height(), latestLastValid: async () => height() + 150 },
     startChild: (env) => {
       const exitCbs: ((c: number | null, s: string | null) => void)[] = [];
-      const childId = `${name}-${n + 1}`, childStart = sim.now;
+      const childId = `${name}-c${++instanceSeq}`, childStart = sim.now; // unique per process, also across agents on one host
       const c: ChildHandle = { pid: ++n, exited: false, onExit: (cb) => exitCbs.push(cb), signal: () => { if (h.orphanChild) return; h.kills++; c.exited = true; exitCbs.forEach((f) => f(null, "SIGTERM")); } };
       (async () => {
         while (!c.exited || h.orphanChild) {
@@ -95,7 +96,7 @@ function host(name: string, sim: Sim, arb: FakeArbiter, height: () => number, si
       return c;
     },
     writeLease: (f, b) => files.set(f, JSON.stringify(b)), removeLease: (f) => files.delete(f), writeState: () => {},
-    now: () => sim.now, sleep: sim.sleep, log: () => {}, newInstance: () => `i${++n}`,
+    now: () => sim.now, sleep: sim.sleep, log: () => {}, newInstance: () => `i${++instanceSeq}`, // unique like randomUUID, also across agents on one host
   };
   h.agent = new LeaseAgent(deps, { host: name, ttlMs: 15000, renewMs: 3000, slack: 60, leaseFile: "/run/lease.json", killAfterMs: 20000, marginMs: 2000, standbyPauseMs: 10000, drainPollMs: 2000, ...o });
   (async () => { for (;;) { while (h.frozen) await sim.sleep(250); if (h.agent.phase === "stopping") return; await h.agent.step(); } })();
@@ -272,4 +273,50 @@ test("sim: leader loses the lease while nobody else can take it, then comes back
     assert.equal(A.agent.phase, "leader");
   });
   assertNoDoubleSign(signed);
+});
+
+test("sim: two agents on ONE host share the lease file; the first agent is killed but its keeper keeps running: the epoch check alone stops it", async () => {
+  // the orphan keeper keeps reading the shared file; the second agent writes a fresh deadline and a ceiling above the orphan's
+  // blockhashes there, so only the guard's epoch check (LEAN_LEASE_EPOCH vs the file) keeps it from signing next to the new leader
+  const sim = new Sim(), arb = new FakeArbiter(sim), signed: Signed[] = [];
+  const height = () => 1000 + Math.floor(sim.now * blocksPerSec / 1000);
+  const files = new Map<string, string>();
+  const A1 = host("A", sim, arb, height, signed, {}, files);
+  await sim.run(30_000, () => {});
+  assert.equal(A1.agent.phase, "leader");
+  A1.frozen = true; A1.orphanChild = true; // SIGKILL of the agent only
+  files.delete("/run/lease.json"); // the next agent process unlinks a left-over file at start
+  const A2 = host("A", sim, arb, height, signed, {}, files);
+  await sim.run(sim.now + 240_000, () => {});
+  assert.equal(A2.agent.phase, "leader");
+  assert.ok(A2.agent.epoch > A1.agent.epoch);
+  assert.ok(signed.some((x) => x.epoch === A2.agent.epoch), "the new leader signs");
+  assertNoDoubleSign(signed);
+  A2.agent.requestStop(); await sim.run(sim.now + 60_000, () => {});
+});
+
+test("agent: the lease file deadline is measured from the renew SEND time, so a slow arbiter reply never extends it past the arbiter's expiry", async () => {
+  let t = 0; const ttl = 15000, margin = 2000, slow = 5000; let expiresAt = 0;
+  const reply = (x: object): LeaseReply => ({ holder: "h", epoch: 1, expiresInMs: ttl, ceiling: 2000, drainFloor: 0, ...x });
+  const deps: AgentDeps = {
+    arbiter: {
+      acquire: async () => { expiresAt = t + ttl; return reply({ granted: true }); },
+      renew: async () => { expiresAt = t + ttl; t += slow; return reply({ granted: true }); }, // processed at once, answer arrives 5 s later
+      release: async () => reply({ released: true }),
+    },
+    chain: { blockHeight: async () => 1000 + Math.floor(t / 400), latestLastValid: async () => 1150 + Math.floor(t / 400) },
+    startChild: () => ({ pid: 1, exited: false, onExit: () => {}, signal: () => {} }),
+    writeLease: () => {}, removeLease: () => {}, writeState: () => {},
+    now: () => t, sleep: async (ms) => { t += ms; }, log: () => {}, newInstance: () => "i",
+  };
+  const a = new LeaseAgent(deps, { host: "A", ttlMs: ttl, renewMs: 3000, slack: 60, leaseFile: "/f", killAfterMs: 20000, marginMs: margin, standbyPauseMs: 10000, drainPollMs: 2000 });
+  for (let i = 0; i < 10 && a.phase !== "leader"; i++) await a.step();
+  await a.step();
+  assert.equal(a.phase, "leader");
+  assert.ok(a.deadlineMs <= expiresAt - margin, `deadline ${a.deadlineMs} past the arbiter expiry ${expiresAt} - margin`);
+});
+
+test("agent: refuses a slack outside 0..150 blocks", () => {
+  const deps = {} as AgentDeps;
+  for (const slack of [-1, 151, 1.5, Number.NaN]) assert.throws(() => new LeaseAgent(deps, { host: "A", ttlMs: 15000, renewMs: 3000, slack, leaseFile: "/f", killAfterMs: 1, marginMs: 1, standbyPauseMs: 1, drainPollMs: 1 }), /slack/);
 });
