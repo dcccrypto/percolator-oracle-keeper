@@ -234,7 +234,7 @@ test("rc / liquidation health: a slow running tick is code 1, a stalled loop cod
   for (const [label, proto, lead] of [["rc", RiskControllerKeeper.prototype, /rc tick slow: running 8\ds, last completed 9\ds ago/], ["crank", LeanLiquidator.prototype, /crank tick slow: running 8\ds, last completed 9\ds ago/]] as const) {
     let t = 10_000_000;
     const k: any = Object.create(proto);
-    Object.assign(k, { stats: { lastOkMs: t - 90_000, consecutiveErrors: 0, held: 0, unserved: 0 }, alarms: new Map(), staleAlarms: new Map(), backoff: new Map(), inflight: new Map(), now: () => t, tickStartMs: t - 85_000 }); // inflight: the r3 in-flight set the liquidator health reads (empty here)
+    Object.assign(k, { stats: { lastOkMs: t - 90_000, consecutiveErrors: 0, held: 0, unserved: 0 }, alarms: new Map(), staleAlarms: new Map(), roleAlarms: new Map(), backoff: new Map(), inflight: new Map(), now: () => t, tickStartMs: t - 85_000 }); // inflight: the r3 in-flight set the liquidator health reads (empty here)
     let h = k.health(6000);
     assert.equal(h.code, 1, label); assert.match(h.reasons[0], lead, label); assert.doesNotMatch(h.reasons[0], /failing/, label);
     k.tickStartMs = t - 400_000; h = k.health(6000); assert.equal(h.code, 2, label); assert.match(h.reasons[0], /no tick completed for/, label);

@@ -1,0 +1,282 @@
+// keeper-takeover-1222: an at-risk SOLVENT leg must stay liquidatable whatever the keeper already holds.
+//
+// Core (Percolator/Core/TradeAndLiqOps.lean:324, coreRev a653dcf; Program.lean:1852 at 1e0f0e7): Liquidate mode 1 credits the VICTIM's side to the takeover portfolio and requires
+// `liqSide == FLAT || liqSide == side`, so a takeover portfolio that holds a SHORT on market M can never take over a LONG on M (invalidSide; mode 0 is for bankrupt legs only).
+// Live (devnet 22 Dec): the only takeover portfolio took a short slice of relay-Hhc999 at 23:51Z and never unloads it, so the long of 7ATmsw stayed "ALARM UNSERVED ... liquidator-leg".
+//
+// The model here: the real LeanLiquidator.tick (planTick, planTakeoverSlice = the program's own arithmetic, simulate, sign, send, in-flight journal) on a snapshot that the test owns
+// (state parsed from the local-bankrupt fixture, victims patched under maintenance margin but solvent). Only the chain read is replaced; every decision is the keeper's.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { loadLeanConfig } from "./config.ts";
+import { LeanLiquidator } from "./liquidation.ts";
+import { txDefaults } from "./tx.ts";
+import {
+  DEFAULT_LIQUIDATOR_POLICY, IX, MARKET_SIZE, PORTFOLIO_SIZE, SIDE, evaluatePortfolio, marketState, planTakeoverSlice, planTick, portfolioState,
+  type MktState, type PflState,
+} from "./vendor/percolator-cli/lean/index.js";
+
+txDefaults.pollMs = 1; txDefaults.budgetMs = 60;
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const BANK = JSON.parse(fs.readFileSync(path.join(HERE, "__fixtures__/local-bankrupt.json"), "utf8"));
+const payer = Keypair.generate();
+type Row = { address: string; owner: string; lamports: number; b64: string };
+
+// ---- fixture state ----
+const PF = new Map<string, PflState>(), MK = new Map<string, MktState>();
+for (const r of BANK.accounts as Row[]) {
+  const d = Buffer.from(r.b64, "base64");
+  if (d.length === PORTFOLIO_SIZE) PF.set(r.address.slice(0, 6), portfolioState(new PublicKey(r.address), d));
+  else if (d.length === MARKET_SIZE) MK.set(r.address.slice(0, 6), marketState(new PublicKey(r.address), d));
+}
+const BTC = MK.get(BANK.markets.BTC.market.slice(0, 6))!;
+const clone = <T,>(x: T): T => structuredClone(x);
+/** a second market with the same numbers as BTC (the fixture's ETH leg state is not a solvent one): several markets, same arithmetic */
+const M2: MktState = { ...clone(BTC), key: new Keypair().publicKey.toBase58(), marketId: BTC.marketId + 1000n };
+const SLOT = BTC.lastOracleSlot + 5n;
+const mkts = () => new Map<string, MktState>([[BTC.key, clone(BTC)], [M2.key, clone(M2)]]);
+const served = new Set([BTC.key, M2.key]);
+const policy = () => ({ ...DEFAULT_LIQUIDATOR_POLICY, takeover: true, exclude: new Set<string>(), ownPortfolios: new Set<string>() });
+const ordered = (vs: PflState[]) => { const m = mkts(); return planTick(vs.flatMap((p) => evaluatePortfolio(p, m, SLOT + 1n, served)), m, policy()).liquidations; };
+
+/** a victim: the fixture's BTC leg of `src` (long 8ZrirQ / short DY4Y7K) on `market`, no free capital, its lock shrunk until the leg is solvent but under maintenance margin
+ *  (`deeper` more 10 % steps: a larger deficit, so the leg is planned earlier) */
+function victim(src: string, market: MktState, side: number, deeper = 0): PflState {
+  const base = PF.get(src)!, leg = base.legs.find((l) => l.market === BTC.key && l.side === side)!;
+  const relabel = (lock: bigint): PflState => ({ ...clone(base), key: new Keypair().publicKey.toBase58(), capital: 0n, totalLockedMm: lock, legs: [{ ...clone(leg), index: 0, market: market.key, marketId: market.marketId, lockedMm: lock }] });
+  const ok = (p: PflState) => { const o = ordered([p]); return o.length === 1 && o[0].decision.mode === 1 && o[0].eval.liq.settle.badDebt === 0n; };
+  let lock = leg.lockedMm, first: bigint | null = null;
+  for (; lock > 1_000n; lock = (lock * 9n) / 10n) if (ok(relabel(lock))) { first = lock; break; }
+  if (first === null) throw new Error("no at-risk solvent patch for " + src);
+  let cur = first;
+  for (let i = 0; i < deeper; i++) { const n = (cur * 9n) / 10n; if (!ok(relabel(n))) break; cur = n; }
+  return relabel(cur);
+}
+const vLong = (m: MktState = BTC, deeper = 0) => victim("8ZrirQ", m, SIDE.LONG, deeper), vShort = (m: MktState = BTC, deeper = 0) => victim("DY4Y7K", m, SIDE.SHORT, deeper);
+
+/** a flat takeover portfolio of the keeper's key with plenty of capital for a whole leg */
+function takeoverPfl(capital = 2_000_000_000n): PflState {
+  return { ...clone(PF.get("CU5gs5")!), key: new Keypair().publicKey.toBase58(), owner: payer.publicKey.toBase58(), dex: BANK.dex, capital, totalLockedMm: 0n, totalMm: 0n, totalIm: 0n, legs: [] };
+}
+/** the takeover portfolio after it took `v` over: the program's own arithmetic (planTakeoverSlice), as the chain would show it */
+function holding(p: PflState, v: PflState): PflState {
+  const markets = mkts();
+  const plan = planTakeoverSlice(v, 0, markets, p, SLOT + 1n, { slice: true, safetyBps: 100n });
+  assert.ok(plan.feasible, `setup: ${plan.reason} ${plan.detail}`);
+  return { ...plan.liqAfter, key: p.key, owner: p.owner, dex: p.dex };
+}
+
+type Snap = { targets: { symbol: string; key: PublicKey }[]; slot: bigint; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[]; solLamports: bigint | null };
+
+function fakeConn(o: { statusThrows?: boolean } = {}) {
+  const byKey = new Map<string, Row>((BANK.accounts as Row[]).map((r) => [r.address, r]));
+  const mk = (r: Row | undefined) => (r ? { data: Buffer.from(r.b64, "base64"), owner: new PublicKey(r.owner), lamports: r.lamports, executable: false } : null);
+  const sent: Buffer[] = [];
+  const feeAta = getAssociatedTokenAddressSync(new PublicKey(BANK.usdc), payer.publicKey, false, new PublicKey(byKey.get(BANK.usdc)!.owner)).toBase58();
+  const conn: any = {
+    rpcEndpoint: "http://127.0.0.1:1",
+    getSlot: async () => Number(SLOT),
+    getAccountInfo: async (k: PublicKey) => (k.toBase58() === feeAta ? { data: Buffer.alloc(165), owner: new PublicKey(byKey.get(BANK.usdc)!.owner), lamports: 1, executable: false } : mk(byKey.get(k.toBase58()))),
+    getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => mk(byKey.get(k.toBase58()))),
+    getMultipleAccountsInfoAndContext: async (ks: PublicKey[]) => ({ context: { slot: Number(SLOT) }, value: ks.map((k) => mk(byKey.get(k.toBase58()))) }),
+    getProgramAccounts: async () => [],
+    getLatestBlockhash: async () => ({ blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 1_000_000 }),
+    simulateTransaction: async () => ({ value: { err: null, logs: [] } }),
+    sendRawTransaction: async (raw: Buffer) => { sent.push(raw); return "sig"; },
+    getSignatureStatuses: async (sigs: string[]) => {
+      if (o.statusThrows) throw new Error("429 Too Many Requests");
+      return { context: { slot: Number(SLOT) }, value: sigs.map(() => ({ confirmationStatus: "confirmed", err: null })) };
+    },
+    getEpochInfo: async () => ({ blockHeight: 1, absoluteSlot: Number(SLOT) }),
+    getBlockHeight: async () => 1,
+  };
+  return { conn, sent };
+}
+const liqIxs = (raw: Buffer) => Transaction.from(raw).instructions.filter((i) => i.programId.toBase58() === BANK.percolator && i.data[0] === IX.Liquidate);
+/** [victim portfolio key, takeover portfolio key] of every Liquidate mode-1 sent (keys 2 and 7 of the instruction) */
+const uniq = (sent: Buffer[]) => [...new Map(sent.map((raw) => [Transaction.from(raw).signature!.toString("base64"), raw])).values()];
+const takeovers = (sent: Buffer[]) => uniq(sent).flatMap((raw) => liqIxs(raw).map((i) => [i.keys[2].pubkey.toBase58(), i.keys[7]?.pubkey.toBase58() ?? ""] as const));
+
+function make(opts: { statusThrows?: boolean; sides?: Record<string, "long" | "short">; journal?: string; takeover: string[] } ) {
+  const cfg = loadLeanConfig(BANK, { LEAN_CLUSTER: "local" });
+  const { conn, sent } = fakeConn({ statusThrows: opts.statusThrows });
+  const lines: string[] = []; const c = { t: 1_000_000 };
+  const l = new LeanLiquidator({
+    conn, percolator: cfg.percolator, dex: cfg.dex, targets: cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market })), payer,
+    takeoverPortfolios: opts.takeover.map((k) => new PublicKey(k)), takeoverSides: new Map(Object.entries(opts.sides ?? {})), live: true, log: (x: string) => lines.push(x), now: () => c.t,
+    ...(opts.journal ? { inflightFile: opts.journal } : {}),
+  } as any);
+  const targets = [{ symbol: "BTC", key: new PublicKey(BTC.key) }, { symbol: "M2", key: new PublicKey(M2.key) }];
+  const world = (pfls: PflState[], liqPfls: PflState[]) => {
+    const snap: Snap = { targets, slot: SLOT, pfls, markets: mkts(), liqPfls, solLamports: 10_000_000_000n };
+    (l as any).snapshot = async () => snap;
+    return snap;
+  };
+  const tick = async () => { for (let i = 0; i < 3; i++) { try { await l.tick(); return; } catch (e) { if (!/^UNCONFIRMED/.test(String((e as Error)?.message))) throw e; } c.t += 3_000; } };
+  return { l, lines, sent, c, world, tick };
+}
+const side = (s: number) => (s === SIDE.LONG ? "long" : "short");
+/** what each sent Liquidate did, by name: "<victim name> -> <takeover portfolio name>" */
+const did = (sent: Buffer[], names: Map<string, string>) => takeovers(sent).map(([v, p]) => `${names.get(v) ?? v} -> ${names.get(p) ?? p}`);
+const nm = (...xs: [PflState, string][]) => new Map(xs.map(([p, n]) => [p.key, n]));
+const log = (t: { lines: string[] }, re: RegExp) => t.lines.filter((x: string) => re.test(x)).join(" // ").slice(0, 1500);
+
+test("model: the at-risk legs are solvent under-margined mode-1 legs; a deeper short is planned before a long", () => {
+  const vs = [vLong(), vShort(BTC, 6), vLong(M2), vShort(M2, 6)];
+  const o = ordered(vs);
+  assert.equal(o.length, 4);
+  for (const x of o) { assert.equal(x.decision.mode, 1); assert.equal(x.eval.liq.settle.badDebt, 0n); }
+  assert.equal(o[0].eval.side, SIDE.SHORT, "the short is the most urgent");
+});
+
+test("(1) live state, in sequence: A took a short on M, then a second short and a long are at risk on M. B is the long portfolio: the long is served; B is not given to the short", async () => {
+  const s1 = vShort(BTC, 6), s2 = vShort(BTC, 6), lv = vLong();
+  const a = takeoverPfl(), b = takeoverPfl();
+  const t = make({ takeover: [a.key, b.key], sides: { [a.key]: "short", [b.key]: "long" } });
+  const names = nm([s1, "short1"], [s2, "short2"], [lv, "long"], [a, "A"], [b, "B"]);
+  const w0 = t.world([s1], [a, b]);
+  await t.tick();
+  assert.deepEqual(did(t.sent, names), ["short1 -> A"], log(t, /LIQUID|UNSERVED|FAILED/));
+  const aNow = w0.liqPfls.find((p) => p.key === a.key)!;
+  assert.ok(aNow.legs.some((l) => l.market === BTC.key && l.side === SIDE.SHORT), "A holds the short, as on the chain after the takeover");
+  t.sent.length = 0;
+  t.world([s2, lv], [aNow, w0.liqPfls.find((p) => p.key === b.key)!]);
+  await t.tick();
+  assert.deepEqual(did(t.sent, names), ["long -> B"], `sent: ${did(t.sent, names)}; ${log(t, /LIQUID|UNSERVED|FAILED/)}`);
+  assert.equal(t.l.stats.unserved, 1, "short2 has no short portfolio left: reported, not hidden");
+  assert.match(log(t, /UNSERVED/), /short/);
+});
+
+test("(2) both sides at risk at once on two markets, one long and one short portfolio: all four legs are served, each side by its own portfolio", async () => {
+  const vs = [vLong(BTC), vShort(BTC, 6), vLong(M2), vShort(M2, 6)];
+  const a = takeoverPfl(), b = takeoverPfl();
+  const t = make({ takeover: [a.key, b.key], sides: { [a.key]: "short", [b.key]: "long" } });
+  const names = nm([vs[0], "longBTC"], [vs[1], "shortBTC"], [vs[2], "longM2"], [vs[3], "shortM2"], [a, "A"], [b, "B"]);
+  t.world(vs, [a, b]);
+  await t.tick();
+  assert.deepEqual(did(t.sent, names).sort(), ["longBTC -> B", "longM2 -> B", "shortBTC -> A", "shortM2 -> A"], log(t, /LIQUID|UNSERVED|FAILED/));
+  assert.equal(t.l.stats.unserved, 0);
+});
+
+test("(3) pool exhausted on one side: that side is reported (side, market, what to add), the other side is still served in the same tick, health says degraded", async () => {
+  const s1 = vShort(BTC, 6), s2 = vShort(BTC, 6), lv = vLong();
+  const a = takeoverPfl(), b = takeoverPfl();
+  const ah = holding(a, vShort(BTC, 6));
+  const t = make({ takeover: [a.key, b.key], sides: { [a.key]: "short", [b.key]: "long" } });
+  const names = nm([s1, "short1"], [s2, "short2"], [lv, "long"], [a, "A"], [b, "B"]);
+  t.world([s1, lv], [ah, b]);
+  await t.tick();
+  assert.deepEqual(did(t.sent, names), ["long -> B"], log(t, /LIQUID|UNSERVED|FAILED/));
+  assert.equal(t.l.stats.unserved, 1);
+  const alarm = log(t, /UNSERVED/);
+  assert.match(alarm, /no short takeover portfolio can take/i, alarm);
+  assert.match(alarm, /LIQ_PORTFOLIO(S)?_SHORT/, "the alarm names what to add");
+  const h = t.l.health(2_000);
+  assert.equal(h.code, 1); assert.ok(h.reasons.some((r) => /1 at-risk leg\(s\) unserved/.test(r)), h.reasons.join("|"));
+  void s2;
+});
+
+test("(4) restart: a keeper that has just started knows a held slice from the chain (the in-memory set is empty): no second slice is stacked into A on the same market", async () => {
+  const s = vShort(BTC, 6), a = takeoverPfl();
+  const ah = holding(a, vShort(BTC, 6));
+  const t = make({ takeover: [a.key] }); // the live configuration: one plain (untagged) portfolio
+  t.world([s], [ah]);
+  await t.tick();
+  assert.deepEqual(takeovers(t.sent), [], log(t, /LIQUID|UNSERVED|FAILED/));
+  assert.equal(t.l.stats.unserved, 1);
+  assert.equal(t.l.stats.held, 1, "HOLDING is true after a restart too (the chain says so)");
+  assert.match(t.l.health(2_000).reasons.join("|"), /HOLDING 1/);
+});
+
+test("(5) an untagged portfolio is locked to the side it holds, on every market (it would otherwise end up with both sides and serve neither)", async () => {
+  const lv = vLong(M2), a = takeoverPfl();
+  const ah = holding(a, vShort(BTC, 6));
+  const t = make({ takeover: [a.key] });
+  t.world([lv], [ah]);
+  await t.tick();
+  assert.deepEqual(takeovers(t.sent), [], log(t, /LIQUID|UNSERVED|FAILED/));
+  assert.match(log(t, /UNSERVED/), /locked to short|holds short/i);
+});
+
+test("(6) crash between sign and landing: the restored journal keeps an untagged portfolio out of the opposite side's hands until the first takeover settles", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tk-")), journal = path.join(dir, "inflight.json");
+  const s = vShort(BTC, 6), lv = vLong(M2), b = takeoverPfl();
+  const t1 = make({ takeover: [b.key], journal, statusThrows: true });
+  t1.world([s], [b]);
+  await t1.tick();
+  assert.equal(takeovers(t1.sent).length, 1, log(t1, /LIQUID|UNSERVED|FAILED|FLIGHT/));
+  assert.ok(fs.existsSync(journal) && JSON.parse(fs.readFileSync(journal, "utf8")).entries.some((e: any) => e.liqPfl === b.key), "the signed slice is journaled with its takeover portfolio");
+  // process dies here. The new process: the chain does not show the slice yet (it may still land)
+  const t2 = make({ takeover: [b.key], journal, statusThrows: true });
+  t2.world([lv], [b]);
+  await t2.tick();
+  // (the restored in-flight transaction is re-sent with its identical bytes: that one is the short's; nothing NEW is signed for the long)
+  assert.deepEqual(takeovers(t2.sent).filter(([v]) => v === lv.key), [], `the opposite side must wait: ${t2.lines.slice(-12).join(" // ").slice(0, 2500)}`);
+  assert.match(log(t2, /restored 1 unsettled/), /restored 1/);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test("(7) config: LIQ_PORTFOLIO_LONG / _SHORT (and the plural lists) tag portfolios; a key tagged both ways is refused; a plain duplicate of a tagged key keeps the tag; the 64 cap counts the union", () => {
+  const ks = Array.from({ length: 4 }, () => new Keypair().publicKey.toBase58());
+  const c = loadLeanConfig(BANK, { LEAN_CLUSTER: "local", LIQ_PORTFOLIO: ks[0], LIQ_PORTFOLIO_LONG: ks[1], LIQ_PORTFOLIOS_SHORT: `${ks[2]},${ks[3]}`, LIQ_PORTFOLIOS_LONG: ks[0] } as any) as any;
+  assert.equal(c.takeoverPortfolios.length, 4);
+  assert.deepEqual([...c.takeoverSides.entries()].sort(), [[ks[0], "long"], [ks[1], "long"], [ks[2], "short"], [ks[3], "short"]].sort(), "a plain duplicate of a tagged key keeps the tag");
+  assert.throws(() => loadLeanConfig(BANK, { LEAN_CLUSTER: "local", LIQ_PORTFOLIO_LONG: ks[0], LIQ_PORTFOLIOS_SHORT: ks[0] } as any), /both long and short/);
+  const plain = loadLeanConfig(BANK, { LEAN_CLUSTER: "local", LIQ_PORTFOLIO: ks[0] } as any) as any;
+  assert.equal(plain.takeoverSides.size, 0, "untagged stays untagged");
+  const many = Array.from({ length: 33 }, () => new Keypair().publicKey.toBase58()), more = Array.from({ length: 32 }, () => new Keypair().publicKey.toBase58());
+  assert.throws(() => loadLeanConfig(BANK, { LEAN_CLUSTER: "local", LIQ_PORTFOLIOS_LONG: many.join(","), LIQ_PORTFOLIOS_SHORT: more.join(",") } as any), /at most 64/);
+});
+
+test("(8) order of use: the portfolio tagged for the side first, then an untagged one that already holds the side, a flat untagged one last", async () => {
+  const lv = vLong(), flat = takeoverPfl(), tagged = takeoverPfl();
+  // the flat untagged portfolio is listed FIRST: only the rank (not the list order, not the size of the slice) may pick the tagged one
+  const t = make({ takeover: [flat.key, tagged.key], sides: { [tagged.key]: "long" } });
+  const names = nm([lv, "long"], [flat, "U"], [tagged, "B"]);
+  t.world([lv], [flat, tagged]);
+  await t.tick();
+  assert.deepEqual(did(t.sent, names), ["long -> B"], log(t, /LIQUID|UNSERVED|FAILED/));
+  // and an untagged portfolio that already holds longs on another market comes before a flat one
+  const lockedLong = holding(takeoverPfl(), vLong(M2)), flat2 = takeoverPfl();
+  const t2 = make({ takeover: [flat2.key, lockedLong.key] });
+  const lv2 = vLong();
+  t2.world([lv2], [flat2, lockedLong]);
+  await t2.tick();
+  assert.deepEqual(did(t2.sent, nm([lv2, "long"], [flat2, "flat"], [lockedLong, "locked"])), ["long -> locked"], log(t2, /LIQUID|UNSERVED|FAILED/));
+});
+
+test("(9) a slice that landed in this process stays held for a minute even if the next read does not show it yet (lagging node); then the chain decides", async () => {
+  const s1 = vShort(BTC, 6), s2 = vShort(BTC, 6), a = takeoverPfl(), b = takeoverPfl();
+  const t = make({ takeover: [a.key, b.key], sides: { [a.key]: "short", [b.key]: "long" } });
+  const names = nm([s1, "short1"], [s2, "short2"], [a, "A"], [b, "B"]);
+  t.world([s1], [a, b]);
+  await t.tick();
+  assert.deepEqual(did(t.sent, names), ["short1 -> A"]);
+  t.sent.length = 0; t.c.t += 10_000;
+  t.world([s2], [a, b]); // a node that has not seen the slice: A is flat in this read
+  await t.tick();
+  assert.deepEqual(takeovers(t.sent), [], `within the grace A is still held: ${log(t, /LIQUID|UNSERVED|FAILED/)}`);
+  t.c.t += 120_000;
+  t.world([s2], [a, b]);
+  await t.tick();
+  assert.deepEqual(did(t.sent, names), ["short2 -> A"], "a minute later the chain is the truth (A shows no leg)");
+});
+
+test("(10) a portfolio tagged for one side that holds a leg of the other (misconfiguration, an old slice) is reported in the log and in health; the market stays blocked for that side only", async () => {
+  const lv = vLong(), a = takeoverPfl(), b = takeoverPfl();
+  const aShort = holding(a, vShort(BTC, 6));
+  const t = make({ takeover: [a.key, b.key], sides: { [a.key]: "long", [b.key]: "long" } }); // A is tagged LONG but holds a SHORT on BTC
+  t.world([lv], [aShort, b]);
+  await t.tick();
+  assert.match(log(t, /ALARM .* is a long takeover portfolio but holds a short leg/), /holds a short leg/);
+  assert.ok(t.l.health(2_000).reasons.some((r) => /is a long takeover portfolio but holds a short leg/.test(r)), t.l.health(2_000).reasons.join("|"));
+  const names = nm([lv, "long"], [aShort, "A"], [b, "B"]);
+  assert.deepEqual(did(t.sent, names), ["long -> B"], "the long goes to the clean long portfolio");
+});

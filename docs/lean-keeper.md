@@ -97,6 +97,24 @@ be read for 10 s. `rpc` carries the failover snapshot (active endpoint, switches
 that package). `pnpm lean:vendor-check` (also a unit test) fails on any local edit; behaviour changes go in `src/lean/*.ts`.
 Re-sync: `node scripts/sync-lean-upstream.mjs --from <percolator-cli clone>`.
 
+## Takeover portfolios: sides, pool, what happens when it is exhausted
+
+Liquidate mode 1 credits the victim's side to the takeover portfolio and the program refuses a portfolio that holds the opposite side on that market
+(`TradeAndLiqOps.lean:324`, `liqSide == FLAT || liqSide == side`): there is no netting. A portfolio that took a short slice of market M can never take a long of M
+until that leg is closed, and this keeper never closes it. So the pool is split by side and a slice is never stacked on the same market:
+
+* `LIQ_PORTFOLIO_LONG` / `LIQ_PORTFOLIOS_LONG` (comma list): portfolios that only take over LONG legs (they hold longs). `LIQ_PORTFOLIO_SHORT` / `LIQ_PORTFOLIOS_SHORT`: SHORT legs only.
+  Manifest `liquidator.portfolios.long` / `.short` do the same when no `LIQ_PORTFOLIO*` env is set. A key named both ways is refused at start.
+* `LIQ_PORTFOLIO` / `LIQ_PORTFOLIOS` / `LIQ_PORTFOLIO_FILE` (manifest `shared`): untagged. An untagged portfolio is locked to the side it already holds (on every market); a flat one may take either side,
+  after the tagged and the locked ones. Tagged portfolios are used first.
+* What a portfolio holds is read from the chain every tick (a restart forgets nothing); a portfolio with a signed slice in flight (journal) is not given to an untagged-side decision until it settles.
+* Capacity: one portfolio holds one slice per market (no stacking) and 8 legs in all. A side serves at most (portfolios of that side) concurrent takeovers per market, and (8 x portfolios) markets
+  with a held slice. Capital per portfolio: the initial margin of the slices it holds (`sliceReachBps` in `vendor/.../liquidator.ts` gives the adverse move a given capital covers).
+* POOL EXHAUSTED for a side (every portfolio of that side holds a slice on that market, is locked to the other side, is full, or has a slice in flight): the leg stays unliquidated, the log says
+  `ALARM UNSERVED ... no <side> takeover portfolio can take this <market> leg (the <side> pool is exhausted: add a funded portfolio as LIQ_PORTFOLIOS_<SIDE>)`, health is code 1
+  (`N at-risk leg(s) unserved`), the other side is unaffected. The deficit grows with the price until the leg is bankrupt; then mode 0 liquidates it (zero liquidator fee, ADL of the counterparty).
+  The remedy is a new funded portfolio (owner = the liquidator key) in the list and a keeper restart; closing a held leg needs an unload, which this keeper does not do.
+
 ## Not covered
 
 * Unloading a taken-over slice (Toly's `UNLOAD` to the OracleAmm), capital recycling and funder top-ups: a taken-over slice
