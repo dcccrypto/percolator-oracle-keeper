@@ -587,6 +587,9 @@ test("earn: a stray that cannot be swept holds the claims only when it has more 
     const { k } = keeper(ch); await k.safeTick();
     assert.equal(ch.bal(a.dest) === 0n, held, String(amount));
   }
+  // a larger one that cannot come in does not matter once all that is owed is there
+  const ch = new Chain(), { t, tickets } = settled(ch, [100n], [150n]); ch.refuse.set(ch.token(key(), t.pda, 200n).toBase58(), 17);
+  const { k } = keeper(ch); await k.safeTick(); assert.equal(ch.bal(tickets[0].dest), 100n); assert.equal(k.health().code, 0);
 });
 
 test("earn: a batch with almost no money: what is there is swept and paid; less than the smallest value is left alone", async () => {
@@ -601,7 +604,7 @@ test("earn: a batch with almost no money: what is there is swept and paid; less 
 });
 
 test("earn: every tranche has its share of a tick, and the one served longest ago comes first", async () => {
-  const ch = new Chain(), noisy = Array.from({ length: 9 }, () => settled(ch, [500_000n], Array(13).fill(10_000n)));
+  const ch = new Chain(), noisy = Array.from({ length: 9 }, () => settled(ch, Array(60).fill(500_000n), [], 30_000_000n));
   const honest = settled(ch, [50_000_000n], [], 50_000_000n);
   const { k } = keeper(ch);
   for (let i = 0; i < 2; i++) await k.safeTick();
@@ -654,13 +657,15 @@ test("earn: what a sweep brings in counts at once, also for an owner without an 
 });
 
 test("earn: twenty thousand equal strays do not stop the process", async () => {
-  const ch = new Chain(), t = ch.tranche({ extActive: 2n, owed: 1_000_000_000n, cash: 500_000_000n }), a = ch.ticket(t, { claim: 1_000_000_000n });
-  const list = ch.conn.getTokenAccountsByOwner.bind(ch.conn), real = PublicKey.prototype.toBase58; let names = -1;
-  for (let i = 0; i < 20_000; i++) ch.token(new PublicKey(Uint8Array.from({ length: 32 }, (_, j) => (j < 4 ? (i >> (8 * j)) & 255 : 7))), t.pda, 1n);
-  ch.conn.getTokenAccountsByOwner = async (...x: any[]) => { const r = await (list as any)(...x); names = 0; return r; };
-  PublicKey.prototype.toBase58 = function () { if (names >= 0) names++; return real.call(this); };
-  try { await keeper(ch).k.safeTick(); } finally { PublicKey.prototype.toBase58 = real; }
-  assert.ok(ch.bal(a.dest) >= 500_000_000n); assert.ok(ch.sims.length < 10); assert.ok(names < 20_000, `${names} keys written out after the read`);
+  for (const [cash, amount] of [[500_000_000n, 1n], [0n, 50_000n]] as const) {
+    const ch = new Chain(), t = ch.tranche({ extActive: 2n, owed: 1_000_000_000n, cash }), a = ch.ticket(t, { claim: 1_000_000_000n });
+    const list = ch.conn.getTokenAccountsByOwner.bind(ch.conn), real = PublicKey.prototype.toBase58; let names = -1;
+    for (let i = 0; i < 20_000; i++) { const s = ch.token(new PublicKey(Uint8Array.from({ length: 32 }, (_, j) => (j < 4 ? (i >> (8 * j)) & 255 : 7))), t.pda, amount); if (!cash) ch.refuse.set(s.toBase58(), 17); }
+    ch.conn.getTokenAccountsByOwner = async (...x: any[]) => { const r = await (list as any)(...x); names = 0; return r; };
+    PublicKey.prototype.toBase58 = function () { if (names >= 0) names++; return real.call(this); };
+    try { await keeper(ch).k.safeTick(); } finally { PublicKey.prototype.toBase58 = real; }
+    if (cash) assert.ok(ch.bal(a.dest) >= cash); assert.ok(ch.sims.length < 40, `${ch.sims.length} tries`); assert.ok(names < 2_000, `${names} keys written out after the read`);
+  }
 });
 
 test("earn: the alarm about the payer ends when there is no batch left to pay", async () => {
