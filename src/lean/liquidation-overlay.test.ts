@@ -135,7 +135,11 @@ test("a leg that cannot use the portfolio takes no turn, and one that is always 
 });
 test("a turn ends with the leg it was given to: the leg recovers while it waits, the others go on at once", async () => {
   resetKeys(); const s = mkState([mkMarket(0), mkMarket(1)]), [x, y] = [...s.m.values()], P = taker(8_000_000_000_000n); openLeg(s, P, x, LONG, 1_000n); const [x1, x2] = [0, 1].map(() => shavedVictim(s, x, LONG, 1_000_000n)), yv = shavedVictim(s, y, LONG, 1_000_000n); add(s, x1, yv, P);
-  const w = W(s, [P], { sampleMs: 400, keeper: { discoverMs: 500 }, net: std({ land: () => 8 }) }); w.op(2_000, (q) => { q.p.get(yv.key)!.capital += 1_000_000_000_000n; add(q, x2); }); await w.run(20_000); assert.equal(w.at(yv.key), null); assert.ok(w.at(x2.key) !== null && w.at(x2.key)! <= 8, `the next leg on the held market: ${w.at(x2.key)}s`);
+  const w = W(s, [P], { sampleMs: 400, keeper: { discoverMs: 500 }, net: std({ land: () => 16 }) }); w.op(5_000, (q) => { assert.equal(w.l.turns.size, 1, "y has its turn"); q.p.get(yv.key)!.capital += 1_000_000_000_000n; add(q, x2); }); await w.run(30_000); assert.equal(w.at(yv.key), null); assert.ok(w.at(x2.key) !== null && w.at(x2.key)! <= 13, `the next leg on the held market: ${w.at(x2.key)}s`);
+});
+test("simulations that got no answer do not keep their sockets: 10 s after the outage a new leg is judged again", async () => {
+  resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n), vs = longs(s, m, 6), late = longs(s, m, 1)[0]; add(s, ...vs, P); const w = W(s, [P], { keeper: { discoverMs: 2_000 }, net: std({ latency: (q) => (q === "sim" && w.clk.ms < 40_000 ? 1e9 : 40) }) });
+  w.op(36_000, (q) => { move(q, m.key, -650n); }); w.op(50_000, (q) => add(q, late)); await w.run(60_000); assert.equal(w.sent.length, 7); assert.equal(w.l.stats.liqUnjudged, 6);
 });
 test("restart on a journal that does not say when a transaction was signed: it counts as lost for its portfolio 30 slots after the restart, never for its victim", async () => {
   resetKeys(); const [s, a, b] = fixtureMarkets(), v = fixtureVictim(a, LONG, 6), v2 = fixtureVictim(b, LONG), P = taker(); add(s, v, v2, P); const w = W(s, [P], { net: std({ land: (t) => (t.liq?.victim === v.key ? null : 2) }) });

@@ -130,6 +130,8 @@ const RESEND_MS = 2_000;
 const INFLIGHT_ALARM_MS = 75_000;
 /** a landed record is kept until a read is this many slots past it; a read older than the newest record dropped is refused, so a plan never misses a transaction of ours */
 const KEEP_SLOTS = 512;
+/** slots a blockhash lives */
+const LIFE_SLOTS = 150;
 /** immediate extra simulation attempts after an infrastructure error */
 const SIM_RETRIES = 2;
 /** a hand-over that takes longer has failed: the same bytes are sent again in the next tick */
@@ -565,9 +567,9 @@ export class LeanLiquidator {
   private plan(s: Snapshot, evals: readonly LegEval[]): { liqs: Job[]; refs: Job[] } {
     const { percolator: P, dex, payer } = this.o, cur = BigInt(s.slot) + 1n, me = payer.publicKey.toBase58(), at = (k: string | null) => (k === null ? s.slot : s.at.get(k) ?? s.slot);
     const T = new Map(s.liqPfls.filter((p) => p.owner === me && p.dex === dex.toBase58()).map((p) => [p.key, clonePfl(p)])), hold = new Map<string, string>(), pend = new Map<string, string>(), needs = new Map<string, number>(), flying = new Set<string>();
-    // rule 3: what counts as lost. A slot far above this read came from a lying node: counted from now instead. A second one into the same portfolio means that nothing lands at the moment: then none gives way
+    // rule 3: what counts as lost. A slot more than a blockhash's life above this read came from a lying node (one of the two did): counted from now instead. (Not from less: a read may come from a node far behind.) A second one into the same portfolio means that nothing lands at the moment: then none gives way
     const lost = new Set<Rec>(), yields = new Map<string, bigint>();
-    for (const r of this.recs) if (r.kind === "liq" && r.slot === null && r.err === null) { if (r.atSlot === null || r.atSlot > s.slot + LeanLiquidator.LOST_SLOTS) r.atSlot = s.slot; if (s.slot - r.atSlot >= LeanLiquidator.LOST_SLOTS) lost.add(r); }
+    for (const r of this.recs) if (r.kind === "liq" && r.slot === null && r.err === null) { if (r.atSlot === null || r.atSlot > s.slot + LIFE_SLOTS) r.atSlot = s.slot; if (s.slot - r.atSlot >= LeanLiquidator.LOST_SLOTS) lost.add(r); }
     const all = [...lost]; for (const r of all) if (all.some((x) => x !== r && x.liqPfl !== null && x.liqPfl === r.liqPfl)) lost.delete(r);
     for (const r of this.recs) {
       const open = r.slot === null || r.err !== null, ahead = (k: string | null) => r.slot === null || r.slot > at(k);

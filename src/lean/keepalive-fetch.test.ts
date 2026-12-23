@@ -77,11 +77,13 @@ for (const [hung, n] of [["simulateTransaction", 12], ["getProgramAccounts", 20]
   assert.ok(ms.every((x) => x < 2_000), JSON.stringify(others.map((m, i) => [m, ms[i]])));
 });
 test("lanes: a request is ended at its deadline, also while it still waits for a socket, and its socket serves the next one", async () => {
-  const hung = new Set(["simulateTransaction"]), srv = await server(hung), k = createKeepAliveFetch({ agentOpts: { ca: srv.cert }, laneOf: () => ({ name: "one", sockets: 1, deadlineMs: 400 }) });
+  const hung = new Set(["simulateTransaction"]), srv = await server(hung), k = createKeepAliveFetch({ agentOpts: { ca: srv.cert }, laneOf: (m) => ({ name: "one", sockets: 1, deadlineMs: m === "getHealth" ? null : 400 }) });
   try {
     const t = Date.now(), r = await Promise.allSettled([1, 2, 3].map(() => call(k as never, srv.url, "simulateTransaction")));
     assert.ok(r.every((x) => x.status === "rejected" && /timed out/.test(String(x.reason))), JSON.stringify(r)); assert.ok(Date.now() - t >= 390 && Date.now() - t < 1_500, `${Date.now() - t} ms`); assert.ok(srv.seen.length <= 2, "the ones that waited are not sent afterwards");
     hung.clear(); assert.equal((await call(k as never, srv.url, "getSlot")).status, 200);
+    hung.add("getHealth"); call(k as never, srv.url, "getHealth").catch(() => {}); await new Promise((r) => setTimeout(r, 50)); // holds the only socket for good
+    const b = Date.now(); await assert.rejects(Promise.race([call(k as never, srv.url, "getSlot"), new Promise((r) => setTimeout(r, 1_500))]), /timed out/); assert.ok(Date.now() - b < 1_200, `${Date.now() - b} ms`);
   } finally { k.destroy(); srv.stop(); }
 });
 test("failover: requests that fail together are one outage: the only endpoint is paused once, not for a time doubled by each of them", async () => {
