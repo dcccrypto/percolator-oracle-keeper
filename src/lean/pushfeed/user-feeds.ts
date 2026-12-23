@@ -35,7 +35,7 @@ export interface FeedConn {
   getSignaturesForAddress(address: PublicKey, o: { limit?: number; before?: string; until?: string }, commitment?: Finality): Promise<{ signature: string; err: unknown; memo: string | null; blockTime?: number | null }[]>;
   getTransaction(signature: string, o: { commitment: Finality; maxSupportedTransactionVersion: number }): Promise<{ meta?: { err: unknown } | null; transaction: { message: { staticAccountKeys: PublicKey[]; header: { numRequiredSignatures: number } } } } | null>;
   getMultipleAccountsInfo(keys: PublicKey[], commitment?: Commitment): Promise<(AccountInfo<Buffer> | null)[]>;
-  getProgramAccounts(program: PublicKey, o: { commitment?: Commitment; dataSlice?: { offset: number; length: number }; filters?: { dataSize: number }[] }): Promise<readonly { pubkey: PublicKey; account: { data: Buffer } }[]>;
+  getProgramAccounts(program: PublicKey, o: { commitment?: Commitment; filters?: { dataSize: number }[] }): Promise<readonly { pubkey: PublicKey; account: { data: Buffer } }[]>;
 }
 export interface UserFeedsOpts {
   conn: FeedConn; programId: PublicKey; set: PublicKey; /** OracleAdapter and Core program ids: what "a market uses it" means */ adapterProgram: PublicKey; coreProgram: PublicKey;
@@ -194,10 +194,11 @@ export class UserFeeds {
   /** feeds that an Active Core market reads: adapter configs of known feeds, then their markets (the market must name the adapter's PDA as its oracle) */
   private async checkMarkets() {
     const { conn, adapterProgram, coreProgram } = this.o;
-    const all = await conn.getProgramAccounts(adapterProgram, { commitment: "confirmed", filters: [{ dataSize: ADAPTER_CFG_SIZE }], dataSlice: { offset: 0, length: AdapterOff.feedAccount + 32 } });
+    // whole accounts (312 B each): the repo allows partial reads only at reviewed sites (no-market-dataslice.test.ts)
+    const all = await conn.getProgramAccounts(adapterProgram, { commitment: "confirmed", filters: [{ dataSize: ADAPTER_CFG_SIZE }] });
     const key = (b: Buffer, o: number) => new PublicKey(b.subarray(o, o + 32));
     const bound = all.flatMap(({ pubkey, account: { data: d } }) => {
-      if (d.length < AdapterOff.feedAccount + 32 || d.readUInt32LE(0) !== MAGIC.ADAPTER || !key(d, AdapterOff.percProg).equals(coreProgram)) return [];
+      if (d.length !== ADAPTER_CFG_SIZE || d.readUInt32LE(0) !== MAGIC.ADAPTER || !key(d, AdapterOff.percProg).equals(coreProgram)) return [];
       const feed = key(d, AdapterOff.feedAccount).toBase58();
       return this.accepted.has(feed) ? [{ adapter: pubkey, feed, market: key(d, AdapterOff.market) }] : [];
     });

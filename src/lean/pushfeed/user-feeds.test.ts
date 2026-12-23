@@ -55,7 +55,7 @@ class Chain implements FeedConn {
     const adapter = Keypair.generate().publicKey, market = Keypair.generate().publicKey, a = Buffer.alloc(ADAPTER_CFG_SIZE), m = Buffer.alloc(MARKET_SIZE);
     a.writeUInt32LE(MAGIC.ADAPTER, 0); (over.core ?? CORE).toBuffer().copy(a, AdapterOff.percProg); market.toBuffer().copy(a, AdapterOff.market); new PublicKey(feed).toBuffer().copy(a, AdapterOff.feedAccount);
     m.writeUInt32LE(MAGIC.MARKET, 0); m[MktOff.status] = over.status ?? 0; (over.oracleAuth ?? deriveOracleAuth(ADAPTER, adapter)[0]).toBuffer().copy(m, MktOff.oracleAuth);
-    this.adapters.push({ pubkey: adapter, account: { data: a.subarray(0, 104) } });
+    this.adapters.push({ pubkey: adapter, account: { data: a } });
     this.accounts.set(market.toBase58(), { data: m, owner: over.owner ?? CORE, lamports: 1, executable: false });
   }
 }
@@ -179,7 +179,7 @@ test("a market keeps a feed awake: Active, owned by Core, naming the adapter; a 
   assert.deepEqual(feeds(uf), [used.f]); assert.ok(!feeds(uf).includes(idle.f));
   const gpa = chain.calls.filter((c) => c.method === "gpa");
   assert.equal(gpa.length, 1);
-  assert.deepEqual([gpa[0]!.o.filters, gpa[0]!.o.dataSlice], [[{ dataSize: 312 }], { offset: 0, length: 104 }]);
+  assert.deepEqual(gpa[0]!.o.filters, [{ dataSize: 312 }]);
   await uf.poll(); assert.equal(chain.calls.filter((c) => c.method === "gpa").length, 1, "once a minute");
   chain.down.add("gpa"); chain.down.add("sigs"); chain.down.add("accounts"); clock.sec += MARKET_CHECK_MS / 1000;
   await uf.poll(); assert.deepEqual(feeds(uf), [used.f]);
