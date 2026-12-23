@@ -1,5 +1,7 @@
 # Lean keeper + Pyth pusher image (one image, role chosen by `entry.sh keeper|pusher`). Same image for devnet and mainnet: only env and secret files differ.
-# Base: node 25.6.1-slim (same Node as the Mac launchd services) pinned by the multi-arch index digest. Bump tag and digest together.
+# Base: node 25.6.1-slim (same Node as the Mac launchd services) pinned by the multi-arch index digest (linux/amd64 + linux/arm64). Bump tag and digest together.
+# Built for both architectures by .github/workflows/lean-image.yml (one native runner each, then one manifest list under the SHA tag).
+# Runs with a read-only root filesystem: the only writable paths are the volumes /data (state, logs) and /tmp. Secrets are read-only files under /run/secrets.
 FROM node:25.6.1-slim@sha256:34d76bac75fba8eea764d3b79b05be7a77fa0651d7b956b011b4a55837fdbc02
 
 # bash + coreutils + findutils (lean-service.sh: find -mmin, wc, paste, awk), python3 (scripts/lean-health.sh), procps (ps -p, lock check), tini (PID 1),
@@ -26,7 +28,12 @@ RUN useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin lean \
  && chmod 0755 deploy/lean/entry.sh scripts/lean-service.sh scripts/lean-health.sh
 USER lean
 
+# GIT_SHA: the commit the image is built from; it names the Sentry release (OBS_RELEASE_SHA). Passed last so it does not bust the layers above.
+LABEL org.opencontainers.image.source="https://github.com/dcccrypto/percolator-oracle-keeper" org.opencontainers.image.description="Percolator Lean keeper + Pyth pusher (role chosen by the first argument)"
+ARG GIT_SHA=unknown
 ENV NODE_ENV=production \
+    PYTHONDONTWRITEBYTECODE=1 \
+    OBS_RELEASE_SHA=$GIT_SHA \
     TSX_DISABLE_CACHE=1 \
     SVC_DIR=/data \
     HEALTH_PORT=8080 \

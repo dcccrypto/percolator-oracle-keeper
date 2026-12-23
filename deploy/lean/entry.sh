@@ -1,10 +1,14 @@
 #!/bin/bash
-# entry.sh ROLE   (ROLE = keeper | pusher; or env ROLE)
+# entry.sh ROLE   (ROLE = keeper | pusher | obs-selftest; or env ROLE)
 # Starts the role and the HTTP health server (health-http.mjs); if either dies the container exits non-zero so the restart policy restarts it.
 # Secrets are FILES (default dir /run/secrets): never env values, never printed. This script must not run with `set -x`.
 #   keeper-keypair.json / pusher-keypair.json  LEAN_KEYPAIR (default by role)
 #   LEAN_RPC_URL_FILE   first line = keyed RPC url -> LEAN_RPC_URL (public endpoints stay as LEAN_RPC_FALLBACKS)
 #   HERMES_KEY_FILE     Hermes API key file (pusher, and the keeper on mainnet); defaults to /run/secrets/hermes-key when that file exists
+#   SENTRY_DSN_FILE     Sentry DSN file (first line); defaults to /run/secrets/sentry-dsn when that file exists. Error reporting is on only then. The DSN stays in the
+#                       file: deploy/lean/obs/obs.mjs reads it inside the service process, it is never put in the environment (see that file).
+# obs-selftest: sends one test event to Sentry with the same wiring and exits 0 (rc 3 when there is no DSN file). Use it to check a DSN from inside a task.
+# Runs with a read-only root filesystem: it writes only under SVC_DIR (/data) and /tmp (mount both as volumes).
 # Other env: SVC_DIR (/data), LEAN_STACK_MANIFEST (/config/stack-manifest.public.json, public), HEALTH_PORT (8080), LEAN_CLUSTER and the lean-service.sh settings.
 set -u
 set +x
@@ -12,7 +16,23 @@ ROLE=${1:-${ROLE:-}}
 SECRETS_DIR=${SECRETS_DIR:-/run/secrets}
 export SVC_DIR=${SVC_DIR:-/data}
 die() { echo "entry: $*" >&2; exit 2; }
-case "$ROLE" in keeper|pusher) ;; *) die "ROLE must be keeper or pusher (got '${ROLE}')" ;; esac
+case "$ROLE" in keeper|pusher|obs-selftest) ;; *) die "ROLE must be keeper, pusher or obs-selftest (got '${ROLE}')" ;; esac
+
+# Sentry: the DSN is a file (default /run/secrets/sentry-dsn). Only the file's PATH is exported; obs.mjs reads it in-process. A DSN given as an env value is dropped.
+unset SENTRY_DSN SENTRY_AUTH_TOKEN
+if [ -z "${SENTRY_DSN_FILE:-}" ] && [ -r "$SECRETS_DIR/sentry-dsn" ]; then export SENTRY_DSN_FILE="$SECRETS_DIR/sentry-dsn"; fi
+if [ -n "${SENTRY_DSN_FILE:-}" ]; then
+  [ -r "$SENTRY_DSN_FILE" ] || die "SENTRY_DSN_FILE $SENTRY_DSN_FILE is not readable"
+  export OBS_COMPONENT=${OBS_COMPONENT:-$ROLE} OBS_ENV=${OBS_ENV:-$([ "${LEAN_CLUSTER:-devnet}" = devnet ] && echo devnet || echo mainnet)}
+  # only the service process reports (not tsx wrappers, discovery scripts, the health server)
+  case "$ROLE" in keeper) export OBS_ENTRY_MATCH=${OBS_ENTRY_MATCH:-'lean-keeper\.ts$'} ;; pusher) export OBS_ENTRY_MATCH=${OBS_ENTRY_MATCH:-'lean-pyth-pusher\.ts$'} ;; esac
+  export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import file:///app/deploy/lean/obs/obs.mjs"
+fi
+if [ "$ROLE" = obs-selftest ]; then
+  [ -n "${SENTRY_DSN_FILE:-}" ] || { echo "entry: obs-selftest: no SENTRY_DSN_FILE and no $SECRETS_DIR/sentry-dsn" >&2; exit 3; }
+  cd /app || die "no /app"
+  exec node -e "console.error('obs-selftest: test event from ' + (process.env.OBS_COMPONENT||'?') + ' at ' + new Date().toISOString())"
+fi
 
 [ -d "$SVC_DIR" ] && [ -w "$SVC_DIR" ] || die "SVC_DIR $SVC_DIR is not a writable directory"
 mkdir -p "$SVC_DIR/run" "$SVC_DIR/logs" || die "cannot create $SVC_DIR/run, $SVC_DIR/logs"
@@ -28,7 +48,11 @@ if [ -n "${LEAN_RPC_URL_FILE:-}" ]; then
   K=$(head -1 "$LEAN_RPC_URL_FILE" | tr -d ' \r\n')
   [ -n "$K" ] || die "LEAN_RPC_URL_FILE is empty"
   export LEAN_RPC_URL="$K"
-  export LEAN_RPC_FALLBACKS=${LEAN_RPC_FALLBACKS:-https://api.devnet.solana.com,https://devnet.rpcpool.com}
+  # public DEVNET fallbacks only on devnet; any other cluster names its own (off = primary only)
+  case "${LEAN_CLUSTER:-devnet}" in
+    devnet) export LEAN_RPC_FALLBACKS=${LEAN_RPC_FALLBACKS:-https://api.devnet.solana.com,https://devnet.rpcpool.com} ;;
+    *) export LEAN_RPC_FALLBACKS=${LEAN_RPC_FALLBACKS:-off} ;;
+  esac
   unset K
 fi
 
