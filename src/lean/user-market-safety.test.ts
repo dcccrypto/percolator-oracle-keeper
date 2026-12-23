@@ -28,9 +28,9 @@ test("a user market that was closed on chain does not stop the liquidator, not e
   const fx = JSON.parse(fs.readFileSync(path.join(HERE, "__fixtures__/local-bankrupt.json"), "utf8"));
   const cfg = loadLeanConfig(fx, { LEAN_CLUSTER: "local", LEAN_PRICE_SOURCE: "mock", LIQ_MODE: "bankrupt-only", LEAN_ROLE: "all" } as any);
   const u = key(), c = bankConn(new Map(), fx), lines: string[] = []; let t = 1e6;
-  const make = (targets: { symbol: string; key: PublicKey }[], userMarkets = true) => new LeanLiquidator({ conn: c.conn, percolator: cfg.percolator, dex: cfg.dex, targets, payer: Keypair.generate(), takeoverPortfolios: [], live: true, log: (x) => lines.push(x), now: () => (t += 60_000), discovery: "dex", ...(userMarkets ? { userMarkets } : {}) });
+  const make = (targets: { symbol: string; key: PublicKey }[], userMarkets = true) => new LeanLiquidator({ conn: c.conn, percolator: cfg.percolator, dex: cfg.dex, targets, payer: Keypair.generate(), takeoverPortfolios: [], live: true, log: (x) => lines.push(x), now: () => (t += 1_000), discovery: "dex", ...(userMarkets ? { userMarkets } : {}) });
   const l = make([...cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market })), { symbol: "user-x", key: u }]);
-  assert.deepEqual([await l.safeTick(), await l.safeTick()], [true, true], lines.join("\n"));
+  for (let i = 0; i < 8 && !l.stats.liquidations.mode0; i++) { assert.equal(await l.safeTick(), true, lines.join("\n")); await new Promise((r) => setTimeout(r, 20)); } // the verdict of the first tick's transaction comes in between
   assert.ok(l.stats.liquidations.mode0 >= 1);
   assert.ok(l.health(2_000).reasons.some((r) => /user-x.*is not a Market/.test(r)));
   assert.equal(await make([{ symbol: "user-x", key: u }]).safeTick(), true, "creators may close every user market");

@@ -197,6 +197,15 @@ test("many real markets with a gap, and many that only grow old: a round stays a
   assert.equal(seen.size, 95, "200 markets: every old one had its crank within 14 rounds");
 });
 
+test("more real markets than a round has room for: the one that waited longest is next, so each has its crank within 4 rounds", async () => {
+  const r = rig(0), ms = Array.from({ length: 60 }, (_, i) => r.make(`r${i}`, { oi: 2_000_000n, age: 50n })), c = r.cranker(ms), seen = new Set<string>();
+  for (let i = 0; i < 4; i++) {
+    r.sims.length = 0; await c.tick(); const now = r.simulated(); assert.equal(now.length, 28);
+    for (const m of ms) if (now.includes(m.market.toBase58())) { seen.add(m.name); r.set(m.market, r.p.percolator, coreMarketBytes({ dex: r.p.dex, oracleAuth: deriveOracleAuth(r.p.oracleAdapter, m.cfg)[0], mark: 1_000_000n, maxStaleness: 1_000n, lastOracleSlot: SLOT - 1n, oiLong: 2_000_000n, oiShort: 2_000_000n })); }
+  }
+  assert.equal(seen.size, 60);
+});
+
 test("dust open interest does not count as real: it neither speeds up the poll nor takes a place from a real market, but goes before empty ones", async () => {
   const r = rig(0), dust = Array.from({ length: 199 }, (_, i) => r.make(`d${i}`, { oi: 1n })), empty = r.make("empty", { price: 1_090_000n }), real = r.make("real", { oi: 1_000_000n }), c = r.cranker([real, empty, ...dust]);
   await c.tick(); assert.equal(c.nextPollMs(), 800);

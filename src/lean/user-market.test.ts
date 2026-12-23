@@ -254,6 +254,14 @@ test("keeper role user: cranks and liquidates user markets, reloads them in plac
   assert.equal("adapter" in off.health(), false); assert.equal((off.liquidator as any).o.userMarkets, undefined);
 });
 
+test("keeper role user: no setting gives it a takeover portfolio or the takeover mode: our capital takes no position on a stranger's token", () => {
+  const ks = [key(), key(), key(), key()].map((k) => k.toBase58()), liq = { LIQ_PORTFOLIO: ks[0], LIQ_PORTFOLIOS: ks[1], LIQ_PORTFOLIO_LONG: ks[2], LIQ_PORTFOLIO_SHORT: ks[3], LEAN_LIQ_MODE: "takeover" };
+  const user = loadLeanConfig({ ...manifestOf([], [userRow("x")]), liquidator: { portfolios: ks } }, { LEAN_ROLE: "user", ...liq });
+  assert.deepEqual([user.takeoverPortfolios.length, user.liqMode], [0, "bankrupt-only"]);
+  const relay = loadLeanConfig(manifestOf([{ name: "r", symbol: "R", cfg: key().toBase58(), market: key().toBase58() }]), { LEAN_ROLE: "relay", ...liq });
+  assert.deepEqual([relay.takeoverPortfolios.length, relay.liqMode], [4, "takeover"], "the same settings on a relay keeper");
+});
+
 test("lean-health watches the keeper of the instance's own kind", () => {
   const d = tmp(), r = path.join(d, "run"); fs.mkdirSync(r);
   fs.writeFileSync(path.join(r, "relay.json"), JSON.stringify({ markets: [] }));
