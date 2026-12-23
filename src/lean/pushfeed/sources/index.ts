@@ -10,6 +10,8 @@ import type { SourceCache } from "./cache.ts";
 import type { Fetcher, RawQuote, Req, SourceCtx } from "./types.ts";
 
 export type Kind = SourceSpec["kind"];
+/** a pool source of a user-token policy whose quote side holds less than this is dropped: a price one person can set is worse than none */
+export const LIQUIDITY_FLOOR_USD = 5_000;
 const FETCHERS: Record<Kind, Fetcher<any>> = { "pyth-hermes": pythHermes, "jupiter-v3": jupiterV3, coingecko, pool: poolSource, fixed };
 /** Don't call a kind more often than this: Jupiter keyless allows 0.5 RPS per IP (several pusher processes may share one), CoinGecko's free data moves every 30-60 s, the pool reads share a free RPC (a 20 s TWAP needs a sample every few seconds, not every tick). A reused quote keeps its own time, so it ages and is dropped at its maxAgeSec. */
 export const DEFAULT_MIN_INTERVAL_MS: Record<Kind, number> = { "pyth-hermes": 1_000, "jupiter-v3": 4_000, coingecko: 10_000, pool: 3_000, fixed: 0 };
@@ -50,11 +52,12 @@ export class SourceHub {
     const byKind = new Map<Kind, Map<string, Req>>();
     for (const p of policies) for (const s of p.sources) {
       const m = byKind.get(s.kind) ?? new Map<string, Req>();
-      m.set(sourceId(s), { id: sourceId(s), spec: s }); byKind.set(s.kind, m);
+      const floor = s.kind === "pool" && (!!p.token || !!m.get(sourceId(s))?.floor);
+      m.set(sourceId(s), { id: sourceId(s), spec: s, ...(floor ? { floor } : {}) }); byKind.set(s.kind, m);
     }
     const results = new Map<string, RawQuote | Error>(), kinds = new Map<Kind, KindStatus>();
     await Promise.all([...byKind].map(async ([kind, reqMap]) => {
-      const reqs = [...reqMap.values()], ids = reqs.map((r) => r.id).sort().join("|"), now = this.ctx.nowMs();
+      const reqs = [...reqMap.values()], ids = reqs.map((r) => (r.floor ? `${r.id}+floor` : r.id)).sort().join("|"), now = this.ctx.nowMs();
       const c = this.cache.get(kind);
       let got: Map<string, RawQuote | Error>;
       const backoff = (this.backoffUntil.get(kind) ?? 0) > now;
@@ -69,7 +72,8 @@ export class SourceHub {
         } catch (e) { const err = e instanceof Error ? e : new Error(String(e)); got = new Map(reqs.map((r) => [r.id, err])); }
         finally { clearTimeout(timer); }
       } else if (c && c.ids === ids && (now - c.atMs < this.minIntervalMs[kind] || backoff)) got = c.results;
-      else if (backoff) got = new Map(reqs.map((r) => [r.id, new Error(`${kind}: backing off after HTTP 429`)]));
+      // the set of sources changed (a feed added): those already known keep their last quote, so a new feed never blanks the others
+      else if (backoff) got = new Map(reqs.map((r) => [r.id, c?.results.get(r.id) ?? new Error(`${kind}: backing off after HTTP 429`)]));
       else {
         try {
           let timer: NodeJS.Timeout | undefined;
@@ -79,7 +83,8 @@ export class SourceHub {
           ]).finally(() => clearTimeout(timer));
           if ([...got.values()].some((v) => v instanceof Error && /HTTP 429/.test(v.message))) {
             this.backoffUntil.set(kind, now + RATE_LIMIT_BACKOFF_MS);
-            if (c && c.ids === ids) got = c.results; // keep serving the last good quotes; they age out on their own
+            // keep serving the last good quotes; they age out on their own
+            if (c) got = new Map(reqs.map((r) => { const v = got.get(r.id), old = c.results.get(r.id); return [r.id, old && (!v || (v instanceof Error && /HTTP 429/.test(v.message))) ? old : v ?? new Error("no result")]; }));
           } else this.cache.set(kind, { atMs: now, ids, results: got });
         } catch (e) {
           const err = e instanceof Error ? e : new Error(String(e));
@@ -97,7 +102,10 @@ export class SourceHub {
       obs.set(p.market, p.sources.map((s) => {
         const v = results.get(sourceId(s));
         const base = { kind: s.kind, id: sourceId(s), maxAgeSec: s.maxAgeSec };
-        return v && !(v instanceof Error) ? { ...base, price: v.price, time: v.time } : { ...base, err: (v as Error | undefined)?.message ?? "no result" };
+        if (!v || v instanceof Error) return { ...base, err: v?.message ?? "no result" };
+        // fail closed: an unknown liquidity is below the floor. Judged per policy: the same pool may also serve a file policy, which has no floor
+        if (p.token && s.kind === "pool" && !(v.liquidityUsd! >= LIQUIDITY_FLOOR_USD)) return { ...base, err: `below the liquidity floor: quote side $${Math.round(v.liquidityUsd ?? 0)} < $${LIQUIDITY_FLOOR_USD}` };
+        return { ...base, price: v.price, time: v.time };
       }));
     }
     return { obs, kinds };
