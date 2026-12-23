@@ -134,8 +134,10 @@ const KEEP_SLOTS = 512;
 const LIFE_SLOTS = 150;
 /** immediate extra simulation attempts after an infrastructure error */
 const SIM_RETRIES = 2;
-/** a hand-over that takes longer has failed: the same bytes are sent again in the next tick */
+/** a hand-over that takes longer may be stuck: the same bytes are handed over once more next to it */
 const PUSH_MS = 8_000;
+/** and one that takes this long is given up, whatever the transport does (sends over https are ended then, keepalive-fetch.ts) */
+const DROP_MS = 20_000;
 /** a portfolio scan may take this long before the tick goes on without it; it is repeated this long after it failed, and reported when it runs longer than SCAN_SLOW_MS */
 const SCAN_WAIT_MS = 1_000, SCAN_RETRY_MS = 5_000, SCAN_SLOW_MS = 20_000;
 /** a leg refused this often is only probed: one such leg per tick, and it does not speed the loop up (a leg that can never pass must not use up the RPC budget or pay fees at full speed) */
@@ -192,6 +194,8 @@ export class LeanLiquidator {
   static REFRESH_SIM_MS = 8_000;
   /** the tick waits this long for a node to take the bytes; the hand-over then goes on by itself */
   static HAND_MS = 500;
+  /** hand-overs under way at once: as many as there are sockets for sends (keepalive-fetch.ts), so none waits in a line behind others and grows old there. Half of them are kept for liquidations no node has taken yet */
+  static HANDS = 12;
   readonly stats: LiquidatorStats = {
     ticks: 0, tickErrors: 0, consecutiveErrors: 0, portfolios: 0, legs: 0, atRisk: 0, liquidations: { mode0: 0, mode1: 0, failed: 0 },
     refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, simTransient: 0, inFlight: 0, liqSent: 0, liqFailedOnChain: 0, liqUnjudged: 0, liqUnjudgedFailed: 0,
@@ -222,8 +226,8 @@ export class LeanLiquidator {
   private recs: Rec[] = [];
   /** refreshes whose simulation has not answered yet (they may outlive the tick that planned them) */
   private readonly asking = new Set<string>();
-  /** signatures of transactions a node is taking right now (it may outlive the tick) */
-  private readonly handing = new Set<string>();
+  /** signatures of transactions a node is taking right now (it may outlive the tick), and since when; `hands` = how many such requests are open */
+  private readonly handing = new Map<string, number>(); private hands = 0;
   /** legs at risk in the last read: since when, and why each is not liquidated yet */
   private readonly risk = new Map<string, { sinceMs: number; why: string; text: string }>();
   /** takeover portfolio -> the market and side it is kept for (rule 3): a leg there waits only for our own open transactions to end, so nothing else enters it first */
@@ -455,7 +459,7 @@ export class LeanLiquidator {
       x.err = null; x.slot = null; return false; // not known, or only processed: open
     };
     const first = await look(open), left = first ? open.filter((x, i) => !take(x, first.value[i] ?? null, false)) : open;
-    const due = left.filter((x) => t - x.sentMs >= RESEND_MS && !this.handing.has(x.sig));
+    const due = left.filter((x) => t - x.sentMs >= RESEND_MS && t - (this.handing.get(x.sig) ?? -Infinity) >= PUSH_MS);
     if (due.length) {
       const h = await ask(() => conn.getEpochInfo("confirmed")), height = typeof h?.blockHeight === "number" ? h.blockHeight : null, bank = h?.absoluteSlot ?? Infinity;
       this.see(h?.absoluteSlot);
@@ -472,13 +476,16 @@ export class LeanLiquidator {
     this.writeJournal();
   }
 
-  /** hand the bytes to a node. The reply decides nothing about the fate, so the tick waits HAND_MS for it, and bytes that are being handed over are not handed over twice; a refused hand-over is repeated in the next tick */
+  /** a liquidation that no node has taken yet */
+  private first(x: Rec) { return x.kind === "liq" && !x.sentMs && !this.handing.has(x.sig); }
+  /** how many hand-overs may begin now */
+  private free(first: boolean) { return (first ? LeanLiquidator.HANDS : LeanLiquidator.HANDS / 2) - this.hands; }
+  /** hand the bytes to a node. The reply decides nothing about the fate, so the tick waits HAND_MS for it. What finds no free hand, and what was refused, is handed over in a later tick */
   private async push(x: Rec): Promise<void> {
-    this.handing.add(x.sig); await within(LeanLiquidator.HAND_MS, this.handOver(x).finally(() => this.handing.delete(x.sig))).catch(() => {});
-  }
-  private async handOver(x: Rec): Promise<void> {
-    try { await within(PUSH_MS, this.o.conn.sendRawTransaction(x.raw, { skipPreflight: true, maxRetries: 0 })); x.sentMs = this.now(); }
-    catch (e) { this.sayOnce(`push:${x.sig}`, `SEND not taken ${x.sig}: ${errText(e).replace(/\s+/g, " ").slice(0, 160)}; the same bytes are sent again`, 15_000); }
+    if (this.free(this.first(x)) <= 0) return;
+    const t = this.now(); this.hands++; this.handing.set(x.sig, t);
+    await within(LeanLiquidator.HAND_MS, within(DROP_MS, this.o.conn.sendRawTransaction(x.raw, { skipPreflight: true, maxRetries: 0 })).then(() => { x.sentMs = this.now(); }, (e) => this.sayOnce(`push:${x.sig}`, `SEND not taken ${x.sig}: ${errText(e).replace(/\s+/g, " ").slice(0, 160)}; the same bytes are sent again`, 15_000))
+      .finally(() => { this.hands--; if (this.handing.get(x.sig) === t) this.handing.delete(x.sig); })).catch(() => {});
   }
 
   private landed(x: Rec, slot: number): void {
@@ -602,6 +609,7 @@ export class LeanLiquidator {
       const h = hold.get(e.portfolio); if (h) { why.set(k, h); continue; }
       if (used.has(e.portfolio)) { why.set(k, "waits for another leg of the same portfolio"); queued = true; continue; }
       if (liqs.length >= Math.max(0, this.policy.maxLiquidationsPerTick)) { why.set(k, "queued behind the per-tick cap"); queued = true; continue; }
+      if (liqs.length >= this.free(true)) { why.set(k, `waits until a node has taken one of the ${this.hands} transactions being handed over`); queued = true; continue; }
       const probe = tries(e) >= PROBE_AFTER;
       if (probe && probes) { why.set(k, `refused ${tries(e)} times, waits for its turn to be tried again`); continue; }
       let best: { pfl: PflState; plan: TakeoverSlicePlan } | null = null;
@@ -680,6 +688,7 @@ export class LeanLiquidator {
       if (!v && !liq) return; // a refresh can wait for a node that judges it
       if (!liq && j.keys.some((k) => this.open().some((r) => r.kind === "liq" && [r.victim, r.liqPfl].includes(k.split(":")[1])))) return; // a later tick has begun to change that portfolio
       if (!live) { this.log(`DRY would ${liq ? "" : "REFRESH "}${j.plan} (${v ? "simulation OK" : "no verdict from a simulation"})`); return; }
+      if (!liq && this.free(false) <= 0) return; // sends are slow: liquidations first
       tx.sign(payer);
       const r: Rec = { sig: bs58.encode(tx.signature!), raw: tx.serialize(), blockhash: bh.blockhash, lastValid: bh.lastValidBlockHeight, sinceMs: this.now(), sentMs: 0, kind: j.kind, plan: j.plan, keys: j.keys, mode: j.mode, market: j.market, victim: j.victim, liqPfl: j.liqPfl, side: j.side, qty: j.qty, slot: null, err: null, unjudged: !v?.current, atSlot: this.heard.slot };
       // in the journal BEFORE the first send, or not sent at all (council keeper-stack r3 F2)

@@ -7,7 +7,7 @@
  *   LEAN_RPC_FALLBACKS      comma list of fallback endpoints, `off` = none; default none for local, the public endpoint for devnet
  *   LEAN_RPC_PACE           1|0: per-method client-side pacing under the failover (default 1 on devnet/mainnet, 0 local); see rpc-pacer.ts
  *   LEAN_RPC_KEEPALIVE / LEAN_RPC_SOCKETS  1|0 and max sockets per host for reads and status lookups (default 1 / 3): long keep-alive pools for public https endpoints;
- *                           simulations (4), sends (6) and portfolio scans (6) have pools of their own, see keepalive-fetch.ts
+ *                           simulations (4), sends (12) and portfolio scans (6) have pools of their own, see keepalive-fetch.ts
  *   LEAN_RPC_HOST_SCALE     "host=factor,..." multiplies the published free-tier limits for a keyed provider host (default none), see rpc-pacer.ts hostScale
  *   LEAN_RPC_SHARE          fraction of the free-tier per-method limit this keeper may use (default 0.6; other processes share the IP)
  *   LEAN_LOCAL_GENESIS      local only: expected genesis hash of the simnet (default: read from the primary at boot)

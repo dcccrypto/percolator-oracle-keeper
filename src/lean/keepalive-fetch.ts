@@ -17,7 +17,7 @@ import type { FetchLike } from "../rpc-failover.ts";
 export interface Lane { name: string; sockets: number; deadlineMs: number | null }
 const OWN_LANE: Readonly<Record<string, Lane>> = {
   simulateTransaction: { name: "simulate", sockets: 4, deadlineMs: 8_000 },
-  sendTransaction: { name: "send", sockets: 6, deadlineMs: 20_000 },
+  sendTransaction: { name: "send", sockets: 12, deadlineMs: 20_000 },
   getProgramAccounts: { name: "scan", sockets: 6, deadlineMs: null },
 };
 /** the lane of everything else: `maxSockets` (LEAN_RPC_SOCKETS, default 3) */

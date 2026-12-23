@@ -137,6 +137,16 @@ test("a turn ends with the leg it was given to: the leg recovers while it waits,
   resetKeys(); const s = mkState([mkMarket(0), mkMarket(1)]), [x, y] = [...s.m.values()], P = taker(8_000_000_000_000n); openLeg(s, P, x, LONG, 1_000n); const [x1, x2] = [0, 1].map(() => shavedVictim(s, x, LONG, 1_000_000n)), yv = shavedVictim(s, y, LONG, 1_000_000n); add(s, x1, yv, P);
   const w = W(s, [P], { sampleMs: 400, keeper: { discoverMs: 500 }, net: std({ land: () => 16 }) }); w.op(5_000, (q) => { assert.equal(w.l.turns.size, 1, "y has its turn"); q.p.get(yv.key)!.capital += 1_000_000_000_000n; add(q, x2); }); await w.run(30_000); assert.equal(w.at(yv.key), null); assert.ok(w.at(x2.key) !== null && w.at(x2.key)! <= 13, `the next leg on the held market: ${w.at(x2.key)}s`);
 });
+test("hand-overs: as many at once as there are sockets for sends, half of them kept for liquidations; what finds no free hand is not signed; one that is under way is not repeated within 8 s", async () => {
+  assert.equal(mod.LeanLiquidator.HANDS, laneOf("sendTransaction").sockets);
+  const run = async (nLiq: number, nRef: number) => {
+    resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n), vs = longs(s, m, nLiq), calm = longs(s, m, nRef).map((v) => { v.capital *= 3n; return v; }); add(s, ...vs, ...calm, P); let liq = 0, ref = 0, calls7 = 0;
+    const w: World = W(s, [P], { keeper: { refreshBatch: 1 }, net: std({ latency: (q) => (q === "pre" && w.clk.ms < 30_000 ? 1e9 : 40) }), onTick: (q) => { const R = q.l.recs as { kind: string }[]; if (q.clk.ms < 18_000) { liq = Math.max(liq, R.filter((x) => x.kind === "liq").length); ref = Math.max(ref, R.filter((x) => x.kind === "ref").length); } if (q.clk.ms < 8_500) calls7 = q.cnt.calls.pre ?? 0; } });
+    w.op(1_000, (q) => move(q, m.key, -650n)); await w.run(100_000); assert.ok(vs.every((v) => w.at(v.key) !== null), "all are served after the outage"); return { liq, ref, calls7 };
+  };
+  const a = await run(20, 0), b = await run(0, 20), c = await run(3, 0);
+  assert.equal(a.liq + a.ref, 12); assert.ok(a.liq >= 10); assert.equal(b.ref, 6); assert.equal(c.calls7, 3);
+});
 test("simulations that got no answer do not keep their sockets: 10 s after the outage a new leg is judged again", async () => {
   resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n), vs = longs(s, m, 6), late = longs(s, m, 1)[0]; add(s, ...vs, P); const w = W(s, [P], { keeper: { discoverMs: 2_000 }, net: std({ latency: (q) => (q === "sim" && w.clk.ms < 40_000 ? 1e9 : 40) }) });
   w.op(36_000, (q) => { move(q, m.key, -650n); }); w.op(50_000, (q) => add(q, late)); await w.run(60_000); assert.equal(w.sent.length, 7); assert.equal(w.l.stats.liqUnjudged, 6);

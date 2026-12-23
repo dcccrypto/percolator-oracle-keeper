@@ -62,7 +62,7 @@ one host's outage, not quota. What the keeper does about it (all on by default f
   groups, Retry-After holds, and jittered retries of a transient 429 (3 x, 0.7 s doubling) so the failover is not asked to park
   the endpoint for 10 s because of one shed request. A spent quota (not transient) is never retried.
 * `lean/keepalive-fetch.ts`: long-lived TLS connections instead of undici's 4 s keep-alive. Reads and status lookups share `LEAN_RPC_SOCKETS` (3). Simulations have 4 of their
-  own, sends 6 and portfolio scans 6, so one kind that gets no answer never holds up another. A simulation is ended after 8 s, a send after 20 s, anything else after 30 s of silence.
+  own, sends 12 and portfolio scans 6, so one kind that gets no answer never holds up another. A simulation is ended after 8 s, a send after 20 s, anything else after 30 s of silence.
   An http endpoint (a local gateway) does not use these pools: a gateway needs the same separation in its own upstream pool.
 * Requests that were under way together when an endpoint fails count as one outage: they do not double its pause (`src/rpc-failover.ts`).
 * One `getMultipleAccounts` per crank tick: after a full read every `LEAN_DISCOVER_MS`, only portfolios with an open leg (plus the
@@ -119,7 +119,8 @@ corrects it for what it cannot show yet. The rules compare slots; the only timer
    **liquidation is sent and the program judges it**. A refresh is sent only on a verdict; it gets 8 s for one, without holding up the tick (which waits 1.5 s at most).
 
 An open transaction is settled only by the chain: confirmed; an error once it is **finalized**; or unlanded once its blockhash provably expired. Until then the same bytes are sent
-again every 2 s; the tick waits 0.5 s for a node to take them and then goes on. There is no preflight: our own simulation replaces it. At most 4 liquidations are signed per tick, one per victim. A refused leg goes behind the others; after three
+again every 2 s; the tick waits 0.5 s for a node to take them and then goes on. At most 12 hand-overs are under way at once, half of them kept for liquidations no node has taken
+yet; what finds no free hand is not signed, so a slow endpoint gets no line of ageing transactions. A hand-over is repeated after 8 s and given up after 20 s. There is no preflight: our own simulation replaces it. At most 4 liquidations are signed per tick, one per victim. A refused leg goes behind the others; after three
 refusals one such leg per tick is tried.
 
 Portfolio discovery never holds up a tick: a scan gets 1 s, then its result is used by a later read. If scans fail, the known portfolios are served as before and health says so.
@@ -156,8 +157,8 @@ Measured in the simulator `src/lean/sim/`; expect the order of magnitude, not th
 | Several markets fall together, one portfolio per side | see above; next to nothing when transactions land within 2 s, about 80 % of it when landing takes 6 s |
 | Nothing lands for 30 to 50 s, 4 to 7 legs on as many markets, one portfolio | up to 2 liquidations fail on chain, $8 to $24 of bad debt (up to 4 failures and $33 to $44 before the rewrite) |
 | A send is lost, the next leg is on another market, one portfolio | that leg waits about 13 s; if it is under half the size of the lost one, until that one lands or its blockhash expires (about 60 s) |
-| Handing a transaction to the node takes 9 s, 12 legs at risk in a fall | $11 of bad debt, 2 failures; nothing at 7 s |
-| Every send hangs for 60 s, one endpoint | the legs are closed in mode 0 afterwards; 6 legs cost $115 ($105 before the rewrite) |
+| Handing a transaction to the node takes 9 s for good, 60 legs in a steep fall | $5 of bad debt per fall, 48 s longest wait (before the rewrite $690, and most legs were never served); nothing in a slower fall or at 5 s |
+| Every send hangs for 60 s, one endpoint | the legs are closed in mode 0 afterwards; 6 legs cost $121 ($105 before the rewrite) |
 | Legs on other markets that the program always refuses, one portfolio | a leg on the held market waits up to 4 s when landing takes 1 s, 9 s at 4 s, 18 s at 8 s (3, 4 and 9 s without such legs); no bad debt |
 | One RPC answer claims a slot far ahead | "reads stand still" or "slots behind" may be reported falsely for up to 56 s; no liquidation is held back |
 | Takeover portfolios keep what they take | they lose capital while the price moves on: $20,256 in 210 worlds ($15,091 before the rewrite, which left more to the market buffer) |
