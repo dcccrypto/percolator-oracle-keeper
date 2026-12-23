@@ -43,6 +43,8 @@ export interface Policy {
   maxSpreadBps: number; minSources: number; moveBps: number; heartbeatSec: number;
   /** a user-token feed (user-policy.ts): its pool sources are under the liquidity floor */
   token?: { mint: string; symbol: string; tier: "standard" | "thin"; flags: string[] };
+  /** the feed's own time limit: never post further than this from the on-chain price, per minute since it was published (value.ts limitMove) */
+  maxMovePerMinBps?: number;
 }
 export interface LoadedPolicy { policy: Policy; hash: Buffer; hashHex: string; tag: number; file: string }
 
@@ -86,7 +88,8 @@ function validateToken(t: unknown, sources: SourceSpec[]): void {
 /** Throws with a precise message on any shape problem (the pusher refuses to start on a bad policy file). */
 export function validatePolicy(p: unknown): Policy {
   if (!isObj(p)) throw new Error("policy must be an object");
-  exact(p, p.token === undefined ? KEYS : [...KEYS, "token"], "policy");
+  exact(p, [...KEYS, ...["token", "maxMovePerMinBps"].filter((k) => p[k] !== undefined)], "policy");
+  if (p.maxMovePerMinBps !== undefined) num(p.maxMovePerMinBps, "policy.maxMovePerMinBps", 1, 10_000, true);
   if (typeof p.market !== "string" || !/^[A-Za-z0-9._-]{1,32}$/.test(p.market)) throw new Error("policy.market must match [A-Za-z0-9._-]{1,32}");
   pub(p.feed, "policy.feed");
   if (p.class !== "major" && p.class !== "longtail") throw new Error('policy.class must be "major" or "longtail"');

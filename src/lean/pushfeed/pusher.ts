@@ -13,7 +13,7 @@ import { pfp, type Log } from "./log.ts";
 import { allowlistCheck, type LoadedPolicy } from "./policy.ts";
 import type { MarketObs, SourceRecord } from "./pusher-types.ts";
 import type { HubResult } from "./sources/index.ts";
-import { computeValue, isDue, type LastPost, type SkipReason } from "./value.ts";
+import { computeValue, isDue, limitMove, type LastPost, type SkipReason } from "./value.ts";
 
 export const LAMPORTS_PER_SOL = 1_000_000_000;
 /** balance check cadence: a Post costs 5,000 lamports, so 1.5 SOL lasts months; one getBalance per 5 min keeps the shared devnet RPC budget for Posts */
@@ -161,6 +161,7 @@ export class PushFeedPusher {
 
     // 1. which markets may be served
     const servable: LoadedPolicy[] = [], stored = new Map<string, bigint>(), mineBy = new Map<string, PostRecLite>();
+    const onchain = new Map<string, { price: bigint; publishSlot: bigint }>();
     policies.forEach((lp, i) => {
       const m = this.h.markets[lp.policy.market]!, info = value[i + 1];
       m.servable = false;
@@ -175,6 +176,7 @@ export class PushFeedPusher {
       const mine = f.posts[idx]!;
       m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;
       mineBy.set(lp.policy.market, mine);
+      onchain.set(lp.policy.market, { price: f.price, publishSlot: f.publishSlot });
       if (mine.gen === keyEnt.gen && mine.pubTime > 0n) stored.set(lp.policy.market, mine.pubTime);
       m.servable = true; servable.push(lp);
     });
@@ -198,13 +200,21 @@ export class PushFeedPusher {
         const v = computeValue(p, hub.obs.get(p.market) ?? [], nowSec, { confCapBps: set.params.confCapBps, maxAgeSecs: set.params.maxAgeSecs, ...(stored.has(p.market) ? { storedPubTime: stored.get(p.market)! } : {}) });
         m.sourcesTotal = p.sources.length; m.sourcesFresh = v.all.filter((x) => x.state === "fresh").length;
         if (!v.ok) { this.skip(p.market, v.reason, v.detail, res); continue; }
-        m.lastValue = { price: v.price.toString(), conf: v.conf.toString(), pubTime: v.pubTime.toString(), atSec: nowSec };
-        const due = isDue(p, v.price, this.lastPost.get(p.market), nowSec);
+        let { price, conf } = v;
+        if (p.maxMovePerMinBps !== undefined) {
+          price = limitMove(v.price, onchain.get(p.market)!, BigInt(context.slot), p.maxMovePerMinBps);
+          if (price !== v.price) {
+            const cap = (set.params.confCapBps * price) / 10_000n; if (conf > cap) conf = cap; // the program would skip a wider conf
+            this.logOnce(`alert:move:${p.market}`, pfp("ALERT", { kind: "move_limited", market: p.market }));
+          }
+        }
+        m.lastValue = { price: price.toString(), conf: conf.toString(), pubTime: v.pubTime.toString(), atSec: nowSec };
+        const due = isDue(p, price, this.lastPost.get(p.market), nowSec);
         if (!due.due) { res.notDue.push(p.market); m.lastReason = "not_due"; m.consecutiveFailures = 0; continue; }
         dueInfo.set(p.market, due.why);
         const srcRecs: SourceRecord[] = v.all.map((x) => ({ kind: x.kind, id: x.id, price: x.price ?? null, time: x.time ?? null, state: x.state, used: x.state === "fresh", ...(x.err ? { err: x.err.slice(0, 120) } : {}) }));
-        obsByMarket.set(p.market, { market: p.market, feed: p.feed, policyHash: lp.hashHex, unitExp: p.unitExp, sources: srcRecs, value: { price: v.price.toString(), conf: v.conf.toString(), pubTime: v.pubTime.toString(), policyTag: lp.tag } });
-        entries.push({ market: p.market, feed: new PublicKey(p.feed), price: v.price, conf: v.conf, pubTime: v.pubTime, policyTag: lp.tag });
+        obsByMarket.set(p.market, { market: p.market, feed: p.feed, policyHash: lp.hashHex, unitExp: p.unitExp, sources: srcRecs, value: { price: price.toString(), conf: conf.toString(), pubTime: v.pubTime.toString(), policyTag: lp.tag } });
+        entries.push({ market: p.market, feed: new PublicKey(p.feed), price, conf, pubTime: v.pubTime, policyTag: lp.tag });
       }
     }
 

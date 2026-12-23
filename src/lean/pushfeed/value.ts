@@ -8,6 +8,7 @@
  */
 import { MAX_PRICE } from "./client.ts";
 import type { Policy } from "./policy.ts";
+import { MOVE_LIMIT_RESET_SLOTS } from "./user-policy.ts";
 
 export interface Obs {
   kind: string; id: string; maxAgeSec: number;
@@ -77,6 +78,20 @@ export function computeValue(policy: Policy, obs: Obs[], nowSec: number, o: Valu
   if (o.maxAgeSecs !== undefined && BigInt(Math.floor(nowSec)) > pubTime + o.maxAgeSecs) return { ok: false, reason: "too_old", detail: `oldest used source is ${BigInt(Math.floor(nowSec)) - pubTime}s old > on-chain maxAgeSecs ${o.maxAgeSecs}`, all };
   if (o.storedPubTime !== undefined && pubTime < o.storedPubTime) return { ok: false, reason: "pubtime_regress", detail: `pubTime ${pubTime} < stored ${o.storedPubTime}`, all };
   return { ok: true, price, conf, pubTime, used, all };
+}
+
+/** 400 ms slots */
+export const SLOTS_PER_MIN = 150n;
+/**
+ * The policy's time limit on the price (Core limits a mark per crank, and anyone can crank every slot): `price` held within maxMovePerMinBps of the on-chain
+ * `last.price` for each minute since `last.publishSlot`, pro rata. No limit when there is no on-chain price yet, or it is older than MOVE_LIMIT_RESET_SLOTS.
+ * publishSlot (the oldest post in the aggregate), not the last aggregation: pushers a few seconds apart would otherwise reset each other's clock on every Post.
+ */
+export function limitMove(price: bigint, last: { price: bigint; publishSlot: bigint }, nowSlot: bigint, maxMovePerMinBps: number): bigint {
+  const age = nowSlot > last.publishSlot ? nowSlot - last.publishSlot : 0n;
+  if (last.price <= 0n || age > BigInt(MOVE_LIMIT_RESET_SLOTS)) return price;
+  const room = (last.price * BigInt(maxMovePerMinBps) * age) / (10_000n * SLOTS_PER_MIN);
+  return price > last.price + room ? last.price + room : price < last.price - room ? last.price - room : price;
 }
 
 export interface LastPost { price: bigint; atSec: number }

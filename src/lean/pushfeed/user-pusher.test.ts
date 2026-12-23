@@ -23,9 +23,9 @@ function rig(policies: LoadedPolicy[], all = policies) {
   const kp = Keypair.generate(), accounts = new Map<string, AccountInfo<Buffer>>(), reads: number[] = [], sent: Buffer[] = [], logs: string[] = [], now = { ms: T0 };
   accounts.set(SET.toBase58(), setAccount({ keys: [{ key: kp.publicKey }] }));
   for (const p of all) accounts.set(p.policy.feed, feedAccount({ policyHash: p.hash }));
-  const state = { inFlight: 0, peak: 0, gate: null as Promise<void> | null };
+  const state = { inFlight: 0, peak: 0, gate: null as Promise<void> | null, slot: 1000 };
   const conn: PusherConn = {
-    async getMultipleAccountsInfoAndContext(keys) { reads.push(keys.length); assert.ok(keys.length <= 100); await state.gate; return { context: { slot: 1000 }, value: keys.map((k) => accounts.get(k.toBase58()) ?? null) }; },
+    async getMultipleAccountsInfoAndContext(keys) { reads.push(keys.length); assert.ok(keys.length <= 100); await state.gate; return { context: { slot: state.slot }, value: keys.map((k) => accounts.get(k.toBase58()) ?? null) }; },
     async getBalance() { return 2e9; },
     async getLatestBlockhash() { return { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 9 }; },
     async sendRawTransaction(raw) { state.peak = Math.max(state.peak, ++state.inFlight); await new Promise((r) => setTimeout(r, 5)); state.inFlight--; sent.push(Buffer.from(raw)); return `sig${sent.length}`.padEnd(88, "x"); },
@@ -167,4 +167,27 @@ test("off by default; PFP_USER_FEEDS=1 needs the two program ids and allows an e
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-empty-"));
   assert.throws(() => loadPolicyDir(empty), /no policy files/);
   assert.deepEqual(loadPolicyDir(empty, { allowEmpty: true }), []);
+});
+
+test("move limit: a Post is held within maxMovePerMinBps per minute of the on-chain price; no limit on a first or long-stale price; file policies are untouched", async () => {
+  const limited = (): LoadedPolicy => loadPolicy({ ...mk("A").policy, maxMovePerMinBps: 1_000 });
+  /** what is posted when the sources say ~100.1 and the feed holds `price`, published `age` slots ago */
+  const posted = async (lp: LoadedPolicy, price: bigint, age: bigint, slot = 5_000) => {
+    const r = rig([lp]); r.state.slot = slot;
+    r.accounts.set(lp.policy.feed, feedAccount({ policyHash: lp.hash, price, publishSlot: BigInt(slot) - age }));
+    await r.pusher.init(); const t = await r.pusher.tick();
+    assert.equal(t.sent, 1);
+    const d = VersionedTransaction.deserialize(r.sent[0]!).message.compiledInstructions[0]!.data, b = Buffer.from(d);
+    return { price: b.readBigUInt64LE(40), conf: b.readBigUInt64LE(48), logs: r.logs };
+  };
+  const up = await posted(limited(), 50_000_000n, 150n);
+  assert.equal(up.price, 55_000_000n); assert.ok(up.conf <= (up.price * 50n) / 10_000n);
+  assert.ok(up.logs.some((l) => l.startsWith("PFP ALERT kind=move_limited market=A")));
+  assert.equal((await posted(limited(), 200_000_000n, 150n)).price, 180_000_000n);
+  assert.equal((await posted(limited(), 50_000_000n, 15n)).price, 50_500_000n, "pro rata");
+  assert.equal((await posted(limited(), 50_000_000n, 0n)).price, 50_000_000n);
+  assert.equal((await posted(limited(), 50_000_000n, 1_500n)).price, 100_000_000n, "1,500 slots are still limited: 10 minutes of room on 50 ends at 100");
+  assert.equal((await posted(limited(), 10_000_000n, 1_501n)).price, 100_100_000n, "stale past the reset");
+  assert.equal((await posted(limited(), 0n, 5_000n)).price, 100_100_000n, "never published");
+  assert.equal((await posted(mk("A"), 50_000_000n, 0n)).price, 100_100_000n);
 });
