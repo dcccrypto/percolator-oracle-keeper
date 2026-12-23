@@ -304,6 +304,7 @@ test("after a pause fewer than k keys never set the price: H1 of round 4", () =>
   assert.equal(readFeed([], paused(posts), now, SETOF, P).seen.at(-1)!.price, P, "looked up");
   const mine = remember([], { price: P, publishSlot: S - 5n, agg: S }, S + 5n);
   assert.deepEqual(readFeed(mine, paused(posts), now, SETOF).seen.at(-1), { price: P, publishSlot: S, agg: S, cleared: "exact", slot: now }, "read by this pusher");
+  assert.equal(priceBeforePause(paused(posts), mine, SETOF, P + 7n)!.price, P, "its own reading comes before the looked-up one");
   const older = remember([], { price: 999_000n, publishSlot: S - 20n, agg: S - 10n }, S - 5n);
   assert.equal(readFeed(older, paused(posts), now, SETOF).skip, "no_base", "a reading from before the last aggregation is not its price");
   for (const x of [1n, bad, 994_000n, 100_000_000n]) assert.equal(priceBeforePause(paused([[P, S - 100n], [x, S], [P, S + 5n]]), [], SETOF), undefined, `${x}: one key and an old post`);
@@ -367,6 +368,7 @@ test("a read of an older state never wipes the memory: H2 of round 4", async () 
   const lp = loadPolicy({ ...mk("A").policy, maxMovePerMinBps: 1_000 }), r = rig([lp]), put = (price: bigint, agg: bigint) => { const a = feedAccount({ policyHash: lp.hash, price, publishSlot: agg }); a.data.writeBigUInt64LE(agg, 104); a.data.writeBigUInt64LE(9n, 112); r.accounts.set(lp.policy.feed, a); };
   r.state.slot = 5_000; put(66_000_000n, 4_999n); await r.pusher.init(); await r.pusher.tick(); const n = r.sent.length;
   r.state.slot = 5_026; r.now.ms += 10_400; put(33_000_000n, 4_000n); r.state.behind = 1_026; const t = await r.pusher.tick(); assert.equal(t.skipped.A, "old_read"); assert.equal(r.sent.length, n);
+  { const old = r.accounts.get(lp.policy.feed)!, a = afterPause(lp.hash, [], 5n, 4_000n), asked = r.asked.length; r.accounts.set(lp.policy.feed, a); r.now.ms += 10_400; assert.equal((await r.pusher.tick()).skipped.A, "old_read"); assert.equal(r.asked.length, asked, "an old pause is not looked up"); r.accounts.set(lp.policy.feed, old); }
   r.state.behind = 0; r.now.ms += 60_000; r.state.slot = 5_176; const u = await r.pusher.tick(); assert.equal(u.skipped.A, "old_read", "also when the node says the answer is new"); assert.equal(r.sent.length, n);
   r.state.slot = 5_202; r.now.ms += 10_400; put(66_000_000n, 5_190n); await r.pusher.tick(); assert.ok(priceOf(r.sent.at(-1)!) >= 66_000_000n);
 });

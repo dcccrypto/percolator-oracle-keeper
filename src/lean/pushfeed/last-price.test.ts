@@ -54,6 +54,28 @@ test("the slot and the number find the transaction, past newer ones and stranger
   assert.equal(await c.last(100n, 8n), undefined); assert.equal(await c.last(95n, 9n), undefined);
   const long = chain([...Array.from({ length: 2_500 }, (): [number, PostTx] => [200, noise]), [100, want]]); assert.equal(await long.last(100n, 9n), 100n); assert.deepEqual([long.calls.sigs, long.calls.tx.length], [3, 1]);
   const spam = chain([...Array.from({ length: 6_000 }, (): [number, PostTx] => [200, noise]), [100, want]]); assert.equal(await spam.last(100n, 9n), undefined, "a bounded search");
+  assert.equal(await spam.last(100n, 9n), 100n, "that goes on where it stopped"); assert.deepEqual([spam.calls.sigs, spam.calls.tx.length], [7, 1]);
+});
+test("nobody can hide the price for good by naming the feed: N1 of round 5", async () => {
+  const want = post([A, B], [agg(100, 9), agg(7, 9), done]), noise = post([A], [skip, done]), other = Keypair.generate().publicKey, spam = (n: number, slot = 200) => Array.from({ length: n }, (): [number, PostTx] => [slot, noise]);
+  // more transactions than one search reads: every search gets 5,000 further, also when more come in meanwhile
+  const txs: [number, PostTx][] = [...spam(23_000), [100, want]], far = chain(txs); for (let i = 0; i < 4; i++) { const n = far.calls.sigs; assert.equal(await far.last(100n, 9n), undefined); assert.equal(far.calls.sigs - n, 5); } assert.equal(await far.last(100n, 9n), 100n);
+  assert.equal(await far.last(100n, 8n), undefined, "another aggregation is searched for from the newest again"); assert.equal(far.calls.tx.length, 1);
+  // cut logs, or a transaction no node has yet, later in the same block: the exact line counts anyway
+  const cut = (keys: PublicKey[]): PostTx => ({ meta: { err: null, logMessages: [`Program ${other.toBase58()} invoke [1]`, "Log truncated"] }, transaction: { message: { staticAccountKeys: keys, compiledInstructions: [{ programIdIndex: 1, accountKeyIndexes: [0], data: new Uint8Array() }] } } });
+  for (const x of [cut([A, other]), cut([A, other, PROGRAM]), null]) assert.equal(await chain([[100, x], [100, want], [90, noise]]).last(100n, 9n), 100n);
+  // without an exact line: a transaction that cannot have called the program does not matter, one that can does
+  const one = post([A, B], [agg(100, 9), done]);
+  assert.equal(await chain([[100, cut([A, other])], [100, one], [90, noise]]).last(100n, 9n), 100n); assert.equal(await chain([[100, cut([A, other, PROGRAM])], [100, one], [90, noise]]).last(100n, 9n), undefined);
+});
+test("the place where a search stopped is never past the block it looks for, and is given up when the node does not know it", async () => {
+  const want = post([A], [agg(100, 9), done]), noise = post([A], [skip, done]), txs: [number, PostTx | null][] = [...Array.from({ length: 1_000 }, (): [number, PostTx] => [200, noise]), ...Array.from({ length: 999 }, (): [number, PostTx] => [100, noise]), [100, null], [90, noise]];
+  const c = chain(txs); assert.equal(await c.last(100n, 9n), undefined, "not served yet"); txs[1_999] = [100, want]; assert.equal(await c.last(100n, 9n), 100n, "the whole block is read again");
+  const far = (): [number, PostTx][] => [...Array.from({ length: 5_500 }, (): [number, PostTx] => [200, noise]), [100, want]];
+  { const d = chain(far()), real = d.conn.getSignaturesForAddress; await d.last(100n, 9n); d.conn.getSignaturesForAddress = async () => []; assert.equal(await d.last(100n, 9n), undefined); d.conn.getSignaturesForAddress = real; const n = d.calls.sigs; assert.equal(await d.last(100n, 9n), undefined); assert.equal(d.calls.sigs - n, 5, "from the newest again"); assert.equal(await d.last(100n, 9n), 100n); }
+  { const l: [number, PostTx | null][] = far(); l[5_500] = [100, null]; const d = chain(l); await d.last(100n, 9n); assert.equal(await d.last(100n, 9n), undefined, "not served yet"); l[5_500] = [100, want]; const n = d.calls.sigs; assert.equal(await d.last(100n, 9n), 100n); assert.equal(d.calls.sigs - n, 1, "asked again in the same place"); }
+  // one failed call keeps the place, three in a row give it up
+  for (const [fails, calls] of [[1, 1], [2, 1], [3, 5]] as const) { const d = chain(far()), real = d.conn.getSignaturesForAddress; await d.last(100n, 9n); d.conn.getSignaturesForAddress = async () => { throw new Error("429"); }; for (let i = 0; i < fails; i++) await assert.rejects(d.last(100n, 9n)); d.conn.getSignaturesForAddress = real; const n = d.calls.sigs; await d.last(100n, 9n); assert.equal(d.calls.sigs - n, calls, `${fails}`); }
 });
 test("a price that could be another feed's counts only when nothing else in that slot could be it", async () => {
   const one = post([A, B], [agg(100, 9), done]), two = post([A, B], [agg(300, 9), done]), none = post([A, B], [done]);
