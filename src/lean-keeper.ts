@@ -12,6 +12,7 @@
  *   LEAN_FEED_KEYPAIR (mock: signs the mock_pyth write; default LEAN_KEYPAIR)  LEAN_LOCAL_ADMIN_RPC (local mock: cheatcode URL)
  *   LEAN_RC_FILE (RiskController v8 markets: {"program","markets":[{"name","cfg"}]}; LEAN_ROLE=rc runs only that loop; LEAN_RC_CRANK_MS, LEAN_RC_SYNC_MS, LEAN_RC_POLL_MS),
  *   LEAN_RELAY_FILE (FeedRelay mode-1 markets: {"program","markets":[{"name","symbol","cfg","market"}]}; LEAN_RELAY_POLL_MS, LEAN_RELAY_FUND_MS, LEAN_RELAY_TARGETS_FILE = mock prices of the relay markets, default LEAN_TARGETS_FILE)
+ *   LEAN_ADAPTER_FILE (LEAN_ROLE=user only: user-token markets, OracleAdapter crank + liquidation of bankrupt legs: {"program","pushfeed","set","markets":[{"name","cfg","market","feed"}]}; LEAN_ADAPTER_POLL_MS, LEAN_ADAPTER_FAST_POLL_MS, LEAN_ADAPTER_CONCURRENCY)
  *   LEAN_HEALTH_FILE (absolute path, JSON snapshot every LEAN_HEALTH_MS = 5000)
  *   LEAN_INFLIGHT_FILE (live only, REQUIRED when live unless LEAN_HEALTH_FILE is set; default <health file>.inflight.json): restart journal of signed liquidations whose outcome is unknown
  * MAINNET (docs/lean-keeper-mainnet.md): LEAN_CLUSTER=mainnet-beta explicit + CONFIRM_MAINNET=yes for any run; signs only with --live (default DRY; LEAN_LIVE=1 is ignored on mainnet); the manifest must carry the
@@ -42,12 +43,13 @@ async function main() {
   const env0 = process.env;
   const manifest = JSON.parse(fs.readFileSync(need("LEAN_MANIFEST"), "utf8"));
   if (env0.LEAN_RELAY_FILE?.trim()) manifest.feedRelay = JSON.parse(fs.readFileSync(env0.LEAN_RELAY_FILE.trim(), "utf8"));
+  if (env0.LEAN_ADAPTER_FILE?.trim()) manifest.userMarkets = JSON.parse(fs.readFileSync(env0.LEAN_ADAPTER_FILE.trim(), "utf8"));
   if (env0.LEAN_RC_FILE?.trim()) manifest.riskController = JSON.parse(fs.readFileSync(env0.LEAN_RC_FILE.trim(), "utf8"));
   // the stack manifest is where the upgrade flips coreRules; the run dir's copy is only as new as the last discovery pass (minutes)
   const stackRules = (m: { coreRules?: unknown }) => { const f = env0.LEAN_STACK_MANIFEST?.trim(); if (f) m.coreRules = JSON.parse(fs.readFileSync(f, "utf8")).coreRules; };
   stackRules(manifest);
   // the signature of the market files the keeper STARTS with: taken before anything slow, so a rewrite during startup is seen by the first poll
-  const reloadFiles = [env0.LEAN_RELAY_FILE?.trim(), env0.LEAN_RC_FILE?.trim()].filter((f): f is string => !!f);
+  const reloadFiles = [env0.LEAN_RELAY_FILE?.trim(), env0.LEAN_RC_FILE?.trim(), env0.LEAN_ADAPTER_FILE?.trim()].filter((f): f is string => !!f);
   const startSig = filesSignature(reloadFiles);
   const cfg0 = loadLeanConfig(manifest, process.env);
   // mainnet signs only with the --live argv flag: an inherited LEAN_LIVE=1 is ignored there (elsewhere LEAN_LIVE=1 still works)
@@ -82,12 +84,13 @@ async function main() {
   const ac = new AbortController();
   // the service rewrites relay.json / rc.json when the set of served markets changes: apply it in place (no restart, no lost cranks)
   const reloadMs = Number(env.LEAN_RELOAD_MS ?? 5_000), files = reloadFiles;
-  const watcher = (cfg.role === "relay" || cfg.role === "rc") && files.length && reloadMs > 0
+  const watcher = (cfg.role === "relay" || cfg.role === "rc" || cfg.role === "user") && files.length && reloadMs > 0
     ? watchMarketFiles({
       files, intervalMs: reloadMs, log, initial: startSig,
       load: () => {
         const m = JSON.parse(fs.readFileSync(need("LEAN_MANIFEST"), "utf8"));
         if (env.LEAN_RELAY_FILE?.trim()) m.feedRelay = JSON.parse(fs.readFileSync(env.LEAN_RELAY_FILE.trim(), "utf8"));
+        if (env.LEAN_ADAPTER_FILE?.trim()) m.userMarkets = JSON.parse(fs.readFileSync(env.LEAN_ADAPTER_FILE.trim(), "utf8"));
         if (env.LEAN_RC_FILE?.trim()) m.riskController = JSON.parse(fs.readFileSync(env.LEAN_RC_FILE.trim(), "utf8"));
         stackRules(m);
         assertManifestForCluster(cfg.cluster, m, "LEAN_MANIFEST (reload)");
@@ -95,7 +98,7 @@ async function main() {
         const why = reloadRefusal(cfg, next); if (why) throw new Error(why);
         return next;
       },
-      apply: (next) => { const r = keeper.reload(next); const f = (n: string, x: { added: string[]; removed: string[] } | null) => (x ? `${n} +${x.added.length} -${x.removed.length}` : ""); return [f("relay", r.relay), f("rc", r.rc), f("liquidator", r.liquidator)].filter(Boolean).join(", "); },
+      apply: (next) => { const r = keeper.reload(next); const f = (n: string, x: { added: string[]; removed: string[] } | null) => (x ? `${n} +${x.added.length} -${x.removed.length}` : ""); return [f("relay", r.relay), f("user", r.adapter ?? null), f("rc", r.rc), f("liquidator", r.liquidator)].filter(Boolean).join(", "); },
     })
     : null;
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { log(`${sig}: stopping`); ac.abort(); });

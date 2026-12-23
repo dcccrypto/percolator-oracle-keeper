@@ -17,6 +17,7 @@ import { FastPath, type FastConn } from "../src/lean/fastpath.ts";
 import { maskUrls, normalizeLeanCluster, resolveStackCluster } from "../src/lean/mainnet-guard.ts";
 import { GENESIS_HASH } from "../src/rpc-failover.ts";
 import { putJson } from "../src/lean/runlock.ts";
+import { servicePins } from "../src/lean/user-market.ts";
 
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
 const need = (v: string | undefined, what: string) => { if (!v) { console.error(`${what} is required`); process.exit(2); } return v; };
@@ -32,6 +33,8 @@ async function main() {
   if (!Number.isInteger(max) || max <= 0) { console.error("LEAN_DISCOVER_MAX must be a positive integer"); process.exit(2); }
   if (!Number.isFinite(pollMs) || pollMs < 250) { console.error("LEAN_FASTPATH_MS must be a number >= 250"); process.exit(2); }
   const cluster = resolveStackCluster(stack, process.env);
+  const pins = servicePins(stack, process.env), userMax = Number(process.env.LEAN_USER_MARKETS_MAX ?? 200);
+  if (pins && (!Number.isInteger(userMax) || userMax <= 0)) { console.error("LEAN_USER_MARKETS_MAX must be a positive integer"); process.exit(2); }
   deployedProgramId(stack, "feed_relay");
   const s1 = stack.singletons ?? {};
   const cfgs = [s1.launcherCfg, s1.launcherCfgDelay300].filter((x: unknown): x is string => typeof x === "string").map((x) => new PublicKey(x));
@@ -67,7 +70,7 @@ async function main() {
   fs.mkdirSync(outDir, { recursive: true });
   const fp = new FastPath({
     conn, outDir, log: (l) => console.log(`${ts()} ${mask(l)}`),
-    stack: { percolator: new PublicKey(stack.programs.percolator.id), relayProgram: new PublicKey(stack.programs.feed_relay.id), dex: new PublicKey(stack.dex), launcher: new PublicKey(stack.programs.launcher.id), cfgs, protocolOwner: owner, max },
+    stack: { percolator: new PublicKey(stack.programs.percolator.id), relayProgram: new PublicKey(stack.programs.feed_relay.id), dex: new PublicKey(stack.dex), launcher: new PublicKey(stack.programs.launcher.id), cfgs, protocolOwner: owner, max, ...(pins ? { user: { pins, max: userMax } } : {}) },
   });
   let stop = false, backoff = 0, ok = 0, errors = 0, admittedTotal = 0, lastErr = "", lastHealth = 0;
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { stop = true; });

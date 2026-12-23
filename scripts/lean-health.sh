@@ -10,6 +10,9 @@ def rd(f):
 def served(f,key="markets"):
     d=rd(f); return len(d.get(key,[])) if d else 0
 out["relayMarkets"]=served("relay.json"); out["rcMarkets"]=served("rc.json")
+# a user instance (LEAN_SERVICE_SET=user) has adapter.json and an empty relay.json
+user=os.path.exists(os.path.join(R,"adapter.json"))
+if user: out["userMarkets"]=served("adapter.json")
 try: ts=int(open(os.path.join(R,"last-discover-ok-ts")).read()); out["discoverOkAgeSec"]=int(now-ts)
 except Exception: ts=None
 if ts is None or now-ts>600: out["problems"].append("no successful discovery for >10 min (new markets are not picked up)")
@@ -29,7 +32,7 @@ if fp is not None:
     lok=fp.get("lastOkMs") or 0
     if fage>60: out["warnings"].append(f"fast path is not running (health file {int(fage)}s old): a new market is served only by the next full discover pass")
     elif lok and now*1000-lok>60000: out["warnings"].append(f"fast path has had no successful poll for {int((now*1000-lok)/1000)}s ({str(fp.get('lastErr') or '')[:80]}): a new market is served only by the next full discover pass")
-for role,n in (("relay",out["relayMarkets"]),("rc",out["rcMarkets"])):
+for role,n in (("relay",out["relayMarkets"]),("user",out.get("userMarkets",0)),("rc",out["rcMarkets"])):
     if n==0: continue
     d=rd(f"health-{role}.json")
     if not d: out["problems"].append(f"{role}: no health file"); continue

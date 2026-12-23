@@ -2,7 +2,7 @@
  * lean/payer-balance.ts — fee-payer low-balance alarm. The keeper's one SOL account pays every fee, rent top-up and priority fee; when it runs dry the cranks
  * stop silently, so the balance is polled and reported as health (warn = code 1, critical = code 2) and as an ALARM log line.
  *
- *   LEAN_PAYER_WARN_SOL      warn below this many SOL     (default 0.5 on mainnet; off elsewhere: devnet payers are airdropped)
+ *   LEAN_PAYER_WARN_SOL      warn below this many SOL     (default 0.5 on mainnet; off elsewhere unless user markets are served: devnet payers are airdropped)
  *   LEAN_PAYER_CRIT_SOL      critical below this many SOL (default 0.1 on mainnet; off elsewhere)
  *   LEAN_PAYER_BALANCE_MS    poll interval                (default 60000)
  *   Setting either threshold turns the alarm on for any cluster; `0` turns it off. Float sizing per host: docs/lean-keeper-mainnet.md.
@@ -23,8 +23,8 @@ const solEnv = (env: Readonly<Record<string, string | undefined>>, name: string,
 };
 
 /** null = no alarm configured (devnet / local default) */
-export function balanceThresholds(cluster: LeanCluster, env: Readonly<Record<string, string | undefined>>): BalanceThresholds | null {
-  const dw = cluster === "mainnet" ? 0.5 : 0, dc = cluster === "mainnet" ? 0.1 : 0;
+export function balanceThresholds(cluster: LeanCluster, env: Readonly<Record<string, string | undefined>>, /** strangers can launch markets this payer cranks: on by default */ userMarkets = false): BalanceThresholds | null {
+  const on = cluster === "mainnet" || userMarkets, dw = on ? 0.5 : 0, dc = on ? 0.1 : 0;
   const warn = solEnv(env, "LEAN_PAYER_WARN_SOL", dw), crit = solEnv(env, "LEAN_PAYER_CRIT_SOL", dc);
   const pollMs = Number(env.LEAN_PAYER_BALANCE_MS ?? 60_000);
   if (!Number.isFinite(pollMs) || pollMs < 1_000 || pollMs > 3_600_000) throw new Error(`LEAN_PAYER_BALANCE_MS must be in [1000, 3600000], got "${env.LEAN_PAYER_BALANCE_MS}"`);

@@ -50,5 +50,5 @@ test("the service restarts its keepers when coreRules changes in the run dir's m
   const sh = fs.readFileSync(new URL("../../scripts/lean-service.sh", import.meta.url), "utf8"), fn = sh.split("\n").find((l) => l.startsWith("prog_sig()"))!, R = fs.mkdtempSync(path.join(os.tmpdir(), "sig-"));
   const sig = (rules?: string) => { fs.writeFileSync(path.join(R, "manifest.json"), JSON.stringify({ percolator: "P", dex: "D", ...(rules ? { coreRules: rules } : {}) }, null, 2)); return spawnSync("bash", ["-c", `R="${R}"; ${fn}; prog_sig`], { encoding: "utf8" }).stdout; };
   try { assert.equal(sig("leg-v1"), sig("leg-v1")); assert.notEqual(sig("leg-v1"), sig("portfolio-v1")); assert.notEqual(sig(), sig("portfolio-v1")); } finally { fs.rmSync(R, { recursive: true, force: true }); }
-  assert.equal(sh.split('"percolator"\\|"dex"\\|"coreRules"').length - 1, 2, "both places that build the signature");
+  for (const v of ["PROG", "LASTPROG"]) assert.match(sh, new RegExp(`[ ;]${v}=\\$\\(prog_sig\\)`), `${v} comes from the one signature`);
 });
