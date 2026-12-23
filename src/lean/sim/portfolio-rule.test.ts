@@ -84,6 +84,23 @@ test("one big loser and ten dust losers owe the victim's gain, which no refresh 
   assert.deepEqual(liqs(w), []); assert.ok(w.open(h.v.key)); for (const x of h.ls) assert.ok(w.lines.some((y) => y.includes("REFRESHED") && y.includes(x.key.slice(0, 6))), `${x.key} settled`);
 });
 
+/** every extra refresh the keeper planned while `f` ran, by portfolio */
+const extras = async (f: () => Promise<unknown>) => {
+  const P = LeanLiquidator.prototype as any, orig = P.settleLosers, got: string[] = [];
+  P.settleLosers = function (...a: unknown[]) { const r = orig.apply(this, a); got.push(...r.map((x: { eval: { portfolio: string } }) => x.eval.portfolio)); return r; };
+  try { await f(); } finally { P.settleLosers = orig; } return got;
+};
+
+test("one ordinary refresh brings in more than the victim's gain: the ten dust losers there are left alone", async () => {
+  const h = losersOf([2n * Q, ...Array<bigint>(10).fill(20n)]); let w!: World; const got = await extras(async () => { w = await run(h.s, 30_000, NEW); });
+  assert.ok(w.lines.some((y) => y.includes("REFRESHED") && y.includes(h.ls[0].key.slice(0, 6))), "the big loser pays"); assert.deepEqual(got.filter((k) => k !== h.ls[0].key), []); assert.ok(w.open(h.v.key));
+});
+
+test("a portfolio that is healthy without its unpaid gain: nobody is refreshed for it", async () => {
+  const at = async (extra: bigint) => { const h = losersOf(Array<bigint>(3).fill(20n)); h.v.capital += extra; return (await extras(() => run(h.s, 20_000, NEW))).length; };
+  assert.ok((await at(0n)) > 0, "held by the gain"); assert.equal(await at(1n << 40n), 0);
+});
+
 test("the loser's cash is a gain on a third market that is there to take: that leg is refreshed first, in the same transaction", async () => {
   const D = mkMarket(2, { realizedPool: 1n << 50n, totalPosPnl: 0n }), h = losersOf([Q]), l = h.ls[0]; h.s.m.set(D.key, D); openLeg(h.s, l, D, SIDE.SHORT, 3n * Q); l.capital = 0n; for (let i = 0; i < 9; i++) move(h.s, D.key, -100n);
   const e = evaluatePortfolio(l, h.s.m, BigInt(h.s.slot) + 1n, undefined, "portfolio-v1").find((x) => x.market === h.B.key)!; assert.equal(e.refreshOk, false); assert.equal(e.liq.err, "positionHealthy");
