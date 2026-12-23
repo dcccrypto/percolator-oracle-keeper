@@ -6,6 +6,7 @@ import * as https from "node:https";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createKeepAliveFetch } from "./keepalive-fetch.ts";
+import { keeperSockets } from "./rpc.ts";
 import { GENESIS_HASH, RpcFailover } from "../rpc-failover.ts";
 
 function selfSigned(): { key: string; cert: string } {
@@ -67,8 +68,8 @@ async function server(hung: Set<string>): Promise<{ url: string; cert: string; s
 }
 const call = (k: { fetch: (u: string, i: RequestInit) => Promise<Response> }, url: string, method: string) => k.fetch(url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [] }) });
 /** how long `method` takes while `n` requests of `hung` get no answer */
-async function beside(hung: string, n: number, method: string): Promise<number> {
-  const srv = await server(new Set([hung])), k = createKeepAliveFetch({ agentOpts: { ca: srv.cert } });
+async function beside(hung: string, n: number, method: string, own = true): Promise<number> {
+  const srv = await server(new Set([hung])), k = own ? keeperSockets({}, { ca: srv.cert }) : createKeepAliveFetch({ agentOpts: { ca: srv.cert } });
   try { for (let i = 0; i < n; i++) call(k as never, srv.url, hung).catch(() => {}); await new Promise((r) => setTimeout(r, 100)); const t = Date.now(), r = await Promise.race([call(k as never, srv.url, method).then(() => true, () => false), new Promise<false>((x) => setTimeout(() => x(false), 4_000).unref())]); return r ? Date.now() - t : Infinity; }
   finally { k.destroy(); srv.stop(); }
 }
@@ -76,6 +77,7 @@ for (const [hung, n] of [["simulateTransaction", 12], ["getProgramAccounts", 20]
   const others = ["simulateTransaction", "sendTransaction", "getProgramAccounts", "getMultipleAccounts", "getSignatureStatuses", "getLatestBlockhash"].filter((m) => m !== hung), ms = await Promise.all(others.map((m) => beside(hung, n, m)));
   assert.ok(ms.every((x) => x < 2_000), JSON.stringify(others.map((m, i) => [m, ms[i]])));
 });
+test("lanes: they are the keeper's choice; without them all requests share one pool, as the price pusher wants", async () => { assert.equal(await beside("simulateTransaction", 3, "getSlot", false), Infinity); });
 test("lanes: a request is ended at its deadline, also while it still waits for a socket, and its socket serves the next one", async () => {
   const hung = new Set(["simulateTransaction"]), srv = await server(hung), k = createKeepAliveFetch({ agentOpts: { ca: srv.cert }, laneOf: (m) => ({ name: "one", sockets: 1, deadlineMs: m === "getHealth" ? null : 400 }) });
   try {

@@ -12,12 +12,13 @@
  *   LEAN_RPC_SHARE          fraction of the free-tier per-method limit this keeper may use (default 0.6; other processes share the IP)
  *   LEAN_LOCAL_GENESIS      local only: expected genesis hash of the simnet (default: read from the primary at boot)
  */
+import type { AgentOptions } from "node:https";
 import { Connection } from "@solana/web3.js";
 import { GENESIS_HASH, RpcFailover, isTransientRpcError, parseFallbackUrls, redactUrl, registerRpcFailover, type FetchLike } from "../rpc-failover.ts";
 import type { LeanCluster } from "./config.ts";
 import { assertMainnetRpcUrl } from "./mainnet-guard.ts";
 import { createPacer, parseHostScale, type Pacer } from "./rpc-pacer.ts";
-import { createKeepAliveFetch, type KeepAliveStats } from "./keepalive-fetch.ts";
+import { createKeepAliveFetch, laneOf, type KeepAliveStats } from "./keepalive-fetch.ts";
 
 const LOOPBACK = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/;
 
@@ -32,13 +33,16 @@ async function rawGenesis(url: string, base: FetchLike): Promise<string> {
   return j.result;
 }
 
+/** the keeper's https sockets: simulations, sends and portfolio scans apart from the rest */
+export const keeperSockets = (env: Readonly<Record<string, string | undefined>>, agentOpts?: AgentOptions) => createKeepAliveFetch({ maxSockets: Number(env.LEAN_RPC_SOCKETS ?? 3), laneOf, ...(agentOpts ? { agentOpts } : {}) });
+
 export interface LeanRpc { conn: Connection; failover: RpcFailover | null; genesis: string; pacer: Pacer | null; keepAlive: KeepAliveStats | null }
 
 export async function buildLeanRpc(a: {
   cluster: LeanCluster; primary: string; env: Readonly<Record<string, string | undefined>>; base?: FetchLike; log?: (l: string) => void;
 }): Promise<LeanRpc> {
   // public https endpoints: a long keep-alive pool (new connections are metered too); a test passes its own `base`
-  const ka = !a.base && a.cluster !== "local" && (a.env.LEAN_RPC_KEEPALIVE ?? "1").trim() !== "0" ? createKeepAliveFetch({ maxSockets: Number(a.env.LEAN_RPC_SOCKETS ?? 3) }) : null;
+  const ka = !a.base && a.cluster !== "local" && (a.env.LEAN_RPC_KEEPALIVE ?? "1").trim() !== "0" ? keeperSockets(a.env) : null;
   const raw: FetchLike = a.base ?? ka?.fetch ?? ((i, init) => fetch(i, init));
   const paceOn = (a.env.LEAN_RPC_PACE ?? (a.cluster === "local" ? "0" : "1")).trim() !== "0";
   const pacer = paceOn ? createPacer(raw, { ...(a.env.LEAN_RPC_SHARE ? { share: Number(a.env.LEAN_RPC_SHARE) } : {}), hostScale: parseHostScale(a.env.LEAN_RPC_HOST_SCALE), log: a.log }) : null;

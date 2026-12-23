@@ -6,8 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../..'))
 OUT = os.path.abspath(sys.argv[1])
-LIQ, KA, FO = 'src/lean/liquidation.ts', 'src/lean/keepalive-fetch.ts', 'src/rpc-failover.ts'
-SRCS = {f: open(f'{ROOT}/{f}').read() for f in (LIQ, KA, FO)}
+LIQ, KA, FO, RPC = 'src/lean/liquidation.ts', 'src/lean/keepalive-fetch.ts', 'src/rpc-failover.ts', 'src/lean/rpc.ts'
+SRCS = {f: open(f'{ROOT}/{f}').read() for f in (LIQ, KA, FO, RPC)}
 TESTS = ['src/lean/liquidation-overlay.test.ts', 'src/lean/keepalive-fetch.test.ts', 'src/lean/lean-keeper.test.ts', 'src/lean/keeper-stack-r3.test.ts', 'src/lean/keeper-stack-r3-fix.test.ts']
 M = [
     ('M1 a victim with an open transaction is planned again', 'if (open || ahead(r.victim)) hold.set', 'if (!open && ahead(r.victim)) hold.set'),
@@ -110,6 +110,7 @@ M = [
     ('M97 scans share the sockets of everything else', 'getProgramAccounts: { name: "scan"', 'getProgramAccountsX: { name: "scan"', KA),
     ('M98 a hung simulation keeps its socket', 'sockets: 4, deadlineMs: 8_000', 'sockets: 4, deadlineMs: null', KA),
     ('M99 the start-up scan has two sockets', 'name: "scan", sockets: 6', 'name: "scan", sockets: 2', KA),
+    ('M103 the keeper does not ask for sockets of their own', '?? 3), laneOf,', '?? 3),', RPC),
     ('M100 a request that waits for a socket is not ended at its deadline', 'reject(e); req.destroy(e);', 'req.destroy(e);', KA),
     ('M101 requests that fail together double the pause of the endpoint', "if (askedAt <= ep.markedDownAt) return;", 'void askedAt;', FO),
     ('M70 an outage of our RPC layer backs a refresh off', 'isTransientInfraError(e) || isTransientRpcError(e)', 'isTransientInfraError(e)'),

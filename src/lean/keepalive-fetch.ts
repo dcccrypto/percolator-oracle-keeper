@@ -8,7 +8,7 @@
  * https only (loopback / http endpoints keep the global fetch).
  *
  * LANES: a request that gets no answer keeps its socket until its timeout, and whatever queues behind it waits as long. So the requests that may hang while others matter have sockets of their own:
- * simulations, sends and portfolio scans never hold up a read, a status lookup, or each other. Nobody uses the answer of a simulation or a send that comes after `deadlineMs` (counted from the call,
+ * simulations, sends and portfolio scans never hold up a read, a status lookup, or each other. The keeper's RPC client uses them (`laneOf`, rpc.ts); without that option there is one pool for all. Nobody uses the answer of a simulation or a send that comes after `deadlineMs` (counted from the call,
  * the wait for a socket included), so it is ended then and its socket is free again.
  */
 import * as https from "node:https";
@@ -28,7 +28,7 @@ const methodOf = (body: string): string => { try { const j = JSON.parse(body); r
 
 export interface KeepAliveStats { requests: number; socketsCreated: number }
 
-export function createKeepAliveFetch(o: { maxSockets?: number; keepAliveMsecs?: number; timeoutMs?: number; fallback?: FetchLike; /** test seams: extra https.Agent options (a self-signed CA), other lanes */ agentOpts?: https.AgentOptions; laneOf?: (method: string) => Lane } = {}): { fetch: FetchLike; stats: KeepAliveStats; destroy(): void } {
+export function createKeepAliveFetch(o: { maxSockets?: number; keepAliveMsecs?: number; timeoutMs?: number; fallback?: FetchLike; /** which sockets a method uses; default: all share MAIN_LANE */ laneOf?: (method: string) => Lane; /** test seam: extra https.Agent options (a self-signed CA) */ agentOpts?: https.AgentOptions } = {}): { fetch: FetchLike; stats: KeepAliveStats; destroy(): void } {
   const stats: KeepAliveStats = { requests: 0, socketsCreated: 0 }, agents = new Map<string, https.Agent>();
   const agentOf = (lane: Lane): https.Agent => {
     let agent = agents.get(lane.name); if (agent) return agent;
@@ -43,7 +43,7 @@ export function createKeepAliveFetch(o: { maxSockets?: number; keepAliveMsecs?: 
     const url = typeof input === "string" ? new URL(input) : input instanceof URL ? input : new URL((input as Request).url);
     if (url.protocol !== "https:" || typeof init?.body !== "string") return fallback(input, init);
     stats.requests++;
-    const lane = (o.laneOf ?? laneOf)(methodOf(init.body)); let timer: ReturnType<typeof setTimeout> | undefined;
+    const lane = o.laneOf ? o.laneOf(methodOf(init.body)) : MAIN_LANE; let timer: ReturnType<typeof setTimeout> | undefined;
     return new Promise<Response>((resolve, reject) => {
       const headers: Record<string, string> = {};
       new Headers(init.headers as HeadersInit | undefined).forEach((v, k) => { headers[k] = v; });
