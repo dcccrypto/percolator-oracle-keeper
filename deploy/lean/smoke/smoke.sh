@@ -13,12 +13,12 @@ cleanup() { docker rm -f "$NAME" >/dev/null 2>&1; [ -n "$STUB" ] && kill "$STUB"
 trap cleanup EXIT
 fail() { echo "SMOKE FAIL ($ROLE): $*"; echo "--- container logs"; docker logs "$NAME" 2>&1 | tail -60; echo "--- sentry stub"; cat "$T/sentry.log" 2>/dev/null | tail -10; [ -n "$STUB" ] && { echo "--- stub rpc"; tail -20 "$T/stub.log" 2>/dev/null; }; exit 1; }
 GEN=EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG
-RO=(--read-only --tmpfs /tmp:uid=10001,gid=10001,mode=1777 --tmpfs /data:uid=10001,gid=10001,mode=0755 --cap-drop ALL --security-opt no-new-privileges)
+RO=(--read-only --tmpfs "/tmp:uid=10001,gid=10001,mode=1777" --tmpfs "/data:uid=10001,gid=10001,mode=0755" --cap-drop ALL --security-opt no-new-privileges)
 # throwaway keypair, generated with the image's own @solana/web3.js
 docker run --rm --entrypoint node -w /app "$IMG" --input-type=module -e "import {Keypair} from '@solana/web3.js'; process.stdout.write(JSON.stringify([...Keypair.generate().secretKey]))" > "$T/secrets/${ROLE/obs-selftest*/keeper}-keypair.json" || fail "keypair generation"
 echo "smoke-hermes-key-$RANDOM$RANDOM" > "$T/secrets/hermes-key"
 echo "http://smokekey@127.0.0.1:$SENTRY_PORT/1" > "$T/secrets/sentry-dsn"
-F='"feedId":"0x0000000000000000000000000000000000000000000000000000000000000001","pda":"11111111111111111111111111111111"'
+F='"feedId":"0x0000000000000000000000000000000000000000000000000000000000000001","pda":"2NMSauoRs7nk3zXsH7husK7hWSRqAoSxa88rjxnGDsFM"'  # the pusher checks the account is the shard-0 push-oracle PDA of the feed id
 echo "{\"schema\":\"percolator-lean-stack/1\",\"network\":\"devnet\",\"genesisHash\":\"$GEN\",\"pythFeeds\":{\"BTC\":{$F},\"SOL\":{$F},\"ETH\":{$F}},\"programs\":{}}" > "$T/config/stack-manifest.public.json"
 if [ "$ROLE" = pusher ]; then node "$HERE/fake-rpc.mjs" $RPC_PORT $GEN >"$T/stub.log" 2>&1 & STUB=$!; for _ in $(seq 1 30); do curl -s -m 1 -d '{"id":1,"method":"getGenesisHash"}' "http://127.0.0.1:$RPC_PORT/" >/dev/null && break; sleep 0.5; done; RPC=http://127.0.0.1:$RPC_PORT; else RPC=http://127.0.0.1:9; fi  # keeper: a dead endpoint; pusher: a stub that only knows the genesis hash
 echo "$RPC/secret-path-$RANDOM" > "$T/secrets/rpc-url"
