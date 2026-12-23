@@ -203,6 +203,13 @@ for (const [pool, lose] of [[true, false], [true, true], [false, false]]) test(`
   if (pool && !lose) { assert.deepEqual(liqs(w), []); assert.ok(w.c.st.p.get(v.key)!.capital > 0n); } else { assert.equal(liqs(w).length, 1); assert.ok(w.at(v.key)! < (lose ? 12 : 6), `served after ${w.at(v.key)} s`); }
 });
 
+test("a leg that can pay its loss but is under half its margin, and the pending gain of a closed position: the gain is collected first and the healthy portfolio is not taken over", async () => {
+  resetKeys(); const G = 1n << 40n, A = mkMarket(0), D = mkMarket(1, { realizedPool: 1n << 50n, totalPosPnl: G }), s = mkState([A, D]), v = flat(1n << 50n); openLeg(s, v, A, SIDE.LONG, Q); s.p.set(v.key, v); for (let i = 0; i < 9; i++) move(s, A.key, -100n);
+  const x = clonePfl(v), loss = -unsettledPnl(A, v.legs[0]); simSettleLeg(cloneMkt(A), x, x.legs[0], BigInt(s.slot), false); v.capital = loss + x.legs[0].cachedMm / 4n - v.totalLockedMm;
+  v.legs.push({ index: 1, side: SIDE.FLAT, market: D.key, marketId: D.marketId, rawBasis: 0n, entryK: 0n, posPnl: G, cachedMm: 0n, cachedIm: 0n, lastRefreshSlot: 1n, lockedMm: 0n, bankruptMark: 0 });
+  const w = await run(s, 15_000, NEW); assert.ok(paid(w, v.key) > 0); assert.deepEqual(liqs(w), []); assert.ok(w.c.st.p.get(v.key)!.capital > G / 2n); assert.equal(w.cnt.simRefused, 0);
+});
+
 test("a stranger stamps the loser every 20 slots with a bankrupt probe, which settles nothing: the loser pays all the same, and when its other market turns there is no bad debt", async () => {
   const h = paysFromD(30n), t = taker(4_000_000_000_000n); h.s.p.set(t.key, t); let bad = 0n, probes = 0; const w = new World({ rev, st: h.s, takers: [t.key], net, ...NEW });
   const probe = (x: State) => { const p = clonePfl(x.p.get(h.l.key)!), l = p.legs.find((y) => y.market === h.B.key); if (l && l.side !== SIDE.FLAT && probeWouldPass(x.m.get(h.B.key)!, p, l)) { l.bankruptMark = 1; l.lastRefreshSlot = BigInt(x.slot); x.p.set(p.key, p); probes++; } };
