@@ -62,6 +62,19 @@ test("held victims and their losers do not slow down other work: a leg at risk o
   const a = await once(true), b = await once(false); assert.ok(a.at !== null && a.at === b.at, `${a.at} s with, ${b.at} s without`); assert.ok(a.refreshed >= 4, `${a.refreshed} losers refreshed meanwhile`);
 });
 
+test("thirty losers of a held victim's gain: never more than 4 extra refreshes in one tick, and all get their turn", async (t) => {
+  const { s, B } = hedged({ loserQty: 2n }), keys = new Set<string>(); for (let i = 0; i < 30; i++) { const x = flat(1n << 50n); openLeg(s, x, B, SIDE.LONG, 20n); x.legs[0].entryK += 1_000_000_000n; x.legs[0].lastRefreshSlot = 1n; s.p.set(x.key, x); keys.add(x.key); }
+  const P = LeanLiquidator.prototype as any, orig = P.settleLosers, per: number[] = [], seen = new Set<string>(); t.after(() => { P.settleLosers = orig; });
+  P.settleLosers = function (...a: unknown[]) { const r = orig.apply(this, a); per.push(r.length); for (const x of r) seen.add(x.eval.portfolio); return r; };
+  await run(s, 60_000, NEW); assert.equal(Math.max(...per), 4); assert.ok([...keys].every((k) => seen.has(k)), `${seen.size} of 30`);
+});
+
+test("two legs that share one deficit equally: the larger leg goes first, not the first slot", async () => {
+  resetKeys(); const A = mkMarket(0), B = mkMarket(1), s = mkState([A, B]), v = flat(1n << 50n); openLeg(s, v, A, SIDE.LONG, Q); openLeg(s, v, B, SIDE.LONG, 3n * Q); s.p.set(v.key, v); move(s, A.key, -300n); move(s, B.key, -300n);
+  const loss = -unsettledPnl(A, v.legs[0]) - unsettledPnl(B, v.legs[1]); v.capital = loss + v.legs[1].cachedMm + v.legs[0].cachedMm / 2n - v.totalLockedMm;
+  const w = await run(s, 10_000, NEW); assert.deepEqual(liqs(w)[0], [v.key, B.key, 1], JSON.stringify(liqs(w))); assert.equal(w.cnt.simRefused, 0);
+});
+
 test("a closed leg with a pending gain on a market that is not served: its market goes into the transaction (122 without)", async () => {
   resetKeys(); const A = mkMarket(0), F = mkMarket(1, { totalPosPnl: 5_000_000n, realizedPool: 0n }), s = mkState([A, F]), v = shavedVictim(s, A, SIDE.LONG, Q);
   v.legs.push({ index: 1, side: SIDE.FLAT, market: F.key, marketId: F.marketId, rawBasis: 0n, entryK: 0n, posPnl: 1n, cachedMm: 0n, cachedIm: 0n, lastRefreshSlot: 0n, lockedMm: 0n, bankruptMark: 0 }); s.p.set(v.key, v);
