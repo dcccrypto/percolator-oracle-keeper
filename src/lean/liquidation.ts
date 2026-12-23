@@ -117,7 +117,7 @@ interface Rec {
 interface Snapshot { targets: { symbol: string; key: PublicKey }[]; /** served markets left out of this read (GONE_MS), with the last price a read showed: the rest of the tick does not know them */ gone: { symbol: string; key: PublicKey; price: bigint | null }[]; /** the oldest bank any part of it came from */ slot: number; /** account -> slot of the bank it was read from */ at: Map<string, number>; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[] }
 interface Job { kind: "liq" | "ref"; ixs: TransactionInstruction[]; plan: string; keys: string[]; mode: 0 | 1 | null; market: string; victim: string | null; liqPfl: string | null; side: number | null; qty: bigint | null; /** a bank older than this cannot judge it */ needs: number }
 type Scan = { found: Map<string, PublicKey>; /** the newest bank an answer came from */ bank: number; how: "legs" | "dex"; version: number };
-interface ScanRun { sinceMs: number; out: Scan | Error | null; end: Promise<void> }
+interface ScanRun { /** one more than the regular ones: it adds the portfolios it finds and changes nothing else */ adds?: boolean; sinceMs: number; out: Scan | Error | null; end: Promise<void> }
 type Verdict = { ok: true; /** from a bank at least as new as the plan */ current: boolean } | { ok: false; err: string; logs: string[] } | null;
 
 /** a leg at risk for longer than this is in the health output, with its reason */
@@ -227,7 +227,7 @@ export class LeanLiquidator {
   private lastDiscoverMs = 0;
   /** the scan that is running or whose result is not used yet; when the last one failed; why and since when they fail */
   private scanning: ScanRun | null = null; private scanFailMs = -Infinity; private scanBad: { sinceMs: number; why: string } | null = null;
-  /** bumped by rescan: a discovery that started before it must not mark the targets as discovered */
+  /** bumped by setTargets: a discovery that started before a swap must not mark the new targets as discovered */
   private targetsVersion = 0;
   /** portfolios that had an open leg on a served market at the last full read (the `active` snapshot reads only these); null = the next read is a full one */
   private activeKeys: Set<string> | null = null;
@@ -299,11 +299,9 @@ export class LeanLiquidator {
     (this.o as { targets: { symbol: string; key: PublicKey }[] }).targets = [...targets];
     this.targetSet = now; this.symOf = new Map(targets.map((t) => [t.key.toBase58(), t.symbol]));
     for (const sym of [...this.staleAlarms.keys()]) if (!targets.some((t) => t.symbol === sym)) this.staleAlarms.delete(sym);
-    if (added.length || removed.length) this.rescan();
+    if (added.length || removed.length) { this.targetsVersion++; this.activeKeys = null; this.lastDiscoverMs = 0; this.scanFailMs = -Infinity; }
     return { added, removed };
   }
-  /** the next tick looks for portfolios again and the next read is a full one; a scan that runs now does not count as that */
-  private rescan() { this.targetsVersion++; this.activeKeys = null; this.lastDiscoverMs = 0; this.scanFailMs = -Infinity; }
   private startScan(): ScanRun {
     const x: ScanRun = { sinceMs: this.now(), out: null, end: Promise.resolve() };
     x.end = this.scan().then((r) => { x.out = r; }, (e) => { x.out = e instanceof Error ? e : new Error(String(e)); }); return (this.scanning = x);
@@ -393,9 +391,13 @@ export class LeanLiquidator {
     }
     const { found } = r, before = this.known.size, legs = this.activeKeys; // a leg the last full read showed is not forgotten because one scan came back short
     for (const [k, v] of found) this.known.set(k, v);
-    for (const k of [...this.known.keys()]) if (!found.has(k) && !legs?.has(k)) this.known.delete(k);
-    this.scanBad = null; this.activeKeys = null; this.fullUntil = r.bank; // the next read is a full one, whatever happens to this tick
-    if (r.version === this.targetsVersion) this.lastDiscoverMs = this.now(); // else the targets changed during the scan: scan again for the new ones on the next snapshot
+    this.scanBad = null;
+    if (x.adds) for (const k of found.keys()) legs?.add(k);
+    else {
+      for (const k of [...this.known.keys()]) if (!found.has(k) && !legs?.has(k)) this.known.delete(k);
+      this.activeKeys = null; this.fullUntil = r.bank; // the next read is a full one, whatever happens to this tick
+      if (r.version === this.targetsVersion) this.lastDiscoverMs = this.now(); // else the targets changed during the scan: scan again for the new ones on the next snapshot
+    }
     if (this.known.size !== before) this.log(`discovery (${r.how}): ${this.known.size} portfolio(s) with a leg slot on ${this.o.targets.map((y) => y.symbol).join("/")}`);
   }
 
@@ -435,8 +437,9 @@ export class LeanLiquidator {
     this.missing = new Map(gone.map((t) => [t.key.toBase58(), this.missing.get(t.key.toBase58()) ?? now]));
     const wait = gone.find((t) => gone.length === targets.length || now - this.missing.get(t.key.toBase58())! < LeanLiquidator.GONE_MS); // none shows: a wrong program or a broken node
     if (wait) throw new Error(`market ${wait.symbol} ${wait.key.toBase58()} is not a Market account of the program`);
-    // one that was left out shows again: whoever hid it may have hidden the portfolios on it from a scan too, so they are looked for as after a new target (from now on, so that the next tick need not wait for it)
-    if (targets.some((t) => this.left.has(t.key.toBase58()) && !gone.includes(t))) { this.rescan(); if (!this.scanning) this.startScan(); }
+    // one that was left out shows again: whoever hid it may have hidden the portfolios on it from a scan too, so one more scan looks for them now. It forgets none and the regular scans keep
+    // their time: this node may show the market but not yet the portfolios. A regular scan that runs now becomes that one, and the next regular one is due at once
+    if (targets.some((t) => this.left.has(t.key.toBase58()) && !gone.includes(t))) (this.scanning ?? this.startScan()).adds = true;
     this.left = new Set(gone.map((t) => t.key.toBase58()));
     this.prices = new Map(targets.flatMap((t) => { const k = t.key.toBase58(), p = s.markets.get(k)?.markPrice ?? this.prices.get(k); return p === undefined ? [] : [[k, p] as const]; }));
     s.gone = gone.map((t) => ({ ...t, price: this.prices.get(t.key.toBase58()) ?? null })); s.targets = targets.filter((t) => !gone.includes(t));

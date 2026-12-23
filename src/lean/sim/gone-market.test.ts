@@ -94,6 +94,19 @@ test("a node that hides a market hides the portfolios on it too, in the reads an
   }
 });
 
+test("a new market shows again on an endpoint that is behind, some seconds before a portfolio on it does: the scan started then forgets nobody and puts no other scan off", async () => {
+  // market at 40 s, its portfolio at `open`, in the served list a second (or 3) later; then the keeper fails over to an endpoint `lag` slots behind, which shows neither for a while.
+  // `by`: when the leg must be served. The endpoint shows it at risk from over + 1 s + lag on; where the portfolio was found before the failover that is all, else a scan must find it first
+  for (const mode of ["full", "active"] as const) for (const [lag, open, over, by, scan, every, list] of [[25, 41, 44, 58], [40, 43, 47, 67], [20, 41, 42.2, 58, 1_500], [30, 42, 43.2, 60, 3_000, 5_000], [30, 44, 45.2, 71, 3_000, 5_000], [30, 42, 45.2, 105, 0, 30_000, 45]]) {
+    resetKeys(); const [s, a, b] = fixtureMarkets(), P = taker(), healthy = taker(9_000_000_000n), v = fixtureVictim(b, SIDE.LONG), late = s.m.get(b.key)!; openLeg(s, healthy, a, SIDE.LONG, 1_000n); add(s, P, healthy); s.m.delete(b.key);
+    const w = new World({ rev, st: s, takers: [P.key], net: { ...std(), ...(scan ? { latency: (m: string) => (m === "gpa" ? scan : 100) } : {}), lag: (_m: string, ms: number) => (ms >= over * 1000 ? lag : 0) }, sampleMs: 400, served: [a.key], keeper: { snapshot: mode, ...(every ? { discoverMs: every } : {}) } } as any);
+    w.op(40_000, (q) => { q.m.set(b.key, { ...late }); move(q, b.key, 400n); }); w.op(open * 1000, (q) => add(q, v)); w.clk.at(w.clk.t0 + (list ?? open + 1) * 1000, () => w.l.setTargets([a, b].map((m, i) => ({ symbol: `N${i}`, key: new PublicKey(m.key) }))));
+    w.op((over + 1) * 1000, (q) => move(q, b.key, -400n)); for (let t = over + 2; t < 120; t++) w.op(t * 1000, (q) => move(q, b.key, -8n));
+    await w.run(110_000); const what = `${mode}, ${lag} slots behind, portfolio ${open} s, failover ${over} s: served at ${w.at(v.key)} s, not by ${by} s`;
+    assert.ok(w.lines.some((l) => /not a Market/.test(l)), `the market was left out: ${what}`); assert.ok(w.at(v.key) !== null && w.at(v.key)! < by, what);
+  }
+});
+
 test("each market has its own GONE_MS, every missing one is named, and the last price is that market's own and the newest one", async () => {
   { // one that closed long ago comes first in the list; a second one hides for less than GONE_MS while a leg falls at risk: nothing is planned until it shows
     const go = async () => { const gone = newKey(), x = setup([gone], { pollMs: 500, keeper: { discoverMs: 500 } }); x.s.p.delete(x.v.key); x.w.op(10_200, (q) => add(q, x.v)); holes(x.w, (t) => (t > 10_000 && t < 12_500 ? [x.b.key, gone] : [gone])); await x.w.run(30_000); return x.w.at(x.v.key)!; };
