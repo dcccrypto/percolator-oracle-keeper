@@ -9,6 +9,10 @@ import bs58 from "bs58";
 import { MAGIC, MARKET_SIZE, MktOff } from "./vendor/percolator-cli/lean/constants.js";
 import { RELAY_CFG_SIZE, RELAY_VERSION } from "./vendor/companions/feedrelay.js";
 import { LAUNCHER_CFG_SIZE_V7, MARKET_RECORD_SIZE } from "./vendor/companions/launcher.js";
+import { ADAPTER_CFG_SIZE, AdapterOff } from "./vendor/percolator-cli/lean/constants.js";
+import { deriveOracleAuth } from "./vendor/percolator-cli/lean/instructions.js";
+import { FEED_SIZE } from "./pushfeed/client.ts";
+import type { UserPins } from "./user-market.ts";
 import type { FastConn } from "./fastpath.ts";
 import { GENESIS_HASH } from "../rpc-failover.ts";
 
@@ -26,10 +30,33 @@ export function relayCfgBytes(a: { market: PublicKey; percolator: PublicKey; gua
   const b = Buffer.alloc(RELAY_CFG_SIZE); b.writeUInt32LE(0x594c5246, 0); b[4] = a.version ?? RELAY_VERSION; b[6] = a.mode ?? 1;
   a.percolator.toBuffer().copy(b, 8); a.guardian.toBuffer().copy(b, 168); a.market.toBuffer().copy(b, 232); return b;
 }
-export function coreMarketBytes(a: { dex: PublicKey; status?: number; lastOracleSlot?: bigint; maxStaleness?: bigint }): Buffer {
+export function coreMarketBytes(a: { dex: PublicKey; status?: number; lastOracleSlot?: bigint; maxStaleness?: bigint; oracleAuth?: PublicKey; mark?: bigint; maxMoveBps?: bigint; oiLong?: bigint; oiShort?: bigint }): Buffer {
   const b = Buffer.alloc(MARKET_SIZE); b.writeUInt32LE(MAGIC.MARKET, 0); b[MktOff.status] = a.status ?? 0; a.dex.toBuffer().copy(b, MktOff.dex);
-  w64(b, MktOff.lastOracleSlot, a.lastOracleSlot ?? 0n); w64(b, MktOff.maxStaleness, a.maxStaleness ?? 600n); return b;
+  w64(b, MktOff.lastOracleSlot, a.lastOracleSlot ?? 0n); w64(b, MktOff.maxStaleness, a.maxStaleness ?? 600n);
+  a.oracleAuth?.toBuffer().copy(b, MktOff.oracleAuth); w64(b, MktOff.markPrice, a.mark ?? 0n); w64(b, MktOff.maxMoveBps, a.maxMoveBps ?? 100n); w64(b, MktOff.imBps, 2_000n); w64(b, MktOff.mmBps, 1_000n); w64(b, MktOff.oiLong, a.oiLong ?? 0n); w64(b, MktOff.oiShort, a.oiShort ?? 0n); return b;
 }
+
+// ---- user-token markets (oracle class 0: OracleAdapter + PushFeed)
+export const userIds = (i: Ids): UserPins => ({ percolator: i.percolator, dex: i.dex, oracleAdapter: key(), pushfeed: key(), set: key(), cfgs: [i.cfg, i.cfg2] });
+export function adapterBytes(p: UserPins, a: { cfg: PublicKey; market: PublicKey; feed: PublicKey; percolator?: PublicKey; feedOwner?: PublicKey; feedType?: number; flags?: number; maxFeedAge?: bigint; maxConfBps?: bigint; funding?: bigint; alpha?: bigint; maxDev?: bigint }): Buffer {
+  const b = Buffer.alloc(ADAPTER_CFG_SIZE), O = AdapterOff; b.writeUInt32LE(MAGIC.ADAPTER, 0); b[O.pdaBump] = deriveOracleAuth(p.oracleAdapter, a.cfg)[1]; b[O.feedType] = a.feedType ?? 0; b[O.flags] = a.flags ?? 0;
+  (a.percolator ?? p.percolator).toBuffer().copy(b, O.percProg); a.market.toBuffer().copy(b, O.market); a.feed.toBuffer().copy(b, O.feedAccount); (a.feedOwner ?? p.pushfeed).toBuffer().copy(b, O.feedOwner);
+  w64(b, O.maxFeedAge, a.maxFeedAge ?? 150n); w64(b, O.maxConfBps, a.maxConfBps ?? 102n); w64(b, O.fundingBpsPerStep, a.funding ?? 0n); w64(b, O.ewmaAlphaBps, a.alpha ?? 5_000n); w64(b, O.ewmaMaxDevBps, a.maxDev ?? 500n); return b;
+}
+export function feedBytes(a: { set: PublicKey; price?: bigint; conf?: bigint; publishSlot?: bigint; paused?: boolean }): Buffer {
+  const b = Buffer.alloc(FEED_SIZE); b.writeUInt32LE(0x44454546, 0); w64(b, 8, a.price ?? 1_000_000n); w64(b, 16, a.conf ?? 0n); w64(b, 24, a.publishSlot ?? 0n); b.writeUInt32LE(0x41444650, 32); b[37] = a.paused ? 1 : 0; a.set.toBuffer().copy(b, 40); return b;
+}
+/** launch transaction 1 of 2: Core market + record (class 0, never activated) + count bump; `adapter()` is transaction 2 */
+export function launchUser(chain: FakeChain, p: UserPins, o: { maxStaleness?: bigint; oiLong?: bigint; status?: number } = {}, feed = key()) {
+  const market = key(), cfg = key(), record = key(), pda = deriveOracleAuth(p.oracleAdapter, cfg)[0];
+  chain.set(market, chain.ids.percolator, coreMarketBytes({ dex: chain.ids.dex, oracleAuth: pda, mark: 1_000_000n, maxStaleness: o.maxStaleness ?? 1_500n, oiLong: o.oiLong, oiShort: o.oiLong, status: o.status, lastOracleSlot: BigInt(chain.slot) }));
+  chain.set(record, chain.ids.launcher, recordBytes({ cfg: chain.ids.cfg, market, adapterCfg: cfg, verified: 0, oracleClass: 0, launchSlot: BigInt(chain.slot) }));
+  chain.bump();
+  const adapter = (a: Partial<Parameters<typeof adapterBytes>[1]> = {}) => { chain.set(feed, p.pushfeed, feedBytes({ set: p.set, publishSlot: BigInt(chain.slot) })); chain.set(cfg, p.oracleAdapter, adapterBytes(p, { cfg, market, feed, ...a })); };
+  return { market, cfg, record, feed, adapter };
+}
+/** the stack manifest entries that turn user markets on */
+export const userStack = (chain: FakeChain, p: UserPins) => { const s = chain.stackManifest(); return { userFeeds: { program: p.pushfeed.toBase58(), set: p.set.toBase58() }, programs: { ...s.programs, oracle_adapter: { id: p.oracleAdapter.toBase58() } } }; };
 
 export interface Acct { owner: PublicKey; data: Buffer }
 export class FakeChain implements FastConn {

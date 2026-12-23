@@ -21,6 +21,7 @@ import type { LeanKeeperConfig, LeanMarketCfg } from "./config.js";
 import { LeanLiquidator, type LeanHealthCode } from "./liquidation.js";
 import { RelayCranker } from "./relay.js";
 import { RiskControllerKeeper } from "./rc.js";
+import { AdapterCranker } from "./adapter-crank.ts";
 import { registerCompanionPrograms } from "./tx.js";
 import { adapterHeartbeatFraction, ensureSpotPairs, pythShardFor } from "./cadence.js";
 import { MockFeedHook, targetPriceE6, targetsFileSource } from "./mock-feed.js";
@@ -59,6 +60,8 @@ export class LeanKeeper {
   readonly liquidator: LeanLiquidator;
   /** FeedRelay mode-1 crank (price + premium funding); null when the manifest names no relay market or role = crank */
   readonly relay: RelayCranker | null = null;
+  /** role `user`: price cranks of the user-token markets (OracleAdapter); null in every other role */
+  readonly adapter: AdapterCranker | null = null;
   /** RiskController v8 permissionless cranks (crank, drain, syncRec); null without manifest.riskController */
   readonly rc: RiskControllerKeeper | null = null;
   /** fee-payer low-balance alarm; null when no threshold applies (devnet / local default) or the keeper is dry (a dry run signs nothing, its payer may be empty) */
@@ -73,14 +76,14 @@ export class LeanKeeper {
     this.d = d;
     this.now = d.now ?? Date.now;
     this.log = (l) => (d.log ?? console.log)(maskSecrets(l));
-    const thresholds = d.live ? balanceThresholds(d.cfg.cluster, d.env ?? {}) : null;
+    const thresholds = d.live ? balanceThresholds(d.cfg.cluster, d.env ?? {}, d.cfg.role === "user") : null;
     if (thresholds) (this as { balance: PayerBalanceWatch | null }).balance = new PayerBalanceWatch({ conn: d.conn, payer: d.payer.publicKey, thresholds, log: this.log, now: this.now });
     registerCompanionPrograms({ ...(d.cfg.relay ? { feedRelay: d.cfg.relay.program } : {}), ...(d.cfg.rc ? { riskController: d.cfg.rc.program } : {}) });
     this.liquidator = new LeanLiquidator({
       conn: d.conn, percolator: d.cfg.percolator, dex: d.cfg.dex, targets: LeanKeeper.liquidatorTargets(d.cfg), payer: d.payer,
       takeoverPortfolios: d.cfg.liqMode === "takeover" ? d.cfg.takeoverPortfolios : [], takeoverSides: d.cfg.takeoverSides, ownPortfolios: d.cfg.ownPortfolios, live: d.live, log: this.log, now: this.now,
       pollMs: d.cfg.pollMs, discoverMs: d.cfg.discoverMs, discovery: d.cfg.discovery, ...(d.cfg.snapshot ? { snapshot: d.cfg.snapshot } : {}),
-      ...(d.inflightFile ? { inflightFile: d.inflightFile } : {}),
+      ...(d.inflightFile ? { inflightFile: d.inflightFile } : {}), ...(d.cfg.role === "user" ? { userMarkets: true } : {}),
     });
     if (d.cfg.rc && (d.cfg.role === "rc" || d.cfg.role === "all")) {
       const env = d.env ?? {};
@@ -99,9 +102,20 @@ export class LeanKeeper {
         concurrency: envNum(env, "LEAN_RELAY_CONCURRENCY", 4, 1, 16),
       });
     }
+    if (d.cfg.role === "user") {
+      const env = d.env ?? {}, u = d.cfg.user!;
+      (this as { adapter: AdapterCranker | null }).adapter = new AdapterCranker({
+        conn: d.conn, payer: d.payer, percolator: d.cfg.percolator, program: u.program, pushfeed: u.pushfeed, markets: u.markets,
+        live: d.live, log: this.log, now: this.now, pollMs: envNum(env, "LEAN_ADAPTER_POLL_MS", Math.max(d.cfg.pricePollMs, 4_000), 500, 600_000),
+        thresholdBps: envNum(env, "LEAN_THRESHOLD_BPS", 10, 0.1, 10_000), fastPollMs: envNum(env, "LEAN_ADAPTER_FAST_POLL_MS", 800, 250, 60_000),
+        concurrency: envNum(env, "LEAN_ADAPTER_CONCURRENCY", 4, 1, 16),
+      });
+    }
   }
 
+  /** user markets and every other market never share a liquidator: see config.ts */
   static liquidatorTargets(cfg: LeanKeeperConfig): { symbol: string; key: PublicKey }[] {
+    if (cfg.role === "user") return cfg.user!.markets.map((m) => ({ symbol: m.name, key: m.market }));
     return [...(cfg.role === "relay" ? [] : cfg.markets.map((m) => ({ symbol: m.symbol, key: m.market }))), ...(cfg.relay?.markets ?? []).map((m) => ({ symbol: m.name, key: m.market }))];
   }
   static relayMarkets(cfg: LeanKeeperConfig) {
@@ -109,13 +123,14 @@ export class LeanKeeper {
   }
 
   /** Apply a changed relay / RC market set to the running loops (no restart): `next` is a config parsed from the new files. Price loops are not reloaded (only the relay and rc roles are). */
-  reload(next: LeanKeeperConfig): { relay: { added: string[]; removed: string[] } | null; rc: { added: string[]; removed: string[] } | null; liquidator: { added: string[]; removed: string[] } | null } {
-    const out = { relay: null as { added: string[]; removed: string[] } | null, rc: null as { added: string[]; removed: string[] } | null, liquidator: null as { added: string[]; removed: string[] } | null };
-    if (this.d.cfg.role === "price" || this.d.cfg.role === "all" || this.d.cfg.role === "crank") throw new Error("reload is for the relay and rc roles");
+  reload(next: LeanKeeperConfig): { adapter?: { added: string[]; removed: string[] }; relay: { added: string[]; removed: string[] } | null; rc: { added: string[]; removed: string[] } | null; liquidator: { added: string[]; removed: string[] } | null } {
+    const out: ReturnType<LeanKeeper["reload"]> = { relay: null as { added: string[]; removed: string[] } | null, rc: null as { added: string[]; removed: string[] } | null, liquidator: null as { added: string[]; removed: string[] } | null };
+    if (this.d.cfg.role === "price" || this.d.cfg.role === "all" || this.d.cfg.role === "crank") throw new Error("reload is for the relay, rc and user roles");
     if (this.relay && next.relay) out.relay = this.relay.setMarkets(LeanKeeper.relayMarkets(next));
+    if (this.adapter && next.user) out.adapter = this.adapter.setMarkets(next.user.markets);
     if (this.rc && next.rc) out.rc = this.rc.setMarkets(next.rc.markets);
     if (this.d.cfg.role !== "rc") out.liquidator = this.liquidator.setTargets(LeanKeeper.liquidatorTargets(next));
-    this.d.cfg.relay = next.relay; this.d.cfg.rc = next.rc;
+    this.d.cfg.relay = next.relay; this.d.cfg.rc = next.rc; if (this.d.cfg.user) this.d.cfg.user = next.user;
     return out;
   }
 
@@ -196,6 +211,7 @@ export class LeanKeeper {
       ...this.priceLoops.map((p) => guarded(`price:${p.symbol}`, () => p.keeper.run(signal, () => onTick?.()))),
       ...(this.d.cfg.role === "price" || this.d.cfg.role === "rc" ? [] : [guarded("crank", () => this.liquidator.run(signal, onTick))]),
       ...(this.relay ? [guarded("relay", () => this.relay!.run(signal, onTick))] : []),
+      ...(this.adapter ? [guarded("adapter", () => this.adapter!.run(signal, onTick))] : []),
       ...(this.rc ? [guarded("rc", () => this.rc!.run(signal, onTick))] : []),
       ...(this.balance ? [guarded("balance", () => this.balance!.run(signal))] : []),
     ]);
@@ -223,6 +239,13 @@ export class LeanKeeper {
       reasons.push(...rh.reasons); parts.push({ code: rh.code, reasons: rh.reasons });
       relayHealth = { ...this.relay.stats, fundE6Sent: this.relay.stats.fundE6Sent.toString(), health: rh };
     }
+    let adapterHealth: unknown = null;
+    if (this.adapter) {
+      const ah = this.adapter.health(this.d.cfg.pricePollMs);
+      if (ah.code > code) code = ah.code;
+      reasons.push(...ah.reasons); parts.push({ code: ah.code, reasons: ah.reasons });
+      adapterHealth = { ...this.adapter.stats, health: ah };
+    }
     let rcHealth: unknown = null;
     if (this.rc) {
       const rh = this.rc.health(10_000);
@@ -240,7 +263,7 @@ export class LeanKeeper {
     // reasons[0] is what the monitor prints next to the code: the component with the worst code goes first (a held slice must not be the stated reason of a "down")
     const ordered = [...reasons.filter((r) => r.includes("price loop code")), ...parts.slice().sort((a, b) => b.code - a.code).flatMap((x) => x.reasons)];
     reasons.length = 0; reasons.push(...ordered);
-    return { code, name: this.d.cfg.name, cluster: this.d.cfg.cluster, live: this.d.live, uptimeSec: this.startedMs ? Math.round((this.now() - this.startedMs) / 1000) : 0, markets, crank: { ...this.liquidator.stats, health: ch }, relay: relayHealth, rc: rcHealth, payerBalance: balanceHealth, reasons };
+    return { code, name: this.d.cfg.name, cluster: this.d.cfg.cluster, live: this.d.live, uptimeSec: this.startedMs ? Math.round((this.now() - this.startedMs) / 1000) : 0, markets, crank: { ...this.liquidator.stats, health: ch }, relay: relayHealth, ...(this.adapter ? { adapter: adapterHealth } : {}), rc: rcHealth, payerBalance: balanceHealth, reasons };
   }
 }
 
