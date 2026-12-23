@@ -5,7 +5,9 @@ import { GENESIS_HASH } from "../../rpc-failover.ts";
 export interface PusherConn {
   getMultipleAccountsInfoAndContext(keys: PublicKey[], commitment?: Commitment): Promise<{ context: { slot: number }; value: (AccountInfo<Buffer> | null)[] }>;
   getBalance(k: PublicKey, commitment?: Commitment): Promise<number>;
-  getLatestBlockhash(commitment?: Commitment): Promise<{ blockhash: string; lastValidBlockHeight: number }>;
+  /** `slot`: the slot the node answered at (EndpointRing adds it) */
+  getLatestBlockhash(commitment?: Commitment): Promise<{ blockhash: string; lastValidBlockHeight: number; slot?: number }>;
+  getLatestBlockhashAndContext?(commitment?: Commitment): Promise<{ context: { slot: number }; value: { blockhash: string; lastValidBlockHeight: number } }>;
   sendRawTransaction(raw: Buffer | Uint8Array, o?: { skipPreflight?: boolean; maxRetries?: number }): Promise<string>;
   getSignatureStatuses(sigs: string[]): Promise<{ value: (SignatureStatus | null)[] }>;
 }
@@ -48,7 +50,7 @@ export class EndpointRing implements PusherConn {
   }
   getMultipleAccountsInfoAndContext(k: PublicKey[], c?: Commitment) { return this.call((x) => x.getMultipleAccountsInfoAndContext(k, c)); }
   getBalance(k: PublicKey, c?: Commitment) { return this.call((x) => x.getBalance(k, c)); }
-  getLatestBlockhash(c?: Commitment) { return this.call((x) => x.getLatestBlockhash(c)); }
+  getLatestBlockhash(c?: Commitment) { return this.call(async (x) => { if (!x.getLatestBlockhashAndContext) return x.getLatestBlockhash(c); const r = await x.getLatestBlockhashAndContext(c); return { ...r.value, slot: r.context.slot }; }); }
   sendRawTransaction(raw: Buffer | Uint8Array, o?: { skipPreflight?: boolean; maxRetries?: number }) { return this.call((x) => x.sendRawTransaction(raw, o)); }
   getSignatureStatuses(s: string[]) { return this.call((x) => x.getSignatureStatuses(s)); }
   /** the current endpoint as a web3.js Connection-like for the LUT helper */

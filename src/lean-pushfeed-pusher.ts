@@ -9,6 +9,7 @@ import { EndpointRing } from "./lean/pushfeed/endpoints.ts";
 import { ensureLut, lutKeeper } from "./lean/pushfeed/lut.ts";
 import { makeMasker, pfp } from "./lean/pushfeed/log.ts";
 import { loadPolicyDir } from "./lean/pushfeed/policy.ts";
+import { lastPublished, type HistoryConn } from "./lean/pushfeed/last-price.ts";
 import { PushFeedPusher, LAMPORTS_PER_SOL } from "./lean/pushfeed/pusher.ts";
 import { mergePolicies, UserFeeds, type FeedConn } from "./lean/pushfeed/user-feeds.ts";
 import { SourceHub } from "./lean/pushfeed/sources/index.ts";
@@ -57,6 +58,7 @@ async function main() {
   const pusher = new PushFeedPusher({
     conn: ring, programId, set, payer, policies, hub, live: cfg.live, log, tickMs: cfg.tickMs, ...(cfg.tickPhaseMs !== undefined ? { tickPhaseMs: cfg.tickPhaseMs } : {}), landWaitMs: cfg.landWaitMs,
     lowBalanceLamports: Math.round(cfg.lowBalanceSol * LAMPORTS_PER_SOL),
+    history: (feed, slot, count) => lastPublished(at() as unknown as HistoryConn, programId, feed, slot, count),
     ...(cfg.healthFile ? { healthFile: cfg.healthFile } : {}), ...(cfg.archiveDir ? { archiveDir: cfg.archiveDir } : {}),
   });
   await retryTransient("init", () => pusher.init(), { log }); // refuses to start when this key is not a live key of the set

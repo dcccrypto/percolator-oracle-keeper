@@ -7,7 +7,7 @@ import { Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
 import { jcs, loadPolicy, policyHashOf, validatePolicy, type PoolLeg } from "./policy.ts";
 import { expandUserPolicy, memoText, SOL_USD_LEG, USDC_MINT, type FeedEvent } from "./user-policy.ts";
 import { SourceHub, LIQUIDITY_FLOOR_USD } from "./sources/index.ts";
-import { budgetedPoolReader, PoolReader, poolSource, poolSpot, legKey, DEXES, PUMPSWAP_GLOBAL, PUMPSWAP_PROGRAM, WHIRLPOOL_PROGRAM, decodeTokenAccount, type PoolConn } from "./sources/pool.ts";
+import { budgetedPoolReader, PoolReader, poolSource, poolSpot, legKey, DEXES, PUMPSWAP_GLOBAL, PUMPSWAP_PROGRAM, WHIRLPOOL_PROGRAM, decodeTokenAccount, type PoolConn, holdMsFor } from "./sources/pool.ts";
 
 type Raw = { address: string; owner: string; data: string };
 interface Fx { leg: PoolLeg; account: Raw; vaultA: Raw; vaultB: Raw; jupiterUsd: number }
@@ -249,5 +249,6 @@ test("the service's pool reader is held to its share of the free limit (0.3 = 15
   const legs = Array.from({ length: 3_000 }, () => ({ ...f.leg, pool: Keypair.generate().publicKey.toBase58() }));
   await reader.sample(legs); assert.equal(calls.length, 14); assert.equal(reader.resting, true); now += 9_300; assert.equal(reader.resting, true); now += 100; assert.equal(reader.resting, false);
   const entry = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "lean-pushfeed-pusher.ts"), "utf8");
+  assert.equal(holdMsFor({ tickMs: 30_000 }), Infinity, "without user feeds a reading is held as before"); assert.equal(holdMsFor({ tickMs: 10_500, userFeeds: {} }), 15_750);
   assert.match(entry, /budgetedPoolReader\(makeConnectionFactory\(\{ share: cfg\.rpcShare, log \}\)\(cfg\.poolRpcUrl\), cfg\.rpcShare, undefined, holdMsFor\(cfg\)\)/); assert.doesNotMatch(entry, /new PoolReader/);
 });

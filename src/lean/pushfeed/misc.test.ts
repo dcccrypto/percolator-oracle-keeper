@@ -20,6 +20,10 @@ test("genesis: mainnet is refused outright (also as an override); devnet is the 
   assert.throws(() => expectedGenesis(MAINNET_GENESIS), /refusing to run on mainnet/);
   assert.equal(expectedGenesis("abc"), "abc");
 });
+test("the ring says at which slot a blockhash was read, when the node does", async () => {
+  const ring = new EndpointRing(["https://a"], DEVNET_GENESIS, async () => DEVNET_GENESIS, () => ({ ...stub(), async getLatestBlockhashAndContext() { return { context: { slot: 77 }, value: { blockhash: "h", lastValidBlockHeight: 9 } }; } }));
+  assert.deepEqual(await ring.getLatestBlockhash(), { blockhash: "h", lastValidBlockHeight: 9, slot: 77 });
+});
 const stub = (): PusherConn => ({ async getMultipleAccountsInfoAndContext() { throw new Error("down"); }, async getBalance(): Promise<number> { throw new Error("down"); }, async getLatestBlockhash() { throw new Error("x"); }, async sendRawTransaction() { throw new Error("x"); }, async getSignatureStatuses() { throw new Error("x"); } });
 test("every RPC endpoint is checked at start: a fallback on mainnet (or unreachable) refuses the whole run", async () => {
   const g: Record<string, string> = { "https://a": DEVNET_GENESIS, "https://b": DEVNET_GENESIS };

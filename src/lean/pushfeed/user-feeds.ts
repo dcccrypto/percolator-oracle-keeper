@@ -56,7 +56,7 @@ interface Accepted { event: FeedEvent; lp: LoadedPolicy; createdAt: number; woke
 interface Pending { event: FeedEvent; createdAt: number; seenAt: number; tries: number }
 interface Wake { feed: string; sig: string; at: number }
 interface Walk { head: string; before: string }
-interface StateDoc { v: 1; program: string; set: string; cursor?: string; walk?: Walk; feeds: { event: FeedEvent; createdAt: number; wokenAt?: number }[]; pending: Pending[]; wakes: Wake[]; used: string[]; rewalk?: boolean }
+interface StateDoc { v: 1; program: string; set: string; cursor?: string; walk?: Walk; feeds: { event: FeedEvent; createdAt: number; wokenAt?: number }[]; pending: Pending[]; wakes: Wake[]; used: string[]; rewalk?: boolean; /** unix s the log is read from its start again */ nextWalkAt?: number }
 
 const policyOf = (e: FeedEvent): LoadedPolicy => loadPolicy(expandUserPolicy(e), "<feed-log>");
 
@@ -74,7 +74,7 @@ export class UserFeeds {
   private marketAtMs = -Infinity;
   private dirty = false;
   private readonly logAddress: PublicKey;
-  constructor(private o: UserFeedsOpts) { this.logAddress = feedLogAddress(o.programId, o.set); this.load(); this.nextWalkAt = this.nowSec() + (this.cursor ? REWALK_ALWAYS_SEC : REWALK_SEC); }
+  constructor(private o: UserFeedsOpts) { this.logAddress = feedLogAddress(o.programId, o.set); this.nextWalkAt = this.nowSec() + REWALK_SEC; this.load(); }
   private nowSec() { return Math.floor((this.o.now ?? Date.now)() / 1000); }
   private fail(stage: string, e: unknown) { this.o.log(pfp("FAIL", { stage, err: String((e as Error)?.message ?? e).slice(0, 200) })); }
 
@@ -89,6 +89,7 @@ export class UserFeeds {
       for (const f of feeds) this.accepted.set(f.event.f, f);
       this.pending = new Map(pending); this.wakes = new Map(d.wakes.map((w) => [w.sig, w]));
       this.cursor = d.cursor; this.walk = d.walk; this.used = new Map(d.used.map((f) => [f, 0])); this.rewalk = !!d.rewalk;
+      if (this.cursor && Number.isFinite(d.nextWalkAt)) this.nextWalkAt = Math.min(d.nextWalkAt!, this.nowSec() + REWALK_ALWAYS_SEC); // a restart does not put off a reading that is due
     } catch (e) { this.fail("feedstate_parse", e); }
   }
   private save() {
@@ -96,7 +97,7 @@ export class UserFeeds {
     const d: StateDoc = {
       v: 1, program: this.o.programId.toBase58(), set: this.o.set.toBase58(), ...(this.cursor ? { cursor: this.cursor } : {}), ...(this.walk ? { walk: this.walk } : {}),
       feeds: [...this.accepted.values()].map(({ event, createdAt, wokenAt }) => ({ event, createdAt, ...(wokenAt !== undefined ? { wokenAt } : {}) })),
-      pending: [...this.pending.values()], wakes: [...this.wakes.values()], used: [...this.used.keys()], ...(this.rewalk ? { rewalk: true } : {}),
+      pending: [...this.pending.values()], wakes: [...this.wakes.values()], used: [...this.used.keys()], ...(this.rewalk ? { rewalk: true } : {}), nextWalkAt: this.nextWalkAt,
     };
     try {
       const tmp = `${this.o.stateFile}.${process.pid}.tmp`;

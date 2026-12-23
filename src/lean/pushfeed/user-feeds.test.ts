@@ -307,6 +307,28 @@ test("a feed that may have been missed is looked for again: after a restart in b
     clock.sec += REWALK_SEC; await uf.poll(); assert.deepEqual(feeds(uf), [e.f]); }
 });
 
+test("a feed that junk pushed out of the waiting list is looked for ten minutes later, not at the next hourly reading", async () => {
+  const { chain, uf, clock } = setup(); chain.create(); await uf.poll(); clock.sec += REWALK_SEC; await uf.poll(); // the next reading of the whole log is an hour away now
+  const e = ev(); chain.send(memoText(e)); await uf.poll(); for (let i = 0; i < PENDING_MAX + 200; i++) chain.send(memoText(ev())); await uf.poll(); chain.accounts.set(e.f, feedFor(e));
+  clock.sec += REWALK_SEC; await uf.poll(); await uf.poll(); assert.ok(feeds(uf).includes(e.f));
+});
+
+test("a restart does not put off the next reading of the whole log: not the one after ten minutes, not the hourly one, not one asked for by junk", async () => {
+  // the first answer is cut short and looks like the whole log; the process restarts every five minutes
+  const { chain, clock, uf, make } = setup(); const missed = chain.create(); for (let i = 0; i < 20; i++) chain.send("x"); const seen = chain.create();
+  const real = chain.getSignaturesForAddress.bind(chain); let cut = 1; chain.getSignaturesForAddress = async (a, o) => { const l = await real(a, o); return cut-- > 0 ? l.slice(0, 1) : l; };
+  let u = uf; await u.poll(); assert.deepEqual(feeds(u), [seen.f]);
+  clock.sec += 300; u = make(); await u.poll(); assert.deepEqual(feeds(u), [seen.f]); clock.sec += REWALK_SEC - 301; u = make(); await u.poll(); assert.deepEqual(feeds(u), [seen.f]);
+  clock.sec += 1; u = make(); await u.poll(); assert.deepEqual(feeds(u), [seen.f, missed.f].sort(), "ten minutes after the first reading");
+  // the hourly one, with a restart just before it is due
+  const walks = () => chain.calls.filter((c) => c.method === "sigs" && !c.o.until && !c.o.before).length;
+  clock.sec += 3_599; u = make(); let n = walks(); await u.poll(); assert.equal(walks(), n); clock.sec += 1; u = make(); await u.poll(); assert.equal(walks(), n + 1);
+  // a state file from before this was kept: ten minutes, as after a first reading; one that names a time far off: an hour at most
+  for (const [nextWalkAt, wait] of [[undefined, REWALK_SEC], [clock.sec + 1e9, 3_600]] as const) {
+    const d = JSON.parse(fs.readFileSync(uf["o"].stateFile, "utf8")); if (nextWalkAt === undefined) delete d.nextWalkAt; else d.nextWalkAt = nextWalkAt; fs.writeFileSync(uf["o"].stateFile, JSON.stringify(d));
+    u = make(); n = walks(); clock.sec += wait - 1; await u.poll(); assert.equal(walks(), n); clock.sec += 1; await u.poll(); assert.equal(walks(), n + 1); }
+});
+
 test("one feed with more live markets than a check reads does not keep the others' markets from being read", async () => {
   const { chain, uf, clock } = setup(), crowd = chain.create(), late = chain.create();
   for (let i = 0; i < MARKETS_PER_CHECK + 200; i++) chain.market(crowd.f);
@@ -361,7 +383,7 @@ test("an answer cut short that looks like the whole log: the first reading is ch
     chain.calls.length = 0; for (let i = 0; i < 300; i++) { clock.sec += 10; await pusher.poll(); }
     pusher = make(); await pusher.poll();
     assert.equal(chain.calls.filter((c) => c.method === "sigs" && !c.o.until && !c.o.before).length, 0);
-    for (let i = 0; i < 100; i++) { clock.sec += 10; await pusher.poll(); }
+    for (let i = 0; i < 59; i++) { clock.sec += 10; await pusher.poll(); }
     assert.equal(chain.calls.filter((c) => c.method === "sigs" && !c.o.until && !c.o.before).length, 0, "a restart with a state file does not");
     for (let i = 0; i < 261; i++) { clock.sec += 10; await pusher.poll(); }
     assert.equal(chain.calls.filter((c) => c.method === "sigs" && !c.o.until && !c.o.before).length, 1);
