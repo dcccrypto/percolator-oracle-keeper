@@ -2,7 +2,7 @@
 // until then nothing differs from a liquidator without that rule
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BTC0, SIDE, fixtureVictim, newKey, openLeg, resetKeys, shavedVictim, taker, type MktState } from "./chain.js";
+import { BTC0, SIDE, fixtureVictim, move, newKey, openLeg, resetKeys, shavedVictim, taker, type MktState } from "./chain.js";
 import { add, fixtureMarkets, ghostOi } from "./replay.js";
 import { std } from "./invariants.js";
 import { World, type Rev, type WorldOpt } from "./world.js";
@@ -59,6 +59,17 @@ test("no served market shows: a wrong program or a broken node; the ticks fail f
 test("an account of another kind at a served key counts as not there", async () => {
   const { w, v, b } = setup(), c = (w as any).conn.bind(w); (w as any).conn = (g: number) => { const k = c(g), read = k.getMultipleAccountsInfoAndContext; k.getMultipleAccountsInfoAndContext = async (ks: PublicKey[], cfg: unknown) => { const r = await read(ks, cfg); ks.forEach((q, i) => { if (q.toBase58() === b.key && r.value[i]) r.value[i] = { ...r.value[i], owner: PublicKey.default }; }); return r; }; return k; };
   await w.run(20_000); assert.ok(w.at(v.key)! < 5 + GRACE, String(w.at(v.key))); assert.equal(says(w, b.key).named, true);
+});
+
+test("our lost transaction on a market that no read shows keeps its size: the portfolio gives way to a leg of half that size, not to a small one, which would make the large one fail", async () => {
+  for (const [side, len] of [["small", 5_000], ["small", 25_000], ["same", 25_000]] as const) {
+    resetKeys(); const [s, a, b] = fixtureMarkets(), P = taker(200_000_000_000n), big = fixtureVictim(b, SIDE.LONG), other = fixtureVictim(a, side === "small" ? SIDE.SHORT : SIDE.LONG); add(s, big, P);
+    const w = new World({ rev, st: s, takers: [P.key], net: { ...std(), land: (t: any, _n: number, ms: number) => (t.liq?.victim === big.key && ms < 19_500 ? null : 2) }, sampleMs: 400, served: [a.key, b.key], keeper: { discoverMs: 1_000 } } as any);
+    w.op(4_000, (q) => add(q, other)); for (let t = 16_000; t < 60_000; t += 1_000) w.op(t, (q) => move(q, b.key, -25n));
+    holes(w, () => (w.clk.ms > 9_000 && w.clk.ms < 9_000 + len ? [b.key] : [])); await w.run(60_000); const what = `${side} ${len}: other ${w.at(other.key)} big ${w.at(big.key)} failed ${w.cnt.landRefused} bad debt ${w.badDebtBooked()}`;
+    if (side === "small") { assert.equal(w.cnt.landRefused, 0, what); assert.equal(w.badDebtBooked(), 0, what); assert.ok(w.at(big.key)! < 25, what); assert.ok(w.at(other.key)! > w.at(big.key)!, what); }
+    else assert.ok(w.at(other.key)! < 9 + GRACE + 5, what);
+  }
 });
 
 // ---- the two halves of the rule

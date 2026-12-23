@@ -114,7 +114,7 @@ interface Rec {
   /** sent without a verdict (rule 4) */ unjudged: boolean;
   /** newest bank known when it was signed (null = restored from a journal that did not say: counted from the first plan after the restart) */ atSlot: number | null;
 }
-interface Snapshot { targets: { symbol: string; key: PublicKey }[]; /** served markets left out of this read (GONE_MS): the rest of the tick does not know them */ gone: { symbol: string; key: PublicKey }[]; /** the oldest bank any part of it came from */ slot: number; /** account -> slot of the bank it was read from */ at: Map<string, number>; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[] }
+interface Snapshot { targets: { symbol: string; key: PublicKey }[]; /** served markets left out of this read (GONE_MS), with the last price a read showed: the rest of the tick does not know them */ gone: { symbol: string; key: PublicKey; price: bigint | null }[]; /** the oldest bank any part of it came from */ slot: number; /** account -> slot of the bank it was read from */ at: Map<string, number>; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[] }
 interface Job { kind: "liq" | "ref"; ixs: TransactionInstruction[]; plan: string; keys: string[]; mode: 0 | 1 | null; market: string; victim: string | null; liqPfl: string | null; side: number | null; qty: bigint | null; /** a bank older than this cannot judge it */ needs: number }
 type Scan = { found: Map<string, PublicKey>; /** the newest bank an answer came from */ bank: number; how: "legs" | "dex"; version: number };
 interface ScanRun { sinceMs: number; out: Scan | Error | null; end: Promise<void> }
@@ -254,6 +254,8 @@ export class LeanLiquidator {
   private turns = new Map<string, string>();
   /** served markets the last read did not show, and since when no read has */
   private missing = new Map<string, number>();
+  /** the last price a read showed for each served market */
+  private prices = new Map<string, bigint>();
   /** the read in which a leg that was never refused, and one that was, last got a turn (a distance either way counts: one node may claim a slot far ahead) */
   private readonly turnAt = { first: -Infinity, again: -Infinity };
   /** leg -> how often a liquidation of it was refused (simulation or chain) since it fell at risk */
@@ -427,7 +429,8 @@ export class LeanLiquidator {
     this.missing = new Map(gone.map((t) => [t.key.toBase58(), this.missing.get(t.key.toBase58()) ?? now]));
     const wait = gone.find((t) => gone.length === targets.length || now - this.missing.get(t.key.toBase58())! < LeanLiquidator.GONE_MS); // none shows: a wrong program or a broken node
     if (wait) throw new Error(`market ${wait.symbol} ${wait.key.toBase58()} is not a Market account of the program`);
-    s.gone = gone; s.targets = targets.filter((t) => !gone.includes(t));
+    this.prices = new Map(targets.flatMap((t) => { const k = t.key.toBase58(), p = s.markets.get(k)?.markPrice ?? this.prices.get(k); return p === undefined ? [] : [[k, p] as const]; }));
+    s.gone = gone.map((t) => ({ ...t, price: this.prices.get(t.key.toBase58()) ?? null })); s.targets = targets.filter((t) => !gone.includes(t));
     // a read from before a landed transaction whose record is gone cannot be corrected: it is refused. (Compared with that record, not with the newest slot ever read: one node that claims a slot far ahead must not stop the keeper.)
     if (s.slot < this.dropped) throw new Error(`the read is from slot ${s.slot}, before a transaction of ours in slot ${this.dropped} whose record is gone: nothing is planned on it`);
     if (s.slot > this.read.slot) this.movedMs = this.now();
@@ -617,6 +620,8 @@ export class LeanLiquidator {
     const T = new Map(s.liqPfls.filter((p) => p.owner === me && p.dex === dex.toBase58()).map((p) => [p.key, clonePfl(p)])), hold = new Map<string, string>(), pend = new Map<string, string>(), needs = new Map<string, number>(), flying = new Set<string>();
     // rule 3: what counts as lost. A slot more than a blockhash's life above this read came from a lying node (one of the two did): counted from now instead. (Not from less: a read may come from a node far behind.) A second one into the same portfolio means that nothing lands at the moment: then none gives way
     const lost = new Set<Rec>(), yields = new Map<string, bigint>();
+    /** the size of our own transaction must not be forgotten when its market is left out of the read */
+    const price = (market: string) => s.markets.get(market)?.markPrice ?? s.gone.find((t) => t.key.toBase58() === market)?.price ?? null;
     for (const r of this.recs) if (r.kind === "liq" && r.slot === null && r.err === null) { if (r.atSlot === null || r.atSlot > s.slot + LIFE_SLOTS) r.atSlot = s.slot; if (s.slot - r.atSlot >= LeanLiquidator.LOST_SLOTS) lost.add(r); }
     const all = [...lost]; for (const r of all) if (all.some((x) => x !== r && x.liqPfl !== null && x.liqPfl === r.liqPfl)) lost.delete(r);
     for (const r of this.recs) {
@@ -626,7 +631,7 @@ export class LeanLiquidator {
       if (r.err !== null) continue;
       if (r.slot !== null) for (const k of [r.victim, r.liqPfl]) if (k) needs.set(k, Math.max(needs.get(k) ?? 0, r.slot));
       if (r.slot === null && lost.has(r)) { // probably lost: the portfolio is planned without it, for legs that are not much smaller (should it land after all, one of the two fails)
-        if (r.liqPfl && r.qty !== null && s.markets.has(r.market)) yields.set(r.liqPfl, (r.qty * s.markets.get(r.market)!.markPrice) / 1_000_000n); continue;
+        const px = price(r.market); if (r.liqPfl && r.qty !== null && px !== null) yields.set(r.liqPfl, (r.qty * px) / 1_000_000n); continue;
       }
       const p = r.liqPfl && ahead(r.liqPfl) ? T.get(r.liqPfl) : undefined, m = s.markets.get(r.market); if (!p) continue;
       const had = hasLeg(p, r.market);
