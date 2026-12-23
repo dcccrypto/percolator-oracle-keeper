@@ -36,10 +36,11 @@
       "importRewritten": true
     },
     "earn-tranche.ts": {
-      "sha256": "1d7fe3d0eaca71d23cfda078b232b3cdcd3945431a16f0c2ac777f0b7d2dae16",
-      "sourceSha256": "1d7fe3d0eaca71d23cfda078b232b3cdcd3945431a16f0c2ac777f0b7d2dae16",
+      "sha256": "70b5b18d5b73b6d52a957600c41ba92c649cb8c1cbc94f1f5cdeb48d2e556e34",
+      "sourceSha256": "70b5b18d5b73b6d52a957600c41ba92c649cb8c1cbc94f1f5cdeb48d2e556e34",
       "importRewritten": false,
-      "sourcePath": "earn-tranche/client/tranche.ts"
+      "sourcePath": "earn-tranche/client/tranche.ts",
+      "commit": "f0499d4beed12ee2f2d966a5503b63b4e5c3d616"
     }
   }
 }

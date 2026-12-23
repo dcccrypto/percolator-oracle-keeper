@@ -26,11 +26,12 @@ const PV_HELP: Readonly<Record<number, string>> = {
   501: "the lockup after this receipt's last deposit has not passed (or a withdraw in the deposit's slot while the vault holds a position)",
   510: "the withdrawal would leave the vault under five times its inventory's initial margin: withdraw less",
   511: "fewer shares than minSharesOut", 512: "no withdraw request queued: RequestWithdrawVault first", 513: "burn larger than the queued shares",
-  514: "the withdraw delay has not passed yet", 515: "a withdraw request is already queued (cancel it first)", 517: "no cash shortfall: the AMM exit cannot be started",
+  514: "the withdraw delay has not passed yet", 515: "a withdraw request is already queued: cancel it before a new request or a deposit; a cancel or a reopened AMM is refused while requests queued before the AMM exit are still unpaid", 516: "the takeover fee did not arrive in full", 517: "no cash shortfall: the AMM exit cannot be started",
 };
 const INS_HELP: Readonly<Record<number, string>> = {
   505: "the pool's cooldown after your last deposit has not passed", 509: "the receipt still holds shares (withdraw them before closing)", 510: "fewer shares than minShares",
   511: "no withdraw request queued: RequestWithdraw first", 512: "burn larger than the queued shares", 513: "the withdraw delay has not passed yet", 514: "a withdraw request is already queued (cancel it first)",
+  515: "the payout is below minPayout", 516: "the shares are still worth something: withdraw them instead of forfeiting",
 };
 const CORE_HELP: Readonly<Record<number, string>> = {
   106: "the oracle price is not from this slot: the transaction must update the oracle first (a deposit / request needs the live mark)",

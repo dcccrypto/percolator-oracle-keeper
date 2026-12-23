@@ -18,13 +18,14 @@
  *   LEAN_DISCOVER_MS         portfolio re-discovery interval (default 10000 on mainnet, else 30000); LEAN_DISCOVERY=legs|dex (dex = one scan of the dex; default on mainnet, else legs)
  */
 import { PublicKey } from "@solana/web3.js";
+import type { CoreRules } from "./vendor/percolator-cli/lean/liquidator.js";
 
 /** upper bound of LIQ_PORTFOLIOS */
 export const MAX_TAKEOVER_PORTFOLIOS = 64;
 
 export type LeanCluster = "local" | "devnet" | "mainnet";
 export type LeanPriceSource = "pyth" | "mock";
-export type LeanRole = "all" | "price" | "crank" | "relay" | "rc";
+export type LeanRole = "all" | "price" | "crank" | "relay" | "rc" | "user";
 
 export interface LeanMarketCfg {
   symbol: string;
@@ -40,6 +41,9 @@ export interface LeanMarketCfg {
 
 /** FeedRelay mode-1 markets (manifest `feedRelay` or the file named by LEAN_RELAY_FILE): { program, markets: [{ name, symbol, cfg, market }] } */
 export interface LeanRelayCfg { program: PublicKey; markets: { name: string; symbol: string; cfg: PublicKey; market: PublicKey }[] }
+
+/** user-token markets (manifest `userMarkets` or the file named by LEAN_ADAPTER_FILE; role `user` only): { program (oracle adapter), pushfeed, set, markets: [{ name, cfg, market, feed }] } */
+export interface LeanUserCfg { program: PublicKey; pushfeed: PublicKey; set: PublicKey; markets: { name: string; cfg: PublicKey; market: PublicKey; feed: PublicKey }[] }
 
 /** RiskController v8 markets (manifest `riskController` or the file named by LEAN_RC_FILE): { program, markets: [{ name, cfg }] }; the rest is read from the RiskCfg */
 export interface LeanRcCfg { program: PublicKey; markets: { name: string; cfg: PublicKey }[] }
@@ -59,6 +63,8 @@ export interface LeanKeeperConfig {
   priceSource: LeanPriceSource;
   role: LeanRole;
   liqMode: "takeover" | "bankrupt-only";
+  /** the liquidation health test of the deployed Core (manifest `coreRules`) */
+  coreRules: CoreRules;
   pollMs: number;
   pricePollMs: number;
   discoverMs: number;
@@ -69,6 +75,8 @@ export interface LeanKeeperConfig {
   name: string;
   relay: LeanRelayCfg | null;
   rc: LeanRcCfg | null;
+  /** the markets of role `user`; absent in every other role */
+  user?: LeanUserCfg | null;
 }
 
 function envNum(env: Readonly<Record<string, string | undefined>>, name: string, def: number, min: number, max: number): number {
@@ -91,6 +99,13 @@ export function parseLeanCluster(raw: string | undefined, manifestCluster: unkno
   if (v === "mainnet-beta") return "mainnet"; // the stack manifests' and Solana's name for the same cluster
   if (v === "") throw new Error("LEAN_CLUSTER (local | devnet | mainnet | mainnet-beta) is required: the manifest names no cluster");
   throw new Error(`LEAN_CLUSTER must be local | devnet | mainnet (alias mainnet-beta), got "${v}"`);
+}
+
+/** Manifest key `coreRules`: missing = leg-v1 (the Core of today); anything but the two known names is refused, never read as the default. */
+export function parseCoreRules(raw: unknown): CoreRules {
+  if (raw === undefined) return "leg-v1";
+  if (raw === "leg-v1" || raw === "portfolio-v1") return raw;
+  throw new Error(`manifest: coreRules must be leg-v1 | portfolio-v1, got ${JSON.stringify(raw)}`);
 }
 
 export function loadLeanConfig(manifest: any, env: Readonly<Record<string, string | undefined>>): LeanKeeperConfig {
@@ -120,12 +135,14 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
   if (priceSource !== "pyth" && priceSource !== "mock") throw new Error(`LEAN_PRICE_SOURCE must be pyth | mock, got "${priceSource}"`);
   if (priceSource === "mock" && cluster === "mainnet") throw new Error("LEAN_PRICE_SOURCE=mock is a test fixture and is refused on mainnet");
   if (priceSource === "mock" && manifest.feedRelay && cluster !== "local") throw new Error("LEAN_PRICE_SOURCE=mock with feedRelay markets is local-only: FeedRelay v3 refuses mock_pyth (979/981), use LEAN_PRICE_SOURCE=pyth on devnet");
-  if (!["crank", "relay", "rc"].includes((env.LEAN_ROLE ?? "all").trim().toLowerCase())) for (const m of markets) if (!m.adapterCfg || !m.feedAccount) throw new Error(`market ${m.symbol}: the manifest names no oracle adapter config / price feed account (pythOracle.markets.${m.symbol})`);
+  if (!["crank", "relay", "rc", "user"].includes((env.LEAN_ROLE ?? "all").trim().toLowerCase())) for (const m of markets) if (!m.adapterCfg || !m.feedAccount) throw new Error(`market ${m.symbol}: the manifest names no oracle adapter config / price feed account (pythOracle.markets.${m.symbol})`);
 
   const role = (env.LEAN_ROLE ?? "all").trim().toLowerCase();
-  if (role !== "all" && role !== "price" && role !== "crank" && role !== "relay" && role !== "rc") throw new Error(`LEAN_ROLE must be all | price | crank | relay | rc, got "${role}"`);
+  if (role !== "all" && role !== "price" && role !== "crank" && role !== "relay" && role !== "rc" && role !== "user") throw new Error(`LEAN_ROLE must be all | price | crank | relay | rc | user, got "${role}"`);
   if (role === "relay" && !manifest.feedRelay) throw new Error("LEAN_ROLE=relay needs manifest.feedRelay (or LEAN_RELAY_FILE)");
 
+  // Strangers choose the token, the price and the life of a user market, so it shares nothing with the others: no tick budget, no read, no takeover capital (ROOTCAUSE in docs/lean-user-markets.md).
+  if (role === "user" ? !manifest.userMarkets || !!manifest.feedRelay || !!manifest.riskController : !!manifest.userMarkets) throw new Error("user markets (LEAN_ADAPTER_FILE) are served by LEAN_ROLE=user and by nothing else, and that role serves nothing else");
   if (role === "rc" && !manifest.riskController) throw new Error("LEAN_ROLE=rc needs manifest.riskController (or LEAN_RC_FILE)");
   // LIQ_PORTFOLIOS: comma list of takeover portfolios. One takeover portfolio has 8 leg slots and a taken-over slice is never unloaded by this keeper, so after 8 takeovers it is full
   // ("takeover impossible: the takeover portfolio has no free leg slot"); a keeper that serves N markets needs enough portfolios for the takeovers it may have to hold (the liquidator picks one with a free slot).
@@ -149,9 +166,10 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
     if (was && was !== sd) throw new Error(`takeover portfolio ${key} is named both long and short (LIQ_PORTFOLIO[S]_LONG / LIQ_PORTFOLIO[S]_SHORT): a portfolio takes over one side only`);
     takeoverSides.set(key, sd);
   }
-  const takeoverPortfolios = [...new Set((liqEnv.length ? liqEnv : liqMani).map((x) => x.trim()))].map((k) => pk(k, "takeover portfolio"));
+  // a stranger chose the token and its pools: our capital never takes a position on a user market, whatever the environment names
+  const takeoverPortfolios = role === "user" ? [] : [...new Set((liqEnv.length ? liqEnv : liqMani).map((x) => x.trim()))].map((k) => pk(k, "takeover portfolio"));
   if (takeoverPortfolios.length > MAX_TAKEOVER_PORTFOLIOS) throw new Error(`${takeoverPortfolios.length} takeover portfolios configured, at most ${MAX_TAKEOVER_PORTFOLIOS} (all are read every tick)`);
-  const modeRaw = (env.LEAN_LIQ_MODE ?? (takeoverPortfolios.length ? "takeover" : "bankrupt-only")).trim().toLowerCase();
+  const modeRaw = (role === "user" ? "bankrupt-only" : env.LEAN_LIQ_MODE ?? (takeoverPortfolios.length ? "takeover" : "bankrupt-only")).trim().toLowerCase();
   if (modeRaw !== "takeover" && modeRaw !== "bankrupt-only") throw new Error(`LEAN_LIQ_MODE must be takeover | bankrupt-only, got "${modeRaw}"`);
   if (modeRaw === "takeover" && !takeoverPortfolios.length) throw new Error("LEAN_LIQ_MODE=takeover needs a takeover portfolio (manifest liquidator.portfolios or LIQ_PORTFOLIO)");
 
@@ -159,6 +177,14 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
   const own = [...Object.values(pz), pz.cross?.portfolio, manifest.ammVault?.lpPortfolio].filter((x): x is string => typeof x === "string" && B58.test(x))
     .filter((k) => !markets.some((m) => m.market.toBase58() === k));
   const ownOverride = (env.OWN_PORTFOLIOS ?? "").trim();
+
+  let user: LeanUserCfg | null = null;
+  if (manifest.userMarkets) {
+    const u = manifest.userMarkets;
+    if (!Array.isArray(u.markets) || !u.markets.length) throw new Error("manifest.userMarkets names no markets");
+    user = { program: pk(u.program, "userMarkets.program"), pushfeed: pk(u.pushfeed, "userMarkets.pushfeed"), set: pk(u.set, "userMarkets.set"), markets: u.markets.map((x: any, i: number) => ({
+      name: typeof x?.name === "string" && x.name ? x.name : `user${i}`, cfg: pk(x?.cfg, `userMarkets.markets[${i}].cfg`), market: pk(x?.market, `userMarkets.markets[${i}].market`), feed: pk(x?.feed, `userMarkets.markets[${i}].feed`) })) };
+  }
 
   let relay: LeanRelayCfg | null = null;
   if (manifest.feedRelay) {
@@ -188,14 +214,17 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
     priceSource: priceSource as LeanPriceSource,
     role: role as LeanRole,
     liqMode: modeRaw as "takeover" | "bankrupt-only",
+    coreRules: parseCoreRules(manifest.coreRules),
     pollMs: envNum(env, "LEAN_POLL_MS", 2_000, 250, 600_000),
     pricePollMs: envNum(env, "LEAN_PRICE_POLL_MS", 1_000, 200, 600_000),
+    // role user: one scan per market and leg slot would be 1,600 getProgramAccounts for 200 markets
     // a leg opened and bankrupt between two discoveries is never seen, so mainnet looks every 10 s with ONE scan of the dex; the other clusters run on shared free endpoints
     discoverMs: envNum(env, "LEAN_DISCOVER_MS", cluster === "mainnet" ? 10_000 : 30_000, 1_000, 86_400_000),
-    discovery: (env.LEAN_DISCOVERY ?? (cluster === "mainnet" ? "dex" : "legs")).trim().toLowerCase() === "dex" ? "dex" : "legs",
+    discovery: (env.LEAN_DISCOVERY ?? (cluster === "mainnet" || role === "user" ? "dex" : "legs")).trim().toLowerCase() === "dex" ? "dex" : "legs",
     snapshot: (env.LEAN_SNAPSHOT ?? "").trim().toLowerCase() === "active" ? "active" : (env.LEAN_SNAPSHOT ?? "").trim().toLowerCase() === "full" ? "full" : null,
     name: env.LEAN_KEEPER_NAME?.trim() || "lean-keeper",
     relay,
     rc,
+    ...(user ? { user } : {}),
   };
 }

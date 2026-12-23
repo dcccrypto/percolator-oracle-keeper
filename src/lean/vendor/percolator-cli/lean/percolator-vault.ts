@@ -76,6 +76,8 @@ import { TOKEN_PROGRAM_ID, MAGIC_CLOSED, ORACLE_AMM_CTX_SIZE } from "./constants
 import { adapterCrank as adapterCrankIx, type VaultAccounts } from "./instructions.js";
 
 export const PV_VAULT_SIZE = 304;
+/** the devnet-track vault appends ammExitEpoch and armedPendingShares; its InitVault takes this size only */
+export const PV_VAULT_SIZE_V2 = 320;
 export const PV_RECEIPT_SIZE = 152;
 /** the core Portfolio the vault owns (PflOff.size) and the only ctx kind SetVaultMatcher accepts (AmmOff.size) */
 export const PV_PORTFOLIO_SIZE = 976;
@@ -95,11 +97,12 @@ export const PV_MAX_MARKETS = 8;
 /** trailing Market accounts: WithdrawVault forwards at most 8 to core op 7 (103 above) */
 export const PV_MAX_WITHDRAW_TRAIL = 8;
 export const PV_IX = { InitVault: 0, SetVaultMatcher: 1, DepositVault: 2, WithdrawVault: 3, VaultTakeoverLiquidate: 4, RequestWithdrawVault: 5, CancelWithdrawVault: 6,
-  RequestVaultAmmExit: 7, CancelVaultAmmExit: 8 } as const;
+  RequestVaultAmmExit: 7, CancelVaultAmmExit: 8, /** devnet track only */ SettleMaturedWithdrawVault: 9 } as const;
 export const PvOff = { magic: 0, pdaBump: 4, allowedCount: 5, percProg: 8, dex: 40, vaultPortfolio: 72, vaultFeeTok: 104, lockupSlots: 136, depositCap: 144,
   totalShares: 152, minDeposit: 160, allowedMatcherProg: 168, allowedMarkets: 200, withdrawDelaySlots: 264, totalDeposited: 272, totalTakeoverFees: 280, totalTakeoverCount: 288,
-  /** f55ecf6: the exact sum of every receipt's pendingWithdrawShares */ totalPendingShares: 296 } as const;
-export const PvRecOff = { magic: 0, vault: 8, owner: 40, shares: 72, lastDepositSlot: 80, pendingWithdrawShares: 88, withdrawUnlockSlot: 96, startSlot: 104, withdrawRequestSlot: 112,
+  /** f55ecf6: the exact sum of every receipt's pendingWithdrawShares */ totalPendingShares: 296,
+  /** 320 B vaults only: how many times Op 7 armed the AMM exit; the shares queued before the last arm and still unpaid */ ammExitEpoch: 304, armedPendingShares: 312 } as const;
+export const PvRecOff = { magic: 0, /** u32: the vault's ammExitEpoch when the request was queued (devnet track; 0 before) */ armEpoch: 4, vault: 8, owner: 40, shares: 72, lastDepositSlot: 80, pendingWithdrawShares: 88, withdrawUnlockSlot: 96, startSlot: 104, withdrawRequestSlot: 112,
   exitCapPayout: 120, minShares: 128, cumShareSlots: 136, lastAccrualSlot: 144 } as const;
 /** vault error codes (namespace VErr); it also returns core PErr codes (102 second SetVaultMatcher, 103, 106, 107, 108,
  *  111, 119 deposit with posPnl > 0, 122 stale leg, 127 ctx on another Dex, ...) and, in the takeover, oracle-adapter
@@ -142,7 +145,8 @@ export function deriveVaultAuthority(vaultProgram: PublicKey, vault: PublicKey):
 }
 
 // ---------------------------------------------------------------- instruction builders
-/** op 0 InitVault. Accounts (8, all distinct): vault(W, S) = fresh 296 B account owned by the vault program,
+/** op 0 InitVault. Accounts (8, all distinct): vault(W, S) = fresh account owned by the vault program, of the DEPLOYED
+ *  program's vault size (PV_VAULT_SIZE, or PV_VAULT_SIZE_V2 on the devnet track),
  *  payer (unused, no flags), dex(W), vaultPortfolio(W) = fresh 976 B account owned by the percolator program (the CPI
  *  initialises it with owner = authority), authority (must NOT sign), vaultFeeTok, percolatorProgram,
  *  matcherProgram (executable, != percolator).
@@ -237,6 +241,15 @@ export function pvWithdraw(vaultProgram: PublicKey, v: VaultAccounts, a: PvMoveA
     keys: [w(a.vault), w(a.receipt), w(a.owner, true), w(a.destToken), w(v.dex), w(a.vaultPortfolio), r(authority), r(v.mint), w(v.vault), r(tok(v)), r(a.percolatorProgram),
       ...trail(fn, a.openLegMarkets, PV_MAX_WITHDRAW_TRAIL), ...(a.spotAlign ? [r(a.spotAlign.ammCtx), ...a.spotAlign.feeds.map((k) => r(k))] : [])] });
 }
+/** op 9 SettleMaturedWithdrawVault (devnet track): PERMISSIONLESS. Burns exactly the receipt's queued shares once its
+ *  request has matured and pays the receipt's owner. Accounts as op 3, but the owner (the receipt owner's wallet) does
+ *  not sign; `destToken` must be that owner's token account of the quote mint. Data [9]. */
+export function pvSettleMaturedWithdraw(vaultProgram: PublicKey, v: VaultAccounts, a: PvMoveArgs & { destToken: PublicKey; spotAlign?: { ammCtx: PublicKey; feeds: PublicKey[] } }) {
+  const t = pvWithdraw(vaultProgram, v, { ...a, burnShares: 1n });
+  t.data = Buffer.from([PV_IX.SettleMaturedWithdrawVault]);
+  t.keys[2] = w(a.owner);
+  return t;
+}
 /** op 5 RequestWithdrawVault: queue `shares` of the receipt (0 < shares <= receipt.shares, totalShares - shares >= 1000:
  *  108; one request per receipt: 515). Snapshots exitCapPayout = floor(shares * NAV / totalShares) at THIS slot; a leg
  *  on an ACTIVE market needs the LIVE MARK (an oracle update in this slot, the RefreshLeg after it: pvLiveMarkIxs; 106 /
@@ -253,7 +266,8 @@ export function pvRequestWithdraw(vaultProgram: PublicKey, a: PvMoveArgs & { sha
     keys: [w(a.vault), w(a.receipt), r(a.owner, true), r(a.vaultPortfolio), r(a.percolatorProgram), ...trail(fn, a.openLegMarkets, PV_MAX_MARKETS)] });
 }
 /** op 6 CancelWithdrawVault: clear the receipt's queued request (also fine when nothing is queued) and set its
- *  startSlot to this slot. Accounts (exactly 3): vault(W: totalPendingShares), receipt(W), owner(S). Data [6]. */
+ *  startSlot to this slot. The devnet-track vault refuses 515 while the request was queued before the last AMM-exit arm
+ *  and other armed shares are still unpaid. Accounts (exactly 3): vault(W: totalPendingShares), receipt(W), owner(S). Data [6]. */
 export function pvCancelWithdraw(vaultProgram: PublicKey, a: { vault: PublicKey; receipt: PublicKey; owner: PublicKey }) {
   distinct("pvCancelWithdraw", [["vault", a.vault], ["receipt", a.receipt], ["owner", a.owner]]);
   return new TransactionInstruction({ programId: vaultProgram, keys: [w(a.vault), w(a.receipt), r(a.owner, true)], data: Buffer.from([PV_IX.CancelWithdrawVault]) });
@@ -261,11 +275,12 @@ export function pvCancelWithdraw(vaultProgram: PublicKey, a: { vault: PublicKey;
 /** op 7 RequestVaultAmmExit / op 8 CancelVaultAmmExit (f55ecf6): PERMISSIONLESS — nobody signs; the vault's PDA signs
  *  the matcher's op 3 / op 4 for the vault's LP portfolio by CPI. Accounts (exactly 5, distinct): vault, vaultPortfolio,
  *  authority (the vault PDA, NOT a signer here), matcherProgram (= vault.matcherProgram: 507), matcherCtx(W) (owned by
- *  it: 507; its lpPfl must be the vault's portfolio: the matcher checks). Data [7] / [8]. Gates: pvAmmExitGate. */
+ *  it: 507; its lpPfl must be the vault's portfolio: the matcher checks). The devnet-track vault writes the arm epoch in
+ *  op 7, so the vault goes in writable there (the older program accepts that too). Data [7] / [8]. Gates: pvAmmExitGate. */
 function pvAmmExitIx(fn: string, op: number, vaultProgram: PublicKey, a: PvAmmExitArgs) {
   const [authority] = deriveVaultAuthority(vaultProgram, a.vault);
   distinct(fn, [["vault", a.vault], ["vaultPortfolio", a.vaultPortfolio], ["authority", authority], ["matcherProgram", a.matcherProgram], ["matcherCtx", a.matcherCtx]]);
-  return new TransactionInstruction({ programId: vaultProgram, keys: [r(a.vault), r(a.vaultPortfolio), r(authority), r(a.matcherProgram), w(a.matcherCtx)], data: Buffer.from([op]) });
+  return new TransactionInstruction({ programId: vaultProgram, keys: [op === PV_IX.RequestVaultAmmExit ? w(a.vault) : r(a.vault), r(a.vaultPortfolio), r(authority), r(a.matcherProgram), w(a.matcherCtx)], data: Buffer.from([op]) });
 }
 export interface PvAmmExitArgs { vault: PublicKey; vaultPortfolio: PublicKey; matcherProgram: PublicKey; matcherCtx: PublicKey }
 export const pvRequestVaultAmmExit = (vaultProgram: PublicKey, a: PvAmmExitArgs) => pvAmmExitIx("pvRequestVaultAmmExit", PV_IX.RequestVaultAmmExit, vaultProgram, a);
@@ -294,14 +309,16 @@ export interface PvVault { pdaBump: number; percolatorProgram: PublicKey; dex: P
   /** counters (saturating), read by no gate: quote ever deposited through DepositVault; takeover fees swept; takeovers */
   totalDeposited: bigint; totalTakeoverFees: bigint; totalTakeoverCount: bigint;
   /** f55ecf6: the sum of every receipt's queued shares (RequestWithdrawVault adds, CancelWithdrawVault / WithdrawVault
-   *  take off); what the AMM-exit gate prices */ totalPendingShares: bigint }
+   *  take off); what the AMM-exit gate prices */ totalPendingShares: bigint;
+  /** 320 B vaults (0 on a 304 B one): number of AMM-exit arms; queued shares op 8 still waits for */ ammExitEpoch: bigint; armedPendingShares: bigint }
 export interface PvReceipt { vault: PublicKey; owner: PublicKey; shares: bigint; lastDepositSlot: bigint;
   /** the queued request: shares (0 = none), the slot it was made, the slot it matures (never expires afterwards) and
    *  the most it can pay in total (the NAV share of the queued shares when the request was made) */
   pendingWithdrawShares: bigint; withdrawRequestSlot: bigint; withdrawUnlockSlot: bigint; exitCapPayout: bigint;
   /** reward counters, read by no gate: slot of the last deposit / cancel; the smallest share count the receipt ever
    *  held since it was last empty; sum of (shares - queued shares) x slots; the slot that sum was last brought up to */
-  startSlot: bigint; minShares: bigint; cumShareSlots: bigint; lastAccrualSlot: bigint }
+  startSlot: bigint; minShares: bigint; cumShareSlots: bigint; lastAccrualSlot: bigint;
+  /** the arm epoch the queued request carries (0 on the older program) */ armEpoch: number }
 const pk = (b: Buffer, o: number) => new PublicKey(b.subarray(o, o + 32));
 function expectAcc(b: Buffer, magic: number, size: number, what: string) {
   if (b.length !== size) throw new Error(`${what}: bad size (${b.length} != ${size})`);
@@ -310,21 +327,23 @@ function expectAcc(b: Buffer, magic: number, size: number, what: string) {
   if (m !== magic) throw new Error(`${what}: bad magic 0x${m.toString(16)}`);
 }
 export function parsePvVault(b: Buffer): PvVault {
-  expectAcc(b, MAGIC_PVAULT, PV_VAULT_SIZE, "PercolatorVault");
+  const v2 = b.length === PV_VAULT_SIZE_V2;
+  expectAcc(b, MAGIC_PVAULT, v2 ? PV_VAULT_SIZE_V2 : PV_VAULT_SIZE, "PercolatorVault");
   const n = b.readUInt8(PvOff.allowedCount);
   if (n < 1 || n > PV_MAX_MARKETS) throw new Error(`PercolatorVault: allowedCount ${n}`);
   return { pdaBump: b.readUInt8(PvOff.pdaBump), percolatorProgram: pk(b, PvOff.percProg), dex: pk(b, PvOff.dex), vaultPortfolio: pk(b, PvOff.vaultPortfolio), vaultFeeTok: pk(b, PvOff.vaultFeeTok),
     lockupSlots: b.readBigUInt64LE(PvOff.lockupSlots), depositCap: b.readBigUInt64LE(PvOff.depositCap), totalShares: b.readBigUInt64LE(PvOff.totalShares), minDeposit: b.readBigUInt64LE(PvOff.minDeposit),
     matcherProgram: pk(b, PvOff.allowedMatcherProg), allowedMarketIds: Array.from({ length: n }, (_, i) => b.readBigUInt64LE(PvOff.allowedMarkets + 8 * i)),
     withdrawDelaySlots: b.readBigUInt64LE(PvOff.withdrawDelaySlots), totalDeposited: b.readBigUInt64LE(PvOff.totalDeposited),
-    totalTakeoverFees: b.readBigUInt64LE(PvOff.totalTakeoverFees), totalTakeoverCount: b.readBigUInt64LE(PvOff.totalTakeoverCount), totalPendingShares: b.readBigUInt64LE(PvOff.totalPendingShares) };
+    totalTakeoverFees: b.readBigUInt64LE(PvOff.totalTakeoverFees), totalTakeoverCount: b.readBigUInt64LE(PvOff.totalTakeoverCount), totalPendingShares: b.readBigUInt64LE(PvOff.totalPendingShares),
+    ammExitEpoch: v2 ? b.readBigUInt64LE(PvOff.ammExitEpoch) : 0n, armedPendingShares: v2 ? b.readBigUInt64LE(PvOff.armedPendingShares) : 0n };
 }
 export function parsePvReceipt(b: Buffer): PvReceipt {
   expectAcc(b, MAGIC_PVREC, PV_RECEIPT_SIZE, "VaultReceipt");
   const u = (o: number) => b.readBigUInt64LE(o), O = PvRecOff;
   return { vault: pk(b, O.vault), owner: pk(b, O.owner), shares: u(O.shares), lastDepositSlot: u(O.lastDepositSlot),
     pendingWithdrawShares: u(O.pendingWithdrawShares), withdrawRequestSlot: u(O.withdrawRequestSlot), withdrawUnlockSlot: u(O.withdrawUnlockSlot), exitCapPayout: u(O.exitCapPayout),
-    startSlot: u(O.startSlot), minShares: u(O.minShares), cumShareSlots: u(O.cumShareSlots), lastAccrualSlot: u(O.lastAccrualSlot) };
+    startSlot: u(O.startSlot), minShares: u(O.minShares), cumShareSlots: u(O.cumShareSlots), lastAccrualSlot: u(O.lastAccrualSlot), armEpoch: b.readUInt32LE(O.armEpoch) };
 }
 
 // ---------------------------------------------------------------- client-side checks the program does not make

@@ -98,7 +98,8 @@ be read for 10 s. `rpc` carries the failover snapshot (active endpoint, switches
 
 `src/lean/vendor/percolator-cli/` is `aeyakovenko/percolator-cli` `src/lean` at `e522b98`, byte for byte (sha256 per file in
 `UPSTREAM.json`; same pin and same bytes as the lean-sdk lane's `@percolator/lean`, so this directory can later be replaced by
-that package). `pnpm lean:vendor-check` (also a unit test) fails on any local edit; behaviour changes go in `src/lean/*.ts`.
+that package). `pnpm lean:vendor-check` (also a unit test) fails on any local edit that is not recorded; behaviour changes go in `src/lean/*.ts`. Files the devnet-track programs force us
+to change (account sizes, the health test of Liquidate) are listed in `UPSTREAM.json` `localChanges` with the reason and the upstream sha256; `--record` updates their sha256.
 Re-sync: `node scripts/sync-lean-upstream.mjs --from <percolator-cli clone>`.
 
 ## How the liquidator plans
@@ -134,6 +135,24 @@ A slice leaves 1 % of the takeover portfolio's equity unused, 5 % after a refusa
 smaller margin is used.
 
 `src/lean/sim/` is a simulator of all this (chain, lagging nodes, lost sends, restarts) that runs the real liquidator source on a virtual clock. Try a case of your own in `sim/invariants.ts`.
+
+## Which Core is deployed: `coreRules`
+
+Top-level key of the stack manifest (`LEAN_STACK_MANIFEST`; without a stack manifest, of `LEAN_MANIFEST`). It names the health test Liquidate makes on a leg without bad debt:
+
+* `leg-v1` (also when the key is missing): the leg alone, free capital + its locked margin + its PnL < its MM.
+* `portfolio-v1` (devnet track): the whole portfolio, equity < total MM, or in mode 1 the leg's own equity < half its MM; a leg at or above its own MM can only be taken while no other
+  leg is under its MM. An unpaid gain counts as equity while its market is ACTIVE and fresh, also the gain of a closed leg (whose market the keeper then adds to the transaction).
+
+Any other value stops the start. Set it in the same step as the Core upgrade and restart the service; without a restart the keepers change over after the next discovery pass. With the wrong
+value the log says `coreRules ... is not the health test of the deployed Core` when the program refuses 116; a keeper left on `portfolio-v1` with the old Core gets no refusal, it misses legs.
+
+A victim that is healthy only because of an unpaid gain is not sent. The losers of that gain's market are settled first (RefreshLeg, or mode 0 when bankrupt, which winds the market down once
+its buffer is empty and so ends the credit), then the victim is judged again on the next read. That is at most 4 extra refreshes per tick, one per losing leg in 25 slots.
+A loser whose cash is itself an unpaid gain gets its winning legs refreshed first in the same transaction, unless insurance would front one of them. There is no daily limit: `planned for unpaid gains`
+in the log counts these refreshes. While the price keeps moving for the victim, its newest gain can stay unpaid.
+
+`src/lean/portfolio-rule.test.ts` checks both rules against the two real programs (`scripts/golden/`).
 
 ## Takeover portfolios
 

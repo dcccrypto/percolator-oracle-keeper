@@ -2,7 +2,9 @@
 // Vendoring of aeyakovenko/percolator-cli src/lean (read-only upstream; we never push there).
 //   node scripts/sync-upstream.mjs --check            verify vendor/ == UPSTREAM.json (sha256 per file): no local edits allowed
 //   node scripts/sync-upstream.mjs --from <clone>     copy <clone>/src/lean/*.ts + bs58.d.ts + LICENSE, record the clone's HEAD sha
-// Files are copied byte for byte; changes to behaviour belong in src/, never in vendor/.
+//   node scripts/sync-upstream.mjs --record           after a deliberate local change to files listed in UPSTREAM.json localChanges: record their new sha256
+// Files are copied byte for byte. A change belongs in src/, not in vendor/, unless it is one the deployed programs force on the port itself (account sizes, the health
+// test of Liquidate): then UPSTREAM.json `localChanges` names the file, why, and the sha256 of the untouched upstream file. --from drops local changes and says so.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, readdirSync, copyFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -53,10 +55,21 @@ if (args[0] === "--check") {
   for (const f of have) if (!(f in m.files)) problems.push(`unrecorded file ${f}`);
   for (const f of want) if (!have.includes(f)) problems.push(`missing file ${f}`);
   for (const f of have) if (f in m.files && sha(join(V, f)) !== m.files[f]) problems.push(`modified ${f}`);
+  const local = m.localChanges ?? {};
+  for (const [f, c] of Object.entries(local)) if (!(f in m.files) || !c.why || !/^[0-9a-f]{64}$/.test(c.upstreamSha256 ?? "") || c.upstreamSha256 === m.files[f]) problems.push(`localChanges ${f} needs why and the sha256 of the untouched upstream file`);
   if (problems.length) { console.error(`vendor check FAILED (pin ${m.commit}):\n  ${problems.join("\n  ")}`); process.exit(1); }
-  console.log(`vendor check ok: ${have.length} files == percolator-cli ${m.commit.slice(0, 8)}`);
+  const nl = Object.keys(local).length;
+  console.log(`vendor check ok: ${have.length - nl} files == percolator-cli ${m.commit.slice(0, 8)}${nl ? `, ${nl} with recorded local changes` : ""}`);
   checkCompanions();
+} else if (args[0] === "--record") {
+  const m = JSON.parse(readFileSync(MANIFEST, "utf8")), stray = [];
+  for (const f of listVendored()) if (sha(join(V, f)) !== m.files[f]) { if (m.localChanges?.[f]) m.files[f] = sha(join(V, f)); else stray.push(f); }
+  if (stray.length) { console.error(`changed without an entry in localChanges: ${stray.join(", ")}`); process.exit(1); }
+  writeFileSync(MANIFEST, JSON.stringify(m, null, 2) + "\n");
+  console.log(`recorded ${Object.keys(m.localChanges ?? {}).length} local change(s)`);
 } else if (args[0] === "--from" && args[1]) {
+  const lost = Object.keys(JSON.parse(readFileSync(MANIFEST, "utf8")).localChanges ?? {});
+  if (lost.length) console.error(`WARNING these files carried local changes that are now gone; apply them again or drop them knowingly: ${lost.join(", ")}`);
   const src = resolve(args[1]);
   const git = (...a) => execFileSync("git", ["-C", src, ...a], { encoding: "utf8" }).trim();
   const commit = git("rev-parse", "HEAD");
@@ -84,4 +97,4 @@ if (args[0] === "--check") {
     transform: `"${IMPORT_FROM}" -> "${IMPORT_TO}" in import paths only (the dev-tree path of Toly's lean/ parsers -> the keeper's vendored copy); nothing else is edited`,
     coreLeanRev: leanRev(), files }, null, 2) + "\n");
   console.log(`vendored ${COMPANION_FILES.length} companion clients from ${commit.slice(0, 8)} (${branch})`);
-} else { console.error("usage: --check | --from <percolator-cli clone> | --companions <companions clone> [ref]"); process.exit(2); }
+} else { console.error("usage: --check | --record | --from <percolator-cli clone> | --companions <companions clone> [ref]"); process.exit(2); }
