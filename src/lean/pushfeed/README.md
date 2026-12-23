@@ -16,7 +16,7 @@ npm run lean-pushfeed-pusher -- --once       # one tick, then exit
 npm run lean-pushfeed-pusher -- --live       # sends (also creates / extends the lookup table)
 ```
 Refuses to start when: any RPC endpoint (primary and every fallback) does not report the devnet genesis (mainnet is always refused); the key is not a
-**live** key in the set; the policy dir is empty or a policy is invalid; a policy has a `pool` source and `PFP_POOL_RPC_URL` is unset.
+**live** key in the set; the policy dir is empty (allowed with `PFP_USER_FEEDS=1`) or a policy is invalid; a policy has a `pool` source and `PFP_POOL_RPC_URL` is unset.
 
 ## Environment
 
@@ -44,7 +44,7 @@ Refuses to start when: any RPC endpoint (primary and every fallback) does not re
 ## Policy
 
 `policyHash = sha256(JCS(policy))` (RFC 8785, our subset: objects, arrays, strings, finite numbers); `policyTag` = first 4 bytes of the hash, little-endian u32.
-A market is served only when the on-chain `feed.policyHash` equals the hash of a policy file read from the policy dir at start-up (otherwise `PFP SKIP reason=allowlist`, never posted). Editing or removing a policy file takes effect only after a restart.
+A market is served only when the on-chain `feed.policyHash` equals the hash of a policy file read from the policy dir at start-up (otherwise `PFP SKIP reason=allowlist`, never posted). Editing or removing a policy file takes effect only after a restart (user feeds, below, are the exception: they come and go while running).
 A pending `SetPolicy` on a feed logs `PFP ALERT kind=setpolicy_pending`. The feed must also belong to `PFP_SET` and carry the policy's `unitExp`.
 Hashes of the example files are pinned in `policy.test.ts`; any edit changes the hash and needs a new on-chain `SetPolicy`.
 
@@ -57,7 +57,7 @@ Sources (`price` = USD; the pusher stores `round(usd * 10^-unitExp)`, so `unitEx
 - `{"kind":"pyth-hermes","feedId":"<64 hex>"}` time = publish_time
 - `{"kind":"jupiter-v3","mint":"<mint>"}` Price API v3; no timestamp, so time = arrival
 - `{"kind":"coingecko","coinId":"solana"}` simple/price; time = `last_updated_at` (often 30-60 s old: size `maxAgeSec` for it)
-- `{"kind":"pool","dex":"raydium-cpmm"|"orca-whirlpool","pool","baseMint","quoteMint","baseDecimals","quoteDecimals","twapSec":15..30,"quote":{...leg}}`
+- `{"kind":"pool","dex":"raydium-amm-v4"|"raydium-clmm"|"raydium-cpmm"|"pumpswap"|"orca-whirlpool"|"meteora-dlmm"|"meteora-damm-v2","pool","baseMint","quoteMint","baseDecimals","quoteDecimals","twapSec":15..30,"quote":{...leg}}`
   pinned pool account (mints must match or the read fails); optional `quote` leg converts the quote token to USD (e.g. SOL/USDC); without it the quote token
   is taken as 1 USD. The value is a TWAP of the last `twapSec` of reads; less than half the window covered (start-up, RPC trouble) = no price.
 - `{"kind":"fixed","price":N,"ageSec":N}` tests only.
@@ -67,10 +67,28 @@ A source older than its own `maxAgeSec` (or errored) is dropped, never carried. 
 `maxSpreadBps`, `conf*1e4 > confCapBps*price` (read from the set), the oldest source is older than the set's `maxAgeSecs`, or `pubTime` would be older than
 this key's stored post. `maxAgeSec` of every source should therefore stay below the set's `maxAgeSecs` (20-60 s).
 
+## User-token feeds (`PFP_USER_FEEDS=1`, off by default)
+
+Feeds announced in the feed log (`user-policy.ts`, shared byte for byte with the app; a golden file pins the hashes) are served without a restart, up to 200.
+
+| var | meaning |
+|---|---|
+| `PFP_USER_FEEDS=1` | on; `PFP_POOL_RPC_URL` is then required and the policy dir may be empty |
+| `PFP_ADAPTER_PROGRAM`, `PFP_CORE_PROGRAM` | required: OracleAdapter and Core program ids (to see which feeds a market uses) |
+| `PFP_USER_FEEDS_MS` (10000) | feed log poll |
+| `PFP_USER_FEEDS_STATE` | cursor and accepted feeds (default `./pfp-user-feeds-<key8>.json`); deleting it only means reading the log again |
+
+- A memo counts only when the feed account is owned by PushFeed, is on `PFP_SET`, has the memo's unit and stores the expanded policy's hash. A `wake` counts only when the PushFeed root admin signed it.
+- A feed is pushed while it was created or woken < 60 min ago, or an Active Core market reads it (checked every 60 s).
+- A pool source of a user feed whose quote-side vault is worth < 5,000 USD is an error, not a price.
+- New feeds are added to the lookup table in the background (a full table is replaced); until then they are ordinary keys in the Post. Up to 4 Posts are sent at once.
+- First price after a pickup needs half a TWAP window (10 s) of pool reads, i.e. at least two ticks: run a user set with a short `PFP_TICK_MS`.
+- Size: 200 feeds are about 8 pool-account reads per 3 s and 4 Jupiter calls per 4 s. Keyless Jupiter (0.5 RPS) and the public mainnet RPC are not enough: set `JUPITER_API_KEY` and a keyed `PFP_POOL_RPC_URL`.
+
 ## Logs, health, audit
 
 - Every log line is `PFP <EVENT> k=v ...`: START, SKIP (market, reason, detail), DRYRUN, POST, LAND, FAIL (stage=post|balance|tick), SOURCE (kind ok/err on change),
-  ALERT (`kind=` low_balance | key_not_live | setpolicy_pending | entry_skipped_onchain), RPC, LUT, STOP. Repeats of the same SKIP/ALERT are rate-limited to one per 30 s.
+  ALERT (`kind=` low_balance | key_not_live | setpolicy_pending | entry_skipped_onchain), FEED / REFUSE / WAKE / POLICIES (user feeds), RPC, LUT, STOP. Repeats of the same SKIP/ALERT are rate-limited to one per 30 s.
 - Health file: `{pusher, keyIdx, dryRun, ticks, payerLamports, payerLow, consecutiveTxFailures, txLanded, txFailed, lastError, sourceKinds, markets: {M: {lastValue,
   sourcesFresh, sourcesTotal, lastLandedSlot, onchainPostSlot, skips{reason:n}, consecutiveFailures, servable, lastReason}}}`.
 - Audit: per Post, `digest = sha256(JCS({v,pusher,tickSec,markets:[{market,feed,policyHash,sources:[raw reads],value}]}))` goes in the Post data; the same document is
@@ -80,4 +98,4 @@ this key's stored post. `maxAgeSec` of every source should therefore stay below 
 - Landing is read back from the feed on a later tick (our key's record has a newer post slot and a pubTime >= ours): no per-transaction status polling (the free RPC allows ~10 `getSignatureStatuses` per 10 s per IP), and a tick never waits for a confirmation. A market with a Post in flight is not re-sent. Unseen after `PFP_LAND_WAIT_MS` the status is asked once: failed / dropped = `PFP FAIL stage=post` and the market is re-sent; confirmed but our record did not move = the program skipped the entry (`PFP ALERT kind=entry_skipped_onchain`), retried at the heartbeat.
 
 `client.ts` is a verbatim copy of `pushfeed-build/wt/companions/client/pushfeed.ts` (see its header); re-copy it, don't edit it. Tests: `npm test`
-(`src/lean/pushfeed/*.test.ts`; pool decoders are checked against real mainnet account bytes in `__fixtures__/pools.json`).
+(`src/lean/pushfeed/*.test.ts`; pool decoders are checked against real mainnet account bytes in `__fixtures__/pools.json` and `pools-user.json`).

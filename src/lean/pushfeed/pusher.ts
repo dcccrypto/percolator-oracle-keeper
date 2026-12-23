@@ -20,6 +20,10 @@ export const LAMPORTS_PER_SOL = 1_000_000_000;
 export const BALANCE_EVERY_MS = 300_000;
 /** a blockhash is valid ~150 slots (~60 s): while the fetch is failing / backing off, one fetched less than this ago is reused so a Post still goes out */
 export const BLOCKHASH_REUSE_MS = 40_000;
+/** Posts of one tick on the wire at once (200 feeds = 8 batches) */
+export const SEND_CONCURRENCY = 4;
+/** getMultipleAccounts takes at most 100 keys */
+const READ_KEYS = 100;
 export const BLOCKHASH_BACKOFF_BASE_MS = 2_000, BLOCKHASH_BACKOFF_MAX_MS = 30_000;
 export interface Hub { fetch(policies: LoadedPolicy["policy"][]): Promise<HubResult> }
 export interface PusherOpts {
@@ -45,6 +49,8 @@ export class PushFeedPusher {
   private lastBalanceMs = -Infinity;
   private kindState = new Map<string, boolean>();
   private stopped = false;
+  private ticking = false;
+  private nextPolicies: LoadedPolicy[] | null = null;
   private bh: { v: { blockhash: string; lastValidBlockHeight: number }; atMs: number } | null = null;
   private bhFails = 0; private bhRetryAt = 0;
   constructor(private o: PusherOpts) {
@@ -87,6 +93,24 @@ export class PushFeedPusher {
   setLut(l: AddressLookupTableAccount | null) { this.o.lut = l; }
   stop() { this.stopped = true; }
 
+  /** Replaces the markets served. During a tick the change waits for its end; a market that stays (same name and feed) keeps its state. */
+  setPolicies(next: LoadedPolicy[]) { this.nextPolicies = next; if (!this.ticking) this.applyPolicies(); }
+  private applyPolicies() {
+    const next = this.nextPolicies; if (!next) return;
+    this.nextPolicies = null;
+    const feedOf = new Map(next.map((p) => [p.policy.market, p.policy.feed])), had = new Map(this.o.policies.map((p) => [p.policy.market, p.policy.feed]));
+    for (const [market, feed] of had) {
+      if (feedOf.get(market) === feed) continue;
+      delete this.h.markets[market]; this.lastPost.delete(market); this.pending.delete(market);
+      for (const k of [...this.lastLog.keys()]) if (k.split(":")[1] === market) this.lastLog.delete(k);
+    }
+    const added: string[] = [];
+    for (const [market, feed] of feedOf) if (had.get(market) !== feed) { this.h.markets[market] = newMarketHealth(market, feed); added.push(market); }
+    const removed = [...had].filter(([m, f]) => feedOf.get(m) !== f).map(([m]) => m);
+    this.o.policies = next;
+    if (added.length || removed.length) this.o.log(pfp("POLICIES", { markets: next.length, added: added.join(","), removed: removed.join(",") }));
+  }
+
   /** Reads the set; refuses (throws) when this key is not a live key of it. */
   async init(): Promise<void> {
     const { value } = await this.o.conn.getMultipleAccountsInfoAndContext([this.o.set], "confirmed");
@@ -110,8 +134,11 @@ export class PushFeedPusher {
     const res: TickResult = { skipped: {}, notDue: [], batches: [], sent: 0 };
     const nowMs = this.now(), nowSec = Math.floor(nowMs / 1000);
     this.h.ticks++;
+    this.applyPolicies();
+    this.ticking = true;
     try { await this.tickInner(res, nowMs, nowSec); }
     catch (e) { res.error = (e as Error)?.message ?? String(e); this.h.lastError = res.error.slice(0, 300); this.logOnce("fail:tick", pfp("FAIL", { stage: "tick", err: this.h.lastError })); }
+    finally { this.ticking = false; }
     this.h.at = new Date(this.now()).toISOString();
     writeHealth(this.o.healthFile, this.h);
     return res;
@@ -121,7 +148,7 @@ export class PushFeedPusher {
     let nowSec = nowSec0;
     const { conn, policies, payer } = this.o;
     const feedKeys = policies.map((p) => new PublicKey(p.policy.feed));
-    const { context, value } = await conn.getMultipleAccountsInfoAndContext([this.o.set, ...feedKeys], "confirmed");
+    const { context, value } = await this.readAccounts(conn, [this.o.set, ...feedKeys]);
     const setInfo = value[0];
     if (!setInfo || !setInfo.owner.equals(this.o.programId) || setInfo.data.length !== SET_SIZE) throw new Error("set account missing or not owned by the program");
     const set = parseSet(Buffer.from(setInfo.data));
@@ -186,14 +213,16 @@ export class PushFeedPusher {
     const batches = entries.length ? planBatches(entries, (b) => minPostSize(c, b, this.o.lut), Math.min(this.o.maxEntries ?? BATCH_MAX, BATCH_MAX)) : [];
     if (batches.length) {
       const bh = this.o.live ? await this.blockhash() : { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0 };
-      for (const b of batches) {
+      // a few at once; after a failed send no further one starts
+      let next = 0, failed = false;
+      const one = async (b: (typeof batches)[number]) => {
         const doc: BatchDoc = { v: 1, pusher: payer.publicKey.toBase58(), tickSec: nowSec, markets: b.map((e) => obsByMarket.get(e.market)!) };
         const digest = digestOf(doc);
         const built = buildPostTx(c, payer, b, digest, bh.blockhash, this.o.lut);
         const br: BatchResult = { markets: b.map((e) => e.market), entries: b.length, bytes: built.bytes, mode: built.mode, digest: digest.toString("hex"), dataHex: Buffer.from(built.tx.message.compiledInstructions[0]!.data).toString("hex") };
         res.batches.push(br);
         const list = b.map((e) => `${e.market}:${e.price}±${e.conf}`).join(" ");
-        if (!this.o.live) { this.o.log(pfp("DRYRUN", { markets: br.markets.length, bytes: br.bytes, mode: br.mode, digest: br.digest.slice(0, 16), post: list, due: [...dueInfo].map(([m, w]) => `${m}=${w}`).join(",") })); continue; }
+        if (!this.o.live) { this.o.log(pfp("DRYRUN", { markets: br.markets.length, bytes: br.bytes, mode: br.mode, digest: br.digest.slice(0, 16), post: list, due: [...dueInfo].map(([m, w]) => `${m}=${w}`).join(",") })); return; }
         try {
           if (this.o.archiveDir) appendArchive(this.o.archiveDir, digest, doc);
           const sig = await conn.sendRawTransaction(built.tx.serialize(), { skipPreflight: true, maxRetries: 3 });
@@ -205,11 +234,21 @@ export class PushFeedPusher {
           const err = ((e as Error)?.message ?? String(e)).slice(0, 300); this.h.lastError = err;
           for (const m of br.markets) this.h.markets[m]!.consecutiveFailures++;
           this.o.log(pfp("FAIL", { stage: "post", consecutive: this.h.consecutiveTxFailures, markets: br.markets.join(","), err }));
-          break; // the next tick builds fresh values with a fresh blockhash
+          failed = true; // the next tick builds fresh values with a fresh blockhash
         }
-      }
+      };
+      const worker = async () => { while (!failed && next < batches.length) await one(batches[next++]!); };
+      await Promise.all(Array.from({ length: Math.min(SEND_CONCURRENCY, batches.length) }, worker));
     }
     await this.balance(nowMs);
+  }
+
+  /** one read, or several of 100 keys; `slot` = the newest, so a later post slot is after every read */
+  private async readAccounts(conn: PusherConn, keys: PublicKey[]) {
+    const chunks: PublicKey[][] = [];
+    for (let i = 0; i < keys.length; i += READ_KEYS) chunks.push(keys.slice(i, i + READ_KEYS));
+    const got = await Promise.all(chunks.map((c) => conn.getMultipleAccountsInfoAndContext(c, "confirmed")));
+    return { context: { slot: Math.max(...got.map((g) => g.context.slot)) }, value: got.flatMap((g) => g.value) };
   }
 
   /**
