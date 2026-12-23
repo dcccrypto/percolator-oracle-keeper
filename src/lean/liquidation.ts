@@ -37,7 +37,7 @@ import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, Vers
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import {
   DEFAULT_LIQUIDATOR_POLICY, MAGIC, MARKET_SIZE, MAX_LEGS, PORTFOLIO_SIZE, SIDE, STATUS, appendLegMarkets, cloneMkt, clonePfl, decideLiquidation, deriveDexVault, errText, evaluatePortfolio, liquidate,
-  marketState, parseDex, planTakeoverSlice, planTick, portfolioDexFilters, portfolioLegFilters, portfolioState, refreshLeg, refreshLegProbe, simTakeoverCredit, takeoverFreeCapital,
+  marketState, parseDex, planTakeoverSlice, planTick, portfolioDexFilters, portfolioLegFilters, portfolioState, refreshLeg, refreshLegProbe, simSettleLeg, simTakeoverCredit, takeoverFreeCapital,
   type CoreRules, type LegEval, type LiqDecision, type LiquidatorPolicy, type MktState, type PflState, type PlannedRefresh, type TakeoverSlicePlan, type VaultAccounts,
 } from "./vendor/percolator-cli/lean/index.js";
 import { isTransientRpcError } from "../rpc-failover.js";
@@ -93,7 +93,7 @@ export interface LiquidatorStats {
   ticks: number; tickErrors: number; consecutiveErrors: number;
   portfolios: number; legs: number; atRisk: number;
   liquidations: { mode0: number; mode1: number; failed: number };
-  refreshLegs: number; refreshTxs: number; refreshFailed: number;
+  refreshLegs: number; refreshTxs: number; refreshFailed: number; /** refreshes planned for the losers of a held victim's gain */ settleLegs: number;
   /** simulations that ended in an infrastructure error (no verdict on the instructions) */
   simTransient: number;
   /** signed transactions whose fate is not established yet */
@@ -217,7 +217,7 @@ export class LeanLiquidator {
   static HANDS = 12;
   readonly stats: LiquidatorStats = {
     ticks: 0, tickErrors: 0, consecutiveErrors: 0, portfolios: 0, legs: 0, atRisk: 0, liquidations: { mode0: 0, mode1: 0, failed: 0 },
-    refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, simTransient: 0, inFlight: 0, liqSent: 0, liqFailedOnChain: 0, liqUnjudged: 0, liqUnjudgedFailed: 0,
+    refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, settleLegs: 0, simTransient: 0, inFlight: 0, liqSent: 0, liqFailedOnChain: 0, liqUnjudged: 0, liqUnjudgedFailed: 0,
     unserved: 0, held: 0, staleMarkets: 0, lastOkMs: null, lastSlot: null, freeTakeover: null,
   };
   /** market symbol -> why the oracle is not fresh (empty while fresh); read by the orchestrator's health */
@@ -706,15 +706,16 @@ export class LeanLiquidator {
 
   /**
    * portfolio-v1: the losing legs to refresh for victims that Liquidate refuses 116 only because their equity counts an unpaid gain. What the losers of that gain's market pay either becomes
-   * the victim's capital (it is healthy for good) or does not cover them: then they are bankrupt, Mode 0 is planned for them like for any other leg, and it winds the market down once its
+   * the victim's capital or does not cover them: then they are bankrupt, Mode 0 is planned for them like for any other leg, and it winds the market down once its
    * buffer is empty, which ends the credit. Nothing waits for this and it comes on top of the ordinary refreshes; the largest losses first, as many as the gain needs, at most SETTLE_MAX.
-   * There is no smallest loss: a winner is paid only when the market has taken in all booked gains, so a few unpaid dust losers hold back a large gain. The limits per tick and per leg bound the fees.
+   * There is no smallest loss: a winner is paid only when the market has taken in all booked gains, so a few unpaid dust losers hold back a large gain. The limits per tick and per leg bound the fees
+   * (`stats.settleLegs` counts these refreshes); there is no limit per day, because whoever used it up would stop the settling. While the price keeps moving for the victim, its new gain can stay unpaid.
    */
   private settleLosers(s: Snapshot, evals: readonly LegEval[], cand: readonly LegEval[], planned: readonly PlannedRefresh[], open: (pfl: string) => boolean): SettleRefresh[] {
     const need = new Map<string, bigint>(), out: SettleRefresh[] = [], counted = new Set<string>(), pfl = new Map(s.pfls.map((p) => [p.key, p]));
     for (const e of evals) {
       const h = e.liq.port; if (!h || e.liq.err !== "positionHealthy" || e.blocked || this.policy.exclude.has(e.portfolio)) continue;
-      const credit = h.gains.reduce((a, g) => a + g.posPnl, 0n); if (credit === 0n || h.eq - credit >= h.mm) continue; // healthy without any unpaid gain
+      const credit = h.gains.reduce((a, g) => a + g.posPnl, 0n); if (credit === 0n || h.eq < h.mm || h.eq - credit >= h.mm) continue; // healthy without any unpaid gain, or under water with it (another leg of it can be liquidated)
       for (const g of h.gains) {
         // what the market must take in before a winner is paid: all booked gains, and the part of this victim's gain that no refresh has booked yet
         const m = s.markets.get(g.market)!, slot = `${e.portfolio}:${g.legIndex}`, booked = pfl.get(e.portfolio)?.legs.find((l) => l.index === g.legIndex)?.posPnl ?? 0n;
@@ -725,16 +726,22 @@ export class LeanLiquidator {
     }
     for (const r of planned) if (need.has(r.eval.market)) need.set(r.eval.market, need.get(r.eval.market)! - r.loss);
     const has = new Set(planned.map((r) => `${r.eval.portfolio}:${r.eval.legIndex}`));
-    // a loser may be able to pay only after its own winning legs are refreshed (its cash is a gain that is there to take): then they go first, in the same transaction.
-    // Our own takeover portfolio pays what it owes like anybody else, unless a transaction of ours into it is open
-    const first = (e: LegEval) => (e.refreshOk ? [] : e.liq.err === "positionHealthy" && !e.blocked && e.siblings.every((x) => x.kind === "refresh") ? e.siblings.map((x) => x.market) : null);
-    const losers = need.size ? cand.filter((e) => need.has(e.market) && e.pnl < 0n && !has.has(`${e.portfolio}:${e.legIndex}`) && !(this.policy.exclude.has(e.portfolio) && open(e.portfolio)) && BigInt(s.slot) - e.lastRefreshSlot >= SETTLE_AGAIN_SLOTS && first(e) !== null) : [];
+    // a loser may be able to pay only after its own winning legs are refreshed (its cash is a gain that is there to take): then they go first, in the same transaction, also when it ends under its
+    // margin and nobody can take it over. Never when insurance would front one of those gains. Our own takeover portfolio pays what it owes like anybody else, unless a transaction of ours into it is open
+    const first = (e: LegEval): string[] | null => {
+      if (e.refreshOk) return []; if (e.blocked || !e.siblings.length || e.siblings.some((x) => x.kind !== "refresh")) return null;
+      const p = clonePfl(pfl.get(e.portfolio)!), slot = BigInt(s.slot) + 1n;
+      const pays = (market: string, i: number) => { const r = simSettleLeg(cloneMkt(s.markets.get(market)!), p, p.legs.find((l) => l.index === i)!, slot, false); return r.ok && r.fronted === 0n; };
+      return e.siblings.every((x) => pays(x.market, x.legIndex)) && pays(e.market, e.legIndex) ? e.siblings.map((x) => x.market) : null;
+    };
+    const via = new Map<LegEval, string[] | null>(), firstOf = (e: LegEval) => { if (!via.has(e)) via.set(e, first(e)); return via.get(e)!; };
+    const losers = need.size ? cand.filter((e) => need.has(e.market) && e.pnl < 0n && !has.has(`${e.portfolio}:${e.legIndex}`) && !(this.policy.exclude.has(e.portfolio) && open(e.portfolio)) && BigInt(s.slot) - e.lastRefreshSlot >= SETTLE_AGAIN_SLOTS && firstOf(e) !== null) : [];
     for (const e of losers.sort((a, b) => Number(a.pnl > b.pnl) - Number(a.pnl < b.pnl))) {
       if (out.length >= SETTLE_MAX) break;
       const left = need.get(e.market)!; if (left <= 0n) continue;
-      need.set(e.market, left + e.pnl); out.push({ eval: e, trigger: "repay", loss: -e.pnl, first: first(e)! });
+      need.set(e.market, left + e.pnl); out.push({ eval: e, trigger: "repay", loss: -e.pnl, first: firstOf(e)! });
     }
-    return out;
+    this.stats.settleLegs += out.length; return out;
   }
 
   // ---------------------------------------------------------------- simulate, sign, journal, send

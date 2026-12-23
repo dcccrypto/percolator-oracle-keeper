@@ -149,6 +149,8 @@ value the log says `coreRules ... is not the health test of the deployed Core` w
 
 A victim that is healthy only because of an unpaid gain is not sent. The losers of that gain's market are settled first (RefreshLeg, or mode 0 when bankrupt, which winds the market down once
 its buffer is empty and so ends the credit), then the victim is judged again on the next read. That is at most 4 extra refreshes per tick, one per losing leg in 25 slots.
+A loser whose cash is itself an unpaid gain gets its winning legs refreshed first in the same transaction, unless insurance would front one of them. There is no daily limit: `planned for unpaid gains`
+in the log counts these refreshes. While the price keeps moving for the victim, its newest gain can stay unpaid.
 
 `src/lean/portfolio-rule.test.ts` checks both rules against the two real programs (`scripts/golden/`).
 

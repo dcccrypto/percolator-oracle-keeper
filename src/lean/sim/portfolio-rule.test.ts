@@ -112,6 +112,29 @@ test("the loser's cash is a gain on a third market that is there to take: that l
   const w = await paidInTime(h); assert.deepEqual(liqs(w), []); assert.ok(w.open(h.v.key)); assert.ok(w.c.st.m.get(h.B.key)!.realizedPool + w.c.st.p.get(h.v.key)!.capital > h.v.capital); assert.equal(w.cnt.simRefused, 0);
 });
 
+/** the loser of the victim's gain has no cash but a gain on D, whose leg is `tenths`/10 of its B leg: with 9 it can pay everything and is under its margin afterwards, with 30 it is healthy */
+const paysFromD = (tenths: bigint, d: Partial<MktState> = {}) => { const D = mkMarket(2, { realizedPool: 1n << 50n, totalPosPnl: 0n, ...d }), h = losersOf([Q]), l = h.ls[0]; h.s.m.set(D.key, D); openLeg(h.s, l, D, SIDE.SHORT, (tenths * Q) / 10n); l.capital = 0n; for (let i = 0; i < 9; i++) move(h.s, D.key, -100n);
+  const e = evaluatePortfolio(l, h.s.m, BigInt(h.s.slot) + 1n, undefined, "portfolio-v1").find((x) => x.market === h.B.key)!; assert.equal(e.refreshOk, false); assert.equal(!!e.takeoverOnly, tenths < 10n); return { ...h, D, l }; };
+
+test("the loser can pay, is under its margin afterwards, and nobody has the capital to take it over: it pays, and a later turn of its other market does not wind the gain's market down", async () => {
+  const h = paysFromD(9n), t = taker(1_000n); h.s.p.set(t.key, t); const w = new World({ rev, st: h.s, takers: [t.key], net, ...NEW });
+  for (let i = 0; i < 9; i++) w.op(20_000 + i * 1000, (x) => move(x, h.D.key, 100n)); await w.run(60_000);
+  assert.ok(w.lines.some((x) => x.includes("REFRESHED") && x.includes(h.l.key.slice(0, 6)))); assert.equal(w.c.st.m.get(h.B.key)!.status, STATUS.ACTIVE); assert.equal(w.cnt.simRefused, 0);
+});
+
+for (const tenths of [30n, 9n]) test(`insurance would have to front the loser's own gain (its leg there is ${tenths}/10): the keeper does not refresh that gain`, async () => {
+  const h = paysFromD(tenths, { realizedPool: 0n, insurance: 1n << 50n, maxFrontBps: 10_000n, insFronted: 0n }), t = taker(1_000n); h.s.p.set(t.key, t); const w = new World({ rev, st: h.s, takers: [t.key], net, ...NEW }); await w.run(30_000);
+  assert.equal(w.c.st.m.get(h.D.key)!.insFronted, 0n); assert.ok(!w.lines.some((x) => x.includes("REFRESHED") && x.includes(h.l.key.slice(0, 6))));
+});
+
+test("a victim under water even with its unpaid gain, and nobody has the capital to take it over: no loser is refreshed for its healthy hedge", async () => {
+  resetKeys(); const A = mkMarket(0), B = mkMarket(1, { realizedPool: 0n, insurance: 0n, insFronted: 0n, maxFrontBps: 0n, totalPosPnl: 0n }), s = mkState([A, B]), v = flat(1n << 50n); openLeg(s, v, A, SIDE.LONG, 5n * Q); openLeg(s, v, B, SIDE.SHORT, Q); s.p.set(v.key, v);
+  const l = flat(1n << 50n); openLeg(s, l, B, SIDE.LONG, 2n); l.legs[0].lastRefreshSlot = 1n; s.p.set(l.key, l); for (let i = 0; i < 2; i++) { move(s, A.key, -100n); move(s, B.key, -100n); }
+  const x = clonePfl(v), loss = -unsettledPnl(A, v.legs[0]); simSettleLeg(cloneMkt(A), x, x.legs[0], BigInt(s.slot), false); v.capital = loss + (x.legs[0].cachedMm * 6n) / 10n - v.legs[0].lockedMm; if (v.capital < 0n) { v.legs[0].lockedMm += v.capital; v.totalLockedMm += v.capital; v.capital = 0n; }
+  const e = evaluatePortfolio(v, s.m, BigInt(s.slot) + 1n, undefined, "portfolio-v1").find((y) => y.market === B.key)!; assert.equal(e.liq.err, "positionHealthy"); assert.ok(e.liq.port!.eq < e.liq.port!.mm && e.liq.port!.gains.length > 0, "the healthy hedge of a portfolio under water");
+  const t = taker(0n); s.p.set(t.key, t); assert.deepEqual(await extras(() => new World({ rev, st: s, takers: [t.key], net, ...NEW }).run(10_000)), []);
+});
+
 test("our own takeover portfolio owes the gain: it pays like anybody else before the victim is judged", async () => {
   const h = losersOf([]), t = taker(4_000_000_000_000n); openLeg(h.s, t, h.B, SIDE.LONG, Q); const g = t.legs.find((x) => x.market === h.B.key)!; g.entryK = h.B.kLong + (h.B.kShort - h.v.legs[1].entryK); g.lastRefreshSlot = 1n;
   const w = await paidInTime(h, t); assert.deepEqual(liqs(w), []); assert.ok(w.open(h.v.key)); assert.ok(w.lines.some((y) => y.includes("REFRESHED") && y.includes(t.key.slice(0, 6))));
