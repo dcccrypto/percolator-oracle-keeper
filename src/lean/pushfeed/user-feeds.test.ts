@@ -325,9 +325,11 @@ test("more feeds with live markets than half a check: each is looked at in turn,
   const { chain, clock, make } = setup(), es = Array.from({ length: 12 }, () => { const e = chain.create(ev(), T0 - 2 * AWAKE_SEC); chain.market(e.f); return e.f; }).sort();
   const uf = make(10); for (let i = 0; i < 4; i++) { await uf.poll(); clock.sec += MARKET_CHECK_MS / 1000; }
   assert.deepEqual(feeds(uf), es);
-  const gone = chain.adapters.splice(3, 1); assert.equal(gone.length, 1);
-  for (let i = 0; i < MISSES_ALLOWED + 2; i++) { await uf.poll(); clock.sec += MARKET_CHECK_MS / 1000; }
-  assert.equal(feeds(uf).length, 11);
+  // the market of the feed that sorts last closes: found although the other feeds' markets fill a check
+  const last = chain.adapters.find((a) => new PublicKey(a.account.data.subarray(AdapterOff.feedAccount, AdapterOff.feedAccount + 32)).toBase58() === es.at(-1))!;
+  chain.accounts.get(new PublicKey(last.account.data.subarray(AdapterOff.market, AdapterOff.market + 32)).toBase58())!.data[MktOff.status] = 1;
+  for (let i = 0; i < 3 * MISSES_ALLOWED; i++) { await uf.poll(); clock.sec += MARKET_CHECK_MS / 1000; }
+  assert.deepEqual(feeds(uf), es.slice(0, -1));
 });
 
 test("an answer cut short that looks like the whole log: the first reading is checked once after ten minutes, later ones within the hour; nothing else reads it from the start", async () => {
@@ -343,14 +345,16 @@ test("an answer cut short that looks like the whole log: the first reading is ch
     chain.calls.length = 0; for (let i = 0; i < 300; i++) { clock.sec += 10; await pusher.poll(); }
     pusher = make(); await pusher.poll();
     assert.equal(chain.calls.filter((c) => c.method === "sigs" && !c.o.until && !c.o.before).length, 0);
-    for (let i = 0; i < 361; i++) { clock.sec += 10; await pusher.poll(); }
+    for (let i = 0; i < 100; i++) { clock.sec += 10; await pusher.poll(); }
+    assert.equal(chain.calls.filter((c) => c.method === "sigs" && !c.o.until && !c.o.before).length, 0, "a restart with a state file does not");
+    for (let i = 0; i < 261; i++) { clock.sec += 10; await pusher.poll(); }
     assert.equal(chain.calls.filter((c) => c.method === "sigs" && !c.o.until && !c.o.before).length, 1);
   }
 });
 
 test("which feeds markets use is kept over a restart even when nothing else changed", async () => {
   const { chain, uf, clock, make } = setup(), e = chain.create(); await uf.poll(); await uf.poll();
-  chain.market(e.f); clock.sec += AWAKE_SEC - 1; await uf.poll(); // only the used set changes here
+  chain.market(e.f); clock.sec += MARKET_CHECK_MS / 1000; await uf.poll(); // only the used set changes here
   chain.adapters = []; clock.sec += AWAKE_SEC; const again = make(); await again.poll();
   assert.deepEqual(feeds(again), [e.f]);
 });
