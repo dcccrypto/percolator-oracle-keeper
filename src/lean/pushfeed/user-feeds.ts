@@ -26,8 +26,10 @@ export const MARKETS_PER_CHECK = 1_000;
 export const MISSES_ALLOWED = 10;
 /** OracleAdapter has two config layouts: the hybrid one has 16 bytes more */
 const ADAPTER_SIZES = [ADAPTER_CFG_SIZE, ADAPTER_CFG_SIZE + 16];
-/** a feed dropped from a full `pending` may have been a real one: the log is read again from the start, at most this often */
+/** a feed dropped from a full `pending` may have been a real one: the log is read again from the start, at most this often; after a first reading too, once */
 export const REWALK_SEC = 600;
+/** and in any case this often: a node that leaves old entries out gives an answer that looks complete (accepted feeds are skipped, so this costs one call per 1,000 entries) */
+export const REWALK_ALWAYS_SEC = 3_600;
 /** most user feeds pushed at once (the registrar's capacity) */
 export const USER_FEEDS_MAX = 200;
 export const PAGE = 1_000;
@@ -66,13 +68,13 @@ export class UserFeeds {
   private walk: Walk | undefined;
   private used = new Map<string, number>(); // feeds an Active market reads -> checks in a row that did not find it
   private live = new Set<string>(); // markets found Active in the last check: read first in the next one
-  private nextMarket = 0;
+  private turn = 0; private nextMarket = new Map<string, number>(); // whose turn it is: feeds with a live market, and the markets of each feed
   private auths = new Map<string, PublicKey>(); // adapter -> its oracle PDA: finding one costs ~0.4 ms, and strangers can make adapters
-  private rewalk = false; private rewalkedAt = -Infinity;
+  private rewalk = false; private rewalkedAt = -Infinity; private nextWalkAt: number;
   private marketAtMs = -Infinity;
   private dirty = false;
   private readonly logAddress: PublicKey;
-  constructor(private o: UserFeedsOpts) { this.logAddress = feedLogAddress(o.programId, o.set); this.load(); }
+  constructor(private o: UserFeedsOpts) { this.logAddress = feedLogAddress(o.programId, o.set); this.load(); this.nextWalkAt = this.nowSec() + (this.cursor ? REWALK_ALWAYS_SEC : REWALK_SEC); }
   private nowSec() { return Math.floor((this.o.now ?? Date.now)() / 1000); }
   private fail(stage: string, e: unknown) { this.o.log(pfp("FAIL", { stage, err: String((e as Error)?.message ?? e).slice(0, 200) })); }
 
@@ -107,7 +109,8 @@ export class UserFeeds {
   /** one round: new log entries, feed accounts still unseen, wake signers, and (every MARKET_CHECK_MS) which feeds markets use. Never throws. */
   async poll(): Promise<void> {
     // accepted feeds are skipped by the walk, so a second one costs its pages and the unknown memos
-    if (this.rewalk && !this.walk && this.nowSec() - this.rewalkedAt >= REWALK_SEC) { this.rewalk = false; this.rewalkedAt = this.nowSec(); this.cursor = undefined; this.dirty = true; }
+    const now = this.nowSec();
+    if (!this.walk && ((this.rewalk && now - this.rewalkedAt >= REWALK_SEC) || now >= this.nextWalkAt)) { this.rewalk = false; this.rewalkedAt = now; this.nextWalkAt = now + REWALK_ALWAYS_SEC; this.cursor = undefined; this.dirty = true; }
     try { await this.readLog(); } catch (e) { this.fail("feedlog", e); }
     try { await this.verify([...this.pending].filter(([, p]) => p.tries > 0).sort((a, b) => a[1].tries - b[1].tries).slice(0, RETRY_PER_POLL)); } catch (e) { this.fail("feedverify", e); }
     try { await this.checkWakes(); } catch (e) { this.fail("feedwake", e); }
@@ -218,6 +221,30 @@ export class UserFeeds {
   }
 
   /**
+   * At most `max` markets, so that no feed's markets can crowd out another's: first one live market of each feed that has one (up to half of `max`, in turn), then the
+   * others, one of each feed at a time, feeds without a known live market first; each feed goes on where its last turn ended.
+   */
+  private marketsToRead(bound: { feed: string; market: PublicKey }[], max: number): string[] {
+    const sets = new Map<string, Set<string>>(), out = new Set<string>();
+    for (const b of bound) { const l = sets.get(b.feed) ?? new Set(); sets.set(b.feed, l.add(b.market.toBase58())); }
+    const lists = new Map([...sets].map(([f, l]) => [f, [...l].sort()]));
+    const feeds = [...lists.keys()].sort(), alive = new Map(feeds.flatMap((f) => { const k = lists.get(f)!.find((x) => this.live.has(x)); return k ? [[f, k] as const] : []; }));
+    const sure = [...alive.values()], half = Math.ceil(max / 2), from = sure.length > half ? this.turn % sure.length : 0;
+    for (const k of [...sure.slice(from), ...sure.slice(0, from)].slice(0, half)) out.add(k);
+    this.turn = from + half;
+    for (const f of [...this.nextMarket.keys()]) if (!lists.has(f)) this.nextMarket.delete(f);
+    for (const group of [feeds.filter((f) => !alive.has(f)), feeds.filter((f) => alive.has(f))]) {
+      const left = new Map(group.map((f) => [f, lists.get(f)!.length]));
+      while (left.size && out.size < max) for (const [f, n] of left) {
+        if (out.size >= max) break;
+        const l = lists.get(f)!, at = (this.nextMarket.get(f) ?? 0) % l.length;
+        out.add(l[at]!); this.nextMarket.set(f, at + 1); if (n > 1) left.set(f, n - 1); else left.delete(f);
+      }
+    }
+    return [...out];
+  }
+
+  /**
    * Feeds that an Active Core market reads: adapter configs of known feeds, then their markets (the market must name the adapter's PDA as its oracle). A market is read once
    * however many adapters name it, and at most MARKETS_PER_CHECK in one check; a feed with a market still unread keeps its last answer. A feed counts in either leg
    * (price or quote) and in either layout. Being wrong here only costs pushes or a sleeping feed: the price limits do not depend on it.
@@ -238,8 +265,7 @@ export class UserFeeds {
     for (const b of bound) if (!this.auths.has(b.adapter.toBase58())) { this.authOf(b.adapter); if (++fresh % 200 === 0) await new Promise((res) => setImmediate(res)); }
     const byMarket = new Map<string, typeof bound>();
     for (const b of bound) { const k = b.market.toBase58(), l = byMarket.get(k); if (l) l.push(b); else byMarket.set(k, [b]); }
-    const rest = [...byMarket.keys()].filter((k) => !this.live.has(k)).sort(), from = rest.length ? this.nextMarket % rest.length : 0;
-    const todo = [...[...byMarket.keys()].filter((k) => this.live.has(k)), ...rest.slice(from), ...rest.slice(0, from)].slice(0, this.o.marketsPerCheck ?? MARKETS_PER_CHECK);
+    const todo = this.marketsToRead(bound, this.o.marketsPerCheck ?? MARKETS_PER_CHECK);
     const used = new Set<string>(), live = new Set<string>();
     for (let i = 0; i < todo.length; i += MAX_KEYS_PER_READ) {
       const chunk = todo.slice(i, i + MAX_KEYS_PER_READ);
@@ -254,7 +280,7 @@ export class UserFeeds {
       });
     }
     const read = new Set(todo), unread = new Set(bound.filter((b) => !read.has(b.market.toBase58())).map((b) => b.feed));
-    this.live = live; this.nextMarket = from + Math.max(0, todo.length - (byMarket.size - rest.length));
+    this.live = new Set([...this.live].filter((k) => byMarket.has(k) && !read.has(k)).concat([...live]));
     const was = [...this.used.keys()].join(), next = new Map<string, number>([...used].map((f) => [f, 0]));
     for (const [f, misses] of this.used) if (!used.has(f)) { if (unread.has(f)) next.set(f, misses); else if (misses < MISSES_ALLOWED) next.set(f, misses + 1); }
     this.used = next; if ([...next.keys()].join() !== was) this.dirty = true;

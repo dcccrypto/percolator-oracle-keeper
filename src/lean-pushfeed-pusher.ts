@@ -12,7 +12,7 @@ import { loadPolicyDir } from "./lean/pushfeed/policy.ts";
 import { PushFeedPusher, LAMPORTS_PER_SOL } from "./lean/pushfeed/pusher.ts";
 import { mergePolicies, UserFeeds, type FeedConn } from "./lean/pushfeed/user-feeds.ts";
 import { SourceHub } from "./lean/pushfeed/sources/index.ts";
-import { budgetedPoolReader } from "./lean/pushfeed/sources/pool.ts";
+import { budgetedPoolReader, holdMsFor } from "./lean/pushfeed/sources/pool.ts";
 import { SourceCache } from "./lean/pushfeed/sources/cache.ts";
 import { makeConnectionFactory, retryTransient } from "./lean/pushfeed/rpcfetch.ts";
 
@@ -36,7 +36,7 @@ async function main() {
   const needPool = !!cfg.userFeeds || files.some((l) => l.policy.sources.some((s) => s.kind === "pool"));
   if (needPool && !cfg.poolRpcUrl) throw new Error("a policy has a pool source: PFP_POOL_RPC_URL (a read-only RPC for the pool accounts' cluster) is required");
   // the pool reader only ever calls getMultipleAccountsInfo: it cannot send
-  const pool = cfg.poolRpcUrl ? budgetedPoolReader(makeConnectionFactory({ share: cfg.rpcShare, log })(cfg.poolRpcUrl), cfg.rpcShare) : undefined;
+  const pool = cfg.poolRpcUrl ? budgetedPoolReader(makeConnectionFactory({ share: cfg.rpcShare, log })(cfg.poolRpcUrl), cfg.rpcShare, undefined, holdMsFor(cfg)) : undefined;
   const hub = new SourceHub({ fetchFn: fetch, nowMs: Date.now, timeoutMs: 4_000, hermes: cfg.hermes, jupiter: cfg.jupiter, coingecko: cfg.coingecko, ...(pool ? { pool } : {}), allowFixed: cfg.allowFixed }, undefined, undefined, cfg.sourceCacheDir ? new SourceCache(cfg.sourceCacheDir, log) : undefined);
 
   // user feeds: the reads go to whichever endpoint the ring is on now. The first poll runs before start, so a restart serves at once what the state file holds

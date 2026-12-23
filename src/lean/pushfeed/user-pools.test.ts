@@ -249,5 +249,5 @@ test("the service's pool reader is held to its share of the free limit (0.3 = 15
   const legs = Array.from({ length: 3_000 }, () => ({ ...f.leg, pool: Keypair.generate().publicKey.toBase58() }));
   await reader.sample(legs); assert.equal(calls.length, 14); assert.equal(reader.resting, true); now += 9_300; assert.equal(reader.resting, true); now += 100; assert.equal(reader.resting, false);
   const entry = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "lean-pushfeed-pusher.ts"), "utf8");
-  assert.match(entry, /budgetedPoolReader\(makeConnectionFactory\(.*\), cfg\.rpcShare\)/); assert.doesNotMatch(entry, /new PoolReader/);
+  assert.match(entry, /budgetedPoolReader\(makeConnectionFactory\(\{ share: cfg\.rpcShare, log \}\)\(cfg\.poolRpcUrl\), cfg\.rpcShare, undefined, holdMsFor\(cfg\)\)/); assert.doesNotMatch(entry, /new PoolReader/);
 });

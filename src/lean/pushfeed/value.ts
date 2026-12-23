@@ -6,7 +6,7 @@
  * A source past its own max age is dropped (never carried). Fewer than minSources fresh, spread > maxSpreadBps, a value the program would skip
  * (conf*1e4 > confCapBps*price, or older than maxAgeSecs) -> no value this tick, with the reason.
  */
-import { MAX_PRICE } from "./client.ts";
+import { lowerMedian, MAX_PRICE } from "./client.ts";
 import type { Policy } from "./policy.ts";
 
 export interface Obs {
@@ -81,39 +81,58 @@ export function computeValue(policy: Policy, obs: Obs[], nowSec: number, o: Valu
 
 /** 400 ms slots */
 export const SLOTS_PER_MIN = 150n;
-/** an on-chain price this pusher read, and the slot it read it at */
-export interface Seen { price: bigint; slot: bigint }
+/** most time one step is given (18 s). A quorum's oldest post is 25-40 slots old at 10 s ticks, so a walk is not slowed; after a silence every pusher has room at once, and two that
+ * see different sources would swing the price by both their rooms */
+export const STEP_SLOTS = 45n;
+/** a price the feed had, the oldest post behind it, and the slot this pusher read it at */
+export interface Seen { price: bigint; publishSlot: bigint; slot: bigint }
+/** an answer this far behind one already seen (5 minutes) comes from a node that was wrong, now or then: only the new one is kept */
+const LAG_MAX_SLOTS = 750n;
 /**
- * Add one reading of the feed; keeps the last minute plus one reading from before it (so the minute is covered end to end).
- * In memory only: after a restart the pro-rata rule alone holds until a minute has been seen.
+ * The price a feed moves on from: its own, or, when a pause has cleared that (the program sets price and publishSlot to 0, the posts stay), the lower median of the stored posts.
+ * undefined = the feed never had a price. That is read from its count of aggregations, which nothing resets.
  */
-export function remember(seen: readonly Seen[], feed: { price: bigint; publishSlot: bigint }, slot: bigint): Seen[] {
-  if (feed.price <= 0n) return [];
-  const all = [...seen.filter((x) => x.slot < slot), { price: feed.price, slot }];
-  while (all.length > 1 && slot - all[1]!.slot >= SLOTS_PER_MIN) all.shift();
+export function basePrice(f: { price: bigint; publishSlot: bigint; lastAggSlot: bigint; aggCount: bigint; posts: { price: bigint }[] }): { price: bigint; publishSlot: bigint } | undefined {
+  if (f.price > 0n) return { price: f.price, publishSlot: f.publishSlot };
+  const left = f.posts.map((x) => x.price).filter((x) => x > 0n);
+  return f.aggCount > 0n && left.length ? { price: lowerMedian(left), publishSlot: f.lastAggSlot } : undefined;
+}
+/**
+ * Add one reading of the feed, in slot order: a node that lags does not erase what others showed. Keeps the last minute plus one reading from before it (so the minute is
+ * covered end to end). In memory only: after a restart the pro-rata rule alone holds until a minute has been seen.
+ */
+export function remember(seen: readonly Seen[], last: { price: bigint; publishSlot: bigint } | undefined, slot: bigint): Seen[] {
+  if (!last) return [...seen];
+  const now = { ...last, slot }, newest = seen.at(-1);
+  if (newest && newest.slot - slot > LAG_MAX_SLOTS) return [now];
+  const all = [...seen.filter((x) => x.slot !== slot), now].sort((a, b) => (a.slot < b.slot ? -1 : 1));
+  while (all.length > 1 && all.at(-1)!.slot - all[1]!.slot >= SLOTS_PER_MIN) all.shift();
   return all;
 }
 /**
- * The policy's time limit on the price (Core limits a mark per crank, and anyone can crank every slot). Two rules, the tighter one holds:
- *  - pro rata: within maxMovePerMinBps of the on-chain `last.price` for each minute since `last.publishSlot`. publishSlot (the oldest post in the aggregate), not the last
- *    aggregation: pushers a few seconds apart would otherwise reset each other's clock on every Post. Alone it counts the same seconds twice (up to 16 % in a minute, simulated);
- *  - the minute: within maxMovePerMinBps of EVERY on-chain price seen in the last minute.
- * Time without a price is not saved up: after any gap the first step is one minute's worth and the feed walks on from there. Anyone who holds one source away from the
- * others can make a gap, and a market can still be live after it (Core's clock is its last crank, not the feed's last post), so nothing lifts the limit:
- * the one price without it is the first the feed ever has.
+ * The policy's time limit on the price (Core limits a mark per crank, and anyone can crank every slot). Two rules, the tighter one holds. The newest
+ * price in `seen` is the one with the highest publishSlot, which only ever rises on chain (a node can be behind, or name a wrong slot):
+ *  - pro rata: within maxMovePerMinBps of the newest price for each minute since its publishSlot, and never more than STEP_SLOTS' worth in one step. publishSlot (the oldest post in the aggregate), not the last aggregation:
+ *    pushers a few seconds apart would otherwise reset each other's clock on every Post. Alone it counts the same seconds twice (up to 16 % in a minute, simulated);
+ *  - the minute: within maxMovePerMinBps of EVERY price in `seen`. When those are too far apart for that (other pushers moved the feed further), the price stays where it is.
+ * Time without a price is not saved up: after any gap or pause the first step is STEP_SLOTS' worth (3 % at 10 % a minute) and the feed walks on from there. Anyone who holds one source away from
+ * the others can make a gap, and a market can still be live after it (Core's clock is its last crank, not the feed's last post), so nothing lifts the limit:
+ * the one price without it is the first the feed ever has (nothing in `seen`, see basePrice).
  * One unit (an atom of price) is always allowed, or a price of a few units would round to no room at all and stay there for good.
  */
-export function limitMove(price: bigint, last: { price: bigint; publishSlot: bigint }, nowSlot: bigint, maxMovePerMinBps: number, seen: readonly Seen[] = []): bigint {
+export function limitMove(price: bigint, seen: readonly Seen[], nowSlot: bigint, maxMovePerMinBps: number): bigint {
+  if (!seen.length) return price;
+  const last = seen.reduce((a, b) => (b.publishSlot >= a.publishSlot ? b : a));
   const age = nowSlot > last.publishSlot ? nowSlot - last.publishSlot : 0n;
-  if (last.price <= 0n) return price;
   const bps = BigInt(maxMovePerMinBps), atLeastOne = (x: bigint) => (x > 0n ? x : 1n);
-  const room = age === 0n ? 0n : atLeastOne((last.price * bps * (age < SLOTS_PER_MIN ? age : SLOTS_PER_MIN)) / (10_000n * SLOTS_PER_MIN));
+  const room = age === 0n ? 0n : atLeastOne((last.price * bps * (age < STEP_SLOTS ? age : STEP_SLOTS)) / (10_000n * SLOTS_PER_MIN));
   let hi = last.price + room, lo = last.price - room;
   for (const { price: p } of seen) {
     const step = atLeastOne((p * bps) / 10_000n), up = p + step, down = p - step;
     if (up < hi) hi = up;
     if (down > lo) lo = down;
   }
+  if (lo > hi) return last.price;
   return price > hi ? hi : price < lo ? lo : price;
 }
 

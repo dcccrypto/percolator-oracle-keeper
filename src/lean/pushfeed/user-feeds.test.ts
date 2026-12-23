@@ -306,3 +306,51 @@ test("a feed that may have been missed is looked for again: after a restart in b
     await uf.poll(); assert.deepEqual(feeds(uf), []);
     clock.sec += REWALK_SEC; await uf.poll(); assert.deepEqual(feeds(uf), [e.f]); }
 });
+
+test("one feed with more live markets than a check reads does not keep the others' markets from being read", async () => {
+  const { chain, uf, clock } = setup(), crowd = chain.create(), late = chain.create();
+  for (let i = 0; i < MARKETS_PER_CHECK + 200; i++) chain.market(crowd.f);
+  await uf.poll(); assert.deepEqual(feeds(uf), [crowd.f, late.f].sort());
+  clock.sec += AWAKE_SEC - 2 * (MARKET_CHECK_MS / 1000); await uf.poll();
+  chain.market(late.f); clock.sec += MARKET_CHECK_MS / 1000; await uf.poll(); // its first check
+  clock.sec += AWAKE_SEC; await uf.poll();
+  assert.deepEqual(feeds(uf), [crowd.f, late.f].sort());
+  // dead markets on the new feed's own account are gone through in turn, before the feed would sleep
+  const third = chain.create(ev(), clock.sec); for (let i = 0; i < 3 * MARKETS_PER_CHECK; i++) chain.market(third.f, { status: 1 });
+  chain.market(third.f); for (let i = 0; i < 12; i++) { clock.sec += MARKET_CHECK_MS / 1000; await uf.poll(); }
+  clock.sec += AWAKE_SEC; await uf.poll(); assert.ok(feeds(uf).includes(third.f));
+});
+
+test("more feeds with live markets than half a check: each is looked at in turn, and one that closed is found", async () => {
+  const { chain, clock, make } = setup(), es = Array.from({ length: 12 }, () => { const e = chain.create(ev(), T0 - 2 * AWAKE_SEC); chain.market(e.f); return e.f; }).sort();
+  const uf = make(10); for (let i = 0; i < 4; i++) { await uf.poll(); clock.sec += MARKET_CHECK_MS / 1000; }
+  assert.deepEqual(feeds(uf), es);
+  const gone = chain.adapters.splice(3, 1); assert.equal(gone.length, 1);
+  for (let i = 0; i < MISSES_ALLOWED + 2; i++) { await uf.poll(); clock.sec += MARKET_CHECK_MS / 1000; }
+  assert.equal(feeds(uf).length, 11);
+});
+
+test("an answer cut short that looks like the whole log: the first reading is checked once after ten minutes, later ones within the hour; nothing else reads it from the start", async () => {
+  for (const cut of [1, 500]) {
+    const { chain, uf, clock, make } = setup(), e = chain.create(); let pusher = uf;
+    for (let i = 0; i < 1_500; i++) chain.send("x");
+    const real = chain.getSignaturesForAddress.bind(chain); let short = true;
+    chain.getSignaturesForAddress = async (a, o) => { const l = await real(a, o); if (!short) return l; short = false; return l.slice(0, cut); };
+    await pusher.poll(); assert.deepEqual(feeds(pusher), []);
+    clock.sec += REWALK_SEC - 1; await pusher.poll(); assert.deepEqual(feeds(pusher), []);
+    clock.sec += 1; await pusher.poll(); assert.deepEqual(feeds(pusher), [e.f]);
+    // from here on: once an hour, however many empty polls there are, and a restart does not add one
+    chain.calls.length = 0; for (let i = 0; i < 300; i++) { clock.sec += 10; await pusher.poll(); }
+    pusher = make(); await pusher.poll();
+    assert.equal(chain.calls.filter((c) => c.method === "sigs" && !c.o.until && !c.o.before).length, 0);
+    for (let i = 0; i < 361; i++) { clock.sec += 10; await pusher.poll(); }
+    assert.equal(chain.calls.filter((c) => c.method === "sigs" && !c.o.until && !c.o.before).length, 1);
+  }
+});
+
+test("which feeds markets use is kept over a restart even when nothing else changed", async () => {
+  const { chain, uf, clock, make } = setup(), e = chain.create(); await uf.poll(); await uf.poll();
+  chain.market(e.f); clock.sec += AWAKE_SEC - 1; await uf.poll(); // only the used set changes here
+  chain.adapters = []; clock.sec += AWAKE_SEC; const again = make(); await again.poll();
+  assert.deepEqual(feeds(again), [e.f]);
+});

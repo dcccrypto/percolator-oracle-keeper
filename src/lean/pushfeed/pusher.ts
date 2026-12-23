@@ -13,7 +13,7 @@ import { pfp, type Log } from "./log.ts";
 import { allowlistCheck, type LoadedPolicy } from "./policy.ts";
 import type { MarketObs, SourceRecord } from "./pusher-types.ts";
 import type { HubResult } from "./sources/index.ts";
-import { computeValue, isDue, limitMove, remember, type LastPost, type Seen, type SkipReason } from "./value.ts";
+import { basePrice, computeValue, isDue, limitMove, remember, type LastPost, type Seen, type SkipReason } from "./value.ts";
 
 export const LAMPORTS_PER_SOL = 1_000_000_000;
 /** balance check cadence: a Post costs 5,000 lamports, so 1.5 SOL lasts months; one getBalance per 5 min keeps the shared devnet RPC budget for Posts */
@@ -165,7 +165,6 @@ export class PushFeedPusher {
 
     // 1. which markets may be served
     const servable: LoadedPolicy[] = [], stored = new Map<string, bigint>(), mineBy = new Map<string, PostRecLite>();
-    const onchain = new Map<string, { price: bigint; publishSlot: bigint }>();
     policies.forEach((lp, i) => {
       const m = this.h.markets[lp.policy.market]!, info = value[i + 1];
       m.servable = false;
@@ -180,8 +179,7 @@ export class PushFeedPusher {
       const mine = f.posts[idx]!;
       m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;
       mineBy.set(lp.policy.market, mine);
-      onchain.set(lp.policy.market, { price: f.price, publishSlot: f.publishSlot });
-      if (lp.policy.maxMovePerMinBps !== undefined) this.seen.set(lp.policy.feed, remember(this.seen.get(lp.policy.feed) ?? [], f, BigInt(context.slot)));
+      if (lp.policy.maxMovePerMinBps !== undefined) this.seen.set(lp.policy.feed, remember(this.seen.get(lp.policy.feed) ?? [], basePrice(f), BigInt(context.slot)));
       if (mine.gen === keyEnt.gen && mine.pubTime > 0n) stored.set(lp.policy.market, mine.pubTime);
       m.servable = true; servable.push(lp);
     });
@@ -207,7 +205,7 @@ export class PushFeedPusher {
         if (!v.ok) { this.skip(p.market, v.reason, v.detail, res); continue; }
         let { price, conf } = v;
         if (p.maxMovePerMinBps !== undefined) {
-          price = limitMove(v.price, onchain.get(p.market)!, BigInt(context.slot), p.maxMovePerMinBps, this.seen.get(p.feed));
+          price = limitMove(v.price, this.seen.get(p.feed) ?? [], BigInt(context.slot), p.maxMovePerMinBps);
           if (price !== v.price) {
             const cap = (set.params.confCapBps * price) / 10_000n; if (conf > cap) conf = cap; // the program would skip a wider conf
             this.logOnce(`alert:move:${p.market}`, pfp("ALERT", { kind: "move_limited", market: p.market }));

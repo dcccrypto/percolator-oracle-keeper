@@ -146,7 +146,8 @@ export class PoolReader {
   /** quote-side reserve (whole quote tokens) of each leg whose vaults were read in the latest round */
   private quoteSide = new Map<string, number>();
   /** longest window any leg needs (ms); samples older than this (plus the one that covers the window start) are pruned */
-  constructor(private conn: PoolConn, private nowMs: () => number = Date.now, private keepMs = 60_000, /** getMultipleAccounts calls this reader may make per 10 s; unset = no limit */ private callsPer10s?: number) {}
+  constructor(private conn: PoolConn, private nowMs: () => number = Date.now, private keepMs = 60_000, /** getMultipleAccounts calls this reader may make per 10 s; unset = no limit */ private callsPer10s?: number,
+    /** how long a reading may stand in for the ones after it (at least the window itself); Infinity = until the next one, however long that takes */ private holdMs = 0) {}
 
   /** the calls of the last round are not paid off yet: a new round now would queue behind them */
   get resting(): boolean { return this.nowMs() < this.restUntilMs; }
@@ -239,15 +240,15 @@ export class PoolReader {
   /** the quote-side reserve read in the latest round (whole quote tokens), undefined when its vaults were not read */
   quoteReserve(l: PoolLeg): number | undefined { return this.quoteSide.get(legKey(l)); }
 
-  /** Time-weighted average over [last - twapSec, last] where `last` is the newest sample: each read holds until the next, but no longer than twapSec:
+  /** Time-weighted average over [last - twapSec, last] where `last` is the newest sample: each read holds until the next, but no longer than holdMs:
    * after a hole (a sleeping feed, an RPC outage) the last price from before it says nothing. Needs >= half the window covered. */
   twap(l: PoolLeg, twapSec: number): { price: number; timeSec: number; coverageSec: number } | Error {
     const arr = this.samples.get(legKey(l));
     if (!arr?.length) return new Error("no pool samples");
-    const last = arr[arr.length - 1]!.tMs, from = last - twapSec * 1000;
+    const last = arr[arr.length - 1]!.tMs, from = last - twapSec * 1000, hold = Math.max(twapSec * 1000, this.holdMs);
     let acc = 0, w = 0;
     for (let i = 0; i < arr.length - 1; i++) {
-      const a = Math.max(arr[i]!.tMs, from), b = Math.min(arr[i + 1]!.tMs, arr[i]!.tMs + twapSec * 1000);
+      const a = Math.max(arr[i]!.tMs, from), b = Math.min(arr[i + 1]!.tMs, arr[i]!.tMs + hold);
       if (b <= from) continue;
       acc += arr[i]!.price * (b - a); w += b - a;
     }
@@ -257,8 +258,10 @@ export class PoolReader {
 }
 
 /** the reader the service runs: at most `share` of what the free RPC allows (the pacer would otherwise queue the rest behind the tick) */
-export const budgetedPoolReader = (conn: PoolConn, share: number, nowMs?: () => number): PoolReader =>
-  new PoolReader(conn, nowMs, undefined, Math.max(1, Math.floor(FREE_DEVNET_LIMITS.getMultipleAccounts! * share)));
+export const budgetedPoolReader = (conn: PoolConn, share: number, nowMs?: () => number, holdMs?: number): PoolReader =>
+  new PoolReader(conn, nowMs, undefined, Math.max(1, Math.floor(FREE_DEVNET_LIMITS.getMultipleAccounts! * share)), holdMs);
+/** with user feeds a reading may bridge one late tick, not a hole; without them nothing changes for the feeds that were there before */
+export const holdMsFor = (cfg: { userFeeds?: unknown; tickMs: number }): number => (cfg.userFeeds ? 1.5 * cfg.tickMs : Infinity);
 
 export const poolSource: Fetcher<"pool"> = async (reqs, ctx) => {
   const out = new Map<string, RawQuote | Error>();

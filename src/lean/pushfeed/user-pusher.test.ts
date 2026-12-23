@@ -1,5 +1,5 @@
 /** What user feeds ask of the pusher: changing its markets while running, 200 of them in 8 concurrent Posts, and a lookup table that grows without stopping anyone. */
-import { limitMove, remember, type Seen } from "./value.ts";
+import { basePrice, limitMove, remember, type Seen } from "./value.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -183,14 +183,15 @@ test("move limit: a Post is held within maxMovePerMinBps per minute of the on-ch
     return { price: b.readBigUInt64LE(40), conf: b.readBigUInt64LE(48), logs: r.logs };
   };
   const up = await posted(limited(), 50_000_000n, 150n);
-  assert.equal(up.price, 55_000_000n); assert.ok(up.conf <= (up.price * 50n) / 10_000n);
+  assert.equal(up.price, 51_500_000n, "a full minute old, but one step is worth 18 s at most: 3 %"); assert.ok(up.conf <= (up.price * 50n) / 10_000n);
   assert.ok(up.logs.some((l) => l.startsWith("PFP ALERT kind=move_limited market=A")));
-  assert.equal((await posted(limited(), 200_000_000n, 150n)).price, 180_000_000n);
+  assert.equal((await posted(limited(), 200_000_000n, 150n)).price, 194_000_000n);
   assert.equal((await posted(limited(), 50_000_000n, 15n)).price, 50_500_000n, "pro rata");
+  assert.deepEqual([(await posted(limited(), 50_000_000n, 45n)).price, (await posted(limited(), 50_000_000n, 44n)).price], [51_500_000n, 51_466_666n], "the step stops growing at 45 slots");
   assert.equal((await posted(limited(), 50_000_000n, 0n)).price, 50_000_000n);
-  assert.equal((await posted(limited(), 50_000_000n, 1_500n)).price, 55_000_000n, "1,500 slots are still limited, and the time without a price is not saved up: 10 % in the first minute");
-  assert.equal((await posted(limited(), 10_000_000n, 1_501n)).price, 11_000_000n, "a long gap lifts nothing");
-  assert.equal((await posted(limited(), 10_000_000n, 9_000_000n, 9_000_001)).price, 11_000_000n, "nor do forty days");
+  assert.equal((await posted(limited(), 50_000_000n, 1_500n)).price, 51_500_000n, "1,500 slots are still limited, and the time without a price is not saved up");
+  assert.equal((await posted(limited(), 10_000_000n, 1_501n)).price, 10_300_000n, "a long gap lifts nothing");
+  assert.equal((await posted(limited(), 10_000_000n, 9_000_000n, 9_000_001)).price, 10_300_000n, "nor do forty days");
   assert.equal((await posted(limited(), 0n, 5_000n)).price, 100_100_000n, "never published");
   assert.equal((await posted(mk("A"), 50_000_000n, 0n)).price, 100_100_000n);
 });
@@ -201,54 +202,57 @@ test("move limit: a held price's conf is cut to the set's confCapBps of the post
   await r.pusher.init(); assert.equal((await r.pusher.tick()).sent, 1);
   const b = Buffer.from(VersionedTransaction.deserialize(r.sent[0]!).message.compiledInstructions[0]!.data);
   const capBps = parseSet(Buffer.from(r.accounts.get(SET.toBase58())!.data)).params.confCapBps;
-  assert.equal(b.readBigUInt64LE(40), 1_100_000n);
-  assert.equal(b.readBigUInt64LE(48), (1_100_000n * capBps) / 10_000n, "the sources' half spread (100,000 units) is far wider than the cap");
+  assert.equal(b.readBigUInt64LE(40), 1_030_000n);
+  assert.equal(b.readBigUInt64LE(48), (1_030_000n * capBps) / 10_000n, "the sources' half spread (100,000 units) is far wider than the cap");
 });
 
+const at = (price: bigint, slot: bigint): Seen => ({ price, publishSlot: slot - 5n, slot });
+/** `price` held against the on-chain price `last` read now, after the readings `seen` */
+const held = (price: bigint, last: { price: bigint; publishSlot: bigint }, now: bigint, bps: number, seen: readonly Seen[] = []) => limitMove(price, [...seen, { ...last, slot: now }], now, bps);
 test("move limit: never more than the limit from any price of the last minute, however old the oldest post in the aggregate is", () => {
   const feed = (price: bigint, publishSlot: bigint) => ({ price, publishSlot });
   let seen: Seen[] = [];
   seen = remember(seen, feed(100_000n, 1_000n), 1_010n);
   seen = remember(seen, feed(108_000n, 1_010n), 1_100n); // up 8 % already; its oldest post is 90 slots old
-  assert.equal(limitMove(300_000n, feed(108_000n, 1_010n), 1_100n, 1_000), 114_480n); // pro rata alone: 14.5 % within the minute
-  assert.equal(limitMove(300_000n, feed(108_000n, 1_010n), 1_100n, 1_000, seen), 110_000n);
-  assert.equal(limitMove(1n, feed(108_000n, 1_010n), 1_100n, 1_000, seen), 101_520n); // down: pro rata is the tighter one here
-  assert.equal(limitMove(1n, feed(100_000n, 1_000n), 1_149n, 1_000, [{ price: 108_000n, slot: 1_100n }, { price: 100_000n, slot: 1_149n }]), 97_200n); // 10 % under the 108,000 seen in this minute
-  assert.equal(limitMove(109_000n, feed(108_000n, 1_010n), 1_100n, 1_000, seen), 109_000n); // inside both: untouched
-  assert.equal(limitMove(300_000n, feed(100_000n, 1_000n), 2_500n, 1_000), 110_000n); // ten minutes without a price are worth one minute, also with no reading remembered
+  assert.equal(held(300_000n, feed(108_000n, 1_010n), 1_100n, 1_000), 111_240n); // pro rata alone: 11.2 % within the minute
+  assert.equal(held(300_000n, feed(108_000n, 1_010n), 1_100n, 1_000, seen), 110_000n);
+  assert.equal(held(1n, feed(108_000n, 1_010n), 1_100n, 1_000, seen), 104_760n); // down: pro rata is the tighter one here
+  assert.equal(held(1n, feed(100_000n, 1_000n), 1_149n, 1_000, [{ ...at(108_000n, 1_100n), publishSlot: 990n }]), 97_200n); // 10 % under the 108,000 seen in this minute; pro rata alone gives 97,000
+  assert.equal(held(109_000n, feed(108_000n, 1_010n), 1_100n, 1_000, seen), 109_000n); // inside both: untouched
+  assert.equal(held(300_000n, feed(100_000n, 1_000n), 2_500n, 1_000), 103_000n); // ten minutes without a price are worth one step, also with no reading remembered
 });
 test("move limit: the minute covers one reading from before it, and no gap clears it", () => {
-  const at = (seen: Seen[], price: bigint, slot: bigint, publishSlot = slot - 5n) => remember(seen, { price, publishSlot }, slot);
-  let seen = at(at(at([], 1n, 1_000n), 2n, 1_100n), 3n, 1_200n);
+  const add = (seen: Seen[], price: bigint, slot: bigint, publishSlot = slot - 5n) => remember(seen, { price, publishSlot }, slot);
+  let seen = add(add(add([], 1n, 1_000n), 2n, 1_100n), 3n, 1_200n);
   assert.deepEqual(seen.map((x) => x.price), [1n, 2n, 3n]); // 1_100 is only 100 slots old: 1_000 still covers the start of the minute
-  seen = at(seen, 4n, 1_250n);
+  seen = add(seen, 4n, 1_250n);
   assert.deepEqual(seen.map((x) => x.price), [2n, 3n, 4n]);
-  assert.deepEqual(at(seen, 4n, 1_250n), seen); // the same slot twice: one reading
-  assert.deepEqual(at(seen, 4n, 9_000_000n, 1_250n), [{ price: 4n, slot: 1_250n }, { price: 4n, slot: 9_000_000n }]);
-  assert.deepEqual(at([], 0n, 1_000n), []); // no price yet
+  assert.deepEqual(add(seen, 4n, 1_250n), seen); // the same slot twice: one reading
+  assert.deepEqual(add(seen, 4n, 9_000_000n, 1_250n), [at(4n, 1_250n), { ...at(4n, 9_000_000n), publishSlot: 1_250n }]);
+  assert.deepEqual(remember([], undefined, 1_000n), []); // no price yet
 });
 
 test("move limit: a price of a few units still moves, one unit at a time, both ways; the minute still bounds it", () => {
   const last = (price: bigint) => ({ price, publishSlot: 1_000n });
-  assert.equal(limitMove(10_000n, last(50n), 1_015n, 1_000), 51n);
-  assert.equal(limitMove(1n, last(50n), 1_015n, 1_000), 49n);
-  assert.equal(limitMove(10_000n, last(50n), 1_000n, 1_000), 50n); // no time passed
-  assert.equal(limitMove(10_000n, last(5n), 1_150n, 1_000, [{ price: 5n, slot: 1_100n }]), 6n);
-  assert.equal(limitMove(10_000n, last(55n), 1_015n, 1_000, [{ price: 50n, slot: 1_000n }]), 55n); // 10 % of 50 used up in this minute
+  assert.equal(held(10_000n, last(50n), 1_015n, 1_000), 51n);
+  assert.equal(held(1n, last(50n), 1_015n, 1_000), 49n);
+  assert.equal(held(10_000n, last(50n), 1_000n, 1_000), 50n); // no time passed
+  assert.equal(held(10_000n, last(5n), 1_150n, 1_000, [at(5n, 1_100n)]), 6n);
+  assert.equal(held(10_000n, last(55n), 1_015n, 1_000, [at(50n, 1_000n)]), 55n); // 10 % of 50 used up in this minute
   // from 5 units back to 10,000: no freeze
   let price = 5n, slot = 1_000n, seen: Seen[] = [];
-  for (let i = 0; i < 2_000 && price < 10_000n; i++) { const from = slot; slot += 20n; seen = remember(seen, { price, publishSlot: from }, slot); price = limitMove(10_000n, { price, publishSlot: from }, slot, 1_000, seen); }
+  for (let i = 0; i < 2_000 && price < 10_000n; i++) { const from = slot; slot += 20n; seen = remember(seen, { price, publishSlot: from }, slot); price = held(10_000n, { price, publishSlot: from }, slot, 1_000, seen); }
   assert.equal(price, 10_000n);
 });
 
-test("one source held off for ten minutes, then a pump: the feed still moves 10 % in the first minute", async () => {
+test("one source held off for ten minutes, then a pump: the feed still moves 3 % in the first step", async () => {
   const lp = loadPolicy({ ...mk("A").policy, maxMovePerMinBps: 1_000 }), r = rig([lp]); r.state.slot = 5_000;
   r.accounts.set(lp.policy.feed, feedAccount({ policyHash: lp.hash, price: 33_000_000n, publishSlot: 4_999n }));
   await r.pusher.init(); await r.pusher.tick(); const before = r.sent.length;
   r.state.slot = 7_000; r.now.ms += 800_000; // 2,000 slots with no aggregation; the sources now say ~100
   await r.pusher.tick();
   assert.equal(r.sent.length, before + 1);
-  assert.equal(Buffer.from(VersionedTransaction.deserialize(r.sent.at(-1)!).message.compiledInstructions[0]!.data).readBigUInt64LE(40), 36_300_000n);
+  assert.equal(Buffer.from(VersionedTransaction.deserialize(r.sent.at(-1)!).message.compiledInstructions[0]!.data).readBigUInt64LE(40), 33_990_000n);
 });
 
 test("move limit: the minute belongs to the feed, so a changed market name does not lose it", async () => {
@@ -256,8 +260,8 @@ test("move limit: the minute belongs to the feed, so a changed market name does 
   const set = (price: bigint, publishSlot: bigint) => r.accounts.set(lp.policy.feed, feedAccount({ policyHash: lp.hash, price, publishSlot }));
   await r.pusher.init(); r.state.slot = 5_000; set(50_000_000n, 4_990n); await r.pusher.tick();
   r.pusher.setPolicies([{ ...lp, policy: { ...lp.policy, market: "A.renamed" } }]);
-  r.state.slot = 5_050; r.now.ms += 20_000; set(54_000_000n, 4_950n); await r.pusher.tick();
-  assert.equal(Buffer.from(VersionedTransaction.deserialize(r.sent.at(-1)!).message.compiledInstructions[0]!.data).readBigUInt64LE(40), 55_000_000n, "10 % over the 50 seen 50 slots ago; pro rata alone gives 57.6");
+  r.state.slot = 5_050; r.now.ms += 20_000; set(54_000_000n, 4_995n); await r.pusher.tick();
+  assert.equal(Buffer.from(VersionedTransaction.deserialize(r.sent.at(-1)!).message.compiledInstructions[0]!.data).readBigUInt64LE(40), 55_000_000n, "10 % over the 50 seen 50 slots ago; pro rata alone gives 55.62");
 });
 
 test("after a failed send no further batch of the tick starts", async () => {
@@ -266,4 +270,46 @@ test("after a failed send no further batch of the tick starts", async () => {
   (r.conn as { sendRawTransaction: unknown }).sendRawTransaction = async () => { tries++; throw new Error("blockhash not found"); };
   const t = await r.pusher.tick();
   assert.equal(t.batches.length, SEND_CONCURRENCY); assert.equal(tries, SEND_CONCURRENCY); assert.equal(t.sent, 0);
+});
+
+const priceOf = (raw: Buffer) => Buffer.from(VersionedTransaction.deserialize(raw).message.compiledInstructions[0]!.data).readBigUInt64LE(40);
+/** a feed as SetPause leaves it: price and publishSlot 0, the stored posts and the count of aggregations as they were */
+const afterPause = (hash: Buffer, posts: bigint[], aggCount = 9n, lastAggSlot = 4_000n) => {
+  const a = feedAccount({ policyHash: hash }); a.data.writeBigUInt64LE(lastAggSlot, 104); a.data.writeBigUInt64LE(aggCount, 112);
+  posts.forEach((p, i) => { a.data.writeBigUInt64LE(p, 120 + 40 * i); a.data.writeBigUInt64LE(lastAggSlot, 120 + 40 * i + 24); }); return a;
+};
+test("move limit: a pause clears the price but not the limit, also for a pusher that starts after it; only a feed that never had a price is free", async () => {
+  const lp = loadPolicy({ ...mk("A").policy, maxMovePerMinBps: 1_000 });
+  const first = async (posts: bigint[], aggCount?: bigint) => { const r = rig([lp]); r.state.slot = 5_000; r.accounts.set(lp.policy.feed, afterPause(lp.hash, posts, aggCount)); await r.pusher.init(); await r.pusher.tick(); return priceOf(r.sent[0]!); };
+  assert.equal(await first([33_000_000n, 33_100_000n, 32_900_000n]), 33_990_000n, "the median of the posts it left");
+  assert.equal(await first([300_000_000n, 299_000_000n, 1n]), 290_030_000n, "one key alone does not set it");
+  assert.equal(await first([0n, 33_000_000n]), 33_990_000n, "a key that never posted has no say");
+  assert.equal(await first([33_000_000n], 0n), 100_100_000n, "one post and no quorum yet: a first price");
+  const f = { price: 5n, publishSlot: 7n, lastAggSlot: 9n, aggCount: 1n, posts: [{ price: 8n }] };
+  assert.deepEqual(basePrice(f), { price: 5n, publishSlot: 7n });
+  assert.deepEqual(basePrice({ ...f, price: 1n }), { price: 1n, publishSlot: 7n }, "one unit is a price");
+  assert.deepEqual(basePrice({ ...f, price: 0n }), { price: 8n, publishSlot: 9n });
+});
+test("move limit: one read from before the first price does not wipe the minute", async () => {
+  const lp = loadPolicy({ ...mk("A").policy, maxMovePerMinBps: 1_000 }), r = rig([lp]); r.state.slot = 5_000;
+  r.accounts.set(lp.policy.feed, feedAccount({ policyHash: lp.hash, price: 33_000_000n, publishSlot: 4_999n })); await r.pusher.init(); await r.pusher.tick();
+  r.accounts.set(lp.policy.feed, feedAccount({ policyHash: lp.hash })); r.state.slot = 5_100; r.now.ms += 40_000; await r.pusher.tick();
+  assert.ok(priceOf(r.sent.at(-1)!) <= 36_300_000n, String(priceOf(r.sent.at(-1)!)));
+});
+test("move limit: a node that lags neither erases newer readings nor sets the price back; one far off in slots is not believed for long", () => {
+  const seen = [at(130n, 1_000n), at(115n, 1_100n), at(100n, 1_200n)].reduce<Seen[]>((l, x) => remember(l, x, x.slot), []);
+  const lagging = remember(seen, { price: 130n, publishSlot: 995n }, 1_050n);
+  assert.deepEqual(lagging.map((x) => x.slot), [1_050n, 1_100n, 1_200n]);
+  assert.equal(limitMove(100n, lagging, 1_055n, 10_000), 100n, "the newest reading still sets the pace");
+  // a slot named too high by one answer: the readings after it are newer by their publishSlot
+  const wrong = remember([at(100n, 1_000n), { price: 100n, publishSlot: 1_005n, slot: 1_400n }], { price: 106n, publishSlot: 1_020n }, 1_030n);
+  assert.equal(limitMove(200n, wrong, 1_030n, 1_000), 107n); assert.equal(limitMove(106n, wrong, 1_030n, 1_000), 106n);
+  assert.deepEqual(remember([at(100n, 1_000n), at(100n, 9_000_000n)], { price: 7n, publishSlot: 1_005n }, 1_010n).map((x) => x.slot), [1_010n]);
+  assert.deepEqual(remember([at(100n, 1_000n)], { price: 7n, publishSlot: 245n }, 250n).map((x) => x.slot), [250n, 1_000n], "750 slots behind: still a lagging node");
+  assert.deepEqual(remember([at(100n, 1_000n)], { price: 7n, publishSlot: 244n }, 249n).map((x) => x.slot), [249n], "751: one of the two was wrong, the new one counts");
+});
+test("move limit: when others moved the feed further than the limit within the minute, this pusher holds the price where it is", () => {
+  const seen = [at(100_000n, 1_000n), at(130_000n, 1_100n)];
+  for (const want of [1n, 112_000n, 125_000n, 900_000n]) assert.equal(limitMove(want, seen, 1_110n, 1_000), 130_000n);
+  assert.equal(limitMove(112_000n, [at(130_000n, 1_100n)], 1_110n, 1_000), 128_700n, "without the older reading: pro rata down");
 });
