@@ -13,6 +13,7 @@
  *   LEAN_RC_FILE (RiskController v8 markets: {"program","markets":[{"name","cfg"}]}; LEAN_ROLE=rc runs only that loop; LEAN_RC_CRANK_MS, LEAN_RC_SYNC_MS, LEAN_RC_POLL_MS),
  *   LEAN_RELAY_FILE (FeedRelay mode-1 markets: {"program","markets":[{"name","symbol","cfg","market"}]}; LEAN_RELAY_POLL_MS, LEAN_RELAY_FUND_MS, LEAN_RELAY_TARGETS_FILE = mock prices of the relay markets, default LEAN_TARGETS_FILE)
  *   LEAN_HEALTH_FILE (absolute path, JSON snapshot every LEAN_HEALTH_MS = 5000)
+ *   LEAN_EARN=1 (role relay | all; needs LEAN_STACK_MANIFEST): EarnTranche claims after an outside settle; LEAN_EARN_* in src/lean/earn.ts
  *   LEAN_INFLIGHT_FILE (live only, REQUIRED when live unless LEAN_HEALTH_FILE is set; default <health file>.inflight.json): restart journal of signed liquidations whose outcome is unknown
  * MAINNET (docs/lean-keeper-mainnet.md): LEAN_CLUSTER=mainnet-beta explicit + CONFIRM_MAINNET=yes for any run; signs only with --live (default DRY; LEAN_LIVE=1 is ignored on mainnet); the manifest must carry the
  * mainnet genesis hash and no UNSET value; price source pyth with a Hermes credential (HERMES_KEY_FILE / PYTH_KEY); key files 0600; fee-payer balance alarm
@@ -58,7 +59,8 @@ async function main() {
   if (cfg0.cluster === "mainnet") mainnetUrls = [process.env.LEAN_RPC_URL ?? "", ...(process.env.LEAN_RPC_FALLBACKS ?? "").split(",").map((u) => u.trim())].filter((u) => u && u !== "off" && u !== "none");
   assertMainnetRun(cfg0.cluster, process.env, live);
   const check = assertManifestForCluster(cfg0.cluster, manifest, "LEAN_MANIFEST");
-  if (process.env.LEAN_STACK_MANIFEST?.trim()) assertManifestForCluster(cfg0.cluster, JSON.parse(fs.readFileSync(process.env.LEAN_STACK_MANIFEST.trim(), "utf8")), "LEAN_STACK_MANIFEST");
+  const stack = process.env.LEAN_STACK_MANIFEST?.trim() ? JSON.parse(fs.readFileSync(process.env.LEAN_STACK_MANIFEST.trim(), "utf8")) : undefined;
+  if (stack !== undefined) assertManifestForCluster(cfg0.cluster, stack, "LEAN_STACK_MANIFEST");
   assertMainnetPriceSetup(cfg0.cluster, process.env);
   const env = withHermesKey(process.env, cfg0.cluster, log); // HERMES_KEY_FILE -> PYTH_KEY for the Hermes client (never logged)
   const cfg = loadLeanConfig(manifest, env);
@@ -72,7 +74,7 @@ async function main() {
   // restart journal of unsettled liquidations (one per role process): a LIVE keeper without one is refused here, after the cluster/key guards and before
   // anything is signed (council r3 F2): after a crash it would forget a signed, possibly landing transaction and sign the leg again
   const inflightFile = inflightJournalFile(env, live);
-  const keeper = new LeanKeeper({ cfg, conn, payer, ...(feedKey ? { feedKey } : {}), live, env, log, ...(inflightFile && live ? { inflightFile } : {}),
+  const keeper = new LeanKeeper({ cfg, conn, payer, ...(feedKey ? { feedKey } : {}), live, env, log, stack, ...(inflightFile && live ? { inflightFile } : {}),
     ...(env.LEAN_TARGETS_FILE ? { targetsFile: env.LEAN_TARGETS_FILE } : {}),
     ...(cfg.cluster === "local" && cfg.priceSource === "mock" ? { localAdminRpc: env.LEAN_LOCAL_ADMIN_RPC ?? need("LEAN_RPC_URL") } : {}) });
   await retryTransient(() => keeper.init(), { log, what: "keeper init" });

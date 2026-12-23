@@ -21,6 +21,7 @@ import type { LeanKeeperConfig, LeanMarketCfg } from "./config.js";
 import { LeanLiquidator, type LeanHealthCode } from "./liquidation.js";
 import { RelayCranker } from "./relay.js";
 import { RiskControllerKeeper } from "./rc.js";
+import { earnFromEnv, type EarnKeeper } from "./earn.js";
 import { registerCompanionPrograms } from "./tx.js";
 import { adapterHeartbeatFraction, ensureSpotPairs, pythShardFor } from "./cadence.js";
 import { MockFeedHook, targetPriceE6, targetsFileSource } from "./mock-feed.js";
@@ -41,6 +42,8 @@ export interface LeanKeeperDeps {
   /** restart journal of unsettled liquidations (LeanLiquidatorOptions.inflightFile) */
   inflightFile?: string;
   env?: Readonly<Record<string, string | undefined>>;
+  /** the public stack manifest (LEAN_STACK_MANIFEST): the Earn job reads its program and quote mint */
+  stack?: unknown;
   log?: (line: string) => void;
   now?: () => number;
   /** test seam */
@@ -61,6 +64,8 @@ export class LeanKeeper {
   readonly relay: RelayCranker | null = null;
   /** RiskController v8 permissionless cranks (crank, drain, syncRec); null without manifest.riskController */
   readonly rc: RiskControllerKeeper | null = null;
+  /** EarnTranche claims after an outside settle (lean/earn.ts); null unless LEAN_EARN=1 and role = relay | all (one instance per service) */
+  readonly earn: EarnKeeper | null = null;
   /** fee-payer low-balance alarm; null when no threshold applies (devnet / local default) or the keeper is dry (a dry run signs nothing, its payer may be empty) */
   readonly balance: PayerBalanceWatch | null = null;
   readonly priceLoops: { symbol: string; keeper: Pick<QuoteKeeper, "run" | "health" | "stats" | "tick"> }[] = [];
@@ -87,6 +92,10 @@ export class LeanKeeper {
       (this as { rc: RiskControllerKeeper | null }).rc = new RiskControllerKeeper({ conn: d.conn, payer: d.payer, program: d.cfg.rc.program, markets: d.cfg.rc.markets, live: d.live, log: this.log, now: this.now,
         concurrency: envNum(env, "LEAN_RC_CONCURRENCY", 8, 1, 32), cfgTtlMs: envNum(env, "LEAN_RC_CFG_TTL_MS", 300_000, 0, 86_400_000),
         crankEveryMs: envNum(env, "LEAN_RC_CRANK_MS", 30_000, 1_000, 3_600_000), syncEveryMs: envNum(env, "LEAN_RC_SYNC_MS", 120_000, 5_000, 86_400_000), pollMs: envNum(env, "LEAN_RC_POLL_MS", 10_000, 500, 600_000) });
+    }
+    if (d.cfg.role === "relay" || d.cfg.role === "all") {
+      (this as { earn: EarnKeeper | null }).earn = earnFromEnv({ env: d.env ?? {}, stack: d.stack, conn: d.conn, payer: d.payer, live: d.live, log: this.log, now: this.now, spendOk: () => this.balance?.level !== "critical" });
+      if (this.earn) registerCompanionPrograms({ earnTranche: this.earn.program });
     }
     if (d.cfg.relay && d.cfg.role !== "crank" && d.cfg.role !== "rc") { // all | price | relay
       const env = d.env ?? {};
@@ -197,12 +206,13 @@ export class LeanKeeper {
       ...(this.d.cfg.role === "price" || this.d.cfg.role === "rc" ? [] : [guarded("crank", () => this.liquidator.run(signal, onTick))]),
       ...(this.relay ? [guarded("relay", () => this.relay!.run(signal, onTick))] : []),
       ...(this.rc ? [guarded("rc", () => this.rc!.run(signal, onTick))] : []),
+      ...(this.earn ? [guarded("earn", () => this.earn!.run(signal, onTick))] : []),
       ...(this.balance ? [guarded("balance", () => this.balance!.run(signal))] : []),
     ]);
   }
 
   /** Aggregate health JSON (no secrets). `code` = the worst of the loops. */
-  health(): { code: LeanHealthCode; name: string; cluster: string; live: boolean; uptimeSec: number; markets: Record<string, unknown>; crank: unknown; relay: unknown; rc: unknown; payerBalance: unknown; reasons: string[] } {
+  health(): { code: LeanHealthCode; name: string; cluster: string; live: boolean; uptimeSec: number; markets: Record<string, unknown>; crank: unknown; relay: unknown; rc: unknown; earn: unknown; payerBalance: unknown; reasons: string[] } {
     const parts: { code: number; reasons: string[] }[] = [];
     const reasons: string[] = [];
     let code: LeanHealthCode = 0;
@@ -230,6 +240,13 @@ export class LeanKeeper {
       reasons.push(...rh.reasons); parts.push({ code: rh.code, reasons: rh.reasons });
       rcHealth = { ...this.rc.stats, health: rh };
     }
+    let earnHealth: unknown = null;
+    if (this.earn) {
+      const eh = this.earn.health();
+      if (eh.code > code) code = eh.code;
+      reasons.push(...eh.reasons); parts.push({ code: eh.code, reasons: eh.reasons });
+      earnHealth = { ...this.earn.stats, health: eh };
+    }
     let balanceHealth: unknown = null;
     if (this.balance) {
       const bh = this.balance.health();
@@ -240,7 +257,7 @@ export class LeanKeeper {
     // reasons[0] is what the monitor prints next to the code: the component with the worst code goes first (a held slice must not be the stated reason of a "down")
     const ordered = [...reasons.filter((r) => r.includes("price loop code")), ...parts.slice().sort((a, b) => b.code - a.code).flatMap((x) => x.reasons)];
     reasons.length = 0; reasons.push(...ordered);
-    return { code, name: this.d.cfg.name, cluster: this.d.cfg.cluster, live: this.d.live, uptimeSec: this.startedMs ? Math.round((this.now() - this.startedMs) / 1000) : 0, markets, crank: { ...this.liquidator.stats, health: ch }, relay: relayHealth, rc: rcHealth, payerBalance: balanceHealth, reasons };
+    return { code, name: this.d.cfg.name, cluster: this.d.cfg.cluster, live: this.d.live, uptimeSec: this.startedMs ? Math.round((this.now() - this.startedMs) / 1000) : 0, markets, crank: { ...this.liquidator.stats, health: ch }, relay: relayHealth, rc: rcHealth, earn: earnHealth, payerBalance: balanceHealth, reasons };
   }
 }
 
