@@ -152,6 +152,8 @@ const SCAN_WAIT_MS = 1_000, SCAN_RETRY_MS = 5_000, SCAN_SLOW_MS = 20_000;
 const PROBE_AFTER = 3;
 /** portfolio-v1: at most this many extra refreshes per tick for victims an unpaid gain keeps healthy, and one per losing leg in this many slots (a refreshed leg has nothing left to pay until the price moves) */
 const SETTLE_MAX = 4, SETTLE_AGAIN_SLOTS = 25n;
+/** `first`: markets of other legs of the same portfolio to refresh before it, in this order, in the same transaction */
+type SettleRefresh = PlannedRefresh & { first?: string[] };
 /** failed-sends alarm: at least FAIL_MIN liquidations failed on chain in the last FAIL_WINDOW_MS and they are at least FAIL_RATE of those settled in it */
 const FAIL_WINDOW_MS = 600_000, FAIL_MIN = 6, FAIL_RATE = 0.4;
 /**
@@ -689,14 +691,14 @@ export class LeanLiquidator {
     for (const k of [...this.refused.keys()]) if (!live.has(k)) this.refused.delete(k);
     this.hot = queued || fresh > 0;
     // ---- refreshes: never a portfolio whose state we are changing
-    const refKey = (e: LegEval) => `ref:${e.portfolio}:${e.legIndex}`, byMkt = new Map<string, PlannedRefresh[]>(), refs: Job[] = [];
+    const refKey = (e: LegEval) => `ref:${e.portfolio}:${e.legIndex}`, byMkt = new Map<string, SettleRefresh[]>(), refs: Job[] = [];
     const cand = evals.filter((e) => !hold.has(e.portfolio) && !used.has(e.portfolio) && !flying.has(refKey(e)) && !this.asking.has(refKey(e)) && !this.blocked(refKey(e)));
     const planned = planTick(cand, s.markets, { ...this.policy, maxLiquidationsPerTick: 0 }).refreshes;
-    for (const r of [...planned, ...this.settleLosers(s, evals, cand, planned)]) (byMkt.get(r.eval.market) ?? byMkt.set(r.eval.market, []).get(r.eval.market)!).push(r);
+    for (const r of [...planned, ...this.settleLosers(s, evals, cand, planned, (k) => pend.has(k))]) (byMkt.get(r.eval.market) ?? byMkt.set(r.eval.market, []).get(r.eval.market)!).push(r);
     for (const [mk, L] of byMkt) {
-      // a leg whose refresh failed before goes alone, so it cannot take a batch down with it
-      const good = L.filter((r) => !this.backoff.has(refKey(r.eval))), n = this.o.refreshBatch ?? 4, batches = L.filter((r) => this.backoff.has(refKey(r.eval))).map((r) => [r]); for (let i = 0; i < good.length; i += n) batches.push(good.slice(i, i + n));
-      for (const b of batches) refs.push({ kind: "ref", ixs: b.map((r) => refreshLeg(P, { dex, market: new PublicKey(mk), portfolio: new PublicKey(r.eval.portfolio) })), keys: b.map((r) => refKey(r.eval)), mode: null, market: mk, victim: null, liqPfl: null, side: null, qty: null, needs: s.slot,
+      // a leg whose refresh failed before goes alone, so it cannot take a batch down with it; so does one that needs other legs of its portfolio refreshed first
+      const alone = (r: SettleRefresh) => this.backoff.has(refKey(r.eval)) || !!r.first?.length, good = L.filter((r) => !alone(r)), n = this.o.refreshBatch ?? 4, batches = L.filter(alone).map((r) => [r]); for (let i = 0; i < good.length; i += n) batches.push(good.slice(i, i + n));
+      for (const b of batches) refs.push({ kind: "ref", ixs: b.flatMap((r) => [...(r.first ?? []), mk].map((k) => refreshLeg(P, { dex, market: new PublicKey(k), portfolio: new PublicKey(r.eval.portfolio) }))), keys: b.map((r) => refKey(r.eval)), mode: null, market: mk, victim: null, liqPfl: null, side: null, qty: null, needs: s.slot,
         plan: `${this.sym(mk)} ${b.map((r) => `${short(r.eval.portfolio)} ${sideName(r.eval.side)} loss $${U(r.loss)} [${r.trigger}] last refreshed ${BigInt(s.slot) - r.eval.lastRefreshSlot} slots ago`).join("; ")}` });
     }
     return { liqs, refs };
@@ -706,22 +708,31 @@ export class LeanLiquidator {
    * portfolio-v1: the losing legs to refresh for victims that Liquidate refuses 116 only because their equity counts an unpaid gain. What the losers of that gain's market pay either becomes
    * the victim's capital (it is healthy for good) or does not cover them: then they are bankrupt, Mode 0 is planned for them like for any other leg, and it winds the market down once its
    * buffer is empty, which ends the credit. Nothing waits for this and it comes on top of the ordinary refreshes; the largest losses first, as many as the gain needs, at most SETTLE_MAX.
+   * There is no smallest loss: a winner is paid only when the market has taken in all booked gains, so a few unpaid dust losers hold back a large gain. The limits per tick and per leg bound the fees.
    */
-  private settleLosers(s: Snapshot, evals: readonly LegEval[], cand: readonly LegEval[], planned: readonly PlannedRefresh[]): PlannedRefresh[] {
-    const need = new Map<string, bigint>(), out: PlannedRefresh[] = [];
+  private settleLosers(s: Snapshot, evals: readonly LegEval[], cand: readonly LegEval[], planned: readonly PlannedRefresh[], open: (pfl: string) => boolean): SettleRefresh[] {
+    const need = new Map<string, bigint>(), out: SettleRefresh[] = [], counted = new Set<string>(), pfl = new Map(s.pfls.map((p) => [p.key, p]));
     for (const e of evals) {
       const h = e.liq.port; if (!h || e.liq.err !== "positionHealthy" || e.blocked || this.policy.exclude.has(e.portfolio)) continue;
       const credit = h.gains.reduce((a, g) => a + g.posPnl, 0n); if (credit === 0n || h.eq - credit >= h.mm) continue; // healthy without any unpaid gain
-      for (const g of h.gains) { const m = s.markets.get(g.market)!; need.set(g.market, m.insFronted + (m.totalPosPnl > m.realizedPool ? m.totalPosPnl - m.realizedPool : 0n)); }
+      for (const g of h.gains) {
+        // what the market must take in before a winner is paid: all booked gains, and the part of this victim's gain that no refresh has booked yet
+        const m = s.markets.get(g.market)!, slot = `${e.portfolio}:${g.legIndex}`, booked = pfl.get(e.portfolio)?.legs.find((l) => l.index === g.legIndex)?.posPnl ?? 0n;
+        if (!need.has(g.market)) need.set(g.market, m.insFronted + m.totalPosPnl - m.realizedPool);
+        if (!counted.has(slot)) { counted.add(slot); if (g.posPnl > booked) need.set(g.market, need.get(g.market)! + g.posPnl - booked); }
+      }
       this.sayOnce(`unpaid:${legKey(e)}`, `${this.sym(e.market)} ${sideName(e.side)} of ${e.portfolio} is healthy only with unpaid gains ($${U(credit)} on ${h.gains.map((g) => `${this.sym(g.market)}${this.targetSet.has(g.market) ? "" : " (not served here)"}`).join(", ")}; portfolio eq $${U(h.eq)} vs MM $${U(h.mm)}): Liquidate would fail 116, the losers there are settled first`, 600_000, h.gains.map((g) => g.market).join());
     }
     for (const r of planned) if (need.has(r.eval.market)) need.set(r.eval.market, need.get(r.eval.market)! - r.loss);
     const has = new Set(planned.map((r) => `${r.eval.portfolio}:${r.eval.legIndex}`));
-    const losers = need.size ? cand.filter((e) => need.has(e.market) && e.pnl < 0n && e.refreshOk && !has.has(`${e.portfolio}:${e.legIndex}`) && !this.policy.exclude.has(e.portfolio) && BigInt(s.slot) - e.lastRefreshSlot >= SETTLE_AGAIN_SLOTS) : [];
+    // a loser may be able to pay only after its own winning legs are refreshed (its cash is a gain that is there to take): then they go first, in the same transaction.
+    // Our own takeover portfolio pays what it owes like anybody else, unless a transaction of ours into it is open
+    const first = (e: LegEval) => (e.refreshOk ? [] : e.liq.err === "positionHealthy" && !e.blocked && e.siblings.every((x) => x.kind === "refresh") ? e.siblings.map((x) => x.market) : null);
+    const losers = need.size ? cand.filter((e) => need.has(e.market) && e.pnl < 0n && !has.has(`${e.portfolio}:${e.legIndex}`) && !(this.policy.exclude.has(e.portfolio) && open(e.portfolio)) && BigInt(s.slot) - e.lastRefreshSlot >= SETTLE_AGAIN_SLOTS && first(e) !== null) : [];
     for (const e of losers.sort((a, b) => Number(a.pnl > b.pnl) - Number(a.pnl < b.pnl))) {
       if (out.length >= SETTLE_MAX) break;
       const left = need.get(e.market)!; if (left <= 0n) continue;
-      need.set(e.market, left + e.pnl); out.push({ eval: e, trigger: "repay", loss: -e.pnl });
+      need.set(e.market, left + e.pnl); out.push({ eval: e, trigger: "repay", loss: -e.pnl, first: first(e)! });
     }
     return out;
   }

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SIDE, STATUS, flat, mkMarket, mkState, move, openLeg, resetKeys, shavedVictim, taker, type MktState, type State } from "./chain.js";
 import { World, type Rev, type WorldOpt } from "./world.js";
-import { cloneMkt, clonePfl, simSettleLeg, unsettledPnl } from "../vendor/percolator-cli/lean/index.js";
+import { cloneMkt, clonePfl, evaluatePortfolio, simSettleLeg, unsettledPnl } from "../vendor/percolator-cli/lean/index.js";
 import { LeanLiquidator } from "../liquidation.js";
 import { txDefaults } from "../tx.js";
 import { laneOf } from "../keepalive-fetch.js";
@@ -14,9 +14,9 @@ const net = { latency: () => 40, land: () => 2 };
 const run = (s: State, ms: number, o: Partial<WorldOpt> = {}) => { const p = taker(4_000_000_000_000n); s.p.set(p.key, p); return new World({ rev, st: s, takers: [p.key], net, ...o }).run(ms); };
 const liqs = (w: World) => w.served.map((x) => [x.victim, x.market, x.mode]);
 const Q = 1_000_000n;
-/** A falls 9 % (the victim is long: under water there) and B falls 9 % (it is short: a gain). B's pool and insurance are empty and others are owed too, so the gain is not paid. */
-function hedged(o: { loserCapital?: bigint; loserQty?: bigint; buffer?: bigint } = {}) {
-  resetKeys(); const none = { realizedPool: 0n, insurance: 0n, insFronted: 0n, maxFrontBps: 0n, totalPosPnl: 50_000_000_000_000n };
+/** A falls 9 % (the victim is long: under water there) and B falls 9 % (it is short: a gain). B's pool and insurance are empty and others are owed too (`owed`), so the gain is not paid. */
+function hedged(o: { loserCapital?: bigint; loserQty?: bigint; buffer?: bigint; owed?: bigint } = {}) {
+  resetKeys(); const none = { realizedPool: 0n, insurance: 0n, insFronted: 0n, maxFrontBps: 0n, totalPosPnl: o.owed ?? 50_000_000_000_000n };
   const A = mkMarket(0), B = mkMarket(1, { ...none, buffer: o.buffer ?? 0n }), s = mkState([A, B]);
   const v = flat(1n << 50n); openLeg(s, v, A, SIDE.LONG, Q); openLeg(s, v, B, SIDE.SHORT, Q); s.p.set(v.key, v);
   const l = flat(o.loserCapital ?? 1n << 50n); openLeg(s, l, B, SIDE.LONG, o.loserQty ?? Q); s.p.set(l.key, l);
@@ -62,11 +62,37 @@ test("held victims and their losers do not slow down other work: a leg at risk o
   const a = await once(true), b = await once(false); assert.ok(a.at !== null && a.at === b.at, `${a.at} s with, ${b.at} s without`); assert.ok(a.refreshed >= 4, `${a.refreshed} losers refreshed meanwhile`);
 });
 
-test("thirty losers of a held victim's gain: never more than 4 extra refreshes in one tick, and all get their turn", async (t) => {
-  const { s, B } = hedged({ loserQty: 2n }), keys = new Set<string>(); for (let i = 0; i < 30; i++) { const x = flat(1n << 50n); openLeg(s, x, B, SIDE.LONG, 20n); x.legs[0].entryK += 1_000_000_000n; x.legs[0].lastRefreshSlot = 1n; s.p.set(x.key, x); keys.add(x.key); }
+for (const owed of [50_000_000_000_000n, 0n]) test(`thirty losers of a held victim's gain (${owed ? "others are owed too" : "no gain is booked in the market yet"}): never more than 4 extra refreshes in one tick, and all get their turn`, async (t) => {
+  const { s, B } = hedged({ loserQty: 2n, owed }), keys = new Set<string>(); for (let i = 0; i < 30; i++) { const x = flat(1n << 50n); openLeg(s, x, B, SIDE.LONG, 20n); x.legs[0].entryK += 1_000_000_000n; x.legs[0].lastRefreshSlot = 1n; s.p.set(x.key, x); keys.add(x.key); }
   const P = LeanLiquidator.prototype as any, orig = P.settleLosers, per: number[] = [], seen = new Set<string>(); t.after(() => { P.settleLosers = orig; });
   P.settleLosers = function (...a: unknown[]) { const r = orig.apply(this, a); per.push(r.length); for (const x of r) seen.add(x.eval.portfolio); return r; };
   await run(s, 60_000, NEW); assert.equal(Math.max(...per), 4); assert.ok([...keys].every((k) => seen.has(k)), `${seen.size} of 30`);
+});
+
+/** B's losers owe the victim's gain exactly; A keeps falling at its real top speed. The refreshes per portfolio, and what became of the victim */
+const paidInTime = async (o: { s: State; A: MktState; v: { key: string } }, t = taker(4_000_000_000_000n)) => {
+  o.s.p.set(t.key, t); const w = new World({ rev, st: o.s, takers: [t.key], net, ...NEW });
+  for (let i = 800; i < 60_000; i += 800) w.op(i, (x) => { const m = x.m.get(o.A.key)!; if (m.status === STATUS.ACTIVE) move(x, o.A.key, -m.maxMoveBps); });
+  await w.run(60_000); return w;
+};
+/** `hedged` where B's single loser is replaced by losers of these sizes, which all entered at the victim's price */
+const losersOf = (sizes: bigint[]) => { const h = hedged({ owed: 0n }), { s, B, v, l } = h; s.p.delete(l.key); const start = B.kLong + (B.kShort - v.legs[1].entryK);
+  return { ...h, ls: sizes.map((q) => { const x = flat(1n << 50n); openLeg(s, x, B, SIDE.LONG, q); x.legs[0].entryK = start; x.legs[0].lastRefreshSlot = 1n; s.p.set(x.key, x); return x; }) }; };
+
+test("one big loser and ten dust losers owe the victim's gain, which no refresh has booked yet: all are settled, the gain is paid, the victim is never liquidated", async () => {
+  const h = losersOf([Q - 200n, ...Array<bigint>(10).fill(20n)]), w = await paidInTime(h);
+  assert.deepEqual(liqs(w), []); assert.ok(w.open(h.v.key)); for (const x of h.ls) assert.ok(w.lines.some((y) => y.includes("REFRESHED") && y.includes(x.key.slice(0, 6))), `${x.key} settled`);
+});
+
+test("the loser's cash is a gain on a third market that is there to take: that leg is refreshed first, in the same transaction", async () => {
+  const D = mkMarket(2, { realizedPool: 1n << 50n, totalPosPnl: 0n }), h = losersOf([Q]), l = h.ls[0]; h.s.m.set(D.key, D); openLeg(h.s, l, D, SIDE.SHORT, 3n * Q); l.capital = 0n; for (let i = 0; i < 9; i++) move(h.s, D.key, -100n);
+  const e = evaluatePortfolio(l, h.s.m, BigInt(h.s.slot) + 1n, undefined, "portfolio-v1").find((x) => x.market === h.B.key)!; assert.equal(e.refreshOk, false); assert.equal(e.liq.err, "positionHealthy");
+  const w = await paidInTime(h); assert.deepEqual(liqs(w), []); assert.ok(w.open(h.v.key)); assert.ok(w.c.st.m.get(h.B.key)!.realizedPool + w.c.st.p.get(h.v.key)!.capital > h.v.capital); assert.equal(w.cnt.simRefused, 0);
+});
+
+test("our own takeover portfolio owes the gain: it pays like anybody else before the victim is judged", async () => {
+  const h = losersOf([]), t = taker(4_000_000_000_000n); openLeg(h.s, t, h.B, SIDE.LONG, Q); const g = t.legs.find((x) => x.market === h.B.key)!; g.entryK = h.B.kLong + (h.B.kShort - h.v.legs[1].entryK); g.lastRefreshSlot = 1n;
+  const w = await paidInTime(h, t); assert.deepEqual(liqs(w), []); assert.ok(w.open(h.v.key)); assert.ok(w.lines.some((y) => y.includes("REFRESHED") && y.includes(t.key.slice(0, 6))));
 });
 
 test("two legs that share one deficit equally: the larger leg goes first, not the first slot", async () => {
