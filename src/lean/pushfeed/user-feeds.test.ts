@@ -11,7 +11,7 @@ import { deriveRoot, ROOT_SIZE } from "./client.ts";
 import { policyHashOf } from "./policy.ts";
 import { PROG, SET, feedAccount } from "./testkit.ts";
 import { expandUserPolicy, memoText, SOL_MINT, type FeedEvent } from "./user-policy.ts";
-import { AWAKE_SEC, MARKET_CHECK_MS, PENDING_MAX, UserFeeds, feedLogAddress, mergePolicies, type FeedConn } from "./user-feeds.ts";
+import { AWAKE_SEC, MARKET_CHECK_MS, PENDING_MAX, USER_FEEDS_MAX, UserFeeds, feedLogAddress, mergePolicies, type FeedConn } from "./user-feeds.ts";
 
 const ADMIN = Keypair.generate().publicKey, ADAPTER = Keypair.generate().publicKey, CORE = Keypair.generate().publicKey;
 const T0 = 1_800_000_000;
@@ -207,4 +207,13 @@ test("mergePolicies: file policies win a shared feed; two user feeds with one ma
   const file = uf.active().find((l) => l.policy.feed === a.f)!;
   assert.equal(mergePolicies([file], uf.active()).length, 2);
   assert.ok(a.m !== SOL_MINT);
+});
+
+test("capacity: at most USER_FEEDS_MAX feeds are pushed; one a market uses stays ahead of newer ones", async () => {
+  const { chain, uf, clock } = setup();
+  const used = chain.create(ev(), T0 - 100); chain.market(used.f);
+  for (let i = 0; i < USER_FEEDS_MAX + 5; i++) chain.create(ev(), clock.sec);
+  await uf.poll();
+  assert.equal(uf.active().length, USER_FEEDS_MAX);
+  assert.equal(uf.active()[0]!.policy.feed, used.f);
 });

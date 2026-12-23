@@ -13,7 +13,7 @@ import { pfp, type Log } from "./log.ts";
 import { allowlistCheck, type LoadedPolicy } from "./policy.ts";
 import type { MarketObs, SourceRecord } from "./pusher-types.ts";
 import type { HubResult } from "./sources/index.ts";
-import { computeValue, isDue, limitMove, type LastPost, type SkipReason } from "./value.ts";
+import { computeValue, isDue, limitMove, remember, type LastPost, type Seen, type SkipReason } from "./value.ts";
 
 export const LAMPORTS_PER_SOL = 1_000_000_000;
 /** balance check cadence: a Post costs 5,000 lamports, so 1.5 SOL lasts months; one getBalance per 5 min keeps the shared devnet RPC budget for Posts */
@@ -42,6 +42,8 @@ export class PushFeedPusher {
   keyIdx = -1;
   /** last post of this pusher that is known to have landed (read back from the feed) */
   private lastPost = new Map<string, LastPost & { slot?: number }>();
+  /** on-chain prices of the last minute, for the policy's move limit */
+  private seen = new Map<string, Seen[]>();
   /** sent, not yet seen on chain: resolved from the account read at the start of a later tick (no per-tx status polling: the free RPC allows ~10 getSignatureStatuses per 10 s per IP) */
   private pending = new Map<string, PendingPost>();
   private h: HealthDoc;
@@ -101,7 +103,7 @@ export class PushFeedPusher {
     const feedOf = new Map(next.map((p) => [p.policy.market, p.policy.feed])), had = new Map(this.o.policies.map((p) => [p.policy.market, p.policy.feed]));
     for (const [market, feed] of had) {
       if (feedOf.get(market) === feed) continue;
-      delete this.h.markets[market]; this.lastPost.delete(market); this.pending.delete(market);
+      delete this.h.markets[market]; this.lastPost.delete(market); this.seen.delete(market); this.pending.delete(market);
       for (const k of [...this.lastLog.keys()]) if (k.split(":")[1] === market) this.lastLog.delete(k);
     }
     const added: string[] = [];
@@ -177,6 +179,7 @@ export class PushFeedPusher {
       m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;
       mineBy.set(lp.policy.market, mine);
       onchain.set(lp.policy.market, { price: f.price, publishSlot: f.publishSlot });
+      if (lp.policy.maxMovePerMinBps !== undefined) this.seen.set(lp.policy.market, remember(this.seen.get(lp.policy.market) ?? [], f, BigInt(context.slot)));
       if (mine.gen === keyEnt.gen && mine.pubTime > 0n) stored.set(lp.policy.market, mine.pubTime);
       m.servable = true; servable.push(lp);
     });
@@ -202,7 +205,7 @@ export class PushFeedPusher {
         if (!v.ok) { this.skip(p.market, v.reason, v.detail, res); continue; }
         let { price, conf } = v;
         if (p.maxMovePerMinBps !== undefined) {
-          price = limitMove(v.price, onchain.get(p.market)!, BigInt(context.slot), p.maxMovePerMinBps);
+          price = limitMove(v.price, onchain.get(p.market)!, BigInt(context.slot), p.maxMovePerMinBps, this.seen.get(p.market));
           if (price !== v.price) {
             const cap = (set.params.confCapBps * price) / 10_000n; if (conf > cap) conf = cap; // the program would skip a wider conf
             this.logOnce(`alert:move:${p.market}`, pfp("ALERT", { kind: "move_limited", market: p.market }));

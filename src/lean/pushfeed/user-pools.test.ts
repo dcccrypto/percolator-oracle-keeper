@@ -137,3 +137,16 @@ test("policy.token is validated: fields, flags order, and it must name the mint 
   f((p) => { p.token.mint = USDC_MINT; }, /differs/);
   f((p) => { p.sources[0].dex = "lifinity"; }, /dex must be one of/);
 });
+
+test("liquidity floor fails closed: a user pool quote with no known liquidity is not a price", async () => {
+  const f = fx("v4_wif_sol"), user = loadPolicy(expandUserPolicy(userEvent(f))).policy, time = 1_800_000_000;
+  const pool = { async sample() { return new Map(); }, twap: () => ({ price: 2, timeSec: time, coverageSec: 20 }), quoteReserve: () => undefined } as unknown as PoolReader;
+  const hub = new SourceHub({ fetchFn: (async () => new Response("{}")) as typeof fetch, nowMs: () => time * 1000, timeoutMs: 1000, hermes: { url: "https://h" }, jupiter: { url: "https://j" }, coingecko: { url: "https://c", plan: "demo" }, allowFixed: true, pool });
+  const o = (await hub.fetch([user])).obs.get(user.market)![0]!;
+  assert.equal(o.price, undefined); assert.match(o.err!, /liquidity floor/);
+});
+test("policy.token.mint must also be the mint the Jupiter source prices", () => {
+  const p = structuredClone(expandUserPolicy(userEvent(fx("v4_wif_sol")))) as any;
+  p.sources.find((s: any) => s.kind === "jupiter-v3").mint = USDC_MINT;
+  assert.throws(() => validatePolicy(p), /differs from a source's mint/);
+});

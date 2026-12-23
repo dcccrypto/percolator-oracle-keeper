@@ -80,7 +80,7 @@ Feeds announced in the feed log (`user-policy.ts`, shared byte for byte with the
 
 - A memo counts only when the feed account is owned by PushFeed, is on `PFP_SET`, has the memo's unit and stores the expanded policy's hash. A `wake` counts only when the PushFeed root admin signed it.
 - A feed is pushed while it was created or woken < 60 min ago, or an Active Core market reads it (checked every 60 s).
-- A user feed's policy carries `maxMovePerMinBps` 1000: a Post is held within 10 % per minute of the feed's on-chain price, counted from its `publishSlot` (400 ms slots, pro rata); no limit when that price is older than 1,500 slots. Logged as `ALERT kind=move_limited`. The key is optional in a file policy.
+- A user feed's policy carries `maxMovePerMinBps` 1000: a Post is held within 10 % per minute of the feed's on-chain price, counted from its `publishSlot` (400 ms slots, pro rata), and within 10 % of every on-chain price the pusher read in the last minute (the pro-rata rule alone allowed up to 16 %); no limit when that price is older than 1,500 slots. Logged as `ALERT kind=move_limited`. The key is optional in a file policy.
 - A pool source of a user feed whose quote-side vault is worth < 5,000 USD is an error, not a price.
 - New feeds are added to the lookup table in the background (a full table is replaced); until then they are ordinary keys in the Post. Up to 4 Posts are sent at once.
 - First price after a pickup needs half a TWAP window (10 s) of pool reads, i.e. at least two ticks: run a user set with a short `PFP_TICK_MS`.

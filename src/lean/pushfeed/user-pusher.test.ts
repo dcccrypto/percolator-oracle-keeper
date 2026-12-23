@@ -1,4 +1,5 @@
 /** What user feeds ask of the pusher: changing its markets while running, 200 of them in 8 concurrent Posts, and a lookup table that grows without stopping anyone. */
+import { limitMove, remember, type Seen } from "./value.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -7,6 +8,7 @@ import * as path from "node:path";
 import { AddressLookupTableAccount, AddressLookupTableProgram, Keypair, PublicKey, VersionedTransaction, type AccountInfo, type TransactionInstruction } from "@solana/web3.js";
 import type { PusherConn } from "./endpoints.ts";
 import { parseConfig } from "./config.ts";
+import { parseSet } from "./client.ts";
 import { LUT_MAX, lutKeeper, type LutConn } from "./lut.ts";
 import { loadPolicy, loadPolicyDir, type LoadedPolicy } from "./policy.ts";
 import { PushFeedPusher, SEND_CONCURRENCY, type Hub } from "./pusher.ts";
@@ -186,8 +188,41 @@ test("move limit: a Post is held within maxMovePerMinBps per minute of the on-ch
   assert.equal((await posted(limited(), 200_000_000n, 150n)).price, 180_000_000n);
   assert.equal((await posted(limited(), 50_000_000n, 15n)).price, 50_500_000n, "pro rata");
   assert.equal((await posted(limited(), 50_000_000n, 0n)).price, 50_000_000n);
-  assert.equal((await posted(limited(), 50_000_000n, 1_500n)).price, 100_000_000n, "1,500 slots are still limited: 10 minutes of room on 50 ends at 100");
+  assert.equal((await posted(limited(), 50_000_000n, 1_500n)).price, 55_000_000n, "1,500 slots are still limited, and the time without a price is not saved up: 10 % in the first minute");
   assert.equal((await posted(limited(), 10_000_000n, 1_501n)).price, 100_100_000n, "stale past the reset");
   assert.equal((await posted(limited(), 0n, 5_000n)).price, 100_100_000n, "never published");
   assert.equal((await posted(mk("A"), 50_000_000n, 0n)).price, 100_100_000n);
+});
+
+test("move limit: a held price's conf is cut to the set's confCapBps of the posted price, or the program would skip the entry", async () => {
+  const lp = loadPolicy({ ...mk("A").policy, maxMovePerMinBps: 1_000 }), r = rig([lp]); r.state.slot = 5_000;
+  r.accounts.set(lp.policy.feed, feedAccount({ policyHash: lp.hash, price: 1_000_000n, publishSlot: 4_850n }));
+  await r.pusher.init(); assert.equal((await r.pusher.tick()).sent, 1);
+  const b = Buffer.from(VersionedTransaction.deserialize(r.sent[0]!).message.compiledInstructions[0]!.data);
+  const capBps = parseSet(Buffer.from(r.accounts.get(SET.toBase58())!.data)).params.confCapBps;
+  assert.equal(b.readBigUInt64LE(40), 1_100_000n);
+  assert.equal(b.readBigUInt64LE(48), (1_100_000n * capBps) / 10_000n, "the sources' half spread (100,000 units) is far wider than the cap");
+});
+
+test("move limit: never more than the limit from any price of the last minute, however old the oldest post in the aggregate is", () => {
+  const feed = (price: bigint, publishSlot: bigint) => ({ price, publishSlot });
+  let seen: Seen[] = [];
+  seen = remember(seen, feed(100_000n, 1_000n), 1_010n);
+  seen = remember(seen, feed(108_000n, 1_010n), 1_100n); // up 8 % already; its oldest post is 90 slots old
+  assert.equal(limitMove(300_000n, feed(108_000n, 1_010n), 1_100n, 1_000), 114_480n); // pro rata alone: 14.5 % within the minute
+  assert.equal(limitMove(300_000n, feed(108_000n, 1_010n), 1_100n, 1_000, seen), 110_000n);
+  assert.equal(limitMove(1n, feed(108_000n, 1_010n), 1_100n, 1_000, seen), 101_520n); // down: pro rata is the tighter one here
+  assert.equal(limitMove(1n, feed(100_000n, 1_000n), 1_149n, 1_000, [{ price: 108_000n, slot: 1_100n }, { price: 100_000n, slot: 1_149n }]), 97_200n); // 10 % under the 108,000 seen in this minute
+  assert.equal(limitMove(109_000n, feed(108_000n, 1_010n), 1_100n, 1_000, seen), 109_000n); // inside both: untouched
+});
+test("move limit: the minute covers one reading from before it, and starts over after a price past the reset age", () => {
+  const at = (seen: Seen[], price: bigint, slot: bigint, publishSlot = slot - 5n) => remember(seen, { price, publishSlot }, slot);
+  let seen = at(at(at([], 1n, 1_000n), 2n, 1_100n), 3n, 1_200n);
+  assert.deepEqual(seen.map((x) => x.price), [1n, 2n, 3n]); // 1_100 is only 100 slots old: 1_000 still covers the start of the minute
+  seen = at(seen, 4n, 1_250n);
+  assert.deepEqual(seen.map((x) => x.price), [2n, 3n, 4n]);
+  assert.deepEqual(at(seen, 4n, 1_250n), seen); // the same slot twice: one reading
+  assert.deepEqual(at(seen, 4n, 3_000n, 1_499n), []); // 1,501 slots old: the next price is a new start, not held to the old one
+  assert.equal(at(seen, 4n, 3_000n, 1_500n).length, 2);
+  assert.deepEqual(at([], 0n, 1_000n), []); // no price yet
 });

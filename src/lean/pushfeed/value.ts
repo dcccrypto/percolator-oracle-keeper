@@ -82,16 +82,36 @@ export function computeValue(policy: Policy, obs: Obs[], nowSec: number, o: Valu
 
 /** 400 ms slots */
 export const SLOTS_PER_MIN = 150n;
+/** an on-chain price this pusher read, and the slot it read it at */
+export interface Seen { price: bigint; slot: bigint }
 /**
- * The policy's time limit on the price (Core limits a mark per crank, and anyone can crank every slot): `price` held within maxMovePerMinBps of the on-chain
- * `last.price` for each minute since `last.publishSlot`, pro rata. No limit when there is no on-chain price yet, or it is older than MOVE_LIMIT_RESET_SLOTS.
- * publishSlot (the oldest post in the aggregate), not the last aggregation: pushers a few seconds apart would otherwise reset each other's clock on every Post.
+ * Add one reading of the feed; keeps the last minute plus one reading from before it (so the minute is covered end to end). A price past MOVE_LIMIT_RESET_SLOTS clears
+ * the list: the first price after such a gap is a new start. In memory only: after a restart the pro-rata rule alone holds until a minute has been seen.
  */
-export function limitMove(price: bigint, last: { price: bigint; publishSlot: bigint }, nowSlot: bigint, maxMovePerMinBps: number): bigint {
+export function remember(seen: readonly Seen[], feed: { price: bigint; publishSlot: bigint }, slot: bigint): Seen[] {
+  if (feed.price <= 0n || slot > feed.publishSlot + BigInt(MOVE_LIMIT_RESET_SLOTS)) return [];
+  const all = [...seen.filter((x) => x.slot < slot), { price: feed.price, slot }];
+  while (all.length > 1 && slot - all[1]!.slot >= SLOTS_PER_MIN) all.shift();
+  return all;
+}
+/**
+ * The policy's time limit on the price (Core limits a mark per crank, and anyone can crank every slot). Two rules, the tighter one holds:
+ *  - pro rata: within maxMovePerMinBps of the on-chain `last.price` for each minute since `last.publishSlot`. publishSlot (the oldest post in the aggregate), not the last
+ *    aggregation: pushers a few seconds apart would otherwise reset each other's clock on every Post. Alone it counts the same seconds twice (up to 16 % in a minute, simulated);
+ *  - the minute: within maxMovePerMinBps of EVERY on-chain price seen in the last minute.
+ * No limit when there is no on-chain price yet, or it is older than MOVE_LIMIT_RESET_SLOTS.
+ */
+export function limitMove(price: bigint, last: { price: bigint; publishSlot: bigint }, nowSlot: bigint, maxMovePerMinBps: number, seen: readonly Seen[] = []): bigint {
   const age = nowSlot > last.publishSlot ? nowSlot - last.publishSlot : 0n;
   if (last.price <= 0n || age > BigInt(MOVE_LIMIT_RESET_SLOTS)) return price;
-  const room = (last.price * BigInt(maxMovePerMinBps) * age) / (10_000n * SLOTS_PER_MIN);
-  return price > last.price + room ? last.price + room : price < last.price - room ? last.price - room : price;
+  const bps = BigInt(maxMovePerMinBps), room = (last.price * bps * age) / (10_000n * SLOTS_PER_MIN);
+  let hi = last.price + room, lo = last.price - room;
+  for (const { price: p } of seen) {
+    const up = (p * (10_000n + bps)) / 10_000n, down = (p * (10_000n - bps)) / 10_000n;
+    if (up < hi) hi = up;
+    if (down > lo) lo = down;
+  }
+  return price > hi ? hi : price < lo ? lo : price;
 }
 
 export interface LastPost { price: bigint; atSec: number }
