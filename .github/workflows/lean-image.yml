@@ -149,10 +149,10 @@ jobs:
         id: manifest
         working-directory: ${{ runner.temp }}/digests
         run: |
-          [ "$(ls | wc -l)" = 2 ] || { echo "expected 2 digests (amd64, arm64), got: $(ls)"; exit 1; }
+          [ "$(find . -type f | wc -l)" = 2 ] || { echo "expected 2 digests (amd64, arm64), got: $(find . -type f)"; exit 1; }
           tags=$(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON")
           # shellcheck disable=SC2046,SC2086
-          docker buildx imagetools create $tags $(printf "$IMAGE@sha256:%s " *)
+          docker buildx imagetools create $tags $(printf "$IMAGE@sha256:%s " $(find . -type f -exec basename {} \;))
           docker buildx imagetools inspect "$IMAGE:${{ github.sha }}" | tee inspect.txt
           grep -q 'linux/amd64' inspect.txt && grep -q 'linux/arm64' inspect.txt
           d=$(docker buildx imagetools inspect "$IMAGE:${{ github.sha }}" --format '{{json .Manifest.Digest}}' | tr -d '"')
@@ -177,7 +177,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: pull the published image by manifest digest (anonymous: the package must be public)
+      - name: pull the published image by manifest digest, anonymously (the package must be public)
         run: |
           docker pull "$IMAGE@${{ needs.merge.outputs.digest }}"
           docker tag "$IMAGE@${{ needs.merge.outputs.digest }}" lean-keeper:pub
