@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { SIDE, STATUS, flat, mkMarket, rng, type LegState, type MktState, type PflState } from "./sim/chain.js";
 import { cloneMkt, clonePfl, simSettleLeg } from "./vendor/percolator-cli/lean/index.js";
 import { K_SCALE, POS_SCALE } from "./vendor/percolator-cli/lean/constants.js";
-import { settlePath } from "./settle-path.js";
+import { Room, settlePath } from "./settle-path.js";
 
 const SLOT = 1_000_000n, DEN = POS_SCALE * K_SCALE;
 
@@ -50,6 +50,35 @@ test("settlePath finds a way to pay exactly when some choice and order of refres
     assert.ok(settle(x, m, 0), `seed ${seed}`);
     if (!got.length) seen.alone++; else if (got.length === 1) seen.one++; else seen.more++;
     for (const k of got) { const l = p.legs.find((y) => y.market === k)!; if (l.side === SIDE.FLAT) seen.closed++; else { const y = clonePfl(p); if (simSettleLeg(cloneMkt(m.get(k)!), y, y.legs.find((z) => z.market === k)!, SLOT, false).realized === 0n) seen.release++; } }
+  }
+  for (const [k, v] of Object.entries(seen)) assert.ok(v >= 60, `the random cases cover "${k}": ${JSON.stringify(seen)}`);
+});
+
+test("several losers planned for one tick on shared markets: whichever order they land in, every one passes and insurance fronts nothing (2,000 random groups)", () => {
+  const orders = (n: number): number[][] => (n === 1 ? [[0]] : orders(n - 1).flatMap((o) => Array.from({ length: n }, (_, i) => [...o.slice(0, i), n - 1, ...o.slice(i)])));
+  const seen = { together: 0, held: 0, alone: 0 };
+  for (let seed = 1; seed <= 2_000; seed++) {
+    const M = new Map<string, MktState>(), ps: PflState[] = [], at: Record<number, string> = {};
+    for (let j = 0; j < 3; j++) { // portfolios of their own, moved onto one set of markets
+      const { p, m } = random(seed * 3 + j);
+      for (const l of p.legs) { const own = m.get(l.market)!, key = at[l.index] ??= l.market, mk = M.get(key); if (!mk) { M.set(key, own); continue; } l.market = key; mk.totalPosPnl += l.posPnl; l.marketId = mk.marketId; if (l.side !== SIDE.FLAT) l.entryK += l.side === SIDE.LONG ? mk.kLong - own.kLong : mk.kShort - own.kShort; }
+      ps.push(p);
+    }
+    const r = rng(seed + 77_777); for (const [k, m] of M) if (k !== at[0] && r() < 0.8) { // pools that hold one or two of the gains, with an insurance that would front the rest
+      const gains = ps.flatMap((p) => p.legs.filter((l) => l.market === k && l.side !== SIDE.FLAT).map((l) => { const y = clonePfl(p); return simSettleLeg(cloneMkt(m), y, y.legs.find((z) => z.index === l.index)!, SLOT, true).gain; })).filter((g) => g > 0n);
+      m.status = STATUS.ACTIVE; m.realizedPool = m.totalPosPnl + (gains.length ? (gains[0] * BigInt(Math.floor(r() * 25))) / 10n : 0n); m.insurance = 1n << 50n; m.maxFrontBps = 10_000n; }
+    const run = (plan: { p: PflState; path: string[] }[], order: number[]) => { // on the markets themselves; false = one is refused or insurance fronts something
+      const m = new Map([...M].map(([k, x]) => [k, cloneMkt(x)]));
+      return order.every((i) => { const x = clonePfl(plan[i].p); return [...plan[i].path, x.legs[0].market].every((k) => { const r = simSettleLeg(m.get(k)!, x, x.legs.find((l) => l.market === k)!, SLOT, false); return r.ok && r.fronted === 0n; }); });
+    };
+    const left = new Room(M), plan: { p: PflState; path: string[] }[] = [], each: { p: PflState; path: string[] }[] = [];
+    for (const p of ps) {
+      const one = settlePath(p, 0, M, SLOT); if (one) each.push({ p, path: one });
+      const path = settlePath(p, 0, left.markets, SLOT); if (path && left.take(clonePfl(p), [...path.map((k) => p.legs.find((l) => l.market === k)!.index), 0], SLOT)) plan.push({ p, path });
+    }
+    if (plan.length) for (const o of orders(plan.length)) assert.ok(run(plan, o), `seed ${seed}, order ${o}`);
+    if (plan.length >= 2 && plan.some((x) => x.path.length)) seen.together++; if (plan.length < each.length) seen.held++;
+    if (each.length >= 2 && orders(each.length).some((o) => !run(each, o))) seen.alone++; // judged each on its own, the same group fails: the check has power
   }
   for (const [k, v] of Object.entries(seen)) assert.ok(v >= 60, `the random cases cover "${k}": ${JSON.stringify(seen)}`);
 });

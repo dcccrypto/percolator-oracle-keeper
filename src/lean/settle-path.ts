@@ -33,3 +33,33 @@ export function settlePath(p: PflState, legIndex: number, markets: ReadonlyMap<s
   for (const { l } of helps) { refresh(x, l.index); out.push(l.market); if (pays(x)) return out; }
   return null;
 }
+
+/**
+ * What our own refreshes may still take out of the markets. Those of one plan are separate transactions and land in any order, and some of an earlier plan may still be on their way, so
+ * each one has to hold with all, some and none of the others done before it:
+ * - a gain it books or takes out counts at once, what a loser pays in never does;
+ * - a gain that stays unpaid may sit on a market whose insurance could front it only while nothing else of ours pays in there (a payment can bring the pool into the range where fronting begins).
+ */
+export class Room {
+  readonly markets: Map<string, MktState>;
+  private readonly paidIn = new Set<string>(); private readonly unpaid = new Set<string>();
+  constructor(private readonly read: ReadonlyMap<string, MktState>) { this.markets = new Map([...read].map(([k, m]) => [k, cloneMkt(m)])); }
+
+  /** a transaction of ours that no read shows yet uses this market: nobody is planned to be paid from it. Losers can still pay in. */
+  close(market: string): void { const m = this.markets.get(market); if (m) { this.markets.set(market, { ...m, realizedPool: 0n, insurance: 0n, maxFrontBps: 0n }); this.paidIn.add(market); } }
+
+  /** Plan the refresh of these slots of `p`, in this order, in one transaction. false = it might be refused or fronted next to the others, and nothing is changed. `always`: it is sent whatever this says and only counted. */
+  take(p: PflState, order: readonly number[], slot: bigint, always = false): boolean {
+    const x = clonePfl(p), next = new Map<string, MktState>(), pays: string[] = [], waits: string[] = [];
+    for (const index of order) {
+      const l = x.legs.find((y) => y.index === index), m = l && (next.get(l.market) ?? this.markets.get(l.market)); if (!l || !m) return false;
+      const after = cloneMkt(m), r = simSettleLeg(after, x, l, slot, false); if (!r.ok || (r.fronted > 0n && !always)) return false;
+      if (r.loss > 0n) pays.push(l.market);
+      const f = this.read.get(l.market)!; if (l.posPnl > 0n && f.maxFrontBps > 0n && f.insurance + f.insFronted > 0n) waits.push(l.market);
+      next.set(l.market, r.loss > 0n ? { ...m, realizedPool: after.realizedPool < m.realizedPool ? after.realizedPool : m.realizedPool, totalPosPnl: after.totalPosPnl > m.totalPosPnl ? after.totalPosPnl : m.totalPosPnl } : after);
+    }
+    if (!always && (pays.some((k) => this.unpaid.has(k)) || waits.some((k) => this.paidIn.has(k)))) return false;
+    for (const k of pays) this.paidIn.add(k); for (const k of waits) this.unpaid.add(k); for (const [k, m] of next) this.markets.set(k, m);
+    Object.assign(p, x); return true;
+  }
+}
