@@ -266,6 +266,17 @@ test("earn: claims are held while a stray account is not swept and cashTok is sh
   assert.equal(k.health().code, 0);
 });
 
+test("earn: crumbs a stranger sends to many accounts neither hold the claims nor use up the sends", async () => {
+  const ch = new Chain();
+  const t = ch.tranche({ extActive: 2n, owed: 1_000_000n, cash: 900_000n }); // the vault paid less than it owed, and the day is over
+  const tickets = [600_000n, 300_000n].map((claim) => ch.ticket(t, { claim }));
+  for (let i = 0; i < 40; i++) ch.token(key(), t.pda, 1n);
+  const { k } = keeper(ch);
+  await k.safeTick();
+  assert.deepEqual(sentOps(ch), ["9", "9"]);
+  assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), [600_000n, 300_000n]);
+});
+
 test("earn: a program that refuses to sweep a final batch (1113) does not block the claims", async () => {
   const ch = new Chain(); ch.oldSweepRule = true;
   const t = ch.tranche({ extActive: 2n, owed: 100n, cash: 90n });

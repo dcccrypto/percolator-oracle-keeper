@@ -1,5 +1,5 @@
 /**
- * lean/earn.ts — permissionless keeper job of Companions.EarnTranche v6: pay Earn users after an OUTSIDER settled a batch.
+ * lean/earn.ts — permissionless keeper job of Companions.EarnTranche: pay Earn users after an OUTSIDER settled a batch.
  *
  * Anybody can settle a launched batch with the vault's Op 9 and send the money to any quote account the tranche PDA owns. Tickets are paid from the pinned
  * `cashTok`, and after 216,000 slots (a day) the claims go ahead with whatever is there. Each tick, per tranche, ONLY when such a settle is visible
@@ -9,7 +9,7 @@
  *   ClaimSettled (op 9)  every launched open ticket, to the owner's associated token account (created idempotently, capped per tick), never with the
  *                        owner's early-claim minimum: the program says when a stranger may (1112 until then);
  *                        Materialize (op 11) first for a junior ticket of a partially launched group
- * Claims are HELD while a stray account could not be swept and `cashTok` is short of what the vault owed: the keeper never pays users less than it could.
+ * Crumbs (together under 1/10,000 of what is owed) stay where they are. Claims are HELD while another stray account could not be swept and `cashTok` is short of what the vault owed: the keeper never pays users less than it could.
  * Every transaction is simulated before it is sent; all of them are idempotent on chain (a second copy fails or moves nothing).
  *
  * Off unless LEAN_EARN=1. Low priority: one request at a time, a pause between sends, a long poll.
@@ -137,6 +137,9 @@ export class EarnKeeper {
       else if (amount > 0n) strays.push({ key: r.pubkey, amount });
     }
     strays.sort((a, b) => (a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : a.key.toBase58() < b.key.toBase58() ? -1 : 1));
+    const owed = c.extActive === 0n ? c.exitCapExp : c.extCap;
+    // crumbs together under 1/10,000 of what is owed: anybody can send them, so they neither hold the claims nor use up the sends before them
+    let crumbs = 0n; while (strays.length && (crumbs + strays[strays.length - 1].amount) * 10_000n < owed) crumbs += strays.pop()!.amount;
     let recorded = c.extActive !== 0n, unswept = 0;
     for (const s of strays) {
       const r = await this.send(`sweep ${s.amount} from ${s.key.toBase58()} (tranche ${cfg.toBase58()})`,
@@ -154,7 +157,6 @@ export class EarnKeeper {
       else if (r.state === "refused") { this.stats.failed++; this.alarm(cfg, "reconcile", `the settle cannot be recorded: ${r.err.slice(0, 160)}`); }
     }
     if (recorded) this.clear(cfg, "reconcile");
-    const owed = c.extActive === 0n ? c.exitCapExp : c.extCap;
     if (unswept > 0 && cash < owed) { this.alarm(cfg, "held", `claims held: ${unswept} stray account(s) not swept and cashTok has ${cash} of ${owed}`); return false; }
     this.clear(cfg, "held");
     return recorded;
