@@ -23,9 +23,11 @@ echo "{\"schema\":\"percolator-lean-stack/1\",\"network\":\"devnet\",\"genesisHa
 if [ "$ROLE" = pusher ]; then node "$HERE/fake-rpc.mjs" $RPC_PORT $GEN >"$T/stub.log" 2>&1 & STUB=$!; for _ in $(seq 1 30); do curl -s -m 1 -d '{"id":1,"method":"getGenesisHash"}' "http://127.0.0.1:$RPC_PORT/" >/dev/null && break; sleep 0.5; done; RPC=http://127.0.0.1:$RPC_PORT; else RPC=http://127.0.0.1:9; fi  # keeper: a dead endpoint; pusher: a stub that only knows the genesis hash
 echo "$RPC/secret-path-$RANDOM" > "$T/secrets/rpc-url"
 [ "$ROLE" = obs-selftest-nodsn ] && rm -f "$T/secrets/sentry-dsn"
-node "$HERE/fake-sentry.mjs" $SENTRY_PORT "$T/sentry.log" >/dev/null 2>&1 & SENTRY=$!; sleep 0.5
+node "$HERE/fake-sentry.mjs" $SENTRY_PORT "$T/sentry.log" >"$T/sentry.err" 2>&1 & SENTRY=$!
+for _ in $(seq 1 30); do curl -s -m 1 -o /dev/null -X POST "http://127.0.0.1:$SENTRY_PORT/probe" && break; sleep 0.3; done
+kill -0 "$SENTRY" 2>/dev/null || fail "the Sentry stub is not running: $(cat "$T/sentry.err" 2>/dev/null)"
 # the files as the host gives them: owned by the service user, read-only (0400). Without sudo (a laptop) world-readable instead.
-if [ -n "$SUDO" ]; then $SUDO chown -R 10001:10001 "$T/secrets" "$T/config"; $SUDO chmod 0400 "$T"/secrets/* "$T"/config/*; $SUDO chmod 0500 "$T/secrets" "$T/config"; else chmod 644 "$T"/secrets/* "$T"/config/*; fi
+if [ -n "$SUDO" ]; then $SUDO chown -R 10001:10001 "$T/secrets" "$T/config"; $SUDO find "$T/secrets" "$T/config" -type f -exec chmod 0400 {} +; $SUDO chmod 0500 "$T/secrets" "$T/config"; else find "$T/secrets" "$T/config" -type f -exec chmod 644 {} +; fi
 RUN_ROLE=$ROLE; [ "$ROLE" = obs-selftest-nodsn ] && RUN_ROLE=obs-selftest
 FB=off; [ "$ROLE" = pusher ] && FB=$RPC
 COMMON=(--name "$NAME" --network host "${RO[@]}" -v "$T/secrets:/run/secrets:ro" -v "$T/config:/config:ro"
