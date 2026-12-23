@@ -147,6 +147,16 @@ test("hand-overs: as many at once as there are sockets for sends, half of them k
   const a = await run(20, 0), b = await run(0, 20), c = await run(3, 0);
   assert.equal(a.liq + a.ref, 12); assert.ok(a.liq >= 10); assert.equal(b.ref, 6); assert.equal(c.calls7, 3);
 });
+test("health speaks while the tick itself hangs: a read without an answer is reported after 6 s and one poll interval, with what the tick waits for; a normal pause between reads is not", async () => {
+  resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n), vs = longs(s, m, 1); add(s, ...vs, P); const w: World = W(s, [P], { net: std({ latency: (q) => (q === "read" && w.clk.ms > 10_000 && w.clk.ms < 38_000 ? 1e9 : 40) }) }), said: Record<number, string> = {};
+  for (const t of [5, 9, 15, 22, 35, 60]) w.clk.at(w.clk.t0 + t * 1000, () => { said[t] = w.l.health(2_000).reasons.join(" / "); }); await w.run(62_000);
+  for (const t of [5, 9, 15, 60]) assert.doesNotMatch(said[t], /reads stand still/, `${t} s`); for (const t of [22, 35]) assert.match(said[t], /ALARM reads stand still at slot \d+ for \d+s \(the tick waits for a read of the portfolios\)/, `${t} s: ${said[t]}`);
+});
+test("a leg on a market the portfolio already holds does not wait for the fate of a larger lost send into it (rule 3: only a new market would break the one that is open)", async () => {
+  resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n), big = shavedVictim(s, m, LONG, 100_000_000n), small = shavedVictim(s, m, LONG, 1_000_000n); openLeg(s, P, m, LONG, 100n); add(s, big, P);
+  const w = W(s, [P], { keeper: { discoverMs: 2_000 }, net: std({ land: (t) => (t.liq?.victim === big.key ? null : 2) }) }); w.op(16_000, (q) => add(q, small)); await w.run(30_000);
+  assert.ok(w.at(small.key) !== null && w.at(small.key)! <= 22, `served at ${w.at(small.key)}s`);
+});
 test("simulations that got no answer do not keep their sockets: 10 s after the outage a new leg is judged again", async () => {
   resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n), vs = longs(s, m, 6), late = longs(s, m, 1)[0]; add(s, ...vs, P); const w = W(s, [P], { keeper: { discoverMs: 2_000 }, net: std({ latency: (q) => (q === "sim" && w.clk.ms < 40_000 ? 1e9 : 40) }) });
   w.op(36_000, (q) => { move(q, m.key, -650n); }); w.op(50_000, (q) => add(q, late)); await w.run(60_000); assert.equal(w.sent.length, 7); assert.equal(w.l.stats.liqUnjudged, 6);

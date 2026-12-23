@@ -16,7 +16,7 @@
  *   2. a takeover portfolio is shown with our own credits added for every transaction its read has not reached;
  *   3. a transaction names every leg of its takeover portfolio, so while one is open the set of legs must not change: the portfolio takes only markets it already holds or,
  *      if the open one gives it a new leg, only more of that market and side (then every open transaction stays valid, whichever lands first or not at all). Two bounds keep
- *      that from shutting a leg out: a leg that only waits for this, for TURN_MS, gets the portfolio next (its turn: nothing else enters it until then. At most one turn per
+ *      that from shutting a leg out: a leg that only waits for this, for TURN_MS (not at all if it is TURN_BIG times as large as what is open there), gets the portfolio next (its turn: nothing else enters it until then. At most one turn per
  *      AGAIN_SLOTS, and legs refused before share one of their own, so that legs which always refuse cannot keep a market out), and an open transaction that has not landed
  *      within LOST_SLOTS counts as lost for its portfolio (never for its victim, rule 1), unless the leg that would go in is much smaller (YIELD_TO) or a second one is
  *      lost there too (then nothing lands, and each further leg would only add one that fails if all land after all);
@@ -138,6 +138,8 @@ const SIM_RETRIES = 2;
 const PUSH_MS = 8_000;
 /** and one that takes this long is given up, whatever the transport does (sends over https are ended then, keepalive-fetch.ts) */
 const DROP_MS = 20_000;
+/** a question about our own transactions that has no answer after this is asked again */
+const ASK_MS = 20_000;
 /** a portfolio scan may take this long before the tick goes on without it; it is repeated this long after it failed, and reported when it runs longer than SCAN_SLOW_MS */
 const SCAN_WAIT_MS = 1_000, SCAN_RETRY_MS = 5_000, SCAN_SLOW_MS = 20_000;
 /** a leg refused this often is only probed: one such leg per tick, and it does not speed the loop up (a leg that can never pass must not use up the RPC budget or pay fees at full speed) */
@@ -176,6 +178,9 @@ const HELD = "held";
 const hasLeg = (p: PflState, market: string) => p.legs.some((l) => l.market === market && l.side !== SIDE.FLAT && l.rawBasis > 0n);
 const legKey = (e: Pick<LegEval, "portfolio" | "market">) => `${e.portfolio}:${e.market}`;
 const LADDER: readonly bigint[] = [100n, 500n, 1_600n];
+type Status = { err?: unknown; confirmationStatus?: string | null; slot?: number } | null;
+/** what the cluster knows of these transactions, from banks at least as new as `slot` */
+interface Look { of: Rec[]; slot: number; value: Status[] }
 
 export class LeanLiquidator {
   /** a read this many slots behind the newest bank seen is old (normal jitter is 1 to 3); static so that sim/calib.ts can switch the rule off */
@@ -186,10 +191,14 @@ export class LeanLiquidator {
   static YIELD_TO = 2n;
   /** rule 3: a leg gets a turn when it has been at risk this long: earlier, markets that fall together would only take the portfolio from each other */
   static TURN_MS = 3_000;
+  /** rule 3: a leg at least this many times as large as all that is open into that portfolio gets its turn at once: with it those seconds cost more than with all the others together */
+  static TURN_BIG = 2n;
   /** rule 3: one turn for a leg that was never refused, and one for all legs that were, per this many slots */
   static AGAIN_SLOTS = 10;
   /** rule 4: a simulation (all attempts together) is waited for this long: the plan ages meanwhile, and the signature must still have most of its blockhash's life left (sim/calib.ts sim) */
   static SIM_MS = 1_500;
+  /** the tick waits this long, all together, for the answers about our own transactions (status, block height); a question goes on by itself then and a later tick uses its answer */
+  static LOOK_MS = 3_000;
   /** the same for a refresh: it is sent only on a verdict, so it gets time for one where requests take seconds; the tick waits SIM_MS for it, not longer */
   static REFRESH_SIM_MS = 8_000;
   /** the tick waits this long for a node to take the bytes; the hand-over then goes on by itself */
@@ -226,6 +235,12 @@ export class LeanLiquidator {
   private recs: Rec[] = [];
   /** refreshes whose simulation has not answered yet (they may outlive the tick that planned them) */
   private readonly asking = new Set<string>();
+  /** the open questions about our own transactions, at most one of each kind (they may outlive the tick that asked) */
+  private readonly asks = new Map<string, { sinceMs: number; out?: unknown; end: Promise<void> }>();
+  /** the last answer about the block height, and the bank it came from */
+  private height: { height: number; bank: number } | null = null;
+  /** what the running tick waits for (health) */
+  private waitsFor = "";
   /** signatures of transactions a node is taking right now (it may outlive the tick), and since when; `hands` = how many such requests are open */
   private readonly handing = new Map<string, number>(); private hands = 0;
   /** legs at risk in the last read: since when, and why each is not liquidated yet */
@@ -435,42 +450,57 @@ export class LeanLiquidator {
   private open() { return this.recs.filter((r) => r.slot === null || r.err !== null); }
 
   /**
+   * The answer to a question of this kind, null = none yet. A new question is asked when none is open. It is waited for until `until`, and never for longer than LOOK_MS after it was asked: an endpoint
+   * that needs seconds is heard by a later tick, one that never answers costs one LOOK_MS per ASK_MS (over https the request itself is ended sooner, keepalive-fetch.ts).
+   */
+  private async answer<T>(kind: string, until: number, f: () => Promise<T>): Promise<T | null> {
+    let x = this.asks.get(kind); const t = this.now();
+    if (!x) { const y: { sinceMs: number; out?: unknown; end: Promise<void> } = { sinceMs: t, end: Promise.resolve() }; y.end = within(ASK_MS, Promise.resolve().then(f)).then((r) => { y.out = r; }, () => { y.out = null; }); this.asks.set(kind, (x = y)); }
+    const left = Math.min(until, x.sinceMs + LeanLiquidator.LOOK_MS) - t; if (x.out === undefined && left > 0) await within(left, x.end).catch(() => {});
+    if (x.out === undefined) return null;
+    this.asks.delete(kind); return x.out as T | null;
+  }
+
+  /**
    * One round for everything open, before the tick reads: one status lookup for all. confirmed -> its landing slot is known; an error -> final only when FINALIZED (its
    * fork may be dropped and the same bytes land elsewhere) or once the blockhash provably expired; unknown -> the SAME bytes again every RESEND_MS while the blockhash lives.
    * Released unlanded only on proof (as tx.ts checkTx): a confirmed bank past lastValid + EXPIRY_MARGIN, then a history lookup from a bank at least that new that does not know it.
+   * No question holds the tick for more than LOOK_MS, all together: without an answer the fate stays unknown (rules 1 to 3), and a late answer is as good, because each names the bank it came from.
    */
   private async settle(): Promise<void> {
-    const open = this.open(); if (!open.length) return;
-    const { conn } = this.o, t = this.now();
-    type St = { err?: unknown; confirmationStatus?: string | null; slot?: number } | null;
-    const look = async (L: Rec[]): Promise<{ slot: number; value: St[] } | null> => {
-      const value: St[] = []; let slot = Infinity;
-      for (let i = 0; i < L.length; i += 256) {
-        const r = await ask(() => conn.getSignatureStatuses(L.slice(i, i + 256).map((x) => x.sig), { searchTransactionHistory: true }));
+    if (!this.open().length) return;
+    const { conn } = this.o, t = this.now(), until = t + LeanLiquidator.LOOK_MS, isOpen = (x: Rec) => this.recs.includes(x) && (x.slot === null || x.err !== null);
+    const look = async (of: Rec[]): Promise<Look | null> => {
+      const value: Status[] = []; let slot = Infinity;
+      for (let i = 0; i < of.length; i += 256) {
+        const r = await conn.getSignatureStatuses(of.slice(i, i + 256).map((x) => x.sig), { searchTransactionHistory: true });
         if (!r || !Array.isArray(r.value)) return null;
-        this.see(r.context?.slot); slot = Math.min(slot, r.context?.slot ?? -1); value.push(...(r.value as St[]));
+        this.see(r.context?.slot); slot = Math.min(slot, r.context?.slot ?? -1); value.push(...(r.value as Status[]));
       }
-      return { slot, value };
+      return { of, slot, value };
     };
     /** true = closed (landed for good, or failed for good) */
-    const take = (x: Rec, st: St, expired: boolean): boolean => {
+    const take = (x: Rec, st: Status, expired: boolean): boolean => {
       if (st?.err) { x.err = JSON.stringify(st.err); x.slot = st.slot ?? null; if (st.confirmationStatus !== "finalized" && !expired) return false; this.failedOnChain(x); return true; }
       if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) { this.landed(x, st.slot ?? this.heard.slot); return true; }
       x.err = null; x.slot = null; return false; // not known, or only processed: open
     };
-    const first = await look(open), left = first ? open.filter((x, i) => !take(x, first.value[i] ?? null, false)) : open;
-    const due = left.filter((x) => t - x.sentMs >= RESEND_MS && t - (this.handing.get(x.sig) ?? -Infinity) >= PUSH_MS);
+    const use = (a: Look | null) => a?.of.forEach((x, i) => { if (isOpen(x)) take(x, a.value[i] ?? null, false); });
+    if (this.asks.get("status")?.out !== undefined) use(await this.answer<Look | null>("status", t, () => look([]))); // the answer that came after the last tick stopped waiting for it; what is still open is asked about anew
+    if (this.open().length) { const L = this.open(); use(await this.answer<Look | null>("status", until, () => look(L))); }
+    const due = this.open().filter((x) => t - x.sentMs >= RESEND_MS && t - (this.handing.get(x.sig) ?? -Infinity) >= PUSH_MS);
     if (due.length) {
-      const h = await ask(() => conn.getEpochInfo("confirmed")), height = typeof h?.blockHeight === "number" ? h.blockHeight : null, bank = h?.absoluteSlot ?? Infinity;
-      this.see(h?.absoluteSlot);
-      const dead = height === null ? [] : due.filter((x) => height > x.lastValid + EXPIRY_MARGIN), proof = dead.length ? await look(dead) : null;
-      if (proof && proof.slot >= bank) dead.forEach((x, i) => {
-        const st = proof.value[i] ?? null; if (take(x, st, true) || st) return;
+      const h = await this.answer("height", until, () => conn.getEpochInfo("confirmed"));
+      if (h) { this.see(h.absoluteSlot); this.height = typeof h.blockHeight === "number" ? { height: h.blockHeight, bank: h.absoluteSlot ?? Infinity } : null; }
+      const now = this.height, over = (x: Rec, margin: number) => now !== null && now.height > x.lastValid + margin, dead = due.filter((x) => over(x, EXPIRY_MARGIN));
+      const proof = dead.length || this.asks.has("proof") ? await this.answer("proof", until, async () => { const a = await look(dead); return a && a.slot >= now!.bank ? a : null; }) : null;
+      proof?.of.forEach((x, i) => {
+        if (!isOpen(x)) return; const st = proof.value[i] ?? null; if (take(x, st, true) || st) return;
         this.recs = this.recs.filter((r) => r !== x);
         this.log(`EXPIRED unlanded ${x.plan} | ${x.sig}: its blockhash provably expired (block height past ${x.lastValid}, signature unknown to the cluster); it may be planned again`);
       });
       for (const x of due) if (x.err) x.sentMs = t; // nothing to send again while an error may still be final: only the question is repeated
-      await Promise.all(due.filter((x) => !x.err && x.raw.length && !(height !== null && height > x.lastValid)).map((x) => this.push(x)));
+      await Promise.all(due.filter((x) => isOpen(x) && !x.err && x.raw.length && !over(x, 0)).map((x) => this.push(x)));
     }
     this.stats.inFlight = this.open().length;
     this.writeJournal();
@@ -601,6 +631,8 @@ export class LeanLiquidator {
       risk.push({ e, d, urgency: e.liq.deficit + e.liq.settle.badDebt });
     }
     const tries = (e: LegEval) => this.refused.get(legKey(e)) ?? 0;
+    /** notional of a takeover; one whose size a journal did not say counts as larger than any leg */
+    const worth = (r: Rec | Job) => ((r.qty ?? 1n << 100n) * (s.markets.get(r.market)?.markPrice ?? 1_000_000n)) / 1_000_000n;
     risk.sort((a, b) => tries(a.e) - tries(b.e) || Number(b.d.bankrupt) - Number(a.d.bankrupt) || (b.urgency > a.urgency ? 1 : b.urgency < a.urgency ? -1 : 0));
     this.stats.unserved = 0; let queued = false, probes = 0, fresh = 0; const kept = new Set<string>();
     for (const { e, d } of risk) {
@@ -620,8 +652,9 @@ export class LeanLiquidator {
           if (x.wait !== null) queued = true;
           if (x.wait) {
             const mine = `${e.market}:${e.side}`, has = [...this.turns].find(([, v]) => v === mine)?.[0], kind = tries(e) ? "again" : "first", waited = this.now() - (this.risk.get(k)?.sinceMs ?? this.now());
+            const big = e.notional >= LeanLiquidator.TURN_BIG * [...this.open(), ...liqs].filter((r) => r.liqPfl === x.wait).reduce((a, r) => a + worth(r), 0n);
             if (has === x.wait) kept.add(has);
-            else if (has === undefined && !this.turns.has(x.wait) && Math.abs(s.slot - this.turnAt[kind]) >= LeanLiquidator.AGAIN_SLOTS && (tries(e) > 0 || waited >= LeanLiquidator.TURN_MS)) { this.turns.set(x.wait, mine); kept.add(x.wait); this.turnAt[kind] = s.slot; }
+            else if (has === undefined && !this.turns.has(x.wait) && Math.abs(s.slot - this.turnAt[kind]) >= LeanLiquidator.AGAIN_SLOTS && (tries(e) > 0 || big || waited >= LeanLiquidator.TURN_MS)) { this.turns.set(x.wait, mine); kept.add(x.wait); this.turnAt[kind] = s.slot; }
           }
           why.set(k, x.why); this.stats.unserved++; this.sayOnce(`unserved:${k}`, `ALARM UNSERVED at-risk leg ${what}: ${x.why}; there is no mode-0 liquidation of a solvent leg`, 120_000, x.why.replace(/\d+/g, "#")); continue;
         }
@@ -740,6 +773,7 @@ export class LeanLiquidator {
     if (!this.vault) await this.init();
     this.hot = false;
     await this.settle();
+    this.waitsFor = "a read of the portfolios";
     const snap = await this.snapshot(), old = this.recs.filter((r) => r.slot !== null && r.err === null && r.slot + KEEP_SLOTS <= snap.slot);
     if (old.length) { this.dropped = Math.max(this.dropped, ...old.map((r) => r.slot!)); this.recs = this.recs.filter((r) => !old.includes(r)); this.writeJournal(); }
     this.checkStale(snap); this.checkTakeover(snap);
@@ -747,7 +781,9 @@ export class LeanLiquidator {
     const evals = snap.pfls.flatMap((p) => evaluatePortfolio(p, snap.markets, BigInt(snap.slot) + 1n, served)), { liqs, refs } = this.plan(snap, evals);
     this.stats.portfolios = snap.pfls.length; this.stats.legs = evals.length; this.stats.atRisk = this.risk.size;
     if (liqs.length || refs.length) {
+      this.waitsFor = "a blockhash";
       const bh = await this.o.conn.getLatestBlockhash("confirmed");
+      this.waitsFor = "simulations and sends";
       await Promise.all(liqs.map((j) => this.launch(j, bh)));
       const refresh1 = async (j: Job) => { for (const k of j.keys) this.asking.add(k); await this.launch(j, bh); for (const k of j.keys) this.asking.delete(k); }; // launch() never throws
       if (refs.length) await within(LeanLiquidator.SIM_MS, Promise.all(refs.map(refresh1))).catch(() => {}); // what takes longer goes on by itself
@@ -768,7 +804,7 @@ export class LeanLiquidator {
       this.stats.ticks++; this.stats.tickErrors++; this.stats.consecutiveErrors++; this.lastError = errText(e).replace(/\s+/g, " ").slice(0, 120);
       this.log(`WARNING liquidation tick failed (${this.stats.consecutiveErrors} in a row): ${errText(e).slice(0, 240)}`);
       return false;
-    } finally { this.tickStartMs = null; }
+    } finally { this.tickStartMs = null; this.waitsFor = ""; }
   }
 
   /** the next tick comes after pollMs, or after one confirm-poll interval while a liquidation is open or waits for its turn */
@@ -802,7 +838,9 @@ export class LeanLiquidator {
     const scan = this.scanBad ?? (this.scanning && t - this.scanning.sinceMs > SCAN_SLOW_MS ? { sinceMs: this.scanning.sinceMs, why: "no answer yet" } : null);
     if (scan && t - scan.sinceMs > AT_RISK_ALARM_MS) reasons.push(`ALARM portfolio discovery failing for ${sec(t - scan.sinceMs)}s: a new portfolio at risk is not seen (${scan.why})`);
     if (this.lagSlots > LAG_ALARM_SLOTS) reasons.push(`ALARM the last read was ${this.lagSlots} slots behind the newest bank seen`);
-    if (this.stillMs > AT_RISK_ALARM_MS) reasons.push(`ALARM reads stand still at slot ${this.read.slot} for ${sec(this.stillMs)}s`);
+    // (also between reads: a tick that hangs reads nothing. One poll interval more, because so long nobody reads)
+    const quiet = t - this.movedMs, still = quiet - pollMs > AT_RISK_ALARM_MS ? quiet : this.stillMs;
+    if (still > AT_RISK_ALARM_MS) reasons.push(`ALARM reads stand still at slot ${this.read.slot} for ${sec(still)}s${this.waitsFor ? ` (the tick waits for ${this.waitsFor})` : ""}`);
     const old = this.open().filter((r) => t - r.sinceMs > INFLIGHT_ALARM_MS);
     if (old.length) reasons.push(`${old.length} signed tx(s) in flight > ${sec(INFLIGHT_ALARM_MS)}s, outcome unknown (not re-signed)`);
     this.results = this.results.filter((x) => t - x.ms <= FAIL_WINDOW_MS); const bad = this.results.filter((x) => !x.ok).length;
