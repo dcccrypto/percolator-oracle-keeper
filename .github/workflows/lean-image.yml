@@ -6,7 +6,7 @@ name: lean-image
 
 on:
   push:
-    branches: [ops/v22-fresh-keeper-1106, main]
+    branches: [ops/v22-fresh-keeper-1106, main, infra/lean-image]   # TEMP publish-path test
   pull_request:
   workflow_dispatch:
 
