@@ -19,7 +19,7 @@ export interface RelayLite { key: PublicKey; market: PublicKey; launchSlot: bigi
 export const DEFAULT_DUST_NOTIONAL = 1_000_000n;
 const E6 = 1_000_000n;
 
-export function selectServedRelays<R extends RelayLite>(relays: readonly R[], markets: ReadonlyMap<string, MarketLite>, o: { dex: PublicKey; max: number; dustNotional?: bigint }): { served: R[]; cut: number; cutWithOi: number; cutRealOi: number } {
+export function selectServedRelays<R extends RelayLite>(relays: readonly R[], markets: ReadonlyMap<string, MarketLite>, o: { dex: PublicKey; max: number; dustNotional?: bigint; /** order among markets WITHOUT open interest, higher first, before the launch slot */ emptyRank?: (r: R) => number }): { served: R[]; cut: number; cutWithOi: number; cutRealOi: number; /** every eligible one, best first */ ranked: { r: R; hasOi: boolean; real: boolean }[] } {
   const dust = o.dustNotional ?? DEFAULT_DUST_NOTIONAL;
   const eligible = relays.filter((r) => { const m = markets.get(r.market.toBase58()); return !!m && m.dex.equals(o.dex) && m.statusName === "Active"; });
   const info = new Map(eligible.map((r) => {
@@ -31,12 +31,13 @@ export function selectServedRelays<R extends RelayLite>(relays: readonly R[], ma
   const prio = [...eligible].sort((a, b) => {
     const ta = tier(a), tb = tier(b); if (ta !== tb) return tb - ta;
     const na = info.get(a)!.notional, nb = info.get(b)!.notional; if (ta > 0 && na !== nb) return na > nb ? -1 : 1;
+    if (ta === 0 && o.emptyRank) { const ea = o.emptyRank(a), eb = o.emptyRank(b); if (ea !== eb) return eb - ea; }
     if (a.launchSlot !== b.launchSlot) return a.launchSlot > b.launchSlot ? -1 : 1;
     return a.market.toBase58() < b.market.toBase58() ? -1 : 1;
   });
   const kept = prio.slice(0, Math.max(0, o.max)), dropped = prio.slice(kept.length);
   const served = [...kept].sort((a, b) => (a.market.toBase58() < b.market.toBase58() ? -1 : a.market.toBase58() > b.market.toBase58() ? 1 : 0));
-  return { served, cut: dropped.length, cutWithOi: dropped.filter((r) => info.get(r)!.hasOi).length, cutRealOi: dropped.filter((r) => info.get(r)!.real).length };
+  return { served, cut: dropped.length, cutWithOi: dropped.filter((r) => info.get(r)!.hasOi).length, cutRealOi: dropped.filter((r) => info.get(r)!.real).length, ranked: prio.map((r) => ({ r, hasOi: info.get(r)!.hasOi, real: info.get(r)!.real })) };
 }
 
 /** one RC cfg per served market: a market with zero or several cfgs is not served by the RC keeper (several = the creator made more than one: ambiguous, as pickCanonicalCfg treats it) */
@@ -95,14 +96,15 @@ export interface FastEntry extends RelayEntry { atMs: number; recordLaunchSlot?:
  * `keepMs` and the pass did not see its Core market in a state that excludes it (`excluded`: not Active / other dex). Older entries are the pass's to decide.
  * Output is in market-key order, like the pass's own output (a reorder restarts nothing).
  */
-export function mergeFastEntries(served: readonly RelayEntry[], fast: readonly FastEntry[], o: { nowMs: number; keepMs: number; excluded: ReadonlySet<string>; /** the served cap: fast entries only fill the room the pass left (the pass's own ranking is never exceeded) */ max?: number }): RelayEntry[] {
+export function mergeFastEntries<E extends { market: string } = RelayEntry>(served: readonly E[], fast: readonly (E & { atMs: number })[], o: { nowMs: number; keepMs: number; excluded: ReadonlySet<string>; /** the served cap: fast entries only fill the room the pass left (the pass's own ranking is never exceeded) */ max?: number; /** the file row of a fast entry (default: relay.json) */ row?: (f: E) => E }): E[] {
+  const row = o.row ?? ((e: E) => { const f = e as unknown as RelayEntry; return { name: f.name, symbol: f.symbol, cfg: f.cfg, market: f.market } as unknown as E; });
   const by = new Map(served.map((e) => [e.market, e] as const));
   let room = o.max === undefined ? Infinity : Math.max(0, o.max - served.length);
   const valid = fast.filter((f) => !!f && typeof f.market === "string" && typeof f.atMs === "number" && Number.isFinite(f.atMs));   // fast.json is a file: never trust its shape
   for (const f of [...valid].sort((a, b) => b.atMs - a.atMs)) {   // newest first
     if (room <= 0) break;
     if (by.has(f.market) || o.excluded.has(f.market) || o.nowMs - f.atMs > o.keepMs || f.atMs > o.nowMs + 60_000) continue;
-    by.set(f.market, { name: f.name, symbol: f.symbol, cfg: f.cfg, market: f.market }); room--;
+    by.set(f.market, row(f)); room--;
   }
   return [...by.values()].sort((a, b) => (a.market < b.market ? -1 : a.market > b.market ? 1 : 0));
 }
