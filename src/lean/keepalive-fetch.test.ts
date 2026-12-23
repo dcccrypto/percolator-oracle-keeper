@@ -89,11 +89,13 @@ test("lanes: a request is ended at its deadline, also while it still waits for a
   } finally { k.destroy(); srv.stop(); }
 });
 test("failover: requests that fail together are one outage: the only endpoint is paused once, not for a time doubled by each of them", async () => {
-  let hang = false; const log: string[] = [];
+  let hang = false, back = 0; const log: string[] = [];
   const base = async (_u: unknown, init?: RequestInit) => { const j = JSON.parse(String(init?.body)); if (hang && j.method === "sendTransaction") { await new Promise((r) => setTimeout(r, 60)); throw new Error("request timed out"); } const result = j.method === "getGenesisHash" ? GENESIS_HASH.devnet : j.method === "getSlot" ? 1_000 : j.method === "getHealth" ? "ok" : { context: { slot: 1_000 }, value: true }; return new Response(JSON.stringify({ jsonrpc: "2.0", id: j.id, result }), { status: 200 }); };
-  const f = new RpcFailover({ cluster: "devnet", urls: ["https://primary.example"], base: base as never, expectedGenesis: GENESIS_HASH.devnet, backoffBaseMs: 200, log: (l) => log.push(l) });
+  const f = new RpcFailover({ cluster: "devnet", urls: ["https://primary.example"], base: base as never, expectedGenesis: GENESIS_HASH.devnet, backoffBaseMs: 200, now: () => Date.now() - back, log: (l) => log.push(l) });
   const send = () => f.fetch("https://primary.example", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "sendTransaction", params: [] }) });
   await send(); hang = true; await Promise.allSettled(Array.from({ length: 12 }, send)); hang = false;
   assert.equal(log.filter((l) => / DOWN \(3 consecutive/.test(l)).length, 1, log.join("\n")); assert.equal(log.filter((l) => /endpoint #0 .* DOWN/.test(l)).length, 1, log.join("\n"));
   await new Promise((r) => setTimeout(r, 250)); assert.equal((await send()).status, 200, log.join("\n"));
+  back = 3_600_000; hang = true; await Promise.allSettled(Array.from({ length: 12 }, send)); // the wall clock was set back one hour: the next outage still counts
+  assert.equal(log.filter((l) => /endpoint #0 .* DOWN/.test(l)).length, 2, log.join("\n"));
 });

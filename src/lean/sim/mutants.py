@@ -112,7 +112,7 @@ M = [
     ('M99 the start-up scan has two sockets', 'name: "scan", sockets: 6', 'name: "scan", sockets: 2', KA),
     ('M103 the keeper does not ask for sockets of their own', '?? 3), laneOf,', '?? 3),', RPC),
     ('M100 a request that waits for a socket is not ended at its deadline', 'reject(e); req.destroy(e);', 'req.destroy(e);', KA),
-    ('M101 requests that fail together double the pause of the endpoint', "if (askedAt <= ep.markedDownAt) return;", 'void askedAt;', FO),
+    ('M101 requests that fail together double the pause of the endpoint', "if (ep.downs !== downs) return;", 'void downs;', FO),
     ('M70 an outage of our RPC layer backs a refresh off', 'isTransientInfraError(e) || isTransientRpcError(e)', 'isTransientInfraError(e)'),
 ]
 if len(sys.argv) > 2: M = [m for m in M if m[0].split()[0] in sys.argv[2:]]

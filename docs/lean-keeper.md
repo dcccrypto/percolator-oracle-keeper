@@ -136,7 +136,7 @@ smaller margin is used.
 
 Liquidate mode 1 credits the victim's side to the takeover portfolio, and the program refuses a portfolio that holds the opposite side on that market. This keeper never unloads a slice.
 So split the pool by side, and **use at least two portfolios per side** (the keeper warns at start if there are fewer): with one, legs on different markets wait for each other's
-sends, and a fall on several markets costs far more bad debt than with two.
+sends. In 96 simulated falls on 2 or 4 markets the bad debt was $1,678 with one portfolio per side, $613 with two and $466 with three.
 
 * `LIQ_PORTFOLIO_LONG` / `LIQ_PORTFOLIOS_LONG` (comma list): take over long legs only. `LIQ_PORTFOLIO_SHORT` / `LIQ_PORTFOLIOS_SHORT`: short legs only. The manifest's
   `liquidator.portfolios.long` / `.short` do the same when no `LIQ_PORTFOLIO*` env is set. A key named both ways is refused at start.
@@ -146,6 +146,21 @@ sends, and a fall on several markets costs far more bad debt than with two.
 **With no free takeover capital** a solvent leg under maintenance margin cannot be liquidated at all: the program allows only a takeover. It stays open until the price has used up its
 margin; then the keeper closes it in mode 0, the market's buffer pays what is missing, and the other side is deleveraged. Health says so before anything is at risk
 (`ALARM no free takeover capital for longs`), and `crank.freeTakeover` shows what is left per side. Add capital to a portfolio or add a funded one (owner = the liquidator key) and restart.
+
+## Known costs of the liquidator
+
+Measured in the simulator `src/lean/sim/`; expect the order of magnitude, not the cents.
+
+| Situation | Cost |
+|---|---|
+| Several markets fall together, one portfolio per side | see above; next to nothing when transactions land within 2 s, about 80 % of it when landing takes 6 s |
+| Nothing lands for 30 to 50 s, 4 to 7 legs on as many markets, one portfolio | up to 2 liquidations fail on chain, $8 to $24 of bad debt (up to 4 failures and $33 to $44 before the rewrite) |
+| A send is lost, the next leg is on another market, one portfolio | that leg waits about 13 s; if it is under half the size of the lost one, until that one lands or its blockhash expires (about 60 s) |
+| Handing a transaction to the node takes 9 s, 12 legs at risk in a fall | $11 of bad debt, 2 failures; nothing at 7 s |
+| Every send hangs for 60 s, one endpoint | the legs are closed in mode 0 afterwards; 6 legs cost $115 ($105 before the rewrite) |
+| Legs on other markets that the program always refuses, one portfolio | a leg on the held market waits up to 4 s when landing takes 1 s, 9 s at 4 s, 18 s at 8 s (3, 4 and 9 s without such legs); no bad debt |
+| One RPC answer claims a slot far ahead | "reads stand still" or "slots behind" may be reported falsely for up to 56 s; no liquidation is held back |
+| Takeover portfolios keep what they take | they lose capital while the price moves on: $20,256 in 210 worlds ($15,091 before the rewrite, which left more to the market buffer) |
 
 ## Liquidator alarms
 
@@ -163,7 +178,7 @@ margin; then the keeper closes it in mode 0, the market's buffer pays what is mi
 
 Counters in `crank`: `liqSent`, `liqFailedOnChain`, `liqUnjudged` (sent although no simulation ran on a bank as new as the plan) and `liqUnjudgedFailed`.
 
-The failed-sends alarm: in 500 hostile simulated worlds (`sim/calib.ts alarm 101 250`) 14.6 % of liquidations failed on chain and 2 worlds raised the alarm; when the program refuses
+The failed-sends alarm: in 500 hostile simulated worlds (`sim/calib.ts alarm 101 250`) 14.4 % of liquidations failed on chain and 2 worlds raised the alarm; when the program refuses
 everything it comes within a minute with 8 legs at risk. A failed transaction costs its fee and holds its victim about 13 s.
 
 What no alarm can show: every node equally behind with nothing in flight, and a leg opened and bankrupt between two portfolio discoveries. `LEAN_DISCOVER_MS` is therefore 10000 on mainnet
