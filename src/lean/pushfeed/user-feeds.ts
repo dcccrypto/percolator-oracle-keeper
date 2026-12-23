@@ -128,7 +128,6 @@ export class UserFeeds {
       for (const s of got) if (!s.err) this.ingest(s.signature, s.memo, s.blockTime ?? this.nowSec());
       try { await this.verify([...this.pending].filter(([, p]) => p.tries === 0)); }
       finally { this.trim(); } // on a failed read the cursor has not moved, so anything trimmed is read again
-      if (before && !got.length) this.rewalk = true; // the end of the log, or a node that does not know `before`: look again later
       if (got.length < PAGE) { if (head && head !== this.cursor) { this.cursor = head; this.dirty = true; } if (this.walk) { this.walk = undefined; this.dirty = true; } return; }
       before = got[got.length - 1]!.signature;
       this.walk = { head: head!, before }; this.dirty = true;
@@ -221,17 +220,17 @@ export class UserFeeds {
   }
 
   /**
-   * At most `max` markets, so that no feed's markets can crowd out another's: first one live market of each feed that has one (up to half of `max`, in turn), then the
-   * others, one of each feed at a time, feeds without a known live market first; each feed goes on where its last turn ended.
+   * At most `max` markets, so that no feed's markets can crowd out another's: first one live market of each feed that had one in the last check (up to half of `max`),
+   * then the others, one of each feed at a time, feeds without such a market first; each feed goes on where its last turn ended.
    */
   private marketsToRead(bound: { feed: string; market: PublicKey }[], max: number): string[] {
     const sets = new Map<string, Set<string>>(), out = new Set<string>();
     for (const b of bound) { const l = sets.get(b.feed) ?? new Set(); sets.set(b.feed, l.add(b.market.toBase58())); }
     const lists = new Map([...sets].map(([f, l]) => [f, [...l].sort()]));
-    const feeds = [...lists.keys()].sort(), alive = new Map(feeds.flatMap((f) => { const k = lists.get(f)!.find((x) => this.live.has(x)); return k ? [[f, k] as const] : []; }));
-    const sure = [...alive.values()], half = Math.ceil(max / 2), from = sure.length > half ? this.turn % sure.length : 0;
-    for (const k of [...sure.slice(from), ...sure.slice(0, from)].slice(0, half)) out.add(k);
-    this.turn = from + half;
+    // every check starts further on, so with more feeds than a check reads each has its turn too
+    const half = Math.ceil(max / 2), all = [...lists.keys()].sort(), start = all.length ? this.turn % all.length : 0, feeds = [...all.slice(start), ...all.slice(0, start)]; this.turn = start + half;
+    const alive = new Map(feeds.flatMap((f) => { const k = lists.get(f)!.find((x) => this.live.has(x)); return k ? [[f, k] as const] : []; }));
+    for (const k of [...alive.values()].slice(0, half)) out.add(k);
     for (const f of [...this.nextMarket.keys()]) if (!lists.has(f)) this.nextMarket.delete(f);
     for (const group of [feeds.filter((f) => !alive.has(f)), feeds.filter((f) => alive.has(f))]) {
       const left = new Map(group.map((f) => [f, lists.get(f)!.length]));
@@ -280,7 +279,7 @@ export class UserFeeds {
       });
     }
     const read = new Set(todo), unread = new Set(bound.filter((b) => !read.has(b.market.toBase58())).map((b) => b.feed));
-    this.live = new Set([...this.live].filter((k) => byMarket.has(k) && !read.has(k)).concat([...live]));
+    this.live = live;
     const was = [...this.used.keys()].join(), next = new Map<string, number>([...used].map((f) => [f, 0]));
     for (const [f, misses] of this.used) if (!used.has(f)) { if (unread.has(f)) next.set(f, misses); else if (misses < MISSES_ALLOWED) next.set(f, misses + 1); }
     this.used = next; if ([...next.keys()].join() !== was) this.dirty = true;

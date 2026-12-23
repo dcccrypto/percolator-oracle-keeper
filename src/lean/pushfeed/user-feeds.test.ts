@@ -330,6 +330,10 @@ test("more feeds with live markets than half a check: each is looked at in turn,
   chain.accounts.get(new PublicKey(last.account.data.subarray(AdapterOff.market, AdapterOff.market + 32)).toBase58())!.data[MktOff.status] = 1;
   for (let i = 0; i < 3 * MISSES_ALLOWED; i++) { await uf.poll(); clock.sec += MARKET_CHECK_MS / 1000; }
   assert.deepEqual(feeds(uf), es.slice(0, -1));
+  // many feeds with only dead markets do not hide a live one that sorts after them
+  const at = clock.sec - 2 * AWAKE_SEC, dead = Array.from({ length: 40 }, () => { const e = chain.create(ev(), at); chain.market(e.f, { status: 1 }); return e; }), more = Array.from({ length: 5 }, () => { const e = chain.create(ev(), at); chain.market(e.f); return e.f; });
+  for (let i = 0; i < 15; i++) { await uf.poll(); clock.sec += MARKET_CHECK_MS / 1000; }
+  assert.equal(dead.length, 40); assert.deepEqual(feeds(uf), [...es.slice(0, -1), ...more].sort());
 });
 
 test("an answer cut short that looks like the whole log: the first reading is checked once after ten minutes, later ones within the hour; nothing else reads it from the start", async () => {
