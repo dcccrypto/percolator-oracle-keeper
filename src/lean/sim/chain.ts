@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import {
   IX, LegOff, MAGIC, MARKET_SIZE, MktOff, PORTFOLIO_SIZE, PflOff, SIDE, STATUS, cloneMkt, clonePfl, evaluatePortfolio, marketState, planTick, portfolioState, probeWouldPass,
-  simLiquidate, simSettleLeg, simSyncLegMargins, simTakeoverCredit, DEFAULT_LIQUIDATOR_POLICY, type LegState, type MktState, type PflState,
+  simLiquidate, simSettleLeg, simSyncLegMargins, simTakeoverCredit, DEFAULT_LIQUIDATOR_POLICY, type CoreRules, type LegState, type MktState, type PflState,
 } from "../vendor/percolator-cli/lean/index.js";
 import { projectOracleK } from "../vendor/percolator-cli/lean/core-math.js";
 export { SIDE, STATUS };
@@ -53,8 +53,8 @@ export function liqOf(tx: Transaction): LiqIx | null {
 }
 export interface ExecOut { err: string | null; next: State; badDebt: bigint; closed: bigint }
 class Refuse extends Error {}
-/** the program on `st` at its slot: atomic, `st` is not modified */
-export function exec(st: State, tx: Transaction): ExecOut {
+/** the program on `st` at its slot: atomic, `st` is not modified. `rules`: which Core's health test Liquidate makes */
+export function exec(st: State, tx: Transaction, rules: CoreRules = "leg-v1"): ExecOut {
   const n: State = { slot: st.slot, m: new Map(st.m), p: new Map(st.p) }, slot = BigInt(st.slot); let badDebt = 0n, closed = 0n;
   const M = (k: string) => { const x = n.m.get(k); if (!x) throw new Refuse("unknown market"); const c = cloneMkt(x); n.m.set(k, c); return c; }, P = (k: string) => { const x = n.p.get(k); if (!x) throw new Refuse("unknown portfolio"); const c = clonePfl(x); n.p.set(k, c); return c; };
   const tidy = (p: PflState) => { p.legs = p.legs.filter((l) => l.side !== SIDE.FLAT || l.posPnl > 0n); };
@@ -71,7 +71,7 @@ export function exec(st: State, tx: Transaction): ExecOut {
       if (i.data[0] !== IX.Liquidate) throw new Refuse(`op ${i.data[0]} is not modelled`);
       const mode = (i.data.length > 1 ? i.data[1] : 0) as 0 | 1, q = i.data.length >= 10 ? i.data.readBigUInt64LE(2) : 0n, m = M(k[1]), p = P(k[2]), l = p.legs.find((x) => x.market === k[1]);
       if (!l || l.side === SIDE.FLAT) throw new Refuse("legNotFound");
-      fresh(p, k[1], k); const side = l.side, r = simLiquidate(m, p, l, slot, { mode, reqQty: q }); if (!r.ok) throw new Refuse(`victim: ${r.err}`);
+      fresh(p, k[1], k); const side = l.side, r = simLiquidate(m, p, l, slot, { mode, reqQty: q, rules, marketOf: (x) => (k.includes(x) ? n.m.get(x) : null) }); if (!r.ok) throw new Refuse(`victim: ${r.err}`);
       if (mode === 1) {
         const t = P(k[7]); if (t.dex !== p.dex) throw new Refuse("dexMismatch"); if (t.owner !== k[8]) throw new Refuse("unauthorized"); fresh(t, k[1], k);
         const others = new Map(t.legs.filter((x) => x.market !== k[1]).map((x) => [x.market, M(x.market)])); const c = simTakeoverCredit(m, t, side, r.rawClose, slot, others); if (!c.ok) throw new Refuse(`takeover: ${c.err}`);
@@ -87,6 +87,7 @@ export interface TxRec { sig: string; raw: Buffer; liq: LiqIx | null; signedMs: 
 export class Chain {
   st: State; readonly hist: State[] = []; readonly slot0: number; ops: { slot: number; seq: number; fn: (s: State, c: Chain) => void }[] = []; private seq = 0; txs = new Map<string, TxRec>(); onLand: (r: TxRec, before: State) => void = () => {};
   /** markets whose oracle is no longer pushed (their lastOracleSlot freezes) */ stale = new Set<string>();
+  rules: CoreRules = "leg-v1";
   constructor(st: State) { this.st = st; this.slot0 = st.slot; this.hist.push(st); }
   op(slot: number, fn: (s: State, c: Chain) => void) { this.ops.push({ slot, seq: this.seq++, fn }); }
   private put(slot: number, s: State) { s.slot = slot; const h = this.hist[this.hist.length - 1]; if (h.slot === slot) this.hist[this.hist.length - 1] = s; else this.hist.push(s); this.st = s; }
@@ -100,7 +101,7 @@ export class Chain {
       this.land(t!, Math.max(t!.landAt!, this.st.slot));
     }
   }
-  private land(t: TxRec, at: number) { if (at > t.lastValid) { t.landAt = null; return; } const b = this.view(at), r = exec(b, Transaction.from(t.raw)); t.slot = at; t.err = r.err; t.badDebt = r.badDebt; t.closed = r.closed; if (!r.err) this.put(at, r.next); this.onLand(t, b); }
+  private land(t: TxRec, at: number) { if (at > t.lastValid) { t.landAt = null; return; } const b = this.view(at), r = exec(b, Transaction.from(t.raw), this.rules); t.slot = at; t.err = r.err; t.badDebt = r.badDebt; t.closed = r.closed; if (!r.err) this.put(at, r.next); this.onLand(t, b); }
   private fresh(s: State) { for (const m of s.m.values()) if (!this.stale.has(m.key)) m.lastOracleSlot = BigInt(s.slot); }
   /** what a node whose bank is `slot` shows */
   view(slot: number): State { let r = this.hist[0]; for (let i = this.hist.length - 1; i >= 0; i--) if (this.hist[i].slot <= slot) { r = this.hist[i]; break; } const s: State = { slot, m: new Map([...r.m].map(([k, v]) => [k, cloneMkt(v)])), p: r.p }; this.fresh(s); return s; }

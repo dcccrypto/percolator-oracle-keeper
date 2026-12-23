@@ -45,6 +45,9 @@ async function main() {
   if (env0.LEAN_RELAY_FILE?.trim()) manifest.feedRelay = JSON.parse(fs.readFileSync(env0.LEAN_RELAY_FILE.trim(), "utf8"));
   if (env0.LEAN_ADAPTER_FILE?.trim()) manifest.userMarkets = JSON.parse(fs.readFileSync(env0.LEAN_ADAPTER_FILE.trim(), "utf8"));
   if (env0.LEAN_RC_FILE?.trim()) manifest.riskController = JSON.parse(fs.readFileSync(env0.LEAN_RC_FILE.trim(), "utf8"));
+  // the stack manifest is where the upgrade flips coreRules; the run dir's copy is only as new as the last discovery pass (minutes)
+  const stackRules = (m: { coreRules?: unknown }) => { const f = env0.LEAN_STACK_MANIFEST?.trim(); if (f) m.coreRules = JSON.parse(fs.readFileSync(f, "utf8")).coreRules; };
+  stackRules(manifest);
   // the signature of the market files the keeper STARTS with: taken before anything slow, so a rewrite during startup is seen by the first poll
   const reloadFiles = [env0.LEAN_RELAY_FILE?.trim(), env0.LEAN_RC_FILE?.trim(), env0.LEAN_ADAPTER_FILE?.trim()].filter((f): f is string => !!f);
   const startSig = filesSignature(reloadFiles);
@@ -70,7 +73,7 @@ async function main() {
   await retryTransient(() => assertBootCluster(rpc, cfg.cluster, check.genesis), { log, what: "genesis check" });
   const payer = loadKeypairFile(need("LEAN_KEYPAIR"), { cluster: cfg.cluster, what: "LEAN_KEYPAIR", warn: log });
   const feedKey = env.LEAN_FEED_KEYPAIR ? loadKeypairFile(env.LEAN_FEED_KEYPAIR, { cluster: cfg.cluster, what: "LEAN_FEED_KEYPAIR", warn: log }) : undefined;
-  log(`lean keeper "${cfg.name}" ${live ? "LIVE" : "DRY"} on ${cfg.cluster}: program ${cfg.percolator.toBase58()} dex ${cfg.dex.toBase58()} markets ${cfg.markets.map((m) => m.symbol).join(",")}${cfg.relay ? ` relay ${cfg.relay.program.toBase58()} markets ${cfg.relay.markets.map((m) => m.name).join(",")}` : ""} price source ${cfg.priceSource} signer ${payer.publicKey.toBase58()}`);
+  log(`lean keeper "${cfg.name}" ${live ? "LIVE" : "DRY"} on ${cfg.cluster}: program ${cfg.percolator.toBase58()} dex ${cfg.dex.toBase58()} markets ${cfg.markets.map((m) => m.symbol).join(",")}${cfg.relay ? ` relay ${cfg.relay.program.toBase58()} markets ${cfg.relay.markets.map((m) => m.name).join(",")}` : ""} price source ${cfg.priceSource} coreRules ${cfg.coreRules} signer ${payer.publicKey.toBase58()}`);
   // restart journal of unsettled liquidations (one per role process): a LIVE keeper without one is refused here, after the cluster/key guards and before
   // anything is signed (council r3 F2): after a crash it would forget a signed, possibly landing transaction and sign the leg again
   const inflightFile = inflightJournalFile(env, live);
@@ -89,6 +92,7 @@ async function main() {
         if (env.LEAN_RELAY_FILE?.trim()) m.feedRelay = JSON.parse(fs.readFileSync(env.LEAN_RELAY_FILE.trim(), "utf8"));
         if (env.LEAN_ADAPTER_FILE?.trim()) m.userMarkets = JSON.parse(fs.readFileSync(env.LEAN_ADAPTER_FILE.trim(), "utf8"));
         if (env.LEAN_RC_FILE?.trim()) m.riskController = JSON.parse(fs.readFileSync(env.LEAN_RC_FILE.trim(), "utf8"));
+        stackRules(m);
         assertManifestForCluster(cfg.cluster, m, "LEAN_MANIFEST (reload)");
         const next = loadLeanConfig(m, env);
         const why = reloadRefusal(cfg, next); if (why) throw new Error(why);
@@ -105,7 +109,7 @@ async function main() {
     timer = setInterval(() => { void writeHealthSnapshot(healthJson, hf, "lean-keeper"); }, Number(env.LEAN_HEALTH_MS ?? 5_000));
     timer.unref?.();
   }
-  const statsTimer = setInterval(() => { const h = keeper.health(); log(`health code ${h.code}${h.reasons.length ? ` (${h.reasons.join("; ").slice(0, 300)})` : ""} | crank ticks ${keeper.liquidator.stats.ticks} (${keeper.liquidator.stats.tickErrors} failed) liquidations m0 ${keeper.liquidator.stats.liquidations.mode0} m1 ${keeper.liquidator.stats.liquidations.mode1} refreshed ${keeper.liquidator.stats.refreshLegs} | ${pacer ? `rpc paced: ${Object.entries(pacer.stats.calls).map(([k, v]) => `${k.replace(/^get/, "")} ${v}`).join(" ")} | sockets ${keepAlive?.socketsCreated ?? "-"}/${keepAlive?.requests ?? "-"} req | delayed ${pacer.stats.delayed} (${Math.round(pacer.stats.waitedMs / 1000)}s) 429 ${pacer.stats.http429} (${pacer.stats.retried} absorbed by retry) overrun ${pacer.stats.overrun} | ` : ""}${cfg.markets.map((m) => `${m.symbol} pushes ${keeper.priceLoops.find((p) => p.symbol === m.symbol)?.keeper.stats.pushesTotal ?? 0}`).join(" ")}`); }, Number(env.LEAN_STATS_MS ?? 60_000));
+  const statsTimer = setInterval(() => { const h = keeper.health(); log(`health code ${h.code}${h.reasons.length ? ` (${h.reasons.join("; ").slice(0, 300)})` : ""} | crank ticks ${keeper.liquidator.stats.ticks} (${keeper.liquidator.stats.tickErrors} failed) liquidations m0 ${keeper.liquidator.stats.liquidations.mode0} m1 ${keeper.liquidator.stats.liquidations.mode1} refreshed ${keeper.liquidator.stats.refreshLegs} (${keeper.liquidator.stats.settleLegs} planned for unpaid gains) | ${pacer ? `rpc paced: ${Object.entries(pacer.stats.calls).map(([k, v]) => `${k.replace(/^get/, "")} ${v}`).join(" ")} | sockets ${keepAlive?.socketsCreated ?? "-"}/${keepAlive?.requests ?? "-"} req | delayed ${pacer.stats.delayed} (${Math.round(pacer.stats.waitedMs / 1000)}s) 429 ${pacer.stats.http429} (${pacer.stats.retried} absorbed by retry) overrun ${pacer.stats.overrun} | ` : ""}${cfg.markets.map((m) => `${m.symbol} pushes ${keeper.priceLoops.find((p) => p.symbol === m.symbol)?.keeper.stats.pushesTotal ?? 0}`).join(" ")}`); }, Number(env.LEAN_STATS_MS ?? 60_000));
   statsTimer.unref?.();
   try { await keeper.run(ac.signal); } finally { watcher?.stop(); clearInterval(statsTimer); if (timer) clearInterval(timer); if (hf) await writeHealthSnapshot(healthJson, hf, "lean-keeper"); }
   log("stopped");

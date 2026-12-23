@@ -61,7 +61,7 @@ export const BUF_POOL_SEED = Buffer.from("buf_pool");
  *  1 = Market.buffer (core ops 24 / 25, auth = Market.bufferAuth). */
 export const INS_POOL_KIND = { Insurance: 0, Buffer: 1 } as const;
 export type InsPoolKind = 0 | 1;
-export const INS_MODULE_IX = { InitPool: 0, Deposit: 1, Withdraw: 2, CloseReceipt: 3, RequestWithdraw: 4, CancelWithdraw: 5 } as const;
+export const INS_MODULE_IX = { InitPool: 0, Deposit: 1, Withdraw: 2, CloseReceipt: 3, RequestWithdraw: 4, CancelWithdraw: 5, /** devnet track only */ Forfeit: 6 } as const;
 export const InsPoolOff = { magic: 0, bump: 4, poolKind: 5, cooldownSlots: 8, totalShares: 16, percolatorProg: 24, dex: 56, market: 88, quoteMint: 120, withdrawDelaySlots: 152, marketId: 160 } as const;
 /** lastDepositSlot @80: the exact slot of the last deposit — what the withdraw cooldown counts from; @88 / @96 / @112 /
  *  @120: the queued withdrawal (RequestWithdraw); @104 / @128: reward bookkeeping no instruction reads. */
@@ -72,10 +72,12 @@ export const INS_MODULE_ERRORS: Readonly<Record<number, string>> = {
   500: "progMismatch", 501: "dexMismatch", 502: "mktMismatch", 503: "mintMismatch", 504: "poolMismatch",
   505: "cooldownActive", 506: "authMismatch", 507: "pdaMismatch", 508: "poolWipedOut", 509: "sharesNonzero",
   510: "minSharesNotMet", 511: "withdrawNotRequested", 512: "withdrawExceedsRequest", 513: "withdrawTimerActive", 514: "withdrawAlreadyPending",
+  515: "minPayoutNotMet", /* devnet track */ 516: "sharesWorthSomething",
 };
 /** sol_log_64 tags: init (cooldownSlots, bump), deposit (amount, minted, newTotalShares, nav),
- *  withdraw (burnShares, payout, newTotalShares, insurance), close (lamports), request / cancel withdraw */
-export const EVT_INS_INIT = 51, EVT_INS_DEPOSIT = 52, EVT_INS_WITHDRAW = 53, EVT_INS_CLOSE = 54, EVT_INS_REQ_WITHDRAW = 55, EVT_INS_CANCEL_WITHDRAW = 56;
+ *  withdraw (burnShares, payout, newTotalShares, insurance), close (lamports), request / cancel withdraw,
+ *  forfeit (shares, newTotalShares, slot; devnet track) */
+export const EVT_INS_INIT = 51, EVT_INS_DEPOSIT = 52, EVT_INS_WITHDRAW = 53, EVT_INS_CLOSE = 54, EVT_INS_REQ_WITHDRAW = 55, EVT_INS_CANCEL_WITHDRAW = 56, EVT_INS_FORFEIT = 57;
 /** MAX_COOLDOWN_SLOTS (~7 days at 400 ms): InitPool fails 103 above it */
 export const INS_MAX_COOLDOWN_SLOTS = 1_512_000n;
 /** the same bound on InitPool's withdrawDelaySlots */
@@ -162,8 +164,8 @@ function moveKeys(moduleProgram: PublicKey, v: VaultAccounts, a: InsMoveArgs, to
 }
 /** op 1 Deposit. `receipt`: a fresh 136 B account owned by the module (zeroed) or the owner's existing receipt of this
  *  pool. Accounts (10): pool(W), receipt(W), owner(S), dex(W), market(W), sourceToken(W), mint, vault(W), tokenProgram,
- *  percolatorProgram. Data [1, amount u64] = 9 B, or with `minShares` [1, amount u64, minShares u64] = 17 B (fewer
- *  shares minted -> 510 before any write; insDepositMint predicts the mint).
+ *  percolatorProgram. Data [1, amount u64, minShares u64] = 17 B, always: the devnet-track module refuses the 9 B form
+ *  (fewer shares minted than `minShares`, default 0 -> 510 before any write; insDepositMint predicts the mint).
  *  `receiptSigner`: mark the receipt as a signer — REQUIRED for a FRESH receipt (magic == 0; MissingRequiredSignature
  *  otherwise), not needed for a receipt that already holds this owner's shares. The receipt keypair must then sign
  *  the transaction (it signs the one that creates the receipt account anyway). */
@@ -172,9 +174,9 @@ function moveKeys(moduleProgram: PublicKey, v: VaultAccounts, a: InsMoveArgs, to
 export function insDeposit(moduleProgram: PublicKey, v: VaultAccounts, a: InsMoveArgs & { sourceToken: PublicKey; amount: bigint; minShares?: bigint; receiptSigner?: boolean }) {
   const fn = "insDeposit", amount = u64Arg(fn, "amount", a.amount);
   if (amount === 0n) throw new RangeError(`${fn}: amount must be > 0`);
-  const d = Buffer.alloc(a.minShares === undefined ? 9 : 17);
+  const d = Buffer.alloc(17);
   d.writeUInt8(INS_MODULE_IX.Deposit, 0); d.writeBigUInt64LE(amount, 1);
-  if (a.minShares !== undefined) d.writeBigUInt64LE(u64Arg(fn, "minShares", a.minShares), 9);
+  d.writeBigUInt64LE(u64Arg(fn, "minShares", a.minShares ?? 0n), 9);
   return new TransactionInstruction({ programId: moduleProgram, keys: moveKeys(moduleProgram, v, a, a.sourceToken, fn, a.receiptSigner === true), data: d });
 }
 /** op 2 Withdraw: burn `burnShares` of the owner's receipt for floor(burnShares * I / totalShares) of CASH (see
@@ -205,6 +207,13 @@ export function insRequestWithdraw(moduleProgram: PublicKey, a: Pick<InsMoveArgs
 export function insCancelWithdraw(moduleProgram: PublicKey, a: { receipt: PublicKey; owner: PublicKey }) {
   distinct("insCancelWithdraw", [["receipt", a.receipt], ["owner", a.owner]]);
   return new TransactionInstruction({ programId: moduleProgram, keys: [w(a.receipt), r(a.owner, true)], data: Buffer.from([INS_MODULE_IX.CancelWithdraw]) });
+}
+/** op 6 Forfeit (devnet track): give up a receipt's shares while they are worth nothing (516 otherwise), so that it can
+ *  be closed. Accounts (exactly 4): pool(W), receipt(W), owner(S), market. Data [6]. */
+export function insForfeit(moduleProgram: PublicKey, a: Pick<InsMoveArgs, "market" | "receipt" | "owner" | "poolCooldownSlots" | "poolWithdrawDelaySlots" | "poolKind">) {
+  const [pool] = deriveInsPool(moduleProgram, a.market, a.poolCooldownSlots, a.poolWithdrawDelaySlots ?? 0n, a.poolKind ?? 0);
+  distinct("insForfeit", [["pool", pool], ["receipt", a.receipt], ["owner", a.owner], ["market", a.market]]);
+  return new TransactionInstruction({ programId: moduleProgram, keys: [w(pool), w(a.receipt), r(a.owner, true), r(a.market)], data: Buffer.from([INS_MODULE_IX.Forfeit]) });
 }
 /** op 3 CloseReceipt (shares must be 0, else 509). Accounts (2): receipt(W), owner(W, S). Data [3]. */
 export function insCloseReceipt(moduleProgram: PublicKey, a: { receipt: PublicKey; owner: PublicKey }) {

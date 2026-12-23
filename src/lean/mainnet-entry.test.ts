@@ -112,3 +112,12 @@ test("mainnet with the right genesis: an open key file (0644) is refused, and a 
   n.close();
   assert.ok(signedNothing(n.methods));
 });
+
+test("the stack manifest's coreRules wins over the run dir's older copy when the keeper starts", async () => {
+  const n = await fakeNode(GENESIS_HASH.devnet), key = path.join(dir, "rules-key.json"); fs.writeFileSync(key, JSON.stringify([...Keypair.generate().secretKey]), { mode: 0o600 });
+  for (const [old, now, want] of [["leg-v1", "portfolio-v1", "portfolio-v1"], ["portfolio-v1", undefined, "leg-v1"]] as const) {
+    const r = await run({ LEAN_MANIFEST: manifestFile("rules.json", DEVM({ coreRules: old })), LEAN_STACK_MANIFEST: manifestFile("rules-stack.json", DEVM(now ? { coreRules: now } : {})), LEAN_CLUSTER: "devnet", LEAN_RPC_URL: n.url, LEAN_RPC_FALLBACKS: "off", LEAN_KEYPAIR: key, LEAN_RPC_PACE: "0" }, [], 8_000);
+    assert.match(r.out, new RegExp(`coreRules ${want} signer`), r.out);
+  }
+  n.close();
+});

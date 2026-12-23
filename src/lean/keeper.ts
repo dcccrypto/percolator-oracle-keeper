@@ -82,7 +82,7 @@ export class LeanKeeper {
     this.liquidator = new LeanLiquidator({
       conn: d.conn, percolator: d.cfg.percolator, dex: d.cfg.dex, targets: LeanKeeper.liquidatorTargets(d.cfg), payer: d.payer,
       takeoverPortfolios: d.cfg.liqMode === "takeover" ? d.cfg.takeoverPortfolios : [], takeoverSides: d.cfg.takeoverSides, ownPortfolios: d.cfg.ownPortfolios, live: d.live, log: this.log, now: this.now,
-      pollMs: d.cfg.pollMs, discoverMs: d.cfg.discoverMs, discovery: d.cfg.discovery, ...(d.cfg.snapshot ? { snapshot: d.cfg.snapshot } : {}),
+      coreRules: d.cfg.coreRules, pollMs: d.cfg.pollMs, discoverMs: d.cfg.discoverMs, discovery: d.cfg.discovery, ...(d.cfg.snapshot ? { snapshot: d.cfg.snapshot } : {}),
       ...(d.inflightFile ? { inflightFile: d.inflightFile } : {}), ...(d.cfg.role === "user" ? { userMarkets: true } : {}),
     });
     if (d.cfg.rc && (d.cfg.role === "rc" || d.cfg.role === "all")) {

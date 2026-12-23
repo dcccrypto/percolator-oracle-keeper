@@ -17,6 +17,10 @@
  *  52 EVT_INS_DEPOSIT   (amount, minted, totalShares, nav)
  *  53 EVT_INS_WITHDRAW  (burnShares, payout, totalShares, insurance)
  *  54 EVT_INS_CLOSE     (lamports)
+ *  57 EVT_INS_FORFEIT   (shares, totalShares, slot)          devnet track
+ *  percolator vault       (devnet track)
+ *  65 EVT_PV_REQ_WITHDRAW    (shares, unlockSlot, capPayout, slot)
+ *  66 EVT_PV_CANCEL_WITHDRAW (shares, totalPendingShares, slot)
  *
  * A log line carries no program id, so the decoder follows the `Program <id> invoke [n]` / `success` / `failed`
  * lines and attaches the emitting program to every event; pass `opts.program` to keep only that program's events
@@ -43,6 +47,10 @@ export const SOL_LOG64_EVENTS: Readonly<Record<number, TagSpec>> = {
   52: { name: "EVT_INS_DEPOSIT", fields: ["amount", "minted", "totalShares", "nav"] },
   53: { name: "EVT_INS_WITHDRAW", fields: ["burnShares", "payout", "totalShares", "insurance"] },
   54: { name: "EVT_INS_CLOSE", fields: ["lamports", z, z, z] },
+  57: { name: "EVT_INS_FORFEIT", fields: ["shares", "totalShares", "slot", z] },
+  // PercolatorVault (devnet track)
+  65: { name: "EVT_PV_REQ_WITHDRAW", fields: ["shares", "unlockSlot", "capPayout", "slot"] },
+  66: { name: "EVT_PV_CANCEL_WITHDRAW", fields: ["shares", "totalPendingShares", "slot", z] },
 };
 
 export interface SolLog64Event {

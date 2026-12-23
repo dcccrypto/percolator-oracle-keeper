@@ -270,16 +270,68 @@ export function probeWouldPass(m: MktState, p: PflState, leg: LegState): boolean
 }
 
 // ---------------------------------------------------------------- liquidation (mutating simulation)
+/**
+ * Which health test Liquidate (op 12) of the DEPLOYED core makes on a leg that settles without bad debt:
+ *  "leg-v1"        the leg alone: free capital + its lockedMm + its posPnl < its MM.
+ *  "portfolio-v1"  (devnet track, Impl/LiquidateDsl.lean handleLiquidateDsl) the whole portfolio, portfolioHealth below:
+ *                    equity < total MM, or (mode 1 only) the leg's own equity < floor(its MM / 2);
+ *                    and a leg at or above its own MM only while no open leg is under its own MM.
+ * A bankrupt leg (bad debt > 0) skips the test in both.
+ */
+export type CoreRules = "leg-v1" | "portfolio-v1";
+/** an unpaid gain the portfolio's equity counts: the slot, its market and the credited amount */
+export interface CreditedGain { legIndex: number; market: string; posPnl: bigint }
+export interface PortfolioHealth {
+  /** what Liquidate compares (sumPortfolioEqLoop / sumPortfolioMmLoop) */
+  eq: bigint; mm: bigint;
+  /** an open leg is under its own MM, or bankrupt-marked with MM (hasUnderMmLegLoop) */
+  sick: boolean;
+  /** the unpaid gains counted in `eq`. A gain counts in full while its market is ACTIVE with a fresh oracle, else 0 */
+  gains: CreditedGain[];
+  /** markets of slots with a pending gain that `marketOf` does not know: Liquidate needs each as an account (122) */
+  missing: string[];
+}
+const satAdd = (a: bigint, b: bigint) => sat(a + b);
+/** creditedLegPnl */
+const creditedPnl = (m: MktState, posPnl: bigint, curSlot: bigint) =>
+  (m.status === STATUS.ACTIVE && (curSlot >= m.lastOracleSlot ? curSlot - m.lastOracleSlot : 0n) <= m.maxStaleness ? posPnl : 0n);
+/** The portfolio side of the portfolio-v1 health test, on a portfolio whose open legs are all refreshed or probed. */
+export function portfolioHealth(p: PflState, marketOf: (key: string) => MktState | null | undefined, curSlot: bigint): PortfolioHealth {
+  const gains: CreditedGain[] = [], missing: string[] = [];
+  const credit = (l: LegState): bigint => {
+    if (l.posPnl === 0n) return 0n;
+    const m = marketOf(l.market);
+    if (!m) { missing.push(l.market); return 0n; }
+    const c = creditedPnl(m, l.posPnl, curSlot);
+    if (c > 0n) gains.push({ legIndex: l.index, market: l.market, posPnl: c });
+    return c;
+  };
+  let eq = p.capital, mm = 0n, sick = false;
+  for (const l of p.legs) {
+    if (l.side === SIDE.FLAT) { eq = satAdd(eq, credit(l)); continue; }   // a closed leg's pending gain counts too
+    mm += l.cachedMm;
+    if (l.bankruptMark !== 0) { if (l.cachedMm > 0n) sick = true; continue; }   // a probed leg: its MM counts, its margin does not
+    const c = credit(l);
+    eq = satAdd(satAdd(eq, l.lockedMm), c);
+    if (satAdd(satAdd(p.capital, l.lockedMm), c) < l.cachedMm) sick = true;
+  }
+  return { eq, mm, sick, gains, missing };
+}
+/** Markets of FLAT slots with a pending gain: portfolio-v1 needs them as trailing accounts of Liquidate too (122). */
+export const pendingGainMarkets = (p: PflState): string[] => p.legs.filter((l) => l.side === SIDE.FLAT && l.posPnl > 0n).map((l) => l.market);
 export interface LiqSim {
   /** the instruction would succeed */
   ok: boolean;
   /** program error it would fail with (name from LEAN_ERRORS) */
-  err?: "invalidStatus" | "oracleStale" | "invalidSide" | "positionHealthy" | "invalidParams" | "insufficientMargin" | "adlHaircutActive";
+  err?: "invalidStatus" | "oracleStale" | "invalidSide" | "positionHealthy" | "invalidParams" | "insufficientMargin" | "adlHaircutActive" | "stalePortfolioLeg";
   settle: SettleResult;
   /** equity / maintenance margin of the leg right after the settle */
   eq: bigint; mm: bigint; deficit: bigint;
-  /** eq < mm || shortfall > 0 */
+  /** eq < mm || shortfall > 0 (portfolio-v1: shortfall > 0 || the portfolio health test passes for this mode) */
   liquidatable: boolean;
+  /** portfolio-v1 only, on a leg that settled without bad debt: the portfolio's numbers. `deficit` is then the larger of
+   *  the leg's and the portfolio's */
+  port?: PortfolioHealth;
   rawClose: bigint; remRaw: bigint; notional: bigint; maxFee: bigint; liqFee: bigint;
   /** market adl after the instruction (mode 1 leaves them unchanged) */
   adlLongAfter: bigint; adlShortAfter: bigint;
@@ -301,7 +353,8 @@ function closeSingleLegSide(m: MktState, side: number, rawClose: bigint): void {
  * simTakeoverCredit; the script always simulates the transaction on the RPC before sending).
  * The victim's other legs must already have been simulated (`evaluateLeg` does that). MUTATES m / p / leg.
  */
-export function simLiquidate(m: MktState, p: PflState, leg: LegState, curSlot: bigint, opts: { mode?: 0 | 1; reqQty?: bigint } = {}): LiqSim {
+export function simLiquidate(m: MktState, p: PflState, leg: LegState, curSlot: bigint, opts: { mode?: 0 | 1; reqQty?: bigint; rules?: CoreRules;
+  /** portfolio-v1: the accounts of the transaction (the other legs' markets as they are now) */ marketOf?: (key: string) => MktState | null | undefined } = {}): LiqSim {
   const mode = opts.mode ?? 0, reqQty = opts.reqQty ?? 0n;
   const fail = (err: LiqSim["err"], partial: Partial<LiqSim> = {}): LiqSim => ({
     ok: false, err, settle: noSettle(), eq: 0n, mm: 0n, deficit: 0n, liquidatable: false, rawClose: 0n, remRaw: leg.rawBasis, notional: 0n, maxFee: 0n, liqFee: 0n,
@@ -324,12 +377,19 @@ export function simLiquidate(m: MktState, p: PflState, leg: LegState, curSlot: b
   const remRaw = rawB - rawClose;
   const availCap = freeCap + legLock;
   const eq = availCap + posPnl;
-  const liquidatable = shortfall > 0n || eq < legMm;
-  const deficit = legMm > eq ? legMm - eq : 0n;
+  let liquidatable = shortfall > 0n || eq < legMm;
+  let deficit = legMm > eq ? legMm - eq : 0n;
+  let port: PortfolioHealth | undefined;
+  if (opts.rules === "portfolio-v1" && shortfall === 0n) {
+    port = portfolioHealth(p, (k) => (k === m.key ? m : opts.marketOf?.(k)), curSlot);
+    liquidatable = (port.eq < port.mm || (mode === 1 && eq < legMm / 2n)) && !(eq >= legMm && port.sick);
+    deficit = max(deficit, port.mm > port.eq ? port.mm - port.eq : 0n);
+  }
   const closeEff = effOfRaw(m, side, rawClose);
   const notional = mulDivCeil(closeEff, m.markPrice, POS_SCALE);
   const maxFee = mulDiv(notional, m.liqFeeBps, BPS_DEN);
-  const base = { settle, eq, mm: legMm, deficit, liquidatable, rawClose, remRaw, notional, maxFee };
+  const base = { settle, eq, mm: legMm, deficit, liquidatable, rawClose, remRaw, notional, maxFee, ...(port ? { port } : {}) };
+  if (port?.missing.length) return fail("stalePortfolioLeg", { ...base, liquidatable: false });
   if (!liquidatable) return fail("positionHealthy", base);
   if (mode === 0 && shortfall === 0n) return fail("invalidParams", { ...base, mode0Solvent: true });   // require (mode == 1 || shortfall > 0)
   const liqFee = min(maxFee, availCap);                                                      // the fee is flat
@@ -408,6 +468,8 @@ export interface LegEval {
   /** the leg is solvent and liquidatable, so mode 0 is rejected by the program (103): `liq` is the MODE-1 (takeover)
    *  simulation — the only liquidation there is for it */
   takeoverOnly?: boolean;
+  /** portfolio-v1: markets of closed legs with a pending gain, further trailing accounts of the Liquidate */
+  gainMarkets?: string[];
   /** the leg's OWN cushion posPnl + lockedMm before any refresh. An unsettled loss above it is paid from the
    *  portfolio's shared free capital — or, once another market has taken that capital first, by this market's buffer.
    *  See firewallUsedBps. */
@@ -450,7 +512,7 @@ export interface BundleSim {
  * The whole Liquidate transaction on clones: RefreshLeg of the victim's other open legs (winners, neutral, losers — a
  * loser that cannot pay is PROBED instead, last), then Liquidate(target, mode). Returns the post-state.
  */
-export function simLiquidationBundle(pfl: PflState, legIndex: number, markets: ReadonlyMap<string, MktState>, curSlot: bigint, mode: 0 | 1 = 0, reqQty: bigint = 0n): BundleSim {
+export function simLiquidationBundle(pfl: PflState, legIndex: number, markets: ReadonlyMap<string, MktState>, curSlot: bigint, mode: 0 | 1 = 0, reqQty: bigint = 0n, rules: CoreRules = "leg-v1"): BundleSim {
   const p = clonePfl(pfl);
   const mk = new Map<string, MktState>();
   const mktOf = (key: string) => { let x = mk.get(key); if (!x) { const s = markets.get(key); if (!s) return null; x = cloneMkt(s); mk.set(key, x); } return x; };
@@ -494,7 +556,8 @@ export function simLiquidationBundle(pfl: PflState, legIndex: number, markets: R
       if (!probeWouldPass(sm, sp, l)) blocked = `sibling leg ${l.index} stops being bankrupt once the target is settled (its probe would fail the live check)`;
     }
   }
-  const liq = simLiquidate(tm, p, target, curSlot, { mode, reqQty });
+  const liq = simLiquidate(tm, p, target, curSlot, { mode, reqQty, rules, marketOf: mktOf });
+  if (liq.err === "stalePortfolioLeg") blocked ??= `the portfolio has a pending gain on a market that is not loaded (${liq.port?.missing.join(", ")})`;
   // POST-state test, whatever the adl was before
   const breaksAdl = liq.ok && (liq.adlLongAfter !== ADL_ONE || liq.adlShortAfter !== ADL_ONE);
   return { portfolio: p, markets: mk, siblings, blocked, liq, breaksAdl, adlBefore: [adlBefore[0], adlBefore[1]] };
@@ -504,7 +567,7 @@ export function simLiquidationBundle(pfl: PflState, legIndex: number, markets: R
  * Evaluate one open leg of `pfl` as a liquidation target and as a refresh candidate. Pure: works on clones.
  * `markets` must hold every market the portfolio has an open leg on (a missing sibling market sets `blocked`).
  */
-export function evaluateLeg(pfl: PflState, legIndex: number, markets: ReadonlyMap<string, MktState>, curSlot: bigint): LegEval {
+export function evaluateLeg(pfl: PflState, legIndex: number, markets: ReadonlyMap<string, MktState>, curSlot: bigint, rules: CoreRules = "leg-v1"): LegEval {
   const src = pfl.legs.find((l) => l.index === legIndex);
   if (!src) throw new Error(`evaluateLeg: no leg slot ${legIndex}`);
   const m0 = markets.get(src.market);
@@ -519,26 +582,28 @@ export function evaluateLeg(pfl: PflState, legIndex: number, markets: ReadonlyMa
   // (2) Liquidate bundle: siblings first (winners, neutral, losers; bankrupt losers are probed last), then the target.
   //     v2 S1(a): mode 0 is only possible on a bankrupt leg — a solvent liquidatable leg is evaluated as the mode-1
   //     takeover it has to be (victim side; the liquidator's portfolio is checked by the caller).
-  let sim = simLiquidationBundle(pfl, legIndex, markets, curSlot, 0);
+  let sim = simLiquidationBundle(pfl, legIndex, markets, curSlot, 0, 0n, rules);
   let takeoverOnly = false;
-  if (!sim.liq.ok && sim.liq.mode0Solvent) { sim = simLiquidationBundle(pfl, legIndex, markets, curSlot, 1); takeoverOnly = true; }
+  // portfolio-v1: a leg under half its own MM can be taken over in a portfolio that is healthy as a whole (mode 1 only, so mode 0 says 116)
+  const underHalf = rules === "portfolio-v1" && sim.liq.err === "positionHealthy" && sim.liq.eq < sim.liq.mm / 2n;
+  if (!sim.liq.ok && (sim.liq.mode0Solvent || underHalf)) { sim = simLiquidationBundle(pfl, legIndex, markets, curSlot, 1, 0n, rules); takeoverOnly = true; }
   const { siblings, blocked, liq, breaksAdl } = sim;
   return {
     portfolio: pfl.key, owner: pfl.owner, legIndex, market: src.market, marketId: src.marketId, side: src.side, rawBasis: src.rawBasis,
     notional: legNotional(m0, src), pnl: unsettledPnl(m0, src), lastRefreshSlot: src.lastRefreshSlot,
     refreshOk: refresh.ok, refresh, siblings, blocked, liq, breaksAdl, takeoverOnly, alone,
-    firewall: src.posPnl + src.lockedMm,
+    firewall: src.posPnl + src.lockedMm, ...(rules === "portfolio-v1" ? { gainMarkets: pendingGainMarkets(pfl) } : {}),
   };
 }
 
 /** Every open leg of `pfl` that is on one of `targetMarkets` (all open legs when omitted). */
-export function evaluatePortfolio(pfl: PflState, markets: ReadonlyMap<string, MktState>, curSlot: bigint, targetMarkets?: ReadonlySet<string>): LegEval[] {
+export function evaluatePortfolio(pfl: PflState, markets: ReadonlyMap<string, MktState>, curSlot: bigint, targetMarkets?: ReadonlySet<string>, rules: CoreRules = "leg-v1"): LegEval[] {
   const out: LegEval[] = [];
   for (const l of pfl.legs) {
     if (l.side === SIDE.FLAT || l.rawBasis === 0n) continue;
     if (targetMarkets && !targetMarkets.has(l.market)) continue;
     if (!markets.has(l.market)) continue;
-    out.push(evaluateLeg(pfl, l.index, markets, curSlot));
+    out.push(evaluateLeg(pfl, l.index, markets, curSlot, rules));
   }
   return out;
 }
@@ -820,6 +885,8 @@ export interface LiquidatorPolicy {
   ownNearMmBps?: bigint;
   /** smallest realized gain worth an own-winner refresh, backed or near-mm (default: refreshMinLoss) */
   ownMinGain?: bigint;
+  /** the health test of the deployed core, for the re-evaluation in replanAfterLiquidation (default leg-v1) */
+  rules?: CoreRules;
 }
 export const DEFAULT_LIQUIDATOR_POLICY: LiquidatorPolicy = {
   nearBankruptSteps: 2n, takeover: false,
@@ -845,6 +912,7 @@ export function decideLiquidation(e: LegEval, m: MktState, pol: LiquidatorPolicy
   const d = (action: LiqDecision["action"], mode: 0 | 1, reason: string, detail: string): LiqDecision => ({ action, mode, reason, detail, bankrupt, nearBankrupt });
   if (!e.liq.ok) {
     if (e.liq.err === "positionHealthy") return d("none", 0, "healthy", "");
+    if (e.liq.err === "stalePortfolioLeg") return d("skip", 0, "blocked", e.blocked ?? "a market with a pending gain of this portfolio is not loaded");
     if (e.liq.err === "adlHaircutActive") return d("none", 0, "dead-leg", "the leg's side has no open interest: Liquidate fails 115 in both modes, op 13 ClearDeadLeg is the only exit (planDeadLegs)");
     if (e.liq.err === "oracleStale" && !e.refreshOk) return d("skip", 0, "oracle-stale", "leg is BANKRUPT at the current K but the market's oracle is stale: Liquidate is impossible until it is pushed");
     return d("none", 0, e.liq.err ?? "n/a", "");
@@ -855,7 +923,8 @@ export function decideLiquidation(e: LegEval, m: MktState, pol: LiquidatorPolicy
   // A solvent under-margined leg can ONLY be taken over. No dust skip: with minMm > 0 a dust leg still carries >= minMm
   // of margin (the takeover is paid), and a skipped dust leg is exactly what bleeds on into a real bankruptcy -> a
   // mode-0 ADL or a wind-down.
-  const why = `eq ${e.liq.eq} < MM ${e.liq.mm}: takeover (mode 1 is the only liquidation of a solvent leg; adl untouched)`;
+  const h = e.liq.port, test = !h ? `eq ${e.liq.eq} < MM ${e.liq.mm}` : h.eq < h.mm ? `portfolio eq ${h.eq} < total MM ${h.mm}` : `eq ${e.liq.eq} < half of MM ${e.liq.mm}`;
+  const why = `${test}: takeover (mode 1 is the only liquidation of a solvent leg; adl untouched)`;
   if (!pol.takeover) return d("skip", 1, "no-takeover", `${why} — but NO liquidator portfolio is configured: the leg cannot be liquidated until it is bankrupt`);
   return d("liquidate", 1, nearBankrupt ? "near-bankrupt" : "under-margined", why);
 }
@@ -975,9 +1044,9 @@ export function replanAfterLiquidation(
   const keep: PlannedLiquidation[] = [], dropped: PlannedLiquidation[] = [];
   for (const x of rest) {
     const e = x.eval;
-    if (e.market !== market && !e.siblings.some((sb) => sb.market === market)) { keep.push(x); continue; }
+    if (e.market !== market && !e.siblings.some((sb) => sb.market === market) && !e.gainMarkets?.includes(market)) { keep.push(x); continue; }
     const p = pfls.find((q) => q.key === e.portfolio), m = markets.get(e.market);
-    const ne = p && m ? evaluatePortfolio(p, markets, curSlot).find((v) => v.legIndex === e.legIndex && v.market === e.market) : undefined;
+    const ne = p && m ? evaluatePortfolio(p, markets, curSlot, undefined, pol.rules).find((v) => v.legIndex === e.legIndex && v.market === e.market) : undefined;
     if (!ne || !m) { dropped.push({ ...x, decision: { ...x.decision, action: "skip", reason: "replanned", detail: "the leg is no longer in the snapshot" } }); continue; }
     const decision = decideLiquidation(ne, m, pol);
     const item = { eval: ne, decision, urgency: ne.liq.deficit + ne.liq.settle.badDebt };
@@ -1044,6 +1113,8 @@ export interface TakeoverSliceOpts {
   safetyBps: bigint;
   /** a slice below this notional (quote atoms) is not worth a transaction */
   minNotional?: bigint;
+  /** the health test of the deployed core (default leg-v1) */
+  rules?: CoreRules;
 }
 export interface TakeoverSlicePlan {
   /** a Liquidate mode 1 with `reqQty` passes on both sides */
@@ -1075,7 +1146,7 @@ export function planTakeoverSlice(victim: PflState, legIndex: number, markets: R
   const rawB = src.rawBasis, side = src.side;
   const safety = opts.safetyBps < 0n ? 0n : opts.safetyBps > 9_999n ? 9_999n : opts.safetyBps;
   const attempt = (q: bigint) => {
-    const sim = simLiquidationBundle(victim, legIndex, markets, curSlot, 1, q);
+    const sim = simLiquidationBundle(victim, legIndex, markets, curSlot, 1, q, opts.rules);
     const liq = clonePfl(liqPfl);
     const mk = new Map<string, MktState>();
     for (const [k, v] of markets) mk.set(k, sim.markets.get(k) ?? cloneMkt(v));

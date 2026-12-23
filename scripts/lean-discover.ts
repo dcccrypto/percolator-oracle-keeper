@@ -20,6 +20,7 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import { parseMarket } from "../src/lean/vendor/percolator-cli/lean/index.js";
 import { RELAY_CFG_SIZE, RELAY_VERSION, parseRelayCfg } from "../src/lean/vendor/companions/feedrelay.js";
 import { DEFAULT_DUST_NOTIONAL, admittedAfter, deployedProgramId, isEligibleRecord, isServableMarket, isServedRelayCfg, mergeFastEntries, oneCfgPerMarket, recordBindsRelay, relayEntry, selectServedRelays, type FastEntry } from "../src/lean/discover.js";
+import { parseCoreRules } from "../src/lean/config.ts";
 import { putJson, withDirLock } from "../src/lean/runlock.ts";
 import { emptyRankOf, readUserCandidates, selectUserMarkets, servicePins, userFile, type UserEntry, type UserPins, type UserRecord } from "../src/lean/user-market.ts";
 import { maskUrls, normalizeLeanCluster, resolveStackCluster } from "../src/lean/mainnet-guard.ts";
@@ -39,6 +40,7 @@ async function main() {
   const maxN = Number(process.env.LEAN_DISCOVER_MAX ?? 40);
   if (!Number.isInteger(maxN) || maxN <= 0) { console.error("LEAN_DISCOVER_MAX must be a positive integer"); process.exit(2); }
   const cluster = resolveStackCluster(stack, process.env); // the manifest and LEAN_CLUSTER agree; mainnet: explicit, complete, with the mainnet genesis hash
+  let coreRules; try { coreRules = parseCoreRules(stack.coreRules); } catch (e) { console.error((e as Error).message); process.exit(2); } // the liquidator's health test, passed on to the keepers
   const rcId = deployedProgramId(stack, "risk_controller"); // NOT_DEPLOYED in a release that leaves RiskController out: no RC keeper
   // open interest below this notional (quote atoms) is dust: it ranks behind every market with real open interest when the cap cuts
   const dustRaw = process.env.LEAN_DISCOVER_DUST_NOTIONAL ?? String(DEFAULT_DUST_NOTIONAL);
@@ -153,7 +155,7 @@ async function main() {
         const rcJson = { program: RC?.toBase58() ?? "", markets: rcs.map((r) => ({ name: `rc-${nm(r.market)}`, cfg: r.key.toBase58() })) };
         if (new Set(relayJson.markets.map((m) => m.name)).size !== relayJson.markets.length) throw new Error("duplicate keeper names");
         const first = relayJson.markets[0] ?? (userEntries[0] ? { symbol: userEntries[0].market.toUpperCase(), market: userEntries[0].market } : undefined);
-        const manifest = { cluster, ...(cluster === "local" ? {} : { genesisHash: GENESIS_HASH[cluster] }), percolator: P.toBase58(), dex: DEX.toBase58(), markets: first ? { [first.symbol]: { market: first.market } } : {},
+        const manifest = { cluster, ...(cluster === "local" ? {} : { genesisHash: GENESIS_HASH[cluster] }), percolator: P.toBase58(), dex: DEX.toBase58(), ...(stack.coreRules === undefined ? {} : { coreRules }), markets: first ? { [first.symbol]: { market: first.market } } : {},
           ...(stack.liquidatorPortfolio ? { liquidator: { portfolios: { shared: stack.liquidatorPortfolio } } } : {}) };
         // health reads this: a market cut by LEAN_DISCOVER_MAX is NOT cranked, and keepers that are up must not hide that
         fs.writeFileSync(path.join(outDir, "discover-cut.tmp"), `${cut + userCut}\n`); fs.renameSync(path.join(outDir, "discover-cut.tmp"), path.join(outDir, "discover-cut"));
