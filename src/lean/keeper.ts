@@ -97,7 +97,7 @@ export class LeanKeeper {
         crankEveryMs: envNum(env, "LEAN_RC_CRANK_MS", 30_000, 1_000, 3_600_000), syncEveryMs: envNum(env, "LEAN_RC_SYNC_MS", 120_000, 5_000, 86_400_000), pollMs: envNum(env, "LEAN_RC_POLL_MS", 10_000, 500, 600_000) });
     }
     if (d.cfg.role === "relay" || d.cfg.role === "all") {
-      (this as { earn: EarnKeeper | null }).earn = earnFromEnv({ env: d.env ?? {}, stack: d.stack, conn: d.conn, payer: d.payer, live: d.live, log: this.log, now: this.now, spendOk: () => this.balance?.level !== "critical" });
+      (this as { earn: EarnKeeper | null }).earn = earnFromEnv({ env: d.env ?? {}, stack: d.stack, conn: d.conn, payer: d.payer, live: d.live, log: this.log, now: this.now });
       if (this.earn) registerCompanionPrograms({ earnTranche: this.earn.program });
     }
     if (d.cfg.relay && d.cfg.role !== "crank" && d.cfg.role !== "rc") { // all | price | relay

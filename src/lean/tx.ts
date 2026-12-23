@@ -33,7 +33,7 @@ export const COMPANION_BANDS: Readonly<Record<CompanionName, CompanionBand>> = {
   betaGate: { ranges: [[920, 939]], names: null },
   feedRelay: { ranges: [[960, 979], [980, 981]], names: RELAY_ERR },
   positionCustody: { ranges: [[980, 999]], names: null },
-  earnTranche: { ranges: [[1000, 1019], [1100, 1115]], names: null },
+  earnTranche: { ranges: [[1000, 1019], [1100, 1116]], names: null },
   riskController: { ranges: [[1020, 1039]], names: RC_ERR },
   longTailVault: { ranges: [[1040, 1059], [1120, 1127]], names: null },
   bufferTranche: { ranges: [[1060, 1089]], names: null },
