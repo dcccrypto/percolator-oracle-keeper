@@ -7,14 +7,15 @@ import { planTakeoverSlice } from "./vendor/percolator-cli/lean/liquidator.ts";
 import { PAYER, SIDE, STATUS, fixtureVictim, mkMarket, mkState, openLeg, resetKeys, taker, wants, type PflState } from "./sim/chain.ts";
 
 /** victim long on market a; `holder` also holds a long on market b, so it wins over `flat` when b is young */
-function pick(o: { age?: bigint; status?: number; alone?: boolean }) {
+function pick(o: { age?: bigint; status?: number; alone?: boolean; busy?: boolean }) {
   resetKeys();
   const a = mkMarket(0), b = mkMarket(1), s = mkState([a, b]), v = fixtureVictim(a, SIDE.LONG), holder = taker(), flat = taker();
   openLeg(s, holder, b, SIDE.LONG, 50n);
   b.lastOracleSlot = BigInt(s.slot) - (o.age ?? b.maxStaleness + 1n); if (o.status !== undefined) b.status = o.status;
   const l = new LeanLiquidator({ conn: {} as any, percolator: PublicKey.default, dex: PublicKey.default, targets: [], payer: PAYER, takeoverPortfolios: [Keypair.generate().publicKey], live: false, log: () => {} });
   const T = new Map<string, PflState>((o.alone ? [holder] : [flat, holder]).map((p) => [p.key, p]));
-  const x = (l as any).pick(wants(v, s.m, s.slot)!.eval, v, { slot: s.slot, markets: s.m }, T, new Map(), new Map());
+  const x = (l as any).pick(wants(v, s.m, s.slot)!.eval, v, { slot: s.slot, markets: s.m }, T, new Map(o.busy ? [[flat.key, "other-market:1"]] : []), new Map());
+  if (o.busy) return x.pfl ? "picked" : `waits for ${x.wait === flat.key ? "flat" : x.wait}`;
   assert.ok(x.pfl, x.why);
   return x.pfl.key === holder.key ? "holder" : "flat";
 }
@@ -22,7 +23,8 @@ function pick(o: { age?: bigint; status?: number; alone?: boolean }) {
 test("a portfolio with an old-price leg in another market comes after one without", () => assert.equal(pick({}), "flat"));
 test("the only portfolio is still chosen with an old-price leg (a preference, not an exclusion)", () => assert.equal(pick({ alone: true }), "holder"));
 test("an old market in wind-down is no penalty", () => assert.equal(pick({ status: STATUS.WINDDOWN }), "holder"));
-test("age exactly maxStaleness is no penalty", () => assert.equal(pick({ age: mkMarket(0).maxStaleness }), "holder"));
+test("a price that is exactly maxStaleness old in the slot where the transaction lands is no penalty, one slot more is", () => { const m = mkMarket(0).maxStaleness; assert.deepEqual([pick({ age: m - 1n }), pick({ age: m })], ["holder", "flat"]); });
+test("a busy portfolio without an old price is waited for", () => { assert.equal(pick({ busy: true }), "waits for flat"); assert.equal(pick({ busy: true, status: STATUS.WINDDOWN }), "picked"); });
 
 test("a clean portfolio that only fits at the smaller safety margin beats an old-price one at the larger", () => {
   resetKeys();
