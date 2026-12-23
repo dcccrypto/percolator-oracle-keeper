@@ -1,0 +1,238 @@
+/**
+ * User-token feeds found while running (PFP_USER_FEEDS=1). The feed log (user-policy.ts) says which feeds exist; the chain decides which of them are real:
+ * a memo is served only when the feed account it names is a PushFeed feed of the pinned set, with its unit, storing the hash of the policy the memo expands to.
+ * Anyone can write a memo at the log address, so everything here is bounded and nothing a stranger sends can replace or drop an accepted feed.
+ *
+ * A feed is awake (pushed) while it was created or woken less than AWAKE_SEC ago, or an Active Core market reads it through an OracleAdapter.
+ * A failed RPC call never changes an answer: cursors stay, pending work stays, accepted feeds stay, the last market answer stays.
+ */
+import * as fs from "node:fs";
+import { PublicKey, type AccountInfo, type Commitment, type Finality } from "@solana/web3.js";
+import { MAGIC, STATUS, ADAPTER_CFG_SIZE, AdapterOff } from "../vendor/percolator-cli/lean/constants.js";
+import { deriveOracleAuth } from "../vendor/percolator-cli/lean/instructions.js";
+import { parseMarket } from "../vendor/percolator-cli/lean/parsers.js";
+import { deriveRoot, FEED_SIZE, parseFeed, parseRoot, ROOT_SIZE } from "./client.ts";
+import { pfp, type Log } from "./log.ts";
+import { loadPolicy, type LoadedPolicy } from "./policy.ts";
+import { MAX_KEYS_PER_READ } from "./sources/pool.ts";
+import { expandUserPolicy, FEED_LOG_SEED, feedEventsInMemo, parseFeedEvent, type FeedEvent } from "./user-policy.ts";
+
+/** a feed nobody has opened a market on stays pushed this long after it was created or asked for again */
+export const AWAKE_SEC = 3_600;
+export const MARKET_CHECK_MS = 60_000;
+/** most user feeds pushed at once (the registrar's capacity) */
+export const USER_FEEDS_MAX = 200;
+export const PAGE = 1_000;
+/** memos whose feed account is not there yet: how many are remembered, for how long, and how many old ones are looked at again per poll */
+export const PENDING_MAX = 1_000, PENDING_TTL_SEC = 900, RETRY_PER_POLL = 200;
+/** wake memos waiting for their signer check, and checks (one getTransaction each) per poll */
+export const WAKES_MAX = 500, WAKE_CHECKS_PER_POLL = 20;
+const PAGES_PER_POLL = 20;
+
+export const feedLogAddress = (program: PublicKey, set: PublicKey): PublicKey => PublicKey.findProgramAddressSync([Buffer.from(FEED_LOG_SEED), set.toBuffer()], program)[0];
+
+export interface FeedConn {
+  getSignaturesForAddress(address: PublicKey, o: { limit?: number; before?: string; until?: string }, commitment?: Finality): Promise<{ signature: string; err: unknown; memo: string | null; blockTime?: number | null }[]>;
+  getTransaction(signature: string, o: { commitment: Finality; maxSupportedTransactionVersion: number }): Promise<{ meta?: { err: unknown } | null; transaction: { message: { staticAccountKeys: PublicKey[]; header: { numRequiredSignatures: number } } } } | null>;
+  getMultipleAccountsInfo(keys: PublicKey[], commitment?: Commitment): Promise<(AccountInfo<Buffer> | null)[]>;
+  getProgramAccounts(program: PublicKey, o: { commitment?: Commitment; dataSlice?: { offset: number; length: number }; filters?: { dataSize: number }[] }): Promise<readonly { pubkey: PublicKey; account: { data: Buffer } }[]>;
+}
+export interface UserFeedsOpts {
+  conn: FeedConn; programId: PublicKey; set: PublicKey; /** OracleAdapter and Core program ids: what "a market uses it" means */ adapterProgram: PublicKey; coreProgram: PublicKey;
+  stateFile: string; log: Log; now?: () => number;
+}
+
+interface Accepted { event: FeedEvent; lp: LoadedPolicy; createdAt: number; wokenAt?: number }
+interface Pending { event: FeedEvent; createdAt: number; seenAt: number; tries: number }
+interface Wake { feed: string; sig: string; at: number }
+interface Walk { head: string; before: string }
+interface StateDoc { v: 1; program: string; set: string; cursor?: string; walk?: Walk; feeds: { event: FeedEvent; createdAt: number; wokenAt?: number }[]; pending: Pending[]; wakes: Wake[]; used: string[] }
+
+const policyOf = (e: FeedEvent): LoadedPolicy => loadPolicy(expandUserPolicy(e), "<feed-log>");
+
+export class UserFeeds {
+  private accepted = new Map<string, Accepted>(); // by feed
+  private pending = new Map<string, Pending>(); // by policy hash: a forged memo naming a real feed must not displace the real one
+  private wakes = new Map<string, Wake>(); // by signature
+  private cursor: string | undefined;
+  private walk: Walk | undefined;
+  private used = new Set<string>(); // feeds an Active market reads
+  private marketAtMs = -Infinity;
+  private dirty = false;
+  private readonly logAddress: PublicKey;
+  constructor(private o: UserFeedsOpts) { this.logAddress = feedLogAddress(o.programId, o.set); this.load(); }
+  private nowSec() { return Math.floor((this.o.now ?? Date.now)() / 1000); }
+  private fail(stage: string, e: unknown) { this.o.log(pfp("FAIL", { stage, err: String((e as Error)?.message ?? e).slice(0, 200) })); }
+
+  /** A missing, torn or foreign state file = start over: the log is walked from the beginning again. */
+  private load() {
+    let d: StateDoc;
+    try { d = JSON.parse(fs.readFileSync(this.o.stateFile, "utf8")) as StateDoc; } catch (e) { if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") this.fail("feedstate_read", e); return; }
+    try {
+      if (d.v !== 1 || d.program !== this.o.programId.toBase58() || d.set !== this.o.set.toBase58()) return;
+      const feeds = d.feeds.map((f) => ({ ...f, lp: policyOf(f.event) }));
+      const pending = d.pending.map((p) => [policyOf(p.event).hashHex, p] as const);
+      for (const f of feeds) this.accepted.set(f.event.f, f);
+      this.pending = new Map(pending); this.wakes = new Map(d.wakes.map((w) => [w.sig, w]));
+      this.cursor = d.cursor; this.walk = d.walk; this.used = new Set(d.used);
+    } catch (e) { this.fail("feedstate_parse", e); }
+  }
+  private save() {
+    if (!this.dirty) return;
+    const d: StateDoc = {
+      v: 1, program: this.o.programId.toBase58(), set: this.o.set.toBase58(), ...(this.cursor ? { cursor: this.cursor } : {}), ...(this.walk ? { walk: this.walk } : {}),
+      feeds: [...this.accepted.values()].map(({ event, createdAt, wokenAt }) => ({ event, createdAt, ...(wokenAt !== undefined ? { wokenAt } : {}) })),
+      pending: [...this.pending.values()], wakes: [...this.wakes.values()], used: [...this.used],
+    };
+    try {
+      const tmp = `${this.o.stateFile}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(d), { mode: 0o600 });
+      fs.renameSync(tmp, this.o.stateFile);
+      this.dirty = false;
+    } catch (e) { this.fail("feedstate_write", e); }
+  }
+
+  /** one round: new log entries, feed accounts still unseen, wake signers, and (every MARKET_CHECK_MS) which feeds markets use. Never throws. */
+  async poll(): Promise<void> {
+    try { await this.readLog(); } catch (e) { this.fail("feedlog", e); }
+    try { await this.verify([...this.pending].filter(([, p]) => p.tries > 0).sort((a, b) => a[1].tries - b[1].tries).slice(0, RETRY_PER_POLL)); } catch (e) { this.fail("feedverify", e); }
+    try { await this.checkWakes(); } catch (e) { this.fail("feedwake", e); }
+    const t = (this.o.now ?? Date.now)();
+    if (this.accepted.size && t - this.marketAtMs >= MARKET_CHECK_MS) try { await this.checkMarkets(); this.marketAtMs = t; } catch (e) { this.fail("feedmarkets", e); }
+    this.save();
+  }
+
+  /** Newest-first pages back to the cursor (to the start on the first run). The cursor moves only when the whole walk is done and every page was checked. */
+  private async readLog() {
+    let before = this.walk?.before, head = this.walk?.head;
+    for (let page = 0; page < PAGES_PER_POLL; page++) {
+      const got = await this.o.conn.getSignaturesForAddress(this.logAddress, { limit: PAGE, ...(this.cursor ? { until: this.cursor } : {}), ...(before ? { before } : {}) }, "confirmed");
+      head ??= got[0]?.signature;
+      for (const s of got) if (!s.err) this.ingest(s.signature, s.memo, s.blockTime ?? this.nowSec());
+      try { await this.verify([...this.pending].filter(([, p]) => p.tries === 0)); }
+      finally { this.trim(); } // on a failed read the cursor has not moved, so anything trimmed is read again
+      if (got.length < PAGE) { if (head && head !== this.cursor) { this.cursor = head; this.dirty = true; } if (this.walk) { this.walk = undefined; this.dirty = true; } return; }
+      before = got[got.length - 1]!.signature;
+      this.walk = { head: head!, before }; this.dirty = true;
+    }
+  }
+
+  private ingest(sig: string, memo: string | null, at: number) {
+    for (const ev of feedEventsInMemo(memo)) {
+      if (ev.op === "wake") {
+        // older than the awake window = nothing left to wake
+        if (this.nowSec() - at < AWAKE_SEC && !this.wakes.has(sig)) { this.wakes.set(sig, { feed: ev.f, sig, at }); this.dirty = true; }
+        continue;
+      }
+      let hash: string;
+      try { hash = policyOf(ev).hashHex; } catch { continue; }
+      // a repeated memo (anyone can copy one) never makes a feed younger than its first announcement
+      const have = this.accepted.get(ev.f);
+      if (have?.lp.hashHex === hash) { if (at < have.createdAt) { have.createdAt = at; this.dirty = true; } continue; }
+      const p = this.pending.get(hash);
+      if (p) { if (at < p.createdAt) { p.createdAt = at; this.dirty = true; } continue; }
+      this.pending.set(hash, { event: parseFeedEvent(ev) as FeedEvent, createdAt: at, seenAt: this.nowSec(), tries: 0 });
+      this.dirty = true;
+    }
+  }
+
+  /** memory bound: the most-retried go first from `pending`, the oldest (unknown feeds before known) from `wakes` */
+  private trim() {
+    if (this.pending.size > PENDING_MAX) for (const [k] of [...this.pending].sort((a, b) => b[1].tries - a[1].tries || a[1].seenAt - b[1].seenAt).slice(0, this.pending.size - PENDING_MAX)) this.pending.delete(k);
+    if (this.wakes.size > WAKES_MAX) for (const w of [...this.wakes.values()].sort((a, b) => Number(this.accepted.has(a.feed)) - Number(this.accepted.has(b.feed)) || a.at - b.at).slice(0, this.wakes.size - WAKES_MAX)) this.wakes.delete(w.sig);
+  }
+
+  /** the feed accounts of `items`, batched; accepted, refused for good, or (account not there yet) kept for later */
+  private async verify(items: [string, Pending][]) {
+    if (!items.length) return;
+    let refused = 0, why = "";
+    for (let i = 0; i < items.length; i += MAX_KEYS_PER_READ) {
+      const chunk = items.slice(i, i + MAX_KEYS_PER_READ);
+      const infos = await this.o.conn.getMultipleAccountsInfo(chunk.map(([, p]) => new PublicKey(p.event.f)), "confirmed");
+      chunk.forEach(([hash, p], n) => {
+        const info = infos[n];
+        this.dirty = true;
+        if (!info) { p.tries++; if (this.nowSec() - p.seenAt > PENDING_TTL_SEC) this.pending.delete(hash); return; }
+        this.pending.delete(hash);
+        const lp = policyOf(p.event);
+        const f = info.owner.equals(this.o.programId) && info.data.length === FEED_SIZE ? parseFeed(Buffer.from(info.data)) : null;
+        const bad = !f ? "not a PushFeed feed account" : !f.set.equals(this.o.set) ? "feed of another set" : f.unitExp !== p.event.u ? "unitExp differs" : !f.policyHash.equals(lp.hash) ? "policy hash differs" : "";
+        if (bad) { refused++; why = `${p.event.f}: ${bad}`; return; }
+        const old = this.accepted.get(p.event.f);
+        this.accepted.set(p.event.f, { event: p.event, lp, createdAt: p.createdAt, ...(old?.wokenAt !== undefined ? { wokenAt: old.wokenAt } : {}) });
+        this.marketAtMs = -Infinity; // ask at once whether a market already uses it (a restart without state)
+        this.o.log(pfp("FEED", { feed: p.event.f, market: lp.policy.market, mint: p.event.m, tier: p.event.t }));
+      });
+    }
+    if (refused) this.o.log(pfp("REFUSE", { memos: refused, last: why }));
+  }
+
+  /** A wake counts only when the PushFeed root admin signed the transaction that carried it. */
+  private async checkWakes() {
+    const now = this.nowSec();
+    for (const w of [...this.wakes.values()]) if (now - w.at >= AWAKE_SEC) { this.wakes.delete(w.sig); this.dirty = true; }
+    const todo = [...this.wakes.values()].filter((w) => this.accepted.has(w.feed)).sort((a, b) => b.at - a.at).slice(0, WAKE_CHECKS_PER_POLL);
+    if (!todo.length) return;
+    const root = deriveRoot(this.o.programId)[0];
+    const [info] = await this.o.conn.getMultipleAccountsInfo([root], "confirmed");
+    if (!info || !info.owner.equals(this.o.programId) || info.data.length !== ROOT_SIZE) throw new Error("PushFeed root account missing");
+    const admin = parseRoot(Buffer.from(info.data)).admin;
+    for (const w of todo) {
+      if (!this.wakes.has(w.sig)) continue;
+      const a = this.accepted.get(w.feed)!;
+      if (w.at <= (a.wokenAt ?? 0)) { this.wakes.delete(w.sig); this.dirty = true; continue; }
+      const tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+      if (!tx) continue; // not served yet: ask again next poll
+      this.wakes.delete(w.sig); this.dirty = true;
+      const m = tx.transaction.message;
+      if (tx.meta?.err || !m.staticAccountKeys.slice(0, m.header.numRequiredSignatures).some((k) => k.equals(admin))) continue;
+      a.wokenAt = w.at;
+      this.o.log(pfp("WAKE", { feed: w.feed, market: a.lp.policy.market }));
+    }
+  }
+
+  /** feeds that an Active Core market reads: adapter configs of known feeds, then their markets (the market must name the adapter's PDA as its oracle) */
+  private async checkMarkets() {
+    const { conn, adapterProgram, coreProgram } = this.o;
+    const all = await conn.getProgramAccounts(adapterProgram, { commitment: "confirmed", filters: [{ dataSize: ADAPTER_CFG_SIZE }], dataSlice: { offset: 0, length: AdapterOff.feedAccount + 32 } });
+    const key = (b: Buffer, o: number) => new PublicKey(b.subarray(o, o + 32));
+    const bound = all.flatMap(({ pubkey, account: { data: d } }) => {
+      if (d.length < AdapterOff.feedAccount + 32 || d.readUInt32LE(0) !== MAGIC.ADAPTER || !key(d, AdapterOff.percProg).equals(coreProgram)) return [];
+      const feed = key(d, AdapterOff.feedAccount).toBase58();
+      return this.accepted.has(feed) ? [{ adapter: pubkey, feed, market: key(d, AdapterOff.market) }] : [];
+    });
+    const used = new Set<string>();
+    for (let i = 0; i < bound.length; i += MAX_KEYS_PER_READ) {
+      const chunk = bound.slice(i, i + MAX_KEYS_PER_READ);
+      const infos = await conn.getMultipleAccountsInfo(chunk.map((b) => b.market), "confirmed");
+      chunk.forEach((b, n) => {
+        const info = infos[n];
+        if (!info || !info.owner.equals(coreProgram)) return;
+        try { const m = parseMarket(Buffer.from(info.data)); if (m.status === STATUS.ACTIVE && m.oracleAuth.equals(deriveOracleAuth(adapterProgram, b.adapter)[0])) used.add(b.feed); } catch { /* not a market */ }
+      });
+    }
+    if (used.size !== this.used.size || [...used].some((f) => !this.used.has(f))) { this.used = used; this.dirty = true; }
+  }
+
+  /** the feeds to push now, most deserving first: markets, then the most recently created or asked for; at most USER_FEEDS_MAX */
+  active(): LoadedPolicy[] {
+    const now = this.nowSec(), last = (a: Accepted) => Math.max(a.createdAt, a.wokenAt ?? 0);
+    return [...this.accepted.values()].filter((a) => this.used.has(a.event.f) || now - last(a) < AWAKE_SEC)
+      .sort((a, b) => Number(this.used.has(b.event.f)) - Number(this.used.has(a.event.f)) || last(b) - last(a) || (a.event.f < b.event.f ? -1 : 1))
+      .slice(0, USER_FEEDS_MAX).map((a) => a.lp);
+  }
+}
+
+/**
+ * File policies first (they win a feed both name); the pusher keys its state by market name, so a user feed whose name is taken gets the feed key appended.
+ * Only the in-memory name changes: hash and tag stay those of the announced policy.
+ */
+export function mergePolicies(files: LoadedPolicy[], user: LoadedPolicy[]): LoadedPolicy[] {
+  const out = [...files], names = new Set(files.map((l) => l.policy.market)), feeds = new Set(files.map((l) => l.policy.feed));
+  for (const l of [...user].sort((a, b) => (a.policy.feed < b.policy.feed ? -1 : 1))) {
+    if (feeds.has(l.policy.feed)) continue;
+    const lp = names.has(l.policy.market) ? { ...l, policy: { ...l.policy, market: `${l.policy.market}.${l.policy.feed.slice(0, 8)}` } } : l;
+    names.add(lp.policy.market); feeds.add(lp.policy.feed); out.push(lp);
+  }
+  return out;
+}

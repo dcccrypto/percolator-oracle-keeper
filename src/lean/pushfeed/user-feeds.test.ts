@@ -1,0 +1,210 @@
+/** The feed log: paging, verification against the chain, wake signatures, sleeping, and what survives failures and restarts. */
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
+import { MAGIC, MARKET_SIZE, MktOff, ADAPTER_CFG_SIZE, AdapterOff } from "../vendor/percolator-cli/lean/constants.js";
+import { deriveOracleAuth } from "../vendor/percolator-cli/lean/instructions.js";
+import { deriveRoot, ROOT_SIZE } from "./client.ts";
+import { policyHashOf } from "./policy.ts";
+import { PROG, SET, feedAccount } from "./testkit.ts";
+import { expandUserPolicy, memoText, SOL_MINT, type FeedEvent } from "./user-policy.ts";
+import { AWAKE_SEC, MARKET_CHECK_MS, PENDING_MAX, UserFeeds, feedLogAddress, mergePolicies, type FeedConn } from "./user-feeds.ts";
+
+const ADMIN = Keypair.generate().publicKey, ADAPTER = Keypair.generate().publicKey, CORE = Keypair.generate().publicKey;
+const T0 = 1_800_000_000;
+const key = () => Keypair.generate().publicKey.toBase58();
+const ev = (over: Partial<FeedEvent> = {}): FeedEvent => ({ pf: 1, op: "feed", f: key(), m: key(), s: "TKN", d: 6, u: -9, p: [["ps", key(), "SOL"]], t: "thin", g: [], ...over });
+const feedFor = (e: FeedEvent, over: { hash?: Buffer; unitExp?: number; set?: PublicKey; owner?: PublicKey } = {}) => {
+  const a = feedAccount({ policyHash: over.hash ?? policyHashOf(expandUserPolicy(e)), unitExp: over.unitExp ?? e.u, ...(over.set ? { set: over.set } : {}) });
+  return over.owner ? { ...a, owner: over.owner } : a;
+};
+interface Entry { signature: string; err: unknown; memo: string | null; blockTime: number }
+
+class Chain implements FeedConn {
+  log: Entry[] = []; // newest first
+  accounts = new Map<string, AccountInfo<Buffer>>();
+  signers = new Map<string, PublicKey[]>();
+  adapters: { pubkey: PublicKey; account: { data: Buffer } }[] = [];
+  down = new Set<string>(); calls: { method: string; o?: any; n?: number }[] = []; private n = 0;
+  private hit(method: string, o?: any, n?: number) { this.calls.push({ method, o, n }); if (this.down.has(method)) throw new Error(`${method}: 429`); }
+  send(memo: string | null, blockTime = T0, signer: PublicKey = ADMIN, err: unknown = null) {
+    const signature = `sig${++this.n}`;
+    this.log.unshift({ signature, err, memo: memo === null ? null : `[${memo.length}] ${memo}`, blockTime }); this.signers.set(signature, [signer]);
+    return signature;
+  }
+  /** the normal creation: account and memo in one transaction */
+  create(e = ev(), at = T0) { this.accounts.set(e.f, feedFor(e)); this.send(memoText(e), at); return e; }
+  async getSignaturesForAddress(a: PublicKey, o: { limit?: number; before?: string; until?: string }) {
+    assert.equal(a.toBase58(), feedLogAddress(PROG, SET).toBase58());
+    this.hit("sigs", o);
+    let from = o.before ? this.log.findIndex((x) => x.signature === o.before) + 1 : 0, to = o.until ? this.log.findIndex((x) => x.signature === o.until) : -1;
+    return this.log.slice(from, to < 0 ? this.log.length : to).slice(0, o.limit ?? 1000);
+  }
+  async getTransaction(sig: string) {
+    this.hit("tx");
+    const s = this.signers.get(sig);
+    return s ? { meta: { err: null }, transaction: { message: { staticAccountKeys: [...s, Keypair.generate().publicKey], header: { numRequiredSignatures: s.length } } } } : null;
+  }
+  async getMultipleAccountsInfo(keys: PublicKey[]) { this.hit("accounts", undefined, keys.length); assert.ok(keys.length <= 100); return keys.map((k) => this.accounts.get(k.toBase58()) ?? null); }
+  async getProgramAccounts(p: PublicKey, o: any) { this.hit("gpa", o); assert.equal(p.toBase58(), ADAPTER.toBase58()); return this.adapters; }
+  /** an adapter for `feed` and its Core market */
+  market(feed: string, over: { status?: number; oracleAuth?: PublicKey; owner?: PublicKey; core?: PublicKey } = {}) {
+    const adapter = Keypair.generate().publicKey, market = Keypair.generate().publicKey, a = Buffer.alloc(ADAPTER_CFG_SIZE), m = Buffer.alloc(MARKET_SIZE);
+    a.writeUInt32LE(MAGIC.ADAPTER, 0); (over.core ?? CORE).toBuffer().copy(a, AdapterOff.percProg); market.toBuffer().copy(a, AdapterOff.market); new PublicKey(feed).toBuffer().copy(a, AdapterOff.feedAccount);
+    m.writeUInt32LE(MAGIC.MARKET, 0); m[MktOff.status] = over.status ?? 0; (over.oracleAuth ?? deriveOracleAuth(ADAPTER, adapter)[0]).toBuffer().copy(m, MktOff.oracleAuth);
+    this.adapters.push({ pubkey: adapter, account: { data: a.subarray(0, 104) } });
+    this.accounts.set(market.toBase58(), { data: m, owner: over.owner ?? CORE, lamports: 1, executable: false });
+  }
+}
+function setup(stateFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pfp-uf-")), "state.json"), chain = new Chain()) {
+  const root = Buffer.alloc(ROOT_SIZE); ADMIN.toBuffer().copy(root, 8);
+  chain.accounts.set(deriveRoot(PROG)[0].toBase58(), { data: root, owner: PROG, lamports: 1, executable: false });
+  const clock = { sec: T0 }, logs: string[] = [];
+  const make = () => new UserFeeds({ conn: chain, programId: PROG, set: SET, adapterProgram: ADAPTER, coreProgram: CORE, stateFile, log: (l) => logs.push(l), now: () => clock.sec * 1000 });
+  return { chain, clock, logs, make, uf: make(), stateFile };
+}
+const feeds = (u: UserFeeds) => u.active().map((l) => l.policy.feed).sort();
+
+test("first run pages back to the start; later polls stop at the cursor; the memo field is enough (no getTransaction)", async () => {
+  const { chain, uf } = setup();
+  const old = chain.create();
+  for (let i = 0; i < 2_300; i++) chain.send("hello");
+  const recent = chain.create();
+  await uf.poll();
+  assert.deepEqual(feeds(uf), [old.f, recent.f].sort());
+  const sigCalls = () => chain.calls.filter((c) => c.method === "sigs");
+  assert.deepEqual(sigCalls().map((c) => [c.o.until, c.o.before !== undefined]), [[undefined, false], [undefined, true], [undefined, true]]);
+  const newest = chain.log[0]!.signature;
+  chain.calls.length = 0;
+  const third = chain.create();
+  await uf.poll();
+  assert.deepEqual(sigCalls().map((c) => c.o.until), [newest]);
+  assert.equal(feeds(uf).length, 3); assert.ok(feeds(uf).includes(third.f));
+  assert.equal(chain.calls.filter((c) => c.method === "tx").length, 0);
+  assert.equal(chain.calls.filter((c) => c.method === "accounts").length, 1, "one batched feed read; no market read without adapters");
+});
+
+test("a page that fails does not move the cursor: the walk resumes and nothing is lost", async () => {
+  const { chain, uf } = setup();
+  const old = chain.create();
+  for (let i = 0; i < 1_200; i++) chain.send("x");
+  const recent = chain.create();
+  const real = chain.getSignaturesForAddress.bind(chain);
+  let n = 0;
+  chain.getSignaturesForAddress = async (a, o) => { if (++n === 2) throw new Error("429"); return real(a, o); };
+  await uf.poll();
+  assert.deepEqual(feeds(uf), [recent.f]);
+  await uf.poll();
+  assert.deepEqual(feeds(uf), [old.f, recent.f].sort());
+});
+
+test("a feed account not visible yet is retried (also across a restart), not lost", async () => {
+  const { chain, uf, make, clock } = setup();
+  const e = ev(); chain.send(memoText(e));
+  await uf.poll(); assert.deepEqual(feeds(uf), []);
+  chain.down.add("accounts"); clock.sec += 3_000; await uf.poll(); // a failed read is not an absence: nothing expires
+  chain.down.clear(); clock.sec -= 2_900;
+  const again = make(); chain.accounts.set(e.f, feedFor(e)); await again.poll();
+  assert.deepEqual(feeds(again), [e.f]);
+});
+
+test("forged memos (hash mismatch, wrong owner, wrong set, wrong unit) are refused and cannot displace the real feed", async () => {
+  const { chain, uf, logs } = setup();
+  const real = chain.create();
+  const lie = { ...real, p: [["ps", key(), "SOL"]] as FeedEvent["p"] };
+  chain.send(memoText(lie)); // a stranger naming the real feed with another pool
+  const owner = ev(), set = ev(), unit = ev();
+  chain.accounts.set(owner.f, feedFor(owner, { owner: Keypair.generate().publicKey }));
+  chain.accounts.set(set.f, feedFor(set, { set: Keypair.generate().publicKey }));
+  chain.accounts.set(unit.f, feedFor(unit, { unitExp: -6 }));
+  for (const e of [owner, set, unit]) chain.send(memoText(e));
+  await uf.poll();
+  assert.deepEqual(feeds(uf), [real.f]);
+  assert.equal((uf.active()[0]!.policy.sources[0] as any).pool, real.p[0]![1]);
+  assert.ok(logs.some((l) => l.startsWith("PFP REFUSE memos=4")));
+  chain.send(memoText(lie)); await uf.poll();
+  assert.equal((uf.active()[0]!.policy.sources[0] as any).pool, real.p[0]![1]);
+});
+
+test("junk is ignored with bounded memory: unparseable and failed memos cost nothing, unknown feeds are capped and expire", async () => {
+  const { chain, uf, clock, stateFile } = setup();
+  chain.send("junk"); chain.send(null); chain.send('{"pf":1,"op":"feed"}'); chain.send(memoText(ev()), T0, ADMIN, { InstructionError: [] });
+  for (let i = 0; i < PENDING_MAX + 300; i++) chain.send(memoText(ev()));
+  const e = chain.create();
+  await uf.poll();
+  assert.deepEqual(feeds(uf), [e.f]);
+  const pending = () => JSON.parse(fs.readFileSync(stateFile, "utf8")).pending.length;
+  assert.equal(pending(), PENDING_MAX);
+  clock.sec += 2_000;
+  for (let i = 0; i < 6; i++) await uf.poll();
+  assert.equal(pending(), 0);
+});
+
+test("sleep and wake: asleep after 60 min; a wake the root admin signed revives it, a stranger's does not; unknown feeds cost no getTransaction", async () => {
+  const { chain, uf, clock } = setup();
+  const e = chain.create();
+  await uf.poll(); assert.deepEqual(feeds(uf), [e.f]);
+  clock.sec = T0 + AWAKE_SEC; await uf.poll(); assert.deepEqual(feeds(uf), []);
+  chain.send(memoText({ pf: 1, op: "wake", f: e.f }), clock.sec, Keypair.generate().publicKey);
+  chain.send(memoText({ pf: 1, op: "wake", f: key() }), clock.sec);
+  await uf.poll(); assert.deepEqual(feeds(uf), []);
+  assert.equal(chain.calls.filter((c) => c.method === "tx").length, 1);
+  chain.send(memoText({ pf: 1, op: "wake", f: e.f }), clock.sec);
+  chain.down.add("tx"); await uf.poll(); assert.deepEqual(feeds(uf), []);
+  chain.down.clear(); await uf.poll(); assert.deepEqual(feeds(uf), [e.f], "the failed check was retried");
+  clock.sec += AWAKE_SEC - 1; await uf.poll(); assert.deepEqual(feeds(uf), [e.f]);
+  clock.sec += 1; assert.deepEqual(feeds(uf), []);
+});
+
+test("first run: a wake is read before (newer than) the feed it wakes, and a copied creation memo never makes a feed younger", async () => {
+  const { chain, uf, clock } = setup();
+  const woken = chain.create(ev(), T0 - 2 * AWAKE_SEC), replayed = chain.create(ev(), T0 - 2 * AWAKE_SEC);
+  chain.send(memoText({ pf: 1, op: "wake", f: woken.f }), T0 - 10);
+  chain.send(memoText(replayed), T0 - 5, Keypair.generate().publicKey);
+  await uf.poll();
+  assert.deepEqual(feeds(uf), [woken.f]);
+  chain.send(memoText(replayed), clock.sec, Keypair.generate().publicKey); await uf.poll();
+  assert.deepEqual(feeds(uf), [woken.f]);
+});
+
+test("a market keeps a feed awake: Active, owned by Core, naming the adapter; a failed read keeps the last answer, also across a restart", async () => {
+  const { chain, uf, clock, make } = setup();
+  const old = T0 - 2 * AWAKE_SEC;
+  const used = chain.create(ev(), old), wound = chain.create(ev(), old), fake = chain.create(ev(), old), foreign = chain.create(ev(), old), otherCore = chain.create(ev(), old), idle = chain.create(ev(), old);
+  chain.market(used.f); chain.market(wound.f, { status: 1 }); chain.market(fake.f, { oracleAuth: Keypair.generate().publicKey }); chain.market(foreign.f, { owner: Keypair.generate().publicKey }); chain.market(otherCore.f, { core: Keypair.generate().publicKey });
+  await uf.poll();
+  assert.deepEqual(feeds(uf), [used.f]); assert.ok(!feeds(uf).includes(idle.f));
+  const gpa = chain.calls.filter((c) => c.method === "gpa");
+  assert.equal(gpa.length, 1);
+  assert.deepEqual([gpa[0]!.o.filters, gpa[0]!.o.dataSlice], [[{ dataSize: 312 }], { offset: 0, length: 104 }]);
+  await uf.poll(); assert.equal(chain.calls.filter((c) => c.method === "gpa").length, 1, "once a minute");
+  chain.down.add("gpa"); chain.down.add("sigs"); chain.down.add("accounts"); clock.sec += MARKET_CHECK_MS / 1000;
+  await uf.poll(); assert.deepEqual(feeds(uf), [used.f]);
+  const restarted = make(); await restarted.poll();
+  assert.deepEqual(feeds(restarted), [used.f], "from the state file, with the RPC down");
+});
+
+test("state file: written atomically, a torn or foreign one means walking again", async () => {
+  const { chain, uf, make, stateFile } = setup();
+  const e = chain.create(); await uf.poll();
+  assert.deepEqual(fs.readdirSync(path.dirname(stateFile)), ["state.json"]);
+  for (const bad of ["{ torn", JSON.stringify({ ...JSON.parse(fs.readFileSync(stateFile, "utf8")), set: key() })]) {
+    fs.writeFileSync(stateFile, bad);
+    const u = make(); assert.deepEqual(feeds(u), []); await u.poll(); assert.deepEqual(feeds(u), [e.f]);
+  }
+});
+
+test("mergePolicies: file policies win a shared feed; two user feeds with one market name both stay, under different names and the announced hashes", async () => {
+  const { chain, uf } = setup();
+  const m = key(), a = chain.create(ev({ m })), b = chain.create(ev({ m }));
+  await uf.poll();
+  const merged = mergePolicies([], uf.active());
+  assert.equal(new Set(merged.map((l) => l.policy.market)).size, 2);
+  assert.ok(merged.every((l) => l.hashHex === policyHashOf(expandUserPolicy(l.policy.feed === a.f ? a : b)).toString("hex")));
+  const file = uf.active().find((l) => l.policy.feed === a.f)!;
+  assert.equal(mergePolicies([file], uf.active()).length, 2);
+  assert.ok(a.m !== SOL_MINT);
+});
