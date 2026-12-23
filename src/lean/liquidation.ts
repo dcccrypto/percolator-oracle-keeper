@@ -117,7 +117,7 @@ interface Rec {
 interface Snapshot { targets: { symbol: string; key: PublicKey }[]; /** served markets left out of this read (GONE_MS), with the last price a read showed: the rest of the tick does not know them */ gone: { symbol: string; key: PublicKey; price: bigint | null }[]; /** the oldest bank any part of it came from */ slot: number; /** account -> slot of the bank it was read from */ at: Map<string, number>; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[] }
 interface Job { kind: "liq" | "ref"; ixs: TransactionInstruction[]; plan: string; keys: string[]; mode: 0 | 1 | null; market: string; victim: string | null; liqPfl: string | null; side: number | null; qty: bigint | null; /** a bank older than this cannot judge it */ needs: number }
 type Scan = { found: Map<string, PublicKey>; /** the newest bank an answer came from */ bank: number; how: "legs" | "dex"; version: number };
-interface ScanRun { /** one more than the regular ones: it adds the portfolios it finds and changes nothing else */ adds?: boolean; sinceMs: number; out: Scan | Error | null; end: Promise<void> }
+interface ScanRun { sinceMs: number; out: Scan | Error | null; end: Promise<void> }
 type Verdict = { ok: true; /** from a bank at least as new as the plan */ current: boolean } | { ok: false; err: string; logs: string[] } | null;
 
 /** a leg at risk for longer than this is in the health output, with its reason */
@@ -254,8 +254,6 @@ export class LeanLiquidator {
   private turns = new Map<string, string>();
   /** served markets the last read did not show, and since when no read has */
   private missing = new Map<string, number>();
-  /** the served markets the last plan went without */
-  private left = new Set<string>();
   /** the last price a read showed for each served market */
   private prices = new Map<string, bigint>();
   /** the read in which a leg that was never refused, and one that was, last got a turn (a distance either way counts: one node may claim a slot far ahead) */
@@ -301,10 +299,6 @@ export class LeanLiquidator {
     for (const sym of [...this.staleAlarms.keys()]) if (!targets.some((t) => t.symbol === sym)) this.staleAlarms.delete(sym);
     if (added.length || removed.length) { this.targetsVersion++; this.activeKeys = null; this.lastDiscoverMs = 0; this.scanFailMs = -Infinity; }
     return { added, removed };
-  }
-  private startScan(): ScanRun {
-    const x: ScanRun = { sinceMs: this.now(), out: null, end: Promise.resolve() };
-    x.end = this.scan().then((r) => { x.out = r; }, (e) => { x.out = e instanceof Error ? e : new Error(String(e)); }); return (this.scanning = x);
   }
 
   private sym(k: string) { return this.symOf.get(k) ?? short(k); }
@@ -380,9 +374,11 @@ export class LeanLiquidator {
     const t = this.now();
     if (!this.scanning) {
       if (t - this.lastDiscoverMs < (this.o.discoverMs ?? 30_000) || t - this.scanFailMs < SCAN_RETRY_MS) return;
-      const x = this.startScan(); await (this.known.size ? within(SCAN_WAIT_MS, x.end).catch(() => {}) : x.end);
+      const x: ScanRun = { sinceMs: t, out: null, end: Promise.resolve() };
+      x.end = this.scan().then((r) => { x.out = r; }, (e) => { x.out = e instanceof Error ? e : new Error(String(e)); }); this.scanning = x;
+      await (this.known.size ? within(SCAN_WAIT_MS, x.end).catch(() => {}) : x.end);
     }
-    const x = this.scanning!, r = x.out; if (!r) return; // still running
+    const x = this.scanning, r = x.out; if (!r) return; // still running
     this.scanning = null;
     if (r instanceof Error) {
       if (!this.known.size) throw r;
@@ -391,13 +387,9 @@ export class LeanLiquidator {
     }
     const { found } = r, before = this.known.size, legs = this.activeKeys; // a leg the last full read showed is not forgotten because one scan came back short
     for (const [k, v] of found) this.known.set(k, v);
-    this.scanBad = null;
-    if (x.adds) for (const k of found.keys()) legs?.add(k);
-    else {
-      for (const k of [...this.known.keys()]) if (!found.has(k) && !legs?.has(k)) this.known.delete(k);
-      this.activeKeys = null; this.fullUntil = r.bank; // the next read is a full one, whatever happens to this tick
-      if (r.version === this.targetsVersion) this.lastDiscoverMs = this.now(); // else the targets changed during the scan: scan again for the new ones on the next snapshot
-    }
+    for (const k of [...this.known.keys()]) if (!found.has(k) && !legs?.has(k)) this.known.delete(k);
+    this.scanBad = null; this.activeKeys = null; this.fullUntil = r.bank; // the next read is a full one, whatever happens to this tick
+    if (r.version === this.targetsVersion) this.lastDiscoverMs = this.now(); // else the targets changed during the scan: scan again for the new ones on the next snapshot
     if (this.known.size !== before) this.log(`discovery (${r.how}): ${this.known.size} portfolio(s) with a leg slot on ${this.o.targets.map((y) => y.symbol).join("/")}`);
   }
 
@@ -437,17 +429,14 @@ export class LeanLiquidator {
     this.missing = new Map(gone.map((t) => [t.key.toBase58(), this.missing.get(t.key.toBase58()) ?? now]));
     const wait = gone.find((t) => gone.length === targets.length || now - this.missing.get(t.key.toBase58())! < LeanLiquidator.GONE_MS); // none shows: a wrong program or a broken node
     if (wait) throw new Error(`market ${wait.symbol} ${wait.key.toBase58()} is not a Market account of the program`);
-    // one that was left out shows again: whoever hid it may have hidden the portfolios on it from a scan too, so one more scan looks for them now. It forgets none and the regular scans keep
-    // their time: this node may show the market but not yet the portfolios. A regular scan that runs now becomes that one, and the next regular one is due at once
-    if (targets.some((t) => this.left.has(t.key.toBase58()) && !gone.includes(t))) (this.scanning ?? this.startScan()).adds = true;
-    this.left = new Set(gone.map((t) => t.key.toBase58()));
     this.prices = new Map(targets.flatMap((t) => { const k = t.key.toBase58(), p = s.markets.get(k)?.markPrice ?? this.prices.get(k); return p === undefined ? [] : [[k, p] as const]; }));
     s.gone = gone.map((t) => ({ ...t, price: this.prices.get(t.key.toBase58()) ?? null })); s.targets = targets.filter((t) => !gone.includes(t));
     // a read from before a landed transaction whose record is gone cannot be corrected: it is refused. (Compared with that record, not with the newest slot ever read: one node that claims a slot far ahead must not stop the keeper.)
     if (s.slot < this.dropped) throw new Error(`the read is from slot ${s.slot}, before a transaction of ours in slot ${this.dropped} whose record is gone: nothing is planned on it`);
     if (s.slot > this.read.slot) this.movedMs = this.now();
     this.read.add(s.slot, this.now()); this.stillMs = this.now() - this.movedMs; this.lagSlots = Math.max(0, this.heard.slot - s.slot);
-    if (full && s.slot >= this.fullUntil) this.activeKeys = new Set(s.pfls.filter(hasServedLeg).map((p) => p.key));
+    // a read without a served market says nothing about the legs on it: until that market shows or is dropped, what is known about them stays as it is (as when the tick failed)
+    if (full && !gone.length && s.slot >= this.fullUntil) this.activeKeys = new Set(s.pfls.filter(hasServedLeg).map((p) => p.key));
     return s;
   }
 

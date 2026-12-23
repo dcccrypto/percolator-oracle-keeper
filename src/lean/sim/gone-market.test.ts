@@ -80,31 +80,61 @@ test("a large leg on another market whose portfolio took the place of our lost t
   assert.ok(w.at(v2.key)! < 8, String(w.at(v2.key))); assert.equal(w.badDebtBooked() + w.badDebtLeft(false), 0);
 });
 
-test("a node that hides a market hides the portfolios on it too, in the reads and in a scan: they are looked for again as soon as the market shows, not 30 s later", async () => {
-  for (const [from, to, slow] of [[22, 34, 0], [8, 36, 0], [8, 72, 1_500]]) { // the last: a second scan began in the hole and still runs when the market shows
-    resetKeys(); const [s, a, b] = fixtureMarkets(), v = fixtureVictim(b, SIDE.LONG), P = taker(), healthy = taker(9_000_000_000n); openLeg(s, healthy, a, SIDE.LONG, 1_000n); add(s, P, healthy, v); move(s, b.key, 400n); let scans = 0, after = 0;
-    const w = new World({ rev, st: s, takers: [P.key], net: { ...std(), ...(slow ? { latency: (m: string) => (m === "gpa" ? slow : 100) } : {}) } as any, sampleMs: 400, served: [a.key, b.key] }), on = () => w.clk.ms >= from * 1000 && w.clk.ms < to * 1000; // the leg is healthy at first and falls at risk inside the hole
-    w.op((from + 1) * 1000, (q) => move(q, b.key, -400n)); for (let t = from + 2; t < 90; t++) w.op(t * 1000, (q) => move(q, b.key, -5n));
-    const c = (w as any).conn.bind(w); (w as any).conn = (g: number) => { const k = c(g), read = k.getMultipleAccountsInfoAndContext, gpa = k.getProgramAccounts;
-      k.getMultipleAccountsInfoAndContext = async (ks: PublicKey[], cfg: unknown) => { const x = on(), r = await read(ks, cfg); if (x) ks.forEach((q, i) => { if ([b.key, v.key].includes(q.toBase58())) r.value[i] = null; }); return r; };
-      k.getProgramAccounts = async (p: unknown, cfg: unknown) => { const x = on(); if (!x && w.clk.ms > to * 1000 && w.clk.ms < (to + 20) * 1000) after++; const r = await gpa(p, cfg); if (x) { r.value = r.value.filter((y: any) => y.pubkey.toBase58() !== v.key); scans++; } return r; }; return k; };
-    await w.run(slow ? 150_000 : 110_000); const what = `hole ${from}-${to}: served at ${w.at(v.key)} s, ${w.badDebtBooked()} bad debt, ${scans} scans in the hole`; assert.equal(scans, slow ? 32 : 16, what); assert.equal(after, 16, `${after} requests of a scan after ${what}`);
-    assert.ok(w.at(v.key) !== null && w.at(v.key)! < to + (slow ? 16 : 5), what); if (!slow) assert.equal(w.badDebtBooked(), 0, what);
-    assert.equal((w.l as any).known.has(v.key), false, "a portfolio without a leg leaves the list at the next scan");
+test("a node that hides a market hides the portfolios on it too, in the reads and in a scan: a leg on it is signed when it would be without the rule, and a portfolio without a leg still leaves the list", async () => {
+  for (const snapshot of ["full", "active"] as const) for (const [from, to, slow] of [[22, 34, 0], [8, 36, 0], [8, 72, 1_500]]) { // one scan in the hole; one, long before its end; two, the second still running when the market shows
+    const go = async () => {
+      resetKeys(); const [s, a, b] = fixtureMarkets(), v = fixtureVictim(b, SIDE.LONG), P = taker(), healthy = taker(9_000_000_000n); openLeg(s, healthy, a, SIDE.LONG, 1_000n); add(s, P, healthy, v); move(s, b.key, 400n); let scans = 0;
+      const w = new World({ rev, st: s, takers: [P.key], net: { ...std(), ...(slow ? { latency: (m: string) => (m === "gpa" ? slow : 100) } : {}) } as any, sampleMs: 400, served: [a.key, b.key], keeper: { snapshot } } as any), on = () => w.clk.ms >= from * 1000 && w.clk.ms < to * 1000;
+      w.op((from + 1) * 1000, (q) => move(q, b.key, -400n)); for (let t = from + 2; t < 110; t++) w.op(t * 1000, (q) => move(q, b.key, -5n)); // healthy at first, at risk inside the hole
+      const c = (w as any).conn.bind(w); (w as any).conn = (g: number) => { const k = c(g), read = k.getMultipleAccountsInfoAndContext, gpa = k.getProgramAccounts;
+        k.getMultipleAccountsInfoAndContext = async (ks: PublicKey[], cfg: unknown) => { const x = on(), r = await read(ks, cfg); if (x) ks.forEach((q, i) => { if ([b.key, v.key].includes(q.toBase58())) r.value[i] = null; }); return r; };
+        k.getProgramAccounts = async (p: unknown, cfg: unknown) => { const x = on(), r = await gpa(p, cfg); if (x) { r.value = r.value.filter((y: any) => y.pubkey.toBase58() !== v.key); scans++; } return r; }; return k; };
+      await w.run(150_000); assert.ok(scans >= 16, String(scans)); return { at: w.at(v.key), debt: w.badDebtBooked() + w.badDebtLeft(false), known: (w.l as any).known.has(v.key) };
+    };
+    const mine = await go(), live = await without(go); assert.deepEqual(mine, live, `${snapshot}, hole ${from}-${to}`); assert.ok(mine.at !== null && !mine.known, "served, and then forgotten by the next scan");
+    if (to === 34) assert.ok(mine.at! < to + 3, String(mine.at)); // not one scan interval later
   }
 });
 
-test("a new market shows again on an endpoint that is behind, some seconds before a portfolio on it does: the scan started then forgets nobody and puts no other scan off", async () => {
-  // market at 40 s, its portfolio at `open`, in the served list a second (or 3) later; then the keeper fails over to an endpoint `lag` slots behind, which shows neither for a while.
-  // `by`: when the leg must be served. The endpoint shows it at risk from over + 1 s + lag on; where the portfolio was found before the failover that is all, else a scan must find it first
-  for (const mode of ["full", "active"] as const) for (const [lag, open, over, by, scan, every, list] of [[25, 41, 44, 58], [40, 43, 47, 67], [20, 41, 42.2, 58, 1_500], [30, 42, 43.2, 60, 3_000, 5_000], [30, 44, 45.2, 71, 3_000, 5_000], [30, 42, 45.2, 105, 0, 30_000, 45]]) {
-    resetKeys(); const [s, a, b] = fixtureMarkets(), P = taker(), healthy = taker(9_000_000_000n), v = fixtureVictim(b, SIDE.LONG), late = s.m.get(b.key)!; openLeg(s, healthy, a, SIDE.LONG, 1_000n); add(s, P, healthy); s.m.delete(b.key);
-    const w = new World({ rev, st: s, takers: [P.key], net: { ...std(), ...(scan ? { latency: (m: string) => (m === "gpa" ? scan : 100) } : {}), lag: (_m: string, ms: number) => (ms >= over * 1000 ? lag : 0) }, sampleMs: 400, served: [a.key], keeper: { snapshot: mode, ...(every ? { discoverMs: every } : {}) } } as any);
-    w.op(40_000, (q) => { q.m.set(b.key, { ...late }); move(q, b.key, 400n); }); w.op(open * 1000, (q) => add(q, v)); w.clk.at(w.clk.t0 + (list ?? open + 1) * 1000, () => w.l.setTargets([a, b].map((m, i) => ({ symbol: `N${i}`, key: new PublicKey(m.key) }))));
-    w.op((over + 1) * 1000, (q) => move(q, b.key, -400n)); for (let t = over + 2; t < 120; t++) w.op(t * 1000, (q) => move(q, b.key, -8n));
-    await w.run(110_000); const what = `${mode}, ${lag} slots behind, portfolio ${open} s, failover ${over} s: served at ${w.at(v.key)} s, not by ${by} s`;
-    assert.ok(w.lines.some((l) => /not a Market/.test(l)), `the market was left out: ${what}`); assert.ok(w.at(v.key) !== null && w.at(v.key)! < by, what);
+/**
+ * One portfolio on market b, which is made at 40 s; the portfolio opens at `open`, b is served from `list` on. From `over` on the keeper talks to an endpoint `lag` slots behind, where b and the portfolio
+ * are not there yet (`scansOver`: the scans go there later); or a node hides b in the reads until `hideTo`. Returns when its liquidation is signed, and the bad debt
+ */
+interface Late { open: number; list: number; over: number; lag?: number; scansOver?: number; hideTo?: number; fall: number; every: number; scan: number; markets: number; snapshot: "full" | "active" }
+const lateMarket = async (o: Late) => {
+  resetKeys(); const [s, a, b] = fixtureMarkets(), more = Array.from({ length: o.markets - 2 }, (_, j) => { const c = { ...BTC0, key: newKey(), marketId: BTC0.marketId + 1000n * BigInt(j + 2) }; s.m.set(c.key, c); return c; });
+  const P = taker(200_000_000_000n), healthy = taker(9_000_000_000n), v = fixtureVictim(b, SIDE.LONG), late = s.m.get(b.key)!; openLeg(s, healthy, a, SIDE.LONG, 1_000n); add(s, P, healthy); s.m.delete(b.key);
+  const net = { ...std(), latency: (m: string) => (m === "gpa" ? o.scan : 100), lag: (m: string, ms: number) => (o.lag && ms >= (m === "gpa" ? o.scansOver ?? o.over : o.over) * 1000 ? o.lag : 0) } as any;
+  const w = new World({ rev, st: s, takers: [P.key], net, sampleMs: 400, served: [a.key, ...more.map((m) => m.key)], keeper: { snapshot: o.snapshot, discoverMs: o.every } } as any);
+  if (o.hideTo) holes(w, () => (w.clk.ms >= o.over * 1000 && w.clk.ms < o.hideTo! * 1000 ? [b.key] : []));
+  w.op(40_000, (q) => { q.m.set(b.key, { ...late }); }); w.op(o.open * 1000, (q) => add(q, v)); w.clk.at(w.clk.t0 + o.list * 1000, () => { w.l.setTargets([a, ...more, b].map((m, i) => ({ symbol: `N${i}`, key: new PublicKey(m.key) }))); });
+  if (o.fall) for (let t = Math.ceil(o.open) + 1; t < 125; t++) w.op(t * 1000, (q) => move(q, b.key, BigInt(-o.fall)));
+  await w.run(130_000); return { at: (w.sent.find((x) => x.victim === v.key)?.ms ?? 200_000) / 1000, debt: w.badDebtBooked() + w.badDebtLeft(false), out: w.lines.some((l) => /its legs are not read/.test(l)) };
+};
+const notLater = async (o: Late) => { const mine = await lateMarket(o), live = await without(() => lateMarket(o)), what = JSON.stringify({ o, mine, live }); assert.ok(mine.at <= live.at + 2.1, what); assert.ok(mine.debt <= live.debt + 0.01, what); return mine; };
+
+test("a market that shows again on an endpoint that is behind, before a portfolio on it does: no scan forgets the portfolio and none is put off, so its leg is signed no later than without the rule", async () => {
+  for (const snapshot of ["full", "active"] as const) {
+    const base = { fall: 8, snapshot, markets: 2 };
+    const all = [
+      await notLater({ ...base, open: 41, list: 42, over: 44, lag: 25, every: 30_000, scan: 100 }), // a scan when the market shows does not find the portfolio
+      await notLater({ ...base, open: 54, list: 41, over: 48, lag: 42, scansOver: 61, every: 10_000, scan: 1_000 }), // the scan that runs when the market shows found it, the next one does not
+      await notLater({ ...base, open: 60, list: 41, over: 70, lag: 95, scansOver: 81, every: 30_000, scan: 1_000 }),
+      await notLater({ ...base, open: 42, list: 45, over: 45.2, lag: 30, every: 30_000, scan: 100 }), // a regular scan at its own time
+    ];
+    assert.ok(all.filter((x) => x.out).length >= 3, "the market was left out");
   }
+});
+
+test("random worlds: a leg on a market that was left out is signed no later than without the rule, and costs no more", async () => {
+  const N = 9, first = Number(process.env.WORLD_FROM ?? 1); let out = 0, signed = 0;
+  for (let i = first; i < first + N; i++) for (const snapshot of ["full", "active"] as const) {
+    let x = i * 104729 + 13; const r = () => { x = (x * 48271) % 2147483647; return x / 2147483647; }, pick = <T>(l: readonly T[]) => l[Math.floor(r() * l.length)]; for (let k = 0; k < 5; k++) r();
+    const list = 41 + r() * 14, over = list + r() * 12, behind = Math.ceil((over - 37 + r() * 14) / 0.4), kind = i % 3;
+    const o = await notLater({ open: 41 + r() * 25, list, over, ...(kind === 0 ? { hideTo: over + 3.5 + r() * 14 } : { lag: behind }), ...(kind === 1 ? { scansOver: over + r() * 35 } : {}), fall: pick([0, 8, 8, 20]), every: pick([10_000, 30_000]), scan: pick([100, 300, 600, 1_000, 1_500]), markets: 2 + Math.floor(r() * 5), snapshot });
+    if (o.out) out++; if (o.at < 200) signed++;
+  }
+  assert.ok(out > N && signed > N, `${out} ${signed}`);
 });
 
 test("each market has its own GONE_MS, every missing one is named, and the last price is that market's own and the newest one", async () => {
