@@ -338,6 +338,25 @@ test("a refresh that insurance may front is not sent again once it counts as los
   const a = await sends(10_000n), b = await sends(0n); assert.ok(a >= 2 && a <= 5, `${a} sends in the first 30 slots`); assert.ok(b >= 8, `${b} sends in 100 slots`);
 });
 
+test("a refresh from the journal of an older keeper, which does not say what it does: with leg-v1 it is sent again as before, with portfolio-v1 it is treated as one that insurance may front", async () => {
+  const P = LeanLiquidator.prototype as unknown as { settle: (...a: unknown[]) => unknown }, orig = P.settle, sends = async (rules: "leg-v1" | "portfolio-v1") => {
+    resetKeys(); const A = mkMarket(0), s = mkState([A]), p = flat(1n << 50n); openLeg(s, p, A, SIDE.LONG, 1_000_000n); p.capital = p.totalMm * 50n; s.p.set(p.key, p); const t = taker(1n << 42n); s.p.set(t.key, t); move(s, A.key, -100n);
+    P.settle = function (this: { recs: { kind: string; uses?: unknown }[] }, ...a: unknown[]) { for (const x of this.recs) if (x.kind === "ref") delete x.uses; return orig.apply(this, a); };
+    try { const w = new World({ rev, st: s, takers: [t.key], rules, keeper: { coreRules: rules }, net: { latency: () => 40, land: () => null } } as never); await w.run(50_000); const x = [...w.c.txs.values()].filter((r) => !r.liq); assert.ok(x.length >= 1); return x[0].sends; } finally { P.settle = orig; }
+  };
+  const today = await sends("leg-v1"), next = await sends("portfolio-v1"); assert.ok(today >= 8, `${today} sends with leg-v1`); assert.ok(next >= 2 && next <= 5, `${next} sends with portfolio-v1`);
+});
+test("a collect and an ordinary refresh that are each paid from the pool alone but not together: the ordinary one waits a tick, and insurance fronts nothing", async () => {
+  const plan = async (booked: bigint) => {
+    resetKeys(); const usd = 1_000_000n, A = mkMarket(0), B = mkMarket(1, { realizedPool: 100n * usd, totalPosPnl: 60n * usd + booked, insurance: 100n * usd, insFronted: 0n, maxFrontBps: 10_000n }), s = mkState([A, B]);
+    const z = flat(1n << 50n); openLeg(s, z, A, SIDE.LONG, 1_000_000n); s.p.set(z.key, z); const o = flat(1n << 45n); openLeg(s, o, B, SIDE.LONG, 5_000n); o.legs[0].posPnl = booked; o.legs[0].lastRefreshSlot = 1n; s.p.set(o.key, o);
+    for (let i = 0; i < 9; i++) move(s, A.key, -100n); move(s, B.key, -100n);
+    z.capital = 0n; z.legs.push({ index: 1, side: SIDE.FLAT, market: B.key, marketId: B.marketId, rawBasis: 0n, entryK: 0n, posPnl: 60n * usd, cachedMm: 0n, cachedIm: 0n, lastRefreshSlot: 1n, lockedMm: 0n, bankruptMark: 0 });
+    const refs = (await planner(s)).plan(); return [refs.some((r) => r.keys[0]!.includes(z.key)), refs.some((r) => r.keys[0]!.includes(o.key))];
+  };
+  assert.deepEqual(await plan(80n * 1_000_000n), [true, false]); assert.deepEqual(await plan(30n * 1_000_000n), [true, true]); // 60 + 80 is more than the 100 in the pool, 60 + 30 is not
+});
+
 test("random groups through the keeper: losers that share pools and owe on one or two markets, every read up to 6 slots behind, landing after 1 to 4 slots: insurance fronts nothing and no refresh fails on chain", async () => {
   let two = 0, settled = 0; for (let seed = 1; seed <= 60; seed++) {
     const r = rng(seed), n = 2 + Math.floor(r() * 3), h = sharedPool(n, BigInt(5 + Math.floor(r() * 10 * n))), C = mkMarket(4, { realizedPool: 0n, insurance: 0n, insFronted: 0n, maxFrontBps: 0n, totalPosPnl: 0n }), t = taker(1_000n); h.s.p.set(t.key, t); h.s.m.set(C.key, C); openLeg(h.s, h.v, C, SIDE.SHORT, Q / 100n);

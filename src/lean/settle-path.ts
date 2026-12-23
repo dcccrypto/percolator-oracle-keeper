@@ -41,7 +41,7 @@ export type Uses = Record<string, Use[]>;
 export const ANY_USE: readonly Use[] = ["pays", "books", "draws", "short", "frontable"];
 /** Two transactions of ours may not do these on the same market. */
 const CLASH: readonly (readonly [Use, Use])[] = [["short", "draws"], ["frontable", "pays"], ["frontable", "books"], ["frontable", "draws"]];
-interface Step { p: PflState; markets: Map<string, MktState>; uses: Uses }
+interface Step { p: PflState; markets: Map<string, MktState>; uses: Uses; /** where insurance pays a part */ fronted: string[] }
 
 /**
  * What our own refreshes may still take out of the markets. Those of one plan are separate transactions and land in any order, and some of an earlier plan may still be on their way, so
@@ -71,19 +71,21 @@ export class Room {
 
   /** The refresh of these slots of `p`, in this order, in one transaction, on what is left. null = it is refused, or insurance would front a gain and `front` does not allow that. */
   step(p: PflState, order: readonly number[], slot: bigint, front = false): Step | null {
-    const x = clonePfl(p), next = new Map<string, MktState>(), uses: Uses = {};
+    const x = clonePfl(p), next = new Map<string, MktState>(), uses: Uses = {}, fronted: string[] = [];
     for (const index of order) {
       const l = x.legs.find((y) => y.index === index), k = l?.market, m = l && (next.get(l.market) ?? this.markets.get(l.market)); if (!l || !m || !k) return null;
-      const after = cloneMkt(m), r = simSettleLeg(after, x, l, slot, false); if (!r.ok || (r.fronted > 0n && !front)) return null;
+      const after = cloneMkt(m), r = simSettleLeg(after, x, l, slot, false); if (!r.ok || (r.fronted > 0n && !front)) return null; if (r.fronted > 0n) fronted.push(k);
       const f = this.read.get(k)!, unpaid = l.posPnl > 0n, u = (uses[k] ??= []);
       if (r.loss > 0n) u.push("pays"); if (r.gain > 0n) u.push("books"); if (r.realized > 0n) u.push("draws");
       if (unpaid && r.gain > 0n) u.push("short"); if (unpaid && f.maxFrontBps > 0n && f.insurance + f.insFronted > 0n) u.push("frontable");
       next.set(k, r.loss > 0n ? { ...m, realizedPool: after.realizedPool < m.realizedPool ? after.realizedPool : m.realizedPool, totalPosPnl: after.totalPosPnl > m.totalPosPnl ? after.totalPosPnl : m.totalPosPnl } : after);
     }
-    return { p: x, markets: next, uses };
+    return { p: x, markets: next, uses, fronted };
   }
   /** would these uses change what a transaction counted here finds, or the other way round? */
   clash(uses: Uses): boolean { return Object.entries(uses).some(([k, L]) => { const u = this.used.get(k); return !!u && CLASH.some(([a, b]) => (L.includes(a) && u.has(b)) || (L.includes(b) && u.has(a))); }); }
+  /** Insurance pays a part of it on a market where somebody counted here is paid too. Alone each might find enough in the pool, so together they would make insurance front, whichever lands first. */
+  shorts(t: Step): boolean { return t.fronted.some((k) => this.used.get(k)?.has("draws")); }
   /** count it, and `p` with it */
   add(p: PflState, t: Step): Uses { for (const [k, u] of Object.entries(t.uses)) this.note(k, u); for (const [k, m] of t.markets) this.markets.set(k, m); Object.assign(p, t.p); return t.uses; }
   /** Plan it if it holds next to everything counted here. null = it does not, and nothing is changed. */

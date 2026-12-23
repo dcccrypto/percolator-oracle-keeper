@@ -553,7 +553,7 @@ export class LeanLiquidator {
       });
       for (const x of due) if (x.err) x.sentMs = t; // nothing to send again while an error may still be final: only the question is repeated
       // a refresh that counts as lost no longer keeps others from paying in (plan); if insurance could front its gain after that, it is not sent again
-      const stale = (x: Rec) => x.kind === "ref" && x.atSlot !== null && this.heard.slot - x.atSlot >= LeanLiquidator.LOST_SLOTS && (!x.uses || Object.values(x.uses).some((u) => u.includes("frontable")));
+      const stale = (x: Rec) => this.rules === "portfolio-v1" && x.kind === "ref" && x.atSlot !== null && this.heard.slot - x.atSlot >= LeanLiquidator.LOST_SLOTS && (!x.uses || Object.values(x.uses).some((u) => u.includes("frontable")));
       await Promise.all(due.filter((x) => isOpen(x) && !x.err && x.raw.length && !over(x, 0) && !stale(x)).map((x) => this.push(x)));
     }
     this.stats.inFlight = this.open().length;
@@ -770,6 +770,7 @@ export class LeanLiquidator {
         plan: `${short(e.portfolio)} collects the pending gain of ${gains.length} closed position(s) ($${U(sum)}) before its ${this.sym(e.market)} leg is judged` });
     }
     for (const [k, at] of this.collectAt) if (Math.abs(s.slot - at) >= COLLECT_AGAIN_SLOTS) this.collectAt.delete(k);
+    for (const [k, at] of this.settledAt) if (Math.abs(s.slot - at) >= SETTLE_AGAIN_SLOTS) this.settledAt.delete(k);
     // portfolio-v1: one transaction at a time changes the refreshed portfolio, so each is judged on what it will find: none while one is on its way, and of one tick those that hold together
     const v1 = this.rules === "portfolio-v1", cand = evals.filter((e) => !(v1 && busy.has(e.portfolio)) && !hold.has(e.portfolio) && !used.has(e.portfolio) && !flying.has(refKey(e)) && !this.asking.has(refKey(e)) && !this.blocked(refKey(e)));
     const tick: { planned: SettleRefresh[] } = { planned: planTick(cand, s.markets, { ...this.policy, maxLiquidationsPerTick: 0 }).refreshes }; let extra: SettleRefresh[] = [];
@@ -809,7 +810,6 @@ export class LeanLiquidator {
     const has = new Set(tick.planned.map((r) => `${r.eval.portfolio}:${r.eval.legIndex}`));
     // a loser may be able to pay only after other legs of it are refreshed: then those go first, in the same transaction (settle-path.ts). Asked is only whether it can pay, not whether it is
     // healthy afterwards or what liquidation says of it. Our own takeover portfolio pays what it owes like anybody else, unless a transaction of ours into it is open
-    for (const [k, at] of this.settledAt) if (Math.abs(s.slot - at) >= SETTLE_AGAIN_SLOTS) this.settledAt.delete(k);
     const owe = need.size ? cand.filter((e) => need.has(e.market) && e.pnl < 0n && !has.has(`${e.portfolio}:${e.legIndex}`) && !(this.policy.exclude.has(e.portfolio) && open(e.portfolio)) && !this.settledAt.has(`ref:${e.portfolio}:${e.legIndex}`))
       .map((e) => ({ e, first: settlePath(pfl.get(e.portfolio)!, e.legIndex, s.markets, cur)  })).sort((a, b) => Number(a.e.pnl > b.e.pnl) - Number(a.e.pnl < b.e.pnl)) : [];
     // each place goes to the market that has waited longest for one, there to the largest loss: with K markets in need each gets a place within ceil(K / SETTLE_MAX) ticks, whatever the others hold
@@ -835,12 +835,12 @@ export class LeanLiquidator {
   }
   /**
    * Count the ordinary refreshes of a tick in `left` and say what each does. They are sent as they always were, fronted or not, with two exceptions, which are asked again on the next tick: the second one of a
-   * portfolio when the first leaves it too little cash, and one that would change what a transaction counted in `base` finds (one still on its way, or a collect of this tick).
+   * portfolio when the first leaves it too little cash, and one that would change what a transaction counted in `base` finds (one still on its way, or a collect of this tick), or with which it would need more than the pool holds.
    */
   private ordinary(planned: readonly SettleRefresh[], base: Room, left: Room, pfl: ReadonlyMap<string, PflState>, cur: bigint): SettleRefresh[] {
     const now = new Map<string, PflState>(), out: SettleRefresh[] = [];
     for (const r of planned) {
-      const k = r.eval.portfolio, again = now.has(k), p = now.get(k) ?? clonePfl(pfl.get(k)!), t = left.step(p, [r.eval.legIndex], cur, true); if (t ? base.clash(t.uses) : again) continue;
+      const k = r.eval.portfolio, again = now.has(k), p = now.get(k) ?? clonePfl(pfl.get(k)!), t = left.step(p, [r.eval.legIndex], cur, true); if (t ? base.clash(t.uses) || base.shorts(t) : again) continue;
       now.set(k, p); out.push({ ...r, uses: t ? left.add(p, t) : { [r.eval.market]: [...ANY_USE] } });
     }
     return out;
