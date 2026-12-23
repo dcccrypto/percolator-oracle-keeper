@@ -21,7 +21,7 @@ const mk = (market: string): LoadedPolicy => loadPolicy({ market, feed: Keypair.
 const table = (addresses: PublicKey[], authority = Keypair.generate().publicKey, keyAt = Keypair.generate().publicKey) =>
   new AddressLookupTableAccount({ key: keyAt, state: { deactivationSlot: 2n ** 64n - 1n, lastExtendedSlot: 0, lastExtendedSlotStartIndex: 0, authority, addresses } });
 
-function rig(policies: LoadedPolicy[], all = policies, noMarket?: (feed: string) => boolean) {
+function rig(policies: LoadedPolicy[], all = policies) {
   const kp = Keypair.generate(), accounts = new Map<string, AccountInfo<Buffer>>(), reads: number[] = [], sent: Buffer[] = [], logs: string[] = [], now = { ms: T0 };
   accounts.set(SET.toBase58(), setAccount({ keys: [{ key: kp.publicKey }] }));
   for (const p of all) accounts.set(p.policy.feed, feedAccount({ policyHash: p.hash }));
@@ -34,7 +34,7 @@ function rig(policies: LoadedPolicy[], all = policies, noMarket?: (feed: string)
     async getSignatureStatuses(s) { return { value: s.map(() => null) }; },
   };
   const hub: Hub = { async fetch(ps) { return { obs: new Map(ps.map((p) => [p.market, [100, 100.2].map((price, i) => ({ kind: "fixed", id: `f${i}`, maxAgeSec: 10, price, time: Math.floor(now.ms / 1000) - 1 }))])), kinds: new Map() }; } };
-  const pusher = new PushFeedPusher({ conn, programId: PROG, set: SET, payer: kp, policies, hub, live: true, log: (l) => logs.push(l), now: () => now.ms, ...(noMarket ? { noMarket } : {}) });
+  const pusher = new PushFeedPusher({ conn, programId: PROG, set: SET, payer: kp, policies, hub, live: true, log: (l) => logs.push(l), now: () => now.ms });
   return { pusher, conn, kp, accounts, reads, sent, logs, now, state };
 }
 /** feeds named by one sent Post */
@@ -171,11 +171,11 @@ test("off by default; PFP_USER_FEEDS=1 needs the two program ids and allows an e
   assert.deepEqual(loadPolicyDir(empty, { allowEmpty: true }), []);
 });
 
-test("move limit: a Post is held within maxMovePerMinBps per minute of the on-chain price; no limit on a first or long-stale price; file policies are untouched", async () => {
+test("move limit: a Post is held within maxMovePerMinBps per minute of the on-chain price; no limit on a first price only; file policies are untouched", async () => {
   const limited = (): LoadedPolicy => loadPolicy({ ...mk("A").policy, maxMovePerMinBps: 1_000 });
   /** what is posted when the sources say ~100.1 and the feed holds `price`, published `age` slots ago */
-  const posted = async (lp: LoadedPolicy, price: bigint, age: bigint, slot = 5_000, noMarket?: (f: string) => boolean) => {
-    const r = rig([lp], [lp], noMarket); r.state.slot = slot;
+  const posted = async (lp: LoadedPolicy, price: bigint, age: bigint, slot = 5_000) => {
+    const r = rig([lp]); r.state.slot = slot;
     r.accounts.set(lp.policy.feed, feedAccount({ policyHash: lp.hash, price, publishSlot: BigInt(slot) - age }));
     await r.pusher.init(); const t = await r.pusher.tick();
     assert.equal(t.sent, 1);
@@ -189,12 +189,8 @@ test("move limit: a Post is held within maxMovePerMinBps per minute of the on-ch
   assert.equal((await posted(limited(), 50_000_000n, 15n)).price, 50_500_000n, "pro rata");
   assert.equal((await posted(limited(), 50_000_000n, 0n)).price, 50_000_000n);
   assert.equal((await posted(limited(), 50_000_000n, 1_500n)).price, 55_000_000n, "1,500 slots are still limited, and the time without a price is not saved up: 10 % in the first minute");
-  assert.equal((await posted(limited(), 10_000_000n, 1_501n)).price, 11_000_000n, "a long gap alone lifts nothing: a market may still be live on this feed");
-  assert.equal((await posted(limited(), 10_000_000n, 4_999n, 5_000, () => false)).price, 11_000_000n);
-  const free = limited(), asked: string[] = [], known = (f: string) => { asked.push(f); return true; };
-  assert.equal((await posted(free, 10_000_000n, 1_501n, 5_000, known)).price, 100_100_000n, "no market reads it: starts over");
-  assert.deepEqual([...new Set(asked)], [free.policy.feed]);
-  assert.equal((await posted(limited(), 10_000_000n, 1_500n, 5_000, known)).price, 11_000_000n, "not before the reset age");
+  assert.equal((await posted(limited(), 10_000_000n, 1_501n)).price, 11_000_000n, "a long gap lifts nothing");
+  assert.equal((await posted(limited(), 10_000_000n, 9_000_000n, 9_000_001)).price, 11_000_000n, "nor do forty days");
   assert.equal((await posted(limited(), 0n, 5_000n)).price, 100_100_000n, "never published");
   assert.equal((await posted(mk("A"), 50_000_000n, 0n)).price, 100_100_000n);
 });
@@ -221,16 +217,14 @@ test("move limit: never more than the limit from any price of the last minute, h
   assert.equal(limitMove(109_000n, feed(108_000n, 1_010n), 1_100n, 1_000, seen), 109_000n); // inside both: untouched
   assert.equal(limitMove(300_000n, feed(100_000n, 1_000n), 2_500n, 1_000), 110_000n); // ten minutes without a price are worth one minute, also with no reading remembered
 });
-test("move limit: the minute covers one reading from before it, and starts over only after a price past the reset age on a feed no market reads", () => {
-  const at = (seen: Seen[], price: bigint, slot: bigint, publishSlot = slot - 5n, noMarket = false) => remember(seen, { price, publishSlot }, slot, noMarket);
+test("move limit: the minute covers one reading from before it, and no gap clears it", () => {
+  const at = (seen: Seen[], price: bigint, slot: bigint, publishSlot = slot - 5n) => remember(seen, { price, publishSlot }, slot);
   let seen = at(at(at([], 1n, 1_000n), 2n, 1_100n), 3n, 1_200n);
   assert.deepEqual(seen.map((x) => x.price), [1n, 2n, 3n]); // 1_100 is only 100 slots old: 1_000 still covers the start of the minute
   seen = at(seen, 4n, 1_250n);
   assert.deepEqual(seen.map((x) => x.price), [2n, 3n, 4n]);
   assert.deepEqual(at(seen, 4n, 1_250n), seen); // the same slot twice: one reading
-  assert.deepEqual(at(seen, 4n, 3_000n, 1_499n, true), []); // 1,501 slots old, no market: the next price is a new start, not held to the old one
-  assert.equal(at(seen, 4n, 3_000n, 1_500n, true).length, 2);
-  assert.equal(at(seen, 4n, 3_000n, 1_499n).length, 2); // a market may read it: still held
+  assert.deepEqual(at(seen, 4n, 9_000_000n, 1_250n), [{ price: 4n, slot: 1_250n }, { price: 4n, slot: 9_000_000n }]);
   assert.deepEqual(at([], 0n, 1_000n), []); // no price yet
 });
 
@@ -247,7 +241,7 @@ test("move limit: a price of a few units still moves, one unit at a time, both w
   assert.equal(price, 10_000n);
 });
 
-test("one source held off for longer than the reset age, then a pump: the feed still moves 10 % in the first minute", async () => {
+test("one source held off for ten minutes, then a pump: the feed still moves 10 % in the first minute", async () => {
   const lp = loadPolicy({ ...mk("A").policy, maxMovePerMinBps: 1_000 }), r = rig([lp]); r.state.slot = 5_000;
   r.accounts.set(lp.policy.feed, feedAccount({ policyHash: lp.hash, price: 33_000_000n, publishSlot: 4_999n }));
   await r.pusher.init(); await r.pusher.tick(); const before = r.sent.length;

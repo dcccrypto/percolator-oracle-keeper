@@ -11,7 +11,7 @@ import { deriveRoot, ROOT_SIZE } from "./client.ts";
 import { policyHashOf } from "./policy.ts";
 import { PROG, SET, feedAccount } from "./testkit.ts";
 import { expandUserPolicy, memoText, SOL_MINT, type FeedEvent } from "./user-policy.ts";
-import { AWAKE_SEC, MARKET_CHECK_MS, MARKETS_PER_CHECK, PENDING_MAX, USER_FEEDS_MAX, UserFeeds, feedLogAddress, mergePolicies, type FeedConn } from "./user-feeds.ts";
+import { AWAKE_SEC, MARKET_CHECK_MS, MARKETS_PER_CHECK, MISSES_ALLOWED, PENDING_MAX, REWALK_SEC, USER_FEEDS_MAX, UserFeeds, feedLogAddress, mergePolicies, type FeedConn } from "./user-feeds.ts";
 
 const ADMIN = Keypair.generate().publicKey, ADAPTER = Keypair.generate().publicKey, CORE = Keypair.generate().publicKey;
 const T0 = 1_800_000_000;
@@ -49,11 +49,11 @@ class Chain implements FeedConn {
     return s ? { meta: { err: null }, transaction: { message: { staticAccountKeys: [...s, Keypair.generate().publicKey], header: { numRequiredSignatures: s.length } } } } : null;
   }
   async getMultipleAccountsInfo(keys: PublicKey[]) { this.hit("accounts", undefined, keys.length); assert.ok(keys.length <= 100); return keys.map((k) => this.accounts.get(k.toBase58()) ?? null); }
-  async getProgramAccounts(p: PublicKey, o: any) { this.hit("gpa", o); assert.equal(p.toBase58(), ADAPTER.toBase58()); return this.adapters; }
+  async getProgramAccounts(p: PublicKey, o: any) { this.hit("gpa", o); assert.equal(p.toBase58(), ADAPTER.toBase58()); return this.adapters.filter((a) => a.account.data.length === o.filters[0].dataSize); }
   /** an adapter for `feed` and its Core market */
-  market(feed: string, over: { status?: number; oracleAuth?: PublicKey; owner?: PublicKey; core?: PublicKey; at?: PublicKey } = {}) {
-    const adapter = Keypair.generate().publicKey, market = over.at ?? Keypair.generate().publicKey, a = Buffer.alloc(ADAPTER_CFG_SIZE), m = Buffer.alloc(MARKET_SIZE);
-    a.writeUInt32LE(MAGIC.ADAPTER, 0); (over.core ?? CORE).toBuffer().copy(a, AdapterOff.percProg); market.toBuffer().copy(a, AdapterOff.market); new PublicKey(feed).toBuffer().copy(a, AdapterOff.feedAccount);
+  market(feed: string, over: { status?: number; oracleAuth?: PublicKey; owner?: PublicKey; core?: PublicKey; at?: PublicKey; hybrid?: boolean; quote?: boolean } = {}) {
+    const adapter = Keypair.generate().publicKey, market = over.at ?? Keypair.generate().publicKey, a = Buffer.alloc(ADAPTER_CFG_SIZE + (over.hybrid ? 16 : 0)), m = Buffer.alloc(MARKET_SIZE);
+    a.writeUInt32LE(MAGIC.ADAPTER, 0); (over.core ?? CORE).toBuffer().copy(a, AdapterOff.percProg); market.toBuffer().copy(a, AdapterOff.market); Keypair.generate().publicKey.toBuffer().copy(a, AdapterOff.feedAccount); new PublicKey(feed).toBuffer().copy(a, over.quote ? AdapterOff.quoteFeed : AdapterOff.feedAccount);
     m.writeUInt32LE(MAGIC.MARKET, 0); m[MktOff.status] = over.status ?? 0; (over.oracleAuth ?? deriveOracleAuth(ADAPTER, adapter)[0]).toBuffer().copy(m, MktOff.oracleAuth);
     this.adapters.push({ pubkey: adapter, account: { data: a } });
     this.accounts.set(market.toBase58(), { data: m, owner: over.owner ?? CORE, lamports: 1, executable: false });
@@ -178,9 +178,8 @@ test("a market keeps a feed awake: Active, owned by Core, naming the adapter; a 
   await uf.poll();
   assert.deepEqual(feeds(uf), [used.f]); assert.ok(!feeds(uf).includes(idle.f));
   const gpa = chain.calls.filter((c) => c.method === "gpa");
-  assert.equal(gpa.length, 1);
-  assert.deepEqual(gpa[0]!.o.filters, [{ dataSize: 312 }]);
-  await uf.poll(); assert.equal(chain.calls.filter((c) => c.method === "gpa").length, 1, "once a minute");
+  assert.deepEqual(gpa.map((c) => c.o.filters), [[{ dataSize: 312 }], [{ dataSize: 328 }]]);
+  await uf.poll(); assert.equal(chain.calls.filter((c) => c.method === "gpa").length, 2, "once a minute");
   chain.down.add("gpa"); chain.down.add("sigs"); chain.down.add("accounts"); clock.sec += MARKET_CHECK_MS / 1000;
   await uf.poll(); assert.deepEqual(feeds(uf), [used.f]);
   const restarted = make(); await restarted.poll();
@@ -218,30 +217,40 @@ test("capacity: at most USER_FEEDS_MAX feeds are pushed; one a market uses stays
   assert.equal(uf.active()[0]!.policy.feed, used.f);
 });
 
-test("noMarket is true only when a recent check read every market that names the feed; one market is read once however many adapters name it; the rest wait their turn", async () => {
-  const { chain, uf, clock, make } = setup();
-  const used = chain.create(), idle = chain.create();
-  assert.equal(uf.noMarket(idle.f), false, "nothing checked yet");
-  chain.market(used.f); await uf.poll();
-  assert.equal(uf.noMarket(idle.f), true); assert.equal(uf.noMarket(used.f), false); assert.equal(uf.noMarket(key()), false, "unknown feed");
-  assert.equal(make().noMarket(idle.f), false, "a restart knows nothing until it has checked");
-  chain.down.add("gpa"); clock.sec += (3 * MARKET_CHECK_MS) / 1000; await uf.poll();
-  assert.equal(uf.noMarket(idle.f), false, "the last good check is too old");
-  chain.down.clear();
+test("one market is read once however many adapters name it, a check reads a bounded number, and every market gets its turn", async () => {
+  const { chain, uf, clock } = setup(), old = T0 - 2 * AWAKE_SEC, used = chain.create(ev(), old), idle = chain.create(ev(), old);
+  chain.market(used.f); await uf.poll(); assert.deepEqual(feeds(uf), [used.f]);
   // 3,000 stranger adapters on the used feed, all naming one genuine market
   const other = chain.adapters[0]!; for (let i = 0; i < 3_000; i++) chain.adapters.push({ pubkey: Keypair.generate().publicKey, account: other.account });
   chain.calls.length = 0; clock.sec += MARKET_CHECK_MS / 1000; await uf.poll();
   assert.deepEqual(chain.calls.filter((c) => c.method === "accounts").map((c) => c.n), [1]);
-  assert.ok(feeds(uf).includes(used.f)); assert.equal(uf.noMarket(used.f), false);
-  // more distinct markets than one check reads, none of them Active: the known live one is always read, the idle feed is unknown until all its markets were read
+  // more distinct markets than one check reads: the known live one is always read
   for (let i = 0; i < MARKETS_PER_CHECK + 500; i++) chain.market(idle.f, { status: 1 });
   chain.calls.length = 0; clock.sec += MARKET_CHECK_MS / 1000; await uf.poll();
   assert.equal(chain.calls.filter((c) => c.method === "accounts").reduce((n, c) => n + c.n!, 0), MARKETS_PER_CHECK);
-  assert.equal(uf.noMarket(idle.f), false); assert.ok(feeds(uf).includes(used.f));
+  assert.deepEqual(feeds(uf), [used.f]);
   const read = new Set<string>(), base = chain.getMultipleAccountsInfo.bind(chain);
   chain.getMultipleAccountsInfo = async (keys) => { keys.forEach((k) => read.add(k.toBase58())); return base(keys); };
   for (let i = 0; i < 2; i++) { clock.sec += MARKET_CHECK_MS / 1000; await uf.poll(); }
   assert.equal(read.size, MARKETS_PER_CHECK + 501, "two checks later every market had its turn");
+});
+
+test("a live market keeps its feed awake in every shape the adapter allows: hybrid layout, quote leg, both", async () => {
+  const { chain, uf } = setup(), old = T0 - 2 * AWAKE_SEC;
+  const es = [{ hybrid: true }, { quote: true }, { hybrid: true, quote: true }].map((over) => { const e = chain.create(ev(), old); chain.market(e.f, over); return e.f; });
+  await uf.poll(); assert.deepEqual(feeds(uf), es.sort());
+});
+
+test("an answer that leaves the market out (no adapters, or no market account) does not put a feed to sleep; ten in a row do; one good answer starts the count again", async () => {
+  const { chain, uf, clock, make } = setup(), e = chain.create(ev(), T0 - 2 * AWAKE_SEC); chain.market(e.f);
+  const check = async (u = uf) => { clock.sec += MARKET_CHECK_MS / 1000; await u.poll(); return feeds(u); };
+  await uf.poll(); assert.deepEqual(feeds(uf), [e.f]);
+  const all = chain.adapters, market = [...chain.accounts].at(-1)!;
+  chain.adapters = []; for (let i = 0; i < MISSES_ALLOWED; i++) assert.deepEqual(await check(), [e.f]);
+  chain.adapters = all; assert.deepEqual(await check(), [e.f]);
+  chain.accounts.delete(market[0]); for (let i = 0; i < MISSES_ALLOWED; i++) assert.deepEqual(await check(), [e.f]);
+  assert.deepEqual(await check(make()), [e.f], "a restart does not cut it short");
+  assert.deepEqual(await check(), []);
 });
 
 test("a wake counts only when the admin SIGNED it: named as a plain account in a stranger's transaction it does nothing", async () => {
@@ -273,6 +282,19 @@ test("after a restart a used feed stays awake while its live market waits behind
   chain.market(e.f, { at: ks.at(-1)! }); await uf.poll(); assert.deepEqual(feeds(uf), [e.f]);
   for (const at of ks.slice(0, -1)) chain.market(e.f, { at, status: 1 });
   const again = make(); clock.sec += MARKET_CHECK_MS / 1000; await again.poll();
-  assert.deepEqual(feeds(again), [e.f], "not read is not the same as not used"); assert.equal(again.noMarket(e.f), false);
+  assert.deepEqual(feeds(again), [e.f], "not read is not the same as not used");
   clock.sec += MARKET_CHECK_MS / 1000; await again.poll(); assert.deepEqual(feeds(again), [e.f]);
+});
+
+test("a feed that may have been missed is looked for again: after a restart in between, and after an empty page in the middle of the log", async () => {
+  { const { chain, uf, clock, make } = setup(), e = ev();
+    chain.send(memoText(e)); await uf.poll();
+    for (let i = 0; i < PENDING_MAX + 200; i++) chain.send(memoText(ev()));
+    await uf.poll(); chain.accounts.set(e.f, feedFor(e)); // pushed out, and the process stops before the log is read again
+    const again = make(); clock.sec += REWALK_SEC; await again.poll(); await again.poll(); assert.deepEqual(feeds(again), [e.f]); }
+  { const { chain, uf, clock } = setup(), e = chain.create(); for (let i = 0; i < 1_500; i++) chain.send("x");
+    const real = chain.getSignaturesForAddress.bind(chain); let lost = true;
+    chain.getSignaturesForAddress = async (a, o) => { if (o.before && lost) { lost = false; return []; } return real(a, o); };
+    await uf.poll(); assert.deepEqual(feeds(uf), []);
+    clock.sec += REWALK_SEC; await uf.poll(); assert.deepEqual(feeds(uf), [e.f]); }
 });

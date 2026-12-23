@@ -8,7 +8,6 @@
  */
 import { MAX_PRICE } from "./client.ts";
 import type { Policy } from "./policy.ts";
-import { MOVE_LIMIT_RESET_SLOTS } from "./user-policy.ts";
 
 export interface Obs {
   kind: string; id: string; maxAgeSec: number;
@@ -85,11 +84,11 @@ export const SLOTS_PER_MIN = 150n;
 /** an on-chain price this pusher read, and the slot it read it at */
 export interface Seen { price: bigint; slot: bigint }
 /**
- * Add one reading of the feed; keeps the last minute plus one reading from before it (so the minute is covered end to end). Cleared when limitMove starts over.
+ * Add one reading of the feed; keeps the last minute plus one reading from before it (so the minute is covered end to end).
  * In memory only: after a restart the pro-rata rule alone holds until a minute has been seen.
  */
-export function remember(seen: readonly Seen[], feed: { price: bigint; publishSlot: bigint }, slot: bigint, noMarket = false): Seen[] {
-  if (feed.price <= 0n || (noMarket && slot > feed.publishSlot + BigInt(MOVE_LIMIT_RESET_SLOTS))) return [];
+export function remember(seen: readonly Seen[], feed: { price: bigint; publishSlot: bigint }, slot: bigint): Seen[] {
+  if (feed.price <= 0n) return [];
   const all = [...seen.filter((x) => x.slot < slot), { price: feed.price, slot }];
   while (all.length > 1 && slot - all[1]!.slot >= SLOTS_PER_MIN) all.shift();
   return all;
@@ -100,13 +99,13 @@ export function remember(seen: readonly Seen[], feed: { price: bigint; publishSl
  *    aggregation: pushers a few seconds apart would otherwise reset each other's clock on every Post. Alone it counts the same seconds twice (up to 16 % in a minute, simulated);
  *  - the minute: within maxMovePerMinBps of EVERY on-chain price seen in the last minute.
  * Time without a price is not saved up: after any gap the first step is one minute's worth and the feed walks on from there. Anyone who holds one source away from the
- * others can make a gap, and a market can still be live after it (Core's clock is its last crank, not the feed's last post), so a gap alone never lifts the limit.
+ * others can make a gap, and a market can still be live after it (Core's clock is its last crank, not the feed's last post), so nothing lifts the limit:
+ * the one price without it is the first the feed ever has.
  * One unit (an atom of price) is always allowed, or a price of a few units would round to no room at all and stay there for good.
- * No limit when there is no on-chain price yet, or when it is older than MOVE_LIMIT_RESET_SLOTS and `noMarket`: the caller knows that no market reads the feed.
  */
-export function limitMove(price: bigint, last: { price: bigint; publishSlot: bigint }, nowSlot: bigint, maxMovePerMinBps: number, seen: readonly Seen[] = [], noMarket = false): bigint {
+export function limitMove(price: bigint, last: { price: bigint; publishSlot: bigint }, nowSlot: bigint, maxMovePerMinBps: number, seen: readonly Seen[] = []): bigint {
   const age = nowSlot > last.publishSlot ? nowSlot - last.publishSlot : 0n;
-  if (last.price <= 0n || (noMarket && age > BigInt(MOVE_LIMIT_RESET_SLOTS))) return price;
+  if (last.price <= 0n) return price;
   const bps = BigInt(maxMovePerMinBps), atLeastOne = (x: bigint) => (x > 0n ? x : 1n);
   const room = age === 0n ? 0n : atLeastOne((last.price * bps * (age < SLOTS_PER_MIN ? age : SLOTS_PER_MIN)) / (10_000n * SLOTS_PER_MIN));
   let hi = last.price + room, lo = last.price - room;

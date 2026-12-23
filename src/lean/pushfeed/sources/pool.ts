@@ -10,6 +10,7 @@
 import { PublicKey, type AccountInfo, type Commitment } from "@solana/web3.js";
 import type { DexName, PoolLeg } from "../policy.ts";
 import type { Fetcher, RawQuote } from "./types.ts";
+import { FREE_DEVNET_LIMITS } from "../../rpc-pacer.ts";
 
 export const CPMM_PROGRAM = "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C";
 export const WHIRLPOOL_PROGRAM = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
@@ -238,14 +239,15 @@ export class PoolReader {
   /** the quote-side reserve read in the latest round (whole quote tokens), undefined when its vaults were not read */
   quoteReserve(l: PoolLeg): number | undefined { return this.quoteSide.get(legKey(l)); }
 
-  /** Time-weighted average over [last - twapSec, last] where `last` is the newest sample: each read holds until the next. Needs >= half the window covered. */
+  /** Time-weighted average over [last - twapSec, last] where `last` is the newest sample: each read holds until the next, but no longer than twapSec:
+   * after a hole (a sleeping feed, an RPC outage) the last price from before it says nothing. Needs >= half the window covered. */
   twap(l: PoolLeg, twapSec: number): { price: number; timeSec: number; coverageSec: number } | Error {
     const arr = this.samples.get(legKey(l));
     if (!arr?.length) return new Error("no pool samples");
     const last = arr[arr.length - 1]!.tMs, from = last - twapSec * 1000;
     let acc = 0, w = 0;
     for (let i = 0; i < arr.length - 1; i++) {
-      const a = Math.max(arr[i]!.tMs, from), b = arr[i + 1]!.tMs;
+      const a = Math.max(arr[i]!.tMs, from), b = Math.min(arr[i + 1]!.tMs, arr[i]!.tMs + twapSec * 1000);
       if (b <= from) continue;
       acc += arr[i]!.price * (b - a); w += b - a;
     }
@@ -253,6 +255,10 @@ export class PoolReader {
     return { price: acc / w, timeSec: Math.floor(last / 1000), coverageSec: w / 1000 };
   }
 }
+
+/** the reader the service runs: at most `share` of what the free RPC allows (the pacer would otherwise queue the rest behind the tick) */
+export const budgetedPoolReader = (conn: PoolConn, share: number, nowMs?: () => number): PoolReader =>
+  new PoolReader(conn, nowMs, undefined, Math.max(1, Math.floor(FREE_DEVNET_LIMITS.getMultipleAccounts! * share)));
 
 export const poolSource: Fetcher<"pool"> = async (reqs, ctx) => {
   const out = new Map<string, RawQuote | Error>();

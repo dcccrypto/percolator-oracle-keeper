@@ -31,7 +31,6 @@ export interface PusherOpts {
   tickMs?: number; tickPhaseMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
   healthFile?: string; archiveDir?: string; lut?: AddressLookupTableAccount | null;
   lowBalanceLamports?: number; balanceEveryMs?: number; landWaitMs?: number; maxEntries?: number; logRepeatMs?: number;
-  /** true only when it is known that no market reads this feed: its move limit may start over after a long gap. Unset = never known */ noMarket?: (feed: string) => boolean;
 }
 export interface BatchResult { markets: string[]; entries: number; bytes: number; mode: TxMode; digest: string; dataHex: string; sig?: string; slot?: number }
 export interface TickResult { skipped: Record<string, string>; notDue: string[]; batches: BatchResult[]; sent: number; error?: string }
@@ -182,7 +181,7 @@ export class PushFeedPusher {
       m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;
       mineBy.set(lp.policy.market, mine);
       onchain.set(lp.policy.market, { price: f.price, publishSlot: f.publishSlot });
-      if (lp.policy.maxMovePerMinBps !== undefined) this.seen.set(lp.policy.feed, remember(this.seen.get(lp.policy.feed) ?? [], f, BigInt(context.slot), this.o.noMarket?.(lp.policy.feed)));
+      if (lp.policy.maxMovePerMinBps !== undefined) this.seen.set(lp.policy.feed, remember(this.seen.get(lp.policy.feed) ?? [], f, BigInt(context.slot)));
       if (mine.gen === keyEnt.gen && mine.pubTime > 0n) stored.set(lp.policy.market, mine.pubTime);
       m.servable = true; servable.push(lp);
     });
@@ -208,7 +207,7 @@ export class PushFeedPusher {
         if (!v.ok) { this.skip(p.market, v.reason, v.detail, res); continue; }
         let { price, conf } = v;
         if (p.maxMovePerMinBps !== undefined) {
-          price = limitMove(v.price, onchain.get(p.market)!, BigInt(context.slot), p.maxMovePerMinBps, this.seen.get(p.feed), this.o.noMarket?.(p.feed));
+          price = limitMove(v.price, onchain.get(p.market)!, BigInt(context.slot), p.maxMovePerMinBps, this.seen.get(p.feed));
           if (price !== v.price) {
             const cap = (set.params.confCapBps * price) / 10_000n; if (conf > cap) conf = cap; // the program would skip a wider conf
             this.logOnce(`alert:move:${p.market}`, pfp("ALERT", { kind: "move_limited", market: p.market }));

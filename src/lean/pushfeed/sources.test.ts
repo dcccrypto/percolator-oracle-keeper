@@ -107,6 +107,20 @@ test("TWAP weights by time held and ignores samples older than the window (unit 
   const later = r.twap(solUsdc, 20); assert.ok(!(later instanceof Error)); assert.ok(Math.abs(later.price / 100 - 1) < 1e-6);
 });
 
+test("TWAP after a hole in the reads: the price from before it does not fill the window, however recent the new read is", async () => {
+  let t = 0, price = 1_000;
+  const conn: PoolConn = { async getMultipleAccountsInfo(keys) { return keys.map(() => { const d = Buffer.from(buf("orca_sol_usdc"));
+    const s = BigInt(Math.round(Math.sqrt(price / 1e3) * 2 ** 64)); d.writeBigUInt64LE(s & ((1n << 64n) - 1n), 65); d.writeBigUInt64LE(s >> 64n, 73); return { data: d, owner: new PublicKey(WHIRLPOOL_PROGRAM), lamports: 1, executable: false }; }); } };
+  const r = new PoolReader(conn, () => t), read = async (ms: number, p: number) => { t = ms; price = p; await r.sample([solUsdc]); return r.twap(solUsdc, 20); };
+  for (let s = 0; s <= 20_000; s += 5_000) await read(s, 1_000);
+  const woken = 3_600_000;
+  assert.match(String(await read(woken, 2_000)), /window 0\.0s of 20s/);
+  assert.match(String(await read(woken + 5_000, 2_000)), /window 5\.0s of 20s/);
+  const ok = await read(woken + 10_000, 2_000); assert.ok(!(ok instanceof Error)); assert.ok(Math.abs(ok.price / 2_000 - 1) < 1e-6, "only what was read since");
+  // a round now and then (up to 30 s apart at a window of 20) still gives a price
+  assert.ok(!((await read(woken + 40_000, 2_000)) instanceof Error)); assert.ok((await read(woken + 71_000, 2_000)) instanceof Error);
+});
+
 const ctxWith = (fetchFn: typeof fetch, extra: Partial<SourceCtx> = {}): SourceCtx => ({
   fetchFn, nowMs: () => 1_800_000_000_000, timeoutMs: 1000, hermes: { url: "https://h.example", key: "HERMESSECRET123" }, jupiter: { url: "https://j.example" }, coingecko: { url: "https://c.example", plan: "demo" }, allowFixed: true, ...extra,
 });

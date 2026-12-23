@@ -7,7 +7,7 @@ import { Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
 import { jcs, loadPolicy, policyHashOf, validatePolicy, type PoolLeg } from "./policy.ts";
 import { expandUserPolicy, memoText, SOL_USD_LEG, USDC_MINT, type FeedEvent } from "./user-policy.ts";
 import { SourceHub, LIQUIDITY_FLOOR_USD } from "./sources/index.ts";
-import { PoolReader, poolSource, poolSpot, legKey, DEXES, PUMPSWAP_GLOBAL, PUMPSWAP_PROGRAM, WHIRLPOOL_PROGRAM, decodeTokenAccount, type PoolConn } from "./sources/pool.ts";
+import { budgetedPoolReader, PoolReader, poolSource, poolSpot, legKey, DEXES, PUMPSWAP_GLOBAL, PUMPSWAP_PROGRAM, WHIRLPOOL_PROGRAM, decodeTokenAccount, type PoolConn } from "./sources/pool.ts";
 
 type Raw = { address: string; owner: string; data: string };
 interface Fx { leg: PoolLeg; account: Raw; vaultA: Raw; vaultB: Raw; jupiterUsd: number }
@@ -221,4 +221,33 @@ test("policy.token.mint must also be the mint the Jupiter source prices", () => 
   const p = structuredClone(expandUserPolicy(userEvent(fx("v4_wif_sol")))) as any;
   p.sources.find((s: any) => s.kind === "jupiter-v3").mint = USDC_MINT;
   assert.throws(() => validatePolicy(p), /differs from a source's mint/);
+});
+
+test("on a small budget the quote prices many feeds share are read first, every round", async () => {
+  const f = fx("v4_wif_sol"), m = chain(); let now = 1_800_000_000_000; const read = new Set<string>();
+  const quote = (loadPolicy(expandUserPolicy(userEvent(f))).policy.sources[0] as any).quote, legs = Array.from({ length: 150 }, () => ({ ...f.leg, pool: Keypair.generate().publicKey.toBase58() }));
+  const base = connOf(m), conn: PoolConn = { getMultipleAccountsInfo(k, c) { k.forEach((x) => read.add(x.toBase58())); return base.getMultipleAccountsInfo(k, c); } };
+  const reader = new PoolReader(conn, () => now, undefined, 3);
+  for (let i = 0; i < 6; i++) { read.clear(); await reader.sample([...legs, quote], new Set(), new Set([legKey(quote)])); now += 20_000; assert.ok(read.has(quote.pool), `round ${i}`); }
+});
+
+test("PumpSwap: when the call with the global config fails, the pool is unread (the last reading stands), not in error", async () => {
+  const name = Object.keys(JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "__fixtures__", "pools-user.json"), "utf8"))).find((k) => fx(k)?.leg?.dex === "pumpswap")!;
+  const f = fx(name), m = chain(); let now = 1_800_000_000_000, broken = false;
+  // enough other pools that the global config rides in another call than the pool itself
+  const others = Array.from({ length: 120 }, () => ({ ...fx("clmm_trump_usdc").leg, pool: Keypair.generate().publicKey.toBase58() }));
+  const base = connOf(m), conn: PoolConn = { async getMultipleAccountsInfo(k, c) { if (broken && !k.some((x) => x.toBase58() === f.leg.pool)) throw new Error("502"); return base.getMultipleAccountsInfo(k, c); } };
+  const reader = new PoolReader(conn, () => now);
+  await reader.sample([f.leg, ...others]); assert.equal((await reader.sample([f.leg, ...others])).get(legKey(f.leg)), null);
+  broken = true; now += 5_000;
+  assert.match(String((await reader.sample([f.leg, ...others])).get(legKey(f.leg))), /pool not read this round/);
+});
+
+test("the service's pool reader is held to its share of the free limit (0.3 = 15 calls per 10 s), and the service uses that one", async () => {
+  const f = fx("clmm_trump_usdc"), calls: number[] = []; let now = 1_800_000_000_000;
+  const conn: PoolConn = { async getMultipleAccountsInfo(k) { calls.push(now); return k.map(() => null); } }, reader = budgetedPoolReader(conn, 0.3, () => now);
+  const legs = Array.from({ length: 3_000 }, () => ({ ...f.leg, pool: Keypair.generate().publicKey.toBase58() }));
+  await reader.sample(legs); assert.equal(calls.length, 14); assert.equal(reader.resting, true); now += 9_300; assert.equal(reader.resting, true); now += 100; assert.equal(reader.resting, false);
+  const entry = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "lean-pushfeed-pusher.ts"), "utf8");
+  assert.match(entry, /budgetedPoolReader\(makeConnectionFactory\(.*\), cfg\.rpcShare\)/); assert.doesNotMatch(entry, /new PoolReader/);
 });
