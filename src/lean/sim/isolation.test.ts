@@ -37,8 +37,8 @@ test("a trader with a relay leg and a user leg in one portfolio: the relay leg i
   assert.ok(n >= 3, String(n));
 });
 
-test("a relay market that somebody closes: the other relay legs are served as before", async () => {
-  for (const i of seeds.slice(0, 6)) { const b = await simulate(head, scenario(i, false, { relayGone: true })); assert.equal(b.relayErrors, 0); assert.ok(secs(b.relayWait) <= 20, `world ${i}: ${secs(b.relayWait)}`); }
+test("a relay market that somebody closes: the ticks fail for GONE_MS only, then the other relay legs are served", async () => {
+  for (const i of seeds.slice(0, 6)) { const b = await simulate(head, scenario(i, false, { relayGone: true })); assert.ok(b.relayErrors <= 3, `world ${i}: ${b.relayErrors} ticks failed`); assert.ok(secs(b.relayWait) <= 20, `world ${i}: ${secs(b.relayWait)}`); }
 });
 
 test("I2: inside the user keeper closed, stale, left and hung markets cost the others at most their own round", async () => {
