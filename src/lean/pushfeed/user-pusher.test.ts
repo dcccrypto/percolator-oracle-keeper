@@ -25,10 +25,10 @@ function rig(policies: LoadedPolicy[], all = policies) {
   const kp = Keypair.generate(), accounts = new Map<string, AccountInfo<Buffer>>(), reads: number[] = [], sent: Buffer[] = [], logs: string[] = [], now = { ms: T0 };
   accounts.set(SET.toBase58(), setAccount({ keys: [{ key: kp.publicKey }] }));
   for (const p of all) accounts.set(p.policy.feed, feedAccount({ policyHash: p.hash }));
-  const state = { inFlight: 0, peak: 0, gate: null as Promise<void> | null, slot: 1000, behind: 0 };
+  const state = { inFlight: 0, peak: 0, gate: null as Promise<void> | null, slot: 1000, behind: 0, onlyFirst: false };
   const asked: [string, bigint, bigint][] = [], history = { answer: async (): Promise<bigint | undefined> => undefined };
   const conn: PusherConn = {
-    async getMultipleAccountsInfoAndContext(keys) { reads.push(keys.length); assert.ok(keys.length <= 100); await state.gate; return { context: { slot: state.slot - state.behind }, value: keys.map((k) => accounts.get(k.toBase58()) ?? null) }; },
+    async getMultipleAccountsInfoAndContext(keys) { reads.push(keys.length); assert.ok(keys.length <= 100); await state.gate; return { context: { slot: state.slot - (state.onlyFirst && !keys.some((k) => k.equals(SET)) ? 0 : state.behind) }, value: keys.map((k) => accounts.get(k.toBase58()) ?? null) }; },
     async getBalance() { return 2e9; },
     async getLatestBlockhash() { return { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 9, slot: state.slot }; },
     async sendRawTransaction(raw) { state.peak = Math.max(state.peak, ++state.inFlight); await new Promise((r) => setTimeout(r, 5)); state.inFlight--; sent.push(Buffer.from(raw)); return `sig${sent.length}`.padEnd(88, "x"); },
@@ -308,6 +308,7 @@ test("after a pause fewer than k keys never set the price: H1 of round 4", () =>
   assert.equal(readFeed(older, paused(posts), now, SETOF).skip, "no_base", "a reading from before the last aggregation is not its price");
   for (const x of [1n, bad, 994_000n, 100_000_000n]) assert.equal(priceBeforePause(paused([[P, S - 100n], [x, S], [P, S + 5n]]), [], SETOF), undefined, `${x}: one key and an old post`);
   assert.equal(priceBeforePause(paused([[P, S - 5n], [bad, S], [P + 1_000n, S - 9n]]), [], SETOF)!.price, P, "two that agree at the last aggregation");
+  assert.equal(priceBeforePause(paused([[P, S - 5n], [P, S], [bad, S + 300n]]), [], SETOF)?.price, P, "a post made during the pause neither counts nor makes the others too old");
   const removed = { params: PARAMS, keys: KEYS.map((k, i) => (i === 1 ? { ...k, live: false } : k)) };
   assert.equal(priceBeforePause(paused([[P, S - 5n], [P, S], [bad, S + 5n]]), [], removed), undefined, "a removed key does not count");
 });
@@ -356,6 +357,7 @@ test("a read of an older state never wipes the memory: H2 of round 4", async () 
   const f = (price: bigint, agg: bigint) => ({ price, publishSlot: agg - 5n, lastAggSlot: agg, aggCount: 9n, posts: [] });
   let seen: Seen[] = []; for (const [p, s] of [[1_500_000n, 5_000n], [1_550_000n, 5_050n], [1_600_000n, 5_100n]] as const) seen = readFeed(seen, f(p, s - 2n), s, SETOF).seen;
   assert.equal(readFeed(seen, f(1_400_000n, 4_348n), 4_350n, SETOF).skip, undefined, "750 slots behind: a lagging node, kept in its place");
+  assert.deepEqual(readFeed(seen, f(1_510_000n, 5_038n), 5_150n, SETOF).seen.map((x) => [x.price, x.slot]), [[1_500_000n, 5_000n], [1_550_000n, 5_050n], [1_510_000n, 5_090n], [1_600_000n, 5_100n]], "a state 60 slots older was read 60 slots late");
   for (const back of [751n, 1_000n, 2_200n, 5_000n]) { const r = readFeed(seen, f(1_000_000n, 5_098n - back), 5_100n - back, SETOF); assert.deepEqual(r, { seen, skip: "old_read" }, `${back}`); }
   assert.equal(readFeed(seen, f(1_000_000n, 4_000n), 5_110n, SETOF).skip, "old_read", "also when the answer names a new slot");
   assert.equal(readFeed(seen, paused([[1_000_000n, 4_000n], [1_000_000n, 4_000n]], 4_000n), 4_010n, SETOF).skip, "old_read", "an old pause");
@@ -365,7 +367,8 @@ test("a read of an older state never wipes the memory: H2 of round 4", async () 
   const lp = loadPolicy({ ...mk("A").policy, maxMovePerMinBps: 1_000 }), r = rig([lp]), put = (price: bigint, agg: bigint) => { const a = feedAccount({ policyHash: lp.hash, price, publishSlot: agg }); a.data.writeBigUInt64LE(agg, 104); a.data.writeBigUInt64LE(9n, 112); r.accounts.set(lp.policy.feed, a); };
   r.state.slot = 5_000; put(66_000_000n, 4_999n); await r.pusher.init(); await r.pusher.tick(); const n = r.sent.length;
   r.state.slot = 5_026; r.now.ms += 10_400; put(33_000_000n, 4_000n); r.state.behind = 1_026; const t = await r.pusher.tick(); assert.equal(t.skipped.A, "old_read"); assert.equal(r.sent.length, n);
-  r.state.behind = 0; r.state.slot = 5_052; r.now.ms += 10_400; put(66_000_000n, 5_040n); await r.pusher.tick(); assert.ok(priceOf(r.sent.at(-1)!) >= 66_000_000n);
+  r.state.behind = 0; r.now.ms += 60_000; r.state.slot = 5_176; const u = await r.pusher.tick(); assert.equal(u.skipped.A, "old_read", "also when the node says the answer is new"); assert.equal(r.sent.length, n);
+  r.state.slot = 5_202; r.now.ms += 10_400; put(66_000_000n, 5_190n); await r.pusher.tick(); assert.ok(priceOf(r.sent.at(-1)!) >= 66_000_000n);
 });
 test("a pusher that has just started refuses a read more than a minute behind its blockhash; a file policy without a limit is posted as before", async () => {
   const lp = loadPolicy({ ...mk("A").policy, maxMovePerMinBps: 1_000 }), free = mk("B"), r = rig([lp, free]); r.state.slot = 5_000;
@@ -375,6 +378,10 @@ test("a pusher that has just started refuses a read more than a minute behind it
   r.state.behind = 0; r.now.ms += 11_000; r.state.slot = 5_028; r.accounts.set(lp.policy.feed, feedAccount({ policyHash: lp.hash, price: 99_000_000n, publishSlot: 5_010n })); const sent = r.sent.length; await r.pusher.tick();
   assert.equal(priceOf(r.sent[sent]!), 100_100_000n);
   const r2 = rig([lp]); r2.state.slot = 5_000; r2.state.behind = 150; r2.accounts.set(lp.policy.feed, feedAccount({ policyHash: lp.hash, price: 33_000_000n, publishSlot: 4_800n })); await r2.pusher.init(); await r2.pusher.tick(); assert.equal(r2.sent.length, 1, "150 slots: still used");
+  // a read in two parts is as old as its oldest part
+  const many = Array.from({ length: 120 }, (_, i) => loadPolicy({ ...mk(`M${i}`).policy, maxMovePerMinBps: 1_000 })), r3 = rig(many); r3.state.slot = 5_000; r3.state.behind = 151; r3.state.onlyFirst = true;
+  for (const m of many) r3.accounts.set(m.policy.feed, feedAccount({ policyHash: m.hash, price: 33_000_000n, publishSlot: 4_800n }));
+  await r3.pusher.init(); const t3 = await r3.pusher.tick(); assert.equal(Object.values(t3.skipped).filter((x) => x === "old_read").length, 120); assert.equal(r3.sent.length, 0);
 });
 test("move limit: when others moved the feed further than the limit within the minute, this pusher holds the price where it is", () => {
   const seen = [at(100_000n, 1_000n), at(130_000n, 1_100n)];

@@ -307,10 +307,12 @@ test("a feed that may have been missed is looked for again: after a restart in b
     clock.sec += REWALK_SEC; await uf.poll(); assert.deepEqual(feeds(uf), [e.f]); }
 });
 
-test("a feed that junk pushed out of the waiting list is looked for ten minutes later, not at the next hourly reading", async () => {
-  const { chain, uf, clock } = setup(); chain.create(); await uf.poll(); clock.sec += REWALK_SEC; await uf.poll(); // the next reading of the whole log is an hour away now
-  const e = ev(); chain.send(memoText(e)); await uf.poll(); for (let i = 0; i < PENDING_MAX + 200; i++) chain.send(memoText(ev())); await uf.poll(); chain.accounts.set(e.f, feedFor(e));
-  clock.sec += REWALK_SEC; await uf.poll(); await uf.poll(); assert.ok(feeds(uf).includes(e.f));
+test("a feed that junk pushed out of the waiting list is looked for ten minutes later, not at the next hourly reading, restart or not", async () => {
+  for (const restart of [false, true]) {
+    const { chain, uf, clock, make } = setup(); chain.create(); await uf.poll(); clock.sec += REWALK_SEC; await uf.poll(); // the next reading of the whole log is an hour away now
+    const e = ev(); chain.send(memoText(e)); await uf.poll(); for (let i = 0; i < PENDING_MAX + 200; i++) chain.send(memoText(ev())); await uf.poll(); chain.accounts.set(e.f, feedFor(e));
+    const u = restart ? make() : uf; clock.sec += REWALK_SEC; await u.poll(); await u.poll(); assert.ok(feeds(u).includes(e.f), restart ? "with a restart in between" : "no restart");
+  }
 });
 
 test("a restart does not put off the next reading of the whole log: not the one after ten minutes, not the hourly one, not one asked for by junk", async () => {
