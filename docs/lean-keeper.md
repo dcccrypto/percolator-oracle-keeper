@@ -106,7 +106,7 @@ A tick never waits for a transaction. It asks for the fate of everything it has 
 in parallel, and returns. The next tick comes after `LEAN_POLL_MS`, or after one confirm-poll interval while a liquidation is open or queued.
 
 The only memory of its own actions is one record per signed transaction; the same list is the restart journal (`LEAN_INFLIGHT_FILE`). A read may be old, so the plan
-corrects it for what it cannot show yet. The rules compare slots; none is a timer:
+corrects it for what it cannot show yet. The rules compare slots; the only timer is the 3 s before a turn in rule 3:
 
 1. A victim is left alone while a transaction of ours on it is open, or landed in a slot the read has not reached.
 2. A takeover portfolio is shown with our own credits added for every transaction its read has not reached.
