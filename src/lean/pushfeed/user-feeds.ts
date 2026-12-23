@@ -64,6 +64,7 @@ export class UserFeeds {
   private live = new Set<string>(); // markets found Active in the last check: read first in the next one
   private surveyed = new Map<string, number>(); // feed -> when every market that names it was last read (ms)
   private nextMarket = 0;
+  private auths = new Map<string, PublicKey>(); // adapter -> its oracle PDA: finding one costs ~0.4 ms, and strangers can make adapters
   private rewalk = false; private rewalkedAt = -Infinity;
   private marketAtMs = -Infinity;
   private dirty = false;
@@ -206,6 +207,12 @@ export class UserFeeds {
     }
   }
 
+  private authOf(adapter: PublicKey): PublicKey {
+    const k = adapter.toBase58(); let a = this.auths.get(k);
+    if (!a) this.auths.set(k, a = deriveOracleAuth(this.o.adapterProgram, adapter)[0]);
+    return a;
+  }
+
   /**
    * Feeds that an Active Core market reads: adapter configs of known feeds, then their markets (the market must name the adapter's PDA as its oracle). A market is read once
    * however many adapters name it, and at most MARKETS_PER_CHECK in one check; a feed with a market still unread keeps its last answer.
@@ -220,6 +227,10 @@ export class UserFeeds {
       const feed = key(d, AdapterOff.feedAccount).toBase58();
       return this.accepted.has(feed) ? [{ adapter: pubkey, feed, market: key(d, AdapterOff.market) }] : [];
     });
+    // a few hundred new adapters at a time, so a flood of them never holds up a tick
+    let fresh = 0; const known = new Set(bound.map((b) => b.adapter.toBase58()));
+    for (const k of [...this.auths.keys()]) if (!known.has(k)) this.auths.delete(k);
+    for (const b of bound) if (!this.auths.has(b.adapter.toBase58())) { this.authOf(b.adapter); if (++fresh % 200 === 0) await new Promise((res) => setImmediate(res)); }
     const byMarket = new Map<string, typeof bound>();
     for (const b of bound) { const k = b.market.toBase58(), l = byMarket.get(k); if (l) l.push(b); else byMarket.set(k, [b]); }
     const rest = [...byMarket.keys()].filter((k) => !this.live.has(k)).sort(), from = rest.length ? this.nextMarket % rest.length : 0;
@@ -233,7 +244,7 @@ export class UserFeeds {
         if (!info || !info.owner.equals(coreProgram)) return;
         try {
           const m = parseMarket(Buffer.from(info.data)); if (m.status !== STATUS.ACTIVE) return;
-          for (const b of byMarket.get(k)!) if (m.oracleAuth.equals(deriveOracleAuth(adapterProgram, b.adapter)[0])) { used.add(b.feed); live.add(k); }
+          for (const b of byMarket.get(k)!) if (m.oracleAuth.equals(this.authOf(b.adapter))) { used.add(b.feed); live.add(k); }
         } catch { /* not a market */ }
       });
     }
