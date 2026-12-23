@@ -5,6 +5,9 @@
  *
  * RPC rules (as the real one): a read, a simulation and a preflight are answered from the node's own bank; when the request carries a minContextSlot above that bank the
  * answer is -32016, always. A status lookup answers from the node's bank and has no floor.
+ *
+ * Connections: the keeper's requests share a few sockets, and a request that gets no answer keeps its socket. How many there are, who shares them and when a request is ended is read from the
+ * keepalive-fetch.ts of the revision that runs (`laneOf`); revisions without it have one pool of 3 for everything, first in first out, with a 30 s timeout.
  */
 import * as fs from "node:fs"; import * as os from "node:os"; import * as path from "node:path"; import { pathToFileURL } from "node:url";
 import bs58 from "bs58"; import { PublicKey, Transaction } from "@solana/web3.js"; import { getAssociatedTokenAddressSync } from "@solana/spl-token";
@@ -13,17 +16,22 @@ import { BANK, Chain, DEX, PAYER, PROG, ROW, SIDE, STATUS, encM, encP, exec, liq
 import { evaluatePortfolio, planTakeoverSlice } from "../vendor/percolator-cli/lean/index.js";
 
 export type Method = "acct" | "read" | "sim" | "pre" | "status" | "gpa" | "blockhash" | "height";
-export interface Rev { name: string; LeanLiquidator: any; txDefaults: { pollMs: number; budgetMs: number } }
+export interface Rev { name: string; LeanLiquidator: any; txDefaults: { pollMs: number; budgetMs: number }; /** the socket pool a JSON-RPC method uses */ laneOf?: (method: string) => Lane }
+/** as in ../keepalive-fetch.ts */
+interface Lane { name: string; sockets: number; deadlineMs: number | null }
+const ONE_POOL: Lane = { name: "all", sockets: 3, deadlineMs: null }, SOCKET_TIMEOUT_MS = 30_000;
+const RPC_NAME: Record<Method, string> = { acct: "getAccountInfo", read: "getMultipleAccounts", sim: "simulateTransaction", pre: "sendTransaction", status: "getSignatureStatuses", gpa: "getProgramAccounts", blockhash: "getLatestBlockhash", height: "getEpochInfo" };
 const revs = new Map<string, Promise<Rev>>();
 /** the keeper source under `dir` (a checkout or an export of one revision); `file` = another module that exports a LeanLiquidator-shaped class */
 export function loadRev(name: string, dir: string, file = "liquidation.ts"): Promise<Rev> {
-  const k = `${dir}/${file}`; let r = revs.get(k); if (!r) { r = (async () => { const u = (f: string) => pathToFileURL(path.join(dir, "src/lean", f)).href; const m = await import(u(file)), t = await import(u("tx.ts")); return { name, LeanLiquidator: m.LeanLiquidator, txDefaults: t.txDefaults }; })(); revs.set(k, r); } return r;
+  const k = `${dir}/${file}`; let r = revs.get(k); if (!r) { r = (async () => { const u = (f: string) => pathToFileURL(path.join(dir, "src/lean", f)).href; const m = await import(u(file)), t = await import(u("tx.ts")), ka = path.join(dir, "src/lean/keepalive-fetch.ts"), k = fs.existsSync(ka) ? await import(pathToFileURL(ka).href) : {}; return { name, LeanLiquidator: m.LeanLiquidator, txDefaults: t.txDefaults, laneOf: k.laneOf }; })(); revs.set(k, r); } return r;
 }
 
 export interface Net {
   /** slots the node that answers this request is behind the tip (called per request: rotate, randomise or change over time in here) */
   lag?: (m: Method, ms: number, n: number) => number;
-  /** request latency, ms */ latency?: (m: Method) => number;
+  /** request latency, ms (from the moment it has a socket) */ latency?: (m: Method, t?: TxRec) => number;
+  /** false = every request has a socket of its own, as in the harnesses of the council rounds on #571 (only for reproducing their numbers) */ sockets?: false;
   /** an infrastructure failure instead of an answer */ fail?: (m: Method, ms: number) => string | null;
   /** slots from a send to landing for this attempt, "next" = executes at once and is visible from the next slot, null = dropped */
   land?: (t: TxRec, attempt: number, ms: number) => number | "next" | null;
@@ -66,7 +74,17 @@ export class World {
   bufferPaid() { return Number(this.buf0 - this.buffers()) / 1e6; }
   private roll() { this.c.to(this.tip()); }
   private node(m: Method) { this.roll(); const at = this.tip() - Math.floor(this.net.lag?.(m, this.clk.ms, this.nreq++) ?? 0); return this.net.clip ? Math.max(this.c.slot0, at) : at; }
-  private async rpc(m: Method) { this.cnt.calls[m] = (this.cnt.calls[m] ?? 0) + 1; await this.clk.sleep(this.net.latency?.(m) ?? 0); const f = this.net.fail?.(m, this.clk.ms); if (f) throw new Error(f); this.roll(); }
+  /** the sockets of the process that runs now */ private pools = new Map<string, { busy: number; line: { go: () => void; dead: boolean }[] }>(); /** longest a request waited for a socket, ms */ maxSocketWaitMs = 0;
+  private async wire(m: Method, t0?: TxRec): Promise<void> {
+    const need = () => this.net.latency?.(m, t0) ?? 0; if (this.net.sockets === false) return this.clk.sleep(need());
+    const lane = (this.o.rev.laneOf ?? (() => ONE_POOL))(RPC_NAME[m]), t = this.clk.ms, end = lane.deadlineMs === null ? Infinity : t + lane.deadlineMs, late = () => new Error("request timed out"); let p = this.pools.get(lane.name); if (!p) this.pools.set(lane.name, (p = { busy: 0, line: [] }));
+    if (p.busy < lane.sockets) p.busy++;
+    else if (!(await new Promise<boolean>((res) => { const x = { go: () => res(true), dead: false }; p.line.push(x); if (end < Infinity) this.clk.at(this.clk.t0 + end, () => { x.dead = true; res(false); }); }))) throw late();
+    this.maxSocketWaitMs = Math.max(this.maxSocketWaitMs, this.clk.ms - t);
+    const ms = need(), max = Math.min(SOCKET_TIMEOUT_MS, end - this.clk.ms);
+    try { await this.clk.sleep(Math.min(ms, max)); if (ms > max) throw late(); } finally { let x = p.line.shift(); while (x?.dead) x = p.line.shift(); if (x) { x.dead = true; x.go(); } else p.busy--; }
+  }
+  private async rpc(m: Method, t?: TxRec) { this.cnt.calls[m] = (this.cnt.calls[m] ?? 0) + 1; await this.wire(m, t); const f = this.net.fail?.(m, this.clk.ms); if (f) throw new Error(f); this.roll(); }
   private behind(k: "behindRead" | "behindSim" | "behindPre", at: number, cfg: any) { const f = cfg && typeof cfg === "object" ? cfg.minContextSlot : undefined; if (typeof f === "number" && f > at) { this.cnt[k]++; throw Object.assign(new Error("failed: Minimum context slot has not been reached"), { code: -32016, data: { contextSlot: at } }); } }
   private legKey(st: State, l: { victim: string; market: string }) { const x = st.p.get(l.victim)?.legs.find((y) => y.market === l.market); return x ? `${l.victim}:${l.market}:${x.index}` : `${l.victim}:${l.market}:-`; }
 
@@ -98,7 +116,7 @@ export class World {
           if (l) { s.roll(); for (const o of s.c.txs.values()) if (o.liq && o.liq.victim === l.victim && o.liq.market === l.market) { if (o.slot === null && s.tip() <= o.lastValid) s.doubleLive++; else if (o.slot !== null && !o.err && o.closed > 0n && !s.c.st.p.get(l.victim)?.legs.some((x) => x.market === l.market && x.side !== SIDE.FLAT)) s.signedAfterLanding++; } s.sent.push({ sig, victim: l.victim, ms: s.clk.ms, market: l.market, mode: l.mode, to: l.to }); }
           s.c.txs.set(sig, r);
         }
-        await s.rpc("pre"); s.net.onSend?.(r);
+        await s.rpc("pre", r); s.net.onSend?.(r);
         if (!cfg?.skipPreflight) { const at = s.node("pre"); if (!s.net.floorOnReadsOnly) s.behind("behindPre", at, cfg); if (blockhashErr(tx, at)) throw new Error("failed to send transaction: Transaction simulation failed: Blockhash not found"); const e = s.net.refuse?.("pre", { victim: l?.victim ?? null }, s.clk.ms) ? "forced" : r.slot === null ? s.dry(at, tx) : null; if (e) { if (l) { s.cnt.preRefused++; s.why(`pre: ${e}`); } throw new Error(`failed to send transaction: Transaction simulation failed: Error processing Instruction 1: custom program error: 0x67 (${e})`); } }
         const n = r.sends++; if (r.slot !== null) return sig; const gh = s.net.ghost?.(r, n, s.clk.ms); if (gh) { s.ghosts.set(sig, { from: s.tip() + 1, to: s.tip() + 1 + gh.slots, err: gh.err, level: gh.level ?? "processed" }); return sig; } const d = s.net.land ? s.net.land(r, n, s.clk.ms) : "next";
         if (s.net.refuse?.("land", { victim: l?.victim ?? null }, s.clk.ms)) { r.slot = s.tip() + 1; r.err = "forced"; s.cnt.landRefused++; return sig; }
@@ -109,7 +127,7 @@ export class World {
   }
   /** start a keeper process (the first, or one after a crash: the same journal, a new instance) */
   start() {
-    const o = this.o; this.gen++; const g = this.gen; o.rev.txDefaults.pollMs = o.confirmPollMs ?? Number(process.env.POLL ?? 400); o.rev.txDefaults.budgetMs = 12_000;
+    const o = this.o; this.gen++; this.pools = new Map(); const g = this.gen; o.rev.txDefaults.pollMs = o.confirmPollMs ?? Number(process.env.POLL ?? 400); o.rev.txDefaults.budgetMs = 12_000;
     const served = o.served ?? [...this.c.st.m.keys()]; this.ac = new AbortController();
     this.l = new o.rev.LeanLiquidator({ conn: this.conn(g), percolator: new PublicKey(PROG), dex: new PublicKey(DEX), targets: served.map((k, i) => ({ symbol: `M${i}`, key: new PublicKey(k) })), payer: PAYER, takeoverPortfolios: o.takers.map((k) => new PublicKey(k)), takeoverSides: new Map(Object.entries(o.sides ?? {})), live: true,
       log: (x: string) => { if (g === this.gen) this.lines.push(`${(this.clk.ms / 1000).toFixed(2)}s ${x}`); }, now: () => this.clk.t, pollMs: o.pollMs ?? 2_000, ...(this.dir ? { inflightFile: path.join(this.dir, "j.json") } : {}), ...(o.keeper ?? {}) });

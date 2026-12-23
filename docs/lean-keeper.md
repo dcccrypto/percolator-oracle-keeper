@@ -61,7 +61,10 @@ one host's outage, not quota. What the keeper does about it (all on by default f
 * `lean/rpc-pacer.ts` under the failover: per-method sliding windows at `LEAN_RPC_SHARE` (0.6) of the limits, shared limiter
   groups, Retry-After holds, and jittered retries of a transient 429 (3 x, 0.7 s doubling) so the failover is not asked to park
   the endpoint for 10 s because of one shed request. A spent quota (not transient) is never retried.
-* `lean/keepalive-fetch.ts`: at most `LEAN_RPC_SOCKETS` (3) long-lived TLS connections instead of undici's 4 s keep-alive.
+* `lean/keepalive-fetch.ts`: long-lived TLS connections instead of undici's 4 s keep-alive. Reads and status lookups share `LEAN_RPC_SOCKETS` (3). Simulations have 4 of their
+  own, sends 6 and portfolio scans 6, so one kind that gets no answer never holds up another. A simulation is ended after 8 s, a send after 20 s, anything else after 30 s of silence.
+  An http endpoint (a local gateway) does not use these pools: a gateway needs the same separation in its own upstream pool.
+* Requests that were under way together when an endpoint fails count as one outage: they do not double its pause (`src/rpc-failover.ts`).
 * One `getMultipleAccounts` per crank tick: after a full read every `LEAN_DISCOVER_MS`, only portfolios with an open leg (plus the
   takeover portfolios, the payer and the markets) are read (`LEAN_SNAPSHOT=active`, default with `LEAN_DISCOVERY=dex`); the slot
   is the call's context slot. `LEAN_SNAPSHOT=full` reads everything each tick.
@@ -108,14 +111,15 @@ corrects it for what it cannot show yet. The rules compare slots; none is a time
 1. A victim is left alone while a transaction of ours on it is open, or landed in a slot the read has not reached.
 2. A takeover portfolio is shown with our own credits added for every transaction its read has not reached.
 3. A transaction names every leg of its takeover portfolio, so while one is open the set of legs must not change: the portfolio takes only markets it already holds or,
-   if the open one gives it a new leg, only more of that market and side. A leg that waits only for this gets the portfolio next: nothing else enters it before
-   (legs that were refused before share one such turn per 10 slots, so legs that always refuse cannot shut a market out). A
-   transaction that has not landed 30 slots after it was signed counts as lost for its portfolio (not for its victim, see 1); should it land after all, it may fail once.
+   if the open one gives it a new leg, only more of that market and side. A leg that has waited 3 s only for this gets the portfolio next: nothing else enters it before.
+   There is at most one such turn per 10 slots, and legs that were refused before share one of their own, so legs that always refuse cannot shut a market out. A
+   transaction that has not landed 30 slots after it was signed counts as lost for its portfolio (not for its victim, see 1), except for a leg less than half its size, and
+   except when a second one is lost there too. If it lands after all, one of the two fails, and that victim waits until the failure is final.
 4. Only a bank at least as new as the plan can refuse a plan. An older bank, no answer in 1.5 s, or any error of a node or of our own RPC layer is no verdict: a
-   **liquidation is sent and the program judges it**. A refresh is sent only on a verdict; it gets 8 s for one, without holding up the tick.
+   **liquidation is sent and the program judges it**. A refresh is sent only on a verdict; it gets 8 s for one, without holding up the tick (which waits 1.5 s at most).
 
 An open transaction is settled only by the chain: confirmed; an error once it is **finalized**; or unlanded once its blockhash provably expired. Until then the same bytes are sent
-again every 2 s. There is no preflight: our own simulation replaces it. At most 4 liquidations are signed per tick, one per victim. A refused leg goes behind the others; after three
+again every 2 s; the tick waits 0.5 s for a node to take them and then goes on. There is no preflight: our own simulation replaces it. At most 4 liquidations are signed per tick, one per victim. A refused leg goes behind the others; after three
 refusals one such leg per tick is tried.
 
 Portfolio discovery never holds up a tick: a scan gets 1 s, then its result is used by a later read. If scans fail, the known portfolios are served as before and health says so.
@@ -131,7 +135,8 @@ smaller margin is used.
 ## Takeover portfolios
 
 Liquidate mode 1 credits the victim's side to the takeover portfolio, and the program refuses a portfolio that holds the opposite side on that market. This keeper never unloads a slice.
-So split the pool by side:
+So split the pool by side, and **use at least two portfolios per side** (the keeper warns at start if there are fewer): with one, legs on different markets wait for each other's
+sends, and a fall on several markets costs far more bad debt than with two.
 
 * `LIQ_PORTFOLIO_LONG` / `LIQ_PORTFOLIOS_LONG` (comma list): take over long legs only. `LIQ_PORTFOLIO_SHORT` / `LIQ_PORTFOLIOS_SHORT`: short legs only. The manifest's
   `liquidator.portfolios.long` / `.short` do the same when no `LIQ_PORTFOLIO*` env is set. A key named both ways is refused at start.

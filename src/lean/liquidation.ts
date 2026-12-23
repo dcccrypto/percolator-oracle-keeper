@@ -11,14 +11,15 @@
  *
  * HOW IT WORKS (docs/lean-keeper.md "How the liquidator plans"). A tick never waits for a transaction: ask for the fate of everything open, read, plan the
  * whole tick on one projected state, simulate and send, return. The ONLY memory of what this keeper did is one record per signed transaction (Rec), which is
- * also the restart journal. A read may be old, so the plan corrects it for what it cannot show yet. Every rule compares SLOTS, none is a timer:
+ * also the restart journal. A read may be old, so the plan corrects it for what it cannot show yet. Every rule compares SLOTS, none is a timer (but TURN_MS):
  *   1. a victim is left alone while a transaction of ours on it is open, or landed in a slot the read of that victim has not reached;
  *   2. a takeover portfolio is shown with our own credits added for every transaction its read has not reached;
  *   3. a transaction names every leg of its takeover portfolio, so while one is open the set of legs must not change: the portfolio takes only markets it already holds or,
  *      if the open one gives it a new leg, only more of that market and side (then every open transaction stays valid, whichever lands first or not at all). Two bounds keep
- *      that from shutting a leg out: a leg that only waits for this gets the portfolio next (nothing else enters it until then; legs refused before share one such turn per
- *      AGAIN_SLOTS, so that legs which always refuse cannot keep a market out), and an open transaction that has not landed
- *      within LOST_SLOTS counts as lost for its portfolio (never for its victim, rule 1);
+ *      that from shutting a leg out: a leg that only waits for this, for TURN_MS, gets the portfolio next (its turn: nothing else enters it until then. At most one turn per
+ *      AGAIN_SLOTS, and legs refused before share one of their own, so that legs which always refuse cannot keep a market out), and an open transaction that has not landed
+ *      within LOST_SLOTS counts as lost for its portfolio (never for its victim, rule 1), unless the leg that would go in is much smaller (YIELD_TO) or a second one is
+ *      lost there too (then nothing lands, and each further leg would only add one that fails if all land after all);
  *   4. only a bank at least as new as the plan can refuse a plan. No answer, an error of any node or of our own RPC layer, an answer that takes over SIM_MS or one from an
  *      older bank is no verdict: a liquidation is sent and the program judges it. A refresh needs the verdict and gets REFRESH_SIM_MS for it, in the background.
  * One alarm rule: a leg at risk for more than AT_RISK_ALARM_MS in our own reads is reported with its reason, whatever the cause.
@@ -131,7 +132,7 @@ const INFLIGHT_ALARM_MS = 75_000;
 const KEEP_SLOTS = 512;
 /** immediate extra simulation attempts after an infrastructure error */
 const SIM_RETRIES = 2;
-/** a hand-over that takes longer is not waited for: the same bytes are sent again in the next tick */
+/** a hand-over that takes longer has failed: the same bytes are sent again in the next tick */
 const PUSH_MS = 8_000;
 /** a portfolio scan may take this long before the tick goes on without it; it is repeated this long after it failed, and reported when it runs longer than SCAN_SLOW_MS */
 const SCAN_WAIT_MS = 1_000, SCAN_RETRY_MS = 5_000, SCAN_SLOW_MS = 20_000;
@@ -177,12 +178,18 @@ export class LeanLiquidator {
   static OLD_READ_SLOTS = 4;
   /** rule 3: an open transaction counts as lost for its takeover portfolio this many slots after it was signed (sim/calib.ts lost has the measurements) */
   static LOST_SLOTS = 30;
-  /** rule 3: all legs that were refused before get one turn together per this many slots */
+  /** rule 3: a lost transaction gives way only to a leg of at least 1/YIELD_TO of its size: if it lands after all, one of the two fails, and that should not be the big one */
+  static YIELD_TO = 2n;
+  /** rule 3: a leg gets a turn when it has been at risk this long: earlier, markets that fall together would only take the portfolio from each other */
+  static TURN_MS = 3_000;
+  /** rule 3: one turn for a leg that was never refused, and one for all legs that were, per this many slots */
   static AGAIN_SLOTS = 10;
   /** rule 4: a simulation (all attempts together) is waited for this long: the plan ages meanwhile, and the signature must still have most of its blockhash's life left (sim/calib.ts sim) */
   static SIM_MS = 1_500;
   /** the same for a refresh: it is sent only on a verdict, so it gets time for one where requests take seconds; the tick waits SIM_MS for it, not longer */
   static REFRESH_SIM_MS = 8_000;
+  /** the tick waits this long for a node to take the bytes; the hand-over then goes on by itself */
+  static HAND_MS = 500;
   readonly stats: LiquidatorStats = {
     ticks: 0, tickErrors: 0, consecutiveErrors: 0, portfolios: 0, legs: 0, atRisk: 0, liquidations: { mode0: 0, mode1: 0, failed: 0 },
     refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, simTransient: 0, inFlight: 0, liqSent: 0, liqFailedOnChain: 0, liqUnjudged: 0, liqUnjudgedFailed: 0,
@@ -213,12 +220,14 @@ export class LeanLiquidator {
   private recs: Rec[] = [];
   /** refreshes whose simulation has not answered yet (they may outlive the tick that planned them) */
   private readonly asking = new Set<string>();
+  /** signatures of transactions a node is taking right now (it may outlive the tick) */
+  private readonly handing = new Set<string>();
   /** legs at risk in the last read: since when, and why each is not liquidated yet */
   private readonly risk = new Map<string, { sinceMs: number; why: string; text: string }>();
   /** takeover portfolio -> the market and side it is kept for (rule 3): a leg there waits only for our own open transactions to end, so nothing else enters it first */
   private turns = new Map<string, string>();
-  /** the read in which a leg that was refused before last got a turn (a distance either way counts: one node may claim a slot far ahead) */
-  private againSlot = -Infinity;
+  /** the read in which a leg that was never refused, and one that was, last got a turn (a distance either way counts: one node may claim a slot far ahead) */
+  private readonly turnAt = { first: -Infinity, again: -Infinity };
   /** leg -> how often a liquidation of it was refused (simulation or chain) since it fell at risk */
   private readonly refused = new Map<string, number>();
   /** outcome of the liquidations settled lately (the failed-sends alarm) */
@@ -299,6 +308,7 @@ export class LeanLiquidator {
       this.log(`created the liquidator's fee token account ${this.feeAta.toBase58()}`);
     }
     this.log(`liquidator ${this.o.live ? "LIVE" : "DRY (nothing is sent)"}: program ${P.toBase58()} dex ${dex.toBase58()} markets ${this.o.targets.map((t) => `${t.symbol}=${t.key.toBase58()}`).join(" ")} payer ${this.o.payer.publicKey.toBase58()} takeover ${this.o.takeoverPortfolios.map((k) => short(k.toBase58())).join("/") || "none (mode 0 for bankrupt legs only)"}`);
+    if (this.policy.takeover) for (const side of ["long", "short"] as const) { const n = this.o.takeoverPortfolios.filter((k) => (this.o.takeoverSides?.get(k.toBase58()) ?? side) === side).length; if (n < 2) this.log(`WARNING ${n} takeover portfolio(s) for ${side}s, at least 2 are advised: while a send into the only one is open, a ${side} on another market waits (LIQ_PORTFOLIOS_${side.toUpperCase()})`); }
   }
 
   /** ask for every portfolio that may hold a leg on a served market; changes nothing (see `discover`) */
@@ -443,7 +453,7 @@ export class LeanLiquidator {
       x.err = null; x.slot = null; return false; // not known, or only processed: open
     };
     const first = await look(open), left = first ? open.filter((x, i) => !take(x, first.value[i] ?? null, false)) : open;
-    const due = left.filter((x) => t - x.sentMs >= RESEND_MS);
+    const due = left.filter((x) => t - x.sentMs >= RESEND_MS && !this.handing.has(x.sig));
     if (due.length) {
       const h = await ask(() => conn.getEpochInfo("confirmed")), height = typeof h?.blockHeight === "number" ? h.blockHeight : null, bank = h?.absoluteSlot ?? Infinity;
       this.see(h?.absoluteSlot);
@@ -460,8 +470,11 @@ export class LeanLiquidator {
     this.writeJournal();
   }
 
-  /** hand the bytes to a node. The reply decides nothing about the fate; a refused hand-over is repeated in the next tick */
+  /** hand the bytes to a node. The reply decides nothing about the fate, so the tick waits HAND_MS for it, and bytes that are being handed over are not handed over twice; a refused hand-over is repeated in the next tick */
   private async push(x: Rec): Promise<void> {
+    this.handing.add(x.sig); await within(LeanLiquidator.HAND_MS, this.handOver(x).finally(() => this.handing.delete(x.sig))).catch(() => {});
+  }
+  private async handOver(x: Rec): Promise<void> {
     try { await within(PUSH_MS, this.o.conn.sendRawTransaction(x.raw, { skipPreflight: true, maxRetries: 0 })); x.sentMs = this.now(); }
     catch (e) { this.sayOnce(`push:${x.sig}`, `SEND not taken ${x.sig}: ${errText(e).replace(/\s+/g, " ").slice(0, 160)}; the same bytes are sent again`, 15_000); }
   }
@@ -524,9 +537,9 @@ export class LeanLiquidator {
 
   /**
    * The best takeover portfolio for a leg on the projected states `T`, or why there is none. A whole leg beats a slice; then a tagged portfolio, one that holds only this side, a flat one,
-   * any other; among equals the one with the most free capital, so that a fall does not hit one portfolio while the others are idle. `wait` = a portfolio that could take it but for rule 3.
+   * any other; among equals the one with the most free capital, so that a fall does not hit one portfolio while the others are idle. `wait` = a portfolio that could take it but for rule 3 ("" = only a lost transaction that does not give way is in the way: no turn needed).
    */
-  private pick(e: LegEval, victim: PflState, s: Snapshot, T: ReadonlyMap<string, PflState>, pend: ReadonlyMap<string, string>): { pfl: PflState; plan: TakeoverSlicePlan } | { why: string; wait: string | null } {
+  private pick(e: LegEval, victim: PflState, s: Snapshot, T: ReadonlyMap<string, PflState>, pend: ReadonlyMap<string, string>, yields: ReadonlyMap<string, bigint>): { pfl: PflState; plan: TakeoverSlicePlan } | { why: string; wait: string | null } {
     if (!T.size) return { wait: null, why: this.o.takeoverPortfolios.length ? `takeover impossible (none of the ${this.o.takeoverPortfolios.length} configured takeover portfolios is a Portfolio of this dex owned by the liquidator key)` : "takeover impossible (no takeover portfolio is configured)" };
     const want = sideName(e.side), mine = `${e.market}:${e.side}`, ladder = this.o.safetyLadderBps ?? LADDER; let probs: string[] = [], wait: string | null = null;
     const flats = [...T.values()].filter((p) => !this.o.takeoverSides?.get(p.key) && this.legSide(p) === SIDE.FLAT).length;
@@ -538,7 +551,8 @@ export class LeanLiquidator {
         const plan = planTakeoverSlice(victim, e.legIndex, s.markets, p, BigInt(s.slot) + 1n, { slice: this.o.slice ?? true, safetyBps: ladder[i] });
         if (!plan.feasible) { probs.push(`${short(p.key)}: ${plan.reason} — ${plan.detail}`); continue; }
         const shut = b !== undefined && b !== mine && !(b === HELD && hasLeg(p, e.market));
-        if (shut || (turn !== undefined && turn !== mine)) { probs.push(`${short(p.key)}: ${shut ? "waits for the fate of our own transaction into it" : "kept for a leg on another market that waited for it"}`); if (wait === null || turn === mine) wait = p.key; continue; }
+        if (!shut && !hasLeg(p, e.market) && (yields.get(p.key) ?? 0n) > e.notional * LeanLiquidator.YIELD_TO) { probs.push(`${short(p.key)}: waits for the fate of a larger transaction of ours into it`); wait ??= ""; continue; }
+        if (shut || (turn !== undefined && turn !== mine)) { probs.push(`${short(p.key)}: ${shut ? "waits for the fate of our own transaction into it" : "kept for a leg on another market that waited for it"}`); if (!wait || turn === mine) wait = p.key; continue; }
         const held = this.legSide(p), free = takeoverFreeCapital(p), score = (plan.full ? 0 : 10) + (role ? 0 : held === e.side ? 1 : held === SIDE.FLAT ? (flats > 1 ? 1 : 2) : 3);
         if (!best || score < best.score || (score === best.score && (plan.rawClose > best.plan.rawClose || (plan.rawClose === best.plan.rawClose && free > best.free)))) best = { pfl: p, plan, score, free };
       }
@@ -551,13 +565,19 @@ export class LeanLiquidator {
   private plan(s: Snapshot, evals: readonly LegEval[]): { liqs: Job[]; refs: Job[] } {
     const { percolator: P, dex, payer } = this.o, cur = BigInt(s.slot) + 1n, me = payer.publicKey.toBase58(), at = (k: string | null) => (k === null ? s.slot : s.at.get(k) ?? s.slot);
     const T = new Map(s.liqPfls.filter((p) => p.owner === me && p.dex === dex.toBase58()).map((p) => [p.key, clonePfl(p)])), hold = new Map<string, string>(), pend = new Map<string, string>(), needs = new Map<string, number>(), flying = new Set<string>();
+    // rule 3: what counts as lost. A slot far above this read came from a lying node: counted from now instead. A second one into the same portfolio means that nothing lands at the moment: then none gives way
+    const lost = new Set<Rec>(), yields = new Map<string, bigint>();
+    for (const r of this.recs) if (r.kind === "liq" && r.slot === null && r.err === null) { if (r.atSlot === null || r.atSlot > s.slot + LeanLiquidator.LOST_SLOTS) r.atSlot = s.slot; if (s.slot - r.atSlot >= LeanLiquidator.LOST_SLOTS) lost.add(r); }
+    const all = [...lost]; for (const r of all) if (all.some((x) => x !== r && x.liqPfl !== null && x.liqPfl === r.liqPfl)) lost.delete(r);
     for (const r of this.recs) {
       const open = r.slot === null || r.err !== null, ahead = (k: string | null) => r.slot === null || r.slot > at(k);
       if (r.kind === "ref") { for (const k of r.keys) if (open || ahead(k.split(":")[1])) flying.add(k); continue; }
       if (open || ahead(r.victim)) hold.set(r.victim!, open ? `sent, fate unknown (${r.sig.slice(0, 8)}…)` : "liquidated by us, no read shows it yet");
       if (r.err !== null) continue;
       if (r.slot !== null) for (const k of [r.victim, r.liqPfl]) if (k) needs.set(k, Math.max(needs.get(k) ?? 0, r.slot));
-      if (r.slot === null && s.slot - (r.atSlot ??= s.slot) >= LeanLiquidator.LOST_SLOTS) continue; // probably lost: the portfolio is planned without it (should it land after all, the program judges both)
+      if (r.slot === null && lost.has(r)) { // probably lost: the portfolio is planned without it, for legs that are not much smaller (should it land after all, one of the two fails)
+        if (r.liqPfl && r.qty !== null && s.markets.has(r.market)) yields.set(r.liqPfl, (r.qty * s.markets.get(r.market)!.markPrice) / 1_000_000n); continue;
+      }
       const p = r.liqPfl && ahead(r.liqPfl) ? T.get(r.liqPfl) : undefined, m = s.markets.get(r.market); if (!p) continue;
       const had = hasLeg(p, r.market);
       // a credit that does not fit the read (or a record that does not say what it was) leaves the state of that portfolio unknown: it waits for a read that shows it
@@ -584,10 +604,15 @@ export class LeanLiquidator {
       if (probe && probes) { why.set(k, `refused ${tries(e)} times, waits for its turn to be tried again`); continue; }
       let best: { pfl: PflState; plan: TakeoverSlicePlan } | null = null;
       if (d.mode === 1) {
-        const x = this.pick(e, pfl.get(e.portfolio)!, s, T, pend);
+        const x = this.pick(e, pfl.get(e.portfolio)!, s, T, pend, yields);
         if ("why" in x) {
           // rule 3: the portfolio this leg waits for is kept for it (one portfolio per market and side)
-          if (x.wait !== null) { queued = true; const mine = `${e.market}:${e.side}`, has = [...this.turns].find(([, v]) => v === mine)?.[0]; if (has === undefined && !this.turns.has(x.wait) && (!tries(e) || Math.abs(s.slot - this.againSlot) >= LeanLiquidator.AGAIN_SLOTS)) { this.turns.set(x.wait, mine); kept.add(x.wait); if (tries(e)) this.againSlot = s.slot; } else if (has === x.wait) kept.add(has); }
+          if (x.wait !== null) queued = true;
+          if (x.wait) {
+            const mine = `${e.market}:${e.side}`, has = [...this.turns].find(([, v]) => v === mine)?.[0], kind = tries(e) ? "again" : "first", waited = this.now() - (this.risk.get(k)?.sinceMs ?? this.now());
+            if (has === x.wait) kept.add(has);
+            else if (has === undefined && !this.turns.has(x.wait) && Math.abs(s.slot - this.turnAt[kind]) >= LeanLiquidator.AGAIN_SLOTS && (tries(e) > 0 || waited >= LeanLiquidator.TURN_MS)) { this.turns.set(x.wait, mine); kept.add(x.wait); this.turnAt[kind] = s.slot; }
+          }
           why.set(k, x.why); this.stats.unserved++; this.sayOnce(`unserved:${k}`, `ALARM UNSERVED at-risk leg ${what}: ${x.why}; there is no mode-0 liquidation of a solvent leg`, 120_000, x.why.replace(/\d+/g, "#")); continue;
         }
         best = x;

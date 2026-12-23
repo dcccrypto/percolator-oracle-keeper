@@ -10,6 +10,7 @@ import * as path from "node:path";
 import { Keypair, Transaction } from "@solana/web3.js";
 import { loadLeanConfig } from "./config.ts";
 import * as mod from "./liquidation.ts";
+import { laneOf } from "./keepalive-fetch.ts";
 import { buildLeanRpc } from "./rpc.ts";
 import { txDefaults } from "./tx.ts";
 import { GENESIS_HASH } from "../rpc-failover.ts";
@@ -20,7 +21,7 @@ import { add, fixtureMarkets, longs, need, relayish } from "./sim/replay.ts";
 
 const saved = { ...txDefaults };
 test.after(() => { Object.assign(txDefaults, saved); });
-const rev: Rev = { name: "head", LeanLiquidator: mod.LeanLiquidator, txDefaults }, { LONG, SHORT } = SIDE;
+const rev: Rev = { name: "head", LeanLiquidator: mod.LeanLiquidator, txDefaults, laneOf }, { LONG, SHORT } = SIDE;
 const W = (st: State, takers: PflState[], o: Partial<WorldOpt> = {}) => new World({ rev, st, takers: takers.map((p) => p.key), net: std(), ...o });
 
 // ---- 1
@@ -143,6 +144,18 @@ test("restart on a journal that does not say when a transaction was signed: it c
 });
 test("alarm: reads over 15 slots behind the newest bank heard of, not 15", async () => {
   for (const [lag, on] of [[15, false], [18, true]] as const) { resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n); add(s, ...longs(s, m, 1), P); const w = await W(s, [P], { keeper: { discoverMs: 1_000 }, net: std({ lag: (q) => (q === "read" ? lag : 0) }) }).run(12_000); assert.equal(w.health[w.health.length - 1].reasons.some((r) => /slots behind the newest bank/.test(r)), on, `lag ${lag}`); }
+});
+test("alarm: the newest slot heard is remembered for at least 20 s, so reads far behind it are still reported when the window turns over", async () => {
+  // only the scans (at 0 s and 19 s) come from the newest bank, everything else from one 45 slots behind; the window turns over at 20 s
+  resetKeys(); const [s, m] = relayish(), P = taker(40_000_000_000n); add(s, ...longs(s, m, 1), P); const w = await W(s, [P], { keeper: { discoverMs: 19_000 }, net: std({ lag: (q) => (q === "gpa" ? 0 : 45) }) }).run(30_000);
+  const at = (a: number, b: number) => w.health.filter((h) => h.ms > a && h.ms < b).map((h) => h.reasons.some((r) => /slots behind the newest bank/.test(r))); assert.ok(at(19_500, 27_000).length >= 3 && at(19_500, 27_000).every(Boolean), JSON.stringify(at(19_500, 27_000)));
+});
+test("discovery: as long as no scan ever worked no tick counts as good; later a failed scan is repeated every 5 s, and its alarm ends with the outage", async () => {
+  resetKeys(); let [s, m] = relayish(), P = taker(40_000_000_000n); add(s, ...longs(s, m, 1), P); let w = await W(s, [P], { net: std({ fail: (q) => (q === "gpa" ? "503 Service Unavailable" : null) }) }).run(30_000);
+  assert.equal(w.l.stats.lastOkMs, null); assert.ok(w.health.every((h) => h.code >= 2 && /no successful tick yet/.test(h.reasons[0])), JSON.stringify(w.health[w.health.length - 1]));
+  resetKeys(); [s, m] = relayish(); P = taker(40_000_000_000n); add(s, ...longs(s, m, 1), P); let asked = 0; w = await W(s, [P], { keeper: { discovery: "dex", discoverMs: 10_000 }, net: std({ fail: (q, ms) => (q === "gpa" && ms > 5_000 && ms < 65_000 ? (asked++, "503 Service Unavailable") : null) }) }).run(100_000);
+  const says = (a: number, b: number) => w.health.filter((h) => h.ms > a && h.ms < b).map((h) => h.reasons.some((r) => /discovery failing/.test(r))); assert.ok(asked >= 9 && asked <= 13, `${asked} scans in 60 s`);
+  assert.ok(says(20_000, 64_000).every(Boolean) && says(75_000, 100_000).length > 5 && !says(75_000, 100_000).some(Boolean));
 });
 test("alarm: a transaction whose fate is unknown for over 75 s", async () => {
   resetKeys(); const [s, a] = fixtureMarkets(), v = fixtureVictim(a, LONG), P = taker(); add(s, v, P); const w = await W(s, [P], { net: std({ fail: (q, ms) => ((q === "status" || q === "height") && ms > 500 && ms < 100_000 ? "503 Service Unavailable" : null) }) }).run(120_000);

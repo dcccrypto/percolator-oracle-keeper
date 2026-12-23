@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Mutants of src/lean/liquidation.ts: every rule is broken once, the named tests must notice. Works on a COPY of the tree (argv[1] = an empty directory), never on this checkout.
+"""Mutants of src/lean/liquidation.ts (and of keepalive-fetch.ts and rpc-failover.ts where a fourth field names the file): every rule is broken once, the named tests must notice. Works on a COPY of the tree (argv[1] = an empty directory), never on this checkout.
    python3 src/lean/sim/mutants.py /tmp/liq-mutants [M3 M7 ...]"""
 import os, re, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../..'))
 OUT = os.path.abspath(sys.argv[1])
-SRC = open(f'{ROOT}/src/lean/liquidation.ts').read()
-TESTS = ['src/lean/liquidation-overlay.test.ts', 'src/lean/lean-keeper.test.ts', 'src/lean/keeper-stack-r3.test.ts', 'src/lean/keeper-stack-r3-fix.test.ts']
+LIQ, KA, FO = 'src/lean/liquidation.ts', 'src/lean/keepalive-fetch.ts', 'src/rpc-failover.ts'
+SRCS = {f: open(f'{ROOT}/{f}').read() for f in (LIQ, KA, FO)}
+TESTS = ['src/lean/liquidation-overlay.test.ts', 'src/lean/keepalive-fetch.test.ts', 'src/lean/lean-keeper.test.ts', 'src/lean/keeper-stack-r3.test.ts', 'src/lean/keeper-stack-r3-fix.test.ts']
 M = [
     ('M1 a victim with an open transaction is planned again', 'if (open || ahead(r.victim)) hold.set', 'if (!open && ahead(r.victim)) hold.set'),
     ('M2 a landed liquidation the read does not show is planned again', 'if (open || ahead(r.victim)) hold.set', 'if (open) hold.set'),
@@ -58,23 +59,23 @@ M = [
     ('M48 one short scan forgets known legs', '&& !legs?.has(k)', ''),
     ('M42 a simulation OK from an older bank passes as current', 'unjudged: !v?.current', 'unjudged: !v'),
     # council round 1 of #576
-    ('M49 a leg shut out by our own transactions gets no turn', 'if (has === undefined && !this.turns.has(x.wait) &&', 'if (has === undefined && !this.turns.has(x.wait) && this.nonce < 0 &&'),
-    ('M76 refused legs take turns as often as others', '(!tries(e) || Math.abs(s.slot - this.againSlot) >= LeanLiquidator.AGAIN_SLOTS)', '(this.againSlot <= Infinity)'),
-    ('M77 a leg refused once never gets a turn', '(!tries(e) || Math.abs(s.slot - this.againSlot) >= LeanLiquidator.AGAIN_SLOTS)', '!tries(e)'),
-    ('M78 refused legs get one turn, never another', 'if (tries(e)) this.againSlot = s.slot;', 'if (tries(e)) this.againSlot = NaN;'),
-    ('M79 one far slot ends the turns of refused legs', 'Math.abs(s.slot - this.againSlot)', '(s.slot - this.againSlot)'),
+    ('M49 a leg shut out by our own transactions gets no turn', 'else if (has === undefined && !this.turns.has(x.wait) &&', 'else if (has === undefined && !this.turns.has(x.wait) && this.nonce < 0 &&'),
+    ('M76 refused legs take turns without a limit', 'Math.abs(s.slot - this.turnAt[kind]) >= LeanLiquidator.AGAIN_SLOTS &&', '(kind === "again" || Math.abs(s.slot - this.turnAt[kind]) >= LeanLiquidator.AGAIN_SLOTS) &&'),
+    ('M77 a leg refused once never gets a turn', '(tries(e) > 0 || waited >= LeanLiquidator.TURN_MS)', '(!tries(e) && waited >= LeanLiquidator.TURN_MS)'),
+    ('M78 refused legs get one turn, never another', 'this.turnAt[kind] = s.slot;', 'this.turnAt[kind] = kind === "again" ? NaN : s.slot;'),
+    ('M79 one far slot ends the turns of refused legs', 'Math.abs(s.slot - this.turnAt[kind])', '(s.slot - this.turnAt[kind])'),
     ('M80 a refresh gets no more time for its verdict than a liquidation', 'static REFRESH_SIM_MS = 8_000;', 'static REFRESH_SIM_MS = 1_500;'),
     ('M81 a refresh is asked about again while the first question is open', '!this.asking.has(refKey(e)) && ', ''),
     ('M82 the tick waits for every refresh', 'within(LeanLiquidator.SIM_MS, Promise.all(refs.map(refresh1)))', 'within(1e9, Promise.all(refs.map(refresh1)))'),
     ('M83 a refresh is sent although a liquidation of that portfolio has begun', 'if (!liq && j.keys.some((k) => this.open()', 'if (!liq && !live && j.keys.some((k) => this.open()'),
     ('M50 a turn is not respected', '(turn !== undefined && turn !== mine)', '(turn === "never")'),
     ('M51 a turn outlives the leg it was given to', 'if (!kept.has(k)) this.turns.delete(k);', 'void k;'),
-    ('M52 an open transaction shuts its portfolio until its blockhash is dead', '>= LeanLiquidator.LOST_SLOTS) continue;', '>= 1e9) continue;'),
+    ('M52 an open transaction shuts its portfolio until its blockhash is dead', 'if (s.slot - r.atSlot >= LeanLiquidator.LOST_SLOTS) lost.add(r);', ''),
     ('M53 a transaction that counts as lost frees its victim too', 'if (open || ahead(r.victim)) hold.set', 'if (open ? s.slot - (r.atSlot ?? s.slot) < LeanLiquidator.LOST_SLOTS : ahead(r.victim)) hold.set'),
-    ('M72 a restored transaction never counts as lost', '(r.atSlot ??= s.slot)', '(r.atSlot ?? s.slot)'),
+    ('M72 a restored transaction never counts as lost', 'if (r.atSlot === null || r.atSlot > s.slot + LeanLiquidator.LOST_SLOTS) r.atSlot = s.slot;', 'if (r.atSlot === null) continue; if (r.atSlot > s.slot + LeanLiquidator.LOST_SLOTS) r.atSlot = s.slot;'),
     ('M54 an error on the way to a node refuses a liquidation', 'if (!liq && !outage) return', 'if (!outage) return'),
     ('M55 a simulation is waited for without limit', 'static SIM_MS = 1_500;', 'static SIM_MS = 1e9;'),
-    ('M56 a hand-over is waited for without limit', 'const PUSH_MS = 8_000;', 'const PUSH_MS = 1e9;'),
+    ('M56 the tick waits for a hand-over without limit', 'static HAND_MS = 500;', 'static HAND_MS = 1e9;'),
     ('M57 every discovery is waited for', 'this.known.size ? within(SCAN_WAIT_MS, x.end).catch(() => {}) : x.end', 'x.end'),
     ('M58 a failing discovery fails the tick', 'if (!this.known.size) throw r;', 'throw r;'),
     ('M59 a failing discovery is not in health', 'if (scan && t - scan.sinceMs', 'if (scan && false && t - scan.sinceMs'),
@@ -91,15 +92,34 @@ M = [
     ('M73 takeovers pile up in one portfolio', '(plan.rawClose === best.plan.rawClose && free > best.free)', 'false'),
     ('M74 the last flat untagged portfolio is used like the others', 'flats > 1 ? 1 : 2', '1'),
     ('M75 untagged flat portfolios stay idle', 'flats > 1 ? 1 : 2', '2'),
+    # council round 2 of #576
+    ('M84 a leg gets its turn at once', 'waited >= LeanLiquidator.TURN_MS)', 'waited >= 0)'),
+    ('M85 legs never refused take turns back to back', 'Math.abs(s.slot - this.turnAt[kind]) >= LeanLiquidator.AGAIN_SLOTS &&', '(kind === "first" || Math.abs(s.slot - this.turnAt[kind]) >= LeanLiquidator.AGAIN_SLOTS) &&'),
+    ('M86 a lost transaction gives way to a leg of any size', 'static YIELD_TO = 2n;', 'static YIELD_TO = 1_000_000n;'),
+    ('M87 several lost transactions of one portfolio all give way', 'x !== r && x.liqPfl !== null && x.liqPfl === r.liqPfl', 'x !== r && x.liqPfl === "never"'),
+    ('M88 a transaction signed at a bogus slot never counts as lost', ' || r.atSlot > s.slot + LeanLiquidator.LOST_SLOTS', ''),
+    ('M89 bytes that are being handed over are handed over again', ' && !this.handing.has(x.sig)', ''),
+    ('M90 the tick waits for a hand-over as long as for a simulation', 'static HAND_MS = 500;', 'static HAND_MS = 1_500;'),
+    ('M91 the newest slot is remembered for one window only', 'this.prev = this.cur; this.cur = 0;', 'this.prev = 0; this.cur = 0;'),
+    ('M92 the first scan may fail without failing the tick', 'if (!this.known.size) throw r;', ''),
+    ('M93 the discovery alarm outlives the outage', 'this.scanBad = null; this.activeKeys = null;', 'this.activeKeys = null;'),
+    ('M94 a failed scan is repeated in every tick', ' || t - this.scanFailMs < SCAN_RETRY_MS) return;', ') return;'),
+    ('M95 simulations share the sockets of everything else', 'simulateTransaction: { name: "simulate"', 'simulateTransactionX: { name: "simulate"', KA),
+    ('M96 sends share the sockets of everything else', 'sendTransaction: { name: "send"', 'sendTransactionX: { name: "send"', KA),
+    ('M97 scans share the sockets of everything else', 'getProgramAccounts: { name: "scan"', 'getProgramAccountsX: { name: "scan"', KA),
+    ('M98 a hung simulation keeps its socket', 'sockets: 4, deadlineMs: 8_000', 'sockets: 4, deadlineMs: null', KA),
+    ('M99 the start-up scan has two sockets', 'name: "scan", sockets: 6', 'name: "scan", sockets: 2', KA),
+    ('M100 a request that waits for a socket is not ended at its deadline', 'reject(e); req.destroy(e);', 'req.destroy(e);', KA),
+    ('M101 requests that fail together double the pause of the endpoint', "if (askedAt <= ep.markedDownAt) return;", 'void askedAt;', FO),
     ('M70 an outage of our RPC layer backs a refresh off', 'isTransientInfraError(e) || isTransientRpcError(e)', 'isTransientInfraError(e)'),
 ]
 if len(sys.argv) > 2: M = [m for m in M if m[0].split()[0] in sys.argv[2:]]
 
 def run(m):
-    name, a, b = m; mid = name.split()[0]
-    if a and SRC.count(a) != 1: return f'PATTERN  {name}: x{SRC.count(a)}'
+    name, a, b = m[:3]; mid = name.split()[0]; file = m[3] if len(m) > 3 else LIQ; src = SRCS[file]
+    if a and src.count(a) != 1: return f'PATTERN  {name}: x{src.count(a)}'
     d = f'{OUT}/{mid}'; shutil.copytree(ROOT, d, ignore=shutil.ignore_patterns('node_modules', '.git')); os.symlink(os.path.realpath(f'{ROOT}/node_modules'), f'{d}/node_modules')
-    open(f'{d}/src/lean/liquidation.ts', 'w').write(SRC.replace(a, b) if a else SRC)
+    open(f'{d}/{file}', 'w').write(src.replace(a, b) if a else src)
     try: r = subprocess.run(['node', '--import', 'tsx/esm', '--test', *TESTS], cwd=d, capture_output=True, text=True, timeout=900).stdout
     except subprocess.TimeoutExpired: return f'TIMEOUT  {name}: no verdict'
     tail = r.split('failing tests:')[-1] if 'failing tests:' in r else ''
