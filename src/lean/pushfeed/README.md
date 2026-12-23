@@ -84,7 +84,7 @@ Feeds announced in the feed log (`user-policy.ts`, shared byte for byte with the
 - A pool source of a user feed whose quote-side vault is worth < 5,000 USD is an error, not a price.
 - New feeds are added to the lookup table in the background (a full table is replaced); until then they are ordinary keys in the Post. Up to 4 Posts are sent at once.
 - First price after a pickup needs half a TWAP window (10 s) of pool reads, i.e. at least two ticks: run a user set with a short `PFP_TICK_MS`.
-- Size: 200 feeds are about 8 pool-account reads per 3 s and 4 Jupiter calls per 4 s. Keyless Jupiter (0.5 RPS) and the public mainnet RPC are not enough: set `JUPITER_API_KEY` and a keyed `PFP_POOL_RPC_URL`.
+- Size: 200 feeds are 6 to 18 pool-account reads per 3 s (1 to 3 pools each) and 4 Jupiter calls per 4 s. Keyless Jupiter (0.5 RPS) and the public mainnet RPC are not enough: set `JUPITER_API_KEY` and a keyed `PFP_POOL_RPC_URL`.
 
 ## Logs, health, audit
 
