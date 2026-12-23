@@ -48,7 +48,7 @@ test("a new market that no node shows yet: the others wait GONE_MS, the alarm en
   resetKeys(); const [s, a, b] = fixtureMarkets(), v = fixtureVictim(a, SIDE.LONG), v2 = fixtureVictim(b, SIDE.LONG), late = s.m.get(b.key)!; s.m.delete(b.key); add(s, v, taker()); const P = [...s.p.values()].at(-1)!;
   const w = new World({ rev, st: s, takers: [P.key], net: std(), sampleMs: 400, served: [a.key, b.key] });
   w.op(12_000, (q) => { q.m.set(b.key, { ...late }); add(q, v2); }); await w.run(60_000);
-  assert.ok(w.at(v.key)! < 5 + GRACE, String(w.at(v.key))); assert.ok(w.at(v2.key) !== null, "the leg on the new market"); assert.equal(says(w, b.key).named, false); assert.ok(w.lines.some((l) => /oracle is fresh again/.test(l)));
+  assert.ok(w.at(v.key)! < 5 + GRACE && w.at(v.key)! > GRACE, String(w.at(v.key))); assert.ok(w.at(v2.key) !== null, "the leg on the new market"); assert.equal(says(w, b.key).named, false); assert.ok(w.lines.some((l) => /oracle is fresh again/.test(l)));
 });
 
 test("no served market shows: a wrong program or a broken node; the ticks fail for as long as that lasts and health is down", async () => {
@@ -70,6 +70,58 @@ test("our lost transaction on a market that no read shows keeps its size: the po
     if (side === "small") { assert.equal(w.cnt.landRefused, 0, what); assert.equal(w.badDebtBooked(), 0, what); assert.ok(w.at(big.key)! < 25, what); assert.ok(w.at(other.key)! > w.at(big.key)!, what); }
     else assert.ok(w.at(other.key)! < 9 + GRACE + 5, what);
   }
+});
+
+test("a large leg on another market whose portfolio took the place of our lost transaction gets the next turn: its size counts at the last price too", async () => {
+  resetKeys(); const [s, a, b] = fixtureMarkets(), v1 = fixtureVictim(b, SIDE.LONG), v2 = fixtureVictim(b, SIDE.LONG), n = fixtureVictim(a, SIDE.SHORT), P = taker(200_000_000_000n); add(s, v1, P);
+  const w = new World({ rev, st: s, takers: [P.key], net: { ...std(), land: (t: any, _n: number, ms: number) => (t.liq?.victim === v1.key && ms < 13_000 ? null : 2) }, sampleMs: 400, served: [a.key, b.key], keeper: { discoverMs: 500 } } as any);
+  w.op(1_600, (q) => add(q, v2, n)); for (let t = 2_000; t <= 12_000; t += 1_000) w.op(t, (q) => move(q, b.key, -30n)); for (let t = 12_400; t <= 14_000; t += 400) w.op(t, (q) => move(q, b.key, 100n));
+  holes(w, (t) => (t > 1_000 && t < 6_000 ? [b.key] : [])); await w.run(70_000);
+  assert.ok(w.at(v2.key)! < 8, String(w.at(v2.key))); assert.equal(w.badDebtBooked() + w.badDebtLeft(false), 0);
+});
+
+test("a node that hides a market hides the portfolios on it too, in the reads and in a scan: they are looked for again as soon as the market shows, not 30 s later", async () => {
+  for (const [from, to, slow] of [[22, 34, 0], [8, 36, 0], [8, 72, 1_500]]) { // the last: a second scan began in the hole and still runs when the market shows
+    resetKeys(); const [s, a, b] = fixtureMarkets(), v = fixtureVictim(b, SIDE.LONG), P = taker(), healthy = taker(9_000_000_000n); openLeg(s, healthy, a, SIDE.LONG, 1_000n); add(s, P, healthy, v); move(s, b.key, 400n); let scans = 0, after = 0;
+    const w = new World({ rev, st: s, takers: [P.key], net: { ...std(), ...(slow ? { latency: (m: string) => (m === "gpa" ? slow : 100) } : {}) } as any, sampleMs: 400, served: [a.key, b.key] }), on = () => w.clk.ms >= from * 1000 && w.clk.ms < to * 1000; // the leg is healthy at first and falls at risk inside the hole
+    w.op((from + 1) * 1000, (q) => move(q, b.key, -400n)); for (let t = from + 2; t < 90; t++) w.op(t * 1000, (q) => move(q, b.key, -5n));
+    const c = (w as any).conn.bind(w); (w as any).conn = (g: number) => { const k = c(g), read = k.getMultipleAccountsInfoAndContext, gpa = k.getProgramAccounts;
+      k.getMultipleAccountsInfoAndContext = async (ks: PublicKey[], cfg: unknown) => { const x = on(), r = await read(ks, cfg); if (x) ks.forEach((q, i) => { if ([b.key, v.key].includes(q.toBase58())) r.value[i] = null; }); return r; };
+      k.getProgramAccounts = async (p: unknown, cfg: unknown) => { const x = on(); if (!x && w.clk.ms > to * 1000 && w.clk.ms < (to + 20) * 1000) after++; const r = await gpa(p, cfg); if (x) { r.value = r.value.filter((y: any) => y.pubkey.toBase58() !== v.key); scans++; } return r; }; return k; };
+    await w.run(slow ? 150_000 : 110_000); const what = `hole ${from}-${to}: served at ${w.at(v.key)} s, ${w.badDebtBooked()} bad debt, ${scans} scans in the hole`; assert.equal(scans, slow ? 32 : 16, what); assert.equal(after, 16, `${after} requests of a scan after ${what}`);
+    assert.ok(w.at(v.key) !== null && w.at(v.key)! < to + (slow ? 16 : 5), what); if (!slow) assert.equal(w.badDebtBooked(), 0, what);
+    assert.equal((w.l as any).known.has(v.key), false, "a portfolio without a leg leaves the list at the next scan");
+  }
+});
+
+test("each market has its own GONE_MS, every missing one is named, and the last price is that market's own and the newest one", async () => {
+  { // one that closed long ago comes first in the list; a second one hides for less than GONE_MS while a leg falls at risk: nothing is planned until it shows
+    const go = async () => { const gone = newKey(), x = setup([gone], { pollMs: 500, keeper: { discoverMs: 500 } }); x.s.p.delete(x.v.key); x.w.op(10_200, (q) => add(q, x.v)); holes(x.w, (t) => (t > 10_000 && t < 12_500 ? [x.b.key, gone] : [gone])); await x.w.run(30_000); return x.w.at(x.v.key)!; };
+    const at = await go(); assert.ok(at >= 12.5 && at < 17, String(at));
+  }
+  { // two closed ones
+    const g = [newKey(), newKey()], x = setup(g); await x.w.run(20_000); const r = x.w.l.health(2_000).reasons.join("\n"); for (const k of g) assert.ok(r.includes(k.slice(0, 8)), r);
+  }
+  { // the only served market
+    resetKeys(); const [s, a] = fixtureMarkets(), P = taker(); add(s, P); const w = new World({ rev, st: s, takers: [P.key], net: std(), sampleMs: 400, served: [a.key] }); w.op(5_000, (q) => { q.m.delete(a.key); }); await w.run(30_000); assert.equal(w.l.health(2_000).code, 2);
+  }
+  for (const [name, first, factor] of [["another missing one is first in the list", true, 1n], ["the price fell to a tenth before the market hid", false, 10n]] as const) {
+    resetKeys(); const [s, a, b] = fixtureMarkets(), P = taker(200_000_000_000n), big = fixtureVictim(b, SIDE.LONG), small = fixtureVictim(a, SIDE.SHORT), gone = newKey(); add(s, P); const real = s.m.get(b.key)!.markPrice;
+    if (factor > 1n) s.m.get(b.key)!.markPrice = real / factor;
+    const w = new World({ rev, st: s, takers: [P.key], net: { ...std(), land: (t: any, _n: number, ms: number) => (t.liq?.victim === big.key && ms < 24_500 ? null : 2) }, sampleMs: 400, served: [a.key, ...(first ? [gone] : []), b.key], keeper: { discoverMs: 1_000 } } as any);
+    w.op(5_000, (q) => { q.m.get(b.key)!.markPrice = real; add(q, big); }); w.op(9_000, (q) => add(q, small));
+    holes(w, () => (w.clk.ms > 14_000 && w.clk.ms < 24_000 ? [b.key] : [])); await w.run(60_000); assert.ok(w.at(small.key)! > w.at(big.key)!, `${name}: small ${w.at(small.key)} big ${w.at(big.key)}`); assert.equal(w.cnt.landRefused, 0, name);
+  }
+});
+
+test("while a market is left out, the legs on the others keep how long they have been at risk (the alarm) and their turns", async () => {
+  const gone = newKey(), x = setup([gone], { net: { ...std(), land: () => null } }); await x.w.run(90_000); assert.ok(x.w.l.health(2_000).reasons.some((r: string) => /at risk for \d+s/.test(r)), x.w.l.health(2_000).reasons.join("\n"));
+  const wait = async (extra: string[]) => { // one portfolio; small legs on b fall at risk all the time, one large leg on a waits for its turn
+    resetKeys(); const [s, a, b] = fixtureMarkets(), P = taker(200_000_000_000n), v = fixtureVictim(a, SIDE.SHORT); add(s, P);
+    const w = new World({ rev, st: s, takers: [P.key], net: { ...std(), land: () => 6 }, sampleMs: 400, served: [a.key, b.key, ...extra], keeper: { discoverMs: 500 } } as any);
+    for (let t = 5_000; t < 60_000; t += 800) w.op(t, (q) => add(q, fixtureVictim(b, SIDE.LONG, 5))); w.op(12_000, (q) => add(q, v)); await w.run(80_000); return w.at(v.key) ?? 80;
+  };
+  const alone = await wait([]), mine = await wait([newKey()]); assert.ok(mine < alone + 3, `${mine} s, ${alone} s without the closed market`);
 });
 
 // ---- the two halves of the rule
