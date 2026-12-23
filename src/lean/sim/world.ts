@@ -13,7 +13,7 @@ import * as fs from "node:fs"; import * as os from "node:os"; import * as path f
 import bs58 from "bs58"; import { PublicKey, Transaction } from "@solana/web3.js"; import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { VClock } from "./clock.js";
 import { BANK, Chain, DEX, PAYER, PROG, ROW, SIDE, STATUS, encM, encP, exec, liqOf, newKey, payerKey, wants, type PflState, type State, type TxRec } from "./chain.js";
-import { evaluatePortfolio, planTakeoverSlice } from "../vendor/percolator-cli/lean/index.js";
+import { evaluatePortfolio, planTakeoverSlice, type CoreRules } from "../vendor/percolator-cli/lean/index.js";
 
 export type Method = "acct" | "read" | "sim" | "pre" | "status" | "gpa" | "blockhash" | "height";
 export interface Rev { name: string; LeanLiquidator: any; txDefaults: { pollMs: number; budgetMs: number }; /** the socket pool a JSON-RPC method uses */ laneOf?: (method: string) => Lane }
@@ -44,7 +44,7 @@ export interface Net {
   /** called when a send reaches the node, before its preflight (scenario hook) */ onSend?: (t: TxRec) => void;
   /** NOT a real RPC: portfolios from the lagging bank but markets from the tip, labelled with the lagging slot (the r4 E5 harness did this; only for reproducing it) */ torn?: boolean;
 }
-export interface WorldOpt { rev: Rev; st: State; takers: string[]; sides?: Record<string, "long" | "short">; net?: Net; pollMs?: number; journal?: boolean; keeper?: Record<string, unknown>; served?: string[]; confirmPollMs?: number; sampleMs?: number; onTick?: (w: World, n: number) => void; seed?: number }
+export interface WorldOpt { rev: Rev; st: State; takers: string[]; /** the Core the chain runs (default leg-v1); what the keeper believes is keeper.coreRules */ rules?: CoreRules; sides?: Record<string, "long" | "short">; net?: Net; pollMs?: number; journal?: boolean; keeper?: Record<string, unknown>; served?: string[]; confirmPollMs?: number; sampleMs?: number; onTick?: (w: World, n: number) => void; seed?: number }
 export interface Served { victim: string; market: string; side: number; ms: number; mode: 0 | 1; closed: bigint; to: string | null; sig: string }
 export interface Wait { key: string; fromMs: number; servableMs: number; maxRunMs: number; run: number }
 /** why the keeper says a servable leg is not signed yet, in classes */
@@ -60,7 +60,7 @@ export class World {
   private ac: AbortController | null = null; private hashes = new Map<string, number>(); private ghosts = new Map<string, { from: number; to: number; err: boolean; level: string }>(); private nreq = 0; readonly dir: string | null; readonly buf0: bigint; private tick0 = 0;
   /** at-risk accounting, sampled from the chain every sampleMs */ readonly waits = new Map<string, Wait>(); readonly doneWaits: Wait[] = []; silentMs = 0; maxSilentMs = 0; private silentRun = 0; private unnamed = new Map<string, number>(); riskMs = 0; /** servable seconds by the keeper's own reason (revisions that name legs) */ readonly waitWhy: Record<string, number> = {};
   constructor(o: WorldOpt) {
-    this.o = o; this.net = o.net ?? {}; this.c = new Chain(o.st); this.dir = o.journal === false ? null : fs.mkdtempSync(path.join(os.tmpdir(), "liqsim-")); this.buf0 = this.buffers();
+    this.o = o; this.net = o.net ?? {}; this.c = new Chain(o.st); this.c.rules = o.rules ?? "leg-v1"; this.dir = o.journal === false ? null : fs.mkdtempSync(path.join(os.tmpdir(), "liqsim-")); this.buf0 = this.buffers();
     this.c.onLand = (r, before) => { if (!r.liq) return; if (r.err) { this.cnt.landRefused++; this.why(`land: ${r.err}`); return; } const leg = before.p.get(r.liq.victim)!.legs.find((x) => x.market === r.liq!.market)!; this.served.push({ victim: r.liq.victim, market: r.liq.market, side: leg.side, ms: (r.slot! - this.c.slot0) * 400, mode: r.liq.mode, closed: r.closed, to: r.liq.to, sig: r.sig }); };
   }
   private why(k: string) { this.cnt.refusedWhy[k] = (this.cnt.refusedWhy[k] ?? 0) + 1; }
@@ -89,7 +89,7 @@ export class World {
   private legKey(st: State, l: { victim: string; market: string }) { const x = st.p.get(l.victim)?.legs.find((y) => y.market === l.market); return x ? `${l.victim}:${l.market}:${x.index}` : `${l.victim}:${l.market}:-`; }
 
   /** the transaction on the bank of slot `at` (a simulation or a preflight): its state, with the clock of the next slot */
-  private dry(at: number, tx: Transaction) { const st = this.c.view(at); st.slot = at + 1; return exec(st, tx).err; }
+  private dry(at: number, tx: Transaction) { const st = this.c.view(at); st.slot = at + 1; return exec(st, tx, this.c.rules).err; }
 
   /** the Connection the keeper gets; a crashed keeper's connection never answers again */
   private conn(gen: number): any {
@@ -107,7 +107,7 @@ export class World {
       getEpochInfo: () => live(async () => { await s.rpc("height"); const at = s.node("height"); return { blockHeight: at, absoluteSlot: at }; }),
       simulateTransaction: (t0: any, cfg?: any) => live(async () => {
         await s.rpc("sim"); s.cnt.sims++; const at = s.node("sim"); if (!s.net.floorOnReadsOnly) s.behind("behindSim", at, cfg); const tx: Transaction = t0.message ? Transaction.populate(t0.message) : t0; if (!cfg?.replaceRecentBlockhash && blockhashErr(tx, at)) return { context: { slot: at }, value: { err: "BlockhashNotFound", logs: [] } };
-        const l = liqOf(tx), e = s.net.refuse?.("sim", { victim: l?.victim ?? null }, s.clk.ms) ? "forced" : s.dry(at, tx); if (e) { if (l) { s.cnt.simRefused++; s.why(`sim: ${e}`); } s.lines.push(`${(s.clk.ms / 1000).toFixed(2)}s [sim refused] ${e}`); } return { context: { slot: at }, value: { err: e ? { InstructionError: [1, { Custom: 103 }] } : null, logs: e ? [e] : [] } };
+        const l = liqOf(tx), e = s.net.refuse?.("sim", { victim: l?.victim ?? null }, s.clk.ms) ? "forced" : s.dry(at, tx); if (e) { if (l) { s.cnt.simRefused++; s.why(`sim: ${e}`); } s.lines.push(`${(s.clk.ms / 1000).toFixed(2)}s [sim refused] ${e}`); } return { context: { slot: at }, value: { err: e ? { InstructionError: [1, { Custom: s.o.rules === "portfolio-v1" && e.endsWith("positionHealthy") ? 116 : 103 }] } : null, logs: e ? [e] : [] } };
       }),
       sendRawTransaction: (raw: Buffer, cfg?: any) => live(async () => {
         const tx = Transaction.from(raw), sig = bs58.encode(tx.signature!), l = liqOf(tx); let r = s.c.txs.get(sig);

@@ -18,6 +18,7 @@
  *   LEAN_DISCOVER_MS         portfolio re-discovery interval (default 10000 on mainnet, else 30000); LEAN_DISCOVERY=legs|dex (dex = one scan of the dex; default on mainnet, else legs)
  */
 import { PublicKey } from "@solana/web3.js";
+import type { CoreRules } from "./vendor/percolator-cli/lean/liquidator.js";
 
 /** upper bound of LIQ_PORTFOLIOS */
 export const MAX_TAKEOVER_PORTFOLIOS = 64;
@@ -59,6 +60,8 @@ export interface LeanKeeperConfig {
   priceSource: LeanPriceSource;
   role: LeanRole;
   liqMode: "takeover" | "bankrupt-only";
+  /** the liquidation health test of the deployed Core (manifest `coreRules`) */
+  coreRules: CoreRules;
   pollMs: number;
   pricePollMs: number;
   discoverMs: number;
@@ -91,6 +94,13 @@ export function parseLeanCluster(raw: string | undefined, manifestCluster: unkno
   if (v === "mainnet-beta") return "mainnet"; // the stack manifests' and Solana's name for the same cluster
   if (v === "") throw new Error("LEAN_CLUSTER (local | devnet | mainnet | mainnet-beta) is required: the manifest names no cluster");
   throw new Error(`LEAN_CLUSTER must be local | devnet | mainnet (alias mainnet-beta), got "${v}"`);
+}
+
+/** Manifest key `coreRules`: missing = leg-v1 (the Core of today); anything but the two known names is refused, never read as the default. */
+export function parseCoreRules(raw: unknown): CoreRules {
+  if (raw === undefined) return "leg-v1";
+  if (raw === "leg-v1" || raw === "portfolio-v1") return raw;
+  throw new Error(`manifest: coreRules must be leg-v1 | portfolio-v1, got ${JSON.stringify(raw)}`);
 }
 
 export function loadLeanConfig(manifest: any, env: Readonly<Record<string, string | undefined>>): LeanKeeperConfig {
@@ -188,6 +198,7 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
     priceSource: priceSource as LeanPriceSource,
     role: role as LeanRole,
     liqMode: modeRaw as "takeover" | "bankrupt-only",
+    coreRules: parseCoreRules(manifest.coreRules),
     pollMs: envNum(env, "LEAN_POLL_MS", 2_000, 250, 600_000),
     pricePollMs: envNum(env, "LEAN_PRICE_POLL_MS", 1_000, 200, 600_000),
     // a leg opened and bankrupt between two discoveries is never seen, so mainnet looks every 10 s with ONE scan of the dex; the other clusters run on shared free endpoints

@@ -104,8 +104,8 @@ ensure_children() {
 # the new-market fast path (scripts/lean-fastpath.ts, docs/lean-keeper.md): polls the Launcher cfg's marketCount every LEAN_FASTPATH_MS (2 s) and appends a newly launched + activated market to
 # relay.json within seconds, instead of waiting for the next full discover pass (3-4.5 min on devnet; a market goes stale after maxStaleness slots). Read-only on chain; the full pass below stays the
 # safety net and merges its output. LEAN_FASTPATH=0 turns it off (the pre-fast-path behaviour). It is independent of the keepers: a keeper restart does not touch it.
-# the signature of the programs the keepers run with: a change needs a restart (same text the pass below compares)
-prog_sig() { { grep -h '"program"' "$R/relay.json" "$R/rc.json"; grep -h '"percolator"\|"dex"' "$R/manifest.json"; } 2>/dev/null | tr -d ' \n'; }
+# the signature of the programs (and of the Core's liquidation rules) the keepers run with: a change needs a restart (same text the pass below compares)
+prog_sig() { { grep -h '"program"' "$R/relay.json" "$R/rc.json"; grep -h '"percolator"\|"dex"\|"coreRules"' "$R/manifest.json"; } 2>/dev/null | tr -d ' \n'; }
 # the fast path appended a market to an EMPTY relay.json (the first market of a stack, or after every market was wound down): no keeper is running yet (the pass below starts them only after IT
 # found something), so start them on the current files now instead of waiting for the next pass. Checked every 5 s in the sleep loop; a no-op while a keeper runs or LEAN_FASTPATH=0.
 ensure_relay_keeper() {
@@ -134,7 +134,7 @@ LAST=""; LASTPROG=""; PROG=""
 # OPT-IN (LEAN_START_FROM_FILES=1): by default the service waits for one successful discovery before it starts keepers, because files an earlier run left behind
 # can be for another stack (test "a FAILING first discovery does not start keepers on files an earlier run left behind"). Devnet soak sets it in keeper-run.sh.
 if [ "${LEAN_START_FROM_FILES:-0}" = 1 ] && [ -s "$R/manifest.json" ] && grep -q '"cfg"' "$R/relay.json" 2>/dev/null; then
-  LAST=$(cat "$R/relay.json" "$R/rc.json" 2>/dev/null | shasum | cut -c1-16); LASTPROG=$({ grep -h '"program"' "$R/relay.json" "$R/rc.json"; grep -h '"percolator"\|"dex"' "$R/manifest.json"; } 2>/dev/null | tr -d ' \n')
+  LAST=$(cat "$R/relay.json" "$R/rc.json" 2>/dev/null | shasum | cut -c1-16); LASTPROG=$({ grep -h '"program"' "$R/relay.json" "$R/rc.json"; grep -h '"percolator"\|"dex"\|"coreRules"' "$R/manifest.json"; } 2>/dev/null | tr -d ' \n')
   say "starting keepers from the files of the last discovery (set $LAST) before the first discovery pass"
   start_keeper relay; grep -q '"cfg"' "$R/rc.json" 2>/dev/null && start_keeper rc
 fi

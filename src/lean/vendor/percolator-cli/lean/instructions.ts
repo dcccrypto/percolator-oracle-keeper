@@ -705,7 +705,7 @@ export function adapterCrank(o: PublicKey, a: { cfg: PublicKey; market: PublicKe
 
 // ================================================================= reward module
 /** reward op 0 InitReward. One-shot bind of a RewardCfg to a market's buy-and-burn.
- *  cfg = fresh REWARD_CFG_SIZE account owned by the reward program; it SIGNS (create it in the same transaction);
+ *  cfg = fresh account of the DEPLOYED module's cfg size (REWARD_CFG_SIZE, or REWARD_CFG_SIZE_V2 on the devnet-track module), owned by the reward program; it SIGNS (create it in the same transaction);
  *  `payer` is only an account slot. quoteVault / targetEscrow (/ burnSink for burnMode=1) = token accounts owned by
  *  the rewm PDA, amount 0, without a delegate or close authority. The quote mint must be exactly 82 B (plain SPL
  *  mint); burnMode 0 is refused on the native mint and on a mint with a freeze authority; a Token-2022 target mint

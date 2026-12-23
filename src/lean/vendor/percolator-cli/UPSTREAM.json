@@ -6,23 +6,23 @@
     "lean/abi.ts": "f9dfd679b7f48aace3543aa5a9e702e056b574e1378d1012aa770c45d769b8a4",
     "lean/bundle.ts": "e43a7088ac735d1b1a07b52ee92d0dbfeb13dd60e1924c5d0a077212816b5dfe",
     "lean/cluster.ts": "1ddb55845707baba0303cb271544b276f96f3619d7b59376a729992149a6c8ba",
-    "lean/constants.ts": "9b7b129524cca075f77214d88cc3232229e9dbe51a7ffc1ba97bf745cee87423",
+    "lean/constants.ts": "f80b11f301b0456daca046c4987a544a47d21cbe7e38cae570a96412f04f840d",
     "lean/core-math.ts": "aa9e78465c78b1fdeb8ee11bfdc68508713cca7e984f15825c79e9ec7425b08d",
     "lean/cross-plan.ts": "16ae46c5236fba65ba9f171b6f49648c3f60b56c2c4cc8af9b8d0bba3f1ec636",
-    "lean/discover.ts": "df31dbfdbfac27baa7b9f50dcb538c296dae45a4b1b5a3d1ebfc836bc18d102b",
-    "lean/errors.ts": "c717ab5bb2110316c4f4ab19edbde2175bd1ad6f179e51a10a121a6b7ae1771a",
-    "lean/events.ts": "9666c29dacaa8ac0b7a622ea1a9c08226351cfd079ae96a04febdf90bd5b67a2",
+    "lean/discover.ts": "0de6abea37d4a2d2a34f065d75a9b199402bc8dd64d18d522d86f7bc98a70be3",
+    "lean/errors.ts": "51c21fcf0b806f320596ea63790c5f242945a3888a8e415dff3126ffed59bc71",
+    "lean/events.ts": "d2ef40897551aaa79135ff4019530c939d2bcb702a6469892fbec89efbf323d1",
     "lean/governance-module.ts": "f312dfd923fc54ad27f98294999d299a6ec700440603b2a3833171ad713701a9",
     "lean/incentives-module.ts": "3ce19a641a710e5a4af9b70adbe8b6f986e410b37471915286449885b2879f8a",
     "lean/index.ts": "cf8397368a9804e201f7cf3a0d265f22027838930f40e2ba263c9b12f0d06ff1",
-    "lean/instructions.ts": "fe2d3c01b9ca81e9d743dc4f32cd1ddd9863b41295c07d3e79ade6522deb32cc",
-    "lean/insurance-module.ts": "c42fd9d4ecd82177fe1a9f17585405f67c5517d5ae635cdb42b892478b3430b6",
-    "lean/liquidator.ts": "1b509961b97bc90b638ee909cb1315682935ead8137bbd3b4d8b29a723213e65",
+    "lean/instructions.ts": "31f30e2708a50cd12c3fee1eed05c601da3dcb4b9f7f6415a21c4b1121253c91",
+    "lean/insurance-module.ts": "31f5190a42b66de497ca2e32c09dc5c3e7173291d60be3686b6e56cee6447737",
+    "lean/liquidator.ts": "d1ddcdd93238f7622ee10bd697d4c98ae257539c1c7e4f8c1d12af9cc29ef4e5",
     "lean/mask.ts": "98e384e152e8ddef17eb6a02a2d0560497a5c7e1157dd005ec5cfa216cb0803e",
     "lean/oracle-clamp.ts": "7ff777562259eb84d3fa2d3be1348e6d3371f82120a259a1c059a9582d576385",
-    "lean/parsers.ts": "fddaa9af24710c952608bc25798282169450de1986f2da8e352b5c775373683b",
-    "lean/percolator-vault.ts": "92a3332f91ca9c0313695f0be091d1946af0583c3654a9d6c98defe6bc6c3ebc",
-    "lean/prize-monitor.ts": "16b47cb021c62ca1887375f2867a16197be169169cc4373c33e58e5a9e422eb5",
+    "lean/parsers.ts": "869966a9be0d8b7a13e5ac290e3e7ca29aacdad489f0939d1f057fc3a550c952",
+    "lean/percolator-vault.ts": "fece3434e9a6bd61b68d0668dd489f096670379c4844848236aa209157a5faa0",
+    "lean/prize-monitor.ts": "2d088a6d26d5a32814720914db9d975e77b1e401cdbe92fb2e6e9ae099c13d78",
     "lean/pyth-keeper.ts": "bec1228b591af18d5224c8a6413ad93ad5bf6b27463ba7a33f8deb20a59ca439",
     "lean/pyth.ts": "6c272837e3af183fdfc706e0370a477505936997614e630f555d2c7d10e1ac8c",
     "lean/quote-keeper.ts": "12a68e02664cc597107c0e122bcf14289db06cd4464e13cef9ebb40a54130b1b",
@@ -34,5 +34,47 @@
     "lean/spot-source.ts": "339d98dbe4d6adfd68e7e555f59b82bb4fd2bd5bdf16f9dd0cef3523e6c6e6d5",
     "bs58.d.ts": "31b753daa34a3c2f0b2028d4b408b6e43015ab84656e3a875d27fca764e9268c",
     "LICENSE": "fe550b298a4c52462376b4383e182606a7fcc2ce9f071f59367024831d13612d"
+  },
+  "localChanges": {
+    "lean/constants.ts": {
+      "why": "devnet track: reads both account sizes (vault 304 / 320 B, RewardCfg 400 / 408 B); marketId offset",
+      "upstreamSha256": "9b7b129524cca075f77214d88cc3232229e9dbe51a7ffc1ba97bf745cee87423"
+    },
+    "lean/parsers.ts": {
+      "why": "devnet track: reads both account sizes (vault 304 / 320 B, RewardCfg 400 / 408 B)",
+      "upstreamSha256": "fddaa9af24710c952608bc25798282169450de1986f2da8e352b5c775373683b"
+    },
+    "lean/discover.ts": {
+      "why": "devnet track: reads both account sizes (vault 304 / 320 B, RewardCfg 400 / 408 B)",
+      "upstreamSha256": "df31dbfdbfac27baa7b9f50dcb538c296dae45a4b1b5a3d1ebfc836bc18d102b"
+    },
+    "lean/prize-monitor.ts": {
+      "why": "devnet track: reads both account sizes (vault 304 / 320 B, RewardCfg 400 / 408 B)",
+      "upstreamSha256": "16b47cb021c62ca1887375f2867a16197be169169cc4373c33e58e5a9e422eb5"
+    },
+    "lean/instructions.ts": {
+      "why": "devnet track: comment on the RewardCfg size only",
+      "upstreamSha256": "fe2d3c01b9ca81e9d743dc4f32cd1ddd9863b41295c07d3e79ade6522deb32cc"
+    },
+    "lean/percolator-vault.ts": {
+      "why": "devnet track: reads both account sizes (vault 304 / 320 B, RewardCfg 400 / 408 B); op 7 takes the vault writable; op 9 SettleMaturedWithdrawVault",
+      "upstreamSha256": "92a3332f91ca9c0313695f0be091d1946af0583c3654a9d6c98defe6bc6c3ebc"
+    },
+    "lean/insurance-module.ts": {
+      "why": "devnet track: Deposit is always 17 B; op 6 Forfeit; errors 515 / 516; event 57",
+      "upstreamSha256": "c42fd9d4ecd82177fe1a9f17585405f67c5517d5ae635cdb42b892478b3430b6"
+    },
+    "lean/errors.ts": {
+      "why": "devnet track: help texts for vault 515 / 516 and insurance 515 / 516",
+      "upstreamSha256": "c717ab5bb2110316c4f4ab19edbde2175bd1ad6f179e51a10a121a6b7ae1771a"
+    },
+    "lean/events.ts": {
+      "why": "devnet track: events 57, 65, 66",
+      "upstreamSha256": "9666c29dacaa8ac0b7a622ea1a9c08226351cfd079ae96a04febdf90bd5b67a2"
+    },
+    "lean/liquidator.ts": {
+      "why": "CoreRules portfolio-v1: the portfolio health test of the devnet-track Liquidate (Impl/LiquidateDsl.lean, Kernels.lean); leg-v1, the default, is unchanged",
+      "upstreamSha256": "1b509961b97bc90b638ee909cb1315682935ead8137bbd3b4d8b29a723213e65"
+    }
   }
 }
