@@ -16,7 +16,7 @@ npm run lean-pushfeed-pusher -- --once       # one tick, then exit
 npm run lean-pushfeed-pusher -- --live       # sends (also creates / extends the lookup table)
 ```
 Refuses to start when: any RPC endpoint (primary and every fallback) does not report the devnet genesis (mainnet is always refused); the key is not a
-**live** key in the set; the policy dir is empty or a policy is invalid; a policy has a `pool` source and `PFP_POOL_RPC_URL` is unset.
+**live** key in the set; the policy dir is empty (allowed with `PFP_USER_FEEDS=1`) or a policy is invalid; a policy has a `pool` source and `PFP_POOL_RPC_URL` is unset.
 
 ## Environment
 
@@ -44,7 +44,7 @@ Refuses to start when: any RPC endpoint (primary and every fallback) does not re
 ## Policy
 
 `policyHash = sha256(JCS(policy))` (RFC 8785, our subset: objects, arrays, strings, finite numbers); `policyTag` = first 4 bytes of the hash, little-endian u32.
-A market is served only when the on-chain `feed.policyHash` equals the hash of a policy file read from the policy dir at start-up (otherwise `PFP SKIP reason=allowlist`, never posted). Editing or removing a policy file takes effect only after a restart.
+A market is served only when the on-chain `feed.policyHash` equals the hash of a policy file read from the policy dir at start-up (otherwise `PFP SKIP reason=allowlist`, never posted). Editing or removing a policy file takes effect only after a restart (user feeds, below, are the exception: they come and go while running).
 A pending `SetPolicy` on a feed logs `PFP ALERT kind=setpolicy_pending`. The feed must also belong to `PFP_SET` and carry the policy's `unitExp`.
 Hashes of the example files are pinned in `policy.test.ts`; any edit changes the hash and needs a new on-chain `SetPolicy`.
 
@@ -57,9 +57,9 @@ Sources (`price` = USD; the pusher stores `round(usd * 10^-unitExp)`, so `unitEx
 - `{"kind":"pyth-hermes","feedId":"<64 hex>"}` time = publish_time
 - `{"kind":"jupiter-v3","mint":"<mint>"}` Price API v3; no timestamp, so time = arrival
 - `{"kind":"coingecko","coinId":"solana"}` simple/price; time = `last_updated_at` (often 30-60 s old: size `maxAgeSec` for it)
-- `{"kind":"pool","dex":"raydium-cpmm"|"orca-whirlpool","pool","baseMint","quoteMint","baseDecimals","quoteDecimals","twapSec":15..30,"quote":{...leg}}`
+- `{"kind":"pool","dex":"raydium-amm-v4"|"raydium-clmm"|"raydium-cpmm"|"pumpswap"|"orca-whirlpool"|"meteora-dlmm"|"meteora-damm-v2","pool","baseMint","quoteMint","baseDecimals","quoteDecimals","twapSec":15..30,"quote":{...leg}}`
   pinned pool account (mints must match or the read fails); optional `quote` leg converts the quote token to USD (e.g. SOL/USDC); without it the quote token
-  is taken as 1 USD. The value is a TWAP of the last `twapSec` of reads; less than half the window covered (start-up, RPC trouble) = no price.
+  is taken as 1 USD. The value is a TWAP of the last `twapSec` of reads; each read holds until the next; with user feeds on at most 1.5 ticks (and at least one window), at least 20 s. The price after a hole in the reads can therefore be the one from before it, with the time of the new read: holes up to 30 s at ticks up to 13 s, 55 s at a 30 s tick, 100 s at 60 s (after a longer one it is not used); less than half the window covered = no price.
 - `{"kind":"fixed","price":N,"ageSec":N}` tests only.
 
 Value: median of the fresh prices (even count: mean of the middle two, rounded down); `conf` = half (max - min); `pubTime` = the oldest used source time.
@@ -67,10 +67,43 @@ A source older than its own `maxAgeSec` (or errored) is dropped, never carried. 
 `maxSpreadBps`, `conf*1e4 > confCapBps*price` (read from the set), the oldest source is older than the set's `maxAgeSecs`, or `pubTime` would be older than
 this key's stored post. `maxAgeSec` of every source should therefore stay below the set's `maxAgeSecs` (20-60 s).
 
+## User-token feeds (`PFP_USER_FEEDS=1`, off by default)
+
+Feeds announced in the feed log (`user-policy.ts`, shared byte for byte with the app; a golden file pins the hashes) are served without a restart, up to 200.
+
+| var | meaning |
+|---|---|
+| `PFP_USER_FEEDS=1` | on; `PFP_POOL_RPC_URL` is then required and the policy dir may be empty |
+| `PFP_ADAPTER_PROGRAM`, `PFP_CORE_PROGRAM` | required: OracleAdapter and Core program ids (to see which feeds a market uses) |
+| `PFP_USER_FEEDS_MS` (10000) | feed log poll |
+| `PFP_USER_FEEDS_STATE` | cursor and accepted feeds (default `./pfp-user-feeds-<key8>.json`); deleting it only means reading the log again |
+
+- A memo counts only when the feed account is owned by PushFeed, is on `PFP_SET`, has the memo's unit and stores the expanded policy's hash. A `wake` counts only when the PushFeed root admin signed it.
+- A feed is pushed while it was created or woken < 60 min ago, or an Active Core market reads it (checked every 60 s: each market once however many adapters name it, at most 1,000 per check: first one live market of each feed, then one market of each feed in turn, so no feed's markets crowd out another's; either leg and either layout of the adapter counts). A market is taken as gone at the eleventh check in a row that does not find it.
+- A user feed's policy carries `maxMovePerMinBps` 1000: a Post is held within 10 % per minute of the feed's on-chain price, counted from its `publishSlot` (400 ms slots, pro rata, at most 18 s = 3 % in one step), and within 10 % of every on-chain price the pusher read in the last minute. When those are too far apart for both, the price stays where it is. Logged as `ALERT kind=move_limited`. The key is optional in a file policy.
+  - Time without a price is not saved up: after any gap the feed goes on from its last price, 10 % in the first minute. Only a feed's first price ever is not held (and what a pusher takes for it, see below). So a feed that slept while its token moved needs time to catch up: at 10.5 s ticks 2x takes about 8.5 minutes, 0.05x about 30.
+  - A pause clears the price on chain. The feed then publishes the price it had and goes on from there: the price of the last aggregation, as the pusher read it or as the program logged it (`last-price.ts` finds the transaction by the slot and the number of that aggregation; asked in the background from the first paused read on, again every 15 s, logged as `LASTPRICE`). Until it is found, the posts from that aggregation stand in if they still make a quorum inside the band. Without either the pusher posts nothing (`SKIP reason=no_base`) until the others have published. A post alone never counts, so fewer than k keys never set the price. Anyone can put transactions on a feed. That can delay the search, not stop it: each try reads up to 5,000 further back and the next one goes on from there; a price the logs name exactly counts whatever else is in its block. The feed stays without a price when no pusher read that price and either no node has the transaction any more, or its logs do not name the price exactly (another feed of that Post had no quorum) and a second transaction in its block cannot be read or could be meant too. The way out is then a new feed.
+  - A read that shows a state more than 750 slots older than one already seen is refused and changes nothing (`SKIP reason=old_read`); so is, also right after a start, one that was made more than 150 slots before the slot of the blockhash the Post would go out with. The minute is kept by the pusher's own clock, not by the slots nodes name.
+  - "10 % per minute" is a target, not a proof: each pusher keeps to it on its own, and two that see different sources can add up. Limits by case, for the worst source and timing:
+    - No pusher restarts: 15 % in any 60 s, 9 % in one write. Found by search (13.9 % and 7.7 %), not derived. Includes pauses, missed ticks, old reads, slots named too high and one bad key.
+    - Two or more pushers restart: 30 % in any 60 s, 22 % in one write. A pusher that starts has no memory of the last minute, and its first read may be up to 150 slots old. It then goes on from a price a minute old: when the feed fell 10 % in that minute, the next write can be 1.03 / 0.9 (14.4 %) and the 60 s 1.1 / 0.9 (22.2 %), which a search also reached; when it fell 15 %, 21 % and 29 %.
+    - No limit holds in two cases. (a) The first seconds of a new feed: two pushers whose reads are from before its first price each post a second first price. (b) Two pushers that have just started, when a node gives them an old state and says it is new.
+    - `move-limit.test.ts` checks the first two on random orders of the same faults. Below about 100 units of price one step is one unit.
+  - When the other pushers moved the feed further than a pusher's own limit allows, that pusher posts the feed's price (not its source's) until the minute has passed.
+  - One fresh source more than `maxSpreadBps` from the others stops the feed (no outlier is dropped), so one thin pool can hold it up; it cannot make it jump.
+- A pool source of a user feed whose quote-side vault is worth < 5,000 USD is an error, not a price.
+- New feeds are added to the lookup table in the background (a full table is replaced); until then they are ordinary keys in the Post. Up to 4 Posts are sent at once.
+- First price after a pickup needs half a TWAP window (10 s) of pool reads, i.e. at least two ticks: run a user set with a short `PFP_TICK_MS`.
+- Size: a round for 200 feeds is 6 to 18 pool-account calls (1 to 3 pools each) and 4 Jupiter calls. The pool reader never plans more calls per 10 s than `PFP_RPC_SHARE` of the free limit (0.3 = 15): rounds get further apart, and what does not fit goes first in the next round while its last reading ages. 200 feeds with 3 reserve pools each at share 0.3: 196 have a value on every tick; with 1 pool, or at share 1, all 200. Keyless Jupiter (0.5 RPS) is not enough for many feeds: set `JUPITER_API_KEY`. With a keyed `PFP_POOL_RPC_URL` set `PFP_RPC_SHARE=1`.
+- The feed log is read again from its start ten minutes after the first reading and then every hour, restarts or not: a node that leaves old entries out gives an answer that looks complete.
+- A failed pool call (one of several, or all) leaves the last readings in place with their own time until `maxAgeSec`; a pool account that is gone is an error at once.
+- Also for file policies, with `PFP_USER_FEEDS` unset: Posts of one tick go out up to 4 at once (none starts after a failed one); a partial HTTP 429 keeps the known quotes; a full lookup table is replaced; a failed pool call keeps the last readings;
+  pool reads stay inside the `PFP_RPC_SHARE` budget; Raydium CPMM prices leave out creator fees.
+
 ## Logs, health, audit
 
-- Every log line is `PFP <EVENT> k=v ...`: START, SKIP (market, reason, detail), DRYRUN, POST, LAND, FAIL (stage=post|balance|tick), SOURCE (kind ok/err on change),
-  ALERT (`kind=` low_balance | key_not_live | setpolicy_pending | entry_skipped_onchain), RPC, LUT, STOP. Repeats of the same SKIP/ALERT are rate-limited to one per 30 s.
+- Every log line is `PFP <EVENT> k=v ...`: START, SKIP (market, reason, detail), DRYRUN, POST, LAND, FAIL (stage=post|balance|tick), SOURCE (kind ok/err on change), LASTPRICE (after a pause),
+  ALERT (`kind=` low_balance | key_not_live | setpolicy_pending | entry_skipped_onchain), FEED / REFUSE / WAKE / POLICIES (user feeds), RPC, LUT, STOP. Repeats of the same SKIP/ALERT are rate-limited to one per 30 s.
 - Health file: `{pusher, keyIdx, dryRun, ticks, payerLamports, payerLow, consecutiveTxFailures, txLanded, txFailed, lastError, sourceKinds, markets: {M: {lastValue,
   sourcesFresh, sourcesTotal, lastLandedSlot, onchainPostSlot, skips{reason:n}, consecutiveFailures, servable, lastReason}}}`.
 - Audit: per Post, `digest = sha256(JCS({v,pusher,tickSec,markets:[{market,feed,policyHash,sources:[raw reads],value}]}))` goes in the Post data; the same document is
@@ -80,4 +113,4 @@ this key's stored post. `maxAgeSec` of every source should therefore stay below 
 - Landing is read back from the feed on a later tick (our key's record has a newer post slot and a pubTime >= ours): no per-transaction status polling (the free RPC allows ~10 `getSignatureStatuses` per 10 s per IP), and a tick never waits for a confirmation. A market with a Post in flight is not re-sent. Unseen after `PFP_LAND_WAIT_MS` the status is asked once: failed / dropped = `PFP FAIL stage=post` and the market is re-sent; confirmed but our record did not move = the program skipped the entry (`PFP ALERT kind=entry_skipped_onchain`), retried at the heartbeat.
 
 `client.ts` is a verbatim copy of `pushfeed-build/wt/companions/client/pushfeed.ts` (see its header); re-copy it, don't edit it. Tests: `npm test`
-(`src/lean/pushfeed/*.test.ts`; pool decoders are checked against real mainnet account bytes in `__fixtures__/pools.json`).
+(`src/lean/pushfeed/*.test.ts`; pool decoders are checked against real mainnet account bytes in `__fixtures__/pools.json` and `pools-user.json`).

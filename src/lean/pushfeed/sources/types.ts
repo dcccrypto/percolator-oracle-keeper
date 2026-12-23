@@ -1,7 +1,7 @@
 import type { Policy, SourceSpec } from "../policy.ts";
 
-/** USD price and the unix-second time of the data. */
-export interface RawQuote { price: number; time: number }
+/** USD price and the unix-second time of the data. `liquidityUsd` = what the quote-side vault of a pool is worth (read only for reqs under the floor). */
+export interface RawQuote { price: number; time: number; liquidityUsd?: number }
 export interface SourceCtx {
   fetchFn: typeof fetch; nowMs: () => number; timeoutMs: number;
   /** key values are never logged; they travel in headers only */
@@ -11,7 +11,8 @@ export interface SourceCtx {
   pool?: import("./pool.ts").PoolReader;
   allowFixed: boolean;
 }
-export interface Req<S extends SourceSpec = SourceSpec> { id: string; spec: S }
+/** `floor`: a user-token policy reads this pool source, so its quote-side liquidity is wanted too */
+export interface Req<S extends SourceSpec = SourceSpec> { id: string; spec: S; floor?: boolean }
 /** One call per kind per tick for all its requests. Per-request failures are returned as Errors; a thrown error fails the whole kind (and only that kind). */
 export type Fetcher<K extends SourceSpec["kind"]> = (reqs: Req<Extract<SourceSpec, { kind: K }>>[], ctx: SourceCtx) => Promise<Map<string, RawQuote | Error>>;
 export type { Policy, SourceSpec };
