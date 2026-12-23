@@ -6,6 +6,8 @@ import * as https from "node:https";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createKeepAliveFetch } from "./keepalive-fetch.ts";
+import { keeperSockets } from "./rpc.ts";
+import { GENESIS_HASH, RpcFailover } from "../rpc-failover.ts";
 
 function selfSigned(): { key: string; cert: string } {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "ka-"));
@@ -55,4 +57,45 @@ test("keep-alive fetch: http / bodiless requests go to the fallback fetch", asyn
   await k.fetch("http://127.0.0.1:1/", { method: "POST", body: "x" });
   assert.equal(seen, "http://127.0.0.1:1/");
   k.destroy();
+});
+
+/** a server that never answers the methods in `hung` */
+async function server(hung: Set<string>): Promise<{ url: string; cert: string; stop: () => void; seen: string[] }> {
+  const { key, cert } = selfSigned(), seen: string[] = [];
+  const srv = https.createServer({ key, cert }, (req, res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { const m = JSON.parse(b).method as string; seen.push(m); if (!hung.has(m)) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ m })); } }); });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  return { url: `https://localhost:${(srv.address() as { port: number }).port}/`, cert, seen, stop: () => { srv.close(); srv.closeAllConnections?.(); } };
+}
+const call = (k: { fetch: (u: string, i: RequestInit) => Promise<Response> }, url: string, method: string) => k.fetch(url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [] }) });
+/** how long `method` takes while `n` requests of `hung` get no answer */
+async function beside(hung: string, n: number, method: string, own = true): Promise<number> {
+  const srv = await server(new Set([hung])), k = own ? keeperSockets({}, { ca: srv.cert }) : createKeepAliveFetch({ agentOpts: { ca: srv.cert } });
+  try { for (let i = 0; i < n; i++) call(k as never, srv.url, hung).catch(() => {}); await new Promise((r) => setTimeout(r, 100)); const t = Date.now(), r = await Promise.race([call(k as never, srv.url, method).then(() => true, () => false), new Promise<false>((x) => setTimeout(() => x(false), 4_000).unref())]); return r ? Date.now() - t : Infinity; }
+  finally { k.destroy(); srv.stop(); }
+}
+for (const [hung, n] of [["simulateTransaction", 12], ["getProgramAccounts", 20], ["sendTransaction", 12]] as const) test(`lanes: ${n} ${hung} requests without an answer do not hold up any other request (over real https)`, async () => {
+  const others = ["simulateTransaction", "sendTransaction", "getProgramAccounts", "getMultipleAccounts", "getSignatureStatuses", "getLatestBlockhash"].filter((m) => m !== hung), ms = await Promise.all(others.map((m) => beside(hung, n, m)));
+  assert.ok(ms.every((x) => x < 2_000), JSON.stringify(others.map((m, i) => [m, ms[i]])));
+});
+test("lanes: they are the keeper's choice; without them all requests share one pool, as the price pusher wants", async () => { assert.equal(await beside("simulateTransaction", 3, "getSlot", false), Infinity); });
+test("lanes: a request is ended at its deadline, also while it still waits for a socket, and its socket serves the next one", async () => {
+  const hung = new Set(["simulateTransaction"]), srv = await server(hung), k = createKeepAliveFetch({ agentOpts: { ca: srv.cert }, laneOf: (m) => ({ name: "one", sockets: 1, deadlineMs: m === "getHealth" ? null : 400 }) });
+  try {
+    const t = Date.now(), r = await Promise.allSettled([1, 2, 3].map(() => call(k as never, srv.url, "simulateTransaction")));
+    assert.ok(r.every((x) => x.status === "rejected" && /timed out/.test(String(x.reason))), JSON.stringify(r)); assert.ok(Date.now() - t >= 390 && Date.now() - t < 1_500, `${Date.now() - t} ms`); assert.ok(srv.seen.length <= 2, "the ones that waited are not sent afterwards");
+    hung.clear(); assert.equal((await call(k as never, srv.url, "getSlot")).status, 200);
+    hung.add("getHealth"); call(k as never, srv.url, "getHealth").catch(() => {}); await new Promise((r) => setTimeout(r, 50)); // holds the only socket for good
+    const b = Date.now(); await assert.rejects(Promise.race([call(k as never, srv.url, "getSlot"), new Promise((r) => setTimeout(r, 1_500))]), /timed out/); assert.ok(Date.now() - b < 1_200, `${Date.now() - b} ms`);
+  } finally { k.destroy(); srv.stop(); }
+});
+test("failover: requests that fail together are one outage: the only endpoint is paused once, not for a time doubled by each of them", async () => {
+  let hang = false, back = 0; const log: string[] = [];
+  const base = async (_u: unknown, init?: RequestInit) => { const j = JSON.parse(String(init?.body)); if (hang && j.method === "sendTransaction") { await new Promise((r) => setTimeout(r, 60)); throw new Error("request timed out"); } const result = j.method === "getGenesisHash" ? GENESIS_HASH.devnet : j.method === "getSlot" ? 1_000 : j.method === "getHealth" ? "ok" : { context: { slot: 1_000 }, value: true }; return new Response(JSON.stringify({ jsonrpc: "2.0", id: j.id, result }), { status: 200 }); };
+  const f = new RpcFailover({ cluster: "devnet", urls: ["https://primary.example"], base: base as never, expectedGenesis: GENESIS_HASH.devnet, backoffBaseMs: 200, now: () => Date.now() - back, log: (l) => log.push(l) });
+  const send = () => f.fetch("https://primary.example", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "sendTransaction", params: [] }) });
+  await send(); hang = true; await Promise.allSettled(Array.from({ length: 12 }, send)); hang = false;
+  assert.equal(log.filter((l) => / DOWN \(3 consecutive/.test(l)).length, 1, log.join("\n")); assert.equal(log.filter((l) => /endpoint #0 .* DOWN/.test(l)).length, 1, log.join("\n"));
+  await new Promise((r) => setTimeout(r, 250)); assert.equal((await send()).status, 200, log.join("\n"));
+  back = 3_600_000; hang = true; await Promise.allSettled(Array.from({ length: 12 }, send)); // the wall clock was set back one hour: the next outage still counts
+  assert.equal(log.filter((l) => /endpoint #0 .* DOWN/.test(l)).length, 2, log.join("\n"));
 });

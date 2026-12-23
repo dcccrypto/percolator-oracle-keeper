@@ -231,6 +231,8 @@ interface Endpoint {
   rawAt: number;
   refused: boolean; // wrong cluster, permanent
   consecutiveFailures: number;
+  /** how often it was marked down */
+  downs: number;
   /** Consecutive failed slot probes of an endpoint that passed its last vet. Cleared ONLY by a passing vet (not by calls). */
   probeFailures: number;
   backoffExp: number;
@@ -406,6 +408,7 @@ export class RpcFailover {
       rawAt: 0,
       refused: false,
       consecutiveFailures: 0,
+      downs: 0,
       probeFailures: 0,
       backoffExp: 0,
       downUntil: 0,
@@ -477,6 +480,7 @@ export class RpcFailover {
     }
     const t = this.now();
     const wait = this.cooldown(ep);
+    ep.downs++;
     ep.backoffExp = Math.min(ep.backoffExp + 1, 30);
     ep.downUntil = t + wait;
     ep.verified = false; // re-vet (genesis + slot) before reuse
@@ -1348,8 +1352,10 @@ export class RpcFailover {
         skippedUnconfirmed = true; // F1: never send through an endpoint whose freshness could not be established
         continue;
       }
+      const downs = ep.downs;
       const failed = (e: unknown): void => {
         lastErr = e;
+        if (ep.downs !== downs) return; // under way when the endpoint went down: part of the same outage, no new evidence (it must not double the cooldown)
         if (++ep.consecutiveFailures >= this.cfg.networkErrorThreshold) {
           this.markDown(ep, `${ep.consecutiveFailures} consecutive network errors: ${e instanceof Error ? e.message : String(e)}`);
         }
@@ -1412,6 +1418,7 @@ export class RpcFailover {
       // 500 too: 2026-10-16 22:10-22:45Z Helius devnet answered "500 Internal server error" for 35 min (JSON-RPC errors are 200).
       if (res.status === 500 || (res.status >= 502 && res.status <= 504)) {
         lastRes = res;
+        if (ep.downs !== downs) continue; // as in `failed`
         if (++ep.consecutiveFailures >= this.cfg.networkErrorThreshold) this.markDown(ep, `HTTP ${res.status}`);
         continue;
       }

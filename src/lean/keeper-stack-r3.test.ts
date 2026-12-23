@@ -53,7 +53,7 @@ function chain(o: { send?: (n: number, raw: Buffer) => string; status?: (n: numb
     getSignatureStatuses: async (sigs: string[]) => {
       statusCalls++; height += o.heightPerCall ?? 0; slot += 2;
       if (o.status && !o.status(statusCalls)) throw new Error("429 Too Many Requests");
-      return { context: { slot }, value: sigs.map((s) => (landed.has(s) ? { confirmationStatus: "confirmed", err: null } : null)) };
+      return { context: { slot }, value: sigs.map((s) => (landed.has(s) ? { confirmationStatus: "confirmed", err: null, slot: base + 21 } : null)) };
     },
     getEpochInfo: async () => ({ blockHeight: height, absoluteSlot: slot }),
     getBlockHeight: async () => height,
@@ -86,16 +86,12 @@ test("(i) liquidator: a Liquidate whose outcome stays unknown for several ticks 
   const { l, lines, c } = liquidator(ch.conn);
   await ticks(l, c, 4);
   assert.equal(ch.liqSigs().size, 1, `distinct signed Liquidates while the first is unsettled: ${ch.liqSigs().size}\n${lines.join("\n")}`);
-  assert.equal(l.stats.inFlight, 1);
+  assert.ok(l.stats.inFlight >= 1); // the Liquidate, and the refresh sent with it
   lookupsOk = true;
-  // the fixture does not change after a landing, so the same tick re-plans the leg after the settlement: what counts is the number of signed
-  // Liquidates at the moment the first one is settled
-  let atSettle = -1; const push = lines.push.bind(lines);
-  lines.push = (...x: string[]) => { if (x.some((y) => /^LIQUIDATED \(settled late/.test(y))) atSettle = ch.liqSigs().size; return push(...x); };
-  await ticks(l, c, 1);
-  assert.equal(atSettle, 1, "signed Liquidates when the first one settled");
-  assert.ok(l.stats.liquidations.mode0 >= 1, lines.join("\n"));
-  assert.ok(lines.some((x) => /^LIQUIDATED \(settled late/.test(x)), lines.join("\n"));
+  await ticks(l, c, 3); // the reads of this fake stay older than the landing: the leg is not planned again on them
+  assert.equal(ch.liqSigs().size, 1, lines.join("\n"));
+  assert.equal(l.stats.liquidations.mode0, 1, lines.join("\n")); assert.equal(l.stats.inFlight, 0);
+  assert.ok(lines.some((x) => /^LIQUIDATED LIQUIDATE/.test(x)), lines.join("\n"));
 });
 
 // ---- (ii) a gateway 502/504/524 or a cut / non-JSON body after the node took the send (r2 attacker t1, t3) ----
@@ -188,14 +184,13 @@ test("429 storm, sendIxs alone: 9 of 10 sends refused, status lookups flaky: con
 });
 
 // ---- expiry: the only way to a second signature ----
-test("expiry: a preflight program refusal holds the leg until the blockhash PROVABLY expires, then the leg is planned again (a new signature)", async () => {
-  // the first Liquidate is refused in preflight (another liquidator raced it); nothing lands; the chain's block height then passes lastValid
-  let liq = 0;
-  const ch = chain({ lastValid: 150, send: (_n, raw) => (isLiq(raw) && ++liq === 1 ? "refuse:failed to send transaction: Transaction simulation failed: Error processing Instruction 1: custom program error: 0x7b" : "take") });
+test("expiry: a send that never lands holds the leg until the blockhash PROVABLY expires (the same bytes are sent again meanwhile), then the leg is planned again (a new signature)", async () => {
+  // the first signature never lands, however often it is sent; the chain's block height then passes lastValid
+  let one = "";
+  const ch = chain({ lastValid: 150, send: (_n, raw) => { if (!isLiq(raw)) return "take"; one ||= sigOf(raw); return sigOf(raw) === one ? "refuse:fetch failed: ETIMEDOUT" : "take"; } });
   const { l, c, lines } = liquidator(ch.conn);
   await ticks(l, c, 1);
   assert.equal(ch.liqSigs().size, 1);
-  assert.equal(ch.sent.filter(isLiq).length, 1, "a program refusal is not re-sent");
   await ticks(l, c, 3);
   assert.equal(ch.liqSigs().size, 1, "held while its blockhash is live");
   assert.equal(l.stats.inFlight, 1);
@@ -247,13 +242,11 @@ test("restart: an unsettled Liquidate is journaled before its first send; a rest
   // restart: a new process (new liquidator object) with the same journal
   const l2lines: string[] = [], l2 = mkL(l2lines);
   await ticks(l2, c, 3);
-  assert.ok(l2lines.some((x) => /^restored 1 unsettled transaction/.test(x)), l2lines.join("\n"));
+  assert.ok(l2lines.some((x) => /^restored [12] open and \d+ landed transaction/.test(x)), l2lines.join("\n"));
   assert.equal(ch.liqSigs().size, 1, `a restarted keeper signed a new Liquidate while the first was unsettled\n${l2lines.join("\n")}`);
   lookupsOk = true;
-  let atSettle = -1; const push = l2lines.push.bind(l2lines);
-  l2lines.push = (...x: string[]) => { if (x.some((y) => /^LIQUIDATED \(settled late/.test(y))) atSettle = ch.liqSigs().size; return push(...x); };
-  await ticks(l2, c, 1);
-  assert.equal(atSettle, 1);
+  await ticks(l2, c, 2);
+  assert.equal(ch.liqSigs().size, 1); assert.equal(l2.stats.liquidations.mode0, 1);
   // a journal of another payer is ignored
   const other = new LeanLiquidator({ conn: ch.conn, percolator: cfg.percolator, dex: cfg.dex, targets: [], payer: Keypair.generate(), takeoverPortfolios: [], live: true, log: () => {}, now: () => c.t, inflightFile: file });
   await other.init(); assert.equal(other.stats.inFlight, 0);
@@ -263,8 +256,8 @@ test("restart: an unsettled Liquidate is journaled before its first send; a rest
 // ---- r2 LOW/NOTE items closed in r3 ----
 test("r2 note 7: a THROWN simulation of a refresh batch backs that refresh off and does not abort the tick", async () => {
   const ch = chain();
-  ch.conn.simulateTransaction = async (tx: any) => {
-    const hasLiq = (tx.instructions ?? []).some((i: any) => i.programId.toBase58() === BANK.percolator && i.data[0] === IX.Liquidate);
+  ch.conn.simulateTransaction = async (v: any) => {
+    const hasLiq = Transaction.populate(v.message).instructions.some((i: any) => i.programId.toBase58() === BANK.percolator && i.data[0] === IX.Liquidate);
     if (!hasLiq) throw new Error("Transaction too large: 1290 > 1232");
     return { value: { err: null, logs: [] } };
   };
@@ -302,7 +295,7 @@ test("r3 regression: 429s on getLatestBlockhash before signing are retried in th
 });
 
 // ---- r3 localnet run 3 finding: under a status outage every send waited the full in-call budget, serially: refreshes held the liquidation tick for minutes ----
-test("r3 regression: status outage: a liquidation send is handed back in flight within the SHORT liquidator budget (not 12 s) and the tick's remaining refreshes are deferred", async () => {
+test("r3 regression: status outage: a tick never waits for a transaction; the outcome is unknown, nothing is signed twice", async () => {
   const saved = { ...txDefaults };
   txDefaults.pollMs = 400; txDefaults.budgetMs = 12_000; // production defaults (local cluster)
   try {
@@ -311,11 +304,11 @@ test("r3 regression: status outage: a liquidation send is handed back in flight 
     await l.init(); // (fee token account created while statuses still answer)
     ch.conn.getSignatureStatuses = async () => { throw new Error("503 Service Unavailable"); }; // from now nothing can be confirmed; sends still land
     const t0 = Date.now(); await l.tick(); const ms = Date.now() - t0; c.t += 3_000;
-    assert.equal(l.stats.inFlight, 1, lines.join("\n"));
-    assert.ok(lines.some((x) => /^IN FLIGHT LIQUIDATE/.test(x)), lines.join("\n"));
-    assert.ok(lines.some((x) => /^DEFERRED refreshes/.test(x)), lines.join("\n"));
-    assert.equal(ch.sent.filter((r) => !isLiq(r)).length, 1, "only the init's fee-account create; no refresh was signed in a tick whose send outcome cannot be read");
-    assert.ok(ms < 6_000, `one liquidation tick under a status outage took ${ms} ms (budget max(3 s, 3 polls))`);
+    assert.ok(l.stats.inFlight >= 1, lines.join("\n"));
+    assert.ok(ms < 3_000, `one liquidation tick under a status outage took ${ms} ms`);
+    const signed = new Set(ch.sent.map(sigOf)).size; await ticks(l, c, 5);
+    assert.equal(new Set(ch.sent.map(sigOf)).size, signed, "nothing new is signed for a leg or a refresh whose fate is unknown");
+    assert.equal(ch.liqSigs().size, 1);
   } finally { Object.assign(txDefaults, saved); }
 });
 

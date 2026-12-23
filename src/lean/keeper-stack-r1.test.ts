@@ -73,17 +73,17 @@ test("R2 sendIxs alone: a transport timeout on sendRawTransaction does not re-si
 
 // R3: an error the K-1 classifier does not know, thrown by the SIMULATION of one leg, escapes doLiquidation: the whole tick throws, nothing records a backoff,
 // so the same leg is first again next tick and every liquidation/refresh queued behind it in that tick is skipped.
-test("R3 an unclassified thrown simulation error on one leg backs that leg off and does not abort the tick", async () => {
+test("R3 an unclassified thrown simulation error on one leg is no verdict: the leg is sent once without one, and the tick is not aborted", async () => {
   let liqSims = 0;
   const f = fakeConn(BANK, { sim: (tx: any) => {
-    const has = (tx.instructions ?? []).some((i: any) => i.programId.toBase58() === BANK.percolator && i.data[0] === IX.Liquidate);
+    const has = Transaction.populate(tx.message).instructions.some((i: any) => i.programId.toBase58() === BANK.percolator && i.data[0] === IX.Liquidate);
     if (has) { liqSims++; throw new Error("Transaction too large: 1290 > 1232"); }
     return { value: { err: null, logs: [] } };
   } });
   const { l, lines, c } = liquidator(f.conn, true);
   let threw = 0;
   for (let i = 0; i < 3; i++) { await l.tick().catch(() => threw++); c.t += 3_000; }
-  assert.equal(threw, 0, "a per-leg simulation error must not abort the tick (later legs / refreshes are skipped)");
+  assert.equal(l.stats.liqUnjudged, l.stats.liqSent); assert.ok(l.stats.liqSent >= 1); assert.equal(liqSims, l.stats.liqSent, "one attempt per signature"); assert.equal(l.stats.liquidations.failed, 0); assert.equal(threw, 0, "a per-leg simulation error must not abort the tick (later legs / refreshes are skipped)");
 });
 
 // R4: the blockhash of the first copy PROVABLY expires (a confirmed bank past lastValid + 5, then a history lookup from a node at least that far that does not

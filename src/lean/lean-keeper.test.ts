@@ -11,7 +11,7 @@ import { MOCK_PYTH, mockPythBytes, surfnetSetFeed, targetPriceE6, targetsFileSou
 import { LeanLiquidator } from "./liquidation.ts";
 import { assertLeanCluster, buildLeanRpc, retryTransient } from "./rpc.ts";
 import { GENESIS_HASH } from "../rpc-failover.ts";
-import { IX, parsePriceUpdateV2, parseMarket, PYTH_FEED_IDS } from "./vendor/percolator-cli/lean/index.js";
+import { MARKET_SIZE, MktOff, IX, parsePriceUpdateV2, parseMarket, PYTH_FEED_IDS } from "./vendor/percolator-cli/lean/index.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIX = JSON.parse(fs.readFileSync(path.join(HERE, "__fixtures__/local-opened.json"), "utf8"));
@@ -128,12 +128,12 @@ type Row = { address: string; owner: string; lamports: number; b64: string };
 function fakeConn(over: { fix?: any;  slot?: () => number; failGetSlot?: () => boolean; sim?: (tx: unknown, cfg?: any) => any } = {}) {
   const fx = over.fix ?? FIX;
   const byKey = new Map<string, Row>((fx.accounts as Row[]).map((r) => [r.address, r]));
-  const sent: unknown[] = [];
+  const sent: unknown[] = []; let clock = 0;
   const mk = (r: Row | undefined) => (r ? { data: Buffer.from(r.b64, "base64"), owner: new PublicKey(r.owner), lamports: r.lamports, executable: false } : null);
   const base = Math.max(...Object.values<any>(fx.markets).map((m) => Number(parseMarket(Buffer.from(byKey.get(m.market)!.b64, "base64")).lastOracleSlot)));
   const conn: any = {
     rpcEndpoint: "http://127.0.0.1:1",
-    getSlot: async () => { if (over.failGetSlot?.()) throw new Error("fetch failed: ECONNRESET"); return over.slot ? over.slot() : base + 20; },
+    getSlot: async () => { if (over.failGetSlot?.()) throw new Error("fetch failed: ECONNRESET"); return over.slot ? over.slot() : base + 20 + clock++; },
     getAccountInfo: async (k: PublicKey) => mk(byKey.get(k.toBase58())),
     getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => mk(byKey.get(k.toBase58()))),
     // the snapshot's one call per tick: accounts + the slot they were read at (here the fake slot clock; fails with it)
@@ -142,7 +142,7 @@ function fakeConn(over: { fix?: any;  slot?: () => number; failGetSlot?: () => b
     getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1_000_000 }),
     simulateTransaction: async (tx: unknown, cfg?: unknown) => (over.sim ? over.sim(tx, cfg) : { value: { err: null, logs: [] } }),
     sendRawTransaction: async (raw: Buffer) => { sent.push(raw); return "sig"; },
-    getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] }),
+    getSignatureStatuses: async (sigs: string[]) => ({ context: { slot: base + 40 + clock }, value: sigs.map(() => ({ confirmationStatus: "confirmed", err: null, slot: base + 40 + clock })) }),
     getBlockHeight: async () => 1,
   };
   return { conn, sent, base };
@@ -176,7 +176,10 @@ test("liquidator: an ACTIVE market whose oracle age passes maxStaleness is repor
   assert.ok(l.staleAlarms.has("BTC") || l.staleAlarms.has("ETH"));
   assert.ok(lines.some((x) => /ALARM \w+ oracle STALE/.test(x)));
   assert.equal(l.health(2000).code, 1);
-  slot = f.base + 30; await l.safeTick();
+  // the oracles are pushed again: later reads carry a fresh lastOracleSlot (slots never go back)
+  const rd = f.conn.getMultipleAccountsInfoAndContext; slot += 5;
+  f.conn.getMultipleAccountsInfoAndContext = async (ks: PublicKey[]) => { const r = await rd(ks); for (const a of r.value) if (a && a.data.length === MARKET_SIZE) a.data.writeBigUInt64LE(BigInt(slot - 2), MktOff.lastOracleSlot); return r; };
+  await l.safeTick();
   assert.equal(l.staleAlarms.size, 0);
   assert.ok(lines.some((x) => /oracle is fresh again/.test(x)));
 });
@@ -213,20 +216,20 @@ test("bankrupt leg (captured): dry run simulates the mode-0 Liquidate and sends 
 test("bankrupt leg (captured): live sends exactly one mode-0 Liquidate (+ sibling refreshes) and counts it", async () => {
   const f = fakeConn({ fix: BANK });
   const { l } = liquidator(f.conn, { live: true }, BANK);
-  await l.tick();
+  await l.tick(); await l.tick(); // the second tick settles what the first one sent (a tick never waits for a transaction)
   const liq = f.sent.flatMap((r) => ixOf(r as Buffer)).filter((i) => i.data[0] === IX.Liquidate);
   assert.equal(liq.length, 1, "one Liquidate");
   assert.equal(liq[0].data[1], 0, "mode 0");
   assert.equal(l.stats.liquidations.mode0, 1); assert.equal(l.stats.liquidations.mode1, 0);
 });
-test("bankrupt leg: a failing simulation is not sent, is counted and backs off", async () => {
+test("bankrupt leg: a leg the program refuses in simulation is not sent, is counted, and is tried again behind the others", async () => {
   const f = fakeConn({ fix: BANK, sim: () => ({ value: { err: { InstructionError: [1, { Custom: 106 }] }, logs: ["x"] } }) });
   const { l, lines } = liquidator(f.conn, { live: true }, BANK);
   await l.tick(); await l.tick();
   assert.equal(f.sent.flatMap((r) => ixOf(r as Buffer)).length, 0, "nothing of the core was sent");
   assert.equal(l.stats.liquidations.failed >= 1, true);
   assert.ok(lines.some((x) => /FAILED \(simulation\) LIQUIDATE mode 0/.test(x)));
-  assert.ok(lines.some((x) => /BLOCKED liquidation/.test(x)), "second tick backs off");
+  assert.equal(l.stats.liquidations.failed, 2, "each tick tries once");
 });
 
 test("liquidator snapshot (dex discovery): ticks between discoveries read only portfolios with an open leg, in ONE getMultipleAccounts call that also carries the slot", async () => {
@@ -325,7 +328,7 @@ test("K-1: BlockhashNotFound in the simulation is retried at once (replaceRecent
   const cfgs: any[] = []; let n = 0;
   const f = fakeConn({ fix: BANK, sim: (tx: unknown, cfg?: any) => { if (!simHasLiquidate(tx)) return simErr(null); cfgs.push(cfg); return ++n === 1 ? simErr("BlockhashNotFound") : simErr(null); } });
   const { l, lines } = clocked(f.conn);
-  await l.tick();
+  await l.tick(); await l.tick();
   assert.equal(liqIxs(f).length, 1, "the Liquidate was sent despite the first simulation answering BlockhashNotFound\n" + lines.join("\n"));
   assert.equal(l.stats.liquidations.mode0, 1); assert.equal(l.stats.liquidations.failed, 0);
   assert.equal(cfgs[1]?.replaceRecentBlockhash, true, "the retry asks the node to substitute a blockhash it knows");
@@ -341,29 +344,28 @@ test("K-1: an account-lock error and a thrown transport error in the simulation 
     assert.equal(l.stats.liquidations.failed, 0);
   }
 });
-test("K-1: while the infrastructure keeps failing the leg is retried after a short FIXED delay, never the exponential 15 s .. 600 s backoff", async () => {
+test("K-1: while no simulation gives a verdict the liquidation is sent once and counted as unjudged (the program is the judge); a refresh waits", async () => {
   let sims = 0;
   const f = fakeConn({ fix: BANK, sim: (tx: unknown) => { if (simHasLiquidate(tx)) sims++; return simErr("BlockhashNotFound"); } });
   const { l, lines, c } = clocked(f.conn);
-  for (let i = 0; i < 8; i++) {
-    const before = sims;
-    await l.tick();
-    assert.ok(sims > before, `tick ${i}: the leg was simulated again (not blocked)\n${lines.slice(-3).join("\n")}`);
-    c.t += 3_000;
-  }
-  assert.equal(liqIxs(f).length, 0, "nothing is sent while no simulation succeeded");
-  assert.ok(!lines.some((x) => /BLOCKED liquidation/.test(x)));
-  assert.ok(lines.some((x) => /TRANSIENT/.test(x)), "the log says it is an infrastructure error");
+  await l.tick(); c.t += 3_000; await l.tick();
+  assert.equal(sims, 3, "one attempt and two immediate retries, then the leg is sent");
+  assert.equal(liqIxs(f).length, 1);
+  assert.equal(l.stats.liqSent, 1); assert.equal(l.stats.liqUnjudged, 1); assert.equal(l.stats.liquidations.mode0, 1); assert.equal(l.stats.liquidations.failed, 0);
+  assert.ok(lines.some((x) => /^SENT .*the program judges it/.test(x)), lines.join("\n"));
+  assert.ok(f.sent.flatMap((r) => ixOf(r as Buffer)).every((i) => i.data[0] === IX.Liquidate || i.data[0] === IX.RefreshLeg));
+  assert.equal(l.stats.refreshTxs, 0, "no refresh was sent without a simulation");
 });
-test("K-1: a program error still backs off exponentially (15 s, then 30 s ...) and is never retried", async () => {
+test("K-1: a program error is simulated once per tick, never sent, and after three refusals the leg no longer speeds the loop up", async () => {
   let sims = 0;
   const f = fakeConn({ fix: BANK, sim: (tx: unknown) => { if (simHasLiquidate(tx)) sims++; return simErr({ InstructionError: [1, { Custom: 106 }] }); } });
   const { l, lines, c } = clocked(f.conn);
   await l.tick(); assert.equal(sims, 1, "a program error is simulated once, not retried");
-  c.t += 3_000; await l.tick(); assert.equal(sims, 1); assert.ok(lines.some((x) => /BLOCKED liquidation/.test(x)));
-  c.t += 13_000; await l.tick(); assert.equal(sims, 2, "after the 15 s base the leg is tried again");
-  c.t += 20_000; await l.tick(); assert.equal(sims, 2, "the second failure doubled the delay to 30 s");
-  assert.equal(liqIxs(f).length, 0); assert.equal(l.stats.liquidations.failed, 2);
+  assert.equal((l as any).hot, true);
+  for (let i = 0; i < 3; i++) { c.t += 3_000; await l.tick(); }
+  assert.equal(sims, 4); assert.equal((l as any).hot, false, "from the fourth try on it is a probe at the normal poll interval");
+  assert.equal(liqIxs(f).length, 0); assert.equal(l.stats.liquidations.failed, 4, lines.join("\n"));
+  assert.ok(l.health(2_000).reasons.some((r) => /at risk for \d+s: refused/.test(r)), JSON.stringify(l.health(2_000)));
 });
 test("K-1: a send that fails on transport (no program error) is retried on the next tick, not backed off", async () => {
   const f = fakeConn({ fix: BANK }); let sends = 0;
@@ -371,6 +373,7 @@ test("K-1: a send that fails on transport (no program error) is retried on the n
   f.conn.sendRawTransaction = async (raw: Buffer) => { if (!ixOf(raw).some((i) => i.data[0] === IX.Liquidate)) return okSend(raw); sends++; throw new Error("fetch failed"); };
   const { l, c } = clocked(f.conn);
   await l.tick(); const first = sends; assert.ok(first >= 1);
+  f.conn.getSignatureStatuses = async (sigs: string[]) => ({ context: { slot: f.base + 40 }, value: sigs.map(() => null) }); // no node took it, so the chain does not know it
   c.t += 3_000; await l.tick();
-  assert.ok(sends > first, "the second tick sent again instead of BLOCKED");
+  assert.ok(sends > first, "the second tick hands the same bytes over again");
 });

@@ -61,7 +61,10 @@ one host's outage, not quota. What the keeper does about it (all on by default f
 * `lean/rpc-pacer.ts` under the failover: per-method sliding windows at `LEAN_RPC_SHARE` (0.6) of the limits, shared limiter
   groups, Retry-After holds, and jittered retries of a transient 429 (3 x, 0.7 s doubling) so the failover is not asked to park
   the endpoint for 10 s because of one shed request. A spent quota (not transient) is never retried.
-* `lean/keepalive-fetch.ts`: at most `LEAN_RPC_SOCKETS` (3) long-lived TLS connections instead of undici's 4 s keep-alive.
+* `lean/keepalive-fetch.ts`: long-lived TLS connections instead of undici's 4 s keep-alive. Reads and status lookups share `LEAN_RPC_SOCKETS` (3). Simulations have 4 of their
+  own, sends 12 and portfolio scans 6, so one kind that gets no answer never holds up another. A simulation is ended after 8 s, a send after 20 s, anything else after 30 s of silence.
+  An http endpoint (a local gateway) does not use these pools: a gateway needs the same separation in its own upstream pool.
+* Requests that were under way together when an endpoint fails count as one outage: they do not double its pause (`src/rpc-failover.ts`).
 * One `getMultipleAccounts` per crank tick: after a full read every `LEAN_DISCOVER_MS`, only portfolios with an open leg (plus the
   takeover portfolios, the payer and the markets) are read (`LEAN_SNAPSHOT=active`, default with `LEAN_DISCOVERY=dex`); the slot
   is the call's context slot. `LEAN_SNAPSHOT=full` reads everything each tick.
@@ -86,7 +89,7 @@ devnet nor mainnet). **Mainnet needs `LEAN_CLUSTER=mainnet-beta` and `CONFIRM_MA
 ## Health
 
 `LEAN_HEALTH_FILE` gets `{ writtenAt, source, health }` every 5 s: `code` 0 ok / 1 degraded / 2 failing / 3 blind. Degraded
-reasons: an at-risk leg nobody can serve, actions backing off, a stale or non-ACTIVE market, a held taken-over slice. Code 2
+reasons: see "Liquidator alarms" below. Code 2
 = three crank ticks in a row failed or no success for `max(60 s, 10 polls)`; the price loops report 3 when the Market cannot
 be read for 10 s. `rpc` carries the failover snapshot (active endpoint, switches).
 
@@ -97,10 +100,97 @@ be read for 10 s. `rpc` carries the failover snapshot (active endpoint, switches
 that package). `pnpm lean:vendor-check` (also a unit test) fails on any local edit; behaviour changes go in `src/lean/*.ts`.
 Re-sync: `node scripts/sync-lean-upstream.mjs --from <percolator-cli clone>`.
 
+## How the liquidator plans
+
+A tick never waits for a transaction. It asks for the fate of everything it has open (one call), reads, plans the whole tick on one projected state, simulates and sends
+in parallel, and returns. The next tick comes after `LEAN_POLL_MS`, or after one confirm-poll interval while a liquidation is open or queued.
+
+The only memory of its own actions is one record per signed transaction; the same list is the restart journal (`LEAN_INFLIGHT_FILE`). A read may be old, so the plan
+corrects it for what it cannot show yet. The rules compare slots; the only timer is the 3 s before a turn in rule 3:
+
+1. A victim is left alone while a transaction of ours on it is open, or landed in a slot the read has not reached.
+2. A takeover portfolio is shown with our own credits added for every transaction its read has not reached.
+3. A transaction names every leg of its takeover portfolio, so while one is open the set of legs must not change: the portfolio takes only markets it already holds or,
+   if the open one gives it a new leg, only more of that market and side. A leg that has waited 3 s only for this gets the portfolio next: nothing else enters it before.
+   There is at most one such turn per 10 slots, and legs that were refused before share one of their own, so legs that always refuse cannot shut a market out. A
+   transaction that has not landed 30 slots after it was signed counts as lost for its portfolio (not for its victim, see 1), except for a leg less than half its size, and
+   except when a second one is lost there too. If it lands after all, one of the two fails, and that victim waits until the failure is final.
+4. Only a bank at least as new as the plan can refuse a plan. An older bank, no answer in 1.5 s, or any error of a node or of our own RPC layer is no verdict: a
+   **liquidation is sent and the program judges it**. A refresh is sent only on a verdict; it gets 8 s for one, without holding up the tick (which waits 1.5 s at most).
+
+An open transaction is settled only by the chain: confirmed; an error once it is **finalized**; or unlanded once its blockhash provably expired. Until then the same bytes are sent
+again every 2 s; the tick waits 0.5 s for a node to take them and then goes on. At most 12 hand-overs are under way at once, half of them kept for liquidations no node has taken
+yet; what finds no free hand is not signed, so a slow endpoint gets no line of ageing transactions. A hand-over is repeated after 8 s and given up after 20 s. There is no preflight: our own simulation replaces it. At most 4 liquidations are signed per tick, one per victim. A refused leg goes behind the others; after three
+refusals one such leg per tick is tried.
+
+Portfolio discovery never holds up a tick: a scan gets 1 s, then its result is used by a later read. If scans fail, the known portfolios are served as before and health says so.
+
+Among portfolios that can take a whole leg the one with the most free capital is used, so a pool shares what it takes over. An untagged pool keeps its last flat portfolio for
+the other side as long as another one can take the leg.
+
+A slice leaves 1 % of the takeover portfolio's equity unused, 5 % after a refusal or on a read known to be 4 or more slots old, 16 % after more. If nothing fits with that much room the
+smaller margin is used.
+
+`src/lean/sim/` is a simulator of all this (chain, lagging nodes, lost sends, restarts) that runs the real liquidator source on a virtual clock. Try a case of your own in `sim/invariants.ts`.
+
+## Takeover portfolios
+
+Liquidate mode 1 credits the victim's side to the takeover portfolio, and the program refuses a portfolio that holds the opposite side on that market. This keeper never unloads a slice.
+So split the pool by side, and **use at least two portfolios per side** (the keeper warns at start if there are fewer): with one, legs on different markets wait for each other's
+sends. In 96 simulated falls on 2 or 4 markets the bad debt was $1,678 with one portfolio per side, $613 with two and $466 with three.
+
+* `LIQ_PORTFOLIO_LONG` / `LIQ_PORTFOLIOS_LONG` (comma list): take over long legs only. `LIQ_PORTFOLIO_SHORT` / `LIQ_PORTFOLIOS_SHORT`: short legs only. The manifest's
+  `liquidator.portfolios.long` / `.short` do the same when no `LIQ_PORTFOLIO*` env is set. A key named both ways is refused at start.
+* `LIQ_PORTFOLIO` / `LIQ_PORTFOLIOS`: either side, wherever the program accepts it. They can all fill up with one side.
+* A portfolio holds at most 8 markets. A whole leg is preferred over a slice, then a tagged portfolio, then one that already holds only this side, then a flat one.
+
+**With no free takeover capital** a solvent leg under maintenance margin cannot be liquidated at all: the program allows only a takeover. It stays open until the price has used up its
+margin; then the keeper closes it in mode 0, the market's buffer pays what is missing, and the other side is deleveraged. Health says so before anything is at risk
+(`ALARM no free takeover capital for longs`), and `crank.freeTakeover` shows what is left per side. Add capital to a portfolio or add a funded one (owner = the liquidator key) and restart.
+
+## Known costs of the liquidator
+
+Measured in the simulator `src/lean/sim/`; expect the order of magnitude, not the cents.
+
+| Situation | Cost |
+|---|---|
+| Several markets fall together, one portfolio per side | see above; next to nothing when transactions land within 2 s, about 80 % of it when landing takes 6 s |
+| Nothing lands for 30 to 50 s, 4 to 7 legs on as many markets, one portfolio | up to 2 liquidations fail on chain, $8 to $24 of bad debt (up to 4 failures and $33 to $44 before the rewrite) |
+| A send is lost, the next leg is on another market, one portfolio | that leg waits about 13 s; if it is under half the size of the lost one, until that one lands or its blockhash expires (about 60 s) |
+| The same: the victim of the lost send itself | it waits about 65 s, because signing earlier could liquidate it twice; in a fall it is then closed in mode 0 and costs $2 to $20 |
+| Only the status lookups fail for 60 s, two markets fall, one portfolio | our transactions land but look lost: a leg waits up to 43 s, $3 of bad debt ($60 before the rewrite) |
+| Handing a transaction to the node takes 9 s for good, 60 legs in a steep fall | $5 of bad debt per fall, 48 s longest wait (before the rewrite $690, and most legs were never served); nothing in a slower fall or at 5 s |
+| Every send hangs for 60 s, one endpoint | the legs are closed in mode 0 afterwards; 6 legs cost $121 ($105 before the rewrite) |
+| Legs on other markets that the program always refuses, one portfolio | a leg on the held market waits up to 4 s when landing takes 1 s, 9 s at 4 s, 18 s at 8 s (3, 4 and 9 s without such legs); no bad debt |
+| One RPC answer claims a slot far ahead | "reads stand still" or "slots behind" may be reported falsely for up to 56 s; no liquidation is held back |
+| Takeover portfolios keep what they take | they lose capital while the price moves on: $20,256 in 210 worlds ($15,091 before the rewrite, which left more to the market buffer) |
+
+## Liquidator alarms
+
+| Health reason (code 1) | Meaning |
+|---|---|
+| `N at-risk leg(s) unserved` | no takeover portfolio can take them now; the log names the side and what to add |
+| `ALARM <legs> at risk for Ns: <why>` | every leg at risk for over 6 s, by reason, whatever the cause; also while the ticks fail (code 2) |
+| `ALARM portfolio discovery failing for Ns` | known portfolios are served, a new one at risk is not seen |
+| `ALARM the last read was N slots behind ...` | over 15 slots behind the newest bank any answer came from in the last 20 to 40 s |
+| `ALARM reads stand still at slot S` | reads have not advanced for over 6 s |
+| `N signed tx(s) in flight > 75s` | fate unknown for longer than a blockhash lives |
+| `ALARM b of the last n liquidations failed on chain` | at least 6 and at least 40 % in 10 min |
+| `ALARM no free takeover capital for <side>s` | see above |
+| `N refresh(es) backing off`, stale or non-ACTIVE market, journal not written, wrong side in a tagged portfolio, `HOLDING` | as named |
+
+Counters in `crank`: `liqSent`, `liqFailedOnChain`, `liqUnjudged` (sent although no simulation ran on a bank as new as the plan) and `liqUnjudgedFailed`.
+
+The failed-sends alarm: in 500 hostile simulated worlds (`sim/calib.ts alarm 101 250`) 14.4 % of liquidations failed on chain and 2 worlds raised the alarm; when the program refuses
+everything it comes within a minute with 8 legs at risk. A failed transaction costs its fee and holds its victim about 13 s.
+
+What no alarm can show: every node equally behind with nothing in flight, and a leg opened and bankrupt between two portfolio discoveries. `LEAN_DISCOVER_MS` is therefore 10000 on mainnet
+with one scan of the dex (`LEAN_DISCOVERY=dex`), and 30000 with `legs` on the other clusters, which run on shared free endpoints; set `LEAN_DISCOVER_MS=10000 LEAN_DISCOVERY=dex` once devnet has a keyed one.
+
 ## Not covered
 
 * Unloading a taken-over slice (Toly's `UNLOAD` to the OracleAmm), capital recycling and funder top-ups: a taken-over slice
-  stays in the takeover portfolio, no further slice is taken on that market meanwhile, health says HOLDING. Mode 0 is unaffected.
+  stays in the takeover portfolio (more of the same side stacks onto it while the capital lasts), health says HOLDING.
 * ClearDeadLeg / wind-down completion / resolved-market claims.
 * Spend budget governor (Toly's `SpendLedger`); the per-tick caps and the hourly push brake are the only limits.
 * Long-tail price sources and the mark smoothing standing rule (a `SpotSource` per long-tail source; the relay crank above takes its price

@@ -13,8 +13,9 @@
  *                            independent processes, as the v2.2 keeper's KEEPER_ROLE=pusher)
  *   LEAN_POLL_MS             liquidation/refresh tick interval (default 2000)
  *   LEAN_PRICE_POLL_MS       price tick interval per market (default 1000)
- *   LIQ_PORTFOLIO / LIQ_PORTFOLIO_LONG / LIQ_PORTFOLIO_SHORT / LIQ_PORTFOLIOS (comma list, at most 64) takeover portfolios (8 leg slots each, slices are not unloaded)
- *   LEAN_DISCOVER_MS         portfolio re-discovery interval (default 30000); LEAN_DISCOVERY=legs|dex (dex = one scan, for a rate-limited endpoint)
+ *   LIQ_PORTFOLIO / LIQ_PORTFOLIOS (comma list, at most 64) takeover portfolios (8 leg slots each, slices are not unloaded); LIQ_PORTFOLIO_LONG / LIQ_PORTFOLIOS_LONG: portfolios that take over
+ *   LONG legs only, LIQ_PORTFOLIO_SHORT / LIQ_PORTFOLIOS_SHORT: SHORT legs only (a side-locked pool: the opposite side is never starved by what a portfolio already holds)
+ *   LEAN_DISCOVER_MS         portfolio re-discovery interval (default 10000 on mainnet, else 30000); LEAN_DISCOVERY=legs|dex (dex = one scan of the dex; default on mainnet, else legs)
  */
 import { PublicKey } from "@solana/web3.js";
 
@@ -51,6 +52,8 @@ export interface LeanKeeperConfig {
   markets: LeanMarketCfg[];
   /** takeover portfolios (mode 1) named by the manifest or LIQ_PORTFOLIO* env */
   takeoverPortfolios: PublicKey[];
+  /** takeover portfolio (base58) -> the side it takes over (LIQ_PORTFOLIO[S]_LONG / _SHORT); a portfolio not listed has no role (it serves either side where the program accepts it, after the tagged ones) */
+  takeoverSides: Map<string, "long" | "short">;
   /** our own portfolios whose winning legs are refreshed (prize / LP portfolios) */
   ownPortfolios: string[];
   priceSource: LeanPriceSource;
@@ -126,10 +129,26 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
   if (role === "rc" && !manifest.riskController) throw new Error("LEAN_ROLE=rc needs manifest.riskController (or LEAN_RC_FILE)");
   // LIQ_PORTFOLIOS: comma list of takeover portfolios. One takeover portfolio has 8 leg slots and a taken-over slice is never unloaded by this keeper, so after 8 takeovers it is full
   // ("takeover impossible: the takeover portfolio has no free leg slot"); a keeper that serves N markets needs enough portfolios for the takeovers it may have to hold (the liquidator picks one with a free slot).
-  const liqList = (env.LIQ_PORTFOLIOS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-  const liqEnv = [env.LIQ_PORTFOLIO, env.LIQ_PORTFOLIO_LONG, env.LIQ_PORTFOLIO_SHORT, ...liqList].filter((x): x is string => !!x && x.trim() !== "");
+  // SIDES (keeper-takeover-1222): Liquidate mode 1 credits the VICTIM's side to the takeover portfolio, and the program refuses a portfolio that holds the opposite side on that market
+  // (TradeAndLiqOps.lean:324), so one pool shared by both sides ends up holding one side only and the other side is starved. LIQ_PORTFOLIO_LONG / LIQ_PORTFOLIOS_LONG name portfolios that only
+  // take over LONG legs (they hold longs), LIQ_PORTFOLIO_SHORT / LIQ_PORTFOLIOS_SHORT only SHORT legs (manifest liquidator.portfolios.long / .short likewise, when no LIQ_PORTFOLIO* env is set).
+  // A portfolio named plainly (LIQ_PORTFOLIO, LIQ_PORTFOLIOS, manifest shared) has no role: it serves either side wherever the program accepts it (not the opposite side on a market it holds), after the tagged ones.
+  const csv = (x: string | undefined) => (x ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+  const nonEmpty = (x: string | undefined): x is string => !!x && x.trim() !== "";
+  const liqList = csv(env.LIQ_PORTFOLIOS);
+  const longEnv = [env.LIQ_PORTFOLIO_LONG, ...csv(env.LIQ_PORTFOLIOS_LONG)].filter(nonEmpty), shortEnv = [env.LIQ_PORTFOLIO_SHORT, ...csv(env.LIQ_PORTFOLIOS_SHORT)].filter(nonEmpty);
+  const liqEnv = [env.LIQ_PORTFOLIO, ...longEnv, ...shortEnv, ...liqList].filter(nonEmpty);
   const lp = manifest.liquidator?.portfolios ?? {};
-  const liqMani = [lp.shared, lp.long, lp.short].filter((x): x is string => typeof x === "string" && x.length > 0);
+  const str = (x: unknown): x is string => typeof x === "string" && x.length > 0;
+  const liqMani = [lp.shared, lp.long, lp.short].filter(str);
+  const sideEntries: [string, "long" | "short"][] = liqEnv.length ? [...longEnv.map((k): [string, "long"] => [k, "long"]), ...shortEnv.map((k): [string, "short"] => [k, "short"])]
+    : [...(str(lp.long) ? [[lp.long, "long"] as [string, "long"]] : []), ...(str(lp.short) ? [[lp.short, "short"] as [string, "short"]] : [])];
+  const takeoverSides = new Map<string, "long" | "short">();
+  for (const [k, sd] of sideEntries) {
+    const key = pk(k.trim(), "takeover portfolio").toBase58(), was = takeoverSides.get(key);
+    if (was && was !== sd) throw new Error(`takeover portfolio ${key} is named both long and short (LIQ_PORTFOLIO[S]_LONG / LIQ_PORTFOLIO[S]_SHORT): a portfolio takes over one side only`);
+    takeoverSides.set(key, sd);
+  }
   const takeoverPortfolios = [...new Set((liqEnv.length ? liqEnv : liqMani).map((x) => x.trim()))].map((k) => pk(k, "takeover portfolio"));
   if (takeoverPortfolios.length > MAX_TAKEOVER_PORTFOLIOS) throw new Error(`${takeoverPortfolios.length} takeover portfolios configured, at most ${MAX_TAKEOVER_PORTFOLIOS} (all are read every tick)`);
   const modeRaw = (env.LEAN_LIQ_MODE ?? (takeoverPortfolios.length ? "takeover" : "bankrupt-only")).trim().toLowerCase();
@@ -164,14 +183,16 @@ export function loadLeanConfig(manifest: any, env: Readonly<Record<string, strin
     oracleAdapter: manifest.oracleAdapter ? pk(manifest.oracleAdapter, "oracleAdapter") : null,
     markets,
     takeoverPortfolios,
+    takeoverSides,
     ownPortfolios: ownOverride.toLowerCase() === "off" ? [] : ownOverride ? ownOverride.split(",").map((s) => s.trim()).filter(Boolean) : [...new Set(own)],
     priceSource: priceSource as LeanPriceSource,
     role: role as LeanRole,
     liqMode: modeRaw as "takeover" | "bankrupt-only",
     pollMs: envNum(env, "LEAN_POLL_MS", 2_000, 250, 600_000),
     pricePollMs: envNum(env, "LEAN_PRICE_POLL_MS", 1_000, 200, 600_000),
-    discoverMs: envNum(env, "LEAN_DISCOVER_MS", 30_000, 1_000, 86_400_000),
-    discovery: (env.LEAN_DISCOVERY ?? "legs").trim().toLowerCase() === "dex" ? "dex" : "legs",
+    // a leg opened and bankrupt between two discoveries is never seen, so mainnet looks every 10 s with ONE scan of the dex; the other clusters run on shared free endpoints
+    discoverMs: envNum(env, "LEAN_DISCOVER_MS", cluster === "mainnet" ? 10_000 : 30_000, 1_000, 86_400_000),
+    discovery: (env.LEAN_DISCOVERY ?? (cluster === "mainnet" ? "dex" : "legs")).trim().toLowerCase() === "dex" ? "dex" : "legs",
     snapshot: (env.LEAN_SNAPSHOT ?? "").trim().toLowerCase() === "active" ? "active" : (env.LEAN_SNAPSHOT ?? "").trim().toLowerCase() === "full" ? "full" : null,
     name: env.LEAN_KEEPER_NAME?.trim() || "lean-keeper",
     relay,
