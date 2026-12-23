@@ -74,7 +74,7 @@ docker inspect -f '{{json .Config.Env}}' "$NAME" > "$T/cfgenv.txt"
 docker exec -e SENTRY_DSN= "$NAME" sh -c 'for f in /proc/[0-9]*/environ; do tr "\0" "\n" < "$f" 2>/dev/null; done' > "$T/procenv.txt"
 docker exec -e SENTRY_DSN= "$NAME" sh -c 'for p in /proc/[0-9]*; do c=$(tr "\0" " " < "$p/cmdline" 2>/dev/null); case "$c" in *tini*|*entry.sh*|*run.sh*) continue ;; esac; tr "\0" "\n" < "$p/environ" 2>/dev/null; done' > "$T/procenv-children.txt"
 [ -s "$T/procenv.txt" ] || fail "could not read the process environments (check cannot run)"
-grep -qxF "NODE_ENV=production" "$T/procenv.txt" || fail "the image's own env (NODE_ENV) is not visible in any process env: the scan cannot see environments"
+grep -q "^OBS_RELEASE_SHA=" "$T/procenv.txt" || fail "the image's own env (OBS_RELEASE_SHA) is not visible in any process env: the scan cannot see environments"
 [ -s "$T/procenv-children.txt" ] || fail "no service process environment could be read"
 SEEN_RPC=0
 while IFS=$'\t' read -r name val; do
