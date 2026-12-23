@@ -157,6 +157,8 @@ Measured in the simulator `src/lean/sim/`; expect the order of magnitude, not th
 | Several markets fall together, one portfolio per side | see above; next to nothing when transactions land within 2 s, about 80 % of it when landing takes 6 s |
 | Nothing lands for 30 to 50 s, 4 to 7 legs on as many markets, one portfolio | up to 2 liquidations fail on chain, $8 to $24 of bad debt (up to 4 failures and $33 to $44 before the rewrite) |
 | A send is lost, the next leg is on another market, one portfolio | that leg waits about 13 s; if it is under half the size of the lost one, until that one lands or its blockhash expires (about 60 s) |
+| The same: the victim of the lost send itself | it waits about 65 s, because signing earlier could liquidate it twice; in a fall it is then closed in mode 0 and costs $2 to $20 |
+| Only the status lookups fail for 60 s, two markets fall, one portfolio | our transactions land but look lost: a leg waits up to 43 s, $3 of bad debt ($60 before the rewrite) |
 | Handing a transaction to the node takes 9 s for good, 60 legs in a steep fall | $5 of bad debt per fall, 48 s longest wait (before the rewrite $690, and most legs were never served); nothing in a slower fall or at 5 s |
 | Every send hangs for 60 s, one endpoint | the legs are closed in mode 0 afterwards; 6 legs cost $121 ($105 before the rewrite) |
 | Legs on other markets that the program always refuses, one portfolio | a leg on the held market waits up to 4 s when landing takes 1 s, 9 s at 4 s, 18 s at 8 s (3, 4 and 9 s without such legs); no bad debt |
