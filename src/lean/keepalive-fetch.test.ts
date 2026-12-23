@@ -73,9 +73,14 @@ async function beside(hung: string, n: number, method: string, own = true): Prom
   try { for (let i = 0; i < n; i++) call(k as never, srv.url, hung).catch(() => {}); await new Promise((r) => setTimeout(r, 100)); const t = Date.now(), r = await Promise.race([call(k as never, srv.url, method).then(() => true, () => false), new Promise<false>((x) => setTimeout(() => x(false), 4_000).unref())]); return r ? Date.now() - t : Infinity; }
   finally { k.destroy(); srv.stop(); }
 }
-for (const [hung, n] of [["simulateTransaction", 12], ["getProgramAccounts", 20], ["sendTransaction", 12]] as const) test(`lanes: ${n} ${hung} requests without an answer do not hold up any other request (over real https)`, async () => {
+for (const [hung, n] of [["simulateTransaction", 12], ["getProgramAccounts", 20], ["sendTransaction", 12], ["getSignatureStatuses", 12], ["getEpochInfo", 12]] as const) test(`lanes: ${n} ${hung} requests without an answer do not hold up any other request (over real https)`, async () => {
   const others = ["simulateTransaction", "sendTransaction", "getProgramAccounts", "getMultipleAccounts", "getSignatureStatuses", "getLatestBlockhash"].filter((m) => m !== hung), ms = await Promise.all(others.map((m) => beside(hung, n, m)));
   assert.ok(ms.every((x) => x < 2_000), JSON.stringify(others.map((m, i) => [m, ms[i]])));
+});
+test("lanes: the real transport opens as many sockets as each lane has (LEAN_RPC_SOCKETS changes only the lane of the reads)", async () => {
+  const at = async (m: string, env: Record<string, string>) => { const srv = await server(new Set([m])), k = keeperSockets(env, { ca: srv.cert }); try { for (let i = 0; i < 20; i++) call(k as never, srv.url, m).catch(() => {}); for (let was = -1, i = 0; i < 12 && (srv.seen.length === 0 || srv.seen.length !== was); i++) { was = srv.seen.length; await new Promise((r) => setTimeout(r, 500)); } return srv.seen.length; } finally { k.destroy(); srv.stop(); } };
+  const M = ["sendTransaction", "simulateTransaction", "getProgramAccounts", "getSignatureStatuses", "getMultipleAccounts"], n = await Promise.all([...M.map((m) => at(m, {})), at("sendTransaction", { LEAN_RPC_SOCKETS: "2" }), at("getMultipleAccounts", { LEAN_RPC_SOCKETS: "2" })]);
+  assert.deepEqual(n, [12, 4, 6, 3, 3, 12, 2]);
 });
 test("lanes: they are the keeper's choice; without them all requests share one pool, as the price pusher wants", async () => { assert.equal(await beside("simulateTransaction", 3, "getSlot", false), Infinity); });
 test("lanes: a request is ended at its deadline, also while it still waits for a socket, and its socket serves the next one", async () => {
@@ -87,6 +92,14 @@ test("lanes: a request is ended at its deadline, also while it still waits for a
     hung.add("getHealth"); call(k as never, srv.url, "getHealth").catch(() => {}); await new Promise((r) => setTimeout(r, 50)); // holds the only socket for good
     const b = Date.now(); await assert.rejects(Promise.race([call(k as never, srv.url, "getSlot"), new Promise((r) => setTimeout(r, 1_500))]), /timed out/); assert.ok(Date.now() - b < 1_200, `${Date.now() - b} ms`);
   } finally { k.destroy(); srv.stop(); }
+});
+test("failover: a burst of HTTP 5xx is one outage too", async () => {
+  let bad = false, now = 1_000_000; const log: string[] = [];
+  const base = async (_u: unknown, init?: RequestInit) => { const j = JSON.parse(String(init?.body)); if (bad && j.method === "sendTransaction") { await new Promise((r) => setTimeout(r, 30)); return new Response("bad gateway", { status: 502 }); } return new Response(JSON.stringify({ jsonrpc: "2.0", id: j.id, result: j.method === "getGenesisHash" ? GENESIS_HASH.devnet : j.method === "getSlot" ? 1_000 : j.method === "getHealth" ? "ok" : { context: { slot: 1_000 }, value: true } }), { status: 200 }); };
+  const f = new RpcFailover({ cluster: "devnet", urls: ["https://primary.example"], base: base as never, expectedGenesis: GENESIS_HASH.devnet, backoffBaseMs: 10_000, now: () => now, log: (l) => log.push(l) });
+  const send = () => f.fetch("https://primary.example", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "sendTransaction", params: [] }) });
+  await send(); bad = true; await Promise.allSettled(Array.from({ length: 12 }, send)); bad = false;
+  assert.equal(log.filter((l) => /endpoint #0 .* DOWN/.test(l)).length, 1, log.join("\n")); now += 10_500; assert.equal((await send()).status, 200, log.join("\n"));
 });
 test("failover: requests that fail together are one outage: the only endpoint is paused once, not for a time doubled by each of them", async () => {
   let hang = false, back = 0; const log: string[] = [];

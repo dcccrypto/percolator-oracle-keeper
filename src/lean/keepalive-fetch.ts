@@ -8,7 +8,7 @@
  * https only (loopback / http endpoints keep the global fetch).
  *
  * LANES: a request that gets no answer keeps its socket until its timeout, and whatever queues behind it waits as long. So the requests that may hang while others matter have sockets of their own:
- * simulations, sends and portfolio scans never hold up a read, a status lookup, or each other. The keeper's RPC client uses them (`laneOf`, rpc.ts); without that option there is one pool for all. Nobody uses the answer of a simulation or a send that comes after `deadlineMs` (counted from the call,
+ * simulations, sends, portfolio scans and the questions about our own transactions (status, block height) never hold up a read or each other. The keeper's RPC client uses them (`laneOf`, rpc.ts); without that option there is one pool for all. Nobody needs an answer of those that comes after `deadlineMs` (counted from the call,
  * the wait for a socket included), so it is ended then and its socket is free again.
  */
 import * as https from "node:https";
@@ -19,6 +19,9 @@ const OWN_LANE: Readonly<Record<string, Lane>> = {
   simulateTransaction: { name: "simulate", sockets: 4, deadlineMs: 8_000 },
   sendTransaction: { name: "send", sockets: 12, deadlineMs: 20_000 },
   getProgramAccounts: { name: "scan", sockets: 6, deadlineMs: null },
+  // the fate of our own transactions
+  getSignatureStatuses: { name: "status", sockets: 3, deadlineMs: 8_000 },
+  getEpochInfo: { name: "height", sockets: 2, deadlineMs: 8_000 },
 };
 /** the lane of everything else: `maxSockets` (LEAN_RPC_SOCKETS, default 3) */
 export const MAIN_LANE: Lane = { name: "main", sockets: 3, deadlineMs: null };
