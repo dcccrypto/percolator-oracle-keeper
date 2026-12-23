@@ -61,8 +61,9 @@ one host's outage, not quota. What the keeper does about it (all on by default f
 * `lean/rpc-pacer.ts` under the failover: per-method sliding windows at `LEAN_RPC_SHARE` (0.6) of the limits, shared limiter
   groups, Retry-After holds, and jittered retries of a transient 429 (3 x, 0.7 s doubling) so the failover is not asked to park
   the endpoint for 10 s because of one shed request. A spent quota (not transient) is never retried.
-* `lean/keepalive-fetch.ts`: long-lived TLS connections instead of undici's 4 s keep-alive. Reads and status lookups share `LEAN_RPC_SOCKETS` (3). Simulations have 4 of their
-  own, sends 12 and portfolio scans 6, so one kind that gets no answer never holds up another. A simulation is ended after 8 s, a send after 20 s, anything else after 30 s of silence.
+* `lean/keepalive-fetch.ts`: long-lived TLS connections instead of undici's 4 s keep-alive. Reads and blockhashes share `LEAN_RPC_SOCKETS` (3). Simulations have 4 of their
+  own, sends 12, portfolio scans 6, status lookups 3 and block heights 2, so one kind that gets no answer never takes the sockets of another. A simulation, a status lookup and a block height are
+  ended after 8 s, a send after 20 s, anything else after 30 s of silence.
   An http endpoint (a local gateway) does not use these pools: a gateway needs the same separation in its own upstream pool.
 * Requests that were under way together when an endpoint fails count as one outage: they do not double its pause (`src/rpc-failover.ts`).
 * One `getMultipleAccounts` per crank tick: after a full read every `LEAN_DISCOVER_MS`, only portfolios with an open leg (plus the
@@ -102,7 +103,7 @@ Re-sync: `node scripts/sync-lean-upstream.mjs --from <percolator-cli clone>`.
 
 ## How the liquidator plans
 
-A tick never waits for a transaction. It asks for the fate of everything it has open (one call), reads, plans the whole tick on one projected state, simulates and sends
+A tick never waits for a transaction. It asks for the fate of everything it has open (one call, waited for 3 s at most; a later answer is used by the next tick), reads, plans the whole tick on one projected state, simulates and sends
 in parallel, and returns. The next tick comes after `LEAN_POLL_MS`, or after one confirm-poll interval while a liquidation is open or queued.
 
 The only memory of its own actions is one record per signed transaction; the same list is the restart journal (`LEAN_INFLIGHT_FILE`). A read may be old, so the plan
@@ -112,6 +113,7 @@ corrects it for what it cannot show yet. The rules compare slots; the only timer
 2. A takeover portfolio is shown with our own credits added for every transaction its read has not reached.
 3. A transaction names every leg of its takeover portfolio, so while one is open the set of legs must not change: the portfolio takes only markets it already holds or,
    if the open one gives it a new leg, only more of that market and side. A leg that has waited 3 s only for this gets the portfolio next: nothing else enters it before.
+   A leg at least twice as large as all that is open into the portfolio gets it at once, without the 3 s.
    There is at most one such turn per 10 slots, and legs that were refused before share one of their own, so legs that always refuse cannot shut a market out. A
    transaction that has not landed 30 slots after it was signed counts as lost for its portfolio (not for its victim, see 1), except for a leg less than half its size, and
    except when a second one is lost there too. If it lands after all, one of the two fails, and that victim waits until the failure is final.
@@ -158,11 +160,17 @@ Measured in the simulator `src/lean/sim/`; expect the order of magnitude, not th
 | Nothing lands for 30 to 50 s, 4 to 7 legs on as many markets, one portfolio | up to 2 liquidations fail on chain, $8 to $24 of bad debt (up to 4 failures and $33 to $44 before the rewrite) |
 | A send is lost, the next leg is on another market, one portfolio | that leg waits about 13 s; if it is under half the size of the lost one, until that one lands or its blockhash expires (about 60 s) |
 | The same: the victim of the lost send itself | it waits about 65 s, because signing earlier could liquidate it twice; in a fall it is then closed in mode 0 and costs $2 to $20 |
-| Only the status lookups fail for 60 s, two markets fall, one portfolio | our transactions land but look lost: a leg waits up to 43 s, $3 of bad debt ($60 before the rewrite) |
+| The same: one large send lost in each portfolio, 4 to 12 legs just under half its size on other markets | those legs cost $15 to $32 in two falls |
+| Only the status lookups fail for 60 s, two markets fall, one portfolio | our transactions land but look lost: a leg waits up to 60 s. Bad debt $0 at -6 bps per 0.8 s, $0.50 at -8, $8 at -12, $12 at -15 ($60 before the rewrite) |
+| Status lookups or block heights get no answer at all (they hang) | they hold the tick for 3 s, again every 8 s (every 20 s over http). Up to #576 every lookup held it for 30 s: a leg falling at risk was signed after 33 s instead of 7 s, and 60 longs in a steep fall cost $1,268, now $0 (longest wait 5.6 s) |
+| The same through the request pacer on a free endpoint (12 sends per 10 s) | $448 ($1,147 up to #576); that fall costs $104 there with every lookup answered, because of the send limit. Nothing at half the speed |
+| A read or a blockhash gets no answer | the tick stops for up to 30 s: without them nothing can be planned or signed. Health says so after 6 s and one poll interval |
+| Many small legs and one large one on another market fall together (-40 bps per 0.8 s), landing takes 2 to 5 s | the 3 s before a turn cost $1,168 with two portfolios per side and $1,614 with one in 7 falls (#576); since a large leg does not wait, $0 and $304. Nothing at half the speed |
+| Price of that rule: several markets of like size fall together | 2 % more bad debt in 1,152 falls ($11,642, was $11,392), all of it when landing takes 4 to 6 s |
 | Handing a transaction to the node takes 9 s for good, 60 legs in a steep fall | $5 of bad debt per fall, 48 s longest wait (before the rewrite $690, and most legs were never served); nothing in a slower fall or at 5 s |
 | Every send hangs for 60 s, one endpoint | the legs are closed in mode 0 afterwards; 6 legs cost $121 ($105 before the rewrite) |
 | Legs on other markets that the program always refuses, one portfolio | a leg on the held market waits up to 4 s when landing takes 1 s, 9 s at 4 s, 18 s at 8 s (3, 4 and 9 s without such legs); no bad debt |
-| One RPC answer claims a slot far ahead | "reads stand still" or "slots behind" may be reported falsely for up to 56 s; no liquidation is held back |
+| One RPC answer claims a slot far ahead | "reads stand still" or "slots behind" may be reported falsely for up to 56 s. If it is 50 to 151 slots ahead and a send is then lost, a leg on another market waits 29 to 54 s instead of 9 s |
 | Takeover portfolios keep what they take | they lose capital while the price moves on: $20,256 in 210 worlds ($15,091 before the rewrite, which left more to the market buffer) |
 
 ## Liquidator alarms
@@ -173,7 +181,7 @@ Measured in the simulator `src/lean/sim/`; expect the order of magnitude, not th
 | `ALARM <legs> at risk for Ns: <why>` | every leg at risk for over 6 s, by reason, whatever the cause; also while the ticks fail (code 2) |
 | `ALARM portfolio discovery failing for Ns` | known portfolios are served, a new one at risk is not seen |
 | `ALARM the last read was N slots behind ...` | over 15 slots behind the newest bank any answer came from in the last 20 to 40 s |
-| `ALARM reads stand still at slot S` | reads have not advanced for over 6 s |
+| `ALARM reads stand still at slot S for Ns (the tick waits for ...)` | reads have not advanced for over 6 s, or the tick itself has hung for 6 s and one poll interval; the bracket names the request it waits for. Expect it often on an endpoint whose ticks take longer than that |
 | `N signed tx(s) in flight > 75s` | fate unknown for longer than a blockhash lives |
 | `ALARM b of the last n liquidations failed on chain` | at least 6 and at least 40 % in 10 min |
 | `ALARM no free takeover capital for <side>s` | see above |
