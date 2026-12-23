@@ -2,9 +2,11 @@
 // The rule itself is checked against the real programs in ../portfolio-rule.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SIDE, STATUS, flat, mkMarket, mkState, move, openLeg, resetKeys, shavedVictim, taker, type MktState, type State } from "./chain.js";
+import * as fs from "node:fs"; import * as os from "node:os"; import * as path from "node:path";
+import { PublicKey, Transaction } from "@solana/web3.js"; import bs58 from "bs58";
+import { SIDE, STATUS, flat, mkMarket, mkState, move, openLeg, resetKeys, rng, shavedVictim, taker, type MktState, type State } from "./chain.js";
 import { World, type Rev, type WorldOpt } from "./world.js";
-import { cloneMkt, clonePfl, evaluatePortfolio, probeWouldPass, simSettleLeg, unsettledPnl } from "../vendor/percolator-cli/lean/index.js";
+import { cloneMkt, clonePfl, evaluatePortfolio, probeWouldPass, refreshLeg, simSettleLeg, unsettledPnl } from "../vendor/percolator-cli/lean/index.js";
 import { LeanLiquidator } from "../liquidation.js";
 import { txDefaults } from "../tx.js";
 import { laneOf } from "../keepalive-fetch.js";
@@ -289,4 +291,99 @@ test("a journal entry whose bytes nobody can read does not stop the tick", async
   const h = sharedPool(2, 15n), t = taker(1_000n); h.s.p.set(t.key, t); const w = new World({ rev, st: h.s, takers: [t.key], net, ...NEW });
   w.op(1_000, () => w.l.recs.push({ sig: "1".repeat(64), raw: Buffer.from([1, 2, 3]), blockhash: "x", lastValid: 1e12, sinceMs: 0, sentMs: 1e12, kind: "ref", plan: "?", keys: [`ref:${t.key}:0`], mode: null, market: h.D.key, victim: null, liqPfl: null, side: null, qty: null, slot: null, err: null, unjudged: false, atSlot: 0 }));
   await w.run(4_000); assert.equal(w.l.stats.tickErrors, 0);
+});
+
+// ---- a refresh of ours that has landed while the reads come from nodes behind it, and several losing legs of one portfolio (council round 5)
+for (const restart of [false, true]) test(`our refresh has landed but the reads are 5 slots behind${restart ? ", and the keeper restarts in between" : ""}: the second loser does not draw on the same pool`, async () => {
+  for (const land of [1, 2, 3]) {
+    const h = sharedPool(2, 15n), t = taker(1_000n); h.s.p.set(t.key, t); const w: World = new World({ rev, st: h.s, takers: [t.key], net: { latency: () => 40, land: () => land, lag: (m) => (m === "read" ? 5 : 0) }, ...NEW });
+    if (restart) { let done = false; for (let ms = 400; ms < 6_000; ms += 100) w.op(ms, () => { if (!done && w.l.recs.some((r: { slot: number | null }) => r.slot !== null)) { done = true; w.crash(); w.start(); } }); }
+    await w.run(30_000); assert.equal(w.c.st.m.get(h.D.key)!.insFronted, 0n, `landing after ${land}`); assert.equal(w.lines.filter((x) => x.includes("REFRESHED M1")).length, 1);
+  }
+});
+
+/** a held victim whose gains on B and C one portfolio X owes; X's cash is a gain on D and one on G, each enough for one of the two */
+const twoOwed = () => {
+  const h = losersOf([Q]), x = h.ls[0], none = { realizedPool: 0n, insurance: 0n, insFronted: 0n, maxFrontBps: 0n, totalPosPnl: 0n }, C = mkMarket(4, none), D = mkMarket(2, { realizedPool: 1n << 50n, totalPosPnl: 0n }), G = mkMarket(3, { realizedPool: 1n << 50n, totalPosPnl: 0n });
+  for (const m of [C, D, G]) h.s.m.set(m.key, m); openLeg(h.s, x, C, SIDE.LONG, Q); openLeg(h.s, h.v, C, SIDE.SHORT, Q / 100n); openLeg(h.s, x, D, SIDE.SHORT, (22n * Q) / 10n); openLeg(h.s, x, G, SIDE.SHORT, (22n * Q) / 10n); x.capital = 0n;
+  for (let i = 0; i < 9; i++) for (const m of [C, D, G]) move(h.s, m.key, -100n);
+  for (const l of x.legs) { x.totalLockedMm -= l.lockedMm; l.lockedMm = 0n; } return { ...h, x, C, D, G };
+};
+test("one portfolio owes on two markets and each leg could pay with the same cash: one goes at a time, none fails", async () => {
+  const h = twoOwed(), t = taker(1_000n); h.s.p.set(t.key, t); const w = new World({ rev, st: h.s, takers: [t.key], net, ...NEW }); await w.run(40_000);
+  assert.equal(w.l.stats.refreshFailed, 0); assert.ok(paid(w, h.x.key) > 0);
+});
+
+test("random groups through the keeper: losers that share pools and owe on one or two markets, every read up to 6 slots behind, landing after 1 to 4 slots: insurance fronts nothing and no refresh fails on chain", async () => {
+  let two = 0, settled = 0; for (let seed = 1; seed <= 60; seed++) {
+    const r = rng(seed), n = 2 + Math.floor(r() * 3), h = sharedPool(n, BigInt(5 + Math.floor(r() * 10 * n))), C = mkMarket(4, { realizedPool: 0n, insurance: 0n, insFronted: 0n, maxFrontBps: 0n, totalPosPnl: 0n }), t = taker(1_000n); h.s.p.set(t.key, t); h.s.m.set(C.key, C); openLeg(h.s, h.v, C, SIDE.SHORT, Q / 100n);
+    for (const l of h.ls) if (r() < 0.6) { openLeg(h.s, l, C, SIDE.LONG, Q / BigInt(n)); two++; l.legs[2].lockedMm = 0n; }
+    for (const l of h.ls) l.totalLockedMm = l.legs.reduce((a, x) => a + x.lockedMm, 0n); for (let i = 0; i < 9; i++) move(h.s, C.key, -100n);
+    const w = new World({ rev, st: h.s, takers: [t.key], net: { latency: () => 40 + r() * 300, land: () => 1 + Math.floor(r() * 4), lag: () => Math.floor(r() * 7) }, ...NEW, seed }); await w.run(20_000);
+    assert.equal(w.c.st.m.get(h.D.key)!.insFronted, 0n, `seed ${seed}`); assert.deepEqual(w.lines.filter((x) => x.includes("FAILED on chain") && !x.includes("LIQUIDATE")), [], `seed ${seed}`); settled += h.ls.filter((l) => paid(w, l.key) > 0).length;
+  }
+  assert.ok(two > 40 && settled > 40, `${two} losers with two debts, ${settled} settled`);
+});
+
+test("a price that keeps moving gives the loser an ordinary refresh on another leg in every tick: the one the victim waits for goes first all the same", async () => {
+  const h = paysFromD(30n), E = mkMarket(7, { realizedPool: 1n << 50n, totalPosPnl: 0n }), t = taker(1_000n); h.s.p.set(t.key, t); h.s.m.set(E.key, E); openLeg(h.s, h.l, E, SIDE.LONG, 20n); h.l.capital = 1_000_000n; move(h.s, E.key, -1n);
+  const w = new World({ rev, st: h.s, takers: [t.key], net, ...NEW, keeper: { coreRules: "portfolio-v1", policy: { refreshMinLoss: 1n } } }); for (let ms = 100; ms < 20_000; ms += 400) w.op(ms, (x) => move(x, E.key, -1n));
+  await w.run(20_000); assert.ok(paid(w, h.l.key) > 0); assert.ok(w.lines.filter((x) => x.includes("REFRESHED M3")).length > 2, "the ordinary ones go on");
+});
+
+for (const n of [13, 40]) test(`${n} bankrupt victims with a gain to collect and no collect ever lands: none is liquidated more than 10 slots and one tick later than without such gains`, async () => {
+  const last = async (gain: boolean) => {
+    resetKeys(); const G = 1n << 40n, A = mkMarket(0, { buffer: 1n << 55n, insurance: 1n << 55n }), D = mkMarket(1, { realizedPool: 1n << 50n, insurance: 0n, insFronted: 0n, maxFrontBps: 0n, totalPosPnl: BigInt(n) * G }), s = mkState([A, D]), keys: string[] = [];
+    for (let i = 0; i < n; i++) { const v = flat(1n << 50n); openLeg(s, v, A, SIDE.LONG, Q); if (gain) v.legs.push({ index: 1, side: SIDE.FLAT, market: D.key, marketId: D.marketId, rawBasis: 0n, entryK: 0n, posPnl: G, cachedMm: 0n, cachedIm: 0n, lastRefreshSlot: 1n, lockedMm: 0n, bankruptMark: 0 }); s.p.set(v.key, v); keys.push(v.key); }
+    for (let i = 0; i < 9; i++) move(s, A.key, -100n); for (const k of keys) s.p.get(k)!.capital = 0n;
+    const w = await run(s, 60_000, { ...NEW, net: { latency: () => 40, land: (x) => (x.liq ? 2 : null) } }); return keys.map((k) => w.at(k) ?? Infinity).sort((a, b) => a - b);
+  };
+  const base = await last(false), got = await last(true); for (let i = 0; i < n; i++) assert.ok(got[i] - base[i] <= 4 + 1.2, `victim ${i + 1}: ${got[i]} s, ${base[i]} s without gains`);
+});
+
+// ---- the plan of one tick, asked directly: what our own transactions on their way, planned or lost change in it
+type Refs = { keys: string[]; uses: Record<string, string[]>; ixs: unknown[] }[];
+/** the first read of a keeper on `st`, planned again as often as wanted with other transactions of its own on their way */
+async function planner(st: State, keeper: Record<string, unknown> = {}) {
+  const P = LeanLiquidator.prototype as any, orig = P.plan; let got: { l: any; s: any; evals: any } | null = null; const t = taker(1_000n); st.p.set(t.key, t);
+  P.plan = function (s: unknown, evals: unknown) { got ??= { l: this, s, evals }; return { liqs: [], refs: [] }; };
+  const w = new World({ rev, st, takers: [t.key], net, ...NEW, keeper: { coreRules: "portfolio-v1", ...keeper } }); try { await w.run(3_000); } finally { P.plan = orig; }
+  const { l, s, evals } = got!; return { l, slot: s.slot as number, plan: (recs: object[] = [], asking: string[] = []): Refs => { l.recs = recs; l.settledAt.clear(); l.asking.clear(); for (const k of asking) l.asking.add(k); try { return orig.call(l, s, evals).refs; } finally { l.recs = []; l.asking.clear(); } } };
+}
+const ref = (slot: number, o: object) => ({ sig: "s".repeat(64), raw: Buffer.alloc(0), blockhash: "x", lastValid: 1e12, sinceMs: 0, sentMs: 1e12, kind: "ref", plan: "", keys: [], mode: null, market: "", victim: null, liqPfl: null, side: null, qty: null, slot: null, err: null, unjudged: false, uses: {}, atSlot: slot, ...o });
+const of = (r: Refs, p: string) => r.flatMap((x) => x.keys).filter((k) => k.split(":")[1] === p).map((k) => Number(k.split(":")[2]));
+
+test("one refresh transaction at a time per portfolio: none while another of its legs is on its way or being asked about; one that failed, or is probably lost, does not count", async () => {
+  const h = twoOwed(), x = h.x.key, E = mkMarket(7, { realizedPool: 1n << 50n, totalPosPnl: 0n }); h.s.m.set(E.key, E); openLeg(h.s, h.x, E, SIDE.LONG, 20n); const p = await planner(h.s), other = (o: object) => p.plan([ref(p.slot, { keys: [`ref:${x}:3`], ...o })]);
+  assert.equal(of(p.plan(), x).length, 1); assert.deepEqual(of(p.plan([], [`ref:${x}:3`]), x), []); assert.deepEqual(of(other({}), x), []); assert.deepEqual(of(other({ slot: p.slot + 1 }), x), [], "landed, but the read is older"); assert.equal(of(other({ slot: p.slot }), x).length, 1);
+  assert.equal(of(other({ slot: p.slot - 1, err: "x" }), x).length, 1); assert.deepEqual(of(other({ atSlot: p.slot - 29 }), x), []); assert.equal(of(other({ atSlot: p.slot - 30 }), x).length, 1);
+});
+test("the refresh a victim waits for and an ordinary one of the same portfolio in one tick: only the first is sent, and it says what it does on each market", async () => {
+  const h = paysFromD(30n), x = h.l.key, E = mkMarket(7, { realizedPool: 1n << 50n, totalPosPnl: 0n }); h.s.m.set(E.key, E); openLeg(h.s, h.l, E, SIDE.LONG, 20n); h.l.capital = 1_000_000n; move(h.s, E.key, -1n);
+  const p = await planner(h.s, { policy: { refreshMinLoss: 1n } }), r = p.plan(); assert.deepEqual(of(r, x), [0]); assert.deepEqual(r.find((y) => y.keys[0] === `ref:${x}:0`)!.uses, { [h.D.key]: ["books", "draws"], [h.B.key]: ["pays"] });
+  p.l.settledAt.set(`ref:${x}:0`, p.slot); const P = p.l; const set = P.settledAt.clear; P.settledAt.clear = () => {}; assert.deepEqual(of(p.plan(), x), [2], "once it is done, the ordinary one"); P.settledAt.clear = set;
+});
+test("two ordinary refreshes of one portfolio with cash for one of them: one goes, the other waits", async () => {
+  resetKeys(); const A = mkMarket(0), B = mkMarket(1), D = mkMarket(2, { realizedPool: 1n << 50n }), s = mkState([A, B, D]), x = flat(1n << 50n); openLeg(s, x, A, SIDE.LONG, Q); openLeg(s, x, B, SIDE.LONG, Q); openLeg(s, x, D, SIDE.SHORT, 4n * Q); s.p.set(x.key, x); for (let i = 0; i < 9; i++) for (const m of [A, B, D]) move(s, m.key, -100n); // healthy: its gain on D is there to take
+  for (const l of x.legs) { x.totalLockedMm -= l.lockedMm; l.lockedMm = 0n; } const loss = -unsettledPnl(A, x.legs[0]); x.capital = 1n << 50n; const rich = await planner(s); assert.equal(of(rich.plan(), x.key).length, 2);
+  x.capital = loss + loss / 2n; const p = await planner(s); assert.equal(of(p.plan(), x.key).length, 1);
+});
+test("what a transaction on its way does on a market decides who may still go there", async () => {
+  const h = losersOf([Q]), { B } = h, x = h.ls[0].key; B.insurance = 1n << 40n; B.maxFrontBps = 10_000n; const p = await planner(h.s), on = (uses: object | null, o: object = {}) => of(p.plan([ref(p.slot, { keys: [`ref:${"z"}:0`], uses, ...o })]), x).length;
+  assert.equal(on({ [B.key]: ["pays"] }), 1); assert.equal(on({ [B.key]: ["books", "draws"] }), 1); assert.equal(on({ [B.key]: ["frontable"] }), 0, "a payment would let insurance front it"); assert.equal(on({ [B.key]: ["frontable"] }, { atSlot: p.slot - 30 }), 1, "probably lost"); assert.equal(on(null), 0, "nobody knows what it does");
+  assert.equal(on({ [B.key]: ["frontable"] }, { slot: p.slot + 1 }), 0, "landed, not in the read"); assert.equal(on({ [B.key]: ["frontable"] }, { slot: p.slot }), 1, "in the read");
+  const g = sharedPool(2, 20n), q = await planner(g.s), n = (recs: object[]) => q.plan(recs).filter((r) => g.ls.some((l) => r.keys[0].includes(l.key))).length;
+  assert.equal(n([]), 2); assert.equal(n([ref(q.slot, { uses: { [g.D.key]: ["pays"] } })]), 2); assert.equal(n([ref(q.slot, { uses: { [g.D.key]: ["draws"] } })]), 0); assert.equal(n([ref(q.slot, { slot: q.slot + 1, uses: null })]), 0);
+});
+test("a restart keeps what each transaction does; a journal without it falls back to the accounts it names, and to every market once the bytes are gone", async () => {
+  const h = losersOf([Q]), p = await planner(h.s), l = p.l, file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "uses-")), "j.json"), me = l.o.payer, A = h.A.key, tx = new Transaction({ feePayer: me.publicKey, recentBlockhash: h.B.key }).add(refreshLeg(l.o.percolator, { dex: l.o.dex, market: new PublicKey(A), portfolio: new PublicKey(h.v.key) })); tx.sign(me);
+  const raw = tx.serialize().toString("base64"), sig = bs58.encode(tx.signature!), e = { ...ref(p.slot, { keys: [`ref:${h.v.key}:0`], sig, market: A }), raw }, back = (o: object) => { fs.writeFileSync(file, JSON.stringify({ v: 1, payer: me.publicKey.toBase58(), percolator: l.o.percolator.toBase58(), entries: [{ ...e, ...o }] })); l.recs = []; l.o.inflightFile = file; l.journalRestored = false; l.restoreJournal(); return l.recs[0].uses; };
+  try { assert.deepEqual(back({ uses: { [A]: ["pays"] } }), { [A]: ["pays"] }); assert.deepEqual(back({ uses: undefined })[A], ["pays", "books", "draws", "short", "frontable"]); assert.equal(back({ uses: undefined, raw: "", slot: 5 }), null); } finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
+});
+test("fourteen bankrupt victims with a gain to collect: twelve collects go, each says it draws on the pool; the ones on their way take no place under the cap", async () => {
+  resetKeys(); const G = 1n << 40n, A = mkMarket(0), D = mkMarket(1, { realizedPool: 1n << 50n, insurance: 0n, insFronted: 0n, maxFrontBps: 0n, totalPosPnl: 14n * G }), s = mkState([A, D]);
+  for (let i = 0; i < 14; i++) { const v = flat(1n << 50n); openLeg(s, v, A, SIDE.LONG, Q); v.legs.push({ index: 1, side: SIDE.FLAT, market: D.key, marketId: D.marketId, rawBasis: 0n, entryK: 0n, posPnl: G, cachedMm: 0n, cachedIm: 0n, lastRefreshSlot: 1n, lockedMm: 0n, bankruptMark: 0 }); s.p.set(v.key, v); }
+  for (let i = 0; i < 9; i++) move(s, A.key, -100n); for (const v of s.p.values()) v.capital = 0n;
+  const p = await planner(s), first = p.plan(); assert.equal(first.length, 12); for (const r of first) assert.deepEqual(r.uses, { [D.key]: ["draws"] });
+  const next = p.plan(first.map((r) => ref(p.slot, { keys: r.keys, uses: { [A.key]: ["pays"] } }))); assert.equal(next.length, 2, "the other two"); assert.ok(next.every((r) => !first.some((x) => x.keys[0] === r.keys[0])));
 });

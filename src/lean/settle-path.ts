@@ -34,32 +34,57 @@ export function settlePath(p: PflState, legIndex: number, markets: ReadonlyMap<s
   return null;
 }
 
+/** What a transaction does on a market, as far as others there can notice (see Room). */
+export type Use = "pays" | "books" | "draws" | "short" | "frontable";
+export type Uses = Record<string, Use[]>;
+/** a transaction of which only the accounts are known */
+export const ANY_USE: readonly Use[] = ["pays", "books", "draws", "short", "frontable"];
+/** Two transactions of ours may not do these on the same market. */
+const CLASH: readonly (readonly [Use, Use])[] = [["short", "draws"], ["frontable", "pays"], ["frontable", "books"]];
+interface Step { p: PflState; markets: Map<string, MktState>; uses: Uses }
+
 /**
  * What our own refreshes may still take out of the markets. Those of one plan are separate transactions and land in any order, and some of an earlier plan may still be on their way, so
- * each one has to hold with all, some and none of the others done before it:
- * - a gain it books or takes out counts at once, what a loser pays in never does;
- * - a gain that stays unpaid may sit on a market whose insurance could front it only while nothing else of ours pays in there (a payment can bring the pool into the range where fronting begins).
+ * each one has to pass, with nothing fronted by insurance, whichever of the others landed before it.
+ *
+ * What matters on a market is its slack = pool - booked gains. A loss paid in raises it, booking a gain lowers it, and paying a booked gain leaves it alone. Gains are paid while slack >= 0;
+ * below that insurance fronts them if it can fill the gap. So the lowest slack anybody can meet is the one with every gain booked and no loss paid in, and on that one everybody is judged here.
+ * Whoever is paid on it is paid in every order. That leaves the ones that pass without being paid:
+ * - `short`: it books a gain that stays unpaid. The slack it leaves is below zero, so it may not meet anybody who counts on being paid (`draws`).
+ * - `frontable`: it leaves a gain unpaid only because the gap is too large for the insurance. The gap is smaller before others have booked (`books`) or after others have paid in (`pays`).
  */
 export class Room {
   readonly markets: Map<string, MktState>;
-  private readonly paidIn = new Set<string>(); private readonly unpaid = new Set<string>();
-  constructor(private readonly read: ReadonlyMap<string, MktState>) { this.markets = new Map([...read].map(([k, m]) => [k, cloneMkt(m)])); }
-
-  /** a transaction of ours that no read shows yet uses this market: nobody is planned to be paid from it. Losers can still pay in. */
-  close(market: string): void { const m = this.markets.get(market); if (m) { this.markets.set(market, { ...m, realizedPool: 0n, insurance: 0n, maxFrontBps: 0n }); this.paidIn.add(market); } }
-
-  /** Plan the refresh of these slots of `p`, in this order, in one transaction. false = it might be refused or fronted next to the others, and nothing is changed. `always`: it is sent whatever this says and only counted. */
-  take(p: PflState, order: readonly number[], slot: bigint, always = false): boolean {
-    const x = clonePfl(p), next = new Map<string, MktState>(), pays: string[] = [], waits: string[] = [];
-    for (const index of order) {
-      const l = x.legs.find((y) => y.index === index), m = l && (next.get(l.market) ?? this.markets.get(l.market)); if (!l || !m) return false;
-      const after = cloneMkt(m), r = simSettleLeg(after, x, l, slot, false); if (!r.ok || (r.fronted > 0n && !always)) return false;
-      if (r.loss > 0n) pays.push(l.market);
-      const f = this.read.get(l.market)!; if (l.posPnl > 0n && f.maxFrontBps > 0n && f.insurance + f.insFronted > 0n) waits.push(l.market);
-      next.set(l.market, r.loss > 0n ? { ...m, realizedPool: after.realizedPool < m.realizedPool ? after.realizedPool : m.realizedPool, totalPosPnl: after.totalPosPnl > m.totalPosPnl ? after.totalPosPnl : m.totalPosPnl } : after);
-    }
-    if (!always && (pays.some((k) => this.unpaid.has(k)) || waits.some((k) => this.paidIn.has(k)))) return false;
-    for (const k of pays) this.paidIn.add(k); for (const k of waits) this.unpaid.add(k); for (const [k, m] of next) this.markets.set(k, m);
-    Object.assign(p, x); return true;
+  private readonly used: Map<string, Set<Use>>;
+  constructor(private readonly read: ReadonlyMap<string, MktState>, from?: Room) {
+    this.markets = new Map([...(from?.markets ?? read)].map(([k, m]) => [k, cloneMkt(m)])); this.used = new Map([...(from?.used ?? [])].map(([k, u]) => [k, new Set(u)]));
   }
+  copy(): Room { return new Room(this.read, this); }
+  private note(k: string, uses: readonly Use[]): void { const u = this.used.get(k) ?? new Set<Use>(); for (const x of uses) u.add(x); this.used.set(k, u); }
+
+  /** A transaction of ours that this read of the market does not show does this there. How much it takes out is not known, so unless it only pays in nobody else is planned to be paid from it. */
+  close(market: string, uses: readonly Use[] = ANY_USE): void {
+    const m = this.markets.get(market); if (!m) return;
+    if (uses.some((u) => u === "books" || u === "draws")) this.markets.set(market, { ...m, realizedPool: 0n, insurance: 0n, maxFrontBps: 0n }); this.note(market, uses);
+  }
+
+  /** The refresh of these slots of `p`, in this order, in one transaction, on what is left. null = it is refused, or insurance would front a gain and `front` does not allow that. */
+  step(p: PflState, order: readonly number[], slot: bigint, front = false): Step | null {
+    const x = clonePfl(p), next = new Map<string, MktState>(), uses: Uses = {};
+    for (const index of order) {
+      const l = x.legs.find((y) => y.index === index), k = l?.market, m = l && (next.get(l.market) ?? this.markets.get(l.market)); if (!l || !m || !k) return null;
+      const after = cloneMkt(m), r = simSettleLeg(after, x, l, slot, false); if (!r.ok || (r.fronted > 0n && !front)) return null;
+      const f = this.read.get(k)!, unpaid = l.posPnl > 0n, u = (uses[k] ??= []);
+      if (r.loss > 0n) u.push("pays"); if (r.gain > 0n) u.push("books"); if (r.realized > 0n) u.push("draws");
+      if (unpaid && r.gain > 0n) u.push("short"); if (unpaid && f.maxFrontBps > 0n && f.insurance + f.insFronted > 0n) u.push("frontable");
+      next.set(k, r.loss > 0n ? { ...m, realizedPool: after.realizedPool < m.realizedPool ? after.realizedPool : m.realizedPool, totalPosPnl: after.totalPosPnl > m.totalPosPnl ? after.totalPosPnl : m.totalPosPnl } : after);
+    }
+    return { p: x, markets: next, uses };
+  }
+  /** would these uses change what a transaction counted here finds, or the other way round? */
+  clash(uses: Uses): boolean { return Object.entries(uses).some(([k, L]) => { const u = this.used.get(k); return !!u && CLASH.some(([a, b]) => (L.includes(a) && u.has(b)) || (L.includes(b) && u.has(a))); }); }
+  /** count it, and `p` with it */
+  add(p: PflState, t: Step): Uses { for (const [k, u] of Object.entries(t.uses)) this.note(k, u); for (const [k, m] of t.markets) this.markets.set(k, m); Object.assign(p, t.p); return t.uses; }
+  /** Plan it if it holds next to everything counted here. null = it does not, and nothing is changed. */
+  take(p: PflState, order: readonly number[], slot: bigint): Uses | null { const t = this.step(p, order, slot); return t && !this.clash(t.uses) ? this.add(p, t) : null; }
 }

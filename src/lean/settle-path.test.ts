@@ -54,10 +54,10 @@ test("settlePath finds a way to pay exactly when some choice and order of refres
   for (const [k, v] of Object.entries(seen)) assert.ok(v >= 60, `the random cases cover "${k}": ${JSON.stringify(seen)}`);
 });
 
-test("several losers planned for one tick on shared markets: whichever order they land in, every one passes and insurance fronts nothing (2,000 random groups)", () => {
+test("several losers planned for one tick on shared markets: whichever order they land in, every one passes and insurance fronts nothing (12,000 random groups: insurance far larger than the gains, of their size, or none; some already on their way)", () => {
   const orders = (n: number): number[][] => (n === 1 ? [[0]] : orders(n - 1).flatMap((o) => Array.from({ length: n }, (_, i) => [...o.slice(0, i), n - 1, ...o.slice(i)])));
-  const seen = { together: 0, held: 0, alone: 0 };
-  for (let seed = 1; seed <= 2_000; seed++) {
+  const seen = { together: 0, held: 0, alone: 0, onTheWay: 0 };
+  for (let seed = 1; seed <= 12_000; seed++) {
     const M = new Map<string, MktState>(), ps: PflState[] = [], at: Record<number, string> = {};
     for (let j = 0; j < 3; j++) { // portfolios of their own, moved onto one set of markets
       const { p, m } = random(seed * 3 + j);
@@ -66,15 +66,17 @@ test("several losers planned for one tick on shared markets: whichever order the
     }
     const r = rng(seed + 77_777); for (const [k, m] of M) if (k !== at[0] && r() < 0.8) { // pools that hold one or two of the gains, with an insurance that would front the rest
       const gains = ps.flatMap((p) => p.legs.filter((l) => l.market === k && l.side !== SIDE.FLAT).map((l) => { const y = clonePfl(p); return simSettleLeg(cloneMkt(m), y, y.legs.find((z) => z.index === l.index)!, SLOT, true).gain; })).filter((g) => g > 0n);
-      m.status = STATUS.ACTIVE; m.realizedPool = m.totalPosPnl + (gains.length ? (gains[0] * BigInt(Math.floor(r() * 25))) / 10n : 0n); m.insurance = 1n << 50n; m.maxFrontBps = 10_000n; }
+      m.status = STATUS.ACTIVE; m.realizedPool = m.totalPosPnl + (gains.length ? (gains[0] * BigInt(Math.floor(r() * 25))) / 10n : 0n); 
+      const some = (gains[0] ?? 1n) * BigInt(Math.floor(r() * 25)) / 10n; m.insFronted = 0n; [m.insurance, m.maxFrontBps] = [[1n << 50n, 10_000n], [some, 10_000n], [some, 5_000n], [some, 0n]][seed % 4]; }
     const run = (plan: { p: PflState; path: string[] }[], order: number[]) => { // on the markets themselves; false = one is refused or insurance fronts something
       const m = new Map([...M].map(([k, x]) => [k, cloneMkt(x)]));
       return order.every((i) => { const x = clonePfl(plan[i].p); return [...plan[i].path, x.legs[0].market].every((k) => { const r = simSettleLeg(m.get(k)!, x, x.legs.find((l) => l.market === k)!, SLOT, false); return r.ok && r.fronted === 0n; }); });
     };
-    const left = new Room(M), plan: { p: PflState; path: string[] }[] = [], each: { p: PflState; path: string[] }[] = [];
+    let left = new Room(M); const plan: { p: PflState; path: string[] }[] = [], each: { p: PflState; path: string[] }[] = [];
     for (const p of ps) {
       const one = settlePath(p, 0, M, SLOT); if (one) each.push({ p, path: one });
-      const path = settlePath(p, 0, left.markets, SLOT); if (path && left.take(clonePfl(p), [...path.map((k) => p.legs.find((l) => l.market === k)!.index), 0], SLOT)) plan.push({ p, path });
+      const path = settlePath(p, 0, left.markets, SLOT), uses = path && left.take(clonePfl(p), [...path.map((k) => p.legs.find((l) => l.market === k)!.index), 0], SLOT); if (!path || !uses) continue; plan.push({ p, path });
+      if (plan.length === 1 && seed % 3) { left = new Room(M); for (const [k, u] of Object.entries(uses)) left.close(k, seed % 3 === 1 ? u : undefined); seen.onTheWay++; } // the first one is from the tick before: known is what it does on its markets, or only which they are
     }
     if (plan.length) for (const o of orders(plan.length)) assert.ok(run(plan, o), `seed ${seed}, order ${o}`);
     if (plan.length >= 2 && plan.some((x) => x.path.length)) seen.together++; if (plan.length < each.length) seen.held++;

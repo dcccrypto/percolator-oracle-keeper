@@ -41,7 +41,7 @@ import {
   type CoreRules, type LegEval, type LiqDecision, type LiquidatorPolicy, type MktState, type PflState, type PlannedRefresh, type TakeoverSlicePlan, type VaultAccounts,
 } from "./vendor/percolator-cli/lean/index.js";
 import { isTransientRpcError } from "../rpc-failover.js";
-import { Room, collectable, settlePath } from "./settle-path.js";
+import { ANY_USE, Room, type Use, type Uses, collectable, settlePath } from "./settle-path.js";
 import { EXPIRY_MARGIN, customCode, errLabel, isTransientInfraError, sendIxs, txDefaults } from "./tx.js";
 
 export interface LeanLiquidatorOptions {
@@ -124,10 +124,14 @@ interface Rec {
   /** slot it landed in; null = fate unknown */ slot: number | null;
   /** landed with this error, not final yet */ err: string | null;
   /** sent without a verdict (rule 4) */ unjudged: boolean;
+  /** what it does on each market, kept for as long as a read may not show it. null = restored from a journal that did not say and whose bytes are gone */ uses: Uses | null;
   /** newest bank known when it was signed (null = restored from a journal that did not say: counted from the first plan after the restart) */ atSlot: number | null;
 }
+/** the accounts these instructions can write */
+const writes = (ixs: readonly TransactionInstruction[], uses: readonly Use[]): Uses => Object.fromEntries(ixs.flatMap((i) => i.keys.filter((k) => k.isWritable).map((k) => [k.pubkey.toBase58(), [...uses]])));
+const together = (L: readonly (Uses | undefined)[]): Uses => { const out: Uses = {}; for (const u of L) for (const [k, x] of Object.entries(u ?? {})) out[k] = [...new Set([...(out[k] ?? []), ...x])]; return out; };
 interface Snapshot { targets: { symbol: string; key: PublicKey }[]; /** served markets left out of this read (GONE_MS), with the last price a read showed: the rest of the tick does not know them */ gone: { symbol: string; key: PublicKey; price: bigint | null }[]; /** the oldest bank any part of it came from */ slot: number; /** account -> slot of the bank it was read from */ at: Map<string, number>; pfls: PflState[]; markets: Map<string, MktState>; liqPfls: PflState[] }
-interface Job { kind: "liq" | "ref"; ixs: TransactionInstruction[]; plan: string; keys: string[]; mode: 0 | 1 | null; market: string; victim: string | null; liqPfl: string | null; side: number | null; qty: bigint | null; /** a bank older than this cannot judge it */ needs: number }
+interface Job { kind: "liq" | "ref"; ixs: TransactionInstruction[]; plan: string; keys: string[]; mode: 0 | 1 | null; market: string; victim: string | null; liqPfl: string | null; side: number | null; qty: bigint | null; /** a bank older than this cannot judge it */ needs: number; uses: Uses }
 type Scan = { found: Map<string, PublicKey>; /** the newest bank an answer came from */ bank: number; how: "legs" | "dex"; version: number };
 interface ScanRun { sinceMs: number; out: Scan | Error | null; end: Promise<void> }
 type Verdict = { ok: true; /** from a bank at least as new as the plan */ current: boolean } | { ok: false; err: string; logs: string[] } | null;
@@ -161,7 +165,9 @@ const SETTLE_MAX = 4, SETTLE_AGAIN_SLOTS = 25;
 /** portfolio-v1: how long a liquidation waits for the refresh that pays the victim the pending gain of a position it has closed, and after how many slots it may wait for one again */
 const COLLECT_WAIT_SLOTS = 10, COLLECT_AGAIN_SLOTS = 150;
 /** `first`: markets of other legs of the same portfolio to refresh before it, in this order, in the same transaction */
-type SettleRefresh = PlannedRefresh & { first?: string[] };
+type SettleRefresh = PlannedRefresh & { first?: string[]; /** what it does on each market (portfolio-v1) */ uses?: Uses };
+/** what a liquidation can do on the markets it names. Whether a payment by others can bring insurance into its own fronting is not counted: that is up to the program, as it always was */
+const LIQ_USE: Use[] = ["pays", "books", "draws"];
 /** failed-sends alarm: at least FAIL_MIN liquidations failed on chain in the last FAIL_WINDOW_MS and they are at least FAIL_RATE of those settled in it */
 const FAIL_WINDOW_MS = 600_000, FAIL_MIN = 6, FAIL_RATE = 0.4;
 /**
@@ -268,7 +274,6 @@ export class LeanLiquidator {
   /** when each market last got a place for an extra refresh (a counter): the one that waited longest is next */
   private readonly settleTurn = new Map<string, number>();
   private settleCount = 0;
-  private readonly accounts = new WeakMap<Rec, readonly string[]>();
   /** the open questions about our own transactions, at most one of each kind (they may outlive the tick that asked) */
   private readonly asks = new Map<string, { sinceMs: number; out?: unknown; end: Promise<void> }>();
   /** the last answer about the block height, and the bank it came from */
@@ -494,12 +499,6 @@ export class LeanLiquidator {
   }
 
   // ---------------------------------------------------------------- our own transactions
-  /** the accounts a transaction of ours names; its own market if a journal gave us bytes nobody can read */
-  private accountsOf(r: Rec): readonly string[] {
-    let k = this.accounts.get(r); if (k) return k;
-    try { k = Transaction.from(r.raw).compileMessage().accountKeys.map((x) => x.toBase58()); } catch { k = [r.market]; }
-    this.accounts.set(r, k); return k;
-  }
   private open() { return this.recs.filter((r) => r.slot === null || r.err !== null); }
 
   /**
@@ -612,7 +611,7 @@ export class LeanLiquidator {
         const slot = typeof e.slot === "number" ? e.slot : null, raw = Buffer.from(String(e.raw), "base64"), kind = e.kind === "ref" ? "ref" as const : "liq" as const;
         if (!Array.isArray(e.keys) || !e.keys.length || ((slot === null || e.err) && bs58.encode(Transaction.from(raw).signature!) !== e.sig)) continue;
         this.recs.push({ sig: String(e.sig), raw, blockhash: String(e.blockhash), lastValid: Number(e.lastValid), sinceMs: Number(e.sinceMs), sentMs: 0, kind, plan: String(e.plan), keys: e.keys.map(String), mode: e.mode === 0 || e.mode === 1 ? e.mode : null, market: String(e.market),
-          victim: kind === "liq" ? String(e.keys[0]).split(":")[1] ?? null : null, liqPfl: e.liqPfl ?? null, side: typeof e.side === "number" ? e.side : null, qty: typeof e.qty === "string" ? BigInt(e.qty) : null, slot, err: e.err ?? null, unjudged: e.unjudged === true, atSlot: typeof e.atSlot === "number" ? e.atSlot : null });
+          victim: kind === "liq" ? String(e.keys[0]).split(":")[1] ?? null : null, liqPfl: e.liqPfl ?? null, side: typeof e.side === "number" ? e.side : null, qty: typeof e.qty === "string" ? BigInt(e.qty) : null, slot, err: e.err ?? null, unjudged: e.unjudged === true, atSlot: typeof e.atSlot === "number" ? e.atSlot : null, uses: e.uses && typeof e.uses === "object" ? e.uses : raw.length ? writes(Transaction.from(raw).instructions, kind === "liq" ? LIQ_USE : ANY_USE) : null });
       } catch { /* a damaged entry is skipped */ }
     }
     this.stats.inFlight = this.open().length;
@@ -656,7 +655,7 @@ export class LeanLiquidator {
   /** The whole tick on one projected state (rules 1-3 of the header): what we sent or planned already counts, whether or not the read shows it. */
   private plan(s: Snapshot, evals: readonly LegEval[]): { liqs: Job[]; refs: Job[] } {
     const { percolator: P, dex, payer } = this.o, cur = BigInt(s.slot) + 1n, me = payer.publicKey.toBase58(), at = (k: string | null) => (k === null ? s.slot : s.at.get(k) ?? s.slot);
-    const T = new Map(s.liqPfls.filter((p) => p.owner === me && p.dex === dex.toBase58()).map((p) => [p.key, clonePfl(p)])), hold = new Map<string, string>(), pend = new Map<string, string>(), needs = new Map<string, number>(), flying = new Set<string>();
+    const T = new Map(s.liqPfls.filter((p) => p.owner === me && p.dex === dex.toBase58()).map((p) => [p.key, clonePfl(p)])), hold = new Map<string, string>(), pend = new Map<string, string>(), needs = new Map<string, number>(), flying = new Set<string>(), busy = new Set<string>([...this.asking].map((k) => k.split(":")[1]));
     // rule 3: what counts as lost. A slot more than a blockhash's life above this read came from a lying node (one of the two did): counted from now instead. (Not from less: a read may come from a node far behind.) A second one into the same portfolio means that nothing lands at the moment: then none gives way
     const lost = new Set<Rec>(), yields = new Map<string, bigint>();
     /** the size of our own transaction must not be forgotten when its market is left out of the read */
@@ -665,7 +664,11 @@ export class LeanLiquidator {
     const all = [...lost]; for (const r of all) if (all.some((x) => x !== r && x.liqPfl !== null && x.liqPfl === r.liqPfl)) lost.delete(r);
     for (const r of this.recs) {
       const open = r.slot === null || r.err !== null, ahead = (k: string | null) => r.slot === null || r.slot > at(k);
-      if (r.kind === "ref") { for (const k of r.keys) if (open || ahead(k.split(":")[1])) flying.add(k); continue; }
+      if (r.kind === "ref") {
+        // busy: the portfolio is not what the read shows, because a refresh of ours changed it or is about to. One that failed changed nothing, and one that is probably lost holds up its own legs only
+        const gone = r.err !== null || (r.slot === null && s.slot - (r.atSlot ??= s.slot) >= LeanLiquidator.LOST_SLOTS);
+        for (const k of r.keys) { const p = k.split(":")[1]; if (open || ahead(p)) { flying.add(k); if (!gone) busy.add(p); } } continue;
+      }
       if (open || ahead(r.victim)) hold.set(r.victim!, open ? `sent, fate unknown (${r.sig.slice(0, 8)}…)` : "liquidated by us, no read shows it yet");
       if (r.err !== null) continue;
       if (r.slot !== null) for (const k of [r.victim, r.liqPfl]) if (k) needs.set(k, Math.max(needs.get(k) ?? 0, r.slot));
@@ -704,10 +707,11 @@ export class LeanLiquidator {
       if (this.rules === "portfolio-v1" && (d.mode === 0 || (e.liq.port && e.liq.port.eq >= e.liq.port.mm))) {
         const since = this.collectAt.get(e.portfolio), gains = collectable(pfl.get(e.portfolio)!, s.markets, cur);
         if (gains.length && !gains.some((l) => this.blocked(`ref:${e.portfolio}:${l.index}`)) && (since === undefined || Math.abs(s.slot - since) < COLLECT_WAIT_SLOTS)) {
-          if (collects.length >= Math.max(0, this.policy.maxRefreshesPerTick)) { why.set(k, "queued behind the per-tick cap"); used.add(e.portfolio); queued = true; continue; }
+          // the wait starts here, also for a victim the per-tick cap keeps from sending, so a crowd delays nobody for longer. One whose collect is on its way takes no place under the cap
           if (since === undefined) this.collectAt.set(e.portfolio, s.slot);
-          collects.push(e);
-          why.set(k, "its own pending gain is collected first"); used.add(e.portfolio); queued = true; continue;
+          const send = gains.some((l) => { const r = `ref:${e.portfolio}:${l.index}`; return !flying.has(r) && !this.asking.has(r); }), room = collects.length < Math.max(0, this.policy.maxRefreshesPerTick);
+          if (send && room) collects.push(e);
+          why.set(k, send && !room ? "its own pending gain waits behind the per-tick cap" : "its own pending gain is collected first"); used.add(e.portfolio); queued = true; continue;
         }
       }
       if (liqs.length >= Math.max(0, this.policy.maxLiquidationsPerTick)) { why.set(k, "queued behind the per-tick cap"); queued = true; continue; }
@@ -731,7 +735,7 @@ export class LeanLiquidator {
         best = x;
       }
       why.set(k, tries(e) ? `refused ${tries(e)} time(s), sent again` : "sending"); used.add(e.portfolio); if (probe) probes++; else fresh++;
-      liqs.push({ kind: "liq", ixs: this.liquidationIxs(e, d.mode, best?.pfl ?? null, best?.plan.reqQty ?? 0n), keys: [`liq:${e.portfolio}:${e.legIndex}`], mode: d.mode, market: e.market, victim: e.portfolio, liqPfl: best?.pfl.key ?? null, side: e.side, qty: best?.plan.rawClose ?? null,
+      const ixs = this.liquidationIxs(e, d.mode, best?.pfl ?? null, best?.plan.reqQty ?? 0n); liqs.push({ kind: "liq", ixs, uses: writes(ixs, LIQ_USE), keys: [`liq:${e.portfolio}:${e.legIndex}`], mode: d.mode, market: e.market, victim: e.portfolio, liqPfl: best?.pfl.key ?? null, side: e.side, qty: best?.plan.rawClose ?? null,
         plan: `LIQUIDATE mode ${d.mode} [${d.reason}] ${what}${best ? ` into ${short(best.pfl.key)}${best.plan.full ? "" : ` [SLICE ${best.plan.rawClose} of ${e.rawBasis}]`}` : ""}`, needs: Math.max(at(e.market), ...[e.portfolio, ...(best ? [best.pfl.key] : [])].flatMap((x) => [at(x), needs.get(x) ?? 0])) });
       if (best) {
         this.turns.delete(best.pfl.key); pend.set(best.pfl.key, pend.get(best.pfl.key) ?? (hasLeg(best.pfl, e.market) ? HELD : `${e.market}:${e.side}`));
@@ -750,26 +754,29 @@ export class LeanLiquidator {
     // what our refreshes may still take out of each market: s.markets less everything of ours that this read does not show or that is planned above (settle-path.ts Room)
     const left = new Room(s.markets);
     if (this.rules === "portfolio-v1") {
-      const close = (keys: readonly string[], slot: number | null) => { for (const mk of keys) if (s.markets.has(mk) && (slot === null || slot > at(mk))) left.close(mk); };
-      for (const r of this.recs) if (r.slot === null || r.err !== null || r.slot > s.slot) close(this.accountsOf(r), r.err !== null ? null : r.slot);
-      for (const j of [...this.askingJobs, ...liqs]) close(j.ixs.flatMap((i) => i.keys.map((x) => x.pubkey.toBase58())), null);
+      for (const r of this.recs) if (r.slot === null || r.err !== null || r.slot > s.slot) {
+        const lost = r.kind === "ref" && r.slot === null && r.atSlot !== null && s.slot - r.atSlot >= LeanLiquidator.LOST_SLOTS; // probably never lands: then it may not keep losers from paying in
+        for (const mk of r.uses ? Object.keys(r.uses) : s.markets.keys()) if (s.markets.has(mk) && (r.slot === null || r.err !== null || r.slot > at(mk))) left.close(mk, (r.uses?.[mk] ?? ANY_USE).filter((u) => !lost || u !== "frontable"));
+      }
+      for (const j of [...this.askingJobs, ...liqs]) for (const [mk, u] of Object.entries(j.uses)) left.close(mk, u);
     }
     // a victim's own pending gain: whoever finds the pool taken waits for the next tick, inside COLLECT_WAIT_SLOTS
     for (const e of collects) {
-      const p = clonePfl(pfl.get(e.portfolio)!), key = (l: { index: number }) => `ref:${e.portfolio}:${l.index}`, gains = collectable(p, left.markets, cur).filter((l) => !flying.has(key(l)) && !this.asking.has(key(l)) && left.take(p, [l.index], cur)); if (!gains.length) continue;
+      const p = clonePfl(pfl.get(e.portfolio)!), key = (l: { index: number }) => `ref:${e.portfolio}:${l.index}`, uses: Uses[] = [], gains = collectable(p, left.markets, cur).filter((l) => { const u = !flying.has(key(l)) && !this.asking.has(key(l)) && left.take(p, [l.index], cur); if (u) uses.push(u); return !!u; }); if (!gains.length) continue;
       const sum = gains.reduce((a, l) => a + l.posPnl, 0n);
-      refs.push({ kind: "ref", ixs: gains.map((l) => refreshLeg(P, { dex, market: new PublicKey(l.market), portfolio: new PublicKey(e.portfolio) })), keys: gains.map(key), mode: null, market: gains[0].market, victim: null, liqPfl: null, side: null, qty: null, needs: s.slot,
+      refs.push({ kind: "ref", ixs: gains.map((l) => refreshLeg(P, { dex, market: new PublicKey(l.market), portfolio: new PublicKey(e.portfolio) })), keys: gains.map(key), mode: null, market: gains[0].market, victim: null, liqPfl: null, side: null, qty: null, needs: s.slot, uses: together(uses),
         plan: `${short(e.portfolio)} collects the pending gain of ${gains.length} closed position(s) ($${U(sum)}) before its ${this.sym(e.market)} leg is judged` });
     }
     for (const [k, at] of this.collectAt) if (Math.abs(s.slot - at) >= COLLECT_AGAIN_SLOTS) this.collectAt.delete(k);
-    const cand = evals.filter((e) => !hold.has(e.portfolio) && !used.has(e.portfolio) && !flying.has(refKey(e)) && !this.asking.has(refKey(e)) && !this.blocked(refKey(e)));
-    const planned = planTick(cand, s.markets, { ...this.policy, maxLiquidationsPerTick: 0 }).refreshes;
-    if (this.rules === "portfolio-v1") for (const r of planned) left.take(clonePfl(pfl.get(r.eval.portfolio)!), [r.eval.legIndex], cur, true);
-    for (const r of [...planned, ...this.settleLosers(s, evals, cand, planned, (k) => pend.has(k), left)]) (byMkt.get(r.eval.market) ?? byMkt.set(r.eval.market, []).get(r.eval.market)!).push(r);
+    // portfolio-v1: one transaction at a time changes the refreshed portfolio, so each is judged on what it will find: none while one is on its way, and of one tick those that hold together
+    const v1 = this.rules === "portfolio-v1", cand = evals.filter((e) => !(v1 && busy.has(e.portfolio)) && !hold.has(e.portfolio) && !used.has(e.portfolio) && !flying.has(refKey(e)) && !this.asking.has(refKey(e)) && !this.blocked(refKey(e)));
+    const tick: { planned: SettleRefresh[] } = { planned: planTick(cand, s.markets, { ...this.policy, maxLiquidationsPerTick: 0 }).refreshes }; let extra: SettleRefresh[] = [];
+    if (v1) { const base = left.copy(); tick.planned = this.ordinary(tick.planned, base, left, pfl, cur); extra = this.settleLosers(s, evals, cand, tick, (k) => pend.has(k), base, left); }
+    for (const r of [...tick.planned, ...extra]) (byMkt.get(r.eval.market) ?? byMkt.set(r.eval.market, []).get(r.eval.market)!).push(r);
     for (const [mk, L] of byMkt) {
       // a leg whose refresh failed before goes alone, so it cannot take a batch down with it; so does one that needs other legs of its portfolio refreshed first
       const alone = (r: SettleRefresh) => this.backoff.has(refKey(r.eval)) || !!r.first?.length, good = L.filter((r) => !alone(r)), n = this.o.refreshBatch ?? 4, batches = L.filter(alone).map((r) => [r]); for (let i = 0; i < good.length; i += n) batches.push(good.slice(i, i + n));
-      for (const b of batches) refs.push({ kind: "ref", ixs: b.flatMap((r) => [...(r.first ?? []), mk].map((k) => refreshLeg(P, { dex, market: new PublicKey(k), portfolio: new PublicKey(r.eval.portfolio) }))), keys: b.map((r) => refKey(r.eval)), mode: null, market: mk, victim: null, liqPfl: null, side: null, qty: null, needs: s.slot,
+      for (const b of batches) refs.push({ kind: "ref", ixs: b.flatMap((r) => [...(r.first ?? []), mk].map((k) => refreshLeg(P, { dex, market: new PublicKey(k), portfolio: new PublicKey(r.eval.portfolio) }))), keys: b.map((r) => refKey(r.eval)), mode: null, market: mk, victim: null, liqPfl: null, side: null, qty: null, needs: s.slot, uses: together(b.map((r) => r.uses)),
         plan: `${this.sym(mk)} ${b.map((r) => `${short(r.eval.portfolio)} ${sideName(r.eval.side)} loss $${U(r.loss)} [${r.trigger}] last refreshed ${BigInt(s.slot) - r.eval.lastRefreshSlot} slots ago`).join("; ")}` });
     }
     return { liqs, refs };
@@ -778,11 +785,11 @@ export class LeanLiquidator {
   /**
    * portfolio-v1: the losing legs to refresh for victims that Liquidate refuses 116 only because their equity counts an unpaid gain. What the losers of that gain's market pay either becomes
    * the victim's capital or does not cover them: then they are bankrupt, Mode 0 is planned for them like for any other leg, and it winds the market down once its
-   * buffer is empty, which ends the credit. Nothing waits for this and it comes on top of the ordinary refreshes; the largest losses first, as many as the gain needs, at most SETTLE_MAX.
+   * buffer is empty, which ends the credit. Nothing waits for this and it comes on top of the ordinary refreshes; the largest losses first, as many as the gain needs, at most SETTLE_MAX. `base` is what is left before the ordinary refreshes `tick.planned`, `left` after them.
    * There is no smallest loss: a winner is paid only when the market has taken in all booked gains, so a few unpaid dust losers hold back a large gain. The limits per tick and per leg bound the fees
    * (`stats.settleLegs` counts these refreshes); there is no limit per day, because whoever used it up would stop the settling. While the price keeps moving for the victim, its new gain can stay unpaid.
    */
-  private settleLosers(s: Snapshot, evals: readonly LegEval[], cand: readonly LegEval[], planned: readonly PlannedRefresh[], open: (pfl: string) => boolean, left: Room): SettleRefresh[] {
+  private settleLosers(s: Snapshot, evals: readonly LegEval[], cand: readonly LegEval[], tick: { planned: SettleRefresh[] }, open: (pfl: string) => boolean, base: Room, left: Room): SettleRefresh[] {
     if (this.o.userMarkets) return []; // there a solvent leg is never taken over, so nothing would come of it
     const cur = BigInt(s.slot) + 1n, need = new Map<string, bigint>(), out: SettleRefresh[] = [], counted = new Set<string>(), pfl = new Map(s.pfls.map((p) => [p.key, p]));
     for (const e of evals) {
@@ -796,8 +803,8 @@ export class LeanLiquidator {
       }
       this.sayOnce(`unpaid:${legKey(e)}`, `${this.sym(e.market)} ${sideName(e.side)} of ${e.portfolio} is healthy only with unpaid gains ($${U(credit)} on ${h.gains.map((g) => `${this.sym(g.market)}${this.targetSet.has(g.market) ? "" : " (not served here)"}`).join(", ")}; portfolio eq $${U(h.eq)} vs MM $${U(h.mm)}): Liquidate would fail 116, the losers there that can pay are settled first`, 600_000, h.gains.map((g) => g.market).join());
     }
-    for (const r of planned) if (need.has(r.eval.market)) need.set(r.eval.market, need.get(r.eval.market)! - r.loss);
-    const has = new Set(planned.map((r) => `${r.eval.portfolio}:${r.eval.legIndex}`));
+    for (const r of tick.planned) if (need.has(r.eval.market)) need.set(r.eval.market, need.get(r.eval.market)! - r.loss);
+    const has = new Set(tick.planned.map((r) => `${r.eval.portfolio}:${r.eval.legIndex}`));
     // a loser may be able to pay only after other legs of it are refreshed: then those go first, in the same transaction (settle-path.ts). Asked is only whether it can pay, not whether it is
     // healthy afterwards or what liquidation says of it. Our own takeover portfolio pays what it owes like anybody else, unless a transaction of ours into it is open
     for (const [k, at] of this.settledAt) if (Math.abs(s.slot - at) >= SETTLE_AGAIN_SLOTS) this.settledAt.delete(k);
@@ -808,9 +815,14 @@ export class LeanLiquidator {
     while (out.length < SETTLE_MAX) {
       const mk = [...queue].filter(([k, L]) => L.length > 0 && need.get(k)! > 0n).map(([k]) => k).sort((a, b) => (this.settleTurn.get(a) ?? 0) - (this.settleTurn.get(b) ?? 0))[0]; if (mk === undefined) break;
       // can it still pay with everything of ours that is planned or on its way, without insurance fronting a gain? If not, it is asked again on the next tick
-      const e = queue.get(mk)!.shift()!, p = clonePfl(pfl.get(e.portfolio)!), first = settlePath(p, e.legIndex, left.markets, cur);
-      if (!first || !left.take(p, [...first.map((m) => p.legs.find((l) => l.market === m)!.index), e.legIndex], cur)) continue;
-      this.settleTurn.set(mk, ++this.settleCount); need.set(mk, need.get(mk)! + e.pnl); out.push({ eval: e, trigger: "repay", loss: -e.pnl, first });
+      const e = queue.get(mk)!.shift()!; if (out.some((x) => x.eval.portfolio === e.portfolio)) continue; // one of its legs already goes in this tick
+      // ordinary refreshes of the same portfolio give way to this one and are asked again on the next tick: a price that keeps moving must not keep it out
+      const rest = tick.planned.filter((r) => r.eval.portfolio !== e.portfolio), swap = rest.length < tick.planned.length; let room = left;
+      if (swap) { room = base.copy(); this.ordinary(rest, base, room, pfl, cur); for (const x of out) this.takePath(room, clonePfl(pfl.get(x.eval.portfolio)!), x.first!, x.eval.legIndex, cur); }
+      const p = clonePfl(pfl.get(e.portfolio)!), first = settlePath(p, e.legIndex, room.markets, cur), uses = first && this.takePath(room, p, first, e.legIndex, cur);
+      if (!first || !uses) continue;
+      if (swap) { tick.planned = rest; left = room; }
+      this.settleTurn.set(mk, ++this.settleCount); need.set(mk, need.get(mk)! + e.pnl); out.push({ eval: e, trigger: "repay", loss: -e.pnl, first, uses });
     }
     this.stats.settleStuck = stuck.length;
     for (const mk of new Set(stuck.map((e) => e.market))) {
@@ -819,6 +831,19 @@ export class LeanLiquidator {
     }
     this.stats.settleLegs += out.length; return out;
   }
+  /**
+   * Count the ordinary refreshes of a tick in `left` and say what each does. They are sent as they always were, fronted or not, with two exceptions, which are asked again on the next tick: the second one of a
+   * portfolio when the first leaves it too little cash, and one that would change what a transaction counted in `base` finds (one still on its way, or a collect of this tick).
+   */
+  private ordinary(planned: readonly SettleRefresh[], base: Room, left: Room, pfl: ReadonlyMap<string, PflState>, cur: bigint): SettleRefresh[] {
+    const now = new Map<string, PflState>(), out: SettleRefresh[] = [];
+    for (const r of planned) {
+      const k = r.eval.portfolio, again = now.has(k), p = now.get(k) ?? clonePfl(pfl.get(k)!), t = left.step(p, [r.eval.legIndex], cur, true); if (t ? base.clash(t.uses) : again) continue;
+      now.set(k, p); out.push({ ...r, uses: t ? left.add(p, t) : { [r.eval.market]: [...ANY_USE] } });
+    }
+    return out;
+  }
+  private takePath(room: Room, p: PflState, first: readonly string[], leg: number, cur: bigint) { return room.take(p, [...first.map((m) => p.legs.find((l) => l.market === m)!.index), leg], cur); }
 
   // ---------------------------------------------------------------- simulate, sign, journal, send
   /** null = no verdict: no bank answered in time, or the refusal comes from a bank older than the plan. Only a bank's own answer can refuse a liquidation: an error thrown on the way never does, whatever it says (a refresh can wait: it backs off after one that is not an outage) */
@@ -856,7 +881,7 @@ export class LeanLiquidator {
       if (!live) { this.log(`DRY would ${liq ? "" : "REFRESH "}${j.plan} (${v ? "simulation OK" : "no verdict from a simulation"})`); return; }
       if (!liq && this.free(false) <= 0) return; // sends are slow: liquidations first
       tx.sign(payer);
-      const r: Rec = { sig: bs58.encode(tx.signature!), raw: tx.serialize(), blockhash: bh.blockhash, lastValid: bh.lastValidBlockHeight, sinceMs: this.now(), sentMs: 0, kind: j.kind, plan: j.plan, keys: j.keys, mode: j.mode, market: j.market, victim: j.victim, liqPfl: j.liqPfl, side: j.side, qty: j.qty, slot: null, err: null, unjudged: !v?.current, atSlot: this.heard.slot };
+      const r: Rec = { sig: bs58.encode(tx.signature!), raw: tx.serialize(), blockhash: bh.blockhash, lastValid: bh.lastValidBlockHeight, sinceMs: this.now(), sentMs: 0, kind: j.kind, plan: j.plan, keys: j.keys, mode: j.mode, market: j.market, victim: j.victim, liqPfl: j.liqPfl, side: j.side, qty: j.qty, slot: null, err: null, unjudged: !v?.current, atSlot: this.heard.slot, uses: j.uses };
       // in the journal BEFORE the first send, or not sent at all (council keeper-stack r3 F2)
       this.recs.push(r);
       if (!this.writeJournal()) { this.recs = this.recs.filter((x) => x !== r); this.log(`NOT SENT ${j.plan}: the in-flight journal ${this.o.inflightFile} could not be written (${this.journalError})`); return; }
