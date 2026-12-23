@@ -272,7 +272,7 @@ test("earn: claims are held while a stray account is not swept and cashTok is sh
   assert.equal(ch.bal(t.cashTok), 10n, "the other stray is in");
   assert.deepEqual(sentOps(ch), ["10"]);
   assert.ok(ch.sims.every((s) => !ops(s).includes("9")), "no claim is even tried");
-  assert.match(k.health().reasons.join(), /claims held: 1 stray/);
+  assert.match(k.health().reasons.join(), /claims held: a stray account with 90 is not swept and cashTok has 10 of 100/);
   ch.refuse.clear(); now += 60_000; // refused once: looked at again after two ticks
   await k.safeTick();
   assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), [60n, 40n]);
@@ -326,15 +326,15 @@ test("earn: strays that can never come in (1113) do not use up the tries of the 
   await keeper(ch).k.safeTick(); assert.ok(ch.bal(a.dest) > 0n);
 });
 
-test("earn: a stray whose sweep is refused is tried again later and later, and small ones leave half of the tries to the claims", async () => {
-  let now = 1e12; const ch = new Chain(), t = ch.tranche({ extActive: 2n, owed: 1_100_000_000n, cash: 1_000_000_000n }), a = ch.ticket(t, { claim: 1_000_000_000n });
-  const bad = ch.token(key(), t.pda, 200_000n); ch.refuse.set(bad.toBase58(), 17);
+test("earn: a stray whose sweep is refused is tried again later and later, and gifts leave half of the tries to the claims", async () => {
+  let now = 1e12; const ch = new Chain(), t = ch.tranche({ extActive: 2n, owed: 2_200_000_000n, cash: 1_000_000_000n }), a = ch.ticket(t, { claim: 1_000_000_000n });
+  const bad = ch.token(key(), t.pda, 1_100_000_000n); ch.refuse.set(bad.toBase58(), 17);
   const { k } = keeper(ch, { now: () => now });
   for (let i = 0; i < 120; i++) { await k.safeTick(); now += 30_000; }
   assert.equal(ch.bal(a.dest), 0n, "held"); assert.ok(ch.sims.length >= 4 && ch.sims.length <= 8, `${ch.sims.length} tries in an hour`);
   ch.refuse.clear(); now += 1_800_000; await k.safeTick(); assert.ok(ch.bal(a.dest) > 0n, "and goes on when it works again");
   const many = new Chain(), u = many.tranche({ extActive: 2n, owed: 1_100_000_000n, cash: 1_000_000_000n }), b = many.ticket(u, { claim: 1_000_000_000n });
-  for (let i = 0; i < 60; i++) many.refuse.set(many.token(key(), u.pda, 90_000n).toBase58(), 17);
+  for (let i = 0; i < 60; i++) many.refuse.set(many.token(key(), u.pda, 200_000n).toBase58(), 17);
   await keeper(many).k.safeTick(); assert.ok(many.bal(b.dest) > 0n);
 });
 
@@ -477,12 +477,12 @@ test("earn: a tranche full of small claims without an account does not take the 
   await k.safeTick(); assert.equal(ch.bal(big.dest), 5_000_000_000n);
 });
 
-test("earn: small strays refilled for ever are swept every ten minutes, not at every tick; one that matters is swept at once", async () => {
+test("earn: gifts refilled for ever are swept every ten minutes, not at every tick; what can be the money of the batch is swept at once", async () => {
   let now = 1e12; const ch = new Chain(), t = ch.tranche({ extActive: 1n, owed: 1_000_000_000n, cash: 500_000_000n }); ch.ticket(t, { claim: 1_000_000_000n });
   const s = Array.from({ length: 12 }, () => ch.token(key(), t.pda, 0n)), { k } = keeper(ch, { now: () => now });
-  for (let i = 0; i < 120; i++) { for (const x of s) if (ch.bal(x) === 0n) ch.patch(x, 64, 9_000n); await k.safeTick(); now += 30_000; }
+  for (let i = 0; i < 120; i++) { for (const x of s) if (ch.bal(x) === 0n) ch.patch(x, 64, 90_000n); await k.safeTick(); now += 30_000; }
   assert.equal(k.stats.sweeps, 36, "an hour: six times six");
-  const real = ch.token(key(), t.pda, 100_000_000n); await k.safeTick(); assert.equal(ch.bal(real), 0n);
+  const real = ch.token(key(), t.pda, 504_000_000n); await k.safeTick(); assert.equal(ch.bal(real), 0n);
 });
 
 test("earn: no token account is made for a claim worth less than it takes; a larger one behind it is paid; the job says how many it leaves and stays healthy", async () => {
@@ -580,9 +580,9 @@ test("earn: small strays that a stranger refills for ever neither stop the claim
   assert.ok(short.bal(a.dest) >= 900_000_000n);
 });
 
-test("earn: a small stray that cannot be swept does not hold the claims; one that matters does", async () => {
-  for (const [amount, held] of [[99_999n, false], [100_100n, true]] as const) {
-    const ch = new Chain(), t = ch.tranche({ extActive: 2n, owed: 1_100_000_000n, cash: 1_000_000_000n }), a = ch.ticket(t, { claim: 1_000_000_000n });
+test("earn: a stray that cannot be swept holds the claims only when it has more than cashTok", async () => {
+  for (const [amount, held] of [[100_100n, false], [1_000_000_000n, false], [1_000_000_001n, true]] as const) {
+    const ch = new Chain(), t = ch.tranche({ extActive: 2n, owed: 2_100_000_000n, cash: 1_000_000_000n }), a = ch.ticket(t, { claim: 1_000_000_000n });
     const bad = ch.token(key(), t.pda, amount); ch.token(key(), t.pda, 90_000n); ch.refuse.set(bad.toBase58(), 17);
     const { k } = keeper(ch); await k.safeTick();
     assert.equal(ch.bal(a.dest) === 0n, held, String(amount));
@@ -621,10 +621,58 @@ test("earn: claims that are refused are tried again later and later; simulations
   assert.equal(tickets.filter((x) => ch.get(x.key)).length, 0, "all are paid once they can be");
 });
 
+test("earn: an account that is emptied and filled again is tried at once, and holds nothing (council r3: it held the claims for days)", async () => {
+  let now = 1e12; const ch = new Chain(), t = ch.tranche({ extActive: 2n, owed: 1_000_000_000n, cash: 600_000_000n }), a = ch.ticket(t, { claim: 1_000_000_000n });
+  const s = ch.token(key(), t.pda, 66_000n); ch.refuse.set(s.toBase58(), 1013); // the stranger was faster: swept and closed
+  const { k } = keeper(ch, { now: () => now, minForAccount: undefined }); await k.safeTick(); assert.equal(ch.bal(a.dest), 600_000_000n);
+  // more than what is there: held for that tick only, and the next amount is not on the retry list of the last one
+  const ch2 = new Chain(), u = ch2.tranche({ extActive: 2n, owed: 9_000_000n, cash: 1_000_000n }), b = ch2.ticket(u, { claim: 9_000_000n }), x = ch2.token(key(), u.pda, 1_000_001n);
+  ch2.refuse.set(x.toBase58(), 1013); const j = keeper(ch2, { now: () => now }); await j.k.safeTick(); assert.equal(ch2.bal(b.dest), 0n);
+  ch2.refuse.clear(); ch2.patch(x, 64, 1_000_002n); now += 1; await j.k.safeTick(); assert.equal(ch2.bal(b.dest), 2_000_002n);
+});
+
+test("earn: strays refilled before every tick do not hold the claims of a batch that is short", async () => {
+  for (const part of [9_900n, 1_000n, 50n, 2n, 1n]) {
+    const ch = new Chain(), t = ch.tranche({ extActive: 2n, owed: 1_000_000_000n, cash: 600_000_000n }), a = ch.ticket(t, { claim: 1_000_000_000n });
+    for (let i = 0; i < 13; i++) ch.token(key(), t.pda, 600_000_000n / part);
+    await keeper(ch).k.safeTick(); assert.ok(ch.bal(a.dest) >= 600_000_000n, String(part));
+  }
+});
+
+test("earn: a final batch whose money is in an account this program cannot sweep any more (1113) is not closed for nothing", async () => {
+  const ch = new Chain(); ch.oldSweepRule = true;
+  const t = ch.tranche({ extActive: 2n, owed: 100_000_000n, cash: 0n }), a = ch.ticket(t, { claim: 100_000_000n }), s = ch.token(key(), t.pda, 100_000_000n);
+  const { k } = keeper(ch); await k.safeTick();
+  assert.equal(ch.sent.length, 0); assert.ok(ch.get(a.key)); assert.match(k.health().reasons.join(), /Upgrade Earn/);
+  ch.oldSweepRule = false; await k.safeTick(); // the program is upgraded
+  assert.equal(ch.bal(a.dest), 100_000_000n); assert.equal(ch.bal(s), 0n); assert.equal(k.health().code, 0);
+});
+
+test("earn: what a sweep brings in counts at once, also for an owner without an account", async () => {
+  const ch = new Chain(), { tickets } = settled(ch, [100_000_000n], [100_000_000n], 0n, { ata: false });
+  await keeper(ch, { minForAccount: undefined }).k.safeTick(); assert.equal(ch.bal(tickets[0].dest), 100_000_000n);
+});
+
+test("earn: twenty thousand equal strays do not stop the process", async () => {
+  const ch = new Chain(), t = ch.tranche({ extActive: 2n, owed: 1_000_000_000n, cash: 500_000_000n }), a = ch.ticket(t, { claim: 1_000_000_000n });
+  const list = ch.conn.getTokenAccountsByOwner.bind(ch.conn), real = PublicKey.prototype.toBase58; let names = -1;
+  for (let i = 0; i < 20_000; i++) ch.token(new PublicKey(Uint8Array.from({ length: 32 }, (_, j) => (j < 4 ? (i >> (8 * j)) & 255 : 7))), t.pda, 1n);
+  ch.conn.getTokenAccountsByOwner = async (...x: any[]) => { const r = await (list as any)(...x); names = 0; return r; };
+  PublicKey.prototype.toBase58 = function () { if (names >= 0) names++; return real.call(this); };
+  try { await keeper(ch).k.safeTick(); } finally { PublicKey.prototype.toBase58 = real; }
+  assert.ok(ch.bal(a.dest) >= 500_000_000n); assert.ok(ch.sims.length < 10); assert.ok(names < 20_000, `${names} keys written out after the read`);
+});
+
+test("earn: the alarm about the payer ends when there is no batch left to pay", async () => {
+  const ch = new Chain(), { t } = settled(ch, [6_000_000n], [6_000_000n]); ch.sol = 1_000;
+  const { k } = keeper(ch); await k.safeTick(); assert.equal(k.health().code, 1);
+  ch.patch(t.cfg, O.extActive, 0n); ch.patch(t.cfg, O.pvQueued, 0n); await k.safeTick(); assert.deepEqual(k.health(), { code: 0, reasons: [] });
+});
+
 test("earn: the send cap per tick goes to the largest stray first, and claims wait for the rest", async () => {
-  const ch = new Chain();
+  let now = 1e12; const ch = new Chain();
   const { t, tickets, strays } = settled(ch, [100n], [1n, 98n, 1n]);
-  const { k } = keeper(ch, { maxSendsPerTick: 1 });
+  const { k } = keeper(ch, { maxSendsPerTick: 1, now: () => (now += 600_000) });
   await k.safeTick();
   assert.deepEqual(sweepSources(ch.sent), [strays[1].toBase58()]);
   assert.equal(ch.bal(t.cashTok), 98n);
