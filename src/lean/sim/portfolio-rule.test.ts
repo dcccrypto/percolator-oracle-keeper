@@ -96,6 +96,11 @@ test("one ordinary refresh brings in more than the victim's gain: the ten dust l
   assert.ok(w.lines.some((y) => y.includes("REFRESHED") && y.includes(h.ls[0].key.slice(0, 6))), "the big loser pays"); assert.deepEqual(got.filter((k) => k !== h.ls[0].key), []); assert.ok(w.open(h.v.key));
 });
 
+test("of ten dust losers the four largest go first", async () => {
+  const h = losersOf(Array.from({ length: 10 }, (_, i) => 20n + 2n * BigInt(i))), got = await extras(() => run(h.s, 20_000, NEW));
+  assert.deepEqual(new Set(got.slice(0, 4)), new Set(h.ls.slice(6).map((x) => x.key)));
+});
+
 test("a portfolio that is healthy without its unpaid gain: nobody is refreshed for it", async () => {
   const at = async (extra: bigint) => { const h = losersOf(Array<bigint>(3).fill(20n)); h.v.capital += extra; return (await extras(() => run(h.s, 20_000, NEW))).length; };
   assert.ok((await at(0n)) > 0, "held by the gain"); assert.equal(await at(1n << 40n), 0);
