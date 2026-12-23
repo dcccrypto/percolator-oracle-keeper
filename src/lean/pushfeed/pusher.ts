@@ -31,6 +31,7 @@ export interface PusherOpts {
   tickMs?: number; tickPhaseMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
   healthFile?: string; archiveDir?: string; lut?: AddressLookupTableAccount | null;
   lowBalanceLamports?: number; balanceEveryMs?: number; landWaitMs?: number; maxEntries?: number; logRepeatMs?: number;
+  /** true only when it is known that no market reads this feed: its move limit may start over after a long gap. Unset = never known */ noMarket?: (feed: string) => boolean;
 }
 export interface BatchResult { markets: string[]; entries: number; bytes: number; mode: TxMode; digest: string; dataHex: string; sig?: string; slot?: number }
 export interface TickResult { skipped: Record<string, string>; notDue: string[]; batches: BatchResult[]; sent: number; error?: string }
@@ -103,13 +104,15 @@ export class PushFeedPusher {
     const feedOf = new Map(next.map((p) => [p.policy.market, p.policy.feed])), had = new Map(this.o.policies.map((p) => [p.policy.market, p.policy.feed]));
     for (const [market, feed] of had) {
       if (feedOf.get(market) === feed) continue;
-      delete this.h.markets[market]; this.lastPost.delete(market); this.seen.delete(market); this.pending.delete(market);
+      delete this.h.markets[market]; this.lastPost.delete(market); this.pending.delete(market);
       for (const k of [...this.lastLog.keys()]) if (k.split(":")[1] === market) this.lastLog.delete(k);
     }
     const added: string[] = [];
     for (const [market, feed] of feedOf) if (had.get(market) !== feed) { this.h.markets[market] = newMarketHealth(market, feed); added.push(market); }
     const removed = [...had].filter(([m, f]) => feedOf.get(m) !== f).map(([m]) => m);
     this.o.policies = next;
+    const feeds = new Set(feedOf.values());
+    for (const f of [...this.seen.keys()]) if (!feeds.has(f)) this.seen.delete(f);
     if (added.length || removed.length) this.o.log(pfp("POLICIES", { markets: next.length, added: added.join(","), removed: removed.join(",") }));
   }
 
@@ -179,7 +182,7 @@ export class PushFeedPusher {
       m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;
       mineBy.set(lp.policy.market, mine);
       onchain.set(lp.policy.market, { price: f.price, publishSlot: f.publishSlot });
-      if (lp.policy.maxMovePerMinBps !== undefined) this.seen.set(lp.policy.market, remember(this.seen.get(lp.policy.market) ?? [], f, BigInt(context.slot)));
+      if (lp.policy.maxMovePerMinBps !== undefined) this.seen.set(lp.policy.feed, remember(this.seen.get(lp.policy.feed) ?? [], f, BigInt(context.slot), this.o.noMarket?.(lp.policy.feed)));
       if (mine.gen === keyEnt.gen && mine.pubTime > 0n) stored.set(lp.policy.market, mine.pubTime);
       m.servable = true; servable.push(lp);
     });
@@ -205,7 +208,7 @@ export class PushFeedPusher {
         if (!v.ok) { this.skip(p.market, v.reason, v.detail, res); continue; }
         let { price, conf } = v;
         if (p.maxMovePerMinBps !== undefined) {
-          price = limitMove(v.price, onchain.get(p.market)!, BigInt(context.slot), p.maxMovePerMinBps, this.seen.get(p.market));
+          price = limitMove(v.price, onchain.get(p.market)!, BigInt(context.slot), p.maxMovePerMinBps, this.seen.get(p.feed), this.o.noMarket?.(p.feed));
           if (price !== v.price) {
             const cap = (set.params.confCapBps * price) / 10_000n; if (conf > cap) conf = cap; // the program would skip a wider conf
             this.logOnce(`alert:move:${p.market}`, pfp("ALERT", { kind: "move_limited", market: p.market }));

@@ -79,12 +79,17 @@ Feeds announced in the feed log (`user-policy.ts`, shared byte for byte with the
 | `PFP_USER_FEEDS_STATE` | cursor and accepted feeds (default `./pfp-user-feeds-<key8>.json`); deleting it only means reading the log again |
 
 - A memo counts only when the feed account is owned by PushFeed, is on `PFP_SET`, has the memo's unit and stores the expanded policy's hash. A `wake` counts only when the PushFeed root admin signed it.
-- A feed is pushed while it was created or woken < 60 min ago, or an Active Core market reads it (checked every 60 s).
-- A user feed's policy carries `maxMovePerMinBps` 1000: a Post is held within 10 % per minute of the feed's on-chain price, counted from its `publishSlot` (400 ms slots, pro rata), and within 10 % of every on-chain price the pusher read in the last minute (the pro-rata rule alone allowed up to 16 %); no limit when that price is older than 1,500 slots. Logged as `ALERT kind=move_limited`. The key is optional in a file policy.
+- A feed is pushed while it was created or woken < 60 min ago, or an Active Core market reads it (checked every 60 s: each market once however many adapters name it, at most 1,000 per check, the ones in use first).
+- A user feed's policy carries `maxMovePerMinBps` 1000: a Post is held within 10 % per minute of the feed's on-chain price, counted from its `publishSlot` (400 ms slots, pro rata), and within 10 % of every on-chain price the pusher read in the last minute (the pro-rata rule alone allowed up to 16 %). Logged as `ALERT kind=move_limited`. The key is optional in a file policy.
+  - Time without a price is not saved up: after any gap the feed goes on from its last price, 10 % in the first minute. It starts over (no limit) only for its first price, or after 1,500 slots without one while the last market check found no Active market on it.
+  - "10 % per minute" is a target, not a proof: it assumes the quorum reads the feed all the time. Simulated worst over any 60 s: 10.8 % without faults, 11.6 % with one fault, 14 % when two of three pushers restart (their minute is in memory), 15.3 % when all do, 22 % with several faults at once and a source swinging 10x. Below about 100 units of price one step is one unit.
+  - One fresh source more than `maxSpreadBps` from the others stops the feed (no outlier is dropped), so one thin pool can hold it up; it cannot make it jump.
 - A pool source of a user feed whose quote-side vault is worth < 5,000 USD is an error, not a price.
 - New feeds are added to the lookup table in the background (a full table is replaced); until then they are ordinary keys in the Post. Up to 4 Posts are sent at once.
 - First price after a pickup needs half a TWAP window (10 s) of pool reads, i.e. at least two ticks: run a user set with a short `PFP_TICK_MS`.
-- Size: 200 feeds are 6 to 18 pool-account reads per 3 s (1 to 3 pools each) and 4 Jupiter calls per 4 s. Keyless Jupiter (0.5 RPS) and the public mainnet RPC are not enough: set `JUPITER_API_KEY` and a keyed `PFP_POOL_RPC_URL`.
+- Size: a round for 200 feeds is 6 to 18 pool-account calls (1 to 3 pools each) and 4 Jupiter calls. The pool reader never plans more calls per 10 s than `PFP_RPC_SHARE` of the free limit (0.3 = 15): rounds get further apart, and what does not fit goes first in the next round while its last reading ages. 200 feeds with 3 reserve pools each at share 0.3: 196 have a value on every tick; with 1 pool, or at share 1, all 200. Keyless Jupiter (0.5 RPS) is not enough for many feeds: set `JUPITER_API_KEY`. With a keyed `PFP_POOL_RPC_URL` set `PFP_RPC_SHARE=1`.
+- A failed pool call (one of several, or all) leaves the last readings in place with their own time until `maxAgeSec`; a pool account that is gone is an error at once.
+- Also for file policies since user feeds came in: Posts of one tick go out up to 4 at once (none starts after a failed one), a partial HTTP 429 keeps the known quotes, a full lookup table is replaced.
 
 ## Logs, health, audit
 

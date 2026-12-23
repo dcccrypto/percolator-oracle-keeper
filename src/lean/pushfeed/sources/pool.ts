@@ -33,14 +33,14 @@ const pk = (b: Buffer, o: number) => new PublicKey(b.subarray(o, o + 32)).toBase
 const u128 = (b: Buffer, o: number) => b.readBigUInt64LE(o) | (b.readBigUInt64LE(o + 8) << 64n);
 const need = (data: Buffer, lens: number[], disc: Buffer, what: string) => { if (!lens.includes(data.length) || !data.subarray(0, 8).equals(disc)) throw new Error(`not ${what}`); };
 
-export interface CpmmPool { vault0: string; vault1: string; mint0: string; mint1: string; dec0: number; dec1: number; status: number; fee0: bigint; fee1: bigint }
+export interface CpmmPool { vault0: string; vault1: string; mint0: string; mint1: string; dec0: number; dec1: number; status: number; /** owed to the protocol, the fund and the pool's creator: in the vaults, not in the price */ fee0: bigint; fee1: bigint }
 export function decodeCpmm(data: Buffer): CpmmPool {
   need(data, [CPMM_LEN], POOL_STATE_DISC, "a Raydium CPMM pool account");
   // Anchor discriminator 8, then amm_config, pool_creator, vault0, vault1, lp_mint, mint0, mint1, program0, program1, observation (32 each); packed
   return {
     vault0: pk(data, 72), vault1: pk(data, 104), mint0: pk(data, 168), mint1: pk(data, 200),
     status: data[329]!, dec0: data[331]!, dec1: data[332]!,
-    fee0: data.readBigUInt64LE(341) + data.readBigUInt64LE(357), fee1: data.readBigUInt64LE(349) + data.readBigUInt64LE(365),
+    fee0: data.readBigUInt64LE(341) + data.readBigUInt64LE(357) + data.readBigUInt64LE(397), fee1: data.readBigUInt64LE(349) + data.readBigUInt64LE(365) + data.readBigUInt64LE(405),
   };
 }
 export interface WhirlpoolPool { mintA: string; mintB: string; vaultA: string; vaultB: string; sqrtPrice: bigint; liquidity: bigint }
@@ -133,18 +133,41 @@ export interface PoolConn { getMultipleAccountsInfo(keys: PublicKey[], commitmen
 export const legKey = (l: PoolLeg) => `${l.dex}:${l.pool}:${l.baseMint}/${l.quoteMint}`;
 interface Sample { tMs: number; price: number }
 
+/** the RPC call that carried this account failed, or the round had no room for it: nothing is known about it this round, unlike an account that is not there */
+class Unread extends Error { constructor() { super("pool not read this round (RPC)"); } }
+
 export class PoolReader {
   private samples = new Map<string, Sample[]>();
+  /** when each leg was last asked for: with more legs than one round can read, the ones waiting longest go first */
+  private askedMs = new Map<string, number>();
+  private restUntilMs = -Infinity;
   private vaults = new Map<string, [string, string]>();
   /** quote-side reserve (whole quote tokens) of each leg whose vaults were read in the latest round */
   private quoteSide = new Map<string, number>();
   /** longest window any leg needs (ms); samples older than this (plus the one that covers the window start) are pruned */
-  constructor(private conn: PoolConn, private nowMs: () => number = Date.now, private keepMs = 60_000) {}
+  constructor(private conn: PoolConn, private nowMs: () => number = Date.now, private keepMs = 60_000, /** getMultipleAccounts calls this reader may make per 10 s; unset = no limit */ private callsPer10s?: number) {}
 
-  /** reads `keys` into `at`, MAX_KEYS_PER_READ per call; a failed chunk leaves its keys absent (those legs fail), and only a round with no successful call throws */
+  /** the calls of the last round are not paid off yet: a new round now would queue behind them */
+  get resting(): boolean { return this.nowMs() < this.restUntilMs; }
+
+  /** The legs this round can afford (all of them without a limit). One call is kept back: a pool seen for the first time needs its vaults read in a second step. */
+  private affordable(uniq: Map<string, PoolLeg>, keysOf: (key: string, l: PoolLeg) => number, shared: ReadonlySet<string>): Set<string> {
+    if (this.callsPer10s === undefined) return new Set(uniq.keys());
+    let room = Math.max(1, this.callsPer10s - 1) * MAX_KEYS_PER_READ - 1;
+    const pick = new Set<string>(), asked = (k: string) => this.askedMs.get(k) ?? -Infinity;
+    // equal waits go by key, not by feed: the pools of one feed then rarely miss the same round
+    const order = [...uniq].sort(([a], [b]) => Number(shared.has(b)) - Number(shared.has(a)) || (asked(a) === asked(b) ? (a < b ? -1 : 1) : asked(a) - asked(b)));
+    for (const [k, l] of order) { const n = keysOf(k, l); if (n > room) break; room -= n; pick.add(k); }
+    for (const k of [...this.askedMs.keys()]) if (!uniq.has(k)) this.askedMs.delete(k);
+    for (const k of pick) this.askedMs.set(k, this.nowMs());
+    return pick;
+  }
+
+  /** reads `keys` into `at`, MAX_KEYS_PER_READ per call; a failed chunk leaves its keys absent (see Unread), and only a round with no successful call throws */
   private async read(keys: string[], at: Map<string, AccountInfo<Buffer> | null>): Promise<void> {
     const chunks: string[][] = [];
     for (let i = 0; i < keys.length; i += MAX_KEYS_PER_READ) chunks.push(keys.slice(i, i + MAX_KEYS_PER_READ));
+    if (this.callsPer10s) this.restUntilMs = Math.max(this.restUntilMs, this.nowMs()) + (chunks.length * 10_000) / this.callsPer10s;
     const got = await Promise.allSettled(chunks.map((c) => this.conn.getMultipleAccountsInfo(c.map((k) => new PublicKey(k)), "confirmed")));
     got.forEach((r, n) => { if (r.status === "fulfilled") chunks[n]!.forEach((k, i) => at.set(k, r.value[i] ?? null)); });
     const bad = got.find((r) => r.status === "rejected");
@@ -153,11 +176,13 @@ export class PoolReader {
 
   /**
    * One round of reads for `legs` (deduplicated by pool); records a sample per leg. Per-leg failures are returned, not thrown; a failed RPC throws.
+   * With a call limit, legs beyond it are left for the next rounds (Unread). `shared` = leg keys many others need (a quote's own price): always read first.
    * `floor` = leg keys whose quote-side reserve is wanted too: their vaults are read even when the price does not come from them.
    */
-  async sample(legs: PoolLeg[], floor: ReadonlySet<string> = new Set()): Promise<Map<string, Error | null>> {
-    const uniq = new Map(legs.map((l) => [legKey(l), l]));
+  async sample(legs: PoolLeg[], floor: ReadonlySet<string> = new Set(), shared: ReadonlySet<string> = new Set()): Promise<Map<string, Error | null>> {
+    const every = new Map(legs.map((l) => [legKey(l), l]));
     const needsVaults = (key: string, l: PoolLeg) => floor.has(key) || l.dex === "raydium-cpmm" || l.dex === "raydium-amm-v4" || l.dex === "pumpswap";
+    const pick = this.affordable(every, (k, l) => (needsVaults(k, l) ? 3 : 1), shared), uniq = new Map([...every].filter(([k]) => pick.has(k)));
     const poolKeys = [...new Set([...uniq.values()].map((l) => l.pool))];
     if ([...uniq.values()].some((l) => l.dex === "pumpswap")) poolKeys.push(PUMPSWAP_GLOBAL);
     const vaultKeys = [...uniq].filter(([k, l]) => needsVaults(k, l)).flatMap(([, l]) => this.vaults.get(l.pool) ?? []);
@@ -169,16 +194,17 @@ export class PoolReader {
     const want = [...new Set(learn.flatMap((l) => this.vaults.get(l.pool) ?? []))].filter((k) => !at.has(k));
     if (want.length) await this.read(want, at);
     const tMs = this.nowMs();
-    const res = new Map<string, Error | null>();
+    const res = new Map<string, Error | null>([...every.keys()].map((k) => [k, new Unread()]));
     for (const [key, l] of uniq) {
-      this.quoteSide.delete(key);
       try {
         const a = at.get(l.pool), dex = DEXES[l.dex];
+        if (a === undefined) throw new Unread();
         if (!a) throw new Error("pool account not found");
         if (a.owner.toBase58() !== dex.program) throw new Error(`pool is not owned by the ${dex.name} program`);
         const view = dex.view(a.data);
         if (l.dex === "pumpswap") {
           const g = at.get(PUMPSWAP_GLOBAL);
+          if (g === undefined) throw new Unread();
           if (!g || g.owner.toBase58() !== PUMPSWAP_PROGRAM) throw new Error("PumpSwap global config not readable");
           if (pumpSwapHalted(g.data)) throw new Error("pumpswap swaps are disabled");
         }
@@ -187,6 +213,7 @@ export class PoolReader {
           const [va, vb] = this.vaults.get(l.pool) ?? [view.vaultA, view.vaultB];
           if (va !== view.vaultA || vb !== view.vaultB) throw new Error("pool vaults changed");
           const t0 = at.get(va), t1 = at.get(vb);
+          if (t0 === undefined || t1 === undefined) throw new Unread();
           if (!t0 || !t1) throw new Error("vault account not found");
           const x0 = decodeTokenAccount(t0.data), x1 = decodeTokenAccount(t1.data);
           if (x0.mint !== view.mintA || x1.mint !== view.mintB) throw new Error("vault mint mismatch");
@@ -200,7 +227,10 @@ export class PoolReader {
         while (arr.length > 2 && arr[1]!.tMs < tMs - this.keepMs) arr.shift();
         this.samples.set(key, arr);
         res.set(key, null);
-      } catch (e) { res.set(key, e as Error); }
+      } catch (e) {
+        if (!(e instanceof Unread)) this.quoteSide.delete(key);
+        res.set(key, e as Error);
+      }
     }
     return res;
   }
@@ -229,11 +259,13 @@ export const poolSource: Fetcher<"pool"> = async (reqs, ctx) => {
   if (!reqs.length) return out;
   if (!ctx.pool) throw new Error("pool sources need PFP_POOL_RPC_URL");
   const legs: PoolLeg[] = reqs.flatMap((r) => (r.spec.quote ? [r.spec, r.spec.quote] : [r.spec]));
-  const sampled = await ctx.pool.sample(legs, new Set(reqs.filter((r) => r.floor).map((r) => legKey(r.spec))));
+  const sampled = await ctx.pool.sample(legs, new Set(reqs.filter((r) => r.floor).map((r) => legKey(r.spec))), new Set(reqs.flatMap((r) => (r.spec.quote ? [legKey(r.spec.quote)] : []))));
   for (const r of reqs) {
     const main = ctx.pool.twap(r.spec, r.spec.twapSec);
     if (main instanceof Error) { out.set(r.id, sampled.get(legKey(r.spec)) ?? main); continue; }
-    if (sampled.get(legKey(r.spec))) { out.set(r.id, sampled.get(legKey(r.spec))!); continue; }
+    const now = sampled.get(legKey(r.spec));
+    // one failed call among several: the last reading stands, with its own time, until it is older than the policy's maxAgeSec
+    if (now && !(now instanceof Unread && ctx.nowMs() / 1000 - main.timeSec <= r.spec.maxAgeSec)) { out.set(r.id, now); continue; }
     const q = r.spec.quote ? ctx.pool.twap(r.spec.quote, r.spec.twapSec) : undefined;
     if (q instanceof Error) { out.set(r.id, q); continue; }
     const quoteUsd = q?.price ?? 1, side = r.floor ? ctx.pool.quoteReserve(r.spec) : undefined;

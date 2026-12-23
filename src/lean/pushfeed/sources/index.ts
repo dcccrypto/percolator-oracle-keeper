@@ -59,8 +59,8 @@ export class SourceHub {
     await Promise.all([...byKind].map(async ([kind, reqMap]) => {
       const reqs = [...reqMap.values()], ids = reqs.map((r) => (r.floor ? `${r.id}+floor` : r.id)).sort().join("|"), now = this.ctx.nowMs();
       const c = this.cache.get(kind);
-      let got: Map<string, RawQuote | Error>;
-      const backoff = (this.backoffUntil.get(kind) ?? 0) > now;
+      let got: Map<string, RawQuote | Error>, failed: Error | undefined;
+      const backoff = (this.backoffUntil.get(kind) ?? 0) > now, resting = kind === "pool" && !!this.ctx.pool?.resting;
       if (this.fileCache && SHARED_CACHE_KINDS.has(kind)) {
         // the file cache carries the pacing and the 429 back-off for the whole host, so the in-process copies are bypassed
         let timer: NodeJS.Timeout | undefined;
@@ -71,9 +71,9 @@ export class SourceHub {
           ]);
         } catch (e) { const err = e instanceof Error ? e : new Error(String(e)); got = new Map(reqs.map((r) => [r.id, err])); }
         finally { clearTimeout(timer); }
-      } else if (c && c.ids === ids && (now - c.atMs < this.minIntervalMs[kind] || backoff)) got = c.results;
+      } else if (c && c.ids === ids && (now - c.atMs < this.minIntervalMs[kind] || backoff || resting)) got = c.results;
       // the set of sources changed (a feed added): those already known keep their last quote, so a new feed never blanks the others
-      else if (backoff) got = new Map(reqs.map((r) => [r.id, c?.results.get(r.id) ?? new Error(`${kind}: backing off after HTTP 429`)]));
+      else if (backoff || resting) got = new Map(reqs.map((r) => [r.id, c?.results.get(r.id) ?? new Error(backoff ? `${kind}: backing off after HTTP 429` : `${kind}: waiting for the next read`)]));
       else {
         try {
           let timer: NodeJS.Timeout | undefined;
@@ -88,12 +88,15 @@ export class SourceHub {
           } else this.cache.set(kind, { atMs: now, ids, results: got });
         } catch (e) {
           const err = e instanceof Error ? e : new Error(String(e));
-          got = new Map(reqs.map((r) => [r.id, err]));
+          failed = err;
+          // a pool round that failed as a whole: the last readings stand and age, as they do when one of several calls fails
+          const old = (id: string) => { const v = kind === "pool" ? c?.results.get(id) : undefined; return v instanceof Error ? undefined : v; };
+          got = new Map(reqs.map((r) => [r.id, old(r.id) ?? err]));
           if (/429/.test(err.message)) this.backoffUntil.set(kind, now + RATE_LIMIT_BACKOFF_MS);
-          else this.cache.delete(kind);
+          else if (kind !== "pool") this.cache.delete(kind);
         }
       }
-      let bad: Error | undefined;
+      let bad = failed;
       for (const r of reqs) { const v = got.get(r.id) ?? new Error("no result"); results.set(r.id, v); if (v instanceof Error) bad ??= v; }
       kinds.set(kind, { ok: !bad, ...(bad ? { err: bad.message } : {}), requests: reqs.length });
     }));

@@ -7,7 +7,7 @@ import { Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
 import { jcs, loadPolicy, policyHashOf, validatePolicy, type PoolLeg } from "./policy.ts";
 import { expandUserPolicy, memoText, SOL_USD_LEG, USDC_MINT, type FeedEvent } from "./user-policy.ts";
 import { SourceHub, LIQUIDITY_FLOOR_USD } from "./sources/index.ts";
-import { PoolReader, poolSpot, legKey, DEXES, PUMPSWAP_GLOBAL, PUMPSWAP_PROGRAM, WHIRLPOOL_PROGRAM, decodeTokenAccount, type PoolConn } from "./sources/pool.ts";
+import { PoolReader, poolSource, poolSpot, legKey, DEXES, PUMPSWAP_GLOBAL, PUMPSWAP_PROGRAM, WHIRLPOOL_PROGRAM, decodeTokenAccount, type PoolConn } from "./sources/pool.ts";
 
 type Raw = { address: string; owner: string; data: string };
 interface Fx { leg: PoolLeg; account: Raw; vaultA: Raw; vaultB: Raw; jupiterUsd: number }
@@ -115,6 +115,78 @@ test("liquidity floor reads the vaults of concentrated pools", async () => {
   await reader.sample([f.leg], new Set([legKey(f.leg)]));
   const vq = DEXES[f.leg.dex].view(Buffer.from(f.account.data, "base64")).mintA === f.leg.quoteMint ? f.vaultA : f.vaultB;
   assert.equal(reader.quoteReserve(f.leg), Number(decodeTokenAccount(Buffer.from(vq.data, "base64")).amount) / 1e6);
+});
+
+test("one failed RPC call among several: the last pool reading stands with its own time until maxAgeSec; a pool that is gone is an error at once", async () => {
+  const { f, m } = wifWith((LIQUIDITY_FLOOR_USD * 2) / FIX.solUsd), user = loadPolicy(expandUserPolicy(userEvent(f))).policy;
+  const maxAge = (user.sources[0] as { maxAgeSec: number }).maxAgeSec;
+  let now = 1_800_000_000_000, broken = false;
+  // the call that carries the WIF pool fails; the other call of the round is fine
+  const base = connOf(m), conn: PoolConn = { async getMultipleAccountsInfo(keys, c) { if (broken && keys.some((k) => k.toBase58() === f.leg.pool)) throw new Error("502"); return base.getMultipleAccountsInfo(keys, c); } };
+  const reader = new PoolReader(conn, () => now), others = Array.from({ length: 120 }, () => ({ ...fx("clmm_trump_usdc").leg, pool: Keypair.generate().publicKey.toBase58() }));
+  const req = { id: "wif", spec: user.sources[0] as any, floor: true }, filler = others.map((l, i) => ({ id: `x${i}`, spec: { ...l, kind: "pool", twapSec: 20, maxAgeSec: 15 } as any }));
+  const read = async () => (await poolSource([req, ...filler] as any, { pool: reader, nowMs: () => now } as any)).get("wif")!;
+  let good = await read();
+  for (let i = 0; i < 4; i++) { now += 5_000; good = await read(); }
+  assert.ok(!(good instanceof Error) && good.price > 0 && good.liquidityUsd! > LIQUIDITY_FLOOR_USD);
+  broken = true;
+  now += maxAge * 1000;
+  assert.deepEqual(await read(), good, "same price, same liquidity, and the time it was really read");
+  now += 1_000;
+  assert.match(String(await read()), /pool not read this round/);
+  broken = false;
+  good = await read();
+  assert.ok(!(good instanceof Error), "back as soon as the call works");
+  m.delete(f.leg.pool); now += 1_000;
+  assert.match(String(await read()), /pool account not found/);
+  assert.equal(reader.quoteReserve(f.leg), undefined, "and its liquidity is forgotten");
+});
+
+test("200 feeds with three reserve pools each on a small read budget: rounds stay inside it, every leg gets its turn, every feed keeps two sources", async () => {
+  const f = fx("v4_wif_sol"), m = chain(), calls: { ms: number; keys: number }[] = [], perRound = 15;
+  let now = 1_800_000_000_000;
+  const ps = Array.from({ length: 200 }, () => {
+    const e = { ...userEvent(f), p: [0, 1, 2].map(() => { const pool = Keypair.generate().publicKey.toBase58(); m.set(pool, info(f.account)); return ["r4", pool, "SOL"] as const; }) } as unknown as FeedEvent;
+    const lp = loadPolicy(expandUserPolicy(e)).policy; return { ...lp, market: `${lp.market}-${e.f}` };
+  });
+  // every pool needs vaults of its own, as on chain
+  for (const p of ps) for (const s of p.sources) if (s.kind === "pool") {
+    const [va, vb] = [0, 1].map(() => Keypair.generate().publicKey);
+    m.set(s.pool, patched(f.account, (d) => { va!.toBuffer().copy(d, 336); vb!.toBuffer().copy(d, 368); }));
+    m.set(va!.toBase58(), info(f.vaultA)); m.set(vb!.toBase58(), info(f.vaultB));
+  }
+  const base = connOf(m), conn: PoolConn = { getMultipleAccountsInfo(keys, c) { calls.push({ ms: now, keys: keys.length }); return base.getMultipleAccountsInfo(keys, c); } };
+  const jup = Object.fromEntries(ps.slice(0, 1).map((p) => [p.token!.mint, { usdPrice: f.jupiterUsd }]));
+  const hub = new SourceHub({ fetchFn: (async () => new Response(JSON.stringify(jup))) as typeof fetch, nowMs: () => now, timeoutMs: 1000, hermes: { url: "https://h" }, jupiter: { url: "https://j" }, coingecko: { url: "https://c", plan: "demo" }, pool: new PoolReader(conn, () => now, undefined, perRound), allowFixed: false });
+  for (let tick = 0; tick < 24; tick++) {
+    now += 5_000;
+    const r = await hub.fetch(ps);
+    if (tick < 12) continue;
+    const short = ps.filter((p) => r.obs.get(p.market)!.filter((o) => o.price !== undefined && now / 1000 - o.time! <= o.maxAgeSec).length < 2);
+    assert.equal(short.length, 0, `tick ${tick}: ${short.length} feeds without two fresh sources`);
+  }
+  assert.ok(calls.every((c) => c.keys <= 100));
+  for (const c of calls) { const n = calls.filter((x) => x.ms > c.ms - 10_000 && x.ms <= c.ms).length; assert.ok(n <= perRound, `${n} calls in 10 s`); }
+});
+
+test("a pool round that fails as a whole: the last readings stand until maxAgeSec, and the kind is reported as failing", async () => {
+  const { f, m } = wifWith((LIQUIDITY_FLOOR_USD * 2) / FIX.solUsd), user = loadPolicy(expandUserPolicy(userEvent(f))).policy, base = connOf(m);
+  let now = 1_800_000_000_000, down = false;
+  const conn: PoolConn = { async getMultipleAccountsInfo(k, c) { if (down) throw new Error("socket hang up"); return base.getMultipleAccountsInfo(k, c); } };
+  const hub = new SourceHub({ fetchFn: (async () => new Response("{}")) as typeof fetch, nowMs: () => now, timeoutMs: 1000, hermes: { url: "https://h" }, jupiter: { url: "https://j" }, coingecko: { url: "https://c", plan: "demo" }, pool: new PoolReader(conn, () => now), allowFixed: false });
+  let r = await hub.fetch([user]);
+  for (let i = 0; i < 4; i++) { now += 5_000; r = await hub.fetch([user]); }
+  const good = r.obs.get(user.market)![0]!; assert.ok(good.price! > 0);
+  down = true;
+  for (let i = 0; i < 2; i++) { now += 5_000; r = await hub.fetch([user]); assert.deepEqual(r.obs.get(user.market)![0], good); assert.equal(r.kinds.get("pool")!.ok, false); assert.match(r.kinds.get("pool")!.err!, /hang up/); }
+});
+
+test("CPMM: fees owed to the pool's creator are not part of the reserves", () => {
+  const raw = Buffer.from(JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "__fixtures__", "pools.json"), "utf8")).cpmm_jup_wsol.data, "base64");
+  const before = DEXES["raydium-cpmm"].view(raw), d = Buffer.from(raw);
+  d.writeBigUInt64LE(raw.readBigUInt64LE(397) + 7_000n, 397); d.writeBigUInt64LE(raw.readBigUInt64LE(405) + 11n, 405); // creator_fees_token_0 / _1 of Raydium's PoolState
+  const after = DEXES["raydium-cpmm"].view(d);
+  assert.deepEqual([after.takeA - before.takeA, after.takeB - before.takeB], [7_000n, 11n]);
 });
 
 test("shared golden: event -> memo -> jcs -> sha256, and each expansion is a valid policy with a token", () => {

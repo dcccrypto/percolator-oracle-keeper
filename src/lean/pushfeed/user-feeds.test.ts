@@ -11,7 +11,7 @@ import { deriveRoot, ROOT_SIZE } from "./client.ts";
 import { policyHashOf } from "./policy.ts";
 import { PROG, SET, feedAccount } from "./testkit.ts";
 import { expandUserPolicy, memoText, SOL_MINT, type FeedEvent } from "./user-policy.ts";
-import { AWAKE_SEC, MARKET_CHECK_MS, PENDING_MAX, USER_FEEDS_MAX, UserFeeds, feedLogAddress, mergePolicies, type FeedConn } from "./user-feeds.ts";
+import { AWAKE_SEC, MARKET_CHECK_MS, MARKETS_PER_CHECK, PENDING_MAX, USER_FEEDS_MAX, UserFeeds, feedLogAddress, mergePolicies, type FeedConn } from "./user-feeds.ts";
 
 const ADMIN = Keypair.generate().publicKey, ADAPTER = Keypair.generate().publicKey, CORE = Keypair.generate().publicKey;
 const T0 = 1_800_000_000;
@@ -216,4 +216,52 @@ test("capacity: at most USER_FEEDS_MAX feeds are pushed; one a market uses stays
   await uf.poll();
   assert.equal(uf.active().length, USER_FEEDS_MAX);
   assert.equal(uf.active()[0]!.policy.feed, used.f);
+});
+
+test("noMarket is true only when a recent check read every market that names the feed; one market is read once however many adapters name it; the rest wait their turn", async () => {
+  const { chain, uf, clock, make } = setup();
+  const used = chain.create(), idle = chain.create();
+  assert.equal(uf.noMarket(idle.f), false, "nothing checked yet");
+  chain.market(used.f); await uf.poll();
+  assert.equal(uf.noMarket(idle.f), true); assert.equal(uf.noMarket(used.f), false); assert.equal(uf.noMarket(key()), false, "unknown feed");
+  assert.equal(make().noMarket(idle.f), false, "a restart knows nothing until it has checked");
+  chain.down.add("gpa"); clock.sec += (3 * MARKET_CHECK_MS) / 1000; await uf.poll();
+  assert.equal(uf.noMarket(idle.f), false, "the last good check is too old");
+  chain.down.clear();
+  // 3,000 stranger adapters on the used feed, all naming one genuine market
+  const other = chain.adapters[0]!; for (let i = 0; i < 3_000; i++) chain.adapters.push({ pubkey: Keypair.generate().publicKey, account: other.account });
+  chain.calls.length = 0; clock.sec += MARKET_CHECK_MS / 1000; await uf.poll();
+  assert.deepEqual(chain.calls.filter((c) => c.method === "accounts").map((c) => c.n), [1]);
+  assert.ok(feeds(uf).includes(used.f)); assert.equal(uf.noMarket(used.f), false);
+  // more distinct markets than one check reads, none of them Active: the known live one is always read, the idle feed is unknown until all its markets were read
+  for (let i = 0; i < MARKETS_PER_CHECK + 500; i++) chain.market(idle.f, { status: 1 });
+  chain.calls.length = 0; clock.sec += MARKET_CHECK_MS / 1000; await uf.poll();
+  assert.equal(chain.calls.filter((c) => c.method === "accounts").reduce((n, c) => n + c.n!, 0), MARKETS_PER_CHECK);
+  assert.equal(uf.noMarket(idle.f), false); assert.ok(feeds(uf).includes(used.f));
+  const read = new Set<string>(), base = chain.getMultipleAccountsInfo.bind(chain);
+  chain.getMultipleAccountsInfo = async (keys) => { keys.forEach((k) => read.add(k.toBase58())); return base(keys); };
+  for (let i = 0; i < 2; i++) { clock.sec += MARKET_CHECK_MS / 1000; await uf.poll(); }
+  assert.equal(read.size, MARKETS_PER_CHECK + 501, "two checks later every market had its turn");
+});
+
+test("a wake counts only when the admin SIGNED it: named as a plain account in a stranger's transaction it does nothing", async () => {
+  const { chain, uf, clock } = setup(), e = chain.create(); await uf.poll();
+  clock.sec = T0 + AWAKE_SEC; await uf.poll();
+  const sig = chain.send(memoText({ pf: 1, op: "wake", f: e.f }), clock.sec, Keypair.generate().publicKey), base = chain.getTransaction.bind(chain);
+  chain.getTransaction = async (s: string) => { const t = await base(s); if (t && s === sig) t.transaction.message.staticAccountKeys.push(ADMIN); return t; };
+  await uf.poll(); assert.deepEqual(feeds(uf), []);
+});
+
+test("junk that pushes a real feed out of the waiting list does not lose it: the log is read again", async () => {
+  const { chain, uf, clock } = setup(), e = ev();
+  chain.send(memoText(e)); await uf.poll(); // announced, but this node does not show the account yet
+  for (let i = 0; i < PENDING_MAX + 200; i++) chain.send(memoText(ev()));
+  await uf.poll(); chain.accounts.set(e.f, feedFor(e));
+  await uf.poll(); await uf.poll();
+  assert.deepEqual(feeds(uf), [e.f]);
+  // and not on every poll while the junk goes on
+  chain.calls.length = 0;
+  for (let i = 0; i < PENDING_MAX + 200; i++) chain.send(memoText(ev()));
+  for (let i = 0; i < 10; i++) { clock.sec += 5; await uf.poll(); }
+  assert.ok(chain.calls.filter((c) => c.method === "sigs" && !c.o.until).length === 0, "at most one walk from the start per REWALK_SEC");
 });
