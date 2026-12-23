@@ -266,6 +266,17 @@ test("earn: claims are held while a stray account is not swept and cashTok is sh
   assert.equal(k.health().code, 0);
 });
 
+test("earn: a stray account that cannot be swept does not hold the claims when cashTok already covers what is owed", async () => {
+  const ch = new Chain();
+  const { t, tickets, strays } = settled(ch, [60n, 40n], [30n], 100n);
+  ch.refuse.set(strays[0].toBase58(), 17);
+  const { k } = keeper(ch);
+  await k.safeTick();
+  assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), [60n, 40n]);
+  assert.equal(ch.bal(strays[0]), 30n);
+  assert.equal(ch.bal(t.cashTok), 0n);
+});
+
 test("earn: crumbs a stranger sends to many accounts neither hold the claims nor use up the sends", async () => {
   const ch = new Chain();
   const t = ch.tranche({ extActive: 2n, owed: 1_000_000n, cash: 900_000n }); // the vault paid less than it owed, and the day is over
