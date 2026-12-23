@@ -63,7 +63,7 @@ function setup(stateFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pfp-
   const root = Buffer.alloc(ROOT_SIZE); ADMIN.toBuffer().copy(root, 8);
   chain.accounts.set(deriveRoot(PROG)[0].toBase58(), { data: root, owner: PROG, lamports: 1, executable: false });
   const clock = { sec: T0 }, logs: string[] = [];
-  const make = () => new UserFeeds({ conn: chain, programId: PROG, set: SET, adapterProgram: ADAPTER, coreProgram: CORE, stateFile, log: (l) => logs.push(l), now: () => clock.sec * 1000 });
+  const make = (marketsPerCheck?: number) => new UserFeeds({ marketsPerCheck, conn: chain, programId: PROG, set: SET, adapterProgram: ADAPTER, coreProgram: CORE, stateFile, log: (l) => logs.push(l), now: () => clock.sec * 1000 });
   return { chain, clock, logs, make, uf: make(), stateFile };
 }
 const feeds = (u: UserFeeds) => u.active().map((l) => l.policy.feed).sort();
@@ -284,6 +284,14 @@ test("after a restart a used feed stays awake while its live market waits behind
   const again = make(); clock.sec += MARKET_CHECK_MS / 1000; await again.poll();
   assert.deepEqual(feeds(again), [e.f], "not read is not the same as not used");
   clock.sec += MARKET_CHECK_MS / 1000; await again.poll(); assert.deepEqual(feeds(again), [e.f]);
+});
+
+test("a market whose turn has not come for more checks than a missing one is allowed still keeps its feed awake", async () => {
+  const { chain, uf, clock, make } = setup(), e = chain.create(ev(), T0 - 2 * AWAKE_SEC);
+  const ks = Array.from({ length: 10 * (MISSES_ALLOWED + 4) }, () => Keypair.generate().publicKey).sort((a, b) => (a.toBase58() < b.toBase58() ? -1 : 1));
+  chain.market(e.f, { at: ks.at(-1)! }); await uf.poll(); assert.deepEqual(feeds(uf), [e.f]);
+  for (const at of ks.slice(0, -1)) chain.market(e.f, { at, status: 1 });
+  const again = make(10); for (let i = 0; i < MISSES_ALLOWED + 6; i++) { clock.sec += MARKET_CHECK_MS / 1000; await again.poll(); assert.deepEqual(feeds(again), [e.f], `check ${i}`); }
 });
 
 test("a feed that may have been missed is looked for again: after a restart in between, and after an empty page in the middle of the log", async () => {

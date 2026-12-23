@@ -47,7 +47,7 @@ export interface FeedConn {
 }
 export interface UserFeedsOpts {
   conn: FeedConn; programId: PublicKey; set: PublicKey; /** OracleAdapter and Core program ids: what "a market uses it" means */ adapterProgram: PublicKey; coreProgram: PublicKey;
-  stateFile: string; log: Log; now?: () => number;
+  stateFile: string; log: Log; now?: () => number; marketsPerCheck?: number;
 }
 
 interface Accepted { event: FeedEvent; lp: LoadedPolicy; createdAt: number; wokenAt?: number }
@@ -239,7 +239,7 @@ export class UserFeeds {
     const byMarket = new Map<string, typeof bound>();
     for (const b of bound) { const k = b.market.toBase58(), l = byMarket.get(k); if (l) l.push(b); else byMarket.set(k, [b]); }
     const rest = [...byMarket.keys()].filter((k) => !this.live.has(k)).sort(), from = rest.length ? this.nextMarket % rest.length : 0;
-    const todo = [...[...byMarket.keys()].filter((k) => this.live.has(k)), ...rest.slice(from), ...rest.slice(0, from)].slice(0, MARKETS_PER_CHECK);
+    const todo = [...[...byMarket.keys()].filter((k) => this.live.has(k)), ...rest.slice(from), ...rest.slice(0, from)].slice(0, this.o.marketsPerCheck ?? MARKETS_PER_CHECK);
     const used = new Set<string>(), live = new Set<string>();
     for (let i = 0; i < todo.length; i += MAX_KEYS_PER_READ) {
       const chunk = todo.slice(i, i + MAX_KEYS_PER_READ);
