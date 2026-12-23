@@ -281,14 +281,19 @@ const afterPause = (hash: Buffer, posts: bigint[], aggCount = 9n, lastAggSlot = 
 test("move limit: a pause clears the price but not the limit, also for a pusher that starts after it; only a feed that never had a price is free", async () => {
   const lp = loadPolicy({ ...mk("A").policy, maxMovePerMinBps: 1_000 });
   const first = async (posts: bigint[], aggCount?: bigint) => { const r = rig([lp]); r.state.slot = 5_000; r.accounts.set(lp.policy.feed, afterPause(lp.hash, posts, aggCount)); await r.pusher.init(); await r.pusher.tick(); return priceOf(r.sent[0]!); };
-  assert.equal(await first([33_000_000n, 33_100_000n, 32_900_000n]), 33_990_000n, "the median of the posts it left");
-  assert.equal(await first([300_000_000n, 299_000_000n, 1n]), 290_030_000n, "one key alone does not set it");
-  assert.equal(await first([0n, 33_000_000n]), 33_990_000n, "a key that never posted has no say");
+  assert.equal(await first([33_000_000n, 33_100_000n, 32_900_000n]), 33_000_000n, "the median of the posts it left, unchanged until it is published again");
+  assert.equal(await first([300_000_000n, 299_000_000n, 1n]), 299_000_000n, "one key alone does not set it");
+  assert.equal(await first([0n, 33_000_000n]), 33_000_000n, "a key that never posted has no say");
   assert.equal(await first([33_000_000n], 0n), 100_100_000n, "one post and no quorum yet: a first price");
-  const f = { price: 5n, publishSlot: 7n, lastAggSlot: 9n, aggCount: 1n, posts: [{ price: 8n }] };
+  const f = { price: 5n, publishSlot: 7n, lastAggSlot: 9n, aggCount: 1n, posts: [{ price: 8n, postSlot: 9n }] };
   assert.deepEqual(basePrice(f), { price: 5n, publishSlot: 7n });
   assert.deepEqual(basePrice({ ...f, price: 1n }), { price: 1n, publishSlot: 7n }, "one unit is a price");
-  assert.deepEqual(basePrice({ ...f, price: 0n }), { price: 8n, publishSlot: 9n });
+  assert.deepEqual(basePrice({ ...f, price: 0n }), { price: 8n, publishSlot: 9n, cleared: true });
+  const old = { price: 0n, publishSlot: 0n, lastAggSlot: 1_000n, aggCount: 9n, posts: [{ price: 5n, postSlot: 850n }, { price: 5n, postSlot: 700n }, { price: 9n, postSlot: 990n }] };
+  assert.equal(basePrice(old)!.price, 9n, "keys silent since a minute before the last aggregation have no say"); old.posts[0]!.postSlot = 851n; assert.equal(basePrice(old)!.price, 5n);
+  // published again: the walk goes on from there
+  assert.equal(limitMove(100n, remember([], { price: 50n, publishSlot: 1_000n, cleared: true }, 1_100n), 1_100n, 1_000), 50n);
+  assert.equal(limitMove(100n, remember(remember([], { price: 50n, publishSlot: 1_000n, cleared: true }, 1_100n), { price: 50n, publishSlot: 1_120n }, 1_150n), 1_150n, 1_000), 51n);
 });
 test("move limit: one read from before the first price does not wipe the minute", async () => {
   const lp = loadPolicy({ ...mk("A").policy, maxMovePerMinBps: 1_000 }), r = rig([lp]); r.state.slot = 5_000;
