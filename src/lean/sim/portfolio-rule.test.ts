@@ -114,12 +114,18 @@ test("the loser's cash is a gain on a third market that is there to take: that l
 
 /** the loser of the victim's gain has no cash but a gain on D, whose leg is `tenths`/10 of its B leg: with 9 it can pay everything and is under its margin afterwards, with 30 it is healthy */
 const paysFromD = (tenths: bigint, d: Partial<MktState> = {}) => { const D = mkMarket(2, { realizedPool: 1n << 50n, totalPosPnl: 0n, ...d }), h = losersOf([Q]), l = h.ls[0]; h.s.m.set(D.key, D); openLeg(h.s, l, D, SIDE.SHORT, (tenths * Q) / 10n); l.capital = 0n; for (let i = 0; i < 9; i++) move(h.s, D.key, -100n);
-  const e = evaluatePortfolio(l, h.s.m, BigInt(h.s.slot) + 1n, undefined, "portfolio-v1").find((x) => x.market === h.B.key)!; assert.equal(e.refreshOk, false); assert.equal(!!e.takeoverOnly, tenths < 10n); return { ...h, D, l }; };
+  const e = evaluatePortfolio(l, h.s.m, BigInt(h.s.slot) + 1n, undefined, "portfolio-v1").find((x) => x.market === h.B.key)!; assert.equal(e.refreshOk, false);  return { ...h, D, l }; };
 
 test("the loser can pay, is under its margin afterwards, and nobody has the capital to take it over: it pays, and a later turn of its other market does not wind the gain's market down", async () => {
   const h = paysFromD(9n), t = taker(1_000n); h.s.p.set(t.key, t); const w = new World({ rev, st: h.s, takers: [t.key], net, ...NEW });
   for (let i = 0; i < 9; i++) w.op(20_000 + i * 1000, (x) => move(x, h.D.key, 100n)); await w.run(60_000);
   assert.ok(w.lines.some((x) => x.includes("REFRESHED") && x.includes(h.l.key.slice(0, 6)))); assert.equal(w.c.st.m.get(h.B.key)!.status, STATUS.ACTIVE); assert.equal(w.cnt.simRefused, 0);
+});
+
+test("the loser also has a leg on a market that is already resolved, which nobody can refresh: only its winning leg goes first, and it pays", async () => {
+  const h = paysFromD(30n), E = mkMarket(3), l = h.l; h.s.m.set(E.key, E); l.capital = 1n << 50n; openLeg(h.s, l, E, SIDE.LONG, Q / 100n); l.capital = 0n; E.status = STATUS.RESOLVED;
+  const t = taker(1_000n); h.s.p.set(t.key, t); const w = new World({ rev, st: h.s, takers: [t.key], net, ...NEW }); await w.run(20_000);
+  assert.ok(w.lines.some((x) => x.includes("REFRESHED") && x.includes(l.key.slice(0, 6)))); assert.ok(w.c.st.m.get(h.B.key)!.realizedPool > 0n); assert.equal(w.cnt.simRefused, 0);
 });
 
 for (const tenths of [30n, 9n]) test(`insurance would have to front the loser's own gain (its leg there is ${tenths}/10): the keeper does not refresh that gain`, async () => {

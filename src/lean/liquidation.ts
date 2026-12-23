@@ -37,7 +37,7 @@ import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, Vers
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import {
   DEFAULT_LIQUIDATOR_POLICY, MAGIC, MARKET_SIZE, MAX_LEGS, PORTFOLIO_SIZE, SIDE, STATUS, appendLegMarkets, cloneMkt, clonePfl, decideLiquidation, deriveDexVault, errText, evaluatePortfolio, liquidate,
-  marketState, parseDex, planTakeoverSlice, planTick, portfolioDexFilters, portfolioLegFilters, portfolioState, refreshLeg, refreshLegProbe, simSettleLeg, simTakeoverCredit, takeoverFreeCapital,
+  marketState, parseDex, planTakeoverSlice, planTick, portfolioDexFilters, portfolioLegFilters, portfolioState, refreshLeg, refreshLegProbe, simSettleLeg, simTakeoverCredit, unsettledPnl, takeoverFreeCapital,
   type CoreRules, type LegEval, type LiqDecision, type LiquidatorPolicy, type MktState, type PflState, type PlannedRefresh, type TakeoverSlicePlan, type VaultAccounts,
 } from "./vendor/percolator-cli/lean/index.js";
 import { isTransientRpcError } from "../rpc-failover.js";
@@ -726,13 +726,18 @@ export class LeanLiquidator {
     }
     for (const r of planned) if (need.has(r.eval.market)) need.set(r.eval.market, need.get(r.eval.market)! - r.loss);
     const has = new Set(planned.map((r) => `${r.eval.portfolio}:${r.eval.legIndex}`));
-    // a loser may be able to pay only after its own winning legs are refreshed (its cash is a gain that is there to take): then they go first, in the same transaction, also when it ends under its
-    // margin and nobody can take it over. Never when insurance would front one of those gains. Our own takeover portfolio pays what it owes like anybody else, unless a transaction of ours into it is open
+    // a loser may be able to pay only after its own winning legs are refreshed (its cash is a gain that is there to take): then those go first, in the same transaction. Asked is only whether it can
+    // pay, not whether it is healthy afterwards or what liquidation says of it. A gain that insurance would front is not taken. Our own takeover portfolio pays what it owes like anybody else,
+    // unless a transaction of ours into it is open
     const first = (e: LegEval): string[] | null => {
-      if (e.refreshOk) return []; if (e.blocked || !e.siblings.length || e.siblings.some((x) => x.kind !== "refresh")) return null;
-      const p = clonePfl(pfl.get(e.portfolio)!), slot = BigInt(s.slot) + 1n;
-      const pays = (market: string, i: number) => { const r = simSettleLeg(cloneMkt(s.markets.get(market)!), p, p.legs.find((l) => l.index === i)!, slot, false); return r.ok && r.fronted === 0n; };
-      return e.siblings.every((x) => pays(x.market, x.legIndex)) && pays(e.market, e.legIndex) ? e.siblings.map((x) => x.market) : null;
+      if (e.refreshOk) return []; let p = clonePfl(pfl.get(e.portfolio)!); const slot = BigInt(s.slot) + 1n, out: string[] = [];
+      const settle = (x: PflState, index: number) => { const l = x.legs.find((y) => y.index === index)!; return simSettleLeg(cloneMkt(s.markets.get(l.market)!), x, l, slot, false); };
+      for (const l of p.legs) {
+        const m = s.markets.get(l.market); if (l.index === e.legIndex || l.side === SIDE.FLAT || !m || unsettledPnl(m, l) + l.posPnl <= 0n) continue;
+        const next = clonePfl(p), r = settle(next, l.index); if (!r.ok || r.fronted > 0n || r.realized === 0n) continue;
+        p = next; out.push(l.market); if (settle(clonePfl(p), e.legIndex).ok) return out;
+      }
+      return null;
     };
     const via = new Map<LegEval, string[] | null>(), firstOf = (e: LegEval) => { if (!via.has(e)) via.set(e, first(e)); return via.get(e)!; };
     const losers = need.size ? cand.filter((e) => need.has(e.market) && e.pnl < 0n && !has.has(`${e.portfolio}:${e.legIndex}`) && !(this.policy.exclude.has(e.portfolio) && open(e.portfolio)) && BigInt(s.slot) - e.lastRefreshSlot >= SETTLE_AGAIN_SLOTS && firstOf(e) !== null) : [];
