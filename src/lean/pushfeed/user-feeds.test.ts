@@ -336,6 +336,18 @@ test("more feeds with live markets than half a check: each is looked at in turn,
   assert.equal(dead.length, 40); assert.deepEqual(feeds(uf), [...es.slice(0, -1), ...more].sort());
 });
 
+test("feeds with only dead markets, more than a check reads, do not keep a live market from being read: it is read in every check, and its feed sleeps when that market closes", async () => {
+  const { chain, clock, make } = setup(), at = T0 - 2 * AWAKE_SEC, live = chain.create(ev(), at); chain.market(live.f);
+  const uf = make(10); await uf.poll(); assert.deepEqual(feeds(uf), [live.f]);
+  for (let i = 0; i < 40; i++) chain.market(chain.create(ev(), at).f, { status: 1 });
+  const check = async (n: number) => { for (let i = 0; i < n; i++) { clock.sec += MARKET_CHECK_MS / 1000; await uf.poll(); } };
+  const a = chain.adapters.find((x) => new PublicKey(x.account.data.subarray(AdapterOff.feedAccount, AdapterOff.feedAccount + 32)).toBase58() === live.f)!, market = new PublicKey(a.account.data.subarray(AdapterOff.market, AdapterOff.market + 32)).toBase58();
+  let reads = 0; const base = chain.getMultipleAccountsInfo.bind(chain); chain.getMultipleAccountsInfo = async (keys) => { if (keys.some((k) => k.toBase58() === market)) reads++; return base(keys); };
+  await check(8); assert.equal(reads, 8); assert.deepEqual(feeds(uf), [live.f]);
+  chain.accounts.get(market)!.data[MktOff.status] = 1;
+  await check(8 * MISSES_ALLOWED); assert.deepEqual(feeds(uf), []);
+});
+
 test("an answer cut short that looks like the whole log: the first reading is checked once after ten minutes, later ones within the hour; nothing else reads it from the start", async () => {
   for (const cut of [1, 500]) {
     const { chain, uf, clock, make } = setup(), e = chain.create(); let pusher = uf;

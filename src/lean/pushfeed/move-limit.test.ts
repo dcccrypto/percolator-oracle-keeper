@@ -63,12 +63,12 @@ async function world(seed: number, faults: readonly Fault[], slots = 750) {
 }
 
 const WORLDS = Number(process.env.WORLDS ?? 24), FROM = Number(process.env.WORLD_FROM ?? 1), pct = (n: number) => `${(100 * n).toFixed(1)} %`;
-/** the most any 60 s may move with these faults (README, "Worst found over any 60 s") */
-const CASES: [string, Fault[], number][] = [["no faults", [], 0.135], ["pauses", ["pause"], 0.135], ["pauses, gaps and slow reads", ["pause", "gap", "slow"], 0.17], ["pauses, restarts, gaps and slow reads", ["pause", "restart", "gap", "slow"], 0.215]];
-for (const [name, faults, most] of CASES) test(`random order, ${name}: no 60 s window moves by more than ${pct(most)}`, async () => {
+/** the most any 60 s may move with these faults: README ("Worst found over any 60 s"), and in the 24 worlds of a normal run, which stay well below that (without the minute rule: 12.6, 12.0, 14.3 %) */
+const CASES: [string, Fault[], number, number][] = [["no faults", [], 0.135, 0.11], ["pauses", ["pause"], 0.135, 0.11], ["pauses, gaps and slow reads", ["pause", "gap", "slow"], 0.17, 0.12], ["pauses, restarts, gaps and slow reads", ["pause", "restart", "gap", "slow"], 0.215, 0.12]];
+for (const [name, faults, readme, here] of CASES) { const most = process.env.WORLDS ? readme : here; test(`random order, ${name}: no 60 s window moves by more than ${pct(most)}`, async () => {
   let minute = 0, write = 0, pauses = 0, moved = 0, worst = 0, back = 0;
   for (let i = FROM; i < FROM + WORLDS; i++) { const w = await world(i, faults); if (w.minute > minute) { minute = w.minute; worst = i; } write = Math.max(write, w.write); pauses += w.pauses; moved += w.moved; back += w.back; }
   const what = `worst minute ${pct(minute)} (world ${worst}), worst write ${pct(write)}, ${pauses} pauses, published again after ${back}, ${moved} moves in ${WORLDS} worlds`; if (process.env.WORLDS) console.log(`${name}: ${what}`);
   assert.ok(minute <= most, what); assert.ok(write <= 0.07, what);
   assert.ok(moved > WORLDS * 10 && (!faults.includes("pause") || (pauses >= WORLDS && back > pauses / 4)), what);
-});
+}); }
