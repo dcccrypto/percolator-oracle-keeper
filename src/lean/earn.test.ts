@@ -5,7 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import bs58 from "bs58";
 import { TICKET_SIZE, TRANCHE_CFG_SIZE, deriveTranchePda, parseCfg, parseTicket } from "./vendor/companions/earn-tranche.ts";
@@ -77,6 +77,8 @@ class Chain {
       for (const k of ix.keys) { const c = this.refuse.get(k.pubkey.toBase58()); if (c !== undefined) return fail(c); }
       const keys = ix.keys.map((k) => k.pubkey);
       if (ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)) { if (!this.get(keys[1])?.owner.equals(TOKEN_PROGRAM_ID)) this.token(keys[1], keys[2], 0n, keys[3]); continue; }
+      if (ix.programId.equals(SystemProgram.programId)) { if (this.get(keys[1])) return fail(0); this.set(keys[1], TOKEN_PROGRAM_ID, Buffer.alloc(165)); continue; } // createAccount
+      if (ix.programId.equals(TOKEN_PROGRAM_ID)) { assert.equal(ix.data[0], 18); this.token(keys[0], new PublicKey(ix.data.subarray(1, 33)), 0n, keys[1]); continue; } // initializeAccount3
       if (!ix.programId.equals(PROGRAM)) continue; // compute budget
       const op = ix.data[0], cfg = keys[0], c = this.get(cfg)!.data;
       const ext = () => r64(c, O.extActive);
@@ -95,6 +97,7 @@ class Chain {
       } else if (op === 7) {
         if (!record(keys[3])) return fail(1019);
       } else if (op === 11) {
+        const b = this.get(keys[4]); if (!b || !new PublicKey(b.data.subarray(32, 64)).equals(parseTicket(this.get(keys[1])!.data)!.owner)) return fail(1013);
         const d = this.get(keys[1])!.data; d[5] = 1; this.patch(keys[1], 120, 0n);
       } else if (op === 9) {
         const [, ticket, wallet, dest, cash] = keys;
@@ -102,6 +105,7 @@ class Chain {
         const tk = parseTicket(t.data)!;
         if (!tk.owner.equals(wallet)) return fail(1011);
         const to = this.get(dest); if (!to || !new PublicKey(to.data.subarray(32, 64)).equals(tk.owner)) return fail(1013);
+        if (to.data[108] !== 1) return fail(17); // frozen: the token program refuses the transfer
         if (ext() === 0n) return fail(1113);
         settleFinal(cash);
         if (ext() !== 2n) return fail(1112);
@@ -139,6 +143,7 @@ class Chain {
     simulateTransaction: async (tx: Transaction) => { this.calls.push("simulateTransaction"); this.sims.push(tx); return { value: { err: this.dry(() => this.run(tx.instructions)), logs: [] } }; },
     sendRawTransaction: async (raw: Buffer) => { this.calls.push("sendRawTransaction"); const tx = Transaction.from(raw); this.sent.push(tx); assert.equal(this.run(tx.instructions), null, "a sent transaction must succeed"); return "sig"; },
     getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] }),
+    getMinimumBalanceForRentExemption: async (n: number) => { this.calls.push("getMinimumBalanceForRentExemption"); assert.equal(n, 165); return 2_039_280; },
     getEpochInfo: async () => ({ blockHeight: 1, absoluteSlot: 1 }),
   };
 }
@@ -347,6 +352,57 @@ test("earn: lamports sent to the owner's token account address do not stop the c
   await k.safeTick();
   assert.deepEqual(sentOps(ch), ["7", "ata+9"]);
   assert.equal(ch.bal(tickets[0].dest), 7n);
+});
+
+/** the token accounts of `owner` with money, largest last */
+const paidTo = (ch: Chain, owner: PublicKey, mint = MINT) => [...ch.accounts].filter(([, a]) => a.owner.equals(TOKEN_PROGRAM_ID) && a.data.subarray(0, 32).equals(mint.toBuffer()) && a.data.subarray(32, 64).equals(owner.toBuffer())).map(([k]) => ({ k, amount: ch.bal(new PublicKey(k)) }));
+
+test("earn: an owner who gave their token account away, or whose account is frozen, is paid into a new account they own; the batch closes", async () => {
+  for (const how of ["given", "frozen"] as const) {
+    const ch = new Chain(), thief = key();
+    const { t, tickets: [bad, ok] } = settled(ch, [7n, 5n], [], 12n);
+    if (how === "given") ch.token(bad.dest, thief, 0n); else ch.get(bad.dest)!.data[108] = 2;
+    const { k } = keeper(ch);
+    await k.safeTick();
+    assert.deepEqual(paidTo(ch, bad.owner).filter((x) => x.amount > 0n).map((x) => x.amount), [7n], how);
+    assert.equal(ch.bal(bad.dest), 0n, "nothing for the account that is not usable");
+    assert.equal(ch.bal(ok.dest), 5n);
+    assert.equal(ch.cfg(t).extActive, 0n, "every ticket is paid: the next batch can launch");
+    assert.equal(k.stats.failed, 0); assert.equal(k.stats.atasCreated, 1);
+    await k.safeTick();
+    assert.deepEqual(k.health(), { code: 0, reasons: [] });
+  }
+});
+
+test("earn: a junior owner who gave both accounts away gets the shares and the money in two new accounts", async () => {
+  const ch = new Chain(), thief = key();
+  const t = ch.tranche({ extActive: 2n, owed: 10n, cash: 10n });
+  ch.patch(t.cfg, O.grpJRemSh, 1_000n); ch.patch(t.cfg, O.grpJFill, 400n);
+  const a = ch.ticket(t, { claim: 10n, cls: 1 }), jAta = getAssociatedTokenAddressSync(t.juniorMint, a.owner, true);
+  ch.token(a.dest, thief, 0n); ch.token(jAta, thief, 0n, t.juniorMint);
+  const { k } = keeper(ch);
+  await k.safeTick();
+  assert.deepEqual(paidTo(ch, a.owner).map((x) => x.amount), [10n]);
+  assert.equal(paidTo(ch, a.owner, t.juniorMint).length, 1);
+  assert.equal(ch.sent[0].signatures.length, 3);
+  assert.equal(k.stats.failed, 0);
+});
+
+test("earn: two tickets of an owner with an unusable account: each is paid, and new accounts count against the cap per tick", async () => {
+  const ch = new Chain(), owner = key();
+  const t = ch.tranche({ extActive: 2n, owed: 6n, cash: 6n });
+  for (const n of [1n, 2n, 3n]) ch.ticket(t, { claim: n, ticketNo: n, owner });
+  ch.token(getAssociatedTokenAddressSync(MINT, owner, true), key(), 0n);
+  const { k } = keeper(ch, { maxAtaPerTick: 2 });
+  await k.safeTick();
+  assert.equal(ch.sent.length, 2);
+  await k.safeTick();
+  assert.deepEqual(paidTo(ch, owner).map((x) => x.amount).sort(), [1n, 2n, 3n]);
+  const poor = new Chain(), { tickets: [x] } = settled(poor, [7n], [], 7n);
+  poor.token(x.dest, key(), 0n);
+  const { k: k2 } = keeper(poor, { spendOk: () => false });
+  await k2.safeTick();
+  assert.deepEqual(paidTo(poor, x.owner), [], "no rent with a critical payer balance");
 });
 
 test("earn: with a critical payer balance no token account is created", async () => {

@@ -8,6 +8,7 @@
  *   CloseBatch (op 7)    only to reconcile when nothing was swept (all the money already in `cashTok`): on a settled batch it records the settle and returns
  *   ClaimSettled (op 9)  every launched open ticket, to the owner's associated token account (created idempotently, capped per tick), never with the
  *                        owner's early-claim minimum: the program says when a stranger may (1112 until then);
+ *                        an owner whose associated account cannot take money (given to somebody else, frozen) is paid into a new account they own;
  *                        Materialize (op 11) first for a junior ticket of a partially launched group
  * Crumbs (together under 1/10,000 of what is owed) stay where they are. Claims are HELD while another stray account could not be swept and `cashTok` is short of what the vault owed: the keeper never pays users less than it could.
  * Every transaction is simulated before it is sent; all of them are idempotent on chain (a second copy fails or moves nothing).
@@ -15,8 +16,8 @@
  * Off unless LEAN_EARN=1. Low priority: one request at a time, a pause between sends, a long poll.
  *   LEAN_EARN_POLL_MS (30000)  LEAN_EARN_DISCOVER_MS (600000)  LEAN_EARN_MAX_ATA_PER_TICK (4)  LEAN_EARN_MAX_SENDS_PER_TICK (12)  LEAN_EARN_SEND_GAP_MS (1500)
  */
-import { Connection, Keypair, PublicKey, type AccountInfo, type TransactionInstruction } from "@solana/web3.js";
-import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { Connection, Keypair, PublicKey, SystemProgram, type AccountInfo, type TransactionInstruction } from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, createInitializeAccount3Instruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { errText } from "./vendor/percolator-cli/lean/index.js";
 import { PV_RECEIPT_SIZE, parsePvReceipt } from "./vendor/percolator-cli/lean/percolator-vault.js";
 import {
@@ -50,6 +51,8 @@ type Sent = { state: "sent" | "dry" | "capped" } | { state: "refused"; err: stri
 
 const chunks = <T>(a: readonly T[], n: number): T[][] => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, (i + 1) * n));
 const u64 = (b: Buffer, o: number) => b.readBigUInt64LE(o);
+/** a token account of `owner` that can receive `mint` */
+const usable = (d: Buffer, mint: PublicKey, owner: PublicKey) => d.length === 165 && mint.equals(new PublicKey(d.subarray(0, 32))) && owner.equals(new PublicKey(d.subarray(32, 64))) && d[108] === 1;
 
 export class EarnKeeper {
   readonly stats: EarnStats = { ticks: 0, tickErrors: 0, consecutiveErrors: 0, settled: 0, reconciles: 0, sweeps: 0, claims: 0, atasCreated: 0, failed: 0, lastOkMs: null };
@@ -64,6 +67,7 @@ export class EarnKeeper {
   private nonce = 0;
   private sendsLeft = 0;
   private atasLeft = 0;
+  private tokRent: number | null = null;
   private sentThisTick = 0;
   /** the EarnTranche program served */
   readonly program: PublicKey;
@@ -96,7 +100,7 @@ export class EarnKeeper {
   private clear(cfg: PublicKey, ...what: string[]): void { for (const w of what) this.alarms.delete(`${cfg.toBase58()}:${w}`); }
 
   /** simulate, then (live) sign and send; counts against the per-tick caps. Never throws: a failed transaction must not stop the others. */
-  private async send(label: string, ixs: TransactionInstruction[], atas = 0): Promise<Sent> {
+  private async send(label: string, ixs: TransactionInstruction[], atas = 0, signers: Keypair[] = []): Promise<Sent> {
     if (this.sendsLeft <= 0) return { state: "capped" };
     const cu = (this.o.cuLimit ?? 600_000) - (this.nonce = (this.nonce + 1) % 1000);
     try {
@@ -105,7 +109,7 @@ export class EarnKeeper {
       this.sendsLeft--; this.atasLeft -= atas; // before the send: an unconfirmed one may still land and spend
       if (!this.o.live) { this.log(`DRY would earn ${label} (simulation OK)`); return { state: "dry" }; }
       if (this.sentThisTick++ > 0) await new Promise<void>((r) => setTimeout(r, this.o.sendGapMs ?? 1_500));
-      const sig = await sendIxs(this.o.conn, this.o.payer, ixs, cu);
+      const sig = await sendIxs(this.o.conn, this.o.payer, ixs, cu, signers);
       this.log(`EARN ${label} | ${sig}`);
       return { state: "sent" };
     } catch (e) { return { state: "refused", err: errLabel(e).slice(0, 200) }; }
@@ -175,21 +179,35 @@ export class EarnKeeper {
       // a partially launched junior ticket: the rest of its escrow is minted back by Materialize before the claim
       back: t.cls === Class.junior && t.state === 0 && c.grpJFill < c.grpJ.sh ? getAssociatedTokenAddressSync(c.juniorMint, t.owner, true) : null,
     }));
-    const have = new Set<string>();
-    for (const part of chunks(plan.flatMap((p) => (p.back ? [p.dest, p.back] : [p.dest])), 100))
-      // only a token account counts: anybody can send lamports to the address first, and the idempotent create still works then
-      (await this.o.conn.getMultipleAccountsInfo(part, "confirmed")).forEach((a, i) => { if (a?.owner.equals(TOKEN_PROGRAM_ID)) have.add(part[i].toBase58()); });
+    // the accounts to pay into. have: usable as it is; blocked: a token account that is not its owner's any more, or frozen (whoever owns it can do that, and it
+    // must not leave the batch unpaid: the next batch cannot launch before every ticket is). Only a token account counts: anybody can send lamports to the
+    // address first, and the idempotent create still works then.
+    const have = new Set<string>(), blocked = new Set<string>();
+    for (const part of chunks(plan.flatMap((p) => [{ a: p.dest, mint: c.quoteMint, o: p.t.owner }, ...(p.back ? [{ a: p.back, mint: c.juniorMint, o: p.t.owner }] : [])]), 100))
+      (await this.o.conn.getMultipleAccountsInfo(part.map((x) => x.a), "confirmed")).forEach((a, i) => {
+        if (a?.owner.equals(TOKEN_PROGRAM_ID)) (usable(Buffer.from(a.data), part[i].mint, part[i].o) ? have : blocked).add(part[i].a.toBase58());
+      });
+    if (blocked.size) this.tokRent ??= await this.o.conn.getMinimumBalanceForRentExemption(165);
     let bad = 0, deferred = 0, broke = 0;
     for (const p of plan) {
       const create = [[p.dest, c.quoteMint] as const, ...(p.back ? [[p.back, c.juniorMint] as const] : [])].filter(([a]) => !have.has(a.toBase58()));
       if (create.length && this.o.spendOk && !this.o.spendOk()) { broke++; continue; }
       if (create.length > this.atasLeft) { deferred++; continue; }
+      const signers: Keypair[] = [], made: TransactionInstruction[] = [];
+      const [dest, back] = [[p.dest, c.quoteMint] as const, [p.back, c.juniorMint] as const].map(([a, mint]) => {
+        if (!a || have.has(a.toBase58())) return a;
+        if (!blocked.has(a.toBase58())) { made.push(createAssociatedTokenAccountIdempotentInstruction(this.o.payer.publicKey, a, p.t.owner, mint)); return a; }
+        const k = Keypair.generate(); signers.push(k);
+        made.push(SystemProgram.createAccount({ fromPubkey: this.o.payer.publicKey, newAccountPubkey: k.publicKey, lamports: this.tokRent!, space: 165, programId: TOKEN_PROGRAM_ID }),
+          createInitializeAccount3Instruction(k.publicKey, mint, p.t.owner));
+        return k.publicKey;
+      });
       const ixs = [
-        ...create.map(([a, mint]) => createAssociatedTokenAccountIdempotentInstruction(this.o.payer.publicKey, a, p.t.owner, mint)),
-        ...(p.back ? [materialize(this.o.program, { cfg, ticket: p.key, ownerWallet: p.t.owner, back: { juniorMint: c.juniorMint, ownerShareTok: p.back, pda } })] : []),
-        claimSettled(this.o.program, { cfg, ticket: p.key, ownerWallet: p.t.owner, destTok: p.dest, cashTok: c.cashTok, pda, quoteMint: c.quoteMint }),
+        ...made,
+        ...(back ? [materialize(this.o.program, { cfg, ticket: p.key, ownerWallet: p.t.owner, back: { juniorMint: c.juniorMint, ownerShareTok: back, pda } })] : []),
+        claimSettled(this.o.program, { cfg, ticket: p.key, ownerWallet: p.t.owner, destTok: dest!, cashTok: c.cashTok, pda, quoteMint: c.quoteMint }),
       ];
-      const r = await this.send(`claim ticket ${p.key.toBase58()} for ${p.t.owner.toBase58()} (tranche ${cfg.toBase58()})`, ixs, create.length);
+      const r = await this.send(`claim ticket ${p.key.toBase58()} for ${p.t.owner.toBase58()} (tranche ${cfg.toBase58()})`, ixs, create.length, signers);
       if (r.state === "capped") break;
       if (r.state === "refused") {
         // not final yet: that holds for every ticket of the batch
@@ -198,7 +216,7 @@ export class EarnKeeper {
         this.log(`WARNING earn ${cfg.toBase58()}: claim of ${p.key.toBase58()} failed: ${r.err.slice(0, 160)}`);
         continue;
       }
-      if (r.state === "sent") { this.stats.claims++; this.stats.atasCreated += create.length; for (const [a] of create) have.add(a.toBase58()); }
+      if (r.state === "sent") { this.stats.claims++; this.stats.atasCreated += create.length; for (const [a] of create) if (!blocked.has(a.toBase58())) have.add(a.toBase58()); }
     }
     this.clear(cfg, "waiting", "claim", "ata", "payer");
     if (bad) this.alarm(cfg, "claim", `${bad} claim(s) fail (see WARNING lines)`);
