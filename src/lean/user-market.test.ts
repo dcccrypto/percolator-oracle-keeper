@@ -242,6 +242,7 @@ test("keeper role user: cranks and liquidates user markets, reloads them in plac
   const m = manifestOf([], [userRow("user-a")]), cfg = loadLeanConfig(m, env);
   assert.deepEqual(LeanKeeper.liquidatorTargets(cfg).map((t) => t.symbol), ["user-a"]);
   const keeper = new LeanKeeper({ cfg, conn: {} as never, payer: Keypair.generate(), live: false, log: () => {} });
+  for (const rules of ["leg-v1", "portfolio-v1"]) assert.equal((new LeanKeeper({ cfg: loadLeanConfig({ ...m, coreRules: rules }, env), conn: {} as never, payer: Keypair.generate(), live: false, log: () => {} }).liquidator as any).rules, rules, "the manifest's coreRules reaches the liquidator");
   assert.ok(keeper.adapter); assert.deepEqual([keeper.relay, keeper.rc], [null, null]); assert.equal((keeper.liquidator as any).o.userMarkets, true);
   const next = loadLeanConfig({ ...m, userMarkets: { ...(m as any).userMarkets, markets: [userRow("user-b")] } }, env);
   const r = keeper.reload(next);

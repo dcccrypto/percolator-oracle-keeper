@@ -98,3 +98,14 @@ test("B4: a second, un-activated record for the same market (held by a stranger)
     assert.deepEqual(served(run), [a.market.toBase58()], so);
   } finally { await srv.close(); }
 });
+
+test("a full pass hands the stack manifest's coreRules on to the keepers; without the key none is written", { timeout: 60_000 }, async () => {
+  for (const rules of ["portfolio-v1", undefined]) {
+    const ids = newIds(), chain = new FakeChain(ids), srv = await rpc(chain), dir = tmp(), run = path.join(dir, "run"); chain.launch({ verified: 2 });
+    const f = manifestFile(chain, dir); if (rules) fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, "utf8")), coreRules: rules }));
+    const child = spawn(process.execPath, ["--import", "tsx/esm", "scripts/lean-discover.ts", "--stack", f, "--out", run], { cwd: ROOT, env: ENV(srv.url), stdio: ["ignore", "pipe", "pipe"] });
+    let so = ""; child.stdout!.on("data", (x) => (so += x)); child.stderr!.on("data", (x) => (so += x));
+    const status = await new Promise<number | null>((res) => child.on("exit", (code) => res(code))); await srv.close(); assert.equal(status, 0, so);
+    const got = JSON.parse(fs.readFileSync(path.join(run, "manifest.json"), "utf8")); assert.equal(got.coreRules, rules); assert.equal("coreRules" in got, rules !== undefined);
+  }
+});

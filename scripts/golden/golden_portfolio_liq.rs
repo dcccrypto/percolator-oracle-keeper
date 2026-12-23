@@ -310,3 +310,27 @@ fn golden_portfolio_fuzz() {
     }
     let [a, b] = rec; write(a, "GOLDEN_OUT"); write(b, "GOLDEN_OUT2");
 }
+
+/// RefreshLeg on a CLOSED leg pays its pending gain once the market holds enough for all recorded gains (settle-path.ts relies on it): not before, and not in part.
+#[test]
+fn golden_closed_leg_refresh() {
+    let mut e = env(); let mb = mk(&mut e, None); let me = mk(&mut e, None); let lp = rich(&mut e);
+    let v = thin(&mut e, 25 * USD); let (w, l) = (rich(&mut e), rich(&mut e));
+    e.trade(mb, &v, &lp, 0, 2 * USD); e.trade(me, &lp, &v, 0, 2 * USD); e.trade(me, &l, &w, 0, 100 * USD);
+    e.update_oracle(me, 91 * USD, 0, 0); e.touch_oracle(mb); e.touch_oracle(me);
+    e.refresh(me, &w); e.refresh(me, &v); e.refresh(mb, &v);
+    e.trade(me, &v, &w, 4, 2 * USD);
+    e.touch_oracle(me); e.touch_oracle(mb);
+    let row = |e: &BoringEnv| { let d = data(e, &v.pfl); let i = (0..8usize).map(|i| 144 + i * 104).find(|&b| d[b..b + 1] != [0] && d[b + 16..b + 48] == me.to_bytes()); (i.map(|b| (d[b + 1], at(&d, b + 64))), (0..18usize).map(|k| at(&d, k * 8)).collect::<Vec<_>>()) };
+    let (id, dex) = (e.prog_id, e.dex); let a = row(&e);
+    let r1 = send(&mut e, ix_refresh_leg_flag(id, dex, me, v.pfl, 0), &[]); let b = row(&e);
+    let r2 = send(&mut e, ix_refresh_leg_flag(id, dex, me, l.pfl, 0), &[]); let c = row(&e);
+    let r3 = send(&mut e, ix_refresh_leg_flag(id, dex, me, v.pfl, 0), &[]); let h = row(&e);
+    let r4 = send(&mut e, ix_refresh_leg_flag(id, dex, me, lp.pfl, 0), &[]);
+    let r5 = send(&mut e, ix_refresh_leg_flag(id, dex, me, v.pfl, 0), &[]); let d = row(&e);
+    eprintln!("closed leg before {a:?}\nrefresh with both losers unsettled {r1:?} {b:?}\nthe big loser settled {r2:?} {c:?}\nrefresh: 900 of 918 is there {r3:?} {h:?}\nthe other loser settled {r4:?}\nrefresh: 918 of 918 is there {r5:?} {d:?}");
+    assert_eq!(a.0.map(|x| x.0), Some(0), "the leg is closed"); assert!(a.0.unwrap().1 > 0, "with a pending gain");
+    assert!(r1.is_ok() && r2.is_ok() && r3.is_ok() && r4.is_ok() && r5.is_ok()); assert_eq!(c.0, b.0, "settling the loser alone does not pay it"); assert_eq!(h, c, "nothing is paid while the market holds less than all gains");
+    assert!(d.0.map_or(0, |x| x.1) < c.0.unwrap().1, "the refresh of the closed leg pays the gain");
+    assert!(d.1.iter().zip(&c.1).any(|(x, y)| x > y), "into the header");
+}

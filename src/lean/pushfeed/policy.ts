@@ -7,6 +7,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { PublicKey } from "@solana/web3.js";
 import { policyTagOf } from "./client.ts";
+import { DEX_CODES, FLAGS } from "./user-policy.ts";
 
 /** JCS (RFC 8785) for JSON values made of objects, arrays, strings, finite numbers, booleans and null. Keys sorted by UTF-16 code units; no whitespace. */
 export function jcs(v: unknown): string {
@@ -28,7 +29,9 @@ export function jcs(v: unknown): string {
 export const policyHashOf = (policy: unknown): Buffer => createHash("sha256").update(Buffer.from(jcs(policy), "utf8")).digest();
 export { policyTagOf };
 
-export interface PoolLeg { dex: "raydium-cpmm" | "orca-whirlpool"; pool: string; baseMint: string; quoteMint: string; baseDecimals: number; quoteDecimals: number }
+export type DexName = (typeof DEX_CODES)[keyof typeof DEX_CODES];
+export const DEX_NAMES: readonly DexName[] = Object.values(DEX_CODES);
+export interface PoolLeg { dex: DexName; pool: string; baseMint: string; quoteMint: string; baseDecimals: number; quoteDecimals: number }
 export type SourceSpec =
   | { kind: "pyth-hermes"; feedId: string; maxAgeSec: number }
   | { kind: "jupiter-v3"; mint: string; maxAgeSec: number }
@@ -38,6 +41,10 @@ export type SourceSpec =
 export interface Policy {
   market: string; feed: string; class: "major" | "longtail"; unitExp: number; sources: SourceSpec[];
   maxSpreadBps: number; minSources: number; moveBps: number; heartbeatSec: number;
+  /** a user-token feed (user-policy.ts): its pool sources are under the liquidity floor */
+  token?: { mint: string; symbol: string; tier: "standard" | "thin"; flags: string[] };
+  /** the feed's own time limit: never post further than this from the on-chain price, per minute since it was published (value.ts limitMove) */
+  maxMovePerMinBps?: number;
 }
 export interface LoadedPolicy { policy: Policy; hash: Buffer; hashHex: string; tag: number; file: string }
 
@@ -61,15 +68,28 @@ function validateLeg(l: unknown, what: string, extra: string[]): void {
   if (!isObj(l)) throw new Error(`${what} must be an object`);
   const base = ["dex", "pool", "baseMint", "quoteMint", "baseDecimals", "quoteDecimals"];
   exact(l, [...base, ...extra.filter((k) => l[k] !== undefined)], what);
-  if (l.dex !== "raydium-cpmm" && l.dex !== "orca-whirlpool") throw new Error(`${what}.dex must be raydium-cpmm or orca-whirlpool`);
+  if (!(DEX_NAMES as readonly unknown[]).includes(l.dex)) throw new Error(`${what}.dex must be one of ${DEX_NAMES.join(", ")}`);
   pub(l.pool, `${what}.pool`); pub(l.baseMint, `${what}.baseMint`); pub(l.quoteMint, `${what}.quoteMint`);
   num(l.baseDecimals, `${what}.baseDecimals`, 0, 18, true); num(l.quoteDecimals, `${what}.quoteDecimals`, 0, 18, true);
+}
+
+function validateToken(t: unknown, sources: SourceSpec[]): void {
+  if (!isObj(t)) throw new Error("policy.token must be an object");
+  exact(t, ["mint", "symbol", "tier", "flags"], "policy.token");
+  pub(t.mint, "policy.token.mint");
+  if (typeof t.symbol !== "string" || !/^[A-Za-z0-9]{1,12}$/.test(t.symbol)) throw new Error("policy.token.symbol must match [A-Za-z0-9]{1,12}");
+  if (t.tier !== "standard" && t.tier !== "thin") throw new Error('policy.token.tier must be "standard" or "thin"');
+  const f = t.flags;
+  if (!Array.isArray(f) || f.some((x) => !(FLAGS as readonly unknown[]).includes(x)) || [...new Set(f)].sort().join() !== f.join()) throw new Error("policy.token.flags must be known flags, sorted, no repeats");
+  // the label must be about what is priced
+  if (sources.some((s) => (s.kind === "pool" && s.baseMint !== t.mint) || (s.kind === "jupiter-v3" && s.mint !== t.mint))) throw new Error("policy.token.mint differs from a source's mint");
 }
 
 /** Throws with a precise message on any shape problem (the pusher refuses to start on a bad policy file). */
 export function validatePolicy(p: unknown): Policy {
   if (!isObj(p)) throw new Error("policy must be an object");
-  exact(p, KEYS, "policy");
+  exact(p, [...KEYS, ...["token", "maxMovePerMinBps"].filter((k) => p[k] !== undefined)], "policy");
+  if (p.maxMovePerMinBps !== undefined) num(p.maxMovePerMinBps, "policy.maxMovePerMinBps", 1, 10_000, true);
   if (typeof p.market !== "string" || !/^[A-Za-z0-9._-]{1,32}$/.test(p.market)) throw new Error("policy.market must match [A-Za-z0-9._-]{1,32}");
   pub(p.feed, "policy.feed");
   if (p.class !== "major" && p.class !== "longtail") throw new Error('policy.class must be "major" or "longtail"');
@@ -100,6 +120,7 @@ export function validatePolicy(p: unknown): Policy {
     if (ids.has(id)) throw new Error(`${w} duplicates another source of the same market (${id})`);
     ids.add(id);
   }
+  if (p.token !== undefined) validateToken(p.token, p.sources as unknown as SourceSpec[]);
   return p as unknown as Policy;
 }
 
@@ -121,9 +142,9 @@ export function loadPolicy(raw: unknown, file = "<memory>"): LoadedPolicy {
 }
 
 /** Load every `*.json` in `dir` (the allowlist: a policy file not in the dir is never served). Duplicate markets / feeds / hashes are refused. */
-export function loadPolicyDir(dir: string): LoadedPolicy[] {
+export function loadPolicyDir(dir: string, o: { allowEmpty?: boolean } = {}): LoadedPolicy[] {
   const files = fs.readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
-  if (!files.length) throw new Error(`no policy files (*.json) in ${dir}`);
+  if (!files.length && !o.allowEmpty) throw new Error(`no policy files (*.json) in ${dir}`);
   const out: LoadedPolicy[] = [];
   for (const f of files) {
     const file = path.join(dir, f);

@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { PublicKey, type AccountInfo } from "@solana/web3.js";
 import type { PoolLeg, Policy } from "./policy.ts";
 import { SourceHub, DEFAULT_MIN_INTERVAL_MS } from "./sources/index.ts";
-import { cpmmSpot, decodeCpmm, decodeTokenAccount, decodeWhirlpool, PoolReader, whirlpoolSpot, CPMM_PROGRAM, WHIRLPOOL_PROGRAM, type PoolConn } from "./sources/pool.ts";
+import { cpmmSpot, decodeCpmm, decodeTokenAccount, decodeWhirlpool, budgetedPoolReader, holdMsFor, PoolReader, whirlpoolSpot, CPMM_PROGRAM, WHIRLPOOL_PROGRAM, type PoolConn } from "./sources/pool.ts";
 import { pythHermes } from "./sources/pyth-hermes.ts";
 import { jupiterV3 } from "./sources/jupiter.ts";
 import { coingecko } from "./sources/coingecko.ts";
@@ -105,6 +105,29 @@ test("TWAP weights by time held and ignores samples older than the window (unit 
   // 20 s later the spike is out of the window
   t = 40_000; price = 100; await r.sample([solUsdc]); t = 50_000; await r.sample([solUsdc]);
   const later = r.twap(solUsdc, 20); assert.ok(!(later instanceof Error)); assert.ok(Math.abs(later.price / 100 - 1) < 1e-6);
+});
+
+test("TWAP after a hole in the reads: the price from before it does not fill the window, however recent the new read is", async () => {
+  let t = 0, price = 1_000;
+  const conn: PoolConn = { async getMultipleAccountsInfo(keys) { return keys.map(() => { const d = Buffer.from(buf("orca_sol_usdc"));
+    const s = BigInt(Math.round(Math.sqrt(price / 1e3) * 2 ** 64)); d.writeBigUInt64LE(s & ((1n << 64n) - 1n), 65); d.writeBigUInt64LE(s >> 64n, 73); return { data: d, owner: new PublicKey(WHIRLPOOL_PROGRAM), lamports: 1, executable: false }; }); } };
+  const r = budgetedPoolReader(conn, 1, () => t, holdMsFor({ userFeeds: {}, tickMs: 10_500 })), read = async (ms: number, p: number) => { t = ms; price = p; await r.sample([solUsdc]); return r.twap(solUsdc, 20); };
+  for (let s = 0; s <= 20_000; s += 5_000) await read(s, 1_000);
+  const woken = 3_600_000;
+  assert.match(String(await read(woken, 2_000)), /window 0\.0s of 20s/);
+  assert.match(String(await read(woken + 5_000, 2_000)), /window 5\.0s of 20s/);
+  const ok = await read(woken + 10_000, 2_000); assert.ok(!(ok instanceof Error)); assert.ok(Math.abs(ok.price / 2_000 - 1) < 1e-6, "only what was read since");
+  // a round now and then (up to 30 s apart at a window of 20) still gives a price
+  assert.ok(!((await read(woken + 40_000, 2_000)) instanceof Error)); assert.ok((await read(woken + 71_000, 2_000)) instanceof Error);
+});
+
+test("TWAP on a 30 s grid: every tick has a price although the window is 20 s, with user feeds (one late tick) and without (as it always was)", async () => {
+  for (const userFeeds of [undefined, {}]) {
+    let t = 0, n = 0; const r = budgetedPoolReader(fixtureConn({ n: 0, keys: [] }), 1, () => t, holdMsFor({ userFeeds, tickMs: 30_000 }));
+    for (let i = 0; i < 200; i++) { t = i * 30_000 + (i * 7_919) % 500; await r.sample([solUsdc]); if (i && r.twap(solUsdc, 20) instanceof Error) n++; }
+    assert.equal(n, 0, userFeeds ? "with user feeds" : "without");
+    t += 300_000; await r.sample([solUsdc]); assert.equal(r.twap(solUsdc, 20) instanceof Error, !!userFeeds, "after a hole of five minutes");
+  }
 });
 
 const ctxWith = (fetchFn: typeof fetch, extra: Partial<SourceCtx> = {}): SourceCtx => ({
