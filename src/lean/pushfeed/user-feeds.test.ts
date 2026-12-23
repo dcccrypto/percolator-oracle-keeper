@@ -51,8 +51,8 @@ class Chain implements FeedConn {
   async getMultipleAccountsInfo(keys: PublicKey[]) { this.hit("accounts", undefined, keys.length); assert.ok(keys.length <= 100); return keys.map((k) => this.accounts.get(k.toBase58()) ?? null); }
   async getProgramAccounts(p: PublicKey, o: any) { this.hit("gpa", o); assert.equal(p.toBase58(), ADAPTER.toBase58()); return this.adapters; }
   /** an adapter for `feed` and its Core market */
-  market(feed: string, over: { status?: number; oracleAuth?: PublicKey; owner?: PublicKey; core?: PublicKey } = {}) {
-    const adapter = Keypair.generate().publicKey, market = Keypair.generate().publicKey, a = Buffer.alloc(ADAPTER_CFG_SIZE), m = Buffer.alloc(MARKET_SIZE);
+  market(feed: string, over: { status?: number; oracleAuth?: PublicKey; owner?: PublicKey; core?: PublicKey; at?: PublicKey } = {}) {
+    const adapter = Keypair.generate().publicKey, market = over.at ?? Keypair.generate().publicKey, a = Buffer.alloc(ADAPTER_CFG_SIZE), m = Buffer.alloc(MARKET_SIZE);
     a.writeUInt32LE(MAGIC.ADAPTER, 0); (over.core ?? CORE).toBuffer().copy(a, AdapterOff.percProg); market.toBuffer().copy(a, AdapterOff.market); new PublicKey(feed).toBuffer().copy(a, AdapterOff.feedAccount);
     m.writeUInt32LE(MAGIC.MARKET, 0); m[MktOff.status] = over.status ?? 0; (over.oracleAuth ?? deriveOracleAuth(ADAPTER, adapter)[0]).toBuffer().copy(m, MktOff.oracleAuth);
     this.adapters.push({ pubkey: adapter, account: { data: a } });
@@ -264,4 +264,15 @@ test("junk that pushes a real feed out of the waiting list does not lose it: the
   for (let i = 0; i < PENDING_MAX + 200; i++) chain.send(memoText(ev()));
   for (let i = 0; i < 10; i++) { clock.sec += 5; await uf.poll(); }
   assert.ok(chain.calls.filter((c) => c.method === "sigs" && !c.o.until).length === 0, "at most one walk from the start per REWALK_SEC");
+});
+
+test("after a restart a used feed stays awake while its live market waits behind more strangers' markets than one check reads", async () => {
+  const { chain, uf, clock, make } = setup(), e = chain.create(ev(), T0 - 2 * AWAKE_SEC);
+  // markets are read in key order: the live one sorts last
+  const ks = Array.from({ length: MARKETS_PER_CHECK + 1 }, () => Keypair.generate().publicKey).sort((a, b) => (a.toBase58() < b.toBase58() ? -1 : 1));
+  chain.market(e.f, { at: ks.at(-1)! }); await uf.poll(); assert.deepEqual(feeds(uf), [e.f]);
+  for (const at of ks.slice(0, -1)) chain.market(e.f, { at, status: 1 });
+  const again = make(); clock.sec += MARKET_CHECK_MS / 1000; await again.poll();
+  assert.deepEqual(feeds(again), [e.f], "not read is not the same as not used"); assert.equal(again.noMarket(e.f), false);
+  clock.sec += MARKET_CHECK_MS / 1000; await again.poll(); assert.deepEqual(feeds(again), [e.f]);
 });

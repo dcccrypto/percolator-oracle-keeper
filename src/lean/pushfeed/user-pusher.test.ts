@@ -219,6 +219,7 @@ test("move limit: never more than the limit from any price of the last minute, h
   assert.equal(limitMove(1n, feed(108_000n, 1_010n), 1_100n, 1_000, seen), 101_520n); // down: pro rata is the tighter one here
   assert.equal(limitMove(1n, feed(100_000n, 1_000n), 1_149n, 1_000, [{ price: 108_000n, slot: 1_100n }, { price: 100_000n, slot: 1_149n }]), 97_200n); // 10 % under the 108,000 seen in this minute
   assert.equal(limitMove(109_000n, feed(108_000n, 1_010n), 1_100n, 1_000, seen), 109_000n); // inside both: untouched
+  assert.equal(limitMove(300_000n, feed(100_000n, 1_000n), 2_500n, 1_000), 110_000n); // ten minutes without a price are worth one minute, also with no reading remembered
 });
 test("move limit: the minute covers one reading from before it, and starts over only after a price past the reset age on a feed no market reads", () => {
   const at = (seen: Seen[], price: bigint, slot: bigint, publishSlot = slot - 5n, noMarket = false) => remember(seen, { price, publishSlot }, slot, noMarket);
