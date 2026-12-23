@@ -40,7 +40,7 @@ export type Uses = Record<string, Use[]>;
 /** a transaction of which only the accounts are known */
 export const ANY_USE: readonly Use[] = ["pays", "books", "draws", "short", "frontable"];
 /** Two transactions of ours may not do these on the same market. */
-const CLASH: readonly (readonly [Use, Use])[] = [["short", "draws"], ["frontable", "pays"], ["frontable", "books"]];
+const CLASH: readonly (readonly [Use, Use])[] = [["short", "draws"], ["frontable", "pays"], ["frontable", "books"], ["frontable", "draws"]];
 interface Step { p: PflState; markets: Map<string, MktState>; uses: Uses }
 
 /**
@@ -52,6 +52,7 @@ interface Step { p: PflState; markets: Map<string, MktState>; uses: Uses }
  * Whoever is paid on it is paid in every order. That leaves the ones that pass without being paid:
  * - `short`: it books a gain that stays unpaid. The slack it leaves is below zero, so it may not meet anybody who counts on being paid (`draws`).
  * - `frontable`: it leaves a gain unpaid only because the gap is too large for the insurance. The gap is smaller before others have booked (`books`) or after others have paid in (`pays`).
+ *   One that is paid there (`draws`) does not change the gap, but the pool it is judged on is no longer known once that one is on its way (`close`), and then the gap is not either.
  */
 export class Room {
   readonly markets: Map<string, MktState>;

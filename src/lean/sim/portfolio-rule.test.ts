@@ -314,6 +314,30 @@ test("one portfolio owes on two markets and each leg could pay with the same cas
   assert.equal(w.l.stats.refreshFailed, 0); assert.ok(paid(w, h.x.key) > 0);
 });
 
+/** a bankrupt victim on A whose closed position on `m` has the gain `gain` to collect */
+const collector = (s: State, A: MktState, m: MktState, gain: bigint, entryK?: bigint) => {
+  const z = flat(1n << 50n); openLeg(s, z, A, SIDE.LONG, Q); if (entryK !== undefined) z.legs[0].entryK = entryK; z.capital = 0n; m.totalPosPnl += gain; s.p.set(z.key, z);
+  z.legs.push({ index: 1, side: SIDE.FLAT, market: m.key, marketId: m.marketId, rawBasis: 0n, entryK: 0n, posPnl: gain, cachedMm: 0n, cachedIm: 0n, lastRefreshSlot: 1n, lockedMm: 0n, bankruptMark: 0 }); return z;
+};
+for (const [land, front] of [[2, 10_000n], [5, 10_000n], [2, 0n]] as const) test(`our own collect is on its way (landing after ${land}, insurance fronts ${front} bps): a loser with a booked gain on that market is not refreshed when insurance would front it`, async () => {
+  const h = losersOf([]), { s, A, B, v } = h, G = 1_000_000_000n, X = flat(1n << 50n); openLeg(s, X, B, SIDE.LONG, 2n); const l = X.legs[0]; l.entryK = B.kLong + (B.kShort - v.legs[1].entryK); l.lastRefreshSlot = 1n; l.posPnl = G; s.p.set(X.key, X);
+  B.totalPosPnl = G; const z = collector(s, A, B, (6n * G) / 10n, v.legs[0].entryK); B.realizedPool = G + G / 10n; B.insurance = G; B.insFronted = 0n; B.maxFrontBps = front;
+  const t = taker(1_000n); s.p.set(t.key, t); const w = new World({ rev, st: s, takers: [t.key], net: { latency: () => 40, land: () => land }, ...NEW }); await w.run(15_000);
+  assert.equal(w.c.st.m.get(B.key)!.insFronted, 0n); assert.equal(w.c.st.m.get(B.key)!.insurance, G); assert.equal(w.lines.some((x) => x.includes("collects the pending gain") && x.includes(z.key.slice(0, 6))), front > 0n, "the collect is sent when it is paid");
+});
+test("user markets: a bankrupt victim's own pending gain is collected there too, before it is judged", async () => {
+  resetKeys(); const A = mkMarket(0), D = mkMarket(1, { realizedPool: 1n << 50n, totalPosPnl: 0n }), s = mkState([A, D]), G = 1n << 40n, z = collector(s, A, D, G); for (let i = 0; i < 9; i++) move(s, A.key, -100n);
+  const w = await run(s, 15_000, { rules: "portfolio-v1", keeper: { coreRules: "portfolio-v1", userMarkets: true } } as never); assert.ok(w.lines.some((x) => x.includes("collects the pending gain"))); assert.equal(w.c.st.p.get(z.key)!.legs.find((y) => y.index === 1)?.posPnl ?? 0n, 0n);
+});
+test("a refresh that insurance may front is not sent again once it counts as lost (30 slots); any other is, for as long as its blockhash lives", async () => {
+  const sends = async (front: bigint) => { // X's gain on B is unpaid because the gap is larger than what insurance has; its transaction does not land for 48 s
+    const h = losersOf([]), { s, B, v } = h, G = 1_000_000_000n, X = flat(1n << 50n); openLeg(s, X, B, SIDE.LONG, 2n); const l = X.legs[0]; l.entryK = B.kLong + (B.kShort - v.legs[1].entryK); l.lastRefreshSlot = 1n; l.posPnl = G; s.p.set(X.key, X); B.totalPosPnl = G; B.insurance = G / 10n; B.maxFrontBps = front;
+    const t = taker(1_000n); s.p.set(t.key, t); const w = new World({ rev, st: s, takers: [t.key], net: { latency: () => 40, land: () => 120 }, ...NEW }); await w.run(40_000);
+    const x = [...w.c.txs.values()].filter((r) => !r.liq && r.raw.includes(new PublicKey(X.key).toBuffer())); assert.equal(x.length, 1); return x[0].sends;
+  };
+  const a = await sends(10_000n), b = await sends(0n); assert.ok(a >= 2 && a <= 5, `${a} sends in the first 30 slots`); assert.ok(b >= 8, `${b} sends in 100 slots`);
+});
+
 test("random groups through the keeper: losers that share pools and owe on one or two markets, every read up to 6 slots behind, landing after 1 to 4 slots: insurance fronts nothing and no refresh fails on chain", async () => {
   let two = 0, settled = 0; for (let seed = 1; seed <= 60; seed++) {
     const r = rng(seed), n = 2 + Math.floor(r() * 3), h = sharedPool(n, BigInt(5 + Math.floor(r() * 10 * n))), C = mkMarket(4, { realizedPool: 0n, insurance: 0n, insFronted: 0n, maxFrontBps: 0n, totalPosPnl: 0n }), t = taker(1_000n); h.s.p.set(t.key, t); h.s.m.set(C.key, C); openLeg(h.s, h.v, C, SIDE.SHORT, Q / 100n);

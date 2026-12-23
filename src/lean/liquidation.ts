@@ -552,7 +552,9 @@ export class LeanLiquidator {
         this.log(`EXPIRED unlanded ${x.plan} | ${x.sig}: its blockhash provably expired (block height past ${x.lastValid}, signature unknown to the cluster); it may be planned again`);
       });
       for (const x of due) if (x.err) x.sentMs = t; // nothing to send again while an error may still be final: only the question is repeated
-      await Promise.all(due.filter((x) => isOpen(x) && !x.err && x.raw.length && !over(x, 0)).map((x) => this.push(x)));
+      // a refresh that counts as lost no longer keeps others from paying in (plan); if insurance could front its gain after that, it is not sent again
+      const stale = (x: Rec) => x.kind === "ref" && x.atSlot !== null && this.heard.slot - x.atSlot >= LeanLiquidator.LOST_SLOTS && (!x.uses || Object.values(x.uses).some((u) => u.includes("frontable")));
+      await Promise.all(due.filter((x) => isOpen(x) && !x.err && x.raw.length && !over(x, 0) && !stale(x)).map((x) => this.push(x)));
     }
     this.stats.inFlight = this.open().length;
     this.writeJournal();
