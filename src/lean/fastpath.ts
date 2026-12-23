@@ -25,6 +25,7 @@ import { RELAY_VERSION, parseRelayCfg } from "./vendor/companions/feedrelay.js";
 import { parseLauncherCfg, parseMarketRecord } from "./vendor/companions/launcher.js";
 import { isEligibleRecord, isServableMarket, isServedRelayCfg, recordBindsRelay, relayEntry, type FastEntry, type RelayEntry } from "./discover.ts";
 import { putJson, withDirLock } from "./runlock.ts";
+import { readUserCandidates, userFile, type UserEntry, type UserPins, type UserRecord } from "./user-market.ts";
 
 export interface FastConn {
   getMultipleAccountsInfo(keys: PublicKey[], commitment?: "confirmed"): Promise<(AccountInfo<Buffer> | null)[]>;
@@ -35,6 +36,8 @@ export interface FastStack {
   percolator: PublicKey; relayProgram: PublicKey; dex: PublicKey; launcher: PublicKey;
   /** the canonical Launcher cfgs of the stack (singletons.launcherCfg, launcherCfgDelay300) */
   cfgs: PublicKey[]; protocolOwner: string; max: number;
+  /** set in a user instance: ONLY user-token markets (oracle class 0, written to adapter.json, their own cap); absent = only relay markets (class 1) */
+  user?: { pins: UserPins; max: number };
 }
 export interface FastOpts {
   conn: FastConn; stack: FastStack; outDir: string; log?: (l: string) => void; now?: () => number;
@@ -48,6 +51,8 @@ export interface FastOpts {
   keepMs?: number;
 }
 interface State { v: 1; counts: Record<string, string>; known: string[]; pending: Record<string, { since: number; launchSlot?: string }> }
+type Admit = { entry: RelayEntry; record: string; launchSlot: bigint };
+type UserAdmit = { entry: UserEntry; record: string; launchSlot: bigint };
 export interface TickResult { admitted: string[]; scanned: boolean; pending: number; reads: number; skippedAtCap: string[] }
 
 const B58 = (k: PublicKey) => k.toBase58();
@@ -92,7 +97,7 @@ export class FastPath {
     if (behind.length && (this.dirtySince === null || t - this.lastScanMs >= this.o.rescanEveryMs)) {
       res.scanned = true; this.lastScanMs = t;
       const slot = await this.rpc(() => conn.getSlot("confirmed"));
-      const served = new Set((readJson<{ markets: RelayEntry[] }>(path.join(this.o.outDir, "relay.json"))?.markets ?? []).map((m) => m.market));
+      const served = new Set((readJson<{ markets: { market: string }[] }>(path.join(this.o.outDir, stack.user ? "adapter.json" : "relay.json"))?.markets ?? []).map((m) => m.market));
       let complete = true;
       for (const cfgK of behind) {
         let cfgComplete = true;
@@ -115,11 +120,15 @@ export class FastPath {
         this.dirtySince = null; this.log(`FASTPATH WARNING record scan stayed short of marketCount for ${Math.round(this.o.rescanForMs / 1000)} s: giving up until the next launch (the full pass decides)`);
       }
     }
-    // 3. pending: wait for Activate, then check the identity rules
-    const admit = await this.evaluatePending(t);
+    // 3. pending: wait for Activate (relay) or for the adapter (user market), then check the identity rules
+    const { relay: admit, user } = await this.evaluatePending(t);
     if (admit.length) {
       const { added, skippedAtCap } = await this.write(admit, t);
       res.admitted = added; res.skippedAtCap = skippedAtCap;
+    }
+    if (user.length) {
+      const { added, skippedAtCap } = await this.writeUser(user, t);
+      res.admitted.push(...added); res.skippedAtCap.push(...skippedAtCap);
     }
     res.pending = Object.keys(this.st.pending).length;
     this.save(); res.reads = this.reads; return res;
@@ -136,7 +145,7 @@ export class FastPath {
     if (!info.owner.equals(this.o.stack.launcher)) { this.addKnown(k); return true; }
     try {
       const r = parseMarketRecord(Buffer.from(info.data));
-      if (!this.o.stack.cfgs.some((c) => c.equals(r.cfg)) || r.oracleClass !== 1) { this.addKnown(k); return true; }
+      if (!this.o.stack.cfgs.some((c) => c.equals(r.cfg)) || r.oracleClass !== (this.o.stack.user ? 0 : 1)) { this.addKnown(k); return true; }
       // already served, or an un-activated launch older than the watch window: the full pass owns it
       const ttlSlots = BigInt(Math.ceil(this.o.pendingTtlMs / 400));
       if (served.has(B58(r.market)) || (r.verified === 0 && slot > r.launchSlot + ttlSlots)) { this.addKnown(k); return true; }
@@ -145,33 +154,35 @@ export class FastPath {
     return true;
   }
 
-  private async evaluatePending(t: number): Promise<Array<{ entry: RelayEntry; record: string; launchSlot: bigint }>> {
+  private async evaluatePending(t: number): Promise<{ relay: Admit[]; user: UserAdmit[] }> {
     const { conn, stack } = this.o;
-    for (const [k, v] of Object.entries(this.st.pending)) if (t - v.since > this.o.pendingTtlMs) { delete this.st.pending[k]; this.addKnown(k); this.log(`FASTPATH record ${k.slice(0, 8)} not activated within ${Math.round(this.o.pendingTtlMs / 60000)} min: left to the full pass`); }
+    for (const [k, v] of Object.entries(this.st.pending)) if (t - v.since > this.o.pendingTtlMs) { delete this.st.pending[k]; this.addKnown(k); this.log(`FASTPATH record ${k.slice(0, 8)} not ${stack.user ? "ready" : "activated"} within ${Math.round(this.o.pendingTtlMs / 60000)} min: left to the full pass`); }
     // newest LAUNCH first (a stranger's un-activated spam found in the same scan must not starve a fresh launch: a record's launchSlot is set by the Launcher, discovery time is not)
     const ls = (k: string) => { try { return BigInt(this.st.pending[k].launchSlot ?? "0"); } catch { return 0n; } };
     const keys = Object.keys(this.st.pending).sort((a, b) => (ls(b) > ls(a) ? 1 : ls(b) < ls(a) ? -1 : this.st.pending[b].since - this.st.pending[a].since)).slice(0, this.o.maxPending);
-    if (!keys.length) return [];
+    if (!keys.length) return { relay: [], user: [] };
     const admittedBefore = new Set(readAdmittedStrict(this.o.outDir));
     const recInfos: (AccountInfo<Buffer> | null)[] = [];
     for (const part of chunks(keys, 100)) recInfos.push(...(await this.rpc(() => conn.getMultipleAccountsInfo(part.map((k) => new PublicKey(k)), "confirmed"))));
     type Cand = { k: string; rec: ReturnType<typeof parseMarketRecord>; relayKey: PublicKey };
-    const cands: Cand[] = [];
+    const cands: Cand[] = [], users: { k: string; rec: UserRecord }[] = [];
     keys.forEach((k, i) => {
       const a = recInfos[i];
       if (!a || !a.owner.equals(stack.launcher)) return; // keep waiting
       try {
         const rec = parseMarketRecord(Buffer.from(a.data));
+        if (rec.oracleClass === 0 && stack.user) { users.push({ k, rec }); return; } // never activated on chain: the rules of lean/user-market.ts admit it
         if (!isEligibleRecord(rec.verified, B58(rec.market), admittedBefore)) return; // not activated yet
         cands.push({ k, rec, relayKey: rec.adapterCfg });
       } catch { delete this.st.pending[k]; this.addKnown(k); }
     });
-    if (!cands.length) return [];
+    const user = await this.evaluateUsers(users);
+    if (!cands.length) return { relay: [], user };
     // activated: read the relay cfg and the Core market (one batched read)
     const flat = cands.flatMap((c) => [c.relayKey, c.rec.market]);
     const infos: (AccountInfo<Buffer> | null)[] = [];
     for (const part of chunks(flat, 100)) infos.push(...(await this.rpc(() => conn.getMultipleAccountsInfo(part, "confirmed"))));
-    const out: Array<{ entry: RelayEntry; record: string; launchSlot: bigint }> = [];
+    const out: Admit[] = [];
     cands.forEach((c, i) => {
       const ra = infos[2 * i], ma = infos[2 * i + 1];
       if (!ra || !ma) return; // InitRelay / CreateMarket not visible yet: keep waiting
@@ -183,7 +194,49 @@ export class FastPath {
         out.push({ entry: relayEntry(c.rec.market, c.relayKey), record: c.k, launchSlot: c.rec.launchSlot });
       } catch { delete this.st.pending[c.k]; this.addKnown(c.k); }
     });
+    return { relay: out, user };
+  }
+
+  private async evaluateUsers(users: { k: string; rec: UserRecord }[]): Promise<UserAdmit[]> {
+    const { conn, stack } = this.o;
+    if (!users.length || !stack.user) return [];
+    const res = await readUserCandidates((keys) => this.rpc(() => conn.getMultipleAccountsInfo(keys, "confirmed")), users.map((u) => u.rec), stack.user.pins);
+    const out: UserAdmit[] = [];
+    res.forEach((c, i) => {
+      const k = users[i].k;
+      if (c.state === "ok") out.push({ entry: c.entry, record: k, launchSlot: c.record.launchSlot });
+      else if (c.state === "refused") { delete this.st.pending[k]; this.addKnown(k); this.log(`FASTPATH user market ${B58(c.record.market).slice(0, 8)} not served: ${c.reason}`); }
+    });
     return out;
+  }
+
+  /** append to adapter.json / fast-user.json under the run lock; its own cap, so user markets and relay markets never displace each other */
+  private async writeUser(admit: UserAdmit[], t: number): Promise<{ added: string[]; skippedAtCap: string[] }> {
+    const dir = this.o.outDir, u = this.o.stack.user!, added: string[] = [], skippedAtCap: string[] = [];
+    await withDirLock(path.join(dir, "relay.lock"), () => {
+      const file = path.join(dir, "adapter.json"), want = userFile(u.pins, []);
+      const cur = readJson<ReturnType<typeof userFile>>(file);
+      // no adapter.json yet (or one of other pins) = the full pass has not run with these pins: it will find the market itself
+      if (!cur || !Array.isArray(cur.markets) || cur.program !== want.program || cur.pushfeed !== want.pushfeed || cur.set !== want.set) return;
+      const have = new Map(cur.markets.map((m) => [m.market, m] as const));
+      const fast = (readJson<{ markets: (UserEntry & { atMs: number })[] }>(path.join(dir, "fast-user.json"))?.markets ?? []).filter((f) => t - f.atMs <= this.o.keepMs);
+      for (const a of admit) {
+        if (!have.has(a.entry.market)) {
+          if (have.size >= u.max) { skippedAtCap.push(a.entry.market); if (!this.alarmed.has(a.entry.market)) { this.alarmed.add(a.entry.market); this.log(`ALARM FASTPATH user markets are at the cap ${u.max}: ${a.entry.market.slice(0, 8)} is NOT admitted by the fast path; the full pass ranks it (raise LEAN_USER_MARKETS_MAX)`); } }
+          else { have.set(a.entry.market, a.entry); added.push(a.entry.market); fast.push({ ...a.entry, atMs: t }); }
+        }
+        delete this.st.pending[a.record]; this.addKnown(a.record);
+      }
+      if (!added.length) return;
+      putJson(path.join(dir, "fast-user.json"), { markets: fast });
+      const all = [...have.values()].sort((a, b) => (a.market < b.market ? -1 : a.market > b.market ? 1 : 0));
+      // a stack whose first market is a user market: the keeper refuses a manifest with no market
+      const mf = path.join(dir, "manifest.json"), man = readJson<Record<string, unknown>>(mf);
+      if (man && typeof man === "object" && (!man.markets || Object.keys(man.markets as object).length === 0)) putJson(mf, { ...man, markets: { [all[0].market.toUpperCase()]: { market: all[0].market } } });
+      putJson(file, userFile(u.pins, all));
+    });
+    for (const a of admit) if (added.includes(a.entry.market)) this.log(`FASTPATH admitted ${a.entry.market} (launch slot ${a.launchSlot}): user market added to adapter.json, the keeper reloads it`);
+    return { added, skippedAtCap };
   }
 
   /** append to relay.json / admitted.json / fast.json under the run lock; only markets not already served; never beyond the cap */

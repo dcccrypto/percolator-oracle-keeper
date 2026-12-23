@@ -44,14 +44,14 @@ export interface Net {
   /** called when a send reaches the node, before its preflight (scenario hook) */ onSend?: (t: TxRec) => void;
   /** NOT a real RPC: portfolios from the lagging bank but markets from the tip, labelled with the lagging slot (the r4 E5 harness did this; only for reproducing it) */ torn?: boolean;
 }
-export interface WorldOpt { rev: Rev; st: State; takers: string[]; sides?: Record<string, "long" | "short">; net?: Net; pollMs?: number; journal?: boolean; keeper?: Record<string, unknown>; served?: string[]; confirmPollMs?: number; sampleMs?: number; onTick?: (w: World, n: number) => void; seed?: number }
+export interface WorldOpt { /** a second process on the same chain and clock as this world (its own sockets, network, journal): start() it, then run() the first */ on?: World; /** getProgramAccounts applies the filters it is given, as a node does; off = it answers with every portfolio that has a leg */ filters?: boolean; rev: Rev; st: State; takers: string[]; sides?: Record<string, "long" | "short">; net?: Net; pollMs?: number; journal?: boolean; keeper?: Record<string, unknown>; served?: string[]; confirmPollMs?: number; sampleMs?: number; onTick?: (w: World, n: number) => void; seed?: number }
 export interface Served { victim: string; market: string; side: number; ms: number; mode: 0 | 1; closed: bigint; to: string | null; sig: string }
 export interface Wait { key: string; fromMs: number; servableMs: number; maxRunMs: number; run: number }
 /** why the keeper says a servable leg is not signed yet, in classes */
 const REASONS: [RegExp, string][] = [[/^sending|sent again$/, "being signed"], [/^sent, fate|liquidated by us/, "own transaction on that victim"], [/^queued behind/, "cap of 4 per tick"], [/another leg of the same portfolio/, "own transaction on that victim"], [/^takeover waits/, "rule 3: own transaction into its portfolio"], [/^refused/, "refused leg behind the others"], [/^takeover impossible/, "does not fit by the keeper's read"]];
 
 export class World {
-  readonly clk = new VClock(); readonly c: Chain; readonly o: WorldOpt; readonly net: Net; l: any; gen = 0; lines: string[] = [];
+  readonly clk: VClock; readonly c: Chain; readonly o: WorldOpt; readonly net: Net; l: any; gen = 0; lines: string[] = [];
   readonly served: Served[] = []; readonly sent: { sig: string; victim: string; ms: number; market: string; mode: number; to: string | null; why?: string }[] = [];
   readonly cnt = { sims: 0, simRefused: 0, preRefused: 0, landRefused: 0, behindRead: 0, behindSim: 0, behindPre: 0, reads: 0, refusedWhy: {} as Record<string, number>, calls: {} as Record<string, number> };
   /** a second signature for a leg while an earlier one for it could still land */ doubleLive = 0;
@@ -60,9 +60,10 @@ export class World {
   private ac: AbortController | null = null; private hashes = new Map<string, number>(); private ghosts = new Map<string, { from: number; to: number; err: boolean; level: string }>(); private nreq = 0; readonly dir: string | null; readonly buf0: bigint; private tick0 = 0;
   /** at-risk accounting, sampled from the chain every sampleMs */ readonly waits = new Map<string, Wait>(); readonly doneWaits: Wait[] = []; silentMs = 0; maxSilentMs = 0; private silentRun = 0; private unnamed = new Map<string, number>(); riskMs = 0; /** servable seconds by the keeper's own reason (revisions that name legs) */ readonly waitWhy: Record<string, number> = {};
   constructor(o: WorldOpt) {
-    this.o = o; this.net = o.net ?? {}; this.c = new Chain(o.st); this.dir = o.journal === false ? null : fs.mkdtempSync(path.join(os.tmpdir(), "liqsim-")); this.buf0 = this.buffers();
-    this.c.onLand = (r, before) => { if (!r.liq) return; if (r.err) { this.cnt.landRefused++; this.why(`land: ${r.err}`); return; } const leg = before.p.get(r.liq.victim)!.legs.find((x) => x.market === r.liq!.market)!; this.served.push({ victim: r.liq.victim, market: r.liq.market, side: leg.side, ms: (r.slot! - this.c.slot0) * 400, mode: r.liq.mode, closed: r.closed, to: r.liq.to, sig: r.sig }); };
+    this.o = o; this.net = o.net ?? {}; this.clk = o.on?.clk ?? new VClock(); this.c = o.on?.c ?? new Chain(o.st); const land = this.c.onLand; if (o.on) o.on.shared = true; this.dir = o.journal === false ? null : fs.mkdtempSync(path.join(os.tmpdir(), "liqsim-")); this.buf0 = this.buffers();
+    this.c.onLand = (r, before) => { land(r, before); if (!r.liq || (this.multi && !this.mine.has(r.sig))) return; if (r.err) { this.cnt.landRefused++; this.why(`land: ${r.err}`); return; } const leg = before.p.get(r.liq.victim)!.legs.find((x) => x.market === r.liq!.market)!; this.served.push({ victim: r.liq.victim, market: r.liq.market, side: leg.side, ms: (r.slot! - this.c.slot0) * 400, mode: r.liq.mode, closed: r.closed, to: r.liq.to, sig: r.sig }); };
   }
+  /** several processes on this chain: each counts its own transactions only */ private get multi() { return !!this.o.on || this.shared; } private shared = false; private readonly mine = new Set<string>();
   private why(k: string) { this.cnt.refusedWhy[k] = (this.cnt.refusedWhy[k] ?? 0) + 1; }
   tip() { return this.c.slot0 + Math.floor(this.clk.ms / 400); }
   slotAt(ms: number) { return this.c.slot0 + Math.round(ms / 400); }
@@ -101,7 +102,7 @@ export class World {
       rpcEndpoint: "http://127.0.0.1:1", commitment: "confirmed",
       getSlot: () => live(async () => { await s.rpc("height"); return s.node("height"); }),
       getAccountInfo: (k: PublicKey) => live(async () => { await s.rpc("acct"); const q = k.toBase58(); if (q === fee) return { data: Buffer.alloc(165), owner: tp, lamports: 1, executable: false }; const r = ROW.get(q); return r ? { data: Buffer.from(r.b64, "base64"), owner: new PublicKey(r.owner), lamports: r.lamports, executable: false } : null; }),
-      getProgramAccounts: (_p: unknown, cfg?: any) => live(async () => { await s.rpc("gpa"); const at = s.node("gpa"), v = [...s.c.view(at).p.values()].filter((p) => p.legs.length).map((p) => ({ pubkey: new PublicKey(p.key) })); return cfg?.withContext ? { context: { slot: at }, value: v } : v; }),
+      getProgramAccounts: (_p: unknown, cfg?: any) => live(async () => { await s.rpc("gpa"); const at = s.node("gpa"), v = [...s.c.view(at).p.values()].filter((p) => p.legs.length && (!s.o.filters || matches(encP(p), cfg?.filters ?? []))).map((p) => ({ pubkey: new PublicKey(p.key) })); return cfg?.withContext ? { context: { slot: at }, value: v } : v; }),
       getMultipleAccountsInfoAndContext: (ks: PublicKey[], cfg: any) => live(async () => { await s.rpc("read"); s.cnt.reads++; const at = s.node("read"); s.behind("behindRead", at, cfg); const st = s.c.view(at), tip = s.net.torn ? s.c.view(s.tip()) : st; return { context: { slot: at }, value: ks.map((k) => account(st, tip, k.toBase58())) }; }),
       getLatestBlockhash: () => live(async () => { await s.rpc("blockhash"); const at = s.node("blockhash"), h = newKey(); s.hashes.set(h, at); return { blockhash: h, lastValidBlockHeight: at + 150 }; }),
       getEpochInfo: () => live(async () => { await s.rpc("height"); const at = s.node("height"); return { blockHeight: at, absoluteSlot: at }; }),
@@ -114,7 +115,7 @@ export class World {
         if (!r) { // a signature is counted when it is first offered to the network
           const k = l ? s.legKey(s.c.st, l) : null; r = { sig, raw: Buffer.from(raw), liq: l, signedMs: s.clk.ms, sends: 0, landAt: null, slot: null, err: null, badDebt: 0n, closed: 0n, lastValid: (s.hashes.get(tx.recentBlockhash!) ?? s.tip()) + 150, gen, leg: k };
           if (l) { s.roll(); for (const o of s.c.txs.values()) if (o.liq && o.liq.victim === l.victim && o.liq.market === l.market) { if (o.slot === null && s.tip() <= o.lastValid) s.doubleLive++; else if (o.slot !== null && !o.err && o.closed > 0n && !s.c.st.p.get(l.victim)?.legs.some((x) => x.market === l.market && x.side !== SIDE.FLAT)) s.signedAfterLanding++; } s.sent.push({ sig, victim: l.victim, ms: s.clk.ms, market: l.market, mode: l.mode, to: l.to }); }
-          s.c.txs.set(sig, r);
+          s.c.txs.set(sig, r); s.mine.add(sig);
         }
         await s.rpc("pre", r); s.net.onSend?.(r);
         if (!cfg?.skipPreflight) { const at = s.node("pre"); if (!s.net.floorOnReadsOnly) s.behind("behindPre", at, cfg); if (blockhashErr(tx, at)) throw new Error("failed to send transaction: Transaction simulation failed: Blockhash not found"); const e = s.net.refuse?.("pre", { victim: l?.victim ?? null }, s.clk.ms) ? "forced" : r.slot === null ? s.dry(at, tx) : null; if (e) { if (l) { s.cnt.preRefused++; s.why(`pre: ${e}`); } throw new Error(`failed to send transaction: Transaction simulation failed: Error processing Instruction 1: custom program error: 0x67 (${e})`); } }
@@ -135,6 +136,10 @@ export class World {
     void l.run(this.ac.signal, () => { if (g !== this.gen) return; const ms = this.clk.ms, h = l.health(o.pollMs ?? 2_000); this.health.push({ ms, code: h.code, reasons: h.reasons }); this.ticks.push({ ms: this.tick0, dur: ms - this.tick0 }); this.tick0 = ms + Math.max(250, (o.pollMs ?? 2_000) - (ms - this.tick0)); o.onTick?.(this, this.ticks.length); });
     return this;
   }
+  /** begin the at-risk accounting of a process that another world's run() drives */
+  watch() { const ev = this.o.sampleMs ?? 0; if (ev) { const f = () => { this.sample(ev); this.clk.at(this.clk.t + ev, f); }; this.clk.at(this.clk.t, f); } }
+  /** end a process that another world's run() drove */
+  end() { this.ac?.abort(); this.gen++; if (this.dir) fs.rmSync(this.dir, { recursive: true, force: true }); }
   /** kill -9 at this instant: nothing the old process awaits ever returns, and none of its timers fires */
   crash() { this.gen++; this.ac?.abort(); this.clk.killTimers(); }
   /** a chain-side look at every at-risk leg of a victim: how long it has been servable (a takeover portfolio of its side could take it now, or it is bankrupt) and whether the keeper says anything */
@@ -158,7 +163,7 @@ export class World {
   async run(ms: number, stop?: (w: World) => boolean) {
     this.clk.install();
     try {
-      if (!this.l) this.start(); const ev = this.o.sampleMs ?? 0; if (ev) { const f = () => { this.sample(ev); this.clk.at(this.clk.t + ev, f); }; this.clk.at(this.clk.t, f); }
+      if (!this.l) this.start(); this.watch();
       let last = -1, res = false; await this.clk.run(ms, stop ? () => { if (this.clk.t === last) return res; last = this.clk.t; this.roll(); return (res = stop(this)); } : undefined); this.roll();
     } finally { this.ac?.abort(); this.gen++; this.clk.uninstall(); if (this.dir) fs.rmSync(this.dir, { recursive: true, force: true }); }
     return this;
@@ -172,6 +177,8 @@ export class World {
   badDebtLeft(own: boolean) { const st = this.c.view(this.tip()), mine = new Set(this.o.takers); let b = 0n; for (const p of st.p.values()) if (mine.has(p.key) === own && p.legs.length) for (const e of evaluatePortfolio(p, st.m, BigInt(st.slot) + 1n)) b += e.liq.settle.badDebt; return Number(b) / 1e6; }
   badDebtBooked() { let b = 0n; for (const t of this.c.txs.values()) b += t.badDebt; return Number(b) / 1e6; }
 }
+/** the node's side of getProgramAccounts filters */
+const matches = (b: Buffer, fs: any[]) => fs.every((f) => { if (!f.memcmp) return b.length === f.dataSize; const w = Buffer.from(f.memcmp.encoding === "base64" ? Buffer.from(f.memcmp.bytes, "base64") : bs58.decode(f.memcmp.bytes)), o = Number(f.memcmp.offset); return b.subarray(o, o + w.length).equals(w); });
 const STANDING = /^HOLDING|no free takeover capital|is a (long|short) takeover portfolio but/;
 /** how long a leg may be at risk before the health output must say something other than "HOLDING" */
 export const ALARM_AFTER_MS = 6_000;

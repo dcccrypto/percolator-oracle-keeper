@@ -68,6 +68,11 @@ export interface LeanLiquidatorOptions {
   discovery?: "legs" | "dex";
   /** `active` (default with discovery=dex): between discoveries read only the portfolios that had an open leg at the last full read (+ liquidator, payer, markets): ONE getMultipleAccounts per tick, slot from its context. `full`: read every discovered portfolio each tick. */
   snapshot?: "full" | "active";
+  /**
+   * these are user-token markets (keeper role `user`): solvent legs are left alone (no takeover portfolio, no place, no alarm: counted in stats.left), and the places of a tick go round by market,
+   * so no market's legs can hold up another's: with K markets that have a leg to close, each gets a place within ceil(K / 4) ticks
+   */
+  userMarkets?: boolean;
   /** slice a takeover when the whole leg does not fit (Toly default on) */
   slice?: boolean;
   /**
@@ -95,7 +100,7 @@ export interface LiquidatorStats {
   /** liquidations signed; failed on chain; sent although no simulation ran on a bank as new as the plan (rule 4), whatever an older one said, and how many of those failed */
   liqSent: number; liqFailedOnChain: number; liqUnjudged: number; liqUnjudgedFailed: number;
   /** legs at risk no takeover portfolio can take now */
-  unserved: number; held: number; staleMarkets: number; lastOkMs: number | null; lastSlot: string | null;
+  unserved: number; /** user markets: solvent legs under their margin, which stay until they are closed or bankrupt */ left: number; held: number; staleMarkets: number; lastOkMs: number | null; lastSlot: string | null;
   /** quote atoms of free takeover capital (equity above the initial margin of what they hold) that can serve each side, from the last read */
   freeTakeover: { long: string; short: string } | null;
 }
@@ -213,7 +218,7 @@ export class LeanLiquidator {
   readonly stats: LiquidatorStats = {
     ticks: 0, tickErrors: 0, consecutiveErrors: 0, portfolios: 0, legs: 0, atRisk: 0, liquidations: { mode0: 0, mode1: 0, failed: 0 },
     refreshLegs: 0, refreshTxs: 0, refreshFailed: 0, simTransient: 0, inFlight: 0, liqSent: 0, liqFailedOnChain: 0, liqUnjudged: 0, liqUnjudgedFailed: 0,
-    unserved: 0, held: 0, staleMarkets: 0, lastOkMs: null, lastSlot: null, freeTakeover: null,
+    unserved: 0, left: 0, held: 0, staleMarkets: 0, lastOkMs: null, lastSlot: null, freeTakeover: null,
   };
   /** market symbol -> why the oracle is not fresh (empty while fresh); read by the orchestrator's health */
   readonly staleAlarms = new Map<string, string>();
@@ -427,7 +432,8 @@ export class LeanLiquidator {
     if (extra.size) { const ek = [...extra.values()], ea = await this.getMany(ek, s); ek.forEach((k, i) => market(k, ea[i])); }
     const gone = targets.filter((t) => !s.markets.has(t.key.toBase58())), now = this.now();
     this.missing = new Map(gone.map((t) => [t.key.toBase58(), this.missing.get(t.key.toBase58()) ?? now]));
-    const wait = gone.find((t) => gone.length === targets.length || now - this.missing.get(t.key.toBase58())! < LeanLiquidator.GONE_MS); // none shows: a wrong program or a broken node
+    // none shows: a wrong program or a broken node. User markets: anybody closes one at any time and there is no takeover capital to keep a turn for, so the others never wait
+    const wait = this.o.userMarkets ? undefined : gone.find((t) => gone.length === targets.length || now - this.missing.get(t.key.toBase58())! < LeanLiquidator.GONE_MS);
     if (wait) throw new Error(`market ${wait.symbol} ${wait.key.toBase58()} is not a Market account of the program`);
     this.prices = new Map(targets.flatMap((t) => { const k = t.key.toBase58(), p = s.markets.get(k)?.markPrice ?? this.prices.get(k); return p === undefined ? [] : [[k, p] as const]; }));
     s.gone = gone.map((t) => ({ ...t, price: this.prices.get(t.key.toBase58()) ?? null })); s.targets = targets.filter((t) => !gone.includes(t));
@@ -641,9 +647,10 @@ export class LeanLiquidator {
       else if (open) pend.set(p.key, pend.get(p.key) ?? (had ? HELD : `${r.market}:${r.side}`));
     }
     // ---- liquidations
-    const risk: { e: LegEval; d: LiqDecision; urgency: bigint }[] = [], why = new Map<string, string>(), pfl = new Map(s.pfls.map((p) => [p.key, p])), liqs: Job[] = [], used = new Set<string>();
+    const risk: { e: LegEval; d: LiqDecision; urgency: bigint }[] = [], why = new Map<string, string>(), pfl = new Map(s.pfls.map((p) => [p.key, p])), liqs: Job[] = [], used = new Set<string>(); this.stats.left = 0;
     for (const e of evals) {
       const d = decideLiquidation(e, s.markets.get(e.market)!, this.policy); if (d.action === "none" || d.reason === "oracle-stale") continue; // a stale oracle has its own alarm
+      if (this.o.userMarkets && d.reason === "no-takeover") { this.stats.left++; continue; }
       if (d.action === "skip") why.set(legKey(e), d.reason === "excluded" ? "it is one of our own takeover portfolios: add capital to it" : `${d.reason}: ${d.detail}`);
       risk.push({ e, d, urgency: e.liq.deficit + e.liq.settle.badDebt });
     }
@@ -651,6 +658,7 @@ export class LeanLiquidator {
     /** notional of a takeover; one whose size a journal did not say counts as larger than any leg */
     const worth = (r: Rec | Job) => ((r.qty ?? 1n << 100n) * (price(r.market) ?? 1_000_000n)) / 1_000_000n;
     risk.sort((a, b) => tries(a.e) - tries(b.e) || Number(b.d.bankrupt) - Number(a.d.bankrupt) || (b.urgency > a.urgency ? 1 : b.urgency < a.urgency ? -1 : 0));
+    if (this.o.userMarkets) { const n = new Map<string, number>(), turn = new Map(risk.map((x) => { const i = n.get(x.e.market) ?? 0; n.set(x.e.market, i + 1); return [x, i]; })); risk.sort((a, b) => turn.get(a)! - turn.get(b)!); } // stable: the first leg of every market, then the second
     this.stats.unserved = 0; let queued = false, probes = 0, fresh = 0; const kept = new Set<string>();
     for (const { e, d } of risk) {
       const k = legKey(e), what = `${this.sym(e.market)} ${sideName(e.side)} ${e.rawBasis} of ${e.portfolio} (notional $${U(e.notional)}, eq $${U(e.liq.eq)} vs MM $${U(e.liq.mm)}, bad debt $${U(e.liq.settle.badDebt)})`;

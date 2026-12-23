@@ -21,6 +21,7 @@ import { parseMarket } from "../src/lean/vendor/percolator-cli/lean/index.js";
 import { RELAY_CFG_SIZE, RELAY_VERSION, parseRelayCfg } from "../src/lean/vendor/companions/feedrelay.js";
 import { DEFAULT_DUST_NOTIONAL, admittedAfter, deployedProgramId, isEligibleRecord, isServableMarket, isServedRelayCfg, mergeFastEntries, oneCfgPerMarket, recordBindsRelay, relayEntry, selectServedRelays, type FastEntry } from "../src/lean/discover.js";
 import { putJson, withDirLock } from "../src/lean/runlock.ts";
+import { emptyRankOf, readUserCandidates, selectUserMarkets, servicePins, userFile, type UserEntry, type UserPins, type UserRecord } from "../src/lean/user-market.ts";
 import { maskUrls, normalizeLeanCluster, resolveStackCluster } from "../src/lean/mainnet-guard.ts";
 import { GENESIS_HASH } from "../src/rpc-failover.ts";
 import { MARKET_RECORD_SIZE, MARKET_RECORD_SIZE_V3, MARKET_RECORD_SIZE_V5, parseMarketRecord } from "../src/lean/vendor/companions/launcher.js";
@@ -43,6 +44,9 @@ async function main() {
   const dustRaw = process.env.LEAN_DISCOVER_DUST_NOTIONAL ?? String(DEFAULT_DUST_NOTIONAL);
   if (!/^\d+$/.test(dustRaw)) { console.error("LEAN_DISCOVER_DUST_NOTIONAL must be a non-negative integer (quote atoms)"); process.exit(2); }
   const dustNotional = BigInt(dustRaw);
+  const pins = servicePins(stack, process.env); // set in a LEAN_SERVICE_SET=user instance (user markets only), null in the relay instance (no user market at all)
+  const userMax = Number(process.env.LEAN_USER_MARKETS_MAX ?? 200);
+  if (pins && (!Number.isInteger(userMax) || userMax <= 0)) { console.error("LEAN_USER_MARKETS_MAX must be a positive integer"); process.exit(2); }
   const P = new PublicKey(stack.programs.percolator.id), RP = new PublicKey(stack.programs.feed_relay.id), RC = rcId ? new PublicKey(rcId) : null, DEX = new PublicKey(stack.dex), LAUNCHER = new PublicKey(stack.programs.launcher.id);
   const s1 = stack.singletons ?? {};
   const canonicalCfgs = new Set<string>([s1.launcherCfg, s1.launcherCfgDelay300].filter((x: unknown): x is string => typeof x === "string"));
@@ -58,7 +62,7 @@ async function main() {
       if (cluster === "local" ? false : g !== GENESIS_HASH[cluster]) throw new Error(`an endpoint is not ${cluster}`);
       if (stack.genesisHash && g !== stack.genesisHash) throw new Error("genesis hash differs from the stack manifest");
       const slot = await conn.getSlot("confirmed");
-      const relays = (await conn.getProgramAccounts(RP, { commitment: "confirmed", filters: [{ dataSize: RELAY_CFG_SIZE }] }))
+      const relays = pins ? [] : (await conn.getProgramAccounts(RP, { commitment: "confirmed", filters: [{ dataSize: RELAY_CFG_SIZE }] }))
         .flatMap((a) => { try { const c = parseRelayCfg(Buffer.from(a.account.data)); return isServedRelayCfg(c, P, RELAY_VERSION) ? [{ key: a.pubkey, c }] : []; } catch { return []; } });
       const mk = new Map<string, ReturnType<typeof parseMarket>>();
       for (let i = 0; i < relays.length; i += 90) {
@@ -76,11 +80,15 @@ async function main() {
         if (!Array.isArray(a) || !a.every((x) => typeof x === "string")) throw new Error("admitted.json is not a list of market keys: refusing to continue without it");
         return a;
       };
+      /** the user markets served now (adapter.json of the same pins) */
+      const servedUsers = (p: UserPins): UserEntry[] => { try { const f = JSON.parse(fs.readFileSync(path.join(outDir, "adapter.json"), "utf8")); return f.program === p.oracleAdapter.toBase58() && f.set === p.set.toBase58() && f.pushfeed === p.pushfeed.toBase58() && Array.isArray(f.markets) ? f.markets as UserEntry[] : []; } catch { return []; } };
       readAdmitted(); // refuse early (before the RPC scans) when it is unusable
       const recs = new Map<string, { launchSlot: bigint; adapterCfg: string; verified: number }>();
+      const userRecs: UserRecord[] = [];
       for (const size of [MARKET_RECORD_SIZE, MARKET_RECORD_SIZE_V5, MARKET_RECORD_SIZE_V3]) {
         for (const a of await conn.getProgramAccounts(LAUNCHER, { commitment: "confirmed", filters: [{ dataSize: size }] })) {
-          try { const r = parseMarketRecord(Buffer.from(a.account.data)); if (canonicalCfgs.has(r.cfg.toBase58()) && r.oracleClass === 1) {
+          try { const r = parseMarketRecord(Buffer.from(a.account.data)); if (pins) { if (canonicalCfgs.has(r.cfg.toBase58()) && r.oracleClass === 0) userRecs.push(r); }
+          else if (canonicalCfgs.has(r.cfg.toBase58()) && r.oracleClass === 1) {
             // one market, two records (a stranger can hold a second, un-activated one): an ACTIVATED record is never displaced by an un-activated one (the pre-fast-path code only kept activated or admitted records)
             const m = r.market.toBase58(), prev = recs.get(m), act = (v: number) => v === 1 || v === 2;
             if (!(prev && act(prev.verified) && !act(r.verified))) recs.set(m, { launchSlot: r.launchSlot, adapterCfg: r.adapterCfg.toBase58(), verified: r.verified });
@@ -88,6 +96,7 @@ async function main() {
         }
       }
       const launchedAll = relays.filter((r) => { const x = recs.get(r.c.market.toBase58()); return !!x && recordBindsRelay({ market: r.c.market, adapterCfg: x.adapterCfg }, r.key, r.c, owner); });
+      const userSeen = pins ? await readUserCandidates((keys) => conn.getMultipleAccountsInfo(keys, "confirmed"), userRecs, pins, new Set(servedUsers(pins).map((e) => e.market))) : [];
       // RC cfgs of this Core + dex (the served subset is picked after the selection)
       const rcAll = !RC ? [] : (await conn.getProgramAccounts(RC, { commitment: "confirmed", filters: [{ dataSize: RC_CFG_SIZE }] }))
         .flatMap((a) => { try { const c = parseRiskCfg(Buffer.from(a.account.data)); return c.percolator.equals(P) && c.dex.equals(DEX) ? [{ key: a.pubkey, market: c.market }] : []; } catch { return []; } });
@@ -102,7 +111,36 @@ async function main() {
         const { served, cut, cutWithOi, cutRealOi } = selectServedRelays(launched.map((r) => ({ ...r, key: r.key, market: r.c.market, launchSlot: recs.get(r.c.market.toBase58())!.launchSlot })), mk, { dex: DEX, max: maxN, dustNotional });
         if (cut > 0) console.error(`ALARM DISCOVER served set capped at ${maxN}: ${cut} eligible market(s) are NOT served and NOT cranked (${cutWithOi} with open interest, ${cutRealOi} above the dust floor); raise LEAN_DISCOVER_MAX`);
         if (cutRealOi > 0) console.error(`ALARM DISCOVER CRITICAL ${cutRealOi} market(s) with real open interest are cut by the cap: no crank, no liquidation for them (raise LEAN_DISCOVER_MAX now)`);
-        const servedMarkets = new Set(served.map((r) => r.c.market.toBase58()));
+        // user markets: same ranking (real OI, any OI, then emptyRankOf), their own cap, so neither kind can push the other out
+        const okUsers = new Map(userSeen.flatMap((c) => (c.state === "ok" ? [[c.entry.market, c] as const] : [])));
+        const emptyRank = emptyRankOf([...okUsers].map(([market, c]) => ({ market, feed: c.entry.feed, launchSlot: c.record.launchSlot })), new Set(rcAll.map((c) => c.market.toBase58())));
+        const userSel = pins ? selectServedRelays([...okUsers.values()].map((c) => ({ key: c.record.adapterCfg, market: c.record.market, launchSlot: c.record.launchSlot, entry: c.entry })), new Map([...okUsers].map(([m, c]) => [m, c.market])), { dex: DEX, max: userMax, dustNotional, emptyRank: (r) => emptyRank.get(r.market.toBase58()) ?? 0 }) : null;
+        let userEntries: UserEntry[] = [], userFastKept = 0, userCut = 0;
+        if (pins && userSel) {
+          // a served market whose accounts this node did not show keeps its place for a while (it can hold user funds): a refusal is what drops one, not a lagging read
+          // matched on [market, adapter cfg]: a stranger's second record for the same market neither holds nor excludes the served one
+          const pair = (market: string, cfg: string) => `${market}:${cfg}`;
+          const seenAs = (state: "wait" | "refused") => new Set(userSeen.flatMap((c) => (c.state === state ? [pair(c.record.market.toBase58(), c.record.adapterCfg.toBase58())] : [])));
+          const unread = seenAs("wait"), no = seenAs("refused");
+          const before = servedUsers(pins);
+          const fast = (() => { try { const f = JSON.parse(fs.readFileSync(path.join(outDir, "fast-user.json"), "utf8")); return Array.isArray(f?.markets) ? f.markets as (UserEntry & { atMs: number })[] : []; } catch { return []; } })();
+          // a market the fast path admitted is missed like a served one: closed at once, it must not come back with every pass while its entry is fresh
+          const kept = new Map([...fast.filter((f) => !!f && typeof f.market === "string"), ...before].map((e) => [e.market, { name: e.name, cfg: e.cfg, market: e.market, feed: e.feed }]));
+          const sinceFile = path.join(outDir, "user-missing.json");
+          const since = (() => { try { const f = JSON.parse(fs.readFileSync(sinceFile, "utf8")); return Object.fromEntries(Object.entries(f?.since ?? {}).filter((x): x is [string, number] => typeof x[1] === "number" && x[1] <= Date.now())); } catch { return {}; } })();
+          const sel = selectUserMarkets({ ranked: userSel.ranked.map((x) => x.r.entry), withOi: userSel.ranked.filter((x) => x.hasOi).length, missing: [...kept.values()].filter((e) => unread.has(pair(e.market, e.cfg)) && !okUsers.has(e.market)),
+            seen: userSeen.filter((c) => c.state !== "wait" || c.shown).length, since, nowMs: Date.now(), max: userMax });
+          put("user-missing.json", { since: sel.since });
+          if (sel.closed.length) console.log(`DISCOVER ${sel.closed.length} user market(s) are gone from the chain and no longer served: ${sel.closed.slice(0, 5).map((e) => e.market.slice(0, 8)).join(",")}`);
+          const ranked = sel.markets, inSet = new Set(ranked.map((e) => e.market)), out = userSel.ranked.filter((x) => !inSet.has(x.r.entry.market)), real = out.filter((x) => x.real).length;
+          userCut = out.length + sel.held.filter((e) => !inSet.has(e.market)).length;
+          if (userCut > 0) console.error(`ALARM DISCOVER user markets capped at ${userMax}: ${userCut} eligible market(s) are NOT served and NOT cranked (${out.filter((x) => x.hasOi).length} with open interest, ${real} above the dust floor); raise LEAN_USER_MARKETS_MAX`);
+          if (real > 0) console.error(`ALARM DISCOVER CRITICAL ${real} user market(s) with real open interest are cut by the cap: no crank, no liquidation for them (raise LEAN_USER_MARKETS_MAX now)`);
+          const refused = new Set([...fast.filter((f) => no.has(pair(f.market, f.cfg))).map((f) => f.market), ...sel.closed.map((e) => e.market)]);
+          userEntries = mergeFastEntries<UserEntry>(ranked, fast, { nowMs: Date.now(), keepMs: Number(process.env.LEAN_FASTPATH_KEEP_MS ?? 15 * 60_000), excluded: refused, max: userMax, row: (f) => ({ name: f.name, cfg: f.cfg, market: f.market, feed: f.feed }) });
+          userFastKept = userEntries.length - ranked.length;
+        }
+        const servedMarkets = new Set([...served.map((r) => r.c.market.toBase58()), ...userEntries.map((e) => e.market)]);
         const { picked: rcs, ambiguous } = oneCfgPerMarket(rcAll.filter((c) => servedMarkets.has(c.market.toBase58())));
         if (ambiguous.length) console.error(`ALARM DISCOVER ${ambiguous.length} market(s) have several RiskCfgs and get no RC keeper: ${ambiguous.map((m) => m.slice(0, 8)).join(",")}`);
         // markets the fast path admitted since this pass took its snapshot stay served (see mergeFastEntries); one this pass saw as not Active / on another dex is excluded
@@ -114,15 +152,17 @@ async function main() {
         const relayJson = { program: RP.toBase58(), markets: entries };
         const rcJson = { program: RC?.toBase58() ?? "", markets: rcs.map((r) => ({ name: `rc-${nm(r.market)}`, cfg: r.key.toBase58() })) };
         if (new Set(relayJson.markets.map((m) => m.name)).size !== relayJson.markets.length) throw new Error("duplicate keeper names");
-        const manifest = { cluster, ...(cluster === "local" ? {} : { genesisHash: GENESIS_HASH[cluster] }), percolator: P.toBase58(), dex: DEX.toBase58(), markets: relayJson.markets.length ? { [relayJson.markets[0].symbol]: { market: relayJson.markets[0].market } } : {},
+        const first = relayJson.markets[0] ?? (userEntries[0] ? { symbol: userEntries[0].market.toUpperCase(), market: userEntries[0].market } : undefined);
+        const manifest = { cluster, ...(cluster === "local" ? {} : { genesisHash: GENESIS_HASH[cluster] }), percolator: P.toBase58(), dex: DEX.toBase58(), markets: first ? { [first.symbol]: { market: first.market } } : {},
           ...(stack.liquidatorPortfolio ? { liquidator: { portfolios: { shared: stack.liquidatorPortfolio } } } : {}) };
         // health reads this: a market cut by LEAN_DISCOVER_MAX is NOT cranked, and keepers that are up must not hide that
-        fs.writeFileSync(path.join(outDir, "discover-cut.tmp"), `${cut}\n`); fs.renameSync(path.join(outDir, "discover-cut.tmp"), path.join(outDir, "discover-cut"));
-        const changed = [put("admitted.json", admittedAfter(prevAdmitted, verifiedNow)), put("relay.json", relayJson), put("rc.json", rcJson), put("manifest.json", manifest)].some(Boolean);
-        return { served, cut, rcs, ambiguous, changed, fastKept, nServed: entries.length };
+        fs.writeFileSync(path.join(outDir, "discover-cut.tmp"), `${cut + userCut}\n`); fs.renameSync(path.join(outDir, "discover-cut.tmp"), path.join(outDir, "discover-cut"));
+        const userChanged = pins ? put("adapter.json", userFile(pins, userEntries)) : false;
+        const changed = [userChanged, put("admitted.json", admittedAfter(prevAdmitted, verifiedNow)), put("relay.json", relayJson), put("rc.json", rcJson), put("manifest.json", manifest)].some(Boolean);
+        return { served, cut, rcs, ambiguous, changed, fastKept, nServed: entries.length + userEntries.length, user: pins ? { n: userEntries.length, cut: userCut, fastKept: userFastKept } : null };
       });
       if (!done.nServed) { console.log(`DISCOVER ${new Date().toISOString()} relay cfgs ${relays.length} launcher-bound ${launchedAll.length} served 0 rc 0 (nothing to serve yet)`); }
-      console.log(`DISCOVER ${new Date().toISOString()} slot ${slot} relay cfgs ${relays.length} launcher-bound ${launchedAll.length} served ${done.served.length} (cut ${done.cut}) (oi>0: ${done.served.filter((r) => { const m = mk.get(r.c.market.toBase58())!; return m.oiLong > 0n || m.oiShort > 0n; }).length}) rc cfgs served ${done.rcs.length} (ambiguous ${done.ambiguous.length}) ${done.fastKept ? `fast-admitted kept ${done.fastKept} ` : ""}${done.changed ? "CHANGED" : "same"}`);
+      console.log(`DISCOVER ${new Date().toISOString()} slot ${slot} relay cfgs ${relays.length} launcher-bound ${launchedAll.length} served ${done.served.length} (cut ${done.cut}) (oi>0: ${done.served.filter((r) => { const m = mk.get(r.c.market.toBase58())!; return m.oiLong > 0n || m.oiShort > 0n; }).length}) rc cfgs served ${done.rcs.length} (ambiguous ${done.ambiguous.length}) ${done.fastKept ? `fast-admitted kept ${done.fastKept} ` : ""}${done.user ? `user markets ${done.user.n} (cut ${done.user.cut}${done.user.fastKept ? `, fast-admitted kept ${done.user.fastKept}` : ""}) ` : ""}${done.changed ? "CHANGED" : "same"}`);
       return;
     } catch (e) { lastErr = e; }
   }
