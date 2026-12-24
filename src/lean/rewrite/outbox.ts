@@ -24,8 +24,8 @@ const MARGIN = 5, RESEND_MS = 2_000, KEEP_SLOTS = 512, /** a blockhash lives 60 
 
 export class Outbox {
   recs: Rec[] = [];
-  /** victims of takeovers that the program refused on chain, until the liquidator has counted them */
-  readonly lost: string[] = [];
+  /** takeovers that the program refused on chain, until the liquidator has counted them */
+  readonly lost: { victim: string; market: string; /** the program's error number */ code: number | null }[] = [];
   readonly stats = { sent: 0, landed: 0, failed: 0, expired: 0 }; journalError: string | null = null;
   /** landing slot of the newest record dropped: a read from before it would show less than we know */
   dropped = 0;
@@ -69,7 +69,7 @@ export class Outbox {
     const open = this.open(); if (!open.length) return; const before = JSON.stringify(this.recs.map((r) => [r.sig, r.slot, r.err]));
     const look = async (): Promise<{ slot: number; value: Status[] } | null> => { try { const r = await this.o.chain.call("getSignatureStatuses", (c) => c.getSignatureStatuses(open.map((x) => x.sig), { searchTransactionHistory: true })); if (!Array.isArray(r?.value)) return null; this.o.chain.see(r.context?.slot); return { slot: r.context?.slot ?? -1, value: r.value as Status[] }; } catch { return null; } };
     const take = (r: Rec, st: Status, dead: boolean): boolean => {
-      if (st?.err) { if (r.err === null) this.lost.push(r.victim); r.err = JSON.stringify(st.err); r.slot = st.slot ?? null; if (st.confirmationStatus !== "finalized" && !dead) return false; this.recs = this.recs.filter((x) => x !== r); this.stats.failed++; this.o.log(`FAILED on chain ${r.plan} | ${r.sig}: ${r.err}`); return true; }
+      if (st?.err) { const first = r.err === null; r.err = JSON.stringify(st.err); if (first) this.lost.push({ victim: r.victim, market: r.market, code: Number(/"Custom":(\d+)/.exec(r.err)?.[1] ?? NaN) || null }); r.slot = st.slot ?? null; if (st.confirmationStatus !== "finalized" && !dead) return false; this.recs = this.recs.filter((x) => x !== r); this.stats.failed++; this.o.log(`FAILED on chain ${r.plan} | ${r.sig}: ${r.err}`); return true; }
       if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) { r.slot = st.slot ?? this.o.chain.slot; r.err = null; r.raw = ""; this.stats.landed++; this.o.log(`TAKEN OVER ${r.plan} | ${r.sig} (slot ${r.slot})`); return true; }
       r.slot = null; r.err = null; return false;
     };
