@@ -8,7 +8,7 @@ export interface PfpConfig {
   live: boolean; once: boolean; rpcUrls: string[]; genesis: string; keypairFile: string; programId: string; set: string; policyDir: string;
   tickMs: number; tickPhaseMs?: number; healthFile?: string; archiveDir?: string; lutFile?: string; sourceCacheDir?: string; poolRpcUrl?: string; landWaitMs: number; rpcShare: number; lowBalanceSol: number; allowFixed: boolean;
   /** PFP_USER_FEEDS=1: feeds announced in the feed log are picked up while running */
-  userFeeds?: { everyMs: number; stateFile?: string; adapterProgram: string; coreProgram: string };
+  userFeeds?: { everyMs: number; stateFile?: string; adapterProgram: string; coreProgram: string; /** PFP_RELAY_PROGRAM: the stack of the rewritten Core (then PFP_ADAPTER_PROGRAM is not needed) */ relayProgram?: string };
   hermes: { url: string; key?: string }; jupiter: { url: string; key?: string }; coingecko: { url: string; key?: string; plan: "demo" | "pro" };
 }
 type Env = Readonly<Record<string, string | undefined>>;
@@ -40,7 +40,7 @@ export function parseConfig(env: Env, argv: string[], hermesKey?: string): PfpCo
     policyDir: need(env, "PFP_POLICY_DIR"), tickMs, ...(env.PFP_TICK_PHASE_MS?.trim() ? { tickPhaseMs: numEnv(env, "PFP_TICK_PHASE_MS", 0, 0, 3_600_000) } : {}),
     ...(env.PFP_HEALTH_FILE?.trim() ? { healthFile: env.PFP_HEALTH_FILE.trim() } : {}), ...(env.PFP_ARCHIVE_DIR?.trim() ? { archiveDir: env.PFP_ARCHIVE_DIR.trim() } : {}),
     ...(env.PFP_LUT_FILE?.trim() ? { lutFile: env.PFP_LUT_FILE.trim() } : {}), ...(env.PFP_SOURCE_CACHE_DIR?.trim() ? { sourceCacheDir: env.PFP_SOURCE_CACHE_DIR.trim() } : {}), ...(env.PFP_POOL_RPC_URL?.trim() ? { poolRpcUrl: env.PFP_POOL_RPC_URL.trim() } : {}),
-    ...(env.PFP_USER_FEEDS === "1" ? { userFeeds: { everyMs: numEnv(env, "PFP_USER_FEEDS_MS", 10_000, 1_000, 600_000), adapterProgram: need(env, "PFP_ADAPTER_PROGRAM"), coreProgram: need(env, "PFP_CORE_PROGRAM"), ...(env.PFP_USER_FEEDS_STATE?.trim() ? { stateFile: env.PFP_USER_FEEDS_STATE.trim() } : {}) } } : {}),
+    ...(env.PFP_USER_FEEDS === "1" ? { userFeeds: { everyMs: numEnv(env, "PFP_USER_FEEDS_MS", 10_000, 1_000, 600_000), ...(env.PFP_RELAY_PROGRAM?.trim() ? { relayProgram: env.PFP_RELAY_PROGRAM.trim(), adapterProgram: env.PFP_ADAPTER_PROGRAM?.trim() || env.PFP_RELAY_PROGRAM.trim() } : { adapterProgram: need(env, "PFP_ADAPTER_PROGRAM") }), coreProgram: need(env, "PFP_CORE_PROGRAM"), ...(env.PFP_USER_FEEDS_STATE?.trim() ? { stateFile: env.PFP_USER_FEEDS_STATE.trim() } : {}) } } : {}),
     landWaitMs: numEnv(env, "PFP_LAND_WAIT_MS", 10_000, 2_000, 120_000), rpcShare: numEnv(env, "PFP_RPC_SHARE", 0.3, 0.05, 1), lowBalanceSol: numEnv(env, "PFP_LOW_BALANCE_SOL", 0.5, 0, 1_000), allowFixed: env.PFP_ALLOW_FIXED === "1",
     hermes: { url: https(env.HERMES_URL?.trim() || HERMES_URL, "HERMES_URL"), ...(hermesKey ? { key: hermesKey } : {}) },
     // a keyed Jupiter account uses api.jup.ag; the free keyless endpoint is lite-api.jup.ag

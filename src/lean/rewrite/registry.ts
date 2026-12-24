@@ -9,20 +9,22 @@
  * ANYBODY CAN LAUNCH, so nothing in a record, a relay cfg or a market is trusted: `judge` says for each field why it is safe to serve. What fails is not read again except in the slow scan.
  */
 import { PublicKey } from "@solana/web3.js";
-import { RELAY_CFG_SIZE, RELAY_VERSION, SOURCE_PYTH_V2, deriveRelayPda, parseRelayCfg } from "./vendor/companions/feedrelay.js";
+import { RELAY_CFG_SIZE, RELAY_VERSION, SOURCE_PUSH, SOURCE_PYTH_V2, USER_MARKET, deriveRelayPda, parseRelayCfg } from "./vendor/companions/feedrelay.js";
 import { LAUNCHER_VERSION, MARKET_RECORD_SIZE, ORACLE_CLASS, parseLauncherCfg, parseMarketRecord } from "./vendor/companions/launcher.js";
 import { STATUS, deriveOracleAuth, parseAdapterConfig, parseMarket, type Market } from "./vendor/core2/index.js";
 import type { Acct } from "./chain.js";
 
 export interface Pins {
-  percolator: PublicKey; dex: PublicKey; launcher: PublicKey | null; /** canonical launcher cfgs */ launcherCfgs: PublicKey[]; feedRelay: PublicKey | null; oracleAdapter: PublicKey | null; riskController: PublicKey | null;
+  percolator: PublicKey; dex: PublicKey; launcher: PublicKey | null; /** canonical launcher cfgs */ launcherCfgs: PublicKey[]; feedRelay: PublicKey | null; oracleAdapter: PublicKey | null; riskController: PublicKey | null; /** null or absent: markets on PushFeed are not served */ push?: PushPins | null;
   /** markets of the manifest: served without a launcher record. `cfg` = the relay or adapter cfg */
   official: { symbol: string; market: PublicKey; cfg: PublicKey; oracle: "relay" | "adapter" }[];
 }
+/** our PushFeed program (tokens without a Pyth feed), the pusher sets whose feeds are served, and who may halt such a relay (null = the protocol owner) */
+export interface PushPins { program: PublicKey; sets: PublicKey[]; registrar: PublicKey | null }
 export interface Served {
   market: PublicKey; key: string; name: string; official: boolean; oracle: "relay" | "adapter"; /** relay or adapter cfg */ cfg: PublicKey; authority: PublicKey;
   /** the largest confidence its relay takes, in bps of the price */ maxConfBps: bigint;
-  /** price accounts it reads (a two-sided adapter has two) */ sources: PublicKey[]; maxSourceAge: bigint; halted: boolean;
+  /** price accounts it reads (a two-sided adapter has two) */ sources: PublicKey[]; /** in seconds; of a PushFeed market in slots */ maxSourceAge: bigint; halted: boolean; /** its price is one of our PushFeed program: a "user market" */ push?: boolean;
   /** who made it (launcher record); null = manifest */ creator: PublicKey | null; launchSlot: bigint;
 }
 interface Launch { key: string; market: PublicKey; cfg: PublicKey; creator: PublicKey | null; launchSlot: bigint; official: string | null; oracle: "relay" | "adapter"; sinceMs: number; atMs: number; state: "wait" | "served" | "refused"; why: string }
@@ -91,13 +93,18 @@ export class Registry {
     if (!P.feedRelay || !c.owner.equals(P.feedRelay)) return c.data.length === 0 ? { wait: "its relay cfg is not made yet" } : { no: "its relay cfg is not an account of FeedRelay" };
     if (c.data.length === RELAY_CFG_SIZE && c.data.readUInt32LE(0) === 0) return { wait: "its relay cfg is empty" };
     let r: ReturnType<typeof parseRelayCfg>; try { r = parseRelayCfg(c.data); } catch { return { no: "its relay cfg does not parse" }; }
-    if (r.version !== RELAY_VERSION || r.mode !== 1 || r.sourceType !== SOURCE_PYTH_V2) return { no: `its relay cfg is version ${r.version}, mode ${r.mode}, source type ${r.sourceType}` };
+    if (r.version !== RELAY_VERSION || r.mode !== 1 || (r.sourceType !== SOURCE_PYTH_V2 && !(r.sourceType === SOURCE_PUSH && P.push))) return { no: `its relay cfg is version ${r.version}, mode ${r.mode}, source type ${r.sourceType}` };
     if (!r.percolator.equals(P.percolator) || !r.market.equals(l.market) || r.marketId !== mk.marketId) return { no: "its relay cfg is for another market" };
     const pda = deriveRelayPda(P.feedRelay, l.cfg)[0]; if (!mk.oracleAuth.equals(pda)) return { no: "the relay is not its oracle" };
     // somebody else as guardian could stop the price at will and leave the traders with it
     if (l.official === null && !this.owner) return { wait: "the launcher cfg was not read yet" };
-    if (this.owner && !r.guardian.equals(this.owner)) return { no: "the guardian of its relay is not the protocol owner" };
-    return { ok: { ...base, authority: pda, sources: [r.sourceAccount], maxSourceAge: r.maxSourceAge, maxConfBps: r.maxConfBps, halted: r.halt === 1 } };
+    // a PushFeed market: a feed of a pusher set that is not ours could show any price. FeedRelay asks the same of its root; the pins say it again
+    const push = r.sourceType === SOURCE_PUSH;
+    if (push && (!r.sourceOwner.equals(P.push!.program) || !P.push!.sets.some((x) => x.toBuffer().equals(Buffer.from(r.sourceFeedId))))) return { no: "its price feed is not one of our pusher sets" };
+    if (push && mk.maxMoveBps !== USER_MARKET.maxMoveBps) return { no: "it reads a PushFeed but has no user terms" };
+    const guard = push ? P.push!.registrar ?? this.owner : this.owner;
+    if (guard && !r.guardian.equals(guard)) return { no: `the guardian of its relay is not the ${push && P.push!.registrar ? "relay registrar" : "protocol owner"}` };
+    return { ok: { ...base, authority: pda, sources: [r.sourceAccount], maxSourceAge: r.maxSourceAge, maxConfBps: r.maxConfBps, halted: r.halt === 1, ...(push ? { push } : {}) } };
   }
 
   /** a launcher cfg counts more markets than at the last scan */

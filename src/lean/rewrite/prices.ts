@@ -7,6 +7,7 @@
  */
 import { decodeSolLog64, errText } from "./core.js";
 import { EVT_CRANK, EVT_HOLD, crank, holdSlots } from "./vendor/companions/feedrelay.js";
+import { FEED_SIZE, parseFeed } from "./vendor/companions/pushfeed.js";
 import { STATUS, adapterRecordAndCrank, type Market } from "./vendor/core2/index.js";
 import { parsePriceUpdateV2 } from "../vendor/percolator-cli/lean/pyth.js";
 import type { PublicKey } from "@solana/web3.js";
@@ -17,11 +18,18 @@ import type { Pins, Served } from "./registry.js";
 export const GAP_BPS = 10n, GAP_EMPTY_BPS = 25n, FUND_MS = 60_000;
 /** the newest slots of its life in which a price is renewed whatever the feed does: the relay's own rule, and not later than 3/4 of its life for any other */
 export const renewAt = (maxStaleness: bigint): bigint => { const h = holdSlots(maxStaleness), q = (maxStaleness * 3n) / 4n; return h < q ? h : q; };
-export interface FeedPrice { price: bigint; ageS: bigint }
+/** `ageS`: seconds, for a PushFeed slots. `limited`: only there, the price that the mark follows (at most 10 % a minute); `price` is then what the pushers say now */
+export interface FeedPrice { price: bigint; ageS: bigint; limited?: bigint }
 /** price of a feed account in 1e-6, or why there is none */
 export function feedPrice(a: Acct | null | undefined, unix: bigint | null): FeedPrice | string {
   if (!a) return "the price account does not show"; if (unix === null) return "the clock does not show";
   try { const p = parsePriceUpdateV2(a.data.subarray(0, 134)); if (!p.full || p.priceE6 === null) return "the price account has no verified price"; return { price: p.priceE6, ageS: unix - p.publishTime }; } catch { return "the price account is not a Pyth price"; }
+}
+/** the same of a PushFeed account. A pause clears the price: then there is none, as in the program */
+export function pushPrice(a: Acct | null | undefined, slot: number): FeedPrice | string {
+  if (!a) return "the price account does not show"; if (a.data.length !== FEED_SIZE) return "the price account is not a PushFeed";
+  const f = parseFeed(a.data); if (f.paused) return "its price feed is paused"; if (f.price === 0n || f.limPrice === 0n) return "its price feed has no price yet: two pushers have to agree";
+  const at = BigInt(slot); return { price: f.price, limited: f.limPrice, ageS: at > f.publishSlot ? at - f.publishSlot : 0n };
 }
 /** all units and contracts are zero: the program then takes any price */
 export const isEmpty = (m: Market): boolean => m.oiLong === 0n && m.oiShort === 0n && m.rawBasisLong === 0n && m.rawBasisShort === 0n;
@@ -50,14 +58,14 @@ export class Prices {
       const last = this.seen.get(s.key); if (last === undefined || m.lastOracleSlot > last) { if (last !== undefined) { this.o.batch.landed(s.key); this.fundMs.set(s.key, t); } this.seen.set(s.key, m.lastOracleSlot); }
       const age = BigInt(slot) > m.lastOracleSlot ? BigInt(slot) - m.lastOracleSlot : 0n, old = m.markPrice > 0n && age > m.maxStaleness, late = old ? `its price is ${age} slots old (limit ${m.maxStaleness}): ` : "";
       if (s.halted) { this.alarms.set(s.key, `${late}the guardian stopped its relay`); this.feeds.delete(s.key); continue; }
-      const f = feedPrice(read.get(s.sources[0].toBase58()), unix); if (typeof f === "string") { this.alarms.set(s.key, late + f); this.feeds.delete(s.key); continue; }
+      const src = read.get(s.sources[0].toBase58()), f = s.push ? pushPrice(src, slot) : feedPrice(src, unix); if (typeof f === "string") { this.alarms.set(s.key, late + f); this.feeds.delete(s.key); continue; }
       const q = s.sources[1] ? feedPrice(read.get(s.sources[1].toBase58()), unix) : null; if (typeof q === "string") { this.alarms.set(s.key, late + q); continue; }
-      const target = q ? (q.price ? (f.price * 1_000_000n) / q.price : 0n) : f.price, ageS = q && q.ageS > f.ageS ? q.ageS : f.ageS; if (target === 0n) continue;
-      this.feeds.set(s.key, { price: target, ageS });
+      const target = q ? (q.price ? (f.price * 1_000_000n) / q.price : 0n) : f.limited ?? f.price, ageS = q && q.ageS > f.ageS ? q.ageS : f.ageS; if (target === 0n) continue;
+      this.feeds.set(s.key, { price: s.push ? f.price : target, ageS });
       const soon = () => { if (s.official) this.behind = true; else this.behindUser = true; }, empty = isEmpty(m), gap = gapBps(m.markPrice, target), both = m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n, renew = age >= renewAt(m.maxStaleness);
       const far = gap >= (empty ? this.o.emptyGapBps ?? GAP_EMPTY_BPS : this.o.gapBps ?? GAP_BPS), fund = both && t - (this.fundMs.get(s.key) ?? 0) >= FUND_MS;
-      // the program refuses an older feed price (2 s of doubt: our clock is the one of the last block)
-      if (ageS > s.maxSourceAge + 2n) { if (far || renew || old || m.markPrice === 0n) { this.alarms.set(s.key, `${late}its feed price is ${ageS} s old (limit ${s.maxSourceAge} s): the price pusher has to post`); if (!empty && s.official) soon(); } continue; }
+      // the program refuses an older feed price (2 s of doubt: our clock is the one of the last block; a slot is exact)
+      const unit = s.push ? "slots" : "s"; if (ageS > s.maxSourceAge + (s.push ? 0n : 2n)) { if (far || renew || old || m.markPrice === 0n || s.push /* nobody can open there without a young one */) { this.alarms.set(s.key, `${late}its feed price is ${ageS} ${unit} old (limit ${s.maxSourceAge} ${unit}): the price pusher has to post`); if (!empty && s.official) soon(); } continue; }
       this.alarms.delete(s.key); if (old) this.alarms.set(s.key, `${late}a crank is on its way`);
       if (!empty && far) soon();
       if (!(far || renew || fund) || !this.o.batch.ready(s.key, slot)) continue;

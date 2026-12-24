@@ -223,9 +223,9 @@ export class Liquidator {
       const lane = v.official ? 0 : 1, pool = [...takers.values()].filter((p) => this.o.userTakers.has(p.key) !== v.official), f = r.feeds.get(x.market), room = v.official ? null : this.o.userCap - this.o.userCap / 50n - this.heldOn(r, x.market, takes); // 2 % for a price that moves until it lands
       if (!pool.length) { reasons.push(v.official ? `${v.name}: no takeover portfolio is there for our own markets` : `${v.name}: no takeover portfolio is there for markets of users`); continue; }
       if (takes.filter((q) => q.v.official === v.official).length >= MAX_TAKES[lane] || (lane && (!r.users || this.o.userPurse.level < 2))) { reasons.push("queued"); continue; }
-      if (!v.official && (v.maxSourceAge < MIN_SOURCE_AGE || v.maxConfBps < MIN_CONF_BPS)) { reasons.push(`the relay of ${v.name} takes a price only up to ${v.maxSourceAge} s old and ${v.maxConfBps} bps unsure: it can lose its price at any time`); continue; }
+      if (!v.official && (v.maxSourceAge < MIN_SOURCE_AGE || v.maxConfBps < MIN_CONF_BPS)) { reasons.push(`the relay of ${v.name} takes a price only up to ${v.maxSourceAge} ${v.push ? "slots" : "s"} old and ${v.maxConfBps} bps unsure: it can lose its price at any time`); continue; }
       // an old one says nothing about where the price is now: the mark may be as old, and we would pay for what happened since
-      if (!v.official && (!f || f.ageS > v.maxSourceAge + 2n)) { reasons.push(`the feed of ${v.name} has no young price`); continue; }
+      if (!v.official && (!f || f.ageS > v.maxSourceAge + (v.push ? 0n : 2n))) { reasons.push(`the feed of ${v.name} has no young price`); continue; }
       if (room !== null && room <= this.o.userCap / 20n) { reasons.push(`we hold ${usd(this.o.userCap - this.o.userCap / 50n - room)} of ${v.name}, a user's market (limit ${usd(this.o.userCap)})`); continue; }
       const before = Math.min(this.refused.get(c.p.key) ?? 0, LADDER.length - 1); let best: { taker: Pfl; plan: TakeoverPlan; score: number } | null = null, whys: string[] = [];
       // whoever holds this side already, or will when our own transaction lands

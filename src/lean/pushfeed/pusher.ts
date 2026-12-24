@@ -6,7 +6,8 @@
 import { AddressLookupTableAccount, Keypair, PublicKey } from "@solana/web3.js";
 import { appendArchive, digestOf, type BatchDoc } from "./archive.ts";
 import { buildPostTx, minPostSize, planBatches, type Ctx, type TxMode } from "./batch.ts";
-import { BATCH_MAX, FEED_SIZE, KIND, SET_SIZE, parseFeed, parseSet, type PostEntry } from "./client.ts";
+import { BATCH_MAX, KIND, SET_SIZE, parseSet, type PostEntry } from "./client.ts";
+import { parseAnyFeed } from "./feed.ts";
 import type { PusherConn } from "./endpoints.ts";
 import { newMarketHealth, writeHealth, type HealthDoc } from "./health.ts";
 import { pfp, type Log } from "./log.ts";
@@ -173,19 +174,21 @@ export class PushFeedPusher {
 
     // 1. which markets may be served
     const seenBefore = new Map(this.seen);
-    const lost: { feed: string; slot: bigint; count: bigint }[] = [], servable: LoadedPolicy[] = [], stored = new Map<string, bigint>(), mineBy = new Map<string, PostRecLite>();
+    const lost: { feed: string; slot: bigint; count: bigint }[] = [], servable: LoadedPolicy[] = [], stored = new Map<string, bigint>(), mineBy = new Map<string, PostRecLite>(), limitedHere = new Set<string>();
     policies.forEach((lp, i) => {
       const m = this.h.markets[lp.policy.market]!, info = value[i + 1];
       m.servable = false;
-      if (!info || !info.owner.equals(this.o.programId) || info.data.length !== FEED_SIZE) return this.skip(lp.policy.market, "feed_mismatch", "feed account missing or not owned by the program", res);
-      const f = parseFeed(Buffer.from(info.data));
+      const f = info?.owner.equals(this.o.programId) ? parseAnyFeed(info.data) : null;
+      if (!f) return this.skip(lp.policy.market, "feed_mismatch", "feed account missing or not owned by the program", res);
       if (!f.set.equals(this.o.set)) return this.skip(lp.policy.market, "feed_mismatch", "feed belongs to another set", res);
       if (f.unitExp !== lp.policy.unitExp) return this.skip(lp.policy.market, "feed_mismatch", `on-chain unitExp ${f.unitExp} != policy ${lp.policy.unitExp}`, res);
       if (f.pending.kind === KIND.setPolicy) this.logOnce(`alert:setpolicy:${lp.policy.market}`, pfp("ALERT", { kind: "setpolicy_pending", market: lp.policy.market, proposed: f.pending.policy.toString("hex"), effectiveSlot: f.pending.effectiveSlot }));
       const bad = allowlistCheck(lp, f.policyHash);
       if (bad) return this.skip(lp.policy.market, "allowlist", bad, res);
       // also while the feed is paused: the posts that tell its last price are still there then
-      const read = lp.policy.maxMovePerMinBps !== undefined ? readFeed(this.seen.get(lp.policy.feed) ?? [], f, BigInt(Math.floor(nowMs / 400)), set, this.publishedOf(lp.policy.feed, f.aggCount)) : undefined;
+      const ours = lp.policy.maxMovePerMinBps !== undefined && !f.limited; // a v2 feed is limited by the program: the pusher posts what it sees
+      if (ours) limitedHere.add(lp.policy.market);
+      const read = ours ? readFeed(this.seen.get(lp.policy.feed) ?? [], f, BigInt(Math.floor(nowMs / 400)), set, this.publishedOf(lp.policy.feed, f.aggCount)) : undefined;
       if (read) this.seen.set(lp.policy.feed, read.seen);
       if (read && f.price === 0n && f.aggCount > 0n && read.skip !== "old_read" && !read.seen.some((x) => x.agg === f.lastAggSlot && x.cleared === "exact")) lost.push({ feed: lp.policy.feed, slot: f.lastAggSlot, count: f.aggCount });
       if (f.paused) return this.skip(lp.policy.market, "paused", "feed is paused", res);
@@ -219,7 +222,7 @@ export class PushFeedPusher {
         m.sourcesTotal = p.sources.length; m.sourcesFresh = v.all.filter((x) => x.state === "fresh").length;
         if (!v.ok) { this.skip(p.market, v.reason, v.detail, res); continue; }
         let { price, conf } = v;
-        if (p.maxMovePerMinBps !== undefined) {
+        if (p.maxMovePerMinBps !== undefined && limitedHere.has(p.market)) {
           limited.add(p.market);
           price = limitMove(v.price, this.seen.get(p.feed) ?? [], BigInt(context.slot), p.maxMovePerMinBps);
           if (price !== v.price) {

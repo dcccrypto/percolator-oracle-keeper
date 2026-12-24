@@ -149,10 +149,10 @@ export class World {
   }
   launch(feed: Feed, o: Parameters<World["launchIxs"]>[1] = {}): Launched { const x = this.launchIxs(feed, o); this.must(x.first, x.signers); if (o?.cls !== 0) this.must(x.second, x.second_); this.launched.push(x.l); return x.l; }
   /** the creator's RiskController with its pool */
-  controller(l: Launched, money: bigint): { cfg: PublicKey; lp: Trader } {
+  controller(l: Launched, money: bigint, dials: Partial<RC.Dials> = {}): { cfg: PublicKey; lp: Trader } {
     const P = this.ids, cfg = RC.deriveRiskCfg(P.risk_controller, l.market, l.creator.publicKey)[0], [rcPda, bump] = RC.deriveRcPda(P.risk_controller, cfg), lp = Keypair.generate(), c = l.creator.publicKey;
     this.must([...RC.prepareCfgIxs(P.risk_controller, { market: l.market, creator: c, payer: this.admin.publicKey, lamports: core.rentExempt(RC.RC_CFG_SIZE) }), core.createProgramAccount({ payer: this.admin.publicKey, account: lp.publicKey, programId: P.percolator, space: core.PORTFOLIO_SIZE }),
-      RC.initRisk(P.risk_controller, { cfg, payer: c, percolator: P.percolator, dex: this.dex.publicKey, market: l.market, lpPortfolio: lp.publicKey, rcPda, bump, launcherRecord: l.record, dials: { lambdaBps: 10_000n, kinkBps: 5_000n, utilMaxBps: 100n, spreadBps: 20n, lLaunch: 1_000n, thr: [5_000n * U, 20_000n * U, 100_000n * U], lev: [1_000n, 1_000n, 1_000n], epochSlots: 100n, minAgeSlots: 0n, reportTtl: 216_000n, nFloorAtoms: 200n * U, venueMode: 0, attMaxTier: 1, riskAuth: Keypair.generate().publicKey, lpAuth: Keypair.generate().publicKey, riskKey: Keypair.generate().publicKey } })], [l.creator, lp]);
+      RC.initRisk(P.risk_controller, { cfg, payer: c, percolator: P.percolator, dex: this.dex.publicKey, market: l.market, lpPortfolio: lp.publicKey, rcPda, bump, launcherRecord: l.record, dials: { lambdaBps: 10_000n, kinkBps: 5_000n, utilMaxBps: 100n, spreadBps: 20n, lLaunch: 1_000n, thr: [5_000n * U, 20_000n * U, 100_000n * U], lev: [1_000n, 1_000n, 1_000n], epochSlots: 100n, minAgeSlots: 0n, reportTtl: 216_000n, nFloorAtoms: 200n * U, venueMode: 0, attMaxTier: 1, riskAuth: Keypair.generate().publicKey, lpAuth: Keypair.generate().publicKey, riskKey: Keypair.generate().publicKey, ...dials } })], [l.creator, lp]);
     this.deposit(lp.publicKey, money); return { cfg, lp: { kp: l.creator, pfl: lp.publicKey } };
   }
 
