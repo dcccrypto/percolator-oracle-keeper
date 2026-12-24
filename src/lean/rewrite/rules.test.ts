@@ -10,6 +10,7 @@ import { Chain, refusal, type Acct } from "./chain.js";
 import { loadRewriteConfig } from "./config.js";
 import { readMarket, readPortfolio, type Mkt } from "./core.js";
 import { check, inTrouble, planTakeover, rescue } from "./plan.js";
+import { Liquidator } from "./liquidator.js";
 import { Prices, feedPrice, gapBps, renewAt } from "./prices.js";
 import type { Served } from "./registry.js";
 
@@ -89,4 +90,13 @@ test("settings: the stack manifest gives everything, and every mistake stops the
   const p = k(), c = loadRewriteConfig(base(), { LIQ_PORTFOLIOS: ` ${p}, ${k()} `, LIQ_PORTFOLIO: p }); assert.equal(c.takers.length, 2); assert.equal(c.pins.launcherCfgs.length, 2); assert.deepEqual(c.pins.official.map((o) => o.oracle), ["relay", "adapter"]); assert.equal(c.perMin, 60); assert.equal(c.userCap, 1_000_000_000n);
   assert.deepEqual(c.userTakers, []); const q = k(), two = loadRewriteConfig(base(), { LIQ_PORTFOLIOS: p, LIQ_USER_PORTFOLIOS: ` ${q}, ${q}` }); assert.deepEqual([two.takers, two.userTakers].map((l) => l.map(String)), [[p], [q]]); assert.throws(() => loadRewriteConfig(base(), { LIQ_PORTFOLIO: p, LIQ_USER_PORTFOLIOS: `${q},${p}` }), /only one of them/); assert.throws(() => loadRewriteConfig(base(), { LIQ_PORTFOLIOS: Array.from({ length: 9 }, k).join(), LIQ_USER_PORTFOLIOS: Array.from({ length: 8 }, k).join() }), /at most 16/);
   const bad = (f: (m: any) => void, env = {}, re = /./) => { const m = base(); f(m); assert.throws(() => loadRewriteConfig(m, env), re); }; bad((m) => { m.coreRules = "portfolio-v1"; }, {}, /rewrite-v1/); bad((m) => { delete m.programs.percolator; }); bad((m) => { m.dex = "x"; }); bad((m) => { m.singletons = {}; }, {}, /launcherCfg/); bad((m) => { delete m.programs.feed_relay; }); bad((m) => { m.markets.BTC.oracle = "ewma"; }); bad((m) => { m.markets.ETH.market = m.markets.BTC.market; }, {}, /two symbols/); bad(() => {}, { LIQ_PORTFOLIOS: "nonsense" }); bad(() => {}, { LEAN_RPC_PER_MIN: "0" }); bad(() => {}, { LIQ_PORTFOLIOS_LONG: k() }, /not used/);
+});
+
+test("a gain that waits on a user's resolved market does not hide a dead position of the same trader on one of ours, and each is its own item", () => {
+  const user = Keypair.generate().publicKey, u = user.toBase58(), b = bench(), chain = chainOf({}, b.now), batch = new Batcher({ chain, payer: payer.publicKey, live: true, now: b.now, log: b.log, name: "T", max: 12 }), k = pins();
+  const l = new Liquidator({ pins: k, chain, outbox: { open: () => [], recs: [], lost: [] } as any, batch, budgets: new MarketBudgets(b.now), payer: payer.publicKey, takers: [], userTakers: new Set(), userPurse: new Bucket(60, 60, b.now), live: true, now: b.now, log: b.log, userCap: 0n });
+  const leg = (index: number, market: any, marketId: bigint, rawBasis: bigint) => ({ index, side: rawBasis ? 1 : 0, sideName: "long", marketId, market, rawBasis, entryK: now().kLong, posPnl: rawBasis ? 0n : 5n, cachedMm: 0n, cachedIm: 0n, lockedMm: 0n }), legs = [leg(0, user, 9n, 0n), leg(1, K("market"), now().marketId, 7n)], p = { key: Keypair.generate().publicKey.toBase58(), legs } as any;
+  const markets = new Map([[u, now({ key: u, marketId: 9n, status: 2 } as any)], [M, now({ status: 1 })]]), r = { markets, served: new Map([[u, served({ key: u, official: false })], [M, served()]]), slot: SLOT, users: true } as any, out: { own: boolean; text: string }[] = [];
+  const c = { p, after: p, state: "ok" } as any, busy = new Set<any>(); (l as any).cleanup(r, [c], (x: any) => !busy.has(x), () => true, (_: any, x: any, _k: string, own: boolean, _i: any, text: string) => { out.push({ own, text }); }, [], () => true, (x: string) => (x === M ? "BTC" : "USER"));
+  assert.deepEqual(out.map((x) => [x.own, x.text.split(" ")[0]]), [[true, "CLEAR"], [false, "CLAIM"]]); assert.match(out[0].text, /CLEAR BTC of/);
 });

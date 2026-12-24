@@ -2,7 +2,7 @@
  * rewrite/batch.ts — many small permissionless instructions in few transactions (price cranks, refreshes, RiskController cranks), without letting one bad one spoil the others.
  *
  * A transaction fails as a whole, and anybody can make a market whose instruction always fails. So: the node's own simulation (Chain.fire) names the instruction that failed; its item leaves
- * the batch, waits (5 s, doubling up to 10 minutes) and from then on goes ALONE until it has worked once; the rest is sent again at once. Whether a sent one had its effect is seen in the
+ * the batch, waits (5 s, doubling up to 10 minutes; work on a portfolio is kept apart by kind and class, see liquidator.ts) and from then on goes ALONE until it has worked once; the rest is sent again at once. Whether a sent one had its effect is seen in the
  * next reads (`landed`), never asked for: an item that was sent MISSES times without any effect goes alone too, and is then simulated first.
  */
 import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
@@ -10,7 +10,7 @@ import { TX_MAX, txSize } from "./core.js";
 import type { Bucket } from "./budget.js";
 import type { Chain, Fired } from "./chain.js";
 
-export interface Item { /** what it is about: one entry per market or portfolio */ key: string; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean; /** it is about a market of the manifest. Those are never in one `send` with strangers' */ own?: boolean }
+export interface Item { /** what it is about: pauses and what is on its way are kept for each of these */ key: string; /** the portfolio, when it is about one */ who?: string; /** a refusal with this code is no reason to pause: what we read was older than the account */ again?: number; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean; /** it is about a market of the manifest. Those are never in one `send` with strangers' */ own?: boolean }
 interface Mark { maxPauseMs: number; fails: number; untilMs: number; alone: boolean; misses: number; sentSlot: number | null; why: string }
 export interface BatchStats { sent: number; items: number; refused: number; noVerdict: number; held: number }
 
@@ -41,8 +41,8 @@ export class Batcher {
   /** those that fail again and again */
   failing(): { key: string; fails: number; why: string }[] { return [...this.marks].filter(([, m]) => m.fails >= 3 || m.misses >= MISSES).map(([key, m]) => ({ key, fails: Math.max(m.fails, m.misses), why: m.why })); }
 
-  private fail(i: Item, why: string): void {
-    const m = this.mark(i.key); m.fails++; m.alone = true; m.why = why; m.untilMs = this.o.now() + Math.min(m.maxPauseMs, PAUSE_MS * 2 ** Math.min(7, m.fails - 1)); this.stats.refused++;
+  private fail(i: Item, why: string, code?: number | null): void {
+    const m = this.mark(i.key); m.fails++; m.alone = true; m.why = why; m.untilMs = this.o.now() + (i.again !== undefined && code === i.again ? 0 : Math.min(m.maxPauseMs, PAUSE_MS * 2 ** Math.min(7, m.fails - 1))); this.stats.refused++;
     if (m.fails <= 2 || m.fails % 10 === 0) this.o.log(`REFUSED ${this.o.name} ${i.text}: ${why} (${m.fails} times; next try in ${Math.round((m.untilMs - this.o.now()) / 1000)} s)`);
   }
 
@@ -75,7 +75,7 @@ export class Batcher {
         // whose instruction was it?
         let at = r.index, bad = -1; for (let j = 0; j < batch.length && at >= 0; j++) { at -= batch[j].ixs.length; if (at < 0) bad = j; }
         if (bad < 0) { if (batch.length === 1) bad = 0; else { for (const i of batch) this.mark(i.key).alone = true; this.o.log(`REFUSED ${this.o.name} (${batch.length}) without saying which: each goes alone from now on: ${r.why}`); return; } }
-        this.fail(batch[bad], `${r.code ?? ""} ${r.why}`.trim().slice(0, 160)); batch.splice(bad, 1);
+        this.fail(batch[bad], `${r.code ?? ""} ${r.why}`.trim().slice(0, 160), r.code); batch.splice(bad, 1);
       }
     }));
     return done;
