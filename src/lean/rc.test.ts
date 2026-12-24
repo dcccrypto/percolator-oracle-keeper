@@ -243,3 +243,11 @@ test("rc / liquidation health: a slow running tick is code 1, a stalled loop cod
     k.stats.consecutiveErrors = 0; k.stats.held = 1; h = k.health(6000); assert.equal(h.code, label === "crank" ? 1 : 0, label);
   }
 });
+
+test("rc health follows the loop's own interval: no alarm between two rounds, still code 2 when a round is missed", () => {
+  const t = 100_000_000;
+  const at = (sinceOk: number, pollMs: number) => { const k: any = Object.create(RiskControllerKeeper.prototype); Object.assign(k, { o: { pollMs }, stats: { lastOkMs: t - sinceOk, consecutiveErrors: 0 }, alarms: new Map(), staleAlarms: new Map(), backoff: new Map(), risk: new Map(), roleAlarms: new Map(), recs: [], results: [], now: () => t, tickStartMs: null }); return k.health(10_000).code; };
+  assert.equal(at(555_000, 600_000), 0);
+  assert.equal(at(1_300_000, 600_000), 2);
+  assert.equal(at(101_000, 10_000), 2);
+});

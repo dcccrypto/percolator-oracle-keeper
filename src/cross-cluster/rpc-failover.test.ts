@@ -1457,3 +1457,41 @@ describe("rpc-failover: 2026-12-10 lockout (sole answering endpoint, stale ceili
     void net;
   });
 });
+
+// #422: every endpoint stale for many polls (backoff grown to backoffMaxMs), then all recover: the next poll must probe, not wait the backoff out.
+describe("rpc-failover: stale getLatestBlockhash on every endpoint, then recovery (#422)", () => {
+  const blockhash = (f: RpcFailover, commitment = "processed") =>
+    f.fetch(P, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestBlockhash", params: [{ commitment }] }) });
+  const bhOf = async (r: Response) => ((await r.json()) as { result: { value: { blockhash: string } } }).result.value.blockhash;
+
+  it("all endpoints stale for 40 polls, then both recover: blockhash() resolves within ~one poll, not after the grown backoff", async () => {
+    const { f, net, tick } = mk({ [P]: { bhLag: 3_800 }, [F1]: { bhLag: 3_800 } }, [P, F1], { backoffBaseMs: 2_000, backoffMaxMs: 300_000 });
+    for (let i = 0; i < 40; i++) {
+      await assert.rejects(blockhash(f), /rpc-degraded: no devnet RPC endpoint is serving a fresh blockhash/);
+      tick(2_000);
+    }
+    net.hosts[P] = { bhLag: 0 };
+    net.hosts[F1] = { bhLag: 0 };
+    let ok = false;
+    for (let i = 0; i < 2 && !ok; i++) {
+      try {
+        await bhOf(await blockhash(f));
+        ok = true;
+      } catch {
+        tick(2_000);
+      }
+    }
+    assert.ok(ok, "blockhash() must resolve within ~4 s of the RPCs recovering");
+  });
+
+  it("while they stay stale the forced probe is rate-limited to one per backoffBaseMs and no stale blockhash is ever handed out", async () => {
+    const { f, net, tick } = mk({ [P]: { bhLag: 3_800 }, [F1]: { bhLag: 3_800 } }, [P, F1], { backoffBaseMs: 2_000, backoffMaxMs: 300_000 });
+    for (let i = 0; i < 30; i++) {
+      await assert.rejects(blockhash(f), /rpc-degraded/); // every poll refused: a stale reply is judged and dropped, never served
+      tick(100);
+    }
+    // 30 polls over 3 s: 2 initial probes + one forced probe per 2 s + the natural cooldown ends, not one probe per poll (32)
+    const bhCalls = net.calls.filter((c) => c.method === "getLatestBlockhash").length;
+    assert.ok(bhCalls <= 8, `forced probes not rate-limited: ${bhCalls} getLatestBlockhash calls`);
+  });
+});
