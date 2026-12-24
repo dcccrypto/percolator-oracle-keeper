@@ -630,12 +630,15 @@ export class LeanLiquidator {
 
   /**
    * The best takeover portfolio for a leg on the projected states `T`, or why there is none. A whole leg beats a slice; then a tagged portfolio, one that holds only this side, a flat one,
-   * any other; among equals the one with the most free capital, so that a fall does not hit one portfolio while the others are idle. `wait` = a portfolio that could take it but for rule 3 ("" = only a lost transaction that does not give way is in the way: no turn needed).
+   * any other; among equals the one with the most free capital, so that a fall does not hit one portfolio while the others are idle. All these come after a portfolio with no leg in an ACTIVE market whose oracle is stale (the next Core refuses it as taker, error 106). `wait` = a portfolio that could take it but for rule 3 ("" = only a lost transaction that does not give way is in the way: no turn needed).
    */
   private pick(e: LegEval, victim: PflState, s: Snapshot, T: ReadonlyMap<string, PflState>, pend: ReadonlyMap<string, string>, yields: ReadonlyMap<string, bigint>): { pfl: PflState; plan: TakeoverSlicePlan } | { why: string; wait: string | null } {
     if (!T.size) return { wait: null, why: this.o.takeoverPortfolios.length ? `takeover impossible (none of the ${this.o.takeoverPortfolios.length} configured takeover portfolios is a Portfolio of this dex owned by the liquidator key)` : "takeover impossible (no takeover portfolio is configured)" };
     const want = sideName(e.side), mine = `${e.market}:${e.side}`, ladder = this.o.safetyLadderBps ?? LADDER; let probs: string[] = [], wait: string | null = null;
     const flats = [...T.values()].filter((p) => !this.o.takeoverSides?.get(p.key) && this.legSide(p) === SIDE.FLAT).length;
+    const old = (p: PflState) => p.legs.some((l) => { const m = s.markets.get(l.market); return l.side !== SIDE.FLAT && m?.status === STATUS.ACTIVE && BigInt(s.slot) + 1n - m.lastOracleSlot > m.maxStaleness; });
+    let busy: string | null = null; // a portfolio without an old price that fits but waits: better than a certain refusal
+    let last: { pfl: PflState; plan: TakeoverSlicePlan } | null = null;
     for (let i = Math.min((this.refused.get(legKey(e)) ?? 0) + (this.lagSlots >= LeanLiquidator.OLD_READ_SLOTS ? 1 : 0), ladder.length - 1); i >= 0; i--) {
       let best: { pfl: PflState; plan: TakeoverSlicePlan; score: number; free: bigint } | null = null; probs = []; wait = null;
       for (const p of T.values()) {
@@ -644,13 +647,16 @@ export class LeanLiquidator {
         const plan = planTakeoverSlice(victim, e.legIndex, s.markets, p, BigInt(s.slot) + 1n, { slice: this.o.slice ?? true, safetyBps: ladder[i], rules: this.rules });
         if (!plan.feasible) { probs.push(`${short(p.key)}: ${plan.reason} — ${plan.detail}`); continue; }
         const shut = b !== undefined && b !== mine && !(b === HELD && hasLeg(p, e.market));
-        if (!shut && !hasLeg(p, e.market) && (yields.get(p.key) ?? 0n) > e.notional * LeanLiquidator.YIELD_TO) { probs.push(`${short(p.key)}: waits for the fate of a larger transaction of ours into it`); wait ??= ""; continue; }
-        if (shut || (turn !== undefined && turn !== mine)) { probs.push(`${short(p.key)}: ${shut ? "waits for the fate of our own transaction into it" : "kept for a leg on another market that waited for it"}`); if (!wait || turn === mine) wait = p.key; continue; }
-        const held = this.legSide(p), free = takeoverFreeCapital(p), score = (plan.full ? 0 : 10) + (role ? 0 : held === e.side ? 1 : held === SIDE.FLAT ? (flats > 1 ? 1 : 2) : 3);
+        if (!shut && !hasLeg(p, e.market) && (yields.get(p.key) ?? 0n) > e.notional * LeanLiquidator.YIELD_TO) { probs.push(`${short(p.key)}: waits for the fate of a larger transaction of ours into it`); wait ??= ""; if (!old(p)) busy ??= ""; continue; }
+        if (shut || (turn !== undefined && turn !== mine)) { probs.push(`${short(p.key)}: ${shut ? "waits for the fate of our own transaction into it" : "kept for a leg on another market that waited for it"}`); if (!wait || turn === mine) wait = p.key; if (!old(p)) busy ??= p.key; continue; }
+        const held = this.legSide(p), free = takeoverFreeCapital(p), score = (old(p) ? 100 : 0) + (plan.full ? 0 : 10) + (role ? 0 : held === e.side ? 1 : held === SIDE.FLAT ? (flats > 1 ? 1 : 2) : 3);
         if (!best || score < best.score || (score === best.score && (plan.rawClose > best.plan.rawClose || (plan.rawClose === best.plan.rawClose && free > best.free)))) best = { pfl: p, plan, score, free };
       }
-      if (best) return best;
+      if (best && best.score < 100) return best;
+      last ??= best; // only old-price portfolios at this margin: a smaller margin may show one without
     }
+    if (last && busy === null) return last;
+    wait ??= busy;
     return { wait, why: wait !== null ? `takeover waits (${probs.join("; ")})` : `takeover impossible: no ${want} takeover portfolio can take this ${this.sym(e.market)} leg; add capital to one or a funded portfolio as LIQ_PORTFOLIOS_${want.toUpperCase()} (${probs.join("; ")})` };
   }
 
