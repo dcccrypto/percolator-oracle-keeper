@@ -18,7 +18,7 @@ import type { Acct } from "./chain.js";
 import { isOpen, mkt } from "./core.js";
 import type { Pins, Served } from "./registry.js";
 
-interface Rc { cfg: PublicKey; market: PublicKey; creator: string; sinceMs: number; lookMs: number; crankMs: number; lp: PublicKey | null; why: string }
+interface Rc { own: boolean; cfg: PublicKey; market: PublicKey; creator: string; sinceMs: number; lookMs: number; crankMs: number; lp: PublicKey | null; why: string }
 export const CRANK_MS = 120_000, CRANK_EMPTY_MS = 900_000, SYNC_MS = 300_000;
 const SOON_MS = 25_000, SOON_GAP_MS = 60_000;
 const NEW_MS = 600_000, LOOK_NEW_MS = 5_000, LOOK_MS = 60_000, LOOKS = 10, SYNCS = 16;
@@ -33,8 +33,8 @@ export class Controllers {
   wants(served: ReadonlyMap<string, Served>): PublicKey[] {
     const P = this.o.pins.riskController, t = this.o.now(); if (!P) return [];
     for (const k of this.rcs.keys()) if (!served.has(k)) this.rcs.delete(k);
-    for (const [k, s] of served) { if (!s.creator) continue; const c = s.creator.toBase58(); if (this.rcs.get(k)?.creator !== c) this.rcs.set(k, { cfg: deriveRiskCfg(P, s.market, s.creator)[0], market: s.market, creator: c, sinceMs: t, lookMs: -Infinity, crankMs: -Infinity, lp: null, why: "" }); }
-    return [...this.rcs.values()].filter((x) => t - x.lookMs >= (x.lp ? 5 * LOOK_MS : t - x.sinceMs < NEW_MS ? LOOK_NEW_MS : LOOK_MS)).sort((a, b) => a.lookMs - b.lookMs).slice(0, LOOKS).map((x) => x.cfg);
+    for (const [k, s] of served) { if (!s.creator) continue; const c = s.creator.toBase58(); if (this.rcs.get(k)?.creator !== c) this.rcs.set(k, { own: s.official, cfg: deriveRiskCfg(P, s.market, s.creator)[0], market: s.market, creator: c, sinceMs: t, lookMs: -Infinity, crankMs: -Infinity, lp: null, why: "" }); }
+    return [...this.rcs.values()].filter((x) => t - x.lookMs >= (x.lp ? 5 * LOOK_MS : t - x.sinceMs < NEW_MS ? LOOK_NEW_MS : LOOK_MS)).sort((a, b) => Number(b.own) - Number(a.own) || a.lookMs - b.lookMs).slice(0, LOOKS).map((x) => x.cfg);
   }
   use(read: ReadonlyMap<string, Acct | null>, markets: ReadonlyMap<string, Market>): void {
     const P = this.o.pins; if (!P.riskController) return;
@@ -64,11 +64,11 @@ export class Controllers {
     }
   }
 
-  /** `crank` = the budget has room for cranks. Records are not asked: their scan had to wait for room already */
-  plan(markets: ReadonlyMap<string, Market>, slot: number, cranks = true): Item[] {
+  /** `cranks`, `users` = the budget has room for cranks, on our own markets and on those of users. Records are not asked: their scan had to wait for room already */
+  plan(markets: ReadonlyMap<string, Market>, slot: number, cranks = true, users = cranks): Item[] {
     const P = this.o.pins.riskController, t = this.o.now(), out: Item[] = []; if (!P) return out;
-    if (cranks) for (const [k, x] of this.rcs) {
-      const m = markets.get(k); if (!x.lp || !m || m.status !== 0 || t - x.crankMs < (m.activeLegs > 0n ? CRANK_MS : CRANK_EMPTY_MS) || !this.o.batch.ready(`rc:${k}`, slot)) continue;
+    if (cranks || users) for (const [k, x] of [...this.rcs].sort((a, b) => Number(b[1].own) - Number(a[1].own))) {
+      const m = markets.get(k); if (!(x.own ? cranks : users) || !x.lp || !m || m.status !== 0 || t - x.crankMs < (m.activeLegs > 0n ? CRANK_MS : CRANK_EMPTY_MS) || !this.o.batch.ready(`rc:${k}`, slot)) continue;
       x.crankMs = t; out.push({ key: `rc:${k}`, group: "risk", text: `RC ${k.slice(0, 8)}`, ixs: [crank(P, { cfg: x.cfg, market: x.market, lpPortfolio: x.lp })] });
     }
     for (const s of this.stale.splice(0, SYNCS)) { const x = this.rcs.get(s.market); if (x && this.o.budgets.try(s.market) && this.o.batch.ready(`rec:${s.rec.toBase58()}`, slot)) out.push({ key: `rec:${s.rec.toBase58()}`, group: "risk", text: `SYNC ${s.portfolio.toBase58().slice(0, 6)}…`, ixs: [syncRec(P, { cfg: s.cfg, takerPortfolio: s.portfolio, market: x.market, takerRec: s.rec })] }); }

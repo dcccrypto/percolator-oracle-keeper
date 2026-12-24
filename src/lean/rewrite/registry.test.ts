@@ -50,6 +50,12 @@ test("two hundred broken launches: a read never grows, the newest one is in the 
   const w = r.wants().map((k) => k.toBase58()); assert.ok(w.length <= 1 + 2 * 20); assert.ok(w.includes(K("market").toBase58()), "a served market is looked at again"); r.use(new Map(r.wants().map((k) => [k.toBase58(), null])));
   const fresh = Keypair.generate().publicKey; r.scanResult([row(), ...crowd, row((x) => { put(fresh, 40)(x); x.writeBigUInt64LE(9_999n, 144); }, fresh)]); assert.ok(r.wants().some((k) => k.equals(fresh)));
 });
+test("our own markets are looked at first and never wait for launches, not even when nothing of users is read", () => { // regression (council rw-clients r1): 400 launches delayed a pause of BTC by 87 s, 300 at the start its first price by 25 s
+  const mine = ["BTC", "SOL", "ETH"].map((symbol) => ({ symbol, market: Keypair.generate().publicKey, cfg: Keypair.generate().publicKey, oracle: "relay" as const })), { b, r } = made({ official: mine });
+  r.use(read({ market: null, relay: null })); r.scanResult(Array.from({ length: 300 }, (_, i) => { const m = Keypair.generate().publicKey; return row((x) => { put(m, 40)(x); x.writeBigUInt64LE(BigInt(i), 144); }, m); }));
+  for (let n = 0; n < 30; n++) { const w = r.wants().map(String); mine.forEach((o, i) => { assert.equal(w[1 + 2 * i], o.market.toBase58()); assert.equal(w[2 + 2 * i], o.cfg.toBase58()); }); assert.ok(w.length <= 1 + 2 * (3 + 20)); r.use(new Map(w.filter((k) => !mine.some((o) => String(o.market) === k || String(o.cfg) === k)).map((k) => [k, null]))); b.ms += 1_000; }
+  assert.equal(r.wants(false).length, 1 + 2 * 3);
+});
 test("our own markets are served first, however large the launched ones are", () => { // regression (council rw-clients r1): large launched markets pushed BTC off the list, its price froze and nobody could close
   const { r } = served(), b = bench(), small = new Registry(pins(), b.now, b.log, 5), s = r.served.get(K("market").toBase58())!, m = new Map<string, any>();
   for (let i = 0; i < 200; i++) { small.served.set(`big${i}`, { ...s, key: `big${i}`, official: false, launchSlot: BigInt(1000 + i) }); m.set(`big${i}`, { oiLong: 50_000_000n, oiShort: 50_000_000n, markPrice: 100_000_000n }); }

@@ -32,24 +32,27 @@ export class Chain {
   readonly calls: Record<string, number> = {};
   private readonly recent: number[] = [];
   readonly bucket: Bucket;
+  /** the same without what is spent for markets of users: what our own markets may still do does not depend on how many of the others there are */ readonly own: Bucket;
   /** newest bank any answer came from */
   slot = 0;
   private bh: { blockhash: string; lastValid: number; atMs: number } | null = null; private nonce = 0;
-  constructor(readonly o: { conn: Connection; payer: Keypair; now: () => number; perMin?: number; timeoutMs?: number; cu?: number }) { this.bucket = new Bucket(o.perMin ?? 60, Math.max(20, o.perMin ?? 60), o.now); }
+  constructor(readonly o: { conn: Connection; payer: Keypair; now: () => number; perMin?: number; timeoutMs?: number; cu?: number }) { this.bucket = new Bucket(o.perMin ?? 60, Math.max(20, o.perMin ?? 60), o.now); this.own = new Bucket(this.bucket.perMin, this.bucket.size, o.now); }
 
   private readonly had = new Map<string, number>();
   /** may something of this kind be done now? When the budget never recovers, once every 10 minutes all the same: nothing is put off for ever.
    *  `id` = who asks: two duties of one kind each have their own ten minutes (the first one used up the turn of the second) */
-  room(need: Need, id: string = need): boolean { const t = this.o.now(), last = this.had.get(id); if (last === undefined) this.had.set(id, t); if (this.bucket.fill < RESERVE[need] && t - (last ?? t) < STARVED_MS) return false; this.had.set(id, t); return true; }
+  room(need: Need, id: string = need, of: Bucket = this.own): boolean { const t = this.o.now(), last = this.had.get(id); if (last === undefined) this.had.set(id, t); if (of.fill < RESERVE[need] && t - (last ?? t) < STARVED_MS) return false; this.had.set(id, t); return true; }
   /** requests in the last minute */
   get perMinute(): number { const t = this.o.now() - 60_000; while (this.recent.length && this.recent[0] < t) this.recent.shift(); return this.recent.length; }
   /** how much longer than usual an answer may take now, 1 to 3: a crowded gateway answers after 10 s, and giving up at 8 every time means that nothing ever works; one quick answer brings it back */
   private slack = 1;
   async call<T>(method: string, f: (c: Connection) => Promise<T>, limit?: number): Promise<T> {
-    this.calls[method] = (this.calls[method] ?? 0) + 1; this.recent.push(this.o.now()); this.bucket.take(); const base = this.o.timeoutMs ?? 8_000, ms = limit ?? base * this.slack, t = performance.now();
+    this.calls[method] = (this.calls[method] ?? 0) + 1; this.recent.push(this.o.now()); this.bucket.take(); this.own.take(); const base = this.o.timeoutMs ?? 8_000, ms = limit ?? base * this.slack, t = performance.now();
     try { const x = await within(ms, Promise.resolve().then(() => f(this.o.conn))); if (limit === undefined && performance.now() - t < base / 2) this.slack = 1; return x; }
     catch (e) { if (limit === undefined && performance.now() - t >= ms * 0.95) this.slack = Math.min(3, this.slack + 1); throw e; }
   }
+  /** `n` requests that were or will be made are for markets of users */
+  theirs(n: number): void { this.own.take(-n); }
   see(slot: unknown): void { if (typeof slot === "number" && slot > this.slot) this.slot = slot; }
 
   /** 100 accounts per request; an account that does not exist is null */

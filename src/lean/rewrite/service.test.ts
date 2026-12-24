@@ -27,9 +27,15 @@ test("mainnet needs its explicit confirmation here too", () => {
 });
 test("the service script: settings, dry-run switch, and what it refuses", () => {
   const file = path.join(dir(), "takers.txt"); fs.writeFileSync(file, `# ours\n${key()}\n\n${key()} # second\n`); const M = manifest(), only = { LEAN_STACK_MANIFEST: M, LEAN_SERVICE_CHECK_ONLY: "1" };
-  assert.equal(service({ ...only, LIQ_PORTFOLIO_FILE: file }).text.trim(), "lean-rewrite: cluster=devnet mode=--live takeover portfolios=2"); assert.match(service(only).text, /takeover portfolios=0/);
+  assert.equal(service({ ...only, LIQ_PORTFOLIO_FILE: file }).text.trim(), "lean-rewrite: cluster=devnet mode=--live takeover portfolios=2 for users' markets=0"); assert.match(service(only).text, /takeover portfolios=0 for users' markets=0/);
   for (const v of ["1", "true", " yes ", "on"]) assert.match(service({ ...only, DRY_RUN: v }).text, /mode=--dry-run/); for (const v of ["", "0", "false", "OFF"]) assert.match(service({ ...only, KEEPER_DRY_RUN: v }).text, /mode=--live/);
   for (const [env, why] of [[{ ...only, LEAN_CLUSTER: "mainnet-beta" }, /must be devnet or local/], [{ ...only, LEAN_STACK_MANIFEST: manifest({ coreRules: "v2" }) }, /no coreRules/], [{ ...only, LIQ_PORTFOLIO_FILE: "/nowhere/list" }, /no file/]] as [Record<string, string>, RegExp][]) { const r = service(env); assert.equal(r.code, 2); assert.match(r.text, why); }
+});
+test("the list of takeover portfolios: a plain address is for our own markets as before, `user` behind it for users' markets, and anything else stops the start", () => {
+  const M = manifest(), list = (text: string) => { const f = path.join(dir(), "takers.txt"); fs.writeFileSync(f, text); return service({ LEAN_STACK_MANIFEST: M, LEAN_SERVICE_CHECK_ONLY: "1", LIQ_PORTFOLIO_FILE: f }); }, [a, b, c] = [key(), key(), key()];
+  const n = (text: string) => { const r = list(text); assert.equal(r.code, 0, r.text); return /portfolios=(\d+) for users' markets=(\d+)/.exec(r.text)!.slice(1).map(Number); };
+  assert.deepEqual(n(`${a}\n${b}\n`), [2, 0]); assert.deepEqual(n(`# ours\n${a}\r\n  ${b} official # x\n\n${c}\tuser\n`), [2, 1]); assert.deepEqual(n(`${c} user`), [0, 1]); assert.deepEqual(n("# none\n"), [0, 0]);
+  for (const [text, why] of [[`${a} users\n`, /line 1/], [`${a}\n${b} ${c}\n`, /line 2/], [`${a} user x\n`, /line 1/], [`${a}\n${a} user\n`, /cannot serve both/]] as [string, RegExp][]) { const r = list(text); assert.equal(r.code, 2, text); assert.match(r.text, why); assert.match(r.text, /is not a list/); }
 });
 test("the vendored clients are the recorded ones", () => {
   const base = path.join(ROOT, "src/lean/rewrite/vendor"), want = JSON.parse(fs.readFileSync(path.join(base, "PROVENANCE.json"), "utf8")).sha256 as Record<string, string>, have: Record<string, string> = {};

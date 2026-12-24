@@ -186,8 +186,8 @@ export class World {
     return { schema: "percolator-lean-stack/1", network: "local", coreRules: "rewrite-v1", dex: this.dex.publicKey.toBase58(), mint: this.mint.toBase58(), singletons: { launcherCfg: this.launcherCfg.publicKey.toBase58() }, programs: Object.fromEntries(Object.entries(this.ids).map(([k, id]) => [k, { id: id.toBase58() }])),
       markets: Object.fromEntries(Object.entries(o.official ?? {}).map(([s, l]) => [s, { market: l.market.toBase58(), oracle: "feed_relay", relayCfg: l.relay.toBase58() }])) };
   }
-  keeper(o: { official?: Record<string, Launched>; takers?: PublicKey[]; journal?: string | null; live?: boolean; env?: Record<string, string> } = {}): Keeper {
-    const cfg = loadRewriteConfig(this.manifest(o), { LIQ_PORTFOLIOS: (o.takers ?? []).map((k) => k.toBase58()).join(","), ...o.env });
+  keeper(o: { official?: Record<string, Launched>; /** takeover portfolios for the markets of the manifest */ takers?: PublicKey[]; /** and for those that users launched */ userTakers?: PublicKey[]; journal?: string | null; live?: boolean; env?: Record<string, string> } = {}): Keeper {
+    const cfg = loadRewriteConfig(this.manifest(o), { LIQ_PORTFOLIOS: (o.takers ?? []).map((k) => k.toBase58()).join(","), LIQ_USER_PORTFOLIOS: (o.userTakers ?? []).map((k) => k.toBase58()).join(","), ...o.env });
     return new Keeper({ cfg, conn: this.conn, payer: this.keeperKey, live: o.live ?? true, journal: o.journal ?? null, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
   }
   /** a takeover portfolio of the keeper */

@@ -7,9 +7,10 @@
  */
 import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { TX_MAX, txSize } from "./core.js";
+import type { Bucket } from "./budget.js";
 import type { Chain, Fired } from "./chain.js";
 
-export interface Item { /** what it is about: one entry per market or portfolio */ key: string; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean }
+export interface Item { /** what it is about: one entry per market or portfolio */ key: string; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean; /** it is about a market of the manifest. Those are never in one `send` with strangers' */ own?: boolean }
 interface Mark { maxPauseMs: number; fails: number; untilMs: number; alone: boolean; misses: number; sentSlot: number | null; why: string }
 export interface BatchStats { sent: number; items: number; refused: number; noVerdict: number; held: number }
 
@@ -55,12 +56,12 @@ export class Batcher {
     return out;
   }
 
-  /** `most` = transactions at most (one that is sent again after a refusal counts) */
-  async send(items: readonly Item[], slot: number, most = 12): Promise<number> {
+  /** `most` = transactions at most (one that is sent again after a refusal counts); `purse` = what they are charged to */
+  async send(items: readonly Item[], slot: number, most = 12, purse?: Bucket): Promise<number> {
     let left = most, done = 0; for (const i of items) this.mark(i.key).maxPauseMs = i.maxPauseMs ?? PAUSE_MAX_MS;
     await Promise.all(this.pack(items).map(async (batch) => {
       while (batch.length && left > 0) {
-        left--; const alone = batch.length === 1 && this.marks.get(batch[0].key)?.alone, ixs = batch.flatMap((i) => i.ixs); let r: Fired;
+        left--; if (purse) { purse.take(); this.o.chain.theirs(1); } const alone = batch.length === 1 && this.marks.get(batch[0].key)?.alone, ixs = batch.flatMap((i) => i.ixs); let r: Fired;
         if (alone || !this.o.live) { // one that failed before is asked first: a refusal costs nothing, and its logs say when it works without doing anything
           r = await this.o.chain.simulate(ixs);
           if (r.ok && this.o.nothing?.(r.logs ?? [])) { this.stats.held++; if (alone) { const m = this.mark(batch[0].key); m.untilMs = this.o.now() + 10_000; m.why = "the program holds it"; } return; }

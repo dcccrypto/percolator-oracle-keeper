@@ -28,8 +28,8 @@ export const isEmpty = (m: Market): boolean => m.oiLong === 0n && m.oiShort === 
 export const gapBps = (mark: bigint, feed: bigint): bigint => (mark === 0n ? 10_000n : ((feed > mark ? feed - mark : mark - feed) * 10_000n) / mark);
 
 export class Prices {
-  /** some market with positions is behind its feed: come back soon */
-  behind = false;
+  /** some market with positions is behind its feed: come back soon. Ours, and those of users */
+  behind = false; behindUser = false;
   /** market -> why its price is not renewed now (health) */
   readonly alarms = new Map<string, string>();
   /** market -> the last feed price seen, with its age */
@@ -40,11 +40,11 @@ export class Prices {
   /** price accounts of the served markets (few: markets share them) */
   wants(list: readonly Served[]): PublicKey[] { return [...new Map(list.flatMap((s) => s.sources).map((k) => [k.toBase58(), k])).values()]; }
 
-  /** cranks that are due, those of markets with positions first */
-  plan(list: readonly Served[], markets: ReadonlyMap<string, Market>, read: ReadonlyMap<string, Acct | null>, unix: bigint | null, slot: number): Item[] {
-    const out: { i: Item; rank: bigint }[] = [], t = this.o.now(); this.behind = false; const names = new Set(list.map((s) => s.key));
+  /** cranks that are due: our own markets first, then by positions, age and distance. `users` = false: the markets of users wait for a later round, and what is known of them stays */
+  plan(list: readonly Served[], markets: ReadonlyMap<string, Market>, read: ReadonlyMap<string, Acct | null>, unix: bigint | null, slot: number, users = true): Item[] {
+    const out: { i: Item; rank: bigint }[] = [], t = this.o.now(); this.behind = false; if (users) this.behindUser = false; const names = new Set(list.map((s) => s.key));
     for (const m of [this.alarms, this.feeds, this.fundMs, this.seen]) for (const k of m.keys()) if (!names.has(k)) m.delete(k);
-    for (const s of list) try {
+    for (const s of list) if (s.official || users) try {
       const m = markets.get(s.key); if (!m) { this.alarms.set(s.key, "its market does not show"); continue; }
       if (m.status !== STATUS.ACTIVE) { this.alarms.delete(s.key); this.feeds.delete(s.key); continue; }
       const last = this.seen.get(s.key); if (last === undefined || m.lastOracleSlot > last) { if (last !== undefined) { this.o.batch.landed(s.key); this.fundMs.set(s.key, t); } this.seen.set(s.key, m.lastOracleSlot); }
@@ -54,18 +54,18 @@ export class Prices {
       const q = s.sources[1] ? feedPrice(read.get(s.sources[1].toBase58()), unix) : null; if (typeof q === "string") { this.alarms.set(s.key, late + q); continue; }
       const target = q ? (q.price ? (f.price * 1_000_000n) / q.price : 0n) : f.price, ageS = q && q.ageS > f.ageS ? q.ageS : f.ageS; if (target === 0n) continue;
       this.feeds.set(s.key, { price: target, ageS });
-      const empty = isEmpty(m), gap = gapBps(m.markPrice, target), both = m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n, renew = age >= renewAt(m.maxStaleness);
+      const soon = () => { if (s.official) this.behind = true; else this.behindUser = true; }, empty = isEmpty(m), gap = gapBps(m.markPrice, target), both = m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n, renew = age >= renewAt(m.maxStaleness);
       const far = gap >= (empty ? this.o.emptyGapBps ?? GAP_EMPTY_BPS : this.o.gapBps ?? GAP_BPS), fund = both && t - (this.fundMs.get(s.key) ?? 0) >= FUND_MS;
       // the program refuses an older feed price (2 s of doubt: our clock is the one of the last block)
-      if (ageS > s.maxSourceAge + 2n) { if (far || renew || old || m.markPrice === 0n) { this.alarms.set(s.key, `${late}its feed price is ${ageS} s old (limit ${s.maxSourceAge} s): the price pusher has to post`); if (!empty) this.behind = true; } continue; }
+      if (ageS > s.maxSourceAge + 2n) { if (far || renew || old || m.markPrice === 0n) { this.alarms.set(s.key, `${late}its feed price is ${ageS} s old (limit ${s.maxSourceAge} s): the price pusher has to post`); if (!empty && s.official) soon(); } continue; }
       this.alarms.delete(s.key); if (old) this.alarms.set(s.key, `${late}a crank is on its way`);
-      if (!empty && far) this.behind = true;
+      if (!empty && far) soon();
       if (!(far || renew || fund) || !this.o.batch.ready(s.key, slot)) continue;
       if (fund) this.fundMs.set(s.key, t); // asked for once a minute, also when the program holds it
       const P = this.o.pins, ixs = s.oracle === "relay" ? [crank(P.feedRelay!, { cfg: s.cfg, market: s.market, source: s.sources[0], relayPda: s.authority, percolator: P.percolator })]
         : adapterRecordAndCrank(P.oracleAdapter!, { cfg: s.cfg, market: s.market, percolator: P.percolator, feed: s.sources[0], feedType: 1, ...(s.sources[1] ? { quoteFeed: s.sources[1], quoteFeedType: 1 } : {}) });
       const worth = ((m.oiLong > m.oiShort ? m.oiLong : m.oiShort) * m.markPrice) / 1_000_000n, group = worth >= 1_000_000n ? "positions" : "empty";
-      out.push({ rank: (group === "positions" ? 1n << 60n : 0n) + (renew ? 1n << 50n : 0n) + gap, i: { key: s.key, ixs, group, must: group === "positions", ...(renew ? { renew } : {}), ...(group === "positions" ? { maxPauseMs: 15_000 } : {}), text: `${s.name} ${m.markPrice} -> ${target} (${m.markPrice === 0n ? "first price" : far ? `${gap} bps` : renew ? `${age} slots old` : "funding"})` } });
+      out.push({ rank: (s.official ? 1n << 62n : 0n) + (group === "positions" ? 1n << 60n : 0n) + (renew ? 1n << 50n : 0n) + gap, i: { key: s.key, ixs, group, own: s.official, must: group === "positions", ...(renew ? { renew } : {}), ...(group === "positions" ? { maxPauseMs: 15_000 } : {}), text: `${s.name} ${m.markPrice} -> ${target} (${m.markPrice === 0n ? "first price" : far ? `${gap} bps` : renew ? `${age} slots old` : "funding"})` } });
     } catch (e) { this.alarms.set(s.key, `left out: ${errText(e).slice(0, 120)}`); } // never at the cost of the other markets
     return out.sort((a, b) => (b.rank > a.rank ? 1 : b.rank < a.rank ? -1 : 0)).map((x) => x.i);
   }

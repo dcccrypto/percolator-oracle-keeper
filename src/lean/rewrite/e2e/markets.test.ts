@@ -33,7 +33,7 @@ test("the launch transaction can come in two parts: the market is served as soon
 });
 
 test("a launched market is served in full: funding, refresh, takeover, liquidation and its RiskController", { skip }, async () => {
-  const w = new World(), feed = w.feed("BTC", 100n * U), k = w.keeper({ takers: [w.taker(50_000n * U).pfl] }); await w.run(k, 20_000); const l = w.launch(feed); await w.run(k, 10_000);
+  const w = new World(), feed = w.feed("BTC", 100n * U), k = w.keeper({ userTakers: [w.taker(50_000n * U).pfl] }); await w.run(k, 20_000); const l = w.launch(feed); await w.run(k, 10_000);
   const rc = w.controller(l, 100_000n * U), t0 = w.slot; await w.run(k, 20_000, () => ops(w, "risk_controller:2").length > 0); assert.ok(ops(w, "risk_controller:2").length > 0, w.lines.join("\n")); assert.ok(w.slot - t0 <= 40, "the controller is cranked within 16 s");
   // a holder through the controller: his record has to follow his position
   const h = w.trader(1_000n * U), m = w.M(l.market), P = w.ids; w.must([RC.trade(P.risk_controller, { cfg: rc.cfg, percolator: P.percolator, dex: w.dex.publicKey, market: l.market, marketId: m.marketId, lpPortfolio: rc.lp.pfl, rcPda: RC.deriveRcPda(P.risk_controller, rc.cfg)[0], takerPortfolio: h.pfl, takerOwner: h.kp.publicKey, takerBuys: true, qty: 9n * U, held: [] })], [h.kp]);
@@ -75,7 +75,7 @@ test("a crowd of launches with nothing behind them does not keep a good one wait
 });
 
 test("our money on a market that a user launched: never at a mark that is behind the feed, never over the limit", { skip }, async () => {
-  const w = new World(), feed = w.feed("X", 100n * U), l = w.launch(feed), taker = w.taker(1_000_000n * U), k = w.keeper({ takers: [taker.pfl] }), maker = w.trader(1_000_000n * U); await w.run(k, 10_000); w.buffer(l.market, 10_000n * U);
+  const w = new World(), feed = w.feed("X", 100n * U), l = w.launch(feed), taker = w.taker(1_000_000n * U), k = w.keeper({ userTakers: [taker.pfl] }), maker = w.trader(1_000_000n * U); await w.run(k, 10_000); w.buffer(l.market, 10_000n * U);
   const people = Array.from({ length: 6 }, () => { const t = w.trader(1_000n * U); w.trade(l.market, t, maker, 90n * U); return t; }); w.post(feed, 60n * U); let most = 0n, behind = 0;
   await w.run(k, 3_000_000, () => { const m = w.M(l.market), n = w.P(taker).legs.reduce((s, x) => s + (x.rawBasis * m.markPrice) / U, 0n); if (n > most) { most = n; if (m.markPrice > (feed.price * 102n) / 100n) behind++; } return m.markPrice === 60n * U; });
   assert.ok(most <= 1_010n * U, `${most}`); assert.equal(behind, 0); for (const t of people) assert.ok(w.P(t).legs.every((x) => x.rawBasis === 0n), "a broke trader was not closed"); assert.equal(w.conserved(), 0n); assert.match(w.lines.join("\n"), /behind its feed/);
@@ -94,7 +94,7 @@ test("a side that a liquidation wiped out: traders and the pool are cleared at o
   const P = w.ids, rc = w.controller(l, 100_000n * U), rcTrade = (t: Trader, qty: bigint) => w.send([...(w.P(t).legs.length ? [core.refreshPortfolio(P.percolator, { dex: w.dex.publicKey, portfolio: t.pfl, markets: core.marketsOf(w.P(t)).map((x) => x.market) })] : []), core.refreshPortfolio(P.percolator, { dex: w.dex.publicKey, portfolio: rc.lp.pfl, markets: core.marketsOf(w.P(rc.lp)).map((x) => x.market) }),
     RC.trade(P.risk_controller, { cfg: rc.cfg, percolator: P.percolator, dex: w.dex.publicKey, market: l.market, marketId: w.M(l.market).marketId, lpPortfolio: rc.lp.pfl, rcPda: RC.deriveRcPda(P.risk_controller, rc.cfg)[0], takerPortfolio: t.pfl, takerOwner: t.kp.publicKey, takerBuys: true, qty, held: [] })], [t.kp]);
   const weak = w.trader(100n * U), other = w.trader(10_000n * U), first = rcTrade(weak, 8n * U); assert.ok(first.ok, `${first.code} ${first.logs.slice(-4).join("\n")}`); w.trade(l.market, weak, other, U / 10n); // the pool and another trader are on the other side of him
-  w.post(feed, 78n * U); await w.run(k, 1_500_000, () => ops(w, "percolator:12").length > 0); assert.equal(ops(w, "percolator:12").length, 1, w.lines.slice(-20).join("\n")); const at = w.slot;
+  w.post(feed, 78n * U); await w.run(k, 4_500_000, () => ops(w, "percolator:12").length > 0); assert.equal(ops(w, "percolator:12").length, 1, w.lines.slice(-20).join("\n")); const at = w.slot;
   const m0 = w.M(l.market); assert.equal(m0.oiShort, 0n); assert.ok(m0.rawBasisShort > 0n, "the case: units without contracts"); assert.equal(m0.status, 0); assert.ok(k.chain.bucket.fill < 0.5, `${k.chain.bucket.fill}`); const late = w.trader(1_000n * U), no = rcTrade(late, U); assert.equal(no.ok, false, "the program refuses a new position while the units are there");
   await w.run(k, 60_000, () => w.M(l.market).rawBasisShort === 0n); assert.equal(w.M(l.market).rawBasisShort, 0n, w.lines.slice(-20).join("\n")); assert.ok(w.slot - at <= 75, `${w.slot - at} slots`); for (const p of [rc.lp, other]) assert.equal(w.P(p).legs.filter((x) => x.rawBasis > 0n).length, 0);
   const yes = rcTrade(late, U); assert.ok(yes.ok, `${yes.code} ${yes.logs.slice(-4).join("\n")}`); // and the record of the one who was closed follows (ten minutes at the latest, the budget being used up)

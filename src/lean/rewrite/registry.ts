@@ -21,6 +21,7 @@ export interface Pins {
 }
 export interface Served {
   market: PublicKey; key: string; name: string; official: boolean; oracle: "relay" | "adapter"; /** relay or adapter cfg */ cfg: PublicKey; authority: PublicKey;
+  /** the largest confidence its relay takes, in bps of the price */ maxConfBps: bigint;
   /** price accounts it reads (a two-sided adapter has two) */ sources: PublicKey[]; maxSourceAge: bigint; halted: boolean;
   /** who made it (launcher record); null = manifest */ creator: PublicKey | null; launchSlot: bigint;
 }
@@ -44,12 +45,15 @@ export class Registry {
     for (const o of pins.official) this.launches.set(o.market.toBase58(), { key: o.market.toBase58(), market: o.market, cfg: o.cfg, creator: null, launchSlot: 0n, official: o.symbol, oracle: o.oracle, sinceMs: now(), atMs: -Infinity, state: "wait", why: "not read yet" });
   }
 
-  /** what the next read has to contain for this: the launcher cfgs, and [market, cfg] of the launches that wait or are due for another look */
-  wants(): PublicKey[] {
+  /**
+   * what the next read has to contain for this: the launcher cfgs, and [market, cfg] of the launches that wait or are due for another look. The markets of the manifest are always in it when they are due,
+   * besides the places for launched ones: a pause of BTC must show within seconds, however many markets others launched. `users` = false: only ours
+   */
+  wants(users = true): PublicKey[] {
     const t = this.now(), due = [...this.launches.values()].filter((l) => l.state !== "refused" && (l.state === "wait" ? t - l.sinceMs < WAIT_MS || t - l.atMs >= SCAN_MS : t - l.atMs >= (this.served.get(l.key)?.halted ? LOOK_HALTED_MS : l.official !== null ? LOOK_OFFICIAL_MS : LOOK_MS)));
     // whoever was looked at longest ago first (a new launch was never), then the newest: a crowd of broken launches cannot keep a good one waiting for more than a few reads
-    due.sort((a, b) => a.atMs - b.atMs || Number(b.launchSlot - a.launchSlot)); const wait = due.filter((l) => l.state === "wait"), old = due.filter((l) => l.state !== "wait"), n = Math.min(old.length, LOOK_SERVED);
-    return [...this.pins.launcherCfgs, ...[...wait.slice(0, LOOK_MAX - n), ...old.slice(0, n)].flatMap((l) => [l.market, l.cfg])];
+    due.sort((a, b) => a.atMs - b.atMs || Number(b.launchSlot - a.launchSlot)); const theirs = users ? due.filter((l) => l.official === null) : [], wait = theirs.filter((l) => l.state === "wait"), old = theirs.filter((l) => l.state !== "wait"), n = Math.min(old.length, LOOK_SERVED);
+    return [...this.pins.launcherCfgs, ...[...due.filter((l) => l.official !== null), ...wait.slice(0, LOOK_MAX - n), ...old.slice(0, n)].flatMap((l) => [l.market, l.cfg])];
   }
 
   /** every launch of the read whose accounts are in it is judged anew */
@@ -79,7 +83,7 @@ export class Registry {
       try {
         const a = parseAdapterConfig(c.data), auth = deriveOracleAuth(P.oracleAdapter, l.cfg)[0];
         if (!a.market.equals(l.market) || !mk.oracleAuth.equals(auth)) return { no: "its adapter cfg is for another market" };
-        return { ok: { ...base, authority: auth, sources: [a.feed, ...(a.quoteFeed ? [a.quoteFeed] : [])], maxSourceAge: a.maxFeedAge, halted: false } };
+        return { ok: { ...base, authority: auth, sources: [a.feed, ...(a.quoteFeed ? [a.quoteFeed] : [])], maxSourceAge: a.maxFeedAge, maxConfBps: 10_000n, halted: false } };
       } catch { return { no: "its adapter cfg does not parse" }; }
     }
     if (!P.feedRelay || !c.owner.equals(P.feedRelay)) return c.data.length === 0 ? { wait: "its relay cfg is not made yet" } : { no: "its relay cfg is not an account of FeedRelay" };
@@ -91,11 +95,13 @@ export class Registry {
     // somebody else as guardian could stop the price at will and leave the traders with it
     if (l.official === null && !this.owner) return { wait: "the launcher cfg was not read yet" };
     if (this.owner && !r.guardian.equals(this.owner)) return { no: "the guardian of its relay is not the protocol owner" };
-    return { ok: { ...base, authority: pda, sources: [r.sourceAccount], maxSourceAge: r.maxSourceAge, halted: r.halt === 1 } };
+    return { ok: { ...base, authority: pda, sources: [r.sourceAccount], maxSourceAge: r.maxSourceAge, maxConfBps: r.maxConfBps, halted: r.halt === 1 } };
   }
 
   /** a launcher cfg counts more markets than at the last scan */
   get grew(): boolean { return [...this.counts].some(([k, n]) => n > (this.scanned.get(k) ?? 0n)); }
+  /** ms since the last scan */
+  get sinceScan(): number { return this.now() - this.lastScanMs; }
   /** is a scan of the records due? */
   scanDue(): boolean {
     if (!this.pins.launcher || !this.pins.launcherCfgs.length) return false; const t = this.now();
@@ -127,9 +133,9 @@ export class Registry {
   /** the served markets, at most `max`: ours first, whatever others launch, then those with real open interest, then the newest. The rest is `cut` */
   pick(markets: ReadonlyMap<string, Market>): { list: Served[]; cut: number } {
     const worth = (s: Served) => { const m = markets.get(s.key); return m ? ((m.oiLong > m.oiShort ? m.oiLong : m.oiShort) * m.markPrice) / 1_000_000n : 0n; };
-    if (this.served.size <= this.max) return { list: [...this.served.values()], cut: 0 };
+    const max = Math.max(this.max, this.pins.official.length); if (this.served.size <= max) return { list: [...this.served.values()], cut: 0 };
     const rows = [...this.served.values()].map((s) => ({ s, w: worth(s) })), big = (n: bigint) => (n > 0n ? 1 : n < 0n ? -1 : 0);
     rows.sort((a, b) => Number(b.s.official) - Number(a.s.official) || Number(b.w >= 1_000_000n) - Number(a.w >= 1_000_000n) || (a.w >= 1_000_000n ? big(b.w - a.w) : 0) || big(b.s.launchSlot - a.s.launchSlot));
-    return { list: rows.slice(0, this.max).map((x) => x.s), cut: rows.length - this.max };
+    return { list: rows.slice(0, max).map((x) => x.s), cut: rows.length - max };
   }
 }

@@ -15,6 +15,7 @@ import { errText } from "./core.js";
 export interface Rec {
   sig: string; raw: string; lastValid: number; plan: string; /** portfolios */ victim: string; taker: string; market: string; side: number; units: bigint; fee: bigint;
   /** the taker had no position in this market before: until a read shows it, its list of markets is not known */ newLeg: boolean;
+  /** contracts that it can bring at most (a user's market): what counts against the limit until a read shows what it brought */ most?: bigint;
   signedSlot: number; signedMs: number; sentMs: number; /** the slot it landed in */ slot: number | null; /** landed with this error, not final yet */ err: string | null;
 }
 type Status = { err?: unknown; confirmationStatus?: string | null; slot?: number } | null;
@@ -33,7 +34,7 @@ export class Outbox {
 
   private write(): boolean {
     if (!this.o.file) return true;
-    const body = JSON.stringify({ v: 2, payer: this.o.payer.toBase58(), percolator: this.o.percolator.toBase58(), recs: this.recs.map((r) => ({ ...r, units: r.units.toString(), fee: r.fee.toString() })) });
+    const body = JSON.stringify({ v: 2, payer: this.o.payer.toBase58(), percolator: this.o.percolator.toBase58(), recs: this.recs.map((r) => ({ ...r, units: r.units.toString(), fee: r.fee.toString(), ...(r.most === undefined ? {} : { most: r.most.toString() }) })) });
     try { fs.writeFileSync(`${this.o.file}.tmp`, body, { mode: 0o600 }); fs.renameSync(`${this.o.file}.tmp`, this.o.file); this.journalError = null; return true; }
     catch (e) { this.journalError = errText(e).slice(0, 160); this.o.log(`ALARM the journal ${this.o.file} cannot be written: ${this.journalError}: no takeover is sent until it can`); return false; }
   }
@@ -45,11 +46,11 @@ export class Outbox {
       this.o.log(`ALARM the journal ${this.o.file} cannot be read (${errText(e).slice(0, 80)}): no takeover for ${BLIND_MS / 1000} s`); return;
     }
     if (j?.v !== 2 || j.payer !== this.o.payer.toBase58() || j.percolator !== this.o.percolator.toBase58() || !Array.isArray(j.recs)) { this.o.log(`the journal ${this.o.file} is of another key, program or version: ignored`); return; }
-    this.recs = j.recs.map((r: any): Rec => ({ ...r, units: BigInt(r.units), fee: BigInt(r.fee), sentMs: 0, signedMs: Number(r.signedMs) })); if (this.recs.length) this.o.log(`restored ${this.recs.length} takeover(s) from the journal, ${this.open().length} with unknown fate`);
+    this.recs = j.recs.map((r: any): Rec => ({ ...r, units: BigInt(r.units), fee: BigInt(r.fee), ...(r.most === undefined ? {} : { most: BigInt(r.most) }), sentMs: 0, signedMs: Number(r.signedMs) })); if (this.recs.length) this.o.log(`restored ${this.recs.length} takeover(s) from the journal, ${this.open().length} with unknown fate`);
   }
 
   /** false = not signed */
-  async send(ixs: readonly TransactionInstruction[], r: Pick<Rec, "plan" | "victim" | "taker" | "market" | "side" | "units" | "fee" | "newLeg">): Promise<boolean> {
+  async send(ixs: readonly TransactionInstruction[], r: Pick<Rec, "plan" | "victim" | "taker" | "market" | "side" | "units" | "fee" | "newLeg" | "most">): Promise<boolean> {
     if (this.o.now() < this.blockedUntilMs) return false;
     const { tx, lastValid } = await this.o.chain.build(ixs); tx.sign(this.o.chain.o.payer);
     const rec: Rec = { ...r, sig: bs58.encode(tx.signature!), raw: tx.serialize().toString("base64"), lastValid, signedSlot: this.o.chain.slot, signedMs: this.o.now(), sentMs: 0, slot: null, err: null };

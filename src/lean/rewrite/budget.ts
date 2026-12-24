@@ -17,6 +17,10 @@ export class Bucket {
 export const RESERVE = { emptyPrice: 0.15, scan: 0.2, refresh: 0.35, risk: 0.45, cleanup: 0.5 } as const;
 export type Need = keyof typeof RESERVE;
 
+/** the markets of users get requests of their own (more than one transaction a round, portfolios read again, a faster pace) only when the bucket is this full, or in one round of USER_EVERY. Up to USER_FREE
+ *  served markets fit into the one read that every round makes anyway: then their prices are looked at in every round */
+export const USER_FILL = 0.5, USER_EVERY = 4, USER_FREE = 50, /** transactions a minute for them at least, whatever the budget is */ USER_MIN = 20;
+
 /** transactions per minute that one market may cost us. The price cranks of a market with real open interest are not limited by it: they protect its traders. */
 export class MarketBudgets {
   private readonly of = new Map<string, Bucket>();

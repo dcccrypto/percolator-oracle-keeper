@@ -126,6 +126,7 @@ export function credit(p: Pfl, market: string, side: number, units: bigint, fee:
 }
 export const freeCapital = (p: Pick<Portfolio, "capital" | "totalLockedMm" | "totalIm">): bigint => { const x = p.capital + p.totalLockedMm - p.totalIm; return x > 0n ? x : 0n; };
 
+const least = (a: bigint, b: bigint): bigint => (a < b ? a : b);
 export interface TakeoverPlan {
   /** whom to refresh before, in this order, each with exactly the markets it holds at that point (a refresh drops a place whose last gain it pays) */
   refresh: { who: "loser" | "taker"; markets: MarketKey[] }[];
@@ -135,8 +136,9 @@ export interface TakeoverPlan {
   /** contracts taken; units the taker gets; the fee it earns */ contracts: bigint; units: bigint; fee: bigint;
   loser: Pfl; taker: Pfl;
 }
-/** Can `taker` take `market` of `loser` over now, and how much? `safetyBps` of its money stay out of the calculation, because prices move until the transaction lands. */
-export function planTakeover(loser: Pfl, market: string, taker: Pfl, markets: Markets, slot: bigint, o: { safetyBps?: bigint; slice?: boolean } = {}): ({ ok: true } & TakeoverPlan) | { ok: false; code: number | null; why: string } {
+/** Can `taker` take `market` of `loser` over now, and how much? `safetyBps` of its money stay out of the calculation, because prices move until the transaction lands.
+ *  `most` = contracts that may be bought at most: then `ask` is never the open-ended one, because the program gives all that is needed at the price of the landing, which can be many times the plan. */
+export function planTakeover(loser: Pfl, market: string, taker: Pfl, markets: Markets, slot: bigint, o: { safetyBps?: bigint; slice?: boolean; most?: bigint } = {}): ({ ok: true } & TakeoverPlan) | { ok: false; code: number | null; why: string } {
   const no = (code: number | null, why: string) => ({ ok: false as const, code, why: code === null ? why : `${code} ${leanErrorName(code)}: ${why}` });
   const all = [...loser.legs, ...taker.legs].map(mkt); for (const k of all) if (!markets.has(k)) return no(null, `market ${k} was not read`);
   const refresh: TakeoverPlan["refresh"] = [{ who: "loser", markets: marketsOf(loser) }];
@@ -152,13 +154,14 @@ export function planTakeover(loser: Pfl, market: string, taker: Pfl, markets: Ma
   const run = (contracts: bigint, t: Portfolio = shy) => simulateTakeover({ loser: L, taker: t, markets: mk, slot, market: keyOf(market), contracts });
   const units = (x: Portfolio) => x.legs.find((l) => mkt(l) === market)?.rawBasis ?? 0n;
   const done = (ask: bigint, full: boolean) => { const r = run(ask, T), x = r.ok ? r : null; if (!x) return no(null, r.ok ? "" : r.reason); return { ok: true as const, refresh, passed, ask, full, contracts: x.contracts, units: units(x.taker) - units(T), fee: x.fee, loser: { ...x.loser, key: loser.key }, taker: { ...x.taker, key: taker.key } }; };
-  const whole = run(U64_MAX); if (whole.ok) return done(U64_MAX, true);
+  const whole = run(U64_MAX), most = o.most ?? U64_MAX; if (whole.ok && o.most === undefined) return done(U64_MAX, true);
+  if (whole.ok && whole.contracts <= most) return done(least(most, whole.contracts + whole.contracts / 4n), true); // a little more than needed now: the need grows until it lands
   const m = mk.get(market)!, leg = L.legs.find((l) => mkt(l) === market);
-  const why = whole.code === 103 && T.legs.some((l) => mkt(l) === market && isOpen(l) && l.side !== leg?.side) ? "it holds the other side of this market" : whole.code === 107 || whole.code === 108 ? "not enough free money" : whole.reason === "noFreePlace" ? "no free place" : whole.code === 106 ? "an active market it holds, or the one asked for, has no young price" : whole.reason;
-  if ((whole.code !== 107 && whole.code !== 108) || o.slice === false || !leg) return no(whole.code, why);
+  const why = whole.ok ? "the limit leaves room for only a part of it" : whole.code === 103 && T.legs.some((l) => mkt(l) === market && isOpen(l) && l.side !== leg?.side) ? "it holds the other side of this market" : whole.code === 107 || whole.code === 108 ? "not enough free money" : whole.reason === "noFreePlace" ? "no free place" : whole.code === 106 ? "an active market it holds, or the one asked for, has no young price" : whole.reason;
+  if ((!whole.ok && whole.code !== 107 && whole.code !== 108) || o.slice === false || !leg) return no(whole.ok ? null : whole.code, why);
   // a piece: at least the smallest one, and twice the smallest must stay. 2 % room, because the smallest piece grows when the price falls
   const side = sideOfMarket(m, leg.side), held = M.worth(side, leg.rawBasis), s0 = M.smallestPiece(termsOf(m), m.liqFeeBps, side), small = s0 + s0 / 50n + 1n;
-  let lo = small, hi = held - 2n * small; if (hi < lo || !run(lo).ok) return no(whole.code, `${why} (not even for the smallest piece, ${small} contracts)`);
+  let lo = small, hi = least(held - 2n * small, most); if (hi < lo || !run(lo).ok) return no(whole.ok ? null : whole.code, `${why} (not even for the smallest piece, ${small} contracts)`);
   while (hi - lo > lo / 1_000n) { const mid = (lo + hi + 1n) / 2n; if (run(mid).ok) lo = mid; else hi = mid - 1n; }
   return done(lo, false);
 }

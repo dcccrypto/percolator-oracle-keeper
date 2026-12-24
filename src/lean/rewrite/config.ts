@@ -1,10 +1,12 @@
 /**
  * rewrite/config.ts — settings of the keeper for the rewritten Core: the stack manifest (`coreRules: "rewrite-v1"`) and the environment. Pure: no RPC and no files, every mistake is an error at start.
  *
- *   LIQ_PORTFOLIO, LIQ_PORTFOLIOS   takeover portfolios (comma list; they must belong to the keeper key). None: only broke portfolios are closed
+ *   LIQ_PORTFOLIO, LIQ_PORTFOLIOS   takeover portfolios for the markets of the manifest (comma list; they must belong to the keeper key). None: only broke portfolios are closed there
+ *   LIQ_USER_PORTFOLIOS  the same for markets that users launched. A portfolio serves one of the two classes: the program refuses a takeover into a portfolio in which ANY position has an old price,
+ *                        and it has 8 places, so one that also took strangers' positions would stop serving ours whenever they like. Two for each market of the manifest (one for each side) are best
  *   LEAN_RPC_PER_MIN     requests per minute this keeper may use on average (default 60; the shared devnet gateway serves about 120 for all services)
  *   LEAN_USER_CAP_USD    most of our money, at the mark, on one market that a user launched (default 1000)
- *   LEAN_MAX_MARKETS     served markets at most (default 200): those with positions first, then ours, then the newest
+ *   LEAN_MAX_MARKETS     served markets at most (default 200): ours first, then those with positions, then the newest
  *   LEAN_GAP_BPS         a market with positions is cranked when its feed is this far away (default 10)
  */
 import { PublicKey } from "@solana/web3.js";
@@ -12,7 +14,7 @@ import type { Pins } from "./registry.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const RULES = "rewrite-v1";
-export interface RewriteConfig { pins: Pins; takers: PublicKey[]; perMin: number; userCap: bigint; maxMarkets: number; gapBps: bigint; name: string }
+export interface RewriteConfig { pins: Pins; /** for the markets of the manifest */ takers: PublicKey[]; /** for the markets of users */ userTakers: PublicKey[]; perMin: number; userCap: bigint; maxMarkets: number; gapBps: bigint; name: string }
 
 const key = (v: unknown, what: string): PublicKey => { try { if (typeof v !== "string" || !v.trim()) throw new Error(); return new PublicKey(v.trim()); } catch { throw new Error(`${what} is not an address: ${JSON.stringify(v)?.slice(0, 60)}`); } };
 const num = (env: Env, name: string, def: number, lo: number, hi: number): number => { const raw = env[name]?.trim(); if (!raw) return def; const v = Number(raw); if (!Number.isFinite(v) || v < lo || v > hi) throw new Error(`${name} must be a number from ${lo} to ${hi}, got "${raw}"`); return v; };
@@ -32,10 +34,11 @@ export function loadRewriteConfig(m: any, env: Env): RewriteConfig {
     return { symbol, market: key(v.market, `markets.${symbol}.market`), cfg: key(relay ? v.relayCfg : v.adapterCfg, `markets.${symbol}.${relay ? "relayCfg" : "adapterCfg"}`), oracle: relay ? "relay" as const : "adapter" as const };
   });
   const seen = new Set<string>(); for (const o of official) { const k = o.market.toBase58(); if (seen.has(k)) throw new Error(`two symbols name the market ${k}`); seen.add(k); }
-  const takers = [...new Set([env.LIQ_PORTFOLIO, env.LIQ_PORTFOLIOS].flatMap((x) => (x ?? "").split(",")).map((x) => x.trim()).filter(Boolean))].map((k) => key(k, "LIQ_PORTFOLIO")); if (takers.length > 16) throw new Error(`${takers.length} takeover portfolios, at most 16`);
+  const list = (name: string, ...raw: (string | undefined)[]) => [...new Set(raw.flatMap((x) => (x ?? "").split(",")).map((x) => x.trim()).filter(Boolean))].map((k) => key(k, name)), takers = list("LIQ_PORTFOLIO", env.LIQ_PORTFOLIO, env.LIQ_PORTFOLIOS), userTakers = list("LIQ_USER_PORTFOLIOS", env.LIQ_USER_PORTFOLIOS);
+  if (takers.length + userTakers.length > 16) throw new Error(`${takers.length + userTakers.length} takeover portfolios, at most 16`); const both = takers.find((k) => userTakers.some((u) => u.equals(k))); if (both) throw new Error(`the takeover portfolio ${both.toBase58()} is named for our own markets and for users' markets: it can serve only one of them`);
   for (const old of ["LIQ_PORTFOLIO_LONG", "LIQ_PORTFOLIOS_LONG", "LIQ_PORTFOLIO_SHORT", "LIQ_PORTFOLIOS_SHORT"]) if (env[old]?.trim()) throw new Error(`${old} is not used with ${RULES}: name every takeover portfolio in LIQ_PORTFOLIOS`);
   return {
-    pins: { percolator, dex, launcher, launcherCfgs: cfgs, feedRelay, oracleAdapter, riskController: id("risk_controller"), official }, takers, perMin: num(env, "LEAN_RPC_PER_MIN", 60, 10, 6_000),
+    pins: { percolator, dex, launcher, launcherCfgs: cfgs, feedRelay, oracleAdapter, riskController: id("risk_controller"), official }, takers, userTakers, perMin: num(env, "LEAN_RPC_PER_MIN", 60, 10, 6_000),
     userCap: BigInt(Math.round(num(env, "LEAN_USER_CAP_USD", 1_000, 0, 1e9) * 1e6)), maxMarkets: num(env, "LEAN_MAX_MARKETS", 200, 1, 2_000), gapBps: BigInt(num(env, "LEAN_GAP_BPS", 10, 1, 1_000)), name: `${m.network ?? "?"} ${String(m.coreRev ?? "").slice(0, 8)}`.trim(),
   };
 }

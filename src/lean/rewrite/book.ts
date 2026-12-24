@@ -12,13 +12,13 @@ import { isOpen, mkt, readPortfolio, type Pfl } from "./core.js";
 import type { Acct } from "./chain.js";
 
 export interface Row { p: Pfl; slot: number; readMs: number }
-const SCAN_MS = 60_000, SCAN_SOON_MS = 8_000, FAIL_MS = 5_000;
+const SCAN_MS = 60_000, SCAN_SOON_MS = 8_000, /** when only positions on markets of users changed: anybody can change those all day long */ SCAN_USER_MS = 20_000, FAIL_MS = 5_000;
 /** a portfolio is near trouble below this share (percent) of its maintenance margins */
 const NEAR_PCT = 130n;
 
 export class Book {
   readonly rows = new Map<string, Row>();
-  private lastMs = -Infinity; private failMs = -Infinity; badSinceMs: number | null = null; private shape = new Map<string, string>(); private changed = false; private soon = false;
+  private lastMs = -Infinity; private failMs = -Infinity; badSinceMs: number | null = null; private shape = new Map<string, string>(); private changed = false; private changedUser = false; private soon = false;
   constructor(private readonly o: { percolator: PublicKey; dex: PublicKey; now: () => number }) {}
 
   put(key: string, a: Acct | null | undefined): Row | null {
@@ -28,15 +28,15 @@ export class Book {
     try { const p = readPortfolio(key, a.data); if (!p.dex.equals(this.o.dex)) { this.rows.delete(key); return null; } const r = { p, slot: a.slot, readMs: this.o.now() }; this.rows.set(key, r); return r; } catch { this.rows.delete(key); return null; }
   }
   /** the positions of these markets changed since the last scan (somebody we may not know has one now) */
-  watch(markets: ReadonlyMap<string, Market>, served: Iterable<string>): void {
-    for (const k of served) { const m = markets.get(k); if (!m) continue; const s = `${m.rawBasisLong}/${m.rawBasisShort}/${m.activeLegs}`, had = this.shape.get(k); if (had === s) continue; this.shape.set(k, s); if (had !== undefined || m.activeLegs > 0n) this.changed = true; }
+  watch(markets: ReadonlyMap<string, Market>, served: Iterable<string>, own: (k: string) => boolean = () => true): void {
+    for (const k of served) { const m = markets.get(k); if (!m) continue; const s = `${m.rawBasisLong}/${m.rawBasisShort}/${m.activeLegs}`, had = this.shape.get(k); if (had === s) continue; this.shape.set(k, s); if (had !== undefined || m.activeLegs > 0n) { if (own(k)) this.changed = true; else this.changedUser = true; } }
   }
   /** a plan was made on a portfolio that is not what the book says */
   again(): void { this.soon = true; }
-  scanDue(): boolean { const t = this.o.now(); return t - this.failMs >= FAIL_MS && (t - this.lastMs >= SCAN_MS || ((this.changed || this.soon) && t - this.lastMs >= SCAN_SOON_MS)); }
+  scanDue(): boolean { const t = this.o.now(); return t - this.failMs >= FAIL_MS && (t - this.lastMs >= SCAN_MS || ((this.changed || this.soon) && t - this.lastMs >= SCAN_SOON_MS) || (this.changedUser && t - this.lastMs >= SCAN_USER_MS)); }
   /** a position was opened that nobody watches yet: this scan is made whatever the request budget says (a trader we do not know is a trader nobody protects) */
   get overdue(): boolean { const t = this.o.now() - this.lastMs; return t >= 120_000 || ((this.changed || this.soon) && t >= 15_000); }
-  scanStart(): void { this.changed = false; this.soon = false; this.lastMs = this.o.now(); }
+  scanStart(): void { this.changed = this.changedUser = false; this.soon = false; this.lastMs = this.o.now(); }
   scanResult(rows: readonly { key: string; a: Acct }[] | null, bank: number): void {
     const t = this.o.now(); if (!rows) { this.failMs = t; this.badSinceMs ??= t; this.changed = true; return; }
     this.badSinceMs = null; const found = new Set(rows.map((r) => r.key)); for (const r of rows) this.put(r.key, r.a);
