@@ -49,9 +49,9 @@ export class Prices {
   wants(list: readonly Served[]): PublicKey[] { return [...new Map(list.flatMap((s) => s.sources).map((k) => [k.toBase58(), k])).values()]; }
 
   /** cranks that are due: our own markets first, then by positions, age and distance. `users` = false: the markets of users wait for a later round, and what is known of them stays */
-  plan(list: readonly Served[], markets: ReadonlyMap<string, Market>, read: ReadonlyMap<string, Acct | null>, unix: bigint | null, slot: number, users = true): Item[] {
-    const out: { i: Item; rank: bigint }[] = [], t = this.o.now(); this.behind = false; if (users) this.behindUser = false; const names = new Set(list.map((s) => s.key));
-    for (const m of [this.alarms, this.feeds, this.fundMs, this.seen]) for (const k of m.keys()) if (!names.has(k)) m.delete(k);
+  plan(list: readonly Served[], markets: ReadonlyMap<string, Market>, read: ReadonlyMap<string, Acct | null>, unix: bigint | null, slot: number, users = true, /** false: only these markets, now, because their price changed; what is known of the others stays */ all = true): Item[] {
+    const out: { i: Item; rank: bigint }[] = [], t = this.o.now(); if (all) this.behind = false; if (all && users) this.behindUser = false; const names = new Set(list.map((s) => s.key));
+    if (all) for (const m of [this.alarms, this.feeds, this.fundMs, this.seen]) for (const k of m.keys()) if (!names.has(k)) m.delete(k);
     for (const s of list) if (s.official || users) try {
       const m = markets.get(s.key); if (!m) { this.alarms.set(s.key, "its market does not show"); continue; }
       if (m.status !== STATUS.ACTIVE) { this.alarms.delete(s.key); this.feeds.delete(s.key); continue; }

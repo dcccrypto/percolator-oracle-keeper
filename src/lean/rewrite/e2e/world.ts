@@ -196,10 +196,14 @@ export class World {
     return { schema: "percolator-lean-stack/1", network: "local", coreRules: "rewrite-v1", dex: this.dex.publicKey.toBase58(), mint: this.mint.toBase58(), singletons: { launcherCfg: this.launcherCfg.publicKey.toBase58() }, programs: Object.fromEntries(Object.entries(this.ids).map(([k, id]) => [k, { id: id.toBase58() }])),
       markets: Object.fromEntries(Object.entries(o.official ?? {}).map(([s, l]) => [s, { market: l.market.toBase58(), oracle: "feed_relay", relayCfg: l.relay.toBase58() }])) };
   }
-  keeper(o: { official?: Record<string, Launched>; /** takeover portfolios for the markets of the manifest */ takers?: PublicKey[]; /** and for those that users launched */ userTakers?: PublicKey[]; journal?: string | null; live?: boolean; env?: Record<string, string> } = {}): Keeper {
+  keeper(o: { official?: Record<string, Launched>; /** takeover portfolios for the markets of the manifest */ takers?: PublicKey[]; /** and for those that users launched */ userTakers?: PublicKey[]; journal?: string | null; live?: boolean; /** price changes are told at once */ told?: boolean; env?: Record<string, string> } = {}): Keeper {
     const cfg = loadRewriteConfig(this.manifest(o), { LIQ_PORTFOLIOS: (o.takers ?? []).map((k) => k.toBase58()).join(","), LIQ_USER_PORTFOLIOS: (o.userTakers ?? []).map((k) => k.toBase58()).join(","), ...o.env });
-    return new Keeper({ cfg, conn: this.conn, payer: this.keeperKey, live: o.live ?? true, journal: o.journal ?? null, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
+    return new Keeper({ cfg, conn: this.conn, watch: o.told ? this.ws : null, payer: this.keeperKey, live: o.live ?? true, journal: o.journal ?? null, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
   }
+  /** the websocket: who listens to what; `tell` passes on what an account says now, and waits until the keeper has done what it does about it */
+  readonly listens = new Map<number, { key: string; program: boolean; size: number; f: (...a: any[]) => void }>(); private subs = 0;
+  readonly ws: any = { onAccountChange: (k: PublicKey, f: any) => { this.listens.set(++this.subs, { key: k.toBase58(), program: false, size: 0, f }); return this.subs; }, onProgramAccountChange: (k: PublicKey, f: any, o: any) => { this.listens.set(++this.subs, { key: k.toBase58(), program: true, size: o.filters[0].dataSize, f }); return this.subs; }, removeAccountChangeListener: async (id: number) => { this.listens.delete(id); } };
+  async tell(k: PublicKey): Promise<void> { const a = this.get(k)!, c = { slot: this.slot }; for (const x of [...this.listens.values()]) if (x.program ? x.key === a.owner.toBase58() && x.size === a.data.length : x.key === k.toBase58()) if (x.program) x.f({ accountId: k, accountInfo: a }, c); else x.f(a, c); for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); }
   /** a takeover portfolio of the keeper */
   taker(money: bigint): Trader { return this.trader(money, this.keeperKey); }
   /** runs the keeper for `ms` of test time, or until `done` */

@@ -11,7 +11,7 @@ import type { Bucket } from "./budget.js";
 import type { Chain, Fired } from "./chain.js";
 
 export interface Item { /** what it is about: pauses and what is on its way are kept for each of these */ key: string; /** the portfolio, when it is about one */ who?: string; /** urgent and ours: its own transaction, no pause after a refusal or a miss, and sent again when no effect shows after so many slots */ rush?: number; /** `rush`, but may share a transaction with others of its group until it was refused once */ packs?: boolean; /** a price of ours: with the fee and the compute limit of an urgent one, and sent again after QUICK_SLOTS; its pauses are the usual ones */ quick?: boolean; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean; /** it is about a market of the manifest. Those are never in one `send` with strangers' */ own?: boolean }
-interface Mark { rush: number; quick: boolean; maxPauseMs: number; fails: number; untilMs: number; alone: boolean; misses: number; sentSlot: number | null; why: string }
+interface Mark { /** it is being handed over at this moment */ flying?: boolean; rush: number; quick: boolean; maxPauseMs: number; fails: number; untilMs: number; alone: boolean; misses: number; sentSlot: number | null; why: string }
 export interface BatchStats { sent: number; items: number; refused: number; noVerdict: number; held: number }
 
 const PAUSE_MS = 5_000, PAUSE_MAX_MS = 600_000, MISSES = 2;
@@ -28,7 +28,7 @@ export class Batcher {
 
   /** may this one be sent now? Not while it waits after a failure, and not while the last one may still land */
   ready(key: string, slot: number): boolean {
-    const m = this.marks.get(key); if (!m) return true;
+    const m = this.marks.get(key); if (!m) return true; if (m.flying) return false;
     if (m.sentSlot !== null && slot - m.sentSlot >= (m.rush || (m.quick ? QUICK_SLOTS : MISS_SLOTS))) { m.sentSlot = null; m.misses++; if (!m.rush && m.misses >= MISSES) { m.alone = true; m.untilMs = Math.max(m.untilMs, this.o.now() + Math.min(m.maxPauseMs, PAUSE_MS * 2 ** Math.min(7, m.misses - MISSES))); m.why = `sent ${m.misses} times without effect`; } }
     return m.sentSlot === null && m.untilMs <= this.o.now();
   }
@@ -60,8 +60,9 @@ export class Batcher {
 
   /** `most` = transactions at most (one that is sent again after a refusal counts); `purse` = what they are charged to */
   async send(items: readonly Item[], slot: number, most = 12, purse?: Bucket): Promise<number> {
-    let left = most, done = 0; for (const i of items) { const m = this.mark(i.key); m.maxPauseMs = i.maxPauseMs ?? PAUSE_MAX_MS; m.rush = i.rush ?? 0; m.quick = i.quick === true; }
-    if (this.marks.size > MARKS) for (const [k, m] of this.marks) if (m.sentSlot === null && m.untilMs <= this.o.now()) this.marks.delete(k);
+    let left = most, done = 0; for (const i of items) { const m = this.mark(i.key); m.maxPauseMs = i.maxPauseMs ?? PAUSE_MAX_MS; m.rush = i.rush ?? 0; m.quick = i.quick === true; m.flying = true; }
+    try {
+    if (this.marks.size > MARKS) for (const [k, m] of this.marks) if (m.sentSlot === null && m.untilMs <= this.o.now() && !m.flying) this.marks.delete(k);
     await Promise.all(this.pack(items).map(async (batch) => {
       while (batch.length && left > 0) {
         left--; if (purse) { purse.take(); this.o.chain.theirs(1); } const rush = batch[0].rush !== undefined, fee = rush || batch.every((i) => i.quick), alone = !rush && batch.length === 1 && this.marks.get(batch[0].key)?.alone, ixs = batch.flatMap((i) => i.ixs); let r: Fired;
@@ -79,6 +80,7 @@ export class Batcher {
         this.fail(batch[bad], `${r.code ?? ""} ${r.why}`.trim().slice(0, 160)); batch.splice(bad, 1);
       }
     }));
+    } finally { for (const i of items) { const m = this.marks.get(i.key); if (m) m.flying = false; } }
     return done;
   }
 }

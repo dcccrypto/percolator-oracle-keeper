@@ -22,13 +22,14 @@ import { valueOn } from "./plan.js";
 import { Prices, heldLogs } from "./prices.js";
 import { Registry, type Served } from "./registry.js";
 import { MARKET_SIZE, STATUS } from "./vendor/core2/index.js";
+import { Watch } from "./watch.js";
 
-export interface KeeperOptions { cfg: RewriteConfig; conn: Connection; payer: Keypair; live: boolean; journal: string | null; log: (l: string) => void; now?: () => number; /** pause between rounds in ms: something urgent, positions, none */ pace?: [number, number, number]; warnLamports?: number; critLamports?: number }
+export interface KeeperOptions { cfg: RewriteConfig; conn: Connection; /** tells when a price changes (websocket); null: the rounds find it */ watch?: Connection | null; payer: Keypair; live: boolean; journal: string | null; log: (l: string) => void; now?: () => number; /** pause between rounds in ms: something urgent, positions, none */ pace?: [number, number, number]; warnLamports?: number; critLamports?: number }
 const PACE: [number, number, number] = [1_000, 3_000, 5_000];
 /** foreign markets (of portfolios that also trade here) and portfolios in one read at most */
 const FOREIGN = 60, PFLS = 250, GONE_MS = 120_000;
 /** a round waits this long for the other requests once the first is answered; for a second read, and for the fate of our takeovers; a round that took longer than the last one was slow */
-const LATE_MS = 1_500, AGAIN_MS = 3_000, SETTLE_MS = 2_000, SLOW_MS = 5_000;
+const /** a crank that was just sent shows after so long */ WAKE_MS = 600, LATE_MS = 1_500, AGAIN_MS = 3_000, SETTLE_MS = 2_000, SLOW_MS = 5_000;
 
 /** Which foreign markets are read in this round. `worth` = the largest position on our markets of anybody who holds it. Dollars times the time since it was last read: whoever has much on ours is judged on fresh
  *  prices also when somebody makes hundreds of such markets with a little of ours in each, and nobody waits for ever */
@@ -42,6 +43,7 @@ export class Keeper {
   readonly markets = new Map<string, Mkt>();
   served = new Map<string, Served>(); cut = 0;
   readonly stats = { rounds: 0, failed: 0, /** requests for users' markets that failed */ parts: 0, lastOkMs: 0, startMs: 0, lastError: "", roundMs: 0 };
+  readonly watch: Watch | null; /** cranks sent because the price itself told us */ told = 0; private wake: (() => void) | null = null;
   lamports: number | null = null; /** this round came early only for markets of users: its read is theirs */ private heated = false;
   private readonly takers: PublicKey[];
   /** positions that we cleared, closed or took over so far */ private moved = 0; /** the price account of a new market is not known yet: the next read has it */ private unseen = false; /** answers for users' markets that came after their round */ private late = new Map<string, Acct | null>();
@@ -54,7 +56,7 @@ export class Keeper {
     this.batch = new Batcher({ chain, payer, live, now, log, name: "CRANK", max: 12, nothing: heldLogs }); this.work = new Batcher({ chain, payer, live, now, log, name: "SEND", max: 6 });
     this.prices = new Prices({ pins, batch: this.batch, now, gapBps: cfg.gapBps }); this.outbox = new Outbox({ chain, payer, percolator: pins.percolator, file: o.journal, now, log });
     this.liquidator = new Liquidator({ pins, chain, outbox: this.outbox, batch: this.work, budgets: this.budgets, payer, takers: this.takers, userTakers: new Set(cfg.userTakers.map((k) => k.toBase58())), userPurse: this.userPurse, live, now, log, userCap: cfg.userCap });
-    this.controllers = new Controllers({ pins, batch: this.work, budgets: this.budgets, now, log }); this.payouts = new Payouts({ pins, registry: this.registry, batch: this.work, budgets: this.budgets, payer, now, log });
+    this.controllers = new Controllers({ pins, batch: this.work, budgets: this.budgets, now, log }); this.watch = o.watch ? new Watch({ conn: o.watch, push: pins.push?.program ?? null, now, log, hit: (k, a) => { void this.priced(k, a).catch((e) => log(`WARNING a new price: ${errText(e).slice(0, 160)}`)); } }) : null; this.payouts = new Payouts({ pins, registry: this.registry, batch: this.work, budgets: this.budgets, payer, now, log });
   }
 
   private put(read: ReadonlyMap<string, Acct | null>, keys: Iterable<string>): void {
@@ -120,7 +122,7 @@ export class Keeper {
     const list = [...keys.values()], more = list.slice(own); if (users && more.length) this.chain.theirs(Math.ceil(more.length / 100)); const { read, slot } = await this.read(list.slice(0, own), more);
     const pay = read.get(this.o.payer.publicKey.toBase58()); if (pay !== undefined) this.lamports = pay?.lamports ?? 0; const unix = clockUnix(read.get(CLOCK.toBase58())); if (unix !== null && unix !== this.unixSeen) { this.unixSeen = unix; this.clockMs = this.now(); }
     this.registry.use(read); const now = new Map(this.registry.pick(this.markets).list.map((s) => [s.key, s])); this.served = now; // a new market is served in the round that sees it, and its price account is part of the next read, which comes soon
-    this.unseen = [...now.values()].some((s) => (users || s.official) && !served.has(s.key) && s.sources.some((x) => !read.has(x.toBase58())));
+    this.watch?.keep([...now.values()].filter((s) => !s.push && s.sources.length === 1).flatMap((s) => s.sources)); this.unseen = [...now.values()].some((s) => (users || s.official) && !served.has(s.key) && s.sources.some((x) => !read.has(x.toBase58())));
     const known = (k: string) => now.has(k) || foreign.has(k) || this.markets.has(k), take = (x: ReadonlyMap<string, Acct | null>) => { this.put(x, [...x.keys()].filter(known)); for (const [k, a] of x) if (!known(k) && (this.book.rows.has(k) || this.liquidator.mine.has(k))) this.book.put(k, a); };
     take(read); const t = this.now(); for (const k of others) if (read.has(k)) this.foreignMs.set(k, t);
     for (const [k, m] of this.markets) if (m.status === STATUS.RESOLVED && m.totalPosPnl === 0n && m.activeLegs === 0n && now.has(k)) { this.registry.drop(k, "resolved, and every gain is paid", true); now.delete(k); log(`market ${k} is resolved and empty: not served any more`); }
@@ -138,6 +140,13 @@ export class Keeper {
     }); this.outbox.forget(slot);
     for (const d of all) if (d.status === "rejected") throw d.reason;
   }
+  /** A price account changed (`watch`): its markets are cranked now, by the same rules, budgets and records as in a round, and the round that looks at their traders comes as soon as the new mark shows */
+  async priced(key: string, a: Acct): Promise<void> {
+    const list = [...this.served.values()].filter((s) => s.sources[0].toBase58() === key && s.sources.length === 1); if (!list.length || this.unixSeen === null) return; const slot = Math.max(this.chain.slot, a.slot), unix = this.unixSeen + BigInt(Math.floor((this.now() - this.clockMs) / 1000));
+    const poor = this.lamports !== null && this.lamports < (this.o.critLamports ?? 1e8), items = this.prices.plan(list, this.markets, new Map([[key, a]]), unix, slot, !poor, false).filter((i) => i.group === "positions" || (this.chain.bucket.fill >= USER_FILL && this.budgets.try(i.key))), mine = items.filter((i) => i.own), rest = items.filter((i) => !i.own), most = Math.min(6, Math.floor(this.userPurse.level) - 4);
+    const sent = (await Promise.all([mine.length ? this.batch.send(mine, slot, 12) : 0, rest.length && most > 0 ? this.batch.send(rest, slot, most, this.userPurse) : 0])).reduce((x, y) => x + y, 0); this.told += sent;
+    if (sent && this.chain.bucket.fill >= USER_FILL && items.some((i) => i.group === "positions")) setTimeout(() => this.wake?.(), WAKE_MS).unref?.();
+  }
   /** the controllers of our own markets, or those of users: from their purse and only when it is their round */
   private async risk(slot: number, own: boolean): Promise<void> {
     const most = own ? 4 : Math.min(2, Math.floor(this.userPurse.level) - 4); if (most <= 0) return;
@@ -152,7 +161,7 @@ export class Keeper {
   }
 
   async run(signal: AbortSignal): Promise<void> {
-    while (!signal.aborted) { const ms = await this.round(); await new Promise<void>((r) => { const h = setTimeout(r, ms); signal.addEventListener("abort", () => { clearTimeout(h); r(); }, { once: true }); }); }
+    while (!signal.aborted) { const ms = await this.round(); await new Promise<void>((r) => { const end = () => { clearTimeout(h); signal.removeEventListener("abort", end); this.wake = null; r(); }, h = setTimeout(end, ms); this.wake = end; signal.addEventListener("abort", end, { once: true }); }); }
     await this.quiet();
   }
 
@@ -172,6 +181,6 @@ export class Keeper {
     const n = (g: Batcher) => ({ ...g.stats });
     return { code: bad.length ? 2 : warn.length ? 1 : 0, reasons: [...bad, ...warn].slice(0, 12), rules: "rewrite-v1", mode: this.o.live ? "live" : "dry", uptimeSec: Math.round((t - this.stats.startMs) / 1000), slot: this.chain.slot, rounds: this.stats.rounds, roundsFailed: this.stats.failed, roundMs: this.stats.roundMs,
       markets: { served: this.served.size, cut: this.cut, waiting: this.registry.stats.waiting, refused: this.registry.stats.refused, withPositions: [...this.served.keys()].filter(open).length, idleWithoutPrice: late.length }, positions: { ...this.liquidator.stats }, takeovers: { ...this.outbox.stats, open: this.outbox.open().length },
-      controllers: { ...this.controllers.stats }, payouts: { ...this.payouts.stats }, cranks: n(this.batch), work: n(this.work), rpc: { perMinute: this.chain.perMinute, budget: this.o.cfg.perMin, fill: Number(this.chain.bucket.fill.toFixed(2)), calls: { ...this.chain.calls } }, lamports: this.lamports };
+      controllers: { ...this.controllers.stats }, payouts: { ...this.payouts.stats }, prices: { watched: this.watch !== null, cranksAtOnce: this.told, ...this.watch?.stats }, cranks: n(this.batch), work: n(this.work), rpc: { perMinute: this.chain.perMinute, budget: this.o.cfg.perMin, fill: Number(this.chain.bucket.fill.toFixed(2)), calls: { ...this.chain.calls } }, lamports: this.lamports };
   }
 }
