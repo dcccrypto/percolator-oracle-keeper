@@ -14,6 +14,10 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MARKET_SIZE, PORTFOLIO_SIZE } from "../lean/rewrite/vendor/core2/index.js";
+import { RELAY_CFG_SIZE } from "../lean/rewrite/vendor/companions/feedrelay.js";
+import { LAUNCHER_CFG_SIZE } from "../lean/rewrite/vendor/companions/launcher.js";
+import { RC_CFG_SIZE, REC_SIZE } from "../lean/rewrite/vendor/companions/risk.js";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -24,6 +28,8 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
   "cross-cluster/bankrupt-close-watch.ts": { count: 2, why: "PORTFOLIO close-ledger slices (dataSize-filtered by the portfolio length, offsets from the SDK portfolio table)" },
   "lean/liquidation.ts": { count: 1, why: "keys-only portfolio discovery (length 0, filtered by leg market); Lean markets/portfolios are then read whole with getMultipleAccountsInfo and decoded by the vendored percolator-lean parsers (not the v2.2 tiler)" },
   "lean/fastpath.ts": { count: 2, why: "keys-only (length 0) scan of Launcher MarketRecord accounts by cfg (type + one call); every new record is then read whole with getMultipleAccountsInfo and decoded; Core market accounts are never sliced" },
+  "lean/rewrite/chain.ts": { count: 1, why: "the first 1,024 bytes of every account the rewrite-v1 keeper reads (a stranger can name a 10 MB account). Markets, portfolios and configs are taken by their exact length, all below 1,024 (asserted below), so a longer account comes as 1,024 bytes and is none of them; the clock and price messages are read at fixed places in front; the v2.2 tiler is not used there" },
+  "lean/rewrite/e2e/world.ts": { count: 1, why: "the simulated node of the end-to-end tests cuts as the real one does" },
   "cross-cluster/v22/lifecycle.ts": { count: 1, why: "keys-only discovery scan (length 0); every market found is then read whole (batched getMultipleAccountsInfoAndContext) and decoded by buildV22MarketCtx" },
 };
 
@@ -70,6 +76,10 @@ describe("N1 lint: no market account read uses dataSlice (the tiler is only soun
         assert.ok(!imports.some((i) => i.endsWith(`/${mod}.ts`) || i === `./${mod}.ts`), `${f} imports ${mod}`);
       }
     }
+  });
+  it("lean/rewrite: the slice is longer than every account it accepts, and nothing there uses a market layout decoder", () => {
+    const most = Number(/const MOST_BYTES = ([\d_]+);/.exec(readFileSync(join(SRC, "lean/rewrite/chain.ts"), "utf8"))![1].replace(/_/g, "")); for (const n of [MARKET_SIZE, PORTFOLIO_SIZE, RELAY_CFG_SIZE, LAUNCHER_CFG_SIZE, RC_CFG_SIZE, REC_SIZE, 134 /* Pyth */, 40 /* clock */]) assert.ok(n < most, `${n}`);
+    for (const f of files.filter((x) => relative(SRC, x).startsWith("lean/rewrite/"))) for (const mod of MARKET_DECODER_MODULES) assert.ok(![...readFileSync(f, "utf8").matchAll(/from\s+"([^"]+)"/g)].some((m) => m[1].includes(`/${mod}.`)), `${f} imports ${mod}`);
   });
   it("v22/lifecycle.ts slices only to length 0 (keys only), and loads each discovered market whole", () => {
     const t = readFileSync(join(SRC, "cross-cluster/v22/lifecycle.ts"), "utf8");

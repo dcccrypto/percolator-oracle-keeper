@@ -15,6 +15,7 @@
  *   LEAN_ADAPTER_FILE (LEAN_ROLE=user only: user-token markets, OracleAdapter crank + liquidation of bankrupt legs: {"program","pushfeed","set","markets":[{"name","cfg","market","feed"}]}; LEAN_ADAPTER_POLL_MS, LEAN_ADAPTER_FAST_POLL_MS, LEAN_ADAPTER_CONCURRENCY)
  *   LEAN_HEALTH_FILE (absolute path, JSON snapshot every LEAN_HEALTH_MS = 5000)
  *   LEAN_INFLIGHT_FILE (live only, REQUIRED when live unless LEAN_HEALTH_FILE is set; default <health file>.inflight.json): restart journal of signed liquidations whose outcome is unknown
+ * REWRITTEN CORE: a manifest with coreRules "rewrite-v1" (LEAN_STACK_MANIFEST, else LEAN_MANIFEST) starts the keeper of src/lean/rewrite instead (docs/lean-keeper-rewrite.md).
  * MAINNET (docs/lean-keeper-mainnet.md): LEAN_CLUSTER=mainnet-beta explicit + CONFIRM_MAINNET=yes for any run; signs only with --live (default DRY; LEAN_LIVE=1 is ignored on mainnet); the manifest must carry the
  * mainnet genesis hash and no UNSET value; price source pyth with a Hermes credential (HERMES_KEY_FILE / PYTH_KEY); key files 0600; fee-payer balance alarm
  * (LEAN_PAYER_WARN_SOL / LEAN_PAYER_CRIT_SOL, src/lean/payer-balance.ts). The genesis hash of the RPC is asserted against the cluster AND the manifest before any key is read.
@@ -30,6 +31,7 @@ import { assertMainnetPriceSetup, assertMainnetRun, assertManifestForCluster, lo
 import { txDefaults } from "./lean/tx.ts";
 import { writeHealthSnapshot } from "./cross-cluster/health-file.ts";
 import { rpcFailoverHealth } from "./rpc-failover.ts";
+import { runRewrite } from "./lean/rewrite/main.ts";
 import { inflightJournalFile } from "./lean/liquidation.ts";
 
 const ts = () => new Date().toISOString();
@@ -41,6 +43,9 @@ const need = (name: string): string => { const v = process.env[name]?.trim(); if
 
 async function main() {
   const env0 = process.env;
+  // the rewritten Core has a keeper of its own (src/lean/rewrite): one process that finds launched markets by itself
+  const stackFile = env0.LEAN_STACK_MANIFEST?.trim() || env0.LEAN_MANIFEST?.trim(), stack = stackFile ? JSON.parse(fs.readFileSync(stackFile, "utf8")) : null;
+  if (stack?.coreRules === "rewrite-v1") return runRewrite(stack, env0, process.argv.slice(2), log, (u) => { mainnetUrls = u; });
   const manifest = JSON.parse(fs.readFileSync(need("LEAN_MANIFEST"), "utf8"));
   if (env0.LEAN_RELAY_FILE?.trim()) manifest.feedRelay = JSON.parse(fs.readFileSync(env0.LEAN_RELAY_FILE.trim(), "utf8"));
   if (env0.LEAN_ADAPTER_FILE?.trim()) manifest.userMarkets = JSON.parse(fs.readFileSync(env0.LEAN_ADAPTER_FILE.trim(), "utf8"));
