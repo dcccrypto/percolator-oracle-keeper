@@ -50,6 +50,12 @@ test("two hundred broken launches: a read never grows, the newest one is in the 
   const w = r.wants().map((k) => k.toBase58()); assert.ok(w.length <= 1 + 2 * 20); assert.ok(w.includes(K("market").toBase58()), "a served market is looked at again"); r.use(new Map(r.wants().map((k) => [k.toBase58(), null])));
   const fresh = Keypair.generate().publicKey; r.scanResult([row(), ...crowd, row((x) => { put(fresh, 40)(x); x.writeBigUInt64LE(9_999n, 144); }, fresh)]); assert.ok(r.wants().some((k) => k.equals(fresh)));
 });
+test("our own markets are served first, however large the launched ones are", () => { // regression (council rw-clients r1): large launched markets pushed BTC off the list, its price froze and nobody could close
+  const { r } = served(), b = bench(), small = new Registry(pins(), b.now, b.log, 5), s = r.served.get(K("market").toBase58())!, m = new Map<string, any>();
+  for (let i = 0; i < 200; i++) { small.served.set(`big${i}`, { ...s, key: `big${i}`, official: false, launchSlot: BigInt(1000 + i) }); m.set(`big${i}`, { oiLong: 50_000_000n, oiShort: 50_000_000n, markPrice: 100_000_000n }); }
+  for (const [k, oi] of [["BTC", 0n], ["SOL", 1n], ["ETH", 2_000_000n]] as const) { small.served.set(k, { ...s, key: k, official: true, launchSlot: 0n }); m.set(k, { oiLong: oi, oiShort: oi, markPrice: 100_000_000n }); }
+  const p = small.pick(m); assert.equal(p.list.length, 5); assert.equal(p.cut, 198); for (const k of ["BTC", "SOL", "ETH"]) assert.ok(p.list.some((x) => x.key === k), k);
+});
 test("more markets than may be served: those with positions stay, whatever is launched after them", () => {
   const { r } = served(), b = bench(), small = new Registry(pins(), b.now, b.log, 2), s = r.served.get(K("market").toBase58())!, mk = (oi: bigint) => ({ oiLong: oi, oiShort: oi, markPrice: 100_000_000n }) as any, m = new Map<string, any>();
   for (let i = 0; i < 40; i++) { small.served.set(`m${i}`, { ...s, key: `m${i}`, launchSlot: BigInt(i) }); m.set(`m${i}`, mk(i === 0 ? 1_000_000n : i < 39 ? 1n : 0n)); } // regression (audit K4): dust positions do not push a real market out
