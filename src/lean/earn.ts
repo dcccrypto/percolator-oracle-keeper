@@ -111,6 +111,8 @@ export class EarnKeeper {
   private readonly made = new Map<string, PublicKey>();
   private nonce = 0;
   private sendsLeft = 0;
+  /** simulations left in this tick, for all tranches together */
+  private simsLeft = 0;
   /** what the tranche being served may still use in this tick */
   private share = { cfg: "", sends: 0, sims: 0, atas: 0 };
   private atasLeft = 0;
@@ -163,8 +165,8 @@ export class EarnKeeper {
 
   /** simulate, then (live) sign and send; counts against the caps, `made` = token accounts it makes. Never throws: a failed transaction must not stop the others. */
   private async send(label: string, ixs: TransactionInstruction[], made?: { owner: PublicKey; n: number }, signers: Keypair[] = []): Promise<Sent> {
-    if (this.sendsLeft <= 0 || this.share.sends <= 0 || this.share.sims <= 0) return { state: "capped" };
-    this.share.sims--;
+    if (this.sendsLeft <= 0 || this.simsLeft <= 0 || this.share.sends <= 0 || this.share.sims <= 0) return { state: "capped" };
+    this.share.sims--; this.simsLeft--;
     const cu = (this.o.cuLimit ?? 600_000) - (this.nonce = (this.nonce + 1) % 1000);
     try {
       const sim = await simulateIxs(this.o.conn, this.o.payer, ixs, cu);
@@ -203,7 +205,8 @@ export class EarnKeeper {
       else if (amount > 0n) strays.push({ key: r.pubkey, amount });
     }
     const there = least(owed, strays.reduce((n, x) => n + x.amount, cash));
-    if (there < (this.o.minValue ?? 10_000n)) { this.clear(cfg, "held", "waiting", "claim", "ata", "reconcile"); return null; } // nothing worth a fee
+    const min = this.o.minValue ?? 10_000n; // of the batch, not of its last tickets: what was begun is finished
+    if (there < min && (there === 0n || c.extCash < min)) { this.clear(cfg, "held", "waiting", "claim", "ata", "reconcile"); return null; } // nothing worth a fee
     strays.sort((a, b) => (a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : 0)); strays.length = Math.min(strays.length, MAX_STRAYS);
     // The vault pays a batch into ONE account. Only a stray with MORE than cashTok can be that money, and only it holds the claims; every other one is
     // somebody's gift. To hold them a stranger must give more than is there already, and more again each time: a Sweep brings it to the owners.
@@ -304,20 +307,25 @@ export class EarnKeeper {
     // Several plain claims in one transaction. When it is refused, the one that is to blame is left out and the rest goes again.
     const groups = new Map<string, typeof plan>(), done = new Set<string>();
     for (const g of chunks(plan.filter((p) => ready(p) && !p.back && !this.later.has(p.id)), CLAIMS_PER_TX)) if (g.length > 1) groups.set(g[0].id, g);
+    // Every refused try puts a ticket behind the others for the next ticks: otherwise an owner who gives accounts away after they were read, and takes them back
+    // before the next read, is first in line in every tick and uses up all the tries.
+    const payable = (x: typeof plan[number]) => [x.dest, this.made.get(slot(x.t.owner, c.quoteMint))].find((a) => a && have.has(a.toBase58()));
     pay: for (const p of [...plan.filter(ready), ...plan.filter((x) => !ready(x))]) {
-      for (let g = groups.get(p.id) ?? []; g.length;) {
-        const to = g.map((x) => [x.dest, this.made.get(slot(x.t.owner, c.quoteMint))].find((a) => a && have.has(a.toBase58()))!);
+      for (let g = groups.get(p.id) ?? []; ;) {
+        for (const x of g) if (!payable(x)) this.retryLater(x.id, t0); // the same owner lost the account with another ticket in this tick
+        g = g.filter(payable); if (!g.length) break;
+        const to = g.map((x) => payable(x)!);
         const r = await this.send(`claim ${g.length} tickets: ${g.map((x) => x.id).join(" ")} (tranche ${cfg.toBase58()})`, g.map((x, i) => pay(x, to[i])));
         if (r.state === "capped") break pay;
         if (r.state !== "refused") { if (r.state === "sent") this.stats.claims += g.length; for (const x of g) done.add(x.id); break; }
         if (customCode(r.err) === TERR.extNotFinal) { notFinal(); return; }
         const n = Number(/"InstructionError":\[(\d+),/.exec(r.err)?.[1] ?? 0) - 1, x = g[n]; // the first instruction sets the compute limit
         if (!x || customCode(r.err) === null) break; // no claim to blame: each one alone
-        if (lost(r.err)) { have.delete(to[n].toBase58()); blocked.add(to[n].toBase58()); } else { done.add(x.id); failed(x.id, r.err); }
+        if (lost(r.err)) { this.retryLater(x.id, t0); have.delete(to[n].toBase58()); blocked.add(to[n].toBase58()); } else { done.add(x.id); failed(x.id, r.err); }
         g = g.filter((y) => y !== x);
       }
       if (done.has(p.id)) continue;
-      let r: Sent = { state: "capped" }, over = false;
+      let r: Sent = { state: "capped" }, over = false, gone = false;
       // twice: an owner can give the account away after it was read. Then the claim is refused, and goes into a new account at once.
       for (let again = 0; again < 2; again++) {
         const signers: Keypair[] = [], ixs: TransactionInstruction[] = [], used: string[] = [], fresh: [string, PublicKey][] = [], atas: string[] = [];
@@ -341,7 +349,9 @@ export class EarnKeeper {
         if (r.state === "sent") { this.stats.claims++; this.stats.atasCreated += n; for (const [k, a] of fresh) { this.made.set(k, a); have.add(a.toBase58()); } for (const a of atas) have.add(a); }
         if (r.state !== "refused" || !used.length || !lost(r.err)) break;
         for (const a of used) { have.delete(a); blocked.add(a); }
+        gone = true;
       }
+      if (gone && (over || r.state === "capped")) this.retryLater(p.id, t0);
       if (over) {
         if (p.worth < minAcc) left++; else deferred++;
         continue;
@@ -360,7 +370,7 @@ export class EarnKeeper {
 
   async tick(): Promise<void> {
     const list = await this.tranches(), max = this.o.maxSendsPerTick ?? 12;
-    this.sendsLeft = max; this.atasLeft = this.o.maxAtaPerTick ?? 4; this.sentThisTick = 0; this.turn++;
+    this.sendsLeft = max; this.simsLeft = 3 * max; this.atasLeft = this.o.maxAtaPerTick ?? 4; this.sentThisTick = 0; this.turn++;
     const infos: (AccountInfo<Buffer> | null)[] = [];
     for (const part of chunks(list.flatMap((t) => [t.cfg, t.receipt, t.cashTok]), 100)) infos.push(...await this.o.conn.getMultipleAccountsInfo(part, "confirmed"));
     let bad = 0;
@@ -380,7 +390,7 @@ export class EarnKeeper {
       const acc = Math.max(2, Math.floor(this.atasLeft / open.length)), gave = (x: { cfg: PublicKey }) => this.gave.get(x.cfg.toBase58()) ?? 0; // two: a junior claim can need both
       open.sort((a, b) => last(a) - last(b) || gave(a) - gave(b));
       for (const { cfg, c, cash: has } of open) {
-        if (this.sendsLeft <= 0) break;
+        if (this.sendsLeft <= 0 || this.simsLeft <= 0) break;
         this.share = { cfg: cfg.toBase58(), sends: each, sims: 3 * each, atas: acc }; this.served.set(cfg.toBase58(), this.turn);
         try {
           const pda = deriveTranchePda(this.o.program, cfg)[0], cash = await this.collect(cfg, c, pda, has);
