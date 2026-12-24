@@ -28,6 +28,10 @@ export interface FastConfig {
   minGapMs: number;
   /** budget guard: never START a round (any feed) sooner than this after the last one (ms; 0 = off). Caps requests and SOL a day whatever the market does. */
   minRoundGapMs: number;
+  /** an RPC call that has not answered after this long fails (ms): a hung socket must not keep a round and its slot busy for ever */
+  rpcTimeoutMs: number;
+  /** at a stop: wait this long for rounds in flight (ms) */
+  stopWaitMs: number;
   /** Hermes poll period (ms) */
   watchMs: number;
   /** scratch accounts = most rounds in flight at once */
@@ -56,7 +60,7 @@ export interface FastConfig {
    */
   pipeline: boolean;
 }
-export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, minRoundGapMs: 0, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 2_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 10_000, cuPriceMicro: 0, hopProcessed: false, pipeline: false, withFrac: 0.5 };
+export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, minRoundGapMs: 0, rpcTimeoutMs: 8_000, stopWaitMs: 4_000, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 2_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 10_000, cuPriceMicro: 0, hopProcessed: false, pipeline: false, withFrac: 0.5 };
 
 export const MAX_TX = 1232;
 /** headroom for the signature of a second signer we never use and for rounding */
@@ -196,6 +200,8 @@ export class FastPusher {
   private readonly shard: number;
   private lastResync = 0;
   private lastRoundStart = -Infinity;
+  /** every attempt that may still be waiting: stop() cancels them all */
+  private readonly liveAttempts = new Set<Attempt>();
   private calls: Record<string, number> = {};
   stopped = false;
   readonly inflight = new Set<Promise<unknown>>();
@@ -222,7 +228,12 @@ export class FastPusher {
   /** first slot that is neither busy nor quarantined, not in `not` */
   private pickSlot(not: number[] = []): number { const t = this.now(); return this.slotBusy.findIndex((b, i) => !b && t >= this.quarantineUntil[i]! && !not.includes(i)); }
   /** every RPC call goes through here so a round can report how many it cost */
-  private async rpc<T>(name: string, f: () => Promise<T>): Promise<T> { this.calls[name] = (this.calls[name] ?? 0) + 1; return f(); }
+  private async rpc<T>(name: string, f: () => Promise<T>): Promise<T> {
+    this.calls[name] = (this.calls[name] ?? 0) + 1;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { return await Promise.race([f(), new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(`rpc ${name}: no answer in ${this.cfg.rpcTimeoutMs} ms`)), this.cfg.rpcTimeoutMs); })]); }
+    finally { if (timer) clearTimeout(timer); }
+  }
 
   /** read the on-chain price and publish time of every feed (start-up and every resyncMs) */
   async resync(): Promise<void> {
@@ -289,6 +300,9 @@ export class FastPusher {
     const picked: { name: string; u: PythFeedUpdate; d: Due }[] = [];
     for (const d of due) { const f = byName.get(d.name)!; const u = payload.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "").toLowerCase()); if (u) picked.push({ name: d.name, u, d }); }
     for (const p of picked) { const fs = this.state[p.name]!; fs.inflight = true; fs.lastPostMs = decidedMs; } // the timer counts from the START of a round: the cadence stays maxGapMs when a round is shorter than that
+    const QUARANTINE_MS = 70_000; // a blockhash lives 150 slots = 36 s at 0.238 s a slot (60 s at 0.4 s) and may be 10 s old when used; after that a late copy of an abandoned transaction can no longer land
+    const touched = new Set<number>([slot]); const toks: Attempt[] = [];
+    const newTok = (): Attempt => { const t: Attempt = { cancelled: false }; toks.push(t); this.liveAttempts.add(t); return t; };
     this.slotBusy[slot] = true;
     try {
       if (!picked.length) throw new Error("no feed of the payload is due");
@@ -296,10 +310,9 @@ export class FastPusher {
       if (update.numSignatures > this.cfg.keepSigs) update = { ...update, vaa: trimVaaSignatures(update.vaa, this.cfg.keepSigs), numSignatures: this.cfg.keepSigs };
       m.sigs = update.numSignatures; m.vaaBytes = update.vaa.length;
       m.feeds = picked.map((p) => ({ name: p.name, reason: p.d.reason, bps: Math.round(p.d.bps * 100) / 100, hermesPublish: Number(p.u.publishTime), price: p.u.price.toString() }));
-      const QUARANTINE_MS = 40_000; // a blockhash lives 150 slots = 36 s at 0.238 s a slot; after that a late copy of an abandoned transaction can no longer land
       let usedSlot = slot;
       const attempt = async (piped: boolean, sl: number, tok: Attempt): Promise<void> => {
-        const seed = `pyth-vaa-${sl}`;
+        const seed = `pyth-vaa-${sl}`; touched.add(sl);
         const ss = this.slotState[sl]!;
         let scratch: PythScratchState;
         if (ss.kind === "unknown") scratch = await this.scratchState(seed);
@@ -333,7 +346,7 @@ export class FastPusher {
           m.txs.push(...rest);
         }
       };
-      const tok1: Attempt = { cancelled: false };
+      const tok1 = newTok();
       if (this.cfg.pipeline) {
         try { await attempt(true, slot, tok1); }
         catch (e) {
@@ -344,7 +357,7 @@ export class FastPusher {
           if (alt < 0) throw new Error(`pipelined round failed (${m.retried}) and no other scratch slot is free for the repeat`);
           this.log(`pipelined round on slot ${slot} failed (${m.retried}); repeating it step by step on slot ${alt}`);
           this.slotBusy[alt] = true;
-          try { await attempt(false, alt, { cancelled: false }); } finally { this.slotBusy[alt] = false; }
+          try { await attempt(false, alt, newTok()); } finally { this.slotBusy[alt] = false; }
         }
       } else await attempt(false, slot, tok1);
       this.slotState[usedSlot] = { kind: "open" };
@@ -353,11 +366,13 @@ export class FastPusher {
     } catch (e) {
       m.error = this.mk(e); this.counts.fails++;
       this.bh = null; // maybe the blockhash was the problem
-      if (/not confirmed in/.test(m.error)) this.quarantineUntil[slot] = this.now() + 40_000; // the unconfirmed copy may still land until its blockhash expires
+      // a failure that is not a final on-chain rejection leaves copies that may still land until their blockhash expires: keep every slot this round touched out of use until then
+      if (!/ failed: |^fast pusher:|no feed of the payload|no other scratch slot/.test(m.error)) for (const sl of touched) this.quarantineUntil[sl] = this.now() + QUARANTINE_MS;
       this.log(`round on slot ${slot} failed: ${m.error}`);
       // somebody else (another pusher on the same feeds) may have posted a newer price than we know: read the chain before the next decision
-      try { await this.resync(); } catch { /* the next periodic resync will try again */ }
+      if (!this.stopped) { try { await this.resync(); } catch { /* the next periodic resync will try again */ } }
     } finally {
+      for (const t of toks) this.liveAttempts.delete(t);
       for (const p of picked) this.state[p.name]!.inflight = false;
       this.slotBusy[slot] = false;
       m.doneMs = this.now(); m.rpcCalls = { ...this.calls };
@@ -402,18 +417,24 @@ export class FastPusher {
       // sleep in short pieces so stop() is noticed quickly
       for (let left = wait; left > 0 && !this.stopped; left -= 250) await this.sleep(Math.min(250, left));
     }
-    await Promise.allSettled([...this.inflight]);
+    // launchd gives a stopping job about 20 s: wait for the rounds at most stopWaitMs (they were told to stop), then close what is closable
+    const t1 = this.now();
+    while (this.inflight.size && this.now() - t1 < this.cfg.stopWaitMs) await this.sleep(100);
     await this.closeScratch();
   }
-  stop() { this.stopped = true; }
+  /** stop the loop and abandon every attempt that is still waiting (their confirm loops end at the next poll) */
+  stop() { this.stopped = true; for (const t of this.liveAttempts) t.cancelled = true; }
 
   /** Best effort at a clean stop: close the scratch accounts that are open so their rent comes back (the old pusher uses another seed and would never close them). */
-  async closeScratch(budgetMs = 8_000): Promise<number> {
+  async closeScratch(budgetMs = 6_000): Promise<number> {
     if (this.o.dry) return 0;
     const end = this.now() + budgetMs; let n = 0;
     for (let i = 0; i < this.slotState.length; i++) {
-      if (this.slotState[i]!.kind !== "open" || this.now() >= end) continue;
+      if (this.now() >= end || this.slotBusy[i] || this.now() < this.quarantineUntil[i]!) continue; // a late copy may still land on a quarantined slot: leave it to the next start
       try {
+        if (this.slotState[i]!.kind === "unknown") { // after a failure: read it, close it only if it holds an account of ours
+          if ((await this.scratchState(`pyth-vaa-${i}`)).kind !== "stranded") { this.slotState[i] = { kind: "empty" }; continue; }
+        } else if (this.slotState[i]!.kind !== "open") continue;
         const addr = await encodedVaaAddress(this.o.payer.publicKey, `pyth-vaa-${i}`);
         const sent = await this.signSend([ComputeBudgetProgram.setComputeUnitLimit({ units: 50_000 }), wormholeCloseEncodedVaa({ writeAuthority: this.o.payer.publicKey, encodedVaa: addr })]);
         await this.confirm(sent, "confirmed", undefined, Math.max(1_000, end - this.now()));

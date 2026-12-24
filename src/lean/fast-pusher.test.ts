@@ -186,7 +186,7 @@ test("pipelined: every transaction is sent before the first status is read, with
   assert.equal(sendsBefore, 3);
   const prices = r.sent.map(cuPrice); assert.ok(prices[0]! > prices[1]! && prices[1]! > prices[2]! && prices[2]! > 0, JSON.stringify(prices));
 });
-test("pipelined: when one transaction fails the round is repeated step by step on ANOTHER slot; the failed slot is kept out of use for 40 s", async () => {
+test("pipelined: when one transaction fails the round is repeated step by step on ANOTHER slot; the failed slot is kept out of use for 70 s", async () => {
   const r = fakeRpc();
   const rpc = { ...(r.rpc as object), getSignatureStatuses: async (sigs: string[]) => { r.log.push("status"); return { context: { slot: 1 }, value: sigs.map((s) => (s === "sig2" ? { slot: 1, confirmations: 0, err: { InstructionError: [0, "x"] }, confirmationStatus: "confirmed" } : { slot: 1, confirmations: 0, err: null, confirmationStatus: "confirmed" })) }; } } as unknown as RpcLike;
   const { p, metrics } = mkPusher({ ...r, rpc } as never, { cfg: { slots: 2, pollMs: 1, watchMs: 1, pipeline: true } }, [payload(100n, { BTC: 100_000n })]);
@@ -195,7 +195,7 @@ test("pipelined: when one transaction fails the round is repeated step by step o
   assert.equal(m.ok, true); assert.equal(m.piped, false); assert.match(m.retried ?? "", /failed/); assert.equal(p.counts.pipeRetries, 1); assert.equal(m.txs.length, 2); assert.equal(m.slot, 1);
   // slot 0 is quarantined: the next round is not allowed to use it, even though it is idle
   assert.equal((p as unknown as { pickSlot(): number }).pickSlot(), 1);
-  r.advance(41_000); assert.equal((p as unknown as { pickSlot(): number }).pickSlot(), 0); // after the blockhash is dead it is usable again
+  r.advance(71_000); assert.equal((p as unknown as { pickSlot(): number }).pickSlot(), 0); // after the blockhash is dead it is usable again
 });
 test("pipelined failure with no other free slot: the round fails (nothing is repeated on the quarantined slot) and the feed stays due", async () => {
   const r = fakeRpc();
@@ -295,4 +295,35 @@ test("budget guard: with minRoundGapMs no round starts sooner than that after th
   r.advance(1_000); const b = await p.tick(); assert.equal(b.started, 0); assert.ok(b.due.length > 0);
   await Promise.all([...p.inflight]);
   r.advance(5_000); const c = await p.tick(); assert.equal(c.started, 1); await Promise.all([...p.inflight]);
+});
+
+test("a repeat that is not confirmed either quarantines BOTH slots it touched (a late copy on the repeat slot must not meet the next round)", async () => {
+  const r = fakeRpc();
+  const rpc = { ...(r.rpc as object), getSignatureStatuses: async (sigs: string[]) => ({ context: { slot: 1 }, value: sigs.map((s) => (s === "sig2" ? { slot: 1, confirmations: 0, err: { InstructionError: [0, "x"] }, confirmationStatus: "confirmed" } : s === "sig1" || s === "sig3" ? { slot: 1, confirmations: 0, err: null, confirmationStatus: "confirmed" } : null)) }) } as unknown as RpcLike;
+  const { p, metrics } = mkPusher({ ...r, rpc } as never, { cfg: { slots: 3, pollMs: 1, watchMs: 1, pipeline: true, confirmTimeoutMs: 500 } }, [payload(100n, { BTC: 100_000n })]);
+  r.advance(10_000); await p.tick(); await Promise.all([...p.inflight]);
+  const m = metrics[0] as { ok: boolean; error?: string };
+  assert.equal(m.ok, false); assert.match(m.error ?? "", /not confirmed in/);
+  const pick = () => (p as unknown as { pickSlot(): number }).pickSlot();
+  assert.equal(pick(), 2); // slots 0 (pipelined copies) and 1 (the repeat) are out of use
+  r.advance(71_000); assert.equal(pick(), 0);
+});
+
+test("stop() abandons the rounds in flight at once (they do not wait for their confirm timeout)", async () => {
+  const r = fakeRpc();
+  const rpc = { ...(r.rpc as object), getSignatureStatuses: async (sigs: string[]) => ({ context: { slot: 1 }, value: sigs.map(() => null) }) } as unknown as RpcLike;
+  const { p, metrics } = mkPusher({ ...r, rpc } as never, { sleep: async (ms) => { r.advance(ms); await new Promise((res) => setTimeout(res, 2)); }, cfg: { slots: 2, pollMs: 50, watchMs: 1, confirmTimeoutMs: 20_000 } }, [payload(100n, { BTC: 100_000n })]);
+  r.advance(10_000); await p.tick(); await new Promise((res) => setTimeout(res, 20)); const t0 = r.now(); p.stop(); await Promise.all([...p.inflight]);
+  const m = metrics[0] as { ok: boolean; error?: string; doneMs: number };
+  assert.equal(m.ok, false); assert.match(m.error ?? "", /abandoned/); assert.ok(m.doneMs - t0 < 2_000, `ended ${m.doneMs - t0} ms after the stop`);
+});
+
+test("an RPC call that never answers fails the round after rpcTimeoutMs and frees the slot and the feed", async () => {
+  const r = fakeRpc();
+  const rpc = { ...(r.rpc as object), getMinimumBalanceForRentExemption: () => new Promise(() => {}) } as unknown as RpcLike;
+  const { p, metrics } = mkPusher({ ...r, rpc } as never, { cfg: { slots: 2, pollMs: 1, watchMs: 1, rpcTimeoutMs: 30 } }, [payload(100n, { BTC: 100_000n })]);
+  r.advance(10_000); await p.tick(); await Promise.all([...p.inflight]);
+  const m = metrics[0] as { ok: boolean; error?: string };
+  assert.equal(m.ok, false); assert.match(m.error ?? "", /no answer in 30 ms/);
+  assert.equal(p.state.BTC!.inflight, false); assert.equal((p as unknown as { slotBusy: boolean[] }).slotBusy[0], false);
 });
