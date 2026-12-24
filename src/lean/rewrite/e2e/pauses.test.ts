@@ -107,3 +107,11 @@ async function requests(c: any, many: boolean): Promise<number> {
   c.diagnostic(`${n} launches; requests a minute at the end ${k.chain.perMinute}; the share left for our own markets never fell below ${low.toFixed(2)}, all together ${k.chain.bucket.fill.toFixed(2)}`); return low;
 }
 T("REQUESTS a stranger who launches and trades all the time does not use up the requests of our own markets", async (c) => { const alone = await requests(c, false), busy = await requests(c, true); assert.ok(busy >= Math.min(0.5, alone - 0.1), `${busy} against ${alone}`); });
+
+T("SAVED a gain in a user's market that saved him a moment ago does not cost him the save by his gain on ours", async (c) => {
+  const s = await stage(2, 2), { w, k, f, l } = s, meme = w.feed("MEME", 100n * U), x = w.launch(meme); await w.run(k, 60_000, () => w.M(x.market).markPrice > 0n); w.buffer(x.market, 200n * U);
+  const v = w.trader(2_400n * U), name = v.pfl.toBase58(), lines = (t: string) => w.lines.filter((q) => q.includes(t) && q.includes(name.slice(0, 6))).length; w.trade(l[0].market, v, s.maker, 90n * U); w.trade(l[1].market, v, w.trader(3_000n * U), 90n * U); w.trade(x.market, v, w.trader(3_000n * U), 45n * U); await w.run(k, 20_000);
+  w.post(meme, 102n * U); w.post(f[0], 80n * U); await w.run(k, 900_000, () => lines("that owe its gain") > 0 || lines("TAKEOVER") > 0); assert.equal(lines("TAKEOVER"), 0); assert.ok(lines("that owe its gain") > 0, "the case: saved by the gain in the user's market"); const t0 = w.ms, n = lines("that owe its gain");
+  w.post(meme, w.M(x.market).markPrice); w.post(f[1], 130n * U); await w.run(k, 55_000, () => lines("that owe its gain") > n || lines("TAKEOVER") > 0); c.diagnostic(`${(w.ms - t0) / 1000} s later: ${lines("that owe its gain") - n} more saves, ${lines("TAKEOVER")} takeovers`);
+  assert.equal(lines("TAKEOVER"), 0, w.lines.slice(-6).join("\n")); assert.ok(lines("that owe its gain") > n, "the case: he needs the gain on ours within the minute"); assert.equal(w.conserved(), 0n);
+});
