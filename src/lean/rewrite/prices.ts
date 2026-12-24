@@ -1,0 +1,74 @@
+/**
+ * rewrite/prices.ts — keeps the price of every served market near its feed and young.
+ *
+ * The program does the work: FeedRelay's `Crank` (or, for a market of the manifest on the OracleAdapter, `Record` + `Crank`) reads the feed, clamps the step to `maxMoveBps` and adds the funding.
+ * This decides only WHEN to send one: the feed is far enough away, the price gets old, or funding is due. Funding is in index units (1/10,000 of a price unit) in this Core; nothing here computes it.
+ * A market with open positions comes first and in transactions of its own group; an empty one takes any price in one step, so it can wait for a larger gap.
+ */
+import { decodeSolLog64 } from "./core.js";
+import { EVT_CRANK, EVT_HOLD, crank, holdSlots } from "./vendor/companions/feedrelay.js";
+import { STATUS, adapterRecordAndCrank, type Market } from "./vendor/core2/index.js";
+import { parsePriceUpdateV2 } from "../vendor/percolator-cli/lean/pyth.js";
+import type { PublicKey } from "@solana/web3.js";
+import type { Acct } from "./chain.js";
+import type { Batcher, Item } from "./batch.js";
+import type { Pins, Served } from "./registry.js";
+
+export const GAP_BPS = 10n, GAP_EMPTY_BPS = 25n, FUND_MS = 60_000;
+/** the newest slots of its life in which a price is renewed whatever the feed does: the relay's own rule, and not later than 3/4 of its life for any other */
+export const renewAt = (maxStaleness: bigint): bigint => { const h = holdSlots(maxStaleness), q = (maxStaleness * 3n) / 4n; return h < q ? h : q; };
+export interface FeedPrice { price: bigint; ageS: bigint }
+/** price of a feed account in 1e-6, or why there is none */
+export function feedPrice(a: Acct | null | undefined, unix: bigint | null): FeedPrice | string {
+  if (!a) return "the price account does not show"; if (unix === null) return "the clock does not show";
+  try { const p = parsePriceUpdateV2(a.data.subarray(0, 134)); if (!p.full || p.priceE6 === null) return "the price account has no verified price"; return { price: p.priceE6, ageS: unix - p.publishTime }; } catch { return "the price account is not a Pyth price"; }
+}
+/** all units and contracts are zero: the program then takes any price */
+export const isEmpty = (m: Market): boolean => m.oiLong === 0n && m.oiShort === 0n && m.rawBasisLong === 0n && m.rawBasisShort === 0n;
+export const gapBps = (mark: bigint, feed: bigint): bigint => (mark === 0n ? 10_000n : ((feed > mark ? feed - mark : mark - feed) * 10_000n) / mark);
+
+export class Prices {
+  /** some market with positions is behind its feed: come back soon */
+  behind = false;
+  /** market -> why its price is not renewed now (health) */
+  readonly alarms = new Map<string, string>();
+  /** market -> the last feed price seen, with its age */
+  readonly feeds = new Map<string, FeedPrice>();
+  private readonly fundMs = new Map<string, number>(); private readonly seen = new Map<string, bigint>();
+  constructor(private readonly o: { pins: Pins; batch: Batcher; now: () => number; gapBps?: bigint; emptyGapBps?: bigint }) {}
+
+  /** price accounts of the served markets (few: markets share them) */
+  wants(list: readonly Served[]): PublicKey[] { return [...new Map(list.flatMap((s) => s.sources).map((k) => [k.toBase58(), k])).values()]; }
+
+  /** cranks that are due, those of markets with positions first */
+  plan(list: readonly Served[], markets: ReadonlyMap<string, Market>, read: ReadonlyMap<string, Acct | null>, unix: bigint | null, slot: number): Item[] {
+    const out: { i: Item; rank: bigint }[] = [], t = this.o.now(); this.behind = false; const names = new Set(list.map((s) => s.key));
+    for (const m of [this.alarms, this.feeds, this.fundMs, this.seen]) for (const k of m.keys()) if (!names.has(k)) m.delete(k);
+    for (const s of list) {
+      const m = markets.get(s.key); if (!m) { this.alarms.set(s.key, "its market does not show"); continue; }
+      if (m.status !== STATUS.ACTIVE) { this.alarms.delete(s.key); this.feeds.delete(s.key); continue; }
+      const last = this.seen.get(s.key); if (last === undefined || m.lastOracleSlot > last) { if (last !== undefined) { this.o.batch.landed(s.key); this.fundMs.set(s.key, t); } this.seen.set(s.key, m.lastOracleSlot); }
+      const age = BigInt(slot) > m.lastOracleSlot ? BigInt(slot) - m.lastOracleSlot : 0n, old = m.markPrice > 0n && age > m.maxStaleness, late = old ? `its price is ${age} slots old (limit ${m.maxStaleness}): ` : "";
+      if (s.halted) { this.alarms.set(s.key, `${late}the guardian stopped its relay`); this.feeds.delete(s.key); continue; }
+      const f = feedPrice(read.get(s.sources[0].toBase58()), unix); if (typeof f === "string") { this.alarms.set(s.key, late + f); this.feeds.delete(s.key); continue; }
+      const q = s.sources[1] ? feedPrice(read.get(s.sources[1].toBase58()), unix) : null; if (typeof q === "string") { this.alarms.set(s.key, late + q); continue; }
+      const target = q ? (q.price ? (f.price * 1_000_000n) / q.price : 0n) : f.price, ageS = q && q.ageS > f.ageS ? q.ageS : f.ageS; if (target === 0n) continue;
+      this.feeds.set(s.key, { price: target, ageS });
+      const empty = isEmpty(m), gap = gapBps(m.markPrice, target), both = m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n, renew = age >= renewAt(m.maxStaleness);
+      const far = gap >= (empty ? this.o.emptyGapBps ?? GAP_EMPTY_BPS : this.o.gapBps ?? GAP_BPS), fund = both && t - (this.fundMs.get(s.key) ?? 0) >= FUND_MS;
+      // the program refuses an older feed price (2 s of doubt: our clock is the one of the last block)
+      if (ageS > s.maxSourceAge + 2n) { if (far || renew || old || m.markPrice === 0n) { this.alarms.set(s.key, `${late}its feed price is ${ageS} s old (limit ${s.maxSourceAge} s): the price pusher has to post`); if (!empty) this.behind = true; } continue; }
+      this.alarms.delete(s.key); if (old) this.alarms.set(s.key, `${late}a crank is on its way`);
+      if (!empty && far) this.behind = true;
+      if (!(far || renew || fund) || !this.o.batch.ready(s.key, slot)) continue;
+      if (fund) this.fundMs.set(s.key, t); // asked for once a minute, also when the program holds it
+      const P = this.o.pins, ixs = s.oracle === "relay" ? [crank(P.feedRelay!, { cfg: s.cfg, market: s.market, source: s.sources[0], relayPda: s.authority, percolator: P.percolator })]
+        : adapterRecordAndCrank(P.oracleAdapter!, { cfg: s.cfg, market: s.market, percolator: P.percolator, feed: s.sources[0], feedType: 1, ...(s.sources[1] ? { quoteFeed: s.sources[1], quoteFeedType: 1 } : {}) });
+      const worth = ((m.oiLong > m.oiShort ? m.oiLong : m.oiShort) * m.markPrice) / 1_000_000n, group = worth >= 1_000_000n ? "positions" : "empty";
+      out.push({ rank: (group === "positions" ? 1n << 60n : 0n) + (renew ? 1n << 50n : 0n) + gap, i: { key: s.key, ixs, group, must: group === "positions", ...(group === "positions" ? { maxPauseMs: 15_000 } : {}), text: `${s.name} ${m.markPrice} -> ${target} (${m.markPrice === 0n ? "first price" : far ? `${gap} bps` : renew ? `${age} slots old` : "funding"})` } });
+    }
+    return out.sort((a, b) => (b.rank > a.rank ? 1 : b.rank < a.rank ? -1 : 0)).map((x) => x.i);
+  }
+}
+/** a relay crank that worked but was held by the program changed nothing */
+export const heldLogs = (logs: string[]): boolean => { const e = decodeSolLog64(logs).map((x) => x.tag); return e.includes(EVT_HOLD) && !e.includes(EVT_CRANK); };
