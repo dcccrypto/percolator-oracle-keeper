@@ -155,7 +155,7 @@ export class Liquidator {
     const lost = (x: Rec) => x.slot === null && x.err === null && r.slot - x.signedSlot >= LOST_SLOTS, many = new Map<string, number>(); for (const x of this.o.outbox.recs) if (lost(x)) many.set(x.taker, (many.get(x.taker) ?? 0) + 1);
     for (const x of this.o.outbox.recs) {
       // one that the program refused on chain cannot land any more: its victim is free at once. (The journal keeps it until that is final)
-      const open = x.slot === null; if (x.err === null && (open || x.slot! > at(x.victim))) (this.manifest.has(x.market) ? hold : holdUser).set(x.victim, open ? `a takeover is on its way (${x.sig.slice(0, 8)}…)` : "taken over, no read shows it yet");
+      const open = x.slot === null; if (open || (x.err === null && x.slot! > at(x.victim))) (this.manifest.has(x.market) ? hold : holdUser).set(x.victim, open ? `a takeover is on its way (${x.sig.slice(0, 8)}…)` : "taken over, no read shows it yet");
       if (x.err !== null || (x.slot !== null && x.slot <= at(x.taker)) || (lost(x) && many.get(x.taker) === 1)) continue;
       if (x.newLeg) coming.add(place(x.taker, x.market, x.side)); const t = takers.get(x.taker); if (!t || shut.has(x.taker)) continue;
       const next = x.newLeg ? null : credit(t, x.market, x.side, x.units, x.fee, r.markets, this.bank(r)); // a new position changes the list of markets it must be given: nothing else until it shows

@@ -1,7 +1,7 @@
 /** who comes first: the number that orders urgent work, and what a refusal costs (DESIGN: invariants 1, 2 and 4). Thousands of random queues, no program */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { SLOT, account, bench, chainOf, keyOfAccount as K, payer, pins } from "./fixtures/fixture.js";
 import { Batcher } from "./batch.js";
 import { Bucket, MarketBudgets } from "./budget.js";
@@ -111,6 +111,11 @@ test("the transactions for gains are given out in the order of the queue, to tho
   const plan = (list: { state: string; needs: number }[]) => { const { l, c, r } = lone(), w = { all: new Map(), busy: new Set<string>(), why: new Map<string, string>(), saves: 12 }, of = new Map<string, number>(); l.close = () => ({ ixs: [], ends: [] }); l.saveItems = (x: any) => Array.from({ length: of.get(x.p.key)! }, () => l.item(x, "save", true, [l.refresh(x.p)], "T"));
     const queue = list.map((x, i) => { of.set(names[i], x.needs); return { ...c, p: { ...c.p, key: names[i], totalLockedMm: 0n, totalMm: 0n, totalIm: 0n }, state: x.state, collects: true, risk: [{ market: M, short: 1n }], losses: new Map([[M, 5n * U]]), loss: 5n * U }; }), s = l.sort(r, true, queue, w), has = (k: string) => [...s.closes, ...s.takes].some((x: any) => x.c.p.key === k && x.save) || s.saves.some((x: any) => x[0].who === k); return { got: list.map((_, i) => has(names[i])), left: w.saves }; };
   assert.deepEqual(plan([{ state: "broke", needs: 2 }, { state: "takeover", needs: 11 }]), { got: [true, false], left: 10 }); assert.deepEqual(plan([{ state: "held", needs: 11 }, { state: "broke", needs: 2 }, { state: "takeover", needs: 3 }]), { got: [true, true, true], left: 7 }); assert.deepEqual(plan([{ state: "takeover", needs: 13 }, { state: "broke", needs: 1 }]).got, [false, true]);
+});
+
+test("a price of ours goes out with the fee of an urgent transaction, may share one, and is sent again after 8 slots; one of a user's market after 25, without the fee", async () => {
+  for (const quick of [true, false]) { const x = lone(), raw: Buffer[] = [], chain = chainOf({ sendRawTransaction: (b: Buffer) => { raw.push(b); return "sig"; } }, x.b.now), batch = new Batcher({ chain, payer: payer.publicKey, live: true, now: x.b.now, log: x.b.log, name: "C", max: 12 }), item = (key: string) => ({ key, group: "positions", ixs: [x.l.refresh(x.c.p)], text: key, maxPauseMs: 15_000, ...(quick ? { quick } : {}) });
+    await batch.send([item("a"), item("b")], SLOT); assert.equal(raw.length, 1); const fees = Transaction.from(raw[0]).instructions.filter((i) => i.programId.equals(ComputeBudgetProgram.programId)); assert.equal(fees.length, quick ? 2 : 1); assert.equal(batch.ready("a", SLOT + 7), false); assert.equal(batch.ready("a", SLOT + 8), quick); assert.equal(batch.ready("b", SLOT + 25), true); }
 });
 
 /** the read of a round, alone: `fail` says what a request with these keys does */
