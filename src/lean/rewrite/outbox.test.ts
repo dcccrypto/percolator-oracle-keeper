@@ -1,0 +1,38 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { Keypair, SystemProgram } from "@solana/web3.js";
+import { bench, chainOf, payer } from "./fixtures/fixture.js";
+import { Outbox } from "./outbox.js";
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwoutbox-")), core = Keypair.generate().publicKey; let n = 0;
+const ix = () => [SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: payer.publicKey, lamports: 1 })], about = { plan: "p", victim: "v", taker: "t", market: "m", side: 1, units: 5n, fee: 1n, newLeg: true };
+function stand(o: { file?: string | null; sendFails?: boolean } = {}) {
+  const b = bench(), sent: string[] = [], node = { status: null as unknown, height: 1_000, bank: 1_000, statusBank: 1_000 as number, down: false }; const file = o.file === undefined ? path.join(dir, `o${n++}.json`) : o.file;
+  const chain = chainOf({ sendRawTransaction: (raw: Buffer) => { if (file) assert.ok(fs.existsSync(file), "sent before it was in the journal"); sent.push(raw.toString("hex")); if (o.sendFails) throw new Error("custom program error: 0x1"); return "s"; }, getSignatureStatuses: (s: string[]) => { if (node.down) throw new Error("503"); return { context: { slot: node.statusBank }, value: s.map(() => node.status) }; }, getEpochInfo: () => ({ blockHeight: node.height, absoluteSlot: node.bank }) }, b.now);
+  const make = () => new Outbox({ chain, payer: payer.publicKey, percolator: core, file, now: b.now, log: b.log }); return { b, sent, node, file, make, box: make() };
+}
+const later = async (s: ReturnType<typeof stand>, box: Outbox, times = 1) => { for (let i = 0; i < times; i++) { s.b.ms += 2_000; await box.settle(); } };
+
+test("the text of a send error decides nothing: the same bytes are sent again every 2 s until the chain knows it", async () => {
+  const s = stand({ sendFails: true }); assert.equal(await s.box.send(ix(), about), true); assert.equal(s.box.open().length, 1); await later(s, s.box, 5); assert.equal(s.sent.length, 6); assert.equal(new Set(s.sent).size, 1); s.node.status = { slot: 1_003, err: null, confirmationStatus: "confirmed" }; await later(s, s.box); assert.equal(s.box.open().length, 0); assert.equal(s.box.recs[0].slot, 1_003); await later(s, s.box, 3); assert.equal(s.sent.length, 6);
+});
+test("an error counts only when it is final (a fork may still be dropped), or once the blockhash is dead", async () => {
+  for (const level of ["processed", "confirmed"]) { const s = stand(); await s.box.send(ix(), about); s.node.status = { slot: 1_001, err: { InstructionError: [1, { Custom: 117 }] }, confirmationStatus: level }; await later(s, s.box, 3); assert.equal(s.box.open().length, 1, level); assert.equal(s.sent.length, 1, "a failed one is not sent again"); s.node.status = null; await later(s, s.box); assert.equal(s.sent.length, 2, "its fork was dropped: it may land after all"); s.node.status = { slot: 1_009, err: {}, confirmationStatus: "finalized" }; await later(s, s.box); assert.equal(s.box.recs.length, 0); assert.equal(s.box.stats.failed, 1); }
+  const s = stand(); await s.box.send(ix(), about); s.node.status = { slot: 1_001, err: {}, confirmationStatus: "confirmed" }; s.node.height = s.node.bank = s.node.statusBank = 1_156; await later(s, s.box); assert.equal(s.box.recs.length, 0);
+});
+test("given up only on proof: the height is past, and a bank as new as that one does not know it", async () => {
+  const s = stand(); await s.box.send(ix(), about); s.node.height = 1_155; s.node.bank = s.node.statusBank = 1_160; await later(s, s.box); assert.equal(s.box.open().length, 1, "5 blocks of doubt"); s.node.height = 1_156; s.node.statusBank = 1_159; await later(s, s.box); assert.equal(s.box.open().length, 1, "a node behind proves nothing");
+  s.node.down = true; await later(s, s.box, 3); assert.equal(s.box.open().length, 1); s.node.down = false; s.node.statusBank = 1_160; const sent = s.sent.length; await later(s, s.box); assert.equal(s.box.recs.length, 0); assert.equal(s.box.stats.expired, 1); assert.equal(s.sent.length, sent, "a dead one is not sent again");
+});
+test("a restart settles what the journal names before anything else", async () => {
+  const s = stand(); await s.box.send(ix(), about); const again = s.make(); assert.equal(again.open().length, 1); assert.deepEqual([again.recs[0].units, again.recs[0].fee, again.recs[0].victim, again.recs[0].newLeg], [5n, 1n, "v", true]); await later(s, again); assert.equal(new Set(s.sent).size, 1); s.node.status = { slot: 1_004, err: null, confirmationStatus: "finalized" }; await later(s, again); assert.equal(s.make().open().length, 0);
+});
+test("no journal, no takeover: a file that cannot be written, and one that cannot be read", async () => {
+  const s = stand({ file: path.join(dir, "missing", "x.json") }); assert.equal(await s.box.send(ix(), about), false); assert.equal(s.sent.length, 0); assert.equal(s.box.recs.length, 0); assert.ok(s.box.journalError);
+  const f = path.join(dir, "broken.json"); fs.writeFileSync(f, "{"); const t = stand({ file: f }); assert.equal(await t.box.send(ix(), about), false); t.b.ms += 180_000; assert.equal(await t.box.send(ix(), about), true); assert.ok(fs.existsSync(`${f}.unreadable`));
+});
+test("the journal of another key or another Core is not ours", async () => { const s = stand(); await s.box.send(ix(), about); const j = JSON.parse(fs.readFileSync(s.file!, "utf8")); for (const x of [{ payer: core.toBase58() }, { percolator: payer.publicKey.toBase58() }, { v: 1 }]) { fs.writeFileSync(s.file!, JSON.stringify({ ...j, ...x })); assert.equal(s.make().recs.length, 0); } });
+test("what every read has passed is forgotten, and a read from before it is refused from then on", async () => { const s = stand(); await s.box.send(ix(), about); s.node.status = { slot: 1_004, err: null, confirmationStatus: "confirmed" }; await later(s, s.box); s.box.forget(1_515); assert.equal(s.box.recs.length, 1); s.box.forget(1_516); assert.equal(s.box.recs.length, 0); assert.equal(s.box.dropped, 1_004); });

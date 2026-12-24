@@ -31,7 +31,7 @@ export const U = 1_000_000n;
 export interface Feed { name: string; key: PublicKey; feedId: Buffer; bump: number; idx: number; price: bigint; live: boolean }
 export interface Launched { market: PublicKey; record: PublicKey; relay: PublicKey; creator: Keypair; feed: Feed }
 export interface Trader { kp: Keypair; pfl: PublicKey }
-interface Queued { raw: Buffer; tx: Transaction; sig: string; until: number }
+interface Queued { raw: Buffer; tx: Transaction; sig: string; at: number; until: number }
 /** the terms of a launched market (24 Dec): FeedRelay, 6 bps a step, 5 bps of funding in 8 hours */
 export const TERMS: LC.LaunchParams = { imBps: 1_000n, mmBps: 500n, liqFeeBps: 100n, tradeFeeBps: 5n, maxMoveBps: 6n, maxOi: 1_000_000n * U, maxStaleness: 600n, minMm: 1_000n, fundingCfg: core.fundingCfg(5n) };
 
@@ -77,9 +77,17 @@ export class World {
   pass(ms: number): void {
     this.frac += ms; while (this.frac >= 400) { this.frac -= 400; this.ms += 400; this.clock(BigInt(this.slot) + 1n); for (const f of this.feeds) if (f.live && this.slot % 50 === 0) this.post(f, f.price); this.land(); for (const x of this.later.splice(0)) if (x.ms <= this.ms) x.f(); else this.later.push(x); }
   }
-  private land(): void { const q = this.queue; this.queue = []; for (const x of q) if (this.slot <= x.until) this.statuses.set(x.sig, this.exec(x.tx, x.raw.length, x.sig)); }
+  private land(): void { const q = this.queue; this.queue = []; for (const x of q) if (this.slot < x.at) this.queue.push(x); else if (this.slot <= x.until) this.statuses.set(x.sig, this.exec(x.tx, x.raw.length, x.sig)); }
 
   // ---- transactions
+  /** slots until a sent transaction lands */ lag = 1;
+  /** the leader has it, whatever the sender is told */
+  accept(raw: Buffer): string { const tx = Transaction.from(raw), sig = bs58.encode(tx.signature!); this.signed.set(sig, { slot: this.signed.get(sig)?.slot ?? this.slot, tx }); if (!this.statuses.has(sig) && !this.queue.some((x) => x.sig === sig)) this.queue.push({ raw: Buffer.from(raw), tx, sig, at: this.slot + this.lag, until: this.slot + 150 }); return sig; }
+  /** everything the keeper ever handed over */
+  readonly signed = new Map<string, { slot: number; tx: Transaction }>();
+  /** what a node that stands still from now on answers to a read */
+  frozen(): (keys: PublicKey[]) => unknown { const slot = this.slot, was = new Map([...this.known].map((k) => [k, this.get(new PublicKey(k))])); return (keys) => ({ context: { slot }, value: keys.map((k) => was.get(k.toBase58()) ?? null) }); }
+  private readonly known = new Set<string>();
   private shape(tx: Transaction) { const signatures: Record<string, Uint8Array> = {}; for (const s of tx.signatures) signatures[s.publicKey.toBase58()] = new Uint8Array(s.signature ?? Buffer.alloc(64)); return { messageBytes: new Uint8Array(tx.serializeMessage()), signatures }; }
   private verdict(res: any): { err: { index: number; code: number | null; text: string } | null; logs: string[]; cu: number } {
     const bad = res instanceof this.lite.FailedTransactionMetadata, meta = typeof res.meta === "function" ? res.meta() : res, logs = meta.logs(), cu = Number(meta.computeUnitsConsumed()); if (!bad) return { err: null, logs, cu };
@@ -104,7 +112,7 @@ export class World {
     const refused = (v: { err: { index: number; code: number | null; text: string } | null; logs: string[] }) => Object.assign(new Error(`Simulation failed. \nMessage: Transaction simulation failed: Error processing Instruction ${v.err!.index}: ${v.err!.code === null ? v.err!.text.slice(0, 120) : `custom program error: 0x${v.err!.code.toString(16)}`}. `), { logs: v.logs });
     return {
       rpcEndpoint: "http://127.0.0.1:0",
-      getMultipleAccountsInfoAndContext: call("getMultipleAccounts", (keys: PublicKey[]) => { if (keys.length > 100) throw new Error("too many accounts"); return { context: { slot: w.slot }, value: keys.map((k) => w.get(k)) }; }),
+      getMultipleAccountsInfoAndContext: call("getMultipleAccounts", (keys: PublicKey[]) => { if (keys.length > 100) throw new Error("too many accounts"); for (const k of keys) w.known.add(k.toBase58()); return { context: { slot: w.slot }, value: keys.map((k) => w.get(k)) }; }),
       getProgramAccounts: call("getProgramAccounts", (program: PublicKey, o: any) => ({ context: { slot: w.slot }, value: w.svm.getProgramAccounts(program.toBase58()).filter((a: any) => o.filters.every((f: any) => ("dataSize" in f ? a.data.length === f.dataSize : (() => { const b = bs58.decode(f.memcmp.bytes); return Buffer.from(a.data.slice(f.memcmp.offset, f.memcmp.offset + b.length)).equals(Buffer.from(b)); })()))).map((a: any) => ({ pubkey: new PublicKey(a.address), account: { data: Buffer.from(a.data), owner: program, lamports: Number(a.lamports), executable: false } })) })),
       getLatestBlockhash: call("getLatestBlockhash", () => ({ blockhash: w.nextHash(), lastValidBlockHeight: w.slot + 150 })),
       getEpochInfo: call("getEpochInfo", () => ({ blockHeight: w.slot, absoluteSlot: w.slot })),
@@ -113,7 +121,7 @@ export class World {
       sendRawTransaction: call("sendTransaction", (raw: Buffer, o: any) => {
         const tx = Transaction.from(raw), sig = bs58.encode(tx.signature!); if (raw.length > 1_232) throw new Error("transaction too large"); if (w.statuses.has(sig)) return sig; // a node that has it already
         if (!o?.skipPreflight) { const v = w.verdict(w.svm.simulateTransaction(w.shape(tx))); if (v.err) throw refused(v); }
-        if (!w.queue.some((x) => x.sig === sig)) w.queue.push({ raw: Buffer.from(raw), tx, sig, until: w.slot + 150 }); return sig;
+        return w.accept(raw);
       }),
     } as unknown as Connection;
   })();
