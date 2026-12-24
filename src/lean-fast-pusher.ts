@@ -1,7 +1,7 @@
 /**
  * lean-fast-pusher.ts — the latency-first Pyth pusher (see src/lean/fast-pusher.ts). Same feed accounts, same programs, same devnet-only guard as lean-pyth-pusher.ts.
  *   env: LEAN_STACK_MANIFEST (.pythFeeds, .genesisHash), LEAN_KEYPAIR, LEAN_RPC_URL (+ LEAN_RPC_FALLBACKS), PUSH_FEEDS (BTC,SOL,ETH),
- *        FASTPUSH_SHARD (0: the shard the relay reads), FASTPUSH_MOVE_BPS (3), FASTPUSH_MAX_GAP_MS (5000), FASTPUSH_MIN_GAP_MS (1000), FASTPUSH_WATCH_MS (500),
+ *        FASTPUSH_SHARD (0: the shard the relay reads), FASTPUSH_MOVE_BPS (3), FASTPUSH_MAX_GAP_MS (5000), FASTPUSH_MIN_GAP_MS (1000), FASTPUSH_MIN_ROUND_GAP_MS (0 = off; budget guard: a round never starts sooner than this after the last), FASTPUSH_WATCH_MS (500),
  *        FASTPUSH_SLOTS (3), FASTPUSH_POLL_MS (200), FASTPUSH_CU_PRICE (0), FASTPUSH_HOP_PROCESSED (0), FASTPUSH_PIPELINE (0), FASTPUSH_WITH_FRAC (0.5), FASTPUSH_METRICS_FILE (jsonl, one line per round), FASTPUSH_MAX_FAILS (10 rounds in a row: exit code 3), PUSH_HEALTH_FILE,
  *        HERMES_URL, HERMES_KEYCHAIN_SERVICE | HERMES_KEY_FILE | HERMES_API_KEY (as lean-pyth-pusher.ts)
  *   Starts only with --live (or LEAN_LIVE=1) and the shared dry-run switch off, like every other signer here.
@@ -42,7 +42,7 @@ async function main() {
   literalKey = hermesKey ?? "";
   if (env.HERMES_URL && !/^https:\/\//.test(env.HERMES_URL)) throw new Error("HERMES_URL must be https");
   const cfg: Partial<FastConfig> = {
-    moveBps: num("FASTPUSH_MOVE_BPS", 3), maxGapMs: num("FASTPUSH_MAX_GAP_MS", 5_000), minGapMs: num("FASTPUSH_MIN_GAP_MS", 1_000), watchMs: num("FASTPUSH_WATCH_MS", 500, 50),
+    moveBps: num("FASTPUSH_MOVE_BPS", 3), maxGapMs: num("FASTPUSH_MAX_GAP_MS", 5_000), minGapMs: num("FASTPUSH_MIN_GAP_MS", 1_000), minRoundGapMs: num("FASTPUSH_MIN_ROUND_GAP_MS", 0), watchMs: num("FASTPUSH_WATCH_MS", 500, 50),
     slots: num("FASTPUSH_SLOTS", 3, 1), pollMs: num("FASTPUSH_POLL_MS", 200, 20), cuPriceMicro: num("FASTPUSH_CU_PRICE", 0), hopProcessed: env.FASTPUSH_HOP_PROCESSED === "1", pipeline: env.FASTPUSH_PIPELINE === "1", withFrac: num("FASTPUSH_WITH_FRAC", 0.5),
   };
   const mf = env.FASTPUSH_METRICS_FILE?.trim(), hf = env.PUSH_HEALTH_FILE?.trim();

@@ -285,3 +285,14 @@ test("a clean stop closes the open scratch accounts (rent comes back); a closed 
   const t = Transaction.from(r.sent[r.sent.length - 1]!); assert.ok(t.instructions.some((i) => i.programId.equals(PYTH_WORMHOLE_PROGRAM_ID)));
   assert.equal(await p.closeScratch(), 0);
 });
+
+test("budget guard: with minRoundGapMs no round starts sooner than that after the last, and the feeds stay due", async () => {
+  const r = fakeRpc();
+  const { p } = mkPusher(r, { cfg: { slots: 3, pollMs: 1, watchMs: 1, minGapMs: 0, minRoundGapMs: 5_000 } }, [payload(100n, { BTC: 101_000n, SOL: 100_000n, ETH: 100_000n }), payload(101n, { BTC: 101_000n, SOL: 103_000n, ETH: 100_000n }), payload(102n, { BTC: 101_000n, SOL: 103_000n, ETH: 100_000n })]);
+  p.state.BTC = st(100_000n, 1n, 0); p.state.SOL = st(100_000n, 1n, 9_500); p.state.ETH = st(100_000n, 1n, 9_999_999);
+  r.advance(10_000);
+  const a = await p.tick(); assert.equal(a.started, 1);
+  r.advance(1_000); const b = await p.tick(); assert.equal(b.started, 0); assert.ok(b.due.length > 0);
+  await Promise.all([...p.inflight]);
+  r.advance(5_000); const c = await p.tick(); assert.equal(c.started, 1); await Promise.all([...p.inflight]);
+});

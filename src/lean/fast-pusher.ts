@@ -26,6 +26,8 @@ export interface FastConfig {
   maxGapMs: number;
   /** never post the same feed more often than this (ms): Hermes publish times are whole seconds, a second post inside one second carries nothing new */
   minGapMs: number;
+  /** budget guard: never START a round (any feed) sooner than this after the last one (ms; 0 = off). Caps requests and SOL a day whatever the market does. */
+  minRoundGapMs: number;
   /** Hermes poll period (ms) */
   watchMs: number;
   /** scratch accounts = most rounds in flight at once */
@@ -54,7 +56,7 @@ export interface FastConfig {
    */
   pipeline: boolean;
 }
-export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 2_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 10_000, cuPriceMicro: 0, hopProcessed: false, pipeline: false, withFrac: 0.5 };
+export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, minRoundGapMs: 0, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 2_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 10_000, cuPriceMicro: 0, hopProcessed: false, pipeline: false, withFrac: 0.5 };
 
 export const MAX_TX = 1232;
 /** headroom for the signature of a second signer we never use and for rounding */
@@ -193,6 +195,7 @@ export class FastPusher {
   private readonly rent = new Map<number, number>();
   private readonly shard: number;
   private lastResync = 0;
+  private lastRoundStart = -Infinity;
   private calls: Record<string, number> = {};
   stopped = false;
   readonly inflight = new Set<Promise<unknown>>();
@@ -373,8 +376,10 @@ export class FastPusher {
     for (const f of this.o.feeds) { const u = payload.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "").toLowerCase()); if (u) view[f.name] = { price: u.price, publish: u.publishTime }; }
     const due = dueFeeds(this.o.feeds.map((f) => f.name), view, this.state, this.now(), { ...this.cfg, withFrac: this.cfg.withFrac });
     if (!due.length) return { started: 0, due };
+    if (this.cfg.minRoundGapMs > 0 && this.now() - this.lastRoundStart < this.cfg.minRoundGapMs) return { started: 0, due }; // budget guard: the feeds stay due, the next tick asks again with a fresher payload
     const slot = this.pickSlot();
-    if (slot < 0) return { started: 0, due }; // every scratch busy: the next tick asks again with a fresher payload
+    if (slot < 0) return { started: 0, due };
+    this.lastRoundStart = this.now(); // every scratch busy: the next tick asks again with a fresher payload
     const p = this.round(slot, due, payload);
     this.inflight.add(p); void p.finally(() => this.inflight.delete(p));
     return { started: 1, due };
