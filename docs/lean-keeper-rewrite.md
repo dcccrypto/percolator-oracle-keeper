@@ -13,8 +13,10 @@ One process does everything. It needs no market list: launched markets are found
 | Takeover (Op 15) | A position below its maintenance margin goes to one of our portfolios at the mark. The program gives only what is needed at that price, so a long fall takes several. The transaction refreshes both portfolios first. |
 | Liquidation (Op 12) | Only when the trader owes more than he has free; the program refuses anybody else (116). |
 | Dead positions (Op 13), resolve (Op 16), claims (Op 17) | When the budget has room. A market is resolved only when its pool covers every gain; otherwise a person decides (alarm). |
+| Wiped-out side | A side with units but no contracts (after a takeover or a liquidation): the program refuses every new position on it. Everybody on it, the pool too, is refreshed and cleared (Op 10 + 13) in the next round, whatever the budget says. |
+| Paused market (guardian, FeedRelay `SetHalt`) | Seen within 10 s (user markets 60 s). No crank, no takeover and no liquidation there; everything else goes on. The end is seen within 5 s. |
 | Wind-down (Op 14) | Never for a market we serve. A dead market that nobody serves, whose old price blocks the closing of a broke trader, is wound down in the same transaction. |
-| RiskController | `Crank` every 2 minutes with positions (15 empty), `SyncRec` for the records that differ. |
+| RiskController | `Crank` every 2 minutes with positions (15 empty), `SyncRec` for the records that differ (a scan every 5 minutes, and half a minute after a clearing, takeover or liquidation). |
 
 A liquidation whose debt is not covered by the market's buffer makes the program wind the market down. A market with an empty buffer therefore ends with its first broke trader: put money into the buffer.
 
@@ -41,4 +43,4 @@ Takeover portfolios: `scripts/lean-rewrite-portfolio.ts` opens them for the keep
 
     LEAN_ELF_CORE=<folder> LEAN_ELF_OURS=<folder> LITESVM_DIR=<folder with litesvm in node_modules> node --import tsx/esm --test src/lean/rewrite/e2e/*.test.ts
 
-`e2e/stack-run.ts` runs the installed service against a stack deployed on a local surfpool.
+`e2e/stack-run.ts` runs the installed service through every duty against a stack deployed on a local surfpool; `e2e/stack-rates.ts` counts its requests with 3 and 6 markets, also through a copy of the RPC gateway (settings in `e2e/stack.ts`).
