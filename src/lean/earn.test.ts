@@ -706,6 +706,25 @@ test("earn: the list of accounts is not read when cashTok covers what is owed; a
   await keeper(c2).k.safeTick(); assert.equal(c2.bal(a.dest), 50n);
 });
 
+test("earn: once cashTok covers what is owed the other strays are left alone; one with exactly as much as cashTok is a gift like the smaller ones", async () => {
+  const ch = new Chain(), { strays } = settled(ch, [100n], [100n, 60n]); await keeper(ch).k.safeTick(); assert.deepEqual(sweepSources(ch.sent), [strays[0].toBase58()]);
+  let now = 1e12; const c2 = new Chain(), t = c2.tranche({ extActive: 1n, owed: 1_000n, cash: 100n }), s = c2.token(key(), t.pda, 100n), { k } = keeper(c2, { now: () => now }); c2.ticket(t, { claim: 1_000n });
+  await k.safeTick(); assert.equal(c2.bal(t.cashTok), 200n);
+  c2.patch(s, 64, 200n); await k.safeTick(); assert.equal(k.stats.sweeps, 1); now += 600_000; await k.safeTick(); assert.equal(k.stats.sweeps, 2);
+});
+
+test("earn: tickets refused before do not go into a transaction with others: with few tries the good one is still paid", async () => {
+  let now = 1e12; const ch = new Chain(), { t, tickets } = settled(ch, [40n, 30n, 20n, 10n], [], 100n); for (const x of tickets.slice(1)) ch.refuse.set(x.key.toBase58(), 1011); ch.refuse.set(tickets[0].dest.toBase58(), 999);
+  const { k } = keeper(ch, { now: () => now }); await k.safeTick(); assert.equal(k.stats.claims, 0); ch.refuse.delete(tickets[0].dest.toBase58());
+  const good = ch.ticket(t, { claim: 5n, ticketNo: 9n }); now += 60_000; const from = ch.sims.length; await k.safeTick();
+  assert.equal(ch.bal(good.dest), 5n); assert.ok(ch.sims.slice(from).every((x) => ops(x) === "9"), ch.sims.slice(from).map(ops).join(" "));
+});
+
+test("earn: a cashTok that is not a token account holds no money", async () => {
+  const ch = new Chain(), { t } = settled(ch, [100n], [], 100n); ch.set(t.cashTok, key(), Buffer.from(ch.get(t.cashTok)!.data));
+  await keeper(ch).k.safeTick(); assert.ok(ch.calls.includes("getTokenAccountsByOwner")); assert.equal(ch.sent.length, 0);
+});
+
 test("earn: what a sweep brings in counts at once, also for an owner without an account", async () => {
   const ch = new Chain(), { tickets } = settled(ch, [100_000_000n], [100_000_000n], 0n, { ata: false });
   await keeper(ch, { minForAccount: undefined }).k.safeTick(); assert.equal(ch.bal(tickets[0].dest), 100_000_000n);
