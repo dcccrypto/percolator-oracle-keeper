@@ -89,6 +89,18 @@ test("whose work: decided by dollars on ours, not by a place there; and it is pa
   chain.own.take(10); const a = chain.own.level; await l.send(r, [l.item(c, "save", false, [l.refresh(c.p)], "T")], 1, false); assert.ok(chain.own.level >= a - 1, "the send is not paid from ours"); // (the blockhash is)
 });
 
+test("100 random queues: the order is what is at stake on ours and nothing else: not the size, not who was refused before, not how many there are", async () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const r = rnd(seed + 9_000), x = lone({ refuse: true }), one = (i: number) => { const { p } = book(r() * 300, [{ market: M, usd: 10 + r() * 20_000, lock: r() * 900, loss: 1 + r() * 400 }, { market: theirs, usd: r() * 50_000, lock: r() * 900, loss: r() * 5_000 }]); return { ...x.c, p: { ...p, key: names[i] }, after: null, state: "broke", losses: new Map([[M, 2n * U]]) }; };
+    const list = Array.from({ length: 2 + Math.floor(r() * 25) }, (_, i) => one(i)), stake = (c: any) => atStake(c.p, x.r.markets, ours), order = () => (x.l.queue(x.r, true, list) as any[]), before = order(); assert.equal(before.length, list.length); before.forEach((c, i) => assert.ok(!i || stake(before[i - 1]) >= stake(c), `seed ${seed}: place ${i}`));
+    for (const c of before.slice(0, 3)) for (let i = 0; i < 2; i++) await x.l.send(x.r, [x.l.item(c, "close", true, [x.l.refresh(c.p)], "T")], 1, true); assert.ok(x.batch.refusals(`${before[0].p.key}:close:0`) >= 2, "refused"); assert.deepEqual(order().map((c) => c.p.key), before.map((c) => c.p.key), `seed ${seed}: a refusal moved somebody`);
+  }
+});
+test("users' work leaves alone whoever is in the queue of ours: no takeover, no closing and no refresh is prepared for him there", async () => {
+  const work = () => ({ all: new Map(), busy: new Set<string>(), why: new Map<string, string>() }); for (const front of [true, false]) { const { l, c, r } = lone(), t = { ...c, state: "takeover", risk: [{ market: theirs }] }; l.front = new Set(front ? [names[0]] : []); r.book.rows.get(names[0]).slot = SLOT; assert.equal(l.sort(r, false, [t], work()).takes.length, front ? 0 : 1); }
+  let asked = 0; const { l, c, r } = lone(), t = { ...c, state: "takeover" }; l.take = () => (asked++, "no"); l.front = new Set([names[0]]); await l.takeovers(r, false, [{ c: t }], 3, work()); assert.equal(asked, 0); l.front = new Set(); await l.takeovers(r, false, [{ c: t }], 3, work()); assert.equal(asked, 1);
+});
+
 /** the read of a round, alone: `fail` says what a request with these keys does */
 function reader(fail: (keys: string[], time: number) => "ok" | "fail" | "hang" | "late") {
   const b = bench(), times = new Map<string, number>(); let slot = 100; const calls: string[][] = [];
