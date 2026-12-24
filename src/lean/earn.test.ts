@@ -723,6 +723,12 @@ test("earn: a batch that was worth paying is finished, its last tickets under th
   assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), claims); assert.equal(ch.cfg(t).extActive, 0n);
 });
 
+test("earn: a batch that had money and has none left is left alone: no ticket is closed for nothing", async () => {
+  const ch = new Chain(), t = ch.tranche({ extActive: 2n, owed: 0n, cash: 0n }), tickets = [20_000_000n, 3_000n].map((claim, i) => ch.ticket(t, { claim, ticketNo: BigInt(i + 1) })); ch.patch(t.cfg, 648, 880_009_000n);
+  const { k } = keeper(ch, { minValue: undefined, minForAccount: undefined }); await k.safeTick();
+  assert.equal(ch.sent.length, 0); assert.ok(tickets.every((x) => ch.get(x.key)));
+});
+
 test("earn: tries are limited for all tranches together, and the ones not served come first in the next tick (council r5)", async () => {
   let now = 1e12; const ch = new Chain();
   for (let i = 0; i < 60; i++) for (const x of settledOwned(ch, Array.from({ length: 8 }, () => key()), 3_000_000n).tickets) ch.refuse.set(x.key.toBase58(), 1011);
