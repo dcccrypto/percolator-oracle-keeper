@@ -310,10 +310,10 @@ export class EarnKeeper {
     // Every refused try puts a ticket behind the others for the next ticks: otherwise an owner who gives accounts away after they were read, and takes them back
     // before the next read, is first in line in every tick and uses up all the tries.
     const payable = (x: typeof plan[number]) => [x.dest, this.made.get(slot(x.t.owner, c.quoteMint))].find((a) => a && have.has(a.toBase58()));
+    const behind = (o: PublicKey) => { for (const x of plan) if (x.t.owner.equals(o)) this.retryLater(x.id, t0); }; // all tickets of that owner, for one try
     pay: for (const p of [...plan.filter(ready), ...plan.filter((x) => !ready(x))]) {
       for (let g = groups.get(p.id) ?? []; ;) {
-        for (const x of g) if (!payable(x)) this.retryLater(x.id, t0); // the same owner lost the account with another ticket in this tick
-        g = g.filter(payable); if (!g.length) break;
+        g = g.filter(payable); if (!g.length) break; // the same owner lost the account with another ticket in this tick
         const to = g.map((x) => payable(x)!);
         const r = await this.send(`claim ${g.length} tickets: ${g.map((x) => x.id).join(" ")} (tranche ${cfg.toBase58()})`, g.map((x, i) => pay(x, to[i])));
         if (r.state === "capped") break pay;
@@ -321,7 +321,7 @@ export class EarnKeeper {
         if (customCode(r.err) === TERR.extNotFinal) { notFinal(); return; }
         const n = Number(/"InstructionError":\[(\d+),/.exec(r.err)?.[1] ?? 0) - 1, x = g[n]; // the first instruction sets the compute limit
         if (!x || customCode(r.err) === null) break; // no claim to blame: each one alone
-        if (lost(r.err)) { this.retryLater(x.id, t0); have.delete(to[n].toBase58()); blocked.add(to[n].toBase58()); } else { done.add(x.id); failed(x.id, r.err); }
+        if (lost(r.err)) { behind(x.t.owner); have.delete(to[n].toBase58()); blocked.add(to[n].toBase58()); } else { done.add(x.id); failed(x.id, r.err); }
         g = g.filter((y) => y !== x);
       }
       if (done.has(p.id)) continue;
@@ -351,7 +351,7 @@ export class EarnKeeper {
         for (const a of used) { have.delete(a); blocked.add(a); }
         gone = true;
       }
-      if (gone && (over || r.state === "capped")) this.retryLater(p.id, t0);
+      if (gone && (over || r.state === "capped")) behind(p.t.owner);
       if (over) {
         if (p.worth < minAcc) left++; else deferred++;
         continue;

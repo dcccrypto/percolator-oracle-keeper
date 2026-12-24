@@ -687,7 +687,7 @@ test("earn: an owner in a transaction of several who gives the account away afte
 
 test("earn: owners who give their accounts away after every read and take them back before the next one do not keep others waiting (council r5)", async () => {
   // when: "read" = before the first try of the tick, "send" = after the first transaction of the tick is out
-  for (const [when, owners, per, group, most] of [["read", 40, 1, true, 2], ["send", 40, 1, true, 2], ["send", 200, 1, true, 6], ["read", 1, 200, true, 1], ["send", 1, 200, true, 2], ["read", 40, 1, false, 3]] as const) {
+  for (const [when, owners, per, group, most] of [["read", 40, 1, true, 2], ["send", 40, 1, true, 2], ["send", 200, 1, true, 6], ["read", 1, 200, true, 1], ["read", 40, 8, true, 3], ["send", 1, 200, true, 2], ["read", 40, 1, false, 3]] as const) {
     let now = 1e12, reads = 0, sent = 0; const ch = new Chain(), n = owners * per, thief = key(), who = Array.from({ length: owners }, () => key()), total = 900_000n * BigInt(n) + 800_000n;
     const t = ch.tranche({ extActive: 2n, owed: total, cash: total }); ch.patch(t.cfg, O.grpSeqS, 10_000n);
     const theirs = Array.from({ length: n }, (_, i) => ch.ticket(t, { claim: 900_000n, ticketNo: BigInt(i + 1), owner: who[i % owners] })), honest = ch.ticket(t, { claim: 800_000n, ticketNo: 5_000n });
@@ -697,7 +697,7 @@ test("earn: owners who give their accounts away after every read and take them b
     ch.conn.sendRawTransaction = async (raw: Buffer) => { const r = await push(raw); if (++sent === 1 && when === "send") flip(false); return r; };
     if (!group) ch.conn.simulateTransaction = async (tx: Transaction) => { const r = await sim(tx); return ops(tx).includes("9+9") ? { value: { err: { InstructionError: [2, "ProgramFailedToComplete"] }, logs: [] } } : r; }; // each one alone
     const { k } = keeper(ch, { minValue: 10_000n, minForAccount: 1_000_000n, now: () => now });
-    let ticks = 0; for (; ticks < 30 && ch.bal(honest.dest) === 0n; ticks++) { reads = sent = 0; flip(true); await k.safeTick(); now += 30_000; }
+    let ticks = 0; for (; ticks < 30 && ch.bal(honest.dest) === 0n; ticks++) { reads = sent = 0; flip(true); await k.safeTick(); now += 30_000; if (ticks === 0) assert.ok([...(k as any).later.values()].every((x) => x.refused === 1), "one refusal counts once"); }
     assert.ok(ticks <= most, `${when} ${owners}x${per} ${group ? "in groups" : "alone"}: ${ticks} ticks`);
     if (when === "read" && owners > 1 && group) assert.match(k.health().reasons.join(), /claim\(s\) fail/, "it is seen");
   }
