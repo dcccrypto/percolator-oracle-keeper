@@ -44,6 +44,15 @@ Anybody can launch a market, stop its price, or leave dust positions in it. None
 
 What remains possible: a stranger can stop takeovers in OTHER users' markets, and then their broke traders are closed and their buffers pay. A pause of one of our own markets for more than 4 minutes blocks the portfolios that hold it: two official portfolios for each of our markets avoid that. A trader's own losses in a user market count against his BTC position, as the program says. Takeover money can run out in a long fall.
 
+## Markets of tokens without a Pyth feed
+
+Launched on a feed of our own pushers (FeedRelay source type 4). They are user markets in every rule above. What is different:
+
+- **Which are served.** Only if the relay's guardian is the relay root's registrar and its feed belongs to our PushFeed program and one of our pusher sets. The stack manifest names them: `programs.push_feed.id`, `singletons.pushSet` (or a list, `pushSets`), `singletons.relayRegistrar`. Without these three no such market is served.
+- **Price.** The keeper cranks towards the feed's limited price, which moves at most 10 % in 150 slots. After a jump the mark is behind for minutes, and that is meant.
+- **No purchase behind the price.** Takeovers are judged at the pushers' own price, not at the limited one. While the mark is behind, a position that would lose us money is not taken over; it is closed by a liquidation once its trader is broke. In a crash that empties the market's buffer, and a market with an empty buffer ends at its first broke trader.
+- **Silent pushers.** No agreed price for 60 s is a health alarm that names the feed. There is no crank and no takeover until it is back.
+
 ## Size and cost (measured on the real programs)
 
 8 markets in one portfolio: a takeover with its refreshes is at most 680 bytes and 64,000 CU.

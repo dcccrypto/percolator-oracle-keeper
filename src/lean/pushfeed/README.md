@@ -41,6 +41,19 @@ Refuses to start when: any RPC endpoint (primary and every fallback) does not re
 | `COINGECKO_API_KEY`, `COINGECKO_PLAN` (`demo`\|`pro`), `COINGECKO_URL` | optional; keyless works (called at most every 10 s) |
 | `PFP_ALLOW_FIXED=1` | allow the `fixed` source (tests only) |
 
+## Feeds of version 2 (the stack on the rewritten Core)
+
+The pusher reads the version of a feed from its first word and serves both. On a version 2 feed the program itself limits how fast markets follow the price, so the pusher posts
+the price it sees, without its own move limit. A feed of version 1 keeps the pusher's limit (`last-price.ts`).
+
+| var | meaning |
+|---|---|
+| `PFP_RELAY_PROGRAM` | with `PFP_USER_FEEDS=1`: find the feeds of launched markets through the FeedRelay of that stack instead of an OracleAdapter (then `PFP_ADAPTER_PROGRAM` is not needed) |
+
+A feed is made by the feed admin (`InitFeed`, with the token's policy hash and the open-interest cap in USD), not by whoever launches the market.
+Two pushers agree only when their prices are within the set's `bandBps`. They read at different moments, so in a very fast market (more than about 15 % a minute) they can be further apart, and
+then no price is made. We use the widest band the program allows, 100 bps.
+
 ## Policy
 
 `policyHash = sha256(JCS(policy))` (RFC 8785, our subset: objects, arrays, strings, finite numbers); `policyTag` = first 4 bytes of the hash, little-endian u32.
