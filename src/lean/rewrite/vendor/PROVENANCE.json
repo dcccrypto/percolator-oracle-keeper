@@ -7,16 +7,16 @@
    "commit": "d7f770444f3b49acdc8fe0abd88a9ddc5ab3d3ff"
   },
   "companions/*": {
-   "tree": "percolator-lean rw/longtail",
+   "tree": "percolator-lean rw/launch",
    "path": "companions/client",
-   "commit": "see the PR of that branch"
+   "commit": "6914b579448a (percolator-lean#82)"
   }
  },
  "sha256": {
   "companions/feedrelay.ts": "649eb2e4bfe456968466924fe4c9dcecf7fabf5768fe857949a1c89af69ab0e9",
-  "companions/launcher.ts": "a6736e2c5e7c4ed53a2e91d7bb7c63182b75d458d0910c8a881ca562858d5054",
+  "companions/launcher.ts": "5364c6b6ae07c0539b233de8ab80fb2c0387703ce96f999727380f46a119f01b",
   "companions/pushfeed.ts": "c2cfe71158f7bac1bf0228fba47e8cb6882d80cce78def4c7329037313422844",
-  "companions/risk.ts": "33acafe8563c754d8187ac28465130b3f4135dc3136a4c9410dd58a4f0ddcc63",
+  "companions/risk.ts": "6e9f194073ddac20deadf426700917d802cd82a4165d9e08aa71c69114e52c7a",
   "core2/accounts.ts": "b8afbd38519ac5b0a29c6135a13c0bf43a5aaa0837b8d4a702212d593ae65101",
   "core2/bytes.ts": "2d2c435ad9e0ae900ccc59d546f10808494da7e624ff32b04d17484f2571a220",
   "core2/constants.ts": "934e62b7d9981b6f87b91344a69febb9d8ac6c0072f6416554bfd409aec55d7a",
