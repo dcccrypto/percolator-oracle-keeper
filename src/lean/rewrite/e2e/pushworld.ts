@@ -5,7 +5,7 @@ import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import * as PF from "../vendor/companions/pushfeed.js";
 import { FR, RC, World, U, core, missing, type Feed, type Launched, type Trader } from "./world.js";
 
-const ELF = path.join(process.env.LEAN_ELF_OURS ?? "", "push_feed.so");
+const ELF = path.join(process.env.LEAN_ELF_OURS || (process.env.LEAN_REAL_PROGRAMS === "1" ? path.join(import.meta.dirname, "programs") : ""), "push_feed.so");
 export const missingPush = missing || (!fs.existsSync(ELF) && `no ${ELF}`);
 export const USER_TERMS = { imBps: 2_000n, mmBps: 1_000n, maxMoveBps: 90n, maxStaleness: 4_500n, tradeFeeBps: 10n, liqFeeBps: 50n, maxOi: 10_000n * U, fundingCfg: 0n };
 export interface PushFeed extends Feed { push: true; /** what each pusher posts instead of `price` (null = silent) */ each?: (bigint | null)[] }

@@ -9,6 +9,8 @@ import { Bucket, MarketBudgets } from "./budget.js";
 import { Chain, refusal, type Acct } from "./chain.js";
 import { loadRewriteConfig } from "./config.js";
 import { readMarket, readPortfolio, type Mkt } from "./core.js";
+import { Controllers } from "./controller.js";
+import { foreignOrder } from "./keeper.js";
 import { check, inTrouble, planTakeover, rescue } from "./plan.js";
 import { Liquidator } from "./liquidator.js";
 import { Prices, feedPrice, gapBps, renewAt } from "./prices.js";
@@ -33,7 +35,7 @@ test("nothing is sent that the program must refuse, and why is said: old feed, h
 test("a market that throws is left out, the next one is planned", () => { const { p } = prices(), out = p.plan([served({ key: "bad", sources: [] }), served()], new Map([["bad", now()], [M, now()]]), new Map([[F, feed(120_000_000n)]]), UNIX, SLOT); assert.equal(out.length, 1); assert.match(p.alarms.get("bad")!, /left out/); });
 
 test("the book: a node behind never takes a newer portfolio back, a closed one leaves with a scan, strangers' accounts are not taken", () => {
-  const b = bench(), P = pins(), book = new Book({ percolator: P.percolator, dex: P.dex, now: b.now }), key = K("long").toBase58(); book.put(key, account("long", undefined, { slot: 50 })); assert.equal(book.put(key, account("long", undefined, { slot: 40 }))!.slot, 50); book.scanResult([], 45); assert.equal(book.rows.size, 1, "the scan is older than what we know"); book.scanResult([], 51); assert.equal(book.rows.size, 0);
+  const b = bench(), P = pins(), book = new Book({ percolator: P.percolator, dex: P.dex, now: b.now }), key = K("long").toBase58(); book.put(key, account("long", undefined, { slot: 50 })); assert.equal(book.put(key, account("long", undefined, { slot: 40 }))!.slot, 50); book.scanResult([], 45); assert.equal(book.rows.size, 1, "the scan is older than what we know"); book.scanResult([], 51); assert.equal(book.rows.size, 1, "it had positions: one empty scan does not make us forget it"); book.put(key, null); assert.equal(book.rows.size, 0, "its own read says so too"); book.put(key, account("long", undefined, { slot: 60 })); book.put(key, null); assert.equal(book.rows.size, 1, "a node that is behind"); book.scanResult([], 70); book.put(key, account("long", undefined, { slot: 71 })); book.put(key, null); assert.equal(book.rows.size, 1, "it was seen again"); book.rows.clear();
   assert.equal(book.put(key, account("long", undefined, { owner: Keypair.generate().publicKey })), null); assert.equal(book.put(key, account("market")), null); assert.equal(book.put(key, account("long", (x) => x.fill(7, 8, 40))), null, "another dex"); assert.equal(book.on(new Set([M])).length, 0); book.put(key, account("long")); assert.equal(book.on(new Set([M])).length, 1);
 });
 test("the book: a scan a minute, at once when positions changed, and never put off for long", () => {
@@ -104,7 +106,25 @@ test("a scan that is only due because of users' markets says so, also after one 
   const b = bench(), P = pins(), book = new Book({ percolator: P.percolator, dex: P.dex, now: b.now }), see = (x: bigint, ours: boolean) => book.watch(new Map([[M, now({ rawBasisLong: x })]]), [M], () => ours); assert.equal(book.scanDue() && !book.forUsers, true, "the first one"); see(1n, false); book.scanStart();
   b.ms += 20_000; see(2n, false); assert.deepEqual([book.scanDue(), book.forUsers], [true, true]); see(3n, true); assert.equal(book.forUsers, false); book.scanStart(); b.ms += 10_000; book.again(false); assert.deepEqual([book.scanDue(), book.overdue], [false, false]); b.ms += 10_000; assert.deepEqual([book.scanDue(), book.forUsers], [true, true]); book.again(); assert.equal(book.forUsers, false); book.scanStart(); b.ms += 60_000; see(4n, false); assert.deepEqual([book.scanDue(), book.forUsers], [true, false], "the one a minute is ours");
 });
+test("of every account only the first 1,024 bytes are asked for: nobody can put an account of 10 MB into the request that every round needs", async () => {
+  const b = bench(), asked: any[] = [], c = chainOf({ getMultipleAccountsInfoAndContext: (k: any[], o: any) => { asked.push(o); return { context: { slot: 1 }, value: k.map(() => null) }; } }, b.now); await c.part([K("market")]); await c.twice([K("market")]); assert.deepEqual(asked, Array(2).fill({ commitment: "confirmed", dataSlice: { offset: 0, length: 1_024 } }));
+});
+test("a price of ours is asked for again after 15 s at most, also while nobody has a position; one of a user may wait longer", () => {
+  const { plan } = prices(), of = (own: boolean) => plan(now(empty), feed(120_000_000n), { official: own })[0]; assert.equal(of(true).maxPauseMs, 15_000); assert.equal(of(false).maxPauseMs, undefined);
+});
+test("a position that is sold whole to somebody new brings a scan: only the fee of the trade shows in the market", () => {
+  const b = bench(), P = pins(), book = new Book({ percolator: P.percolator, dex: P.dex, now: b.now }), see = (fee: bigint) => book.watch(new Map([[M, now({ rewardAccrued: fee })]]), [M]); see(1n); book.scanStart(); b.ms += 8_000; see(1n); assert.equal(book.scanDue(), false); see(2n); assert.equal(book.scanDue(), true);
+});
+test("foreign markets are read by dollars on ours times the time since the last read: 600 made by a stranger do not keep a trader's from being read in every round, and nobody waits for ever", () => {
+  const worth = new Map([["his", 10_000_000_000n], ["small", 200_000_000n]]), read = new Map<string, number>(), dust = Array.from({ length: 600 }, (_, i) => `d${i}`), none = ["user"], seen = new Map<string, number>(); for (const k of dust) worth.set(k, 10_000_000n);
+  let his = 0, t = 1e7; for (let round = 0; round < 100; round++) { t += 3_000; const l = foreignOrder([...dust, "small", "his", ...none], worth, read, t); assert.equal(l.length, 60); for (const k of l) { read.set(k, t); seen.set(k, (seen.get(k) ?? 0) + 1); } if (l.includes("his")) his++; } assert.equal(his, 100); assert.ok(seen.get("small")! >= 50, `${seen.get("small")}`); assert.ok(dust.every((k) => seen.has(k)), "a stranger's are read too");
+});
+test("a record of the RiskController that was not sent (no budget, no place, a pause) is due again in the next round; one that was sent is done", () => {
+  const b = bench(), sent = new Set<string>(), budget = { left: 0 }, batch = { ready: () => true, sentAt: (k: string) => (sent.has(k) ? 1 : null), landed: () => {} } as any, c = new Controllers({ pins: pins(), batch, budgets: { try: () => budget.left-- > 0 } as any, now: b.now, log: b.log }) as any, rec = [K("long"), K("short"), K("feed")];
+  c.rcs.set(M, { own: true, cfg: K("relay"), market: K("market"), lp: null, crankMs: 0 }); c.stale = rec.map((x) => ({ rec: x, cfg: K("relay"), market: M, portfolio: K("long") })); const plan = () => c.plan(new Map(), SLOT, false, true) as any[]; assert.equal(plan().length, 0); budget.left = 2; let l = plan(); assert.equal(l.length, 2);
+  sent.add(l[0].key); c.sent(l); budget.left = 9; l = plan(); assert.deepEqual(l.map((x) => x.key), rec.slice(1).map((x) => `rec:${x.toBase58()}`)); assert.equal(c.plan(new Map(), SLOT, false, false).length, 0);
+});
 test("a takeover that cannot be handed over (no blockhash) does not end the round: what is behind it is still sent", async () => {
   const b = bench(), chain = chainOf({ getLatestBlockhash: () => { throw new Error("timed out"); } }, b.now), l = new Liquidator({ pins: pins(), chain, outbox: { send: async (i: any) => { await chain.build(i); return true; } } as any, batch: null as any, budgets: new MarketBudgets(b.now), payer: payer.publicKey, takers: [], userTakers: new Set(), userPurse: new Bucket(60, 60, b.now), live: true, now: b.now, log: b.log, userCap: 0n });
-  await (l as any).launch([{ v: served(), c: { p: { key: "v" } }, r: { market: M, leg: { side: 1 } }, taker: { key: "t" }, plan: { units: 1n, fee: 0n, ask: 1n }, ixs: [], newLeg: true, text: "T" }]); assert.match(b.lines.join("\n"), /NOT SENT takeover T: timed out/); assert.equal(l.stats.takeovers, 0);
+  await (l as any).hand({ v: served(), c: { p: { key: "v" } }, r: { market: M, leg: { side: 1 } }, taker: { key: "t" }, plan: { units: 1n, fee: 0n, ask: 1n }, ixs: [], newLeg: true, text: "T" }); assert.match(b.lines.join("\n"), /NOT SENT takeover T: timed out/); assert.equal(l.stats.takeovers, 0);
 });

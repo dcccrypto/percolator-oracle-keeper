@@ -21,6 +21,10 @@ export type Need = keyof typeof RESERVE;
  *  served markets fit into the one read that every round makes anyway: then their prices are looked at in every round */
 export const USER_FILL = 0.5, USER_EVERY = 4, USER_FREE = 50, /** transactions a minute for them at least, whatever the budget is */ USER_MIN = 20;
 
+/** the share of users' markets in one round, from the transactions a minute that they may use (LEAN_USER_SHARE of LEAN_RPC_PER_MIN): places for takeovers and for closings, traders asked for them, transactions for gains
+ *  and for what is not urgent, and what one market may use of it in a minute (a third, so that one crash cannot use up all) */
+export const userLane = (perMin: number): { places: number; asked: number; few: number; market: number } => { const places = Math.max(3, Math.min(24, Math.floor(perMin / 10))); return { places, asked: 2 * places, few: Math.max(2, Math.floor(places / 3)), market: Math.max(12, Math.floor(perMin / 3)) }; };
+
 /** transactions per minute that one market may cost us. The price cranks of a market with real open interest are not limited by it: they protect its traders. */
 export class MarketBudgets {
   private readonly of = new Map<string, Bucket>();

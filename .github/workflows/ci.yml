@@ -41,3 +41,36 @@ jobs:
         env:
           TSX_DISABLE_CACHE: "1"
         run: pnpm test
+
+  # The keeper of the rewritten Core against the real program files (LiteSVM, src/lean/rewrite/e2e/programs). A case that is skipped for another reason than its shard fails the job.
+  programs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 25.6.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: program files
+        run: cd src/lean/rewrite/e2e/programs && sha256sum -c SHA256SUMS
+      - name: end-to-end tests, shard ${{ matrix.shard }} of 10
+        env:
+          TSX_DISABLE_CACHE: "1"
+          LEAN_REAL_PROGRAMS: "1"
+          SHARD: ${{ matrix.shard }}/10
+        run: |
+          set -o pipefail
+          node --import tsx/esm --test --test-reporter=spec src/lean/rewrite/e2e/*.test.ts | tee out.txt
+          if grep -E '^﹣' out.txt | grep -v 'in another shard'; then echo "a test was skipped"; exit 1; fi
+          grep -qE '^✔' out.txt

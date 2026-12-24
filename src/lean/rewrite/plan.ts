@@ -4,6 +4,7 @@
  *
  *   check          what a refresh (Op 10) would find: fine, takeover allowed (Op 15), or broke (Op 12)
  *   saviours       the refreshes of other portfolios after which an unpaid gain is paid and a trader no longer has to be closed ("losers first", docs/insurance-and-paid-gains.md of the Core)
+ *   atStake        what the buffers of some markets pay if the price goes on against this trader: the one number that orders urgent work
  *   planTakeover   the transaction [refresh loser, refresh taker, (refresh loser), takeover] with the amount this taker can carry
  *   credit         a takeover portfolio as it will be after a takeover of ours that no read shows yet
  */
@@ -67,6 +68,30 @@ export function check(p: Pfl, markets: Markets, slot: bigint): Check {
   c.state = c.risk.length ? "takeover" : c.money < c.mm && c.unpaid > 0n ? "held" : "ok";
   return c;
 }
+/** the price goes this much further against him before anybody acts */
+const STAKE_BPS = 1_000n;
+/**
+ * What the buffers of the markets `on` would pay for this portfolio if the price went 10 % further against it before anybody acted. The Core pays a loss from the position's own lock, then from free money, never
+ * from another position's lock. So: for each position there, its loss that is not booked yet and 10 % of its value, less its own lock and its own gain; from the sum the free money goes off, as far as the losses of
+ * his other positions leave it. Never below 0. A dollar more of it needs ten dollars of a position on these markets; nothing that happens on other markets raises it above that.
+ */
+export function atStake(p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean): bigint {
+  let need = 0n, free = p.capital;
+  for (const l of p.legs) {
+    const m = markets.get(mkt(l)); if (!m || m.status === STATUS.RESOLVED) continue; const mine = on(mkt(l)), has = l.lockedMm + l.posPnl + unsettledPnl(m, l), x = (mine ? (notionalOf(m, l) * STAKE_BPS) / 10_000n : 0n) - has;
+    if (x > 0n) { if (mine) need += x; else free -= x; }
+  }
+  if (free > 0n) need -= free; return need > 0n ? need : 0n;
+}
+/** the value of his positions there: decides between two with nothing at stake */
+export const valueOn = (p: Pick<Portfolio, "legs">, markets: Markets, on: (market: string) => boolean): bigint => p.legs.reduce((s, l) => { const m = markets.get(mkt(l)); return m && on(mkt(l)) ? s + notionalOf(m, l) : s; }, 0n);
+/** His gains on the markets `on`, when it is they that keep him above his maintenance margins or bring him there; else 0. (What a refresh leaves him, plus what those markets still owe him, less what others paid him with it) */
+export function savedBy(c: Check, markets: Markets, on: (market: string) => boolean): bigint {
+  if (!c.after) return 0n; let has = c.money, gain = 0n; const unpaid = new Set(c.gains);
+  for (const l of c.after.legs) if (unpaid.has(mkt(l)) && on(mkt(l))) { has += l.posPnl; gain += l.posPnl; }
+  for (const l of c.p.legs) if (!unpaid.has(mkt(l))) { const g = l.posPnl + unsettledPnl(markets.get(mkt(l))!, l); if (g > 0n) { if (on(mkt(l))) gain += g; else has -= g; } }
+  return has >= c.mm ? gain : 0n;
+}
 export const inTrouble = (c: Check): boolean => c.state === "takeover" || c.state === "broke";
 
 /**
@@ -74,11 +99,11 @@ export const inTrouble = (c: Check): boolean => c.state === "takeover" || c.stat
  * the keeper does anyway; what the market's buffer pays then counts too. `saved` = after these, `v` is no longer in trouble. `refresh` = whom to refresh for it, in this order.
  * `can` = false for a portfolio that cannot be refreshed now.
  */
-export function saviours(v: Check, all: Iterable<Check>, markets: Markets, slot: bigint, can: (key: string) => boolean = () => true, max = 64): { saved: boolean; refresh: string[]; /** markets of the gains */ gains: string[] } {
-  const none = { saved: false, refresh: [], gains: v.gains }; if (!v.gains.length) return none;
-  const goal = new Set(v.gains), pool = [...all].filter((c) => c.p.key !== v.p.key && c.state !== "unknown" && c.loss > 0n && can(c.p.key)), group = new Set<Check>();
+export function saviours(v: Check, all: Iterable<Check>, markets: Markets, slot: bigint, can: (key: string) => boolean = () => true, /** the markets whose gains count */ on: (market: string) => boolean = () => true, max = 64): { saved: boolean; refresh: string[]; /** markets of the gains */ gains: string[] } {
+  const none = { saved: false, refresh: [], gains: v.gains }, owed = v.gains.filter(on); if (!owed.length) return none;
+  const goal = new Set(owed), pool = [...all].filter((c) => c.p.key !== v.p.key && c.state !== "unknown" && c.loss > 0n && can(c.p.key)), group = new Set<Check>();
   for (let n = -1; n !== goal.size;) { n = goal.size; for (const c of pool) if (!group.has(c) && [...c.losses.keys()].some((k) => goal.has(k))) { group.add(c); if (c.state === "broke") for (const g of c.gains) goal.add(g); } }
-  const pays = (c: Check) => v.gains.reduce((s, g) => s + (c.losses.get(g) ?? 0n), 0n);
+  const pays = (c: Check) => owed.reduce((s, g) => s + (c.losses.get(g) ?? 0n), 0n);
   let left = [...group].sort((a, b) => Number(pays(b) > pays(a)) - Number(pays(b) < pays(a)) || (a.p.key < b.p.key ? -1 : 1)).slice(0, max), mk = markets; const refresh: string[] = [], fine = () => { const c = check(v.p, mk, slot); return !inTrouble(c) && c.state !== "unknown" && (v.state !== "held" || c.state === "ok"); };
   while (left.length) {
     const again: Check[] = [];
@@ -103,10 +128,10 @@ export function ahead(v: Check, markets: Markets, gains: Iterable<string>): Mark
  * Whom to refresh in ONE transaction with `v` itself so that its gain is paid. A market pays a gain whole or not at all, and the price moves on before the transaction lands: with it grow the gain and what
  * the losers owe. So the list has to be enough at today's price and two steps further; refreshing the losers first and `v` a round later misses by a hair again and again while a price runs.
  */
-export function rescue(v: Check, all: readonly Check[], markets: Markets, slot: bigint, can: (key: string) => boolean = () => true): { saved: boolean; refresh: string[] } {
-  const now = v.collects ? { saved: true, refresh: [] as string[] } : saviours(v, all, markets, slot, can); if (!now.saved) return now;
-  const gains = v.gains.length ? v.gains : v.p.legs.filter((l) => l.posPnl > 0n || unsettledPnl(markets.get(mkt(l))!, l) > 0n).map(mkt), mk = ahead(v, markets, gains), on = new Set(gains), v2 = check(v.p, mk, slot);
-  if (!v2.gains.length) return now; const all2 = all.filter((c) => c.p.legs.some((l) => on.has(mkt(l)))).map((c) => check(c.p, mk, slot)), then = saviours(v2, all2, mk, slot, can);
+export function rescue(v: Check, all: readonly Check[], markets: Markets, slot: bigint, can: (key: string) => boolean = () => true, on: (market: string) => boolean = () => true): { saved: boolean; refresh: string[] } {
+  const now = v.collects ? { saved: true, refresh: [] as string[] } : saviours(v, all, markets, slot, can, on); if (!now.saved) return now;
+  const gains = v.gains.length ? v.gains : v.p.legs.filter((l) => l.posPnl > 0n || unsettledPnl(markets.get(mkt(l))!, l) > 0n).map(mkt), mk = ahead(v, markets, gains), there = new Set(gains), v2 = check(v.p, mk, slot);
+  if (!v2.gains.length) return now; const all2 = all.filter((c) => c.p.legs.some((l) => there.has(mkt(l)))).map((c) => check(c.p, mk, slot)), then = saviours(v2, all2, mk, slot, can, on);
   return { saved: true, refresh: [...new Set([...then.refresh, ...now.refresh])] };
 }
 

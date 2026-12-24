@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@types/node": "^20.17.10",
+    "litesvm": "1.6.5",
     "typescript": "^5.9.3"
   },
   "engines": {

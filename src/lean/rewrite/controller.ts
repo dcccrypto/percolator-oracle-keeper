@@ -64,18 +64,16 @@ export class Controllers {
     }
   }
 
-  /** `cranks`, `users` = the budget has room for cranks, on our own markets and on those of users. Records are not asked: their scan had to wait for room already; those of users only with `theirs` (it is
-   *  their round, and there is SOL for them). What is not sent is due again in the next round */
-  plan(markets: ReadonlyMap<string, Market>, slot: number, cranks = true, users = cranks, theirs = true): Item[] {
+  /** what is due for the controllers of our own markets, or of users'. `cranks` = the budget has room for cranks; records are not asked, their scan had to wait for room already. What is not sent is due again in the next round */
+  plan(markets: ReadonlyMap<string, Market>, slot: number, cranks = true, own = true): Item[] {
     const P = this.o.pins.riskController, t = this.o.now(), out: Item[] = []; if (!P) return out;
-    if (cranks || users) for (const [k, x] of [...this.rcs].sort((a, b) => Number(b[1].own) - Number(a[1].own))) {
-      const m = markets.get(k); if (!(x.own ? cranks : users) || !x.lp || !m || m.status !== 0 || t - x.crankMs < (m.activeLegs > 0n ? CRANK_MS : CRANK_EMPTY_MS) || !this.o.batch.ready(`rc:${k}`, slot)) continue;
+    if (cranks) for (const [k, x] of this.rcs) {
+      const m = markets.get(k); if (x.own !== own || !x.lp || !m || m.status !== 0 || t - x.crankMs < (m.activeLegs > 0n ? CRANK_MS : CRANK_EMPTY_MS) || !this.o.batch.ready(`rc:${k}`, slot)) continue;
       out.push({ key: `rc:${k}`, group: "risk", own: x.own, text: `RC ${k.slice(0, 8)}`, ixs: [crank(P, { cfg: x.cfg, market: x.market, lpPortfolio: x.lp })] });
     }
-    const due = this.stale.filter((s) => theirs || this.rcs.get(s.market)?.own).sort((a, b) => Number(this.rcs.get(b.market)?.own ?? false) - Number(this.rcs.get(a.market)?.own ?? false)).slice(0, SYNCS); this.stale = this.stale.filter((s) => !due.includes(s));
-    for (const s of due) { const x = this.rcs.get(s.market); if (x && this.o.budgets.try(s.market) && this.o.batch.ready(`rec:${s.rec.toBase58()}`, slot)) out.push({ key: `rec:${s.rec.toBase58()}`, group: "risk", own: x.own, text: `SYNC ${s.portfolio.toBase58().slice(0, 6)}…`, ixs: [syncRec(P, { cfg: s.cfg, takerPortfolio: s.portfolio, market: x.market, takerRec: s.rec })] }); }
+    let n = 0; for (const s of this.stale) { const x = this.rcs.get(s.market), key = `rec:${s.rec.toBase58()}`; if (n >= SYNCS) break; if (!x || x.own !== own || !this.o.batch.ready(key, slot) || !this.o.budgets.try(s.market)) continue; n++; out.push({ key, group: "risk", own, text: `SYNC ${s.portfolio.toBase58().slice(0, 6)}…`, ixs: [syncRec(P, { cfg: s.cfg, takerPortfolio: s.portfolio, market: x.market, takerRec: s.rec })] }); }
     return out;
   }
   /** the node's own simulation said that these work, and nothing else depends on them: what was sent is done */
-  sent(items: readonly Item[]): void { for (const i of items) if (this.o.batch.sentAt(i.key) !== null) { if (i.key.startsWith("rc:")) { this.stats.cranks++; const x = this.rcs.get(i.key.slice(3)); if (x) x.crankMs = this.o.now(); } else this.stats.syncs++; this.o.batch.landed(i.key); } }
+  sent(items: readonly Item[]): void { for (const i of items) if (this.o.batch.sentAt(i.key) !== null) { if (i.key.startsWith("rc:")) { this.stats.cranks++; const x = this.rcs.get(i.key.slice(3)); if (x) x.crankMs = this.o.now(); } else { this.stats.syncs++; this.stale = this.stale.filter((s) => `rec:${s.rec.toBase58()}` !== i.key); } this.o.batch.landed(i.key); } }
 }
