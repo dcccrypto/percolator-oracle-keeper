@@ -14,7 +14,7 @@ One process does everything. It needs no market list: launched markets are found
 | Liquidation (Op 12) | Only when the trader owes more than he has free; the program refuses anybody else (116). |
 | Dead positions (Op 13), resolve (Op 16), claims (Op 17) | When the budget has room. A market is resolved only when its pool covers every gain; otherwise a person decides (alarm). |
 | Wiped-out side | A side with units but no contracts (after a takeover or a liquidation): the program refuses every new position on it. Everybody on it, the pool too, is refreshed and cleared (Op 10 + 13) from the next round on, 24 portfolios in each, whatever the budget says. |
-| Paused market (guardian, FeedRelay `SetHalt`) | Seen within 10 s, however many markets were launched (user markets 60 s). No crank, no takeover and no liquidation there; everything else goes on. The end is seen within 5 s. |
+| Paused market (guardian, FeedRelay `SetHalt`) | Seen within 10 s, however many markets were launched (user markets: five in each read in turn, so within a minute with up to about 50 of them). No crank, no takeover and no liquidation there; everything else goes on. The end is seen within 5 s. |
 | Wind-down (Op 14) | Never for a market of the manifest. When the old price of a user's market (served or not) blocks the closing of a trader who is broke on one of ours, it is wound down in the same transaction; anybody else could do that too. |
 | RiskController | `Crank` every 2 minutes with positions (15 empty), `SyncRec` for the records that differ (a scan every 5 minutes, and half a minute after a clearing, takeover or liquidation). |
 

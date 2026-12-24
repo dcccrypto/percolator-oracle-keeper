@@ -25,6 +25,10 @@ test("every field of a launch is hostile until it is checked", () => {
   ];
   for (const [what, o, why] of no) { const x = served(o); assert.equal(x.r.served.size, 0, what); assert.equal(x.state, "refused", what); assert.match(x.why, why, what); assert.ok(x.b.lines.some((l) => /not served/.test(l)), what); x.r.use(read()); assert.equal(x.r.served.size, 0, `${what}: looked at again`); assert.equal(x.r.wants().length, 1, `${what}: still read`); }
 });
+test("a node that is behind does not start a paused market again: an older read of its relay is not used, a newer one is", () => {
+  const { r } = served(), key = K("market").toBase58(), at = (halt: number, slot: number) => { r.use(read({ relay: account("relay", (b) => { b[7] = halt; }, { slot }) })); return r.served.get(key)!.halted; }, now = account("relay").slot;
+  assert.equal(at(1, now + 10), true); assert.equal(at(0, now + 9), true, "older"); assert.equal(at(0, now + 10), false); assert.equal(at(1, now + 11), true); r.use(read({ relay: null })); assert.equal(r.served.get(key)!.halted, true); assert.equal(at(0, now + 20), false);
+});
 test("a record of a strange launcher cfg, of another oracle class or that does not parse is never looked at", () => {
   const { r } = made(); r.use(read({ market: null, relay: null })); r.scanResult([row(put(other, 8)), row((b) => { b[6] = 0; }, other), row((b) => b.writeUInt32LE(1, 0)), { pubkey: other, data: Buffer.alloc(3) }]);
   assert.equal([...r.launches.values()].filter((l) => l.state !== "refused").length, 0); assert.equal(r.wants().length, 1);

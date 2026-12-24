@@ -25,7 +25,7 @@ export interface Served {
   /** price accounts it reads (a two-sided adapter has two) */ sources: PublicKey[]; maxSourceAge: bigint; halted: boolean;
   /** who made it (launcher record); null = manifest */ creator: PublicKey | null; launchSlot: bigint;
 }
-interface Launch { key: string; market: PublicKey; cfg: PublicKey; creator: PublicKey | null; launchSlot: bigint; official: string | null; oracle: "relay" | "adapter"; sinceMs: number; atMs: number; state: "wait" | "served" | "refused"; why: string }
+interface Launch { key: string; market: PublicKey; cfg: PublicKey; creator: PublicKey | null; launchSlot: bigint; official: string | null; oracle: "relay" | "adapter"; sinceMs: number; atMs: number; /** the bank its config was read from */ bank?: number; state: "wait" | "served" | "refused"; why: string }
 
 /** the slow scan; a launch whose relay cfg is not there is looked at in every read for WAIT_MS, then with every slow look */
 export const SCAN_MS = 300_000, WAIT_MS = 600_000, LOOK_MS = 60_000;
@@ -61,6 +61,7 @@ export class Registry {
     for (const k of this.pins.launcherCfgs) { const a = read.get(k.toBase58()); if (!a || !this.pins.launcher || !a.owner.equals(this.pins.launcher)) continue; try { const c = parseLauncherCfg(a.data); this.counts.set(k.toBase58(), c.marketCount); this.owner = c.protocolOwner; } catch { /* not a cfg of this version: said by health */ } }
     for (const l of this.launches.values()) {
       if (l.state === "refused" || !read.has(l.cfg.toBase58()) || !read.has(l.key)) continue;
+      const bank = read.get(l.cfg.toBase58())?.slot ?? 0; if (bank < (l.bank ?? 0)) continue; l.bank = bank; // a node that is behind must not start a paused market again
       l.atMs = this.now(); const r = this.judge(l, read.get(l.key)!, read.get(l.cfg.toBase58())!);
       if ("wait" in r) { l.why = r.wait; if (l.state !== "served") l.state = "wait"; continue; } // a served one stays: a node that is behind does not show it
       // a market of the manifest is never given up: it is looked at again, whatever a read or a setting said

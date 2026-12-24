@@ -270,25 +270,27 @@ export class Liquidator {
           if (typeof take !== "string") takes.push(take); asks.push({ k, take: typeof take === "string" ? null : take, save: first }); asked.add(k); w.busy.add(k); if (!second) fresh++;
         } catch (e) { over.add(k); w.why.set(k, `left out: ${errText(e).slice(0, 120)}`); this.once(`error:${k}`, `WARNING ${k}: ${errText(e).slice(0, 200)}`); }
       }
-      const answers = asks.map(async (x) => (x.save ? !(await this.saves(r, own, x.save, w.all.get(x.k)!, w)) : this.refuses(x.take!, own))), kept = new Set<string>(), sends: Promise<void>[] = []; let refused = 0;
+      const answers = asks.map(async (x) => (x.save ? !(await this.saves(r, own, x.save, w.all.get(x.k)!, w)) : this.refuses(x.take!, own))), kept = new Set<string>(), sends: Promise<void>[] = []; let refused = 0, freed = false;
       for (let n = 0; n < asks.length; n++) {
         const { k, take, save } = asks[n]; if (await answers[n]) { refused++; if (take) kept.add(take.taker.key); if (once.has(k)) { over.add(k); w.why.set(k, "the program refused it twice in this round"); } else once.add(k); continue; }
-        if (save) { over.add(k); continue; }
+        if (save) { over.add(k); freed = true; continue; } // what was planned for his takeover is free again: who had to wait for it is planned anew
         if (kept.has(take!.taker.key) || (!own && this.front.has(k))) continue; // somebody larger is asked again first, and he is planned anew; or he is in our own queue by now
         if (sent >= places) { w.why.set(k, "queued"); continue; } // those asked a second time come on top of the places
         over.add(k); sent++; w.why.set(k, "is being taken over"); sends.push(this.hand(take!));
       }
-      await Promise.all(sends); if (!refused) break;
+      await Promise.all(sends); if (!refused && !freed) break;
     }
   }
+  /** one request for a user's market: from their purse, not from the requests of ours */
+  private theirs(): void { this.o.userPurse.take(); this.o.chain.theirs(1); }
   /** would the program refuse it? Without an answer in time it is sent: the program judges it, and a trader below his margin must not wait for a node */
   private async refuses(x: Take, own: boolean): Promise<boolean> {
-    const v = await this.o.chain.simulate(x.ixs, own, ASK_MS); if (v.ok || !v.refused) return false;
+    if (!own) this.theirs(); const v = await this.o.chain.simulate(x.ixs, own, ASK_MS); if (v.ok || !v.refused) return false;
     this.once(`refused:${x.c.p.key}`, `REFUSED takeover ${x.text}: ${v.code ?? ""} ${v.why} | ${v.logs.slice(-3).join(" | ").slice(0, 300)}`, 60_000); return true;
   }
   private async hand(x: Take): Promise<void> {
     if (!this.o.live) { this.o.log(`DRY would take over ${x.text}`); return; }
-    try { if (await this.o.outbox.send(x.ixs, { plan: x.text, victim: x.c.p.key, taker: x.taker.key, market: x.r.market, side: x.r.leg.side, units: x.plan.units, fee: x.plan.fee, newLeg: x.newLeg, ...(x.v.official ? {} : { most: x.plan.ask }) })) this.stats.takeovers++; } catch (e) { this.o.log(`NOT SENT takeover ${x.text}: ${errText(e).slice(0, 160)}`); } // no blockhash: planned again in the next round, and the rest of this one goes on
+    if (!x.v.official) this.theirs(); try { if (await this.o.outbox.send(x.ixs, { plan: x.text, victim: x.c.p.key, taker: x.taker.key, market: x.r.market, side: x.r.leg.side, units: x.plan.units, fee: x.plan.fee, newLeg: x.newLeg, ...(x.v.official ? {} : { most: x.plan.ask }) })) this.stats.takeovers++; } catch (e) { this.o.log(`NOT SENT takeover ${x.text}: ${errText(e).slice(0, 160)}`); } // no blockhash: planned again in the next round, and the rest of this one goes on
   }
 
   /** since when each is in trouble, and why it still is. Those for whom nothing can be done make the rounds fast only for a while */
@@ -368,7 +370,7 @@ export class Liquidator {
       const { pins } = this.o, ixs = [...plan.refresh.map((q) => refreshPortfolio(pins.percolator, { dex: pins.dex, portfolio: keyOf(q.who === "loser" ? c.p.key : taker.key), markets: q.markets.map((y) => y.market) })),
         takeover(pins.percolator, { dex: pins.dex, loserPortfolio: keyOf(c.p.key), takerPortfolio: keyOf(taker.key), taker: this.o.payer, markets: plan.passed.map((y) => y.market), market: keyOf(x.market), contracts: plan.ask })];
       const size = txSize(ixs, this.o.payer); if (size > TX_MAX) { reasons.push(`the transaction would be ${size} bytes long`); continue; }
-      const newLeg = !taker.legs.some((l) => mkt(l) === x.market && isOpen(l)); if (!own) { this.o.userPurse.take(2); this.o.chain.theirs(2); } const take: Take = { v, c, r: x, taker, plan, ixs, newLeg, text: `${v.name} ${x.leg.sideName} ${plan.contracts} of ${c.p.key} (${usd(worth)}${plan.full ? "" : ", a piece"}, fee ${usd(plan.fee)}) into ${short(taker.key)}` };
+      const newLeg = !taker.legs.some((l) => mkt(l) === x.market && isOpen(l)); const take: Take = { v, c, r: x, taker, plan, ixs, newLeg, text: `${v.name} ${x.leg.sideName} ${plan.contracts} of ${c.p.key} (${usd(worth)}${plan.full ? "" : ", a piece"}, fee ${usd(plan.fee)}) into ${short(taker.key)}` };
       if (newLeg) { shut.set(taker.key, "gets another position in this round"); coming.add(place(taker.key, x.market, x.leg.side)); } else takers.set(taker.key, plan.taker); return take;
     }
     return `no takeover: ${reasons.join("; ") || "nothing can be taken"}`;
