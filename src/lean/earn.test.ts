@@ -18,7 +18,7 @@ const key = () => Keypair.generate().publicKey;
 const PROGRAM = key(), PV = key(), MINT = key();
 const w64 = (b: Buffer, o: number, v: bigint) => b.writeBigUInt64LE(v, o);
 const r64 = (b: Buffer, o: number) => b.readBigUInt64LE(o);
-const O = { grpSeqS: 528, grpSeqJ: 536, grpJRemSh: 568, pvQueued: 608, exitCapExp: 616, extActive: 624, extOpen: 632, extSharesRem: 640, extCap: 664, cashTok: 688, grpJFill: 728 } as const;
+const O = { grpSeqS: 528, grpSeqJ: 536, grpJRemSh: 568, pvQueued: 608, exitCapExp: 616, extActive: 624, extOpen: 632, extSharesRem: 640, extCash: 648, extCap: 664, cashTok: 688, grpJFill: 728 } as const;
 
 interface Acc { owner: PublicKey; data: Buffer }
 interface Tr { cfg: PublicKey; receipt: PublicKey; cashTok: PublicKey; pda: PublicKey; juniorMint: PublicKey }
@@ -201,7 +201,7 @@ test("earn: a stray account is swept, then every ticket is claimed", async () =>
   const { t, tickets, strays } = settled(ch, [60n, 40n], [100n]);
   const { k } = keeper(ch);
   assert.equal(await k.safeTick(), true);
-  assert.deepEqual(sentOps(ch), ["10", "9", "9"]);
+  assert.deepEqual(sentOps(ch), ["10", "9+9"]);
   assert.deepEqual(sweepSources(ch.sent), [strays[0].toBase58()]);
   assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), [60n, 40n]);
   assert.equal(ch.cfg(t).extActive, 0n);
@@ -223,7 +223,7 @@ test("earn: all the money already in cashTok: no sweep, CloseBatch records the s
   const { tickets } = settled(ch, [60n, 40n], [], 100n);
   const { k } = keeper(ch);
   await k.safeTick();
-  assert.deepEqual(sentOps(ch), ["7", "9", "9"]);
+  assert.deepEqual(sentOps(ch), ["7", "9+9"]);
   assert.deepEqual(sweepSources(ch.sims), []);
   assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), [60n, 40n]);
   assert.equal(k.stats.reconciles, 1);
@@ -236,7 +236,7 @@ test("earn: a final batch pays every launched ticket of its tranche, and no othe
   const unlaunched = ch.ticket(t, { claim: 5n, ticketNo: 101n, state: 0 }), foreign = ch.ticket(other, { claim: 5n });
   const { k } = keeper(ch);
   await k.safeTick();
-  assert.deepEqual(sentOps(ch), ["9", "9", "9"]);
+  assert.deepEqual(sentOps(ch), ["9+9+9"]);
   assert.deepEqual([a, b, c, unlaunched, foreign].map((x) => ch.bal(x.dest)), [30n, 30n, 40n, 0n, 0n]);
 });
 
@@ -254,7 +254,7 @@ test("earn: a refused claim does not stop the rest", async () => {
 
 test("earn: a tranche that fails does not stop the other", async () => {
   const ch = new Chain();
-  const bad = settled(ch, [10n], [], 10n), good = settled(ch, [20n], [], 20n);
+  const bad = settled(ch, [10n], [10n]), good = settled(ch, [20n], [], 20n);
   const orig = ch.conn.getTokenAccountsByOwner;
   ch.conn.getTokenAccountsByOwner = async (o: PublicKey, f: any) => { if (o.equals(bad.t.pda)) throw new Error("node is behind"); return orig(o, f); };
   const { k } = keeper(ch);
@@ -297,7 +297,7 @@ test("earn: crumbs a stranger sends to many accounts neither hold the claims nor
   for (let i = 0; i < 40; i++) ch.token(key(), t.pda, 1n);
   const { k } = keeper(ch);
   await k.safeTick();
-  assert.deepEqual(sentOps(ch), ["9", "9"]);
+  assert.deepEqual(sentOps(ch), ["9+9"]);
   assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), [600_000n, 300_000n]);
 });
 
@@ -344,7 +344,7 @@ test("earn: not final yet (1112): one claim is simulated, nothing is sent; paid 
   const { k } = keeper(ch);
   await k.safeTick();
   assert.deepEqual(sentOps(ch), ["7"]);
-  assert.equal(ch.sims.filter((s) => ops(s) === "9").length, 1);
+  assert.equal(ch.sims.filter((s) => ops(s) === "9+9").length, 1);
   assert.match(k.health().reasons.join(), /waiting for its cash/);
   ch.patch(t.cashTok, 64, 100n);
   await k.safeTick();
@@ -372,10 +372,10 @@ test("earn: missing token accounts are created up to the cap per tick; tickets t
   const { k } = keeper(ch, { maxAtaPerTick: 2 });
   await k.safeTick();
   assert.deepEqual(sentOps(ch), ["7", "9", "ata+9", "ata+9"]);
-  assert.deepEqual([...tickets, has].map((x) => ch.bal(x.dest)), [0n, 2n, 3n, 4n]);
+  assert.deepEqual([...tickets, has].map((x) => ch.bal(x.dest)), [1n, 0n, 3n, 4n]); // the most valuable one, then the oldest one
   assert.match(k.health().reasons.join(), /wait for a token account/);
   await k.safeTick();
-  assert.equal(ch.bal(tickets[0].dest), 1n);
+  assert.equal(ch.bal(tickets[1].dest), 2n);
   assert.equal(k.stats.atasCreated, 3);
 });
 
@@ -649,6 +649,61 @@ test("earn: a final batch whose money is in an account this program cannot sweep
   assert.equal(ch.sent.length, 0); assert.ok(ch.get(a.key)); assert.match(k.health().reasons.join(), /Upgrade Earn/);
   ch.oldSweepRule = false; await k.safeTick(); // the program is upgraded
   assert.equal(ch.bal(a.dest), 100_000_000n); assert.equal(ch.bal(s), 0n); assert.equal(k.health().code, 0);
+});
+
+test("earn: a gift of more than what is LEFT in cashTok does not stop the rest of a final batch under the old Sweep rule (1113) (council r4)", async () => {
+  const ch = new Chain(); ch.oldSweepRule = true;
+  const t = ch.tranche({ extActive: 2n, owed: 100_000_000n, cash: 20_000_000n }), a = ch.ticket(t, { claim: 20_000_000n }); // 80 of the 100 that came in are paid out
+  ch.patch(t.cfg, O.extCash, 100_000_000n); ch.token(key(), t.pda, 20_000_001n);
+  const { k } = keeper(ch); await k.safeTick();
+  assert.equal(ch.bal(a.dest), 20_000_000n); assert.equal(k.health().code, 0);
+});
+
+test("earn: many larger claims with an account do not keep an older small one waiting, and four go out in one transaction (council r4)", async () => {
+  const ch = new Chain(), N = 480, t = ch.tranche({ extActive: 2n, owed: 481_000_000n, cash: 481_000_000n }), small = ch.ticket(t, { claim: 900_000n, ticketNo: 1n });
+  for (let i = 0; i < N; i++) ch.ticket(t, { claim: 1_000_000n, ticketNo: BigInt(i + 2) });
+  const { k } = keeper(ch); await k.safeTick();
+  assert.equal(ch.bal(small.dest), 900_000n); assert.deepEqual(sentOps(ch), Array(12).fill("9+9+9+9"));
+  let ticks = 1; for (; ch.cfg(t).extActive !== 0n && ticks < 20; ticks++) await k.safeTick();
+  assert.equal(ticks, 11); assert.equal(k.stats.claims, N + 1);
+});
+
+test("earn: a claim that is refused inside a transaction of several is left out, tried again later, and costs the others one simulation", async () => {
+  let now = 1e12; const ch = new Chain(), { tickets } = settled(ch, [40n, 30n, 20n, 10n], [], 100n); ch.refuse.set(tickets[2].key.toBase58(), 1011);
+  const { k, lines } = keeper(ch, { now: () => now }); await k.safeTick();
+  assert.deepEqual(ch.sims.map(ops), ["7", "9+9+9+9", "9+9+9"]); assert.deepEqual(sentOps(ch), ["7", "9+9+9"]);
+  assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), [40n, 30n, 0n, 10n]); assert.equal(k.stats.failed, 1); assert.equal(k.stats.claims, 3);
+  assert.ok(lines.some((l) => l.includes(`claim of ${tickets[2].key.toBase58()} failed: 1011`)));
+  await k.safeTick(); assert.equal(ch.sims.length, 3); ch.refuse.clear(); now += 60_000; await k.safeTick(); assert.equal(ch.bal(tickets[2].dest), 20n);
+});
+
+test("earn: an owner in a transaction of several who gives the account away after it was read is paid into a new one in the same tick, the others at once", async () => {
+  const ch = new Chain(), { tickets } = settled(ch, [40n, 30n, 20n], [], 90n), get = ch.conn.getMultipleAccountsInfo;
+  ch.conn.getMultipleAccountsInfo = async (ks: PublicKey[]) => { const r = await get(ks); if (ks.some((x) => x.equals(tickets[1].dest))) ch.token(tickets[1].dest, key(), 0n); return r; };
+  const { k } = keeper(ch); await k.safeTick();
+  assert.deepEqual(ch.sims.map(ops), ["7", "9+9+9", "9+9", "9"]); assert.equal(ch.bal(tickets[0].dest), 40n); assert.equal(ch.bal(tickets[2].dest), 20n); assert.equal(ch.bal(tickets[1].dest), 0n);
+  assert.equal(k.stats.claims, 3); assert.equal([...ch.accounts].filter(([, a]) => a.owner.equals(TOKEN_PROGRAM_ID) && a.data.subarray(32, 64).equals(tickets[1].owner.toBuffer()) && r64(a.data, 64) === 30n).length, 1);
+});
+
+test("earn: a refusal that names no claim (the transaction as a whole) falls back to one claim at a time", async () => {
+  const ch = new Chain(), { tickets } = settled(ch, [40n, 30n, 20n], [], 90n), sim = ch.conn.simulateTransaction;
+  ch.conn.simulateTransaction = async (tx: Transaction) => { const r = await sim(tx); return ops(tx).includes("9+9") ? { value: { err: { InstructionError: [2, "ProgramFailedToComplete"] }, logs: [] } } : r; };
+  const { k } = keeper(ch); await k.safeTick();
+  assert.deepEqual(sentOps(ch), ["7", "9", "9", "9"]); assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), [40n, 30n, 20n]); assert.equal(k.stats.failed, 0);
+});
+
+test("earn: a junior ticket that has to be materialised first goes alone", async () => {
+  const ch = new Chain(), t = ch.tranche({ extActive: 2n, owed: 60n, cash: 60n }); ch.patch(t.cfg, O.grpJRemSh, 1_000n); ch.patch(t.cfg, 576, 10n); ch.patch(t.cfg, O.grpJFill, 400n);
+  const j = ch.ticket(t, { claim: 10n, cls: 1, state: 0, ticketNo: 3n }), a = ch.ticket(t, { claim: 30n }), b = ch.ticket(t, { claim: 20n, ticketNo: 2n });
+  ch.token(getAssociatedTokenAddressSync(t.juniorMint, j.owner, true), j.owner, 0n, t.juniorMint);
+  await keeper(ch).k.safeTick(); assert.deepEqual(sentOps(ch).sort(), ["11+9", "9+9"]); assert.deepEqual([j, a, b].map((x) => ch.bal(x.dest)), [10n, 30n, 20n]);
+});
+
+test("earn: the list of accounts is not read when cashTok covers what is owed; a stray with exactly as much as cashTok holds nothing", async () => {
+  const ch = new Chain(), { tickets } = settled(ch, [60n, 40n], [], 100n); await keeper(ch).k.safeTick();
+  assert.ok(!ch.calls.includes("getTokenAccountsByOwner")); assert.equal(ch.bal(tickets[1].dest), 40n);
+  const c2 = new Chain(), t = c2.tranche({ extActive: 2n, owed: 100n, cash: 50n }), a = c2.ticket(t, { claim: 50n }), s = c2.token(key(), t.pda, 50n); c2.refuse.set(s.toBase58(), 17);
+  await keeper(c2).k.safeTick(); assert.equal(c2.bal(a.dest), 50n);
 });
 
 test("earn: what a sweep brings in counts at once, also for an owner without an account", async () => {

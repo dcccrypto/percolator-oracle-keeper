@@ -16,7 +16,7 @@
  * Every transaction is simulated before it is sent; all of them are idempotent on chain (a second copy fails or moves nothing).
  *
  * What it spends. Strangers decide how many strays, tickets and tranches there are, and an owner may close an account that was made for them and keep its rent. So:
- *   - money first: the largest stray, the most valuable ticket, and owners who have a usable token account before all who need one; no sweep once `cashTok` covers what is owed, and gifts only every ten minutes and with at most half of the sends; a batch worth less than LEAN_EARN_MIN_VALUE is left alone. Fees: at most 12 sends a tick, 0.17 SOL a day with the defaults
+ *   - money first: the largest stray, in turn the most valuable and the oldest ticket (up to four claims in a transaction), and owners who have a usable token account before all who need one; no sweep once `cashTok` covers what is owed, and gifts only every ten minutes and with at most half of the sends; a batch worth less than LEAN_EARN_MIN_VALUE is left alone. Fees: at most 12 sends a tick, 0.17 SOL a day with the defaults
  *   - a token account is made only for a claim worth LEAN_EARN_MIN_VALUE_FOR_ACCOUNT, and at most so many per tick, per owner and day, and per day, and a tranche gets at most half of what the others left of the day; a new one is used again for the owner's next ticket
  *   - every settled tranche has its own share of the sends and simulations of a tick, and the one served longest ago comes first
  *   - what is refused is tried again later and later (up to 30 minutes), so it cannot take the place of the rest
@@ -63,13 +63,15 @@ export interface EarnStats {
   left: number;
 }
 
-interface Tranche { cfg: PublicKey; receipt: PublicKey }
+interface Tranche { cfg: PublicKey; receipt: PublicKey; cashTok: PublicKey }
 /** the token program's error for a frozen account */
 const TOKEN_FROZEN = 17;
 /** tickets of one tranche whose token accounts are read in a tick (5 requests) */
 const MAX_READ = 500;
 /** how long a ticket whose owner needs a token account is looked at last: longer than it takes to read any number a stranger can afford */
 const NEEDS_MS = 3_600_000;
+/** claims in one transaction (it fits 1232 bytes and the compute limit) */
+const CLAIMS_PER_TX = 4;
 /** small stray accounts of a tranche are swept this often */
 const GIFTS_EVERY_MS = 600_000, MAX_STRAYS = 100;
 const DAY_MS = 86_400_000, RETRY_MAX_MS = 1_800_000, CRUMB = 10_000n;
@@ -126,7 +128,7 @@ export class EarnKeeper {
     try {
       const rows = await this.o.conn.getProgramAccounts(this.o.program, { commitment: "confirmed", filters: [{ dataSize: TRANCHE_CFG_SIZE }] });
       this.known = rows.flatMap((r) => {
-        try { const c = parseCfg(Buffer.from(r.account.data)); return c.quoteMint.equals(this.o.quoteMint) ? [{ cfg: r.pubkey, receipt: c.pvReceipt }] : []; } catch { return []; }
+        try { const c = parseCfg(Buffer.from(r.account.data)); return c.quoteMint.equals(this.o.quoteMint) ? [{ cfg: r.pubkey, receipt: c.pvReceipt, cashTok: c.cashTok }] : []; } catch { return []; }
       });
       this.scannedMs = t;
     } catch (e) {
@@ -188,9 +190,10 @@ export class EarnKeeper {
   }
 
   /** sweep the stray accounts, record the settle; the money in `cashTok` after it, or null = do not claim now */
-  private async collect(cfg: PublicKey, c: TrancheCfg, pda: PublicKey): Promise<bigint | null> {
-    const rows = (await this.o.conn.getTokenAccountsByOwner(pda, { mint: c.quoteMint }, "confirmed")).value;
-    let cash = 0n;
+  private async collect(cfg: PublicKey, c: TrancheCfg, pda: PublicKey, cash: bigint): Promise<bigint | null> {
+    const owed = c.extActive === 0n ? c.exitCapExp : c.extCap;
+    // the list can be made long by strangers: read only when something is missing
+    const rows = cash >= owed ? [] : (await this.o.conn.getTokenAccountsByOwner(pda, { mint: c.quoteMint }, "confirmed")).value;
     const strays: { key: PublicKey; amount: bigint }[] = [];
     for (const r of rows) {
       const d = Buffer.from(r.account.data);
@@ -199,7 +202,7 @@ export class EarnKeeper {
       if (r.pubkey.equals(c.cashTok)) cash = amount;
       else if (amount > 0n) strays.push({ key: r.pubkey, amount });
     }
-    const owed = c.extActive === 0n ? c.exitCapExp : c.extCap, there = least(owed, strays.reduce((n, x) => n + x.amount, cash));
+    const there = least(owed, strays.reduce((n, x) => n + x.amount, cash));
     if (there < (this.o.minValue ?? 10_000n)) { this.clear(cfg, "held", "waiting", "claim", "ata", "reconcile"); return null; } // nothing worth a fee
     strays.sort((a, b) => (a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : 0)); strays.length = Math.min(strays.length, MAX_STRAYS);
     // The vault pays a batch into ONE account. Only a stray with MORE than cashTok can be that money, and only it holds the claims; every other one is
@@ -223,7 +226,8 @@ export class EarnKeeper {
       // 1113 notExt: a program that refuses a Sweep once the batch is final. No stray of this batch can come in now, so no more tries. If the batch's money itself
       // is out there, a claim now would close its ticket for next to nothing; the program after this one can still sweep it.
       if (customCode(r.err) === TERR.notExt) {
-        if (away <= cash) break;
+        // not more than the batch has received already (cashTok is short of it once claims are paid): a gift, which holds nothing
+        if (away <= (c.extCash > cash ? c.extCash : cash)) { away = 0n; break; }
         this.alarm(cfg, "held", `claims held, Upgrade Earn: the batch is final with ${cash} in cashTok, but ${away} is in ${s.key.toBase58()}, which this program cannot sweep any more`); return null;
       }
       this.retryLater(sid, t0); this.stats.failed++; this.log(`WARNING earn ${id}: sweep of ${s.key.toBase58()} failed: ${r.err.slice(0, 160)}`);
@@ -267,9 +271,13 @@ export class EarnKeeper {
     // Who can be paid as they are goes before who needs a token account first, however many of those there are: accounts are limited, payments into one that is
     // there are not. What is known to need one is looked at last, so that a tick that cannot read them all gets to the others.
     const known = (id: string) => (this.needs.get(id) ?? 0) > t0, late = (id: string) => (known(id) ? 2 : this.later.has(id) ? 1 : 0); // refused before: after the rest
-    tickets.sort((a, b) => late(a.id) - late(b.id) || (a.worth > b.worth ? -1 : a.worth < b.worth ? 1 : a.t.ticketNo < b.t.ticketNo ? -1 : 1));
+    // In turn the most valuable one and the oldest one: a stranger's many larger tickets do not come before every smaller one that was there first.
+    type T = typeof tickets[number];
+    const older = (a: T, b: T) => (a.t.ticketNo < b.t.ticketNo ? -1 : 1), byAge = [...tickets].sort((a, b) => late(a.id) - late(b.id) || older(a, b));
+    tickets.sort((a, b) => late(a.id) - late(b.id) || (a.worth > b.worth ? -1 : a.worth < b.worth ? 1 : older(a, b)));
+    const order = [...new Set(tickets.flatMap((x, i) => [x, byAge[i]]))];
     const plan: (typeof tickets[number] & { dest: PublicKey; back: PublicKey | null })[] = [];
-    for (const x of tickets.slice(0, MAX_READ)) {
+    for (const x of order.slice(0, MAX_READ)) {
       if (plan.length % 50 === 49) await new Promise((ok) => setImmediate(ok)); // the market cranks run in this process too
       // a partially launched junior ticket: the rest of its escrow is minted back by Materialize before the claim
       const back = x.t.cls === Class.junior && x.t.state === 0 && c.grpJFill < c.grpJ.sh;
@@ -288,8 +296,27 @@ export class EarnKeeper {
       });
     const ready = (p: typeof plan[number]) => ([[p.dest, c.quoteMint], [p.back, c.juniorMint]] as const).every(([a, mint]) => !a || have.has(a.toBase58()) || have.has(this.made.get(slot(p.t.owner, mint))?.toBase58() ?? ""));
     for (const p of plan) if (!ready(p)) this.needs.set(p.id, t0 + NEEDS_MS);
-    for (const x of tickets.slice(MAX_READ)) if (known(x.id)) { if (x.worth < minAcc) left++; else deferred++; }
-    for (const p of [...plan.filter(ready), ...plan.filter((x) => !ready(x))]) {
+    for (const x of order.slice(MAX_READ)) if (known(x.id)) { if (x.worth < minAcc) left++; else deferred++; }
+    const notFinal = () => this.alarm(cfg, "waiting", "settled batch: waiting for its cash (claims open when enough is in cashTok, or after a day or a week)");
+    const pay = (p: typeof plan[number], destTok: PublicKey) => claimSettled(this.o.program, { cfg, ticket: p.key, ownerWallet: p.t.owner, destTok, cashTok: c.cashTok, pda, quoteMint: c.quoteMint });
+    const failed = (id: string, err: string) => { this.retryLater(id, t0); bad++; this.stats.failed++; this.log(`WARNING earn ${cfg.toBase58()}: claim of ${id} failed: ${err.slice(0, 160)}`); };
+    const lost = (err: string) => [TERR.badDestination, TOKEN_FROZEN].includes(customCode(err) as never); // the account cannot take the money any more
+    // Several plain claims in one transaction. When it is refused, the one that is to blame is left out and the rest goes again.
+    const groups = new Map<string, typeof plan>(), done = new Set<string>();
+    for (const g of chunks(plan.filter((p) => ready(p) && !p.back && !this.later.has(p.id)), CLAIMS_PER_TX)) if (g.length > 1) groups.set(g[0].id, g);
+    pay: for (const p of [...plan.filter(ready), ...plan.filter((x) => !ready(x))]) {
+      for (let g = groups.get(p.id) ?? []; g.length;) {
+        const to = g.map((x) => [x.dest, this.made.get(slot(x.t.owner, c.quoteMint))].find((a) => a && have.has(a.toBase58()))!);
+        const r = await this.send(`claim ${g.length} tickets: ${g.map((x) => x.id).join(" ")} (tranche ${cfg.toBase58()})`, g.map((x, i) => pay(x, to[i])));
+        if (r.state === "capped") break pay;
+        if (r.state !== "refused") { if (r.state === "sent") this.stats.claims += g.length; for (const x of g) done.add(x.id); break; }
+        if (customCode(r.err) === TERR.extNotFinal) { notFinal(); return; }
+        const n = Number(/"InstructionError":\[(\d+),/.exec(r.err)?.[1] ?? 0) - 1, x = g[n]; // the first instruction sets the compute limit
+        if (!x || customCode(r.err) === null) break; // no claim to blame: each one alone
+        if (lost(r.err)) { have.delete(to[n].toBase58()); blocked.add(to[n].toBase58()); } else { done.add(x.id); failed(x.id, r.err); }
+        g = g.filter((y) => y !== x);
+      }
+      if (done.has(p.id)) continue;
       let r: Sent = { state: "capped" }, over = false;
       // twice: an owner can give the account away after it was read. Then the claim is refused, and goes into a new account at once.
       for (let again = 0; again < 2; again++) {
@@ -309,10 +336,10 @@ export class EarnKeeper {
         over = n > 0 && (p.worth < minAcc || !this.room(p.t.owner, n));
         if (over) break;
         if (back) ixs.push(materialize(this.o.program, { cfg, ticket: p.key, ownerWallet: p.t.owner, back: { juniorMint: c.juniorMint, ownerShareTok: back, pda } }));
-        ixs.push(claimSettled(this.o.program, { cfg, ticket: p.key, ownerWallet: p.t.owner, destTok: dest!, cashTok: c.cashTok, pda, quoteMint: c.quoteMint }));
+        ixs.push(pay(p, dest!));
         r = await this.send(`claim ticket ${p.id} for ${p.t.owner.toBase58()} (tranche ${cfg.toBase58()})`, ixs, { owner: p.t.owner, n }, signers);
         if (r.state === "sent") { this.stats.claims++; this.stats.atasCreated += n; for (const [k, a] of fresh) { this.made.set(k, a); have.add(a.toBase58()); } for (const a of atas) have.add(a); }
-        if (r.state !== "refused" || !used.length || ![TERR.badDestination, TOKEN_FROZEN].includes(customCode(r.err) as never)) break;
+        if (r.state !== "refused" || !used.length || !lost(r.err)) break;
         for (const a of used) { have.delete(a); blocked.add(a); }
       }
       if (over) {
@@ -322,10 +349,8 @@ export class EarnKeeper {
       if (r.state === "capped") break;
       if (r.state !== "refused") { this.later.delete(p.id); continue; }
       // not final yet: that holds for every ticket of the batch
-      if (customCode(r.err) === TERR.extNotFinal) { this.alarm(cfg, "waiting", "settled batch: waiting for its cash (claims open when enough is in cashTok, or after a day or a week)"); return; }
-      this.retryLater(p.id, t0);
-      bad++; this.stats.failed++;
-      this.log(`WARNING earn ${cfg.toBase58()}: claim of ${p.id} failed: ${r.err.slice(0, 160)}`);
+      if (customCode(r.err) === TERR.extNotFinal) { notFinal(); return; }
+      failed(p.id, r.err);
     }
     this.stats.left += left;
     this.clear(cfg, "waiting", "claim", "ata");
@@ -337,12 +362,13 @@ export class EarnKeeper {
     const list = await this.tranches(), max = this.o.maxSendsPerTick ?? 12;
     this.sendsLeft = max; this.atasLeft = this.o.maxAtaPerTick ?? 4; this.sentThisTick = 0; this.turn++;
     const infos: (AccountInfo<Buffer> | null)[] = [];
-    for (const part of chunks(list.flatMap((t) => [t.cfg, t.receipt]), 100)) infos.push(...await this.o.conn.getMultipleAccountsInfo(part, "confirmed"));
+    for (const part of chunks(list.flatMap((t) => [t.cfg, t.receipt, t.cashTok]), 100)) infos.push(...await this.o.conn.getMultipleAccountsInfo(part, "confirmed"));
     let bad = 0;
     const fail = (cfg: PublicKey, e: unknown) => { bad++; this.stats.failed++; this.alarm(cfg, "tick", errLabel(e).slice(0, 200)); };
-    const open: { cfg: PublicKey; c: TrancheCfg }[] = [];
+    const open: { cfg: PublicKey; c: TrancheCfg; cash: bigint }[] = [];
     list.forEach(({ cfg }, i) => {
-      try { const c = this.settledCfg(infos[2 * i], infos[2 * i + 1]); if (c) open.push({ cfg, c }); else this.clear(cfg, "held", "waiting", "claim", "ata", "reconcile", "tick"); } catch (e) { fail(cfg, e); }
+      const tok = infos[3 * i + 2], cash = tok?.owner.equals(TOKEN_PROGRAM_ID) && tok.data.length === 165 ? u64(Buffer.from(tok.data), 64) : 0n;
+      try { const c = this.settledCfg(infos[3 * i], infos[3 * i + 1]); if (c) open.push({ cfg, c, cash }); else this.clear(cfg, "held", "waiting", "claim", "ata", "reconcile", "tick"); } catch (e) { fail(cfg, e); }
     });
     this.stats.settled = open.length + bad; this.stats.left = 0;
     for (const [k, w] of this.later) if (this.now() - w.at > DAY_MS) this.later.delete(k);
@@ -353,11 +379,11 @@ export class EarnKeeper {
       const last = (x: { cfg: PublicKey }) => this.served.get(x.cfg.toBase58()) ?? 0, each = Math.max(2, Math.floor(max / open.length));
       const acc = Math.max(2, Math.floor(this.atasLeft / open.length)), gave = (x: { cfg: PublicKey }) => this.gave.get(x.cfg.toBase58()) ?? 0; // two: a junior claim can need both
       open.sort((a, b) => last(a) - last(b) || gave(a) - gave(b));
-      for (const { cfg, c } of open) {
+      for (const { cfg, c, cash: has } of open) {
         if (this.sendsLeft <= 0) break;
         this.share = { cfg: cfg.toBase58(), sends: each, sims: 3 * each, atas: acc }; this.served.set(cfg.toBase58(), this.turn);
         try {
-          const pda = deriveTranchePda(this.o.program, cfg)[0], cash = await this.collect(cfg, c, pda);
+          const pda = deriveTranchePda(this.o.program, cfg)[0], cash = await this.collect(cfg, c, pda, has);
           if (cash !== null) await this.claim(cfg, c, pda, cash);
           this.clear(cfg, "tick");
         } catch (e) { fail(cfg, e); }
