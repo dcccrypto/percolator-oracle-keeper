@@ -270,7 +270,7 @@ export class FastPusher {
     const byName = new Map(this.o.feeds.map((f) => [f.name, f]));
     const picked: { name: string; u: PythFeedUpdate; d: Due }[] = [];
     for (const d of due) { const f = byName.get(d.name)!; const u = payload.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "").toLowerCase()); if (u) picked.push({ name: d.name, u, d }); }
-    for (const p of picked) this.state[p.name]!.inflight = true;
+    for (const p of picked) { const fs = this.state[p.name]!; fs.inflight = true; fs.lastPostMs = decidedMs; } // the timer counts from the START of a round: the cadence stays maxGapMs when a round is shorter than that
     this.slotBusy[slot] = true;
     try {
       if (!picked.length) throw new Error("no feed of the payload is due");
@@ -318,7 +318,7 @@ export class FastPusher {
         catch (e) { m.retried = maskPythSecrets(String((e as Error)?.message ?? e)).slice(0, 120); this.counts.pipeRetries++; this.log(`pipelined round on slot ${slot} failed (${m.retried}); repeating it step by step`); this.bh = null; await attempt(false); }
       } else await attempt(false);
       this.slotState[slot] = { kind: "open" };
-      for (const p of picked) { const s = this.state[p.name]!; if (p.u.publishTime > s.lastPublish) { s.lastPublish = p.u.publishTime; s.lastPrice = p.u.price; } s.lastPostMs = this.now(); }
+      for (const p of picked) { const s = this.state[p.name]!; if (p.u.publishTime > s.lastPublish) { s.lastPublish = p.u.publishTime; s.lastPrice = p.u.price; } }
       m.ok = true; this.counts.rounds++;
     } catch (e) {
       m.error = maskPythSecrets(String((e as Error)?.message ?? e)).slice(0, 200); this.counts.fails++;

@@ -224,3 +224,13 @@ test("dueFeeds: a feed half way to its move rides along with a due one, after it
   assert.deepEqual(dueFeeds(["BTC", "SOL", "ETH"], h, state, 2000, { ...cfg, withFrac: 0 }).map((d) => d.name), ["BTC"]);
   assert.deepEqual(dueFeeds(["SOL", "ETH"], h, state, 2000, c), []);
 });
+test("the post timer counts from the start of a round, so a slow round does not stretch the cadence", async () => {
+  const r = fakeRpc();
+  let release!: () => void; const gate = new Promise<void>((res) => (release = res));
+  const slowRpc = { ...(r.rpc as object), sendRawTransaction: async (raw: Buffer) => { await gate; return (r.rpc as RpcLike).sendRawTransaction(raw); } } as unknown as RpcLike;
+  const { p } = mkPusher({ ...r, rpc: slowRpc } as never, {}, [payload(100n, { BTC: 100_000n })]);
+  r.advance(10_000); await p.tick();
+  assert.equal(p.state.BTC!.lastPostMs, 10_000); assert.equal(p.state.BTC!.inflight, true);
+  release(); await Promise.all([...p.inflight]);
+  assert.equal(p.state.BTC!.lastPostMs, 10_000);
+});
