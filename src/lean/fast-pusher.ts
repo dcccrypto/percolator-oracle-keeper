@@ -436,19 +436,21 @@ export class FastPusher {
   /** Best effort at a clean stop: close the scratch accounts that are open so their rent comes back (the old pusher uses another seed and would never close them). */
   async closeScratch(budgetMs = 6_000): Promise<number> {
     if (this.o.dry) return 0;
-    const end = this.now() + budgetMs; let n = 0;
-    for (let i = 0; i < this.slotState.length; i++) {
-      if (this.now() >= end || this.slotBusy[i] || this.now() < this.quarantineUntil[i]!) continue; // a late copy may still land on a quarantined slot: leave it to the next start
+    const end = this.now() + budgetMs;
+    // all slots at once: three closes one after the other would eat the stop budget under load
+    const one = async (i: number): Promise<number> => {
+      if (this.now() >= end || this.slotBusy[i] || this.now() < this.quarantineUntil[i]!) return 0; // a late copy may still land on a quarantined slot: leave it to the next start
       try {
         if (this.slotState[i]!.kind === "unknown") { // after a failure: read it, close it only if it holds an account of ours
-          if ((await this.scratchState(`pyth-vaa-${i}`)).kind !== "stranded") { this.slotState[i] = { kind: "empty" }; continue; }
-        } else if (this.slotState[i]!.kind !== "open") continue;
+          if ((await this.scratchState(`pyth-vaa-${i}`)).kind !== "stranded") { this.slotState[i] = { kind: "empty" }; return 0; }
+        } else if (this.slotState[i]!.kind !== "open") return 0;
         const addr = await encodedVaaAddress(this.o.payer.publicKey, `pyth-vaa-${i}`);
         const sent = await this.signSend([ComputeBudgetProgram.setComputeUnitLimit({ units: 50_000 }), wormholeCloseEncodedVaa({ writeAuthority: this.o.payer.publicKey, encodedVaa: addr })]);
         await this.confirm(sent, "confirmed", undefined, Math.max(1_000, end - this.now()));
-        this.slotState[i] = { kind: "empty" }; n++;
-      } catch (e) { this.log(`closing scratch ${i} failed: ${this.mk(e).slice(0, 100)}`); }
-    }
-    return n;
+        this.slotState[i] = { kind: "empty" }; return 1;
+      } catch (e) { this.log(`closing scratch ${i} failed: ${this.mk(e).slice(0, 100)}`); return 0; }
+    };
+    const done = await Promise.all(this.slotState.map((_, i) => one(i)));
+    return done.reduce((a, b) => a + b, 0);
   }
 }
