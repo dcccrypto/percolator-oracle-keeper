@@ -74,7 +74,7 @@ export class Liquidator {
   /** portfolio -> since when it is in trouble, and why nothing was done yet */
   readonly risk = new Map<string, { sinceMs: number; why: string; text: string; own: boolean }>();
   readonly alarms = new Map<string, string>(); /** the same about markets of users */ readonly userAlarms = new Map<string, string>();
-  private readonly saving = new Map<string, number>(); private readonly refreshed = new Map<string, number>(); /** by laneKey: takeovers and closings refused since he is in trouble (his turn), and those of them that say the plan asked for too much (LADDER) */ private readonly refused = new Map<string, number>(); private readonly tight = new Map<string, number>();
+  /** by laneKey: when he was last waited for because of a gain on ours, or only on markets of users */ private readonly saving = new Map<string, number>(); private readonly refreshed = new Map<string, number>(); /** by laneKey: takeovers and closings refused since he is in trouble (his turn), and those of them that say the plan asked for too much (LADDER) */ private readonly refused = new Map<string, number>(); private readonly tight = new Map<string, number>();
   /** portfolio -> what was sent for it and shows no effect yet (by `id`), with what it looked like then */ private readonly sent = new Map<string, Map<string, string>>(); private readonly said = new Map<string, number>();
   private readonly manifest: ReadonlySet<string>;
   constructor(private readonly o: LiquidatorOptions) { this.manifest = new Set(o.pins.official.map((x) => x.market.toBase58())); }
@@ -165,16 +165,16 @@ export class Liquidator {
       if (lane && !r.users) { why.set(k, this.risk.get(k)?.why ?? "queued"); return; } if (lane && performance.now() - started > USER_WORK_MS) { why.set(k, "queued"); return; } // ours are done by now
       const sv = this.o.batch.sentAt(id(k, "save", !lane)), h = hold.get(k) ?? (lane ? holdUser.get(k) : undefined) ?? (flies(k, !lane, ["close"]) ? "a transaction of ours is on its way" : sv !== null && r.slot - sv < SAVE_SLOTS ? "its gain is on its way" : !fresh(k) ? "is read again" : null); if (h) { why.set(k, h); if (inTrouble(c)) heat(c); return; }
       // ---- losers first: they and he in one transaction, because the market pays his gain whole or not at all, at the price of that moment
-      const from = this.saving.get(k), waited = from === undefined ? 0 : Math.abs(r.slot - from), again = from === undefined || (waited >= SAVE_AGAIN_SLOTS && (lane === 1 || !inTrouble(c) || c.gains.some(official))); // for a gain in a user's market a trader in trouble on ours waits once
+      const gain = laneKey(k, c.gains.some(official)), from = this.saving.get(gain), waited = from === undefined ? 0 : Math.abs(r.slot - from), again = from === undefined || (waited >= SAVE_AGAIN_SLOTS && (lane === 1 || !inTrouble(c) || c.gains.some(official))); // for a gain in a user's market a trader in trouble on ours waits once
       if (this.o.batch.ready(id(k, "save", !lane), r.slot) && (c.collects || (c.gains.length && (again || waited < SAVE_SLOTS || c.state === "held")))) {
         const x = rescue(c, [...all.values()], r.markets, slot, (o) => can(o, "owes", !lane) && !busy.has(o));
         if (x.saved) {
-          if (again) this.saving.set(k, r.slot); const last = [refresh(c.p)], first: Check[] = []; let n = 0;
+          if (again) this.saving.set(gain, r.slot); const last = [refresh(c.p)], first: Check[] = []; let n = 0;
           for (const o of x.refresh) { const q = all.get(o)!, ix = refresh(q.p); if (first.length || txSize([ix, ...last], this.o.payer) > TX_MAX) first.push(q); else last.unshift(ix); busy.add(o); this.refreshed.set(laneKey(o, !lane), t); n++; }
           for (const q of first) item(urgent, q, "owes", !lane, [refresh(q.p)], `REFRESH ${short(q.p.key)}: it owes the gain of ${short(k)}`);
           item(urgent, c, "save", !lane, last, `REFRESH ${short(k)} after ${n} that owe its gain`); s.saves += n; if (inTrouble(c)) why.set(k, "its gain is on its way"); heat(c); return;
         }
-        if (c.state === "held" && x.refresh.length && (again || waited >= 25)) { this.saving.set(k, r.slot); for (const o of x.refresh) item(urgent, all.get(o)!, "owes", !lane, [refresh(all.get(o)!.p)], `REFRESH ${short(o)}: it owes a part of the gain of ${short(k)}`); s.saves += x.refresh.length; }
+        if (c.state === "held" && x.refresh.length && (again || waited >= 25)) { this.saving.set(gain, r.slot); for (const o of x.refresh) item(urgent, all.get(o)!, "owes", !lane, [refresh(all.get(o)!.p)], `REFRESH ${short(o)}: it owes a part of the gain of ${short(k)}`); s.saves += x.refresh.length; }
       }
       if (!inTrouble(c)) return; heat(c);
       if (c.state === "broke") {
@@ -187,7 +187,7 @@ export class Liquidator {
       if (isTaker) { why.set(k, "it is one of our own takeover portfolios: add capital to it"); return; }
       const w = this.take(c, r, slot, takers, shut, coming, takes, holdUser.has(k)); if (w) { why.set(k, w); s.unserved++; } else { why.set(k, "is being taken over"); busy.add(k); }
     });
-    for (const k of this.saving.keys()) if (Math.abs(r.slot - this.saving.get(k)!) >= SAVE_AGAIN_SLOTS && !this.risk.get(k)?.own) this.saving.delete(k);
+    for (const k of this.saving.keys()) if (Math.abs(r.slot - this.saving.get(k)!) >= SAVE_AGAIN_SLOTS && !this.risk.get(k.slice(0, -2))?.own) this.saving.delete(k);
     // ---- since when each is in trouble, and why it still is
     for (const c of bad) if (inTrouble(c)) { const k = c.p.key, w = why.get(k) ?? "queued"; if (!this.risk.has(k) || this.risk.get(k)!.why !== w) this.once(`${k}:${w.replace(/\d+/g, "#")}`, `AT RISK ${k} (${c.state}, has ${usd(c.money)}, needs ${usd(c.mm)}, owes ${usd(c.loss)}): ${w}`); this.risk.set(k, { own: own(c), sinceMs: since(c), why: w, text: `${short(k)} on ${[...new Set(c.risk.map((l) => names(l.market)))].join("/") || "?"}` }); }
     for (const k of this.risk.keys()) { const c = all.get(k); if (!c || !inTrouble(c)) { this.risk.delete(k); for (const o of [true, false]) { this.refused.delete(laneKey(k, o)); this.tight.delete(laneKey(k, o)); } } }
