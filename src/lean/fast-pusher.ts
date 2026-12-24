@@ -40,7 +40,7 @@ export interface FastConfig {
   confirmTimeoutMs: number;
   /** re-read the on-chain feeds this often (ms): finds posts by other pushers */
   resyncMs: number;
-  /** blockhash reused for this long (ms) */
+  /** blockhash reused for this long (ms). A blockhash lives 150 slots: 36 s at devnet's measured 0.238 s a slot (60 s at 0.4 s), so reuse + confirmTimeoutMs must stay well under 36 s */
   blockhashMs: number;
   /** micro-lamports per compute unit (0 = no priority fee) */
   cuPriceMicro: number;
@@ -52,7 +52,7 @@ export interface FastConfig {
    */
   pipeline: boolean;
 }
-export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 1_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 20_000, cuPriceMicro: 0, hopProcessed: false, pipeline: false };
+export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 1_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 10_000, cuPriceMicro: 0, hopProcessed: false, pipeline: false };
 
 export const MAX_TX = 1232;
 /** headroom for the signature of a second signer we never use and for rounding */

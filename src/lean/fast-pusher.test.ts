@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { dueFeeds, packRound, txSize, FastPusher, type FastFeed, type FeedState, type HermesPayload, type RpcLike } from "./fast-pusher.ts";
-import { derivePythPriceFeedAccount, type PythAccumulatorUpdate, type PythFeedUpdate, PYTH_WORMHOLE_PROGRAM_ID } from "./vendor/percolator-cli/lean/pyth.js";
+import { derivePythPriceFeedAccount, PRICE_UPDATE_V2_DISC, type PythAccumulatorUpdate, type PythFeedUpdate, PYTH_WORMHOLE_PROGRAM_ID } from "./vendor/percolator-cli/lean/pyth.js";
 
 const IDS = { BTC: "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43", SOL: "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d", ETH: "ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace" };
 const feeds: FastFeed[] = Object.entries(IDS).map(([name, feedId]) => ({ name, feedId, pda: derivePythPriceFeedAccount(0, feedId).toBase58() }));
@@ -171,4 +171,47 @@ test("dry mode signs but sends nothing", async () => {
   const { p, metrics } = mkPusher(r, { dry: true }, [payload(100n, { BTC: 100_000n })]);
   r.advance(10_000); await p.tick(); await Promise.all([...p.inflight]);
   assert.equal(r.sent.length, 0); assert.equal((metrics[0] as { ok: boolean }).ok, true);
+});
+
+// ---- pipelined mode, resync, blockhash cache
+const cuPrice = (raw: Buffer) => { const t = Transaction.from(raw); const ix = t.instructions.find((i) => i.programId.toBase58() === "ComputeBudget111111111111111111111111111111" && i.data[0] === 3); return ix ? Number(ix.data.readBigUInt64LE(1)) : 0; };
+
+test("pipelined: every transaction is sent before the first status is read, with falling priority fees A > B > updates", async () => {
+  const r = fakeRpc();
+  const { p, metrics } = mkPusher(r, { cfg: { slots: 1, pollMs: 1, watchMs: 1, pipeline: true } }, [payload(100n, { BTC: 100_000n, SOL: 100_000n, ETH: 100_000n })]);
+  r.advance(10_000); await p.tick(); await Promise.all([...p.inflight]);
+  const m = metrics[0] as { ok: boolean; piped: boolean; txs: unknown[] };
+  assert.equal(m.ok, true); assert.equal(m.piped, true); assert.equal(m.txs.length, 3);
+  const firstStatus = r.log.indexOf("status"), sendsBefore = r.log.slice(0, firstStatus).filter((x) => x === "send").length;
+  assert.equal(sendsBefore, 3);
+  const prices = r.sent.map(cuPrice); assert.ok(prices[0]! > prices[1]! && prices[1]! > prices[2]! && prices[2]! > 0, JSON.stringify(prices));
+});
+test("pipelined: when one transaction fails the round is repeated once step by step (flat fee) and succeeds", async () => {
+  const r = fakeRpc(); let n = 0;
+  const rpc = { ...(r.rpc as object), getSignatureStatuses: async (sigs: string[]) => { r.log.push("status"); n++; return { context: { slot: 1 }, value: sigs.map((s) => (s === "sig2" ? { slot: 1, confirmations: 0, err: { InstructionError: [0, "x"] }, confirmationStatus: "confirmed" } : { slot: 1, confirmations: 0, err: null, confirmationStatus: "confirmed" })) }; } } as unknown as RpcLike;
+  const { p, metrics } = mkPusher({ ...r, rpc } as never, { cfg: { slots: 1, pollMs: 1, watchMs: 1, pipeline: true } }, [payload(100n, { BTC: 100_000n })]);
+  r.advance(10_000); await p.tick(); await Promise.all([...p.inflight]);
+  const m = metrics[0] as { ok: boolean; piped: boolean; retried?: string; txs: unknown[] };
+  assert.equal(m.ok, true); assert.equal(m.piped, false); assert.match(m.retried ?? "", /failed/); assert.equal(p.counts.pipeRetries, 1); assert.equal(m.txs.length, 2);
+  void n;
+});
+test("resync: the on-chain price and publish time (from any pusher) are the reference for the next decision", async () => {
+  const r = fakeRpc();
+  const acct = (price: bigint, publish: bigint) => { const d = Buffer.alloc(134); d.writeBigUInt64LE(PRICE_UPDATE_V2_DISC, 0); d[40] = 1; d.writeBigInt64LE(price, 73); d.writeBigInt64LE(publish, 93); return { data: d }; };
+  const rpc = { ...(r.rpc as object), getMultipleAccountsInfo: async (k: unknown[]) => k.map(() => acct(123_456n, 777n)) } as unknown as RpcLike;
+  const { p } = mkPusher({ ...r, rpc } as never, {}, [payload(100n, { BTC: 100_000n })]);
+  await p.resync();
+  assert.equal(p.state.BTC!.lastPublish, 777n); assert.equal(p.state.BTC!.lastPrice, 123_456n);
+  // Hermes at 100 is older than the chain's 777: nothing is due
+  r.advance(10_000); const t = await p.tick(); assert.equal(t.started, 0);
+});
+test("the blockhash is read once and reused inside blockhashMs, and read again after it", async () => {
+  const r = fakeRpc();
+  const { p, metrics } = mkPusher(r, { cfg: { slots: 1, pollMs: 1, watchMs: 1, minGapMs: 0, blockhashMs: 5_000 } }, [payload(100n, { BTC: 101_000n }), payload(101n, { BTC: 102_000n }), payload(102n, { BTC: 103_000n })]);
+  p.state.BTC = st(100_000n, 1n, 0);
+  r.advance(10_000); await p.tick(); await Promise.all([...p.inflight]);
+  r.advance(1_000); await p.tick(); await Promise.all([...p.inflight]);
+  r.advance(6_000); await p.tick(); await Promise.all([...p.inflight]);
+  const bh = (metrics as { rpcCalls: Record<string, number> }[]).map((m) => m.rpcCalls.getLatestBlockhash ?? 0);
+  assert.deepEqual(bh, [1, 0, 1]);
 });
