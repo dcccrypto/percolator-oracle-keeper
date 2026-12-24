@@ -287,14 +287,14 @@ export class Liquidator {
   }
 
   /** the dead positions of these portfolios that can go now: those on our own markets, or else those on markets of users, never both in one item. Ours first, at most `most` of each class */
-  private split(r: Round, rows: readonly Check[], most: number, idle: Idle, legs: (c: Check) => Leg[]): { c: Check; own: boolean; legs: Leg[] }[] {
+  private split(r: Round, rows: readonly Check[], most: number, idle: Idle, legs: (c: Check, mine: (l: Leg) => boolean) => Leg[]): { c: Check; own: boolean; legs: Leg[] }[] {
     const out: { c: Check; own: boolean; legs: Leg[] }[] = [], ours = (l: Leg) => r.served.get(mkt(l))?.official === true;
-    for (const own of [true, false]) { let n = 0; for (const c of rows) { if (n >= most) break; const l = legs(c).filter((x) => ours(x) === own); if (!l.length || !idle(c, "cleanup", own)) continue; out.push({ c, own, legs: l }); n++; } } return out;
+    for (const own of [true, false]) { let n = 0; for (const c of rows) { if (n >= most) break; const l = legs(c, (x) => ours(x) === own); if (!l.length || !idle(c, "cleanup", own)) continue; out.push({ c, own, legs: l }); n++; } } return out;
   }
   /** traders' portfolios and pools alike: anybody may clear them, nobody loses (they are worth 0) */
   private wiped(r: Round, rows: readonly Check[], idle: Idle, item: Add, list: Item[], pays: (m: Iterable<string>) => boolean, names: (k: string) => string, refresh: (p: Pfl) => TransactionInstruction): void {
     const on = new Set([...r.served.keys()].filter((k) => { const m = r.markets.get(k); return !!m && m.status === STATUS.ACTIVE && ((m.oiLong === 0n && m.rawBasisLong > 0n) || (m.oiShort === 0n && m.rawBasisShort > 0n)); })); if (!on.size) return;
-    for (const { c, own, legs } of this.split(r, rows, WIPED_MAX, idle, (c) => deadLegs(c, r.markets).filter((l) => on.has(mkt(l))))) {
+    for (const { c, own, legs } of this.split(r, rows, WIPED_MAX, idle, (c, mine) => deadLegs(c, r.markets).filter((l) => mine(l) && on.has(mkt(l))))) {
       if (this.queued(list, c.p.key) || !pays(legs.map(mkt))) continue;
       item(list, c, "cleanup", own, [refresh(c.p), ...legs.map((l) => clearDeadLeg(this.o.pins.percolator, { market: l.market, portfolio: keyOf(c.p.key) }))], `CLEAR ${legs.map((l) => names(mkt(l))).join("/")} of ${short(c.p.key)}: that side is worth nothing any more`); this.stats.cleared++;
     }
@@ -302,10 +302,10 @@ export class Liquidator {
 
   private cleanup(r: Round, rows: readonly Check[], idle: Idle, room: (own: boolean) => boolean, item: Add, list: Item[], pays: (m: Iterable<string>) => boolean, names: (k: string) => string): void {
     const { pins } = this.o, waits = (l: Leg) => !isOpen(l) && l.rawBasis === 0n && r.markets.get(mkt(l))?.status === STATUS.RESOLVED; // a gain waits on a resolved market: it is paid by its share
-    const paid = new Map<Check, Leg[]>(), work = this.split(r, rows, 8, idle, (c) => { const p = c.p.legs.filter(waits); if (p.length) paid.set(c, p); return p.length ? p : deadLegs(c, r.markets); });
+    const work = this.split(r, rows, 8, idle, (c, mine) => { const p = c.p.legs.filter((l) => mine(l) && waits(l)); return p.length ? p : deadLegs(c, r.markets).filter(mine); });
     for (const { c, own, legs } of work) try {
       if (this.queued(list, c.p.key) || !pays(legs.map(mkt))) continue;
-      if (paid.has(c)) { item(list, c, "cleanup", own, legs.map((l) => claimResolved(pins.percolator, { market: l.market, portfolio: keyOf(c.p.key), place: l.index })), `CLAIM ${legs.length} place(s) of ${short(c.p.key)}`); this.stats.claimed++; continue; }
+      if (waits(legs[0])) { item(list, c, "cleanup", own, legs.map((l) => claimResolved(pins.percolator, { market: l.market, portfolio: keyOf(c.p.key), place: l.index })), `CLAIM ${legs.length} place(s) of ${short(c.p.key)}`); this.stats.claimed++; continue; }
       item(list, c, "cleanup", own, [refreshPortfolio(pins.percolator, { dex: pins.dex, portfolio: keyOf(c.p.key), markets: marketsOf(c.p).map((m) => m.market) }), ...legs.map((l) => clearDeadLeg(pins.percolator, { market: l.market, portfolio: keyOf(c.p.key) }))], `CLEAR ${legs.map((l) => names(mkt(l))).join("/")} of ${short(c.p.key)}`); this.stats.cleared++;
     } catch (e) { this.once(`error:${c.p.key}`, `WARNING ${c.p.key}: ${errText(e).slice(0, 200)}`); }
     for (const [k, v] of r.served) if (room(v.official)) {
