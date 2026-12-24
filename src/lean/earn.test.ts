@@ -729,6 +729,15 @@ test("earn: a claim that is refused at the send, after its simulation passed, pu
   } finally { Object.assign(txDefaults, was); }
 });
 
+test("earn: an owner whose claim was refused by itself is left out of the transactions of several in the same tick", async () => {
+  // the owner's junior ticket needs Materialize, so it goes alone and first; their second ticket is in the four that follow
+  const ch = new Chain(), t = ch.tranche({ extActive: 2n, owed: 600n, cash: 600n }), owner = key(); ch.patch(t.cfg, O.grpJRemSh, 1_000n); ch.patch(t.cfg, 576, 500n); ch.patch(t.cfg, O.grpJFill, 400n);
+  const j = ch.ticket(t, { claim: 500n, ticketNo: 1n, cls: 1, state: 0, owner }), second = ch.ticket(t, { claim: 30n, ticketNo: 2n, owner }), others = [11n, 9n].map((claim, i) => ch.ticket(t, { claim, ticketNo: BigInt(3 + i) }));
+  ch.token(getAssociatedTokenAddressSync(t.juniorMint, owner, true), owner, 0n, t.juniorMint); for (const x of [j, second]) ch.refuse.set(x.key.toBase58(), 1011);
+  const { k } = keeper(ch); await k.safeTick();
+  assert.deepEqual(others.map((x) => ch.bal(x.dest)), [11n, 9n]); assert.equal(ch.sims.length, 2, "one refused claim, then the others at once");
+});
+
 test("earn: settled tranches with nothing in them take nothing from the others, and are looked at again when that changes (council r6)", async () => {
   let now = 1e12; const ch = new Chain(), empty = Array.from({ length: 30 }, () => settled(ch, [5_000_000n], [], 0n)), h = settled(ch, Array(200).fill(5_000_000n), [], 1_000_000_000n);
   const { k } = keeper(ch, { now: () => now, minValue: undefined, minForAccount: undefined }); let ticks = 0;
@@ -737,7 +746,7 @@ test("earn: settled tranches with nothing in them take nothing from the others, 
   const lists = () => ch.calls.filter((x) => x === "getTokenAccountsByOwner").length;
   ch.calls = []; await k.safeTick(); now += 30_000; assert.deepEqual([lists(), k.stats.worthless, k.health().code], [0, 30, 0]);
   ch.patch(empty[7].t.cashTok, 64, 5_000_000n); await k.safeTick(); assert.equal(ch.bal(empty[7].tickets[0].dest), 5_000_000n, "money that comes later is paid at once");
-  now += 600_001; ch.calls = []; await k.safeTick(); assert.equal(lists(), 29, "looked at every ten minutes");
+  now += 600_001; ch.calls = []; await k.safeTick(); assert.deepEqual([lists(), k.stats.worthless], [29, 29], "looked at every ten minutes");
 });
 
 test("earn: sends one tranche does not need go to the next one in the same tick (council r6)", async () => {
@@ -746,12 +755,16 @@ test("earn: sends one tranche does not need go to the next one in the same tick 
   // the first tick: twelve sends, six tranches, each records its settle and pays once; the second: the five have nothing left to do
   const paid = () => h.tickets.filter((x) => ch.bal(x.dest) > 0n).length, first = paid(); assert.ok(first >= 4); now += 30_000; await k.safeTick();
   assert.equal(paid(), first + 48, "all twelve sends, four claims in each");
+  // the large one comes first: two sends (its settle, four claims), then five others with one claim each, then the five sends they left
+  const c2 = new Chain(), big = settled(c2, Array(60).fill(5_000_000n), [], 300_000_000n); for (let i = 0; i < 5; i++) { const t = c2.tranche({ extActive: 2n, owed: 5_000_000n, cash: 5_000_000n }); c2.ticket(t, { claim: 5_000_000n }); }
+  const j = keeper(c2); await j.k.safeTick();
+  assert.deepEqual([big.tickets.filter((x) => c2.bal(x.dest) > 0n).length, j.k.stats.claims, c2.sims.length, j.k.stats.failed], [24, 29, 12, 0]); assert.deepEqual(j.k.health(), { code: 0, reasons: [] });
 });
 
 test("earn: at most 40 token accounts in any 24 hours, not twice that around the end of a day (council r6)", async () => {
   const ch = new Chain(), H = 3_600_000, at: number[] = []; let now = 1e12; const { k } = keeper(ch, { now: () => now, minForAccount: undefined });
   const tick = async () => { const b = k.stats.atasCreated; await k.safeTick(); at.push(...Array(k.stats.atasCreated - b).fill(now)); now += 30_000; };
-  settled(ch, [2_000_000n], [], 2_000_000n, { ata: false }); await tick(); now += 23 * H;
+  settled(ch, Array(15).fill(2_000_000n), [], 30_000_000n, { ata: false }); for (let i = 0; i < 8; i++) await tick(); assert.equal(at.length, 15); now += 23 * H;
   for (let i = 0; i < 4; i++) settled(ch, Array(30).fill(2_000_000n), [], 60_000_000n, { ata: false }); (k as any).known = null;
   for (let i = 0; i < 240; i++) await tick();
   const most = () => Math.max(...at.map((a) => at.filter((x) => x >= a && x < a + 24 * H).length)); assert.ok(most() <= 40 && most() > 30, `${most()}`);
@@ -897,7 +910,7 @@ const relayCfg = () => loadLeanConfig({ cluster: "devnet", percolator: key().toB
   feedRelay: { program: key().toBase58(), markets: [{ name: "X", symbol: "X", cfg: key().toBase58(), market: key().toBase58() }] } }, { LEAN_ROLE: "relay" });
 
 test("earn: switched off (unset, 0, off) there is no job: no connection and no manifest access, no reads", () => {
-  for (const v of [undefined, "", "0", "off", "false", "no", "FALSE", "2", "maybe", "$LEAN_EARN"]) assert.equal(earnFromEnv({ env: { LEAN_EARN: v }, stack: untouchable(), conn: untouchable() as any, payer, live: true }), null);
+  for (const v of [undefined, "", "0", "off", "false", "no", "FALSE", "2", "10", "none", "only", "maybe", "$LEAN_EARN"]) assert.equal(earnFromEnv({ env: { LEAN_EARN: v }, stack: untouchable(), conn: untouchable() as any, payer, live: true }), null);
   const ch = new Chain();
   const lk = new LeanKeeper({ cfg: relayCfg(), conn: ch.conn, payer, live: false, env: {}, stack, log: () => {} });
   assert.equal(lk.earn, null);

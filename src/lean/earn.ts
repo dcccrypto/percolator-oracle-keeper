@@ -327,9 +327,8 @@ export class EarnKeeper {
     // a claim that was refused by itself: whatever the reason, the owner's other tickets are not tried again in this tick
     const out = new Set<string>(), isOut = (x: typeof plan[number]) => out.has(x.t.owner.toBase58());
     pay: for (const p of [...plan.filter(ready), ...plan.filter((x) => !ready(x))]) {
-      if (done.has(p.id) || isOut(p)) continue;
       for (let g = groups.get(p.id) ?? []; ;) {
-        g = g.filter((x) => payable(x) && !isOut(x)); if (!g.length) break; // the same owner lost the account with another ticket in this tick
+        g = g.filter((x) => payable(x) && !isOut(x) && !done.has(x.id)); if (!g.length) break; // the same owner lost the account or was refused with another ticket in this tick
         const to = g.map((x) => payable(x)!);
         const r = await this.send(`claim ${g.length} tickets: ${g.map((x) => x.id).join(" ")} (tranche ${cfg.toBase58()})`, g.map((x, i) => pay(x, to[i])));
         if (r.state === "capped") break pay;
@@ -340,7 +339,7 @@ export class EarnKeeper {
         if (lost(r.err)) { behind(x.t.owner); have.delete(to[n].toBase58()); blocked.add(to[n].toBase58()); } else { done.add(x.id); failed(x.id, r.err); }
         g = g.filter((y) => y !== x);
       }
-      if (done.has(p.id)) continue;
+      if (done.has(p.id) || isOut(p)) continue;
       let r: Sent = { state: "capped" }, over = false, gone = false;
       // twice: an owner can give the account away after it was read. Then the claim is refused, and goes into a new account at once.
       for (let again = 0; again < 2; again++) {
@@ -419,7 +418,7 @@ export class EarnKeeper {
         return this.share.sends <= 0 || this.share.sims <= 0; // it could do more
       };
       const more: typeof open = [], some = () => this.sendsLeft > 0 && this.simsLeft > 0;
-      for (const [i, x] of open.entries()) if (some() && await serve(x, Math.max(2, Math.floor(this.sendsLeft / (open.length - i))))) more.push(x);
+      for (const x of open) if (some() && await serve(x, Math.max(2, Math.floor(max / open.length)))) more.push(x);
       // what the others did not need: to those that could do more, one more turn each, on what is there now
       for (const [i, x] of more.entries()) if (some()) {
         try {
