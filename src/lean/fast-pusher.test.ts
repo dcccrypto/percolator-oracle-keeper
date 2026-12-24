@@ -338,13 +338,31 @@ test("budget guard: a round with a MOVED feed may start after minMoveRoundGapMs 
   r.advance(4_000); const b = await p.tick(); assert.equal(b.started, 1); assert.equal(b.due[0]!.reason, "move"); await Promise.all([...p.inflight]); // 4 s after the last start: a move goes
 });
 
-test("budget guard: maxRoundsPerHour stops round starts, whatever moved, and frees them as the hour passes", async () => {
+test("budget guard: after maxMoveRoundsPerHour a moved feed waits for its own timer (the price never freezes); the hour frees the cap again", async () => {
   const r = fakeRpc();
-  const ps = Array.from({ length: 6 }, (_, i) => payload(BigInt(100 + i), { BTC: BigInt(100_000 + (i + 1) * 5_000), SOL: 100_000n, ETH: 100_000n }));
-  const { p } = mkPusher(r, { cfg: { slots: 3, pollMs: 1, watchMs: 1, minGapMs: 0, moveBps: 10, maxRoundsPerHour: 2 } }, ps);
+  const ps = Array.from({ length: 8 }, (_, i) => payload(BigInt(100 + i), { BTC: BigInt(100_000 + (i + 1) * 5_000), SOL: 100_000n, ETH: 100_000n }));
+  const { p } = mkPusher(r, { cfg: { slots: 3, pollMs: 1, watchMs: 1, minGapMs: 0, moveBps: 10, maxGapMs: 5_000, maxMoveRoundsPerHour: 2 } }, ps);
   p.state.BTC = st(100_000n, 1n, 0); p.state.SOL = st(100_000n, 1n, 9_999_999); p.state.ETH = st(100_000n, 1n, 9_999_999);
   r.advance(10_000);
   const run = async (adv: number) => { r.advance(adv); const t = await p.tick(); await Promise.all([...p.inflight]); return t.started; };
-  assert.equal(await run(0), 1); assert.equal(await run(1_000), 1); assert.equal(await run(1_000), 0); assert.equal(await run(1_000), 0);
-  assert.equal(await run(3_600_000), 1);
+  assert.equal(await run(0), 1); assert.equal(await run(1_000), 1); // the two move rounds of the hour
+  assert.equal(await run(1_000), 0); assert.equal(await run(1_000), 0); // BTC moved again but is 1-2 s old: waits
+  assert.equal(await run(4_000), 1); // 5 s after its last post the timer lets it go
+});
+
+test("a tick that was waiting for Hermes when stop() came starts no round", async () => {
+  const r = fakeRpc();
+  const { p } = mkPusher(r, { cfg: { slots: 2, pollMs: 1, watchMs: 1 }, hermesFetch: async () => { p.stop(); return payload(100n, { BTC: 150_000n }); } } as never);
+  p.state.BTC = st(100_000n, 1n, 0); r.advance(10_000);
+  const t = await p.tick(); assert.equal(t.started, 0); assert.equal(r.sent.length, 0);
+});
+
+test("pipelined: a stop does not make the failed (abandoned) pipelined attempt repeat step by step", async () => {
+  const r = fakeRpc();
+  const rpc = { ...(r.rpc as object), getSignatureStatuses: async (sigs: string[]) => ({ context: { slot: 1 }, value: sigs.map(() => null) }) } as unknown as RpcLike;
+  const { p, metrics } = mkPusher({ ...r, rpc } as never, { sleep: async (ms) => { r.advance(ms); await new Promise((res) => setTimeout(res, 2)); }, cfg: { slots: 3, pollMs: 50, watchMs: 1, pipeline: true, confirmTimeoutMs: 20_000 } }, [payload(100n, { BTC: 100_000n })]);
+  r.advance(10_000); await p.tick(); await new Promise((res) => setTimeout(res, 30)); p.stop(); await Promise.all([...p.inflight]);
+  const sentAtStop = r.sent.length; await new Promise((res) => setTimeout(res, 30));
+  const m = metrics[0] as { ok: boolean; error?: string; retried?: string };
+  assert.equal(m.ok, false); assert.equal(m.retried, undefined); assert.equal(p.counts.pipeRetries, 0); assert.equal(r.sent.length, sentAtStop);
 });

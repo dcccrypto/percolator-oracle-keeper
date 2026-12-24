@@ -1,7 +1,7 @@
 /**
  * lean-fast-pusher.ts — the latency-first Pyth pusher (see src/lean/fast-pusher.ts). Same feed accounts, same programs, same devnet-only guard as lean-pyth-pusher.ts.
  *   env: LEAN_STACK_MANIFEST (.pythFeeds, .genesisHash), LEAN_KEYPAIR, LEAN_RPC_URL (+ LEAN_RPC_FALLBACKS), PUSH_FEEDS (BTC,SOL,ETH),
- *        FASTPUSH_SHARD (0: the shard the relay reads), FASTPUSH_MOVE_BPS (3), FASTPUSH_MAX_GAP_MS (5000), FASTPUSH_MIN_GAP_MS (1000), FASTPUSH_MIN_ROUND_GAP_MS (0 = off; budget guard: a round never starts sooner than this after the last), FASTPUSH_MIN_MOVE_ROUND_GAP_MS (0 = same; the spacing for a round that carries a moved feed), FASTPUSH_MAX_ROUNDS_PER_HOUR (0 = off), FASTPUSH_WATCH_MS (500),
+ *        FASTPUSH_SHARD (0: the shard the relay reads), FASTPUSH_MOVE_BPS (3), FASTPUSH_MAX_GAP_MS (5000), FASTPUSH_MIN_GAP_MS (1000), FASTPUSH_MIN_ROUND_GAP_MS (0 = off; budget guard: a round never starts sooner than this after the last), FASTPUSH_MIN_MOVE_ROUND_GAP_MS (0 = same; the spacing for a round that carries a moved feed), FASTPUSH_MAX_MOVE_ROUNDS_PER_HOUR (0 = off; beyond it only timers post), FASTPUSH_WATCH_MS (500),
  *        FASTPUSH_SLOTS (3), FASTPUSH_POLL_MS (200), FASTPUSH_CU_PRICE (0), FASTPUSH_HOP_PROCESSED (0), FASTPUSH_PIPELINE (0), FASTPUSH_WITH_FRAC (0.5), FASTPUSH_METRICS_FILE (jsonl, one line per round), FASTPUSH_MAX_FAILS (10 rounds in a row: exit code 3), PUSH_HEALTH_FILE,
  *        HERMES_URL, HERMES_KEYCHAIN_SERVICE | HERMES_KEY_FILE | HERMES_API_KEY (as lean-pyth-pusher.ts)
  *   Starts only with --live (or LEAN_LIVE=1) and the shared dry-run switch off, like every other signer here.
@@ -29,10 +29,10 @@ async function main() {
   // a parse error of a key file must never quote the file: say only which file kind it was
   let payer: Keypair; try { payer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(need("LEAN_KEYPAIR"), "utf8")))); } catch { throw new Error("LEAN_KEYPAIR is not a readable keypair file (json array of 64 bytes)"); }
   const url = need("LEAN_RPC_URL");
-  if (!m.genesisHash) throw new Error("refusing to run: the stack manifest has no genesisHash");
-  if (m.genesisHash === MAINNET_GENESIS) throw new Error("refusing to run on mainnet");
+  if (!m.genesisHash) { console.error("refusing to run: the stack manifest has no genesisHash"); process.exit(2); }
+  if (m.genesisHash === MAINNET_GENESIS) { console.error("refusing to run on mainnet"); process.exit(2); };
   const conn = new Connection(url, "confirmed");
-  if ((await conn.getGenesisHash()) !== m.genesisHash) throw new Error("refusing to run: the RPC endpoint does not report the stack's genesis");
+  if ((await conn.getGenesisHash()) !== m.genesisHash) { console.error("refusing to run: the RPC endpoint does not report the stack's genesis"); process.exit(2); }
   const shard = num("FASTPUSH_SHARD", 0);
   const names = (env.PUSH_FEEDS ?? "BTC,SOL,ETH").split(",").map((s) => s.trim()).filter(Boolean);
   const feeds: FastFeed[] = names.map((n) => { const f = m.pythFeeds?.[n]; if (!f) throw new Error(`manifest has no pythFeeds.${n}`); const pda = derivePythPriceFeedAccount(shard, f.feedId).toBase58(); if (shard === (f.shard ?? 0) && f.pda && f.pda !== pda) throw new Error(`manifest pythFeeds.${n}.pda ${f.pda} is not the shard-${shard} push-oracle account ${pda}`); return { name: n, feedId: f.feedId, pda }; });
@@ -42,7 +42,7 @@ async function main() {
   literalKey = hermesKey ?? "";
   if (env.HERMES_URL && !/^https:\/\//.test(env.HERMES_URL)) throw new Error("HERMES_URL must be https");
   const cfg: Partial<FastConfig> = {
-    moveBps: num("FASTPUSH_MOVE_BPS", 3), maxGapMs: num("FASTPUSH_MAX_GAP_MS", 5_000), minGapMs: num("FASTPUSH_MIN_GAP_MS", 1_000), minRoundGapMs: num("FASTPUSH_MIN_ROUND_GAP_MS", 0), minMoveRoundGapMs: num("FASTPUSH_MIN_MOVE_ROUND_GAP_MS", 0), maxRoundsPerHour: num("FASTPUSH_MAX_ROUNDS_PER_HOUR", 0), rpcTimeoutMs: num("FASTPUSH_RPC_TIMEOUT_MS", 8_000, 1_000), watchMs: num("FASTPUSH_WATCH_MS", 500, 50),
+    moveBps: num("FASTPUSH_MOVE_BPS", 3), maxGapMs: num("FASTPUSH_MAX_GAP_MS", 5_000), minGapMs: num("FASTPUSH_MIN_GAP_MS", 1_000), minRoundGapMs: num("FASTPUSH_MIN_ROUND_GAP_MS", 0), minMoveRoundGapMs: num("FASTPUSH_MIN_MOVE_ROUND_GAP_MS", 0), maxMoveRoundsPerHour: num("FASTPUSH_MAX_MOVE_ROUNDS_PER_HOUR", 0), rpcTimeoutMs: num("FASTPUSH_RPC_TIMEOUT_MS", 8_000, 1_000), watchMs: num("FASTPUSH_WATCH_MS", 500, 50),
     slots: num("FASTPUSH_SLOTS", 3, 1), pollMs: num("FASTPUSH_POLL_MS", 200, 20), cuPriceMicro: num("FASTPUSH_CU_PRICE", 0), hopProcessed: env.FASTPUSH_HOP_PROCESSED === "1", pipeline: env.FASTPUSH_PIPELINE === "1", withFrac: num("FASTPUSH_WITH_FRAC", 0.5),
   };
   const mf = env.FASTPUSH_METRICS_FILE?.trim(), hf = env.PUSH_HEALTH_FILE?.trim();
@@ -62,7 +62,7 @@ async function main() {
       log(`${r.ok ? "posted" : "FAILED"} ${r.feeds.map((f) => `${f.name}(${f.reason}${f.bps ? " " + f.bps + "bps" : ""})`).join(",")} slot ${r.slot} in ${r.doneMs - r.decidedMs} ms, ${r.txs.length} tx${r.error ? ", " + r.error : ""}`);
     } });
   log(`fast pusher: payer ${payer.publicKey.toBase58()}, shard ${shard}, feeds ${names.join(",")}, ${JSON.stringify(cfg)}`);
-  for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { log(`${s}: stopping`); p.stop(); });
+  for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { log(`${s}: stopping`); p.stop(); setTimeout(() => { log("stop took too long: exiting"); process.exit(process.exitCode ?? 0); }, 15_000).unref(); }); // launchd kills at 20 s
   const writeHealth = () => { if (hf) { try { fs.writeFileSync(hf + ".tmp", JSON.stringify({ ...stats, ...(stats.consecutiveFails ? {} : { ageSec: Object.fromEntries(Object.entries(p.state).filter(([, v]) => v.lastPublish > 0n).map(([k, v]) => [k, Math.max(0, Math.round(Date.now() / 1000 - Number(v.lastPublish)))])) }), at: new Date().toISOString(), everyMs: cfg.maxGapMs, fast: { ...p.counts, calls }, state: Object.fromEntries(Object.entries(p.state).map(([k, v]) => [k, { lastPublish: Number(v.lastPublish), lastPostMs: v.lastPostMs }])) })); fs.renameSync(hf + ".tmp", hf); } catch { /* best effort */ } } };
   const hb = setInterval(writeHealth, 5_000);
   await p.run();

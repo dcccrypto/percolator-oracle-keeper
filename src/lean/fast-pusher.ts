@@ -30,8 +30,8 @@ export interface FastConfig {
   minRoundGapMs: number;
   /** the same guard for a round that carries a feed that MOVED (moveBps from the chain): a jump should not wait for the timer spacing (ms; 0 = use minRoundGapMs) */
   minMoveRoundGapMs: number;
-  /** hard cap on round starts in any 60 minutes (0 = off): the budget whatever the market does */
-  maxRoundsPerHour: number;
+  /** cap on rounds that carry a MOVED feed in any 60 minutes (0 = off). Beyond it only timers post, so the budget holds whatever the market does and the price never freezes. */
+  maxMoveRoundsPerHour: number;
   /** an RPC call that has not answered after this long fails (ms): a hung socket must not keep a round and its slot busy for ever */
   rpcTimeoutMs: number;
   /** at a stop: wait this long for rounds in flight (ms) */
@@ -64,7 +64,7 @@ export interface FastConfig {
    */
   pipeline: boolean;
 }
-export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, minRoundGapMs: 0, minMoveRoundGapMs: 0, maxRoundsPerHour: 0, rpcTimeoutMs: 8_000, stopWaitMs: 4_000, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 2_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 10_000, cuPriceMicro: 0, hopProcessed: false, pipeline: false, withFrac: 0.5 };
+export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, minRoundGapMs: 0, minMoveRoundGapMs: 0, maxMoveRoundsPerHour: 0, rpcTimeoutMs: 8_000, stopWaitMs: 4_000, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 2_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 10_000, cuPriceMicro: 0, hopProcessed: false, pipeline: false, withFrac: 0.5 };
 
 export const MAX_TX = 1232;
 /** headroom for the signature of a second signer we never use and for rounding */
@@ -307,7 +307,7 @@ export class FastPusher {
     for (const p of picked) { const fs = this.state[p.name]!; fs.inflight = true; fs.lastPostMs = decidedMs; } // the timer counts from the START of a round: the cadence stays maxGapMs when a round is shorter than that
     const QUARANTINE_MS = 70_000; // a blockhash lives 150 slots = 36 s at 0.238 s a slot (60 s at 0.4 s) and may be 10 s old when used; after that a late copy of an abandoned transaction can no longer land
     const touched = new Set<number>([slot]); const toks: Attempt[] = [];
-    const newTok = (): Attempt => { const t: Attempt = { cancelled: false }; toks.push(t); this.liveAttempts.add(t); return t; };
+    const newTok = (): Attempt => { const t: Attempt = { cancelled: this.stopped }; toks.push(t); this.liveAttempts.add(t); return t; };
     this.slotBusy[slot] = true;
     try {
       if (!picked.length) throw new Error("no feed of the payload is due");
@@ -357,6 +357,7 @@ export class FastPusher {
         catch (e) {
           // the pipelined copies may still land late: stop waiting for them, keep their slot out of use until their blockhash is dead, and repeat the round step by step on ANOTHER slot
           tok1.cancelled = true; this.quarantineUntil[slot] = this.now() + QUARANTINE_MS;
+          if (this.stopped) throw e; // a stop abandoned the pipelined attempt: no repeat after it
           m.retried = this.mk(e).slice(0, 120); this.counts.pipeRetries++; this.bh = null;
           const alt = this.pickSlot([slot]);
           if (alt < 0) throw new Error(`pipelined round failed (${m.retried}) and no other scratch slot is free for the repeat`);
@@ -394,15 +395,21 @@ export class FastPusher {
     const payload = this.o.hermesFetch ? await this.o.hermesFetch(ids) : await this.fetchHermes(ids);
     const view: Record<string, HermesView> = {};
     for (const f of this.o.feeds) { const u = payload.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "").toLowerCase()); if (u) view[f.name] = { price: u.price, publish: u.publishTime }; }
-    const due = dueFeeds(this.o.feeds.map((f) => f.name), view, this.state, this.now(), { ...this.cfg, withFrac: this.cfg.withFrac });
+    if (this.stopped) return { started: 0, due: [] }; // a tick that was waiting for Hermes when the stop came must not start a round
+    let due = dueFeeds(this.o.feeds.map((f) => f.name), view, this.state, this.now(), { ...this.cfg, withFrac: this.cfg.withFrac });
     if (!due.length) return { started: 0, due };
     // budget guards: the feeds stay due, the next tick asks again with a fresher payload
-    const gap = due.some((d) => d.reason === "move") && this.cfg.minMoveRoundGapMs > 0 ? this.cfg.minMoveRoundGapMs : this.cfg.minRoundGapMs;
+    if (this.cfg.maxMoveRoundsPerHour > 0) {
+      // in a fast market the move rounds of the hour are used up: from then on only the timer keeps the price fresh (a moved feed waits for its own timer), never a frozen price
+      const t = this.now(); this.roundStarts = this.roundStarts.filter((x) => t - x < 3_600_000);
+      if (this.roundStarts.length >= this.cfg.maxMoveRoundsPerHour) { due = due.filter((d) => d.reason !== "move" || d.ageMs >= this.cfg.maxGapMs); if (!due.length) return { started: 0, due }; }
+    }
+    const moveRound = due.some((d) => d.reason === "move");
+    const gap = moveRound && this.cfg.minMoveRoundGapMs > 0 ? this.cfg.minMoveRoundGapMs : this.cfg.minRoundGapMs;
     if (gap > 0 && this.now() - this.lastRoundStart < gap) return { started: 0, due };
-    if (this.cfg.maxRoundsPerHour > 0) { const t = this.now(); this.roundStarts = this.roundStarts.filter((x) => t - x < 3_600_000); if (this.roundStarts.length >= this.cfg.maxRoundsPerHour) return { started: 0, due }; }
     const slot = this.pickSlot();
-    if (slot < 0) return { started: 0, due };
-    this.lastRoundStart = this.now(); this.roundStarts.push(this.lastRoundStart); // every scratch busy: the next tick asks again with a fresher payload
+    if (slot < 0) return { started: 0, due }; // every scratch busy: the next tick asks again with a fresher payload
+    this.lastRoundStart = this.now(); if (moveRound) this.roundStarts.push(this.lastRoundStart);
     const p = this.round(slot, due, payload);
     this.inflight.add(p); void p.finally(() => this.inflight.delete(p));
     return { started: 1, due };
