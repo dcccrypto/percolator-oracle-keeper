@@ -402,7 +402,8 @@ export class FastPusher {
     if (this.cfg.maxMoveRoundsPerHour > 0) {
       // in a fast market the move rounds of the hour are used up: from then on only the timer keeps the price fresh (a moved feed waits for its own timer), never a frozen price
       const t = this.now(); this.roundStarts = this.roundStarts.filter((x) => t - x < 3_600_000);
-      if (this.roundStarts.length >= this.cfg.maxMoveRoundsPerHour) { due = due.filter((d) => d.reason !== "move" || d.ageMs >= this.cfg.maxGapMs); if (!due.length) return { started: 0, due }; }
+      // a moved feed that reached its timer is a timer feed now: timer spacing, not counted
+      if (this.roundStarts.length >= this.cfg.maxMoveRoundsPerHour) { due = due.filter((d) => d.reason !== "move" || d.ageMs >= this.cfg.maxGapMs).map((d) => (d.reason === "move" ? { ...d, reason: "timer" as const } : d)); if (!due.length) return { started: 0, due }; }
     }
     const moveRound = due.some((d) => d.reason === "move");
     const gap = moveRound && this.cfg.minMoveRoundGapMs > 0 ? this.cfg.minMoveRoundGapMs : this.cfg.minRoundGapMs;

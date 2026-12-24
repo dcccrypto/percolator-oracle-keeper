@@ -347,7 +347,8 @@ test("budget guard: after maxMoveRoundsPerHour a moved feed waits for its own ti
   const run = async (adv: number) => { r.advance(adv); const t = await p.tick(); await Promise.all([...p.inflight]); return t.started; };
   assert.equal(await run(0), 1); assert.equal(await run(1_000), 1); // the two move rounds of the hour
   assert.equal(await run(1_000), 0); assert.equal(await run(1_000), 0); // BTC moved again but is 1-2 s old: waits
-  assert.equal(await run(4_000), 1); // 5 s after its last post the timer lets it go
+  r.advance(4_000); const last = await p.tick(); assert.equal(last.started, 1); assert.equal(last.due[0]!.reason, "timer"); // 5 s after its last post the timer lets it go, as a timer round
+  await Promise.all([...p.inflight]);
 });
 
 test("a tick that was waiting for Hermes when stop() came starts no round", async () => {
