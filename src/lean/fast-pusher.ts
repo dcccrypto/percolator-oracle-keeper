@@ -28,6 +28,10 @@ export interface FastConfig {
   minGapMs: number;
   /** budget guard: never START a round (any feed) sooner than this after the last one (ms; 0 = off). Caps requests and SOL a day whatever the market does. */
   minRoundGapMs: number;
+  /** the same guard for a round that carries a feed that MOVED (moveBps from the chain): a jump should not wait for the timer spacing (ms; 0 = use minRoundGapMs) */
+  minMoveRoundGapMs: number;
+  /** hard cap on round starts in any 60 minutes (0 = off): the budget whatever the market does */
+  maxRoundsPerHour: number;
   /** an RPC call that has not answered after this long fails (ms): a hung socket must not keep a round and its slot busy for ever */
   rpcTimeoutMs: number;
   /** at a stop: wait this long for rounds in flight (ms) */
@@ -60,7 +64,7 @@ export interface FastConfig {
    */
   pipeline: boolean;
 }
-export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, minRoundGapMs: 0, rpcTimeoutMs: 8_000, stopWaitMs: 4_000, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 2_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 10_000, cuPriceMicro: 0, hopProcessed: false, pipeline: false, withFrac: 0.5 };
+export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, minRoundGapMs: 0, minMoveRoundGapMs: 0, maxRoundsPerHour: 0, rpcTimeoutMs: 8_000, stopWaitMs: 4_000, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 2_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 10_000, cuPriceMicro: 0, hopProcessed: false, pipeline: false, withFrac: 0.5 };
 
 export const MAX_TX = 1232;
 /** headroom for the signature of a second signer we never use and for rounding */
@@ -200,6 +204,7 @@ export class FastPusher {
   private readonly shard: number;
   private lastResync = 0;
   private lastRoundStart = -Infinity;
+  private roundStarts: number[] = [];
   /** every attempt that may still be waiting: stop() cancels them all */
   private readonly liveAttempts = new Set<Attempt>();
   private calls: Record<string, number> = {};
@@ -391,10 +396,13 @@ export class FastPusher {
     for (const f of this.o.feeds) { const u = payload.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "").toLowerCase()); if (u) view[f.name] = { price: u.price, publish: u.publishTime }; }
     const due = dueFeeds(this.o.feeds.map((f) => f.name), view, this.state, this.now(), { ...this.cfg, withFrac: this.cfg.withFrac });
     if (!due.length) return { started: 0, due };
-    if (this.cfg.minRoundGapMs > 0 && this.now() - this.lastRoundStart < this.cfg.minRoundGapMs) return { started: 0, due }; // budget guard: the feeds stay due, the next tick asks again with a fresher payload
+    // budget guards: the feeds stay due, the next tick asks again with a fresher payload
+    const gap = due.some((d) => d.reason === "move") && this.cfg.minMoveRoundGapMs > 0 ? this.cfg.minMoveRoundGapMs : this.cfg.minRoundGapMs;
+    if (gap > 0 && this.now() - this.lastRoundStart < gap) return { started: 0, due };
+    if (this.cfg.maxRoundsPerHour > 0) { const t = this.now(); this.roundStarts = this.roundStarts.filter((x) => t - x < 3_600_000); if (this.roundStarts.length >= this.cfg.maxRoundsPerHour) return { started: 0, due }; }
     const slot = this.pickSlot();
     if (slot < 0) return { started: 0, due };
-    this.lastRoundStart = this.now(); // every scratch busy: the next tick asks again with a fresher payload
+    this.lastRoundStart = this.now(); this.roundStarts.push(this.lastRoundStart); // every scratch busy: the next tick asks again with a fresher payload
     const p = this.round(slot, due, payload);
     this.inflight.add(p); void p.finally(() => this.inflight.delete(p));
     return { started: 1, due };

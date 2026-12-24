@@ -327,3 +327,24 @@ test("an RPC call that never answers fails the round after rpcTimeoutMs and free
   assert.equal(m.ok, false); assert.match(m.error ?? "", /no answer in 30 ms/);
   assert.equal(p.state.BTC!.inflight, false); assert.equal((p as unknown as { slotBusy: boolean[] }).slotBusy[0], false);
 });
+
+test("budget guard: a round with a MOVED feed may start after minMoveRoundGapMs (shorter than minRoundGapMs)", async () => {
+  const r = fakeRpc();
+  const { p } = mkPusher(r, { cfg: { slots: 3, pollMs: 1, watchMs: 1, minGapMs: 0, moveBps: 10, minRoundGapMs: 12_000, minMoveRoundGapMs: 3_000 } }, [payload(100n, { BTC: 100_000n, SOL: 100_000n, ETH: 100_000n }), payload(101n, { BTC: 102_000n, SOL: 100_000n, ETH: 100_000n }), payload(102n, { BTC: 102_000n, SOL: 100_000n, ETH: 100_000n })]);
+  p.state.BTC = st(100_000n, 1n, 9_999_999); p.state.SOL = st(100_000n, 1n, 9_999_999); p.state.ETH = st(100_000n, 1n, 0); // BTC and SOL: not due (posted "in the future")
+  r.advance(10_000);
+  const a = await p.tick(); assert.equal(a.started, 1); assert.equal(a.due[0]!.reason, "timer"); await Promise.all([...p.inflight]);
+  p.state.BTC!.lastPostMs = 0; // BTC could be posted again now: Hermes shows it 200 bps away
+  r.advance(4_000); const b = await p.tick(); assert.equal(b.started, 1); assert.equal(b.due[0]!.reason, "move"); await Promise.all([...p.inflight]); // 4 s after the last start: a move goes
+});
+
+test("budget guard: maxRoundsPerHour stops round starts, whatever moved, and frees them as the hour passes", async () => {
+  const r = fakeRpc();
+  const ps = Array.from({ length: 6 }, (_, i) => payload(BigInt(100 + i), { BTC: BigInt(100_000 + (i + 1) * 5_000), SOL: 100_000n, ETH: 100_000n }));
+  const { p } = mkPusher(r, { cfg: { slots: 3, pollMs: 1, watchMs: 1, minGapMs: 0, moveBps: 10, maxRoundsPerHour: 2 } }, ps);
+  p.state.BTC = st(100_000n, 1n, 0); p.state.SOL = st(100_000n, 1n, 9_999_999); p.state.ETH = st(100_000n, 1n, 9_999_999);
+  r.advance(10_000);
+  const run = async (adv: number) => { r.advance(adv); const t = await p.tick(); await Promise.all([...p.inflight]); return t.started; };
+  assert.equal(await run(0), 1); assert.equal(await run(1_000), 1); assert.equal(await run(1_000), 0); assert.equal(await run(1_000), 0);
+  assert.equal(await run(3_600_000), 1);
+});
