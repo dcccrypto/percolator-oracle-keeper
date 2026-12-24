@@ -1,5 +1,5 @@
 /**
- * rewrite/e2e/stack.ts — what the two runs against a deployed local stack share (stack-run.ts: the duties, stack-rates.ts: the requests): prices as a pusher posts them, traders, and the keeper as it is
+ * rewrite/e2e/stack.ts — what the runs against a deployed local stack share (stack-run.ts: the duties, stack-rates.ts: the requests, stack-pause.ts: two paused markets while a BTC trader goes under): prices as a pusher posts them, traders, and the keeper as it is
  * installed (scripts/lean-rewrite.sh, its own process). Local only: test keys of that stack, a surfpool on 127.0.0.1.
  *
  *   STACK_RPC=http://127.0.0.1:PORT        the local node (prices, traders, the judge)      KEEPER_RPC   what the keeper is given, default STACK_RPC (a copy of the gateway, to run it on a small budget)
@@ -62,11 +62,12 @@ export const shape = (p: Pfl) => p.legs.map((l) => `${l.market.toBase58().slice(
 export class Service {
   readonly svc: string; readonly env: NodeJS.ProcessEnv; proc: ChildProcess | null = null;
   private constructor(name: string, e: NodeJS.ProcessEnv) { this.svc = path.join(DIR, name); this.env = { ...process.env, SVC_DIR: this.svc, LEAN_STACK_MANIFEST: MANIFEST, LEAN_RPC_URL: KEEPER_RPC, LEAN_CLUSTER: "local", ...e }; }
-  /** `takers` portfolios with `usd` each */
-  static async make(name: string, takers: number, usd = 5_000): Promise<{ s: Service; takers: PublicKey[] }> {
-    const key = Keypair.generate(), file = path.join(DIR, `${name}-key.json`), list = path.join(DIR, `${name}-takeover-portfolios.txt`); fs.writeFileSync(file, JSON.stringify([...key.secretKey]), { mode: 0o600 }); await send([SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: key.publicKey, lamports: 2e9 }), ...mintTo(key.publicKey, BigInt(takers * usd) * U + U)]);
-    const s = new Service(name, { LEAN_KEYPAIR: file, ...(takers ? { LIQ_PORTFOLIO_FILE: list } : {}) }); if (!takers) return { s, takers: [] };
-    const made = spawnSync("node", ["--import", "tsx/esm", "scripts/lean-rewrite-portfolio.ts", `--usd=${usd}`, `--count=${takers}`, "--live"], { env: { ...s.env, LEAN_RPC_URL: RPC }, encoding: "utf8" }); assert.equal(made.status, 0, made.stderr); fs.writeFileSync(list, `# takeover portfolios\n${made.stdout}`); return { s, takers: made.stdout.trim().split("\n").map((k) => new PublicKey(k)) };
+  /** `takers` portfolios for the manifest's markets and `users` for launched ones, `usd` in each */
+  static async make(name: string, takers: number, usd = 5_000, users = 0): Promise<{ s: Service; takers: PublicKey[]; users: PublicKey[] }> {
+    const key = Keypair.generate(), file = path.join(DIR, `${name}-key.json`), list = path.join(DIR, `${name}-takeover-portfolios.txt`); fs.writeFileSync(file, JSON.stringify([...key.secretKey]), { mode: 0o600 }); await send([SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: key.publicKey, lamports: 2e9 }), ...mintTo(key.publicKey, BigInt((takers + users) * usd) * U + U)]);
+    const s = new Service(name, { LEAN_KEYPAIR: file, ...(takers + users ? { LIQ_PORTFOLIO_FILE: list } : {}) }); if (!takers && !users) return { s, takers: [], users: [] };
+    const open = (n: number, ...more: string[]): string => { if (!n) return ""; const made = spawnSync("node", ["--import", "tsx/esm", "scripts/lean-rewrite-portfolio.ts", `--usd=${usd}`, `--count=${n}`, "--live", ...more], { env: { ...s.env, LEAN_RPC_URL: RPC }, encoding: "utf8" }); assert.equal(made.status, 0, made.stderr); return made.stdout; }, keys = (t: string) => t.trim().split("\n").filter(Boolean).map((l) => new PublicKey(l.split(" ")[0]));
+    const a = open(takers), b = open(users, "--user"); fs.writeFileSync(list, `# takeover portfolios\n${a}${b}`); return { s, takers: keys(a), users: keys(b) };
   }
   start() { this.proc = spawn("bash", ["scripts/lean-rewrite.sh"], { env: this.env, stdio: "inherit" }); }
   again() { return spawnSync("bash", ["scripts/lean-rewrite.sh"], { env: this.env, encoding: "utf8" }); }

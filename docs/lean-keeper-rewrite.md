@@ -14,8 +14,8 @@ One process does everything. It needs no market list: launched markets are found
 | Liquidation (Op 12) | Only when the trader owes more than he has free; the program refuses anybody else (116). |
 | Dead positions (Op 13), resolve (Op 16), claims (Op 17) | When the budget has room. A market is resolved only when its pool covers every gain; otherwise a person decides (alarm). |
 | Wiped-out side | A side with units but no contracts (after a takeover or a liquidation): the program refuses every new position on it. Everybody on it, the pool too, is refreshed and cleared (Op 10 + 13) in the next round, whatever the budget says. |
-| Paused market (guardian, FeedRelay `SetHalt`) | Seen within 10 s (user markets 60 s). No crank, no takeover and no liquidation there; everything else goes on. The end is seen within 5 s. |
-| Wind-down (Op 14) | Never for a market we serve. A dead market that nobody serves, whose old price blocks the closing of a broke trader, is wound down in the same transaction. |
+| Paused market (guardian, FeedRelay `SetHalt`) | Seen within 10 s, however many markets were launched (user markets 60 s). No crank, no takeover and no liquidation there; everything else goes on. The end is seen within 5 s. |
+| Wind-down (Op 14) | Never for a market of the manifest. When the old price of a user's market (served or not) blocks the closing of a trader who is broke on one of ours, it is wound down in the same transaction; anybody else could do that too. |
 | RiskController | `Crank` every 2 minutes with positions (15 empty), `SyncRec` for the records that differ (a scan every 5 minutes, and half a minute after a clearing, takeover or liquidation). |
 
 A liquidation whose debt is not covered by the market's buffer makes the program wind the market down. A market with an empty buffer therefore ends with its first broke trader: put money into the buffer.
@@ -24,8 +24,23 @@ A liquidation whose debt is not covered by the market's buffer makes the program
 
 - A trader who can still pay is never closed. The keeper simulates with the vendored client and the program judges again.
 - No double takeover: it is written to a journal before it is sent, sent again only as the same bytes, and given up only when its blockhash is provably dead. Without a writable journal no takeover is sent.
-- Every market is a stranger's. Errors are kept per market; a failing crank gets its own transaction and longer pauses; an empty market has a budget of 12 transactions a minute; at most 200 markets are served. On a user's market we hold at most $1,000 (setting) and never buy at a mark that is further from the feed than the fee pays.
+- Our markets and users' markets are kept apart, see below.
+- Every market is a stranger's. Errors are kept per market; a failing crank gets its own transaction and longer pauses; an empty market has a budget of 12 transactions a minute; at most 200 markets are served. On a user's market we hold at most $1,000 (setting), all portfolios together, and never buy at a mark that is further from the feed than the fee pays, or where the relay accepts too little (feed age under 30 s, confidence under 50 bps).
 - One request budget for the whole keeper. Prices of markets with positions, takeovers and liquidations never wait for it; everything else does, but nothing for ever.
+
+## Two classes of markets
+
+Anybody can launch a market, stop its price, or leave dust positions in it. None of that may change what the keeper does in BTC, SOL and ETH (the markets of the manifest). The program refuses a takeover while ANY position of the TAKING portfolio is in an active market with an old price, and a portfolio has 8 places. So:
+
+- A takeover portfolio serves one class: official or user. Only a position of its own class goes into it.
+- A trader with both kinds: each position goes to its own class. His own stale market does not stop the takeover of his BTC position, because only the taker needs young prices.
+- Dust fills the 8 places of user portfolios only. Then no further user market gets takeovers until a place is free. A position goes to a portfolio that has that market on that side already, if there is one.
+- An official portfolio that still holds a user position (from before) is used last, and the health file names it (`holds a position in a user's market`).
+- A trader who is broke on one of ours is closed even if a user market of his is paused or has an old price (then that market is wound down).
+- What users' markets may use: half of the requests and transactions, 6 takeovers of our markets go before 3 of theirs, their transactions are sent separately, and below `LEAN_PAYER_CRIT_SOL` nothing is sent for them. Trouble in them is a warning (code 1), never code 2.
+- The limit of $1,000 counts what we hold, what was sent and is not seen yet, and what this round sends, each at the most it can bring. The amount asked for is never open-ended.
+
+What remains possible: a stranger can stop takeovers in OTHER users' markets, and then their broke traders are closed and their buffers pay. A pause of one of our own markets for more than 4 minutes blocks the portfolios that hold it: two official portfolios for each of our markets avoid that. A trader's own losses in a user market count against his BTC position, as the program says. Takeover money can run out in a long fall.
 
 ## Size and cost (measured on the real programs)
 
@@ -35,7 +50,12 @@ Requests per minute: 12 with no launched market, 15 with 10 and 20 with 50 empty
 ## Service
 
 `scripts/lean-rewrite.sh` (settings in its head and in `src/lean/rewrite/config.ts`). It writes `run/health-keeper.json` (code 0 well, 1 look, 2 not working), `run/takeovers.json` (the journal, never delete it while a takeover is open) and `logs/keeper.log`, and restarts a keeper that ended or hangs.
-Takeover portfolios: `scripts/lean-rewrite-portfolio.ts` opens them for the keeper key and prints their addresses.
+Takeover portfolios: `scripts/lean-rewrite-portfolio.ts` opens them for the keeper key and prints their lines for `LIQ_PORTFOLIO_FILE`:
+
+    <address>          serves the markets of the manifest (as before)
+    <address> user     serves users' markets (`--user`)
+
+No `user` line = no takeovers in users' markets, only broke traders are closed there. Any other word stops the start. A version before this one does not start with a `user` line in the file.
 
 ## Tests
 
@@ -43,4 +63,4 @@ Takeover portfolios: `scripts/lean-rewrite-portfolio.ts` opens them for the keep
 
     LEAN_ELF_CORE=<folder> LEAN_ELF_OURS=<folder> LITESVM_DIR=<folder with litesvm in node_modules> node --import tsx/esm --test src/lean/rewrite/e2e/*.test.ts
 
-`e2e/stack-run.ts` runs the installed service through every duty against a stack deployed on a local surfpool; `e2e/stack-rates.ts` counts its requests with 3 and 6 markets, also through a copy of the RPC gateway (settings in `e2e/stack.ts`).
+`e2e/stack-run.ts` runs the installed service through every duty against a stack deployed on a local surfpool; `e2e/stack-pause.ts` pauses two markets while a BTC trader goes under; `e2e/stack-rates.ts` counts its requests with 3 and 6 markets, also through a copy of the RPC gateway (settings in `e2e/stack.ts`).
