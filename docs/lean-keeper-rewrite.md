@@ -32,7 +32,7 @@ A liquidation whose debt is not covered by the market's buffer makes the program
 
 Urgent work is sorted by one number, `atStake` (`plan.ts`): what the buffers of our markets would pay for this trader if the price went another 10 % against him. It is his loss that is not booked yet and 10 % of the value of his positions there, less the lock of each of these positions, less his free money. Nothing else has a part in the order: not how often he was refused, not how many others there are, not what he does in other markets.
 
-- In one round: 6 takeovers, 6 closings and 6 refreshes that pay somebody a gain he needs; for users' markets 3, 3 and 2. After a round of more than 5 s only 2 of each, so that the next read comes sooner.
+- In one round: 6 takeovers, 6 closings and 6 refreshes that pay somebody a gain he needs; for users' markets 3, 3 and 2. After a round of more than 5 s only 2 of each, so that the next read comes sooner. One gain can need the refreshes of 64 others: all gains on our markets together get 12 transactions in a round (4 after a slow one), in the order of the queue.
 - A refusal gives the place to the next in the queue, up to 12 traders in all (6 for users' markets).
 - A refused takeover is read, planned and asked once more in the same round, before anybody smaller gets the portfolio of its plan. Refused twice, the others go on, and in the next round he is where he was. Urgent work of ours has no pause.
 - A takeover that failed on chain is planned again in the next round. One that was never seen landing holds its victim until its blockhash is dead.

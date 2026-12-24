@@ -40,6 +40,18 @@ for (const trip of ["own", "user", "gift"] as const) T(`${{ own: "he moves on ou
 T("a stranger takes a piece of him over just before us, with 300 small ones on BTC in trouble at the same time", (c) => fall(c, { ...whale, crowd: 300, cents: 111n, takers: 6, trip: "stranger" }));
 T("300 with $10 on BTC and $2,000 in markets of their own, short there by more than he is on BTC: he comes first all the same", (c) => fall(c, { ...whale, crowd: 300, side: 2_000n, takers: 6, trip: "gift" }));
 
+T("FLOOD six strangers whose gains on SOL need the refreshes of 64 losers each, $208 in all, on a gateway of 2 requests a second: a round stays small, he is served as before", async (c) => {
+  const w = new World(), f = ["BTC", "ETH", "SOL"].map((x) => w.feed(x, 100n * U)), l = f.map((x) => w.launch(x)), own = Array.from({ length: 6 }, () => w.taker(50_000n * U)), unit = U / 100n;
+  const k = w.keeper({ official: Object.fromEntries(l.map((x) => [x.feed.name, x])), takers: own.map((t) => t.pfl) }); await w.run(k, 20_000); for (const x of l) w.buffer(x.market, 1_000n * U);
+  const btc = l[0].market, sol = l[2].market, maker = w.trader(1_000_000n * U), v = w.trader(4_060n * U); w.trade(btc, v, maker, 360n * U);
+  for (let h = 0; h < 6; h++) { const n = unit * 64n, long = (n * 14n) / 10n, t = w.trader(((n + long) * 10_100n) / 1_000n); for (let i = 0; i < 64; i++) w.trade(sol, w.trader(unit * 30n), t, unit); w.trade(btc, t, maker, long); }
+  await w.run(k, 90_000); let tokens = 20, at = w.ms, last = w.calls.length, most = 0, held = 0; const from = w.lines.length, buffer = w.M(btc).buffer, all = last;
+  w.fault = () => { tokens = Math.min(20, tokens + (w.ms - at) / 500); at = w.ms; if (tokens < 1) throw new Error("429 Too Many Requests"); tokens--; return undefined; };
+  w.post(f[0], 86n * U); w.post(f[2], 86n * U); await w.run(k, 3_000_000, () => { most = Math.max(most, w.calls.length - last); last = w.calls.length; held = Math.max(held, k.liquidator.stats.held); return w.M(btc).markPrice <= 86n * U; }); w.fault = () => undefined; await w.run(k, 30_000);
+  const his = w.lines.slice(from).filter((x) => x.includes(" TAKEN OVER ") && x.includes(v.pfl.toBase58())).length; c.diagnostic(JSON.stringify({ most, held, requests: last - all, his, buffer: String(buffer - w.M(btc).buffer) }));
+  assert.equal(held, 6, "their gains keep them"); assert.ok(most <= 50, `${most} requests in one round`); assert.ok(last - all < 2_000, `${last - all} requests`); assert.ok(his > 60, `${his} takeovers`); assert.equal(w.M(btc).buffer, buffer); assert.ok(w.P(v).capital + w.P(v).totalLockedMm > 180n * U);
+});
+
 const rnd = (seed: number) => { let x = (seed * 2_654_435_761) >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4_294_967_296; }; };
 /**
  * One random world: a trader with $5,000 to $40,000 of BTC, a larger one whose takeover is refused EVERY time, 10 to 50 small ones on BTC, ETH, SOL and in a market of their own; BTC falls 9 %. At random moments

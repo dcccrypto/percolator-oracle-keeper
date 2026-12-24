@@ -10,7 +10,7 @@ import { TX_MAX, txSize } from "./core.js";
 import type { Bucket } from "./budget.js";
 import type { Chain, Fired } from "./chain.js";
 
-export interface Item { /** what it is about: pauses and what is on its way are kept for each of these */ key: string; /** the portfolio, when it is about one */ who?: string; /** urgent and ours: its own transaction, no pause after a refusal or a miss, and sent again when no effect shows after so many slots */ rush?: number; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean; /** it is about a market of the manifest. Those are never in one `send` with strangers' */ own?: boolean }
+export interface Item { /** what it is about: pauses and what is on its way are kept for each of these */ key: string; /** the portfolio, when it is about one */ who?: string; /** urgent and ours: its own transaction, no pause after a refusal or a miss, and sent again when no effect shows after so many slots */ rush?: number; /** `rush`, but may share a transaction with others of its group until it was refused once */ packs?: boolean; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean; /** it is about a market of the manifest. Those are never in one `send` with strangers' */ own?: boolean }
 interface Mark { rush: number; maxPauseMs: number; fails: number; untilMs: number; alone: boolean; misses: number; sentSlot: number | null; why: string }
 export interface BatchStats { sent: number; items: number; refused: number; noVerdict: number; held: number }
 
@@ -50,7 +50,7 @@ export class Batcher {
   pack(items: readonly Item[]): Item[][] {
     const out: Item[][] = [], open = new Map<string, Item[]>();
     for (const i of items) {
-      if (i.rush || this.marks.get(i.key)?.alone) { out.push([i]); continue; }
+      if ((i.rush && !i.packs) || this.marks.get(i.key)?.alone) { out.push([i]); continue; }
       const b = open.get(i.group);
       if (b && b.length < this.o.max && txSize([...b, i].flatMap((x) => x.ixs), this.o.payer) <= TX_MAX) { b.push(i); continue; }
       const n = [i]; open.set(i.group, n); out.push(n);
