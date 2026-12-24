@@ -3,7 +3,7 @@
  *
  *   settle our takeovers, and read -> prices -> positions -> what can wait
  * The FIRST request of a read holds everything that our own markets need: clock, key, their accounts and prices, our takeover portfolios, their traders by what is at stake. Only when it fails twice there is no round.
- * What users' markets need comes in the other requests: one that fails or is late is used when it comes. Their transactions run beside the rounds (`run1("users")`): no round of ours waits for them.
+ * What users' markets need comes behind it: in the places it has left, then in other requests, and one of those that fails or is late is used when it comes. Their transactions run beside the rounds (`run1("users")`): no round of ours waits for them.
  * A new launch shows in the launcher cfg of the very next read, so finding markets costs nothing while there are none. Nothing here throws out of a round, and no market or portfolio is needed
  * for another one: what cannot be read or parsed is left out of this round.
  */
@@ -17,6 +17,7 @@ import { Controllers } from "./controller.js";
 import { errText, keyOf, mkt, portfolioDexFilters, readMarket, type Mkt } from "./core.js";
 import { Liquidator, type Round } from "./liquidator.js";
 import { Outbox } from "./outbox.js";
+import { valueOn } from "./plan.js";
 import { Prices, heldLogs } from "./prices.js";
 import { Registry, type Served } from "./registry.js";
 import { MARKET_SIZE, STATUS } from "./vendor/core2/index.js";
@@ -27,6 +28,12 @@ const PACE: [number, number, number] = [1_000, 3_000, 5_000];
 const FOREIGN = 60, PFLS = 250, GONE_MS = 120_000;
 /** a round waits this long for the other requests once the first is answered; for a second read, and for the fate of our takeovers; a round that took longer than the last one was slow */
 const LATE_MS = 1_500, AGAIN_MS = 3_000, SETTLE_MS = 2_000, SLOW_MS = 5_000;
+
+/** Which foreign markets are read in this round. `worth` = the largest position on our markets of anybody who holds it. Dollars times the time since it was last read: whoever has much on ours is judged on fresh
+ *  prices also when somebody makes hundreds of such markets with a little of ours in each, and nobody waits for ever */
+export function foreignOrder(keys: Iterable<string>, worth: ReadonlyMap<string, bigint>, readMs: ReadonlyMap<string, number>, now: number, most = FOREIGN): string[] {
+  const age = (k: string) => { const t = readMs.get(k); return t === undefined ? 1e6 : Math.max(1, now - t); }, score = (k: string) => (Number(worth.get(k) ?? 0n) / 1e6) * age(k); return [...keys].map((k) => ({ k, s: score(k), a: age(k) })).sort((a, b) => b.s - a.s || b.a - a.a).slice(0, most).map((x) => x.k);
+}
 
 export class Keeper {
   readonly chain: Chain; readonly registry: Registry; readonly book: Book; readonly batch: Batcher; readonly work: Batcher; readonly prices: Prices; readonly liquidator: Liquidator; readonly outbox: Outbox; readonly controllers: Controllers; readonly budgets: MarketBudgets;
@@ -103,7 +110,8 @@ export class Keeper {
     const picked = this.registry.pick(this.markets); this.cut = picked.cut; this.served = new Map(picked.list.map((s) => [s.key, s])); const served = this.served, ours = [...served.values()].filter((s) => s.official), theirs = users ? [...served.values()].filter((s) => !s.official) : [];
     const foreign = new Set<string>(); for (const r of this.book.on(new Set(served.keys()))) for (const l of r.p.legs) if (!served.has(mkt(l))) foreign.add(mkt(l));
     for (const k of this.foreignMs.keys()) if (!foreign.has(k)) { this.foreignMs.delete(k); if (!served.has(k)) this.markets.delete(k); }
-    const mixed = new Set(this.book.on(new Set(served.keys())).filter((r) => r.p.legs.some((l) => served.get(mkt(l))?.official)).flatMap((r) => r.p.legs.map(mkt))), others = [...foreign].filter((k) => users || mixed.has(k)).sort((a, b) => Number(mixed.has(b)) - Number(mixed.has(a)) || (this.foreignMs.get(a) ?? 0) - (this.foreignMs.get(b) ?? 0)).slice(0, FOREIGN);
+    const mixed = new Map<string, bigint>(), official = (k: string) => served.get(k)?.official === true; if (foreign.size) for (const { p } of this.book.on(new Set(ours.map((s) => s.key)))) { const v = valueOn(p, this.markets, official) + 1n; for (const k of p.legs.map(mkt)) if (foreign.has(k) && v > (mixed.get(k) ?? 0n)) mixed.set(k, v); }
+    const others = foreignOrder([...foreign].filter((k) => users || mixed.has(k)), mixed, this.foreignMs, this.now());
     // the order of the keys is the order of the requests: what our own markets need stands in the first one
     const keys = new Map<string, PublicKey>(), add = (l: readonly PublicKey[], most = Infinity) => { for (const k of l) { if (keys.size >= most) return; keys.set(k.toBase58(), k); } }, want = this.liquidator.wants({ markets: this.markets, served, book: this.book, users }, spare ? PFLS : 50);
     add([CLOCK, this.o.payer.publicKey, ...pins.launcherCfgs]); add(ours.map((s) => s.market)); add(this.prices.wants(ours)); add(this.registry.wants(false)); add(this.controllers.wants(served, false)); add(this.takers); const own = Math.ceil(keys.size / 100) * 100; add(want.first, own);

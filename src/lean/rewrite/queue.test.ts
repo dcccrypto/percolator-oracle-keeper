@@ -68,6 +68,12 @@ test("one refusal is nothing: he is asked again in the same round and served bef
   const log = await stand(() => "T", (i, time) => i === 0 && time === 1).run(20), sent = log.filter((x) => x.what === "sent").map((x) => x.i); assert.deepEqual(sent, [0, 1, 2, 3, 4, 5]); assert.equal(log.filter((x) => x.what === "refused").length, 1);
 });
 
+test("twelve refused at once are ALL read again before they are asked again, also when that is more than one request holds", async () => {
+  const b = bench(), l = new Liquidator({ pins: pins(), chain: chainOf({}, b.now), outbox: { recs: [], open: () => [] } as any, batch: null as any, budgets: new MarketBudgets(b.now), payer: payer.publicKey, takers: Array.from({ length: 16 }, () => Keypair.generate().publicKey), userTakers: new Set(), userPurse: new Bucket(60, 60, b.now), live: true, now: b.now, log: b.log, userCap: 0n }) as any, read: string[][] = [];
+  l.pending = () => ({}); l.take = (c: any) => ({ c, taker: { key: "T" } }); l.refuses = async () => true; const legs = () => Array.from({ length: 8 }, () => ({ market: Keypair.generate().publicKey })), jobs = names.slice(0, 12).map((key) => ({ c: { p: { key, legs: legs() }, state: "takeover" } }));
+  await l.takeovers({ slot: SLOT, markets: new Map(), book: { rows: new Map() }, again: async (k: PublicKey[]) => { read.push(k.map(String)); } }, true, jobs, 6, { all: new Map(), busy: new Set(), why: new Map() }); const got = new Set(read.flat()); assert.ok(read.every((x) => x.length <= 100)); for (const { c } of jobs) for (const k of [c.p.key, ...c.p.legs.map((x: any) => String(x.market))]) assert.ok(got.has(k), k);
+});
+
 /** a liquidator on one trader with places on ours and on a user's market, and a node that refuses everything */
 function lone(o: { refuse?: boolean } = {}) {
   const b = bench(), no = () => { throw new Error("Transaction simulation failed: Error processing Instruction 1: custom program error: 0x7a"); }, sent: string[] = [], chain = chainOf({ sendRawTransaction: () => (o.refuse ? no() : (sent.push("x"), "sig")) }, b.now), batch = new Batcher({ chain, payer: payer.publicKey, live: true, now: b.now, log: b.log, name: "T", max: 6 });

@@ -64,7 +64,7 @@ const PFLS = 250;
  * After a slow round there are only SLOW places: with a node that answers twice a second a full round takes half a minute, and somebody larger who is in trouble since the read would have to wait for its end
  */
 const PLACES = [6, 3], ASKED = [12, 6], SLOW = 2, /** transactions with saves for users, and traders in them */ USER_SAVES = 2, USER_SAVED = 24, WAVES = 5, /** takeovers planned, and gains worked out, at most in one go */ TRIES = 60, RESCUES = 24, /** a simulation is not waited for longer: without an answer the program judges */ ASK_MS = 1_500;
-const NORMAL = [6, 2], USER_WORK_MS = 300, /** for whom nothing could be done for so long the rounds are not made faster any more (a price that moves and a takeover on its way do that) */ HOT_MS = 30_000;
+const NORMAL = [6, 2], WORK_MS = 300, /** for whom nothing could be done for so long the rounds are not made faster any more (a price that moves and a takeover on its way do that) */ HOT_MS = 30_000;
 /** a user's relay that takes only a very young or a very sure price can be left without one at will: we buy nothing there */
 const MIN_SOURCE_AGE = 30n, MIN_CONF_BPS = 50n;
 const REFRESH_MIN = 250_000n, REFRESH_MS = 60_000, REFRESH_MAX = 24, WIPED_MAX = 24, ALARM_MS = 6_000;
@@ -222,10 +222,10 @@ export class Liquidator {
   private sort(r: Round, own: boolean, queue: readonly Check[], w: Work): { closes: (Job & { item: Item })[]; saves: Item[][]; takes: Job[] } {
     const closes: (Job & { item: Item })[] = [], saves: Item[][] = [], takes: Job[] = [], { why, busy, all } = w, p = this.pending(r), can = this.can(r, p), started = performance.now(), rows = [...all.values()], slot = this.bank(r), i = own ? 0 : 1, { batch } = this.o, purse = () => r.users && this.o.userPurse.level >= 2; let rescues = 0;
     for (const c of queue) { const k = c.p.key; try {
-      if (!own && performance.now() - started > USER_WORK_MS) { why.set(k, "queued"); continue; } const trouble = inTrouble(c); if ((!own && this.front.has(k)) || (busy.has(k) && !trouble)) continue; const sv = Math.max(batch.sentAt(id(k, "save", own)) ?? -Infinity, own ? batch.sentAt(id(k, "save", false)) ?? -Infinity : -Infinity);
+      if (!own && performance.now() - started > WORK_MS) { why.set(k, "queued"); continue; } const trouble = inTrouble(c); if ((!own && this.front.has(k)) || (busy.has(k) && !trouble)) continue; const sv = Math.max(batch.sentAt(id(k, "save", own)) ?? -Infinity, own ? batch.sentAt(id(k, "save", false)) ?? -Infinity : -Infinity);
       const h = p.hold.get(k) ?? (own ? undefined : p.holdUser.get(k)) ?? (this.flies(k, own, ["close"]) ? "a transaction of ours is on its way" : r.slot - sv < SAVE_SLOTS ? "its gain is on its way" : !own && (r.book.rows.get(k)?.slot ?? 0) + BEHIND_SLOTS < r.slot ? "is read again" : null); if (h) { why.set(k, h); if (own) busy.add(k); continue; }
       // losers first: they and he in one transaction, because the market pays his gain whole or not at all, at the price of that moment. A gain on users' markets is paid from their share, also when it saves him on ours
-      let save: Item[] | undefined; if ((c.collects || c.gains.length) && rescues++ < RESCUES && !(trouble && this.saving.has(laneKey(k, own)))) for (const mine of own ? [true, false] : [false]) {
+      let save: Item[] | undefined; if ((c.collects || c.gains.length) && rescues++ < RESCUES && performance.now() - started < WORK_MS && !(trouble && this.saving.has(laneKey(k, own)))) for (const mine of own ? [true, false] : [false]) {
         if ((!mine && !purse()) || (!mine && own && !trouble) || !batch.ready(id(k, "save", mine), r.slot)) continue; const x = rescue(c, rows, r.markets, slot, (o) => can(o, "owes", mine) && !busy.has(o), mine ? this.on(true) : undefined);
         if (x.saved || (c.state === "held" && x.refresh.length && r.slot - (this.saving.get(laneKey(k, own)) ?? -Infinity) >= PART_SLOTS)) { if (!x.saved) this.saving.set(laneKey(k, own), r.slot); save = this.saveItems(c, x, all, mine, busy); break; }
       }
@@ -253,7 +253,7 @@ export class Liquidator {
   private async takeovers(r: Round, own: boolean, jobs: readonly Job[], places: number, w: Work): Promise<void> {
     const once = new Set<string>(), over = new Set<string>(), asked = new Set<string>(), most = ASKED[own ? 0 : 1]; let sent = 0;
     for (let wave = 0; wave < WAVES && sent < places && jobs.length; wave++) {
-      if (wave) { const again = jobs.filter((x) => once.has(x.c.p.key) && !over.has(x.c.p.key)); if (again.length) await r.again([...new Set<string>([...this.mine, ...again.flatMap((x) => [x.c.p.key, ...x.c.p.legs.map(mkt)])])].slice(0, 100).map(keyOf), own); }
+      if (wave) { const again = jobs.filter((x) => once.has(x.c.p.key) && !over.has(x.c.p.key)), keys = [...new Set<string>([...this.mine, ...again.flatMap((x) => [x.c.p.key, ...x.c.p.legs.map(mkt)])])].map(keyOf); if (again.length) await Promise.all(Array.from({ length: Math.ceil(keys.length / 100) }, (_, n) => r.again(keys.slice(n * 100, (n + 1) * 100), own))); }
       const p = this.pending(r), slot = this.bank(r), asks: { k: string; take: Take | null; save?: Item[] }[] = [], takes: Take[] = []; let fresh = 0, tries = 0;
       for (const { c: was, save } of jobs) {
         const k = was.p.key, second = once.has(k); if (over.has(k)) continue; if ((!second && (fresh >= places - sent || (asked.size >= most && !asked.has(k)))) || tries >= TRIES) { if (!asked.has(k)) w.why.set(k, "queued"); continue; }

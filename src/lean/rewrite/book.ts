@@ -29,7 +29,7 @@ export class Book {
   }
   /** the positions of these markets changed since the last scan (somebody we may not know has one now) */
   watch(markets: ReadonlyMap<string, Market>, served: Iterable<string>, own: (k: string) => boolean = () => true): void {
-    for (const k of served) { const m = markets.get(k); if (!m) continue; const s = `${m.rawBasisLong}/${m.rawBasisShort}/${m.activeLegs}`, had = this.shape.get(k); if (had === s) continue; this.shape.set(k, s); if (had !== undefined || m.activeLegs > 0n) { if (own(k)) this.changed = true; else this.changedUser = true; } }
+    for (const k of served) { const m = markets.get(k); if (!m) continue; const s = `${m.rawBasisLong}/${m.rawBasisShort}/${m.activeLegs}/${m.rewardAccrued}`, /* the last one is the fee of a trade: a position that is sold whole to somebody new changes nothing else */ had = this.shape.get(k); if (had === s) continue; this.shape.set(k, s); if (had !== undefined || m.activeLegs > 0n) { if (own(k)) this.changed = true; else this.changedUser = true; } }
   }
   /** a plan was made on a portfolio that is not what the book says */
   again(own = true): void { if (own) this.soon = true; else this.changedUser = true; }

@@ -71,10 +71,9 @@ export class Controllers {
       const m = markets.get(k); if (x.own !== own || !x.lp || !m || m.status !== 0 || t - x.crankMs < (m.activeLegs > 0n ? CRANK_MS : CRANK_EMPTY_MS) || !this.o.batch.ready(`rc:${k}`, slot)) continue;
       out.push({ key: `rc:${k}`, group: "risk", own: x.own, text: `RC ${k.slice(0, 8)}`, ixs: [crank(P, { cfg: x.cfg, market: x.market, lpPortfolio: x.lp })] });
     }
-    const due = this.stale.filter((s) => (this.rcs.get(s.market)?.own ?? false) === own).slice(0, SYNCS); this.stale = this.stale.filter((s) => !due.includes(s));
-    for (const s of due) { const x = this.rcs.get(s.market); if (x && this.o.budgets.try(s.market) && this.o.batch.ready(`rec:${s.rec.toBase58()}`, slot)) out.push({ key: `rec:${s.rec.toBase58()}`, group: "risk", own: x.own, text: `SYNC ${s.portfolio.toBase58().slice(0, 6)}…`, ixs: [syncRec(P, { cfg: s.cfg, takerPortfolio: s.portfolio, market: x.market, takerRec: s.rec })] }); }
+    let n = 0; for (const s of this.stale) { const x = this.rcs.get(s.market), key = `rec:${s.rec.toBase58()}`; if (n >= SYNCS) break; if (!x || x.own !== own || !this.o.batch.ready(key, slot) || !this.o.budgets.try(s.market)) continue; n++; out.push({ key, group: "risk", own, text: `SYNC ${s.portfolio.toBase58().slice(0, 6)}…`, ixs: [syncRec(P, { cfg: s.cfg, takerPortfolio: s.portfolio, market: x.market, takerRec: s.rec })] }); }
     return out;
   }
   /** the node's own simulation said that these work, and nothing else depends on them: what was sent is done */
-  sent(items: readonly Item[]): void { for (const i of items) if (this.o.batch.sentAt(i.key) !== null) { if (i.key.startsWith("rc:")) { this.stats.cranks++; const x = this.rcs.get(i.key.slice(3)); if (x) x.crankMs = this.o.now(); } else this.stats.syncs++; this.o.batch.landed(i.key); } }
+  sent(items: readonly Item[]): void { for (const i of items) if (this.o.batch.sentAt(i.key) !== null) { if (i.key.startsWith("rc:")) { this.stats.cranks++; const x = this.rcs.get(i.key.slice(3)); if (x) x.crankMs = this.o.now(); } else { this.stats.syncs++; this.stale = this.stale.filter((s) => `rec:${s.rec.toBase58()}` !== i.key); } this.o.batch.landed(i.key); } }
 }
