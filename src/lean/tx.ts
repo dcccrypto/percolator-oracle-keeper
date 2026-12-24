@@ -241,7 +241,7 @@ export async function driveTx(conn: Connection, tx: SignedTx, opt: SendOpts = {}
     const out = await checkTx(conn, tx, round % 4 === 3);
     if (out.state !== "pending") return out;
     if (out.heightKnownLive && !tx.stopResend && tx.lastSendError === null) await pushTx(conn, tx, false); // the leader may have dropped it: same bytes again
-    last = { state: "pending", sig: tx.sig, why: `${out.why}${tx.lastSendError ? `; last send error: ${tx.lastSendError.slice(0, 120)}` : ""}` };
+    last = { state: "pending", sig: tx.sig, why: `${out.why}${tx.lastSendError ? `; last send error: ${tx.lastSendError}` : ""}` };
   }
 }
 
@@ -292,5 +292,5 @@ export async function settleTx(conn: Connection, tx: SignedTx): Promise<TxOutcom
   const out = await checkTx(conn, tx, true);
   if (out.state !== "pending") return out;
   if (out.heightKnownLive && !tx.stopResend && tx.lastSendError === null) await pushTx(conn, tx, false);
-  return { state: "pending", sig: tx.sig, why: `${out.why}${tx.lastSendError ? `; last send error: ${tx.lastSendError.slice(0, 120)}` : ""}` };
+  return { state: "pending", sig: tx.sig, why: `${out.why}${tx.lastSendError ? `; last send error: ${tx.lastSendError}` : ""}` };
 }

@@ -35,6 +35,7 @@ class Chain {
   onSend: (() => void) | null = null;
   /** account (base58) -> custom error for any transaction that names it */
   refuse = new Map<string, number>();
+  slot = 100;
   /** the program before the 23 Dec change: a Sweep of a final batch is 1113 */
   oldSweepRule = false;
 
@@ -141,9 +142,10 @@ class Chain {
         .map(([k, a]) => ({ pubkey: new PublicKey(k), account: this.info(a) }));
     },
     getMultipleAccountsInfo: async (ks: PublicKey[]) => { this.calls.push("getMultipleAccountsInfo"); return ks.map((k) => { const a = this.get(k); return a ? this.info(a) : null; }); },
+    getMultipleAccountsInfoAndContext: async (ks: PublicKey[]) => ({ context: { slot: this.slot }, value: await this.conn.getMultipleAccountsInfo(ks) }),
     getTokenAccountsByOwner: async (owner: PublicKey, f: { mint: PublicKey }) => {
       this.calls.push("getTokenAccountsByOwner");
-      return { value: [...this.accounts].filter(([, a]) => a.owner.equals(TOKEN_PROGRAM_ID) && a.data.subarray(0, 32).equals(f.mint.toBuffer()) && a.data.subarray(32, 64).equals(owner.toBuffer()))
+      return { context: { slot: this.slot }, value: [...this.accounts].filter(([, a]) => a.owner.equals(TOKEN_PROGRAM_ID) && a.data.subarray(0, 32).equals(f.mint.toBuffer()) && a.data.subarray(32, 64).equals(owner.toBuffer()))
         .map(([k, a]) => ({ pubkey: new PublicKey(k), account: this.info(a) })) };
     },
     getBalance: async () => { this.calls.push("getBalance"); if (this.sol === null) throw new Error("node is behind"); return this.sol; },
@@ -708,8 +710,8 @@ test("earn: a claim that is refused at the send, after its simulation passed, pu
   // the account is the owner's at every simulation and somebody else's when the node runs the transaction; the text is the one web3 throws
   const was = { ...txDefaults }; Object.assign(txDefaults, { pollMs: 1, budgetMs: 1 });
   try {
-    for (const [owners, per, text, mostTicks, mostRefused] of [[1, 200, true, 1, 2], [40, 1, true, 5, 50], [40, 8, true, 5, 50], [1, 200, false, 1, 4]] as const) {
-      let now = 1e12, refused = 0, bad = false; const ch = new Chain(), n = owners * per, thief = key(), who = Array.from({ length: owners }, () => key()), total = 900_000n * BigInt(n) + 800_000n;
+    for (const [owners, per, text, mostTicks, mostRefused] of [[1, 200, "send", 1, 2], [40, 1, "send", 5, 50], [40, 8, "send", 5, 50], [1, 200, "long", 1, 2], [1, 200, "chain", 1, 2], [1, 200, "", 1, 4]] as const) {
+      let now = 1e12, refused = 0, bad = false, landed: unknown = null; const ch = new Chain(), n = owners * per, thief = key(), who = Array.from({ length: owners }, () => key()), total = 900_000n * BigInt(n) + 800_000n;
       const t = ch.tranche({ extActive: 2n, owed: total, cash: total }); ch.patch(t.cfg, O.grpSeqS, 10_000n);
       const theirs = Array.from({ length: n }, (_, i) => ch.ticket(t, { claim: 900_000n, ticketNo: BigInt(i + 1), owner: who[i % owners] })), honest = ch.ticket(t, { claim: 800_000n, ticketNo: 5_000n });
       const flip = (back: boolean) => { for (const [i, w] of who.entries()) (back ? w : thief).toBuffer().copy(ch.get(theirs[i].dest)!.data, 32); };
@@ -717,14 +719,15 @@ test("earn: a claim that is refused at the send, after its simulation passed, pu
         const tx = Transaction.from(raw); flip(false);
         try {
           const err = (ch as any).dry(() => (ch as any).run(tx.instructions)); bad = !!err;
-          if (err) { refused++; const [i, e] = err.InstructionError; throw new Error(text ? `failed to send transaction: Transaction simulation failed: Error processing Instruction ${i}: custom program error: 0x${e.Custom.toString(16)}` : "the node says no"); }
+          if (err && text === "chain") { refused++; landed = err; return "sig"; } // it lands and fails
+          if (err) { refused++; const [i, e] = err.InstructionError; throw new Error(text ? `${text === "long" ? "429 upstream node 3 of 5 answered: " : ""}failed to send transaction: Transaction simulation failed: Error processing Instruction ${i}: custom program error: 0x${e.Custom.toString(16)}` : "the node says no"); }
           (ch as any).run(tx.instructions); return "sig";
         } finally { flip(true); }
       };
-      ch.conn.getSignatureStatuses = async () => ({ value: [bad ? null : { confirmationStatus: "confirmed", err: null }] });
+      ch.conn.getSignatureStatuses = async () => ({ value: [bad ? (text === "chain" ? { confirmationStatus: "finalized", err: landed } : null) : { confirmationStatus: "confirmed", err: null }] });
       const { k } = keeper(ch, { minValue: 10_000n, minForAccount: 1_000_000n, now: () => now });
       let ticks = 0; for (; ticks < 30 && ch.bal(honest.dest) === 0n; ticks++) { await k.safeTick(); now += 30_000; }
-      assert.ok(ticks <= mostTicks && refused <= mostRefused, `${owners}x${per}: ${ticks} ticks, ${refused} refused sends`);
+      assert.ok(ticks <= mostTicks && refused <= mostRefused, `${owners}x${per} ${text}: ${ticks} ticks, ${refused} refused sends`);
     }
   } finally { Object.assign(txDefaults, was); }
 });
@@ -880,6 +883,73 @@ test("earn: the alarm about the payer ends when there is no batch left to pay", 
   const ch = new Chain(), { t } = settled(ch, [6_000_000n], [6_000_000n]); ch.sol = 1_000;
   const { k } = keeper(ch); await k.safeTick(); assert.equal(k.health().code, 1);
   ch.patch(t.cfg, O.extActive, 0n); ch.patch(t.cfg, O.pvQueued, 0n); await k.safeTick(); assert.deepEqual(k.health(), { code: 0, reasons: [] });
+});
+
+/** requests that carry `op` fail without a word from the program while `n` lasts */
+const lose = (ch: Chain, op: string, n: number) => { const sim = ch.conn.simulateTransaction; ch.conn.simulateTransaction = async (tx: Transaction) => { if (ops(tx).split("+").includes(op) && n-- > 0) throw new Error("429 Too Many Requests"); return sim(tx); }; };
+
+test("earn: while the batch's money is out and its sweep fails, the settle is not recorded: no claim can close a ticket for nothing (council r7)", async () => {
+  let now = 1e12; const ch = new Chain(), { t, tickets } = settled(ch, [60n, 40n], [100n]), { k } = keeper(ch, { now: () => now });
+  lose(ch, "10", 2); await k.safeTick();
+  assert.deepEqual(sentOps(ch), [], "not even CloseBatch"); assert.equal(ch.cfg(t).extActive, 0n); assert.match(k.health().reasons.join(), /claims held/);
+  now += 30_000; await k.safeTick();
+  assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), [60n, 40n], "all of it at the next tick"); assert.equal(k.health().code, 0);
+});
+
+test("earn: a request lost once does not cost the batch a tick; one that is lost for ever is tried less and less (council r7)", async () => {
+  let now = 1e12; const ch = new Chain(), { tickets } = settled(ch, [60n, 40n], [100n]);
+  lose(ch, "10", 1); await keeper(ch).k.safeTick(); assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), [60n, 40n]);
+  const c2 = new Chain(); settled(c2, [60n, 40n], [100n]); const { k } = keeper(c2, { now: () => now }); let tries = 0; const at: number[] = [];
+  c2.conn.simulateTransaction = async () => { tries++; throw new Error("429 Too Many Requests"); };
+  for (let i = 0; i < 40; i++) { const n = tries; await k.safeTick(); if (tries > n) at.push(i); now += 30_000; }
+  assert.deepEqual(at.slice(0, 4), [0, 1, 2, 3]); assert.ok(at.length <= 7, at.join()); assert.equal(c2.sent.length, 0);
+  // a gift that is lost is not urgent
+  const c3 = new Chain(); settled(c3, [60n, 40n], [20n], 80n); lose(c3, "10", 1); now = 1e12; const g = keeper(c3, { now: () => now }).k; await g.safeTick(); assert.deepEqual(sentOps(c3), ["7"]);
+});
+
+test("earn: a list of accounts from before the settle is not used: neither idle nor claims on it (council r7)", async () => {
+  for (const how of ["old answer", "refused", "refused by code"]) for (const crumbs of [0n, 20_000n]) for (const n of [1, 3]) {
+    const ch = new Chain(), { t, tickets } = settled(ch, [60_000_000n, 40_000_000n], [100_000_000n], crumbs), { k } = keeper(ch, { minValue: undefined });
+    ch.patch(t.cfg, O.extActive, 0n); let late = n; const list = ch.conn.getTokenAccountsByOwner, asked: any[] = [];
+    ch.conn.getTokenAccountsByOwner = async (o: PublicKey, f: any, opt: any) => {
+      asked.push(opt?.minContextSlot); if (late-- <= 0) return list(o, f);
+      if (how === "old answer") return { context: { slot: ch.slot - 1 }, value: [] };
+      throw how === "refused" ? new Error("failed to get token accounts: Minimum context slot has not been reached") : Object.assign(new Error("failed"), { code: -32016 });
+    };
+    await k.safeTick(); const why = `${how} ${crumbs} ${n}`;
+    if (n === 3) { assert.deepEqual([sentOps(ch), k.stats.tickErrors, k.stats.worthless], [[], 1, 0], why); await k.safeTick(); }
+    assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), [60_000_000n, 40_000_000n], why); assert.ok(asked.every((x) => x === ch.slot), why);
+  }
+  const ch = new Chain(); settled(ch, [60n], [60n]); let n = 0; ch.conn.getTokenAccountsByOwner = async () => { n++; throw new Error("503 Service Unavailable"); };
+  await keeper(ch).k.safeTick(); assert.equal(n, 1, "another error is not asked again");
+});
+
+test("earn: the three accounts of a tranche come from one read, and its list is as new as that read (council r7)", async () => {
+  const ch = new Chain(), all = Array.from({ length: 40 }, () => settled(ch, [60n], [60n])), sizes: number[] = [], get = ch.conn.getMultipleAccountsInfoAndContext, seen = new Map<string, number>(), asked = new Map<string, number>();
+  ch.conn.getMultipleAccountsInfoAndContext = async (ks: PublicKey[]) => { ch.slot += 7; sizes.push(ks.length); for (const x of ks) seen.set(x.toBase58(), ch.slot); return get(ks); };
+  const list = ch.conn.getTokenAccountsByOwner; ch.conn.getTokenAccountsByOwner = async (o: PublicKey, f: any, opt: any) => { asked.set(o.toBase58(), opt.minContextSlot); return list(o, f); };
+  await keeper(ch, { maxSendsPerTick: 256 }).k.safeTick();
+  assert.deepEqual(sizes.slice(0, 2), [99, 21]); for (const x of all) assert.equal(asked.get(x.t.pda.toBase58()), seen.get(x.t.cfg.toBase58()));
+});
+
+test("earn: what the batch BEFORE this one received does not count for this one (council r7)", async () => {
+  // read before the settle was recorded; a stranger records it and it is final before our Sweep, which this program then refuses (1113)
+  const ch = new Chain(); ch.oldSweepRule = true; const { t, tickets } = settled(ch, [60_000_000n, 40_000_000n], [100_000_000n], 1_000_000n); ch.patch(t.cfg, O.extCash, 300_000_000n);
+  const sim = ch.conn.simulateTransaction; let first = true;
+  ch.conn.simulateTransaction = async (tx: Transaction) => { if (first) { first = false; ch.patch(t.cfg, O.extCap, 100_000_000n); ch.patch(t.cfg, O.extSharesRem, 100_000_000n); ch.patch(t.cfg, O.extCash, 1_000_000n); ch.patch(t.cfg, O.extActive, 2n); } return sim(tx); };
+  const { k } = keeper(ch); await k.safeTick();
+  assert.deepEqual([ch.sent.length, tickets.map((x) => !!ch.get(x.key))], [0, [true, true]]); assert.match(k.health().reasons.join(), /Upgrade Earn/);
+  // the same old figure does not make a batch with crumbs worth a fee
+  const c2 = new Chain(), e = settled(c2, [60_000_000n], [], 9n); c2.patch(e.t.cfg, O.extCash, 300_000_000n); const w = keeper(c2, { minValue: undefined }).k; await w.safeTick();
+  assert.deepEqual([c2.sent.length, w.stats.worthless], [0, 1]);
+});
+
+test("earn: a cash account that is no token account at the second look in a tick holds nothing (council r7)", async () => {
+  const ch = new Chain(), a = settled(ch, Array(60).fill(5n), [], 300n), get = ch.conn.getMultipleAccountsInfo; let looks = 0;
+  settled(ch, [5n], [], 5n);
+  ch.conn.getMultipleAccountsInfo = async (ks: PublicKey[]) => { const r = await get(ks), i = ks.findIndex((x) => x.equals(a.t.cashTok)); if (i >= 0 && ++looks === 2) r[i] = { ...r[i]!, data: Buffer.alloc(10) }; return r; };
+  const { k } = keeper(ch); assert.equal(await k.safeTick(), true, "no error"); assert.equal(looks, 2);
+  for (let i = 0; i < 4; i++) await k.safeTick(); assert.ok(a.tickets.every((x) => ch.bal(x.dest) === 5n));
 });
 
 test("earn: the send cap per tick goes to the largest stray first, and claims wait for the rest", async () => {

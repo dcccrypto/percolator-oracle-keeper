@@ -83,12 +83,14 @@ const least = (a: bigint, b: bigint) => (a < b ? a : b);
 const idleKey = (x: { cfg: PublicKey; c: TrancheCfg; cash: bigint }) => [x.cfg.toBase58(), x.c.extActive, x.c.extCap, x.c.extCash, x.c.pvQueued, x.cash].join(":");
 type Sent = { state: "sent" | "dry" | "capped" } | { state: "refused"; err: string };
 
-/** a refusal at the send, after a simulation that passed (an account changed hands in between): with its instruction number, like a refused simulation */
+/** a refusal at the send or on the chain, after a simulation that passed (an account changed hands in between): with its instruction number, like a refused simulation */
 const sendErr = (e: unknown): string => {
-  const m = /Processing Instruction (\d+): custom program error: 0x([0-9a-f]+)/i.exec(errText(e));
-  return errLabel(e).slice(0, 160) + (m ? ` {"InstructionError":[${m[1]},{"Custom":${parseInt(m[2], 16)}}]}` : "");
+  const t = errText(e), m = /Processing Instruction (\d+): custom program error: 0x([0-9a-f]+)/i.exec(t), j = /"InstructionError":\[(\d+),\{"Custom":(\d+)\}\]/.exec(t);
+  return errLabel(e).slice(0, 160) + (j ? ` {${j[0]}}` : m ? ` {"InstructionError":[${m[1]},{"Custom":${parseInt(m[2], 16)}}]}` : "");
 };
 
+/** what a token account holds; an account that is none holds nothing */
+const held = (a: AccountInfo<Buffer> | null | undefined) => (a?.owner.equals(TOKEN_PROGRAM_ID) && a.data.length === 165 ? u64(Buffer.from(a.data), 64) : 0n);
 const chunks = <T>(a: readonly T[], n: number): T[][] => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, (i + 1) * n));
 const u64 = (b: Buffer, o: number) => b.readBigUInt64LE(o);
 /** a token account of `owner` that can receive `mint` */
@@ -204,11 +206,27 @@ export class EarnKeeper {
     return c.extActive !== 0n || unrecorded ? c : null;
   }
 
+  /** The tranche's token accounts, never as they were before the tranche itself was read (`slot`): a node that is behind does not show the batch's money yet,
+   *  and "there is no money" would close tickets for nothing or leave the batch alone. */
+  private async list(pda: PublicKey, mint: PublicKey, slot: number) {
+    for (let i = 1; ; i++) {
+      let behind = "";
+      try {
+        const r = await this.o.conn.getTokenAccountsByOwner(pda, { mint }, { commitment: "confirmed", minContextSlot: slot });
+        if (r.context.slot >= slot) return r.value;
+        behind = `slot ${r.context.slot}`;
+      } catch (e) { if (!/minimum context slot|-32016/i.test(errText(e)) && (e as { code?: unknown })?.code !== -32016) throw e; behind = "older"; }
+      if (i >= 3) throw new Error(`the list of accounts is of ${behind}, the tranche of slot ${slot}`);
+      await new Promise<void>((ok) => setTimeout(ok, this.o.sendGapMs ?? 1_500));
+    }
+  }
+
   /** sweep the stray accounts, record the settle; the money in `cashTok` after it, or null = do not claim now */
-  private async collect(cfg: PublicKey, c: TrancheCfg, pda: PublicKey, cash: bigint): Promise<bigint | null> {
-    const owed = c.extActive === 0n ? c.exitCapExp : c.extCap, had = cash;
+  private async collect(cfg: PublicKey, c: TrancheCfg, pda: PublicKey, cash: bigint, slot: number): Promise<bigint | null> {
+    // extCash is what THIS batch has received only once its settle is recorded; before that it is left over from the batch before
+    const owed = c.extActive === 0n ? c.exitCapExp : c.extCap, got = c.extActive === 0n ? 0n : c.extCash, had = cash;
     // the list can be made long by strangers: read only when something is missing
-    const rows = cash >= owed ? [] : (await this.o.conn.getTokenAccountsByOwner(pda, { mint: c.quoteMint }, "confirmed")).value;
+    const rows = cash >= owed ? [] : await this.list(pda, c.quoteMint, slot);
     const strays: { key: PublicKey; amount: bigint }[] = [];
     for (const r of rows) {
       const d = Buffer.from(r.account.data);
@@ -219,7 +237,7 @@ export class EarnKeeper {
     }
     const there = least(owed, strays.reduce((n, x) => n + x.amount, cash));
     const min = this.o.minValue ?? 10_000n; // of the batch, not of its last tickets: what was begun is finished
-    if (there < min && (there === 0n || c.extCash < min)) { this.clear(cfg, "held", "waiting", "claim", "ata", "reconcile"); this.idle.set(idleKey({ cfg, c, cash: had }), this.now() + GIFTS_EVERY_MS); this.stats.worthless++; return null; } // nothing worth a fee
+    if (there < min && (there === 0n || got < min)) { this.clear(cfg, "held", "waiting", "claim", "ata", "reconcile"); this.idle.set(idleKey({ cfg, c, cash: had }), this.now() + GIFTS_EVERY_MS); this.stats.worthless++; return null; } // nothing worth a fee
     strays.sort((a, b) => (a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : 0)); strays.length = Math.min(strays.length, MAX_STRAYS);
     // The vault pays a batch into ONE account. Only a stray with MORE than cashTok can be that money, and only it holds the claims; every other one is
     // somebody's gift. To hold them a stranger must give more than is there already, and more again each time: a Sweep brings it to the owners.
@@ -234,8 +252,11 @@ export class EarnKeeper {
       // with the amount: an account that was emptied and filled again is another one, and is tried at once
       const sid = `${s.key.toBase58()}:${s.amount}`, w = this.later.get(sid);
       if (w && w.at > t0) { if (s.amount > away) away = s.amount; continue; }
-      const r = await this.send(`sweep ${s.amount} from ${s.key.toBase58()} (tranche ${id})`,
+      const money = s.amount > cash, go = () => this.send(`sweep ${s.amount} from ${s.key.toBase58()} (tranche ${id})`,
         [sweep(this.o.program, { cfg, receipt: c.pvReceipt, srcTok: s.key, cashTok: c.cashTok, pda, quoteMint: c.quoteMint })]);
+      // no word from the program (a request that failed): what can be the batch's money is tried again at once, then in the next ticks
+      let r = await go(); const lost = () => money && r.state === "refused" && customCode(r.err) === null;
+      if (lost()) r = await go();
       if (r.state === "sent") { this.stats.sweeps++; this.later.delete(sid); recorded = true; cash += s.amount; continue; }
       if (s.amount > away) away = s.amount;
       if (r.state !== "refused") continue;
@@ -243,19 +264,23 @@ export class EarnKeeper {
       // is out there, a claim now would close its ticket for next to nothing; the program after this one can still sweep it.
       if (customCode(r.err) === TERR.notExt) {
         // not more than the batch has received already (cashTok is short of it once claims are paid): a gift, which holds nothing
-        if (away <= (c.extCash > cash ? c.extCash : cash)) { away = 0n; break; }
+        if (away <= (got > cash ? got : cash)) { away = 0n; break; }
         this.alarm(cfg, "held", `claims held, Upgrade Earn: the batch is final with ${cash} in cashTok, but ${away} is in ${s.key.toBase58()}, which this program cannot sweep any more`); return null;
       }
-      this.retryLater(sid, t0); this.stats.failed++; this.log(`WARNING earn ${id}: sweep of ${s.key.toBase58()} failed: ${r.err.slice(0, 160)}`);
+      const n = w?.refused ?? 0;
+      if (lost() && n < 3) this.later.set(sid, { at: t0, refused: n + 1 }); else this.retryLater(sid, t0);
+      this.stats.failed++; this.log(`WARNING earn ${id}: sweep of ${s.key.toBase58()} failed: ${r.err.slice(0, 160)}`);
     }
-    if (!recorded) {
+    // Recording starts the time after which a claim closes its ticket whatever is there. Not while the batch's money is out: unrecorded, every claim is refused (1113).
+    const out = away > cash && cash < owed;
+    if (!recorded && !out) {
       const r = await this.send(`record the settle (tranche ${cfg.toBase58()})`,
         [closeBatch(this.o.program, { cfg, pvProgram: c.pvProgram, vault: c.pvVault, receipt: c.pvReceipt, pda, vaultPfl: c.pvPortfolio })]);
       if (r.state === "sent") { this.stats.reconciles++; recorded = true; }
       else if (r.state === "refused") { this.stats.failed++; this.alarm(cfg, "reconcile", `the settle cannot be recorded: ${r.err.slice(0, 160)}`); }
     }
     if (recorded) this.clear(cfg, "reconcile");
-    if (away > cash && cash < owed) { this.alarm(cfg, "held", `claims held: a stray account with ${away} is not swept and cashTok has ${cash} of ${owed}`); return null; }
+    if (out) { this.alarm(cfg, "held", `claims held: a stray account with ${away} is not swept and cashTok has ${cash} of ${owed}`); return null; }
     this.clear(cfg, "held");
     return recorded ? cash : null;
   }
@@ -386,14 +411,16 @@ export class EarnKeeper {
   async tick(): Promise<void> {
     const list = await this.tranches(), max = this.o.maxSendsPerTick ?? 12;
     this.sendsLeft = max; this.simsLeft = 3 * max; this.atasLeft = this.o.maxAtaPerTick ?? 4; this.sentThisTick = 0; this.turn++;
-    const infos: (AccountInfo<Buffer> | null)[] = [];
-    for (const part of chunks(list.flatMap((t) => [t.cfg, t.receipt, t.cashTok]), 100)) infos.push(...await this.o.conn.getMultipleAccountsInfo(part, "confirmed"));
+    const infos: (AccountInfo<Buffer> | null)[] = [], slots: number[] = []; // slots: of the read of tranche i
+    for (const part of chunks(list.flatMap((t) => [t.cfg, t.receipt, t.cashTok]), 99)) { // 99: the three accounts of a tranche come from one read
+      const r = await this.o.conn.getMultipleAccountsInfoAndContext(part, "confirmed"); infos.push(...r.value); for (let i = 0; i < part.length; i += 3) slots.push(r.context.slot);
+    }
     let bad = 0;
     const fail = (cfg: PublicKey, e: unknown) => { bad++; this.stats.failed++; this.alarm(cfg, "tick", errLabel(e).slice(0, 200)); };
-    const open: { cfg: PublicKey; c: TrancheCfg; cash: bigint }[] = [];
+    const open: { cfg: PublicKey; c: TrancheCfg; cash: bigint; slot: number }[] = [];
     list.forEach(({ cfg }, i) => {
-      const tok = infos[3 * i + 2], cash = tok?.owner.equals(TOKEN_PROGRAM_ID) && tok.data.length === 165 ? u64(Buffer.from(tok.data), 64) : 0n;
-      try { const c = this.settledCfg(infos[3 * i], infos[3 * i + 1]); if (c) open.push({ cfg, c, cash }); else this.clear(cfg, "held", "waiting", "claim", "ata", "reconcile", "tick"); } catch (e) { fail(cfg, e); }
+      const tok = infos[3 * i + 2], cash = held(tok);
+      try { const c = this.settledCfg(infos[3 * i], infos[3 * i + 1]); if (c) open.push({ cfg, c, cash, slot: slots[i]! }); else this.clear(cfg, "held", "waiting", "claim", "ata", "reconcile", "tick"); } catch (e) { fail(cfg, e); }
     });
     this.stats.settled = open.length + bad; this.stats.left = 0;
     // tranches known to hold nothing worth a fee take no share from the others
@@ -408,10 +435,10 @@ export class EarnKeeper {
       const last = (x: { cfg: PublicKey }) => this.served.get(x.cfg.toBase58()) ?? 0;
       const acc = Math.max(2, Math.floor(this.atasLeft / open.length)), gave = (x: { cfg: PublicKey }) => this.gave.get(x.cfg.toBase58()) ?? 0; // two: a junior claim can need both
       open.sort((a, b) => last(a) - last(b) || gave(a) - gave(b));
-      const serve = async (x: { cfg: PublicKey; c: TrancheCfg; cash: bigint }, sends: number) => {
+      const serve = async (x: typeof open[number], sends: number) => {
         const { cfg, c } = x; this.share = { cfg: cfg.toBase58(), sends, sims: 3 * sends, atas: acc }; this.served.set(cfg.toBase58(), this.turn);
         try {
-          const pda = deriveTranchePda(this.o.program, cfg)[0], cash = await this.collect(cfg, c, pda, x.cash);
+          const pda = deriveTranchePda(this.o.program, cfg)[0], cash = await this.collect(cfg, c, pda, x.cash, x.slot);
           if (cash !== null) await this.claim(cfg, c, pda, cash);
           this.clear(cfg, "tick");
         } catch (e) { fail(cfg, e); return false; }
@@ -422,8 +449,8 @@ export class EarnKeeper {
       // what the others did not need: to those that could do more, one more turn each, on what is there now
       for (const [i, x] of more.entries()) if (some()) {
         try {
-          const [cfg, receipt, tok] = await this.o.conn.getMultipleAccountsInfo([x.cfg, x.c.pvReceipt, x.c.cashTok], "confirmed"), c = this.settledCfg(cfg, receipt);
-          if (c && tok) await serve({ cfg: x.cfg, c, cash: u64(Buffer.from(tok.data), 64) }, Math.max(2, Math.floor(this.sendsLeft / (more.length - i))));
+          const { context, value: [cfg, receipt, tok] } = await this.o.conn.getMultipleAccountsInfoAndContext([x.cfg, x.c.pvReceipt, x.c.cashTok], "confirmed"), c = this.settledCfg(cfg, receipt);
+          if (c) await serve({ cfg: x.cfg, c, cash: held(tok), slot: context.slot }, Math.max(2, Math.floor(this.sendsLeft / (more.length - i))));
         } catch (e) { fail(x.cfg, e); }
       }
     }
