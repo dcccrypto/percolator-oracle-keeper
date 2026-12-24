@@ -1,0 +1,3 @@
+/** why.ts RPC FILE : error and last log lines of the failed transactions in a run's json */
+import * as fs from "node:fs"; import { Connection } from "@solana/web3.js";
+const c = new Connection(process.argv[2]!, "confirmed"), seen = new Set<string>(); for (const s of JSON.parse(fs.readFileSync(process.argv[3]!, "utf8")).sent) { const x = await c.getTransaction(s.sig, { commitment: "confirmed", maxSupportedTransactionVersion: 1 as any }).catch((e) => (console.log(String(e).slice(0, 200)), null)); const k = JSON.stringify(x?.meta?.err ?? (x ? "ok" : "not found")); if (!seen.has(k)) { seen.add(k); console.log(k, x?.meta?.logMessages?.slice(-8)); } }
