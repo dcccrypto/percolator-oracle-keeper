@@ -74,10 +74,10 @@ test("many at once: the broke and the largest first, at most six takeovers a rou
 });
 
 const rnd = (seed: number) => { let x = seed * 2_654_435_761 >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4_294_967_296; }; };
-const WORLDS = Number(process.env.WORLDS ?? 12);
+const WORLDS = Number(process.env.WORLDS ?? 12), FROM = Number(process.env.WORLD_FROM ?? 1);
 test(`${WORLDS} random worlds of falling and rising prices, lost answers, dropped transactions, nodes behind and restarts: no second takeover that could land, no trader touched who can pay, nobody left in trouble, exact books`, { skip, timeout: 1_800_000 }, async (c) => {
   let took = 0, closed = 0, saved = 0;
-  for (let seed = 1; seed <= WORLDS; seed++) {
+  for (let seed = FROM; seed < FROM + WORLDS; seed++) {
     const r = rnd(seed), w = new World(), n = 2 + Math.floor(r() * 3), l = Array.from({ length: n }, (_, i) => w.launch(w.feed(`F${i}`, 50n * U * BigInt(1 + i)))), official = Object.fromEntries(l.map((x) => [x.feed.name, x])), takers = [w.taker(200_000n * U), w.taker(200_000n * U)], file = journal(), make = () => w.keeper({ official, takers: takers.map((x) => x.pfl), journal: file }); let k: Keeper = make();
     for (const x of l) w.buffer(x.market, 1_000n * U); await w.run(k, 10_000); const maker = w.trader(2_000_000n * U), people: Trader[] = [];
     for (let i = 0; i < 10; i++) { const t = w.trader(BigInt(300 + Math.floor(r() * 3_000)) * U), legs = 1 + Math.floor(r() * n); people.push(t); for (let j = 0; j < legs; j++) { const m = l[(i + j) % n].market, eq = w.P(t).capital + w.P(t).totalLockedMm, q = (eq * BigInt(Math.floor((r() * 85) / legs)) * U) / (10n * w.M(m).markPrice), peer = people.length > 1 && r() < 0.3 ? people[Math.floor(r() * (people.length - 1))] : maker; if (q < U / 100n) continue; const long = r() < 0.6; w.send(w.tradeIxs(m, long ? t : peer, long ? peer : t, q), [t.kp, peer.kp]); } }
