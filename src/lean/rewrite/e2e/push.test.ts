@@ -41,6 +41,18 @@ for (const buffer of [0n, 5_000n]) test(`a rug of 95 %, buffer $${buffer}: our t
   // the first long that cannot pay ends a market without a buffer, at the mark of that moment; with one the mark goes all the way
   if (buffer) { assert.equal(w.M(l.market).statusName, "Active"); assert.equal(mark(w, l), U / 20n); } else assert.notEqual(w.M(l.market).statusName, "Active");
 });
+for (const pooled of [false, true]) test(`a rug of 95 %, one person on both sides: he trades with himself at the old mark, past the price check${pooled ? ", while the pool has a position of its own" : ""}`, { skip }, async (c) => {
+  const { w, l, f, k, rc } = await stage(), money = (t: Trader) => { const p = w.P(t); return p.capital + p.totalLockedMm; }; w.buffer(l.market, 5_000n * U);
+  if (pooled) { const o = w.trader(5_000n * U); assert.ok(w.order(l, rc, o, false, 3_000n * U).ok); } await w.run(k, 30_000);
+  // the pushers have posted the fall, the mark is still at $1: six pairs of accounts, as large as their margin allows
+  const pairs = Array.from({ length: 6 }, () => [w.trader(210n * U), w.trader(3_000n * U)] as const), put = 6n * 3_210n * U, lp0 = w.P(rc.lp).capital, buf0 = w.M(l.market).buffer; w.post(f, U / 20n);
+  for (const [a, b] of pairs) w.trade(l.market, a, b, 900n * U);
+  await w.run(k, 2_700_000); for (const [a, b] of pairs) for (const t of [b, a]) { const g = w.P(t).legs.find((x) => x.market.equals(l.market)); if (g) w.order(l, rc, t, g.sideName === "short", (1n << 64n) - 1n, false); } await w.run(k, 60_000);
+  const got = pairs.reduce((x, [a, b]) => x + money(a) + money(b), 0n) - put, m = w.M(l.market); c.diagnostic(`${m.statusName}, mark ${m.markPrice}; he made $${Number(got) / 1e6} on 6 x $900; buffer ${Number(buf0) / 1e6} to ${Number(m.buffer) / 1e6}; pool ${Number(lp0) / 1e6} to ${Number(w.P(rc.lp).capital) / 1e6}`);
+  assert.equal(w.conserved(), 0n);
+  // his losing side is closed a few seconds of the fall after it is broke, and the market's buffer pays that part to his winning side: measured 1.8 % of the size. Nobody else pays
+  assert.ok(got <= (6n * 900n * U) / 50n, `made ${got}`); assert.ok(got <= buf0 - m.buffer, `made ${got}, more than the buffer paid`); if (!pooled) assert.equal(w.P(rc.lp).capital, lp0);
+});
 test("a pusher that lies is outvoted; two silent ones stop the price, the keeper says so, and closing still works", { skip }, async () => {
   const { w, l, f, k, rc } = await stage(), a = w.trader(2_000n * U), b = w.trader(2_000n * U); f.each = [U * 5n, U, U]; await w.run(k, 60_000); assert.equal(mark(w, l), U); assert.ok(w.order(l, rc, a, true, 500n * U).ok);
   f.each = [U, null, null]; await w.run(k, 90_000); assert.ok(!w.order(l, rc, b, true, 100n * U).ok, "opened on an old price"); assert.match([...k.prices.alarms.values()].join(), /feed price is \d+ slots old/); assert.ok(w.order(l, rc, a, false, (1n << 64n) - 1n, false).ok, "closing");
