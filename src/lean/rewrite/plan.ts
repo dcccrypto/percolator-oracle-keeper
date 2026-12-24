@@ -4,7 +4,8 @@
  *
  *   check          what a refresh (Op 10) would find: fine, takeover allowed (Op 15), or broke (Op 12)
  *   saviours       the refreshes of other portfolios after which an unpaid gain is paid and a trader no longer has to be closed ("losers first", docs/insurance-and-paid-gains.md of the Core)
- *   atStake        what the buffers of some markets pay if the price goes on against this trader: the one number that orders urgent work
+ *   atStake        what the buffers of some markets pay if the price goes on against this trader
+ *   urgency        the same for near and far prices, the near ones weighing more: the one number that orders urgent work
  *   planTakeover   the transaction [refresh loser, refresh taker, (refresh loser), takeover] with the amount this taker can carry
  *   credit         a takeover portfolio as it will be after a takeover of ours that no read shows yet
  */
@@ -68,21 +69,27 @@ export function check(p: Pfl, markets: Markets, slot: bigint): Check {
   c.state = c.risk.length ? "takeover" : c.money < c.mm && c.unpaid > 0n ? "held" : "ok";
   return c;
 }
-/** the price goes this much further against him before anybody acts */
-const STAKE_BPS = 1_000n;
+/** the price goes so much further against him before anybody acts */
+const STAKE_BPS = 1_000n, NEAR = [40n, 80n, 160n, 320n, 640n, 1_280n], FAR = 1_280n;
 /**
  * What the buffers of the markets `on` would pay for this portfolio if the price went 10 % further against it before anybody acted. The Core pays a loss from the position's own lock, then from free money, never
  * from another position's lock. So: for each position there, its loss that is not booked yet and 10 % of its value, less its own lock and its own gain; from the sum the free money goes off, as far as the losses of
  * his other positions leave it. Never below 0. A dollar more of it needs ten dollars of a position on these markets; nothing that happens on other markets raises it above that.
  */
-export function atStake(p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean): bigint {
+export function atStake(p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean, bps = STAKE_BPS): bigint {
   let need = 0n, free = p.capital;
   for (const l of p.legs) {
-    const m = markets.get(mkt(l)); if (!m || m.status === STATUS.RESOLVED) continue; const mine = on(mkt(l)), has = l.lockedMm + l.posPnl + unsettledPnl(m, l), x = (mine ? (notionalOf(m, l) * STAKE_BPS) / 10_000n : 0n) - has;
+    const m = markets.get(mkt(l)); if (!m || m.status === STATUS.RESOLVED) continue; const mine = on(mkt(l)), has = l.lockedMm + l.posPnl + unsettledPnl(m, l), x = (mine ? (notionalOf(m, l) * bps) / 10_000n : 0n) - has;
     if (x > 0n) { if (mine) need += x; else free -= x; }
   }
   if (free > 0n) need -= free; return need > 0n ? need : 0n;
 }
+/**
+ * THE order of urgent work: `atStake` for a price that goes 0.4 %, 0.8 %, 1.6 % ... 12.8 % further, added up, each divided by the square of its distance. For one position that is about its value divided by how far the
+ * price is from the point where the buffer starts to pay. So of two equal ones the nearer to that point comes first, and a small one comes before a large one only when it is nearer by more than it is smaller: in a long
+ * fall each is served in time, as long as there are places enough. At most (the distance is 0) it is some 60 times that of the same position at a margin of 5 %: an account of a few dollars does not come before a large one, and one of a tenth only until the large one is some 1.3 % away.
+ */
+export const urgency = (p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean): bigint => NEAR.reduce((s, h) => s + atStake(p, markets, on, h) * (FAR / h) ** 2n, 0n);
 /** the value of his positions there: decides between two with nothing at stake */
 export const valueOn = (p: Pick<Portfolio, "legs">, markets: Markets, on: (market: string) => boolean): bigint => p.legs.reduce((s, l) => { const m = markets.get(mkt(l)); return m && on(mkt(l)) ? s + notionalOf(m, l) : s; }, 0n);
 /** His gains on the markets `on`, when it is they that keep him above his maintenance margins or bring him there; else 0. (What a refresh leaves him, plus what those markets still owe him, less what others paid him with it) */
