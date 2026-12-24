@@ -1,0 +1,75 @@
+/**
+ * rewrite/controller.ts — the two permissionless duties of the RiskController (v9). There are no receivers any more, so nothing is drained.
+ *
+ *   Crank    moves the size limit of the pool with the market. Every trade through the controller does the same on its way, so this only keeps a quiet market from showing an old limit:
+ *            every 2 minutes while the market has positions, else every 15.
+ *   SyncRec  a holder's record says how much of his position was opened through the controller. After a liquidation, a takeover or a close elsewhere it says more than he has; then it is cut
+ *            to what he has, which frees the pool's lock. One scan of the records every 5 minutes.
+ * The controller of a market is the PDA of (market, creator) with the creator from the launcher record: one address, nobody else can put one in its place. A market without one is looked at
+ * every 5 s for its first 10 minutes (the creator adds it right after the launch), then once a minute.
+ */
+import type { PublicKey } from "@solana/web3.js";
+import { RC_CFG_SIZE, REC_SIZE, crank, deriveRiskCfg, parseRiskCfg, parseTakerRec, syncRec } from "./vendor/companions/risk.js";
+import type { Market } from "./vendor/core2/index.js";
+import type { Batcher, Item } from "./batch.js";
+import type { Book } from "./book.js";
+import type { MarketBudgets } from "./budget.js";
+import type { Acct } from "./chain.js";
+import { isOpen, mkt } from "./core.js";
+import type { Pins, Served } from "./registry.js";
+
+interface Rc { cfg: PublicKey; market: PublicKey; creator: string; sinceMs: number; lookMs: number; crankMs: number; lp: PublicKey | null; why: string }
+export const CRANK_MS = 120_000, CRANK_EMPTY_MS = 900_000, SYNC_MS = 300_000;
+const NEW_MS = 600_000, LOOK_NEW_MS = 5_000, LOOK_MS = 60_000, LOOKS = 10, SYNCS = 16;
+
+export class Controllers {
+  readonly rcs = new Map<string, Rc>();
+  readonly stats = { controllers: 0, cranks: 0, syncs: 0, records: 0, scanFails: 0 };
+  private scanMs = -Infinity; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey }[] = [];
+  constructor(private readonly o: { pins: Pins; batch: Batcher; budgets: MarketBudgets; now: () => number; log: (l: string) => void }) {}
+
+  /** cfgs that the next read should contain */
+  wants(served: ReadonlyMap<string, Served>): PublicKey[] {
+    const P = this.o.pins.riskController, t = this.o.now(); if (!P) return [];
+    for (const k of this.rcs.keys()) if (!served.has(k)) this.rcs.delete(k);
+    for (const [k, s] of served) { if (!s.creator) continue; const c = s.creator.toBase58(); if (this.rcs.get(k)?.creator !== c) this.rcs.set(k, { cfg: deriveRiskCfg(P, s.market, s.creator)[0], market: s.market, creator: c, sinceMs: t, lookMs: -Infinity, crankMs: -Infinity, lp: null, why: "" }); }
+    return [...this.rcs.values()].filter((x) => t - x.lookMs >= (x.lp ? 5 * LOOK_MS : t - x.sinceMs < NEW_MS ? LOOK_NEW_MS : LOOK_MS)).sort((a, b) => a.lookMs - b.lookMs).slice(0, LOOKS).map((x) => x.cfg);
+  }
+  use(read: ReadonlyMap<string, Acct | null>, markets: ReadonlyMap<string, Market>): void {
+    const P = this.o.pins; if (!P.riskController) return;
+    for (const [k, x] of this.rcs) {
+      const a = read.get(x.cfg.toBase58()); if (a === undefined) continue; x.lookMs = this.o.now(); if (!a) continue; // none yet (or a node that is behind)
+      x.lp = null; if (!a.owner.equals(P.riskController) || a.data.length !== RC_CFG_SIZE) continue; // the creator prepares the empty account first
+      try {
+        const c = parseRiskCfg(a.data), m = markets.get(k); if (!c.percolator.equals(P.percolator) || !c.dex.equals(P.dex) || !c.market.equals(x.market) || (m && c.marketId !== m.marketId)) { x.why = "it is for another market"; continue; }
+        x.lp = c.lpPortfolio; x.why = "";
+      } catch { x.why = "it does not parse"; }
+    }
+    this.stats.controllers = [...this.rcs.values()].filter((x) => x.lp).length;
+  }
+
+  scanDue(): boolean { return this.stats.controllers > 0 && this.o.now() - this.scanMs >= SYNC_MS; }
+  scanStart(): void { this.scanMs = this.o.now(); }
+  static filters() { return [{ dataSize: REC_SIZE }]; }
+  /** records that say more than their portfolio has. A portfolio we do not know is left alone */
+  scanResult(rows: readonly { pubkey: PublicKey; data: Buffer }[] | null, book: Book): void {
+    if (!rows) { this.stats.scanFails++; return; } const by = new Map([...this.rcs].filter(([, x]) => x.lp).map(([k, x]) => [x.cfg.toBase58(), k])); this.stats.records = 0; this.stale = [];
+    for (const row of rows) {
+      let r: ReturnType<typeof parseTakerRec>; try { r = parseTakerRec(row.data); } catch { continue; } const market = by.get(r.cfg.toBase58()); if (!market) continue; this.stats.records++;
+      const p = book.rows.get(r.portfolio.toBase58())?.p; if (!p || r.mag === 0n) continue;
+      const l = p.legs.find((x) => mkt(x) === market && isOpen(x)), has = l && (l.side === 1) === r.isLong ? l.rawBasis : 0n; if (r.mag > has) this.stale.push({ rec: row.pubkey, cfg: r.cfg, market, portfolio: r.portfolio });
+    }
+  }
+
+  plan(markets: ReadonlyMap<string, Market>, slot: number): Item[] {
+    const P = this.o.pins.riskController, t = this.o.now(), out: Item[] = []; if (!P) return out;
+    for (const [k, x] of this.rcs) {
+      const m = markets.get(k); if (!x.lp || !m || m.status !== 0 || t - x.crankMs < (m.activeLegs > 0n ? CRANK_MS : CRANK_EMPTY_MS) || !this.o.batch.ready(`rc:${k}`, slot)) continue;
+      x.crankMs = t; out.push({ key: `rc:${k}`, group: "risk", text: `RC ${k.slice(0, 8)}`, ixs: [crank(P, { cfg: x.cfg, market: x.market, lpPortfolio: x.lp })] });
+    }
+    for (const s of this.stale.splice(0, SYNCS)) { const x = this.rcs.get(s.market); if (x && this.o.budgets.try(s.market) && this.o.batch.ready(`rec:${s.rec.toBase58()}`, slot)) out.push({ key: `rec:${s.rec.toBase58()}`, group: "risk", text: `SYNC ${s.portfolio.toBase58().slice(0, 6)}…`, ixs: [syncRec(P, { cfg: s.cfg, takerPortfolio: s.portfolio, market: x.market, takerRec: s.rec })] }); }
+    return out;
+  }
+  /** the node's own simulation said that these work, and nothing else depends on them: what was sent is done */
+  sent(items: readonly Item[]): void { for (const i of items) if (this.o.batch.sentAt(i.key) !== null) { if (i.key.startsWith("rc:")) this.stats.cranks++; else this.stats.syncs++; this.o.batch.landed(i.key); } }
+}

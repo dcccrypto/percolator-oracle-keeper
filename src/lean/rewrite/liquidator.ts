@@ -50,13 +50,13 @@ export class Liquidator {
 
   private once(key: string, line: string, everyMs = 120_000): void { const t = this.o.now(), at = this.said.get(key); if (at !== undefined && t - at < everyMs) return; this.said.set(key, t); this.o.log(line); if (this.said.size > 5_000) this.said.clear(); }
 
-  /** portfolios that must be in every read: ours, those near trouble, those with something of ours on its way (then the ones read longest ago fill the request) */
-  wants(r: Pick<Round, "markets" | "served" | "book">, room: number): PublicKey[] {
-    const rows = r.book.on(new Set(r.served.keys())), first = new Set(this.o.takers.map((k) => k.toBase58()));
-    for (const x of rows) if (this.sent.has(x.p.key) || this.risk.has(x.p.key) || Book.near(x.p, r.markets)) first.add(x.p.key);
-    for (const x of this.o.outbox.recs) { first.add(x.victim); first.add(x.taker); }
-    const list = [...first]; if (list.length < room) for (const x of rows.sort((a, b) => a.readMs - b.readMs)) { if (list.length >= room) break; if (!first.has(x.p.key)) list.push(x.p.key); }
-    return list.map(keyOf);
+  /** the portfolios of the next read, most needed first: ours and those with something on its way or in trouble, then those near trouble, at most `most`; then, up to `room`, whoever was read longest ago */
+  wants(r: Pick<Round, "markets" | "served" | "book">, room: number, most: number): PublicKey[] {
+    const rows = r.book.on(new Set(r.served.keys())).sort((a, b) => a.readMs - b.readMs), list = new Set(this.o.takers.map((k) => k.toBase58())), rest: string[] = [];
+    for (const x of this.o.outbox.recs) if (x.slot === null || x.err !== null || x.slot > (r.book.rows.get(x.victim)?.slot ?? 0) || x.slot > (r.book.rows.get(x.taker)?.slot ?? 0)) { list.add(x.victim); list.add(x.taker); }
+    const urgent = (k: string) => this.sent.has(k) || this.risk.has(k); for (const x of rows) if (urgent(x.p.key)) list.add(x.p.key);
+    for (const x of rows) if (!list.has(x.p.key)) (Book.near(x.p, r.markets) && list.size < most ? list.add(x.p.key) : rest.push(x.p.key));
+    const out = [...list].slice(0, Math.max(most, this.o.takers.length)); for (const k of rest) { if (out.length >= room) break; out.push(k); } return out.map(keyOf);
   }
 
   private checks(r: Round): Map<string, Check> {
