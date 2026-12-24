@@ -40,6 +40,8 @@ export interface FastConfig {
   confirmTimeoutMs: number;
   /** re-read the on-chain feeds this often (ms): finds posts by other pushers */
   resyncMs: number;
+  /** a feed this fraction of the way to its move or timer rides along in a round that goes out anyway (0 = never) */
+  withFrac: number;
   /** blockhash reused for this long (ms). A blockhash lives 150 slots: 36 s at devnet's measured 0.238 s a slot (60 s at 0.4 s), so reuse + confirmTimeoutMs must stay well under 36 s */
   blockhashMs: number;
   /** micro-lamports per compute unit (0 = no priority fee) */
@@ -52,7 +54,7 @@ export interface FastConfig {
    */
   pipeline: boolean;
 }
-export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 1_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 10_000, cuPriceMicro: 0, hopProcessed: false, pipeline: false };
+export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 2_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 10_000, cuPriceMicro: 0, hopProcessed: false, pipeline: false, withFrac: 0.5 };
 
 export const MAX_TX = 1232;
 /** headroom for the signature of a second signer we never use and for rounding */
@@ -61,11 +63,11 @@ const TX_MARGIN = 4;
 // ---------------------------------------------------------------- pure: policy
 export interface FeedState { lastPrice: bigint | null; lastPublish: bigint; lastPostMs: number; inflight: boolean }
 export interface HermesView { price: bigint; publish: bigint }
-export interface Due { name: string; reason: "move" | "timer"; bps: number; ageMs: number }
+export interface Due { name: string; reason: "move" | "timer" | "with"; bps: number; ageMs: number }
 
 /** Feeds to post now, most urgent first: moved feeds by size of the move, then timer feeds by age. Never a feed whose Hermes publish time is not newer than the chain's, or one already in flight. */
-export function dueFeeds(names: string[], hermes: Record<string, HermesView | undefined>, state: Record<string, FeedState>, nowMs: number, c: Pick<FastConfig, "moveBps" | "maxGapMs" | "minGapMs">): Due[] {
-  const out: Due[] = [];
+export function dueFeeds(names: string[], hermes: Record<string, HermesView | undefined>, state: Record<string, FeedState>, nowMs: number, c: Pick<FastConfig, "moveBps" | "maxGapMs" | "minGapMs"> & { withFrac?: number }): Due[] {
+  const out: Due[] = [], rest: Due[] = [];
   for (const n of names) {
     const h = hermes[n], s = state[n];
     if (!h || !s || s.inflight || h.publish <= s.lastPublish) continue;
@@ -75,8 +77,12 @@ export function dueFeeds(names: string[], hermes: Record<string, HermesView | un
     if (s.lastPrice !== null && s.lastPrice > 0n) { const d = h.price > s.lastPrice ? h.price - s.lastPrice : s.lastPrice - h.price; bps = Number((d * 10_000_000n) / s.lastPrice) / 1000; }
     if (bps >= c.moveBps) out.push({ name: n, reason: "move", bps, ageMs: age });
     else if (age >= c.maxGapMs) out.push({ name: n, reason: "timer", bps: Number.isFinite(bps) ? bps : 0, ageMs: age });
+    else if (c.withFrac && (bps >= c.withFrac * c.moveBps || age >= c.withFrac * c.maxGapMs)) rest.push({ name: n, reason: "with", bps: Number.isFinite(bps) ? bps : 0, ageMs: age });
   }
-  return out.sort((a, b) => (a.reason === b.reason ? (a.reason === "move" ? b.bps - a.bps : b.ageMs - a.ageMs) : a.reason === "move" ? -1 : 1));
+  // a feed that is nearly due rides along: one more update instruction in a round that is going out anyway costs far less than a round of its own later
+  const rank = { move: 0, timer: 1, with: 2 } as const;
+  const all = out.length ? [...out, ...rest] : out;
+  return all.sort((a, b) => (a.reason !== b.reason ? rank[a.reason] - rank[b.reason] : a.reason === "timer" ? b.ageMs - a.ageMs : b.bps - a.bps));
 }
 
 // ---------------------------------------------------------------- pure: packing
@@ -335,7 +341,7 @@ export class FastPusher {
     const payload = this.o.hermesFetch ? await this.o.hermesFetch(ids) : await this.fetchHermes(ids);
     const view: Record<string, HermesView> = {};
     for (const f of this.o.feeds) { const u = payload.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "").toLowerCase()); if (u) view[f.name] = { price: u.price, publish: u.publishTime }; }
-    const due = dueFeeds(this.o.feeds.map((f) => f.name), view, this.state, this.now(), this.cfg);
+    const due = dueFeeds(this.o.feeds.map((f) => f.name), view, this.state, this.now(), { ...this.cfg, withFrac: this.cfg.withFrac });
     if (!due.length) return { started: 0, due };
     const slot = this.slotBusy.findIndex((b) => !b);
     if (slot < 0) return { started: 0, due }; // every scratch busy: the next tick asks again with a fresher payload

@@ -215,3 +215,12 @@ test("the blockhash is read once and reused inside blockhashMs, and read again a
   const bh = (metrics as { rpcCalls: Record<string, number> }[]).map((m) => m.rpcCalls.getLatestBlockhash ?? 0);
   assert.deepEqual(bh, [1, 0, 1]);
 });
+
+test("dueFeeds: a feed half way to its move rides along with a due one, after it; with withFrac 0 it does not; nothing rides alone", () => {
+  const state = { BTC: st(100_000n, 10n, 0), SOL: st(100_000n, 10n, 0), ETH: st(100_000n, 10n, 0) };
+  const c = { ...cfg, withFrac: 0.5 };
+  const h = { BTC: { price: 100_100n, publish: 11n }, SOL: { price: 100_020n, publish: 11n }, ETH: { price: 100_001n, publish: 11n } }; // 10 bps, 2 bps, 0.1 bps
+  assert.deepEqual(dueFeeds(["BTC", "SOL", "ETH"], h, state, 2000, c).map((d) => [d.name, d.reason]), [["BTC", "move"], ["SOL", "with"]]);
+  assert.deepEqual(dueFeeds(["BTC", "SOL", "ETH"], h, state, 2000, { ...cfg, withFrac: 0 }).map((d) => d.name), ["BTC"]);
+  assert.deepEqual(dueFeeds(["SOL", "ETH"], h, state, 2000, c), []);
+});
