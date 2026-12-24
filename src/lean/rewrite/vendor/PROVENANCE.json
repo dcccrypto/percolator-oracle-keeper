@@ -16,7 +16,7 @@
   "companions/feedrelay.ts": "649eb2e4bfe456968466924fe4c9dcecf7fabf5768fe857949a1c89af69ab0e9",
   "companions/launcher.ts": "a6736e2c5e7c4ed53a2e91d7bb7c63182b75d458d0910c8a881ca562858d5054",
   "companions/pushfeed.ts": "c2cfe71158f7bac1bf0228fba47e8cb6882d80cce78def4c7329037313422844",
-  "companions/risk.ts": "ba295e7b437e4102f567caa4e65d1a7a9bdcda036b80c634de1d2a2d91601309",
+  "companions/risk.ts": "33acafe8563c754d8187ac28465130b3f4135dc3136a4c9410dd58a4f0ddcc63",
   "core2/accounts.ts": "b8afbd38519ac5b0a29c6135a13c0bf43a5aaa0837b8d4a702212d593ae65101",
   "core2/bytes.ts": "2d2c435ad9e0ae900ccc59d546f10808494da7e624ff32b04d17484f2571a220",
   "core2/constants.ts": "934e62b7d9981b6f87b91344a69febb9d8ac6c0072f6416554bfd409aec55d7a",
