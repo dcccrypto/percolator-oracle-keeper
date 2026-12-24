@@ -2,7 +2,7 @@
  * rewrite/liquidator.ts — who is refreshed, taken over, closed and cleared, in which order (design: docs/lean-keeper-rewrite.md). The arithmetic is the program's own (plan.ts on vendor/core2);
  * every plan is made on portfolios read in this round, and the program judges it again when it lands.
  *
- * THE ORDER of urgent work is `inTime` (plan.ts) and nothing else: whoever has the least time first, and when there is not time enough for all, those last for whom the buffers would pay least. A refusal costs one question more; it changes no rank and makes no pause. All that
+ * THE ORDER of urgent work is `inTime` (plan.ts) and nothing else: the few for whom the buffers would pay more than for all smaller ones together; then whoever has the least time, and when there is not time enough for all, those last for whom the buffers would pay least. A refusal costs one question more; it changes no rank and makes no pause. All that
  * outlives the round: after an error on chain more of the taker's money is left out in the next plan for him (SAFETY_AGAIN).
  *
  *   takeover (Op 15)   a position below its maintenance margin goes to one of our takeover portfolios at the mark, for a fee. Nobody who can still pay is closed.
@@ -271,7 +271,7 @@ export class Liquidator {
         try {
           if (!own && this.front.has(k)) { over.add(k); continue; } const row = r.book.rows.get(k), c = wave && row ? check(row.p, r.markets, slot) : was; if (c.state !== "takeover") { over.add(k); w.why.set(k, "changed while we asked"); continue; }
           tries++; const take = this.take(c, r, slot, p, takes, own, second, wave && next < places ? beside : null), first = second ? undefined : save; if (typeof take === "string") { w.why.set(k, take); if (!first) { this.stats.unserved++; if (second) over.add(k); continue; } }
-          if (typeof take !== "string") takes.push(take); asks.push({ k, take: typeof take === "string" ? null : take, save: first }); asked.add(k); w.busy.add(k); const at = typeof take !== "string" && take.newLeg ? place(take.taker.key, take.r.market, take.r.leg.side) : "", too = beside.has(at); if (at) beside.add(at); if (too) next++; else if (!second) fresh++; // (only one of them gets the place)
+          if (typeof take !== "string") takes.push(take); asks.push({ k, take: typeof take === "string" ? null : take, save: first }); asked.add(k); w.busy.add(k); const at = typeof take !== "string" && take.newLeg ? place(take.taker.key, take.r.market, take.r.leg.side) : "", too = beside.has(at); if (at) beside.add(at); if (!second) { if (too) next++; else fresh++; } // (only one of them gets the place)
         } catch (e) { over.add(k); w.why.set(k, `left out: ${errText(e).slice(0, 120)}`); this.once(`error:${k}`, `WARNING ${k}: ${errText(e).slice(0, 200)}`); }
       }
       const answers = asks.map(async (x) => (x.save ? !(await this.saves(r, own, x.save, w.all.get(x.k)!, w)) : this.refuses(x.take!, own))), kept = new Set<string>(), got = new Set<string>(), sends: Promise<void>[] = []; let refused = 0, freed = false;

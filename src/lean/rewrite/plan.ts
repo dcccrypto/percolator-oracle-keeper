@@ -91,17 +91,25 @@ export const lasts = (p: Pick<Portfolio, "capital" | "legs">, markets: Markets, 
   let ok = -1, no = FAR_BPS; while (no - ok > 1) { const h = (ok + no) >> 1; if (atStake(p, markets, on, BigInt(h)) === 0n) ok = h; else no = h; } return Math.max(0, ok);
 };
 /**
- * THE order of urgent work. There are `places` in a round for each `kind` of it. The largest (by what is at stake) chooses first: a place in the last round in which he is still in time, or, when larger ones have taken
- * all of those, the first one after them. Within a round whoever is too late comes first, then whoever has the least time. So:
- *   - whoever has somebody smaller before him is in time all the same: however many small ones there are, they cost nobody larger anything
- *   - nobody waits for somebody larger who has time; when there are places enough for all, all are in time
+ * THE order of urgent work. There are `places` in a round for each `kind` of it.
+ *   1  The largest (by what is at stake), as long as the last of them has as much at stake as everybody smaller together, wait for nobody: at most half of the places. No crowd delays them, and nothing is lost by it: what they could
+ *      cost is more than all that waits.
+ *   2  For all others there are the places that are left. The largest chooses first: a place in the last round in which he is still in time, or, when larger ones have taken all of those, the first one after them. Within a round
+ *      whoever is too late comes first, then whoever has the least time. So whoever has somebody smaller before him is in time all the same; nobody waits for somebody larger who has time; and when there are places enough for all,
+ *      all are in time.
  */
 export function inTime<T extends { stake: bigint; lasts: number; kind: string }>(list: readonly T[], places: number): T[] {
-  const more = (a: T, b: T) => (a.stake > b.stake ? -1 : a.stake < b.stake ? 1 : 0), taken = new Map<string, number[]>();
-  return [...list].sort((a, b) => more(a, b) || a.lasts - b.lasts).map((x) => {
-    const n = taken.get(x.kind) ?? [], own = Math.floor(x.lasts / ROUND_BPS); taken.set(x.kind, n); let round = own; for (let d = 0, sum = 0; d < n.length || sum >= places * (d + 1); d++) { sum += n[d] ?? 0; if (d >= own && sum >= places * (d + 1)) round = d + 1; }
-    n[round] = (n[round] ?? 0) + 1; return { x, round, late: round > own };
-  }).sort((a, b) => a.round - b.round || Number(b.late) - Number(a.late) || (a.late ? more(a.x, b.x) : a.x.lasts - b.x.lasts || more(a.x, b.x))).map((y) => y.x);
+  const more = (a: T, b: T) => (a.stake > b.stake ? -1 : a.stake < b.stake ? 1 : 0), kinds = new Map<string, T[]>(), out: { x: T; round: number; late: boolean }[] = [];
+  for (const x of [...list].sort((a, b) => more(a, b) || a.lasts - b.lasts)) { const l = kinds.get(x.kind); if (l) l.push(x); else kinds.set(x.kind, [x]); }
+  for (const l of kinds.values()) {
+    let rest = l.reduce((s, x) => s + x.stake, 0n), first = 0; l.slice(0, places >> 1).forEach((x, i) => { rest -= x.stake; if (x.stake > 0n && x.stake >= rest) first = i + 1; });
+    const n: number[] = [], room = places - first; for (const [i, x] of l.entries()) {
+      if (i < first) { out.push({ x, round: -1, late: true }); continue; }
+      const own = Math.floor(x.lasts / ROUND_BPS); let round = own; for (let d = 0, sum = 0; d < n.length || sum >= room * (d + 1); d++) { sum += n[d] ?? 0; if (d >= own && sum >= room * (d + 1)) round = d + 1; }
+      n[round] = (n[round] ?? 0) + 1; out.push({ x, round, late: round > own });
+    }
+  }
+  return out.sort((a, b) => a.round - b.round || Number(b.late) - Number(a.late) || (a.late ? more(a.x, b.x) : a.x.lasts - b.x.lasts || more(a.x, b.x))).map((y) => y.x);
 }
 /** the value of his positions there: decides between two with nothing at stake */
 export const valueOn = (p: Pick<Portfolio, "legs">, markets: Markets, on: (market: string) => boolean): bigint => p.legs.reduce((s, l) => { const m = markets.get(mkt(l)); return m && on(mkt(l)) ? s + notionalOf(m, l) : s; }, 0n);
