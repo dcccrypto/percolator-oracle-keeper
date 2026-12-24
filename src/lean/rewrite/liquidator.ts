@@ -2,7 +2,7 @@
  * rewrite/liquidator.ts — who is refreshed, taken over, closed and cleared, in which order (design: docs/lean-keeper-rewrite.md). The arithmetic is the program's own (plan.ts on vendor/core2);
  * every plan is made on portfolios read in this round, and the program judges it again when it lands.
  *
- * THE ORDER of urgent work is `urgency` (plan.ts) and nothing else: what the buffers would pay for him, and how soon. A refusal costs one question more; it changes no rank and makes no pause. All that
+ * THE ORDER of urgent work is `inTime` (plan.ts) and nothing else: whoever has the least time first, and when there is not time enough for all, those last for whom the buffers would pay least. A refusal costs one question more; it changes no rank and makes no pause. All that
  * outlives the round: after an error on chain more of the taker's money is left out in the next plan for him (SAFETY_AGAIN).
  *
  *   takeover (Op 15)   a position below its maintenance margin goes to one of our takeover portfolios at the mark, for a fee. Nobody who can still pay is closed.
@@ -30,7 +30,7 @@ import type { Chain } from "./chain.js";
 import type { Bucket, MarketBudgets } from "./budget.js";
 import { TX_MAX, errText, isOpen, keyOf, mkt, txSize, type Pfl } from "./core.js";
 import type { Outbox, Rec } from "./outbox.js";
-import { check, credit, deadLegs, freeCapital, inTrouble, notionalOf, planTakeover, rescue, savedBy, urgency, valueOn, youngAt, type Check, type Markets, type RiskLeg, type TakeoverPlan } from "./plan.js";
+import { atStake, check, credit, deadLegs, freeCapital, inTrouble, notionalOf, planTakeover, inTime, lasts, rescue, savedBy, valueOn, youngAt, type Check, type Markets, type RiskLeg, type TakeoverPlan } from "./plan.js";
 import type { FeedPrice } from "./prices.js";
 import type { Pins, Served } from "./registry.js";
 
@@ -117,12 +117,13 @@ export class Liquidator {
     if (c.state === "broke") return counts([...c.losses].reduce((n, [k, x]) => (ours(k) ? n + x : n), 0n)) || c.p.legs.every((l) => ours(mkt(l))); if (c.state === "unknown") return c.p.legs.some((l) => ours(mkt(l)));
     return counts(savedBy(c, r.markets, ours));
   }
-  /** THE order of all urgent work: what the buffers of these markets would pay for him, and how soon. Nothing that was refused before, no count and no turn has a part in it */
-  private order<T>(r: Pick<Round, "markets">, own: boolean, list: readonly T[], of: (x: T) => { key: string; p: Pick<Pfl, "capital" | "legs"> }): T[] {
-    const on = this.on(own); return list.map((x) => { const { key, p } = of(x); return { x, key, a: urgency(p, r.markets, on), v: valueOn(p, r.markets, on) }; }).sort((a, b) => up(a.a, b.a) || up(a.v, b.v) || (a.key < b.key ? -1 : 1)).map((y) => y.x);
+  /** THE order of all urgent work (`inTime`): how long he lasts, and what the buffers of these markets would pay for him. Nothing that was refused before, no count and no turn has a part in it */
+  private order<T>(r: Pick<Round, "markets">, own: boolean, list: readonly T[], of: (x: T) => { key: string; p: Pick<Pfl, "capital" | "legs"> }, /** takeovers, closings and saves have places of their own */ kind: (x: T) => string = () => ""): T[] {
+    const on = this.on(own), rows = list.map((x) => { const { key, p } = of(x); return { x, key, stake: atStake(p, r.markets, on), v: valueOn(p, r.markets, on), lasts: lasts(p, r.markets, on), kind: kind(x) }; });
+    return inTime(rows.sort((a, b) => up(a.stake, b.stake) || up(a.v, b.v) || (a.key < b.key ? -1 : 1)), PLACES[own ? 0 : 1]).map((y) => y.x);
   }
   private queue(r: Pick<Round, "markets">, own: boolean, all: Iterable<Check>): Check[] {
-    const on = this.on(own); return this.order(r, own, [...all].filter((c) => (inTrouble(c) || c.state === "held" || c.collects) && (this.own(r, c) === own || (!own && c.state === "takeover" && c.risk.some((x) => on(x.market))))), (c) => ({ key: c.p.key, p: c.after ?? c.p }));
+    const on = this.on(own); return this.order(r, own, [...all].filter((c) => (inTrouble(c) || c.state === "held" || c.collects) && (this.own(r, c) === own || (!own && c.state === "takeover" && c.risk.some((x) => on(x.market))))), (c) => ({ key: c.p.key, p: c.after ?? c.p }), (c) => c.state);
   }
 
   /** what the next read has to contain. `first`: for our own request, ours in trouble or near it by what is at stake, with the markets of those in trouble. `more`: the same for users' markets, at most `most`.
