@@ -732,6 +732,26 @@ test("earn: a claim that is refused at the send, after its simulation passed, pu
   } finally { Object.assign(txDefaults, was); }
 });
 
+test("earn: a claim that fails on the chain, or behind a long text of the node, costs the others in its transaction one more send, not one each (council r7)", async () => {
+  const was = { ...txDefaults }; Object.assign(txDefaults, { pollMs: 1, budgetMs: 1 });
+  try {
+    for (const how of ["chain", "long text"]) {
+      const ch = new Chain(), { tickets } = settled(ch, [40n, 30n, 20n, 10n], [], 100n), thief = key(), shapes: string[] = []; let failed: unknown = null, never = false;
+      ch.conn.sendRawTransaction = async (raw: Buffer) => {
+        const tx = Transaction.from(raw), held = ch.get(tickets[0].dest)!.data; shapes.push(ops(tx)); thief.toBuffer().copy(held, 32); failed = null;
+        const err = (ch as any).dry(() => (ch as any).run(tx.instructions)); never = !!err && how !== "chain";
+        if (!err) (ch as any).run(tx.instructions);
+        tickets[0].owner.toBuffer().copy(ch.get(tickets[0].dest)!.data, 32); if (!err) return "sig"; // theirs again before the next simulation
+        if (how === "chain") failed = err; else throw new Error(`node 3 of 5 (${"x".repeat(60)}) said: Error processing Instruction ${err.InstructionError[0]}: custom program error: 0x${err.InstructionError[1].Custom.toString(16)}`);
+        return "sig";
+      };
+      ch.conn.getSignatureStatuses = async () => ({ value: [never ? null : failed ? { confirmationStatus: "finalized", err: failed } : { confirmationStatus: "confirmed", err: null }] });
+      await keeper(ch).k.safeTick();
+      assert.ok(tickets.slice(1).every((x) => ch.bal(x.dest) > 0n), how); assert.deepEqual(shapes.slice(1).filter((x) => /^9\+9\+9$/.test(x)), ["9+9+9"], `${how}: ${shapes}`); assert.ok(shapes.length <= 4, `${how}: ${shapes}`);
+    }
+  } finally { Object.assign(txDefaults, was); }
+});
+
 test("earn: an owner whose claim was refused by itself is left out of the transactions of several in the same tick", async () => {
   // the owner's junior ticket needs Materialize, so it goes alone and first; their second ticket is in the four that follow
   const ch = new Chain(), t = ch.tranche({ extActive: 2n, owed: 600n, cash: 600n }), owner = key(); ch.patch(t.cfg, O.grpJRemSh, 1_000n); ch.patch(t.cfg, 576, 500n); ch.patch(t.cfg, O.grpJFill, 400n);
