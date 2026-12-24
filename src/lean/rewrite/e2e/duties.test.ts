@@ -51,6 +51,13 @@ test("a keeper far over its request budget still finds a new trader and protects
   assert.ok(ops(w, "percolator:15").length > 0, w.lines.slice(-10).join("\n")); assert.equal(ops(w, "percolator:12").length, 0);
 });
 
+test("while one price falls for minutes and the request budget is used up, the prices of the empty markets stay young enough to trade at", { skip }, async () => {
+  // regression (run against a deployed stack, 24 Dec): the renewal of an empty market waited for the budget and came 11 slots after the price had expired
+  const { w, l, maker, k } = await stage(3, 100_000n, { LEAN_RPC_PER_MIN: "20" }), t = w.trader(1_000n * U); w.trade(l[0].market, t, maker, U); w.post(l[0].feed, (l[0].feed.price * 80n) / 100n); let oldest = 0n, low = 1;
+  await w.run(k, 900_000, () => { for (const x of l.slice(1)) { const m = w.M(x.market), age = BigInt(w.slot) - m.lastOracleSlot; if (age > oldest) oldest = age; } low = Math.min(low, k.chain.bucket.fill); return false; });
+  assert.ok(low < 0.15, `${low}`); assert.ok(oldest < 600n, `${oldest} slots`);
+});
+
 test("bad debt: without takeover money a trader is closed only once he is broke, and the books stay exact", { skip }, async () => {
   const { w, l, maker, k } = await stage(2, 0n), t = w.trader(1_000n * U); w.buffer(l[0].market, 100n * U);
   w.trade(l[0].market, t, maker, 60n * U); w.trade(l[1].market, t, maker, 15n * U); w.post(l[0].feed, (l[0].feed.price * 78n) / 100n); let early = false;

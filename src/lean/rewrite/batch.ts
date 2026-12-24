@@ -9,7 +9,7 @@ import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { TX_MAX, txSize } from "./core.js";
 import type { Chain, Fired } from "./chain.js";
 
-export interface Item { /** what it is about: one entry per market or portfolio */ key: string; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number }
+export interface Item { /** what it is about: one entry per market or portfolio */ key: string; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean }
 interface Mark { maxPauseMs: number; fails: number; untilMs: number; alone: boolean; misses: number; sentSlot: number | null; why: string }
 export interface BatchStats { sent: number; items: number; refused: number; noVerdict: number; held: number }
 

@@ -3,7 +3,7 @@
  *
  *   STACK_RPC=http://127.0.0.1:PORT STACK_MANIFEST=…/stack-manifest.public.json STACK_KEYS=…/keys (test keys of that local stack) RUN_DIR=<empty folder> node --import tsx/esm src/lean/rewrite/e2e/stack-run.ts
  *   JOURNEY="<command>"   optional: a command that launches a market and trades in it (the deploy scripts' journey2)
- * It posts the prices (surfnet_setAccount, every 4 s), opens a 9x long in BTC and SOL against a short, lets BTC fall 9 %, and expects: every market fresh, the long taken over with money left, the short paid,
+ * It posts the prices (surfnet_setAccount, every 4 s), opens a 9x long in BTC and SOL against a short, lets BTC fall 14 %, and expects: every market fresh, the long taken over with money left, the short paid,
  * a market launched meanwhile served, a killed keeper started again, the vault exact.
  */
 import * as fs from "node:fs";
@@ -35,7 +35,8 @@ async function post(sym: string) {
   b.writeBigInt64LE(v, 73); b.writeBigUInt64LE(v / 2_500n, 81); b.writeInt32LE(-8, 89); b.writeBigInt64LE(unix, 93); b.writeBigInt64LE(unix - 1n, 101); b.writeBigInt64LE(v, 109); b.writeBigUInt64LE(v / 2_500n, 117); b.writeBigUInt64LE(slot - 1n, 125);
   await raw("surfnet_setAccount", [f.pda, { lamports: 10_000_000, owner: m.pythReceiver, data: b.toString("hex") }]);
 }
-let feeding = true; const feeder = (async () => { while (feeding) { for (const s of Object.keys(price)) await post(s).catch((e) => say(`feed ${s}: ${e.message}`)); await sleep(4_000); } })();
+let feeding = true; const feeder = (async () => { for (const s of Object.keys(price)) { const v = (await M(new PublicKey(m.markets[s].market))).markPrice; if (v > 0n) price[s] = v; } // a second run goes on from the prices of the first
+  while (feeding) { for (const s of Object.keys(price)) await post(s).catch((e) => say(`feed ${s}: ${e.message}`)); await sleep(4_000); } })();
 const until = async (what: string, secs: number, f: () => Promise<boolean>) => { const end = Date.now() + secs * 1000, from = Date.now(); for (;;) { if (await f().catch(() => false)) { say(`${what}: after ${((Date.now() - from) / 1000).toFixed(1)} s`); return; } if (Date.now() > end) throw new Error(`not in ${secs} s: ${what}`); await sleep(500); } };
 
 async function trader(kp: Keypair, usd: bigint) { const p = Keypair.generate(); await send([...mintTo(funder.publicKey, usd * U), ...core.createPortfolioIxs(P, { dex, portfolio: p.publicKey, owner: kp.publicKey, payer: funder.publicKey }), core.depositCollateral(P, { dex, mint, vault, portfolio: p.publicKey, depositor: funder.publicKey, sourceToken: ata(funder.publicKey), amount: usd * U })], [p, kp]); return { kp, pfl: p.publicKey }; }
@@ -49,7 +50,7 @@ const conserved = async () => { const all = await conn.getProgramAccounts(P, "co
 async function main() {
   fs.mkdirSync(DIR, { recursive: true }); const keeper = Keypair.generate(), keyFile = path.join(DIR, "keeper.json"), svc = path.join(DIR, "svc"), health = () => JSON.parse(fs.readFileSync(path.join(svc, "run/health-keeper.json"), "utf8")).health, log = () => fs.readFileSync(path.join(svc, "logs/keeper.log"), "utf8");
   fs.writeFileSync(keyFile, JSON.stringify([...keeper.secretKey]), { mode: 0o600 }); await send([SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: keeper.publicKey, lamports: 2e9 }), ...mintTo(keeper.publicKey, 20_000n * U)]);
-  const E = { ...process.env, SVC_DIR: svc, LEAN_STACK_MANIFEST: MANIFEST, LEAN_KEYPAIR: keyFile, LEAN_RPC_URL: RPC, LEAN_CLUSTER: "local", LIQ_PORTFOLIO_FILE: path.join(DIR, "takeover-portfolios.txt") };
+  const E = { ...process.env, SVC_DIR: svc, LEAN_STACK_MANIFEST: MANIFEST, LEAN_KEYPAIR: keyFile, LEAN_RPC_URL: RPC, LEAN_CLUSTER: "local", LEAN_RPC_PER_MIN: process.env.LEAN_RPC_PER_MIN ?? "120", LIQ_PORTFOLIO_FILE: path.join(DIR, "takeover-portfolios.txt") };
   const made = spawnSync("node", ["--import", "tsx/esm", "scripts/lean-rewrite-portfolio.ts", "--usd=5000", "--count=2", "--live"], { env: E, encoding: "utf8" }); assert.equal(made.status, 0, made.stderr); fs.writeFileSync(E.LIQ_PORTFOLIO_FILE, `# takeover portfolios\n${made.stdout}`); say(`takeover portfolios ${made.stdout.trim().split("\n").join(" ")}`);
   const service = spawn("bash", ["scripts/lean-rewrite.sh"], { env: E, stdio: "inherit" }), official = Object.entries(m.markets as Record<string, any>).map(([s, x]) => ({ s, k: new PublicKey(x.market) }));
   try {
@@ -58,11 +59,12 @@ async function main() {
     const second = spawnSync("bash", ["scripts/lean-rewrite.sh"], { env: E, encoding: "utf8" }); assert.equal(second.status, 1); assert.match(second.stdout, /already running/); say("a second instance on the same folder is refused");
     const long = await trader(Keypair.generate(), 1_000n), short = await trader(Keypair.generate(), 20_000n); await trade("BTC", long, short, 6_000n); await trade("SOL", long, short, 2_500n); say("a trader with 1000 USDC is long 6000 BTC and 2500 SOL against a short");
     let journey: Promise<number | null> | null = null; if (process.env.JOURNEY) { const out = fs.openSync(path.join(DIR, "journey.log"), "w"), j = spawn("bash", ["-c", process.env.JOURNEY], { stdio: ["ignore", out, out] }); journey = new Promise((r) => j.on("exit", r)); }
-    // 9 % in 90 s
-    for (let i = 0; i < 30; i++) { price.BTC -= 300n * U; await post("BTC"); await sleep(3_000); } const h1 = health(); say(`feed at ${price.BTC / U}, mark at ${(await M(official.find((o) => o.s === "BTC")!.k)).markPrice / U}; health ${h1.code} ${h1.reasons.join("; ")}`);
+    // 14 % in 2 minutes
+    const fall = (price.BTC * 35n) / 10_000n;
+    for (let i = 0; i < 40; i++) { price.BTC -= fall; await post("BTC"); await sleep(3_000); } const h1 = health(); say(`feed at ${price.BTC / U}, mark at ${(await M(official.find((o) => o.s === "BTC")!.k)).markPrice / U}; health ${h1.code} ${h1.reasons.join("; ")}`);
     const pid = spawnSync("pgrep", ["-P", String(service.pid)], { encoding: "utf8" }).stdout.trim().split("\n").map(Number).find((p) => /lean-keeper\.ts/.test(spawnSync("ps", ["-p", String(p), "-o", "command="], { encoding: "utf8" }).stdout)); assert.ok(pid); process.kill(pid, "SIGKILL"); const starts = log().split("rewrite keeper \"").length; say(`keeper process ${pid} killed`);
     await until("the service started it again", 60, async () => log().split("rewrite keeper \"").length > starts);
-    await until("the long was taken over", 420, async () => log().includes(long.pfl.toBase58().slice(0, 6)) && health().takeovers.landed > 0 || (await F(long.pfl)).legs.length < 2);
+    await until("the long was taken over", 900, async () => health().takeovers.landed > 0);
     await until("the mark reached the feed", 600, async () => { const x = (await M(official.find((o) => o.s === "BTC")!.k)).markPrice, d = x > price.BTC ? x - price.BTC : price.BTC - x; return d * 10_000n < price.BTC * 12n; }); await sleep(10_000);
     const l = await F(long.pfl), s = await F(short.pfl), h = health(); say(`long: ${l.legs.length} places, ${Number(l.capital + l.totalLockedMm) / 1e6} USDC; short: ${s.legs.length} places, ${Number(s.capital + s.totalLockedMm) / 1e6} USDC`); say(`health ${JSON.stringify(h)}`);
     if (journey) { say(`journey ended with ${await journey}`); await sleep(5_000); }

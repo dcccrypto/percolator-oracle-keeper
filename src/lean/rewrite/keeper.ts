@@ -98,8 +98,8 @@ export class Keeper {
     for (const [k, a] of read) if (!this.markets.has(k) && this.book.rows.has(k)) this.book.put(k, a); for (const k of cfg.takers) this.book.put(k.toBase58(), read.get(k.toBase58()));
     this.book.watch(this.markets, now.keys()); this.controllers.use(read, this.markets); this.budgets.keep(new Set(now.keys()));
 
-    // prices: markets with positions first; an empty one costs its own budget, and waits when ours is nearly used up
-    const cranks = this.prices.plan([...now.values()], this.markets, read, unix, slot).filter((i) => i.group === "positions" || (this.chain.room("emptyPrice") && this.budgets.try(i.key)));
+    // prices: markets with positions first; an empty one costs its own budget, and waits when ours is nearly used up - unless its price gets too old to trade at (once in 3/4 of the price's life, 12 in a transaction)
+    const cranks = this.prices.plan([...now.values()], this.markets, read, unix, slot).filter((i) => i.group === "positions" || ((i.renew || this.chain.room("emptyPrice")) && this.budgets.try(i.key)));
     const round: Round = { markets: this.markets, served: now, slot, feeds: this.prices.feeds, book: this.book };
     const positions = async () => {
       const need = this.liquidator.missing(round); if (need.length) { const more = await this.chain.read(need); this.put(more, need.map((k) => k.toBase58()).filter((k) => this.markets.has(k) || foreign.has(k))); for (const k of need) if (!this.markets.has(k.toBase58())) this.book.put(k.toBase58(), more.get(k.toBase58())); }
