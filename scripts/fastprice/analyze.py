@@ -6,8 +6,14 @@ skip = float(args[args.index("--skip") + 1]) if "--skip" in args else 60.0
 outf = args[args.index("--out") + 1] if "--out" in args else None
 labels = dict(x.split("=") for x in args[args.index("--labels") + 1].split(",")) if "--labels" in args else {}
 ticks = collections.defaultdict(list)  # feed -> [(t_ms, price)]
-for l in open(truth_f):
-    r = json.loads(l); ticks[r["feed"]].append((r["t"], int(r["price"])))
+NOTRUTH = truth_f == "-"   # devnet: no exchange truth, only the age of the price on chain
+if not NOTRUTH:
+    for l in open(truth_f):
+        r = json.loads(l); ticks[r["feed"]].append((r["t"], int(r["price"])))
+else:
+    for l in open(obs_f):
+        r = json.loads(l)
+        if r["kind"] == "chain": ticks[r["feed"]].append((r["t"], int(r["price"])))
 chain = collections.defaultdict(list)  # (shard, feed) -> [(t_seen, publish, price)]
 bal = {}; first_t = None; last_t = None
 for l in open(obs_f):
@@ -35,12 +41,13 @@ for sh in shards:
             i = bisect.bisect_right(ct, t) - 1
             if i >= 0:
                 stale.append(t / 1000 - ch[i][1])  # seconds since the publish time of the price on chain (whole seconds, floor)
-                j = bisect.bisect_right(tt, t) - 1
-                tp = ticks[feed][j][1]; err.append(abs(ch[i][2] - tp) * 10000 / tp)
+                if not NOTRUTH:
+                    j = bisect.bisect_right(tt, t) - 1
+                    tp = ticks[feed][j][1]; err.append(abs(ch[i][2] - tp) * 10000 / tp)
             t += 250
     # jump lag: truth ticks that moved >= 40 bps in one tick = injected jumps; lag = first chain observation within 25 % of the jump's price level
     lags = []
-    for feed in ticks:
+    for feed in (ticks if not NOTRUTH else []):
         tk = ticks[feed]; ch = chain.get((sh, feed), [])
         for k in range(1, len(tk)):
             mv = (tk[k][1] - tk[k-1][1]) * 10000 / tk[k-1][1]
