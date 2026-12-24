@@ -30,6 +30,7 @@ export class Keeper {
   served = new Map<string, Served>(); cut = 0;
   readonly stats = { rounds: 0, failed: 0, lastOkMs: 0, startMs: 0, lastError: "", roundMs: 0 };
   lamports: number | null = null;
+  /** positions that we cleared, closed or took over so far */ private moved = 0;
   private readonly now: () => number; private readonly o: KeeperOptions; private readonly gone = new Map<string, number>(); private readonly slots = new Map<string, number>(); private readonly foreignMs = new Map<string, number>(); private readonly background = new Set<Promise<void>>(); private readonly busy = new Set<string>(); private stop = false; private clockMs = 0; private unixSeen: bigint | null = null;
 
   constructor(o: KeeperOptions) {
@@ -65,7 +66,7 @@ export class Keeper {
     const { pins } = this.o.cfg, fill = this.chain.bucket.fill;
     if (this.registry.scanDue() && (fill > 0 || this.registry.grew) && !this.busy.has("launches")) this.run1("launches", async () => { try { const r = await this.scan(pins.launcher!, this.registry.scanFilters()); this.registry.scanResult(r.rows.map((x) => ({ pubkey: x.pubkey, data: x.a.data }))); } catch (e) { this.registry.scanResult(null); throw e; } });
     if (this.served.size && this.book.scanDue() && (fill > 0 || this.book.overdue) && !this.busy.has("portfolios")) { this.book.scanStart(); this.run1("portfolios", async () => { try { const r = await this.scan(pins.percolator, portfolioDexFilters(pins.dex)); this.book.scanResult(r.rows.map((x) => ({ key: x.pubkey.toBase58(), a: x.a })), r.slot); } catch (e) { this.book.scanResult(null, 0); throw e; } }); }
-    if (this.controllers.scanDue() && this.chain.room("risk")) { this.controllers.scanStart(); this.run1("records", async () => { try { const r = await this.scan(pins.riskController!, Controllers.filters()); this.controllers.scanResult(r.rows.map((x) => ({ pubkey: x.pubkey, data: x.a.data })), this.book); } catch (e) { this.controllers.scanResult(null, this.book); throw e; } }); }
+    if (this.controllers.scanDue() && this.chain.room("risk", "records")) { this.controllers.scanStart(); this.run1("records", async () => { try { const r = await this.scan(pins.riskController!, Controllers.filters()); this.controllers.scanResult(r.rows.map((x) => ({ pubkey: x.pubkey, data: x.a.data })), this.book); } catch (e) { this.controllers.scanResult(null, this.book); throw e; } }); }
   }
 
   /** one round. The answer is the pause until the next one */
@@ -103,12 +104,12 @@ export class Keeper {
     const round: Round = { markets: this.markets, served: now, slot, feeds: this.prices.feeds, book: this.book };
     const positions = async () => {
       const need = this.liquidator.missing(round); if (need.length) { const more = await this.chain.read(need); this.put(more, need.map((k) => k.toBase58()).filter((k) => this.markets.has(k) || foreign.has(k))); for (const k of need) if (!this.markets.has(k.toBase58())) this.book.put(k.toBase58(), more.get(k.toBase58())); }
-      await this.liquidator.act(round);
+      const s = this.liquidator.stats, done = () => s.cleared + s.liquidations + this.outbox.stats.landed, n = this.moved; await this.liquidator.act(round); this.moved = done(); if (this.moved > n) this.controllers.soon();
     };
     const done = await Promise.allSettled([cranks.length ? this.batch.send(cranks, slot, 12) : null, positions(), this.risk(slot)]); this.outbox.forget(slot);
     for (const d of done) if (d.status === "rejected") throw d.reason;
   }
-  private async risk(slot: number): Promise<void> { if (!this.chain.room("risk")) return; const items = this.controllers.plan(this.markets, slot); if (!items.length) return; await this.work.send(items, slot, 4); this.controllers.sent(items); }
+  private async risk(slot: number): Promise<void> { const items = this.controllers.plan(this.markets, slot, this.chain.room("risk")); if (!items.length) return; await this.work.send(items, slot, 4); this.controllers.sent(items); }
 
   async run(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) { const ms = await this.round(); await new Promise<void>((r) => { const h = setTimeout(r, ms); signal.addEventListener("abort", () => { clearTimeout(h); r(); }, { once: true }); }); }

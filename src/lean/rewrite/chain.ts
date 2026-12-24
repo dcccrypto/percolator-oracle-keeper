@@ -37,9 +37,10 @@ export class Chain {
   private bh: { blockhash: string; lastValid: number; atMs: number } | null = null; private nonce = 0;
   constructor(readonly o: { conn: Connection; payer: Keypair; now: () => number; perMin?: number; timeoutMs?: number; cu?: number }) { this.bucket = new Bucket(o.perMin ?? 60, Math.max(20, o.perMin ?? 60), o.now); }
 
-  private readonly had = new Map<Need, number>();
-  /** may something of this kind be done now? When the budget never recovers, once every 10 minutes all the same: nothing is put off for ever */
-  room(need: Need): boolean { const t = this.o.now(), last = this.had.get(need); if (last === undefined) this.had.set(need, t); if (this.bucket.fill < RESERVE[need] && t - (last ?? t) < STARVED_MS) return false; this.had.set(need, t); return true; }
+  private readonly had = new Map<string, number>();
+  /** may something of this kind be done now? When the budget never recovers, once every 10 minutes all the same: nothing is put off for ever.
+   *  `id` = who asks: two duties of one kind each have their own ten minutes (the first one used up the turn of the second) */
+  room(need: Need, id: string = need): boolean { const t = this.o.now(), last = this.had.get(id); if (last === undefined) this.had.set(id, t); if (this.bucket.fill < RESERVE[need] && t - (last ?? t) < STARVED_MS) return false; this.had.set(id, t); return true; }
   /** requests in the last minute */
   get perMinute(): number { const t = this.o.now() - 60_000; while (this.recent.length && this.recent[0] < t) this.recent.shift(); return this.recent.length; }
   async call<T>(method: string, f: (c: Connection) => Promise<T>, ms = this.o.timeoutMs ?? 8_000): Promise<T> {

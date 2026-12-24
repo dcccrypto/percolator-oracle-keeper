@@ -28,6 +28,8 @@ interface Launch { key: string; market: PublicKey; cfg: PublicKey; creator: Publ
 
 /** the slow scan; a launch whose relay cfg is not there is looked at in every read for WAIT_MS, then with every slow look */
 export const SCAN_MS = 300_000, WAIT_MS = 600_000, LOOK_MS = 60_000;
+/** the relay cfg of a market of the manifest, and of any relay that the guardian stopped, is read more often: a pause and its end must show within seconds */
+export const LOOK_OFFICIAL_MS = 10_000, LOOK_HALTED_MS = 5_000;
 /** new launches looked at in one read */
 const LOOK_MAX = 20, /** of these, places kept for markets that are served already */ LOOK_SERVED = 5;
 
@@ -44,7 +46,7 @@ export class Registry {
 
   /** what the next read has to contain for this: the launcher cfgs, and [market, cfg] of the launches that wait or are due for another look */
   wants(): PublicKey[] {
-    const t = this.now(), due = [...this.launches.values()].filter((l) => l.state !== "refused" && (l.state === "wait" ? t - l.sinceMs < WAIT_MS || t - l.atMs >= SCAN_MS : t - l.atMs >= LOOK_MS));
+    const t = this.now(), due = [...this.launches.values()].filter((l) => l.state !== "refused" && (l.state === "wait" ? t - l.sinceMs < WAIT_MS || t - l.atMs >= SCAN_MS : t - l.atMs >= (this.served.get(l.key)?.halted ? LOOK_HALTED_MS : l.official !== null ? LOOK_OFFICIAL_MS : LOOK_MS)));
     // whoever was looked at longest ago first (a new launch was never), then the newest: a crowd of broken launches cannot keep a good one waiting for more than a few reads
     due.sort((a, b) => a.atMs - b.atMs || Number(b.launchSlot - a.launchSlot)); const wait = due.filter((l) => l.state === "wait"), old = due.filter((l) => l.state !== "wait"), n = Math.min(old.length, LOOK_SERVED);
     return [...this.pins.launcherCfgs, ...[...wait.slice(0, LOOK_MAX - n), ...old.slice(0, n)].flatMap((l) => [l.market, l.cfg])];
@@ -59,7 +61,7 @@ export class Registry {
       if ("wait" in r) { l.why = r.wait; if (l.state !== "served") l.state = "wait"; continue; } // a served one stays: a node that is behind does not show it
       if ("no" in r) { this.log(`${l.official ? "ALARM" : "not served:"} market ${l.key}: ${r.no}`); this.served.delete(l.key); l.state = "refused"; l.why = r.no; this.stats.refused++; continue; }
       if (l.state !== "served") this.log(`SERVING ${r.ok.name} ${l.key} (${r.ok.oracle}, ${l.official ? "manifest" : `launched in slot ${l.launchSlot} by ${l.creator!.toBase58()}`})`);
-      l.state = "served"; l.why = ""; this.served.set(l.key, r.ok);
+      l.state = "served"; l.why = ""; { const was = this.served.get(l.key)?.halted ?? false; if (was !== r.ok.halted) this.log(r.ok.halted ? `PAUSED ${r.ok.name}: the guardian stopped its relay; no price, no takeover and no liquidation there until he starts it again` : `the relay of ${r.ok.name} runs again`); } this.served.set(l.key, r.ok);
     }
     this.stats.waiting = [...this.launches.values()].filter((l) => l.state === "wait").length;
   }

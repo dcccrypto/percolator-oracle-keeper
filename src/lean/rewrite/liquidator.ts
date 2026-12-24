@@ -32,7 +32,7 @@ interface Take { c: Check; r: RiskLeg; taker: Pfl; plan: TakeoverPlan; ixs: Tran
 const SAVE_SLOTS = 15, SAVE_AGAIN_SLOTS = 150;
 /** a takeover of ours not seen landing for this long no longer keeps its takeover portfolio from others (it always keeps its victim) */
 const LOST_SLOTS = 30;
-const MAX_TAKES = 6, MAX_CLOSES = 6, REFRESH_MIN = 250_000n, REFRESH_MS = 60_000, REFRESH_MAX = 24, ALARM_MS = 6_000;
+const MAX_TAKES = 6, MAX_CLOSES = 6, REFRESH_MIN = 250_000n, REFRESH_MS = 60_000, REFRESH_MAX = 24, WIPED_MAX = 24, ALARM_MS = 6_000;
 /** money of the taker left out of a plan because prices move until it lands: one step further for every refusal of this position */
 const LADDER = [100n, 500n, 1_600n];
 const usd = (x: bigint) => `$${(Number(x) / 1e6).toFixed(2)}`, short = (k: string) => `${k.slice(0, 6)}…`, up = (a: bigint, b: bigint) => (a > b ? -1 : a < b ? 1 : 0);
@@ -142,6 +142,8 @@ export class Liquidator {
 
     // ---- the rest, only as far as the budget goes
     const idle = (c: Check) => !busy.has(c.p.key) && can(c.p.key) && c.state !== "unknown" && c.state !== "broke" && c.after !== null;
+    // a side whose units are worth no contract: the program refuses every new position on it until they are gone. Not left to the budget: nobody can open there meanwhile
+    this.wiped(r, [...all.values()].filter(idle), item, normal, pays, names, refresh);
     if (this.o.chain.room("cleanup")) this.cleanup(r, [...all.values()].filter(idle), item, normal, pays, names);
     if (this.o.chain.room("refresh")) {
       const need = new Set<string>(), gain = new Map<string, bigint>(); for (const c of all.values()) for (const l of c.p.legs) { const m = r.markets.get(mkt(l)); if (!m) continue; const u = unsettledPnl(m, l); if (u > 0n) gain.set(mkt(l), (gain.get(mkt(l)) ?? 0n) + u); }
@@ -160,7 +162,8 @@ export class Liquidator {
   /** Op 12, with the wind-down of markets that nobody serves whose old price is in the way; or why it cannot be sent. `ends`: markets that the program itself winds down with it, because
    *  their buffer does not cover the debt (it must be ABOVE the debt). That is the program's rule, and anybody may send it: waiting would only let the debt grow */
   private close(c: Check, r: Round, slot: bigint): { ixs: TransactionInstruction[]; ends: string[] } | string {
-    const { pins } = this.o, mk = new Map(r.markets), first: TransactionInstruction[] = [];
+    const { pins } = this.o, mk = new Map(r.markets), first: TransactionInstruction[] = [], paused = c.risk.filter((l) => r.served.get(l.market)?.halted);
+    if (paused.length) return `broke, but the guardian paused ${paused.map((l) => r.served.get(l.market)!.name).join("/")}: it is judged again when there is a new price`;
     for (let i = 0; i <= MAX_LEGS; i++) {
       const x = simulateLiquidate(c.p, mk, slot); if (x.ok) return { ixs: [...first, liquidatePortfolio(pins.percolator, { dex: pins.dex, portfolio: keyOf(c.p.key), markets: marketsOf(c.p).map((m) => m.market) })], ends: [...x.markets].filter(([k, m]) => m.status === STATUS.WINDDOWN && r.markets.get(k)?.status === STATUS.ACTIVE && r.served.has(k)).map(([k]) => k) };
       const old = x.code === 106 ? c.risk.find((l) => { const m = mk.get(l.market)!; return m.status === STATUS.ACTIVE && !youngAt(m, slot) && !r.served.has(l.market) && slot > m.lastOracleSlot + m.maxStaleness; }) : undefined;
@@ -174,7 +177,7 @@ export class Liquidator {
   private take(c: Check, r: Round, slot: bigint, takers: Map<string, Pfl>, shut: Map<string, string>, takes: Take[]): string | null {
     if (!this.o.takers.length) return "no takeover portfolio is configured: only closed once it is broke"; const reasons: string[] = [];
     for (const x of [...c.risk].sort((a, b) => Number(a.stale) - Number(b.stale) || up(a.short, b.short) || up(a.notional, b.notional))) {
-      const v = r.served.get(x.market), m = r.markets.get(x.market)!; if (!v) { reasons.push(`${short(x.market)} is not served`); continue; } if (x.stale) { reasons.push(`the price of ${v.name} is too old`); continue; }
+      const v = r.served.get(x.market), m = r.markets.get(x.market)!; if (!v) { reasons.push(`${short(x.market)} is not served`); continue; } if (v.halted) { reasons.push(`the guardian paused ${v.name}`); continue; } if (x.stale) { reasons.push(`the price of ${v.name} is too old`); continue; }
       const held = [...takers.values()].reduce((n, p) => n + p.legs.filter((l) => mkt(l) === x.market).reduce((a, l) => a + notionalOf(m, l), 0n), 0n), f = r.feeds.get(x.market);
       if (!v.official && !f) { reasons.push(`the feed of ${v.name} has no young price`); continue; }
       if (!v.official && held >= this.o.userCap) { reasons.push(`we hold ${usd(held)} of ${v.name}, a user's market (limit ${usd(this.o.userCap)})`); continue; }
@@ -213,10 +216,19 @@ export class Liquidator {
     }));
   }
 
+  /** traders' portfolios and pools alike: anybody may clear them, nobody loses (they are worth 0) */
+  private wiped(r: Round, rows: Check[], item: (list: Item[], c: Check, ixs: TransactionInstruction[], group: string, text: string) => void, list: Item[], pays: (m: Iterable<string>) => boolean, names: (k: string) => string, refresh: (p: Pfl) => TransactionInstruction): void {
+    const on = new Set([...r.served.keys()].filter((k) => { const m = r.markets.get(k); return !!m && m.status === STATUS.ACTIVE && ((m.oiLong === 0n && m.rawBasisLong > 0n) || (m.oiShort === 0n && m.rawBasisShort > 0n)); })); if (!on.size) return; let n = 0;
+    for (const c of rows) {
+      if (n >= WIPED_MAX) break; const dead = deadLegs(c, r.markets).filter((l) => on.has(mkt(l))); if (!dead.length || !pays(dead.map(mkt))) continue;
+      item(list, c, [refresh(c.p), ...dead.map((l) => clearDeadLeg(this.o.pins.percolator, { market: l.market, portfolio: keyOf(c.p.key) }))], "cleanup", `CLEAR ${dead.map((l) => names(mkt(l))).join("/")} of ${short(c.p.key)}: that side is worth nothing any more`); this.stats.cleared++; n++;
+    }
+  }
+
   private cleanup(r: Round, rows: Check[], item: (list: Item[], c: Check, ixs: TransactionInstruction[], group: string, text: string) => void, list: Item[], pays: (m: Iterable<string>) => boolean, names: (k: string) => string): void {
     const { pins } = this.o; let n = 0;
     for (const c of rows) try {
-      if (n >= 8) break; const refresh = refreshPortfolio(pins.percolator, { dex: pins.dex, portfolio: keyOf(c.p.key), markets: marketsOf(c.p).map((m) => m.market) });
+      if (n >= 8) break; if (this.queued(list, c.p.key)) continue; const refresh = refreshPortfolio(pins.percolator, { dex: pins.dex, portfolio: keyOf(c.p.key), markets: marketsOf(c.p).map((m) => m.market) });
       const paid = c.p.legs.filter((l) => !isOpen(l) && l.rawBasis === 0n && r.markets.get(mkt(l))?.status === STATUS.RESOLVED); // a gain waits on a resolved market: it is paid by its share
       if (paid.length && pays(paid.map(mkt))) { item(list, c, paid.map((l) => claimResolved(pins.percolator, { market: l.market, portfolio: keyOf(c.p.key), place: l.index })), "cleanup", `CLAIM ${paid.length} place(s) of ${short(c.p.key)}`); this.stats.claimed++; n++; continue; }
       const dead = deadLegs(c, r.markets); if (dead.length && pays(dead.map(mkt))) { item(list, c, [refresh, ...dead.map((l) => clearDeadLeg(pins.percolator, { market: l.market, portfolio: keyOf(c.p.key) }))], "cleanup", `CLEAR ${dead.map((l) => names(mkt(l))).join("/")} of ${short(c.p.key)}`); this.stats.cleared++; n++; }
@@ -228,6 +240,7 @@ export class Liquidator {
     }
   }
 
+  private queued(list: readonly Item[], key: string): boolean { return list.some((i) => i.key === key); }
   private holdings(r: Round, takers: Map<string, Pfl>, mine: Set<string>): void {
     let free = 0n; for (const k of mine) if (!all_ok(r.book.rows.get(k), this.o.payer)) this.alarms.set(k, `takeover portfolio ${short(k)} does not show or is not owned by the keeper key`); else this.alarms.delete(k);
     for (const p of takers.values()) { free += freeCapital(p); for (const l of p.legs) if (isOpen(l)) { this.stats.holding++; const m = r.markets.get(mkt(l)); if (m && m.status === STATUS.ACTIVE && !youngAt(m, BigInt(r.slot) + 1n)) this.alarms.set(p.key, `takeover portfolio ${short(p.key)} can take nothing: the price of ${short(mkt(l))}, where it has a position, is too old`); } }

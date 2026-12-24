@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
-import { FR, LC, RC, U, World, core, missing, type Launched } from "./world.js";
+import { FR, LC, RC, U, World, core, missing, type Launched, type Trader } from "./world.js";
 import { isEmpty } from "../prices.js";
 
 const skip = missing;
@@ -87,4 +87,16 @@ for (const [n, open] of [[0, 0], [10, 0], [50, 0], [10, 10], [50, 50]] as const)
   await w.run(k, 300_000); const from = w.ms, before = w.landed.length; let i = 0; while (w.ms - from < 600_000) { if (++i % 3 === 0) for (const f of feeds) w.post(f, (f.price * (i % 6 ? 1_001n : 999n)) / 1_000n); await w.run(k, 20_000); } // every price moves by 10 bps a minute, there and back
   const r = w.requests(600_000), sum = Object.values(r).reduce((a, b) => a + b, 0) / 10; c.diagnostic(`${n} markets (${open} with positions): ${sum.toFixed(1)} requests/min ${JSON.stringify(Object.fromEntries(Object.entries(r).map(([a, b]) => [a, b / 10])))}, ${((w.landed.length - before) / 10).toFixed(1)} tx/min, budget ${Math.round(k.chain.bucket.fill * 100)} % full`);
   assert.ok(sum <= 66, `${sum}`); for (const x of l) assert.ok(BigInt(w.slot) - w.M(x.market).lastOracleSlot <= 600n, "a price got too old"); assert.equal(w.landed.filter((x) => !x.ok).length, 0);
+});
+
+test("a side that a liquidation wiped out: traders and the pool are cleared at once, also when the request budget is used up, so that everybody can open again", { skip }, async () => {
+  const w = new World(), feed = w.feed("BTC", 100n * U), k = w.keeper({ takers: [], env: { LEAN_RPC_PER_MIN: "10" } }), l = w.launch(feed); await w.run(k, 20_000); w.buffer(l.market, 500n * U); // no takeover money: he is closed when he is broke
+  const P = w.ids, rc = w.controller(l, 100_000n * U), rcTrade = (t: Trader, qty: bigint) => w.send([...(w.P(t).legs.length ? [core.refreshPortfolio(P.percolator, { dex: w.dex.publicKey, portfolio: t.pfl, markets: core.marketsOf(w.P(t)).map((x) => x.market) })] : []), core.refreshPortfolio(P.percolator, { dex: w.dex.publicKey, portfolio: rc.lp.pfl, markets: core.marketsOf(w.P(rc.lp)).map((x) => x.market) }),
+    RC.trade(P.risk_controller, { cfg: rc.cfg, percolator: P.percolator, dex: w.dex.publicKey, market: l.market, marketId: w.M(l.market).marketId, lpPortfolio: rc.lp.pfl, rcPda: RC.deriveRcPda(P.risk_controller, rc.cfg)[0], takerPortfolio: t.pfl, takerOwner: t.kp.publicKey, takerBuys: true, qty, held: [] })], [t.kp]);
+  const weak = w.trader(100n * U), other = w.trader(10_000n * U), first = rcTrade(weak, 8n * U); assert.ok(first.ok, `${first.code} ${first.logs.slice(-4).join("\n")}`); w.trade(l.market, weak, other, U / 10n); // the pool and another trader are on the other side of him
+  w.post(feed, 78n * U); await w.run(k, 1_500_000, () => ops(w, "percolator:12").length > 0); assert.equal(ops(w, "percolator:12").length, 1, w.lines.slice(-20).join("\n")); const at = w.slot;
+  const m0 = w.M(l.market); assert.equal(m0.oiShort, 0n); assert.ok(m0.rawBasisShort > 0n, "the case: units without contracts"); assert.equal(m0.status, 0); assert.ok(k.chain.bucket.fill < 0.5, `${k.chain.bucket.fill}`); const late = w.trader(1_000n * U), no = rcTrade(late, U); assert.equal(no.ok, false, "the program refuses a new position while the units are there");
+  await w.run(k, 60_000, () => w.M(l.market).rawBasisShort === 0n); assert.equal(w.M(l.market).rawBasisShort, 0n, w.lines.slice(-20).join("\n")); assert.ok(w.slot - at <= 75, `${w.slot - at} slots`); for (const p of [rc.lp, other]) assert.equal(w.P(p).legs.filter((x) => x.rawBasis > 0n).length, 0);
+  const yes = rcTrade(late, U); assert.ok(yes.ok, `${yes.code} ${yes.logs.slice(-4).join("\n")}`); // and the record of the one who was closed follows (ten minutes at the latest, the budget being used up)
+  const rec = RC.deriveTakerRec(P.risk_controller, rc.cfg, weak.pfl)[0]; await w.run(k, 700_000, () => RC.parseTakerRec(w.get(rec)!.data).mag === 0n); assert.equal(RC.parseTakerRec(w.get(rec)!.data).mag, 0n, w.lines.slice(-20).join("\n")); assert.equal(w.conserved(), 0n);
 });

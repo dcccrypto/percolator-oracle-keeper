@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PublicKey } from "@solana/web3.js";
-import { World, U, core, missing, mkt, type Launched, type Trader } from "./world.js";
+import { World, U, core, FR, missing, mkt, type Launched, type Trader } from "./world.js";
 import { unsettledPnl } from "../vendor/core2/index.js";
 import { check } from "../plan.js";
 
@@ -104,4 +104,21 @@ test("eight markets: refresh, takeover and liquidation fit in a transaction and 
   await w.run(k, 600_000, () => ops(w, "percolator:15").length > 2 && verdict(w, t, l).state === "ok"); const took = ops(w, "percolator:15"); assert.ok(took.length > 0, w.lines.slice(-20).join("\n"));
   for (const x of took) size.push(`${x.ops.join("+")}: ${x.bytes} bytes, ${x.cu} CU`); for (const x of ops(w, "percolator:10").slice(-3)) size.push(`${x.ops.join("+")}: ${x.bytes} bytes, ${x.cu} CU`); c.diagnostic(size.join(" | "));
   for (const x of w.landed) { assert.ok(x.bytes <= 1_232); assert.ok(x.cu < 1_400_000); } assert.equal(w.conserved(), 0n); void taker; void unsettledPnl; void PublicKey;
+});
+
+test("the guardian pauses a market: no price, no takeover and no liquidation there, the others go on; seconds after the pause ends the new price decides", { skip }, async () => {
+  const { w, l, maker, k } = await stage(2), [a, b] = l, P = w.ids, halt = (on: boolean) => w.must([FR.setHalt(P.feed_relay, { cfg: a.relay, guardian: w.owner.publicKey, halt: on })], [w.owner]);
+  const t = w.trader(1_000n * U), u = w.trader(1_000n * U); w.trade(a.market, t, maker, 90n * U); w.trade(b.market, u, maker, 45n * U); await w.run(k, 5_000); // both have 9 times their money
+  w.post(a.feed, (a.feed.price * 95n) / 100n); await w.run(k, 400_000, () => verdict(w, t, l).money < (verdict(w, t, l).mm * 105n) / 100n); assert.equal(ops(w, "percolator:15").length, 0); // he is just above his margin
+  halt(true); const mark = w.M(a.market).markPrice; await w.run(k, 12_000); assert.match(w.lines.join("\n"), /PAUSED BTC/); assert.match(k.health().reasons.join(), /the guardian stopped its relay/); const pfl = moved(w, t);
+  w.post(b.feed, (b.feed.price * 93n) / 100n); await w.run(k, 400_000, () => ops(w, "percolator:15").length > 0); assert.equal(ops(w, "percolator:15").length, 1); assert.equal(w.M(a.market).markPrice, mark, "a price came through the pause"); assert.equal(moved(w, t), pfl);
+  await w.run(k, 300_000); assert.equal(k.health().code, 2, "a paused market with positions whose price is too old is a matter for people"); const n = w.landed.filter((x) => x.ops.includes("feed_relay:3") && !x.ok).length; assert.equal(n, 0);
+  w.post(a.feed, (a.feed.price * 94n) / 100n); await w.run(k, 10_000); assert.equal(w.M(a.market).markPrice, mark); halt(false); const at = w.slot; await w.run(k, 60_000, () => w.M(a.market).markPrice !== mark); assert.ok(w.slot - at <= 25, `${w.slot - at} slots`); await w.run(k, 400_000, () => moved(w, t) !== pfl); assert.notEqual(moved(w, t), pfl); assert.equal(ops(w, "percolator:12").length, 0); assert.equal(w.conserved(), 0n);
+});
+
+test("a trader below his margin on a paused market whose last price is still young is left alone until it runs again", { skip }, async () => {
+  const { w, l, maker, k } = await stage(1), a = l[0], P = w.ids, t = w.trader(1_000n * U), halt = (on: boolean) => w.must([FR.setHalt(P.feed_relay, { cfg: a.relay, guardian: w.owner.publicKey, halt: on })], [w.owner]); w.trade(a.market, t, maker, 90n * U); await w.run(k, 5_000);
+  w.post(a.feed, (a.feed.price * 90n) / 100n); for (let i = 0; i < 300 && verdict(w, t, l).state === "ok"; i++) { w.pass(800); w.must([FR.crank(P.feed_relay, { cfg: a.relay, market: a.market, source: a.feed.key, relayPda: FR.deriveRelayPda(P.feed_relay, a.relay)[0], percolator: P.percolator })]); } // somebody else cranks while the keeper sleeps
+  assert.equal(verdict(w, t, l).state, "takeover"); halt(true); const was = moved(w, t); await w.run(k, 100_000); assert.equal(moved(w, t), was, w.lines.slice(-10).join("\n")); assert.match(k.health().reasons.join(), /the guardian paused BTC/); assert.ok(BigInt(w.slot) - w.M(a.market).lastOracleSlot < 600n); assert.equal(ops(w, "percolator:15").length, 0);
+  halt(false); await w.run(k, 60_000, () => ops(w, "percolator:15").length > 0); assert.equal(ops(w, "percolator:15").length, 1); assert.equal(w.conserved(), 0n);
 });

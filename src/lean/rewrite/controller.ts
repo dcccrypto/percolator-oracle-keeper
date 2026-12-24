@@ -20,12 +20,13 @@ import type { Pins, Served } from "./registry.js";
 
 interface Rc { cfg: PublicKey; market: PublicKey; creator: string; sinceMs: number; lookMs: number; crankMs: number; lp: PublicKey | null; why: string }
 export const CRANK_MS = 120_000, CRANK_EMPTY_MS = 900_000, SYNC_MS = 300_000;
+const SOON_MS = 25_000, SOON_GAP_MS = 60_000;
 const NEW_MS = 600_000, LOOK_NEW_MS = 5_000, LOOK_MS = 60_000, LOOKS = 10, SYNCS = 16;
 
 export class Controllers {
   readonly rcs = new Map<string, Rc>();
   readonly stats = { controllers: 0, cranks: 0, syncs: 0, records: 0, scanFails: 0 };
-  private scanMs = -Infinity; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey }[] = [];
+  private soonMs: number | null = null; private scanMs = -Infinity; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey }[] = [];
   constructor(private readonly o: { pins: Pins; batch: Batcher; budgets: MarketBudgets; now: () => number; log: (l: string) => void }) {}
 
   /** cfgs that the next read should contain */
@@ -48,8 +49,10 @@ export class Controllers {
     this.stats.controllers = [...this.rcs.values()].filter((x) => x.lp).length;
   }
 
-  scanDue(): boolean { return this.stats.controllers > 0 && this.o.now() - this.scanMs >= SYNC_MS; }
-  scanStart(): void { this.scanMs = this.o.now(); }
+  scanDue(): boolean { const t = this.o.now(); return this.stats.controllers > 0 && (t - this.scanMs >= SYNC_MS || (this.soonMs !== null && t >= this.soonMs && t - this.scanMs >= SOON_GAP_MS)); }
+  scanStart(): void { this.scanMs = this.o.now(); this.soonMs = null; }
+  /** a position was cleared, taken over or closed: records may say too much now. Looked at once the new portfolios are known, at most once a minute */
+  soon(): void { this.soonMs ??= this.o.now() + SOON_MS; }
   static filters() { return [{ dataSize: REC_SIZE }]; }
   /** records that say more than their portfolio has. A portfolio we do not know is left alone */
   scanResult(rows: readonly { pubkey: PublicKey; data: Buffer }[] | null, book: Book): void {
@@ -61,9 +64,10 @@ export class Controllers {
     }
   }
 
-  plan(markets: ReadonlyMap<string, Market>, slot: number): Item[] {
+  /** `crank` = the budget has room for cranks. Records are not asked: their scan had to wait for room already */
+  plan(markets: ReadonlyMap<string, Market>, slot: number, cranks = true): Item[] {
     const P = this.o.pins.riskController, t = this.o.now(), out: Item[] = []; if (!P) return out;
-    for (const [k, x] of this.rcs) {
+    if (cranks) for (const [k, x] of this.rcs) {
       const m = markets.get(k); if (!x.lp || !m || m.status !== 0 || t - x.crankMs < (m.activeLegs > 0n ? CRANK_MS : CRANK_EMPTY_MS) || !this.o.batch.ready(`rc:${k}`, slot)) continue;
       x.crankMs = t; out.push({ key: `rc:${k}`, group: "risk", text: `RC ${k.slice(0, 8)}`, ixs: [crank(P, { cfg: x.cfg, market: x.market, lpPortfolio: x.lp })] });
     }
