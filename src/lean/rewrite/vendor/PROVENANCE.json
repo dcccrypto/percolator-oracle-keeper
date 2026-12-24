@@ -1,0 +1,41 @@
+{
+ "note": "copied, not edited; checked by src/lean/rewrite/service.test.ts. Source: percolator-sdk branch rw/core-rewrite and percolator-lean branches rw/addons-a, rw/addons-b, 24 Dec 2026",
+ "sources": {
+  "core2": {
+   "tree": "rwsdk",
+   "path": "lean/src/core2",
+   "commit": "3cce5fa (head 5d13432c16f2d35c150fa2985922d9e79ebd2fba)"
+  },
+  "companions/feedrelay.ts, companions/launcher.ts": {
+   "tree": "rwadd-a",
+   "path": "companions/client",
+   "commit": "4cb7f09af (head e0ef48022d4da76fa7766c64765400254682d7be)"
+  },
+  "companions/risk.ts": {
+   "tree": "rwadd-b",
+   "path": "companions/client",
+   "commit": "96d33d196 (head 045143fd4cb4c9cd78e3620eb5031f17d700ef3b)"
+  }
+ },
+ "sha256": {
+  "companions/feedrelay.ts": "e90aba6cf69ee209b4989d174b0d4977dc4889d8441e68ff85d6d3447a642a95",
+  "companions/launcher.ts": "a6736e2c5e7c4ed53a2e91d7bb7c63182b75d458d0910c8a881ca562858d5054",
+  "companions/risk.ts": "0a8b39cd567523712e89f6ccfabb1d056fc7edd6b9866ecbb647ca23febfffbf",
+  "core2/accounts.ts": "b8afbd38519ac5b0a29c6135a13c0bf43a5aaa0837b8d4a702212d593ae65101",
+  "core2/bytes.ts": "2d2c435ad9e0ae900ccc59d546f10808494da7e624ff32b04d17484f2571a220",
+  "core2/constants.ts": "934e62b7d9981b6f87b91344a69febb9d8ac6c0072f6416554bfd409aec55d7a",
+  "core2/create.ts": "b6f23abb342926d838571bf02f16e56500828d71022fd32ebc204b03ded7f2b9",
+  "core2/errors.ts": "f1d07640db370795bcfc4ad5091389505ca53065f04c266920652c54623c570c",
+  "core2/health.ts": "36766fc895629beaf75b6cf760d035dc128c99a14465a03a88d649e8a6e4bb4d",
+  "core2/index.ts": "60b6005e6024a05db00601f1215857580674d091b2f20e51d8ef6229fcf9846d",
+  "core2/ix.ts": "3beb896a8d4714eccf467f9bef2a7735656c65b221acbe9622ee7e996823448b",
+  "core2/markets.ts": "b2267736f2758c00178f3c138368fd2bf5d5807b86d8bc4282274627d7e2e574",
+  "core2/math.ts": "d0168c8937a04b1d77c6eae4f0b8adf4c45a97537e38a8a2be30c76dca6a6f9f",
+  "core2/oracle.ts": "39d863e455a9907578968c280cf4ccb326b3d056ced85fa0a9876021fe47a719",
+  "core2/pda.ts": "951584607728f330e37950cc681bc0ce8777a28976f59aa861eacd39f14bcff7",
+  "core2/programs.ts": "deb6ea1aa3f61b7fec883bfb5ab9e488f2b42a9ad772f5fc7af9cb236f6c90f5",
+  "core2/reads.ts": "d86b52105c76b9f0e6b1bcbcdf2a0c0fe3dabd7a16e7b05b673ae939be80be4d",
+  "core2/simulate.ts": "d36eb6cd649a98ca281b288cf76a2f31ced694a3f7b3f61e123b05a6414d969c",
+  "core2/u64.ts": "95b65fefe9c5864594cc37714bacbf7ea95d4764e27060dcfe7495b329dfbd23"
+ }
+}
