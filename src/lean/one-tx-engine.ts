@@ -42,7 +42,7 @@ export class ChainView {
     await this.read(); const sub = (k: PublicKey, f: (d: Buffer, slot: number) => void) => this.ids.push(this.conn.onAccountChange(k, (i: AccountInfo<Buffer>, c: Context) => { try { f(i.data, c.slot); } catch (e) { this.o.log?.(`unreadable account ${k.toBase58().slice(0, 8)}: ${(e as Error).message}`); } }, "processed" as any));
     for (const l of this.list) { sub(l.market, (d, s) => this.market(l, d, s)); sub(l.cfg, (d, s) => this.relay(l, d, s)); }
     this.slotId = this.conn.onSlotChange((s) => { if (s.slot <= this.slot) return; this.slot = s.slot; this.slotAt = this.now(); for (const f of this.onS) f(s.slot); });
-    this.timer = setInterval(() => { this.read().catch((e) => this.o.log?.(`resync failed: ${String(e?.message ?? e).slice(0, 80)}`)); }, this.o.resyncMs ?? 15_000); await this.blockhash();
+    this.timer = setInterval(() => { this.read().catch((e) => this.o.log?.(`resync failed: ${String(e?.message ?? e).slice(0, 80)}`)); }, this.o.resyncMs ?? 15_000); this.timer.unref?.(); await this.blockhash();
   }
   /** a blockhash lives 150 slots (32 s at 216 ms); a new one every 8 s, fetched ahead so that no transaction waits for it */
   async blockhash(): Promise<string> {
