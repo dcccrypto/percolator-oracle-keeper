@@ -32,7 +32,9 @@ export class Book {
     for (const k of served) { const m = markets.get(k); if (!m) continue; const s = `${m.rawBasisLong}/${m.rawBasisShort}/${m.activeLegs}`, had = this.shape.get(k); if (had === s) continue; this.shape.set(k, s); if (had !== undefined || m.activeLegs > 0n) { if (own(k)) this.changed = true; else this.changedUser = true; } }
   }
   /** a plan was made on a portfolio that is not what the book says */
-  again(): void { this.soon = true; }
+  again(own = true): void { if (own) this.soon = true; else this.changedUser = true; }
+  /** is the scan that is due now only made because of what happened on markets of users? Then it is not paid from the requests of ours */
+  get forUsers(): boolean { return this.changedUser && !this.changed && !this.soon && this.o.now() - this.lastMs < SCAN_MS; }
   scanDue(): boolean { const t = this.o.now(); return t - this.failMs >= FAIL_MS && (t - this.lastMs >= SCAN_MS || ((this.changed || this.soon) && t - this.lastMs >= SCAN_SOON_MS) || (this.changedUser && t - this.lastMs >= SCAN_USER_MS)); }
   /** a position was opened that nobody watches yet: this scan is made whatever the request budget says (a trader we do not know is a trader nobody protects) */
   get overdue(): boolean { const t = this.o.now() - this.lastMs; return t >= 120_000 || ((this.changed || this.soon) && t >= 15_000); }
