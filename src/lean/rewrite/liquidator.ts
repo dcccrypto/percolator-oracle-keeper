@@ -17,7 +17,7 @@ import type { Chain } from "./chain.js";
 import type { MarketBudgets } from "./budget.js";
 import { TX_MAX, errText, isOpen, keyOf, mkt, txSize, type Pfl } from "./core.js";
 import type { Outbox, Rec } from "./outbox.js";
-import { check, credit, deadLegs, freeCapital, inTrouble, notionalOf, planTakeover, saviours, youngAt, type Check, type Markets, type RiskLeg, type TakeoverPlan } from "./plan.js";
+import { check, credit, deadLegs, freeCapital, inTrouble, notionalOf, planTakeover, rescue, youngAt, type Check, type Markets, type RiskLeg, type TakeoverPlan } from "./plan.js";
 import type { FeedPrice } from "./prices.js";
 import type { Pins, Served } from "./registry.js";
 
@@ -98,7 +98,7 @@ export class Liquidator {
     const s = this.stats; s.portfolios = all.size; s.inTrouble = s.broke = s.held = s.unknown = s.unserved = s.holding = 0;
     const urgent: Item[] = [], normal: Item[] = [], takes: Take[] = [], busy = new Set<string>(), why = new Map<string, string>();
     const refresh = (p: Pfl) => refreshPortfolio(pins.percolator, { dex: pins.dex, portfolio: keyOf(p.key), markets: marketsOf(p).map((m) => m.market) });
-    const item = (list: Item[], c: Check, ixs: TransactionInstruction[], group: string, text: string, must = false) => { busy.add(c.p.key); list.push({ key: c.p.key, ixs, group, text, must, ...(must ? { maxPauseMs: 20_000 } : {}) }); };
+    const item = (list: Item[], c: Check, ixs: TransactionInstruction[], group: string, text: string, must = false) => { busy.add(c.p.key); list.push({ key: c.p.key, ixs, group, text, must, ...(must ? { maxPauseMs: group === "save" ? 1_500 : 20_000 } : {}) }); };
     const names = (k: string) => r.served.get(k)?.name ?? short(k), pays = (ms: Iterable<string>) => { for (const k of ms) { const v = r.served.get(k); if (v && (v.official || this.o.budgets.try(k))) return true; } return false; };
 
     // ---- those in trouble: broke ones first, then by what is missing. A position that was refused before goes behind the others
@@ -111,17 +111,17 @@ export class Liquidator {
     for (const c of order) guard(c.p.key, () => {
       const k = c.p.key, own = mine.has(k); if (c.state === "broke") s.broke++; else if (c.state === "held") s.held++; if (inTrouble(c)) s.inTrouble++;
       const h = hold.get(k) ?? (this.sent.has(k) ? "a transaction of ours is on its way" : !this.o.batch.ready(k, r.slot) ? "waits after a refusal" : !fresh(k) ? "is read again" : null); if (h) { why.set(k, h); this.hot ||= inTrouble(c); return; }
-      if (c.collects) { item(urgent, c, [refresh(c.p)], "save", `REFRESH ${short(k)}: a gain is paid that it needs`, true); why.set(k, "collects its gain"); this.hot = true; return; }
-      // ---- losers first
-      const since = this.saving.get(k), waited = since === undefined ? 0 : r.slot - since, again = since === undefined || Math.abs(waited) >= SAVE_AGAIN_SLOTS;
-      if (c.gains.length && (again || waited < SAVE_SLOTS || c.state === "held")) {
-        const x = saviours(c, all.values(), r.markets, slot, can);
-        if (x.refresh.length && (x.saved || c.state === "held") && (c.state !== "held" || again || waited >= 25)) {
-          if (again || c.state === "held") this.saving.set(k, r.slot); let n = 0;
-          for (const o of x.refresh) if (!busy.has(o)) { item(urgent, all.get(o)!, [refresh(all.get(o)!.p)], "save", `REFRESH ${short(o)}: it owes the gain of ${short(k)}`, true); this.refreshed.set(o, t); n++; } s.saves += n;
-          if (inTrouble(c)) { why.set(k, `waits until ${x.refresh.length} refresh(es) pay its gain`); this.hot = true; }
-        } else if (x.saved && !again && waited < SAVE_SLOTS) { why.set(k, "waits for the refreshes that pay its gain"); this.hot = true; return; }
-        if (x.saved && inTrouble(c)) return; // it may be saved: it is not touched in this round
+      // ---- losers first: they and he in one transaction, because the market pays his gain whole or not at all, at the price of that moment
+      const since = this.saving.get(k), waited = since === undefined ? 0 : Math.abs(r.slot - since), again = since === undefined || waited >= SAVE_AGAIN_SLOTS;
+      if (c.collects || (c.gains.length && (again || waited < SAVE_SLOTS || c.state === "held"))) {
+        const x = rescue(c, [...all.values()], r.markets, slot, (o) => can(o) && !busy.has(o));
+        if (x.saved) {
+          if (again) this.saving.set(k, r.slot); const last = [refresh(c.p)], first: Check[] = []; let n = 0;
+          for (const o of x.refresh) { const q = all.get(o)!, ix = refresh(q.p); if (first.length || txSize([ix, ...last], this.o.payer) > TX_MAX) first.push(q); else last.unshift(ix); busy.add(o); this.refreshed.set(o, t); n++; }
+          for (const q of first) item(urgent, q, [refresh(q.p)], "save", `REFRESH ${short(q.p.key)}: it owes the gain of ${short(k)}`, true);
+          item(urgent, c, last, "save", `REFRESH ${short(k)} after ${n} that owe its gain`, true); s.saves += n; if (inTrouble(c)) why.set(k, "its gain is on its way"); this.hot = true; return;
+        }
+        if (c.state === "held" && x.refresh.length && (again || waited >= 25)) { this.saving.set(k, r.slot); for (const o of x.refresh) item(urgent, all.get(o)!, [refresh(all.get(o)!.p)], "save", `REFRESH ${short(o)}: it owes a part of the gain of ${short(k)}`, true); s.saves += x.refresh.length; }
       }
       if (!inTrouble(c)) return; this.hot = true;
       if (c.state === "broke") {

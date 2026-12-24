@@ -7,7 +7,7 @@
  *   planTakeover   the transaction [refresh loser, refresh taker, (refresh loser), takeover] with the amount this taker can carry
  *   credit         a takeover portfolio as it will be after a takeover of ours that no read shows yet
  */
-import { MAX_LEGS, SIDE, STATUS, U64_MAX, leanErrorName, math as M, sideOfMarket, simulateLiquidate, simulateRefresh, simulateTakeover, termsOf, unsettledPnl, canClearPosition, marketsOf, passedMarkets, type MarketKey, type Leg, type Market, type Portfolio } from "./vendor/core2/index.js";
+import { MAX_LEGS, SIDE, STATUS, U64_MAX, leanErrorName, math as M, sideOfMarket, simulateLiquidate, simulateRefresh, simulateTakeover, termsOf, unsettledPnl, canClearPosition, marketsOf, moveCounters, passedMarkets, type MarketKey, type Leg, type Market, type Portfolio } from "./vendor/core2/index.js";
 import { isOpen, keyOf, mkt, type Pfl } from "./core.js";
 
 export type Markets = ReadonlyMap<string, Market>;
@@ -90,6 +90,24 @@ export function saviours(v: Check, all: Iterable<Check>, markets: Markets, slot:
     left = again;
   }
   return { ...none, refresh };
+}
+
+/** the markets that owe `v` a gain, two price steps further in its favour */
+export function ahead(v: Check, markets: Markets, gains: Iterable<string>): Markets {
+  const out = new Map(markets); for (const k of gains) {
+    const m = markets.get(k), l = v.p.legs.find((x) => mkt(x) === k); if (!m || !l || !isOpen(l) || m.status !== STATUS.ACTIVE) continue; const step = (m.markPrice * m.maxMoveBps * 2n) / 10_000n + 1n, price = l.side === SIDE.LONG ? m.markPrice + step : m.markPrice > step ? m.markPrice - step : 1n;
+    out.set(k, { ...m, ...moveCounters(m, price, false, 0n), markPrice: price });
+  } return out;
+}
+/**
+ * Whom to refresh in ONE transaction with `v` itself so that its gain is paid. A market pays a gain whole or not at all, and the price moves on before the transaction lands: with it grow the gain and what
+ * the losers owe. So the list has to be enough at today's price and two steps further; refreshing the losers first and `v` a round later misses by a hair again and again while a price runs.
+ */
+export function rescue(v: Check, all: readonly Check[], markets: Markets, slot: bigint, can: (key: string) => boolean = () => true): { saved: boolean; refresh: string[] } {
+  const now = v.collects ? { saved: true, refresh: [] as string[] } : saviours(v, all, markets, slot, can); if (!now.saved) return now;
+  const gains = v.gains.length ? v.gains : v.p.legs.filter((l) => l.posPnl > 0n || unsettledPnl(markets.get(mkt(l))!, l) > 0n).map(mkt), mk = ahead(v, markets, gains), on = new Set(gains), v2 = check(v.p, mk, slot);
+  if (!v2.gains.length) return now; const all2 = all.filter((c) => c.p.legs.some((l) => on.has(mkt(l)))).map((c) => check(c.p, mk, slot)), then = saviours(v2, all2, mk, slot, can);
+  return { saved: true, refresh: [...new Set([...then.refresh, ...now.refresh])] };
 }
 
 /** `p` with `units` more on `side` of `market`, taken over at the present mark, and `fee` more free money; null when it cannot hold them. Settled and locked as its next refresh leaves it. */

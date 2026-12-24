@@ -13,7 +13,7 @@ const ops = (w: World, op: string) => w.landed.filter((x) => x.ok && x.ops.inclu
 const moved = (w: World, t: Trader) => w.P(t).legs.map((l) => `${mkt(l).slice(0, 4)}:${l.side}:${l.rawBasis}`).join();
 /** three markets with a rich maker on the other side of everything */
 async function stage(n = 3, taker = 100_000n, env: Record<string, string> = {}) {
-  const w = new World(), names = ["BTC", "ETH", "SOL", "JUP", "BONK", "WIF", "PYTH", "RAY"], l = names.slice(0, n).map((x, i) => w.launch(w.feed(x, 100n * U * BigInt(i + 1)))), maker = w.trader(1_000_000n * U), t = w.taker(taker * U), k = w.keeper({ takers: taker ? [t.pfl] : [], env: { LEAN_USER_CAP_USD: "1000000", ...env } });
+  const w = new World(), names = ["BTC", "ETH", "SOL", "JUP", "BONK", "WIF", "PYTH", "RAY"], l = names.slice(0, n).map((x, i) => w.launch(w.feed(x, 100n * U * BigInt(i + 1)))), maker = w.trader(1_000_000n * U), t = w.taker(taker * U), k = w.keeper({ official: env.USER ? {} : Object.fromEntries(l.map((x) => [x.feed.name, x])), takers: taker ? [t.pfl] : [], env: { LEAN_USER_CAP_USD: "1000000", ...env } });
   await w.run(k, 30_000, () => l.every((x) => w.M(x.market).markPrice > 0n)); return { w, l, maker, taker: t, k };
 }
 
@@ -46,7 +46,7 @@ test("losers first: a trader whose unpaid gain covers his loss elsewhere is save
 
 test("a keeper far over its request budget still finds a new trader and protects him", { skip }, async () => {
   // regression: the scan of the portfolios waited for the budget to recover, which it never did while a price was moving: the trader was never seen
-  const { w, l, maker, k } = await stage(1, 100_000n, { LEAN_RPC_PER_MIN: "10" }); w.post(l[0].feed, (l[0].feed.price * 104n) / 100n); await w.run(k, 60_000); assert.ok(k.chain.bucket.fill <= 0.05, `${k.chain.bucket.fill}`);
+  const { w, l, maker, k } = await stage(1, 100_000n, { LEAN_RPC_PER_MIN: "10" }), first = w.trader(1_000n * U); w.trade(l[0].market, first, maker, U); w.post(l[0].feed, (l[0].feed.price * 104n) / 100n); await w.run(k, 90_000); assert.ok(k.chain.bucket.fill <= 0.05, `${k.chain.bucket.fill}`);
   const t = w.trader(1_000n * U); w.trade(l[0].market, t, maker, 85n * U); w.post(l[0].feed, (l[0].feed.price * 85n) / 100n); await w.run(k, 900_000, () => ops(w, "percolator:15").length > 0);
   assert.ok(ops(w, "percolator:15").length > 0, w.lines.slice(-10).join("\n")); assert.equal(ops(w, "percolator:12").length, 0);
 });
