@@ -30,14 +30,14 @@ import { setCrankRefreshHealth } from "../refresh-coordination.ts";
 import { LOSS_STALE_ALERT_CYCLES } from "../recovery-cranker.ts";
 import { describeV22Flags, pairingActive } from "./flags.ts";
 import type { V22Flags } from "./flags.ts";
-import { allJobCounters } from "./exec.ts";
+import { allJobCounters, execFailure } from "./exec.ts";
 import type { ExecContext } from "./exec.ts";
-import { crankOracleAccounts, loadV22Market } from "./market.ts";
+import { crankOracleAccounts, decodeAssetGrowthForMarket, loadV22Market } from "./market.ts";
 import type { V22MarketCtx, V22MarketLoad } from "./market.ts";
 import { loadV22Positioned, parseAccrueAnchors } from "./positioned.ts";
 import { simulateAndSend, simulateOnly } from "./exec.ts";
 import { buildObservationCrankIx } from "../positioned-refresh.ts";
-import { buildLivenessRepairIx, decodeLivenessState, describeRepair, planLivenessRepairs } from "../liveness-repair.ts";
+import { buildLivenessRepairIx, decodeLivenessState, describeRepair, livenessLayoutOf, livenessOffsetsFor, planLivenessRepairs } from "../liveness-repair.ts";
 import type { LivenessRepair } from "../liveness-repair.ts";
 import { parseSeniorDrawLogs } from "../vault-lp-crank.ts";
 import type { V22Positioned } from "./positioned.ts";
@@ -47,6 +47,10 @@ import type { GapBackoff, RentPlanInput as RoundInputRent, RoundResult, SweepDep
 import { redactErrorText } from "./redact.ts";
 import { isKnownV22Market, loneLpCrankSuppressed, markV22Market, portfolioWeight, weightBudgetFor } from "./settle-pairing.ts";
 import { crankBondFee } from "./fee-bond.ts";
+import type { BondFeeResult } from "./fee-bond.ts";
+import type { StakeSyncResult } from "./stake-sync.ts";
+import { FEE_JOB_FAILURE_ALERT_AFTER } from "../fee-jobs.ts";
+import { clipKeepingCode } from "../fee-error.ts";
 import { freshRentState, markRentSettled, planRentSettles, settleRentOnce } from "./rent.ts";
 import { buildSettleHoldingRentIxV22 } from "@percolatorct/sdk";
 import { freshDustState, sweepDustOnce } from "./dust.ts";
@@ -67,7 +71,6 @@ import { terminalKindOf } from "./band.ts";
 import { assessDepthCapacity, depthCapacityAlert, depthCapacityThresholdsFromEnv } from "./depth-capacity.ts";
 import type { DepthCapacity, DepthCapacityThresholds } from "./depth-capacity.ts";
 import { pushDepthEnabled } from "../push-depth.ts";
-import { decodeAssetGrowthV19 } from "@percolatorct/sdk";
 import { LP_CERT_ALERT_SCOPE, evaluateVaultLpCrankStaleness, lpCertLevelOf, lpCertStalenessOf, lpCertThresholdsFromEnv, readLpCertAssets } from "./lp-cert-liveness.ts";
 import type { LpCertThresholds } from "./lp-cert-liveness.ts";
 import { ADL_D1_ALERT_SCOPE, AdlEpisodeTracker, adlD1ThresholdsFromEnv, evaluateAdlD1 } from "./d1-watch.ts";
@@ -102,6 +105,8 @@ export interface V22LoopDeps {
   /** #174 depth-capacity thresholds (default: from ALERT_DEPTH_* env, boot-safe). */
   depthCapacityThresholds?: DepthCapacityThresholds;
   now?: () => number;
+  /** The catch-up queue's wait (default setTimeout); tests with an injected `now` pass a recorder. */
+  sleep?: (ms: number) => Promise<void>;
   log?: (s: string) => void;
 }
 
@@ -147,6 +152,8 @@ interface MarketRuntime {
   sweepInflight: boolean;
   /** Liveness repairs (tag 89 / 45) are not retried before this time after one did not land (ms). */
   repairBackoffUntilMs: number;
+  /** No catch-up before this time after the program refused one (refused, or landed and failed); never after a transport failure. */
+  catchupBackoffUntilMs: number;
   /** Active vault-LP crank liveness alerts from the last GOOD read (kept across a failed read, never cleared by one). */
   lpCertAlerts: Alert[];
   /** #174: active depth-capacity alerts from the last decodable read. */
@@ -166,9 +173,38 @@ interface MarketRuntime {
 /** #174: depth-capacity alerts (scopes `:warn` / `:critical`). */
 export const DEPTH_CAPACITY_ALERT_SCOPE = "v22-depth-capacity";
 
+/**
+ * Bond fee crank (78) and stake sync (stake 31) runs that fail FEE_JOB_FAILURE_ALERT_AFTER times in a row on one market: a
+ * `fee-job-failed` warn, as the legacy fee loop raises (fee-jobs.ts), subject `<job> <market label>`.
+ */
+export const V22_JOB_ALERT_SCOPE = "v22-jobs";
+
+/** One run's verdict: the failure, null when healthy (resets the streak), undefined when it says neither (keeps it). Pure. */
+export function bondFeeVerdict(r: BondFeeResult): string | null | undefined {
+  if (r.kind === "refused") return execFailure(r.outcome);
+  if (r.kind === "failed") return r.error;
+  // after-round / fee-only: a refusal of 78 is reported as a deferral; an expected (band) refusal is not a failure, a hold is neither
+  if (r.kind === "deferred") return r.outcome ? execFailure(r.outcome) : undefined;
+  return null; // sent (landed), dry-run, nothing to crank (38), skipped (the market is not a bond fee market)
+}
+
+export function stakeSyncVerdict(s: StakeSyncResult): string | null | undefined {
+  if (s.kind === "refused" || s.kind === "failed") return execFailure(s.outcome) ?? s.kind;
+  if (s.kind === "sent" || s.kind === "dry-run" || s.kind === "quiet") return null;
+  return undefined; // interval / no pool, backoff, waiting (21), diverged (44)
+}
+
 const POSITIONED_TTL_MS = 10_000;
 /** Margin on a simulated one-crank catch-up cost when sizing the catch-up tx (per-crank cost varies a few % with state). */
 const CATCHUP_MEASURED_MARGIN = 1.08;
+/**
+ * The longest a market waits inside one crank cycle for its catch-up start. Below the 20 s CRANK_INTERVAL_MS default,
+ * so a cycle of paced catch-ups (about 9 at the 1.5 s spacing) starts within one interval; the last catch-up's send and
+ * confirm can still stretch that cycle (by at most about this budget over the old behaviour).
+ * Fixed for the 20 s default cycle; derive it from CRANK_INTERVAL_MS if that is ever run much shorter.
+ */
+const CATCHUP_WAIT_BUDGET_MS = 12_000;
+const sleepMs = (ms: number): Promise<void> => new Promise((res) => setTimeout(res, ms));
 
 export class V22Loop {
   private readonly rt = new Map<string, MarketRuntime>();
@@ -180,10 +216,12 @@ export class V22Loop {
   private ticks = 0;
   private lastTickAt: number | null = null;
   private layoutProblems = new Map<string, string>();
-  /** v22price 2026-10-22: when the last catch-up tx (any market) was started; see `catchupSpacingMs`. */
+  /** v22price 2026-10-22: start of the last catch-up tx reserved by any market (may be in the future); see `catchupSpacingMs`. */
   private lastCatchupAtMs = Number.NEGATIVE_INFINITY;
   /** Market lifecycle: dead-market classifier, permissionless stale resolve (default OFF), warn-band fee forcing (default OFF). */
   private readonly lifecycle: LifecycleEngine | null;
+  /** `job|market` -> consecutive failed runs. A healthy run deletes it; a tick in which the job did not run keeps it. */
+  private readonly jobFails = new Map<string, { job: string; market: string; label: string; n: number; last: string }>();
 
   constructor(private readonly d: V22LoopDeps) {
     this.log = d.log ?? ((s) => console.log(s));
@@ -328,9 +366,9 @@ export class V22Loop {
       const assets: DepthCapacity[] = [];
       const alerts: Alert[] = [];
       for (const assetIndex of observationAssetsFor(ctx.marketAddress)) {
-        let g: ReturnType<typeof decodeAssetGrowthV19>;
+        let g: ReturnType<typeof decodeAssetGrowthForMarket>;
         try {
-          g = decodeAssetGrowthV19(ctx.data, assetIndex);
+          g = decodeAssetGrowthForMarket(ctx.data, assetIndex);
         } catch {
           continue; // an asset the account does not carry: not evaluated, the others are
         }
@@ -404,6 +442,27 @@ export class V22Loop {
     }
   }
 
+  private noteJob(job: string, m: { marketAddress: string; label: string }, verdict: string | null | undefined): void {
+    const k = `${job}|${m.marketAddress}`;
+    if (verdict === null) this.jobFails.delete(k);
+    else if (verdict !== undefined) this.jobFails.set(k, { job, market: m.marketAddress, label: m.label, n: (this.jobFails.get(k)?.n ?? 0) + 1, last: verdict });
+  }
+
+  /** Reconcile the job-failure alerts once per tick (an empty set resolves them); a market that left the registry drops its streaks. */
+  private async reconcileJobFailures(): Promise<void> {
+    const live = new Set(this.d.markets().map((m) => m.marketAddress));
+    const active: Alert[] = [];
+    for (const [k, f] of this.jobFails) {
+      if (!live.has(f.market)) this.jobFails.delete(k);
+      else if (f.n >= FEE_JOB_FAILURE_ALERT_AFTER) active.push({ kind: "fee-job-failed", severity: "warn", subject: `${f.job} ${f.label}`, message: `v2.2 ${f.job} failed ${f.n}x consecutively: ${clipKeepingCode(redactErrorText(f.last, 400), 160)}`, data: { job: f.job, market: f.market, streak: f.n } });
+    }
+    try {
+      await (this.d.alertSink ?? getAlertSink()).reconcile(V22_JOB_ALERT_SCOPE, active);
+    } catch (err) {
+      this.log(`[v22][jobs] alert delivery failed: ${redactErrorText(err instanceof Error ? err.message : String(err), 140)}`);
+    }
+  }
+
   private rtFor(addr: string): MarketRuntime {
     let r = this.rt.get(addr);
     if (!r) {
@@ -425,6 +484,7 @@ export class V22Loop {
         quarantineHistory: new Map(),
         anchorBadRounds: 0,
         repairBackoffUntilMs: 0,
+        catchupBackoffUntilMs: 0,
         deferrals: new Map(),
         escalated: new Map(),
         lastLpSettledAtMs: 0,
@@ -487,6 +547,21 @@ export class V22Loop {
     const v = await loadV22Positioned(this.d.conn, ctx, (this.d.anchors ?? parseAccrueAnchors(process.env.KEEPER_V22_ACCRUE_ANCHORS)).get(ctx.market.toBase58()) ?? null, this.d.keeper.publicKey);
     if (v) r.positionedCache = { at: t, value: v };
     return v;
+  }
+
+  /**
+   * Reserve the next catch-up start across ALL markets (`catchupSpacingMs` apart). Returns the ms to wait for it, or
+   * null (nothing reserved) when that start is more than CATCHUP_WAIT_BUDGET_MS away. A non-positive or non-numeric
+   * spacing means no pacing, as before.
+   */
+  private reserveCatchupStart(): number | null {
+    const raw = this.d.catchupSpacingMs ?? Number(process.env.KEEPER_V22_CATCHUP_SPACING_MS ?? 1500);
+    const spacing = raw > 0 ? Math.min(raw, Number.MAX_SAFE_INTEGER) : 0; // Infinity: one catch-up, then paced (as before), never NaN
+    const now = this.now();
+    const start = Math.max(now, this.lastCatchupAtMs + spacing);
+    if (start - now > CATCHUP_WAIT_BUDGET_MS) return null;
+    this.lastCatchupAtMs = start;
+    return start - now;
   }
 
   private noteLoad(entry: { marketAddress: string }, load: V22MarketLoad): V22MarketCtx | null {
@@ -572,17 +647,31 @@ export class V22Loop {
         if (n > 0) {
           // v22price 2026-10-22: pace catch-up across markets. After an outage every market is behind at once; one
           // catch-up tx per market per cycle (each with two simulations, a send and status polls) hit the RPC key's rate
-          // limit (429) and starved the pushes. Skipped markets catch up on a later cycle; returning true keeps the
-          // legacy cranker from sending its own catch-up meanwhile.
-          const spacing = this.d.catchupSpacingMs ?? Number(process.env.KEEPER_V22_CATCHUP_SPACING_MS ?? 1500);
-          const paced = this.now() - this.lastCatchupAtMs < spacing;
-          if (!paced) {
-            this.lastCatchupAtMs = this.now();
-            await this.multiAssetCatchup(ctx, positioned.flatAnchor ?? positioned.lp.pubkey, n);
+          // limit (429) and starved the pushes. Returning true keeps the legacy cranker from sending its own catch-up meanwhile.
+          // The cranker calls every market at the same instant, once per crank cycle, so a market skipped by the pacing
+          // used to wait a whole cycle: one catch-up per cycle across all markets. Each market now reserves the next free start
+          // (one per spacing window) and waits for it inside this call; only a start beyond CATCHUP_WAIT_BUDGET_MS is left
+          // to a later cycle.
+          let cur: V22MarketCtx | null = ctx;
+          // A market the program keeps refusing would hold a start every cycle forever (re-read + 2 simulations each, on the
+          // rate-limited RPC key); it backs off 60 s instead. A transport failure (429, blockhash) says nothing about the market.
+          const backedOff = this.now() < r.catchupBackoffUntilMs;
+          const wait = backedOff ? null : this.reserveCatchupStart();
+          if (wait !== null) {
+            if (wait > 0) {
+              await (this.d.sleep ?? sleepMs)(wait);
+              // Re-read: the chain moved while we waited, and a crank past the gap would settle the target alone.
+              const again = await loadV22Market(conn, entry, this.d.programId);
+              cur = again.ok ? again.ctx : null;
+            }
+            const m = cur ? catchupCrankCount(BigInt(cur.readSlot) - cur.refresh.slotLast, cur.refresh.maxAccrualDtSlots) : 0;
+            if (cur && m > 0 && (await this.multiAssetCatchup(cur, positioned.flatAnchor ?? positioned.lp.pubkey, m))) r.catchupBackoffUntilMs = this.now() + 60_000;
+          } else if (!backedOff) {
+            this.log(`[v22][catchup] ${ctx.label}: ${BigInt(ctx.readSlot) - ctx.refresh.slotLast} slots behind, deferred to a later cycle (catch-up queue full this cycle)`);
           }
           // A9-1: no round this cycle, so publish this cycle's read as the crank-health record. Without it /health kept the
           // last round's record for as long as the market stayed behind (a refused catch-up: for good).
-          await this.publishHealth(ctx, r, positioned, null);
+          await this.publishHealth(cur ?? ctx, r, positioned, null);
           return true;
         }
       }
@@ -686,6 +775,7 @@ export class V22Loop {
         r.lastFeeAtMs = this.now();
         const fee = await crankBondFee(this.sweepDeps(), ctx, positioned, { mode: this.d.flags.pairing, weightBudget: weightBudgetFor(), afterRound: true });
         r.lastFee = fee.kind === "skipped" ? `skipped: ${fee.reason}` : `after-round ${fee.kind}`;
+        this.noteJob("fee-78", ctx, bondFeeVerdict(fee));
       }
       return true;
     } catch (err) {
@@ -699,9 +789,10 @@ export class V22Loop {
   /**
    * K-6: one transaction of bounded catch-up cranks for a multi-asset market, each observing every asset (simulate first,
    * dry-run = simulate only). `n` is capped to what fits the compute budget at the multi-hint cost; a further gap is
-   * covered on the next cycles. Never throws.
+   * covered on the next cycles. Never throws. Returns true when the program refused it (refused in simulation, or landed
+   * and failed); a transport failure returns false (catch-up backoff).
    */
-  private async multiAssetCatchup(ctx: V22MarketCtx, target: PublicKey, wanted: number): Promise<void> {
+  private async multiAssetCatchup(ctx: V22MarketCtx, target: PublicKey, wanted: number): Promise<boolean> {
     const hints = observationAssetsFor(ctx.marketAddress).length;
     const crank = () => buildObservationCrankIx(this.d.keeper.publicKey, ctx.market, target, crankOracleAccounts(ctx));
     // v22price 2026-10-22: the per-crank cost depends on the market's config (v2.2 single-asset 36,350 CU; a band market
@@ -723,6 +814,7 @@ export class V22Loop {
     const gap = BigInt(ctx.readSlot) - ctx.refresh.slotLast;
     const what = out.kind === "sent" ? `sent ${out.landed}` : out.kind === "refused" ? `refused ${out.name}` : out.kind === "failed" ? `failed ${out.error}` : out.kind;
     this.log(`[v22][catchup] ${ctx.label}: ${hints} assets, oldest ${gap} slots behind: ${n} catch-up crank(s) (${wanted} wanted) on ${target.toBase58().slice(0, 8)}…: ${what}`);
+    return out.kind === "refused" || (out.kind === "sent" && out.landed === "failed");
   }
 
   /**
@@ -847,6 +939,7 @@ export class V22Loop {
           r.lastFeeAtMs = this.now();
           const res = await crankBondFee(this.sweepDeps(), ctx, positioned, { mode: pairing, weightBudget: weightBudgetFor() });
           r.lastFee = res.kind === "skipped" ? `skipped: ${res.reason}` : res.kind;
+          this.noteJob("fee-78", ctx, bondFeeVerdict(res));
         }
         // With the sweep + pairing on, rent settles ride the round (tag 106 in place of the refresh); this is the sweep-off path.
         if (f.holdingRent && ctx.isRent && positioned && !pairingActive(f)) {
@@ -870,6 +963,7 @@ export class V22Loop {
           const poolInfo = await this.d.conn.getAccountInfo(deriveStakePool(ctx.market, STAKE_PROGRAM_ID)[0], "processed");
           const s = await stakeSyncOnce(exec, ctx, poolInfo ? new Uint8Array(poolInfo.data) : null, r.stake, { intervalMs: f.stakeSyncIntervalMs, nowMs: this.now() });
           r.lastStake = s.kind;
+          this.noteJob("stake-sync", ctx, stakeSyncVerdict(s));
           if (s.kind === "diverged") this.log(`[v22][stake-sync] ${ctx.label}: InsuranceReadingsDiverged(44): backing off ${r.stake.diverged} time(s), no retry until the backoff ends`);
         }
         if (f.stakeCommitTarget) {
@@ -892,6 +986,7 @@ export class V22Loop {
     await this.reconcileLpCert();
     await this.reconcileAdlD1();
     await this.reconcileDepthCapacity();
+    await this.reconcileJobFailures();
     try {
       await this.lifecycle?.endTick();
     } catch (err) {
@@ -983,9 +1078,14 @@ export async function startV22Loop(loop: V22Loop, tickMs: number): Promise<void>
  */
 export function livenessRepairsFor(ctx: Pick<V22MarketCtx, "data" | "readSlot" | "slots">): LivenessRepair[] {
   const out: LivenessRepair[] = [];
+  // One layout detection per market (identical for every slot); an undecodable layout throws for every slot, so it plans nothing.
+  const layout = livenessLayoutOf(ctx.data);
+  if (!layout) return out;
   for (let i = 0; i < ctx.slots; i++) {
     try {
-      out.push(...planLivenessRepairs(decodeLivenessState(ctx.data, i), BigInt(ctx.readSlot)));
+      const offsets = livenessOffsetsFor(layout, i);
+      if (!offsets) continue;
+      out.push(...planLivenessRepairs(decodeLivenessState(ctx.data, i, offsets), BigInt(ctx.readSlot)));
     } catch {
       // unreadable slot: no repair planned for it
     }

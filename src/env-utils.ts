@@ -1,3 +1,4 @@
+import { readFileSync } from "fs";
 /**
  * Shared environment-variable parsing utilities.
  *
@@ -20,7 +21,9 @@
  */
 export function parsePositiveNumberEnv(name: string, fallback: number, max?: number): number {
   const raw = process.env[name];
-  const value = raw == null || raw.trim() === "" ? fallback : Number(raw);
+  const blank = raw == null || raw.trim() === "";
+  // Plain decimal only (#315 rule): Number() would accept 0x10, 0b11, 1e3, +5 and turn a typo into a different threshold.
+  const value = blank ? fallback : /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
   if (!Number.isFinite(value) || value <= 0) {
     throw new Error(
       `${name} must be a finite positive number (got: ${JSON.stringify(raw)})`,
@@ -38,10 +41,11 @@ export function parsePositiveNumberEnv(name: string, fallback: number, max?: num
  * Boot-time variant of {@link parsePositiveNumberEnv}: a bad value logs `[fatal] <message>` and exits with code 1.
  *
  * Why not just let the throw propagate: `cross-cluster.ts` installs a process-wide `uncaughtException` handler that logs
- * and stays up (a transient RPC fault must never kill the keeper), and that handler also swallows a throw at module
- * evaluation, so a bad CC_* value would end the boot with exit code 0 (follow-up to #166 / GH#165; L4 boot test
- * 2026-10-22). A fatal config error must exit non-zero so the supervisor records a failed boot. `exit` and `logError`
- * are injectable for tests.
+ * and stays up once the keeper runs (a transient RPC fault must never kill the keeper). Before the push loop starts, its
+ * boot latch exits 1 on any throw, but with a full stack; this helper keeps the one-line `[fatal] <message>`. (Before
+ * the latch, that handler swallowed a throw at module evaluation and a bad CC_* value ended the boot with exit code 0:
+ * follow-up to #166 / GH#165.) A fatal config error must exit non-zero so the supervisor records a failed boot. `exit`
+ * and `logError` are injectable for tests.
  */
 export function bootPositiveNumberEnv(
   name: string,
@@ -138,4 +142,61 @@ export function parsePositiveLamportsFromSolEnv(name: string, fallbackSol: numbe
   }
 
   return Number(lamports);
+}
+
+const SWITCH_OFF_WORDS = ["off", "0", "false", "no"];
+const SWITCH_ON_WORDS = ["on", "1", "true", "yes"];
+
+/**
+ * A default-ON job switch (CRANK_ENABLED, P3_EXHAUSTED_RESOLVE_ENABLED, ...).
+ *
+ * These used to compare with the exact string "false", so `0`, `off`, `no` or `FALSE` left the job running,
+ * including the tag 39 resolve, which cannot be undone. Rule: off / 0 / false / no (any case) = off; unset, empty or
+ * on / 1 / true / yes = on. Any other value keeps the job ON, as before, with a warning. Never throws, so no value
+ * that boots today stops a keeper from booting.
+ */
+export function defaultOnSwitch(
+  env: Readonly<Record<string, string | undefined>>,
+  key: string,
+  warn: (line: string) => void = console.warn,
+): boolean {
+  const v = (env[key] ?? "").trim().toLowerCase();
+  if (SWITCH_OFF_WORDS.includes(v)) return false;
+  if (v !== "" && !SWITCH_ON_WORDS.includes(v)) {
+    warn(`[env] WARNING: ${key} is set to an unrecognised value; the job stays ON. Use off/0/false/no to turn it off.`);
+  }
+  return true;
+}
+
+/**
+ * Parse a keypair JSON (a 64-number byte array, as `solana-keygen` writes it) without echoing it.
+ *
+ * JSON.parse's SyntaxError quotes a window of the input (V8: ~10 chars each side of the bad token), and Node's crash
+ * printer adds the whole offending source line. For a keypair that is secret-key bytes, so the parse error is replaced by
+ * one that names only `source` (the variable name or file path). No position either: it depends on the digits before
+ * the bad character, so it carries a little information about the key. Deliberately no `cause`: Node prints a cause's
+ * message and stack too. Still a SyntaxError, so handlers and tests that match on it keep working.
+ * A valid key returns exactly what `Uint8Array.from(JSON.parse(text))` did; size/curve checks stay in Keypair.fromSecretKey.
+ */
+export function parseSecretKeyJson(text: string, source: string): Uint8Array {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new SyntaxError(
+      `${source} is not valid JSON: expected the 64-number byte array from a ` +
+        "`solana-keygen` keypair file (base58 is not accepted). The parse error is omitted because it can contain secret-key bytes.",
+    );
+  }
+  return Uint8Array.from(parsed as number[]);
+}
+
+/**
+ * The secret-key bytes a keeper entry point should sign with: the inline KEEPER_KEYPAIR JSON when set, else the file at
+ * `keypairPath`. Errors name only the variable or the path (see parseSecretKeyJson). The entry points keep their own
+ * default path and missing-file handling; this is the shared branch they all had.
+ */
+export function loadSecretKey(inline: string | undefined, keypairPath: string): Uint8Array {
+  if (inline) return parseSecretKeyJson(inline, "KEEPER_KEYPAIR");
+  return parseSecretKeyJson(readFileSync(keypairPath, "utf8"), `keypair file ${keypairPath}`);
 }

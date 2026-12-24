@@ -34,6 +34,7 @@ import {
   V17_ASSET_ORACLE_WRAPPER_LEN,
   LAYOUT_V22,
 } from "@percolatorct/sdk";
+import { V22D_GEOMETRY, V22D_VERSION } from "./market-layout-v22d.ts";
 
 /** Byte offset of the 8-byte account magic within the header. */
 export const HEADER_MAGIC_OFF = 0;
@@ -82,6 +83,12 @@ export const V19_MARKET_GROUP_OFF = LAYOUT_V22.marketGroupOff;
 export const V19_MARKET_GROUP_LEN = LAYOUT_V22.marketGroupLen;
 export const V19_MARKET_ASSET_SLOT_LEN = LAYOUT_V22.assetSlotStride;
 export const V19_ASSET_ORACLE_WRAPPER_LEN = LAYOUT_V22.wrapperSlotLen;
+// The SDK pin of this keeper has VERSION 19 = variant B (header 806); variant D (790) is keeper-side
+// (market-layout-v22d.ts). If a newer SDK pin makes LAYOUT_V22 variant D, the "B" entry below would silently become D
+// and live 4,059-byte markets would be refused: fail at load instead, so the pin bump updates this file.
+if (V19_MARKET_GROUP_LEN === V22D_GEOMETRY.marketGroupLen) {
+  throw new Error(`pinned SDK LAYOUT_V22 is variant D (header ${V19_MARKET_GROUP_LEN}): make variant B explicit in wrapper-market-group-offset.ts`);
+}
 
 /** The per-VERSION geometry every wrapper-slot-relative read needs. */
 export interface MarketGeometry {
@@ -105,6 +112,32 @@ export const MARKET_GEOMETRY_BY_VERSION: Readonly<Record<number, Readonly<Market
   [VERSION_19]: { marketGroupOff: V19_MARKET_GROUP_OFF, marketGroupLen: V19_MARKET_GROUP_LEN, assetSlotStride: V19_MARKET_ASSET_SLOT_LEN, wrapperSlotLen: V19_ASSET_ORACLE_WRAPPER_LEN },
 };
 
+/**
+ * VERSION 19 has TWO market sizes and no byte that tells them apart (market-layout-v22d.ts):
+ *   variant B  592 + 806 + n x 2,661   (4,059 B one-slot: live devnet markets made before the migrate-4107 wrapper)
+ *   variant D  592 + 790 + n x 2,725   (4,107 B one-slot: what the current wrapper creates)
+ * {@link MARKET_GEOMETRY_BY_VERSION}[19] stays variant B for existing callers; {@link selectMarketGroupOffset} picks the
+ * variant whose geometry tiles the account EXACTLY and refuses ("unrecognized-length") a VERSION-19 account that
+ * tiles neither: reading a D market with B's 806-byte header would put every oracle-profile read 16 bytes late.
+ */
+export const V19_MARKET_GEOMETRIES: ReadonlyArray<Readonly<MarketGeometry & { variant: "B" | "D" }>> = [
+  { variant: "B", ...MARKET_GEOMETRY_BY_VERSION[VERSION_19] },
+  {
+    variant: "D",
+    marketGroupOff: V22D_GEOMETRY.marketGroupOff,
+    marketGroupLen: V22D_GEOMETRY.marketGroupLen,
+    assetSlotStride: V22D_GEOMETRY.assetSlotStride,
+    wrapperSlotLen: V22D_GEOMETRY.wrapperSlotLen,
+  },
+];
+if (V22D_VERSION !== VERSION_19) throw new Error(`market-layout-v22d.ts VERSION ${V22D_VERSION} != ${VERSION_19}`);
+
+/** True when `len` is exactly `marketGroupOff + marketGroupLen + n x assetSlotStride` for some n >= 1. */
+function tiles(g: MarketGeometry, len: number): boolean {
+  const rest = len - g.marketGroupOff - g.marketGroupLen;
+  return rest >= g.assetSlotStride && rest % g.assetSlotStride === 0;
+}
+
 /** MARKET_GROUP_OFF per VERSION (kept for existing callers/tests; derived from {@link MARKET_GEOMETRY_BY_VERSION}). */
 export const MARKET_GROUP_OFF_BY_VERSION: Readonly<Record<number, number>> = Object.fromEntries(
   Object.entries(MARKET_GEOMETRY_BY_VERSION).map(([v, g]) => [Number(v), g.marketGroupOff]),
@@ -119,7 +152,8 @@ export type MarketGroupOffsetResult =
   | ({ ok: true; version: number } & MarketGeometry)
   | { ok: false; reason: "too-short" }
   | { ok: false; reason: "bad-magic"; magic: bigint }
-  | { ok: false; reason: "unrecognized-version"; version: number };
+  | { ok: false; reason: "unrecognized-version"; version: number }
+  | { ok: false; reason: "unrecognized-length"; version: number; length: number };
 
 /**
  * Read an account's header magic + VERSION and resolve the correct
@@ -130,6 +164,8 @@ export type MarketGroupOffsetResult =
  *   - "bad-magic": not a v16/v17 wrapper-owned account (magic mismatch).
  *   - "unrecognized-version": magic is right but VERSION isn't in the table —
  *     the on-chain layout changed again and this table needs a new entry.
+ *   - "unrecognized-length": VERSION 19 whose length is neither a variant-B (4,059 B one-slot) nor a variant-D
+ *     (4,107 B one-slot) market.
  *
  * Callers should treat any `ok: false` result as "cannot safely compute a
  * wrapper-config-relative offset — skip, don't decode with a guessed offset."
@@ -144,6 +180,12 @@ export function selectMarketGroupOffset(data: Uint8Array): MarketGroupOffsetResu
     return { ok: false, reason: "bad-magic", magic };
   }
   const version = view.getUint16(HEADER_VERSION_OFF, true);
+  if (version === VERSION_19) {
+    // Two sizes share VERSION 19: the exact length picks one; any other length is refused (never a guess).
+    const g = V19_MARKET_GEOMETRIES.find((c) => tiles(c, data.length));
+    if (g === undefined) return { ok: false, reason: "unrecognized-length", version, length: data.length };
+    return { ok: true, version, marketGroupOff: g.marketGroupOff, marketGroupLen: g.marketGroupLen, assetSlotStride: g.assetSlotStride, wrapperSlotLen: g.wrapperSlotLen };
+  }
   const geometry = MARKET_GEOMETRY_BY_VERSION[version];
   if (geometry === undefined) {
     return { ok: false, reason: "unrecognized-version", version };

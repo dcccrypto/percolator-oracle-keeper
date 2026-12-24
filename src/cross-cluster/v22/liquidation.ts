@@ -25,7 +25,7 @@ import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { ComputeBudgetProgram } from "@solana/web3.js";
 import { LIQUIDATE_CRANK_CU, V22_CU_PER_WEIGHT, V22_LEG_COST } from "../positioned-refresh.ts";
 import type { PositionedPortfolio, RiskSnap } from "../positioned-refresh.ts";
-import { engineSlotBase } from "../market-layout.ts";
+import { engineSlotBase, isV22DrivenLayout } from "../market-layout.ts";
 import type { MarketLayout } from "../market-layout.ts";
 import { addKeeperPriorityFee } from "../priority-fee.ts";
 
@@ -91,7 +91,9 @@ const rd128 = (d: Uint8Array, o: number): bigint => rd64(d, o) | (rd64(d, o + 8)
  * are the registry norm; every asset slot in the account is read.
  */
 export function readMarginParams(data: Uint8Array, layout: MarketLayout, slots: number): MarginParams | null {
-  if (layout.id !== "v2.2-b") return null;
+  // Variant B (4,059 B) and D (4,107 B): mm_req @38 / maintenance_margin_bps @86 and a_long/a_short/raw_target sit
+  // before every field that moved between them (Rust offset_of!, market-layout-v22d.ts), so one table reads both.
+  if (!isV22DrivenLayout(layout)) return null;
   const cfg = layout.groupOff;
   if (data.length < cfg + V22_MARGIN_CFG_OFF.maintenanceMarginBps + 8) return null;
   const mmrBps = rd64(data, cfg + V22_MARGIN_CFG_OFF.maintenanceMarginBps);
@@ -161,8 +163,8 @@ export function atOrBelowMaintenance(m: MarginState, padBps: number): boolean {
 
 /**
  * No-progress guard. After a LANDED liquidation crank on an account the keeper remembers the margin it measured; while the next
- * measurement shows the same state (notional and requirement each within one atom: the position did not move; equity drifts
- * with funding so it is not compared) it does not crank that account again. Any other state clears the entry. Process-lifetime, bounded.
+ * measurement shows the same state (notional and requirement each within one atom: the position did not move; per-round equity
+ * drift (funding) is tolerated, but a cumulative fall of MIN_PROGRESS_BPS of notional re-opens it) it does not crank that account again. Any other state clears the entry. Process-lifetime, bounded.
  */
 const liqGuard = new Map<string, MarginState>();
 const LIQ_GUARD_MAX = 4_096;
@@ -175,7 +177,11 @@ export function noteLiquidationLanded(key: string, m: MarginState): void {
 export function liquidationMadeNoProgress(key: string, m: MarginState): boolean {
   const prev = liqGuard.get(key);
   if (!prev) return false;
-  if (near1(prev.requirement, m.requirement) && near1(prev.notional, m.notional)) return true;
+  // equity is not compared per round (funding drift), but a CUMULATIVE deficit growth of MIN_PROGRESS_BPS of notional since the
+  // remembered state re-opens the crank: an account still below maintenance whose equity keeps falling must not be skipped forever.
+  const deficitGrowth = prev.equity - m.equity;
+  const equityFell = deficitGrowth * 10_000n >= prev.notional * BigInt(MIN_PROGRESS_BPS);
+  if (!equityFell && near1(prev.requirement, m.requirement) && near1(prev.notional, m.notional)) return true;
   liqGuard.delete(key);
   return false;
 }
@@ -241,7 +247,7 @@ export function fitLiquidations(i: FitInput): FitResult {
   const cap = (i.maxCu ?? LIQ_TX_MAX_CU) - LIQ_TX_HEADROOM_CU;
   const order = i.flagged
     .map((f) => ({ f, k: f.portfolio.pubkey.toBase58() }))
-    .sort((a, b) => (a.f.ratioBps < b.f.ratioBps ? -1 : a.f.ratioBps > b.f.ratioBps ? 1 : a.k < b.k ? -1 : 1))
+    .sort((a, b) => (a.f.ratioBps < b.f.ratioBps ? -1 : a.f.ratioBps > b.f.ratioBps ? 1 : a.k < b.k ? -1 : a.k > b.k ? 1 : 0))
     .map((e) => e.f);
   const chosen: FlaggedAccount[] = [];
   const deferred: FitResult["deferred"] = [];
