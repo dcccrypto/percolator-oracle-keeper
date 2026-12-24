@@ -34,6 +34,8 @@ export class Book {
   /** a plan was made on a portfolio that is not what the book says */
   again(): void { this.soon = true; }
   scanDue(): boolean { const t = this.o.now(); return t - this.failMs >= FAIL_MS && (t - this.lastMs >= SCAN_MS || ((this.changed || this.soon) && t - this.lastMs >= SCAN_SOON_MS)); }
+  /** a position was opened that nobody watches yet: this scan is made whatever the request budget says (a trader we do not know is a trader nobody protects) */
+  get overdue(): boolean { const t = this.o.now() - this.lastMs; return t >= 120_000 || ((this.changed || this.soon) && t >= 15_000); }
   scanStart(): void { this.changed = false; this.soon = false; this.lastMs = this.o.now(); }
   scanResult(rows: readonly { key: string; a: Acct }[] | null, bank: number): void {
     const t = this.o.now(); if (!rows) { this.failMs = t; this.badSinceMs ??= t; this.changed = true; return; }

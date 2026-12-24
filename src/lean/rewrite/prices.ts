@@ -5,7 +5,7 @@
  * This decides only WHEN to send one: the feed is far enough away, the price gets old, or funding is due. Funding is in index units (1/10,000 of a price unit) in this Core; nothing here computes it.
  * A market with open positions comes first and in transactions of its own group; an empty one takes any price in one step, so it can wait for a larger gap.
  */
-import { decodeSolLog64 } from "./core.js";
+import { decodeSolLog64, errText } from "./core.js";
 import { EVT_CRANK, EVT_HOLD, crank, holdSlots } from "./vendor/companions/feedrelay.js";
 import { STATUS, adapterRecordAndCrank, type Market } from "./vendor/core2/index.js";
 import { parsePriceUpdateV2 } from "../vendor/percolator-cli/lean/pyth.js";
@@ -44,7 +44,7 @@ export class Prices {
   plan(list: readonly Served[], markets: ReadonlyMap<string, Market>, read: ReadonlyMap<string, Acct | null>, unix: bigint | null, slot: number): Item[] {
     const out: { i: Item; rank: bigint }[] = [], t = this.o.now(); this.behind = false; const names = new Set(list.map((s) => s.key));
     for (const m of [this.alarms, this.feeds, this.fundMs, this.seen]) for (const k of m.keys()) if (!names.has(k)) m.delete(k);
-    for (const s of list) {
+    for (const s of list) try {
       const m = markets.get(s.key); if (!m) { this.alarms.set(s.key, "its market does not show"); continue; }
       if (m.status !== STATUS.ACTIVE) { this.alarms.delete(s.key); this.feeds.delete(s.key); continue; }
       const last = this.seen.get(s.key); if (last === undefined || m.lastOracleSlot > last) { if (last !== undefined) { this.o.batch.landed(s.key); this.fundMs.set(s.key, t); } this.seen.set(s.key, m.lastOracleSlot); }
@@ -66,7 +66,7 @@ export class Prices {
         : adapterRecordAndCrank(P.oracleAdapter!, { cfg: s.cfg, market: s.market, percolator: P.percolator, feed: s.sources[0], feedType: 1, ...(s.sources[1] ? { quoteFeed: s.sources[1], quoteFeedType: 1 } : {}) });
       const worth = ((m.oiLong > m.oiShort ? m.oiLong : m.oiShort) * m.markPrice) / 1_000_000n, group = worth >= 1_000_000n ? "positions" : "empty";
       out.push({ rank: (group === "positions" ? 1n << 60n : 0n) + (renew ? 1n << 50n : 0n) + gap, i: { key: s.key, ixs, group, must: group === "positions", ...(group === "positions" ? { maxPauseMs: 15_000 } : {}), text: `${s.name} ${m.markPrice} -> ${target} (${m.markPrice === 0n ? "first price" : far ? `${gap} bps` : renew ? `${age} slots old` : "funding"})` } });
-    }
+    } catch (e) { this.alarms.set(s.key, `left out: ${errText(e).slice(0, 120)}`); } // never at the cost of the other markets
     return out.sort((a, b) => (b.rank > a.rank ? 1 : b.rank < a.rank ? -1 : 0)).map((x) => x.i);
   }
 }

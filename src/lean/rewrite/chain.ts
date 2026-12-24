@@ -13,6 +13,7 @@ import { errText } from "./core.js";
 
 export interface Acct { data: Buffer; owner: PublicKey; lamports: number; slot: number }
 export const CLOCK = new PublicKey("SysvarC1ock11111111111111111111111111111111");
+const STARVED_MS = 600_000;
 /** what a refused transaction says: the instruction that failed (without the compute-limit one, -1 = unknown) and its custom error */
 export type Fired = { ok: true; sig: string; logs?: string[]; slot?: number } | { ok: false; refused: boolean; index: number; code: number | null; why: string; logs: string[] };
 
@@ -36,7 +37,9 @@ export class Chain {
   private bh: { blockhash: string; lastValid: number; atMs: number } | null = null; private nonce = 0;
   constructor(readonly o: { conn: Connection; payer: Keypair; now: () => number; perMin?: number; timeoutMs?: number; cu?: number }) { this.bucket = new Bucket(o.perMin ?? 60, Math.max(20, o.perMin ?? 60), o.now); }
 
-  room(need: Need): boolean { return this.bucket.fill >= RESERVE[need]; }
+  private readonly had = new Map<Need, number>();
+  /** may something of this kind be done now? When the budget never recovers, once every 10 minutes all the same: nothing is put off for ever */
+  room(need: Need): boolean { const t = this.o.now(), last = this.had.get(need); if (last === undefined) this.had.set(need, t); if (this.bucket.fill < RESERVE[need] && t - (last ?? t) < STARVED_MS) return false; this.had.set(need, t); return true; }
   /** requests in the last minute */
   get perMinute(): number { const t = this.o.now() - 60_000; while (this.recent.length && this.recent[0] < t) this.recent.shift(); return this.recent.length; }
   async call<T>(method: string, f: (c: Connection) => Promise<T>, ms = this.o.timeoutMs ?? 8_000): Promise<T> {

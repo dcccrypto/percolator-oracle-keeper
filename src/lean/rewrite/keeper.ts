@@ -63,8 +63,8 @@ export class Keeper {
   }
   private scans(): void {
     const { pins } = this.o.cfg, fill = this.chain.bucket.fill;
-    if (this.registry.scanDue() && fill > 0 && !this.busy.has("launches")) this.run1("launches", async () => { try { const r = await this.scan(pins.launcher!, this.registry.scanFilters()); this.registry.scanResult(r.rows.map((x) => ({ pubkey: x.pubkey, data: x.a.data }))); } catch (e) { this.registry.scanResult(null); throw e; } });
-    if (this.served.size && this.book.scanDue() && fill > 0 && !this.busy.has("portfolios")) { this.book.scanStart(); this.run1("portfolios", async () => { try { const r = await this.scan(pins.percolator, portfolioDexFilters(pins.dex)); this.book.scanResult(r.rows.map((x) => ({ key: x.pubkey.toBase58(), a: x.a })), r.slot); } catch (e) { this.book.scanResult(null, 0); throw e; } }); }
+    if (this.registry.scanDue() && (fill > 0 || this.registry.grew) && !this.busy.has("launches")) this.run1("launches", async () => { try { const r = await this.scan(pins.launcher!, this.registry.scanFilters()); this.registry.scanResult(r.rows.map((x) => ({ pubkey: x.pubkey, data: x.a.data }))); } catch (e) { this.registry.scanResult(null); throw e; } });
+    if (this.served.size && this.book.scanDue() && (fill > 0 || this.book.overdue) && !this.busy.has("portfolios")) { this.book.scanStart(); this.run1("portfolios", async () => { try { const r = await this.scan(pins.percolator, portfolioDexFilters(pins.dex)); this.book.scanResult(r.rows.map((x) => ({ key: x.pubkey.toBase58(), a: x.a })), r.slot); } catch (e) { this.book.scanResult(null, 0); throw e; } }); }
     if (this.controllers.scanDue() && this.chain.room("risk")) { this.controllers.scanStart(); this.run1("records", async () => { try { const r = await this.scan(pins.riskController!, Controllers.filters()); this.controllers.scanResult(r.rows.map((x) => ({ pubkey: x.pubkey, data: x.a.data })), this.book); } catch (e) { this.controllers.scanResult(null, this.book); throw e; } }); }
   }
 
@@ -124,6 +124,7 @@ export class Keeper {
     for (const o of this.o.cfg.pins.official) { const l = this.registry.launches.get(o.market.toBase58()); if (l && l.state !== "served") (t - this.stats.startMs > 60_000 ? bad : warn).push(`market ${o.symbol} of the manifest is not served: ${l.why}`); }
     if (this.registry.stats.scanFails && this.registry.stats.scans === 0) bad.push("the launcher records were never read: launched markets are not found"); if (this.cut) warn.push(`${this.cut} market(s) are not served: more than ${this.o.cfg.maxMarkets}`);
     if (this.book.badSinceMs !== null && t - this.book.badSinceMs > 120_000) bad.push(`the portfolios could not be listed for ${Math.round((t - this.book.badSinceMs) / 1000)} s`);
+    const bare = [...this.served.values()].filter((s) => s.official && open(s.key) && (this.markets.get(s.key)?.buffer ?? 1n) === 0n && this.markets.get(s.key)?.status === STATUS.ACTIVE).map((s) => s.name); if (bare.length) warn.push(`the buffer of ${bare.join("/")} is empty: the first broke trader ends the market (deposit some)`);
     const f = this.batch.failing().filter((x) => open(x.key)); for (const x of f.slice(0, 3)) warn.push(`cranks of ${names(x.key)} fail (${x.fails} times): ${x.why}`);
     if (this.lamports !== null) { const sol = (this.lamports / 1e9).toFixed(3); if (this.lamports < (this.o.critLamports ?? 1e8)) bad.push(`the keeper key has only ${sol} SOL`); else if (this.lamports < (this.o.warnLamports ?? 5e8)) warn.push(`the keeper key has ${sol} SOL left`); }
     const n = (g: Batcher) => ({ ...g.stats });
