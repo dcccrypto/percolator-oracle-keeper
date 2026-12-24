@@ -48,7 +48,7 @@ export class Chain {
   async call<T>(method: string, f: (c: Connection) => Promise<T>, limit?: number): Promise<T> {
     this.calls[method] = (this.calls[method] ?? 0) + 1; this.recent.push(this.o.now()); this.bucket.take(); const base = this.o.timeoutMs ?? 8_000, ms = limit ?? base * this.slack, t = performance.now();
     try { const x = await within(ms, Promise.resolve().then(() => f(this.o.conn))); if (limit === undefined && performance.now() - t < base / 2) this.slack = 1; return x; }
-    catch (e) { if (limit === undefined && performance.now() - t >= ms) this.slack = Math.min(3, this.slack + 1); throw e; }
+    catch (e) { if (limit === undefined && performance.now() - t >= ms * 0.95) this.slack = Math.min(3, this.slack + 1); throw e; }
   }
   see(slot: unknown): void { if (typeof slot === "number" && slot > this.slot) this.slot = slot; }
 
