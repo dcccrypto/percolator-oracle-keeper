@@ -29,12 +29,12 @@ export class Controllers {
   private soonMs: number | null = null; private scanMs = -Infinity; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey }[] = [];
   constructor(private readonly o: { pins: Pins; batch: Batcher; budgets: MarketBudgets; now: () => number; log: (l: string) => void }) {}
 
-  /** cfgs that the next read should contain */
-  wants(served: ReadonlyMap<string, Served>): PublicKey[] {
+  /** cfgs that the next read should contain. `users` = false: only those of our own markets */
+  wants(served: ReadonlyMap<string, Served>, users = true): PublicKey[] {
     const P = this.o.pins.riskController, t = this.o.now(); if (!P) return [];
     for (const k of this.rcs.keys()) if (!served.has(k)) this.rcs.delete(k);
     for (const [k, s] of served) { if (!s.creator) continue; const c = s.creator.toBase58(); if (this.rcs.get(k)?.creator !== c) this.rcs.set(k, { own: s.official, cfg: deriveRiskCfg(P, s.market, s.creator)[0], market: s.market, creator: c, sinceMs: t, lookMs: -Infinity, crankMs: -Infinity, lp: null, why: "" }); }
-    return [...this.rcs.values()].filter((x) => t - x.lookMs >= (x.lp ? 5 * LOOK_MS : t - x.sinceMs < NEW_MS ? LOOK_NEW_MS : LOOK_MS)).sort((a, b) => Number(b.own) - Number(a.own) || a.lookMs - b.lookMs).slice(0, LOOKS).map((x) => x.cfg);
+    return [...this.rcs.values()].filter((x) => (users || x.own) && t - x.lookMs >= (x.lp ? 5 * LOOK_MS : t - x.sinceMs < NEW_MS ? LOOK_NEW_MS : LOOK_MS)).sort((a, b) => Number(b.own) - Number(a.own) || a.lookMs - b.lookMs).slice(0, LOOKS).map((x) => x.cfg);
   }
   use(read: ReadonlyMap<string, Acct | null>, markets: ReadonlyMap<string, Market>): void {
     const P = this.o.pins; if (!P.riskController) return;
@@ -64,16 +64,18 @@ export class Controllers {
     }
   }
 
-  /** `cranks`, `users` = the budget has room for cranks, on our own markets and on those of users. Records are not asked: their scan had to wait for room already */
-  plan(markets: ReadonlyMap<string, Market>, slot: number, cranks = true, users = cranks): Item[] {
+  /** `cranks`, `users` = the budget has room for cranks, on our own markets and on those of users. Records are not asked: their scan had to wait for room already; those of users only with `theirs` (it is
+   *  their round, and there is SOL for them). What is not sent is due again in the next round */
+  plan(markets: ReadonlyMap<string, Market>, slot: number, cranks = true, users = cranks, theirs = true): Item[] {
     const P = this.o.pins.riskController, t = this.o.now(), out: Item[] = []; if (!P) return out;
     if (cranks || users) for (const [k, x] of [...this.rcs].sort((a, b) => Number(b[1].own) - Number(a[1].own))) {
       const m = markets.get(k); if (!(x.own ? cranks : users) || !x.lp || !m || m.status !== 0 || t - x.crankMs < (m.activeLegs > 0n ? CRANK_MS : CRANK_EMPTY_MS) || !this.o.batch.ready(`rc:${k}`, slot)) continue;
-      x.crankMs = t; out.push({ key: `rc:${k}`, group: "risk", text: `RC ${k.slice(0, 8)}`, ixs: [crank(P, { cfg: x.cfg, market: x.market, lpPortfolio: x.lp })] });
+      out.push({ key: `rc:${k}`, group: "risk", own: x.own, text: `RC ${k.slice(0, 8)}`, ixs: [crank(P, { cfg: x.cfg, market: x.market, lpPortfolio: x.lp })] });
     }
-    for (const s of this.stale.splice(0, SYNCS)) { const x = this.rcs.get(s.market); if (x && this.o.budgets.try(s.market) && this.o.batch.ready(`rec:${s.rec.toBase58()}`, slot)) out.push({ key: `rec:${s.rec.toBase58()}`, group: "risk", text: `SYNC ${s.portfolio.toBase58().slice(0, 6)}…`, ixs: [syncRec(P, { cfg: s.cfg, takerPortfolio: s.portfolio, market: x.market, takerRec: s.rec })] }); }
+    const due = this.stale.filter((s) => theirs || this.rcs.get(s.market)?.own).sort((a, b) => Number(this.rcs.get(b.market)?.own ?? false) - Number(this.rcs.get(a.market)?.own ?? false)).slice(0, SYNCS); this.stale = this.stale.filter((s) => !due.includes(s));
+    for (const s of due) { const x = this.rcs.get(s.market); if (x && this.o.budgets.try(s.market) && this.o.batch.ready(`rec:${s.rec.toBase58()}`, slot)) out.push({ key: `rec:${s.rec.toBase58()}`, group: "risk", own: x.own, text: `SYNC ${s.portfolio.toBase58().slice(0, 6)}…`, ixs: [syncRec(P, { cfg: s.cfg, takerPortfolio: s.portfolio, market: x.market, takerRec: s.rec })] }); }
     return out;
   }
   /** the node's own simulation said that these work, and nothing else depends on them: what was sent is done */
-  sent(items: readonly Item[]): void { for (const i of items) if (this.o.batch.sentAt(i.key) !== null) { if (i.key.startsWith("rc:")) this.stats.cranks++; else this.stats.syncs++; this.o.batch.landed(i.key); } }
+  sent(items: readonly Item[]): void { for (const i of items) if (this.o.batch.sentAt(i.key) !== null) { if (i.key.startsWith("rc:")) { this.stats.cranks++; const x = this.rcs.get(i.key.slice(3)); if (x) x.crankMs = this.o.now(); } else this.stats.syncs++; this.o.batch.landed(i.key); } }
 }

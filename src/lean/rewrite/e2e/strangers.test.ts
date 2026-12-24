@@ -5,6 +5,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { SystemProgram } from "@solana/web3.js";
 import { FR, U, World, core, missing, mkt, type Feed, type Launched, type Trader } from "./world.js";
 import type { Keeper } from "../keeper.js";
 import { check } from "../plan.js";
@@ -91,8 +92,8 @@ T("OURS one of our own markets is paused while its positions are in our portfoli
 });
 
 /** a trader on both: his debts on BTC and on a stranger's market grow within the same seconds, while others crank, then that market is paused */
-async function shield(s: Stage, theirs = 18n, ours = 70n, on = 2): Promise<{ v: Trader; x: Launched }> {
-  const { w, k } = s, x = w.launch(s.f[1]), btc = s.l[0].market; await w.run(k, 20_000); const v = w.trader(1_000n * U); w.trade(x.market, v, w.trader(50_000n * U), theirs * U); w.trade(btc, v, s.maker, ours * U); await w.run(k, 30_000);
+async function shield(s: Stage, theirs = 18n, ours = 70n, on = 2, x = s.w.launch(s.f[1])): Promise<{ v: Trader; x: Launched }> {
+  const { w, k } = s, btc = s.l[0].market; await w.run(k, 20_000); const v = w.trader(1_000n * U); w.trade(x.market, v, w.trader(50_000n * U), theirs * U); w.trade(btc, v, s.maker, ours * U); await w.run(k, 30_000);
   w.post(s.f[1], 80n * U); w.post(s.f[0], 80n * U); const both = () => new Map([x.market, btc].map((m) => [m.toBase58(), w.M(m)])); for (let i = 0; i < 400; i++) { const c = check(w.P(v), both(), BigInt(w.slot)); if (c.state === "broke" && c.risk.length === on) break; w.pass(800); w.must([crankIx(w, x)]); w.must([crankIx(w, s.l[0])]); }
   assert.equal(check(w.P(v), both(), BigInt(w.slot)).risk.length, on, "the case: where he owes more than he has"); halt(w, x); return { v, x };
 }
@@ -144,4 +145,23 @@ T("HOT one trader of a stranger's market whom nobody can help does not use up th
   const s = await stage(1, 1, undefined, { LEAN_USER_CAP_USD: "0" }), { w, k } = s; await stuck(s, 1, false); await w.run(k, 600_000);
   const n = Object.values(w.requests(300_000)).reduce((a, b) => a + b, 0) / 5; c.diagnostic(`${n} requests/min, budget ${Math.round(k.chain.bucket.fill * 100)} %, health ${k.health().code} ${k.health().reasons.join(" / ").slice(0, 300)}`); assert.ok(n <= 50, `${n} requests/min`); assert.ok(k.chain.bucket.fill >= 0.35); assert.ok(k.health().code < 2);
   const loser = w.trader(1_000n * U), winner = w.trader(1_000n * U); w.trade(s.l[0].market, loser, winner, 40n * U); w.post(s.f[0], 98n * U); const before = w.P(loser).capital + w.P(loser).totalLockedMm; await w.run(k, 240_000, () => w.P(loser).capital + w.P(loser).totalLockedMm < before - 60n * U); assert.ok(w.P(loser).capital + w.P(loser).totalLockedMm < before - 60n * U, "the loss on BTC was not booked, so its gains cannot be paid"); assert.equal(w.conserved(), 0n);
+});
+
+T("OURS a market of the manifest that is not served for a while is never wound down, and is served again", async () => { // regression: a wrong guardian (or a bad read) took it off the list for good, and then it counted as nobody's
+  const s = await stage(0, 0), { w, k } = s, [btc, eth] = s.l, { v } = await shield(s, 18n, 70n, 2, eth); halt(w, eth, false); const rc = w.get(eth.relay)!, was = Buffer.from(rc.data); rc.data.fill(7, 168, 200); w.set(eth.relay, rc.data, rc.owner, rc.lamports);
+  for (let i = 0; i < 330; i++) { w.pass(800); if (i % 100 === 0) w.must([crankIx(w, btc)]); } assert.ok(age(w, eth) > 600n, "the case: its price is too old"); await w.run(k, 60_000); assert.ok(!k.served.has(eth.market.toBase58()), "the case");
+  assert.equal(w.M(eth.market).statusName, "Active", "ETH was wound down"); assert.equal(ops(w, "percolator:14").length, 0); assert.ok(k.liquidator.stats.broke > 0, "the case: he waits");
+  w.set(eth.relay, was, rc.owner, rc.lamports); await w.run(k, 120_000, () => ops(w, "percolator:12").length > 0); assert.ok(k.served.has(eth.market.toBase58()), "served again"); assert.equal(open(w, v).length, 0, "and he is closed"); assert.equal(w.M(eth.market).statusName, "Active");
+});
+T("OLDFEED nothing is bought in a user's market whose feed has stopped, also while its last mark still counts as young", async () => { // regression: the mark was compared with a feed price of the same age
+  const s = await stage(1, 1), { w, k } = s, x = w.launch(s.f[1], { terms: tight }); await w.run(k, 20_000); const v = w.trader(5_010_000n); w.trade(x.market, v, w.trader(100n * U), U / 10n);
+  w.post(s.f[1], 97_500_000n); while (w.M(x.market).markPrice > 98_500_000n) { w.pass(800); w.must([crankIx(w, x)]); } s.f[1].live = false; w.pass(75_000); assert.ok(age(w, x) < 600n, "the case: the mark is young");
+  await w.run(k, 40_000); assert.equal(ops(w, "percolator:15").length, 0, w.lines.slice(-6).join("\n")); assert.match(k.liquidator.risk.get(v.pfl.toBase58())?.why ?? "", /no young price/);
+  s.f[1].live = true; w.post(s.f[1], 97_500_000n); await w.run(k, 60_000, () => ops(w, "percolator:15").length > 0); assert.ok(ops(w, "percolator:15").length > 0, "with a price he is taken over");
+});
+T("CONTROLLERS of users' markets are not cranked with the last SOL, and those of our own go on", async () => { // regression: their cranks did not ask for the purse of users, nor for the SOL
+  const s = await stage(1, 1), { w, k } = s, x = w.launch(s.f[1]); await w.run(k, 20_000); w.controller(s.l[0], 10_000n * U); w.controller(x, 10_000n * U);
+  const cranks = (l: Launched) => w.landed.filter((q) => q.ok && q.ops.includes("risk_controller:2") && q.keys.includes(l.market.toBase58())).length; const sol = (n: number) => w.set(w.keeperKey.publicKey, Buffer.alloc(0), SystemProgram.programId, n); sol(5e7); await w.run(k, 200_000);
+  assert.ok(cranks(s.l[0]) > 0, "ours"); assert.equal(cranks(x), 0, "theirs with the last SOL"); sol(1e9); await w.run(k, 300_000, () => cranks(x) > 0); assert.ok(cranks(x) > 0, "theirs with SOL");
+  assert.equal(w.landed.filter((q) => q.keys.includes(x.market.toBase58()) && q.ops.includes("risk_controller:2") && q.keys.includes(s.l[0].market.toBase58())).length, 0, "never in one transaction with ours");
 });

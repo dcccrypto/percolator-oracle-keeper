@@ -37,3 +37,7 @@ test("no journal, no takeover: a file that cannot be written, and one that canno
 });
 test("the journal of another key or another Core is not ours", async () => { const s = stand(); await s.box.send(ix(), about); const j = JSON.parse(fs.readFileSync(s.file!, "utf8")); for (const x of [{ payer: core.toBase58() }, { percolator: payer.publicKey.toBase58() }, { v: 1 }]) { fs.writeFileSync(s.file!, JSON.stringify({ ...j, ...x })); assert.equal(s.make().recs.length, 0); } });
 test("what every read has passed is forgotten, and a read from before it is refused from then on", async () => { const s = stand(); await s.box.send(ix(), about); s.node.status = { slot: 1_004, err: null, confirmationStatus: "confirmed" }; await later(s, s.box); s.box.forget(1_515); assert.equal(s.box.recs.length, 1); s.box.forget(1_516); assert.equal(s.box.recs.length, 0); assert.equal(s.box.dropped, 1_004); });
+test("a takeover that the program refused on chain is told once: the next plan for this trader leaves more of our money out", async () => {
+  const s = stand(); await s.box.send(ix(), about); s.node.status = { slot: 1_001, err: { InstructionError: [1, { Custom: 107 }] }, confirmationStatus: "confirmed" }; await later(s, s.box, 3); assert.deepEqual(s.box.lost, ["v"]);
+  s.node.status = { slot: 1_001, err: { InstructionError: [1, { Custom: 107 }] }, confirmationStatus: "finalized" }; await later(s, s.box); assert.deepEqual(s.box.lost, ["v"]); assert.equal(s.box.recs.length, 0);
+});

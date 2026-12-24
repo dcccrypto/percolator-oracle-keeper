@@ -50,7 +50,7 @@ export class Registry {
    * besides the places for launched ones: a pause of BTC must show within seconds, however many markets others launched. `users` = false: only ours
    */
   wants(users = true): PublicKey[] {
-    const t = this.now(), due = [...this.launches.values()].filter((l) => l.state !== "refused" && (l.state === "wait" ? t - l.sinceMs < WAIT_MS || t - l.atMs >= SCAN_MS : t - l.atMs >= (this.served.get(l.key)?.halted ? LOOK_HALTED_MS : l.official !== null ? LOOK_OFFICIAL_MS : LOOK_MS)));
+    const t = this.now(), due = [...this.launches.values()].filter((l) => l.state !== "refused" && (l.state === "wait" ? t - l.sinceMs < WAIT_MS || t - l.atMs >= (l.official !== null ? LOOK_OFFICIAL_MS : SCAN_MS) : t - l.atMs >= (this.served.get(l.key)?.halted ? LOOK_HALTED_MS : l.official !== null ? LOOK_OFFICIAL_MS : LOOK_MS)));
     // whoever was looked at longest ago first (a new launch was never), then the newest: a crowd of broken launches cannot keep a good one waiting for more than a few reads
     due.sort((a, b) => a.atMs - b.atMs || Number(b.launchSlot - a.launchSlot)); const theirs = users ? due.filter((l) => l.official === null) : [], wait = theirs.filter((l) => l.state === "wait"), old = theirs.filter((l) => l.state !== "wait"), n = Math.min(old.length, LOOK_SERVED);
     return [...this.pins.launcherCfgs, ...[...due.filter((l) => l.official !== null), ...wait.slice(0, LOOK_MAX - n), ...old.slice(0, n)].flatMap((l) => [l.market, l.cfg])];
@@ -63,7 +63,9 @@ export class Registry {
       if (l.state === "refused" || !read.has(l.cfg.toBase58()) || !read.has(l.key)) continue;
       l.atMs = this.now(); const r = this.judge(l, read.get(l.key)!, read.get(l.cfg.toBase58())!);
       if ("wait" in r) { l.why = r.wait; if (l.state !== "served") l.state = "wait"; continue; } // a served one stays: a node that is behind does not show it
-      if ("no" in r) { this.log(`${l.official ? "ALARM" : "not served:"} market ${l.key}: ${r.no}`); this.served.delete(l.key); l.state = "refused"; l.why = r.no; this.stats.refused++; continue; }
+      // a market of the manifest is never given up: it is looked at again, whatever a read or a setting said
+      if ("no" in r && l.official !== null) { if (l.why !== r.no) this.log(`ALARM market ${l.key}: ${r.no}`); this.served.delete(l.key); l.state = "wait"; l.why = r.no; continue; }
+      if ("no" in r) { this.log(`not served: market ${l.key}: ${r.no}`); this.served.delete(l.key); l.state = "refused"; l.why = r.no; this.stats.refused++; continue; }
       if (l.state !== "served") this.log(`SERVING ${r.ok.name} ${l.key} (${r.ok.oracle}, ${l.official ? "manifest" : `launched in slot ${l.launchSlot} by ${l.creator!.toBase58()}`})`);
       l.state = "served"; l.why = ""; { const was = this.served.get(l.key)?.halted ?? false; if (was !== r.ok.halted) this.log(r.ok.halted ? `PAUSED ${r.ok.name}: the guardian stopped its relay; no price, no takeover and no liquidation there until he starts it again` : `the relay of ${r.ok.name} runs again`); } this.served.set(l.key, r.ok);
     }
@@ -128,7 +130,8 @@ export class Registry {
   static readonly VERSION = LAUNCHER_VERSION;
 
   /** a market that is gone for good (closed, or resolved with nothing left) */
-  drop(key: string, why: string): void { const l = this.launches.get(key); if (l) { l.state = "refused"; l.why = why; } this.served.delete(key); }
+  /** `ended` = the program itself has ended it; else a market of the manifest is looked at again */
+  drop(key: string, why: string, ended = false): void { const l = this.launches.get(key); if (l) { l.state = l.official !== null && !ended ? "wait" : "refused"; l.why = why; } this.served.delete(key); }
 
   /** the served markets, at most `max`: ours first, whatever others launch, then those with real open interest, then the newest. The rest is `cut` */
   pick(markets: ReadonlyMap<string, Market>): { list: Served[]; cut: number } {

@@ -33,6 +33,8 @@ export class Batcher {
   }
   /** the slot the last one was sent in, while no effect is seen */
   sentAt(key: string): number | null { return this.marks.get(key)?.sentSlot ?? null; }
+  /** how often the program refused this one since it last worked */
+  refusals(key: string): number { return this.marks.get(key)?.fails ?? 0; }
   /** a read shows its effect */
   landed(key: string): void { this.marks.delete(key); }
   keep(keys: ReadonlySet<string>): void { for (const k of this.marks.keys()) if (!keys.has(k)) this.marks.delete(k); }

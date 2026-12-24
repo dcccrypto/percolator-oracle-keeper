@@ -93,14 +93,14 @@ export class Keeper {
     for (const k of this.foreignMs.keys()) if (!foreign.has(k)) { this.foreignMs.delete(k); if (!served.has(k)) this.markets.delete(k); }
     const first = new Set(this.book.on(new Set(served.keys())).filter((r) => ours(r.p)).flatMap((r) => r.p.legs.map(mkt))), others = [...foreign].filter((k) => users || first.has(k)).sort((a, b) => Number(first.has(b)) - Number(first.has(a)) || (this.foreignMs.get(a) ?? 0) - (this.foreignMs.get(b) ?? 0)).slice(0, FOREIGN);
     const keys = new Map<string, PublicKey>(), add = (l: readonly PublicKey[]) => { for (const k of l) keys.set(k.toBase58(), k); };
-    add([CLOCK, this.o.payer.publicKey, ...pins.launcherCfgs]); add(mine.map((s) => s.market)); add(this.prices.wants(mine)); add(this.registry.wants(users)); add(others.map(keyOf)); if (users) add(this.controllers.wants(served));
+    add([CLOCK, this.o.payer.publicKey, ...pins.launcherCfgs]); add(mine.map((s) => s.market)); add(this.prices.wants(mine)); add(this.registry.wants(users)); add(others.map(keyOf)); add(this.controllers.wants(served, users));
     const left = (100 - (keys.size % 100)) % 100; add(this.liquidator.wants({ markets: this.markets, served, book: this.book, users }, left, spare ? PFLS : left));
     if (users && keys.size > 100) this.chain.theirs(Math.ceil(keys.size / 100) - 1); const read = await this.chain.read([...keys.values()]), slots = [...read.values()].filter((a) => a).map((a) => a!.slot); if (!slots.length) throw new Error("the read is empty"); const slot = Math.min(...slots);
     const pay = read.get(this.o.payer.publicKey.toBase58()); if (pay !== undefined) this.lamports = pay?.lamports ?? 0; const unix = clockUnix(read.get(CLOCK.toBase58())); if (unix !== null && unix !== this.unixSeen) { this.unixSeen = unix; this.clockMs = this.now(); }
     this.registry.use(read); const now = new Map(this.registry.pick(this.markets).list.map((s) => [s.key, s])); this.served = now; // a new market is served in the round that sees it
     const unseen = this.prices.wants([...now.values()].filter((s) => users || s.official)).filter((x) => !read.has(x.toBase58())); if (unseen.length) for (const [k, a] of await this.chain.read(unseen)) read.set(k, a); // its price account is new to us: no reason to wait for the next round
     this.put(read, new Set([...now.keys(), ...others])); const t = this.now(); for (const k of others) this.foreignMs.set(k, t);
-    for (const [k, m] of this.markets) if (m.status === STATUS.RESOLVED && m.totalPosPnl === 0n && m.activeLegs === 0n && now.has(k)) { this.registry.drop(k, "resolved, and every gain is paid"); now.delete(k); log(`market ${k} is resolved and empty: not served any more`); }
+    for (const [k, m] of this.markets) if (m.status === STATUS.RESOLVED && m.totalPosPnl === 0n && m.activeLegs === 0n && now.has(k)) { this.registry.drop(k, "resolved, and every gain is paid", true); now.delete(k); log(`market ${k} is resolved and empty: not served any more`); }
     for (const [k, a] of read) if (!this.markets.has(k) && this.book.rows.has(k)) this.book.put(k, a); for (const k of this.takers) this.book.put(k.toBase58(), read.get(k.toBase58()));
     this.book.watch(this.markets, now.keys(), (k) => now.get(k)?.official === true); this.controllers.use(read, this.markets); this.budgets.keep(new Set(now.keys()));
 
@@ -112,10 +112,14 @@ export class Keeper {
       const s = this.liquidator.stats, done = () => s.cleared + s.liquidations + this.outbox.stats.landed, n = this.moved; await this.liquidator.act(round); this.moved = done(); if (this.moved > n) this.controllers.soon();
     };
     const own = cranks.filter((i) => i.own), theirs = cranks.filter((i) => !i.own), most = Math.min(this.chain.bucket.fill < USER_FILL ? 1 : 6, Math.floor(this.userPurse.level) - 4); // (some of the purse is left for their takeovers and closings)
-    const done = await Promise.allSettled([own.length ? this.batch.send(own, slot, 12) : null, theirs.length && most > 0 ? this.batch.send(theirs, slot, most, this.userPurse) : null, positions(), this.risk(slot)]); this.outbox.forget(slot);
+    const done = await Promise.allSettled([own.length ? this.batch.send(own, slot, 12) : null, theirs.length && most > 0 ? this.batch.send(theirs, slot, most, this.userPurse) : null, positions(), this.risk(slot, users)]); this.outbox.forget(slot);
     for (const d of done) if (d.status === "rejected") throw d.reason;
   }
-  private async risk(slot: number): Promise<void> { const items = this.controllers.plan(this.markets, slot, this.chain.room("risk"), this.chain.room("risk", "their controllers", this.chain.bucket)); if (!items.length) return; await this.work.send(items, slot, 4); this.controllers.sent(items); }
+  /** ours, and apart from them those of users, from their purse and only when it is their round */
+  private async risk(slot: number, users: boolean): Promise<void> {
+    const items = this.controllers.plan(this.markets, slot, this.chain.room("risk"), users && this.chain.room("risk", "their controllers", this.chain.bucket), users), own = items.filter((i) => i.own), theirs = items.filter((i) => !i.own), most = Math.min(2, Math.floor(this.userPurse.level) - 4);
+    await Promise.all([own.length ? this.work.send(own, slot, 4) : null, theirs.length && most > 0 ? this.work.send(theirs, slot, most, this.userPurse) : null]); this.controllers.sent(items);
+  }
 
   async run(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) { const ms = await this.round(); await new Promise<void>((r) => { const h = setTimeout(r, ms); signal.addEventListener("abort", () => { clearTimeout(h); r(); }, { once: true }); }); }

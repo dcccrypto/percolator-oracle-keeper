@@ -4,7 +4,7 @@
   "core2": {
    "tree": "rwsdk",
    "path": "lean/src/core2",
-   "commit": "fe1d9f0b2f322d08d9e8ad4aecf8223bf01a7d81"
+   "commit": "d7f770444f3b49acdc8fe0abd88a9ddc5ab3d3ff"
   },
   "companions/feedrelay.ts, companions/launcher.ts": {
    "tree": "rwadd-a",
@@ -14,7 +14,7 @@
   "companions/risk.ts": {
    "tree": "rwsdk",
    "path": "lean/src/companions",
-   "commit": "fe1d9f0b2f322d08d9e8ad4aecf8223bf01a7d81 (same as percolator-lean rw/addons 1734b213)"
+   "commit": "d7f770444f3b49acdc8fe0abd88a9ddc5ab3d3ff (same as percolator-lean rw/addons)"
   }
  },
  "sha256": {
@@ -33,7 +33,7 @@
   "core2/math.ts": "d0168c8937a04b1d77c6eae4f0b8adf4c45a97537e38a8a2be30c76dca6a6f9f",
   "core2/oracle.ts": "39d863e455a9907578968c280cf4ccb326b3d056ced85fa0a9876021fe47a719",
   "core2/pda.ts": "951584607728f330e37950cc681bc0ce8777a28976f59aa861eacd39f14bcff7",
-  "core2/programs.ts": "ea1bae8323432c0a1c707a3ea1be4731050be3a6f67b0ab4b1e8ba53bd776f93",
+  "core2/programs.ts": "799c8da721ba139f3ed1ac2df9004c239ffb80532b53fc06ce90521ca9923f44",
   "core2/reads.ts": "d86b52105c76b9f0e6b1bcbcdf2a0c0fe3dabd7a16e7b05b673ae939be80be4d",
   "core2/simulate.ts": "d36eb6cd649a98ca281b288cf76a2f31ced694a3f7b3f61e123b05a6414d969c",
   "core2/u64.ts": "95b65fefe9c5864594cc37714bacbf7ea95d4764e27060dcfe7495b329dfbd23"

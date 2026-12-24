@@ -44,7 +44,7 @@ export class World {
   /** ms of the test clock */ ms = 1_800_000_000_000; private frac = 0;
   private queue: Queued[] = []; private readonly statuses = new Map<string, { slot: number; err: unknown }>(); private hash = 0;
   /** what went to the chain: for the assertions */
-  readonly landed: { sig: string; slot: number; ok: boolean; err: string | null; ops: string[]; bytes: number; cu: number; logs: string[] }[] = []; readonly calls: { method: string; ms: number }[] = [];
+  readonly landed: { sig: string; slot: number; ok: boolean; err: string | null; ops: string[]; keys: string[]; bytes: number; cu: number; logs: string[] }[] = []; readonly calls: { method: string; ms: number }[] = [];
   /** a test may break the node here: throw, or return something else than undefined */
   fault: (method: string, args: any[]) => unknown = () => undefined;
   readonly lines: string[] = [];
@@ -96,7 +96,7 @@ export class World {
   }
   private exec(tx: Transaction, bytes: number, sig: string): { slot: number; err: unknown } {
     const v = this.verdict(this.svm.sendTransaction(this.shape(tx))), names = new Map(Object.entries(this.ids).map(([k, id]) => [id.toBase58(), k])), ops = tx.instructions.filter((i) => names.has(i.programId.toBase58())).map((i) => `${names.get(i.programId.toBase58())}:${i.data[0]}`);
-    this.landed.push({ sig, slot: this.slot, ok: !v.err, err: v.err ? `${v.err.index}:${v.err.code ?? v.err.text.slice(0, 80)}` : null, ops, bytes, cu: v.cu, logs: v.logs }); return { slot: this.slot, err: v.err ? { InstructionError: [v.err.index, { Custom: v.err.code }] } : null };
+    this.landed.push({ sig, slot: this.slot, ok: !v.err, err: v.err ? `${v.err.index}:${v.err.code ?? v.err.text.slice(0, 80)}` : null, ops, keys: [...new Set(tx.instructions.flatMap((i) => i.keys.map((a) => a.pubkey.toBase58())))], bytes, cu: v.cu, logs: v.logs }); return { slot: this.slot, err: v.err ? { InstructionError: [v.err.index, { Custom: v.err.code }] } : null };
   }
   /** a transaction of somebody else, at once */
   send(ixs: TransactionInstruction[], signers: Keypair[] = []): { ok: boolean; code: number | null; logs: string[]; cu: number; bytes: number } {

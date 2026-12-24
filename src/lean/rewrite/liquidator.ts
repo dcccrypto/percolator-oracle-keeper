@@ -61,7 +61,8 @@ export class Liquidator {
   readonly risk = new Map<string, { sinceMs: number; why: string; text: string; own: boolean }>();
   readonly alarms = new Map<string, string>(); /** the same about markets of users */ readonly userAlarms = new Map<string, string>();
   private readonly saving = new Map<string, number>(); private readonly refreshed = new Map<string, number>(); private readonly refused = new Map<string, number>(); private readonly sent = new Map<string, string>(); private readonly said = new Map<string, number>();
-  constructor(private readonly o: LiquidatorOptions) {}
+  private readonly manifest: ReadonlySet<string>;
+  constructor(private readonly o: LiquidatorOptions) { this.manifest = new Set(o.pins.official.map((x) => x.market.toBase58())); }
 
   private alarmsOf(taker: string): Map<string, string> { return this.o.userTakers.has(taker) ? this.userAlarms : this.alarms; }
   private once(key: string, line: string, everyMs = 120_000): void { const t = this.o.now(), at = this.said.get(key); if (at !== undefined && t - at < everyMs) return; this.said.set(key, t); this.o.log(line); if (this.said.size > 5_000) this.said.clear(); }
@@ -122,6 +123,7 @@ export class Liquidator {
   /** One round on fresh reads: decide everything, send it. */
   async act(r: Round): Promise<void> {
     const { pins } = this.o, t = this.o.now(), slot = BigInt(r.slot) + 1n, all = this.checks(r), { hold, takers, shut, coming } = this.pending(r), mine = new Set(this.o.takers.map((k) => k.toBase58())); const flying = this.o.outbox.open(); this.hot = flying.some((x) => !this.o.userTakers.has(x.taker)); this.hotUser = flying.length > 0;
+    for (const k of this.o.outbox.lost.splice(0)) this.refused.set(k, (this.refused.get(k) ?? 0) + 1); // refused on chain: the price moved under the plan, so the next one leaves more out
     if (r.slot < this.o.outbox.dropped) return; // a node far behind: a takeover of ours would be missing in it
     // what was sent and now shows its effect
     for (const [k, was] of this.sent) { const row = r.book.rows.get(k); if (!row || stamp(row.p) !== was) { this.sent.delete(k); this.o.batch.landed(k); } else if (this.o.batch.ready(k, r.slot)) this.sent.delete(k); }
@@ -190,7 +192,7 @@ export class Liquidator {
     this.holdings(r, takers, mine);
 
     const purse = this.o.userPurse, theirs = (most: number) => Math.min(most, Math.max(0, Math.floor(purse.level)));
-    const go = async (list: Item[], most: number, of?: Bucket) => { if (!list.length || most <= 0) return; await this.o.batch.send(list, r.slot, most, of); for (const i of list) if (this.o.batch.sentAt(i.key) !== null) { const row = r.book.rows.get(i.key); if (row) this.sent.set(i.key, stamp(row.p)); if (i.group === "close") s.liquidations++; } else if (i.group !== "save") { this.refused.set(i.key, tries(i.key) + 1); r.book.again(); } };
+    const go = async (list: Item[], most: number, of?: Bucket) => { if (!list.length || most <= 0) return; const had = new Map(list.map((i) => [i.key, this.o.batch.refusals(i.key)])); await this.o.batch.send(list, r.slot, most, of); for (const i of list) if (this.o.batch.sentAt(i.key) !== null) { const row = r.book.rows.get(i.key); if (row) this.sent.set(i.key, stamp(row.p)); if (i.group === "close") s.liquidations++; } else if (i.group !== "save" && this.o.batch.refusals(i.key) > had.get(i.key)!) { /* refused by the program; what was only not sent keeps its turn */ this.refused.set(i.key, tries(i.key) + 1); r.book.again(); } };
     // ours are handed over first; what users' markets need is never in one transaction with them, and never uses up their number
     const ours = (l: Item[]) => l.filter((i) => i.own), others = (l: Item[]) => l.filter((i) => !i.own); await Promise.all([go(ours(urgent), 12), this.launch(takes), go(others(urgent), theirs(USER_TX[0]), purse)]); await Promise.all([go(ours(normal), 6), go(others(normal), theirs(USER_TX[1]), purse)]);
   }
@@ -198,14 +200,14 @@ export class Liquidator {
   /** Op 12, with the wind-down of markets that nobody serves whose old price is in the way; or why it cannot be sent. `ends`: markets that the program itself winds down with it, because
    *  their buffer does not cover the debt (it must be ABOVE the debt). That is the program's rule, and anybody may send it: waiting would only let the debt grow */
   private close(c: Check, r: Round, slot: bigint): { ixs: TransactionInstruction[]; ends: string[] } | string {
-    const { pins } = this.o, mk = new Map(r.markets), first: TransactionInstruction[] = [], debt = c.risk.some((l) => r.served.get(l.market)?.official), blocks = debt || this.owes(r, c), theirs = (k: string) => !r.served.get(k)?.official;
+    const { pins } = this.o, mk = new Map(r.markets), first: TransactionInstruction[] = [], debt = c.risk.some((l) => r.served.get(l.market)?.official), blocks = debt || this.owes(r, c), theirs = (k: string) => !this.manifest.has(k); // (not `served`: a market of the manifest that is not served for a while is still ours, and never wound down)
     // a debt on one of our own markets does not wait for a market of a user: neither for the end of its pause (the program judges its price) nor for its price. Nor does a loss there that nobody can
     // book while he is broke elsewhere (it is what the winners there are paid from), once that other price is too old anyway
     const paused = c.risk.filter((l) => r.served.get(l.market)?.halted && !(theirs(l.market) && (debt || (blocks && !youngAt(r.markets.get(l.market)!, slot)))));
     if (paused.length) return `broke, but the guardian paused ${paused.map((l) => r.served.get(l.market)!.name).join("/")}: it is judged again when there is a new price`;
     for (let i = 0; i <= MAX_LEGS; i++) {
       const x = simulateLiquidate(c.p, mk, slot); if (x.ok) return { ixs: [...first, liquidatePortfolio(pins.percolator, { dex: pins.dex, portfolio: keyOf(c.p.key), markets: marketsOf(c.p).map((m) => m.market) })], ends: [...x.markets].filter(([k, m]) => m.status === STATUS.WINDDOWN && r.markets.get(k)?.status === STATUS.ACTIVE && r.served.has(k)).map(([k]) => k) };
-      const old = x.code === 106 ? c.risk.find((l) => { const m = mk.get(l.market)!; return m.status === STATUS.ACTIVE && !youngAt(m, slot) && (!r.served.has(l.market) || (blocks && theirs(l.market))) && slot > m.lastOracleSlot + m.maxStaleness; }) : undefined;
+      const old = x.code === 106 ? c.risk.find((l) => { const m = mk.get(l.market)!; return m.status === STATUS.ACTIVE && !youngAt(m, slot) && theirs(l.market) && (!r.served.has(l.market) || blocks) && slot > m.lastOracleSlot + m.maxStaleness; }) : undefined;
       if (!old) return x.code === 106 ? `broke, but the price of ${c.risk.filter((l) => l.stale).map((l) => short(l.market)).join("/")} is too old: it is closed as soon as that market has a price` : `broke, but the program would refuse: ${x.reason}`;
       if (r.served.has(old.market)) this.once(`wind:${old.market}`, `ALARM the price of ${r.served.get(old.market)!.name}, a user's market, is too old and keeps ${c.p.key} from being closed on our own market: it is wound down`); mk.set(old.market, { ...mk.get(old.market)!, status: STATUS.WINDDOWN, statusName: "WindDown" }); first.push(startWindDown(pins.percolator, { market: keyOf(old.market) }));
     }
@@ -222,7 +224,8 @@ export class Liquidator {
       if (!pool.length) { reasons.push(v.official ? `${v.name}: no takeover portfolio is there for our own markets` : `${v.name}: no takeover portfolio is there for markets of users`); continue; }
       if (takes.filter((q) => q.v.official === v.official).length >= MAX_TAKES[lane] || (lane && (!r.users || this.o.userPurse.level < 2))) { reasons.push("queued"); continue; }
       if (!v.official && (v.maxSourceAge < MIN_SOURCE_AGE || v.maxConfBps < MIN_CONF_BPS)) { reasons.push(`the relay of ${v.name} takes a price only up to ${v.maxSourceAge} s old and ${v.maxConfBps} bps unsure: it can lose its price at any time`); continue; }
-      if (!v.official && !f) { reasons.push(`the feed of ${v.name} has no young price`); continue; }
+      // an old one says nothing about where the price is now: the mark may be as old, and we would pay for what happened since
+      if (!v.official && (!f || f.ageS > v.maxSourceAge + 2n)) { reasons.push(`the feed of ${v.name} has no young price`); continue; }
       if (room !== null && room <= this.o.userCap / 20n) { reasons.push(`we hold ${usd(this.o.userCap - this.o.userCap / 50n - room)} of ${v.name}, a user's market (limit ${usd(this.o.userCap)})`); continue; }
       const before = Math.min(this.refused.get(c.p.key) ?? 0, LADDER.length - 1); let best: { taker: Pfl; plan: TakeoverPlan; score: number } | null = null, whys: string[] = [];
       // whoever holds this side already, or will when our own transaction lands

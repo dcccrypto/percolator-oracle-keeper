@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { CREATOR, OWNER, account, bench, keyOfAccount as K, pins } from "./fixtures/fixture.js";
 import type { Acct } from "./chain.js";
-import { LOOK_MS, Registry, SCAN_MS, WAIT_MS } from "./registry.js";
+import { LOOK_MS, LOOK_OFFICIAL_MS, Registry, SCAN_MS, WAIT_MS } from "./registry.js";
 
 const other = Keypair.generate().publicKey, row = (edit?: (b: Buffer) => void, pubkey: PublicKey = K("record")) => ({ pubkey, data: account("record", edit).data });
 type Accts = Partial<Record<"launcherCfg" | "market" | "relay", Acct | null>>;
@@ -70,4 +70,9 @@ test("more markets than may be served: those with positions stay, whatever is la
 test("a market that is gone is dropped and a scan does not bring it back; a market of the manifest needs no launcher record", () => {
   const { r } = served(); r.drop(K("market").toBase58(), "gone"); r.scanResult([row()]); r.use(read()); assert.equal(r.served.size, 0);
   const o = made({ official: [{ symbol: "BTC", market: K("market"), cfg: K("relay"), oracle: "relay" }] }); o.r.use(read()); const s = o.r.served.get(K("market").toBase58())!; assert.equal(s.name, "BTC"); assert.equal(s.official, true); assert.equal(s.creator, null); o.r.scanResult([row()]); o.b.ms += LOOK_MS; o.r.use(read()); assert.ok(o.r.served.get(K("market").toBase58())!.creator!.equals(CREATOR), "its creator is needed for its RiskController");
+});
+test("a market of the manifest is never given up: refused by one read or gone for a while, it is looked at again every ten seconds", () => {
+  const o = { symbol: "BTC", market: K("market"), cfg: K("relay"), oracle: "relay" as const }, { b, r } = made({ official: [o] }), k = K("market").toBase58(), asked = () => r.wants().some((x) => x.toBase58() === k); r.use(read()); assert.ok(r.served.has(k));
+  b.ms += LOOK_OFFICIAL_MS; r.use(read({ relay: account("relay", put(other, 168)) })); assert.ok(!r.served.has(k)); assert.match(r.launches.get(k)!.why, /guardian/); b.ms += WAIT_MS + LOOK_OFFICIAL_MS; assert.ok(asked()); r.use(read()); assert.ok(r.served.has(k), "served again");
+  r.drop(k, "its account is gone"); b.ms += LOOK_OFFICIAL_MS; assert.ok(asked()); r.use(read()); assert.ok(r.served.has(k)); r.drop(k, "resolved", true); b.ms += SCAN_MS; assert.ok(!asked(), "ended by the program: for good");
 });
