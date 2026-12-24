@@ -25,8 +25,9 @@ async function main() {
   const mode = leanLiveDecision(process.env, process.argv.slice(2)), dry = !mode.live;
   for (const w of mode.warnings) log(w);
   log(`fast pusher mode: ${mode.notice}`);
-  const env = process.env, m = JSON.parse(fs.readFileSync(need("LEAN_STACK_MANIFEST"), "utf8"));
-  const payer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(need("LEAN_KEYPAIR"), "utf8"))));
+  const env = process.env; let m: any; try { m = JSON.parse(fs.readFileSync(need("LEAN_STACK_MANIFEST"), "utf8")); } catch { throw new Error("LEAN_STACK_MANIFEST is not a readable json file"); }
+  // a parse error of a key file must never quote the file: say only which file kind it was
+  let payer: Keypair; try { payer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(need("LEAN_KEYPAIR"), "utf8")))); } catch { throw new Error("LEAN_KEYPAIR is not a readable keypair file (json array of 64 bytes)"); }
   const url = need("LEAN_RPC_URL");
   if (!m.genesisHash) throw new Error("refusing to run: the stack manifest has no genesisHash");
   if (m.genesisHash === MAINNET_GENESIS) throw new Error("refusing to run on mainnet");
@@ -34,7 +35,7 @@ async function main() {
   if ((await conn.getGenesisHash()) !== m.genesisHash) throw new Error("refusing to run: the RPC endpoint does not report the stack's genesis");
   const shard = num("FASTPUSH_SHARD", 0);
   const names = (env.PUSH_FEEDS ?? "BTC,SOL,ETH").split(",").map((s) => s.trim()).filter(Boolean);
-  const feeds: FastFeed[] = names.map((n) => { const f = m.pythFeeds?.[n]; if (!f) throw new Error(`manifest has no pythFeeds.${n}`); return { name: n, feedId: f.feedId, pda: derivePythPriceFeedAccount(shard, f.feedId).toBase58() }; });
+  const feeds: FastFeed[] = names.map((n) => { const f = m.pythFeeds?.[n]; if (!f) throw new Error(`manifest has no pythFeeds.${n}`); const pda = derivePythPriceFeedAccount(shard, f.feedId).toBase58(); if (shard === (f.shard ?? 0) && f.pda && f.pda !== pda) throw new Error(`manifest pythFeeds.${n}.pda ${f.pda} is not the shard-${shard} push-oracle account ${pda}`); return { name: n, feedId: f.feedId, pda }; });
   const kc = env.HERMES_KEYCHAIN_SERVICE?.trim(), kf = env.HERMES_KEY_FILE?.trim();
   const hermesKey = kc ? execFileSync("security", ["find-generic-password", "-a", env.HERMES_KEYCHAIN_ACCOUNT?.trim() || "percolator", "-s", kc, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() : kf ? fs.readFileSync(kf, "utf8").split("\n")[0]!.trim() : env.HERMES_API_KEY?.trim();
   if (hermesKey && /\s/.test(hermesKey)) throw new Error("the Hermes key contains whitespace (refusing to run; nothing is printed)");
@@ -49,18 +50,23 @@ async function main() {
   const maxFails = num("FASTPUSH_MAX_FAILS", 10, 1);
   // the health file keeps the shape the monitors already read (health-all.sh: lastOkAt, consecutiveFails, lastError, ageSec), plus the fast pusher's own counters
   const stats: PusherStats = { startedAt: new Date().toISOString(), dry, pushes: 0, fails: 0, consecutiveFails: 0, lastOkAt: "", lastError: "", feedErrors: {}, ageSec: {}, lastPosted: [] };
-  const p = new FastPusher({ rpc: conn, payer, feeds, cfg, shardId: shard, dry, ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log,
+  let p: FastPusher;
+  const failRule = () => { if (stats.consecutiveFails >= maxFails && !p.stopped) { log(`${stats.consecutiveFails} failures in a row (rounds or Hermes reads): stopping with exit code 3 so the run script falls back to the old pusher`); process.exitCode = 3; p.stop(); } };
+  p = new FastPusher({ rpc: conn, mask,
+    onTickFail: (msg) => { recordFail(stats, names, msg); failRule(); }, payer, feeds, cfg, shardId: shard, dry, ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log,
     metrics: (r) => {
       for (const [k, v] of Object.entries(r.rpcCalls)) calls[k] = (calls[k] ?? 0) + v;
       if (r.ok) recordOk(stats, { ageSec: stats.ageSec, posted: r.feeds.map((f) => f.name), feedErrors: {} }, new Date().toISOString(), mask); else recordFail(stats, names, mask(r.error ?? "round failed"));
+      failRule();
       if (mf) { try { fs.appendFileSync(mf, JSON.stringify(r) + "\n"); } catch { /* metrics are best effort */ } }
-      if (stats.consecutiveFails >= maxFails && !p.stopped) { log(`${stats.consecutiveFails} rounds failed in a row: stopping with exit code 3 so the run script falls back to the old pusher`); process.exitCode = 3; p.stop(); }
       log(`${r.ok ? "posted" : "FAILED"} ${r.feeds.map((f) => `${f.name}(${f.reason}${f.bps ? " " + f.bps + "bps" : ""})`).join(",")} slot ${r.slot} in ${r.doneMs - r.decidedMs} ms, ${r.txs.length} tx${r.error ? ", " + r.error : ""}`);
     } });
   log(`fast pusher: payer ${payer.publicKey.toBase58()}, shard ${shard}, feeds ${names.join(",")}, ${JSON.stringify(cfg)}`);
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { log(`${s}: stopping`); p.stop(); });
-  const hb = setInterval(() => { if (hf) { try { fs.writeFileSync(hf + ".tmp", JSON.stringify({ ...stats, ...(stats.consecutiveFails ? {} : { ageSec: Object.fromEntries(Object.entries(p.state).filter(([, v]) => v.lastPublish > 0n).map(([k, v]) => [k, Math.max(0, Math.round(Date.now() / 1000 - Number(v.lastPublish)))])) }), at: new Date().toISOString(), everyMs: cfg.maxGapMs, fast: { ...p.counts, calls }, state: Object.fromEntries(Object.entries(p.state).map(([k, v]) => [k, { lastPublish: Number(v.lastPublish), lastPostMs: v.lastPostMs }])) })); fs.renameSync(hf + ".tmp", hf); } catch { /* best effort */ } } }, 5_000);
+  const writeHealth = () => { if (hf) { try { fs.writeFileSync(hf + ".tmp", JSON.stringify({ ...stats, ...(stats.consecutiveFails ? {} : { ageSec: Object.fromEntries(Object.entries(p.state).filter(([, v]) => v.lastPublish > 0n).map(([k, v]) => [k, Math.max(0, Math.round(Date.now() / 1000 - Number(v.lastPublish)))])) }), at: new Date().toISOString(), everyMs: cfg.maxGapMs, fast: { ...p.counts, calls }, state: Object.fromEntries(Object.entries(p.state).map(([k, v]) => [k, { lastPublish: Number(v.lastPublish), lastPostMs: v.lastPostMs }])) })); fs.renameSync(hf + ".tmp", hf); } catch { /* best effort */ } } };
+  const hb = setInterval(writeHealth, 5_000);
   await p.run();
   clearInterval(hb);
+  writeHealth();
 }
 main().catch((e) => { console.error(mask((e as Error)?.stack ?? e)); process.exit(1); });

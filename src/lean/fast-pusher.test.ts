@@ -186,14 +186,24 @@ test("pipelined: every transaction is sent before the first status is read, with
   assert.equal(sendsBefore, 3);
   const prices = r.sent.map(cuPrice); assert.ok(prices[0]! > prices[1]! && prices[1]! > prices[2]! && prices[2]! > 0, JSON.stringify(prices));
 });
-test("pipelined: when one transaction fails the round is repeated once step by step (flat fee) and succeeds", async () => {
-  const r = fakeRpc(); let n = 0;
-  const rpc = { ...(r.rpc as object), getSignatureStatuses: async (sigs: string[]) => { r.log.push("status"); n++; return { context: { slot: 1 }, value: sigs.map((s) => (s === "sig2" ? { slot: 1, confirmations: 0, err: { InstructionError: [0, "x"] }, confirmationStatus: "confirmed" } : { slot: 1, confirmations: 0, err: null, confirmationStatus: "confirmed" })) }; } } as unknown as RpcLike;
+test("pipelined: when one transaction fails the round is repeated step by step on ANOTHER slot; the failed slot is kept out of use for 40 s", async () => {
+  const r = fakeRpc();
+  const rpc = { ...(r.rpc as object), getSignatureStatuses: async (sigs: string[]) => { r.log.push("status"); return { context: { slot: 1 }, value: sigs.map((s) => (s === "sig2" ? { slot: 1, confirmations: 0, err: { InstructionError: [0, "x"] }, confirmationStatus: "confirmed" } : { slot: 1, confirmations: 0, err: null, confirmationStatus: "confirmed" })) }; } } as unknown as RpcLike;
+  const { p, metrics } = mkPusher({ ...r, rpc } as never, { cfg: { slots: 2, pollMs: 1, watchMs: 1, pipeline: true } }, [payload(100n, { BTC: 100_000n })]);
+  r.advance(10_000); await p.tick(); await Promise.all([...p.inflight]);
+  const m = metrics[0] as { ok: boolean; piped: boolean; retried?: string; txs: unknown[]; slot: number };
+  assert.equal(m.ok, true); assert.equal(m.piped, false); assert.match(m.retried ?? "", /failed/); assert.equal(p.counts.pipeRetries, 1); assert.equal(m.txs.length, 2); assert.equal(m.slot, 1);
+  // slot 0 is quarantined: the next round is not allowed to use it, even though it is idle
+  assert.equal((p as unknown as { pickSlot(): number }).pickSlot(), 1);
+  r.advance(41_000); assert.equal((p as unknown as { pickSlot(): number }).pickSlot(), 0); // after the blockhash is dead it is usable again
+});
+test("pipelined failure with no other free slot: the round fails (nothing is repeated on the quarantined slot) and the feed stays due", async () => {
+  const r = fakeRpc();
+  const rpc = { ...(r.rpc as object), getSignatureStatuses: async (sigs: string[]) => ({ context: { slot: 1 }, value: sigs.map((s) => (s === "sig2" ? { slot: 1, confirmations: 0, err: { InstructionError: [0, "x"] }, confirmationStatus: "confirmed" } : { slot: 1, confirmations: 0, err: null, confirmationStatus: "confirmed" })) }) } as unknown as RpcLike;
   const { p, metrics } = mkPusher({ ...r, rpc } as never, { cfg: { slots: 1, pollMs: 1, watchMs: 1, pipeline: true } }, [payload(100n, { BTC: 100_000n })]);
   r.advance(10_000); await p.tick(); await Promise.all([...p.inflight]);
-  const m = metrics[0] as { ok: boolean; piped: boolean; retried?: string; txs: unknown[] };
-  assert.equal(m.ok, true); assert.equal(m.piped, false); assert.match(m.retried ?? "", /failed/); assert.equal(p.counts.pipeRetries, 1); assert.equal(m.txs.length, 2);
-  void n;
+  const m = metrics[0] as { ok: boolean; error?: string };
+  assert.equal(m.ok, false); assert.match(m.error ?? "", /no other scratch slot/); assert.equal(p.state.BTC!.inflight, false); assert.equal(p.state.BTC!.lastPublish, 0n);
 });
 test("resync: the on-chain price and publish time (from any pusher) are the reference for the next decision", async () => {
   const r = fakeRpc();
@@ -233,4 +243,45 @@ test("the post timer counts from the start of a round, so a slow round does not 
   assert.equal(p.state.BTC!.lastPostMs, 10_000); assert.equal(p.state.BTC!.inflight, true);
   release(); await Promise.all([...p.inflight]);
   assert.equal(p.state.BTC!.lastPostMs, 10_000);
+});
+
+test("a status read that fails (429, timeout) is retried; the round succeeds", async () => {
+  const r = fakeRpc(); let n = 0;
+  const rpc = { ...(r.rpc as object), getSignatureStatuses: async (sigs: string[]) => { if (n++ < 3) throw new Error("429 Too Many Requests"); return (r.rpc as RpcLike).getSignatureStatuses(sigs); } } as unknown as RpcLike;
+  const { p, metrics } = mkPusher({ ...r, rpc } as never, {}, [payload(100n, { BTC: 100_000n })]);
+  r.advance(10_000); await p.tick(); await Promise.all([...p.inflight]);
+  assert.equal((metrics[0] as { ok: boolean }).ok, true);
+});
+test("four status reads in a row that fail end the round (not forever)", async () => {
+  const r = fakeRpc();
+  const rpc = { ...(r.rpc as object), getSignatureStatuses: async () => { throw new Error("429 Too Many Requests"); } } as unknown as RpcLike;
+  const { p, metrics } = mkPusher({ ...r, rpc } as never, {}, [payload(100n, { BTC: 100_000n })]);
+  r.advance(10_000); await p.tick(); await Promise.all([...p.inflight]);
+  const m = metrics[0] as { ok: boolean; error?: string }; assert.equal(m.ok, false); assert.match(m.error ?? "", /unreadable/);
+});
+test("a failed round reads the chain before the next decision (another pusher may have posted a newer price)", async () => {
+  const r = fakeRpc({ statusErr: true });
+  const { p } = mkPusher(r, {}, [payload(100n, { BTC: 100_000n })]);
+  r.advance(10_000); await p.tick(); await Promise.all([...p.inflight]);
+  assert.ok(r.log.includes("multi"), r.log.join(","));
+});
+test("Hermes failures back off (x2 up to 30 s), are reported, and the loop stops when asked", async () => {
+  const r = fakeRpc(); const waits: number[] = []; const fails: number[] = [];
+  let p!: FastPusher;
+  p = new FastPusher({ rpc: r.rpc, payer, feeds, cfg: { watchMs: 500 }, now: r.now, sleep: async (ms) => { waits.push(ms); r.advance(ms); if (fails.length >= 7) p.stop(); },
+    hermesFetch: async () => { throw new Error("hermes: HTTP 403"); }, onTickFail: (_m, n) => fails.push(n) });
+  await p.run();
+  assert.deepEqual(fails, [1, 2, 3, 4, 5, 6, 7]);
+  assert.ok(waits.every((w) => w <= 250)); // slept in short pieces, so stop() is noticed within 250 ms
+  assert.ok(waits.reduce((a, b) => a + b, 0) >= 61_000); // 1 s + 2 s + 4 s + 8 s + 16 s + 30 s (cap) + a piece of the 7th
+});
+test("a clean stop closes the open scratch accounts (rent comes back); a closed one is not closed again", async () => {
+  const r = fakeRpc();
+  const { p, metrics } = mkPusher(r, { cfg: { slots: 2, pollMs: 1, watchMs: 1 } }, [payload(100n, { BTC: 100_000n })]);
+  r.advance(10_000); await p.tick(); await Promise.all([...p.inflight]);
+  assert.equal((metrics[0] as { ok: boolean }).ok, true);
+  const before = r.sent.length;
+  assert.equal(await p.closeScratch(), 1); assert.equal(r.sent.length, before + 1);
+  const t = Transaction.from(r.sent[r.sent.length - 1]!); assert.ok(t.instructions.some((i) => i.programId.equals(PYTH_WORMHOLE_PROGRAM_ID)));
+  assert.equal(await p.closeScratch(), 0);
 });

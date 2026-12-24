@@ -167,7 +167,13 @@ export interface FastOpts {
   /** test seams */
   hermesFetch?: (ids: string[]) => Promise<HermesPayload>; now?: () => number; sleep?: (ms: number) => Promise<void>;
   log?: (l: string) => void; metrics?: (m: RoundMetrics) => void;
+  /** masks secrets in error text that leaves this class (metrics, logs); default: maskPythSecrets only */
+  mask?: (s: string) => string;
+  /** called when a watch tick fails (Hermes error, timeout, unentitled feed): the entry counts these toward its exit-3 rule */
+  onTickFail?: (msg: string, consecutive: number) => void;
 }
+/** a round attempt that can be abandoned: its confirm loops stop at the next poll */
+interface Attempt { cancelled: boolean }
 export interface TxMetric { kind: "A" | "B" | "U"; sentMs: number; confirmedMs: number }
 export interface RoundMetrics {
   slot: number; feeds: { name: string; reason: string; bps: number; hermesPublish: number; price: string }[];
@@ -181,6 +187,8 @@ export class FastPusher {
   readonly state: Record<string, FeedState> = {};
   private readonly slotState: SlotState[];
   private readonly slotBusy: boolean[];
+  /** a slot whose last attempt may still land late (pipelined failure, unconfirmed transaction) is not used until its blockhash is surely dead */
+  private readonly quarantineUntil: number[];
   private bh: { blockhash: string; lastValidBlockHeight: number; at: number } | null = null;
   private readonly rent = new Map<number, number>();
   private readonly shard: number;
@@ -199,6 +207,7 @@ export class FastPusher {
     this.now = o.now ?? Date.now;
     this.slotState = Array.from({ length: this.cfg.slots }, () => ({ kind: "unknown" }) as SlotState);
     this.slotBusy = Array.from({ length: this.cfg.slots }, () => false);
+    this.quarantineUntil = Array.from({ length: this.cfg.slots }, () => 0);
     for (const f of o.feeds) {
       const want = derivePythPriceFeedAccount(this.shard, f.feedId).toBase58();
       if (want !== f.pda) throw new Error(`fast pusher: feed ${f.name} account ${f.pda} is not the shard-${this.shard} push-oracle account ${want}`);
@@ -206,6 +215,9 @@ export class FastPusher {
     }
   }
   private log(l: string) { (this.o.log ?? (() => {}))(maskPythSecrets(l)); }
+  private mk(e: unknown): string { const t = maskPythSecrets(String((e as Error)?.message ?? e)); return (this.o.mask ? this.o.mask(t) : t).slice(0, 200); }
+  /** first slot that is neither busy nor quarantined, not in `not` */
+  private pickSlot(not: number[] = []): number { const t = this.now(); return this.slotBusy.findIndex((b, i) => !b && t >= this.quarantineUntil[i]! && !not.includes(i)); }
   /** every RPC call goes through here so a round can report how many it cost */
   private async rpc<T>(name: string, f: () => Promise<T>): Promise<T> { this.calls[name] = (this.calls[name] ?? 0) + 1; return f(); }
 
@@ -239,23 +251,26 @@ export class FastPusher {
     this.counts.txs++;
     return { sig, raw, sentMs };
   }
-  /** wait for `sig`, re-sending the SAME bytes while unconfirmed; returns when confirmed (or processed, for a hop) */
-  private async confirm(s: { sig: string; raw: Buffer; sentMs: number }, level: "processed" | "confirmed"): Promise<{ sentMs: number; doneMs: number; sig: string }> {
+  /** wait for `sig`, re-sending the SAME bytes while unconfirmed; returns when confirmed (or processed, for a hop). A failing status read is retried (the transaction may have landed); 4 in a row fail the wait. */
+  private async confirm(s: { sig: string; raw: Buffer; sentMs: number }, level: "processed" | "confirmed", tok?: Attempt, maxMs = this.cfg.confirmTimeoutMs): Promise<{ sentMs: number; doneMs: number; sig: string }> {
     if (this.o.dry) return { sentMs: s.sentMs, doneMs: s.sentMs, sig: s.sig };
-    let lastSend = this.now();
-    const deadline = s.sentMs + this.cfg.confirmTimeoutMs;
+    let lastSend = this.now(), readErrors = 0;
+    const deadline = s.sentMs + maxMs;
     for (;;) {
       await this.sleep(this.cfg.pollMs);
-      const st = (await this.rpc("getSignatureStatuses", () => this.o.rpc.getSignatureStatuses([s.sig]))).value[0];
+      if (tok?.cancelled) throw new Error("abandoned");
+      let st: Awaited<ReturnType<RpcLike["getSignatureStatuses"]>>["value"][number];
+      try { st = (await this.rpc("getSignatureStatuses", () => this.o.rpc.getSignatureStatuses([s.sig]))).value[0]; readErrors = 0; }
+      catch (e) { if (++readErrors >= 4) throw new Error(`status of ${s.sig.slice(0, 12)}… unreadable: ${this.mk(e)}`); st = null; await this.sleep(this.cfg.pollMs * readErrors); }
       if (st?.err) throw new Error(`transaction ${s.sig.slice(0, 12)}… failed: ${JSON.stringify(st.err)}`);
       const cs = st?.confirmationStatus;
       if (cs === "confirmed" || cs === "finalized" || (level === "processed" && cs === "processed")) return { sentMs: s.sentMs, doneMs: this.now(), sig: s.sig };
       const t = this.now();
-      if (t > deadline) { this.bh = null; throw new Error(`transaction ${s.sig.slice(0, 12)}… not confirmed in ${this.cfg.confirmTimeoutMs} ms`); }
+      if (t > deadline) { this.bh = null; throw new Error(`transaction ${s.sig.slice(0, 12)}… not confirmed in ${maxMs} ms`); }
       if (t - lastSend >= this.cfg.rebroadcastMs) { lastSend = t; try { await this.rpc("sendTransaction", () => this.o.rpc.sendRawTransaction(s.raw, { skipPreflight: true, maxRetries: 0 })); } catch { /* the first send may already have landed */ } }
     }
   }
-  private async sendTx(ixs: TransactionInstruction[], level: "processed" | "confirmed") { return this.confirm(await this.signSend(ixs), level); }
+  private async sendTx(ixs: TransactionInstruction[], level: "processed" | "confirmed", tok?: Attempt) { return this.confirm(await this.signSend(ixs), level, tok); }
 
   private async scratchState(seed: string): Promise<PythScratchState> {
     const addr = await encodedVaaAddress(this.o.payer.publicKey, seed);
@@ -278,9 +293,11 @@ export class FastPusher {
       if (update.numSignatures > this.cfg.keepSigs) update = { ...update, vaa: trimVaaSignatures(update.vaa, this.cfg.keepSigs), numSignatures: this.cfg.keepSigs };
       m.sigs = update.numSignatures; m.vaaBytes = update.vaa.length;
       m.feeds = picked.map((p) => ({ name: p.name, reason: p.d.reason, bps: Math.round(p.d.bps * 100) / 100, hermesPublish: Number(p.u.publishTime), price: p.u.price.toString() }));
-      const seed = `pyth-vaa-${slot}`;
-      const attempt = async (piped: boolean): Promise<void> => {
-        const ss = this.slotState[slot]!;
+      const QUARANTINE_MS = 40_000; // a blockhash lives 150 slots = 36 s at 0.238 s a slot; after that a late copy of an abandoned transaction can no longer land
+      let usedSlot = slot;
+      const attempt = async (piped: boolean, sl: number, tok: Attempt): Promise<void> => {
+        const seed = `pyth-vaa-${sl}`;
+        const ss = this.slotState[sl]!;
         let scratch: PythScratchState;
         if (ss.kind === "unknown") scratch = await this.scratchState(seed);
         else scratch = ss.kind === "open" ? { kind: "stranded" } : { kind: "empty" };
@@ -292,38 +309,51 @@ export class FastPusher {
         // pipelined: A > B > updates in priority, so the leader runs them in that order; otherwise the configured flat price
         const cuPrice = piped ? (i: number) => Math.max(1, 3 - i) * 100 : () => this.cfg.cuPriceMicro;
         const plan = packRoundWith({ payer: this.o.payer.publicKey, seed, update, feeds: picked.map((p) => p.u), shardId: this.shard, rentLamports: rent, scratch, units, cuPrice }, seedAddr);
-        this.slotState[slot] = { kind: "unknown" }; // until the round has finished cleanly
-        m.txs = []; m.piped = piped;
+        this.slotState[sl] = { kind: "unknown" }; // until the round has finished cleanly
+        m.txs = []; m.piped = piped; m.slot = sl; usedSlot = sl;
         if (piped && plan.txs.length > 1) {
           // everything goes out now, in order; then wait for all
           const sent: { sig: string; raw: Buffer; sentMs: number }[] = [];
           for (const t of plan.txs) sent.push(await this.signSend(t));
-          const done = await Promise.all(sent.map((x) => this.confirm(x, "confirmed")));
+          const done = await Promise.all(sent.map((x) => this.confirm(x, "confirmed", tok)));
           done.forEach((d, i) => m.txs.push({ kind: plan.kinds[i]!, sentMs: d.sentMs, confirmedMs: d.doneMs }));
           return;
         }
         // critical path: tx 0 (A), tx 1 (B); the rest are independent updates that only read the verified scratch
         const hop = this.cfg.hopProcessed ? "processed" : "confirmed";
-        const a = await this.sendTx(plan.txs[0]!, plan.txs.length > 1 ? hop : "confirmed");
+        const a = await this.sendTx(plan.txs[0]!, plan.txs.length > 1 ? hop : "confirmed", tok);
         m.txs.push({ kind: plan.kinds[0]!, sentMs: a.sentMs, confirmedMs: a.doneMs });
         if (plan.txs.length > 1) {
-          const b = await this.sendTx(plan.txs[1]!, plan.txs.length > 2 ? hop : "confirmed");
+          const b = await this.sendTx(plan.txs[1]!, plan.txs.length > 2 ? hop : "confirmed", tok);
           m.txs.push({ kind: plan.kinds[1]!, sentMs: b.sentMs, confirmedMs: b.doneMs });
-          const rest = await Promise.all(plan.txs.slice(2).map(async (t, i) => { const r = await this.sendTx(t, "confirmed"); return { kind: plan.kinds[i + 2]!, sentMs: r.sentMs, confirmedMs: r.doneMs }; }));
+          const rest = await Promise.all(plan.txs.slice(2).map(async (t, i) => { const r = await this.sendTx(t, "confirmed", tok); return { kind: plan.kinds[i + 2]!, sentMs: r.sentMs, confirmedMs: r.doneMs }; }));
           m.txs.push(...rest);
         }
       };
+      const tok1: Attempt = { cancelled: false };
       if (this.cfg.pipeline) {
-        try { await attempt(true); }
-        catch (e) { m.retried = maskPythSecrets(String((e as Error)?.message ?? e)).slice(0, 120); this.counts.pipeRetries++; this.log(`pipelined round on slot ${slot} failed (${m.retried}); repeating it step by step`); this.bh = null; await attempt(false); }
-      } else await attempt(false);
-      this.slotState[slot] = { kind: "open" };
+        try { await attempt(true, slot, tok1); }
+        catch (e) {
+          // the pipelined copies may still land late: stop waiting for them, keep their slot out of use until their blockhash is dead, and repeat the round step by step on ANOTHER slot
+          tok1.cancelled = true; this.quarantineUntil[slot] = this.now() + QUARANTINE_MS;
+          m.retried = this.mk(e).slice(0, 120); this.counts.pipeRetries++; this.bh = null;
+          const alt = this.pickSlot([slot]);
+          if (alt < 0) throw new Error(`pipelined round failed (${m.retried}) and no other scratch slot is free for the repeat`);
+          this.log(`pipelined round on slot ${slot} failed (${m.retried}); repeating it step by step on slot ${alt}`);
+          this.slotBusy[alt] = true;
+          try { await attempt(false, alt, { cancelled: false }); } finally { this.slotBusy[alt] = false; }
+        }
+      } else await attempt(false, slot, tok1);
+      this.slotState[usedSlot] = { kind: "open" };
       for (const p of picked) { const s = this.state[p.name]!; if (p.u.publishTime > s.lastPublish) { s.lastPublish = p.u.publishTime; s.lastPrice = p.u.price; } }
       m.ok = true; this.counts.rounds++;
     } catch (e) {
-      m.error = maskPythSecrets(String((e as Error)?.message ?? e)).slice(0, 200); this.counts.fails++;
+      m.error = this.mk(e); this.counts.fails++;
       this.bh = null; // maybe the blockhash was the problem
+      if (/not confirmed in/.test(m.error)) this.quarantineUntil[slot] = this.now() + 40_000; // the unconfirmed copy may still land until its blockhash expires
       this.log(`round on slot ${slot} failed: ${m.error}`);
+      // somebody else (another pusher on the same feeds) may have posted a newer price than we know: read the chain before the next decision
+      try { await this.resync(); } catch { /* the next periodic resync will try again */ }
     } finally {
       for (const p of picked) this.state[p.name]!.inflight = false;
       this.slotBusy[slot] = false;
@@ -343,7 +373,7 @@ export class FastPusher {
     for (const f of this.o.feeds) { const u = payload.update.updates.find((x) => x.feedId.toString("hex") === f.feedId.replace(/^0x/, "").toLowerCase()); if (u) view[f.name] = { price: u.price, publish: u.publishTime }; }
     const due = dueFeeds(this.o.feeds.map((f) => f.name), view, this.state, this.now(), { ...this.cfg, withFrac: this.cfg.withFrac });
     if (!due.length) return { started: 0, due };
-    const slot = this.slotBusy.findIndex((b) => !b);
+    const slot = this.pickSlot();
     if (slot < 0) return { started: 0, due }; // every scratch busy: the next tick asks again with a fresher payload
     const p = this.round(slot, due, payload);
     this.inflight.add(p); void p.finally(() => this.inflight.delete(p));
@@ -355,15 +385,36 @@ export class FastPusher {
     return { update: h.update, seenMs: h.fetchedMs };
   }
 
-  /** Run until stop(): a tick every watchMs (a slow Hermes answer does not stack ticks). */
+  /** Run until stop(): a tick every watchMs (a slow Hermes answer does not stack ticks). A failing tick backs off (watchMs x 2^n, at most 30 s) and is reported through onTickFail. */
   async run(): Promise<void> {
-    try { await this.resync(); } catch (e) { this.log(`first resync failed: ${String((e as Error)?.message ?? e).slice(0, 100)}`); }
+    try { await this.resync(); } catch (e) { this.log(`first resync failed: ${this.mk(e).slice(0, 100)}`); }
+    let tickFails = 0;
     while (!this.stopped) {
       const t0 = this.now();
-      try { await this.tick(); } catch (e) { this.log(`tick failed: ${maskPythSecrets(String((e as Error)?.message ?? e)).slice(0, 120)}`); }
-      await this.sleep(Math.max(50, this.cfg.watchMs - (this.now() - t0)));
+      try { await this.tick(); tickFails = 0; }
+      catch (e) { tickFails++; const msg = this.mk(e); this.log(`tick failed (${tickFails} in a row): ${msg.slice(0, 120)}`); this.o.onTickFail?.(msg, tickFails); }
+      const wait = tickFails ? Math.min(30_000, this.cfg.watchMs * 2 ** Math.min(tickFails, 6)) : Math.max(50, this.cfg.watchMs - (this.now() - t0));
+      // sleep in short pieces so stop() is noticed quickly
+      for (let left = wait; left > 0 && !this.stopped; left -= 250) await this.sleep(Math.min(250, left));
     }
     await Promise.allSettled([...this.inflight]);
+    await this.closeScratch();
   }
   stop() { this.stopped = true; }
+
+  /** Best effort at a clean stop: close the scratch accounts that are open so their rent comes back (the old pusher uses another seed and would never close them). */
+  async closeScratch(budgetMs = 8_000): Promise<number> {
+    if (this.o.dry) return 0;
+    const end = this.now() + budgetMs; let n = 0;
+    for (let i = 0; i < this.slotState.length; i++) {
+      if (this.slotState[i]!.kind !== "open" || this.now() >= end) continue;
+      try {
+        const addr = await encodedVaaAddress(this.o.payer.publicKey, `pyth-vaa-${i}`);
+        const sent = await this.signSend([ComputeBudgetProgram.setComputeUnitLimit({ units: 50_000 }), wormholeCloseEncodedVaa({ writeAuthority: this.o.payer.publicKey, encodedVaa: addr })]);
+        await this.confirm(sent, "confirmed", undefined, Math.max(1_000, end - this.now()));
+        this.slotState[i] = { kind: "empty" }; n++;
+      } catch (e) { this.log(`closing scratch ${i} failed: ${this.mk(e).slice(0, 100)}`); }
+    }
+    return n;
+  }
 }
