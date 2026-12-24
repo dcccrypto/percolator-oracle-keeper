@@ -48,6 +48,8 @@ export class World {
   /** a test may break the node here: throw, or return something else than undefined */
   fault: (method: string, args: any[]) => unknown = () => undefined;
   readonly lines: string[] = [];
+  /** something that happens while the keeper sleeps */
+  readonly later: { ms: number; f: () => void }[] = [];
 
   constructor() {
     this.lite = createRequire(path.join(path.resolve(LITE), "x.js"))("litesvm"); this.svm = new this.lite.LiteSVM().withSigverify(false).withBlockhashCheck(false).withTransactionHistory(0n); this.clock(1_000n);
@@ -73,8 +75,7 @@ export class World {
   private clock(slot: bigint): void { const c = this.svm.getClock(); this.svm.setClock(new this.lite.Clock(slot, c.epochStartTimestamp, c.epoch, c.leaderScheduleEpoch, this.unix)); }
   /** time passes, slot by slot; what was sent lands; the price pusher posts every 20 s and whenever a price moved */
   pass(ms: number): void {
-    this.frac += ms; while (this.frac >= 400) { this.frac -= 400; this.ms += 400; this.clock(BigInt(this.slot) + 1n); for (const f of this.feeds) if (f.live && this.slot % 50 === 0) this.post(f, f.price); this.land(); }
-    this.ms += 0;
+    this.frac += ms; while (this.frac >= 400) { this.frac -= 400; this.ms += 400; this.clock(BigInt(this.slot) + 1n); for (const f of this.feeds) if (f.live && this.slot % 50 === 0) this.post(f, f.price); this.land(); for (const x of this.later.splice(0)) if (x.ms <= this.ms) x.f(); else this.later.push(x); }
   }
   private land(): void { const q = this.queue; this.queue = []; for (const x of q) if (this.slot <= x.until) this.statuses.set(x.sig, this.exec(x.tx, x.raw.length, x.sig)); }
 
@@ -143,7 +144,7 @@ export class World {
   controller(l: Launched, money: bigint): { cfg: PublicKey; lp: Trader } {
     const P = this.ids, cfg = RC.deriveRiskCfg(P.risk_controller, l.market, l.creator.publicKey)[0], [rcPda, bump] = RC.deriveRcPda(P.risk_controller, cfg), lp = Keypair.generate(), c = l.creator.publicKey;
     this.must([...RC.prepareCfgIxs(P.risk_controller, { market: l.market, creator: c, payer: this.admin.publicKey, lamports: core.rentExempt(RC.RC_CFG_SIZE) }), core.createProgramAccount({ payer: this.admin.publicKey, account: lp.publicKey, programId: P.percolator, space: core.PORTFOLIO_SIZE }),
-      RC.initRisk(P.risk_controller, { cfg, payer: c, percolator: P.percolator, dex: this.dex.publicKey, market: l.market, lpPortfolio: lp.publicKey, rcPda, bump, launcherRecord: l.record, dials: { lambdaBps: 30_000n, kinkBps: 5_000n, utilMaxBps: 50n, spreadBps: 5n, lLaunch: 500n, thr: [1_000n * U, 10_000n * U, 100_000n * U], lev: [500n, 700n, 1_000n], epochSlots: 100n, minAgeSlots: 0n, reportTtl: 1_000n, nFloorAtoms: 0n, venueMode: 0, attMaxTier: 0, riskAuth: c, lpAuth: c, riskKey: c } })], [l.creator, lp]);
+      RC.initRisk(P.risk_controller, { cfg, payer: c, percolator: P.percolator, dex: this.dex.publicKey, market: l.market, lpPortfolio: lp.publicKey, rcPda, bump, launcherRecord: l.record, dials: { lambdaBps: 10_000n, kinkBps: 5_000n, utilMaxBps: 100n, spreadBps: 20n, lLaunch: 1_000n, thr: [5_000n * U, 20_000n * U, 100_000n * U], lev: [1_000n, 1_000n, 1_000n], epochSlots: 100n, minAgeSlots: 0n, reportTtl: 216_000n, nFloorAtoms: 200n * U, venueMode: 0, attMaxTier: 1, riskAuth: Keypair.generate().publicKey, lpAuth: Keypair.generate().publicKey, riskKey: Keypair.generate().publicKey } })], [l.creator, lp]);
     this.deposit(lp.publicKey, money); return { cfg, lp: { kp: l.creator, pfl: lp.publicKey } };
   }
 
