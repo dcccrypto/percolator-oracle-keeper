@@ -12,6 +12,7 @@ import { TICKET_SIZE, TRANCHE_CFG_SIZE, deriveTranchePda, isLaunched, parseCfg, 
 import { MAGIC_PVREC, PV_RECEIPT_SIZE, PvRecOff } from "./vendor/percolator-cli/lean/percolator-vault.ts";
 import { EarnKeeper, earnFromEnv, type EarnOptions } from "./earn.ts";
 import { LeanKeeper } from "./keeper.ts";
+import { txDefaults } from "./tx.js";
 import { loadLeanConfig } from "./config.ts";
 
 const key = () => Keypair.generate().publicKey;
@@ -703,6 +704,74 @@ test("earn: owners who give their accounts away after every read and take them b
   }
 });
 
+test("earn: a claim that is refused at the send, after its simulation passed, puts all tickets of that owner behind the others (council r6)", async () => {
+  // the account is the owner's at every simulation and somebody else's when the node runs the transaction; the text is the one web3 throws
+  const was = { ...txDefaults }; Object.assign(txDefaults, { pollMs: 1, budgetMs: 1 });
+  try {
+    for (const [owners, per, text, mostTicks, mostRefused] of [[1, 200, true, 1, 2], [40, 1, true, 5, 50], [40, 8, true, 5, 50], [1, 200, false, 1, 4]] as const) {
+      let now = 1e12, refused = 0, bad = false; const ch = new Chain(), n = owners * per, thief = key(), who = Array.from({ length: owners }, () => key()), total = 900_000n * BigInt(n) + 800_000n;
+      const t = ch.tranche({ extActive: 2n, owed: total, cash: total }); ch.patch(t.cfg, O.grpSeqS, 10_000n);
+      const theirs = Array.from({ length: n }, (_, i) => ch.ticket(t, { claim: 900_000n, ticketNo: BigInt(i + 1), owner: who[i % owners] })), honest = ch.ticket(t, { claim: 800_000n, ticketNo: 5_000n });
+      const flip = (back: boolean) => { for (const [i, w] of who.entries()) (back ? w : thief).toBuffer().copy(ch.get(theirs[i].dest)!.data, 32); };
+      ch.conn.sendRawTransaction = async (raw: Buffer) => {
+        const tx = Transaction.from(raw); flip(false);
+        try {
+          const err = (ch as any).dry(() => (ch as any).run(tx.instructions)); bad = !!err;
+          if (err) { refused++; const [i, e] = err.InstructionError; throw new Error(text ? `failed to send transaction: Transaction simulation failed: Error processing Instruction ${i}: custom program error: 0x${e.Custom.toString(16)}` : "the node says no"); }
+          (ch as any).run(tx.instructions); return "sig";
+        } finally { flip(true); }
+      };
+      ch.conn.getSignatureStatuses = async () => ({ value: [bad ? null : { confirmationStatus: "confirmed", err: null }] });
+      const { k } = keeper(ch, { minValue: 10_000n, minForAccount: 1_000_000n, now: () => now });
+      let ticks = 0; for (; ticks < 30 && ch.bal(honest.dest) === 0n; ticks++) { await k.safeTick(); now += 30_000; }
+      assert.ok(ticks <= mostTicks && refused <= mostRefused, `${owners}x${per}: ${ticks} ticks, ${refused} refused sends`);
+    }
+  } finally { Object.assign(txDefaults, was); }
+});
+
+test("earn: settled tranches with nothing in them take nothing from the others, and are looked at again when that changes (council r6)", async () => {
+  let now = 1e12; const ch = new Chain(), empty = Array.from({ length: 30 }, () => settled(ch, [5_000_000n], [], 0n)), h = settled(ch, Array(200).fill(5_000_000n), [], 1_000_000_000n);
+  const { k } = keeper(ch, { now: () => now, minValue: undefined, minForAccount: undefined }); let ticks = 0;
+  for (; ticks < 60 && h.tickets.some((x) => ch.bal(x.dest) === 0n); ticks++) { await k.safeTick(); now += 30_000; }
+  assert.ok(ticks <= 6, `${ticks} ticks`); // 200 claims, four in a transaction, 12 a tick: 5
+  const lists = () => ch.calls.filter((x) => x === "getTokenAccountsByOwner").length;
+  ch.calls = []; await k.safeTick(); now += 30_000; assert.deepEqual([lists(), k.stats.worthless, k.health().code], [0, 30, 0]);
+  ch.patch(empty[7].t.cashTok, 64, 5_000_000n); await k.safeTick(); assert.equal(ch.bal(empty[7].tickets[0].dest), 5_000_000n, "money that comes later is paid at once");
+  now += 600_001; ch.calls = []; await k.safeTick(); assert.equal(lists(), 29, "looked at every ten minutes");
+});
+
+test("earn: sends one tranche does not need go to the next one in the same tick (council r6)", async () => {
+  let now = 1e12; const ch = new Chain(); for (let i = 0; i < 5; i++) settled(ch, [5_000_000n], [], 5_000_000n); const h = settled(ch, Array(60).fill(5_000_000n), [], 300_000_000n);
+  const { k } = keeper(ch, { now: () => now }); await k.safeTick();
+  // the first tick: twelve sends, six tranches, each records its settle and pays once; the second: the five have nothing left to do
+  const paid = () => h.tickets.filter((x) => ch.bal(x.dest) > 0n).length, first = paid(); assert.ok(first >= 4); now += 30_000; await k.safeTick();
+  assert.equal(paid(), first + 48, "all twelve sends, four claims in each");
+});
+
+test("earn: at most 40 token accounts in any 24 hours, not twice that around the end of a day (council r6)", async () => {
+  const ch = new Chain(), H = 3_600_000, at: number[] = []; let now = 1e12; const { k } = keeper(ch, { now: () => now, minForAccount: undefined });
+  const tick = async () => { const b = k.stats.atasCreated; await k.safeTick(); at.push(...Array(k.stats.atasCreated - b).fill(now)); now += 30_000; };
+  settled(ch, [2_000_000n], [], 2_000_000n, { ata: false }); await tick(); now += 23 * H;
+  for (let i = 0; i < 4; i++) settled(ch, Array(30).fill(2_000_000n), [], 60_000_000n, { ata: false }); (k as any).known = null;
+  for (let i = 0; i < 240; i++) await tick();
+  const most = () => Math.max(...at.map((a) => at.filter((x) => x >= a && x < a + 24 * H).length)); assert.ok(most() <= 40 && most() > 30, `${most()}`);
+  now += 24 * H; const b = at.length; for (let i = 0; i < 40; i++) await tick(); assert.ok(at.length - b > 20, "the next day there is room again"); assert.ok(most() <= 40);
+});
+
+test("earn: a failed rescan keeps the tranches it knows; accounts of another program are nobody's batch", async () => {
+  let now = 1e12; const ch = new Chain(), { tickets } = settled(ch, [5_000_000n], [], 5_000_000n), fake = settled(ch, [5_000_000n], [], 5_000_000n), { k } = keeper(ch, { now: () => now, discoverMs: 1 });
+  await (k as any).tranches(); now += 1_000; ch.get(fake.t.cfg)!.owner = key();
+  const scan = ch.conn.getProgramAccounts; ch.conn.getProgramAccounts = async (p: PublicKey, o: any) => { if (o.filters.length === 1) throw new Error("node is behind"); return scan(p, o); };
+  assert.equal(await k.safeTick(), true); assert.equal(ch.bal(tickets[0].dest), 5_000_000n); assert.equal(ch.bal(fake.tickets[0].dest), 0n);
+});
+
+test("earn: a receipt of another program settles nothing; money above what is owed makes no claim worth more", async () => {
+  const ch = new Chain(), odd = settled(ch, [5_000_000n], [], 5_000_000n), gift = settled(ch, [900_000n], [], 50_000_000n, { ata: false }), { k } = keeper(ch, { minForAccount: 1_000_000n });
+  ch.get(odd.t.receipt)!.owner = key(); assert.equal(await k.safeTick(), true);
+  assert.equal(k.stats.settled, 1); assert.equal(ch.bal(odd.tickets[0].dest), 0n);
+  assert.deepEqual([k.stats.atasCreated, k.stats.left, ch.get(gift.tickets[0].dest) ?? null], [0, 1, null], "a claim of $0.90 with $50 in the account is still a claim of $0.90");
+});
+
 test("earn: the limits from the environment hold in a tick, also for sends that are not confirmed; sends keep their distance", async () => {
   const run = async (env: Record<string, string>, o: { claims: bigint[]; ata?: boolean; lost?: boolean }) => {
     const ch = new Chain(), { tickets } = settled(ch, o.claims, [], o.claims.reduce((a, b) => a + b, 0n), { ata: o.ata }); let at: number[] = [];
@@ -828,7 +897,7 @@ const relayCfg = () => loadLeanConfig({ cluster: "devnet", percolator: key().toB
   feedRelay: { program: key().toBase58(), markets: [{ name: "X", symbol: "X", cfg: key().toBase58(), market: key().toBase58() }] } }, { LEAN_ROLE: "relay" });
 
 test("earn: switched off (unset, 0, off) there is no job: no connection and no manifest access, no reads", () => {
-  for (const v of [undefined, "", "0", "off"]) assert.equal(earnFromEnv({ env: { LEAN_EARN: v }, stack: untouchable(), conn: untouchable() as any, payer, live: true }), null);
+  for (const v of [undefined, "", "0", "off", "false", "no", "FALSE", "2", "maybe", "$LEAN_EARN"]) assert.equal(earnFromEnv({ env: { LEAN_EARN: v }, stack: untouchable(), conn: untouchable() as any, payer, live: true }), null);
   const ch = new Chain();
   const lk = new LeanKeeper({ cfg: relayCfg(), conn: ch.conn, payer, live: false, env: {}, stack, log: () => {} });
   assert.equal(lk.earn, null);
