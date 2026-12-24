@@ -4,34 +4,35 @@
   "core2": {
    "tree": "rwsdk",
    "path": "lean/src/core2",
-   "commit": "d7f770444f3b49acdc8fe0abd88a9ddc5ab3d3ff"
+   "commit": "ce875f1e059020680bcb3fd2f28daa2eeafd8311"
   },
   "companions/*": {
-   "tree": "percolator-lean rw/launch",
+   "tree": "percolator-lean rw/launch-clients",
    "path": "companions/client",
-   "commit": "6914b579448a (percolator-lean#82)"
+   "commit": "402c7fafecb6d9a5d8aa97ce794c9b33aa4e173f (percolator-lean#84)"
   }
  },
  "sha256": {
-  "companions/feedrelay.ts": "649eb2e4bfe456968466924fe4c9dcecf7fabf5768fe857949a1c89af69ab0e9",
-  "companions/launcher.ts": "5364c6b6ae07c0539b233de8ab80fb2c0387703ce96f999727380f46a119f01b",
-  "companions/pushfeed.ts": "c2cfe71158f7bac1bf0228fba47e8cb6882d80cce78def4c7329037313422844",
-  "companions/risk.ts": "6e9f194073ddac20deadf426700917d802cd82a4165d9e08aa71c69114e52c7a",
-  "core2/accounts.ts": "b8afbd38519ac5b0a29c6135a13c0bf43a5aaa0837b8d4a702212d593ae65101",
-  "core2/bytes.ts": "2d2c435ad9e0ae900ccc59d546f10808494da7e624ff32b04d17484f2571a220",
-  "core2/constants.ts": "934e62b7d9981b6f87b91344a69febb9d8ac6c0072f6416554bfd409aec55d7a",
+  "companions/feedrelay.ts": "689dba7d9ad35904ec802e307c5cd66b2b7aaca278b381a879f59a9290ac06a4",
+  "companions/launcher.ts": "504cabcd710ee030615f9a661ec36a5cf0da2eaff499e990f40b9a2390088f7f",
+  "companions/pushfeed.ts": "0e93657df06179d1bab252bf394579d3bce0dbc091f412ac235d7e94f5c8f4d9",
+  "companions/risk.ts": "0a9f3bbfb8112b1d616ab9534fd55f6768dccd3bd49650aeb5bd02eac4dd2739",
+  "core2/accounts.ts": "157d0497d70cf2d75ec86381818fef99e05baaae2f71f70bb2493470fd2ae45f",
+  "core2/bytes.ts": "4b440e480e5f8460e0b70cfc1748aabc590ac917a90744e9e16f9351ba0cb503",
+  "core2/constants.ts": "6f9b7d651cbcfde1c98b2bbccc2cb1104a4d408ca18159c0e24f13acdba61220",
   "core2/create.ts": "b6f23abb342926d838571bf02f16e56500828d71022fd32ebc204b03ded7f2b9",
-  "core2/errors.ts": "f1d07640db370795bcfc4ad5091389505ca53065f04c266920652c54623c570c",
-  "core2/health.ts": "36766fc895629beaf75b6cf760d035dc128c99a14465a03a88d649e8a6e4bb4d",
-  "core2/index.ts": "60b6005e6024a05db00601f1215857580674d091b2f20e51d8ef6229fcf9846d",
-  "core2/ix.ts": "3beb896a8d4714eccf467f9bef2a7735656c65b221acbe9622ee7e996823448b",
-  "core2/markets.ts": "b2267736f2758c00178f3c138368fd2bf5d5807b86d8bc4282274627d7e2e574",
+  "core2/errors.ts": "6ea57efc628be4510bb0bc7dfc83f8f861f432f8b799d4a69cadb6d4900b0390",
+  "core2/health.ts": "3d05ef7a70701b311618af37163f456395ee460bd5e12b517f37723ff280fe8e",
+  "core2/index.ts": "864d5c8790fb6ef0e6b2b03d79edd7e914497b3e43d35dc89e22e01abe776c7b",
+  "core2/ix.ts": "eb62c8e2c8e320a96b30143308c69c13daf135a56ac20b6aece91da330225921",
+  "core2/markets.ts": "d8425f3e8330ff033cd873b238083322f044069ff6b9f065b86b0b5eb79a2841",
   "core2/math.ts": "d0168c8937a04b1d77c6eae4f0b8adf4c45a97537e38a8a2be30c76dca6a6f9f",
-  "core2/oracle.ts": "39d863e455a9907578968c280cf4ccb326b3d056ced85fa0a9876021fe47a719",
-  "core2/pda.ts": "951584607728f330e37950cc681bc0ce8777a28976f59aa861eacd39f14bcff7",
-  "core2/programs.ts": "799c8da721ba139f3ed1ac2df9004c239ffb80532b53fc06ce90521ca9923f44",
-  "core2/reads.ts": "d86b52105c76b9f0e6b1bcbcdf2a0c0fe3dabd7a16e7b05b673ae939be80be4d",
-  "core2/simulate.ts": "d36eb6cd649a98ca281b288cf76a2f31ced694a3f7b3f61e123b05a6414d969c",
+  "core2/oracle.ts": "019bb44cdce29e9179c4d51eecf4101a08a767b93db8a4a38c0815a5b44ddb77",
+  "core2/pda.ts": "0077571dd8f78aa46701f464cdb3b17c17f3aff97dfa264e78a3468080324463",
+  "core2/programs.ts": "6e7b77ca91aef0fce04eda30e04299e77aae531e6498f0734d593df72ef84434",
+  "core2/reads.ts": "9379e43b2d1244895623918b1b313c7085f3cd572a5399bc24fff4d43171b86d",
+  "core2/simulate.ts": "2853e5cd7c3eb7ac90aa637f55b7eeb4fff2ab62d4ed0199815995b1abd31b31",
+  "core2/snapshot.ts": "fcc46f9bba6853355c2dc1d10eddebbd70d64cebbdf318a0ecbb5a3bcb7a27e1",
   "core2/u64.ts": "95b65fefe9c5864594cc37714bacbf7ea95d4764e27060dcfe7495b329dfbd23"
  }
 }

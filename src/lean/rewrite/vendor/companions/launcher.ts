@@ -137,8 +137,9 @@ export function launchMarket(lp: PublicKey, a: {
  *  waits of a launcher are in its cfg (`parseLauncherCfg`: bufCooldown, bufDelay). */
 export const MIN_BUF_COOLDOWN = 150n, MIN_BUF_DELAY = 1500n;
 
-/** Op 2. Anybody may call it; everything the market accrued is paid out at once. `bufPool`: the market's `bufferAuth`. While nobody holds a
- *  share of it (or it was not made yet) the buffer's part goes to the protocol. */
+/** Op 2. Anybody may call it; everything the market accrued is paid out at once. `bufPool`: the market's `bufferAuth`. While it has fewer
+ *  than `MIN_POOL_SHARES` shares (or was not made yet) the buffer's part goes to the protocol. */
+export const MIN_POOL_SHARES = 1_000_000n;
 export function distribute(lp: PublicKey, a: {
   cfg: PublicKey; record: PublicKey; percolator: PublicKey; dex: PublicKey; market: PublicKey; splitPda: PublicKey;
   mint: PublicKey; dexVault: PublicKey; protocolTok: PublicKey; creatorTok: PublicKey; tokenProgram: PublicKey; bufTok: PublicKey; bufPool: PublicKey;
@@ -151,13 +152,15 @@ export function distribute(lp: PublicKey, a: {
   });
 }
 
+/** one instruction byte: a number outside 0..255 is an error, not its last eight bits */
+const u8 = (v: number, what: string): number => { if (!Number.isInteger(v) || v < 0 || v > 255) throw new Error(`${what} must be 0..255, got ${v}`); return v; };
 /** Op 3. `legs`: the adapter base feed [and quote feed], or the relay source, each with its registry entry index. */
 export function activate(lp: PublicKey, a: { cfg: PublicKey; record: PublicKey; market: PublicKey; adapterCfg: PublicKey; bufPool: PublicKey;
   registry: PublicKey; legs: { feed: PublicKey; idx: number }[] }) {
   if (a.legs.length < 1 || a.legs.length > 2) throw new Error("activate: 1 or 2 legs");
   return new TransactionInstruction({ programId: lp,
     keys: [r(a.cfg), w(a.record), r(a.market), r(a.adapterCfg), r(a.bufPool), r(a.registry), ...a.legs.map((l) => r(l.feed))],
-    data: Buffer.from([3, a.legs[0].idx, a.legs[1]?.idx ?? 0]) });
+    data: Buffer.from([3, u8(a.legs[0].idx, "activate: idx"), u8(a.legs[1]?.idx ?? 0, "activate: idx")]) });
 }
 
 /** v7 Op 5: protocolOwner registers one feed account (Pyth: the push-oracle PDA for (shard, feed id), with its bump). */
@@ -168,16 +171,16 @@ export function registerFeed(lp: PublicKey, a: { cfg: PublicKey; registry: Publi
 /** v8 Op 8: protocolOwner re-attests registry entry `idx` against the live push-feed account (`bump` = its push PDA bump) and makes it
  *  live again (revives a retired entry in place). */
 export function refreshFeed(lp: PublicKey, a: { cfg: PublicKey; registry: PublicKey; protocolOwner: PublicKey; feed: PublicKey; idx: number; bump: number }) {
-  return new TransactionInstruction({ programId: lp, keys: [r(a.cfg), w(a.registry), r(a.protocolOwner, true), r(a.feed)], data: Buffer.from([8, a.idx, a.bump]) });
+  return new TransactionInstruction({ programId: lp, keys: [r(a.cfg), w(a.registry), r(a.protocolOwner, true), r(a.feed)], data: Buffer.from([8, u8(a.idx, "refreshFeed: idx"), u8(a.bump, "refreshFeed: bump")]) });
 }
 /** v7 Op 6: protocolOwner retires registry entry `idx` (Op 8 `refreshFeed` re-attests an entry). */
 export function retireFeed(lp: PublicKey, a: { cfg: PublicKey; registry: PublicKey; protocolOwner: PublicKey; idx: number }) {
-  return new TransactionInstruction({ programId: lp, keys: [r(a.cfg), w(a.registry), r(a.protocolOwner, true)], data: Buffer.from([6, a.idx]) });
+  return new TransactionInstruction({ programId: lp, keys: [r(a.cfg), w(a.registry), r(a.protocolOwner, true)], data: Buffer.from([6, u8(a.idx, "retireFeed: idx")]) });
 }
 /** v7 Op 7 `Unverify`: the record, its oracle cfg, the registry and the leg feed accounts with their entry indexes. */
 export function unverify(lp: PublicKey, a: { cfg: PublicKey; record: PublicKey; oracleCfg: PublicKey; registry: PublicKey; legs: { feed: PublicKey; idx: number }[] }) {
   return new TransactionInstruction({ programId: lp, keys: [r(a.cfg), w(a.record), r(a.oracleCfg), r(a.registry), ...a.legs.map((l) => r(l.feed))],
-    data: Buffer.from([7, a.legs[0].idx, a.legs[1]?.idx ?? 0]) });
+    data: Buffer.from([7, u8(a.legs[0].idx, "unverify: idx"), u8(a.legs[1]?.idx ?? 0, "unverify: idx")]) });
 }
 /** Op 9 `UnverifyMark`, short form (accounts: cfg, record, market). */
 export function unverifyMark(lp: PublicKey, a: { cfg: PublicKey; record: PublicKey; market: PublicKey }) {
@@ -306,6 +309,7 @@ export function ewmaTermsOk(alpha: bigint, maxDev: bigint, maxMoveBps: bigint): 
 export function parseFeedRegistry(b: Buffer) {
   if (b.length !== FEED_REGISTRY_SIZE || b.readUInt32LE(0) !== 0x52464c50) throw new Error("not a FeedRegistry");
   const count = Number(b.readBigUInt64LE(8)), entries = [];
+  if (64 + 176 * count > b.length) throw new Error(`not a FeedRegistry: it counts ${count} feeds, more than fit`);
   for (let i = 0; i < count; i++) { const o = 64 + 176 * i;
     entries.push({ idx: i, feed: pk(b, o), owner: pk(b, o + 32), feedId: Buffer.from(b.subarray(o + 64, o + 96)), ctl1: pk(b, o + 96), ctl2: Buffer.from(b.subarray(o + 128, o + 160)),
       feedType: b[o + 160], status: b[o + 161], shard: b.readUInt16LE(o + 162), regSlot: b.readBigUInt64LE(o + 168) }); }

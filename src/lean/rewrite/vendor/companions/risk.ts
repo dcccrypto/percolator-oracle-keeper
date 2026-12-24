@@ -116,11 +116,8 @@ export function otherMarkets(market: PublicKey, marketId: bigint, held: readonly
 
 /** `limitPx: NO_LIMIT` = take any price inside Core's band around the mark. It has to be said: see `limitWord`. */
 export const NO_LIMIT = "none";
-/** the worst price taken (above 0), or `NO_LIMIT` */
 /** The price accounts of a market: its FeedRelay cfg (= the market's `oracleCfg` of the launch) and the price account that the cfg names (`sourceAccount`). */
 export type FeedProof = { relayCfg: PublicKey; feed: PublicKey };
-/** Said instead of a `FeedProof` for a RiskController from before the open gate (it has no FeedCheck for Pyth markets). */
-export const NO_GATE = "no-gate";
 export const USER_MOVE_BPS = 90n, FEED_AGE = 100n, PYTH_AGE_SECS = 40n, GAP_MAX_BPS = 30n;
 /** Op 9 FeedCheck (anybody): right before every `trade` that is not a covered close, in the same transaction. One check serves one trade. */
 export function feedCheck(program: PublicKey, a: { cfg: PublicKey; market: PublicKey } & FeedProof) {
@@ -133,18 +130,21 @@ export const parseTicket = (lastTarget: bigint): { slot: bigint; stepped: boolea
 export const isUserMarket = (m: { maxMoveBps: bigint }): boolean => m.maxMoveBps === USER_MOVE_BPS;
 /** How far the mark may be from the source for an opening order, bps of the mark: the pool's spread, at most 0.3 %. */
 export const gapBps = (spreadBps: bigint): bigint => (spreadBps < GAP_MAX_BPS ? spreadBps : GAP_MAX_BPS);
-export type Refusal = "halted" | "no-price" | "old" | "far" | "cap";
-/** What to tell the user; all of them are error 1034 on chain. Closing what was opened with the pool works in every one of these states. */
+/** `ended` (Core's 101) and `asleep` (Core's 106) are about the market, the others (1034) about the source of its price. */
+export type Refusal = "halted" | "no-price" | "old" | "far" | "cap" | "ended" | "asleep";
+/** What to tell the user. None of these states stops a close of what was opened with the pool. */
 export const REFUSAL_TEXT: Record<Refusal, string> = {
-  far: "The price is catching up. New positions open again in a few seconds. You can close at any time.",
+  far: "The price is catching up. New positions open again when it has arrived: seconds, after a big jump minutes. This does not stop you from closing.",
   old: "No fresh price right now. You can close, not open.",
   "no-price": "No price right now. You can close, not open.",
   halted: "This market is paused for new positions. You can close.",
   cap: "This market is full.",
+  ended: "This market is ending. You can close, not open.",
+  asleep: "This market's price has not been updated for a while. New positions open again with the next update. This does not stop you from closing.",
 };
 /** The source as FeedCheck reads it. `price`: 0 = none (also: too uncertain); `capUsd`: user markets only. */
 export type SourceNow = { price: bigint; old: boolean; halted: boolean; capUsd?: bigint };
-/** Mirror of FeedCheck and of the gate in Trade; null = allowed, else the reason. `oi`: the larger side after the order, contract atoms. */
+/** Mirror of FeedCheck and of the gate in Trade (never `ended` or `asleep`: those are Core's, see `openGate`); null = allowed, else the reason. `oi`: the larger side after the order, contract atoms. */
 export function openRefusal(s: SourceNow, mark: bigint, spreadBps: bigint, oi = 0n): Refusal | null {
   if (s.halted) return "halted";
   if (s.old) return "old";
@@ -152,6 +152,7 @@ export function openRefusal(s: SourceNow, mark: bigint, spreadBps: bigint, oi = 
   if ((mark >= s.price ? mark - s.price : s.price - mark) > (mark * gapBps(spreadBps)) / BPS) return "far";
   return s.capUsd !== undefined && (oi * mark + 999_999n) / 1_000_000n > (s.capUsd / 1_000_000n) * 1_000_000n ? "cap" : null;
 }
+/** the worst price taken (above 0), or `NO_LIMIT` */
 export type LimitPx = bigint | typeof NO_LIMIT;
 /**
  * The limit word of a Trade. The program reads 0 as no limit, so 0 is written only when the caller says `NO_LIMIT`, or for a
@@ -304,7 +305,8 @@ export function lpWithdraw(program: PublicKey, a: { cfg: PublicKey; percolator: 
  *  whoever opened a record keeps the lock up until that record closes. Escapes: the holders close, anyone SyncRecs a record whose leg was moved away or liquidated, the market status is not ACTIVE (the older withdrawal checks still apply there),
  *  or the bound market is CLOSED. Every RC LP is affected while records are open and the market is ACTIVE (LpWithdraw), not only an LTV creator. What the lock costs an attacker, and the premises, are in docs/risk-spec-2.11.md "The LP lock while records are open". */
 export function lpWithdrawLocked(rcfg: Buffer, mktStatus: number): boolean {
-  return (rcfg.readBigUInt64LE(440) !== 0n || rcfg.readBigUInt64LE(448) !== 0n) && mktStatus === 0;
+  const c = parseRiskCfg(rcfg);
+  return (c.rcLong !== 0n || c.rcShort !== 0n) && mktStatus === 0;
 }
 
 export interface RiskCfg {
@@ -359,10 +361,12 @@ export const wOf = (lpLong: boolean, m: bigint, rcL: bigint, rcS: bigint) => {
 /** The RC's LP-side decision on every fill that is not a pure covered exit (Lean `wGateOk`): a hand-off may not grow W. */
 export const wGateOk = (wb: bigint, wa: bigint, n: bigint, active: boolean, handoff: boolean) => wa <= wb || (!handoff && active && wa <= n);
 /** A cfg is only as trustworthy as the Core it is bound to: callers MUST check it against their Core / market. */
-export function assertCfgBound(c: RiskCfg, want: { percolator: PublicKey; dex?: PublicKey; market?: PublicKey }) {
+export function assertCfgBound(c: RiskCfg, want: { percolator: PublicKey; dex: PublicKey; market: PublicKey; /** the number that the market has now: a closed market can be made again at its address, and its old cfg stays */ marketId: bigint }) {
+  if (!want.dex || !want.market || typeof want.marketId !== "bigint") throw new Error("assertCfgBound: name percolator, dex, market and marketId");
   if (!c.percolator.equals(want.percolator)) throw new Error(`RiskCfg bound to Core ${c.percolator.toBase58()}, expected ${want.percolator.toBase58()}`);
-  if (want.dex && !c.dex.equals(want.dex)) throw new Error(`RiskCfg bound to dex ${c.dex.toBase58()}`);
-  if (want.market && !c.market.equals(want.market)) throw new Error(`RiskCfg bound to market ${c.market.toBase58()}`);
+  if (!c.dex.equals(want.dex)) throw new Error(`RiskCfg bound to dex ${c.dex.toBase58()}`);
+  if (!c.market.equals(want.market)) throw new Error(`RiskCfg bound to market ${c.market.toBase58()}`);
+  if (c.marketId !== want.marketId) throw new Error(`RiskCfg is for market number ${c.marketId}, the market has ${want.marketId}: it was closed and made again`);
 }
 /**
  * The canonical cfg of a market (M4b): among `cands` (every account of the pinned RC program whose cfg.market is `want.market`; e.g.
@@ -372,7 +376,7 @@ export function assertCfgBound(c: RiskCfg, want: { percolator: PublicKey; dex?: 
  * creator (`deriveRiskCfg`), so two should be impossible; if two are found anyway, refuse to trade.
  */
 export function pickCanonicalCfg(cands: { key: PublicKey; owner: PublicKey; data: Buffer }[],
-  want: { rcProgram: PublicKey; percolator: PublicKey; dex?: PublicKey; market: PublicKey }): { key: PublicKey; cfg: RiskCfg } {
+  want: { rcProgram: PublicKey; percolator: PublicKey; dex: PublicKey; market: PublicKey; marketId: bigint }): { key: PublicKey; cfg: RiskCfg } {
   const ok: { key: PublicKey; cfg: RiskCfg }[] = [];
   for (const c of cands) {
     if (!c.owner.equals(want.rcProgram)) continue;

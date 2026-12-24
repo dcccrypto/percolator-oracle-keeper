@@ -37,7 +37,10 @@ export const programDataOf = (prog: PublicKey): PublicKey => PublicKey.findProgr
 export interface Params { k: bigint; maxAgeSlots: bigint; maxAgeSecs: bigint; maxFutureSecs: bigint; bandBps: bigint; confCapBps: bigint }
 export const DEFAULT_PARAMS: Params = { k: 2n, maxAgeSlots: 75n, maxAgeSecs: 30n, maxFutureSecs: 10n, bandBps: 50n, confCapBps: 50n };
 
-const u64 = (b: Buffer, off: number, v: bigint) => b.writeBigUInt64LE(BigInt.asUintN(64, v), off);
+/** a number that does not fit is an error, not its last 64 bits */
+const u64 = (b: Buffer, off: number, v: bigint) => b.writeBigUInt64LE(v, off);
+const u8 = (b: Buffer, off: number, v: number) => b.writeUInt8(v, off);
+const hash = (h: Buffer): Buffer => { if (h.length !== 32) throw new Error(`a policy hash has 32 bytes, got ${h.length}`); return h; };
 function writeParams(b: Buffer, off: number, p: Params) {
   u64(b, off, p.k); u64(b, off + 8, p.maxAgeSlots); u64(b, off + 16, p.maxAgeSecs); u64(b, off + 24, p.maxFutureSecs);
   u64(b, off + 32, p.bandBps); u64(b, off + 40, p.confCapBps);
@@ -66,6 +69,7 @@ export function initRoot(prog: PublicKey, a: { authority: PublicKey; admin: Publ
 
 /** Op 1 InitSet: accounts set (W), root (W), admin (S). The set account (SET_SIZE, owner = prog) must be created first. */
 export function initSet(prog: PublicKey, a: { set: PublicKey; admin: PublicKey; params: Params; keys: PublicKey[] }) {
+  if (a.keys.length > KEYS_MAX) throw new RangeError(`initSet: at most ${KEYS_MAX} keys, got ${a.keys.length}`);
   const d = Buffer.alloc(8 + 48 + 32 * a.keys.length); d[0] = 1; d[1] = a.keys.length;
   writeParams(d, 8, a.params);
   a.keys.forEach((k, i) => k.toBuffer().copy(d, 56 + 32 * i));
@@ -74,7 +78,7 @@ export function initSet(prog: PublicKey, a: { set: PublicKey; admin: PublicKey; 
 
 /** Op 2 InitFeed: `capUsd` = the most open interest (atoms) in which new positions are taken. accounts feed (W), set, root (W), admin (S). The feed account (FEED_SIZE, owner = prog) must be created first. */
 export function initFeed(prog: PublicKey, a: { feed: PublicKey; set: PublicKey; admin: PublicKey; unitExp: number; policyHash: Buffer; capUsd: bigint }) {
-  const d = Buffer.alloc(48); d[0] = 2; d.writeInt8(a.unitExp, 1); a.policyHash.copy(d, 8, 0, 32); u64(d, 40, a.capUsd);
+  const d = Buffer.alloc(48); d[0] = 2; d.writeInt8(a.unitExp, 1); hash(a.policyHash).copy(d, 8, 0, 32); u64(d, 40, a.capUsd);
   return new TransactionInstruction({ programId: prog, data: d, keys: [w(a.feed), r(a.set), w(deriveRoot(prog)[0]), r(a.admin, true)] });
 }
 
@@ -91,17 +95,18 @@ export const policyTagOf = (policyHash: Buffer): number => policyHash.readUInt32
 /** Op 3 Post: accounts pusher (S), set, feed_1..feed_B (W). */
 export function post(prog: PublicKey, a: { pusher: PublicKey; set: PublicKey; keyIdx: number; digest?: Buffer; entries: PostEntry[] }) {
   const B = a.entries.length;
-  const d = Buffer.alloc(40 + 32 * B); d[0] = 3; d[1] = a.keyIdx; d[2] = B;
+  if (B < 1 || B > BATCH_MAX) throw new RangeError(`post: 1 to ${BATCH_MAX} feeds, got ${B}`);
+  const d = Buffer.alloc(40 + 32 * B); d[0] = 3; u8(d, 1, a.keyIdx); d[2] = B;
   (a.digest ?? Buffer.alloc(32)).copy(d, 8, 0, 32);
   a.entries.forEach((e, i) => {
-    const o = 40 + 32 * i; u64(d, o, e.price); u64(d, o + 8, e.conf); u64(d, o + 16, e.pubTime); d.writeUInt32LE(e.policyTag >>> 0, o + 24);
+    const o = 40 + 32 * i; u64(d, o, e.price); u64(d, o + 8, e.conf); u64(d, o + 16, e.pubTime); d.writeUInt32LE(e.policyTag, o + 24);
   });
   return new TransactionInstruction({ programId: prog, data: d, keys: [r(a.pusher, true), r(a.set), ...a.entries.map((e) => w(e.feed))] });
 }
 
 /** Op 4 Propose (set): AddKey or SetParams. Accounts set (W), root, admin (S). */
 export function proposeAddKey(prog: PublicKey, a: { set: PublicKey; admin: PublicKey; idx: number; newKey: PublicKey }) {
-  const d = Buffer.alloc(56); d[0] = 4; d[1] = KIND.addKey; d[2] = a.idx; a.newKey.toBuffer().copy(d, 8);
+  const d = Buffer.alloc(56); d[0] = 4; d[1] = KIND.addKey; u8(d, 2, a.idx); a.newKey.toBuffer().copy(d, 8);
   return new TransactionInstruction({ programId: prog, data: d, keys: [w(a.set), r(deriveRoot(prog)[0]), r(a.admin, true)] });
 }
 export function proposeSetParams(prog: PublicKey, a: { set: PublicKey; admin: PublicKey; params: Params }) {
@@ -110,7 +115,7 @@ export function proposeSetParams(prog: PublicKey, a: { set: PublicKey; admin: Pu
 }
 /** Op 4 Propose (feed): SetPolicy (policy hash and cap, both after the delay) or CloseFeed. Accounts feed (W), set, root, admin (S). */
 export function proposeSetPolicy(prog: PublicKey, a: { feed: PublicKey; set: PublicKey; admin: PublicKey; policyHash: Buffer; capUsd: bigint }) {
-  const d = Buffer.alloc(48); d[0] = 4; d[1] = KIND.setPolicy; a.policyHash.copy(d, 8, 0, 32); u64(d, 40, a.capUsd);
+  const d = Buffer.alloc(48); d[0] = 4; d[1] = KIND.setPolicy; hash(a.policyHash).copy(d, 8, 0, 32); u64(d, 40, a.capUsd);
   return new TransactionInstruction({ programId: prog, data: d, keys: [w(a.feed), r(a.set), r(deriveRoot(prog)[0]), r(a.admin, true)] });
 }
 export function proposeCloseFeed(prog: PublicKey, a: { feed: PublicKey; set: PublicKey; admin: PublicKey }) {
@@ -136,7 +141,8 @@ export function cancelFeed(prog: PublicKey, a: { feed: PublicKey; set: PublicKey
 
 /** Op 7 RemoveKey (admin or guardian), immediate. */
 export function removeKey(prog: PublicKey, a: { set: PublicKey; signer: PublicKey; idx: number }) {
-  return new TransactionInstruction({ programId: prog, data: Buffer.from([7, a.idx]), keys: [w(a.set), r(deriveRoot(prog)[0]), r(a.signer, true)] });
+  const d = Buffer.from([7, 0]); u8(d, 1, a.idx);
+  return new TransactionInstruction({ programId: prog, data: d, keys: [w(a.set), r(deriveRoot(prog)[0]), r(a.signer, true)] });
 }
 
 /** Op 8 Tighten (admin), immediate. */
@@ -166,7 +172,11 @@ export function setPausers(prog: PublicKey, a: { guardian: PublicKey; pauser0: P
 
 const pk = (b: Buffer, off: number) => new PublicKey(b.subarray(off, off + 32));
 
+/** account markers (first word; a feed has a second one at 32). A feed that was closed has another first word */
+const MARK = { root: 0x54524650, set: 0x54455350, feed: 0x32524650, feed2: 0x41444650 } as const;
+const expect = (ok: boolean, what: string) => { if (!ok) throw new Error(`not a PushFeed ${what}`); };
 export function parseRoot(b: Buffer) {
+  expect(b.length === ROOT_SIZE && b.readUInt32LE(0) === MARK.root, "root");
   return {
     magic: b.readUInt32LE(0), version: b[4], bump: b[5], admin: pk(b, 8), guardian: pk(b, 40), pauser0: pk(b, 72), pauser1: pk(b, 104),
     armed0: b[136] === 1, armed1: b[137] === 1, addDelaySlots: b.readBigUInt64LE(144), setCount: b.readBigUInt64LE(152), feedCount: b.readBigUInt64LE(160),
@@ -175,6 +185,7 @@ export function parseRoot(b: Buffer) {
 
 export interface KeyEnt { key: PublicKey; activeFrom: bigint; gen: number; live: boolean }
 export function parseSet(b: Buffer) {
+  expect(b.length === SET_SIZE && b.readUInt32LE(0) === MARK.set, "pusher set");
   const keys: KeyEnt[] = [];
   for (let i = 0; i < KEYS_MAX; i++) {
     const o = 200 + 48 * i;
@@ -189,6 +200,7 @@ export function parseSet(b: Buffer) {
 
 export interface PostRec { price: bigint; conf: bigint; pubTime: bigint; postSlot: bigint; gen: number }
 export function parseFeed(b: Buffer) {
+  expect(b.length === FEED_SIZE && b.readUInt32LE(0) === MARK.feed && b.readUInt32LE(32) === MARK.feed2, "feed");
   const posts: PostRec[] = [];
   for (let i = 0; i < KEYS_MAX; i++) {
     const o = 120 + 40 * i;

@@ -17,7 +17,7 @@ const at = (key: string, o: Partial<Mkt> = {}): Mkt => ({ ...base, key, marketId
 interface Pos { market: string; usd: number; lock?: number; loss?: number; gain?: number }
 const book = (free: number, legs: Pos[]) => {
   const markets = new Map<string, Mkt>(), a = (x: number) => BigInt(Math.round(x * 1e6)); for (const l of legs) markets.set(l.market, at(l.market));
-  return { markets, p: { key: "p", capital: a(free), legs: legs.map((l, index) => ({ ...scale, index, marketId: markets.get(l.market)!.marketId, market: keyOf(l.market), side: 1, entryK: markets.get(l.market)!.kLong, rawBasis: units(markets.get(l.market)!, l.usd), posPnl: a((l.gain ?? 0) - (l.loss ?? 0)), lockedMm: a(l.lock ?? 0) })) } as any };
+  return { markets, p: { key: "p", dex: base.dex, capital: a(free), legs: legs.map((l, index) => ({ ...scale, index, marketId: markets.get(l.market)!.marketId, market: keyOf(l.market), side: 1, entryK: markets.get(l.market)!.kLong, rawBasis: units(markets.get(l.market)!, l.usd), posPnl: a((l.gain ?? 0) - (l.loss ?? 0)), lockedMm: a(l.lock ?? 0) })) } as any };
 };
 /** units worth so many dollars at the mark */
 function units(m: Mkt, usd: number): bigint { return m.oiLong === 0n ? 0n : (BigInt(Math.round(usd * 1e4)) * m.rawBasisLong) / m.oiLong; }
