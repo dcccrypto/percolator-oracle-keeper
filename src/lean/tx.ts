@@ -33,7 +33,7 @@ export const COMPANION_BANDS: Readonly<Record<CompanionName, CompanionBand>> = {
   betaGate: { ranges: [[920, 939]], names: null },
   feedRelay: { ranges: [[960, 979], [980, 981]], names: RELAY_ERR },
   positionCustody: { ranges: [[980, 999]], names: null },
-  earnTranche: { ranges: [[1000, 1019], [1100, 1115]], names: null },
+  earnTranche: { ranges: [[1000, 1019], [1100, 1116]], names: null },
   riskController: { ranges: [[1020, 1039]], names: RC_ERR },
   longTailVault: { ranges: [[1040, 1059], [1120, 1127]], names: null },
   bufferTranche: { ranges: [[1060, 1089]], names: null },
@@ -185,7 +185,7 @@ export async function pushTx(conn: Connection, tx: SignedTx, preflight: boolean)
     tx.lastSendError = null;
   } catch (e) {
     tx.sendErrors++;
-    tx.lastSendError = errText(e).replace(/\s+/g, " ").slice(0, 200);
+    tx.lastSendError = errText(e).replace(/\s+/g, " ").slice(0, 2_000); // long: a proxy puts its own text before the program's answer
     if (PROGRAM_REFUSAL.test(tx.lastSendError) && !/already been processed/i.test(tx.lastSendError)) tx.stopResend = true;
   }
 }
@@ -241,7 +241,7 @@ export async function driveTx(conn: Connection, tx: SignedTx, opt: SendOpts = {}
     const out = await checkTx(conn, tx, round % 4 === 3);
     if (out.state !== "pending") return out;
     if (out.heightKnownLive && !tx.stopResend && tx.lastSendError === null) await pushTx(conn, tx, false); // the leader may have dropped it: same bytes again
-    last = { state: "pending", sig: tx.sig, why: `${out.why}${tx.lastSendError ? `; last send error: ${tx.lastSendError.slice(0, 120)}` : ""}` };
+    last = { state: "pending", sig: tx.sig, why: `${out.why}${tx.lastSendError ? `; last send error: ${tx.lastSendError}` : ""}` };
   }
 }
 
@@ -292,5 +292,5 @@ export async function settleTx(conn: Connection, tx: SignedTx): Promise<TxOutcom
   const out = await checkTx(conn, tx, true);
   if (out.state !== "pending") return out;
   if (out.heightKnownLive && !tx.stopResend && tx.lastSendError === null) await pushTx(conn, tx, false);
-  return { state: "pending", sig: tx.sig, why: `${out.why}${tx.lastSendError ? `; last send error: ${tx.lastSendError.slice(0, 120)}` : ""}` };
+  return { state: "pending", sig: tx.sig, why: `${out.why}${tx.lastSendError ? `; last send error: ${tx.lastSendError}` : ""}` };
 }

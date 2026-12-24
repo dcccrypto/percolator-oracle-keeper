@@ -23,7 +23,9 @@ const listVendored = () => [
 // ---- companions (dcccrypto/percolator-lean companions clients), vendored from a git COMMIT, never from a working tree
 const C = join(root, "src/lean/vendor/companions");
 const CPROV = join(C, "PROVENANCE.json");
-const COMPANION_FILES = ["feedrelay.ts", "launcher.ts", "risk.ts", "risk-keeper.ts", "risk-plan.ts", "risk-exit.ts"];
+const COMPANION_FILES = ["feedrelay.ts", "launcher.ts", "risk.ts", "risk-keeper.ts", "risk-plan.ts", "risk-exit.ts", "earn-tranche.ts"];
+// where a file lives in the companions tree when it is not client/<f> (the vendored name is the SDK's)
+const SOURCE_PATH = { "earn-tranche.ts": "earn-tranche/client/tranche.ts" };
 // the head clients import Toly's lean/ parsers through a path of the companions dev tree; the keeper has them vendored
 const IMPORT_FROM = "../../work/percolator-cli-local/src/lean/", IMPORT_TO = "../percolator-cli/lean/";
 const rewrite = (txt) => txt.split(IMPORT_FROM).join(IMPORT_TO);
@@ -87,9 +89,9 @@ if (args[0] === "--check") {
   mkdirSync(C, { recursive: true });
   const files = {};
   for (const f of COMPANION_FILES) {
-    const orig = git("show", `${commit}:client/${f}`);
+    const orig = git("show", `${commit}:${SOURCE_PATH[f] ?? `client/${f}`}`);
     writeFileSync(join(C, f), rewrite(orig));
-    files[f] = { sha256: sha256(readFileSync(join(C, f))), sourceSha256: sha256(Buffer.from(orig)), importRewritten: rewrite(orig) !== orig };
+    files[f] = { sha256: sha256(readFileSync(join(C, f))), sourceSha256: sha256(Buffer.from(orig)), importRewritten: rewrite(orig) !== orig, ...(SOURCE_PATH[f] ? { sourcePath: SOURCE_PATH[f] } : {}) };
   }
   writeFileSync(CPROV, JSON.stringify({ repo: "local git ~/leanmig/companions-int (dcccrypto/percolator-lean companions, not yet a published package)", branch, commit,
     transform: `"${IMPORT_FROM}" -> "${IMPORT_TO}" in import paths only (the dev-tree path of Toly's lean/ parsers -> the keeper's vendored copy); nothing else is edited`,
