@@ -173,6 +173,14 @@ export async function fetchOracleAuthority(
               `skipping (update MARKET_GROUP_OFF_BY_VERSION in wrapper-market-group-offset.ts)`,
           );
           return null;
+        case "unrecognized-length":
+          // VERSION 19 is two sizes (4,059 B variant B / 4,107 B variant D, by length). Any other length: FAIL LOUD.
+          console.warn(
+            `[pusher] ${marketAddress.slice(0, 8)}… VERSION=${groupOffResult.version} account length ` +
+              `${groupOffResult.length} is neither a variant-B (4,059 B) nor a variant-D (4,107 B) market layout — ` +
+              `oracle_authority offset unknown, skipping (update market-layout-v22d.ts / wrapper-market-group-offset.ts)`,
+          );
+          return null;
       }
     }
 
@@ -249,10 +257,14 @@ function readU64LE(data: Uint8Array, off: number): bigint {
 // Returns null on any parse failure (bad magic/version, unrecognized VERSION,
 // or a buffer too short for this asset's slot) — callers must skip this push
 // this cycle, never guess a value.
+//
+// `pushedMarkE6` rides along for the circuit breaker's cold-start seed: the
+// profile's `oracle_target_price_e6`, the last mark PushAuthMark wrote (per lot).
+// It is read inside the length check below and never makes this return null.
 export function parsePushAuthMarkGenerationFields(
   data: Uint8Array,
   assetIndex: number,
-): { marketId: bigint; observationSequence: bigint; lotExp: number } | null {
+): { marketId: bigint; observationSequence: bigint; lotExp: number; pushedMarkE6: bigint } | null {
   const groupOffResult = selectMarketGroupOffset(data);
   if (!groupOffResult.ok) return null;
   const profileOff = assetSlotOffset(groupOffResult, assetIndex);
@@ -263,10 +275,12 @@ export function parsePushAuthMarkGenerationFields(
 
   const lotExp = readMarketLotExp(data, groupOffResult.version, profileOff);
   if (lotExp === null) return null;
+  // Inside the wrapper slot, so covered by the engineAssetOff + 8 check above.
+  const pushedMarkE6 = readU64LE(data, profileOff + PROFILE_ORACLE_TARGET_PRICE_OFF);
 
   try {
     const seqs = parseAssetControlSequencesV17(data, profileOff);
-    return { marketId, observationSequence: seqs.oracleObservation + 1n, lotExp };
+    return { marketId, observationSequence: seqs.oracleObservation + 1n, lotExp, pushedMarkE6 };
   } catch {
     return null;
   }
@@ -287,6 +301,8 @@ export const LOT_EXP_MAX = 15;
 export const MAX_ORACLE_PRICE_E6 = 1_000_000_000_000n;
 /** Profile byte holding lot_exp (`_padding0[0]`), relative to the asset's wrapper slot / oracle profile. */
 export const PROFILE_LOT_EXP_OFF = 19;
+/** Profile byte offset of `oracle_target_price_e6` (SDK `parseAssetOracleProfileV17`, b + 200), relative to the asset's oracle profile. */
+export const PROFILE_ORACLE_TARGET_PRICE_OFF = 200;
 
 /**
  * lot_exp of the asset whose profile starts at `profileOff`. 0 on VERSION < 19 (the byte is padding there, always zero
@@ -785,6 +801,33 @@ export async function fetchPushAuthMarkGenerationFields(
     }
   }
   return result;
+}
+
+/**
+ * lot_exp per unit key, read from the live market accounts (one batched read). Used ONLY by the keeper loop's
+ * tiny-price path (a pool whose e6 price is 0), so a default-scale market costs no extra RPC. A unit whose account
+ * cannot be read / parsed is absent (the caller drops it, as before).
+ */
+export async function fetchUnitLotExps(
+  devnetConn: Connection,
+  units: ReadonlyArray<{ key: string; marketAddress: string; assetIndex: number }>,
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (units.length === 0) return out;
+  const addrs = [...new Set(units.map((u) => u.marketAddress))];
+  const read = await getMultipleAccountsInfoChunked(devnetConn, addrs.map((a) => new PublicKey(a)), "processed");
+  const byAddr = new Map<string, Uint8Array>();
+  addrs.forEach((a, i) => {
+    const info = read.infos[i];
+    if (info) byAddr.set(a, new Uint8Array(info.data));
+  });
+  for (const u of units) {
+    const data = byAddr.get(u.marketAddress);
+    if (!data) continue;
+    const f = parsePushAuthMarkGenerationFields(data, u.assetIndex);
+    if (f) out.set(u.key, f.lotExp);
+  }
+  return out;
 }
 
 // ── Local observation_sequence watermark (Custom(19) self-race, 2026-09-28) ───

@@ -28,6 +28,13 @@ function same(name: string, d: Uint8Array): void {
   for (const s of SLOTS) assert.deepEqual(cur.staleResolveWindow(d, s), old.staleResolveWindow(d, s), `${name} staleResolveWindow@${s}`);
 }
 
+/** VERSION-19 kind-1 account whose length tiles neither 592 + 806 + n x 2,661 (variant B) nor 592 + 790 + n x 2,725 (D). */
+function isV19MarketOfNoKnownLength(d: Uint8Array): boolean {
+  if (d.length < 16 || d[10] !== 1 || new DataView(d.buffer, d.byteOffset, d.byteLength).getUint16(8, true) !== 19) return false;
+  const tiles = (head: number, stride: number) => d.length - head >= stride && (d.length - head) % stride === 0;
+  return !tiles(592 + 806, 2_661) && !tiles(592 + 790, 2_725);
+}
+
 describe("market-state one-DataView-per-buffer equals the per-read-DataView original", () => {
   it("has fixtures to compare", () => assert.ok(fixtures.length > 20));
 
@@ -70,7 +77,16 @@ describe("market-state one-DataView-per-buffer equals the per-read-DataView orig
       if (old.decodeTerminalState(f.bytes) === null) continue;
       for (const n of [0, 8, 15, 16, 17, 600, 1397, 1398, 1399, f.bytes.length - 1, f.bytes.length]) {
         if (n < 0 || n > f.bytes.length) continue;
-        same(`${f.name} len=${n}`, f.bytes.subarray(0, n));
+        const d = f.bytes.subarray(0, n);
+        if (isV19MarketOfNoKnownLength(d)) {
+          // Intentional change (keeper dual layout 4,059 / 4,107): a VERSION-19 market whose length is neither a
+          // variant-B nor a variant-D market is refused (the frozen original read it with variant-B offsets).
+          assert.equal(cur.decodeTerminalState(d), null, `${f.name} len=${n} refused`);
+          assert.equal(cur.marketMode(d), null, `${f.name} len=${n} mode refused`);
+          assert.equal(cur.isLiveMarket(d), false, `${f.name} len=${n} not live`);
+          continue;
+        }
+        same(`${f.name} len=${n}`, d);
       }
       const padded = new Uint8Array(f.bytes.length + 13);
       padded.set(f.bytes, 13);

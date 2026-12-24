@@ -11,7 +11,7 @@
  *      warnings may still print — claim those before CloseSlab)
  *   2  NOT safe: a Live-only leg is still owed and would be lost at resolve,
  *      or a stake-bound insurance budget would be stranded (no stake tag 29)
- *   1  error (bad args, RPC failure)
+ *   1  error (bad args, RPC failure, market account missing or unreadable layout — never treated as Live)
  *
  * On a market that is already Resolved (or a CloseSlab tombstone) it runs the
  * post-resolve wind-down instead (stake F-9): tag 29 with the insurance budget,
@@ -32,18 +32,17 @@ import { PublicKey } from "@solana/web3.js";
 import { stakeFeeConfigFromEnv } from "./cross-cluster/stake-fee-pusher.ts";
 import { describeProgramIds } from "./program-ids.ts";
 import { devnetConnectionConfig } from "./rpc-headers.ts";
+import { loadSecretKey } from "./env-utils.ts";
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
-  return i >= 0 ? process.argv[i + 1] : undefined;
+  const v = i >= 0 ? process.argv[i + 1] : undefined;
+  return v === undefined || v.startsWith("--") ? undefined : v; // a following flag is not a value
 }
 
 function loadKeypair(): Keypair {
-  if (process.env.KEEPER_KEYPAIR) {
-    return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(process.env.KEEPER_KEYPAIR) as number[]));
-  }
   const p = process.env.KEEPER_KEYPAIR_PATH ?? `${process.env.HOME}/.config/solana/id.json`;
-  return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(p, "utf8")) as number[]));
+  return Keypair.fromSecretKey(loadSecretKey(process.env.KEEPER_KEYPAIR, p));
 }
 
 async function main(): Promise<number> {
@@ -62,7 +61,12 @@ async function main(): Promise<number> {
   const tcfg = terminalInsuranceConfigFromEnv(process.env);
   const info = await conn.getAccountInfo(new PublicKey(market), "confirmed");
   const ts = info ? decodeTerminalState(new Uint8Array(info.data)) : null;
-  if (ts && ts.kind !== "live") {
+  if (!ts) {
+    // Fail closed: a missing account or an undecodable layout is unknown, not Live.
+    console.error(`[pre-resolve][fatal] market ${market} ${info ? "has an unreadable/unsupported layout" : "account not found"}; refusing to treat it as Live`);
+    return 1;
+  }
+  if (ts.kind !== "live") {
     const w = await windDownAfterResolve(conn, keeper, market, dryRun, tcfg);
     console.log(`[wind-down] market is ${w.state}; stake-bound=${w.stakeBound} budget=${w.budget ?? "?"} tag29=${w.support ?? "n/a"}`);
     for (const s of w.steps) console.log(`[wind-down] tag 29(amount=${s.amount}): ${s.outcome} — ${s.detail}`);

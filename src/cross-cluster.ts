@@ -74,7 +74,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { DEFAULT_REGISTRY_FILE, loadRegistryForProgramSet } from "./cross-cluster/registry.ts";
 import { bindObservationRegistry, registryRowProblems } from "./cross-cluster/multi-asset.ts";
-import { bootPositiveNumberEnv, parsePositiveLamportsFromSolEnv, parsePositiveNumberEnv } from "./env-utils.ts";
+import { bootPositiveNumberEnv, defaultOnSwitch, parsePositiveLamportsFromSolEnv, parsePositiveNumberEnv, loadSecretKey } from "./env-utils.ts";
 import { isExplicitTrue, validateRpcEndpoint } from "./rpc-url.ts";
 import { startKeeperLoop } from "./cross-cluster/keeper-loop.ts";
 import { MIN_POOL_LIQUIDITY_USD_E6 } from "./cross-cluster/price-reader.ts";
@@ -127,6 +127,8 @@ import { setLevGuardHealthProvider } from "./cross-cluster/v22/health.ts";
 import { countingFetch } from "./cross-cluster/rpc-metrics.ts";
 import { failoverFromEnv, parseFallbackUrls } from "./rpc-failover.ts";
 import { readHealth, recordLaunch, restartConfig } from "./restart-escalation.ts";
+import { pushDepthOnchainEnabled } from "./cross-cluster/depth-source.ts";
+import { healthFileConfigFromEnv } from "./cross-cluster/health-file.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -143,8 +145,18 @@ process.on("unhandledRejection", (reason) => {
     `[keeper][unhandledRejection] ${reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)}`,
   );
 });
+// Boot latch: until the push loop starts (startKeeperLoop's onStarted below), an uncaught error is a failed boot, not a
+// runtime fault. A throw later in this module's evaluation reaches this handler, and so does a rejection of the
+// top-level await on startKeeperLoop before its first cycle. Logging and staying up would end the boot with exit 0, or
+// leave the background loops running with no push loop, so it exits 1 instead. After boot it only logs, as above.
+// Unhandled rejections stay log-only, before and after boot.
+let booted = false;
 process.on("uncaughtException", (err) => {
   console.error(`[keeper][uncaughtException] ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+  if (!booted) {
+    console.error("[fatal] boot failed (error above); exiting 1");
+    process.exit(1);
+  }
 });
 
 // ── RPC endpoints ─────────────────────────────────────────────────────────────
@@ -203,10 +215,11 @@ if (!DEVNET_RPC) {
 // round to zero and silently disable the guard, which was #71's original report.
 //
 // Wrapped in try/catch and exiting explicitly, matching the `[fatal]` pattern the
-// RPC checks above use. A bare throw here would NOT be fatal: the
-// `uncaughtException` handler at the top of this file logs and returns, which
-// suppresses Node's non-zero exit, so a misconfigured keeper would report success
-// to its supervisor and simply never push. Config errors must exit 1.
+// RPC checks above use. A bare throw here would also exit 1 (the boot latch in the
+// `uncaughtException` handler above treats any throw before the push loop starts
+// as a failed boot), but with a full stack instead of one `[fatal]` line. Parsing
+// here is still required: a value parsed only later is refused after the boot
+// crank and the background loops have already run. Config errors must exit 1.
 let MIN_KEEPER_BALANCE_LAMPORTS: number;
 let BALANCE_CHECK_INTERVAL_MS: number;
 let STAKE_FEE_CONFIG: StakeFeeConfig;
@@ -246,6 +259,11 @@ try {
   P2B_HEDGED_THRESHOLDS = hedgedLockoutThresholdsFromEnv(process.env);
   P2B_EARN_GAP_CONFIG = earnGapConfigFromEnv(process.env);
   P2B_LOOP_CONFIG = p2bLoopConfigFromEnv(process.env, MIN_KEEPER_BALANCE_LAMPORTS, BALANCE_CHECK_INTERVAL_MS);
+  // startKeeperLoop reads these again after the boot crank and every background loop have started: parse them here so a
+  // typo refuses the boot before anything runs (#215/#216). pushDepthOnchainEnabled parses KEEPER_PUSH_DEPTH_ONCHAIN and
+  // KEEPER_PUSH_DEPTH; healthFileConfigFromEnv parses KEEPER_HEALTH_FILE / KEEPER_HEALTH_FILE_MS.
+  pushDepthOnchainEnabled(process.env);
+  healthFileConfigFromEnv(process.env);
 } catch (err) {
   console.error(`[fatal] ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
@@ -253,23 +271,17 @@ try {
 
 // ── Keeper keypair ─────────────────────────────────────────────────────────────
 function loadKeypair(): Keypair {
-  if (process.env.KEEPER_KEYPAIR) {
-    const raw = JSON.parse(process.env.KEEPER_KEYPAIR) as number[];
-    return Keypair.fromSecretKey(Uint8Array.from(raw));
-  }
   const kpPath =
     process.env.KEEPER_KEYPAIR_PATH ??
     `${process.env.HOME}/.config/solana/percolator-v17-devnet.json`;
-  if (!fs.existsSync(kpPath)) {
+  if (!process.env.KEEPER_KEYPAIR && !fs.existsSync(kpPath)) {
     console.error(
       `[fatal] Keeper keypair not found at ${kpPath}.` +
         " Set KEEPER_KEYPAIR_PATH or KEEPER_KEYPAIR.",
     );
     process.exit(1);
   }
-  return Keypair.fromSecretKey(
-    Uint8Array.from(JSON.parse(fs.readFileSync(kpPath, "utf8")) as number[]),
-  );
+  return Keypair.fromSecretKey(loadSecretKey(process.env.KEEPER_KEYPAIR, kpPath));
 }
 
 // ── Config ─────────────────────────────────────────────────────────────────────
@@ -308,19 +320,19 @@ const CC_CYCLE_TIMEOUT_MS = bootPositiveNumberEnv("CC_CYCLE_TIMEOUT_MS", 10000);
 // asset.slot_last from drifting far enough behind the live slot to trip
 // EngineLockActive on risk-increasing trades). Defaults to on; set
 // CRANK_ENABLED=false to disable (e.g. for a read-only / dry-run deploy).
-const CRANK_ENABLED = process.env.CRANK_ENABLED !== "false";
+const CRANK_ENABLED = defaultOnSwitch(process.env, "CRANK_ENABLED");
 const CRANK_INTERVAL_MS = bootPositiveNumberEnv("CRANK_INTERVAL_MS", 20000);
 // LP_FEE_CRANK_ENABLED=false to disable. 200s by default: fee distribution is not
 // latency-sensitive (it only moves already-accrued atoms into the vault), and a
 // market with no LP depositors costs no transaction at all.
-const LP_FEE_CRANK_ENABLED = process.env.LP_FEE_CRANK_ENABLED !== "false";
+const LP_FEE_CRANK_ENABLED = defaultOnSwitch(process.env, "LP_FEE_CRANK_ENABLED");
 const LP_FEE_CRANK_INTERVAL_MS = bootPositiveNumberEnv("LP_FEE_CRANK_INTERVAL_MS", 200000);
 // Stake-fee push (tag 87 -> stake AccrueFees, fee-flow audit F2/F3). Shares the
 // fee-job loop and its interval with the LP-fee crank.
-const STAKE_FEE_PUSH_ENABLED = process.env.STAKE_FEE_PUSH_ENABLED !== "false";
+const STAKE_FEE_PUSH_ENABLED = defaultOnSwitch(process.env, "STAKE_FEE_PUSH_ENABLED");
 // Post-resolve wind-down for stake-bound markets (stake F-9 tag 29). A no-op
 // until the deployed stake program supports tag 29 (probed, cached 1 h).
-const TERMINAL_INSURANCE_ENABLED = process.env.TERMINAL_INSURANCE_ENABLED !== "false";
+const TERMINAL_INSURANCE_ENABLED = defaultOnSwitch(process.env, "TERMINAL_INSURANCE_ENABLED");
 
 // Registration-poll loop — outbound poll of the Vercel-hosted playground registered-
 // markets blob, so markets created through the create-market wizard after this keeper
@@ -581,9 +593,9 @@ if (CRANK_ENABLED) {
 // P3 senior draw (d119eebd): crank each bound market's vault LP after every landed mark
 // move, so its deficit is drawn from the vault's pots (junior, then Earn seniors) BEFORE
 // the engine can liquidate it. Markets without a vault-LP state are a cached no-op.
-const P3_EXHAUSTED_WITHHOLD_PUSHES = process.env.P3_EXHAUSTED_WITHHOLD_PUSHES !== "false";
+const P3_EXHAUSTED_WITHHOLD_PUSHES = defaultOnSwitch(process.env, "P3_EXHAUSTED_WITHHOLD_PUSHES");
 const vaultLpCranker =
-  process.env.VAULT_LP_MARK_CRANK_ENABLED === "false" || DRY_RUN
+  !defaultOnSwitch(process.env, "VAULT_LP_MARK_CRANK_ENABLED") || DRY_RUN
     ? null
     : new VaultLpCranker(devnetConn, keeper, ALERT_SINK, {
         wrapperProgramId: CFG_WRAPPER_PROGRAM_ID,
@@ -611,12 +623,12 @@ const vaultLpCranker =
   if (loserForceClose) feeJobs.push(makeResolvedLoserForceCloseJob(loserForceClose));
   if (TERMINAL_INSURANCE_ENABLED) feeJobs.push(makeTerminalInsuranceJob(TERMINAL_CONFIG));
   // Read-only: alerts when a bound vault's seniors are done but the junior's tag 102 has not run.
-  if (process.env.JUNIOR_WATCH_ENABLED !== "false") feeJobs.push(makeJuniorWatchJob(JUNIOR_WATCH_CONFIG));
+  if (defaultOnSwitch(process.env, "JUNIOR_WATCH_ENABLED")) feeJobs.push(makeJuniorWatchJob(JUNIOR_WATCH_CONFIG));
   // Read-only: warn / critical when a Live market's bankrupt close nears / passes max_close_slot with residual.
-  if (process.env.BANKRUPT_CLOSE_WATCH_ENABLED !== "false") feeJobs.push(makeBankruptCloseWatchJob(BANKRUPT_CLOSE_CONFIG));
+  if (defaultOnSwitch(process.env, "BANKRUPT_CLOSE_WATCH_ENABLED")) feeJobs.push(makeBankruptCloseWatchJob(BANKRUPT_CLOSE_CONFIG));
   // P3 senior backing exhausted: critical alert with the tag 39 window, push withholding,
   // and tag 39 sent by the keeper once the stale window has matured.
-  if (process.env.P3_EXHAUSTED_RESOLVE_ENABLED !== "false") {
+  if (defaultOnSwitch(process.env, "P3_EXHAUSTED_RESOLVE_ENABLED")) {
     feeJobs.push(
       makeExhaustedResolveJob({
         wrapperProgramId: CFG_WRAPPER_PROGRAM_ID,
@@ -807,4 +819,7 @@ await startKeeperLoop(mainnetConn, devnetConn, keeper, registry, {
   cycleTimeoutMs: CC_CYCLE_TIMEOUT_MS,
   minKeeperBalanceLamports: MIN_KEEPER_BALANCE_LAMPORTS,
   balanceCheckIntervalMs: BALANCE_CHECK_INTERVAL_MS,
+  onStarted: () => {
+    booted = true;
+  },
 });
