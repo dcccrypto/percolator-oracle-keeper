@@ -19,13 +19,15 @@ export interface Rec {
 }
 type Status = { err?: unknown; confirmationStatus?: string | null; slot?: number } | null;
 /** after its last valid block height a transaction cannot land; a node may be a few blocks behind */
-const MARGIN = 5, RESEND_MS = 2_000, KEEP_SLOTS = 512;
+const MARGIN = 5, RESEND_MS = 2_000, KEEP_SLOTS = 512, /** a blockhash lives 60 to 90 s */ BLIND_MS = 180_000;
 
 export class Outbox {
   recs: Rec[] = [];
   readonly stats = { sent: 0, landed: 0, failed: 0, expired: 0 }; journalError: string | null = null;
   /** landing slot of the newest record dropped: a read from before it would show less than we know */
   dropped = 0;
+  /** no takeover before this (an unreadable journal) */
+  blockedUntilMs = 0;
   constructor(private readonly o: { chain: Chain; payer: PublicKey; percolator: PublicKey; file: string | null; now: () => number; log: (l: string) => void }) { this.restore(); }
   open(): Rec[] { return this.recs.filter((r) => r.slot === null || r.err !== null); }
 
@@ -37,13 +39,18 @@ export class Outbox {
   }
   private restore(): void {
     if (!this.o.file || !fs.existsSync(this.o.file)) return; let j: any;
-    try { j = JSON.parse(fs.readFileSync(this.o.file, "utf8")); } catch (e) { throw new Error(`the journal ${this.o.file} cannot be read (${errText(e).slice(0, 80)}): it may name a takeover that still lands. Look at it, then move it away`); }
+    try { j = JSON.parse(fs.readFileSync(this.o.file, "utf8")); } catch (e) {
+      // it may name a takeover that can still land: none is signed until every blockhash of that time is dead. Everything else goes on
+      this.blockedUntilMs = this.o.now() + BLIND_MS; try { fs.renameSync(this.o.file, `${this.o.file}.unreadable`); } catch { /* it is written over */ }
+      this.o.log(`ALARM the journal ${this.o.file} cannot be read (${errText(e).slice(0, 80)}): no takeover for ${BLIND_MS / 1000} s`); return;
+    }
     if (j?.v !== 2 || j.payer !== this.o.payer.toBase58() || j.percolator !== this.o.percolator.toBase58() || !Array.isArray(j.recs)) { this.o.log(`the journal ${this.o.file} is of another key, program or version: ignored`); return; }
     this.recs = j.recs.map((r: any): Rec => ({ ...r, units: BigInt(r.units), fee: BigInt(r.fee), sentMs: 0, signedMs: Number(r.signedMs) })); if (this.recs.length) this.o.log(`restored ${this.recs.length} takeover(s) from the journal, ${this.open().length} with unknown fate`);
   }
 
   /** false = not signed */
   async send(ixs: readonly TransactionInstruction[], r: Pick<Rec, "plan" | "victim" | "taker" | "market" | "side" | "units" | "fee" | "newLeg">): Promise<boolean> {
+    if (this.o.now() < this.blockedUntilMs) return false;
     const { tx, lastValid } = await this.o.chain.build(ixs); tx.sign(this.o.chain.o.payer);
     const rec: Rec = { ...r, sig: bs58.encode(tx.signature!), raw: tx.serialize().toString("base64"), lastValid, signedSlot: this.o.chain.slot, signedMs: this.o.now(), sentMs: 0, slot: null, err: null };
     this.recs.push(rec); if (!this.write()) { this.recs = this.recs.filter((x) => x !== rec); return false; }

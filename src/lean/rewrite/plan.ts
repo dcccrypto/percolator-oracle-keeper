@@ -7,7 +7,7 @@
  *   planTakeover   the transaction [refresh loser, refresh taker, (refresh loser), takeover] with the amount this taker can carry
  *   credit         a takeover portfolio as it will be after a takeover of ours that no read shows yet
  */
-import { MAX_LEGS, SIDE, STATUS, U64_MAX, leanErrorName, math as M, sideOfMarket, simulateLiquidate, simulateRefresh, simulateTakeover, termsOf, unsettledPnl, canClearPosition, type Leg, type Market, type Portfolio } from "./vendor/core2/index.js";
+import { MAX_LEGS, SIDE, STATUS, U64_MAX, leanErrorName, math as M, sideOfMarket, simulateLiquidate, simulateRefresh, simulateTakeover, termsOf, unsettledPnl, canClearPosition, marketsOf, passedMarkets, type MarketKey, type Leg, type Market, type Portfolio } from "./vendor/core2/index.js";
 import { isOpen, keyOf, mkt, type Pfl } from "./core.js";
 
 export type Markets = ReadonlyMap<string, Market>;
@@ -109,8 +109,9 @@ export function credit(p: Pfl, market: string, side: number, units: bigint, fee:
 export const freeCapital = (p: Pick<Portfolio, "capital" | "totalLockedMm" | "totalIm">): bigint => { const x = p.capital + p.totalLockedMm - p.totalIm; return x > 0n ? x : 0n; };
 
 export interface TakeoverPlan {
-  /** whom to refresh before, in this order */
-  refresh: ("loser" | "taker")[];
+  /** whom to refresh before, in this order, each with exactly the markets it holds at that point (a refresh drops a place whose last gain it pays) */
+  refresh: { who: "loser" | "taker"; markets: MarketKey[] }[];
+  /** what the takeover itself is given: all markets of both after those refreshes */ passed: MarketKey[];
   /** what to ask for: u64 max = all that the program finds needed */ ask: bigint;
   /** all that is needed (not a piece) */ full: boolean;
   /** contracts taken; units the taker gets; the fee it earns */ contracts: bigint; units: bigint; fee: bigint;
@@ -120,19 +121,19 @@ export interface TakeoverPlan {
 export function planTakeover(loser: Pfl, market: string, taker: Pfl, markets: Markets, slot: bigint, o: { safetyBps?: bigint; slice?: boolean } = {}): ({ ok: true } & TakeoverPlan) | { ok: false; code: number | null; why: string } {
   const no = (code: number | null, why: string) => ({ ok: false as const, code, why: code === null ? why : `${code} ${leanErrorName(code)}: ${why}` });
   const all = [...loser.legs, ...taker.legs].map(mkt); for (const k of all) if (!markets.has(k)) return no(null, `market ${k} was not read`);
-  const refresh: TakeoverPlan["refresh"] = ["loser"];
+  const refresh: TakeoverPlan["refresh"] = [{ who: "loser", markets: marketsOf(loser) }];
   const l1 = simulateRefresh(loser, markets, slot); if (!l1.ok) return no(l1.code, "the refresh of the loser is refused");
   let L: Portfolio = l1.portfolio, T: Portfolio = taker, mk: Markets = l1.markets;
   if (taker.legs.length) {
     const t1 = simulateRefresh(taker, mk, slot); if (!t1.ok) return no(t1.code, "the takeover portfolio itself cannot be refreshed");
-    T = t1.portfolio; mk = t1.markets; refresh.push("taker");
+    T = t1.portfolio; mk = t1.markets; refresh.push({ who: "taker", markets: marketsOf(taker) });
     // what the taker pays into a market both hold may make a gain of the loser payable, and the takeover is refused while one is
-    if (taker.legs.some((x) => loser.legs.some((y) => mkt(y) === mkt(x)))) { const l2 = simulateRefresh(L, mk, slot); if (!l2.ok) return no(l2.code, "the second refresh of the loser is refused"); L = l2.portfolio; mk = l2.markets; refresh.push("loser"); }
+    if (taker.legs.some((x) => loser.legs.some((y) => mkt(y) === mkt(x)))) { const l2 = simulateRefresh(L, mk, slot); if (!l2.ok) return no(l2.code, "the second refresh of the loser is refused"); refresh.push({ who: "loser", markets: marketsOf(L) }); L = l2.portfolio; mk = l2.markets; }
   }
-  const money = T.capital + T.totalLockedMm, keep = (money * (o.safetyBps ?? 0n)) / 10_000n, shy = { ...T, capital: T.capital > keep ? T.capital - keep : 0n };
+  const passed = passedMarkets([L, T]), money = T.capital + T.totalLockedMm, keep = (money * (o.safetyBps ?? 0n)) / 10_000n, shy = { ...T, capital: T.capital > keep ? T.capital - keep : 0n };
   const run = (contracts: bigint, t: Portfolio = shy) => simulateTakeover({ loser: L, taker: t, markets: mk, slot, market: keyOf(market), contracts });
   const units = (x: Portfolio) => x.legs.find((l) => mkt(l) === market)?.rawBasis ?? 0n;
-  const done = (ask: bigint, full: boolean) => { const r = run(ask, T), x = r.ok ? r : null; if (!x) return no(null, r.ok ? "" : r.reason); return { ok: true as const, refresh, ask, full, contracts: x.contracts, units: units(x.taker) - units(T), fee: x.fee, loser: { ...x.loser, key: loser.key }, taker: { ...x.taker, key: taker.key } }; };
+  const done = (ask: bigint, full: boolean) => { const r = run(ask, T), x = r.ok ? r : null; if (!x) return no(null, r.ok ? "" : r.reason); return { ok: true as const, refresh, passed, ask, full, contracts: x.contracts, units: units(x.taker) - units(T), fee: x.fee, loser: { ...x.loser, key: loser.key }, taker: { ...x.taker, key: taker.key } }; };
   const whole = run(U64_MAX); if (whole.ok) return done(U64_MAX, true);
   const m = mk.get(market)!, leg = L.legs.find((l) => mkt(l) === market);
   const why = whole.code === 103 && T.legs.some((l) => mkt(l) === market && isOpen(l) && l.side !== leg?.side) ? "it holds the other side of this market" : whole.code === 107 || whole.code === 108 ? "not enough free money" : whole.reason === "noFreePlace" ? "no free place" : whole.code === 106 ? "an active market it holds, or the one asked for, has no young price" : whole.reason;
