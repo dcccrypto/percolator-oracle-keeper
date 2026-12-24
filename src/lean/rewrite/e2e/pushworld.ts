@@ -29,6 +29,8 @@ export class PushWorld extends World {
     this.must([core.createProgramAccount({ payer: this.admin.publicKey, account: k.publicKey, programId: this.pf, space: PF.FEED_SIZE }), PF.initFeed(this.pf, { feed: k.publicKey, set: this.pushSet.publicKey, admin: this.pfAdmin.publicKey, unitExp: -6, policyHash: this.policy, capUsd })], [k, this.pfAdmin]);
     this.post(f, price); this.feeds.push(f); return f;
   }
+  /** (a pool for a market of a user has a spread of 1 % at least) */
+  override controller(l: Launched, money: bigint, dials: Partial<RC.Dials> = {}) { return super.controller(l, money, { spreadBps: 100n, ...dials }); }
   launchUser(f: PushFeed): Launched { return this.launch(f, { terms: USER_TERMS, guardian: this.admin.publicKey, relay: { ...FR.USER_MARKET.relay, minFundDt: 25n } }); }
   feedOf(f: Feed) { return PF.parseFeed(this.get(f.key)!.data); }
   /** an order against the creator's pool, as the client sends it */

@@ -16,7 +16,7 @@ import { Liquidator } from "./liquidator.js";
 import { Prices, feedPrice, gapBps, renewAt } from "./prices.js";
 import type { Served } from "./registry.js";
 
-const M = K("market").toBase58(), F = K("feed").toBase58(), served = (o: Partial<Served> = {}): Served => ({ market: K("market"), key: M, name: "BTC", official: true, oracle: "relay", cfg: K("relay"), authority: K("relay"), sources: [K("feed")], maxSourceAge: 60n, maxConfBps: 200n, halted: false, creator: null, launchSlot: 0n, ...o });
+const M = K("market").toBase58(), F = K("feed").toBase58(), served = (o: Partial<Served> = {}): Served => ({ market: K("market"), key: M, name: "BTC", official: true, oracle: "relay", cfg: K("relay"), authority: K("relay"), sources: [K("feed")], maxSourceAge: 60n, maxConfBps: 200n, halted: false, creator: null, record: null, under: null, launchSlot: 0n, ...o });
 const market = (o: Partial<Mkt> = {}): Mkt => ({ ...readMarket(M, account("market").data), ...o }), feed = (price: bigint, unix = UNIX): Acct => account("feed", (b) => { b.writeBigInt64LE(price, 73); b.writeBigInt64LE(unix, 93); });
 const prices = () => { const b = bench(), chain = chainOf({}, b.now), batch = new Batcher({ chain, payer: payer.publicKey, live: true, now: b.now, log: b.log, name: "C", max: 12 }), p = new Prices({ pins: pins(), batch, now: b.now }); const plan = (m: Mkt, f: Acct | null, s: Partial<Served> = {}, slot = SLOT, unix = UNIX) => p.plan([served(s)], new Map([[M, m]]), new Map([[F, f]]), unix, slot); return { b, p, plan, batch }; };
 const now = (o: Partial<Mkt> = {}) => market({ lastOracleSlot: BigInt(SLOT) - 5n, markPrice: 100_000_000n, fundingCfg: 0n, ...o }), empty = { oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n };

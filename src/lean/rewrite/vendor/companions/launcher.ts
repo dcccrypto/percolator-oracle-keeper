@@ -133,15 +133,20 @@ export function launchMarket(lp: PublicKey, a: {
   });
 }
 
-/** Op 2. Anybody may call it; everything the market accrued is paid out at once. */
+/** The shortest waits of the buffer pool of a launched market, in slots: InitLauncher and LaunchMarket refuse shorter ones (badParams). The
+ *  waits of a launcher are in its cfg (`parseLauncherCfg`: bufCooldown, bufDelay). */
+export const MIN_BUF_COOLDOWN = 150n, MIN_BUF_DELAY = 1500n;
+
+/** Op 2. Anybody may call it; everything the market accrued is paid out at once. `bufPool`: the market's `bufferAuth`. While nobody holds a
+ *  share of it (or it was not made yet) the buffer's part goes to the protocol. */
 export function distribute(lp: PublicKey, a: {
   cfg: PublicKey; record: PublicKey; percolator: PublicKey; dex: PublicKey; market: PublicKey; splitPda: PublicKey;
-  mint: PublicKey; dexVault: PublicKey; protocolTok: PublicKey; creatorTok: PublicKey; tokenProgram: PublicKey; bufTok: PublicKey;
+  mint: PublicKey; dexVault: PublicKey; protocolTok: PublicKey; creatorTok: PublicKey; tokenProgram: PublicKey; bufTok: PublicKey; bufPool: PublicKey;
 }) {
   return new TransactionInstruction({
     programId: lp,
     keys: [r(a.cfg), w(a.record), r(a.percolator), r(a.dex), w(a.market), r(a.splitPda), r(a.mint), w(a.dexVault),
-      w(a.protocolTok), w(a.creatorTok), r(a.tokenProgram), w(a.bufTok)],
+      w(a.protocolTok), w(a.creatorTok), r(a.tokenProgram), w(a.bufTok), r(a.bufPool)],
     data: Buffer.from([2]),
   });
 }
@@ -190,12 +195,13 @@ export function oracleLegKeys(oracleClass: number, oracleCfgData: Buffer): Publi
   return legs;
 }
 /** a display read of a Pyth PriceUpdateV2 account: the floor price in E6 from i64 price @73 and i32 expo @89; null when the data is under
- *  133 bytes, byte 40 (verification level) is not 1, or the price is <= 0. The discriminator, the exponent range and MAX_PRICE are not checked here. */
+ *  133 bytes, byte 40 (verification level) is not 1, or the price is <= 0, the exponent is outside -18..6 or the price above MAX_PRICE, as in `pythLegE6`. The discriminator is not checked here. */
 export function pythPriceE6(b: Buffer): bigint | null {
   if (b.length < 133 || b[40] !== 1) return null;
   const price = i64(b, 73), expo = b.readInt32LE(89);
-  if (price <= 0n) return null;
-  return expo < 0 ? (price * 1_000_000n) / 10n ** BigInt(-expo) : price * 1_000_000n * 10n ** BigInt(expo);
+  if (price <= 0n || expo < -18 || expo > 6) return null;
+  const e6 = expo < 0 ? (price * 1_000_000n) / 10n ** BigInt(-expo) : price * 1_000_000n * 10n ** BigInt(expo);
+  return e6 <= MAX_PRICE ? e6 : null;
 }
 /** v10 r7: the price from the leg data by `pythPriceE6`, with no key / owner / feed-id / freshness / confidence checks (for display;
  *  `isOurMarket` uses `oracleSpotChecked`); null when a needed leg is missing or its `pythPriceE6` is null or 0. */

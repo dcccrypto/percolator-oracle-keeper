@@ -17,6 +17,7 @@ import { Controllers } from "./controller.js";
 import { errText, keyOf, mkt, portfolioDexFilters, readMarket, type Mkt } from "./core.js";
 import { Liquidator, type Round } from "./liquidator.js";
 import { Outbox } from "./outbox.js";
+import { PAYS, Payouts } from "./payouts.js";
 import { valueOn } from "./plan.js";
 import { Prices, heldLogs } from "./prices.js";
 import { Registry, type Served } from "./registry.js";
@@ -36,7 +37,7 @@ export function foreignOrder(keys: Iterable<string>, worth: ReadonlyMap<string, 
 }
 
 export class Keeper {
-  readonly chain: Chain; readonly registry: Registry; readonly book: Book; readonly batch: Batcher; readonly work: Batcher; readonly prices: Prices; readonly liquidator: Liquidator; readonly outbox: Outbox; readonly controllers: Controllers; readonly budgets: MarketBudgets;
+  readonly chain: Chain; readonly registry: Registry; readonly book: Book; readonly batch: Batcher; readonly work: Batcher; readonly prices: Prices; readonly liquidator: Liquidator; readonly outbox: Outbox; readonly controllers: Controllers; readonly payouts: Payouts; readonly budgets: MarketBudgets;
   /** transactions for the markets of users: their share of the budget (LEAN_USER_SHARE), so that no crowd of them can use up the rest or the SOL of the key */ readonly userPurse: Bucket;
   readonly markets = new Map<string, Mkt>();
   served = new Map<string, Served>(); cut = 0;
@@ -53,7 +54,7 @@ export class Keeper {
     this.batch = new Batcher({ chain, payer, live, now, log, name: "CRANK", max: 12, nothing: heldLogs }); this.work = new Batcher({ chain, payer, live, now, log, name: "SEND", max: 6 });
     this.prices = new Prices({ pins, batch: this.batch, now, gapBps: cfg.gapBps }); this.outbox = new Outbox({ chain, payer, percolator: pins.percolator, file: o.journal, now, log });
     this.liquidator = new Liquidator({ pins, chain, outbox: this.outbox, batch: this.work, budgets: this.budgets, payer, takers: this.takers, userTakers: new Set(cfg.userTakers.map((k) => k.toBase58())), userPurse: this.userPurse, live, now, log, userCap: cfg.userCap });
-    this.controllers = new Controllers({ pins, batch: this.work, budgets: this.budgets, now, log });
+    this.controllers = new Controllers({ pins, batch: this.work, budgets: this.budgets, now, log }); this.payouts = new Payouts({ pins, registry: this.registry, batch: this.work, budgets: this.budgets, payer, now, log });
   }
 
   private put(read: ReadonlyMap<string, Acct | null>, keys: Iterable<string>): void {
@@ -115,7 +116,7 @@ export class Keeper {
     // the order of the keys is the order of the requests: what our own markets need stands in the first one
     const keys = new Map<string, PublicKey>(), add = (l: readonly PublicKey[], most = Infinity) => { for (const k of l) { if (keys.size >= most) return; keys.set(k.toBase58(), k); } }, want = this.liquidator.wants({ markets: this.markets, served, book: this.book, users }, spare ? PFLS : 50);
     add([CLOCK, this.o.payer.publicKey, ...pins.launcherCfgs]); add(ours.map((s) => s.market)); add(this.prices.wants(ours)); add(this.registry.wants(false)); add(this.controllers.wants(served, false)); add(this.takers); const own = Math.ceil(keys.size / 100) * 100; add(want.first, own);
-    add(theirs.map((s) => s.market)); add(this.prices.wants(theirs)); if (users) { add(this.registry.wants()); add(this.controllers.wants(served)); } add(others.map(keyOf)); add(want.more); add(want.rest, Math.ceil(keys.size / 100) * 100);
+    add(theirs.map((s) => s.market)); add(this.prices.wants(theirs)); if (users) { add(this.registry.wants()); add(this.controllers.wants(served)); add(this.payouts.wants(served, this.markets)); } add(others.map(keyOf)); add(want.more); add(want.rest, Math.ceil(keys.size / 100) * 100);
     const list = [...keys.values()], more = list.slice(own); if (users && more.length) this.chain.theirs(Math.ceil(more.length / 100)); const { read, slot } = await this.read(list.slice(0, own), more);
     const pay = read.get(this.o.payer.publicKey.toBase58()); if (pay !== undefined) this.lamports = pay?.lamports ?? 0; const unix = clockUnix(read.get(CLOCK.toBase58())); if (unix !== null && unix !== this.unixSeen) { this.unixSeen = unix; this.clockMs = this.now(); }
     this.registry.use(read); const now = new Map(this.registry.pick(this.markets).list.map((s) => [s.key, s])); this.served = now; // a new market is served in the round that sees it, and its price account is part of the next read, which comes soon
@@ -133,7 +134,7 @@ export class Keeper {
     const all = await Promise.allSettled([mine.length ? this.batch.send(mine, slot, 12) : null, settled.then(() => this.liquidator.act(round)).then((f) => { after = f; done(); }), this.risk(slot, true)]);
     this.run1("users", async () => {
       await this.outbox.settle(true); if (!users) return; const most = Math.min(this.chain.bucket.fill < USER_FILL ? 1 : 6, Math.floor(this.userPurse.level) - 4); // (some of the purse is left for their takeovers and closings)
-      await Promise.all([rest.length && most > 0 ? this.batch.send(rest, slot, most, this.userPurse) : null, after(), this.risk(slot, false)]); done();
+      await Promise.all([rest.length && most > 0 ? this.batch.send(rest, slot, most, this.userPurse) : null, after(), this.risk(slot, false), this.pay(slot, read)]); done();
     }); this.outbox.forget(slot);
     for (const d of all) if (d.status === "rejected") throw d.reason;
   }
@@ -142,6 +143,12 @@ export class Keeper {
     const most = own ? 4 : Math.min(2, Math.floor(this.userPurse.level) - 4); if (most <= 0) return;
     const items = this.controllers.plan(this.markets, slot, own ? this.chain.room("risk") : this.chain.room("risk", "their controllers", this.chain.bucket), own); if (!items.length) return;
     await this.work.send(items, slot, most, own ? undefined : this.userPurse); this.controllers.sent(items);
+  }
+
+  /** the fees of launched markets */
+  private async pay(slot: number, read: ReadonlyMap<string, Acct | null>): Promise<void> {
+    const most = Math.min(PAYS, Math.floor(this.userPurse.level) - 4); if (most <= 0 || !this.payouts.due || !this.chain.room("cleanup", "their fees", this.chain.bucket)) return;
+    const items = this.payouts.plan(this.markets, read, slot); if (!items.length) return; await this.work.send(items, slot, most, this.userPurse); this.payouts.sent(items, this.markets);
   }
 
   async run(signal: AbortSignal): Promise<void> {
@@ -165,6 +172,6 @@ export class Keeper {
     const n = (g: Batcher) => ({ ...g.stats });
     return { code: bad.length ? 2 : warn.length ? 1 : 0, reasons: [...bad, ...warn].slice(0, 12), rules: "rewrite-v1", mode: this.o.live ? "live" : "dry", uptimeSec: Math.round((t - this.stats.startMs) / 1000), slot: this.chain.slot, rounds: this.stats.rounds, roundsFailed: this.stats.failed, roundMs: this.stats.roundMs,
       markets: { served: this.served.size, cut: this.cut, waiting: this.registry.stats.waiting, refused: this.registry.stats.refused, withPositions: [...this.served.keys()].filter(open).length, idleWithoutPrice: late.length }, positions: { ...this.liquidator.stats }, takeovers: { ...this.outbox.stats, open: this.outbox.open().length },
-      controllers: { ...this.controllers.stats }, cranks: n(this.batch), work: n(this.work), rpc: { perMinute: this.chain.perMinute, budget: this.o.cfg.perMin, fill: Number(this.chain.bucket.fill.toFixed(2)), calls: { ...this.chain.calls } }, lamports: this.lamports };
+      controllers: { ...this.controllers.stats }, payouts: { ...this.payouts.stats }, cranks: n(this.batch), work: n(this.work), rpc: { perMinute: this.chain.perMinute, budget: this.o.cfg.perMin, fill: Number(this.chain.bucket.fill.toFixed(2)), calls: { ...this.chain.calls } }, lamports: this.lamports };
   }
 }

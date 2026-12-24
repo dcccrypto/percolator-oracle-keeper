@@ -43,6 +43,8 @@ interface Queued { raw: Buffer; tx: Transaction; sig: string; at: number; until:
 /** the terms of a launched market (24 Dec): FeedRelay, 6 bps a step, 5 bps of funding in 8 hours */
 export const TERMS: LC.LaunchParams = { imBps: 1_000n, mmBps: 500n, liqFeeBps: 100n, tradeFeeBps: 5n, maxMoveBps: 6n, maxOi: 1_000_000n * U, maxStaleness: 600n, minMm: 1_000n, fundingCfg: core.fundingCfg(5n) };
 
+/** waits of the buffer pools as on devnet, in slots */ const WAITS: [bigint, bigint] = [150n, 4_500n];
+
 export class World {
   readonly svm: any; private readonly lite: any;
   readonly ids = { percolator: Keypair.generate().publicKey, insurance_module: Keypair.generate().publicKey, oracle_adapter: Keypair.generate().publicKey, feed_relay: Keypair.generate().publicKey, launcher: Keypair.generate().publicKey, risk_controller: Keypair.generate().publicKey };
@@ -69,7 +71,7 @@ export class World {
     this.must([core.createProgramAccount({ payer: this.admin.publicKey, account: this.launcherCfg.publicKey, programId: this.ids.launcher, space: LC.LAUNCHER_CFG_SIZE }), core.createProgramAccount({ payer: this.admin.publicKey, account: this.registry.publicKey, programId: this.ids.launcher, space: LC.FEED_REGISTRY_SIZE })], [this.launcherCfg, this.registry]);
     this.must([this.launcherIx(this.launcherCfg.publicKey, this.registry.publicKey)], [this.launcherCfg, this.registry]);
   }
-  launcherIx(cfg: PublicKey, registry: PublicKey) { return LC.initLauncher(this.ids.launcher, { cfg, registry, percolator: this.ids.percolator, dex: this.dex.publicKey, protocolOwner: this.owner.publicKey, insuranceModule: this.ids.insurance_module, oracleAdapter: this.ids.oracle_adapter, protocolBps: 2_000n, bufferBps: 1_200n, minTradeFeeBps: 5n, bufCooldown: 0n, bufDelay: 0n, feedOwners: [this.pythOwner], authority: this.admin.publicKey, feedRelay: this.ids.feed_relay, pythPushProg: this.pushProg }); }
+  launcherIx(cfg: PublicKey, registry: PublicKey) { return LC.initLauncher(this.ids.launcher, { cfg, registry, percolator: this.ids.percolator, dex: this.dex.publicKey, protocolOwner: this.owner.publicKey, insuranceModule: this.ids.insurance_module, oracleAdapter: this.ids.oracle_adapter, protocolBps: 2_000n, bufferBps: 1_200n, minTradeFeeBps: 5n, bufCooldown: WAITS[0], bufDelay: WAITS[1], feedOwners: [this.pythOwner], authority: this.admin.publicKey, feedRelay: this.ids.feed_relay, pythPushProg: this.pushProg }); }
 
   // ---- accounts and time
   set(k: PublicKey, data: Buffer, owner: PublicKey, lamports = 100_000_000, executable = false): void { this.svm.setAccount({ address: k.toBase58(), data: new Uint8Array(data), executable, lamports: BigInt(lamports), programAddress: owner.toBase58(), space: BigInt(data.length) }); }
@@ -147,12 +149,12 @@ export class World {
   // ---- launches, exactly the instructions that the app sends
   launchIxs(feed: Feed, o: { terms?: Partial<LC.LaunchParams>; guardian?: PublicKey; relay?: Partial<FR.InitRelayParams>; cls?: 0 | 1; cfg?: PublicKey } = {}) {
     const P = this.ids, market = Keypair.generate(), record = Keypair.generate(), relay = Keypair.generate(), creator = Keypair.generate(); this.set(creator.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000);
-    const [split, bump] = LC.deriveSplitPda(P.launcher, record.publicKey), [pool, bufBump] = LC.deriveBufferPool(P.insurance_module, market.publicKey, 0n, 0n), [pda, pdaBump] = FR.deriveRelayPda(P.feed_relay, relay.publicKey), pay = this.admin.publicKey, cfg = o.cfg ?? this.launcherCfg.publicKey;
+    const [split, bump] = LC.deriveSplitPda(P.launcher, record.publicKey), [pool, bufBump] = LC.deriveBufferPool(P.insurance_module, market.publicKey, ...WAITS), [pda, pdaBump] = FR.deriveRelayPda(P.feed_relay, relay.publicKey), pay = this.admin.publicKey, cfg = o.cfg ?? this.launcherCfg.publicKey;
     const [adapterPda, adapterBump] = core.deriveOracleAuth(P.oracle_adapter, relay.publicKey), adapter = o.cls === 0;
     const first = [core.createProgramAccount({ payer: pay, account: market.publicKey, programId: P.percolator, space: core.MARKET_SIZE }), core.createProgramAccount({ payer: pay, account: record.publicKey, programId: P.launcher, space: LC.MARKET_RECORD_SIZE }),
       LC.launchMarket(P.launcher, { cfg, record: record.publicKey, creator: creator.publicKey, percolator: P.percolator, dex: this.dex.publicKey, market: market.publicKey, mint: this.mint, oracleAuth: adapter ? adapterPda : pda, splitPda: split, bump, bufBump, params: { ...TERMS, bufferAuth: pool, ...o.terms }, oracleCfg: relay.publicKey, oracleBump: adapter ? adapterBump : pdaBump, oracleClass: o.cls ?? 1 })];
     const second = [core.createProgramAccount({ payer: pay, account: relay.publicKey, programId: P.feed_relay, space: FR.RELAY_CFG_SIZE }), FR.initRelay(P.feed_relay, { cfg: relay.publicKey, percolator: P.percolator, source: feed.key, guardian: o.guardian ?? this.owner.publicKey, feedOrMarket: market.publicKey, params: { sourceType: FR.SOURCE_PYTH_V2, mode: 1, maxSourceAge: 60n, maxConfBps: 200n, feedId: feed.feedId, multBps: 10_000n, minFundDt: 1n, pdaBump, rootIdx: feed.idx, ...o.relay } }),
-      core.insInitPool(P.insurance_module, { payer: pay, market: market.publicKey, dex: this.dex.publicKey, quoteMint: this.mint, percolatorProgram: P.percolator, cooldownSlots: 0n, withdrawDelaySlots: 0n, poolKind: 1 })];
+      core.insInitPool(P.insurance_module, { payer: pay, market: market.publicKey, dex: this.dex.publicKey, quoteMint: this.mint, percolatorProgram: P.percolator, cooldownSlots: WAITS[0], withdrawDelaySlots: WAITS[1], poolKind: 1 })];
     return { first, second, signers: [market, record, creator], second_: [relay], l: { market: market.publicKey, record: record.publicKey, relay: relay.publicKey, creator, feed } as Launched };
   }
   launch(feed: Feed, o: Parameters<World["launchIxs"]>[1] = {}): Launched { const x = this.launchIxs(feed, o); this.must(x.first, x.signers); if (o?.cls !== 0) this.must(x.second, x.second_); this.launched.push(x.l); return x.l; }
