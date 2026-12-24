@@ -12,6 +12,7 @@ import { Connection, Keypair } from "@solana/web3.js";
 import { derivePythPriceFeedAccount, maskPythSecrets } from "./lean/vendor/percolator-cli/lean/pyth.js";
 import { FastPusher, type FastConfig, type FastFeed } from "./lean/fast-pusher.ts";
 import { leanLiveDecision } from "./lean/live-switch.ts";
+import { recordFail, recordOk, type PusherStats } from "./lean/pusher-health.ts";
 
 let literalKey = "";
 const MAINNET_GENESIS = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
@@ -45,15 +46,18 @@ async function main() {
   };
   const mf = env.FASTPUSH_METRICS_FILE?.trim(), hf = env.PUSH_HEALTH_FILE?.trim();
   const calls: Record<string, number> = {};
+  // the health file keeps the shape the monitors already read (health-all.sh: lastOkAt, consecutiveFails, lastError, ageSec), plus the fast pusher's own counters
+  const stats: PusherStats = { startedAt: new Date().toISOString(), dry, pushes: 0, fails: 0, consecutiveFails: 0, lastOkAt: "", lastError: "", feedErrors: {}, ageSec: {}, lastPosted: [] };
   const p = new FastPusher({ rpc: conn, payer, feeds, cfg, shardId: shard, dry, ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log,
     metrics: (r) => {
       for (const [k, v] of Object.entries(r.rpcCalls)) calls[k] = (calls[k] ?? 0) + v;
+      if (r.ok) recordOk(stats, { ageSec: stats.ageSec, posted: r.feeds.map((f) => f.name), feedErrors: {} }, new Date().toISOString(), mask); else recordFail(stats, names, mask(r.error ?? "round failed"));
       if (mf) { try { fs.appendFileSync(mf, JSON.stringify(r) + "\n"); } catch { /* metrics are best effort */ } }
       log(`${r.ok ? "posted" : "FAILED"} ${r.feeds.map((f) => `${f.name}(${f.reason}${f.bps ? " " + f.bps + "bps" : ""})`).join(",")} slot ${r.slot} in ${r.doneMs - r.decidedMs} ms, ${r.txs.length} tx${r.error ? ", " + r.error : ""}`);
     } });
   log(`fast pusher: payer ${payer.publicKey.toBase58()}, shard ${shard}, feeds ${names.join(",")}, ${JSON.stringify(cfg)}`);
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { log(`${s}: stopping`); p.stop(); });
-  const hb = setInterval(() => { if (hf) { try { fs.writeFileSync(hf + ".tmp", JSON.stringify({ at: new Date().toISOString(), dry, ...p.counts, state: Object.fromEntries(Object.entries(p.state).map(([k, v]) => [k, { lastPublish: Number(v.lastPublish), lastPostMs: v.lastPostMs }])) })); fs.renameSync(hf + ".tmp", hf); } catch { /* best effort */ } } }, 5_000);
+  const hb = setInterval(() => { if (hf) { try { fs.writeFileSync(hf + ".tmp", JSON.stringify({ ...stats, ...(stats.consecutiveFails ? {} : { ageSec: Object.fromEntries(Object.entries(p.state).filter(([, v]) => v.lastPublish > 0n).map(([k, v]) => [k, Math.max(0, Math.round(Date.now() / 1000 - Number(v.lastPublish)))])) }), at: new Date().toISOString(), everyMs: cfg.maxGapMs, fast: { ...p.counts, calls }, state: Object.fromEntries(Object.entries(p.state).map(([k, v]) => [k, { lastPublish: Number(v.lastPublish), lastPostMs: v.lastPostMs }])) })); fs.renameSync(hf + ".tmp", hf); } catch { /* best effort */ } } }, 5_000);
   await p.run();
   clearInterval(hb);
 }
