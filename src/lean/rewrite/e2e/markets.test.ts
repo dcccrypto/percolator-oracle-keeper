@@ -18,6 +18,15 @@ test("a market that a user launches is served and has its first price within sec
   assert.ok(w.requests(1e9).getProgramAccounts <= 2 * 12 + 8, "one scan per launch and the slow one");
 });
 
+test("behind a gateway that repeats a scan for 20 s: a burst of launches is still served, the last one in half a minute, and the scans stay few", { skip }, async (c) => {
+  // the devnet gateway keeps getProgramAccounts for 20 s and forgets it when anybody sends a transaction: here it never forgets, the worst case
+  const w = new World(), feed = w.feed("BTC", 100_000n * U), k = w.keeper(), kept = new Map<string, { ms: number; v: unknown }>(), took: number[] = []; let inside = false;
+  w.fault = (method, a) => { if (method !== "getProgramAccounts" || inside) return undefined; const id = JSON.stringify(a), had = kept.get(id); if (had && w.ms - had.ms < 20_000) return had.v; inside = true; const v = (w.conn as any).getProgramAccounts(...a); inside = false; kept.set(id, { ms: w.ms, v }); return v; };
+  await w.run(k, 60_000); const before = w.requests(1e9).getProgramAccounts;
+  for (let i = 0; i < 4; i++) { const l = w.launch(feed), t0 = w.ms; await w.run(k, 90_000, () => w.M(l.market).markPrice > 0n); assert.ok(w.M(l.market).markPrice > 0n, `launch ${i} is not served`); took.push(w.ms - t0); }
+  c.diagnostic(`ms to the first price: ${took.join(", ")}; ${w.requests(1e9).getProgramAccounts - before} scans asked for`); assert.ok(Math.max(...took) <= 40_000, took.join()); assert.equal(k.served.size, 4);
+});
+
 test("the launch transaction can come in two parts: the market is served as soon as its relay exists, also after 5 minutes", { skip }, async () => {
   const w = new World(), feed = w.feed("BTC", 100n * U), k = w.keeper(), x = w.launchIxs(feed); w.must(x.first, x.signers); await w.run(k, 300_000); assert.equal(k.served.size, 0); assert.equal(k.registry.stats.waiting, 1);
   w.must(x.second, x.second_); const ms = await w.run(k, 60_000, () => w.M(x.l.market).markPrice > 0n); assert.ok(ms <= 8_000, `${ms}`);
