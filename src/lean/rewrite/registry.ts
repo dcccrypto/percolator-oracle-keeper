@@ -34,7 +34,7 @@ const LOOK_MAX = 20, /** of these, places kept for markets that are served alrea
 export class Registry {
   readonly launches = new Map<string, Launch>();
   readonly served = new Map<string, Served>();
-  private counts = new Map<string, bigint>(); private scanned = new Map<string, number>();
+  private counts = new Map<string, bigint>(); private scanned = new Map<string, bigint>();
   private lastScanMs = -Infinity; private failMs = -Infinity; private fails = 0; private short = false; owner: PublicKey | null = null;
   /** why records were refused, for health and tests */
   readonly stats = { scans: 0, scanFails: 0, records: 0, refused: 0, waiting: 0 };
@@ -92,13 +92,14 @@ export class Registry {
     return { ok: { ...base, authority: pda, sources: [r.sourceAccount], maxSourceAge: r.maxSourceAge, halted: r.halt === 1 } };
   }
 
+  /** a launcher cfg counts more markets than at the last scan */
+  get grew(): boolean { return [...this.counts].some(([k, n]) => n > (this.scanned.get(k) ?? 0n)); }
   /** is a scan of the records due? */
   scanDue(): boolean {
     if (!this.pins.launcher || !this.pins.launcherCfgs.length) return false; const t = this.now();
     if (t - this.failMs < Math.min(60_000, 2_000 * 2 ** Math.max(0, this.fails - 1))) return false;
     if (t - this.lastScanMs >= SCAN_MS) return true;
-    const more = [...this.counts].some(([k, n]) => n > BigInt(this.scanned.get(k) ?? 0));
-    return more && t - this.lastScanMs >= (this.short ? Math.min(60_000, 3_000 * 2 ** Math.min(5, this.fails)) : 1_000);
+    return (this.grew && t - this.lastScanMs >= 1_000) || (this.short && t - this.lastScanMs >= Math.min(60_000, 3_000 * 2 ** Math.min(5, this.fails)));
   }
   /** `rows` = all records of the launcher (null = the scan failed) */
   scanResult(rows: readonly { pubkey: PublicKey; data: Buffer; owner?: PublicKey }[] | null): void {
@@ -113,7 +114,7 @@ export class Registry {
       if (bad) { this.stats.refused++; this.log(`not served: market ${key}: ${bad}`); }
       this.launches.set(key, { key, market: r.market, cfg: r.adapterCfg, creator: r.creator, launchSlot: r.launchSlot, official: null, oracle: "relay", sinceMs: t, atMs: -Infinity, state: bad ? "refused" : "wait", why: bad ?? "" });
     }
-    this.scanned = n; this.short = [...this.counts].some(([k, c]) => c > BigInt(n.get(k) ?? 0)); this.fails = this.short ? this.fails + 1 : 0;
+    this.scanned = new Map(this.counts); this.short = [...this.counts].some(([k, c]) => c > BigInt(n.get(k) ?? 0)); this.fails = this.short ? this.fails + 1 : 0;
   }
   scanFilters() { return [{ dataSize: MARKET_RECORD_SIZE }]; }
   static readonly VERSION = LAUNCHER_VERSION;

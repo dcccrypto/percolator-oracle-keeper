@@ -73,12 +73,12 @@ export class Keeper {
     const t0 = this.now(); this.stats.rounds++;
     try { await this.step(); this.stats.lastOkMs = this.now(); this.stats.lastError = ""; } catch (e) { this.stats.failed++; this.stats.lastError = errText(e).slice(0, 200); this.o.log(`WARNING round failed: ${this.stats.lastError}`); }
     this.scans(); this.stats.roundMs = this.now() - t0;
-    const [hot, open, idle] = this.o.pace ?? PACE, positions = [...this.served.keys()].some((k) => (this.markets.get(k)?.activeLegs ?? 0n) > 0n), base = this.liquidator.hot || this.prices.behind || this.registry.stats.waiting > 0 && this.stats.lastError === "" && this.fresh() ? hot : positions ? open : idle, fill = this.chain.bucket.fill;
+    const [hot, open, idle] = this.o.pace ?? PACE, positions = [...this.served.keys()].some((k) => (this.markets.get(k)?.activeLegs ?? 0n) > 0n), base = this.liquidator.hot || this.prices.behind || this.stats.lastError === "" && (this.registry.grew || this.fresh()) ? hot : positions ? open : idle, fill = this.chain.bucket.fill;
     // over the budget everything gets slower, never silent: down to a third of the pace
     return Math.max(0, base * (fill >= 0.25 ? 1 : fill >= 0 ? 1.5 : 3) - this.stats.roundMs);
   }
-  /** a launch of the last 2 minutes still waits for its accounts */
-  private fresh(): boolean { const t = this.now(); return [...this.registry.launches.values()].some((l) => l.state === "wait" && !l.official && t - l.sinceMs < 120_000); }
+  /** a launch of the last 2 minutes still waits for its accounts or its first price */
+  private fresh(): boolean { const t = this.now(); return [...this.registry.launches.values()].some((l) => l.state !== "refused" && !l.official && t - l.sinceMs < 120_000 && (l.state === "wait" || this.markets.get(l.key)?.markPrice === 0n)); }
 
   private async step(): Promise<void> {
     const { cfg, log } = this.o, { pins } = cfg; await this.outbox.settle();
@@ -92,6 +92,7 @@ export class Keeper {
     const read = await this.chain.read([...keys.values()]), slots = [...read.values()].filter((a) => a).map((a) => a!.slot); if (!slots.length) throw new Error("the read is empty"); const slot = Math.min(...slots);
     const pay = read.get(this.o.payer.publicKey.toBase58()); if (pay !== undefined) this.lamports = pay?.lamports ?? 0; const unix = clockUnix(read.get(CLOCK.toBase58())); if (unix !== null && unix !== this.unixSeen) { this.unixSeen = unix; this.clockMs = this.now(); }
     this.registry.use(read); const now = new Map(this.registry.pick(this.markets).list.map((s) => [s.key, s])); this.served = now; // a new market is served in the round that sees it
+    const unseen = this.prices.wants([...now.values()]).filter((x) => !read.has(x.toBase58())); if (unseen.length) for (const [k, a] of await this.chain.read(unseen)) read.set(k, a); // its price account is new to us: no reason to wait for the next round
     this.put(read, new Set([...now.keys(), ...others])); const t = this.now(); for (const k of others) this.foreignMs.set(k, t);
     for (const [k, m] of this.markets) if (m.status === STATUS.RESOLVED && m.totalPosPnl === 0n && m.activeLegs === 0n && now.has(k)) { this.registry.drop(k, "resolved, and every gain is paid"); now.delete(k); log(`market ${k} is resolved and empty: not served any more`); }
     for (const [k, a] of read) if (!this.markets.has(k) && this.book.rows.has(k)) this.book.put(k, a); for (const k of cfg.takers) this.book.put(k.toBase58(), read.get(k.toBase58()));
