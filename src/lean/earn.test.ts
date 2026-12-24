@@ -266,20 +266,55 @@ test("earn: a tranche that fails does not stop the other", async () => {
   assert.equal(ch.bal(bad.tickets[0].dest), 0n);
 });
 
-test("earn: claims are held while a stray account is not swept and cashTok is short; another stray is still swept", async () => {
+for (const recorded of [false, true]) test(`earn: claims are held while a stray account is not swept and cashTok is short; ${recorded ? "the settle is recorded: another stray is still swept" : "the settle is not recorded: nothing records it"}`, async () => {
   let now = 1e12; const ch = new Chain();
   const { t, tickets, strays } = settled(ch, [60n, 40n], [90n, 10n]);
+  if (recorded) { ch.patch(t.cfg, O.extActive, 1n); ch.patch(t.cfg, O.extCap, 100n); ch.patch(t.cfg, O.extSharesRem, 100n); ch.patch(t.cfg, O.pvQueued, 0n); }
   ch.refuse.set(strays[0].toBase58(), 17);
   const { k } = keeper(ch, { now: () => now });
   await k.safeTick();
-  assert.equal(ch.bal(t.cashTok), 10n, "the other stray is in");
-  assert.deepEqual(sentOps(ch), ["10"]);
+  assert.equal(ch.bal(t.cashTok), recorded ? 10n : 0n);
+  assert.deepEqual(sentOps(ch), recorded ? ["10"] : []);
+  assert.equal(ch.cfg(t).extActive, recorded ? 1n : 0n);
   assert.ok(ch.sims.every((s) => !ops(s).includes("9")), "no claim is even tried");
-  assert.match(k.health().reasons.join(), /claims held: a stray account with 90 is not swept and cashTok has 10 of 100/);
+  assert.match(k.health().reasons.join(), new RegExp(`claims held: a stray account with 90 is not swept and cashTok has ${recorded ? 10 : 0} of 100`));
   ch.refuse.clear(); now += 60_000; // refused once: looked at again after two ticks
   await k.safeTick();
   assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), [60n, 40n]);
   assert.equal(k.health().code, 0);
+});
+
+const sources = (txs: Transaction[]) => txs.flatMap((t) => t.instructions).filter((i) => i.programId.equals(PROGRAM) && i.data[0] === 10).map((i) => i.keys[2].pubkey.toBase58());
+for (const gift of [1n, 1_000n, 30_000_000n]) test(`earn: the money's sweep gets lost and a gift of ${gift} lies beside it: the gift does not record the settle`, async () => {
+  const ch = new Chain(), { t, tickets, strays } = settled(ch, [60_000_000n, 40_000_000n], [100_000_000n, gift]); let n = 2;
+  const sim = ch.conn.simulateTransaction; ch.conn.simulateTransaction = async (tx: Transaction) => { if (sources([tx]).includes(strays[0].toBase58()) && n-- > 0) throw new Error("429 Too Many Requests"); return sim(tx); };
+  const { k } = keeper(ch, { minValue: undefined, minForAccount: undefined }); await k.safeTick();
+  assert.equal(ch.cfg(t).extActive, 0n); assert.deepEqual(sentOps(ch), []);
+  await k.safeTick(); assert.deepEqual(tickets.map((x) => ch.bal(x.dest)), [60_000_000n, 40_000_000n]);
+});
+
+test("earn: 600 random batches with gifts, haircuts and lost requests: the job never records a settle or claims while the money is out, and nobody gets less", async () => {
+  let s = 12345; const rnd = (n: number) => { s = (s + 0x6d2b79f5) | 0; let x = Math.imul(s ^ (s >>> 15), 1 | s); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) % n; };
+  let lostSome = 0, late = 0;
+  for (let run = 0; run < 600; run++) {
+    let now = 1e12, losses = 0; const ch = new Chain(), full = 100_000_000n, M = rnd(3) ? full : BigInt(20_000_000 + rnd(70_000_000)), direct = rnd(4) === 0, p = rnd(3) * 20;
+    const gifts = Array.from({ length: rnd(4) }, () => BigInt(1 + rnd(rnd(2) ? 1000 : 19_000_000))), pre = rnd(2) ? 0n : BigInt(rnd(5_000_000));
+    const { t, tickets, strays } = settled(ch, [60_000_000n, 40_000_000n], direct ? gifts : [M, ...gifts], direct ? M : pre);
+    const sim = ch.conn.simulateTransaction; ch.conn.simulateTransaction = async (tx: Transaction) => { if (rnd(100) < p) { losses++; throw new Error("fetch failed"); } return sim(tx); };
+    const out = () => ch.bal(t.cashTok) < full && !direct && ch.bal(strays[0]) > ch.bal(t.cashTok), raw = ch.conn.sendRawTransaction;
+    ch.conn.sendRawTransaction = async (b: Buffer) => {
+      const what = `run ${run}: ${ops(Transaction.from(b))}, money ${M}, gifts ${gifts}, cashTok ${pre}`, was = ch.cfg(t).extActive;
+      assert.ok(!/9/.test(ops(Transaction.from(b))) || !out(), what);
+      const r = await raw(b); assert.ok(was !== 0n || ch.cfg(t).extActive === 0n || !out(), what); return r;
+    };
+    const { k } = keeper(ch, { now: () => now, minValue: undefined, minForAccount: undefined });
+    for (let i = 0; i < 25; i++) { await k.safeTick(); now += 30_000; ch.slot += 75; }
+    if (losses) lostSome++;
+    if (M < full) continue; // not final here before its day or week is over (1112)
+    if (tickets.some((x) => ch.get(x.key))) { late++; assert.ok(losses > 0, `run ${run}: not paid without a lost request`); }
+    else assert.ok(tickets.reduce((n, x) => n + ch.bal(x.dest), 0n) >= full, `run ${run}: paid less`);
+  }
+  assert.ok(lostSome > 200 && late <= 12, `${lostSome} with a lost request, ${late} not paid after 25 ticks`);
 });
 
 test("earn: a stray account that cannot be swept does not hold the claims when cashTok already covers what is owed", async () => {
@@ -711,7 +746,7 @@ test("earn: a claim that is refused at the send, after its simulation passed, pu
   const was = { ...txDefaults }; Object.assign(txDefaults, { pollMs: 1, budgetMs: 1 });
   try {
     for (const [owners, per, text, mostTicks, mostRefused] of [[1, 200, "send", 1, 2], [40, 1, "send", 5, 50], [40, 8, "send", 5, 50], [1, 200, "long", 1, 2], [1, 200, "chain", 1, 2], [1, 200, "", 1, 4]] as const) {
-      let now = 1e12, refused = 0, bad = false, landed: unknown = null; const ch = new Chain(), n = owners * per, thief = key(), who = Array.from({ length: owners }, () => key()), total = 900_000n * BigInt(n) + 800_000n;
+      let now = 1e12, refused = 0, bad = false, landed: unknown = null; const seen = new Set<string>(); /* the same signed transaction sent again is one try */ const ch = new Chain(), n = owners * per, thief = key(), who = Array.from({ length: owners }, () => key()), total = 900_000n * BigInt(n) + 800_000n;
       const t = ch.tranche({ extActive: 2n, owed: total, cash: total }); ch.patch(t.cfg, O.grpSeqS, 10_000n);
       const theirs = Array.from({ length: n }, (_, i) => ch.ticket(t, { claim: 900_000n, ticketNo: BigInt(i + 1), owner: who[i % owners] })), honest = ch.ticket(t, { claim: 800_000n, ticketNo: 5_000n });
       const flip = (back: boolean) => { for (const [i, w] of who.entries()) (back ? w : thief).toBuffer().copy(ch.get(theirs[i].dest)!.data, 32); };
@@ -719,8 +754,9 @@ test("earn: a claim that is refused at the send, after its simulation passed, pu
         const tx = Transaction.from(raw); flip(false);
         try {
           const err = (ch as any).dry(() => (ch as any).run(tx.instructions)); bad = !!err;
-          if (err && text === "chain") { refused++; landed = err; return "sig"; } // it lands and fails
-          if (err) { refused++; const [i, e] = err.InstructionError; throw new Error(text ? `${text === "long" ? "429 upstream node 3 of 5 answered: " : ""}failed to send transaction: Transaction simulation failed: Error processing Instruction ${i}: custom program error: 0x${e.Custom.toString(16)}` : "the node says no"); }
+          if (err) { seen.add(raw.toString("base64")); refused = seen.size; }
+          if (err && text === "chain") { landed = err; return "sig"; } // it lands and fails
+          if (err) { const [i, e] = err.InstructionError; throw new Error(text ? `${text === "long" ? "429 upstream node 3 of 5 answered: " : ""}failed to send transaction: Transaction simulation failed: Error processing Instruction ${i}: custom program error: 0x${e.Custom.toString(16)}` : "the node says no"); }
           (ch as any).run(tx.instructions); return "sig";
         } finally { flip(true); }
       };

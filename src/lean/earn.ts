@@ -244,7 +244,10 @@ export class EarnKeeper {
     let recorded = c.extActive !== 0n, away = 0n; // away: the largest stray that did not come in
     const half = Math.floor(this.share.sends / 2), halfSims = Math.floor(this.share.sims / 2), id = cfg.toBase58(), t0 = this.now(), giftsToo = (this.giftsAt.get(id) ?? 0) <= t0;
     for (const s of strays) {
-      if (cash >= owed) break; // the program counts nothing above what is owed
+      if (cash >= owed) break; // everybody gets what they are owed; more than that is shared out only if it is in cashTok already
+      // A Sweep records the settle too, and that starts the time after which a claim closes its ticket whatever is there (see below). So while the batch's money
+      // is out, no other stray comes in, unless it alone brings all that is owed.
+      if (!recorded && away > cash && cash + s.amount < owed) break;
       if (s.amount <= cash) { // a gift: never one the claims wait for, never the sends they need, and not for ever when somebody refills them
         if (s.amount * CRUMB < there || !giftsToo || this.share.sends <= half || this.share.sims <= halfSims) break;
         this.giftsAt.set(id, t0 + GIFTS_EVERY_MS);
