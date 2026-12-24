@@ -67,6 +67,19 @@ export function check(p: Pfl, markets: Markets, slot: bigint): Check {
   c.state = c.risk.length ? "takeover" : c.money < c.mm && c.unpaid > 0n ? "held" : "ok";
   return c;
 }
+/** what of a trader's trouble is on the markets `on`, and on which of them most: only that decides his turn. What he lacks or owes on a market that a stranger made says nothing about ours, and costs its maker
+ *  nothing (he holds both sides). A broke trader is measured by the value of his positions there, because his debt is one number for the whole portfolio; one who is broke elsewhere, by what he owes there */
+export function stake(c: Check, on: (market: string) => boolean): { market: string; amount: bigint } {
+  const legs = c.risk.filter((l) => on(l.market)).map((l) => ({ k: l.market, x: c.state === "broke" ? l.notional : l.short })), all = legs.length ? legs : [...c.losses].filter(([k]) => c.state === "broke" && on(k)).map(([k, x]) => ({ k, x })), top = all.reduce<{ k: string; x: bigint } | null>((a, b) => (!a || b.x > a.x ? b : a), null);
+  return { market: top?.k ?? c.gains.find(on) ?? "", amount: all.reduce((s, l) => s + l.x, 0n) };
+}
+/** Is it the gains on the markets of `ours` that keep him above his maintenance margins, or bring him there? What a refresh leaves him, plus what those markets still owe him, less what others paid him with it */
+export function savedBy(c: Check, markets: Markets, ours: (market: string) => boolean): boolean {
+  if (!c.after) return false; let has = c.money; const unpaid = new Set(c.gains);
+  for (const l of c.after.legs) if (unpaid.has(mkt(l)) && ours(mkt(l))) has += l.posPnl;
+  for (const l of c.p.legs) if (!unpaid.has(mkt(l)) && !ours(mkt(l))) { const g = l.posPnl + unsettledPnl(markets.get(mkt(l))!, l); if (g > 0n) has -= g; }
+  return has >= c.mm;
+}
 export const inTrouble = (c: Check): boolean => c.state === "takeover" || c.state === "broke";
 
 /**
@@ -74,11 +87,11 @@ export const inTrouble = (c: Check): boolean => c.state === "takeover" || c.stat
  * the keeper does anyway; what the market's buffer pays then counts too. `saved` = after these, `v` is no longer in trouble. `refresh` = whom to refresh for it, in this order.
  * `can` = false for a portfolio that cannot be refreshed now.
  */
-export function saviours(v: Check, all: Iterable<Check>, markets: Markets, slot: bigint, can: (key: string) => boolean = () => true, max = 64): { saved: boolean; refresh: string[]; /** markets of the gains */ gains: string[] } {
-  const none = { saved: false, refresh: [], gains: v.gains }; if (!v.gains.length) return none;
-  const goal = new Set(v.gains), pool = [...all].filter((c) => c.p.key !== v.p.key && c.state !== "unknown" && c.loss > 0n && can(c.p.key)), group = new Set<Check>();
+export function saviours(v: Check, all: Iterable<Check>, markets: Markets, slot: bigint, can: (key: string) => boolean = () => true, /** the markets whose gains count */ on: (market: string) => boolean = () => true, max = 64): { saved: boolean; refresh: string[]; /** markets of the gains */ gains: string[] } {
+  const none = { saved: false, refresh: [], gains: v.gains }, owed = v.gains.filter(on); if (!owed.length) return none;
+  const goal = new Set(owed), pool = [...all].filter((c) => c.p.key !== v.p.key && c.state !== "unknown" && c.loss > 0n && can(c.p.key)), group = new Set<Check>();
   for (let n = -1; n !== goal.size;) { n = goal.size; for (const c of pool) if (!group.has(c) && [...c.losses.keys()].some((k) => goal.has(k))) { group.add(c); if (c.state === "broke") for (const g of c.gains) goal.add(g); } }
-  const pays = (c: Check) => v.gains.reduce((s, g) => s + (c.losses.get(g) ?? 0n), 0n);
+  const pays = (c: Check) => owed.reduce((s, g) => s + (c.losses.get(g) ?? 0n), 0n);
   let left = [...group].sort((a, b) => Number(pays(b) > pays(a)) - Number(pays(b) < pays(a)) || (a.p.key < b.p.key ? -1 : 1)).slice(0, max), mk = markets; const refresh: string[] = [], fine = () => { const c = check(v.p, mk, slot); return !inTrouble(c) && c.state !== "unknown" && (v.state !== "held" || c.state === "ok"); };
   while (left.length) {
     const again: Check[] = [];
@@ -103,10 +116,10 @@ export function ahead(v: Check, markets: Markets, gains: Iterable<string>): Mark
  * Whom to refresh in ONE transaction with `v` itself so that its gain is paid. A market pays a gain whole or not at all, and the price moves on before the transaction lands: with it grow the gain and what
  * the losers owe. So the list has to be enough at today's price and two steps further; refreshing the losers first and `v` a round later misses by a hair again and again while a price runs.
  */
-export function rescue(v: Check, all: readonly Check[], markets: Markets, slot: bigint, can: (key: string) => boolean = () => true): { saved: boolean; refresh: string[] } {
-  const now = v.collects ? { saved: true, refresh: [] as string[] } : saviours(v, all, markets, slot, can); if (!now.saved) return now;
-  const gains = v.gains.length ? v.gains : v.p.legs.filter((l) => l.posPnl > 0n || unsettledPnl(markets.get(mkt(l))!, l) > 0n).map(mkt), mk = ahead(v, markets, gains), on = new Set(gains), v2 = check(v.p, mk, slot);
-  if (!v2.gains.length) return now; const all2 = all.filter((c) => c.p.legs.some((l) => on.has(mkt(l)))).map((c) => check(c.p, mk, slot)), then = saviours(v2, all2, mk, slot, can);
+export function rescue(v: Check, all: readonly Check[], markets: Markets, slot: bigint, can: (key: string) => boolean = () => true, on: (market: string) => boolean = () => true): { saved: boolean; refresh: string[] } {
+  const now = v.collects ? { saved: true, refresh: [] as string[] } : saviours(v, all, markets, slot, can, on); if (!now.saved) return now;
+  const gains = v.gains.length ? v.gains : v.p.legs.filter((l) => l.posPnl > 0n || unsettledPnl(markets.get(mkt(l))!, l) > 0n).map(mkt), mk = ahead(v, markets, gains), with_ = new Set(gains), v2 = check(v.p, mk, slot);
+  if (!v2.gains.length) return now; const all2 = all.filter((c) => c.p.legs.some((l) => with_.has(mkt(l)))).map((c) => check(c.p, mk, slot)), then = saviours(v2, all2, mk, slot, can, on);
   return { saved: true, refresh: [...new Set([...then.refresh, ...now.refresh])] };
 }
 

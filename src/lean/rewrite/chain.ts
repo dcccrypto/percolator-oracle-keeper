@@ -56,11 +56,11 @@ export class Chain {
   see(slot: unknown): void { if (typeof slot === "number" && slot > this.slot) this.slot = slot; }
 
   /** 100 accounts per request; an account that does not exist is null */
-  async read(keys: readonly PublicKey[]): Promise<Map<string, Acct | null>> {
+  async read(keys: readonly PublicKey[], /** when given, only a request with one of these ends the read when it fails; of the others the accounts are missing in the answer */ need?: ReadonlySet<string>): Promise<Map<string, Acct | null>> {
     const uniq = [...new Map(keys.map((k) => [k.toBase58(), k])).values()], out = new Map<string, Acct | null>(), parts: PublicKey[][] = [];
     for (let i = 0; i < uniq.length; i += 100) parts.push(uniq.slice(i, i + 100));
     await Promise.all(parts.map(async (part) => {
-      const r = await this.call("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext(part, "confirmed")), slot = r.context.slot; this.see(slot);
+      let r; try { r = await this.call("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext(part, "confirmed")); } catch (e) { if (!need || part.some((k) => need.has(k.toBase58()))) throw e; return; } const slot = r.context.slot; this.see(slot);
       part.forEach((k, i) => { const a = r.value[i]; out.set(k.toBase58(), a ? { data: Buffer.from(a.data), owner: a.owner, lamports: a.lamports, slot } : null); });
     }));
     return out;

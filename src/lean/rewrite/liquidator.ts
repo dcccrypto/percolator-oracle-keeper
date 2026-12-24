@@ -27,9 +27,10 @@ import type { Chain } from "./chain.js";
 import type { Bucket, MarketBudgets } from "./budget.js";
 import { TX_MAX, errText, isOpen, keyOf, mkt, txSize, type Pfl } from "./core.js";
 import type { Outbox, Rec } from "./outbox.js";
-import { check, credit, deadLegs, freeCapital, inTrouble, notionalOf, planTakeover, rescue, youngAt, type Check, type Markets, type RiskLeg, type TakeoverPlan } from "./plan.js";
+import { check, credit, deadLegs, freeCapital, inTrouble, notionalOf, planTakeover, rescue, savedBy, stake, youngAt, type Check, type Markets, type RiskLeg, type TakeoverPlan } from "./plan.js";
 import type { FeedPrice } from "./prices.js";
 import type { Pins, Served } from "./registry.js";
+import { Turns } from "./turns.js";
 
 export interface LiquidatorOptions {
   pins: Pins; chain: Chain; outbox: Outbox; batch: Batcher; budgets: MarketBudgets; payer: PublicKey; /** all takeover portfolios */ takers: PublicKey[]; /** those of them that serve the markets of users */ userTakers: ReadonlySet<string>; /** what the markets of users may cost */ userPurse: Bucket; live: boolean; now: () => number; log: (l: string) => void;
@@ -52,14 +53,14 @@ const REFRESH_MIN = 250_000n, REFRESH_MS = 60_000, REFRESH_MAX = 24, WIPED_MAX =
 /** money of the taker left out of a plan because prices move until it lands: one step further for every refusal of this position */
 const LADDER = [100n, 500n, 1_600n];
 const usd = (x: bigint) => `$${(Number(x) / 1e6).toFixed(2)}`, short = (k: string) => `${k.slice(0, 6)}…`, up = (a: bigint, b: bigint) => (a > b ? -1 : a < b ? 1 : 0);
-const lack = (c: Check): bigint => c.risk.reduce((n, x) => n + x.short, 0n), place = (taker: string, market: string, side: number): string => `${taker}:${market}:${side}`;
+const place = (taker: string, market: string, side: number): string => `${taker}:${market}:${side}`;
 /** one kind of work on one portfolio, for our own markets or for those of users. `owes`: a refresh that somebody else's gain waits for */
 type Kind = "refresh" | "save" | "owes" | "close" | "cleanup"; const KINDS: readonly Kind[] = ["refresh", "save", "owes", "close", "cleanup"];
 const id = (k: string, kind: Kind, own: boolean): string => `${k}:${kind}:${own ? 0 : 1}`, laneKey = (k: string, own: boolean): string => `${k}:${own ? 0 : 1}`;
 /** longest pause after refusals */
 const pauseOf = (kind: Kind, own: boolean): number | undefined => (kind === "save" || kind === "owes" ? 1_500 : kind === "close" ? (own ? 5_000 : 20_000) : own ? 60_000 : undefined);
-/** the trader changed his positions between our read and the transaction: it names a market he left, or misses one. Nothing was wrong with the plan */
-const MOVED = 125;
+/** the trader changed his positions between our read and the transaction: it names a market he left (122), or misses one (125). Nothing was wrong with the plan */
+const MOVED: ReadonlySet<number> = new Set([122, 125]);
 const stamp = (p: Pfl) => `${p.capital}/${p.totalLockedMm}/${p.legs.map((l) => `${l.index}:${l.side}:${l.rawBasis}:${l.entryK}:${l.posPnl}`).join()}`;
 
 /** adds one piece of work on a portfolio */
@@ -74,18 +75,23 @@ export class Liquidator {
   /** portfolio -> since when it is in trouble, and why nothing was done yet */
   readonly risk = new Map<string, { sinceMs: number; why: string; text: string; own: boolean }>();
   readonly alarms = new Map<string, string>(); /** the same about markets of users */ readonly userAlarms = new Map<string, string>();
-  /** by laneKey: when he was last waited for because of a gain on ours, or only on markets of users */ private readonly saving = new Map<string, number>(); private readonly refreshed = new Map<string, number>(); /** by laneKey: takeovers and closings refused since he is in trouble (his turn), and those of them that say the plan asked for too much (LADDER) */ private readonly refused = new Map<string, number>(); private readonly tight = new Map<string, number>();
+  /** by laneKey: when he was last waited for because of a gain on ours, or only on markets of users */ private readonly saving = new Map<string, number>(); private readonly refreshed = new Map<string, number>(); /** by laneKey: whose turn it is */ private readonly turns = new Turns(); /** by laneKey: takeovers refused since he is in trouble that say the plan asked for too much (LADDER) */ private readonly tight = new Map<string, number>();
   /** portfolio -> what was sent for it and shows no effect yet (by `id`), with what it looked like then */ private readonly sent = new Map<string, Map<string, string>>(); private readonly said = new Map<string, number>();
   private readonly manifest: ReadonlySet<string>;
   constructor(private readonly o: LiquidatorOptions) { this.manifest = new Set(o.pins.official.map((x) => x.market.toBase58())); }
 
-  private count(k: string, own: boolean, code: number | null | undefined): void { const x = laneKey(k, own); this.refused.set(x, (this.refused.get(x) ?? 0) + 1); if (code !== MOVED) this.tight.set(x, (this.tight.get(x) ?? 0) + 1); }
+  /** `plan`: did the plan ask for too much? */
+  private count(k: string, own: boolean, plan: boolean): void { const x = laneKey(k, own); this.turns.refused(x, own); if (plan) this.tight.set(x, (this.tight.get(x) ?? 0) + 1); }
   private alarmsOf(taker: string): Map<string, string> { return this.o.userTakers.has(taker) ? this.userAlarms : this.alarms; }
   private once(key: string, line: string, everyMs = 120_000): void { const t = this.o.now(), at = this.said.get(key); if (at !== undefined && t - at < everyMs) return; this.said.set(key, t); this.o.log(line); if (this.said.size > 5_000) this.said.clear(); }
 
   private ours(r: Pick<Round, "served">, p: Pfl): boolean { return p.legs.some((l) => r.served.get(mkt(l))?.official); }
-  /** is this about one of our own markets? What it is in trouble with decides, and what it owes there while it is broke (nobody can book that before it is closed); without trouble, any place there */
-  private own(r: Pick<Round, "served">, c: Check): boolean { return c.risk.length ? c.risk.some((x) => r.served.get(x.market)?.official) || (c.state === "broke" && this.owes(r, c)) : this.ours(r, c.p); }
+  /** is this about one of our own markets? What it is in trouble with decides, and what it owes there while it is broke (nobody can book that before it is closed). Who only needs a gain is ours when gains on
+   *  our markets are enough: a dollar of BTC must not make a stranger's winners our own work. Otherwise any place there */
+  private own(r: Pick<Round, "served" | "markets">, c: Check): boolean {
+    if (c.risk.length) return c.risk.some((x) => r.served.get(x.market)?.official) || (c.state === "broke" && this.owes(r, c));
+    return c.state === "held" || c.collects ? savedBy(c, r.markets, (k) => r.served.get(k)?.official === true) : this.ours(r, c.p);
+  }
   private owes(r: Pick<Round, "served">, c: Check): boolean { return [...c.losses.keys()].some((k) => r.served.get(k)?.official); }
 
   /** the portfolios of the next read, most needed first: ours and those with something on its way or in trouble, then those near trouble, at most `most`; then, up to `room`, whoever was read longest ago.
@@ -93,7 +99,7 @@ export class Liquidator {
   wants(r: Pick<Round, "markets" | "served" | "book" | "users">, room: number, most: number): PublicKey[] {
     const all = r.book.on(new Set(r.served.keys())).sort((a, b) => a.readMs - b.readMs), first = all.filter((x) => this.ours(r, x.p)), rows = r.users ? [...first, ...all.filter((x) => !this.ours(r, x.p))] : first, list = new Set(this.o.takers.map((k) => k.toBase58())), rest: string[] = [];
     for (const x of this.o.outbox.recs) if (x.slot === null || x.err !== null || x.slot > (r.book.rows.get(x.victim)?.slot ?? 0) || x.slot > (r.book.rows.get(x.taker)?.slot ?? 0)) { list.add(x.victim); list.add(x.taker); }
-    const urgent = (k: string) => this.sent.has(k) || this.risk.has(k), bad = rows.filter((x) => urgent(x.p.key)), risky = (x: Row) => Number(this.risk.get(x.p.key)?.own ?? false); bad.sort((a, b) => risky(b) - risky(a) || (risky(a) ? up(a.p.totalMm, b.p.totalMm) : 0)); for (const x of bad) if (list.size < most || this.ours(r, x.p)) list.add(x.p.key);
+    const urgent = (k: string) => this.sent.has(k) || this.risk.has(k), bad = rows.filter((x) => urgent(x.p.key)), risky = (x: Row) => Number(this.risk.get(x.p.key)?.own ?? false); const size = new Map(bad.map((x) => [x.p.key, x.p.legs.reduce((s, l) => (r.served.get(mkt(l))?.official ? s + l.cachedMm : s), 0n)])); bad.sort((a, b) => risky(b) - risky(a) || up(size.get(a.p.key)!, size.get(b.p.key)!)); for (const x of bad) if (list.size < most || this.ours(r, x.p)) list.add(x.p.key);
     for (const x of rows) if (!list.has(x.p.key)) (Book.near(x.p, r.markets) && list.size < (this.ours(r, x.p) ? PFLS : most) ? list.add(x.p.key) : rest.push(x.p.key));
     rest.sort((a, b) => (r.book.rows.get(a)?.readMs ?? 0) - (r.book.rows.get(b)?.readMs ?? 0)); const out = [...list].slice(0, Math.max(most, PFLS)); for (const k of rest) { if (out.length >= room) break; out.push(k); } return out.map(keyOf);
   }
@@ -107,7 +113,7 @@ export class Liquidator {
    *  into one request waits */
   missing(r: Round): PublicKey[] {
     const need = new Set<string>(), old = (k: string) => (r.book.rows.get(k)?.slot ?? 0) < r.slot, rank = (c: Check) => (this.own(r, c) ? 0 : 2) + (inTrouble(c) || c.collects ? 0 : 1);
-    const bad = [...this.checks(r).values()].filter((c) => (inTrouble(c) || c.collects || c.state === "unknown") && old(c.p.key)).filter((c) => (r.users && r.spare) || this.own(r, c)).sort((a, b) => rank(a) - rank(b) || up(lack(a), lack(b)) || up(a.mm, b.mm));
+    const bad = [...this.checks(r).values()].filter((c) => (inTrouble(c) || c.collects || c.state === "unknown") && old(c.p.key)).map((c) => { const o = this.own(r, c); return { c, o, x: stake(c, (k) => !o || r.served.get(k)?.official === true).amount }; }).filter((q) => (r.users && r.spare) || q.o).sort((a, b) => rank(a.c) - rank(b.c) || up(a.x, b.x) || up(a.c.mm, b.c.mm)).map((q) => q.c);
     for (const c of bad) { if (need.size + c.p.legs.length + this.o.takers.length >= 100) break; need.add(c.p.key); for (const l of c.p.legs) need.add(mkt(l)); }
     if (need.size) for (const k of this.o.takers) if (old(k.toBase58())) need.add(k.toBase58());
     return [...need].slice(0, 100).map(keyOf);
@@ -139,7 +145,8 @@ export class Liquidator {
   /** One round on fresh reads: decide everything, send it. */
   async act(r: Round): Promise<void> {
     const { pins } = this.o, t = this.o.now(), slot = BigInt(r.slot) + 1n, all = this.checks(r), { hold, holdUser, takers, shut, coming } = this.pending(r), mine = new Set(this.o.takers.map((k) => k.toBase58())); const flying = this.o.outbox.open(); this.hot = flying.some((x) => !this.o.userTakers.has(x.taker)); this.hotUser = flying.length > 0;
-    for (const x of this.o.outbox.lost.splice(0)) this.count(x.victim, this.manifest.has(x.market), x.code); // refused on chain: the price moved under the plan, so the next one leaves more out
+    for (const x of this.o.outbox.recs) if (x.slot !== null && x.err === null) this.turns.done(laneKey(x.victim, this.manifest.has(x.market))); // one that landed ends the row of refusals
+    for (const x of this.o.outbox.lost.splice(0)) this.count(x.victim, this.manifest.has(x.market), !(x.code !== null && MOVED.has(x.code))); // refused on chain: the price moved under the plan, so the next one leaves more out
     if (r.slot < this.o.outbox.dropped) return; // a node far behind: a takeover of ours would be missing in it
     // what was sent and now shows its effect
     for (const [k, of] of this.sent) { const row = r.book.rows.get(k), now = row && stamp(row.p); for (const [x, was] of of) if (now !== was) { of.delete(x); this.o.batch.landed(x); } else if (this.o.batch.ready(x, r.slot)) of.delete(x); if (!of.size) this.sent.delete(k); }
@@ -153,11 +160,9 @@ export class Liquidator {
     const item: Add = (list, c, kind, own, ixs, text) => { const maxPauseMs = pauseOf(kind, own); busy.add(c.p.key); list.push({ key: id(c.p.key, kind, own), who: c.p.key, ixs, group: kind === "owes" ? "save" : kind, own, text, must: kind === "save" || kind === "owes" || kind === "close", ...(own && kind === "close" ? { again: MOVED } : {}), ...(maxPauseMs === undefined ? {} : { maxPauseMs }) }); };
     const names = (k: string) => r.served.get(k)?.name ?? short(k), pays = (ms: Iterable<string>) => { for (const k of ms) { const v = r.served.get(k); if (v && (v.official || this.o.budgets.try(k))) return true; } return false; };
 
-    // ---- those in trouble: those on our own markets first, then broke ones, then by what is missing. A position that was refused before goes behind the others
-    const tries = (c: Check) => this.refused.get(laneKey(c.p.key, own(c))) ?? 0, bad = [...all.values()].filter((c) => inTrouble(c) || c.state === "held" || c.collects);
-    bad.sort((a, b) => Number(own(b)) - Number(own(a)) || tries(a) - tries(b) || Number(b.state === "broke") - Number(a.state === "broke") || up(lack(a), lack(b)));
-    const turn = new Map<string, number>(); // the first of every market, then the second: no market's crowd keeps the others out
-    const order = bad.map((c) => { const k = c.risk.find((x) => official(x.market))?.market ?? c.risk[0]?.market ?? c.gains[0] ?? "", n = turn.get(k) ?? 0; turn.set(k, n + 1); return { c, n }; }).sort((a, b) => Number(own(b.c)) - Number(own(a.c)) || a.n - b.n).map((x) => x.c);
+    // ---- those in trouble, in the order of turns.ts
+    this.turns.next(true); if (r.users) this.turns.next(false);
+    const bad = [...all.values()].filter((c) => inTrouble(c) || c.state === "held" || c.collects), order = this.turns.order(bad.map((c) => { const o = own(c), q = stake(c, (k) => !o || official(k)); return { c, key: laneKey(c.p.key, o), own: o, broke: c.state === "broke", lack: q.amount, market: q.market }; })).map((x) => x.c);
     const closes = [0, 0];
     const guard = (k: string, f: () => void) => { try { f(); } catch (e) { why.set(k, `left out: ${errText(e).slice(0, 120)}`); this.once(`error:${k}`, `WARNING ${k}: ${errText(e).slice(0, 200)}`); } }; // one portfolio that cannot be worked out never costs the others their round
     for (const c of order) guard(c.p.key, () => {
@@ -167,7 +172,7 @@ export class Liquidator {
       // ---- losers first: they and he in one transaction, because the market pays his gain whole or not at all, at the price of that moment
       const gain = laneKey(k, c.gains.some(official)), from = this.saving.get(gain), waited = from === undefined ? 0 : Math.abs(r.slot - from), again = from === undefined || (waited >= SAVE_AGAIN_SLOTS && (lane === 1 || !inTrouble(c) || c.gains.some(official))); // for a gain in a user's market a trader in trouble on ours waits once
       if (this.o.batch.ready(id(k, "save", !lane), r.slot) && (c.collects || (c.gains.length && (again || waited < SAVE_SLOTS || c.state === "held")))) {
-        const x = rescue(c, [...all.values()], r.markets, slot, (o) => can(o, "owes", !lane) && !busy.has(o));
+        const x = rescue(c, [...all.values()], r.markets, slot, (o) => can(o, "owes", !lane) && !busy.has(o), lane || inTrouble(c) ? undefined : official); // (for one in trouble on ours any gain that saves him will do)
         if (x.saved) {
           if (again) this.saving.set(gain, r.slot); const last = [refresh(c.p)], first: Check[] = []; let n = 0;
           for (const o of x.refresh) { const q = all.get(o)!, ix = refresh(q.p); if (first.length || txSize([ix, ...last], this.o.payer) > TX_MAX) first.push(q); else last.unshift(ix); busy.add(o); this.refreshed.set(laneKey(o, !lane), t); n++; }
@@ -190,7 +195,7 @@ export class Liquidator {
     for (const k of this.saving.keys()) if (Math.abs(r.slot - this.saving.get(k)!) >= SAVE_AGAIN_SLOTS && !this.risk.get(k.slice(0, -2))?.own) this.saving.delete(k);
     // ---- since when each is in trouble, and why it still is
     for (const c of bad) if (inTrouble(c)) { const k = c.p.key, w = why.get(k) ?? "queued"; if (!this.risk.has(k) || this.risk.get(k)!.why !== w) this.once(`${k}:${w.replace(/\d+/g, "#")}`, `AT RISK ${k} (${c.state}, has ${usd(c.money)}, needs ${usd(c.mm)}, owes ${usd(c.loss)}): ${w}`); this.risk.set(k, { own: own(c), sinceMs: since(c), why: w, text: `${short(k)} on ${[...new Set(c.risk.map((l) => names(l.market)))].join("/") || "?"}` }); }
-    for (const k of this.risk.keys()) { const c = all.get(k); if (!c || !inTrouble(c)) { this.risk.delete(k); for (const o of [true, false]) { this.refused.delete(laneKey(k, o)); this.tight.delete(laneKey(k, o)); } } }
+    for (const k of this.risk.keys()) { const c = all.get(k); if (!c || !inTrouble(c)) { this.risk.delete(k); for (const o of [true, false]) { this.turns.done(laneKey(k, o)); this.tight.delete(laneKey(k, o)); } } }
     for (const c of all.values()) if (c.state === "unknown") { s.unknown++; this.once(`unknown:${c.p.key}`, `WARNING ${c.p.key} cannot be judged: ${c.why}`, 600_000); }
 
     // ---- the rest, only as far as the budget goes
@@ -213,7 +218,7 @@ export class Liquidator {
     const purse = this.o.userPurse, theirs = (most: number) => Math.min(most, Math.max(0, Math.floor(purse.level)));
     const go = async (list: Item[], most: number, of?: Bucket) => { if (!list.length || most <= 0) return; const had = new Map(list.map((i) => [i.key, this.o.batch.refusals(i.key)])); await this.o.batch.send(list, r.slot, most, of);
       for (const i of list) if (this.o.batch.sentAt(i.key) !== null) { const row = i.who === undefined ? undefined : r.book.rows.get(i.who); if (row) { const of = this.sent.get(i.who!) ?? new Map<string, string>(); of.set(i.key, stamp(row.p)); this.sent.set(i.who!, of); } if (i.group === "close") s.liquidations++; }
-        else if (i.group !== "save" && this.o.batch.refusals(i.key) > had.get(i.key)!) { /* refused by the program; what was only not sent keeps its turn. A refused refresh says nothing about a takeover */ if (i.group === "close") this.count(i.who!, i.own === true, MOVED); r.book.again(i.own === true); } };
+        else if (i.group !== "save" && this.o.batch.refusals(i.key) > had.get(i.key)!) { /* refused by the program; what was only not sent keeps its turn. A refused refresh says nothing about a takeover */ if (i.group === "close") this.count(i.who!, i.own === true, false); r.book.again(i.own === true); } };
     // ours are handed over first; what users' markets need is never in one transaction with them, and never uses up their number
     const ours = (l: Item[]) => l.filter((i) => i.own), others = (l: Item[]) => l.filter((i) => !i.own); await Promise.all([go(ours(urgent), 12), this.launch(takes), go(others(urgent), theirs(USER_TX[0]), purse)]); await Promise.all([go(ours(normal), 6), go(others(normal), theirs(USER_TX[1]), purse)]);
   }
@@ -279,7 +284,7 @@ export class Liquidator {
   private async launch(takes: readonly Take[]): Promise<void> {
     await Promise.all(takes.map(async (x) => {
       const k = x.c.p.key, v = await this.o.chain.simulate(x.ixs);
-      if (!v.ok && v.refused) { this.count(k, x.v.official, v.code); this.once(`refused:${k}`, `REFUSED takeover ${x.text}: ${v.code ?? ""} ${v.why} | ${v.logs.slice(-3).join(" | ").slice(0, 300)}`, 60_000); return; }
+      if (!v.ok && v.refused) { this.count(k, x.v.official, !(v.code != null && MOVED.has(v.code))); this.once(`refused:${k}`, `REFUSED takeover ${x.text}: ${v.code ?? ""} ${v.why} | ${v.logs.slice(-3).join(" | ").slice(0, 300)}`, 60_000); return; }
       if (!this.o.live) { this.o.log(`DRY would take over ${x.text}`); return; }
       // without an answer it is sent all the same: the program judges it, and a trader below his margin must not wait for a node
       try { if (await this.o.outbox.send(x.ixs, { plan: x.text, victim: k, taker: x.taker.key, market: x.r.market, side: x.r.leg.side, units: x.plan.units, fee: x.plan.fee, newLeg: x.newLeg, ...(x.v.official ? {} : { most: x.plan.ask }) })) this.stats.takeovers++; } catch (e) { this.o.log(`NOT SENT takeover ${x.text}: ${errText(e).slice(0, 160)}`); } // no blockhash: planned again in the next round, and the rest of this one goes on

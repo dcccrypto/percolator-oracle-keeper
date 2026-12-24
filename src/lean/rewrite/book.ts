@@ -18,7 +18,7 @@ const NEAR_PCT = 130n;
 
 export class Book {
   readonly rows = new Map<string, Row>();
-  private lastMs = -Infinity; private failMs = -Infinity; badSinceMs: number | null = null; private shape = new Map<string, string>(); private changed = false; private changedUser = false; private soon = false;
+  private lastMs = -Infinity; /** the last one that was not only made for users' markets */ private ownMs = -Infinity; private failMs = -Infinity; badSinceMs: number | null = null; private shape = new Map<string, string>(); private changed = false; private changedUser = false; private soon = false;
   constructor(private readonly o: { percolator: PublicKey; dex: PublicKey; now: () => number }) {}
 
   put(key: string, a: Acct | null | undefined): Row | null {
@@ -35,10 +35,10 @@ export class Book {
   again(own = true): void { if (own) this.soon = true; else this.changedUser = true; }
   /** is the scan that is due now only made because of what happened on markets of users? Then it is not paid from the requests of ours */
   get forUsers(): boolean { return this.changedUser && !this.changed && !this.soon && this.o.now() - this.lastMs < SCAN_MS; }
-  scanDue(): boolean { const t = this.o.now(); return t - this.failMs >= FAIL_MS && (t - this.lastMs >= SCAN_MS || ((this.changed || this.soon) && t - this.lastMs >= SCAN_SOON_MS) || (this.changedUser && t - this.lastMs >= SCAN_USER_MS)); }
+  scanDue(): boolean { const t = this.o.now(); return t - this.failMs >= FAIL_MS && (t - this.lastMs >= SCAN_MS || ((this.changed || this.soon) && t - this.ownMs >= SCAN_SOON_MS) || (this.changedUser && t - this.lastMs >= SCAN_USER_MS)); }
   /** a position was opened that nobody watches yet: this scan is made whatever the request budget says (a trader we do not know is a trader nobody protects) */
   get overdue(): boolean { const t = this.o.now() - this.lastMs; return t >= 120_000 || ((this.changed || this.soon) && t >= 15_000); }
-  scanStart(): void { this.changed = this.changedUser = false; this.soon = false; this.lastMs = this.o.now(); }
+  scanStart(): void { if (!this.forUsers) this.ownMs = this.o.now(); this.changed = this.changedUser = false; this.soon = false; this.lastMs = this.o.now(); }
   scanResult(rows: readonly { key: string; a: Acct }[] | null, bank: number): void {
     const t = this.o.now(); if (!rows) { this.failMs = t; this.badSinceMs ??= t; this.changed = true; return; }
     this.badSinceMs = null; const found = new Set(rows.map((r) => r.key)); for (const r of rows) this.put(r.key, r.a);
