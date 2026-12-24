@@ -46,8 +46,13 @@ export interface FastConfig {
   cuPriceMicro: number;
   /** wait only for "processed" between tx A and tx B (faster, needs a gateway/RPC that answers processed locally) */
   hopProcessed: boolean;
+  /**
+   * send A, B and the updates back to back without waiting for each other, with falling priority fees (A > B > U) so the leader orders them the same way.
+   * If one fails (B ran before A), the round is repeated once step by step. Costs a few lamports of priority fee.
+   */
+  pipeline: boolean;
 }
-export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 1_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 20_000, cuPriceMicro: 0, hopProcessed: false };
+export const DEFAULT_FAST: FastConfig = { moveBps: 3, maxGapMs: 5_000, minGapMs: 1_000, watchMs: 500, slots: 3, keepSigs: 13, pollMs: 200, rebroadcastMs: 1_500, confirmTimeoutMs: 20_000, resyncMs: 60_000, blockhashMs: 20_000, cuPriceMicro: 0, hopProcessed: false, pipeline: false };
 
 export const MAX_TX = 1232;
 /** headroom for the signature of a second signer we never use and for rounding */
@@ -77,8 +82,9 @@ export function dueFeeds(names: string[], hermes: Record<string, HermesView | un
 // ---------------------------------------------------------------- pure: packing
 export function txSize(ixs: TransactionInstruction[], payer: PublicKey): number {
   const t = new Transaction({ feePayer: payer, recentBlockhash: "11111111111111111111111111111111" }).add(...ixs);
-  const msg = t.compileMessage(); // not serialize(): it throws past 1232 bytes and the packer must see the size
-  return msg.serialize().length + 1 + 64 * msg.header.numRequiredSignatures;
+  const msg = t.compileMessage();
+  // Message.serialize() writes into a 1232-byte buffer and throws past it: for the packer that simply means "too big"
+  try { return msg.serialize().length + 1 + 64 * msg.header.numRequiredSignatures; } catch (e) { if (e instanceof RangeError) return Infinity; throw e; }
 }
 
 export interface RoundInputs {
@@ -88,7 +94,9 @@ export interface RoundInputs {
   /** what the slot's scratch account is now */
   scratch: PythScratchState;
   /** units per transaction */
-  units: number; cuPriceMicro?: number;
+  units: number;
+  /** micro-lamports per compute unit of transaction number i (0 = none) */
+  cuPrice?: (i: number) => number;
 }
 export interface PackedRound { txs: TransactionInstruction[][]; encodedVaa: PublicKey; kinds: ("A" | "B" | "U")[] }
 
@@ -101,7 +109,8 @@ export async function packRound(a: RoundInputs, maxBytes = MAX_TX - TX_MARGIN): 
 }
 export function packRoundWith(a: RoundInputs, encodedVaa: PublicKey, maxBytes = MAX_TX - TX_MARGIN): PackedRound {
   const vaa = a.update.vaa, space = 46 + vaa.length, auth = { writeAuthority: a.payer, encodedVaa };
-  const pre: TransactionInstruction[] = [ComputeBudgetProgram.setComputeUnitLimit({ units: a.units }), ...(a.cuPriceMicro ? [ComputeBudgetProgram.setComputeUnitPrice({ microLamports: a.cuPriceMicro })] : [])];
+  const mkPre = (i: number): TransactionInstruction[] => [ComputeBudgetProgram.setComputeUnitLimit({ units: a.units }), ...((a.cuPrice?.(i) ?? 0) > 0 ? [ComputeBudgetProgram.setComputeUnitPrice({ microLamports: a.cuPrice!(i) })] : [])];
+  let pre = mkPre(0);
   const head: TransactionInstruction[] = [];
   const st = a.scratch;
   if (st.kind === "foreign") throw new Error(`fast pusher: REFUSING to use scratch ${encodedVaa.toBase58()}: owned by ${st.owner.toBase58()} (${st.dataLen} bytes)`);
@@ -117,7 +126,7 @@ export function packRoundWith(a: RoundInputs, encodedVaa: PublicKey, maxBytes = 
   const txs: TransactionInstruction[][] = [], kinds: ("A" | "B" | "U")[] = [];
   let cur: TransactionInstruction[] = [...pre], curKind: "A" | "B" | "U" = "A", wrote = false;
   const fits = (list: TransactionInstruction[]) => txSize(list, a.payer) <= maxBytes;
-  const flush = () => { txs.push(cur); kinds.push(curKind); cur = [...pre]; curKind = curKind === "A" ? "B" : "U"; };
+  const flush = () => { txs.push(cur); kinds.push(curKind); pre = mkPre(txs.length); cur = [...pre]; curKind = curKind === "A" ? "B" : "U"; };
   for (const ix of head) { if (cur.length > pre.length && !fits([...cur, ix])) flush(); cur.push(ix); if (!fits(cur)) throw new Error("fast pusher: the account setup does not fit one transaction"); }
   // the VAA: as many bytes as the current transaction still has room for
   let at = 0;
@@ -156,7 +165,7 @@ export interface FastOpts {
 export interface TxMetric { kind: "A" | "B" | "U"; sentMs: number; confirmedMs: number }
 export interface RoundMetrics {
   slot: number; feeds: { name: string; reason: string; bps: number; hermesPublish: number; price: string }[];
-  seenMs: number; decidedMs: number; doneMs: number; txs: TxMetric[]; rpcCalls: Record<string, number>; ok: boolean; error?: string; sigs: number; vaaBytes: number;
+  seenMs: number; decidedMs: number; doneMs: number; txs: TxMetric[]; rpcCalls: Record<string, number>; ok: boolean; error?: string; sigs: number; vaaBytes: number; piped?: boolean; retried?: string;
 }
 
 type SlotState = { kind: "empty" } | { kind: "open" } | { kind: "unknown" };
@@ -173,7 +182,7 @@ export class FastPusher {
   private calls: Record<string, number> = {};
   stopped = false;
   readonly inflight = new Set<Promise<unknown>>();
-  readonly counts = { rounds: 0, fails: 0, txs: 0 };
+  readonly counts = { rounds: 0, fails: 0, txs: 0, pipeRetries: 0 };
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
 
@@ -210,31 +219,37 @@ export class FastPusher {
     return this.bh;
   }
 
-  /** sign once, send, re-send the SAME bytes while unconfirmed, return when confirmed (or processed, for a hop) */
-  private async sendTx(ixs: TransactionInstruction[], level: "processed" | "confirmed"): Promise<{ sentMs: number; doneMs: number; sig: string }> {
+  /** sign once and send (no waiting) */
+  private async signSend(ixs: TransactionInstruction[]): Promise<{ sig: string; raw: Buffer; sentMs: number }> {
     const { payer } = this.o;
     const bh = await this.blockhash();
     const tx = new Transaction({ feePayer: payer.publicKey, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight }).add(...ixs);
     tx.sign(payer);
     const raw = tx.serialize();
     const sentMs = this.now();
-    if (this.o.dry) { this.log(`DRY would send a ${ixs.length}-instruction transaction (${raw.length} bytes)`); return { sentMs, doneMs: sentMs, sig: "dry-run" }; }
+    if (this.o.dry) { this.log(`DRY would send a ${ixs.length}-instruction transaction (${raw.length} bytes)`); return { sig: "dry-run", raw, sentMs }; }
     // skipPreflight: the node that preflights tx N+1 can still be behind tx N
     const sig = await this.rpc("sendTransaction", () => this.o.rpc.sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 }));
     this.counts.txs++;
+    return { sig, raw, sentMs };
+  }
+  /** wait for `sig`, re-sending the SAME bytes while unconfirmed; returns when confirmed (or processed, for a hop) */
+  private async confirm(s: { sig: string; raw: Buffer; sentMs: number }, level: "processed" | "confirmed"): Promise<{ sentMs: number; doneMs: number; sig: string }> {
+    if (this.o.dry) return { sentMs: s.sentMs, doneMs: s.sentMs, sig: s.sig };
     let lastSend = this.now();
-    const deadline = sentMs + this.cfg.confirmTimeoutMs;
+    const deadline = s.sentMs + this.cfg.confirmTimeoutMs;
     for (;;) {
       await this.sleep(this.cfg.pollMs);
-      const st = (await this.rpc("getSignatureStatuses", () => this.o.rpc.getSignatureStatuses([sig]))).value[0];
-      if (st?.err) throw new Error(`transaction ${sig.slice(0, 12)}… failed: ${JSON.stringify(st.err)}`);
+      const st = (await this.rpc("getSignatureStatuses", () => this.o.rpc.getSignatureStatuses([s.sig]))).value[0];
+      if (st?.err) throw new Error(`transaction ${s.sig.slice(0, 12)}… failed: ${JSON.stringify(st.err)}`);
       const cs = st?.confirmationStatus;
-      if (cs === "confirmed" || cs === "finalized" || (level === "processed" && cs === "processed")) return { sentMs, doneMs: this.now(), sig };
+      if (cs === "confirmed" || cs === "finalized" || (level === "processed" && cs === "processed")) return { sentMs: s.sentMs, doneMs: this.now(), sig: s.sig };
       const t = this.now();
-      if (t > deadline) { this.bh = null; throw new Error(`transaction ${sig.slice(0, 12)}… not confirmed in ${this.cfg.confirmTimeoutMs} ms`); }
-      if (t - lastSend >= this.cfg.rebroadcastMs) { lastSend = t; try { await this.rpc("sendTransaction", () => this.o.rpc.sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 })); } catch { /* the first send may already have landed */ } }
+      if (t > deadline) { this.bh = null; throw new Error(`transaction ${s.sig.slice(0, 12)}… not confirmed in ${this.cfg.confirmTimeoutMs} ms`); }
+      if (t - lastSend >= this.cfg.rebroadcastMs) { lastSend = t; try { await this.rpc("sendTransaction", () => this.o.rpc.sendRawTransaction(s.raw, { skipPreflight: true, maxRetries: 0 })); } catch { /* the first send may already have landed */ } }
     }
   }
+  private async sendTx(ixs: TransactionInstruction[], level: "processed" | "confirmed") { return this.confirm(await this.signSend(ixs), level); }
 
   private async scratchState(seed: string): Promise<PythScratchState> {
     const addr = await encodedVaaAddress(this.o.payer.publicKey, seed);
@@ -258,27 +273,44 @@ export class FastPusher {
       m.sigs = update.numSignatures; m.vaaBytes = update.vaa.length;
       m.feeds = picked.map((p) => ({ name: p.name, reason: p.d.reason, bps: Math.round(p.d.bps * 100) / 100, hermesPublish: Number(p.u.publishTime), price: p.u.price.toString() }));
       const seed = `pyth-vaa-${slot}`;
-      const ss = this.slotState[slot]!;
-      let scratch: PythScratchState;
-      if (ss.kind === "unknown") scratch = await this.scratchState(seed);
-      else scratch = ss.kind === "open" ? { kind: "stranded" } : { kind: "empty" };
-      const space = 46 + update.vaa.length;
-      let rent = this.rent.get(space);
-      if (rent === undefined) { rent = await this.rpc("getMinimumBalanceForRentExemption", () => this.o.rpc.getMinimumBalanceForRentExemption(space)); this.rent.set(space, rent); }
-      const units = Math.min(1_400_000, PYTH_POST_CU.base + PYTH_POST_CU.verifyPerSignature * update.numSignatures + PYTH_POST_CU.updatePriceFeed * picked.length + 40_000);
-      const seedAddr = await encodedVaaAddress(this.o.payer.publicKey, seed);
-      const plan = packRoundWith({ payer: this.o.payer.publicKey, seed, update, feeds: picked.map((p) => p.u), shardId: this.shard, rentLamports: rent, scratch, units, ...(this.cfg.cuPriceMicro ? { cuPriceMicro: this.cfg.cuPriceMicro } : {}) }, seedAddr);
-      this.slotState[slot] = { kind: "unknown" }; // until the round has finished cleanly
-      // critical path: tx 0 (A), tx 1 (B); the rest are independent updates that only read the verified scratch
-      const hop = this.cfg.hopProcessed ? "processed" : "confirmed";
-      const a = await this.sendTx(plan.txs[0]!, plan.txs.length > 1 ? hop : "confirmed");
-      m.txs.push({ kind: plan.kinds[0]!, sentMs: a.sentMs, confirmedMs: a.doneMs });
-      if (plan.txs.length > 1) {
-        const b = await this.sendTx(plan.txs[1]!, plan.txs.length > 2 ? hop : "confirmed");
-        m.txs.push({ kind: plan.kinds[1]!, sentMs: b.sentMs, confirmedMs: b.doneMs });
-        const rest = await Promise.all(plan.txs.slice(2).map(async (t, i) => { const r = await this.sendTx(t, "confirmed"); return { kind: plan.kinds[i + 2]!, sentMs: r.sentMs, confirmedMs: r.doneMs }; }));
-        m.txs.push(...rest);
-      }
+      const attempt = async (piped: boolean): Promise<void> => {
+        const ss = this.slotState[slot]!;
+        let scratch: PythScratchState;
+        if (ss.kind === "unknown") scratch = await this.scratchState(seed);
+        else scratch = ss.kind === "open" ? { kind: "stranded" } : { kind: "empty" };
+        const space = 46 + update.vaa.length;
+        let rent = this.rent.get(space);
+        if (rent === undefined) { rent = await this.rpc("getMinimumBalanceForRentExemption", () => this.o.rpc.getMinimumBalanceForRentExemption(space)); this.rent.set(space, rent); }
+        const units = Math.min(1_400_000, PYTH_POST_CU.base + PYTH_POST_CU.verifyPerSignature * update.numSignatures + PYTH_POST_CU.updatePriceFeed * picked.length + 40_000);
+        const seedAddr = await encodedVaaAddress(this.o.payer.publicKey, seed);
+        // pipelined: A > B > updates in priority, so the leader runs them in that order; otherwise the configured flat price
+        const cuPrice = piped ? (i: number) => Math.max(1, 3 - i) * 100 : () => this.cfg.cuPriceMicro;
+        const plan = packRoundWith({ payer: this.o.payer.publicKey, seed, update, feeds: picked.map((p) => p.u), shardId: this.shard, rentLamports: rent, scratch, units, cuPrice }, seedAddr);
+        this.slotState[slot] = { kind: "unknown" }; // until the round has finished cleanly
+        m.txs = []; m.piped = piped;
+        if (piped && plan.txs.length > 1) {
+          // everything goes out now, in order; then wait for all
+          const sent: { sig: string; raw: Buffer; sentMs: number }[] = [];
+          for (const t of plan.txs) sent.push(await this.signSend(t));
+          const done = await Promise.all(sent.map((x) => this.confirm(x, "confirmed")));
+          done.forEach((d, i) => m.txs.push({ kind: plan.kinds[i]!, sentMs: d.sentMs, confirmedMs: d.doneMs }));
+          return;
+        }
+        // critical path: tx 0 (A), tx 1 (B); the rest are independent updates that only read the verified scratch
+        const hop = this.cfg.hopProcessed ? "processed" : "confirmed";
+        const a = await this.sendTx(plan.txs[0]!, plan.txs.length > 1 ? hop : "confirmed");
+        m.txs.push({ kind: plan.kinds[0]!, sentMs: a.sentMs, confirmedMs: a.doneMs });
+        if (plan.txs.length > 1) {
+          const b = await this.sendTx(plan.txs[1]!, plan.txs.length > 2 ? hop : "confirmed");
+          m.txs.push({ kind: plan.kinds[1]!, sentMs: b.sentMs, confirmedMs: b.doneMs });
+          const rest = await Promise.all(plan.txs.slice(2).map(async (t, i) => { const r = await this.sendTx(t, "confirmed"); return { kind: plan.kinds[i + 2]!, sentMs: r.sentMs, confirmedMs: r.doneMs }; }));
+          m.txs.push(...rest);
+        }
+      };
+      if (this.cfg.pipeline) {
+        try { await attempt(true); }
+        catch (e) { m.retried = maskPythSecrets(String((e as Error)?.message ?? e)).slice(0, 120); this.counts.pipeRetries++; this.log(`pipelined round on slot ${slot} failed (${m.retried}); repeating it step by step`); this.bh = null; await attempt(false); }
+      } else await attempt(false);
       this.slotState[slot] = { kind: "open" };
       for (const p of picked) { const s = this.state[p.name]!; if (p.u.publishTime > s.lastPublish) { s.lastPublish = p.u.publishTime; s.lastPrice = p.u.price; } s.lastPostMs = this.now(); }
       m.ok = true; this.counts.rounds++;
