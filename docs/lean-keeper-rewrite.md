@@ -28,6 +28,16 @@ A liquidation whose debt is not covered by the market's buffer makes the program
 - Every market is a stranger's. Errors are kept per market; a failing crank gets its own transaction and longer pauses; an empty market has a budget of 12 transactions a minute; at most 200 markets are served. On a user's market we hold at most $1,000 (setting), all portfolios together, and never buy at a mark that is further from the feed than the fee pays, or where the relay accepts too little (feed age under 30 s, confidence under 50 bps).
 - One request budget for the whole keeper. Prices of markets with positions, takeovers and liquidations never wait for it; everything else does, but nothing for ever.
 
+## Who comes first
+
+Urgent work is sorted by one number, `atStake` (`plan.ts`): what the buffers of our markets would pay for this trader if the price went another 10 % against him. It is his loss that is not booked yet and 10 % of the value of his positions there, less the lock of each of these positions, less his free money. Nothing else has a part in the order: not how often he was refused, not how many others there are, not what he does in other markets.
+
+- In one round: 6 takeovers, 6 closings and 6 refreshes that pay somebody a gain he needs; for users' markets 3, 3 and 2. After a round of more than 5 s only 2 of each, so that the next read comes sooner.
+- A refusal gives the place to the next in the queue, up to 12 traders in all (6 for users' markets).
+- A refused takeover is read, planned and asked once more in the same round, before anybody smaller gets the portfolio of its plan. Refused twice, the others go on, and in the next round he is where he was. Urgent work of ours has no pause.
+- A takeover that failed on chain is planned again in the next round. One that was never seen landing holds its victim until its blockhash is dead.
+- The first request of a round has everything that our markets need and is asked twice when it fails or takes longer than 1.5 s. Any other request may fail or come late: the round goes on, and what comes late is used in the next one.
+
 ## Two classes of markets
 
 Anybody can launch a market, stop its price, or leave dust positions in it. None of that may change what the keeper does in BTC, SOL and ETH (the markets of the manifest). The program refuses a takeover while ANY position of the TAKING portfolio is in an active market with an old price, and a portfolio has 8 places. So:
@@ -37,9 +47,10 @@ Anybody can launch a market, stop its price, or leave dust positions in it. None
 - Dust fills the 8 places of user portfolios only. Then no further user market gets takeovers until a place is free. A position goes to a portfolio that has that market on that side already, if there is one.
 - An official portfolio that still holds a user position (from before) is used last, and the health file names it (`holds a position in a user's market`).
 - A trader who is broke on one of ours is closed even if a user market of his is paused or has an old price (then that market is wound down).
-- What users' markets may use: half of the requests and transactions, 6 takeovers of our markets go before 3 of theirs, their transactions are sent separately, and below `LEAN_PAYER_CRIT_SOL` nothing is sent for them. Trouble in them is a warning (code 1), never code 2.
-- What the keeper remembers about a trader (what is on its way, the pause after a refusal, how often he was refused, since when he is in trouble) is kept apart for each class and each kind of work. A refresh that fails because of a user's market pauses only such refreshes; a takeover of his on a user's market does not hold back one on BTC; a takeover never waits for a refresh. Work for a user's market is paid from their share also when the trader holds BTC too.
-- If a trader changed his list of markets after our read, the program refuses (125). For our own markets that is no reason to pause: he is tried again in the next round. He cannot do it for long: below the initial margin the program lets him open nothing.
+- What users' markets may use: transactions from a purse of their own (it fills with half of `LEAN_RPC_PER_MIN` a minute), and requests of their own only while the budget is at least half full, or in one round of four. That is no cap on requests: what is read for them is not counted against ours. Their transactions are sent separately and beside the rounds, so no round waits for them. Below `LEAN_PAYER_CRIT_SOL` nothing is sent for them. Trouble in them is a warning (code 1), never code 2.
+- Whose work is it? A takeover: the market's. A closing or a refresh is ours when at least $1 of the loss is on one of our markets, or the trader has nothing elsewhere. A refresh that pays a gain is ours when it is a gain of $1 or more on one of ours that keeps him above his margin. A little BTC in a stranger's portfolio makes nothing ours.
+- What the keeper remembers about a trader (what is on its way, the pause after a refusal, since when he is in trouble) is kept apart for each class and each kind of work. A refresh that fails because of a user's market pauses only such refreshes; a takeover of his on a user's market does not hold back one on BTC; a takeover never waits for a refresh.
+- If a trader changed his list of markets after our read, the program refuses (125 for one more, 122 for one less). That costs him one question.
 - The limit of $1,000 counts what we hold, what was sent and is not seen yet, and what this round sends, each at the most it can bring. The amount asked for is never open-ended.
 
 What remains possible: a stranger can stop takeovers in OTHER users' markets, and then their broke traders are closed and their buffers pay. A pause of one of our own markets for more than 4 minutes blocks the portfolios that hold it: two official portfolios for each of our markets avoid that. A trader's own losses in a user market count against his BTC position, as the program says. Takeover money can run out in a long fall.
@@ -61,8 +72,10 @@ No `user` line = no takeovers in users' markets, only broke traders are closed t
 
 ## Tests
 
-`npm test` runs the unit tests. The end-to-end tests in `src/lean/rewrite/e2e` need the program files and litesvm and are skipped without them:
+`npm test` runs the unit tests. The end-to-end tests in `src/lean/rewrite/e2e` run on the program files in `e2e/programs` (those on devnet since 24 Dec 2026) in LiteSVM, in CI in 10 parts:
 
-    LEAN_ELF_CORE=<folder> LEAN_ELF_OURS=<folder> LITESVM_DIR=<folder with litesvm in node_modules> node --import tsx/esm --test src/lean/rewrite/e2e/*.test.ts
+    LEAN_REAL_PROGRAMS=1 [SHARD=0/8] [CASE=GIFT,PAUSE] node --import tsx/esm --test src/lean/rewrite/e2e/*.test.ts
+
+`LEAN_ELF_CORE`, `LEAN_ELF_OURS` and `LITESVM_DIR` name other program files. Without any of these the tests are skipped. `WORLDS=40 WORLD_FROM=100 CASE=RANDOM` runs more of the random crowds (`crowds.test.ts`).
 
 `e2e/stack-run.ts` runs the installed service through every duty against a stack deployed on a local surfpool; `e2e/stack-pause.ts` pauses two markets while a BTC trader goes under; `e2e/stack-rates.ts` counts its requests with 3 and 6 markets, also through a copy of the RPC gateway (settings in `e2e/stack.ts`).

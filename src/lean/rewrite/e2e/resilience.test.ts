@@ -1,15 +1,14 @@
 /** What must hold when the node, the network or the keeper itself fails: no takeover twice, nothing left lying, exact books. */
-import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PublicKey } from "@solana/web3.js";
-import { U, World, core, missing, type Launched, type Trader } from "./world.js";
+import { U, World, core, test, type Launched, type Trader } from "./world.js";
 import type { Keeper } from "../keeper.js";
 import { check, inTrouble } from "../plan.js";
 
-const skip = missing, dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwkeeper-")); let files = 0; const journal = () => path.join(dir, `j${files++}.json`);
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwkeeper-")); let files = 0; const journal = () => path.join(dir, `j${files++}.json`);
 const ops = (w: World, op: string) => w.landed.filter((x) => x.ok && x.ops.includes(op));
 const state = (w: World, t: Trader, l: Launched[]) => check(w.P(t), new Map(l.map((x) => [x.market.toBase58(), w.M(x.market)])), BigInt(w.slot));
 /** the takeovers in everything that was ever handed over, with their victim */
@@ -23,45 +22,45 @@ async function risky(n = 1) {
   return { w, l, k, start, file, taker, maker, people };
 }
 
-test("a takeover whose answer is lost is settled, never signed again; a keeper restarted in between does the same", { skip }, async () => {
+test("a takeover whose answer is lost is settled, never signed again; a keeper restarted in between does the same", {}, async () => {
   const { w, k, start, file } = await risky(); let lost = 0; w.lag = 12;
   w.fault = (m, a) => { if (m === "sendTransaction" && a[1]?.skipPreflight && !lost) { lost++; const j = JSON.parse(fs.readFileSync(file, "utf8")); assert.equal(j.recs.length, 1, "not in the journal before the first send"); w.accept(a[0]); throw new Error("fetch failed"); } return undefined; };
   await w.run(k, 1_500_000, () => lost > 0); assert.equal(lost, 1); const again = start(); assert.equal(again.outbox.open().length, 1); await w.run(again, 30_000); assert.equal(doubles(w).length, 0, doubles(w).join()); const first = takes(w)[0]; assert.ok(w.landed.some((x) => x.sig === first.sig && x.ok)); assert.equal(again.outbox.open().length, 0); assert.equal(w.conserved(), 0n);
 });
 
-test("a takeover that no leader takes is sent again as the same bytes until its blockhash is dead, then a new one is signed", { skip }, async () => {
+test("a takeover that no leader takes is sent again as the same bytes until its blockhash is dead, then a new one is signed", {}, async () => {
   const { w, k } = await risky(); let on = true; const bytes = new Set<string>(); let n = 0; w.fault = (m, a) => { if (on && m === "sendTransaction" && a[1]?.skipPreflight) { bytes.add(Buffer.from(a[0]).toString("hex")); n++; return "taken"; } return undefined; };
   await w.run(k, 400_000, () => n > 0); const t0 = w.slot; await w.run(k, 55_000); assert.equal(bytes.size, 1, "another transaction was signed while the first could still land"); assert.ok(n >= 10, `${n} sends`); on = false; const before = w.landed.length;
   await w.run(k, 60_000, () => ops(w, "percolator:15").length > 0); assert.ok(ops(w, "percolator:15").length > 0); assert.ok(w.landed.length > before && w.slot - t0 < 260); assert.equal(k.outbox.stats.expired <= 1, true); assert.equal(doubles(w).length, 0);
 });
 
-test("without a journal that can be written no takeover is sent, everything else goes on", { skip }, async () => {
+test("without a journal that can be written no takeover is sent, everything else goes on", {}, async () => {
   const { w, start } = await risky(); const k = w.keeper({ official: {}, journal: path.join(dir, "no", "such", "folder.json"), takers: [] }); void start; const bad = w.keeper({ official: Object.fromEntries(w.launched.map((x) => [x.feed.name, x])), takers: [w.traders[0].pfl], journal: path.join(dir, "no", "such", "folder.json") }); void k;
   const c0 = w.landed.length; await w.run(bad, 400_000, () => bad.outbox.journalError !== null); assert.ok(bad.outbox.journalError); await w.run(bad, 20_000); assert.equal(ops(w, "percolator:15").length, 0); assert.ok(w.landed.length > c0 + 5, "the price cranks stopped"); assert.match(bad.health().reasons.join(), /journal is not written/);
 });
 
-test("a journal nobody can read: no takeover until every blockhash of that time is dead, then all is normal", { skip }, async () => {
+test("a journal nobody can read: no takeover until every blockhash of that time is dead, then all is normal", {}, async () => {
   const { w, k, start, file } = await risky(); await w.run(k, 400_000, () => w.M(w.launched[0].market).markPrice <= 94_000_000n); fs.writeFileSync(file, "{ half a jour"); const n = takes(w).length, k2 = start(), t0 = w.ms; await w.run(k2, 170_000); assert.equal(takes(w).length, n);
   await w.run(k2, 100_000, () => takes(w).length > n); assert.ok(takes(w).length > n, w.lines.slice(-12).join("\n")); assert.ok(w.ms - t0 >= 180_000);
 });
 
-test("the node is down for a minute, then slow, then behind: rounds fail and are counted, nothing is sent twice, and all is served afterwards", { skip }, async () => {
+test("the node is down for a minute, then slow, then behind: rounds fail and are counted, nothing is sent twice, and all is served afterwards", {}, async () => {
   const { w, l, k, people } = await risky(3); await w.run(k, 60_000); w.fault = () => { throw new Error("429 Too Many Requests"); }; await w.run(k, 60_000); assert.ok(k.stats.failed > 5); assert.equal(k.health().code, 2); assert.match(k.health().reasons.join(), /no round worked/);
   // every second read comes from a node that stands still
   const old = w.frozen(); let i = 0; w.fault = (m, a) => (m === "getMultipleAccounts" && ++i % 2 ? old(a[0]) : undefined); await w.run(k, 300_000); w.fault = () => undefined; await w.run(k, 120_000);
   assert.equal(doubles(w).length, 0, doubles(w).join()); for (const t of people) assert.ok(!inTrouble(state(w, t, l)), "a trader is still in trouble"); assert.ok(ops(w, "percolator:15").length >= 3); assert.equal(w.conserved(), 0n); assert.ok(w.landed.filter((x) => !x.ok).length <= 3, JSON.stringify(w.landed.filter((x) => !x.ok).map((x) => [x.ops, x.err])));
 });
 
-test("only the simulation is down: a takeover is sent all the same, the program is the judge", { skip }, async () => {
+test("only the simulation is down: a takeover is sent all the same, the program is the judge", {}, async () => {
   const { w, k } = await risky(); w.fault = (m) => { if (m === "simulateTransaction") throw new Error("503 Service Unavailable"); return undefined; }; await w.run(k, 400_000, () => ops(w, "percolator:15").length > 0); assert.ok(ops(w, "percolator:15").length > 0);
 });
 
-test("a dry keeper says what it would do and sends nothing", { skip }, async () => {
+test("a dry keeper says what it would do and sends nothing", {}, async () => {
   const { w, k } = await risky(); await w.run(k, 20_000); for (let i = 0; i < 200 && w.M(w.launched[0].market).markPrice > 94_000_000n; i++) await w.run(k, 2_000); const n = w.calls.filter((c) => c.method === "sendTransaction").length;
   const dry = w.keeper({ official: { BTC: w.launched[0] }, takers: [w.traders[0].pfl], live: false }); w.post(w.launched[0].feed, 92_000_000n); await w.run(dry, 60_000); assert.equal(w.calls.filter((c) => c.method === "sendTransaction").length, n); assert.match(w.lines.join("\n"), /DRY would CRANK/);
 });
 
-test("which takeover portfolio: one without an old price somewhere, never one that holds the other side, and one that is full takes only what it holds", { skip }, async () => {
+test("which takeover portfolio: one without an old price somewhere, never one that holds the other side, and one that is full takes only what it holds", {}, async () => {
   const w = new World(), l = ["A", "B", "C"].map((x) => w.launch(w.feed(x, 100n * U))), maker = w.trader(1_000_000n * U), busy = w.taker(200_000n * U), other = w.taker(200_000n * U), good = w.taker(20_000n * U), k = w.keeper({ official: Object.fromEntries(l.map((x) => [x.feed.name, x])), takers: [busy.pfl, other.pfl, good.pfl], journal: journal() }); await w.run(k, 10_000);
   w.trade(l[1].market, busy, maker, 10n * U); // regression (#585): `busy` holds a position whose price will be old: the program refuses it as taker
   w.trade(l[0].market, w.trader(300_000n * U), other, 10n * U); // `other` is short in A
@@ -69,13 +68,13 @@ test("which takeover portfolio: one without an old price somewhere, never one th
   w.post(l[0].feed, 93_000_000n); await w.run(k, 400_000, () => ops(w, "percolator:15").length > 0); assert.equal(w.P(good).legs.length, 1, w.lines.slice(-10).join("\n")); assert.equal(w.P(busy).legs.length, 1); assert.equal(w.P(other).legs[0].side, core.SIDE.SHORT); assert.equal(w.landed.filter((x) => !x.ok).length, 0); assert.match(k.health().reasons.join(), /can take nothing: the price of/);
 });
 
-test("many at once: the broke and the largest first, at most six takeovers a round, all within a minute, none twice", { skip }, async () => {
+test("many at once: the broke and the largest first, at most six takeovers a round, all within a minute, none twice", {}, async () => {
   const { w, l, k, people } = await risky(14); let most = 0; await w.run(k, 700_000, () => { most = Math.max(most, k.outbox.open().length); return w.M(l[0].market).markPrice === 93_300_000n; }); await w.run(k, 60_000); for (const t of people) assert.ok(!inTrouble(state(w, t, l))); assert.ok(most <= 14, `${most}`); assert.equal(doubles(w).length, 0, doubles(w).join()); assert.equal(ops(w, "percolator:12").length, 0); assert.equal(w.conserved(), 0n);
 });
 
 const rnd = (seed: number) => { let x = seed * 2_654_435_761 >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4_294_967_296; }; };
 const WORLDS = Number(process.env.WORLDS ?? 12), FROM = Number(process.env.WORLD_FROM ?? 1);
-test(`${WORLDS} random worlds of falling and rising prices, lost answers, dropped transactions, nodes behind and restarts: no second takeover that could land, no trader touched who can pay, nobody left in trouble, exact books`, { skip, timeout: 1_800_000 }, async (c) => {
+test(`${WORLDS} random worlds of falling and rising prices, lost answers, dropped transactions, nodes behind and restarts: no second takeover that could land, no trader touched who can pay, nobody left in trouble, exact books`, { timeout: 1_800_000 }, async (c) => {
   let took = 0, closed = 0, saved = 0;
   for (let seed = FROM; seed < FROM + WORLDS; seed++) {
     const r = rnd(seed), w = new World(), n = 2 + Math.floor(r() * 3), l = Array.from({ length: n }, (_, i) => w.launch(w.feed(`F${i}`, 50n * U * BigInt(1 + i)))), official = Object.fromEntries(l.map((x) => [x.feed.name, x])), takers = [w.taker(200_000n * U), w.taker(200_000n * U)], file = journal(), make = () => w.keeper({ official, takers: takers.map((x) => x.pfl), journal: file }); let k: Keeper = make();

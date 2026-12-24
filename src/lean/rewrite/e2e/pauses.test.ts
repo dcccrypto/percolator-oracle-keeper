@@ -1,10 +1,9 @@
 /** A trader with a position on BTC and activity in launched markets: what fails there never delays, shrinks or stops what is done on BTC. (The first cases are those of the council's second review.) */
-import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, SystemProgram } from "@solana/web3.js";
-import { FR, U, World, core, missing, mkt, type Feed, type Launched, type Trader } from "./world.js";
+import { FR, U, World, core, test, mkt, type Feed, type Launched, type Trader } from "./world.js";
 import type { Keeper } from "../keeper.js";
-const only = process.env.CASE, T = (n: string, f: (c: any) => Promise<void>) => test(n, { skip: missing || (only && !n.startsWith(only) ? "not asked" : false), timeout: 1_500_000 }, f);
+const T = (n: string, f: (c: any) => Promise<void>) => test(n, { timeout: 1_500_000 }, f);
 const ops = (w: World, op: string) => w.landed.filter((x) => x.ok && x.ops.includes(op)), keys = (t: Trader[]) => t.map((x) => x.pfl);
 interface Stage { w: World; f: Feed[]; l: Launched[]; own: Trader[]; user: Trader[]; k: Keeper; maker: Trader }
 async function stage(n = 2, u = 2): Promise<Stage> {

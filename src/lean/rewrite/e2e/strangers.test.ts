@@ -3,14 +3,13 @@
  * Every case is measured on the same trader: 10 times long on BTC with $1,000, while the price falls by 14 %. Alone (CONTROL) he is taken over piece by piece, keeps about $50, and the buffer pays nothing.
  * PLACES, STALE, PAUSE and CUT are the cases of the council of 24 Dec (r1, F1 and F2).
  */
-import test from "node:test";
 import assert from "node:assert/strict";
 import { SystemProgram } from "@solana/web3.js";
-import { FR, U, World, core, missing, mkt, type Feed, type Launched, type Trader } from "./world.js";
+import { FR, U, World, core, test, mkt, type Feed, type Launched, type Trader } from "./world.js";
 import type { Keeper } from "../keeper.js";
 import { check } from "../plan.js";
 
-const skip = missing, only = process.env.CASE, T = (n: string, f: (c: any) => Promise<void>) => test(n, { skip: skip || (only && !n.startsWith(only) ? "not asked" : false), timeout: 900_000 }, f);
+const T = (n: string, f: (c: any) => Promise<void>) => test(n, { timeout: 900_000 }, f);
 const ops = (w: World, op: string) => w.landed.filter((x) => x.ok && x.ops.includes(op)), keys = (t: Trader[]) => t.map((x) => x.pfl);
 /** a stranger's market in which a small position is soon below its margin */
 const tight = { imBps: 5_000n, mmBps: 4_950n };

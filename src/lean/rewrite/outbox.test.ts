@@ -37,13 +37,16 @@ test("no journal, no takeover: a file that cannot be written, and one that canno
 });
 test("the journal of another key or another Core is not ours", async () => { const s = stand(); await s.box.send(ix(), about); const j = JSON.parse(fs.readFileSync(s.file!, "utf8")); for (const x of [{ payer: core.toBase58() }, { percolator: payer.publicKey.toBase58() }, { v: 1 }]) { fs.writeFileSync(s.file!, JSON.stringify({ ...j, ...x })); assert.equal(s.make().recs.length, 0); } });
 test("what every read has passed is forgotten, and a read from before it is refused from then on", async () => { const s = stand(); await s.box.send(ix(), about); s.node.status = { slot: 1_004, err: null, confirmationStatus: "confirmed" }; await later(s, s.box); s.box.forget(1_515); assert.equal(s.box.recs.length, 1); s.box.forget(1_516); assert.equal(s.box.recs.length, 0); assert.equal(s.box.dropped, 1_004); });
-test("a takeover that the program refused on chain is told once: the next plan for this trader leaves more of our money out", async () => {
-  const s = stand(); await s.box.send(ix(), about); s.node.status = { slot: 1_001, err: { InstructionError: [1, { Custom: 107 }] }, confirmationStatus: "confirmed" }; await later(s, s.box, 3); assert.deepEqual(s.box.lost.map((x) => [x.victim, x.code]), [["v", 107]]);
-  s.node.status = { slot: 1_001, err: { InstructionError: [1, { Custom: 107 }] }, confirmationStatus: "finalized" }; await later(s, s.box); assert.deepEqual(s.box.lost.map((x) => [x.victim, x.code]), [["v", 107]]); assert.equal(s.box.recs.length, 0);
+test("a takeover that the program refused on chain shows its error at once and leaves the journal when that is final", async () => {
+  const s = stand(); await s.box.send(ix(), about); s.node.status = { slot: 1_001, err: { InstructionError: [1, { Custom: 107 }] }, confirmationStatus: "confirmed" }; await later(s, s.box, 3); assert.deepEqual(s.box.recs.map((x) => [x.victim, x.slot, /107/.test(x.err ?? "")]), [["v", 1_001, true]]); assert.equal(s.box.open().length, 1);
+  s.node.status = { slot: 1_001, err: { InstructionError: [1, { Custom: 107 }] }, confirmationStatus: "finalized" }; await later(s, s.box); assert.equal(s.box.recs.length, 0);
+});
+test("the fate of takeovers on users' markets is asked for apart from ours, and one that hangs does not hold up the other", async () => {
+  const s = stand(); await s.box.send(ix(), about); await s.box.send(ix(), { ...about, most: 5n }); s.node.status = { slot: 1_004, err: null, confirmationStatus: "confirmed" }; await s.box.settle(); assert.deepEqual(s.box.open().map((x) => x.most), [5n]); await s.box.settle(true); assert.equal(s.box.open().length, 0);
 });
 test("a node that does not tell the height gets the same bytes all the same: a takeover it never took would wait for that answer", async () => {
   const s = stand({ sendFails: true, noHeight: true }); await s.box.send(ix(), about); await later(s, s.box, 4); assert.equal(s.sent.length, 5); assert.equal(new Set(s.sent).size, 1); assert.equal(s.box.open().length, 1, "without a height nothing is given up");
 });
 test("questions about takeovers on users' markets are not paid from the requests of ours", async () => {
-  for (const most of [undefined, 5n]) { const s = stand(), own = s.chain.own; await s.box.send(ix(), most === undefined ? about : { ...about, most }); const from = own.level; for (let i = 0; i < 20; i++) { for (const r of s.box.recs) r.sentMs = 0; await s.box.settle(); } const used = Math.round(from - own.level); if (most === undefined) assert.equal(used, 60, "three requests each time"); else assert.equal(used, 0); }
+  for (const most of [undefined, 5n]) { const s = stand(), own = s.chain.own; await s.box.send(ix(), most === undefined ? about : { ...about, most }); const from = own.level; for (let i = 0; i < 20; i++) { for (const r of s.box.recs) r.sentMs = 0; await s.box.settle(most !== undefined); } const used = Math.round(from - own.level); if (most === undefined) assert.equal(used, 60, "three requests each time"); else assert.equal(used, 0); }
 });

@@ -3,10 +3,12 @@
  * that behaves like a node: reads carry their slot, sendTransaction simulates first and refuses with the node's words, a transaction lands one slot after it was sent, a blockhash dies,
  * a signature has a status. Time stands still between two calls and moves with `pass`; 0.4 s are one slot.
  *
- *   LEAN_ELF_CORE    folder with percolator.so, insurance_module.so, oracle_adapter.so      LEAN_ELF_OURS    folder with feed_relay.so, launcher.so, risk_controller.so
- *   LITESVM_DIR      a folder whose node_modules has litesvm (it is not a dependency of this repository)
- * Without them the end-to-end tests are skipped and say so.
+ *   LEAN_REAL_PROGRAMS=1   run on the program files in ./programs (those of the stack on devnet, 24 Dec 2026) and litesvm of this repository. What is missing then is an error, not a skip. CI does this
+ *   LEAN_ELF_CORE, LEAN_ELF_OURS, LITESVM_DIR   other program files (percolator, insurance_module, oracle_adapter / feed_relay, launcher, risk_controller), another litesvm
+ *   CASE=NAME,...          only the cases whose name starts with one of these      SHARD=i/n   every n-th case of each file, from the i-th (0 is the first)
+ * With none of the first four the end-to-end tests are skipped and say so.
  */
+import base from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createRequire } from "node:module";
@@ -21,9 +23,14 @@ import { loadRewriteConfig } from "../config.js";
 import { Keeper } from "../keeper.js";
 import { readMarket, readPortfolio, mkt } from "../core.js";
 
-const CORE = process.env.LEAN_ELF_CORE ?? "", OURS = process.env.LEAN_ELF_OURS ?? "", LITE = process.env.LITESVM_DIR ?? "";
+const REAL = process.env.LEAN_REAL_PROGRAMS === "1", here = path.join(import.meta.dirname, "programs"), CORE = process.env.LEAN_ELF_CORE || (REAL ? here : ""), OURS = process.env.LEAN_ELF_OURS || (REAL ? here : ""), LITE = process.env.LITESVM_DIR || (REAL ? import.meta.dirname : "");
 const files: Record<string, string> = { percolator: path.join(CORE, "percolator.so"), insurance_module: path.join(CORE, "insurance_module.so"), oracle_adapter: path.join(CORE, "oracle_adapter.so"), feed_relay: path.join(OURS, "feed_relay.so"), launcher: path.join(OURS, "launcher.so"), risk_controller: path.join(OURS, "risk_controller.so") };
-export const missing: string | false = !CORE || !OURS || !LITE ? "set LEAN_ELF_CORE, LEAN_ELF_OURS and LITESVM_DIR to run the end-to-end tests on the real programs" : Object.values(files).find((f) => !fs.existsSync(f)) ? `no ${Object.values(files).find((f) => !fs.existsSync(f))}` : false;
+export const missing: string | false = !CORE || !OURS || !LITE ? "set LEAN_REAL_PROGRAMS=1 to run the end-to-end tests on the real programs" : Object.values(files).find((f) => !fs.existsSync(f)) ? `no ${Object.values(files).find((f) => !fs.existsSync(f))}` : false;
+if (REAL && missing) throw new Error(missing);
+const only = process.env.CASE?.split(",").filter(Boolean), [turn, turns] = (process.env.SHARD ?? "0/1").split("/").map(Number); let cases = 0;
+if (!(turns >= 1 && turn >= 0 && turn < turns)) throw new Error(`SHARD=${process.env.SHARD}: i/n with i from 0 to n - 1`);
+/** a case on the real programs */
+export const test = (name: string, o: { skip?: boolean | string; timeout?: number }, f: (c: any) => Promise<void> | void) => { const mine = cases++ % turns === turn; return base(name, { ...o, skip: missing || o.skip || (only && !only.some((x) => name.startsWith(x)) ? "not asked" : mine ? false : "in another shard") }, f); };
 export const hashes = (): Record<string, string> => Object.fromEntries(Object.entries(files).map(([k, f]) => [k, createHash("sha256").update(fs.readFileSync(f)).digest("hex")]));
 
 const TOKEN = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");

@@ -106,5 +106,5 @@ test("a scan that is only due because of users' markets says so, also after one 
 });
 test("a takeover that cannot be handed over (no blockhash) does not end the round: what is behind it is still sent", async () => {
   const b = bench(), chain = chainOf({ getLatestBlockhash: () => { throw new Error("timed out"); } }, b.now), l = new Liquidator({ pins: pins(), chain, outbox: { send: async (i: any) => { await chain.build(i); return true; } } as any, batch: null as any, budgets: new MarketBudgets(b.now), payer: payer.publicKey, takers: [], userTakers: new Set(), userPurse: new Bucket(60, 60, b.now), live: true, now: b.now, log: b.log, userCap: 0n });
-  await (l as any).launch([{ v: served(), c: { p: { key: "v" } }, r: { market: M, leg: { side: 1 } }, taker: { key: "t" }, plan: { units: 1n, fee: 0n, ask: 1n }, ixs: [], newLeg: true, text: "T" }]); assert.match(b.lines.join("\n"), /NOT SENT takeover T: timed out/); assert.equal(l.stats.takeovers, 0);
+  await (l as any).hand({ v: served(), c: { p: { key: "v" } }, r: { market: M, leg: { side: 1 } }, taker: { key: "t" }, plan: { units: 1n, fee: 0n, ask: 1n }, ixs: [], newLeg: true, text: "T" }); assert.match(b.lines.join("\n"), /NOT SENT takeover T: timed out/); assert.equal(l.stats.takeovers, 0);
 });

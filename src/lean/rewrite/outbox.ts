@@ -24,8 +24,6 @@ const MARGIN = 5, RESEND_MS = 2_000, KEEP_SLOTS = 512, /** a blockhash lives 60 
 
 export class Outbox {
   recs: Rec[] = [];
-  /** takeovers that the program refused on chain, until the liquidator has counted them */
-  readonly lost: { victim: string; market: string; /** the program's error number */ code: number | null }[] = [];
   readonly stats = { sent: 0, landed: 0, failed: 0, expired: 0 }; journalError: string | null = null;
   /** landing slot of the newest record dropped: a read from before it would show less than we know */
   dropped = 0;
@@ -54,7 +52,7 @@ export class Outbox {
   /** false = not signed */
   async send(ixs: readonly TransactionInstruction[], r: Pick<Rec, "plan" | "victim" | "taker" | "market" | "side" | "units" | "fee" | "newLeg" | "most">): Promise<boolean> {
     if (this.o.now() < this.blockedUntilMs) return false;
-    const { tx, lastValid } = await this.o.chain.build(ixs); tx.sign(this.o.chain.o.payer);
+    const { tx, lastValid } = await this.o.chain.build(ixs, r.most === undefined); tx.sign(this.o.chain.o.payer);
     const rec: Rec = { ...r, sig: bs58.encode(tx.signature!), raw: tx.serialize().toString("base64"), lastValid, signedSlot: this.o.chain.slot, signedMs: this.o.now(), sentMs: 0, slot: null, err: null };
     this.recs.push(rec); if (!this.write()) { this.recs = this.recs.filter((x) => x !== rec); return false; }
     this.stats.sent++; this.o.log(`TAKEOVER ${rec.plan} | ${rec.sig}`); await this.push(rec); return true;
@@ -64,18 +62,20 @@ export class Outbox {
     try { await this.o.chain.call("sendTransaction", (c) => c.sendRawTransaction(Buffer.from(r.raw, "base64"), { skipPreflight: true, maxRetries: 0 }), 3_000); } catch (e) { r.sentMs = this.o.now() - RESEND_MS / 2; this.o.log(`not taken by the node, sent again: ${r.sig}: ${errText(e).slice(0, 120)}`); }
   }
 
-  /** ask for the fate of everything open, send again what still may land. Never throws */
-  async settle(): Promise<void> {
-    const open = this.open(); if (!open.length) return; const before = JSON.stringify(this.recs.map((r) => [r.sig, r.slot, r.err]));
-    const theirs = open.every((r) => r.most !== undefined), ask = <T>(method: string, f: Parameters<Chain["call"]>[1]): Promise<T> => { if (theirs) this.o.chain.theirs(1); return this.o.chain.call(method, f) as Promise<T>; }; // (`most`: a takeover on a user's market. The questions about those are not paid from the requests of ours)
+  private readonly settling = new Set<boolean>();
+  /** ask for the fate of everything open on our own markets, or on those of users (`theirs`), send again what still may land. Never throws, and never runs twice at once for one of the two */
+  async settle(theirs = false): Promise<void> { if (this.settling.has(theirs)) return; this.settling.add(theirs); try { await this.ask(theirs); } finally { this.settling.delete(theirs); } }
+  private async ask(theirs: boolean): Promise<void> {
+    const mine = () => this.open().filter((r) => (r.most !== undefined) === theirs), open = mine(); if (!open.length) return; const before = JSON.stringify(this.recs.map((r) => [r.sig, r.slot, r.err]));
+    const ask = <T>(method: string, f: Parameters<Chain["call"]>[1]): Promise<T> => { if (theirs) this.o.chain.theirs(1); return this.o.chain.call(method, f) as Promise<T>; }; // (`most`: a takeover on a user's market. The questions about those are not paid from the requests of ours)
     const look = async (): Promise<{ slot: number; value: Status[] } | null> => { try { const r = await ask<any>("getSignatureStatuses", (c) => c.getSignatureStatuses(open.map((x) => x.sig), { searchTransactionHistory: true })); if (!Array.isArray(r?.value)) return null; this.o.chain.see(r.context?.slot); return { slot: r.context?.slot ?? -1, value: r.value as Status[] }; } catch { return null; } };
     const take = (r: Rec, st: Status, dead: boolean): boolean => {
-      if (st?.err) { const first = r.err === null; r.err = JSON.stringify(st.err); if (first) this.lost.push({ victim: r.victim, market: r.market, code: Number(/"Custom":(\d+)/.exec(r.err)?.[1] ?? NaN) || null }); r.slot = st.slot ?? null; if (st.confirmationStatus !== "finalized" && !dead) return false; this.recs = this.recs.filter((x) => x !== r); this.stats.failed++; this.o.log(`FAILED on chain ${r.plan} | ${r.sig}: ${r.err}`); return true; }
+      if (st?.err) { r.err = JSON.stringify(st.err); r.slot = st.slot ?? null; if (st.confirmationStatus !== "finalized" && !dead) return false; this.recs = this.recs.filter((x) => x !== r); this.stats.failed++; this.o.log(`FAILED on chain ${r.plan} | ${r.sig}: ${r.err}`); return true; }
       if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) { r.slot = st.slot ?? this.o.chain.slot; r.err = null; r.raw = ""; this.stats.landed++; this.o.log(`TAKEN OVER ${r.plan} | ${r.sig} (slot ${r.slot})`); return true; }
       r.slot = null; r.err = null; return false;
     };
     const a = await look(); if (a) open.forEach((r, i) => take(r, a.value[i] ?? null, false));
-    const left = this.open().filter((r) => this.o.now() - r.sentMs >= RESEND_MS);
+    const left = mine().filter((r) => this.o.now() - r.sentMs >= RESEND_MS);
     if (left.length) {
       let h: { blockHeight?: number; absoluteSlot: number } | null = null; try { h = await ask("getEpochInfo", (c) => c.getEpochInfo("confirmed")); } catch { /* unknown: they stay open */ }
       const height = typeof h?.blockHeight === "number" ? h.blockHeight : null;
@@ -84,7 +84,7 @@ export class Outbox {
         if (dead.length) { const b = await look(); if (b && b.slot >= h!.absoluteSlot) for (const r of dead) { const st = b.value[open.indexOf(r)] ?? null; if (take(r, st, true) || st) continue; this.recs = this.recs.filter((x) => x !== r); this.stats.expired++; this.o.log(`EXPIRED ${r.plan} | ${r.sig}: it never landed and cannot any more`); } }
       }
       // without a height they are sent all the same: the same bytes land once or never
-      await Promise.all(left.filter((r) => this.recs.includes(r) && r.err === null && r.slot === null && r.raw && (height === null || height <= r.lastValid)).map((r) => { if (r.most !== undefined) this.o.chain.theirs(1); return this.push(r); }));
+      await Promise.all(left.filter((r) => this.recs.includes(r) && r.err === null && r.slot === null && r.raw && (height === null || height <= r.lastValid)).map((r) => { if (theirs) this.o.chain.theirs(1); return this.push(r); }));
     }
     if (JSON.stringify(this.recs.map((r) => [r.sig, r.slot, r.err])) !== before) this.write();
   }
