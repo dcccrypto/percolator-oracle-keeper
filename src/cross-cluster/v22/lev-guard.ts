@@ -45,7 +45,7 @@ import {
 import type { LevGuardV22 } from "@percolatorct/sdk";
 import { STAKE_PROGRAM_ID } from "../../program-ids.ts";
 import { fetchMarketPortfolios } from "../recovery-cranker.ts";
-import { detectLayout } from "../market-layout.ts";
+import { SDK_PORTFOLIO_LENS, detectLayout } from "../market-layout.ts";
 import { decodeVaultLpState } from "../resolved-portfolio-cleanup.ts";
 import { decodeActiveDepthSource } from "../depth-source.ts";
 import { simulateAndSend } from "./exec.ts";
@@ -238,8 +238,8 @@ export interface LevGuardStats {
 
 const NO_EXPECTED: ReadonlySet<number> = new Set();
 const NOTHING_TO_DO: ReadonlySet<number> = new Set([LP_STOP_NOT_TRIGGERED]);
-/** Guard account lengths the program may produce: 16 + 344 + 4096, and the burst-memory build 16 + 360 + 4096. */
-const GUARD_LENGTHS: readonly number[] = [4456, 4472];
+/** Guard account lengths the program may produce: 16 + 344 + 4096, the burst-memory build 16 + 360 + 4096, and the v2 sliding-window record 16 + 488 + 4096 = 4600 (prog#721, SDK#491). */
+const GUARD_LENGTHS: readonly number[] = [4456, 4472, 4600];
 const GUARD_RECHECK_MS = 600_000;
 const VAULT_LP_TTL_MS = 600_000;
 
@@ -361,7 +361,7 @@ export class LevGuardKeeper {
       const market = new PublicKey(marketAddress);
       const [info, slot] = await Promise.all([this.d.conn.getAccountInfo(deriveLevGuardV22(this.d.programId, market)[0], "confirmed"), this.d.conn.getSlot("confirmed")]);
       if (!info || !info.owner.equals(this.d.programId)) return null;
-      // decodeLevGuardV22 (SDK 0a6ac576) accepts exactly 4,456 B or 4,472 B and throws on any other length (-> null below).
+      // decodeLevGuardV22 accepts exactly 4,456 B / 4,472 B (v1) and, from SDK#491, 4,600 B (v2); it throws on any other length (-> null below). On a pin that predates #491 a 4,600 B guard is a guard (hasGuard) but reads as null here until the pin moves.
       return { guard: decodeLevGuardV22(new Uint8Array(info.data)), slot: BigInt(slot) };
     } catch {
       return null;
@@ -679,6 +679,9 @@ export class LevGuardKeeper {
     if (!mdata) return "market unreadable";
     const det = detectLayout(new Uint8Array(mdata.data));
     if (!det.known) return "market layout unknown";
+    if (!SDK_PORTFOLIO_LENS.has(det.layout.portfolioAccountLen)) {
+      return `market layout ${det.layout.id}: ${det.layout.portfolioAccountLen}-byte portfolios are not readable by the pinned SDK parser`;
+    }
     const load = this.d.loadPortfolios ?? (async (m: PublicKey, len: number) => (await fetchMarketPortfolios(this.d.conn as unknown as Connection, m, len)).map((a) => ({ pubkey: a.pubkey, data: a.account.data })));
     const all = await load(market, det.layout.portfolioAccountLen);
     const s = this.m(marketAddress);

@@ -22,7 +22,7 @@ import fs from "fs";
 import { loadRegistryForProgramSet } from "./cross-cluster/registry.ts";
 import { registryRowProblems } from "./cross-cluster/multi-asset.ts";
 import { PROGRAM_IDS_RESOLVED, describeProgramIds } from "./program-ids.ts";
-import { parsePositiveLamportsFromSolEnv, parsePositiveNumberEnv } from "./env-utils.ts";
+import { parsePositiveLamportsFromSolEnv, parsePositiveNumberEnv, loadSecretKey } from "./env-utils.ts";
 import { isExplicitTrue, validateRpcEndpoint } from "./rpc-url.ts";
 import { devnetConnectionConfig } from "./rpc-headers.ts";
 import { countingFetch } from "./cross-cluster/rpc-metrics.ts";
@@ -35,7 +35,13 @@ import { getAlertSink } from "./cross-cluster/alerting.ts";
 import { TakeoverGate, pusherConfigFromEnv, refreshTakeoverGate, rpcEndpointProblem } from "./cross-cluster/pusher-role.ts";
 
 process.on("unhandledRejection", (r) => console.error(`[pusher][unhandledRejection] ${r instanceof Error ? (r.stack ?? r.message) : String(r)}`));
-process.on("uncaughtException", (e) => console.error(`[pusher][uncaughtException] ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`));
+// Boot latch, as in cross-cluster.ts: a throw before the push loop starts is a failed boot and exits 1; after that it is
+// logged and the pusher stays up.
+let booted = false;
+process.on("uncaughtException", (e) => {
+  console.error(`[pusher][uncaughtException] ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+  if (!booted) fatal("boot failed (error above); exiting 1");
+});
 
 function fatal(msg: string): never {
   console.error(`[fatal] ${msg}`);
@@ -74,10 +80,9 @@ const CC_INTERVAL_MS = parseInt(process.env.CC_INTERVAL_MS ?? "3000", 10);
 }
 
 function loadKeypair(): Keypair {
-  if (process.env.KEEPER_KEYPAIR) return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(process.env.KEEPER_KEYPAIR) as number[]));
   const p = process.env.KEEPER_KEYPAIR_PATH ?? `${process.env.HOME}/.config/solana/percolator-v17-devnet.json`;
-  if (!fs.existsSync(p)) fatal(`keeper keypair not found at ${p}. Set KEEPER_KEYPAIR_PATH or KEEPER_KEYPAIR.`);
-  return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(p, "utf8")) as number[]));
+  if (!process.env.KEEPER_KEYPAIR && !fs.existsSync(p)) fatal(`keeper keypair not found at ${p}. Set KEEPER_KEYPAIR_PATH or KEEPER_KEYPAIR.`);
+  return Keypair.fromSecretKey(loadSecretKey(process.env.KEEPER_KEYPAIR, p));
 }
 
 const keeper = loadKeypair();
@@ -142,6 +147,9 @@ void startRegistryReloadLoop(registry, {
 
 await startKeeperLoop(mainnetConn, devnetConn, keeper, registry, {
   standby: (m) => gate.isStandby(m),
+  onStarted: () => {
+    booted = true;
+  },
   onPushLanded: (m, _px, label) => {
     gate.recordPush(m);
     console.warn(`[pusher][TAKEOVER] pushed ${label}: the on-chain price was older than ${CFG.takeoverSlots} slots (primary silent)`);

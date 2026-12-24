@@ -34,9 +34,9 @@
 import { PublicKey } from "@solana/web3.js";
 import type { Connection } from "@solana/web3.js";
 import { decodeTerminalState, marketMode, staleResolveWindow } from "./market-state.ts";
-import { detectLayout, engineSlotBase } from "./market-layout.ts";
+import { detectLayout, engineSlotBase, isV22DrivenLayout } from "./market-layout.ts";
 import { decodeMarketRefreshState } from "./positioned-refresh.ts";
-import { V22_ASSET_BAND_OFF, V22_CONFIG_OFF } from "./v22/market.ts";
+import { bandOffsetsOf } from "./v22/market.ts";
 import { parsePushAuthMarkGenerationFields } from "./auth-mark-pusher.ts";
 
 const LIFECYCLE_ACTIVE = 2;
@@ -87,19 +87,20 @@ function closeTo(remaining: bigint, budget: bigint): boolean {
  */
 export function decodeBandPins(d: Uint8Array, readSlot: bigint): Array<NonNullable<PushDeadline["pin"]>> {
   const det = detectLayout(d);
-  if (!det.known || det.layout.id !== "v2.2-b") return [];
+  if (!det.known || !isV22DrivenLayout(det.layout)) return [];
   const layout = det.layout;
   const g = layout.groupOff;
-  const bandBps = u64(d, g + V22_CONFIG_OFF.bandBps);
+  const { config: C, asset: B } = bandOffsetsOf(layout);
+  const bandBps = u64(d, g + C.bandBps);
   if (bandBps === 0n) return [];
-  const maxPinSlots = u64(d, g + V22_CONFIG_OFF.bandMaxPinSlots);
+  const maxPinSlots = u64(d, g + C.bandMaxPinSlots);
   const out: Array<NonNullable<PushDeadline["pin"]>> = [];
   for (let i = 0; i < det.slots; i++) {
     const lifecycle = decodeMarketRefreshState(d, i).lifecycle;
     if (lifecycle !== LIFECYCLE_ACTIVE && lifecycle !== LIFECYCLE_DRAIN_ONLY) continue;
     const e = engineSlotBase(layout, i);
-    if (u64(d, e + V22_ASSET_BAND_OFF.epoch) === 0n) continue;
-    const sinceSlot = u64(d, e + V22_ASSET_BAND_OFF.pinSinceSlot);
+    if (u64(d, e + B.epoch) === 0n) continue;
+    const sinceSlot = u64(d, e + B.pinSinceSlot);
     if (sinceSlot === 0n) continue;
     const durationSlots = readSlot > sinceSlot ? readSlot - sinceSlot : 0n;
     // engine: expired iff now - since > max_pin
@@ -171,11 +172,14 @@ export function recordPushDeadline(marketAddress: string, data: Uint8Array, read
 //
 // Seeding the baseline from chain restores the bound without adding a second price feed: the value
 // cached here is what was last PUBLISHED for the asset, i.e. the "stale but TRUSTED" reading
-// `mark-smoother.ts` already prefers over an unconfirmed one. `raw_oracle_target_price` rather than
-// `effective_price` because the former is the pushed target and the latter lags it by the engine's
-// per-slot step cap, which would make the baseline drift conservative-but-wrong after a gap.
+// `mark-smoother.ts` already prefers over an unconfirmed one. That is the asset oracle profile's
+// `oracle_target_price_e6`: PushAuthMark writes only the profile, and the engine's
+// `raw_oracle_target_price` is copied from it only by the next accrual crank, so after a crank stall
+// the engine field is an OLDER mark (and `effective_price` lags further, by the per-slot step cap).
+// Same order as the wrapper's own `lev_target_price`: the profile target, else the engine target
+// while the profile holds 0. Never `effective_price`.
 
-/** `market` or `market:assetIndex` -> that asset's `raw_oracle_target_price` (e6) at the last read. */
+/** `market` or `market:assetIndex` -> that asset's last pushed mark (e6, per lot) at the last read. */
 // The mark is PER LOT (token price x 10^lot_exp, auth-mark-pusher.ts K-1); `lotExp` rides with it so the breaker can be seeded in per-TOKEN units.
 const marksByUnit = new Map<string, { mark: bigint; lotExp: number }>();
 
@@ -198,12 +202,12 @@ export function recordOnChainMarks(marketAddress: string, data: Uint8Array): voi
       const lifecycle = data[base + det.layout.asset.lifecycle];
       // Only a tradable asset has a mark worth trusting as a baseline.
       if (lifecycle !== LIFECYCLE_ACTIVE && lifecycle !== LIFECYCLE_DRAIN_ONLY) continue;
-      const mark = u64(data, base + det.layout.asset.rawOracleTargetPrice);
-      if (mark <= 0n) continue;
       // lot_exp of this asset: without it the per-lot mark cannot be compared with the breaker's per-token price (a lot_exp > 0 market would trip on every restart).
-      const lotExp = parsePushAuthMarkGenerationFields(data, i)?.lotExp;
-      if (lotExp === undefined) continue; // unknown unit: leave unseeded (fail-open, logged by the breaker)
-      marksByUnit.set(markUnitKey(marketAddress, i), { mark, lotExp });
+      const fields = parsePushAuthMarkGenerationFields(data, i);
+      if (fields === null) continue; // unknown unit: leave unseeded (fail-open, logged by the breaker)
+      const mark = fields.pushedMarkE6 > 0n ? fields.pushedMarkE6 : u64(data, base + det.layout.asset.rawOracleTargetPrice);
+      if (mark <= 0n) continue;
+      marksByUnit.set(markUnitKey(marketAddress, i), { mark, lotExp: fields.lotExp });
     }
   } catch {
     // leave unseeded

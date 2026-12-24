@@ -11,6 +11,7 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ComputeBudgetProgram, Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import * as SDK from "@percolatorct/sdk";
 import { WRAPPER_ACCOUNT_MAGIC, LAYOUT_V22, deriveDepthSourceV22 } from "@percolatorct/sdk";
 import { WRAPPER_PROGRAM_ID } from "../../program-ids.ts";
 import {
@@ -70,11 +71,13 @@ interface GuardOpts {
   navPeakCur?: bigint;
   navRef?: bigint;
   touched?: PublicKey[];
+  /** v2 sliding-window record (prog#721 / SDK#491): 488 B record, version 2, 4600 B account, touched tags from record offset 488. */
+  v2?: boolean;
 }
 
 /** A 4,456 B guard account (header kind 17) with the fields the keeper reads. */
 function guardBytes(o: GuardOpts): Uint8Array {
-  const data = new Uint8Array(4456);
+  const data = new Uint8Array(o.v2 ? 4600 : 4456);
   const v = new DataView(data.buffer);
   v.setBigUint64(0, WRAPPER_ACCOUNT_MAGIC, true);
   v.setUint16(8, LAYOUT_V22.version, true);
@@ -84,7 +87,7 @@ function guardBytes(o: GuardOpts): Uint8Array {
   data.set((o.riskKey ?? new PublicKey(new Uint8Array(32))).toBytes(), r + 32);
   v.setBigUint64(r + 64, o.t0 ?? 0n, true);
   v.setUint16(r + 72, o.assetIndex ?? 0, true);
-  data[r + 74] = 1;
+  data[r + 74] = o.v2 ? 2 : 1;
   data[r + 77] = o.roundActive ? 1 : 0;
   data[r + 78] = o.roundLpLong ? 1 : 0;
   const u128 = (off: number, x: bigint): void => {
@@ -100,7 +103,7 @@ function guardBytes(o: GuardOpts): Uint8Array {
   v.setBigUint64(r + 336, o.roundOpenSlot ?? 0n, true);
   const touched = o.touched ?? [];
   v.setUint16(r + 100, touched.length, true);
-  touched.forEach((k, i) => { const t = keyTagOf(k); v.setBigUint64(r + 344 + KEY_TAG_LEN * i, t & ((1n << 64n) - 1n), true); v.setBigUint64(r + 344 + KEY_TAG_LEN * i + 8, t >> 64n, true); });
+  touched.forEach((k, i) => { const t = keyTagOf(k); const to = r + (o.v2 ? 488 : 344) + KEY_TAG_LEN * i; v.setBigUint64(to, t & ((1n << 64n) - 1n), true); v.setBigUint64(to + 8, t >> 64n, true); });
   return data;
 }
 
@@ -490,8 +493,8 @@ describe("guard account length (K-2)", () => {
     w.accounts.set(w.guardKey.toBase58(), { owner, data: d });
     return w;
   };
-  it("4456 B and the burst-memory 4472 B are both a guard: poke is built for both", async () => {
-    for (const len of [4456, 4472]) {
+  it("4456 B, the burst-memory 4472 B and the v2 sliding-window 4600 B are all a guard: poke is built for each", async () => {
+    for (const len of [4456, 4472, 4600]) {
       const w = withLen(len);
       const c = levConn({ accounts: w.accounts });
       const { k } = keeperOf(c.conn, cfg({ poke: true }));
@@ -515,6 +518,44 @@ describe("guard account length (K-2)", () => {
       assert.equal(await k.hasGuard(w.market.toBase58()), false);
       assert.equal(logs.length, 0);
     }
+  });
+  // The SDK decoder for v2 lands with SDK#491 (LEV_GUARD_ACCOUNT_LEN_V2_V22); the keeper's pin predates it, so this runs once the pin moves.
+  const sdkHasV2 = "LEV_GUARD_ACCOUNT_LEN_V2_V22" in (SDK as Record<string, unknown>);
+  it("a real 4600 B v2 guard (record 488 B, version 2) is accepted, decodes through the SDK, and W1 reads it", { skip: !sdkHasV2 && "pinned SDK predates #491" }, async () => {
+    const w = world(TRIG_LEN);
+    const t = key(42);
+    w.accounts.set(w.guardKey.toBase58(), { owner: PROGRAM, data: guardBytes({ market: w.market, ...TRIG_LEN, v2: true, touched: [t] }) });
+    const c = levConn({ accounts: w.accounts });
+    const { k } = keeperOf(c.conn, cfg({ w1: true }), { loadPortfolios: async () => [] });
+    assert.equal(await k.hasGuard(w.market.toBase58()), true);
+    const g = await k.readGuard(w.market.toBase58());
+    assert.ok(g, "4600 B guard must decode");
+    assert.equal(g!.guard.version, 2);
+    assert.equal(g!.guard.touchedTags[0], keyTagOf(t));
+    assert.notEqual(await k.w1Once(w.market.toBase58(), "T"), "guard unreadable");
+  });
+  it("on a pin that predates SDK#491 a 4600 B guard is a guard but readGuard is null (W1 reports guard unreadable)", { skip: sdkHasV2 && "pin has the v2 decoder" }, async () => {
+    const w = world(TRIG_LEN);
+    w.accounts.set(w.guardKey.toBase58(), { owner: PROGRAM, data: guardBytes({ market: w.market, ...TRIG_LEN, v2: true }) });
+    const { k } = keeperOf(levConn({ accounts: w.accounts }).conn, cfg({ w1: true }), { loadPortfolios: async () => [] });
+    assert.equal(await k.hasGuard(w.market.toBase58()), true);
+    assert.equal(await k.readGuard(w.market.toBase58()), null);
+    assert.equal(await k.w1Once(w.market.toBase58(), "T"), "guard unreadable");
+  });
+  it("lengths 4599 / 4601 are refused (no guard); a 4600 B record with version 1 does not decode", async () => {
+    for (const len of [4599, 4601]) {
+      const w = world();
+      const d = new Uint8Array(len); d.set(guardBytes({ market: w.market, v2: true }).subarray(0, Math.min(len, 4600)));
+      w.accounts.set(w.guardKey.toBase58(), { owner: PROGRAM, data: d });
+      const { k } = keeperOf(levConn({ accounts: w.accounts }).conn, cfg({ poke: true }));
+      assert.equal(await k.hasGuard(w.market.toBase58()), false, `len ${len}`);
+    }
+    if (!sdkHasV2) return; // the decode half needs the SDK#491 decoder
+    const w = world();
+    const d = guardBytes({ market: w.market, v2: true }); d[16 + 74] = 1;
+    w.accounts.set(w.guardKey.toBase58(), { owner: PROGRAM, data: d });
+    const { k } = keeperOf(levConn({ accounts: w.accounts }).conn, cfg({ poke: true }));
+    assert.equal(await k.readGuard(w.market.toBase58()), null);
   });
   it("a real 4472 B guard (record 360 B) decodes through the SDK and W1 reads it", async () => {
     const w = world(TRIG_LEN);
@@ -1056,5 +1097,129 @@ describe("W1 (KEEPER_LEV_W1)", () => {
     await k.onPushLanded(w.market.toBase58(), "T");
     assert.equal(c.base.sims.filter((s) => s.keys[0].length > 6 || s.keys[0].length === 6).length, 1, "only the poke (6 accounts) was built");
     assert.equal(c.base.sentData.some((d) => hex(d[0]) === "7c05"), false);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════
+describe("coverage: fail-safe branches (risk-key parse, guard read errors, hook isolation)", () => {
+  it("loadRiskKey: anything that is not a 64-byte u8 JSON array disables REPORT and logs the path only", () => {
+    const dir = fs.mkdtempSync(join(tmpdir(), "levkey-bad-"));
+    try {
+      const cases: Array<[string, string]> = [
+        ["notjson.json", "{ not json"],
+        ["obj.json", JSON.stringify({ a: 1 })],
+        ["short.json", JSON.stringify(Array.from({ length: 63 }, () => 1))],
+        ["range.json", JSON.stringify(Array.from({ length: 64 }, (_, i) => (i === 5 ? 256 : 1)))],
+        ["frac.json", JSON.stringify(Array.from({ length: 64 }, (_, i) => (i === 5 ? 1.5 : 1)))],
+        ["bad-seed.json", JSON.stringify(Array.from({ length: 64 }, () => 7))], // valid shape, Keypair.fromSecretKey rejects the pubkey half
+      ];
+      for (const [name, body] of cases) {
+        const p = join(dir, name);
+        fs.writeFileSync(p, body, { mode: 0o600 });
+        const logs: string[] = [];
+        assert.equal(loadRiskKey(p, (s) => logs.push(s)), null, name);
+        assert.equal(logs.length, 1, name);
+        assert.ok(logs[0].includes("REPORT disabled") && logs[0].includes(p), name);
+        assert.ok(!/\d+\s*,\s*\d+/.test(logs[0]), `${name}: no key bytes in the log`);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true });
+    }
+  });
+
+  it("hasGuard: an unreadable guard PDA is not cached (retried), a confirmed absence is cached until the recheck window", async () => {
+    const w = world({}, { guard: false });
+    let t = 1_000_000;
+    const c = levConn({ accounts: w.accounts });
+    const { k } = keeperOf(c.conn, cfg({ poke: true }), { now: () => t });
+    const real = c.conn.getAccountInfo.bind(c.conn);
+    let boom = true;
+    (c.conn as { getAccountInfo: unknown }).getAccountInfo = async (...a: Parameters<typeof real>) => {
+      if (boom) throw new Error("rpc down");
+      return real(...a);
+    };
+    assert.equal(await k.hasGuard(w.market.toBase58()), false);
+    boom = false;
+    const before = c.reads.getAccountInfo;
+    assert.equal(await k.hasGuard(w.market.toBase58()), false, "read succeeds: absent");
+    assert.equal(c.reads.getAccountInfo, before + 1, "the failed read was not cached");
+    assert.equal(await k.hasGuard(w.market.toBase58()), false);
+    assert.equal(c.reads.getAccountInfo, before + 1, "confirmed absence is cached inside the recheck window");
+  });
+
+  it("pokeOnce: a throw while building/sending is counted as failed, logged redacted, and the inflight flag clears", async () => {
+    const w = world();
+    const c = levConn({ accounts: w.accounts });
+    const { k, logs } = keeperOf(c.conn, cfg({ poke: true }));
+    const realSim = c.conn.simulateTransaction.bind(c.conn);
+    (c.conn as { simulateTransaction: unknown }).simulateTransaction = async () => {
+      throw new Error("sim kaboom");
+    };
+    assert.equal(await k.pokeOnce(w.market.toBase58(), "T", "pre-allocate"), "failed");
+    assert.equal(k.stats.pokes.failed, 1);
+    assert.ok(logs.some((l) => l.includes("[lev-guard][poke] T")));
+    (c.conn as { simulateTransaction: unknown }).simulateTransaction = realSim;
+    assert.equal(await k.pokeOnce(w.market.toBase58(), "T", "pre-allocate"), "sent", "not stuck inflight");
+  });
+
+  it("vaultLpFor: a failed refresh keeps serving the last known vault LP", async () => {
+    const w = world();
+    let t = 1_000_000;
+    const c = levConn({ accounts: w.accounts });
+    const { k } = keeperOf(c.conn, cfg({ poke: true }), { now: () => t });
+    assert.equal(await k.pokeOnce(w.market.toBase58(), "T", "pre-allocate"), "sent");
+    t += 10 * 60 * 60 * 1000; // past any cache TTL
+    (c.conn as { getAccountInfo: unknown }).getAccountInfo = async () => {
+      throw new Error("rpc down");
+    };
+    // guard is cached present; vault-LP refresh throws -> stale key is reused, not "no-vault-lp"
+    const r = await k.pokeOnce(w.market.toBase58(), "T", "pre-allocate");
+    assert.notEqual(r, "no-vault-lp");
+  });
+
+  it("beforeAllocate never throws even when the poke does", async () => {
+    const w = world();
+    const c = levConn({ accounts: w.accounts });
+    const { k } = keeperOf(c.conn, cfg({ poke: true }));
+    (k as unknown as { pokeOnce: () => Promise<never> }).pokeOnce = async () => {
+      throw new Error("boom");
+    };
+    await assert.doesNotReject(k.beforeAllocate(w.market.toBase58(), "T"));
+  });
+
+  it("onPushLanded never throws: a failing step is logged and swallowed", async () => {
+    const w = world();
+    const c = levConn({ accounts: w.accounts });
+    const { k, logs } = keeperOf(c.conn, cfg({ poke: true }));
+    (k as unknown as { pokeOnce: () => Promise<never> }).pokeOnce = async () => {
+      throw new Error("push hook boom");
+    };
+    await assert.doesNotReject(k.onPushLanded(w.market.toBase58(), "T"));
+    assert.ok(logs.some((l) => l.includes("push hook failed") && l.includes("push hook boom")));
+  });
+
+  it("healthFields reports the flags, risk-key presence, dry-run and the stats, without any key material", async () => {
+    const w = world();
+    const c = levConn({ accounts: w.accounts });
+    const rk = Keypair.generate();
+    const { k } = keeperOf(c.conn, cfg({ poke: true, w1: true }), { dryRun: true, riskKey: rk });
+    const h = k.healthFields();
+    assert.equal(h.poke, true);
+    assert.equal(h.holderJob, false);
+    assert.equal(h.w1, true);
+    assert.equal(h.riskKey, true);
+    assert.equal(h.dryRun, true);
+    assert.deepEqual(h.markets, {});
+    assert.ok(!JSON.stringify(h).includes(rk.publicKey.toBase58()));
+    assert.equal(keeperOf(c.conn, cfg()).k.healthFields().riskKey, false);
+  });
+
+  it("pokeOnce under a global dry-run simulates but sends nothing, and counts dryRun", async () => {
+    const w = world();
+    const c = levConn({ accounts: w.accounts });
+    const { k } = keeperOf(c.conn, cfg({ poke: true }), { dryRun: true });
+    assert.equal(await k.pokeOnce(w.market.toBase58(), "T", "pre-allocate"), "dry-run");
+    assert.equal(k.stats.pokes.dryRun, 1);
+    assert.equal(c.base.sentData.length, 0);
   });
 });
