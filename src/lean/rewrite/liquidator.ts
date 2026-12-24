@@ -101,9 +101,9 @@ export class Liquidator {
     const item = (list: Item[], c: Check, ixs: TransactionInstruction[], group: string, text: string, must = false) => { busy.add(c.p.key); list.push({ key: c.p.key, ixs, group, text, must, ...(must ? { maxPauseMs: group === "save" ? 1_500 : 20_000 } : {}) }); };
     const names = (k: string) => r.served.get(k)?.name ?? short(k), pays = (ms: Iterable<string>) => { for (const k of ms) { const v = r.served.get(k); if (v && (v.official || this.o.budgets.try(k))) return true; } return false; };
 
-    // ---- those in trouble: broke ones first, then by what is missing. A position that was refused before goes behind the others
+    // ---- those in trouble: broke ones first, then by what is missing. Not by past refusals: anybody can cause one, and small positions would then keep a large one out of every round
     const tries = (k: string) => this.refused.get(k) ?? 0, bad = [...all.values()].filter((c) => inTrouble(c) || c.state === "held" || c.collects);
-    const lack = (c: Check) => c.risk.reduce((n, x) => n + x.short, 0n); bad.sort((a, b) => tries(a.p.key) - tries(b.p.key) || Number(b.state === "broke") - Number(a.state === "broke") || up(lack(a), lack(b)));
+    const lack = (c: Check) => c.risk.reduce((n, x) => n + x.short, 0n); bad.sort((a, b) => Number(b.state === "broke") - Number(a.state === "broke") || up(lack(a), lack(b)));
     const turn = new Map<string, number>(); // the first of every market, then the second: no market's crowd keeps the others out
     const order = bad.map((c) => { const k = c.risk[0]?.market ?? c.gains[0] ?? "", n = turn.get(k) ?? 0; turn.set(k, n + 1); return { c, n }; }).sort((a, b) => a.n - b.n).map((x) => x.c);
     let closes = 0;
