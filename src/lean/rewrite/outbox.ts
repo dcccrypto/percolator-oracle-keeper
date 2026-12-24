@@ -16,8 +16,10 @@ export interface Rec {
   sig: string; raw: string; lastValid: number; plan: string; /** portfolios */ victim: string; taker: string; market: string; side: number; units: bigint; fee: bigint;
   /** the taker had no position in this market before: until a read shows it, its list of markets is not known */ newLeg: boolean;
   /** contracts that it can bring at most (a user's market): what counts against the limit until a read shows what it brought */ most?: bigint;
+  /** its instructions in a transaction that it shares with others, from and to (not in it) */ part?: [number, number];
   signedSlot: number; signedMs: number; sentMs: number; /** the slot it landed in */ slot: number | null; /** landed with this error, not final yet */ err: string | null;
 }
+type Plan = Pick<Rec, "plan" | "victim" | "taker" | "market" | "side" | "units" | "fee" | "newLeg" | "most" | "part">;
 type Status = { err?: unknown; confirmationStatus?: string | null; slot?: number } | null;
 /** after its last valid block height a transaction cannot land; a node may be a few blocks behind */
 const MARGIN = 5, RESEND_MS = 2_000, KEEP_SLOTS = 512, /** a blockhash lives 60 to 90 s */ BLIND_MS = 180_000;
@@ -49,42 +51,46 @@ export class Outbox {
     this.recs = j.recs.map((r: any): Rec => ({ ...r, units: BigInt(r.units), fee: BigInt(r.fee), ...(r.most === undefined ? {} : { most: BigInt(r.most) }), sentMs: 0, signedMs: Number(r.signedMs) })); if (this.recs.length) this.o.log(`restored ${this.recs.length} takeover(s) from the journal, ${this.open().length} with unknown fate`);
   }
 
-  /** false = not signed */
-  async send(ixs: readonly TransactionInstruction[], r: Pick<Rec, "plan" | "victim" | "taker" | "market" | "side" | "units" | "fee" | "newLeg" | "most">): Promise<boolean> {
+  /** was it this one that made the program refuse the transaction? (one that shares it with others may be in it for nothing) */
+  static blames(r: Rec): boolean { if (r.err === null) return false; if (!r.part) return true; const at = /"InstructionError":\s*\[\s*(\d+)/.exec(r.err), n = at ? Number(at[1]) - 1 : -1; return n >= r.part[0] && n < r.part[1]; } // (the first instruction is the compute limit)
+
+  /** One transaction with one or more takeovers (of different victims into one portfolio). false = not signed */
+  async send(ixs: readonly TransactionInstruction[], about: Plan | readonly Plan[]): Promise<boolean> {
+    const list = [about].flat() as Plan[]; if (!list.length) return false; const r = list[0];
     if (this.o.now() < this.blockedUntilMs) return false;
     const { tx, lastValid } = await this.o.chain.build(ixs, r.most === undefined); tx.sign(this.o.chain.o.payer);
-    const rec: Rec = { ...r, sig: bs58.encode(tx.signature!), raw: tx.serialize().toString("base64"), lastValid, signedSlot: this.o.chain.slot, signedMs: this.o.now(), sentMs: 0, slot: null, err: null };
-    this.recs.push(rec); if (!this.write()) { this.recs = this.recs.filter((x) => x !== rec); return false; }
-    this.stats.sent++; this.o.log(`TAKEOVER ${rec.plan} | ${rec.sig}`); await this.push(rec); return true;
+    const recs = list.map((x): Rec => ({ ...x, sig: bs58.encode(tx.signature!), raw: tx.serialize().toString("base64"), lastValid, signedSlot: this.o.chain.slot, signedMs: this.o.now(), sentMs: 0, slot: null, err: null }));
+    this.recs.push(...recs); if (!this.write()) { this.recs = this.recs.filter((x) => !recs.includes(x)); return false; }
+    this.stats.sent += recs.length; for (const x of recs) this.o.log(`TAKEOVER ${x.plan} | ${x.sig}`); await this.push(recs[0]); return true;
   }
   private async push(r: Rec): Promise<void> {
-    r.sentMs = this.o.now();
-    try { await this.o.chain.call("sendTransaction", (c) => c.sendRawTransaction(Buffer.from(r.raw, "base64"), { skipPreflight: true, maxRetries: 0 }), 3_000); } catch (e) { r.sentMs = this.o.now() - RESEND_MS / 2; this.o.log(`not taken by the node, sent again: ${r.sig}: ${errText(e).slice(0, 120)}`); }
+    const all = this.recs.filter((x) => x.sig === r.sig), at = (ms: number) => { for (const x of all) x.sentMs = ms; }; at(this.o.now());
+    try { await this.o.chain.call("sendTransaction", (c) => c.sendRawTransaction(Buffer.from(r.raw, "base64"), { skipPreflight: true, maxRetries: 0 }), 3_000); } catch (e) { at(this.o.now() - RESEND_MS / 2); this.o.log(`not taken by the node, sent again: ${r.sig}: ${errText(e).slice(0, 120)}`); }
   }
 
   private readonly settling = new Set<boolean>();
   /** ask for the fate of everything open on our own markets, or on those of users (`theirs`), send again what still may land. Never throws, and never runs twice at once for one of the two */
   async settle(theirs = false): Promise<void> { if (this.settling.has(theirs)) return; this.settling.add(theirs); try { await this.ask(theirs); } finally { this.settling.delete(theirs); } }
   private async ask(theirs: boolean): Promise<void> {
-    const mine = () => this.open().filter((r) => (r.most !== undefined) === theirs), open = mine(); if (!open.length) return; const before = JSON.stringify(this.recs.map((r) => [r.sig, r.slot, r.err]));
+    const mine = () => this.open().filter((r) => (r.most !== undefined) === theirs), open = mine(); if (!open.length) return; const sigs = [...new Set(open.map((x) => x.sig))].slice(0, 256), of = (a: Status[], r: Rec) => a[sigs.indexOf(r.sig)] ?? null; const before = JSON.stringify(this.recs.map((r) => [r.sig, r.slot, r.err]));
     const ask = <T>(method: string, f: Parameters<Chain["call"]>[1]): Promise<T> => { if (theirs) this.o.chain.theirs(1); return this.o.chain.call(method, f) as Promise<T>; }; // (`most`: a takeover on a user's market. The questions about those are not paid from the requests of ours)
-    const look = async (): Promise<{ slot: number; value: Status[] } | null> => { try { const r = await ask<any>("getSignatureStatuses", (c) => c.getSignatureStatuses(open.map((x) => x.sig), { searchTransactionHistory: true })); if (!Array.isArray(r?.value)) return null; this.o.chain.see(r.context?.slot); return { slot: r.context?.slot ?? -1, value: r.value as Status[] }; } catch { return null; } };
+    const look = async (): Promise<{ slot: number; value: Status[] } | null> => { try { const r = await ask<any>("getSignatureStatuses", (c) => c.getSignatureStatuses(sigs, { searchTransactionHistory: true })); if (!Array.isArray(r?.value)) return null; this.o.chain.see(r.context?.slot); return { slot: r.context?.slot ?? -1, value: r.value as Status[] }; } catch { return null; } };
     const take = (r: Rec, st: Status, dead: boolean): boolean => {
       if (st?.err) { r.err = JSON.stringify(st.err); r.slot = st.confirmationStatus === "processed" ? null : st.slot ?? null; /* one fork says so: it may still land in another, and its victim is not free yet */ if (st.confirmationStatus !== "finalized" && !dead) return false; this.recs = this.recs.filter((x) => x !== r); this.stats.failed++; this.o.log(`FAILED on chain ${r.plan} | ${r.sig}: ${r.err}`); return true; }
       if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) { r.slot = st.slot ?? this.o.chain.slot; r.err = null; r.raw = ""; this.stats.landed++; this.o.log(`TAKEN OVER ${r.plan} | ${r.sig} (slot ${r.slot})`); return true; }
       r.slot = null; r.err = null; return false;
     };
-    const a = await look(); if (a) open.forEach((r, i) => take(r, a.value[i] ?? null, false));
+    const a = await look(); if (a) for (const r of open) take(r, of(a.value, r), false);
     const left = mine().filter((r) => this.o.now() - r.sentMs >= RESEND_MS);
     if (left.length) {
       let h: { blockHeight?: number; absoluteSlot: number } | null = null; try { h = await ask("getEpochInfo", (c) => c.getEpochInfo("confirmed")); } catch { /* unknown: they stay open */ }
       const height = typeof h?.blockHeight === "number" ? h.blockHeight : null;
       if (height !== null) {
         const dead = left.filter((r) => height > r.lastValid + MARGIN);
-        if (dead.length) { const b = await look(); if (b && b.slot >= h!.absoluteSlot) for (const r of dead) { const st = b.value[open.indexOf(r)] ?? null; if (take(r, st, true) || st) continue; this.recs = this.recs.filter((x) => x !== r); this.stats.expired++; this.o.log(`EXPIRED ${r.plan} | ${r.sig}: it never landed and cannot any more`); } }
+        if (dead.length) { const b = await look(); if (b && b.slot >= h!.absoluteSlot) for (const r of dead) { if (!sigs.includes(r.sig)) continue; const st = of(b.value, r); if (take(r, st, true) || st) continue; this.recs = this.recs.filter((x) => x !== r); this.stats.expired++; this.o.log(`EXPIRED ${r.plan} | ${r.sig}: it never landed and cannot any more`); } }
       }
       // without a height they are sent all the same: the same bytes land once or never
-      await Promise.all(left.filter((r) => this.recs.includes(r) && r.err === null && r.slot === null && r.raw && (height === null || height <= r.lastValid)).map((r) => { if (theirs) this.o.chain.theirs(1); return this.push(r); }));
+      await Promise.all(left.filter((r, i) => left.findIndex((x) => x.sig === r.sig) === i && this.recs.includes(r) && r.err === null && r.slot === null && r.raw && (height === null || height <= r.lastValid)).map((r) => { if (theirs) this.o.chain.theirs(1); return this.push(r); }));
     }
     if (JSON.stringify(this.recs.map((r) => [r.sig, r.slot, r.err])) !== before) this.write();
   }

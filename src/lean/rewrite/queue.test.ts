@@ -8,7 +8,7 @@ import { Bucket, MarketBudgets } from "./budget.js";
 import { keyOf, readMarket, readPortfolio, type Mkt } from "./core.js";
 import { Keeper } from "./keeper.js";
 import { Liquidator, walk } from "./liquidator.js";
-import { atStake, check, inTime, lasts, savedBy } from "./plan.js";
+import { FAR, atStake, check, inTime, roundsLeft, savedBy } from "./plan.js";
 
 const rnd = (seed: number) => { let x = (seed * 2_654_435_761) >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4_294_967_296; }; };
 const M = K("market").toBase58(), U = 1_000_000n, base = readMarket(M, account("market").data), theirs = Keypair.generate().publicKey.toBase58();
@@ -28,29 +28,37 @@ test("what is at stake: 10 % of a position beyond its own lock and free money. M
   const mixed: Pos[] = [{ market: M, usd: 10_000, lock: 0 }, { market: theirs, usd: 4_000, lock: 1_980 }]; near(dollars(520, mixed), 480); assert.ok(dollars(520, mixed) > dollars(0.1, [{ market: M, usd: 10, lock: 0.5 }]) * 100, "$10 of BTC stand behind him");
   near(dollars(520, [{ market: M, usd: 10_000 }, { market: theirs, usd: 4_000, lock: 100, loss: 300 }]), 680); assert.equal(dollars(5_000, [{ market: M, usd: 10_000 }]), 0); assert.equal(dollars(0, [{ market: theirs, usd: 1_000_000, loss: 500_000 }]), 0, "a market of a user is worth nothing in our queue");
 });
-type Job = { id: number; stake: bigint; lasts: number; kind: string }; const jobs = (r: () => number, n: number, kinds = ["a"]): Job[] => Array.from({ length: n }, (_, id) => ({ id, stake: BigInt(1 + Math.floor(r() ** 4 * 1e9)), lasts: Math.floor(r() * 1_200), kind: kinds[Math.floor(r() * kinds.length)] }));
+type Job = { id: number; stake: bigint; left: number; kind: string }; const jobs = (r: () => number, n: number, kinds = ["a"], far = 12): Job[] => Array.from({ length: n }, (_, id) => ({ id, stake: BigInt(1 + Math.floor(r() ** 4 * 1e9)), left: Math.floor(r() * far), kind: kinds[Math.floor(r() * kinds.length)] }));
+/** the last round in which he may be served: one is kept for a refusal */
+const due = (x: Job) => Math.max(0, x.left - 1), inRoom = (x: Job, i: number, room: number) => i < room * (due(x) + 1), fits = (l: readonly Job[], room: number) => [...l].sort((a, b) => a.left - b.left).every((x, i) => inRoom(x, i, room)), sum = (l: readonly Job[]) => l.reduce((s, x) => s + x.stake, 0n);
 /** how many wait for nobody: the last of them has as much at stake as all smaller ones together, and they are at most half of the places */
-const few = (list: Job[], places: number): number => { const l = [...list].sort((a, b) => (a.stake > b.stake ? -1 : 1)); let n = 0; for (let i = 0; i < Math.min(places >> 1, l.length); i++) if (l[i].stake >= l.slice(i + 1).reduce((s, x) => s + x.stake, 0n)) n = i + 1; return n; };
-/** he is in time at place `i` of the others, when each round has `room` for them */
-const inRoom = (x: Job, i: number, room: number) => i < room * (Math.floor(x.lasts / 100) + 1);
-test("the order, 3,000 random queues: those with more at stake than all smaller ones together come first; whoever else has somebody smaller before him is still in time; for each kind of work on its own; nobody is lost; how the list was sorted does not matter", () => {
-  let some = 0; for (let seed = 1; seed <= 3_000; seed++) {
-    const r = rnd(seed), places = 1 + Math.floor(r() * 7), list = jobs(r, Math.floor(r() * 60), ["a", "b"]), out = inTime(list, places), back = inTime([...list].reverse(), places); assert.equal(new Set(out).size, list.length);
-    for (const kind of ["a", "b"]) { const mine = out.filter((x) => x.kind === kind), n = few(mine, places); some += n; mine.slice(0, n).forEach((x, i) => assert.ok(mine.slice(i + 1).every((y) => y.stake <= x.stake), `seed ${seed}: the ${n} largest`)); mine.slice(n).forEach((x, i, l) => assert.ok(inRoom(x, i, places - n) || l.slice(0, i).every((y) => y.stake >= x.stake), `seed ${seed}: ${x.id} at ${i}`)); assert.deepEqual(back.filter((x) => x.kind === kind).map((x) => `${x.stake} ${x.lasts}`), mine.map((x) => `${x.stake} ${x.lasts}`)); }
-  } assert.ok(some > 500, `${some}`);
+const few = (list: readonly Job[], places: number): number => { const l = [...list].sort((a, b) => (a.stake > b.stake ? -1 : 1)); let n = 0; for (let i = 0; i < Math.min(places >> 1, l.length); i++) if (l[i].stake >= sum(l.slice(i + 1))) n = i + 1; return n; };
+test("the order, 3,000 random queues: those with more at stake than all smaller ones together come first; whoever else is not in time had only larger ones before him until it was too late; for each kind of work on its own; nobody is lost; how the list was sorted does not matter", () => {
+  let some = 0; for (let seed = 1; seed <= 3_000; seed++) { const r = rnd(seed), room = 1 + Math.floor(r() * 7), at = (kind: string) => (kind === "a" ? room : 2), list = jobs(r, Math.floor(r() * 60), ["a", "b"]), out = inTime(list, at), back = inTime([...list].reverse(), at); assert.equal(new Set(out).size, list.length); assert.equal(out.length, list.length);
+    for (const kind of ["a", "b"]) { const mine = out.filter((x) => x.kind === kind), n = few(mine, at(kind)), rest = mine.slice(n), left = at(kind) - n; some += n; mine.slice(0, n).forEach((x, i) => assert.ok(mine.slice(i + 1).every((y) => y.stake <= x.stake), `seed ${seed}: the ${n} largest`)); rest.forEach((x, i) => assert.ok(inRoom(x, i, left) || rest.slice(0, left * (due(x) + 1)).every((y) => y.stake >= x.stake), `seed ${seed}: ${x.id} at ${i}`)); assert.deepEqual(back.filter((x) => x.kind === kind).map((x) => `${x.stake} ${x.left}`), mine.map((x) => `${x.stake} ${x.left}`)); } }
+  assert.ok(some > 500, `${some}`);
 });
-test("the order: when there are places enough for all, all are in time", () => {
-  let all = 0; for (let seed = 1; seed <= 3_000; seed++) { const r = rnd(seed + 50_000), places = 1 + Math.floor(r() * 7), list = jobs(r, Math.floor(r() * 50)), out = inTime(list, places), n = few(list, places), rest = out.slice(n), room = places - n; if ([...rest].sort((a, b) => a.lasts - b.lasts).every((x, i) => inRoom(x, i, room))) { all++; rest.forEach((x, i) => assert.ok(inRoom(x, i, room), `seed ${seed}: ${x.id} at ${i}`)); } } assert.ok(all > 300, `${all}`);
+test("the order: when there are places enough for all, all are in time, and the places of this round that no deadline needs go to the largest", () => {
+  let all = 0, early = 0; for (let seed = 1; seed <= 3_000; seed++) { const r = rnd(seed + 50_000), places = 1 + Math.floor(r() * 7), list = jobs(r, Math.floor(r() * 50)), n = few(list, places), rest = inTime(list, () => places).slice(n), room = places - n; if (!fits(rest, room)) continue; all++; rest.forEach((x, i) => assert.ok(inRoom(x, i, room), `seed ${seed}: ${x.id} at ${i}`));
+    // instead of anybody of this round somebody larger who stands behind it: then not all would be in time
+    const now = rest.slice(0, room), then = rest.slice(room), later = (l: Job[]) => [...l].sort((a, b) => a.left - b.left).every((x, i) => i < room * due(x)); for (const x of now) for (const y of then) if (y.stake > x.stake) { early++; assert.equal(later([...then.filter((q) => q !== y), x]), false, `seed ${seed}: ${y.id} is larger than ${x.id} and nobody would come too late`); } }
+  assert.ok(all > 300 && early > 300, `${all} ${early}`);
 });
-test("the order: 1,000 accounts of $10 at the very edge do not delay a large trader, nor two or three; and none of twelve large ones keeps a small one waiting while he has time", () => {
-  const dust = Array.from({ length: 1_000 }, (_, id) => ({ id, stake: 1_000_000n, lasts: 0, kind: "a" })), big = (id: number, stake = 1_800_000_000n) => ({ id, stake, lasts: 480, kind: "a" });
-  for (const n of [1, 2, 3]) { const l = [...dust, ...Array.from({ length: n }, (_, i) => big(-1 - i))]; assert.ok(inTime(l, 6).slice(0, n).every((x) => x.id < 0), `${n}`); }
-  assert.ok(inTime([...dust, big(-1, 900_000_000n)], 6).findIndex((x) => x.id === -1) < 30, "less than all of them together: still in time"); // (all of them are at the edge, he has four rounds)
-  const bigs = Array.from({ length: 12 }, (_, id) => big(id)), small = { id: 99, stake: 400_000_000n, lasts: 50, kind: "a" }; assert.equal(inTime([...bigs, small], 6)[0].id, 99);
+test("the order: when there are not places enough for all, those who are served in time have as much at stake as the best choice of all 2^n", () => {
+  let short = 0; for (let seed = 1; seed <= 1_500; seed++) {
+    const r = rnd(seed + 90_000), places = 1 + Math.floor(r() * 3), list = jobs(r, 3 + Math.floor(r() * 7), ["a"], 5), n = few(list, places), rest = inTime(list, () => places).slice(n), room = places - n; let best = 0n; for (let m = 0; m < 1 << rest.length; m++) { const some = rest.filter((_, i) => m & (1 << i)), s = sum(some); if (s > best && fits(some, room)) best = s; }
+    assert.equal(sum(rest.filter((x, i) => inRoom(x, i, room))), best, `seed ${seed}`); if (best < sum(rest)) short++;
+  } assert.ok(short > 300, `${short}`);
 });
-test("how long he lasts: the price goes on against him until his lock and free money are used up", () => {
-  const of = (free: number, legs: Pos[]) => { const { p, markets } = book(free, legs); return lasts(p, markets, ours); }; assert.ok(Math.abs(of(0, [{ market: M, usd: 10_000, lock: 500 }]) - 500) <= 1); assert.ok(Math.abs(of(100, [{ market: M, usd: 10_000, lock: 500 }]) - 600) <= 1); assert.equal(of(0, [{ market: M, usd: 10_000, lock: 100, loss: 150 }]), 0); assert.equal(of(5_000, [{ market: M, usd: 10_000 }]), 1_199);
-  assert.ok(Math.abs(of(100, [{ market: M, usd: 10_000, lock: 500 }, { market: theirs, usd: 1e6, lock: 9_000 }]) - 600) <= 1, "what he has elsewhere counts for nothing");
+test("the order: 1,000 accounts of $10 at the very edge do not delay a large trader, nor two or three; and none of twelve large ones who can wait keeps a small one waiting who can not", () => {
+  const dust = Array.from({ length: 1_000 }, (_, id) => ({ id, stake: 1_000_000n, left: 0, kind: "a" })), big = (id: number, left: number, stake = 1_800_000_000n) => ({ id, stake, left, kind: "a" });
+  for (const n of [1, 2, 3]) for (const left of [0, 5, 40]) assert.ok(inTime([...dust, ...Array.from({ length: n }, (_, i) => big(-1 - i, left))], () => 6).slice(0, n).every((x) => x.id < 0), `${n} ${left}`);
+  assert.ok(inTime([...dust, big(-1, 5, 900_000_000n)], () => 6).findIndex((x) => x.id === -1) < 30, "less than all of them together: still in time"); assert.equal(inTime([...dust, big(-1, 1, 900_000_000n)], () => 6)[0].id, -1);
+  const bigs = Array.from({ length: 12 }, (_, id) => big(id, 8)), small = { id: 99, stake: 400_000_000n, left: 1, kind: "a" }; assert.ok(inTime([...bigs, small], () => 6).findIndex((x) => x.id === 99) < 6);
+});
+test("rounds left: how often the price can go on against him as fast as now until his lock and free money are used up; the speed is that of each market", () => {
+  const { p, markets } = book(100, [{ market: M, usd: 10_000, lock: 400 }]), left = (speed: number, of = p, mk = markets) => roundsLeft(of, mk, ours, (k) => (k === M ? speed : 1e6)); assert.equal(left(100), 5); assert.equal(left(101), 4); assert.equal(left(126), 3); assert.equal(left(1_000), 0); assert.equal(left(1), FAR); // $500 are 5 % of $10,000
+  const both = book(100, [{ market: M, usd: 10_000, lock: 400 }, { market: theirs, usd: 50_000, lock: 1_000 }]); assert.equal(left(100, both.p, both.markets), 5, "the speed of a market of a user is nothing to ours"); const gone = book(0, [{ market: M, usd: 10_000, lock: 100, loss: 300 }]); assert.equal(left(25, gone.p, gone.markets), 0);
 });
 test("whatever somebody does on his own market, 10 % of his position on ours and its loss is all he can put at stake; a gift lowers it by the gift", () => {
   const r = rnd(7); for (let i = 0; i < 2_000; i++) {
@@ -75,7 +83,7 @@ const names = Array.from({ length: 30 }, () => Keypair.generate().publicKey.toBa
 function stand(want: (i: number) => string, refuse: (i: number, time: number) => boolean) {
   const b = bench(), chain = chainOf({}, b.now), l = new Liquidator({ pins: pins(), chain, outbox: { recs: [], open: () => [] } as any, batch: new Batcher({ chain, payer: payer.publicKey, live: true, now: b.now, log: b.log, name: "T", max: 6 }), budgets: new MarketBudgets(b.now), payer: payer.publicKey, takers: [], userTakers: new Set(), userPurse: new Bucket(60, 60, b.now), live: true, now: b.now, log: b.log, userCap: 0n }) as any;
   const log: { i: number; what: "asked" | "refused" | "sent"; on: string }[] = [], times = new Map<number, number>(); l.pending = () => ({}); l.take = (c: any) => ({ c, taker: { key: want(c.i) } });
-  l.refuses = async (x: any) => { const i = x.c.i, t = (times.get(i) ?? 0) + 1; times.set(i, t); log.push({ i, what: "asked", on: x.taker.key }); const no = refuse(i, t); if (no) log.push({ i, what: "refused", on: x.taker.key }); return no; }; l.hand = async (x: any) => { log.push({ i: x.c.i, what: "sent", on: x.taker.key }); };
+  l.refuses = async (x: any) => { const i = x.c.i, t = (times.get(i) ?? 0) + 1; times.set(i, t); log.push({ i, what: "asked", on: x.taker.key }); const no = refuse(i, t); if (no) log.push({ i, what: "refused", on: x.taker.key }); return no; }; l.hand = async ([x]: any[]) => { log.push({ i: x.c.i, what: "sent", on: x.taker.key }); };
   const run = async (n: number, places = 6) => { await l.takeovers({ slot: SLOT, markets: new Map(), book: { rows: new Map() }, again: async () => {} }, true, Array.from({ length: n }, (_, i) => ({ c: { i, p: { key: names[i], legs: [] }, state: "takeover" } })), places, { all: new Map(), busy: new Set(), why: new Map() }); return log; }; return { run, log, times, l };
 }
 test("takeovers, 3,000 random queues and refusals: nobody gets the portfolio of somebody larger who was not served or refused twice in this very round; places and requests are bounded", async () => {
@@ -126,7 +134,7 @@ test("whose work: decided by dollars on ours, not by a place there; and it is pa
 test("100 random queues: the order is the time he has and what is at stake on ours, and nothing else: not who was refused before", async () => {
   for (let seed = 1; seed <= 100; seed++) {
     const r = rnd(seed + 9_000), x = lone({ refuse: true }), one = (i: number) => { const { p } = book(r() * 300, [{ market: M, usd: 10 + r() * 20_000, lock: r() * 900, loss: 1 + r() * 400 }, { market: theirs, usd: r() * 50_000, lock: r() * 900, loss: r() * 5_000 }]); return { ...x.c, p: { ...p, key: names[i] }, after: null, state: "broke", losses: new Map([[M, 2n * U]]) }; };
-    const list = Array.from({ length: 2 + Math.floor(r() * 25) }, (_, i) => one(i)), stake = (c: any) => atStake(c.p, x.r.markets, ours), order = () => (x.l.queue(x.r, true, list) as any[]), before = order(); assert.equal(before.length, list.length); before.forEach((c, i) => assert.ok(i < 6 * (Math.floor(lasts(c.p, x.r.markets, ours) / 100) + 1) || before.slice(0, i).every((y) => stake(y) >= stake(c)), `seed ${seed}: place ${i} is too late for him, and somebody smaller is before him`));
+    const list = Array.from({ length: 2 + Math.floor(r() * 25) }, (_, i) => one(i)), stake = (c: any) => atStake(c.p, x.r.markets, ours), order = () => (x.l.queue(x.r, true, list) as any[]), before = order(); assert.equal(before.length, list.length); const rows = list.map((c: any) => ({ id: c.p.key, stake: stake(c), left: roundsLeft(c.p, x.r.markets, ours, x.l.speed), kind: "broke" })); assert.deepEqual(before.map((c) => rows.find((q) => q.id === c.p.key)!).map((q) => `${q.stake} ${q.left}`), inTime(rows, () => 6).map((q) => `${q.stake} ${q.left}`), `seed ${seed}: something else has a part in it`);
     for (const c of before.slice(0, 3)) for (let i = 0; i < 2; i++) await x.l.send(x.r, [x.l.item(c, "close", true, [x.l.refresh(c.p)], "T")], 1, true); assert.ok(x.batch.refusals(`${before[0].p.key}:close:0`) >= 2, "refused"); assert.deepEqual(order().map((c) => c.p.key), before.map((c) => c.p.key), `seed ${seed}: a refusal moved somebody`);
   }
 });
@@ -148,14 +156,46 @@ test("a price of ours goes out with the fee of an urgent transaction, may share 
 
 /** the read of a round, alone: `fail` says what a request with these keys does */
 function reader(fail: (keys: string[], time: number) => "ok" | "fail" | "hang" | "late") {
+  let free = () => {}; const later = new Promise<void>((r) => { free = r; });
   const b = bench(), times = new Map<string, number>(); let slot = 100; const calls: string[][] = [];
-  const chain = chainOf({ getMultipleAccountsInfoAndContext: (l: PublicKey[]) => { const ks = l.map(String), t = (times.get(ks[0]) ?? 0) + 1; times.set(ks[0], t); calls.push(ks); const out = { context: { slot: slot++ }, value: ks.map(() => ({ data: Buffer.alloc(1), owner: PublicKey.default, lamports: 1 })) }, x = fail(ks, t); if (x === "fail") throw new Error("429"); return x === "hang" ? new Promise(() => {}) : x === "late" ? new Promise((r) => setTimeout(() => r(out), 1_800)) : out; } }, b.now);
-  const k = Object.assign(Object.create(Keeper.prototype), { chain, late: new Map(), stats: { parts: 0 }, o: { log: b.log } }); return { k, calls, read: (first: PublicKey[], more: PublicKey[]) => k.read(first, more) as Promise<{ read: Map<string, unknown>; slot: number }> };
+  const chain = chainOf({ getMultipleAccountsInfoAndContext: (l: PublicKey[]) => { const ks = l.map(String), t = (times.get(ks[0]) ?? 0) + 1; times.set(ks[0], t); calls.push(ks); const out = { context: { slot: slot++ }, value: ks.map(() => ({ data: Buffer.alloc(1), owner: PublicKey.default, lamports: 1 })) }, x = fail(ks, t); if (x === "fail") throw new Error("429"); return x === "hang" ? new Promise(() => {}) : x === "late" ? later.then(() => out) : out; } }, b.now);
+  const k = Object.assign(Object.create(Keeper.prototype), { chain, late: new Map(), stats: { parts: 0 }, o: { log: b.log } }); return { k, calls, free: () => free(), read: (first: PublicKey[], more: PublicKey[]) => k.read(first, more) as Promise<{ read: Map<string, unknown>; slot: number }> };
 }
 const many = (n: number) => Array.from({ length: n }, () => Keypair.generate().publicKey);
 test("one failed or late part of a read does not end the round: the first request is asked twice, the others are left out and used when they come", async () => {
   const mine = many(100), more = many(250), a = String(mine[0]), late = String(more[100]), bad = String(more[0]);
   const x = reader((k, t) => (k[0] === a ? (t === 1 ? "fail" : "ok") : k[0] === bad ? "fail" : k[0] === late ? "late" : "ok")), got = await x.read(mine, more); assert.equal(got.read.size, 150); assert.ok(mine.every((q) => got.read.has(String(q)))); assert.equal(x.calls.filter((q) => q[0] === a).length, 2); assert.deepEqual(x.calls.slice(0, 4).map((q) => q[0]), [a, bad, late, String(more[200])], "ours is asked first"); assert.equal(got.slot, 104, "the bank of the first request, not of the others");
-  await new Promise((r) => setTimeout(r, 900)); assert.equal(x.k.late.size, 100, "it came after the round"); const next = await x.read(mine, []); assert.ok(next.read.has(late)); assert.equal(x.k.late.size, 0);
+  x.free(); await new Promise((r) => setTimeout(r, 20)); assert.equal(x.k.late.size, 100, "it came after the round"); const next = await x.read(mine, []); assert.ok(next.read.has(late)); assert.equal(x.k.late.size, 0);
   const t0 = performance.now(), y = reader((k, t) => (k[0] === a && t === 1 ? "hang" : "ok")); assert.equal((await y.read(mine, [])).read.size, 100); assert.ok(performance.now() - t0 < 3_000, "a hanging first copy costs a second and a half"); await assert.rejects(reader((k) => (k[0] === a ? "fail" : "ok")).read(mine, more), /429/);
+});
+
+test("a read from before the newest forgotten takeover of ours decides nothing: it would show less than we know", async () => {
+  for (const [dropped, n] of [[SLOT + 1, 0], [SLOT, 1]] as const) { const { l, r } = lone(); l.o.outbox.dropped = dropped; let lanes = 0; l.lane = async () => { lanes++; }; r.book.on = () => []; await l.act(r); assert.equal(lanes, n); }
+});
+test("an answer about a market from an older bank than the one we have is not used", () => {
+  const b = bench(), k = Object.assign(Object.create(Keeper.prototype), { now: b.now, o: { cfg: { pins: pins() } }, gone: new Map(), markets: new Map(), slots: new Map() }), data = account("market").data, a = (slot: number, price: bigint) => { const d = Buffer.from(data), at = data.indexOf((() => { const x = Buffer.alloc(8); x.writeBigUInt64LE(base.markPrice); return x; })()); d.writeBigUInt64LE(price, at); return new Map([[M, { ...account("market"), data: d, slot }]]); };
+  for (const [slot, price, want] of [[100, 5n, 5n], [99, 6n, 5n], [101, 7n, 7n]] as const) { k.put(a(slot, price), [M]); assert.equal(k.markets.get(M).markPrice, want); }
+});
+/** traders on ours who are to be taken over, `n` of them, into one portfolio with much money, by hand: what is asked and sent */
+function crowd(n: number, o: { bad?: string[]; level?: number } = {}) {
+  const x = lone(), taker = Keypair.generate().publicKey.toBase58(), asked: string[][] = [], sent: { victims: string[]; ixs: number; parts: unknown[] }[] = [], keysOf = (ixs: any[]) => [...new Set(ixs.flatMap((i) => i.keys.map((q: any) => q.pubkey.toBase58())))].filter((q) => names.includes(q)) as string[];
+  const ix = (who: string) => new PublicKey(who), make = (k: string): any => ({ v: { official: true, name: "BTC" }, c: { p: { key: k } }, r: { market: M, leg: { side: 1 } }, taker: { key: taker }, newLeg: false, text: k, plan: { units: 1n, fee: 1n, ask: 1n }, ixs: ["a", "t", "z"].map((q) => ({ programId: PublicKey.default, keys: [{ pubkey: q === "t" ? new PublicKey(taker) : ix(k), isSigner: false, isWritable: true }], data: Buffer.from(q) })) });
+  x.l.take = (c: any) => make(c.p.key); x.l.pending = () => ({ hold: new Map(), holdUser: new Map() }); x.l.o.chain = { own: { level: o.level ?? 0 }, slot: SLOT, simulate: async (ixs: any[]) => { asked.push(keysOf(ixs)); const at = ixs.findIndex((i) => i.data.toString() === "z" && o.bad?.includes(i.keys[0].pubkey.toBase58())); return at < 0 ? { ok: true, sig: "", logs: [] } : { ok: false, refused: true, index: at, code: 116, why: "healthy", logs: [] }; } };
+  x.l.o.outbox = { recs: [], open: () => [], send: async (ixs: any[], list: any[]) => { sent.push({ victims: list.map((q) => q.victim), ixs: ixs.length, parts: list.map((q) => q.part) }); return true; } };
+  const jobs = names.slice(0, n).map((key) => ({ c: { p: { key, legs: [] } } })), work = () => ({ all: new Map(), busy: new Set<string>(), why: new Map<string, string>() }); return { ...x, asked, sent, jobs, work, places: (slow = false) => x.l.places(true, slow, n) };
+}
+test("takeovers behind the first six share transactions: seven in one, the refreshes of our portfolio only once, two requests for each", async () => {
+  const x = crowd(16), w = x.work(); await x.l.packs(x.r, true, x.jobs, 3, w); assert.deepEqual(x.sent.map((q) => q.victims.length), [7, 7, 2]); assert.equal(x.asked.length, 3); assert.equal(x.sent[0].ixs, 3 + 6 * 2); assert.deepEqual(x.sent[0].parts.slice(0, 3), [[0, 3], [3, 5], [5, 7]]); assert.equal(w.busy.size, 16); assert.equal(new Set(x.sent.flatMap((q) => q.victims)).size, 16); assert.deepEqual(x.sent[0].victims, names.slice(0, 7), "in the order of the queue");
+  const y = crowd(16), v = y.work(); v.busy.add(names[3]); await y.l.packs(y.r, true, y.jobs, 1, v); assert.equal(y.sent.length, 1); assert.ok(!y.sent[0].victims.includes(names[3]), "whoever had a place of his own is not in it");
+});
+test("one who is refused in a shared transaction is left out, the others are sent at once; for a minute he goes only alone", async () => {
+  const x = crowd(7, { bad: [names[2], names[5]] }); await x.l.packs(x.r, true, x.jobs, 1, x.work()); assert.deepEqual(x.sent.map((q) => q.victims), [[0, 1, 3, 4, 6].map((i) => names[i])]); assert.equal(x.asked.length, 3); x.sent.length = x.asked.length = 0;
+  await x.l.packs(x.r, true, x.jobs, 1, x.work()); assert.equal(x.asked.length, 1); assert.equal(x.sent[0].victims.length, 5); x.b.ms += 60_001; await x.l.packs(x.r, true, x.jobs, 1, x.work()); assert.ok(x.asked[1].includes(names[2]), "after a minute he may again");
+});
+test("how many shared transactions there are follows the request budget as it is now; after a slow round there is one", () => {
+  for (const [level, packs] of [[-60, 2], [0, 2], [20, 5], [600, 10]] as const) assert.deepEqual(crowd(1, { level }).places(), { alone: 6, packs }); assert.deepEqual(crowd(1, { level: 600 }).places(true), { alone: 2, packs: 1 });
+  const { l } = lone(); assert.deepEqual(l.places(false, false, 3), { alone: 6, packs: 0 }); assert.deepEqual(l.places(false, false, 7), { alone: 2, packs: 4 });
+});
+test("how fast a price moves in a round: the fastest of the last ones, and it calms down; a first price is no move", () => {
+  const { l, r } = lone(), m = r.markets.get(M), at = (price: bigint) => { r.markets.set(M, { ...m, markPrice: price }); l.watch(r.markets); return Math.round(l.speed(M)); }; assert.equal(at(0n), 25); assert.equal(at(100n * U), 25); assert.equal(at(99n * U), 100); assert.equal(at(99n * U), 80); assert.equal(at(101n * U), 202); for (let i = 0; i < 12; i++) at(101n * U); assert.equal(at(101n * U), 25);
 });

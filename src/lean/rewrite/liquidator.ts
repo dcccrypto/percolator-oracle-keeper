@@ -2,7 +2,7 @@
  * rewrite/liquidator.ts — who is refreshed, taken over, closed and cleared, in which order (design: docs/lean-keeper-rewrite.md). The arithmetic is the program's own (plan.ts on vendor/core2);
  * every plan is made on portfolios read in this round, and the program judges it again when it lands.
  *
- * THE ORDER of urgent work is `inTime` (plan.ts) and nothing else: the few for whom the buffers would pay more than for all smaller ones together; then whoever has the least time, and when there is not time enough for all, those last for whom the buffers would pay least. A refusal costs one question more; it changes no rank and makes no pause. All that
+ * THE ORDER of urgent work is `inTime` (plan.ts) and nothing else: whoever would be broke soonest at the speed of the prices now; when there are not places enough for all, those last for whom the buffers would pay least. A refusal costs one question more; it changes no rank and makes no pause. All that
  * outlives the round: after an error on chain more of the taker's money is left out in the next plan for him (SAFETY_AGAIN).
  *
  *   takeover (Op 15)   a position below its maintenance margin goes to one of our takeover portfolios at the mark, for a fee. Nobody who can still pay is closed.
@@ -29,8 +29,8 @@ import { Book, type Row } from "./book.js";
 import type { Chain } from "./chain.js";
 import { userLane, type Bucket, type MarketBudgets } from "./budget.js";
 import { TX_MAX, errText, isOpen, keyOf, mkt, txSize, type Pfl } from "./core.js";
-import type { Outbox, Rec } from "./outbox.js";
-import { atStake, check, credit, deadLegs, freeCapital, inTrouble, notionalOf, planTakeover, inTime, lasts, rescue, savedBy, valueOn, youngAt, type Check, type Markets, type RiskLeg, type TakeoverPlan } from "./plan.js";
+import { Outbox, type Rec } from "./outbox.js";
+import { atStake, check, credit, deadLegs, freeCapital, inTrouble, notionalOf, planTakeover, inTime, rescue, roundsLeft, savedBy, valueOn, youngAt, type Check, type Markets, type RiskLeg, type TakeoverPlan } from "./plan.js";
 import type { FeedPrice } from "./prices.js";
 import type { Pins, Served } from "./registry.js";
 
@@ -43,6 +43,10 @@ export interface Round {
   /** the bank a market was read from */ marketSlot: (k: string) => number; /** reads these once more, at most 100, for our own markets or for those of users; never throws */ again: (keys: PublicKey[], own: boolean) => Promise<void>; /** the last round took long: the node answers slowly, so fewer things at once and a new read sooner */ slow: boolean;
 }
 interface Take { v: Served; c: Check; r: RiskLeg; taker: Pfl; plan: TakeoverPlan; ixs: TransactionInstruction[]; text: string; newLeg: boolean }
+/** Takeovers into one portfolio in one transaction. The first has all of its refreshes; those behind it need only the one of their own loser, because the portfolio was refreshed and paid in the same transaction. `parts` = whose each instruction is */
+function shared(list: readonly Take[]): { ixs: TransactionInstruction[]; parts: [number, number][] } {
+  const ixs: TransactionInstruction[] = [], parts: [number, number][] = []; list.forEach((x, i) => { const from = ixs.length; ixs.push(...(i ? [x.ixs[0], x.ixs.at(-1)!] : x.ixs)); parts.push([from, ixs.length]); }); return { ixs, parts };
+}
 /** one trader in the queue: with `save` his gain is tried first, and he is taken over or closed when that is refused */
 interface Job { c: Check; save?: Item[] }
 /** what our own transactions do to portfolios that this read does not show yet */
@@ -82,6 +86,14 @@ const id = (k: string, kind: Kind, own: boolean): string => `${k}:${kind}:${own 
 const pauseOf = (kind: Kind, own: boolean): number | undefined => (kind === "save" || kind === "owes" ? 1_500 : kind === "close" ? 20_000 : own ? 60_000 : undefined);
 const stamp = (p: Pfl) => `${p.capital}/${p.totalLockedMm}/${p.legs.map((l) => `${l.index}:${l.side}:${l.rawBasis}:${l.entryK}:${l.posPnl}`).join()}`;
 
+/**
+ * Takeovers in one round: the first of the queue go alone, so that nobody else's account can spoil the transaction; those behind them share transactions, up to PACK in one (a further one needs about 80 bytes and 20,000 to 35,000 CU
+ * more, and no request). How many of those there are follows the request budget as it is now: two requests each.
+ */
+const PACK = 7, /** in the plan of who can wait: they are rarely full */ PACKED = 5, PACKS = [2, 10], PACK_REQUESTS = 4, /** whoever was refused in a shared one goes only alone for so long */ APART_MS = 60_000;
+/** a price is taken to move so far (in bps) in a round at least; `CALM` = what stays of the fastest move after each round */
+const SPEED_MIN = 25, CALM = 0.8;
+
 /** walks a queue from its top with so many places: whoever is refused gives his to the next in the queue */
 export async function walk<T>(queue: readonly T[], places: number, asked: number, refused: (x: T) => Promise<boolean>): Promise<void> {
   let i = 0; const most = Math.min(queue.length, asked); await Promise.all(Array.from({ length: places }, async () => { while (i < most) if (!(await refused(queue[i++]))) return; }));
@@ -102,6 +114,7 @@ export class Liquidator {
   /** by laneKey: when he was last waited for because of a gain on ours, or only on markets of users */ private readonly saving = new Map<string, number>(); /** by laneKey: when those who owe his gain were sent on their own */ private readonly paid = new Map<string, number>(); private readonly refreshed = new Map<string, number>();
   /** portfolio -> what was sent for it and shows no effect yet (by `id`), with what it looked like then */ private readonly sent = new Map<string, Map<string, string>>(); private readonly said = new Map<string, number>();
   /** who is in the queue of our own markets, or has something under way there: users' work leaves him alone */ private front: ReadonlySet<string> = new Set();
+  /** market -> its mark, and how far it moves in a round */ private readonly speeds = new Map<string, { mark: bigint; bps: number }>(); /** portfolio -> until when it shares no transaction */ private readonly apart = new Map<string, number>();
   /** the share of users' markets in one round */ private readonly their: ReturnType<typeof userLane>;
   private readonly manifest: ReadonlySet<string>; /** our takeover portfolios */ readonly mine: ReadonlySet<string>;
   constructor(private readonly o: LiquidatorOptions) { this.their = userLane(o.userPurse.perMin); this.manifest = new Set(o.pins.official.map((x) => x.market.toBase58())); this.mine = new Set(o.takers.map((k) => k.toBase58())); }
@@ -118,10 +131,21 @@ export class Liquidator {
     if (c.state === "broke") return counts([...c.losses].reduce((n, [k, x]) => (ours(k) ? n + x : n), 0n)) || c.p.legs.every((l) => ours(mkt(l))); if (c.state === "unknown") return c.p.legs.some((l) => ours(mkt(l)));
     return counts(savedBy(c, r.markets, ours));
   }
-  /** THE order of all urgent work (`inTime`): how long he lasts, and what the buffers of these markets would pay for him. Nothing that was refused before, no count and no turn has a part in it */
+  /** THE order of all urgent work (`inTime`): how many rounds he has left, and what the buffers of these markets would pay for him. Nothing that was refused before, no count and no turn has a part in it */
   private order<T>(r: Pick<Round, "markets">, own: boolean, list: readonly T[], of: (x: T) => { key: string; p: Pick<Pfl, "capital" | "legs"> }, /** takeovers, closings and saves have places of their own */ kind: (x: T) => string = () => ""): T[] {
-    const on = this.on(own), rows = list.map((x) => { const { key, p } = of(x); return { x, key, stake: atStake(p, r.markets, on), v: valueOn(p, r.markets, on), lasts: lasts(p, r.markets, on), kind: kind(x) }; });
-    return inTime(rows.sort((a, b) => up(a.stake, b.stake) || up(a.v, b.v) || (a.key < b.key ? -1 : 1)), (own ? PLACES : this.their.places)).map((y) => y.x);
+    const on = this.on(own), rows = list.map((x) => { const { key, p } = of(x); return { x, key, stake: atStake(p, r.markets, on), v: valueOn(p, r.markets, on), left: roundsLeft(p, r.markets, on, this.speed), kind: kind(x) }; }), { alone, packs } = this.places(own, false, Infinity), one = own ? PLACES : this.their.places;
+    return inTime(rows.sort((a, b) => up(a.stake, b.stake) || up(a.v, b.v) || (a.key < b.key ? -1 : 1)), (k) => (k === "takeover" ? alone + packs * PACKED : one)).map((y) => y.x);
+  }
+  /** how far the price of this market moves in a round now, in bps */
+  readonly speed = (market: string): number => Math.max(SPEED_MIN, this.speeds.get(market)?.bps ?? 0);
+  private watch(markets: Markets): void {
+    for (const [k, m] of markets) { const was = this.speeds.get(k), d = !was || was.mark === 0n ? 0n : m.markPrice > was.mark ? m.markPrice - was.mark : was.mark - m.markPrice; this.speeds.set(k, { mark: m.markPrice, bps: Math.max(was && was.mark > 0n ? Number((d * 10_000n) / was.mark) : 0, (was?.bps ?? 0) * CALM) }); }
+    for (const k of this.speeds.keys()) if (!markets.has(k)) this.speeds.delete(k);
+  }
+  /** transactions for takeovers in one round: with one trader each, and shared ones. `n` = traders in the queue */
+  private places(own: boolean, slow: boolean, n: number): { alone: number; packs: number } {
+    if (own) return slow ? { alone: SLOW, packs: 1 } : { alone: PLACES, packs: Math.max(PACKS[0], Math.min(PACKS[1], Math.floor(this.o.chain.own.level / PACK_REQUESTS))) };
+    const all = slow ? SLOW : this.their.places; if (n <= all) return { alone: all, packs: 0 }; const alone = Math.max(1, Math.floor(all / 3)); return { alone, packs: all - alone };
   }
   private queue(r: Pick<Round, "markets">, own: boolean, all: Iterable<Check>): Check[] {
     const on = this.on(own); return this.order(r, own, [...all].filter((c) => (inTrouble(c) || c.state === "held" || c.collects) && (this.own(r, c) === own || (!own && c.state === "takeover" && c.risk.some((x) => on(x.market))))), (c) => ({ key: c.p.key, p: c.after ?? c.p }), (c) => c.state);
@@ -197,7 +221,7 @@ export class Liquidator {
 
   /** One round on fresh reads. Everything for our own markets is decided and sent; what users' markets need is the answer: the caller runs it beside the next rounds, so that nothing of ours waits for it */
   async act(r: Round): Promise<() => Promise<void>> {
-    const s = this.stats, flying = this.o.outbox.open(); this.hot = flying.some((x) => !this.o.userTakers.has(x.taker)); this.hotUser = flying.length > 0;
+    const s = this.stats, flying = this.o.outbox.open(); this.watch(r.markets); this.hot = flying.some((x) => !this.o.userTakers.has(x.taker)); this.hotUser = flying.length > 0;
     let all = this.checks(r); const need = this.missing(r, true, all.values()); if (need.length) { await r.again(need, true); all = this.checks(r); }
     if (r.slot < this.o.outbox.dropped) return async () => {}; // a node far behind: a takeover of ours would be missing in it
     // what was sent and now shows its effect
@@ -212,8 +236,8 @@ export class Liquidator {
   }
   /** everything for one class of markets: the urgent things at the same time, each kind with its own places, then the rest */
   private async lane(r: Round, own: boolean, w: Work): Promise<void> {
-    const queue = this.queue(r, own, w.all.values()); if (own) this.front = new Set(queue.map((c) => c.p.key)); const places = r.slow ? SLOW : own ? PLACES : this.their.places, asked = own ? ASKED : this.their.asked, { closes, saves, takes } = this.sort(r, own, queue, w);
-    await Promise.all([this.takeovers(r, own, takes, places, w), walk(closes, places, asked, async (x) => (x.save && (await this.saves(r, own, x.save, x.c, w)) ? false : this.send(r, [x.item], 1, own))), own ? walk(saves, places, ASKED, (x) => this.parts(r, x, w)) : this.send(r, saves.flat(), this.their.few, false)]);
+    const queue = this.queue(r, own, w.all.values()); if (own) this.front = new Set(queue.map((c) => c.p.key)); const places = r.slow ? SLOW : own ? PLACES : this.their.places, asked = own ? ASKED : this.their.asked, { closes, saves, takes } = this.sort(r, own, queue, w), { alone, packs } = this.places(own, r.slow, takes.length);
+    await Promise.all([this.takeovers(r, own, takes, alone, w).then(() => this.packs(r, own, takes, packs, w)), walk(closes, places, asked, async (x) => (x.save && (await this.saves(r, own, x.save, x.c, w)) ? false : this.send(r, [x.item], 1, own))), own ? walk(saves, places, ASKED, (x) => this.parts(r, x, w)) : this.send(r, saves.flat(), this.their.few, false)]);
     if (own) this.front = new Set(w.busy); this.note(r, own, queue, w); await this.send(r, this.rest(r, own, w), own ? NORMAL : this.their.few, own);
   }
   /** the gains that keep somebody who is not in trouble: from what the traders in trouble left of the round's transactions, in the order of the queue, as many of the refreshes as there is room for */
@@ -282,10 +306,31 @@ export class Liquidator {
         if (kept.has(take!.taker.key) || (!own && this.front.has(k))) continue; // somebody larger is asked again first, and he is planned anew; or he is in our own queue by now
         if (got.has(take!.taker.key)) { w.why.set(k, `${short(take!.taker.key)} gets another position in this round`); continue; }
         if (sent >= places) { w.why.set(k, "queued"); continue; } // those asked a second time come on top of the places
-        over.add(k); sent++; if (take!.newLeg) got.add(take!.taker.key); w.why.set(k, "is being taken over"); sends.push(this.hand(take!));
+        over.add(k); sent++; if (take!.newLeg) got.add(take!.taker.key); w.why.set(k, "is being taken over"); sends.push(this.hand([take!], take!.ixs));
       }
       await Promise.all(sends); if (!refused && !freed) break;
     }
+  }
+  /** Those of the queue that had no place of their own: several of them, into the same takeover portfolio, in one transaction. Whoever makes the program refuse it is left out and it is asked again; for a minute he then goes alone */
+  private async packs(r: Round, own: boolean, jobs: readonly Job[], most: number, w: Work): Promise<void> {
+    const left = jobs.filter((x) => !x.save && !w.busy.has(x.c.p.key) && (own || !this.front.has(x.c.p.key))); if (most <= 0 || !left.length) return;
+    const p = this.pending(r), slot = this.bank(r), t = this.o.now(), takes: Take[] = [], packs: Take[][] = [], open = new Map<string, Take[]>(); let tries = 0; for (const [k, at] of this.apart) if (at <= t) this.apart.delete(k);
+    for (const x of this.o.outbox.recs) if (x.part && Outbox.blames(x)) this.apart.set(x.victim, t + APART_MS);
+    for (const { c } of left) {
+      const k = c.p.key; if (p.hold.has(k) || (!own && p.holdUser.has(k)) || this.apart.has(k)) continue; if (tries++ >= TRIES || takes.length >= most * PACK) break;
+      try {
+        const x = this.take(c, r, slot, p, takes, own, false, null, true); if (typeof x === "string") { w.why.set(k, x); continue; }
+        const had = x.newLeg ? undefined : open.get(x.taker.key); if (had && had.length < PACK && txSize(shared([...had, x]).ixs, this.o.payer) <= TX_MAX) { had.push(x); takes.push(x); continue; }
+        if (packs.length >= most) break; if (!own && !this.o.budgets.try(x.r.market)) { w.why.set(k, `${x.v.name} has used up its transactions for now`); continue; } const one = [x]; takes.push(x); packs.push(one); if (!x.newLeg) open.set(x.taker.key, one);
+      } catch (e) { w.why.set(k, `left out: ${errText(e).slice(0, 120)}`); this.once(`error:${k}`, `WARNING ${k}: ${errText(e).slice(0, 200)}`); }
+    }
+    await Promise.all(packs.map(async (list) => {
+      for (let n = 0; n < 3 && list.length; n++) {
+        const { ixs, parts } = shared(list); if (!own) this.theirs(); const v = await this.o.chain.simulate(ixs, own, ASK_MS);
+        if (v.ok || !v.refused) { for (const x of list) { w.busy.add(x.c.p.key); w.why.set(x.c.p.key, "is being taken over"); } return this.hand(list, ixs, parts); }
+        const bad = parts.findIndex(([from, to]) => v.index >= from && v.index < to); if (bad < 0) return; const [x] = list.splice(bad, 1), k = x.c.p.key; this.apart.set(k, t + APART_MS); w.why.set(k, "the program refused it beside others"); this.once(`refused:${k}`, `REFUSED takeover ${x.text}: ${v.code ?? ""} ${v.why}`, 60_000);
+      }
+    }));
   }
   /** one request for a user's market: from their purse, not from the requests of ours */
   private theirs(): void { this.o.userPurse.take(); this.o.chain.theirs(1); }
@@ -294,9 +339,9 @@ export class Liquidator {
     if (!own) this.theirs(); const v = await this.o.chain.simulate(x.ixs, own, ASK_MS); if (v.ok || !v.refused) return false;
     this.once(`refused:${x.c.p.key}`, `REFUSED takeover ${x.text}: ${v.code ?? ""} ${v.why} | ${v.logs.slice(-3).join(" | ").slice(0, 300)}`, 60_000); return true;
   }
-  private async hand(x: Take): Promise<void> {
-    if (!this.o.live) { this.o.log(`DRY would take over ${x.text}`); return; }
-    if (!x.v.official) this.theirs(); try { if (await this.o.outbox.send(x.ixs, { plan: x.text, victim: x.c.p.key, taker: x.taker.key, market: x.r.market, side: x.r.leg.side, units: x.plan.units, fee: x.plan.fee, newLeg: x.newLeg, ...(x.v.official ? {} : { most: x.plan.ask }) })) this.stats.takeovers++; } catch (e) { this.o.log(`NOT SENT takeover ${x.text}: ${errText(e).slice(0, 160)}`); } // no blockhash: planned again in the next round, and the rest of this one goes on
+  private async hand(list: readonly Take[], ixs: readonly TransactionInstruction[], parts: readonly [number, number][] = []): Promise<void> {
+    if (!this.o.live) { for (const x of list) this.o.log(`DRY would take over ${x.text}`); return; }
+    if (!list[0].v.official) this.theirs(); try { if (await this.o.outbox.send(ixs, list.map((x, i) => ({ plan: x.text, victim: x.c.p.key, taker: x.taker.key, market: x.r.market, side: x.r.leg.side, units: x.plan.units, fee: x.plan.fee, newLeg: x.newLeg, ...(x.v.official ? {} : { most: x.plan.ask }), ...(list.length > 1 ? { part: parts[i] } : {}) })))) this.stats.takeovers += list.length; } catch (e) { this.o.log(`NOT SENT takeover ${list.map((x) => x.text).join("; ")}: ${errText(e).slice(0, 160)}`); } // no blockhash: planned again in the next round, and the rest of this one goes on
   }
 
   /** since when each is in trouble, and why it still is. Those for whom nothing can be done make the rounds fast only for a while */
@@ -342,7 +387,7 @@ export class Liquidator {
   }
 
   /** plans a takeover of one position of `c` on the markets of this class; or says why none is possible now */
-  private take(c: Check, r: Round, slot: bigint, { takers, shut, coming }: Pending, /** the others of this round */ takes: readonly Take[], own: boolean, /** he was refused a moment ago */ again: boolean, /** new places that somebody larger is asked for in this wave: he is asked for them beside him */ beside: ReadonlySet<string> | null = null): Take | string {
+  private take(c: Check, r: Round, slot: bigint, { takers, shut, coming }: Pending, /** the others of this round */ takes: readonly Take[], own: boolean, /** he was refused a moment ago */ again: boolean, /** new places that somebody larger is asked for in this wave: he is asked for them beside him */ beside: ReadonlySet<string> | null = null, /** he may share a transaction: whoever sends it pays for it */ shares = false): Take | string {
     if (!this.o.takers.length) return "no takeover portfolio is configured: only closed once it is broke"; const reasons: string[] = [];
     const ours = (k: string) => r.served.get(k)?.official === true;
     for (const x of c.risk.filter((l) => this.manifest.has(l.market) === own).sort((a, b) => Number(a.stale) - Number(b.stale) || up(a.short, b.short) || up(a.notional, b.notional))) {
@@ -354,7 +399,7 @@ export class Liquidator {
       // an old one says nothing about where the price is now: the mark may be as old, and we would pay for what happened since
       if (!v.official && (!f || f.ageS > v.maxSourceAge + (v.push ? 0n : 2n))) { reasons.push(`the feed of ${v.name} has no young price`); continue; }
       if (room !== null && room <= this.o.userCap / 20n) { reasons.push(`we hold ${usd(this.o.userCap - this.o.userCap / 50n - room)} of ${v.name}, a user's market (limit ${usd(this.o.userCap)})`); continue; }
-      const safetyBps = again || this.o.outbox.recs.some((q) => q.victim === c.p.key && q.err !== null) ? SAFETY_AGAIN : SAFETY; let best: { taker: Pfl; plan: TakeoverPlan; score: number } | null = null, whys: string[] = [];
+      const safetyBps = again || this.o.outbox.recs.some((q) => q.victim === c.p.key && Outbox.blames(q)) ? SAFETY_AGAIN : SAFETY; let best: { taker: Pfl; plan: TakeoverPlan; score: number } | null = null, whys: string[] = [];
       // whoever holds this side already, or will when our own transaction lands
       const holds = (p: Pfl) => coming.has(place(p.key, x.market, x.leg.side)) || p.legs.some((l) => mkt(l) === x.market && isOpen(l) && l.side === x.leg.side), busy = (p: Pfl) => shut.has(p.key) && !beside?.has(place(p.key, x.market, x.leg.side)), waits = pool.find((p) => busy(p) && holds(p)), most = room === null ? undefined : (room * 1_000_000n) / m.markPrice;
       for (const p of pool) {
@@ -371,7 +416,7 @@ export class Liquidator {
         // a stranger chose this market: we buy only what is worth it at the feed's price, never at a mark that is still on its way
         const long = x.leg.side === 1, off = long ? m.markPrice - f!.price : f!.price - m.markPrice, loss = off > 0n ? (plan.contracts * off) / 1_000_000n : 0n;
         if (loss > plan.fee) { reasons.push(`the price of ${v.name} is still ${usd(loss)} behind its feed, the fee is ${usd(plan.fee)}`); continue; }
-        if (!this.o.budgets.try(x.market)) { reasons.push(`${v.name} has used up its transactions for now`); continue; }
+        if (!shares && !this.o.budgets.try(x.market)) { reasons.push(`${v.name} has used up its transactions for now`); continue; }
       }
       const { pins } = this.o, ixs = [...plan.refresh.map((q) => refreshPortfolio(pins.percolator, { dex: pins.dex, portfolio: keyOf(q.who === "loser" ? c.p.key : taker.key), markets: q.markets.map((y) => y.market) })),
         takeover(pins.percolator, { dex: pins.dex, loserPortfolio: keyOf(c.p.key), takerPortfolio: keyOf(taker.key), taker: this.o.payer, markets: plan.passed.map((y) => y.market), market: keyOf(x.market), contracts: plan.ask })];
