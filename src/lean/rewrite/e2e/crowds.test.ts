@@ -4,13 +4,14 @@
  */
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { U, World, core, mkt, test, type Trader } from "./world.js";
+import { FR, U, World, core, mkt, test, type Launched, type Trader } from "./world.js";
 import bs58 from "bs58";
 import { PublicKey, Transaction } from "@solana/web3.js";
 import { CLOCK } from "../chain.js";
 import { keyOf } from "../core.js";
 import { check, planTakeover } from "../plan.js";
 
+const crankIx = (w: World, x: Launched) => FR.crank(w.ids.feed_relay, { cfg: x.relay, market: x.market, source: x.feed.key, relayPda: FR.deriveRelayPda(w.ids.feed_relay, x.relay)[0], percolator: w.ids.percolator });
 const T = (n: string, f: (c: TestContext) => Promise<void>) => test(n, { timeout: 1_500_000 }, f), keys = (t: Trader[]) => t.map((x) => x.pfl), tight = { imBps: 5_000n, mmBps: 4_950n };
 /** how one transaction of ours fails, once: he closes a small position between our read and our transaction, on our market or on a launched one; somebody pays into his portfolio; a stranger takes him over first */
 type Trip = "none" | "own" | "user" | "gift" | "stranger";
@@ -40,6 +41,16 @@ for (const trip of ["own", "user", "gift"] as const) T(`${{ own: "he moves on ou
 T("a stranger takes a piece of him over just before us, with 300 small ones on BTC in trouble at the same time", (c) => fall(c, { ...whale, crowd: 300, cents: 111n, takers: 6, trip: "stranger" }));
 T("300 with $10 on BTC and $2,000 in markets of their own, short there by more than he is on BTC: he comes first all the same", (c) => fall(c, { ...whale, crowd: 300, side: 2_000n, takers: 6, trip: "gift" }));
 
+T("GAIN the keeper starts again in a fall and finds him broke on BTC with a gain on ETH that covers it; whoever owes that gain changes his list of markets just before our transaction: the program closes nobody whose gain can be paid, he keeps his positions", async (c) => {
+  const w = new World(), f = ["BTC", "ETH", "SOL"].map((x) => w.feed(x, 100n * U)), l = f.map((x) => w.launch(x)), own = [0, 1].map(() => w.taker(50_000n * U)), k = w.keeper({ official: Object.fromEntries(l.map((x) => [x.feed.name, x])), takers: keys(own) }); await w.run(k, 20_000); for (const x of l) w.buffer(x.market, 1_000n * U);
+  const maker = w.trader(1_000_000n * U), v = w.trader(1_500n * U), owes = w.trader(3_000n * U), V = v.pfl.toBase58().slice(0, 6); w.trade(l[0].market, v, maker, 90n * U); w.trade(l[1].market, v, owes, 45n * U); w.trade(l[2].market, owes, maker, U / 50n); await w.run(k, 60_000);
+  // the keeper stands still while others move both prices
+  w.post(f[0], 82n * U); w.post(f[1], 120n * U); for (let i = 0; i < 900 && (w.M(l[0].market).markPrice > 82n * U || w.M(l[1].market).markPrice < 120n * U); i++) { w.pass(800); if (i % 20 === 0) for (const x of f) w.post(x, x.price); w.must(l.slice(0, 2).map((x) => crankIx(w, x))); }
+  const state = check(w.P(v), new Map(l.map((x) => [x.market.toBase58(), w.M(x.market)])), BigInt(w.slot)); assert.equal(state.state, "broke", "the case"); assert.equal(state.gains.length, 1);
+  let trips = 0; const his = v.pfl.toBuffer(), other = owes.pfl.toBuffer(); w.fault = (m, a) => { if (!trips && m === "sendTransaction") { const raw = Buffer.from(a[0]); if (raw.includes(his) && raw.includes(other) && w.send(w.tradeIxs(l[2].market, maker, owes, U / 50n), [maker.kp, owes.kp]).ok) trips++; } return undefined; };
+  const from = w.lines.length, at0 = w.landed.length; await w.run(k, 30_000); const lines = w.lines.slice(from).filter((x) => x.includes(V)), done = w.landed.slice(at0).filter((x) => x.ok && x.ops.some((q) => q === "percolator:12" || q === "percolator:15")); c.diagnostic(JSON.stringify({ trips, closed: done.length, saves: lines.filter((x) => x.includes("owe its gain")).length }));
+  assert.equal(trips, 1); assert.equal(done.length, 0, lines.slice(-8).join("\n")); assert.equal(w.P(v).legs.filter((x) => x.rawBasis > 0n).length, 2); assert.equal(w.M(l[0].market).buffer, 1_000n * U); assert.equal(w.conserved(), 0n);
+});
 T("FLOOD six strangers whose gains on SOL need the refreshes of 64 losers each, $208 in all, on a gateway of 2 requests a second: a round stays small, he is served as before", async (c) => {
   const w = new World(), f = ["BTC", "ETH", "SOL"].map((x) => w.feed(x, 100n * U)), l = f.map((x) => w.launch(x)), own = Array.from({ length: 6 }, () => w.taker(50_000n * U)), unit = U / 100n;
   const k = w.keeper({ official: Object.fromEntries(l.map((x) => [x.feed.name, x])), takers: own.map((t) => t.pfl) }); await w.run(k, 20_000); for (const x of l) w.buffer(x.market, 1_000n * U);

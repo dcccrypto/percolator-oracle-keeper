@@ -107,6 +107,12 @@ test("users' work leaves alone whoever is in the queue of ours: no takeover, no 
   let asked = 0; const { l, c, r } = lone(), t = { ...c, state: "takeover" }; l.take = () => (asked++, "no"); l.front = new Set([names[0]]); await l.takeovers(r, false, [{ c: t }], 3, work()); assert.equal(asked, 0); l.front = new Set(); await l.takeovers(r, false, [{ c: t }], 3, work()); assert.equal(asked, 1);
 });
 
+test("the transactions for gains are given out in the order of the queue, to those in trouble first: nobody smaller, and nobody who is only kept by a gain, can use up what saves somebody larger", () => {
+  const plan = (list: { state: string; needs: number }[]) => { const { l, c, r } = lone(), w = { all: new Map(), busy: new Set<string>(), why: new Map<string, string>(), saves: 12 }, of = new Map<string, number>(); l.close = () => ({ ixs: [], ends: [] }); l.saveItems = (x: any) => Array.from({ length: of.get(x.p.key)! }, () => l.item(x, "save", true, [l.refresh(x.p)], "T"));
+    const queue = list.map((x, i) => { of.set(names[i], x.needs); return { ...c, p: { ...c.p, key: names[i], totalLockedMm: 0n, totalMm: 0n, totalIm: 0n }, state: x.state, collects: true, risk: [{ market: M, short: 1n }], losses: new Map([[M, 5n * U]]), loss: 5n * U }; }), s = l.sort(r, true, queue, w), has = (k: string) => [...s.closes, ...s.takes].some((x: any) => x.c.p.key === k && x.save) || s.saves.some((x: any) => x[0].who === k); return { got: list.map((_, i) => has(names[i])), left: w.saves }; };
+  assert.deepEqual(plan([{ state: "broke", needs: 2 }, { state: "takeover", needs: 11 }]), { got: [true, false], left: 10 }); assert.deepEqual(plan([{ state: "held", needs: 11 }, { state: "broke", needs: 2 }, { state: "takeover", needs: 3 }]), { got: [true, true, true], left: 7 }); assert.deepEqual(plan([{ state: "takeover", needs: 13 }, { state: "broke", needs: 1 }]).got, [false, true]);
+});
+
 /** the read of a round, alone: `fail` says what a request with these keys does */
 function reader(fail: (keys: string[], time: number) => "ok" | "fail" | "hang" | "late") {
   const b = bench(), times = new Map<string, number>(); let slot = 100; const calls: string[][] = [];

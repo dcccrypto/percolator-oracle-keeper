@@ -34,6 +34,7 @@ export const test = (name: string, o: { skip?: boolean | string; timeout?: numbe
 export const hashes = (): Record<string, string> => Object.fromEntries(Object.entries(files).map(([k, f]) => [k, createHash("sha256").update(fs.readFileSync(f)).digest("hex")]));
 
 const TOKEN = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+/** SLOT_MS=240: slots as fast as devnet's in December 2026 */ const SLOT = Number(process.env.SLOT_MS ?? 400);
 export const U = 1_000_000n;
 export interface Feed { name: string; key: PublicKey; feedId: Buffer; bump: number; idx: number; price: bigint; live: boolean }
 export interface Launched { market: PublicKey; record: PublicKey; relay: PublicKey; creator: Keypair; feed: Feed }
@@ -82,7 +83,7 @@ export class World {
   private clock(slot: bigint): void { const c = this.svm.getClock(); this.svm.setClock(new this.lite.Clock(slot, c.epochStartTimestamp, c.epoch, c.leaderScheduleEpoch, this.unix)); }
   /** time passes, slot by slot; what was sent lands; the price pusher posts every 20 s and whenever a price moved */
   pass(ms: number): void {
-    this.frac += ms; while (this.frac >= 400) { this.frac -= 400; this.ms += 400; this.clock(BigInt(this.slot) + 1n); for (const f of this.feeds) if (f.live && this.slot % 50 === 0) this.post(f, f.price); this.land(); for (const x of this.later.splice(0)) if (x.ms <= this.ms) x.f(); else this.later.push(x); }
+    this.frac += ms; while (this.frac >= SLOT) { this.frac -= SLOT; this.ms += SLOT; this.clock(BigInt(this.slot) + 1n); for (const f of this.feeds) if (f.live && this.slot % 50 === 0) this.post(f, f.price); this.land(); for (const x of this.later.splice(0)) if (x.ms <= this.ms) x.f(); else this.later.push(x); }
   }
   private land(): void { const q = this.queue; this.queue = []; for (const x of q) if (this.slot < x.at) this.queue.push(x); else if (this.slot <= x.until) this.statuses.set(x.sig, this.exec(x.tx, x.raw.length, x.sig)); }
 
@@ -119,7 +120,7 @@ export class World {
     const refused = (v: { err: { index: number; code: number | null; text: string } | null; logs: string[] }) => Object.assign(new Error(`Simulation failed. \nMessage: Transaction simulation failed: Error processing Instruction ${v.err!.index}: ${v.err!.code === null ? v.err!.text.slice(0, 120) : `custom program error: 0x${v.err!.code.toString(16)}`}. `), { logs: v.logs });
     return {
       rpcEndpoint: "http://127.0.0.1:0",
-      getMultipleAccountsInfoAndContext: call("getMultipleAccounts", (keys: PublicKey[]) => { if (keys.length > 100) throw new Error("too many accounts"); for (const k of keys) w.known.add(k.toBase58()); return { context: { slot: w.slot }, value: keys.map((k) => w.get(k)) }; }),
+      getMultipleAccountsInfoAndContext: call("getMultipleAccounts", (keys: PublicKey[], o: any) => { if (keys.length > 100) throw new Error("too many accounts"); for (const k of keys) w.known.add(k.toBase58()); const cut = o?.dataSlice; return { context: { slot: w.slot }, value: keys.map((k) => { const a = w.get(k); return a && cut ? { ...a, data: a.data.subarray(cut.offset, cut.offset + cut.length) } : a; }) }; }),
       getProgramAccounts: call("getProgramAccounts", (program: PublicKey, o: any) => ({ context: { slot: w.slot }, value: w.svm.getProgramAccounts(program.toBase58()).filter((a: any) => o.filters.every((f: any) => ("dataSize" in f ? a.data.length === f.dataSize : (() => { const b = bs58.decode(f.memcmp.bytes); return Buffer.from(a.data.slice(f.memcmp.offset, f.memcmp.offset + b.length)).equals(Buffer.from(b)); })()))).map((a: any) => ({ pubkey: new PublicKey(a.address), account: { data: Buffer.from(a.data), owner: program, lamports: Number(a.lamports), executable: false } })) })),
       getLatestBlockhash: call("getLatestBlockhash", () => ({ blockhash: w.nextHash(), lastValidBlockHeight: w.slot + 150 })),
       getEpochInfo: call("getEpochInfo", () => ({ blockHeight: w.slot, absoluteSlot: w.slot })),
@@ -201,7 +202,7 @@ export class World {
   taker(money: bigint): Trader { return this.trader(money, this.keeperKey); }
   /** runs the keeper for `ms` of test time, or until `done` */
   async run(k: Keeper, ms: number, done?: () => boolean): Promise<number> {
-    const t0 = this.ms, end = t0 + ms; while (this.ms < end) { const pause = await k.round(); await k.quiet(); if (done?.()) break; this.pass(Math.max(400, pause)); } return this.ms - t0;
+    const t0 = this.ms, end = t0 + ms; while (this.ms < end) { const pause = await k.round(); await k.quiet(); if (done?.()) break; this.pass(Math.max(SLOT, pause)); } return this.ms - t0;
   }
   /** requests in the last `ms`, by method */
   requests(ms: number): Record<string, number> { const out: Record<string, number> = {}; for (const c of this.calls) if (c.ms > this.ms - ms) out[c.method] = (out[c.method] ?? 0) + 1; return out; }

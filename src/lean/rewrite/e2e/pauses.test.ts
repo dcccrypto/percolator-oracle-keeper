@@ -105,7 +105,7 @@ async function requests(c: any, many: boolean): Promise<number> {
   let low = 1, n = 0, at = w.ms; await w.run(k, 600_000, () => { low = Math.min(low, k.chain.own.fill); if (many && w.ms - at >= 2_000) { at = w.ms; if (n++ < 200) w.launch(meme); w.trade(x.market, n % 2 ? a : b, n % 2 ? b : a, U / 10n); } return false; });
   c.diagnostic(`${n} launches; requests a minute at the end ${k.chain.perMinute}; the share left for our own markets never fell below ${low.toFixed(2)}, all together ${k.chain.bucket.fill.toFixed(2)}`); return low;
 }
-T("REQUESTS a stranger who launches and trades all the time does not use up the requests of our own markets", async (c) => { const alone = await requests(c, false), busy = await requests(c, true); assert.ok(busy >= Math.min(0.5, alone - 0.1), `${busy} against ${alone}`); });
+T("REQUESTS a stranger who launches and trades all the time does not use up the requests of our own markets", async (c) => { const alone = await requests(c, false), busy = await requests(c, true); c.diagnostic(`own share left: ${busy} against ${alone} alone`); assert.ok(busy >= alone - 0.01, `${busy} against ${alone}`); });
 
 T("SAVED a gain in a user's market that saved him a moment ago does not cost him the save by his gain on ours", async (c) => {
   const s = await stage(2, 2), { w, k, f, l } = s, meme = w.feed("MEME", 100n * U), x = w.launch(meme); await w.run(k, 60_000, () => w.M(x.market).markPrice > 0n); w.buffer(x.market, 200n * U);

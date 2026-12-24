@@ -11,7 +11,7 @@ import { PORTFOLIO_SIZE, unsettledPnl, type Market } from "./vendor/core2/index.
 import { isOpen, mkt, readPortfolio, type Pfl } from "./core.js";
 import type { Acct } from "./chain.js";
 
-export interface Row { p: Pfl; slot: number; readMs: number }
+export interface Row { p: Pfl; slot: number; readMs: number; /** the last scan did not show it, though it had positions */ lost?: boolean }
 const SCAN_MS = 60_000, SCAN_SOON_MS = 8_000, /** when only positions on markets of users changed: anybody can change those all day long */ SCAN_USER_MS = 20_000, FAIL_MS = 5_000;
 /** a portfolio is near trouble below this share (percent) of its maintenance margins */
 const NEAR_PCT = 130n;
@@ -22,7 +22,7 @@ export class Book {
   constructor(private readonly o: { percolator: PublicKey; dex: PublicKey; now: () => number }) {}
 
   put(key: string, a: Acct | null | undefined): Row | null {
-    const had = this.rows.get(key); if (!a) return had ?? null;
+    const had = this.rows.get(key); if (!a) { if (had?.lost) this.rows.delete(key); return had ?? null; }
     if (had && had.slot > a.slot) return had; // a node that is behind
     if (!a.owner.equals(this.o.percolator) || a.data.length !== PORTFOLIO_SIZE) { this.rows.delete(key); return null; }
     try { const p = readPortfolio(key, a.data); if (!p.dex.equals(this.o.dex)) { this.rows.delete(key); return null; } const r = { p, slot: a.slot, readMs: this.o.now() }; this.rows.set(key, r); return r; } catch { this.rows.delete(key); return null; }
@@ -42,7 +42,7 @@ export class Book {
   scanResult(rows: readonly { key: string; a: Acct }[] | null, bank: number): void {
     const t = this.o.now(); if (!rows) { this.failMs = t; this.badSinceMs ??= t; this.changed = true; return; }
     this.badSinceMs = null; const found = new Set(rows.map((r) => r.key)); for (const r of rows) this.put(r.key, r.a);
-    for (const [k, r] of this.rows) if (!found.has(k) && r.slot < bank) this.rows.delete(k); // closed
+    for (const [k, r] of this.rows) if (!found.has(k) && r.slot < bank) { if (r.p.legs.some(isOpen)) r.lost = true; else this.rows.delete(k); } // closed. One that had positions is only forgotten when its own read says so too: a scan that comes back short must not take everybody's protection away
   }
 
   /** those with a place on one of these markets, open or with an unpaid gain */

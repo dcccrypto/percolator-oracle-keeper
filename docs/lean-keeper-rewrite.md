@@ -32,7 +32,7 @@ A liquidation whose debt is not covered by the market's buffer makes the program
 
 Urgent work is sorted by one number, `atStake` (`plan.ts`): what the buffers of our markets would pay for this trader if the price went another 10 % against him. It is his loss that is not booked yet and 10 % of the value of his positions there, less the lock of each of these positions, less his free money. Nothing else has a part in the order: not how often he was refused, not how many others there are, not what he does in other markets.
 
-- In one round: 6 takeovers, 6 closings and 6 refreshes that pay somebody a gain he needs; for users' markets 3, 3 and 2. After a round of more than 5 s only 2 of each, so that the next read comes sooner. One gain can need the refreshes of 64 others: all gains on our markets together get 12 transactions in a round (4 after a slow one), in the order of the queue.
+- In one round: 6 takeovers, 6 closings and 6 refreshes that pay somebody a gain he needs; for users' markets 3, 3 and 2. After a round of more than 5 s only 2 of each, so that the next read comes sooner. One gain can need the refreshes of 64 others: all gains on our markets together get 12 transactions in a round (4 after a slow one): first for those in trouble, in the order of the queue, then for those whom a gain keeps.
 - A refusal gives the place to the next in the queue, up to 12 traders in all (6 for users' markets).
 - A refused takeover is read, planned and asked once more in the same round, before anybody smaller gets the portfolio of its plan. Refused twice, the others go on, and in the next round he is where he was. Urgent work of ours has no pause.
 - A takeover that failed on chain is planned again in the next round. One that was never seen landing holds its victim until its blockhash is dead.
@@ -49,7 +49,7 @@ Anybody can launch a market, stop its price, or leave dust positions in it. None
 - A trader who is broke on one of ours is closed even if a user market of his is paused or has an old price (then that market is wound down).
 - What users' markets may use: transactions from a purse of their own (it fills with half of `LEAN_RPC_PER_MIN` a minute), and requests of their own only while the budget is at least half full, or in one round of four. That is no cap on requests: what is read for them is not counted against ours. Their transactions are sent separately and beside the rounds, so no round waits for them. Below `LEAN_PAYER_CRIT_SOL` nothing is sent for them. Trouble in them is a warning (code 1), never code 2.
 - Whose work is it? A takeover: the market's. A closing or a refresh is ours when at least $1 of the loss is on one of our markets, or the trader has nothing elsewhere. A refresh that pays a gain is ours when it is a gain of $1 or more on one of ours that keeps him above his margin. A little BTC in a stranger's portfolio makes nothing ours.
-- What the keeper remembers about a trader (what is on its way, the pause after a refusal, since when he is in trouble) is kept apart for each class and each kind of work. A refresh that fails because of a user's market pauses only such refreshes; a takeover of his on a user's market does not hold back one on BTC; a takeover never waits for a refresh.
+- What the keeper remembers about a trader (what is on its way, the pause after a refusal, since when he is in trouble) is kept apart for each class and each kind of work. A refresh that fails because of a user's market pauses only such refreshes; a takeover of his on a user's market does not hold back one on BTC; a takeover waits for a refresh only when that pays the trader the gain that saves him, once in 150 slots for 15 slots.
 - If a trader changed his list of markets after our read, the program refuses (125 for one more, 122 for one less). That costs him one question.
 - The limit of $1,000 counts what we hold, what was sent and is not seen yet, and what this round sends, each at the most it can bring. The amount asked for is never open-ended.
 
@@ -76,6 +76,6 @@ No `user` line = no takeovers in users' markets, only broke traders are closed t
 
     LEAN_REAL_PROGRAMS=1 [SHARD=0/8] [CASE=GIFT,PAUSE] node --import tsx/esm --test src/lean/rewrite/e2e/*.test.ts
 
-`LEAN_ELF_CORE`, `LEAN_ELF_OURS` and `LITESVM_DIR` name other program files. Without any of these the tests are skipped. `WORLDS=40 WORLD_FROM=100 CASE=RANDOM` runs more of the random crowds (`crowds.test.ts`).
+`LEAN_ELF_CORE`, `LEAN_ELF_OURS` and `LITESVM_DIR` name other program files. Without any of these the tests are skipped. `WORLDS=40 WORLD_FROM=100 CASE=RANDOM` runs more of the random crowds (`crowds.test.ts`). `SLOT_MS=240` makes the slots as fast as devnet's (default 400).
 
 `e2e/stack-run.ts` runs the installed service through every duty against a stack deployed on a local surfpool; `e2e/stack-pause.ts` pauses two markets while a BTC trader goes under; `e2e/stack-rates.ts` counts its requests with 3 and 6 markets, also through a copy of the RPC gateway (settings in `e2e/stack.ts`).

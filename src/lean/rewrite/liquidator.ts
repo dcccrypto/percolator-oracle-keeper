@@ -210,28 +210,31 @@ export class Liquidator {
   /** everything for one class of markets: the urgent things at the same time, each kind with its own places, then the rest */
   private async lane(r: Round, own: boolean, w: Work): Promise<void> {
     const queue = this.queue(r, own, w.all.values()); if (own) this.front = new Set(queue.map((c) => c.p.key)); const i = own ? 0 : 1, places = r.slow ? SLOW : PLACES[i], { closes, saves, takes } = this.sort(r, own, queue, w);
-    await Promise.all([this.takeovers(r, own, takes, places, w), walk(closes, places, ASKED[i], async (x) => (x.save && (await this.saves(r, own, x.save, x.c, w)) ? false : this.send(r, [x.item], 1, own))), own ? walk(saves, places, ASKED[0], (x) => this.saveOurs(r, x, w, true)) : this.send(r, saves.flat(), USER_SAVES, false)]);
+    await Promise.all([this.takeovers(r, own, takes, places, w), walk(closes, places, ASKED[i], async (x) => (x.save && (await this.saves(r, own, x.save, x.c, w)) ? false : this.send(r, [x.item], 1, own))), own ? walk(saves, places, ASKED[0], (x) => this.parts(r, x, w)) : this.send(r, saves.flat(), USER_SAVES, false)]);
     if (own) this.front = new Set(w.busy); this.note(r, own, queue, w); await this.send(r, this.rest(r, own, w), NORMAL[i], own);
   }
-  /** A gain on ours, from the transactions that the round has for those (`w.saves`), in the order of the queue: one gain can need 64 refreshes, and anybody can make such a trader. With `part` as many of its refreshes as there is room for */
-  private async saveOurs(r: Round, save: readonly Item[], w: Work, part: boolean): Promise<boolean> {
-    const packs = this.o.batch.pack(save), room = w.saves; if (!room || (packs.length > room && !part)) return false; const some = packs.slice(0, room); w.saves -= some.length; return this.send(r, some.flat(), some.length, true);
+  /** the gains that keep somebody who is not in trouble: from what the traders in trouble left of the round's transactions, in the order of the queue, as many of the refreshes as there is room for */
+  private async parts(r: Round, save: readonly Item[], w: Work): Promise<boolean> {
+    const some = this.o.batch.pack(save).slice(0, w.saves); w.saves -= some.length; return this.send(r, some.flat(), some.length, true);
   }
-  /** sends for his gain. Only when that went out he waits for it, once in SAVE_AGAIN_SLOTS */
-  private async saves(r: Round, own: boolean, save: Item[], c: Check, w: Work): Promise<boolean> {
-    const mine = save[0].own === true; if ((await (mine ? this.saveOurs(r, save, w, false) : this.send(r, save, USER_SAVES, false))) || this.o.batch.sentAt(save.at(-1)!.key) === null) return false; this.saving.set(laneKey(c.p.key, own), r.slot); w.why.set(c.p.key, "its gain is on its way"); return true;
+  /** Sends for the gain that saves him (`sort` has put the transactions aside). Only when that went out he waits for it, once in SAVE_AGAIN_SLOTS. When it was refused, somebody who owes the gain has traded: that booked his loss,
+   *  and the program closes nobody whose gain can be paid */
+  private async saves(r: Round, own: boolean, items: Item[], c: Check, w: Work): Promise<boolean> {
+    const mine = items[0].own === true, refused = await this.send(r, items, mine ? this.o.batch.pack(items).length + 1 : USER_SAVES, mine); if (refused || this.o.batch.sentAt(items.at(-1)!.key) === null) return false;
+    this.saving.set(laneKey(c.p.key, own), r.slot); w.why.set(c.p.key, "its gain is on its way"); return true;
   }
 
   /** what is to be done for each trader of the queue */
   private sort(r: Round, own: boolean, queue: readonly Check[], w: Work): { closes: (Job & { item: Item })[]; saves: Item[][]; takes: Job[] } {
-    const closes: (Job & { item: Item })[] = [], saves: Item[][] = [], takes: Job[] = [], { why, busy, all } = w, p = this.pending(r), can = this.can(r, p), started = performance.now(), rows = [...all.values()], slot = this.bank(r), i = own ? 0 : 1, { batch } = this.o, purse = () => r.users && this.o.userPurse.level >= 2; let rescues = 0;
+    const closes: (Job & { item: Item })[] = [], saves: Item[][] = [], takes: Job[] = [], { why, busy, all } = w, p = this.pending(r), can = this.can(r, p), started = performance.now(), rows = [...all.values()], slot = this.bank(r), i = own ? 0 : 1, { batch } = this.o, purse = () => r.users && this.o.userPurse.level >= 2; let rescues = 0, helps = 0;
     for (const c of queue) { const k = c.p.key; try {
       if (!own && performance.now() - started > WORK_MS) { why.set(k, "queued"); continue; } const trouble = inTrouble(c); if ((!own && this.front.has(k)) || (busy.has(k) && !trouble)) continue; const sv = Math.max(batch.sentAt(id(k, "save", own)) ?? -Infinity, own ? batch.sentAt(id(k, "save", false)) ?? -Infinity : -Infinity);
       const h = p.hold.get(k) ?? (own ? undefined : p.holdUser.get(k)) ?? (this.flies(k, own, ["close"]) ? "a transaction of ours is on its way" : r.slot - sv < SAVE_SLOTS ? "its gain is on its way" : !own && (r.book.rows.get(k)?.slot ?? 0) + BEHIND_SLOTS < r.slot ? "is read again" : null); if (h) { why.set(k, h); if (own) busy.add(k); continue; }
       // losers first: they and he in one transaction, because the market pays his gain whole or not at all, at the price of that moment. A gain on users' markets is paid from their share, also when it saves him on ours
-      let save: Item[] | undefined; if ((c.collects || c.gains.length) && rescues++ < RESCUES && performance.now() - started < WORK_MS && !(trouble && this.saving.has(laneKey(k, own)))) for (const mine of own ? [true, false] : [false]) {
+      let save: Item[] | undefined; if ((c.collects || c.gains.length) && (trouble ? ++rescues : ++helps) <= RESCUES && (trouble || performance.now() - started < WORK_MS) && !(trouble && this.saving.has(laneKey(k, own)))) for (const mine of own ? [true, false] : [false]) {
         if ((!mine && !purse()) || (!mine && own && !trouble) || !batch.ready(id(k, "save", mine), r.slot)) continue; const x = rescue(c, rows, r.markets, slot, (o) => can(o, "owes", mine) && !busy.has(o), mine ? this.on(true) : undefined);
-        if (x.saved || (c.state === "held" && x.refresh.length && r.slot - (this.saving.get(laneKey(k, own)) ?? -Infinity) >= PART_SLOTS)) { if (!x.saved) this.saving.set(laneKey(k, own), r.slot); save = this.saveItems(c, x, all, mine, busy); break; }
+        if (x.saved || (c.state === "held" && x.refresh.length && r.slot - (this.saving.get(laneKey(k, own)) ?? -Infinity) >= PART_SLOTS)) { if (!x.saved) this.saving.set(laneKey(k, own), r.slot); const items = this.saveItems(c, x, all, mine), n = trouble ? batch.pack(items).length : 0; if (n > (mine ? w.saves : USER_SAVES)) continue; if (mine) w.saves -= n; // those in trouble come first, in the order of the queue
+          save = items; busy.add(k); for (const o of x.refresh) { busy.add(o); this.refreshed.set(laneKey(o, mine), this.o.now()); } break; }
       }
       if (!trouble) { if (save && saves.length < (own ? ASKED[0] : USER_SAVED)) saves.push(save); continue; }
       if (c.state === "takeover") { if (this.mine.has(k)) why.set(k, "it is one of our own takeover portfolios: add capital to it"); else takes.push({ c, save }); continue; }
@@ -243,11 +246,11 @@ export class Liquidator {
     } catch (e) { why.set(k, `left out: ${errText(e).slice(0, 120)}`); this.once(`error:${k}`, `WARNING ${k}: ${errText(e).slice(0, 200)}`); } } // one portfolio that cannot be worked out never costs the others their round
     return { closes, saves, takes };
   }
-  private saveItems(c: Check, x: { saved: boolean; refresh: string[] }, all: Map<string, Check>, own: boolean, busy: Set<string>): Item[] {
-    const t = this.o.now(), k = c.p.key, last = [this.refresh(c.p)], first: Check[] = []; busy.add(k); for (const o of x.refresh) { busy.add(o); this.refreshed.set(laneKey(o, own), t); }
-    if (!x.saved) return x.refresh.map((o) => this.item(all.get(o)!, "owes", own, [this.refresh(all.get(o)!.p)], `REFRESH ${short(o)}: it owes a part of the gain of ${short(k)}`));
-    for (const o of x.refresh) { const q = all.get(o)!, ix = this.refresh(q.p); if (first.length || txSize([ix, ...last], this.o.payer) > TX_MAX) first.push(q); else last.unshift(ix); }
-    return [...first.map((q) => this.item(q, "owes", own, [this.refresh(q.p)], `REFRESH ${short(q.p.key)}: it owes the gain of ${short(k)}`)), this.item(c, "save", own, last, `REFRESH ${short(k)} after ${x.refresh.length} that owe its gain`)];
+  private saveItems(c: Check, x: { saved: boolean; refresh: string[] }, all: Map<string, Check>, own: boolean): Item[] {
+    const k = c.p.key, last = [this.refresh(c.p)], first: Check[] = [], who = x.refresh;
+    if (!x.saved) return who.map((o) => this.item(all.get(o)!, "owes", own, [this.refresh(all.get(o)!.p)], `REFRESH ${short(o)}: it owes a part of the gain of ${short(k)}`));
+    for (const o of who) { const q = all.get(o)!, ix = this.refresh(q.p); if (first.length || txSize([ix, ...last], this.o.payer) > TX_MAX) first.push(q); else last.unshift(ix); }
+    return [...first.map((q) => this.item(q, "owes", own, [this.refresh(q.p)], `REFRESH ${short(q.p.key)}: it owes the gain of ${short(k)}`)), this.item(c, "save", own, last, `REFRESH ${short(k)} after ${who.length} that owe its gain`)];
   }
 
   /**

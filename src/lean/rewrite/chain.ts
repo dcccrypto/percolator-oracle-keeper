@@ -32,6 +32,8 @@ export function refusal(e: unknown): Extract<Fired, { ok: false }> {
   const at = /(?:Error processing Instruction |"InstructionError":\s*\[\s*)(\d+)/i.exec(text), known = code !== null || at !== null || /insufficient (funds|lamports)|InsufficientFundsFor|no record of a prior credit/i.test(text);
   return { ok: false, refused: known, index: at ? Number(at[1]) - 1 : -1, code, why: errText(e).replace(/\s+/g, " ").slice(0, 200), logs };
 }
+/** more than any account that this keeper parses (a portfolio has 904): a longer one is cut here, and its length is none of those that are accepted */
+const MOST_BYTES = 1_024;
 
 export class Chain {
   readonly calls: Record<string, number> = {};
@@ -60,9 +62,9 @@ export class Chain {
   theirs(n: number): void { this.own.take(-n); }
   see(slot: unknown): void { if (typeof slot === "number" && slot > this.slot) this.slot = slot; }
 
-  /** at most 100 accounts in one request; one that does not exist is null */
+  /** at most 100 accounts in one request; one that does not exist is null. Of each only the first `MOST_BYTES`: anybody can name an account of 10 MB in a launch of his own, and the answer would never come */
   async part(keys: readonly PublicKey[]): Promise<{ slot: number; accts: Map<string, Acct | null> }> {
-    const r = await this.call("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([...keys], "confirmed")), slot = r.context.slot; this.see(slot);
+    const r = await this.call("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([...keys], { commitment: "confirmed", dataSlice: { offset: 0, length: MOST_BYTES } })), slot = r.context.slot; this.see(slot);
     return { slot, accts: new Map(keys.map((k, i) => { const a = r.value[i]; return [k.toBase58(), a ? { data: Buffer.from(a.data), owner: a.owner, lamports: a.lamports, slot } : null]; })) };
   }
   /** the same, asked a second time when the first copy fails or is late: the first good answer counts */
