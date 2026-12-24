@@ -9,10 +9,10 @@ import { Outbox } from "./outbox.js";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwoutbox-")), core = Keypair.generate().publicKey; let n = 0;
 const ix = () => [SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: payer.publicKey, lamports: 1 })], about = { plan: "p", victim: "v", taker: "t", market: "m", side: 1, units: 5n, fee: 1n, newLeg: true };
-function stand(o: { file?: string | null; sendFails?: boolean } = {}) {
+function stand(o: { file?: string | null; sendFails?: boolean; noHeight?: boolean } = {}) {
   const b = bench(), sent: string[] = [], node = { status: null as unknown, height: 1_000, bank: 1_000, statusBank: 1_000 as number, down: false }; const file = o.file === undefined ? path.join(dir, `o${n++}.json`) : o.file;
-  const chain = chainOf({ sendRawTransaction: (raw: Buffer) => { if (file) assert.ok(fs.existsSync(file), "sent before it was in the journal"); sent.push(raw.toString("hex")); if (o.sendFails) throw new Error("custom program error: 0x1"); return "s"; }, getSignatureStatuses: (s: string[]) => { if (node.down) throw new Error("503"); return { context: { slot: node.statusBank }, value: s.map(() => node.status) }; }, getEpochInfo: () => ({ blockHeight: node.height, absoluteSlot: node.bank }) }, b.now);
-  const make = () => new Outbox({ chain, payer: payer.publicKey, percolator: core, file, now: b.now, log: b.log }); return { b, sent, node, file, make, box: make() };
+  const chain = chainOf({ sendRawTransaction: (raw: Buffer) => { if (file) assert.ok(fs.existsSync(file), "sent before it was in the journal"); sent.push(raw.toString("hex")); if (o.sendFails) throw new Error("custom program error: 0x1"); return "s"; }, getSignatureStatuses: (s: string[]) => { if (node.down) throw new Error("503"); return { context: { slot: node.statusBank }, value: s.map(() => node.status) }; }, getEpochInfo: () => { if (o.noHeight) throw new Error("503"); return { blockHeight: node.height, absoluteSlot: node.bank }; } }, b.now);
+  const make = () => new Outbox({ chain, payer: payer.publicKey, percolator: core, file, now: b.now, log: b.log }); return { b, sent, node, file, chain, make, box: make() };
 }
 const later = async (s: ReturnType<typeof stand>, box: Outbox, times = 1) => { for (let i = 0; i < times; i++) { s.b.ms += 2_000; await box.settle(); } };
 
@@ -40,4 +40,10 @@ test("what every read has passed is forgotten, and a read from before it is refu
 test("a takeover that the program refused on chain is told once: the next plan for this trader leaves more of our money out", async () => {
   const s = stand(); await s.box.send(ix(), about); s.node.status = { slot: 1_001, err: { InstructionError: [1, { Custom: 107 }] }, confirmationStatus: "confirmed" }; await later(s, s.box, 3); assert.deepEqual(s.box.lost.map((x) => [x.victim, x.code]), [["v", 107]]);
   s.node.status = { slot: 1_001, err: { InstructionError: [1, { Custom: 107 }] }, confirmationStatus: "finalized" }; await later(s, s.box); assert.deepEqual(s.box.lost.map((x) => [x.victim, x.code]), [["v", 107]]); assert.equal(s.box.recs.length, 0);
+});
+test("a node that does not tell the height gets the same bytes all the same: a takeover it never took would wait for that answer", async () => {
+  const s = stand({ sendFails: true, noHeight: true }); await s.box.send(ix(), about); await later(s, s.box, 4); assert.equal(s.sent.length, 5); assert.equal(new Set(s.sent).size, 1); assert.equal(s.box.open().length, 1, "without a height nothing is given up");
+});
+test("questions about takeovers on users' markets are not paid from the requests of ours", async () => {
+  for (const most of [undefined, 5n]) { const s = stand(), own = s.chain.own; await s.box.send(ix(), most === undefined ? about : { ...about, most }); const from = own.level; for (let i = 0; i < 20; i++) { for (const r of s.box.recs) r.sentMs = 0; await s.box.settle(); } const used = Math.round(from - own.level); if (most === undefined) assert.equal(used, 60, "three requests each time"); else assert.equal(used, 0); }
 });

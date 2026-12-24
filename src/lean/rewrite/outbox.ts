@@ -67,7 +67,8 @@ export class Outbox {
   /** ask for the fate of everything open, send again what still may land. Never throws */
   async settle(): Promise<void> {
     const open = this.open(); if (!open.length) return; const before = JSON.stringify(this.recs.map((r) => [r.sig, r.slot, r.err]));
-    const look = async (): Promise<{ slot: number; value: Status[] } | null> => { try { const r = await this.o.chain.call("getSignatureStatuses", (c) => c.getSignatureStatuses(open.map((x) => x.sig), { searchTransactionHistory: true })); if (!Array.isArray(r?.value)) return null; this.o.chain.see(r.context?.slot); return { slot: r.context?.slot ?? -1, value: r.value as Status[] }; } catch { return null; } };
+    const theirs = open.every((r) => r.most !== undefined), ask = <T>(method: string, f: Parameters<Chain["call"]>[1]): Promise<T> => { if (theirs) this.o.chain.theirs(1); return this.o.chain.call(method, f) as Promise<T>; }; // (`most`: a takeover on a user's market. The questions about those are not paid from the requests of ours)
+    const look = async (): Promise<{ slot: number; value: Status[] } | null> => { try { const r = await ask<any>("getSignatureStatuses", (c) => c.getSignatureStatuses(open.map((x) => x.sig), { searchTransactionHistory: true })); if (!Array.isArray(r?.value)) return null; this.o.chain.see(r.context?.slot); return { slot: r.context?.slot ?? -1, value: r.value as Status[] }; } catch { return null; } };
     const take = (r: Rec, st: Status, dead: boolean): boolean => {
       if (st?.err) { const first = r.err === null; r.err = JSON.stringify(st.err); if (first) this.lost.push({ victim: r.victim, market: r.market, code: Number(/"Custom":(\d+)/.exec(r.err)?.[1] ?? NaN) || null }); r.slot = st.slot ?? null; if (st.confirmationStatus !== "finalized" && !dead) return false; this.recs = this.recs.filter((x) => x !== r); this.stats.failed++; this.o.log(`FAILED on chain ${r.plan} | ${r.sig}: ${r.err}`); return true; }
       if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) { r.slot = st.slot ?? this.o.chain.slot; r.err = null; r.raw = ""; this.stats.landed++; this.o.log(`TAKEN OVER ${r.plan} | ${r.sig} (slot ${r.slot})`); return true; }
@@ -76,12 +77,14 @@ export class Outbox {
     const a = await look(); if (a) open.forEach((r, i) => take(r, a.value[i] ?? null, false));
     const left = this.open().filter((r) => this.o.now() - r.sentMs >= RESEND_MS);
     if (left.length) {
-      let h: { blockHeight?: number; absoluteSlot: number } | null = null; try { h = await this.o.chain.call("getEpochInfo", (c) => c.getEpochInfo("confirmed")); } catch { /* unknown: they stay open */ }
-      if (h && typeof h.blockHeight === "number") {
-        const height = h.blockHeight, dead = left.filter((r) => height > r.lastValid + MARGIN);
-        if (dead.length) { const b = await look(); if (b && b.slot >= h.absoluteSlot) for (const r of dead) { const st = b.value[open.indexOf(r)] ?? null; if (take(r, st, true) || st) continue; this.recs = this.recs.filter((x) => x !== r); this.stats.expired++; this.o.log(`EXPIRED ${r.plan} | ${r.sig}: it never landed and cannot any more`); } }
-        await Promise.all(left.filter((r) => this.recs.includes(r) && r.err === null && r.slot === null && r.raw && height <= r.lastValid).map((r) => this.push(r)));
+      let h: { blockHeight?: number; absoluteSlot: number } | null = null; try { h = await ask("getEpochInfo", (c) => c.getEpochInfo("confirmed")); } catch { /* unknown: they stay open */ }
+      const height = typeof h?.blockHeight === "number" ? h.blockHeight : null;
+      if (height !== null) {
+        const dead = left.filter((r) => height > r.lastValid + MARGIN);
+        if (dead.length) { const b = await look(); if (b && b.slot >= h!.absoluteSlot) for (const r of dead) { const st = b.value[open.indexOf(r)] ?? null; if (take(r, st, true) || st) continue; this.recs = this.recs.filter((x) => x !== r); this.stats.expired++; this.o.log(`EXPIRED ${r.plan} | ${r.sig}: it never landed and cannot any more`); } }
       }
+      // without a height they are sent all the same: the same bytes land once or never
+      await Promise.all(left.filter((r) => this.recs.includes(r) && r.err === null && r.slot === null && r.raw && (height === null || height <= r.lastValid)).map((r) => { if (r.most !== undefined) this.o.chain.theirs(1); return this.push(r); }));
     }
     if (JSON.stringify(this.recs.map((r) => [r.sig, r.slot, r.err])) !== before) this.write();
   }

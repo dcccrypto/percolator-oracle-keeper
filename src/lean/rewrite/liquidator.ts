@@ -145,7 +145,7 @@ export class Liquidator {
     for (const [k, of] of this.sent) { const row = r.book.rows.get(k), now = row && stamp(row.p); for (const [x, was] of of) if (now !== was) { of.delete(x); this.o.batch.landed(x); } else if (this.o.batch.ready(x, r.slot)) of.delete(x); if (!of.size) this.sent.delete(k); }
     /** is one of these on its way? For our own markets only what was sent for them counts */
     const flies = (k: string, own: boolean, kinds: readonly Kind[] = KINDS) => { const of = this.sent.get(k); return !!of && kinds.some((x) => of.has(id(k, x, true)) || (!own && of.has(id(k, x, false)))); };
-    const fresh = (k: string) => (r.book.rows.get(k)?.slot ?? 0) >= r.slot, can = (k: string, kind: Kind, own: boolean) => !hold.has(k) && !holdUser.has(k) && !flies(k, own) && this.o.batch.ready(id(k, kind, own), r.slot) && !(mine.has(k) && this.o.outbox.recs.some((x) => x.taker === k && (x.slot === null || x.slot > (r.book.rows.get(k)?.slot ?? 0))));
+    const fresh = (k: string) => (r.book.rows.get(k)?.slot ?? 0) >= r.slot, can = (k: string, kind: Kind, own: boolean) => !hold.has(k) && (own || !holdUser.has(k)) && !flies(k, own) && this.o.batch.ready(id(k, kind, own), r.slot) && !(mine.has(k) && this.o.outbox.recs.some((x) => x.taker === k && (x.slot === null || x.slot > (r.book.rows.get(k)?.slot ?? 0))));
     const s = this.stats; s.portfolios = all.size; s.inTrouble = s.broke = s.held = s.unknown = s.unserved = s.holding = 0;
     const official = (k: string) => r.served.get(k)?.official === true, own = (c: Check) => this.own(r, c), started = performance.now(), since = (c: Check) => { const x = this.risk.get(c.p.key); return x && (x.own || !own(c)) ? x.sinceMs : t; } /* earlier trouble on a user's market does not count for ours */, heat = (c: Check) => { if (t - since(c) >= HOT_MS) return; if (own(c)) this.hot = true; else this.hotUser = true; };
     const urgent: Item[] = [], normal: Item[] = [], takes: Take[] = [], busy = new Set<string>(), why = new Map<string, string>();
@@ -213,7 +213,7 @@ export class Liquidator {
     const purse = this.o.userPurse, theirs = (most: number) => Math.min(most, Math.max(0, Math.floor(purse.level)));
     const go = async (list: Item[], most: number, of?: Bucket) => { if (!list.length || most <= 0) return; const had = new Map(list.map((i) => [i.key, this.o.batch.refusals(i.key)])); await this.o.batch.send(list, r.slot, most, of);
       for (const i of list) if (this.o.batch.sentAt(i.key) !== null) { const row = i.who === undefined ? undefined : r.book.rows.get(i.who); if (row) { const of = this.sent.get(i.who!) ?? new Map<string, string>(); of.set(i.key, stamp(row.p)); this.sent.set(i.who!, of); } if (i.group === "close") s.liquidations++; }
-        else if (i.group !== "save" && this.o.batch.refusals(i.key) > had.get(i.key)!) { /* refused by the program; what was only not sent keeps its turn. A refused refresh says nothing about a takeover */ if (i.group === "close") this.count(i.who!, i.own === true, MOVED); r.book.again(); } };
+        else if (i.group !== "save" && this.o.batch.refusals(i.key) > had.get(i.key)!) { /* refused by the program; what was only not sent keeps its turn. A refused refresh says nothing about a takeover */ if (i.group === "close") this.count(i.who!, i.own === true, MOVED); r.book.again(i.own === true); } };
     // ours are handed over first; what users' markets need is never in one transaction with them, and never uses up their number
     const ours = (l: Item[]) => l.filter((i) => i.own), others = (l: Item[]) => l.filter((i) => !i.own); await Promise.all([go(ours(urgent), 12), this.launch(takes), go(others(urgent), theirs(USER_TX[0]), purse)]); await Promise.all([go(ours(normal), 6), go(others(normal), theirs(USER_TX[1]), purse)]);
   }
@@ -282,7 +282,7 @@ export class Liquidator {
       if (!v.ok && v.refused) { this.count(k, x.v.official, v.code); this.once(`refused:${k}`, `REFUSED takeover ${x.text}: ${v.code ?? ""} ${v.why} | ${v.logs.slice(-3).join(" | ").slice(0, 300)}`, 60_000); return; }
       if (!this.o.live) { this.o.log(`DRY would take over ${x.text}`); return; }
       // without an answer it is sent all the same: the program judges it, and a trader below his margin must not wait for a node
-      if (await this.o.outbox.send(x.ixs, { plan: x.text, victim: k, taker: x.taker.key, market: x.r.market, side: x.r.leg.side, units: x.plan.units, fee: x.plan.fee, newLeg: x.newLeg, ...(x.v.official ? {} : { most: x.plan.ask }) })) this.stats.takeovers++;
+      try { if (await this.o.outbox.send(x.ixs, { plan: x.text, victim: k, taker: x.taker.key, market: x.r.market, side: x.r.leg.side, units: x.plan.units, fee: x.plan.fee, newLeg: x.newLeg, ...(x.v.official ? {} : { most: x.plan.ask }) })) this.stats.takeovers++; } catch (e) { this.o.log(`NOT SENT takeover ${x.text}: ${errText(e).slice(0, 160)}`); } // no blockhash: planned again in the next round, and the rest of this one goes on
     }));
   }
 

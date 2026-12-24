@@ -92,3 +92,18 @@ T("COUNT takeovers refused on a user's market make those on BTC neither smaller 
   c.diagnostic(`counted against his turn and his takeovers on BTC: ${counts.join() || "nothing"}`); assert.deepEqual(counts, []); const was = at(); let hot: boolean | null = null; w.post(f[0], 88n * U); await w.run(k, 900_000, () => { const r = at(); if (r?.own && hot === null) hot = k.liquidator.hot; return onBtc(w, v) > 0; });
   c.diagnostic(`${refused} refusals; in trouble before: ${was ? Math.round((w.ms - was.sinceMs) / 1000) : 0} s; hot in the first round of BTC's trouble: ${hot}`); assert.notEqual(hot, false); assert.ok(onBtc(w, v) > 0); assert.equal(w.conserved(), 0n);
 });
+
+T("HELDREFRESH a takeover on a user's market whose fate nobody knows, of a trader who has paid in since, does not hold back the refresh of what he owes on BTC", async (c) => {
+  const { w, k, btc, meme, x, v, f, at } = await both(), user = () => k.outbox.open().filter((r) => r.market === x.market.toBase58()), done = () => w.lines.filter((l) => l.includes(`REFRESH ${v.pfl.toBase58().slice(0, 6)}`)).length;
+  w.fault = (method, a) => { if (method !== "sendTransaction") return undefined; const r = k.outbox.open().find((q) => q.market === x.market.toBase58() && q.raw === Buffer.from(a[0]).toString("base64")); return r ? r.sig : undefined; };
+  w.post(meme, 84n * U); await w.run(k, 900_000, () => user().length > 0); assert.ok(user().length > 0, "the case: a takeover on the user's market is open"); w.deposit(v.pfl, 3_000n * U); w.post(meme, w.M(x.market).markPrice); const t0 = w.ms, before = done(); w.post(f[0], 92n * U);
+  await w.run(k, 60_000, () => done() > before || !user().length); c.diagnostic(`refreshed after ${(w.ms - t0) / 1000} s with ${user().length} open; buffer of BTC ${w.M(btc).buffer}`); assert.ok(done() > before, "no refresh while it was open"); assert.ok(!at(), "the case: he is above his margin"); assert.ok(user().length > 0, "the case: it is still open"); assert.equal(w.conserved(), 0n);
+});
+
+/** `many`: a stranger launches a market every two seconds and a position changes in one of his markets all the time */
+async function requests(c: any, many: boolean): Promise<number> {
+  const s = await stage(), { w, k } = s, meme = w.feed("MEME", 100n * U), x = w.launch(meme), a = w.trader(5_000n * U), b = w.trader(5_000n * U); await w.run(k, 60_000, () => w.M(x.market).markPrice > 0n); for (const l of s.l) w.trade(l.market, w.trader(5_000n * U), s.maker, U); await w.run(k, 300_000);
+  let low = 1, n = 0, at = w.ms; await w.run(k, 600_000, () => { low = Math.min(low, k.chain.own.fill); if (many && w.ms - at >= 2_000) { at = w.ms; if (n++ < 200) w.launch(meme); w.trade(x.market, n % 2 ? a : b, n % 2 ? b : a, U / 10n); } return false; });
+  c.diagnostic(`${n} launches; requests a minute at the end ${k.chain.perMinute}; the share left for our own markets never fell below ${low.toFixed(2)}, all together ${k.chain.bucket.fill.toFixed(2)}`); return low;
+}
+T("REQUESTS a stranger who launches and trades all the time does not use up the requests of our own markets", async (c) => { const alone = await requests(c, false), busy = await requests(c, true); assert.ok(busy >= Math.min(0.5, alone - 0.1), `${busy} against ${alone}`); });
