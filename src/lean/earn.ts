@@ -224,9 +224,11 @@ export class EarnKeeper {
   /** sweep the stray accounts, record the settle; the money in `cashTok` after it, or null = do not claim now */
   private async collect(cfg: PublicKey, c: TrancheCfg, pda: PublicKey, cash: bigint, slot: number): Promise<bigint | null> {
     // extCash is what THIS batch has received only once its settle is recorded; before that it is left over from the batch before
-    const owed = c.extActive === 0n ? c.exitCapExp : c.extCap, got = c.extActive === 0n ? 0n : c.extCash, had = cash;
+    const owed = c.extActive === 0n ? c.exitCapExp : c.extCap, had = cash;
+    let got = c.extActive === 0n ? 0n : c.extCash;
+    const have = () => (got > cash ? got : cash); // all the batch has received: cashTok is short of it once claims are paid
     // the list can be made long by strangers: read only when something is missing
-    const rows = cash >= owed ? [] : await this.list(pda, c.quoteMint, slot);
+    const rows = have() >= owed ? [] : await this.list(pda, c.quoteMint, slot);
     const strays: { key: PublicKey; amount: bigint }[] = [];
     for (const r of rows) {
       const d = Buffer.from(r.account.data);
@@ -239,35 +241,35 @@ export class EarnKeeper {
     const min = this.o.minValue ?? 10_000n; // of the batch, not of its last tickets: what was begun is finished
     if (there < min && (there === 0n || got < min)) { this.clear(cfg, "held", "waiting", "claim", "ata", "reconcile"); this.idle.set(idleKey({ cfg, c, cash: had }), this.now() + GIFTS_EVERY_MS); this.stats.worthless++; return null; } // nothing worth a fee
     strays.sort((a, b) => (a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : 0)); strays.length = Math.min(strays.length, MAX_STRAYS);
-    // The vault pays a batch into ONE account. Only a stray with MORE than cashTok can be that money, and only it holds the claims; every other one is
+    // The vault pays a batch into ONE account. Only a stray with MORE than the batch has received can be that money, and only it holds the claims; every other one is
     // somebody's gift. To hold them a stranger must give more than is there already, and more again each time: a Sweep brings it to the owners.
     let recorded = c.extActive !== 0n, away = 0n; // away: the largest stray that did not come in
     const half = Math.floor(this.share.sends / 2), halfSims = Math.floor(this.share.sims / 2), id = cfg.toBase58(), t0 = this.now(), giftsToo = (this.giftsAt.get(id) ?? 0) <= t0;
     for (const s of strays) {
-      if (cash >= owed) break; // everybody gets what they are owed; more than that is shared out only if it is in cashTok already
-      // A Sweep records the settle too, and that starts the time after which a claim closes its ticket whatever is there (see below). So while the batch's money
-      // is out, no other stray comes in, unless it alone brings all that is owed.
-      if (!recorded && away > cash && cash + s.amount < owed) break;
-      if (s.amount <= cash) { // a gift: never one the claims wait for, never the sends they need, and not for ever when somebody refills them
+      if (have() >= owed) break; // everybody gets what they are owed; more than that is shared out only if it is in cashTok already
+      // Any Sweep can record the settle, and past the time limit it makes the batch final with what is there; after that the money cannot come in. So while the
+      // batch's money is out, no other stray comes in, unless it alone brings all that is owed.
+      if (away > have() && have() + s.amount < owed) break;
+      if (s.amount <= have()) { // a gift: never one the claims wait for, never the sends they need, and not for ever when somebody refills them
         if (s.amount * CRUMB < there || !giftsToo || this.share.sends <= half || this.share.sims <= halfSims) break;
         this.giftsAt.set(id, t0 + GIFTS_EVERY_MS);
       }
       // with the amount: an account that was emptied and filled again is another one, and is tried at once
       const sid = `${s.key.toBase58()}:${s.amount}`, w = this.later.get(sid);
       if (w && w.at > t0) { if (s.amount > away) away = s.amount; continue; }
-      const money = s.amount > cash, go = () => this.send(`sweep ${s.amount} from ${s.key.toBase58()} (tranche ${id})`,
+      const money = s.amount > have(), go = () => this.send(`sweep ${s.amount} from ${s.key.toBase58()} (tranche ${id})`,
         [sweep(this.o.program, { cfg, receipt: c.pvReceipt, srcTok: s.key, cashTok: c.cashTok, pda, quoteMint: c.quoteMint })]);
       // no word from the program (a request that failed): what can be the batch's money is tried again at once, then in the next ticks
       let r = await go(); const lost = () => money && r.state === "refused" && customCode(r.err) === null;
       if (lost()) r = await go();
-      if (r.state === "sent") { this.stats.sweeps++; this.later.delete(sid); recorded = true; cash += s.amount; continue; }
+      if (r.state === "sent") { this.stats.sweeps++; this.later.delete(sid); recorded = true; cash += s.amount; got += s.amount; continue; }
       if (s.amount > away) away = s.amount;
       if (r.state !== "refused") continue;
       // 1113 notExt: a program that refuses a Sweep once the batch is final. No stray of this batch can come in now, so no more tries. If the batch's money itself
       // is out there, a claim now would close its ticket for next to nothing; the program after this one can still sweep it.
       if (customCode(r.err) === TERR.notExt) {
-        // not more than the batch has received already (cashTok is short of it once claims are paid): a gift, which holds nothing
-        if (away <= (got > cash ? got : cash)) { away = 0n; break; }
+        // not more than the batch has received already: a gift, which holds nothing
+        if (away <= have()) { away = 0n; break; }
         this.alarm(cfg, "held", `claims held, Upgrade Earn: the batch is final with ${cash} in cashTok, but ${away} is in ${s.key.toBase58()}, which this program cannot sweep any more`); return null;
       }
       const n = w?.refused ?? 0;
@@ -275,7 +277,7 @@ export class EarnKeeper {
       this.stats.failed++; this.log(`WARNING earn ${id}: sweep of ${s.key.toBase58()} failed: ${r.err.slice(0, 160)}`);
     }
     // Recording starts the time after which a claim closes its ticket whatever is there. Not while the batch's money is out: unrecorded, every claim is refused (1113).
-    const out = away > cash && cash < owed;
+    const out = away > have() && have() < owed;
     if (!recorded && !out) {
       const r = await this.send(`record the settle (tranche ${cfg.toBase58()})`,
         [closeBatch(this.o.program, { cfg, pvProgram: c.pvProgram, vault: c.pvVault, receipt: c.pvReceipt, pda, vaultPfl: c.pvPortfolio })]);

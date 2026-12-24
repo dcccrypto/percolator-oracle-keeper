@@ -185,7 +185,7 @@ export async function pushTx(conn: Connection, tx: SignedTx, preflight: boolean)
     tx.lastSendError = null;
   } catch (e) {
     tx.sendErrors++;
-    tx.lastSendError = errText(e).replace(/\s+/g, " ").slice(0, 200);
+    tx.lastSendError = errText(e).replace(/\s+/g, " ").slice(0, 2_000); // long: a proxy puts its own text before the program's answer
     if (PROGRAM_REFUSAL.test(tx.lastSendError) && !/already been processed/i.test(tx.lastSendError)) tx.stopResend = true;
   }
 }
