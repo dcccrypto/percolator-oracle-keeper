@@ -2,7 +2,8 @@
  * rewrite/liquidator.ts — who is refreshed, taken over, closed and cleared, in which order (design: docs/lean-keeper-rewrite.md). The arithmetic is the program's own (plan.ts on vendor/core2);
  * every plan is made on portfolios read in this round, and the program judges it again when it lands.
  *
- * THE ORDER of urgent work is `atStake` (plan.ts) and nothing else: what the buffers would pay for him. A refusal costs one question more; it changes no rank, makes no pause and outlives no round.
+ * THE ORDER of urgent work is `atStake` (plan.ts) and nothing else: what the buffers would pay for him. A refusal costs one question more; it changes no rank and makes no pause. All that
+ * outlives the round: after an error on chain more of the taker's money is left out in the next plan for him (SAFETY_AGAIN).
  *
  *   takeover (Op 15)   a position below its maintenance margin goes to one of our takeover portfolios at the mark, for a fee. Nobody who can still pay is closed.
  *   liquidate (Op 12)  only a portfolio that owes more than it has free
