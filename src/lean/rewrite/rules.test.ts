@@ -6,7 +6,7 @@ import { SLOT, UNIX, account, bench, chainOf, keyOfAccount as K, payer, pins } f
 import { Batcher } from "./batch.js";
 import { Book } from "./book.js";
 import { Bucket, MarketBudgets } from "./budget.js";
-import { refusal, type Acct } from "./chain.js";
+import { Chain, refusal, type Acct } from "./chain.js";
 import { loadRewriteConfig } from "./config.js";
 import { readMarket, readPortfolio, type Mkt } from "./core.js";
 import { check, inTrouble, planTakeover, rescue } from "./plan.js";
@@ -42,6 +42,10 @@ test("budgets: a bucket fills with time and may be overdrawn once; what is put o
   const b = bench(), k = new Bucket(60, 60, b.now); k.take(60); assert.equal(k.fill, 0); k.take(500); assert.equal(k.fill, -1); b.ms += 60_000; assert.equal(k.fill, 0); assert.equal(k.try(), false); b.ms += 1_000; assert.equal(k.try(), true);
   const c = chainOf({}, b.now, 60); assert.equal(c.room("cleanup"), true); c.bucket.take(60); assert.equal(c.room("cleanup"), false); for (let i = 0; i < 600; i++) { b.ms += 1_000; c.bucket.take(1); if (i < 598) assert.equal(c.room("cleanup"), false, `${i}`); } assert.equal(c.room("cleanup"), true); assert.equal(c.room("cleanup"), false);
   const m = new MarketBudgets(b.now, 12, 3); assert.deepEqual([m.try("a"), m.try("a"), m.try("a"), m.try("a"), m.try("b")], [true, true, true, false, true]);
+});
+test("a crowded gateway that needs ten seconds for an answer is waited for after the first two failures; a dead node never for more than three limits", async () => {
+  let ms = 100; const b = bench(), c = new Chain({ conn: { getLatestBlockhash: () => new Promise((r) => setTimeout(() => r({ blockhash: "x", lastValidBlockHeight: 1 }), ms)) } as any, payer, now: b.now, timeoutMs: 80 }), ask = async () => { c.dropBlockhash(); const t = performance.now(); try { await c.blockhash(); return "ok"; } catch { return Math.round((performance.now() - t) / 80); } };
+  assert.equal(await ask(), 1); assert.equal(await ask(), "ok"); ms = 5; assert.equal(await ask(), "ok"); ms = 100; assert.equal(await ask(), 1, "one quick answer: the usual limit again"); ms = 1_000; assert.deepEqual([await ask(), await ask(), await ask()], [2, 3, 3]);
 });
 test("what a refusal is: only the program's own words count, everything else is no verdict", () => {
   const p = refusal(Object.assign(new Error("Transaction simulation failed: Error processing Instruction 3: custom program error: 0x74"), { logs: ["a"] })); assert.deepEqual([p.refused, p.index, p.code], [true, 2, 116]); const q = refusal('{"InstructionError":[1,{"Custom":107}]}'); assert.deepEqual([q.refused, q.index, q.code], [true, 0, 107]);

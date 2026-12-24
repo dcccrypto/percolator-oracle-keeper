@@ -43,9 +43,12 @@ export class Chain {
   room(need: Need, id: string = need): boolean { const t = this.o.now(), last = this.had.get(id); if (last === undefined) this.had.set(id, t); if (this.bucket.fill < RESERVE[need] && t - (last ?? t) < STARVED_MS) return false; this.had.set(id, t); return true; }
   /** requests in the last minute */
   get perMinute(): number { const t = this.o.now() - 60_000; while (this.recent.length && this.recent[0] < t) this.recent.shift(); return this.recent.length; }
-  async call<T>(method: string, f: (c: Connection) => Promise<T>, ms = this.o.timeoutMs ?? 8_000): Promise<T> {
-    this.calls[method] = (this.calls[method] ?? 0) + 1; this.recent.push(this.o.now()); this.bucket.take();
-    return within(ms, Promise.resolve().then(() => f(this.o.conn)));
+  /** how much longer than usual an answer may take now, 1 to 3: a crowded gateway answers after 10 s, and giving up at 8 every time means that nothing ever works; one quick answer brings it back */
+  private slack = 1;
+  async call<T>(method: string, f: (c: Connection) => Promise<T>, limit?: number): Promise<T> {
+    this.calls[method] = (this.calls[method] ?? 0) + 1; this.recent.push(this.o.now()); this.bucket.take(); const base = this.o.timeoutMs ?? 8_000, ms = limit ?? base * this.slack, t = performance.now();
+    try { const x = await within(ms, Promise.resolve().then(() => f(this.o.conn))); if (limit === undefined && performance.now() - t < base / 2) this.slack = 1; return x; }
+    catch (e) { if (limit === undefined && performance.now() - t >= ms) this.slack = Math.min(3, this.slack + 1); throw e; }
   }
   see(slot: unknown): void { if (typeof slot === "number" && slot > this.slot) this.slot = slot; }
 
