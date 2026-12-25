@@ -21,7 +21,7 @@ import { STATUS, math, refreshPortfolio, sideOfMarket, unsettledPnl } from "./ve
 import { deriveRcPda, deriveTakerRec, isUserMarket } from "./vendor/companions/risk.js";
 import { SEAT_SIZE, PUSH_AGE, PUSH_DELAY, PUSH_LIFE } from "./vendor/companions/orders.js";
 
-const P = 1_000_000n, FORCED = 2, DAY = 216_000n, /** the book forgets a tenth of the pool's money a day, and counts at most this long since its last look */ FADE_MOST = 365n * DAY, SLOW_MS = 30_000, /** a mark that no read shows after so many slots was not made */ GONE_SLOTS = 25, /** op 22 waits so long for op 23 */ FIRST_SLOTS = 10, /** seats in one transaction */ ASKS = 8, FILLS = 3, /** marked seats read in one round */ READS = 100, /** pairs for op 23 in one round, for each pool */ PAIRS = 3, /** longest pause after refusals: a pool that is well in this moment can be over its line in the next, and a mark lives for 36 s */ PAUSE_MOST_MS = 2_000;
+const P = 1_000_000n, FORCED = 2, DAY = 216_000n, /** the book forgets a tenth of the pool's money a day, and counts at most this long since its last look */ FADE_MOST = 365n * DAY, SLOW_MS = 30_000, /** a mark that no read shows after so many slots was not made */ GONE_SLOTS = 25, /** op 22 waits so long for op 23 after the last pair that was closed, and so long in all */ FIRST_SLOTS = 10, FIRST_MOST = 60, /** seats in one transaction */ ASKS = 8, /** of 16 that are asked for so many were refused before, while others wait */ AGAIN = 2, FILLS = 3, /** marked seats read in one round */ READS = 100, /** pairs for op 23 in one round, for each pool */ PAIRS = 3, /** longest pause after refusals: a pool that is well in this moment can be over its line in the next, and a mark lives for 36 s */ PAUSE_MOST_MS = 2_000;
 const w = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: true }), r = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: false }), most0 = (x: bigint) => (x > 0n ? x : 0n), ceil = (a: bigint, b: bigint) => (a + b - 1n) / b;
 
 /** the pool of one market, as far as this needs it */
@@ -54,6 +54,9 @@ export function share(list: readonly Work[], places: number, each: number): Item
   const turn = [...left.filter((x) => !x.at), ...left.filter((x) => x.at)]; while (n < places && left.some(more)) for (const x of turn) if (n < places && more(x)) take(x); return out;
 }
 
+/** `n` of the one, `m` of the other, and so on */
+const turns = <T>(a: readonly T[], n: number, b: readonly T[], m: number): T[] => { const out: T[] = []; for (let i = 0; i * n < a.length || i * m < b.length; i++) out.push(...a.slice(i * n, (i + 1) * n), ...b.slice(i * m, (i + 1) * m)); return out; };
+
 interface Half { p: { key: string }; /** contracts that it can still give */ left: bigint }
 const twoKey = (long: Half, short: Half): string => `two:${long.p.key}:${short.p.key}`;
 /** Which seats op 23 closes against each other, the largest first (both lists come sorted), at most PAIRS, until `need` contracts are found. `held` = keys of pairs that were refused and are not due yet: one of the two can not be closed like
@@ -73,13 +76,14 @@ export class Winners {
   constructor(readonly o: { program: PublicKey | null; percolator: PublicKey; dex: PublicKey; batch: Batcher; now: () => number }) {}
 
   /** whose close was filled, and the bank that showed it: his portfolio is read again before he is marked once more (a mark for a seat that holds nothing is refused, and refused ones travel alone) */ private readonly filled = new Map<string, number>();
-  /** since when a side of a pool is too large and op 23 can act */ private readonly wideAt = new Map<string, number>();
+  /** since when a side of a pool is too large and op 23 can act, when pairs were closed last, and the contracts of both sides then */ private readonly wideAt = new Map<string, { since: number; last: number; oi: bigint }>();
   /** the slot in which something was last sent for a pool */ private readonly turn = new Map<string, number>();
   /** something is on its way: the rounds stay fast. (Not for a mark that nothing can fill now: its market ended, or no price comes) */ busy = false;
   /** `must` for every round, `may` only where there is room */
-  wants(pools: readonly PoolOf[], markets: ReadonlyMap<string, Mkt>, rows: ReadonlyMap<string, { p: Pfl }>, slot: number): { must: PublicKey[]; may: PublicKey[] } {
+  wants(pools: readonly PoolOf[], markets: ReadonlyMap<string, Mkt>, rows: ReadonlyMap<string, { p: Pfl; lost?: boolean }>, slot: number): { must: PublicKey[]; may: PublicKey[] } {
     const must: PublicKey[] = [...this.marked.values()].sort((a, b) => Number(a.since !== null) - Number(b.since !== null)).slice(0, READS).map((x) => x.seat), may: PublicKey[] = [...this.filled.keys()].slice(0, READS).map((k) => new PublicKey(k)), t = this.o.now(), names = new Set(pools.map((x) => x.market)); for (const k of this.books.keys()) if (!names.has(k)) this.books.delete(k); for (const k of this.over.keys()) if (!names.has(k)) this.over.delete(k);
     for (const x of pools) { const m = markets.get(x.market); if (!m || !isUserMarket(m) || m.status !== STATUS.ACTIVE || m.activeLegs === 0n) continue; const b = this.books.get(x.market); (!b || t - b.readMs >= SLOW_MS || this.strainOf(x, m, rows, slot) >= 500 || this.wide(x, m, rows) ? must : may).push(x.cfg, x.lp); }
+    if (this.over.size) { let n = 0; for (const [k, r] of rows) if (r.lost && n < READS && r.p.legs.some((l) => isOpen(l) && this.over.has(mkt(l)))) { must.push(new PublicKey(k)); n++; } } /* (the last list did not show them: gone, or the list was short. They are not asked for until they were read) */
     return { must, may };
   }
   /** a side is worth more than two fifths of the pool's money: op 23 may be due soon */
@@ -94,15 +98,15 @@ export class Winners {
   }
 
   /** the pools where something may be due, those served longest ago first, and the seats on each */
-  private look(pools: readonly PoolOf[], markets: ReadonlyMap<string, Mkt>, rows: ReadonlyMap<string, { p: Pfl; slot: number; none?: boolean }>, seat: (p: Pfl) => SeatOf | null, slot: number) {
+  private look(pools: readonly PoolOf[], markets: ReadonlyMap<string, Mkt>, rows: ReadonlyMap<string, { p: Pfl; slot: number; none?: boolean; lost?: boolean }>, seat: (p: Pfl) => SeatOf | null, slot: number) {
     const by = new Map(pools.map((x) => [x.market, x])), list: { x: PoolOf; m: Mkt; size: bigint; over: boolean; /** contracts for op 23 */ two: bigint }[] = [], ends = new Set([...this.marked.values()].map((x) => x.cfg)), cfgs = new Set([...by.values()].map((x) => x.cfg.toBase58()));
     for (const x of by.values()) { const m = markets.get(x.market), lp = rows.get(x.lp.toBase58())?.p; if (!m || !lp || !isUserMarket(m) || m.status !== STATUS.ACTIVE) { this.over.delete(x.market); continue; } const n = this.strainOf(x, m, rows, slot), size = sizeOf(lp, m), over = n > 1_010 && size !== 0n; if (over) this.over.set(x.market, `the pool of ${x.name} lost too much or holds too much (${(n / 10).toFixed(0)} % of the line): the positions that win from it are closed`); else this.over.delete(x.market); const b = this.books.get(x.market), all = wealthOf(lp, m), more = b ? sideOver(b, m, all, size) : 0n, /** (not for less than half a percent of its money) */ two = more * m.markPrice * 200n > all * P ? more : 0n; if (over || two > 0n || ends.has(x.cfg.toBase58())) list.push({ x, m, size, over, two }); }
     const worth = (x: { m: Mkt; size: bigint }) => (x.size < 0n ? -x.size : x.size) * x.m.markPrice, last = (x: { x: PoolOf }) => this.turn.get(x.x.market) ?? 0; list.sort((a, b) => last(a) - last(b) || (worth(b) > worth(a) ? 1 : worth(b) < worth(a) ? -1 : 0)); for (const k of this.turn.keys()) if (!by.has(k)) this.turn.delete(k);
-    const at = new Map(list.map((l) => [l.x.market, [] as { p: Pfl; size: bigint; seat: SeatOf; slot: number }[]])); if (list.length) for (const { p, none, slot: read } of rows.values()) if (!none /* (he left a moment ago) */ && read > (this.filled.get(p.key) ?? -1)) for (const l of p.legs) { const to = at.get(mkt(l)), x = by.get(mkt(l)); if (!to || !isOpen(l) || p.key === x!.lp.toBase58()) continue; const s = seat(p); if (s && s.cfg === x!.cfg.toBase58()) to.push({ p, size: sizeOf(p, markets.get(mkt(l))!), seat: s, slot: read }); }
+    const at = new Map(list.map((l) => [l.x.market, [] as { p: Pfl; size: bigint; seat: SeatOf; slot: number }[]])); if (list.length) for (const { p, none, lost, slot: read } of rows.values()) if (!none && !lost /* (he left a moment ago) */ && read > (this.filled.get(p.key) ?? -1)) for (const l of p.legs) { const to = at.get(mkt(l)), x = by.get(mkt(l)); if (!to || !isOpen(l) || p.key === x!.lp.toBase58()) continue; const s = seat(p); if (s && s.cfg === x!.cfg.toBase58()) to.push({ p, size: sizeOf(p, markets.get(mkt(l))!), seat: s, slot: read }); }
     return { list, at, by, cfgs };
   }
   /** What is due and not done, by the names of undone.ts: a winner that is not marked, a mark that can be filled, a side over half of the pool's money by more than a twentieth of it. (Not while no young price is there: then the program refuses all of it, and the pushers are to blame) */
-  due(pools: readonly PoolOf[], markets: ReadonlyMap<string, Mkt>, rows: ReadonlyMap<string, { p: Pfl; slot: number; none?: boolean }>, seat: (p: Pfl) => SeatOf | null, slot: number): Due[] {
+  due(pools: readonly PoolOf[], markets: ReadonlyMap<string, Mkt>, rows: ReadonlyMap<string, { p: Pfl; slot: number; none?: boolean; lost?: boolean }>, seat: (p: Pfl) => SeatOf | null, slot: number): Due[] {
     const out: Due[] = [], now = BigInt(slot); if (!this.o.program) return out; const { list, at } = this.look(pools, markets, rows, seat, slot); this.wide23(list, at, slot);
     for (const { x, m, size, over, two } of list) {
       if (now - x.priced > PUSH_AGE) continue; const seats = at.get(x.market)!, market = x.market, lp = rows.get(x.lp.toBase58())!.p;
@@ -110,12 +114,12 @@ export class Winners {
       for (const s of seats) { const since = this.marked.get(s.p.key)?.since, live = since != null && now <= since + PUSH_LIFE; if (live) { if (x.priced >= since + PUSH_DELAY) out.push({ what: `forced/${s.p.key}`, market }); } else if (over && s.size !== 0n && s.size > 0n !== size > 0n) out.push({ what: `winner/${s.p.key}`, market }); }
     } return out;
   }
-  private wide23(list: readonly { x: PoolOf; two: bigint }[], at: ReadonlyMap<string, readonly { size: bigint }[]>, slot: number): void { const now = new Set(list.filter((l) => l.two > 0n && BigInt(slot) - l.x.priced <= PUSH_AGE && [1n, -1n].every((s) => at.get(l.x.market)!.some((y) => y.size * s > 0n))).map((l) => l.x.market)); for (const k of this.wideAt.keys()) if (!now.has(k)) this.wideAt.delete(k); for (const k of now) if (!this.wideAt.has(k)) this.wideAt.set(k, slot); }
-  /** Op 23 goes before op 22: when shorts are closed against the pool while its longs are still too many, the pool takes their place, with up to 3.8 times its money. So op 22 waits for op 23, but only this long: a pair that is refused keeps nobody in */
-  first23(market: string, slot: number): boolean { const x = this.wideAt.get(market); return x !== undefined && slot - x < FIRST_SLOTS; }
+  private wide23(list: readonly { x: PoolOf; m: Mkt; two: bigint }[], at: ReadonlyMap<string, readonly { size: bigint }[]>, slot: number): void { const now = new Map(list.filter((l) => l.two > 0n && BigInt(slot) - l.x.priced <= PUSH_AGE && [1n, -1n].every((s) => at.get(l.x.market)!.some((y) => y.size * s > 0n))).map((l) => [l.x.market, l.m.oiLong + l.m.oiShort] as const)); for (const k of this.wideAt.keys()) if (!now.has(k)) this.wideAt.delete(k); for (const [k, oi] of now) { const x = this.wideAt.get(k); if (!x) this.wideAt.set(k, { since: slot, last: slot, oi }); else if (oi * 100n <= x.oi * 99n) { x.last = slot; x.oi = oi; } } }
+  /** Op 23 goes before op 22: when shorts are closed against the pool while its longs are still too many, the pool takes their place, with up to 3.8 times its money. So op 22 waits for op 23 while pairs are closed (many small seats take many rounds), but only this long: a pair that is refused keeps nobody in, nor does one who opens again and again */
+  first23(market: string, slot: number): boolean { const x = this.wideAt.get(market); return x !== undefined && slot - x.last < FIRST_SLOTS && slot - x.since < FIRST_MOST; }
 
   /** `most` = transactions, two thirds of them for the pools with the largest position (`share`), the rest in turn: whoever was served longest ago first. So neither many small pools of others nor many large ones keep one waiting. In each the largest seats first */
-  plan(pools: readonly PoolOf[], markets: ReadonlyMap<string, Mkt>, rows: ReadonlyMap<string, { p: Pfl; slot: number; none?: boolean }>, seat: (p: Pfl) => SeatOf | null, slot: number, most = 6): Item[] {
+  plan(pools: readonly PoolOf[], markets: ReadonlyMap<string, Mkt>, rows: ReadonlyMap<string, { p: Pfl; slot: number; none?: boolean; lost?: boolean }>, seat: (p: Pfl) => SeatOf | null, slot: number, most = 6): Item[] {
     this.busy = false; const program = this.o.program, now = BigInt(slot), asks: Work[] = [], fills: Work[] = [], twos: Work[] = []; if (!program) return []; const { list, at, by, cfgs } = this.look(pools, markets, rows, seat, slot), worth = (x: { m: Mkt; size: bigint }) => (x.size < 0n ? -x.size : x.size) * x.m.markPrice;
     for (const [k, n] of this.filled) { const r = rows.get(k); if (!r || r.none || r.slot > n) this.filled.delete(k); }
     const held = new Set([...at.values()].flatMap((l) => l.map((s) => s.p.key))); for (const [k, x] of this.marked) if (!held.has(k) && slot - x.asked >= (cfgs.has(x.cfg) ? GONE_SLOTS : 10 * GONE_SLOTS)) this.marked.delete(k); // (no position any more, or a market that ends: nothing to fill)
@@ -128,7 +132,7 @@ export class Winners {
         if (on?.since != null && (!over || !young)) this.marked.delete(k); /* (nobody filled it in time, and the pool is well again: his owner can drop it; or no price comes that could fill it) */ if (!over || !young || s.size === 0n || s.size > 0n === size > 0n || !this.o.batch.ready(`ask:${k}`, slot)) continue;
         ask.push({ ...base, key: `ask:${k}`, group: `ask:${x.market}`, market: x.market, text: `${x.name} ${k.slice(0, 6)}… wins from a pool that lost too much`, ixs: [new TransactionInstruction({ programId: program, data: Buffer.from([21]), keys: [w(x.cfg), r(new PublicKey(x.market)), r(x.lp), w(s.seat.seat), r(portfolio), w(rec)] })] });
       }
-      const value = worth({ m, size }); asks.push({ size: value, items: ask }); fills.push({ size: value, items: fill });
+      const value = worth({ m, size }), had = (i: Item) => this.o.batch.refusals(i.key) > 0, no = ask.filter(had), yes = ask.filter((i) => !had(i)); asks.push({ size: value, items: yes.length && no.length ? turns(yes, 2 * ASKS - AGAIN, no, AGAIN) /* (each of those who were refused needs a transaction of his own) */ : ask }); fills.push({ size: value, items: fill });
       // the largest long seat with the largest short one, as many pairs as it takes. The program sees how much there is to close when it lands, and never closes more
       const side = (s: bigint) => seats.filter((y) => y.size * s > 0n).map((y) => ({ ...y, left: y.size * s })), longs = side(1n), shorts = side(-1n), pair: Item[] = [], need = young ? two : 0n;
       for (const [a, b] of pairsOf(longs, shorts, need, new Set(need > 0n ? this.o.batch.held("two:", slot) : []))) {
