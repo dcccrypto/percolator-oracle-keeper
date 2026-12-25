@@ -56,6 +56,8 @@ export class Flights {
   since(who: string, own = false): number { return Math.max(this.served.get(who) ?? 0, this.changed.get(laneKey(who, true)) ?? 0, own ? 0 : this.changed.get(laneKey(who, false)) ?? 0); }
   /** the bank in which something for him landed last; 0 = none, or long ago. `own` = only what was sent for that class */
   landed(who: string, own?: boolean): number { return this.served.get(own === undefined ? who : laneKey(who, own)) ?? 0; }
+  /** the slot in which the program refused something for him last, whoever is to blame; 0 = never, or long ago */
+  refused(who: string, own: boolean): number { return this.changed.get(laneKey(who, own)) ?? 0; }
   /** the largest number of traders that he travels with, for a kind of transaction */
   size(who: string, kind: Kind, own: boolean): number { const m = this.marks.get(laneKey(who, own)); return !m ? MOST[kind] : m.level ? 8 >> m.level : Math.max(1, MOST[kind] >> Math.min(m.hurt, 5)); }
   /** did he make transactions fail? */
