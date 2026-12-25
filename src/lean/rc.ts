@@ -136,38 +136,41 @@ export class RiskControllerKeeper {
     }
   }
 
-  async tick(): Promise<void> {
-    let bad = 0;
+  /** names of the markets that failed in the last tick */ private failed: ReadonlySet<string> = new Set();
+  /** `only`: these markets, not all */
+  async tick(only?: ReadonlySet<string>): Promise<void> {
+    const bad = new Set<string>();
     const served = this.markets;
-    const queue = [...served], width = Math.max(1, Math.min(Math.floor(this.o.concurrency ?? 1), queue.length));
+    const queue = served.filter((m) => !only || only.has(m.name)), width = Math.max(1, Math.min(Math.floor(this.o.concurrency ?? 1), queue.length));
     await Promise.all(Array.from({ length: width }, async () => {
       for (let m = queue.shift(); m; m = queue.shift()) {
-        try { await this.tickMarket(m); } catch (e) { bad++; this.stats.failed++; this.cfgCache.delete(m.name); this.log(`WARNING RC ${m.name}: ${errLabel(e).slice(0, 220)}`); }
+        try { await this.tickMarket(m); } catch (e) { bad.add(m.name); this.stats.failed++; this.cfgCache.delete(m.name); this.log(`WARNING RC ${m.name}: ${errLabel(e).slice(0, 220)}`); }
       }
     }));
     if (served !== this.markets) { // the set changed while this tick ran (a market gone, or back under the same name with another cfg: its writes must not stay)
       const cur = new Map(this.markets.map((x) => [x.name, x]));
       this.prune(new Set(served.filter((old) => { const c = cur.get(old.name); return !c || !c.cfg.equals(old.cfg); }).map((x) => x.name)));
     }
-    if (bad) throw new Error("one or more rc markets failed this tick (see WARNING lines)");
+    this.failed = bad; if (bad.size) throw new Error("one or more rc markets failed this tick (see WARNING lines)");
     this.stats.lastOkMs = this.now();
   }
   /** start of the tick that is running now (null between ticks), see RelayKeeper.tickStartMs */
   tickStartMs: number | null = null;
-  async safeTick(): Promise<boolean> {
+  async safeTick(only?: ReadonlySet<string>): Promise<boolean> {
     this.tickStartMs = this.now();
-    try { await this.tick(); this.stats.ticks++; this.stats.consecutiveErrors = 0; return true; } catch (e) {
+    try { await this.tick(only); this.stats.ticks++; this.stats.consecutiveErrors = 0; return true; } catch (e) {
       this.stats.ticks++; this.stats.tickErrors++; this.stats.consecutiveErrors++;
       this.log(`WARNING rc tick failed (${this.stats.consecutiveErrors} in a row): ${errText(e).slice(0, 200)}`); return false;
     } finally { this.tickStartMs = null; }
   }
   async run(signal: AbortSignal, onTick?: () => void): Promise<void> {
+    let due = -Infinity, pause = RETRY_MS;
     while (!signal.aborted) {
-      const t0 = this.now();
-      const ok = await this.safeTick(), poll = this.o.pollMs ?? 10_000;
+      const t0 = this.now(), poll = this.o.pollMs ?? 10_000, all = t0 >= due; if (all) due = t0 + poll;
+      const ok = await this.safeTick(all ? undefined : this.failed);
       try { onTick?.(); } catch { /* observers never stop the loop */ }
-      // a failed tick is tried again after 30 s: with a poll of 10 minutes one refusal of the node was a stall alarm
-      const wait = Math.max(250, (ok ? poll : Math.min(poll, RETRY_MS)) - (this.now() - t0));
+      // the markets that failed, and only they, are tried again after 30 s, 60 s and so on up to the poll: with a poll of 10 minutes one refusal of the node was a stall alarm
+      const wait = Math.max(250, (ok ? due : Math.min(due, t0 + pause)) - this.now()); pause = ok ? RETRY_MS : Math.min(poll, 2 * pause);
       await new Promise<void>((res) => { const t = setTimeout(done, wait); function done() { clearTimeout(t); signal.removeEventListener("abort", done); res(); } signal.addEventListener("abort", done, { once: true }); });
     }
   }

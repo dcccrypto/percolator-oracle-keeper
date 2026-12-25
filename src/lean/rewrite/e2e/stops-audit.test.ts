@@ -34,6 +34,13 @@ test("B_BUST the buffer of a market runs out while its winners are marked, so th
   const key = l.market.toBase58(), ended = new Map([...k.markets].map(([m, x]) => [m, m === key ? { ...x, status: STATUS.WINDDOWN } : x])), plan = (after: number) => k.winners.plan(sys.pooled(w.slot), ended as any, k.book.rows, (p) => k.seats.get(p), w.slot + after); assert.equal(plan(400).length, 0); assert.equal(sys.winners.marked.size, 0); assert.equal(k.winners.busy, false);
 });
 
+// (their loss books are written, so that all of them cross in the same moment)
+for (const perMin of [600, 60]) test(`B_TINY_${perMin} 30 small pools of a stranger cross the line together with ours, which has 24 winners: ours does not wait for all of them`, T, async (c) => {
+  const s = await stage(Array(24).fill(190n), { perMin }), { w, k, p, all } = s, pools: Pool[] = [p]; for (let i = 0; i < 30; i++) { const f = w.pushFeed(`X${i}`, U), l = w.launchUser(f); w.pass(400); await w.run(k, 60_000, () => w.M(l.market).markPrice > 0n); w.buffer(l.market, 100n * U); const q = w.pool(l, 1_000n * U); pools.push(q); for (let j = 0; j < 8; j++) seat(w, q, 11n); }
+  const lost = (bps: bigint) => { for (const q of pools) { const a = w.get(q.cfg)!, d = Buffer.from(a.data), lp = w.P(q.lp); d.writeBigUInt64LE(((lp.capital + lp.totalLockedMm) * bps) / 10_000n, 392); w.set(q.cfg, d, a.owner, a.lamports); } }; lost(1_500n); await w.run(k, 120_000); assert.equal(k.winners.over.size, 0); lost(2_400n);
+  const slots = await s.until(all); c.diagnostic(`closed after ${slots} slots`); assert.ok(slots <= MOST, `${slots}`);
+});
+
 test("B_PACE while a mark is on its way the rounds stay fast, also when no price moves", T, async () => {
   const s = await stage([1_000n]), { w, k } = s, rounds = async () => { const n = k.stats.rounds; await w.run(k, 60_000); return k.stats.rounds - n; }, calm = await rounds(); Object.defineProperty(k.winners, "busy", { get: () => true, set: () => {} }); const busy = await rounds(); assert.ok(busy >= 2 * calm, `${calm} rounds a minute, ${busy} while busy`);
 });

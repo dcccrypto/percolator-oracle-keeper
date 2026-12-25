@@ -164,3 +164,16 @@ test("A_SAFE more seats than this keeper can close in time when all fall togethe
   (k as any).o.cfg.perMin = 10; assert.equal(k.health().code, 2); assert.deepEqual(says().map((x) => x.split(".")[0]), ["more seats than this keeper can close in time when all fall together: 6 transactions, 5 with 10 requests a minute"]);
   const p = s.p; for (let i = 0; i < 30; i++) { const x = w.sit(p, 2n * U); assert.ok(w.fill(x, true, 5n * U).ok); } await w.run(k, 60_000); assert.match(says()[0]!, /: 6 transactions/, "dust does not count");
 });
+
+test("A_GONE a node says once, with a new bank, that a large seat does not exist, just before he passes his line: he is asked for again at once, not when his turn among 300 others comes", T, async (c) => {
+  const s = await stage(1, 5_000n, 60), { w, k, l, all: [him] } = s; for (let i = 0; i < 300; i++) s.sit(10n); await w.run(k, 90_000); let said = 0;
+  w.fault = (m, a) => { if (m !== "getMultipleAccounts" || said || w.M(l.market).markPrice > (U * 93n) / 100n || !a[0].some((x: PublicKey) => x.equals(him.pfl))) return undefined; said = w.ms; return { context: { slot: w.slot }, value: a[0].map((x: PublicKey) => (x.equals(him.pfl) ? null : w.get(x))) }; };
+  s.to(60n); await w.run(k, 400_000, () => said > 0); const n = k.stats.rounds; await w.run(k, 60_000, () => !k.book.rows.get(him.pfl.toBase58())!.none); assert.ok(k.stats.rounds - n <= 2, `${k.stats.rounds - n} rounds`); await w.run(k, 400_000, () => !open(w, him)); c.diagnostic(`closed ${(w.ms - said) / 1000} s after that answer`); assert.ok(!open(w, him)); assert.equal(w.M(l.market).buffer, s.had);
+});
+
+test("A_DRAIN a buffer that loses 3 % and a wallet with nothing locked: health and the log say so, and the keeper does what it did before; an alarm that fails does not end a round", T, async () => {
+  const s = await stage(2, 1_000n), { w, k, l, all: [him] } = s; assert.equal(k.health().code, 0, k.health().reasons.join()); const sent = k.closer.stats.sent, edit = (at: PublicKey, f: (d: Buffer) => void) => { const a = w.get(at)!, d = Buffer.from(a.data); f(d); w.set(at, d, a.owner, a.lamports); }, m = w.M(l.market);
+  const at = Buffer.from(w.get(l.market)!.data).indexOf((() => { const b = Buffer.alloc(8); b.writeBigUInt64LE(m.buffer); return b; })()); assert.ok(at > 0); edit(l.market, (d) => d.writeBigUInt64LE((m.buffer * 97n) / 100n, at)); assert.equal(w.M(l.market).buffer, (m.buffer * 97n) / 100n); await w.run(k, 10_000); const h = k.health(); assert.equal(h.code, 2); assert.ok(h.reasons.some((x) => x.startsWith("the loss buffer of ")), h.reasons.join()); assert.ok(w.lines.some((x) => x.includes("ALARM the loss buffer of ")));
+  const key = him.pfl.toBase58(), put = k.book.put.bind(k.book); (k.book as any).put = (x: string, a: any, bank: number) => { const r = put(x, a, bank); if (x === key && r) for (const g of r.p.legs) (g as any).lockedMm = 0n; return r; }; await w.run(k, 90_000); assert.ok(k.health().reasons.some((x) => x.startsWith(`${key} has $`)), k.health().reasons.join()); assert.equal(k.closer.stats.sent, sent); assert.ok(open(w, him));
+  (k as any).drains.look = () => { throw new Error("no"); }; const n = k.stats.rounds, bad = k.stats.failed; await w.run(k, 20_000); assert.ok(k.stats.rounds > n); assert.equal(k.stats.failed, bad);
+});

@@ -65,7 +65,7 @@ There every market counts the same. Its order of closings uses nothing of this b
 | `LaunchKeeper.turn` | who has positions in many markets | which markets move after those where a buffer would pay: the 8 largest and those that waited longest in turn (only 4 small ones while the budget is short) | only a crank that was sent uses up the turn, so every one gets it |
 | `LaunchKeeper.mute` | the node | for 30 s after a failed question nobody asks what became of a transaction: it counts as lost and is sent again | |
 | `Winners.marked` | the chain, our own sends | which seats are read in every round until their forced close is filled | the seat itself says whether it is marked; gone 25 slots after a mark that does not show, and when the position or the market is gone |
-| `Winners.turn`, `Winners.busy` | who trades against many pools | which pools are served first: those that waited longest, then by size; and whether the next round comes at once | only a transaction that was sent uses up the turn |
+| `Winners.turn`, `Winners.busy` | who trades against many pools | which pools get the places that do not go to the largest: those that waited longest; and whether the next round comes at once | only a transaction that was sent uses up the turn |
 | `Winners.books` | the pools' accounts | how much each pool lost; read again every 30 s, in every round when the pool is half way to its line | |
 | `LaunchKeeper.shut` | the pool's program; an old price | op 22 is not sent to a pool for 3 s after an old price, 10 minutes when its program does not know it | Op 12 goes on |
 | `LaunchKeeper.seats`, `Seats.of`, `Seats.asked` | the chain | which seat a portfolio sits in; asked once for each owner of the portfolio, those never asked first, after 60 s again when there was none | |
@@ -78,7 +78,7 @@ There every market counts the same. Its order of closings uses nothing of this b
 | `LaunchKeeper.refreshMs` | our own sends | a loser is refreshed once a minute | |
 | `LaunchKeeper.busy`, `LaunchKeeper.wake` | the node; whoever posts a price | one scan of each kind at a time; the next round at once | |
 
-Only for the log and health: `Winners.stats`, `Winners.over`, `LaunchKeeper.stats`, `LaunchKeeper.waits`, `LaunchKeeper.said`, `LaunchKeeper.alarms`. Its parts: `LaunchKeeper.chain`, `LaunchKeeper.registry`, `LaunchKeeper.book`, `LaunchKeeper.cranks`, `LaunchKeeper.closer`, `LaunchKeeper.work`, `LaunchKeeper.prices`, `LaunchKeeper.controllers`, `LaunchKeeper.payouts`, `LaunchKeeper.winners`, `LaunchKeeper.budgets`, `LaunchKeeper.watch`, `LaunchKeeper.now`.
+Only for the log and health: `LaunchKeeper.drains`, `Drains.had` (the most of each buffer in each minute of the last hour), `Drains.bare`, `Drains.falling`, `Drains.unlocked`, `Winners.stats`, `Winners.over`, `LaunchKeeper.stats`, `LaunchKeeper.waits`, `LaunchKeeper.said`, `LaunchKeeper.alarms`. Its parts: `LaunchKeeper.chain`, `LaunchKeeper.registry`, `LaunchKeeper.book`, `LaunchKeeper.cranks`, `LaunchKeeper.closer`, `LaunchKeeper.work`, `LaunchKeeper.prices`, `LaunchKeeper.controllers`, `LaunchKeeper.payouts`, `LaunchKeeper.winners`, `LaunchKeeper.budgets`, `LaunchKeeper.watch`, `LaunchKeeper.now`.
 
 ## Only for the log and the health file
 
