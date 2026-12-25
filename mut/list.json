@@ -461,7 +461,7 @@
   "old": "if (!over || !young ||",
   "new": "if (true ||",
   "cases": "stops:S_PUMP",
-  "line": 128
+  "line": 132
  },
  {
   "name": "T07_nobody_is_filled",
@@ -469,7 +469,7 @@
   "old": "if (young && x.priced >= on!.since! + PUSH_DELAY &&",
   "new": "if (false &&",
   "cases": "stops:S_PUMP",
-  "line": 127
+  "line": 131
  },
  {
   "name": "T08_filled_too_early",
@@ -477,7 +477,7 @@
   "old": "young && x.priced >= on!.since! + PUSH_DELAY",
   "new": "young",
   "cases": "stops:S_PUMP",
-  "line": 127
+  "line": 131
  },
  {
   "name": "T10_marked_seat_is_no_seat",
@@ -493,7 +493,7 @@
   "old": "on?.since != null && now <= on.since + PUSH_LIFE;",
   "new": "on?.since != null;",
   "cases": "stops:S_SILENT",
-  "line": 125
+  "line": 129
  },
  {
   "name": "T12_one_pool_takes_all",
@@ -501,7 +501,7 @@
   "old": "last(a) - last(b) ||",
   "new": "",
   "cases": "stops-audit:B_ORDER",
-  "line": 100
+  "line": 104
  },
  {
   "name": "T13_losers_marked_too",
@@ -509,7 +509,7 @@
   "old": "|| s.size > 0n === size > 0n ||",
   "new": "||",
   "cases": "stops:S_LOSER",
-  "line": 128
+  "line": 132
  },
  {
   "name": "T14_pool_read_every_round",
@@ -517,7 +517,7 @@
   "old": "(!b || t - b.readMs >= SLOW_MS || this.strainOf(x, m, rows, slot) >= 500 || this.wide(x, m, rows) ? must : may)",
   "new": "must",
   "cases": "stops:S_CALM",
-  "line": 82
+  "line": 85
  },
  {
   "name": "T15_half_rule_missing",
@@ -549,7 +549,7 @@
   "old": "if (!over || !young ||",
   "new": "if (!over ||",
   "cases": "stops-audit:B_DEAD",
-  "line": 128
+  "line": 132
  },
  {
   "name": "V02_refused_mark_blocks",
@@ -557,7 +557,7 @@
   "old": "/** the seat itself says so: a mark that was refused or got lost keeps nobody from being asked for again */ live = on?.since != null && now <= on.since + PUSH_LIFE;",
   "new": "live = on !== undefined && (on.since === null || now <= on.since + PUSH_LIFE);",
   "cases": "stops-audit:B_LOST,B_FRONT",
-  "line": 125
+  "line": 129
  },
  {
   "name": "V03_dead_mark_keeps_it_fast",
@@ -565,7 +565,7 @@
   "old": "if (young && (live || on?.since === null)) this.busy = true;",
   "new": "if (live || on?.since === null) this.busy = true;",
   "cases": "stops-audit:B_DEAD",
-  "line": 126
+  "line": 130
  },
  {
   "name": "V04_ended_market_keeps_marks",
@@ -573,7 +573,7 @@
   "old": "if (!held.has(k) && slot - x.asked >=",
   "new": "if (false && slot - x.asked >=",
   "cases": "stops-audit:B_BUST",
-  "line": 121
+  "line": 125
  },
  {
   "name": "V05_owed_markets_do_not_go_first",
@@ -741,7 +741,7 @@
   "old": " || (a && a.slot < x.seen)",
   "new": "",
   "cases": "stops-audit:B_BEHIND",
-  "line": 91
+  "line": 95
  },
  {
   "name": "Y01_tiny_markets_use_the_reserve",
@@ -781,7 +781,7 @@
   "old": "twos.push({ size: two * m.markPrice, items: pair });",
   "new": "",
   "cases": "stops:S_TWO",
-  "line": 139
+  "line": 143
  },
  {
   "name": "T2_a_refused_pair_blocks",
@@ -789,7 +789,7 @@
   "old": "if (!b.left || held.has(twoKey(a, b)) ||",
   "new": "if (!b.left ||",
   "cases": "stops:S_TWOBAD_ONE",
-  "line": 64
+  "line": 67
  },
  {
   "name": "T5_the_refused_one_uses_all_places",
@@ -797,7 +797,7 @@
   "old": " || two.some((x) => weak.has(x) && had.has(x))) continue;",
   "new": ") continue;",
   "cases": "@src/lean/rewrite/winners.test.ts",
-  "line": 64
+  "line": 67
  },
  {
   "name": "T4_what_the_market_owes_does_not_count",
@@ -834,10 +834,10 @@
  {
   "name": "Y05_who_left_is_asked_for",
   "file": "winners.ts",
-  "old": "if (!none /* (he left a moment ago) */ && read",
-  "new": "if (read",
+  "old": "if (!none && !lost /* (he left a moment ago) */ && read",
+  "new": "if (!lost && read",
   "cases": "stops-audit:B_LARGE",
-  "line": 101
+  "line": 105
  },
  {
   "name": "Y06_seats_looked_up_in_any_order",
@@ -1053,7 +1053,7 @@
   "old": "out.push({ what: `winner/${s.p.key}`",
   "new": "void ({ what: `winner/${s.p.key}`",
   "cases": "results:R_FEE_Infinity",
-  "line": 110
+  "line": 114
  },
  {
   "name": "Z11_the_fee_stays",
@@ -1106,10 +1106,18 @@
  {
   "name": "Z17_op_22_waits_for_ever",
   "file": "winners.ts",
-  "old": "return x !== undefined && slot - x < FIRST_SLOTS;",
-  "new": "return x !== undefined;",
+  "old": "slot - x.last < FIRST_SLOTS && ",
+  "new": "",
   "cases": "results:R_ORDER_REFUSED",
-  "line": 115
+  "line": 119
+ },
+ {
+  "name": "Z28_op_22_waits_without_a_limit",
+  "file": "winners.ts",
+  "old": " && slot - x.since < FIRST_MOST",
+  "new": "",
+  "cases": "results:R_ORDER_AGAIN",
+  "line": 119
  },
  {
   "name": "Z18_records_of_the_dead_stay",
@@ -1133,7 +1141,7 @@
   "old": " && read > (this.filled.get(p.key) ?? -1)",
   "new": "",
   "cases": "results:R_FILLED",
-  "line": 101
+  "line": 105
  },
  {
   "name": "Z21_a_shut_pool_waits_an_hour",
@@ -1182,5 +1190,53 @@
   "new": "BLIND_SLOTS = 1_000_000",
   "cases": "results:R_UNSEEN",
   "line": 41
+ },
+ {
+  "name": "Z27_pairs_do_not_count",
+  "file": "winners.ts",
+  "old": "{ x.last = slot; x.oi = oi; }",
+  "new": "{ x.oi = oi; }",
+  "cases": "results:R_ORDER_MANY_20",
+  "line": 117
+ },
+ {
+  "name": "Z29_refused_winners_first",
+  "file": "winners.ts",
+  "old": "yes.length && no.length ?",
+  "new": "false ?",
+  "cases": "stops-audit:B_MANYBAD",
+  "line": 135
+ },
+ {
+  "name": "Z30_who_is_not_in_the_list_is_asked_for",
+  "file": "winners.ts",
+  "old": "if (!none && !lost /*",
+  "new": "if (!none /*",
+  "cases": "stops-audit:B_GONE",
+  "line": 105
+ },
+ {
+  "name": "Z31_and_never_read",
+  "file": "winners.ts",
+  "old": "if (r.lost && n < READS",
+  "new": "if (false && n < READS",
+  "cases": "stops-audit:B_GONE",
+  "line": 86
+ },
+ {
+  "name": "Z32_well_again_nobody_asks",
+  "file": "launch.ts",
+  "old": "if (x.sig && l && this",
+  "new": "if (false && x.sig && l && this",
+  "cases": "results:R_FEE22_WELL",
+  "line": 250
+ },
+ {
+  "name": "Z33_asked_too_early",
+  "file": "launch.ts",
+  "old": ".filter(([, x]) => slot - x.slot >= AGAIN_SLOTS), sigs",
+  "new": ", sigs",
+  "cases": "results:R_FEE22_WELL",
+  "line": 272
  }
 ]
