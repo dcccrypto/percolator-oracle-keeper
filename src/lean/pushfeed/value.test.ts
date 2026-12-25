@@ -43,19 +43,25 @@ test("one pool and Jupiter: the pool's average is the price, so it stands still 
   assert.equal(price([pool(100), pool(101, 60), jup(100.95)]), 100_000_000n); // one of them is too old
   assert.equal(price([ob(100, 1, 15, "pyth-hermes"), jup(101)]), 100_500_000n); // no pool: as before
 });
-test("one pool and Jupiter: a push of the pool moves the price by 1.5 % of Jupiter's at most, and from 2 % on there is none", () => {
+test("one pool and Jupiter: a push of the pool moves the price by 1.5 % of Jupiter's at most, and from 5 % on there is none", () => {
   const P = policy({ maxSpreadBps: 200 }), price = (p: number, j: number) => { const v = computeValue(P, [ob(p, 1, 15, "pool"), ob(j, 1, 15, "jupiter-v3")], NOW); return v.ok ? v.price : v.reason; };
-  assert.equal(price(101.5, 100), 101_500_000n); assert.equal(price(101.501, 100), 101_500_000n); assert.equal(price(101.9, 100), 101_500_000n); assert.equal(price(98.5, 100), 98_500_000n); assert.equal(price(98.1, 100), 98_500_000n); assert.equal(price(102.1, 100), "spread"); assert.equal(price(97.9, 100), "spread");
+  assert.equal(price(101.5, 100), 101_500_000n); assert.equal(price(101.501, 100), 101_500_000n); assert.equal(price(101.9, 100), 101_500_000n); assert.equal(price(98.5, 100), 98_500_000n); assert.equal(price(98.1, 100), 98_500_000n); assert.equal(price(104.9, 100), 101_500_000n, "Jupiter tells the last trade and the pool its mean of 20 s: they are that far apart when the token moves"); assert.equal(price(95.3, 100), 98_500_000n); assert.equal(price(105.3, 100), "spread"); assert.equal(price(94.7, 100), "spread");
   // rounding never goes past the 1.5 %
   for (const u of [7n, 13n, 101n, 3_333n]) { const v = computeValue(policy({ maxSpreadBps: 5_000, unitExp: 0 }), [ob(Number(u) * 1.2, 1, 15, "pool"), ob(Number(u), 1, 15, "jupiter-v3")], NOW); assert.ok(v.ok); assert.ok(v.price * 10_000n <= u * 10_150n && v.price >= u, `${v.price} of ${u}`); }
   // Jupiter is off by 1.8 % for ten minutes, the pool stands still: the price stands still too, 1.5 % from Jupiter's
   const seen = new Set<unknown>(); for (let t = 0; t < 600; t += 10) { const v = computeValue(P, [{ ...ob(100, 0, 15, "pool"), time: NOW + t }, { ...ob(101.8, 0, 15, "jupiter-v3"), time: NOW + t }], NOW + t); assert.ok(v.ok); seen.add(v.price); } assert.deepEqual([...seen], [100_273_000n]);
 });
+test("two pools that agree with each other and Jupiter up to 5 % away: the pools' price, with a range of 1 % at most; further away none. One pool of three that is far from the others is left out, never one of two", () => {
+  const P = policy({ maxSpreadBps: 200 }), go = (jup: number, ...pools: number[]) => { const v = computeValue(P, [...pools.map((p) => ob(p, 1, 15, "pool")), ob(jup, 1, 15, "jupiter-v3")], NOW, { confCapBps: 200n, maxAgeSecs: 30n }); return v.ok ? v.price : v.reason; };
+  assert.equal(go(100, 103, 103), 103_000_000n); assert.equal(go(100, 97, 97.4), 97_200_000n); assert.equal(go(100, 105.5, 105.5), "spread", "two thin pools moved together"); assert.equal(go(100, 94, 94), "spread");
+  const v = computeValue(P, [ob(104, 1, 15, "pool"), ob(104, 1, 15, "pool"), ob(100, 1, 15, "jupiter-v3")], NOW, { confCapBps: 200n, maxAgeSecs: 30n }); assert.ok(v.ok); assert.equal(v.conf, 1_040_000n); assert.equal(v.all.find((x) => x.kind === "jupiter-v3")!.state, "apart");
+  assert.equal(go(100, 100, 100.4, 130), 100_000_000n, "one of three was pushed"); assert.equal(go(100, 100, 130), "spread", "of two nobody knows which"); assert.equal(go(100, 100, 130, 130), "spread", "most of them are far from Jupiter"); assert.equal(go(100, 98.5, 101.5), "spread", "they do not agree with each other either");
+});
 const P2 = policy({ maxSpreadBps: 200 });
 const at = (age: number | null, p = 100, o: Partial<Policy> = {}) => { const v = computeValue({ ...P2, ...o }, [ob(p, 1, 15, "pool"), age === null ? ob(undefined, 0, 15, "jupiter-v3") : ob(100, age, 15, "jupiter-v3")], NOW, { confCapBps: 200n, maxAgeSecs: 30n }); return v.ok ? v.price : v.reason; };
 test("one pool and Jupiter does not answer: its last price holds the pool for 5 minutes, at the edge however far the pool goes, then nothing is published; the pool alone is never the price", () => {
   for (const age of [15, 16, 60, 299, 300]) { assert.equal(at(age), 100_000_000n, `${age} s`); assert.equal(at(age, 101), 101_000_000n); assert.equal(at(age, 101.9), 101_500_000n); assert.equal(at(age, 98.1), 98_500_000n); }
-  assert.equal(at(16, 110), 101_500_000n, "quiet: the edge, not the pool"); assert.equal(at(300, 50), 98_500_000n); assert.equal(at(15, 110), "spread", "it answers and is more than 2 % off: no price, as before");
+  assert.equal(at(16, 110), 101_500_000n, "quiet: the edge, not the pool"); assert.equal(at(300, 50), 98_500_000n); assert.equal(at(15, 110), "spread", "it answers and is more than 5 % off: no price"); assert.equal(at(15, 104), 101_500_000n, "its range stays within what the program takes");
   assert.equal(at(301), "min_sources"); assert.equal(at(600, 100, { minSources: 1 }), "min_sources"); assert.equal(at(null), "min_sources"); assert.equal(at(null, 100, { minSources: 1 }), "min_sources", "also when the policy asks for one source only");
   const q = computeValue(P2, [ob(110, 6, 15, "pool"), ob(100, 200, 15, "jupiter-v3")], NOW, { confCapBps: 200n, maxAgeSecs: 30n }); assert.ok(q.ok); assert.equal(q.pubTime, BigInt(NOW - 6), "as old as the pool's reading, not as Jupiter's"); assert.equal(q.conf, 1_015_000n, "1 % at most");
   const one = computeValue(policy({ minSources: 1 }), [ob(100, 1, 15, "pool")], NOW); assert.ok(one.ok, "a policy without Jupiter is not affected");

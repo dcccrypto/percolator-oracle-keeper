@@ -89,7 +89,7 @@ test("200 feeds: reads of at most 100 keys, 8 batches of up to 28 through the lo
   await r.pusher.init(); r.reads.length = 0;
   const t = await r.pusher.tick();
   assert.equal(t.error, undefined);
-  assert.deepEqual(r.reads, [100, 100, 1]);
+  assert.deepEqual(r.reads, [100, 100, 2]);
   assert.equal(t.batches.length, 8); assert.ok(t.batches.every((b) => b.entries <= 28));
   assert.equal(t.sent, 8); assert.equal(r.state.peak, SEND_CONCURRENCY);
   assert.equal(new Set(r.sent.flatMap((s) => feedsOf(s, [lut]))).size, 200);
@@ -410,5 +410,6 @@ test("Jupiter silent, through the whole pusher: it posts on for 5 minutes at the
   p = await start(); assert.equal(await ticks(150), 15, "a restart goes on with the same last price"); assert.equal(feed.price, 101_500_000n);
   assert.equal(await ticks(200), 0, "5 minutes are over, also for the one that started in between"); assert.match(p.health.markets.A!.lastReason ?? "", /min_sources/);
   world.jup = 110; walk.length = 0; assert.equal(await ticks(120), 12); assert.equal(feed.price, 110_000_000n);
+  for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f)); world.jup = null; r.logs.length = 0; p = await start(); assert.equal(await ticks(60), 0, "no last price to go on with"); assert.ok(!r.logs.some((l) => l.includes("jupiter_silent"))); await ticks(30); assert.ok(r.logs.some((l) => l.includes("kind=jupiter_silent market=A") && l.includes("nothing is published")), "told after a minute"); assert.equal(p.health.markets.A!.quietSec, -1); world.jup = 110; await ticks(20); r.logs.length = 0; assert.equal(await ticks(120), 12); assert.ok(!r.logs.some((l) => l.includes("jupiter_silent")));
   let was = 101_500_000n; for (const x of walk) { assert.ok(x >= was && (x - was) * 10_000n <= was * 300n, `${was} -> ${x}`); was = x; } assert.ok(walk[5]! * 10_000n <= 101_500_000n * 11_000n, "10 % in a minute at most");
 });

@@ -68,13 +68,22 @@ Hashes of the example files are pinned in `policy.test.ts`; any edit changes the
 ```
 Sources (`price` = USD; the pusher stores `round(usd * 10^-unitExp)`, so `unitExp` -6 = E6):
 - `{"kind":"pyth-hermes","feedId":"<64 hex>"}` time = publish_time
-- `{"kind":"jupiter-v3","mint":"<mint>"}` Price API v3; no timestamp, so time = arrival
+- `{"kind":"jupiter-v3","mint":"<mint>"}` Price API v3: the price of the token's last trade, for quiet tokens hours old, and `blockId`, the slot of that trade. Wrapped SOL is asked for in the same call: it always trades, so its slot is now.
+  The price counts as new for 60 s after the trade, and after that for as long as the token's pools stand within 1.5 % of it (with all pools against SOL, of what the trade is worth at SOL's price now). Else it keeps the time at which it was last true:
+  two pools that agree go on without it, one pool is held to it for 5 minutes, then there is no price. A trade that is told again and again (Jupiter's index stands still, or it names no slot) is as old as when we first saw it
 - `{"kind":"coingecko","coinId":"solana"}` simple/price; time = `last_updated_at` (often 30-60 s old: size `maxAgeSec` for it)
 - `{"kind":"pool","dex":"raydium-amm-v4"|"raydium-clmm"|"raydium-cpmm"|"pumpswap"|"orca-whirlpool"|"meteora-dlmm"|"meteora-damm-v2","pool","baseMint","quoteMint","baseDecimals","quoteDecimals","twapSec":15..30,"quote":{...leg}}`
+  time = when the slot of the answer was first heard, so a node that hangs or a chain that stands still gives no new price;
   pinned pool account (mints must match or the read fails); optional `quote` leg converts the quote token to USD (e.g. SOL/USDC); without it the quote token
   is taken as 1 USD. The value is a TWAP of the last `twapSec` of reads; each read holds until the next; with user feeds on for at most 1.5 ticks plus 1.5 times what one lap over all pools takes under the call limit (200 feeds with 3 pools each: 12 s), so that after a hole in the reads the price from before it says nothing; less than half the window covered = no price.
   Liquidity floor ($5,000, user feeds): what lies on the quote side. Whirlpool, CLMM and DAMM v2: no more than the liquidity at the price is worth there. Known limits: a very narrow position is large at one price and costs little (only the ticks around the price would show that); a Meteora DLMM pair can have an empty bin at its price, which is not looked at: do not make new user feeds on DLMM pairs alone.
 - `{"kind":"fixed","price":N,"ageSec":N}` tests only.
+
+Clocks: the program compares `pubTime` with the chain's clock, which can be a minute behind after a restart or in a jam (and takes nothing more than 10 s ahead of it). The pusher reads the Clock account in every tick and tells the time of a price in the
+chain's time. More than 10 s apart: `ALERT kind=clock_apart`, `clockBehindSec` in the health file.
+
+Several pools: when one of them was read before our last post, its price is not posted, but it still says whether the other is right, so Jupiter does not take its place. When the others are gone, the last pool is held to Jupiter only while the two are within
+`maxSpreadBps`; further apart there is no price.
 
 Value: median of the fresh prices (even count: mean of the middle two, rounded down); with one pool and Jupiter the pool's average, held to within 1.5 % of Jupiter's price. When the two are more than `maxSpreadBps` (2 %) apart, nothing is published. Jupiter does not answer: its last price goes on holding the pool for 5 minutes (`QUIET_MAX_SEC`), at the 1.5 % edge however far the pool goes, with the pool's time; then nothing is published. The pool alone is never the price. `ALERT kind=jupiter_silent` after 60 s, `quietSec` in the health file; `conf` = half (max - min); `pubTime` = the oldest used source time.
 A source older than its own `maxAgeSec` (or errored) is dropped, never carried. No value (skip + metric) when fewer than `minSources` are fresh, spread >
@@ -128,3 +137,9 @@ Feeds announced in the feed log (`user-policy.ts`, shared byte for byte with the
 
 `client.ts` is a verbatim copy of `pushfeed-build/wt/companions/client/pushfeed.ts` (see its header); re-copy it, don't edit it. Tests: `npm test`
 (`src/lean/pushfeed/*.test.ts`; pool decoders are checked against real mainnet account bytes in `__fixtures__/pools.json` and `pools-user.json`).
+
+## A second home for two seats (`PFP_STANDBY=1`, `scripts/push-set.ts`)
+
+`PFP_STANDBY=1`: a key that the set does not name is not an error. The pusher reads, computes and logs (`PFP STANDBY`, `PFP DRYRUN`), signs no Post, and posts from the first tick that finds the key in the set (`PFP SEATED`). So a new home of a seat proves its sources before the set is changed. It still makes its lookup table when it runs `--live`, so the key needs SOL.
+
+The set change itself keeps three live keys throughout: propose the new key at a free index while the old three work (`add`), and when it is due take the old one out and apply in one transaction (`swap`). See `seats.ts`.

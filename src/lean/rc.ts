@@ -121,7 +121,7 @@ export class RiskControllerKeeper {
       .map((r) => { try { return { key: r.pubkey, rec: parseTakerRec(Buffer.from(r.account.data)) }; } catch { return null; } })
       .filter((x): x is NonNullable<typeof x> => !!x && x.rec.cfg.equals(m.cfg) && x.rec.version === 2); // version 1 records are in effective units: not comparable to raw basis
     if (!recs.length) return;
-    const pf = await conn.getMultipleAccountsInfo(recs.map((r) => r.rec.portfolio), "confirmed");
+    const pf: Awaited<ReturnType<typeof conn.getMultipleAccountsInfo>> = []; for (let i = 0; i < recs.length; i += 100) pf.push(...await conn.getMultipleAccountsInfo(recs.slice(i, i + 100).map((r) => r.rec.portfolio), "confirmed")); // (a node answers for 100 at most)
     const live_ = this.o.livePosition ?? defaultLive;
     for (const [i, r] of recs.entries()) {
       let pos = { mag: 0n, long: r.rec.isLong };

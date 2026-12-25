@@ -1,9 +1,10 @@
 /** SourceHub: fetch every distinct source once per tick (one batched call per kind), independently: one failing kind or source never fails the others. */
 import { sourceId, type Policy, type SourceSpec } from "../policy.ts";
-import type { Obs } from "../value.ts";
+import { HOLD_BPS, type Obs } from "../value.ts";
+import { SOL_MINT } from "../user-policy.ts";
 import { coingecko } from "./coingecko.ts";
 import { fixed } from "./fixed.ts";
-import { jupiterV3 } from "./jupiter.ts";
+import { jupiterV3, sameTrade } from "./jupiter.ts";
 import { legKey, poolSource } from "./pool.ts";
 import { pythHermes } from "./pyth-hermes.ts";
 import { backoffMs, NO_PRICE, type SourceCache } from "./cache.ts";
@@ -19,6 +20,8 @@ export const DEFAULT_MIN_INTERVAL_MS: Record<Kind, number> = { "pyth-hermes": 1_
 export const RATE_LIMIT_BACKOFF_MS = 10_000;
 /** the kinds that call a keyless HTTP API shared by every pusher on the host: they go through the file cache when one is configured (pool reads keep per-process TWAP samples; fixed is local) */
 export const SHARED_CACHE_KINDS: ReadonlySet<Kind> = new Set<Kind>(["pyth-hermes", "jupiter-v3", "coingecko"]);
+/** a trade that Jupiter tells is the price for this long, whatever the pools say (a pool's own price is a mean of 20 s) */
+export const TRADE_YOUNG_SEC = 60;
 export interface KindStatus { ok: boolean; err?: string; requests: number }
 export interface HubResult { obs: Map<string, Obs[]>; kinds: Map<Kind, KindStatus> }
 
@@ -29,9 +32,24 @@ export class SourceHub {
   /** Jupiter's last price per token, however it failed since: value.ts lets it hold a pool's price for some minutes, by its own age */
   private lastJup = new Map<string, RawQuote>();
   private kept(id: string, v: RawQuote | Error): RawQuote | Error {
-    if (!(v instanceof Error)) { this.lastJup.set(id, v); return v; }
+    if (!(v instanceof Error)) { v = sameTrade(this.lastJup.get(id), v); this.lastJup.set(id, v); return v; }
     if (NO_PRICE.test(v.message)) { this.lastJup.delete(id); return v; }
-    return this.fileCache?.read(id)?.quote ?? this.lastJup.get(id) ?? v;
+    const file = this.fileCache?.read(id)?.quote, own = this.lastJup.get(id); return (file && own ? (own.time > file.time ? own : file) : file ?? own) ?? v;
+  }
+  /** per feed: until when Jupiter's last trade was known to be the price (`trueUntil`) */
+  private good = new Map<string, number>();
+  /**
+   * Jupiter tells the last trade, and goes on telling it for hours. It is the price for TRADE_YOUNG_SEC, and after that as long as the token's pools still stand within HOLD_BPS of it: then nothing has
+   * happened, however quiet the token is. When the pools have moved and Jupiter has seen no trade, it does not know, and its price keeps the time at which it was last true: two pools that agree go on
+   * without it, one pool is held to it for some minutes more (`quiet` in value.ts), then there is no price. In a token whose pools are all against SOL the last trade is worth more or less as SOL moves.
+   */
+  private trueUntil(p: Policy, v: RawQuote, results: Map<string, RawQuote | Error>): { price: number; time: number } {
+    if (v.madeSec === undefined) return v;
+    const pools = p.sources.filter((s) => s.kind === "pool"), price = pools.length && pools.every((s) => s.quoteMint === SOL_MINT) && v.sol && v.solThen ? (v.price * v.sol) / v.solThen : v.price;
+    const at = pools.flatMap((s) => { const x = results.get(sourceId(s)); return x && !(x instanceof Error) && v.time - x.time <= s.maxAgeSec && (!p.token || x.liquidityUsd! >= LIQUIDITY_FLOOR_USD) ? [x.price] : []; }).sort((a, b) => a - b), n = at.length;
+    const mid = n % 2 ? at[(n - 1) / 2]! : (at[n / 2 - 1]! + at[n / 2]!) / 2, near = n > 0 && Math.abs(mid / price - 1) * 10_000 <= Number(HOLD_BPS);
+    if (!pools.length || v.time - v.madeSec <= TRADE_YOUNG_SEC || near) this.good.set(p.feed, Math.max(v.time, this.good.get(p.feed) ?? 0));
+    return { price, time: Math.min(v.time, Math.max(v.madeSec, this.good.get(p.feed) ?? 0)) };
   }
   /** `fileCache` (opt-in, PFP_SOURCE_CACHE_DIR): a per-host cache shared with the other pusher processes; unset = every process fetches on its own */
   constructor(private ctx: SourceCtx, private minIntervalMs: Record<Kind, number> = DEFAULT_MIN_INTERVAL_MS, private kindTimeoutMs = 8_000, private fileCache?: SourceCache) {}
@@ -133,7 +151,7 @@ export class SourceHub {
         if (!v || v instanceof Error) return { ...base, err: v?.message ?? "no result" };
         // fail closed: an unknown liquidity is below the floor. Judged per policy: the same pool may also serve a file policy, which has no floor
         if (p.token && s.kind === "pool" && !(v.liquidityUsd! >= LIQUIDITY_FLOOR_USD)) return { ...base, err: `below the liquidity floor: quote side $${Math.round(v.liquidityUsd ?? 0)} < $${LIQUIDITY_FLOOR_USD}` };
-        return { ...base, price: v.price, time: v.time };
+        return { ...base, ...(s.kind === "jupiter-v3" ? this.trueUntil(p, v, results) : { price: v.price, time: v.time }) };
       }));
     }
     return { obs, kinds };

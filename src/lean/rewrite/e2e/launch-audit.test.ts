@@ -22,6 +22,9 @@ async function stage(n: number, usd: bigint, perMin = 600) {
 test("A_CUT a market over LEAN_MAX_MARKETS: after a restart the one with positions is served, not five new empty ones", T, async () => {
   const s = await stage(1, 1_000n), { w } = s; for (let i = 0; i < 5; i++) { w.pass(400); w.launchUser(w.pushFeed(`E${i}`, U)); }
   const k = w.launchKeeper({ env: { LEAN_MAX_MARKETS: "5", LEAN_RPC_PER_MIN: "600" } }); await w.run(k, 120_000); assert.ok(k.served.has(s.l.market.toBase58())); assert.equal(k.cut, 1); const h = k.health(); assert.equal(h.code, 2); assert.ok(h.reasons.some((x) => x.startsWith("1 market(s) are not served, 0 of them with positions")), h.reasons.join()); assert.ok(w.lines.some((x) => x.includes("ALARM 1 market(s) are not served")));
+  // two with positions and room for one: the larger one is served, and health knows what the other one has
+  const f = w.pushFeed("B0", U), l = w.launchUser(f); await w.run(k, 60_000, () => w.M(l.market).markPrice > 0n); w.buffer(l.market, 5_000n * U); const p = w.pool(l, 130_000n * U), x = w.sit(p, 3_000n * U), r = w.fill(x, true, 5_000n * U); assert.ok(r.ok, `fill ${r.code}`);
+  const one = w.launchKeeper({ env: { LEAN_MAX_MARKETS: "1", LEAN_RPC_PER_MIN: "600" } }); await w.run(one, 120_000); assert.deepEqual([...one.served.keys()], [l.market.toBase58()]); assert.ok(one.health().reasons.some((y) => /^\d+ market\(s\) are not served, 1 of them with positions/.test(y)), one.health().reasons.join());
 });
 
 test("A_SAME 250 small shorts below their margin, on the pool's own side, which has no money to take them over, so op 22 can do nothing: they are not read in every round for it", T, async () => {
@@ -32,7 +35,7 @@ test("A_SAME 250 small shorts below their margin, on the pool's own side, which 
 test("A_NULL an answer that is older than the position does not know its seat: it is asked again in the next round, not after a minute", T, async () => {
   const s = await stage(0, 0n), { w } = s, him = s.sit(1_000n), at = w.slot, k = w.launchKeeper({ told: true, env: { LEAN_RPC_PER_MIN: "600" } }); let done = false;
   w.fault = (m, a) => { if (m !== "getMultipleAccounts" || done || !a[0].some((x: PublicKey) => x.equals(him.seat))) return undefined; done = true; return { context: { slot: at - 5 }, value: a[0].map((x: PublicKey) => (x.equals(him.seat) ? null : w.get(x))) }; };
-  await w.run(k, 30_000, () => done); assert.ok(done); await w.run(k, 10_000); assert.ok(k.seats.get({ key: him.pfl.toBase58(), owner: him.seat })); s.to(85n); await w.run(k, 100_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.equal(count(w, "percolator:12"), 0);
+  await w.run(k, 30_000, () => done); assert.ok(done); await w.run(k, 1_500); assert.ok(k.seats.get({ key: him.pfl.toBase58(), owner: him.seat })); s.to(85n); await w.run(k, 100_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.equal(count(w, "percolator:12"), 0);
 });
 
 for (const lost of [false, true]) test(`A_SPLIT_${lost} a transaction with seven of which one makes it ${lost ? "disappear" : "fail on chain"} each time: the six others are closed without him`, T, async () => {
@@ -52,7 +55,7 @@ test("A_EMPTY a key without SOL: nothing is sent, health says so, and after a re
 test("A_HASH the node does not know the blockhash: the same bytes are not sent again, they are signed with a new one at once", T, async () => {
   const s = await stage(1, 1_000n), { w, k, all: [him] } = s, P = w.ids.percolator, raws: string[] = []; (k as any).under = () => []; let no = 0; // (he is closed by Op 12)
   w.fault = (m, a) => { if (m !== "sendTransaction" || !has(a[0], P, 12)) return undefined; raws.push(a[0].toString("hex")); if (no++) return undefined; throw new Error("Transaction simulation failed: Blockhash not found"); };
-  s.to(70n); await w.run(k, 400_000, () => no > 0); const at = w.ms; await w.run(k, 10_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.ok(w.ms - at <= 2_000, `${w.ms - at} ms`); assert.equal(new Set(raws).size, raws.length);
+  s.to(70n); await w.run(k, 400_000, () => no > 0); const at = w.ms; await w.run(k, 10_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.ok(w.ms - at <= 2_000, `${w.ms - at} ms`); assert.equal(new Set(raws).size, raws.length); assert.ok(!w.lines.some((x) => /NOT SENT/.test(x)), "not left to the next round");
 });
 
 test("A_SCAN somebody trades one contract every 9 s: the accounts of the dex are not listed more often than every 20 s", T, async () => {
@@ -115,10 +118,19 @@ test("A_SENT more markets are due than a round can send: only those that were se
   sys.crank = async (items: { key: string }[], slot: number, most: number) => { sys.turn.clear(); const n = await crank(items, slot, most); for (const i of items) { const sent = sys.cranks.sentAt(i.key) !== null; if (!sent) left++; if (sent !== sys.turn.has(i.key)) wrong.push(i.key); } return n; };
   await w.run(k, 30_000); assert.ok(left > 0); assert.deepEqual(wrong, []);
 });
+test("A_EQUAL twenty markets where a buffer would pay the same or nearly so, and places for six in a round: the largest go first, and each of them has its turn within ten rounds", T, async () => {
+  const { k } = await jumps(1), sys = k as any, keys = Array.from({ length: 20 }, (_, i) => `m${i}`), items = keys.map((key) => ({ key, group: "positions" })), first = new Map<string, number>(); sys.owed = () => new Map(keys.map((x, i) => [x, BigInt(1_000 - i)])); for (const x of keys) sys.served.set(x, sys.served.values().next().value); sys.turn.clear();
+  for (let n = 1; n <= 10; n++) { sys.stats.rounds = n; const go = sys.move(items, false).slice(0, 6).map((x: { key: string }) => x.key); assert.ok(go.includes("m0") && go.includes("m1"), `${n}: ${go}`); for (const x of go) { sys.turn.set(x, n); if (!first.has(x)) first.set(x, n); } } assert.equal(first.size, 20, `${[...first]}`);
+});
 test("A_WAIT the same 60 markets, and no buffer would pay: ours has its turn soon, and every one of the others too", T, async (c) => {
   const { w, k, f, l, m } = await jumps(60), t0 = w.ms, was = m.map((x) => w.M(x.market).markPrice), moved = new Set<number>(); let ours = 0; w.post(f, (U * 97n) / 100n); void w.tell(f.key);
   const look = () => { m.forEach((x, i) => { if (w.M(x.market).markPrice !== was[i]) moved.add(i); }); if (!ours && w.M(l.market).markPrice < U) ours = w.ms - t0; w.later.push({ ms: w.ms + 1_000, f: look }); }; look(); await w.run(k, 200_000, () => ours > 0 && moved.size === 60);
   c.diagnostic(`ours after ${ours / 1000} s, ${moved.size} of the others after ${(w.ms - t0) / 1000} s`); assert.ok(ours > 0 && ours <= 60_000, `${ours} ms`); assert.equal(moved.size, 60); assert.ok(w.ms - t0 <= 60_000, `${w.ms - t0} ms for all`);
+});
+
+test("A_CRUMBS with little of the budget left the prices of tiny markets still move, one transaction in a while", T, async () => {
+  const { w, k, m } = await jumps(6), mine = k as any, items = m.map((x) => ({ key: x.market.toBase58(), group: "positions" })), moved = () => mine.move(items, false).length; mine.tiny = () => () => true; mine.owed = () => new Map(); assert.equal(moved(), 6, "enough budget");
+  Object.defineProperty(k.chain.bucket, "fill", { get: () => 0.1 }); w.pass(60_000); assert.equal(moved(), 6, "the first one"); assert.equal(moved(), 0); w.pass(60_000); assert.equal(moved(), 6);
 });
 
 /** a list of seats that is exactly on the line: below it at the mark, above it at the feed's price, and the gap is too small for a crank */
