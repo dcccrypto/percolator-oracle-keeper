@@ -14,6 +14,7 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | `Flights.lag` | the leaders, the node | after how many slots something is "not seen" | 10 to 40 slots |
 | `Flights.poor` | prices | 10 % instead of 3 % of a portfolio's money is left out of the plans after it was not enough | 300 slots |
 | `Flights.asking`, `Liquidator.beside` | the node | one question about what is open at a time; what runs beside the rounds, waited for only at the end | time limit of the request |
+| `Liquidator.vain` | who has unpaid gains | he was found to need more than his gains: not worked out again, he is taken over | 25 slots |
 | `Liquidator.waits` | who owes a gain, or is owed one | whether he waits for the gain that saves him | 40 slots, once in 150, never with 40 slots or less left |
 | `Liquidator.next` | who is in trouble | who was left over in the last round and is read first in this one | whoever was not read for 25 slots comes in too |
 | `Liquidator.turn` | whoever makes a transaction fail | with one transaction in a round: every other one for those who made some fail | only while both kinds wait |

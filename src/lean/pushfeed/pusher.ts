@@ -366,8 +366,9 @@ export class PushFeedPusher {
       const slotAtOrAfter = (t: number) => Math.ceil((t - phase) / every) * every + phase;
       let last = -Infinity;
       while (!this.stopped) {
+        if (this.now() < last - every) last = -Infinity; // the clock was set back: do not wait until it is there again
         const slot = slotAtOrAfter(Math.max(this.now(), last + 1));
-        for (let w = slot - this.now(); w > 0 && !this.stopped; w = slot - this.now()) await this.sleep(Math.min(w, 1_000)); // in 1 s steps so a stop signal is honoured at once
+        for (let w = slot - this.now(); w > 0 && w <= every && !this.stopped; w = slot - this.now()) await this.sleep(Math.min(w, 1_000)); // in 1 s steps so a stop signal is honoured at once
         if (this.stopped) break;
         last = slot;
         await this.tick();

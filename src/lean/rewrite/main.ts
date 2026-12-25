@@ -28,6 +28,12 @@ export function watchUrl(env: Env, cluster: string): string | null {
   if (!/^wss?:\/\//.test(raw)) throw new Error("LEAN_WS_URL must start with wss:// or ws://"); if (cluster === "mainnet" && !/^wss:\/\//.test(raw) && !/^ws:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(raw)) throw new Error("LEAN_WS_URL must be wss:// on mainnet"); return raw;
 }
 
+/** web3.js opens a refused websocket again every second, for ever, and the refusals count against our address: here the pause doubles, up to a minute, until it opens */
+export function patient(conn: Connection): Connection {
+  const ws = (conn as any)._rpcWebSocket, first = 1_000; if (typeof ws?.on !== "function") return conn; let ms = first; const set = (x: number) => { ms = ws.reconnect_interval = x; };
+  ws.on("error", () => set(Math.min(60_000, ms * 2))); ws.on("open", () => set(first)); return conn;
+}
+
 /** which of the two keepers */
 export function whichKeeper(env: Env): "launch" | "full" { const x = env.LEAN_KEEPER?.trim() || "full"; if (x !== "launch" && x !== "full") throw new Error(`LEAN_KEEPER must be "launch" or "full", got "${x}"`); return x; }
 
@@ -43,7 +49,7 @@ export async function runRewrite(manifest: any, env: Env, argv: readonly string[
   const payer = loadKeypairFile(need("LEAN_KEYPAIR"), { cluster, what: "LEAN_KEYPAIR", warn: log }), k = (x: { toBase58(): string } | null) => x?.toBase58() ?? "-";
   log(`rewrite keeper "${cfg.name}" (${kind}) ${live ? "LIVE" : "DRY"} on ${cluster}: core ${k(cfg.pins.percolator)} dex ${k(cfg.pins.dex)} launcher ${k(cfg.pins.launcher)} (${cfg.pins.launcherCfgs.length} cfg) relay ${k(cfg.pins.feedRelay)} controller ${k(cfg.pins.riskController)} markets ${cfg.pins.official.map((o) => o.symbol).join(",") || "none"} takeover portfolios ${cfg.takers.length} and ${cfg.userTakers.length} for users' markets, signer ${payer.publicKey.toBase58()} budget ${cfg.perMin}/min`);
   if (cfg.takers.length && cfg.takers.length < 2 * cfg.pins.official.length) log(`${cfg.takers.length} takeover portfolios for ${cfg.pins.official.length} markets of our own: with fewer than ${2 * cfg.pins.official.length} (one for each side of each) a pause of one market can stop takeovers in another`);
-  const on = cluster !== "local", ws = watchUrl(env, cluster), watch = ws === null ? null : new Connection(need("LEAN_RPC_URL"), { commitment: "processed", ...(ws ? { wsEndpoint: ws } : {}) });
+  const on = cluster !== "local", ws = watchUrl(env, cluster), watch = ws === null ? null : patient(new Connection(need("LEAN_RPC_URL"), { commitment: "processed", ...(ws ? { wsEndpoint: ws } : {}) }));
   const o = { cfg, conn: rpc.conn, watch, payer, live, log, warnLamports: sol(env, "LEAN_PAYER_WARN_SOL", on ? 0.5 : 0), critLamports: sol(env, "LEAN_PAYER_CRIT_SOL", on ? 0.1 : 0) }, keeper = kind === "launch" ? new LaunchKeeper(o) : new Keeper(o);
   const ac = new AbortController(); for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { log(`${sig}: stopping`); ac.abort(); });
   const json = async () => JSON.stringify({ ...keeper.health(), rpcHealth: rpcFailoverHealth().fields }), file = env.LEAN_HEALTH_FILE?.trim(), timers: NodeJS.Timeout[] = [];

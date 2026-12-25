@@ -117,8 +117,8 @@ test("TWAP after a hole in the reads: the price from before it does not fill the
   assert.match(String(await read(woken, 2_000)), /window 0\.0s of 20s/);
   assert.match(String(await read(woken + 5_000, 2_000)), /window 5\.0s of 20s/);
   const ok = await read(woken + 10_000, 2_000); assert.ok(!(ok instanceof Error)); assert.ok(Math.abs(ok.price / 2_000 - 1) < 1e-6, "only what was read since");
-  // a round now and then (up to 30 s apart at a window of 20) still gives a price
-  assert.ok(!((await read(woken + 40_000, 2_000)) instanceof Error)); assert.ok((await read(woken + 71_000, 2_000)) instanceof Error);
+  // a late round (15 s) still gives a price; after 30 s the one from before the hole is not posted as if it were new: 1.5 ticks is how long it may stand
+  assert.ok(!((await read(woken + 25_000, 2_000)) instanceof Error)); assert.ok((await read(woken + 55_000, 9_000)) instanceof Error); assert.ok(!((await read(woken + 65_000, 9_000)) instanceof Error) && Math.abs(((await read(woken + 70_000, 9_000)) as any).price / 9_000 - 1) < 1e-6);
 });
 
 test("TWAP on a 30 s grid: every tick has a price although the window is 20 s, with user feeds (one late tick) and without (as it always was)", async () => {
