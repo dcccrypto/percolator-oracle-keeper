@@ -1,0 +1,55 @@
+/** Attempts of an independent reader (25 Dec 2026) to delay or to stall the closing of winners. Each failed before its fix. The slots are counted from the round in which the keeper sees that the pool is over its line. */
+import assert from "node:assert/strict";
+import { Transaction } from "@solana/web3.js";
+import { startWindDown } from "../vendor/core2/index.js";
+import { missingPush, type PushFeed } from "./pushworld.js";
+import { SeatWorld, type Pool, type Seat } from "./seatworld.js";
+import { U, test } from "./world.js";
+import { gate } from "./limits.js";
+
+const T = { skip: missingPush, timeout: 900_000 }, /** 15 until a mark may be filled, a post every 25, and the way there and back */ MOST = 60, open = (w: SeatWorld, s: Seat) => !!w.get(s.pfl) && w.P(s).legs.some((l) => l.rawBasis > 0n);
+const count = (w: SeatWorld, op: number) => w.landed.filter((x) => x.ok).reduce((n, x) => n + x.ops.filter((o) => o === `risk_controller:${op}`).length, 0), marked = (w: SeatWorld, s: Seat) => w.get(s.seat)!.data[6] === 2;
+const has = (w: SeatWorld, raw: Buffer, op: number) => Transaction.from(raw).instructions.filter((x) => x.programId.equals(w.ids.risk_controller) && x.data[0] === op);
+const seat = (w: SeatWorld, p: Pool, size: bigint, buys = true, bps = 9_000n) => { const s = w.sit(p, (size * U * bps) / 10_000n), r = w.fill(s, buys, size * U); assert.ok(r.ok, `fill ${r.code}`); return s; };
+async function stage(usd: bigint[], o: { perMin?: number; post?: () => boolean } = {}) {
+  const w = new SeatWorld(), f = w.pushFeed("T0", U), k = w.launchKeeper({ told: true, env: { LEAN_RPC_PER_MIN: String(o.perMin ?? 600) } }); await w.run(k, 5_000); const l = w.launchUser(f); await w.run(k, 60_000, () => w.M(l.market).markPrice > 0n); w.buffer(l.market, 5_000n * U); const p = w.pool(l, 50_000n * U), all = usd.map((x) => seat(w, p, x));
+  for (let at = 10_000; at < 4_000_000; at += 10_000) w.later.push({ ms: w.ms + at, f: () => { if (o.post?.() === false) return; for (const x of w.feeds) if (x.live) { w.post(x, x.price); void w.tell(x.key); } } });
+  await w.run(k, 40_000); const to = (g: PushFeed, pct: bigint) => { w.post(g, (U * pct) / 100n); void w.tell(g.key); }; let at = 0; const name = l.market.toBase58();
+  /** slots until nobody of `who` is open any more */ const until = async (who: readonly Seat[]) => { await w.run(k, 1_500_000, () => { if (!at && k.winners.over.has(name)) at = w.slot; return !who.some((x) => open(w, x)); }); assert.ok(at && !who.some((x) => open(w, x))); return w.slot - at; }; return { w, f, k, l, p, all, to, until };
+}
+
+for (const [pools, n] of [[4, 40], [8, 100]]) test(`B_POOLS_${pools}_${n} ${pools} larger pools of others with ${n} winners each cross the line in the same moment: ours does not wait behind them`, T, async (c) => {
+  const s = await stage([2_250n, 2_250n]), { w, k, all, to } = s, feeds: PushFeed[] = []; for (let i = 0; i < pools; i++) { const f = w.pushFeed(`X${i}`, U), l = w.launchUser(f); feeds.push(f); await w.run(k, 60_000, () => w.M(l.market).markPrice > 0n); w.buffer(l.market, 5_000n * U); const p = w.pool(l, 57_300n * U); for (let j = 0; j < n; j++) seat(w, p, 5_200n / BigInt(n)); }
+  await w.run(k, 60_000); to(s.f, 500n); for (const f of feeds) to(f, 500n); const slots = await s.until(all); c.diagnostic(`closed after ${slots} slots; ${count(w, 21)} marked, ${count(w, 16)} filled in all`); assert.ok(slots <= MOST, `${slots}`);
+});
+
+test("B_MANY one pool with 100 winners: all are closed", T, async (c) => { const s = await stage(Array(100).fill(45n)); s.to(s.f, 500n); const slots = await s.until(s.all); c.diagnostic(`${slots} slots`); assert.ok(slots <= 75, `${slots}`); });
+
+test("B_FRONT somebody marks the smallest seat of each of our lists right before it lands, so the list fails", T, async (c) => {
+  const s = await stage([1_000n, 1_000n, 1_000n, 1_000n, 100n, 90n, 80n, 70n]), { w, all } = s, send = w.accept.bind(w); let n = 0; w.accept = (raw: Buffer) => { const x = has(w, raw, 21); if (x.length > 1 && w.send([x.at(-1)!]).ok) n++; return send(raw); };
+  s.to(s.f, 500n); const slots = await s.until(all.slice(0, 4)); c.diagnostic(`the four large ones closed after ${slots} slots; ${n} marked by the stranger`); assert.ok(n >= 3); assert.ok(slots <= 75, `${slots}`);
+});
+
+test("B_LOST the first two transactions with marks do not get through: they are sent again after 8 slots", T, async (c) => {
+  const s = await stage([2_250n, 2_250n]), { w } = s; let n = 0; w.fault = (m, a) => { if (m !== "sendTransaction" || !has(w, a[0], 21).length || n >= 2) return undefined; n++; throw new Error("fetch failed"); }; s.to(s.f, 500n); const slots = await s.until(s.all); c.diagnostic(`${slots} slots`); assert.equal(n, 2); assert.ok(slots <= MOST, `${slots}`);
+});
+
+test("B_CALM the pool is well again in five moments, each time when we ask, and then over the line for good: the refusals make nobody wait", T, async (c) => {
+  const s = await stage([2_250n, 2_250n]), { w } = s; let no = 0, at = 0; w.fault = (m, a) => { if (m === "sendTransaction" && has(w, a[0], 21).length && no < 5) { no++; at = w.slot; throw Object.assign(new Error("Transaction simulation failed: Error processing Instruction 1: custom program error: 0x41f"), { logs: [] }); } return undefined; };
+  s.to(s.f, 500n); await s.until(s.all); c.diagnostic(`${w.slot - at} slots after the last refusal`); assert.equal(no, 5); assert.ok(w.slot - at <= MOST, `${w.slot - at}`);
+});
+
+test("B_DEAD a pool is over its line and the pushers of its token stop for good: no marks that nobody can fill, and the normal pace", T, async (c) => {
+  let on = true; const s = await stage(Array(40).fill(112n), { post: () => on, perMin: 60 }), { w, k, all } = s; s.to(s.f, 500n); await w.run(k, 1_500_000, () => all.some((x) => marked(w, x))); on = s.f.live = false; await w.run(k, 120_000); const a = count(w, 21), n = w.calls.length; await w.run(k, 600_000);
+  c.diagnostic(`${count(w, 21) - a} marked, ${w.calls.length - n} requests in 10 minutes`); assert.equal(count(w, 21) - a, 0); assert.ok(w.calls.length - n <= 300); assert.equal(k.winners.busy, false);
+});
+
+test("B_ENDED a market ends while 20 seats of it are marked: the keeper goes back to its normal pace, and the market is resolved", T, async (c) => {
+  let on = true; const s = await stage(Array(20).fill(225n), { post: () => on, perMin: 60 }), { w, k, all, l } = s; s.to(s.f, 500n); await w.run(k, 1_500_000, () => all.some((x) => marked(w, x))); on = s.f.live = false; await w.run(k, 4_600 * 400); assert.ok(w.send([startWindDown(w.ids.percolator, { market: l.market })]).ok); await w.run(k, 300_000); const n = w.calls.length; await w.run(k, 300_000);
+  c.diagnostic(`${w.M(l.market).statusName}, ${w.calls.length - n} requests in 5 minutes`); assert.equal(k.winners.busy, false); assert.ok(w.calls.length - n <= 150); assert.equal(w.M(l.market).statusName, "Resolved");
+});
+
+test("B_GATE a node that refuses more than 60 requests a minute, 60 seats that fall below their line, and one pool over the line", T, async (c) => {
+  const s = await stage([2_250n, 2_250n], { perMin: 60 }), { w, k } = s, f = w.pushFeed("F", U), l = w.launchUser(f); await w.run(k, 60_000, () => w.M(l.market).markPrice > 0n); w.buffer(l.market, 5_000n * U); const p = w.pool(l, 130_000n * U); for (let i = 0; i < 60; i++) seat(w, p, 100n, true, 2_165n); await w.run(k, 60_000); s.to(s.f, 500n); gate(w, 60);
+  await w.run(k, 1_500_000, () => w.M(s.l.market).markPrice >= (U * 165n) / 100n); s.to(f, 70n); const slots = await s.until(s.all); c.diagnostic(`${slots} slots`); assert.ok(slots <= 75, `${slots}`);
+});

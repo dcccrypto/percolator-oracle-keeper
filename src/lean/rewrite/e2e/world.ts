@@ -61,6 +61,7 @@ export class World {
   readonly admin = Keypair.generate(); /** protocol owner: guardian of every relay */ readonly owner = Keypair.generate(); readonly keeperKey = Keypair.generate(); readonly mint = Keypair.generate().publicKey; readonly dex = Keypair.generate(); readonly launcherCfg = Keypair.generate(); readonly registry = Keypair.generate();
   readonly vault: PublicKey; readonly pushProg = Keypair.generate().publicKey; readonly pythOwner = Keypair.generate().publicKey;
   readonly feeds: Feed[] = []; readonly launched: Launched[] = []; readonly traders: Trader[] = [];
+  /** what the node makes of a list of accounts */ list: (rows: any[]) => any[] = (rows) => rows;
   /** ms of the test clock */ ms = 1_800_000_000_000; private frac = 0;
   private queue: Queued[] = []; private readonly statuses = new Map<string, { slot: number; err: unknown }>(); private hash = 0;
   /** what went to the chain: for the assertions */
@@ -133,7 +134,7 @@ export class World {
     return {
       rpcEndpoint: "http://127.0.0.1:0",
       getMultipleAccountsInfoAndContext: call("getMultipleAccounts", (keys: PublicKey[], o: any) => { if (keys.length > 100) throw new Error("too many accounts"); for (const k of keys) w.known.add(k.toBase58()); const cut = o?.dataSlice; return { context: { slot: w.slot }, value: keys.map((k) => { const a = w.get(k); return a && cut ? { ...a, data: a.data.subarray(cut.offset, cut.offset + cut.length) } : a; }) }; }),
-      getProgramAccounts: call("getProgramAccounts", (program: PublicKey, o: any) => ({ context: { slot: w.slot }, value: w.svm.getProgramAccounts(program.toBase58()).filter((a: any) => o.filters.every((f: any) => ("dataSize" in f ? a.data.length === f.dataSize : (() => { const b = bs58.decode(f.memcmp.bytes); return Buffer.from(a.data.slice(f.memcmp.offset, f.memcmp.offset + b.length)).equals(Buffer.from(b)); })()))).map((a: any) => ({ pubkey: new PublicKey(a.address), account: { data: Buffer.from(a.data), owner: program, lamports: Number(a.lamports), executable: false } })) })),
+      getProgramAccounts: call("getProgramAccounts", (program: PublicKey, o: any) => ({ context: { slot: w.slot }, value: w.list(w.svm.getProgramAccounts(program.toBase58()).filter((a: any) => o.filters.every((f: any) => ("dataSize" in f ? a.data.length === f.dataSize : (() => { const b = bs58.decode(f.memcmp.bytes); return Buffer.from(a.data.slice(f.memcmp.offset, f.memcmp.offset + b.length)).equals(Buffer.from(b)); })()))).map((a: any) => ({ pubkey: new PublicKey(a.address), account: { data: Buffer.from(a.data), owner: program, lamports: Number(a.lamports), executable: false } }))) })),
       getLatestBlockhash: call("getLatestBlockhash", () => ({ blockhash: w.nextHash(), lastValidBlockHeight: w.slot + 150 })),
       getEpochInfo: call("getEpochInfo", () => ({ blockHeight: w.slot, absoluteSlot: w.slot })),
       getSignatureStatuses: call("getSignatureStatuses", (sigs: string[]) => ({ context: { slot: w.slot }, value: sigs.map((s) => { const x = w.statuses.get(s); return x ? { slot: x.slot, err: x.err, confirmations: null, confirmationStatus: w.slot - x.slot >= 32 ? "finalized" : "confirmed" } : null; }) })),

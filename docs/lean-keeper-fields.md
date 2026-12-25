@@ -50,7 +50,7 @@ Nothing in this table is part of the order of urgent work except the marks and s
 | `Keeper.served`, `Keeper.cut`, `Keeper.unseen` | strangers' launches | the markets of this round; what is over the limit; a new one brings the next round soon |
 | `Keeper.moved`, `Controllers.soonMs`, `Controllers.scanMs`, `Controllers.stale`, `Controllers.rcs` | our own work; controllers of launched markets | cranks of controllers and records that say too much |
 | `Keeper.told`, `Keeper.wake`, `Watch.ids` | whoever posts a price | a crank now instead of in the next round, and the next round at once. By the same rules, budgets and marks as in a round |
-| `Book.lastMs`, `Book.ownMs`, `Book.failMs`, `Book.badSinceMs`, `Book.shape`, `Book.changed`, `Book.changedUser`, `Book.soon` | whoever trades | when all portfolios are listed again. Trades on users' markets do not delay the list for ours, but one list at a time: one under way for users delays ours by at most 20 s |
+| `Book.lastMs`, `Book.ownMs`, `Book.failMs`, `Book.badSinceMs`, `Book.shape`, `Book.changed`, `Book.changedUser`, `Book.soon`, `Book.seen`, `Book.gap` | whoever trades | when all portfolios are listed again. Trades on users' markets do not delay the list for ours, but one list at a time: one under way for users delays ours by at most 20 s |
 | `Registry.counts`, `Registry.scanned`, `Registry.lastScanMs`, `Registry.failMs`, `Registry.fails`, `Registry.short` | strangers' launches; the node | when the launcher records are listed again |
 | `Payouts.nextMs`, `Payouts.ways`, `Payouts.stuck`, `Payouts.list` | who collects fees | the fees of launched markets, 2 transactions a round at most |
 
@@ -61,14 +61,15 @@ There every market counts the same. Its order of closings uses nothing of this b
 | field | who can change it | what it decides | what limits it |
 |---|---|---|---|
 | `LaunchKeeper.sent` | our own sends | whose effect is looked for in the next read | gone when a read shows it |
-| `LaunchKeeper.asked` | who is below his margin; a refusal | op 22 for him again after 10 slots, from the third time on twice as long, 80 at most; after a refusal in threes, then by himself, and then behind those who were not refused alone | he is closed by Op 12 all the same when he is broke |
-| `LaunchKeeper.turn` | who has positions in many markets | which 4 small markets move together with the 8 largest while the budget is short: those that waited longest | every one gets its turn |
+| `LaunchKeeper.asked` | who is below his margin; a refusal | op 22 for him again after 10 slots, from the third time on twice as long, 80 at most, and after 10 again once the price has moved 0.1 % against him; after a refusal in threes, then by himself, and then behind those who were not refused alone | he is closed by Op 12 all the same when he is broke |
+| `LaunchKeeper.turn` | who has positions in many markets | which markets move after those where a buffer would pay: the 8 largest and those that waited longest in turn (only 4 small ones while the budget is short) | only a crank that was sent uses up the turn, so every one gets it |
 | `LaunchKeeper.mute` | the node | for 30 s after a failed question nobody asks what became of a transaction: it counts as lost and is sent again | |
-| `Winners.marked` | the chain, our own sends | which seats are read in every round until their forced close is filled | the seat itself says whether it is marked; gone 25 slots after a mark that does not show |
+| `Winners.marked` | the chain, our own sends | which seats are read in every round until their forced close is filled | the seat itself says whether it is marked; gone 25 slots after a mark that does not show, and when the position or the market is gone |
+| `Winners.turn`, `Winners.busy` | who trades against many pools | which pools are served first: those that waited longest, then by size; and whether the next round comes at once | only a transaction that was sent uses up the turn |
 | `Winners.books` | the pools' accounts | how much each pool lost; read again every 30 s, in every round when the pool is half way to its line | |
 | `LaunchKeeper.shut` | the pool's program; an old price | op 22 is not sent to a pool for 3 s after an old price, 10 minutes when its program does not know it | Op 12 goes on |
-| `LaunchKeeper.seats`, `Seats.of`, `Seats.asked` | the chain | which seat a portfolio sits in; asked once for each owner of the portfolio, after 60 s again when there was none | |
-| `LaunchKeeper.markets`, `LaunchKeeper.slots`, `LaunchKeeper.gone`, `LaunchKeeper.served`, `LaunchKeeper.cut` | the chain, launches | the newest answer about each market; one that does not show for 2 minutes is dropped | |
+| `LaunchKeeper.seats`, `Seats.of`, `Seats.asked` | the chain | which seat a portfolio sits in; asked once for each owner of the portfolio, those never asked first, after 60 s again when there was none | |
+| `LaunchKeeper.markets`, `LaunchKeeper.slots`, `LaunchKeeper.gone`, `LaunchKeeper.served`, `LaunchKeeper.over` | the chain, launches | the newest answer about each market; one that does not show for 2 minutes is dropped. `over`: the markets above `LEAN_MAX_MARKETS`, the least important ones, an alarm | |
 | `LaunchKeeper.foreignMs` | who holds positions outside of our launcher's markets | which 60 of those markets are read in this round | |
 | `LaunchKeeper.late`, `LaunchKeeper.none`, `LaunchKeeper.told` | the node; whoever posts a price | the block of an answer that does not know an account, until the end of the round; answers that came after their round, used in the next; prices told in the last 50 ms, whose cranks go out together | |
 | `LaunchKeeper.hot`, `LaunchKeeper.fresh` | who has to be closed; launches | the pace | the budget |
