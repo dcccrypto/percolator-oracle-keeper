@@ -66,3 +66,10 @@ test("AHEAD one answer that names a bank far ahead is not believed; three in a r
   let slot = 1_000; const { chain } = flights({ getMultipleAccountsInfoAndContext: (k: unknown[]) => ({ context: { slot }, value: k.map(() => null) }) }), k = [Keypair.generate().publicKey]; await chain.part(k); slot = 101_000; await assert.rejects(chain.part(k), /names bank 101000/); assert.equal(chain.slot, 1_000); slot = 1_003; assert.equal((await chain.part(k)).slot, 1_003); assert.equal(chain.slot, 1_003);
   slot = 101_000; await assert.rejects(chain.part(k)); await assert.rejects(chain.part(k)); await chain.part(k); assert.equal(chain.slot, 101_000, "a chain that really is there");
 });
+test("STORE a trader is refused: the rest goes again at once, but not on a crowded node that has nothing in store", async () => {
+  for (const crowded of [false, true]) {
+    let n = 0; const l = Array.from({ length: 8 }, () => member(key())), s = flights({ getLatestBlockhash: () => ({ blockhash: key(), lastValidBlockHeight: 1 }), getMultipleAccountsInfoAndContext: () => { throw new Error("429 Too Many Requests"); }, sendRawTransaction: () => { if (++n === 1) throw new Error("Transaction simulation failed: Error processing Instruction 6: custom program error: 0x74"); return `sig${n}`; } });
+    if (crowded) { for (let i = 0; i < 500 && !(s.chain.store !== null && s.chain.store < 2); i++) await s.chain.part([Keypair.generate().publicKey]).catch(() => undefined); assert.ok(s.chain.store !== null && s.chain.store < 2, `${s.chain.store} in store`); }
+    await s.f.send(parcel(l)); assert.equal(n, crowded ? 1 : 2); assert.equal(s.f.list.length, crowded ? 0 : 1); assert.ok(l.every((m) => s.f.size(m.who, "take", true) === 16), "nobody else is held back");
+  }
+});

@@ -32,6 +32,12 @@ T("ONE_SIDE_CENT 60 crumbs of 20 cents do not leave all our portfolios on one si
 T("ONE_SIDE_TWO 60 crumbs of $2", (c) => sides(c, 2));
 T("ONE_SIDE_28 28 crumbs of $2", (c) => sides(c, 2, 28));
 
+T("ONE_SIDE_MONEY two portfolios, and the one that holds longs has no money left for more: the other one, kept for shorts, takes them. Nobody is closed for a side that nobody needs", async (c) => {
+  const w = new World(), x = w.launch(w.feed("BTC", 100n * U)), own = [w.taker(400n * U), w.taker(1_000_000n * U)], k = w.keeper({ official: { [x.feed.name]: x }, takers: own.map((t) => t.pfl), env: { LEAN_RPC_PER_MIN: "120" } }); await w.run(k, 20_000); w.buffer(x.market, 10_000n * U); const maker = w.trader(50_000_000n * U), first = w.trader(1_200n * U), later = Array.from({ length: 10 }, () => w.trader(12_100n * U));
+  w.trade(x.market, own[0], maker, U / 100n); /* (it holds a long) */ w.trade(x.market, first, maker, 100n * U); for (const t of later) w.trade(x.market, t, maker, 1_000n * U); await w.run(k, 30_000); let end = false; w.post(x.feed, 88n * U); push(w, x, () => end); const from = w.lines.length;
+  await w.run(k, 400_000, () => w.M(x.market).markPrice === 88n * U); end = true; await w.run(k, 20_000); const closed = closedOf(w, from, [first, ...later]).length; c.diagnostic(JSON.stringify({ closed, ours: own.map((t) => w.P(t).legs.map((g) => `${g.side === 1 ? "+" : "-"}${g.rawBasis}`).join()) })); assert.equal(closed, 0); assert.ok(w.P(own[1]).legs.some((g) => g.side === 1), "the case: the second one was needed"); assert.equal(w.conserved(), 0n);
+});
+
 /** `n` honest traders of $1,000 on BTC, and `bad` with $2: each time a transaction with one of these is judged he has just paid what he lacks, and a little more, into his own account. (That he hits the moment every time is made by the node of this test) */
 async function payers(c: any, n: number, bad: number, o: { perMin?: number; /** requests a second, not more */ node?: number; extra?: bigint; to?: bigint; act?: boolean } = {}): Promise<void> {
   const s = stage(o.perMin ?? 120), { w, l } = s, k = s.make(), btc = l[0].market, to = (o.to ?? 86n) * U, shut = o.node ? gate(w, o.node) : () => undefined; await w.run(k, 20_000); for (const x of l) w.buffer(x.market, 10_000n * U); const maker = w.trader(50_000_000n * U);
