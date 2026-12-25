@@ -23,12 +23,13 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | `Keeper.actMs`, `Chain.mean` | our own requests | what the budget has earned since the last round, and what a round usually asks | 10 s |
 | `Liquidator.flights`, `Liquidator.tidy` | | the two parts, see their own fields | |
 | `Batcher.marks` | refusals | work that is not urgent, and cranks, pause after refusals, 5 s to 10 min | urgent work is not sent through it |
-| `Loads.list`, `Loads.done`, `Loads.planned`, `Loads.opening`, `Loads.env`, `Loads.tries`, `Loads.started`, `Pack.head`, `Pack.headCu`, `Pack.parts`, `TakeBatch.taker`, `TakeBatch.opens`, `TakeBatch.why` | | the transactions of one round while they are filled | gone with the round. 4,000 tries and 250 ms for each part of the work |
+| `Loads.list`, `Loads.done`, `Loads.planned`, `Loads.opening`, `Loads.places`, `Loads.env`, `Loads.tries`, `Loads.started`, `Pack.head`, `Pack.headCu`, `Pack.parts`, `TakeBatch.taker`, `TakeBatch.opens`, `TakeBatch.why` | | the transactions of one round while they are filled | gone with the round. 4,000 tries and 250 ms for each part of the work |
 | `Chain.crowds` | the node, and whoever shares its limit | (launch keeper) after a 429 the closings that were not sent yet wait for the next round | |
 | `Chain.limit`, `Chain.answers`, `Chain.refusals` | the node, and whoever shares its limit | how many requests a round may ask, so how many takeovers share a transaction | never less than 5 a round; gone after 60 s without a refusal; not less than what the node did answer |
 | `Chain.roundMs`, `Chain.left_`, `Chain.count` | our own requests | the same: requests since the last round, left in this one, asked in the last ones | the same |
 | `Chain.slack` | the node | how long an answer is waited for, 1 to 3 times 8 s | one quick answer brings it back |
 | `Chain.bh`, `Chain.asking` | the node | the blockhash, for 20 s, up to 45 s when no new one is to be had; one question at a time | |
+| `Chain.pace`, `Chain.tightMs` | the node | transactions of the next round: what the node itself has in store, for 10 minutes after a 429 | never less than one a round |
 | `Chain.own`, `Bucket.tokens`, `Bucket.atMs` | our own requests, for ours only | shared transactions in a round (2 to 10), what is not urgent, the pace | urgent work never waits for it |
 | `Keeper.stats` | the node | `rounds`: users' requests in one of four at least | |
 | `Keeper.markets`, `Keeper.slots` | the chain | the newest answer about each market; an older one is not used | |
@@ -41,6 +42,7 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | `Registry.cfgs` | the owner of our launcher | the guardian that a relay must have | a launch needs the owner of its own launcher cfg |
 | `Prices.behind` | the feed | the pace: a round a second while a mark of ours follows its feed | |
 | `Prices.seen`, `Prices.fundMs` | whoever cranks | whether our last crank showed; a crank for funding once a minute | |
+| `Prices.asked`, `Prices.helped`, `Prices.tried` | whoever cranks | a mark that somebody else moved in the last two slots is not cranked by us; tried out once in 100 slots | a mark that is three slots old is cranked, whatever was seen before |
 | `Prices.feeds` | the feed | the feed's price and age, for users' takeovers | |
 | `Liquidator.hot`, `Liquidator.waiting` | who is in trouble | the pace; how many requests the next round needs on a crowded node | |
 
@@ -61,7 +63,7 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | `Keeper.served`, `Keeper.cut`, `Keeper.unseen` | strangers' launches | the markets of this round; what is over the limit; a new one brings the next round soon |
 | `Keeper.moved`, `Controllers.soonMs`, `Controllers.scanMs`, `Controllers.stale`, `Controllers.rcs` | our own work; controllers of launched markets | cranks of controllers and records that say too much |
 | `Keeper.told`, `Keeper.wake`, `Watch.ids` | whoever posts a price | a crank now instead of in the next round, and the next round at once. By the same rules, budgets and marks as in a round |
-| `Book.lastMs`, `Book.ownMs`, `Book.failMs`, `Book.badSinceMs`, `Book.shape`, `Book.changed`, `Book.changedUser`, `Book.soon`, `Book.seen`, `Book.gap` | whoever trades | when all portfolios are listed again. Trades on users' markets do not delay the list for ours, but one list at a time: one under way for users delays ours by at most 20 s |
+| `Book.lastMs`, `Book.ownMs`, `Book.failMs`, `Book.badSinceMs`, `Book.shape`, `Book.changed`, `Book.changedUser`, `Book.soon`, `Book.seen`, `Book.gap`, `Book.lists` | whoever trades | when all portfolios are listed again. Trades on users' markets do not delay the list for ours, but one list at a time: one under way for users delays ours by at most 20 s |
 | `Registry.counts`, `Registry.scanned`, `Registry.lastScanMs`, `Registry.failMs`, `Registry.fails`, `Registry.short` | strangers' launches; the node | when the launcher records are listed again |
 | `Payouts.nextMs`, `Payouts.ways`, `Payouts.stuck`, `Payouts.list` | who collects fees | the fees of launched markets, 2 transactions a round at most |
 

@@ -46,3 +46,12 @@ async function twins4(c: any, two: boolean, slowSave: number, live: boolean, n =
 }
 for (const n of [1n, 4n]) { T(`TWINS_X${n} two whose gains the same loser owes, ${n === 1n ? "" : "their debt is more than the buffer has, "}his refresh lands late`, (c) => twins4(c, true, 2, false, n)); }
 T("TWINS_ONE one alone, the same", (c) => twins4(c, false, 2, false)); T("TWINS_LIVE the two with a keeper that runs all the time", (c) => twins4(c, true, 2, true, 4n));
+/** One of our own takeover portfolios below its margin, no gain waiting: the other one takes over from it like from anybody. `other` = false: there is no other, so it is an alarm, and closed when it is broke */
+async function below(c: any, other: boolean) {
+  const w = new World(), f = ["BTC", "ETH", "SOL"].map((x) => w.feed(x, 100n * U)), l = f.map((x) => w.launch(x)), t = w.taker(1_020n * U), more = other ? [w.taker(100_000n * U)] : [], T1 = t.pfl.toBase58(); const k = w.keeper({ official: Object.fromEntries(l.map((x) => [x.feed.name, x])), takers: [t.pfl, ...more.map((x) => x.pfl)] }); await w.run(k, 20_000);
+  for (const x of l) w.buffer(x.market, 1_000n * U); w.trade(l[0].market, t, w.trader(1_000_000n * U), 90n * U); await w.run(k, 20_000); const from = w.lines.length, buf = w.M(l[0].market).buffer, said = new Set<string>(); w.post(f[0], 86n * U);
+  await w.run(k, 1_500_000, () => { for (const x of k.liquidator.health()) if (x.includes(T1.slice(0, 6))) said.add(x.replace(/[0-9.]+ s/, "N s")); return w.M(l[0].market).markPrice <= 86n * U; }); await w.run(k, 20_000);
+  const r = { other, taken: w.lines.slice(from).filter((x) => x.includes(" TAKEN OVER ") && x.includes(`of ${T1}`)).length, left: Number(w.P(t).capital + w.P(t).totalLockedMm) / 1e6, liquidations: ops(w, "percolator:12").length, bufferPaid: Number(buf - w.M(l[0].market).buffer) / 1e6, said: [...said].slice(0, 4), conserved: String(w.conserved()) }; c.diagnostic(JSON.stringify(r));
+  assert.equal(r.conserved, "0"); assert.ok([...said].some((x) => /below its margin: add money/.test(x)), "the alarm"); if (other) { assert.ok(r.taken >= 5); assert.equal(r.liquidations, 0); assert.equal(r.bufferPaid, 0); assert.ok(r.left > 0); } else { assert.equal(r.taken, 0); assert.equal(r.liquidations, 1); }
+}
+T("OURS_BELOW one of our takeover portfolios is below its margin and another one has money", (c) => below(c, true)); T("OURS_ALONE the only one is below its margin", (c) => below(c, false));

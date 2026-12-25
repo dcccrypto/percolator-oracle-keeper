@@ -32,7 +32,10 @@ test("crumbs: 1,000 accounts with $10 at the very edge do not delay a large trad
   const alone: J[] = Array.from({ length: 6 }, (_, id) => ({ id: id + 1_000, weight: 130, left: 10, cost: 1 })), honest: J[] = Array.from({ length: 16 }, (_, id) => ({ id, weight: 100, left: 12, cost: 1 / 16 })), { order: o } = schedule([...alone, ...honest], 1, 8); assert.ok(o.slice(0, 16).every((x) => x.id < 1_000), "sixteen with $100 are worth more than one with $130");
   const two = schedule([{ id: 0, weight: 300, left: 30, cost: 1 }, { id: 1, weight: 100, left: 5, cost: 1 }], 1, 8).order.map((x) => x.id); assert.deepEqual(two, [1, 0], "three times as large, but he has time for another try");
 });
-test("5,000 in trouble are put in order in less than 100 ms", () => { const l = crowd(rnd(3), 5_000), t = performance.now(); schedule(l, 20, 3); const ms = performance.now() - t; assert.ok(ms < 100, `${ms} ms`); });
+test("5,000 in trouble are put in order in less than 100 ms", () => { const l = crowd(rnd(3), 5_000), t = process.cpuUsage(); schedule(l, 20, 3); const u = process.cpuUsage(t), ms = (u.user + u.system) / 1_000; /* (processor time: other work on the machine does not count) */ assert.ok(ms < 100, `${ms} ms`); });
 test("the share of a transaction is what was measured on real ones: 16 with one market, 13 with two, 9 with four, 5 with eight; 5 whole traders with three markets that all fall; 24 closings", () => {
   for (const [markets, takes, n] of [[1, 1, 16], [2, 1, 13], [4, 1, 9], [8, 1, 5], [3, 3, 5]] as const) assert.equal(Math.floor(1 / costOf("take", markets, takes)), n, `${markets} ${takes}`); assert.equal(Math.floor(1 / costOf("close", 1)), 24); assert.equal(Math.floor(1 / costOf("close", 8)), 15);
+});
+test("when there is time for all, those whom waiting costs most come first, and whoever has waited long before them; whoever is running out of time is before both", () => {
+  const j = (id: number, rank: number, left = 160) => ({ id, weight: 100, left, cost: 1 / 16, rank }), l = [j(1, 5), j(2, 50), j(3, Infinity), j(4, 1, 20), j(5, 0.1, 159)]; assert.deepEqual(schedule(l, 1, 5).order.map((x) => x.id), [4, 3, 2, 1, 5]);
 });

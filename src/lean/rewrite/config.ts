@@ -40,7 +40,7 @@ export function loadRewriteConfig(m: any, env: Env): RewriteConfig {
   });
   const seen = new Set<string>(); for (const o of official) { const k = o.market.toBase58(); if (seen.has(k)) throw new Error(`two symbols name the market ${k}`); seen.add(k); }
   const list = (name: string, ...raw: (string | undefined)[]) => [...new Set(raw.flatMap((x) => (x ?? "").split(",")).map((x) => x.trim()).filter(Boolean))].map((k) => key(k, name)), takers = list("LIQ_PORTFOLIO", env.LIQ_PORTFOLIO, env.LIQ_PORTFOLIOS), userTakers = list("LIQ_USER_PORTFOLIOS", env.LIQ_USER_PORTFOLIOS);
-  if (takers.length + userTakers.length > 16) throw new Error(`${takers.length + userTakers.length} takeover portfolios, at most 16`); const both = takers.find((k) => userTakers.some((u) => u.equals(k))); if (both) throw new Error(`the takeover portfolio ${both.toBase58()} is named for our own markets and for users' markets: it can serve only one of them`);
+  if (takers.length + userTakers.length > 64) throw new Error(`${takers.length + userTakers.length} takeover portfolios, at most 64`); const both = takers.find((k) => userTakers.some((u) => u.equals(k))); if (both) throw new Error(`the takeover portfolio ${both.toBase58()} is named for our own markets and for users' markets: it can serve only one of them`);
   for (const old of ["LIQ_PORTFOLIO_LONG", "LIQ_PORTFOLIOS_LONG", "LIQ_PORTFOLIO_SHORT", "LIQ_PORTFOLIOS_SHORT"]) if (env[old]?.trim()) throw new Error(`${old} is not used with ${RULES}: name every takeover portfolio in LIQ_PORTFOLIOS`);
   return {
     pins: { percolator, dex, launcher, launcherCfgs: cfgs, feedRelay, oracleAdapter, riskController: id("risk_controller"), push, official }, takers, userTakers, perMin: num(env, "LEAN_RPC_PER_MIN", 60, 10, 6_000),

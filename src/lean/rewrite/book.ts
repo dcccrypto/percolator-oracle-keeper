@@ -39,6 +39,9 @@ export class Book {
   /** is the scan that is due now only made because of what happened on markets of users? Then it is not paid from the requests of ours */
   get forUsers(): boolean { return (this.changedUser || this.gap?.own === false) && !this.changed && !this.soon && !(this.gap?.own && this.missing) && this.o.now() - this.lastMs < SCAN_MS; }
   scanDue(): boolean { const t = this.o.now(); return t - this.failMs >= FAIL_MS && (t - this.lastMs >= SCAN_MS || ((this.changed || this.soon) && t - this.ownMs >= SCAN_SOON_MS) || (this.changedUser && t - this.lastMs >= SCAN_USER_MS) || this.missing); }
+  /** does it have everybody with a position in this market, as far as anybody can tell? Not before the first list, nor while the market counts more units than we know */
+  knows(market: string): boolean { return this.lists > 0 && !this.gap?.names.includes(market); }
+  private lists = 0;
   /** somebody is missing in the last list, and it is time for another one */
   private get missing(): boolean { return this.gap !== null && this.o.now() >= this.gap.ms; }
   /** markets with positions of somebody whom the last lists (three at least) did not name */
@@ -58,7 +61,7 @@ export class Book {
     const t = this.o.now(); if (!rows) { this.failMs = t; this.badSinceMs ??= t; this.changed = true; return; }
     this.badSinceMs = null; const found = new Set(rows.map((r) => r.key)); for (const r of rows) this.put(r.key, r.a);
     for (const [k, r] of this.rows) if (!found.has(k) && r.slot < bank) { if (r.p.legs.length) r.lost = true; else this.rows.delete(k); } // closed. One with a place in a market is only forgotten when its own read says so too: a list that comes back short must not take anybody's protection away
-    this.count();
+    this.lists++; this.count();
   }
 
   /** those with a place on one of these markets, open or with an unpaid gain */

@@ -59,7 +59,7 @@ One round: read (one request) -> decide -> hand over, without waiting. What it d
 
 The first request of a round has everything that our markets need and is asked twice when it fails or takes longer than 1.5 s. Any other request may fail or come late: the round goes on, and what comes late is used in the next one.
 
-What stays possible: above the limit in "Size and cost" the lightest traders are lost. Whoever holds both sides of a market in two portfolios pays little for a position, so somebody with money can fill the queue, and is served by the same rule as everybody. Another liquidator who sees each of our transactions and takes one trader of it first every time stops all of ours: then only his takeovers count. At most 40 traders a round have their unpaid gains looked at; in a larger crowd somebody whose gain would have saved him may be taken over. One of our own takeover portfolios below its margin is not taken over by another one: it is an alarm, add money to it.
+What stays possible: above the limit in "Size and cost" the lightest traders are lost. Whoever holds both sides of a market in two portfolios pays little for a position, so somebody with money can fill the queue, and is served by the same rule as everybody. Another liquidator who sees each of our transactions and takes one trader of it first every time stops all of ours: then only his takeovers count. At most 40 traders a round have their unpaid gains looked at; in a larger crowd somebody whose gain would have saved him may be taken over. One of our own takeover portfolios below its margin is an alarm (add money to it), and until then another one of ours takes over from it as from anybody; the only one of its class is closed when it is broke.
 
 ## Two classes of markets
 

@@ -59,6 +59,8 @@ export class Batcher {
     return out;
   }
 
+  /** transactions that these would take now */
+  count(items: readonly Item[]): number { return items.length ? this.pack(items).length : 0; }
   /** `most` = transactions at most (one that is sent again after a refusal counts); `purse` = what they are charged to */
   async send(items: readonly Item[], slot: number, most = 12, purse?: Bucket): Promise<number> {
     let left = most, done = 0; for (const i of items) { const m = this.mark(i.key); m.maxPauseMs = i.maxPauseMs ?? PAUSE_MAX_MS; m.rush = i.rush ?? 0; m.quick = i.quick === true; m.flying = true; }

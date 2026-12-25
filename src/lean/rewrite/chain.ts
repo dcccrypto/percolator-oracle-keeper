@@ -13,7 +13,7 @@ import { TX_MAX, errText, txSize } from "./core.js";
 
 export interface Acct { data: Buffer; owner: PublicKey; lamports: number; slot: number }
 export const CLOCK = new PublicKey("SysvarC1ock11111111111111111111111111111111");
-const STARVED_MS = 600_000;
+const STARVED_MS = 600_000; /** requests that a node takes at once, at least */ const STORE = 20, TIGHT_MS = 600_000;
 /** a second copy of the most important read is asked for after this long without an answer */
 const AGAIN_MS = 1_500, /** and this long after a refusal: a crowded gateway refuses the next one of the same moment too */ REFUSED_MS = 250;
 /** for one of our own urgent transactions: what it may use (a takeover with 8 markets needs 64,000), and the fee for each million of that in millionths of a lamport. One that asks for 1,400,000 and pays nothing is the first to
@@ -49,10 +49,11 @@ export class Chain {
   private readonly recent: number[] = [];
   readonly bucket: Bucket;
   /** the same without what is spent for markets of users: what our own markets may still do does not depend on how many of the others there are */ readonly own: Bucket;
+  /** what the node itself has left: nodes count by the second and hold little in store, however much of the minute is saved up */ readonly pace: Bucket;
   /** newest bank any answer came from */
   slot = 0;
   private bh: { blockhash: string; lastValid: number; atMs: number } | null = null; private asking: Promise<{ blockhash: string; lastValid: number; atMs: number }> | null = null; private nonce = 0;
-  constructor(readonly o: { conn: Connection; payer: Keypair; now: () => number; perMin?: number; timeoutMs?: number; cu?: number }) { this.bucket = new Bucket(o.perMin ?? 60, Math.max(20, o.perMin ?? 60), o.now); this.own = new Bucket(this.bucket.perMin, this.bucket.size, o.now); }
+  constructor(readonly o: { conn: Connection; payer: Keypair; now: () => number; perMin?: number; timeoutMs?: number; cu?: number }) { this.bucket = new Bucket(o.perMin ?? 60, Math.max(20, o.perMin ?? 60), o.now); this.own = new Bucket(this.bucket.perMin, this.bucket.size, o.now); this.pace = new Bucket(this.bucket.perMin, Math.max(STORE, this.bucket.perMin / 60), o.now); }
 
   private readonly had = new Map<string, number>();
   /** may something of this kind be done now? When the budget never recovers, once every 10 minutes all the same: nothing is put off for ever.
@@ -63,8 +64,9 @@ export class Chain {
   private readonly answers: number[] = []; private readonly refusals: number[] = []; private limit: { rate: number; sinceMs: number; atMs: number; cutMs: number; refusedMs: number } | null = null; private roundMs = -Infinity; private left_ = Infinity; private count = 0;
   /** answers that a round needs, by what the last rounds asked: one refusal in five is no reason to ask less */ get perRound(): number { return this.mean * 0.8; } private mean = 0;
   /** how often the node said that it is asked too much */ crowds = 0;
+  /** requests that the node takes at once: unknown (null) until it refuses one as too many, and again ten minutes after the last time */ get store(): number | null { return this.o.now() - this.tightMs < TIGHT_MS ? this.pace.level : null; } private tightMs = -Infinity;
   private said429(): void {
-    const t = this.o.now(); this.crowds++; while (this.answers[0] < t - FROM_MS) this.answers.shift(); this.refusals.push(t); while (this.refusals[0] < t - FROM_MS) this.refusals.shift(); const now = this.rate, l = this.limit, per = (n: number) => Math.max(LEAST, (n * 1_000) / FROM_MS), empty = () => { this.bucket.empty(); this.own.empty(); }; if (!l || now === null) { const n = this.refusals.length; if (n < CROWD || n * 3 < this.answers.length) return; empty(); this.limit = { rate: per(this.answers.length), sinceMs: t, atMs: t, cutMs: t, refusedMs: t }; return; }
+    const t = this.o.now(), burst = this.pace.level < 0; this.tightMs = t; this.crowds++; if (burst) { this.pace.zero(); return; } /* (we asked for more at once than a node has in store: that says nothing about how much it answers in a minute) */ while (this.answers[0] < t - FROM_MS) this.answers.shift(); this.refusals.push(t); while (this.refusals[0] < t - FROM_MS) this.refusals.shift(); const now = this.rate, l = this.limit, per = (n: number) => Math.max(LEAST, (n * 1_000) / FROM_MS), empty = () => { this.bucket.empty(); this.own.empty(); }; if (!l || now === null) { const n = this.refusals.length; if (n < CROWD || n * 3 < this.answers.length) return; empty(); this.limit = { rate: per(this.answers.length), sinceMs: t, atMs: t, cutMs: t, refusedMs: t }; return; }
     empty(); l.rate = now; l.atMs = t; l.refusedMs = t; if (t - l.cutMs >= CUT_MS) { l.rate = Math.max(per(this.answers.filter((x) => x > l.sinceMs).length), l.rate * 0.8); l.cutMs = t; }
   }
   /** requests a second that the node answers now; null = it refuses none */
@@ -78,7 +80,7 @@ export class Chain {
   /** how much longer than usual an answer may take now, 1 to 3: a crowded gateway answers after 10 s, and giving up at 8 every time means that nothing ever works; one quick answer brings it back */
   private slack = 1;
   async call<T>(method: string, f: (c: Connection) => Promise<T>, limit?: number): Promise<T> {
-    this.calls[method] = (this.calls[method] ?? 0) + 1; this.recent.push(this.o.now()); this.bucket.take(); this.own.take(); this.left_--; this.count++; const base = this.o.timeoutMs ?? 8_000, ms = limit ?? base * this.slack, t = performance.now();
+    this.calls[method] = (this.calls[method] ?? 0) + 1; this.recent.push(this.o.now()); this.bucket.take(); this.own.take(); this.pace.take(); this.left_--; this.count++; const base = this.o.timeoutMs ?? 8_000, ms = limit ?? base * this.slack, t = performance.now();
     try { const x = await within(ms, Promise.resolve().then(() => f(this.o.conn))); if (limit === undefined && performance.now() - t < base / 2) this.slack = 1; this.answers.push(this.o.now()); while (this.answers[0] < this.o.now() - FROM_MS) this.answers.shift(); return x; }
     catch (e) { if (crowded(errText(e))) this.said429(); if (limit === undefined && performance.now() - t >= ms * 0.95) this.slack = Math.min(3, this.slack + 1); throw e; }
   }
