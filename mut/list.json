@@ -338,8 +338,8 @@
  {
   "name": "R08_lost_stay_together",
   "file": "launch.ts",
-  "old": "if (!x.lost) x.part",
-  "new": "if (false) x.part",
+  "old": "x.lost = 0; x.part = Math.min(ALONE, x.part + 1);",
+  "new": "x.lost = 0;",
   "cases": "launch-audit:A_SPLIT_true",
   "line": 235
  },
@@ -790,6 +790,30 @@
   "new": "this.chain.bucket.fill >= SPARE",
   "cases": "launch-audit:A_WAIT",
   "line": 165
+ },
+ {
+  "name": "D1_each_winds_it_down",
+  "file": "launch.ts",
+  "old": "if (ending.has(old.market)) return",
+  "new": "if (false) return",
+  "cases": "launch:L_SHARED_false",
+  "line": 263
+ },
+ {
+  "name": "D2_the_refused_one_holds_the_place",
+  "file": "launch.ts",
+  "old": "if (!this.closer.refusals(c.p.key)) { if (ending",
+  "new": "if (true) { if (ending",
+  "cases": "launch:L_SHARED_true",
+  "line": 263
+ },
+ {
+  "name": "D3_no_answer_is_bad_company",
+  "file": "launch.ts",
+  "old": "if (r && (x.lost",
+  "new": "if ((x.lost",
+  "cases": "launch-audit:A_MUTE",
+  "line": 235
  },
  {
   "name": "T1_no_op_23",
