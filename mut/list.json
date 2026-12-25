@@ -509,7 +509,7 @@
   "old": "plain(a)",
   "new": "a",
   "cases": "stops:S_RESTART",
-  "line": 33
+  "line": 32
  },
  {
   "name": "T11_mark_not_made_again",
@@ -612,7 +612,7 @@
   "file": "launch.ts",
   "old": "if (this.cranks.sentAt(i.key) !== null) this.turn.set",
   "new": "this.turn.set",
-  "cases": "launch-audit:A_WAIT",
+  "cases": "launch-audit:A_SENT",
   "line": 175
  },
  {
@@ -645,7 +645,7 @@
   "old": "if (x === undefined) this.asked.set(p.key, p.owner); else if (typeof x",
   "new": "if (x === undefined) old.push(p); else if (typeof x",
   "cases": "-",
-  "line": 29
+  "line": 28
  },
  {
   "name": "V11_cap_is_silent",
@@ -669,7 +669,7 @@
   "old": "pools.length === 1 && used.every(",
   "new": "false && used.every(",
   "cases": "@src/lean/pushfeed/value.test.ts",
-  "line": 80
+  "line": 89
  },
  {
   "name": "W01_all_pools_in_turn",
@@ -749,7 +749,7 @@
   "old": "held(pools[0]!.units!, jup.units!)",
   "new": "pools[0]!.units!",
   "cases": "@src/lean/pushfeed/value.test.ts",
-  "line": 82
+  "line": 91
  },
  {
   "name": "X02_no_jupiter_no_matter",
@@ -757,7 +757,7 @@
   "old": "if (one && !jup &&",
   "new": "if (false &&",
   "cases": "@src/lean/pushfeed/value.test.ts",
-  "line": 81
+  "line": 90
  },
  {
   "name": "X03_a_node_behind_is_believed",
@@ -776,14 +776,6 @@
   "line": 165
  },
  {
-  "name": "Y02_tiny_ones_are_read_each_round",
-  "file": "launch.ts",
-  "old": "|| (i + this.stats.rounds) % 4 === 0)",
-  "new": "|| true)",
-  "cases": "-",
-  "line": 138
- },
- {
   "name": "Y03_launches_are_listed_at_once",
   "file": "launch.ts",
   "old": " && (this.registry.sinceScan >= OVERDUE_MS || (!this.hot && this.chain.bucket.fill >= SPARE))",
@@ -796,7 +788,7 @@
   "file": "launch.ts",
   "old": "const free = this.hot",
   "new": "const free = true || this.hot",
-  "cases": "under:U_DUST",
+  "cases": "launch-audit:A_REST",
   "line": 112
  },
  {
@@ -840,11 +832,11 @@
   "line": 18
  },
  {
-  "name": "Y10_seats_get_op_13_too",
+  "name": "Y10_pools_get_op_13_too",
   "file": "launch.ts",
-  "old": "!this.seats.wallet(p) || ",
-  "new": "",
-  "cases": "wallets:W_CROWD_NEXT",
+  "old": "if (lps.has(p.key) || slot - (this.asked",
+  "new": "if (slot - (this.asked",
+  "cases": "-",
   "line": 271
  },
  {
@@ -860,7 +852,7 @@
   "file": "launch.ts",
   "old": "this.hot || this.falls || this",
   "new": "this.hot || this",
-  "cases": "launch:L_EMPTY",
+  "cases": "launch-audit:A_REST",
   "line": 112
  },
  {
@@ -870,6 +862,54 @@
   "new": "l.lockedMm",
   "cases": "@src/lean/rewrite/floors.test.ts",
   "line": 18
+ },
+ {
+  "name": "J1_the_last_price_for_an_hour",
+  "file": "../pushfeed/value.ts",
+  "old": "QUIET_MAX_SEC = 300",
+  "new": "QUIET_MAX_SEC = 3_600",
+  "cases": "@src/lean/pushfeed/value.test.ts",
+  "line": 58
+ },
+ {
+  "name": "J2_as_old_as_jupiter",
+  "file": "../pushfeed/value.ts",
+  "old": "used.filter((x) => x.state === \"fresh\").reduce",
+  "new": "used.reduce",
+  "cases": "@src/lean/pushfeed/value.test.ts",
+  "line": 98
+ },
+ {
+  "name": "J3_quiet_and_far_off_is_no_price",
+  "file": "../pushfeed/value.ts",
+  "old": "if (jup?.state !== \"quiet\" && spread",
+  "new": "if (spread",
+  "cases": "@src/lean/pushfeed/value.test.ts",
+  "line": 94
+ },
+ {
+  "name": "J4_a_price_taken_back_stays",
+  "file": "../pushfeed/sources/index.ts",
+  "old": "if (NO_PRICE.test(v.message)) { this.lastJup.delete(id); return v; }",
+  "new": "",
+  "cases": "@src/lean/pushfeed/source-cache.test.ts",
+  "line": 33
+ },
+ {
+  "name": "J5_nobody_is_told",
+  "file": "../pushfeed/pusher.ts",
+  "old": "if (quiet > QUIET_ALARM_SEC)",
+  "new": "if (false)",
+  "cases": "@src/lean/pushfeed/user-pusher.test.ts",
+  "line": 224
+ },
+ {
+  "name": "J6_any_old_source_holds",
+  "file": "../pushfeed/value.ts",
+  "old": "alone.length === 1 && alone[0]!.kind === \"pool\"",
+  "new": "true",
+  "cases": "@src/lean/pushfeed/value.test.ts",
+  "line": 82
  },
  {
   "name": "V16_too_many_seats_is_silent",
