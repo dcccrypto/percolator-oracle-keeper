@@ -297,8 +297,8 @@ export class Liquidator {
 /** one transaction that is being filled */
 interface Load { own: boolean; kind: Kind; cls: string; cap: number; pack: TakeBatch | CloseBatch | RefreshBatch; members: Map<string, Member>; jobs: Job[]; /** the state of our portfolio that it starts from */ taker?: { p: Pfl; slot: number }; /** how many did not fit any more */ long?: number }
 
-/** The transactions of one round. Whoever made some fail travels only with his kind; so do those whose need may be over two price steps on. Among the others those of like weight travel together: crumbs can spoil only crumbs */
-class Loads {
+/** The transactions of one round. Whoever made some fail travels only with his kind; so do those whose need may be over two price steps on. Among the others those of like weight travel together: crumbs can spoil only crumbs. (exported for takers.test.ts) */
+export class Loads {
   private readonly list: Load[] = []; readonly done = new Set<Job>(); private readonly planned = new Map<string, bigint>(); private readonly opening = new Set<string>(); /** market and side -> the portfolio that gets a place there in this round (on our own markets there may be several: with its key) */ private readonly places = new Map<string, string>(); private readonly env: Env; private tries = 0; private started = 0; private over = false;
   constructor(private readonly q: Liquidator, private readonly o: LiquidatorOptions, private readonly r: Round, private readonly slot: bigint, private readonly why: Map<string, string>) { this.env = { pins: o.pins, payer: o.payer, slot }; }
   get count(): number { return this.list.length; }
