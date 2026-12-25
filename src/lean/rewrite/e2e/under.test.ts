@@ -138,6 +138,7 @@ test("U_LINE he is closed between the line of his pool and his maintenance margi
 
 test("U_GAIN a gain that nobody has paid him yet counts: he is not asked for", T, async () => {
   const s = await stage(1, [1_000n]), { w, k, all: [him], pools: [p] } = s, at = sent22(w, him); (k as any).tidy = async () => {}; fall(s, 200n); await w.run(k, 400_000, () => mark(w, p) >= (U * 195n) / 100n); const x = w.P(him); assert.ok(x.capital + x.totalLockedMm < (195n * 1_000n * U * 125n) / 100_000n, "without the gain he would be below the line"); await w.run(k, 60_000); assert.ok(open(w, him)); assert.equal(at.length, 0); assert.equal((k as any).trouble(BigInt(w.slot), k.book.rows.values()).length, 0);
+  const row = k.book.rows.get(him.pfl.toBase58())!.p, leg = row.legs.find((l) => l.rawBasis > 0n)!, m = k.markets.get(p.l.market.toBase58())!, as = (posPnl: bigint) => (k as any).under22({ p: row, state: "fine", after: { ...row, capital: 0n, totalLockedMm: 0n, legs: [{ ...leg, posPnl }] } }), line = (1_000n * m.markPrice * 125n) / 1_000n; assert.equal(as(line + 1n * U), null, "a gain above the line is enough"); assert.ok(as(line - 2n * U), "one below it is not");
 });
 
 test("U_POOR a pool whose money does not carry more contracts is not asked to take them over", T, async () => {

@@ -1,7 +1,7 @@
 /** Attempts of an independent reader (25 Dec 2026) to delay or to stall the closing of winners. Each failed before its fix. The slots are counted from the round in which the keeper sees that the pool is over its line. */
 import assert from "node:assert/strict";
 import { Transaction } from "@solana/web3.js";
-import { startWindDown } from "../vendor/core2/index.js";
+import { STATUS, startWindDown } from "../vendor/core2/index.js";
 import { missingPush, type PushFeed } from "./pushworld.js";
 import { SeatWorld, type Pool, type Seat } from "./seatworld.js";
 import { U, test } from "./world.js";
@@ -23,6 +23,21 @@ for (const [pools, n] of [[4, 40], [8, 100]]) test(`B_POOLS_${pools}_${n} ${pool
   await w.run(k, 60_000); to(s.f, 500n); for (const f of feeds) to(f, 500n); const slots = await s.until(all); c.diagnostic(`closed after ${slots} slots; ${count(w, 21)} marked, ${count(w, 16)} filled in all`); assert.ok(slots <= MOST, `${slots}`);
 });
 
+test("B_ORDER five pools over the line and places for two: each has its turn, not the two largest every time", T, async (c) => {
+  const s = await stage([2_250n, 2_250n]), { w, k, to } = s, feeds: PushFeed[] = []; (k as any).stop = async () => {}; for (let i = 0; i < 4; i++) { const f = w.pushFeed(`X${i}`, U), l = w.launchUser(f); feeds.push(f); await w.run(k, 60_000, () => w.M(l.market).markPrice > 0n); w.buffer(l.market, 5_000n * U); const p = w.pool(l, 57_300n * U); for (let j = 0; j < 20; j++) seat(w, p, 260n); }
+  await w.run(k, 60_000); for (const f of [s.f, ...feeds]) to(f, 500n); const sys = k as any, plan = () => k.winners.plan(sys.pooled(w.slot), k.markets, k.book.rows, (p) => k.seats.get(p), w.slot, 2); await w.run(k, 1_500_000, () => { plan(); return k.winners.over.size === 5; }); (k.winners as any).turn.clear();
+  const served = [1, 2, 3].map((n) => { const l = k.winners.plan(sys.pooled(w.slot), k.markets, k.book.rows, (p) => k.seats.get(p), w.slot + n, 2); return new Set(l.map((x) => x.group)); }); c.diagnostic(`pools in each of three rounds: ${served.map((x) => x.size)}`); assert.equal(new Set(served.flatMap((x) => [...x])).size, 5);
+});
+
+test("B_BUST the buffer of a market runs out while its winners are marked, so the program ends it at once: their marks are forgotten, and nothing keeps the keeper fast", T, async () => {
+  const s = await stage([1_500n, 1_500n]), { w, k, all, l } = s, sys = k as any; s.to(s.f, 500n); await w.run(k, 1_500_000, () => all.every((x) => marked(w, x)) && sys.winners.marked.size === 2);
+  const key = l.market.toBase58(), ended = new Map([...k.markets].map(([m, x]) => [m, m === key ? { ...x, status: STATUS.WINDDOWN } : x])), plan = (after: number) => k.winners.plan(sys.pooled(w.slot), ended as any, k.book.rows, (p) => k.seats.get(p), w.slot + after); assert.equal(plan(400).length, 0); assert.equal(sys.winners.marked.size, 0); assert.equal(k.winners.busy, false);
+});
+
+test("B_PACE while a mark is on its way the rounds stay fast, also when no price moves", T, async () => {
+  const s = await stage([1_000n]), { w, k } = s, rounds = async () => { const n = k.stats.rounds; await w.run(k, 60_000); return k.stats.rounds - n; }, calm = await rounds(); Object.defineProperty(k.winners, "busy", { get: () => true, set: () => {} }); const busy = await rounds(); assert.ok(busy >= 2 * calm, `${calm} rounds a minute, ${busy} while busy`);
+});
+
 test("B_MANY one pool with 100 winners: all are closed", T, async (c) => { const s = await stage(Array(100).fill(45n)); s.to(s.f, 500n); const slots = await s.until(s.all); c.diagnostic(`${slots} slots`); assert.ok(slots <= 75, `${slots}`); });
 
 test("B_FRONT somebody marks the smallest seat of each of our lists right before it lands, so the list fails", T, async (c) => {
@@ -40,13 +55,13 @@ test("B_CALM the pool is well again in five moments, each time when we ask, and 
 });
 
 test("B_DEAD a pool is over its line and the pushers of its token stop for good: no marks that nobody can fill, and the normal pace", T, async (c) => {
-  let on = true; const s = await stage(Array(40).fill(112n), { post: () => on, perMin: 60 }), { w, k, all } = s; s.to(s.f, 500n); await w.run(k, 1_500_000, () => all.some((x) => marked(w, x))); on = s.f.live = false; await w.run(k, 120_000); const a = count(w, 21), n = w.calls.length; await w.run(k, 600_000);
+  let on = true; const s = await stage(Array(40).fill(112n), { post: () => on, perMin: 60 }), { w, k, all } = s; s.to(s.f, 500n); await w.run(k, 1_500_000, () => all.some((x) => marked(w, x))); on = s.f.live = false; await w.run(k, 40_000); assert.equal(k.winners.busy, false, "100 slots without a price: the marks still stand, but nothing can fill them"); await w.run(k, 80_000); const a = count(w, 21), n = w.calls.length; await w.run(k, 600_000);
   c.diagnostic(`${count(w, 21) - a} marked, ${w.calls.length - n} requests in 10 minutes`); assert.equal(count(w, 21) - a, 0); assert.ok(w.calls.length - n <= 300); assert.equal(k.winners.busy, false);
 });
 
 test("B_ENDED a market ends while 20 seats of it are marked: the keeper goes back to its normal pace, and the market is resolved", T, async (c) => {
   let on = true; const s = await stage(Array(20).fill(225n), { post: () => on, perMin: 60 }), { w, k, all, l } = s; s.to(s.f, 500n); await w.run(k, 1_500_000, () => all.some((x) => marked(w, x))); on = s.f.live = false; await w.run(k, 4_600 * 400); assert.ok(w.send([startWindDown(w.ids.percolator, { market: l.market })]).ok); await w.run(k, 300_000); const n = w.calls.length; await w.run(k, 300_000);
-  c.diagnostic(`${w.M(l.market).statusName}, ${w.calls.length - n} requests in 5 minutes`); assert.equal(k.winners.busy, false); assert.ok(w.calls.length - n <= 150); assert.equal(w.M(l.market).statusName, "Resolved");
+  c.diagnostic(`${w.M(l.market).statusName}, ${w.calls.length - n} requests in 5 minutes`); assert.equal(k.winners.busy, false); assert.equal((k.winners as any).marked.size, 0, "nothing is remembered of them"); assert.ok(w.calls.length - n <= 150); assert.equal(w.M(l.market).statusName, "Resolved");
 });
 
 test("B_GATE a node that refuses more than 60 requests a minute, 60 seats that fall below their line, and one pool over the line", T, async (c) => {

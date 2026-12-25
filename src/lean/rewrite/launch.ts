@@ -146,13 +146,13 @@ export class LaunchKeeper {
     for (const d of done) if (d.status === "rejected") throw d.reason;
   }
   /** The order in which marks move: first the markets where the buffers would pay if the mark were at the feed's price now, by how much (a mark moves less than 1 % at a time, and nobody is closed before it has moved). Then the
-   *  8 largest and those that wait longest in turn, so that neither many large ones nor many small ones keep the others out. Below SPARE only the 4 that wait longest of those with less than a hundredth of all positions, or
-   *  whose price gets too old. An empty market has a budget of its own, and waits below SPARE unless its price gets too old to trade at */
+   *  8 largest and those that wait longest in turn, so that neither many large ones nor many small ones keep the others out. (All of them share a few transactions, six or seven in each.)
+   *  An empty market has a budget of its own, and waits below SPARE unless its price gets too old to trade at */
   private move(items: readonly Item[], poor: boolean): Item[] {
-    const oi = (i: Item) => { const m = this.markets.get(i.key)!; return (m.oiLong + m.oiShort) * m.markPrice; }, all = [...this.served.keys()].reduce((n, k) => { const m = this.markets.get(k); return m ? n + (m.oiLong + m.oiShort) * m.markPrice : n; }, 0n), rich = this.chain.bucket.fill >= SPARE;
+    const oi = (i: Item) => { const m = this.markets.get(i.key)!; return (m.oiLong + m.oiShort) * m.markPrice; };
     const held = items.filter((i) => i.group === "positions"), owed = this.owed(held.map((i) => i.key)), due = (i: Item) => owed.get(i.key) ?? 0n, urgent = held.filter((i) => due(i) > 0n).sort((x, y) => big(due(y) - due(x))), rest = held.filter((i) => due(i) === 0n);
     for (const k of this.turn.keys()) if (!this.served.has(k)) this.turn.delete(k); const since = (i: Item) => this.turn.get(i.key) ?? 0, most = [...rest].sort((x, y) => big(oi(y) - oi(x))).slice(0, 8), long = rest.filter((i) => !most.includes(i)).sort((x, y) => since(x) - since(y)), list = new Set(urgent);
-    long.filter((i, n) => rich || n < 4 || i.renew || oi(i) * 100n >= all).forEach((i, n) => { if (most[n]) list.add(most[n]); list.add(i); }); for (const i of most) list.add(i);
+    long.forEach((i, n) => { if (most[n]) list.add(most[n]); list.add(i); }); for (const i of most) list.add(i);
     return [...list, ...(poor ? [] : items.filter((i) => i.group !== "positions" && (i.renew || this.chain.bucket.fill >= SPARE) && this.budgets.try(i.key)))];
   }
   /** what the buffers of these markets would pay if their marks were at the feed's price now */
@@ -201,12 +201,12 @@ export class LaunchKeeper {
     const rows = this.here(); let all = this.trouble(at, rows); this.stats.portfolios = rows.length; const most = Math.max(2, Math.min(MOST, Math.max(10, second), Math.floor(places * 0.8))) /* (a fifth of it for reading them again, and no more than the node takes in a second: many refusals at once slow down all rounds after it) */, ready = (x: { c: Check }) => this.closer.ready(x.c.p.key, slot) && slot - (this.asked.get(x.c.p.key)?.slot ?? -Infinity) >= UNDER_SLOTS;
     const dead = all.filter((x) => x.c.state === "broke" && ready(x)), had = (x: Trouble) => this.closer.refusals(x.c.p.key) > 0, due = [...dead.filter((x) => !had(x)).slice(0, most * CLOSINGS), ...dead.filter(had).slice(0, most), ...this.under(all.filter((x) => x.c.state === "takeover"), slot, most).flatMap((l) => l.list)], keys = new Set(due.map((x) => x.c.p.key)), old = [...keys].filter((k) => this.book.rows.get(k)!.readMs < since);
     if (old.length) { await within(LATE_MS, Promise.all(Array.from({ length: Math.ceil(old.length / 100) }, (_, i) => this.chain.part(old.slice(i * 100, (i + 1) * 100).map(keyOf)).then((x) => this.put(x.accts, x.slot), () => undefined)))).catch(() => undefined); all = this.trouble(at, this.here()); } // (an answer that fails or is late: the program judges them)
-    await this.lost(slot); const under = all.filter((x) => x.c.state === "takeover"); const ill = new Set(all.map((x) => x.c.p.key)); for (const k of this.asked.keys()) if (!ill.has(k)) this.asked.delete(k); all = all.filter((x) => x.c.state === "broke"); this.stats.broke = all.length; const t = this.now(), now = new Set(all.map((x) => x.c.p.key)), items: Item[] = []; let fine = 0, alone = 0; for (const k of this.waits.keys()) if (!now.has(k)) this.waits.delete(k);
+    await this.lost(slot); const under = all.filter((x) => x.c.state === "takeover"); const ill = new Set(all.map((x) => x.c.p.key)); for (const k of this.asked.keys()) if (!ill.has(k)) this.asked.delete(k); all = all.filter((x) => x.c.state === "broke"); this.stats.broke = all.length; const t = this.now(), now = new Set(all.map((x) => x.c.p.key)), items: Item[] = []; for (const k of this.waits.keys()) if (!now.has(k)) this.waits.delete(k);
     for (const f of this.closer.failing()) if (!now.has(f.key) && this.closer.sentAt(f.key) === null) this.closer.landed(f.key); // he is well again
     for (const x of all) {
       const k = x.c.p.key, w = this.waits.get(k) ?? { sinceMs: t, why: "queued" }; this.waits.set(k, w); if (!ready(x)) { if (w.why === "queued") w.why = this.closer.sentAt(k) !== null ? "sent" : "refused"; continue; }
-      if (!keys.has(k)) continue; /* (he was not read again just now: one who has put money in would spoil the transaction for the others) */ const again = this.closer.refusals(k) > 0; if (again ? alone >= most : fine >= most * CLOSINGS) continue; // (building thousands takes seconds, and a round can not send them)
-      const ixs = this.closing(x.c, at); if (typeof ixs === "string") { if (w.why !== ixs) this.say(`wait:${k}`, `BROKE ${k} owes ${usd(x.c.loss)}: ${ixs}`); w.why = ixs; continue; } w.why = "queued"; if (again) alone++; else fine++;
+      if (!keys.has(k)) continue; /* (he was not read again just now: one who has put money in would spoil the transaction for the others) */
+      const ixs = this.closing(x.c, at); if (typeof ixs === "string") { if (w.why !== ixs) this.say(`wait:${k}`, `BROKE ${k} owes ${usd(x.c.loss)}: ${ixs}`); w.why = ixs; continue; } w.why = "queued";
       items.push({ key: k, who: k, rush: AGAIN_SLOTS, packs: true, must: true, own: true, group: "close", ixs, text: `${short(k)} ${x.c.risk.map((l) => `${this.served.get(l.market)?.name ?? short(l.market)} ${l.leg.sideName} ${usd(l.notional)}`).join("+")}` });
     }
     // both kinds of transactions by what is at stake in them. Those who were refused before (each has a transaction of his own; with op 22 in smaller and smaller company) get half of the round while others wait
