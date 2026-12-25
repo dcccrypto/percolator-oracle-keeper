@@ -1,14 +1,15 @@
 /**
  * Runs lean/orders-feed.ts next to one price server. Reads only: the stack's pools and their relays from the chain, the tokens' DEX pools from a mainnet RPC.
  *   OF_RPC_URL, OF_POOL_RPC_URL, OF_MANIFEST (public stack manifest), OF_FEEDS (the state file of this machine's pusher: which feed reads which pools),
- *   OF_MARKETS (file it writes for the price server), OF_PORT, OF_READS (3.8, a second: a free node takes 40 in 10 s), OF_MIN_USD (5)
+ *   OF_MARKETS (file it writes for the price server), OF_PORT, OF_READS (3.8, a second: a free node takes 40 in 10 s), OF_MIN_USD (5),
+ *   OF_CAP_SHARE: a side of a market may be worth this share of the token's DEX pools: 0.1 where the money is not real, on mainnet 0.00035 and never more (lean/orders-feed.ts)
  * GET /ticks: one JSON line per price, for as long as the connection stays; GET /hot?m=<pool>: somebody has it open; GET /order?m=<pool>: an order waits for its price; GET /: health.
  * One service can serve several price servers on one machine; it and they use the clock of the machine (Date.now).
  */
 import * as fs from "node:fs";
 import * as http from "node:http";
 import { Connection, PublicKey, type Commitment } from "@solana/web3.js";
-import { OrdersFeed, Reads, Slots, type FeedMarket, type Lane, type Tick } from "./lean/orders-feed.ts";
+import { capShare, OrdersFeed, Reads, Slots, type FeedMarket, type Lane, type Tick } from "./lean/orders-feed.ts";
 import { parseAnyFeed } from "./lean/pushfeed/feed.ts";
 import { loadPolicy } from "./lean/pushfeed/policy.ts";
 import { PoolReader } from "./lean/pushfeed/sources/pool.ts";
@@ -29,7 +30,11 @@ const lane = (): Lane => {
   const c = { getMultipleAccountsInfo: async (ks: PublicKey[], co?: Commitment) => { const r = await dex.getMultipleAccountsInfoAndContext(ks, co); slots.hear(r.context.slot + 1, now()); slot = Math.min(slot ?? Infinity, r.context.slot); return r.value; } };
   return { reader: new PoolReader(c, now, 5_000, undefined, 0, "processed"), reset: () => { slot = undefined; }, slot: () => slot };
 };
-const feed = new OrdersFeed({ lanes: [lane(), lane(), lane()], slots, reads: new Reads(Number(process.env.OF_READS ?? 3.8), 8), now, send, log });
+const share = capShare(process.env.OF_CAP_SHARE, await conn.getGenesisHash()); log(`a side may be worth ${share * 100} % of a token's pools`);
+const feed = new OrdersFeed({ lanes: [lane(), lane(), lane()], slots, reads: new Reads(Number(process.env.OF_READS ?? 3.8), 8), now, send, log, capShare: share });
+// the least depth of the last day outlives a restart
+const DEPTHS = `${need("OF_MARKETS")}.depths`; try { feed.remember(fs.readFileSync(DEPTHS, "utf8")); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") log(`depths: ${String((e as Error).message).slice(0, 160)}`); }
+setInterval(() => { try { fs.writeFileSync(`${DEPTHS}.new`, feed.depths); fs.renameSync(`${DEPTHS}.new`, DEPTHS); } catch (e) { log(`depths: ${String((e as Error).message).slice(0, 160)}`); } }, 60_000);
 /** pools of version 8 (RiskController InitRisk since the priced orders) whose relay follows one of our pushers' feeds */
 const V_ORDERS = 8;
 let was = "";

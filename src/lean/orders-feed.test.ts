@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { COLD_MS, DAY_MS, EARLY_MS, HOT_MS, LATE_MS, Lowest, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
+import { CAP_MAINNET, CAP_OF_DEPTH, capShare, COLD_MS, DAY_MS, EARLY_MS, HOT_MS, LATE_MS, Lowest, MAINNET, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
 import { loadPolicy, type PoolLeg } from "./pushfeed/policy.ts";
 import { legKey } from "./pushfeed/sources/pool.ts";
 import { expandUserPolicy, SOL_USD_LEG, type FeedEvent } from "./pushfeed/user-policy.ts";
@@ -18,10 +18,10 @@ class Fake {
 }
 const sol = SOL_USD_LEG.pool, base = () => new Fake({ [sol]: 200, [P[0]]: 0.00001, [P[1]]: 0.0021 }, { [P[0]]: 100, [P[1]]: 5_000 });
 /** a slot begins every 250 ms and we hear it at once; the node answers with the state of `behind` slots ago */
-const start = (r: Fake, ms: FeedMarket[], lanes = 2, rate = 1e6) => {
+const start = (r: Fake, ms: FeedMarket[], lanes = 2, rate = 1e6, share?: number) => {
   let t = 1_000_000; const slots = new Slots(), out: Tick[] = [], S = () => Math.floor(t / 250), node = { behind: 1 }, hear = () => slots.hear(S(), S() * 250); hear();
   const lane = () => { let s: number | undefined; return { reader: { ...r, spot: r.spot.bind(r), quoteReserve: r.quoteReserve.bind(r), sample: async (l: PoolLeg[]) => { s = S() - node.behind; return r.sample(l); } } as never, reset: () => { s = undefined; }, slot: () => s }; };
-  const f = new OrdersFeed({ lanes: Array.from({ length: lanes }, lane), slots, reads: new Reads(rate, 8), now: () => t, send: (x) => out.push(x), log: () => {} }); f.set(ms); return { f, out, node, slots, tick: (d: number) => { for (const end = t + d; t < end; ) { t = Math.min(end, (S() + 1) * 250); hear(); } }, get t() { return t; } };
+  const f = new OrdersFeed({ lanes: Array.from({ length: lanes }, lane), slots, reads: new Reads(rate, 8), now: () => t, send: (x) => out.push(x), log: () => {}, capShare: share }); f.set(ms); return { f, out, node, slots, tick: (d: number) => { for (const end = t + d; t < end; ) { t = Math.min(end, (S() + 1) * 250); hear(); } }, get t() { return t; } };
 };
 
 test("price: the money in the pools weighs them, in the feed's unit", () => {
@@ -74,4 +74,17 @@ test("more waiting markets than one call can carry: they take turns", () => {
 test("the room follows the least depth of the last day", () => {
   const l = new Lowest(), h = 3_600_000; assert.equal(l.add(50_000, 10 * h), 50_000); assert.equal(l.add(20_000, 11 * h), 20_000); assert.equal(l.add(900_000, 11 * h + 5), 20_000, "money put in for a moment makes no room");
   assert.equal(l.add(900_000, 34 * h), 20_000); assert.equal(l.add(900_000, 35 * h), 900_000, "a day later the low hour is gone");
+});
+
+test("the limit by depth: a tenth where the money is not real; on mainnet the table of economics-1225, and nobody can set more", () => {
+  assert.equal(capShare(undefined, "devnet"), CAP_OF_DEPTH); assert.equal(capShare(undefined, MAINNET), CAP_MAINNET); assert.equal(capShare("0.0002", MAINNET), 0.0002); assert.equal(capShare("0.02", "devnet"), 0.02);
+  for (const [v, g] of [["0.1", MAINNET], ["0.00036", MAINNET], ["0", MAINNET], ["-1", "devnet"], ["x", "devnet"], ["0.11", "devnet"], ["NaN", MAINNET], ["Infinity", MAINNET]] as const) assert.throws(() => capShare(v, g), /OF_CAP_SHARE/, `${v} ${g}`);
+  // the table, creator's column, dollars a side
+  for (const [depth, side] of [[25_000, 9], [50_000, 18], [100_000, 35], [250_000, 88], [500_000, 180], [1_000_000, 350], [3_000_000, 1_050]] as const) assert.ok(Math.abs(depth * CAP_MAINNET - side) <= side * 0.03 + 0.5, `${depth}`);
+});
+test("the mainnet limit reaches the price server, and the least depth outlives a restart", async () => {
+  const r = base(), s = start(r, [market("a")], 2, 1e6, CAP_MAINNET); await s.f.round(); assert.equal(s.out[0]!.capUsd, "17500000", "$50,000 in the pools: $17.50 a side");
+  r.side[P[0]] = 100_000; const n = start(r, [], 2, 1e6, CAP_MAINNET); n.f.remember(s.f.depths); n.f.set([market("a")]); await n.f.round(); assert.equal(n.out[0]!.capUsd, "17500000", "money that came in while it was down makes no room");
+  const fresh = start(r, [market("a")], 2, 1e6, CAP_MAINNET); await fresh.f.round(); assert.ok(BigInt(fresh.out[0]!.capUsd) > 1_000_000_000n);
+  n.f.remember(JSON.stringify({ a: [{ t: 1, v: "x" }], b: [], c: 5 })); assert.deepEqual(Object.keys(JSON.parse(n.f.depths)), ["a"]); assert.throws(() => n.f.remember("{"));
 });
