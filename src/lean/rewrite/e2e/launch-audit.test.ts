@@ -4,7 +4,7 @@ import bs58 from "bs58";
 import { SystemProgram, Transaction, type PublicKey } from "@solana/web3.js";
 import { missingPush } from "./pushworld.js";
 import { SeatWorld, type Seat } from "./seatworld.js";
-import { FR, U, core, test } from "./world.js";
+import { FR, U, core, test, type Launched } from "./world.js";
 import { gate } from "./limits.js";
 
 const T = { skip: missingPush, timeout: 600_000 }, open = (w: SeatWorld, s: Seat) => !!w.get(s.pfl) && w.P(s).legs.some((l) => l.rawBasis > 0n);
@@ -106,6 +106,15 @@ for (const n of [60, 150]) test(`A_JUMPS_${n} markets of a stranger that are alw
   const { w, k, f, l, all } = await jumps(n);
   const t0 = w.ms, had = w.M(l.market).buffer; w.post(f, (U * 70n) / 100n); void w.tell(f.key); await w.run(k, 600_000, () => !all.some((x) => open(w, x))); c.diagnostic(`closed after ${(w.ms - t0) / 1000} s, mark ${w.M(l.market).markPrice}`); assert.ok(!all.some((x) => open(w, x))); assert.equal(w.M(l.market).buffer, had); assert.ok(w.ms - t0 <= 110_000, `${w.ms - t0} ms`);
 });
+test("A_REST less than three quarters of the budget are left: the rounds take as long as it needs to fill up again, but not when a buffer would soon pay", T, async (c) => {
+  const s = await stage(1, 1_000n, 60), { w, k } = s, rounds = async () => { const n = k.stats.rounds; await w.run(k, 60_000); return k.stats.rounds - n; }, set = (o: object, name: string, get: () => unknown) => Object.defineProperty(o, name, { get, set: () => {}, configurable: true });
+  set(k.chain, "perRound", () => 4); const full = await rounds(); set(k.chain.bucket, "fill", () => 0.5); const rest = await rounds(); set(k, "falls", () => true); const falls = await rounds(); c.diagnostic(`rounds in a minute: ${full} with a full budget, ${rest} at half, ${falls} at half while a price falls`); assert.ok(rest <= 12 && rest >= 8, `${rest}`); assert.ok(falls >= 16, `${falls}`); assert.ok(full >= 16, `${full}`);
+});
+test("A_SENT more markets are due than a round can send: only those that were sent have had their turn", T, async () => {
+  const { w, k } = await jumps(24), sys = k as any, send = sys.cranks.send.bind(sys.cranks), crank = sys.crank.bind(k), wrong: string[] = []; let left = 0; sys.cranks.send = (i: unknown[], slot: number) => send(i, slot, 1);
+  sys.crank = async (items: { key: string }[], slot: number, most: number) => { sys.turn.clear(); const n = await crank(items, slot, most); for (const i of items) { const sent = sys.cranks.sentAt(i.key) !== null; if (!sent) left++; if (sent !== sys.turn.has(i.key)) wrong.push(i.key); } return n; };
+  await w.run(k, 30_000); assert.ok(left > 0); assert.deepEqual(wrong, []);
+});
 test("A_WAIT the same 60 markets, and no buffer would pay: ours has its turn soon, and every one of the others too", T, async (c) => {
   const { w, k, f, l, m } = await jumps(60), t0 = w.ms, was = m.map((x) => w.M(x.market).markPrice), moved = new Set<number>(); let ours = 0; w.post(f, (U * 97n) / 100n); void w.tell(f.key);
   const look = () => { m.forEach((x, i) => { if (w.M(x.market).markPrice !== was[i]) moved.add(i); }); if (!ours && w.M(l.market).markPrice < U) ours = w.ms - t0; w.later.push({ ms: w.ms + 1_000, f: look }); }; look(); await w.run(k, 200_000, () => ours > 0 && moved.size === 60);
@@ -124,6 +133,11 @@ test("A_BAD 40 seats that op 22 is refused for, each with more at stake: they us
   const s = await stage(0, 0n, 60), { w, k } = s, bad = new Set(Array.from({ length: 40 }, () => s.sit(200n).pfl.toBase58())), all = Array.from({ length: 20 }, () => s.sit(90n)); let no = 0; await w.run(k, 90_000);
   w.fault = (m, a) => { if (m !== "sendTransaction" || !has(a[0], w.ids.risk_controller, 22) || !Transaction.from(a[0]).instructions.some((x) => x.keys.some((y) => bad.has(y.pubkey.toBase58())))) return undefined; no++; throw Object.assign(new Error("Transaction simulation failed: Error processing Instruction 1: custom program error: 0x411"), { logs: [] }); };
   s.to(70n); const t0 = w.ms; await w.run(k, 600_000, () => !all.some((x) => open(w, x))); c.diagnostic(`closed after ${(w.ms - t0) / 1000} s, ${no} refused`); assert.ok(!all.some((x) => open(w, x))); assert.ok(no >= 20); assert.ok(w.ms - t0 <= 125_000, `${w.ms - t0} ms`);
+});
+
+test("A_AGAIN one seat that op 22 is refused for twice, alone: he is asked for in each of the next rounds, and closed in the third", T, async (c) => {
+  const s = await stage(1, 1_000n), { w, k, all: [him] } = s, at: number[] = []; w.fault = (m, a) => { if (m !== "sendTransaction" || !has(a[0], w.ids.risk_controller, 22)) return undefined; at.push(w.slot); if (at.length > 2) return undefined; throw Object.assign(new Error("Transaction simulation failed: Error processing Instruction 1: custom program error: 0x411"), { logs: [] }); };
+  s.to(70n); await w.run(k, 300_000, () => !open(w, him)); c.diagnostic(`asked in slots ${at.map((x) => x - at[0]).join(" ")}`); assert.ok(!open(w, him)); assert.equal(at.length, 3); assert.ok(at[2] - at[0] <= 10, `${at[2] - at[0]} slots`); assert.equal(w.M(s.l.market).buffer, s.had);
 });
 
 test("A_HALF 240 seats that op 22 is refused for, each with more at stake than the ten good ones who come later: these are closed at once", T, async (c) => {
@@ -176,6 +190,12 @@ test("A_DRAIN a buffer that loses 3 % and a wallet with nothing locked: health a
   const at = Buffer.from(w.get(l.market)!.data).indexOf((() => { const b = Buffer.alloc(8); b.writeBigUInt64LE(m.buffer); return b; })()); assert.ok(at > 0); edit(l.market, (d) => d.writeBigUInt64LE((m.buffer * 97n) / 100n, at)); assert.equal(w.M(l.market).buffer, (m.buffer * 97n) / 100n); await w.run(k, 10_000); const h = k.health(); assert.equal(h.code, 2); assert.ok(h.reasons.some((x) => x.startsWith("the loss buffer of ")), h.reasons.join()); assert.ok(w.lines.some((x) => x.includes("ALARM the loss buffer of ")));
   const key = him.pfl.toBase58(), put = k.book.put.bind(k.book); (k.book as any).put = (x: string, a: any, bank: number) => { const r = put(x, a, bank); if (x === key && r) for (const g of r.p.legs) (g as any).lockedMm = 0n; return r; }; await w.run(k, 90_000); assert.ok(k.health().reasons.some((x) => x.startsWith(`${key} has $`)), k.health().reasons.join()); assert.equal(k.closer.stats.sent, sent); assert.ok(open(w, him));
   (k as any).drains.look = () => { throw new Error("no"); }; const n = k.stats.rounds, bad = k.stats.failed; await w.run(k, 20_000); assert.ok(k.stats.rounds > n); assert.equal(k.stats.failed, bad);
+});
+
+test("A_SHORT a stranger launches 120 markets with terms by which a price is renewed every two minutes: that does not use up a budget of 60 requests a minute", T, async (c) => {
+  const s = await stage(1, 5_000n, 60), { w, k, l, all: [him] } = s, e = w.feed("E0", U), more: Launched[] = []; e.idx = 0; for (let i = 0; i < 120; i++) { more.push(w.launch(e)); w.pass(400); if (i % 20 === 19) await w.run(k, 20_000); }
+  await w.run(k, 400_000, () => more.every((x) => w.M(x.market).markPrice > 0n)); assert.ok(more.every((x) => w.M(x.market).markPrice > 0n)); await w.run(k, 60_000); let fill = 0; for (let i = 0; i < 60; i++) { await w.run(k, 2_000); fill += k.chain.bucket.fill / 60; }
+  const no = gate(w, 60), at = w.ms; s.to(70n); await w.run(k, 400_000, () => !open(w, him)); c.diagnostic(`${(100 * fill).toFixed(0)} % of the budget was there on average; closed after ${(w.ms - at) / 1000} s, ${no()} refused, buffer paid $${Number(s.had - w.M(l.market).buffer) / 1e6}`); assert.ok(!open(w, him)); assert.equal(w.M(l.market).buffer, s.had); assert.ok(fill >= 0.6, `${fill}`);
 });
 
 test("A_IDLE 120 markets without a position: keeping their prices young does not use up a budget of 60 requests a minute, and somebody who falls is closed all the same", T, async (c) => {
