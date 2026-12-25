@@ -1,0 +1,1 @@
+{"name": "fast-10-50-9", "which": "launch", "seed": 9, "slotMs": 400, "secs": 150, "node": {"rate": 10, "latency": 100, "lag": 2, "drop": 0.02, "fail": 0.01, "late": 0.01}, "markets": [{"n": 50, "kind": "pool", "buffer": 5000, "path": [[0, 70]], "cranked": 1}], "groups": [{"n": 1000, "legs": [{"at": 0, "each": 50, "usd": 490}], "bps": 2060, "name": "seats"}]}
