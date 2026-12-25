@@ -74,3 +74,14 @@ jobs:
           node --import tsx/esm --test --test-reporter=spec src/lean/rewrite/e2e/*.test.ts | tee out.txt
           if grep -E '^﹣' out.txt | grep -v 'in another shard'; then echo "a test was skipped"; exit 1; fi
           grep -qE '^✔' out.txt
+      - name: many traders at once with slots of 240 ms, shard ${{ matrix.shard }} of 10
+        env:
+          TSX_DISABLE_CACHE: "1"
+          LEAN_REAL_PROGRAMS: "1"
+          SHARD: ${{ matrix.shard }}/10
+          SLOT_MS: "240"
+        run: |
+          set -o pipefail
+          node --import tsx/esm --test --test-reporter=spec src/lean/rewrite/e2e/many.test.ts | tee out240.txt
+          if grep -E '^﹣' out240.txt | grep -v 'in another shard'; then echo "a test was skipped"; exit 1; fi
+          grep -qE '^✔' out240.txt
