@@ -70,6 +70,16 @@ test("U_DEAD_ALARM nothing clears those units for more than 30 s: health and the
   on = false; await w.run(k, 20_000); assert.equal(k.ice.size, 0); assert.ok(!says()); assert.ok(w.P(s.pools[0].lp).legs.length === 0);
 });
 
+test("U_BOUNCE below the maintenance margin at the mark, and the feed jumps up so far that he would be above the line there: he is closed at once all the same, not when he is broke", T, async (c) => {
+  const s = await stage(1, [1_000n]), { w, k, all: [him], pools: [p] } = s, under = (k as any).under; (k as any).under = () => []; fall(s, 80n); await w.run(k, 400_000, () => mark(w, p) <= (U * 85n) / 100n); assert.ok(open(w, him)); assert.ok(mark(w, p) > (U * 84n) / 100n); (k as any).under = under;
+  fall(s, 95n); const from = w.slot; await w.run(k, 60_000, () => !open(w, him)); c.diagnostic(`closed ${w.slot - from} slots after the jump, the mark at ${mark(w, p)}, he keeps $${dollars(money(w, him))}, the buffer paid $${paid(s)}`); assert.ok(!open(w, him)); assert.ok(w.slot - from <= 15, `${w.slot - from} slots`); assert.equal(paid(s), 0); assert.equal(broke(w), 0); assert.equal(w.conserved(), 0n);
+});
+
+test("U_BOUNCE_ASKED he was asked for in vain while the feed still saved him, so he waits longer each time; the moment he is below the maintenance margin at the mark he is asked for again", T, async () => {
+  const s = await stage(1, [1_000n]), { w, k, all: [him], pools: [p] } = s; (k as any).asked.set(him.pfl.toBase58(), { slot: w.slot, n: 9, part: 0, at: (U * 95n) / 100n }); const under = (k as any).under; (k as any).under = () => []; const asked = (k as any).asked, keep = asked.get(him.pfl.toBase58());
+  fall(s, 80n); await w.run(k, 400_000, () => mark(w, p) <= (U * 85n) / 100n); (k as any).under = under; fall(s, 95n); asked.set(him.pfl.toBase58(), { ...keep, slot: w.slot }); const from = w.slot; await w.run(k, 60_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.ok(w.slot - from <= 25, `${w.slot - from} slots: he waited as if nothing had changed`); assert.equal(broke(w), 0);
+});
+
 for (const others of [true, false]) test(`U_ALLY_${others} a short, a pool without the money to take him over, and the price rises by 25 %: ${others ? "he is closed against a long" : "nobody can be put against him, so he is closed once he is broke, by the Core"}`, T, async (c) => {
   const s = await stage(1, [2_000n], { bps: 6_000n }), { w, k, all: [long], pools: [p] } = s, short = s.sit(p, 500n, 2_050n, false); await w.run(k, 20_000); if (!others) (k as any).stop = async () => {}; // (op 23 is not asked for)
   const a = w.get(p.lp.pfl)!, d = Buffer.from(a.data); d.writeBigUInt64LE(150n * U, core.PflOff.capital); w.set(p.lp.pfl, d, a.owner, a.lamports); await w.run(k, 20_000); fall(s, 125n); await w.run(k, 600_000, () => !open(w, short));
