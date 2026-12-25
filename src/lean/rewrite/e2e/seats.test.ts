@@ -29,7 +29,7 @@ async function whale(c: any, dust: number, trip: boolean, slow = 0, how: 'own' |
   const fall = (w.ms - t0) / 1000; await w.run(k, 30_000);
   const mine = w.lines.slice(from), r = { how, size: Number(size), noise, gift: Number(gift) / 1e6, dust, trip: tripped, slow, fallSeconds: fall, rounds, takeoversOfHim: mine.filter((x) => x.includes(" TAKEN OVER ") && x.includes(V)).length, takeoversOfDust: mine.filter((x) => x.includes(" TAKEN OVER ") && !x.includes(V)).length, failedOnChain: mine.filter((x) => x.includes("FAILED on chain")).length, refusedInSim: mine.filter((x) => x.includes("REFUSED takeover")).length,
     hisLeft: Number(w.P(v).capital + w.P(v).totalLockedMm) / 1e6, liquidations: ops(w, "percolator:12").length, btcBufferPaid: Number(buf - w.M(btc).buffer) / 1e6, btc: w.M(btc).statusName, freeTakeover: Number(k.liquidator.stats.freeTakeover) / 1e6, why: [...why].map(([a, b]) => `${b}x ${a}`), conserved: String(w.conserved()) };
-  c.diagnostic(JSON.stringify(r)); assert.equal(r.conserved, "0"); assert.ok(r.takeoversOfHim >= 50, `he was taken over ${r.takeoversOfHim} times`); assert.equal(r.liquidations, 0); assert.equal(r.btcBufferPaid, 0, "the buffer of BTC paid"); assert.equal(r.btc, "Active"); assert.ok(r.hisLeft > 200 * r.size, `he keeps ${r.hisLeft}`);
+  c.diagnostic(JSON.stringify(r)); assert.equal(r.conserved, "0"); assert.ok(r.takeoversOfHim >= r.fallSeconds / 33, `he was taken over ${r.takeoversOfHim} times`); /* once at least in half of the time from the margin to broke (67 s) */ assert.equal(r.liquidations, 0); assert.equal(r.btcBufferPaid, 0, "the buffer of BTC paid"); assert.equal(r.btc, "Active"); assert.ok(r.hisLeft > 200 * r.size, `he keeps ${r.hisLeft}`);
   for (const x of mine.filter((y) => y.includes(V) && /REFUSED|FAILED|LIQUIDATE|ALARM/.test(y)).slice(0, 6)) c.diagnostic(x.slice(0, 260));
 }
 /** a trader with $9,000 of BTC and a small position on a launched market, whose lock is the first to be short: a takeover on the user's market and one on BTC are open at once. `lag` slots until something lands */
@@ -105,7 +105,7 @@ for (const dust of [false, true]) { const d = dust ? "DUST" : "PLAIN", o = { dus
   T(`FALL_${d} the same while BTC falls by 14 %`, async (c) => well(await wave(c, { ...o, fall: true })));
   T(`GATE_${d} the same with a gateway of 2 requests a second`, async (c) => { const r = await wave(c, { ...o, fall: true, gate: 2 }); well(r); assert.ok(r.seconds <= 850, `${r.seconds} s`); assert.ok(r.requests <= 2_200, `${r.requests} requests`); });
 }
-const well = (r: any) => { assert.equal(r.liquidated, 0); assert.equal(r.btcBufferPaid, 0); assert.equal(r.btc, "Active"); assert.ok(r.takeovers > 50); assert.ok(r.mostInOneSlot <= 4, `${r.mostInOneSlot} in one slot`); };
+const well = (r: any) => { assert.equal(r.liquidated, 0); assert.equal(r.btcBufferPaid, 0); assert.equal(r.btc, "Active"); assert.ok(r.takeovers >= r.seconds / 33, `${r.takeovers} takeovers of him in ${r.seconds} s`); assert.ok(r.mostInOneSlot <= 4, `${r.mostInOneSlot} in one slot`); };
 
 T("Q_NONE_MOVE nobody else, one refusal", (c) => queue(c, "none", 0, true));
 T("Q_BTC_STILL a crowd on BTC, no refusal", (c) => queue(c, "btc", N, false));

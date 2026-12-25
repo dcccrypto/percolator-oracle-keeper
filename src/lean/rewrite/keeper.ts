@@ -134,16 +134,17 @@ export class Keeper {
     const cranks = this.prices.plan([...now.values()], this.markets, read, unix, slot, users).filter((i) => i.group === "positions" || ((i.renew || (i.own ? this.chain.room("emptyPrice") : this.chain.room("emptyPrice", "their prices", this.chain.bucket))) && this.budgets.try(i.key)));
     const mine = cranks.filter((i) => i.own), rest = cranks.filter((i) => !i.own), done = () => { const s = this.liquidator.stats, n = s.cleared + this.liquidator.flights.stats.landed; if (n > this.moved) this.controllers.soon(); this.moved = n; };
     if (mine.length) this.run1("prices", async () => { await this.batch.send(mine, slot, 12); });
-    const round: Round = { markets: this.markets, served: now, slot, feeds: this.prices.feeds, book: this.book, users, most: this.most(mine.length ? Math.ceil(mine.length / 6) : 0), slots: this.roundSlots(slot) }; this.liquidator.act(round); done(); this.run1("risk", () => this.risk(slot, true));
+    const round: Round = { markets: this.markets, served: now, slot, feeds: this.prices.feeds, book: this.book, users, ...this.most(mine.length ? Math.ceil(mine.length / 6) : 0), slots: this.roundSlots(slot) }; this.liquidator.act(round); done(); this.run1("risk", () => this.risk(slot, true));
     if (users) this.run1("users", async () => {
       const most = Math.min(this.chain.bucket.fill < USER_FILL ? 1 : 6, Math.floor(this.userPurse.level) - 4); // (some of the purse is left for their takeovers and closings)
       await Promise.all([rest.length && most > 0 ? this.batch.send(rest, slot, most, this.userPurse) : null, this.risk(slot, false), this.pay(slot, read)]);
     });
   }
-  /** Transactions that this round may use for people: what the budget has earned since the last round, less what the round has asked and the prices need, and an eighth of what is saved up. Never less than one. */
-  private most(prices: number): number {
-    const t = this.now(), dt = Math.min(10_000, t - this.actMs), b = this.chain.own; this.actMs = t; if (this.chain.left < Infinity) return Math.max(1, Math.min(MOST, this.chain.left - prices));
-    return Math.max(1, Math.min(MOST, Math.floor((b.perMin * dt) / 60_000 - this.chain.asked - prices + Math.max(0, b.level) / 8)));
+  /** Transactions that this round may use for people: what the budget has earned since the last round, less what the round has asked and the prices need, and an eighth of what is saved up (or less a twentieth of what is
+   *  overdrawn). Never less than one. `most` counts everything that was asked; `own` leaves out what users' markets cost, so that they cannot use up what our own traders need in time */
+  private most(prices: number): { most: number; own: number } {
+    const t = this.now(), dt = Math.min(10_000, t - this.actMs), { own, bucket } = this.chain; this.actMs = t; const cut = (n: number) => Math.max(1, Math.min(MOST, Math.floor(n))); if (this.chain.left < Infinity) { const n = cut(this.chain.left - prices); return { most: n, own: n }; }
+    const of = (b: Bucket) => cut((b.perMin * dt) / 60_000 - this.chain.asked - prices + b.level / (b.level > 0 ? 8 : 20)); return { most: of(bucket), own: of(own) };
   }
   private actMs = -Infinity; private actSlot = 0; private meanSlots = 5;
   /** slots from one round to the next, as a running mean */

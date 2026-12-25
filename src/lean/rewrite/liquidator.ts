@@ -36,7 +36,7 @@ export interface LiquidatorOptions {
 }
 export interface Round {
   markets: Markets; served: ReadonlyMap<string, Served>; /** the bank of our part of this round's read */ slot: number; feeds: ReadonlyMap<string, FeedPrice>; book: Book; /** are the markets of users acted on in this round? */ users: boolean;
-  /** transactions that the budget has for this round now */ most: number; /** how many slots a round takes */ slots: number;
+  /** transactions that the budget has for this round now */ most: number; /** the same without what users' markets have cost: for those of ours who have to be served now */ own: number; /** how many slots a round takes */ slots: number;
 }
 /** what one trader needs now. `refresh`: whose refresh pays him the gain that he waits for */
 interface Job { k: string; c: Check; kind: Kind; weight: number; left: number; cost: number; /** it may no longer be right two price steps on */ edge: boolean; own: boolean; refresh: string[]; tried?: boolean }
@@ -118,9 +118,9 @@ export class Liquidator {
     for (const c of all.values()) { if (inTrouble(c)) s.inTrouble++; if (c.state === "broke") s.broke++; else if (c.state === "held") s.held++; else if (c.state === "unknown") { s.unknown++; this.once(`unknown:${c.p.key}`, `WARNING ${c.p.key} cannot be judged: ${c.why}`, 600_000); } }
     for (const k of this.risk.keys()) { const c = all.get(k); if (!c || !inTrouble(c)) this.risk.delete(k); } for (const [k, x] of this.waits) if (r.slot - x.from >= WAIT_AGAIN) this.waits.delete(k);
     this.hot = this.flights.any(true); this.hotUser = this.hot || this.flights.any(false);
-    const why = new Map<string, string>(), shift: [Markets, Markets] = [moved(r.markets, STEPS), moved(r.markets, -STEPS)], load = new Loads(this, this.o, r, this.bank(r), why), n = Math.max(1, r.most);
+    const why = new Map<string, string>(), shift: [Markets, Markets] = [moved(r.markets, STEPS), moved(r.markets, -STEPS)];
     const own = this.jobs(r, true, all, why, shift); this.front = new Set([...own.map((x) => x.k), ...this.flights.who(true)]); const theirs = r.users && this.o.userPurse.level >= 1 ? this.jobs(r, false, all, why, shift) : [];
-    const tie = (a: Job, b: Job) => (a.k < b.k ? -1 : 1), a = schedule(own, n, r.slots, tie), b = schedule(theirs, n, r.slots, tie), cost = (l: readonly Job[]) => l.reduce((x, y) => x + y.cost, 0), purse = Math.floor(this.o.userPurse.level);
+    const tie = (a: Job, b: Job) => (a.k < b.k ? -1 : 1), a = schedule(own, Math.max(1, r.own), r.slots, tie), n = Math.max(1, r.most, Math.min(r.own, Math.ceil(a.must))), b = schedule(theirs, n, r.slots, tie), cost = (l: readonly Job[]) => l.reduce((x, y) => x + y.cost, 0), purse = Math.floor(this.o.userPurse.level), load = new Loads(this, this.o, { ...r, most: n }, this.bank(r), why);
     // users' markets: one transaction in THEIRS in any case (it is saved up), and of what ours do not need now as much as ours get
     if (r.users) this.owed = theirs.length ? Math.min(Math.max(1, n / 2), this.owed + n / THEIRS) : 0; const sure = theirs.length ? Math.min(Math.floor(this.owed + 1e-9), n, purse) : 0, need = Math.min(n - sure, Math.max(Math.ceil(a.must), Math.ceil((n - sure) / 2)));
     load.fill(a.order, theirs.length ? need : n, n); const had = load.count; load.fill(b.order, Math.min(purse, n - had), n); if (load.count > had) this.owed = Math.max(0, this.owed - (load.count - had)); if (theirs.length && load.count < n) load.fill(a.order.filter((x) => !load.done.has(x)), n - load.count, n);

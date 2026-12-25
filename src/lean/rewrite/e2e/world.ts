@@ -42,7 +42,7 @@ export const facts = (): string => {
 export const hashes = (): Record<string, string> => Object.fromEntries(Object.entries(files).map(([k, f]) => [k, createHash("sha256").update(fs.readFileSync(f)).digest("hex")]));
 
 const TOKEN = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
-/** SLOT_MS=240: slots as fast as devnet's in December 2026 */ const SLOT = Number(process.env.SLOT_MS ?? 400);
+/** SLOT_MS=240: slots as fast as devnet's in December 2026 */ export const SLOT = Number(process.env.SLOT_MS ?? 400);
 export const U = 1_000_000n;
 export interface Feed { name: string; key: PublicKey; feedId: Buffer; bump: number; idx: number; price: bigint; live: boolean }
 export interface Launched { market: PublicKey; record: PublicKey; relay: PublicKey; creator: Keypair; feed: Feed }
