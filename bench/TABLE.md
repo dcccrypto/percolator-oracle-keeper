@@ -1,4 +1,4 @@
-Made by `bench/run.sh`; yardstick and words: bench/README.md. Seats of #595: keeper `launch`.
+Made by `bench/run.sh`; yardstick and words: bench/README.md. Seats of #595: keeper `launch`. The tables are of the heads named in them, not of the newest one: that one's short run is in the CI job `bench`.
 
 # percolator-oracle-keeper#586, faed1d08
 
