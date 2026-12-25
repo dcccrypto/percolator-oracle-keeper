@@ -29,6 +29,8 @@ const REAL = process.env.LEAN_REAL_PROGRAMS === "1", here = path.join(import.met
 const files: Record<string, string> = { percolator: path.join(CORE, "percolator.so"), insurance_module: path.join(CORE, "insurance_module.so"), oracle_adapter: path.join(CORE, "oracle_adapter.so"), feed_relay: path.join(OURS, "feed_relay.so"), launcher: path.join(OURS, "launcher.so"), risk_controller: path.join(OURS, "risk_controller.so") };
 /** the program before pools that trade by signed orders: tests that open positions against a pool directly */
 export const OLD: Record<string, string> = { risk_controller: path.join(here, "risk_controller_v7.so") };
+/** the next Core (percolator-lean rw/core-457, not live): Op 13 also closes a position under the floor */
+export const NEXT: Record<string, string> = { percolator: path.join(here, "percolator_457.so") };
 export const missing: string | false = !CORE || !OURS || !LITE ? "set LEAN_REAL_PROGRAMS=1 to run the end-to-end tests on the real programs" : Object.values(files).find((f) => !fs.existsSync(f)) ? `no ${Object.values(files).find((f) => !fs.existsSync(f))}` : false;
 if (REAL && missing) throw new Error(missing);
 const only = process.env.CASE?.split(",").filter(Boolean), [turn, turns] = (process.env.SHARD ?? "0/1").split("/").map(Number); let cases = 0, said = false;
