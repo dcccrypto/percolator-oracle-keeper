@@ -85,6 +85,11 @@ test("more markets than may be served: those with positions stay, whatever is la
   for (let i = 0; i < 40; i++) { small.served.set(`m${i}`, { ...s, key: `m${i}`, launchSlot: BigInt(i) }); m.set(`m${i}`, mk(i === 0 ? 1_000_000n : i < 39 ? 1n : 0n)); } // regression (audit K4): dust positions do not push a real market out
   const p = small.pick(m); assert.equal(p.cut, 38); assert.ok(p.list.some((x) => x.key === "m0")); assert.ok(p.list.some((x) => x.key === "m39"));
 });
+test("a market over the limit that was not read since somebody opened there: what the seats that we know hold counts", () => {
+  const { r } = served(), b = bench(), small = new Registry(pins(), b.now, b.log, 2), s = r.served.get(K("market").toBase58())!, m = new Map<string, any>();
+  for (let i = 0; i < 5; i++) { small.served.set(`m${i}`, { ...s, key: `m${i}`, launchSlot: BigInt(i) }); m.set(`m${i}`, { oiLong: 0n, oiShort: 0n, markPrice: 100_000_000n }); }
+  assert.ok(!small.pick(m).list.some((x) => x.key === "m0")); assert.ok(small.pick(m, () => false, (k) => (k === "m0" ? 20_000_000_000n : 0n)).list.some((x) => x.key === "m0"));
+});
 test("a market that is gone is dropped and a scan does not bring it back; a market of the manifest needs no launcher record", () => {
   const { r } = served(); r.drop(K("market").toBase58(), "gone"); r.scanResult([row()]); r.use(read()); assert.equal(r.served.size, 0);
   const o = made({ official: [{ symbol: "BTC", market: K("market"), cfg: K("relay"), oracle: "relay" }] }); o.r.use(read()); const s = o.r.served.get(K("market").toBase58())!; assert.equal(s.name, "BTC"); assert.equal(s.official, true); assert.equal(s.creator, null); o.r.scanResult([row()]); o.b.ms += LOOK_MS; o.r.use(read()); assert.ok(o.r.served.get(K("market").toBase58())!.creator!.equals(CREATOR), "its creator is needed for its RiskController");

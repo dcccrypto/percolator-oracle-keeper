@@ -97,13 +97,13 @@ test("W_CLOCK the machine's clock is set back by five minutes while a round runs
 
 // ---- answers that are wrong
 test("W_AHEAD one answer is 5,000 slots ahead of all others: the price falls by 30 % after it and the traders are closed all the same", T, async () => {
-  const s = await stage(5, 1_000n), { w, k, all } = s; const seen = odd(w, null, (keys) => ({ context: { slot: w.slot + 5_000 }, value: keys.map((x) => w.get(x)) })); await w.run(k, 4_000); assert.equal(seen.n, 1); w.fault = () => undefined;
+  const s = await stage(5, 1_000n), { w, k, all } = s; const seen = odd(w, null, (keys) => ({ context: { slot: w.slot + 5_000 }, value: keys.map((x) => w.get(x)) })); await w.run(k, 4_000); assert.equal(seen.n, 1); w.fault = () => undefined; assert.ok(k.chain.slot <= w.slot, `${k.chain.slot}`);
   move(w, 70n); await w.run(k, 120_000, () => !all.some((x) => open(w, x))); assert.ok(!all.some((x) => open(w, x)), k.health().reasons.join()); assert.equal(s.paid(), 0n);
 });
 
 test("W_AHEAD_WS a price is told with a slot far ahead and the price update is lost: the market is moved again a moment later", T, async () => {
   const { w, k, feeds: [f], l: [l] } = await pyth(1, true), send = w.accept.bind(w); let lost = 0; w.accept = (raw: Buffer) => (lost++ ? send(raw) : "lost");
-  w.post(f, (U * 98n) / 100n); const a = w.get(f.key)!; for (const x of [...w.listens.values()]) if (!x.program && x.key === f.key.toBase58()) x.f(a, { slot: w.slot + 5_000 }); await settle(); await k.quiet();
+  w.post(f, (U * 98n) / 100n); const a = w.get(f.key)!; for (const x of [...w.listens.values()]) if (!x.program && x.key === f.key.toBase58()) x.f(a, { slot: w.slot + 5_000 }); await settle(); await k.quiet(); assert.ok(k.chain.slot <= w.slot, `${k.chain.slot}`); assert.equal(lost, 0, "nothing is sent for such a price");
   w.post(f, (U * 80n) / 100n); await w.run(k, 60_000, () => w.M(l.market).markPrice < (U * 99n) / 100n); assert.ok(lost > 0); assert.ok(w.M(l.market).markPrice < (U * 99n) / 100n, `the mark is ${w.M(l.market).markPrice}`);
 });
 
@@ -212,7 +212,10 @@ test("W_LOST_SEAT a list of accounts leaves out a seat of a pool with a side tha
 test("W_HUNDRED a round that must read exactly 100 accounts still has a place for the others", T, async () => {
   const s = await stage(1, 500n), { w, k } = s, mine = k as any, spare = Keypair.generate().publicKey, wants = mine.wants.bind(mine), stop = k.winners.wants.bind(k.winners); let pad: PublicKey[] = [], size = 0, seen = 0;
   mine.wants = (x: unknown) => ({ ...wants(x), rest: [] }); (k.winners as any).wants = (...a: Parameters<typeof stop>) => ({ must: [...stop(...a).must, ...pad], may: [spare] }); w.fault = (m, a) => { if (m === "getMultipleAccounts") { size += a[0].length; if ((a[0] as PublicKey[]).some((x) => x.equals(spare))) seen++; } return undefined; };
-  await k.round(); await k.quiet(); assert.equal(seen, 1); assert.ok(size <= 100, `${size}`); pad = Array.from({ length: 101 - size }, () => Keypair.generate().publicKey); seen = 0; for (let i = 0; i < 4; i++) { w.pass(1_000); size = 0; await k.round(); await k.quiet(); assert.ok(size >= 100, `${size}`); } assert.ok(seen > 0, "the spare account was never read");
+  await k.round(); await k.quiet(); assert.equal(seen, 1); assert.ok(size <= 100, `${size}`); 
+  // (what else is in a round changes: only those count that had exactly 100 besides the spare one)
+  let full = 0, had = 0; for (let i = 0; i < 80 && full < 12; i++) { pad = Array.from({ length: Math.max(0, pad.length + 100 - (size - seen)) }, () => Keypair.generate().publicKey); size = seen = 0; w.pass(1_000); await k.round(); await k.quiet(); if (size - seen === 100) { full++; had += seen; } }
+  assert.equal(full, 12); assert.ok(had >= 1 && had <= 6, `the spare account was read in ${had} of 12`);
 });
 
 // ---- what needs no alarm

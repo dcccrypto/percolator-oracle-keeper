@@ -35,7 +35,7 @@ test("A_SAME 250 small shorts below their margin, on the pool's own side, which 
 test("A_NULL an answer that is older than the position does not know its seat: it is asked again in the next round, not after a minute", T, async () => {
   const s = await stage(0, 0n), { w } = s, him = s.sit(1_000n), at = w.slot, k = w.launchKeeper({ told: true, env: { LEAN_RPC_PER_MIN: "600" } }); let done = false;
   w.fault = (m, a) => { if (m !== "getMultipleAccounts" || done || !a[0].some((x: PublicKey) => x.equals(him.seat))) return undefined; done = true; return { context: { slot: at - 5 }, value: a[0].map((x: PublicKey) => (x.equals(him.seat) ? null : w.get(x))) }; };
-  await w.run(k, 30_000, () => done); assert.ok(done); await w.run(k, 10_000); assert.ok(k.seats.get({ key: him.pfl.toBase58(), owner: him.seat })); s.to(85n); await w.run(k, 100_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.equal(count(w, "percolator:12"), 0);
+  await w.run(k, 30_000, () => done); assert.ok(done); await w.run(k, 1_500); assert.ok(k.seats.get({ key: him.pfl.toBase58(), owner: him.seat })); s.to(85n); await w.run(k, 100_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.equal(count(w, "percolator:12"), 0);
 });
 
 for (const lost of [false, true]) test(`A_SPLIT_${lost} a transaction with seven of which one makes it ${lost ? "disappear" : "fail on chain"} each time: the six others are closed without him`, T, async () => {
@@ -55,7 +55,7 @@ test("A_EMPTY a key without SOL: nothing is sent, health says so, and after a re
 test("A_HASH the node does not know the blockhash: the same bytes are not sent again, they are signed with a new one at once", T, async () => {
   const s = await stage(1, 1_000n), { w, k, all: [him] } = s, P = w.ids.percolator, raws: string[] = []; (k as any).under = () => []; let no = 0; // (he is closed by Op 12)
   w.fault = (m, a) => { if (m !== "sendTransaction" || !has(a[0], P, 12)) return undefined; raws.push(a[0].toString("hex")); if (no++) return undefined; throw new Error("Transaction simulation failed: Blockhash not found"); };
-  s.to(70n); await w.run(k, 400_000, () => no > 0); const at = w.ms; await w.run(k, 10_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.ok(w.ms - at <= 2_000, `${w.ms - at} ms`); assert.equal(new Set(raws).size, raws.length);
+  s.to(70n); await w.run(k, 400_000, () => no > 0); const at = w.ms; await w.run(k, 10_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.ok(w.ms - at <= 2_000, `${w.ms - at} ms`); assert.equal(new Set(raws).size, raws.length); assert.ok(!w.lines.some((x) => /NOT SENT/.test(x)), "not left to the next round");
 });
 
 test("A_SCAN somebody trades one contract every 9 s: the accounts of the dex are not listed more often than every 20 s", T, async () => {
@@ -126,6 +126,11 @@ test("A_WAIT the same 60 markets, and no buffer would pay: ours has its turn soo
   const { w, k, f, l, m } = await jumps(60), t0 = w.ms, was = m.map((x) => w.M(x.market).markPrice), moved = new Set<number>(); let ours = 0; w.post(f, (U * 97n) / 100n); void w.tell(f.key);
   const look = () => { m.forEach((x, i) => { if (w.M(x.market).markPrice !== was[i]) moved.add(i); }); if (!ours && w.M(l.market).markPrice < U) ours = w.ms - t0; w.later.push({ ms: w.ms + 1_000, f: look }); }; look(); await w.run(k, 200_000, () => ours > 0 && moved.size === 60);
   c.diagnostic(`ours after ${ours / 1000} s, ${moved.size} of the others after ${(w.ms - t0) / 1000} s`); assert.ok(ours > 0 && ours <= 60_000, `${ours} ms`); assert.equal(moved.size, 60); assert.ok(w.ms - t0 <= 60_000, `${w.ms - t0} ms for all`);
+});
+
+test("A_CRUMBS with little of the budget left the prices of tiny markets still move, one transaction in a while", T, async () => {
+  const { w, k, m } = await jumps(6), mine = k as any, items = m.map((x) => ({ key: x.market.toBase58(), group: "positions" })), moved = () => mine.move(items, false).length; mine.tiny = () => () => true; mine.owed = () => new Map(); assert.equal(moved(), 6, "enough budget");
+  Object.defineProperty(k.chain.bucket, "fill", { get: () => 0.1 }); w.pass(60_000); assert.equal(moved(), 6, "the first one"); assert.equal(moved(), 0); w.pass(60_000); assert.equal(moved(), 6);
 });
 
 /** a list of seats that is exactly on the line: below it at the mark, above it at the feed's price, and the gap is too small for a crank */

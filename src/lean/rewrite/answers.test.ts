@@ -27,5 +27,5 @@ test("the fee of price updates: one lost in twenty changes nothing, two in a row
   const b = bench(), f = new Fees(b.now); for (let i = 1; i <= 400; i++) { b.ms += 3_000; f.fate("m", i % 20 === 0, i * 8); assert.equal(f.tip(["m"]), FEE_FIRST, `${i}`); } assert.equal(f.lost, 20, "each is counted");
   f.fate("m", false, 3_990); f.fate("m", true, 4_000); assert.equal(f.tip(["m"]), FEE_FIRST); f.fate("m", true, 4_010); assert.equal(f.tip(["m"]), 4 * FEE_FIRST); assert.equal(f.tip(["n"]), FEE_FIRST, "that market only");
   const g = new Fees(b.now); for (const [i, x] of [true, false, false, true, false, false].entries()) g.fate("m", x, i * 20); assert.equal(g.tip(["m"]), FEE_FIRST); g.fate("m", true, 200); assert.equal(g.tip(["m"]), 4 * FEE_FIRST, "three of the last ten");
-  const c = chainOf({}, b.now); c.lost("m", 100, "a", 90, true); assert.equal(c.fees.tip(["m"]), FEE_FIRST); c.lost("n", 100, "b", 90); assert.equal(c.fees.tip(["n"]), 4 * FEE_FIRST); assert.equal(c.fees.lost, 2);
+  const c = chainOf({}, b.now); c.lost("m", 100, "a", 90, true); assert.equal(c.fees.tip(["m"]), FEE_FIRST); c.lost("n", 100, "b", 90); assert.equal(c.fees.tip(["n"]), 4 * FEE_FIRST); assert.equal(c.fees.lost, 2); c.landed("n", 12); assert.equal(c.fees.tip(["n"]), FEE_FIRST, "it was only late"); assert.equal(c.fees.lost, 1);
 });
