@@ -211,11 +211,15 @@ export class Liquidator {
     const back = 3 - side; return holds(x.p, market, side) || (!holds(x.p, market) && x.p.legs.length < MAX_LEGS && !places.has(`${market}:${back}:${x.p.key}`) && !this.flights.into(x.p.key, x.slot).some((f) => f.members.some((m) => m.brings.some((b) => b.market === market && b.side === back))));
   }
   /** Those of his positions that this portfolio of ours may take. On our own markets the last one that can still take the other side of a market is kept for that side, or after a move in one direction nobody on the other side could be
-   *  taken over any more: a few cents of a stranger would be enough. Except when those that have this side have no money left. Our places for users' markets are few: a market gets a second one, also within one round (`places`), only when the portfolio that holds that side has no money for it */
+   *  taken over any more: a few cents of a stranger would be enough. And the last empty one stays empty while another one can take him, so that the positions of one trader do not end up in two. Except when those that have this side have no money left. Our places for users' markets are few: a market gets a second one, also within one round (`places`), only when the portfolio that holds that side has no money for it */
   share(r: Round, own: boolean, p: Pfl, c: Check, wants: readonly Want[], places: ReadonlyMap<string, string>): Want[] {
     if (own) {
       const others = [...this.mine].filter((k) => k !== p.key && k !== c.p.key && !this.o.userTakers.has(k)).map((k) => r.book.rows.get(k)).filter((x): x is Row => !!x && x.p.owner.equals(this.o.payer));
-      return wants.filter((w) => { const l = c.risk.find((y) => y.market === w.market)!, side = l.leg.side; return holds(p, w.market) || places.has(`${w.market}:${side}:${p.key}`) || others.some((x) => this.open(x, w.market, 3 - side, places)) || !others.some((x) => !this.open(x, w.market, 3 - side, places) && this.open(x, w.market, side, places) && freeCapital(x.p) * 10n > l.notional); });
+      const bare = (x: Pfl) => !x.legs.length && ![...places.values()].includes(x.key) && !this.flights.list.some((f) => f.taker === x.key && f.opens), last = bare(p) && !others.some((x) => bare(x.p));
+      return wants.filter((w) => {
+        const l = c.risk.find((y) => y.market === w.market)!, side = l.leg.side; if (holds(p, w.market) || places.has(`${w.market}:${side}:${p.key}`)) return true; if (!last && others.some((x) => this.open(x, w.market, 3 - side, places))) return true;
+        return !others.some((x) => (last || !this.open(x, w.market, 3 - side, places)) && this.open(x, w.market, side, places) && freeCapital(x.p) * 10n > l.notional);
+      });
     } const rows = [...this.o.userTakers].filter((k) => k !== p.key).map((k) => r.book.rows.get(k)).filter((x): x is Row => !!x && x.p.owner.equals(this.o.payer));
     return wants.filter((w) => { const l = c.risk.find((y) => y.market === w.market)!, side = l.leg.side, now = places.get(`${w.market}:${side}`); return holds(p, w.market, side) || now === p.key || (!now && !rows.some((x) => (holds(x.p, w.market, side) && freeCapital(x.p) * 10n > l.notional) || this.flights.into(x.p.key, x.slot).some((f) => f.members.some((m) => m.brings.some((b) => b.market === w.market && b.side === side))))); });
   }
