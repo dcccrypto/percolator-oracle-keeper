@@ -538,10 +538,10 @@
  {
   "name": "T14_pool_read_every_round",
   "file": "winners.ts",
-  "old": "(!b || t - b.readMs >= SLOW_MS || this.strainOf(x, m, rows, slot) >= 500 ? must : may)",
+  "old": "(!b || t - b.readMs >= SLOW_MS || this.strainOf(x, m, rows, slot) >= 500 || this.wide(x, m, rows) ? must : may)",
   "new": "must",
   "cases": "stops:S_CALM",
-  "line": 121
+  "line": 67
  },
  {
   "name": "T15_half_rule_missing",
