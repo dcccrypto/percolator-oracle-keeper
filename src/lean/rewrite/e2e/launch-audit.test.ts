@@ -106,6 +106,15 @@ for (const n of [60, 150]) test(`A_JUMPS_${n} markets of a stranger that are alw
   const { w, k, f, l, all } = await jumps(n);
   const t0 = w.ms, had = w.M(l.market).buffer; w.post(f, (U * 70n) / 100n); void w.tell(f.key); await w.run(k, 600_000, () => !all.some((x) => open(w, x))); c.diagnostic(`closed after ${(w.ms - t0) / 1000} s, mark ${w.M(l.market).markPrice}`); assert.ok(!all.some((x) => open(w, x))); assert.equal(w.M(l.market).buffer, had); assert.ok(w.ms - t0 <= 110_000, `${w.ms - t0} ms`);
 });
+test("A_REST less than three quarters of the budget are left: the rounds take as long as it needs to fill up again, but not when a buffer would soon pay", T, async (c) => {
+  const s = await stage(1, 1_000n, 60), { w, k } = s, rounds = async () => { const n = k.stats.rounds; await w.run(k, 60_000); return k.stats.rounds - n; }, set = (o: object, name: string, get: () => unknown) => Object.defineProperty(o, name, { get, set: () => {}, configurable: true });
+  set(k.chain, "perRound", () => 4); const full = await rounds(); set(k.chain.bucket, "fill", () => 0.5); const rest = await rounds(); set(k, "falls", () => true); const falls = await rounds(); c.diagnostic(`rounds in a minute: ${full} with a full budget, ${rest} at half, ${falls} at half while a price falls`); assert.ok(rest <= 12 && rest >= 8, `${rest}`); assert.ok(falls >= 16, `${falls}`); assert.ok(full >= 16, `${full}`);
+});
+test("A_SENT more markets are due than a round can send: only those that were sent have had their turn", T, async () => {
+  const { w, k } = await jumps(24), sys = k as any, send = sys.cranks.send.bind(sys.cranks), crank = sys.crank.bind(k), wrong: string[] = []; let left = 0; sys.cranks.send = (i: unknown[], slot: number) => send(i, slot, 1);
+  sys.crank = async (items: { key: string }[], slot: number, most: number) => { sys.turn.clear(); const n = await crank(items, slot, most); for (const i of items) { const sent = sys.cranks.sentAt(i.key) !== null; if (!sent) left++; if (sent !== sys.turn.has(i.key)) wrong.push(i.key); } return n; };
+  await w.run(k, 30_000); assert.ok(left > 0); assert.deepEqual(wrong, []);
+});
 test("A_WAIT the same 60 markets, and no buffer would pay: ours has its turn soon, and every one of the others too", T, async (c) => {
   const { w, k, f, l, m } = await jumps(60), t0 = w.ms, was = m.map((x) => w.M(x.market).markPrice), moved = new Set<number>(); let ours = 0; w.post(f, (U * 97n) / 100n); void w.tell(f.key);
   const look = () => { m.forEach((x, i) => { if (w.M(x.market).markPrice !== was[i]) moved.add(i); }); if (!ours && w.M(l.market).markPrice < U) ours = w.ms - t0; w.later.push({ ms: w.ms + 1_000, f: look }); }; look(); await w.run(k, 200_000, () => ours > 0 && moved.size === 60);

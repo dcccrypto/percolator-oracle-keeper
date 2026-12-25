@@ -1,6 +1,6 @@
 /**
- * rewrite/floors.ts — positions of wallets that trade with the Core directly, not through a seat. No pool stands behind them and the launch keeper takes nobody over, so they were closed only once they were broke, and
- * the market's loss buffer paid the last step (percolator#457).
+ * rewrite/floors.ts — positions that no pool takes: of wallets that trade with the Core directly, and of seats whose pool has no money for them. The launch keeper takes nobody over, so they were closed only once they
+ * were broke, and the market's loss buffer paid the last step (percolator#457).
  *
  * From percolator-lean rw/core-457 on, Op 13 also closes a position that is UNDER THE FLOOR: free money, its lock and its own unpaid gain are less than three fifths of its maintenance margin, at a young price. Anybody
  * may send it, it costs only the fee, what is left goes back to the owner. The refresh (Op 10) travels in the same transaction, always: without it Op 13 could close somebody whose gain in another market is not booked
