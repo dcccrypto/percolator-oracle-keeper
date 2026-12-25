@@ -58,7 +58,7 @@ One round: read (one request) -> decide -> hand over, without waiting. What it d
 
 **Not seen** after 3 usual landing times (10 to 40 slots, sooner for whoever has little time left): planned again. On a user's market only after the chain was asked, because there its dollars count until the chain's word is final. The chain is still asked about what was given up: if it landed, landing takes longer than we thought.
 
-**No answer.** A transaction without an answer after 3 s counts as sent. A refusal that comes later is still heard. When it never comes, the transaction is not seen and others have landed meanwhile, those in it travel with half as many. A blockhash that is still good is used while a new one is asked for. Cranks and other work beside the rounds have four lanes: one request that hangs holds up only what it carries.
+**No answer.** A transaction without an answer after 3 s counts as sent. A refusal that comes later is still heard. When it never comes, the transaction is not seen and others have landed meanwhile, those in it travel with half as many. A blockhash that is still good is used when a new one takes more than 1.5 s. Cranks and other work beside the rounds have four lanes: one request that hangs holds up only what it carries.
 
 **Lists.** Some nodes leave accounts out of a list of portfolios without saying so. Nobody with a place in a market is forgotten because a list does not name him, only when his own read says that he is gone. When the book has fewer units of a market than the market itself, somebody is missing whom the keeper does not know: the list is asked for again after 8 and then every 10 s (markets of users only: 8, 16, 32, then every 60 s), and after three such lists the health file names the market.
 

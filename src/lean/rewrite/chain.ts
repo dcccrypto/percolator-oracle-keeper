@@ -90,7 +90,7 @@ export class Chain {
   /** `n` requests that were or will be made are for markets of users */
   theirs(n: number): void { this.own.take(-n); }
   see(slot: unknown): void { if (typeof slot === "number" && slot > this.slot && !this.absurd(slot)) { this.slot = slot; this.slotMs = this.o.now(); } }
-  private slotMs = 0; private leaps = 0;
+  private slotMs = 0; private leaps = 0; private askedMs = 0;
   /** a bank that the chain cannot have reached since the last answer: believed only when three answers in a row say so. One faulty answer would make every true one look old */
   private absurd(slot: number): boolean { if (!this.slot || slot <= this.slot + LEAP + (this.o.now() - this.slotMs) / 150) { this.leaps = 0; return false; } return ++this.leaps < 3; }
 
@@ -110,9 +110,11 @@ export class Chain {
 
   /** a blockhash lives about 60 s: one serves for 20 s. Two transactions never have the same bytes, because each asks for another compute limit */
   async blockhash(): Promise<{ blockhash: string; lastValid: number }> {
-    if (this.bh && this.o.now() - this.bh.atMs <= HASH_MS) return this.bh; const old = this.bh, one = () => this.call("getLatestBlockhash", (c) => c.getLatestBlockhash("confirmed"));
-    this.asking ??= this.again(one).then((r) => (this.bh = { blockhash: r.blockhash, lastValid: r.lastValidBlockHeight, atMs: this.o.now() })).finally(() => { this.asking = null; }); // many at once share one question
-    if (old && this.o.now() - old.atMs <= HASH_OLD_MS) { this.asking.catch(() => undefined); return old; } return this.asking; // (one that is still good is used at once: nobody waits for the new one)
+    if (this.bh && this.o.now() - this.bh.atMs <= HASH_MS) return this.bh; const old = this.bh, good = !!old && this.o.now() - old.atMs <= HASH_OLD_MS, one = () => this.call("getLatestBlockhash", (c) => c.getLatestBlockhash("confirmed"));
+    if (!this.asking) { this.askedMs = this.o.now(); this.asking = (good ? one() : this.again(one)).then((r) => (this.bh = { blockhash: r.blockhash, lastValid: r.lastValidBlockHeight, atMs: this.o.now() })).finally(() => { this.asking = null; }); } // many at once share one question
+    if (!good) return this.asking; // the old one is still good: the new one is waited for as long as an answer usually takes, and no longer
+    const asked = this.asking, left = AGAIN_MS - (this.o.now() - this.askedMs); asked.catch(() => undefined); if (left <= 0) return old!; let h!: ReturnType<typeof setTimeout>;
+    return Promise.race([asked.catch(() => (this.bh === old ? old! : asked)), new Promise<NonNullable<typeof old>>((r) => { h = setTimeout(() => r(old!), left); })]).finally(() => clearTimeout(h));
   }
   dropBlockhash(): void { this.bh = null; }
   /** `rush`: one of our own urgent ones. (The fee stands last, so that the number of an instruction says the same with and without it) */

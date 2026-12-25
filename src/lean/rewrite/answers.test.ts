@@ -16,11 +16,11 @@ const real = (ms: number) => new Promise((r) => setTimeout(r, ms));
 test("HASH one getLatestBlockhash without an answer, while the last blockhash is 21 s old and good for 45: a takeover goes out within 3 s", async () => {
   let hang = false, sent = 0; const s = flights({ getLatestBlockhash: () => (hang ? new Promise(() => {}) : { blockhash: key(), lastValidBlockHeight: 1 }), sendRawTransaction: () => { sent++; return "sig"; } });
   await s.f.send(parcel([member(key())])); assert.equal(sent, 1); hang = true; s.b.ms += 21_000; const t0 = performance.now(), out: number[] = []; const all = [1, 2, 3].map(async () => { await s.f.send(parcel([member(key())])); out.push(Math.round(performance.now() - t0)); });
-  await real(200); assert.equal(sent, 4, "at once, with the old one"); await Promise.all(all); assert.ok(out.every((x) => x < 200), `${out}`);
+  await real(1_700); assert.equal(sent, 4, "after 1.5 s with the old one"); await Promise.all(all); s.b.ms += 1_600; const t1 = performance.now(); await s.f.send(parcel([member(key())])); assert.ok(performance.now() - t1 < 200, "and then at once, while the question is still open");
 });
 test("HASH2 the second and third time it hangs", async () => {
   let hang = false; const s = flights({ getLatestBlockhash: () => (hang ? new Promise(() => {}) : { blockhash: key(), lastValidBlockHeight: 1 }), sendRawTransaction: () => "sig" }); await s.f.send(parcel([member(key())])); hang = true; s.b.ms += 21_000; const out: number[] = [];
-  for (let i = 0; i < 2; i++) { const t = performance.now(); await s.f.send(parcel([member(key())])); out.push(Math.round(performance.now() - t)); } assert.ok(out.every((x) => x < 3_500));
+  for (let i = 0; i < 2; i++) { const t = performance.now(); await s.f.send(parcel([member(key())])); out.push(Math.round(performance.now() - t)); } assert.ok(out.every((x) => x < 1_800), `${out}`);
 });
 /** 16 together, one is refused every time; the refusal comes `late` ms after we stopped waiting (null = never). Something else of ours lands in every round */
 const mute = async (late: number | null, lands = true) => {

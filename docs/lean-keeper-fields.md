@@ -29,7 +29,7 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | `Chain.limit`, `Chain.answers`, `Chain.refusals` | the node, and whoever shares its limit | how many requests a round may ask, so how many takeovers share a transaction | never less than 5 a round; gone after 60 s without a refusal; not less than what the node did answer |
 | `Chain.roundMs`, `Chain.left_`, `Chain.count` | our own requests | the same: requests since the last round, left in this one, asked in the last ones | the same |
 | `Chain.slack` | the node | how long an answer is waited for, 1 to 3 times 8 s | one quick answer brings it back |
-| `Chain.bh`, `Chain.asking` | the node | the blockhash, for 20 s; up to 45 s it serves while a new one is asked for; one question at a time | |
+| `Chain.bh`, `Chain.asking`, `Chain.askedMs` | the node | the blockhash, for 20 s; up to 45 s it serves when the new one takes more than 1.5 s; one question at a time | |
 | `Chain.slotMs`, `Chain.leaps` | the node | an answer from a bank more than 1,000 slots ahead of the clock is not used | the third in a row is believed |
 | `Chain.pace`, `Chain.tightMs` | the node | transactions of the next round: what the node itself has in store, for 10 minutes after a 429 | never less than one a round |
 | `Chain.own`, `Bucket.tokens`, `Bucket.atMs` | our own requests, for ours only | shared transactions in a round (2 to 10), what is not urgent, the pace | urgent work never waits for it |
