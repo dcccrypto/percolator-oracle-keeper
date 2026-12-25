@@ -234,10 +234,10 @@
  {
   "name": "Q05_refused_launch_shields",
   "file": "launch.ts",
-  "old": "this.registry.launches.get(l.market)?.state !== \"wait\"",
-  "new": "!this.registry.launches.has(l.market)",
+  "old": "ours?.state !== \"wait\"",
+  "new": "!ours",
   "cases": "launch:L_SHIELD",
-  "line": 332
+  "line": 262
  },
  {
   "name": "Q06_unsure_feed_is_sent",
