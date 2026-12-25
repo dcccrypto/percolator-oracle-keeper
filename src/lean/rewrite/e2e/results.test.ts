@@ -82,7 +82,7 @@ test("R_FEE_NO_ANSWER the node does not say what became of transactions that lan
 });
 
 test("R_FEE22_WELL op 22 for him got lost, and then the price made him well again: that it was lost still counts", T, async () => {
-  const s = await stage([500n], 9_000n), { w, k, l, all: [him] } = s, its = k as any, key = him.pfl.toBase58(), at = w.slot; assert.equal(k.chain.fees.lost, 0); its.asked.set(key, { slot: at, n: 1, part: 0, sig: "nobody knows it" }); await w.run(k, 3_000, () => !its.asked.has(key)); assert.ok(!its.asked.has(key)); assert.equal(k.chain.unsure.size, 1); await k.round(); assert.ok(w.slot - at < 10); assert.equal(k.chain.fees.lost, 0, "too early to ask"); await w.run(k, 20_000, () => k.chain.fees.lost > 0); assert.equal(k.chain.fees.lost, 1); assert.equal(k.chain.fees.tip([l.market.toBase58()]), 4 * k.chain.fees.first); assert.equal(k.chain.unsure.size, 0);
+  const s = await stage([500n], 9_000n), { w, k, l, all: [him] } = s, its = k as any, key = him.pfl.toBase58(), at = w.slot; assert.equal(k.chain.fees.lost, 0); its.asked.set(key, { slot: at - 2, n: 1, part: 0, sig: "nobody knows it" }); await w.run(k, 3_000, () => !its.asked.has(key)); assert.ok(!its.asked.has(key)); assert.equal(k.chain.unsure.size, 1); await k.round(); assert.ok(w.slot - at < 6, `${w.slot - at}`); assert.equal(k.chain.fees.lost, 0, "too early to ask"); await w.run(k, 20_000, () => k.chain.fees.lost > 0); assert.equal(k.chain.fees.lost, 1); assert.equal(k.chain.fees.tip([l.market.toBase58()]), 4 * k.chain.fees.first); assert.equal(k.chain.unsure.size, 0);
 });
 
 test("R_FEE22 the same for op 22: those below their line are closed at a higher offer before they are broke", T, async (c) => {
