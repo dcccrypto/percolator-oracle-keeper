@@ -74,6 +74,7 @@ There every market counts the same. Its order of closings uses nothing of this b
 | `LaunchKeeper.markets`, `LaunchKeeper.slots`, `LaunchKeeper.gone`, `LaunchKeeper.served`, `LaunchKeeper.over` | the chain, launches | the newest answer about each market; one that does not show for 2 minutes is dropped. `over`: the markets above `LEAN_MAX_MARKETS`, the least important ones, an alarm | |
 | `LaunchKeeper.late`, `LaunchKeeper.none`, `LaunchKeeper.told` | the node; whoever posts a price | the block of an answer that does not know an account, until the end of the round; answers that came after their round, used in the next; prices told in the last 50 ms, whose cranks go out together | |
 | `LaunchKeeper.hot`, `LaunchKeeper.fresh` | who has to be closed; launches | the pace | the budget |
+| `LaunchKeeper.ice` | the chain: a side whose units are worth no contract | since when a market refuses every order; an alarm after 30 s | gone when Op 13 has cleared them |
 | `LaunchKeeper.closedDex` | nobody: it is fixed when the dex is made | a warning in the log and health when the dex is open | |
 | `LaunchKeeper.lamports` | everybody who causes work | below `LEAN_PAYER_CRIT_SOL` only prices of markets with positions, and closings | |
 | `LaunchKeeper.unix`, `LaunchKeeper.clockMs` | the chain | the time of the last block, for the age of prices | |
