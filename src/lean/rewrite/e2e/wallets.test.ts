@@ -51,7 +51,7 @@ for (const [name, ours] of [["THEIRS", false], ["OURS", true]] as const) test(`W
   const state = () => check(readPortfolio(t.pfl, w.get(t.pfl)!.data), new Map([a.market, key].map((m) => [m.toBase58(), w.M(m)])), BigInt(w.slot)).state; // (just so much that his lock there covers it once that market has ended: then he is not broke any more, and Op 12 is refused)
   if (ours) {
     w.fault = (m, x) => { if (m === "sendTransaction" && Transaction.from(x[0]).instructions.some((i) => i.programId.equals(P) && (i.data[0] === 12 || i.data[0] === 13))) throw new Error("fetch failed"); return undefined; };
-    to(g, 50n); await w.run(k, 400_000, () => w.M(key).markPrice <= (U * 51n) / 100n); g.live = false; w.pass(4_600 * 400); w.fault = () => undefined; for (let at = 0; at < 600_000; at += 10_000) w.later.push({ ms: w.ms + at, f: () => { w.post(f, f.price); void w.tell(f.key); } });
+    to(g, 50n); await w.run(k, 400_000, () => w.M(key).markPrice <= (U * 51n) / 100n); g.live = false; w.pass(9_200 * 400) /* (twice the life of a price) */; w.fault = () => undefined; for (let at = 0; at < 600_000; at += 10_000) w.later.push({ ms: w.ms + at, f: () => { w.post(f, f.price); void w.tell(f.key); } });
   } else { for (let i = 0; i < 60 && state() !== "broke"; i++) { w.pass(800); p -= p / 130n; say(); } w.pass(60_000); } // (in one go, so nobody closes him there while its price is young)
   const broke = state(); to(f, 70n); await w.run(k, ours ? 90_000 : 400_000, () => !open(w, t, a)); const paid = usd(had - w.M(a.market).buffer);
   c.diagnostic(`he is ${broke}; the buffer paid $${paid}; op 14 ${ops(w, "percolator:14")}, op 13 ${ops(w, "percolator:13")}, op 12 ${ops(w, "percolator:12")}; the second market is ${w.M(key).statusName}`);

@@ -16,7 +16,7 @@
 import type { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { Batcher, type Item } from "./batch.js";
 import { Book, type Row } from "./book.js";
-import { Bucket, MarketBudgets } from "./budget.js";
+import { Bucket, MarketBudgets, RESERVE } from "./budget.js";
 import { CLOCK, Chain, clockUnix, within, type Acct } from "./chain.js";
 import type { RewriteConfig } from "./config.js";
 import { Controllers } from "./controller.js";
@@ -38,7 +38,7 @@ export interface LaunchOptions { cfg: RewriteConfig; conn: Connection; /** tells
 /** as many Op 12 with one market each as a transaction has room for (1,206 of 1,232 bytes, 65,000 units) */
 export const CLOSINGS = 24;
 const PACE: [number, number, number] = [1_000, 3_000, 5_000], /** a closing is sent again when no effect shows after so many slots */ AGAIN_SLOTS = 10, /** transactions with closings in one round at most */ MOST = 40;
-const /** the other parts of a read are waited for this long once the first is there */ LATE_MS = 1_500, WAKE_MS = 600, /** prices that are told within this time share their transactions */ GATHER_MS = 50, /** what follows prices faster than the normal rounds, and markets without positions, only use the budget down to this share: the rest is for closings */ SPARE = 0.75, GONE_MS = 120_000, FOREIGN = 60, /** new positions are looked for after this time whatever the budget says */ OVERDUE_MS = 40_000, REFRESH_MS = 60_000, TIDY = 24, DOLLAR = 1_000_000n;
+const /** the other parts of a read are waited for this long once the first is there */ LATE_MS = 1_500, WAKE_MS = 600, /** prices that are told within this time share their transactions */ GATHER_MS = 50, /** what follows prices faster than the normal rounds, and markets without positions, only use the budget down to this share: the rest is for closings */ SPARE = RESERVE.small, GONE_MS = 120_000, FOREIGN = 60, /** new positions are looked for after this time whatever the budget says */ OVERDUE_MS = 40_000, REFRESH_MS = 60_000, TIDY = 24, DOLLAR = 1_000_000n;
 /** op 22 may still land: he is not named in an Op 12 meanwhile */ const UNDER_SLOTS = 4, /** the feed's price that op 22 closes at must be younger than 60 slots when it lands */ SOURCE_SLOTS = 50n, /** the program does not know the instruction */ NO_OP = 123, /** true for every seat of the pool: the price of the market or of its feed is too old, and all that FeedRelay says about its cfg and its source */ POOLWIDE = (code: number) => code === 106 || code === 1052 || (code >= 300 && code <= 305) || (code >= 960 && code <= 983), /** a new launch keeps the loop fast for so long */ FRESH_MS = 20_000, /** for one transaction with its priority fee, and the rent that the key itself has to keep */ FEE_LAMPORTS = 900_000, /** a round starts no more closings after this time */ SEND_MS = 4_000, MUTE_MS = 30_000, /** `part` of a seat that was refused (or lost) when it was the only one in its transaction */ ALONE = 3;
 interface Trouble { c: Check; stake: bigint }
 interface Under { id: string; name: string; pool: UnderPool; /** see `asked` */ part: number; list: (Trouble & { seat: SeatOf; /** the price that the program judges him by */ at: bigint })[] }

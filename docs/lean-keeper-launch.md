@@ -10,6 +10,7 @@ In a pool every position sits in a seat of its own with one market, and a side i
 | below the line of his pool: on a market of a user a quarter of the way from the maintenance to the opening margin (12.5 % with 10 and 20), else the maintenance margin | op 22 `CloseUnder` of the RiskController: closed whole against the pool at the worse of (mark less the liquidation fee) and the feed's price. On a market of a user the pool takes contracts over if its money carries them | 7 seats |
 | broke | Core Op 12: closed, the buffer pays what is missing | 24 |
 | wins from a pool on a market of a user that lost more than a fifth of what it has left, or whose own position is worth more than half of its money | op 21 marks the seat, op 16 fills it at the first price of our pushers at least 15 slots later. The gain is his | 8 and 3 seats |
+| a side of a pool on a market of a user is worth more than half of the pool's money (possible from two and a half times the price at which it was opened) | op 23 closes the largest long seat against the largest short one, down to that half, without the pool and without a fee. A pool with as many longs as shorts loses nothing while the price runs, but when one side leaves then, it takes its place. `S_TWO`: to eight times the price a side is worth 50.8 % at most | 3 pairs in a round for each pool |
 | a wallet without a seat, or a seat that its pool could not take, under the floor: free money, its lock and its own unpaid gain are less than three fifths of its maintenance margin | refresh and Core Op 13, always together: closed at the mark, without a fee, what is left is his. Only the next Core does it (percolator-lean `rw/core-457`, percolator#457); today's refuses (118), nothing happens, and he is closed once he is broke | up to 8 |
 
 Anybody may send all of them. Op 22 leaves a seat alone that has enough margin, so a gift can not spoil it for the others. A pool whose program does not know op 22 (it answers 123) is asked again after 10 minutes and served with Op 12 meanwhile.
@@ -28,7 +29,7 @@ Pause: 1 s while somebody has to be closed or a mark is on its way, 3 s with pos
 | | |
 |---|---|
 | one of 24 is refused by the node's simulation | he leaves the transaction, the others are sent again at once |
-| somebody heals one of the 24 between simulation and landing, so all fail | sent again after 10 slots in twelves, then sixes, threes, one by one. Each time costs him what the trader owes |
+| somebody heals one of the 24 between simulation and landing, so all fail | what was sent and shows no effect goes again after 10 slots (before that it may still land), in twelves, then sixes, threes, one by one. Each time costs him what the trader owes |
 | op 22 is refused, or fails on chain, because of one seat | the same seats go in threes, then one by one, each time in the next round. He who is refused alone is asked for in the next round twice more, then after 20, 40 and 80 slots (10 once the price has moved 0.1 % against him), so that one whom the program always refuses does not use up a small budget (`A_AGAIN`) |
 | op 22 shows no effect after 10 slots | the node is asked what became of it: lost, or no answer = sent again now, in smaller company after three losses while others landed or after six; landed = the program left him alone, and he waits longer each time, up to 80 slots, but only 10 again once the price has moved 0.1 % against him |
 | somebody is below the line at the mark, but not at the feed's price | the program would leave him alone: nothing is sent until the feed says so too |
@@ -105,5 +106,5 @@ More than that at once is served by size. 20 full markets of $10 seats (20,000 s
 Closes that a trader asked for on chain (op 15, then 16) are filled by the pool's seat keeper, another process, or by the trader's browser.
 Winners are only closed on markets whose price our pushers make, not on a market of a user with a Pyth price.
 
-The program files of the tests are the certified ones of percolator-lean fb73cd3db (`rw/pool-orders`, #85); their hashes are in `src/lean/rewrite/e2e/programs/SHA256SUMS`.
+The program files of the tests are the certified ones of percolator-lean 242dbdd5f (`rw/pool-orders`, #85); their hashes are in `src/lean/rewrite/e2e/programs/SHA256SUMS`.
 A trader who is broke in one market and has an unpaid gain in another is closed like anybody else: seats have one market. `LEAN_KEEPER=full` books the losses that pay such a gain first.
