@@ -135,7 +135,7 @@ export const legKey = (l: PoolLeg) => `${l.dex}:${l.pool}:${l.baseMint}/${l.quot
 interface Sample { tMs: number; price: number }
 
 /** the RPC call that carried this account failed, or the round had no room for it: nothing is known about it this round, unlike an account that is not there */
-class Unread extends Error { constructor() { super("pool not read this round (RPC)"); } }
+export class Unread extends Error { constructor() { super("pool not read this round (RPC)"); } }
 
 export class PoolReader {
   private samples = new Map<string, Sample[]>();

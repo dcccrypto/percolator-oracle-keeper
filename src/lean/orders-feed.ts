@@ -7,7 +7,8 @@
  * again until it has; other markets are read now and then. There is no average: the fill is at the worse of this price and the market's mark, and the mark is the average.
  */
 import type { LoadedPolicy, PoolLeg } from "./pushfeed/policy.ts";
-import { legKey, MAX_KEYS_PER_READ, type PoolReader } from "./pushfeed/sources/pool.ts";
+import { legKey, MAX_KEYS_PER_READ, Unread, type PoolReader } from "./pushfeed/sources/pool.ts";
+import { LIQUIDITY_FLOOR_USD } from "./pushfeed/sources/index.ts";
 
 export interface FeedMarket { /** the pool's RiskCfg */ id: string; /** what the feed's policy says */ policy: LoadedPolicy["policy"]; /** the most open interest a side that the feed allows, 1e-6 USD */ capUsd: bigint }
 export interface Tick { m: string; at: number; px: string; capUsd: string }
@@ -35,21 +36,25 @@ export function capShare(set: string | undefined, genesis: string): number {
   const most = genesis === MAINNET ? CAP_MAINNET : CAP_OF_DEPTH, v = set === undefined || set.trim() === "" ? most : Number(set);
   if (!(v > 0 && v <= most)) throw new Error(`OF_CAP_SHARE: above 0 and at most ${most} on this chain, not ${set}`); return v;
 }
-/** the least of the last day, by hours. `OrdersFeed.depths` keeps it over a restart: else money that is in a pool for an hour would make room after the next one */
-export class Lowest { constructor(private h: { t: number; v: number }[] = []) {} get hours() { return this.h; } add(v: number, now: number): number { const t = Math.floor(now / 3_600_000), x = this.h[this.h.length - 1]; if (x?.t === t) x.v = Math.min(x.v, v); else this.h.push({ t, v }); while (this.h[0]!.t <= t - DAY_MS / 3_600_000) this.h.shift(); return Math.min(...this.h.map((y) => y.v)); } }
+/** the least of the last day counts what was so for this long: who takes his money out of a pool for one slot makes no room smaller for a day */
+export const STAY_MS = 60_000;
+/** The least of the last day, by hours, and never more than what is there now: money that goes counts at once. `OrdersFeed.depths` keeps it over a restart: else money that is in a pool for an hour would make room after the next one */
+export class Lowest { private near: { t: number; v: number }[] = []; constructor(private h: { t: number; v: number }[] = []) {} get hours() { return this.h; } /** `whole`: every pool of the token was read; else `v` says nothing about the day */ add(v: number, now: number, whole = true): number { if (!whole) return Math.min(v, ...this.h.map((y) => y.v)); this.near = [...this.near.filter((y) => now - y.t < STAY_MS), { t: now, v }]; const stays = Math.max(...this.near.map((y) => y.v)), t = Math.floor(now / 3_600_000), x = this.h[this.h.length - 1]; if (x?.t === t) x.v = Math.min(x.v, stays); else this.h.push({ t, v: stays }); while (this.h[0]!.t <= t - DAY_MS / 3_600_000) this.h.shift(); return Math.min(v, ...this.h.map((y) => y.v)); } }
 
 const legsOf = (m: FeedMarket): (PoolLeg & { quote?: PoolLeg })[] => m.policy.sources.filter((s) => s.kind === "pool") as never;
 
-/** price in 1e-6 USD a unit and the dollars in the pools; undefined = no pool could be read in this round. More pools: weighted by the money in them, so
- *  a small pool that somebody pushes moves little. */
+/** price in 1e-6 USD a unit and the dollars in the pools; undefined = no pool could be read in this round, or they do not agree. More pools: weighted by the money in them, so
+ *  a small pool that somebody pushes moves little. The same limits as for the mark (pushfeed/value.ts, sources/index.ts): a pool with less than `LIQUIDITY_FLOOR_USD` does not count, and when
+ *  two are further apart than `maxSpreadBps` nobody knows which one is right: no price. */
 export function priceOf(m: FeedMarket, r: Pick<PoolReader, "spot" | "quoteReserve">, ok: (l: PoolLeg) => boolean): { px: bigint; depthUsd: number } | undefined {
-  let sum = 0, weight = 0;
+  let sum = 0, weight = 0; const seen: number[] = [];
   for (const l of legsOf(m)) {
     if (!ok(l) || (l.quote && !ok(l.quote))) continue;
     const p = r.spot(l), q = l.quote ? r.spot(l.quote) : { price: 1 }, side = r.quoteReserve(l); if (!p || !q || !side) continue;
-    const usd = side * q.price; sum += p.price * q.price * usd; weight += usd;
+    const usd = side * q.price; if (m.policy.token && !(usd >= LIQUIDITY_FLOOR_USD)) continue; seen.push(p.price * q.price); sum += p.price * q.price * usd; weight += usd;
   }
   if (!(weight > 0)) return undefined;
+  seen.sort((x, y) => x - y); const n = seen.length, mid = (seen[(n - 1) >> 1]! + seen[n >> 1]!) / 2; if ((seen[n - 1]! - seen[0]!) * 10_000 > m.policy.maxSpreadBps * mid) return undefined;
   const px = Math.round((sum / weight) * 10 ** -m.policy.unitExp); // unitExp -6: one token, in 1e-6 USD
   return px > 0 && Number.isSafeInteger(px) ? { px: BigInt(px), depthUsd: 2 * weight } : undefined;
 }
@@ -111,7 +116,7 @@ export class OrdersFeed {
         if (w && first.has(m.id)) this.lag = Math.min(600, Math.max(0, this.lag + (at > w.a ? -10 : 20))); // two of three first reads have the slot
         const p = priceOf(m, lane.reader, (l) => res.get(legKey(l)) === null); if (!p) continue;
         if ((this.last.get(m.id)?.at ?? 0) >= at) continue; // nothing newer than what was said already
-        let low = this.depth.get(m.id); if (!low) this.depth.set(m.id, (low = new Lowest())); const room = BigInt(Math.floor(low.add(p.depthUsd, end) * (this.o.capShare ?? CAP_OF_DEPTH) * 1e6)), x = { m: m.id, at, px: `${p.px}`, capUsd: `${room < m.capUsd ? room : m.capUsd}` };
+        let low = this.depth.get(m.id); if (!low) this.depth.set(m.id, (low = new Lowest())); const room = BigInt(Math.floor(low.add(p.depthUsd, end, !legsOf(m).some((l) => [l, l.quote].some((y) => y && res.get(legKey(y)) instanceof Unread))) * (this.o.capShare ?? CAP_OF_DEPTH) * 1e6)), x = { m: m.id, at, px: `${p.px}`, capUsd: `${room < m.capUsd ? room : m.capUsd}` };
         this.last.set(m.id, x); if (w && at > w.b) this.want.delete(m.id); else if (w && at > w.a) w.a = at; this.o.send(x);
       }
     } catch (e) { if (/429|too many/i.test(String((e as Error)?.message))) this.o.reads.refused(); this.fail(String((e as Error)?.message ?? e).slice(0, 160)); } finally { this.free.push(lane); }

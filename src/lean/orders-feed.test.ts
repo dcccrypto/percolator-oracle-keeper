@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { CAP_MAINNET, CAP_OF_DEPTH, capShare, COLD_MS, DAY_MS, EARLY_MS, HOT_MS, LATE_MS, Lowest, MAINNET, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
 import { loadPolicy, type PoolLeg } from "./pushfeed/policy.ts";
-import { legKey } from "./pushfeed/sources/pool.ts";
+import { legKey, Unread } from "./pushfeed/sources/pool.ts";
 import { expandUserPolicy, SOL_USD_LEG, type FeedEvent } from "./pushfeed/user-policy.ts";
 
 const P = ["5wNu5QhdpRGrL37ffcd6TMMqZugQgxwafgz477rShtHy", "4AnR1SU1eF2YMadkdkXoQqdf5Hc368nforDGbCiDTVw7", "E616WShkSjxnyToCExYLhNWxyYraFqs1RTQz1gZ9ZDUk"];
@@ -10,13 +10,13 @@ const market = (id: string, u: -6 | -9 = -9, pools: FeedEvent["p"] = [["ps", P[0
   policy: loadPolicy(expandUserPolicy({ pf: 1, op: "feed", f: "ExioxVbgsfCQcE1tFwboTd2eN2Ewysq279QnZnTPGkkd", m: "Ce2gx9KGXJ6C9Mp5b5x1sn9Mg87JwEbrQby4Zqo3pump", s: "NEET", d: 6, u, p: pools, t: "thin", g: [] }), "t").policy });
 /** prices and quote reserves by pool */
 class Fake {
-  legs: string[][] = []; fail = new Set<string>(); wait?: Promise<void>;
+  legs: string[][] = []; fail = new Set<string>(); /** the node did not answer for these */ unread = new Set<string>(); wait?: Promise<void>;
   constructor(public px: Record<string, number>, public side: Record<string, number>) {}
   spot(l: PoolLeg) { const price = this.px[l.pool]; return price === undefined ? undefined : { price, tMs: 0 }; }
   quoteReserve(l: PoolLeg) { return this.side[l.pool]; }
-  async sample(ls: PoolLeg[]) { this.legs.push(ls.map((l) => l.pool)); await this.wait; return new Map(ls.map((l) => [legKey(l), this.fail.has(l.pool) ? new Error("x") : null])); }
+  async sample(ls: PoolLeg[]) { this.legs.push(ls.map((l) => l.pool)); await this.wait; return new Map(ls.map((l) => [legKey(l), this.unread.has(l.pool) ? new Unread() : this.fail.has(l.pool) ? new Error("x") : null])); }
 }
-const sol = SOL_USD_LEG.pool, base = () => new Fake({ [sol]: 200, [P[0]]: 0.00001, [P[1]]: 0.0021 }, { [P[0]]: 100, [P[1]]: 5_000 });
+const sol = SOL_USD_LEG.pool, base = () => new Fake({ [sol]: 200, [P[0]]: 0.00001, [P[1]]: 0.00202 }, { [P[0]]: 100, [P[1]]: 5_000 });
 /** a slot begins every 250 ms and we hear it at once; the node answers with the state of `behind` slots ago */
 const start = (r: Fake, ms: FeedMarket[], lanes = 2, rate = 1e6, share?: number) => {
   let t = 1_000_000; const slots = new Slots(), out: Tick[] = [], S = () => Math.floor(t / 250), node = { behind: 1 }, hear = () => slots.hear(S(), S() * 250); hear();
@@ -25,16 +25,28 @@ const start = (r: Fake, ms: FeedMarket[], lanes = 2, rate = 1e6, share?: number)
 };
 
 test("price: the money in the pools weighs them, in the feed's unit", () => {
-  // 100 SOL at $200 = $20,000 at 0.002; $5,000 at 0.0021
-  const p = priceOf(market("a"), base() as never, () => true)!; assert.equal(p.px, BigInt(Math.round(((0.002 * 20_000 + 0.0021 * 5_000) / 25_000) * 1e9))); assert.equal(Math.round(p.depthUsd), 50_000);
-  assert.equal(priceOf(market("a"), base() as never, (l) => l.pool !== P[0])!.px, 2_100_000n);
-  assert.equal(priceOf(market("a"), base() as never, (l) => l.pool !== sol)!.px, 2_100_000n, "no SOL price: only the USDC pool counts");
+  // 100 SOL at $200 = $20,000 at 0.002; $5,000 at 0.00202
+  const p = priceOf(market("a"), base() as never, () => true)!; assert.equal(p.px, BigInt(Math.round(((0.002 * 20_000 + 0.00202 * 5_000) / 25_000) * 1e9))); assert.equal(Math.round(p.depthUsd), 50_000);
+  assert.equal(priceOf(market("a"), base() as never, (l) => l.pool !== P[0])!.px, 2_020_000n);
+  assert.equal(priceOf(market("a"), base() as never, (l) => l.pool !== sol)!.px, 2_020_000n, "no SOL price: only the USDC pool counts");
   assert.equal(priceOf(market("a"), base() as never, () => false), undefined);
 });
 test("the limit: a tenth of the least depth, never over the feed's", async () => {
   const r = base(), s = start(r, [market("a")]); await s.f.round(); assert.equal(s.out[0]!.capUsd, "5000000000");
   r.side[P[0]] = 100_000; s.tick(COLD_MS); await s.f.round(); assert.equal(s.out[1]!.capUsd, "5000000000", "more money in the pool for a moment");
   r.side[P[0]] = 25; s.tick(COLD_MS); await s.f.round(); assert.equal(s.out[2]!.capUsd, "2000000000"); r.side[P[0]] = 1_000_000; s.tick(DAY_MS + 3_600_000); await s.f.round(); assert.equal(s.out[3]!.capUsd, "10000000000", "a day later, up to the feed's own");
+});
+test("pools that do not agree give no price, and one with hardly any money does not count (aw2-prices-1225-06)", () => {
+  const r = base(), at = (px: number) => { r.px[P[1]] = px; return priceOf(market("a"), r as never, () => true); }; assert.ok(at(0.00204), "2 % of the middle"); assert.equal(at(0.00205), undefined); assert.equal(at(0.0014), undefined, "30 % under the other one"); assert.ok(at(0.00197)); assert.equal(at(0.00195), undefined);
+  r.side[P[1]] = 4_999; const p = at(0.0014)!; assert.equal(p.px, 2_000_000n); assert.equal(Math.round(p.depthUsd), 40_000); r.side[P[0]] = 24; assert.equal(at(0.0014), undefined, "none with enough money");
+});
+test("the limit after a read that failed, and after money that was away for one slot (aw2-prices-1225-07)", async () => {
+  const cap = (s: ReturnType<typeof start>) => Number(s.out.at(-1)!.capUsd) / 1e6, r = base(), s = start(r, [market("a")]), next = async () => { s.tick(COLD_MS); await s.f.round(); return cap(s); }; await s.f.round(); assert.equal(cap(s), 5_000);
+  r.unread.add(P[0]); assert.equal(await next(), 1_000, "what was read, for now"); r.unread.clear(); assert.equal(await next(), 5_000); r.unread.add(sol); await next(); r.unread.clear(); assert.equal(await next(), 5_000, "nor the price of SOL");
+  r.side[P[0]] = 30; assert.equal(await next(), 2_200, "money that goes counts at once"); r.side[P[0]] = 100; assert.equal(await next(), 5_000, "back after a moment");
+  r.side[P[0]] = 30; for (let i = 0; i < 14; i++) await next(); r.side[P[0]] = 1_000; assert.equal(await next(), 2_200, "away for a minute: that counts for a day"); 
+  // a pool that is gone is not a read that failed
+  r.side[P[0]] = 100; const q = base(), z = start(q, [market("a")]); await z.f.round(); q.fail.add(P[0]); for (let i = 0; i < 14; i++) { z.tick(COLD_MS); await z.f.round(); } q.fail.clear(); z.tick(COLD_MS); await z.f.round(); assert.equal(cap(z), 1_000);
 });
 test("which slot runs: the earliest news counts, late and jumpy news does not", () => {
   const x = new Slots(); assert.equal(x.start(5, 1), undefined);
