@@ -28,6 +28,7 @@ Not modelled: priority fees and full blocks, forks, a node that shows old state,
 - *ideal*: everybody is served in the next slot. What a trader keeps then is what his loss is measured against.
 - *best plan*: the best of 32 plans that keep to the budget, know every price in advance and read for free.
 - *possible*: the best plan with **half** of the requests, the other half being for reading. The verdict asks for this.
+- They know what was paid in during the run and when, but not what else a trader did (traded, closed, or was taken over by a stranger).
 - All of them obey the keeper's rule for users' markets: never buy at a mark that is further from the feed than the fee pays. What traders and buffers lose while that rule forbids a takeover is nobody's fault here, and nobody "waits" then. The $1,000 that we hold at most on a user's market is lifted for the size table (`LEAN_USER_CAP_USD`), or nearly all of its users' traders would be lost by setting.
 - *floor*: what no plan can avoid (a proof by counting). Between floor and best plan nobody knows.
 

@@ -6,19 +6,20 @@
  *   floor    no plan at all does better than this (a proof by counting, see `floorOf`): a loss below it is the budget's fault, not the keeper's. Between floor and plan nobody knows
  */
 export interface Term { mm: number; minMm: number; fee: number; pool: boolean; /** a market of a user: there we never buy at a mark that is further from the feed than the fee pays (docs/lean-keeper-rewrite.md), or its owner could sell to us at an old price */ user?: boolean }
-export interface Man { /** the slot from which on he is there */ from?: number; money: number; legs: { m: number; side: 1 | -1; q: number }[] }
+export interface Man { /** the slot from which on he is there */ from?: number; /** money that somebody paid in later, before slot `s` */ puts?: { s: number; usd: number }[]; money: number; legs: { m: number; side: 1 | -1; q: number }[] }
 export interface Input { terms: Term[]; /** marks[slot][market], feeds the same: slot 0 is the start */ marks: Float64Array[]; feeds: Float64Array[]; men: Man[]; /** requests for each slot, and most in store */ perSlot: number; burst: number }
 export interface Outcome { loss: number; debt: number; lost: number; starved: number; longest: number; sent: number; served: number; kept: Float64Array; how: string }
 /** bytes of a transaction: what it always has, each market, each portfolio that takes over (one for each market), each loser. Seats of one pool, broke ones of one market */
 const ROOM = 1_232 - 238, PER_MARKET = 33, PER_HAND = 43, PER_LOSER = 55, SEATS = 7, BROKE = 24;
 
-interface Live { money: number; legs: { m: number; side: 1 | -1; q: number }[]; at: number; elig: number; broke: number; debt: number; since: number; wait: number; starved: boolean; spell: boolean }
+interface Live { puts?: Man["puts"]; money: number; legs: { m: number; side: 1 | -1; q: number }[]; at: number; elig: number; broke: number; debt: number; since: number; wait: number; starved: boolean; spell: boolean }
 const mmOf = (t: Term, q: number, mark: number) => (q > 0 ? Math.max(t.minMm, q * mark * t.mm) : 0);
+const paid = (x: { puts?: Man["puts"] }, a: number, b: number): number => { let n = 0; if (x.puts) for (const p of x.puts) if (p.s > a && p.s <= b) n += p.usd; return n; };
 /** from the state at `at` on: when he is below his margin and when he owes more than he has, if nobody helps */
 function scan(I: Input, x: Live): void {
-  x.elig = x.broke = Infinity; if (!x.legs.length) return; const a = I.marks[x.at]; for (let s = x.at; s < I.marks.length; s++) { const b = I.marks[s]; let e = x.money, mm = 0; for (const l of x.legs) { e += l.side * l.q * (b[l.m] - a[l.m]); mm += mmOf(I.terms[l.m], l.q, b[l.m]); } if (e < mm - 1e-9 && s < x.elig) x.elig = s; if (e < 0) { x.broke = s; return; } }
+  x.elig = x.broke = Infinity; if (!x.legs.length) return; const a = I.marks[x.at]; for (let s = x.at; s < I.marks.length; s++) { const b = I.marks[s]; let e = x.money + paid(x, x.at, s), mm = 0; for (const l of x.legs) { e += l.side * l.q * (b[l.m] - a[l.m]); mm += mmOf(I.terms[l.m], l.q, b[l.m]); } if (e < mm - 1e-9 && s < x.elig) x.elig = s; if (e < 0) { x.broke = s; return; } }
 }
-function move(I: Input, x: Live, s: number): number { const a = I.marks[x.at], b = I.marks[s]; let mm = 0; for (const l of x.legs) { x.money += l.side * l.q * (b[l.m] - a[l.m]); mm += mmOf(I.terms[l.m], l.q, b[l.m]); } x.at = s; return mm; }
+function move(I: Input, x: Live, s: number): number { const a = I.marks[x.at], b = I.marks[s]; let mm = 0; x.money += paid(x, x.at, s); for (const l of x.legs) { x.money += l.side * l.q * (b[l.m] - a[l.m]); mm += mmOf(I.terms[l.m], l.q, b[l.m]); } x.at = s; return mm; }
 /** may somebody take a position of this side over here now? */
 const open = (I: Input, l: { m: number; side: 1 | -1 }, s: number): boolean => { const t = I.terms[l.m]; return !t.user || l.side * (I.marks[s][l.m] - I.feeds[s][l.m]) <= t.fee * I.marks[s][l.m]; };
 /** one takeover (or closing) that lands in slot `s`: as much as the program allows, that is just enough to be above the margin again */
@@ -31,7 +32,7 @@ export function serve(I: Input, x: Live, s: number): "none" | "taken" | "closed"
 interface Policy { name: string; order: "deadline" | "size" | "first" | "stake" | /** least money for his margin first */ "margin"; /** slots before the last moment at which a transaction that is not full goes */ lazy: number; /** full transactions wait too */ hold?: boolean; /** gives up those who can not all be saved, the least money first */ triage?: boolean }
 
 export function play(I: Input, pol: Policy, perSlot = I.perSlot, burst = I.burst, ideal?: Float64Array): Outcome {
-  const S = I.marks.length, men: Live[] = I.men.map((m) => ({ money: m.money, legs: m.legs.map((l) => ({ ...l })), at: m.from ?? 0, elig: 0, broke: 0, debt: 0, since: -1, wait: 0, starved: false, spell: false })); for (const x of men) scan(I, x);
+  const S = I.marks.length, men: Live[] = I.men.map((m) => ({ puts: m.puts, money: m.money, legs: m.legs.map((l) => ({ ...l })), at: m.from ?? 0, elig: 0, broke: 0, debt: 0, since: -1, wait: 0, starved: false, spell: false })); for (const x of men) scan(I, x);
   let tokens = burst, sent = 0, served = 0, wave: { x: Live }[] = []; const free = perSlot === Infinity, lost = new Set<Live>(), due = new Set<Live>(), wakes: Live[][] = Array.from({ length: S + 1 }, () => []); for (const x of men) if (x.elig < S) wakes[x.elig].push(x);
   if (pol.triage && ideal) { // everybody has one last moment: keep the most money that fits (jobs with deadlines: a greedy choice is the best one)
     const first = Math.min(...men.map((x) => x.elig)), jobs = men.map((x, i) => ({ x, v: ideal[i] + debtAt(I, x), d: x.broke })).filter((j) => j.d < Infinity).sort((a, b) => a.d - b.d), kept: typeof jobs = []; for (const j of jobs) { kept.push(j); if (kept.length > 12 * (burst + perSlot * Math.max(0, j.d - first))) { let w = 0; for (let i = 1; i < kept.length; i++) if (kept[i].v < kept[w].v) w = i; lost.add(kept[w].x); kept.splice(w, 1); } }
@@ -46,7 +47,7 @@ export function play(I: Input, pol: Policy, perSlot = I.perSlot, burst = I.burst
       if (!tx.length) break; const full = room < PER_LOSER || seats >= SEATS; if (!(full && !pol.hold) && urgent - s > pol.lazy && urgent > s && tokens < burst - perSlot) break; tokens--; sent++; for (const x of tx) { left.delete(x); wave.push({ x }); }
     }
   }
-  const kept = new Float64Array(men.length); let debt = 0, away = 0, starved = 0, longest = 0; men.forEach((x, i) => { move(I, x, S - 1); if (x.money < 0) { x.debt -= x.money; x.money = 0; x.starved = true; } if (x.since >= 0) x.wait = Math.max(x.wait, S - 1 - x.since); kept[i] = x.money; debt += x.debt; if (ideal) away += Math.max(0, ideal[i] - x.money); if (x.starved) starved++; longest = Math.max(longest, x.wait); });
+  const kept = new Float64Array(men.length); let debt = 0, away = 0, starved = 0, longest = 0; men.forEach((x, i) => { move(I, x, S - 1); if (x.money < 0) { x.debt -= x.money; x.money = 0; x.starved = true; } if (x.since >= 0) x.wait = Math.max(x.wait, S - 1 - x.since); kept[i] = Math.max(0, x.money - paid(x, -1, S)); debt += x.debt; if (ideal) away += Math.max(0, ideal[i] - kept[i]); if (x.starved) starved++; longest = Math.max(longest, x.wait); });
   return { loss: debt + away, debt, lost: away, starved, longest, sent, served, kept, how: pol.name };
 }
 function debtAt(I: Input, x: Live): number { if (x.broke === Infinity) return 0; const y = { ...x, legs: x.legs.map((l) => ({ ...l })) }; move(I, y, I.marks.length - 1); return Math.max(0, -y.money); }
@@ -62,13 +63,13 @@ export function optimum(I: Input): { ideal: Float64Array; plan: Outcome; floor: 
   return { ideal, plan: plan!, floor: Math.min(plan!.loss, floorOf(I, ideal)) };
 }
 /** does he get over zero again by himself after he was broke? Then missing him may cost nothing */
-function back(I: Input, x: Live): boolean { if (x.broke === Infinity) return false; const a = I.marks[x.at]; for (let s = x.broke; s < I.marks.length; s++) { let e = x.money; for (const l of x.legs) e += l.side * l.q * (I.marks[s][l.m] - a[l.m]); if (e > 0) return true; } return false; }
+function back(I: Input, x: Live): boolean { if (x.broke === Infinity) return false; const a = I.marks[x.at]; for (let s = x.broke; s < I.marks.length; s++) { let e = x.money + paid(x, x.at, s); for (const l of x.legs) e += l.side * l.q * (I.marks[s][l.m] - a[l.m]); if (e > 0) return true; } return false; }
 /**
  * Everybody who would go broke needs one service at least, before that moment. A request serves 17 at most, and until second t there were no more than `burst + rate * t` of them since the first trader got into trouble.
  * Whoever is not served loses what he would have kept, and his debt is somebody's loss. Which ones to leave out so that the least is lost: the classic problem of jobs with deadlines, solved exactly.
  */
 export function floorOf(I: Input, ideal: Float64Array): number {
-  const men = I.men.map((m, i) => { const x: Live = { money: m.money, legs: m.legs, at: m.from ?? 0, elig: 0, broke: 0, debt: 0, since: -1, wait: 0, starved: false, spell: false }; scan(I, x); return { x, v: back(I, x) ? 0 : ideal[i], pool: m.legs.length === 1 && I.terms[m.legs[0].m].pool }; }), first = Math.min(...men.map((j) => j.x.elig)), jobs = men.filter((j) => j.x.broke < Infinity).sort((a, b) => a.x.broke - b.x.broke); let out = 0; const kept: typeof jobs = []; let need = 0;
+  const men = I.men.map((m, i) => { const x: Live = { puts: m.puts, money: m.money, legs: m.legs, at: m.from ?? 0, elig: 0, broke: 0, debt: 0, since: -1, wait: 0, starved: false, spell: false }; scan(I, x); return { x, v: back(I, x) ? 0 : ideal[i], pool: m.legs.length === 1 && I.terms[m.legs[0].m].pool }; }), first = Math.min(...men.map((j) => j.x.elig)), jobs = men.filter((j) => j.x.broke < Infinity).sort((a, b) => a.x.broke - b.x.broke); let out = 0; const kept: typeof jobs = []; let need = 0;
   for (const j of jobs) { const w = j.pool ? 1 / SEATS : PER_LOSER / ROOM; kept.push(j); need += w; if (need > I.burst + I.perSlot * (j.x.broke - first + 1)) { let k = 0; for (let i = 1; i < kept.length; i++) if (kept[i].v < kept[k].v) k = i; out += kept[k].v; need -= kept[k].pool ? 1 / SEATS : PER_LOSER / ROOM; kept.splice(k, 1); } }
   return out;
 }
