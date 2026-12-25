@@ -56,9 +56,9 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | `Liquidator.start`, `Flights.gone` | a restart; what was given up on its way | dollars that may still arrive on a user's market: nothing more is bought there for them until the chain's word is final (it is asked every 32 slots) or their blockhash is dead (300 slots), and only an eighth of the room is used just after a start |
 | `Tidy.refreshed` | our own sends | a loser is refreshed for somebody else's gain once a minute |
 | `Tidy.sent` | our own sends | the same work is not sent twice while its effect is not seen |
-| `Liquidator.front` | who is in trouble on ours | users' work leaves those traders alone, for 40 slots at most | one round |
-| `Liquidator.aside` | who lacks margin on a user's market, since when, or when something for him landed there last | after 40 slots he no longer waits for ours, whatever keeps him from being served there | as long as he lacks it |
-| `Liquidator.clear`, `Liquidator.asks` | who needs a place in a new market while all our portfolios are in use | which portfolios take nothing more until what is on its way there has shown | one round; whoever is refused again and again does not count, at most half of a class |
+| `Liquidator.front` | who is in trouble on ours | users' work leaves those traders alone, for 40 slots at most; one round |
+| `Liquidator.aside` | who lacks margin on a user's market, since when, or when something for him landed there last | after 40 slots he no longer waits for ours, whatever keeps him from being served there; as long as he lacks it |
+| `Liquidator.clear`, `Liquidator.asks` | who needs a place in a new market while all our portfolios are in use | which portfolios take nothing more until what is on its way there has shown; one round; whoever is refused again and again does not count, at most half of a class |
 | `Liquidator.hotUser`, `Prices.behindUser`, `Keeper.heated` | users' markets | the pace while the budget is at least half full, paid by them |
 | `Keeper.userPurse`, `Chain.bucket`, `Chain.had` | everything that is sent | what users' markets may use; what is not urgent, once in 10 minutes all the same |
 | `Keeper.budgets`, `MarketBudgets.of` | who trades in a user's market | transactions a minute for that one market |
