@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { PushWorld, missingPush } from "./pushworld.js";
 import { U, test, type Launched, type Trader } from "./world.js";
+import { users } from "./limits.js";
 
 const skip = missingPush, PAID = { LEAN_USER_SHARE: "90", LEAN_RPC_PER_MIN: "600" }, FREE = { LEAN_USER_SHARE: "90", LEAN_RPC_PER_MIN: "60" };
 const mark = (w: PushWorld, l: Launched) => w.M(l.market).markPrice, sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
@@ -32,4 +33,8 @@ for (const [name, env, n, most] of [["ALONE", PAID, 1, 2], ["PAID", PAID, 24, 2]
   const w = new PushWorld(), f = w.pushFeed("RUG", U), k = w.keeper({ env }); await w.run(k, 5_000); const l = w.launchUser(f); await w.run(k, 30_000, () => mark(w, l) > 0n); w.buffer(l.market, 5_000n * U); longs(w, l, n, 400n); await w.run(k, 20_000); posts(w, 1_000_000);
   const had = w.M(l.market).buffer; w.post(f, U / 20n); await w.run(k, 420_000, () => w.M(l.market).oiLong === 0n); const paid = Number(had - w.M(l.market).buffer) / 1e6 / n; c.diagnostic(`paid by the buffer for each: $${paid.toFixed(2)}`);
   assert.equal(w.M(l.market).oiLong, 0n); assert.equal(w.conserved(), 0n); assert.ok(paid <= most, `$${paid} each`);
+});
+
+for (const [perMin, usd, m, most] of [[60, 1_000n, 3, 0.01], [600, 1_000n, 3, 0.001], [600, 200n, 3, 0.005]] as const) test(`CAPS_${perMin}_${usd} ${m} launched markets, each as full as its cap allows ($10,000 long, $${usd} each), fall by 30 % together, and the node refuses everything above ${perMin} requests a minute: the buffers pay at most ${most * 100} % of the positions`, { skip, timeout: 300_000 }, async (c) => {
+  const r = await users(m, usd, perMin); c.diagnostic(JSON.stringify(r)); assert.ok(r.active); assert.equal(r.n, Number(10_000n / usd) * m); assert.ok(r.bufferPaid <= most * 10_000 * m, `$${r.bufferPaid}`); assert.ok(r.conserved);
 });

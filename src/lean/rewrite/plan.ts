@@ -104,7 +104,7 @@ export function inTime<T extends { stake: bigint; left: number; kind: string }>(
   const more = (a: T, b: T) => (a.stake > b.stake ? -1 : a.stake < b.stake ? 1 : 0), kinds = new Map<string, T[]>(), out: { x: T; round: number }[] = [];
   for (const x of [...list].sort((a, b) => more(a, b) || a.left - b.left)) { const l = kinds.get(x.kind); if (l) l.push(x); else kinds.set(x.kind, [x]); }
   for (const [kind, l] of kinds) {
-    const all = places(kind); let sum = l.reduce((s, x) => s + x.stake, 0n), first = 0; l.slice(0, all >> 1).forEach((x, i) => { sum -= x.stake; if (x.stake > 0n && x.stake >= sum) first = i + 1; }); for (const x of l.slice(0, first)) out.push({ x, round: -1 });
+    const all = Math.max(1, places(kind)); /* (none in this round: the order is the same) */ let sum = l.reduce((s, x) => s + x.stake, 0n), first = 0; l.slice(0, all >> 1).forEach((x, i) => { sum -= x.stake; if (x.stake > 0n && x.stake >= sum) first = i + 1; }); for (const x of l.slice(0, first)) out.push({ x, round: -1 });
     const room = all - first, used: number[] = [], free = (d: number) => (used[d] ?? 0) < room, due = new Map<T, number>(), late: T[] = [], put = (x: T, to: number): boolean => { let d = to; while (d >= 0 && !free(d)) d--; if (d < 0) return false; used[d] = (used[d] ?? 0) + 1; due.set(x, to); return true; };
     for (const x of l.slice(first)) if (!put(x, Math.max(0, x.left - SPARE))) late.push(x); for (const x of late) { let d = Math.max(0, x.left - SPARE) + 1; while (!put(x, d)) d++; }
     let rest = l.slice(first); for (let round = 0; rest.length; round++) {

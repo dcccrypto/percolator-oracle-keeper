@@ -4,12 +4,12 @@
   "core2": {
    "tree": "rwsdk",
    "path": "lean/src/core2",
-   "commit": "8523b3dcb5a6f25ae9a0ef7e1fefaea08a11164c"
+   "commit": "c9e3beb90833e2a559937a89e478d1a95f1d8498"
   },
   "companions/*": {
    "tree": "percolator-lean rw/launch-clients",
    "path": "companions/client",
-   "commit": "7f2d6384f2adf2753c1acce24741a291508af9ff (percolator-lean#84)"
+   "commit": "2c0e127f3ad220e0141339a449e23880701ecbd5 (percolator-lean#84)"
   }
  },
  "sha256": {

@@ -59,8 +59,8 @@ export class Chain {
   get perMinute(): number { const t = this.o.now() - 60_000; while (this.recent.length && this.recent[0] < t) this.recent.shift(); return this.recent.length; }
   private readonly answers: number[] = []; private limit: { rate: number; atMs: number; cutMs: number; refusedMs: number } | null = null; private roundMs = -Infinity; private left_ = Infinity;
   private said429(): void {
-    const t = this.o.now(); this.bucket.empty(); this.own.empty(); const l = this.limit; if (!l) { this.limit = { rate: Math.max(LEAST, (this.answers.length * 1_000) / FROM_MS), atMs: t, cutMs: t, refusedMs: t }; return; }
-    l.rate = this.rate!; l.atMs = t; l.refusedMs = t; if (t - l.cutMs >= CUT_MS) { l.rate = Math.max(LEAST, l.rate * 0.8); l.cutMs = t; }
+    const t = this.o.now(); this.bucket.empty(); this.own.empty(); const now = this.rate, l = this.limit; if (!l || now === null) { this.limit = { rate: Math.max(LEAST, (this.answers.length * 1_000) / FROM_MS), atMs: t, cutMs: t, refusedMs: t }; return; }
+    l.rate = now; l.atMs = t; l.refusedMs = t; if (t - l.cutMs >= CUT_MS) { l.rate = Math.max(LEAST, l.rate * 0.8); l.cutMs = t; }
   }
   /** requests a second that the node answers now; null = it refuses none */
   get rate(): number | null { const l = this.limit, t = this.o.now(); if (!l) return null; if (t - l.refusedMs >= CALM_MS) { this.limit = null; return null; } return l.rate * GROW ** ((t - Math.max(l.atMs, l.cutMs)) / 1_000); }

@@ -242,7 +242,9 @@ export class Liquidator {
   /** everything for one class of markets: the urgent things at the same time, each kind with its own places, then the rest */
   private async lane(r: Round, own: boolean, w: Work): Promise<void> {
     const queue = this.queue(r, own, w.all.values()); if (own) this.front = new Set(queue.map((c) => c.p.key)); const { chain } = this.o, asked = own ? ASKED : this.their.asked, { closes, saves, takes } = this.sort(r, own, queue, w), both = takes.length > 0 && closes.length > 0, { alone, packs } = this.places(own, r.slow, takes.length, takes[0], both), places = Math.min(r.slow ? SLOW : own ? PLACES : this.their.places, Math.max(own || chain.left > 0 ? 1 : 0, Math.floor(chain.left / (both ? 2 : 1))));
-    await Promise.all([this.takeovers(r, own, takes, alone, w).then(() => this.packs(r, own, takes, packs, w)), walk(closes, places, asked, async (x) => (x.save && (await this.saves(r, own, x.save, x.c, w)) ? false : this.send(r, [x.item], 1, own))), own ? walk(saves, places, ASKED, (x) => this.parts(r, x, w)) : this.send(r, saves.flat(), this.their.few, false)]);
+    // closings share transactions like takeovers do: the first go alone (none with a crowded node), and whoever has a gain to try first
+    const solo = chain.left < Infinity ? 0 : places, single = closes.filter((x, i) => i < solo || x.save), more = closes.filter((x, i) => i >= solo && !x.save).map((x): Item => ({ ...x.item, packs: true })), together = chain.left < Infinity ? places : r.slow ? 1 : own ? Math.max(PACKS[0], Math.min(PACKS[1], Math.floor(chain.own.level / PACK_REQUESTS))) : places;
+    await Promise.all([this.takeovers(r, own, takes, alone, w).then(() => this.packs(r, own, takes, packs, w)), this.send(r, more, together, own), walk(single, places, asked, async (x) => (x.save && (await this.saves(r, own, x.save, x.c, w)) ? false : this.send(r, [x.item], 1, own))), own ? walk(saves, places, ASKED, (x) => this.parts(r, x, w)) : this.send(r, saves.flat(), this.their.few, false)]);
     if (own) this.front = new Set(w.busy); this.note(r, own, queue, w); this.waiting += takes.length + closes.length; if (chain.left > 0) await this.send(r, this.rest(r, own, w), Math.min(chain.left, own ? NORMAL : this.their.few), own);
   }
   /** the gains that keep somebody who is not in trouble: from what the traders in trouble left of the round's transactions, in the order of the queue, as many of the refreshes as there is room for */
@@ -271,9 +273,9 @@ export class Liquidator {
       }
       if (!trouble) { if (save && saves.length < (own ? ASKED : USER_SAVED)) saves.push(save); continue; }
       if (c.state === "takeover") { if (!this.mine.has(k)) takes.push({ c, save }); else if (!save) why.set(k, "it is one of our own takeover portfolios: add capital to it"); else { if (save[0].own) w.saves += batch.pack(save).length; saves.push(save); why.set(k, "its gain is on its way"); } continue; } // (`parts` takes the transactions again)
-      if (closes.length >= asked) { why.set(k, "queued"); continue; } if (!batch.ready(id(k, "close", own), r.slot)) { why.set(k, "waits after a refusal"); continue; }
+      if (closes.length >= TRIES) { why.set(k, "queued"); continue; } if (!batch.ready(id(k, "close", own), r.slot)) { why.set(k, "waits after a refusal"); continue; }
       const x = this.close(c, r, slot, own); if (typeof x === "string") { why.set(k, x); if (this.mine.has(k)) this.alarmsOf(k).set(k, `our takeover portfolio ${short(k)} is broke`); continue; }
-      if (!own && !this.pays(r, c.risk.map((l) => l.market))) { why.set(k, "its market has used up its transactions for now"); continue; }
+      if (!own && closes.length % PACK === 0 && !this.pays(r, c.risk.map((l) => l.market))) { why.set(k, "its market has used up its transactions for now"); continue; }
       if (x.ends.length) this.once(`ends:${k}`, `ALARM closing ${k} ends ${x.ends.map((m) => this.name(r, m)).join("/")}: the buffer of the market does not cover the debt, the program winds it down`);
       why.set(k, "is being closed"); busy.add(k); closes.push({ c, save, item: this.item(c, "close", own, x.ixs, `LIQUIDATE ${short(k)}: owes ${usd(c.loss)}, ${usd(c.risk[0]?.short ?? 0n)} more than it has, on ${c.risk.map((l) => this.name(r, l.market)).join("/")}`) });
     } catch (e) { why.set(k, `left out: ${errText(e).slice(0, 120)}`); this.once(`error:${k}`, `WARNING ${k}: ${errText(e).slice(0, 200)}`); } } // one portfolio that cannot be worked out never costs the others their round
