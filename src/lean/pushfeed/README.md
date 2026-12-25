@@ -76,7 +76,7 @@ Sources (`price` = USD; the pusher stores `round(usd * 10^-unitExp)`, so `unitEx
   Liquidity floor ($5,000, user feeds): what lies on the quote side. Whirlpool, CLMM and DAMM v2: no more than the liquidity at the price is worth there. Known limits: a very narrow position is large at one price and costs little (only the ticks around the price would show that); a Meteora DLMM pair can have an empty bin at its price, which is not looked at: do not make new user feeds on DLMM pairs alone.
 - `{"kind":"fixed","price":N,"ageSec":N}` tests only.
 
-Value: median of the fresh prices (even count: mean of the middle two, rounded down); `conf` = half (max - min); `pubTime` = the oldest used source time.
+Value: median of the fresh prices (even count: mean of the middle two, rounded down); with one pool and Jupiter the pool's average alone, Jupiter only has to be there and within `maxSpreadBps`; `conf` = half (max - min); `pubTime` = the oldest used source time.
 A source older than its own `maxAgeSec` (or errored) is dropped, never carried. No value (skip + metric) when fewer than `minSources` are fresh, spread >
 `maxSpreadBps`, `conf*1e4 > confCapBps*price` (read from the set), the oldest source is older than the set's `maxAgeSecs`, or `pubTime` would be older than
 this key's stored post. `maxAgeSec` of every source should therefore stay below the set's `maxAgeSecs` (20-60 s).

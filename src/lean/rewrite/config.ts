@@ -7,7 +7,7 @@
  *   LEAN_RPC_PER_MIN     requests per minute this keeper may use on average (default 60; the shared devnet gateway serves about 120 for all services)
  *   LEAN_USER_CAP_USD    most of our money, at the mark, on one market that a user launched (default 1000)
  *   LEAN_USER_SHARE      share of the requests that launched markets may use, in % (default 50, 10 to 90). Where launched markets are all there is: 90
- *   LEAN_MAX_MARKETS     served markets at most: ours first, then those with positions, then the newest. Default: as many as requests a minute, from 60 to 2,000. One over it is an alarm
+ *   LEAN_MAX_MARKETS     served markets at most: ours first, then those with positions, then the newest. Default: as many as requests a minute, from 200 to 2,000. One over it is an alarm (launch.ts)
  *   In the manifest: programs.push_feed with singletons.pushSet (or pushSets) switches on the markets of tokens without a Pyth feed; singletons.relayRegistrar = who may halt their relays (default: the protocol owner)
  *   LEAN_GAP_BPS         a market with positions is cranked when its feed is this far away (default 10)
  */
@@ -44,6 +44,6 @@ export function loadRewriteConfig(m: any, env: Env): RewriteConfig {
   for (const old of ["LIQ_PORTFOLIO_LONG", "LIQ_PORTFOLIOS_LONG", "LIQ_PORTFOLIO_SHORT", "LIQ_PORTFOLIOS_SHORT"]) if (env[old]?.trim()) throw new Error(`${old} is not used with ${RULES}: name every takeover portfolio in LIQ_PORTFOLIOS`);
   return {
     pins: { percolator, dex, launcher, launcherCfgs: cfgs, feedRelay, oracleAdapter, riskController: id("risk_controller"), push, official }, takers, userTakers, perMin: num(env, "LEAN_RPC_PER_MIN", 60, 10, 6_000),
-    userCap: BigInt(Math.round(num(env, "LEAN_USER_CAP_USD", 1_000, 0, 1e9) * 1e6)), userShare: num(env, "LEAN_USER_SHARE", 50, 10, 90) / 100, maxMarkets: num(env, "LEAN_MAX_MARKETS", Math.max(60, Math.min(2_000, num(env, "LEAN_RPC_PER_MIN", 60, 10, 6_000))), 1, 2_000), gapBps: BigInt(num(env, "LEAN_GAP_BPS", 10, 1, 1_000)), name: `${m.network ?? "?"} ${String(m.coreRev ?? "").slice(0, 8)}`.trim(),
+    userCap: BigInt(Math.round(num(env, "LEAN_USER_CAP_USD", 1_000, 0, 1e9) * 1e6)), userShare: num(env, "LEAN_USER_SHARE", 50, 10, 90) / 100, maxMarkets: num(env, "LEAN_MAX_MARKETS", Math.max(200, Math.min(2_000, num(env, "LEAN_RPC_PER_MIN", 60, 10, 6_000))), 1, 2_000), gapBps: BigInt(num(env, "LEAN_GAP_BPS", 10, 1, 1_000)), name: `${m.network ?? "?"} ${String(m.coreRev ?? "").slice(0, 8)}`.trim(),
   };
 }

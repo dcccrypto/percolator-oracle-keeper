@@ -34,6 +34,17 @@ test("value: 2 sources (even count) -> mean of both, conf = half the spread", ()
   assert.ok(v.ok);
   assert.equal(v.price, 100_200_000n); assert.equal(v.conf, 200_000n);
 });
+test("one pool and Jupiter: the pool's average is the price, so it stands still while Jupiter's last trade flips by 1.9 %; Jupiter is still needed, and only checked", () => { // regression (AL-57): the middle of the two jumped 0.9 % every 20 s
+  const pool = (p: number, age = 1) => ob(p, age, 15, "pool"), jup = (p: number | undefined, age = 1) => ob(p, age, 15, "jupiter-v3"), P = policy({ maxSpreadBps: 200 }), price = (l: Obs[]) => { const v = computeValue(P, l, NOW); return v.ok ? v.price : v.reason; };
+  for (const j of [99.05, 100.95, 99.05]) assert.equal(price([pool(100), jup(j)]), 100_000_000n);
+  assert.equal(price([jup(100.95), pool(100)]), 100_000_000n); // whatever the order
+  const v = computeValue(P, [pool(100, 6), jup(100.95)], NOW); assert.ok(v.ok); assert.equal(v.conf, 475_000n); assert.equal(v.pubTime, BigInt(NOW - 6));
+  assert.equal(price([pool(100), jup(undefined)]), "min_sources"); assert.equal(price([pool(100), jup(100, 60)]), "min_sources"); assert.equal(price([pool(100, 60), jup(100)]), "min_sources");
+  assert.equal(price([pool(100), jup(102.1)]), "spread"); assert.equal(price([pool(100), jup(97.9)]), "spread");
+  assert.equal(price([pool(100), pool(101), jup(100.4)]), 100_400_000n); // two pools: the middle of the three, as before
+  assert.equal(price([pool(100), pool(101, 60), jup(100.95)]), 100_000_000n); // one of them is too old
+  assert.equal(price([ob(100, 1, 15, "pyth-hermes"), jup(101)]), 100_500_000n); // no pool: as before
+});
 test("a stale source is DROPPED, not carried: its outlier price does not count, its time does not set pubTime", () => {
   const v = computeValue(policy(), [ob(100.0, 1), ob(100.2, 2), ob(500, 60)], NOW);
   assert.ok(v.ok);

@@ -149,3 +149,9 @@ for (const [perMin, told] of [[240, true], [600, true], [600, false]] as const) 
   for (const up of [1_003n, 1_006n]) { while (w.slot % 50 < 8 || w.slot % 50 > 40) w.pass(400); const to = (U * up) / 1_000n; for (const f of feeds) { f.each = [to, null, null]; w.post(f, to); } w.pass(2_000); /* (the feed itself moves at most 0.067 % a slot from its last aggregate: with the second pusher five slots later it shows all of it) */
     const from = w.ms, sent = w.landed.length; for (const f of feeds) { f.each = [null, to, to]; w.post(f, to); f.each = undefined; if (told) void w.tell(f.key); } assert.equal(feeds.filter((f) => w.feedOf(f).limPrice !== to).length, 0); const late = () => l.filter((x) => { const m = w.M(x.market).markPrice; return m < to - 100n || m > to + 100n; }); await w.run(k, 20_000, () => !late().length); c.diagnostic(`${late().length} late after ${(w.ms - from) / 1000} s, ${w.landed.length - sent} transactions, bucket ${k.chain.bucket.fill.toFixed(2)}`); assert.ok(w.ms - from <= 5_000, `${w.ms - from} ms`); await w.run(k, 30_000); }
 });
+
+test("A_SAFE more seats than this keeper can close in time when all fall together: health says so before it happens", T, async () => {
+  const s = await stage(40, 200n), { w, k } = s, says = () => k.health().reasons.filter((x) => x.startsWith("more seats than")); assert.equal(says().length, 0); assert.equal(k.health().code, 0, k.health().reasons.join());
+  (k as any).o.cfg.perMin = 10; assert.equal(k.health().code, 2); assert.deepEqual(says().map((x) => x.split(".")[0]), ["more seats than this keeper can close in time when all fall together: 6 transactions, 5 with 10 requests a minute"]);
+  const p = s.p; for (let i = 0; i < 30; i++) { const x = w.sit(p, 2n * U); assert.ok(w.fill(x, true, 5n * U).ok); } await w.run(k, 60_000); assert.match(says()[0]!, /: 6 transactions/, "dust does not count");
+});

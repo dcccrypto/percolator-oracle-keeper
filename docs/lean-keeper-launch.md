@@ -76,6 +76,19 @@ Tests `L_CAPS_*` with Op 12 alone (what is left when a pool's program does not k
 
 Those are for slots of 400 ms and a post every 10 s. The mark follows in steps, and a step that goes past the point where somebody is broke is paid by the buffer whatever the keeper does: with slots of 240 ms $137 for each full market at a post every 10 s, $29 at one every 5 s. Op 22 does not have this cost.
 
+### At how many markets it stops being safe
+Measured with `bench/run.sh ... spec` (bench/README.md): every market full (20 seats of $490 at 5x), all fall together, at once by 30 % and slowly by 24 % in 150 s, 400 ms slots.
+
+| requests a second | markets where the buffers pay nothing and nobody starves | first number tried where they do not |
+|---|---|---|
+| 1 | 10 | 15 |
+| 2 | 20 | 30 |
+| 4 | 30 | 50 |
+| 10 | 75 | not found (75: buffers $0, but up to 68 s of waiting) |
+| 25 | 150 | not found (from 100 on traders lose more than they had to) |
+
+Health code 2 says so before it happens: it counts the transactions that would close every seat of $10 or more (7 in one) and compares them with what the budget allows (`safeLoad` in launch.ts: 30, 60, 90, 150 and 225 at 1, 2, 4, 10 and 25 requests a second). 200 markets are more than one keeper is made for.
+
 More than that at once is served by size. 20 full markets of $10 seats (20,000 seats in 36 s) are more than 600 requests a minute can close: the largest go first, the buffers pay for the rest. The scan that finds new seats reads every portfolio of the dex (904 bytes each) at most every 20 s (every 40 s when the budget is used up; the mark needs 72 s to use up the margin of a new 5x position) and gives up after 20 s; it has been tried with hundreds, not with 20,000.
 
 ## Settings

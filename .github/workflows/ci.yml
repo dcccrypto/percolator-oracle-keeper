@@ -76,7 +76,7 @@ jobs:
           grep -qE '^✔' out.txt
 
   # The launch keeper against crowds that all get into trouble together, compared with the best that anybody could have done (bench/README.md).
-  # FOUND_SEATS_77_AT_2RPS may fail: the plan it is compared with gets the price cranks for free, and at 2 requests a second they are half of what the keeper has to send.
+  # FOUND_SEATS_77_AT_2RPS is a known limit: 77 seats that all top up in the moment they are closed, at 2 requests a second. The buffers pay nothing, the traders lose about $1,000 where $233 was possible.
   bench:
     runs-on: ubuntu-latest
     timeout-minutes: 30

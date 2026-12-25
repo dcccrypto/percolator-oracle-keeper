@@ -251,3 +251,10 @@ test("rc health follows the loop's own interval: no alarm between two rounds, st
   assert.equal(at(1_300_000, 600_000), 2);
   assert.equal(at(101_000, 10_000), 2);
 });
+
+test("a tick that failed is tried again after 30 s, not after the poll of 10 minutes; two missed polls are an alarm, three quick retries are not", async (c) => {
+  c.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 }); const k: any = Object.create(RiskControllerKeeper.prototype), at: number[] = [], stop = new AbortController(); let bad = 2;
+  Object.assign(k, { o: { pollMs: 600_000 }, now: () => Date.now(), log: () => undefined, alarms: new Map(), tickStartMs: null, stats: { ticks: 0, tickErrors: 0, consecutiveErrors: 0, lastOkMs: 1_000_000 }, tick: async () => { at.push((Date.now() - 1_000_000) / 1000); if (bad-- > 0) throw new Error("429"); k.stats.lastOkMs = Date.now(); } });
+  const done = k.run(stop.signal); for (let i = 0; i < 700; i++) { for (let j = 0; j < 8; j++) await Promise.resolve(); c.mock.timers.tick(1_000); } stop.abort(); await done; assert.deepEqual(at, [0, 30, 60, 660]);
+  const h = (since: number, errors: number, pollMs = 600_000) => { k.o.pollMs = pollMs; k.stats.consecutiveErrors = errors; k.stats.lastOkMs = Date.now() - since; return k.health(6_000).code; }; assert.equal(h(700_000, 5), 0); assert.equal(h(1_201_000, 25), 2); assert.equal(h(30_000, 3, 10_000), 2);
+});
