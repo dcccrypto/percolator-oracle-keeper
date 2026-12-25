@@ -394,10 +394,10 @@
  {
   "name": "R18_ahead_is_asked",
   "file": "launch.ts",
-  "old": "* 1_000_000n + ahead) * 1_000_000n",
-  "new": "* 1_000_000n) * 1_000_000n",
+  "old": "* 1_000_000n + ahead) * 10_000_000n",
+  "new": "* 1_000_000n) * 10_000_000n",
   "cases": "launch-audit:A_EARLY,A_EDGE",
-  "line": 357
+  "line": 233
  },
  {
   "name": "R19_op22_refused_use_all",
@@ -890,10 +890,10 @@
  {
   "name": "C5_the_feed_saves_him_always",
   "file": "launch.ts",
-  "old": "return !this.bare(c, k, pct) && ",
+  "old": "return !this.bare(c, k, part) && ",
   "new": "return ",
   "cases": "under:U_BOUNCE",
-  "line": 357
+  "line": 233
  },
  {
   "name": "C7_prices_before_closings",
