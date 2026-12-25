@@ -104,8 +104,10 @@ export class Chain {
     return this.again(() => this.part(keys));
   }
   private async again<T>(ask: () => Promise<T>): Promise<T> {
-    const first = ask(); let h!: ReturnType<typeof setTimeout>; const late = new Promise<void>((r) => { h = setTimeout(r, AGAIN_MS); }), ok = await Promise.race([first.then(() => true, () => new Promise<boolean>((r) => setTimeout(() => r(false), REFUSED_MS))), late.then(() => false)]); clearTimeout(h);
-    return ok ? first : Promise.any([first, ask()]).catch((e: AggregateError) => { throw e.errors.at(-1); });
+    const runs = [ask()]; let failed = false; for (const ms of [AGAIN_MS, 2 * AGAIN_MS]) { // the third one only for a silent node, never for one that refuses
+      const last = runs.at(-1)!; let h!: ReturnType<typeof setTimeout>; const late = new Promise<false>((r) => { h = setTimeout(() => r(false), ms); }), bad = last.then(() => true, () => new Promise<boolean>((r) => { failed = true; setTimeout(() => r(false), REFUSED_MS); }));
+      const ok = await Promise.race([...runs.slice(0, -1).map((x) => x.then(() => true, () => new Promise<boolean>(() => undefined))), bad, late]); clearTimeout(h); if (ok || (failed && runs.length > 1)) break; runs.push(ask());
+    } return Promise.any(runs).catch((e: AggregateError) => { throw e.errors.at(-1); });
   }
 
   /** a blockhash lives about 60 s: one serves for 20 s. Two transactions never have the same bytes, because each asks for another compute limit */

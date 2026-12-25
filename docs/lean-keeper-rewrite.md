@@ -62,7 +62,7 @@ One round: read (one request) -> decide -> hand over, without waiting. What it d
 
 **Lists.** Some nodes leave accounts out of a list of portfolios without saying so. Nobody with a place in a market is forgotten because a list does not name him, only when his own read says that he is gone. When the book has fewer units of a market than the market itself, somebody is missing whom the keeper does not know: the list is asked for again after 8 and then every 10 s (markets of users only: 8, 16, 32, then every 60 s), and after three such lists the health file names the market.
 
-The first request of a round has everything that our markets need and is asked twice when it fails or takes longer than 1.5 s. Any other request may fail or come late: the round goes on, and what comes late is used in the next one.
+The first request of a round has everything that our markets need and is asked twice when it fails or takes longer than 1.5 s, and a third time after 4.5 s when neither copy was answered at all. Any other request may fail or come late: the round goes on, and what comes late is used in the next one.
 
 What stays possible: above the limit in "Size and cost" the lightest traders are lost. Whoever holds both sides of a market in two portfolios pays little for a position, so somebody with money can fill the queue, and is served by the same rule as everybody. Another liquidator who sees each of our transactions and takes one trader of it first every time stops all of ours: then only his takeovers count. At most 40 traders a round have their unpaid gains looked at; in a larger crowd somebody whose gain would have saved him may be taken over. One of our own takeover portfolios below its margin is an alarm (add money to it), and until then another one of ours takes over from it as from anybody; the only one of its class is closed when it is broke.
 
@@ -95,7 +95,7 @@ Launched on a feed of our own pushers (FeedRelay source type 4). They are user m
 - **Silent pushers.** No agreed price for 60 s is a health alarm that names the feed. There is no crank and no takeover until it is back.
 
 ## When launched markets are all there is
-Set `LEAN_USER_SHARE=90`. The purse of launched markets is their share of the requests; our own markets have no work then, so all of a round is theirs. One market may use a third of the share in a minute, so a crash on one market leaves the others their part. There is no list and no fixed small number of markets: `LEAN_MAX_MARKETS` is 200, up to 2,000.
+Set `LEAN_USER_SHARE=90`. The purse of launched markets is their share of the requests; our own markets have no work then, so all of a round is theirs. One market may use a third of the share in a minute, so a crash on one market leaves the others their part. It may use more when a round has transactions left that nobody else needs, until the purse is half empty. There is no list and no fixed small number of markets: `LEAN_MAX_MARKETS` is 200, up to 2,000.
 
 Measured with the real programs (`e2e/longtail.test.ts`):
 | | 600 requests a minute | 60 (shared gateway) |

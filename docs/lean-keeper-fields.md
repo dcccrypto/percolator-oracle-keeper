@@ -24,7 +24,7 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | `Keeper.actMs`, `Chain.mean` | our own requests | what the budget has earned since the last round, and what a round usually asks | 10 s |
 | `Liquidator.flights`, `Liquidator.tidy` | | the two parts, see their own fields | |
 | `Batcher.marks` | refusals | work that is not urgent, and cranks, pause after refusals, 5 s to 10 min | urgent work is not sent through it |
-| `Loads.list`, `Loads.done`, `Loads.planned`, `Loads.opening`, `Loads.places`, `Loads.env`, `Loads.tries`, `Loads.started`, `Pack.head`, `Pack.headCu`, `Pack.parts`, `TakeBatch.taker`, `TakeBatch.opens`, `TakeBatch.why` | | the transactions of one round while they are filled | gone with the round. 4,000 tries and 250 ms for each part of the work |
+| `Loads.list`, `Loads.done`, `Loads.planned`, `Loads.opening`, `Loads.places`, `Loads.env`, `Loads.tries`, `Loads.started`, `Loads.over`, `Pack.head`, `Pack.headCu`, `Pack.parts`, `TakeBatch.taker`, `TakeBatch.opens`, `TakeBatch.why` | | the transactions of one round while they are filled | gone with the round. 4,000 tries and 250 ms for each part of the work |
 | `Chain.crowds` | the node, and whoever shares its limit | (launch keeper) after a 429 the closings that were not sent yet wait for the next round | |
 | `Chain.limit`, `Chain.answers`, `Chain.refusals` | the node, and whoever shares its limit | how many requests a round may ask, so how many takeovers share a transaction | never less than 5 a round; gone after 60 s without a refusal; not less than what the node did answer |
 | `Chain.roundMs`, `Chain.left_`, `Chain.count` | our own requests | the same: requests since the last round, left in this one, asked in the last ones | the same |

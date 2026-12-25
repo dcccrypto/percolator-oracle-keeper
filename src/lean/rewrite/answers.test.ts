@@ -22,6 +22,14 @@ test("HASH2 the second and third time it hangs", async () => {
   let hang = false; const s = flights({ getLatestBlockhash: () => (hang ? new Promise(() => {}) : { blockhash: key(), lastValidBlockHeight: 1 }), sendRawTransaction: () => "sig" }); await s.f.send(parcel([member(key())])); hang = true; s.b.ms += 21_000; const out: number[] = [];
   for (let i = 0; i < 2; i++) { const t = performance.now(); await s.f.send(parcel([member(key())])); out.push(Math.round(performance.now() - t)); } assert.ok(out.every((x) => x < 1_800), `${out}`);
 });
+test("SILENT the two first copies of a read get no answer: a third one is asked 4.5 s after the first", async () => {
+  let n = 0; const c = chainOf({ getMultipleAccountsInfoAndContext: () => (++n < 3 ? new Promise(() => {}) : { context: { slot: 5 }, value: [null] }) }, bench().now), t = performance.now(), r = await c.twice([Keypair.generate().publicKey]); assert.equal(n, 3); assert.equal(r.slot, 5); assert.ok(performance.now() - t < 5_500, `${performance.now() - t} ms`);
+});
+test("SILENT_NO a node that refuses is asked twice, never three times; one that answers after 2 s twice", async () => {
+  let n = 0; const refuses = chainOf({ getMultipleAccountsInfoAndContext: () => { n++; throw new Error("429 Too Many Requests"); } }, bench().now); await assert.rejects(refuses.twice([Keypair.generate().publicKey]), /429/); assert.equal(n, 2);
+  n = 0; const slow = chainOf({ getMultipleAccountsInfoAndContext: async () => { n++; await real(2_000); return { context: { slot: 5 }, value: [null] }; } }, bench().now); await slow.twice([Keypair.generate().publicKey]); await real(300); assert.equal(n, 2);
+  n = 0; const second = chainOf({ getMultipleAccountsInfoAndContext: () => { if (++n === 1) return new Promise(() => {}); throw new Error("429 Too Many Requests"); }, }, bench().now); await assert.rejects(second.twice([Keypair.generate().publicKey])); assert.equal(n, 2, "the second copy was refused: no third");
+});
 /** 16 together, one is refused every time; the refusal comes `late` ms after we stopped waiting (null = never). Something else of ours lands in every round */
 const mute = async (late: number | null, lands = true) => {
   const l = Array.from({ length: 16 }, () => member(key())), at = new Map<string, number>(); let n = 0; const bad = l[5].who; let now: Flights; const s = flights({ sendRawTransaction: () => { const f = now.list.at(-1)!, i = f.members.findIndex((m) => m.who === bad); if (i < 0) return `sig${n++}`; return new Promise((_, no) => { if (late !== null) setTimeout(() => no(new Error(`Transaction simulation failed: Error processing Instruction ${2 + 2 * i}: custom program error: 0x74`)), 3_000 + late); }); }, getSignatureStatuses: (sigs: string[]) => ({ context: { slot: 1 }, value: sigs.map((x) => (at.has(x) ? { slot: at.get(x), err: null, confirmationStatus: "confirmed" } : null)) }) }); now = s.f; return { ...s, l, bad, at, lands };
