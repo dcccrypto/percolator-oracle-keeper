@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { share, sideOver, strain, wealthOf } from "./winners.js";
+import { pairsOf, share, sideOver, strain, wealthOf } from "./winners.js";
 
 const U = 1_000_000n, book = { loss: 0n, mark: U, slot: 0n }, at = (x: Partial<{ loss: bigint; mark: bigint; slot: bigint; equity: bigint; wealth: bigint; position: bigint }>) => strain({ ...book, loss: x.loss ?? 0n }, { mark: x.mark ?? U, slot: x.slot ?? 0n, equity: x.equity ?? 50_000n * U, ...(x.wealth !== undefined ? { wealth: x.wealth } : {}), position: x.position ?? 0n });
 test("how far a pool is from the line where its winners are closed: a fifth of its money lost, or a position worth half of it", () => {
@@ -19,4 +19,10 @@ test("how much op 23 closes: what the larger side holds above half of the pool's
 test("the places of a round: two thirds for the largest pools as far as they need them, the rest one for each in turn", () => {
   const list = (n: number, size: bigint, name: string) => ({ size, items: Array.from({ length: n }, (_, i) => ({ key: `${name}${i}` })) as any[] }), who = (l: any[]) => l.map((x) => x.key).join(" ");
   assert.equal(who(share([list(3, 1n, "a"), list(3, 1n, "b"), list(9, 9n, "c")], 6, 1)), "c0 c1 c2 c3 a0 b0"); assert.equal(who(share([list(3, 1n, "a"), list(1, 9n, "c")], 4, 1)), "c0 a0 a1 a2", "places that the largest does not need go to the others"); assert.equal(who(share([list(5, 1n, "a")], 2, 2)), "a0 a1 a2 a3"); assert.equal(share([], 4, 3).length, 0); assert.equal(who(share([list(2, 1n, "a"), list(2, 5n, "b")], 1, 1)), "a0", "one place: in turn");
+});
+
+test("which seats are closed against each other: the largest first, until it is enough; a refused pair keeps neither of the two from being tried with another one, and takes one place in a round", () => {
+  const go = (longs: number[], shorts: number[], need: number, held: string[] = []) => { const l = (x: number[], n: string) => x.map((left, i) => ({ p: { key: `${n}${i}` }, left: BigInt(left) })); return pairsOf(l(longs, "L"), l(shorts, "S"), BigInt(need), new Set(held.map((x) => `two:${x}`))).map(([a, b]) => a.p.key + b.p.key).join(" "); };
+  assert.equal(go([5, 4], [5, 4], 0), ""); assert.equal(go([5, 4], [5, 4], 5), "L0S0"); assert.equal(go([5, 4], [5, 4], 6), "L0S0 L1S1"); assert.equal(go([9], [5, 4], 9), "L0S0 L0S1"); assert.equal(go([1, 1, 1, 1], [9], 9), "L0S0 L1S0 L2S0", "three in a round");
+  assert.equal(go([5, 4], [9], 5, ["L0:S0"]), "L1S0", "the only short is not left out"); assert.equal(go([9, 4], [5, 4, 3, 2], 20, ["L0:S0"]), "L0S1 L1S0", "the refused long uses one place"); assert.equal(go([5, 4, 3], [9, 2], 20, ["L0:S0"]), "L0S1 L1S0", "nor does the refused short use more"); assert.equal(go([5], [5], 5, ["L0:S0"]), "");
 });

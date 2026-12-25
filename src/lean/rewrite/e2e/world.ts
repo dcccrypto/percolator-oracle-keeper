@@ -29,8 +29,6 @@ const REAL = process.env.LEAN_REAL_PROGRAMS === "1", here = path.join(import.met
 const files: Record<string, string> = { percolator: path.join(CORE, "percolator.so"), insurance_module: path.join(CORE, "insurance_module.so"), oracle_adapter: path.join(CORE, "oracle_adapter.so"), feed_relay: path.join(OURS, "feed_relay.so"), launcher: path.join(OURS, "launcher.so"), risk_controller: path.join(OURS, "risk_controller.so") };
 /** the program before pools that trade by signed orders: tests that open positions against a pool directly */
 export const OLD: Record<string, string> = { risk_controller: path.join(here, "risk_controller_v7.so") };
-/** the next Core (percolator-lean rw/core-457, not live): Op 13 also closes a position under the floor */
-export const NEXT: Record<string, string> = { percolator: path.join(here, "percolator_457.so") };
 export const missing: string | false = !CORE || !OURS || !LITE ? "set LEAN_REAL_PROGRAMS=1 to run the end-to-end tests on the real programs" : Object.values(files).find((f) => !fs.existsSync(f)) ? `no ${Object.values(files).find((f) => !fs.existsSync(f))}` : false;
 if (REAL && missing) throw new Error(missing);
 const only = process.env.CASE?.split(",").filter(Boolean), [turn, turns] = (process.env.SHARD ?? "0/1").split("/").map(Number); let cases = 0, said = false;
@@ -60,7 +58,7 @@ export const TERMS: LC.LaunchParams = { imBps: 1_000n, mmBps: 500n, liqFeeBps: 1
 export class World {
   readonly svm: any; private readonly lite: any;
   readonly ids = { percolator: Keypair.generate().publicKey, insurance_module: Keypair.generate().publicKey, oracle_adapter: Keypair.generate().publicKey, feed_relay: Keypair.generate().publicKey, launcher: Keypair.generate().publicKey, risk_controller: Keypair.generate().publicKey };
-  readonly admin = Keypair.generate(); /** protocol owner: guardian of every relay */ readonly owner = Keypair.generate(); readonly keeperKey = Keypair.generate(); readonly mint = Keypair.generate().publicKey; readonly dex = Keypair.generate(); readonly launcherCfg = Keypair.generate(); readonly registry = Keypair.generate();
+  readonly admin = Keypair.generate(); /** protocol owner: guardian of every relay */ readonly owner = Keypair.generate(); readonly keeperKey = Keypair.generate(); readonly mint = Keypair.generate().publicKey; readonly dex: { readonly publicKey: PublicKey }; readonly launcherCfg = Keypair.generate(); readonly registry = Keypair.generate();
   readonly vault: PublicKey; readonly pushProg = Keypair.generate().publicKey; readonly pythOwner = Keypair.generate().publicKey;
   readonly feeds: Feed[] = []; readonly launched: Launched[] = []; readonly traders: Trader[] = [];
   /** what the node makes of a list of accounts */ list: (rows: any[]) => any[] = (rows) => rows;
@@ -74,12 +72,14 @@ export class World {
   /** something that happens while the keeper sleeps */
   readonly later: { ms: number; f: () => void }[] = [];
 
-  constructor(other: Record<string, string> = {}) {
+  /** `closed`: the dex of the public launch, where only the RiskController opens portfolios (its op 26 makes it) */
+  constructor(other: Record<string, string> = {}, readonly closed = false) {
     this.lite = createRequire(path.join(path.resolve(LITE), "x.js"))("litesvm"); this.svm = new this.lite.LiteSVM().withSigverify(false).withBlockhashCheck(false).withTransactionHistory(0n); this.clock(1_000n);
     for (const k of [this.admin, this.owner, this.keeperKey]) this.set(k.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000_000);
     for (const [name, id] of Object.entries(this.ids)) this.program(id, fs.readFileSync(other[name] ?? files[name]));
     const m = Buffer.alloc(82); m.writeUInt32LE(1, 0); this.admin.publicKey.toBuffer().copy(m, 4); m.writeBigUInt64LE(1n << 62n, 36); m[44] = 6; m[45] = 1; this.set(this.mint, m, TOKEN);
-    const P = this.ids.percolator; this.must(core.createDexIxs(P, { dex: this.dex.publicKey, payer: this.admin.publicKey, mint: this.mint }), [this.dex]); this.vault = core.deriveDexVault(P, this.dex.publicKey)[0];
+    const P = this.ids.percolator, own = Keypair.generate(), pay = this.admin.publicKey; this.dex = closed ? { publicKey: RC.deriveClosedDex(this.ids.risk_controller, P, this.mint) } : own;
+    if (closed) this.must(RC.makeDexIxs(this.ids.risk_controller, { percolator: P, mint: this.mint, payer: pay, tokenProgram: TOKEN, lamports: core.rentExempt(core.DEX_SIZE) })); else this.must(core.createDexIxs(P, { dex: this.dex.publicKey, payer: pay, mint: this.mint }), [own]); this.vault = core.deriveDexVault(P, this.dex.publicKey)[0];
     this.must([FR.initRoot(this.ids.feed_relay, { authority: this.admin.publicKey, registrar: this.admin.publicKey, pythPushProg: this.pushProg, ownerPyth: this.pythOwner })]);
     this.must([core.createProgramAccount({ payer: this.admin.publicKey, account: this.launcherCfg.publicKey, programId: this.ids.launcher, space: LC.LAUNCHER_CFG_SIZE }), core.createProgramAccount({ payer: this.admin.publicKey, account: this.registry.publicKey, programId: this.ids.launcher, space: LC.FEED_REGISTRY_SIZE })], [this.launcherCfg, this.registry]);
     this.must([this.launcherIx(this.launcherCfg.publicKey, this.registry.publicKey)], [this.launcherCfg, this.registry]);
@@ -124,7 +124,7 @@ export class World {
   /** a transaction of somebody else, at once */
   send(ixs: TransactionInstruction[], signers: Keypair[] = []): { ok: boolean; code: number | null; logs: string[]; cu: number; bytes: number } {
     const tx = new Transaction({ feePayer: this.admin.publicKey, recentBlockhash: this.nextHash() }).add(...ixs), all = [this.admin, ...signers.filter((k) => ixs.some((i) => i.keys.some((x) => x.isSigner && x.pubkey.equals(k.publicKey))) && !k.publicKey.equals(this.admin.publicKey))]; tx.sign(...all);
-    const bytes = tx.serialize().length, v = this.verdict(this.svm.sendTransaction(this.shape(tx))); return { ok: !v.err, code: v.err?.code ?? null, logs: v.logs, cu: v.cu, bytes };
+    const bytes = tx.serialize({ requireAllSignatures: false }).length, v = this.verdict(this.svm.sendTransaction(this.shape(tx))); return { ok: !v.err, code: v.err?.code ?? null, logs: v.logs, cu: v.cu, bytes };
   }
   must(ixs: TransactionInstruction[], signers: Keypair[] = []) { const r = this.send(ixs, signers); if (!r.ok) throw new Error(`refused with ${r.code}\n${r.logs.join("\n")}`); return r; }
   private nextHash(): string { return bs58.encode(createHash("sha256").update(`h${this.hash++}`).digest()); }
@@ -199,7 +199,8 @@ export class World {
     const src = Keypair.generate().publicKey, b = Buffer.alloc(165); this.mint.toBuffer().copy(b, 0); this.admin.publicKey.toBuffer().copy(b, 32); b.writeBigUInt64LE(amount, 64); b[108] = 1; this.set(src, b, TOKEN);
     this.must([(insurance ? core.depositInsurance : core.depositBuffer)(this.ids.percolator, { dex: this.dex.publicKey, mint: this.mint, vault: this.vault, market, depositor: this.admin.publicKey, sourceToken: src, amount })]);
   }
-  trader(money: bigint, kp = Keypair.generate()): Trader { const p = Keypair.generate(); if (!this.get(kp.publicKey)) this.set(kp.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000); this.must(core.createPortfolioIxs(this.ids.percolator, { dex: this.dex.publicKey, portfolio: p.publicKey, owner: kp.publicKey, payer: this.admin.publicKey }), [p, kp]); if (money > 0n) this.deposit(p.publicKey, money); const t = { kp, pfl: p.publicKey }; this.traders.push(t); return t; }
+  /** An account without a seat. In the closed dex no such account can exist: there it stands for a seat, and saves the test a pool. (The dex would have to sign; the test chain does not check that) */
+  trader(money: bigint, kp = Keypair.generate()): Trader { const p = Keypair.generate(); if (!this.get(kp.publicKey)) this.set(kp.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000); const ixs = core.createPortfolioIxs(this.ids.percolator, { dex: this.dex.publicKey, portfolio: p.publicKey, owner: kp.publicKey, payer: this.admin.publicKey }); if (this.closed) for (const x of ixs[1].keys) if (x.pubkey.equals(this.dex.publicKey)) x.isSigner = true; this.must(ixs, [p, kp]); if (money > 0n) this.deposit(p.publicKey, money); const t = { kp, pfl: p.publicKey }; this.traders.push(t); return t; }
   M(k: PublicKey) { return readMarket(k, this.get(k)!.data); }
   P(k: PublicKey | Trader) { const p = "pfl" in k ? k.pfl : k; return readPortfolio(p, this.get(p)!.data); }
   /** both are refreshed, then `buyer` buys `qty` contracts from `seller` at the mark */
