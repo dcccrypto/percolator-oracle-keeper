@@ -47,6 +47,9 @@ for (const [how, over] of [["it tells the slot of that trade", {}], ["its own in
     const r = await run("USDC", quiet(over), 260, (t, w) => { if (t === 60) w.pools = [0.7, 0.7]; });
     assert.equal(r.at(59).price, 1); assert.ok(Math.abs(r.at(160).price - 0.7) < 1e-4, `${r.at(160).price}, last post ${r.at(160).age} s ago`); assert.ok(r.longest(161) <= 9);
   });
+test("a pusher that starts when two pools are already 30 % from a trade of ten hours ago: it knows from the slot how old that is, and publishes as soon as it has an average", async () => {
+  const r = await run("USDC", quiet({ pools: [0.7, 0.7] }), 40); assert.ok(Math.abs(r.at(25).price - 0.7) < 1e-4, `${r.at(25).price}`);
+});
 test("one pool falls 4.5 % and Jupiter goes on telling the last trade: the price at the edge of that trade ends after 6 minutes, it does not stay for hours", async () => {
   const r = await run("USDC", quiet({ pools: [1] }), 460, (t, w) => { if (t === 60) w.pools = [0.955]; });
   assert.equal(r.at(59).price, 1); assert.ok(Math.abs(r.at(200).price - 0.985) < 1e-4, `${r.at(200).price}`);
@@ -90,6 +93,10 @@ test("two pools, one of them gone: the other is the price while Jupiter is withi
   for (const jup of [95.7, 104.4]) assert.equal(val([ob("pool", 100), ob("pool", undefined), ob("jupiter-v3", jup)]).ok, false, `Jupiter ${jup}`);
 });
 
+test("the chain's clock falls back by a second or two between two posts: the time of the last one stands, if the source is not older than that", () => {
+  const f = (age: number, behindSec: number, stored: number) => computeValue(P, [ob("fixed", 100, age), ob("fixed", 100.1, age)], NOW, { confCapBps: 50n, maxAgeSecs: 30n, storedPubTime: BigInt(stored), behindSec });
+  const a = f(1, 12, NOW - 12); assert.ok(a.ok && a.pubTime === BigInt(NOW - 12)); const b = f(1, 10, NOW - 12); assert.ok(b.ok && b.pubTime === BigInt(NOW - 11)); assert.equal(f(5, 0, NOW - 3).ok, false, "a source from before the last post");
+});
 /** a chain with a clock of its own that takes a post like the program does (PushFeed.lean: no time more than 10 s ahead of its clock, none older than 30 s, none before the last) */
 async function chain(behind: (t: number) => number, secs = 90, noClock = false) {
   const kp = Keypair.generate(), policy: LoadedPolicy = loadPolicy({ market: "X", feed: Keypair.generate().publicKey.toBase58(), class: "longtail", unitExp: -6, maxSpreadBps: 200, minSources: 2, moveBps: 40, heartbeatSec: 1, sources: [{ kind: "fixed", price: 100, maxAgeSec: 15 }, { kind: "fixed", price: 100.1, maxAgeSec: 15 }] });
