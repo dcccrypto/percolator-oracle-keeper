@@ -1,8 +1,10 @@
 /**
  * Value per market from the fresh source prices.
  *   price   = median of the fresh prices (even count: mean of the two middle values, rounded down), integer units of 10^unitExp
- *             One pool and Jupiter: the pool's average alone. Jupiter's price is that of the last trade and flips between the buy and the sell side (1.9 % on a small pool), so the middle of the two would jump
- *             while the pool stands still. Jupiter still has to be there and within maxSpreadBps. (A rule for the value, not for the policy: the hash of that is on chain for every feed)
+ *             One pool and Jupiter: the pool's average, held to within 1.5 % of Jupiter's price (HOLD_BPS). Jupiter's price is that of the last trade and flips between the buy and the sell side (1.9 % on a small pool),
+ *             so the middle of the two would jump while the pool stands still; the hold limits what a push of the only pool can do. Jupiter does not answer: its last price counts until it is maxAgeSec old (15 s for
+ *             users' tokens), then there is no value; the pool alone is never the price. Jupiter is off by more than 1.5 %: the price stays 1.5 % from Jupiter's, for as long as that lasts; by more than maxSpreadBps (2 %):
+ *             no value. (A rule for the value, not for the policy: the hash of that is on chain for every feed)
  *   conf    = half the spread (max - min) of the used prices
  *   pubTime = the OLDEST used source time (unix s), never in the future
  * A source past its own max age is dropped (never carried). Fewer than minSources fresh, spread > maxSpreadBps, a value the program would skip
@@ -47,6 +49,10 @@ export function evalObs(policy: Pick<Policy, "unitExp">, o: Obs, nowSec: number,
   return { ...o, state: "fresh", units };
 }
 
+/** the price of a token with one pool is at most this far from Jupiter's */
+export const HOLD_BPS = 150n;
+const held = (pool: bigint, jup: bigint): bigint => { const lo = (jup * (10_000n - HOLD_BPS) + 9_999n) / 10_000n, hi = (jup * (10_000n + HOLD_BPS)) / 10_000n; return pool < lo ? lo : pool > hi ? hi : pool; };
+
 export function medianUnits(xs: bigint[]): bigint {
   if (!xs.length) throw new Error("median of nothing");
   const s = [...xs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -71,7 +77,9 @@ export function computeValue(policy: Policy, obs: Obs[], nowSec: number, o: Valu
   if (used.length < policy.minSources) return { ok: false, reason: "min_sources", detail: `${used.length} fresh < minSources ${policy.minSources} (${states})`, all };
   const prices = used.map((x) => x.units!);
   const pools = used.filter((x) => x.kind === "pool");
-  const price = pools.length === 1 && used.every((x) => x.kind === "pool" || x.kind === "jupiter-v3") ? pools[0]!.units! : medianUnits(prices);
+  const one = pools.length === 1 && used.every((x) => x.kind === "pool" || x.kind === "jupiter-v3"), jup = used.find((x) => x.kind === "jupiter-v3");
+  if (one && !jup && all.some((x) => x.kind === "jupiter-v3")) return { ok: false, reason: "min_sources", detail: `one pool, and no price of Jupiter to hold it to (${states})`, all };
+  const price = one && jup ? held(pools[0]!.units!, jup.units!) : medianUnits(prices);
   const min = prices.reduce((a, b) => (b < a ? b : a)), max = prices.reduce((a, b) => (b > a ? b : a));
   const spread = max - min;
   if (spread * 10_000_000n > BigInt(Math.round(policy.maxSpreadBps * 1_000)) * price) return { ok: false, reason: "spread", detail: `spread ${spread} of ${price} > ${policy.maxSpreadBps} bps`, all };

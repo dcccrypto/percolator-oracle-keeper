@@ -177,3 +177,15 @@ test("A_DRAIN a buffer that loses 3 % and a wallet with nothing locked: health a
   const key = him.pfl.toBase58(), put = k.book.put.bind(k.book); (k.book as any).put = (x: string, a: any, bank: number) => { const r = put(x, a, bank); if (x === key && r) for (const g of r.p.legs) (g as any).lockedMm = 0n; return r; }; await w.run(k, 90_000); assert.ok(k.health().reasons.some((x) => x.startsWith(`${key} has $`)), k.health().reasons.join()); assert.equal(k.closer.stats.sent, sent); assert.ok(open(w, him));
   (k as any).drains.look = () => { throw new Error("no"); }; const n = k.stats.rounds, bad = k.stats.failed; await w.run(k, 20_000); assert.ok(k.stats.rounds > n); assert.equal(k.stats.failed, bad);
 });
+
+test("A_IDLE 120 markets without a position: keeping their prices young does not use up a budget of 60 requests a minute, and somebody who falls is closed all the same", T, async (c) => {
+  const s = await stage(1, 5_000n, 60), { w, k, f, l, all: [him] } = s, more: ReturnType<typeof w.launchUser>[] = [];
+  for (let i = 0; i < 120; i++) { more.push(w.launchUser(f)); w.pass(400); if (i % 20 === 19) await w.run(k, 20_000); }
+  await w.run(k, 400_000, () => more.every((x) => w.M(x.market).markPrice > 0n)); assert.ok(more.every((x) => w.M(x.market).markPrice > 0n)); await w.run(k, 60_000);
+  const n = w.calls.length, sent = calls(w, "sendTransaction"), t0 = w.ms; let old = 0;
+  await w.run(k, 180_000, () => { old = Math.max(old, ...more.map((x) => w.slot - Number(w.M(x.market).lastOracleSlot))); return false; }); const min = (w.ms - t0) / 60_000;
+  c.diagnostic(`${Math.round((w.calls.length - n) / min)} requests a minute, ${Math.round((calls(w, "sendTransaction") - sent) / min)} transactions; budget left ${k.chain.bucket.fill.toFixed(2)}, oldest price ${old} slots of ${w.M(l.market).maxStaleness}`);
+  assert.ok((w.calls.length - n) / min <= 60); assert.ok(k.chain.bucket.fill >= 0.75); assert.ok(old < Number(w.M(l.market).maxStaleness));
+  const no = gate(w, 60), at = w.ms; s.to(70n); await w.run(k, 400_000, () => !open(w, him));
+  c.diagnostic(`closed after ${(w.ms - at) / 1000} s, ${no()} refused, buffer paid $${Number(s.had - w.M(l.market).buffer) / 1e6}`); assert.ok(!open(w, him)); assert.equal(w.M(l.market).buffer, s.had);
+});

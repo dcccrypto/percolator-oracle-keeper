@@ -34,16 +34,29 @@ test("value: 2 sources (even count) -> mean of both, conf = half the spread", ()
   assert.ok(v.ok);
   assert.equal(v.price, 100_200_000n); assert.equal(v.conf, 200_000n);
 });
-test("one pool and Jupiter: the pool's average is the price, so it stands still while Jupiter's last trade flips by 1.9 %; Jupiter is still needed, and only checked", () => { // regression (AL-57): the middle of the two jumped 0.9 % every 20 s
+test("one pool and Jupiter: the pool's average is the price, so it stands still while Jupiter's last trade flips by 1.9 %", () => { // regression (AL-57): the middle of the two jumped 0.9 % every 20 s
   const pool = (p: number, age = 1) => ob(p, age, 15, "pool"), jup = (p: number | undefined, age = 1) => ob(p, age, 15, "jupiter-v3"), P = policy({ maxSpreadBps: 200 }), price = (l: Obs[]) => { const v = computeValue(P, l, NOW); return v.ok ? v.price : v.reason; };
   for (const j of [99.05, 100.95, 99.05]) assert.equal(price([pool(100), jup(j)]), 100_000_000n);
   assert.equal(price([jup(100.95), pool(100)]), 100_000_000n); // whatever the order
   const v = computeValue(P, [pool(100, 6), jup(100.95)], NOW); assert.ok(v.ok); assert.equal(v.conf, 475_000n); assert.equal(v.pubTime, BigInt(NOW - 6));
-  assert.equal(price([pool(100), jup(undefined)]), "min_sources"); assert.equal(price([pool(100), jup(100, 60)]), "min_sources"); assert.equal(price([pool(100, 60), jup(100)]), "min_sources");
-  assert.equal(price([pool(100), jup(102.1)]), "spread"); assert.equal(price([pool(100), jup(97.9)]), "spread");
   assert.equal(price([pool(100), pool(101), jup(100.4)]), 100_400_000n); // two pools: the middle of the three, as before
   assert.equal(price([pool(100), pool(101, 60), jup(100.95)]), 100_000_000n); // one of them is too old
   assert.equal(price([ob(100, 1, 15, "pyth-hermes"), jup(101)]), 100_500_000n); // no pool: as before
+});
+test("one pool and Jupiter: a push of the pool moves the price by 1.5 % of Jupiter's at most, and from 2 % on there is none", () => {
+  const P = policy({ maxSpreadBps: 200 }), price = (p: number, j: number) => { const v = computeValue(P, [ob(p, 1, 15, "pool"), ob(j, 1, 15, "jupiter-v3")], NOW); return v.ok ? v.price : v.reason; };
+  assert.equal(price(101.5, 100), 101_500_000n); assert.equal(price(101.501, 100), 101_500_000n); assert.equal(price(101.9, 100), 101_500_000n); assert.equal(price(98.5, 100), 98_500_000n); assert.equal(price(98.1, 100), 98_500_000n); assert.equal(price(102.1, 100), "spread"); assert.equal(price(97.9, 100), "spread");
+  // rounding never goes past the 1.5 %
+  for (const u of [7n, 13n, 101n, 3_333n]) { const v = computeValue(policy({ maxSpreadBps: 5_000, unitExp: 0 }), [ob(Number(u) * 1.2, 1, 15, "pool"), ob(Number(u), 1, 15, "jupiter-v3")], NOW); assert.ok(v.ok); assert.ok(v.price * 10_000n <= u * 10_150n && v.price >= u, `${v.price} of ${u}`); }
+  // Jupiter is off by 1.8 % for ten minutes, the pool stands still: the price stands still too, 1.5 % from Jupiter's
+  const seen = new Set<unknown>(); for (let t = 0; t < 600; t += 10) { const v = computeValue(P, [{ ...ob(100, 0, 15, "pool"), time: NOW + t }, { ...ob(101.8, 0, 15, "jupiter-v3"), time: NOW + t }], NOW + t); assert.ok(v.ok); seen.add(v.price); } assert.deepEqual([...seen], [100_273_000n]);
+});
+test("one pool and Jupiter does not answer: its last price holds the pool for 15 s, then nothing is published; the pool alone is never the price", () => {
+  const at = (age: number | null, p = 100, minSources = 2) => { const v = computeValue(policy({ maxSpreadBps: 200, minSources }), [ob(p, 1, 15, "pool"), age === null ? ob(undefined, 0, 15, "jupiter-v3") : ob(100, age, 15, "jupiter-v3")], NOW); return v.ok ? v.price : v.reason; };
+  assert.equal(at(15), 100_000_000n); assert.equal(at(15, 101.9), 101_500_000n, "held to the last price"); assert.equal(at(16), "min_sources"); assert.equal(at(null), "min_sources"); assert.equal(at(600, 150), "min_sources");
+  assert.equal(at(null, 100, 1), "min_sources", "also when the policy asks for one source only"); assert.equal(at(16, 100, 1), "min_sources");
+  const v = computeValue(policy({ minSources: 1 }), [ob(100, 1, 15, "pool")], NOW); assert.ok(v.ok, "a policy without Jupiter is not affected");
+  const old = computeValue(policy({ maxSpreadBps: 200 }), [ob(100, 60, 15, "pool"), ob(100, 1, 15, "jupiter-v3")], NOW); assert.ok(!old.ok, "nor does Jupiter alone make one");
 });
 test("a stale source is DROPPED, not carried: its outlier price does not count, its time does not set pubTime", () => {
   const v = computeValue(policy(), [ob(100.0, 1), ob(100.2, 2), ob(500, 60)], NOW);
