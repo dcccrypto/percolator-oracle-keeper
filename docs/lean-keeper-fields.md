@@ -19,6 +19,7 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | `Liquidator.next` | who is in trouble | who was left over in the last round and is read first in this one | whoever was not read for 25 slots comes in too |
 | `Liquidator.turn` | whoever makes a transaction fail | with one transaction in a round: every other one for those who made some fail | only while both kinds wait |
 | `Liquidator.crowd`, `Keeper.meanSlots`, `Keeper.actSlot` | who is in trouble | rounds of 6 requests, 4 s at most, when there is more work than transactions; how long a round is in the plan | 1 to 50 slots |
+| `Keeper.failures` | the node | rounds in a row that failed: the next one comes sooner than usual, twice as late after each | the usual pause |
 | `Keeper.actMs`, `Chain.mean` | our own requests | what the budget has earned since the last round, and what a round usually asks | 10 s |
 | `Liquidator.flights`, `Liquidator.tidy` | | the two parts, see their own fields | |
 | `Batcher.marks` | refusals | work that is not urgent, and cranks, pause after refusals, 5 s to 10 min | urgent work is not sent through it |

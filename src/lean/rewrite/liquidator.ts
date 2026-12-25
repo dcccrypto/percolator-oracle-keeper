@@ -152,7 +152,7 @@ export class Liquidator {
       if (!trouble) continue; if (c.state === "broke") { out.push(job("close", costOf("close", c.p.legs.length))); continue; }
       if (this.mine.has(k)) { why.set(k, "it is one of our own takeover portfolios: add capital to it"); continue; }
       const { wants, no } = this.positions(r, own, c); if (!wants.length) { why.set(k, no); continue; }
-      const at = this.risk.get(k), early = left > HURRY && !c.risk.some((l) => l.short * RIPE >= l.mm) && !(at && r.slot - at.slot >= RIPE_SLOTS); if (early) why.set(k, "a little below its margin: it is taken over when more is missing");
+      const at = this.risk.get(k), early = left > HURRY && !c.risk.some((l) => l.short * RIPE >= l.mm) && !(at && r.slot - Math.max(at.slot, this.flights.landed(k)) >= RIPE_SLOTS); if (early) why.set(k, "a little below its margin: it is taken over when more is missing");
       out.push({ ...job("take", costOf("take", c.p.legs.length, wants.length)), early });
     } catch (e) { why.set(k, `left out: ${errText(e).slice(0, 120)}`); this.once(`error:${k}`, `WARNING ${k}: ${errText(e).slice(0, 200)}`); } // one portfolio that cannot be worked out never costs the others their round
     return out;
@@ -261,7 +261,7 @@ class Loads {
   get theirs(): number { return this.list.filter((x) => !x.own).length; }
   /** Puts these into `most` more transactions, in this order. Those who made some fail come behind the others, in transactions that are kept free for them: they never take a place in one of our portfolios away from the others */
   fill(order: readonly Job[], most: number, /** all transactions of the round */ round: number): void {
-    if (!order.length) return; this.started = performance.now(); const to = Math.max(this.count, Math.min(round, this.count + most)), last = (x: Job) => this.q.flights.failed(x.k, x.own), bad = order.filter((x) => this.q.flights.marked(x.k, x.own)).sort((x, y) => last(x) - last(y)), /* (whoever was refused last comes last: one who always is keeps none of the others out) */ good = order.filter((x) => !bad.includes(x)); if (!bad.length || !good.length) return this.part(bad.length ? bad : good, to);
+    if (!order.length) return; this.started = performance.now(); const to = Math.max(this.count, Math.min(round, this.count + most)), last = (x: Job) => this.q.flights.turn(x.k, x.own), bad = order.filter((x) => this.q.flights.marked(x.k, x.own)).sort((x, y) => last(x) - last(y)), /* (they take turns: one who is refused every time keeps none of the others out) */ good = order.filter((x) => !bad.includes(x)); if (!bad.length || !good.length) return this.part(bad.length ? bad : good, to);
     const kept = to > this.count ? Math.min(this.q.spoilers(to - this.count, order[0].own), Math.ceil(bad.reduce((n, x) => n + x.cost, 0))) : 0; this.part(good, to - kept); this.part(bad, Math.min(to, this.count + kept)); this.part(good, to); this.part(bad, to);
   }
   /** first those that belong to this round, no fuller than needed, then whoever else finds a place. A new transaction is opened by whoever comes first: weight decides nothing here */

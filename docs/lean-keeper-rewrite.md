@@ -48,7 +48,7 @@ One round: read (one request) -> decide -> hand over, without waiting. What it d
 
 - Other markets than we read (122, 125): from now on he shares only with others like him, 4 together, then 2, then alone. A landing takes one step back, once he has caused no refusal for 150 slots.
 - Well again (116) or broke by now: the first time it means nothing, then the same.
-- Transactions with such traders get at most half of a round while others wait, and choose their takeover portfolio after the others. Among them whoever was refused last goes last.
+- Transactions with such traders get at most half of a round while others wait, and choose their takeover portfolio after the others. Among them they take turns: whoever had the last one, refused or landed, goes last.
 - Those who failed on chain because of somebody else: half as many together each time (16, 8, 4, 2, 1), until one lands. While anybody makes transactions fail, the chain is asked about those on their way by the clock, not one round later.
 - A plan on an account that was read more than 4 slots before is our own mistake, and so is our own portfolio that changed or has too little money. Nobody is blamed for it.
 - Traders whose need may be over three price steps on or back travel apart from the others, 4 at most. The others travel with those of like weight.

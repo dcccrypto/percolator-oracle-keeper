@@ -28,7 +28,7 @@ const PACE: [number, number, number] = [1_000, 3_000, 5_000];
 /** foreign markets (of portfolios that also trade here) and portfolios in one read at most */
 const FOREIGN = 60, PFLS = 250, GONE_MS = 120_000;
 /** a round waits this long for the other requests once the first is answered */
-const /** a crank that was just sent shows after so long */ WAKE_MS = 600, LATE_MS = 1_500, /** with more work than a round has transactions for, rounds are longer, so that the read costs less of the budget: so many requests each, and this long at most */ CROWD_REQUESTS = 6, CROWD_MS = 4_000, /** transactions of one round at most, and never more than the budget has in a second (12 on a small one): nodes count by the second */ MOST = 200, FEW = 12, /** longest pause because of a crowded node */ CROWDED_MS = 8_000;
+const /** a crank that was just sent shows after so long */ WAKE_MS = 600, LATE_MS = 1_500, /** a round that failed is repeated after this long at the earliest */ RETRY_MS = 500, /** with more work than a round has transactions for, rounds are longer, so that the read costs less of the budget: so many requests each, and this long at most */ CROWD_REQUESTS = 6, CROWD_MS = 4_000, /** transactions of one round at most, and never more than the budget has in a second (12 on a small one): nodes count by the second */ MOST = 200, FEW = 12, /** longest pause because of a crowded node */ CROWDED_MS = 8_000;
 
 /** Which foreign markets are read in this round. `worth` = the largest position on our markets of anybody who holds it. Dollars times the time since it was last read: whoever has much on ours is judged on fresh
  *  prices also when somebody makes hundreds of such markets with a little of ours in each, and nobody waits for ever */
@@ -86,8 +86,14 @@ export class Keeper {
 
   /** one round. The answer is the pause until the next one */
   async round(): Promise<number> {
-    const t0 = this.now(); this.stats.rounds++;
-    try { await this.step(); this.stats.lastOkMs = this.now(); this.stats.lastError = ""; } catch (e) { this.stats.failed++; this.stats.lastError = errText(e).slice(0, 200); this.o.log(`WARNING round failed: ${this.stats.lastError}`); }
+    const t0 = this.now(), usual = await this.once(t0); if (!this.failures) return usual;
+    // a round whose read failed has only used what it asked: it is repeated when that is earned again, twice as long after each failure in a row, never later than usual
+    return Math.min(usual, Math.max(RETRY_MS, (this.chain.asked / (this.chain.rate ?? this.o.cfg.perMin / 60)) * 1_000) * 2 ** Math.min(10, this.failures - 1));
+  }
+  /** rounds in a row that failed */ private failures = 0;
+  private async once(t0: number): Promise<number> {
+    this.stats.rounds++;
+    try { await this.step(); this.failures = 0; this.stats.lastOkMs = this.now(); this.stats.lastError = ""; } catch (e) { this.failures++; this.stats.failed++; this.stats.lastError = errText(e).slice(0, 200); this.o.log(`WARNING round failed: ${this.stats.lastError}`); }
     this.scans(); this.stats.roundMs = this.now() - t0;
     const [hot, open, idle] = this.o.pace ?? PACE, positions = [...this.served.keys()].some((k) => (this.markets.get(k)?.activeLegs ?? 0n) > 0n), // markets of users make the rounds faster only while there is budget to spare
       ours = this.liquidator.hot || this.prices.behind, base = ours || (this.chain.bucket.fill >= USER_FILL && (this.liquidator.hotUser || this.prices.behindUser || this.stats.lastError === "" && (this.registry.grew || this.unseen || this.fresh()))) ? hot : positions ? open : idle, fill = this.chain.own.fill; this.heated = !ours && base === hot;
