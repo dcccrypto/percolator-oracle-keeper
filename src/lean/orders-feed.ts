@@ -1,10 +1,10 @@
 /**
  * The live price of every user token for one price server of the pool orders (percolator-lean companions/orders-server): the spot price of the token's own DEX pools.
  * An order is filled at the first price made after it arrived. A DEX price is made slot by slot, and what a node answers is the state at the end of a slot X. So an
- * order that arrives while slot S runs gets the state of S + 1 or later, never an older one, however far the node is behind: with prices one slot old a bot that
- * reads the chain faster than we do empties a pool. What the running slot is we take from everything that we heard (`Slots`). `at` of a price is the start of its
- * slot X: a price serves the orders that arrived before it. For a waiting order the token's pools are read when the node should have the slot, and again until it
- * has; other markets are read now and then. There is no average: the fill is at the worse of this price and the market's mark, and the mark is the average.
+ * order gets the state of a slot that ended at least EARLY_MS after it arrived, never an older one, however far the node is behind: with prices one slot old a bot
+ * that reads the chain faster than we do empties a pool. When slots begin and end we take from everything that we heard (`Slots`). `at` of a price is the end of its
+ * slot less EARLY_MS: a price serves the orders that arrived before that. For a waiting order the token's pools are read when the node should have the slot, and
+ * again until it has; other markets are read now and then. There is no average: the fill is at the worse of this price and the market's mark, and the mark is the average.
  */
 import type { LoadedPolicy, PoolLeg } from "./pushfeed/policy.ts";
 import { legKey, MAX_KEYS_PER_READ, type PoolReader } from "./pushfeed/sources/pool.ts";
@@ -19,6 +19,9 @@ export const OPEN_MS = 1_000, COLD_MS = 5_000;
 export const WANT_MS = 3_000;
 /** a state that began this long ago is a sign of a node that is far behind */
 export const LATE_MS = 5_000;
+/** news of a slot is late by less than this, at its fastest: the first shred of a slot reaches a node 30 to 80 ms after it was made. Without it somebody who sees the
+ *  first trades of a slot before we know that it has begun could still get the price from before it */
+export const EARLY_MS = 120;
 /** between two reads for the same waiting order */
 export const AGAIN_MS = 150;
 /** open interest a side, at most this share of what is in the token's pools right now (both sides). The feed's own cap was set from the depth at the launch */
@@ -41,7 +44,7 @@ export function priceOf(m: FeedMarket, r: Pick<PoolReader, "spot" | "quoteReserv
 }
 
 /** Which slot runs, from every slot number that we heard and when. News is late by a varying time and never early, so slot X began no later than any of it
- *  says: the earliest of (heard s at t) -> t + (X - s) * the length of a slot. What is left is the delay of the fastest news (the first shred of a slot reaches a node 30-80 ms after it was made), less than a slot: hence S + 1. */
+ *  says: the earliest of (heard s at t) -> t + (X - s) * the length of a slot. What is left is the delay of the fastest news: hence EARLY_MS. */
 export class Slots {
   private h: { s: number; t: number }[] = []; newest = 0;
   hear(s: number, t: number) { const x = this.h.find((y) => y.s === s); if (x) x.t = Math.min(x.t, t); else this.h.push({ s, t }); if (s > this.newest) { this.newest = s; this.h = this.h.filter((y) => y.s >= s - 150); } }
@@ -75,7 +78,7 @@ export class OrdersFeed {
     const wait: FeedMarket[] = [], due: FeedMarket[] = [];
     for (const m of this.markets.values()) {
       const w = this.want.get(m.id), ago = t - (this.readAt.get(m.id) ?? 0);
-      if (w) { const s = this.o.slots.at(w.a, t), ready = s === undefined ? undefined : this.o.slots.start(s + 2, t); if (ago >= AGAIN_MS && (ready === undefined || t >= ready + this.lag)) wait.push(m); }
+      if (w) { const s = this.o.slots.at(w.a + EARLY_MS, t), ready = s === undefined ? undefined : this.o.slots.start(s + 1, t); if (ago >= AGAIN_MS && (ready === undefined || t >= ready + this.lag)) wait.push(m); }
       else if (left >= 3 && ago >= ((this.hotUntil.get(m.id) ?? 0) > t ? OPEN_MS : COLD_MS)) due.push(m);
     }
     const k = wait.length ? this.turn++ % wait.length : 0, out: FeedMarket[] = []; let keys = 2;
@@ -87,7 +90,7 @@ export class OrdersFeed {
     try {
       const t = this.o.now(), ms = this.pick(t); if (!ms.length) return; this.o.reads.take(); const first = new Set(ms.filter((m) => { const w = this.want.get(m.id); return w && (this.readAt.get(m.id) ?? 0) < w.a; }).map((m) => m.id)); ms.forEach((m) => this.readAt.set(m.id, t)); lane.reset();
       const legs = ms.flatMap((m) => legsOf(m).flatMap((l) => (l.quote ? [l, l.quote] : [l]))), mine = new Set(ms.flatMap((m) => legsOf(m).map(legKey)));
-      const res = await lane.reader.sample(legs, mine), slot = lane.slot(), end = this.o.now(), at = slot === undefined ? undefined : this.o.slots.start(slot, end); if (at === undefined || end - at > LATE_MS) { this.fail("a node far behind, or no slots heard"); return; }
+      const res = await lane.reader.sample(legs, mine), slot = lane.slot(), end = this.o.now(), over = slot === undefined ? undefined : this.o.slots.start(slot + 1, end), at = over === undefined ? undefined : over - EARLY_MS; if (at === undefined || end - at > LATE_MS) { this.fail("a node far behind, or no slots heard"); return; }
       for (const m of ms) {
         const w = this.want.get(m.id);
         if (w && first.has(m.id)) this.lag = Math.min(600, Math.max(0, this.lag + (at > w.a ? -10 : 20))); // two of three first reads have the slot

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { COLD_MS, HOT_MS, LATE_MS, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
+import { COLD_MS, EARLY_MS, HOT_MS, LATE_MS, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
 import { loadPolicy, type PoolLeg } from "./pushfeed/policy.ts";
 import { legKey } from "./pushfeed/sources/pool.ts";
 import { expandUserPolicy, SOL_USD_LEG, type FeedEvent } from "./pushfeed/user-policy.ts";
@@ -41,11 +41,12 @@ test("which slot runs: the earliest news counts, late and jumpy news does not", 
   const t = 10_000 + 59 * 250 + 100; assert.ok(Math.abs(x.ms - 250) < 5, `${x.ms}`); assert.ok(Math.abs(x.start(159, t)! - (10_000 + 59 * 250 + 40)) < 60, `${x.start(159, t)}`); assert.equal(x.at(t, t), 159); assert.equal(x.at(t + 250, t + 250), 160, "a slot of which we heard nothing yet");
   x.hear(161, t + 260); assert.equal(x.at(t + 270, t + 270), 161, "somebody saw a newer one"); assert.equal(x.start(161, t + 261 + LATE_MS), undefined, "nothing heard for long");
 });
-test("an order gets a slot that began after it arrived, however far the node is behind", async () => {
-  for (const behind of [1, 2, 4]) for (const off of [10, 100, 240]) {
-    const r = base(), s = start(r, [market("a")]); s.node.behind = behind; s.tick(10_000); await s.f.round(); s.tick(off); const arrived = s.t, slot = Math.floor(arrived / 250), k0 = r.legs.length; s.f.order("a"); let n = 0, got: Tick | undefined;
+test("an order gets a slot that ended well after it arrived, however far the node is behind", async () => {
+  for (const behind of [1, 2, 4]) for (const off of [10, 100, 125, 135, 240]) {
+    const r = base(), s = start(r, [market("a")]); s.node.behind = behind; s.tick(10_000); await s.f.round(); s.tick(off); const arrived = s.t, k0 = r.legs.length; s.f.order("a"); let n = 0, got: Tick | undefined;
     while (!got && n++ < 200) { await s.f.round(); got = s.out.find((x) => x.at > arrived); if (!got) s.tick(20); }
-    assert.ok(got!.at >= (slot + 1) * 250 - 1 && got!.at <= (slot + 2) * 250 + 1, `${got!.at - slot * 250}`); assert.ok(s.t - arrived <= (behind + 2) * 250 + 150, `${s.t - arrived} ms`); assert.ok(r.legs.length - k0 <= behind + 3, `${r.legs.length - k0} reads`);
+    const slot = Math.round((got!.at + EARLY_MS) / 250) - 1, end = (slot + 1) * 250, need = Math.floor((arrived + EARLY_MS) / 250); assert.ok(end > arrived + EARLY_MS - 1, `${end - arrived}`); assert.ok(slot >= need && slot <= need + 1, `slot ${slot}, the first that will do is ${need}`);
+    assert.ok(s.t - arrived <= (behind + 1) * 250 + EARLY_MS + 170, `${s.t - arrived} ms`); assert.ok(r.legs.length - k0 <= behind + 3, `${r.legs.length - k0} reads`);
     const k = r.legs.length; s.tick(200); await s.f.round(); assert.equal(r.legs.length, k, "done: it is not read again");
   }
 });
