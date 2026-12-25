@@ -11,7 +11,7 @@ import { PORTFOLIO_SIZE, unsettledPnl, type Market } from "./vendor/core2/index.
 import { isOpen, mkt, readPortfolio, type Pfl } from "./core.js";
 import type { Acct } from "./chain.js";
 
-export interface Row { p: Pfl; slot: number; readMs: number; /** the last scan did not show it, though it had positions */ lost?: boolean }
+export interface Row { p: Pfl; slot: number; readMs: number; /** the last scan did not show it, though it had positions */ lost?: boolean; /** (launch.ts) a bank that is not older than this does not know the account: it was closed */ none?: boolean }
 const SCAN_MS = 60_000, SCAN_SOON_MS = 8_000, /** when only positions on markets of users changed: anybody can change those all day long */ SCAN_USER_MS = 20_000, FAIL_MS = 5_000;
 /** a portfolio is near trouble below this share (percent) of its maintenance margins */
 const NEAR_PCT = 130n;

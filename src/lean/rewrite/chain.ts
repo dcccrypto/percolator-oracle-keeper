@@ -60,9 +60,10 @@ export class Chain {
   get perMinute(): number { const t = this.o.now() - 60_000; while (this.recent.length && this.recent[0] < t) this.recent.shift(); return this.recent.length; }
   private readonly answers: number[] = []; private readonly refusals: number[] = []; private limit: { rate: number; sinceMs: number; atMs: number; cutMs: number; refusedMs: number } | null = null; private roundMs = -Infinity; private left_ = Infinity; private count = 0;
   /** answers that a round needs, by what the last rounds asked: one refusal in five is no reason to ask less */ get perRound(): number { return this.asked * 0.8; } private asked = 0;
+  /** how often the node said that it is asked too much */ crowds = 0;
   private said429(): void {
-    const t = this.o.now(); this.bucket.empty(); this.own.empty(); while (this.answers[0] < t - FROM_MS) this.answers.shift(); this.refusals.push(t); while (this.refusals[0] < t - FROM_MS) this.refusals.shift(); const now = this.rate, l = this.limit, per = (n: number) => Math.max(LEAST, (n * 1_000) / FROM_MS); if (!l || now === null) { const n = this.refusals.length; if (n < CROWD || n * 3 < this.answers.length) return; this.limit = { rate: per(this.answers.length), sinceMs: t, atMs: t, cutMs: t, refusedMs: t }; return; }
-    l.rate = now; l.atMs = t; l.refusedMs = t; if (t - l.cutMs >= CUT_MS) { l.rate = Math.max(per(this.answers.filter((x) => x > l.sinceMs).length), l.rate * 0.8); l.cutMs = t; }
+    const t = this.o.now(); this.crowds++; while (this.answers[0] < t - FROM_MS) this.answers.shift(); this.refusals.push(t); while (this.refusals[0] < t - FROM_MS) this.refusals.shift(); const now = this.rate, l = this.limit, per = (n: number) => Math.max(LEAST, (n * 1_000) / FROM_MS), empty = () => { this.bucket.empty(); this.own.empty(); }; if (!l || now === null) { const n = this.refusals.length; if (n < CROWD || n * 3 < this.answers.length) return; empty(); this.limit = { rate: per(this.answers.length), sinceMs: t, atMs: t, cutMs: t, refusedMs: t }; return; }
+    empty(); l.rate = now; l.atMs = t; l.refusedMs = t; if (t - l.cutMs >= CUT_MS) { l.rate = Math.max(per(this.answers.filter((x) => x > l.sinceMs).length), l.rate * 0.8); l.cutMs = t; }
   }
   /** requests a second that the node answers now; null = it refuses none */
   get rate(): number | null { const l = this.limit, t = this.o.now(); if (!l) return null; if (t - l.refusedMs >= CALM_MS) { this.limit = null; return null; } return l.rate * GROW ** ((t - Math.max(l.atMs, l.cutMs)) / 1_000); }

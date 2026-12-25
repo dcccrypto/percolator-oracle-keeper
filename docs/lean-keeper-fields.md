@@ -16,6 +16,7 @@ Nothing in this table is part of the order of urgent work except the marks and s
 | `Outbox.dropped` | our own sends | a read from before the newest forgotten takeover decides nothing | only a node 512 slots behind |
 | `Outbox.blockedUntilMs`, `Outbox.journalError` | the disk | no takeover for 180 s after a journal that cannot be read, or while none can be written | an alarm (health code 2) |
 | `Outbox.settling` | the node | the question about our takeovers never runs twice at once, separately for ours and users' | time limit of the request |
+| `Chain.crowds` | the node, and whoever shares its limit | after a 429 the closings that were not sent yet wait for the next round | |
 | `Chain.limit`, `Chain.answers`, `Chain.refusals` | the node, and whoever shares its limit | how many requests a round may ask, so how many takeovers share a transaction | never less than 5 a round; gone after 60 s without a refusal; not less than what the node did answer |
 | `Chain.roundMs`, `Chain.left_`, `Chain.count`, `Chain.asked` | our own requests | the same: requests since the last round, left in this one, asked in the last ones | the same |
 | `Chain.slack` | the node | how long an answer is waited for, 1 to 3 times 8 s | one quick answer brings it back |
@@ -60,12 +61,12 @@ There every market counts the same. Its order of closings uses nothing of this b
 | field | who can change it | what it decides | what limits it |
 |---|---|---|---|
 | `LaunchKeeper.sent` | our own sends | whose effect is looked for in the next read | gone when a read shows it |
-| `LaunchKeeper.asked` | who is below his margin; a refusal | op 22 for him again after 10 slots, from the third time on twice as long, 80 at most; after a refusal he goes by himself | he is closed by Op 12 all the same when he is broke |
+| `LaunchKeeper.asked` | who is below his margin; a refusal | op 22 for him again after 10 slots, from the third time on twice as long, 80 at most; after a refusal in threes, then by himself | he is closed by Op 12 all the same when he is broke |
 | `LaunchKeeper.shut` | the pool's program; an old price | op 22 is not sent to a pool for 3 s after an old price, 10 minutes when its program does not know it | Op 12 goes on |
-| `LaunchKeeper.seats`, `Seats.of`, `Seats.asked` | the chain | which seat a portfolio sits in; asked once, after 60 s again when there was none | |
+| `LaunchKeeper.seats`, `Seats.of`, `Seats.asked` | the chain | which seat a portfolio sits in; asked once for each owner of the portfolio, after 60 s again when there was none | |
 | `LaunchKeeper.markets`, `LaunchKeeper.slots`, `LaunchKeeper.gone`, `LaunchKeeper.served`, `LaunchKeeper.cut` | the chain, launches | the newest answer about each market; one that does not show for 2 minutes is dropped | |
 | `LaunchKeeper.foreignMs` | who holds positions outside of our launcher's markets | which 60 of those markets are read in this round | |
-| `LaunchKeeper.late`, `LaunchKeeper.told` | the node; whoever posts a price | answers that came after their round, used in the next; prices told in the last 50 ms, whose cranks go out together | |
+| `LaunchKeeper.late`, `LaunchKeeper.none`, `LaunchKeeper.told` | the node; whoever posts a price | the block of an answer that does not know an account, until the end of the round; answers that came after their round, used in the next; prices told in the last 50 ms, whose cranks go out together | |
 | `LaunchKeeper.hot`, `LaunchKeeper.fresh` | who has to be closed; launches | the pace | the budget |
 | `LaunchKeeper.lamports` | everybody who causes work | below `LEAN_PAYER_CRIT_SOL` only prices of markets with positions, and closings | |
 | `LaunchKeeper.unix`, `LaunchKeeper.clockMs` | the chain | the time of the last block, for the age of prices | |

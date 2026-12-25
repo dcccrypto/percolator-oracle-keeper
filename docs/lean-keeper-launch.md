@@ -13,19 +13,25 @@ In a pool every position sits in a seat of its own with one market, and a side i
 Anybody may send both. Op 22 leaves a seat alone that has enough margin, so a gift can not spoil it for the others. A pool whose program does not know op 22 (it answers 123) is asked again after 10 minutes and served with Op 12 meanwhile.
 
 ## A round
-1. One read: clock, key, launcher cfgs, all markets and price accounts, new launches, the pools; then seats: those with a transaction on its way, and in the places left over those near their margin and the others, who was read longest ago first. Parts of 100 accounts; the first is asked for twice, any other may fail.
+1. One read: clock, key, launcher cfgs, all markets and price accounts, new launches, the pools (the largest markets in the first part); then seats: those with a transaction on its way, and in the places left over those near their margin and the others, who was read longest ago first. Parts of 100 accounts; the first is asked for twice, any other may fail.
 2. Prices: every market whose mark is away from its feed, 12 in one transaction, the largest open interest first. With `LEAN_WS_URL` new prices start this at once, those of the same moment together.
-3. Closings: by what the buffer would pay after another 10 % (`atStake`), whole transactions compared with each other. Whoever is closed was read in the same round.
-4. Only when the budget has room: dead places, gains of ended markets, losses that somebody's gain waits for, the pools' cranks and records, fees.
+3. Closings: by what the buffer would pay after another 10 % (`atStake`), whole transactions compared with each other. Whoever is closed was read in the same round. A small budget sends them in waves (2 at a time for 60 requests a minute, 20 for 600), and a 429 ends the round.
+4. Only when the budget has room: dead places, gains of ended markets, losses that somebody's gain waits for (not while the price is still more than 1 % away), the pools' cranks and records, fees.
 
-Pause: 1 s while somebody has to be closed or a mark is on its way, 3 s with positions, 5 s without. Longer when the budget is used up or the node refuses.
+Pause: 1 s while somebody has to be closed or a mark is on its way, 3 s with positions, 5 s without. Longer when the budget is used up or the node refuses. Following prices faster than that, and markets without positions, only use the first quarter of the budget; the rest is there when somebody has to be closed. One 429 now and then changes nothing; three in 20 s that are a quarter of all requests are a limit, and the pace follows what the node answers.
 
 ## What goes wrong and what happens then
 | | |
 |---|---|
 | one of 24 is refused by the node's simulation | he leaves the transaction, the others are sent again at once |
 | somebody heals one of the 24 between simulation and landing, so all fail | sent again after 10 slots in twelves, then sixes, threes, one by one. Each time costs him what the trader owes |
-| op 22 is refused because of one seat | each goes by himself from the next round on |
+| op 22 is refused because of one seat | the same seats go in threes, then one by one |
+| op 22 is refused because of the price or the relay (106, 1052, 300 to 305, 960 to 983) | that pool is asked again after 3 s, the seats stay together |
+| somebody is refused every time | he is tried in every round, but those who were refused use at most half of it while others wait |
+| an account was closed since the last scan | the read before the closing says so: it is left out |
+| a node knows no account of a market | an answer of an older block says nothing. A newer one for 2 minutes: the market is dropped, and looked at again after every scan that has its record |
+| a trader is broke and also has a position in a dead market that we do not serve | that market is wound down in the same transaction |
+| a Pyth feed is less sure of its price than the relay allows | no crank is sent, health says so |
 | a part of the read, or a scan, fails | its accounts are left out of this round |
 | the price of a market is too old | nobody there can be closed: health says so |
 | the buffer does not cover a debt | the program ends that market: ALARM in the log |
@@ -33,16 +39,30 @@ Pause: 1 s while somebody has to be closed or a mark is on its way, 3 s with pos
 ## Limits
 Terms of the launch: 20 % initial and 10 % maintenance margin, the mark moves at most 10 % in 150 slots (36 s at 240 ms). A side of a pool of $50,000 is at most $10,000. All seats of a market at 5x, opened at one price, pass their margin in the same moment, and are broke 150 slots later.
 
-Tests `L_CAPS_*` with Op 12 alone (program without op 22): full markets, all longs with 21 % margin, a fall of 30 %, a node that refuses everything above the budget. Paid by the buffers:
+Tests `U_CAPS_*` (`e2e/under.test.ts`, the certified program with op 22): full markets, all longs at 5x, a fall of 30 % at once, a node that refuses everything above the budget. Paid by the buffers:
+
+| markets, dollars for each seat | seats | 60 requests a minute | 600 |
+|---|---|---|---|
+| 1, $1,000 | 10 | $0 | |
+| 1, $100 | 100 | $0 | $0 |
+| 3, $1,000 | 30 | $0 | |
+| 3, $200 | 150 | $0 | $0 |
+| 10, $200 | 500 | | $0 |
+
+Nobody was closed broke. At 5x a trader who holds through such a fall loses his margin: he is closed at the feed's price, not at the mark that is still on its way.
+
+Tests `L_CAPS_*` with Op 12 alone (what is left when a pool's program does not know op 22): full markets, all longs with 21 % margin, a fall of 30 %, a node that refuses everything above the budget. Paid by the buffers:
 
 | markets, dollars for each seat | seats | 60 requests a minute | 600 |
 |---|---|---|---|
 | 1, $1,000 | 10 | $2.68 | $2.68 |
 | 1, $100 | 100 | | $2.68 |
 | 3, $1,000 | 30 | $8.04 | |
-| 3, $200 | 150 | $362 | $8.04 |
+| 3, $200 | 150 | $8.04 | $8.04 |
 
-More than that at once is served by size. 20 full markets of $10 seats (20,000 seats in 36 s) are more than 600 requests a minute can close: the largest go first, the buffers pay for the rest.
+Those are for slots of 400 ms and a post every 10 s. The mark follows in steps, and a step that goes past the point where somebody is broke is paid by the buffer whatever the keeper does: with slots of 240 ms $137 for each full market at a post every 10 s, $29 at one every 5 s. Op 22 does not have this cost.
+
+More than that at once is served by size. 20 full markets of $10 seats (20,000 seats in 36 s) are more than 600 requests a minute can close: the largest go first, the buffers pay for the rest. The scan that finds new seats reads every portfolio of the dex (904 bytes each) at most every 8 s and gives up after 20 s; it has been tried with hundreds, not with 20,000.
 
 ## Settings
 `LEAN_KEEPER=launch`, `LEAN_MANIFEST`, `LEAN_CLUSTER`, `LEAN_RPC_URL`, `LEAN_KEYPAIR`, `LEAN_RPC_PER_MIN` (60 on the shared devnet node), `LEAN_WS_URL`, `LEAN_MAX_MARKETS`, `LEAN_HEALTH_FILE`; without `--live` (or `LEAN_LIVE=1` off mainnet) it only says what it would do. `LIQ_*` and `LEAN_USER_*` are not used. The key needs SOL for fees and nothing else.

@@ -3,7 +3,7 @@
  * PAID = a paid node (600 requests a minute), FREE = the shared gateway (60). A `gate` refuses everything above that, as the node does.
  */
 import assert from "node:assert/strict";
-import { Keypair, SystemProgram, Transaction } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { PushWorld, missingPush } from "./pushworld.js";
 import { FR, U, core, test, type Launched, type Trader } from "./world.js";
 import { gate } from "./limits.js";
@@ -12,13 +12,15 @@ import { CLOSINGS } from "../launch.js";
 const skip = missingPush, PAID = { LEAN_RPC_PER_MIN: "600" }, FREE = { LEAN_RPC_PER_MIN: "60" }, T = { skip, timeout: 600_000 };
 const mark = (w: PushWorld, l: Launched) => w.M(l.market).markPrice, sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0), open = (w: PushWorld, l: Launched, t: Trader) => w.P(t).legs.some((x) => x.market.equals(l.market) && x.rawBasis > 0n);
 const closings = (w: PushWorld) => w.landed.filter((x) => x.ok && x.ops.includes("percolator:12")), dollars = (x: bigint) => Number(x) / 1e6;
-/** three pushers post every 10 s; `told`: the websocket says so at once */
-const posts = (w: PushWorld, ms: number, told = false) => { for (let at = 10_000; at < ms; at += 10_000) w.later.push({ ms: w.ms + at, f: () => { for (const f of w.feeds) { w.post(f, f.price); if (told) void w.tell(f.key); } } }); };
+/** three pushers post every 10 s (POST_MS); `told`: the websocket says so at once */
+const posts = (w: PushWorld, ms: number, told = false, every = Number(process.env.POST_MS ?? 10_000)) => { for (let at = every; at < ms; at += every) w.later.push({ ms: w.ms + at, f: () => { for (const f of w.feeds) if (f.live) { w.post(f, f.price); if (told) void w.tell(f.key); } } }); };
 /** launched markets with a price and a buffer, and `n` longs of `usd` each at nearly 5x against the pool of each */
 async function stage(markets: number, n: number, usd: bigint, o: { env?: Record<string, string>; told?: boolean; buffer?: bigint } = {}) {
   const w = new PushWorld(), feeds = Array.from({ length: markets }, (_, i) => w.pushFeed(`T${i}`, U)), k = w.launchKeeper({ env: o.env ?? PAID, told: o.told ?? true }); await w.run(k, 5_000); const l = feeds.map((f) => w.launchUser(f));
   await w.run(k, 60_000, () => l.every((x) => mark(w, x) > 0n)); const pools = l.map(() => w.trader(100_000n * U)), all = l.map((x, i) => { w.buffer(x.market, o.buffer ?? 5_000n * U); return Array.from({ length: n }, () => { const t = w.trader((usd * U * 21n) / 100n); w.trade(x.market, t, pools[i], usd * U); return t; }); }); await w.run(k, 40_000); return { w, k, feeds, l, pools, all };
 }
+/** a Pyth price, which (unlike ours) may jump as far as it likes from one post to the next */
+const pyth = (w: PushWorld, name: string, price = U) => { const f = w.feed(name, price); f.idx = w.feeds.filter((x) => !("push" in x)).length - 1; return f; };
 type Stage = Awaited<ReturnType<typeof stage>>;
 const fall = (s: Stage, to: bigint, told = true) => { for (const f of s.feeds) { s.w.post(f, to); if (told) void s.w.tell(f.key); } posts(s.w, 900_000, told); };
 const buffers = (s: Stage) => s.l.reduce((n, x) => n + s.w.M(x.market).buffer, 0n), paid = (s: Stage, had: bigint) => dollars(had - buffers(s));
@@ -51,7 +53,7 @@ for (const [name, env, n, most, pace] of [["PAID", PAID, 40, 15_000, 660], ["FRE
 });
 
 // markets, dollars each, requests a minute, most that the buffers may pay (share of the longs)
-for (const [m, usd, perMin, most] of [[1, 1_000n, 60, 0.001], [3, 1_000n, 60, 0.01], [3, 200n, 60, 0.02], [1, 100n, 600, 0.002], [3, 200n, 600, 0.003]] as const) test(`L_CAPS_${m}_${usd}_${perMin} ${m} market(s) with $10,000 of longs each, $${usd} each, fall by 30 % together, and the node refuses everything above ${perMin} requests a minute`, T, async (c) => {
+for (const [m, usd, perMin, most] of [[1, 1_000n, 60, 0.001], [3, 1_000n, 60, 0.003], [3, 200n, 60, 0.003], [1, 100n, 600, 0.002], [3, 200n, 600, 0.003]] as const) test(`L_CAPS_${m}_${usd}_${perMin} ${m} market(s) with $10,000 of longs each, $${usd} each, fall by 30 % together, and the node refuses everything above ${perMin} requests a minute`, T, async (c) => {
   const s = await stage(m, Number(10_000n / usd), usd, { env: { LEAN_RPC_PER_MIN: String(perMin) } }), { w, k } = s, no = gate(w, perMin), had = buffers(s), t0 = w.ms, c0 = w.calls.length; fall(s, (U * 70n) / 100n);
   await w.run(k, 900_000, () => s.l.every((x) => w.M(x.market).oiLong === 0n)); c.diagnostic(JSON.stringify({ seats: s.all.flat().length, seconds: (w.ms - t0) / 1000, transactions: closings(w).length, bufferPaid: paid(s, had), requestsAMinute: Math.round(((w.calls.length - c0) / (w.ms - t0)) * 60_000), refusedByNode: no() }));
   assert.ok(s.l.every((x) => w.M(x.market).oiLong === 0n && w.M(x.market).statusName === "Active")); assert.equal(w.conserved(), 0n); assert.ok(paid(s, had) <= most * 10_000 * m, `$${paid(s, had)}`);
@@ -90,11 +92,11 @@ test("L_HANG the second read of those who are to be closed does not answer: the 
 });
 
 test("L_EMPTY 30 markets without a position whose prices jump all the time do not use up what a market with positions needs", T, async (c) => {
-  const s = await stage(1, 10, 1_000n, { env: FREE }), { w, k, l: [l] } = s, feeds = Array.from({ length: 30 }, (_, i) => w.pushFeed(`E${i}`, U)); await w.run(k, 60_000); const empty = feeds.map((f) => w.launchUser(f)); await w.run(k, 120_000, () => empty.every((x) => mark(w, x) > 0n)); assert.ok(empty.every((x) => mark(w, x) > 0n));
+  const s = await stage(1, 10, 1_000n, { env: FREE }), { w, k, l: [l] } = s, feeds = Array.from({ length: 30 }, (_, i) => pyth(w, `E${i}`)); await w.run(k, 60_000); const empty = feeds.map((f) => w.launch(f)); await w.run(k, 120_000, () => empty.every((x) => mark(w, x) > 0n)); assert.ok(empty.every((x) => mark(w, x) > 0n));
   const had = buffers(s), no = gate(w, 60), c0 = w.calls.length, t0 = w.ms; let up = false;
   const jump = () => { up = !up; for (const f of feeds) { w.post(f, up ? (U * 104n) / 100n : U); void w.tell(f.key); } w.later.push({ ms: w.ms + 3_000, f: jump }); }, post = () => { w.post(s.feeds[0], (U * 70n) / 100n); void w.tell(s.feeds[0].key); w.later.push({ ms: w.ms + 10_000, f: post }); }; jump(); post();
   await w.run(k, 400_000, () => w.M(l.market).oiLong === 0n); const rate = ((w.calls.length - c0) / (w.ms - t0)) * 60_000; c.diagnostic(`${Math.round(rate)} requests a minute, ${no()} refused by the node, closed after ${(w.ms - t0) / 1000} s, the buffer paid $${paid(s, had)}`);
-  assert.equal(w.M(l.market).oiLong, 0n); assert.ok(paid(s, had) <= 50, `$${paid(s, had)}`); assert.ok(rate <= 90, `${rate} requests a minute`); assert.equal(w.conserved(), 0n);
+  assert.equal(w.M(l.market).oiLong, 0n); assert.ok(paid(s, had) <= 50, `$${paid(s, had)}`); assert.ok(rate <= 90, `${rate} requests a minute`); assert.ok(no() <= 1, `${no()} refused by the node`); assert.equal(w.conserved(), 0n);
 });
 
 test("L_END a market that winds down: places are cleared, gains paid, and it is resolved and forgotten", T, async () => {
@@ -107,7 +109,7 @@ test("L_END a market that winds down: places are cleared, gains paid, and it is 
 test("L_SILENT the pushers stop while a trader is broke: he waits, health says why, the loop does not run at its fastest for it, and he is closed when they come back", T, async () => {
   const s = await stage(1, 3, 100n), { w, k, l: [l], all: [all] } = s, f = s.feeds[0]; f.live = false; w.post(f, (U * 70n) / 100n); let on = true; const post = () => { if (!on) return; w.post(f, (U * 70n) / 100n); w.later.push({ ms: w.ms + 10_000, f: post }); }; post();
   // he breaks while no closing gets through; then the pushers go away until the mark itself is too old to close anybody at
-  w.fault = (m, a) => { if (m === "sendTransaction" && Transaction.from(a[0]).instructions.some((x) => x.data[0] === 12)) throw new Error("fetch failed"); return undefined; }; await w.run(k, 400_000, () => mark(w, l) <= (U * 78n) / 100n); assert.ok(mark(w, l) <= (U * 78n) / 100n); on = false; for (let i = 0; i < 200; i++) w.pass(10_000);
+  w.fault = (m, a) => { if (m === "sendTransaction" && Transaction.from(a[0]).instructions.some((x) => x.data[0] === 12)) throw new Error("fetch failed"); return undefined; }; await w.run(k, 400_000, () => mark(w, l) <= (U * 78n) / 100n); assert.ok(mark(w, l) <= (U * 78n) / 100n); on = false; w.pass(10_000); w.post(f, (U * 60n) / 100n); w.pass(400); w.post(f, (U * 60n) / 100n); for (let i = 0; i < 200; i++) w.pass(10_000); // (the last word of the pushers is a price where the mark never came)
   w.fault = () => undefined; const from = w.ms; await w.run(k, 60_000); const calls = sum(w.requests(w.ms - from)); assert.ok(calls <= 40, `${calls} requests a minute for a market whose pushers are silent`); assert.ok(open(w, l, all[0])); assert.match(k.health().reasons.join(), /price of .*(old|post)/); assert.match(k.health().reasons.join(), /3 broke for more than 30 s.*too old/); assert.equal(w.M(l.market).statusName, "Active", "our own market is never wound down");
   on = true; post(); await w.run(k, 400_000, () => !all.some((t) => open(w, l, t))); assert.ok(!all.some((t) => open(w, l, t))); assert.equal(w.conserved(), 0n); assert.equal(w.landed.filter((t) => !t.ok).length, 0);
 });
@@ -139,7 +141,7 @@ test("L_FOREIGN a broke trader is not shielded by a dead market that is not of o
 });
 
 test("L_GAIN somebody's gain waits for the losses of others: these are booked, and he is paid", T, async () => {
-  const s = await stage(1, 1, 100n), { w, k, l: [l] } = s, rich = w.trader(5_000n * U), won = w.trader(1_000n * U); w.trade(l.market, rich, won, 2_000n * U); for (const f of s.feeds) w.post(f, (U * 92n) / 100n); posts(w, 400_000); await w.run(k, 60_000, () => mark(w, l) <= (U * 921n) / 1_000n); await w.run(k, 20_000);
+  const s = await stage(1, 1, 100n), { w, k, l: [l] } = s, rich = w.trader(5_000n * U), won = w.trader(1_000n * U); w.trade(l.market, rich, won, 2_000n * U); for (const f of s.feeds) w.post(f, (U * 92n) / 100n); posts(w, 400_000); await w.run(k, 60_000, () => mark(w, l) <= (U * 921n) / 1_000n); await w.run(k, 80_000);
   const books = w.landed.filter((x) => x.ok && x.ops.length && x.ops.every((o) => o === "percolator:10")); assert.ok(books.some((x) => x.keys.includes(rich.pfl.toBase58()))); const was = w.P(won).capital + w.P(won).totalLockedMm;
   w.must([core.refreshPortfolio(w.ids.percolator, { dex: w.dex.publicKey, portfolio: won.pfl, markets: [l.market] })]); assert.ok(w.P(won).capital + w.P(won).totalLockedMm >= was + 150n * U, `${w.P(won).capital}`); assert.equal(w.conserved(), 0n);
 });
@@ -152,6 +154,57 @@ test("L_DUTIES a side that is worth nothing is cleared so that people can open a
 
 test("L_DRY without --live nothing is signed, and the log says what would be done", T, async () => {
   const w = new PushWorld(), f = w.pushFeed("T", U), k = w.launchKeeper({ live: false }); w.launchUser(f); await w.run(k, 60_000); assert.equal(w.signed.size, 0); assert.ok(w.lines.some((x) => /DRY would CRANK/.test(x))); assert.equal(k.health().mode, "dry");
+});
+
+/** a token account of our own */
+const purse = (w: PushWorld) => { const k = Keypair.generate().publicKey, b = Buffer.alloc(165); w.mint.toBuffer().copy(b, 0); w.admin.publicKey.toBuffer().copy(b, 32); b[108] = 1; w.set(k, b, new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA")); return k; };
+
+test("L_CLOSED five who sold, took their money and closed their accounts, while no scan works: they do not keep a place among those who are to be closed", T, async () => {
+  const s = await stage(1, 40, 50n), { w, k, l: [l], all: [all], pools: [pool] } = s, P = w.ids.percolator, five = Array.from({ length: 5 }, () => { const t = w.trader(210n * U); w.trade(l.market, t, pool, 1_000n * U); return t; }), rich = w.trader(2_000n * U); w.trade(l.market, rich, pool, 2_500n * U); await w.run(k, 40_000); w.fault = (m) => { if (m === "getProgramAccounts") throw new Error("503 Service Unavailable"); return undefined; }; fall(s, (U * 70n) / 100n); let left = false, at = 0;
+  await w.run(k, 400_000, () => {
+    if (!left && mark(w, l) <= (U * 805n) / 1_000n) { left = true; for (const t of five) { w.trade(l.market, pool, t, w.P(t).legs[0].rawBasis); w.must([core.withdrawCollateral(P, { dex: w.dex.publicKey, mint: w.mint, vault: w.vault, portfolio: t.pfl, owner: t.kp.publicKey, destToken: purse(w), amount: w.P(t).capital }), core.closeAccount(P, { portfolio: t.pfl, owner: t.kp.publicKey })], [t.kp]); } }
+    if (!at && mark(w, l) <= (U * 79n) / 100n) at = w.ms; return !all.some((t) => open(w, l, t)); });
+  assert.ok(left && at); assert.ok(!all.some((t) => open(w, l, t))); assert.ok(w.ms - at <= 5_000, `${w.ms - at} ms`); assert.ok(k.closer.stats.refused <= 5, `${k.closer.stats.refused}`); assert.equal(w.conserved(), 0n);
+});
+
+test("L_REFUSED the five largest are refused every time, whatever the reason: they use half of a round at most, and all others are closed at once", T, async () => {
+  const s = await stage(1, 60, 50n, { env: FREE }), { w, k, l: [l], all: [all], pools: [pool] } = s, five = Array.from({ length: 5 }, () => { const t = w.trader(210n * U); w.trade(l.market, t, pool, 1_000n * U); return t; }), bad = new Set(five.map((t) => t.pfl.toBase58())); await w.run(k, 40_000); let refused = 0, at = 0;
+  w.fault = (m, a) => { if (m !== "sendTransaction") return undefined; const i = Transaction.from(a[0]).instructions.findIndex((x) => x.programId.equals(w.ids.percolator) && x.data[0] === 12 && x.keys.some((y) => bad.has(y.pubkey.toBase58()))); if (i >= 0) { refused++; throw Object.assign(new Error(`Transaction simulation failed: Error processing Instruction ${i}: custom program error: 0x74`), { logs: [] }); } return undefined; };
+  fall(s, (U * 70n) / 100n); await w.run(k, 400_000, () => { if (!at && mark(w, l) <= (U * 79n) / 100n) at = w.ms; return !all.some((t) => open(w, l, t)); }); assert.ok(at); assert.ok(!all.some((t) => open(w, l, t))); assert.ok(w.ms - at <= 15_000, `${w.ms - at} ms`); assert.ok(refused >= 5); const n = refused; await w.run(k, 40_000); assert.ok(refused > n, "they are tried again"); assert.equal(k.health().code, 2); w.fault = () => undefined; await w.run(k, 30_000); assert.ok(!five.some((t) => open(w, l, t))); assert.equal(w.conserved(), 0n);
+});
+
+test("L_WAVES a small node that refuses the closings gets two in a round, not all of them at once", T, async () => {
+  const s = await stage(3, 50, 200n, { env: FREE }), { w, k } = s; let from = 0, now = 0, worst = 0; const round = k.round.bind(k); k.round = async () => { now = 0; const x = await round(); worst = Math.max(worst, now); return x; };
+  w.fault = (m, a) => { if (m !== "sendTransaction" || !Transaction.from(a[0]).instructions.some((x) => x.programId.equals(w.ids.percolator) && x.data[0] === 12)) return undefined; from ||= w.ms; if (w.ms - from > 5_000) return undefined; now++; throw new Error("429 Too Many Requests"); };
+  fall(s, (U * 70n) / 100n); await w.run(k, 400_000, () => s.l.every((x) => w.M(x.market).oiLong === 0n)); assert.ok(from); assert.equal(worst, 2); assert.ok(s.l.every((x) => w.M(x.market).oiLong === 0n)); assert.equal(w.conserved(), 0n);
+});
+
+test("L_OLDNODE a node that was restored from an old snapshot knows no market for more than two minutes: all are served again as soon as it is up to date", T, async () => {
+  const s = await stage(1, 3, 100n), { w, k, all: [all], l: [l] } = s, mine = new Set([w.keeperKey.publicKey, w.launcherCfg.publicKey].map(String)), before = w.slot - 5_000; posts(w, 200_000);
+  w.fault = (m, a) => { if (m === "getMultipleAccounts") return { context: { slot: before }, value: a[0].map((x: PublicKey) => (mine.has(String(x)) || String(x).startsWith("Sysvar") ? w.get(x) : null)) }; if (m === "getProgramAccounts") throw new Error("503"); return undefined; };
+  await w.run(k, 135_000); w.fault = () => undefined; await w.run(k, 30_000); assert.equal(k.served.size, 1); fall(s, (U * 70n) / 100n); await w.run(k, 400_000, () => !all.some((t) => open(w, l, t))); assert.ok(!all.some((t) => open(w, l, t)));
+});
+
+test("L_BACK a node that is up to date does not know a market for more than two minutes: the next scan that has its record brings it back", T, async () => {
+  const s = await stage(1, 1, 100n), { w, k, l: [l] } = s, gone = l.market.toBase58(); posts(w, 900_000); w.fault = (m, a) => (m === "getMultipleAccounts" ? { context: { slot: w.slot }, value: a[0].map((x: PublicKey) => (String(x) === gone ? null : w.get(x))) } : undefined);
+  await w.run(k, 135_000); assert.equal(k.served.size, 0); w.fault = () => undefined; await w.run(k, 320_000, () => k.served.size === 1); assert.equal(k.served.size, 1);
+});
+
+test("L_SHIELD a broke trader is not shielded by a dead market of our launcher that is not served (its guardian is himself)", T, async () => {
+  const s = await stage(1, 1, 100n), { w, k, l: [l], pools: [pool] } = s, P = w.ids, him = Keypair.generate(), bf = pyth(w, "B", 100n * U), b = w.launch(bf, { guardian: him.publicKey }), crank = () => w.send([FR.crank(P.feed_relay, { cfg: b.relay, market: b.market, source: bf.key, relayPda: FR.deriveRelayPda(P.feed_relay, b.relay)[0], percolator: P.percolator })]);
+  w.pass(800); crank(); assert.ok(mark(w, b) > 0n); await w.run(k, 60_000); assert.ok(!k.served.has(b.market.toBase58())); assert.ok(k.registry.launches.has(b.market.toBase58())); crank(); const t = w.trader(330n * U); w.trade(b.market, t, pool, 10n * U); w.trade(l.market, t, pool, 1_000n * U); w.post(bf, 94n * U); for (let i = 0; i < 200 && mark(w, b) > 94_100_000n; i++) { w.pass(800); crank(); } bf.live = false; w.must([FR.setHalt(P.feed_relay, { cfg: b.relay, guardian: him.publicKey, halt: true })], [him]);
+  w.fault = (m, a) => { if (m === "sendTransaction") { const x = Transaction.from(a[0]).instructions.filter((i) => i.programId.equals(P.percolator)); if (x.length && x.every((i) => i.data[0] === 10)) throw new Error("fetch failed"); } return undefined; }; // (his losses are not booked one by one before)
+  await w.run(k, 60_000); w.pass(400_000); fall(s, (U * 60n) / 100n); await w.run(k, 900_000, () => !open(w, l, t)); assert.ok(!open(w, l, t), k.health().reasons.join()); assert.equal(w.M(l.market).statusName, "Active"); assert.equal(w.M(b.market).statusName, "WindDown"); assert.equal(w.conserved(), 0n);
+});
+
+test("L_WIDE 12 markets with $2 positions whose feed is not sure of its price: nothing is asked for them", T, async (c) => {
+  const s = await stage(1, 1, 100n, { env: FREE }), { w, k } = s, f = pyth(w, "X", 100n * U), m = Array.from({ length: 12 }, () => w.launch(f)), two = [w.trader(1_000n * U), w.trader(1_000n * U), w.trader(1_000n * U), w.trader(1_000n * U)]; await w.run(k, 90_000, () => m.every((x) => mark(w, x) > 0n)); posts(w, 400_000);
+  m.forEach((x, i) => { w.pass(400); w.send([FR.crank(w.ids.feed_relay, { cfg: x.relay, market: x.market, source: f.key, relayPda: FR.deriveRelayPda(w.ids.feed_relay, x.relay)[0], percolator: w.ids.percolator })]); w.trade(x.market, two[i % 2], two[2 + (i % 2)], (2n * U) / 100n); });
+  f.live = false; const go = () => { w.post(f, 103n * U); const d = w.get(f.key)!.data; d.writeBigUInt64LE((f.price * 300n) / 10_000n, 81); w.set(f.key, d, w.pythOwner, 5_000_000); w.later.push({ ms: w.ms + 10_000, f: go }); }; go(); await w.run(k, 60_000); const from = w.ms, no = k.cranks.stats.refused; await w.run(k, 60_000); const calls = sum(w.requests(w.ms - from)); c.diagnostic(`${calls} requests in a quiet minute`); assert.equal(k.cranks.stats.refused, no); assert.ok(calls <= 40, `${calls}`); assert.match(k.health().reasons.join(), /not sure enough/);
+});
+
+test("L_DRIP a launch whose relay is never made does not keep the loop at its fastest", T, async (c) => {
+  const s = await stage(1, 1, 100n), { w, k } = s; posts(w, 600_000); await w.run(k, 60_000); const x = w.launchIxs(s.feeds[0]); w.must(x.first, x.signers); await w.run(k, 25_000); const from = w.ms; await w.run(k, 60_000); const calls = sum(w.requests(w.ms - from)); c.diagnostic(`${calls} requests a minute`); assert.ok(calls <= 32, `${calls}`);
 });
 
 /** small numbers from a seed */

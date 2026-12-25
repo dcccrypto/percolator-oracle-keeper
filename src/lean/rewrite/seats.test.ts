@@ -15,8 +15,12 @@ test("the owner of a portfolio is asked once: a seat of this program that names 
   let t = 0; const s = new Seats(rc, () => t), p = Array.from({ length: 6 }, () => ({ key: key().toBase58(), owner: key() })), [good, wallet, foreign, wrong, gone, lost] = p;
   assert.equal(s.wants(p, 2).length, 2); assert.deepEqual(s.wants(p, 100), p.map((x) => x.owner));
   s.use(new Map([[good.owner.toBase58(), seat(new PublicKey(good.key))], [wallet.owner.toBase58(), { data: Buffer.alloc(0), owner: PublicKey.default, lamports: 1, slot: 1 }], [foreign.owner.toBase58(), seat(new PublicKey(foreign.key), key())], [wrong.owner.toBase58(), seat(key())], [gone.owner.toBase58(), null]]));
-  assert.deepEqual(s.get(good.key), { seat: good.owner, cfg: cfg.toBase58() }); for (const x of [wallet, foreign, wrong, gone, lost]) assert.equal(s.get(x.key), null);
-  assert.deepEqual(s.wants(p, 100), [lost.owner], "that part of the read failed: asked again at once"); t = 60_000; assert.equal(s.wants(p, 100).length, 5); s.keep(new Map([[wallet.key, 1]])); assert.equal(s.get(good.key), null); assert.equal(new Seats(null, () => t).wants(p, 100).length, 0);
+  assert.deepEqual(s.get(good), { seat: good.owner, cfg: cfg.toBase58() }); for (const x of [wallet, foreign, wrong, gone, lost]) assert.equal(s.get(x), null);
+  assert.deepEqual(s.wants(p, 100), [lost.owner], "that part of the read failed: asked again at once"); t = 60_000; assert.equal(s.wants(p, 100).length, 5); s.keep(new Map([[wallet.key, 1]])); assert.equal(s.get(good), null); assert.equal(new Seats(null, () => t).wants(p, 100).length, 0);
+});
+test("a portfolio that was closed and came back at the same address in another seat: the old seat is not used, the new owner is asked at once", () => {
+  const s = new Seats(rc, () => 0), k = key(), a = { key: k.toBase58(), owner: key() }, b = { key: a.key, owner: key() }, use = (x: typeof a) => { assert.deepEqual(s.wants([x], 9), [x.owner]); s.use(new Map([[x.owner.toBase58(), seat(k)]])); assert.ok(s.get(x)!.seat.equals(x.owner)); assert.equal(s.wants([x], 9).length, 0); };
+  use(a); assert.equal(s.get(b), null); use(b); assert.equal(s.get(a), null);
 });
 test("closeUnder: the accounts in the program's order, and seven seats fit into a transaction", () => {
   const p = { cfg, percolator: key(), dex: key(), market: key(), lp: key(), relayCfg: key(), source: key() }, l = Array.from({ length: 7 }, () => ({ portfolio: key(), seat: key() })), ix = closeUnder(rc, p, l);

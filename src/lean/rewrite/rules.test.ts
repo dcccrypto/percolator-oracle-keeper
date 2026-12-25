@@ -18,13 +18,16 @@ import { Prices, feedPrice, gapBps, renewAt } from "./prices.js";
 import type { Served } from "./registry.js";
 
 const M = K("market").toBase58(), F = K("feed").toBase58(), served = (o: Partial<Served> = {}): Served => ({ market: K("market"), key: M, name: "BTC", official: true, oracle: "relay", cfg: K("relay"), authority: K("relay"), sources: [K("feed")], maxSourceAge: 60n, maxConfBps: 200n, halted: false, creator: null, record: null, under: null, launchSlot: 0n, ...o });
-const market = (o: Partial<Mkt> = {}): Mkt => ({ ...readMarket(M, account("market").data), ...o }), feed = (price: bigint, unix = UNIX): Acct => account("feed", (b) => { b.writeBigInt64LE(price, 73); b.writeBigInt64LE(unix, 93); });
+const market = (o: Partial<Mkt> = {}): Mkt => ({ ...readMarket(M, account("market").data), ...o }), feed = (price: bigint, unix = UNIX, /** how far it may be off, bps */ off = 5n): Acct => account("feed", (b) => { b.writeBigInt64LE(price, 73); b.writeBigUInt64LE((price * off) / 10_000n, 81); b.writeBigInt64LE(unix, 93); });
 const prices = () => { const b = bench(), chain = chainOf({}, b.now), batch = new Batcher({ chain, payer: payer.publicKey, live: true, now: b.now, log: b.log, name: "C", max: 12 }), p = new Prices({ pins: pins(), batch, now: b.now }); const plan = (m: Mkt, f: Acct | null, s: Partial<Served> = {}, slot = SLOT, unix = UNIX) => p.plan([served(s)], new Map([[M, m]]), new Map([[F, f]]), unix, slot); return { b, p, plan, batch }; };
 const now = (o: Partial<Mkt> = {}) => market({ lastOracleSlot: BigInt(SLOT) - 5n, markPrice: 100_000_000n, fundingCfg: 0n, ...o }), empty = { oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n };
 
 test("a crank is due at 10 bps with positions and at 25 bps without, for the first price, and before the price gets old", () => {
   const { p, plan } = prices(); assert.equal(plan(now(), feed(100_090_000n)).length, 0); assert.equal(plan(now(), feed(100_100_000n)).length, 1); assert.equal(p.behind, true); assert.equal(plan(now(empty), feed(100_240_000n)).length, 0); assert.equal(p.behind, false); assert.equal(plan(now(empty), feed(100_250_000n))[0].group, "empty"); assert.equal(plan(now({ ...empty, markPrice: 0n }), feed(1n)).length, 1);
   assert.equal(renewAt(600n), 300n); const late = (age: number) => now({ lastOracleSlot: BigInt(SLOT - age), maxStaleness: 600n }); assert.equal(plan(late(299), feed(100_000_000n)).length, 0); assert.equal(plan(late(300), feed(100_000_000n)).length, 1); assert.equal(gapBps(0n, 5n), 10_000n);
+});
+test("a feed that is less sure than its relay allows is not sent: the program would refuse it each time", () => {
+  const { p, plan } = prices(); assert.equal(plan(now(), feed(110_000_000n, UNIX, 200n)).length, 1); assert.equal(plan(now(), feed(110_000_000n, UNIX, 201n)).length, 0); assert.match(p.alarms.get(M)!, /not sure enough/); assert.equal(plan(now(), feed(110_000_000n)).length, 1); assert.equal(p.alarms.has(M), false);
 });
 test("funding: once a minute while both sides are open and the market has a cap", () => {
   const { b, plan } = prices(), m = now({ fundingCfg: 5n << 32n }); assert.equal(plan(m, feed(100_000_000n)).length, 1); b.ms += 59_000; assert.equal(plan(m, feed(100_000_000n)).length, 0); b.ms += 1_000; assert.equal(plan(m, feed(100_000_000n)).length, 1); b.ms += 60_000; assert.equal(plan({ ...m, oiShort: 0n }, feed(100_000_000n)).length, 0);

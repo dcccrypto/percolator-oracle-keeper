@@ -19,11 +19,11 @@ export const GAP_BPS = 10n, GAP_EMPTY_BPS = 25n, FUND_MS = 60_000;
 /** the newest slots of its life in which a price is renewed whatever the feed does: the relay's own rule, and not later than 3/4 of its life for any other */
 export const renewAt = (maxStaleness: bigint): bigint => { const h = holdSlots(maxStaleness), q = (maxStaleness * 3n) / 4n; return h < q ? h : q; };
 /** `ageS`: seconds, for a PushFeed slots. `limited`: only there, the price that the mark follows (at most 10 % a minute); `price` is then what the pushers say now */
-export interface FeedPrice { price: bigint; ageS: bigint; limited?: bigint }
+export interface FeedPrice { price: bigint; ageS: bigint; limited?: bigint; /** how far the price may be off, same unit */ conf?: bigint }
 /** price of a feed account in 1e-6, or why there is none */
 export function feedPrice(a: Acct | null | undefined, unix: bigint | null): FeedPrice | string {
   if (!a) return "the price account does not show"; if (unix === null) return "the clock does not show";
-  try { const p = parsePriceUpdateV2(a.data.subarray(0, 134)); if (!p.full || p.priceE6 === null) return "the price account has no verified price"; return { price: p.priceE6, ageS: unix - p.publishTime }; } catch { return "the price account is not a Pyth price"; }
+  try { const p = parsePriceUpdateV2(a.data.subarray(0, 134)); if (!p.full || p.priceE6 === null) return "the price account has no verified price"; return { price: p.priceE6, ageS: unix - p.publishTime, ...(p.confE6 !== null ? { conf: p.confE6 } : {}) }; } catch { return "the price account is not a Pyth price"; }
 }
 /** the same of a PushFeed account. A pause clears the price: then there is none, as in the program */
 export function pushPrice(a: Acct | null | undefined, slot: number): FeedPrice | string {
@@ -67,6 +67,7 @@ export class Prices {
       const far = gap >= (empty ? this.o.emptyGapBps ?? GAP_EMPTY_BPS : this.o.gapBps ?? GAP_BPS), fund = both && t - (this.fundMs.get(s.key) ?? 0) >= FUND_MS;
       // the program refuses an older feed price (2 s of doubt: our clock is the one of the last block; a slot is exact)
       const unit = s.push ? "slots" : "s"; if (ageS > s.maxSourceAge + (s.push ? 0n : 2n)) { if (far || renew || old || m.markPrice === 0n || s.push /* nobody can open there without a young one */) { this.alarms.set(s.key, `${late}its feed price is ${ageS} ${unit} old (limit ${s.maxSourceAge} ${unit}): the price pusher has to post`); if (!empty && s.official) soon(); } continue; }
+      if ([f, q].some((x) => x?.conf !== undefined && x.conf > (x.price * s.maxConfBps) / 10_000n)) { this.alarms.set(s.key, `${late}its feed is not sure enough of its price (limit ${s.maxConfBps} bps): the program refuses it`); continue; }
       this.alarms.delete(s.key); if (old) this.alarms.set(s.key, `${late}a crank is on its way`);
       if (!empty && far) soon();
       if (!(far || renew || fund) || !this.o.batch.ready(s.key, slot)) continue;

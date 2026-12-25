@@ -13,21 +13,25 @@ export interface SeatOf { seat: PublicKey; cfg: string }
 /** who has no seat is asked again after this time */
 const AGAIN_MS = 60_000;
 
-/** The owner of a seat's portfolio is the seat, so nothing has to be searched: the owners of those who may need it are part of a read, once. A seat never gets another portfolio or pool */
+type Who = { key: string; owner: PublicKey };
+/** The owner of a seat's portfolio is the seat, so nothing has to be searched: the owners of those who may need it are part of a read, once for each owner (a portfolio that is closed can come back at the same address in another seat) */
 export class Seats {
-  /** portfolio -> its seat, or since when it is known to have none */ readonly of = new Map<string, SeatOf | number>(); private asked = new Map<string, PublicKey>();
+  /** portfolio -> its owner when he was asked, and the seat, or since when he is known to be none */ readonly of = new Map<string, { owner: string; is: SeatOf | number }>(); private asked = new Map<string, PublicKey>();
   constructor(private readonly program: PublicKey | null, private readonly now: () => number) {}
-  get(portfolio: string): SeatOf | null { const x = this.of.get(portfolio); return typeof x === "object" ? x : null; }
+  private known(p: Who): SeatOf | number | undefined { const x = this.of.get(p.key); return x && x.owner === p.owner.toBase58() ? x.is : undefined; }
+  get(p: Who): SeatOf | null { const x = this.known(p); return typeof x === "object" ? x : null; }
   /** owners to read, for the first of `list` that are not known */
-  wants(list: readonly { key: string; owner: PublicKey }[], most: number): PublicKey[] {
-    this.asked = new Map(); if (!this.program) return []; const t = this.now(); for (const p of list) { if (this.asked.size >= most) break; const x = this.of.get(p.key); if (x === undefined || (typeof x === "number" && t - x >= AGAIN_MS)) this.asked.set(p.key, p.owner); } return [...this.asked.values()];
+  wants(list: readonly Who[], most: number): PublicKey[] {
+    this.asked = new Map(); if (!this.program) return []; const t = this.now(); for (const p of list) { if (this.asked.size >= most) break; const x = this.known(p); if (x === undefined || (typeof x === "number" && t - x >= AGAIN_MS)) this.asked.set(p.key, p.owner); } return [...this.asked.values()];
   }
   use(read: ReadonlyMap<string, Acct | null>): void {
-    for (const [k, owner] of this.asked) { const a = read.get(owner.toBase58()); if (a === undefined) continue; let s: SeatOf | number = this.now(); if (a) try { const x = seatFields(this.program!, a); if (x.portfolio.toBase58() === k) s = { seat: owner, cfg: x.rcfg.toBase58() }; } catch { /* a wallet */ } this.of.set(k, s); }
+    for (const [k, owner] of this.asked) { const a = read.get(owner.toBase58()); if (a === undefined) continue; let s: SeatOf | number = this.now(); if (a) try { const x = seatFields(this.program!, a); if (x.portfolio.toBase58() === k) s = { seat: owner, cfg: x.rcfg.toBase58() }; } catch { /* a wallet */ } this.of.set(k, { owner: owner.toBase58(), is: s }); }
   }
   keep(rows: ReadonlyMap<string, unknown>): void { for (const k of this.of.keys()) if (!rows.has(k)) this.of.delete(k); }
 }
 
+/** seats in one transaction (1,232 bytes; checked in seats.test.ts) */
+export const UNDER_MOST = 7;
 export interface UnderPool { cfg: PublicKey; percolator: PublicKey; dex: PublicKey; market: PublicKey; lp: PublicKey; relayCfg: PublicKey; /** the price account that the relay reads */ source: PublicKey }
 export function closeUnder(program: PublicKey, p: UnderPool, seats: readonly { portfolio: PublicKey; seat: PublicKey }[]): TransactionInstruction {
   const r = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: false }), w = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: true });

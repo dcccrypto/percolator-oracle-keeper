@@ -33,6 +33,8 @@ interface Launch { key: string; market: PublicKey; cfg: PublicKey; creator: Publ
 export const SCAN_MS = 300_000, WAIT_MS = 600_000, LOOK_MS = 60_000;
 /** the relay cfg of a market of the manifest, and of any relay that the guardian stopped, is read more often: a pause and its end must show within seconds */
 export const LOOK_OFFICIAL_MS = 10_000, LOOK_HALTED_MS = 5_000;
+/** why a market was dropped whose account no read shows. It is looked at once more after every scan that still has its record: the node may have been wrong */
+export const GONE = "its account is gone";
 /** new launches looked at in one read */
 const LOOK_MAX = 20, /** of these, places kept for markets that are served already */ LOOK_SERVED = 5;
 
@@ -128,7 +130,7 @@ export class Registry {
       let r: ReturnType<typeof parseMarketRecord>; try { r = parseMarketRecord(row.data); } catch { continue; }
       const cfg = r.cfg.toBase58(); if (!cfgs.has(cfg)) continue; n.set(cfg, (n.get(cfg) ?? 0) + 1);
       const key = r.market.toBase58(), had = this.launches.get(key);
-      if (had) { if (!had.creator) { had.creator = r.creator; had.record = row.pubkey; had.under = r.cfg; } continue; } // (a market of the manifest that came from the launcher)
+      if (had) { if (!had.creator) { had.creator = r.creator; had.record = row.pubkey; had.under = r.cfg; } if (had.state === "refused" && had.why === GONE) { had.state = "wait"; had.sinceMs = t - WAIT_MS; had.atMs = -Infinity; } continue; } // (a market of the manifest that came from the launcher)
       const bad = r.oracleClass !== ORACLE_CLASS.feedRelay ? `oracle class ${r.oracleClass}: only FeedRelay markets are served` : null;
       if (bad) { this.stats.refused++; this.log(`not served: market ${key}: ${bad}`); }
       this.launches.set(key, { key, market: r.market, cfg: r.adapterCfg, creator: r.creator, record: row.pubkey, under: r.cfg, launchSlot: r.launchSlot, official: null, oracle: "relay", sinceMs: t, atMs: -Infinity, state: bad ? "refused" : "wait", why: bad ?? "" });
