@@ -37,7 +37,7 @@
   "old": "if (paused) return `the guardian",
   "new": "if (false) return `the guardian",
   "cases": "launch:L_PAUSE",
-  "line": 258
+  "line": 259
  },
  {
   "name": "P06_pause_seen_late",
@@ -53,7 +53,7 @@
   "old": "if (!old) return x.code === 106",
   "new": "if (true) return x.code === 106",
   "cases": "launch:L_FOREIGN",
-  "line": 261
+  "line": 262
  },
  {
   "name": "P08_ours_wound_down",
@@ -61,7 +61,7 @@
   "old": "&& !this.served.has(l.market) &&",
   "new": "&&",
   "cases": "launch:L_SILENT",
-  "line": 261
+  "line": 262
  },
  {
   "name": "P09_silent_feed_is_moving",
@@ -77,7 +77,7 @@
   "old": "if (this.chain.room(\"refresh\")) for",
   "new": "if (false) for",
   "cases": "launch:L_GAIN",
-  "line": 296
+  "line": 297
  },
  {
   "name": "P11_dead_side_left",
@@ -85,7 +85,7 @@
   "old": "if (c.state !== \"broke\" && dead.length) {",
   "new": "if (false) {",
   "cases": "launch:L_DUTIES,L_END",
-  "line": 292
+  "line": 293
  },
  {
   "name": "P12_no_fees",
@@ -93,7 +93,7 @@
   "old": "if (this.payouts.due &&",
   "new": "if (false &&",
   "cases": "launch:L_DUTIES",
-  "line": 309
+  "line": 310
  },
  {
   "name": "P13_no_controller",
@@ -101,7 +101,7 @@
   "old": "if (items.length) { await this.work.send(items, slot, 4); this.controllers.sent(items); }",
   "new": "",
   "cases": "launch:L_DUTIES",
-  "line": 308
+  "line": 309
  },
  {
   "name": "P14_poor_key_works_on",
@@ -117,7 +117,7 @@
   "old": "if (room && this.work.ready(key, slot)) {",
   "new": "if (false) {",
   "cases": "launch:L_END",
-  "line": 301
+  "line": 302
  },
  {
   "name": "P16_not_told",
@@ -170,7 +170,7 @@
  {
   "name": "P22_empty_markets_without_limit",
   "file": "launch.ts",
-  "old": "&& (i.renew || this.chain.bucket.fill >= SPARE) && this.budgets.try(i.key)",
+  "old": "&& this.chain.room(\"small\", i.key) && this.budgets.try(i.key)",
   "new": "",
   "cases": "launch:L_EMPTY",
   "line": 166
@@ -237,7 +237,7 @@
   "old": "this.registry.launches.get(l.market)?.state !== \"wait\"",
   "new": "!this.registry.launches.has(l.market)",
   "cases": "launch:L_SHIELD",
-  "line": 261
+  "line": 332
  },
  {
   "name": "Q06_unsure_feed_is_sent",
@@ -269,7 +269,7 @@
   "old": " && !this.falling(k, m)",
   "new": "",
   "cases": "launch:L_CAPS_3_200_60",
-  "line": 286
+  "line": 287
  },
  {
   "name": "Q10_all_at_once",
@@ -653,7 +653,7 @@
   "old": "if (this.over.length) bad.push(this.missed(this.over));",
   "new": "",
   "cases": "launch-audit:A_CUT",
-  "line": 325
+  "line": 326
  },
  {
   "name": "V12_one_price_at_a_time",
@@ -770,10 +770,50 @@
  {
   "name": "Y01_tiny_markets_use_the_reserve",
   "file": "launch.ts",
-  "old": "(n >= 6 || !this.chain.room(\"small\", i.key) || !++n)",
-  "new": "false",
-  "cases": "under:U_DUST",
+  "old": "if (!may || ++n > 6) list.delete(i);",
+  "new": "",
+  "cases": "under:U_DUST_2",
   "line": 165
+ },
+ {
+  "name": "Y02_small_is_a_thousandth",
+  "file": "launch.ts",
+  "old": "* 200n < all",
+  "new": "* 1_000n < all",
+  "cases": "under:U_DUST_120",
+  "line": 155
+ },
+ {
+  "name": "Y14_small_ones_wait_for_the_budget",
+  "file": "launch.ts",
+  "old": "this.chain.bucket.fill >= SPARE || this.crumbs.try()",
+  "new": "this.chain.bucket.fill >= SPARE",
+  "cases": "launch-audit:A_WAIT",
+  "line": 165
+ },
+ {
+  "name": "Y15_a_served_market_is_ended",
+  "file": "launch.ts",
+  "old": "!this.served.has(l.market) && ours?.state",
+  "new": "ours?.state",
+  "cases": "wallets:W_OLD_OURS",
+  "line": 262
+ },
+ {
+  "name": "Y16_a_late_market_of_ours_is_ended_at_once",
+  "file": "launch.ts",
+  "old": "(ours ? 2n : 1n)",
+  "new": "1n",
+  "cases": "launch:L_SHIELD",
+  "line": 262
+ },
+ {
+  "name": "Y17_refused_alone_waits",
+  "file": "launch.ts",
+  "old": "if (a.n < 3) a.slot = -Infinity;",
+  "new": "",
+  "cases": "launch-audit:A_AGAIN",
+  "line": 254
  },
  {
   "name": "Y03_launches_are_listed_at_once",
@@ -813,7 +853,7 @@
   "old": "const most = Math.floor(this.purse.level);",
   "new": "const most = 1_000;",
   "cases": "wallets:W_CROWD_TODAY",
-  "line": 276
+  "line": 277
  },
  {
   "name": "Y08_op_13_without_a_refresh",
@@ -821,7 +861,7 @@
   "old": "ixs: [refreshPortfolio(percolator, { dex, portfolio, markets: marketsOf(p).map((m) => m.market) }), clearDeadLeg(percolator, { market: l.market, portfolio })]",
   "new": "ixs: [clearDeadLeg(percolator, { market: l.market, portfolio })]",
   "cases": "wallets:W_PAIR_NEXT_2000",
-  "line": 273
+  "line": 274
  },
  {
   "name": "Y09_floor_at_four_fifths",
@@ -836,8 +876,8 @@
   "file": "launch.ts",
   "old": "if (lps.has(p.key) || slot - (this.asked",
   "new": "if (slot - (this.asked",
-  "cases": "-",
-  "line": 271
+  "cases": "wallets:W_LP",
+  "line": 272
  },
  {
   "name": "Y11_nobody_is_under_the_floor",
@@ -917,7 +957,7 @@
   "old": "const load = this.load()",
   "new": "const load = 0",
   "cases": "launch-audit:A_SAFE",
-  "line": 325
+  "line": 326
  },
  {
   "name": "V17_not_read_again_is_closed",
