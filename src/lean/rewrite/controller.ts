@@ -22,7 +22,7 @@ import type { Pins, Served } from "./registry.js";
 interface Rc { own: boolean; cfg: PublicKey; market: PublicKey; creator: string; sinceMs: number; lookMs: number; crankMs: number; lp: PublicKey | null; /** 8: its positions sit in seats (seats.ts) */ version: number; why: string }
 export const CRANK_MS = 120_000, CRANK_EMPTY_MS = 900_000, SYNC_MS = 300_000;
 const SOON_MS = 25_000, SOON_GAP_MS = 60_000;
-const NEW_MS = 600_000, LOOK_NEW_MS = 5_000, LOOK_MS = 60_000, LOOKS = 10, /** of those with positions */ LOOKS_OPEN = 50, SYNCS = 16;
+const NEW_MS = 600_000, LOOK_NEW_MS = 5_000, LOOK_MS = 60_000, LOOKS = 20, /** of those with positions */ LOOKS_OPEN = 50, SYNCS = 16;
 
 export class Controllers {
   readonly rcs = new Map<string, Rc>(); /** markets whose pool was seen, also those that are not served now */ readonly pools = new Set<string>();

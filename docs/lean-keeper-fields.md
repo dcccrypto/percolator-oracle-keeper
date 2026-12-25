@@ -85,6 +85,7 @@ There every market counts the same. Its order of closings uses nothing of this b
 | `LaunchKeeper.lamports` | everybody who causes work | below `LEAN_PAYER_CRIT_SOL` only prices of markets with positions, and closings | |
 | `LaunchKeeper.unix`, `LaunchKeeper.clockMs` | the chain | the time of the last block, for the age of prices | |
 | `LaunchKeeper.refreshMs` | our own sends | a loser is refreshed once a minute | |
+| `LaunchKeeper.flights` | the node | sends whose answer takes longer than a second go on beside the next rounds | each has its own time limit, 3 or 8 s |
 | `LaunchKeeper.busy`, `LaunchKeeper.wake` | the node; whoever posts a price | one scan of each kind at a time; the next round at once | |
 
 Only for the log and health: `LaunchKeeper.drains`, `Drains.had` (the most of each buffer in each minute of the last hour), `Drains.bare`, `Drains.falling`, `Drains.unlocked`, `Winners.stats`, `Winners.over`, `LaunchKeeper.stats`, `LaunchKeeper.waits`, `LaunchKeeper.undone`, `Undone.since`, `Undone.last` (what is due, and since when; the last read), `LaunchKeeper.dumb` (markets that get no price now: nothing is due there), `Chain.failed` (what the node said since it last took a transaction), `LaunchKeeper.said`, `LaunchKeeper.alarms`. Its parts: `LaunchKeeper.chain`, `LaunchKeeper.registry`, `LaunchKeeper.book`, `LaunchKeeper.cranks`, `LaunchKeeper.closer`, `LaunchKeeper.work`, `LaunchKeeper.prices`, `LaunchKeeper.controllers`, `LaunchKeeper.payouts`, `LaunchKeeper.winners`, `LaunchKeeper.budgets`, `LaunchKeeper.watch`, `LaunchKeeper.now`.
