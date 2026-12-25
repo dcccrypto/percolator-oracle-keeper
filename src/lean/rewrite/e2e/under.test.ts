@@ -5,9 +5,10 @@
 import assert from "node:assert/strict";
 import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import * as ord from "../vendor/companions/orders.js";
-import { deriveTakerRec } from "../vendor/companions/risk.js";
+import { deriveTakerRec, parseTakerRec } from "../vendor/companions/risk.js";
 import { missingPush } from "./pushworld.js";
 import { SeatWorld, type Pool, type Seat } from "./seatworld.js";
+import { closeUnder } from "../seats.js";
 import { U, core, test } from "./world.js";
 import { gate } from "./limits.js";
 
@@ -51,6 +52,32 @@ test("U_REST a $5 position with a lot of margin is all that is left of a full ma
 test("U_SHORT the price rises: shorts are closed the same way; the pool takes over those on its own side, so they do not have to be broke first", T, async () => {
   const s = await stage(1, [2_000n], { bps: 6_000n }), { w, k, all: [long], pools: [p] } = s, short = s.sit(p, 500n, 2_050n, false); await w.run(k, 20_000); // the pool is short, and so is he
   fall(s, 125n); await w.run(k, 400_000, () => !open(w, short)); assert.ok(!open(w, short)); assert.ok(open(w, long)); assert.ok(under(w).length > 0); assert.equal(broke(w), 0); assert.equal(paid(s), 0); fine(s);
+});
+
+for (const who of ["POOL", "SEAT", "SEAT_BY_OP22"] as const) test(`U_DEAD_${who} the ${who === "SEAT_BY_OP22" ? "RiskController" : "Core"} closes the last long, who is broke, so the ${who === "POOL" ? "pool" : "seat"} on the other side keeps units that are worth no contract${who === "POOL" ? "" : ", and every order in the running market is refused"}: the keeper clears them, orders work, and the record of the seat follows`, T, async (c) => {
+  const s = await stage(1, [500n]), { w, k, all: [him], pools: [p] } = s, other = who !== "POOL" ? s.sit(p, 500n, 9_000n, false) : null, held = other ?? p.lp, units = () => w.P(held).legs.reduce((n, l) => n + l.rawBasis, 0n), next = w.sit(p, 200n * U), order = () => w.fill(next, true, 50n * U), rec = (x: Seat) => parseTakerRec(w.get(deriveTakerRec(w.ids.risk_controller, p.cfg, x.pfl)[0])!.data).mag;
+  await w.run(k, 20_000); (k as any).under = () => []; (k as any).stop = async () => {}; /* (only the Core closes him) */ if (who === "SEAT_BY_OP22") (k as any).close = async () => {}; let code: number | null | undefined, from = 0; fall(s, 78n); /* (it stops where he is broke: nothing but the units is in the way of an order) */
+  /** anybody sends op 22 for him once he owes more than he has */ const op22 = () => { const q = w.P(him), l = q.legs[0], m = w.M(p.l.market); if (from || q.capital + q.totalLockedMm + l.posPnl + core.unsettledPnl(m, l) >= 0n) return; const x = w.send([closeUnder(w.ids.risk_controller, { cfg: p.cfg, percolator: w.ids.percolator, dex: w.dex.publicKey, market: p.l.market, lp: p.lp.pfl, relayCfg: p.l.relay, source: s.feeds[0].key }, [{ portfolio: him.pfl, seat: him.seat }])]); assert.ok(x.ok, `op 22 ${x.code}`); };
+  await w.run(k, 400_000, () => { if (who === "SEAT_BY_OP22") op22(); if (!from && !open(w, him)) { from = w.slot; assert.ok(units() > 0n, "nothing is left over"); if (who === "POOL") return false; /* (there an order clears them itself) */ const r = order(); assert.ok(!r.ok && r.code !== 1050, `an order works, or its price is too far away: ${r.code}`); code = r.code; } return from > 0 && units() === 0n; });
+  assert.equal(w.M(p.l.market).statusName, "Active"); assert.equal(broke(w), who === "SEAT_BY_OP22" ? 0 : 1); assert.equal(units(), 0n); const slots = w.slot - from, r = order(); assert.ok(r.ok, `${r.code}`); const seats = [him, ...(other ? [other] : [])]; const t = w.ms; await w.run(k, 200_000, () => seats.every((x) => rec(x) === 0n));
+  c.diagnostic(`${who === "POOL" ? "units without contracts" : `orders were refused (${code ?? "overflow"})`} for ${slots} slots; the records followed after ${(w.ms - t) / 1000} s`); assert.ok(slots <= 25, `${slots} slots`); assert.ok(seats.every((x) => rec(x) === 0n)); assert.equal(w.conserved(), 0n);
+});
+
+test("U_DEAD_ALARM nothing clears those units for more than 30 s: health and the log say that the market refuses every order, and stop when they are cleared", T, async () => {
+  const s = await stage(1, [500n]), { w, k, all: [him] } = s, says = () => /refuses every order for \d+ s/.test(k.health().reasons.join()); (k as any).under = () => []; (k as any).stop = async () => {}; let on = true;
+  w.fault = (m, a) => { if (on && m === "sendTransaction" && Transaction.from(a[0]).instructions.some((x) => x.programId.equals(w.ids.percolator) && x.data[0] === 13)) throw new Error("fetch failed"); return undefined; };
+  fall(s, 78n); await w.run(k, 400_000, () => !open(w, him)); await w.run(k, 20_000); assert.equal(k.ice.size, 1); assert.ok(!says(), "too early"); await w.run(k, 25_000); assert.ok(says(), k.health().reasons.join()); assert.equal(k.health().code, 2); assert.ok(w.lines.some((x) => /ALARM \w+ refuses every order/.test(x)));
+  on = false; await w.run(k, 20_000); assert.equal(k.ice.size, 0); assert.ok(!says()); assert.ok(w.P(s.pools[0].lp).legs.length === 0);
+});
+
+test("U_BOUNCE below the maintenance margin at the mark, and the feed jumps up so far that he would be above the line there: he is closed at once all the same, not when he is broke", T, async (c) => {
+  const s = await stage(1, [1_000n]), { w, k, all: [him], pools: [p] } = s, under = (k as any).under; (k as any).under = () => []; fall(s, 80n); await w.run(k, 400_000, () => mark(w, p) <= (U * 85n) / 100n); assert.ok(open(w, him)); assert.ok(mark(w, p) > (U * 84n) / 100n); (k as any).under = under;
+  fall(s, 95n); const from = w.slot; await w.run(k, 60_000, () => !open(w, him)); c.diagnostic(`closed ${w.slot - from} slots after the jump, the mark at ${mark(w, p)}, he keeps $${dollars(money(w, him))}, the buffer paid $${paid(s)}`); assert.ok(!open(w, him)); assert.ok(w.slot - from <= 15, `${w.slot - from} slots`); assert.equal(paid(s), 0); assert.equal(broke(w), 0); assert.equal(w.conserved(), 0n);
+});
+
+test("U_BOUNCE_ASKED he was asked for in vain while the feed still saved him, so he waits longer each time; the moment he is below the maintenance margin at the mark he is asked for again", T, async () => {
+  const s = await stage(1, [1_000n]), { w, k, all: [him], pools: [p] } = s; (k as any).asked.set(him.pfl.toBase58(), { slot: w.slot, n: 9, part: 0, at: (U * 95n) / 100n }); const under = (k as any).under; (k as any).under = () => []; const asked = (k as any).asked, keep = asked.get(him.pfl.toBase58());
+  fall(s, 80n); await w.run(k, 400_000, () => mark(w, p) <= (U * 85n) / 100n); (k as any).under = under; fall(s, 95n); asked.set(him.pfl.toBase58(), { ...keep, slot: w.slot }); const from = w.slot; await w.run(k, 60_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.ok(w.slot - from <= 25, `${w.slot - from} slots: he waited as if nothing had changed`); assert.equal(broke(w), 0);
 });
 
 for (const others of [true, false]) test(`U_ALLY_${others} a short, a pool without the money to take him over, and the price rises by 25 %: ${others ? "he is closed against a long" : "nobody can be put against him, so he is closed once he is broke, by the Core"}`, T, async (c) => {
