@@ -76,7 +76,7 @@ test("U_BAD a seat that makes every transaction with it fail costs the others tw
 });
 
 test("U_PLAN 5,000 seats below their margin: what is sent in this round is chosen in less than half a second", T, async (c) => {
-  const s = await stage(1, [200n]), { w, k, all: [one], pools: [p] } = s, sys = k as any, row = k.book.rows.get(one.pfl.toBase58())!, mk = p.l.market.toBase58(), leg = row.p.legs[0]; k.markets.set(mk, { ...k.markets.get(mk)!, markPrice: (U * 88n) / 100n }); k.book.rows.get(p.lp.pfl.toBase58())!.p.legs[0].rawBasis = 1n << 50n;
+  const s = await stage(1, [200n]), { w, k, all: [one], pools: [p] } = s, sys = k as any, row = k.book.rows.get(one.pfl.toBase58())!, mk = p.l.market.toBase58(), leg = row.p.legs[0]; k.markets.set(mk, { ...k.markets.get(mk)!, markPrice: (U * 88n) / 100n }); k.prices.feeds.set(mk, { ...k.prices.feeds.get(mk)!, price: (U * 88n) / 100n, limited: undefined }); k.book.rows.get(p.lp.pfl.toBase58())!.p.legs[0].rawBasis = 1n << 50n;
   for (let i = 0; i < 5_000; i++) { const key = Keypair.generate().publicKey.toBase58(); k.book.rows.set(key, { ...row, p: { ...row.p, key, capital: 0n, totalLockedMm: leg.cachedMm / 2n, legs: [{ ...leg, lockedMm: leg.cachedMm / 2n }] } }); k.seats.of.set(key, { owner: row.p.owner.toBase58(), is: { seat: Keypair.generate().publicKey, cfg: p.cfg.toBase58() } }); }
   const t = performance.now(), l = sys.trouble(BigInt(w.slot + 1), k.book.on(new Set(k.served.keys()))), u = sys.under(l, w.slot, 40), ms = performance.now() - t; c.diagnostic(`${l.length} found, ${u.length} transactions, ${Math.round(ms)} ms`); assert.ok(l.length >= 5_000); assert.equal(u.length, 40); assert.ok(u.every((x: any) => x.list.length === 7)); assert.ok(ms < 500, `${ms} ms`);
 });
@@ -84,7 +84,7 @@ test("U_PLAN 5,000 seats below their margin: what is sent in this round is chose
 const has22 = (raw: Buffer, w: SeatWorld) => Transaction.from(raw).instructions.some((x) => x.programId.equals(w.ids.risk_controller) && x.data[0] === 22);
 test("U_ADL a small short went broke, so the longs have more units than contracts: the last long is closed against the pool all the same", T, async (c) => {
   const s = await stage(1, []), { w, k, pools: [p] } = s, him = s.sit(p, 5_000n, 4_600n), short = s.sit(p, 100n, 2_050n, false), under = (k as any).under; await w.run(k, 40_000); (k as any).under = () => []; fall(s, 125n); await w.run(k, 400_000, () => !open(w, short)); assert.ok(!open(w, short)); (k as any).under = under; await w.run(k, 60_000);
-  const m = w.M(p.l.market), had = m.buffer; c.diagnostic(`units ${m.rawBasisLong}, contracts ${m.oiLong}`); assert.ok(m.rawBasisLong > m.oiLong); fall(s, 40n); await w.run(k, 600_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.equal(broke(w), 1); assert.ok(w.M(p.l.market).buffer >= had); assert.equal(w.conserved(), 0n);
+  const m = w.M(p.l.market), had = m.buffer; c.diagnostic(`units ${m.rawBasisLong}, contracts ${m.oiLong}`); assert.ok(m.rawBasisLong > m.oiLong); (k as any).stop = async () => {}; const a = w.get(p.lp.pfl)!, d = Buffer.from(a.data); d.writeBigUInt64LE(150n * U, core.PflOff.capital); w.set(p.lp.pfl, d, a.owner, a.lamports); const sum = w.conserved(); /* (it can only give back what it holds) */ fall(s, 40n); await w.run(k, 600_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.equal(broke(w), 1); assert.ok(w.M(p.l.market).buffer >= had); assert.equal(w.conserved(), sum);
 });
 
 test("U_LOST the first five transactions with him are lost on the way: he is sent again soon each time, not left alone for longer", T, async () => {
@@ -137,7 +137,7 @@ test("U_LINE he is closed between the line of his pool and his maintenance margi
 });
 
 test("U_GAIN a gain that nobody has paid him yet counts: he is not asked for", T, async () => {
-  const s = await stage(1, [1_000n]), { w, k, all: [him], pools: [p] } = s, at = sent22(w, him); (k as any).tidy = async () => {}; fall(s, 200n); await w.run(k, 400_000, () => mark(w, p) >= (U * 195n) / 100n); const x = w.P(him); assert.ok(x.capital + x.totalLockedMm < (195n * 1_000n * U * 125n) / 100_000n, "without the gain he would be below the line"); await w.run(k, 60_000); assert.ok(open(w, him)); assert.equal(at.length, 0);
+  const s = await stage(1, [1_000n]), { w, k, all: [him], pools: [p] } = s, at = sent22(w, him); (k as any).tidy = async () => {}; fall(s, 200n); await w.run(k, 400_000, () => mark(w, p) >= (U * 195n) / 100n); const x = w.P(him); assert.ok(x.capital + x.totalLockedMm < (195n * 1_000n * U * 125n) / 100_000n, "without the gain he would be below the line"); await w.run(k, 60_000); assert.ok(open(w, him)); assert.equal(at.length, 0); assert.equal((k as any).trouble(BigInt(w.slot), k.book.rows.values()).length, 0);
 });
 
 test("U_POOR a pool whose money does not carry more contracts is not asked to take them over", T, async () => {
@@ -145,7 +145,7 @@ test("U_POOR a pool whose money does not carry more contracts is not asked to ta
   fall(s, 125n); await w.run(k, 200_000, () => mark(w, p) >= (U * 114n) / 100n); assert.ok(open(w, short)); assert.equal(at.length, 0);
 });
 
-test("U_THIN the program left him alone while he was only below the line; once he is below his maintenance margin he is asked for at once", T, async () => {
+test("U_THIN the program left him alone again and again while the price stood still; once it goes on against him he is asked for at once", T, async () => {
   const s = await stage(1, [1_000n]), { w, k, all: [him], pools: [p] } = s, at: number[] = [], send = w.accept.bind(w); let real = 0; w.accept = (raw: Buffer) => { if (!Transaction.from(raw).instructions.some((x) => x.programId.equals(w.ids.risk_controller) && x.data[0] === 22) || (real && at.at(-1)! >= real)) return send(raw); at.push(w.slot); return real ? send(raw) : `ok${at.length}`; };
   w.fault = (m, a) => (m === "getSignatureStatuses" && !real ? { context: { slot: w.slot }, value: a[0].map(() => ({ slot: w.slot, confirmations: 1, err: null, confirmationStatus: "confirmed" })) } : undefined);
   for (const f of s.feeds) w.post(f, (U * 904n) / 1000n); void w.tell(s.feeds[0].key); await w.run(k, 200_000); assert.ok(at.length >= 4, `${at.length}`); assert.ok(at.at(-1)! - at.at(-2)! >= 80, at.join(" ")); fall(s, 85n);

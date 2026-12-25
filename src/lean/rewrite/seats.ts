@@ -23,13 +23,13 @@ export class Seats {
   constructor(private readonly program: PublicKey | null, private readonly now: () => number) {}
   private known(p: Who): SeatOf | number | undefined { const x = this.of.get(p.key); return x && x.owner === p.owner.toBase58() ? x.is : undefined; }
   get(p: Who): SeatOf | null { const x = this.known(p); return typeof x === "object" ? x : null; }
-  /** owners to read, for the first of `list` that are not known */
+  /** owners to read: the first of `list` that nobody asked for yet, then those who had no seat a minute ago (so wallets with positions do not keep a new seat waiting) */
   wants(list: readonly Who[], most: number): PublicKey[] {
-    this.asked = new Map(); if (!this.program) return []; const t = this.now(); for (const p of list) { if (this.asked.size >= most) break; const x = this.known(p); if (x === undefined || (typeof x === "number" && t - x >= AGAIN_MS)) this.asked.set(p.key, p.owner); } return [...this.asked.values()];
+    this.asked = new Map(); if (!this.program) return []; const t = this.now(), old: Who[] = []; for (const p of list) { if (this.asked.size >= most) break; const x = this.known(p); if (x === undefined) this.asked.set(p.key, p.owner); else if (typeof x === "number" && t - x >= AGAIN_MS) old.push(p); } for (const p of old) { if (this.asked.size >= most) break; this.asked.set(p.key, p.owner); } return [...this.asked.values()];
   }
   /** `sure` = the answer that shows no such account is not older than what we know of the portfolio */
-  use(read: ReadonlyMap<string, Acct | null>, sure: (portfolio: string, owner: string) => boolean = () => true, saw?: (portfolio: string, s: SeatOf, a: Acct) => void): void {
-    for (const [k, owner] of this.asked) { const a = read.get(owner.toBase58()); if (a === undefined || (a === null && !sure(k, owner.toBase58()))) continue; let s: SeatOf | number = this.now(); if (a) try { const x = seatFields(this.program!, plain(a)); if (x.portfolio.toBase58() === k) { const is = (s = { seat: owner, cfg: x.rcfg.toBase58() }); saw?.(k, is, a); }; } catch { /* a wallet */ } this.of.set(k, { owner: owner.toBase58(), is: s }); }
+  use(read: ReadonlyMap<string, Acct | null>, sure: (portfolio: string, owner: string) => boolean = () => true): void {
+    for (const [k, owner] of this.asked) { const a = read.get(owner.toBase58()); if (a === undefined || (a === null && !sure(k, owner.toBase58()))) continue; let s: SeatOf | number = this.now(); if (a) try { const x = seatFields(this.program!, plain(a)); if (x.portfolio.toBase58() === k) s = { seat: owner, cfg: x.rcfg.toBase58() }; } catch { /* a wallet */ } this.of.set(k, { owner: owner.toBase58(), is: s }); }
   }
   keep(rows: ReadonlyMap<string, unknown>): void { for (const k of this.of.keys()) if (!rows.has(k)) this.of.delete(k); }
 }

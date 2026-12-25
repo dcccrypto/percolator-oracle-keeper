@@ -24,8 +24,9 @@ export class Book {
   /** markets with positions that belong to nobody in the book after a list; how many lists in a row; when the next one is asked for */ private gap: { names: string[]; own: boolean; n: number; ms: number } | null = null;
   constructor(private readonly o: { percolator: PublicKey; dex: PublicKey; now: () => number }) {}
 
-  put(key: string, a: Acct | null | undefined): Row | null {
-    const had = this.rows.get(key); if (!a) { if (had?.lost) this.rows.delete(key); return had ?? null; }
+  /** `bank`: that of an answer without the account */
+  put(key: string, a: Acct | null | undefined, bank = Infinity): Row | null {
+    const had = this.rows.get(key); if (!a) { if (had?.lost && bank >= had.slot) this.rows.delete(key); return had ?? null; }
     if (had && had.slot > a.slot) return had; // a node that is behind
     if (!a.owner.equals(this.o.percolator) || a.data.length !== PORTFOLIO_SIZE) { this.rows.delete(key); return null; }
     try { const p = readPortfolio(key, a.data); if (!p.dex.equals(this.o.dex)) { this.rows.delete(key); return null; } const r = { p, slot: a.slot, readMs: this.o.now() }; this.rows.set(key, r); return r; } catch { this.rows.delete(key); return null; }
@@ -48,10 +49,10 @@ export class Book {
   get gaps(): string[] { return this.gap && this.gap.n >= 3 ? this.gap.names : []; }
   /** the units of all positions, by market and side: in the markets, and in the book */
   private count(): void {
-    const has = new Map<string, [bigint, bigint]>(); for (const { p } of this.rows.values()) for (const l of p.legs) if (isOpen(l)) { const k = mkt(l), x = has.get(k) ?? [0n, 0n]; x[l.side === 1 ? 0 : 1] += l.rawBasis; has.set(k, x); }
+    const has = new Map<string, [bigint, bigint]>(); for (const { p, none } of this.rows.values()) if (!none) for (const l of p.legs) if (isOpen(l)) { const k = mkt(l), x = has.get(k) ?? [0n, 0n]; x[l.side === 1 ? 0 : 1] += l.rawBasis; has.set(k, x); }
     const names = [...this.seen.own.keys()].filter((k) => { const m = this.seen.markets.get(k), [long, short] = has.get(k) ?? [0n, 0n]; return m && (m.rawBasisLong > long || m.rawBasisShort > short); }), own = names.some((k) => this.seen.own.get(k)), n = (this.gap?.n ?? 0) + 1;
-    // (a trade between the two reads looks the same: then the next list is complete. Asked for less and less often, so that nobody can make the keeper list all the time)
-    this.gap = names.length ? { names, own, n, ms: this.o.now() + Math.min(GAP_MAX_MS, (own ? SCAN_SOON_MS : SCAN_USER_MS) * 2 ** (n - 1)) } : null;
+    // (a trade between the two reads looks the same: then the next list is complete. When a users' market changed since the list was asked for, that alone brings the next one, after 20 s. Asked for less and less often, so that nobody can make the keeper list all the time)
+    this.gap = names.length ? { names, own, n, ms: this.o.now() + Math.min(GAP_MAX_MS, (own || !this.changedUser ? SCAN_SOON_MS : SCAN_USER_MS) * 2 ** (n - 1)) } : null;
   }
   /** ms since the last scan */ get ageMs(): number { return this.o.now() - this.lastMs; }
   /** a position was opened that nobody watches yet: this scan is made whatever the request budget says (a trader we do not know is a trader nobody protects) */

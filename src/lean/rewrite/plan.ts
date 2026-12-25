@@ -89,7 +89,7 @@ const STAKE_BPS = 1_000n;
 /** What is lost when nobody serves him: what the buffers of the markets `on` would pay more than today if the price went another 10 % against him there. A dollar of it takes ten dollars of a position on these markets */
 export const weightOf = (p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean): bigint => bufferPays(p, markets, on, (_, mine) => (mine ? STAKE_BPS : 0n)) - bufferPays(p, markets, on, () => 0n);
 /** the same with today's debt (launch.ts) */
-export const atStake = (p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean): bigint => bufferPays(p, markets, on, (_, mine) => (mine ? STAKE_BPS : 0n));
+export const atStake = (p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean, bps = STAKE_BPS): bigint => bufferPays(p, markets, on, (_, mine) => (mine ? bps : 0n));
 /** longer than this is not looked at */
 export const FAR = 1_024;
 /** slots until the buffers of the markets `on` have to pay for him, if ALL his markets go against him as fast as they can; FAR = that long or longer, 0 = now */

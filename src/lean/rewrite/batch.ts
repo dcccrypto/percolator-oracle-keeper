@@ -10,14 +10,14 @@ import { TX_MAX, txSize } from "./core.js";
 import type { Bucket } from "./budget.js";
 import type { Chain, Fired } from "./chain.js";
 
-export interface Item { /** what it is about: pauses and what is on its way are kept for each of these */ key: string; /** the portfolio, when it is about one */ who?: string; /** urgent and ours: its own transaction, no pause after a refusal or a miss, and sent again when no effect shows after so many slots */ rush?: number; /** `rush`, but may share a transaction with others of its group until it was refused once */ packs?: boolean; /** a price of ours: with the fee and the compute limit of an urgent one, and sent again after QUICK_SLOTS; its pauses are the usual ones */ quick?: boolean; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; /** so many of its group in one, when that is more than the batcher's `max` */ many?: number; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean; /** it is about a market of the manifest. Those are never in one `send` with strangers' */ own?: boolean }
+export interface Item { /** what it is about: pauses and what is on its way are kept for each of these */ key: string; /** the portfolio, when it is about one */ who?: string; /** urgent and ours: its own transaction, no pause after a refusal or a miss, and sent again when no effect shows after so many slots */ rush?: number; /** `rush`, but may share a transaction with others of its group until it was refused once */ packs?: boolean; /** a price of ours: with the fee and the compute limit of an urgent one, and sent again after QUICK_SLOTS without a pause (a transaction that got lost says nothing about the market); after a refusal its pauses are the usual ones */ quick?: boolean; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; /** so many of its group in one, when that is more than the batcher's `max` */ many?: number; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean; /** it is about a market of the manifest. Those are never in one `send` with strangers' */ own?: boolean }
 interface Mark { /** it is being handed over at this moment */ flying?: boolean; rush: number; quick: boolean; maxPauseMs: number; fails: number; untilMs: number; alone: boolean; misses: number; sentSlot: number | null; why: string }
 export interface BatchStats { sent: number; items: number; refused: number; noVerdict: number; held: number }
 
 const PAUSE_MS = 5_000, PAUSE_MAX_MS = 600_000, MISSES = 2;
 /** a sent item with no effect after this many slots has missed */
 export const MISS_SLOTS = 25;
-const QUICK_SLOTS = 8, /** more than this many are only kept while they say something */ MARKS = 20_000;
+const QUICK_SLOTS = 8, /** a price of ours without effect so many times: it goes alone (somebody else in the transaction may be at fault) */ QUICK_MISSES = 4, /** more than this many are only kept while they say something */ MARKS = 20_000;
 
 export class Batcher {
   readonly stats: BatchStats = { sent: 0, items: 0, refused: 0, noVerdict: 0, held: 0 };
@@ -29,7 +29,7 @@ export class Batcher {
   /** may this one be sent now? Not while it waits after a failure, and not while the last one may still land */
   ready(key: string, slot: number): boolean {
     const m = this.marks.get(key); if (!m) return true; if (m.flying) return false;
-    if (m.sentSlot !== null && slot - m.sentSlot >= (m.rush || (m.quick ? QUICK_SLOTS : MISS_SLOTS))) { m.sentSlot = null; m.misses++; if (!m.rush && m.misses >= MISSES) { m.alone = true; if (!m.quick) m.untilMs = Math.max(m.untilMs, this.o.now() + Math.min(m.maxPauseMs, PAUSE_MS * 2 ** Math.min(7, m.misses - MISSES))); /* (a price of ours that was lost is no fault of its market: it goes again at once, or the mark would stand still) */ m.why = `sent ${m.misses} times without effect`; } }
+    if (m.sentSlot !== null && slot - m.sentSlot >= (m.rush || (m.quick ? QUICK_SLOTS : MISS_SLOTS))) { m.sentSlot = null; m.misses++; if (m.quick && !m.rush) m.alone ||= m.misses >= QUICK_MISSES; else if (!m.rush && m.misses >= MISSES) { m.alone = true; m.untilMs = Math.max(m.untilMs, this.o.now() + Math.min(m.maxPauseMs, PAUSE_MS * 2 ** Math.min(7, m.misses - MISSES))); m.why = `sent ${m.misses} times without effect`; } }
     return m.sentSlot === null && m.untilMs <= this.o.now();
   }
   /** the slot the last one was sent in, while no effect is seen */

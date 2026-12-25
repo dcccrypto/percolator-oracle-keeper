@@ -85,3 +85,30 @@ jobs:
           node --import tsx/esm --test --test-reporter=spec src/lean/rewrite/e2e/many.test.ts | tee out240.txt
           if grep -E '^﹣' out240.txt | grep -v 'in another shard'; then echo "a test was skipped"; exit 1; fi
           grep -qE '^✔' out240.txt
+
+  # The keepers against crowds that all get into trouble together, compared with the best that anybody could have done (bench/README.md).
+  # FOUND_SEATS_77_AT_2RPS may fail: the plan it is compared with gets the price cranks for free, and at 2 requests a second they are half of what the keeper has to send.
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 25.6.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: short run
+        run: |
+          bench/run.sh --which launch short | tee out.txt || true
+          grep -qE ' of 14 pass' out.txt
+          if grep -E '^FAIL' out.txt | grep -v 'FOUND_SEATS_77_AT_2RPS'; then exit 1; fi
+      - name: the keeper for all positions, short run
+        run: |
+          set -o pipefail
+          bench/run.sh --which full short | tee out2.txt

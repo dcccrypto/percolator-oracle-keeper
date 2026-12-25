@@ -21,7 +21,7 @@ test("S_PUMP the price goes to the fivefold: the winners are closed on the way, 
 });
 
 test("S_CALM a pool that is well: nobody is marked, and its accounts cost no request of their own", T, async () => {
-  const s = await stage([1_500n]), { w, k } = s; s.to(110n); await w.run(k, 120_000); const n = () => w.calls.filter((x) => x.method === "getMultipleAccounts").length, a = n(), r = k.stats.rounds; await w.run(k, 60_000); assert.equal(count(w, 21), 0); assert.ok(open(w, s.all[0])); assert.ok(n() - a <= (k.stats.rounds - r) * 1.2 + 2);
+  const s = await stage([1_500n]), { w, k } = s; s.to(110n); await w.run(k, 120_000); const n = () => w.calls.filter((x) => x.method === "getMultipleAccounts").length, a = n(), r = k.stats.rounds; await w.run(k, 60_000); assert.equal(count(w, 21), 0); assert.ok(open(w, s.all[0])); assert.ok(n() - a <= (k.stats.rounds - r) * 1.2 + 2); let asked = 0; for (let i = 0; i < 20; i++) { await w.run(k, 3_000); asked += k.winners.wants((k as any).pooled(w.slot), k.markets, k.book.rows, w.slot).must.length; } assert.ok(asked <= 8, `in ${asked} of 40 places`);
 });
 
 test("S_RESTART marked, and then the keeper starts again: the new one finds the mark on chain and fills it", T, async () => {
