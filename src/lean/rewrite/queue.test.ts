@@ -67,6 +67,10 @@ test("a price of ours goes out with the fee of an urgent transaction, may share 
   for (const quick of [true, false]) { const x = lone(), raw: Buffer[] = [], chain = chainOf({ sendRawTransaction: (b: Buffer) => { raw.push(b); return "sig"; } }, x.b.now), batch = new Batcher({ chain, payer: payer.publicKey, live: true, now: x.b.now, log: x.b.log, name: "C", max: 12 }), item = (key: string) => ({ key, group: "positions", ixs: [x.l.tidy.refresh(x.c.p)], text: key, maxPauseMs: 15_000, ...(quick ? { quick } : {}) });
     await batch.send([item("a"), item("b")], SLOT); assert.equal(raw.length, 1); const fees = Transaction.from(raw[0]).instructions.filter((i) => i.programId.equals(ComputeBudgetProgram.programId)); assert.equal(fees.length, quick ? 2 : 1); assert.equal(batch.ready("a", SLOT + 7), false); assert.equal(batch.ready("a", SLOT + 8), quick); assert.equal(batch.ready("b", SLOT + 25), true); }
 });
+test("a price of ours that is lost again and again goes again after 8 slots every time, or the mark would stand still; one of a user's market waits longer and longer", async () => {
+  for (const quick of [true, false]) { const x = lone(), chain = chainOf({ sendRawTransaction: () => "sig", simulateTransaction: () => ({ context: { slot: 1 }, value: { err: null, logs: [] } }) }, x.b.now), batch = new Batcher({ chain, payer: payer.publicKey, live: true, now: x.b.now, log: x.b.log, name: "C", max: 12 }), item = { key: "a", group: "positions", ixs: [x.l.tidy.refresh(x.c.p)], text: "a", maxPauseMs: 15_000, ...(quick ? { quick } : {}) }, step = quick ? 8 : 25; let slot = SLOT, times = 0;
+    for (; times < 6 && batch.ready("a", slot); times++) { await batch.send([item], slot); assert.equal(batch.ready("a", slot + step - 1), false); slot += step; x.b.ms += step * 400; chain.see(slot); } assert.equal(times, quick ? 6 : 2); }
+});
 
 /** the read of a round, alone: `fail` says what a request with these keys does */
 function reader(fail: (keys: string[], time: number) => "ok" | "fail" | "hang" | "late") {

@@ -3,7 +3,7 @@
  *
  * A transaction fails as a whole, and anybody can make a market whose instruction always fails. So: the node's own simulation (Chain.fire) names the instruction that failed; its item leaves
  * the batch, waits (5 s, doubling up to 10 minutes; work on a portfolio is kept apart by kind and class, see liquidator.ts) and from then on goes ALONE until it has worked once; the rest is sent again at once. Whether a sent one had its effect is seen in the
- * next reads (`landed`), never asked for: an item that was sent MISSES times without any effect goes alone too, and is then simulated first.
+ * next reads (`landed`), never asked for: an item that was sent MISSES times without any effect goes alone too, and is then simulated first. It waits as after a failure, except a price of ours.
  */
 import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { TX_MAX, txSize } from "./core.js";
@@ -29,7 +29,7 @@ export class Batcher {
   /** may this one be sent now? Not while it waits after a failure, and not while the last one may still land */
   ready(key: string, slot: number): boolean {
     const m = this.marks.get(key); if (!m) return true; if (m.flying) return false;
-    if (m.sentSlot !== null && slot - m.sentSlot >= (m.rush || (m.quick ? QUICK_SLOTS : MISS_SLOTS))) { m.sentSlot = null; m.misses++; if (!m.rush && m.misses >= MISSES) { m.alone = true; m.untilMs = Math.max(m.untilMs, this.o.now() + Math.min(m.maxPauseMs, PAUSE_MS * 2 ** Math.min(7, m.misses - MISSES))); m.why = `sent ${m.misses} times without effect`; } }
+    if (m.sentSlot !== null && slot - m.sentSlot >= (m.rush || (m.quick ? QUICK_SLOTS : MISS_SLOTS))) { m.sentSlot = null; m.misses++; if (!m.rush && m.misses >= MISSES) { m.alone = true; if (!m.quick) m.untilMs = Math.max(m.untilMs, this.o.now() + Math.min(m.maxPauseMs, PAUSE_MS * 2 ** Math.min(7, m.misses - MISSES))); /* (a price of ours that was lost is no fault of its market: it goes again at once, or the mark would stand still) */ m.why = `sent ${m.misses} times without effect`; } }
     return m.sentSlot === null && m.untilMs <= this.o.now();
   }
   /** the slot the last one was sent in, while no effect is seen */
