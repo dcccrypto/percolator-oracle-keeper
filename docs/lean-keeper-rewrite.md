@@ -39,8 +39,8 @@ One round: read (one request) -> decide -> hand over, without waiting. What it d
 - While all can be served in their time, they all are, and none of this matters.
 - Otherwise the program chooses who can be saved: one after the other, the largest weight for its share of a transaction first; and once more the largest weight first. The answer that saves more holds.
 - Of those, whoever has less than 80 slots left goes first, and among them who loses most by waiting one more round. A trader can go under within 167 slots of reaching his margin at the earliest, so 80 leave time for several tries.
-- Then those who cannot be saved in time, then the others.
-- A new transaction is opened by whoever comes first in this order. Weight never moves anybody forward: it only decides who can be saved when not all can.
+- Then those who cannot be saved in time. Then the others, who all have time: by what each has lost by waiting so far, for his share of a transaction, and much more after 20 slots without a turn. So among those who have time a large one is served more often than a small one. That cannot make a small one late: below 80 slots he goes first, whatever their sizes.
+- A new transaction is opened by whoever comes first in this order.
 
 **How much** (`Keeper.most`). A round has as many transactions as the request budget earned since the last one, less its reads and prices, and an eighth of what is saved up; at least one, and at most 12 or what the budget has in a second (nodes count by the second), 200 at the most. What users' markets cost counts, too; only our own traders who have to be served in this round go beyond it. Up to one minute of the budget is saved up, so the first minute of a crash may use twice the budget. With more work than that rounds are longer (6 requests each, up to 4 s), so that the reads cost less of it.
 
