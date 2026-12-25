@@ -3,7 +3,7 @@
  *
  *   read -> prices -> positions. Nothing that is sent is waited for: what it did shows in the accounts of the next reads
  * The FIRST request of a read holds everything that our own markets need: clock, key, their accounts and prices, our takeover portfolios, their traders by what is at stake. Only when it fails twice there is no round.
- * What users' markets need comes behind it: in the places it has left, then in other requests, and one of those that fails or is late is used when it comes. Their transactions run beside the rounds (`run1("users")`): no round of ours waits for them.
+ * What users' markets need comes behind it: in the places it has left, then in other requests, and one of those that fails or is late is used when it comes. Their transactions run beside the rounds (`lane`, `run1`): no round of ours waits for them.
  * A new launch shows in the launcher cfg of the very next read, so finding markets costs nothing while there are none. Nothing here throws out of a round, and no market or portfolio is needed
  * for another one: what cannot be read or parsed is left out of this round.
  */
@@ -24,6 +24,7 @@ import { MARKET_SIZE, STATUS } from "./vendor/core2/index.js";
 import { Watch } from "./watch.js";
 
 export interface KeeperOptions { cfg: RewriteConfig; conn: Connection; /** tells when a price changes (websocket); null: the rounds find it */ watch?: Connection | null; payer: Keypair; live: boolean; log: (l: string) => void; now?: () => number; /** pause between rounds in ms: something urgent, positions, none */ pace?: [number, number, number]; warnLamports?: number; critLamports?: number }
+/** how many rounds may have the same kind of work under way */ const LANES = 4;
 const PACE: [number, number, number] = [1_000, 3_000, 5_000];
 /** foreign markets (of portfolios that also trade here) and portfolios in one read at most */
 const FOREIGN = 60, PFLS = 250, GONE_MS = 120_000;
@@ -73,10 +74,12 @@ export class Keeper {
     if (this.busy.has(name)) return; this.busy.add(name);
     const p: Promise<void> = f().catch((e) => { this.o.log(`WARNING ${name}: ${errText(e).slice(0, 160)}`); }).finally(() => { this.busy.delete(name); this.background.delete(p); }); this.background.add(p);
   }
+  /** The same for work that comes in every round: one request without an answer holds up only what it carries, not the work of the next rounds (what is being handed over is not handed over twice, batch.ts). At most LANES at once */
+  private lane(name: string, f: () => Promise<void>): void { for (let i = 0; i < LANES; i++) if (!this.busy.has(`${name}/${i}`)) return this.run1(`${name}/${i}`, f); }
   /** waits for everything that runs beside the rounds */
   async quiet(): Promise<void> { do { await Promise.all(this.background); await this.liquidator.quiet(); } while (this.background.size); }
   private async scan(program: PublicKey, filters: any[]): Promise<{ slot: number; rows: { pubkey: PublicKey; a: Acct }[] }> {
-    const r: any = await this.chain.call("getProgramAccounts", (c) => (c as any).getProgramAccounts(program, { commitment: "confirmed", filters, withContext: true }), 20_000), slot = Number(r.context.slot); this.chain.see(slot);
+    const r: any = await this.chain.call("getProgramAccounts", (c) => (c as any).getProgramAccounts(program, { commitment: "confirmed", filters, withContext: true }), 20_000), slot = Number(r.context.slot); this.chain.see(slot); if (slot > this.chain.slot) throw new Error(`the node names bank ${slot}, the chain is at about ${this.chain.slot}`);
     return { slot, rows: r.value.map((x: any) => ({ pubkey: x.pubkey, a: { data: Buffer.from(x.account.data), owner: x.account.owner, lamports: x.account.lamports, slot } })) };
   }
   private scans(): void {
@@ -119,7 +122,7 @@ export class Keeper {
     this.chain.begin();
     const { cfg, log } = this.o, { pins } = cfg; if (this.liquidator.flights.doubts) this.run1("fates", () => this.liquidator.flights.ask()); if (this.heated) this.chain.theirs(1);
     // the last SOL and the last of the request budget belong to our own markets; and while the work of an earlier round for users' markets runs, no new one starts
-    const spare = this.chain.bucket.fill >= USER_FILL || this.stats.rounds % USER_EVERY === 0, users = !this.busy.has("users") && (spare || this.served.size <= USER_FREE) && !(this.lamports !== null && this.lamports < (this.o.critLamports ?? 1e8));
+    const spare = this.chain.bucket.fill >= USER_FILL || this.stats.rounds % USER_EVERY === 0, users = !this.busy.has(`user prices/${LANES - 1}`) && (spare || this.served.size <= USER_FREE) && !(this.lamports !== null && this.lamports < (this.o.critLamports ?? 1e8));
     const picked = this.registry.pick(this.markets); this.over = picked.over; this.served = new Map(picked.list.map((s) => [s.key, s])); const served = this.served, ours = [...served.values()].filter((s) => s.official), theirs = users ? [...served.values()].filter((s) => !s.official) : [];
     const foreign = new Set<string>(); for (const r of this.book.on(new Set(served.keys()))) for (const l of r.p.legs) if (!served.has(mkt(l)) || (!users && !served.get(mkt(l))!.official)) foreign.add(mkt(l)); // (in a round without users' markets those of our traders are read like foreign ones: a loss there counts against their positions on ours)
     for (const k of this.foreignMs.keys()) if (!foreign.has(k)) { this.foreignMs.delete(k); if (!served.has(k)) this.markets.delete(k); }
@@ -141,12 +144,12 @@ export class Keeper {
     // prices: markets with positions first; an empty one costs its own budget, and waits when ours is nearly used up - unless its price gets too old to trade at (once in 3/4 of the price's life, 12 in a transaction)
     this.prices.scarce = this.liquidator.crowd || this.chain.bucket.fill < USER_FILL; const cranks = this.prices.plan([...now.values()], this.markets, read, unix, slot, users).filter((i) => i.group === "positions" || ((i.renew || (i.own ? this.chain.room("emptyPrice") : this.chain.room("emptyPrice", "their prices", this.chain.bucket))) && this.budgets.try(i.key)));
     const mine = cranks.filter((i) => i.own), rest = cranks.filter((i) => !i.own), done = () => { const s = this.liquidator.stats, n = s.cleared + this.liquidator.flights.stats.landed; if (n > this.moved) this.controllers.soon(); this.moved = n; };
-    if (mine.length) this.run1("prices", async () => { await this.batch.send(mine, slot, 12); });
+    if (mine.length) this.lane("prices", async () => { await this.batch.send(mine, slot, 12); });
     const round: Round = { markets: this.markets, served: now, slot, feeds: this.prices.feeds, book: this.book, users, ...this.most(Math.min(12, this.batch.count(mine)), users ? Math.min(6, this.batch.count(rest)) : 0), slots: this.roundSlots(slot) }; this.liquidator.act(round); done(); this.run1("risk", () => this.risk(slot, true));
-    if (users) this.run1("users", async () => {
+    if (users) {
       const most = Math.min(this.chain.bucket.fill < USER_FILL ? 1 : 6, Math.floor(this.userPurse.level) - 4); // (some of the purse is left for their takeovers and closings)
-      await Promise.all([rest.length && most > 0 ? this.batch.send(rest, slot, most, this.userPurse) : null, this.risk(slot, false), this.pay(slot, read)]);
-    });
+      if (rest.length && most > 0) this.lane("user prices", async () => { await this.batch.send(rest, slot, most, this.userPurse); }); this.run1("user risk", () => this.risk(slot, false)); this.run1("user pay", () => this.pay(slot, read));
+    }
   }
   /** Transactions that this round may use for people: what the budget has earned since the last round, less what the round has asked and the prices need, and an eighth of what is saved up (or less a twentieth of what is
    *  overdrawn). Once the node has refused something as too much, never more than it has in store (`pace`). Never less than one. `most` counts everything that was asked; `own` leaves out what users' markets cost, so that they cannot use up what our own traders need in time */

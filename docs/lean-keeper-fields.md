@@ -11,7 +11,8 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | `Flights.list` | our own sends; whether a leader takes them | a trader with something under way is left alone on that class of market; what is on its way into a portfolio of ours; what may still arrive on a user's market | until the accounts show it, or 10 to 40 slots, then he is planned again |
 | `Flights.marks` | whoever makes a transaction fail | how many he travels with: 4, 2, alone; for those who failed because of others 16, 8, 4, 2, 1. Marked ones get half of a round at most while others wait | by class of market; one landing takes a step back; gone after 300 slots. Never his place in the order |
 | `Flights.served`, `Flights.changed` | our own landings; refusals | an account from before it is not acted on, it is read first in the next round | 25 slots; `changed` by class of market |
-| `Flights.lag` | the leaders, the node | after how many slots something is "not seen" | 10 to 40 slots |
+| `Flights.lag` | the leaders, the node | after how many slots something is "not seen". One that was given up and landed after all raises it | 10 to 40 slots |
+| `Flights.lastLanded` | the node | whether others of ours landed while one had no answer: then those in it travel with half as many | |
 | `Flights.poor` | prices | 10 % instead of 3 % of a portfolio's money is left out of the plans after it was not enough | 300 slots |
 | `Flights.asking`, `Liquidator.beside` | the node | one question about what is open at a time; what runs beside the rounds, waited for only at the end | time limit of the request |
 | `Liquidator.vain` | who has unpaid gains | he was found to need more than his gains: not worked out again, he is taken over | 25 slots |
@@ -28,7 +29,8 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | `Chain.limit`, `Chain.answers`, `Chain.refusals` | the node, and whoever shares its limit | how many requests a round may ask, so how many takeovers share a transaction | never less than 5 a round; gone after 60 s without a refusal; not less than what the node did answer |
 | `Chain.roundMs`, `Chain.left_`, `Chain.count` | our own requests | the same: requests since the last round, left in this one, asked in the last ones | the same |
 | `Chain.slack` | the node | how long an answer is waited for, 1 to 3 times 8 s | one quick answer brings it back |
-| `Chain.bh`, `Chain.asking` | the node | the blockhash, for 20 s, up to 45 s when no new one is to be had; one question at a time | |
+| `Chain.bh`, `Chain.asking` | the node | the blockhash, for 20 s; up to 45 s it serves while a new one is asked for; one question at a time | |
+| `Chain.slotMs`, `Chain.leaps` | the node | an answer from a bank more than 1,000 slots ahead of the clock is not used | the third in a row is believed |
 | `Chain.pace`, `Chain.tightMs` | the node | transactions of the next round: what the node itself has in store, for 10 minutes after a 429 | never less than one a round |
 | `Chain.own`, `Bucket.tokens`, `Bucket.atMs` | our own requests, for ours only | shared transactions in a round (2 to 10), what is not urgent, the pace | urgent work never waits for it |
 | `Keeper.stats` | the node | `rounds`: users' requests in one of four at least | |
@@ -51,10 +53,11 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | field | who can change it | what it decides |
 |---|---|---|
 | `Liquidator.owed` | our own work | what users' markets have saved up of their one transaction in eight |
-| `Liquidator.start`, `Flights.maybe` | a restart; what was lost on its way | dollars that may still arrive on a user's market: nothing more is bought there for them until their blockhash is dead (300 slots), and only an eighth of the room is used just after a start |
+| `Liquidator.start`, `Flights.gone` | a restart; what was given up on its way | dollars that may still arrive on a user's market: nothing more is bought there for them until the chain's word is final (it is asked every 32 slots) or their blockhash is dead (300 slots), and only an eighth of the room is used just after a start |
 | `Tidy.refreshed` | our own sends | a loser is refreshed for somebody else's gain once a minute |
 | `Tidy.sent` | our own sends | the same work is not sent twice while its effect is not seen |
-| `Liquidator.front` | who is in trouble on ours | users' work leaves those traders alone |
+| `Liquidator.front` | who is in trouble on ours | users' work leaves those traders alone, unless nothing could be done for them on ours for 40 slots |
+| `Liquidator.clear`, `Liquidator.asks` | who needs a place in a new market while all our portfolios are in use | which portfolios take nothing more until what is on its way there has shown | one round; whoever is refused again and again does not count, at most half of a class |
 | `Liquidator.hotUser`, `Prices.behindUser`, `Keeper.heated` | users' markets | the pace while the budget is at least half full, paid by them |
 | `Keeper.userPurse`, `Chain.bucket`, `Chain.had` | everything that is sent | what users' markets may use; what is not urgent, once in 10 minutes all the same |
 | `Keeper.budgets`, `MarketBudgets.of` | who trades in a user's market | transactions a minute for that one market |

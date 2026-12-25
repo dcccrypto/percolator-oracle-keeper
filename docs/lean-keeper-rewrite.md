@@ -32,6 +32,8 @@ A liquidation whose debt is not covered by the market's buffer makes the program
 
 One round: read (one request) -> decide -> hand over, without waiting. What it did shows in the accounts of the next reads; only for what they leave open the chain is asked, one request for all (`flights.ts`).
 
+**A new market in one of our portfolios.** The program wants the list of all markets of a portfolio, so nothing else may be on its way into it when it gets a new one. When all are in use, some take nothing more until what is on its way there has shown, and then get all the new markets that are asked for at once. At most half of them; whoever has 40 slots or less left is served all the same; whoever was refused a moment ago cannot ask for it.
+
 **One transaction for many** (`pack.ts`). 16 traders with one market fit into one, 5 with three markets that all fall, one with seven. A takeover covers what is missing on its own position only, so a trader gets one for each position that is short, with a refresh between them (the program refuses the second one otherwise). Every transaction is run through the program's arithmetic as a whole before it is sent, and by the node once more: one request each. When the program refuses one trader it names him; he is left out and the rest goes again at once, at most 3 requests one after the other. When the node needed more than a second for its no, and over half of the budget is saved up, the rest goes on in two halves at the same time (at most 7 requests in all): with a node that answers after 1.5 s and six traders who are refused every time, the seventh waits 6 s instead of 15.
 
 **Who comes first** (`schedule.ts`). Each trader has a time after which the buffers begin to pay (`slotsLeft`: all his markets go against him as fast as the program allows) and a weight (`weightOf`: what the buffers of our markets pay for him if the price goes on another 10 %).
@@ -54,7 +56,9 @@ One round: read (one request) -> decide -> hand over, without waiting. What it d
 - A plan on an account that was read more than 4 slots before is our own mistake, and so is our own portfolio that changed or has too little money. Nobody is blamed for it.
 - Traders whose need may be over three price steps on or back travel apart from the others, 4 at most. The others travel with those of like weight.
 
-**Not seen** after 3 usual landing times (10 to 40 slots, sooner for whoever has little time left): planned again.
+**Not seen** after 3 usual landing times (10 to 40 slots, sooner for whoever has little time left): planned again. On a user's market only after the chain was asked, because there its dollars count until the chain's word is final. The chain is still asked about what was given up: if it landed, landing takes longer than we thought.
+
+**No answer.** A transaction without an answer after 3 s counts as sent. A refusal that comes later is still heard. When it never comes, the transaction is not seen and others have landed meanwhile, those in it travel with half as many. A blockhash that is still good is used while a new one is asked for. Cranks and other work beside the rounds have four lanes: one request that hangs holds up only what it carries.
 
 **Lists.** Some nodes leave accounts out of a list of portfolios without saying so. Nobody with a place in a market is forgotten because a list does not name him, only when his own read says that he is gone. When the book has fewer units of a market than the market itself, somebody is missing whom the keeper does not know: the list is asked for again after 8 and then every 10 s (markets of users only: 8, 16, 32, then every 60 s), and after three such lists the health file names the market.
 

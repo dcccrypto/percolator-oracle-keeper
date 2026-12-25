@@ -11,8 +11,8 @@ import { planTakeover } from "../fixtures/take.js";
 const T = (n: string, f: (c: any) => Promise<void>) => test(n, { timeout: 1_500_000 }, f), keys = (t: Trader[]) => t.map((x) => x.pfl), id = (t: Trader) => t.pfl.toBase58(), tight = { imBps: 5_000n, mmBps: 4_950n };
 interface Stage { w: World; l: Launched[]; own: Trader[]; user: Trader[]; k: Keeper; maker: Trader; make: () => Keeper; open: (usd: number, on?: number[], pct?: number) => Trader; crowd: Trader[] }
 /** BTC, ETH and SOL with takeover portfolios of $1,000,000; `open`: a trader with so many dollars on each of these markets and a margin of `pct` % of it all */
-async function stage(perMin = 120): Promise<Stage> {
-  const w = new World(), l = ["BTC", "ETH", "SOL"].map((x) => w.launch(w.feed(x, 100n * U))), own = Array.from({ length: 6 }, () => w.taker(1_000_000n * U)), user = [0, 1].map(() => w.taker(50_000n * U)), maker = w.trader(50_000_000n * U), crowd: Trader[] = [];
+async function stage(perMin = 120, ours = 6): Promise<Stage> {
+  const w = new World(), l = ["BTC", "ETH", "SOL"].map((x) => w.launch(w.feed(x, 100n * U))), own = Array.from({ length: ours }, () => w.taker(1_000_000n * U)), user = [0, 1].map(() => w.taker(50_000n * U)), maker = w.trader(50_000_000n * U), crowd: Trader[] = [];
   const make = () => w.keeper({ official: Object.fromEntries(l.map((x) => [x.feed.name, x])), takers: keys(own), userTakers: keys(user), env: { LEAN_RPC_PER_MIN: String(perMin) } }), k = make(); await w.run(k, 20_000); for (const x of l) w.buffer(x.market, 10_000n * U);
   return { w, l, own, user, k, maker, make, crowd, open: (usd, on = [0], pct = 11.3) => { const t = w.trader(BigInt(Math.round(usd * on.length * pct * 1e4))); for (const i of on) w.trade(l[i].market, t, maker, BigInt(Math.round(usd * 1e4))); return t; } };
 }
@@ -55,7 +55,7 @@ T("SPOILERS six accounts, a little nearer to their margin than 100 honest trader
 });
 T("GIFTS a stranger pays 40 of 100 traders just enough to be above their margin, again and again, just before a transaction with them is judged", async (c) => {
   const s = await stage(), { w } = s; s.crowd.push(...many(100, () => s.open(1_000))); await w.run(s.k, 60_000); const some = new Set(s.crowd.slice(0, 40).map(id)), of = new Map(s.crowd.map((t) => [id(t), t])); let gifts = 0;
-  w.fault = (m, a) => { for (const x of w.takes(m, a)) if (some.has(x.victim) && gifts < 600) { gifts++; w.deposit(of.get(x.victim)!.pfl, U / 2n); } return undefined; }; const more = { get gifts() { return gifts; } }; await fall(c, s, { more }); assert.ok(gifts > 100);
+  w.fault = (m, a) => { for (const x of w.takes(m, a)) if (some.has(x.victim) && gifts < 600) { gifts++; w.deposit(of.get(x.victim)!.pfl, 6n * U); } return undefined; }; const more = { get gifts() { return gifts; } }; const from = w.lines.length; await fall(c, s, { more }); const refused = w.lines.slice(from).filter((x) => /REFUSED/.test(x)).length; assert.ok(gifts > 60, `the case: ${gifts} gifts`); assert.ok(refused >= 40, `the case: only ${refused} refusals`);
 });
 T("RIVAL another liquidator is as fast as we are: before every second request of ours is judged he has taken over the first trader in it", async (c) => {
   const s = await stage(), { w } = s; s.crowd.push(...many(100, () => s.open(1_000))); await w.run(s.k, 60_000); const r = w.trader(5_000_000n * U), of = new Map(s.crowd.map((t) => [id(t), t])), btc = s.l[0].market; let took = 0, turn = 0;
@@ -86,4 +86,11 @@ const holes = (w: World, first: () => string[] = () => []): { get cut(): number 
 T("HOLES 95 with $1,000, and four portfolios are missing in 40 of 100 lists: nobody is forgotten", async (c) => { const s = await stage(); s.crowd.push(...many(95, () => s.open(1_000))); const more = holes(s.w); await s.w.run(s.k, 90_000); await fall(c, s, { more }); assert.ok(more.cut >= 3, `the case: ${more.cut}`); });
 T("UNNAMED a trader opens $50,000 just before the fall, nobody else trades, and the first four lists do not name him: the markets say that somebody is missing", async (c) => {
   const s = await stage(), { w } = s; await w.run(s.k, 90_000); let lists = 0; const more = holes(w, () => (lists++ < 4 ? s.crowd.map(id) : [])); s.crowd.push(s.open(50_000)); await fall(c, s, { more }); assert.ok(lists > 4, `the case: ${lists} lists`);
+});
+/** Our portfolio is in use all the time for one market; then another one falls, in which it has no place yet. While something is on its way into a portfolio it cannot get a new market, so it has to be kept clear for that */
+T("ROOM the only portfolio of ours is busy with 150 traders of BTC on 50 requests a second, landing takes 3 to 13 slots, when 20 on ETH cross their margin", async (c) => {
+  const s = await stage(3_000, 1), { w, k } = s, [a, b] = s.l, eth = b.market.toBase58(); for (let i = 0; i < 150; i++) s.open(1_000, [0], 10.6 + (i % 30) / 20); const late = many(20, () => s.open(1_000, [1], 10.6)); await w.run(k, 60_000); let n = 0; w.fault = (m) => { if (m === "sendTransaction") w.lag = 3 + (n++ * 7) % 11; return undefined; };
+  const place = () => w.P(s.own[0]).legs.some((g) => mkt(g) === eth && g.rawBasis > 0n), trouble = () => late.filter((t) => inTrouble(check(w.P(t), new Map([[eth, w.M(b.market)]]), BigInt(w.slot)))).length; let over = false; w.post(a.feed, 86n * U); push(w, a, () => over);
+  await w.run(k, 400_000, () => w.M(a.market).markPrice <= 95n * U); w.post(b.feed, 86n * U); push(w, b, () => over); let from = 0, wait = 0; await w.run(k, 120_000, () => { if (!from && trouble()) from = w.slot; if (from && place()) { wait = w.slot - from; return true; } return false; }); over = true;
+  c.diagnostic(JSON.stringify({ wait, from, now: w.slot, place: place(), inTrouble: trouble(), busy: k.liquidator.stats.inTrouble })); assert.ok(from > 0, "the case: nobody crossed his margin"); assert.ok(k.liquidator.stats.inTrouble > 100, "the case: it is not busy"); assert.ok(place(), "it has taken nothing over there"); assert.ok(wait <= 40, `the first takeover there came after ${wait} slots`); assert.equal(w.conserved(), 0n);
 });

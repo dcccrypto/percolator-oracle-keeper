@@ -25,11 +25,12 @@ const FROM_MS = 20_000, CROWD = 3, CUT_MS = 2_000, GROW = 1.01, CALM_MS = 60_000
 const crowded = (why: string) => /\b429\b|too many requests|rate limit/i.test(why);
 /** a blockhash is replaced after HASH_MS; when no new one is to be had it still serves until HASH_OLD_MS (it lives 60 to 90 s) */
 const HASH_MS = 20_000, HASH_OLD_MS = 45_000;
+/** slots that the chain may be ahead of what the clock allows */ const LEAP = 1_000;
 const RUSH_CU = 400_000, RUSH_TIP = 5_000, /** and how long its answer is waited for: it is sent again anyway */ RUSH_MS = 3_000, TIP_BYTES = 12;
 /** what a refused transaction says: the instruction that failed (without the compute-limit one, -1 = unknown) and its custom error */
 export type Fired = { ok: true; sig: string; logs?: string[]; slot?: number } | { ok: false; refused: boolean; index: number; code: number | null; why: string; logs: string[] };
 
-export type Handed = { state: "sent"; sig: string } | { state: "unknown"; sig: string; why: string } | { state: "refused"; index: number; code: number | null; why: string } | { state: "not sent"; why: string };
+export type Handed = { state: "sent"; sig: string } | { state: "unknown"; sig: string; why: string; /** the node did not answer in time: what it says when it does */ late?: Promise<Handed> } | { state: "refused"; index: number; code: number | null; why: string } | { state: "not sent"; why: string };
 
 /** the answer, or an error after `ms` (a late answer is dropped) */
 export const within = <T>(ms: number, p: Promise<T>): Promise<T> => { let h: ReturnType<typeof setTimeout>; return Promise.race([p, new Promise<never>((_, no) => { h = setTimeout(() => no(new Error(`timed out: no answer within ${ms / 1000} s`)), ms); })]).finally(() => clearTimeout(h)); };
@@ -88,24 +89,30 @@ export class Chain {
   }
   /** `n` requests that were or will be made are for markets of users */
   theirs(n: number): void { this.own.take(-n); }
-  see(slot: unknown): void { if (typeof slot === "number" && slot > this.slot) this.slot = slot; }
+  see(slot: unknown): void { if (typeof slot === "number" && slot > this.slot && !this.absurd(slot)) { this.slot = slot; this.slotMs = this.o.now(); } }
+  private slotMs = 0; private leaps = 0;
+  /** a bank that the chain cannot have reached since the last answer: believed only when three answers in a row say so. One faulty answer would make every true one look old */
+  private absurd(slot: number): boolean { if (!this.slot || slot <= this.slot + LEAP + (this.o.now() - this.slotMs) / 150) { this.leaps = 0; return false; } return ++this.leaps < 3; }
 
   /** at most 100 accounts in one request; one that does not exist is null. Of each only the first `MOST_BYTES`: anybody can name an account of 10 MB in a launch of his own, and the answer would never come */
   async part(keys: readonly PublicKey[]): Promise<{ slot: number; accts: Map<string, Acct | null> }> {
-    const r = await this.call("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([...keys], { commitment: "confirmed", dataSlice: { offset: 0, length: MOST_BYTES } })), slot = r.context.slot; this.see(slot);
+    const r = await this.call("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([...keys], { commitment: "confirmed", dataSlice: { offset: 0, length: MOST_BYTES } })), slot = r.context.slot; this.see(slot); if (slot > this.slot) throw new Error(`the node names bank ${slot}, the chain is at about ${this.slot}`);
     return { slot, accts: new Map(keys.map((k, i) => { const a = r.value[i]; return [k.toBase58(), a ? { data: Buffer.from(a.data), owner: a.owner, lamports: a.lamports, slot } : null]; })) };
   }
   /** the same, asked a second time when the first copy fails or is late: the first good answer counts */
   async twice(keys: readonly PublicKey[]): Promise<{ slot: number; accts: Map<string, Acct | null> }> {
-    const first = this.part(keys); let h!: ReturnType<typeof setTimeout>; const late = new Promise<void>((r) => { h = setTimeout(r, AGAIN_MS); }), ok = await Promise.race([first.then(() => true, () => new Promise<boolean>((r) => setTimeout(() => r(false), REFUSED_MS))), late.then(() => false)]); clearTimeout(h);
-    return ok ? first : Promise.any([first, this.part(keys)]).catch((e: AggregateError) => { throw e.errors.at(-1); });
+    return this.again(() => this.part(keys));
+  }
+  private async again<T>(ask: () => Promise<T>): Promise<T> {
+    const first = ask(); let h!: ReturnType<typeof setTimeout>; const late = new Promise<void>((r) => { h = setTimeout(r, AGAIN_MS); }), ok = await Promise.race([first.then(() => true, () => new Promise<boolean>((r) => setTimeout(() => r(false), REFUSED_MS))), late.then(() => false)]); clearTimeout(h);
+    return ok ? first : Promise.any([first, ask()]).catch((e: AggregateError) => { throw e.errors.at(-1); });
   }
 
   /** a blockhash lives about 60 s: one serves for 20 s. Two transactions never have the same bytes, because each asks for another compute limit */
   async blockhash(): Promise<{ blockhash: string; lastValid: number }> {
-    if (this.bh && this.o.now() - this.bh.atMs <= HASH_MS) return this.bh; const old = this.bh;
-    this.asking ??= this.call("getLatestBlockhash", (c) => c.getLatestBlockhash("confirmed")).then((r) => (this.bh = { blockhash: r.blockhash, lastValid: r.lastValidBlockHeight, atMs: this.o.now() })).finally(() => { this.asking = null; }); // many at once share one question
-    try { return await this.asking; } catch (e) { if (old && this.bh === old && this.o.now() - old.atMs <= HASH_OLD_MS) return old; throw e; }
+    if (this.bh && this.o.now() - this.bh.atMs <= HASH_MS) return this.bh; const old = this.bh, one = () => this.call("getLatestBlockhash", (c) => c.getLatestBlockhash("confirmed"));
+    this.asking ??= this.again(one).then((r) => (this.bh = { blockhash: r.blockhash, lastValid: r.lastValidBlockHeight, atMs: this.o.now() })).finally(() => { this.asking = null; }); // many at once share one question
+    if (old && this.o.now() - old.atMs <= HASH_OLD_MS) { this.asking.catch(() => undefined); return old; } return this.asking; // (one that is still good is used at once: nobody waits for the new one)
   }
   dropBlockhash(): void { this.bh = null; }
   /** `rush`: one of our own urgent ones. (The fee stands last, so that the number of an instruction says the same with and without it) */
@@ -131,11 +138,11 @@ export class Chain {
   async hand(ixs: readonly TransactionInstruction[], cu: number): Promise<Handed> {
     for (let again = false; ; again = true) {
       let raw: Buffer, sig: string; try { const { blockhash } = await this.blockhash(), tx = this.tx(ixs, blockhash, true, Math.min(1_400_000, cu + 5_000)); tx.sign(this.o.payer); raw = tx.serialize(); sig = bs58.encode(tx.signature!); } catch (e) { return { state: "not sent", why: errText(e).slice(0, 160) }; }
-      const push = (o: object) => this.call("sendTransaction", (c) => c.sendRawTransaction(raw, o), RUSH_MS);
+      let asked: Promise<unknown> | null = null; const push = (o: object) => this.call("sendTransaction", (c) => (asked = Promise.resolve(c.sendRawTransaction(raw, o))), RUSH_MS);
       try { await push({ preflightCommitment: "processed" }); return { state: "sent", sig }; } catch (e) {
         const r = refusal(e); if (/already been processed|AlreadyProcessed/i.test(r.why)) return { state: "sent", sig }; if (r.refused) return { state: "refused", index: r.index, code: r.code, why: r.why };
         if (/blockhash not found|BlockhashNotFound/i.test(r.why) && !again) { this.dropBlockhash(); continue; } if (crowded(r.why) || /prior credit|insufficient funds for fee|InsufficientFundsForFee/i.test(r.why)) return { state: "not sent", why: r.why }; const late = /timed out/i.test(r.why);
-        if (late) return { state: "unknown", sig, why: r.why }; try { await push({ skipPreflight: true }); return { state: "sent", sig }; } catch (e2) { return { state: "unknown", sig, why: errText(e2).slice(0, 160) }; }
+        if (late) return { state: "unknown", sig, why: r.why, late: (asked as Promise<unknown> | null)?.then((): Handed => ({ state: "sent", sig }), (x): Handed => { const y = refusal(x); return y.refused ? { state: "refused", index: y.index, code: y.code, why: y.why } : { state: "unknown", sig, why: y.why }; }) }; try { await push({ skipPreflight: true }); return { state: "sent", sig }; } catch (e2) { return { state: "unknown", sig, why: errText(e2).slice(0, 160) }; }
       }
     }
   }

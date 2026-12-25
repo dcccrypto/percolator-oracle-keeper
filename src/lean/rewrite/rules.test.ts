@@ -72,7 +72,7 @@ test("budgets: a bucket fills with time and may be overdrawn once; what is put o
   const m = new MarketBudgets(b.now, 12, 3); assert.deepEqual([m.try("a"), m.try("a"), m.try("a"), m.try("a"), m.try("b")], [true, true, true, false, true]);
 });
 test("a crowded gateway that needs ten seconds for an answer is waited for after the first two failures; a dead node never for more than three limits", async () => {
-  let ms = 500; const b = bench(), c = new Chain({ conn: { getLatestBlockhash: () => new Promise((r) => setTimeout(() => r({ blockhash: "x", lastValidBlockHeight: 1 }), ms)) } as any, payer, now: b.now, timeoutMs: 400 }), ask = async () => { c.dropBlockhash(); const t = performance.now(); try { await c.blockhash(); return "ok"; } catch { return Math.round((performance.now() - t) / 400); } };
+  let ms = 500; const b = bench(), c = new Chain({ conn: { getSlot: () => new Promise((r) => setTimeout(() => r(1), ms)) } as any, payer, now: b.now, timeoutMs: 400 }), ask = async () => { const t = performance.now(); try { await c.call("getSlot", (x) => x.getSlot()); return "ok"; } catch { return Math.round((performance.now() - t) / 400); } };
   assert.equal(await ask(), 1); assert.equal(await ask(), "ok"); ms = 5; assert.equal(await ask(), "ok"); ms = 500; assert.equal(await ask(), 1, "one quick answer: the usual limit again"); ms = 5_000; assert.deepEqual([await ask(), await ask(), await ask()], [2, 3, 3]);
 });
 test("what a refusal is: only the program's own words count, everything else is no verdict", () => {
