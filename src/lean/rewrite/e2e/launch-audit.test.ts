@@ -22,6 +22,9 @@ async function stage(n: number, usd: bigint, perMin = 600) {
 test("A_CUT a market over LEAN_MAX_MARKETS: after a restart the one with positions is served, not five new empty ones", T, async () => {
   const s = await stage(1, 1_000n), { w } = s; for (let i = 0; i < 5; i++) { w.pass(400); w.launchUser(w.pushFeed(`E${i}`, U)); }
   const k = w.launchKeeper({ env: { LEAN_MAX_MARKETS: "5", LEAN_RPC_PER_MIN: "600" } }); await w.run(k, 120_000); assert.ok(k.served.has(s.l.market.toBase58())); assert.equal(k.cut, 1); const h = k.health(); assert.equal(h.code, 2); assert.ok(h.reasons.some((x) => x.startsWith("1 market(s) are not served, 0 of them with positions")), h.reasons.join()); assert.ok(w.lines.some((x) => x.includes("ALARM 1 market(s) are not served")));
+  // two with positions and room for one: the larger one is served, and health knows what the other one has
+  const f = w.pushFeed("B0", U), l = w.launchUser(f); await w.run(k, 60_000, () => w.M(l.market).markPrice > 0n); w.buffer(l.market, 5_000n * U); const p = w.pool(l, 130_000n * U), x = w.sit(p, 3_000n * U), r = w.fill(x, true, 5_000n * U); assert.ok(r.ok, `fill ${r.code}`);
+  const one = w.launchKeeper({ env: { LEAN_MAX_MARKETS: "1", LEAN_RPC_PER_MIN: "600" } }); await w.run(one, 120_000); assert.deepEqual([...one.served.keys()], [l.market.toBase58()]); assert.ok(one.health().reasons.some((y) => /^\d+ market\(s\) are not served, 1 of them with positions/.test(y)), one.health().reasons.join());
 });
 
 test("A_SAME 250 small shorts below their margin, on the pool's own side, which has no money to take them over, so op 22 can do nothing: they are not read in every round for it", T, async () => {

@@ -311,7 +311,7 @@ class Loads {
     const size = this.q.flights.size(x.k, x.kind, x.own), edge = x.edge && !(this.o.chain.rate !== null && x.kind === "take") /* (on a crowded node a place that stays empty costs more than now and then a refusal) */, cls = `${x.own ? 0 : 1}${this.q.flights.marked(x.k, x.own) ? "!" : edge ? "~" : ""}`, most = Math.min(cap, edge ? Math.min(EDGE, size) : size), spoiled = this.q.flights.spoiled, open = this.list.filter((l) => l.kind === x.kind && l.cls === cls && l.jobs.length < Math.min(l.cap, most) && (!spoiled || l.jobs.every((y) => alike(x.weight, y.weight))));
     const join = (l: Load): void => { l.cap = Math.min(l.cap, edge ? Math.min(EDGE, size) : size); l.pack.cap = Math.min(l.pack.cap, x.kind === "refresh" ? 24 : l.cap); l.jobs.push(x); if (!this.list.includes(l)) this.list.push(l); };
     const fresh = (pack: Load["pack"], taker?: Load["taker"]): Load => ({ own: x.own, kind: x.kind, cls, cap: Infinity, pack, members: new Map(), jobs: [], taker }), row = this.r.book.rows.get(x.k)!;
-    const member = (c: Check, n: number, text: string, brings: Bring[] = []): Member => { const q = this.r.book.rows.get(c.p.key)!; return { who: c.p.key, n, text, was: stamp(q.p), fresh: this.r.slot - q.slot <= FRESH_SLOTS, left: c === x.c ? x.left : FAR, brings }; };
+    const member = (c: Check, n: number, text: string, brings: Bring[] = []): Member => { const q = this.r.book.rows.get(c.p.key)!; return { who: c.p.key, n, text, was: stamp(q.p), fresh: this.r.slot - q.slot <= FRESH_SLOTS, left: c === x.c ? x.left : FAR, brings, markets: c.p.legs.map(mkt) }; };
     const pays = () => x.own || this.over || this.o.budgets.try(x.c.risk[0]?.market ?? x.c.gains[0] ?? mkt(x.c.p.legs[0]));
 
     if (x.kind === "close") {

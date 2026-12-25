@@ -1,7 +1,7 @@
 /** transactions on their way (flights.ts): who is left out, who travels with whom, when something is given up. The node is made up, no program */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetInstruction, ComputeBudgetProgram, Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { bench, chainOf } from "./fixtures/fixture.js";
 import { Flights, stamp, type Member, type Parcel } from "./flights.js";
 const key = () => Keypair.generate().publicKey.toBase58(), refuse = (n: number, code: number) => { throw new Error(`Transaction simulation failed: Error processing Instruction ${n + 1}: custom program error: 0x${code.toString(16)}`); };
@@ -70,4 +70,10 @@ test("a node that takes 1.5 s for each refusal: the rest goes on in two halves a
   };
   const slow = await run(1_500), quick = await run(100); assert.ok(quick.seen.length === 3 && quick.s.f.list.length === 0, "three requests, one after the other, and then the next round");
   assert.ok(slow.seen.length <= 7, `${slow.seen.length} requests`); const gone = slow.s.f.list.flatMap((f) => f.members.map((m) => m.who)); assert.equal(new Set(gone).size, gone.length, "nobody twice"); assert.ok(gone.every((k) => !bad.has(k))); assert.ok(gone.length >= 2, `${gone.length} are on their way`);
+});
+test("the chain never saw it: the next one for that market offers four times the fee, once for each that is lost, other markets offer what they did; what landed or failed there changes nothing", async () => {
+  const fees: number[] = []; let word: any = null; const b = bench(), chain = chainOf({ sendRawTransaction: (raw: Buffer) => { const i = Transaction.from(raw).instructions.filter((x) => x.programId.equals(ComputeBudgetProgram.programId)).find((x) => x.data[0] === 3); fees.push(Number(ComputeBudgetInstruction.decodeSetComputeUnitPrice(i!).microLamports)); return "sig"; }, getSignatureStatuses: (l: string[]) => ({ context: { slot: 1 }, value: l.map(() => word) }) }, b.now), f = new Flights({ chain, live: true, now: b.now, log: b.log, theirs: () => {} });
+  let slot = 1_000; const go = async (market: string, say: any) => { chain.see(slot); await f.send(parcel([member(key(), { markets: [market] })])); word = say; for (let i = 0; i < 4; i++) { chain.see((slot += 15)); b.ms += 6_000; await f.ask(); f.watch(() => undefined, slot); } slot += 300; chain.see(slot); f.watch(() => undefined, slot); };
+  await go("A", null); await go("B", null); await go("A", { slot: 1_002, err: null, confirmationStatus: "confirmed" }); assert.deepEqual(fees, [5_000, 5_000, 20_000]); b.ms += 60_000; await go("A", null); assert.equal(fees[3], 5_000, "after a minute without a loss it goes down again");
+  chain.unsure.set("price", { market: "C", slot }); word = null; b.ms += 60_000; assert.equal(f.doubts, true); await f.ask(); assert.equal(chain.unsure.size, 0); assert.equal(chain.fees.tip(["C"]), 20_000, "a price that shows no effect is asked for, too");
 });

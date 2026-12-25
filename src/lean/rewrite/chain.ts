@@ -10,6 +10,7 @@ import bs58 from "bs58";
 import { ComputeBudgetProgram, PublicKey, Transaction, VersionedTransaction, type Connection, type Keypair, type TransactionInstruction } from "@solana/web3.js";
 import { Bucket, RESERVE, type Need } from "./budget.js";
 import { TX_MAX, errText, txSize } from "./core.js";
+import { FEE_FIRST, Fees } from "./fees.js";
 
 export interface Acct { data: Buffer; owner: PublicKey; lamports: number; slot: number }
 export const CLOCK = new PublicKey("SysvarC1ock11111111111111111111111111111111");
@@ -26,7 +27,8 @@ const crowded = (why: string) => /\b429\b|too many requests|rate limit/i.test(wh
 /** a blockhash is replaced after HASH_MS; when no new one is to be had it still serves until HASH_OLD_MS (it lives 60 to 90 s) */
 const HASH_MS = 20_000, HASH_OLD_MS = 45_000;
 /** slots that the chain may be ahead of what the clock allows */ const LEAP = 1_000;
-const RUSH_CU = 400_000, RUSH_TIP = 5_000, /** and how long its answer is waited for: it is sent again anyway */ RUSH_MS = 3_000, TIP_BYTES = 12;
+const RUSH_CU = 400_000, /** and how long its answer is waited for: it is sent again anyway */ RUSH_MS = 3_000;
+/** what the priority fee adds to a transaction */ export const TIP_BYTES = 12;
 /** what a refused transaction says: the instruction that failed (without the compute-limit one, -1 = unknown) and its custom error */
 export type Fired = { ok: true; sig: string; logs?: string[]; slot?: number } | { ok: false; refused: boolean; index: number; code: number | null; why: string; logs: string[] };
 
@@ -51,10 +53,13 @@ export class Chain {
   readonly bucket: Bucket;
   /** the same without what is spent for markets of users: what our own markets may still do does not depend on how many of the others there are */ readonly own: Bucket;
   /** what the node itself has left: nodes count by the second and hold little in store, however much of the minute is saved up */ readonly pace: Bucket;
+  /** the priority fee of each market */ readonly fees: Fees;
+  /** transactions that show no effect, and their market: did they land? (launch.ts asks) */ readonly unsure = new Map<string, { market: string; slot: number }>();
+  /** since the last transaction that the node took: how many it did not, since when, and what it said */ failed: { n: number; sinceMs: number; why: string } | null = null;
   /** newest bank any answer came from */
   slot = 0;
   private bh: { blockhash: string; lastValid: number; atMs: number } | null = null; private asking: Promise<{ blockhash: string; lastValid: number; atMs: number }> | null = null; private nonce = 0;
-  constructor(readonly o: { conn: Connection; payer: Keypair; now: () => number; perMin?: number; timeoutMs?: number; cu?: number; /** (keeper.ts) tell our own bursts from a node that answers little; launch.ts takes every refusal for the latter and slows down */ bursts?: boolean }) { this.bucket = new Bucket(o.perMin ?? 60, Math.max(20, o.perMin ?? 60), o.now); this.own = new Bucket(this.bucket.perMin, this.bucket.size, o.now); this.pace = new Bucket(this.bucket.perMin, Math.max(STORE, this.bucket.perMin / 60), o.now); }
+  constructor(readonly o: { conn: Connection; payer: Keypair; now: () => number; perMin?: number; timeoutMs?: number; cu?: number; feeMost?: number; /** (keeper.ts) tell our own bursts from a node that answers little; launch.ts takes every refusal for the latter and slows down */ bursts?: boolean }) { this.fees = new Fees(o.now, o.feeMost); this.bucket = new Bucket(o.perMin ?? 60, Math.max(20, o.perMin ?? 60), o.now); this.own = new Bucket(this.bucket.perMin, this.bucket.size, o.now); this.pace = new Bucket(this.bucket.perMin, Math.max(STORE, this.bucket.perMin / 60), o.now); }
 
   private readonly had = new Map<string, number>();
   /** may something of this kind be done now? When the budget never recovers, once every 10 minutes all the same: nothing is put off for ever.
@@ -120,16 +125,16 @@ export class Chain {
   }
   dropBlockhash(): void { this.bh = null; }
   /** `rush`: one of our own urgent ones. (The fee stands last, so that the number of an instruction says the same with and without it) */
-  private tx(ixs: readonly TransactionInstruction[], blockhash: string, rush: boolean, cu = RUSH_CU): Transaction {
-    this.nonce = (this.nonce + 1) % 5_000; const tip = rush && txSize(ixs, this.o.payer.publicKey) + TIP_BYTES <= TX_MAX ? [ComputeBudgetProgram.setComputeUnitPrice({ microLamports: RUSH_TIP })] : [];
+  private tx(ixs: readonly TransactionInstruction[], blockhash: string, rush: boolean, fee: number, cu = RUSH_CU): Transaction {
+    this.nonce = (this.nonce + 1) % 5_000; const tip = (rush || fee > FEE_FIRST) && fee > 0 && txSize(ixs, this.o.payer.publicKey) + TIP_BYTES <= TX_MAX ? [ComputeBudgetProgram.setComputeUnitPrice({ microLamports: fee })] : [];
     return new Transaction({ feePayer: this.o.payer.publicKey, recentBlockhash: blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: (rush ? cu : this.o.cu ?? 1_400_000) - this.nonce }), ...ixs, ...tip);
   }
-  async build(ixs: readonly TransactionInstruction[], rush = false): Promise<{ tx: Transaction; lastValid: number }> { const b = await this.blockhash(); return { tx: this.tx(ixs, b.blockhash, rush), lastValid: b.lastValid }; }
+  async build(ixs: readonly TransactionInstruction[], rush = false, fee = this.fees.first): Promise<{ tx: Transaction; lastValid: number }> { const b = await this.blockhash(); return { tx: this.tx(ixs, b.blockhash, rush, fee), lastValid: b.lastValid }; }
 
   /** (the node puts in a blockhash of its own) */
   async simulate(ixs: readonly TransactionInstruction[], rush = false, limit?: number): Promise<Fired> {
     try {
-      const tx = this.tx(ixs, PublicKey.default.toBase58(), rush), r = await this.call("simulateTransaction", (c) => c.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed" }), limit);
+      const tx = this.tx(ixs, PublicKey.default.toBase58(), rush, this.fees.first), r = await this.call("simulateTransaction", (c) => c.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed" }), limit);
       this.see(r.context?.slot); const logs = r.value.logs ?? [];
       if (!r.value.err) return { ok: true, sig: "", logs, slot: r.context?.slot };
       return { ...refusal(JSON.stringify(r.value.err)), logs };
@@ -139,9 +144,9 @@ export class Chain {
    * Hands over one urgent transaction with the node's own simulation, in one request. "sent": the node took it. "refused": the program would refuse it, `index` says which instruction; it is not on its way. "unknown": no
    * verdict came back, it may land. "not sent": no blockhash, or the node had too many requests. Without a verdict the same bytes go once more without asking for one: the program judges when it lands
    */
-  async hand(ixs: readonly TransactionInstruction[], cu: number): Promise<Handed> {
+  async hand(ixs: readonly TransactionInstruction[], cu: number, /** micro-lamports a unit */ fee = this.fees.first): Promise<Handed> {
     for (let again = false; ; again = true) {
-      let raw: Buffer, sig: string; try { const { blockhash } = await this.blockhash(), tx = this.tx(ixs, blockhash, true, Math.min(1_400_000, cu + 5_000)); tx.sign(this.o.payer); raw = tx.serialize(); sig = bs58.encode(tx.signature!); } catch (e) { return { state: "not sent", why: errText(e).slice(0, 160) }; }
+      let raw: Buffer, sig: string; try { const { blockhash } = await this.blockhash(), tx = this.tx(ixs, blockhash, true, fee, Math.min(1_400_000, cu + 5_000)); tx.sign(this.o.payer); raw = tx.serialize(); sig = bs58.encode(tx.signature!); } catch (e) { return { state: "not sent", why: errText(e).slice(0, 160) }; }
       let asked: Promise<unknown> | null = null; const push = (o: object) => this.call("sendTransaction", (c) => (asked = Promise.resolve(c.sendRawTransaction(raw, o))), RUSH_MS);
       try { await push({ preflightCommitment: "processed" }); return { state: "sent", sig }; } catch (e) {
         const r = refusal(e); if (/already been processed|AlreadyProcessed/i.test(r.why)) return { state: "sent", sig }; if (r.refused) return { state: "refused", index: r.index, code: r.code, why: r.why };
@@ -151,9 +156,14 @@ export class Chain {
     }
   }
   /** `must`: when the node gives no verdict (an outage, a node behind) the same bytes are handed over once more without asking for one: the program judges them */
-  async fire(ixs: readonly TransactionInstruction[], must = false, rush = false): Promise<Fired> {
+  async fire(ixs: readonly TransactionInstruction[], must = false, rush = false, /** micro-lamports a unit */ fee = this.fees.first): Promise<Fired> {
+    const r = await this.once(ixs, must, rush, fee); if (r.ok) this.failed = null; else this.failed = { n: (this.failed?.n ?? 0) + 1, sinceMs: this.failed?.sinceMs ?? this.o.now(), why: r.why }; return r;
+  }
+  /** the chain never saw it: the next one for this market offers more, on a new blockhash */
+  lost(market: string, slot: number): void { this.fees.miss(market, slot); this.dropBlockhash(); }
+  private async once(ixs: readonly TransactionInstruction[], must: boolean, rush: boolean, fee: number): Promise<Fired> {
     try {
-      for (let again = false; ; again = true) { const { tx } = await this.build(ixs, rush); tx.sign(this.o.payer); const raw = tx.serialize(), sig = bs58.encode(tx.signature!);
+      for (let again = false; ; again = true) { const { tx } = await this.build(ixs, rush, fee); tx.sign(this.o.payer); const raw = tx.serialize(), sig = bs58.encode(tx.signature!);
       try { await this.call("sendTransaction", (c) => c.sendRawTransaction(raw, { preflightCommitment: "confirmed" }), rush ? RUSH_MS : undefined); return { ok: true, sig }; } catch (e) {
         const r = refusal(e); if (/blockhash not found|BlockhashNotFound/i.test(r.why)) { this.dropBlockhash(); if (again) return r; continue; } // (sent as it is it could never land)
         if (r.refused || !must || crowded(r.why)) return r;

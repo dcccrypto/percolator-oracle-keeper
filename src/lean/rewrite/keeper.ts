@@ -53,7 +53,7 @@ export class Keeper {
 
   constructor(o: KeeperOptions) {
     this.o = o; const now = (this.now = o.now ?? Date.now), { cfg, log, live } = o, payer = o.payer.publicKey, { pins } = cfg; this.takers = [...cfg.takers, ...cfg.userTakers]; this.stats.startMs = now();
-    this.chain = new Chain({ conn: o.conn, payer: o.payer, now, perMin: cfg.perMin, bursts: true }); const chain = this.chain; const theirs = Math.max(USER_MIN, cfg.perMin * cfg.userShare), lane = userLane(theirs); this.budgets = new MarketBudgets(now, lane.market, lane.market); this.userPurse = new Bucket(theirs, Math.max(20, 2 * theirs), now);
+    this.chain = new Chain({ conn: o.conn, payer: o.payer, now, perMin: cfg.perMin, bursts: true, feeMost: cfg.feeMost }); const chain = this.chain; const theirs = Math.max(USER_MIN, cfg.perMin * cfg.userShare), lane = userLane(theirs); this.budgets = new MarketBudgets(now, lane.market, lane.market); this.userPurse = new Bucket(theirs, Math.max(20, 2 * theirs), now);
     this.registry = new Registry(pins, now, log, cfg.maxMarkets); this.book = new Book({ percolator: pins.percolator, dex: pins.dex, now });
     this.batch = new Batcher({ chain, payer, live, now, log, name: "CRANK", max: 12, nothing: heldLogs }); this.work = new Batcher({ chain, payer, live, now, log, name: "SEND", max: 6 });
     this.prices = new Prices({ pins, batch: this.batch, now, gapBps: cfg.gapBps });
@@ -198,6 +198,7 @@ export class Keeper {
     if (this.book.badSinceMs !== null && t - this.book.badSinceMs > 120_000) bad.push(`the portfolios could not be listed for ${Math.round((t - this.book.badSinceMs) / 1000)} s`);
     if (this.book.gaps.length) warn.push(`the lists of portfolios do not name everybody: positions on ${this.book.gaps.slice(0, 3).map(names).join("/")} belong to somebody we do not know`);
     const bare = [...this.served.values()].filter((s) => s.official && open(s.key) && (this.markets.get(s.key)?.buffer ?? 1n) === 0n && this.markets.get(s.key)?.status === STATUS.ACTIVE).map((s) => s.name); if (bare.length) warn.push(`the buffer of ${bare.join("/")} is empty: the first broke trader ends the market (deposit some)`);
+    const raised = this.chain.fees.raised(); if (raised.length) warn.push(`transactions get lost: ${raised.length} market(s) with a higher priority fee, first ${names(raised[0].market)} ${raised[0].fee} of at most ${this.chain.fees.most} (${raised[0].lost} lost)`);
     const f = this.batch.failing().filter((x) => open(x.key)); for (const x of f.sort((a, b) => Number(this.served.get(b.key)?.official ?? false) - Number(this.served.get(a.key)?.official ?? false)).slice(0, 3)) warn.push(`cranks of ${names(x.key)} fail (${x.fails} times): ${x.why}`);
     if (this.lamports !== null) { const sol = (this.lamports / 1e9).toFixed(3); if (this.lamports < (this.o.critLamports ?? 1e8)) bad.push(`the keeper key has only ${sol} SOL`); else if (this.lamports < (this.o.warnLamports ?? 5e8)) warn.push(`the keeper key has ${sol} SOL left`); }
     warn.push(...few(theirs, 2, "prices of users' markets"));

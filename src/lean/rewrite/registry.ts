@@ -144,12 +144,12 @@ export class Registry {
   /** `ended` = the program itself has ended it; else a market of the manifest is looked at again */
   drop(key: string, why: string, ended = false): void { const l = this.launches.get(key); if (l) { l.state = l.official !== null && !ended ? "wait" : "refused"; l.why = why; } this.served.delete(key); }
 
-  /** the served markets, at most `max`: ours first, whatever others launch, then those with real open interest, then the newest. The rest is `cut`, an alarm; `over` names those of them with real positions first */
-  pick(markets: ReadonlyMap<string, Market>): { list: Served[]; cut: number; over: Served[] } {
+  /** the served markets, at most `max`: ours first, whatever others launch, then those with real open interest, then those with a pool, then the newest. The rest is `cut`, an alarm; `over` names those of them with real positions first */
+  pick(markets: ReadonlyMap<string, Market>, pooled: (k: string) => boolean = () => false): { list: Served[]; cut: number; over: Served[] } {
     const worth = (s: Served) => { const m = markets.get(s.key); return m ? ((m.oiLong > m.oiShort ? m.oiLong : m.oiShort) * m.markPrice) / 1_000_000n : 0n; };
     const max = Math.max(this.max, this.pins.official.length); if (this.served.size <= max) return { list: [...this.served.values()], cut: 0, over: [] };
     const rows = [...this.served.values()].map((s) => ({ s, w: worth(s) })), big = (n: bigint) => (n > 0n ? 1 : n < 0n ? -1 : 0);
-    rows.sort((a, b) => Number(b.s.official) - Number(a.s.official) || Number(b.w >= 1_000_000n) - Number(a.w >= 1_000_000n) || (a.w >= 1_000_000n ? big(b.w - a.w) : 0) || big(b.s.launchSlot - a.s.launchSlot));
+    rows.sort((a, b) => Number(b.s.official) - Number(a.s.official) || Number(b.w >= 1_000_000n) - Number(a.w >= 1_000_000n) || (a.w >= 1_000_000n ? big(b.w - a.w) : 0) || Number(pooled(b.s.key)) - Number(pooled(a.s.key)) || big(b.s.launchSlot - a.s.launchSlot));
     return { list: rows.slice(0, max).map((x) => x.s), cut: rows.length - max, over: rows.slice(max).map((x) => x.s) };
   }
 }
