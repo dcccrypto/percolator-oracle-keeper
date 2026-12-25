@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CAP_MAINNET, CAP_OF_DEPTH, capShare, COLD_MS, DAY_MS, EARLY_MS, HOT_MS, LATE_MS, Lowest, MAINNET, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
+import { CAP_MAINNET, CAP_OF_DEPTH, capShare, COLD_MS, DAY_MS, EARLY_MS, HOT_MS, LATE_MS, Lowest, MAINNET, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, STEADY_MS, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
 import { loadPolicy, type PoolLeg } from "./pushfeed/policy.ts";
 import { legKey, Unread } from "./pushfeed/sources/pool.ts";
 import { expandUserPolicy, SOL_USD_LEG, type FeedEvent } from "./pushfeed/user-policy.ts";
@@ -99,4 +99,32 @@ test("the mainnet limit reaches the price server, and the least depth outlives a
   r.side[P[0]] = 100_000; const n = start(r, [], 2, 1e6, CAP_MAINNET); n.f.remember(s.f.depths); n.f.set([market("a")]); await n.f.round(); assert.equal(n.out[0]!.capUsd, "17500000", "money that came in while it was down makes no room");
   const fresh = start(r, [market("a")], 2, 1e6, CAP_MAINNET); await fresh.f.round(); assert.ok(BigInt(fresh.out[0]!.capUsd) > 1_000_000_000n);
   n.f.remember(JSON.stringify({ a: [{ t: 1, v: "x" }], b: [], c: 5 })); assert.deepEqual(Object.keys(JSON.parse(n.f.depths)), ["a"]); assert.throws(() => n.f.remember("{"));
+});
+
+/** slots of `ms` that we hear `delay` later, from slot 1000 at time 1,000,000; the chain stands still for `halt` ms after slot 1200 */
+const stopped = (ms: number, halt: number, secs = 90, late = (i: number) => [180, 40, 90, 60][i % 4]!) => {
+  const x = new Slots(), begins = (s: number) => 1_000_000 + (s - 1000) * ms + (s > 1200 ? halt : 0); let quiet = 0, ahead = 0, lagS = 0;
+  for (let i = 0, s = 1000; begins(s) < begins(1201) + secs * 1_000; i++, s++) {
+    const t = begins(s) + late(i); x.hear(s, t); if (s <= 1200) continue; const b = x.start(s, t); // what a price of the slot before gets as its time: this less EARLY_MS
+    if (b === undefined || t - b > LATE_MS) quiet = t - begins(1201); else { ahead = Math.max(ahead, b - EARLY_MS - begins(s)); if (t - begins(1201) > STEADY_MS + 2_000) lagS = Math.max(lagS, begins(s) - b); }
+  }
+  return { quiet, ahead, lagS, ms: x.ms };
+};
+test("the chain stands still for seconds or for hours: orders have a price again after 5 s at most, no price says that it is from later than it is, and the length of a slot is right", () => {
+  for (const ms of [250, 400, 600]) for (const halt of [6_000, 600_000, 18_000_000]) {
+    const r = stopped(ms, halt), what = `${ms} ms, ${halt / 1000} s: ${JSON.stringify(r)}`; assert.ok(r.quiet <= STEADY_MS + 2_000, what); assert.ok(r.ahead <= 0, what); assert.ok(r.lagS <= 100, what); assert.ok(Math.abs(r.ms - ms) < 25, what);
+  }
+  for (const halt of [1_500, 3_000, 4_500]) { const r = stopped(400, halt); assert.ok(r.quiet === 0 && r.ahead <= 0 && r.lagS <= 100, `a short one, ${halt}: ${JSON.stringify(r)}`); }
+});
+test("a node that hung and catches up, news that comes in one burst, a connection that was gone: the slots before still count, so no old state gets a new time", () => {
+  const begins = (s: number) => 1_000_000 + s * 400, run = (at: (s: number) => number) => { const x = new Slots(); let ahead = -Infinity; const l = Array.from({ length: 400 }, (_, s) => ({ s, t: at(s) })).filter((y) => y.t !== Infinity).sort((p, q) => p.t - q.t || p.s - q.s); for (const { s, t } of l) { x.hear(s, t); const b = x.start(s, t); if (b !== undefined) ahead = Math.max(ahead, b - EARLY_MS - begins(s)); } return ahead; };
+  const back = begins(150) + 8_000; assert.ok(run((s) => (s <= 150 ? begins(s) + 50 : Math.max(begins(s) + 50, back + (s - 150) * 200))) <= 0, "twice as fast until it is there");
+  assert.ok(run((s) => (s <= 150 ? begins(s) + 50 : Math.max(begins(s) + 50, back + (s - 150) * 40))) <= 0, "ten times"); assert.ok(run((s) => (s <= 150 ? begins(s) + 50 : Math.max(begins(s) + 50, back))) <= 0, "in one burst"); assert.ok(run((s) => (s > 150 && s < 250 ? Infinity : begins(s) + 50)) <= 0, "gone for 40 s");
+});
+test("the feed after a halt of an hour: an order is served within 5 s of the first slot, as before it", async () => {
+  const r = base(), slots = new Slots(), out: Tick[] = [], begins = (s: number) => 1_000_000 + s * 400 + (s > 100 ? 3_600_000 : 0); let t = 1_000_000, S = 0, read: number | undefined;
+  const lane = { reader: { ...r, spot: r.spot.bind(r), quoteReserve: r.quoteReserve.bind(r), sample: async (l: PoolLeg[]) => { read = S - 1; return r.sample(l); } } as never, reset: () => { read = undefined; }, slot: () => read };
+  const f = new OrdersFeed({ lanes: [lane], slots, reads: new Reads(1e6, 8), now: () => t, send: (x) => out.push(x), log: () => {} }); f.set([market("a")]); let first = 0, wrong = 0;
+  for (; S < 200; S++) for (t = begins(S); t < begins(S + 1) && (S !== 100 || t < begins(100) + 2_000); t += 50) { slots.hear(S, begins(S) + 50); f.order("a"); const n = out.length; await f.round(); if (out.length > n) { if (S > 100) first ||= t; if (out.at(-1)!.at > begins(read! + 1)) wrong++; } }
+  assert.ok(first && first - begins(101) <= 5_000, `${first - begins(101)} ms`); assert.equal(wrong, 0);
 });

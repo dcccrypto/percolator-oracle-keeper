@@ -59,15 +59,32 @@ export function priceOf(m: FeedMarket, r: Pick<PoolReader, "spot" | "quoteReserv
   return px > 0 && Number.isSafeInteger(px) ? { px: BigInt(px), depthUsd: 2 * weight } : undefined;
 }
 
+/** no news for longer than this: when all that came since is late, by the slots before, the chain stood still or the node did */
+export const STALL_MS = 1_000;
+/** for so long after that the slots have to run at their usual pace: a node that was hung catches up, and its first news is as late, but the chain is far ahead of it */
+export const STEADY_MS = 3_000;
+const lengthOf = (h: { s: number; t: number }[], else_: number): number => { const n = h.length; if (n < 20) return else_; const mid = (x: number[]) => x.sort((p, q) => p - q)[x.length >> 1]!, k = n >> 1, d: number[] = []; for (let i = 0; i + k < n; i++) d.push((h[i + k]!.t - h[i]!.t) / (h[i + k]!.s - h[i]!.s)); return Math.min(800, Math.max(150, mid(d))); };
 /** Which slot runs, from every slot number that we heard and when. News is late by a varying time and never early, so slot X began no later than any of it
- *  says: the earliest of (heard s at t) -> t + (X - s) * the length of a slot. What is left is the delay of the fastest news: hence EARLY_MS. */
+ *  says: the earliest of (heard s at t) -> t + (X - s) * the length of a slot. What is left is the delay of the fastest news: hence EARLY_MS.
+ *  After a halt of the chain this would say hours too early for 30 slots, and no order had a price: what was heard before it is forgotten, once the slots have run on for STEADY_MS. */
 export class Slots {
-  private h: { s: number; t: number }[] = []; newest = 0;
-  hear(s: number, t: number) { const x = this.h.find((y) => y.s === s); if (x) x.t = Math.min(x.t, t); else this.h.push({ s, t }); if (s > this.newest) { this.newest = s; this.h = this.h.filter((y) => y.s >= s - 150); } }
+  private h: { s: number; t: number }[] = []; newest = 0; /** the length of a slot before the last halt */ private was = 400;
+  hear(s: number, t: number) { const x = this.h.find((y) => y.s === s); if (x) x.t = Math.min(x.t, t); else { this.h.push({ s, t }); this.h.sort((p, q) => p.s - q.s); } if (s > this.newest) { this.newest = s; this.h = this.h.filter((y) => y.s >= s - 150); this.halt(); } }
   /** the length of a slot, ms */
-  get ms(): number { const h = this.h, n = h.length; if (n < 20) return 400; const mid = (x: number[]) => x.sort((p, q) => p - q)[x.length >> 1]!, k = n >> 1, d: number[] = []; h.sort((p, q) => p.s - q.s); for (let i = 0; i + k < n; i++) d.push((h[i + k]!.t - h[i]!.t) / (h[i + k]!.s - h[i]!.s)); return Math.min(800, Math.max(150, mid(d))); }
+  get ms(): number { return this.pace ?? lengthOf(this.h, this.was); }
+  /** the last news before a hole that is not explained yet: until it is, no slot began later than this says */ private before?: { s: number; t: number }; /** the length of a slot before the last hole in the news: what came late since says nothing about it */ private pace?: number;
+  private halt() {
+    const h = this.h, end = h[h.length - 1]!.t; this.before = this.pace = undefined;
+    for (let i = h.length - 1; i > 0; i--) {
+      const span = end - h[i]!.t; if (h[i]!.t - h[i - 1]!.t <= STALL_MS) continue;
+      const d = lengthOf(h.slice(0, i), this.was); this.pace ??= d; const from = h[i - 1]!, late = (y: { s: number; t: number }) => y.t - from.t - (y.s - from.s) * d, half = h[i]!.t + span / 2, least = (x: { s: number; t: number }[]) => Math.min(...x.map(late));
+      const a = least(h.slice(i).filter((y) => y.t <= half)), b = least(h.slice(i).filter((y) => y.t > half)); if (Math.min(a, b) <= EARLY_MS) continue;
+      if (span >= STEADY_MS && h.length - i >= 4 && b > a - span / 15) { this.was = d; this.h = h.slice(i); this.pace = undefined; } else this.before = from;
+      return;
+    }
+  }
   /** when slot X began or will begin; undefined = nothing heard lately */
-  start(x: number, now: number): number | undefined { const d = this.ms; let t = Infinity, last = 0; for (const y of this.h) if (y.s >= this.newest - 30) { t = Math.min(t, y.t + (x - y.s) * d); last = Math.max(last, y.t); } return t === Infinity || now - last > LATE_MS ? undefined : t; }
+  start(x: number, now: number): number | undefined { const d = this.ms; let t = Infinity, last = 0; for (const y of this.h) if (y.s >= this.newest - 30 || y === this.before) { t = Math.min(t, y.t + (x - y.s) * d); last = Math.max(last, y.t); } return t === Infinity || now - last > LATE_MS ? undefined : t; }
   /** the slot that ran at time t */
   at(t: number, now: number): number | undefined { const b = this.start(this.newest, now); return b === undefined ? undefined : this.newest + Math.floor((t - b) / this.ms); }
 }
