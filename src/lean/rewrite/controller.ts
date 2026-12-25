@@ -18,10 +18,7 @@ import type { Acct } from "./chain.js";
 import { isOpen, mkt } from "./core.js";
 import type { Pins, Served } from "./registry.js";
 
-/** version 8 = a pool that trades only by signed orders. Its account has the same fields; the client that we vendor knows version 7 only */
-const RC_ORDERS = 8;
-export function riskCfg(data: Buffer): ReturnType<typeof parseRiskCfg> { if (data.length !== RC_CFG_SIZE || data[7] !== RC_ORDERS) return parseRiskCfg(data); const b = Buffer.from(data); b[7] = 7; return { ...parseRiskCfg(b), version: RC_ORDERS }; }
-interface Rc { own: boolean; cfg: PublicKey; market: PublicKey; creator: string; sinceMs: number; lookMs: number; crankMs: number; lp: PublicKey | null; why: string }
+interface Rc { own: boolean; cfg: PublicKey; market: PublicKey; creator: string; sinceMs: number; lookMs: number; crankMs: number; lp: PublicKey | null; /** 8: its positions sit in seats (seats.ts) */ version: number; why: string }
 export const CRANK_MS = 120_000, CRANK_EMPTY_MS = 900_000, SYNC_MS = 300_000;
 const SOON_MS = 25_000, SOON_GAP_MS = 60_000;
 const NEW_MS = 600_000, LOOK_NEW_MS = 5_000, LOOK_MS = 60_000, LOOKS = 10, SYNCS = 16;
@@ -36,7 +33,7 @@ export class Controllers {
   wants(served: ReadonlyMap<string, Served>, users = true): PublicKey[] {
     const P = this.o.pins.riskController, t = this.o.now(); if (!P) return [];
     for (const k of this.rcs.keys()) if (!served.has(k)) this.rcs.delete(k);
-    for (const [k, s] of served) { if (!s.creator) continue; const c = s.creator.toBase58(); if (this.rcs.get(k)?.creator !== c) this.rcs.set(k, { own: s.official, cfg: deriveRiskCfg(P, s.market, s.creator)[0], market: s.market, creator: c, sinceMs: t, lookMs: -Infinity, crankMs: -Infinity, lp: null, why: "" }); }
+    for (const [k, s] of served) { if (!s.creator) continue; const c = s.creator.toBase58(); if (this.rcs.get(k)?.creator !== c) this.rcs.set(k, { own: s.official, cfg: deriveRiskCfg(P, s.market, s.creator)[0], market: s.market, creator: c, sinceMs: t, lookMs: -Infinity, crankMs: -Infinity, lp: null, version: 0, why: "" }); }
     return [...this.rcs.values()].filter((x) => (users || x.own) && t - x.lookMs >= (x.lp ? 5 * LOOK_MS : t - x.sinceMs < NEW_MS ? LOOK_NEW_MS : LOOK_MS)).sort((a, b) => Number(b.own) - Number(a.own) || a.lookMs - b.lookMs).slice(0, LOOKS).map((x) => x.cfg);
   }
   use(read: ReadonlyMap<string, Acct | null>, markets: ReadonlyMap<string, Market>): void {
@@ -45,8 +42,8 @@ export class Controllers {
       const a = read.get(x.cfg.toBase58()); if (a === undefined) continue; x.lookMs = this.o.now(); if (!a) continue; // none yet (or a node that is behind)
       x.lp = null; if (!a.owner.equals(P.riskController) || a.data.length !== RC_CFG_SIZE) continue; // the creator prepares the empty account first
       try {
-        const c = riskCfg(a.data), m = markets.get(k); if (!c.percolator.equals(P.percolator) || !c.dex.equals(P.dex) || !c.market.equals(x.market) || (m && c.marketId !== m.marketId)) { x.why = "it is for another market"; continue; }
-        x.lp = c.lpPortfolio; x.why = "";
+        const c = parseRiskCfg(a.data), m = markets.get(k); if (!c.percolator.equals(P.percolator) || !c.dex.equals(P.dex) || !c.market.equals(x.market) || (m && c.marketId !== m.marketId)) { x.why = "it is for another market"; continue; }
+        x.lp = c.lpPortfolio; x.version = c.version; x.why = "";
       } catch { x.why = "it does not parse"; }
     }
     this.stats.controllers = [...this.rcs.values()].filter((x) => x.lp).length;

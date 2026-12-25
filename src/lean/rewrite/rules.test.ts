@@ -9,8 +9,8 @@ import { Bucket, MarketBudgets } from "./budget.js";
 import { Chain, refusal, type Acct } from "./chain.js";
 import { loadRewriteConfig } from "./config.js";
 import { readMarket, readPortfolio, type Mkt } from "./core.js";
-import { Controllers, riskCfg } from "./controller.js";
-import { RC_CFG_SIZE } from "./vendor/companions/risk.js";
+import { Controllers } from "./controller.js";
+import { parseRiskCfg, RC_CFG_SIZE } from "./vendor/companions/risk.js";
 import { foreignOrder } from "./keeper.js";
 import { check, inTrouble, planTakeover, rescue } from "./plan.js";
 import { Liquidator } from "./liquidator.js";
@@ -131,6 +131,6 @@ test("a takeover that cannot be handed over (no blockhash) does not end the roun
 });
 
 test("a pool that trades by signed orders (version 8) is read like one of version 7, any other version is not", () => {
-  const b = Buffer.alloc(RC_CFG_SIZE, 1); b.writeUInt32LE(0x43524c50, 0); b[7] = 7; const seven = riskCfg(b); b[7] = 8; const { version, ...eight } = riskCfg(b), { version: old, ...rest } = seven; assert.deepEqual([old, version], [7, 8]); assert.deepEqual(eight, rest); assert.equal(b[7], 8, "the account that was read stays as it is");
-  for (const v of [0, 6, 9]) { b[7] = v; assert.throws(() => riskCfg(b)); }
+  const b = Buffer.alloc(RC_CFG_SIZE, 1); b.writeUInt32LE(0x43524c50, 0); b[7] = 7; const seven = parseRiskCfg(b); b[7] = 8; const { version, ...eight } = parseRiskCfg(b), { version: old, ...rest } = seven; assert.deepEqual([old, version], [7, 8]); assert.deepEqual(eight, rest); assert.equal(b[7], 8, "the account that was read stays as it is");
+  for (const v of [0, 6, 9]) { b[7] = v; assert.throws(() => parseRiskCfg(b)); }
 });

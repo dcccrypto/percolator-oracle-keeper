@@ -2,7 +2,8 @@
  * rewrite/launch.ts — the keeper of the public launch (LEAN_KEEPER=launch). One loop: read, move the prices, close, tidy up.
  *
  * There every position sits in a seat of its own with ONE market, against the pool of that market, and a side is worth at most a fifth of the pool. So nobody has to take a position over: no portfolio of
- * ours, no money, no journal, and nothing that a refusal could move back in a queue. Whoever is broke is closed by Core Op 12, 24 in one transaction, and anybody may send it.
+ * ours, no money, no journal, and nothing that a refusal could move back in a queue. Whoever is below his maintenance margin is closed against the pool (op 22 of the RiskController, 7 seats in one transaction);
+ * whoever is broke, by Core Op 12, 24 in one. Anybody may send both. A pool whose program does not know op 22 is served with Op 12 alone.
  *
  *   order    by what the buffer would pay if the price went on by 10 %, from one read to the next. Nobody but the trader can change his, and only with money of his own
  *   checked  whoever is closed was read less than FRESH_MS before; one that is refused all the same leaves the transaction and the others are sent again at once. One that lands without effect (somebody
@@ -18,13 +19,15 @@ import { MarketBudgets } from "./budget.js";
 import { CLOCK, Chain, clockUnix, within, type Acct } from "./chain.js";
 import type { RewriteConfig } from "./config.js";
 import { Controllers } from "./controller.js";
-import { errText, isOpen, keyOf, mkt, portfolioDexFilters, readMarket, type Mkt, type Pfl } from "./core.js";
+import { TX_MAX, errText, isOpen, keyOf, mkt, portfolioDexFilters, readMarket, txSize, type Mkt, type Pfl } from "./core.js";
 import { foreignOrder } from "./keeper.js";
 import { Payouts } from "./payouts.js";
 import { atStake, check, deadLegs, shortOf, valueOn, youngAt, type Check } from "./plan.js";
-import { Prices, heldLogs } from "./prices.js";
+import { GAP_BPS, Prices, gapBps, heldLogs } from "./prices.js";
 import { Registry, type Served } from "./registry.js";
+import { Seats, closeUnder } from "./seats.js";
 import { MARKET_SIZE, STATUS, claimResolved, clearDeadLeg, liquidatePortfolio, marketsOf, refreshPortfolio, resolveMarket, simulateLiquidate, startWindDown, unsettledPnl } from "./vendor/core2/index.js";
+import { deriveRcPda } from "./vendor/companions/risk.js";
 import { Watch } from "./watch.js";
 
 export interface LaunchOptions { cfg: RewriteConfig; conn: Connection; /** tells when a price changes (websocket); null: the rounds find it */ watch?: Connection | null; payer: Keypair; live: boolean; log: (l: string) => void; now?: () => number; /** pause between rounds in ms: something urgent, positions, none */ pace?: [number, number, number]; warnLamports?: number; critLamports?: number }
@@ -32,14 +35,17 @@ export interface LaunchOptions { cfg: RewriteConfig; conn: Connection; /** tells
 export const CLOSINGS = 24;
 const PACE: [number, number, number] = [1_000, 3_000, 5_000], /** a closing is sent again when no effect shows after so many slots */ AGAIN_SLOTS = 10, /** transactions with closings in one round at most */ MOST = 40;
 const /** nobody is closed on what was read longer ago */ FRESH_MS = 2_500, /** the other parts of a read are waited for this long once the first is there */ LATE_MS = 1_500, WAKE_MS = 600, GONE_MS = 120_000, FOREIGN = 60, REFRESH_MS = 60_000, TIDY = 24, DOLLAR = 1_000_000n;
+/** op 22 may still land: he is not named in an Op 12 meanwhile */ const UNDER_SLOTS = 4, /** the feed's price that op 22 closes at must be younger than 60 slots when it lands */ SOURCE_SLOTS = 50n, /** bytes of the fee instruction */ TIP = 12, /** the program does not know the instruction */ NO_OP = 123, /** the price of the market or of its feed is too old: true for every seat */ OLD = [106, 1052];
+interface Under { id: string; name: string; ix: (l: { c: Check }[]) => Item["ixs"][number]; list: { c: Check; stake: bigint }[] }
 const usd = (x: bigint): string => `$${(Number(x) / 1e6).toFixed(2)}`, short = (k: string): string => `${k.slice(0, 6)}…`, big = (x: bigint): number => (x > 0n ? 1 : x < 0n ? -1 : 0);
 
 export class LaunchKeeper {
-  readonly chain: Chain; readonly registry: Registry; readonly book: Book; readonly cranks: Batcher; readonly closer: Batcher; readonly work: Batcher; readonly prices: Prices; readonly controllers: Controllers; readonly payouts: Payouts; readonly budgets: MarketBudgets; readonly watch: Watch | null;
+  readonly chain: Chain; readonly registry: Registry; readonly book: Book; readonly cranks: Batcher; readonly closer: Batcher; readonly work: Batcher; readonly prices: Prices; readonly controllers: Controllers; readonly payouts: Payouts; readonly seats: Seats; readonly budgets: MarketBudgets; readonly watch: Watch | null;
   readonly markets = new Map<string, Mkt>(); served = new Map<string, Served>(); cut = 0; lamports: number | null = null;
-  readonly stats = { rounds: 0, failed: 0, parts: 0, lastOkMs: 0, startMs: 0, lastError: "", roundMs: 0, portfolios: 0, broke: 0, closed: 0, cleared: 0, claimed: 0, resolved: 0, refreshed: 0, told: 0 };
+  readonly stats = { rounds: 0, failed: 0, parts: 0, lastOkMs: 0, startMs: 0, lastError: "", roundMs: 0, portfolios: 0, broke: 0, closed: 0, under: 0, cleared: 0, claimed: 0, resolved: 0, refreshed: 0, told: 0 };
   /** ends the pause between two rounds */ wake: (() => void) | null = null;
   /** who is broke, since when, and why he still is */ readonly waits = new Map<string, { sinceMs: number; why: string }>();
+  /** seats that op 22 was sent for: when, and how often in a row (from the third time on he waits twice as long each time: the program leaves him alone for a reason). `alone`: a transaction with him was refused, so he spoils it for nobody again */ private readonly asked = new Map<string, { slot: number; n: number; alone: boolean }>(); /** pools whose program refused op 22 as a whole: until when they are not asked */ private readonly shut = new Map<string, number>();
   /** portfolios with a transaction of ours whose effect no read shows yet, and who sent it */ private readonly sent = new Map<string, Batcher>();
   private readonly now: () => number; private readonly slots = new Map<string, number>(); private readonly gone = new Map<string, number>(); private readonly foreignMs = new Map<string, number>(); private readonly refreshMs = new Map<string, number>(); private readonly said = new Map<string, number>(); private readonly alarms = new Map<string, string>(); private readonly busy = new Map<string, Promise<void>>();
   private late = new Map<string, Acct | null>(); private hot = false; private fresh = false; private unix: bigint | null = null; private clockMs = 0;
@@ -49,7 +55,7 @@ export class LaunchKeeper {
     const chain = (this.chain = new Chain({ conn: o.conn, payer: o.payer, now, perMin: cfg.perMin })), b = { chain, payer, live, now, log }; this.budgets = new MarketBudgets(now);
     this.registry = new Registry(pins, now, log, cfg.maxMarkets); this.book = new Book({ percolator: pins.percolator, dex: pins.dex, now });
     this.cranks = new Batcher({ ...b, name: "CRANK", max: 12, nothing: heldLogs }); this.closer = new Batcher({ ...b, name: "CLOSE", max: CLOSINGS }); this.work = new Batcher({ ...b, name: "SEND", max: 12 });
-    this.prices = new Prices({ pins, batch: this.cranks, now, gapBps: cfg.gapBps }); this.controllers = new Controllers({ pins, batch: this.work, budgets: this.budgets, now, log }); this.payouts = new Payouts({ pins, registry: this.registry, batch: this.work, budgets: this.budgets, payer, now, log });
+    this.prices = new Prices({ pins, batch: this.cranks, now, gapBps: cfg.gapBps }); this.controllers = new Controllers({ pins, batch: this.work, budgets: this.budgets, now, log }); this.payouts = new Payouts({ pins, registry: this.registry, batch: this.work, budgets: this.budgets, payer, now, log }); this.seats = new Seats(pins.riskController, now);
     this.watch = o.watch ? new Watch({ conn: o.watch, push: pins.push?.program ?? null, now, log, hit: (k, a) => { void this.priced(k, a).catch((e) => log(`WARNING a new price: ${errText(e).slice(0, 160)}`)); } }) : null;
   }
 
@@ -91,10 +97,12 @@ export class LaunchKeeper {
     const t0 = this.now(), [hot, open, idle] = this.o.pace ?? PACE; this.stats.rounds++;
     try { await this.step(); this.stats.lastOkMs = this.now(); this.stats.lastError = ""; } catch (e) { this.stats.failed++; this.stats.lastError = errText(e).slice(0, 200); this.o.log(`WARNING round failed: ${this.stats.lastError}`); }
     this.scans(); this.stats.roundMs = this.now() - t0; const fill = this.chain.bucket.fill, rate = this.chain.rate, positions = [...this.served.keys()].some((k) => (this.markets.get(k)?.activeLegs ?? 0n) > 0n);
-    const base = this.hot || this.prices.behind || (this.stats.lastError === "" && (this.registry.grew || this.fresh)) ? hot : positions ? open : idle;
+    const base = this.hot || this.moving() || (this.stats.lastError === "" && (this.registry.grew || this.fresh)) ? hot : positions ? open : idle;
     // over the budget everything gets slower, never silent; a crowded node gets the time to answer all that a round asks
     return Math.max(0, (rate !== null ? Math.max(base, Math.min(8_000, (this.chain.perRound / rate) * 1_000)) : base * (fill >= 0.25 ? 1 : fill >= 0 ? 1.5 : 3)) - this.stats.roundMs);
   }
+  /** the mark of a market with positions is on its way to a price that the program takes. (Not when its pushers are silent: that can last for days) */
+  private moving(): boolean { for (const [k, f] of this.prices.feeds) { const m = this.markets.get(k); if (m && m.activeLegs > 0n && !this.prices.alarms.has(k) && gapBps(m.markPrice, f.price) >= (this.o.cfg.gapBps ?? GAP_BPS)) return true; } return false; }
   /** transactions that this round may still send */
   private get places(): number { return this.chain.rate === null ? Math.floor(this.chain.bucket.level) : this.chain.left; }
 
@@ -107,16 +115,16 @@ export class LaunchKeeper {
     for (const k of this.foreignMs.keys()) if (!worth.has(k)) { this.foreignMs.delete(k); if (!before.has(k)) this.markets.delete(k); } for (const k of worth.keys()) if (!this.foreignMs.has(k)) this.foreignMs.set(k, 0); const foreign = foreignOrder(worth.keys(), worth, this.foreignMs, this.now());
     const keys = new Map<string, PublicKey>(), add = (l: readonly PublicKey[]) => { for (const k of l) keys.set(k.toBase58(), k); };
     add([CLOCK, this.o.payer.publicKey, ...pins.launcherCfgs]); for (const s of before.values()) add([s.market, ...s.sources]); add(this.registry.wants()); add(foreign.map(keyOf)); add(this.controllers.wants(before)); add(this.payouts.wants(before, this.markets));
-    const list = this.wants(seats); add(list.must.map(keyOf)); for (const k of list.rest) { if (keys.size % 100 === 0) break; add([keyOf(k)]); } // (the places that are left in the last request)
+    const list = this.wants(seats); add(list.must.map(keyOf)); add(this.seats.wants(list.owners, 100)); for (const k of list.rest) { if (keys.size % 100 === 0) break; add([keyOf(k)]); } // (the places that are left in the last request)
     const read = await this.read([...keys.values()]), slot = this.chain.slot, t = this.now(), pay = read.get(this.o.payer.publicKey.toBase58()), unix = clockUnix(read.get(CLOCK.toBase58()));
     if (pay !== undefined) this.lamports = pay?.lamports ?? 0; if (unix !== null && unix !== this.unix) { this.unix = unix; this.clockMs = t; }
-    this.registry.use(read); this.served = this.pick(); for (const k of foreign) if (read.has(k)) this.foreignMs.set(k, t); this.put(read); const served = this.served;
+    this.registry.use(read); this.served = this.pick(); for (const k of foreign) if (read.has(k)) this.foreignMs.set(k, t); this.put(read); this.seats.use(read); this.seats.keep(this.book.rows); const served = this.served;
     for (const [k, m] of this.markets) if (served.has(k) && m.status === STATUS.RESOLVED && m.totalPosPnl === 0n && m.activeLegs === 0n) { this.registry.drop(k, "resolved, and every gain is paid", true); served.delete(k); this.o.log(`market ${k} is resolved and empty: not served any more`); }
     this.watch?.keep([...served.values()].filter((s) => !s.push && s.sources.length === 1).flatMap((s) => s.sources)); this.book.watch(this.markets, served.keys()); this.controllers.use(read, this.markets); this.budgets.keep(new Set(served.keys()));
     /** a market that was just launched has no price yet */ this.fresh = [...this.registry.launches.values()].some((l) => l.state !== "refused" && t - l.sinceMs < 120_000 && (l.state === "wait" || this.markets.get(l.key)?.markPrice === 0n));
 
     const poor = this.lamports !== null && this.lamports < (this.o.critLamports ?? 1e8), cranks = this.move(this.prices.plan([...served.values()], this.markets, read, unix, slot), poor);
-    const done = await Promise.allSettled([cranks.length ? this.cranks.send(cranks, slot, Math.max(2, Math.min(17, this.places >> 1))) : null, this.close(slot).then(async () => { if (!poor) { await this.tidy(slot); await this.pools(slot, read); } })]);
+    const moves = Math.max(2, Math.min(17, this.places >> 1)), done = await Promise.allSettled([cranks.length ? this.cranks.send(cranks, slot, moves) : null, this.close(slot, this.places - Math.min(moves, Math.ceil(cranks.length / 12))).then(async () => { if (!poor) { await this.tidy(slot); await this.pools(slot, read); } })]);
     for (const d of done) if (d.status === "rejected") throw d.reason;
   }
   /** markets with positions, the largest first; an empty one has a budget of its own, and waits when ours is nearly used up unless its price gets too old to trade at */
@@ -133,33 +141,54 @@ export class LaunchKeeper {
 
   // ---- closings
   /** seats to read again: those with a transaction on its way, those who are broke or near it (the largest first, no more than two requests), and who was read longest ago */
-  private wants(seats: readonly Row[]): { must: string[]; rest: string[] } {
+  private wants(seats: readonly Row[]): { must: string[]; rest: string[]; /** whose seats may be needed, the most urgent first */ owners: Pfl[] } {
     const near = seats.filter((r) => !this.sent.has(r.p.key) && Book.near(r.p, this.markets)).map((r) => ({ r, stake: this.stake(r.p) })).sort((a, b) => big(b.stake - a.stake)), must = [...this.sent.keys(), ...near.map((x) => x.r.p.key)].slice(0, this.places >= 60 ? 200 : 90), has = new Set(must);
-    return { must, rest: seats.filter((r) => !has.has(r.p.key)).sort((a, b) => a.readMs - b.readMs).slice(0, 100).map((r) => r.p.key) };
+    return { owners: [...near.map((x) => x.r.p), ...seats.filter((r) => r.p.legs.some(isOpen)).map((r) => r.p)], must, rest: seats.filter((r) => !has.has(r.p.key)).sort((a, b) => a.readMs - b.readMs).slice(0, 100).map((r) => r.p.key) };
   }
   /** what the buffers would pay if the price went on by 10 %; between two with nothing, their size */
   private stake(p: Pfl): bigint { const on = (k: string) => this.served.has(k); return atStake(p, this.markets, on) * 1_000_000n + valueOn(p, this.markets, on); }
-  private broke(slot: bigint, rows: Iterable<Row>): { c: Check; stake: bigint }[] {
-    const out: { c: Check; stake: bigint }[] = []; for (const { p } of rows) if (Book.near(p, this.markets)) { const c = check(p, this.markets, slot); if (c.state === "broke") out.push({ c, stake: this.stake(p) }); } return out.sort((a, b) => big(b.stake - a.stake));
+  /** broke, or below the maintenance margin */
+  private trouble(slot: bigint, rows: Iterable<Row>): { c: Check; stake: bigint }[] {
+    const out: { c: Check; stake: bigint }[] = []; for (const { p } of rows) if (Book.near(p, this.markets)) { const c = check(p, this.markets, slot); if (c.state === "broke" || c.state === "takeover") out.push({ c, stake: this.stake(p) }); } return out.sort((a, b) => big(b.stake - a.stake));
   }
-  private async close(slot: number): Promise<void> {
+  private async close(slot: number, places: number): Promise<void> {
     const on = new Set(this.served.keys()), at = BigInt(slot) + 1n; for (const [k, b] of this.sent) { const r = this.book.rows.get(k), s = b.sentAt(k); if (s === null) this.sent.delete(k); else if (!r || (b === this.closer && r.slot > s && check(r.p, this.markets, at).state !== "broke")) { b.landed(k); this.sent.delete(k); if (b === this.closer) this.stats.closed++; } }
-    const rows = this.book.on(on); let all = this.broke(at, rows); this.stats.portfolios = rows.length; const most = Math.max(2, Math.min(MOST, this.places - 1)), ready = (x: { c: Check }) => this.closer.ready(x.c.p.key, slot);
+    const rows = this.book.on(on); let all = this.trouble(at, rows); this.stats.portfolios = rows.length; const most = Math.max(2, Math.min(MOST, Math.floor(places * 0.8))) /* (a fifth of it for reading them again) */, ready = (x: { c: Check }) => (x.c.state === "broke" ? this.closer.ready(x.c.p.key, slot) && slot - (this.asked.get(x.c.p.key)?.slot ?? -Infinity) >= UNDER_SLOTS : this.seats.get(x.c.p.key) !== null && this.waited(x.c.p.key, slot));
     const old = all.filter(ready).slice(0, most * CLOSINGS).filter((x) => this.now() - this.book.rows.get(x.c.p.key)!.readMs > FRESH_MS).map((x) => x.c.p.key);
-    if (old.length) { await Promise.all(Array.from({ length: Math.ceil(old.length / 100) }, (_, i) => this.chain.part(old.slice(i * 100, (i + 1) * 100).map(keyOf)).then((x) => this.put(x.accts), () => undefined))); all = this.broke(at, this.book.on(on)); } // (an answer that fails: the program judges them)
-    this.stats.broke = all.length; this.hot = all.length > 0 || rows.some((r) => Book.near(r.p, this.markets)); const t = this.now(), now = new Set(all.map((x) => x.c.p.key)), items: Item[] = []; for (const k of this.waits.keys()) if (!now.has(k)) this.waits.delete(k);
+    if (old.length) { await Promise.all(Array.from({ length: Math.ceil(old.length / 100) }, (_, i) => this.chain.part(old.slice(i * 100, (i + 1) * 100).map(keyOf)).then((x) => this.put(x.accts), () => undefined))); all = this.trouble(at, this.book.on(on)); } // (an answer that fails: the program judges them)
+    const under = all.filter((x) => x.c.state === "takeover"); for (const k of this.asked.keys()) if (!all.some((x) => x.c.p.key === k)) this.asked.delete(k); all = all.filter((x) => x.c.state === "broke"); this.stats.broke = all.length; const t = this.now(), now = new Set(all.map((x) => x.c.p.key)), items: Item[] = []; for (const k of this.waits.keys()) if (!now.has(k)) this.waits.delete(k);
     for (const x of all) {
       const k = x.c.p.key, w = this.waits.get(k) ?? { sinceMs: t, why: "queued" }; this.waits.set(k, w); if (!ready(x)) { if (w.why === "queued") w.why = this.closer.sentAt(k) !== null ? "sent" : "refused"; continue; }
       const ixs = this.closing(x.c, at); if (typeof ixs === "string") { if (w.why !== ixs) this.say(`wait:${k}`, `BROKE ${k} owes ${usd(x.c.loss)}: ${ixs}`); w.why = ixs; continue; } w.why = "queued";
       items.push({ key: k, who: k, rush: AGAIN_SLOTS, packs: true, must: true, own: true, group: "close", ixs, text: `${short(k)} ${x.c.risk.map((l) => `${this.served.get(l.market)?.name ?? short(l.market)} ${l.leg.sideName} ${usd(l.notional)}`).join("+")}` });
     }
-    if (items.length) { await this.closer.send(items.slice(0, most * CLOSINGS), slot, most); for (const i of items) if (this.closer.sentAt(i.key) !== null) this.sent.set(i.key, this.closer); }
+    // both kinds of transactions by what is at stake in them
+    const stake = new Map(all.map((x) => [x.c.p.key, x.stake])), sum = (l: { stake: bigint }[]) => l.reduce((n, x) => n + x.stake, 0n), loads = [...Array.from({ length: Math.ceil(items.length / CLOSINGS) }, (_, i) => ({ stake: sum(items.slice(i * CLOSINGS, (i + 1) * CLOSINGS).map((x) => ({ stake: stake.get(x.key)! }))), go: null as (() => Promise<void>) | null })), ...this.under(under, slot).map((l) => ({ stake: sum(l.list), go: () => this.sendUnder(l, slot) }))].sort((a, b) => big(b.stake - a.stake)).slice(0, most);
+    this.hot = loads.length + this.sent.size > 0; const n = loads.filter((l) => !l.go).length, others = Promise.all(loads.map((l) => l.go?.())); if (n) { await this.closer.send(items.slice(0, n * CLOSINGS), slot, n + 2); for (const i of items) if (this.closer.sentAt(i.key) !== null) this.sent.set(i.key, this.closer); } await others;
+  }
+  /** op 22 for him was sent long enough ago to be sent again */
+  private waited(k: string, slot: number): boolean { const x = this.asked.get(k); return !x || slot - x.slot >= AGAIN_SLOTS * 2 ** Math.max(0, Math.min(3, x.n - 2)); }
+  /** op 22: in each pool the largest first, as far as its position reaches (a rest without margin is no position), as many as a transaction has room for */
+  private under(all: readonly { c: Check; stake: bigint }[], slot: number): Under[] {
+    const { pins } = this.o.cfg, out: Under[] = [], by = new Map<string, { c: Check; stake: bigint }[]>(), t = this.now(); if (!pins.riskController) return out;
+    for (const x of all) { const k = x.c.risk[0].market, s = this.seats.get(x.c.p.key), rc = this.controllers.rcs.get(k); if (s && rc?.version === 8 && s.cfg === rc.cfg.toBase58() && this.waited(x.c.p.key, slot)) { const l = by.get(k); if (l) l.push(x); else by.set(k, [x]); } }
+    for (const [k, list] of by) {
+      const rc = this.controllers.rcs.get(k)!, s = this.served.get(k)!, f = this.prices.feeds.get(k), id = rc.cfg.toBase58(), lp = rc.lp ? this.book.rows.get(rc.lp.toBase58())?.p.legs.find((l) => mkt(l) === k && isOpen(l)) : undefined; if (!lp || s.halted || !f || (s.push && f.ageS > SOURCE_SLOTS) || (this.shut.get(id) ?? 0) > t) continue;
+      const pool = { cfg: rc.cfg, percolator: pins.percolator, dex: pins.dex, market: s.market, lp: rc.lp!, relayCfg: s.cfg, source: s.sources[0] }, ix = (l: { c: Check }[]) => closeUnder(pins.riskController!, pool, l.map((x) => ({ portfolio: keyOf(x.c.p.key), seat: this.seats.get(x.c.p.key)!.seat }))); let left = lp.rawBasis, now: Under | null = null;
+      for (const x of list) { const u = x.c.risk[0].leg; if (u.side === lp.side || u.rawBasis > left) continue; left -= u.rawBasis; const alone = this.asked.get(x.c.p.key)?.alone === true; if (alone) { out.push({ id, name: s.name, ix, list: [x] }); continue; } if (now && txSize([ix([...now.list, x])], this.o.payer.publicKey) + TIP <= TX_MAX) now.list.push(x); else out.push((now = { id, name: s.name, ix, list: [x] })); }
+    } return out;
+  }
+  private async sendUnder(l: Under, slot: number): Promise<void> {
+    const ixs = [l.ix(l.list)], text = `${l.name} ${l.list.length} below their margin: ${l.list.map((x) => `${short(x.c.p.key)} ${usd(x.c.risk[0].notional)}`).join(" ")}`; for (const x of l.list) this.asked.set(x.c.p.key, { slot, n: (this.asked.get(x.c.p.key)?.n ?? 0) + 1, alone: this.asked.get(x.c.p.key)?.alone === true });
+    const r = this.o.live ? await this.chain.fire(ixs, false, true) : await this.chain.simulate(ixs, true); if (r.ok) { this.stats.under += l.list.length; this.o.log(this.o.live ? `CLOSE ${text} | ${r.sig}` : `DRY would close ${text}`); return; }
+    this.o.log(`${r.refused ? "REFUSED" : "NOT SENT"} CLOSE ${text}: ${r.code ?? ""} ${r.why}`); const all = r.refused && r.code !== null && (r.code === NO_OP || OLD.includes(r.code)); if (all) this.shut.set(l.id, this.now() + (r.code === NO_OP ? 600_000 : 3_000));
+    for (const x of l.list) if (all || !r.refused) this.asked.delete(x.c.p.key); else if (l.list.length > 1) this.asked.set(x.c.p.key, { slot: -Infinity, n: 0, alone: true }); // one of them can not be closed like this: each by himself, in the next round
   }
   /** Op 12, or why it can not be sent. In the way can be the old price of a market that is not of our launcher: that market is wound down (anybody may) */
   private closing(c: Check, slot: bigint): Item["ixs"] | string {
     const { pins } = this.o.cfg, mk = new Map<string, Mkt>(this.markets), first: Item["ixs"] = [], paused = c.risk.find((l) => this.served.get(l.market)?.halted); if (paused) return `the guardian paused ${this.served.get(paused.market)!.name}`;
     for (;;) {
-      const x = simulateLiquidate(c.p, mk, slot); if (x.ok) { for (const [k, m] of x.markets) if (m.status !== STATUS.ACTIVE && mk.get(k)?.status === STATUS.ACTIVE && this.served.has(k)) this.say(`end:${k}`, `ALARM the buffer of ${this.served.get(k)!.name} does not cover the debt of ${c.p.key}: the program ends this market`); return [...first, liquidatePortfolio(pins.percolator, { dex: pins.dex, portfolio: keyOf(c.p.key), markets: marketsOf(c.p).map((m) => m.market) })]; }
+      const x = simulateLiquidate(c.p, mk, slot); if (x.ok) { for (const [k, m] of x.markets) if (m.status !== STATUS.ACTIVE && mk.get(k)?.status === STATUS.ACTIVE && this.served.has(k)) this.say(`end:${k}`, `ALARM closing ${c.p.key} ends the market ${this.served.get(k)!.name}: ${m.buffer === 0n ? "its buffer does not cover the debt" : "less than a thousandth of his side is left"} (a rule of the Core)`); return [...first, liquidatePortfolio(pins.percolator, { dex: pins.dex, portfolio: keyOf(c.p.key), markets: marketsOf(c.p).map((m) => m.market) })]; }
       const old = x.code === 106 ? c.risk.find((l) => { const m = mk.get(l.market)!; return m.status === STATUS.ACTIVE && !youngAt(m, slot) && !this.registry.launches.has(l.market) && slot > m.lastOracleSlot + m.maxStaleness; }) : undefined; if (!old) return x.code === 106 ? "a price of his is too old: he is closed when it comes" : `the program would refuse: ${x.reason}`;
       mk.set(old.market, { ...mk.get(old.market)!, status: STATUS.WINDDOWN, statusName: "WindDown" }); first.push(startWindDown(pins.percolator, { market: keyOf(old.market) }));
     }
@@ -169,19 +198,21 @@ export class LaunchKeeper {
   /** dead places, gains of ended markets, the end of an empty one, and losses that somebody's gain waits for */
   private async tidy(slot: number): Promise<void> {
     const { percolator, dex } = this.o.cfg.pins, at = BigInt(slot) + 1n, out: Item[] = [], due = new Set<string>(), room = this.chain.room("cleanup"), name = (k: string) => this.served.get(k)?.name ?? short(k), ready = (k: string) => this.work.ready(k, slot) && !this.sent.has(k);
-    const ended = new Set<string>(), lost = new Set<string>(), poor = new Set<string>(); // markets that wind down or are resolved; with a side that is worth no contract any more (nobody can open there until it is cleared: not left to the budget); that can not pay their gains
-    const gains = new Map<string, bigint>(), rows = this.book.on(new Set(this.served.keys())); for (const { p } of rows) for (const l of p.legs) { const m = this.markets.get(mkt(l)), u = m ? unsettledPnl(m, l) : 0n; if (u > 0n) gains.set(mkt(l), (gains.get(mkt(l)) ?? 0n) + u); }
-    for (const k of this.served.keys()) { const m = this.markets.get(k); if (!m) continue; if (m.status !== STATUS.ACTIVE) ended.add(k); else { if ((m.oiLong === 0n && m.rawBasisLong > 0n) || (m.oiShort === 0n && m.rawBasisShort > 0n)) lost.add(k); if (shortOf({ ...m, totalPosPnl: m.totalPosPnl + (gains.get(k) ?? 0n) }) > 0n) poor.add(k); } }
+    const ended = new Set<string>(), lost = new Set<string>(), poor = new Map<string, bigint>(), lps = new Set([...this.controllers.rcs.values()].map((x) => x.lp?.toBase58())); // markets that wind down or are resolved; with a side that is worth no contract any more (nobody can open there until it is cleared: not left to the budget); that can not pay the gains somebody waits for (a pool does not wait: its gains are the losses of the others, and it has money of its own)
+    const gains = new Map<string, bigint>(), waits = new Map<string, bigint>(), rows = this.book.on(new Set(this.served.keys())); for (const { p } of rows) if (!lps.has(p.key)) for (const l of p.legs) { const k = mkt(l), m = this.markets.get(k), u = m ? unsettledPnl(m, l) : 0n; if (u > 0n) gains.set(k, (gains.get(k) ?? 0n) + u); if (l.posPnl + u > 0n) waits.set(k, (waits.get(k) ?? 0n) + l.posPnl + u); }
+    for (const k of this.served.keys()) { const m = this.markets.get(k); if (!m) continue; if (m.status !== STATUS.ACTIVE) ended.add(k); else { if ((m.oiLong === 0n && m.rawBasisLong > 0n) || (m.oiShort === 0n && m.rawBasisShort > 0n)) lost.add(k); const x = shortOf({ ...m, totalPosPnl: m.totalPosPnl + (gains.get(k) ?? 0n) }); if (x > 0n && (waits.get(k) ?? 0n) >= DOLLAR) poor.set(k, x); } }
     const push = (k: string, ixs: Item["ixs"], text: string) => { due.add(k); if (ready(k) && out.length < TIDY) out.push({ key: k, who: k, ixs, group: "tidy", own: true, text }); }, refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: marketsOf(p).map((m) => m.market) });
-    const losers: { p: Pfl; loss: bigint }[] = [];
+    const losers: { p: Pfl; loss: bigint; on: string }[] = [];
     if (ended.size || lost.size || poor.size) for (const { p } of rows) {
       if (p.legs.some((l) => ended.has(mkt(l)) || lost.has(mkt(l)))) {
         const pays = p.legs.filter((l) => !isOpen(l) && l.rawBasis === 0n && this.markets.get(mkt(l))?.status === STATUS.RESOLVED); if (pays.length) { if (room) { push(p.key, pays.map((l) => claimResolved(percolator, { market: l.market, portfolio: keyOf(p.key), place: l.index })), `CLAIM of ${short(p.key)}`); this.stats.claimed++; } continue; }
         const c = check(p, this.markets, at), dead = deadLegs(c, this.markets).filter((l) => room || lost.has(mkt(l))); if (c.state !== "broke" && dead.length) { push(p.key, [refresh(p), ...dead.map((l) => clearDeadLeg(percolator, { market: l.market, portfolio: keyOf(p.key) }))], `CLEAR ${dead.map((l) => name(mkt(l))).join("+")} of ${short(p.key)}`); this.stats.cleared++; continue; }
       }
-      const loss = p.legs.reduce((s, l) => { const m = poor.has(mkt(l)) ? this.markets.get(mkt(l)) : undefined, u = m ? unsettledPnl(m, l) : 0n; return u < 0n ? s - u : s; }, 0n); if (loss >= DOLLAR && this.now() - (this.refreshMs.get(p.key) ?? -Infinity) >= REFRESH_MS) losers.push({ p, loss });
+      if (this.now() - (this.refreshMs.get(p.key) ?? -Infinity) >= REFRESH_MS) for (const l of p.legs) { const k = mkt(l), u = poor.has(k) ? unsettledPnl(this.markets.get(k)!, l) : 0n; if (-u >= DOLLAR) losers.push({ p, loss: -u, on: k }); }
     }
-    if (this.chain.room("refresh")) for (const { p, loss } of losers.sort((a, b) => big(b.loss - a.loss)).slice(0, TIDY)) if (!due.has(p.key) && ready(p.key) && check(p, this.markets, at).after) { push(p.key, [refresh(p)], `REFRESH ${short(p.key)} loss ${usd(loss)}`); this.refreshMs.set(p.key, this.now()); this.stats.refreshed++; }
+    if (this.chain.room("refresh")) for (const { p, loss, on } of losers.sort((a, b) => big(b.loss - a.loss))) { // the largest losses first, until they are enough
+      const need = poor.get(on)!; if (need <= 0n || due.has(p.key) || out.length >= TIDY || !ready(p.key) || !check(p, this.markets, at).after) continue; push(p.key, [refresh(p)], `REFRESH ${short(p.key)} loss ${usd(loss)}`); poor.set(on, need - loss); this.refreshMs.set(p.key, this.now()); this.stats.refreshed++;
+    }
     for (const k of ended) {
       const m = this.markets.get(k)!, key = `m:${k}`; if (m.status !== STATUS.WINDDOWN || m.activeLegs || m.oiLong || m.oiShort || m.rawBasisLong || m.rawBasisShort) { this.alarms.delete(key); continue; }
       if (m.realizedPool < m.totalPosPnl) { this.alarms.set(key, `${name(k)} can be resolved, but its pool pays only ${usd(m.realizedPool)} of ${usd(m.totalPosPnl)} gains: a person decides`); continue; } if (room && this.work.ready(key, slot)) { out.push({ key, ixs: [resolveMarket(percolator, { market: keyOf(k) })], group: "tidy", own: true, text: `RESOLVE ${name(k)}` }); this.stats.resolved++; }
@@ -210,7 +241,7 @@ export class LaunchKeeper {
     const old = [...this.prices.alarms].filter(([k]) => open(k)); for (const [k, why] of old.slice(0, 3)) warn.push(`price of ${this.served.get(k)?.name ?? short(k)}: ${why}`); if (old.length > 3) warn.push(`and ${old.length - 3} more prices`); if (this.cut) warn.push(`${this.cut} market(s) are not served: more than ${this.o.cfg.maxMarkets}`);
     for (const x of [...this.cranks.failing().filter((f) => open(f.key)), ...this.closer.failing()].slice(0, 3)) warn.push(`${short(x.key)} failed ${x.fails} times: ${x.why}`); warn.push(...this.alarms.values());
     return { code: (bad.length ? 2 : warn.length ? 1 : 0) as 0 | 1 | 2, reasons: [...bad, ...warn].slice(0, 12), rules: "rewrite-v1", keeper: "launch", mode: this.o.live ? "live" : "dry", uptimeSec: Math.round((t - this.stats.startMs) / 1000), slot: this.chain.slot, rounds: this.stats.rounds, roundsFailed: this.stats.failed, roundMs: this.stats.roundMs,
-      markets: { served: this.served.size, cut: this.cut, waiting: this.registry.stats.waiting, refused: this.registry.stats.refused, withPositions: [...this.served.keys()].filter(open).length }, seats: { known: this.stats.portfolios, broke: this.stats.broke, closed: this.stats.closed, cleared: this.stats.cleared, claimed: this.stats.claimed, resolved: this.stats.resolved, refreshed: this.stats.refreshed },
+      markets: { served: this.served.size, cut: this.cut, waiting: this.registry.stats.waiting, refused: this.registry.stats.refused, withPositions: [...this.served.keys()].filter(open).length }, seats: { known: this.stats.portfolios, broke: this.stats.broke, belowMargin: this.stats.under, closed: this.stats.closed, cleared: this.stats.cleared, claimed: this.stats.claimed, resolved: this.stats.resolved, refreshed: this.stats.refreshed },
       controllers: { ...this.controllers.stats }, payouts: { ...this.payouts.stats }, prices: { watched: this.watch !== null, cranksAtOnce: this.stats.told, ...this.watch?.stats }, cranks: n(this.cranks), closings: n(this.closer), work: n(this.work), rpc: { perMinute: this.chain.perMinute, crowded: this.chain.rate === null ? null : Math.round(this.chain.rate * 60), budget: this.o.cfg.perMin, fill: Number(this.chain.bucket.fill.toFixed(2)), partsFailed: this.stats.parts, calls: { ...this.chain.calls } }, lamports: this.lamports };
   }
 }
