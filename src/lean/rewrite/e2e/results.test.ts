@@ -3,10 +3,11 @@
  * op 23 goes before op 22; the record of a portfolio that is gone is cut; shorts under all margins of a creator; winners that are closed are not marked again.
  */
 import assert from "node:assert/strict";
-import { ComputeBudgetProgram, Keypair, Transaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, SystemProgram, Transaction } from "@solana/web3.js";
 import { parseFeed } from "../vendor/companions/pushfeed.js";
 import { deriveTakerRec, parseTakerRec } from "../vendor/companions/risk.js";
 import { missingPush, USER_TERMS, type PushFeed } from "./pushworld.js";
+import { LaunchKeeper } from "../launch.js";
 import { SeatWorld, type Pool, type Seat } from "./seatworld.js";
 import { FR, U, core, test, type Launched } from "./world.js";
 
@@ -95,6 +96,12 @@ test("R_LATE every second closing is answered after 2.9 s: the round does not wa
   const round = k.round.bind(k); k.round = async () => { const t = performance.now(), x = await round(); longest = Math.max(longest, performance.now() - t); return x; }; tell(w, f, (U * 88n) / 100n); await w.run(k, 400_000, () => !all.some((x) => open(w, x))); await k.quiet(); c.diagnostic(`${late} of ${n} answers came late, the longest round took ${longest.toFixed(0)} ms`); assert.ok(late > 0); assert.ok(!all.some((x) => open(w, x))); assert.ok(longest < 2_500, `${longest} ms`); assert.ok([...asked.values()].every((x) => x === 1), [...asked.values()].join()); assert.equal(count(w, "percolator:12"), 0);
 });
 
+test("R_UNSEEN the node refused to read somebody again who was asked for: most likely he is closed, so he is asked for again only once he was read, or after 40 slots; before the read he is on the list of those to read (the bench's row with 2 requests a second shows what it is for)", T, async () => {
+  const s = await stage([500n], 2_165n), { w, k, all: [him], f } = s, its = k as any, key = him.pfl.toBase58(), under = its.under; its.under = () => []; tell(w, f, (U * 88n) / 100n); await w.run(k, 90_000, () => its.trouble(BigInt(w.slot) + 1n, its.here()).length > 0); its.under = under; await k.round();
+  const slot = w.slot, all = its.trouble(BigInt(slot) + 1n, its.here()), n = (sure: boolean) => under.call(k, all, slot, 10, sure).length, row = k.book.rows.get(key)!; assert.equal(all.length, 1); its.asked.clear(); assert.equal(n(true), 1, "he was never asked for");
+  const ask = (ago: number, read: number) => { its.asked.set(key, { slot: slot - ago, n: 1, part: 0 }); row.slot = slot - read; }; ask(12, 12); assert.equal(n(false), 1, "to be read"); assert.equal(n(true), 0, "not read since"); ask(12, 1); assert.equal(n(true), 1, "read since, and still open"); ask(39, 39); assert.equal(n(true), 0); ask(40, 40); assert.equal(n(true), 1, "not for ever");
+});
+
 // ---- the programs' review: op 23 before op 22; records
 /** five longs and five shorts of about the same size in a pool of $50,000; nobody is closed while the price runs to 6.1 times: then the longs are worth more than the pool, and the shorts are below their line */
 async function both() {
@@ -128,4 +135,13 @@ for (const [im, mm] of [[2_000n, 1_000n], [4_000n, 2_000n], [5_000n, 2_500n], [8
 test("R_FILLED many winners: each is marked once and filled once, and nothing is refused", T, async (c) => {
   const s = await stage(Array(60).fill(75n), 9_000n, 50_000n), { w, k, f, all } = s; let twice = 0; const send = w.accept.bind(w); w.accept = (raw: Buffer) => { const tx = Transaction.from(raw); for (const i of tx.instructions) if (i.programId.equals(w.ids.risk_controller) && i.data[0] === 21) { const x = all.find((y) => y.pfl.equals(i.keys[4].pubkey)); if (x && !open(w, x)) twice++; } return send(raw); };
   tell(w, f, 5n * U); await w.run(k, 1_500_000, () => !all.some((x) => open(w, x))); await w.run(k, 60_000); const b = k.winners.o.batch.stats; c.diagnostic(`${count(w, "risk_controller:21")} marks, ${count(w, "risk_controller:16")} fills, ${twice} marks for closed seats, ${b.refused} refused`); assert.ok(!all.some((x) => open(w, x))); assert.equal(twice, 0); assert.equal(b.refused, 0); assert.ok(count(w, "risk_controller:21") <= 64);
+});
+
+// ---- two keepers, each with its own key and its own requests, on two hosts
+for (const [name, to, bps, size] of [["FALL", 70n, 2_165n, 200n], ["WINNERS", 500n, 9_000n, 75n]] as [string, bigint, bigint, bigint][]) test(`R_TWO_${name} two keepers do the same work at the same time, and one of them goes away in the middle: everything is done once, and the second one costs nobody anything but fees`, T, async (c) => {
+  const s = await stage(Array(28).fill(size), bps, name === "FALL" ? 130_000n : 25_000n), { w, k, all, f, l } = s, key = Keypair.generate(); w.set(key.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000_000); const k2 = new LaunchKeeper({ ...(k as any).o, payer: key, watch: null }); await w.run(k2, 40_000); let alive = true, rounds = 0;
+  const both = { round: async () => { rounds++; const x = await Promise.all([alive ? k.round() : 9_000, k2.round()]); return Math.min(...x); }, quiet: async () => { await k.quiet(); await k2.quiet(); } }, from = w.landed.length, had = w.M(l.market).buffer; tell(w, f, (U * to) / 100n);
+  await w.run(both, 1_500_000, () => { if (alive && all.filter((x) => !open(w, x)).length >= 7) alive = false; return !all.some((x) => open(w, x)); }); await w.run(both, 60_000); const mine = w.landed.slice(from), closed = mine.filter((x) => x.ok).length, failed = mine.filter((x) => !x.ok);
+  const n = (b: LaunchKeeper) => `${b.stats.under} op 22, ${b.winners.o.batch.stats.sent} sent for winners, ${b.winners.o.batch.stats.refused} refused`; c.diagnostic(`${rounds} rounds; ${closed} landed, ${failed.length} failed on chain; first: ${n(k)}; second: ${n(k2)}; ${count(w, "percolator:12")} closed broke; the buffer paid $${usd(had - w.M(l.market).buffer)}`);
+  assert.ok(!alive); assert.ok(!all.some((x) => open(w, x))); assert.equal(count(w, "percolator:12"), 0); assert.equal(had, w.M(l.market).buffer); assert.equal(w.conserved(), 0n); assert.equal(k2.health().undone.code, 0, k2.health().reasons.join()); assert.equal(k2.chain.fees.lost, 0);
 });
