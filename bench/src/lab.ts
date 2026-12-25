@@ -111,6 +111,7 @@ export class Lab extends SeatWorld {
   }
   look(k: string, key: PublicKey, exact = false): Look | null {
     const b = this.book(k, key); if (!b) return null; let money = b.money, gains = 0, mm = 0; for (const l of b.legs) { const m = this.fresh(l.m); if (l.units > 0n) { const d = Number((l.side > 0 ? m.kL : m.kS) - l.entry), pnl = (l.un * d) / 1e16 + l.unpaid; if (pnl < 0) money += pnl; else gains += pnl; const oi = l.side > 0 ? m.oiL : m.oiS, raw = l.side > 0 ? m.rawL : m.rawS, c = raw > oi ? (l.un * oi) / raw : l.un; mm += Math.max(m.minMm, (c / 1e6) * m.mark * m.mm); } else gains += l.unpaid; }
+    const l0 = b.legs[0]; if (b.legs.length === 1 && l0.m.pool && l0.units > 0n) { const m = l0.m, up = Math.max(0, (l0.side * l0.un * (Number(m.feed.price) / 1e6 - m.mark)) / 1e6), all = money + gains + up; return { money, gains, mm, broke: all < -1e-6, trouble: all < mm - 1e-6 }; }
     let broke = money < -1e-6, trouble = broke || (mm > 0 && money + gains < mm - 1e-6 && money < mm); if (exact && gains > 1e-6 && money < mm && !b.legs.some((l) => l.m.pool)) { const y = this.judge(key); if (y) { broke = y.broke; trouble = y.trouble; } } return { money, gains, mm, broke, trouble };
   }
   /** the program's own rule, exactly */

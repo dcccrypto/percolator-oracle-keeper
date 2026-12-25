@@ -15,16 +15,18 @@ const ROOM = 1_232 - 238, PER_MARKET = 33, PER_HAND = 43, PER_LOSER = 55, SEATS 
 interface Live { puts?: Man["puts"]; money: number; legs: { m: number; side: 1 | -1; q: number }[]; at: number; elig: number; broke: number; debt: number; since: number; wait: number; starved: boolean; spell: boolean }
 const mmOf = (t: Term, q: number, mark: number) => (q > 0 ? Math.max(t.minMm, q * mark * t.mm) : 0);
 const paid = (x: { puts?: Man["puts"] }, a: number, b: number): number => { let n = 0; if (x.puts) for (const p of x.puts) if (p.s > a && p.s <= b) n += p.usd; return n; };
+/** op 22 leaves a seat alone while its margin would do at the feed's price, if that is better for it than the mark: what it would gain up to there */
+const upTo = (I: Input, x: Live, s: number): number => { const l = x.legs[0]; return x.legs.length === 1 && I.terms[l.m].pool ? Math.max(0, l.side * l.q * (I.feeds[s][l.m] - I.marks[s][l.m])) : 0; };
 /** from the state at `at` on: when he is below his margin and when he owes more than he has, if nobody helps */
 function scan(I: Input, x: Live): void {
-  x.elig = x.broke = Infinity; if (!x.legs.length) return; const a = I.marks[x.at]; for (let s = x.at; s < I.marks.length; s++) { const b = I.marks[s]; let e = x.money + paid(x, x.at, s), mm = 0; for (const l of x.legs) { e += l.side * l.q * (b[l.m] - a[l.m]); mm += mmOf(I.terms[l.m], l.q, b[l.m]); } if (e < mm - 1e-9 && s < x.elig) x.elig = s; if (e < 0) { x.broke = s; return; } }
+  x.elig = x.broke = Infinity; if (!x.legs.length) return; const a = I.marks[x.at]; for (let s = x.at; s < I.marks.length; s++) { const b = I.marks[s]; let e = x.money + paid(x, x.at, s), mm = 0; for (const l of x.legs) { e += l.side * l.q * (b[l.m] - a[l.m]); mm += mmOf(I.terms[l.m], l.q, b[l.m]); } e += upTo(I, x, s); if (e < mm - 1e-9 && s < x.elig) x.elig = s; if (e < 0) { x.broke = s; return; } }
 }
 function move(I: Input, x: Live, s: number): number { const a = I.marks[x.at], b = I.marks[s]; let mm = 0; x.money += paid(x, x.at, s); for (const l of x.legs) { x.money += l.side * l.q * (b[l.m] - a[l.m]); mm += mmOf(I.terms[l.m], l.q, b[l.m]); } x.at = s; return mm; }
 /** may somebody take a position of this side over here now? */
 const open = (I: Input, l: { m: number; side: 1 | -1 }, s: number): boolean => { const t = I.terms[l.m]; return !t.user || l.side * (I.marks[s][l.m] - I.feeds[s][l.m]) <= t.fee * I.marks[s][l.m]; };
 /** one takeover (or closing) that lands in slot `s`: as much as the program allows, that is just enough to be above the margin again */
 export function serve(I: Input, x: Live, s: number): "none" | "taken" | "closed" {
-  const mm = move(I, x, s); if (!x.legs.length) return "none"; if (x.money < 0) { x.debt += -x.money; x.money = 0; x.legs = []; return "closed"; } if (x.money >= mm - 1e-9) return "none";
+  const mm = move(I, x, s); if (!x.legs.length || x.money + upTo(I, x, s) >= mm - 1e-9) return "none"; if (x.money < 0) { x.debt += -x.money; x.money = 0; x.legs = []; return "closed"; } if (x.money >= mm - 1e-9) return "none";
   const may = x.legs.filter((y) => open(I, y, s)); if (!may.length) return "none"; let l = may[0]; for (const y of may) if (y.q * I.marks[s][y.m] > l.q * I.marks[s][l.m]) l = y; const t = I.terms[l.m], p = I.marks[s][l.m];
   if (t.pool) { const f = I.feeds[s][l.m], px = l.side > 0 ? Math.min(p * (1 - t.fee), f) : Math.max(p * (1 + t.fee), f); x.money = Math.max(0, x.money + l.side * l.q * (px - p)); x.legs = []; return "taken"; }
   const own = mmOf(t, l.q, p), short = Math.min(mm - x.money, own), enough = (d: number) => (d + 7e-6) / (t.mm - t.fee) / p, least = Math.max(t.minMm / t.mm / p, enough(0)), want = Math.max(least, enough(short)), q = l.q - want <= least ? l.q : want; x.money -= Math.min(q * p * t.fee, (Math.max(0, own - short) * q) / l.q); l.q -= q; if (l.q < 1e-9) x.legs = x.legs.filter((y) => y !== l); return "taken";
