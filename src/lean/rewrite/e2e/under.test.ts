@@ -111,6 +111,21 @@ test("U_TINY 96 markets of a stranger with $2 positions, whose prices jump all t
   c.diagnostic(`the buffer paid $${paid(s)}, ${broke(w)} closed broke, ${no()} requests refused`); assert.ok(!all.some((x) => open(w, x))); assert.equal(paid(s), 0); assert.equal(broke(w), 0);
 });
 
+/** 12 public feeds whose prices jump by 4 % every 3 s, and `n` markets on them */
+const jumping = async (s: Stage, n: number) => {
+  const { w, k } = s, feeds = Array.from({ length: 12 }, (_, i) => { const f = w.feed(`E${i}`, U); f.idx = w.feeds.filter((x) => !("push" in x)).length - 1; return f; }), m = feeds.flatMap((f) => Array.from({ length: n / 12 }, () => w.launch(f))); await w.run(k, 400_000, () => m.every((x) => w.M(x.market).markPrice > 0n));
+  for (let i = 0; i < n; i += 8) { const a = w.trader(1_000n * U), b = w.trader(1_000n * U); for (const x of m.slice(i, i + 8)) w.trade(x.market, a, b, 2n * U); } let up = false; const jump = () => { up = !up; for (const f of feeds) { w.post(f, up ? (U * 104n) / 100n : U); void w.tell(f.key); } w.later.push({ ms: w.ms + 3_000, f: jump }); }; jump();
+};
+test("U_DUST five full markets fall together, 60 requests a minute, and a stranger has 96 markets with $2 positions whose prices jump all the time: the buffers pay nothing, as without him", T, async (c) => {
+  const s = await stage(5, Array(20).fill(500n), { perMin: 60 }), { w, k, all } = s; await jumping(s, 96); await w.run(k, 90_000); const fill = k.chain.bucket.fill, no = gate(w, 60), t0 = w.ms; fall(s, 70n); await w.run(k, 600_000, () => !all.some((x) => open(w, x)));
+  c.diagnostic(`${(100 * fill).toFixed(0)} % of the budget was there; after ${(w.ms - t0) / 1000} s, the buffers paid $${paid(s)}, ${broke(w)} closed broke, ${no()} requests refused`); assert.ok(!all.some((x) => open(w, x))); assert.equal(paid(s), 0); assert.equal(broke(w), 0); assert.ok(fill >= 0.4, `${fill}`);
+});
+test("U_NEW six full markets fall together, 60 requests a minute, and a stranger launches a market every two seconds: the lists of launches wait, the buffers pay nothing", T, async (c) => {
+  const s = await stage(6, Array(20).fill(500n), { perMin: 60 }), { w, k, all } = s, f = w.feed("E0", U); f.idx = 0; let n = 0, lists = 0; const go = () => { if (n++ < 150) { const x = w.launchIxs(f); w.must(x.first, x.signers); w.later.push({ ms: w.ms + 2_000, f: go }); } }; go(); await w.run(k, 90_000);
+  const scan = k.registry.scanResult.bind(k.registry); k.registry.scanResult = (r) => { if ((k as any).hot) lists++; scan(r); }; const fill = k.chain.bucket.fill, no = gate(w, 60), t0 = w.ms; fall(s, 70n); await w.run(k, 600_000, () => !all.some((x) => open(w, x))); const min = (w.ms - t0) / 60_000;
+  c.diagnostic(`${(100 * fill).toFixed(0)} % of the budget was there; ${lists} lists of launches while somebody had to be closed, in ${min.toFixed(1)} minutes, the buffers paid $${paid(s)}, ${broke(w)} closed broke, ${no()} requests refused`); assert.ok(!all.some((x) => open(w, x))); assert.equal(paid(s), 0); assert.equal(broke(w), 0); assert.ok(fill >= 0.5, `${fill}`); assert.ok(lists <= 2 * min + 2, `${lists}`);
+});
+
 test("U_HEDGE a trader who is short holds the other side of half of the longs, so the pool does not hold the other side of all of them: it takes the rest over, and nobody is closed broke", T, async (c) => {
   const s = await stage(1, Array(10).fill(1_000n)), { w, k, all, pools: [p] } = s; s.sit(p, 5_000n, 9_000n, false); await w.run(k, 40_000); fall(s, 70n); await w.run(k, 600_000, () => !all.some((x) => open(w, x)));
   c.diagnostic(`${under(w).length} op 22, ${broke(w)} closed broke, the buffer paid $${paid(s)}`); assert.ok(!all.some((x) => open(w, x))); assert.equal(broke(w), 0); assert.equal(paid(s), 0); assert.ok(w.P(p.lp).legs[0].side === 1, "the pool is long now"); assert.equal(w.M(p.l.market).statusName, "Active"); assert.equal(w.conserved(), 0n);

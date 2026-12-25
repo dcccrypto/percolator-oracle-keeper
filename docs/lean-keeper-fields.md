@@ -75,7 +75,9 @@ There every market counts the same. Its order of closings uses nothing of this b
 |---|---|---|---|
 | `LaunchKeeper.sent` | our own sends | whose effect is looked for in the next read | gone when a read shows it |
 | `LaunchKeeper.asked` | who is below his margin; a refusal | op 22 for him again after 10 slots, from the third time on twice as long, 80 at most, and after 10 again once the price has moved 0.1 % against him; after a refusal in threes, then by himself, and then behind those who were not refused alone | he is closed by Op 12 all the same when he is broke |
-| `LaunchKeeper.turn` | who has positions in many markets | which markets move after those where a buffer would pay: the 8 largest and those that waited longest in turn (only 4 small ones while the budget is short) | only a crank that was sent uses up the turn, so every one gets it |
+| `LaunchKeeper.purse` | who has wallets under the floor of the Core | transactions for them: a twentieth of the budget | they never use more, and whoever is broke is closed by Op 12, which does not use it |
+| `LaunchKeeper.falls` | a price that falls so far that a buffer would pay | the rounds keep their normal pace | without it they are as slow as the budget needs, 8 s at most |
+| `LaunchKeeper.turn` | who has positions in many markets | which markets move after those where a buffer would pay: the 8 largest and those that waited longest in turn (of the tiny ones 6 in a round, and none while the budget is short) | only a crank that was sent uses up the turn, so every one gets it |
 | `LaunchKeeper.mute` | the node | for 30 s after a failed question nobody asks what became of a transaction: it counts as lost and is sent again | |
 | `Winners.marked` | the chain, our own sends | which seats are read in every round until their forced close is filled | the seat itself says whether it is marked; gone 25 slots after a mark that does not show, and when the position or the market is gone |
 | `Winners.turn`, `Winners.busy` | who trades against many pools | which pools get the places that do not go to the largest: those that waited longest; and whether the next round comes at once | only a transaction that was sent uses up the turn |
@@ -91,7 +93,7 @@ There every market counts the same. Its order of closings uses nothing of this b
 | `LaunchKeeper.refreshMs` | our own sends | a loser is refreshed once a minute | |
 | `LaunchKeeper.busy`, `LaunchKeeper.wake` | the node; whoever posts a price | one scan of each kind at a time; the next round at once | |
 
-Only for the log and health: `LaunchKeeper.drains`, `Drains.had` (the most of each buffer in each minute of the last hour), `Drains.bare`, `Drains.falling`, `Drains.unlocked`, `Winners.stats`, `Winners.over`, `LaunchKeeper.stats`, `LaunchKeeper.waits`, `LaunchKeeper.said`, `LaunchKeeper.alarms`. Its parts: `LaunchKeeper.chain`, `LaunchKeeper.registry`, `LaunchKeeper.book`, `LaunchKeeper.cranks`, `LaunchKeeper.closer`, `LaunchKeeper.work`, `LaunchKeeper.prices`, `LaunchKeeper.controllers`, `LaunchKeeper.payouts`, `LaunchKeeper.winners`, `LaunchKeeper.budgets`, `LaunchKeeper.watch`, `LaunchKeeper.now`.
+Only for the log and health: `LaunchKeeper.drains`, `Drains.had` (the most of each buffer in each minute of the last hour), `Drains.bare`, `Drains.falling`, `Drains.unlocked`, `Winners.stats`, `Winners.over`, `LaunchKeeper.stats`, `LaunchKeeper.waits`, `LaunchKeeper.said`, `LaunchKeeper.alarms`. Its parts: `LaunchKeeper.chain`, `LaunchKeeper.registry`, `LaunchKeeper.book`, `LaunchKeeper.cranks`, `LaunchKeeper.closer`, `LaunchKeeper.work`, `LaunchKeeper.floor`, `LaunchKeeper.prices`, `LaunchKeeper.controllers`, `LaunchKeeper.payouts`, `LaunchKeeper.winners`, `LaunchKeeper.budgets`, `LaunchKeeper.watch`, `LaunchKeeper.now`.
 
 ## Only for the log and the health file
 
