@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
 import * as PF from "../vendor/companions/pushfeed.js";
 import { PushWorld, missingPush, type PushFeed } from "./pushworld.js";
-import { FR, U, core, mkt, test, type Launched, type Trader } from "./world.js";
+import { FR, OLD, U, core, mkt, test, type Launched, type Trader } from "./world.js";
 
 const skip = missingPush, ops = (w: PushWorld, op: string) => w.landed.filter((x) => x.ok && x.ops.includes(op)), said = (w: PushWorld, re: RegExp) => w.lines.filter((l) => re.test(l));
 const held = (w: PushWorld, l: Launched, t: Trader[]) => t.reduce((s, x) => s + w.P(x).legs.filter((g) => mkt(g) === l.market.toBase58()).reduce((a, g) => a + (g.rawBasis * w.M(l.market).markPrice) / U, 0n), 0n);
 async function stage(o: { takers?: number; money?: bigint } = {}) {
-  const w = new PushWorld(), f = w.pushFeed("NOPYTH", U), takers = Array.from({ length: o.takers ?? 0 }, () => w.taker(100_000n * U)), k = w.keeper({ userTakers: takers.map((t) => t.pfl), env: { LEAN_USER_SHARE: "90" } }); // (as where launched markets are all there is)
+  const w = new PushWorld(OLD), f = w.pushFeed("NOPYTH", U), takers = Array.from({ length: o.takers ?? 0 }, () => w.taker(100_000n * U)), k = w.keeper({ userTakers: takers.map((t) => t.pfl), env: { LEAN_USER_SHARE: "90" } }); // (as where launched markets are all there is)
   await w.run(k, 5_000); const l = w.launchUser(f); await w.run(k, 30_000, () => w.M(l.market).markPrice > 0n); const rc = w.controller(l, o.money ?? 50_000n * U, { lLaunch: 200n, lev: [300n, 400n, 500n] }); await w.run(k, 5_000); return { w, f, l, k, rc, takers };
 }
 const mark = (w: PushWorld, l: Launched) => w.M(l.market).markPrice;

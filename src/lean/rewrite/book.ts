@@ -13,8 +13,8 @@ import type { Acct } from "./chain.js";
 
 export interface Row { p: Pfl; slot: number; readMs: number; /** the last scan did not show it, though it had positions */ lost?: boolean; /** (launch.ts) a bank that is not older than this does not know the account: it was closed */ none?: boolean }
 const SCAN_MS = 60_000, SCAN_SOON_MS = 8_000, /** when only positions on markets of users changed: anybody can change those all day long */ SCAN_USER_MS = 20_000, FAIL_MS = 5_000;
-/** a portfolio is near trouble below this share (percent) of its maintenance margins */
-const NEAR_PCT = 130n;
+/** A portfolio is near trouble a little (percent) above the line where the first market acts: a quarter of the way from its maintenance to its initial margin (seats on markets of users, op 22). With an initial margin twice the other one that is 130 % of it */
+const NEAR_PCT = 104n;
 
 export class Book {
   readonly rows = new Map<string, Row>();
@@ -36,6 +36,7 @@ export class Book {
   /** is the scan that is due now only made because of what happened on markets of users? Then it is not paid from the requests of ours */
   get forUsers(): boolean { return this.changedUser && !this.changed && !this.soon && this.o.now() - this.lastMs < SCAN_MS; }
   scanDue(): boolean { const t = this.o.now(); return t - this.failMs >= FAIL_MS && (t - this.lastMs >= SCAN_MS || ((this.changed || this.soon) && t - this.ownMs >= SCAN_SOON_MS) || (this.changedUser && t - this.lastMs >= SCAN_USER_MS)); }
+  /** ms since the last scan */ get ageMs(): number { return this.o.now() - this.lastMs; }
   /** a position was opened that nobody watches yet: this scan is made whatever the request budget says (a trader we do not know is a trader nobody protects) */
   get overdue(): boolean { const t = this.o.now(); return t - this.lastMs >= 120_000 || ((this.changed || this.soon) && t - this.ownMs >= 15_000); }
   scanStart(): void { if (!this.forUsers) this.ownMs = this.o.now(); this.changed = this.changedUser = false; this.soon = false; this.lastMs = this.o.now(); }
@@ -51,6 +52,6 @@ export class Book {
   static near(p: Pfl, markets: ReadonlyMap<string, Market>): boolean {
     if (!p.legs.some(isOpen)) return false; const have = p.capital + p.totalLockedMm; let money = have < p.totalIm ? have : p.totalIm;
     for (const l of p.legs) { const m = markets.get(mkt(l)); if (!m) return true; const u = unsettledPnl(m, l); if (u < 0n) money += u; }
-    return money * 100n < p.totalMm * NEAR_PCT;
+    return money * 400n < (3n * p.totalMm + (p.totalIm > p.totalMm ? p.totalIm : p.totalMm)) * NEAR_PCT;
   }
 }

@@ -27,6 +27,8 @@ import { readMarket, readPortfolio, mkt } from "../core.js";
 
 const REAL = process.env.LEAN_REAL_PROGRAMS === "1", here = path.join(import.meta.dirname, "programs"), CORE = process.env.LEAN_ELF_CORE || (REAL ? here : ""), OURS = process.env.LEAN_ELF_OURS || (REAL ? here : ""), LITE = process.env.LITESVM_DIR || (REAL ? import.meta.dirname : "");
 const files: Record<string, string> = { percolator: path.join(CORE, "percolator.so"), insurance_module: path.join(CORE, "insurance_module.so"), oracle_adapter: path.join(CORE, "oracle_adapter.so"), feed_relay: path.join(OURS, "feed_relay.so"), launcher: path.join(OURS, "launcher.so"), risk_controller: path.join(OURS, "risk_controller.so") };
+/** the program before pools that trade by signed orders: tests that open positions against a pool directly */
+export const OLD: Record<string, string> = { risk_controller: path.join(here, "risk_controller_v7.so") };
 export const missing: string | false = !CORE || !OURS || !LITE ? "set LEAN_REAL_PROGRAMS=1 to run the end-to-end tests on the real programs" : Object.values(files).find((f) => !fs.existsSync(f)) ? `no ${Object.values(files).find((f) => !fs.existsSync(f))}` : false;
 if (REAL && missing) throw new Error(missing);
 const only = process.env.CASE?.split(",").filter(Boolean), [turn, turns] = (process.env.SHARD ?? "0/1").split("/").map(Number); let cases = 0, said = false;
@@ -69,10 +71,10 @@ export class World {
   /** something that happens while the keeper sleeps */
   readonly later: { ms: number; f: () => void }[] = [];
 
-  constructor() {
+  constructor(other: Record<string, string> = {}) {
     this.lite = createRequire(path.join(path.resolve(LITE), "x.js"))("litesvm"); this.svm = new this.lite.LiteSVM().withSigverify(false).withBlockhashCheck(false).withTransactionHistory(0n); this.clock(1_000n);
     for (const k of [this.admin, this.owner, this.keeperKey]) this.set(k.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000_000);
-    for (const [name, id] of Object.entries(this.ids)) this.program(id, fs.readFileSync(files[name]));
+    for (const [name, id] of Object.entries(this.ids)) this.program(id, fs.readFileSync(other[name] ?? files[name]));
     const m = Buffer.alloc(82); m.writeUInt32LE(1, 0); this.admin.publicKey.toBuffer().copy(m, 4); m.writeBigUInt64LE(1n << 62n, 36); m[44] = 6; m[45] = 1; this.set(this.mint, m, TOKEN);
     const P = this.ids.percolator; this.must(core.createDexIxs(P, { dex: this.dex.publicKey, payer: this.admin.publicKey, mint: this.mint }), [this.dex]); this.vault = core.deriveDexVault(P, this.dex.publicKey)[0];
     this.must([FR.initRoot(this.ids.feed_relay, { authority: this.admin.publicKey, registrar: this.admin.publicKey, pythPushProg: this.pushProg, ownerPyth: this.pythOwner })]);
