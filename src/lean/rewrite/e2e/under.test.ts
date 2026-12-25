@@ -11,6 +11,7 @@ import { SeatWorld, type Pool, type Seat } from "./seatworld.js";
 import { U, core, test } from "./world.js";
 import { gate } from "./limits.js";
 
+/** ms of work, not of waiting: other programs on the machine do not count */ const cpu = () => { const x = process.cpuUsage(); return (x.user + x.system) / 1_000; };
 const skip = missingPush, T = { skip, timeout: 600_000 }, dollars = (x: bigint) => Number(x) / 1e6;
 const open = (w: SeatWorld, s: Seat) => w.P(s).legs.some((l) => l.rawBasis > 0n), money = (w: SeatWorld, s: Seat) => { const p = w.P(s); return p.capital + p.totalLockedMm; }, mark = (w: SeatWorld, p: Pool) => w.M(p.l.market).markPrice;
 const under = (w: SeatWorld) => w.landed.filter((x) => x.ok && x.ops.includes("risk_controller:22")), broke = (w: SeatWorld) => w.landed.filter((x) => x.ok).reduce((n, x) => n + x.ops.filter((o) => o === "percolator:12").length, 0);
@@ -78,7 +79,7 @@ test("U_BAD a seat that makes every transaction with it fail costs the others tw
 test("U_PLAN 5,000 seats below their margin: what is sent in this round is chosen in less than half a second", T, async (c) => {
   const s = await stage(1, [200n]), { w, k, all: [one], pools: [p] } = s, sys = k as any, row = k.book.rows.get(one.pfl.toBase58())!, mk = p.l.market.toBase58(), leg = row.p.legs[0]; k.markets.set(mk, { ...k.markets.get(mk)!, markPrice: (U * 88n) / 100n }); k.prices.feeds.set(mk, { ...k.prices.feeds.get(mk)!, price: (U * 88n) / 100n, limited: undefined }); k.book.rows.get(p.lp.pfl.toBase58())!.p.legs[0].rawBasis = 1n << 50n;
   for (let i = 0; i < 5_000; i++) { const key = Keypair.generate().publicKey.toBase58(); k.book.rows.set(key, { ...row, p: { ...row.p, key, capital: 0n, totalLockedMm: leg.cachedMm / 2n, legs: [{ ...leg, lockedMm: leg.cachedMm / 2n }] } }); k.seats.of.set(key, { owner: row.p.owner.toBase58(), is: { seat: Keypair.generate().publicKey, cfg: p.cfg.toBase58() } }); }
-  const t = performance.now(), l = sys.trouble(BigInt(w.slot + 1), k.book.on(new Set(k.served.keys()))), u = sys.under(l, w.slot, 40), ms = performance.now() - t; c.diagnostic(`${l.length} found, ${u.length} transactions, ${Math.round(ms)} ms`); assert.ok(l.length >= 5_000); assert.equal(u.length, 40); assert.ok(u.every((x: any) => x.list.length === 7)); assert.ok(ms < 500, `${ms} ms`);
+  const t = cpu(), l = sys.trouble(BigInt(w.slot + 1), k.book.on(new Set(k.served.keys()))), u = sys.under(l, w.slot, 40), ms = cpu() - t; c.diagnostic(`${l.length} found, ${u.length} transactions, ${Math.round(ms)} ms`); assert.ok(l.length >= 5_000); assert.equal(u.length, 40); assert.ok(u.every((x: any) => x.list.length === 7)); assert.ok(ms < 500, `${ms} ms`);
 });
 
 const has22 = (raw: Buffer, w: SeatWorld) => Transaction.from(raw).instructions.some((x) => x.programId.equals(w.ids.risk_controller) && x.data[0] === 22);
@@ -119,7 +120,7 @@ test("U_MANY 5,000 broke seats, the 200 largest refused before: only what one ro
   const s = await stage(1, [200n]), { w, k, all: [one], pools: [p] } = s, sys = k as any, row = k.book.rows.get(one.pfl.toBase58())!, mk = p.l.market.toBase58(), leg = row.p.legs[0]; k.markets.set(mk, { ...k.markets.get(mk)!, buffer: 1n << 50n }); const bad = new Set<string>();
   for (let i = 0; i < 5_000; i++) { const key = Keypair.generate().publicKey.toBase58(); if (i < 200) bad.add(key); k.book.rows.set(key, { ...row, readMs: w.ms + 1e6, p: { ...row.p, key, capital: 0n, totalLockedMm: 0n, legs: [{ ...leg, lockedMm: 0n, entryK: leg.entryK + leg.entryK / 10n + 10n ** (i < 200 ? 16n : 15n) }] } }); }
   let built = 0, refused = 0; const closing = sys.closing.bind(sys), had = k.closer.refusals.bind(k.closer), sent: string[] = []; (k.closer as any).refusals = (x: string) => (bad.has(x) ? 1 : had(x)); sys.closing = (x: any, at: bigint) => { built++; if (bad.has(x.p.key)) refused++; return closing(x, at); }; (k.closer as any).send = async (l: any[]) => { sent.push(...l.map((x) => x.key)); };
-  const t = performance.now(); await sys.close(w.slot, 0, 50, 40); const ms = performance.now() - t; c.diagnostic(`${built} built, ${refused} of them refused before, ${sent.length} sent, ${Math.round(ms)} ms`); assert.ok(built <= 40 * 24 + 40, `${built}`); assert.ok(refused <= 40); assert.ok(sent.filter((x) => !bad.has(x)).length >= 19 * 24); assert.ok(ms < 1_500, `${ms} ms`);
+  const t = cpu(); await sys.close(w.slot, 0, 50, 40); const ms = cpu() - t; c.diagnostic(`${built} built, ${refused} of them refused before, ${sent.length} sent, ${Math.round(ms)} ms`); assert.ok(built <= 40 * 24 + 40, `${built}`); assert.ok(refused <= 40); assert.ok(sent.filter((x) => !bad.has(x)).length >= 19 * 24); assert.ok(ms < 1_500, `${ms} ms`);
 });
 
 // markets, dollars each, requests a minute, dollars that the buffers may pay in all

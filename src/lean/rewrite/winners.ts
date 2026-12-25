@@ -36,6 +36,14 @@ export function strain(b: Book, x: { mark: bigint; slot: bigint; equity: bigint;
   return Math.min(1e6, Number(((loss * 5n > ceil(size * x.mark, P) * 2n ? loss * 5n : ceil(size * x.mark, P) * 2n) * 1_000n) / x.equity));
 }
 
+type Work = { /** what the pool's position is worth */ size: bigint; items: readonly Item[] };
+/** `places` transactions of `each` items: a third, and at least one, goes to the pools in the order of the list, one for each, first to those that got nothing in this round; the others to the largest pools, as many as they need */
+export function share(list: readonly Work[], places: number, each: number): Item[] {
+  const left = list.map((x) => ({ size: x.size, at: 0, items: x.items })), out: Item[] = []; let n = 0; const take = (x: (typeof left)[number]) => { out.push(...x.items.slice(x.at, (x.at += each))); n++; }, more = (x: (typeof left)[number]) => x.at < x.items.length;
+  for (const x of [...left].sort((a, b) => (b.size > a.size ? 1 : b.size < a.size ? -1 : 0))) while (n < places - Math.max(1, Math.floor(places / 3)) && more(x)) take(x);
+  const turn = [...left.filter((x) => !x.at), ...left.filter((x) => x.at)]; while (n < places && left.some(more)) for (const x of turn) if (n < places && more(x)) take(x); return out;
+}
+
 export class Winners {
   readonly stats = { asked: 0, filled: 0 }; /** pools over the line now, for health */ readonly over = new Map<string, string>();
   private readonly books = new Map<string, Book & { readMs: number }>();
@@ -59,14 +67,14 @@ export class Winners {
     }
   }
 
-  /** `most` = transactions. Pools in turn: whoever was served longest ago first, then the largest position, so that many large pools of others cannot keep one waiting; in each the largest seats first */
+  /** `most` = transactions, two thirds of them for the pools with the largest position (`share`), the rest in turn: whoever was served longest ago first. So neither many small pools of others nor many large ones keep one waiting. In each the largest seats first */
   plan(pools: readonly PoolOf[], markets: ReadonlyMap<string, Mkt>, rows: ReadonlyMap<string, { p: Pfl }>, seat: (p: Pfl) => SeatOf | null, slot: number, most = 6): Item[] {
-    this.busy = false; const program = this.o.program, now = BigInt(slot), asks: Item[][] = [], fills: Item[][] = []; if (!program) return []; const by = new Map(pools.map((x) => [x.market, x])), list: { x: PoolOf; m: Mkt; size: bigint; over: boolean }[] = [], ends = new Set([...this.marked.values()].map((x) => x.cfg)), cfgs = new Set([...by.values()].map((x) => x.cfg.toBase58()));
+    this.busy = false; const program = this.o.program, now = BigInt(slot), asks: Work[] = [], fills: Work[] = []; if (!program) return []; const by = new Map(pools.map((x) => [x.market, x])), list: { x: PoolOf; m: Mkt; size: bigint; over: boolean }[] = [], ends = new Set([...this.marked.values()].map((x) => x.cfg)), cfgs = new Set([...by.values()].map((x) => x.cfg.toBase58()));
     for (const x of by.values()) { const m = markets.get(x.market), lp = rows.get(x.lp.toBase58())?.p; if (!m || !lp || !isUserMarket(m) || m.status !== STATUS.ACTIVE) { this.over.delete(x.market); continue; } const n = this.strainOf(x, m, rows, slot), size = sizeOf(lp, m), over = n > 1_010 && size !== 0n; if (over) this.over.set(x.market, `the pool of ${x.name} lost too much or holds too much (${(n / 10).toFixed(0)} % of the line): the positions that win from it are closed`); else this.over.delete(x.market); if (over || ends.has(x.cfg.toBase58())) list.push({ x, m, size, over }); }
     const worth = (x: { m: Mkt; size: bigint }) => (x.size < 0n ? -x.size : x.size) * x.m.markPrice, last = (x: { x: PoolOf }) => this.turn.get(x.x.market) ?? 0; list.sort((a, b) => last(a) - last(b) || (worth(b) > worth(a) ? 1 : worth(b) < worth(a) ? -1 : 0)); for (const k of this.turn.keys()) if (!by.has(k)) this.turn.delete(k);
     const at = new Map(list.map((l) => [l.x.market, [] as { p: Pfl; size: bigint; seat: SeatOf }[]])); if (list.length) for (const { p } of rows.values()) for (const l of p.legs) { const to = at.get(mkt(l)), x = by.get(mkt(l)); if (!to || !isOpen(l) || p.key === x!.lp.toBase58()) continue; const s = seat(p); if (s && s.cfg === x!.cfg.toBase58()) to.push({ p, size: sizeOf(p, markets.get(mkt(l))!), seat: s }); }
     const held = new Set([...at.values()].flatMap((l) => l.map((s) => s.p.key))); for (const [k, x] of this.marked) if (!held.has(k) && slot - x.asked >= (cfgs.has(x.cfg) ? GONE_SLOTS : 10 * GONE_SLOTS)) this.marked.delete(k); // (no position any more, or a market that ends: nothing to fill)
-    for (const { x, size, over } of list) {
+    for (const { x, m, size, over } of list) {
       const seats = at.get(x.market)!.sort((a, b) => { const d = (b.size < 0n ? -b.size : b.size) - (a.size < 0n ? -a.size : a.size); return d > 0n ? 1 : d < 0n ? -1 : 0; }), ask: Item[] = [], fill: Item[] = [], /** the program takes no price older than that */ young = now - x.priced <= PUSH_AGE, fresh = (portfolio: PublicKey) => refreshPortfolio(this.o.percolator, { dex: this.o.dex, portfolio, markets: [new PublicKey(x.market)] }), base = { own: true, quick: true, maxPauseMs: PAUSE_MOST_MS };
       for (const s of seats) {
         const k = s.p.key, on = this.marked.get(k), portfolio = new PublicKey(k), rec = deriveTakerRec(program, x.cfg, portfolio)[0], /** the seat itself says so: a mark that was refused or got lost keeps nobody from being asked for again */ live = on?.since != null && now <= on.since + PUSH_LIFE;
@@ -75,9 +83,9 @@ export class Winners {
         if (on?.since != null && (!over || !young)) this.marked.delete(k); /* (nobody filled it in time, and the pool is well again: his owner can drop it; or no price comes that could fill it) */ if (!over || !young || s.size === 0n || s.size > 0n === size > 0n || !this.o.batch.ready(`ask:${k}`, slot)) continue;
         ask.push({ ...base, key: `ask:${k}`, group: `ask:${x.market}`, text: `${x.name} ${k.slice(0, 6)}… wins from a pool that lost too much`, ixs: [new TransactionInstruction({ programId: program, data: Buffer.from([21]), keys: [w(x.cfg), r(new PublicKey(x.market)), r(x.lp), w(s.seat.seat), r(portfolio), w(rec)] })] });
       }
-      asks.push(ask); fills.push(fill);
+      const value = worth({ m, size }); asks.push({ size: value, items: ask }); fills.push({ size: value, items: fill });
     }
-    const turns = (l: Item[][], most: number, each: number) => { const out: Item[] = []; for (let i = 0; out.length < most && l.some((x) => x.length > i); i += each) for (const x of l) out.push(...x.slice(i, i + each)); return out.slice(0, most); }; const n = Math.max(2, Math.floor(most / 3)), out = [...turns(fills, FILLS * (most - n), FILLS), ...turns(asks, ASKS * n, ASKS)]; for (const i of out) this.turn.set(i.group.slice(i.group.indexOf(":") + 1), slot); if (out.length) this.busy = true; return out;
+    const n = Math.max(2, Math.floor(most / 3)), out = [...share(fills, most - n, FILLS), ...share(asks, n, ASKS)]; for (const i of out) this.turn.set(i.group.slice(i.group.indexOf(":") + 1), slot); if (out.length) this.busy = true; return out;
   }
   /** what was asked for is looked for from now on; also when it was refused: maybe somebody else was faster. He is asked for again after 8 slots without a mark */
   sent(items: readonly Item[], seat: (portfolio: string) => SeatOf | null, slot: number): void { for (const i of items) if (i.key.startsWith("ask:")) { const k = i.key.slice(4), s = seat(k); if (s) this.marked.set(k, { ...s, since: null, asked: slot }); } }
