@@ -250,5 +250,5 @@ test("the service's pool reader is held to its share of the free limit (0.3 = 15
   await reader.sample(legs); assert.equal(calls.length, 14); assert.equal(reader.resting, true); now += 9_300; assert.equal(reader.resting, true); now += 100; assert.equal(reader.resting, false);
   const entry = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "lean-pushfeed-pusher.ts"), "utf8");
   assert.equal(holdMsFor({ tickMs: 30_000 }), Infinity, "without user feeds a reading is held as before"); assert.equal(holdMsFor({ tickMs: 10_500, userFeeds: {} }), 15_750);
-  assert.match(entry, /budgetedPoolReader\(makeConnectionFactory\(\{ share: cfg\.rpcShare, log \}\)\(cfg\.poolRpcUrl\), cfg\.rpcShare, undefined, holdMsFor\(cfg\)\)/); assert.doesNotMatch(entry, /new PoolReader/);
+  assert.match(entry, /const pool = cfg\.poolRpcUrl \? budgetedPoolReader\(poolConn\(\), cfg\.rpcShare, undefined, holdMsFor\(cfg\)\)/); assert.doesNotMatch(entry, /new PoolReader/);
 });

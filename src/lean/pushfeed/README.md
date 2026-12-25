@@ -27,7 +27,7 @@ Refuses to start when: any RPC endpoint (primary and every fallback) does not re
 | `PFP_KEYPAIR` | pusher key file (JSON array; owner-only mode); never printed |
 | `PFP_PROGRAM_ID`, `PFP_SET` | PushFeed program and the set account this pusher posts to |
 | `PFP_POLICY_DIR` | allowlist dir of `*.json` policies, all for the one set in `PFP_SET` (examples: `config/pushfeed/devnet/major`, `.../longtail`) |
-| `PFP_POOL_RPC_URL` | read-only RPC for `pool` sources (pools live on mainnet; this connection only calls `getMultipleAccountsInfo`) |
+| `PFP_POOL_RPC_URL` | one URL, or several with commas (the next one is asked when one refuses, sources/pool-nodes.ts): read-only RPC for `pool` sources (pools live on mainnet; this connection only calls `getMultipleAccountsInfo`) |
 | `PFP_RPC_SHARE` (0.3) | fraction of the free RPC's published per-method quota this process may use (keep-alive sockets + `rpc-pacer`); several pushers share one IP |
 | `PFP_SOURCE_CACHE_DIR` | opt-in, unset = every process fetches its own sources. A directory shared by all pushers **on one host**: one small JSON file per `sourceId` (CoinGecko / Jupiter / Hermes only; pool and fixed are never cached). A source is fetched only when its entry is older than the kind's pacing interval (hermes 1 s, jupiter 4 s, coingecko 10 s); an HTTP 429 is cached too, so every process leaves that source alone for 10 s and keeps serving its last good quote, which keeps its own timestamp and ages out at `maxAgeSec` as before. Writes are atomic (temp file + rename); an unreadable or foreign file counts as a miss and a cache problem never stops the pusher (`PFP SOURCECACHE ... err=`, once). Not for several hosts: each host needs its own dir |
 | `PFP_TICK_MS` (2000, 1000-60000), `PFP_LAND_WAIT_MS` (10000) | tick spacing; how long a sent Post may stay unseen on chain before it counts as failed |
@@ -137,3 +137,9 @@ Feeds announced in the feed log (`user-policy.ts`, shared byte for byte with the
 
 `client.ts` is a verbatim copy of `pushfeed-build/wt/companions/client/pushfeed.ts` (see its header); re-copy it, don't edit it. Tests: `npm test`
 (`src/lean/pushfeed/*.test.ts`; pool decoders are checked against real mainnet account bytes in `__fixtures__/pools.json` and `pools-user.json`).
+
+## A second home for two seats (`PFP_STANDBY=1`, `scripts/push-set.ts`)
+
+`PFP_STANDBY=1`: a key that the set does not name is not an error. The pusher reads, computes and logs (`PFP STANDBY`, `PFP DRYRUN`), signs no Post, and posts from the first tick that finds the key in the set (`PFP SEATED`). So a new home of a seat proves its sources before the set is changed. It still makes its lookup table when it runs `--live`, so the key needs SOL.
+
+The set change itself keeps three live keys throughout: propose the new key at a free index while the old three work (`add`), and when it is due take the old one out and apply in one transaction (`swap`). See `seats.ts`.
