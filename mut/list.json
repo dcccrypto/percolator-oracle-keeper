@@ -37,6 +37,12 @@
   "old": "if (paused) return `the guardian",
   "new": "if (false) return `the guardian",
   "cases": "launch:L_PAUSE",
+  "also": [
+   [
+    "l.stale || this.served.get(l.market)?.halted)",
+    "l.stale)"
+   ]
+  ],
   "line": 329
  },
  {
@@ -194,8 +200,8 @@
  {
   "name": "Q02_refused_use_all",
   "file": "launch.ts",
-  "old": "const half = Math.max(1, most >> 1)",
-  "new": "const half = Infinity",
+  "old": "run = [...turns(loads.filter((l) => !l.again), again.slice(0, half), (a, b) => b.stake > a.stake),",
+  "new": "run = [...again, ...loads.filter((l) => !l.again),",
   "cases": "launch-audit:A_HALF",
   "line": 286
  },
@@ -764,7 +770,7 @@
   "file": "launch.ts",
   "old": "this.chain.bucket.fill >= SPARE || this.crumbs.try()",
   "new": "this.chain.bucket.fill >= SPARE",
-  "cases": "launch-audit:A_WAIT",
+  "cases": "launch-audit:A_CRUMBS",
   "line": 219
  },
  {
@@ -1090,8 +1096,8 @@
  {
   "name": "Z15_a_lost_op_22_says_nothing",
   "file": "launch.ts",
-  "old": "if (slot - sent >= patience) this.chain.lost(mkt(k), slot, s, sent); else if",
-  "new": "if (slot < 0) return; else if",
+  "old": "if (slot - sent >= patience) this.chain.lost(mkt(k), slot, s, sent); else if (this.chain.unsure.size < 1_000) this.chain.unsure.set(s, { market: mkt(k), slot: sent });",
+  "new": "",
   "cases": "results:R_FEE22",
   "line": 303
  },
@@ -1140,7 +1146,7 @@
   "file": "winners.ts",
   "old": " && read > (this.filled.get(p.key) ?? -1)",
   "new": "",
-  "cases": "results:R_FILLED",
+  "cases": "stops-audit:B_GONE",
   "line": 109
  },
  {
@@ -1204,7 +1210,7 @@
   "file": "winners.ts",
   "old": "yes.length && no.length ?",
   "new": "false ?",
-  "cases": "stops-audit:B_MANYBAD",
+  "cases": "stops-audit:B_MIXED",
   "line": 142
  },
  {
@@ -1332,7 +1338,7 @@
   "file": "registry.ts",
   "old": "(oi > known ? oi : known)",
   "new": "oi",
-  "cases": "shares:W_CUT_AND_OPENED",
+  "cases": "@src/lean/rewrite/registry.test.ts",
   "line": 152
  },
  {
@@ -1500,7 +1506,7 @@
   "file": "chain.ts",
   "old": "this.fees.undo(market); ",
   "new": "",
-  "cases": "odd-answers:W_LATE",
+  "cases": "@src/lean/rewrite/answers.test.ts",
   "line": 151
  },
  {
@@ -1526,14 +1532,6 @@
   "new": "WELL_SLOTS = -1",
   "cases": "results:R_FEE22_WELL",
   "line": 44
- },
- {
-  "name": "N45_an_old_blockhash_is_none",
-  "file": "chain.ts",
-  "old": "if (left <= 0) return old!;",
-  "new": "",
-  "cases": "@src/lean/rewrite/answers.test.ts",
-  "line": 122
  },
  {
   "name": "N46_feed_forgotten_at_once",

@@ -11,7 +11,9 @@ def run(files, env, limit):
 units = sorted(B + f for f in os.listdir(B) if f.endswith('.test.ts')); alive = 0
 for m in json.load(open('mut/list.json'))[i::n]:
     f = os.path.normpath(B + m['file']); s = open(f).read(); assert s.count(m['old']) == 1, m['name']
-    open(f, 'w').write(s.replace(m['old'], m['new'])); t = time.time(); c = m['cases']
+    x = s.replace(m['old'], m['new'])
+    for a, b in m.get('also', []): assert x.count(a) == 1, m['name']; x = x.replace(a, b)
+    open(f, 'w').write(x); t = time.time(); c = m['cases']
     try:
         if c.startswith('@'): unit, real, ran = run([c[1:]], {}, 300)[0], [], 1
         else:
