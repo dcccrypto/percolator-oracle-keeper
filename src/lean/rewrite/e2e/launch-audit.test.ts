@@ -118,6 +118,10 @@ test("A_SENT more markets are due than a round can send: only those that were se
   sys.crank = async (items: { key: string }[], slot: number, most: number) => { sys.turn.clear(); const n = await crank(items, slot, most); for (const i of items) { const sent = sys.cranks.sentAt(i.key) !== null; if (!sent) left++; if (sent !== sys.turn.has(i.key)) wrong.push(i.key); } return n; };
   await w.run(k, 30_000); assert.ok(left > 0); assert.deepEqual(wrong, []);
 });
+test("A_EQUAL twenty markets where a buffer would pay the same or nearly so, and places for six in a round: the largest go first, and each of them has its turn within ten rounds", T, async () => {
+  const { k } = await jumps(1), sys = k as any, keys = Array.from({ length: 20 }, (_, i) => `m${i}`), items = keys.map((key) => ({ key, group: "positions" })), first = new Map<string, number>(); sys.owed = () => new Map(keys.map((x, i) => [x, BigInt(1_000 - i)])); for (const x of keys) sys.served.set(x, sys.served.values().next().value); sys.turn.clear();
+  for (let n = 1; n <= 10; n++) { sys.stats.rounds = n; const go = sys.move(items, false).slice(0, 6).map((x: { key: string }) => x.key); assert.ok(go.includes("m0") && go.includes("m1"), `${n}: ${go}`); for (const x of go) { sys.turn.set(x, n); if (!first.has(x)) first.set(x, n); } } assert.equal(first.size, 20, `${[...first]}`);
+});
 test("A_WAIT the same 60 markets, and no buffer would pay: ours has its turn soon, and every one of the others too", T, async (c) => {
   const { w, k, f, l, m } = await jumps(60), t0 = w.ms, was = m.map((x) => w.M(x.market).markPrice), moved = new Set<number>(); let ours = 0; w.post(f, (U * 97n) / 100n); void w.tell(f.key);
   const look = () => { m.forEach((x, i) => { if (w.M(x.market).markPrice !== was[i]) moved.add(i); }); if (!ours && w.M(l.market).markPrice < U) ours = w.ms - t0; w.later.push({ ms: w.ms + 1_000, f: look }); }; look(); await w.run(k, 200_000, () => ours > 0 && moved.size === 60);

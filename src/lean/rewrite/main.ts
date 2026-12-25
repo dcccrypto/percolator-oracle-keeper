@@ -38,6 +38,9 @@ export function patient(conn: Connection): Connection {
 /** which of the two keepers */
 export function whichKeeper(env: Env): "launch" | "full" { const x = env.LEAN_KEEPER?.trim() || "full"; if (x !== "launch" && x !== "full") throw new Error(`LEAN_KEEPER must be "launch" or "full", got "${x}"`); return x; }
 
+/** The launch keeper counts its requests itself and has to see each refusal (429): then closings go first. The pacer below it would try again for 5 s without a word, and go on after the keeper has given up */
+export const rpcEnv = (kind: "launch" | "full", env: Env): Env => (kind === "launch" && !env.LEAN_RPC_PACE?.trim() ? { ...env, LEAN_RPC_PACE: "0" } : env);
+
 export async function runRewrite(manifest: any, env: Env, argv: readonly string[], log: (l: string) => void, setMainnetUrls: (u: string[]) => void): Promise<void> {
   const need = (name: string): string => { const v = env[name]?.trim(); if (!v) throw new Error(`${name} is required`); return v; };
   const kind = whichKeeper(env), cfg = loadRewriteConfig(manifest, env), cluster = parseLeanCluster(env.LEAN_CLUSTER, manifest.network ?? manifest.cluster);
@@ -45,7 +48,7 @@ export async function runRewrite(manifest: any, env: Env, argv: readonly string[
   log(`rewrite keeper mode: ${mode.notice}`); if (ignoredLiveEnv) log("WARNING LEAN_LIVE=1 is ignored on mainnet: the keeper signs only with the --live argument (staying DRY)");
   if (cluster === "mainnet") setMainnetUrls([env.LEAN_RPC_URL ?? "", ...(env.LEAN_RPC_FALLBACKS ?? "").split(",").map((u) => u.trim())].filter((u) => u && u !== "off" && u !== "none"));
   assertMainnetRun(cluster, env, live); const check = assertManifestForCluster(cluster, manifest, "the manifest");
-  const journal = inflightJournalFile(env, live), rpc = await buildLeanRpc({ cluster, primary: need("LEAN_RPC_URL"), env, log });
+  const journal = inflightJournalFile(env, live), rpc = await buildLeanRpc({ cluster, primary: need("LEAN_RPC_URL"), env: rpcEnv(kind, env), log });
   await retryTransient(() => assertBootCluster(rpc, cluster, check.genesis), { log, what: "genesis check" });
   const payer = loadKeypairFile(need("LEAN_KEYPAIR"), { cluster, what: "LEAN_KEYPAIR", warn: log }), k = (x: { toBase58(): string } | null) => x?.toBase58() ?? "-";
   log(`rewrite keeper "${cfg.name}" (${kind}) ${live ? "LIVE" : "DRY"} on ${cluster}: core ${k(cfg.pins.percolator)} dex ${k(cfg.pins.dex)} launcher ${k(cfg.pins.launcher)} (${cfg.pins.launcherCfgs.length} cfg) relay ${k(cfg.pins.feedRelay)} controller ${k(cfg.pins.riskController)} markets ${cfg.pins.official.map((o) => o.symbol).join(",") || "none"} takeover portfolios ${cfg.takers.length} and ${cfg.userTakers.length} for users' markets, signer ${payer.publicKey.toBase58()} budget ${cfg.perMin}/min`);
@@ -54,7 +57,7 @@ export async function runRewrite(manifest: any, env: Env, argv: readonly string[
   const o = { cfg, conn: rpc.conn, watch, payer, live, log, warnLamports: sol(env, "LEAN_PAYER_WARN_SOL", on ? 0.5 : 0), critLamports: sol(env, "LEAN_PAYER_CRIT_SOL", on ? 0.1 : 0) }, keeper = kind === "launch" ? new LaunchKeeper(o) : new Keeper({ ...o, journal: live ? journal ?? null : null });
   const ac = new AbortController(); for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { log(`${sig}: stopping`); ac.abort(); });
   const json = async () => JSON.stringify({ ...keeper.health(), rpcHealth: rpcFailoverHealth().fields }), file = env.LEAN_HEALTH_FILE?.trim(), timers: NodeJS.Timeout[] = [];
-  if (file) timers.push(setInterval(() => { void writeHealthSnapshot(json, file, "lean-keeper"); }, Number(env.LEAN_HEALTH_MS ?? 2_000)));
+  let saidMs = -Infinity; if (file) timers.push(setInterval(() => { void writeHealthSnapshot(json, file, "lean-keeper").then((ok) => { if (ok || performance.now() - saidMs < 60_000) return; saidMs = performance.now(); log(`WARNING the health file can not be written, what stands in it is old: ${file}`); }); }, Number(env.LEAN_HEALTH_MS ?? 2_000)));
   timers.push(setInterval(() => { const h = keeper.health() as any; log(`health code ${h.code}${h.reasons.length ? ` (${h.reasons.join("; ").slice(0, 400)})` : ""} | ${h.markets.served} markets, ${h.markets.withPositions} with positions, ${h.seats?.known ?? h.positions.portfolios} portfolios | cranks ${h.cranks.items} in ${h.cranks.sent} tx (${h.cranks.refused} refused) | ${h.seats ? `closed ${h.seats.closed} broke, ${h.seats.belowMargin} below their margin, ${h.seats.broke} broke now` : `takeovers ${h.takeovers.landed}/${h.takeovers.sent} closed ${h.positions.liquidations}`} | ${h.rpc.perMinute} requests/min, budget ${Math.round(h.rpc.fill * 100)}%`); }, 60_000));
   for (const t of timers) t.unref?.();
   try { await keeper.run(ac.signal); } finally { for (const t of timers) clearInterval(t); if (file) await writeHealthSnapshot(json, file, "lean-keeper"); }

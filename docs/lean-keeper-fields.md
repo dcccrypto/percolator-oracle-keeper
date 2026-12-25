@@ -34,6 +34,7 @@ Nothing in this table is part of the order of urgent work except the marks and s
 | `Prices.behind` | the feed | the pace: a round a second while a mark of ours follows its feed | |
 | `Prices.seen`, `Prices.fundMs` | whoever cranks | whether our last crank showed; a crank for funding once a minute | |
 | `Prices.feeds` | the feed | the feed's price and age, for users' takeovers | |
+| `Prices.readAt`, `Prices.unsure` | our own reads; the feed | a feed that one answer did not bring keeps its price for 10 s, and gets older meanwhile; a feed with too wide a range gets no price, and that is no alarm of ours | |
 | `Liquidator.hot`, `Liquidator.waiting` | who is in trouble | the pace; how many requests the next round needs on a crowded node | |
 
 ## Decides only work for users' markets, or what is not urgent
@@ -80,7 +81,14 @@ There every market counts the same. Its order of closings uses nothing of this b
 | `Chain.fees`, `Fees.of`, `Fees.lost` | who pays more for a place in the block; the network | what our transactions for a market offer as priority fee: four times as much after a loss, a quarter after a minute without one | `LEAN_FEE_MAX`; only what lands is paid |
 | `Chain.unsure` | our own sends; the network | transactions without an effect: in the next round the node is asked once whether they landed | 1,000 at most, emptied in every round |
 | `Winners.filled` | the chain | who was closed is not marked again before his portfolio was read anew | gone with that read |
-| `Winners.wideAt` | who has seats on both sides of a pool | op 22 waits for op 23 where the pool would take a place over | 10 slots after the last pair that was closed (the open contracts fell by a hundredth), 60 in all |
+| `Winners.wideAt` | who has seats on both sides of a pool | op 22 waits for op 23 where the pool would take a place over | 10 slots after the last pair that was closed (the open contracts fell by a hundredth), counted from the first op 23 that was sent there; 60 in all, and a pool that is well for a moment does not start again from 0 |
+| `Winners.pools` | the pools' records | which market a marked seat belongs to: its losers are settled first | made anew in every round |
+| `LaunchKeeper.known` | our nodes | an older answer about a price account, a pool, a seat or a config never takes the place of a newer one | portfolios and markets have the same rule of their own; gone after 10 minutes without a read |
+| `Chain.slotMs`, `Chain.odd`, `Chain.low`, `Chain.resets`, `LaunchKeeper.resets` | a broken node; another cluster behind the same gateway | an answer from a slot that can not be there yet is not used; when three in a row over 2 s say so it is believed; when all answers of 10 s are far below the newest slot, that one was wrong and everything is read anew | our own clock never goes back (`steady`) |
+| `Chain.patience`, `Chain.patientMs`, `Chain.doubt` | how late the node shows what landed | after how many slots a transaction counts as lost (8, at most 40), and which of those are asked for once more: one that landed after all takes the higher fee back | 8 again after 10 minutes |
+| `Fees.last` | our own price updates | the fee rises when two in a row were lost, or three of the last ten | closings: with every loss |
+| `Chain.askedMs` | the node | an open question for a blockhash is waited for 1.5 s, then the old one serves | 45 s at most |
+| `Payouts.ended` | a market that has ended | it stays served until its fees are paid out | 10 minutes at most |
 | `LaunchKeeper.closedDex` | nobody: it is fixed when the dex is made | a warning in the log and health when the dex is open | |
 | `LaunchKeeper.lamports` | everybody who causes work | below `LEAN_PAYER_CRIT_SOL` only prices of markets with positions, and closings | |
 | `LaunchKeeper.unix`, `LaunchKeeper.clockMs` | the chain | the time of the last block, for the age of prices | |

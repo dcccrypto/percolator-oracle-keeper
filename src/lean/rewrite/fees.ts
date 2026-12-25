@@ -13,6 +13,11 @@ export class Fees {
   private at(k: string): Step | undefined { const x = this.of.get(k), t = this.now(); if (!x) return undefined; while (t - x.ms >= CALM_MS && x.fee > this.first) { x.fee = Math.max(this.first, Math.floor(x.fee / TIMES)); x.ms += CALM_MS; x.n = 0; } if (t - x.ms >= CALM_MS) { this.of.delete(k); return undefined; } return x; }
   /** the chain does not know a transaction for this market that was sent long enough ago */
   miss(k: string, slot: number): void { this.lost++; const x = this.at(k); if (x) { x.n++; x.ms = this.now(); if (slot - x.slot < STEP_SLOTS) return; x.fee = Math.min(this.most, x.fee * TIMES); x.slot = slot; } else this.of.set(k, { fee: Math.min(this.most, this.first * TIMES), n: 1, slot, ms: this.now() }); }
+  /** What became of a price update for this market. More is offered when two in a row were lost, or three of the last ten: every node loses one now and then, and a step for each of those ended at the cap and stayed there (0.6 SOL an hour with one lost in twenty, and nobody in trouble) */
+  fate(k: string, lost: boolean, slot: number): void { const l = this.last.get(k) ?? []; if (!this.last.has(k) && this.last.size >= 2_000) this.last.clear(); this.last.set(k, l); l.push(lost); if (l.length > 10) l.shift(); if (!lost) return; if (l.at(-2) || l.filter((x) => x).length >= 3) this.miss(k, slot); else this.lost++; }
+  private readonly last = new Map<string, boolean[]>();
+  /** one that counted as lost landed after all: there was no reason to offer more */
+  undo(k: string): void { this.last.delete(k); const x = this.of.get(k); if (x) { this.lost -= Math.min(this.lost, x.n); this.of.delete(k); } }
   /** what a transaction for these markets offers */
   tip(markets: Iterable<string | undefined>): number { let n = this.first; for (const k of markets) if (k) n = Math.max(n, this.at(k)?.fee ?? 0); return n; }
   /** markets where more than the first fee is offered */
