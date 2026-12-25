@@ -35,10 +35,9 @@ export const SCAN_MS = 300_000, WAIT_MS = 600_000, LOOK_MS = 60_000;
 export const LOOK_OFFICIAL_MS = 10_000, LOOK_HALTED_MS = 5_000;
 /** why a market was dropped whose account no read shows. It is looked at once more after every scan that still has its record: the node may have been wrong */
 export const GONE = "its account is gone";
-/** new launches looked at in one read */
-/** a launch without its cfg is looked at again after this */ const pauseOf = (l: Launch): number => (l.official !== null || !l.tries ? 0 : Math.min(60_000, 1_000 * 2 ** l.tries));
+/** when more wait than there are places: a launch without its cfg is looked at again after this */ const pauseOf = (l: Launch): number => (l.official !== null || !l.tries ? 0 : Math.min(60_000, 1_000 * 2 ** l.tries));
 const both = (l: readonly Launch[], n: number): Launch[] => { const young = [...l].sort((a, b) => Number(b.launchSlot - a.launchSlot)).slice(0, n >> 1), had = new Set(young); return [...young, ...l.filter((x) => !had.has(x)).slice(0, n - young.length)]; };
-const LOOK_MAX = 20, /** of these, places kept for markets that are served already */ LOOK_SERVED = 5;
+const /** launches looked at in one read */ LOOK_MAX = 20, /** of these, places kept for markets that are served already */ LOOK_SERVED = 5;
 
 export class Registry {
   readonly launches = new Map<string, Launch>();
@@ -56,8 +55,8 @@ export class Registry {
    * besides the places for launched ones: a pause of BTC must show within seconds, however many markets others launched. `users` = false: only ours
    */
   wants(users = true): PublicKey[] {
-    const t = this.now(), due = [...this.launches.values()].filter((l) => l.state !== "refused" && (l.no || (l.state === "wait" ? (t - l.sinceMs < WAIT_MS && t - l.atMs >= pauseOf(l)) || t - l.atMs >= (l.official !== null ? LOOK_OFFICIAL_MS : SCAN_MS) : t - l.atMs >= (this.served.get(l.key)?.halted ? LOOK_HALTED_MS : l.official !== null ? LOOK_OFFICIAL_MS : LOOK_MS))));
-    // One that waits for its cfg is asked for again after 2, 4, 8 s and so on, and half of the places are for the newest: a creator needs two transactions, and a stranger can begin a thousand launches that he never ends.
+    const t = this.now(), many = [...this.launches.values()].filter((l) => l.state === "wait" && l.official === null && t - l.sinceMs < WAIT_MS).length > LOOK_MAX - LOOK_SERVED, due = [...this.launches.values()].filter((l) => l.state !== "refused" && (l.no || (l.state === "wait" ? (t - l.sinceMs < WAIT_MS && (!many || t - l.atMs >= pauseOf(l))) || t - l.atMs >= (l.official !== null ? LOOK_OFFICIAL_MS : SCAN_MS) : t - l.atMs >= (this.served.get(l.key)?.halted ? LOOK_HALTED_MS : l.official !== null ? LOOK_OFFICIAL_MS : LOOK_MS))));
+    // When more wait for their cfg than there are places, one is asked for again after 2, 4, 8 s and so on (else in every read), and half of the places are for the newest: a creator needs two transactions, and a stranger can begin a thousand launches that he never ends.
     // Then whoever was looked at longest ago first (a new launch was never), then the newest: a crowd of broken launches cannot keep a good one waiting for more than a few reads
     due.sort((a, b) => Number(!a.no) - Number(!b.no) || a.atMs - b.atMs || Number(b.launchSlot - a.launchSlot)); const theirs = users ? due.filter((l) => l.official === null) : [], wait = theirs.filter((l) => l.state === "wait"), old = theirs.filter((l) => l.state !== "wait"), n = Math.min(old.length, LOOK_SERVED);
     return [...this.pins.launcherCfgs, ...[...due.filter((l) => l.official !== null), ...both(wait, LOOK_MAX - n), ...old.slice(0, n)].flatMap((l) => [l.market, l.cfg])];

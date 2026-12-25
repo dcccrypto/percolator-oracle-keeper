@@ -64,7 +64,7 @@ Pause: 1 s while somebody has to be closed or a mark is on its way, 3 s with pos
 | the keeper restarts while a seat is marked | the mark is read from the seat, and he is closed, also when his pool is well again |
 | a winner is marked, and the market still owes him his gain because losers were not settled | they are settled first (the program refuses his close until then), whatever the budget says (`B_OWED`) |
 | the pushers are silent for more than 50 slots while the price falls | no crank for the price: op 22 needs a price younger than 60 slots, the crank takes one of 150, so the mark would go on while nobody can be closed. Only one that is needed to keep the price from getting too old |
-| a launch is begun and never ended, a thousand times | each is looked at after 2, 4, 8 s and so on up to a minute, and half of the places are for the newest |
+| a launch is begun and never ended, a thousand times | up to 15 are looked at in every read; when more wait, each is looked at after 2, 4, 8 s and so on up to a minute, and half of the places are for the newest |
 | a market has ended | it is served until its fees are paid out, 10 minutes at most |
 | a node says that somebody's account does not exist | he is left out of this round's closings and asked for again in the next one; only a second answer is believed |
 | a loss buffer falls by more than 2 % within an hour | nothing is done: health code 2 and an ALARM in the log |
