@@ -28,6 +28,8 @@ export interface RcOptions {
   keeperTick?: (conn: Connection, k: KeeperCtx) => Promise<KeeperStep[]>;
   livePosition?: (portfolioData: Buffer, market: PublicKey, portfolio: PublicKey) => { mag: bigint; long: boolean };
 }
+/** pause after a tick that failed, when the poll is slower */
+export const RETRY_MS = 30_000;
 export interface RcStats { ticks: number; tickErrors: number; consecutiveErrors: number; cranks: number; drains: number; drainNoops: number; syncs: number; failed: number; lastOkMs: number | null }
 
 /** raw basis of the portfolio's leg on `market` and its side (0 / flat when there is none) */
@@ -162,9 +164,10 @@ export class RiskControllerKeeper {
   async run(signal: AbortSignal, onTick?: () => void): Promise<void> {
     while (!signal.aborted) {
       const t0 = this.now();
-      await this.safeTick();
+      const ok = await this.safeTick(), poll = this.o.pollMs ?? 10_000;
       try { onTick?.(); } catch { /* observers never stop the loop */ }
-      const wait = Math.max(250, (this.o.pollMs ?? 10_000) - (this.now() - t0));
+      // a failed tick is tried again after 30 s: with a poll of 10 minutes one refusal of the node was a stall alarm
+      const wait = Math.max(250, (ok ? poll : Math.min(poll, RETRY_MS)) - (this.now() - t0));
       await new Promise<void>((res) => { const t = setTimeout(done, wait); function done() { clearTimeout(t); signal.removeEventListener("abort", done); res(); } signal.addEventListener("abort", done, { once: true }); });
     }
   }
@@ -172,7 +175,7 @@ export class RiskControllerKeeper {
     const s = this.stats, t = this.now();
     if (s.lastOkMs === null) return { code: s.consecutiveErrors >= 3 ? 2 : 3, reasons: ["rc: no successful tick yet"] };
     const own = this.o?.pollMs ?? 0, lim = Math.max(60_000, 10 * pollMs, own > 60_000 ? 2 * own : 0), sinceOk = Math.round((t - s.lastOkMs) / 1000);
-    if (s.consecutiveErrors >= 3) return { code: 2, reasons: [`rc ticks failing (${s.consecutiveErrors} in a row)`] };
+    if (s.consecutiveErrors >= 3 && (own <= 60_000 || t - s.lastOkMs > lim)) return { code: 2, /* (a slow poll: only after two missed ones, whatever the retries say) */ reasons: [`rc ticks failing (${s.consecutiveErrors} in a row)`] };
     if (t - s.lastOkMs > lim) {
       if (this.tickStartMs !== null && t - this.tickStartMs <= 3 * lim) return { code: 1, reasons: [`rc tick slow: running ${Math.round((t - this.tickStartMs) / 1000)}s, last completed ${sinceOk}s ago`] };
       return { code: 2, reasons: [`rc: no tick completed for ${sinceOk}s (${s.consecutiveErrors} errors in a row)`] };

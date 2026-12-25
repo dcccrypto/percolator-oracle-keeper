@@ -18,7 +18,7 @@ import { STATUS, math, refreshPortfolio, sideOfMarket, unsettledPnl } from "./ve
 import { deriveRcPda, deriveTakerRec, isUserMarket } from "./vendor/companions/risk.js";
 import { SEAT_SIZE, PUSH_AGE, PUSH_DELAY, PUSH_LIFE } from "./vendor/companions/orders.js";
 
-const P = 1_000_000n, FORCED = 2, DAY = 216_000n, SLOW_MS = 30_000, /** a mark that no read shows after so many slots was not made */ GONE_SLOTS = 25, /** seats in one transaction */ ASKS = 8, FILLS = 3, /** marked seats read in one round */ READS = 100, /** longest pause after refusals: a pool that is well in this moment can be over its line in the next, and a mark lives for 36 s */ PAUSE_MOST_MS = 2_000;
+const P = 1_000_000n, FORCED = 2, DAY = 216_000n, /** the book forgets a tenth of the pool's money a day, and counts at most this long since its last look */ FADE_MOST = 365n * DAY, SLOW_MS = 30_000, /** a mark that no read shows after so many slots was not made */ GONE_SLOTS = 25, /** seats in one transaction */ ASKS = 8, FILLS = 3, /** marked seats read in one round */ READS = 100, /** longest pause after refusals: a pool that is well in this moment can be over its line in the next, and a mark lives for 36 s */ PAUSE_MOST_MS = 2_000;
 const w = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: true }), r = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: false }), most0 = (x: bigint) => (x > 0n ? x : 0n), ceil = (a: bigint, b: bigint) => (a + b - 1n) / b;
 
 /** the pool of one market, as far as this needs it */
@@ -32,7 +32,7 @@ export function moneyOf(p: Pfl, m: Mkt): bigint { const l = p.legs.find((x) => m
 export function sizeOf(p: Pfl, m: Mkt): bigint { const l = p.legs.find((x) => mkt(x) === m.key && isOpen(x)); if (!l) return 0n; const n = math.worth(sideOfMarket(m, l.side), l.rawBasis); return l.side === 1 ? n : -n; }
 /** How far the pool is from the line where its winners may be closed: 1,000 = there. `position`: long above 0. (As `lossBook` of its client.) */
 export function strain(b: Book, x: { mark: bigint; slot: bigint; equity: bigint; position: bigint }): number {
-  const dt = most0(x.slot - b.slot), fade = ((x.equity / 10n) * (dt < DAY ? dt : DAY)) / DAY, was = most0(b.loss - fade), gone = b.mark ? x.position * (b.mark - x.mark) : 0n, loss = gone > 0n ? was + ceil(gone, P) : most0(was - -gone / P), size = x.position < 0n ? -x.position : x.position; if (x.equity <= 0n) return size > 0n ? 1e6 : 0;
+  const dt = most0(x.slot - b.slot), fade = ((x.equity / 10n) * (dt < FADE_MOST ? dt : FADE_MOST)) / DAY, was = most0(b.loss - fade), gone = b.mark ? x.position * (b.mark - x.mark) : 0n, loss = gone > 0n ? was + ceil(gone, P) : most0(was - -gone / P), size = x.position < 0n ? -x.position : x.position; if (x.equity <= 0n) return size > 0n ? 1e6 : 0;
   return Math.min(1e6, Number(((loss * 5n > ceil(size * x.mark, P) * 2n ? loss * 5n : ceil(size * x.mark, P) * 2n) * 1_000n) / x.equity));
 }
 
