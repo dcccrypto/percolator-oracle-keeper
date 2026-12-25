@@ -95,5 +95,6 @@ jobs:
       - name: short run
         run: |
           bench/run.sh --which launch short | tee out.txt || true
-          grep -qE ' of 14 pass' out.txt
-          if grep -E '^FAIL' out.txt | grep -v 'FOUND_SEATS_77_AT_2RPS'; then exit 1; fi
+          grep -qE '^1[34] of 14 pass' out.txt
+          if grep -E '^FAIL' out.txt | grep -vE '^FAIL FOUND_SEATS_77_AT_2RPS '; then exit 1; fi
+          if grep -E '^FAIL .*(debts of|market\(s\) ended)' out.txt; then exit 1; fi
