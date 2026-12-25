@@ -9,6 +9,10 @@ export interface PfpConfig {
   tickMs: number; tickPhaseMs?: number; healthFile?: string; archiveDir?: string; lutFile?: string; sourceCacheDir?: string; poolRpcUrl?: string; landWaitMs: number; rpcShare: number; lowBalanceSol: number; allowFixed: boolean;
   /** PFP_USER_FEEDS=1: feeds announced in the feed log are picked up while running */
   userFeeds?: { everyMs: number; stateFile?: string; adapterProgram: string; coreProgram: string; /** PFP_RELAY_PROGRAM: the stack of the rewritten Core (then PFP_ADAPTER_PROGRAM is not needed) */ relayProgram?: string };
+  /** PFP_WS_WAKE=1: a websocket on the feed log wakes the poll (wake.ts). `url` holds a key; `problem` says why there is none, without quoting it */
+  wake?: { url?: string; problem?: string };
+  /** PFP_WARM=1, only with PFP_WS_WAKE=1: warm notes are sampled ahead of their feed (warm.ts) */
+  warm?: true;
   hermes: { url: string; key?: string }; jupiter: { url: string; key?: string }; coingecko: { url: string; key?: string; plan: "demo" | "pro" };
 }
 type Env = Readonly<Record<string, string | undefined>>;
@@ -27,6 +31,23 @@ export function readHermesKey(env: Env, keychain: (service: string, account: str
   return env.HERMES_API_KEY?.trim() || undefined;
 }
 
+/** PFP_WS_URL, else PFP_WS_KEY_FILE (its first line is a Helius devnet key). A bad setting never stops the pusher: it then runs as without the switch. */
+function wsWake(env: Env): { url?: string; problem?: string } {
+  let url = env.PFP_WS_URL?.trim();
+  const file = env.PFP_WS_KEY_FILE?.trim();
+  if (!url && file) {
+    let key: string;
+    try { key = readSecretFile(file, { cluster: "devnet", what: "PFP_WS_KEY_FILE" }).split("\n")[0]!.trim(); } catch { return { problem: "PFP_WS_KEY_FILE cannot be read" }; }
+    if (!/^[A-Za-z0-9_-]{8,}$/.test(key)) return { problem: "the first line of PFP_WS_KEY_FILE is not a key" };
+    url = `wss://devnet.helius-rpc.com/?api-key=${key}`;
+  }
+  if (!url) return { problem: "neither PFP_WS_URL nor PFP_WS_KEY_FILE is set" };
+  let u: URL;
+  try { u = new URL(url); } catch { return { problem: "PFP_WS_URL is not a URL" }; }
+  if (u.protocol !== "wss:" && !(u.protocol === "ws:" && ["127.0.0.1", "localhost"].includes(u.hostname))) return { problem: "PFP_WS_URL must be wss" };
+  return { url };
+}
+
 export function parseConfig(env: Env, argv: string[], hermesKey?: string): PfpConfig {
   const live = argv.includes("--live"), once = argv.includes("--once");
   for (const a of argv) if (!["--live", "--once"].includes(a)) throw new Error(`unknown argument ${a}`);
@@ -41,6 +62,8 @@ export function parseConfig(env: Env, argv: string[], hermesKey?: string): PfpCo
     ...(env.PFP_HEALTH_FILE?.trim() ? { healthFile: env.PFP_HEALTH_FILE.trim() } : {}), ...(env.PFP_ARCHIVE_DIR?.trim() ? { archiveDir: env.PFP_ARCHIVE_DIR.trim() } : {}),
     ...(env.PFP_LUT_FILE?.trim() ? { lutFile: env.PFP_LUT_FILE.trim() } : {}), ...(env.PFP_SOURCE_CACHE_DIR?.trim() ? { sourceCacheDir: env.PFP_SOURCE_CACHE_DIR.trim() } : {}), ...(env.PFP_POOL_RPC_URL?.trim() ? { poolRpcUrl: env.PFP_POOL_RPC_URL.trim() } : {}),
     ...(env.PFP_USER_FEEDS === "1" ? { userFeeds: { everyMs: numEnv(env, "PFP_USER_FEEDS_MS", 10_000, 1_000, 600_000), ...(env.PFP_RELAY_PROGRAM?.trim() ? { relayProgram: env.PFP_RELAY_PROGRAM.trim(), adapterProgram: env.PFP_ADAPTER_PROGRAM?.trim() || env.PFP_RELAY_PROGRAM.trim() } : { adapterProgram: need(env, "PFP_ADAPTER_PROGRAM") }), coreProgram: need(env, "PFP_CORE_PROGRAM"), ...(env.PFP_USER_FEEDS_STATE?.trim() ? { stateFile: env.PFP_USER_FEEDS_STATE.trim() } : {}) } } : {}),
+    ...(env.PFP_USER_FEEDS === "1" && env.PFP_WS_WAKE === "1" ? { wake: wsWake(env) } : {}),
+    ...(env.PFP_USER_FEEDS === "1" && env.PFP_WS_WAKE === "1" && env.PFP_WARM === "1" ? { warm: true as const } : {}),
     landWaitMs: numEnv(env, "PFP_LAND_WAIT_MS", 10_000, 2_000, 120_000), rpcShare: numEnv(env, "PFP_RPC_SHARE", 0.3, 0.05, 1), lowBalanceSol: numEnv(env, "PFP_LOW_BALANCE_SOL", 0.5, 0, 1_000), allowFixed: env.PFP_ALLOW_FIXED === "1",
     hermes: { url: https(env.HERMES_URL?.trim() || HERMES_URL, "HERMES_URL"), ...(hermesKey ? { key: hermesKey } : {}) },
     // a keyed Jupiter account uses api.jup.ag; the free keyless endpoint is lite-api.jup.ag
@@ -58,4 +81,4 @@ export function urlSecrets(u: string): string[] {
   return [...new Set(raw.flatMap((x) => [x, dec(x)]))].filter(tok);
 }
 export const secretsOf = (c: PfpConfig): string[] =>
-  [...new Set([c.hermes.key, c.jupiter.key, c.coingecko.key, ...[...c.rpcUrls, c.poolRpcUrl ?? ""].flatMap(urlSecrets)].filter((x): x is string => !!x))];
+  [...new Set([c.hermes.key, c.jupiter.key, c.coingecko.key, c.wake?.url, ...[...c.rpcUrls, c.poolRpcUrl ?? "", c.wake?.url ?? ""].flatMap(urlSecrets)].filter((x): x is string => !!x))];

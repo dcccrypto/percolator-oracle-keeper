@@ -4,7 +4,7 @@ import type { Obs } from "../value.ts";
 import { coingecko } from "./coingecko.ts";
 import { fixed } from "./fixed.ts";
 import { jupiterV3 } from "./jupiter.ts";
-import { poolSource } from "./pool.ts";
+import { legKey, poolSource } from "./pool.ts";
 import { pythHermes } from "./pyth-hermes.ts";
 import { backoffMs, NO_PRICE, type SourceCache } from "./cache.ts";
 import type { Fetcher, RawQuote, Req, SourceCtx } from "./types.ts";
@@ -36,15 +36,19 @@ export class SourceHub {
   /** `fileCache` (opt-in, PFP_SOURCE_CACHE_DIR): a per-host cache shared with the other pusher processes; unset = every process fetches on its own */
   constructor(private ctx: SourceCtx, private minIntervalMs: Record<Kind, number> = DEFAULT_MIN_INTERVAL_MS, private kindTimeoutMs = 8_000, private fileCache?: SourceCache) {}
 
+  /** sources that nothing is priced from yet (tokens about to be launched, warm.ts): they ride along in a call that is made anyway and go to the shared cache only */
+  ahead?: () => SourceSpec[];
   /** Through the shared cache: sources with a usable entry are not fetched; the rest go out in ONE call per kind and every result (error too) is stored. */
   private async fetchShared(kind: Kind, reqs: Req[]): Promise<Map<string, RawQuote | Error>> {
     const fc = this.fileCache!, out = new Map<string, RawQuote | Error>(), stale: Req[] = [];
     for (const r of reqs) { const hit = fc.lookup(r.id, this.minIntervalMs[kind], this.ctx.nowMs()); if (hit) out.set(r.id, hit); else stale.push(r); }
     if (!stale.length) return out;
     let got: Map<string, RawQuote | Error>, thrown: Error | undefined;
-    try { got = await FETCHERS[kind](stale, this.ctx); }
+    const more = (this.ahead?.() ?? []).filter((x) => x.kind === kind && !reqs.some((r) => r.id === sourceId(x))).map((spec): Req => ({ id: sourceId(spec), spec }));
+    try { got = await FETCHERS[kind]([...stale, ...more], this.ctx); }
     catch (e) { thrown = e instanceof Error ? e : new Error(String(e)); got = new Map(stale.map((r) => [r.id, thrown!])); }
     const t = this.ctx.nowMs();
+    for (const r of more) { const v = got.get(r.id); if (v && !(v instanceof Error)) fc.store(r.id, v, t); }
     for (const r of stale) {
       const v = got.get(r.id) ?? new Error("no result");
       fc.store(r.id, v, t);
@@ -54,6 +58,20 @@ export class SourceHub {
     if (thrown && stale.length === reqs.length) throw thrown;
     return out;
   }
+
+  /** one extra pool sample for the legs of these policies (a new feed's first one); no quote comes out of it */
+  async warm(policies: Policy[]): Promise<void> {
+    const legs = [], floor = new Set<string>();
+    for (const p of policies) for (const s of p.sources) {
+      if (s.kind !== "pool") continue;
+      legs.push(s, ...(s.quote ? [s.quote] : []));
+      if (p.token) floor.add(legKey(s));
+    }
+    if (legs.length) await this.ctx.pool?.sample(legs, floor, new Set(), true);
+  }
+  /** the next fetch reads the pools again, however recent the last read (unless the reader rests or backs off) */
+  expirePool(): void { const c = this.cache.get("pool"); if (c) c.atMs = -Infinity; }
+  poolResting(): boolean { return !!this.ctx.pool?.resting; }
 
   async fetch(policies: Policy[]): Promise<HubResult> {
     const byKind = new Map<Kind, Map<string, Req>>();
