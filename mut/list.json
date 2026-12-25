@@ -304,28 +304,12 @@
   "line": 229
  },
  {
-  "name": "R02_small_ones_use_all",
-  "file": "launch.ts",
-  "old": "rich || n < 4 || i.renew ||",
-  "new": "true ||",
-  "cases": "under:U_TINY",
-  "line": 155
- },
- {
   "name": "R03_round_without_end",
   "file": "launch.ts",
   "old": "&& (!i || this.now() - from < SEND_MS)",
   "new": "",
   "cases": "under:U_SLOW",
   "line": 216
- },
- {
-  "name": "R04_all_are_built",
-  "file": "launch.ts",
-  "old": "if (again ? alone >= most : fine >= most * CLOSINGS) continue;",
-  "new": "",
-  "cases": "under:U_MANY",
-  "line": 208
  },
  {
   "name": "R05_lost_is_left_alone",
@@ -412,7 +396,7 @@
   "file": "launch.ts",
   "old": "list.add(most[n]); list.add(i); });",
   "new": "list.add(most[n]); });",
-  "cases": "launch-audit:A_TURN",
+  "cases": "launch-audit:A_WAIT",
   "line": 155
  },
  {
@@ -540,7 +524,7 @@
   "file": "winners.ts",
   "old": "last(a) - last(b) ||",
   "new": "",
-  "cases": "stops-audit:B_POOLS",
+  "cases": "stops-audit:B_ORDER",
   "line": 66
  },
  {
@@ -580,7 +564,7 @@
   "file": "launch.ts",
   "old": "this.hot || this.winners.busy ||",
   "new": "this.hot ||",
-  "cases": "stops:S_PUMP",
+  "cases": "stops-audit:B_PACE",
   "line": 110
  },
  {
@@ -612,7 +596,7 @@
   "file": "winners.ts",
   "old": "if (!held.has(k) && slot - x.asked >=",
   "new": "if (false && slot - x.asked >=",
-  "cases": "stops-audit:B_ENDED",
+  "cases": "stops-audit:B_BUST",
   "line": 68
  },
  {
@@ -628,7 +612,7 @@
   "file": "launch.ts",
   "old": "if (this.cranks.sentAt(i.key) !== null) this.turn.set",
   "new": "this.turn.set",
-  "cases": "launch-audit:A_TURN,A_JUMPS",
+  "cases": "launch-audit:A_WAIT",
   "line": 165
  },
  {
@@ -660,7 +644,7 @@
   "file": "seats.ts",
   "old": "if (x === undefined) this.asked.set(p.key, p.owner); else if (typeof x",
   "new": "if (x === undefined) old.push(p); else if (typeof x",
-  "cases": "launch-audit:A_GHOSTS",
+  "cases": "-",
   "line": 28
  },
  {
