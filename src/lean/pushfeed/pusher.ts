@@ -31,6 +31,8 @@ export const BLOCKHASH_BACKOFF_BASE_MS = 2_000, BLOCKHASH_BACKOFF_MAX_MS = 30_00
 export interface Hub { fetch(policies: LoadedPolicy["policy"][]): Promise<HubResult> }
 export interface PusherOpts {
   conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; hub: Hub; live: boolean; log: Log;
+  /** a key that is not (or not yet) a live key of the set is no error: values are computed and logged, nothing is signed, and Posts start on the first tick that finds the key in the set */
+  standby?: boolean;
   tickMs?: number; tickPhaseMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
   /** the price of a feed's aggregation number `count`, written at `slot`, from the chain's history (last-price.ts); undefined or a throw = asked again later */
   history?: (feed: PublicKey, slot: bigint, count: bigint) => Promise<bigint | undefined>;
@@ -132,9 +134,9 @@ export class PushFeedPusher {
     if (!info || !info.owner.equals(this.o.programId) || info.data.length !== SET_SIZE) throw new Error(`refusing to start: ${this.o.set.toBase58()} is not a PushFeed set account owned by the program`);
     const s = parseSet(Buffer.from(info.data));
     const idx = s.keys.findIndex((k) => k.live && k.key.equals(this.o.payer.publicKey));
-    if (idx < 0) throw new Error(`refusing to start: pusher key ${this.o.payer.publicKey.toBase58()} is not a live key in the set`);
-    this.keyIdx = idx; this.h.keyIdx = idx;
-    this.o.log(pfp("START", { pusher: this.o.payer.publicKey.toBase58(), keyIdx: idx, k: s.params.k, nLive: s.nLive, markets: this.o.policies.map((p) => p.policy.market).join(","), mode: this.o.live ? "live" : "dryrun" }));
+    if (idx < 0 && !this.o.standby) throw new Error(`refusing to start: pusher key ${this.o.payer.publicKey.toBase58()} is not a live key in the set`);
+    this.keyIdx = idx; this.h.keyIdx = idx < 0 ? null : idx;
+    this.o.log(pfp("START", { pusher: this.o.payer.publicKey.toBase58(), keyIdx: idx < 0 ? "standby" : idx, k: s.params.k, nLive: s.nLive, markets: this.o.policies.map((p) => p.policy.market).join(","), mode: this.o.live ? "live" : "dryrun" }));
   }
 
   private skip(market: string, reason: SkipReason | "rpc" | "onchain_skip", detail: string, res: TickResult) {
@@ -176,10 +178,16 @@ export class PushFeedPusher {
     const set = parseSet(Buffer.from(setInfo.data));
     const idx = set.keys.findIndex((k) => k.live && k.key.equals(payer.publicKey));
     const dropAll = (reason: SkipReason, detail: string) => { for (const p of policies) this.skip(p.policy.market, reason, detail, res); };
-    if (idx < 0) { this.keyIdx = -1; this.h.keyIdx = null; this.logOnce("alert:key", pfp("ALERT", { kind: "key_not_live", pusher: payer.publicKey.toBase58() })); dropAll("key_inactive", "this key is not live in the set"); await this.balance(nowMs); return; }
-    this.keyIdx = idx; this.h.keyIdx = idx;
-    const keyEnt = set.keys[idx]!;
-    if (keyEnt.activeFrom > BigInt(context.slot)) { dropAll("key_inactive", `key becomes active at slot ${keyEnt.activeFrom}`); await this.balance(nowMs); return; }
+    const standby = idx < 0 && !!this.o.standby;
+    if (idx < 0 && !standby) { this.keyIdx = -1; this.h.keyIdx = null; this.logOnce("alert:key", pfp("ALERT", { kind: "key_not_live", pusher: payer.publicKey.toBase58() })); dropAll("key_inactive", "this key is not live in the set"); await this.balance(nowMs); return; }
+    if (standby) {
+      this.pending.clear(); // a Post of a removed key never counts: nothing of it is waited for when the key comes back
+      this.logOnce("standby", pfp("STANDBY", { pusher: payer.publicKey.toBase58(), why: "this key is not live in the set: values are computed and logged, nothing is signed" }));
+    } else if (this.keyIdx < 0) this.o.log(pfp("SEATED", { pusher: payer.publicKey.toBase58(), keyIdx: idx }));
+    this.keyIdx = idx; this.h.keyIdx = standby ? null : idx;
+    const keyEnt = standby ? undefined : set.keys[idx]!;
+    const live = this.o.live && !standby;
+    if (keyEnt && keyEnt.activeFrom > BigInt(context.slot)) { dropAll("key_inactive", `key becomes active at slot ${keyEnt.activeFrom}`); await this.balance(nowMs); return; }
 
     // 1. which markets may be served
     const seenBefore = new Map(this.seen);
@@ -202,16 +210,16 @@ export class PushFeedPusher {
       if (read && f.price === 0n && f.aggCount > 0n && read.skip !== "old_read" && !read.seen.some((x) => x.agg === f.lastAggSlot && x.cleared === "exact")) lost.push({ feed: lp.policy.feed, slot: f.lastAggSlot, count: f.aggCount });
       if (f.paused) return this.skip(lp.policy.market, "paused", "feed is paused", res);
       if (read?.skip === "old_read") return this.skip(lp.policy.market, "old_read", `the node answered with a state from slot ${f.lastAggSlot}, long before one already seen`, res);
-      const mine = f.posts[idx]!;
-      m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;
-      mineBy.set(lp.policy.market, mine);
+      const mine = keyEnt ? f.posts[idx]! : undefined;
+      m.onchainPostSlot = mine && mine.gen === keyEnt!.gen ? mine.postSlot.toString() : null;
+      if (mine) mineBy.set(lp.policy.market, mine);
       if (read?.skip === "no_base") return this.skip(lp.policy.market, "no_base", "a pause cleared the price and this pusher does not know what it was: it is looked up in the chain's history", res);
-      if (mine.gen === keyEnt.gen && mine.pubTime > 0n) stored.set(lp.policy.market, mine.pubTime);
+      if (mine && mine.gen === keyEnt!.gen && mine.pubTime > 0n) stored.set(lp.policy.market, mine.pubTime);
       m.servable = true; servable.push(lp);
     });
 
     this.lookUp(lost, nowMs);
-    await this.resolvePending(mineBy, keyEnt.gen, nowMs);
+    if (keyEnt) await this.resolvePending(mineBy, keyEnt.gen, nowMs);
 
     // 2. sources and values
     const obsByMarket = new Map<string, MarketObs>(), entries: (PostEntry & { market: string })[] = [], limited = new Set<string>(), dueInfo = new Map<string, string>();
@@ -252,8 +260,8 @@ export class PushFeedPusher {
     }
 
     // 3. batches: by measured serialized size, at most 28 entries each
-    const c: Ctx = { prog: this.o.programId, pusher: payer.publicKey, set: this.o.set, keyIdx: idx };
-    const bh: Blockhash = this.o.live && entries.length ? await this.blockhash() : { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0 };
+    const c: Ctx = { prog: this.o.programId, pusher: payer.publicKey, set: this.o.set, keyIdx: standby ? 0 : idx };
+    const bh: Blockhash = live && entries.length ? await this.blockhash() : { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0 };
     // a transaction lands only with a recent blockhash, so a read far behind it is an old one, also for a pusher that has just started and remembers nothing to tell by
     if (bh.slot !== undefined && oldest + Number(SLOTS_PER_MIN) < bh.slot) {
       this.seen = seenBefore;
@@ -271,7 +279,7 @@ export class PushFeedPusher {
         const br: BatchResult = { markets: b.map((e) => e.market), entries: b.length, bytes: built.bytes, mode: built.mode, digest: digest.toString("hex"), dataHex: Buffer.from(built.tx.message.compiledInstructions[0]!.data).toString("hex") };
         res.batches.push(br);
         const list = b.map((e) => `${e.market}:${e.price}±${e.conf}`).join(" ");
-        if (!this.o.live) { this.o.log(pfp("DRYRUN", { markets: br.markets.length, bytes: br.bytes, mode: br.mode, digest: br.digest.slice(0, 16), post: list, due: [...dueInfo].map(([m, w]) => `${m}=${w}`).join(",") })); return; }
+        if (!live) { this.o.log(pfp("DRYRUN", { markets: br.markets.length, bytes: br.bytes, mode: br.mode, digest: br.digest.slice(0, 16), post: list, due: [...dueInfo].map(([m, w]) => `${m}=${w}`).join(",") })); return; }
         try {
           if (this.o.archiveDir) appendArchive(this.o.archiveDir, digest, doc);
           const sig = await conn.sendRawTransaction(built.tx.serialize(), { skipPreflight: true, maxRetries: 3 });

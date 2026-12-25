@@ -128,3 +128,9 @@ Feeds announced in the feed log (`user-policy.ts`, shared byte for byte with the
 
 `client.ts` is a verbatim copy of `pushfeed-build/wt/companions/client/pushfeed.ts` (see its header); re-copy it, don't edit it. Tests: `npm test`
 (`src/lean/pushfeed/*.test.ts`; pool decoders are checked against real mainnet account bytes in `__fixtures__/pools.json` and `pools-user.json`).
+
+## A second home for two seats (`PFP_STANDBY=1`, `scripts/push-set.ts`)
+
+`PFP_STANDBY=1`: a key that the set does not name is not an error. The pusher reads, computes and logs (`PFP STANDBY`, `PFP DRYRUN`), signs no Post, and posts from the first tick that finds the key in the set (`PFP SEATED`). So a new home of a seat proves its sources before the set is changed. It still makes its lookup table when it runs `--live`, so the key needs SOL.
+
+The set change itself keeps three live keys throughout: propose the new key at a free index while the old three work (`add`), and when it is due take the old one out and apply in one transaction (`swap`). See `seats.ts`.

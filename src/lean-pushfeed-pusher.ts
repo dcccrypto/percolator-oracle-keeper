@@ -72,7 +72,7 @@ async function main() {
   const policies = userFeeds ? mergePolicies(files, userFeeds.active()) : files;
 
   const pusher = new PushFeedPusher({
-    conn: ring, programId, set, payer, policies, hub, live: cfg.live, log, tickMs: cfg.tickMs, ...(cfg.tickPhaseMs !== undefined ? { tickPhaseMs: cfg.tickPhaseMs } : {}), landWaitMs: cfg.landWaitMs,
+    conn: ring, programId, set, payer, policies, hub, live: cfg.live, log, tickMs: cfg.tickMs, ...(cfg.tickPhaseMs !== undefined ? { tickPhaseMs: cfg.tickPhaseMs } : {}), landWaitMs: cfg.landWaitMs, ...(cfg.standby ? { standby: true } : {}),
     lowBalanceLamports: Math.round(cfg.lowBalanceSol * LAMPORTS_PER_SOL),
     history: (feed, slot, count) => lastPublished(at() as unknown as HistoryConn, programId, feed, slot, count),
     ...(cfg.healthFile ? { healthFile: cfg.healthFile } : {}), ...(cfg.archiveDir ? { archiveDir: cfg.archiveDir } : {}),
