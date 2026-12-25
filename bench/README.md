@@ -38,4 +38,4 @@ Loss = debts that the buffers or winners paid + what traders lost against the id
 
 ## Adding a crowd
 
-`src/cases.ts` (named ones) or a JSON file as in `src/spec.ts`. `src/one.ts` runs one with the keeper's log: `node bench/bundle.mjs bench/src/one.ts bench/.out/one.mjs CHECKOUT && . bench/env.sh && node bench/.out/one.mjs NAME -v -g`.
+`src/cases.ts` (named ones; `SEAT_OLD_*`: pushers that post one after the other, with a limit on what the pool may lose) or a JSON file as in `src/spec.ts`. `src/one.ts` runs one with the keeper's log: `node bench/bundle.mjs bench/src/one.ts bench/.out/one.mjs CHECKOUT && . bench/env.sh && node bench/.out/one.mjs NAME -v -g`.

@@ -34,6 +34,7 @@ Nothing in this table is part of the order of urgent work except the marks and s
 | `Prices.behind` | the feed | the pace: a round a second while a mark of ours follows its feed | |
 | `Prices.seen`, `Prices.fundMs` | whoever cranks | whether our last crank showed; a crank for funding once a minute | |
 | `Prices.feeds` | the feed | the feed's price and age, for users' takeovers | |
+| `Prices.readAt`, `Prices.unsure` | our own reads; the feed | a feed that one answer did not bring keeps its price for 10 s, and gets older meanwhile; a feed with too wide a range gets no price, and that is no alarm of ours | |
 | `Liquidator.hot`, `Liquidator.waiting` | who is in trouble | the pace; how many requests the next round needs on a crowded node | |
 
 ## Decides only work for users' markets, or what is not urgent
@@ -65,8 +66,8 @@ There every market counts the same. Its order of closings uses nothing of this b
 | `LaunchKeeper.falls` | a price that falls so far that a buffer would pay | the rounds keep their normal pace | without it they are as slow as the budget needs, 8 s at most |
 | `LaunchKeeper.turn` | who has positions in many markets | which markets move after those where a buffer would pay: the 8 largest and those that waited longest in turn (of the tiny ones 6 in a round) | only a crank that was sent uses up the turn, so every one gets it |
 | `LaunchKeeper.crumbs` | who has many small markets | prices of tiny markets while less than three quarters of the budget are left: a twentieth of it | where a buffer would pay the price moves without it |
-| `LaunchKeeper.mute` | the node | for 30 s after a failed question nobody asks what became of a transaction: it counts as lost and is sent again | |
-| `Winners.marked` | the chain, our own sends | which seats are read in every round until their forced close is filled | the seat itself says whether it is marked; gone 25 slots after a mark that does not show, and when the position or the market is gone |
+| `LaunchKeeper.mute`, `LaunchKeeper.muteMs` | the node | after a failed question nobody asks what became of a transaction for 2 s, then 4 and so on, 30 at most: it is sent again meanwhile, at the same fee | 2 s again after an answer; 30 s at once when the node does not know the question |
+| `Winners.marked` | the chain, our own sends | which seats are read in every round until their forced close is filled, and the wish of the owner that it leaves behind | the seat itself says whether it is marked; gone 25 slots after a mark that does not show, and when the position or the market is gone |
 | `Winners.turn`, `Winners.busy` | who trades against many pools | which pools get the places that do not go to the largest: those that waited longest; and whether the next round comes at once | only a transaction that was sent uses up the turn |
 | `Winners.books` | the pools' accounts | how much each pool lost; read again every 30 s, in every round when the pool is half way to its line | |
 | `LaunchKeeper.shut` | the pool's program; an old price | op 22 is not sent to a pool for 3 s after an old price, 10 minutes when its program does not know it | Op 12 goes on |
@@ -74,14 +75,29 @@ There every market counts the same. Its order of closings uses nothing of this b
 | `LaunchKeeper.markets`, `LaunchKeeper.slots`, `LaunchKeeper.gone`, `LaunchKeeper.served`, `LaunchKeeper.over` | the chain, launches | the newest answer about each market; one that does not show for 2 minutes is dropped. `over`: the markets above `LEAN_MAX_MARKETS`, the least important ones, an alarm | |
 | `LaunchKeeper.late`, `LaunchKeeper.none`, `LaunchKeeper.told` | the node; whoever posts a price | the block of an answer that does not know an account, until the end of the round; answers that came after their round, used in the next; prices told in the last 50 ms, whose cranks go out together | |
 | `LaunchKeeper.hot`, `LaunchKeeper.fresh` | who has to be closed; launches | the pace | the budget |
-| `LaunchKeeper.ice` | the chain: a side whose units are worth no contract | since when a market refuses every order; an alarm after 30 s | gone when Op 13 has cleared them |
+| `LaunchKeeper.ice` | the chain: a side whose units are worth no contract | since when a market refuses every order; an alarm after 12 s | gone when Op 13 has cleared them |
+| `LaunchKeeper.lookMs` | who launches markets | which of the empty markets without a pool are read in this round: 48 to 144 of them, those read longest ago first | markets with positions or a pool, and new ones, are in every round |
+| `Controllers.pools` | the chain | markets whose pool was seen are read in every round, and served before others without one when there are more than `LEAN_MAX_MARKETS` | a pool can not go away |
+| `Chain.fees`, `Fees.of`, `Fees.lost` | who pays more for a place in the block; the network | what our transactions for a market offer as priority fee: four times as much after a loss, a quarter after a minute without one | `LEAN_FEE_MAX`; only what lands is paid |
+| `Chain.unsure` | our own sends; the network | transactions without an effect: in the next round the node is asked once whether they landed | 1,000 at most, emptied in every round |
+| `Winners.filled` | the chain | who was closed is not marked again before his portfolio was read anew | gone with that read |
+| `Winners.wideAt` | who has seats on both sides of a pool | op 22 waits for op 23 where the pool would take a place over | 10 slots after the last pair that was closed (the open contracts fell by a hundredth), counted from the first op 23 that was sent there; 60 in all, and a pool that is well for a moment does not start again from 0 |
+| `Prices.stuck` | who can make a token fall by 99 % | a mark of so few atoms that no step is possible: no crank is sent there, health says it (code 1) | looked at anew in every round |
+| `Winners.pools` | the pools' records | which market a marked seat belongs to: its losers are settled first | made anew in every round |
+| `LaunchKeeper.known` | our nodes | an older answer about a price account, a pool, a seat or a config never takes the place of a newer one | portfolios and markets have the same rule of their own; gone after 10 minutes without a read |
+| `Chain.slotMs`, `Chain.odd`, `Chain.low`, `Chain.resets`, `LaunchKeeper.resets` | a broken node; another cluster behind the same gateway | an answer from a slot that can not be there yet is not used; when three in a row over 2 s say so it is believed (not in a row, when they are no more than 300 slots ahead: then the others may come from a node that is late); when all answers of 10 s are far below the newest slot, that one was wrong and everything is read anew | our own clock never goes back (`steady`) |
+| `Chain.patient`, `Chain.doubt` | how late the node shows what landed | for each market after how many slots a transaction counts as lost (8, at most 40), and which of those are asked for once more: when all that raised a fee landed after all, it is the first one again | 8 again after 10 minutes |
+| `Fees.last` | our own price updates | the fee rises when two in a row were lost, or three of the last ten | closings: with every loss |
+| `Chain.askedMs`, `Chain.once` | the node | an open question for a blockhash is waited for 1.5 s, then the old one serves; when there is none any more a new question goes out, up to three times | 45 s at most |
+| `Payouts.ended` | a market that has ended | it stays served until its fees are paid out | 10 minutes at most |
 | `LaunchKeeper.closedDex` | nobody: it is fixed when the dex is made | a warning in the log and health when the dex is open | |
 | `LaunchKeeper.lamports` | everybody who causes work | below `LEAN_PAYER_CRIT_SOL` only prices of markets with positions, and closings | |
 | `LaunchKeeper.unix`, `LaunchKeeper.clockMs` | the chain | the time of the last block, for the age of prices | |
 | `LaunchKeeper.refreshMs` | our own sends | a loser is refreshed once a minute | |
+| `LaunchKeeper.flights` | the node | sends whose answer takes longer than a second go on beside the next rounds | each has its own time limit, 3 or 8 s |
 | `LaunchKeeper.busy`, `LaunchKeeper.wake` | the node; whoever posts a price | one scan of each kind at a time; the next round at once | |
 
-Only for the log and health: `LaunchKeeper.drains`, `Drains.had` (the most of each buffer in each minute of the last hour), `Drains.bare`, `Drains.falling`, `Drains.unlocked`, `Winners.stats`, `Winners.over`, `LaunchKeeper.stats`, `LaunchKeeper.waits`, `LaunchKeeper.said`, `LaunchKeeper.alarms`. Its parts: `LaunchKeeper.chain`, `LaunchKeeper.registry`, `LaunchKeeper.book`, `LaunchKeeper.cranks`, `LaunchKeeper.closer`, `LaunchKeeper.work`, `LaunchKeeper.prices`, `LaunchKeeper.controllers`, `LaunchKeeper.payouts`, `LaunchKeeper.winners`, `LaunchKeeper.budgets`, `LaunchKeeper.watch`, `LaunchKeeper.now`.
+Only for the log and health: `LaunchKeeper.drains`, `Drains.had` (the most of each buffer in each minute of the last hour), `Drains.bare`, `Drains.falling`, `Drains.unlocked`, `Winners.stats`, `Winners.over`, `LaunchKeeper.stats`, `LaunchKeeper.waits`, `LaunchKeeper.undone`, `Undone.since`, `Undone.last` (what is due, and since when; the last read), `LaunchKeeper.dumb` (markets that get no price now: nothing is due there), `Chain.failed` (what the node said since it last took a transaction), `LaunchKeeper.said`, `LaunchKeeper.alarms`. Its parts: `LaunchKeeper.chain`, `LaunchKeeper.registry`, `LaunchKeeper.book`, `LaunchKeeper.cranks`, `LaunchKeeper.closer`, `LaunchKeeper.work`, `LaunchKeeper.prices`, `LaunchKeeper.controllers`, `LaunchKeeper.payouts`, `LaunchKeeper.winners`, `LaunchKeeper.budgets`, `LaunchKeeper.watch`, `LaunchKeeper.now`.
 
 ## Only for the log and the health file
 

@@ -1,6 +1,6 @@
 /** The crowds of the acceptance table: launch size, 50 markets, 200 markets. Everything falls together, somebody else cranks every slot, and positions are as close to the edge as an opening allows. */
 import type { Spec } from "./spec.js";
-export type Size = "launch" | "50" | "200"; export const SIZES: Size[] = ["launch", "50", "200"], RATES = [2, 25, 200];
+export type Size = "launch" | "20" | "50" | "60" | "200"; export const SIZES: Size[] = ["launch", "50", "200"], RATES = [2, 25, 200];
 const node = (rate: number) => ({ rate, latency: rate <= 2 ? 250 : 100, lag: 2, drop: 0.02, fail: 0.01, late: 0.01 });
 /** positions between users: ours alone at launch, then more and more markets of users beside them, and accounts with several markets */
 export function takeovers(size: Size, rate: number, o: { bounce?: boolean } = {}): Spec {

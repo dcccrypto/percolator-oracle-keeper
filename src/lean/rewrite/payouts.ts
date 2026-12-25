@@ -21,10 +21,15 @@ const ENDED_MS = 30_000, /** markets whose token accounts are read in one round 
 /** what is fixed for a market. `to`: the protocol, the creator, the buffer, each as [token account, its owner] */
 interface Way { split: PublicKey; mint: PublicKey; to: [PublicKey, PublicKey][] }
 
+/** ... for ten minutes: a market that can not be paid out is not kept for ever */
+const within10 = (m: Map<string, number>, k: string, now: number): boolean => { const since = m.get(k); if (since === undefined) m.set(k, now); return now - (since ?? now) < 2 * PAY_MS; };
+
 export class Payouts {
   readonly stats = { paid: 0, stuck: 0 };
   /** when the next payout of a market may be made */ private readonly nextMs = new Map<string, number>(); private readonly ways = new Map<string, Way>(); private readonly stuck = new Set<string>(); private list: Served[] = [];
   constructor(private readonly o: { pins: Pins; registry: Registry; batch: Batcher; budgets: MarketBudgets; payer: PublicKey; now: () => number; log: (l: string) => void }) {}
+  /** fees of a market that has ended wait to be paid, and nothing stands in the way */
+  owes(k: string, m: Market): boolean { return this.o.pins.launcher !== null && m.rewardAccrued >= PAY_MIN && !this.stuck.has(k) && !!this.o.registry.served.get(k)?.record && within10(this.ended, k, this.o.now()); } private readonly ended = new Map<string, number>();
   get due(): boolean { return this.list.length > 0; }
 
   private way(s: Served): Way | null {
