@@ -6,13 +6,13 @@
 import { FEED_SIZE as V1_SIZE, parseFeed as parseV1 } from "./client.ts";
 import { FEED_SIZE as V2_SIZE, parseFeed as parseV2 } from "../rewrite/vendor/companions/pushfeed.js";
 
-const FEED = 0x44454546, PFR2 = 0x32524650;
+const FEED = 0x44454546, PFR2 = 0x32524650, /** the second mark of a v2 feed, at byte 32 */ PFR2_SECOND = 0x41444650;
 export type AnyFeed = ReturnType<typeof parseV1> & { /** v2 only */ limited?: { price: bigint; slot: bigint; capUsd: bigint } };
 /** null = no feed account of either layout */
 export function parseAnyFeed(data: Uint8Array): AnyFeed | null {
   const b = Buffer.from(data);
   if (b.length === V1_SIZE) return b.readUInt32LE(0) === PFR2 ? null : parseV1(b);
-  if (b.length !== V2_SIZE || b.readUInt32LE(0) !== PFR2) return null;
+  if (b.length !== V2_SIZE || b.readUInt32LE(0) !== PFR2 || b.readUInt32LE(32) !== PFR2_SECOND) return null;
   const f = parseV2(b);
   return { ...f, limited: { price: f.limPrice, slot: f.limSlot, capUsd: f.capUsd } };
 }
