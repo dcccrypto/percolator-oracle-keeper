@@ -66,6 +66,7 @@ const BEHIND_SLOTS = 3;
 const PFLS = 250;
 /**
  * In one round, for our own markets and for those of users: so many takeovers, closings and saves each. Whoever is refused does not use up a place: the next one is asked besides, up to ASKED traders in all.
+ * These are transactions: behind the first ones several traders share one (PACK), and when the node refuses requests the places follow what it answers (`places`).
  * After a slow round there are only SLOW places: with a node that answers twice a second a full round takes half a minute, and somebody larger who is in trouble since the read would have to wait for its end
  */
 const PLACES = 6, ASKED = 12, SLOW = 2, /** transactions for gains on ours in one round, all traders together */ SAVES = 12, SLOW_SAVES = 4, /** traders in those for users */ USER_SAVED = 24, WAVES = 5, /** takeovers planned, and gains worked out, at most in one go */ TRIES = 60, RESCUES = 24, /** a simulation is not waited for longer: without an answer the program judges */ ASK_MS = 1_500;
@@ -109,8 +110,8 @@ export class Liquidator {
   /** something is urgent: the next round comes at once. On our own markets, and on those of users */
   hot = false; hotUser = false;
   /** how many had to be taken over or closed in the last round */ private waiting = 0;
-  /** requests that a round needs now: the read, the fates, the prices and one more now and then (a blockhash, a list), and two for every seven who wait, up to three times */
-  get needs(): number { return 4 + 2 * Math.min(3, Math.ceil(this.waiting / PACK)); }
+  /** requests that a round needs now: the read and the prices; when somebody is in trouble also the fates and one more now and then (a blockhash, a list), and two for every seven who wait, up to three times */
+  get needs(): number { return this.waiting ? 4 + 2 * Math.min(3, Math.ceil(this.waiting / PACK)) : 2; }
   /** portfolio -> since when it is in trouble, and why nothing was done yet */
   readonly risk = new Map<string, { sinceMs: number; why: string; text: string; own: boolean }>();
   readonly alarms = new Map<string, string>(); /** the same about markets of users */ readonly userAlarms = new Map<string, string>();

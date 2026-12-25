@@ -43,7 +43,7 @@ export class Keeper {
   readonly markets = new Map<string, Mkt>();
   served = new Map<string, Served>(); cut = 0;
   readonly stats = { rounds: 0, failed: 0, /** requests for users' markets that failed */ parts: 0, lastOkMs: 0, startMs: 0, lastError: "", roundMs: 0 };
-  readonly watch: Watch | null; /** cranks sent because the price itself told us */ told = 0; private wake: (() => void) | null = null;
+  readonly watch: Watch | null; /** cranks sent because the price itself told us */ told = 0; /** ends the pause between two rounds */ wake: (() => void) | null = null;
   lamports: number | null = null; /** this round came early only for markets of users: its read is theirs */ private heated = false;
   private readonly takers: PublicKey[];
   /** positions that we cleared, closed or took over so far */ private moved = 0; /** the price account of a new market is not known yet: the next read has it */ private unseen = false; /** answers for users' markets that came after their round */ private late = new Map<string, Acct | null>();
@@ -93,7 +93,7 @@ export class Keeper {
     const [hot, open, idle] = this.o.pace ?? PACE, positions = [...this.served.keys()].some((k) => (this.markets.get(k)?.activeLegs ?? 0n) > 0n), // markets of users make the rounds faster only while there is budget to spare
       ours = this.liquidator.hot || this.prices.behind, base = ours || (this.chain.bucket.fill >= USER_FILL && (this.liquidator.hotUser || this.prices.behindUser || this.stats.lastError === "" && (this.registry.grew || this.unseen || this.fresh()))) ? hot : positions ? open : idle, fill = this.chain.own.fill; this.heated = !ours && base === hot;
     // over the budget everything gets slower, never silent: down to a third of the pace
-    const rate = this.chain.rate; if (rate !== null) return Math.max(0, Math.max(base, Math.min(CROWDED_MS, (this.liquidator.needs / rate) * 1_000)) - this.stats.roundMs); // a crowded node: a round begins when there is enough for all of it, and not one that asks half of its questions in vain
+    const rate = this.chain.rate; if (rate !== null) return Math.max(0, Math.max(base, Math.min(CROWDED_MS, (Math.max(this.liquidator.needs, this.chain.perRound) / rate) * 1_000)) - this.stats.roundMs); // a crowded node: a round begins when there is enough for all of it, and not one that asks half of its questions in vain
     return Math.max(0, base * (fill >= 0.25 ? 1 : fill >= 0 ? 1.5 : 3) - this.stats.roundMs);
   }
   /** a launch of the last 2 minutes still waits for its accounts or its first price */

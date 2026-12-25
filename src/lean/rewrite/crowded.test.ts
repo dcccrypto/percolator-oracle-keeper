@@ -14,6 +14,10 @@ for (const perSec of [1, 2, 10]) test(`rounds that ask what is left: a node with
   const x = node(perSec); for (let i = 0; i < 40; i++) await x.ask(); let asked = 0, bad = 0; const t0 = x.b.now(); for (let i = 0; i < 200; i++) { const gap = Math.max(1_000, 5_000 / (x.chain.rate ?? 100)); x.b.ms += gap; x.chain.begin(); const n = Math.min(20, x.chain.left); for (let j = 0; j < n; j++) { asked++; if (!(await x.ask())) bad++; } }
   const had = ((x.b.now() - t0) / 1_000) * perSec; assert.ok(bad <= asked * 0.12, `${bad} of ${asked} refused`); assert.ok(asked - bad >= had * 0.6, `${asked - bad} of ${had} used`);
 });
+test("a node that refuses one in five for no reason of ours, and is asked little: the rate does not go below what it answers", async () => {
+  let n = 0; const b = bench(), chain = chainOf({ getLatestBlockhash: () => { if (++n % 5 === 0) throw new Error("429"); return { blockhash: "h", lastValidBlockHeight: 1 }; } }, b.now);
+  for (let i = 0; i < 300; i++) { b.ms += 1_000; await chain.call("getLatestBlockhash", (c) => c.getLatestBlockhash()).catch(() => 0); if (i > 40) assert.ok(chain.rate! >= 0.75, `${chain.rate} after ${i} s`); }
+});
 test("a minute without a refusal ends it; a round may always ask five things", async () => { const { b, chain, ask } = node(0.1); for (let i = 0; i < 30; i++) await ask(); chain.begin(); b.ms += 1_000; chain.begin(); assert.equal(chain.left, 5); assert.ok(chain.rate! >= 0.5); b.ms += 60_000; chain.begin(); assert.equal(chain.left, Infinity); });
 test("a blockhash is renewed every 20 s; when no new one is to be had it serves until it is 45 s old, one that the node does not know at once no longer", async () => {
   let down = false, n = 0; const b = bench(), chain = chainOf({ getLatestBlockhash: () => { if (down) throw new Error("429"); return { blockhash: `h${++n}`, lastValidBlockHeight: 1 }; } }, b.now), hash = () => chain.blockhash().then((x) => x.blockhash, () => "none");

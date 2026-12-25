@@ -31,3 +31,7 @@ test("sent and no effect: not sent again while it may land; after two misses alo
 });
 test("dry: simulated, said, never sent", async () => { const { b, sent, batch, item } = stand({ live: false }); await batch.send([item(1)], 1_000); assert.equal(sent.length, 0); assert.match(b.lines.join(), /DRY would T t1/); });
 test("a node that is asked too often is not asked once more in the same moment, also for a `must`: the next round does it", async () => { let n = 0; const { batch, item } = stand({ says: "429 Too Many Requests", down: () => { n++; return true; } }); await batch.send([item(1, { must: true })], 1_000); assert.equal(n, 1); assert.equal(batch.ready("k1", 1_000), true); });
+test("while an item is on its way to the node nobody else may send it: a new price and the round come at the same moment", async () => {
+  const { sent, batch, item } = stand(), first = batch.send([item(1)], 1_000); assert.equal(batch.ready("k1", 1_000), false); assert.equal(batch.ready("k2", 1_000), true); await first; assert.equal(sent.length, 1); assert.equal(batch.ready("k1", 1_000 + MISS_SLOTS), true);
+  const bad = stand({ down: () => true }), second = bad.batch.send([bad.item(1)], 1_000); assert.equal(bad.batch.ready("k1", 1_000), false); await second; assert.equal(bad.batch.ready("k1", 1_000), true, "an outage does not keep it");
+});

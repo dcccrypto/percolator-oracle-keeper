@@ -18,7 +18,8 @@ const STARVED_MS = 600_000;
 const AGAIN_MS = 1_500, /** and this long after a refusal: a crowded gateway refuses the next one of the same moment too */ REFUSED_MS = 250;
 /** for one of our own urgent transactions: what it may use (a takeover with 8 markets needs 64,000), and the fee for each million of that in millionths of a lamport. One that asks for 1,400,000 and pays nothing is the first to
  *  be left out of a full block */
-/** What a crowded node answers is measured, not configured: when it refuses the first request, the rate is what it answered in the last FROM_MS; each further refusal takes a fifth of it (once in CUT_MS), each second without one adds 1 %.
+/** What a crowded node answers is measured, not configured: when it refuses the first request, the rate is what it answered in the last FROM_MS; each further refusal takes a fifth of it (once in CUT_MS), but
+ *  never less than what it answered since the first refusal (what it had in store is used up then): one refusal in five of a node that is hardly asked is no limit. Each second without one adds 1 %.
  *  After CALM_MS without a refusal there is no limit but the budget */
 const FROM_MS = 20_000, CUT_MS = 2_000, GROW = 1.01, CALM_MS = 60_000, LEAST = 0.5, /** most requests planned for one round then */ ROUND_MOST = 20;
 const crowded = (why: string) => /\b429\b|too many requests|rate limit/i.test(why);
@@ -57,21 +58,22 @@ export class Chain {
   room(need: Need, id: string = need, of: Bucket = this.own): boolean { const t = this.o.now(), last = this.had.get(id); if (last === undefined) this.had.set(id, t); if (of.fill < RESERVE[need] && t - (last ?? t) < STARVED_MS) return false; this.had.set(id, t); return true; }
   /** requests in the last minute */
   get perMinute(): number { const t = this.o.now() - 60_000; while (this.recent.length && this.recent[0] < t) this.recent.shift(); return this.recent.length; }
-  private readonly answers: number[] = []; private limit: { rate: number; atMs: number; cutMs: number; refusedMs: number } | null = null; private roundMs = -Infinity; private left_ = Infinity;
+  private readonly answers: number[] = []; private limit: { rate: number; sinceMs: number; atMs: number; cutMs: number; refusedMs: number } | null = null; private roundMs = -Infinity; private left_ = Infinity; private count = 0;
+  /** answers that a round needs, by what the last rounds asked: one refusal in five is no reason to ask less */ get perRound(): number { return this.asked * 0.8; } private asked = 0;
   private said429(): void {
-    const t = this.o.now(); this.bucket.empty(); this.own.empty(); const now = this.rate, l = this.limit; if (!l || now === null) { this.limit = { rate: Math.max(LEAST, (this.answers.length * 1_000) / FROM_MS), atMs: t, cutMs: t, refusedMs: t }; return; }
-    l.rate = now; l.atMs = t; l.refusedMs = t; if (t - l.cutMs >= CUT_MS) { l.rate = Math.max(LEAST, l.rate * 0.8); l.cutMs = t; }
+    const t = this.o.now(); this.bucket.empty(); this.own.empty(); while (this.answers[0] < t - FROM_MS) this.answers.shift(); const now = this.rate, l = this.limit, per = (n: number) => Math.max(LEAST, (n * 1_000) / FROM_MS); if (!l || now === null) { this.limit = { rate: per(this.answers.length), sinceMs: t, atMs: t, cutMs: t, refusedMs: t }; return; }
+    l.rate = now; l.atMs = t; l.refusedMs = t; if (t - l.cutMs >= CUT_MS) { l.rate = Math.max(per(this.answers.filter((x) => x > l.sinceMs).length), l.rate * 0.8); l.cutMs = t; }
   }
   /** requests a second that the node answers now; null = it refuses none */
   get rate(): number | null { const l = this.limit, t = this.o.now(); if (!l) return null; if (t - l.refusedMs >= CALM_MS) { this.limit = null; return null; } return l.rate * GROW ** ((t - Math.max(l.atMs, l.cutMs)) / 1_000); }
   /** a round begins: with a crowded node it may ask what the node has answered since the last one, and no less than what a round needs at all */
-  begin(): void { const t = this.o.now(), r = this.rate; this.left_ = r === null ? Infinity : Math.max(5, Math.min(ROUND_MOST, Math.floor((r * Math.min(10_000, t - this.roundMs)) / 1_000))); this.roundMs = t; }
+  begin(): void { const t = this.o.now(), r = this.rate; this.left_ = r === null ? Infinity : Math.max(5, Math.min(ROUND_MOST, Math.floor((r * Math.min(10_000, t - this.roundMs)) / 1_000))); this.roundMs = t; this.asked += (this.count - this.asked) * 0.3; this.count = 0; }
   /** requests left in this round */
   get left(): number { return this.left_; }
   /** how much longer than usual an answer may take now, 1 to 3: a crowded gateway answers after 10 s, and giving up at 8 every time means that nothing ever works; one quick answer brings it back */
   private slack = 1;
   async call<T>(method: string, f: (c: Connection) => Promise<T>, limit?: number): Promise<T> {
-    this.calls[method] = (this.calls[method] ?? 0) + 1; this.recent.push(this.o.now()); this.bucket.take(); this.own.take(); this.left_--; const base = this.o.timeoutMs ?? 8_000, ms = limit ?? base * this.slack, t = performance.now();
+    this.calls[method] = (this.calls[method] ?? 0) + 1; this.recent.push(this.o.now()); this.bucket.take(); this.own.take(); this.left_--; this.count++; const base = this.o.timeoutMs ?? 8_000, ms = limit ?? base * this.slack, t = performance.now();
     try { const x = await within(ms, Promise.resolve().then(() => f(this.o.conn))); if (limit === undefined && performance.now() - t < base / 2) this.slack = 1; this.answers.push(this.o.now()); while (this.answers[0] < this.o.now() - FROM_MS) this.answers.shift(); return x; }
     catch (e) { if (crowded(errText(e))) this.said429(); if (limit === undefined && performance.now() - t >= ms * 0.95) this.slack = Math.min(3, this.slack + 1); throw e; }
   }

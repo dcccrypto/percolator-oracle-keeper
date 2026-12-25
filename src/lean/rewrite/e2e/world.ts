@@ -13,6 +13,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import bs58 from "bs58";
 import { Keypair, PublicKey, SystemProgram, Transaction, type Connection, type TransactionInstruction, type VersionedTransaction } from "@solana/web3.js";
 import * as core from "../vendor/core2/index.js";
@@ -27,10 +28,16 @@ const REAL = process.env.LEAN_REAL_PROGRAMS === "1", here = path.join(import.met
 const files: Record<string, string> = { percolator: path.join(CORE, "percolator.so"), insurance_module: path.join(CORE, "insurance_module.so"), oracle_adapter: path.join(CORE, "oracle_adapter.so"), feed_relay: path.join(OURS, "feed_relay.so"), launcher: path.join(OURS, "launcher.so"), risk_controller: path.join(OURS, "risk_controller.so") };
 export const missing: string | false = !CORE || !OURS || !LITE ? "set LEAN_REAL_PROGRAMS=1 to run the end-to-end tests on the real programs" : Object.values(files).find((f) => !fs.existsSync(f)) ? `no ${Object.values(files).find((f) => !fs.existsSync(f))}` : false;
 if (REAL && missing) throw new Error(missing);
-const only = process.env.CASE?.split(",").filter(Boolean), [turn, turns] = (process.env.SHARD ?? "0/1").split("/").map(Number); let cases = 0;
+const only = process.env.CASE?.split(",").filter(Boolean), [turn, turns] = (process.env.SHARD ?? "0/1").split("/").map(Number); let cases = 0, said = false;
 if (!(turns >= 1 && turn >= 0 && turn < turns)) throw new Error(`SHARD=${process.env.SHARD}: i/n with i from 0 to n - 1`);
 /** a case on the real programs */
-export const test = (name: string, o: { skip?: boolean | string; timeout?: number }, f: (c: any) => Promise<void> | void) => { const mine = cases++ % turns === turn; return base(name, { ...o, skip: missing || o.skip || (only && !only.some((x) => name.startsWith(x)) ? "not asked" : mine ? false : "in another shard") }, f); };
+export const test = (name: string, o: { skip?: boolean | string; timeout?: number }, f: (c: any) => Promise<void> | void) => { const mine = cases++ % turns === turn; return base(name, { ...o, skip: missing || o.skip || (only && !only.some((x) => name.startsWith(x)) ? "not asked" : mine ? false : "in another shard") }, (c) => { if (!said) { said = true; c.diagnostic(facts()); } return f(c); }); };
+/** what a log has to say about itself: commit, time of a slot, program files. (Requests a minute: 60, the keeper's default, unless a case says otherwise) */
+export const facts = (): string => {
+  let commit = "unknown"; const git = (...a: string[]) => execFileSync("git", ["-C", import.meta.dirname, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  try { commit = git("rev-parse", "HEAD") + (git("status", "--porcelain", "--untracked-files=no") ? " with changes" : ""); } catch { /* a copy without git */ }
+  return JSON.stringify({ commit, slotMs: SLOT, requestsAMinute: 60, programs: Object.fromEntries(Object.entries(hashes()).map(([k, v]) => [k, v.slice(0, 16)])) });
+};
 export const hashes = (): Record<string, string> => Object.fromEntries(Object.entries(files).map(([k, f]) => [k, createHash("sha256").update(fs.readFileSync(f)).digest("hex")]));
 
 const TOKEN = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");

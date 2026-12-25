@@ -71,6 +71,7 @@ async function follow(c: any, told: boolean, push: boolean, positions: boolean):
     const was = w.M(l.market).markPrice, at = w.slot; w.post(f, p); await w.tell(f.key);
     while (w.M(l.market).markPrice === was && w.slot - at < 60) { w.pass(400); if (w.M(l.market).markPrice !== was) break; if (w.ms >= next) { next = w.ms + (await k.round()); await k.quiet(); } } slots.push(w.slot - at);
   }
+  let woke = 0; k.wake = () => { woke++; }; const p = (w.M(l.market).markPrice * 1_006n) / 1_000n; if (push) w.post(f, p); w.pass(12_000); w.post(f, p); await w.tell(f.key); await new Promise((r) => setTimeout(r, 800)); k.wake = null; assert.equal(woke > 0, told && positions, "the round that looks at its traders comes at once");
   c.diagnostic(JSON.stringify({ told, push, positions, slots, cranksAtOnce: k.told, failed: w.landed.filter((x) => !x.ok).length, perMinute: k.chain.perMinute })); assert.equal(w.landed.filter((x) => !x.ok).length, 0); assert.equal(w.conserved(), 0n); return slots;
 }
 for (const push of [true, false]) for (const positions of [true, false]) test(`TOLD_${push ? "PUSH" : "PYTH"}_${positions ? "OPEN" : "EMPTY"} a new price is told and moves the mark in the next block`, { skip }, async (c) => {
@@ -78,7 +79,7 @@ for (const push of [true, false]) for (const positions of [true, false]) test(`T
 });
 test("TOLD_LATE a feed that is made after the start is told too; a halted market, an unknown feed and a price that hardly moved send nothing", { skip }, async () => {
   const w = new PushWorld(), k = w.keeper({ told: true }), first = w.pushFeed("ONE", U), l = w.launchUser(first); await w.run(k, 40_000, () => w.M(l.market).markPrice > 0n); await w.run(k, 20_000); const twice = (f: PushFeed, p: bigint) => { w.post(f, p); w.pass(12_000); w.post(f, p); }, n = () => k.told, other = w.pushFeed("TWO", U); w.post(other, 2n * U); await w.tell(other.key); assert.equal(n(), 0, "no market has it");
-  first.live = other.live = false; w.pass(12_000); w.post(first, U + 500n); await w.tell(first.key); assert.equal(n(), 0, "5 bps"); w.pass(12_000); twice(first, U + 9_000n); await w.tell(first.key); assert.equal(n(), 1); await w.tell(first.key); assert.equal(n(), 1, "one crank on its way is enough");
+  first.live = other.live = false; w.pass(12_000); w.post(first, U + 500n); await w.tell(first.key); assert.equal(n(), 0, "5 bps"); w.pass(12_000); twice(first, U + 9_000n); k.prices.alarms.set("another", "silent"); await w.tell(first.key); assert.equal(n(), 1); assert.equal(k.prices.alarms.get("another"), "silent", "what is known of the other markets stays"); await w.tell(first.key); assert.equal(n(), 1, "one crank on its way is enough");
   const m = w.launchUser(other); await w.run(k, 40_000, () => w.M(m.market).markPrice > 0n); w.pass(12_000); twice(other, 2n * U + 20_000n); await w.tell(other.key); assert.equal(n(), 2); await w.run(k, 20_000);
   k.served.get(l.market.toBase58())!.halted = true; twice(first, U + 30_000n); await w.tell(first.key); assert.equal(n(), 2, "halted"); assert.equal([...w.listens.values()].filter((x) => x.program).length, 1, "one subscription for all");
 });

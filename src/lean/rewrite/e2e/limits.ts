@@ -3,7 +3,7 @@
  *   LEAN_REAL_PROGRAMS=1 node --import tsx/esm src/lean/rewrite/e2e/limits.ts ours|users
  * The worst case of each number: all are in trouble in the same second, and the node refuses every request above the budget.
  */
-import { FR, U, World, type Launched, type Trader } from "./world.js";
+import { FR, U, World, facts, type Launched, type Trader } from "./world.js";
 import { PushWorld, type PushFeed } from "./pushworld.js";
 
 const [what = "ours"] = process.argv.slice(2), money = (w: World, t: Trader) => { const p = w.P(t); return Number(p.capital + p.totalLockedMm) / 1e6; }, N = [10, 20, 40, 80, 160, 320];
@@ -25,5 +25,6 @@ export async function users(m: number, usd: bigint, perMin: number) {
   const no = gate(w, perMin), had = l.reduce((s, x) => s + w.M(x.market).buffer, 0n), t0 = w.ms, c0 = w.calls.length; const post = () => { for (const f of feeds as PushFeed[]) { w.post(f, (U * 70n) / 100n); void w.tell(f.key); } w.later.push({ ms: w.ms + 10_000, f: post }); }; post();
   await w.run(k, 900_000, () => l.every((x) => w.M(x.market).markPrice <= (U * 71n) / 100n || w.M(x.market).status !== 0)); const ms = w.ms - t0, spent = w.calls.length - c0; await w.run(k, 60_000); return { markets: m, ...result(w, l, all, had, spent, ms, no()) };
 }
-if (!process.argv[1]?.endsWith("limits.ts")) { /* a test uses them */ } else if (what === "ours") for (const perMin of [60, 600]) for (const every of [0, 3, 1]) for (const usd of [36_000n, 9_000n]) for (const n of N) { const r = await ours(n, usd, perMin, every); console.log(JSON.stringify({ perMin, slotsPerStep: every || "keeper", usd: Number(usd), ...r })); if (r.closed || !r.active) break; }
+const main = process.argv[1]?.endsWith("limits.ts") === true; if (main) console.log(facts());
+if (!main) { /* a test uses them */ } else if (what === "ours") for (const perMin of [60, 600]) for (const every of [0, 3, 1]) for (const usd of [36_000n, 9_000n]) for (const n of N) { const r = await ours(n, usd, perMin, every); console.log(JSON.stringify({ perMin, slotsPerStep: every || "keeper", usd: Number(usd), ...r })); if (r.closed || !r.active) break; }
 else for (const perMin of [60, 600]) for (const usd of [1_000n, 200n]) for (const m of [1, 3, 10]) console.log(JSON.stringify({ perMin, usd: Number(usd), ...(await users(m, usd, perMin)) }));
