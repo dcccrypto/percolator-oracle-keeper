@@ -32,7 +32,7 @@ interface Result { takeovers: number; left: number; liquidations: number; buffer
 /** `n` traders of a stranger's market, all just below their margin when the guardian pauses it: they are in trouble for good, and nobody can help them */
 async function stuck(s: Stage, n: number, pause = true): Promise<Launched> {
   const { w, k } = s, x = w.launch(s.f[1], { terms: tight }); await w.run(k, 20_000); let maker!: Trader; for (let i = 0; i < n; i++) { if (i % 100 === 0) maker = w.trader(2_000n * U); w.trade(x.market, w.trader(5_010_000n), maker, U / 10n); }
-  w.post(s.f[1], 97_500_000n); for (let i = 0; i < 60 && w.M(x.market).markPrice > 98_500_000n; i++) { w.pass(800); w.must([crankIx(w, x)]); } if (pause) halt(w, x); await w.run(k, 60_000); assert.ok(k.liquidator.risk.size >= (n * 9) / 10, `the case: ${k.liquidator.risk.size} in trouble`); return x;
+  w.post(s.f[1], 97_500_000n); for (let i = 0; i < 60 && w.M(x.market).markPrice > 98_500_000n; i++) { w.pass(800); w.must([crankIx(w, x)]); } if (pause) halt(w, x); w.fault = (m, a) => (m === "sendTransaction" && w.takes(m, [a[0]]).length ? "taken" : undefined); await w.run(k, 60_000); w.fault = () => undefined; /* (nobody is taken over before the keeper has seen the pause) */ assert.ok(k.liquidator.risk.size >= (n * 9) / 10, `the case: ${k.liquidator.risk.size} in trouble`); return x;
 }
 /** the trader who is measured */
 async function fall(s: Stage, c: any, pct = 86n, ms = 1_500_000): Promise<Result> {

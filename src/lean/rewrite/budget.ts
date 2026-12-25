@@ -12,6 +12,7 @@ export class Bucket {
   take(n = 1): void { this.tokens = Math.max(-this.size, this.level - n); }
   /** the node says that there is nothing */
   empty(): void { this.tokens = Math.min(this.level, 0); }
+  zero(): void { this.tokens = 0; this.atMs = this.now(); }
   try(n = 1): boolean { if (this.level < n) return false; this.tokens -= n; return true; }
 }
 

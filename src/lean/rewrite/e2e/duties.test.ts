@@ -18,10 +18,10 @@ async function stage(n = 3, taker = 100_000n, env: Record<string, string> = {}) 
 test("a fall over several markets: the trader below his maintenance margin is taken over at the mark, the one who can pay is not touched", {}, async () => {
   const { w, l, maker, taker, k } = await stage(), weak = w.trader(1_000n * U), strong = w.trader(20_000n * U);
   for (const t of [weak, strong]) for (const [i, x] of l.entries()) w.trade(x.market, t, maker, (3_000n * U) / BigInt(i + 1) / 100n); // $3,000 on each of three markets
-  await w.run(k, 10_000); const before = moved(w, strong); let since = 0, longest = 0, count = 0;
+  await w.run(k, 10_000); const before = moved(w, strong); let since = w.slot, longest = 0, count = 0;
   for (const x of l) w.post(x.feed, (x.feed.price * 93n) / 100n); // 7 % down
-  await w.run(k, 400_000, () => { const v = verdict(w, weak, l); const n = ops(w, "percolator:15").length; since = v.state !== "ok" && n === count ? since + 1 : 0; count = n; longest = Math.max(longest, since); assert.ok(w.P(strong).legs.length === 3 && moved(w, strong) === before, "the strong trader was touched"); return ops(w, "percolator:15").length > 0 && v.state === "ok" && l.every((y) => w.M(y.market).markPrice === y.feed.price); });
-  const took = ops(w, "percolator:15"); assert.ok(took.length >= 1, w.lines.slice(-20).join("\n")); assert.equal(ops(w, "percolator:12").length, 0, "nobody was broke"); assert.ok(longest <= 2, `he was below his margin for ${longest} rounds without a takeover`); // the program gives only as much as is needed at each price, so a long fall takes several
+  await w.run(k, 400_000, () => { const v = verdict(w, weak, l); const n = ops(w, "percolator:15").length; if (v.state === "ok" || n !== count) since = w.slot; count = n; longest = Math.max(longest, w.slot - since); assert.ok(w.P(strong).legs.length === 3 && moved(w, strong) === before, "the strong trader was touched"); return ops(w, "percolator:15").length > 0 && v.state === "ok" && l.every((y) => w.M(y.market).markPrice === y.feed.price); });
+  const took = ops(w, "percolator:15"); assert.ok(took.length >= 1, w.lines.slice(-20).join("\n")); assert.equal(ops(w, "percolator:12").length, 0, "nobody was broke"); assert.ok(longest <= 45, `he was below his margin for ${longest} slots without a takeover`); // the program gives only as much as is needed at each price, so a long fall takes several
   assert.ok(w.P(taker).legs.length >= 1); assert.equal(verdict(w, weak, l).state, "ok"); assert.equal(verdict(w, strong, l).state, "ok"); assert.equal(w.conserved(), 0n);
   assert.equal(w.landed.filter((x) => !x.ok).length, 0, JSON.stringify(w.landed.filter((x) => !x.ok))); assert.equal(k.stats.failed, 0);
 });

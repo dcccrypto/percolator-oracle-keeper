@@ -14,7 +14,7 @@ import { isOpen, mkt, readPortfolio, type Pfl } from "./core.js";
 import type { Acct } from "./chain.js";
 
 export interface Row { p: Pfl; slot: number; readMs: number; /** the last scan did not show it, though it has a place in a market */ lost?: boolean; /** (launch.ts) a bank that is not older than this does not know the account: it was closed */ none?: boolean; /** (launch.ts) and a second answer said so too */ sure?: boolean }
-const SCAN_MS = 60_000, SCAN_SOON_MS = 8_000, /** when only positions on markets of users changed: anybody can change those all day long */ SCAN_USER_MS = 20_000, FAIL_MS = 5_000, /** longest pause between lists that are asked for because somebody is missing */ GAP_MAX_MS = 60_000;
+const SCAN_MS = 60_000, SCAN_SOON_MS = 8_000, /** when only positions on markets of users changed: anybody can change those all day long */ SCAN_USER_MS = 20_000, FAIL_MS = 5_000, /** longest pause between lists that are asked for because somebody is missing */ GAP_MAX_MS = 60_000, /** the same on markets of ours: from the margin to broke it takes 40 to 67 s */ GAP_OWN_MS = 10_000;
 /** A portfolio is near trouble a little (percent) above the line where the first market acts: a quarter of the way from its maintenance to its initial margin (seats on markets of users, op 22). With an initial margin twice the other one that is 130 % of it */
 const NEAR_PCT = 104n, /** contracts x price x bps */ SCALE = 10_000_000_000n;
 
@@ -40,6 +40,9 @@ export class Book {
   /** is the scan that is due now only made because of what happened on markets of users? Then it is not paid from the requests of ours */
   get forUsers(): boolean { return (this.changedUser || this.gap?.own === false) && !this.changed && !this.soon && !(this.gap?.own && this.missing) && this.o.now() - this.lastMs < SCAN_MS; }
   scanDue(): boolean { const t = this.o.now(); return t - this.failMs >= FAIL_MS && (t - this.lastMs >= SCAN_MS || ((this.changed || this.soon) && t - this.ownMs >= SCAN_SOON_MS) || (this.changedUser && t - this.lastMs >= SCAN_USER_MS) || this.missing); }
+  /** does it have everybody with a position in this market, as far as anybody can tell? Not before the first list, nor while the market counts more units than we know */
+  knows(market: string): boolean { return this.lists > 0 && !this.gap?.names.includes(market); }
+  private lists = 0;
   /** somebody is missing in the last list, and it is time for another one */
   private get missing(): boolean { return this.gap !== null && this.o.now() >= this.gap.ms; }
   /** markets with positions of somebody whom the last lists (three at least) did not name */
@@ -49,7 +52,7 @@ export class Book {
     const has = new Map<string, [bigint, bigint]>(); for (const { p, none } of this.rows.values()) if (!none) for (const l of p.legs) if (isOpen(l)) { const k = mkt(l), x = has.get(k) ?? [0n, 0n]; x[l.side === 1 ? 0 : 1] += l.rawBasis; has.set(k, x); }
     const names = [...this.seen.own.keys()].filter((k) => { const m = this.seen.markets.get(k), [long, short] = has.get(k) ?? [0n, 0n]; return m && (m.rawBasisLong > long || m.rawBasisShort > short); }), own = names.some((k) => this.seen.own.get(k)), n = (this.gap?.n ?? 0) + 1;
     // (a trade between the two reads looks the same: then the next list is complete. When a users' market changed since the list was asked for, that alone brings the next one, after 20 s. Asked for less and less often, so that nobody can make the keeper list all the time)
-    this.gap = names.length ? { names, own, n, ms: this.o.now() + Math.min(GAP_MAX_MS, (own || !this.changedUser ? SCAN_SOON_MS : SCAN_USER_MS) * 2 ** (n - 1)) } : null;
+    this.gap = names.length ? { names, own, n, ms: this.o.now() + Math.min(own ? GAP_OWN_MS : GAP_MAX_MS, (own || !this.changedUser ? SCAN_SOON_MS : SCAN_USER_MS) * 2 ** (n - 1)) } : null;
   }
   /** ms since the last scan */ get ageMs(): number { return this.o.now() - this.lastMs; }
   /** a position was opened that nobody watches yet: this scan is made whatever the request budget says (a trader we do not know is a trader nobody protects) */
@@ -59,7 +62,7 @@ export class Book {
     const t = this.o.now(); if (!rows) { this.failMs = t; this.badSinceMs ??= t; this.changed = true; return; }
     this.badSinceMs = null; const found = new Set(rows.map((r) => r.key)); for (const r of rows) this.put(r.key, r.a);
     for (const [k, r] of this.rows) if (!found.has(k) && r.slot < bank) { if (r.p.legs.length) r.lost = true; else this.rows.delete(k); } // closed. One with a place in a market is only forgotten when its own read says so too: a list that comes back short must not take anybody's protection away
-    this.count();
+    this.lists++; this.count();
   }
 
   /** those with a place on one of these markets, open or with an unpaid gain */

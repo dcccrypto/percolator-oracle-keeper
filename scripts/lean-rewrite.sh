@@ -11,7 +11,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 2
 case "${LEAN_CLUSTER:-devnet}" in devnet|local) export LEAN_CLUSTER=${LEAN_CLUSTER:-devnet} ;; *) echo "lean-rewrite: LEAN_CLUSTER must be devnet or local"; exit 2 ;; esac
 grep -q '"coreRules": *"rewrite-v1"' "$LEAN_STACK_MANIFEST" || { echo "lean-rewrite: $LEAN_STACK_MANIFEST has no coreRules \"rewrite-v1\""; exit 2; }
 R=$SVC_DIR/run; L=$SVC_DIR/logs; LOG=$L/keeper.log; HEALTH=$R/health-keeper.json; mkdir -p "$R" "$L"
-export LEAN_RPC_FALLBACKS=${LEAN_RPC_FALLBACKS:-off} LEAN_HEALTH_FILE=$HEALTH LEAN_INFLIGHT_FILE=$R/takeovers.json LEAN_KEEPER_NAME=lean-keeper-rewrite
+export LEAN_RPC_FALLBACKS=${LEAN_RPC_FALLBACKS:-off} LEAN_HEALTH_FILE=$HEALTH LEAN_KEEPER_NAME=lean-keeper-rewrite
 if [ -n "${LIQ_PORTFOLIO_FILE:-}" ]; then
   [ -f "$LIQ_PORTFOLIO_FILE" ] || { echo "lean-rewrite: no file $LIQ_PORTFOLIO_FILE"; exit 2; }
   class() { sed 's/#.*//' "$LIQ_PORTFOLIO_FILE" | tr -d '\r' | awk -v want="$1" 'NF == 0 { next } { c = NF == 1 ? "official" : $2 } NF > 2 || (c != "official" && c != "user") { print "line " NR ": want \"<address>\" or \"<address> user\"" > "/dev/stderr"; bad = 1; exit }
@@ -37,7 +37,7 @@ CHILD=""; STARTED=0
 rotate() { [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 20000000 ] || return 0; [ -f "$LOG.1" ] && mv -f "$LOG.1" "$LOG.2"; cp "$LOG" "$LOG.1" && : > "$LOG"; }
 start() { rotate; STARTED=$(date +%s); node --import tsx/esm src/lean-keeper.ts $MODE >> "$LOG" 2>&1 & CHILD=$!; say "keeper started, pid $CHILD ($MODE)"; }
 alive() { [ -n "$CHILD" ] && kill -0 "$CHILD" 2>/dev/null; }
-# SIGTERM lets the round end (what was signed is in the journal already); after 25 s it is killed
+# SIGTERM lets the round end (what was signed needs no record: the program refuses what is not needed any more); after 25 s it is killed
 stop() { alive || return 0; kill "$CHILD" 2>/dev/null; for _ in $(seq 1 25); do alive || return 0; sleep 1; done; kill -9 "$CHILD" 2>/dev/null; }
 trap 'say "signal: stopping"; stop; [ "$(cat "$R/lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$R/lock"; exit 0' INT TERM
 start

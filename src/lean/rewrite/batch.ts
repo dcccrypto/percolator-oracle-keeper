@@ -3,14 +3,14 @@
  *
  * A transaction fails as a whole, and anybody can make a market whose instruction always fails. So: the node's own simulation (Chain.fire) names the instruction that failed; its item leaves
  * the batch, waits (5 s, doubling up to 10 minutes; work on a portfolio is kept apart by kind and class, see liquidator.ts) and from then on goes ALONE until it has worked once; the rest is sent again at once. Whether a sent one had its effect is seen in the
- * next reads (`landed`), never asked for: an item that was sent MISSES times without any effect goes alone too, and is then simulated first.
+ * next reads (`landed`), never asked for: an item that was sent MISSES times without any effect goes alone too, and is then simulated first. It waits as after a failure, except a price of ours.
  */
 import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { TX_MAX, txSize } from "./core.js";
 import type { Bucket } from "./budget.js";
 import { TIP_BYTES, type Chain, type Fired } from "./chain.js";
 
-export interface Item { /** the market whose account it writes: what it offers as priority fee (fees.ts) */ market?: string; /** what it is about: pauses and what is on its way are kept for each of these */ key: string; /** the portfolio, when it is about one */ who?: string; /** urgent and ours: its own transaction, no pause after a refusal or a miss, and sent again when no effect shows after so many slots */ rush?: number; /** `rush`, but may share a transaction with others of its group until it was refused once */ packs?: boolean; /** a price of ours: with the fee and the compute limit of an urgent one, and sent again after QUICK_SLOTS without a pause (a transaction that got lost says nothing about the market); after a refusal its pauses are the usual ones */ quick?: boolean; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean; /** it is about a market of the manifest. Those are never in one `send` with strangers' */ own?: boolean }
+export interface Item { /** the market whose account it writes: what it offers as priority fee (fees.ts) */ market?: string; /** what it is about: pauses and what is on its way are kept for each of these */ key: string; /** the portfolio, when it is about one */ who?: string; /** urgent and ours: its own transaction, no pause after a refusal or a miss, and sent again when no effect shows after so many slots */ rush?: number; /** `rush`, but may share a transaction with others of its group until it was refused once */ packs?: boolean; /** a price of ours: with the fee and the compute limit of an urgent one, and sent again after QUICK_SLOTS without a pause (a transaction that got lost says nothing about the market); after a refusal its pauses are the usual ones */ quick?: boolean; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; /** so many of its group in one, when that is more than the batcher's `max` */ many?: number; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean; /** it is about a market of the manifest. Those are never in one `send` with strangers' */ own?: boolean }
 interface Mark { /** it is being handed over at this moment */ flying?: boolean; rush: number; quick: boolean; maxPauseMs: number; fails: number; untilMs: number; alone: boolean; misses: number; sentSlot: number | null; /** the last one, and its market */ sig?: string; market?: string; why: string }
 export interface BatchStats { sent: number; items: number; refused: number; noVerdict: number; held: number }
 
@@ -39,7 +39,7 @@ export class Batcher {
   /** those with this beginning that were refused the last time and are not due yet */
   held(start: string, slot: number): string[] { return [...this.marks].filter(([k, m]) => m.fails > 0 && k.startsWith(start) && !this.ready(k, slot)).map(([k]) => k); }
   /** a read shows its effect */
-  landed(key: string): void { this.marks.delete(key); }
+  landed(key: string): void { const m = this.marks.get(key); if (m?.market && m.sentSlot !== null) this.o.chain.fees.fate(m.market, false, this.o.chain.slot); this.marks.delete(key); }
   /** those that fail again and again */
   failing(): { key: string; fails: number; why: string }[] { return [...this.marks].filter(([, m]) => m.fails >= 3 || m.misses >= MISSES).map(([key, m]) => ({ key, fails: Math.max(m.fails, m.misses), why: m.why })); }
 
@@ -55,12 +55,14 @@ export class Batcher {
       if ((i.rush && !i.packs) || this.marks.get(i.key)?.alone) { out.push([i]); continue; }
       // an urgent one that was sent without effect: somebody made one of the others fail between the simulation and the landing. Half as many travel together the next time
       const part = i.rush ? Math.min(4, this.marks.get(i.key)?.misses ?? 0) : 0, group = part ? `${i.group}/${part}` : i.group, b = open.get(group);
-      if (b && b.length < Math.max(1, this.o.max >> part) && txSize([...b, i].flatMap((x) => x.ixs), this.o.payer) <= TX_MAX - (i.rush || i.quick ? TIP_BYTES : 0)) { b.push(i); continue; }
+      if (b && b.length < Math.max(1, Math.max(this.o.max, i.many ?? 0) >> part) && txSize([...b, i].flatMap((x) => x.ixs), this.o.payer) <= TX_MAX - (i.rush || i.quick ? TIP_BYTES : 0)) { b.push(i); continue; }
       const n = [i]; open.set(group, n); out.push(n);
     }
     return out;
   }
 
+  /** transactions that these would take now */
+  count(items: readonly Item[]): number { return items.length ? this.pack(items).length : 0; }
   /** `most` = transactions at most (one that is sent again after a refusal counts); `purse` = what they are charged to */
   async send(items: readonly Item[], slot: number, most = 12, purse?: Bucket): Promise<number> {
     let left = most, done = 0; for (const i of items) { const m = this.mark(i.key); m.maxPauseMs = i.maxPauseMs ?? PAUSE_MAX_MS; m.rush = i.rush ?? 0; m.quick = i.quick === true; m.flying = true; }

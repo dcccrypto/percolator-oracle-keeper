@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { CREATOR, OWNER, account, bench, keyOfAccount as K, pins } from "./fixtures/fixture.js";
 import type { Acct } from "./chain.js";
+import { cutText } from "./keeper.js";
 import { LOOK_MS, LOOK_OFFICIAL_MS, Registry, SCAN_MS, WAIT_MS } from "./registry.js";
 
 const other = Keypair.generate().publicKey, row = (edit?: (b: Buffer) => void, pubkey: PublicKey = K("record")) => ({ pubkey, data: account("record", edit).data });
@@ -76,7 +77,7 @@ test("our own markets are served first, however large the launched ones are", ()
 test("more markets than may be served: those with positions stay, whatever is launched after them", () => {
   const { r } = served(), b = bench(), small = new Registry(pins(), b.now, b.log, 2), s = r.served.get(K("market").toBase58())!, mk = (oi: bigint) => ({ oiLong: oi, oiShort: oi, markPrice: 100_000_000n }) as any, m = new Map<string, any>();
   for (let i = 0; i < 40; i++) { small.served.set(`m${i}`, { ...s, key: `m${i}`, launchSlot: BigInt(i) }); m.set(`m${i}`, mk(i === 0 ? 1_000_000n : i < 39 ? 1n : 0n)); } // regression (audit K4): dust positions do not push a real market out
-  const p = small.pick(m); assert.equal(p.cut, 38); assert.ok(p.list.some((x) => x.key === "m0")); assert.ok(p.list.some((x) => x.key === "m39"));
+  const p = small.pick(m); assert.equal(p.cut, 38); assert.ok(p.list.some((x) => x.key === "m0")); assert.match(cutText(p.over, (k) => k === p.over[0].key || k === p.over[5].key, 5), new RegExp(`^38 market\\(s\\) are not served, 2 of them with positions: more than LEAN_MAX_MARKETS = 5\\. First ${p.over[0].key} `)); assert.ok(p.list.some((x) => x.key === "m39"));
 });
 test("a market that is gone is dropped and a scan does not bring it back; a market of the manifest needs no launcher record", () => {
   const { r } = served(); r.drop(K("market").toBase58(), "gone"); r.scanResult([row()]); r.use(read()); assert.equal(r.served.size, 0);

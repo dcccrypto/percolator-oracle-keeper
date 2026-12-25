@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { bench, chainOf } from "./fixtures/fixture.js";
 
 /** a node with `perSec` answers a second and at most 20 in store */
-const node = (perSec: number) => { const b = bench(); let tokens = 20, at = b.now(), no = 0; const chain = chainOf({ getLatestBlockhash: () => { tokens = Math.min(20, tokens + ((b.now() - at) * perSec) / 1_000); at = b.now(); if (tokens < 1) { no++; throw new Error("429 Too Many Requests"); } tokens--; return { blockhash: `h${b.now()}`, lastValidBlockHeight: 1 }; } }, b.now); return { b, chain, refused: () => no, ask: () => chain.call("getLatestBlockhash", (c) => c.getLatestBlockhash()).then(() => true, () => false) }; };
+const node = (perSec: number, perMin?: number, bursts = false) => { const b = bench(); let tokens = 20, at = b.now(), no = 0; const chain = chainOf({ getLatestBlockhash: () => { tokens = Math.min(20, tokens + ((b.now() - at) * perSec) / 1_000); at = b.now(); if (tokens < 1) { no++; throw new Error("429 Too Many Requests"); } tokens--; return { blockhash: `h${b.now()}`, lastValidBlockHeight: 1 }; } }, b.now, perMin); chain.o.bursts = bursts; return { b, chain, refused: () => no, ask: () => chain.call("getLatestBlockhash", (c) => c.getLatestBlockhash()).then(() => true, () => false) }; };
 
 test("no limit while the node refuses nothing, however much is asked; a quarter of all refused and the rate is what it answered", async () => {
   const { b, chain, ask } = node(1e6); for (let i = 0; i < 200; i++) { await ask(); b.ms += 100; } chain.begin(); assert.equal(chain.rate, null); assert.equal(chain.left, Infinity);
@@ -22,4 +22,10 @@ test("a minute without a refusal ends it; a round may always ask five things", a
 test("a blockhash is renewed every 20 s; when no new one is to be had it serves until it is 45 s old, one that the node does not know at once no longer", async () => {
   let down = false, n = 0; const b = bench(), chain = chainOf({ getLatestBlockhash: () => { if (down) throw new Error("429"); return { blockhash: `h${++n}`, lastValidBlockHeight: 1 }; } }, b.now), hash = () => chain.blockhash().then((x) => x.blockhash, () => "none");
   assert.equal(await hash(), "h1"); b.ms += 20_000; assert.equal(await hash(), "h1"); b.ms += 1; assert.equal(await hash(), "h2"); down = true; b.ms += 45_000; assert.equal(await hash(), "h2"); b.ms += 1; assert.equal(await hash(), "none"); down = false; assert.equal(await hash(), "h3"); down = true; chain.dropBlockhash(); assert.equal(await hash(), "none");
+});
+test("our own burst empties what the node has in store: that is remembered for ten minutes, and is no sign that it answers little", async () => {
+  const x = node(2, 120, true); assert.equal(x.chain.store, null, "unknown until it refuses"); for (let i = 0; i < 40; i++) await x.ask(); assert.ok(x.refused() > 10); assert.equal(x.chain.rate, null); assert.ok(x.chain.store! <= 1);
+  x.b.ms += 5_000; assert.ok(Math.abs(x.chain.store! - 10) <= 1.5, `${x.chain.store}`); x.b.ms += 600_000; assert.equal(x.chain.store, null);
+  // more than the budget for 20 seconds: there is a limit now, and it is the budget, not less; a node that refuses while we ask little does answer less
+  const y = node(2, 120, true); for (let i = 0; i < 80; i++) { await y.ask(); y.b.ms += 250; } assert.ok(y.chain.rate! >= 2, `${y.chain.rate}`); const z = node(0.5, 120, true); for (let i = 0; i < 60; i++) { await z.ask(); z.b.ms += 1_000; } assert.ok(z.chain.rate! < 1, `${z.chain.rate}`);
 });
