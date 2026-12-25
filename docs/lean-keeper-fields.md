@@ -13,8 +13,9 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | `Flights.faults` | whoever makes a transaction fail | three different traders refused: from then on the first refusal counts, and only those of like weight travel together | 150 slots after each one's last refusal. Never anybody's place in the order |
 | `Flights.pieces` | whoever serves one of his positions just before us (a rival, or he himself) | his other positions go without it, and it is tried alone in every second transaction | 150 slots after the last such refusal, or until it has landed |
 | `Flights.served`, `Flights.changed` | our own landings; refusals | an account from before it is not acted on, it is read first in the next round | 25 slots; `changed` by class of market |
+| `Flights.lostMixed` | whoever keeps the account of a user's market from being written; the network | two lost transactions with traders of both kinds: those who have only our markets travel by themselves | 150 slots |
 | `Flights.lag` | the leaders, the node | after how many slots something is "not seen". One that was given up and landed after all raises it | 10 to 40 slots |
-| `Flights.lastLanded` | the node | whether others of ours landed while one had no answer: then those in it travel with half as many | |
+| `Flights.lastLanded` | the node, whoever keeps an account from being written | whether others of ours landed while one was lost: then those in it travel with half as many, until something of theirs lands | |
 | `Flights.poor` | prices | 10 % instead of 3 % of a portfolio's money is left out of the plans after it was not enough | 300 slots |
 | `Flights.asking`, `Liquidator.beside` | the node | one question about what is open at a time; what runs beside the rounds, waited for only at the end | time limit of the request |
 | `Liquidator.vain` | who has unpaid gains | he was found to need more than his gains: not worked out again, he is taken over | 25 slots |
@@ -55,6 +56,7 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | field | who can change it | what it decides |
 |---|---|---|
 | `Liquidator.owed` | our own work | what users' markets have saved up of their one transaction in eight |
+| `Liquidator.moneyOf` | prices | what our portfolios have free after their own losses | worked out in every round |
 | `Liquidator.start`, `Flights.gone` | a restart; what was given up on its way | dollars that may still arrive on a user's market: nothing more is bought there for them until the chain's word is final (it is asked every 32 slots) or their blockhash is dead (300 slots), and only an eighth of the room is used just after a start |
 | `Tidy.refreshed` | our own sends | a loser is refreshed for somebody else's gain once a minute |
 | `Tidy.sent` | our own sends | the same work is not sent twice while its effect is not seen |
@@ -97,7 +99,8 @@ There every market counts the same. Its order of closings uses nothing of this b
 | `LaunchKeeper.lookMs` | who launches markets | which of the empty markets without a pool are read in this round: 48 to 144 of them, those read longest ago first | markets with positions or a pool, and new ones, are in every round |
 | `Controllers.pools` | the chain | markets whose pool was seen are read in every round, and served before others without one when there are more than `LEAN_MAX_MARKETS` | a pool can not go away |
 | `Chain.fees`, `Fees.of`, `Fees.lost` | who pays more for a place in the block; the network | what our transactions for a market offer as priority fee: four times as much after a loss, a quarter after a minute without one | `LEAN_FEE_MAX`; only what lands is paid |
-| `Chain.unsure` | our own sends; the network | transactions without an effect: in the next round the node is asked once whether they landed | 1,000 at most, emptied in every round |
+| `Fees.last` | who fills up what a market can take in a block; the network | keeper.ts: what became of the last ten for each market. More is offered after two in a row were lost, or three of ten | ten for each market |
+| `Chain.unsure` | our own sends; the network | transactions without an effect: in the next round the node is asked once whether they landed | 1,000 at most; launch.ts empties it in every round, keeper.ts takes 256 with the next question about its own transactions, or when over half of the budget is there |
 | `Winners.filled` | the chain | who was closed is not marked again before his portfolio was read anew | gone with that read |
 | `Winners.wideAt` | who has seats on both sides of a pool | op 22 waits for op 23 where the pool would take a place over | 10 slots |
 | `LaunchKeeper.closedDex` | nobody: it is fixed when the dex is made | a warning in the log and health when the dex is open | |

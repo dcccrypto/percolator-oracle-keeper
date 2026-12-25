@@ -210,6 +210,12 @@ export class Liquidator {
   private open(x: Row, market: string, side: number, places: ReadonlyMap<string, string>): boolean {
     const back = 3 - side; return holds(x.p, market, side) || (!holds(x.p, market) && x.p.legs.length < MAX_LEGS && !places.has(`${market}:${back}:${x.p.key}`) && !this.flights.into(x.p.key, x.slot).some((f) => f.members.some((m) => m.brings.some((b) => b.market === market && b.side === back))));
   }
+  /** has he a market that is not ours? */
+  strange(c: Check): boolean { return c.p.legs.some((l) => !this.manifest.has(mkt(l))); }
+  /** What a portfolio of ours has free, as its own refresh would leave it now. Its account shows no loss since the last one, and nothing goes into one without money, so it can say $380 for minutes when there is nothing: the last free
+   *  portfolio beside it was then kept for the other side, and ten traders were closed */
+  private money(r: Round, p: Pfl): bigint { let of = this.moneyOf.get(r); if (!of) this.moneyOf.set(r, (of = new Map())); let n = of.get(p.key); if (n === undefined) { const x = check(p, r.markets, this.bank(r)); of.set(p.key, (n = x.after ? freeCapital(x.after) : 0n)); } return n; }
+  private readonly moneyOf = new WeakMap<Round, Map<string, bigint>>();
   /** Those of his positions that this portfolio of ours may take. On our own markets the last one that can still take the other side of a market is kept for that side, or after a move in one direction nobody on the other side could be
    *  taken over any more: a few cents of a stranger would be enough. And the last empty one stays empty while another one can take him, so that the positions of one trader do not end up in two. Except when those that have this side have no money left, or an old price somewhere. Our places for users' markets are few: a market gets a second one, also within one round (`places`), only when the portfolio that holds that side has no money for it */
   share(r: Round, own: boolean, p: Pfl, c: Check, wants: readonly Want[], places: ReadonlyMap<string, string>): Want[] {
@@ -219,10 +225,10 @@ export class Liquidator {
       const slot = this.bank(r), young = (x: Pfl) => x.legs.every((l) => { const m = r.markets.get(mkt(l)); return !isOpen(l) || !m || m.status !== STATUS.ACTIVE || youngAt(m, slot); }); // (one with an old price somewhere can take nobody: he is not waited for)
       return wants.filter((w) => {
         const l = c.risk.find((y) => y.market === w.market)!, side = l.leg.side; if (holds(p, w.market) || places.has(`${w.market}:${side}:${p.key}`)) return true; if (!last && others.some((x) => this.open(x, w.market, 3 - side, places))) return true;
-        return !others.some((x) => (last || !this.open(x, w.market, 3 - side, places)) && this.open(x, w.market, side, places) && freeCapital(x.p) * 10n > l.notional && young(x.p));
+        return !others.some((x) => (last || !this.open(x, w.market, 3 - side, places)) && this.open(x, w.market, side, places) && this.money(r, x.p) * 10n > l.notional && young(x.p));
       });
     } const rows = [...this.o.userTakers].filter((k) => k !== p.key).map((k) => r.book.rows.get(k)).filter((x): x is Row => !!x && x.p.owner.equals(this.o.payer));
-    return wants.filter((w) => { const l = c.risk.find((y) => y.market === w.market)!, side = l.leg.side, now = places.get(`${w.market}:${side}`); return holds(p, w.market, side) || now === p.key || (!now && !rows.some((x) => (holds(x.p, w.market, side) && freeCapital(x.p) * 10n > l.notional) || this.flights.into(x.p.key, x.slot).some((f) => f.members.some((m) => m.brings.some((b) => b.market === w.market && b.side === side))))); });
+    return wants.filter((w) => { const l = c.risk.find((y) => y.market === w.market)!, side = l.leg.side, now = places.get(`${w.market}:${side}`); return holds(p, w.market, side) || now === p.key || (!now && !rows.some((x) => (holds(x.p, w.market, side) && this.money(r, x.p) * 10n > l.notional) || this.flights.into(x.p.key, x.slot).some((f) => f.members.some((m) => m.brings.some((b) => b.market === w.market && b.side === side))))); });
   }
   /** what a position on a user's market has to be worth to get a new place in our portfolios: the fuller they are, the more: $1 when a quarter is taken, $16 at half, $80 at three quarters, $192 for the last of 16 */
   least(r: Round): bigint { const pool = [...this.o.userTakers].map((k) => r.book.rows.get(k)).filter((x): x is Row => !!x), full = pool.reduce((n, y) => n + y.p.legs.length, 0) / (Math.max(1, pool.length) * MAX_LEGS); return BigInt(Math.floor((Math.min(Number(this.o.userCap), PLACE) / 4) * full ** 4)); }
@@ -272,7 +278,7 @@ export class Liquidator {
       for (const l of p.legs) if (isOpen(l)) { this.stats.holding++; const m = r.markets.get(mkt(l)); if (m && m.status === STATUS.ACTIVE && !youngAt(m, BigInt(r.slot) + 1n)) this.alarmsOf(p.key).set(p.key, `takeover portfolio ${short(p.key)} can take nothing: the price of ${nameOf(r, mkt(l))}, where it has a position, is too old`); }
     }
     const pool = [...this.mine].filter((k) => !this.o.userTakers.has(k)).map((k) => r.book.rows.get(k)).filter((x): x is Row => !!x && x.p.owner.equals(this.o.payer)), none = new Map<string, string>();
-    for (const v of r.served.values()) for (const side of [1, 2]) { const key = `side:${v.key}:${side}`; if (v.official && pool.length && (r.markets.get(v.key)?.activeLegs ?? 0n) > 0n && !pool.some((x) => this.open(x, v.key, side, none) && freeCapital(x.p) >= 100n * DOLLAR)) this.alarms.set(key, `no takeover portfolio of ours can take over a ${side === 1 ? "long" : "short"} on ${v.name}: all have the other side, are full, or have less than $100 free. Add one, or money`); else this.alarms.delete(key); }
+    for (const v of r.served.values()) for (const side of [1, 2]) { const key = `side:${v.key}:${side}`; if (v.official && pool.length && (r.markets.get(v.key)?.activeLegs ?? 0n) > 0n && !pool.some((x) => this.open(x, v.key, side, none) && this.money(r, x.p) >= 100n * DOLLAR)) this.alarms.set(key, `no takeover portfolio of ours can take over a ${side === 1 ? "long" : "short"} on ${v.name}: all have the other side, are full, or have less than $100 free. Add one, or money`); else this.alarms.delete(key); }
     this.stats.freeTakeover = free.own.toString(); this.stats.freeTakeoverUser = free.user.toString();
     if (!this.o.userTakers.size && [...r.served.values()].some((v) => !v.official && (r.markets.get(v.key)?.activeLegs ?? 0n) > 0n)) this.userAlarms.set("none", "no takeover portfolio is there for markets of users: their traders are only closed once they are broke"); else this.userAlarms.delete("none");
   }
@@ -308,10 +314,10 @@ class Loads {
     }
   }
   private put(x: Job, cap: number, room: boolean): true | string {
-    const size = this.q.flights.size(x.k, x.kind, x.own), edge = x.edge && !(this.o.chain.rate !== null && x.kind === "take") /* (on a crowded node a place that stays empty costs more than now and then a refusal) */, cls = `${x.own ? 0 : 1}${this.q.flights.marked(x.k, x.own) ? "!" : edge ? "~" : ""}`, most = Math.min(cap, edge ? Math.min(EDGE, size) : size), spoiled = this.q.flights.spoiled, open = this.list.filter((l) => l.kind === x.kind && l.cls === cls && l.jobs.length < Math.min(l.cap, most) && (!spoiled || l.jobs.every((y) => alike(x.weight, y.weight))));
+    const size = this.q.flights.size(x.k, x.kind, x.own), edge = x.edge && !(this.o.chain.rate !== null && x.kind === "take") /* (on a crowded node a place that stays empty costs more than now and then a refusal) */, cls = `${x.own ? 0 : 1}${this.q.flights.marked(x.k, x.own) ? "!" : edge ? "~" : ""}${this.q.flights.mixed && this.q.strange(x.c) ? "+" : ""}`, most = Math.min(cap, edge ? Math.min(EDGE, size) : size), spoiled = this.q.flights.spoiled, open = this.list.filter((l) => l.kind === x.kind && l.cls === cls && l.jobs.length < Math.min(l.cap, most) && (!spoiled || l.jobs.every((y) => alike(x.weight, y.weight))));
     const join = (l: Load): void => { l.cap = Math.min(l.cap, edge ? Math.min(EDGE, size) : size); l.pack.cap = Math.min(l.pack.cap, x.kind === "refresh" ? 24 : l.cap); l.jobs.push(x); if (!this.list.includes(l)) this.list.push(l); };
     const fresh = (pack: Load["pack"], taker?: Load["taker"]): Load => ({ own: x.own, kind: x.kind, cls, cap: Infinity, pack, members: new Map(), jobs: [], taker }), row = this.r.book.rows.get(x.k)!;
-    const member = (c: Check, n: number, text: string, brings: Bring[] = []): Member => { const q = this.r.book.rows.get(c.p.key)!; return { who: c.p.key, n, text, was: stamp(q.p), fresh: this.r.slot - q.slot <= FRESH_SLOTS, left: c === x.c ? x.left : FAR, brings, markets: c.p.legs.map(mkt) }; };
+    const member = (c: Check, n: number, text: string, brings: Bring[] = []): Member => { const q = this.r.book.rows.get(c.p.key)!; return { who: c.p.key, n, text, was: stamp(q.p), fresh: this.r.slot - q.slot <= FRESH_SLOTS, left: c === x.c ? x.left : FAR, brings, markets: c.p.legs.map(mkt), strange: this.q.strange(c) }; };
     const pays = () => x.own || this.over || this.o.budgets.try(x.c.risk[0]?.market ?? x.c.gains[0] ?? mkt(x.c.p.legs[0]));
 
     if (x.kind === "close") {

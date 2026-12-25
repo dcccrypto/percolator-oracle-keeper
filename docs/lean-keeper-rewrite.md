@@ -23,6 +23,7 @@ A liquidation whose debt is not covered by the market's buffer makes the program
 ## Safety
 
 - A trader who can still pay is never closed. The keeper simulates with the vendored client and the program judges again.
+- A transaction that the chain never saw was lost: the next ones for its markets (takeovers, closings, refreshes, prices) offer four times the priority fee, up to `LEAN_FEE_MAX`, and a quarter of it after each minute without a loss. So somebody who fills up what a market can take in a block has to pay more than that. Only what lands is paid. The health file names the markets. Not tried on a cluster with full blocks.
 - Two takeovers for one need do no harm: at the moment it lands the program gives only what the trader lacks then, and refuses the second one (116) when he lacks nothing. So there is no journal, and a restart or a second keeper needs no agreement. What does add up is what we hold on a user's market: there everything counts that may still land.
 - Our markets and users' markets are kept apart, see below.
 - Every market is a stranger's. Errors are kept per market; a failing crank gets its own transaction and longer pauses; an empty market has a budget of 12 transactions a minute; at most 200 markets are served. On a user's market we hold at most $1,000 (setting), all portfolios together, and never buy at a mark that is further from the feed than the fee pays, or where the relay accepts too little (feed age under 30 s, confidence under 50 bps).

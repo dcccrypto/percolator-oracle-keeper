@@ -39,7 +39,7 @@ export class Batcher {
   /** those with this beginning that were refused the last time and are not due yet */
   held(start: string, slot: number): string[] { return [...this.marks].filter(([k, m]) => m.fails > 0 && k.startsWith(start) && !this.ready(k, slot)).map(([k]) => k); }
   /** a read shows its effect */
-  landed(key: string): void { this.marks.delete(key); }
+  landed(key: string): void { const m = this.marks.get(key); if (m?.market && m.sentSlot !== null) this.o.chain.fees.fate(m.market, false, this.o.chain.slot); this.marks.delete(key); }
   /** those that fail again and again */
   failing(): { key: string; fails: number; why: string }[] { return [...this.marks].filter(([, m]) => m.fails >= 3 || m.misses >= MISSES).map(([key, m]) => ({ key, fails: Math.max(m.fails, m.misses), why: m.why })); }
 
