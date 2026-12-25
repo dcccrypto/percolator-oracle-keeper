@@ -82,7 +82,7 @@ jobs:
           SLOT_MS: "240"
         run: |
           set -o pipefail
-          node --import tsx/esm --test --test-reporter=spec src/lean/rewrite/e2e/many.test.ts | tee out240.txt
+          node --import tsx/esm --test --test-reporter=spec src/lean/rewrite/e2e/{many,outsiders}.test.ts | tee out240.txt
           if grep -E '^﹣' out240.txt | grep -v 'in another shard'; then echo "a test was skipped"; exit 1; fi
           grep -qE '^✔' out240.txt
 

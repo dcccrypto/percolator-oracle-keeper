@@ -39,13 +39,15 @@ export interface Check {
   unpaid: bigint; money: bigint; mm: bigint;
   /** market -> loss that no refresh has booked yet, and their sum */
   losses: Map<string, bigint>; loss: bigint;
-  /** a refresh pays it a gain without which it is under its maintenance margins */
+  /** a refresh pays it a gain without which it is under its maintenance margins, or soon owes more than it has free */
   collects: boolean;
+  /** slots until it is broke if nobody refreshes it, when a gain that is not booked is all that pays its losses elsewhere (`melts`); else FAR */
+  melts: number;
 }
 
 /** Everything the keeper wants to know about one portfolio, if a transaction runs in `slot`. */
 export function check(p: Pfl, markets: Markets, slot: bigint): Check {
-  const c: Check = { p, state: "ok", after: null, risk: [], gains: [], unpaid: 0n, money: p.capital + p.totalLockedMm, mm: p.totalMm, losses: new Map(), loss: 0n, collects: false };
+  const c: Check = { p, state: "ok", after: null, risk: [], gains: [], unpaid: 0n, money: p.capital + p.totalLockedMm, mm: p.totalMm, losses: new Map(), loss: 0n, collects: false, melts: FAR };
   for (const l of p.legs) { const m = markets.get(mkt(l)); if (!m) return { ...c, state: "unknown", why: `its market ${mkt(l)} was not read` }; const u = unsettledPnl(m, l); if (u < 0n) { c.losses.set(mkt(l), -u); c.loss -= u; } }
   const r = simulateRefresh(p, markets, slot);
   const owes = (after: Pick<Portfolio, "legs">, ms: Markets) => { for (const l of after.legs) if (l.posPnl > 0n && ms.get(mkt(l))!.status === STATUS.ACTIVE) { c.gains.push(mkt(l)); c.unpaid += l.posPnl; } };
@@ -67,6 +69,7 @@ export function check(p: Pfl, markets: Markets, slot: bigint): Check {
     if (M.takeoverAllowed(a.capital, a.totalLockedMm, a.totalMm, { lock: l.lockedMm, mm: l.cachedMm, unpaid: l.posPnl }, gains)) c.risk.push({ market: mkt(l), leg: l, lock: l.lockedMm, mm: l.cachedMm, short: l.cachedMm - l.lockedMm, notional: notionalOf(m, l), stale: !youngAt(m, slot) });
   }
   c.state = c.risk.length ? "takeover" : c.money < c.mm && c.unpaid > 0n ? "held" : "ok";
+  if (c.loss > 0n && c.money > had - c.loss) { c.melts = melts(p, r.markets, new Set(c.gains)); if (c.state === "ok" && c.melts < AHEAD) c.collects = true; }
   return c;
 }
 /** how fast a price can move at most, in bps a slot: the Core takes `maxMoveBps` a step, and only half of it in the very next slot */
@@ -95,6 +98,16 @@ export const FAR = 1_024;
 /** slots until the buffers of the markets `on` have to pay for him, if ALL his markets go against him as fast as they can; FAR = that long or longer, 0 = now */
 export function slotsLeft(p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean): number {
   let ok = -1, no = FAR; while (no - ok > 1) { const h = (ok + no) >> 1; if (bufferPays(p, markets, on, (m) => BigInt(Math.ceil(h * speedOf(m)))) === 0n) ok = h; else no = h; } return ok + 1 === FAR ? FAR : Math.max(0, ok);
+}
+/** a gain that melts is booked so many slots before he would be broke */
+export const AHEAD = 60;
+/**
+ * Slots until he is broke if nobody refreshes him and all his markets go against him as fast as they can. A gain on one market pays the loss on another only when a refresh books it; until then the next moves of the
+ * price take it away again, and he is broke at once, without ever having been under his margins (his other locks do not count). `unpaid` = the markets that would not pay him now.
+ */
+export function melts(p: Pick<Portfolio, "capital" | "legs">, markets: Markets, unpaid: ReadonlySet<string>): number {
+  const broke = (h: number): boolean => { let has = p.capital; for (const l of p.legs) { const m = markets.get(mkt(l)); if (!m || m.status !== STATUS.ACTIVE) continue; const y = l.posPnl + unsettledPnl(m, l) - (notionalOf(m, l) * BigInt(Math.ceil(h * speedOf(m)))) / 10_000n; if (y > 0n) { if (!unpaid.has(mkt(l))) has += y; } else if (y + l.lockedMm < 0n) has += y + l.lockedMm; } return has < 0n; };
+  let ok = -1, no = FAR; while (no - ok > 1) { const h = (ok + no) >> 1; if (broke(h)) no = h; else ok = h; } return ok + 1 === FAR ? FAR : Math.max(0, ok);
 }
 /** the value of his positions there: decides between two with nothing at stake */
 export const valueOn = (p: Pick<Portfolio, "legs">, markets: Markets, on: (market: string) => boolean): bigint => p.legs.reduce((s, l) => { const m = markets.get(mkt(l)); return m && on(mkt(l)) ? s + notionalOf(m, l) : s; }, 0n);
