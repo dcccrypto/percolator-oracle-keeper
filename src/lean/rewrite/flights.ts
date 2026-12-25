@@ -92,7 +92,7 @@ export class Flights {
         if (money) { this.o.log(`REFUSED ${q.members[at].text}: our portfolio ${q.taker} has not enough free money for ${q.members.length}`); this.poor.set(q.taker!, this.o.chain.slot); this.old(q.taker!, q.own); if (q.members.length === 1) break; }
         else if (this.ours(q, at, last, r.code)) { this.o.log(`REFUSED ${q.kind} (${q.members.length}): our portfolio ${q.taker} has other markets by now`); this.old(q.taker!, q.own); break; }
         else if (at < 0) { this.o.log(`REFUSED ${q.kind} (${q.members.length}), nobody's instruction: ${r.why}`); if (q.taker) this.old(q.taker, q.own); for (const m of q.members) this.hurt(m.who, f.own); break; } else { bad.add(q.members[at].who); this.blame(q, at, r.code, r.why, false); }
-        q = q.without(bad, money); if (q && n === TRIES - 1) for (const m of q.members) this.hurt(m.who, f.own); // too many of them are refused: fewer together the next time
+        f.uses = 0n; /* (its own money is free again for what replaces it) */ q = q.without(bad, money); if (q && n === TRIES - 1) for (const m of q.members) this.hurt(m.who, f.own); // too many of them are refused: fewer together the next time
       }
     } catch (e) { this.o.log(`WARNING ${p.kind}: ${errText(e).slice(0, 160)}`); }
     this.drop(f);
@@ -109,7 +109,7 @@ export class Flights {
       if (f.landed !== null) { if ((row(f.taker!)?.slot ?? 0) >= f.landed) this.drop(f); continue; } if (f.state !== "sent") continue; const user = f.members.some((m) => m.brings.some((b) => b.most !== null)); // (there the limit in dollars depends on it: only the chain's word counts)
       // everybody's account that is newer than the sending: all changed = it landed. One alone says nothing when there are more: he may have changed it himself
       const seen = f.members.map((m) => ({ m, r: row(m.who) })).filter((x) => x.r && x.r.slot > f.slot), changed = seen.filter((x) => stamp(x.r!.p) !== x.m.was); if (!user && changed.length === f.members.length && (f.members.length > 1 || f.kind !== "take" || this.grew(f, row))) { this.land(f, Math.min(...seen.map((x) => x.r!.slot)), false); if (f.landed !== null && f.taker && (row(f.taker)?.slot ?? 0) >= f.landed) this.drop(f); continue; }
-      if (slot - f.slot >= Math.min(this.lostAfter, Math.max(this.lag + 3, Math.min(...f.members.map((m) => m.left)) / 3))) { // (whoever has little time left does not wait for long: when both land the program refuses the second one)
+      if (slot - f.slot >= Math.min(f.own && this.o.chain.bucket.fill > 0.5 ? Math.ceil(this.lag) + 4 : this.lostAfter, Math.max(this.lag + 3, Math.min(...f.members.map((m) => m.left)) / 3))) { // (whoever has little time left does not wait for long: when both land the program refuses the second one)
         this.stats.lost++; this.o.log(`NOT SEEN for ${slot - f.slot} slots, planned again: ${f.kind} (${f.members.length}) | ${f.sig}`); this.release(f); }
     }
     for (const [k, m] of this.marks) if (slot - m.slot > MARK_SLOTS) this.marks.delete(k); for (const [k, s] of this.served) if (slot - s > MARK_SLOTS) this.served.delete(k); for (const [k, s] of this.changed) if (slot - s > MARK_SLOTS) this.changed.delete(k); this.maybe = this.maybe.filter((x) => slot - x.slot <= DEAD_SLOTS);

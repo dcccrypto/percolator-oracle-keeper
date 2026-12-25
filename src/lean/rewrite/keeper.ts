@@ -28,7 +28,7 @@ const PACE: [number, number, number] = [1_000, 3_000, 5_000];
 /** foreign markets (of portfolios that also trade here) and portfolios in one read at most */
 const FOREIGN = 60, PFLS = 250, GONE_MS = 120_000;
 /** a round waits this long for the other requests once the first is answered */
-const /** a crank that was just sent shows after so long */ WAKE_MS = 600, LATE_MS = 1_500, /** with more work than a round has transactions for, rounds are longer, so that the read costs less of the budget: so many requests each, and this long at most */ CROWD_REQUESTS = 6, CROWD_MS = 4_000, /** transactions of one round at most */ MOST = 200, /** longest pause because of a crowded node */ CROWDED_MS = 8_000;
+const /** a crank that was just sent shows after so long */ WAKE_MS = 600, LATE_MS = 1_500, /** with more work than a round has transactions for, rounds are longer, so that the read costs less of the budget: so many requests each, and this long at most */ CROWD_REQUESTS = 6, CROWD_MS = 4_000, /** transactions of one round at most, and never more than the budget has in a second (12 on a small one): nodes count by the second */ MOST = 200, FEW = 12, /** longest pause because of a crowded node */ CROWDED_MS = 8_000;
 
 /** Which foreign markets are read in this round. `worth` = the largest position on our markets of anybody who holds it. Dollars times the time since it was last read: whoever has much on ours is judged on fresh
  *  prices also when somebody makes hundreds of such markets with a little of ours in each, and nobody waits for ever */
@@ -134,7 +134,7 @@ export class Keeper {
     const cranks = this.prices.plan([...now.values()], this.markets, read, unix, slot, users).filter((i) => i.group === "positions" || ((i.renew || (i.own ? this.chain.room("emptyPrice") : this.chain.room("emptyPrice", "their prices", this.chain.bucket))) && this.budgets.try(i.key)));
     const mine = cranks.filter((i) => i.own), rest = cranks.filter((i) => !i.own), done = () => { const s = this.liquidator.stats, n = s.cleared + this.liquidator.flights.stats.landed; if (n > this.moved) this.controllers.soon(); this.moved = n; };
     if (mine.length) this.run1("prices", async () => { await this.batch.send(mine, slot, 12); });
-    const round: Round = { markets: this.markets, served: now, slot, feeds: this.prices.feeds, book: this.book, users, ...this.most(mine.length ? Math.ceil(mine.length / 6) : 0), slots: this.roundSlots(slot) }; this.liquidator.act(round); done(); this.run1("risk", () => this.risk(slot, true));
+    const round: Round = { markets: this.markets, served: now, slot, feeds: this.prices.feeds, book: this.book, users, ...this.most(Math.ceil(mine.length / 6), users ? Math.min(6, Math.ceil(rest.length / 6)) : 0), slots: this.roundSlots(slot) }; this.liquidator.act(round); done(); this.run1("risk", () => this.risk(slot, true));
     if (users) this.run1("users", async () => {
       const most = Math.min(this.chain.bucket.fill < USER_FILL ? 1 : 6, Math.floor(this.userPurse.level) - 4); // (some of the purse is left for their takeovers and closings)
       await Promise.all([rest.length && most > 0 ? this.batch.send(rest, slot, most, this.userPurse) : null, this.risk(slot, false), this.pay(slot, read)]);
@@ -142,9 +142,9 @@ export class Keeper {
   }
   /** Transactions that this round may use for people: what the budget has earned since the last round, less what the round has asked and the prices need, and an eighth of what is saved up (or less a twentieth of what is
    *  overdrawn). Never less than one. `most` counts everything that was asked; `own` leaves out what users' markets cost, so that they cannot use up what our own traders need in time */
-  private most(prices: number): { most: number; own: number } {
-    const t = this.now(), dt = Math.min(10_000, t - this.actMs), { own, bucket } = this.chain; this.actMs = t; const cut = (n: number) => Math.max(1, Math.min(MOST, Math.floor(n))); if (this.chain.left < Infinity) { const n = cut(this.chain.left - prices); return { most: n, own: n }; }
-    const of = (b: Bucket) => cut((b.perMin * dt) / 60_000 - this.chain.asked - prices + b.level / (b.level > 0 ? 8 : 20)); return { most: of(bucket), own: of(own) };
+  private most(prices: number, /** for prices of users' markets */ theirs: number): { most: number; own: number } {
+    const t = this.now(), dt = Math.min(10_000, t - this.actMs), { own, bucket } = this.chain; this.actMs = t; const top = Math.min(MOST, Math.max(FEW, Math.floor(bucket.perMin / 60))), cut = (n: number) => Math.max(1, Math.min(Math.max(FEW, top - this.chain.asked - prices - theirs), Math.floor(n))); if (this.chain.left < Infinity) { const n = cut(this.chain.left - prices); return { most: n, own: n }; }
+    const of = (b: Bucket) => cut((b.perMin * dt) / 60_000 - this.chain.asked - prices + b.level / (b.level > 0 ? 8 : 20)); return { most: Math.max(1, of(bucket) - theirs), own: of(own) };
   }
   private actMs = -Infinity; private actSlot = 0; private meanSlots = 5;
   /** slots from one round to the next, as a running mean */
