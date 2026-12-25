@@ -669,7 +669,7 @@
   "old": "pools.length === 1 && used.every(",
   "new": "false && used.every(",
   "cases": "@src/lean/pushfeed/value.test.ts",
-  "line": 74
+  "line": 80
  },
  {
   "name": "W01_all_pools_in_turn",
@@ -742,6 +742,30 @@
   "new": "none",
   "cases": "-",
   "line": 26
+ },
+ {
+  "name": "X01_the_pool_alone",
+  "file": "../pushfeed/value.ts",
+  "old": "held(pools[0]!.units!, jup.units!)",
+  "new": "pools[0]!.units!",
+  "cases": "@src/lean/pushfeed/value.test.ts",
+  "line": 82
+ },
+ {
+  "name": "X02_no_jupiter_no_matter",
+  "file": "../pushfeed/value.ts",
+  "old": "if (one && !jup &&",
+  "new": "if (false &&",
+  "cases": "@src/lean/pushfeed/value.test.ts",
+  "line": 81
+ },
+ {
+  "name": "X03_a_node_behind_is_believed",
+  "file": "winners.ts",
+  "old": " || (a && a.slot < x.seen)",
+  "new": "",
+  "cases": "stops-audit:B_BEHIND",
+  "line": 65
  },
  {
   "name": "V16_too_many_seats_is_silent",
