@@ -60,7 +60,7 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | `Keeper.budgets`, `MarketBudgets.of` | who trades in a user's market | transactions a minute for that one market |
 | `Keeper.late` | the node | answers for users' markets that came after their round, used in the next |
 | `Keeper.busy`, `Keeper.background` | the node | one scan of each kind, and one lot of users' work, at a time |
-| `Keeper.served`, `Keeper.cut`, `Keeper.unseen` | strangers' launches | the markets of this round; what is over the limit; a new one brings the next round soon |
+| `Keeper.served`, `Keeper.over`, `Keeper.unseen` | strangers' launches | the markets of this round; those over the limit, a warning that says how many have positions; a new one brings the next round soon |
 | `Keeper.moved`, `Controllers.soonMs`, `Controllers.scanMs`, `Controllers.stale`, `Controllers.rcs` | our own work; controllers of launched markets | cranks of controllers and records that say too much |
 | `Keeper.told`, `Keeper.wake`, `Watch.ids` | whoever posts a price | a crank now instead of in the next round, and the next round at once. By the same rules, budgets and marks as in a round |
 | `Book.lastMs`, `Book.ownMs`, `Book.failMs`, `Book.badSinceMs`, `Book.shape`, `Book.changed`, `Book.changedUser`, `Book.soon`, `Book.seen`, `Book.gap`, `Book.lists` | whoever trades | when all portfolios are listed again. Trades on users' markets do not delay the list for ours, but one list at a time: one under way for users delays ours by at most 20 s |

@@ -36,11 +36,13 @@ export function foreignOrder(keys: Iterable<string>, worth: ReadonlyMap<string, 
   const age = (k: string) => { const t = readMs.get(k); return t === undefined ? 1e6 : Math.max(1, now - t); }, score = (k: string) => (Number(worth.get(k) ?? 0n) / 1e6) * age(k); return [...keys].map((k) => ({ k, s: score(k), a: age(k) })).sort((a, b) => b.s - a.s || b.a - a.a).slice(0, most).map((x) => x.k);
 }
 
+/** markets that are not served: how many of them have positions, whom nobody watches then, and which. A warning, not an alarm: anybody can launch markets */
+export const cutText = (over: readonly { key: string }[], open: (k: string) => boolean, max: number): string => { const n = over.filter((s) => open(s.key)).length; return `${over.length} market(s) are not served, ${n} of them with positions: more than LEAN_MAX_MARKETS = ${max}. First ${over.slice(0, 3).map((s) => s.key).join(" ")}`; };
 export class Keeper {
   readonly chain: Chain; readonly registry: Registry; readonly book: Book; readonly batch: Batcher; readonly work: Batcher; readonly prices: Prices; readonly liquidator: Liquidator; readonly controllers: Controllers; readonly payouts: Payouts; readonly budgets: MarketBudgets;
   /** transactions for the markets of users: their share of the budget (LEAN_USER_SHARE), so that no crowd of them can use up the rest or the SOL of the key */ readonly userPurse: Bucket;
   readonly markets = new Map<string, Mkt>();
-  served = new Map<string, Served>(); cut = 0;
+  served = new Map<string, Served>(); /** those above LEAN_MAX_MARKETS, with real positions first */ over: Served[] = []; get cut(): number { return this.over.length; }
   readonly stats = { rounds: 0, failed: 0, /** requests for users' markets that failed */ parts: 0, lastOkMs: 0, startMs: 0, lastError: "", roundMs: 0 };
   readonly watch: Watch | null; /** cranks sent because the price itself told us */ told = 0; /** ends the pause between two rounds */ wake: (() => void) | null = null;
   lamports: number | null = null; /** this round came early only for markets of users: its read is theirs */ private heated = false;
@@ -118,7 +120,7 @@ export class Keeper {
     const { cfg, log } = this.o, { pins } = cfg; if (this.liquidator.flights.doubts) this.run1("fates", () => this.liquidator.flights.ask()); if (this.heated) this.chain.theirs(1);
     // the last SOL and the last of the request budget belong to our own markets; and while the work of an earlier round for users' markets runs, no new one starts
     const spare = this.chain.bucket.fill >= USER_FILL || this.stats.rounds % USER_EVERY === 0, users = !this.busy.has("users") && (spare || this.served.size <= USER_FREE) && !(this.lamports !== null && this.lamports < (this.o.critLamports ?? 1e8));
-    const picked = this.registry.pick(this.markets); this.cut = picked.cut; this.served = new Map(picked.list.map((s) => [s.key, s])); const served = this.served, ours = [...served.values()].filter((s) => s.official), theirs = users ? [...served.values()].filter((s) => !s.official) : [];
+    const picked = this.registry.pick(this.markets); this.over = picked.over; this.served = new Map(picked.list.map((s) => [s.key, s])); const served = this.served, ours = [...served.values()].filter((s) => s.official), theirs = users ? [...served.values()].filter((s) => !s.official) : [];
     const foreign = new Set<string>(); for (const r of this.book.on(new Set(served.keys()))) for (const l of r.p.legs) if (!served.has(mkt(l)) || (!users && !served.get(mkt(l))!.official)) foreign.add(mkt(l)); // (in a round without users' markets those of our traders are read like foreign ones: a loss there counts against their positions on ours)
     for (const k of this.foreignMs.keys()) if (!foreign.has(k)) { this.foreignMs.delete(k); if (!served.has(k)) this.markets.delete(k); }
     const mixed = new Map<string, bigint>(), official = (k: string) => served.get(k)?.official === true; if (foreign.size) for (const { p } of this.book.on(new Set(ours.map((s) => s.key)))) { const v = valueOn(p, this.markets, official) + 1n; for (const k of p.legs.map(mkt)) if (foreign.has(k) && v > (mixed.get(k) ?? 0n)) mixed.set(k, v); }
@@ -129,7 +131,7 @@ export class Keeper {
     add(theirs.map((s) => s.market)); add(this.prices.wants(theirs)); if (users) { add(this.registry.wants()); add(this.controllers.wants(served)); add(this.payouts.wants(served, this.markets)); } add(others.map(keyOf)); add(want.more); add(want.rest, Math.ceil(keys.size / 100) * 100);
     const list = [...keys.values()], more = list.slice(own); if (users && more.length) this.chain.theirs(Math.ceil(more.length / 100)); const { read, slot } = await this.read(list.slice(0, own), more);
     const pay = read.get(this.o.payer.publicKey.toBase58()); if (pay !== undefined) this.lamports = pay?.lamports ?? 0; const unix = clockUnix(read.get(CLOCK.toBase58())); if (unix !== null && unix !== this.unixSeen) { this.unixSeen = unix; this.clockMs = this.now(); }
-    this.registry.use(read); const now = new Map(this.registry.pick(this.markets).list.map((s) => [s.key, s])); this.served = now; // a new market is served in the round that sees it, and its price account is part of the next read, which comes soon
+    this.registry.use(read); const last = this.registry.pick(this.markets), now = new Map(last.list.map((s) => [s.key, s])); this.over = last.over; this.served = now; // a new market is served in the round that sees it, and its price account is part of the next read, which comes soon
     this.watch?.keep([...now.values()].filter((s) => !s.push && s.sources.length === 1).flatMap((s) => s.sources)); this.unseen = [...now.values()].some((s) => (users || s.official) && !served.has(s.key) && s.sources.some((x) => !read.has(x.toBase58())));
     const known = (k: string) => now.has(k) || foreign.has(k) || this.markets.has(k), take = (x: ReadonlyMap<string, Acct | null>) => { this.put(x, [...x.keys()].filter(known)); for (const [k, a] of x) if (!known(k) && (this.book.rows.has(k) || this.liquidator.mine.has(k))) this.book.put(k, a); };
     take(read); const t = this.now(); for (const k of others) if (read.has(k)) this.foreignMs.set(k, t);
@@ -189,7 +191,7 @@ export class Keeper {
     for (const l of this.liquidator.health()) (/^ALARM/.test(l) ? bad : warn).push(l);
     const few = (l: string[], n: number, what: string) => [...l.slice(0, n), ...(l.length > n ? [`and ${l.length - n} more ${what}`] : [])], theirs: string[] = [], open = (k: string) => (this.markets.get(k)?.activeLegs ?? 0n) > 0n, late: string[] = []; for (const [k, why] of this.prices.alarms) if (!this.served.get(k)?.official) { if (open(k)) theirs.push(`price of ${names(k)}, a user's market: ${why}`); else late.push(names(k)); } else (/limit/.test(why) && open(k) ? bad : warn).push(`price of ${names(k)}: ${why}`);
     for (const o of this.o.cfg.pins.official) { const l = this.registry.launches.get(o.market.toBase58()); if (l && l.state !== "served") (t - this.stats.startMs > 60_000 ? bad : warn).push(`market ${o.symbol} of the manifest is not served: ${l.why}`); }
-    if (this.registry.stats.scanFails && this.registry.stats.scans === 0) bad.push("the launcher records were never read: launched markets are not found"); if (this.cut) warn.push(`${this.cut} market(s) are not served: more than ${this.o.cfg.maxMarkets}`);
+    if (this.registry.stats.scanFails && this.registry.stats.scans === 0) bad.push("the launcher records were never read: launched markets are not found"); if (this.cut) warn.push(cutText(this.over, open, this.o.cfg.maxMarkets));
     if (this.book.badSinceMs !== null && t - this.book.badSinceMs > 120_000) bad.push(`the portfolios could not be listed for ${Math.round((t - this.book.badSinceMs) / 1000)} s`);
     if (this.book.gaps.length) warn.push(`the lists of portfolios do not name everybody: positions on ${this.book.gaps.slice(0, 3).map(names).join("/")} belong to somebody we do not know`);
     const bare = [...this.served.values()].filter((s) => s.official && open(s.key) && (this.markets.get(s.key)?.buffer ?? 1n) === 0n && this.markets.get(s.key)?.status === STATUS.ACTIVE).map((s) => s.name); if (bare.length) warn.push(`the buffer of ${bare.join("/")} is empty: the first broke trader ends the market (deposit some)`);
