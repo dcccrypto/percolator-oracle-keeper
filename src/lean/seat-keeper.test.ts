@@ -120,7 +120,7 @@ test("Pyth: not there yet is asked again, and a price that is posted already is 
 });
 
 // ---- duty C ----
-const book = (c: Chain, loss: bigint) => { const b = Buffer.alloc(472); b[7] = 8; b.writeBigUInt64LE(loss, 392); b.writeBigUInt64LE(core.parseMarket(account("market").data).markPrice, 400); b.writeBigUInt64LE(c.slot, 408); c.put(pool.cfg, b, rc); };
+const book = (c: Chain, loss: bigint) => { const b = Buffer.alloc(472); b.writeUInt32LE(0x43524c50, 0); b[7] = 8; b.writeBigUInt64LE(loss, 392); b.writeBigUInt64LE(core.parseMarket(account("market").data).markPrice, 400); b.writeBigUInt64LE(c.slot, 408); c.put(pool.cfg, b, rc); };
 test("a pool that lost too much: the winners are asked to close, the losers and a calm pool are left alone", async () => {
   const c = new Chain(); c.slot = BigInt(SLOT); const um = Buffer.from(account("market").data); um.writeBigUInt64LE(90n, 240); c.put(pool.market, um, P.percolator); /* 90 bps a step: a market of a user */ c.put(pool.lpPortfolio, account("short").data, P.percolator);
   const long = key(), short = key(); c.put(long, account("long").data, P.percolator); c.put(short, account("short").data, P.percolator);
