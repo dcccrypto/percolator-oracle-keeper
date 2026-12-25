@@ -75,4 +75,7 @@ seat("SEAT_REFUSE", "r4 F2, seats", 2, [sit(6, 2, 1_000, 2_060, "refused twice")
 // ---- seen on devnet by keeper-big-1225: getProgramAccounts leaves accounts out without an error
 add("devnet, keeper-big-1225", "GAPS", { markets: fall([[5, 86]]), groups: [many(6, 36_000, 1_130, { name: "larger" }), many(60, 3_000, 1_130, { name: "smaller" })], node: { ...node, gaps: 0.4 }, takers: { own: 6, user: 0, usd: 1_000_000 } }, { short: true });
 seat("SEAT_GAPS", "devnet, keeper-big-1225", 5, [sit(100, 5, 480)], { node: { gaps: 0.4 }, path: steps, short: true });
+// ---- second audit wave, 25 Dec: the pushers post one after the other, so the price that counts is old most of the time, and the mark must not run ahead of the stops of the pool
+const old = (name: string, times: number, turns: number, away?: number) => add("audit 25 Dec, aw2-keeper-many-01", name, { which: "launch", markets: [{ n: 1, kind: "pool", buffer: 10_000, pool: 50_000, path: [[1, 100 * times]], cranked: 0, turns, ...(away === undefined ? {} : { away }) }], groups: [{ n: 5, name: "winners", bps: 13_300, legs: [{ at: 0, usd: 1_500 }] }], secs: 850, slotMs: 240 }, { want: { only: true, pool: 75 }, short: true });
+old("SEAT_OLD_6X", 6, 125); old("SEAT_OLD_6X_AWAY", 6, 125, 2); old("SEAT_OLD_4X_AWAY", 4, 125, 2);
 export const CASES = all; export const named = (n: string) => all.filter((c) => c.name === n || (n.endsWith("*") && c.name.startsWith(n.slice(0, -1))));

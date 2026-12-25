@@ -51,7 +51,7 @@ test("U_REST a $5 position with a lot of margin is all that is left of a full ma
 
 test("U_SHORT the price rises: shorts are closed the same way; the pool takes over those on its own side, so they do not have to be broke first", T, async () => {
   const s = await stage(1, [2_000n], { bps: 6_000n }), { w, k, all: [long], pools: [p] } = s, short = s.sit(p, 500n, 2_050n, false); await w.run(k, 20_000); // the pool is short, and so is he
-  fall(s, 125n); await w.run(k, 400_000, () => !open(w, short)); assert.ok(!open(w, short)); assert.ok(open(w, long)); assert.ok(under(w).length > 0); assert.equal(broke(w), 0); assert.equal(paid(s), 0); fine(s);
+  fall(s, 120n); await w.run(k, 400_000, () => !open(w, short)); assert.ok(!open(w, short)); assert.ok(open(w, long)); assert.ok(under(w).length > 0); assert.equal(broke(w), 0); assert.equal(paid(s), 0); fine(s);
 });
 
 for (const who of ["POOL", "SEAT", "SEAT_BY_OP22"] as const) test(`U_DEAD_${who} the ${who === "SEAT_BY_OP22" ? "RiskController" : "Core"} closes the last long, who is broke, so the ${who === "POOL" ? "pool" : "seat"} on the other side keeps units that are worth no contract${who === "POOL" ? "" : ", and every order in the running market is refused"}: the keeper clears them, orders work, and the record of the seat follows`, T, async (c) => {
@@ -166,8 +166,13 @@ test("U_NEW six full markets fall together, 60 requests a minute, and a stranger
 });
 
 test("U_HEDGE a trader who is short holds the other side of half of the longs, so the pool does not hold the other side of all of them: it takes the rest over, and nobody is closed broke", T, async (c) => {
-  const s = await stage(1, Array(10).fill(1_000n)), { w, k, all, pools: [p] } = s; s.sit(p, 5_000n, 9_000n, false); await w.run(k, 40_000); fall(s, 70n); await w.run(k, 600_000, () => !all.some((x) => open(w, x)));
+  const s = await stage(1, Array(10).fill(1_000n)), { w, k, all, pools: [p] } = s; s.sit(p, 5_000n, 9_000n, false); await w.run(k, 40_000); fall(s, 84n); await w.run(k, 600_000, () => !all.some((x) => open(w, x)));
   c.diagnostic(`${under(w).length} op 22, ${broke(w)} closed broke, the buffer paid $${paid(s)}`); assert.ok(!all.some((x) => open(w, x))); assert.equal(broke(w), 0); assert.equal(paid(s), 0); assert.ok(w.P(p.lp).legs[0].side === 1, "the pool is long now"); assert.equal(w.M(p.l.market).statusName, "Active"); assert.equal(w.conserved(), 0n);
+});
+
+test("U_REACH the feed jumps past the price where they are broke: the pool gives back what it holds, but takes nobody over whose money does not reach that price; the keeper does not ask for it, and the Core closes them once they are broke", T, async (c) => {
+  const s = await stage(1, Array(10).fill(1_000n)), { w, k, all, pools: [p] } = s; s.sit(p, 5_000n, 9_000n, false); await w.run(k, 40_000); fall(s, 70n); await w.run(k, 600_000, () => !all.some((x) => open(w, x)));
+  c.diagnostic(`${under(w).length} op 22, ${broke(w)} closed broke, the buffer paid $${paid(s)}`); assert.ok(!all.some((x) => open(w, x))); assert.ok(broke(w) > 0 && broke(w) <= 6, `${broke(w)}`); assert.ok(under(w).length > 0 && under(w).length <= 4, `${under(w).length} op 22`); assert.ok(paid(s) <= 60, `$${paid(s)}`); assert.ok(w.P(p.lp).legs.every((l) => l.side !== 1), "the pool took somebody over"); assert.equal(w.M(p.l.market).statusName, "Active"); assert.equal(w.conserved(), 0n);
 });
 
 test("U_MANY 5,000 broke seats, the 200 largest refused before: only what one round can send is built, and the refused ones do not take the places", T, async (c) => {
