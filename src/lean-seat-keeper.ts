@@ -1,5 +1,5 @@
 /**
- * Runs lean/seat-keeper.ts (settles closes that were asked on chain) and, with SK_LIQ=1, lean/seat-liq.ts (liquidates from seats of its own). Devnet and local chains only.
+ * Runs lean/seat-keeper.ts (settles closes that were asked on chain), lean/seat-winners.ts (a pool that lost too much closes the winners) and, with SK_LIQ=1, lean/seat-liq.ts (liquidates from seats of its own). Devnet and local chains only.
  *   SK_RPC_URL, SK_MANIFEST (public stack manifest, as lean-orders-feed.ts), SK_KEY_FILE (the payer's key, JSON bytes), SK_PORT (health),
  *   SK_SERVERS (the three price servers' ws urls, comma separated; needed for SK_LIQ=1), SK_LIQ=1, SK_LIQ_USD (put into each new seat),
  *   SK_HERMES_URL, SK_HERMES_KEY_FILE (optional), SK_SHARD (first of our 8 Pyth shard ids, 21323), SK_LIVE=1: without it nothing is sent, only logged.
@@ -10,6 +10,7 @@ import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SYSVAR_CLOCK_PUBK
 import { errText, maskSecrets } from "./lean/rewrite/core.ts";
 import { Pools, Settler, SHARD_BASE, type Hermes, type Read, type Send } from "./lean/seat-keeper.ts";
 import { SeatLiquidator, Servers, type Sock } from "./lean/seat-liq.ts";
+import { Winners } from "./lean/seat-winners.ts";
 import { parsePythAccumulatorUpdate, HERMES_URL } from "./lean/vendor/percolator-cli/lean/pyth.js";
 
 const need = (k: string) => { const v = process.env[k]?.trim(); if (!v) throw new Error(`${k} is not set`); return v; };
@@ -59,7 +60,7 @@ async function main() {
 
   const pools = new Pools({ read, rc, relay, now, log }), base = { read, send, now, log };
   const settler = new Settler({ ...base, pools, payer: payer.publicKey, hermes, shardBase: Number(process.env.SK_SHARD ?? SHARD_BASE) });
-  let lastTick = 0, liquidator: SeatLiquidator | undefined;
+  const winners = new Winners({ ...base, pools }); let lastTick = 0, liquidator: SeatLiquidator | undefined;
   if (liq) {
     const urls = need("SK_SERVERS").split(",").map((s) => s.trim()).filter(Boolean), ws: (WebSocket | undefined)[] = [];
     const socks: Sock[] = urls.map((_, i) => ({ send: (s) => { const w = ws[i]; if (w?.readyState === WebSocket.OPEN) w.send(s); } }));
@@ -68,11 +69,12 @@ async function main() {
     urls.forEach((_, i) => dial(i));
     liquidator = new SeatLiquidator({ ...base, pools, wallet: payer, servers, money: BigInt(Math.round(Number(need("SK_LIQ_USD")) * 1e6)) });
   }
-  http.createServer((_, r) => { r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ live, liq, tickAgoMs: lastTick ? now() - lastTick : null, asks: settler.health(), ...(liquidator ? { liquidation: liquidator.stats } : {}) })); })
+  http.createServer((_, r) => { r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ live, liq, tickAgoMs: lastTick ? now() - lastTick : null, asks: settler.health(), winners: winners.stats, ...(liquidator ? { liquidation: liquidator.stats } : {}) })); })
     .listen(Number(need("SK_PORT")), "127.0.0.1", () => log(`seat keeper up (${live ? "live" : "dry: nothing is sent"}${liq ? ", liquidation on" : ""}), payer ${payer.publicKey.toBase58()}`));
   const every = async (ms: number, what: string, f: () => Promise<void>) => { for (;;) { try { await f(); } catch (e) { log(`${what}: ${errText(e).slice(0, 200)}`); await sleep(1_000); } await sleep(ms); } };
   void every(250, "settle", async () => { await settler.tick(); lastTick = now(); });
-  // the two duties share nothing but the chain and the pools
+  void every(5_000, "winners", () => winners.round());
+  // the duties share nothing but the chain and the pools
   if (liquidator) void every(2_000, "liq", () => liquidator.round());
 }
 process.on("unhandledRejection", (e) => log(`unhandled: ${errText(e).slice(0, 200)}`));

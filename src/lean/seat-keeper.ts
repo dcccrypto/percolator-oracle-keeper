@@ -3,7 +3,7 @@
  * and `log` are given. Also what duty B (seat-liq.ts) shares with it: the chain interfaces and the pools of version 8 with their relays.
  *
  * A pushed feed: from 15 slots after the ask, one try each time the feed account has changed. Pyth: the first price at least 3 s after the ask, posted
- * under shard ids of our own, and settled before the wish is 10 s old.
+ * under shard ids of our own, and settled before the wish is 10 s old. A wish on a pushed feed can be filled for 150 slots.
  */
 import { PublicKey, type Keypair, type TransactionInstruction } from "@solana/web3.js";
 import { groupInstructions } from "./pyth-pusher.ts";
@@ -120,16 +120,19 @@ export class Settler {
       for (const { id, j, p } of ready) {
         if (this.running.size >= max) break;
         if (p.sourceType === SOURCE_PUSH) {
-          const feed = feedOf.get(id); if (!feed || clock.slot < j.seat.askSlot + ord.PUSH_DELAY || j.seen?.equals(feed)) continue;
+          const feed = feedOf.get(id); if (clock.slot > j.seat.askSlot + ord.PUSH_LIFE) { this.tooLate(id, j, `${ord.PUSH_LIFE} slots`); continue; }
+          if (!feed || clock.slot < j.seat.askSlot + ord.PUSH_DELAY || j.seen?.equals(feed)) continue;
           j.seen = Buffer.from(feed); this.start(id, j, () => this.settle(j, p, p.source));
         } else if (p.sourceType === SOURCE_PYTH_V2) {
-          if (clock.ts > j.seat.askTime + ord.ASK_LIFE) { if (!j.late) { j.late = true; this.stats.late++; this.o.log(`settle ${id}: more than ${ord.ASK_LIFE} s old; only its owner can drop it`); } continue; }
+          if (clock.ts > j.seat.askTime + ord.ASK_LIFE) { this.tooLate(id, j, `${ord.ASK_LIFE} s`); continue; }
           if (clock.ts < j.seat.askTime + ord.ASK_DELAY) continue;
           this.start(id, j, () => this.pyth(j, p));
         }
       }
     } finally { this.ticking = false; }
   }
+
+  private tooLate(id: string, j: Job, life: string) { if (j.late) return; j.late = true; this.stats.late++; this.o.log(`settle ${id}: more than ${life} old; only its owner can drop it`); }
 
   private start(id: string, j: Job, f: () => Promise<SendResult | "later">) {
     const run = (async () => {

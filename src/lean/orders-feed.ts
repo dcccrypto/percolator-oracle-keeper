@@ -24,8 +24,11 @@ export const LATE_MS = 5_000;
 export const EARLY_MS = 120;
 /** between two reads for the same waiting order */
 export const AGAIN_MS = 150;
-/** open interest a side, at most this share of what is in the token's pools right now (both sides). The feed's own cap was set from the depth at the launch */
-export const CAP_OF_DEPTH = 0.1;
+/** open interest a side, at most this share of the least that was in the token's pools (both sides) in the last day, so nobody makes room with money that he
+ *  takes out again. The feed's own cap was set from the depth at the launch, and the pool has its own limit (RiskController's loss book) */
+export const CAP_OF_DEPTH = 0.1, DAY_MS = 86_400_000;
+/** the least of the last day, by hours. After a restart it knows only what it has seen since */
+export class Lowest { private h: { t: number; v: number }[] = []; add(v: number, now: number): number { const t = Math.floor(now / 3_600_000), x = this.h[this.h.length - 1]; if (x?.t === t) x.v = Math.min(x.v, v); else this.h.push({ t, v }); while (this.h[0]!.t <= t - DAY_MS / 3_600_000) this.h.shift(); return Math.min(...this.h.map((y) => y.v)); } }
 
 const legsOf = (m: FeedMarket): (PoolLeg & { quote?: PoolLeg })[] => m.policy.sources.filter((s) => s.kind === "pool") as never;
 
@@ -63,9 +66,9 @@ export interface Lane { reader: PoolReader; /** starts a round */ reset(): void;
 export class OrdersFeed {
   private markets = new Map<string, FeedMarket>(); private hotUntil = new Map<string, number>(); private readAt = new Map<string, number>(); /** per market the first arrival that has no price yet, and the last one */ private want = new Map<string, { a: number; b: number }>(); /** how long after a slot's end the node has it */ private lag = 100;
   private free: Lane[]; private turn = 0;
-  readonly last = new Map<string, Tick>(); fails = 0;
+  readonly last = new Map<string, Tick>(); private depth = new Map<string, Lowest>(); fails = 0;
   constructor(private o: { lanes: Lane[]; slots: Slots; reads: Reads; now: () => number; send: (t: Tick) => void; log: (s: string) => void }) { this.free = [...o.lanes]; }
-  set(ms: FeedMarket[]) { this.markets = new Map(ms.map((m) => [m.id, m])); for (const k of [...this.last.keys()]) if (!this.markets.has(k)) this.last.delete(k); }
+  set(ms: FeedMarket[]) { this.markets = new Map(ms.map((m) => [m.id, m])); for (const k of [...this.last.keys(), ...this.depth.keys()]) if (!this.markets.has(k)) { this.last.delete(k); this.depth.delete(k); } }
   /** somebody has this market open */
   hot(id: string) { if (this.markets.has(id)) this.hotUntil.set(id, this.o.now() + HOT_MS); }
   /** an order for this market has just arrived */
@@ -96,7 +99,7 @@ export class OrdersFeed {
         if (w && first.has(m.id)) this.lag = Math.min(600, Math.max(0, this.lag + (at > w.a ? -10 : 20))); // two of three first reads have the slot
         const p = priceOf(m, lane.reader, (l) => res.get(legKey(l)) === null); if (!p) continue;
         if ((this.last.get(m.id)?.at ?? 0) >= at) continue; // nothing newer than what was said already
-        const room = BigInt(Math.floor(p.depthUsd * CAP_OF_DEPTH * 1e6)), x = { m: m.id, at, px: `${p.px}`, capUsd: `${room < m.capUsd ? room : m.capUsd}` };
+        let low = this.depth.get(m.id); if (!low) this.depth.set(m.id, (low = new Lowest())); const room = BigInt(Math.floor(low.add(p.depthUsd, end) * CAP_OF_DEPTH * 1e6)), x = { m: m.id, at, px: `${p.px}`, capUsd: `${room < m.capUsd ? room : m.capUsd}` };
         this.last.set(m.id, x); if (w && at > w.b) this.want.delete(m.id); else if (w && at > w.a) w.a = at; this.o.send(x);
       }
     } catch (e) { if (/429|too many/i.test(String((e as Error)?.message))) this.o.reads.refused(); this.fail(String((e as Error)?.message ?? e).slice(0, 160)); } finally { this.free.push(lane); }

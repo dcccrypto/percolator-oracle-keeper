@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { MAX_AT_ONCE, Settler, SHARD_BASE, type Acc, type PoolInfo, type Pools, type Read, type SendResult } from "./seat-keeper.ts";
 import { SeatLiquidator, Servers, tradingKey } from "./seat-liq.ts";
+import { Winners } from "./seat-winners.ts";
 import { account, keyOfAccount, pins, SLOT } from "./rewrite/fixtures/fixture.ts";
 import { SOURCE_PUSH, SOURCE_PYTH_V2 } from "./rewrite/vendor/companions/feedrelay.js";
 import * as ord from "./rewrite/vendor/companions/orders.js";
@@ -60,7 +61,7 @@ test("somebody else was faster: no error, no back-off, and the seat is forgotten
   c.seat({ at: seat, state: 0 }); post(c, 2); await round(c, s); post(c, 3); await round(c, s); assert.equal(c.sent.length, 1); assert.equal(s.health().asked, 0);
 });
 test("a seat that always fails backs off and does not keep the others waiting", async () => {
-  const c = new Chain(), s = settler(c, { max: 1 }), bad = c.seat({ askSlot: 900n }), good = c.seat({ askSlot: 950n }); c.slot = 1_100n;
+  const c = new Chain(), s = settler(c, { max: 1 }), bad = c.seat({ askSlot: 900n }), good = c.seat({ askSlot: 950n }); c.slot = 1_040n;
   c.answer = (l) => (l.includes(bad.toBase58()) ? no(1025) : no(ord.OERR.notYet));
   for (let i = 2; i < 12; i++) { post(c, i); await round(c, s, 500); }
   const n = (k: PublicKey) => settles(c).filter((x) => x.label.includes(k.toBase58())).length;
@@ -71,7 +72,7 @@ test("a seat that always fails backs off and does not keep the others waiting", 
   const g = n(good); for (let i = 20; i < 24; i++) { post(c, i); await round(c, s, 61_000); } assert.equal(n(good) - g, 4);
 });
 test("a try that hangs blocks its own seat only, and never more than 8 run at once", async () => {
-  const c = new Chain(), s = settler(c); for (let i = 0; i < 12; i++) c.seat({ askSlot: 900n + BigInt(i) }); c.slot = 1_100n; c.answer = () => new Promise<SendResult>(() => {});
+  const c = new Chain(), s = settler(c); for (let i = 0; i < 12; i++) c.seat({ askSlot: 900n + BigInt(i) }); c.slot = 1_040n; c.answer = () => new Promise<SendResult>(() => {});
   for (let i = 2; i < 8; i++) { post(c, i); await round(c, s, 1_000, false); await new Promise((r) => setImmediate(r)); }
   assert.equal(c.sent.length, MAX_AT_ONCE); assert.equal(new Set(c.sent.map((x) => x.label)).size, MAX_AT_ONCE); assert.equal(s.health().running, 8);
 });
@@ -150,4 +151,19 @@ test("liquidation: an empty wallet opens no half seat", async () => {
   const w = liqWorld(83.5); w.c.accs.delete(w.seat.toBase58());
   const dex = Buffer.alloc(core.DEX_SIZE); dex.writeUInt32LE(core.MAGIC.DEX, 0); w.c.put(pool.dex, dex, P.percolator); w.c.put(new PublicKey(Buffer.alloc(32)), Buffer.alloc(82), key());
   await w.l.round(); assert.equal(w.c.sent.length, 0); assert.match(w.c.lines.join(), /no seat: the wallet has 0/);
+});
+
+// ---- duty C ----
+const book = (c: Chain, loss: bigint) => { const b = Buffer.alloc(472); b.writeBigUInt64LE(loss, 392); b.writeBigUInt64LE(core.parseMarket(account("market").data).markPrice, 400); b.writeBigUInt64LE(c.slot, 408); c.put(pool.cfg, b, rc); };
+test("a pool that lost too much: the winners are asked to close, the losers and a calm pool are left alone", async () => {
+  const c = new Chain(); c.slot = BigInt(SLOT); c.put(pool.market, account("market").data, P.percolator); c.put(pool.lpPortfolio, account("short").data, P.percolator);
+  const long = key(), short = key(); c.put(long, account("long").data, P.percolator); c.put(short, account("short").data, P.percolator);
+  const win = c.seat({ portfolio: long, state: 0 }); c.seat({ portfolio: short, state: 0 }); const w = new Winners({ ...c.base, pools: poolsOf(SOURCE_PUSH) }), eq = core.parsePortfolio(account("short").data), all = eq.capital + eq.totalLockedMm;
+  book(c, all / 20n); await w.round(); assert.equal(c.sent.length, 0, "a twentieth is no reason");
+  book(c, all); await w.round(); assert.equal(c.sent.length, 1); const ix = c.sent[0]!.ixs.at(-1)!; assert.equal(ix.data[0], 21); assert.ok(ix.keys[3]!.pubkey.equals(win)); assert.ok(ix.keys[4]!.pubkey.equals(long));
+  c.seat({ at: win, portfolio: long, state: 1, askSlot: BigInt(SLOT) - 10n }); await w.round(); assert.equal(c.sent.length, 1, "a wish is open"); c.seat({ at: win, portfolio: long, state: 1, askSlot: BigInt(SLOT) - 200n }); await w.round(); assert.equal(c.sent.length, 2, "that one was never filled");
+  await new Winners({ ...c.base, pools: poolsOf(SOURCE_PYTH_V2) }).round(); assert.equal(c.sent.length, 2, "a pool on a public feed has no book");
+});
+test("pushed feed: a wish that is older than 150 slots is not tried", async () => {
+  const c = new Chain(), s = settler(c); c.seat({ askSlot: 900n }); c.slot = 1_051n; await round(c, s); assert.equal(c.sent.length, 0); assert.equal(s.health().late, 1);
 });

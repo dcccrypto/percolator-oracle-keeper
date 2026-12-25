@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { COLD_MS, EARLY_MS, HOT_MS, LATE_MS, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
+import { COLD_MS, DAY_MS, EARLY_MS, HOT_MS, LATE_MS, Lowest, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
 import { loadPolicy, type PoolLeg } from "./pushfeed/policy.ts";
 import { legKey } from "./pushfeed/sources/pool.ts";
 import { expandUserPolicy, SOL_USD_LEG, type FeedEvent } from "./pushfeed/user-policy.ts";
@@ -31,9 +31,10 @@ test("price: the money in the pools weighs them, in the feed's unit", () => {
   assert.equal(priceOf(market("a"), base() as never, (l) => l.pool !== sol)!.px, 2_100_000n, "no SOL price: only the USDC pool counts");
   assert.equal(priceOf(market("a"), base() as never, () => false), undefined);
 });
-test("the limit: a tenth of the depth of now, never over the feed's", async () => {
+test("the limit: a tenth of the least depth, never over the feed's", async () => {
   const r = base(), s = start(r, [market("a")]); await s.f.round(); assert.equal(s.out[0]!.capUsd, "5000000000");
-  r.side[P[0]] = 100_000; s.tick(COLD_MS); await s.f.round(); assert.equal(s.out[1]!.capUsd, "10000000000");
+  r.side[P[0]] = 100_000; s.tick(COLD_MS); await s.f.round(); assert.equal(s.out[1]!.capUsd, "5000000000", "more money in the pool for a moment");
+  r.side[P[0]] = 25; s.tick(COLD_MS); await s.f.round(); assert.equal(s.out[2]!.capUsd, "2000000000"); r.side[P[0]] = 1_000_000; s.tick(DAY_MS + 3_600_000); await s.f.round(); assert.equal(s.out[3]!.capUsd, "10000000000", "a day later, up to the feed's own");
 });
 test("which slot runs: the earliest news counts, late and jumpy news does not", () => {
   const x = new Slots(); assert.equal(x.start(5, 1), undefined);
@@ -69,4 +70,8 @@ test("a slow answer does not replace a newer price, and an order without a price
 test("more waiting markets than one call can carry: they take turns", () => {
   const ms = Array.from({ length: 40 }, (_, i) => market(`m${i}`, -9, [["ps", P[0], "SOL"]])), s = start(base(), ms); s.tick(10_000); const t0 = s.t; ms.forEach((m) => s.f.order(m.id)); const seen = new Map<string, number>();
   for (let i = 0; i < 40; i++) for (const m of s.f.pick(t0 + 1_000 + i)) seen.set(m.id, (seen.get(m.id) ?? 0) + 1); assert.equal(seen.size, 40); assert.ok(Math.min(...seen.values()) >= 30);
+});
+test("the room follows the least depth of the last day", () => {
+  const l = new Lowest(), h = 3_600_000; assert.equal(l.add(50_000, 10 * h), 50_000); assert.equal(l.add(20_000, 11 * h), 20_000); assert.equal(l.add(900_000, 11 * h + 5), 20_000, "money put in for a moment makes no room");
+  assert.equal(l.add(900_000, 34 * h), 20_000); assert.equal(l.add(900_000, 35 * h), 900_000, "a day later the low hour is gone");
 });
