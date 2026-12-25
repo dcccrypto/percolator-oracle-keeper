@@ -2,7 +2,7 @@
  * rewrite/winners.ts — the stop of a pool on a market of a user (RiskController ops 21 and 16; docs/pool-orders.md there, "Whoever can move the price").
  *
  * Whoever has the money can move the price of a thin token, so the pool keeps a book of what it lost. When that is more than a fifth of what it has left, or its own position is worth more than half of its
- * money, anybody may close the positions that win from it. This is that anybody; nobody else does it, and what the pool can lose is only bounded if it happens within about 25 slots.
+ * money, anybody may close the positions that win from it. This is that anybody; nobody else does it, and what the pool can lose is only bounded if it happens soon: the program fills a mark at the first price that is at least 15 slots younger, and the pushers post every 25 slots or so.
  *
  *   ask      op 21 marks a seat. It cannot trade, drop the mark or take money out while the mark can be filled (150 slots)
  *   settle   op 16 fills it, at the first price that our pushers agreed on at least 15 slots later or at the mark, whichever is worse for the seat; without a fee, the gain is the seat's
@@ -47,7 +47,7 @@ export function share(list: readonly Work[], places: number, each: number): Item
 export class Winners {
   readonly stats = { asked: 0, filled: 0 }; /** pools over the line now, for health */ readonly over = new Map<string, string>();
   private readonly books = new Map<string, Book & { readMs: number }>();
-  /** seats that are marked, or were asked for a moment ago: portfolio -> its pool, since when (null: not seen yet), and when we asked */ private readonly marked = new Map<string, { cfg: string; seat: PublicKey; since: bigint | null; asked: number }>();
+  /** seats that are marked, or were asked for a moment ago: portfolio -> its pool, since when (null: not seen yet), when we asked, and the bank that showed the mark last */ private readonly marked = new Map<string, { cfg: string; seat: PublicKey; since: bigint | null; asked: number; seen: number }>();
   constructor(readonly o: { program: PublicKey | null; percolator: PublicKey; dex: PublicKey; batch: Batcher; now: () => number }) {}
 
   /** the slot in which something was last sent for a pool */ private readonly turn = new Map<string, number>();
@@ -62,8 +62,8 @@ export class Winners {
   use(read: ReadonlyMap<string, Acct | null>, pools: readonly PoolOf[], slot: number): void {
     const { program } = this.o; if (!program) return; for (const x of pools) { const a = read.get(x.cfg.toBase58()); if (a && a.owner.equals(program) && a.data.length >= 416) this.books.set(x.market, { ...bookOf(a.data), readMs: this.o.now() }); }
     for (const [k, x] of this.marked) {
-      const a = read.get(x.seat.toBase58()); if (a === undefined) continue; const on = a && a.owner.equals(program) && a.data.length === SEAT_SIZE && a.data[6] === FORCED ? a.data.readBigUInt64LE(128) : null;
-      if (on !== null) { if (x.since === null) { this.o.batch.landed(`ask:${k}`); this.stats.asked++; } x.since = on; } else if (x.since !== null) { this.o.batch.landed(`fill:${k}`); this.stats.filled++; this.marked.delete(k); } else if (slot - x.asked >= GONE_SLOTS) this.marked.delete(k);
+      const a = read.get(x.seat.toBase58()); if (a === undefined || (a && a.slot < x.seen)) continue; /* (a node that is behind does not know the mark) */ const on = a && a.owner.equals(program) && a.data.length === SEAT_SIZE && a.data[6] === FORCED ? a.data.readBigUInt64LE(128) : null;
+      if (on !== null) { if (x.since === null) { this.o.batch.landed(`ask:${k}`); this.stats.asked++; } x.since = on; x.seen = a!.slot; } else if (x.since !== null) { this.o.batch.landed(`fill:${k}`); this.stats.filled++; this.marked.delete(k); } else if (slot - x.asked >= GONE_SLOTS) this.marked.delete(k);
     }
   }
 
@@ -88,7 +88,7 @@ export class Winners {
     const n = Math.max(2, Math.floor(most / 3)), out = [...share(fills, most - n, FILLS), ...share(asks, n, ASKS)]; for (const i of out) this.turn.set(i.group.slice(i.group.indexOf(":") + 1), slot); if (out.length) this.busy = true; return out;
   }
   /** what was asked for is looked for from now on; also when it was refused: maybe somebody else was faster. He is asked for again after 8 slots without a mark */
-  sent(items: readonly Item[], seat: (portfolio: string) => SeatOf | null, slot: number): void { for (const i of items) if (i.key.startsWith("ask:")) { const k = i.key.slice(4), s = seat(k); if (s) this.marked.set(k, { ...s, since: null, asked: slot }); } }
+  sent(items: readonly Item[], seat: (portfolio: string) => SeatOf | null, slot: number): void { for (const i of items) if (i.key.startsWith("ask:")) { const k = i.key.slice(4), s = seat(k); if (s) this.marked.set(k, { ...s, since: null, asked: slot, seen: 0 }); } }
 }
 
 /** `[rcfg W, percolator, dex, market W, lp W, rcPda, portfolio W, seat W, record W, relayCfg, price]`, data `[16]` */

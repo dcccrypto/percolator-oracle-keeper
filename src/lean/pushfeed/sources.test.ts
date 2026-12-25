@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { PublicKey, type AccountInfo } from "@solana/web3.js";
 import type { PoolLeg, Policy } from "./policy.ts";
 import { SourceHub, DEFAULT_MIN_INTERVAL_MS } from "./sources/index.ts";
-import { cpmmSpot, decodeCpmm, decodeTokenAccount, decodeWhirlpool, budgetedPoolReader, holdMsFor, PoolReader, whirlpoolSpot, CPMM_PROGRAM, WHIRLPOOL_PROGRAM, type PoolConn } from "./sources/pool.ts";
+import { DEXES, poolSpot, cpmmSpot, decodeCpmm, decodeTokenAccount, decodeWhirlpool, budgetedPoolReader, holdMsFor, PoolReader, whirlpoolSpot, CPMM_PROGRAM, WHIRLPOOL_PROGRAM, type PoolConn } from "./sources/pool.ts";
 import { pythHermes } from "./sources/pyth-hermes.ts";
 import { jupiterV3 } from "./sources/jupiter.ts";
 import { coingecko } from "./sources/coingecko.ts";
@@ -209,4 +209,10 @@ test("fixed source is refused unless allowed (tests only)", async () => {
   const hub = new SourceHub(ctxWith(fetch, { allowFixed: false }));
   const r = await hub.fetch([pol("A", [{ kind: "fixed", price: 1, maxAgeSec: 5 }, { kind: "fixed", price: 2, maxAgeSec: 5 }])]);
   assert.match(r.obs.get("A")![0]!.err!, /not allowed/);
+});
+
+test("a pool with concentrated liquidity: only what lies at its price counts, whatever its vaults hold, and one with nothing there has no price", () => {
+  const v = DEXES["orca-whirlpool"].view(buf("orca_sol_usdc")), p = decodeWhirlpool(buf("orca_sol_usdc")), sqrt = Number(p.sqrtPrice) / 2 ** 64, [a, b] = v.depth!;
+  assert.ok(Math.abs(Number(a) / (Number(p.liquidity) / sqrt) - 1) < 1e-6); assert.ok(Math.abs(Number(b) / (Number(p.liquidity) * sqrt) - 1) < 1e-6); assert.ok(Math.abs(Number(b) / Number(a) / v.raw! - 1) < 1e-6, "both sides are worth the same at the price"); assert.equal(v.dry, false);
+  assert.ok(poolSpot(v, solUsdc) > 0); assert.throws(() => poolSpot({ ...v, dry: true }, solUsdc), /has no liquidity at its price/);
 });

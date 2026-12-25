@@ -29,6 +29,12 @@ test("B_ORDER five pools over the line and places for two: each has its turn, no
   const served = [1, 2, 3].map((n) => { const l = k.winners.plan(sys.pooled(w.slot), k.markets, k.book.rows, (p) => k.seats.get(p), w.slot + n, 2); return new Set(l.map((x) => x.group)); }); c.diagnostic(`pools in each of three rounds: ${served.map((x) => x.size)}`); assert.equal(new Set(served.flatMap((x) => [...x])).size, 5);
 });
 
+test("B_BEHIND a node that is behind shows a marked seat as not marked: the mark is not forgotten, and nobody is asked for twice", T, async () => {
+  const s = await stage([2_250n]), { w, k, all: [him] } = s, sys = k as any; s.to(s.f, 500n); await w.run(k, 1_500_000, () => sys.winners.marked.get(him.pfl.toBase58())?.since != null);
+  const a = w.get(him.seat)!, data = Buffer.from(a.data); data[6] = 1; const x = sys.winners.marked.get(him.pfl.toBase58()), filled = k.winners.stats.filled; k.winners.use(new Map([[him.seat.toBase58(), { ...a, data, slot: x.seen - 1 }]]) as any, [], w.slot); assert.ok(sys.winners.marked.has(him.pfl.toBase58())); assert.equal(k.winners.stats.filled, filled);
+  await s.until([him]); assert.equal(count(w, 21), 1); assert.equal(k.winners.o.batch.stats.refused, 0);
+});
+
 test("B_BUST the buffer of a market runs out while its winners are marked, so the program ends it at once: their marks are forgotten, and nothing keeps the keeper fast", T, async () => {
   const s = await stage([1_500n, 1_500n]), { w, k, all, l } = s, sys = k as any; s.to(s.f, 500n); await w.run(k, 1_500_000, () => all.every((x) => marked(w, x)) && sys.winners.marked.size === 2);
   const key = l.market.toBase58(), ended = new Map([...k.markets].map(([m, x]) => [m, m === key ? { ...x, status: STATUS.WINDDOWN } : x])), plan = (after: number) => k.winners.plan(sys.pooled(w.slot), ended as any, k.book.rows, (p) => k.seats.get(p), w.slot + after); assert.equal(plan(400).length, 0); assert.equal(sys.winners.marked.size, 0); assert.equal(k.winners.busy, false);
