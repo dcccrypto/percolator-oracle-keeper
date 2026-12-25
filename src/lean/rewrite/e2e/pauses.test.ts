@@ -1,6 +1,7 @@
 /** A trader with a position on BTC and activity in launched markets: what fails there never delays, shrinks or stops what is done on BTC. (The first cases are those of the council's second review.) */
 import assert from "node:assert/strict";
-import { Keypair, SystemProgram } from "@solana/web3.js";
+import bs58 from "bs58";
+import { Keypair, SystemProgram, Transaction } from "@solana/web3.js";
 import { FR, U, World, core, test, mkt, type Feed, type Launched, type Trader } from "./world.js";
 import type { Keeper } from "../keeper.js";
 const T = (n: string, f: (c: any) => Promise<void>) => test(n, { timeout: 1_500_000 }, f);
@@ -76,27 +77,24 @@ async function both(o: { user?: (method: string, tx: string) => unknown } = {}) 
 }
 const onBtc = (w: World, v: Trader) => w.lines.filter((l) => l.includes(" TAKEN OVER BTC") && l.includes(v.pfl.toBase58())).length;
 
+/** the node takes every takeover on users' markets, and none ever lands */
+const swallow = (s: { w: World; user: Trader[] }, n: { dropped: number }) => { const set = new Set(s.user.map((t) => t.pfl.toBase58())); s.w.fault = (method, a) => { if (method !== "sendTransaction" || !s.w.takes(method, [a[0]]).some((q) => set.has(q.taker))) return undefined; n.dropped++; return bs58.encode(Transaction.from(a[0]).signature!); }; };
 T("HELD a takeover on a user's market whose fate nobody knows does not hold back the takeover of his BTC position", async (c) => {
-  const { w, k, btc, meme, x, v, f } = await both(), user = () => k.outbox.open().filter((r) => r.market === x.market.toBase58()); let dropped = 0;
-  w.fault = (method, a) => { if (method !== "sendTransaction") return undefined; const r = k.outbox.open().find((q) => q.market === x.market.toBase58() && q.raw === Buffer.from(a[0]).toString("base64")); if (!r) return undefined; dropped++; return r.sig; }; // the node takes it, and it never lands
-  w.post(meme, 84n * U); await w.run(k, 900_000, () => user().length > 0); assert.ok(user().length > 0, "the case: a takeover on the user's market is open"); const t0 = w.ms, before = onBtc(w, v);
-  w.post(f[0], 88n * U); await w.run(k, 40_000, () => onBtc(w, v) > before); c.diagnostic(`BTC taken after ${(w.ms - t0) / 1000} s with ${user().length} open on the user's market, ${dropped} sends lost`); assert.ok(user().length > 0, "the case: it is still open"); assert.ok(onBtc(w, v) > before, w.lines.slice(-4).join("\n")); assert.equal(w.conserved(), 0n); void btc;
+  const s = await both(), { w, k, meme, v, f } = s, n = { dropped: 0 }; swallow(s, n);
+  w.post(meme, 84n * U); await w.run(k, 900_000, () => n.dropped > 0); assert.ok(n.dropped > 0, "the case: a takeover on the user's market is on its way"); const t0 = w.ms, before = onBtc(w, v);
+  w.post(f[0], 88n * U); await w.run(k, 40_000, () => onBtc(w, v) > before); c.diagnostic(`BTC taken after ${(w.ms - t0) / 1000} s, ${n.dropped} takeovers lost on the user's market`); assert.ok(k.liquidator.flights.mayBring(s.x.market.toBase58(), () => 0) > 0n, "what may still land there counts"); assert.ok(onBtc(w, v) > before, w.lines.slice(-4).join("\n")); assert.equal(w.conserved(), 0n);
 });
-
 T("COUNT takeovers refused on a user's market make those on BTC neither smaller nor later, and old trouble there does not make the rounds slow when BTC falls", async (c) => {
-  const { w, k, meme, x, v, f, at } = await both(); let refused = 0;
-  w.fault = (method, a) => { if (method !== "simulateTransaction") return undefined; const m = a[0]?.message, names = m?.staticAccountKeys?.some((q: any) => q.equals(x.market)), code = names && m.compiledInstructions.some((i: any) => m.staticAccountKeys[i.programIdIndex].equals(w.ids.percolator) && i.data[0] === 15) && !m.staticAccountKeys.some((q: any) => s0.has(q.toBase58())); if (!code) return undefined; refused++; return { context: { slot: w.slot }, value: { err: { InstructionError: [m.compiledInstructions.length - 1, { Custom: 107 }] }, logs: [] } }; };
-  const s0 = new Set(k.outbox.open().map((r) => r.taker)); for (const t of (k as any).takers) if (!(k as any).liquidator.o.userTakers.has(t.toBase58())) s0.add(t.toBase58());
-  w.post(meme, 84n * U); await w.run(k, 900_000, () => refused >= 4); assert.ok(refused >= 4, `the case: ${refused} refusals`); await w.run(k, 40_000); const p = v.pfl.toBase58(), counts = ["refused", "tight"].flatMap((m) => [...((k.liquidator as any)[m] ?? []) as Map<string, number>]).filter(([q]) => q === p || q === `${p}:0`).map(([, n]) => n);
-  c.diagnostic(`counted against his turn and his takeovers on BTC: ${counts.join() || "nothing"}`); assert.deepEqual(counts, []); const was = at(); let hot: boolean | null = null; w.post(f[0], 88n * U); await w.run(k, 900_000, () => { const r = at(); if (r?.own && hot === null) hot = k.liquidator.hot; return onBtc(w, v) > 0; });
+  const s = await both(), { w, k, meme, v, f, at } = s, set = new Set(s.user.map((t) => t.pfl.toBase58())), p = v.pfl.toBase58(); let refused = 0;
+  w.fault = (method, a) => { const x = w.takes(method, a).find((q) => set.has(q.taker)); if (!x) return undefined; refused++; return w.deny(method, x.n - 1, 122); }; // (his own refresh, which stands before it: his markets are not those that we read)
+  w.post(meme, 84n * U); await w.run(k, 900_000, () => refused >= 4); assert.ok(refused >= 4, `the case: ${refused} refusals`); await w.run(k, 40_000); const { flights } = k.liquidator;
+  assert.equal(flights.marked(p, false), true, "the case: known there"); assert.equal(flights.marked(p, true), false, "and not on ours"); assert.equal(flights.size(p, "take", true), 16); const was = at(); let hot: boolean | null = null; w.post(f[0], 88n * U); await w.run(k, 900_000, () => { const r = at(); if (r?.own && hot === null) hot = k.liquidator.hot; return onBtc(w, v) > 0; });
   c.diagnostic(`${refused} refusals; in trouble before: ${was ? Math.round((w.ms - was.sinceMs) / 1000) : 0} s; hot in the first round of BTC's trouble: ${hot}`); assert.notEqual(hot, false); assert.ok(onBtc(w, v) > 0); assert.equal(w.conserved(), 0n);
 });
-
 T("HELDREFRESH a takeover on a user's market whose fate nobody knows, of a trader who has paid in since, does not hold back the refresh of what he owes on BTC", async (c) => {
-  const { w, k, btc, meme, x, v, f, at } = await both(), user = () => k.outbox.open().filter((r) => r.market === x.market.toBase58()), done = () => w.lines.filter((l) => l.includes(`REFRESH ${v.pfl.toBase58().slice(0, 6)}`)).length;
-  w.fault = (method, a) => { if (method !== "sendTransaction") return undefined; const r = k.outbox.open().find((q) => q.market === x.market.toBase58() && q.raw === Buffer.from(a[0]).toString("base64")); return r ? r.sig : undefined; };
-  w.post(meme, 84n * U); await w.run(k, 900_000, () => user().length > 0); assert.ok(user().length > 0, "the case: a takeover on the user's market is open"); w.deposit(v.pfl, 3_000n * U); w.post(meme, w.M(x.market).markPrice); const t0 = w.ms, before = done(); w.post(f[0], 92n * U);
-  await w.run(k, 60_000, () => done() > before || !user().length); c.diagnostic(`refreshed after ${(w.ms - t0) / 1000} s with ${user().length} open; buffer of BTC ${w.M(btc).buffer}`); assert.ok(done() > before, "no refresh while it was open"); assert.ok(!at(), "the case: he is above his margin"); assert.ok(user().length > 0, "the case: it is still open"); assert.equal(w.conserved(), 0n);
+  const s = await both(), { w, k, btc, meme, x, v, f, at } = s, n = { dropped: 0 }, done = () => w.lines.filter((l) => l.includes(`REFRESH ${v.pfl.toBase58().slice(0, 6)}`)).length; swallow(s, n);
+  w.post(meme, 84n * U); await w.run(k, 900_000, () => n.dropped > 0); assert.ok(n.dropped > 0, "the case: a takeover on the user's market is on its way"); w.deposit(v.pfl, 3_000n * U); w.post(meme, w.M(x.market).markPrice); const t0 = w.ms, before = done(); w.post(f[0], 92n * U);
+  await w.run(k, 60_000, () => done() > before); c.diagnostic(`refreshed after ${(w.ms - t0) / 1000} s; buffer of BTC ${w.M(btc).buffer}`); assert.ok(done() > before, "no refresh"); assert.ok(!at(), "the case: he is above his margin"); assert.equal(w.conserved(), 0n);
 });
 
 /** `many`: a stranger launches a market every two seconds and a position changes in one of his markets all the time */
@@ -110,7 +108,7 @@ T("REQUESTS a stranger who launches and trades all the time does not use up the 
 T("SAVED a gain in a user's market that saved him a moment ago does not cost him the save by his gain on ours", async (c) => {
   const s = await stage(2, 2), { w, k, f, l } = s, meme = w.feed("MEME", 100n * U), x = w.launch(meme); await w.run(k, 60_000, () => w.M(x.market).markPrice > 0n); w.buffer(x.market, 200n * U);
   const v = w.trader(2_400n * U), name = v.pfl.toBase58(), lines = (t: string) => w.lines.filter((q) => q.includes(t) && q.includes(name.slice(0, 6))).length; w.trade(l[0].market, v, s.maker, 90n * U); w.trade(l[1].market, v, w.trader(3_000n * U), 90n * U); w.trade(x.market, v, w.trader(3_000n * U), 45n * U); await w.run(k, 20_000);
-  w.post(meme, 102n * U); w.post(f[0], 80n * U); await w.run(k, 900_000, () => lines("that owe its gain") > 0 || lines("TAKEOVER") > 0); assert.equal(lines("TAKEOVER"), 0); assert.ok(lines("that owe its gain") > 0, "the case: saved by the gain in the user's market"); const t0 = w.ms, n = lines("that owe its gain");
-  w.post(meme, w.M(x.market).markPrice); w.post(f[1], 130n * U); await w.run(k, 55_000, () => lines("that owe its gain") > n || lines("TAKEOVER") > 0); c.diagnostic(`${(w.ms - t0) / 1000} s later: ${lines("that owe its gain") - n} more saves, ${lines("TAKEOVER")} takeovers`);
-  assert.equal(lines("TAKEOVER"), 0, w.lines.slice(-6).join("\n")); assert.ok(lines("that owe its gain") > n, "the case: he needs the gain on ours within the minute"); assert.equal(w.conserved(), 0n);
+  w.post(meme, 102n * U); w.post(f[0], 80n * U); await w.run(k, 900_000, () => lines("that owe its gain") > 0 || lines(" TAKE ") > 0); assert.equal(lines(" TAKE "), 0); assert.ok(lines("that owe its gain") > 0, "the case: saved by the gain in the user's market"); const t0 = w.ms, n = lines("that owe its gain");
+  w.post(meme, w.M(x.market).markPrice); w.post(f[1], 130n * U); await w.run(k, 55_000, () => lines("that owe its gain") > n || lines(" TAKE ") > 0); c.diagnostic(`${(w.ms - t0) / 1000} s later: ${lines("that owe its gain") - n} more saves, ${lines(" TAKE ")} takeovers`);
+  assert.equal(lines(" TAKE "), 0, w.lines.slice(-6).join("\n")); assert.ok(lines("that owe its gain") > n, "the case: he needs the gain on ours within the minute"); assert.equal(w.conserved(), 0n);
 });

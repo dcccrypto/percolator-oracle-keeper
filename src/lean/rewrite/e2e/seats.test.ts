@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { SystemProgram } from "@solana/web3.js";
 import { FR, U, World, core, mkt, test, type Launched, type Trader } from "./world.js";
 import { keyOf } from "../core.js";
-import { planTakeover } from "../plan.js";
+import { planTakeover } from "../fixtures/take.js";
 
 const T = (n: string, f: (c: any) => Promise<void>) => test(n, { timeout: 1_500_000 }, f);
 const ops = (w: World, op: string) => w.landed.filter((x) => x.ok && x.ops.includes(op)), keys = (t: Trader[]) => t.map((x) => x.pfl), tight = { imBps: 5_000n, mmBps: 4_950n };
@@ -71,7 +71,7 @@ async function queue(c: any, crowd: "none" | "btc" | "user", n: number, moves: b
   let moved: string | null = null; const str = moves === "stranger" ? w.trader(20_000n * U) : null;
   /** a stranger takes over all that is needed, as anybody may (Op 15), just before we do */ const first = () => { const L = w.P(v), T = w.P(str!), mk = new Map([...new Set([...L.legs, ...T.legs].map(mkt))].map((q) => [q, w.M(keyOf(q))])), p = planTakeover(L, btc.toBase58(), T, mk, BigInt(w.slot)); if (!p.ok) return { ok: false, code: p.why as any };
     return w.send([...p.refresh.map((q) => core.refreshPortfolio(w.ids.percolator, { dex: w.dex.publicKey, portfolio: q.who === "loser" ? v.pfl : str!.pfl, markets: q.markets.map((z) => z.market) })), core.takeover(w.ids.percolator, { dex: w.dex.publicKey, loserPortfolio: v.pfl, takerPortfolio: str!.pfl, taker: str!.kp.publicKey, markets: p.passed.map((z) => z.market), market: btc, contracts: p.ask })], [str!.kp]); }; w.fault = (method, a) => { // one time only, and it is a real trade
-    if (!moves || moved || method !== "simulateTransaction") return undefined; const m = a[0].message, ks = m.staticAccountKeys, hit = ks.some((q: any) => q.toBase58() === name) && m.compiledInstructions.some((i: any) => ks[i.programIdIndex].equals(w.ids.percolator) && i.data[0] === 15); if (!hit) return undefined;
+    if (!moves || moved || !w.takes(method, a).some((q) => q.victim === name)) return undefined;
     const r = str ? first() : w.send(w.tradeIxs(y.market, other, v, U / 50n), [v.kp, other.kp]); moved = `${r.ok ? "closed" : `refused ${r.code}`} in slot ${w.slot}`; return undefined; };
   const buf = w.M(btc).buffer, from = w.lines.length, t0 = w.ms, why = new Map<string, number>(); let since: number | null = null, longest = 0; w.post(f[0], 86n * U);
   await w.run(k, 1_500_000, () => { const q = k.liquidator.risk.get(name); if (q) { longest = Math.max(longest, w.ms - q.sinceMs); const s = q.why.replace(/\(.*?\)/g, "").slice(0, 60); why.set(s, (why.get(s) ?? 0) + 1); } return w.M(btc).markPrice === 86n * U || w.M(btc).status !== 0; }); const fallSeconds = (w.ms - t0) / 1000; await w.run(k, 20_000);

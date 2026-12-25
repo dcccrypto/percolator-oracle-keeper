@@ -12,7 +12,8 @@ import { readMarket, readPortfolio, type Mkt } from "./core.js";
 import { Controllers } from "./controller.js";
 import { parseRiskCfg, RC_CFG_SIZE } from "./vendor/companions/risk.js";
 import { foreignOrder } from "./keeper.js";
-import { check, inTrouble, planTakeover, rescue } from "./plan.js";
+import { check, inTrouble, rescue } from "./plan.js";
+import { planTakeover } from "./fixtures/take.js";
 import { Liquidator } from "./liquidator.js";
 import { Prices, feedPrice, gapBps, renewAt } from "./prices.js";
 import type { Served } from "./registry.js";
@@ -100,10 +101,10 @@ test("settings: the stack manifest gives everything, and every mistake stops the
 
 test("a gain that waits on a user's resolved market does not hide a dead position of the same trader on one of ours, and each is its own item", () => {
   const user = Keypair.generate().publicKey, u = user.toBase58(), b = bench(), chain = chainOf({}, b.now), batch = new Batcher({ chain, payer: payer.publicKey, live: true, now: b.now, log: b.log, name: "T", max: 12 }), k = pins();
-  const l = new Liquidator({ pins: k, chain, outbox: { open: () => [], recs: [], lost: [] } as any, batch, budgets: new MarketBudgets(b.now), payer: payer.publicKey, takers: [], userTakers: new Set(), userPurse: new Bucket(60, 60, b.now), live: true, now: b.now, log: b.log, userCap: 0n });
+  const l = new Liquidator({ pins: k, chain, batch, budgets: new MarketBudgets(b.now), payer: payer.publicKey, takers: [], userTakers: new Set(), userPurse: new Bucket(60, 60, b.now), live: true, now: b.now, log: b.log, userCap: 0n });
   const leg = (index: number, market: any, marketId: bigint, rawBasis: bigint) => ({ index, side: rawBasis ? 1 : 0, sideName: "long", marketId, market, rawBasis, entryK: now().kLong, posPnl: rawBasis ? 0n : 5n, cachedMm: 0n, cachedIm: 0n, lockedMm: 0n }), legs = [leg(0, user, 9n, 0n), leg(1, K("market"), now().marketId, 7n)], p = { key: Keypair.generate().publicKey.toBase58(), legs } as any;
   const markets = new Map([[u, now({ key: u, marketId: 9n, status: 2 } as any)], [M, now({ status: 1 })]]), r = { markets, served: new Map([[u, served({ key: u, official: false })], [M, served()]]), slot: SLOT, users: true } as any, out: { own: boolean; text: string }[] = [];
-  const c = { p, after: p, state: "ok" } as any, busy = new Set<any>(); (l as any).cleanup(r, [c], (x: any) => !busy.has(x), () => true, (_: any, x: any, _k: string, own: boolean, _i: any, text: string) => { out.push({ own, text }); }, [], () => true, (x: string) => (x === M ? "BTC" : "USER"));
+  const c = { p, after: p, state: "ok" } as any, busy = new Set<any>(); (l as any).tidy.cleanup(r, [c], (x: any) => !busy.has(x), () => true, (_: any, x: any, _k: string, own: boolean, _i: any, text: string) => { out.push({ own, text }); }, [], () => true, (x: string) => (x === M ? "BTC" : "USER"));
   assert.deepEqual(out.map((x) => [x.own, x.text.split(" ")[0]]), [[true, "CLEAR"], [false, "CLAIM"]]); assert.match(out[0].text, /CLEAR BTC of/);
 });
 test("a scan that is only due because of users' markets says so, also after one of our refreshes for them was refused", () => {
@@ -128,11 +129,6 @@ test("a record of the RiskController that was not sent (no budget, no place, a p
   c.rcs.set(M, { own: true, cfg: K("relay"), market: K("market"), lp: null, crankMs: 0 }); c.stale = rec.map((x) => ({ rec: x, cfg: K("relay"), market: M, portfolio: K("long") })); const plan = () => c.plan(new Map(), SLOT, false, true) as any[]; assert.equal(plan().length, 0); budget.left = 2; let l = plan(); assert.equal(l.length, 2);
   sent.add(l[0].key); c.sent(l); budget.left = 9; l = plan(); assert.deepEqual(l.map((x) => x.key), rec.slice(1).map((x) => `rec:${x.toBase58()}`)); assert.equal(c.plan(new Map(), SLOT, false, false).length, 0);
 });
-test("a takeover that cannot be handed over (no blockhash) does not end the round: what is behind it is still sent", async () => {
-  const b = bench(), chain = chainOf({ getLatestBlockhash: () => { throw new Error("timed out"); } }, b.now), l = new Liquidator({ pins: pins(), chain, outbox: { send: async (i: any) => { await chain.build(i); return true; } } as any, batch: null as any, budgets: new MarketBudgets(b.now), payer: payer.publicKey, takers: [], userTakers: new Set(), userPurse: new Bucket(60, 60, b.now), live: true, now: b.now, log: b.log, userCap: 0n });
-  await (l as any).hand([{ v: served(), c: { p: { key: "v" } }, r: { market: M, leg: { side: 1 } }, taker: { key: "t" }, plan: { units: 1n, fee: 0n, ask: 1n }, ixs: [], newLeg: true, text: "T" }], []); assert.match(b.lines.join("\n"), /NOT SENT takeover T: timed out/); assert.equal(l.stats.takeovers, 0);
-});
-
 test("a pool that trades by signed orders (version 8) is read like one of version 7, any other version is not", () => {
   const b = Buffer.alloc(RC_CFG_SIZE, 1); b.writeUInt32LE(0x43524c50, 0); b[7] = 7; const seven = parseRiskCfg(b); b[7] = 8; const { version, ...eight } = parseRiskCfg(b), { version: old, ...rest } = seven; assert.deepEqual([old, version], [7, 8]); assert.deepEqual(eight, rest); assert.equal(b[7], 8, "the account that was read stays as it is");
   for (const v of [0, 6, 9]) { b[7] = v; assert.throws(() => parseRiskCfg(b)); }

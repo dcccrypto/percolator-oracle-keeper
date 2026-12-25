@@ -3,7 +3,7 @@
  *
  *   part      up to 100 accounts, each with the slot of the bank it came from; `twice` for the read that no round can do without
  *   fire      sign once and hand over with the node's own simulation (preflight): one request, whose refusal names the instruction. For everything that may land twice without harm
- *             (price cranks, refreshes, clearing, closing broke positions: a second one is refused by the program). Takeovers go through outbox.ts instead.
+ *             (price cranks, refreshes, clearing, closing broke positions: a second one is refused by the program). `hand`: the same for urgent work on portfolios (flights.ts).
  *   simulate  the same without sending
  */
 import bs58 from "bs58";
@@ -28,6 +28,8 @@ const HASH_MS = 20_000, HASH_OLD_MS = 45_000;
 const RUSH_CU = 400_000, RUSH_TIP = 5_000, /** and how long its answer is waited for: it is sent again anyway */ RUSH_MS = 3_000, TIP_BYTES = 12;
 /** what a refused transaction says: the instruction that failed (without the compute-limit one, -1 = unknown) and its custom error */
 export type Fired = { ok: true; sig: string; logs?: string[]; slot?: number } | { ok: false; refused: boolean; index: number; code: number | null; why: string; logs: string[] };
+
+export type Handed = { state: "sent"; sig: string } | { state: "unknown"; sig: string; why: string } | { state: "refused"; index: number; code: number | null; why: string } | { state: "not sent"; why: string };
 
 /** the answer, or an error after `ms` (a late answer is dropped) */
 export const within = <T>(ms: number, p: Promise<T>): Promise<T> => { let h: ReturnType<typeof setTimeout>; return Promise.race([p, new Promise<never>((_, no) => { h = setTimeout(() => no(new Error(`timed out: no answer within ${ms / 1000} s`)), ms); })]).finally(() => clearTimeout(h)); };
@@ -59,7 +61,7 @@ export class Chain {
   /** requests in the last minute */
   get perMinute(): number { const t = this.o.now() - 60_000; while (this.recent.length && this.recent[0] < t) this.recent.shift(); return this.recent.length; }
   private readonly answers: number[] = []; private readonly refusals: number[] = []; private limit: { rate: number; sinceMs: number; atMs: number; cutMs: number; refusedMs: number } | null = null; private roundMs = -Infinity; private left_ = Infinity; private count = 0;
-  /** answers that a round needs, by what the last rounds asked: one refusal in five is no reason to ask less */ get perRound(): number { return this.asked * 0.8; } private asked = 0;
+  /** answers that a round needs, by what the last rounds asked: one refusal in five is no reason to ask less */ get perRound(): number { return this.mean * 0.8; } private mean = 0;
   /** how often the node said that it is asked too much */ crowds = 0;
   private said429(): void {
     const t = this.o.now(); this.crowds++; while (this.answers[0] < t - FROM_MS) this.answers.shift(); this.refusals.push(t); while (this.refusals[0] < t - FROM_MS) this.refusals.shift(); const now = this.rate, l = this.limit, per = (n: number) => Math.max(LEAST, (n * 1_000) / FROM_MS), empty = () => { this.bucket.empty(); this.own.empty(); }; if (!l || now === null) { const n = this.refusals.length; if (n < CROWD || n * 3 < this.answers.length) return; empty(); this.limit = { rate: per(this.answers.length), sinceMs: t, atMs: t, cutMs: t, refusedMs: t }; return; }
@@ -68,7 +70,9 @@ export class Chain {
   /** requests a second that the node answers now; null = it refuses none */
   get rate(): number | null { const l = this.limit, t = this.o.now(); if (!l) return null; if (t - l.refusedMs >= CALM_MS) { this.limit = null; return null; } return l.rate * GROW ** ((t - Math.max(l.atMs, l.cutMs)) / 1_000); }
   /** a round begins: with a crowded node it may ask what the node has answered since the last one, and no less than what a round needs at all */
-  begin(): void { const t = this.o.now(), r = this.rate; this.left_ = r === null ? Infinity : Math.max(5, Math.min(ROUND_MOST, Math.floor((r * Math.min(10_000, t - this.roundMs)) / 1_000))); this.roundMs = t; this.asked += (this.count - this.asked) * 0.3; this.count = 0; }
+  begin(): void { const t = this.o.now(), r = this.rate; this.left_ = r === null ? Infinity : Math.max(5, Math.min(ROUND_MOST, Math.floor((r * Math.min(10_000, t - this.roundMs)) / 1_000))); this.roundMs = t; this.mean += (this.count - this.mean) * 0.3; this.count = 0; }
+  /** requests made in this round so far */
+  get asked(): number { return this.count; }
   /** requests left in this round */
   get left(): number { return this.left_; }
   /** how much longer than usual an answer may take now, 1 to 3: a crowded gateway answers after 10 s, and giving up at 8 every time means that nothing ever works; one quick answer brings it back */
@@ -101,9 +105,9 @@ export class Chain {
   }
   dropBlockhash(): void { this.bh = null; }
   /** `rush`: one of our own urgent ones. (The fee stands last, so that the number of an instruction says the same with and without it) */
-  private tx(ixs: readonly TransactionInstruction[], blockhash: string, rush: boolean): Transaction {
+  private tx(ixs: readonly TransactionInstruction[], blockhash: string, rush: boolean, cu = RUSH_CU): Transaction {
     this.nonce = (this.nonce + 1) % 5_000; const tip = rush && txSize(ixs, this.o.payer.publicKey) + TIP_BYTES <= TX_MAX ? [ComputeBudgetProgram.setComputeUnitPrice({ microLamports: RUSH_TIP })] : [];
-    return new Transaction({ feePayer: this.o.payer.publicKey, recentBlockhash: blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: (rush ? RUSH_CU : this.o.cu ?? 1_400_000) - this.nonce }), ...ixs, ...tip);
+    return new Transaction({ feePayer: this.o.payer.publicKey, recentBlockhash: blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: (rush ? cu : this.o.cu ?? 1_400_000) - this.nonce }), ...ixs, ...tip);
   }
   async build(ixs: readonly TransactionInstruction[], rush = false): Promise<{ tx: Transaction; lastValid: number }> { const b = await this.blockhash(); return { tx: this.tx(ixs, b.blockhash, rush), lastValid: b.lastValid }; }
 
@@ -115,6 +119,21 @@ export class Chain {
       if (!r.value.err) return { ok: true, sig: "", logs, slot: r.context?.slot };
       return { ...refusal(JSON.stringify(r.value.err)), logs };
     } catch (e) { return refusal(e); }
+  }
+  /**
+   * Hands over one urgent transaction with the node's own simulation, in one request. "sent": the node took it. "refused": the program would refuse it, `index` says which instruction; it is not on its way. "unknown": no
+   * verdict came back, it may land. "not sent": no blockhash, or the node had too many requests. Without a verdict the same bytes go once more without asking for one: the program judges when it lands
+   */
+  async hand(ixs: readonly TransactionInstruction[], cu: number): Promise<Handed> {
+    for (let again = false; ; again = true) {
+      let raw: Buffer, sig: string; try { const { blockhash } = await this.blockhash(), tx = this.tx(ixs, blockhash, true, Math.min(1_400_000, cu + 5_000)); tx.sign(this.o.payer); raw = tx.serialize(); sig = bs58.encode(tx.signature!); } catch (e) { return { state: "not sent", why: errText(e).slice(0, 160) }; }
+      const push = (o: object) => this.call("sendTransaction", (c) => c.sendRawTransaction(raw, o), RUSH_MS);
+      try { await push({ preflightCommitment: "processed" }); return { state: "sent", sig }; } catch (e) {
+        const r = refusal(e); if (/already been processed|AlreadyProcessed/i.test(r.why)) return { state: "sent", sig }; if (r.refused) return { state: "refused", index: r.index, code: r.code, why: r.why };
+        if (/blockhash not found|BlockhashNotFound/i.test(r.why) && !again) { this.dropBlockhash(); continue; } if (crowded(r.why)) return { state: "not sent", why: r.why }; const late = /timed out/i.test(r.why);
+        if (late) return { state: "unknown", sig, why: r.why }; try { await push({ skipPreflight: true }); return { state: "sent", sig }; } catch (e2) { return { state: "unknown", sig, why: errText(e2).slice(0, 160) }; }
+      }
+    }
   }
   /** `must`: when the node gives no verdict (an outage, a node behind) the same bytes are handed over once more without asking for one: the program judges them */
   async fire(ixs: readonly TransactionInstruction[], must = false, rush = false): Promise<Fired> {

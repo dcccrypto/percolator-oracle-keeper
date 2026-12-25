@@ -4,9 +4,9 @@
  *
  *   check          what a refresh (Op 10) would find: fine, takeover allowed (Op 15), or broke (Op 12)
  *   saviours       the refreshes of other portfolios after which an unpaid gain is paid and a trader no longer has to be closed ("losers first", docs/insurance-and-paid-gains.md of the Core)
- *   atStake        what the buffers of some markets pay if the price goes on against this trader
- *   inTime         the order of urgent work: everybody before the buffer has to pay for him, and when there are not places enough for that, the largest
- *   planTakeover   the transaction [refresh loser, refresh taker, (refresh loser), takeover] with the amount this taker can carry
+ *   weightOf       what the buffers of some markets pay more if the price goes on against this trader
+ *   slotsLeft      how long he can wait until they have to pay
+ *   serve          the instructions that serve one trader into one of our portfolios, behind others in the same transaction
  *   credit         a takeover portfolio as it will be after a takeover of ours that no read shows yet
  */
 import { MAX_LEGS, SIDE, STATUS, U64_MAX, leanErrorName, math as M, sideOfMarket, simulateLiquidate, simulateRefresh, simulateTakeover, termsOf, unsettledPnl, canClearPosition, marketsOf, moveCounters, passedMarkets, type MarketKey, type Leg, type Market, type Portfolio } from "./vendor/core2/index.js";
@@ -69,51 +69,32 @@ export function check(p: Pfl, markets: Markets, slot: bigint): Check {
   c.state = c.risk.length ? "takeover" : c.money < c.mm && c.unpaid > 0n ? "held" : "ok";
   return c;
 }
-/** the price goes so much further against him before anybody acts */
-const STAKE_BPS = 1_000n;
+/** how fast a price can move at most, in bps a slot: the Core takes `maxMoveBps` a step, and only half of it in the very next slot */
+export const speedOf = (m: Pick<Market, "maxMoveBps">): number => (m.maxMoveBps > 1n ? Number(m.maxMoveBps) / 2 : Number(m.maxMoveBps));
 /**
- * What the buffers of the markets `on` would pay for this portfolio if the price went 10 % further against it before anybody acted. The Core pays a loss from the position's own lock, then from free money, never
- * from another position's lock. So: for each position there, its loss that is not booked yet and 10 % of its value, less its own lock and its own gain; from the sum the free money goes off, as far as the losses of
- * his other positions leave it. Never below 0. A dollar more of it needs ten dollars of a position on these markets; nothing that happens on other markets raises it above that.
+ * What the buffers of the markets `on` have to pay for this portfolio when the price of each of his markets has gone `bps(market)` further against him. The Core pays a loss from the position's own lock, then from free
+ * money, never from another position's lock. So: for each position its loss that is not booked yet and that part of its value, less its own lock and its own gain; from the sum on `on` the free money goes off, as far as
+ * his other positions leave it.
  */
-export function atStake(p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean, bps: bigint | ((market: string) => bigint) = STAKE_BPS): bigint {
+export function bufferPays(p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean, bps: (m: Market, mine: boolean) => bigint): bigint {
   let need = 0n, free = p.capital;
   for (const l of p.legs) {
-    const m = markets.get(mkt(l)); if (!m || m.status === STATUS.RESOLVED) continue; const mine = on(mkt(l)), has = l.lockedMm + l.posPnl + unsettledPnl(m, l), x = (mine ? (notionalOf(m, l) * (typeof bps === "bigint" ? bps : bps(mkt(l)))) / 10_000n : 0n) - has;
+    const m = markets.get(mkt(l)); if (!m || m.status === STATUS.RESOLVED) continue; const mine = on(mkt(l)), by = bps(m, mine), x = (by === 0n ? 0n : (notionalOf(m, l) * by) / 10_000n) - (l.lockedMm + l.posPnl + unsettledPnl(m, l));
     if (x > 0n) { if (mine) need += x; else free -= x; }
   }
   if (free > 0n) need -= free; return need > 0n ? need : 0n;
 }
-/** he can wait so many rounds or more */
-export const FAR = 40;
-/** How many more rounds the prices can go on against him, `speed` bps of each market in a round, before the buffers have to pay for him. 0 = in the next one, or already */
-export const roundsLeft = (p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean, speed: (market: string) => number): number => {
-  let ok = 0, no = FAR + 1; while (no - ok > 1) { const n = (ok + no) >> 1; if (atStake(p, markets, on, (k) => BigInt(Math.ceil(speed(k) * n))) === 0n) ok = n; else no = n; } return ok;
-};
-/** a round kept for one refusal */
-const SPARE = 1;
-/**
- * THE order of urgent work. A round has `places` for each `kind` of it.
- *   1  The largest (by what is at stake), as long as the last of them has as much at stake as everybody smaller together, wait for nobody: at most half of the places. (By deadline alone 300 accounts of $1 each made a trader with
- *      $36,000 wait until his last round, and that cost him $199 of $209.)
- *   2  All others by deadline. The largest chooses first: a place in the last round in which he is still in time (one round is kept for a refusal). For whom larger ones have left none, he comes too late whatever is done: his
- *      deadline is then the first round that has a place. So those who are in time have as much at stake together as any choice could have, and when there are places enough for all, all are in time.
- *   3  A place that nobody needs in this round for his deadline goes to the largest of those who could wait.
- */
-export function inTime<T extends { stake: bigint; left: number; kind: string }>(list: readonly T[], places: (kind: string) => number): T[] {
-  const more = (a: T, b: T) => (a.stake > b.stake ? -1 : a.stake < b.stake ? 1 : 0), kinds = new Map<string, T[]>(), out: { x: T; round: number }[] = [];
-  for (const x of [...list].sort((a, b) => more(a, b) || a.left - b.left)) { const l = kinds.get(x.kind); if (l) l.push(x); else kinds.set(x.kind, [x]); }
-  for (const [kind, l] of kinds) {
-    const all = Math.max(1, places(kind)); /* (none in this round: the order is the same) */ let sum = l.reduce((s, x) => s + x.stake, 0n), first = 0; l.slice(0, all >> 1).forEach((x, i) => { sum -= x.stake; if (x.stake > 0n && x.stake >= sum) first = i + 1; }); for (const x of l.slice(0, first)) out.push({ x, round: -1 });
-    const room = all - first, used: number[] = [], free = (d: number) => (used[d] ?? 0) < room, due = new Map<T, number>(), late: T[] = [], put = (x: T, to: number): boolean => { let d = to; while (d >= 0 && !free(d)) d--; if (d < 0) return false; used[d] = (used[d] ?? 0) + 1; due.set(x, to); return true; };
-    for (const x of l.slice(first)) if (!put(x, Math.max(0, x.left - SPARE))) late.push(x); for (const x of late) { let d = Math.max(0, x.left - SPARE) + 1; while (!put(x, d)) d++; }
-    let rest = l.slice(first); for (let round = 0; rest.length; round++) {
-      // how many of this round's places have to go to deadlines up to `d`, so that all the others can still be met
-      const need: number[] = []; for (const x of rest) { const d = Math.max(0, due.get(x)! - round); need[d] = (need[d] ?? 0) + 1; } for (let d = 0, n = 0; d < need.length; d++) { n += need[d] ?? 0; need[d] = n - room * d; }
-      let q = room; rest = rest.filter((x) => { const d = Math.max(0, due.get(x)! - round); if (!q || need.some((n, i) => i < d && n >= q)) return true; q--; for (let i = d; i < need.length; i++) need[i]--; out.push({ x, round }); return false; });
-    }
-  }
-  return out.sort((a, b) => a.round - b.round || more(a.x, b.x) || a.x.left - b.x.left).map((y) => y.x);
+/** the price goes so much further before anybody else acts */
+const STAKE_BPS = 1_000n;
+/** What is lost when nobody serves him: what the buffers of the markets `on` would pay more than today if the price went another 10 % against him there. A dollar of it takes ten dollars of a position on these markets */
+export const weightOf = (p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean): bigint => bufferPays(p, markets, on, (_, mine) => (mine ? STAKE_BPS : 0n)) - bufferPays(p, markets, on, () => 0n);
+/** the same with today's debt (launch.ts) */
+export const atStake = (p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean): bigint => bufferPays(p, markets, on, (_, mine) => (mine ? STAKE_BPS : 0n));
+/** longer than this is not looked at */
+export const FAR = 1_024;
+/** slots until the buffers of the markets `on` have to pay for him, if ALL his markets go against him as fast as they can; FAR = that long or longer, 0 = now */
+export function slotsLeft(p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean): number {
+  let ok = -1, no = FAR; while (no - ok > 1) { const h = (ok + no) >> 1; if (bufferPays(p, markets, on, (m) => BigInt(Math.ceil(h * speedOf(m)))) === 0n) ok = h; else no = h; } return ok + 1 === FAR ? FAR : Math.max(0, ok);
 }
 /** the value of his positions there: decides between two with nothing at stake */
 export const valueOn = (p: Pick<Portfolio, "legs">, markets: Markets, on: (market: string) => boolean): bigint => p.legs.reduce((s, l) => { const m = markets.get(mkt(l)); return m && on(mkt(l)) ? s + notionalOf(m, l) : s; }, 0n);
@@ -131,7 +112,7 @@ export const inTrouble = (c: Check): boolean => c.state === "takeover" || c.stat
  * the keeper does anyway; what the market's buffer pays then counts too. `saved` = after these, `v` is no longer in trouble. `refresh` = whom to refresh for it, in this order.
  * `can` = false for a portfolio that cannot be refreshed now.
  */
-export function saviours(v: Check, all: Iterable<Check>, markets: Markets, slot: bigint, can: (key: string) => boolean = () => true, /** the markets whose gains count */ on: (market: string) => boolean = () => true, max = 64): { saved: boolean; refresh: string[]; /** markets of the gains */ gains: string[] } {
+export function saviours(v: Check, all: Iterable<Check>, markets: Markets, slot: bigint, can: (key: string) => boolean = () => true, /** the markets whose gains count */ on: (market: string) => boolean = () => true, max = 240): { saved: boolean; refresh: string[]; /** markets of the gains */ gains: string[] } {
   const none = { saved: false, refresh: [], gains: v.gains }, owed = v.gains.filter(on); if (!owed.length) return none;
   const goal = new Set(owed), pool = [...all].filter((c) => c.p.key !== v.p.key && c.state !== "unknown" && c.loss > 0n && can(c.p.key)), group = new Set<Check>();
   for (let n = -1; n !== goal.size;) { n = goal.size; for (const c of pool) if (!group.has(c) && [...c.losses.keys()].some((k) => goal.has(k))) { group.add(c); if (c.state === "broke") for (const g of c.gains) goal.add(g); } }
@@ -149,6 +130,10 @@ export function saviours(v: Check, all: Iterable<Check>, markets: Markets, slot:
   return { ...none, refresh };
 }
 
+/** all markets with their prices so many steps up (or down, when negative): what a transaction may find when it lands */
+export function moved(markets: Markets, steps: number): Markets {
+  return new Map([...markets].map(([k, m]) => { if (m.status !== STATUS.ACTIVE || m.markPrice === 0n) return [k, m]; const by = (m.markPrice * m.maxMoveBps * BigInt(Math.abs(steps))) / 10_000n, price = steps > 0 ? m.markPrice + by : m.markPrice > by ? m.markPrice - by : 1n; return [k, { ...m, ...moveCounters(m, price, false, 0n), markPrice: price }]; }));
+}
 /** the markets that owe `v` a gain, two price steps further in its favour */
 export function ahead(v: Check, markets: Markets, gains: Iterable<string>): Markets {
   const out = new Map(markets); for (const k of gains) {
@@ -184,43 +169,40 @@ export function credit(p: Pfl, market: string, side: number, units: bigint, fee:
 export const freeCapital = (p: Pick<Portfolio, "capital" | "totalLockedMm" | "totalIm">): bigint => { const x = p.capital + p.totalLockedMm - p.totalIm; return x > 0n ? x : 0n; };
 
 const least = (a: bigint, b: bigint): bigint => (a < b ? a : b);
-export interface TakeoverPlan {
-  /** whom to refresh before, in this order, each with exactly the markets it holds at that point (a refresh drops a place whose last gain it pays) */
-  refresh: { who: "loser" | "taker"; markets: MarketKey[] }[];
-  /** what the takeover itself is given: all markets of both after those refreshes */ passed: MarketKey[];
-  /** what to ask for: u64 max = all that the program finds needed */ ask: bigint;
-  /** all that is needed (not a piece) */ full: boolean;
-  /** contracts taken; units the taker gets; the fee it earns */ contracts: bigint; units: bigint; fee: bigint;
-  loser: Pfl; taker: Pfl;
-}
-/** Can `taker` take `market` of `loser` over now, and how much? `safetyBps` of its money stay out of the calculation, because prices move until the transaction lands.
- *  `most` = contracts that may be bought at most: then `ask` is never the open-ended one, because the program gives all that is needed at the price of the landing, which can be many times the plan. */
-export function planTakeover(loser: Pfl, market: string, taker: Pfl, markets: Markets, slot: bigint, o: { safetyBps?: bigint; slice?: boolean; most?: bigint } = {}): ({ ok: true } & TakeoverPlan) | { ok: false; code: number | null; why: string } {
+/** one instruction of a takeover transaction. A refresh is given exactly the markets that portfolio holds at that point (a refresh drops a place whose last gain it pays), a takeover all markets of both */
+export type Step = { op: "refresh"; who: "loser" | "taker"; markets: MarketKey[] } | { op: "take"; market: string; markets: MarketKey[]; /** contracts asked for; u64 max = all that the program finds needed */ ask: bigint };
+export interface Taken { market: string; side: number; /** contracts now, at the price of the plan */ contracts: bigint; ask: bigint; units: bigint; fee: bigint; /** all that is needed, not a piece */ full: boolean; /** the taker had no position in this market */ newLeg: boolean }
+export interface Service { steps: Step[]; takes: Taken[]; loser: Portfolio; taker: Portfolio; markets: Markets }
+/** one position to take over; `most` = contracts that may be bought at most: then the open-ended amount is never asked for, because the program gives all that is needed at the price of the landing */
+export interface Want { market: string; most?: bigint }
+/**
+ * Serves one trader into `taker`, which is as its own refresh in this transaction left it: refresh the loser, then take over what he lacks in each of `wants`. Several services in a row make one transaction: each starts from the
+ * state that the one before it left. `keep` = money of the taker that is left out, for prices that move until it lands.
+ */
+export function serve(loser: Portfolio, wants: readonly Want[], taker: Portfolio, markets: Markets, slot: bigint, keep = 0n): ({ ok: true } & Service) | { ok: false; code: number | null; why: string } {
   const no = (code: number | null, why: string) => ({ ok: false as const, code, why: code === null ? why : `${code} ${leanErrorName(code)}: ${why}` });
-  const all = [...loser.legs, ...taker.legs].map(mkt); for (const k of all) if (!markets.has(k)) return no(null, `market ${k} was not read`);
-  const refresh: TakeoverPlan["refresh"] = [{ who: "loser", markets: marketsOf(loser) }];
-  const l1 = simulateRefresh(loser, markets, slot); if (!l1.ok) return no(l1.code, "the refresh of the loser is refused");
-  let L: Portfolio = l1.portfolio, T: Portfolio = taker, mk: Markets = l1.markets;
-  if (taker.legs.length) {
-    const t1 = simulateRefresh(taker, mk, slot); if (!t1.ok) return no(t1.code, "the takeover portfolio itself cannot be refreshed");
-    T = t1.portfolio; mk = t1.markets; refresh.push({ who: "taker", markets: marketsOf(taker) });
-    // what the taker pays into a market both hold may make a gain of the loser payable, and the takeover is refused while one is
-    if (taker.legs.some((x) => loser.legs.some((y) => mkt(y) === mkt(x)))) { const l2 = simulateRefresh(L, mk, slot); if (!l2.ok) return no(l2.code, "the second refresh of the loser is refused"); refresh.push({ who: "loser", markets: marketsOf(L) }); L = l2.portfolio; mk = l2.markets; }
+  for (const l of [...loser.legs, ...taker.legs]) if (!markets.has(mkt(l))) return no(null, `market ${mkt(l)} was not read`);
+  const steps: Step[] = [], takes: Taken[] = []; let L = loser, T = taker, mk = markets, first: { ok: false; code: number | null; why: string } | null = null;
+  const refresh = (who: "loser" | "taker"): { code: number | null } | null => { const p = who === "loser" ? L : T, r = simulateRefresh(p, mk, slot); if (!r.ok) return { code: r.code }; steps.push({ op: "refresh", who, markets: marketsOf(p) }); mk = r.markets; if (who === "loser") L = r.portfolio; else T = r.portfolio; return null; };
+  const r0 = refresh("loser"); if (r0) return no(r0.code, "the refresh of the loser is refused");
+  for (const w of wants) {
+    if (passedMarkets([L, T]).length > 16) { first ??= no(null, "too many markets"); continue; }
+    const units = (x: Portfolio) => x.legs.find((l) => mkt(l) === w.market)?.rawBasis ?? 0n, run = (ask: bigint, shy: boolean) => simulateTakeover({ loser: L, taker: shy ? { ...T, capital: T.capital > keep ? T.capital - keep : 0n } : T, markets: mk, slot, market: keyOf(w.market), contracts: ask });
+    let whole = run(U64_MAX, true);
+    // what the loser paid into a market may make a gain of the taker payable, or the other way round: the program wants that done first
+    if (!whole.ok && whole.reason === "refreshFirst" && T.legs.length) { const bad = refresh("taker") ?? refresh("loser"); if (bad) return no(bad.code, "a second refresh is refused"); whole = run(U64_MAX, true); }
+    const m = mk.get(w.market)!, leg = L.legs.find((l) => mkt(l) === w.market), most = w.most ?? U64_MAX;
+    const done = (ask: bigint, full: boolean) => { const x = run(ask, false); if (!x.ok) { first ??= no(x.code, x.reason); return; } const newLeg = !T.legs.some((l) => mkt(l) === w.market && isOpen(l)); steps.push({ op: "take", market: w.market, markets: passedMarkets([L, T]), ask }); takes.push({ market: w.market, side: leg!.side, contracts: x.contracts, ask, units: units(x.taker) - units(T), fee: x.fee, full, newLeg }); L = x.loser; T = x.taker; mk = x.markets; };
+    if (!leg) { first ??= no(null, "he has no position there any more"); continue; }
+    if (whole.ok && w.most === undefined) { done(U64_MAX, true); continue; } if (whole.ok && whole.contracts <= most) { done(least(most, whole.contracts + whole.contracts / 4n), true); continue; } // a little more than needed now: the need grows until it lands
+    const why = whole.ok ? "the limit leaves room for only a part of it" : whole.code === 103 && T.legs.some((l) => mkt(l) === w.market && isOpen(l) && l.side !== leg.side) ? "it holds the other side of this market" : whole.code === 107 || whole.code === 108 ? "not enough free money" : whole.reason === "noFreePlace" ? "no free place" : whole.code === 106 ? "an active market it holds, or the one asked for, has no young price" : whole.reason;
+    if (!whole.ok && whole.code !== 107 && whole.code !== 108) { first ??= no(whole.code, why); continue; }
+    // a piece: at least the smallest one, and twice the smallest must stay. 2 % room, because the smallest piece grows when the price falls
+    const side = sideOfMarket(m, leg.side), held = M.worth(side, leg.rawBasis), s0 = M.smallestPiece(termsOf(m), m.liqFeeBps, side), small = s0 + s0 / 50n + 1n;
+    let lo = small, hi = least(held - 2n * small, most); if (hi < lo || !run(lo, true).ok) { first ??= no(whole.ok ? null : whole.code, `${why} (not even for the smallest piece, ${small} contracts)`); continue; }
+    while (hi - lo > lo / 1_000n) { const mid = (lo + hi + 1n) / 2n; if (run(mid, true).ok) lo = mid; else hi = mid - 1n; } done(lo, false);
   }
-  const passed = passedMarkets([L, T]), money = T.capital + T.totalLockedMm, keep = (money * (o.safetyBps ?? 0n)) / 10_000n, shy = { ...T, capital: T.capital > keep ? T.capital - keep : 0n };
-  const run = (contracts: bigint, t: Portfolio = shy) => simulateTakeover({ loser: L, taker: t, markets: mk, slot, market: keyOf(market), contracts });
-  const units = (x: Portfolio) => x.legs.find((l) => mkt(l) === market)?.rawBasis ?? 0n;
-  const done = (ask: bigint, full: boolean) => { const r = run(ask, T), x = r.ok ? r : null; if (!x) return no(null, r.ok ? "" : r.reason); return { ok: true as const, refresh, passed, ask, full, contracts: x.contracts, units: units(x.taker) - units(T), fee: x.fee, loser: { ...x.loser, key: loser.key }, taker: { ...x.taker, key: taker.key } }; };
-  const whole = run(U64_MAX), most = o.most ?? U64_MAX; if (whole.ok && o.most === undefined) return done(U64_MAX, true);
-  if (whole.ok && whole.contracts <= most) return done(least(most, whole.contracts + whole.contracts / 4n), true); // a little more than needed now: the need grows until it lands
-  const m = mk.get(market)!, leg = L.legs.find((l) => mkt(l) === market);
-  const why = whole.ok ? "the limit leaves room for only a part of it" : whole.code === 103 && T.legs.some((l) => mkt(l) === market && isOpen(l) && l.side !== leg?.side) ? "it holds the other side of this market" : whole.code === 107 || whole.code === 108 ? "not enough free money" : whole.reason === "noFreePlace" ? "no free place" : whole.code === 106 ? "an active market it holds, or the one asked for, has no young price" : whole.reason;
-  if ((!whole.ok && whole.code !== 107 && whole.code !== 108) || o.slice === false || !leg) return no(whole.ok ? null : whole.code, why);
-  // a piece: at least the smallest one, and twice the smallest must stay. 2 % room, because the smallest piece grows when the price falls
-  const side = sideOfMarket(m, leg.side), held = M.worth(side, leg.rawBasis), s0 = M.smallestPiece(termsOf(m), m.liqFeeBps, side), small = s0 + s0 / 50n + 1n;
-  let lo = small, hi = least(held - 2n * small, most); if (hi < lo || !run(lo).ok) return no(whole.ok ? null : whole.code, `${why} (not even for the smallest piece, ${small} contracts)`);
-  while (hi - lo > lo / 1_000n) { const mid = (lo + hi + 1n) / 2n; if (run(mid).ok) lo = mid; else hi = mid - 1n; }
-  return done(lo, false);
+  return takes.length ? { ok: true, steps, takes, loser: L, taker: T, markets: mk } : first ?? no(null, "nothing to take over");
 }
 
 /** positions of `c` that Op 13 can drop once it is refreshed: worth no contract, or any in a market that winds down */

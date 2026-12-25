@@ -124,6 +124,17 @@ export class World {
   must(ixs: TransactionInstruction[], signers: Keypair[] = []) { const r = this.send(ixs, signers); if (!r.ok) throw new Error(`refused with ${r.code}\n${r.logs.join("\n")}`); return r; }
   private nextHash(): string { return bs58.encode(createHash("sha256").update(`h${this.hash++}`).digest()); }
 
+  // ---- faults
+  /** The instructions that the node judges now: a transaction handed over with its simulation (preflight), or a question. Null = none (sent without it, or another request) */
+  judged(method: string, a: any[]): { program: PublicKey; op: number; keys: string[]; n: number }[] | null {
+    if (method === "sendTransaction") { if (a[1]?.skipPreflight) return null; return Transaction.from(a[0]).instructions.map((i, n) => ({ program: i.programId, op: i.data[0], keys: i.keys.map((k) => k.pubkey.toBase58()), n })); }
+    if (method === "simulateTransaction") { const m = a[0].message, ks = m.staticAccountKeys; return m.compiledInstructions.map((i: any, n: number) => ({ program: ks[i.programIdIndex], op: i.data[0], keys: i.accountKeyIndexes.map((q: number) => ks[q].toBase58()), n })); } return null;
+  }
+  /** the takeovers among them, with the trader and our portfolio */
+  takes(method: string, a: any[]): { victim: string; taker: string; n: number }[] { return (this.judged(method, a) ?? []).filter((i) => i.program.equals(this.ids.percolator) && i.op === 15).map((i) => ({ victim: i.keys[1], taker: i.keys[2], n: i.n })); }
+  /** the node's words for a refusal of instruction `n` */
+  deny(method: string, n: number, code: number): unknown { if (method === "simulateTransaction") return { context: { slot: this.slot }, value: { err: { InstructionError: [n, { Custom: code }] }, logs: [] } }; throw new Error(`Simulation failed. \nMessage: Transaction simulation failed: Error processing Instruction ${n}: custom program error: 0x${code.toString(16)}`); }
+
   // ---- the node
   readonly conn: Connection = (() => {
     const w = this, call = <T>(method: string, f: (...a: any[]) => T) => async (...a: any[]): Promise<T> => { w.calls.push({ method, ms: w.ms }); const x = w.fault(method, a); if (x !== undefined) return (await x) as T; return f(...a); };
@@ -204,9 +215,9 @@ export class World {
     return { schema: "percolator-lean-stack/1", network: "local", coreRules: "rewrite-v1", dex: this.dex.publicKey.toBase58(), mint: this.mint.toBase58(), singletons: { launcherCfg: this.launcherCfg.publicKey.toBase58() }, programs: Object.fromEntries(Object.entries(this.ids).map(([k, id]) => [k, { id: id.toBase58() }])),
       markets: Object.fromEntries(Object.entries(o.official ?? {}).map(([s, l]) => [s, { market: l.market.toBase58(), oracle: "feed_relay", relayCfg: l.relay.toBase58() }])) };
   }
-  keeper(o: { official?: Record<string, Launched>; /** takeover portfolios for the markets of the manifest */ takers?: PublicKey[]; /** and for those that users launched */ userTakers?: PublicKey[]; journal?: string | null; live?: boolean; /** price changes are told at once */ told?: boolean; env?: Record<string, string> } = {}): Keeper {
+  keeper(o: { official?: Record<string, Launched>; /** takeover portfolios for the markets of the manifest */ takers?: PublicKey[]; /** and for those that users launched */ userTakers?: PublicKey[]; live?: boolean; /** price changes are told at once */ told?: boolean; env?: Record<string, string> } = {}): Keeper {
     const cfg = loadRewriteConfig(this.manifest(o), { LIQ_PORTFOLIOS: (o.takers ?? []).map((k) => k.toBase58()).join(","), LIQ_USER_PORTFOLIOS: (o.userTakers ?? []).map((k) => k.toBase58()).join(","), ...o.env });
-    return new Keeper({ cfg, conn: this.conn, watch: o.told ? this.ws : null, payer: this.keeperKey, live: o.live ?? true, journal: o.journal ?? null, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
+    return new Keeper({ cfg, conn: this.conn, watch: o.told ? this.ws : null, payer: this.keeperKey, live: o.live ?? true, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
   }
   /** the keeper of the public launch */
   launchKeeper(o: { official?: Record<string, Launched>; live?: boolean; told?: boolean; env?: Record<string, string> } = {}): LaunchKeeper {
