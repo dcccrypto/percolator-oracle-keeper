@@ -64,8 +64,8 @@ T("PAYERS_TEN 250, and ten who pay in", (c) => payers(c, 250, 10, { node: 2 }));
 T("PAYERS_HALF 40 and 120, with 60 requests a minute", (c) => payers(c, 40, 120, { perMin: 60, extra: 2_000n }));
 
 /** 200 accounts that trade with each other on BTC, ETH and SOL, one to three markets, long and short, $50 to $5,000, with 10 to 11 % of their positions as money. Five moves of the prices, up or down, as fast as they may; at most about 90 in trouble at once. Nobody is closed */
-async function each(c: any, seed: number, o: { lag: number; restart?: boolean; node?: number; two?: boolean; n?: number }): Promise<void> {
-  const r = random(seed), s = stage(120, 2_000_000n), { w, l } = s, n = o.n ?? 200; let k = s.make(); await w.run(k, 20_000); for (const x of l) w.buffer(x.market, 10_000n * U);
+async function each(c: any, seed: number, o: { lag: number; restart?: boolean; node?: number; two?: boolean; n?: number; pools?: number }): Promise<void> {
+  const r = random(seed), s = stage(120, 2_000_000n, o.pools), { w, l } = s, n = o.n ?? 200; let k = s.make(); await w.run(k, 20_000); for (const x of l) w.buffer(x.market, 10_000n * U);
   const all = Array.from({ length: n }, () => w.trader(1_000_000n * U)), pick = () => Math.floor(r() * n); for (let i = 0; i < n * 1.2; i++) { const a = pick(); let b = pick(); if (a === b) b = (b + 1) % n; const m = Math.floor(r() * 3), usd = 50 * 100 ** r(); try { w.trade(l[m].market, all[a], all[b], BigInt(Math.round(usd * 1e4))); } catch { /* refused: he holds the other side */ } }
   const crowd = all.filter((t) => w.P(t).legs.length); for (const t of crowd) { const p = w.P(t); drawDown(w, t, p, p.capital + p.totalLockedMm - (p.totalIm * BigInt(Math.round(1_005 + r() * 100))) / 1_000n); }
   await w.run(k, 60_000); w.lag = o.lag; if (o.node) { const shut = gate(w, o.node); w.fault = () => { shut(); return undefined; }; } let end = false, left = FAR; const from = w.lines.length, had = l.map((x) => w.M(x.market).buffer); for (const x of l) push(w, x, () => end);
@@ -85,3 +85,5 @@ for (let i = 1; i <= 6; i++) T(`EACH_${i} 200 traders against each other`, (c) =
 for (let i = 7; i <= 9; i++) T(`EACH_${i} the same, killed and started again`, (c) => each(c, i, { lag: 2, restart: true }));
 T("EACH_10 150 on a node that answers 2 a second", (c) => each(c, 10, { lag: 2, node: 2, n: 150 }));
 T("EACH_12 two keepers with one key", (c) => each(c, 12, { lag: 3, two: true }));
+T("EACH_32 150 with three portfolios of ours: the positions of one trader do not end up in two of them for nothing", (c) => each(c, 32, { lag: 1 + (32 % 3), n: 150, pools: 3 }));
+T("EACH_53 the same with two keepers", (c) => each(c, 53, { lag: 3, two: true, n: 150, pools: 3 }));
