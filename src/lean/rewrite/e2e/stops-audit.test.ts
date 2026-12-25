@@ -35,6 +35,12 @@ test("B_BEHIND a node that is behind shows a marked seat as not marked: the mark
   await s.until([him]); assert.equal(count(w, 21), 1); assert.equal(k.winners.o.batch.stats.refused, 0);
 });
 
+test("B_LARGE after a restart the seats of a pool are looked up by size: a large winner does not wait behind 150 small ones, and one who has left is not asked for", T, async () => {
+  const s = await stage(Array(150).fill(12n)), { w, k, p } = s, him = seat(w, p, 1_500n); await w.run(k, 60_000); const sys = k as any, rows = k.book.on(new Set(k.served.keys())); (k.seats.of as Map<string, unknown>).clear();
+  const near = new Set(rows.filter((r) => (k.book.constructor as any).near(r.p, k.markets)).map((r) => r.p.key)); assert.ok(!near.has(him.pfl.toBase58())); const first = sys.wants(rows).owners.filter((x: { key: string }) => !near.has(x.key) && x.key !== p.lp.pfl.toBase58())[0]; assert.equal(first.key, him.pfl.toBase58());
+  await w.run(k, 60_000); s.to(s.f, 500n); const plan = () => k.winners.plan(sys.pooled(w.slot), k.markets, k.book.rows, (x) => k.seats.get(x), w.slot).map((i) => i.key); sys.stop = async () => {}; await w.run(k, 1_500_000, () => { plan(); return k.winners.over.size > 0; }); assert.equal(plan()[0], `ask:${him.pfl.toBase58()}`); k.book.rows.get(him.pfl.toBase58())!.none = true; assert.ok(!plan().includes(`ask:${him.pfl.toBase58()}`)); assert.ok(plan().length > 0);
+});
+
 test("B_BUST the buffer of a market runs out while its winners are marked, so the program ends it at once: their marks are forgotten, and nothing keeps the keeper fast", T, async () => {
   const s = await stage([1_500n, 1_500n]), { w, k, all, l } = s, sys = k as any; s.to(s.f, 500n); await w.run(k, 1_500_000, () => all.every((x) => marked(w, x)) && sys.winners.marked.size === 2);
   const key = l.market.toBase58(), ended = new Map([...k.markets].map(([m, x]) => [m, m === key ? { ...x, status: STATUS.WINDDOWN } : x])), plan = (after: number) => k.winners.plan(sys.pooled(w.slot), ended as any, k.book.rows, (p) => k.seats.get(p), w.slot + after); assert.equal(plan(400).length, 0); assert.equal(sys.winners.marked.size, 0); assert.equal(k.winners.busy, false);
