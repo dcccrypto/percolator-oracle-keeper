@@ -5,7 +5,7 @@
   "old": "stake: this.stake(p) }); } } return out.sort((a, b) => big(b.stake - a.stake));",
   "new": "stake: this.stake(p) }); } } return out;",
   "cases": "launch:L_SIZE",
-  "line": 214
+  "line": 241
  },
  {
   "name": "P02_not_read_again",
@@ -13,7 +13,7 @@
   "old": "if (old.length) {",
   "new": "if (false) {",
   "cases": "launch:L_TOPUP",
-  "line": 220
+  "line": 247
  },
  {
   "name": "P03_no_halves",
@@ -29,7 +29,7 @@
   "old": "Promise.all(others)).catch(() => undefined)",
   "new": "Promise.all(parts.slice(1).map((l) => this.chain.part(l).then(use))))",
   "cases": "launch:L_PART",
-  "line": 92
+  "line": 94
  },
  {
   "name": "P05_pause_ignored",
@@ -37,7 +37,7 @@
   "old": "if (paused) return `the guardian",
   "new": "if (false) return `the guardian",
   "cases": "launch:L_PAUSE",
-  "line": 265
+  "line": 295
  },
  {
   "name": "P06_pause_seen_late",
@@ -45,7 +45,7 @@
   "old": "if (s) add(lp ? [s.cfg, lp] : [s.cfg]);",
   "new": "",
   "cases": "launch:L_PAUSE",
-  "line": 139
+  "line": 149
  },
  {
   "name": "P09_silent_feed_is_moving",
@@ -53,7 +53,7 @@
   "old": "m.activeLegs > 0n && !this.prices.alarms.has(k) && gapBps",
   "new": "m.activeLegs > 0n && gapBps",
   "cases": "launch:L_SILENT",
-  "line": 120
+  "line": 122
  },
  {
   "name": "P10_no_losses_booked",
@@ -61,7 +61,7 @@
   "old": "if (this.chain.room(\"refresh\")) for",
   "new": "if (false) for",
   "cases": "launch:L_GAIN",
-  "line": 287
+  "line": 317
  },
  {
   "name": "P11_dead_side_left",
@@ -69,7 +69,7 @@
   "old": "if (c.state !== \"broke\" && dead.length) {",
   "new": "if (false) {",
   "cases": "launch:L_DUTIES,L_END",
-  "line": 283
+  "line": 313
  },
  {
   "name": "P12_no_fees",
@@ -77,7 +77,7 @@
   "old": "if (this.payouts.due &&",
   "new": "if (false &&",
   "cases": "launch:L_DUTIES",
-  "line": 300
+  "line": 330
  },
  {
   "name": "P13_no_controller",
@@ -85,7 +85,7 @@
   "old": "if (items.length) { await this.work.send(items, slot, 4); this.controllers.sent(items); }",
   "new": "",
   "cases": "launch:L_DUTIES",
-  "line": 299
+  "line": 329
  },
  {
   "name": "P14_poor_key_works_on",
@@ -93,7 +93,7 @@
   "old": "if (!poor) { await this.tidy(slot);",
   "new": "if (true) { await this.tidy(slot);",
   "cases": "launch:L_DUTIES",
-  "line": 154
+  "line": 165
  },
  {
   "name": "P15_never_resolved",
@@ -101,7 +101,7 @@
   "old": "if (room && this.work.ready(key, slot)) {",
   "new": "if (false) {",
   "cases": "launch:L_END",
-  "line": 292
+  "line": 322
  },
  {
   "name": "P16_not_told",
@@ -109,7 +109,7 @@
   "old": "if (n) setTimeout(() => this.wake?.(), WAKE_MS).unref?.();",
   "new": "",
   "cases": "launch:L_WAKE",
-  "line": 185
+  "line": 212
  },
  {
   "name": "P17_first_part_once",
@@ -117,7 +117,7 @@
   "old": "await this.chain.twice(parts[0])",
   "new": "await this.chain.part(parts[0])",
   "cases": "launch:L_PART",
-  "line": 92
+  "line": 94
  },
  {
   "name": "P18_closings_one_by_one",
@@ -125,7 +125,7 @@
   "old": "rush: AGAIN_SLOTS, packs: true,",
   "new": "rush: AGAIN_SLOTS,",
   "cases": "launch:L_FULL",
-  "line": 227
+  "line": 254
  },
  {
   "name": "P19_never_again",
@@ -133,7 +133,7 @@
   "old": "rush: AGAIN_SLOTS, packs: true,",
   "new": "packs: true,",
   "cases": "launch:L_LOST",
-  "line": 227
+  "line": 254
  },
  {
   "name": "P20_closed_not_seen",
@@ -141,7 +141,7 @@
   "old": "check(r.p, this.markets, at).state !== \"broke\"",
   "new": "false",
   "cases": "launch:L_ONE",
-  "line": 217
+  "line": 244
  },
  {
   "name": "P21_late_answers_dropped",
@@ -149,7 +149,7 @@
   "old": "const to = open ? read : this.late;",
   "new": "const to = open ? read : new Map<string, Acct | null>();",
   "cases": "launch:L_LATE",
-  "line": 90
+  "line": 92
  },
  {
   "name": "P22_empty_markets_without_limit",
@@ -157,7 +157,7 @@
   "old": "&& this.chain.room(\"small\", i.key) && this.budgets.try(i.key)",
   "new": "",
   "cases": "launch:L_EMPTY",
-  "line": 171
+  "line": 198
  },
  {
   "name": "P23_nobody_near_is_read",
@@ -165,15 +165,15 @@
   "old": "const near = seats.filter((r) => !r.none && !this.sent.has(r.p.key) && Book.near(r.p, this.markets))",
   "new": "const near = seats.filter(() => false)",
   "cases": "launch:L_PAUSE",
-  "line": 192
+  "line": 219
  },
  {
   "name": "P26_limited_is_moving",
   "file": "launch.ts",
-  "old": "f.limited ?? f.price",
-  "new": "f.price",
+  "old": "gapBps(m.markPrice, f.limited ?? f.price) >= (this.o.cfg.gapBps",
+  "new": "gapBps(m.markPrice, f.price) >= (this.o.cfg.gapBps",
   "cases": "launch:L_PACE",
-  "line": 120
+  "line": 122
  },
  {
   "name": "P27_no_time_limit_for_second_read",
@@ -181,7 +181,7 @@
   "old": "await within(LATE_MS, Promise.all(Array.from({ length: Math.ceil(old.length / 100) }",
   "new": "await within(60_000, Promise.all(Array.from({ length: Math.ceil(old.length / 100) }",
   "cases": "launch:L_HANG",
-  "line": 220
+  "line": 247
  },
  {
   "name": "Q01_closed_account_stays",
@@ -189,7 +189,7 @@
   "old": "if (!a && bank >= r.slot) { r.sure = r.none; r.none = true; r.readMs = t; }",
   "new": "",
   "cases": "launch:L_CLOSED",
-  "line": 80
+  "line": 82
  },
  {
   "name": "Q02_refused_use_all",
@@ -197,7 +197,7 @@
   "old": "const half = Math.max(1, most >> 1)",
   "new": "const half = Infinity",
   "cases": "launch-audit:A_HALF",
-  "line": 231
+  "line": 258
  },
  {
   "name": "Q03_old_block_counts",
@@ -205,7 +205,7 @@
   "old": "if ((this.slots.get(k) ?? 0) > bank) continue;",
   "new": "if (a && (this.slots.get(k) ?? 0) > bank) continue;",
   "cases": "launch:L_OLDNODE",
-  "line": 81
+  "line": 83
  },
  {
   "name": "Q04_never_back",
@@ -229,7 +229,7 @@
   "old": "t - l.sinceMs < FRESH_MS &&",
   "new": "t - l.sinceMs < 120_000 &&",
   "cases": "launch:L_DRIP",
-  "line": 146
+  "line": 156
  },
  {
   "name": "Q08_old_owner_counts",
@@ -245,7 +245,7 @@
   "old": " && !this.falling(k, m)",
   "new": "",
   "cases": "launch:L_CAPS_3_200_60",
-  "line": 277
+  "line": 307
  },
  {
   "name": "Q10_all_at_once",
@@ -253,7 +253,7 @@
   "old": "this.chain.crowds === crowds && (!i",
   "new": "true && (!i",
   "cases": "launch:L_WAVES",
-  "line": 233
+  "line": 260
  },
  {
   "name": "Q11_stray_429_empties",
@@ -261,7 +261,7 @@
   "old": "if (n < CROWD || n * 3 < this.answers.length) return; empty();",
   "new": "empty(); if (n < CROWD || n * 3 < this.answers.length) return;",
   "cases": "seats:PARTS",
-  "line": 65
+  "line": 70
  },
  {
   "name": "Q12_no_spare",
@@ -277,7 +277,7 @@
   "old": "math.worth(sideOfMarket(this.markets.get(k)!, l.side), l.rawBasis)",
   "new": "l.rawBasis",
   "cases": "under:U_ADL",
-  "line": 246
+  "line": 276
  },
  {
   "name": "R03_round_without_end",
@@ -285,7 +285,7 @@
   "old": "&& (!i || this.now() - from < SEND_MS)",
   "new": "",
   "cases": "under:U_SLOW",
-  "line": 233
+  "line": 260
  },
  {
   "name": "R05_lost_is_left_alone",
@@ -293,7 +293,7 @@
   "old": "if (s === null) { x.n = 1;",
   "new": "if (s === null) {",
   "cases": "under:U_LOST",
-  "line": 242
+  "line": 272
  },
  {
   "name": "R06_never_less_often",
@@ -301,7 +301,7 @@
   "old": "(d * 1_000n >= at ? 1 : 2 ** Math.max(0, Math.min(3, x.n - 2)))",
   "new": "1",
   "cases": "under:U_ALONE",
-  "line": 236
+  "line": 263
  },
  {
   "name": "R07_failed_stay_together",
@@ -309,7 +309,7 @@
   "old": "x.slot = -Infinity; x.part = Math.min(ALONE, x.part + 1); }",
   "new": "x.slot = -Infinity; }",
   "cases": "launch-audit:A_SPLIT_false",
-  "line": 242
+  "line": 272
  },
  {
   "name": "R08_lost_stay_together",
@@ -317,7 +317,7 @@
   "old": "x.lost = 0; x.part = Math.min(ALONE, x.part + 1);",
   "new": "x.lost = 0;",
   "cases": "launch-audit:A_SPLIT_true",
-  "line": 242
+  "line": 272
  },
  {
   "name": "R09_cut_is_not_kept",
@@ -325,7 +325,7 @@
   "old": " && !this.registry.served.has(k))",
   "new": ")",
   "cases": "launch-audit:A_CUT",
-  "line": 80
+  "line": 82
  },
  {
   "name": "R10_old_answer_counts",
@@ -333,15 +333,15 @@
   "old": "(p, owner) => (this.none.get(owner) ?? 0) >= (this.book.rows.get(p)?.slot ?? 0)",
   "new": "() => true",
   "cases": "launch-audit:A_NULL",
-  "line": 143
+  "line": 153
  },
  {
   "name": "R11_sends_without_sol",
   "file": "launch.ts",
-  "old": "if (this.lamports !== null && this.lamports < FEE_LAMPORTS) return;",
-  "new": "",
+  "old": "if (this.lamports !== null && this.lamports < FEE_LAMPORTS) {",
+  "new": "if (false) {",
   "cases": "launch-audit:A_EMPTY",
-  "line": 151
+  "line": 162
  },
  {
   "name": "R12_dead_hash_again",
@@ -349,7 +349,7 @@
   "old": "{ this.dropBlockhash(); if (again) return r; continue; }",
   "new": "this.dropBlockhash();",
   "cases": "launch-audit:A_HASH",
-  "line": 124
+  "line": 134
  },
  {
   "name": "R13_trades_make_scans",
@@ -357,7 +357,7 @@
   "old": "served.keys(), () => false)",
   "new": "served.keys())",
   "cases": "launch-audit:A_SCAN",
-  "line": 145
+  "line": 155
  },
  {
   "name": "R14_who_can_not_be_closed_is_read",
@@ -365,7 +365,7 @@
   "old": "...this.under(all.filter((x) => x.c.state === \"takeover\"), slot, most).flatMap((l) => l.list)]",
   "new": "...all.filter((x) => x.c.state === \"takeover\")]",
   "cases": "launch-audit:A_SAME",
-  "line": 219
+  "line": 246
  },
  {
   "name": "R15_only_the_largest_move",
@@ -373,7 +373,7 @@
   "old": "list.add(most[n]); list.add(i); });",
   "new": "list.add(most[n]); });",
   "cases": "launch-audit:A_WAIT",
-  "line": 169
+  "line": 196
  },
  {
   "name": "R16_unknown_owner_every_round",
@@ -381,7 +381,7 @@
   "old": "this.seats.use(read, (p, owner)",
   "new": "this.put(read); this.seats.use(read, (p, owner)",
   "cases": "launch-audit:A_NOBODY,A_GHOSTS",
-  "line": 143
+  "line": 153
  },
  {
   "name": "R17_mute_node_asked_always",
@@ -389,15 +389,15 @@
   "old": "this.mute = t + MUTE_MS",
   "new": "this.mute = 0",
   "cases": "launch-audit:A_MUTE",
-  "line": 241
+  "line": 269
  },
  {
   "name": "R18_ahead_is_asked",
   "file": "launch.ts",
-  "old": "* 1_000_000n + ahead) * 10_000n",
-  "new": "* 1_000_000n) * 10_000n",
+  "old": "* 1_000_000n + ahead) * 1_000_000n",
+  "new": "* 1_000_000n) * 1_000_000n",
   "cases": "launch-audit:A_EARLY,A_EDGE",
-  "line": 206
+  "line": 357
  },
  {
   "name": "R19_op22_refused_use_all",
@@ -405,7 +405,7 @@
   "old": "again: l.part > 0, last:",
   "new": "again: false, last:",
   "cases": "launch-audit:A_HALF",
-  "line": 230
+  "line": 257
  },
  {
   "name": "R20_bad_company_waits",
@@ -413,7 +413,7 @@
   "old": "last: l.part === ALONE",
   "new": "last: false",
   "cases": "launch-audit:A_BAD",
-  "line": 230
+  "line": 257
  },
  {
   "name": "T01_maintenance_line_only",
@@ -421,15 +421,15 @@
   "old": "const line = m.mmBps + (isUserMarket(m) &&",
   "new": "const line = m.mmBps + (false &&",
   "cases": "under:U_LINE,U_SHORT",
-  "line": 205
+  "line": 232
  },
  {
   "name": "T02_pool_never_takes_over",
   "file": "launch.ts",
-  "old": "has + n > p.most) continue;",
+  "old": "(has + n > p.most || p.wait)) continue;",
   "new": "true) continue;",
   "cases": "under:U_HEDGE,U_SHORT",
-  "line": 252
+  "line": 282
  },
  {
   "name": "T03_gains_do_not_count",
@@ -437,15 +437,15 @@
   "old": "c.after!.totalLockedMm + l[0].posPnl)",
   "new": "c.after!.totalLockedMm)",
   "cases": "under:U_GAIN",
-  "line": 206
+  "line": 233
  },
  {
   "name": "T04_pool_takes_all",
   "file": "launch.ts",
-  "old": "&& has + n > p.most) continue;",
+  "old": "&& (has + n > p.most || p.wait)) continue;",
   "new": ") {}",
   "cases": "under:U_POOR",
-  "line": 252
+  "line": 282
  },
  {
   "name": "T05_worse_price_is_not_asked_again",
@@ -453,7 +453,7 @@
   "old": "(d * 1_000n >= at ? 1 : ",
   "new": "(",
   "cases": "under:U_THIN,U_ALONE",
-  "line": 236
+  "line": 263
  },
  {
   "name": "T06_nobody_is_marked",
@@ -461,7 +461,7 @@
   "old": "if (!over || !young ||",
   "new": "if (true ||",
   "cases": "stops:S_PUMP",
-  "line": 106
+  "line": 128
  },
  {
   "name": "T07_nobody_is_filled",
@@ -469,7 +469,7 @@
   "old": "if (young && x.priced >= on!.since! + PUSH_DELAY &&",
   "new": "if (false &&",
   "cases": "stops:S_PUMP",
-  "line": 105
+  "line": 127
  },
  {
   "name": "T08_filled_too_early",
@@ -477,7 +477,7 @@
   "old": "young && x.priced >= on!.since! + PUSH_DELAY",
   "new": "young",
   "cases": "stops:S_PUMP",
-  "line": 105
+  "line": 127
  },
  {
   "name": "T10_marked_seat_is_no_seat",
@@ -493,7 +493,7 @@
   "old": "on?.since != null && now <= on.since + PUSH_LIFE;",
   "new": "on?.since != null;",
   "cases": "stops:S_SILENT",
-  "line": 103
+  "line": 125
  },
  {
   "name": "T12_one_pool_takes_all",
@@ -501,7 +501,7 @@
   "old": "last(a) - last(b) ||",
   "new": "",
   "cases": "stops-audit:B_ORDER",
-  "line": 97
+  "line": 100
  },
  {
   "name": "T13_losers_marked_too",
@@ -509,7 +509,7 @@
   "old": "|| s.size > 0n === size > 0n ||",
   "new": "||",
   "cases": "stops:S_LOSER",
-  "line": 106
+  "line": 128
  },
  {
   "name": "T14_pool_read_every_round",
@@ -517,7 +517,7 @@
   "old": "(!b || t - b.readMs >= SLOW_MS || this.strainOf(x, m, rows, slot) >= 500 || this.wide(x, m, rows) ? must : may)",
   "new": "must",
   "cases": "stops:S_CALM",
-  "line": 79
+  "line": 82
  },
  {
   "name": "T15_half_rule_missing",
@@ -525,7 +525,7 @@
   "old": "(loss * 5n > ceil(size * x.mark, P) * 2n ? loss * 5n : ceil(size * x.mark, P) * 2n)",
   "new": "(loss * 5n)",
   "cases": "-",
-  "line": 45
+  "line": 46
  },
  {
   "name": "T16_loss_rule_missing",
@@ -533,7 +533,7 @@
   "old": "(loss * 5n > ceil(size * x.mark, P) * 2n ? loss * 5n : ceil(size * x.mark, P) * 2n)",
   "new": "(ceil(size * x.mark, P) * 2n)",
   "cases": "stops:S_BOOK",
-  "line": 45
+  "line": 46
  },
  {
   "name": "T17_not_fast_while_marked",
@@ -541,7 +541,7 @@
   "old": "this.hot || this.winners.busy ||",
   "new": "this.hot ||",
   "cases": "stops-audit:B_PACE",
-  "line": 115
+  "line": 117
  },
  {
   "name": "V01_mark_without_a_price",
@@ -549,7 +549,7 @@
   "old": "if (!over || !young ||",
   "new": "if (!over ||",
   "cases": "stops-audit:B_DEAD",
-  "line": 106
+  "line": 128
  },
  {
   "name": "V02_refused_mark_blocks",
@@ -557,7 +557,7 @@
   "old": "/** the seat itself says so: a mark that was refused or got lost keeps nobody from being asked for again */ live = on?.since != null && now <= on.since + PUSH_LIFE;",
   "new": "live = on !== undefined && (on.since === null || now <= on.since + PUSH_LIFE);",
   "cases": "stops-audit:B_LOST,B_FRONT",
-  "line": 103
+  "line": 125
  },
  {
   "name": "V03_dead_mark_keeps_it_fast",
@@ -565,7 +565,7 @@
   "old": "if (young && (live || on?.since === null)) this.busy = true;",
   "new": "if (live || on?.since === null) this.busy = true;",
   "cases": "stops-audit:B_DEAD",
-  "line": 104
+  "line": 126
  },
  {
   "name": "V04_ended_market_keeps_marks",
@@ -573,7 +573,7 @@
   "old": "if (!held.has(k) && slot - x.asked >=",
   "new": "if (false && slot - x.asked >=",
   "cases": "stops-audit:B_BUST",
-  "line": 99
+  "line": 121
  },
  {
   "name": "V05_owed_markets_do_not_go_first",
@@ -581,7 +581,7 @@
   "old": "due = (i: Item) => owed.get(i.key) ?? 0n",
   "new": "due = (i: Item) => (owed.size > 1e9 ? 1n : 0n)",
   "cases": "launch-audit:A_JUMPS",
-  "line": 167
+  "line": 194
  },
  {
   "name": "V06_turn_used_up_unsent",
@@ -589,7 +589,7 @@
   "old": "if (this.cranks.sentAt(i.key) !== null) this.turn.set",
   "new": "this.turn.set",
   "cases": "launch-audit:A_SENT",
-  "line": 180
+  "line": 207
  },
  {
   "name": "V07_list_that_lacks_somebody_is_believed",
@@ -629,7 +629,7 @@
   "old": "if (this.over.length) bad.push(this.missed(this.over));",
   "new": "",
   "cases": "launch-audit:A_CUT",
-  "line": 316
+  "line": 349
  },
  {
   "name": "V12_one_price_at_a_time",
@@ -637,7 +637,7 @@
   "old": "await this.cranks.send(items, slot, most)",
   "new": "await this.cranks.send(items.slice(0, 1), slot, 1)",
   "cases": "launch-audit:A_SIXTY_240",
-  "line": 180
+  "line": 207
  },
  {
   "name": "V14_jupiter_is_half_of_the_price",
@@ -653,7 +653,7 @@
   "old": "n < places - Math.max(1, Math.floor(places / 3)) &&",
   "new": "false &&",
   "cases": "stops-audit:B_TINY_60",
-  "line": 52
+  "line": 53
  },
  {
   "name": "W02_largest_pools_only",
@@ -661,7 +661,7 @@
   "old": "n < places - Math.max(1, Math.floor(places / 3)) &&",
   "new": "n < places &&",
   "cases": "stops-audit:B_ORDER",
-  "line": 52
+  "line": 53
  },
  {
   "name": "W03_all_risk_markets_are_asked_again",
@@ -685,7 +685,7 @@
   "old": "...seats.filter((r) => r.none && !r.sure).slice(0, 100).map((r) => r.p.key)",
   "new": "",
   "cases": "launch-audit:A_GONE",
-  "line": 192
+  "line": 219
  },
  {
   "name": "W06_buffer_alarm_at_a_tenth",
@@ -701,7 +701,7 @@
   "old": "/* (an alarm never ends a round) */",
   "new": "throw e;",
   "cases": "launch-audit:A_DRAIN",
-  "line": 148
+  "line": 158
  },
  {
   "name": "W08_unlocked_at_once",
@@ -741,7 +741,7 @@
   "old": " || (a && a.slot < x.seen)",
   "new": "",
   "cases": "stops-audit:B_BEHIND",
-  "line": 88
+  "line": 91
  },
  {
   "name": "Y01_tiny_markets_use_the_reserve",
@@ -749,7 +749,7 @@
   "old": "if (!may || ++n > 6) list.delete(i);",
   "new": "",
   "cases": "under:U_DUST_2",
-  "line": 170
+  "line": 197
  },
  {
   "name": "Y02_small_is_a_thousandth",
@@ -757,7 +757,7 @@
   "old": "* 200n < all",
   "new": "* 1_000n < all",
   "cases": "under:U_DUST_120",
-  "line": 160
+  "line": 187
  },
  {
   "name": "Y14_small_ones_wait_for_the_budget",
@@ -765,7 +765,7 @@
   "old": "this.chain.bucket.fill >= SPARE || this.crumbs.try()",
   "new": "this.chain.bucket.fill >= SPARE",
   "cases": "launch-audit:A_WAIT",
-  "line": 170
+  "line": 197
  },
  {
   "name": "D3_no_answer_is_bad_company",
@@ -773,7 +773,7 @@
   "old": "if (r && (x.lost",
   "new": "if ((x.lost",
   "cases": "launch-audit:A_MUTE",
-  "line": 242
+  "line": 272
  },
  {
   "name": "T1_no_op_23",
@@ -781,7 +781,7 @@
   "old": "twos.push({ size: two * m.markPrice, items: pair });",
   "new": "",
   "cases": "stops:S_TWO",
-  "line": 117
+  "line": 139
  },
  {
   "name": "T2_a_refused_pair_blocks",
@@ -789,7 +789,7 @@
   "old": "if (!b.left || held.has(twoKey(a, b)) ||",
   "new": "if (!b.left ||",
   "cases": "stops:S_TWOBAD_ONE",
-  "line": 63
+  "line": 64
  },
  {
   "name": "T5_the_refused_one_uses_all_places",
@@ -797,7 +797,7 @@
   "old": " || two.some((x) => weak.has(x) && had.has(x))) continue;",
   "new": ") continue;",
   "cases": "@src/lean/rewrite/winners.test.ts",
-  "line": 63
+  "line": 64
  },
  {
   "name": "T4_what_the_market_owes_does_not_count",
@@ -805,7 +805,7 @@
   "old": "eq + l.posPnl + unsettledPnl",
   "new": "eq + unsettledPnl",
   "cases": "-",
-  "line": 34
+  "line": 35
  },
  {
   "name": "Y17_refused_alone_waits",
@@ -813,7 +813,7 @@
   "old": "if (a.n < 3) a.slot = -Infinity;",
   "new": "",
   "cases": "launch-audit:A_AGAIN",
-  "line": 261
+  "line": 291
  },
  {
   "name": "Y03_launches_are_listed_at_once",
@@ -821,7 +821,7 @@
   "old": " && (this.registry.sinceScan >= OVERDUE_MS || (!this.hot && this.chain.bucket.fill >= SPARE))",
   "new": "",
   "cases": "under:U_NEW",
-  "line": 104
+  "line": 106
  },
  {
   "name": "Y04_the_budget_never_fills_up",
@@ -829,15 +829,15 @@
   "old": "const free = this.hot",
   "new": "const free = true || this.hot",
   "cases": "launch-audit:A_REST",
-  "line": 115
+  "line": 117
  },
  {
   "name": "Y05_who_left_is_asked_for",
   "file": "winners.ts",
-  "old": "if (!none /* (he left a moment ago) */) for",
-  "new": "for",
+  "old": "if (!none /* (he left a moment ago) */ && read",
+  "new": "if (read",
   "cases": "stops-audit:B_LARGE",
-  "line": 98
+  "line": 101
  },
  {
   "name": "Y06_seats_looked_up_in_any_order",
@@ -845,7 +845,7 @@
   "old": ".sort((a, b) => big(b.n - a.n)).map((x) => x.p) /*",
   "new": ".map((x) => x.p) /*",
   "cases": "stops-audit:B_LARGE",
-  "line": 193
+  "line": 220
  },
  {
   "name": "Y12_slow_while_prices_fall",
@@ -853,7 +853,7 @@
   "old": "this.hot || this.falls || this",
   "new": "this.hot || this",
   "cases": "launch-audit:A_REST",
-  "line": 115
+  "line": 117
  },
  {
   "name": "C1_an_open_dex_is_not_named",
@@ -861,7 +861,7 @@
   "old": "if (this.closedDex === false) warn.push(OPEN);",
   "new": "",
   "cases": "launch:L_DOOR_OPEN",
-  "line": 317
+  "line": 350
  },
  {
   "name": "C2_dead_units_stay",
@@ -869,7 +869,7 @@
   "old": "if (frozen(m)) lost.add(k);",
   "new": "",
   "cases": "under:U_DEAD_SEAT",
-  "line": 277
+  "line": 307
  },
  {
   "name": "C3_the_record_is_not_corrected",
@@ -877,7 +877,7 @@
   "old": "if (r.mag > has) this.stale.push",
   "new": "if (false) this.stale.push",
   "cases": "under:U_DEAD_SEAT",
-  "line": 64
+  "line": 66
  },
  {
   "name": "C4_a_frozen_market_is_silent",
@@ -885,15 +885,15 @@
   "old": "bad.push(...[...this.ice]",
   "new": "void ([...this.ice]",
   "cases": "under:U_DEAD_ALARM",
-  "line": 316
+  "line": 349
  },
  {
   "name": "C5_the_feed_saves_him_always",
   "file": "launch.ts",
-  "old": "return !this.bare(c, k) && ",
+  "old": "return !this.bare(c, k, pct) && ",
   "new": "return ",
   "cases": "under:U_BOUNCE",
-  "line": 206
+  "line": 357
  },
  {
   "name": "C7_prices_before_closings",
@@ -901,7 +901,7 @@
   "old": "first = this.chain.rate === null ? go() : null",
   "new": "first = go()",
   "cases": "under:U_LAST",
-  "line": 152
+  "line": 163
  },
  {
   "name": "C6_judged_by_the_feed_all_the_same",
@@ -909,7 +909,7 @@
   "old": "this.bare(x.c, k) ? this.markets.get(k)!.markPrice : this.best(k, u.side)",
   "new": "this.best(k, u.side)",
   "cases": "under:U_BOUNCE_ASKED",
-  "line": 252
+  "line": 282
  },
  {
   "name": "J1_the_last_price_for_an_hour",
@@ -965,7 +965,7 @@
   "old": "const load = this.load()",
   "new": "const load = 0",
   "cases": "launch-audit:A_SAFE",
-  "line": 316
+  "line": 349
  },
  {
   "name": "V17_not_read_again_is_closed",
@@ -973,6 +973,182 @@
   "old": "if (!keys.has(k)) continue;",
   "new": "",
   "cases": "launch:L_TOPUP",
-  "line": 225
+  "line": 252
+ },
+ {
+  "name": "Z01_pools_in_turn_only",
+  "file": "controller.ts",
+  "old": ".filter(([k, x]) => !x.lp && open(k))",
+  "new": ".filter(() => false)",
+  "cases": "results:R_BLIND_800",
+  "line": 39
+ },
+ {
+  "name": "Z02_every_market_in_every_round",
+  "file": "launch.ts",
+  "old": "return all.filter((s) => must(s) || young.has(s) || turn.has(s));",
+  "new": "return all;",
+  "cases": "results:R_COST",
+  "line": 143
+ },
+ {
+  "name": "Z03_markets_with_positions_in_turn",
+  "file": "launch.ts",
+  "old": "must = (s: Served) => (this.markets.get(s.key)?.activeLegs ?? 0n) > 0n || held.has(s.key) || this.controllers.pools.has(s.key)",
+  "new": "must = (_: Served) => false",
+  "cases": "results:R_BLIND_800",
+  "line": 141
+ },
+ {
+  "name": "Z04_what_is_due_is_never_late",
+  "file": "undone.ts",
+  "old": "UNDONE_MS = 12_000",
+  "new": "UNDONE_MS = 1_200_000",
+  "cases": "results:R_HEALTH_503",
+  "line": 9
+ },
+ {
+  "name": "Z05_marks_are_not_watched",
+  "file": "launch.ts",
+  "old": "due.push({ what: `mark/${k}`",
+  "new": "void ({ what: `mark/${k}`",
+  "cases": "results:R_HEALTH_LOST",
+  "line": 180
+ },
+ {
+  "name": "Z06_seats_are_not_watched",
+  "file": "launch.ts",
+  "old": "due.push({ what: `under/${c.p.key}`",
+  "new": "void ({ what: `under/${c.p.key}`",
+  "cases": "results:R_HEALTH_OP22",
+  "line": 177
+ },
+ {
+  "name": "Z07_an_unknown_pool_is_silent",
+  "file": "launch.ts",
+  "old": "due.push({ what: `pool/${k}`",
+  "new": "void ({ what: `pool/${k}`",
+  "cases": "launch:L_ONE",
+  "line": 180
+ },
+ {
+  "name": "Z08_code_stays_at_1",
+  "file": "launch.ts",
+  "old": "bad.push(...Undone.say(work, named));",
+  "new": "warn.push(...Undone.say(work, named));",
+  "cases": "results:R_HEALTH_OP22",
+  "line": 346
+ },
+ {
+  "name": "Z09_tiny_seats_are_an_alarm",
+  "file": "launch.ts",
+  "old": "* m.markPrice < 10n * DOLLAR * DOLLAR",
+  "new": "* m.markPrice < 0n",
+  "cases": "results:R_HEALTH_SMALL",
+  "line": 177
+ },
+ {
+  "name": "Z10_winners_are_not_watched",
+  "file": "winners.ts",
+  "old": "out.push({ what: `winner/${s.p.key}`",
+  "new": "void ({ what: `winner/${s.p.key}`",
+  "cases": "results:R_FEE_Infinity",
+  "line": 110
+ },
+ {
+  "name": "Z11_the_fee_stays",
+  "file": "fees.ts",
+  "old": "x.fee = Math.min(this.most, x.fee * TIMES)",
+  "new": "x.fee = x.fee",
+  "cases": "results:R_FEE_60000",
+  "line": 15
+ },
+ {
+  "name": "Z12_the_first_loss_says_nothing",
+  "file": "launch.ts",
+  "old": "if (is.get(s) === null) this.chain.lost(x.market, slot);",
+  "new": "",
+  "cases": "results:R_FEE_60000",
+  "line": 270
+ },
+ {
+  "name": "Z13_no_cap",
+  "file": "fees.ts",
+  "old": "x.fee = Math.min(this.most, x.fee * TIMES)",
+  "new": "x.fee = x.fee * TIMES",
+  "cases": "@src/lean/rewrite/results.test.ts",
+  "line": 15
+ },
+ {
+  "name": "Z14_op_22_offers_the_first_fee",
+  "file": "launch.ts",
+  "old": "this.chain.fire(ixs, false, true, this.chain.fees.tip([l.pool.market.toBase58()]))",
+  "new": "this.chain.fire(ixs, false, true)",
+  "cases": "results:R_FEE22",
+  "line": 289
+ },
+ {
+  "name": "Z15_a_lost_op_22_says_nothing",
+  "file": "launch.ts",
+  "old": "if (k && is.get(s) === null) this.chain.lost(mkt(k), slot);",
+  "new": "",
+  "cases": "results:R_FEE22",
+  "line": 271
+ },
+ {
+  "name": "Z16_op_22_does_not_wait",
+  "file": "launch.ts",
+  "old": "|| p.wait)) continue;",
+  "new": ")) continue;",
+  "cases": "results:R_ORDER",
+  "line": 282
+ },
+ {
+  "name": "Z17_op_22_waits_for_ever",
+  "file": "winners.ts",
+  "old": "return x !== undefined && slot - x < FIRST_SLOTS;",
+  "new": "return x !== undefined;",
+  "cases": "results:R_ORDER_REFUSED",
+  "line": 115
+ },
+ {
+  "name": "Z18_records_of_the_dead_stay",
+  "file": "controller.ts",
+  "old": "(his?.none ? undefined : his)?.p.legs.find((x) => mkt(x) === market && isOpen(x))",
+  "new": "his?.p.legs.find((x) => mkt(x) === market && isOpen(x))",
+  "cases": "results:R_RECORD",
+  "line": 66
+ },
+ {
+  "name": "Z19_margins_of_the_last_settlement",
+  "file": "book.ts",
+  "old": "if (p.totalIm > im) im = p.totalIm; if (p.totalMm > mm) mm = p.totalMm;",
+  "new": "im = p.totalIm; mm = p.totalMm;",
+  "cases": "results:R_SHORT",
+  "line": 72
+ },
+ {
+  "name": "Z20_closed_winners_are_marked_again",
+  "file": "winners.ts",
+  "old": " && read > (this.filled.get(p.key) ?? -1)",
+  "new": "",
+  "cases": "results:R_FILLED",
+  "line": 101
+ },
+ {
+  "name": "Z21_a_shut_pool_waits_an_hour",
+  "file": "launch.ts",
+  "old": "600_000 : 3_000",
+  "new": "600_000 : 3_000_000",
+  "cases": "results:R_SHUT",
+  "line": 290
+ },
+ {
+  "name": "Z22_a_silent_pusher_is_our_fault",
+  "file": "launch.ts",
+  "old": "this.prices.alarms.has(k))) this.dumb.add(k)",
+  "new": "this.prices.alarms.has(k))) void k",
+  "cases": "launch:L_SILENT",
+  "line": 171
  }
 ]
