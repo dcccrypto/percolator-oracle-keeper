@@ -17,7 +17,7 @@ class Chain {
   /** what a send answers; a promise that never ends = a transaction that hangs */ answer: (label: string) => SendResult | Promise<SendResult> = () => ({ ok: true });
   put(k: PublicKey, data: Buffer, owner: PublicKey) { this.accs.set(k.toBase58(), { data, owner, lamports: 1 }); }
   read: Read = {
-    scan: async (program, f) => [...this.accs].filter(([, a]) => a.owner.equals(program) && a.data.length === f.size && (f.memcmp ?? []).every((m) => { const want = m.bytes === "2" ? Buffer.from([1]) : new PublicKey(m.bytes).toBuffer(); return a.data.subarray(m.offset, m.offset + want.length).equals(want); })).map(([k, acc]) => ({ key: new PublicKey(k), acc })),
+    scan: async (program, f) => [...this.accs].filter(([, a]) => a.owner.equals(program) && a.data.length === f.size && (f.memcmp ?? []).every((m) => { const want = m.bytes === "2" ? Buffer.from([1]) : m.bytes === "3" ? Buffer.from([2]) : new PublicKey(m.bytes).toBuffer(); return a.data.subarray(m.offset, m.offset + want.length).equals(want); })).map(([k, acc]) => ({ key: new PublicKey(k), acc })),
     accounts: async (ks) => ks.map((k) => this.accs.get(k.toBase58()) ?? null), clock: async () => ({ slot: this.slot, ts: this.ts }), rent: async () => 1_000_000,
   };
   base = { read: this.read, now: () => this.t, log: (l: string) => { this.lines.push(l); }, send: async (ixs: TransactionInstruction[], o: { label: string }) => { this.sent.push({ label: o.label, ixs }); return this.answer(o.label); } };
@@ -92,30 +92,30 @@ test("a dropped wish and a new one: the old one is left, the new one starts fres
 /** a Hermes answer with one feed */
 const update = (publishTime: bigint, prevPublishTime: bigint): PythAccumulatorUpdate => ({ vaa: Buffer.alloc(200, 1), guardianSetIndex: 4, numSignatures: 5,
   updates: [{ feedId: FEED_ID, message: Buffer.alloc(85), proof: [Buffer.alloc(20)], price: 1n, conf: 0n, expo: -8, publishTime, prevPublishTime, priceE6: 1n, confE6: 0n }] });
-test("Pyth: the first price 3 s after the ask, posted under a shard of our own, then settled with that account", async () => {
+test("Pyth: the first price 12 s after the ask, posted under a shard of our own, then settled with that account", async () => {
   const c = new Chain(), asked: bigint[] = [], s = settler(c, { type: SOURCE_PYTH_V2, hermes: async (t) => { asked.push(t); return update(t, t - 1n); } }); c.seat({ askTime: 4_995n });
-  c.ts = 4_997n; await round(c, s); assert.deepEqual([asked.length, c.sent.length], [0, 0], "2 s after the ask");
-  c.ts = 4_998n; await round(c, s); assert.deepEqual(asked, [4_998n]);
+  c.ts = 5_006n; await round(c, s); assert.deepEqual([asked.length, c.sent.length], [0, 0], "11 s after the ask");
+  c.ts = 5_007n; await round(c, s); assert.deepEqual(asked, [5_007n]);
   const last = c.sent.at(-1)!, ix = last.ixs.at(-1)!; assert.match(last.label, /^settle/); assert.ok(c.sent.length >= 2 && c.sent.slice(0, -1).every((x) => x.label.startsWith("pyth post")));
   assert.equal(ix.data[0], 16); assert.ok(ix.keys[10]!.pubkey.equals(derivePythPriceFeedAccount(SHARD_BASE, FEED_ID)));
   assert.ok(c.sent.some((x) => x.ixs.some((i) => i.keys.some((k) => k.pubkey.equals(ix.keys[10]!.pubkey)))), "the post writes the same account");
 });
 test("Pyth: an update that is not the first of its second is not used", async () => {
-  for (const [made, before] of [[4_999n, 4_998n], [4_997n, 4_996n]]) {
-    const c = new Chain(), s = settler(c, { type: SOURCE_PYTH_V2, hermes: async () => update(made!, before!) }); c.seat({ askTime: 4_995n }); c.ts = 4_999n;
+  for (const [made, before] of [[5_008n, 5_007n], [5_006n, 5_005n]]) {
+    const c = new Chain(), s = settler(c, { type: SOURCE_PYTH_V2, hermes: async () => update(made!, before!) }); c.seat({ askTime: 4_995n }); c.ts = 5_008n;
     await round(c, s); assert.equal(c.sent.length, 0); assert.equal(s.health().failed, 1); assert.match(c.lines[0]!, /not the first update/);
   }
 });
-test("Pyth: nothing after 10 s, and no settle when the post took too long", async () => {
+test("Pyth: nothing after 20 s, and no settle when the post took too long", async () => {
   const c = new Chain(); let calls = 0; const s = settler(c, { type: SOURCE_PYTH_V2, hermes: async (t) => { calls++; return update(t, t - 1n); } }); c.seat({ askTime: 4_995n });
-  c.ts = 5_006n; await round(c, s); await round(c, s); assert.deepEqual([calls, c.sent.length, s.health().late], [0, 0, 1]);
-  c.ts = 5_005n; c.answer = () => { c.ts = 5_006n; return { ok: true }; }; c.seat({ askTime: 4_995n, at: key() }); await round(c, s);
+  c.ts = 5_016n; await round(c, s); await round(c, s); assert.deepEqual([calls, c.sent.length, s.health().late], [0, 0, 1]);
+  c.ts = 5_015n; c.answer = () => { c.ts = 5_016n; return { ok: true }; }; c.seat({ askTime: 4_995n, at: key() }); await round(c, s);
   assert.ok(c.sent.length > 0); assert.equal(settles(c).length, 0); assert.ok(c.lines.some((l) => /too late/.test(l)));
 });
 test("Pyth: not there yet is asked again, and a price that is posted already is not posted twice", async () => {
-  const c = new Chain(); let have = false; const s = settler(c, { type: SOURCE_PYTH_V2, hermes: async (t) => (have ? update(t, t - 1n) : undefined) }); c.seat(); c.ts = 4_999n;
+  const c = new Chain(); let have = false; const s = settler(c, { type: SOURCE_PYTH_V2, hermes: async (t) => (have ? update(t, t - 1n) : undefined) }); c.seat(); c.ts = 5_008n;
   await round(c, s); assert.equal(c.sent.length, 0); have = true;
-  const b = Buffer.alloc(134); b.writeBigUInt64LE(PRICE_UPDATE_V2_DISC, 0); b[40] = 1; FEED_ID.copy(b, 41); b.writeBigInt64LE(4_998n, 93); b.writeBigInt64LE(4_997n, 101); c.put(derivePythPriceFeedAccount(SHARD_BASE + 3, FEED_ID), b, key());
+  const b = Buffer.alloc(134); b.writeBigUInt64LE(PRICE_UPDATE_V2_DISC, 0); b[40] = 1; FEED_ID.copy(b, 41); b.writeBigInt64LE(5_007n, 93); b.writeBigInt64LE(5_006n, 101); c.put(derivePythPriceFeedAccount(SHARD_BASE + 3, FEED_ID), b, key());
   await round(c, s); assert.equal(c.sent.length, 1); assert.match(c.sent[0]!.label, /^settle/); assert.ok(c.sent[0]!.ixs.at(-1)!.keys[10]!.pubkey.equals(derivePythPriceFeedAccount(SHARD_BASE + 3, FEED_ID)));
 });
 
@@ -126,10 +126,15 @@ test("a pool that lost too much: the winners are asked to close, the losers and 
   const long = key(), short = key(); c.put(long, account("long").data, P.percolator); c.put(short, account("short").data, P.percolator);
   const win = c.seat({ portfolio: long, state: 0 }); c.seat({ portfolio: short, state: 0 }); const w = new Winners({ ...c.base, pools: poolsOf(SOURCE_PUSH) }), eq = core.parsePortfolio(account("short").data), all = eq.capital + eq.totalLockedMm;
   book(c, all / 20n); await w.round(); assert.equal(c.sent.length, 0, "a twentieth is no reason");
-  book(c, all); await w.round(); assert.equal(c.sent.length, 1); const ix = c.sent[0]!.ixs.at(-1)!; assert.equal(ix.data[0], 21); assert.ok(ix.keys[3]!.pubkey.equals(win)); assert.ok(ix.keys[4]!.pubkey.equals(long));
-  c.seat({ at: win, portfolio: long, state: 1, askSlot: BigInt(SLOT) - 10n }); await w.round(); assert.equal(c.sent.length, 1, "a wish is open"); c.seat({ at: win, portfolio: long, state: 1, askSlot: BigInt(SLOT) - 200n }); await w.round(); assert.equal(c.sent.length, 2, "that one was never filled");
+  book(c, all); await w.round(); assert.equal(c.sent.length, 1); const ix = c.sent[0]!.ixs.at(-1)!; assert.equal(ix.data[0], 21); assert.ok(ix.keys[3]!.pubkey.equals(win)); assert.ok(ix.keys[4]!.pubkey.equals(long)); assert.equal(ix.keys.length, 6);
+  c.seat({ at: win, portfolio: long, state: 2, askSlot: BigInt(SLOT) - 10n }); await w.round(); assert.equal(c.sent.length, 1, "it is being closed"); c.seat({ at: win, portfolio: long, state: 2, askSlot: BigInt(SLOT) - 200n }); await w.round(); assert.equal(c.sent.length, 2, "that one was never filled");
+  c.seat({ at: win, portfolio: long, state: 1, askSlot: BigInt(SLOT) - 10n }); await w.round(); assert.equal(c.sent.length, 3, "an ask of the owner is no shelter"); c.sent.pop();
   await new Winners({ ...c.base, pools: poolsOf(SOURCE_PYTH_V2) }).round(); assert.equal(c.sent.length, 2, "a pool on a public feed has no book");
 });
 test("pushed feed: a wish that is older than 150 slots is not tried", async () => {
   const c = new Chain(), s = settler(c); c.seat({ askSlot: 900n }); c.slot = 1_051n; await round(c, s); assert.equal(c.sent.length, 0); assert.equal(s.health().late, 1);
+});
+test("a close by the pool (state 2) is settled too, and before the asks of owners", async () => {
+  const c = new Chain(), s = settler(c); c.seat({ askSlot: 980n }); const forced = c.seat({ state: 2, askSlot: 982n }); post(c, 2); await round(c, s);
+  assert.equal(s.health().asked, 2); assert.equal(settles(c).length, 2); assert.ok(settles(c)[0]!.ixs.at(-1)!.keys.some((k) => k.pubkey.equals(forced)));
 });

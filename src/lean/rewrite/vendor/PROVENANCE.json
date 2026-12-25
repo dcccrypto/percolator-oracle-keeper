@@ -15,7 +15,7 @@
  "sha256": {
   "companions/feedrelay.ts": "689dba7d9ad35904ec802e307c5cd66b2b7aaca278b381a879f59a9290ac06a4",
   "companions/launcher.ts": "504cabcd710ee030615f9a661ec36a5cf0da2eaff499e990f40b9a2390088f7f",
-  "companions/orders.ts": "c1618cb43ca0b1bc687470b207b47dd43e4a148f78e76e78985bd2b6cd5457a1",
+  "companions/orders.ts": "740071ad0a62ccc862f2990089b19593be3267a3e9f229f548afbafe9f0099c0",
   "companions/pushfeed.ts": "019d890f2c639b7c96b7a104e5f9a3c56863ea6597bd18ff53c44070855b5ba7",
   "companions/risk-exit.ts": "e3078c806b24cfc1b102c21a0e42f10ead2605bcdf98288fb1da93b3b5bafbb4",
   "companions/risk.ts": "90b727404375899d8d19666fb76aba20ae4dbab9fb293da7963460bf8fac252a",

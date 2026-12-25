@@ -2,8 +2,8 @@
  * The seat keeper's duty A: settle closes that traders asked for on chain (RiskController op 16). No network of its own: `read`, `send`, `hermes`, `now`
  * and `log` are given. Also what seat-winners.ts shares with it: the chain interfaces and the pools of version 8 with their relays.
  *
- * A pushed feed: from 15 slots after the ask, one try each time the feed account has changed. Pyth: the first price at least 3 s after the ask, posted
- * under shard ids of our own, and settled before the wish is 10 s old. A wish on a pushed feed can be filled for 150 slots.
+ * A pushed feed: from 15 slots after the ask, one try each time the feed account has changed. Pyth: the first price at least 12 s after the ask, posted
+ * under shard ids of our own, and settled before the wish is 20 s old. A wish on a pushed feed can be filled for 150 slots.
  */
 import { PublicKey, type Keypair, type TransactionInstruction } from "@solana/web3.js";
 import { groupInstructions } from "./pyth-pusher.ts";
@@ -92,7 +92,8 @@ export class Settler {
   async idle() { await Promise.all(this.running.values()); }
 
   private async scan() {
-    const rc = this.o.pools.rc, found = await this.o.read.scan(rc, { size: ord.SEAT_SIZE, memcmp: [{ offset: 6, bytes: "2" /* base58 of the byte 1 */ }] }), still = new Set<string>();
+    // base58 of the bytes 1 (the owner asks) and 2 (the pool closes the seat: op 21)
+    const rc = this.o.pools.rc, found = (await Promise.all(["2", "3"].map((bytes) => this.o.read.scan(rc, { size: ord.SEAT_SIZE, memcmp: [{ offset: 6, bytes }] })))).flat(), still = new Set<string>();
     for (const f of found) {
       let seat: ord.Seat; try { seat = ord.seatFields(rc, f.acc); } catch { continue; }
       if (!seat.asked) continue;
@@ -110,7 +111,7 @@ export class Settler {
       const max = this.o.max ?? MAX_AT_ONCE; if (!this.jobs.size || this.running.size >= max) return;
       const now = this.o.now(), clock = await this.o.read.clock();
       // the ones that fail go last, so that they do not keep the places
-      const due = [...this.jobs.entries()].filter(([id, j]) => !this.running.has(id) && now >= j.after).sort(([, a], [, b]) => a.fails - b.fails || Number(a.seat.askSlot - b.seat.askSlot));
+      const due = [...this.jobs.entries()].filter(([id, j]) => !this.running.has(id) && now >= j.after).sort(([, a], [, b]) => a.fails - b.fails || Number(b.seat.forced) - Number(a.seat.forced) || Number(a.seat.askSlot - b.seat.askSlot));
       const ready: { id: string; j: Job; p: PoolInfo }[] = [];
       for (const [id, j] of due) {
         try { const p = await this.o.pools.get(j.seat.rcfg); if (p) ready.push({ id, j, p }); } catch (e) { this.o.log(`settle ${id}: pool: ${errText(e)}`); j.after = now + BACKOFF_MS; }
