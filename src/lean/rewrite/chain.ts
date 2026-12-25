@@ -104,9 +104,9 @@ export class Chain {
     return this.again(() => this.part(keys));
   }
   private async again<T>(ask: () => Promise<T>): Promise<T> {
-    const runs = [ask()]; let failed = false; for (const ms of [AGAIN_MS, 2 * AGAIN_MS]) { // the third one only for a silent node, never for one that refuses
-      const last = runs.at(-1)!; let h!: ReturnType<typeof setTimeout>; const late = new Promise<false>((r) => { h = setTimeout(() => r(false), ms); }), bad = last.then(() => true, () => new Promise<boolean>((r) => { failed = true; setTimeout(() => r(false), REFUSED_MS); }));
-      const ok = await Promise.race([...runs.slice(0, -1).map((x) => x.then(() => true, () => new Promise<boolean>(() => undefined))), bad, late]); clearTimeout(h); if (ok || (failed && runs.length > 1)) break; runs.push(ask());
+    const runs = [ask()]; let refused = false; for (const ms of [AGAIN_MS, 2 * AGAIN_MS]) { // the third one only when the second is silent, and never for a node that refuses because it has too much to do
+      let failed = false, h!: ReturnType<typeof setTimeout>; const last = runs.at(-1)!, late = new Promise<false>((r) => { h = setTimeout(() => r(false), ms); }), bad = last.then(() => true, (e) => new Promise<boolean>((r) => { failed = true; if (crowded(errText(e))) refused = true; setTimeout(() => r(false), REFUSED_MS); }));
+      const ok = await Promise.race([...runs.slice(0, -1).map((x) => x.then(() => true, () => new Promise<boolean>(() => undefined))), bad, late]); clearTimeout(h); if (ok || (runs.length > 1 && (failed || refused))) break; runs.push(ask());
     } return Promise.any(runs).catch((e: AggregateError) => { throw e.errors.at(-1); });
   }
 
