@@ -1226,15 +1226,15 @@
  {
   "name": "Z32_well_again_nobody_asks",
   "file": "launch.ts",
-  "old": "if (x.sig && l && this",
-  "new": "if (false && x.sig && l && this",
+  "old": "if (x.sig && l && r!.slot",
+  "new": "if (false && x.sig && l && r!.slot",
   "cases": "results:R_FEE22_WELL",
   "line": 250
  },
  {
   "name": "Z33_asked_too_early",
   "file": "launch.ts",
-  "old": ".filter(([, x]) => slot - x.slot >= AGAIN_SLOTS), sigs",
+  "old": ".filter(([, x]) => slot - x.slot >= YOUNG_SLOTS), sigs",
   "new": ", sigs",
   "cases": "results:R_FEE22_WELL",
   "line": 272
