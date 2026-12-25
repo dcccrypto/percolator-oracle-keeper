@@ -34,7 +34,7 @@ export const stamp = (p: Pfl): string => `${p.capital}/${p.totalLockedMm}/${p.le
 const smaller = (was: string, p: Pfl): boolean => { const had = new Map(was.split("/")[2].split(",").map((x) => { const [i, side, raw] = x.split(":"); return [`${i}:${side}`, raw] as const; })); return p.legs.some((l) => { const raw = had.get(`${l.index}:${l.side}`); return raw !== undefined && l.rawBasis < BigInt(raw); }); };
 /** traders in one transaction at most */
 export const MOST: Record<Kind, number> = { take: 16, close: 24, refresh: 24 };
-const ALONE = 3, /** the program: not the markets that he has */ CHANGED: ReadonlySet<number | null> = new Set([122, 125]), MONEY: ReadonlySet<number | null> = new Set([107, 108]), /** he lacks nothing */ HEALTHY = 116, /** a mark is forgotten after so many slots without news */ MARK_SLOTS = 300, /** a landing takes a step of it back when he has caused none for so long: otherwise one good turn would buy the next bad one */ CALM = 150, /** a slot, when only the clock is known */ SLOT_MS = 400, /** a blockhash is dead after 150 blocks; some slots have none */ DEAD_SLOTS = 300, /** refusals of one transaction that are answered at once, */ TRIES = 3, /** and a refusal that took longer than this is dear: the rest goes on in two halves at once */ SLOW_MS = 1_000, /** slots until a landing shows, before the first was seen */ LAG = 6, LOST = [10, 40] as const, STATUSES = 256, /** slots until the chain is asked again about one that was given up */ AGAIN_SLOTS = 32;
+const ALONE = 3, /** the program: not the markets that he has */ CHANGED: ReadonlySet<number | null> = new Set([122, 125]), MONEY: ReadonlySet<number | null> = new Set([107, 108]), /** he lacks nothing */ HEALTHY = 116, /** the program's number of a takeover */ TAKEOVER = 15, /** a mark is forgotten after so many slots without news */ MARK_SLOTS = 300, /** a landing takes a step of it back when he has caused none for so long: otherwise one good turn would buy the next bad one */ CALM = 150, /** a slot, when only the clock is known */ SLOT_MS = 400, /** a blockhash is dead after 150 blocks; some slots have none */ DEAD_SLOTS = 300, /** refusals of one transaction that are answered at once, */ TRIES = 3, /** and a refusal that took longer than this is dear: the rest goes on in two halves at once */ SLOW_MS = 1_000, /** slots until a landing shows, before the first was seen */ LAG = 6, LOST = [10, 40] as const, STATUSES = 256, /** slots until the chain is asked again about one that was given up */ AGAIN_SLOTS = 32;
 
 export class Flights {
   readonly list: Flight[] = [];
@@ -58,6 +58,11 @@ export class Flights {
   landed(who: string, own?: boolean): number { return this.served.get(own === undefined ? who : laneKey(who, own)) ?? 0; }
   /** the slot in which the program refused something for him last, whoever is to blame; 0 = never, or long ago */
   refused(who: string, own: boolean): number { return this.changed.get(laneKey(who, own)) ?? 0; }
+  /** his positions that the program called healthy while others of his were short, with the slot, and how many tries there were since: they do not go together with the others for a while */
+  apart(who: string, own: boolean): { readonly bad: ReadonlyMap<string, number>; readonly turn: number } | undefined { return this.pieces.get(laneKey(who, own)); }
+  private readonly pieces = new Map<string, { bad: Map<string, number>; turn: number }>();
+  /** the market that a takeover is for */
+  private static market(ix: TransactionInstruction | undefined): string | null { if (ix?.data[0] !== TAKEOVER) return null; const i = ix.keys.slice(4).findIndex((_, j) => ix.data.length >= 9 + 8 * j && Buffer.from(ix.data).readBigUInt64LE(1 + 8 * j) > 0n); return i < 0 ? null : ix.keys[4 + i].pubkey.toBase58(); }
   /** the largest number of traders that he travels with, for a kind of transaction */
   size(who: string, kind: Kind, own: boolean): number { const m = this.marks.get(laneKey(who, own)); return !m ? MOST[kind] : m.level ? 8 >> m.level : Math.max(1, MOST[kind] >> Math.min(m.hurt, 5)); }
   /** did he make transactions fail? */
@@ -83,9 +88,9 @@ export class Flights {
   /** others made his transaction fail */
   private hurt(who: string, own: boolean): void { this.mark(who, own).hurt++; }
   /** the program refused member `n` of this one */
-  private blame(f: Parcel, n: number, code: number | null, why: string, /** it failed on chain: the others lost time by it */ chain: boolean): void {
+  private blame(f: Parcel, n: number, code: number | null, why: string, /** it failed on chain: the others lost time by it */ chain: boolean, index = -1): void {
     const x = f.members[n]; this.old(x.who, f.own); this.o.log(`${chain ? "FAILED on chain" : "REFUSED"} ${x.text}: ${why.slice(0, 200)}`); if (chain) for (const m of f.members) if (m !== x) this.hurt(m.who, f.own);
-    if (x.fresh) { const m = this.mark(x.who, f.own); m.strikes++; m.struck = this.o.chain.slot; m.level = Math.max(m.level, Math.min(ALONE, CHANGED.has(code) ? m.strikes : m.strikes - 1)); if (code === HEALTHY) m.was = x.was; } // (on an account that we read long ago it is our own mistake)
+    if (x.fresh) { const m = this.mark(x.who, f.own); m.strikes++; m.struck = this.o.chain.slot; m.level = Math.max(m.level, Math.min(ALONE, CHANGED.has(code) ? m.strikes : m.strikes - 1)); if (code === HEALTHY) m.was = x.was; const market = code === HEALTHY && f.kind === "take" ? Flights.market(f.ixs[index]) : null; if (market) { const k = laneKey(x.who, f.own), a = this.pieces.get(k) ?? { bad: new Map<string, number>(), turn: 0 }; a.bad.set(market, this.o.chain.slot); a.turn++; this.pieces.set(k, a); } } // (on an account that we read long ago it is our own mistake)
   }
   /** our own portfolio is not what we read (a transaction of ours that we had given up has landed): nobody else's fault */
   private ours(f: Parcel, n: number, last: boolean, code: number | null): boolean { return f.taker !== null && CHANGED.has(code) && (n < 0 || (f.head === 0 && last)); }
@@ -104,7 +109,7 @@ export class Flights {
         this.stats.refused++; const { n: at, last } = Flights.at(q, r.index), money = q.kind === "take" && last && MONEY.has(r.code);
         if (money) { this.o.log(`REFUSED ${q.members[at].text}: our portfolio ${q.taker} has not enough free money for ${q.members.length}`); this.poor.set(q.taker!, this.o.chain.slot); this.old(q.taker!, q.own); if (q.members.length === 1) break; }
         else if (this.ours(q, at, last, r.code)) { this.o.log(`REFUSED ${q.kind} (${q.members.length}): our portfolio ${q.taker} has other markets by now`); this.old(q.taker!, q.own); break; }
-        else if (at < 0) { this.o.log(`REFUSED ${q.kind} (${q.members.length}), nobody's instruction: ${r.why}`); if (q.taker) this.old(q.taker, q.own); for (const m of q.members) this.hurt(m.who, f.own); break; } else { bad.add(q.members[at].who); this.blame(q, at, r.code, r.why, false); }
+        else if (at < 0) { this.o.log(`REFUSED ${q.kind} (${q.members.length}), nobody's instruction: ${r.why}`); if (q.taker) this.old(q.taker, q.own); for (const m of q.members) this.hurt(m.who, f.own); break; } else { bad.add(q.members[at].who); this.blame(q, at, r.code, r.why, false, r.index); }
         f.uses = 0n; /* (its own money is free again for what replaces it) */ const spent = n === TRIES - 1, rest = q.members.filter((m) => !bad.has(m.who)).map((m) => m.who);
         if (!spent && !money && rest.length > 1 && this.o.now() - began >= SLOW_MS && this.o.chain.bucket.fill > 0.5) { const half = q.without(new Set([...bad, ...rest.filter((_, i) => i % 2 === 0)]), false); if (half) { for (const m of half.members) bad.add(m.who); void this.send(half, new Set([...bad, ...rest].filter((k) => !half.members.some((m) => m.who === k))), n + 1); } }
         q = q.without(bad, money); if (q && spent) for (const m of q.members) this.hurt(m.who, f.own); // too many of them are refused: fewer together in the next round
@@ -115,12 +120,12 @@ export class Flights {
   /** The node's answer came after we had stopped waiting for it. The program would refuse it: then it is not on its way, whoever caused it is named, and the others are free */
   private heard(f: Flight, r: Handed): void {
     f.mute = r.state === "unknown"; if (r.state !== "refused" || f.landed !== null) return; this.gone = this.gone.filter((x) => x !== f); this.drop(f); this.stats.refused++;
-    const { n, last } = Flights.at(f, r.index); if (f.kind === "take" && last && MONEY.has(r.code)) { this.poor.set(f.taker!, this.o.chain.slot); this.old(f.taker!, f.own); } else if (n < 0 || this.ours(f, n, last, r.code)) { if (f.taker) this.old(f.taker, f.own); } else this.blame(f, n, r.code, `(late) ${r.why}`, false);
+    const { n, last } = Flights.at(f, r.index); if (f.kind === "take" && last && MONEY.has(r.code)) { this.poor.set(f.taker!, this.o.chain.slot); this.old(f.taker!, f.own); } else if (n < 0 || this.ours(f, n, last, r.code)) { if (f.taker) this.old(f.taker, f.own); } else this.blame(f, n, r.code, `(late) ${r.why}`, false, r.index);
   }
   private drop(f: Flight): void { const i = this.list.indexOf(f); if (i >= 0) this.list.splice(i, 1); }
   private lastLanded = 0;
   private land(f: Flight, slot: number, exact: boolean): void {
-    f.landed = slot; this.lastLanded = Math.max(this.lastLanded, slot); if (exact) this.lag += (Math.max(1, Math.min(LOST[1], slot - f.slot)) - this.lag) * 0.2; this.stats.landed++; for (const m of f.members) { const lane = laneKey(m.who, f.own); this.served.set(m.who, slot); this.served.set(lane, slot); const k = this.marks.get(lane); if (k) { k.hurt = 0; if (slot - k.struck >= CALM) { if (k.level) k.level--; if (k.strikes) k.strikes--; } if (!k.strikes && !k.level) this.marks.delete(lane); } if (f.kind === "take") this.stats.took++; else if (f.kind === "close") this.stats.closed++; else this.stats.refreshed++; this.o.log(`${f.kind === "take" ? "TAKEN OVER" : f.kind === "close" ? "CLOSED" : "REFRESHED"} ${m.text} | ${f.sig} (slot ${slot})`); }
+    f.landed = slot; this.lastLanded = Math.max(this.lastLanded, slot); if (exact) this.lag += (Math.max(1, Math.min(LOST[1], slot - f.slot)) - this.lag) * 0.2; this.stats.landed++; for (const m of f.members) { const lane = laneKey(m.who, f.own); this.served.set(m.who, slot); this.served.set(lane, slot); const a = this.pieces.get(lane); if (a) { a.turn++; for (const b of m.brings) a.bad.delete(b.market); } const k = this.marks.get(lane); if (k) { k.hurt = 0; if (slot - k.struck >= CALM) { if (k.level) k.level--; if (k.strikes) k.strikes--; } if (!k.strikes && !k.level) this.marks.delete(lane); } if (f.kind === "take") this.stats.took++; else if (f.kind === "close") this.stats.closed++; else this.stats.refreshed++; this.o.log(`${f.kind === "take" ? "TAKEN OVER" : f.kind === "close" ? "CLOSED" : "REFRESHED"} ${m.text} | ${f.sig} (slot ${slot})`); }
     if (!f.taker) this.drop(f); // (into one of our portfolios: it counts there until its account shows it)
   }
 
@@ -136,6 +141,7 @@ export class Flights {
     }
     // he lacked nothing because a part of his position is gone: somebody served him before us (another keeper, or he himself, which he can do only so often). That is not held against him
     for (const [k, m] of this.marks) { const x = m.was && row(k.slice(0, -2)); if (!m.was || !x || x.slot <= m.struck) continue; if (smaller(m.was, x.p)) { m.strikes--; m.level = Math.min(m.level, Math.max(0, m.strikes)); if (!m.strikes && !m.level && !m.hurt) this.marks.delete(k); } m.was = undefined; }
+    for (const [k, a] of this.pieces) { for (const [m, s] of a.bad) if (slot - s > CALM) a.bad.delete(m); if (!a.bad.size) this.pieces.delete(k); }
     for (const [k, m] of this.marks) if (slot - m.slot > MARK_SLOTS) this.marks.delete(k); for (const [k, s] of this.served) if (slot - s > MARK_SLOTS) this.served.delete(k); for (const [k, s] of this.changed) if (slot - s > MARK_SLOTS) this.changed.delete(k); this.gone = this.gone.filter((x) => slot - x.slot <= DEAD_SLOTS);
   }
   /** no longer waited for; but on a user's market it counts until it cannot land any more */
@@ -161,7 +167,7 @@ export class Flights {
         const st = r.value[i]; if (this.gone.includes(f)) { f.asked = this.o.chain.slot; return this.found(f, st); } if (!st) f.asked = this.o.chain.slot; if (!st || f.landed !== null || !this.list.includes(f)) return; if (!st.err) { if (st.confirmationStatus !== "processed") this.land(f, Number(st.slot ?? this.o.chain.slot), true); return; }
         const e = JSON.stringify(st.err), index = /"InstructionError":\s*\[\s*(\d+)/.exec(e), code = /"Custom":\s*(\d+)/.exec(e), { n, last } = Flights.at(f, index ? Number(index[1]) - 1 : -1), c = code ? Number(code[1]) : null; this.stats.failed++;
         if (f.kind === "take" && last && MONEY.has(c)) { this.poor.set(f.taker!, this.o.chain.slot); this.old(f.taker!, f.own); this.o.log(`FAILED on chain ${f.kind} (${f.members.length}): our portfolio ${f.taker} has not enough free money | ${f.sig}`); }
-        else if (n >= 0 && !this.ours(f, n, last, c)) this.blame(f, n, c, `${e} | ${f.sig}`, true); else { if (f.taker) this.old(f.taker, f.own); for (const m of f.members) this.hurt(m.who, f.own); this.o.log(`FAILED on chain ${f.kind} (${f.members.length}): ${e} | ${f.sig}`); }
+        else if (n >= 0 && !this.ours(f, n, last, c)) this.blame(f, n, c, `${e} | ${f.sig}`, true, index ? Number(index[1]) - 1 : -1); else { if (f.taker) this.old(f.taker, f.own); for (const m of f.members) this.hurt(m.who, f.own); this.o.log(`FAILED on chain ${f.kind} (${f.members.length}): ${e} | ${f.sig}`); }
         // one fork says so, another may still take it: it counts on a user's market until that is final
         if (st.confirmationStatus === "finalized") this.drop(f); else this.release(f);
       });

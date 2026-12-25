@@ -10,6 +10,7 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 |---|---|---|---|
 | `Flights.list` | our own sends; whether a leader takes them | a trader with something under way is left alone on that class of market; what is on its way into a portfolio of ours; what may still arrive on a user's market | until the accounts show it, or 10 to 40 slots, then he is planned again |
 | `Flights.marks` | whoever makes a transaction fail | how many he travels with: 4, 2, alone; for those who failed because of others 16, 8, 4, 2, 1. Marked ones get half of a round at most while others wait | by class of market; one landing takes a step back; gone after 300 slots. Never his place in the order |
+| `Flights.pieces` | whoever serves one of his positions just before us (a rival, or he himself) | his other positions go without it, and it is tried alone in every second transaction | 150 slots after the last such refusal, or until it has landed |
 | `Flights.served`, `Flights.changed` | our own landings; refusals | an account from before it is not acted on, it is read first in the next round | 25 slots; `changed` by class of market |
 | `Flights.lag` | the leaders, the node | after how many slots something is "not seen". One that was given up and landed after all raises it | 10 to 40 slots |
 | `Flights.lastLanded` | the node | whether others of ours landed while one had no answer: then those in it travel with half as many | |

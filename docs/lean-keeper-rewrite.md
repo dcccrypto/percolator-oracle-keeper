@@ -49,7 +49,7 @@ One round: read (one request) -> decide -> hand over, without waiting. What it d
 **Who makes others fail.** Anybody can change his own account, or pay into somebody else's, just before a transaction lands; then all of it fails. That never changes his place in the order, only with whom he travels:
 
 - Other markets than we read (122, 125): from now on he shares only with others like him, 4 together, then 2, then alone. A landing takes one step back, once he has caused no refusal for 150 slots.
-- Well again (116) or broke by now: the first time it means nothing, then the same. When his next read shows a smaller position, somebody served him before us, and the refusal is struck off.
+- Well again (116) or broke by now: the first time it means nothing, then the same. When his next read shows a smaller position, somebody served him before us, and the refusal is struck off. The position that was called healthy stays out of his next transaction, or his other positions would never be served while somebody fills up that one each time just before us; it is tried alone in every second one, for 150 slots or until it has landed.
 - Nobody waits for a portfolio of ours only because a transaction with such traders alone has no answer yet.
 - Transactions with such traders get at most half of a round while others wait, and choose their takeover portfolio after the others. Among them they take turns: whoever had the last one, refused or landed, goes last.
 - Those who failed on chain because of somebody else: half as many together each time (16, 8, 4, 2, 1), until one lands. While anybody makes transactions fail, the chain is asked about those on their way by the clock, not one round later.

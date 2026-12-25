@@ -171,7 +171,10 @@ export class Liquidator {
       const v = r.served.get(x.market); if (!v) { reasons.push(`${short(x.market)} is not served`); continue; } if (v.halted) { reasons.push(`the guardian paused ${v.name}`); continue; } if (x.stale) { reasons.push(`the price of ${v.name} is too old`); continue; }
       if (![...this.mine].some((k) => this.o.userTakers.has(k) !== v.official)) { reasons.push(v.official ? `${v.name}: no takeover portfolio is there for our own markets` : `${v.name}: no takeover portfolio is there for markets of users`); continue; }
       if (v.official) { wants.push({ market: x.market }); continue; } const y = this.buy(r, v, x, planned.get(x.market) ?? 0n); if (typeof y === "string") reasons.push(y); else wants.push({ market: x.market, most: y });
-    } return { wants, no: `no takeover: ${reasons.join("; ") || "nothing can be taken"}` };
+    }
+    // one of them is served by somebody else each time just before us, and then the program refuses the whole transaction: the others go without it, and it is tried alone in between
+    const a = this.flights.apart(c.p.key, own), bad = a && wants.length > 1 ? wants.filter((w) => a.bad.has(w.market)).sort((x, y) => (x.market < y.market ? -1 : 1)) : []; if (a && bad.length) { const rest = wants.filter((w) => !a.bad.has(w.market)); return { wants: rest.length && a.turn % 2 ? rest : [bad[(rest.length ? a.turn >> 1 : a.turn) % bad.length]], no: "" }; }
+    return { wants, no: `no takeover: ${reasons.join("; ") || "nothing can be taken"}` };
   }
   /** A stranger chose this market: contracts that we buy there at most, or why none */
   private buy(r: Round, v: Served, x: RiskLeg, planned: bigint): bigint | string {
