@@ -74,6 +74,12 @@ for (const rival of [0, 5_001, 60_000, 900_000, Infinity]) test(`R_FEE_${rival} 
   assert.ok(!all.some((x) => open(w, x))); assert.ok(kept >= (rival > 100_000 ? 0.55 : 0.68), `${kept}`); if (!rival) assert.deepEqual([...offers], [k.chain.fees.first]);
 });
 
+test("R_FEE_NO_ANSWER the node does not say what became of transactions that landed: that is no loss, and the fee stays; it is asked again, and what it does not know then was lost", T, async (c) => {
+  const s = await stage([500n], 9_000n), { w, k, l } = s, market = l.market.toBase58(), first = k.chain.fees.first, asks = () => w.calls.filter((x) => x.method === "getSignatureStatuses").length, sigs = w.landed.filter((x) => x.ok).slice(-1).map((x) => (x as any).sig as string).filter(Boolean); let down = true; w.fault = (m) => { if (down && m === "getSignatureStatuses") throw new Error("503 Service Unavailable"); return undefined; };
+  k.chain.unsure.set("nobody knows it", { market, slot: w.slot }); for (const x of sigs) k.chain.unsure.set(x, { market, slot: w.slot }); const n = asks(); await w.run(k, 20_000); assert.ok(asks() > n); assert.equal(k.chain.fees.lost, 0); assert.equal(k.chain.fees.tip([market]), first); down = false; await w.run(k, 30_000, () => k.chain.fees.lost > 0); c.diagnostic(`${asks() - n} questions`); assert.equal(k.chain.fees.lost, 1); assert.equal(k.chain.fees.tip([market]), 4 * first); assert.equal(k.chain.unsure.size, 0);
+  down = true; k.chain.unsure.set("nor this", { market, slot: w.slot }); await w.run(k, 90_000); assert.equal(k.chain.fees.lost, 1); assert.equal(k.chain.unsure.size, 0, "forgotten after 150 slots");
+});
+
 test("R_FEE22 the same for op 22: those below their line are closed at a higher offer before they are broke", T, async (c) => {
   const s = await stage(Array(10).fill(500n), 2_165n), { w, k, all, f } = s, send = w.accept.bind(w), offers = new Set<number>(); let lost = 0; w.accept = (raw: Buffer) => { const tx = Transaction.from(raw); if (!has(w, tx, 22)) return send(raw); offers.add(fee(tx)); return fee(tx) >= 60_000 ? send(raw) : `lost${lost++}`; };
   tell(w, f, (U * 70n) / 100n); await w.run(k, 400_000, () => !all.some((x) => open(w, x))); c.diagnostic(`${lost} lost, offers ${[...offers].join(" ")}, ${count(w, "percolator:12")} closed broke, the buffer paid $${usd(s.had - w.M(s.l.market).buffer)}`); assert.ok(!all.some((x) => open(w, x))); assert.ok(offers.has(80_000)); assert.equal(count(w, "percolator:12"), 0); assert.equal(usd(s.had - w.M(s.l.market).buffer), 0);
