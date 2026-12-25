@@ -202,10 +202,10 @@
  {
   "name": "Q01_closed_account_stays",
   "file": "launch.ts",
-  "old": "if (!a && bank >= r.slot) { r.none = true; r.readMs = t; }",
+  "old": "if (!a && bank >= r.slot) { r.sure = r.none; r.none = true; r.readMs = t; }",
   "new": "",
   "cases": "launch:L_CLOSED",
-  "line": 311
+  "line": 76
  },
  {
   "name": "Q02_refused_use_all",
