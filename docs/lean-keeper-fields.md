@@ -95,7 +95,7 @@ Only for the log and health: `Winners.stats`, `Winners.over`, `LaunchKeeper.stat
 
 ## Only for the log and the health file
 
-`Liquidator.stats`, `Liquidator.risk` (since when each is in trouble. It decides three things: who is read again soon, that a trader a little below his margin is taken over after 25 slots, and that after 30 s without anything to do the rounds are no faster for him), `Liquidator.alarms`, `Liquidator.userAlarms`, `Liquidator.said`, `Prices.alarms`, `Batcher.stats`, `Flights.stats`, `Tidy.stats`, `Controllers.stats`, `Payouts.stats`, `Registry.stats`, `Watch.stats`, `Chain.calls`, `Chain.recent`.
+`Liquidator.stats`, `Liquidator.risk` (since when each is in trouble. It decides three things: who is read again soon, that a trader a little below his margin is taken over after 20 slots, and that after 30 s without anything to do the rounds are no faster for him), `Liquidator.alarms`, `Liquidator.userAlarms`, `Liquidator.said`, `Prices.alarms`, `Batcher.stats`, `Flights.stats`, `Tidy.stats`, `Controllers.stats`, `Payouts.stats`, `Registry.stats`, `Watch.stats`, `Chain.calls`, `Chain.recent`.
 
 ## Fixed at the start, or only a number that goes up
 

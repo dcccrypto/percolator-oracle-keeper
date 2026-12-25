@@ -50,7 +50,7 @@ export class Keeper {
 
   constructor(o: KeeperOptions) {
     this.o = o; const now = (this.now = o.now ?? Date.now), { cfg, log, live } = o, payer = o.payer.publicKey, { pins } = cfg; this.takers = [...cfg.takers, ...cfg.userTakers]; this.stats.startMs = now();
-    this.chain = new Chain({ conn: o.conn, payer: o.payer, now, perMin: cfg.perMin }); const chain = this.chain; const theirs = Math.max(USER_MIN, cfg.perMin * cfg.userShare), lane = userLane(theirs); this.budgets = new MarketBudgets(now, lane.market, lane.market); this.userPurse = new Bucket(theirs, Math.max(20, 2 * theirs), now);
+    this.chain = new Chain({ conn: o.conn, payer: o.payer, now, perMin: cfg.perMin, bursts: true }); const chain = this.chain; const theirs = Math.max(USER_MIN, cfg.perMin * cfg.userShare), lane = userLane(theirs); this.budgets = new MarketBudgets(now, lane.market, lane.market); this.userPurse = new Bucket(theirs, Math.max(20, 2 * theirs), now);
     this.registry = new Registry(pins, now, log, cfg.maxMarkets); this.book = new Book({ percolator: pins.percolator, dex: pins.dex, now });
     this.batch = new Batcher({ chain, payer, live, now, log, name: "CRANK", max: 12, nothing: heldLogs }); this.work = new Batcher({ chain, payer, live, now, log, name: "SEND", max: 6 });
     this.prices = new Prices({ pins, batch: this.batch, now, gapBps: cfg.gapBps });
