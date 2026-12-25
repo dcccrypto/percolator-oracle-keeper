@@ -18,10 +18,10 @@ const STARVED_MS = 600_000;
 const AGAIN_MS = 1_500, /** and this long after a refusal: a crowded gateway refuses the next one of the same moment too */ REFUSED_MS = 250;
 /** for one of our own urgent transactions: what it may use (a takeover with 8 markets needs 64,000), and the fee for each million of that in millionths of a lamport. One that asks for 1,400,000 and pays nothing is the first to
  *  be left out of a full block */
-/** What a crowded node answers is measured, not configured: when it refuses the first request, the rate is what it answered in the last FROM_MS; each further refusal takes a fifth of it (once in CUT_MS), but
+/** What a crowded node answers is measured, not configured: when it refused CROWD of the last FROM_MS, a quarter of all or more (one refusal now and then is no limit), the rate is what it answered in that time; each further refusal takes a fifth of it (once in CUT_MS), but
  *  never less than what it answered since the first refusal (what it had in store is used up then): one refusal in five of a node that is hardly asked is no limit. Each second without one adds 1 %.
  *  After CALM_MS without a refusal there is no limit but the budget */
-const FROM_MS = 20_000, CUT_MS = 2_000, GROW = 1.01, CALM_MS = 60_000, LEAST = 0.5, /** most requests planned for one round then */ ROUND_MOST = 20;
+const FROM_MS = 20_000, CROWD = 3, CUT_MS = 2_000, GROW = 1.01, CALM_MS = 60_000, LEAST = 0.5, /** most requests planned for one round then */ ROUND_MOST = 20;
 const crowded = (why: string) => /\b429\b|too many requests|rate limit/i.test(why);
 /** a blockhash is replaced after HASH_MS; when no new one is to be had it still serves until HASH_OLD_MS (it lives 60 to 90 s) */
 const HASH_MS = 20_000, HASH_OLD_MS = 45_000;
@@ -58,10 +58,10 @@ export class Chain {
   room(need: Need, id: string = need, of: Bucket = this.own): boolean { const t = this.o.now(), last = this.had.get(id); if (last === undefined) this.had.set(id, t); if (of.fill < RESERVE[need] && t - (last ?? t) < STARVED_MS) return false; this.had.set(id, t); return true; }
   /** requests in the last minute */
   get perMinute(): number { const t = this.o.now() - 60_000; while (this.recent.length && this.recent[0] < t) this.recent.shift(); return this.recent.length; }
-  private readonly answers: number[] = []; private limit: { rate: number; sinceMs: number; atMs: number; cutMs: number; refusedMs: number } | null = null; private roundMs = -Infinity; private left_ = Infinity; private count = 0;
+  private readonly answers: number[] = []; private readonly refusals: number[] = []; private limit: { rate: number; sinceMs: number; atMs: number; cutMs: number; refusedMs: number } | null = null; private roundMs = -Infinity; private left_ = Infinity; private count = 0;
   /** answers that a round needs, by what the last rounds asked: one refusal in five is no reason to ask less */ get perRound(): number { return this.asked * 0.8; } private asked = 0;
   private said429(): void {
-    const t = this.o.now(); this.bucket.empty(); this.own.empty(); while (this.answers[0] < t - FROM_MS) this.answers.shift(); const now = this.rate, l = this.limit, per = (n: number) => Math.max(LEAST, (n * 1_000) / FROM_MS); if (!l || now === null) { this.limit = { rate: per(this.answers.length), sinceMs: t, atMs: t, cutMs: t, refusedMs: t }; return; }
+    const t = this.o.now(); this.bucket.empty(); this.own.empty(); while (this.answers[0] < t - FROM_MS) this.answers.shift(); this.refusals.push(t); while (this.refusals[0] < t - FROM_MS) this.refusals.shift(); const now = this.rate, l = this.limit, per = (n: number) => Math.max(LEAST, (n * 1_000) / FROM_MS); if (!l || now === null) { const n = this.refusals.length; if (n < CROWD || n * 3 < this.answers.length) return; this.limit = { rate: per(this.answers.length), sinceMs: t, atMs: t, cutMs: t, refusedMs: t }; return; }
     l.rate = now; l.atMs = t; l.refusedMs = t; if (t - l.cutMs >= CUT_MS) { l.rate = Math.max(per(this.answers.filter((x) => x > l.sinceMs).length), l.rate * 0.8); l.cutMs = t; }
   }
   /** requests a second that the node answers now; null = it refuses none */

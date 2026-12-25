@@ -16,7 +16,7 @@ Nothing in this table is part of the order of urgent work except the marks and s
 | `Outbox.dropped` | our own sends | a read from before the newest forgotten takeover decides nothing | only a node 512 slots behind |
 | `Outbox.blockedUntilMs`, `Outbox.journalError` | the disk | no takeover for 180 s after a journal that cannot be read, or while none can be written | an alarm (health code 2) |
 | `Outbox.settling` | the node | the question about our takeovers never runs twice at once, separately for ours and users' | time limit of the request |
-| `Chain.limit`, `Chain.answers` | the node, and whoever shares its limit | how many requests a round may ask, so how many takeovers share a transaction | never less than 5 a round; gone after 60 s without a refusal; not less than what the node did answer |
+| `Chain.limit`, `Chain.answers`, `Chain.refusals` | the node, and whoever shares its limit | how many requests a round may ask, so how many takeovers share a transaction | never less than 5 a round; gone after 60 s without a refusal; not less than what the node did answer |
 | `Chain.roundMs`, `Chain.left_`, `Chain.count`, `Chain.asked` | our own requests | the same: requests since the last round, left in this one, asked in the last ones | the same |
 | `Chain.slack` | the node | how long an answer is waited for, 1 to 3 times 8 s | one quick answer brings it back |
 | `Chain.bh`, `Chain.asking` | the node | the blockhash, for 20 s, up to 45 s when no new one is to be had; one question at a time | |
