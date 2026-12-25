@@ -96,11 +96,20 @@ test("A_EARLY below the line at the mark, but not at the feed's price, which is 
 });
 
 /** 60 or 150 markets with $5,000 on each side, both of them a stranger's, whose prices jump by 4 % every 3 s, and ours with five traders */
-for (const n of [60, 150]) test(`A_JUMPS_${n} markets of a stranger that are always due, ours less than a hundredth of all: its price moves first, because there the buffer would pay`, T, async (c) => {
+async function jumps(n: number) {
   const w = new SeatWorld(), f = w.pushFeed("T0", U), k = w.launchKeeper({ told: true, env: { LEAN_RPC_PER_MIN: "60", LEAN_MAX_MARKETS: "300" } }); await w.run(k, 5_000); const l = w.launchUser(f); await w.run(k, 60_000, () => w.M(l.market).markPrice > 0n); w.buffer(l.market, 5_000n * U); const p = w.pool(l, 130_000n * U), all = Array.from({ length: 5 }, () => { const x = w.sit(p, (100n * U * 2_165n) / 10_000n); assert.ok(w.fill(x, true, 100n * U).ok); return x; });
   const feeds = Array.from({ length: 12 }, (_, i) => { const x = w.feed(`E${i}`, U); x.idx = i; return x; }), m = Array.from({ length: n }, (_, i) => w.launch(feeds[i % 12])); await w.run(k, 900_000, () => m.every((x) => w.M(x.market).markPrice > 0n)); for (const x of m) w.trade(x.market, w.trader(600n * U), w.trader(600n * U), 5_000n * U);
   let up = false; const jump = () => { up = !up; for (const x of feeds) w.post(x, up ? (U * 104n) / 100n : U); w.later.push({ ms: w.ms + 3_000, f: jump }); }; jump(); for (let at = 10_000; at < 900_000; at += 10_000) w.later.push({ ms: w.ms + at, f: () => { w.post(f, f.price); void w.tell(f.key); } }); await w.run(k, 60_000); gate(w, 60);
+  return { w, k, f, l, all, m };
+}
+for (const n of [60, 150]) test(`A_JUMPS_${n} markets of a stranger that are always due, ours less than a hundredth of all: its price moves first, because there the buffer would pay`, T, async (c) => {
+  const { w, k, f, l, all } = await jumps(n);
   const t0 = w.ms, had = w.M(l.market).buffer; w.post(f, (U * 70n) / 100n); void w.tell(f.key); await w.run(k, 600_000, () => !all.some((x) => open(w, x))); c.diagnostic(`closed after ${(w.ms - t0) / 1000} s, mark ${w.M(l.market).markPrice}`); assert.ok(!all.some((x) => open(w, x))); assert.equal(w.M(l.market).buffer, had); assert.ok(w.ms - t0 <= 110_000, `${w.ms - t0} ms`);
+});
+test("A_WAIT the same 60 markets, and no buffer would pay: ours has its turn soon, and every one of the others too", T, async (c) => {
+  const { w, k, f, l, m } = await jumps(60), t0 = w.ms, was = m.map((x) => w.M(x.market).markPrice), moved = new Set<number>(); let ours = 0; w.post(f, (U * 97n) / 100n); void w.tell(f.key);
+  const look = () => { m.forEach((x, i) => { if (w.M(x.market).markPrice !== was[i]) moved.add(i); }); if (!ours && w.M(l.market).markPrice < U) ours = w.ms - t0; w.later.push({ ms: w.ms + 1_000, f: look }); }; look(); await w.run(k, 200_000, () => ours > 0 && moved.size === 60);
+  c.diagnostic(`ours after ${ours / 1000} s, ${moved.size} of the others after ${(w.ms - t0) / 1000} s`); assert.ok(ours > 0 && ours <= 60_000, `${ours} ms`); assert.equal(moved.size, 60); assert.ok(w.ms - t0 <= 60_000, `${w.ms - t0} ms for all`);
 });
 
 /** a list of seats that is exactly on the line: below it at the mark, above it at the feed's price, and the gap is too small for a crank */
