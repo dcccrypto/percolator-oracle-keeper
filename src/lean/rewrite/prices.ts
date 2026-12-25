@@ -49,10 +49,10 @@ export class Prices {
   wants(list: readonly Served[]): PublicKey[] { return [...new Map(list.flatMap((s) => s.sources).map((k) => [k.toBase58(), k])).values()]; }
 
   /** cranks that are due: our own markets first, then by positions, age and distance. `users` = false: the markets of users wait for a later round, and what is known of them stays */
-  plan(list: readonly Served[], markets: ReadonlyMap<string, Market>, read: ReadonlyMap<string, Acct | null>, unix: bigint | null, slot: number, users = true, /** false: only these markets, now, because their price changed; what is known of the others stays */ all = true): Item[] {
+  plan(list: readonly Served[], markets: ReadonlyMap<string, Market>, read: ReadonlyMap<string, Acct | null>, unix: bigint | null, slot: number, users = true, /** false: only these markets, now, because their price changed; what is known of the others stays */ all = true, /** markets that this round did not ask for: what is known of them stays */ rest?: ReadonlySet<string>): Item[] {
     const out: { i: Item; rank: bigint }[] = [], t = this.o.now(); if (all) this.behind = false; if (all && users) this.behindUser = false; const names = new Set(list.map((s) => s.key));
     if (all) for (const m of [this.alarms, this.feeds, this.fundMs, this.seen]) for (const k of m.keys()) if (!names.has(k)) m.delete(k);
-    for (const s of list) if (s.official || users) try {
+    for (const s of list) if ((s.official || users) && !rest?.has(s.key)) try {
       const m = markets.get(s.key); if (!m) { this.alarms.set(s.key, "its market does not show"); continue; }
       if (m.status !== STATUS.ACTIVE) { this.alarms.delete(s.key); this.feeds.delete(s.key); continue; }
       const last = this.seen.get(s.key); if (last === undefined || m.lastOracleSlot > last) { if (last !== undefined) { this.o.batch.landed(s.key); this.fundMs.set(s.key, t); } this.seen.set(s.key, m.lastOracleSlot); }
@@ -75,7 +75,7 @@ export class Prices {
       const P = this.o.pins, ixs = s.oracle === "relay" ? [crank(P.feedRelay!, { cfg: s.cfg, market: s.market, source: s.sources[0], relayPda: s.authority, percolator: P.percolator })]
         : adapterRecordAndCrank(P.oracleAdapter!, { cfg: s.cfg, market: s.market, percolator: P.percolator, feed: s.sources[0], feedType: 1, ...(s.sources[1] ? { quoteFeed: s.sources[1], quoteFeedType: 1 } : {}) });
       const worth = ((m.oiLong > m.oiShort ? m.oiLong : m.oiShort) * m.markPrice) / 1_000_000n, group = worth >= 1_000_000n ? "positions" : "empty";
-      out.push({ rank: (s.official ? 1n << 62n : 0n) + (group === "positions" ? 1n << 60n : 0n) + (renew ? 1n << 50n : 0n) + gap, i: { key: s.key, ixs, group, own: s.official, ...(s.official && group === "positions" ? { quick: true } : {}), must: group === "positions", ...(renew ? { renew } : {}), ...(group === "positions" || s.official ? { maxPauseMs: 15_000 } : {}), text: `${s.name} ${m.markPrice} -> ${target} (${m.markPrice === 0n ? "first price" : far ? `${gap} bps` : renew ? `${age} slots old` : "funding"})` } });
+      out.push({ rank: (s.official ? 1n << 62n : 0n) + (group === "positions" ? 1n << 60n : 0n) + (renew ? 1n << 50n : 0n) + gap, i: { key: s.key, ...(group === "positions" ? { market: s.key } : {}), ixs, group, own: s.official, ...(s.official && group === "positions" ? { quick: true } : {}), must: group === "positions", ...(renew ? { renew } : {}), ...(group === "positions" || s.official ? { maxPauseMs: 15_000 } : {}), text: `${s.name} ${m.markPrice} -> ${target} (${m.markPrice === 0n ? "first price" : far ? `${gap} bps` : renew ? `${age} slots old` : "funding"})` } });
     } catch (e) { this.alarms.set(s.key, `left out: ${errText(e).slice(0, 120)}`); } // never at the cost of the other markets
     return out.sort((a, b) => (b.rank > a.rank ? 1 : b.rank < a.rank ? -1 : 0)).map((x) => x.i);
   }

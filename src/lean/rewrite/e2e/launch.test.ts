@@ -27,7 +27,7 @@ const buffers = (s: Stage) => s.l.reduce((n, x) => n + s.w.M(x.market).buffer, 0
 
 test("L_ONE a trader who breaks is closed, and the buffer pays little for him; one who is fine is left alone", T, async (c) => {
   const s = await stage(1, 1, 1_000n), { w, k, l: [l] } = s, rich = w.trader(900n * U); w.trade(l.market, rich, s.pools[0], 1_000n * U); const had = buffers(s); fall(s, (U * 70n) / 100n); await w.run(k, 400_000, () => !open(w, l, s.all[0][0])); c.diagnostic(`the buffer paid $${paid(s, had)}`);
-  assert.ok(!open(w, l, s.all[0][0])); assert.ok(open(w, l, rich)); assert.ok(paid(s, had) <= 10, `$${paid(s, had)}`); assert.equal(w.conserved(), 0n); await w.run(k, 20_000); assert.equal(k.stats.closed, 1); assert.equal(k.health().code, 0, k.health().reasons.join()); assert.equal(k.stats.failed, 0);
+  assert.ok(!open(w, l, s.all[0][0])); assert.ok(open(w, l, rich)); assert.ok(paid(s, had) <= 10, `$${paid(s, had)}`); assert.equal(w.conserved(), 0n); await w.run(k, 20_000); assert.equal(k.stats.closed, 1); const h = k.health(); assert.deepEqual(h.undone.work.map((x) => x.what), [`pool/${l.market.toBase58()}`], "(the market of this test has positions and no pool of a RiskController: the real closed dex has none like that, and health says so)"); assert.equal(h.reasons.length, 1, h.reasons.join()); assert.equal(k.stats.failed, 0);
 });
 
 test(`L_FULL ${2 * CLOSINGS} break together: they are closed ${CLOSINGS} at a time`, T, async (c) => {
