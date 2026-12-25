@@ -138,9 +138,9 @@ test("L_GAIN somebody's gain waits for the losses of others: these are booked, a
   w.must([core.refreshPortfolio(w.ids.percolator, { dex: w.dex.publicKey, portfolio: won.pfl, markets: [l.market] })]); assert.ok(w.P(won).capital + w.P(won).totalLockedMm >= was + 150n * U, `${w.P(won).capital}`); assert.equal(w.conserved(), 0n);
 });
 
-test("L_DUTIES a side that is worth nothing is cleared so that people can open again; the pool's controller is cranked; fees are paid; nothing of it below the last SOL", T, async () => {
+test("L_DUTIES a side that is worth nothing is cleared so that people can open again; the pool's controller is cranked; fees are paid; below the last SOL only the first", T, async () => {
   const s = await stage(1, 30, 300n), { w, k, l: [l], pools: [pool] } = s, rc = w.controller(l, 10_000n * U, { lLaunch: 500n, lev: [500n, 500n, 500n] }); void rc; w.set(w.keeperKey.publicKey, Buffer.alloc(0), SystemProgram.programId, 50_000_000); fall(s, (U * 70n) / 100n); await w.run(k, 2_000); const from = w.landed.length, done = (op: string) => w.landed.slice(from).filter((x) => x.ok && x.ops.includes(op)).length; await w.run(k, 400_000, () => w.M(l.market).oiLong === 0n && mark(w, l) <= (U * 701n) / 1_000n); await w.run(k, 60_000);
-  assert.equal(w.M(l.market).oiLong, 0n, "closed also with little SOL"); assert.equal(done("percolator:13") + done("launcher:2") + done("risk_controller:3"), 0); assert.equal(k.health().code, 2); assert.ok(w.P(pool).legs.length > 0);
+  assert.equal(w.M(l.market).oiLong, 0n, "closed also with little SOL"); assert.equal(done("launcher:2") + done("risk_controller:3"), 0); assert.equal(k.health().code, 2); assert.equal(done("percolator:13"), 1, "nobody can open there until it is cleared: also with little SOL");
   w.set(w.keeperKey.publicKey, Buffer.alloc(0), SystemProgram.programId, 5_000_000_000); await w.run(k, 60_000); assert.equal(done("percolator:13"), 1); assert.equal(w.P(pool).legs.length, 0); const t = w.trader(5_000n * U); w.trade(l.market, t, pool, 8_000n * U); await w.run(k, 700_000); assert.ok(done("launcher:2") >= 1, "fees"); assert.ok(w.landed.some((x) => x.ok && x.ops.some((o) => o.startsWith("risk_controller:"))), "controller"); assert.equal(w.landed.filter((x) => !x.ok).length, 0);
 });
 
