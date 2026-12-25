@@ -7,7 +7,7 @@ import { Batcher } from "./batch.js";
 import { Bucket, MarketBudgets } from "./budget.js";
 import { keyOf, readMarket, readPortfolio, type Mkt } from "./core.js";
 import { Keeper } from "./keeper.js";
-import { Liquidator, walk } from "./liquidator.js";
+import { Liquidator, walk, split } from "./liquidator.js";
 import { FAR, atStake, check, inTime, roundsLeft, savedBy } from "./plan.js";
 
 const rnd = (seed: number) => { let x = (seed * 2_654_435_761) >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4_294_967_296; }; };
@@ -208,9 +208,12 @@ test("after an error on chain more of our money is left out in the next plan for
   assert.equal(plan([{ victim: names[0], err: err(2), part: [2, 4] }]), full, "another one of that transaction"); assert.equal(plan([{ victim: names[0], err: err(3), part: [2, 4] }]), less);
 });
 test("a crowded node: all takeovers of a round share transactions, as many as the requests that are left pay for; the first of all goes alone when he has a gain to try first", () => {
-  const x = crowd(20), at = (left: number, own = true, first?: object, both = false) => { x.l.o.chain.left = left; return x.l.places(own, false, 20, first, both); }, job = { c: { p: { key: names[0] } } }; for (const [left, packs] of [[1, 1], [4, 1], [5, 2], [9, 4], [20, 9], [40, 10]] as const) assert.deepEqual(at(left, true, job), { alone: 0, packs });
-  assert.deepEqual(at(5, true, { ...job, save: [] }), { alone: 1, packs: 1 }); assert.deepEqual(at(3, true, { ...job, save: [] }), { alone: 1, packs: 0 }); assert.deepEqual(at(10, true, job, true), { alone: 0, packs: 2 }, "closings have the other half");
+  const x = crowd(20), at = (left: number, own = true, first?: object) => { x.l.o.chain.left = left; return x.l.places(own, false, 20, first); }, job = { c: { p: { key: names[0] } } }; for (const [left, packs] of [[1, 1], [4, 1], [5, 2], [9, 4], [20, 9], [40, 10]] as const) assert.deepEqual(at(left, true, job), { alone: 0, packs });
+  assert.deepEqual(at(5, true, { ...job, save: [] }), { alone: 1, packs: 1 }); assert.deepEqual(at(3, true, { ...job, save: [] }), { alone: 1, packs: 0 });
   assert.deepEqual(at(1, false, job), { alone: 0, packs: 0 }, "users' markets only from what ours left"); assert.deepEqual(at(2, false, job), { alone: 0, packs: 1 });
+});
+test("a crowded node, takeovers and closings: one shared transaction of each, then what has more at stake for a request (a takeover costs two)", () => {
+  const l = (n: number, x: bigint) => Array<bigint>(n).fill(x); for (const [left, t, c, want] of [[8, l(70, 1n), l(70, 1n), { takes: 1, closes: 6 }], [8, l(70, 3n), l(70, 1n), { takes: 3, closes: 2 }], [0, l(9, 1n), l(9, 1n), { takes: 1, closes: 1 }], [20, l(9, 1n), l(9, 1n), { takes: 2, closes: 2 }], [5, l(9, 1n), [], { takes: 2, closes: 0 }], [9, l(70, 5n), l(3, 1n), { takes: 4, closes: 1 }]] as const) assert.deepEqual(split(left, t, c), want);
 });
 test("a round without a place (a crowded node, and ours used what there was) still has an order, that of one place", () => { const list = jobs(rnd(7), 30); assert.deepEqual(inTime(list, () => 0), inTime(list, () => 1)); });
 test("closings share transactions too: the first six go alone, with a crowded node none does; whoever has a gain to try first always does", async () => {
