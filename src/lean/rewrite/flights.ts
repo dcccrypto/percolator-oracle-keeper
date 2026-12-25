@@ -54,8 +54,8 @@ export class Flights {
   who(own: boolean, kind?: Kind): Set<string> { return new Set(this.list.filter((f) => f.own === own && (!kind || f.kind === kind)).flatMap((f) => f.members.map((m) => m.who))); }
   /** accounts from this bank on show what was done for him */
   since(who: string, own = false): number { return Math.max(this.served.get(who) ?? 0, this.changed.get(laneKey(who, true)) ?? 0, own ? 0 : this.changed.get(laneKey(who, false)) ?? 0); }
-  /** the bank in which something for him landed last; 0 = none, or long ago */
-  landed(who: string): number { return this.served.get(who) ?? 0; }
+  /** the bank in which something for him landed last; 0 = none, or long ago. `own` = only what was sent for that class */
+  landed(who: string, own?: boolean): number { return this.served.get(own === undefined ? who : laneKey(who, own)) ?? 0; }
   /** the largest number of traders that he travels with, for a kind of transaction */
   size(who: string, kind: Kind, own: boolean): number { const m = this.marks.get(laneKey(who, own)); return !m ? MOST[kind] : m.level ? 8 >> m.level : Math.max(1, MOST[kind] >> Math.min(m.hurt, 5)); }
   /** did he make transactions fail? */
@@ -118,7 +118,7 @@ export class Flights {
   private drop(f: Flight): void { const i = this.list.indexOf(f); if (i >= 0) this.list.splice(i, 1); }
   private lastLanded = 0;
   private land(f: Flight, slot: number, exact: boolean): void {
-    f.landed = slot; this.lastLanded = Math.max(this.lastLanded, slot); if (exact) this.lag += (Math.max(1, Math.min(LOST[1], slot - f.slot)) - this.lag) * 0.2; this.stats.landed++; for (const m of f.members) { this.served.set(m.who, slot); const lane = laneKey(m.who, f.own), k = this.marks.get(lane); if (k) { k.hurt = 0; if (slot - k.struck >= CALM) { if (k.level) k.level--; if (k.strikes) k.strikes--; } if (!k.strikes && !k.level) this.marks.delete(lane); } if (f.kind === "take") this.stats.took++; else if (f.kind === "close") this.stats.closed++; else this.stats.refreshed++; this.o.log(`${f.kind === "take" ? "TAKEN OVER" : f.kind === "close" ? "CLOSED" : "REFRESHED"} ${m.text} | ${f.sig} (slot ${slot})`); }
+    f.landed = slot; this.lastLanded = Math.max(this.lastLanded, slot); if (exact) this.lag += (Math.max(1, Math.min(LOST[1], slot - f.slot)) - this.lag) * 0.2; this.stats.landed++; for (const m of f.members) { const lane = laneKey(m.who, f.own); this.served.set(m.who, slot); this.served.set(lane, slot); const k = this.marks.get(lane); if (k) { k.hurt = 0; if (slot - k.struck >= CALM) { if (k.level) k.level--; if (k.strikes) k.strikes--; } if (!k.strikes && !k.level) this.marks.delete(lane); } if (f.kind === "take") this.stats.took++; else if (f.kind === "close") this.stats.closed++; else this.stats.refreshed++; this.o.log(`${f.kind === "take" ? "TAKEN OVER" : f.kind === "close" ? "CLOSED" : "REFRESHED"} ${m.text} | ${f.sig} (slot ${slot})`); }
     if (!f.taker) this.drop(f); // (into one of our portfolios: it counts there until its account shows it)
   }
 
