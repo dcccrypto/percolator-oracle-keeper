@@ -27,11 +27,11 @@ export function firstOf(nodes: PoolNode[], o: { now?: () => number; log?: (l: st
       const r = await Promise.race([call(i, keys), new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("pool node: no answer in time")), NODE_WAIT_MS); })]);
       if (r.slot < newest - NODE_LAG_SLOTS) throw new Error(`pool node is ${newest - r.slot} slots behind`);
       newest = Math.max(newest, r.slot);
-      return r.value;
+      return { context: { slot: r.slot }, value: r.value };
     } finally { clearTimeout(timer); }
   };
-  return {
-    async getMultipleAccountsInfo(keys) {
+  /** with the slot of the answer: a reading is as old as that (pool.ts `timeOf`) */
+  const first = async (keys: PublicKey[]) => {
       const t = now(), order = nodes.map((_, i) => i).sort((a, b) => Number(restUntil[a]! > t) - Number(restUntil[b]! > t) || a - b);
       let err: unknown;
       for (const i of order) {
@@ -46,8 +46,8 @@ export function firstOf(nodes: PoolNode[], o: { now?: () => number; log?: (l: st
         }
       }
       throw err;
-    },
   };
+  return { getMultipleAccountsInfoAndContext: first, getMultipleAccountsInfo: async (keys) => (await first(keys)).value };
 }
 /** `url[|accounts a call][,url...]` */
 export const poolNodeUrls = (v: string): { url: string; most?: number }[] => v.split(",").map((x) => x.trim()).filter(Boolean).map((x) => {

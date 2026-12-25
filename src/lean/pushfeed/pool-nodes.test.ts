@@ -1,3 +1,6 @@
+import * as fs from "node:fs";
+import { PoolReader } from "./sources/pool.ts";
+import { PublicKey } from "@solana/web3.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { firstOf, NODE_LAG_SLOTS, NODE_REST_MS, NODE_WAIT_MS, poolNodeUrls, type PoolNode } from "./sources/pool-nodes.ts";
@@ -37,4 +40,10 @@ test("a node that takes 10 accounts a call is asked in tens, and the answers sta
   const c = firstOf([{ most: 10, async getMultipleAccountsInfoAndContext(k) { sizes.push(k.length); return { context: { slot: 5 }, value: k as never }; } }]);
   assert.deepEqual(await c.getMultipleAccountsInfo(keys), keys); assert.deepEqual(sizes, [10, 10, 3]);
   assert.deepEqual(poolNodeUrls("https://a, https://b|10"), [{ url: "https://a" }, { url: "https://b", most: 10 }]); assert.throws(() => poolNodeUrls("https://b|0"), /1 to 100/);
+});
+test("the slot of the answer reaches the reader: a node that hangs gives no new reading, also through the chooser", async () => {
+  const fix = JSON.parse(fs.readFileSync(new URL("./__fixtures__/pools.json", import.meta.url), "utf8")).orca_sol_usdc, a = { data: Buffer.from(fix.data, "base64"), owner: new PublicKey(fix.owner), lamports: 1, executable: false }; let t = 1_800_000_000_000, slot = 1_000;
+  const leg = { dex: "orca-whirlpool", pool: fix.address, baseMint: "So11111111111111111111111111111111111111112", quoteMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", baseDecimals: 9, quoteDecimals: 6 } as const;
+  const r = new PoolReader(firstOf([{ async getMultipleAccountsInfoAndContext(k) { return { context: { slot }, value: k.map(() => a) }; } }], { now: () => t }), () => t), at = () => { const x = r.twap(leg, 20); return x instanceof Error ? x.message : x.timeSec; };
+  for (let i = 0; i < 30; i++) { t += 1_000; slot += 2; await r.sample([leg]); } const live = at(); assert.equal(live, t / 1000); for (let i = 0; i < 30; i++) { t += 1_000; await r.sample([leg]); } assert.equal(at(), live, "the time of the slot, not of the question");
 });
