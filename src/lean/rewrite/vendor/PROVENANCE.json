@@ -10,6 +10,11 @@
    "tree": "percolator-lean rw/launch-clients",
    "path": "companions/client",
    "commit": "47d68c7df2ce5aa1bee4b2342c86c02baa0e7b2d (percolator-lean rw/pool-orders-clients)"
+  },
+  "companions/risk.ts": {
+   "tree": "percolator-lean rw/closed-dex-rc",
+   "path": "companions/client",
+   "commit": "587958f69"
   }
  },
  "sha256": {
@@ -18,7 +23,7 @@
   "companions/orders.ts": "38f06a27c8b481b3d908008472a679a435ab199f14a97a90301fcc148bcd34f5",
   "companions/pushfeed.ts": "019d890f2c639b7c96b7a104e5f9a3c56863ea6597bd18ff53c44070855b5ba7",
   "companions/risk-exit.ts": "e3078c806b24cfc1b102c21a0e42f10ead2605bcdf98288fb1da93b3b5bafbb4",
-  "companions/risk.ts": "90b727404375899d8d19666fb76aba20ae4dbab9fb293da7963460bf8fac252a",
+  "companions/risk.ts": "68ef06c6bccc8431b13e67cf6dad580fce652ce966c1b40b1726f89bb147e6ac",
   "core2/accounts.ts": "157d0497d70cf2d75ec86381818fef99e05baaae2f71f70bb2493470fd2ae45f",
   "core2/bytes.ts": "4b440e480e5f8460e0b70cfc1748aabc590ac917a90744e9e16f9351ba0cb503",
   "core2/constants.ts": "6f9b7d651cbcfde1c98b2bbccc2cb1104a4d408ca18159c0e24f13acdba61220",

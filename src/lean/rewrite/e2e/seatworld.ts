@@ -9,6 +9,7 @@ export interface Pool { l: Launched; cfg: PublicKey; lp: Trader; keys: ord.Pool 
 export interface Seat extends Trader { seat: PublicKey; pool: Pool }
 
 export class SeatWorld extends PushWorld {
+  constructor(other: Record<string, string> = {}) { super(other, true); }
   pool(l: Launched, money: bigint, dials: Partial<RC.Dials> = {}): Pool {
     const { cfg, lp } = this.controller(l, money, { lLaunch: 500n, lev: [500n, 500n, 500n], ...dials }), P = this.ids; return { l, cfg, lp, keys: { program: P.risk_controller, cfg, percolator: P.percolator, dex: this.dex.publicKey, market: l.market, lpPortfolio: lp.pfl, rcPda: RC.deriveRcPda(P.risk_controller, cfg)[0] } };
   }
