@@ -51,9 +51,10 @@ export class Batcher {
     const out: Item[][] = [], open = new Map<string, Item[]>();
     for (const i of items) {
       if ((i.rush && !i.packs) || this.marks.get(i.key)?.alone) { out.push([i]); continue; }
-      const b = open.get(i.group);
-      if (b && b.length < this.o.max && txSize([...b, i].flatMap((x) => x.ixs), this.o.payer) <= TX_MAX) { b.push(i); continue; }
-      const n = [i]; open.set(i.group, n); out.push(n);
+      // an urgent one that was sent without effect: somebody made one of the others fail between the simulation and the landing. Half as many travel together the next time
+      const part = i.rush ? Math.min(4, this.marks.get(i.key)?.misses ?? 0) : 0, group = part ? `${i.group}/${part}` : i.group, b = open.get(group);
+      if (b && b.length < Math.max(1, this.o.max >> part) && txSize([...b, i].flatMap((x) => x.ixs), this.o.payer) <= TX_MAX) { b.push(i); continue; }
+      const n = [i]; open.set(group, n); out.push(n);
     }
     return out;
   }

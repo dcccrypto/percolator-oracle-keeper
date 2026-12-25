@@ -22,6 +22,7 @@ import * as LC from "../vendor/companions/launcher.js";
 import * as RC from "../vendor/companions/risk.js";
 import { loadRewriteConfig } from "../config.js";
 import { Keeper } from "../keeper.js";
+import { LaunchKeeper } from "../launch.js";
 import { readMarket, readPortfolio, mkt } from "../core.js";
 
 const REAL = process.env.LEAN_REAL_PROGRAMS === "1", here = path.join(import.meta.dirname, "programs"), CORE = process.env.LEAN_ELF_CORE || (REAL ? here : ""), OURS = process.env.LEAN_ELF_OURS || (REAL ? here : ""), LITE = process.env.LITESVM_DIR || (REAL ? import.meta.dirname : "");
@@ -207,6 +208,10 @@ export class World {
     const cfg = loadRewriteConfig(this.manifest(o), { LIQ_PORTFOLIOS: (o.takers ?? []).map((k) => k.toBase58()).join(","), LIQ_USER_PORTFOLIOS: (o.userTakers ?? []).map((k) => k.toBase58()).join(","), ...o.env });
     return new Keeper({ cfg, conn: this.conn, watch: o.told ? this.ws : null, payer: this.keeperKey, live: o.live ?? true, journal: o.journal ?? null, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
   }
+  /** the keeper of the public launch */
+  launchKeeper(o: { official?: Record<string, Launched>; live?: boolean; told?: boolean; env?: Record<string, string> } = {}): LaunchKeeper {
+    return new LaunchKeeper({ cfg: loadRewriteConfig(this.manifest(o), o.env ?? {}), conn: this.conn, watch: o.told ? this.ws : null, payer: this.keeperKey, live: o.live ?? true, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
+  }
   /** the websocket: who listens to what; `tell` passes on what an account says now, and waits until the keeper has done what it does about it */
   readonly listens = new Map<number, { key: string; program: boolean; size: number; f: (...a: any[]) => void }>(); private subs = 0;
   readonly ws: any = { onAccountChange: (k: PublicKey, f: any) => { this.listens.set(++this.subs, { key: k.toBase58(), program: false, size: 0, f }); return this.subs; }, onProgramAccountChange: (k: PublicKey, f: any, o: any) => { this.listens.set(++this.subs, { key: k.toBase58(), program: true, size: o.filters[0].dataSize, f }); return this.subs; }, removeAccountChangeListener: async (id: number) => { this.listens.delete(id); } };
@@ -214,7 +219,7 @@ export class World {
   /** a takeover portfolio of the keeper */
   taker(money: bigint): Trader { return this.trader(money, this.keeperKey); }
   /** runs the keeper for `ms` of test time, or until `done` */
-  async run(k: Keeper, ms: number, done?: () => boolean): Promise<number> {
+  async run(k: Pick<Keeper, "round" | "quiet">, ms: number, done?: () => boolean): Promise<number> {
     const t0 = this.ms, end = t0 + ms; while (this.ms < end) { const pause = await k.round(); await k.quiet(); if (done?.()) break; this.pass(Math.max(SLOT, pause)); } return this.ms - t0;
   }
   /** requests in the last `ms`, by method */
