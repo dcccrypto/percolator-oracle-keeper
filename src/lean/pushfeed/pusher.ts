@@ -61,6 +61,7 @@ export class PushFeedPusher {
   private kindState = new Map<string, boolean>();
   private stopped = false;
   private ticking = false;
+  private running: Promise<TickResult> | null = null;
   private nextPolicies: LoadedPolicy[] | null = null;
   private bh: { v: Blockhash; atMs: number } | null = null;
   private bhFails = 0; private bhRetryAt = 0;
@@ -143,7 +144,15 @@ export class PushFeedPusher {
     this.logOnce(`skip:${market}:${reason}`, pfp("SKIP", { market, reason, detail }));
   }
 
-  async tick(): Promise<TickResult> {
+  /** Ticks never overlap: one asked for while another runs starts after it. `before` runs right before the tick that was asked for. */
+  tick(before?: () => void): Promise<TickResult> {
+    if (this.running) return this.running.then(() => this.tick(before));
+    before?.();
+    const run: Promise<TickResult> = this.tickNow().finally(() => { this.running = null; });
+    return (this.running = run);
+  }
+
+  private async tickNow(): Promise<TickResult> {
     const res: TickResult = { skipped: {}, notDue: [], batches: [], sent: 0 };
     const nowMs = this.now(), nowSec = Math.floor(nowMs / 1000);
     this.h.ticks++;

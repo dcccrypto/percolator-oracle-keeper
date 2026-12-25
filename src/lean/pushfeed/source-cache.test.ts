@@ -147,3 +147,14 @@ test("hub: Jupiter's last price stays, with its own time, whatever goes wrong wi
     assert.equal((await look(30, "ok")).time, 1_800_000_270); assert.equal((await look(30, "none")).price, undefined); assert.equal((await look(30, "down")).price, undefined, "a price it took back does not come again");
   }
 });
+
+test("a token about to be launched: its Jupiter price rides along in a call that is made anyway, so its feed has one at once even when Jupiter refuses then", async () => {
+  const dir = tmp(), now = { ms: T }, urls: string[] = []; let limited = false;
+  const f = (async (u: string) => { urls.push(u); return limited ? json({}, 429) : json({ m1: { usdPrice: 2 }, m2: { usdPrice: 3 } }); }) as unknown as typeof fetch;
+  const hub = () => new SourceHub(ctxOf(f, now), DEFAULT_MIN_INTERVAL_MS, 8_000, new SourceCache(dir)), a = hub(), b = hub(), next = { kind: "jupiter-v3", mint: "m2", maxAgeSec: 15 } as const;
+  a.ahead = () => [next];
+  const r = await a.fetch([pol("A", [jup])]);
+  assert.equal(urls.length, 1, "no call of its own"); assert.match(urls[0]!, /m1/); assert.match(urls[0]!, /m2/); assert.deepEqual([...r.obs.keys()], ["A"], "nothing is priced from it");
+  now.ms += 3_000; const one = await b.fetch([pol("N", [next])]); assert.equal(one.obs.get("N")![0]!.price, 3); assert.equal(urls.length, 1);
+  now.ms += 3_000; limited = true; const two = await b.fetch([pol("N", [next])]); assert.equal(urls.length, 2); assert.equal(two.obs.get("N")![0]!.price, 3); assert.equal(two.obs.get("N")![0]!.time, T / 1000, "with its own time");
+});

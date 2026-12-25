@@ -54,6 +54,8 @@ export interface FeedConn {
 export interface UserFeedsOpts {
   conn: FeedConn; programId: PublicKey; set: PublicKey; /** OracleAdapter and Core program ids: what "a market uses it" means */ adapterProgram: PublicKey; coreProgram: PublicKey; /** the stack of the rewritten Core: markets are found by their relay, and `adapterProgram` is not asked */ relayProgram?: PublicKey;
   stateFile: string; log: Log; now?: () => number; marketsPerCheck?: number;
+  /** told every successful entry of the log as it is read (warm.ts). Must not throw */
+  onEntry?: (signature: string, memo: string | null, blockTime: number | null | undefined) => void;
 }
 
 interface Accepted { event: FeedEvent; lp: LoadedPolicy; createdAt: number; wokenAt?: number }
@@ -112,13 +114,14 @@ export class UserFeeds {
   }
 
   /** one round: new log entries, feed accounts still unseen, wake signers, and (every MARKET_CHECK_MS) which feeds markets use. Never throws. */
-  async poll(): Promise<void> {
+  async poll(beforeMarkets?: () => void): Promise<void> {
     // accepted feeds are skipped by the walk, so a second one costs its pages and the unknown memos
     const now = this.nowSec();
     if (!this.walk && ((this.rewalk && now - this.rewalkedAt >= REWALK_SEC) || now >= this.nextWalkAt)) { this.rewalk = false; this.rewalkedAt = now; this.nextWalkAt = now + REWALK_ALWAYS_SEC; this.cursor = undefined; this.dirty = true; }
     try { await this.readLog(); } catch (e) { this.fail("feedlog", e); }
     try { await this.verify([...this.pending].filter(([, p]) => p.tries > 0).sort((a, b) => a[1].tries - b[1].tries).slice(0, RETRY_PER_POLL)); } catch (e) { this.fail("feedverify", e); }
     try { await this.checkWakes(); } catch (e) { this.fail("feedwake", e); }
+    beforeMarkets?.();
     const t = (this.o.now ?? Date.now)();
     if (this.accepted.size && t - this.marketAtMs >= MARKET_CHECK_MS) try { await this.checkMarkets(); this.marketAtMs = t; } catch (e) { this.fail("feedmarkets", e); }
     this.save();
@@ -130,7 +133,7 @@ export class UserFeeds {
     for (let page = 0; page < PAGES_PER_POLL; page++) {
       const got = await this.o.conn.getSignaturesForAddress(this.logAddress, { limit: PAGE, ...(this.cursor ? { until: this.cursor } : {}), ...(before ? { before } : {}) }, "confirmed");
       head ??= got[0]?.signature;
-      for (const s of got) if (!s.err) this.ingest(s.signature, s.memo, s.blockTime ?? this.nowSec());
+      for (const s of got) if (!s.err) { this.ingest(s.signature, s.memo, s.blockTime ?? this.nowSec()); this.o.onEntry?.(s.signature, s.memo, s.blockTime); }
       try { await this.verify([...this.pending].filter(([, p]) => p.tries === 0)); }
       finally { this.trim(); } // on a failed read the cursor has not moved, so anything trimmed is read again
       if (got.length < PAGE) { if (head && head !== this.cursor) { this.cursor = head; this.dirty = true; } if (this.walk) { this.walk = undefined; this.dirty = true; } return; }
@@ -194,6 +197,23 @@ export class UserFeeds {
     if (refused) this.o.log(pfp("REFUSE", { memos: refused, last: why }));
   }
 
+  private async rootAdmin(): Promise<PublicKey> {
+    const root = deriveRoot(this.o.programId)[0];
+    const [info] = await this.o.conn.getMultipleAccountsInfo([root], "confirmed");
+    if (!info || !info.owner.equals(this.o.programId) || info.data.length !== ROOT_SIZE) throw new Error("PushFeed root account missing");
+    return parseRoot(Buffer.from(info.data)).admin;
+  }
+  /** did the root admin sign this successful transaction? undefined = the node does not serve it yet */
+  private async adminSigned(sig: string, admin: PublicKey): Promise<boolean | undefined> {
+    const tx = await this.o.conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+    if (!tx) return undefined;
+    const m = tx.transaction.message;
+    return !tx.meta?.err && m.staticAccountKeys.slice(0, m.header.numRequiredSignatures).some((k) => k.equals(admin));
+  }
+  /** the signer check of a wake, for warm.ts */
+  async signedByAdmin(sig: string): Promise<boolean | undefined> { return this.adminSigned(sig, await this.rootAdmin()); }
+  has(feed: string): boolean { return this.accepted.has(feed); }
+
   /** A wake counts only when the PushFeed root admin signed the transaction that carried it. */
   private async checkWakes() {
     const now = this.nowSec();
@@ -203,19 +223,15 @@ export class UserFeeds {
     const known = [...this.wakes.values()].filter((w) => this.accepted.has(w.feed) && !soon(this.accepted.get(w.feed)!)).sort((a, b) => b.at - a.at), todo: Wake[] = [];
     while (known.length && todo.length < WAKE_CHECKS_PER_POLL) { todo.push(known.shift()!); if (known.length) todo.push(known.pop()!); }
     if (!todo.length) return;
-    const root = deriveRoot(this.o.programId)[0];
-    const [info] = await this.o.conn.getMultipleAccountsInfo([root], "confirmed");
-    if (!info || !info.owner.equals(this.o.programId) || info.data.length !== ROOT_SIZE) throw new Error("PushFeed root account missing");
-    const admin = parseRoot(Buffer.from(info.data)).admin;
+    const admin = await this.rootAdmin();
     for (const w of todo) {
       if (!this.wakes.has(w.sig)) continue;
       const a = this.accepted.get(w.feed)!;
       if (w.at <= (a.wokenAt ?? 0)) { this.wakes.delete(w.sig); this.dirty = true; continue; }
-      const tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
-      if (!tx) continue; // not served yet: ask again next poll
+      const signed = await this.adminSigned(w.sig, admin);
+      if (signed === undefined) continue; // not served yet: ask again next poll
       this.wakes.delete(w.sig); this.dirty = true;
-      const m = tx.transaction.message;
-      if (tx.meta?.err || !m.staticAccountKeys.slice(0, m.header.numRequiredSignatures).some((k) => k.equals(admin))) continue;
+      if (!signed) continue;
       a.wokenAt = w.at;
       this.o.log(pfp("WAKE", { feed: w.feed, market: a.lp.policy.market }));
     }
