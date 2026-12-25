@@ -30,20 +30,20 @@ test("C_OLD_FEED the pushers have been silent for 60 slots and the mark is still
   c.diagnostic(`closed ${last - from} slots after the last price, mark ${usd(w.M(l.market).markPrice)}`); assert.ok(last > 0 && last - from <= 150, `${last - from}`); assert.equal(count(w, "percolator:12"), 0); assert.equal(w.M(l.market).buffer, had);
 });
 
-/** a pool that lost a fifth of its money, a winner whose owner asks for all of it a moment before he is marked, and nobody closes pairs */
-async function wish(money: bigint, shorts: bigint, longs: bigint, to: bigint, worst?: bigint) {
+/** a pool that lost a fifth of its money, a winner whose owner asks for all of it a moment before he is marked, and nobody closes pairs or marks others */
+async function wish(money: bigint, shorts: bigint, longs: bigint, to: bigint, worst?: bigint, /** others are marked too */ all = false) {
   const w = new SeatWorld(), f = w.pushFeed("WISH", U), k = w.launchKeeper({ told: true, env: { LEAN_RPC_PER_MIN: "600" } }), its = k as any; await w.run(k, 5_000);
   const l = w.launch(f, { terms: { ...USER_TERMS, imBps: 9_900n, mmBps: 4_950n }, guardian: w.admin.publicKey, relay: { ...FR.USER_MARKET.relay, minFundDt: 25n } }); await w.run(k, 60_000, () => w.M(l.market).markPrice > 0n); w.buffer(l.market, 5_000n * U);
   const p = w.pool(l, money * U, { lLaunch: 101n, lev: [101n, 101n, 101n] }); seat(w, p, shorts, 150_000n, false); const him = seat(w, p, longs, 10_500n); posts(w, f, 4_000_000); await w.run(k, 40_000);
-  const plan = k.winners.plan.bind(k.winners), stop = its.stop; (k.winners as any).plan = (...a: Parameters<typeof plan>) => plan(...a).filter((i) => !i.key.startsWith("two:")); its.stop = async () => []; tell(w, f, to); await w.run(k, 1_500_000, () => k.winners.over.size > 0); assert.ok(k.winners.over.size);
-  w.must([ord.askClose(p.keys, { seat: him.seat, signer: him.kp.publicKey, qty: longs * U, ...(worst ? { worst } : {}) })], [him.kp]); its.stop = stop; await w.run(k, 200_000, () => size(w, him) < longs * U); return { w, k, f, l, p, him, state: () => w.get(him.seat)!.data[6] };
+  const plan = k.winners.plan.bind(k.winners), stop = its.stop; (k.winners as any).plan = (...a: Parameters<typeof plan>) => plan(...a).filter((i) => !i.key.startsWith("two:") && (all || !i.key.startsWith("ask:") || i.key.endsWith(him.pfl.toBase58()))); its.stop = async () => []; tell(w, f, to); await w.run(k, 1_500_000, () => k.winners.over.size > 0); assert.ok(k.winners.over.size);
+  w.must([ord.askClose(p.keys, { seat: him.seat, signer: him.kp.publicKey, qty: longs * U, ...(worst ? { worst } : {}) })], [him.kp]); its.stop = stop; await w.run(k, 200_000, () => size(w, him) < longs * U); return { w, k, him, state: () => w.get(him.seat)!.data[6] };
 }
 
 test("C_WISH_PRICE the pool closes its part of a seat, and the owner's worst price for the rest is not there: his wish is settled too, so that he can trade again", T, async (c) => {
   const { w, k, him, state } = await wish(10_000n, 1_700n, 2_000n, 9n * U, 30n * U); assert.ok(size(w, him) > 0n, "the pool's part only"); assert.equal(state(), 1, "his own wish is left"); await w.run(k, 30_000, () => state() === 0); c.diagnostic(`left ${usd(size(w, him))}, state ${state()}`); assert.equal(state(), 0); assert.ok(open(w, him));
 });
 
-test("C_WISH_ROOM the pool has no money to take over all that the owner asked for: the rest is filled when it has, and is not asked for in every round", T, async (c) => {
-  const { w, k, f, him, state } = await wish(10_000n, 1_700n, 2_000n, 9n * U), left = size(w, him); c.diagnostic(`left ${usd(left)}, state ${state()}`); assert.ok(left > 0n); assert.equal(state(), 1); const no = k.winners.o.batch.stats.refused, at = w.ms; await w.run(k, 300_000);
-  const tried = k.winners.o.batch.stats.refused - no; c.diagnostic(`${tried} refused in ${(w.ms - at) / 1000} s, left ${usd(size(w, him))}, state ${state()}, health ${k.health().code}`); assert.ok(tried >= 1 && tried <= 12, `${tried}`); tell(w, f, U); await w.run(k, 1_500_000, () => !open(w, him)); assert.ok(!open(w, him));
+for (const room of [true, false]) test(`C_WISH_ROOM_${room} the pool has no money to take over all that the owner asked for: the rest is ${room ? "filled when it has" : "tried a few times while a price can fill it, and then left to him"}`, T, async (c) => {
+  const { w, k, him, state } = await wish(10_000n, 1_700n, 2_000n, 9n * U, undefined, room), left = size(w, him), stats = k.winners.o.batch.stats, no = stats.refused, key = him.pfl.toBase58(); assert.ok(left > 0n); assert.equal(state(), 1); await w.run(k, 70_000, () => !open(w, him));
+  const tried = stats.refused - no; c.diagnostic(`left ${usd(left)}, then ${usd(size(w, him))}; ${tried} refused`); assert.equal(open(w, him), !room); assert.ok(tried >= 1 && tried <= 8, `${tried}`); await w.run(k, 200_000); assert.equal(stats.refused - no, tried, "never again"); assert.ok(!(k.winners as any).marked.has(key));
 });
