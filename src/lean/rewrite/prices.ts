@@ -34,7 +34,7 @@ export function pushPrice(a: Acct | null | undefined, slot: number): FeedPrice |
 }
 /** all units and contracts are zero: the program then takes any price */
 export const isEmpty = (m: Market): boolean => m.oiLong === 0n && m.oiShort === 0n && m.rawBasisLong === 0n && m.rawBasisShort === 0n;
-/** the oldest price of our pushers, in slots, that op 22 is sent on */ export const PUSH_YOUNG = 50n;
+/** The oldest price of our pushers, in slots, that op 22 is sent on, and the mark is moved to: the program takes both as long as the relay does. Ten slots are left for landing */ export const oldest = (most: bigint): bigint => (most > 20n ? most - 10n : most / 2n);
 export const gapBps = (mark: bigint, feed: bigint): bigint => (mark === 0n ? 10_000n : ((feed > mark ? feed - mark : mark - feed) * 10_000n) / mark);
 
 export class Prices {
@@ -73,8 +73,6 @@ export class Prices {
       if ([f, q].some((x) => x?.conf !== undefined && x.conf > (x.price * s.maxConfBps) / 10_000n)) { this.alarms.set(s.key, `${late}its feed is not sure enough of its price (limit ${s.maxConfBps} bps): the program refuses it`); this.unsure.add(s.key); continue; }
       this.alarms.delete(s.key); if (old) this.alarms.set(s.key, `${late}a crank is on its way`);
       if (!empty && far) soon();
-      // Op 22 needs a price of the pushers that is younger than 60 slots, this takes one of 150: in the gap between the two the mark would go on, past the line and past the margin, and nobody could be closed until he is broke
-      if (s.push && !empty && !renew && !old && ageS > PUSH_YOUNG) continue;
       if (!(far || renew || fund) || !this.o.batch.ready(s.key, slot)) continue;
       if (fund) this.fundMs.set(s.key, t); // asked for once a minute, also when the program holds it
       const P = this.o.pins, ixs = s.oracle === "relay" ? [crank(P.feedRelay!, { cfg: s.cfg, market: s.market, source: s.sources[0], relayPda: s.authority, percolator: P.percolator })]
