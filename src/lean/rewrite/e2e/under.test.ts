@@ -144,14 +144,20 @@ test("U_TINY 96 markets of a stranger with $2 positions, whose prices jump all t
   c.diagnostic(`the buffer paid $${paid(s)}, ${broke(w)} closed broke, ${no()} requests refused`); assert.ok(!all.some((x) => open(w, x))); assert.equal(paid(s), 0); assert.equal(broke(w), 0);
 });
 
+test("U_LAST a crowded node takes one transaction in each round and refuses the last ones, and other prices move all the time: that one is his closing, not the next step of the price against him", T, async (c) => {
+  const s = await stage(1, [5_000n]), { w, k, all: [him] } = s, round = k.round.bind(k); await jumping(s, 24, 500n); let n = 0, no = 0; k.round = () => { n = 0; return round(); }; Object.defineProperty(k.chain, "rate", { get: () => 1.2 }); Object.defineProperty(k.chain, "perRound", { get: () => 5 });
+  w.fault = (m) => { if (m === "sendTransaction" && ++n > 1) { no++; throw new Error("429 Too Many Requests"); } return undefined; }; fall(s, 70n); await w.run(k, 600_000, () => !open(w, him));
+  c.diagnostic(`the buffer paid $${paid(s)}, ${broke(w)} closed broke, the mark at ${mark(w, s.pools[0])}, ${no} refused`); assert.ok(!open(w, him)); assert.equal(paid(s), 0); assert.equal(broke(w), 0);
+});
+
 /** 12 public feeds whose prices jump by 4 % every 3 s, and `n` markets on them */
 const jumping = async (s: Stage, n: number, usd = 2n) => {
   const { w, k } = s, feeds = Array.from({ length: 12 }, (_, i) => { const f = w.feed(`E${i}`, U); f.idx = w.feeds.filter((x) => !("push" in x)).length - 1; return f; }), m = feeds.flatMap((f) => Array.from({ length: n / 12 }, () => w.launch(f))); await w.run(k, 400_000, () => m.every((x) => w.M(x.market).markPrice > 0n));
   for (let i = 0; i < n; i += 8) { const a = w.trader(5_000n * U), b = w.trader(5_000n * U); for (const x of m.slice(i, i + 8)) w.trade(x.market, a, b, usd * U); } let up = false; const jump = () => { up = !up; for (const f of feeds) { w.post(f, up ? (U * 104n) / 100n : U); void w.tell(f.key); } w.later.push({ ms: w.ms + 3_000, f: jump }); }; jump();
 };
-for (const usd of [2n, 120n]) test(`U_DUST_${usd} five full markets fall together, 60 requests a minute, and a stranger has 96 markets with $${usd} positions whose prices jump all the time: the buffers pay nothing, as without him`, T, async (c) => {
+for (const usd of [2n, 120n, 500n]) test(`U_DUST_${usd} five full markets fall together, 60 requests a minute, and a stranger has 96 markets with $${usd} positions whose prices jump all the time: the buffers pay nothing, as without him`, T, async (c) => {
   const s = await stage(5, Array(20).fill(500n), { perMin: 60 }), { w, k, all } = s; await jumping(s, 96, usd); await w.run(k, 30_000); let fill = 0; for (let i = 0; i < 30; i++) { await w.run(k, 2_000); fill += k.chain.bucket.fill / 30; } const no = gate(w, 60), t0 = w.ms; fall(s, 70n); await w.run(k, 600_000, () => !all.some((x) => open(w, x)));
-  c.diagnostic(`${(100 * fill).toFixed(0)} % of the budget was there on average; after ${(w.ms - t0) / 1000} s, the buffers paid $${paid(s)}, ${broke(w)} closed broke, ${no()} requests refused`); assert.ok(!all.some((x) => open(w, x))); assert.equal(paid(s), 0); assert.equal(broke(w), 0); assert.ok(fill >= 0.6, `${fill}`);
+  c.diagnostic(`${(100 * fill).toFixed(0)} % of the budget was there on average; after ${(w.ms - t0) / 1000} s, the buffers paid $${paid(s)}, ${broke(w)} closed broke, ${no()} requests refused`); assert.ok(!all.some((x) => open(w, x))); assert.equal(paid(s), 0); assert.equal(broke(w), 0); if (usd < 500n) assert.ok(fill >= 0.6, `${fill}`);
 });
 test("U_NEW six full markets fall together, 60 requests a minute, and a stranger launches a market every two seconds: the lists of launches wait, the buffers pay nothing", T, async (c) => {
   const s = await stage(6, Array(20).fill(500n), { perMin: 60 }), { w, k, all } = s, f = w.feed("E0", U); f.idx = 0; let n = 0, lists = 0; const go = () => { if (n++ < 150) { const x = w.launchIxs(f); w.must(x.first, x.signers); w.later.push({ ms: w.ms + 2_000, f: go }); } }; go(); await w.run(k, 90_000);
