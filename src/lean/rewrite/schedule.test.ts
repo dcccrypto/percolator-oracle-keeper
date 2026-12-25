@@ -36,6 +36,6 @@ test("5,000 in trouble are put in order in less than 100 ms", () => { const l = 
 test("the share of a transaction is what was measured on real ones: 16 with one market, 13 with two, 9 with four, 5 with eight; 5 whole traders with three markets that all fall; 24 closings", () => {
   for (const [markets, takes, n] of [[1, 1, 16], [2, 1, 13], [4, 1, 9], [8, 1, 5], [3, 3, 5]] as const) assert.equal(Math.floor(1 / costOf("take", markets, takes)), n, `${markets} ${takes}`); assert.equal(Math.floor(1 / costOf("close", 1)), 24); assert.equal(Math.floor(1 / costOf("close", 8)), 15);
 });
-test("when there is time for all, those whom waiting costs most come first, and whoever has waited long before them; whoever is running out of time is before both", () => {
-  const j = (id: number, rank: number, left = 160) => ({ id, weight: 100, left, cost: 1 / 16, rank }), l = [j(1, 5), j(2, 50), j(3, Infinity), j(4, 1, 20), j(5, 0.1, 159)]; assert.deepEqual(schedule(l, 1, 5).order.map((x) => x.id), [4, 3, 2, 1, 5]);
+test("when there is time for all, those whom waiting costs most come first; whoever is running out of time is before them", () => {
+  const j = (id: number, rank: number, left = 160) => ({ id, weight: 100, left, cost: 1 / 16, rank }), l = [j(1, 5), j(2, 50), j(3, 1e9), j(4, 1, 20), j(5, 0.1, 159)]; assert.deepEqual(schedule(l, 1, 5).order.map((x) => x.id), [4, 3, 2, 1, 5]);
 });

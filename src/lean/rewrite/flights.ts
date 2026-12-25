@@ -62,7 +62,9 @@ export class Flights {
   /** was its money not enough a moment ago? Then more of it is left out of the plans */
   short(taker: string): boolean { return this.o.chain.slot - (this.poor.get(taker) ?? -Infinity) < MARK_SLOTS; }
   /** our own transactions into this portfolio that its account of bank `slot` does not show */
-  into(taker: string, slot: number): Flight[] { return this.list.filter((f) => f.taker === taker && (f.landed === null || f.landed > slot)); }
+  into(taker: string, slot: number, /** false: without those that have no answer yet and carry only traders who make transactions fail. Most of them are refused, and nobody else waits for that; if one lands the portfolio has other markets than we think, which costs one refusal and is held against nobody */ all = true): Flight[] {
+    return this.list.filter((f) => f.taker === taker && (f.landed === null || f.landed > slot) && (all || f.state !== "asked" || f.members.some((m) => !this.marked(m.who, f.own))));
+  }
   /** contracts that may still come on a user's market: null among them = no limit known */
   mayBring(market: string, shown: (taker: string) => number): bigint {
     let sum = 0n; for (const f of this.list) if (f.landed === null || (f.taker && f.landed > shown(f.taker))) for (const m of f.members) for (const b of m.brings) if (b.market === market) sum += b.most ?? 0n; for (const x of this.maybe) if (x.b.market === market) sum += x.b.most ?? 0n; return sum;

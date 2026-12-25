@@ -42,7 +42,7 @@ The order of urgent work (`schedule.ts`) is made of what the chain says about th
 | `Registry.cfgs` | the owner of our launcher | the guardian that a relay must have | a launch needs the owner of its own launcher cfg |
 | `Prices.behind` | the feed | the pace: a round a second while a mark of ours follows its feed | |
 | `Prices.seen`, `Prices.fundMs` | whoever cranks | whether our last crank showed; a crank for funding once a minute | |
-| `Prices.asked`, `Prices.helped`, `Prices.tried` | whoever cranks | a mark that somebody else moved in the last two slots is not cranked by us; tried out once in 100 slots | a mark that is three slots old is cranked, whatever was seen before |
+| `Prices.asked`, `Prices.helped`, `Prices.tried`, `Prices.scarce` | whoever cranks | a mark that somebody else moved in the last two slots is not cranked by us; tried out once in 100 slots while requests are scarce | a mark that is three slots old is cranked, whatever was seen before |
 | `Prices.feeds` | the feed | the feed's price and age, for users' takeovers | |
 | `Liquidator.hot`, `Liquidator.waiting` | who is in trouble | the pace; how many requests the next round needs on a crowded node | |
 

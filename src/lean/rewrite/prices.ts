@@ -39,7 +39,7 @@ export const gapBps = (mark: bigint, feed: bigint): bigint => (mark === 0n ? 10_
 
 export class Prices {
   /** some market with positions is behind its feed: come back soon. Ours, and those of users */
-  behind = false; behindUser = false;
+  behind = false; behindUser = false; /** requests are scarce: it is worth finding out who else moves the marks */ scarce = false;
   /** market -> why its price is not renewed now (health) */
   readonly alarms = new Map<string, string>();
   /** market -> the last feed price seen, with its age */
@@ -74,9 +74,14 @@ export class Prices {
       this.alarms.delete(s.key); if (old) this.alarms.set(s.key, `${late}a crank is on its way`);
       if (!empty && far) soon();
       // Moved in the last two slots, and not by a crank of ours: the mark can hardly go faster. (Each part of a read has its own bank.) When they stop it is older in the next round, and we crank again. While we crank in every round nobody can tell who
-      // moved it: so ours is held back now and then, which costs a slot or two when we are alone. The price of a market of ours that has just changed is cranked in any case
-      const bank = read.get(s.key)?.slot; if (all && bank !== undefined) { const now = BigInt(bank), young = now <= m.lastOracleSlot + HELPED && m.markPrice > 0n && !empty, from = this.tried.get(s.key) ?? -PROBE; if (young && m.lastOracleSlot > (this.asked.get(s.key) ?? -OURS) + OURS) { this.helped.add(s.key); this.tried.set(s.key, now); } else if (young && (now - from >= PROBE || now - from <= 2n * OURS)) { if (now - from >= PROBE) this.tried.set(s.key, now); this.helped.add(s.key); } else if (far || renew) { this.helped.delete(s.key); if (now - from <= 2n * OURS) this.tried.set(s.key, now - 2n * OURS - 1n); } /* (a mark that has nowhere to go says nothing. Nobody moved it: the trial is over) */ }
-      if (!(far || renew || fund) || (this.helped.has(s.key) && (all || !s.official)) || !this.o.batch.ready(s.key, slot)) continue;
+      // moved it: so ours is held back now and then when requests are scarce, which costs a slot or two when we are alone. The price of a market of ours that has just changed is cranked in any case
+      const bank = read.get(s.key)?.slot; let hold = false; if (all && bank !== undefined) {
+        const now = BigInt(bank), young = now <= m.lastOracleSlot + HELPED && m.markPrice > 0n && !empty, from = this.tried.get(s.key) ?? -PROBE;
+        if (young && m.lastOracleSlot > (this.asked.get(s.key) ?? -OURS) + OURS) { this.helped.add(s.key); this.tried.set(s.key, now); }
+        else if (young && !this.helped.has(s.key) && this.scarce && (now - from >= PROBE || now - from <= 2n * OURS)) { hold = true; if (now - from >= PROBE) this.tried.set(s.key, now); }
+        else if (far || renew) { this.helped.delete(s.key); if (now - from <= 2n * OURS) this.tried.set(s.key, now - 2n * OURS - 1n); } // (a mark that has nowhere to go says nothing. Nobody moved it: the trial is over)
+      }
+      if (!(far || renew || fund) || hold || (this.helped.has(s.key) && (all || !s.official)) || !this.o.batch.ready(s.key, slot)) continue;
       this.asked.set(s.key, BigInt(slot)); if (fund) this.fundMs.set(s.key, t); // asked for once a minute, also when the program holds it
       const P = this.o.pins, ixs = s.oracle === "relay" ? [crank(P.feedRelay!, { cfg: s.cfg, market: s.market, source: s.sources[0], relayPda: s.authority, percolator: P.percolator })]
         : adapterRecordAndCrank(P.oracleAdapter!, { cfg: s.cfg, market: s.market, percolator: P.percolator, feed: s.sources[0], feedType: 1, ...(s.sources[1] ? { quoteFeed: s.sources[1], quoteFeedType: 1 } : {}) });

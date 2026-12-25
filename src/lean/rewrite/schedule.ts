@@ -6,11 +6,11 @@
  *      that is being filled counts. The same once more with the largest weight first (one large job can be worth more than many small ones that are cheaper); the better of the two answers holds.
  *   2. Those who are in go by time left. So many of them stand in front that everybody is served while he still has RESERVE slots (`must`): they are for refusals and lost transactions.
  *      Among these: who loses most if he waits for the next round? What is lost without him, times the chance that the tries he has left all fail (one in ten each). Many crumbs whose time is over do not push a large one to his last try.
- *   3. Then those who are not in (they lose a little with every step of the price), then the others: whoever has waited long, then by what waiting costs them for their share. So a large one is served more often than a small
+ *   3. Then those who are not in (they lose a little with every step of the price), then the others by what waiting costs them for their share, and whoever has waited long comes up quickly. So a large one is served more often than a small
  *      one, and all together lose least.
  * When there is room for all nobody is left out, and then neither weight nor number of the others can make anybody late.
  */
-export interface Job { /** what is lost without it */ weight: number; /** slots until the loss begins; 0 = now */ left: number; /** share of a transaction, above 0 */ cost: number; /** among those who have time: the largest first. It is what he has lost by waiting so far, for his share (that grows with the square of what is missing), and Infinity after a long wait */ rank?: number }
+export interface Job { /** what is lost without it */ weight: number; /** slots until the loss begins; 0 = now */ left: number; /** share of a transaction, above 0 */ cost: number; /** among those who have time: the largest first. It is what he has lost by waiting so far, for his share (that grows with the square of what is missing), and much more after a long wait */ rank?: number }
 export interface Plan<T> { /** all of them, in the order in which they are served */ order: T[]; /** those who can not all be served in time */ late: T[]; /** transactions that this round needs so that everybody who is in is served with some time to spare */ must: number }
 const /** more rounds than this are not looked at */ ROUNDS = 128, /** slots from handing over to landing */ LANDING = 8, /** half of what a trader with 5 % margin has from there to broke, in the fastest fall that a market with 6 bps a step allows (167 slots) */ RESERVE = 80, /** slots that a lost transaction costs (flights.ts) */ TRY = 18;
 
