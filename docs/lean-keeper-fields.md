@@ -62,7 +62,6 @@ There every market counts the same. Its order of closings uses nothing of this b
 |---|---|---|---|
 | `LaunchKeeper.sent` | our own sends | whose effect is looked for in the next read | gone when a read shows it |
 | `LaunchKeeper.asked` | who is below his margin; a refusal | op 22 for him again after 10 slots, from the third time on twice as long, 80 at most, and after 10 again once the price has moved 0.1 % against him; after a refusal in threes, then by himself (the first two times in the next round), and then behind those who were not refused alone | he is closed by Op 12 all the same when he is broke |
-| `LaunchKeeper.purse` | who has positions under the floor of the Core | transactions for them: a twentieth of the budget | they never use more, and whoever is broke is closed by Op 12, which does not use it |
 | `LaunchKeeper.falls` | a price that falls so far that a buffer would pay | the rounds keep their normal pace | without it they are as slow as the budget needs, 8 s at most |
 | `LaunchKeeper.turn` | who has positions in many markets | which markets move after those where a buffer would pay: the 8 largest and those that waited longest in turn (of the tiny ones 6 in a round) | only a crank that was sent uses up the turn, so every one gets it |
 | `LaunchKeeper.crumbs` | who has many small markets | prices of tiny markets while less than three quarters of the budget are left: a twentieth of it | where a buffer would pay the price moves without it |
@@ -73,15 +72,15 @@ There every market counts the same. Its order of closings uses nothing of this b
 | `LaunchKeeper.shut` | the pool's program; an old price | op 22 is not sent to a pool for 3 s after an old price, 10 minutes when its program does not know it | Op 12 goes on |
 | `LaunchKeeper.seats`, `Seats.of`, `Seats.asked` | the chain | which seat a portfolio sits in; asked once for each owner of the portfolio, those never asked first, after 60 s again when there was none | |
 | `LaunchKeeper.markets`, `LaunchKeeper.slots`, `LaunchKeeper.gone`, `LaunchKeeper.served`, `LaunchKeeper.over` | the chain, launches | the newest answer about each market; one that does not show for 2 minutes is dropped. `over`: the markets above `LEAN_MAX_MARKETS`, the least important ones, an alarm | |
-| `LaunchKeeper.foreignMs` | who holds positions outside of our launcher's markets | which 60 of those markets are read in this round | |
 | `LaunchKeeper.late`, `LaunchKeeper.none`, `LaunchKeeper.told` | the node; whoever posts a price | the block of an answer that does not know an account, until the end of the round; answers that came after their round, used in the next; prices told in the last 50 ms, whose cranks go out together | |
 | `LaunchKeeper.hot`, `LaunchKeeper.fresh` | who has to be closed; launches | the pace | the budget |
+| `LaunchKeeper.closedDex` | nobody: it is fixed when the dex is made | a warning in the log and health when the dex is open | |
 | `LaunchKeeper.lamports` | everybody who causes work | below `LEAN_PAYER_CRIT_SOL` only prices of markets with positions, and closings | |
 | `LaunchKeeper.unix`, `LaunchKeeper.clockMs` | the chain | the time of the last block, for the age of prices | |
 | `LaunchKeeper.refreshMs` | our own sends | a loser is refreshed once a minute | |
 | `LaunchKeeper.busy`, `LaunchKeeper.wake` | the node; whoever posts a price | one scan of each kind at a time; the next round at once | |
 
-Only for the log and health: `LaunchKeeper.drains`, `Drains.had` (the most of each buffer in each minute of the last hour), `Drains.bare`, `Drains.falling`, `Drains.unlocked`, `Winners.stats`, `Winners.over`, `LaunchKeeper.stats`, `LaunchKeeper.waits`, `LaunchKeeper.said`, `LaunchKeeper.alarms`. Its parts: `LaunchKeeper.chain`, `LaunchKeeper.registry`, `LaunchKeeper.book`, `LaunchKeeper.cranks`, `LaunchKeeper.closer`, `LaunchKeeper.work`, `LaunchKeeper.floor`, `LaunchKeeper.prices`, `LaunchKeeper.controllers`, `LaunchKeeper.payouts`, `LaunchKeeper.winners`, `LaunchKeeper.budgets`, `LaunchKeeper.watch`, `LaunchKeeper.now`.
+Only for the log and health: `LaunchKeeper.drains`, `Drains.had` (the most of each buffer in each minute of the last hour), `Drains.bare`, `Drains.falling`, `Drains.unlocked`, `Winners.stats`, `Winners.over`, `LaunchKeeper.stats`, `LaunchKeeper.waits`, `LaunchKeeper.said`, `LaunchKeeper.alarms`. Its parts: `LaunchKeeper.chain`, `LaunchKeeper.registry`, `LaunchKeeper.book`, `LaunchKeeper.cranks`, `LaunchKeeper.closer`, `LaunchKeeper.work`, `LaunchKeeper.prices`, `LaunchKeeper.controllers`, `LaunchKeeper.payouts`, `LaunchKeeper.winners`, `LaunchKeeper.budgets`, `LaunchKeeper.watch`, `LaunchKeeper.now`.
 
 ## Only for the log and the health file
 

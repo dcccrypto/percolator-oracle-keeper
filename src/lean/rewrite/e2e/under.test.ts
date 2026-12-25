@@ -53,6 +53,12 @@ test("U_SHORT the price rises: shorts are closed the same way; the pool takes ov
   fall(s, 125n); await w.run(k, 400_000, () => !open(w, short)); assert.ok(!open(w, short)); assert.ok(open(w, long)); assert.ok(under(w).length > 0); assert.equal(broke(w), 0); assert.equal(paid(s), 0); fine(s);
 });
 
+for (const others of [true, false]) test(`U_ALLY_${others} a short, a pool without the money to take him over, and the price rises by 25 %: ${others ? "he is closed against a long" : "nobody can be put against him, so he is closed once he is broke, by the Core"}`, T, async (c) => {
+  const s = await stage(1, [2_000n], { bps: 6_000n }), { w, k, all: [long], pools: [p] } = s, short = s.sit(p, 500n, 2_050n, false); await w.run(k, 20_000); if (!others) (k as any).stop = async () => {}; // (op 23 is not asked for)
+  const a = w.get(p.lp.pfl)!, d = Buffer.from(a.data); d.writeBigUInt64LE(150n * U, core.PflOff.capital); w.set(p.lp.pfl, d, a.owner, a.lamports); await w.run(k, 20_000); fall(s, 125n); await w.run(k, 600_000, () => !open(w, short));
+  c.diagnostic(`the buffer paid $${paid(s)}, ${broke(w)} closed broke, op 22 ${under(w).length}, op 23 ${w.landed.filter((x) => x.ok && x.ops.includes("risk_controller:23")).length}; the long is ${open(w, long) ? "open" : "closed"}`); assert.ok(!open(w, short)); if (others) { assert.equal(paid(s), 0); assert.equal(broke(w), 0); } else assert.ok(paid(s) <= 25, `$${paid(s)}`);
+});
+
 test("U_OLD a program that does not know op 22: asked once in 10 minutes, and whoever is broke is closed by the Core", T, async () => {
   const s = await stage(1, Array(8).fill(200n)), { w, k, all } = s; let asked = 0; w.fault = (m, a) => { if (m !== "sendTransaction") return undefined; if (Transaction.from(a[0]).instructions.some((x) => x.programId.equals(w.ids.risk_controller) && x.data[0] === 22)) { asked++; throw Object.assign(new Error("Transaction simulation failed: Error processing Instruction 1: custom program error: 0x7b"), { logs: [] }); } return undefined; };
   fall(s, 70n); await w.run(k, 400_000, () => !all.some((x) => open(w, x))); assert.ok(!all.some((x) => open(w, x))); assert.ok(asked >= 1 && asked <= 2, `${asked}`); assert.equal(broke(w), 8); assert.ok(paid(s) <= 20, `$${paid(s)}`);

@@ -32,7 +32,7 @@ export class Lab extends SeatWorld {
   readonly ticks: (() => void)[] = []; delay: (tx: Transaction) => number = () => 0;
 
   constructor(s: Spec, time: Time) {
-    super(); this.time = time; this.node = s.node; this.rnd = rng(`node ${s.seed}`); this.slotMs = s.slotMs; this.inner = (this.svm as any).inner; this.tokens = s.node.burst ?? Math.max(20, s.node.rate); this.filled = time.now; this.ms = time.now; this.setSlot();
+    super(s.which === "launch"); this.time = time; this.node = s.node; this.rnd = rng(`node ${s.seed}`); this.slotMs = s.slotMs; this.inner = (this.svm as any).inner; this.tokens = s.node.burst ?? Math.max(20, s.node.rate); this.filled = time.now; this.ms = time.now; this.setSlot();
     const tick = () => { this.time.at(this.time.now + this.slotMs, tick); this.slotNo++; this.ms = this.time.now; this.setSlot(); this.cranks(); this.deliver(); for (const f of this.ticks) f(); }; time.at(time.now + this.slotMs, tick);
   }
   override get slot(): number { return this.slotNo ?? 1_000; }
