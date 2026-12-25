@@ -57,6 +57,8 @@ export class Flights {
   size(who: string, kind: Kind, own: boolean): number { const m = this.marks.get(laneKey(who, own)); return !m ? MOST[kind] : m.level ? 8 >> m.level : Math.max(1, MOST[kind] >> m.hurt); }
   /** did he make transactions fail? */
   marked(who: string, own: boolean): boolean { return (this.marks.get(laneKey(who, own))?.level ?? 0) > 0; }
+  /** the bank in which he was refused, when nothing of his has landed since; else 0 */
+  failed(who: string, own: boolean): number { const x = this.marks.get(laneKey(who, own))?.struck ?? 0; return x > this.landed(who) ? x : 0; }
   /** was its money not enough a moment ago? Then more of it is left out of the plans */
   short(taker: string): boolean { return this.o.chain.slot - (this.poor.get(taker) ?? -Infinity) < MARK_SLOTS; }
   /** our own transactions into this portfolio that its account of bank `slot` does not show */

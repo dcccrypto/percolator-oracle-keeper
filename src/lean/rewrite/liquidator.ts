@@ -261,7 +261,7 @@ class Loads {
   get theirs(): number { return this.list.filter((x) => !x.own).length; }
   /** Puts these into `most` more transactions, in this order. Those who made some fail come behind the others, in transactions that are kept free for them: they never take a place in one of our portfolios away from the others */
   fill(order: readonly Job[], most: number, /** all transactions of the round */ round: number): void {
-    if (!order.length) return; this.started = performance.now(); const to = Math.max(this.count, Math.min(round, this.count + most)), bad = order.filter((x) => this.q.flights.marked(x.k, x.own)), good = order.filter((x) => !bad.includes(x)); if (!bad.length || !good.length) return this.part(order, to);
+    if (!order.length) return; this.started = performance.now(); const to = Math.max(this.count, Math.min(round, this.count + most)), last = (x: Job) => this.q.flights.failed(x.k, x.own), bad = order.filter((x) => this.q.flights.marked(x.k, x.own)).sort((x, y) => last(x) - last(y)), /* (whoever was refused last comes last: one who always is keeps none of the others out) */ good = order.filter((x) => !bad.includes(x)); if (!bad.length || !good.length) return this.part(bad.length ? bad : good, to);
     const kept = to > this.count ? Math.min(this.q.spoilers(to - this.count, order[0].own), Math.ceil(bad.reduce((n, x) => n + x.cost, 0))) : 0; this.part(good, to - kept); this.part(bad, Math.min(to, this.count + kept)); this.part(good, to); this.part(bad, to);
   }
   /** first those that belong to this round, no fuller than needed, then whoever else finds a place. A new transaction is opened by whoever comes first: weight decides nothing here */
