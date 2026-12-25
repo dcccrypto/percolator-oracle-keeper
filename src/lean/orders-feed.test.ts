@@ -42,7 +42,7 @@ test("pools that do not agree give no price, and one with hardly any money does 
 });
 test("the limit after a read that failed, and after money that was away for one slot (aw2-prices-1225-07)", async () => {
   const cap = (s: ReturnType<typeof start>) => Number(s.out.at(-1)!.capUsd) / 1e6, r = base(), s = start(r, [market("a")]), next = async () => { s.tick(COLD_MS); await s.f.round(); return cap(s); }; await s.f.round(); assert.equal(cap(s), 5_000);
-  r.unread.add(P[0]); assert.equal(await next(), 1_000, "what was read, for now"); r.unread.clear(); assert.equal(await next(), 5_000); r.unread.add(sol); await next(); r.unread.clear(); assert.equal(await next(), 5_000, "nor the price of SOL");
+  r.unread.add(P[0]); r.px[P[1]] = 0.0015; const k = s.out.length; await next(); assert.equal(s.out.length, k, "no price from the small one alone, which was pushed just then"); r.px[P[1]] = 0.00202; r.unread.clear(); assert.equal(await next(), 5_000); r.unread.add(sol); await next(); r.unread.clear(); assert.equal(await next(), 5_000, "nor the price of SOL");
   r.side[P[0]] = 30; assert.equal(await next(), 2_200, "money that goes counts at once"); r.side[P[0]] = 100; assert.equal(await next(), 5_000, "back after a moment");
   r.side[P[0]] = 30; for (let i = 0; i < 14; i++) await next(); r.side[P[0]] = 1_000; assert.equal(await next(), 2_200, "away for a minute: that counts for a day"); 
   // a pool that is gone is not a read that failed
@@ -127,4 +127,9 @@ test("the feed after a halt of an hour: an order is served within 5 s of the fir
   const f = new OrdersFeed({ lanes: [lane], slots, reads: new Reads(1e6, 8), now: () => t, send: (x) => out.push(x), log: () => {} }); f.set([market("a")]); let first = 0, wrong = 0;
   for (; S < 200; S++) for (t = begins(S); t < begins(S + 1) && (S !== 100 || t < begins(100) + 2_000); t += 50) { slots.hear(S, begins(S) + 50); f.order("a"); const n = out.length; await f.round(); if (out.length > n) { if (S > 100) first ||= t; if (out.at(-1)!.at > begins(read! + 1)) wrong++; } }
   assert.ok(first && first - begins(101) <= 5_000, `${first - begins(101)} ms`); assert.equal(wrong, 0);
+});
+
+test("money that is in the pools only now and then makes no room, and the small pool missing stops no price", async () => {
+  const l = new Lowest(); let t = 0; for (let i = 0; i < 2_000; i++) l.add(i % 11 === 0 ? 1_000_000 : 50_000, (t += 5_000)); assert.equal(l.add(1_000_000, t + 5_000), 50_000, "5 s of every 55");
+  const r = base(), s = start(r, [market("a")]); await s.f.round(); r.unread.add(P[1]); s.tick(COLD_MS); await s.f.round(); assert.equal(s.out.length, 2); assert.equal(s.out[1]!.px, "2000000");
 });

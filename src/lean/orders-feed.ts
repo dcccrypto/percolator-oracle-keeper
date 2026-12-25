@@ -36,10 +36,11 @@ export function capShare(set: string | undefined, genesis: string): number {
   const most = genesis === MAINNET ? CAP_MAINNET : CAP_OF_DEPTH, v = set === undefined || set.trim() === "" ? most : Number(set);
   if (!(v > 0 && v <= most)) throw new Error(`OF_CAP_SHARE: above 0 and at most ${most} on this chain, not ${set}`); return v;
 }
-/** the least of the last day counts what was so for this long: who takes his money out of a pool for one slot makes no room smaller for a day */
-export const STAY_MS = 60_000;
+/** The day keeps what was there for more than SHORT of the last READS spans of five seconds. A read that failed, or money that is away for one slot, makes no room smaller for a day; and money that is there only now and then makes none */
+const SPAN_MS = 5_000, READS = 12, SHORT = 2;
 /** The least of the last day, by hours, and never more than what is there now: money that goes counts at once. `OrdersFeed.depths` keeps it over a restart: else money that is in a pool for an hour would make room after the next one */
-export class Lowest { private near: { t: number; v: number }[] = []; constructor(private h: { t: number; v: number }[] = []) {} get hours() { return this.h; } /** `whole`: every pool of the token was read; else `v` says nothing about the day */ add(v: number, now: number, whole = true): number { if (!whole) return Math.min(v, ...this.h.map((y) => y.v)); this.near = [...this.near.filter((y) => now - y.t < STAY_MS), { t: now, v }]; const stays = Math.max(...this.near.map((y) => y.v)), t = Math.floor(now / 3_600_000), x = this.h[this.h.length - 1]; if (x?.t === t) x.v = Math.min(x.v, stays); else this.h.push({ t, v: stays }); while (this.h[0]!.t <= t - DAY_MS / 3_600_000) this.h.shift(); return Math.min(v, ...this.h.map((y) => y.v)); } }
+export class Lowest { private near: { t: number; v: number }[] = []; constructor(private h: { t: number; v: number }[] = []) {} get hours() { return this.h; } /** `whole`: every pool of the token was read; else `v` says nothing about the day */ add(v: number, now: number, whole = true): number { if (!whole) return Math.min(v, ...this.h.map((y) => y.v)); const span = Math.floor(now / SPAN_MS), z = this.near[this.near.length - 1]; if (z?.t === span) z.v = Math.min(z.v, v); else this.near = [...this.near, { t: span, v }].filter((y) => y.t > span - 720).slice(-READS);
+  const n = this.near.map((y) => y.v).sort((p, q) => p - q), stays = n[Math.min(SHORT, n.length - 1)]!, t = Math.floor(now / 3_600_000), x = this.h[this.h.length - 1]; if (x?.t === t) x.v = Math.min(x.v, stays); else this.h.push({ t, v: stays }); while (this.h[0]!.t <= t - DAY_MS / 3_600_000) this.h.shift(); return Math.min(v, ...this.h.map((y) => y.v)); } }
 
 const legsOf = (m: FeedMarket): (PoolLeg & { quote?: PoolLeg })[] => m.policy.sources.filter((s) => s.kind === "pool") as never;
 
@@ -132,6 +133,8 @@ export class OrdersFeed {
         const w = this.want.get(m.id);
         if (w && first.has(m.id)) this.lag = Math.min(600, Math.max(0, this.lag + (at > w.a ? -10 : 20))); // two of three first reads have the slot
         const p = priceOf(m, lane.reader, (l) => res.get(legKey(l)) === null); if (!p) continue;
+        // a pool that the node did not answer for has its money still: with more in it than in those that were read there is no price in this round. The small one alone is cheap to push
+        const unread = (l?: PoolLeg) => !!l && res.get(legKey(l)) instanceof Unread, away = legsOf(m).reduce((n, l) => n + (unread(l) || unread(l.quote) ? (lane.reader.quoteReserve(l) ?? Infinity) * (l.quote ? lane.reader.spot(l.quote)?.price ?? Infinity : 1) : 0), 0); if (2 * away > p.depthUsd) continue;
         if ((this.last.get(m.id)?.at ?? 0) >= at) continue; // nothing newer than what was said already
         let low = this.depth.get(m.id); if (!low) this.depth.set(m.id, (low = new Lowest())); const room = BigInt(Math.floor(low.add(p.depthUsd, end, !legsOf(m).some((l) => [l, l.quote].some((y) => y && res.get(legKey(y)) instanceof Unread))) * (this.o.capShare ?? CAP_OF_DEPTH) * 1e6)), x = { m: m.id, at, px: `${p.px}`, capUsd: `${room < m.capUsd ? room : m.capUsd}` };
         this.last.set(m.id, x); if (w && at > w.b) this.want.delete(m.id); else if (w && at > w.a) w.a = at; this.o.send(x);
