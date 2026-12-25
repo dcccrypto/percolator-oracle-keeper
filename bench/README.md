@@ -28,9 +28,10 @@ Not modelled: priority fees and full blocks, forks, a node that shows old state,
 - *ideal*: everybody is served in the next slot. What a trader keeps then is what his loss is measured against.
 - *best plan*: the best of 32 plans that keep to the budget, know every price in advance and read for free.
 - *possible*: the best plan with **half** of the requests, the other half being for reading. The verdict asks for this.
+- All of them obey the keeper's rule for users' markets: never buy at a mark that is further from the feed than the fee pays. What traders and buffers lose while that rule forbids a takeover is nobody's fault here, and nobody "waits" then. The $1,000 that we hold at most on a user's market is lifted for the size table (`LEAN_USER_CAP_USD`), or nearly all of its users' traders would be lost by setting.
 - *floor*: what no plan can avoid (a proof by counting). Between floor and best plan nobody knows.
 
-Loss = debts that the buffers or winners paid + what traders lost against the ideal. `src/verdict.ts` has the rule: no debts, nobody starved and no market ended beyond what was possible, traders' losses within 10 % of the ideal, nobody waits over 15 s (or 1.5 times the possible). Starved = went broke before anybody served him, or was broke for over 10 s.
+Loss = debts that the buffers or winners paid + what traders lost against the ideal. `src/verdict.ts` has the rule: no debts, nobody starved and no market ended beyond what was possible, traders' losses within 10 % of the ideal, nobody waits over 15 s (or 1.5 times the possible). What our own portfolios gain or lose by it is shown, not judged. Starved = went broke before anybody served him, or was broke for over 10 s.
 
 `check` lets somebody who reads for free act on the compiled programs by one of the plans, and compares the losses.
 
