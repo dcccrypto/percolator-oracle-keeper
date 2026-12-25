@@ -110,6 +110,8 @@ test("W_MANY_ASKED 260 seats that were sent for do not keep the keeper from aski
   for (let i = 0; i < 260; i++) asked.set(`seat-${i}`, { slot: slot - 15, n: 1, part: 0, sig: `sig-${i}` });
   k.chain.unsure.set("never landed", { market: "a market", slot: slot - 20 }); await (k as any).lost(slot);
   c.diagnostic(`fee ${k.chain.fees.tip(["a market"])}, ${k.chain.unsure.size} still unasked`); assert.equal(k.chain.unsure.size, 0); assert.ok(k.chain.fees.tip(["a market"]) > k.chain.fees.first);
+  // and the other way round
+  asked.clear(); for (let i = 0; i < 300; i++) k.chain.unsure.set(`price-${i}`, { market: `m${i}`, slot: slot - 20 }); const him = { slot: slot - 15, n: 1, part: 0, sig: "his" }; asked.set("a seat", him); await (k as any).lost(slot); assert.equal(him.sig, undefined, "what became of his is known"); assert.ok(k.chain.unsure.size > 0);
 });
 
 test("W_SIMULATION_SAID_NO a node whose simulation fails for the transaction as a whole has given its verdict: nothing is sent past the simulation", T, async (c) => {
@@ -179,7 +181,7 @@ test("W_FAR_AHEAD shorts of $20 on twenty-four tokens that rose fifty times do n
   posts(w, every.map((x) => x.f), 600_000, 6_000); await w.run(k, 50_000);
   let tokens = 20, at = w.ms; w.fault = () => { tokens = Math.min(20, tokens + (w.ms - at) / 1000); at = w.ms; if (tokens < 1) throw new Error("429 Too Many Requests"); tokens--; return undefined; };
   for (const x of pump) tell(w, x.f, 50n * U); for (const x of crash) tell(w, x.f, (U * 75n) / 100n);
-  const t0 = w.ms; await w.run(k, 200_000, () => !all.some((s) => open(w, s)));
+  const t0 = w.ms, far: bigint[] = []; await w.run(k, 200_000, () => { for (const x of pump) far.push((k as any).ahead(x.l.market.toBase58(), 2)); return !all.some((s) => open(w, s)); }); assert.ok(far.some((x) => x > 0n) && far.every((x) => x <= 2_500n), "a price fifty times as high counts as a quarter more");
   const left = all.filter((s) => open(w, s)).length; c.diagnostic(`${left} of 32 open after ${(w.ms - t0) / 1000} s`); assert.equal(left, 0);
 });
 
@@ -190,6 +192,7 @@ test("W_MANY_POOLS eight pools over their lines at once, and a node that is slow
   const k = w.launchKeeper({ told: true, env: { LEAN_RPC_PER_MIN: "1500" } }); await w.run(k, 40_000);
   const to = 4n * U, low = () => pools.filter((x) => w.M(x.l.market).markPrice < to); for (let step = 0; step < 120 && low().length; step++) { w.pass(10_000); for (const x of pools) w.post(x.f, to + U / 10n); for (let r = 0; r < 3; r++) { cranks(low()); w.pass(400); } }
   posts(w, pools.map((x) => x.f), 300_000); for (const x of pools) x.f.price = 5n * U;
+  const mine = k as any, stop = mine.stop; mine.stop = async () => []; await k.round(); await k.quiet(); const due = k.winners.plan(mine.pooled(w.slot), k.markets, k.book.rows, (p) => k.seats.get(p), w.slot, 6).filter((i) => i.key.startsWith("two:")); assert.ok(new Set(due.map((i) => i.market)).size >= 6, `${due.length} pairs: nothing else is due, so op 23 has all six places`); for (const x of mine.winners.wideAt.values()) x.sent = false; mine.winners.turn.clear(); mine.stop = stop; // (nothing of it was sent)
   const from = w.landed.length; w.fault = (m) => { if (m === "getMultipleAccounts") w.pass(4_000); return undefined; }; await w.run(k, 60_000);
   const done = w.landed.slice(from).filter((x) => x.ok), first = (x: (typeof pools)[number]) => done.filter((t) => t.keys.includes(x.p.cfg.toBase58())).flatMap((t) => t.ops).find((o) => o === "risk_controller:22" || o === "risk_controller:23");
   const wrong = pools.filter((x) => first(x) === "risk_controller:22").length; c.diagnostic(`op 22 first in ${wrong} pools; ${count(w, "risk_controller:23")} of op 23`); assert.ok(count(w, "risk_controller:23") > 0); assert.equal(wrong, 0);

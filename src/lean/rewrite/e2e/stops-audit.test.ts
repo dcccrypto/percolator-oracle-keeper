@@ -65,9 +65,16 @@ test("B_MANYBAD 100 larger winners whom the program refuses to mark, whatever th
   s.to(s.f, 500n); const slots = await s.until(all.slice(100)); c.diagnostic(`${slots} slots, ${no} refused`); assert.ok(no > 0); assert.ok(slots <= 100, `${slots}`);
 });
 
+test("B_MIXED the twelve largest winners were refused: the others share the first transactions with them, not the ones after them", T, async () => {
+  const s = await stage([...Array(12).fill(300n), ...Array(12).fill(75n)]), { w, k, all } = s, its = k as any; its.stop = async () => []; s.to(s.f, 500n); await w.run(k, 1_500_000, () => k.winners.over.size > 0); const no = new Set(all.slice(0, 12).map((x) => `ask:${x.pfl.toBase58()}`)), batch = k.winners.o.batch, was = batch.refusals.bind(batch);
+  const plan = () => k.winners.plan(its.pooled(w.slot), k.markets, k.book.rows, (p) => its.seats.get(p), w.slot, 1).filter((i) => i.key.startsWith("ask:")), n = plan().length; assert.ok(n > 1 && n < 24, `${n}`); assert.ok(plan().every((i) => no.has(i.key)) || n > 12, "the largest first"); (batch as any).refusals = (key: string) => (no.has(key) ? 1 : was(key)); const l = plan(); assert.ok(l.filter((i) => !no.has(i.key)).length > n / 2, `${l.filter((i) => !no.has(i.key)).length} of ${n}`); assert.ok(l.some((i) => no.has(i.key)));
+});
+
 test("B_GONE seats that the last list does not show are read again before they are asked for", T, async () => {
   const s = await stage(Array(20).fill(225n)), { w, k, all } = s; (k as any).stop = async () => []; s.to(s.f, 500n); await w.run(k, 1_500_000, () => k.winners.over.size > 0); assert.ok(k.winners.over.size); const its = k as any, pools = its.pooled(w.slot), asks = () => k.winners.plan(pools, k.markets, k.book.rows, (p) => its.seats.get(p), w.slot, 60).filter((i) => i.key.startsWith("ask:")).map((i) => i.key.slice(4));
   const gone = all.slice(0, 19).map((x) => x.pfl.toBase58()), last = all[19].pfl.toBase58(); assert.equal(asks().length, 20); for (const x of gone) k.book.rows.get(x)!.lost = true; assert.deepEqual(asks(), [last]); const must = new Set(k.winners.wants(pools, k.markets, k.book.rows, w.slot).must.map((x) => x.toBase58())); assert.ok(gone.every((x) => must.has(x))); assert.ok(!must.has(last)); await w.run(k, 3_000); assert.equal(asks().length, 20, "the list was short: they are there");
+  // his seat already says that he is filled, and the read of his account is older than that: he is not asked for once more
+  (k.winners as any).filled.set(last, k.book.rows.get(last)!.slot); assert.ok(!asks().includes(last)); assert.equal(asks().length, 19); k.book.rows.get(last)!.slot++; assert.equal(asks().length, 20);
 });
 
 test("B_FRONT somebody marks the smallest seat of each of our lists right before it lands, so the list fails", T, async (c) => {
