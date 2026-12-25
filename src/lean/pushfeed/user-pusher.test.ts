@@ -89,7 +89,7 @@ test("200 feeds: reads of at most 100 keys, 8 batches of up to 28 through the lo
   await r.pusher.init(); r.reads.length = 0;
   const t = await r.pusher.tick();
   assert.equal(t.error, undefined);
-  assert.deepEqual(r.reads, [100, 100, 1]);
+  assert.deepEqual(r.reads, [100, 100, 2]);
   assert.equal(t.batches.length, 8); assert.ok(t.batches.every((b) => b.entries <= 28));
   assert.equal(t.sent, 8); assert.equal(r.state.peak, SEND_CONCURRENCY);
   assert.equal(new Set(r.sent.flatMap((s) => feedsOf(s, [lut]))).size, 200);

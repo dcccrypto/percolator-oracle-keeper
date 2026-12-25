@@ -135,7 +135,13 @@ export function poolSpot(v: PoolView, leg: PoolLeg, vaults?: [bigint, bigint]): 
 export const whirlpoolSpot = (p: WhirlpoolPool, leg: PoolLeg): number => poolSpot(whirlpoolView(p), leg);
 export const cpmmSpot = (p: CpmmPool, v0: bigint, v1: bigint, leg: PoolLeg): number => poolSpot(cpmmView(p), leg, [v0, v1]);
 
-export interface PoolConn { getMultipleAccountsInfo(keys: PublicKey[], commitment?: Commitment): Promise<(AccountInfo<Buffer> | null)[]> }
+export interface PoolConn {
+  getMultipleAccountsInfo(keys: PublicKey[], commitment?: Commitment): Promise<(AccountInfo<Buffer> | null)[]>;
+  /** the same call, with the slot that the node answered at */
+  getMultipleAccountsInfoAndContext?(keys: PublicKey[], commitment?: Commitment): Promise<{ context: { slot: number }; value: (AccountInfo<Buffer> | null)[] }>;
+}
+/** how long a slot is taken to be when a node is some slots behind one that answered before */
+const SLOT_MS = 400;
 export const legKey = (l: PoolLeg) => `${l.dex}:${l.pool}:${l.baseMint}/${l.quoteMint}`;
 interface Sample { tMs: number; price: number }
 
@@ -153,33 +159,49 @@ export class PoolReader {
   /** longest window any leg needs (ms); samples older than this (plus the one that covers the window start) are pruned */
   constructor(private conn: PoolConn, private nowMs: () => number = Date.now, private keepMs = 60_000, /** getMultipleAccounts calls this reader may make per 10 s; unset = no limit */ private callsPer10s?: number,
     /** how long a reading may stand in for the ones after it, when the limit does not make the rounds longer; Infinity = until the next one, however long that takes */ private holdMs = Infinity) {}
+  /** the newest slot that a node answered at, and when we first heard of it */
+  private top: { slot: number; tMs: number } | null = null;
+  /**
+   * The time of what was read at `slot`. An answer is as old as its slot, not as our question: while the chain stands still, or a node hangs, every read shows the same old state, and with our own time on it
+   * a price from hours ago would look new. A node behind the others is that much older.
+   */
+  private timeOf(slot: number | undefined, now: number): number {
+    if (slot === undefined) return now;
+    if (!this.top || slot > this.top.slot) this.top = { slot, tMs: now };
+    return this.top.tMs - (this.top.slot - slot) * SLOT_MS;
+  }
   /** with a call limit: how long it takes to read all legs once */ private lapMs = 0;
 
   /** the calls of the last round are not paid off yet: a new round now would queue behind them */
   get resting(): boolean { return this.nowMs() < this.restUntilMs; }
 
   /** The legs this round can afford (all of them without a limit). One call is kept back: a pool seen for the first time needs its vaults read in a second step. */
-  private affordable(uniq: Map<string, PoolLeg>, keysOf: (key: string, l: PoolLeg) => number, shared: ReadonlySet<string>): Set<string> {
+  private affordable(uniq: Map<string, PoolLeg>, keysOf: (key: string, l: PoolLeg) => number, shared: ReadonlySet<string>, extra = false): Set<string> {
     if (this.callsPer10s === undefined) return new Set(uniq.keys());
     let room = Math.max(1, this.callsPer10s - 1) * MAX_KEYS_PER_READ - 1;
     const pick = new Set<string>(), asked = (k: string) => this.askedMs.get(k) ?? -Infinity;
     // equal waits go by key, not by feed: the pools of one feed then rarely miss the same round
     const order = [...uniq].sort(([a], [b]) => Number(shared.has(b)) - Number(shared.has(a)) || (asked(a) === asked(b) ? (a < b ? -1 : 1) : asked(a) - asked(b)));
     for (const [k, l] of order) { const n = keysOf(k, l); if (n > room) break; room -= n; pick.add(k); }
-    for (const k of [...this.askedMs.keys()]) if (!uniq.has(k)) this.askedMs.delete(k);
+    if (!extra) for (const k of [...this.askedMs.keys()]) if (!uniq.has(k)) this.askedMs.delete(k);
     for (const k of pick) this.askedMs.set(k, this.nowMs());
     return pick;
   }
 
-  /** reads `keys` into `at`, MAX_KEYS_PER_READ per call; a failed chunk leaves its keys absent (see Unread), and only a round with no successful call throws */
-  private async read(keys: string[], at: Map<string, AccountInfo<Buffer> | null>): Promise<void> {
+  /** reads `keys` into `at`, MAX_KEYS_PER_READ per call, and returns the oldest slot among the answers; a failed chunk leaves its keys absent (see Unread), and only a round with no successful call throws */
+  private async read(keys: string[], at: Map<string, AccountInfo<Buffer> | null>, extra = false): Promise<number | undefined> {
     const chunks: string[][] = [];
     for (let i = 0; i < keys.length; i += MAX_KEYS_PER_READ) chunks.push(keys.slice(i, i + MAX_KEYS_PER_READ));
-    if (this.callsPer10s) this.restUntilMs = Math.max(this.restUntilMs, this.nowMs()) + (chunks.length * 10_000) / this.callsPer10s;
-    const got = await Promise.allSettled(chunks.map((c) => this.conn.getMultipleAccountsInfo(c.map((k) => new PublicKey(k)), "confirmed")));
+    if (this.callsPer10s && !extra) this.restUntilMs = Math.max(this.restUntilMs, this.nowMs()) + (chunks.length * 10_000) / this.callsPer10s;
+    let slot: number | undefined;
+    const got = await Promise.allSettled(chunks.map(async (c) => {
+      const ks = c.map((k) => new PublicKey(k)); if (!this.conn.getMultipleAccountsInfoAndContext) return this.conn.getMultipleAccountsInfo(ks, "confirmed");
+      const r = await this.conn.getMultipleAccountsInfoAndContext(ks, "confirmed"); slot = Math.min(slot ?? Infinity, r.context.slot); return r.value;
+    }));
     got.forEach((r, n) => { if (r.status === "fulfilled") chunks[n]!.forEach((k, i) => at.set(k, r.value[i] ?? null)); });
     const bad = got.find((r) => r.status === "rejected");
     if (bad && !got.some((r) => r.status === "fulfilled")) throw (bad as PromiseRejectedResult).reason;
+    return slot;
   }
 
   /**
@@ -187,22 +209,22 @@ export class PoolReader {
    * With a call limit, legs beyond it are left for the next rounds (Unread). `shared` = leg keys many others need (a quote's own price): always read first.
    * `floor` = leg keys whose quote-side reserve is wanted too: their vaults are read even when the price does not come from them.
    */
-  async sample(legs: PoolLeg[], floor: ReadonlySet<string> = new Set(), shared: ReadonlySet<string> = new Set()): Promise<Map<string, Error | null>> {
+  async sample(legs: PoolLeg[], floor: ReadonlySet<string> = new Set(), shared: ReadonlySet<string> = new Set(), /** a read of a few legs between the rounds (a new feed): leaves the rounds' order and rest time alone */ extra = false): Promise<Map<string, Error | null>> {
     const every = new Map(legs.map((l) => [legKey(l), l]));
     const needsVaults = (key: string, l: PoolLeg) => floor.has(key) || l.dex === "raydium-cpmm" || l.dex === "raydium-amm-v4" || l.dex === "pumpswap";
-    if (this.callsPer10s) this.lapMs = Math.ceil([...every].reduce((n, [k, l]) => n + (needsVaults(k, l) ? 3 : 1), 0) / MAX_KEYS_PER_READ) * (10_000 / this.callsPer10s);
-    const pick = this.affordable(every, (k, l) => (needsVaults(k, l) ? 3 : 1), shared), uniq = new Map([...every].filter(([k]) => pick.has(k)));
+    if (this.callsPer10s && !extra) this.lapMs = Math.ceil([...every].reduce((n, [k, l]) => n + (needsVaults(k, l) ? 3 : 1), 0) / MAX_KEYS_PER_READ) * (10_000 / this.callsPer10s);
+    const pick = this.affordable(every, (k, l) => (needsVaults(k, l) ? 3 : 1), shared, extra), uniq = new Map([...every].filter(([k]) => pick.has(k)));
     const poolKeys = [...new Set([...uniq.values()].map((l) => l.pool))];
     if ([...uniq.values()].some((l) => l.dex === "pumpswap")) poolKeys.push(PUMPSWAP_GLOBAL);
     const vaultKeys = [...uniq].filter(([k, l]) => needsVaults(k, l)).flatMap(([, l]) => this.vaults.get(l.pool) ?? []);
     const at = new Map<string, AccountInfo<Buffer> | null>();
-    await this.read([...new Set([...poolKeys, ...vaultKeys])], at);
+    const slots = [await this.read([...new Set([...poolKeys, ...vaultKeys])], at, extra)];
     // first sight of a pool: learn its (immutable) vault addresses, then read the vaults in the same round
     const learn = [...uniq].filter(([k, l]) => needsVaults(k, l) && !this.vaults.has(l.pool)).map(([, l]) => l);
     for (const l of learn) { const a = at.get(l.pool), d = DEXES[l.dex]; if (a && a.owner.toBase58() === d.program) try { const v = d.view(a.data); this.vaults.set(l.pool, [v.vaultA, v.vaultB]); } catch { /* reported below */ } }
     const want = [...new Set(learn.flatMap((l) => this.vaults.get(l.pool) ?? []))].filter((k) => !at.has(k));
-    if (want.length) await this.read(want, at);
-    const tMs = this.nowMs();
+    if (want.length) slots.push(await this.read(want, at, extra));
+    const known = slots.filter((x) => x !== undefined), slot = known.length ? Math.min(...known) : undefined, tMs = this.timeOf(slot, this.nowMs());
     const res = new Map<string, Error | null>([...every.keys()].map((k) => [k, new Unread()]));
     for (const [key, l] of uniq) {
       try {
@@ -232,6 +254,7 @@ export class PoolReader {
         if (!(price > 0) || !Number.isFinite(price)) throw new Error("pool price is not positive");
         if (amounts) { const i = view.mintA === l.quoteMint ? 0 : 1, all = reserves(view, ...amounts)[i], near = view.depth?.[i] ?? all; this.quoteSide.set(key, Number(near < all ? near : all) / 10 ** l.quoteDecimals); }
         const arr = this.samples.get(key) ?? [];
+        if (slot !== undefined && arr.length && tMs <= arr[arr.length - 1]!.tMs) throw new Unread(); // nothing newer than what we have: the last reading stands, with its own time
         arr.push({ tMs, price });
         while (arr.length > 2 && arr[1]!.tMs < tMs - this.keepMs) arr.shift();
         this.samples.set(key, arr);
@@ -243,6 +266,24 @@ export class PoolReader {
     }
     return res;
   }
+
+  /**
+   * Take over another reader's readings of these legs made from `sinceMs` on. Returns the time from which every leg has one; undefined, and nothing taken,
+   * when a leg has none.
+   */
+  adopt(from: PoolReader, legs: PoolLeg[], sinceMs: number): number | undefined {
+    const got = [...new Map(legs.map((l) => [legKey(l), l]))].map(([key, l]) => ({ key, l, add: (from.samples.get(key) ?? []).filter((s) => s.tMs >= sinceMs) }));
+    if (!got.length || got.some((g) => !g.add.length)) return undefined;
+    for (const { key, l, add } of got) {
+      const arr = [...(this.samples.get(key) ?? []), ...add].sort((a, b) => a.tMs - b.tMs);
+      while (arr.length > 2 && arr[1]!.tMs < arr[arr.length - 1]!.tMs - this.keepMs) arr.shift();
+      this.samples.set(key, arr);
+      const v = from.vaults.get(l.pool); if (v) this.vaults.set(l.pool, v);
+    }
+    return Math.max(...got.map((g) => g.add[0]!.tMs));
+  }
+  /** drop the readings of legs nothing asks for any more */
+  forget(keys: string[]): void { for (const k of keys) this.samples.delete(k); }
 
   /** the quote-side reserve read in the latest round (whole quote tokens), undefined when its vaults were not read */
   quoteReserve(l: PoolLeg): number | undefined { return this.quoteSide.get(legKey(l)); }
