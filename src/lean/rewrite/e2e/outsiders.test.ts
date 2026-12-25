@@ -10,7 +10,7 @@ function push(w: World, x: Launched, end: () => boolean): void { const go = () =
 const random = (seed: number) => { let x = (seed * 2_654_435_761) >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4_294_967_296; }; };
 interface Stage { w: World; l: Launched[]; own: Trader[]; make: () => ReturnType<World["keeper"]> }
 /** BTC, ETH and SOL of ours, six takeover portfolios */
-const stage = (perMin: number, money = 1_000_000n): Stage => { const w = new World(), l = NAMES.map((x) => w.launch(w.feed(x, 100n * U))), own = Array.from({ length: 6 }, () => w.taker(money * U)); return { w, l, own, make: () => w.keeper({ official: Object.fromEntries(l.map((x) => [x.feed.name, x])), takers: own.map((t) => t.pfl), env: { LEAN_RPC_PER_MIN: String(perMin) } }) }; };
+const stage = (perMin: number, money = 1_000_000n, pools = 6, terms = {}): Stage => { const w = new World(), l = NAMES.map((x) => w.launch(w.feed(x, 100n * U), { terms })), own = Array.from({ length: pools }, () => w.taker(money * U)); return { w, l, own, make: () => w.keeper({ official: Object.fromEntries(l.map((x) => [x.feed.name, x])), takers: own.map((t) => t.pfl), env: { LEAN_RPC_PER_MIN: String(perMin) } }) }; };
 const markets = (s: Stage) => new Map(s.l.map((x) => [x.market.toBase58(), s.w.M(x.market)]));
 /** those of them that the keeper closed, out of its log */
 const closedOf = (w: World, from: number, who: readonly Trader[]): string[] => { const names = new Set(who.map((t) => id(t).slice(0, 6))); return w.lines.slice(from).filter((x) => names.has(/CLOSED LIQUIDATE (\w{6})/.exec(x)?.[1] ?? "")); };
@@ -31,6 +31,16 @@ async function sides(c: any, usd: number, crumbs = 60): Promise<void> {
 T("ONE_SIDE_CENT 60 crumbs of 20 cents do not leave all our portfolios on one side", (c) => sides(c, 0.2));
 T("ONE_SIDE_TWO 60 crumbs of $2", (c) => sides(c, 2));
 T("ONE_SIDE_28 28 crumbs of $2", (c) => sides(c, 2, 28));
+
+/** The portfolios of ours that have BTC longs have ETH, too, and ETH's price stops: they can take nobody. An empty one is there. Then BTC falls */
+async function old(c: any, pools: number): Promise<void> {
+  const s = stage(120, 1_000_000n, pools, { maxStaleness: 150n }), { w, l, own } = s, k = s.make(); await w.run(k, 20_000); for (const x of l) w.buffer(x.market, 10_000n * U); const maker = w.trader(50_000_000n * U), crumb = (n: number) => { for (let i = 0; i < n; i++) { const t = w.trader(460_000n + BigInt(i) * 2_000n); for (const m of [0, 1]) w.trade(l[m].market, t, maker, 20_000n); } }; crumb(pools > 2 ? 60 : 1);
+  const honest = Array.from({ length: 20 }, () => { const t = w.trader(150n * U); w.trade(l[0].market, t, maker, 10n * U); return t; }); await w.run(k, 60_000);
+  const go = async (on: Launched[], to: bigint) => { let end = false; for (const x of on) { w.post(x.feed, to * U); push(w, x, () => end); } await w.run(k, 400_000, () => on.every((x) => w.M(x.market).markPrice === to * U)); await w.run(k, 10_000); end = true; };
+  await go([l[0], l[1]], 92n); const empty = own.filter((t) => !w.P(t).legs.length).length; l[1].feed.live = false; await w.run(k, 90_000); const from = w.lines.length; await go([l[0]], 78n); const closed = closedOf(w, from, honest).length; c.diagnostic(JSON.stringify({ pools, emptyBefore: empty, closed })); assert.ok(empty > 0, "the case: one is empty"); assert.equal(closed, 0, "honest longs were closed beside an empty portfolio");
+}
+T("OLD_PRICE_2 two portfolios: the one with longs cannot take anybody because of an old price: the empty one does", (c) => old(c, 2));
+T("OLD_PRICE_6 six, and all but one have the old price", (c) => old(c, 6));
 
 T("ONE_SIDE_MONEY two portfolios, and the one that holds longs has no money left for more: the other one, kept for shorts, takes them. Nobody is closed for a side that nobody needs", async (c) => {
   const w = new World(), x = w.launch(w.feed("BTC", 100n * U)), own = [w.taker(400n * U), w.taker(1_000_000n * U)], k = w.keeper({ official: { [x.feed.name]: x }, takers: own.map((t) => t.pfl), env: { LEAN_RPC_PER_MIN: "120" } }); await w.run(k, 20_000); w.buffer(x.market, 10_000n * U); const maker = w.trader(50_000_000n * U), first = w.trader(1_200n * U), later = Array.from({ length: 10 }, () => w.trader(12_100n * U));
