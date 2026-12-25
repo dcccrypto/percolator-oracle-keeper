@@ -42,7 +42,9 @@ const SPAN_MS = 5_000, READS = 12, SHORT = 2;
 export class Lowest { private near: { t: number; v: number }[] = []; constructor(private h: { t: number; v: number }[] = []) {} get hours() { return this.h; } /** `whole`: every pool of the token was read; else `v` says nothing about the day */ add(v: number, now: number, whole = true): number { if (!whole) return Math.min(v, ...this.h.map((y) => y.v)); const span = Math.floor(now / SPAN_MS), z = this.near[this.near.length - 1]; if (z?.t === span) z.v = Math.min(z.v, v); else this.near = [...this.near, { t: span, v }].filter((y) => y.t > span - 720).slice(-READS);
   const n = this.near.map((y) => y.v).sort((p, q) => p - q), stays = n[Math.min(SHORT, n.length - 1)]!, t = Math.floor(now / 3_600_000), x = this.h[this.h.length - 1]; if (x?.t === t) x.v = Math.min(x.v, stays); else this.h.push({ t, v: stays }); while (this.h[0]!.t <= t - DAY_MS / 3_600_000) this.h.shift(); return Math.min(v, ...this.h.map((y) => y.v)); } }
 
-const legsOf = (m: FeedMarket): (PoolLeg & { quote?: PoolLeg })[] => m.policy.sources.filter((s) => s.kind === "pool") as never;
+/** Not Meteora DLMM: its money lies in bins that are accounts of their own, and only its vaults are read here. A pool with empty bins at its price would count with all that lies far away from it, and anybody can
+ *  move that price for nothing. A token with no other pool has no price for orders */
+const legsOf = (m: FeedMarket): (PoolLeg & { quote?: PoolLeg })[] => m.policy.sources.filter((s) => s.kind === "pool" && s.dex !== "meteora-dlmm") as never;
 
 /** price in 1e-6 USD a unit and the dollars in the pools; undefined = no pool could be read in this round, or they do not agree. More pools: weighted by the money in them, so
  *  a small pool that somebody pushes moves little. The same limits as for the mark (pushfeed/value.ts, sources/index.ts): a pool with less than `LIQUIDITY_FLOOR_USD` does not count, and when

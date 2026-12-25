@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { CAP_MAINNET, CAP_OF_DEPTH, capShare, COLD_MS, DAY_MS, EARLY_MS, HOT_MS, LATE_MS, Lowest, MAINNET, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, STEADY_MS, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
 import { loadPolicy, type PoolLeg } from "./pushfeed/policy.ts";
-import { legKey, Unread } from "./pushfeed/sources/pool.ts";
-import { expandUserPolicy, SOL_USD_LEG, type FeedEvent } from "./pushfeed/user-policy.ts";
+import { DEXES, legKey, PoolReader, Unread } from "./pushfeed/sources/pool.ts";
+import { expandUserPolicy, SOL_USD_LEG, USDC_MINT, type FeedEvent } from "./pushfeed/user-policy.ts";
 
 const P = ["5wNu5QhdpRGrL37ffcd6TMMqZugQgxwafgz477rShtHy", "4AnR1SU1eF2YMadkdkXoQqdf5Hc368nforDGbCiDTVw7", "E616WShkSjxnyToCExYLhNWxyYraFqs1RTQz1gZ9ZDUk"];
 const market = (id: string, u: -6 | -9 = -9, pools: FeedEvent["p"] = [["ps", P[0], "SOL"], ["rl", P[1], "USDC"]]): FeedMarket => ({ id, capUsd: 10_000_000_000n,
@@ -132,4 +133,25 @@ test("the feed after a halt of an hour: an order is served within 5 s of the fir
 test("money that is in the pools only now and then makes no room, and the small pool missing stops no price", async () => {
   const l = new Lowest(); let t = 0; for (let i = 0; i < 2_000; i++) l.add(i % 11 === 0 ? 1_000_000 : 50_000, (t += 5_000)); assert.equal(l.add(1_000_000, t + 5_000), 50_000, "5 s of every 55");
   const r = base(), s = start(r, [market("a")]); await s.f.round(); r.unread.add(P[1]); s.tick(COLD_MS); await s.f.round(); assert.equal(s.out.length, 2); assert.equal(s.out[1]!.px, "2000000");
+});
+
+/** outside-01: the vaults of these pools also hold what is offered far away from the price. With nothing at the price anybody moves it for nothing */
+const near: ["wp" | "rl" | "m2", number, number[], Record<"sqrt" | "a" | "b" | "va" | "vb" | "liq", number>][] = [
+  ["wp", 653, [63, 149, 209, 12, 225, 128, 99, 9], { sqrt: 65, a: 101, b: 181, va: 133, vb: 213, liq: 49 }],
+  ["rl", 1_544, [247, 237, 227, 245, 215, 195, 222, 70], { sqrt: 253, a: 73, b: 105, va: 137, vb: 169, liq: 237 }],
+  ["m2", 1_112, [241, 154, 109, 4, 17, 177, 109, 188], { sqrt: 456, a: 168, b: 200, va: 232, vb: 264, liq: 360 }]];
+for (const [dex, len, disc, at] of near) for (const quoteIsA of [false, true]) test(`${dex}: only the money at the price counts, for the floor and for the limit (the quote is token ${quoteIsA ? "A" : "B"})`, async () => {
+  const m = market("a", -6, [[dex, P[0], "USDC"]]), leg = m.policy.sources[0] as unknown as PoolLeg, base = new PublicKey(leg.baseMint), usdc = new PublicKey(USDC_MINT), va = Keypair.generate().publicKey, vb = Keypair.generate().publicKey, d = Buffer.alloc(len), [a, b] = quoteIsA ? [usdc, base] : [base, usdc];
+  Buffer.from(disc).copy(d); a.toBuffer().copy(d, at.a); b.toBuffer().copy(d, at.b); va.toBuffer().copy(d, at.va); vb.toBuffer().copy(d, at.vb); if (dex === "rl") d[233] = d[234] = 6;
+  const put = (o: number, v: bigint) => { d.writeBigUInt64LE(v & ((1n << 64n) - 1n), o); d.writeBigUInt64LE(v >> 64n, o + 8); }, acct = (data: Buffer, owner: PublicKey) => ({ data, owner, lamports: 1, executable: false }), vault = (mint: PublicKey) => { const x = Buffer.alloc(165); mint.toBuffer().copy(x); x.writeBigUInt64LE(20_000_000_000n, 64); return acct(x, usdc); };
+  const all = new Map([[leg.pool, acct(d, new PublicKey(DEXES[leg.dex].program))], [va.toBase58(), vault(a)], [vb.toBase58(), vault(b)]]), r = new PoolReader({ async getMultipleAccountsInfo(k) { return k.map((x) => all.get(x.toBase58()) ?? null); } });
+  // the price is 1, so `l` atoms of each token lie at it; $20,000 lie in the vault
+  const read = async (l: bigint) => { put(at.sqrt, 1n << 64n); put(at.liq, dex === "m2" ? l << 64n : l); const e = (await r.sample([leg], new Set([legKey(leg)]))).get(legKey(leg)); return priceOf(m, r, () => !e); };
+  assert.equal(await read(0n), undefined, "nothing at the price"); assert.equal(await read(1n), undefined, "one unit"); assert.equal(await read(4_999_000_000n), undefined, "under the floor");
+  assert.deepEqual(await read(5_000_000_000n), { px: 1_000_000n, depthUsd: 10_000 }); assert.deepEqual(await read(1_000_000_000_000n), { px: 1_000_000n, depthUsd: 40_000 }, "never more than the vault holds");
+});
+test("a Meteora DLMM pool, whose bins are not read, sets no price and no limit: alone there is none, beside another pool only the other one counts, and it is not asked for", async () => {
+  const r = new Fake({ [P[0]]: 0.5, [P[1]]: 0.00202 }, { [P[0]]: 1_000_000, [P[1]]: 5_000 }), alone = market("a", -9, [["md", P[0], "USDC"]]), both = market("b", -9, [["md", P[0], "USDC"], ["rl", P[1], "USDC"]]);
+  assert.equal(priceOf(alone, r as never, () => true), undefined); assert.deepEqual(priceOf(both, r as never, () => true), { px: 2_020_000n, depthUsd: 10_000 });
+  const s = start(r, [alone, both]); await s.f.round(); assert.deepEqual(s.out.map((x) => x.px), ["2020000"]); assert.ok(!r.legs.flat().includes(P[0]));
 });

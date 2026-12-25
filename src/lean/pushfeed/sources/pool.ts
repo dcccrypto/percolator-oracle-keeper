@@ -57,13 +57,16 @@ export function decodeTokenAccount(data: Buffer): { mint: string; amount: bigint
 
 /** What every supported pool comes down to. A = the pool's first token. `raw` = price as B atoms per A atom when the pool states it; without it the price is the reserve ratio. */
 export interface PoolView {
-  mintA: string; mintB: string; vaultA: string; vaultB: string; decA?: number; decB?: number; disabled?: boolean; raw?: number;
+  mintA: string; mintB: string; vaultA: string; vaultB: string; decA?: number; decB?: number; disabled?: boolean; raw?: number; /** nothing is for sale at this price: anybody can move it, for nothing */ dry?: boolean;
+  /** what lies at this price, [A, B] atoms: the price can not go far without somebody paying for these. Only for pools whose vaults also hold what is offered elsewhere */ depth?: [bigint, bigint];
   /** vault atoms that are not the pool's (fees owed) */ takeA: bigint; takeB: bigint; /** reserve that is priced but not in the vault (PumpSwap, signed) */ virtualB: bigint;
 }
 const none = { takeA: 0n, takeB: 0n, virtualB: 0n };
 const sqrtRaw = (q64: bigint) => (Number(q64) / 2 ** 64) ** 2;
+/** `liquidity` as if it reached over all prices (what it is worth beside the price; the vaults may hold more, far away from it) */
+const at = (liquidity: bigint, sqrtQ64: bigint) => ({ raw: sqrtRaw(sqrtQ64), dry: liquidity === 0n, depth: (sqrtQ64 > 0n ? [(liquidity << 64n) / sqrtQ64, (liquidity * sqrtQ64) >> 64n] : [0n, 0n]) as [bigint, bigint] });
 const cpmmView = (c: CpmmPool): PoolView => ({ ...none, mintA: c.mint0, mintB: c.mint1, vaultA: c.vault0, vaultB: c.vault1, decA: c.dec0, decB: c.dec1, disabled: !!(c.status & 4), takeA: c.fee0, takeB: c.fee1 });
-const whirlpoolView = (p: WhirlpoolPool): PoolView => ({ ...none, mintA: p.mintA, mintB: p.mintB, vaultA: p.vaultA, vaultB: p.vaultB, raw: sqrtRaw(p.sqrtPrice) });
+const whirlpoolView = (p: WhirlpoolPool): PoolView => ({ ...none, mintA: p.mintA, mintB: p.mintB, vaultA: p.vaultA, vaultB: p.vaultB, ...at(p.liquidity, p.sqrtPrice) });
 
 /** AMM v4 has no discriminator: owner program + exact size. Status 6 (SwapOnly) is the only one accepted: the order-book statuses keep part of the reserves outside the vaults. */
 export function decodeAmmV4(d: Buffer): PoolView {
@@ -73,7 +76,7 @@ export function decodeAmmV4(d: Buffer): PoolView {
 }
 export function decodeClmm(d: Buffer): PoolView {
   need(d, [CLMM_LEN], POOL_STATE_DISC, "a Raydium CLMM pool account");
-  return { ...none, mintA: pk(d, 73), mintB: pk(d, 105), vaultA: pk(d, 137), vaultB: pk(d, 169), decA: d[233]!, decB: d[234]!, raw: sqrtRaw(u128(d, 253)), disabled: !!(d[389]! & 16) };
+  return { ...none, mintA: pk(d, 73), mintB: pk(d, 105), vaultA: pk(d, 137), vaultB: pk(d, 169), decA: d[233]!, decB: d[234]!, ...at(u128(d, 237), u128(d, 253)), disabled: !!(d[389]! & 16) };
 }
 export function decodePumpSwap(d: Buffer): PoolView {
   need(d, PUMP_LENS, POOL_DISC, "a PumpSwap pool account");
@@ -92,7 +95,8 @@ export function decodeDlmm(d: Buffer): PoolView {
 }
 export function decodeDammV2(d: Buffer): PoolView {
   need(d, [DAMM_LEN], POOL_DISC, "a Meteora DAMM v2 pool account");
-  return { ...none, mintA: pk(d, 168), mintB: pk(d, 200), vaultA: pk(d, 232), vaultB: pk(d, 264), raw: sqrtRaw(u128(d, 456)), disabled: d[481] !== 0 };
+  if (d[484]! > 1) throw new Error("a DAMM v2 pool of a kind whose price is not known here"); // collect_fee_mode: 0 and 1 are the ones with the price in sqrt_price
+  return { ...none, mintA: pk(d, 168), mintB: pk(d, 200), vaultA: pk(d, 232), vaultB: pk(d, 264), ...at(u128(d, 360) >> 64n, u128(d, 456)) /* (its liquidity has 64 more bits after the point) */, disabled: d[481] !== 0 };
 }
 
 export const DEXES: Record<DexName, { program: string; name: string; short: string; view: (data: Buffer) => PoolView }> = {
@@ -115,6 +119,7 @@ export function poolSpot(v: PoolView, leg: PoolLeg, vaults?: [bigint, bigint]): 
   const decA = aIsBase ? leg.baseDecimals : leg.quoteDecimals, decB = aIsBase ? leg.quoteDecimals : leg.baseDecimals;
   if ((v.decA !== undefined && v.decA !== decA) || (v.decB !== undefined && v.decB !== decB)) throw new Error(`${what} decimals differ from the pinned decimals`);
   if (v.disabled) throw new Error(`${what} swaps are disabled`);
+  if (v.dry) throw new Error(`${what} has no liquidity at its price`);
   let bPerA: number;
   if (v.raw !== undefined) {
     if (!(v.raw > 0)) throw new Error(`${what} has no price`);
@@ -224,7 +229,7 @@ export class PoolReader {
         }
         const price = poolSpot(view, l, amounts);
         if (!(price > 0) || !Number.isFinite(price)) throw new Error("pool price is not positive");
-        if (amounts) this.quoteSide.set(key, Number(reserves(view, ...amounts)[view.mintA === l.quoteMint ? 0 : 1]) / 10 ** l.quoteDecimals);
+        if (amounts) { const i = view.mintA === l.quoteMint ? 0 : 1, all = reserves(view, ...amounts)[i], near = view.depth?.[i] ?? all; this.quoteSide.set(key, Number(near < all ? near : all) / 10 ** l.quoteDecimals); }
         const arr = this.samples.get(key) ?? [];
         arr.push({ tMs, price });
         while (arr.length > 2 && arr[1]!.tMs < tMs - this.keepMs) arr.shift();
