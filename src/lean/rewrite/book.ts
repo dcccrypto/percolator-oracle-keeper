@@ -13,8 +13,8 @@ import type { Acct } from "./chain.js";
 
 export interface Row { p: Pfl; slot: number; readMs: number; /** the last scan did not show it, though it had positions */ lost?: boolean; /** (launch.ts) a bank that is not older than this does not know the account: it was closed */ none?: boolean }
 const SCAN_MS = 60_000, SCAN_SOON_MS = 8_000, /** when only positions on markets of users changed: anybody can change those all day long */ SCAN_USER_MS = 20_000, FAIL_MS = 5_000;
-/** a portfolio is near trouble below this share (percent) of its maintenance margins */
-const NEAR_PCT = 130n;
+/** A portfolio is near trouble a little (percent) above the line where the first market acts: a quarter of the way from its maintenance to its initial margin (seats on markets of users, op 22). With an initial margin twice the other one that is 130 % of it */
+const NEAR_PCT = 104n;
 
 export class Book {
   readonly rows = new Map<string, Row>();
@@ -52,6 +52,6 @@ export class Book {
   static near(p: Pfl, markets: ReadonlyMap<string, Market>): boolean {
     if (!p.legs.some(isOpen)) return false; const have = p.capital + p.totalLockedMm; let money = have < p.totalIm ? have : p.totalIm;
     for (const l of p.legs) { const m = markets.get(mkt(l)); if (!m) return true; const u = unsettledPnl(m, l); if (u < 0n) money += u; }
-    return money * 100n < p.totalMm * NEAR_PCT;
+    return money * 400n < (3n * p.totalMm + (p.totalIm > p.totalMm ? p.totalIm : p.totalMm)) * NEAR_PCT;
   }
 }
