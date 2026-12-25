@@ -53,6 +53,18 @@ export function share(list: readonly Work[], places: number, each: number): Item
   const turn = [...left.filter((x) => !x.at), ...left.filter((x) => x.at)]; while (n < places && left.some(more)) for (const x of turn) if (n < places && more(x)) take(x); return out;
 }
 
+interface Half { p: { key: string }; /** contracts that it can still give */ left: bigint }
+const twoKey = (long: Half, short: Half): string => `two:${long.p.key}:${short.p.key}`;
+/** Which seats op 23 closes against each other, the largest first (both lists come sorted), at most PAIRS, until `need` contracts are found. `held` = keys of pairs that were refused and are not due yet: one of the two can not be closed like
+ *  this, nobody says which. So each of them is tried with the next one of the other side, but only once in a round, and the other places go to those who were never refused */
+export function pairsOf<T extends Half>(longs: readonly T[], shorts: readonly T[], need: bigint, held: ReadonlySet<string>): [T, T][] {
+  const out: [T, T][] = [], weak = new Set([...held].flatMap((x) => x.split(":").slice(1))), had = new Set<string>();
+  for (const a of longs) for (const b of shorts) {
+    if (need <= 0n || out.length >= PAIRS || !a.left) break; const two = [a.p.key, b.p.key]; if (!b.left || held.has(twoKey(a, b)) || two.some((x) => weak.has(x) && had.has(x))) continue;
+    const q = [a.left, b.left, need].reduce((u, v) => (u < v ? u : v)); need -= q; a.left -= q; b.left -= q; for (const x of two) had.add(x); out.push([a, b]);
+  } return out;
+}
+
 export class Winners {
   readonly stats = { asked: 0, filled: 0, pairs: 0 }; /** pools over the line now, for health */ readonly over = new Map<string, string>();
   private readonly books = new Map<string, Book & { readMs: number }>();
@@ -96,12 +108,9 @@ export class Winners {
       }
       const value = worth({ m, size }); asks.push({ size: value, items: ask }); fills.push({ size: value, items: fill });
       // the largest long seat with the largest short one, as many pairs as it takes. The program sees how much there is to close when it lands, and never closes more
-      const side = (s: bigint) => seats.filter((y) => y.size * s > 0n).map((y) => ({ ...y, left: y.size * s })), longs = side(1n), shorts = side(-1n), pair: Item[] = []; let need = young ? two : 0n;
-      // a pair that was refused: each of the two is tried with the next one of the other side, but once in a round, for one of them can not be closed like this
-      const held = new Set(need > 0n ? this.o.batch.held("two:", slot) : []), weak = new Set([...held].flatMap((x) => x.split(":").slice(1))), had = new Set<string>(); let n = 0;
-      for (const a of longs) for (const b of shorts) {
-        if (need <= 0n || n >= PAIRS || !a.left) break; const key = `two:${a.p.key}:${b.p.key}`, two = [a.p.key, b.p.key]; if (!b.left || held.has(key) || two.some((x) => weak.has(x) && had.has(x))) continue;
-        const q = [a.left, b.left, need].reduce((u, v) => (u < v ? u : v)), sent = this.o.batch.sentAt(key), ready = this.o.batch.ready(key, slot); n++; need -= q; a.left -= q; b.left -= q; for (const x of two) had.add(x);
+      const side = (s: bigint) => seats.filter((y) => y.size * s > 0n).map((y) => ({ ...y, left: y.size * s })), longs = side(1n), shorts = side(-1n), pair: Item[] = [], need = young ? two : 0n;
+      for (const [a, b] of pairsOf(longs, shorts, need, new Set(need > 0n ? this.o.batch.held("two:", slot) : []))) {
+        const key = twoKey(a, b), sent = this.o.batch.sentAt(key), ready = this.o.batch.ready(key, slot);
         if (sent !== null && a.slot > sent + 1 && b.slot > sent + 1) { this.o.batch.landed(key); this.stats.pairs++; } /* (read since then: these are their sizes now) */ if (!ready && !this.o.batch.ready(key, slot)) continue;
         pair.push({ own: true, quick: true, maxPauseMs: 60_000, key, group: `two:${x.market}`, text: `${x.name} ${a.p.key.slice(0, 6)}… against ${b.p.key.slice(0, 6)}…: a side is worth more than half of the pool`, ixs: [closeTwo(program, x, this.o, a, b)] });
       }

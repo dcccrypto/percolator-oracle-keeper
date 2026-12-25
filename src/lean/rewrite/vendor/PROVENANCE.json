@@ -12,9 +12,9 @@
    "commit": "47d68c7df2ce5aa1bee4b2342c86c02baa0e7b2d (percolator-lean rw/pool-orders-clients)"
   },
   "companions/risk.ts": {
-   "tree": "percolator-lean rw/closed-dex-rc",
+   "tree": "percolator-lean rw/pool-orders",
    "path": "companions/client",
-   "commit": "587958f69"
+   "commit": "f373c4e3bc6e032ab3997cd608ff2c66e0492101"
   }
  },
  "sha256": {

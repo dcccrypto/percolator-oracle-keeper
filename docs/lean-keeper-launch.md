@@ -52,7 +52,7 @@ Pause: 1 s while somebody has to be closed or a mark is on its way, 3 s with pos
 | a loss buffer falls by more than 2 % within an hour | nothing is done: health code 2 and an ALARM in the log |
 | somebody who is not the pool has a position of $10 or more and less than a twentieth of its maintenance margin locked, for a minute | nothing is done: health code 1 and an ALARM in the log with his portfolio |
 | a pool has no money left to take a seat over on its own side | a long is closed against a short (op 23), without a fee (`U_ALLY_true`: $0). If nobody is on the other side he is closed once he is broke (`U_ALLY_false`: a short of $500, the price rises by 25 %, the buffer pays $20.75) |
-| the last position of one side was closed broke by the Core, so the pool or a seat on the other side keeps units that are worth no contract, and the Core refuses every order in that market | these units are cleared in the next round (Op 13), also when the budget is used up, and the record follows (op 6): orders work again after 3 slots, the record after 31 s (`U_DEAD_*`). After 30 s without that: health code 2 and an ALARM in the log |
+| the last position of one side was closed broke by the Core, so the pool or a seat on the other side keeps units that are worth no contract. While a seat has them the Core refuses every order in that market; those of the pool are also cleared by the next order | these units are cleared in the next round (Op 13), also when the budget is used up, and the record follows (op 6): orders work again after 3 slots, the record after 31 s (`U_DEAD_*`). After 30 s without that: health code 2 and an ALARM in the log |
 | the price of a market is too old | nobody there can be closed: health says so |
 | the buffer does not cover a debt | the program ends that market: ALARM in the log |
 
@@ -104,5 +104,5 @@ More than that at once is served by size. 20 full markets of $10 seats (20,000 s
 Closes that a trader asked for on chain (op 15, then 16) are filled by the pool's seat keeper, another process, or by the trader's browser.
 Winners are only closed on markets whose price our pushers make, not on a market of a user with a Pyth price.
 
-The program files of the tests are the certified Core of percolator-lean `rw/closed-dex` 648a730b2 (sha256 baf7946f) and the RiskController of `rw/closed-dex-rc` with the new `isUnder` (5120a4b8, not certified yet); the others are the certified ones of 242dbdd5f; their hashes are in `src/lean/rewrite/e2e/programs/SHA256SUMS`.
+The program files of the tests are the certified Core of percolator-lean `rw/closed-dex` 648a730b2 (sha256 baf7946f) and the RiskController of `rw/pool-orders` f373c4e3b (sha256 a1792afb); the others are the certified ones of 242dbdd5f; their hashes are in `src/lean/rewrite/e2e/programs/SHA256SUMS`.
 A trader who is broke in one market and has an unpaid gain in another is closed like anybody else: seats have one market. `LEAN_KEEPER=full` books the losses that pay such a gain first.
