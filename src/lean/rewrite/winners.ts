@@ -97,8 +97,11 @@ export class Winners {
       const value = worth({ m, size }); asks.push({ size: value, items: ask }); fills.push({ size: value, items: fill });
       // the largest long seat with the largest short one, as many pairs as it takes. The program sees how much there is to close when it lands, and never closes more
       const side = (s: bigint) => seats.filter((y) => y.size * s > 0n).map((y) => ({ ...y, left: y.size * s })), longs = side(1n), shorts = side(-1n), pair: Item[] = []; let need = young ? two : 0n;
-      for (let i = 0, j = 0, n = 0; need > 0n && longs[i] && shorts[j] && n < PAIRS; ) {
-        const a = longs[i], b = shorts[j], q = [a.left, b.left, need].reduce((u, v) => (u < v ? u : v)), key = `two:${a.p.key}:${b.p.key}`, sent = this.o.batch.sentAt(key), ready = this.o.batch.ready(key, slot); if (!ready && this.o.batch.refusals(key)) { i++; j++; continue; } /* (one of them can not be closed like this: the next two do it) */ n++; need -= q; a.left -= q; b.left -= q; if (!a.left) i++; if (!b.left) j++;
+      // a pair that was refused: each of the two is tried with the next one of the other side, but once in a round, for one of them can not be closed like this
+      const held = new Set(need > 0n ? this.o.batch.held("two:", slot) : []), weak = new Set([...held].flatMap((x) => x.split(":").slice(1))), had = new Set<string>(); let n = 0;
+      for (const a of longs) for (const b of shorts) {
+        if (need <= 0n || n >= PAIRS || !a.left) break; const key = `two:${a.p.key}:${b.p.key}`, two = [a.p.key, b.p.key]; if (!b.left || held.has(key) || two.some((x) => weak.has(x) && had.has(x))) continue;
+        const q = [a.left, b.left, need].reduce((u, v) => (u < v ? u : v)), sent = this.o.batch.sentAt(key), ready = this.o.batch.ready(key, slot); n++; need -= q; a.left -= q; b.left -= q; for (const x of two) had.add(x);
         if (sent !== null && a.slot > sent + 1 && b.slot > sent + 1) { this.o.batch.landed(key); this.stats.pairs++; } /* (read since then: these are their sizes now) */ if (!ready && !this.o.batch.ready(key, slot)) continue;
         pair.push({ own: true, quick: true, maxPauseMs: 60_000, key, group: `two:${x.market}`, text: `${x.name} ${a.p.key.slice(0, 6)}… against ${b.p.key.slice(0, 6)}…: a side is worth more than half of the pool`, ixs: [closeTwo(program, x, this.o, a, b)] });
       }

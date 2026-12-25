@@ -36,6 +36,8 @@ export class Batcher {
   sentAt(key: string): number | null { return this.marks.get(key)?.sentSlot ?? null; }
   /** how often the program refused this one since it last worked */
   refusals(key: string): number { return this.marks.get(key)?.fails ?? 0; }
+  /** those with this beginning that were refused the last time and are not due yet */
+  held(start: string, slot: number): string[] { return [...this.marks].filter(([k, m]) => m.fails > 0 && k.startsWith(start) && !this.ready(k, slot)).map(([k]) => k); }
   /** a read shows its effect */
   landed(key: string): void { this.marks.delete(key); }
   /** those that fail again and again */
