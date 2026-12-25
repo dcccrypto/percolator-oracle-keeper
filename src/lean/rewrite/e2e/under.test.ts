@@ -81,6 +81,47 @@ test("U_PLAN 5,000 seats below their margin: what is sent in this round is chose
   const t = performance.now(), l = sys.trouble(BigInt(w.slot + 1), k.book.on(new Set(k.served.keys()))), u = sys.under(l, w.slot, 40), ms = performance.now() - t; c.diagnostic(`${l.length} found, ${u.length} transactions, ${Math.round(ms)} ms`); assert.ok(l.length >= 5_000); assert.equal(u.length, 40); assert.ok(u.every((x: any) => x.list.length === 7)); assert.ok(ms < 500, `${ms} ms`);
 });
 
+const has22 = (raw: Buffer, w: SeatWorld) => Transaction.from(raw).instructions.some((x) => x.programId.equals(w.ids.risk_controller) && x.data[0] === 22);
+test("U_ADL a small short went broke, so the longs have more units than contracts: the last long is closed against the pool all the same", T, async (c) => {
+  const s = await stage(1, []), { w, k, pools: [p] } = s, him = s.sit(p, 5_000n, 4_600n), short = s.sit(p, 100n, 2_050n, false), under = (k as any).under; await w.run(k, 40_000); (k as any).under = () => []; fall(s, 125n); await w.run(k, 400_000, () => !open(w, short)); assert.ok(!open(w, short)); (k as any).under = under; await w.run(k, 60_000);
+  const m = w.M(p.l.market), had = m.buffer; c.diagnostic(`units ${m.rawBasisLong}, contracts ${m.oiLong}`); assert.ok(m.rawBasisLong > m.oiLong); fall(s, 40n); await w.run(k, 600_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.equal(broke(w), 1); assert.ok(w.M(p.l.market).buffer >= had); assert.equal(w.conserved(), 0n);
+});
+
+test("U_LOST the first five transactions with him are lost on the way: he is sent again soon each time, not left alone for longer", T, async () => {
+  const s = await stage(1, [5_000n]), { w, k, all: [him] } = s, send = w.accept.bind(w), at: number[] = []; w.accept = (raw: Buffer) => { if (has22(raw, w)) { at.push(w.slot); if (at.length <= 5) return `lost${at.length}`; } return send(raw); };
+  fall(s, 70n); await w.run(k, 400_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.equal(at.length, 6); assert.ok(at.every((x, i) => !i || x - at[i - 1] <= 20), at.join(" ")); assert.equal(paid(s), 0); assert.equal(broke(w), 0);
+});
+
+test("U_ALONE a seat that the program leaves alone each time is asked less and less often", T, async () => {
+  const s = await stage(1, [1_000n]), { w, k, all: [him] } = s, at: number[] = [], send = w.accept.bind(w); let on = true; w.accept = (raw: Buffer) => { if (!on || !has22(raw, w)) return send(raw); at.push(w.slot); return `ok${at.length}`; };
+  w.fault = (m, a) => (on && m === "getSignatureStatuses" ? { context: { slot: w.slot }, value: a[0].map(() => ({ slot: w.slot, confirmations: 1, err: null, confirmationStatus: "confirmed" })) } : undefined);
+  fall(s, 87n); await w.run(k, 250_000); const gaps = at.slice(1).map((x, i) => x - at[i]); assert.ok(gaps.length >= 4 && gaps.length <= 14, gaps.join(" ")); assert.ok(gaps.at(-1)! >= 80, gaps.join(" ")); on = false; await w.run(k, 100_000, () => !open(w, him)); assert.ok(!open(w, him)); fine(s);
+});
+
+test("U_SLOW the node takes 1.3 s for every closing: a round ends all the same, so that prices are looked at again", T, async (c) => {
+  const s = await stage(1, Array(100).fill(100n), { perMin: 60 }), { w, k, all } = s; let longest = 0; const round = k.round.bind(k); k.round = async () => { const t = w.ms, x = await round(); longest = Math.max(longest, w.ms - t); return x; };
+  w.fault = (m, a) => { if (m === "sendTransaction" && has22(a[0], w)) w.ms += 1_300; return undefined; }; fall(s, 70n); await w.run(k, 600_000, () => !all.some((x) => open(w, x))); c.diagnostic(`the longest round took ${longest} ms`); assert.ok(!all.some((x) => open(w, x))); assert.ok(longest <= 8_000, `${longest} ms`); assert.equal(broke(w), 0);
+});
+
+test("U_TINY 96 markets of a stranger with $2 positions, whose prices jump all the time, do not use up a budget of 60 requests a minute", T, async (c) => {
+  const s = await stage(1, Array(100).fill(100n), { perMin: 60 }), { w, k, all } = s, feeds = Array.from({ length: 12 }, (_, i) => { const f = w.feed(`E${i}`, U); f.idx = w.feeds.filter((x) => !("push" in x)).length - 1; return f; }), m = feeds.flatMap((f) => Array.from({ length: 8 }, () => w.launch(f)));
+  await w.run(k, 400_000, () => m.every((x) => w.M(x.market).markPrice > 0n)); for (let i = 0; i < 96; i += 8) { const a = w.trader(1_000n * U), b = w.trader(1_000n * U); for (const x of m.slice(i, i + 8)) w.trade(x.market, a, b, 2n * U); }
+  let up = false; const jump = () => { up = !up; for (const f of feeds) { w.post(f, up ? (U * 104n) / 100n : U); void w.tell(f.key); } w.later.push({ ms: w.ms + 3_000, f: jump }); }; jump(); await w.run(k, 60_000); const no = gate(w, 60); fall(s, 70n); await w.run(k, 600_000, () => !all.some((x) => open(w, x)));
+  c.diagnostic(`the buffer paid $${paid(s)}, ${broke(w)} closed broke, ${no()} requests refused`); assert.ok(!all.some((x) => open(w, x))); assert.equal(paid(s), 0); assert.equal(broke(w), 0);
+});
+
+test("U_HEDGE a trader who is short holds the other side of half of the longs, so the pool can not take all of them: the rest is closed by Op 12 once they are broke, which costs the buffer something", T, async (c) => {
+  const s = await stage(1, Array(10).fill(1_000n)), { w, k, all, pools: [p] } = s; s.sit(p, 5_000n, 9_000n, false); await w.run(k, 40_000); fall(s, 70n); await w.run(k, 600_000, () => !all.some((x) => open(w, x)));
+  c.diagnostic(`${under(w).length} op 22, ${broke(w)} closed broke, the buffer paid $${paid(s)}`); assert.ok(!all.some((x) => open(w, x))); assert.ok(broke(w) > 0 && broke(w) <= 6); assert.ok(paid(s) <= 150, `$${paid(s)}`); assert.equal(w.M(p.l.market).statusName, "Active"); assert.equal(w.conserved(), 0n);
+});
+
+test("U_MANY 5,000 broke seats, the 200 largest refused before: only what one round can send is built, and the refused ones do not take the places", T, async (c) => {
+  const s = await stage(1, [200n]), { w, k, all: [one], pools: [p] } = s, sys = k as any, row = k.book.rows.get(one.pfl.toBase58())!, mk = p.l.market.toBase58(), leg = row.p.legs[0]; k.markets.set(mk, { ...k.markets.get(mk)!, buffer: 1n << 50n }); const bad = new Set<string>();
+  for (let i = 0; i < 5_000; i++) { const key = Keypair.generate().publicKey.toBase58(); if (i < 200) bad.add(key); k.book.rows.set(key, { ...row, readMs: w.ms + 1e6, p: { ...row.p, key, capital: 0n, totalLockedMm: 0n, legs: [{ ...leg, lockedMm: 0n, entryK: leg.entryK + leg.entryK / 10n + 10n ** (i < 200 ? 16n : 15n) }] } }); }
+  let built = 0, refused = 0; const closing = sys.closing.bind(sys), had = k.closer.refusals.bind(k.closer), sent: string[] = []; (k.closer as any).refusals = (x: string) => (bad.has(x) ? 1 : had(x)); sys.closing = (x: any, at: bigint) => { built++; if (bad.has(x.p.key)) refused++; return closing(x, at); }; (k.closer as any).send = async (l: any[]) => { sent.push(...l.map((x) => x.key)); };
+  const t = performance.now(); await sys.close(w.slot, 0, 50); const ms = performance.now() - t; c.diagnostic(`${built} built, ${refused} of them refused before, ${sent.length} sent, ${Math.round(ms)} ms`); assert.ok(built <= 40 * 24 + 40, `${built}`); assert.ok(refused <= 40); assert.ok(sent.filter((x) => !bad.has(x)).length >= 19 * 24); assert.ok(ms < 1_500, `${ms} ms`);
+});
+
 // markets, dollars each, requests a minute, dollars that the buffers may pay in all
 for (const [m, usd, perMin, most] of [[1, 1_000n, 60, 0], [3, 1_000n, 60, 0], [3, 200n, 60, 60], [1, 100n, 60, 30], [1, 100n, 600, 0], [3, 200n, 600, 0], [10, 200n, 600, 0]] as const) test(`U_CAPS_${m}_${usd}_${perMin} ${m} market(s) with $10,000 of longs each, $${usd} each, fall by 30 % together, and the node refuses everything above ${perMin} requests a minute`, T, async (c) => {
   const s = await stage(m, Array(Number(10_000n / usd)).fill(usd), { perMin }), { w, k, all } = s, no = gate(w, perMin), t0 = w.ms, c0 = w.calls.length; fall(s, 70n); await w.run(k, 900_000, () => !all.some((x) => open(w, x)));

@@ -36,6 +36,7 @@ export class Book {
   /** is the scan that is due now only made because of what happened on markets of users? Then it is not paid from the requests of ours */
   get forUsers(): boolean { return this.changedUser && !this.changed && !this.soon && this.o.now() - this.lastMs < SCAN_MS; }
   scanDue(): boolean { const t = this.o.now(); return t - this.failMs >= FAIL_MS && (t - this.lastMs >= SCAN_MS || ((this.changed || this.soon) && t - this.ownMs >= SCAN_SOON_MS) || (this.changedUser && t - this.lastMs >= SCAN_USER_MS)); }
+  /** ms since the last scan */ get ageMs(): number { return this.o.now() - this.lastMs; }
   /** a position was opened that nobody watches yet: this scan is made whatever the request budget says (a trader we do not know is a trader nobody protects) */
   get overdue(): boolean { const t = this.o.now(); return t - this.lastMs >= 120_000 || ((this.changed || this.soon) && t - this.ownMs >= 15_000); }
   scanStart(): void { if (!this.forUsers) this.ownMs = this.o.now(); this.changed = this.changedUser = false; this.soon = false; this.lastMs = this.o.now(); }

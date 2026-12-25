@@ -29,12 +29,13 @@ export class Controllers {
   private soonMs: number | null = null; private scanMs = -Infinity; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey }[] = [];
   constructor(private readonly o: { pins: Pins; batch: Batcher; budgets: MarketBudgets; now: () => number; log: (l: string) => void }) {}
 
-  /** cfgs that the next read should contain. `users` = false: only those of our own markets */
+  /** cfgs that the next read should contain, in the order of `served` where nobody has waited longer. `users` = false: only those of our own markets */
   wants(served: ReadonlyMap<string, Served>, users = true): PublicKey[] {
     const P = this.o.pins.riskController, t = this.o.now(); if (!P) return [];
     for (const k of this.rcs.keys()) if (!served.has(k)) this.rcs.delete(k);
     for (const [k, s] of served) { if (!s.creator) continue; const c = s.creator.toBase58(); if (this.rcs.get(k)?.creator !== c) this.rcs.set(k, { own: s.official, cfg: deriveRiskCfg(P, s.market, s.creator)[0], market: s.market, creator: c, sinceMs: t, lookMs: -Infinity, crankMs: -Infinity, lp: null, version: 0, why: "" }); }
-    return [...this.rcs.values()].filter((x) => (users || x.own) && t - x.lookMs >= (x.lp ? 5 * LOOK_MS : t - x.sinceMs < NEW_MS ? LOOK_NEW_MS : LOOK_MS)).sort((a, b) => Number(b.own) - Number(a.own) || a.lookMs - b.lookMs).slice(0, LOOKS).map((x) => x.cfg);
+    const place = new Map([...served.keys()].map((k, i) => [k, i])), at = (x: Rc) => place.get(x.market.toBase58()) ?? Infinity;
+    return [...this.rcs.values()].filter((x) => (users || x.own) && t - x.lookMs >= (x.lp ? 5 * LOOK_MS : t - x.sinceMs < NEW_MS ? LOOK_NEW_MS : LOOK_MS)).sort((a, b) => Number(b.own) - Number(a.own) || (a.lookMs === b.lookMs ? at(a) - at(b) : a.lookMs - b.lookMs)).slice(0, LOOKS).map((x) => x.cfg);
   }
   use(read: ReadonlyMap<string, Acct | null>, markets: ReadonlyMap<string, Market>): void {
     const P = this.o.pins; if (!P.riskController) return;

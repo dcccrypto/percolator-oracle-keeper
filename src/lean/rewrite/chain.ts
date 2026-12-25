@@ -36,7 +36,7 @@ export const within = <T>(ms: number, p: Promise<T>): Promise<T> => { let h: Ret
 export function refusal(e: unknown): Extract<Fired, { ok: false }> {
   const o = e as { logs?: unknown; message?: unknown } | null, logs = Array.isArray(o?.logs) ? o.logs.map(String) : [], text = typeof e === "string" ? e : [errText(e), ...logs].join("\n");
   const hex = /custom program error: 0x([0-9a-f]+)/i.exec(text), dec = /"Custom":\s*(\d+)/.exec(text), code = hex ? parseInt(hex[1], 16) : dec ? Number(dec[1]) : null;
-  const at = /(?:Error processing Instruction |"InstructionError":\s*\[\s*)(\d+)/i.exec(text), known = code !== null || at !== null || /insufficient (funds|lamports)|InsufficientFundsFor|no record of a prior credit/i.test(text);
+  const at = /(?:Error processing Instruction |"InstructionError":\s*\[\s*)(\d+)/i.exec(text), known = code !== null || at !== null || /insufficient lamports|InsufficientFundsForRent/i.test(text); // (that our key can not pay is nobody's fault in there)
   return { ok: false, refused: known, index: at ? Number(at[1]) - 1 : -1, code, why: errText(e).replace(/\s+/g, " ").slice(0, 200), logs };
 }
 /** more than any account that this keeper parses (a portfolio has 904): a longer one is cut here, and its length is none of those that are accepted */
@@ -119,12 +119,12 @@ export class Chain {
   /** `must`: when the node gives no verdict (an outage, a node behind) the same bytes are handed over once more without asking for one: the program judges them */
   async fire(ixs: readonly TransactionInstruction[], must = false, rush = false): Promise<Fired> {
     try {
-      const { tx } = await this.build(ixs, rush); tx.sign(this.o.payer); const raw = tx.serialize(), sig = bs58.encode(tx.signature!);
+      for (let again = false; ; again = true) { const { tx } = await this.build(ixs, rush); tx.sign(this.o.payer); const raw = tx.serialize(), sig = bs58.encode(tx.signature!);
       try { await this.call("sendTransaction", (c) => c.sendRawTransaction(raw, { preflightCommitment: "confirmed" }), rush ? RUSH_MS : undefined); return { ok: true, sig }; } catch (e) {
-        const r = refusal(e); if (/blockhash not found|BlockhashNotFound/i.test(r.why)) this.dropBlockhash();
+        const r = refusal(e); if (/blockhash not found|BlockhashNotFound/i.test(r.why)) { this.dropBlockhash(); if (again) return r; continue; } // (sent as it is it could never land)
         if (r.refused || !must || crowded(r.why)) return r;
         await this.call("sendTransaction", (c) => c.sendRawTransaction(raw, { skipPreflight: true }), rush ? RUSH_MS : undefined); return { ok: true, sig };
-      }
+      } }
     } catch (e) { return refusal(e); }
   }
 }

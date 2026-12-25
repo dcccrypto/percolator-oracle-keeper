@@ -14,7 +14,7 @@ export interface Obs {
   /** USD price as read; undefined when the fetch failed */
   price?: number; /** unix seconds of the data (see each source for what it means) */ time?: number; err?: string;
 }
-export type ObsState = "fresh" | "stale" | "future" | "error" | "bad_price";
+export type ObsState = "fresh" | "stale" | "behind" | "future" | "error" | "bad_price";
 export interface ObsEval extends Obs { state: ObsState; units?: bigint }
 
 export type SkipReason = "min_sources" | "spread" | "conf_cap" | "too_old" | "pubtime_regress" | "allowlist" | "feed_mismatch" | "paused" | "key_inactive" | "not_due" | "no_data" | "old_read" | "no_base";
@@ -61,9 +61,11 @@ export interface ValueOpts {
 export function computeValue(policy: Policy, obs: Obs[], nowSec: number, o: ValueOpts = {}): ValueResult {
   // a source too old for the program's maxAgeSecs (minus the landing margin) is dropped like any stale source, instead of making the whole market too old
   const cap = o.maxAgeSecs !== undefined ? Math.max(1, Number(o.maxAgeSecs) - LANDING_MARGIN_SEC) : Infinity;
-  const all = obs.map((x) => evalObs(policy, x, nowSec, cap));
+  // so is one from before our last post: the program would skip a value with its time, and the others may be enough without it
+  const all = obs.map((x) => evalObs(policy, x, nowSec, cap)).map((x) => (x.state === "fresh" && o.storedPubTime !== undefined && BigInt(Math.floor(x.time!)) < o.storedPubTime ? { ...x, state: "behind" as const } : x));
   const used = all.filter((x) => x.state === "fresh");
   const states = all.map((x) => `${x.kind}=${x.state}`).join(",");
+  if (used.length < policy.minSources && used.length + all.filter((x) => x.state === "behind").length >= policy.minSources) return { ok: false, reason: "pubtime_regress", detail: `only ${used.length} sources are not older than the stored ${o.storedPubTime} (${states})`, all };
   if (used.length < policy.minSources) return { ok: false, reason: "min_sources", detail: `${used.length} fresh < minSources ${policy.minSources} (${states})`, all };
   const prices = used.map((x) => x.units!);
   const price = medianUnits(prices);

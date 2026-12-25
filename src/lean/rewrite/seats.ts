@@ -24,8 +24,9 @@ export class Seats {
   wants(list: readonly Who[], most: number): PublicKey[] {
     this.asked = new Map(); if (!this.program) return []; const t = this.now(); for (const p of list) { if (this.asked.size >= most) break; const x = this.known(p); if (x === undefined || (typeof x === "number" && t - x >= AGAIN_MS)) this.asked.set(p.key, p.owner); } return [...this.asked.values()];
   }
-  use(read: ReadonlyMap<string, Acct | null>): void {
-    for (const [k, owner] of this.asked) { const a = read.get(owner.toBase58()); if (a === undefined) continue; let s: SeatOf | number = this.now(); if (a) try { const x = seatFields(this.program!, a); if (x.portfolio.toBase58() === k) s = { seat: owner, cfg: x.rcfg.toBase58() }; } catch { /* a wallet */ } this.of.set(k, { owner: owner.toBase58(), is: s }); }
+  /** `sure` = the answer that shows no such account is not older than what we know of the portfolio */
+  use(read: ReadonlyMap<string, Acct | null>, sure: (portfolio: string, owner: string) => boolean = () => true): void {
+    for (const [k, owner] of this.asked) { const a = read.get(owner.toBase58()); if (a === undefined || (a === null && !sure(k, owner.toBase58()))) continue; let s: SeatOf | number = this.now(); if (a) try { const x = seatFields(this.program!, a); if (x.portfolio.toBase58() === k) s = { seat: owner, cfg: x.rcfg.toBase58() }; } catch { /* a wallet */ } this.of.set(k, { owner: owner.toBase58(), is: s }); }
   }
   keep(rows: ReadonlyMap<string, unknown>): void { for (const k of this.of.keys()) if (!rows.has(k)) this.of.delete(k); }
 }
