@@ -432,10 +432,10 @@
  {
   "name": "T02_pool_never_takes_over",
   "file": "launch.ts",
-  "old": "(has + n > p.most || p.wait)) continue;",
-  "new": "true) continue;",
+  "old": "if (after > 0n && (after > p.most || (p.wait && after > has))) continue;",
+  "new": "if (after > 0n) continue;",
   "cases": "under:U_HEDGE,U_SHORT",
-  "line": 390
+  "line": 313
  },
  {
   "name": "T03_gains_do_not_count",
@@ -448,10 +448,10 @@
  {
   "name": "T04_pool_takes_all",
   "file": "launch.ts",
-  "old": "&& (has + n > p.most || p.wait)) continue;",
-  "new": ") {}",
+  "old": "if (after > 0n && (after > p.most || (p.wait && after > has))) continue;",
+  "new": "",
   "cases": "under:U_POOR",
-  "line": 390
+  "line": 313
  },
  {
   "name": "T05_worse_price_is_not_asked_again",
@@ -496,10 +496,10 @@
  {
   "name": "T11_mark_not_made_again",
   "file": "winners.ts",
-  "old": "on?.since != null && now <= on.since + PUSH_LIFE;",
-  "new": "on?.since != null;",
+  "old": "on?.since != null && on.own === undefined && now <= on.since + PUSH_LIFE,",
+  "new": "on?.since != null && on.own === undefined,",
   "cases": "stops:S_SILENT",
-  "line": 168
+  "line": 136
  },
  {
   "name": "T12_one_pool_takes_all",
