@@ -29,7 +29,7 @@ export class Batcher {
   /** may this one be sent now? Not while it waits after a failure, and not while the last one may still land */
   ready(key: string, slot: number): boolean {
     const m = this.marks.get(key); if (!m) return true; if (m.flying) return false;
-    if (m.sentSlot !== null && slot - m.sentSlot >= (m.rush || (m.quick ? QUICK_SLOTS : MISS_SLOTS))) { if (m.sig && m.market && this.o.chain.unsure.size < 1_000) this.o.chain.unsure.set(m.sig, { market: m.market, slot: m.sentSlot }); m.sentSlot = null; m.misses++; if (m.quick && !m.rush) m.alone ||= m.misses >= QUICK_MISSES; else if (!m.rush && m.misses >= MISSES) { m.alone = true; m.untilMs = Math.max(m.untilMs, this.o.now() + Math.min(m.maxPauseMs, PAUSE_MS * 2 ** Math.min(7, m.misses - MISSES))); m.why = `sent ${m.misses} times without effect`; } }
+    if (m.sentSlot !== null && m.sentSlot > slot + 40) m.sentSlot = slot; /* (that slot never was: chain.ts) */ if (m.sentSlot !== null && slot - m.sentSlot >= (m.rush || (m.quick ? QUICK_SLOTS : MISS_SLOTS))) { if (m.sig && m.market && this.o.chain.unsure.size < 1_000) this.o.chain.unsure.set(m.sig, { market: m.market, slot: m.sentSlot, ...(m.quick ? { price: true } : {}) }); m.sentSlot = null; m.misses++; if (m.quick && !m.rush) m.alone ||= m.misses >= QUICK_MISSES; else if (!m.rush && m.misses >= MISSES) { m.alone = true; m.untilMs = Math.max(m.untilMs, this.o.now() + Math.min(m.maxPauseMs, PAUSE_MS * 2 ** Math.min(7, m.misses - MISSES))); m.why = `sent ${m.misses} times without effect`; } }
     return m.sentSlot === null && m.untilMs <= this.o.now();
   }
   /** the slot the last one was sent in, while no effect is seen */
@@ -39,7 +39,7 @@ export class Batcher {
   /** those with this beginning that were refused the last time and are not due yet */
   held(start: string, slot: number): string[] { return [...this.marks].filter(([k, m]) => m.fails > 0 && k.startsWith(start) && !this.ready(k, slot)).map(([k]) => k); }
   /** a read shows its effect */
-  landed(key: string): void { this.marks.delete(key); }
+  landed(key: string): void { const m = this.marks.get(key); if (m?.quick && m.market && m.sentSlot !== null) this.o.chain.fees.fate(m.market, false, this.o.chain.slot); this.marks.delete(key); }
   /** those that fail again and again */
   failing(): { key: string; fails: number; why: string }[] { return [...this.marks].filter(([, m]) => m.fails >= 3 || m.misses >= MISSES).map(([key, m]) => ({ key, fails: Math.max(m.fails, m.misses), why: m.why })); }
 
@@ -54,7 +54,7 @@ export class Batcher {
     for (const i of items) {
       if ((i.rush && !i.packs) || this.marks.get(i.key)?.alone) { out.push([i]); continue; }
       // an urgent one that was sent without effect: somebody made one of the others fail between the simulation and the landing. Half as many travel together the next time
-      const part = i.rush ? Math.min(4, this.marks.get(i.key)?.misses ?? 0) : 0, group = part ? `${i.group}/${part}` : i.group, b = open.get(group);
+      const part = i.rush ? Math.min(4, this.marks.get(i.key)?.misses ?? 0) : 0, fee = i.market ? this.o.chain.fees.tip([i.market]) : 0, /** (a market with a higher fee does not raise it for the others) */ group = `${i.group}/${part}${fee > this.o.chain.fees.first ? `/${fee}` : ""}`, b = open.get(group);
       if (b && b.length < Math.max(1, this.o.max >> part) && txSize([...b, i].flatMap((x) => x.ixs), this.o.payer) <= TX_MAX - (i.rush || i.quick ? TIP_BYTES : 0)) { b.push(i); continue; }
       const n = [i]; open.set(group, n); out.push(n);
     }
@@ -63,10 +63,11 @@ export class Batcher {
 
   /** `most` = transactions at most (one that is sent again after a refusal counts); `purse` = what they are charged to */
   async send(items: readonly Item[], slot: number, most = 12, purse?: Bucket): Promise<number> {
-    let left = most, done = 0; for (const i of items) { const m = this.mark(i.key); m.maxPauseMs = i.maxPauseMs ?? PAUSE_MAX_MS; m.rush = i.rush ?? 0; m.quick = i.quick === true; m.flying = true; }
-    try {
+    let left = most, done = 0; for (const i of items) { const m = this.mark(i.key); m.maxPauseMs = i.maxPauseMs ?? PAUSE_MAX_MS; m.rush = i.rush ?? 0; m.quick = i.quick === true; }
     if (this.marks.size > MARKS) for (const [k, m] of this.marks) if (m.sentSlot === null && m.untilMs <= this.o.now() && !m.flying) this.marks.delete(k);
     await Promise.all(this.pack(items).map(async (batch) => {
+      // each transaction for itself: one that gets no answer keeps nobody else from being sent again
+      const mine = left > 0 ? [...batch] : []; for (const i of mine) this.mark(i.key).flying = true; try {
       while (batch.length && left > 0) {
         left--; if (purse) { purse.take(); this.o.chain.theirs(1); } const rush = batch[0].rush !== undefined, fee = rush || batch.every((i) => i.quick), alone = !rush && batch.length === 1 && this.marks.get(batch[0].key)?.alone, ixs = batch.flatMap((i) => i.ixs), tip = this.o.chain.fees.tip(batch.map((i) => i.market)); let r: Fired;
         if (alone || !this.o.live) { // one that failed before is asked first: a refusal costs nothing, and its logs say when it works without doing anything
@@ -82,8 +83,8 @@ export class Batcher {
         if (bad < 0) { if (batch.length === 1) bad = 0; else { for (const i of batch) this.mark(i.key).alone = true; this.o.log(`REFUSED ${this.o.name} (${batch.length}) without saying which: each goes alone from now on: ${r.why}`); return; } }
         this.fail(batch[bad], `${r.code ?? ""} ${r.why}`.trim().slice(0, 160)); batch.splice(bad, 1);
       }
+      } finally { for (const i of mine) { const m = this.marks.get(i.key); if (m) m.flying = false; } }
     }));
-    } finally { for (const i of items) { const m = this.marks.get(i.key); if (m) m.flying = false; } }
     return done;
   }
 }

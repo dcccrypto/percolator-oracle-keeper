@@ -23,6 +23,8 @@ const AGAIN_MS = 1_500, /** and this long after a refusal: a crowded gateway ref
  *  never less than what it answered since the first refusal (what it had in store is used up then): one refusal in five of a node that is hardly asked is no limit. Each second without one adds 1 %.
  *  After CALM_MS without a refusal there is no limit but the budget */
 const FROM_MS = 20_000, CROWD = 3, CUT_MS = 2_000, GROW = 1.01, CALM_MS = 60_000, LEAST = 0.5, /** most requests planned for one round then */ ROUND_MOST = 20;
+/** no answer is this many slots before all others, and no cluster makes slots faster than this */
+const AHEAD = 40, FAST_MS = 100, PATIENCE = 8, PATIENCE_MOST = 40;
 const crowded = (why: string) => /\b429\b|too many requests|rate limit/i.test(why);
 /** a blockhash is replaced after HASH_MS; when no new one is to be had it still serves until HASH_OLD_MS (it lives 60 to 90 s) */
 const HASH_MS = 20_000, HASH_OLD_MS = 45_000;
@@ -50,11 +52,11 @@ export class Chain {
   readonly bucket: Bucket;
   /** the same without what is spent for markets of users: what our own markets may still do does not depend on how many of the others there are */ readonly own: Bucket;
   /** the priority fee of each market */ readonly fees: Fees;
-  /** transactions that show no effect, and their market: did they land? (launch.ts asks) */ readonly unsure = new Map<string, { market: string; slot: number }>();
+  /** transactions that show no effect, and their market: did they land? (launch.ts asks) */ readonly unsure = new Map<string, { market: string; slot: number; price?: boolean }>();
   /** since the last transaction that the node took: how many it did not, since when, and what it said */ failed: { n: number; sinceMs: number; why: string } | null = null;
   /** newest bank any answer came from */
   slot = 0;
-  private bh: { blockhash: string; lastValid: number; atMs: number } | null = null; private asking: Promise<{ blockhash: string; lastValid: number; atMs: number }> | null = null; private nonce = 0;
+  private bh: { blockhash: string; lastValid: number; atMs: number } | null = null; private asking: Promise<{ blockhash: string; lastValid: number; atMs: number }> | null = null; private askedMs = 0; private nonce = 0;
   constructor(readonly o: { conn: Connection; payer: Keypair; now: () => number; perMin?: number; timeoutMs?: number; cu?: number; feeMost?: number }) { this.fees = new Fees(o.now, o.feeMost); this.bucket = new Bucket(o.perMin ?? 60, Math.max(20, o.perMin ?? 60), o.now); this.own = new Bucket(this.bucket.perMin, this.bucket.size, o.now); }
 
   private readonly had = new Map<string, number>();
@@ -85,24 +87,40 @@ export class Chain {
   }
   /** `n` requests that were or will be made are for markets of users */
   theirs(n: number): void { this.own.take(-n); }
-  see(slot: unknown): void { if (typeof slot === "number" && slot > this.slot) this.slot = slot; }
+  private slotMs = -Infinity; private odd: { slot: number; ms: number; firstMs: number; n: number } | null = null; private low: { n: number; firstMs: number } | null = null; /** how often the newest bank turned out to be one that never was */ resets = 0;
+  /** The bank of an answer. false: it can not be there yet (another cluster behind the same gateway, a broken node). With one such answer every price looked hours old and nothing was sent any more, so it is not used; when three in a row
+   *  over two seconds say so it is believed (our clock stood still). And when all answers of ten seconds are far below the newest one, that one was wrong */
+  see(slot: unknown): boolean {
+    if (typeof slot !== "number" || !Number.isFinite(slot)) return true; const t = this.o.now(), far = (from: number, ms: number) => slot > from + AHEAD + Math.max(0, t - ms) / FAST_MS;
+    if (slot <= this.slot) { this.odd = null; if (this.slot - slot <= AHEAD) { this.low = null; return true; } const l = (this.low ??= { n: 0, firstMs: t }); if (++l.n >= 5 && t - l.firstMs >= 10_000) { this.slot = slot; this.slotMs = t; this.low = null; this.resets++; } return true; }
+    if (this.slot > 0 && far(this.slot, this.slotMs)) { const o = this.odd; if (o && slot >= o.slot - AHEAD && !far(o.slot, o.ms)) { o.n++; o.slot = Math.max(o.slot, slot); o.ms = t; } else this.odd = { slot, ms: t, firstMs: t, n: 1 }; if (this.odd!.n < 3 || t - this.odd!.firstMs < 2_000) return false; }
+    this.odd = this.low = null; this.slot = slot; this.slotMs = t; return true;
+  }
 
   /** at most 100 accounts in one request; one that does not exist is null. Of each only the first `MOST_BYTES`: anybody can name an account of 10 MB in a launch of his own, and the answer would never come */
   async part(keys: readonly PublicKey[]): Promise<{ slot: number; accts: Map<string, Acct | null> }> {
-    const r = await this.call("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([...keys], { commitment: "confirmed", dataSlice: { offset: 0, length: MOST_BYTES } })), slot = r.context.slot; this.see(slot);
+    const r = await this.call("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([...keys], { commitment: "confirmed", dataSlice: { offset: 0, length: MOST_BYTES } })), slot = r.context.slot; if (!Array.isArray(r.value) || r.value.length !== keys.length) throw new Error(`an answer about ${r.value?.length ?? 0} of ${keys.length} accounts`); /* (the others are not gone) */ if (!this.see(slot)) throw new Error(`an answer for slot ${slot}, the newest is ${this.slot}`);
     return { slot, accts: new Map(keys.map((k, i) => { const a = r.value[i]; return [k.toBase58(), a ? { data: Buffer.from(a.data), owner: a.owner, lamports: a.lamports, slot } : null]; })) };
   }
   /** the same, asked a second time when the first copy fails or is late: the first good answer counts */
   async twice(keys: readonly PublicKey[]): Promise<{ slot: number; accts: Map<string, Acct | null> }> {
-    const first = this.part(keys); let h!: ReturnType<typeof setTimeout>; const late = new Promise<void>((r) => { h = setTimeout(r, AGAIN_MS); }), ok = await Promise.race([first.then(() => true, () => new Promise<boolean>((r) => setTimeout(() => r(false), REFUSED_MS))), late.then(() => false)]); clearTimeout(h);
-    return ok ? first : Promise.any([first, this.part(keys)]).catch((e: AggregateError) => { throw e.errors.at(-1); });
+    return this.again(() => this.part(keys));
+  }
+  /** a third copy goes out when the second is silent too, never to a node that refuses because it has too much to do. (Two silent ones were 8 s without anything) */
+  private async again<T>(ask: () => Promise<T>): Promise<T> {
+    const runs = [ask()]; let full = false; for (const ms of [AGAIN_MS, 2 * AGAIN_MS]) {
+      let failed = false, h!: ReturnType<typeof setTimeout>; const late = new Promise<false>((r) => { h = setTimeout(() => r(false), ms); }), last = runs.at(-1)!.then(() => true, (e) => new Promise<boolean>((r) => { failed = true; if (crowded(errText(e))) full = true; setTimeout(() => r(false), REFUSED_MS); }));
+      const ok = await Promise.race([...runs.slice(0, -1).map((x) => x.then(() => true, () => new Promise<boolean>(() => undefined))), last, late]); clearTimeout(h); if (ok || (runs.length > 1 && (failed || full))) break; runs.push(ask());
+    } return Promise.any(runs).catch((e: AggregateError) => { throw e.errors.at(-1); });
   }
 
   /** a blockhash lives about 60 s: one serves for 20 s. Two transactions never have the same bytes, because each asks for another compute limit */
   async blockhash(): Promise<{ blockhash: string; lastValid: number }> {
-    if (this.bh && this.o.now() - this.bh.atMs <= HASH_MS) return this.bh; const old = this.bh;
-    this.asking ??= this.call("getLatestBlockhash", (c) => c.getLatestBlockhash("confirmed")).then((r) => (this.bh = { blockhash: r.blockhash, lastValid: r.lastValidBlockHeight, atMs: this.o.now() })).finally(() => { this.asking = null; }); // many at once share one question
-    try { return await this.asking; } catch (e) { if (old && this.bh === old && this.o.now() - old.atMs <= HASH_OLD_MS) return old; throw e; }
+    if (this.bh && this.o.now() - this.bh.atMs <= HASH_MS) return this.bh; const old = this.bh, good = !!old && this.o.now() - old.atMs <= HASH_OLD_MS, one = () => this.call("getLatestBlockhash", (c) => c.getLatestBlockhash("confirmed"));
+    if (!this.asking) { this.askedMs = this.o.now(); this.asking = (good ? one() : this.again(one)).then((r) => (this.bh = { blockhash: r.blockhash, lastValid: r.lastValidBlockHeight, atMs: this.o.now() })).finally(() => { this.asking = null; }); } // many at once share one question
+    if (!good) return this.asking; // the old one still serves: the new one is waited for as long as an answer usually takes, and no longer (a question without an answer stopped all sending for 8 s)
+    const asked = this.asking, left = AGAIN_MS - (this.o.now() - this.askedMs); asked.catch(() => undefined); if (left <= 0) return old!; let h!: ReturnType<typeof setTimeout>;
+    return Promise.race([asked.catch(() => (this.bh === old ? old! : asked)), new Promise<NonNullable<typeof old>>((r) => { h = setTimeout(() => r(old!), left); })]).finally(() => clearTimeout(h));
   }
   dropBlockhash(): void { this.bh = null; }
   /** `rush`: one of our own urgent ones. (The fee stands last, so that the number of an instruction says the same with and without it) */
@@ -125,14 +143,19 @@ export class Chain {
   async fire(ixs: readonly TransactionInstruction[], must = false, rush = false, /** micro-lamports a unit */ fee = this.fees.first): Promise<Fired> {
     const r = await this.hand(ixs, must, rush, fee); if (r.ok) this.failed = null; else this.failed = { n: (this.failed?.n ?? 0) + 1, sinceMs: this.failed?.sinceMs ?? this.o.now(), why: r.why }; return r;
   }
+  /** Slots until a transaction that the node does not know counts as lost. Some nodes show what landed much later: then longer (`landed`) */ patience = PATIENCE; private patientMs = 0;
+  /** those that counted as lost: asked for once more later on */ readonly doubt = new Map<string, { market: string; slot: number }>();
   /** the chain never saw it: the next one for this market offers more, on a new blockhash */
-  lost(market: string, slot: number): void { this.fees.miss(market, slot); this.dropBlockhash(); }
+  lost(market: string, slot: number, sig?: string, sent = slot, /** a price update: they are sent all the time (fees.ts `fate`) */ price = false): void { if (price) this.fees.fate(market, true, slot); else this.fees.miss(market, slot); this.dropBlockhash(); if (sig && this.doubt.size < 200) this.doubt.set(sig, { market, slot: sent }); }
+  /** it was not lost, the node only said so too early: its market pays the first fee again, and we wait longer from now on */
+  landed(market: string, slots: number): void { this.fees.undo(market); this.patience = Math.min(PATIENCE_MOST, Math.max(this.patience, slots + 2)); this.patientMs = this.o.now(); }
+  /** (a node that is quick again is believed again) */ calm(): void { if (this.patience > PATIENCE && this.o.now() - this.patientMs > 600_000) { this.patience = PATIENCE; this.patientMs = this.o.now(); } }
   private async hand(ixs: readonly TransactionInstruction[], must: boolean, rush: boolean, fee: number): Promise<Fired> {
     try {
       for (let again = false; ; again = true) { const { tx } = await this.build(ixs, rush, fee); tx.sign(this.o.payer); const raw = tx.serialize(), sig = bs58.encode(tx.signature!);
       try { await this.call("sendTransaction", (c) => c.sendRawTransaction(raw, { preflightCommitment: "confirmed" }), rush ? RUSH_MS : undefined); return { ok: true, sig }; } catch (e) {
         const r = refusal(e); if (/blockhash not found|BlockhashNotFound/i.test(r.why)) { this.dropBlockhash(); if (again) return r; continue; } // (sent as it is it could never land)
-        if (r.refused || !must || crowded(r.why)) return r;
+        if (r.refused || !must || crowded(r.why) || /simulation failed/i.test(r.why)) return r; /* (the node did give a verdict) */
         await this.call("sendTransaction", (c) => c.sendRawTransaction(raw, { skipPreflight: true }), rush ? RUSH_MS : undefined); return { ok: true, sig };
       } }
     } catch (e) { return refusal(e); }
