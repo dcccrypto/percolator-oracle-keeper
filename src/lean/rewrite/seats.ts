@@ -22,7 +22,6 @@ export class Seats {
   /** portfolio -> its owner when he was asked, and the seat, or since when he is known to be none */ readonly of = new Map<string, { owner: string; is: SeatOf | number }>(); private asked = new Map<string, PublicKey>();
   constructor(private readonly program: PublicKey | null, private readonly now: () => number) {}
   private known(p: Who): SeatOf | number | undefined { const x = this.of.get(p.key); return x && x.owner === p.owner.toBase58() ? x.is : undefined; }
-  /** he was looked up and sits in no seat */ wallet(p: Who): boolean { return typeof this.known(p) === "number"; }
   get(p: Who): SeatOf | null { const x = this.known(p); return typeof x === "object" ? x : null; }
   /** owners to read: the first of `list` that nobody asked for yet, then those who had no seat a minute ago (so wallets with positions do not keep a new seat waiting) */
   wants(list: readonly Who[], most: number): PublicKey[] {

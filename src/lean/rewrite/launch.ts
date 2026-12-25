@@ -135,7 +135,7 @@ export class LaunchKeeper {
     const worth = new Map<string, bigint>(); for (const { p } of seats) for (const l of p.legs) if (!before.has(mkt(l))) { const v = valueOn(p, this.markets, (k) => before.has(k)); if (v >= (worth.get(mkt(l)) ?? 0n)) worth.set(mkt(l), v); }
     for (const k of this.foreignMs.keys()) if (!worth.has(k)) { this.foreignMs.delete(k); if (!before.has(k)) this.markets.delete(k); } for (const k of worth.keys()) if (!this.foreignMs.has(k)) this.foreignMs.set(k, 0); const foreign = foreignOrder(worth.keys(), worth, this.foreignMs, this.now());
     const keys = new Map<string, PublicKey>(), add = (l: readonly PublicKey[]) => { for (const k of l) keys.set(k.toBase58(), k); };
-    add([CLOCK, this.o.payer.publicKey, ...pins.launcherCfgs]); const tiny = this.tiny(), few = this.hot && this.chain.bucket.fill < SPARE; [...before.values()].forEach((s, i) => { if (!few || !tiny(s.key) || (i + this.stats.rounds) % 4 === 0) add([s.market, ...s.sources]); }); /* (while somebody has to be closed a quarter of the tiny ones in each round) */ add(this.registry.wants()); add(foreign.map(keyOf)); add(this.controllers.wants(before)); add(this.payouts.wants(before, this.markets));
+    add([CLOCK, this.o.payer.publicKey, ...pins.launcherCfgs]); for (const s of before.values()) add([s.market, ...s.sources]); add(this.registry.wants()); add(foreign.map(keyOf)); add(this.controllers.wants(before)); add(this.payouts.wants(before, this.markets));
     const list = this.wants(seats); for (const k of list.near) { const s = before.get(k); const lp = this.controllers.rcs.get(k)?.lp; if (s) add(lp ? [s.cfg, lp] : [s.cfg]); } add(list.must.map(keyOf)); add(this.seats.wants(list.owners, 100)); const pools = this.pooled(this.chain.slot), stop = this.winners.wants(pools, this.markets, this.book.rows, this.chain.slot); add(stop.must); for (const k of [...stop.may.map((x) => x.toBase58()), ...list.rest]) { if (keys.size % 100 === 0) break; add([keyOf(k)]); } // (the places that are left in the last request)
     const read = await this.read([...keys.values()]), slot = this.chain.slot, t = this.now(), pay = read.get(this.o.payer.publicKey.toBase58()), unix = clockUnix(read.get(CLOCK.toBase58()));
     if (pay !== undefined) this.lamports = pay?.lamports ?? 0; if (unix !== null && unix !== this.unix) { this.unix = unix; this.clockMs = t; }
@@ -263,12 +263,12 @@ export class LaunchKeeper {
     }
   }
 
-  /** Wallets without a seat whose position is under the floor of the Core (floors.ts): refresh and Op 13, the largest first, those that were refused last. After the closings of seats, and with an allowance of its own (a
+  /** Whose position is under the floor of the Core (floors.ts): refresh and Op 13, the largest first, those that were refused last. Wallets without a seat, and seats that op 22 could not close (their pool has no money to take them). After the closings of seats, and with an allowance of its own (a
    *  twentieth of the budget): a stranger can have as many such wallets as he likes. Whoever is broke meanwhile is closed with the others by Op 12 */
   private async floors(slot: number): Promise<void> {
     const at = BigInt(slot) + 1n, { percolator, dex } = this.o.cfg.pins, lps = new Set([...this.controllers.rcs.values()].map((x) => x.lp?.toBase58())), low = new Set<string>(), out: { i: Item; stake: bigint; again: boolean }[] = [];
     for (const { p } of this.here()) {
-      if (lps.has(p.key) || !this.seats.wallet(p) || !Book.near(p, this.markets)) continue; const after = check(p, this.markets, at).after, l = after && underFloor(after, this.markets, (k) => this.served.has(k), at); if (!l) continue;
+      if (lps.has(p.key) || slot - (this.asked.get(p.key)?.slot ?? -Infinity) < AGAIN_SLOTS || !Book.near(p, this.markets)) continue; const after = check(p, this.markets, at).after, l = after && underFloor(after, this.markets, (k) => this.served.has(k), at); if (!l) continue;
       low.add(p.key); if (!this.floor.ready(p.key, slot) || this.closer.sentAt(p.key) !== null) continue; const portfolio = keyOf(p.key);
       out.push({ stake: this.stake(p), again: this.floor.refusals(p.key) > 0, i: { key: p.key, who: p.key, group: "floor", own: true, maxPauseMs: 60_000, ixs: [refreshPortfolio(percolator, { dex, portfolio, markets: marketsOf(p).map((m) => m.market) }), clearDeadLeg(percolator, { market: l.market, portfolio })], text: `${short(p.key)} on ${this.served.get(mkt(l))!.name}` } });
     }

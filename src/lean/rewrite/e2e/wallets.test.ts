@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { missingPush, type PushFeed } from "./pushworld.js";
 import { SeatWorld } from "./seatworld.js";
-import { NEXT, U, test, type Launched, type Trader } from "./world.js";
+import { NEXT, U, core, test, type Launched, type Trader } from "./world.js";
 
 const T = { skip: missingPush, timeout: 600_000 }, usd = (x: bigint) => Number(x) / 1e6;
 const open = (w: SeatWorld, t: Trader, m?: Launched) => w.P(t).legs.some((l) => l.rawBasis > 0n && (!m || l.market.equals(m.market))), ops = (w: SeatWorld, op: string) => w.landed.filter((x) => x.ok).reduce((n, x) => n + x.ops.filter((o) => o === op).length, 0);
@@ -37,4 +37,13 @@ for (const [name, next] of [["NEXT", true], ["TODAY", false]] as const) test(`W_
   to(f, 70n); await w.run(k, 600_000, () => !seats.some(on)); const seconds = (w.ms - t0) / 1000; await w.run(k, 400_000, () => !many.some(on)); const s = k.floor.stats, asked = s.sent + s.refused + s.noVerdict, min = (w.ms - t0) / 60_000, paid = usd(had - w.M(l.market).buffer);
   const hit = (op: string) => w.landed.slice(n0).filter((x) => x.ok && x.ops.includes(op) && x.keys.some((y) => of.has(y))).length; c.diagnostic(`seats closed after ${seconds} s, all after ${(min * 60).toFixed(0)} s; ${asked} transactions for wallets, ${k.stats.floored} closed by op 13; the buffer paid $${paid}`);
   assert.ok(!seats.some(on)); assert.ok(!many.some(on)); assert.equal(hit("percolator:13"), 0, "a seat is closed against its pool"); assert.equal(hit("percolator:12"), 0); assert.ok(seconds <= 80, `${seconds}`); assert.ok(asked <= 6 * min + 4, `${asked} in ${min} minutes`); assert.ok(paid <= (next ? 5 : 10), `$${paid}`); if (next) assert.ok(k.stats.floored > 0);
+});
+
+test("W_SEAT a short in a seat, a pool without the money to take him over, and the price rises by 25 %: Op 22 can not close him, so Op 13 does it under the floor, and the buffer pays nothing", T, async (c) => {
+  const { w, k, feeds: [f], l: [l], to } = await stage({ next: true }), p = w.pool(l, 130_000n * U), sit = (size: bigint, bps: bigint, buys: boolean) => { const s = w.sit(p, (size * U * (bps + 115n)) / 10_000n), r = w.fill(s, buys, size * U); assert.ok(r.ok, `fill ${r.code}`); return s; };
+  sit(2_000n, 6_000n, true); const him = sit(500n, 2_050n, false), key = him.pfl.toBase58(); (k as any).stop = async () => {}; /* (its winners would be closed first) */ await w.run(k, 20_000);
+  const a = w.get(p.lp.pfl)!, d = Buffer.from(a.data); d.writeBigUInt64LE(150n * U, core.PflOff.capital); w.set(p.lp.pfl, d, a.owner, a.lamports); await w.run(k, 20_000); const had = w.M(l.market).buffer, n0 = w.landed.length;
+  const on = () => w.P(him as any).legs.some((x) => x.rawBasis > 0n); to(f, 125n); await w.run(k, 400_000, () => !on()); const paid = usd(had - w.M(l.market).buffer), hit = (op: string) => w.landed.slice(n0).filter((x) => x.ok && x.ops.includes(op) && x.keys.includes(key)).length;
+  c.diagnostic(`seat closed by: op 22 ${hit("risk_controller:22")}, op 13 ${hit("percolator:13")}, op 12 ${hit("percolator:12")}; the buffer paid $${paid}, he keeps $${usd(w.P(him as any).capital + w.P(him as any).totalLockedMm)}`);
+  assert.ok(!on()); assert.equal(hit("percolator:13"), 1); assert.equal(paid, 0);
 });

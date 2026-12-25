@@ -62,7 +62,7 @@ There every market counts the same. Its order of closings uses nothing of this b
 |---|---|---|---|
 | `LaunchKeeper.sent` | our own sends | whose effect is looked for in the next read | gone when a read shows it |
 | `LaunchKeeper.asked` | who is below his margin; a refusal | op 22 for him again after 10 slots, from the third time on twice as long, 80 at most, and after 10 again once the price has moved 0.1 % against him; after a refusal in threes, then by himself, and then behind those who were not refused alone | he is closed by Op 12 all the same when he is broke |
-| `LaunchKeeper.purse` | who has wallets under the floor of the Core | transactions for them: a twentieth of the budget | they never use more, and whoever is broke is closed by Op 12, which does not use it |
+| `LaunchKeeper.purse` | who has positions under the floor of the Core | transactions for them: a twentieth of the budget | they never use more, and whoever is broke is closed by Op 12, which does not use it |
 | `LaunchKeeper.falls` | a price that falls so far that a buffer would pay | the rounds keep their normal pace | without it they are as slow as the budget needs, 8 s at most |
 | `LaunchKeeper.turn` | who has positions in many markets | which markets move after those where a buffer would pay: the 8 largest and those that waited longest in turn (of the tiny ones 6 in a round, and none while the budget is short) | only a crank that was sent uses up the turn, so every one gets it |
 | `LaunchKeeper.mute` | the node | for 30 s after a failed question nobody asks what became of a transaction: it counts as lost and is sent again | |
