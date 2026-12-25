@@ -1,0 +1,124 @@
+/** Every price is as young as it says: Jupiter's last trade, a pool behind a node that hangs, a pool that was read a moment earlier, and a chain whose clock is not ours. The tests named "still" are controls: they pass on 6671d97 too, the others fail there. */
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { Keypair, PublicKey, VersionedTransaction, type AccountInfo } from "@solana/web3.js";
+import { loadPolicy, type LoadedPolicy, type Policy, type PoolLeg } from "./policy.ts";
+import { SourceHub } from "./sources/index.ts";
+import { PoolReader, WHIRLPOOL_PROGRAM } from "./sources/pool.ts";
+import { computeValue, isDue, type LastPost, type Obs, type ValueResult } from "./value.ts";
+import { PushFeedPusher, type Hub } from "./pusher.ts";
+import { PROG, SET, feedAccount, setAccount } from "./testkit.ts";
+
+const T0 = 1_800_000_000, SOL = "So11111111111111111111111111111111111111112", USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", CLOCK = "SysvarC1ock11111111111111111111111111111111";
+const WP = Buffer.from(JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "__fixtures__", "pools.json"), "utf8")).orca_sol_usdc.data, "base64");
+/** a Whirlpool of these mints at this price (both of 6 decimals) */
+const pool = (base: string, quote: string, price: number): AccountInfo<Buffer> => {
+  const d = Buffer.from(WP), q = BigInt(Math.round(Math.sqrt(price) * 2 ** 40)) << 24n;
+  d.writeBigUInt64LE(q & (2n ** 64n - 1n), 65); d.writeBigUInt64LE(q >> 64n, 73); new PublicKey(base).toBuffer().copy(d, 101); new PublicKey(quote).toBuffer().copy(d, 181);
+  return { data: d, owner: new PublicKey(WHIRLPOOL_PROGRAM), lamports: 1, executable: false };
+};
+interface World { /** price of each pool, in its quote */ pools: number[]; sol: number; /** Jupiter's last trade: its price in USD, and how many seconds before T0 (or after) it was made */ trade: { usd: number; at: number }; /** the slots stand still from this second on */ halt?: number; /** Jupiter's index stands still from this second on */ hung?: number; noBlock?: boolean }
+/** `secs` ticks of one second over the real sources; what the feed shows after each: the price of the last post, how old, and why there was none now */
+async function run(quote: "USDC" | "SOL", w: World, secs: number, change: (t: number, w: World) => void = () => {}) {
+  const mint = Keypair.generate().publicKey.toBase58(), quoteMint = quote === "SOL" ? SOL : USDC, at = w.pools.map(() => Keypair.generate().publicKey.toBase58()), solPool = Keypair.generate().publicKey.toBase58();
+  const leg = (p: string, baseMint: string, q: string): PoolLeg => ({ dex: "orca-whirlpool", pool: p, baseMint, quoteMint: q, baseDecimals: 6, quoteDecimals: 6 });
+  const policy: Policy = loadPolicy({ market: "X", feed: Keypair.generate().publicKey.toBase58(), class: "longtail", unitExp: -6, maxSpreadBps: 200, minSources: 2, moveBps: 40, heartbeatSec: 8,
+    sources: [...at.map((p) => ({ kind: "pool", twapSec: 20, maxAgeSec: 15, ...leg(p, mint, quoteMint), ...(quote === "SOL" ? { quote: leg(solPool, SOL, USDC) } : {}) })), { kind: "jupiter-v3", mint, maxAgeSec: 15 }] }).policy;
+  let t = 0; const slotAt = (s: number) => 400_000_000 + Math.floor(s * 2.5), nowMs = () => (T0 + t) * 1000;
+  const read = (keys: PublicKey[]) => keys.map((k) => { const s = k.toBase58(), i = at.indexOf(s); return i >= 0 ? pool(mint, quoteMint, w.pools[i]!) : s === solPool ? pool(SOL, USDC, w.sol) : null; });
+  const conn = { getMultipleAccountsInfo: async (keys: PublicKey[]) => read(keys), getMultipleAccountsInfoAndContext: async (keys: PublicKey[]) => ({ context: { slot: slotAt(Math.min(t, w.halt ?? Infinity)) }, value: read(keys) }) };
+  const fetchFn = (async () => ({ ok: true, status: 200, json: async () => ({
+    [mint]: { usdPrice: w.trade.usd, ...(w.noBlock ? {} : { blockId: slotAt(w.trade.at) }) }, [SOL]: { usdPrice: w.sol, ...(w.noBlock ? {} : { blockId: slotAt(Math.min(t, w.hung ?? Infinity)) }) } }) })) as unknown as typeof fetch;
+  const hub = new SourceHub({ fetchFn, nowMs, timeoutMs: 1000, hermes: { url: "http://x" }, jupiter: { url: "http://x" }, coingecko: { url: "http://x", plan: "demo" }, allowFixed: false, pool: new PoolReader(conn, nowMs) });
+  const shown: { t: number; price: number; age: number; now: ValueResult }[] = []; let last: (LastPost & { pubTime: bigint }) | undefined;
+  for (t = 0; t <= secs; t++) {
+    change(t, w); const { obs } = await hub.fetch([policy]), v = computeValue(policy, obs.get("X")!, T0 + t, { confCapBps: 50n, maxAgeSecs: 30n, ...(last ? { storedPubTime: last.pubTime } : {}) });
+    if (v.ok && isDue(policy, v.price, last, T0 + t).due) last = { price: v.price, atSec: T0 + t, pubTime: v.pubTime };
+    shown.push({ t, price: last ? Number(last.price) / 1e6 : 0, age: last ? T0 + t - last.atSec : -1, now: v });
+  }
+  return { shown, at: (s: number) => shown[s]!, /** longest time without a post, from second `a` on */ longest: (a: number) => Math.max(...shown.slice(a).map((x) => (x.age < 0 ? Infinity : x.age))) };
+}
+const quiet = (over: Partial<World> = {}): World => ({ pools: [1, 1], sol: 150, trade: { usd: 1, at: -36_000 }, ...over });
+
+for (const [how, over] of [["it tells the slot of that trade", {}], ["its own index stands still, so every trade looks young", { hung: 0, trade: { usd: 1, at: 0 } }], ["it names no slot at all", { noBlock: true }]] as const)
+  test(`two pools fall 30 % and Jupiter goes on telling the last trade (${how}): the pools' price is published within 100 s`, async () => {
+    const r = await run("USDC", quiet(over), 260, (t, w) => { if (t === 60) w.pools = [0.7, 0.7]; });
+    assert.equal(r.at(59).price, 1); assert.ok(Math.abs(r.at(160).price - 0.7) < 1e-4, `${r.at(160).price}, last post ${r.at(160).age} s ago`); assert.ok(r.longest(161) <= 9);
+  });
+test("one pool falls 4.5 % and Jupiter goes on telling the last trade: the price at the edge of that trade ends after 6 minutes, it does not stay for hours", async () => {
+  const r = await run("USDC", quiet({ pools: [1] }), 460, (t, w) => { if (t === 60) w.pools = [0.955]; });
+  assert.equal(r.at(59).price, 1); assert.ok(Math.abs(r.at(200).price - 0.985) < 1e-4, `${r.at(200).price}`);
+  for (const s of [430, 460]) assert.equal(r.at(s).now.ok, false, `${s}`); assert.ok(r.at(460).age > 60);
+});
+test("still: a trade after the fall is the price at once, for one pool as for two", async () => {
+  for (const pools of [[1], [1, 1]]) {
+    const r = await run("USDC", quiet({ pools }), 120, (t, w) => { if (t === 60) { w.pools = pools.map(() => 0.9); w.trade = { usd: 0.9, at: 60 }; } });
+    assert.ok(Math.abs(r.at(110).price - 0.9) < 1e-3, `${r.at(110).price}`);
+  }
+});
+test("still: a quiet token whose last trade is ten hours old keeps its price while its pools stand still, also right after a restart", async () => {
+  for (const pools of [[1], [1, 1], [1.01], [0.995, 0.995]]) { const r = await run("USDC", quiet({ pools }), 400); assert.ok(r.longest(12) <= 9, `${pools}: ${r.longest(12)} s without a post`); }
+});
+test("two pools that agree, 1 to 2 % from the last trade of a quiet token: they are the price", async () => { // there was none: half the distance was over the range that a post may have, and the distance not over the allowed spread
+  for (const p of [0.982, 0.988, 1.012, 1.018]) { const r = await run("USDC", quiet({ pools: [p, p] }), 200); assert.ok(r.longest(110) <= 9 && Math.abs(r.at(200).price - p) < 1e-4, `${p}: ${r.at(200).price}, ${r.longest(110)} s without a post`); }
+});
+test("a quiet token against SOL: SOL goes up 10 % within 10 minutes, nobody trades the token: its price goes along, it does not end", async () => {
+  for (const n of [1, 2]) {
+    const r = await run("SOL", quiet({ pools: Array(n).fill(1 / 150) }), 700, (t, w) => { if (t >= 60 && t <= 660) w.sol = 150 * (1 + (0.1 * (t - 60)) / 600); });
+    assert.ok(Math.abs(r.at(700).price - 1.1) < 0.002, `${n} pools: ${r.at(700).price}`); assert.ok(r.longest(20) <= 9, `${n} pools: ${r.longest(20)} s without a post`);
+  }
+});
+test("the pools' node hangs, or the chain stands still: the same state again and again is not a new price", async () => {
+  for (const pools of [[1], [1, 1]]) {
+    const r = await run("USDC", quiet({ pools, trade: { usd: 1, at: 0 } }), 200, (t, w) => { w.trade.at = t; if (t === 60) w.halt = 60; });
+    assert.ok(r.at(60).age <= 9); for (const s of [80, 140, 200]) assert.equal(r.at(s).now.ok, false, `${s}: ${pools.length} pools`);
+    assert.ok(r.shown.slice(60).every((x) => !x.now.ok || BigInt(T0 + 60) >= x.now.pubTime - 1n), "no post says it is from after the halt");
+  }
+});
+
+const P = { unitExp: -6, maxSpreadBps: 200, minSources: 2, sources: [] } as unknown as Policy, NOW = T0;
+const ob = (kind: string, price: number | undefined, age = 1): Obs => ({ kind, id: `${kind}${age}`, maxAgeSec: 15, ...(price === undefined ? { err: "gone" } : { price, time: NOW - age }) });
+const val = (obs: Obs[], stored = NOW - 3) => computeValue(P, obs, NOW, { confCapBps: 50n, maxAgeSecs: 30n, storedPubTime: BigInt(stored) });
+test("two pools, one of them read before our last post: it still says that the other is right, so Jupiter does not pull the price (2.9 % in one step)", () => {
+  for (const jup of [95.7, 98.2, 100, 101.8, 104.4]) { const v = val([ob("pool", 100), ob("pool", 100.02, 5), ob("jupiter-v3", jup)]); assert.ok(v.ok && Math.abs(Number(v.price) / 1e8 - 1) < 0.0001 && v.pubTime >= BigInt(NOW - 3), `Jupiter ${jup}: ${v.ok ? v.price : v.detail}`); }
+  const apart = val([ob("pool", 100), ob("pool", 97, 5), ob("jupiter-v3", 100)]); assert.ok(!apart.ok && apart.reason === "spread");
+});
+test("two pools, one of them gone: the other is the price while Jupiter is within the policy's spread, and moves by 0.5 % at most; further away there is none", () => {
+  for (const jup of [98.2, 100, 101.8]) { const v = val([ob("pool", 100), ob("pool", undefined), ob("jupiter-v3", jup)]); assert.ok(v.ok && Math.abs(Number(v.price) / 1e8 - 1) <= 0.005, `Jupiter ${jup}`); }
+  for (const jup of [95.7, 104.4]) assert.equal(val([ob("pool", 100), ob("pool", undefined), ob("jupiter-v3", jup)]).ok, false, `Jupiter ${jup}`);
+});
+
+/** a chain with a clock of its own that takes a post like the program does (PushFeed.lean: no time more than 10 s ahead of its clock, none older than 30 s, none before the last) */
+async function chain(behind: (t: number) => number, secs = 90, noClock = false) {
+  const kp = Keypair.generate(), policy: LoadedPolicy = loadPolicy({ market: "X", feed: Keypair.generate().publicKey.toBase58(), class: "longtail", unitExp: -6, maxSpreadBps: 200, minSources: 2, moveBps: 40, heartbeatSec: 1, sources: [{ kind: "fixed", price: 100, maxAgeSec: 15 }, { kind: "fixed", price: 100.1, maxAgeSec: 15 }] });
+  const set = setAccount({ keys: [{ key: kp.publicKey }] }), feed = feedAccount({ policyHash: policy.hash }), logs: string[] = [], refused: string[] = []; let t = 0, taken = 0, slot = 1000, sent = 0;
+  const unix = () => T0 + t - behind(t), clock = () => { const d = Buffer.alloc(40); d.writeBigUInt64LE(BigInt(slot), 0); d.writeBigInt64LE(BigInt(Math.floor(unix())), 32); return { data: d, owner: PROG, lamports: 1, executable: false }; };
+  const conn = {
+    getMultipleAccountsInfoAndContext: async (keys: PublicKey[]) => ({ context: { slot }, value: keys.map((k) => (k.equals(SET) ? set : k.toBase58() === CLOCK ? (noClock ? null : clock()) : feed)) }),
+    getBalance: async () => 2e9, getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 99 }), getSignatureStatuses: async (s: string[]) => ({ value: s.map(() => null) }),
+    sendRawTransaction: async (raw: Buffer | Uint8Array) => {
+      const d = Buffer.from(VersionedTransaction.deserialize(raw).message.compiledInstructions[0]!.data), pub = Number(d.readBigUInt64LE(56)), was = Number(feed.data.readBigUInt64LE(120 + 16)), now = Math.floor(unix());
+      if (pub > now + 10) refused.push(`${t}: ${pub - now} s ahead`); else if (now - pub > 30) refused.push(`${t}: ${now - pub} s old`); else if (pub < was) refused.push(`${t}: goes back`);
+      else { taken = t; slot++; d.copy(feed.data, 120, 40, 64); feed.data.writeBigUInt64LE(BigInt(slot), 144); feed.data.writeUInt32LE(1, 152); }
+      return `sig${++sent}`.padEnd(88, "x");
+    } } as never;
+  const hub: Hub = { fetch: async () => ({ obs: new Map([["X", [100, 100.1].map((price, i) => ({ kind: "fixed", id: `f${i}`, maxAgeSec: 15, price, time: T0 + t - 1 - i }))]]), kinds: new Map() }) };
+  const pusher = new PushFeedPusher({ conn, programId: PROG, set: SET, payer: kp, policies: [policy], hub, live: true, log: (l) => logs.push(l), now: () => (T0 + t) * 1000, sleep: async () => {} });
+  await pusher.init(); let gap = 0; for (t = 0; t <= secs; t++) { slot += 2; await pusher.tick(); gap = Math.max(gap, t - taken); }
+  return { gap, refused, logs, off: pusher.health.clockBehindSec };
+}
+test("the chain's clock is behind ours or ahead of it, stands off by more and more, or jumps: the program takes our posts all the same, and it is told", async () => {
+  for (const [name, f] of [["12 s behind", () => 12], ["60 s behind", () => 60], ["35 s ahead", () => -35], ["falls back 1 s in 2", (t: number) => t / 2], ["behind by 40 s after a restart, then catches up", (t: number) => Math.max(0, 40 - t)]] as const) {
+    const r = await chain(f); assert.ok(r.gap <= 6, `${name}: ${r.gap} s without a post that the program took; ${r.refused.length} refused, ${r.refused[0]}`); assert.ok(r.logs.some((l) => l.includes("clock_apart")), name);
+  }
+});
+test("still: the two clocks agree, or jitter by a second or two: posts as ever, no alarm", async () => {
+  for (const [name, f] of [["same", () => 0], ["jitter", (t: number) => (t % 3) - 1], ["2 s behind", () => 2]] as const) {
+    const r = await chain(f); assert.ok(r.gap <= 6 && !r.refused.length, `${name}: ${r.gap} s, ${r.refused[0]}`); assert.ok(!r.logs.some((l) => l.includes("clock_")), name);
+  }
+});
+test("the chain's clock does not show: posts as ever, and it is told", async () => {
+  const r = await chain(() => 0, 90, true); assert.ok(r.gap <= 6 && !r.refused.length); assert.ok(r.logs.some((l) => l.includes("clock_unread")));
+});
