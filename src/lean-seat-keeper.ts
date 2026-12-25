@@ -1,5 +1,5 @@
 /**
- * Runs lean/seat-keeper.ts (settles closes that were asked on chain) and lean/seat-winners.ts (a pool that lost too much closes the winners). Seats under their margin are closed by the launch keeper (op 22). Devnet and local chains only.
+ * Runs lean/seat-keeper.ts (settles closes that were asked on chain, by a trader or for a pool). Whom a pool closes, winners (op 21) and seats under their margin (op 22), is the launch keeper's part. Devnet and local chains only.
  *   SK_RPC_URL, SK_MANIFEST (public stack manifest, as lean-orders-feed.ts), SK_KEY_FILE (the payer's key, JSON bytes), SK_PORT (health),
  *   SK_HERMES_URL, SK_HERMES_KEY_FILE (optional), SK_SHARD (first of our 8 Pyth shard ids, 21323), SK_LIVE=1: without it nothing is sent, only logged.
  */
@@ -8,7 +8,6 @@ import * as http from "node:http";
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction, VersionedTransaction } from "@solana/web3.js";
 import { errText, maskSecrets } from "./lean/rewrite/core.ts";
 import { Pools, Settler, SHARD_BASE, type Hermes, type Read, type Send } from "./lean/seat-keeper.ts";
-import { Winners } from "./lean/seat-winners.ts";
 import { parsePythAccumulatorUpdate, HERMES_URL } from "./lean/vendor/percolator-cli/lean/pyth.js";
 
 const need = (k: string) => { const v = process.env[k]?.trim(); if (!v) throw new Error(`${k} is not set`); return v; };
@@ -58,13 +57,11 @@ async function main() {
 
   const pools = new Pools({ read, rc, relay, now, log }), base = { read, send, now, log };
   const settler = new Settler({ ...base, pools, payer: payer.publicKey, hermes, shardBase: Number(process.env.SK_SHARD ?? SHARD_BASE) });
-  const winners = new Winners({ ...base, pools }); let lastTick = 0;
-  http.createServer((_, r) => { r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ live, tickAgoMs: lastTick ? now() - lastTick : null, asks: settler.health(), winners: winners.stats })); })
+  let lastTick = 0;
+  http.createServer((_, r) => { r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ live, tickAgoMs: lastTick ? now() - lastTick : null, asks: settler.health() })); })
     .listen(Number(need("SK_PORT")), "127.0.0.1", () => log(`seat keeper up (${live ? "live" : "dry: nothing is sent"}), payer ${payer.publicKey.toBase58()}`));
   const every = async (ms: number, what: string, f: () => Promise<void>) => { for (;;) { try { await f(); } catch (e) { log(`${what}: ${errText(e).slice(0, 200)}`); await sleep(1_000); } await sleep(ms); } };
   void every(250, "settle", async () => { await settler.tick(); lastTick = now(); });
-  void every(5_000, "winners", () => winners.round());
-  // the duties share nothing but the chain and the pools
 }
 process.on("unhandledRejection", (e) => log(`unhandled: ${errText(e).slice(0, 200)}`));
 main().catch((e) => { console.error(mask(errText(e))); process.exit(1); });
