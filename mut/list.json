@@ -60,7 +60,7 @@
   "file": "launch.ts",
   "old": "&& !this.served.has(l.market) &&",
   "new": "&&",
-  "cases": "launch:L_SILENT",
+  "cases": "wallets:W_OLD_OURS",
   "line": 262
  },
  {
@@ -289,11 +289,11 @@
  },
  {
   "name": "Q12_no_spare",
-  "file": "launch.ts",
-  "old": "SPARE = 0.75",
-  "new": "SPARE = -9",
+  "file": "budget.ts",
+  "old": "small: 0.75",
+  "new": "small: -9",
   "cases": "launch:L_EMPTY",
-  "line": 41
+  "line": 19
  },
  {
   "name": "R01_units_not_contracts",
@@ -485,7 +485,7 @@
   "old": "if (!over || !young ||",
   "new": "if (true ||",
   "cases": "stops:S_PUMP",
-  "line": 83
+  "line": 94
  },
  {
   "name": "T07_nobody_is_filled",
@@ -493,7 +493,7 @@
   "old": "if (young && x.priced >= on!.since! + PUSH_DELAY &&",
   "new": "if (false &&",
   "cases": "stops:S_PUMP",
-  "line": 82
+  "line": 93
  },
  {
   "name": "T08_filled_too_early",
@@ -501,7 +501,7 @@
   "old": "young && x.priced >= on!.since! + PUSH_DELAY",
   "new": "young",
   "cases": "stops:S_PUMP",
-  "line": 82
+  "line": 93
  },
  {
   "name": "T10_marked_seat_is_no_seat",
@@ -517,7 +517,7 @@
   "old": "on?.since != null && now <= on.since + PUSH_LIFE;",
   "new": "on?.since != null;",
   "cases": "stops:S_SILENT",
-  "line": 80
+  "line": 91
  },
  {
   "name": "T12_one_pool_takes_all",
@@ -525,7 +525,7 @@
   "old": "last(a) - last(b) ||",
   "new": "",
   "cases": "stops-audit:B_ORDER",
-  "line": 74
+  "line": 85
  },
  {
   "name": "T13_losers_marked_too",
@@ -533,7 +533,7 @@
   "old": "|| s.size > 0n === size > 0n ||",
   "new": "||",
   "cases": "stops:S_LOSER",
-  "line": 83
+  "line": 94
  },
  {
   "name": "T14_pool_read_every_round",
@@ -541,7 +541,7 @@
   "old": "(!b || t - b.readMs >= SLOW_MS || this.strainOf(x, m, rows, slot) >= 500 ? must : may)",
   "new": "must",
   "cases": "stops:S_CALM",
-  "line": 58
+  "line": 121
  },
  {
   "name": "T15_half_rule_missing",
@@ -549,7 +549,7 @@
   "old": "(loss * 5n > ceil(size * x.mark, P) * 2n ? loss * 5n : ceil(size * x.mark, P) * 2n)",
   "new": "(loss * 5n)",
   "cases": "-",
-  "line": 36
+  "line": 45
  },
  {
   "name": "T16_loss_rule_missing",
@@ -557,7 +557,7 @@
   "old": "(loss * 5n > ceil(size * x.mark, P) * 2n ? loss * 5n : ceil(size * x.mark, P) * 2n)",
   "new": "(ceil(size * x.mark, P) * 2n)",
   "cases": "stops:S_BOOK",
-  "line": 36
+  "line": 45
  },
  {
   "name": "T17_not_fast_while_marked",
@@ -573,7 +573,7 @@
   "old": "if (!over || !young ||",
   "new": "if (!over ||",
   "cases": "stops-audit:B_DEAD",
-  "line": 83
+  "line": 94
  },
  {
   "name": "V02_refused_mark_blocks",
@@ -581,7 +581,7 @@
   "old": "/** the seat itself says so: a mark that was refused or got lost keeps nobody from being asked for again */ live = on?.since != null && now <= on.since + PUSH_LIFE;",
   "new": "live = on !== undefined && (on.since === null || now <= on.since + PUSH_LIFE);",
   "cases": "stops-audit:B_LOST,B_FRONT",
-  "line": 80
+  "line": 91
  },
  {
   "name": "V03_dead_mark_keeps_it_fast",
@@ -589,7 +589,7 @@
   "old": "if (young && (live || on?.since === null)) this.busy = true;",
   "new": "if (live || on?.since === null) this.busy = true;",
   "cases": "stops-audit:B_DEAD",
-  "line": 81
+  "line": 92
  },
  {
   "name": "V04_ended_market_keeps_marks",
@@ -597,7 +597,7 @@
   "old": "if (!held.has(k) && slot - x.asked >=",
   "new": "if (false && slot - x.asked >=",
   "cases": "stops-audit:B_BUST",
-  "line": 76
+  "line": 87
  },
  {
   "name": "V05_owed_markets_do_not_go_first",
@@ -677,7 +677,7 @@
   "old": "n < places - Math.max(1, Math.floor(places / 3)) &&",
   "new": "false &&",
   "cases": "stops-audit:B_TINY_60",
-  "line": 43
+  "line": 52
  },
  {
   "name": "W02_largest_pools_only",
@@ -685,7 +685,7 @@
   "old": "n < places - Math.max(1, Math.floor(places / 3)) &&",
   "new": "n < places &&",
   "cases": "stops-audit:B_ORDER",
-  "line": 43
+  "line": 52
  },
  {
   "name": "W03_all_risk_markets_are_asked_again",
@@ -765,7 +765,7 @@
   "old": " || (a && a.slot < x.seen)",
   "new": "",
   "cases": "stops-audit:B_BEHIND",
-  "line": 65
+  "line": 76
  },
  {
   "name": "Y01_tiny_markets_use_the_reserve",
@@ -792,12 +792,28 @@
   "line": 165
  },
  {
-  "name": "Y15_a_served_market_is_ended",
-  "file": "launch.ts",
-  "old": "!this.served.has(l.market) && ours?.state",
-  "new": "ours?.state",
-  "cases": "wallets:W_OLD_OURS",
-  "line": 262
+  "name": "T1_no_op_23",
+  "file": "winners.ts",
+  "old": "twos.push({ size: two * m.markPrice, items: pair });",
+  "new": "",
+  "cases": "stops:S_TWO",
+  "line": 105
+ },
+ {
+  "name": "T2_a_refused_pair_blocks",
+  "file": "winners.ts",
+  "old": "{ i++; j++; continue; } /* (one of them",
+  "new": "{} /* (one of them",
+  "cases": "stops:S_TWOBAD",
+  "line": 101
+ },
+ {
+  "name": "T4_what_the_market_owes_does_not_count",
+  "file": "winners.ts",
+  "old": "eq + l.posPnl + unsettledPnl",
+  "new": "eq + unsettledPnl",
+  "cases": "-",
+  "line": 34
  },
  {
   "name": "Y16_a_late_market_of_ours_is_ended_at_once",
@@ -837,7 +853,7 @@
   "old": "if (!none /* (he left a moment ago) */) for",
   "new": "for",
   "cases": "stops-audit:B_LARGE",
-  "line": 75
+  "line": 86
  },
  {
   "name": "Y06_seats_looked_up_in_any_order",
