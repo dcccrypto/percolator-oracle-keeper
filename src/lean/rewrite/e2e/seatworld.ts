@@ -24,6 +24,6 @@ export class SeatWorld extends PushWorld {
   fill(s: Seat, buys: boolean, qty: bigint, reduceOnly = false, price = s.pool.l.feed.price) {
     const k = s.pool.keys, f = ord.seatFields(k.program, this.get(s.seat)!), at = BigInt(this.slot), two = this.pushers.slice(0, 2), fresh = [s.pfl, k.lpPortfolio].filter((x) => this.P(x).legs.length).map((x) => ord.fresh(k, x));
     return this.send([ord.signOrderIx(s.kp, { seat: s.seat, seq: f.seq, qty, worst: buys ? ord.MAX_PRICE : 1n, buys, reduceOnly, madeSlot: at, lastSlot: at + 15n }), ...fresh,
-      ord.fastFill(k, { seat: s.seat, portfolio: s.pfl, relayCfg: s.pool.l.relay, relayRoot: FR.deriveRelayRoot(this.ids.feed_relay)[0], pusherSet: this.pushSet.publicKey, source: s.pool.l.feed.key, quotes: two.map((x, i) => ({ keyIdx: i, key: x.publicKey, price })), capUsd: 1_000_000n * U, seenSlot: at })], two);
+      ord.fastFill(k, { seat: s.seat, portfolio: s.pfl, relayCfg: s.pool.l.relay, relayRoot: FR.deriveRelayRoot(this.ids.feed_relay)[0], pusherSet: this.pushSet.publicKey, source: s.pool.l.feed.key, quotes: two.map((x, i) => ({ keyIdx: i, key: x.publicKey, price })), capUsd: 1_000_000n * U, seenSlot: at, time: Number(this.unix) })], two);
   }
 }

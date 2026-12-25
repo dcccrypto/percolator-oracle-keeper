@@ -24,6 +24,7 @@ export class Seats {
   private known(p: Who): SeatOf | number | undefined { const x = this.of.get(p.key); return x && x.owner === p.owner.toBase58() ? x.is : undefined; }
   get(p: Who): SeatOf | null { const x = this.known(p); return typeof x === "object" ? x : null; }
   /** is his seat to be read? */ due(p: Who): boolean { return this.get(p) === null || this.of.get(p.key)!.old === true; }
+  /** somebody may have marked it (op 21) */ again(portfolio: string): void { const x = this.of.get(portfolio); if (x) x.old = true; }
   /** the newest slot was wrong: a mark (op 21) may have been taken for one that is over, so all seats are read once more */ reset(): void { for (const x of this.of.values()) x.old = true; }
   /** owners to read: the first of `list` that nobody asked for yet, then those who had no seat a minute ago (so wallets with positions do not keep a new seat waiting) */
   wants(list: readonly Who[], most: number): PublicKey[] {
