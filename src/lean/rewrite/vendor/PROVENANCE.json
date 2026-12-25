@@ -1,15 +1,15 @@
 {
- "note": "copied, not edited; checked by src/lean/rewrite/service.test.ts. Source: percolator-sdk branch rw/core-rewrite and percolator-lean branches rw/addons-a, rw/addons-b, 24 Dec 2026",
+ "note": "copied, not edited; checked by src/lean/rewrite/service.test.ts. Source: percolator-sdk#959 and percolator-lean#84",
  "sources": {
   "core2": {
    "tree": "rwsdk",
    "path": "lean/src/core2",
-   "commit": "ce875f1e059020680bcb3fd2f28daa2eeafd8311"
+   "commit": "8523b3dcb5a6f25ae9a0ef7e1fefaea08a11164c"
   },
   "companions/*": {
    "tree": "percolator-lean rw/launch-clients",
    "path": "companions/client",
-   "commit": "402c7fafecb6d9a5d8aa97ce794c9b33aa4e173f (percolator-lean#84)"
+   "commit": "7f2d6384f2adf2753c1acce24741a291508af9ff (percolator-lean#84)"
   }
  },
  "sha256": {
@@ -30,9 +30,9 @@
   "core2/oracle.ts": "019bb44cdce29e9179c4d51eecf4101a08a767b93db8a4a38c0815a5b44ddb77",
   "core2/pda.ts": "0077571dd8f78aa46701f464cdb3b17c17f3aff97dfa264e78a3468080324463",
   "core2/programs.ts": "6e7b77ca91aef0fce04eda30e04299e77aae531e6498f0734d593df72ef84434",
-  "core2/reads.ts": "9379e43b2d1244895623918b1b313c7085f3cd572a5399bc24fff4d43171b86d",
+  "core2/reads.ts": "72485251739b9adc6807db4116827558f204f3c7e6bc00fe3c7daa5afc952167",
   "core2/simulate.ts": "2853e5cd7c3eb7ac90aa637f55b7eeb4fff2ab62d4ed0199815995b1abd31b31",
-  "core2/snapshot.ts": "fcc46f9bba6853355c2dc1d10eddebbd70d64cebbdf318a0ecbb5a3bcb7a27e1",
+  "core2/snapshot.ts": "83841e8a6327816964ac080d66151f1f22d9d06394723389adeeb9bf3b34ecbb",
   "core2/u64.ts": "95b65fefe9c5864594cc37714bacbf7ea95d4764e27060dcfe7495b329dfbd23"
  }
 }

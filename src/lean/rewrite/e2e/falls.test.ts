@@ -20,3 +20,4 @@ async function rank(c: any, big: number, small: number, o: { bigUsd?: bigint; fa
 T("RANK a $9,000 trader behind 12 with $36,000, a fall of 14 %", (c) => rank(c, 12, 1)); T("DEEP 20 with $9,000 behind 12 with $36,000, a fall of 20 %", (c) => rank(c, 12, 20, { fall: 80n }));
 for (const [b, n] of [[0, 20], [7, 20], [12, 20]] as const) T(`FAST_B${b}_S${n} ${n} with $9,000 behind ${b} with $36,000, a fall of 14 %, a stranger cranks in every slot`, (c) => rank(c, b, n, { fast: true }));
 T("CROWD_B12_S60 60 with $9,000 behind 12 with $36,000, a fall of 14 %, a stranger cranks in every slot", (c) => rank(c, 12, 60, { fast: true }));
+for (const [b, n, gate] of [[0, 10, 1], [12, 60, 1], [12, 60, 2]] as const) T(`POOR_B${b}_S${n}_G${gate} ${n} with $9,000 behind ${b} with $36,000, a fall of 12 %, and a node that refuses every request above ${gate} a second (council round 4: the capacity follows what the node answers)`, (c) => rank(c, b, n, { gate, fall: 88n }));

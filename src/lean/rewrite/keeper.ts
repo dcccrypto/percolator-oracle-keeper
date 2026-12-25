@@ -29,7 +29,7 @@ const PACE: [number, number, number] = [1_000, 3_000, 5_000];
 /** foreign markets (of portfolios that also trade here) and portfolios in one read at most */
 const FOREIGN = 60, PFLS = 250, GONE_MS = 120_000;
 /** a round waits this long for the other requests once the first is answered; for a second read, and for the fate of our takeovers; a round that took longer than the last one was slow */
-const /** a crank that was just sent shows after so long */ WAKE_MS = 600, LATE_MS = 1_500, AGAIN_MS = 3_000, SETTLE_MS = 2_000, SLOW_MS = 5_000;
+const /** a crank that was just sent shows after so long */ WAKE_MS = 600, LATE_MS = 1_500, AGAIN_MS = 3_000, SETTLE_MS = 2_000, SLOW_MS = 5_000, /** longest pause because of a crowded node */ CROWDED_MS = 8_000;
 
 /** Which foreign markets are read in this round. `worth` = the largest position on our markets of anybody who holds it. Dollars times the time since it was last read: whoever has much on ours is judged on fresh
  *  prices also when somebody makes hundreds of such markets with a little of ours in each, and nobody waits for ever */
@@ -93,6 +93,7 @@ export class Keeper {
     const [hot, open, idle] = this.o.pace ?? PACE, positions = [...this.served.keys()].some((k) => (this.markets.get(k)?.activeLegs ?? 0n) > 0n), // markets of users make the rounds faster only while there is budget to spare
       ours = this.liquidator.hot || this.prices.behind, base = ours || (this.chain.bucket.fill >= USER_FILL && (this.liquidator.hotUser || this.prices.behindUser || this.stats.lastError === "" && (this.registry.grew || this.unseen || this.fresh()))) ? hot : positions ? open : idle, fill = this.chain.own.fill; this.heated = !ours && base === hot;
     // over the budget everything gets slower, never silent: down to a third of the pace
+    const rate = this.chain.rate; if (rate !== null) return Math.max(0, Math.max(base, Math.min(CROWDED_MS, (this.liquidator.needs / rate) * 1_000)) - this.stats.roundMs); // a crowded node: a round begins when there is enough for all of it, and not one that asks half of its questions in vain
     return Math.max(0, base * (fill >= 0.25 ? 1 : fill >= 0 ? 1.5 : 3) - this.stats.roundMs);
   }
   /** a launch of the last 2 minutes still waits for its accounts or its first price */
@@ -107,6 +108,7 @@ export class Keeper {
   }
 
   private async step(): Promise<void> {
+    this.chain.begin();
     const { cfg, log } = this.o, { pins } = cfg, settled = within(SETTLE_MS, this.outbox.settle()).catch(() => undefined); if (this.heated) this.chain.theirs(1);
     // the last SOL and the last of the request budget belong to our own markets; and while the work of an earlier round for users' markets runs, no new one starts
     const spare = this.chain.bucket.fill >= USER_FILL || this.stats.rounds % USER_EVERY === 0, users = !this.busy.has("users") && (spare || this.served.size <= USER_FREE) && !(this.lamports !== null && this.lamports < (this.o.critLamports ?? 1e8));
@@ -181,6 +183,6 @@ export class Keeper {
     const n = (g: Batcher) => ({ ...g.stats });
     return { code: bad.length ? 2 : warn.length ? 1 : 0, reasons: [...bad, ...warn].slice(0, 12), rules: "rewrite-v1", mode: this.o.live ? "live" : "dry", uptimeSec: Math.round((t - this.stats.startMs) / 1000), slot: this.chain.slot, rounds: this.stats.rounds, roundsFailed: this.stats.failed, roundMs: this.stats.roundMs,
       markets: { served: this.served.size, cut: this.cut, waiting: this.registry.stats.waiting, refused: this.registry.stats.refused, withPositions: [...this.served.keys()].filter(open).length, idleWithoutPrice: late.length }, positions: { ...this.liquidator.stats }, takeovers: { ...this.outbox.stats, open: this.outbox.open().length },
-      controllers: { ...this.controllers.stats }, payouts: { ...this.payouts.stats }, prices: { watched: this.watch !== null, cranksAtOnce: this.told, ...this.watch?.stats }, cranks: n(this.batch), work: n(this.work), rpc: { perMinute: this.chain.perMinute, budget: this.o.cfg.perMin, fill: Number(this.chain.bucket.fill.toFixed(2)), calls: { ...this.chain.calls } }, lamports: this.lamports };
+      controllers: { ...this.controllers.stats }, payouts: { ...this.payouts.stats }, prices: { watched: this.watch !== null, cranksAtOnce: this.told, ...this.watch?.stats }, cranks: n(this.batch), work: n(this.work), rpc: { perMinute: this.chain.perMinute, crowded: this.chain.rate === null ? null : Number((this.chain.rate * 60).toFixed(0)), budget: this.o.cfg.perMin, fill: Number(this.chain.bucket.fill.toFixed(2)), calls: { ...this.chain.calls } }, lamports: this.lamports };
   }
 }

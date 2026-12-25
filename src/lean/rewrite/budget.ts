@@ -10,6 +10,8 @@ export class Bucket {
   get fill(): number { return this.level / this.size; }
   /** takes even what is not there, down to one empty bucket: what must be sent is sent, and everything else waits longer for it */
   take(n = 1): void { this.tokens = Math.max(-this.size, this.level - n); }
+  /** the node says that there is nothing */
+  empty(): void { this.tokens = Math.min(this.level, 0); }
   try(n = 1): boolean { if (this.level < n) return false; this.tokens -= n; return true; }
 }
 

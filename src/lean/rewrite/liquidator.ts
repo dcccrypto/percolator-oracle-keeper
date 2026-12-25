@@ -108,6 +108,9 @@ export class Liquidator {
   readonly stats = { portfolios: 0, inTrouble: 0, broke: 0, held: 0, unknown: 0, unserved: 0, takeovers: 0, liquidations: 0, refreshes: 0, saves: 0, cleared: 0, resolved: 0, claimed: 0, holding: 0, freeTakeover: "0", freeTakeoverUser: "0" };
   /** something is urgent: the next round comes at once. On our own markets, and on those of users */
   hot = false; hotUser = false;
+  /** how many had to be taken over or closed in the last round */ private waiting = 0;
+  /** requests that a round needs now: the read, the fates, the prices and one more now and then (a blockhash, a list), and two for every seven who wait, up to three times */
+  get needs(): number { return 4 + 2 * Math.min(3, Math.ceil(this.waiting / PACK)); }
   /** portfolio -> since when it is in trouble, and why nothing was done yet */
   readonly risk = new Map<string, { sinceMs: number; why: string; text: string; own: boolean }>();
   readonly alarms = new Map<string, string>(); /** the same about markets of users */ readonly userAlarms = new Map<string, string>();
@@ -143,7 +146,9 @@ export class Liquidator {
     for (const k of this.speeds.keys()) if (!markets.has(k)) this.speeds.delete(k);
   }
   /** transactions for takeovers in one round: with one trader each, and shared ones. `n` = traders in the queue */
-  private places(own: boolean, slow: boolean, n: number): { alone: number; packs: number } {
+  private places(own: boolean, slow: boolean, n: number, /** the first of the queue */ first?: Job, /** closings share what is left */ both = false): { alone: number; packs: number } {
+    const left = this.o.chain.left / (both ? 2 : 1); // a crowded node: two requests serve seven who share a transaction, or one alone. So alone goes only the first of all, when he can not share (one more request is for the prices)
+    if (left < Infinity) { const alone = first && (first.save || this.apart.has(first.c.p.key)) ? 1 : 0; return { alone, packs: Math.min(own ? PACKS[1] : this.their.places, Math.max(own || left >= 2 ? 1 - alone : 0, Math.floor((left - 1) / 2) - alone)) }; }
     if (own) return slow ? { alone: SLOW, packs: 1 } : { alone: PLACES, packs: Math.max(PACKS[0], Math.min(PACKS[1], Math.floor(this.o.chain.own.level / PACK_REQUESTS))) };
     const all = slow ? SLOW : this.their.places; if (n <= all) return { alone: all, packs: 0 }; const alone = Math.max(1, Math.floor(all / 3)); return { alone, packs: all - alone };
   }
@@ -221,7 +226,7 @@ export class Liquidator {
 
   /** One round on fresh reads. Everything for our own markets is decided and sent; what users' markets need is the answer: the caller runs it beside the next rounds, so that nothing of ours waits for it */
   async act(r: Round): Promise<() => Promise<void>> {
-    const s = this.stats, flying = this.o.outbox.open(); this.watch(r.markets); this.hot = flying.some((x) => !this.o.userTakers.has(x.taker)); this.hotUser = flying.length > 0;
+    const s = this.stats, flying = this.o.outbox.open(); this.watch(r.markets); this.waiting = 0; this.hot = flying.some((x) => !this.o.userTakers.has(x.taker)); this.hotUser = flying.length > 0;
     let all = this.checks(r); const need = this.missing(r, true, all.values()); if (need.length) { await r.again(need, true); all = this.checks(r); }
     if (r.slot < this.o.outbox.dropped) return async () => {}; // a node far behind: a takeover of ours would be missing in it
     // what was sent and now shows its effect
@@ -230,15 +235,15 @@ export class Liquidator {
     for (const c of all.values()) if (c.state === "broke") s.broke++; else if (c.state === "held") s.held++; else if (c.state === "unknown") { s.unknown++; this.once(`unknown:${c.p.key}`, `WARNING ${c.p.key} cannot be judged: ${c.why}`, 600_000); }
     for (const c of all.values()) if (inTrouble(c)) s.inTrouble++; for (const k of this.risk.keys()) { const c = all.get(k); if (!c || !inTrouble(c)) this.risk.delete(k); }
     for (const [k, at] of this.saving) if (Math.abs(r.slot - at) >= SAVE_AGAIN_SLOTS) this.saving.delete(k); for (const [k, at] of this.paid) if (Math.abs(r.slot - at) >= SAVE_SLOTS) this.paid.delete(k); const t = this.o.now(); for (const [k, at] of this.refreshed) if (t - at > 10 * REFRESH_MS) this.refreshed.delete(k);
-    await this.lane(r, true, { all, busy: new Set(), why: new Map(), saves: r.slow ? SLOW_SAVES : SAVES, going: new Set() }); this.holdings(r, this.pending(r).takers);
+    await this.lane(r, true, { all, busy: new Set(), why: new Map(), saves: r.slow || this.o.chain.left < Infinity ? SLOW_SAVES : SAVES, going: new Set() }); this.holdings(r, this.pending(r).takers);
     for (const c of all.values()) if (inTrouble(c) && !this.own(r, c)) { if (r.users && t - (this.risk.get(c.p.key)?.sinceMs ?? t) < HOT_MS) this.hotUser = true; if (!this.risk.has(c.p.key)) this.note(r, false, [c], { why: new Map(), busy: new Set() }); }
     return async () => { if (!r.users) return; const need = r.spare ? this.missing(r, false, all.values()) : []; if (need.length) await r.again(need, false); await this.lane(r, false, { all: this.checks(r), busy: new Set(this.front), why: new Map(), saves: 0, going: new Set() }); };
   }
   /** everything for one class of markets: the urgent things at the same time, each kind with its own places, then the rest */
   private async lane(r: Round, own: boolean, w: Work): Promise<void> {
-    const queue = this.queue(r, own, w.all.values()); if (own) this.front = new Set(queue.map((c) => c.p.key)); const places = r.slow ? SLOW : own ? PLACES : this.their.places, asked = own ? ASKED : this.their.asked, { closes, saves, takes } = this.sort(r, own, queue, w), { alone, packs } = this.places(own, r.slow, takes.length);
+    const queue = this.queue(r, own, w.all.values()); if (own) this.front = new Set(queue.map((c) => c.p.key)); const { chain } = this.o, asked = own ? ASKED : this.their.asked, { closes, saves, takes } = this.sort(r, own, queue, w), both = takes.length > 0 && closes.length > 0, { alone, packs } = this.places(own, r.slow, takes.length, takes[0], both), places = Math.min(r.slow ? SLOW : own ? PLACES : this.their.places, Math.max(own || chain.left > 0 ? 1 : 0, Math.floor(chain.left / (both ? 2 : 1))));
     await Promise.all([this.takeovers(r, own, takes, alone, w).then(() => this.packs(r, own, takes, packs, w)), walk(closes, places, asked, async (x) => (x.save && (await this.saves(r, own, x.save, x.c, w)) ? false : this.send(r, [x.item], 1, own))), own ? walk(saves, places, ASKED, (x) => this.parts(r, x, w)) : this.send(r, saves.flat(), this.their.few, false)]);
-    if (own) this.front = new Set(w.busy); this.note(r, own, queue, w); await this.send(r, this.rest(r, own, w), own ? NORMAL : this.their.few, own);
+    if (own) this.front = new Set(w.busy); this.note(r, own, queue, w); this.waiting += takes.length + closes.length; if (chain.left > 0) await this.send(r, this.rest(r, own, w), Math.min(chain.left, own ? NORMAL : this.their.few), own);
   }
   /** the gains that keep somebody who is not in trouble: from what the traders in trouble left of the round's transactions, in the order of the queue, as many of the refreshes as there is room for */
   private async parts(r: Round, save: readonly Item[], w: Work): Promise<boolean> {

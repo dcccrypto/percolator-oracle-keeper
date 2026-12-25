@@ -22,7 +22,7 @@ export interface Rec {
 type Plan = Pick<Rec, "plan" | "victim" | "taker" | "market" | "side" | "units" | "fee" | "newLeg" | "most" | "part">;
 type Status = { err?: unknown; confirmationStatus?: string | null; slot?: number } | null;
 /** after its last valid block height a transaction cannot land; a node may be a few blocks behind */
-const MARGIN = 5, RESEND_MS = 2_000, KEEP_SLOTS = 512, /** a blockhash lives 60 to 90 s */ BLIND_MS = 180_000;
+const MARGIN = 5, RESEND_MS = 2_000, KEEP_SLOTS = 512, /** a blockhash lives 60 to 90 s */ BLIND_MS = 180_000, /** before this it can not be dead: the height is not asked for */ YOUNG_SLOTS = 100, YOUNG_MS = 40_000;
 
 export class Outbox {
   recs: Rec[] = [];
@@ -80,18 +80,13 @@ export class Outbox {
       if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) { r.slot = st.slot ?? this.o.chain.slot; r.err = null; r.raw = ""; this.stats.landed++; this.o.log(`TAKEN OVER ${r.plan} | ${r.sig} (slot ${r.slot})`); return true; }
       r.slot = null; r.err = null; return false;
     };
-    const a = await look(); if (a) for (const r of open) take(r, of(a.value, r), false);
+    // the height first, and only when one of them may be dead: then the one question about their fate comes from a bank at least as new, and proves it
+    let h: { blockHeight?: number; absoluteSlot: number } | null = null; if (open.some((r) => this.o.chain.slot - r.signedSlot >= YOUNG_SLOTS || this.o.now() - r.signedMs >= YOUNG_MS)) try { h = await ask("getEpochInfo", (c) => c.getEpochInfo("confirmed")); } catch { /* unknown: they stay open */ }
+    const height = typeof h?.blockHeight === "number" ? h.blockHeight : null, a = await look();
+    if (a) for (const r of open) { if (!sigs.includes(r.sig)) continue; const st = of(a.value, r), dead = height !== null && height > r.lastValid + MARGIN && a.slot >= h!.absoluteSlot; if (take(r, st, dead) || st || !dead) continue; this.recs = this.recs.filter((x) => x !== r); this.stats.expired++; this.o.log(`EXPIRED ${r.plan} | ${r.sig}: it never landed and cannot any more`); }
     const left = mine().filter((r) => this.o.now() - r.sentMs >= RESEND_MS);
-    if (left.length) {
-      let h: { blockHeight?: number; absoluteSlot: number } | null = null; try { h = await ask("getEpochInfo", (c) => c.getEpochInfo("confirmed")); } catch { /* unknown: they stay open */ }
-      const height = typeof h?.blockHeight === "number" ? h.blockHeight : null;
-      if (height !== null) {
-        const dead = left.filter((r) => height > r.lastValid + MARGIN);
-        if (dead.length) { const b = await look(); if (b && b.slot >= h!.absoluteSlot) for (const r of dead) { if (!sigs.includes(r.sig)) continue; const st = of(b.value, r); if (take(r, st, true) || st) continue; this.recs = this.recs.filter((x) => x !== r); this.stats.expired++; this.o.log(`EXPIRED ${r.plan} | ${r.sig}: it never landed and cannot any more`); } }
-      }
-      // without a height they are sent all the same: the same bytes land once or never
-      await Promise.all(left.filter((r, i) => left.findIndex((x) => x.sig === r.sig) === i && this.recs.includes(r) && r.err === null && r.slot === null && r.raw && (height === null || height <= r.lastValid)).map((r) => { if (theirs) this.o.chain.theirs(1); return this.push(r); }));
-    }
+    // without a height they are sent all the same: the same bytes land once or never
+    if (left.length) await Promise.all(left.filter((r, i) => left.findIndex((x) => x.sig === r.sig) === i && this.recs.includes(r) && r.err === null && r.slot === null && r.raw && (height === null || height <= r.lastValid)).map((r) => { if (theirs) this.o.chain.theirs(1); return this.push(r); }));
     if (JSON.stringify(this.recs.map((r) => [r.sig, r.slot, r.err])) !== before) this.write();
   }
   /** what every read has passed is forgotten */
