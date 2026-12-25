@@ -32,7 +32,7 @@ A liquidation whose debt is not covered by the market's buffer makes the program
 
 One round: read (one request) -> decide -> hand over, without waiting. What it did shows in the accounts of the next reads; only for what they leave open the chain is asked, one request for all (`flights.ts`).
 
-**One transaction for many** (`pack.ts`). 16 traders with one market fit into one, 5 with three markets that all fall; one with eight markets needs two when all fall. Every transaction is run through the program's arithmetic as a whole before it is sent, and by the node once more: one request each. When the program refuses one trader it names him; he is left out and the rest goes again at once, at most 3 requests.
+**One transaction for many** (`pack.ts`). 16 traders with one market fit into one, 5 with three markets that all fall, one with seven. A takeover covers what is missing on its own position only, so a trader gets one for each position that is short, with a refresh between them (the program refuses the second one otherwise). Every transaction is run through the program's arithmetic as a whole before it is sent, and by the node once more: one request each. When the program refuses one trader it names him; he is left out and the rest goes again at once, at most 3 requests.
 
 **Who comes first** (`schedule.ts`). Each trader has a time after which the buffers begin to pay (`slotsLeft`: all his markets go against him as fast as the program allows) and a weight (`weightOf`: what the buffers of our markets pay for him if the price goes on another 10 %).
 
@@ -46,14 +46,16 @@ One round: read (one request) -> decide -> hand over, without waiting. What it d
 
 **Who makes others fail.** Anybody can change his own account, or pay into somebody else's, just before a transaction lands; then all of it fails. That never changes his place in the order, only with whom he travels:
 
-- Other markets than we read (122, 125): from now on he shares only with others like him, 4 together, then 2, then alone. A landing takes one step back.
+- Other markets than we read (122, 125): from now on he shares only with others like him, 4 together, then 2, then alone. A landing takes one step back, once he has caused no refusal for 150 slots.
 - Well again (116) or broke by now: the first time it means nothing, then the same.
-- Transactions with such traders get at most half of a round while others wait, and choose their takeover portfolio after the others.
-- Those who failed on chain because of somebody else: from the second time on half as many together, until one lands.
+- Transactions with such traders get at most half of a round while others wait, and choose their takeover portfolio after the others. Among them whoever was refused last goes last.
+- Those who failed on chain because of somebody else: half as many together each time (16, 8, 4, 2, 1), until one lands. While anybody makes transactions fail, the chain is asked about those on their way by the clock, not one round later.
 - A plan on an account that was read more than 4 slots before is our own mistake, and so is our own portfolio that changed or has too little money. Nobody is blamed for it.
 - Traders whose need may be over three price steps on or back travel apart from the others, 4 at most. The others travel with those of like weight.
 
 **Not seen** after 3 usual landing times (10 to 40 slots, sooner for whoever has little time left): planned again.
+
+**Lists.** Some nodes leave accounts out of a list of portfolios without saying so. Nobody with a place in a market is forgotten because a list does not name him, only when his own read says that he is gone. When the book has fewer units of a market than the market itself, somebody is missing whom the keeper does not know: the list is asked for again after 8, 16, 32, then every 60 s, and after three such lists the health file names the market.
 
 The first request of a round has everything that our markets need and is asked twice when it fails or takes longer than 1.5 s. Any other request may fail or come late: the round goes on, and what comes late is used in the next one.
 
