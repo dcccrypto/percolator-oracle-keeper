@@ -43,7 +43,7 @@ Pause: 1 s while somebody has to be closed or a mark is on its way, 3 s with pos
 | the key can not pay for one transaction | nothing is sent, health code 2 |
 | an answer without the account of a seat is older than the position | it says nothing: asked again in the next round |
 | more markets than `LEAN_MAX_MARKETS` | those with the largest open interest are served, then the newest. Health code 2 and an ALARM in the log, with how many are left out, how many of them have positions, and the first names |
-| strangers' markets with a few dollars whose prices jump all the time | below three quarters of the budget only the 4 that wait longest of the markets with less than a hundredth of all positions are moved in a round, and those whose price gets too old or where the buffer would pay |
+| strangers' markets with a few dollars whose prices jump all the time | six or seven prices share a transaction, a round has 2 for them at 60 requests a minute, and those that wait longest go in turn, so ours is never far behind and closings keep their places |
 | the owner of a portfolio has no account (every pool's) | asked for once a minute, not in every round |
 | the pushers are silent while a seat is marked | the mark can be filled for 150 slots; after that it is made again |
 | a part of the read, or a scan, fails | its accounts are left out of this round |
@@ -92,7 +92,7 @@ Health code 2 says so before it happens: it counts the transactions that would c
 More than that at once is served by size. 20 full markets of $10 seats (20,000 seats in 36 s) are more than 600 requests a minute can close: the largest go first, the buffers pay for the rest. The scan that finds new seats reads every portfolio of the dex (904 bytes each) at most every 20 s (every 40 s when the budget is used up; the mark needs 72 s to use up the margin of a new 5x position) and gives up after 20 s; it has been tried with hundreds, not with 20,000.
 
 ## Settings
-`LEAN_KEEPER=launch`, `LEAN_MANIFEST`, `LEAN_CLUSTER`, `LEAN_RPC_URL`, `LEAN_KEYPAIR`, `LEAN_RPC_PER_MIN` (60 on the shared devnet node), `LEAN_WS_URL`, `LEAN_MAX_MARKETS` (default: as many as requests a minute, from 60 to 2,000), `LEAN_HEALTH_FILE`; without `--live` (or `LEAN_LIVE=1` off mainnet) it only says what it would do. `LIQ_*` and `LEAN_USER_*` are not used. A websocket that is refused is opened again after 2 s, 4 s and so on up to a minute; `LEAN_WS_URL=off` where the node allows none. The key needs SOL for fees and nothing else.
+`LEAN_KEEPER=launch`, `LEAN_MANIFEST`, `LEAN_CLUSTER`, `LEAN_RPC_URL`, `LEAN_KEYPAIR`, `LEAN_RPC_PER_MIN` (60 on the shared devnet node), `LEAN_WS_URL`, `LEAN_MAX_MARKETS` (default: as many as requests a minute, from 200 to 2,000), `LEAN_HEALTH_FILE`; without `--live` (or `LEAN_LIVE=1` off mainnet) it only says what it would do. `LIQ_*` and `LEAN_USER_*` are not used. A websocket that is refused is opened again after 2 s, 4 s and so on up to a minute; `LEAN_WS_URL=off` where the node allows none. The key needs SOL for fees and nothing else.
 Closes that a trader asked for on chain (op 15, then 16) are filled by the pool's seat keeper, another process, or by the trader's browser.
 Winners are only closed on markets whose price our pushers make, not on a market of a user with a Pyth price.
 
