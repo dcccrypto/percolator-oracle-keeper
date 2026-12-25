@@ -47,7 +47,7 @@ export class Keeper {
   lamports: number | null = null; /** this round came early only for markets of users: its read is theirs */ private heated = false;
   private readonly takers: PublicKey[];
   /** positions that we cleared, closed or took over so far */ private moved = 0; /** the price account of a new market is not known yet: the next read has it */ private unseen = false; /** answers for users' markets that came after their round */ private late = new Map<string, Acct | null>();
-  private readonly now: () => number; private readonly o: KeeperOptions; private readonly gone = new Map<string, number>(); private readonly slots = new Map<string, number>(); private readonly foreignMs = new Map<string, number>(); private readonly background = new Set<Promise<void>>(); private readonly busy = new Set<string>(); private stop = false; private clockMs = 0; private unixSeen: bigint | null = null;
+  private readonly now: () => number; private readonly o: KeeperOptions; private readonly gone = new Map<string, number>(); private readonly slots = new Map<string, number>(); private readonly foreignMs = new Map<string, number>(); private readonly background = new Set<Promise<void>>(); private readonly busy = new Set<string>(); private clockMs = 0; private unixSeen: bigint | null = null;
 
   constructor(o: KeeperOptions) {
     this.o = o; const now = (this.now = o.now ?? Date.now), { cfg, log, live } = o, payer = o.payer.publicKey, { pins } = cfg; this.takers = [...cfg.takers, ...cfg.userTakers]; this.stats.startMs = now();

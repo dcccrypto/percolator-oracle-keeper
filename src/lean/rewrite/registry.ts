@@ -40,7 +40,7 @@ export class Registry {
   readonly launches = new Map<string, Launch>();
   readonly served = new Map<string, Served>();
   /** the launcher cfgs as last read */ readonly cfgs = new Map<string, ReturnType<typeof parseLauncherCfg>>(); private counts = new Map<string, bigint>(); private scanned = new Map<string, bigint>();
-  private lastScanMs = -Infinity; private failMs = -Infinity; private fails = 0; private short = false; owner: PublicKey | null = null;
+  private lastScanMs = -Infinity; private failMs = -Infinity; private fails = 0; private short = false;
   /** why records were refused, for health and tests */
   readonly stats = { scans: 0, scanFails: 0, records: 0, refused: 0, waiting: 0 };
   constructor(private readonly pins: Pins, private readonly now: () => number, private readonly log: (l: string) => void, private readonly max = 200) {
@@ -60,7 +60,7 @@ export class Registry {
 
   /** every launch of the read whose accounts are in it is judged anew */
   use(read: ReadonlyMap<string, Acct | null>): void {
-    for (const k of this.pins.launcherCfgs) { const a = read.get(k.toBase58()); if (!a || !this.pins.launcher || !a.owner.equals(this.pins.launcher)) continue; try { const c = parseLauncherCfg(a.data); this.counts.set(k.toBase58(), c.marketCount); this.owner = c.protocolOwner; this.cfgs.set(k.toBase58(), c); } catch { /* not a cfg of this version: said by health */ } }
+    for (const k of this.pins.launcherCfgs) { const a = read.get(k.toBase58()); if (!a || !this.pins.launcher || !a.owner.equals(this.pins.launcher)) continue; try { const c = parseLauncherCfg(a.data); this.counts.set(k.toBase58(), c.marketCount); this.cfgs.set(k.toBase58(), c); } catch { /* not a cfg of this version: said by health */ } }
     for (const l of this.launches.values()) {
       if (l.state === "refused" || !read.has(l.cfg.toBase58()) || !read.has(l.key)) continue;
       const bank = read.get(l.cfg.toBase58())?.slot ?? 0; if (bank < (l.bank ?? 0)) continue; l.bank = bank; // a node that is behind must not start a paused market again
@@ -98,13 +98,14 @@ export class Registry {
     if (!r.percolator.equals(P.percolator) || !r.market.equals(l.market) || r.marketId !== mk.marketId) return { no: "its relay cfg is for another market" };
     const pda = deriveRelayPda(P.feedRelay, l.cfg)[0]; if (!mk.oracleAuth.equals(pda)) return { no: "the relay is not its oracle" };
     // somebody else as guardian could stop the price at will and leave the traders with it
-    if (l.official === null && !this.owner) return { wait: "the launcher cfg was not read yet" };
+    // (each launch has the owner of its own launcher cfg; for a market of the manifest, whose launch we may not know, any of ours will do)
+    const under = l.under && this.cfgs.get(l.under.toBase58()), owners = under ? [under.protocolOwner] : l.official !== null ? [...this.cfgs.values()].map((x) => x.protocolOwner) : []; if (l.official === null && !under) return { wait: "the launcher cfg was not read yet" };
     // a PushFeed market: a feed of a pusher set that is not ours could show any price. FeedRelay asks the same of its root; the pins say it again
     const push = r.sourceType === SOURCE_PUSH;
     if (push && (!r.sourceOwner.equals(P.push!.program) || !P.push!.sets.some((x) => x.toBuffer().equals(Buffer.from(r.sourceFeedId))))) return { no: "its price feed is not one of our pusher sets" };
     if (push && mk.maxMoveBps !== USER_MARKET.maxMoveBps) return { no: "it reads a PushFeed but has no user terms" };
-    const guard = push ? P.push!.registrar ?? this.owner : this.owner;
-    if (guard && !r.guardian.equals(guard)) return { no: `the guardian of its relay is not the ${push && P.push!.registrar ? "relay registrar" : "protocol owner"}` };
+    const guards = push && P.push!.registrar ? [P.push!.registrar] : owners;
+    if (guards.length && !guards.some((x) => r.guardian.equals(x))) return { no: `the guardian of its relay is not the ${push && P.push!.registrar ? "relay registrar" : "protocol owner"}` };
     return { ok: { ...base, authority: pda, sources: [r.sourceAccount], maxSourceAge: r.maxSourceAge, maxConfBps: r.maxConfBps, halted: r.halt === 1, ...(push ? { push } : {}) } };
   }
 

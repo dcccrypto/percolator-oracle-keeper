@@ -37,7 +37,14 @@ test("what is not there yet is waited for, and a node that is behind does not en
   for (const o of [{ market: null }, { relay: null }, { relay: account("relay", (b) => b.fill(0)) }, { relay: { ...account("relay"), data: Buffer.alloc(0), owner: other } }] as Accts[]) { const x = served(o); assert.equal(x.state, "wait"); x.r.use(read()); assert.equal(x.r.served.size, 1); x.r.use(read({ market: null, relay: null })); assert.equal(x.r.served.size, 1); }
   const x = served({ launcherCfg: null }); assert.equal(x.state, "served"); // the owner was known from the read before
 });
-test("the owner of the launcher is not known yet: a launch waits for it instead of being trusted", () => { const { r } = made(); r.scanResult([row()]); r.use(read({ launcherCfg: null })); assert.equal(r.served.size, 0); r.use(read()); assert.equal(r.served.size, 1); assert.ok(r.owner!.equals(OWNER)); });
+test("the owner of the launcher is not known yet: a launch waits for it instead of being trusted", () => { const { r } = made(); r.scanResult([row()]); r.use(read({ launcherCfg: null })); assert.equal(r.served.size, 0); r.use(read()); assert.equal(r.served.size, 1); });
+test("two launcher cfgs with different owners: each launch needs the owner of its own, in whatever order they are read; a market of the manifest is never refused because of the other one", () => {
+  const second = Keypair.generate().publicKey, at = account("launcherCfg").data.indexOf(OWNER.toBuffer()); assert.ok(at > 0); const two = account("launcherCfg", put(other, at));
+  for (const cfgs of [[K("launcherCfg"), second], [second, K("launcherCfg")]]) for (const how of ["first", "second", "manifest"]) {
+    const { r } = made({ launcherCfgs: cfgs, ...(how === "manifest" ? { official: [{ symbol: "BTC", market: K("market"), cfg: K("relay"), oracle: "relay" as const }] } : {}) }), all = (): Map<string, Acct | null> => new Map([...read(), [second.toBase58(), two]]);
+    if (how !== "manifest") r.scanResult([row(how === "second" ? put(second, 8) : undefined)]); r.use(all()); assert.equal(r.served.size, how === "second" ? 0 : 1, `${how}, ${cfgs[0].equals(second) ? "read last" : "read first"}`);
+  }
+});
 
 test("scans: at the start, when the count grows, slowly otherwise, again when a node knew fewer, with pauses after failures", () => {
   const { b, r } = made(), count = (n: bigint) => r.use(read({ launcherCfg: account("launcherCfg", (x) => x.writeBigUInt64LE(n, 240)), market: null, relay: null })); assert.equal(r.scanDue(), true); count(1n); r.scanResult([row()]); b.ms += 2_000; assert.equal(r.scanDue(), false);
