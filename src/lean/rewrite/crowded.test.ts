@@ -23,3 +23,7 @@ test("a blockhash is renewed every 20 s; when no new one is to be had it serves 
   let down = false, n = 0; const b = bench(), chain = chainOf({ getLatestBlockhash: () => { if (down) throw new Error("429"); return { blockhash: `h${++n}`, lastValidBlockHeight: 1 }; } }, b.now), hash = () => chain.blockhash().then((x) => x.blockhash, () => "none");
   assert.equal(await hash(), "h1"); b.ms += 20_000; assert.equal(await hash(), "h1"); b.ms += 1; assert.equal(await hash(), "h2"); down = true; b.ms += 45_000; assert.equal(await hash(), "h2"); b.ms += 1; assert.equal(await hash(), "none"); down = false; assert.equal(await hash(), "h3"); down = true; chain.dropBlockhash(); assert.equal(await hash(), "none");
 });
+test("after a quiet minute the first burst is refused by a node that answers four a second and keeps six in store: it is taken for one of three a second or more, not for one of the few that were asked before", async () => {
+  let tokens = 6, at = 0; const b = bench(), chain = chainOf({ getLatestBlockhash: () => { tokens = Math.min(6, tokens + ((b.now() - at) * 4) / 1_000); at = b.now(); if (tokens < 1) throw new Error("429 Too Many Requests"); tokens--; return { blockhash: "h", lastValidBlockHeight: 1 }; } }, b.now, 240), ask = () => chain.call("getLatestBlockhash", (c) => c.getLatestBlockhash()).catch(() => 0);
+  for (let i = 0; i < 12; i++) { b.ms += 2_000; await ask(); } assert.equal(chain.rate, null); for (let i = 0; i < 15; i++) await ask(); assert.ok(chain.rate! >= 3 && chain.rate! <= 4, `${chain.rate}`);
+});

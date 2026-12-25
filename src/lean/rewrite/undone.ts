@@ -13,7 +13,7 @@ const TEXT: Record<string, string> = { under: "below the line of their pool and 
 export class Undone {
   private since = new Map<string, Due & { ms: number; slot: number }>(); /** the last read */ private last: { ms: number; slot: number } | null = null;
   /** all that is due now, after a read */
-  note(due: readonly Due[], ms: number, slot: number): void { const was = this.since, l = this.last, from = { ms: Math.max(l?.ms ?? ms, ms - BACK_MS), slot: Math.max(l?.slot ?? slot, slot - BACK_SLOTS) }; this.last = { ms, slot }; this.since = new Map(due.map((x) => { const y = was.get(x.what); return [x.what, y && y.at === x.at ? { ...y, small: x.small } : { ...x, ...from }]; })); }
+  note(due: readonly Due[], ms: number, slot: number): void { const was = this.since, l = this.last, from = { ms: Math.max(l?.ms ?? ms, ms - BACK_MS), slot: Math.min(slot, Math.max(l?.slot ?? slot, slot - BACK_SLOTS)) }; this.last = { ms, slot }; this.since = new Map(due.map((x) => { const y = was.get(x.what); return [x.what, y && y.at === x.at ? { ...y, slot: Math.min(y.slot, slot), small: x.small } : { ...x, ...from }]; })); }
   /** what has waited too long, the longest first */
   late(ms: number, slot: number, most = UNDONE_MS): Waiting[] { return [...this.since.values()].filter((x) => ms - x.ms >= most).map((x) => ({ what: x.what, market: x.market, ...(x.small ? { small: true } : {}), ms: ms - x.ms, slots: Math.max(0, slot - x.slot) })).sort((a, b) => b.ms - a.ms); }
   /** one line for each kind */
