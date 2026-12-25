@@ -2,7 +2,7 @@
  * rewrite/pack.ts — many pieces of urgent work in one transaction (design: docs/lean-keeper-rewrite.md, "One transaction for many"). Every piece is run through the program's own arithmetic behind the ones before it, so the
  * transaction as a whole works on the accounts that were read. Pure: nothing is sent here.
  *
- *   TakeBatch     [refresh taker, (refresh loser, takeover, takeover ...) for each trader]. One takeover portfolio; 16 traders with one market fit, 5 with eight
+ *   TakeBatch     [refresh taker, (refresh loser, takeover, refresh loser, takeover ...) for each trader], one takeover for each position that is short. One takeover portfolio; 16 traders with one market fit, 5 with three, 1 with seven
  *   CloseBatch    [liquidate, liquidate ...]
  *   RefreshBatch  [refresh, refresh ...]: whoever owes a gain, then the one who gets it
  */
@@ -16,7 +16,7 @@ import type { Pins } from "./registry.js";
 const TIP_BYTES = 12, ROOM = TX_MAX - TIP_BYTES;
 /** compute units, from above: measured 2,600 for a refresh of one market and 1,900 for each more, 7,000 to 18,500 for a takeover (lab/cap.ts); the limit asked for is 30 % more */
 const refreshCu = (markets: number) => 2_000 + 2_600 * markets, takeCu = (markets: number) => 8_000 + 4_000 * markets, closeCu = (markets: number) => 7_000 + 4_500 * markets;
-/** the share of a transaction that a piece of work takes: measured on the bytes of real ones (16 takeovers of traders with one market fit, 5 of traders with three that all fall, less than one with eight) */
+/** the share of a transaction that a piece of work takes: measured on the bytes of real ones (16 takeovers of traders with one market fit, 5 of traders with three that are all short, one with seven) */
 export const costOf = (kind: "take" | "close" | "refresh", /** his markets */ markets: number, /** positions to take over */ takes = 1): number => (kind === "take" ? 32 + takes * (13 + 10 * markets) : 35 + markets) / (880 - 32 * (markets - 1));
 export const cuLimit = (cu: number): number => Math.min(1_400_000, Math.ceil(cu * 1.3) + 30_000);
 export interface Env { pins: Pick<Pins, "percolator" | "dex">; payer: PublicKey; slot: bigint }
@@ -42,7 +42,7 @@ export class TakeBatch extends Pack<TakePart> {
   /** what serving him here would be, with as many of his positions as fit; or why it is not possible. `keep`: money of the portfolio that must stay out of it */
   plan(c: Check, wants: Want[], keep: bigint): TakePart | string {
     if (this.why) return this.why; let why = "the transaction would be too long";
-    for (let n = wants.length; n > 0; n = n > 4 ? n >> 1 : n - 1) {
+    for (let n = wants.length; n > 0; n = n > 8 ? n >> 1 : n - 1) {
       const w = wants.slice(0, n), s = serve(c.p, w, this.taker, this.markets, this.e.slot, keep); if (!s.ok) return s.why;
       const ixs = s.steps.map((x) => (x.op === "refresh" ? refreshIx(this.e, x.who === "loser" ? c.p.key : this.before.key, x.markets) : takeover(this.e.pins.percolator, { dex: this.e.pins.dex, loserPortfolio: keyOf(c.p.key), takerPortfolio: keyOf(this.before.key), taker: this.e.payer, markets: x.markets.map((y) => y.market), market: keyOf(x.market), contracts: x.ask })));
       const part: TakePart = { who: c.p.key, c, wants: w, service: s, ixs, cu: s.steps.reduce((a, x) => a + (x.op === "refresh" ? refreshCu : takeCu)(x.markets.length), 0) }; if (this.fits(part)) return part; if (this.parts.length) return why;

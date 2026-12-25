@@ -38,7 +38,7 @@ export class Tidy {
   flies(k: string): boolean { return this.sent.has(k); }
   private pays(r: Round, ms: Iterable<string>): boolean { for (const k of ms) { const v = r.served.get(k); if (v && (v.official || this.o.budgets.try(k))) return true; } return false; }
   private refresh(p: Pfl): TransactionInstruction { return refreshPortfolio(this.o.pins.percolator, { dex: this.o.pins.dex, portfolio: keyOf(p.key), markets: marketsOf(p).map((m) => m.market) }); }
-  private item(c: Check, kind: Kind, own: boolean, ixs: TransactionInstruction[], text: string): Item { return { key: id(c.p.key, kind, own), who: c.p.key, ixs, group: kind, own, text, ...(own ? { maxPauseMs: PAUSE_MS } : {}) }; }
+  private item(c: Check, kind: Kind, own: boolean, ixs: TransactionInstruction[], text: string): Item { return { key: id(c.p.key, kind, own), who: c.p.key, ixs, group: kind, own, text, ...(kind === "refresh" ? { many: REFRESH_MAX } : {}), ...(own ? { maxPauseMs: PAUSE_MS } : {}) }; }
   /** what was sent and now shows its effect */
   watch(r: Round): void {
     for (const [k, of] of this.sent) { const row = r.book.rows.get(k), now = row && stamp(row.p); for (const [x, was] of of) if (now !== was) { of.delete(x); this.o.batch.landed(x); } else if (this.o.batch.ready(x, r.slot)) of.delete(x); if (!of.size) this.sent.delete(k); }

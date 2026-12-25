@@ -79,3 +79,5 @@ T("SLOW transactions land after 8 slots, one in ten never does, and the node ref
   const s = await stage(), { w } = s; s.crowd.push(...many(80, () => s.open(1_000))); await w.run(s.k, 60_000); w.lag = 8; let seed = 7, lost = 0; const r = () => ((seed = (seed * 1_103_515_245 + 12_345) & 0x7fffffff) / 0x7fffffff);
   w.fault = (m, a) => { if (r() < 0.2) throw new Error("429 Too Many Requests"); if (m === "sendTransaction" && w.takes(m, [a[0]]).length && r() < 0.1) { lost++; return "taken"; } return undefined; }; const more = { get lost() { return lost; } }; await fall(c, s, { more });
 });
+T("HALF 160 with $1,000 on 60 requests a minute, the setting if none is given", async (c) => { const s = await stage(60); s.crowd.push(...many(160, () => s.open(1_000))); await s.w.run(s.k, 60_000); await fall(c, s); });
+T("PAID 1,200 with $1,000 on a node with 25 requests a second", async (c) => { const s = await stage(1_500); s.crowd.push(...many(1_200, () => s.open(1_000))); await s.w.run(s.k, 60_000); await fall(c, s); });

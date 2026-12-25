@@ -63,7 +63,7 @@ export class Liquidator {
   /** there is more urgent work than one round has transactions for */ crowd = false; /** how many need something now */ private waiting = 0;
   /** requests that a round needs now: the read and the prices, and when somebody is in trouble a transaction, a blockhash or the fates */
   get needs(): number { return this.waiting ? (this.crowd ? 8 : 4) : 2; }
-  /** portfolio -> since when it is in trouble, and why nothing was done yet */
+  /** portfolio -> since when it is in trouble without being served, and why nothing was done yet */
   readonly risk = new Map<string, { sinceMs: number; slot: number; why: string; text: string; own: boolean }>();
   readonly alarms = new Map<string, string>(); /** the same about markets of users */ readonly userAlarms = new Map<string, string>();
   readonly flights: Flights; readonly tidy: Tidy;
@@ -226,7 +226,7 @@ export class Liquidator {
   /** since when each is in trouble, and why it still is. Those for whom nothing can be done make the rounds fast only for a while */
   private note(r: Round, all: ReadonlyMap<string, Check>, why: ReadonlyMap<string, string>): void {
     const t = this.o.now(); for (const [k, c] of all) {
-      if (!inTrouble(c)) { if (why.has(k)) { if (this.own(r, c)) this.hot = true; else this.hotUser = true; } continue; } const own = this.own(r, c), x = this.risk.get(k), w = why.get(k) ?? x?.why ?? "queued", idle = /^(no takeover|broke, but|it is one of|a little)/.test(w), fresh = !x || (own && !x.own), sinceMs = fresh ? t : x.sinceMs, slot = fresh ? r.slot : x.slot; /* earlier trouble on a user's market does not count for ours */
+      if (!inTrouble(c)) { if (why.has(k)) { if (this.own(r, c)) this.hot = true; else this.hotUser = true; } continue; } const own = this.own(r, c), x = this.risk.get(k), w = why.get(k) ?? x?.why ?? "queued", idle = /^(no takeover|broke, but|it is one of|a little)/.test(w), fresh = !x || (own && !x.own) || this.flights.landed(k) > x.slot, sinceMs = fresh ? t : x.sinceMs, slot = fresh ? r.slot : x.slot; /* earlier trouble on a user's market does not count for ours, nor what was before we served him */
       if (!idle || t - sinceMs < HOT_MS) { if (own) this.hot = true; else this.hotUser = true; } if (!x || x.why !== w) this.once(`${k}:${w.replace(/\d+/g, "#")}`, `AT RISK ${k} (${c.state}, has ${usd(c.money)}, needs ${usd(c.mm)}, owes ${usd(c.loss)}): ${w}`);
       if (this.mine.has(k) && c.state === "broke") this.alarmsOf(k).set(k, `our takeover portfolio ${short(k)} is broke`); this.risk.set(k, { own, sinceMs, slot, why: w, text: `${short(k)} on ${[...new Set(c.risk.map((l) => nameOf(r, l.market)))].join("/") || "?"}` });
     }

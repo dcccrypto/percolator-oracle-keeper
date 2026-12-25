@@ -10,7 +10,7 @@ One process does everything. It needs no market list: launched markets are found
 | Find markets | The launcher cfg's `marketCount` is part of the read of every round. When it grows, the launcher records are scanned at once; a full scan every 5 minutes finds what was missed. A market is served only with one of our launcher cfgs, our dex, FeedRelay mode 1 and the protocol owner as guardian. |
 | Price crank | Positions open: when the feed is 10 bps away, once a minute for funding, and before the price is too old. Empty: 25 bps, and before it is too old. One crank moves the mark by at most `maxMoveBps` (6), so a large move takes many. Funding is index units, computed by the program. |
 | Refresh (Op 10) | A portfolio is refreshed with all its markets, in ascending order. Those with a loss come first, because a gain is paid whole or not at all from what losers paid in. A trader in trouble who is owed a gain that would save him waits up to 40 slots for it, once in 150 slots, and not when he has 40 slots or less left. The losers and he are refreshed in the same transaction as far as they fit. |
-| Takeover (Op 15) | A position below its maintenance margin goes to one of our portfolios at the mark. The program gives only what is needed at that price, so a long fall takes several. He is taken over when 5 % of his margin is missing, after 25 slots, or at once when there is little time or much room: not at every step of the price. All his positions that are short go in one transaction, and up to 16 traders share one. |
+| Takeover (Op 15) | A position below its maintenance margin goes to one of our portfolios at the mark. The program gives only what is needed at that price, so a long fall takes several. He is taken over when 5 % of his margin is missing, after 25 slots, or when he has 40 slots or less left. When less is missing he is served as well, but only in places that nobody else needs: in transactions that are not full, and in more of them while over half of the budget is saved up. All his positions that are short go in one transaction, and up to 16 traders share one. |
 | Liquidation (Op 12) | Only when the trader owes more than he has free; the program refuses anybody else (116). |
 | Dead positions (Op 13), resolve (Op 16), claims (Op 17) | When the budget has room. A market is resolved only when its pool covers every gain; otherwise a person decides (alarm). |
 | Wiped-out side | A side with units but no contracts (after a takeover or a liquidation): the program refuses every new position on it. Everybody on it, the pool too, is refreshed and cleared (Op 10 + 13) from the next round on, 24 portfolios in each, whatever the budget says. |
@@ -40,14 +40,15 @@ One round: read (one request) -> decide -> hand over, without waiting. What it d
 - Otherwise the program chooses who can be saved: one after the other, the largest weight for its share of a transaction first; and once more the largest weight first. The answer that saves more holds.
 - Of those, whoever has less than 80 slots left goes first, and among them who loses most by waiting one more round. A trader can go under within 167 slots of reaching his margin at the earliest, so 80 leave time for several tries.
 - Then those who cannot be saved in time, then the others.
+- A new transaction is opened by whoever comes first in this order. Weight never moves anybody forward: it only decides who can be saved when not all can.
 
-**How much** (`Keeper.most`). A round has as many transactions as the request budget earned since the last one, less its reads and prices, and an eighth of what is saved up; at least one, at most 200. With more work than that rounds are longer (6 requests each, up to 4 s), so that the reads cost less of it.
+**How much** (`Keeper.most`). A round has as many transactions as the request budget earned since the last one, less its reads and prices, and an eighth of what is saved up; at least one, and at most 12 or what the budget has in a second (nodes count by the second), 200 at the most. What users' markets cost counts, too; only our own traders who have to be served in this round go beyond it. Up to one minute of the budget is saved up, so the first minute of a crash may use twice the budget. With more work than that rounds are longer (6 requests each, up to 4 s), so that the reads cost less of it.
 
 **Who makes others fail.** Anybody can change his own account, or pay into somebody else's, just before a transaction lands; then all of it fails. That never changes his place in the order, only with whom he travels:
 
 - Other markets than we read (122, 125): from now on he shares only with others like him, 4 together, then 2, then alone. A landing takes one step back.
 - Well again (116) or broke by now: the first time it means nothing, then the same.
-- Transactions with such traders get at most half of a round while others wait.
+- Transactions with such traders get at most half of a round while others wait, and choose their takeover portfolio after the others.
 - Those who failed on chain because of somebody else: from the second time on half as many together, until one lands.
 - A plan on an account that was read more than 4 slots before is our own mistake, and so is our own portfolio that changed or has too little money. Nobody is blamed for it.
 - Traders whose need may be over three price steps on or back travel apart from the others, 4 at most. The others travel with those of like weight.
@@ -56,7 +57,7 @@ One round: read (one request) -> decide -> hand over, without waiting. What it d
 
 The first request of a round has everything that our markets need and is asked twice when it fails or takes longer than 1.5 s. Any other request may fail or come late: the round goes on, and what comes late is used in the next one.
 
-What stays possible: above the limit in "Size and cost" the lightest traders are lost. Whoever holds both sides of a market in two portfolios pays little for a position, so somebody with money can fill the queue, and is served by the same rule as everybody.
+What stays possible: above the limit in "Size and cost" the lightest traders are lost. Whoever holds both sides of a market in two portfolios pays little for a position, so somebody with money can fill the queue, and is served by the same rule as everybody. Another liquidator who sees each of our transactions and takes one trader of it first every time stops all of ours: then only his takeovers count. At most 40 traders a round have their unpaid gains looked at; in a larger crowd somebody whose gain would have saved him may be taken over. One of our own takeover portfolios below its margin is not taken over by another one: it is an alarm, add money to it.
 
 ## Two classes of markets
 
@@ -71,7 +72,8 @@ Anybody can launch a market, stop its price, or leave dust positions in it. None
 - Whose work is it? A takeover: the market's. A closing or a refresh is ours when at least $1 of the loss is on one of our markets, or the trader has nothing elsewhere. A refresh that pays a gain is ours when it is a gain of $1 or more on one of ours that keeps him above his margin. A little BTC in a stranger's portfolio makes nothing ours.
 - What the keeper remembers about a trader (what is on its way, whether he made transactions fail, since when he waits for a gain) is kept apart for each class. A takeover on a user's market that is refused or on its way does not hold back one on BTC.
 - The limit of $1,000 counts what we hold, what was sent and may still land (300 slots), and what this round sends, each at the most it can bring. The amount asked for is never open-ended. What is on its way is never more than half of the room, and an eighth in the first 300 slots after a start: a keeper that was just started, or a second one, does not know what the other has sent.
-- The fuller the places of our portfolios for users' markets are, the more a position has to be worth to get a new one: with all but the last taken, about $200.
+- A market gets one place for each side: a second one only when the portfolio that holds it has no money. The fuller our places for users' markets are, the more a position has to be worth to get a new one: $1 when a quarter is taken, $16 at half, $80 at three quarters, about $190 for the last one.
+- One portfolio has 8 places. With more users' markets (counted by side) than places the rest get no takeovers and are only closed when broke (`no free place` in the log): one portfolio for every 8 of them.
 
 What remains possible: a stranger can stop takeovers in OTHER users' markets, and then their broke traders are closed and their buffers pay. A pause of one of our own markets for more than 4 minutes blocks the portfolios that hold it: two official portfolios for each of our markets avoid that. A trader's own losses in a user market count against his BTC position, as the program says. Takeover money can run out in a long fall.
 
@@ -96,8 +98,18 @@ Measured with the real programs (`e2e/longtail.test.ts`):
 
 ## Size and cost (measured on the real programs)
 
-8 markets in one portfolio: a takeover with its refreshes is at most 680 bytes and 64,000 CU.
-Requests per minute: 12 with no launched market, 15 with 10 and 20 with 50 empty ones; 26 and 38 when all have positions. A price that is far behind costs about 2 requests per step.
+One transaction (1,232 bytes): 16 takeovers of traders with one market, 5 of traders with three that all fall; 24 closings; 24 refreshes. A takeover costs about 10,000 CU.
+
+How many traders can cross their margin in the same second and all be saved, when the price falls as fast as the program allows (a stranger moves it in every slot, 240 ms slots, 14 %, `e2e/many.test.ts`):
+
+| requests a minute | with one market each | with BTC, ETH and SOL each |
+|---|---|---|
+| 120 (also on a node that refuses everything above that) | 320 | 100 |
+| 60 (the setting if `LEAN_RPC_PER_MIN` is not given) | about half | about half |
+
+The old keeper: about 7. Above that the health file says `more traders in trouble than this request budget can serve in time`.
+What it needs besides: money. A trader with 11.3 % margin whose market falls 14 % sells nearly his whole position to us, and we need 10 % of what we take, and the loss of the fall after that.
+Requests per minute when nothing happens: 12 with no launched market, 15 with 10 and 20 with 50 empty ones; 26 and 38 when all have positions. A price that is far behind costs about 2 requests per step.
 
 ## Service
 
@@ -115,6 +127,6 @@ No `user` line = no takeovers in users' markets, only broke traders are closed t
 
     LEAN_REAL_PROGRAMS=1 [SHARD=0/8] [CASE=GIFT,PAUSE] node --import tsx/esm --test src/lean/rewrite/e2e/*.test.ts
 
-`LEAN_ELF_CORE`, `LEAN_ELF_OURS` and `LITESVM_DIR` name other program files. Without any of these the tests are skipped. `WORLDS=40 WORLD_FROM=100 CASE=RANDOM` runs more of the random crowds (`crowds.test.ts`). `SLOT_MS=240` makes the slots as fast as devnet's (default 400).
+`LEAN_ELF_CORE`, `LEAN_ELF_OURS` and `LITESVM_DIR` name other program files. Without any of these the tests are skipped. `WORLDS=40 WORLD_FROM=100 CASE=RANDOM` runs more of the random crowds (`crowds.test.ts`). `SLOT_MS=240` makes the slots as fast as devnet's (default 400): `e2e/many.test.ts` is meant for that, and it is what the numbers above come from.
 
 `e2e/stack-run.ts` runs the installed service through every duty against a stack deployed on a local surfpool; `e2e/stack-pause.ts` pauses two markets while a BTC trader goes under; `e2e/stack-rates.ts` counts its requests with 3 and 6 markets, also through a copy of the RPC gateway (settings in `e2e/stack.ts`).

@@ -187,6 +187,8 @@ export function serve(loser: Portfolio, wants: readonly Want[], taker: Portfolio
   const r0 = refresh("loser"); if (r0) return no(r0.code, "the refresh of the loser is refused");
   for (const w of wants) {
     if (passedMarkets([L, T]).length > 16) { first ??= no(null, "too many markets"); continue; }
+    // a takeover covers what is missing on its own position and leaves crumbs of free money behind; while he has free money the program wants what is short refreshed first
+    if (takes.length && L.legs.some((l) => l.lockedMm < l.cachedMm)) { const bad = refresh("loser"); if (bad) { first ??= no(bad.code, "a refresh between two takeovers is refused"); break; } }
     const units = (x: Portfolio) => x.legs.find((l) => mkt(l) === w.market)?.rawBasis ?? 0n, run = (ask: bigint, shy: boolean) => simulateTakeover({ loser: L, taker: shy ? { ...T, capital: T.capital > keep ? T.capital - keep : 0n } : T, markets: mk, slot, market: keyOf(w.market), contracts: ask });
     let whole = run(U64_MAX, true);
     // what the loser paid into a market may make a gain of the taker payable, or the other way round: the program wants that done first

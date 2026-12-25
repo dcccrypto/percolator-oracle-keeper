@@ -10,7 +10,7 @@ import { TX_MAX, txSize } from "./core.js";
 import type { Bucket } from "./budget.js";
 import type { Chain, Fired } from "./chain.js";
 
-export interface Item { /** what it is about: pauses and what is on its way are kept for each of these */ key: string; /** the portfolio, when it is about one */ who?: string; /** urgent and ours: its own transaction, no pause after a refusal or a miss, and sent again when no effect shows after so many slots */ rush?: number; /** `rush`, but may share a transaction with others of its group until it was refused once */ packs?: boolean; /** a price of ours: with the fee and the compute limit of an urgent one, and sent again after QUICK_SLOTS; its pauses are the usual ones */ quick?: boolean; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean; /** it is about a market of the manifest. Those are never in one `send` with strangers' */ own?: boolean }
+export interface Item { /** what it is about: pauses and what is on its way are kept for each of these */ key: string; /** the portfolio, when it is about one */ who?: string; /** urgent and ours: its own transaction, no pause after a refusal or a miss, and sent again when no effect shows after so many slots */ rush?: number; /** `rush`, but may share a transaction with others of its group until it was refused once */ packs?: boolean; /** a price of ours: with the fee and the compute limit of an urgent one, and sent again after QUICK_SLOTS; its pauses are the usual ones */ quick?: boolean; ixs: TransactionInstruction[]; /** items of different groups never share a transaction */ group: string; /** so many of its group in one, when that is more than the batcher's `max` */ many?: number; text: string; /** sent also when the node gives no verdict */ must?: boolean; /** longest pause after failures, default 10 min */ maxPauseMs?: number; /** a price that will soon be too old to trade at */ renew?: boolean; /** it is about a market of the manifest. Those are never in one `send` with strangers' */ own?: boolean }
 interface Mark { /** it is being handed over at this moment */ flying?: boolean; rush: number; quick: boolean; maxPauseMs: number; fails: number; untilMs: number; alone: boolean; misses: number; sentSlot: number | null; why: string }
 export interface BatchStats { sent: number; items: number; refused: number; noVerdict: number; held: number }
 
@@ -53,7 +53,7 @@ export class Batcher {
       if ((i.rush && !i.packs) || this.marks.get(i.key)?.alone) { out.push([i]); continue; }
       // an urgent one that was sent without effect: somebody made one of the others fail between the simulation and the landing. Half as many travel together the next time
       const part = i.rush ? Math.min(4, this.marks.get(i.key)?.misses ?? 0) : 0, group = part ? `${i.group}/${part}` : i.group, b = open.get(group);
-      if (b && b.length < Math.max(1, this.o.max >> part) && txSize([...b, i].flatMap((x) => x.ixs), this.o.payer) <= TX_MAX) { b.push(i); continue; }
+      if (b && b.length < Math.max(1, Math.max(this.o.max, i.many ?? 0) >> part) && txSize([...b, i].flatMap((x) => x.ixs), this.o.payer) <= TX_MAX) { b.push(i); continue; }
       const n = [i]; open.set(group, n); out.push(n);
     }
     return out;
