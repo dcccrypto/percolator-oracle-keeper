@@ -410,5 +410,6 @@ test("Jupiter silent, through the whole pusher: it posts on for 5 minutes at the
   p = await start(); assert.equal(await ticks(150), 15, "a restart goes on with the same last price"); assert.equal(feed.price, 101_500_000n);
   assert.equal(await ticks(200), 0, "5 minutes are over, also for the one that started in between"); assert.match(p.health.markets.A!.lastReason ?? "", /min_sources/);
   world.jup = 110; walk.length = 0; assert.equal(await ticks(120), 12); assert.equal(feed.price, 110_000_000n);
+  for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f)); world.jup = null; r.logs.length = 0; p = await start(); assert.equal(await ticks(60), 0, "no last price to go on with"); assert.ok(!r.logs.some((l) => l.includes("jupiter_silent"))); await ticks(30); assert.ok(r.logs.some((l) => l.includes("kind=jupiter_silent market=A") && l.includes("nothing is published")), "told after a minute"); assert.equal(p.health.markets.A!.quietSec, -1); world.jup = 110; await ticks(20); r.logs.length = 0; assert.equal(await ticks(120), 12); assert.ok(!r.logs.some((l) => l.includes("jupiter_silent")));
   let was = 101_500_000n; for (const x of walk) { assert.ok(x >= was && (x - was) * 10_000n <= was * 300n, `${was} -> ${x}`); was = x; } assert.ok(walk[5]! * 10_000n <= 101_500_000n * 11_000n, "10 % in a minute at most");
 });

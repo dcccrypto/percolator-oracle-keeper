@@ -135,6 +135,9 @@ test("cache: a refusal that says when the window opens again is waited for until
   for (const reset of [sec + 900, sec - 5, 0]) { c.store("j", new Error(`HTTP 429 reset=${reset}`), T0); assert.ok(c.lookup("j", 4_000, T0 + 9_900), `${reset}`); assert.equal(c.lookup("j", 4_000, T0 + 10_100), null, "never longer than 10 s"); }
   assert.equal(c.read("j")?.quote?.price, 5); c.store("j", new Error("jupiter: no price for mint"), T0); assert.equal(c.read("j")?.quote, undefined);
 });
+test("hub: a newer price in memory goes before an older one in the shared file", () => {
+  const c = new SourceCache(fs.mkdtempSync(path.join(os.tmpdir(), "pfp-newer-"))), hub = new SourceHub({ nowMs: () => 1_000_000 } as never, undefined, undefined, c) as any, bad = new Error("HTTP 500"); c.store("j", { price: 5, time: 900 }, 900_000); hub.lastJup.set("j", { price: 6, time: 950 }); assert.equal(hub.kept("j", bad).price, 6); hub.lastJup.set("j", { price: 4, time: 850 }); assert.equal(hub.kept("j", bad).price, 5); hub.lastJup.clear(); assert.equal(hub.kept("j", bad).price, 5);
+});
 test("hub: Jupiter's last price stays, with its own time, whatever goes wrong with it, with and without the shared file", async () => {
   for (const shared of [true, false]) {
     let now = 1_800_000_000_000, mode = "ok"; const M = "So11111111111111111111111111111111111111112";

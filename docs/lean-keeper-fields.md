@@ -102,7 +102,7 @@ There every market counts the same. Its order of closings uses nothing of this b
 | `Fees.last` | who fills up what a market can take in a block; the network | keeper.ts: what became of the last ten for each market. More is offered after two in a row were lost, or three of ten | ten for each market |
 | `Chain.unsure` | our own sends; the network | transactions without an effect: in the next round the node is asked once whether they landed | 1,000 at most; launch.ts empties it in every round, keeper.ts takes 256 with the next question about its own transactions, or when over half of the budget is there |
 | `Winners.filled` | the chain | who was closed is not marked again before his portfolio was read anew | gone with that read |
-| `Winners.wideAt` | who has seats on both sides of a pool | op 22 waits for op 23 where the pool would take a place over | 10 slots |
+| `Winners.wideAt` | who has seats on both sides of a pool | op 22 waits for op 23 where the pool would take a place over | 10 slots after the last pair that was closed (the open contracts fell by a hundredth), 60 in all |
 | `LaunchKeeper.closedDex` | nobody: it is fixed when the dex is made | a warning in the log and health when the dex is open | |
 | `LaunchKeeper.lamports` | everybody who causes work | below `LEAN_PAYER_CRIT_SOL` only prices of markets with positions, and closings | |
 | `LaunchKeeper.unix`, `LaunchKeeper.clockMs` | the chain | the time of the last block, for the age of prices | |

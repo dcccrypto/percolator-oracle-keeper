@@ -58,7 +58,7 @@ export class PushFeedPusher {
   private h: HealthDoc;
   private lastLog = new Map<string, { text: string; atMs: number }>();
   private lastBalanceMs = -Infinity;
-  private kindState = new Map<string, boolean>();
+  private kindState = new Map<string, boolean>(); /** since when a market has no price at all, and Jupiter has none for it */ private noJup = new Map<string, number>();
   private stopped = false;
   private ticking = false;
   private nextPolicies: LoadedPolicy[] | null = null;
@@ -222,6 +222,7 @@ export class PushFeedPusher {
         m.sourcesTotal = p.sources.length; m.sourcesFresh = v.all.filter((x) => x.state === "fresh").length;
         const jup = v.all.find((x) => x.kind === "jupiter-v3"), quiet = jup && jup.state !== "fresh" ? (jup.time ? nowSec - jup.time : -1) : 0; m.quietSec = quiet; // -1: it never answered, or says it has no price
         if (quiet > QUIET_ALARM_SEC) this.logOnce(`alert:quiet:${p.market}`, pfp("ALERT", { kind: "jupiter_silent", market: p.market, minutes: Math.floor(quiet / 60), stopsAfter: `${QUIET_MAX_SEC / 60} min` }));
+        if (!v.ok && quiet === -1) { /* (after a restart, or it does not know the token: there is no last price to go on with) */ const since = this.noJup.get(p.market) ?? nowSec; this.noJup.set(p.market, since); if (nowSec - since > QUIET_ALARM_SEC) this.logOnce(`alert:quiet:${p.market}`, pfp("ALERT", { kind: "jupiter_silent", market: p.market, minutes: Math.floor((nowSec - since) / 60), stopsAfter: "nothing is published" })); } else this.noJup.delete(p.market);
         if (!v.ok) { this.skip(p.market, v.reason, v.detail, res); continue; }
         let { price, conf } = v;
         if (p.maxMovePerMinBps !== undefined && limitedHere.has(p.market)) {

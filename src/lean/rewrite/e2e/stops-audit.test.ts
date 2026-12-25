@@ -59,6 +59,17 @@ test("B_PACE while a mark is on its way the rounds stay fast, also when no price
 
 test("B_MANY one pool with 100 winners: all are closed", T, async (c) => { const s = await stage(Array(100).fill(45n)); s.to(s.f, 500n); const slots = await s.until(s.all); c.diagnostic(`${slots} slots`); assert.ok(slots <= 75, `${slots}`); });
 
+test("B_MANYBAD 100 larger winners whom the program refuses to mark, whatever the reason: the others are closed all the same", T, async (c) => {
+  const s = await stage([...Array(100).fill(44n), ...Array(6).fill(30n)]), { w, all } = s, bad = new Set(all.slice(0, 100).map((x) => x.seat.toBase58())); let no = 0;
+  w.fault = (m, a) => { if (m !== "sendTransaction" && m !== "simulateTransaction") return undefined; const t = a[0], tx = t instanceof Transaction ? t : Buffer.isBuffer(t) ? Transaction.from(t) : null, i = tx ? tx.instructions.findIndex((x) => x.programId.equals(w.ids.risk_controller) && x.data[0] === 21 && x.keys.some((y) => bad.has(y.pubkey.toBase58()))) : -1; if (i < 0) return undefined; no++; throw Object.assign(new Error(`Transaction simulation failed: Error processing Instruction ${i}: custom program error: 0x41f`), { logs: [] }); };
+  s.to(s.f, 500n); const slots = await s.until(all.slice(100)); c.diagnostic(`${slots} slots, ${no} refused`); assert.ok(no > 0); assert.ok(slots <= 100, `${slots}`);
+});
+
+test("B_GONE seats that the last list does not show are read again before they are asked for", T, async () => {
+  const s = await stage(Array(20).fill(225n)), { w, k, all } = s; (k as any).stop = async () => []; s.to(s.f, 500n); await w.run(k, 1_500_000, () => k.winners.over.size > 0); assert.ok(k.winners.over.size); const its = k as any, pools = its.pooled(w.slot), asks = () => k.winners.plan(pools, k.markets, k.book.rows, (p) => its.seats.get(p), w.slot, 60).filter((i) => i.key.startsWith("ask:")).map((i) => i.key.slice(4));
+  const gone = all.slice(0, 19).map((x) => x.pfl.toBase58()), last = all[19].pfl.toBase58(); assert.equal(asks().length, 20); for (const x of gone) k.book.rows.get(x)!.lost = true; assert.deepEqual(asks(), [last]); const must = new Set(k.winners.wants(pools, k.markets, k.book.rows, w.slot).must.map((x) => x.toBase58())); assert.ok(gone.every((x) => must.has(x))); assert.ok(!must.has(last)); await w.run(k, 3_000); assert.equal(asks().length, 20, "the list was short: they are there");
+});
+
 test("B_FRONT somebody marks the smallest seat of each of our lists right before it lands, so the list fails", T, async (c) => {
   const s = await stage([1_000n, 1_000n, 1_000n, 1_000n, 100n, 90n, 80n, 70n]), { w, all } = s, send = w.accept.bind(w); let n = 0; w.accept = (raw: Buffer) => { const x = has(w, raw, 21); if (x.length > 1 && w.send([x.at(-1)!]).ok) n++; return send(raw); };
   s.to(s.f, 500n); const slots = await s.until(all.slice(0, 4)); c.diagnostic(`the four large ones closed after ${slots} slots; ${n} marked by the stranger`); assert.ok(n >= 3); assert.ok(slots <= 75, `${slots}`);
