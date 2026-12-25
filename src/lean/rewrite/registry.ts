@@ -9,23 +9,25 @@
  * ANYBODY CAN LAUNCH, so nothing in a record, a relay cfg or a market is trusted: `judge` says for each field why it is safe to serve. What fails is not read again except in the slow scan.
  */
 import { PublicKey } from "@solana/web3.js";
-import { RELAY_CFG_SIZE, RELAY_VERSION, SOURCE_PYTH_V2, deriveRelayPda, parseRelayCfg } from "./vendor/companions/feedrelay.js";
+import { RELAY_CFG_SIZE, RELAY_VERSION, SOURCE_PUSH, SOURCE_PYTH_V2, USER_MARKET, deriveRelayPda, parseRelayCfg } from "./vendor/companions/feedrelay.js";
 import { LAUNCHER_VERSION, MARKET_RECORD_SIZE, ORACLE_CLASS, parseLauncherCfg, parseMarketRecord } from "./vendor/companions/launcher.js";
 import { STATUS, deriveOracleAuth, parseAdapterConfig, parseMarket, type Market } from "./vendor/core2/index.js";
 import type { Acct } from "./chain.js";
 
 export interface Pins {
-  percolator: PublicKey; dex: PublicKey; launcher: PublicKey | null; /** canonical launcher cfgs */ launcherCfgs: PublicKey[]; feedRelay: PublicKey | null; oracleAdapter: PublicKey | null; riskController: PublicKey | null;
+  percolator: PublicKey; dex: PublicKey; launcher: PublicKey | null; /** canonical launcher cfgs */ launcherCfgs: PublicKey[]; feedRelay: PublicKey | null; oracleAdapter: PublicKey | null; riskController: PublicKey | null; /** null or absent: markets on PushFeed are not served */ push?: PushPins | null;
   /** markets of the manifest: served without a launcher record. `cfg` = the relay or adapter cfg */
   official: { symbol: string; market: PublicKey; cfg: PublicKey; oracle: "relay" | "adapter" }[];
 }
+/** our PushFeed program (tokens without a Pyth feed), the pusher sets whose feeds are served, and who may halt such a relay (null = the protocol owner) */
+export interface PushPins { program: PublicKey; sets: PublicKey[]; registrar: PublicKey | null }
 export interface Served {
   market: PublicKey; key: string; name: string; official: boolean; oracle: "relay" | "adapter"; /** relay or adapter cfg */ cfg: PublicKey; authority: PublicKey;
   /** the largest confidence its relay takes, in bps of the price */ maxConfBps: bigint;
-  /** price accounts it reads (a two-sided adapter has two) */ sources: PublicKey[]; maxSourceAge: bigint; halted: boolean;
-  /** who made it (launcher record); null = manifest */ creator: PublicKey | null; launchSlot: bigint;
+  /** price accounts it reads (a two-sided adapter has two) */ sources: PublicKey[]; /** in seconds; of a PushFeed market in slots */ maxSourceAge: bigint; halted: boolean; /** its price is one of our PushFeed program: a "user market" */ push?: boolean;
+  /** who made it (launcher record); null = manifest */ creator: PublicKey | null; /** its launcher record and the launcher cfg it was made under */ record: PublicKey | null; under: PublicKey | null; launchSlot: bigint;
 }
-interface Launch { key: string; market: PublicKey; cfg: PublicKey; creator: PublicKey | null; launchSlot: bigint; official: string | null; oracle: "relay" | "adapter"; sinceMs: number; atMs: number; /** the bank its config was read from */ bank?: number; state: "wait" | "served" | "refused"; why: string }
+interface Launch { key: string; market: PublicKey; cfg: PublicKey; creator: PublicKey | null; record: PublicKey | null; under: PublicKey | null; launchSlot: bigint; official: string | null; oracle: "relay" | "adapter"; sinceMs: number; atMs: number; /** the bank its config was read from */ bank?: number; state: "wait" | "served" | "refused"; why: string }
 
 /** the slow scan; a launch whose relay cfg is not there is looked at in every read for WAIT_MS, then with every slow look */
 export const SCAN_MS = 300_000, WAIT_MS = 600_000, LOOK_MS = 60_000;
@@ -37,12 +39,12 @@ const LOOK_MAX = 20, /** of these, places kept for markets that are served alrea
 export class Registry {
   readonly launches = new Map<string, Launch>();
   readonly served = new Map<string, Served>();
-  private counts = new Map<string, bigint>(); private scanned = new Map<string, bigint>();
-  private lastScanMs = -Infinity; private failMs = -Infinity; private fails = 0; private short = false; owner: PublicKey | null = null;
+  /** the launcher cfgs as last read */ readonly cfgs = new Map<string, ReturnType<typeof parseLauncherCfg>>(); private counts = new Map<string, bigint>(); private scanned = new Map<string, bigint>();
+  private lastScanMs = -Infinity; private failMs = -Infinity; private fails = 0; private short = false;
   /** why records were refused, for health and tests */
   readonly stats = { scans: 0, scanFails: 0, records: 0, refused: 0, waiting: 0 };
   constructor(private readonly pins: Pins, private readonly now: () => number, private readonly log: (l: string) => void, private readonly max = 200) {
-    for (const o of pins.official) this.launches.set(o.market.toBase58(), { key: o.market.toBase58(), market: o.market, cfg: o.cfg, creator: null, launchSlot: 0n, official: o.symbol, oracle: o.oracle, sinceMs: now(), atMs: -Infinity, state: "wait", why: "not read yet" });
+    for (const o of pins.official) this.launches.set(o.market.toBase58(), { key: o.market.toBase58(), market: o.market, cfg: o.cfg, creator: null, record: null, under: null, launchSlot: 0n, official: o.symbol, oracle: o.oracle, sinceMs: now(), atMs: -Infinity, state: "wait", why: "not read yet" });
   }
 
   /**
@@ -58,7 +60,7 @@ export class Registry {
 
   /** every launch of the read whose accounts are in it is judged anew */
   use(read: ReadonlyMap<string, Acct | null>): void {
-    for (const k of this.pins.launcherCfgs) { const a = read.get(k.toBase58()); if (!a || !this.pins.launcher || !a.owner.equals(this.pins.launcher)) continue; try { const c = parseLauncherCfg(a.data); this.counts.set(k.toBase58(), c.marketCount); this.owner = c.protocolOwner; } catch { /* not a cfg of this version: said by health */ } }
+    for (const k of this.pins.launcherCfgs) { const a = read.get(k.toBase58()); if (!a || !this.pins.launcher || !a.owner.equals(this.pins.launcher)) continue; try { const c = parseLauncherCfg(a.data); this.counts.set(k.toBase58(), c.marketCount); this.cfgs.set(k.toBase58(), c); } catch { /* not a cfg of this version: said by health */ } }
     for (const l of this.launches.values()) {
       if (l.state === "refused" || !read.has(l.cfg.toBase58()) || !read.has(l.key)) continue;
       const bank = read.get(l.cfg.toBase58())?.slot ?? 0; if (bank < (l.bank ?? 0)) continue; l.bank = bank; // a node that is behind must not start a paused market again
@@ -80,7 +82,7 @@ export class Registry {
     if (!mk.dex.equals(P.dex)) return { no: "it is on another dex" };
     if (mk.status === STATUS.TOMBSTONED) return { no: "it is closed" };
     if (!c) return { wait: `its ${l.oracle} cfg does not show` };
-    const base = { market: l.market, key: l.key, name: l.official ?? l.key.slice(0, 8), official: l.official !== null, oracle: l.oracle, cfg: l.cfg, creator: l.creator, launchSlot: l.launchSlot };
+    const base = { market: l.market, key: l.key, name: l.official ?? l.key.slice(0, 8), official: l.official !== null, oracle: l.oracle, cfg: l.cfg, creator: l.creator, record: l.record, under: l.under, launchSlot: l.launchSlot };
     if (l.oracle === "adapter") {
       if (!P.oracleAdapter || !c.owner.equals(P.oracleAdapter)) return { no: "its adapter cfg is not an account of the oracle adapter" };
       try {
@@ -92,13 +94,19 @@ export class Registry {
     if (!P.feedRelay || !c.owner.equals(P.feedRelay)) return c.data.length === 0 ? { wait: "its relay cfg is not made yet" } : { no: "its relay cfg is not an account of FeedRelay" };
     if (c.data.length === RELAY_CFG_SIZE && c.data.readUInt32LE(0) === 0) return { wait: "its relay cfg is empty" };
     let r: ReturnType<typeof parseRelayCfg>; try { r = parseRelayCfg(c.data); } catch { return { no: "its relay cfg does not parse" }; }
-    if (r.version !== RELAY_VERSION || r.mode !== 1 || r.sourceType !== SOURCE_PYTH_V2) return { no: `its relay cfg is version ${r.version}, mode ${r.mode}, source type ${r.sourceType}` };
+    if (r.version !== RELAY_VERSION || r.mode !== 1 || (r.sourceType !== SOURCE_PYTH_V2 && !(r.sourceType === SOURCE_PUSH && P.push))) return { no: `its relay cfg is version ${r.version}, mode ${r.mode}, source type ${r.sourceType}` };
     if (!r.percolator.equals(P.percolator) || !r.market.equals(l.market) || r.marketId !== mk.marketId) return { no: "its relay cfg is for another market" };
     const pda = deriveRelayPda(P.feedRelay, l.cfg)[0]; if (!mk.oracleAuth.equals(pda)) return { no: "the relay is not its oracle" };
     // somebody else as guardian could stop the price at will and leave the traders with it
-    if (l.official === null && !this.owner) return { wait: "the launcher cfg was not read yet" };
-    if (this.owner && !r.guardian.equals(this.owner)) return { no: "the guardian of its relay is not the protocol owner" };
-    return { ok: { ...base, authority: pda, sources: [r.sourceAccount], maxSourceAge: r.maxSourceAge, maxConfBps: r.maxConfBps, halted: r.halt === 1 } };
+    // (each launch has the owner of its own launcher cfg; for a market of the manifest, whose launch we may not know, any of ours will do)
+    const under = l.under && this.cfgs.get(l.under.toBase58()), owners = under ? [under.protocolOwner] : l.official !== null ? [...this.cfgs.values()].map((x) => x.protocolOwner) : []; if (l.official === null && !under) return { wait: "the launcher cfg was not read yet" };
+    // a PushFeed market: a feed of a pusher set that is not ours could show any price. FeedRelay asks the same of its root; the pins say it again
+    const push = r.sourceType === SOURCE_PUSH;
+    if (push && (!r.sourceOwner.equals(P.push!.program) || !P.push!.sets.some((x) => x.toBuffer().equals(Buffer.from(r.sourceFeedId))))) return { no: "its price feed is not one of our pusher sets" };
+    if (push && mk.maxMoveBps !== USER_MARKET.maxMoveBps) return { no: "it reads a PushFeed but has no user terms" };
+    const guards = push && P.push!.registrar ? [P.push!.registrar] : owners;
+    if (guards.length && !guards.some((x) => r.guardian.equals(x))) return { no: `the guardian of its relay is not the ${push && P.push!.registrar ? "relay registrar" : "protocol owner"}` };
+    return { ok: { ...base, authority: pda, sources: [r.sourceAccount], maxSourceAge: r.maxSourceAge, maxConfBps: r.maxConfBps, halted: r.halt === 1, ...(push ? { push } : {}) } };
   }
 
   /** a launcher cfg counts more markets than at the last scan */
@@ -120,10 +128,10 @@ export class Registry {
       let r: ReturnType<typeof parseMarketRecord>; try { r = parseMarketRecord(row.data); } catch { continue; }
       const cfg = r.cfg.toBase58(); if (!cfgs.has(cfg)) continue; n.set(cfg, (n.get(cfg) ?? 0) + 1);
       const key = r.market.toBase58(), had = this.launches.get(key);
-      if (had) { if (!had.creator) had.creator = r.creator; continue; } // (a market of the manifest that came from the launcher)
+      if (had) { if (!had.creator) { had.creator = r.creator; had.record = row.pubkey; had.under = r.cfg; } continue; } // (a market of the manifest that came from the launcher)
       const bad = r.oracleClass !== ORACLE_CLASS.feedRelay ? `oracle class ${r.oracleClass}: only FeedRelay markets are served` : null;
       if (bad) { this.stats.refused++; this.log(`not served: market ${key}: ${bad}`); }
-      this.launches.set(key, { key, market: r.market, cfg: r.adapterCfg, creator: r.creator, launchSlot: r.launchSlot, official: null, oracle: "relay", sinceMs: t, atMs: -Infinity, state: bad ? "refused" : "wait", why: bad ?? "" });
+      this.launches.set(key, { key, market: r.market, cfg: r.adapterCfg, creator: r.creator, record: row.pubkey, under: r.cfg, launchSlot: r.launchSlot, official: null, oracle: "relay", sinceMs: t, atMs: -Infinity, state: bad ? "refused" : "wait", why: bad ?? "" });
     }
     this.scanned = new Map(this.counts); this.short = [...this.counts].some(([k, c]) => c > BigInt(n.get(k) ?? 0)); this.fails = this.short ? this.fails + 1 : 0;
   }

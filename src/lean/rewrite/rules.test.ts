@@ -9,14 +9,15 @@ import { Bucket, MarketBudgets } from "./budget.js";
 import { Chain, refusal, type Acct } from "./chain.js";
 import { loadRewriteConfig } from "./config.js";
 import { readMarket, readPortfolio, type Mkt } from "./core.js";
-import { Controllers } from "./controller.js";
+import { Controllers, riskCfg } from "./controller.js";
+import { RC_CFG_SIZE } from "./vendor/companions/risk.js";
 import { foreignOrder } from "./keeper.js";
 import { check, inTrouble, planTakeover, rescue } from "./plan.js";
 import { Liquidator } from "./liquidator.js";
 import { Prices, feedPrice, gapBps, renewAt } from "./prices.js";
 import type { Served } from "./registry.js";
 
-const M = K("market").toBase58(), F = K("feed").toBase58(), served = (o: Partial<Served> = {}): Served => ({ market: K("market"), key: M, name: "BTC", official: true, oracle: "relay", cfg: K("relay"), authority: K("relay"), sources: [K("feed")], maxSourceAge: 60n, maxConfBps: 200n, halted: false, creator: null, launchSlot: 0n, ...o });
+const M = K("market").toBase58(), F = K("feed").toBase58(), served = (o: Partial<Served> = {}): Served => ({ market: K("market"), key: M, name: "BTC", official: true, oracle: "relay", cfg: K("relay"), authority: K("relay"), sources: [K("feed")], maxSourceAge: 60n, maxConfBps: 200n, halted: false, creator: null, record: null, under: null, launchSlot: 0n, ...o });
 const market = (o: Partial<Mkt> = {}): Mkt => ({ ...readMarket(M, account("market").data), ...o }), feed = (price: bigint, unix = UNIX): Acct => account("feed", (b) => { b.writeBigInt64LE(price, 73); b.writeBigInt64LE(unix, 93); });
 const prices = () => { const b = bench(), chain = chainOf({}, b.now), batch = new Batcher({ chain, payer: payer.publicKey, live: true, now: b.now, log: b.log, name: "C", max: 12 }), p = new Prices({ pins: pins(), batch, now: b.now }); const plan = (m: Mkt, f: Acct | null, s: Partial<Served> = {}, slot = SLOT, unix = UNIX) => p.plan([served(s)], new Map([[M, m]]), new Map([[F, f]]), unix, slot); return { b, p, plan, batch }; };
 const now = (o: Partial<Mkt> = {}) => market({ lastOracleSlot: BigInt(SLOT) - 5n, markPrice: 100_000_000n, fundingCfg: 0n, ...o }), empty = { oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n };
@@ -126,5 +127,10 @@ test("a record of the RiskController that was not sent (no budget, no place, a p
 });
 test("a takeover that cannot be handed over (no blockhash) does not end the round: what is behind it is still sent", async () => {
   const b = bench(), chain = chainOf({ getLatestBlockhash: () => { throw new Error("timed out"); } }, b.now), l = new Liquidator({ pins: pins(), chain, outbox: { send: async (i: any) => { await chain.build(i); return true; } } as any, batch: null as any, budgets: new MarketBudgets(b.now), payer: payer.publicKey, takers: [], userTakers: new Set(), userPurse: new Bucket(60, 60, b.now), live: true, now: b.now, log: b.log, userCap: 0n });
-  await (l as any).hand({ v: served(), c: { p: { key: "v" } }, r: { market: M, leg: { side: 1 } }, taker: { key: "t" }, plan: { units: 1n, fee: 0n, ask: 1n }, ixs: [], newLeg: true, text: "T" }); assert.match(b.lines.join("\n"), /NOT SENT takeover T: timed out/); assert.equal(l.stats.takeovers, 0);
+  await (l as any).hand([{ v: served(), c: { p: { key: "v" } }, r: { market: M, leg: { side: 1 } }, taker: { key: "t" }, plan: { units: 1n, fee: 0n, ask: 1n }, ixs: [], newLeg: true, text: "T" }], []); assert.match(b.lines.join("\n"), /NOT SENT takeover T: timed out/); assert.equal(l.stats.takeovers, 0);
+});
+
+test("a pool that trades by signed orders (version 8) is read like one of version 7, any other version is not", () => {
+  const b = Buffer.alloc(RC_CFG_SIZE, 1); b.writeUInt32LE(0x43524c50, 0); b[7] = 7; const seven = riskCfg(b); b[7] = 8; const { version, ...eight } = riskCfg(b), { version: old, ...rest } = seven; assert.deepEqual([old, version], [7, 8]); assert.deepEqual(eight, rest); assert.equal(b[7], 8, "the account that was read stays as it is");
+  for (const v of [0, 6, 9]) { b[7] = v; assert.throws(() => riskCfg(b)); }
 });

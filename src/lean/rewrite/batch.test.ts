@@ -6,11 +6,11 @@ import { Batcher, MISS_SLOTS, type Item } from "./batch.js";
 import { TX_MAX } from "./core.js";
 
 /** a node that refuses every transaction with one of the lamport amounts in `bad` */
-const stand = (o: { bad?: Set<number>; blind?: boolean; down?: () => boolean; live?: boolean } = {}) => {
+const stand = (o: { bad?: Set<number>; blind?: boolean; down?: () => boolean; says?: string; live?: boolean } = {}) => {
   const b = bench(), sent: number[][] = [], sims: number[][] = [], amounts = (t: Transaction) => t.instructions.filter((i) => i.programId.equals(SystemProgram.programId)).map((i) => Number(i.data.readBigUInt64LE(4)));
   const judge = (a: number[]) => { const at = a.findIndex((x) => o.bad?.has(x)); return at < 0 ? null : o.blind ? new Error("custom program error: 0x65") : new Error(`Transaction simulation failed: Error processing Instruction ${at + 1}: custom program error: 0x65`); };
   const chain = chainOf({
-    sendRawTransaction: (raw: Buffer) => { if (o.down?.()) throw new Error("429 Too Many Requests"); const t = Transaction.from(raw); assert.ok(raw.length <= TX_MAX); const e = judge(amounts(t)); if (e) throw e; sent.push(amounts(t)); return "sig"; },
+    sendRawTransaction: (raw: Buffer) => { if (o.down?.()) throw new Error(o.says ?? "fetch failed"); const t = Transaction.from(raw); assert.ok(raw.length <= TX_MAX); const e = judge(amounts(t)); if (e) throw e; sent.push(amounts(t)); return "sig"; },
     simulateTransaction: (v: any) => { const a = v.message.compiledInstructions.slice(1).map((i: any) => Number(Buffer.from(i.data).readBigUInt64LE(4))); sims.push(a); const at = a.findIndex((x: number) => o.bad?.has(x)); return { context: { slot: 1_000 }, value: { err: at < 0 ? null : { InstructionError: [at + 1, { Custom: 101 }] }, logs: [] } }; },
   }, b.now), batch = new Batcher({ chain, payer: payer.publicKey, live: o.live ?? true, now: b.now, log: b.log, name: "T", max: 12 });
   const item = (n: number, x: Partial<Item> = {}): Item => ({ key: `k${n}`, group: "g", text: `t${n}`, ixs: [SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: payer.publicKey, lamports: n })], ...x }); return { b, sent, sims, batch, item, chain };
@@ -30,3 +30,8 @@ test("sent and no effect: not sent again while it may land; after two misses alo
   const { b, sent, batch, item, sims } = stand(); await batch.send([item(1), item(2)], 1_000); assert.equal(batch.ready("k1", 1_000 + MISS_SLOTS - 1), false); assert.equal(batch.ready("k1", 1_000 + MISS_SLOTS), true); batch.landed("k2"); await batch.send([item(1), item(2)], 1_025); assert.equal(sent.length, 2); batch.ready("k1", 1_050); b.ms += 5_000; assert.equal(batch.ready("k1", 1_050), true); await batch.send([item(1), item(2)], 1_050); assert.equal(sims.length, 1); assert.equal(sent.length, 4); batch.landed("k1"); assert.equal(batch.failing().length, 0);
 });
 test("dry: simulated, said, never sent", async () => { const { b, sent, batch, item } = stand({ live: false }); await batch.send([item(1)], 1_000); assert.equal(sent.length, 0); assert.match(b.lines.join(), /DRY would T t1/); });
+test("a node that is asked too often is not asked once more in the same moment, also for a `must`: the next round does it", async () => { let n = 0; const { batch, item } = stand({ says: "429 Too Many Requests", down: () => { n++; return true; } }); await batch.send([item(1, { must: true })], 1_000); assert.equal(n, 1); assert.equal(batch.ready("k1", 1_000), true); });
+test("while an item is on its way to the node nobody else may send it: a new price and the round come at the same moment", async () => {
+  const { sent, batch, item } = stand(), first = batch.send([item(1)], 1_000); assert.equal(batch.ready("k1", 1_000), false); assert.equal(batch.ready("k2", 1_000), true); await first; assert.equal(sent.length, 1); assert.equal(batch.ready("k1", 1_000 + MISS_SLOTS), true);
+  const bad = stand({ down: () => true }), second = bad.batch.send([bad.item(1)], 1_000); assert.equal(bad.batch.ready("k1", 1_000), false); await second; assert.equal(bad.batch.ready("k1", 1_000), true, "an outage does not keep it");
+});

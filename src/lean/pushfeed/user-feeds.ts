@@ -3,7 +3,8 @@
  * a memo is served only when the feed account it names is a PushFeed feed of the pinned set, with its unit, storing the hash of the policy the memo expands to.
  * Anyone can write a memo at the log address, so everything here is bounded and nothing a stranger sends can replace or drop an accepted feed.
  *
- * A feed is awake (pushed) while it was created or woken less than AWAKE_SEC ago, or an Active Core market reads it through an OracleAdapter.
+ * A feed is awake (pushed) while it was created or woken less than AWAKE_SEC ago, or an Active Core market reads it through an OracleAdapter
+ * (`relayProgram` given: the rewritten Core, through a FeedRelay with source type 4).
  * A failed RPC call never changes an answer: cursors stay, pending work stays, accepted feeds stay, the last market answer stays.
  */
 import * as fs from "node:fs";
@@ -11,7 +12,10 @@ import { PublicKey, type AccountInfo, type Commitment, type Finality } from "@so
 import { MAGIC, STATUS, ADAPTER_CFG_SIZE, AdapterOff } from "../vendor/percolator-cli/lean/constants.js";
 import { deriveOracleAuth } from "../vendor/percolator-cli/lean/instructions.js";
 import { parseMarket } from "../vendor/percolator-cli/lean/parsers.js";
-import { deriveRoot, FEED_SIZE, parseFeed, parseRoot, ROOT_SIZE } from "./client.ts";
+import { parseMarket as parseMarket2, STATUS as STATUS2 } from "../rewrite/vendor/core2/index.js";
+import { deriveRelayPda, parseRelayCfg, RELAY_CFG_SIZE, RELAY_VERSION, SOURCE_PUSH } from "../rewrite/vendor/companions/feedrelay.js";
+import { deriveRoot, parseRoot, ROOT_SIZE } from "./client.ts";
+import { parseAnyFeed } from "./feed.ts";
 import { pfp, type Log } from "./log.ts";
 import { loadPolicy, type LoadedPolicy } from "./policy.ts";
 import { MAX_KEYS_PER_READ } from "./sources/pool.ts";
@@ -48,7 +52,7 @@ export interface FeedConn {
   getProgramAccounts(program: PublicKey, o: { commitment?: Commitment; filters?: { dataSize: number }[] }): Promise<readonly { pubkey: PublicKey; account: { data: Buffer } }[]>;
 }
 export interface UserFeedsOpts {
-  conn: FeedConn; programId: PublicKey; set: PublicKey; /** OracleAdapter and Core program ids: what "a market uses it" means */ adapterProgram: PublicKey; coreProgram: PublicKey;
+  conn: FeedConn; programId: PublicKey; set: PublicKey; /** OracleAdapter and Core program ids: what "a market uses it" means */ adapterProgram: PublicKey; coreProgram: PublicKey; /** the stack of the rewritten Core: markets are found by their relay, and `adapterProgram` is not asked */ relayProgram?: PublicKey;
   stateFile: string; log: Log; now?: () => number; marketsPerCheck?: number;
 }
 
@@ -178,7 +182,7 @@ export class UserFeeds {
         }
         this.pending.delete(hash);
         const lp = policyOf(p.event);
-        const f = info.owner.equals(this.o.programId) && info.data.length === FEED_SIZE ? parseFeed(Buffer.from(info.data)) : null;
+        const f = info.owner.equals(this.o.programId) ? parseAnyFeed(info.data) : null;
         const bad = !f ? "not a PushFeed feed account" : !f.set.equals(this.o.set) ? "feed of another set" : f.unitExp !== p.event.u ? "unitExp differs" : !f.policyHash.equals(lp.hash) ? "policy hash differs" : "";
         if (bad) { refused++; why = `${p.event.f}: ${bad}`; return; }
         const old = this.accepted.get(p.event.f);
@@ -216,7 +220,7 @@ export class UserFeeds {
 
   private authOf(adapter: PublicKey): PublicKey {
     const k = adapter.toBase58(); let a = this.auths.get(k);
-    if (!a) this.auths.set(k, a = deriveOracleAuth(this.o.adapterProgram, adapter)[0]);
+    if (!a) this.auths.set(k, a = this.o.relayProgram ? deriveRelayPda(this.o.relayProgram, adapter)[0] : deriveOracleAuth(this.o.adapterProgram, adapter)[0]);
     return a;
   }
 
@@ -251,10 +255,15 @@ export class UserFeeds {
    */
   private async checkMarkets() {
     const { conn, adapterProgram, coreProgram } = this.o;
-    // whole accounts (312 B each): the repo allows partial reads only at reviewed sites (no-market-dataslice.test.ts)
-    const all = (await Promise.all(ADAPTER_SIZES.map((dataSize) => conn.getProgramAccounts(adapterProgram, { commitment: "confirmed", filters: [{ dataSize }] })))).flat();
-    const key = (b: Buffer, o: number) => new PublicKey(b.subarray(o, o + 32));
-    const bound = all.flatMap(({ pubkey, account: { data: d } }) => {
+    const key = (b: Buffer, o: number) => new PublicKey(b.subarray(o, o + 32)), relay = this.o.relayProgram;
+    // whole accounts (312 B or 352 B each): the repo allows partial reads only at reviewed sites (no-market-dataslice.test.ts)
+    const all = (await Promise.all((relay ? [RELAY_CFG_SIZE] : ADAPTER_SIZES).map((dataSize) => conn.getProgramAccounts(relay ?? adapterProgram, { commitment: "confirmed", filters: [{ dataSize }] })))).flat();
+    const bound = all.flatMap(({ pubkey, account: { data: d } }): { adapter: PublicKey; feed: string; market: PublicKey }[] => {
+      if (relay) {
+        let r: ReturnType<typeof parseRelayCfg>; try { r = parseRelayCfg(Buffer.from(d)); } catch { return []; }
+        const feed = r.sourceAccount.toBase58();
+        return r.version === RELAY_VERSION && r.sourceType === SOURCE_PUSH && r.percolator.equals(coreProgram) && r.sourceOwner.equals(this.o.programId) && this.accepted.has(feed) ? [{ adapter: pubkey, feed, market: r.market }] : [];
+      }
       if (!ADAPTER_SIZES.includes(d.length) || d.readUInt32LE(0) !== MAGIC.ADAPTER || !key(d, AdapterOff.percProg).equals(coreProgram)) return [];
       return [...new Set([AdapterOff.feedAccount, AdapterOff.quoteFeed].map((o) => key(d, o).toBase58()))].filter((f) => this.accepted.has(f))
         .map((feed) => ({ adapter: pubkey, feed, market: key(d, AdapterOff.market) }));
@@ -274,7 +283,7 @@ export class UserFeeds {
         const info = infos[n];
         if (!info || !info.owner.equals(coreProgram)) return;
         try {
-          const m = parseMarket(Buffer.from(info.data)); if (m.status !== STATUS.ACTIVE) return;
+          const m = relay ? parseMarket2(Buffer.from(info.data)) : parseMarket(Buffer.from(info.data)); if (m.status !== (relay ? STATUS2 : STATUS).ACTIVE) return;
           for (const b of byMarket.get(k)!) if (m.oracleAuth.equals(this.authOf(b.adapter))) { used.add(b.feed); live.add(k); }
         } catch { /* not a market */ }
       });

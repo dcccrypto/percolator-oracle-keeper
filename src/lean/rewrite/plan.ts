@@ -4,7 +4,8 @@
  *
  *   check          what a refresh (Op 10) would find: fine, takeover allowed (Op 15), or broke (Op 12)
  *   saviours       the refreshes of other portfolios after which an unpaid gain is paid and a trader no longer has to be closed ("losers first", docs/insurance-and-paid-gains.md of the Core)
- *   atStake        what the buffers of some markets pay if the price goes on against this trader: the one number that orders urgent work
+ *   atStake        what the buffers of some markets pay if the price goes on against this trader
+ *   inTime         the order of urgent work: everybody before the buffer has to pay for him, and when there are not places enough for that, the largest
  *   planTakeover   the transaction [refresh loser, refresh taker, (refresh loser), takeover] with the amount this taker can carry
  *   credit         a takeover portfolio as it will be after a takeover of ours that no read shows yet
  */
@@ -68,20 +69,51 @@ export function check(p: Pfl, markets: Markets, slot: bigint): Check {
   c.state = c.risk.length ? "takeover" : c.money < c.mm && c.unpaid > 0n ? "held" : "ok";
   return c;
 }
-/** the price goes this much further against him before anybody acts */
+/** the price goes so much further against him before anybody acts */
 const STAKE_BPS = 1_000n;
 /**
  * What the buffers of the markets `on` would pay for this portfolio if the price went 10 % further against it before anybody acted. The Core pays a loss from the position's own lock, then from free money, never
  * from another position's lock. So: for each position there, its loss that is not booked yet and 10 % of its value, less its own lock and its own gain; from the sum the free money goes off, as far as the losses of
  * his other positions leave it. Never below 0. A dollar more of it needs ten dollars of a position on these markets; nothing that happens on other markets raises it above that.
  */
-export function atStake(p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean): bigint {
+export function atStake(p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean, bps: bigint | ((market: string) => bigint) = STAKE_BPS): bigint {
   let need = 0n, free = p.capital;
   for (const l of p.legs) {
-    const m = markets.get(mkt(l)); if (!m || m.status === STATUS.RESOLVED) continue; const mine = on(mkt(l)), has = l.lockedMm + l.posPnl + unsettledPnl(m, l), x = (mine ? (notionalOf(m, l) * STAKE_BPS) / 10_000n : 0n) - has;
+    const m = markets.get(mkt(l)); if (!m || m.status === STATUS.RESOLVED) continue; const mine = on(mkt(l)), has = l.lockedMm + l.posPnl + unsettledPnl(m, l), x = (mine ? (notionalOf(m, l) * (typeof bps === "bigint" ? bps : bps(mkt(l)))) / 10_000n : 0n) - has;
     if (x > 0n) { if (mine) need += x; else free -= x; }
   }
   if (free > 0n) need -= free; return need > 0n ? need : 0n;
+}
+/** he can wait so many rounds or more */
+export const FAR = 40;
+/** How many more rounds the prices can go on against him, `speed` bps of each market in a round, before the buffers have to pay for him. 0 = in the next one, or already */
+export const roundsLeft = (p: Pick<Portfolio, "capital" | "legs">, markets: Markets, on: (market: string) => boolean, speed: (market: string) => number): number => {
+  let ok = 0, no = FAR + 1; while (no - ok > 1) { const n = (ok + no) >> 1; if (atStake(p, markets, on, (k) => BigInt(Math.ceil(speed(k) * n))) === 0n) ok = n; else no = n; } return ok;
+};
+/** a round kept for one refusal */
+const SPARE = 1;
+/**
+ * THE order of urgent work. A round has `places` for each `kind` of it.
+ *   1  The largest (by what is at stake), as long as the last of them has as much at stake as everybody smaller together, wait for nobody: at most half of the places. (By deadline alone 300 accounts of $1 each made a trader with
+ *      $36,000 wait until his last round, and that cost him $199 of $209.)
+ *   2  All others by deadline. The largest chooses first: a place in the last round in which he is still in time (one round is kept for a refusal). For whom larger ones have left none, he comes too late whatever is done: his
+ *      deadline is then the first round that has a place. So those who are in time have as much at stake together as any choice could have, and when there are places enough for all, all are in time.
+ *   3  A place that nobody needs in this round for his deadline goes to the largest of those who could wait.
+ */
+export function inTime<T extends { stake: bigint; left: number; kind: string }>(list: readonly T[], places: (kind: string) => number): T[] {
+  const more = (a: T, b: T) => (a.stake > b.stake ? -1 : a.stake < b.stake ? 1 : 0), kinds = new Map<string, T[]>(), out: { x: T; round: number }[] = [];
+  for (const x of [...list].sort((a, b) => more(a, b) || a.left - b.left)) { const l = kinds.get(x.kind); if (l) l.push(x); else kinds.set(x.kind, [x]); }
+  for (const [kind, l] of kinds) {
+    const all = Math.max(1, places(kind)); /* (none in this round: the order is the same) */ let sum = l.reduce((s, x) => s + x.stake, 0n), first = 0; l.slice(0, all >> 1).forEach((x, i) => { sum -= x.stake; if (x.stake > 0n && x.stake >= sum) first = i + 1; }); for (const x of l.slice(0, first)) out.push({ x, round: -1 });
+    const room = all - first, used: number[] = [], free = (d: number) => (used[d] ?? 0) < room, due = new Map<T, number>(), late: T[] = [], put = (x: T, to: number): boolean => { let d = to; while (d >= 0 && !free(d)) d--; if (d < 0) return false; used[d] = (used[d] ?? 0) + 1; due.set(x, to); return true; };
+    for (const x of l.slice(first)) if (!put(x, Math.max(0, x.left - SPARE))) late.push(x); for (const x of late) { let d = Math.max(0, x.left - SPARE) + 1; while (!put(x, d)) d++; }
+    let rest = l.slice(first); for (let round = 0; rest.length; round++) {
+      // how many of this round's places have to go to deadlines up to `d`, so that all the others can still be met
+      const need: number[] = []; for (const x of rest) { const d = Math.max(0, due.get(x)! - round); need[d] = (need[d] ?? 0) + 1; } for (let d = 0, n = 0; d < need.length; d++) { n += need[d] ?? 0; need[d] = n - room * d; }
+      let q = room; rest = rest.filter((x) => { const d = Math.max(0, due.get(x)! - round); if (!q || need.some((n, i) => i < d && n >= q)) return true; q--; for (let i = d; i < need.length; i++) need[i]--; out.push({ x, round }); return false; });
+    }
+  }
+  return out.sort((a, b) => a.round - b.round || more(a.x, b.x) || a.x.left - b.x.left).map((y) => y.x);
 }
 /** the value of his positions there: decides between two with nothing at stake */
 export const valueOn = (p: Pick<Portfolio, "legs">, markets: Markets, on: (market: string) => boolean): bigint => p.legs.reduce((s, l) => { const m = markets.get(mkt(l)); return m && on(mkt(l)) ? s + notionalOf(m, l) : s; }, 0n);

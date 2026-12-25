@@ -7,6 +7,8 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { Keypair } from "@solana/web3.js";
+import { watchUrl } from "./main.js";
+import { Watch } from "./watch.js";
 
 const ROOT = path.resolve(import.meta.dirname, "../../.."), key = () => Keypair.generate().publicKey.toBase58();
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "lean-rewrite-")), manifest = (o: Record<string, unknown> = {}) => { const f = path.join(dir(), "manifest.json"); fs.writeFileSync(f, JSON.stringify({ network: "devnet", coreRules: "rewrite-v1", genesisHash: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG", dex: key(), programs: { percolator: { id: key() } }, markets: {}, ...o }, null, 1)); return f; };
@@ -40,4 +42,15 @@ test("the list of takeover portfolios: a plain address is for our own markets as
 test("the vendored clients are the recorded ones", () => {
   const base = path.join(ROOT, "src/lean/rewrite/vendor"), want = JSON.parse(fs.readFileSync(path.join(base, "PROVENANCE.json"), "utf8")).sha256 as Record<string, string>, have: Record<string, string> = {};
   const walk = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (f.name !== "PROVENANCE.json") have[path.relative(base, p)] = createHash("sha256").update(fs.readFileSync(p)).digest("hex"); } }; walk(base); assert.deepEqual(have, want);
+});
+
+test("where price changes are told: the public socket on devnet, the RPC's own elsewhere, off when asked; on mainnet nothing unencrypted", () => {
+  assert.equal(watchUrl({}, "devnet"), "wss://api.devnet.solana.com"); assert.equal(watchUrl({}, "local"), ""); assert.equal(watchUrl({ LEAN_RPC_URL: "https://rpc.example/?k=1" }, "mainnet"), "wss://rpc.example/?k=1"); for (const v of ["off", " OFF ", "none", "0"]) assert.equal(watchUrl({ LEAN_WS_URL: v }, "devnet"), null);
+  assert.equal(watchUrl({ LEAN_WS_URL: "ws://127.0.0.1:8900" }, "mainnet"), "ws://127.0.0.1:8900"); assert.throws(() => watchUrl({ LEAN_WS_URL: "ws://rpc.example" }, "mainnet"), /wss/); assert.throws(() => watchUrl({ LEAN_WS_URL: "https://rpc.example" }, "devnet"), /must start with/);
+});
+test("the watched prices follow the served markets: each once, those no longer used are given up, and a socket that throws costs nothing", async () => {
+  const on: string[] = [], off: number[] = [], hits: string[] = [], keys = Array.from({ length: 60 }, () => Keypair.generate().publicKey); let f: any, broken = false;
+  const conn: any = { onProgramAccountChange: (_: unknown, g: any) => { f = g; return 0; }, onAccountChange: (k: any) => { if (broken) throw new Error("closed"); on.push(k.toBase58()); return on.length; }, removeAccountChangeListener: async (id: number) => { off.push(id); throw new Error("closed"); } }, lines: string[] = [];
+  const w = new Watch({ conn, push: keys[0], now: () => 5, log: (l) => lines.push(l), hit: (k, a) => hits.push(`${k} ${a.slot}`) }); w.keep(keys.slice(1, 4)); w.keep(keys.slice(1, 4)); assert.equal(on.length, 3); w.keep(keys.slice(2, 5)); assert.deepEqual([on.length, off], [4, [1]]); w.keep(keys); assert.equal(w.stats.accounts, 50, "at most");
+  f({ accountId: keys[9], accountInfo: { data: Buffer.alloc(1), owner: keys[0], lamports: 1 } }, { slot: 7 }); assert.deepEqual(hits, [`${keys[9].toBase58()} 7`]); broken = true; w.keep([Keypair.generate().publicKey]); assert.match(lines.join(), /not watched/); await new Promise((r) => setTimeout(r, 5));
 });

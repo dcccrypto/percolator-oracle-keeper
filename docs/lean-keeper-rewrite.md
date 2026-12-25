@@ -47,13 +47,32 @@ Anybody can launch a market, stop its price, or leave dust positions in it. None
 - Dust fills the 8 places of user portfolios only. Then no further user market gets takeovers until a place is free. A position goes to a portfolio that has that market on that side already, if there is one.
 - An official portfolio that still holds a user position (from before) is used last, and the health file names it (`holds a position in a user's market`).
 - A trader who is broke on one of ours is closed even if a user market of his is paused or has an old price (then that market is wound down).
-- What users' markets may use: transactions from a purse of their own (it fills with half of `LEAN_RPC_PER_MIN` a minute), and requests of their own only while the budget is at least half full, or in one round of four. That is no cap on requests: what is read for them is not counted against ours. Their transactions are sent separately and beside the rounds, so no round waits for them. Below `LEAN_PAYER_CRIT_SOL` nothing is sent for them. Trouble in them is a warning (code 1), never code 2.
+- What users' markets may use: transactions from a purse of their own (it fills with `LEAN_USER_SHARE` percent of `LEAN_RPC_PER_MIN` a minute, 50 if not set), and requests of their own only while the budget is at least half full, or in one round of four. That is no cap on requests: what is read for them is not counted against ours. Their transactions are sent separately and beside the rounds, so no round waits for them. Below `LEAN_PAYER_CRIT_SOL` nothing is sent for them. Trouble in them is a warning (code 1), never code 2.
 - Whose work is it? A takeover: the market's. A closing or a refresh is ours when at least $1 of the loss is on one of our markets, or the trader has nothing elsewhere. A refresh that pays a gain is ours when it is a gain of $1 or more on one of ours that keeps him above his margin. A little BTC in a stranger's portfolio makes nothing ours.
 - What the keeper remembers about a trader (what is on its way, the pause after a refusal, since when he is in trouble) is kept apart for each class and each kind of work. A refresh that fails because of a user's market pauses only such refreshes; a takeover of his on a user's market does not hold back one on BTC; a takeover waits for a refresh only when that pays the trader the gain that saves him, once in 150 slots for 15 slots.
 - If a trader changed his list of markets after our read, the program refuses (125 for one more, 122 for one less). That costs him one question.
 - The limit of $1,000 counts what we hold, what was sent and is not seen yet, and what this round sends, each at the most it can bring. The amount asked for is never open-ended.
 
 What remains possible: a stranger can stop takeovers in OTHER users' markets, and then their broke traders are closed and their buffers pay. A pause of one of our own markets for more than 4 minutes blocks the portfolios that hold it: two official portfolios for each of our markets avoid that. A trader's own losses in a user market count against his BTC position, as the program says. Takeover money can run out in a long fall.
+
+## Markets of tokens without a Pyth feed
+
+Launched on a feed of our own pushers (FeedRelay source type 4). They are user markets in every rule above. What is different:
+
+- **Which are served.** Only if the relay's guardian is the relay root's registrar and its feed belongs to our PushFeed program and one of our pusher sets. The stack manifest names them: `programs.push_feed.id`, `singletons.pushSet` (or a list, `pushSets`), `singletons.relayRegistrar`. Without these three no such market is served.
+- **Price.** The keeper cranks towards the feed's limited price, which moves at most 10 % in 150 slots. After a jump the mark is behind for minutes, and that is meant.
+- **No purchase behind the price.** Takeovers are judged at the pushers' own price, not at the limited one. While the mark is behind, a position that would lose us money is not taken over; it is closed by a liquidation once its trader is broke. In a crash that empties the market's buffer, and a market with an empty buffer ends at its first broke trader.
+- **Silent pushers.** No agreed price for 60 s is a health alarm that names the feed. There is no crank and no takeover until it is back.
+
+## When launched markets are all there is
+Set `LEAN_USER_SHARE=90`. What launched markets get in one round follows their share of the requests (`userLane` in `budget.ts`): one place for a takeover and one for a closing for every 10 requests a minute, at least 3 and at most 24, and twice as many traders are asked. One market may use a third of the share in a minute, so a crash on one market leaves the others their part. There is no list and no fixed small number of markets: `LEAN_MAX_MARKETS` is 200, up to 2,000.
+
+Measured with the real programs (`e2e/longtail.test.ts`):
+| | 600 requests a minute | 60 (shared gateway) |
+|---|---|---|
+| a burst of launches, all priced | 60 in 5 s | 30 in 4 s |
+| 24 traders with $400 each break in the same minute (95 % down), paid by the buffer for each | $0.37, as for one alone | $20 |
+| one breaks while 60 larger ones break on another market | closed after 6 s | 4 s |
 
 ## Size and cost (measured on the real programs)
 
@@ -72,7 +91,7 @@ No `user` line = no takeovers in users' markets, only broke traders are closed t
 
 ## Tests
 
-`npm test` runs the unit tests. The end-to-end tests in `src/lean/rewrite/e2e` run on the program files in `e2e/programs` (those on devnet since 24 Dec 2026) in LiteSVM, in CI in 10 parts:
+`npm test` runs the unit tests. The end-to-end tests in `src/lean/rewrite/e2e` run on the program files in `e2e/programs` (percolator-lean#78 at 747ec414 for FeedRelay, RiskController and PushFeed, the others as on devnet since 24 Dec 2026) in LiteSVM, in CI in 10 parts:
 
     LEAN_REAL_PROGRAMS=1 [SHARD=0/8] [CASE=GIFT,PAUSE] node --import tsx/esm --test src/lean/rewrite/e2e/*.test.ts
 

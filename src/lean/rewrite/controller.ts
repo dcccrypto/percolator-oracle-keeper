@@ -18,6 +18,9 @@ import type { Acct } from "./chain.js";
 import { isOpen, mkt } from "./core.js";
 import type { Pins, Served } from "./registry.js";
 
+/** version 8 = a pool that trades only by signed orders. Its account has the same fields; the client that we vendor knows version 7 only */
+const RC_ORDERS = 8;
+export function riskCfg(data: Buffer): ReturnType<typeof parseRiskCfg> { if (data.length !== RC_CFG_SIZE || data[7] !== RC_ORDERS) return parseRiskCfg(data); const b = Buffer.from(data); b[7] = 7; return { ...parseRiskCfg(b), version: RC_ORDERS }; }
 interface Rc { own: boolean; cfg: PublicKey; market: PublicKey; creator: string; sinceMs: number; lookMs: number; crankMs: number; lp: PublicKey | null; why: string }
 export const CRANK_MS = 120_000, CRANK_EMPTY_MS = 900_000, SYNC_MS = 300_000;
 const SOON_MS = 25_000, SOON_GAP_MS = 60_000;
@@ -42,7 +45,7 @@ export class Controllers {
       const a = read.get(x.cfg.toBase58()); if (a === undefined) continue; x.lookMs = this.o.now(); if (!a) continue; // none yet (or a node that is behind)
       x.lp = null; if (!a.owner.equals(P.riskController) || a.data.length !== RC_CFG_SIZE) continue; // the creator prepares the empty account first
       try {
-        const c = parseRiskCfg(a.data), m = markets.get(k); if (!c.percolator.equals(P.percolator) || !c.dex.equals(P.dex) || !c.market.equals(x.market) || (m && c.marketId !== m.marketId)) { x.why = "it is for another market"; continue; }
+        const c = riskCfg(a.data), m = markets.get(k); if (!c.percolator.equals(P.percolator) || !c.dex.equals(P.dex) || !c.market.equals(x.market) || (m && c.marketId !== m.marketId)) { x.why = "it is for another market"; continue; }
         x.lp = c.lpPortfolio; x.why = "";
       } catch { x.why = "it does not parse"; }
     }

@@ -3,9 +3,11 @@
  *
  *   LEAN_MANIFEST or LEAN_STACK_MANIFEST   the public stack manifest. It is only read at start: launched markets are found on chain, not in a file
  *   LEAN_CLUSTER, LEAN_RPC_URL, LEAN_RPC_FALLBACKS, LEAN_KEYPAIR, LEAN_HEALTH_FILE, LEAN_HEALTH_MS, LEAN_INFLIGHT_FILE, LEAN_PAYER_WARN_SOL, LEAN_PAYER_CRIT_SOL   as for the other keeper
+ *   LEAN_WS_URL   websocket that tells when a price changes: default the public one on devnet, that of LEAN_RPC_URL elsewhere; `off` = the rounds find the prices
  *   the rest: rewrite/config.ts
  * Order at start, as before: mode and cluster guards, then the genesis hash of the RPC, then the key file. It signs only with --live (or LEAN_LIVE=1 off mainnet) and never under the dry-run switch.
  */
+import { Connection } from "@solana/web3.js";
 import { writeHealthSnapshot } from "../../cross-cluster/health-file.ts";
 import { rpcFailoverHealth } from "../../rpc-failover.ts";
 import { parseLeanCluster } from "../config.ts";
@@ -19,6 +21,12 @@ import { Keeper } from "./keeper.js";
 type Env = Readonly<Record<string, string | undefined>>;
 const sol = (env: Env, name: string, def: number): number => { const raw = env[name]?.trim(); if (!raw) return def * 1e9; const v = Number(raw); if (!Number.isFinite(v) || v < 0 || v > 1e5) throw new Error(`${name} must be a number of SOL, got "${raw}"`); return Math.round(v * 1e9); };
 
+/** where price changes are told; null = nowhere. On mainnet only an encrypted one (or our own machine) */
+export function watchUrl(env: Env, cluster: string): string | null {
+  const raw = env.LEAN_WS_URL?.trim(); if (raw && /^(off|none|0)$/i.test(raw)) return null; if (!raw) return cluster === "devnet" ? "wss://api.devnet.solana.com" : cluster === "local" ? "" : (env.LEAN_RPC_URL ?? "").trim().replace(/^http/, "ws") || null;
+  if (!/^wss?:\/\//.test(raw)) throw new Error("LEAN_WS_URL must start with wss:// or ws://"); if (cluster === "mainnet" && !/^wss:\/\//.test(raw) && !/^ws:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(raw)) throw new Error("LEAN_WS_URL must be wss:// on mainnet"); return raw;
+}
+
 export async function runRewrite(manifest: any, env: Env, argv: readonly string[], log: (l: string) => void, setMainnetUrls: (u: string[]) => void): Promise<void> {
   const need = (name: string): string => { const v = env[name]?.trim(); if (!v) throw new Error(`${name} is required`); return v; };
   const cfg = loadRewriteConfig(manifest, env), cluster = parseLeanCluster(env.LEAN_CLUSTER, manifest.network ?? manifest.cluster);
@@ -31,7 +39,7 @@ export async function runRewrite(manifest: any, env: Env, argv: readonly string[
   const payer = loadKeypairFile(need("LEAN_KEYPAIR"), { cluster, what: "LEAN_KEYPAIR", warn: log }), k = (x: { toBase58(): string } | null) => x?.toBase58() ?? "-";
   log(`rewrite keeper "${cfg.name}" ${live ? "LIVE" : "DRY"} on ${cluster}: core ${k(cfg.pins.percolator)} dex ${k(cfg.pins.dex)} launcher ${k(cfg.pins.launcher)} (${cfg.pins.launcherCfgs.length} cfg) relay ${k(cfg.pins.feedRelay)} controller ${k(cfg.pins.riskController)} markets ${cfg.pins.official.map((o) => o.symbol).join(",") || "none"} takeover portfolios ${cfg.takers.length} and ${cfg.userTakers.length} for users' markets, signer ${payer.publicKey.toBase58()} budget ${cfg.perMin}/min`);
   if (cfg.takers.length && cfg.takers.length < 2 * cfg.pins.official.length) log(`${cfg.takers.length} takeover portfolios for ${cfg.pins.official.length} markets of our own: with fewer than ${2 * cfg.pins.official.length} (one for each side of each) a pause of one market can stop takeovers in another`);
-  const on = cluster !== "local", keeper = new Keeper({ cfg, conn: rpc.conn, payer, live, journal: live ? journal ?? null : null, log, warnLamports: sol(env, "LEAN_PAYER_WARN_SOL", on ? 0.5 : 0), critLamports: sol(env, "LEAN_PAYER_CRIT_SOL", on ? 0.1 : 0) });
+  const on = cluster !== "local", ws = watchUrl(env, cluster), watch = ws === null ? null : new Connection(need("LEAN_RPC_URL"), { commitment: "processed", ...(ws ? { wsEndpoint: ws } : {}) }), keeper = new Keeper({ cfg, conn: rpc.conn, watch, payer, live, journal: live ? journal ?? null : null, log, warnLamports: sol(env, "LEAN_PAYER_WARN_SOL", on ? 0.5 : 0), critLamports: sol(env, "LEAN_PAYER_CRIT_SOL", on ? 0.1 : 0) });
   const ac = new AbortController(); for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { log(`${sig}: stopping`); ac.abort(); });
   const json = async () => JSON.stringify({ ...keeper.health(), rpcHealth: rpcFailoverHealth().fields }), file = env.LEAN_HEALTH_FILE?.trim(), timers: NodeJS.Timeout[] = [];
   if (file) timers.push(setInterval(() => { void writeHealthSnapshot(json, file, "lean-keeper"); }, Number(env.LEAN_HEALTH_MS ?? 5_000)));

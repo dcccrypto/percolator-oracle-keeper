@@ -148,6 +148,12 @@ export function redactText(text: string, knownUrls: readonly string[] = [], stri
   out = out.replace(/\bBearer\s+[A-Za-z0-9._~+\/=-]+/gi, "Bearer ***");
   out = out.replace(/\b(x-api-key|api-key|authorization|x-auth-token)\s*:\s*[^\s"',;)]+(?:\s+[^\s"',;)]+)?/gi, "$1: ***");
   out = out.replace(/((?:api[-_]?key|apikey|token|secret|key|password|passwd|pwd)=)[^&\s"']+/gi, "$1***");
+  // #498: quoted / colon / spaced forms: JSON bodies (`{"api_key":"<k>"}`), util.inspect output (`{ 'x-api-key': '<k>' }`), `token: <k>`, `key = <k>`.
+  // The `name=value` rule above only matches the unquoted, unspaced form.
+  out = out.replace(
+    /(["']?)\b(x-api-key|x-auth-token|api[-_]?key|apikey|token|secret|auth|authorization|key|password|passwd|pwd)\1\s*[:=]\s*(?!\*\*\*)(?:(["'])[^"']*\3|[^\s"',;&)}]+)/gi,
+    "$1$2$1: ***",
+  );
   return out;
 }
 
@@ -344,6 +350,8 @@ export class RpcFailover {
   private blockTimeDisabled = false;
   private anchor: { slot: number; at: number } | null = null;
   private allDownSince: number | null = null;
+  /** When a stale-blockhash cooldown last got a forced probe (#422): at most one per backoffBaseMs. */
+  private lastBhForcedProbeAt = 0;
   private allDownAlertedAt = 0;
   private pin: { idx: number; until: number } | null = null;
   /** r20: the last transient 429 #0's OWN vet probe got (seq counts them), kept so the request that asked #0 through that vet gets it back. */
@@ -1296,12 +1304,20 @@ export class RpcFailover {
     let staleBlockhash = false;
     let requestRejected = false;
     let u0: { ok: boolean; own429: { body: string; retryAfter: string | null } | null } = { ok: true, own429: null };
+    // #422: every endpoint is in blockhash cooldown. Waiting out a grown backoff (up to backoffMaxMs) after the RPCs have recovered would
+    // stall every push, crank and liquidation. Probe the endpoint whose cooldown ends first, at most once per backoffBaseMs; the reply's own
+    // lag is still judged below, so a stale blockhash is never handed out.
+    let forcedProbe: Endpoint | null = null;
+    if (isBlockhash && this.eps.every((e) => e.bhStale && t0 < e.bhStaleUntil) && t0 - this.lastBhForcedProbeAt >= this.cfg.backoffBaseMs) {
+      forcedProbe = this.eps.reduce((a, b) => (b.bhStaleUntil < a.bhStaleUntil ? b : a));
+      this.lastBhForcedProbeAt = t0;
+    }
     for (const ep of order) {
       if (handBack && ep.idx !== 0) continue; // D12 (r19): #0's own 429 goes back to the caller now (above)
       // D12 (r19): #0 comes after a fallback that was cut at #0's retry moment (`active` was that fallback): the retry is the next pass, where #0
       // is first, exactly as for a lone #0 (a 429 there goes back to the caller; asked here it would be waited out once more, which a lone #0 does not do).
       if (ep.idx === 0 && pass === 0 && !pinnedPoll && p0Rl !== null && this.p0RetryAt(p0Rl) !== null && this.now() >= p0Rl.until) break;
-      if (isBlockhash && ep.bhStale && this.now() < ep.bhStaleUntil) {
+      if (isBlockhash && ep.bhStale && this.now() < ep.bhStaleUntil && ep !== forcedProbe) {
         staleBlockhash = true;
         continue;
       }
