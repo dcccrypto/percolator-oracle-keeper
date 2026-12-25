@@ -25,14 +25,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: python3 mut/run.py ${{ matrix.shard }} 12
-  # the tests of the head on the keeper of ce7fb59, which the last reads found faults in
+  # the tests of the head on the keeper of 3a19c4de, which the first public review found faults in
   red:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        run: ["stops-audit B_", "launch-audit A_LIST,A_NEW,A_DROPPED,A_JUMPS,A_EDGE,A_EARLY", "launch-audit A_SIXTY_240,A_CUT,A_SAFE,A_WAIT,A_GONE,A_DRAIN"]
+        run: ["results R_BLIND_800,R_COST", "results R_HEALTH,R_FEE,R_SHUT", "results R_ORDER,R_RECORD,R_FILLED,R_SHORT"]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -46,9 +46,9 @@ jobs:
           node-version: 25.6.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: tests of the head, keeper of ce7fb59
+      - name: tests of the head, keeper of 3a19c4de
         run: |
-          for f in $(git ls-tree --name-only ce7fb59 src/lean/rewrite/ | grep '\.ts$' | grep -v '\.test\.ts$'); do git show ce7fb59:$f > $f; done
+          for f in $(git ls-tree --name-only 3a19c4de src/lean/rewrite/ | grep '\.ts$' | grep -v '\.test\.ts$'); do git show 3a19c4de:$f > $f; done
           git diff --stat; sha256sum src/lean/rewrite/e2e/programs/*.so
           set -- ${{ matrix.run }}
           LEAN_REAL_PROGRAMS=1 CASE="$2" node --import tsx/esm --test --test-reporter=spec src/lean/rewrite/e2e/$1.test.ts || true
