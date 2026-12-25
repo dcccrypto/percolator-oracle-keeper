@@ -38,7 +38,7 @@ Pause: 1 s while somebody has to be closed or a mark is on its way, 3 s with pos
 | somebody else is short, so the pool holds the other side of only a part of the longs | on a market of a user the pool takes the rest over as far as its money carries them. On a public feed op 22 closes only the part, the largest first, and Op 12 the rest once broke |
 | a transaction does not land | the node is asked once what became of it. No answer is no loss: it is asked again until there is one. What the chain does not know was lost: the next one for that market offers four times the priority fee, on a new blockhash, from 5,000 up to `LEAN_FEE_MAX` (1,000,000 micro-lamports a unit: 0.0004 SOL for an urgent transaction, 0.0014 for another one). One step for all that were sent at the same fee; one step down after each minute without a loss. Only transactions that land pay. Health says which market, the fee and how many were lost (`R_FEE_*`) |
 | somebody pays more than the cap for each block | nothing of ours lands there: health code 2 within 15 s. Raise `LEAN_FEE_MAX` |
-| a side is worth more than half of the pool's money, and seats of the other side are below their line | op 23 goes first. Op 22 waits for it where the pool would take a place over, 10 slots at most (`R_ORDER`: with five on each side at 6 times the price the pool ends up with 40 % of its money at risk, with op 22 first 110 %) |
+| a side is worth more than half of the pool's money, and seats of the other side are below their line | op 23 goes first. Op 22 waits for it where the pool would take a place over, until no pair was closed for 10 slots, 60 at most (`R_ORDER`, `R_ORDER_MANY`: with 5, 20 or 80 on each side at 6 times the price the pool has 41, 46 or 45 % of its money at risk at most; with op 22 first 110 %) |
 | the node answers a transaction late, or never | the round waits one second for its answers and goes on; what is still on its way is not sent again until its own limit, 3 s for urgent ones (`R_LATE`). Before, one answer in a hundred kept everybody else waiting: 60 full markets in a slow fall at 25 requests a second waited 17 to 25 s, now 13 to 16 |
 | a seat was closed and its account is gone | its record still says that it is open, and the pool's owner can not take his money out: op 6 cuts it, found by the scan of the records (`R_RECORD`) |
 | op 22 is refused because of the price or the relay (106, 1052, 300 to 305, 960 to 983) | that pool is asked again after 3 s, the seats stay together |
@@ -109,17 +109,17 @@ Those are for slots of 400 ms and a post every 10 s. The mark follows in steps, 
 ### At how many markets it stops being safe
 Measured with `bench/run.sh ... spec` (bench/README.md): every market full (20 seats of $490 at 5x), all fall together, at once by 30 % and slowly by 24 % in 150 s, 400 ms slots.
 
-Four runs of each (seeds 7 to 10: other delays, other lost and late answers). "All well" = the bench's own rule in each run: the buffers pay nothing, nobody who could have been closed is left, nobody waits more than 1.5 times as long as the best plan with half of the requests, and the traders lose no more than that plan and a tenth.
+Eight runs of each size (seeds 7 to 10 of both falls: other delays, other lost and late answers), on 9c712bd1. "All well" is the bench's own rule in every run: the buffers pay nothing, everybody is closed, nobody waits more than 1.5 times as long as with the best plan for half of the requests, and the traders lose no more than with that plan and a tenth.
 
-| requests a second | markets with all well | buffers pay $0 and everybody is closed, but some wait longer | first number tried where a buffer pays |
-|---|---|---|---|
-| 1 | 10 (up to 53 s of waiting) | 10 | 15 (an earlier version) |
-| 2 | 10 (24 s) | 15 (54 s; the rule fails in one of eight runs) | 20: $121 in one run, $32 in another |
-| 4 | 20 (43 s) | 30 (64 s) | 50 (an earlier version) |
-| 10 | 50 (41 s) | 75 (68 s) | not found |
-| 25 | 100 (26 s); 60 = the launch: 17 s | 150 (70 s) | not found |
+| requests a second | full markets with all well, longest wait | next size tried |
+|---|---|---|
+| 1 | 10, 53 s (5: 26 s, in one run twice as long as it had to be) | none on this version |
+| 2 | 20, 71 s (10: 24 s) | none on this version |
+| 4 | 30, 59 s (20: 34 s) | none on this version |
+| 10 | 50, 35 s | 75: all four slow falls fail, a buffer pays $353 in one, up to 82 s |
+| 25 | 100, 23 s (60, the launch: 16 s) | 150: one of eight fails, 64 s; the buffers pay $0 |
 
-Health code 2 says so before it happens: it counts the transactions that would close every seat of $10 or more (7 in one) and compares them with what the budget allows (`safeLoad` in launch.ts: 30, 45, 60, 150 and 300 at 1, 2, 4, 10 and 25 requests a second). With 20 seats in each market that is 10, 15, 20, 50 and 100 full markets. 200 markets are more than one keeper is for: a second one with a budget of its own.
+Health code 2 says so before it happens: it counts the transactions that would close every seat of $10 or more (7 in one) and compares them with what the budget allows (`safeLoad` in launch.ts: 30, 45, 60, 150 and 300 at 1, 2, 4, 10 and 25 requests a second). With 20 seats in each market that is 10, 15, 20, 50 and 100 full markets: at 2 and 4 a second a little earlier than the table, on purpose, because somebody waits for about a minute there. 200 markets are more than one keeper is for: a second one with a budget of its own.
 
 The bench's node answers all that the budget allows. One that keeps only 20 requests in store and refuses the rest is harder (`U_DUST`, `U_CAPS`): at 60 requests a minute 6, 10 and 20 full markets cost the buffers $0, and take 76, 124 and 254 s. (10 cost $1,170 with prices before closings; 10 with 96 small markets of a stranger beside them $2,422, now $0.)
 

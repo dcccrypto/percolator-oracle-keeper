@@ -31,7 +31,7 @@ export class SourceHub {
   private kept(id: string, v: RawQuote | Error): RawQuote | Error {
     if (!(v instanceof Error)) { this.lastJup.set(id, v); return v; }
     if (NO_PRICE.test(v.message)) { this.lastJup.delete(id); return v; }
-    return this.fileCache?.read(id)?.quote ?? this.lastJup.get(id) ?? v;
+    const file = this.fileCache?.read(id)?.quote, own = this.lastJup.get(id); return (file && own ? (own.time > file.time ? own : file) : file ?? own) ?? v;
   }
   /** `fileCache` (opt-in, PFP_SOURCE_CACHE_DIR): a per-host cache shared with the other pusher processes; unset = every process fetches on its own */
   constructor(private ctx: SourceCtx, private minIntervalMs: Record<Kind, number> = DEFAULT_MIN_INTERVAL_MS, private kindTimeoutMs = 8_000, private fileCache?: SourceCache) {}
