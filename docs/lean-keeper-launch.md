@@ -142,5 +142,5 @@ More than that at once is served by size. 20 full markets of $10 seats (20,000 s
 Closes that a trader asked for on chain (op 15, then 16) are filled by the pool's seat keeper, another process, or by the trader's browser.
 Winners are only closed on markets whose price our pushers make, not on a market of a user with a Pyth price.
 
-The program files of the tests are the certified Core of percolator-lean `rw/closed-dex` 648a730b2 (sha256 baf7946f) and the certified RiskController of `rw/pool-orders` 52aa54e1d (c32, sha256 fe03b807); the others are the certified ones of 242dbdd5f; their hashes are in `src/lean/rewrite/e2e/programs/SHA256SUMS`.
+The program files of the tests are the certified Core of percolator-lean `rw/closed-dex` 648a730b2 (sha256 baf7946f) and the certified RiskController of `rw/pool-orders` 4b7b22c25 (c33, sha256 2b40f484); the others are the certified ones of 242dbdd5f; their hashes are in `src/lean/rewrite/e2e/programs/SHA256SUMS`.
 A trader who is broke in one market and has an unpaid gain in another is closed like anybody else: seats have one market. `LEAN_KEEPER=full` books the losses that pay such a gain first.
