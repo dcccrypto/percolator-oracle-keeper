@@ -14,7 +14,7 @@ import { isOpen, mkt, readPortfolio, type Pfl } from "./core.js";
 import type { Acct } from "./chain.js";
 
 export interface Row { p: Pfl; slot: number; readMs: number; /** the last scan did not show it, though it has a place in a market */ lost?: boolean; /** (launch.ts) a bank that is not older than this does not know the account: it was closed */ none?: boolean; /** (launch.ts) and a second answer said so too */ sure?: boolean }
-const SCAN_MS = 60_000, SCAN_SOON_MS = 8_000, /** when only positions on markets of users changed: anybody can change those all day long */ SCAN_USER_MS = 20_000, FAIL_MS = 5_000, /** longest pause between lists that are asked for because somebody is missing */ GAP_MAX_MS = 60_000, /** the same on markets of ours: from the margin to broke it takes 40 to 67 s */ GAP_OWN_MS = 20_000;
+const SCAN_MS = 60_000, SCAN_SOON_MS = 8_000, /** when only positions on markets of users changed: anybody can change those all day long */ SCAN_USER_MS = 20_000, FAIL_MS = 5_000, /** longest pause between lists that are asked for because somebody is missing */ GAP_MAX_MS = 60_000, /** the same on markets of ours: from the margin to broke it takes 40 to 67 s */ GAP_OWN_MS = 10_000;
 /** A portfolio is near trouble a little (percent) above the line where the first market acts: a quarter of the way from its maintenance to its initial margin (seats on markets of users, op 22). With an initial margin twice the other one that is 130 % of it */
 const NEAR_PCT = 104n;
 

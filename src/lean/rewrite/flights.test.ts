@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { bench, chainOf } from "./fixtures/fixture.js";
-import { Flights, type Member, type Parcel } from "./flights.js";
+import { Flights, stamp, type Member, type Parcel } from "./flights.js";
 const key = () => Keypair.generate().publicKey.toBase58(), refuse = (n: number, code: number) => { throw new Error(`Transaction simulation failed: Error processing Instruction ${n + 1}: custom program error: 0x${code.toString(16)}`); };
 function stage(send: (n: number, whole: number) => unknown = () => "sig", status: () => any = () => ({ context: { slot: 1 }, value: [null] })) {
   const b = bench(), sizes: number[] = [], chain = chainOf({ sendRawTransaction: (raw: Buffer) => { sizes.push(raw.length); return send(sizes.length, raw.length); }, getSignatureStatuses: status }, b.now); chain.see(1_000); let theirs = 0;
@@ -46,4 +46,25 @@ test("not seen: planned again after 18 slots, sooner for whoever has little time
 test("a node that has too many requests did not take it; one that gives no answer in time may have", async () => {
   const a = stage(() => { throw new Error("429 Too Many Requests"); }); await a.f.send(parcel([member(key())])); assert.equal(a.f.list.length, 0); assert.equal(a.sizes.length, 1);
   const b = stage(() => { throw new Error("fetch failed"); }), m = member(key()); await b.f.send(parcel([m])); assert.equal(b.f.list.length, 1); assert.ok(b.f.busy(m.who, true)); assert.equal(b.f.busy(m.who, false) !== undefined, true, "users' work waits for ours"); const c = stage(); await c.f.send(parcel([m], { own: false })); assert.equal(c.f.busy(m.who, true), undefined, "ours does not wait for theirs");
+});
+test("he is well again because somebody served him before us: the next read shows a smaller position, and that is not held against him; a gift is", async () => {
+  const leg = (raw: bigint) => ({ index: 0, side: 1, rawBasis: raw, entryK: 5n, posPnl: 0n }), pfl = (raw: bigint, capital: bigint) => ({ capital, totalLockedMm: 7n, legs: [leg(raw)] }) as any, was = stamp(pfl(100n, 50n));
+  for (const [raw, capital, size, struck] of [[60n, 45n, 16, false], [100n, 80n, 4, true], [130n, 50n, 4, true]] as const) {
+    const m = member(key(), { was }), s = stage(() => refuse(2, 116)); await s.f.send(parcel([m])); assert.equal(s.f.struck(m.who, true), true); s.f.watch(() => ({ p: pfl(raw, capital), slot: 1_000 }) as any, 1_000); assert.equal(s.f.struck(m.who, true), true, "the bank of the refusal shows nothing yet");
+    s.chain.see(1_005); s.f.watch(() => ({ p: pfl(raw, capital), slot: 1_005 }) as any, 1_005); assert.equal(s.f.struck(m.who, true), struck); await s.f.send(parcel([m])); assert.equal(s.f.size(m.who, "take", true), size);
+  }
+});
+test("nobody waits for a portfolio that only has transactions without an answer with traders who were refused before", async () => {
+  let answer: (x: string) => void = () => undefined, n = 0; const bad = member(key()), s = stage(() => (n++ ? new Promise((r) => { answer = r as any; }) : refuse(2, 116))); await s.f.send(parcel([bad])); const p = s.f.send(parcel([bad])); for (let i = 0; i < 20; i++) await null;
+  assert.equal(s.f.into("T", 1_000).length, 1); assert.equal(s.f.into("T", 1_000, false).length, 0); answer("sig"); await p; assert.equal(s.f.into("T", 1_000, false).length, 1, "it is on its way now"); const t = stage(() => "sig"); await t.f.send(parcel([member(key())])); assert.equal(t.f.into("T", 1_000, false).length, 1);
+});
+test("a node that takes 1.5 s for each refusal: the rest goes on in two halves at once, so that four who are refused every time cost the others three answers and not five", async () => {
+  const l = Array.from({ length: 8 }, () => member(key())), bad = new Set(l.slice(0, 4).map((m) => m.who)), run = async (ms: number) => {
+    let now: Member[][] = []; const seen: string[][] = [], s = stage(() => { const m = now.shift()!, i = m.findIndex((x) => bad.has(x.who)); seen.push(m.map((x) => x.who)); s.b.ms += ms; if (i >= 0) refuse(1 + 2 * i, 116); return "sig"; });
+    // (the stand is told who is in each transaction in the order in which they are handed over)
+    const track = (p: Parcel): Parcel => ({ ...p, get ixs() { return p.ixs; }, without: (b, money) => { const q = p.without(b, money); return q && track(q); } }) as Parcel, hand = s.chain.hand.bind(s.chain); s.chain.hand = ((ixs: TransactionInstruction[], cu: number) => { now.push(s.f.list.find((f) => f.ixs === ixs)!.members); return hand(ixs, cu); }) as typeof hand;
+    await s.f.send(track(parcel(l))); for (let i = 0; i < 50; i++) await null; await new Promise((r) => setTimeout(r, 20)); return { s, seen };
+  };
+  const slow = await run(1_500), quick = await run(100); assert.ok(quick.seen.length === 3 && quick.s.f.list.length === 0, "three requests, one after the other, and then the next round");
+  assert.ok(slow.seen.length <= 7, `${slow.seen.length} requests`); const gone = slow.s.f.list.flatMap((f) => f.members.map((m) => m.who)); assert.equal(new Set(gone).size, gone.length, "nobody twice"); assert.ok(gone.every((k) => !bad.has(k))); assert.ok(gone.length >= 2, `${gone.length} are on their way`);
 });

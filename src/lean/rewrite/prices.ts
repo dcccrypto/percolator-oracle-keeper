@@ -77,9 +77,9 @@ export class Prices {
       // moved it: so ours is held back now and then when requests are scarce, which costs a slot or two when we are alone. The price of a market of ours that has just changed is cranked in any case
       const bank = read.get(s.key)?.slot; let hold = false; if (all && bank !== undefined) {
         const now = BigInt(bank), young = now <= m.lastOracleSlot + HELPED && m.markPrice > 0n && !empty, from = this.tried.get(s.key) ?? -PROBE;
-        if (young && m.lastOracleSlot > (this.asked.get(s.key) ?? -OURS) + OURS) { this.helped.add(s.key); this.tried.set(s.key, now); }
-        else if (young && !this.helped.has(s.key) && this.scarce && (now - from >= PROBE || now - from <= 2n * OURS)) { hold = true; if (now - from >= PROBE) this.tried.set(s.key, now); }
-        else if (far || renew) { this.helped.delete(s.key); if (now - from <= 2n * OURS) this.tried.set(s.key, now - 2n * OURS - 1n); } // (a mark that has nowhere to go says nothing. Nobody moved it: the trial is over)
+        if (young && (this.helped.has(s.key) || m.lastOracleSlot > (this.asked.get(s.key) ?? -OURS) + OURS)) { this.helped.add(s.key); this.tried.set(s.key, now); }
+        else if (young && this.scarce && (now - from >= PROBE || now - from <= 2n * OURS)) { hold = true; if (now - from >= PROBE) this.tried.set(s.key, now); }
+        else if (far || renew) { this.helped.delete(s.key); if (now - from <= 2n * OURS) this.tried.set(s.key, now - 2n * OURS - 1n); } // (a crank of ours in between, because the feed told its new price, changes nothing about it. A mark that has nowhere to go says nothing. Nobody moved it: the trial is over)
       }
       if (!(far || renew || fund) || hold || (this.helped.has(s.key) && (all || !s.official)) || !this.o.batch.ready(s.key, slot)) continue;
       this.asked.set(s.key, BigInt(slot)); if (fund) this.fundMs.set(s.key, t); // asked for once a minute, also when the program holds it
