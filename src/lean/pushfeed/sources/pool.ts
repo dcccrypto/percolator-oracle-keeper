@@ -147,7 +147,8 @@ export class PoolReader {
   private quoteSide = new Map<string, number>();
   /** longest window any leg needs (ms); samples older than this (plus the one that covers the window start) are pruned */
   constructor(private conn: PoolConn, private nowMs: () => number = Date.now, private keepMs = 60_000, /** getMultipleAccounts calls this reader may make per 10 s; unset = no limit */ private callsPer10s?: number,
-    /** how long a reading may stand in for the ones after it (at least the window itself); Infinity = until the next one, however long that takes */ private holdMs = 0) {}
+    /** how long a reading may stand in for the ones after it (at least the window itself); Infinity = until the next one, however long that takes */ private holdMs = 0,
+    private commitment: Commitment = "confirmed") {}
 
   /** the calls of the last round are not paid off yet: a new round now would queue behind them */
   get resting(): boolean { return this.nowMs() < this.restUntilMs; }
@@ -170,7 +171,7 @@ export class PoolReader {
     const chunks: string[][] = [];
     for (let i = 0; i < keys.length; i += MAX_KEYS_PER_READ) chunks.push(keys.slice(i, i + MAX_KEYS_PER_READ));
     if (this.callsPer10s) this.restUntilMs = Math.max(this.restUntilMs, this.nowMs()) + (chunks.length * 10_000) / this.callsPer10s;
-    const got = await Promise.allSettled(chunks.map((c) => this.conn.getMultipleAccountsInfo(c.map((k) => new PublicKey(k)), "confirmed")));
+    const got = await Promise.allSettled(chunks.map((c) => this.conn.getMultipleAccountsInfo(c.map((k) => new PublicKey(k)), this.commitment)));
     got.forEach((r, n) => { if (r.status === "fulfilled") chunks[n]!.forEach((k, i) => at.set(k, r.value[i] ?? null)); });
     const bad = got.find((r) => r.status === "rejected");
     if (bad && !got.some((r) => r.status === "fulfilled")) throw (bad as PromiseRejectedResult).reason;
@@ -236,6 +237,9 @@ export class PoolReader {
     }
     return res;
   }
+
+  /** the newest reading as it is, not averaged */
+  spot(l: PoolLeg): { price: number; tMs: number } | undefined { return this.samples.get(legKey(l))?.at(-1); }
 
   /** the quote-side reserve read in the latest round (whole quote tokens), undefined when its vaults were not read */
   quoteReserve(l: PoolLeg): number | undefined { return this.quoteSide.get(legKey(l)); }
