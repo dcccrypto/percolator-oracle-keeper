@@ -86,7 +86,7 @@ test("A_GHOSTS after a restart 110 of those do not keep the keeper from learning
 
 test("A_MUTE a node that does not say what became of a transaction is not asked in every round, and he is sent again all the same", T, async () => {
   const s = await stage(1, 5_000n, 60), { w, k, all: [him] } = s, send = w.accept.bind(w); let n = 0; w.accept = (raw: Buffer) => (has(raw, w.ids.risk_controller, 22) && ++n <= 6 ? `lost${n}` : send(raw)); w.fault = (m) => { if (m === "getSignatureStatuses") throw new Error("Method not found"); return undefined; };
-  s.to(70n); await w.run(k, 400_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.equal(n, 7); assert.ok(calls(w, "getSignatureStatuses") <= 3, `${calls(w, "getSignatureStatuses")}`); assert.equal(count(w, "percolator:12"), 0); assert.equal(w.M(s.l.market).buffer, s.had);
+  let part = 0; s.to(70n); await w.run(k, 400_000, () => { part = Math.max(part, (k as any).asked.get(him.pfl.toBase58())?.part ?? 0); return !open(w, him); }); assert.ok(!open(w, him)); assert.equal(n, 7); assert.equal(part, 0, "no answer says nothing about the company he was in"); assert.ok(calls(w, "getSignatureStatuses") <= 3, `${calls(w, "getSignatureStatuses")}`); assert.equal(count(w, "percolator:12"), 0); assert.equal(w.M(s.l.market).buffer, s.had);
 });
 
 test("A_EARLY below the line at the mark, but not at the feed's price, which is better for him: the program would leave him alone, so nothing is sent; once the feed says so too he is asked for at once", T, async () => {
