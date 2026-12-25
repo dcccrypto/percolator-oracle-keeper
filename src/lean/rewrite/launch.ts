@@ -115,7 +115,7 @@ export class LaunchKeeper {
     for (const k of this.foreignMs.keys()) if (!worth.has(k)) { this.foreignMs.delete(k); if (!before.has(k)) this.markets.delete(k); } for (const k of worth.keys()) if (!this.foreignMs.has(k)) this.foreignMs.set(k, 0); const foreign = foreignOrder(worth.keys(), worth, this.foreignMs, this.now());
     const keys = new Map<string, PublicKey>(), add = (l: readonly PublicKey[]) => { for (const k of l) keys.set(k.toBase58(), k); };
     add([CLOCK, this.o.payer.publicKey, ...pins.launcherCfgs]); for (const s of before.values()) add([s.market, ...s.sources]); add(this.registry.wants()); add(foreign.map(keyOf)); add(this.controllers.wants(before)); add(this.payouts.wants(before, this.markets));
-    const list = this.wants(seats); add(list.must.map(keyOf)); add(this.seats.wants(list.owners, 100)); for (const k of list.rest) { if (keys.size % 100 === 0) break; add([keyOf(k)]); } // (the places that are left in the last request)
+    const list = this.wants(seats); for (const k of list.near) { const s = before.get(k); if (s) add([s.cfg]); } add(list.must.map(keyOf)); add(this.seats.wants(list.owners, 100)); for (const k of list.rest) { if (keys.size % 100 === 0) break; add([keyOf(k)]); } // (the places that are left in the last request)
     const read = await this.read([...keys.values()]), slot = this.chain.slot, t = this.now(), pay = read.get(this.o.payer.publicKey.toBase58()), unix = clockUnix(read.get(CLOCK.toBase58()));
     if (pay !== undefined) this.lamports = pay?.lamports ?? 0; if (unix !== null && unix !== this.unix) { this.unix = unix; this.clockMs = t; }
     this.registry.use(read); this.served = this.pick(); for (const k of foreign) if (read.has(k)) this.foreignMs.set(k, t); this.put(read); this.seats.use(read); this.seats.keep(this.book.rows); const served = this.served;
@@ -141,9 +141,9 @@ export class LaunchKeeper {
 
   // ---- closings
   /** seats to read again: those with a transaction on its way, those who are broke or near it (the largest first, no more than two requests), and who was read longest ago */
-  private wants(seats: readonly Row[]): { must: string[]; rest: string[]; /** whose seats may be needed, the most urgent first */ owners: Pfl[] } {
+  private wants(seats: readonly Row[]): { must: string[]; rest: string[]; /** whose seats may be needed, the most urgent first */ owners: Pfl[]; /** markets where somebody is near his margin: a pause of their relay has to show at once */ near: Set<string> } {
     const near = seats.filter((r) => !this.sent.has(r.p.key) && Book.near(r.p, this.markets)).map((r) => ({ r, stake: this.stake(r.p) })).sort((a, b) => big(b.stake - a.stake)), must = [...this.sent.keys(), ...near.map((x) => x.r.p.key)].slice(0, this.places >= 60 ? 200 : 90), has = new Set(must);
-    return { owners: [...near.map((x) => x.r.p), ...seats.filter((r) => r.p.legs.some(isOpen)).map((r) => r.p)], must, rest: seats.filter((r) => !has.has(r.p.key)).sort((a, b) => a.readMs - b.readMs).slice(0, 100).map((r) => r.p.key) };
+    return { near: new Set(near.flatMap((x) => x.r.p.legs.map(mkt))), owners: [...near.map((x) => x.r.p), ...seats.filter((r) => r.p.legs.some(isOpen)).map((r) => r.p)], must, rest: seats.filter((r) => !has.has(r.p.key)).sort((a, b) => a.readMs - b.readMs).slice(0, 100).map((r) => r.p.key) };
   }
   /** what the buffers would pay if the price went on by 10 %; between two with nothing, their size */
   private stake(p: Pfl): bigint { const on = (k: string) => this.served.has(k); return atStake(p, this.markets, on) * 1_000_000n + valueOn(p, this.markets, on); }
@@ -155,7 +155,7 @@ export class LaunchKeeper {
     const on = new Set(this.served.keys()), at = BigInt(slot) + 1n; for (const [k, b] of this.sent) { const r = this.book.rows.get(k), s = b.sentAt(k); if (s === null) this.sent.delete(k); else if (!r || (b === this.closer && r.slot > s && check(r.p, this.markets, at).state !== "broke")) { b.landed(k); this.sent.delete(k); if (b === this.closer) this.stats.closed++; } }
     const rows = this.book.on(on); let all = this.trouble(at, rows); this.stats.portfolios = rows.length; const most = Math.max(2, Math.min(MOST, Math.floor(places * 0.8))) /* (a fifth of it for reading them again) */, ready = (x: { c: Check }) => (x.c.state === "broke" ? this.closer.ready(x.c.p.key, slot) && slot - (this.asked.get(x.c.p.key)?.slot ?? -Infinity) >= UNDER_SLOTS : this.seats.get(x.c.p.key) !== null && this.waited(x.c.p.key, slot));
     const old = all.filter(ready).slice(0, most * CLOSINGS).filter((x) => this.now() - this.book.rows.get(x.c.p.key)!.readMs > FRESH_MS).map((x) => x.c.p.key);
-    if (old.length) { await Promise.all(Array.from({ length: Math.ceil(old.length / 100) }, (_, i) => this.chain.part(old.slice(i * 100, (i + 1) * 100).map(keyOf)).then((x) => this.put(x.accts), () => undefined))); all = this.trouble(at, this.book.on(on)); } // (an answer that fails: the program judges them)
+    if (old.length) { await within(LATE_MS, Promise.all(Array.from({ length: Math.ceil(old.length / 100) }, (_, i) => this.chain.part(old.slice(i * 100, (i + 1) * 100).map(keyOf)).then((x) => this.put(x.accts), () => undefined)))).catch(() => undefined); all = this.trouble(at, this.book.on(on)); } // (an answer that fails or is late: the program judges them)
     const under = all.filter((x) => x.c.state === "takeover"); for (const k of this.asked.keys()) if (!all.some((x) => x.c.p.key === k)) this.asked.delete(k); all = all.filter((x) => x.c.state === "broke"); this.stats.broke = all.length; const t = this.now(), now = new Set(all.map((x) => x.c.p.key)), items: Item[] = []; for (const k of this.waits.keys()) if (!now.has(k)) this.waits.delete(k);
     for (const x of all) {
       const k = x.c.p.key, w = this.waits.get(k) ?? { sinceMs: t, why: "queued" }; this.waits.set(k, w); if (!ready(x)) { if (w.why === "queued") w.why = this.closer.sentAt(k) !== null ? "sent" : "refused"; continue; }
