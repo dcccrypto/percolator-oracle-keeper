@@ -73,7 +73,8 @@ export function prepareCfg(program: PublicKey, a: { market: PublicKey; creator: 
 export const deriveClosedDex = (program: PublicKey, percolator: PublicKey, mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from("pldx"), percolator.toBuffer(), mint.toBuffer()], program)[0];
 /** is this Core dex closed? */
 export const dexIsClosed = (dexData: Uint8Array) => dexData[7] !== 0;
-/** Makes the closed dex: the rent (`lamports` = rent of 80 bytes), then op 26 three times (Allocate, Assign, Core's InitDex). Anybody may send it. */
+/** Makes the closed dex: the rent (`lamports` = rent of 80 bytes), then op 26 three times (Allocate, Assign, Core's InitDex). Anybody may send it.
+ *  All of it only for a new address: if a stranger did the first step or two, send only the missing ones; one too many is refused and nothing of the transaction stays. */
 export function makeDexIxs(program: PublicKey, a: { percolator: PublicKey; mint: PublicKey; payer: PublicKey; tokenProgram: PublicKey; lamports: number }) {
   const dex = deriveClosedDex(program, a.percolator, a.mint), vault = PublicKey.findProgramAddressSync([Buffer.from("dvlt"), dex.toBuffer()], a.percolator)[0];
   const step = () => new TransactionInstruction({ programId: program, data: Buffer.from([26]), keys: [w(dex), w(a.payer, true), r(a.percolator), r(a.mint), w(vault), r(a.tokenProgram), r(SystemProgram.programId)] });
@@ -140,6 +141,10 @@ export const parseTicket = (lastTarget: bigint): { slot: bigint; stepped: boolea
   (lastTarget >> 27n === 0n ? null : { slot: lastTarget >> 28n, stepped: ((lastTarget >> 27n) & 1n) === 1n, capUsd: (lastTarget & 0x7ffffffn) * 1_000_000n });
 /** A market of a user on a PushFeed feed. */
 export const isUserMarket = (m: { maxMoveBps: bigint }): boolean => m.maxMoveBps === USER_MOVE_BPS;
+/** `venueMode` of a pool on a public feed in a closed dex (the program sets it, nobody can ask for it) */
+export const RC_MODE_BOOK = 2;
+/** This pool has a loss book, so ops 21 and 23 work on it, op 22 closes at the earlier line and the pool takes contracts over: a pool of priced orders on a user's market, or on a public feed in a closed dex. */
+export const hasBook = (cfg: Pick<RiskCfg, "version" | "venueMode">, m: { maxMoveBps: bigint }): boolean => cfg.version === RC_CFG_ORDERS && (cfg.venueMode === RC_MODE_BOOK || isUserMarket(m));
 /** How far the mark may be from the source for an opening order, bps of the mark: the pool's spread, at most 0.3 %. */
 export const gapBps = (spreadBps: bigint): bigint => (spreadBps < GAP_MAX_BPS ? spreadBps : GAP_MAX_BPS);
 /** `ended` (Core's 101) and `asleep` (Core's 106) are about the market, the others (1034) about the source of its price. */

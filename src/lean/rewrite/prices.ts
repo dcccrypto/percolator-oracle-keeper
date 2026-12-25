@@ -21,11 +21,11 @@ export const GAP_BPS = 10n, GAP_EMPTY_BPS = 25n, FUND_MS = 60_000;
 /** the newest slots of its life in which a price is renewed whatever the feed does: the relay's own rule, and not later than 3/4 of its life for any other */
 export const renewAt = (maxStaleness: bigint): bigint => { const h = holdSlots(maxStaleness), q = (maxStaleness * 3n) / 4n; return h < q ? h : q; };
 /** `ageS`: seconds, for a PushFeed slots. `limited`: only there, the price that the mark follows (at most 10 % a minute); `price` is then what the pushers say now */
-export interface FeedPrice { price: bigint; ageS: bigint; limited?: bigint; /** how far the price may be off, same unit */ conf?: bigint; /** the slot it was agreed on (PushFeed) */ at?: bigint }
+export interface FeedPrice { price: bigint; ageS: bigint; limited?: bigint; /** how far the price may be off, same unit */ conf?: bigint; /** the slot it was agreed on (PushFeed) */ at?: bigint; /** the second that a Pyth price was published in */ made?: bigint }
 /** price of a feed account in 1e-6, or why there is none */
 export function feedPrice(a: Acct | null | undefined, unix: bigint | null): FeedPrice | string {
   if (!a) return "the price account does not show"; if (unix === null) return "the clock does not show";
-  try { const p = parsePriceUpdateV2(a.data.subarray(0, 134)); if (!p.full || p.priceE6 === null) return "the price account has no verified price"; if (p.publishTime > unix + EARLY_S) return `its feed price is from ${p.publishTime - unix} s ahead of the chain's clock: the program refuses it`; return { price: p.priceE6, ageS: unix - p.publishTime, ...(p.confE6 !== null ? { conf: p.confE6 } : {}) }; } catch { return "the price account is not a Pyth price"; }
+  try { const p = parsePriceUpdateV2(a.data.subarray(0, 134)); if (!p.full || p.priceE6 === null) return "the price account has no verified price"; if (p.publishTime > unix + EARLY_S) return `its feed price is from ${p.publishTime - unix} s ahead of the chain's clock: the program refuses it`; return { price: p.priceE6, ageS: unix - p.publishTime, made: p.publishTime, ...(p.confE6 !== null ? { conf: p.confE6 } : {}) }; } catch { return "the price account is not a Pyth price"; }
 }
 /** The same of a PushFeed account. A pause clears the price: then there is none, as in the program. Its age counts to the slot of the answer, when that is at most LAG_SLOTS behind the newest one: a node that is late shows an old price, and the program
  *  has a newer one (the stops of a pool waited for nothing). The seconds since its newest post count too: slots do not pass while the chain stands still, and after that the program takes no price from before (ops 16, 22 and 23).
@@ -71,7 +71,7 @@ export class Prices {
       const src = read.get(s.sources[0].toBase58()), f = s.push ? pushPrice(src, slot, unix) : feedPrice(src, unix); if (typeof f === "string") { this.alarms.set(s.key, late + f); this.feeds.delete(s.key); continue; }
       const q = s.sources[1] ? feedPrice(read.get(s.sources[1].toBase58()), unix) : null; if (typeof q === "string") { this.alarms.set(s.key, late + q); this.feeds.delete(s.key); continue; }
       const target = q ? (q.price ? (f.price * 1_000_000n) / q.price : 0n) : f.limited ?? f.price, ageS = q && q.ageS > f.ageS ? q.ageS : f.ageS; if (target === 0n) continue;
-      this.readAt.set(s.key, { ms: t, slot, ageS }); this.feeds.set(s.key, { price: s.push ? f.price : target, ageS, ...(s.push ? { limited: target, at: f.at } : {}) });
+      this.readAt.set(s.key, { ms: t, slot, ageS }); this.feeds.set(s.key, { price: s.push ? f.price : target, ageS, ...(s.push ? { limited: target, at: f.at } : { made: f.made }) });
       const soon = () => { if (s.official) this.behind = true; else this.behindUser = true; }, empty = isEmpty(m), gap = gapBps(m.markPrice, target), both = m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n, renew = age >= renewAt(m.maxStaleness);
       const far = gap >= (empty ? this.o.emptyGapBps ?? GAP_EMPTY_BPS : this.o.gapBps ?? GAP_BPS), fund = both && t - (this.fundMs.get(s.key) ?? 0) >= FUND_MS;
       // the program refuses an older feed price (2 s of doubt: our clock is the one of the last block; a slot is exact)
