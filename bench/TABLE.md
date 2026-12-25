@@ -15,6 +15,9 @@ Made by `bench/run.sh`; yardstick and words: bench/README.md. Seats of #595: kee
 | takeovers 200 2/s | 771 in 200 | $61,695 of $249,391 | $15,868 | $11,033 | $0.00 | $48,721 | -$3,770 | 190 s (100 s) | 757 (327) | 2763 (354) | 2186 | FAIL |
 | takeovers 200 25/s | 771 in 200 | $33,192 of $249,391 | $1,492 | $637 | $0.00 | $22,494 | -$20,901 | 172 s (8.0 s) | 714 (0) | 3988 (3183) | 420 | FAIL |
 | takeovers 200 200/s | 771 in 200 | $31,259 of $249,391 | $25 | $2.03 | $0.00 | $20,535 | -$22,715 | 172 s (8.0 s) | 726 (0) | 3613 (13305) | 0 | FAIL |
+| takeovers launch 2/s bounce | 60 in 3 | $14,421 of $79,232 | $113 | $32 | $0.00 | $11,690 | -$12,263 | 148 s (12 s) | 41 (0) | 2302 (303) | 1583 | FAIL |
+| takeovers launch 25/s bounce | 60 in 3 | $1,293 of $79,232 | $0.00 | $0.00 | $0.00 | $149 | -$27,311 | 78 s (0.4 s) | 19 (0) | 2217 (616) | 0 | FAIL |
+| takeovers launch 200/s bounce | 60 in 3 | $1,293 of $79,232 | $0.00 | $0.00 | $0.00 | $149 | -$27,311 | 78 s (0.4 s) | 19 (0) | 2217 (616) | 0 | FAIL |
 
 What the budget alone decides (no keeper in it: the same prices and crowd, somebody who knows every price in advance):
 
@@ -29,6 +32,9 @@ What the budget alone decides (no keeper in it: the same prices and crowd, someb
 | takeovers 200 2/s | 2 | 46 | 12 requests, 6.0 s | $0.00; best plan known $11,033 | too small for this crowd: the rest is triage |
 | takeovers 200 25/s | 25 | 46 | 12 requests, 0.5 s | $0.00; best plan known $637 | too small for this crowd: the rest is triage |
 | takeovers 200 200/s | 200 | 46 | 12 requests, 0.1 s | $0.00; best plan known $2.03 | enough, 4 times over |
+| takeovers launch 2/s bounce | 2 | 1.25 | 2 requests, 1.0 s | $0.00; best plan known $32 | enough only if more than half goes to sending |
+| takeovers launch 25/s bounce | 25 | 1.25 | 2 requests, 0.1 s | $0.00; best plan known $0.00 | enough, 20 times over |
+| takeovers launch 200/s bounce | 200 | 1.25 | 2 requests, 0.0 s | $0.00; best plan known $0.00 | enough, 160 times over |
 
 ## Cases of the reviews: 136 of 190 pass
 
@@ -62,6 +68,7 @@ What the budget alone decides (no keeper in it: the same prices and crowd, someb
 | LASTSOL | r2 F3 | $0.00 ($0.00) | 0.0 s | 0 of 12 | 1 | pass |
 | USER0 | r3 F1 | $3.27 ($0.00) | 1.2 s | 0 of 1 | 0 | pass |
 | END0 | r3 F1 | $128 ($0.00) | 1.2 s | 0 of 1 | 0 | pass |
+| WHALE0 | r3 | $3.19 ($0.00) | 1.2 s | 0 of 1 | 0 | pass |
 | Q_BTC_STRANGER_BIG | r3 F1 | $17 ($0.19) | 67 s | 0 of 301 | 0 | FAIL: somebody waits 67.2 s (possible: 1.6 s) |
 | GATE_DUST | r3 F2 | $0.84 ($0.00) | 8.8 s | 0 of 62 | 0 | pass |
 | RANK_B12_S12 | r4 F1 | $700 ($0.00) | 75 s | 0 of 24 | 0 | FAIL: traders lose $700.17 by waiting (possible: $0); somebody waits 75.2 s (possible: 0.4 s) |
@@ -74,7 +81,6 @@ What the budget alone decides (no keeper in it: the same prices and crowd, someb
 | BROKE_N24_S1 | r4 F3 | $149 ($0.00) | 1.2 s | 1 of 25 | 1 | FAIL: debts of $149.4 (possible: $0); 1 starved (possible: 0); 1 market(s) ended |
 | OWNT_V | r4 F4 | $9.02 ($0.00) | 150 s | 0 of 7 | 0 | FAIL: somebody waits 150.4 s (possible: 0.4 s) |
 | FOUND_15_AT_2RPS | search against #586, seed 3 | $4,606 ($3.77) | 113 s | 9 of 15 | 0 | FAIL: debts of $3618.97 (possible: $0); 9 starved (possible: 0); traders lose $986.97 by waiting (possible: $3.77); somebody waits 112.8 s (possible: 0.8 s) |
-| WHALE0 | r3 | $3.19 ($0.00) | 1.2 s | 0 of 1 | 0 | pass |
 | WHALE0TRIP | r3 | $3.27 ($0.00) | 1.2 s | 0 of 1 | 0 | pass |
 | NOISE0 | r3 | $0.58 ($0.00) | 1.2 s | 0 of 1 | 0 | pass |
 | NOISY0 | r3 | $0.58 ($0.00) | 1.2 s | 0 of 1 | 0 | pass |
@@ -231,6 +237,8 @@ What the budget alone decides (no keeper in it: the same prices and crowd, someb
 |---|---|---|---|---|---|---|
 | FOUND_full_3_1.json | 15 | 2 | $4,606 ($3.77) of $34,088 | 113 s | 9 | debts of $3618.97 (possible: $0); 9 starved (possible: 0); traders lose $986.97 by waiting (possible: $3.77); somebody waits 112.8 s (possible: 0.8 s) |
 | FOUND_full_3_0.json | 8 | 2 | $55,912 ($71) of $315,120 | 132 s | 6 | debts of $45631.32 (possible: $0); 6 starved (possible: 0); traders lose $10281.01 by waiting (possible: $71.11); somebody waits 132.4 s (possible: 0.8 s) |
+| FOUND_full_7_1.json | 9 | 2 | $34 ($0.06) of $286 | 72 s | 5 | debts of $31.18 (possible: $0); 5 starved (possible: 0); somebody waits 71.52 s (possible: 0.96 s) |
+| FOUND_full_7_0.json | 19 | 2 | $799 ($1.89) of $4,831 | 89 s | 14 | debts of $758.42 (possible: $0); 14 starved (possible: 0); traders lose $40.81 by waiting (possible: $1.89); somebody waits 89.28 s (possible: 10.56 s) |
 # percolator-oracle-keeper#595 (launch keeper), ce7fb592
 
 ## Sizes and budgets
