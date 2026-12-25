@@ -1,6 +1,6 @@
 /**
  * The seat keeper's duty A: settle closes that traders asked for on chain (RiskController op 16). No network of its own: `read`, `send`, `hermes`, `now`
- * and `log` are given. Also what duty B (seat-liq.ts) shares with it: the chain interfaces and the pools of version 8 with their relays.
+ * and `log` are given. Also what seat-winners.ts shares with it: the chain interfaces and the pools of version 8 with their relays.
  *
  * A pushed feed: from 15 slots after the ask, one try each time the feed account has changed. Pyth: the first price at least 3 s after the ask, posted
  * under shard ids of our own, and settled before the wish is 10 s old. A wish on a pushed feed can be filled for 150 slots.

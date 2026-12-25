@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { MAX_AT_ONCE, Settler, SHARD_BASE, type Acc, type PoolInfo, type Pools, type Read, type SendResult } from "./seat-keeper.ts";
-import { SeatLiquidator, Servers, tradingKey } from "./seat-liq.ts";
 import { Winners } from "./seat-winners.ts";
 import { account, keyOfAccount, pins, SLOT } from "./rewrite/fixtures/fixture.ts";
 import { SOURCE_PUSH, SOURCE_PYTH_V2 } from "./rewrite/vendor/companions/feedrelay.js";
@@ -120,43 +119,10 @@ test("Pyth: not there yet is asked again, and a price that is posted already is 
   await round(c, s); assert.equal(c.sent.length, 1); assert.match(c.sent[0]!.label, /^settle/); assert.ok(c.sent[0]!.ixs.at(-1)!.keys[10]!.pubkey.equals(derivePythPriceFeedAccount(SHARD_BASE + 3, FEED_ID)));
 });
 
-// ---- duty B ----
-const servers = (waitMs = 50) => { const sent: string[][] = [[], [], []], s = new Servers({ socks: sent.map((l) => ({ send: (x: string) => { l.push(x); } })), now: () => 1, waitMs }); return { s, sent }; };
-const anOrder = (): ord.Order => ({ seat: key(), seq: 7n, qty: ord.ALL, worst: 1n, buys: false, reduceOnly: true, madeSlot: 10n, lastSlot: 35n });
-test("price servers: two `no` kill an order, one does not; silence is its own answer", async () => {
-  const k = Keypair.generate();
-  for (const [hears, want] of [[[[0, "no"], [0, "no"], [1, "done"]], "done"], [[[0, "no"], [2, "no"], [1, "done"]], "no"], [[], "silent"]] as const) {
-    const { s, sent } = servers(), o = anOrder(), got = s.order(pool.cfg, key(), k, o); assert.deepEqual(sent.map((x) => x.length), [1, 1, 1]);
-    for (const [i, t] of hears) s.hear(i as number, JSON.stringify({ t, id: `${o.seat.toBase58()}/7`, code: "worst" }));
-    assert.equal((await got).t, want);
-  }
-});
-
-/** a pool where the captured long of 50 contracts has `usd` as the price, and the keeper's seat */
-function liqWorld(usd: number, o: { mine?: bigint } = {}) {
-  const c = new Chain(), wallet = Keypair.generate(), [seat] = ord.deriveSeat(rc, pool.cfg, wallet.publicKey), mine = key(), loser = keyOfAccount("long"), k = tradingKey(wallet, pool.cfg);
-  c.put(mine, emptyPortfolio(o.mine ?? 10_000_000_000n), P.percolator); c.put(loser, account("long").data, P.percolator);
-  const m = account("market").data, was = m.readBigUInt64LE(280), price = BigInt(Math.round(usd * 1e6)), d = (price - was) * 10_000n; m.writeBigUInt64LE(price, 280); m.writeBigUInt64LE(m.readBigUInt64LE(304) + d, 304); m.writeBigUInt64LE(m.readBigUInt64LE(312) - d, 312); m.writeBigUInt64LE(BigInt(SLOT), 288); c.put(pool.market, m, P.percolator); c.slot = BigInt(SLOT) + 1n;
-  c.seat({ at: seat, state: 0, wallet: wallet.publicKey, portfolio: mine, keys: [{ key: k.publicKey, end: c.slot + 1_000_000n }] });
-  const rec = Buffer.alloc(80); pool.cfg.toBuffer().copy(rec, 16); loser.toBuffer().copy(rec, 48); c.put(key(), rec, rc);
-  const { s } = servers(), l = new SeatLiquidator({ ...c.base, pools: poolsOf(SOURCE_PUSH), wallet, money: 1_000_000n, servers: s });
-  return { c, l, s, wallet, mine, loser, seat, k };
-}
-test("liquidation: a position under its margin is taken over after both are refreshed; a healthy one is left", async () => {
-  const ok = liqWorld(100); await ok.l.round(); assert.equal(ok.c.sent.length, 0, ok.c.lines.join());
-  const w = liqWorld(83.5); await w.l.round(); assert.equal(w.c.sent.length, 1, w.c.lines.join());
-  const ixs = w.c.sent[0]!.ixs, last = ixs.at(-1)!; assert.equal(last.data[0], 18); assert.ok(ixs[0]!.keys[1]!.pubkey.equals(w.loser)); assert.ok(last.keys[4]!.pubkey.equals(w.loser)); assert.ok(last.keys[6]!.pubkey.equals(w.mine)); assert.ok(last.keys[9]!.pubkey.equals(w.k.publicKey));
-});
-test("liquidation: an empty wallet opens no half seat", async () => {
-  const w = liqWorld(83.5); w.c.accs.delete(w.seat.toBase58());
-  const dex = Buffer.alloc(core.DEX_SIZE); dex.writeUInt32LE(core.MAGIC.DEX, 0); w.c.put(pool.dex, dex, P.percolator); w.c.put(new PublicKey(Buffer.alloc(32)), Buffer.alloc(82), key());
-  await w.l.round(); assert.equal(w.c.sent.length, 0); assert.match(w.c.lines.join(), /no seat: the wallet has 0/);
-});
-
 // ---- duty C ----
-const book = (c: Chain, loss: bigint) => { const b = Buffer.alloc(472); b.writeBigUInt64LE(loss, 392); b.writeBigUInt64LE(core.parseMarket(account("market").data).markPrice, 400); b.writeBigUInt64LE(c.slot, 408); c.put(pool.cfg, b, rc); };
+const book = (c: Chain, loss: bigint) => { const b = Buffer.alloc(472); b[7] = 8; b.writeBigUInt64LE(loss, 392); b.writeBigUInt64LE(core.parseMarket(account("market").data).markPrice, 400); b.writeBigUInt64LE(c.slot, 408); c.put(pool.cfg, b, rc); };
 test("a pool that lost too much: the winners are asked to close, the losers and a calm pool are left alone", async () => {
-  const c = new Chain(); c.slot = BigInt(SLOT); c.put(pool.market, account("market").data, P.percolator); c.put(pool.lpPortfolio, account("short").data, P.percolator);
+  const c = new Chain(); c.slot = BigInt(SLOT); const um = Buffer.from(account("market").data); um.writeBigUInt64LE(90n, 240); c.put(pool.market, um, P.percolator); /* 90 bps a step: a market of a user */ c.put(pool.lpPortfolio, account("short").data, P.percolator);
   const long = key(), short = key(); c.put(long, account("long").data, P.percolator); c.put(short, account("short").data, P.percolator);
   const win = c.seat({ portfolio: long, state: 0 }); c.seat({ portfolio: short, state: 0 }); const w = new Winners({ ...c.base, pools: poolsOf(SOURCE_PUSH) }), eq = core.parsePortfolio(account("short").data), all = eq.capital + eq.totalLockedMm;
   book(c, all / 20n); await w.round(); assert.equal(c.sent.length, 0, "a twentieth is no reason");
