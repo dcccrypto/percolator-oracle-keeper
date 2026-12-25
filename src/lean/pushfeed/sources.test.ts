@@ -146,9 +146,9 @@ test("pyth-hermes: scales price by expo, time = publish_time, Bearer key in a he
   assert.match(seen!.url, /ids\[\]=0xabab/);
 });
 test("jupiter-v3: batches mints, time = arrival, a flagged/missing mint is an error for that mint only", async () => {
-  const f = (async (url: string) => { assert.match(url, /\/price\/v3\?ids=m1,m2$/); return json({ m1: { usdPrice: 0.185 } }); }) as unknown as typeof fetch;
+  const f = (async (url: string) => { assert.match(url, /\/price\/v3\?ids=m1,m2,So1{40}2$/); return json({ m1: { usdPrice: 0.185 } }); }) as unknown as typeof fetch;
   const out = await jupiterV3([{ id: "a", spec: { kind: "jupiter-v3", mint: "m1", maxAgeSec: 5 } }, { id: "b", spec: { kind: "jupiter-v3", mint: "m2", maxAgeSec: 5 } }], ctxWith(f));
-  assert.deepEqual(out.get("a"), { price: 0.185, time: 1_800_000_000 });
+  assert.deepEqual(out.get("a"), { price: 0.185, time: 1_800_000_000, madeSec: 1_800_000_000 });
   assert.ok(out.get("b") instanceof Error);
   const bad = await jupiterV3([{ id: "a", spec: { kind: "jupiter-v3", mint: "m1", maxAgeSec: 5 } }], ctxWith((async () => json({}, 429)) as unknown as typeof fetch));
   assert.match((bad.get("a") as Error).message, /HTTP 429/);

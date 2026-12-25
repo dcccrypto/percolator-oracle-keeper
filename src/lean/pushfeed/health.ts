@@ -12,6 +12,7 @@ export interface MarketHealth {
 }
 export interface HealthDoc {
   startedAt: string; at: string; pusher: string; keyIdx: number | null; dryRun: boolean; tickMs: number; ticks: number;
+  /** seconds that the chain's clock is behind ours at the last read; negative = ahead; null = not read */ clockBehindSec?: number | null;
   payerLamports: number | null; payerLow: boolean; consecutiveTxFailures: number; txLanded: number; txFailed: number; lastError: string;
   sourceKinds: Record<string, { ok: boolean; err?: string }>; markets: Record<string, MarketHealth>;
 }

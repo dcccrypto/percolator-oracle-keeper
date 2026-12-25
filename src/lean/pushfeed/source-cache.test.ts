@@ -108,7 +108,7 @@ test("hub + cache: only the stale sources go out, in one batched call; pool / fi
   assert.equal(urls.length, 1);
   const both = pol("B", [jup, { kind: "jupiter-v3", mint: "m2", maxAgeSec: 30 }]);
   const r = await hub.fetch([both]);
-  assert.equal(urls.length, 2); assert.match(urls[1]!, /ids=m2$/, "m1 came from the cache, only m2 was asked for");
+  assert.equal(urls.length, 2); assert.match(urls[1]!, /ids=m2,So1{40}2$/, "m1 came from the cache, only m2 was asked for");
   assert.deepEqual(r.obs.get("B")!.map((o) => o.price), [2, 3]);
   assert.equal(fs.readdirSync(dir).length, 2, "two jupiter entries, nothing for fixed");
 });
