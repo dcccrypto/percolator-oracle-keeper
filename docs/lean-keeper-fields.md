@@ -65,7 +65,7 @@ There every market counts the same. Its order of closings uses nothing of this b
 | `LaunchKeeper.seats`, `Seats.of`, `Seats.asked` | the chain | which seat a portfolio sits in; asked once, after 60 s again when there was none | |
 | `LaunchKeeper.markets`, `LaunchKeeper.slots`, `LaunchKeeper.gone`, `LaunchKeeper.served`, `LaunchKeeper.cut` | the chain, launches | the newest answer about each market; one that does not show for 2 minutes is dropped | |
 | `LaunchKeeper.foreignMs` | who holds positions outside of our launcher's markets | which 60 of those markets are read in this round | |
-| `LaunchKeeper.late` | the node | answers that came after their round, used in the next | |
+| `LaunchKeeper.late`, `LaunchKeeper.told` | the node; whoever posts a price | answers that came after their round, used in the next; prices told in the last 50 ms, whose cranks go out together | |
 | `LaunchKeeper.hot`, `LaunchKeeper.fresh` | who has to be closed; launches | the pace | the budget |
 | `LaunchKeeper.lamports` | everybody who causes work | below `LEAN_PAYER_CRIT_SOL` only prices of markets with positions, and closings | |
 | `LaunchKeeper.unix`, `LaunchKeeper.clockMs` | the chain | the time of the last block, for the age of prices | |

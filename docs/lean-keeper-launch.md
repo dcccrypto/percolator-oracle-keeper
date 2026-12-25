@@ -13,9 +13,9 @@ In a pool every position sits in a seat of its own with one market, and a side i
 Anybody may send both. Op 22 leaves a seat alone that has enough margin, so a gift can not spoil it for the others. A pool whose program does not know op 22 (it answers 123) is asked again after 10 minutes and served with Op 12 meanwhile.
 
 ## A round
-1. One read: clock, key, launcher cfgs, all markets and price accounts, new launches, the pools; then seats: those with a transaction on its way, those near their margin (the largest first), and in the places left over those read longest ago. Parts of 100 accounts; the first is asked for twice, any other may fail.
-2. Prices: every market whose mark is away from its feed, 12 in one transaction, the largest open interest first. With `LEAN_WS_URL` a new price starts this at once.
-3. Closings: by what the buffer would pay after another 10 % (`atStake`), whole transactions compared with each other. Whoever is closed was read less than 2.5 s before.
+1. One read: clock, key, launcher cfgs, all markets and price accounts, new launches, the pools; then seats: those with a transaction on its way, and in the places left over those near their margin and the others, who was read longest ago first. Parts of 100 accounts; the first is asked for twice, any other may fail.
+2. Prices: every market whose mark is away from its feed, 12 in one transaction, the largest open interest first. With `LEAN_WS_URL` new prices start this at once, those of the same moment together.
+3. Closings: by what the buffer would pay after another 10 % (`atStake`), whole transactions compared with each other. Whoever is closed was read in the same round.
 4. Only when the budget has room: dead places, gains of ended markets, losses that somebody's gain waits for, the pools' cranks and records, fees.
 
 Pause: 1 s while somebody has to be closed or a mark is on its way, 3 s with positions, 5 s without. Longer when the budget is used up or the node refuses.
@@ -40,7 +40,7 @@ Tests `L_CAPS_*` with Op 12 alone (program without op 22): full markets, all lon
 | 1, $1,000 | 10 | $2.68 | $2.68 |
 | 1, $100 | 100 | | $2.68 |
 | 3, $1,000 | 30 | $8.04 | |
-| 3, $200 | 150 | $365 | $8.04 |
+| 3, $200 | 150 | $362 | $8.04 |
 
 More than that at once is served by size. 20 full markets of $10 seats (20,000 seats in 36 s) are more than 600 requests a minute can close: the largest go first, the buffers pay for the rest.
 

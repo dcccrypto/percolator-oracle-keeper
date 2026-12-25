@@ -6,7 +6,7 @@
  * whoever is broke, by Core Op 12, 24 in one. Anybody may send both. A pool whose program does not know op 22 is served with Op 12 alone.
  *
  *   order    by what the buffer would pay if the price went on by 10 %, from one read to the next. Nobody but the trader can change his, and only with money of his own
- *   checked  whoever is closed was read less than FRESH_MS before; one that is refused all the same leaves the transaction and the others are sent again at once. One that lands without effect (somebody
+ *   checked  whoever is closed was read in the same round; one that is refused all the same leaves the transaction and the others are sent again at once. One that lands without effect (somebody
  *            healed one of the 24 in between) is sent again in halves
  *   budget   half for prices, the rest for closings; what can wait is only done when the bucket is full enough
  *   markets  all that our launcher made, found from the chain (registry.ts). A part of a read that fails leaves its accounts out of this round, no more
@@ -30,11 +30,11 @@ import { MARKET_SIZE, STATUS, claimResolved, clearDeadLeg, liquidatePortfolio, m
 import { deriveRcPda } from "./vendor/companions/risk.js";
 import { Watch } from "./watch.js";
 
-export interface LaunchOptions { cfg: RewriteConfig; conn: Connection; /** tells when a price changes (websocket); null: the rounds find it */ watch?: Connection | null; payer: Keypair; live: boolean; log: (l: string) => void; now?: () => number; /** pause between rounds in ms: something urgent, positions, none */ pace?: [number, number, number]; warnLamports?: number; critLamports?: number }
+export interface LaunchOptions { cfg: RewriteConfig; conn: Connection; /** tells when a price changes (websocket); null: the rounds find it */ watch?: Connection | null; payer: Keypair; live: boolean; log: (l: string) => void; now?: () => number; /** pause between rounds in ms: something urgent, positions, none */ pace?: [number, number, number]; gatherMs?: number; warnLamports?: number; critLamports?: number }
 /** as many Op 12 with one market each as a transaction has room for (1,206 of 1,232 bytes, 65,000 units) */
 export const CLOSINGS = 24;
 const PACE: [number, number, number] = [1_000, 3_000, 5_000], /** a closing is sent again when no effect shows after so many slots */ AGAIN_SLOTS = 10, /** transactions with closings in one round at most */ MOST = 40;
-const /** nobody is closed on what was read longer ago */ FRESH_MS = 2_500, /** the other parts of a read are waited for this long once the first is there */ LATE_MS = 1_500, WAKE_MS = 600, GONE_MS = 120_000, FOREIGN = 60, REFRESH_MS = 60_000, TIDY = 24, DOLLAR = 1_000_000n;
+const /** the other parts of a read are waited for this long once the first is there */ LATE_MS = 1_500, WAKE_MS = 600, /** prices that are told within this time share their transactions */ GATHER_MS = 50, GONE_MS = 120_000, FOREIGN = 60, REFRESH_MS = 60_000, TIDY = 24, DOLLAR = 1_000_000n;
 /** op 22 may still land: he is not named in an Op 12 meanwhile */ const UNDER_SLOTS = 4, /** the feed's price that op 22 closes at must be younger than 60 slots when it lands */ SOURCE_SLOTS = 50n, /** bytes of the fee instruction */ TIP = 12, /** the program does not know the instruction */ NO_OP = 123, /** the price of the market or of its feed is too old: true for every seat */ OLD = [106, 1052];
 interface Under { id: string; name: string; ix: (l: { c: Check }[]) => Item["ixs"][number]; list: { c: Check; stake: bigint }[] }
 const usd = (x: bigint): string => `$${(Number(x) / 1e6).toFixed(2)}`, short = (k: string): string => `${k.slice(0, 6)}…`, big = (x: bigint): number => (x > 0n ? 1 : x < 0n ? -1 : 0);
@@ -48,7 +48,7 @@ export class LaunchKeeper {
   /** seats that op 22 was sent for: when, and how often in a row (from the third time on he waits twice as long each time: the program leaves him alone for a reason). `alone`: a transaction with him was refused, so he spoils it for nobody again */ private readonly asked = new Map<string, { slot: number; n: number; alone: boolean }>(); /** pools whose program refused op 22 as a whole: until when they are not asked */ private readonly shut = new Map<string, number>();
   /** portfolios with a transaction of ours whose effect no read shows yet, and who sent it */ private readonly sent = new Map<string, Batcher>();
   private readonly now: () => number; private readonly slots = new Map<string, number>(); private readonly gone = new Map<string, number>(); private readonly foreignMs = new Map<string, number>(); private readonly refreshMs = new Map<string, number>(); private readonly said = new Map<string, number>(); private readonly alarms = new Map<string, string>(); private readonly busy = new Map<string, Promise<void>>();
-  private late = new Map<string, Acct | null>(); private hot = false; private fresh = false; private unix: bigint | null = null; private clockMs = 0;
+  /** price accounts that changed a moment ago */ private told = new Map<string, Acct>(); private late = new Map<string, Acct | null>(); private hot = false; private fresh = false; private unix: bigint | null = null; private clockMs = 0;
 
   constructor(private readonly o: LaunchOptions) {
     const now = (this.now = o.now ?? Date.now), { cfg, log, live } = o, { pins } = cfg, payer = o.payer.publicKey; this.stats.startMs = now();
@@ -56,7 +56,7 @@ export class LaunchKeeper {
     this.registry = new Registry(pins, now, log, cfg.maxMarkets); this.book = new Book({ percolator: pins.percolator, dex: pins.dex, now });
     this.cranks = new Batcher({ ...b, name: "CRANK", max: 12, nothing: heldLogs }); this.closer = new Batcher({ ...b, name: "CLOSE", max: CLOSINGS }); this.work = new Batcher({ ...b, name: "SEND", max: 12 });
     this.prices = new Prices({ pins, batch: this.cranks, now, gapBps: cfg.gapBps }); this.controllers = new Controllers({ pins, batch: this.work, budgets: this.budgets, now, log }); this.payouts = new Payouts({ pins, registry: this.registry, batch: this.work, budgets: this.budgets, payer, now, log }); this.seats = new Seats(pins.riskController, now);
-    this.watch = o.watch ? new Watch({ conn: o.watch, push: pins.push?.program ?? null, now, log, hit: (k, a) => { void this.priced(k, a).catch((e) => log(`WARNING a new price: ${errText(e).slice(0, 160)}`)); } }) : null;
+    this.watch = o.watch ? new Watch({ conn: o.watch, push: pins.push?.program ?? null, now, log, hit: (k, a) => { if (!this.told.size) setTimeout(() => { const all = this.told; this.told = new Map(); void this.priced(all).catch((e) => log(`WARNING a new price: ${errText(e).slice(0, 160)}`)); }, o.gatherMs ?? GATHER_MS).unref?.(); this.told.set(k, a); } }) : null;
   }
 
   // ---- the read
@@ -101,8 +101,8 @@ export class LaunchKeeper {
     // over the budget everything gets slower, never silent; a crowded node gets the time to answer all that a round asks
     return Math.max(0, (rate !== null ? Math.max(base, Math.min(8_000, (this.chain.perRound / rate) * 1_000)) : base * (fill >= 0.25 ? 1 : fill >= 0 ? 1.5 : 3)) - this.stats.roundMs);
   }
-  /** the mark of a market with positions is on its way to a price that the program takes. (Not when its pushers are silent: that can last for days) */
-  private moving(): boolean { for (const [k, f] of this.prices.feeds) { const m = this.markets.get(k); if (m && m.activeLegs > 0n && !this.prices.alarms.has(k) && gapBps(m.markPrice, f.price) >= (this.o.cfg.gapBps ?? GAP_BPS)) return true; } return false; }
+  /** the mark of a market with positions is on its way to a price that the program takes. (Not when its pushers are silent, that can last for days; and not when it has reached the price to which the feed is limited: the next post moves that on) */
+  private moving(): boolean { for (const [k, f] of this.prices.feeds) { const m = this.markets.get(k); if (m && m.activeLegs > 0n && !this.prices.alarms.has(k) && gapBps(m.markPrice, f.limited ?? f.price) >= (this.o.cfg.gapBps ?? GAP_BPS)) return true; } return false; }
   /** transactions that this round may still send */
   private get places(): number { return this.chain.rate === null ? Math.floor(this.chain.bucket.level) : this.chain.left; }
 
@@ -124,7 +124,7 @@ export class LaunchKeeper {
     /** a market that was just launched has no price yet */ this.fresh = [...this.registry.launches.values()].some((l) => l.state !== "refused" && t - l.sinceMs < 120_000 && (l.state === "wait" || this.markets.get(l.key)?.markPrice === 0n));
 
     const poor = this.lamports !== null && this.lamports < (this.o.critLamports ?? 1e8), cranks = this.move(this.prices.plan([...served.values()], this.markets, read, unix, slot), poor);
-    const moves = Math.max(2, Math.min(17, this.places >> 1)), done = await Promise.allSettled([cranks.length ? this.cranks.send(cranks, slot, moves) : null, this.close(slot, this.places - Math.min(moves, Math.ceil(cranks.length / 12))).then(async () => { if (!poor) { await this.tidy(slot); await this.pools(slot, read); } })]);
+    const moves = Math.max(2, Math.min(17, this.places >> 1)), done = await Promise.allSettled([cranks.length ? this.cranks.send(cranks, slot, moves) : null, this.close(slot, t, this.places - Math.min(moves, Math.ceil(cranks.length / 12))).then(async () => { if (!poor) { await this.tidy(slot); await this.pools(slot, read); } })]);
     for (const d of done) if (d.status === "rejected") throw d.reason;
   }
   /** markets with positions, the largest first; an empty one has a budget of its own, and waits when ours is nearly used up unless its price gets too old to trade at */
@@ -132,18 +132,19 @@ export class LaunchKeeper {
     const oi = (i: Item) => { const m = this.markets.get(i.key)!; return (m.oiLong + m.oiShort) * m.markPrice; }, held = items.filter((i) => i.group === "positions").sort((a, b) => big(oi(b) - oi(a)));
     return [...held, ...(poor ? [] : items.filter((i) => i.group !== "positions" && (i.renew || this.chain.room("emptyPrice")) && this.budgets.try(i.key)))];
   }
-  /** A price account changed (`watch`): its markets are moved now, and the round that looks at their traders comes as soon as the new mark shows */
-  async priced(key: string, a: Acct): Promise<void> {
-    const list = [...this.served.values()].filter((s) => s.sources.length === 1 && s.sources[0].toBase58() === key); if (!list.length || this.unix === null) return; const slot = Math.max(this.chain.slot, a.slot);
-    const items = this.move(this.prices.plan(list, this.markets, new Map([[key, a]]), this.unix + BigInt(Math.floor((this.now() - this.clockMs) / 1000)), slot, true, false), true); if (!items.length) return;
+  /** Price accounts changed (`watch`): their markets are moved now, and the round that looks at the traders comes as soon as the new marks show */
+  async priced(all: ReadonlyMap<string, Acct>): Promise<void> {
+    const list = [...this.served.values()].filter((s) => s.sources.length === 1 && all.has(s.sources[0].toBase58())); if (!list.length || this.unix === null) return; const slot = Math.max(this.chain.slot, ...[...all.values()].map((a) => a.slot));
+    const items = this.move(this.prices.plan(list, this.markets, all, this.unix + BigInt(Math.floor((this.now() - this.clockMs) / 1000)), slot, true, false), true); if (!items.length) return;
     const n = await this.cranks.send(items, slot, 4); this.stats.told += n; if (n) setTimeout(() => this.wake?.(), WAKE_MS).unref?.();
   }
 
   // ---- closings
-  /** seats to read again: those with a transaction on its way, those who are broke or near it (the largest first, no more than two requests), and who was read longest ago */
+  /** seats to read: those with a transaction on its way; in the places that are left those near their margin, then the others, each time who was read longest ago. (Whoever is closed is read once more before, and a
+   *  position that grows shows in its market. Reading everybody near his margin in every round used up the budget before the first of them was broke) */
   private wants(seats: readonly Row[]): { must: string[]; rest: string[]; /** whose seats may be needed, the most urgent first */ owners: Pfl[]; /** markets where somebody is near his margin: a pause of their relay has to show at once */ near: Set<string> } {
-    const near = seats.filter((r) => !this.sent.has(r.p.key) && Book.near(r.p, this.markets)).map((r) => ({ r, stake: this.stake(r.p) })).sort((a, b) => big(b.stake - a.stake)), must = [...this.sent.keys(), ...near.map((x) => x.r.p.key)].slice(0, this.places >= 60 ? 200 : 90), has = new Set(must);
-    return { near: new Set(near.flatMap((x) => x.r.p.legs.map(mkt))), owners: [...near.map((x) => x.r.p), ...seats.filter((r) => r.p.legs.some(isOpen)).map((r) => r.p)], must, rest: seats.filter((r) => !has.has(r.p.key)).sort((a, b) => a.readMs - b.readMs).slice(0, 100).map((r) => r.p.key) };
+    const near = seats.filter((r) => !this.sent.has(r.p.key) && Book.near(r.p, this.markets)).map((r) => ({ r, stake: this.stake(r.p) })).sort((a, b) => big(b.stake - a.stake)), must = [...this.sent.keys()].slice(0, 200), close = new Set(near.map((x) => x.r.p.key)), age = (a: Row, b: Row) => a.readMs - b.readMs, others = seats.filter((r) => !this.sent.has(r.p.key));
+    return { near: new Set(near.flatMap((x) => x.r.p.legs.map(mkt))), owners: [...near.map((x) => x.r.p), ...seats.filter((r) => r.p.legs.some(isOpen)).map((r) => r.p)], must, rest: [...others.filter((r) => close.has(r.p.key)).sort(age), ...others.filter((r) => !close.has(r.p.key)).sort(age)].slice(0, 100).map((r) => r.p.key) };
   }
   /** what the buffers would pay if the price went on by 10 %; between two with nothing, their size */
   private stake(p: Pfl): bigint { const on = (k: string) => this.served.has(k); return atStake(p, this.markets, on) * 1_000_000n + valueOn(p, this.markets, on); }
@@ -151,10 +152,10 @@ export class LaunchKeeper {
   private trouble(slot: bigint, rows: Iterable<Row>): { c: Check; stake: bigint }[] {
     const out: { c: Check; stake: bigint }[] = []; for (const { p } of rows) if (Book.near(p, this.markets)) { const c = check(p, this.markets, slot); if (c.state === "broke" || c.state === "takeover") out.push({ c, stake: this.stake(p) }); } return out.sort((a, b) => big(b.stake - a.stake));
   }
-  private async close(slot: number, places: number): Promise<void> {
+  private async close(slot: number, /** when this round's read was there */ since: number, places: number): Promise<void> {
     const on = new Set(this.served.keys()), at = BigInt(slot) + 1n; for (const [k, b] of this.sent) { const r = this.book.rows.get(k), s = b.sentAt(k); if (s === null) this.sent.delete(k); else if (!r || (b === this.closer && r.slot > s && check(r.p, this.markets, at).state !== "broke")) { b.landed(k); this.sent.delete(k); if (b === this.closer) this.stats.closed++; } }
     const rows = this.book.on(on); let all = this.trouble(at, rows); this.stats.portfolios = rows.length; const most = Math.max(2, Math.min(MOST, Math.floor(places * 0.8))) /* (a fifth of it for reading them again) */, ready = (x: { c: Check }) => (x.c.state === "broke" ? this.closer.ready(x.c.p.key, slot) && slot - (this.asked.get(x.c.p.key)?.slot ?? -Infinity) >= UNDER_SLOTS : this.seats.get(x.c.p.key) !== null && this.waited(x.c.p.key, slot));
-    const old = all.filter(ready).slice(0, most * CLOSINGS).filter((x) => this.now() - this.book.rows.get(x.c.p.key)!.readMs > FRESH_MS).map((x) => x.c.p.key);
+    const old = all.filter(ready).slice(0, most * CLOSINGS).filter((x) => this.book.rows.get(x.c.p.key)!.readMs < since).map((x) => x.c.p.key);
     if (old.length) { await within(LATE_MS, Promise.all(Array.from({ length: Math.ceil(old.length / 100) }, (_, i) => this.chain.part(old.slice(i * 100, (i + 1) * 100).map(keyOf)).then((x) => this.put(x.accts), () => undefined)))).catch(() => undefined); all = this.trouble(at, this.book.on(on)); } // (an answer that fails or is late: the program judges them)
     const under = all.filter((x) => x.c.state === "takeover"); for (const k of this.asked.keys()) if (!all.some((x) => x.c.p.key === k)) this.asked.delete(k); all = all.filter((x) => x.c.state === "broke"); this.stats.broke = all.length; const t = this.now(), now = new Set(all.map((x) => x.c.p.key)), items: Item[] = []; for (const k of this.waits.keys()) if (!now.has(k)) this.waits.delete(k);
     for (const x of all) {

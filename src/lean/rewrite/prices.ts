@@ -62,7 +62,7 @@ export class Prices {
       const src = read.get(s.sources[0].toBase58()), f = s.push ? pushPrice(src, slot) : feedPrice(src, unix); if (typeof f === "string") { this.alarms.set(s.key, late + f); this.feeds.delete(s.key); continue; }
       const q = s.sources[1] ? feedPrice(read.get(s.sources[1].toBase58()), unix) : null; if (typeof q === "string") { this.alarms.set(s.key, late + q); continue; }
       const target = q ? (q.price ? (f.price * 1_000_000n) / q.price : 0n) : f.limited ?? f.price, ageS = q && q.ageS > f.ageS ? q.ageS : f.ageS; if (target === 0n) continue;
-      this.feeds.set(s.key, { price: s.push ? f.price : target, ageS });
+      this.feeds.set(s.key, { price: s.push ? f.price : target, ageS, ...(s.push ? { limited: target } : {}) });
       const soon = () => { if (s.official) this.behind = true; else this.behindUser = true; }, empty = isEmpty(m), gap = gapBps(m.markPrice, target), both = m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n, renew = age >= renewAt(m.maxStaleness);
       const far = gap >= (empty ? this.o.emptyGapBps ?? GAP_EMPTY_BPS : this.o.gapBps ?? GAP_BPS), fund = both && t - (this.fundMs.get(s.key) ?? 0) >= FUND_MS;
       // the program refuses an older feed price (2 s of doubt: our clock is the one of the last block; a slot is exact)
