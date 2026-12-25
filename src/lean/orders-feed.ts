@@ -27,8 +27,16 @@ export const AGAIN_MS = 150;
 /** open interest a side, at most this share of the least that was in the token's pools (both sides) in the last day, so nobody makes room with money that he
  *  takes out again. The feed's own cap was set from the depth at the launch, and the pool has its own limit (RiskController's loss book) */
 export const CAP_OF_DEPTH = 0.1, DAY_MS = 86_400_000;
-/** the least of the last day, by hours. After a restart it knows only what it has seen since */
-export class Lowest { private h: { t: number; v: number }[] = []; add(v: number, now: number): number { const t = Math.floor(now / 3_600_000), x = this.h[this.h.length - 1]; if (x?.t === t) x.v = Math.min(x.v, v); else this.h.push({ t, v }); while (this.h[0]!.t <= t - DAY_MS / 3_600_000) this.h.shift(); return Math.min(...this.h.map((y) => y.v)); } }
+/** With real money: half of the side from which the thriftiest push begins to pay, if the token's own creator pushes and gets most of the DEX fee back (economics-1225, RESULT.md A:
+ *  $18 a side for a token with $50,000 in all its pools). Neither spread nor fees nor a longer average stop a push above it; nothing here helps against whoever owns the token's pools */
+export const CAP_MAINNET = 0.00035, MAINNET = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+/** `OF_CAP_SHARE` for the chain with this genesis hash. On mainnet nobody can set more than `CAP_MAINNET`, by mistake or not */
+export function capShare(set: string | undefined, genesis: string): number {
+  const most = genesis === MAINNET ? CAP_MAINNET : CAP_OF_DEPTH, v = set === undefined || set.trim() === "" ? most : Number(set);
+  if (!(v > 0 && v <= most)) throw new Error(`OF_CAP_SHARE: above 0 and at most ${most} on this chain, not ${set}`); return v;
+}
+/** the least of the last day, by hours. `OrdersFeed.depths` keeps it over a restart: else money that is in a pool for an hour would make room after the next one */
+export class Lowest { constructor(private h: { t: number; v: number }[] = []) {} get hours() { return this.h; } add(v: number, now: number): number { const t = Math.floor(now / 3_600_000), x = this.h[this.h.length - 1]; if (x?.t === t) x.v = Math.min(x.v, v); else this.h.push({ t, v }); while (this.h[0]!.t <= t - DAY_MS / 3_600_000) this.h.shift(); return Math.min(...this.h.map((y) => y.v)); } }
 
 const legsOf = (m: FeedMarket): (PoolLeg & { quote?: PoolLeg })[] => m.policy.sources.filter((s) => s.kind === "pool") as never;
 
@@ -67,8 +75,12 @@ export class OrdersFeed {
   private markets = new Map<string, FeedMarket>(); private hotUntil = new Map<string, number>(); private readAt = new Map<string, number>(); /** per market the first arrival that has no price yet, and the last one */ private want = new Map<string, { a: number; b: number }>(); /** how long after a slot's end the node has it */ private lag = 100;
   private free: Lane[]; private turn = 0;
   readonly last = new Map<string, Tick>(); private depth = new Map<string, Lowest>(); fails = 0;
-  constructor(private o: { lanes: Lane[]; slots: Slots; reads: Reads; now: () => number; send: (t: Tick) => void; log: (s: string) => void }) { this.free = [...o.lanes]; }
+  constructor(private o: { lanes: Lane[]; slots: Slots; reads: Reads; now: () => number; send: (t: Tick) => void; log: (s: string) => void; /** a side may be worth this share of the token's pools */ capShare?: number }) { this.free = [...o.lanes]; }
   set(ms: FeedMarket[]) { this.markets = new Map(ms.map((m) => [m.id, m])); for (const k of [...this.last.keys(), ...this.depth.keys()]) if (!this.markets.has(k)) { this.last.delete(k); this.depth.delete(k); } }
+  /** what the last day's least depths are, by market, for a file */
+  get depths(): string { return JSON.stringify(Object.fromEntries([...this.depth].map(([k, l]) => [k, l.hours]))); }
+  /** before the first `set`; what is not of this form is left out */
+  remember(text: string) { const ok = (h: unknown): h is { t: number; v: number }[] => Array.isArray(h) && h.length > 0 && h.every((x) => Number.isSafeInteger(x?.t) && Number.isFinite(x?.v) && x.v >= 0); for (const [k, h] of Object.entries(JSON.parse(text) as Record<string, unknown>)) if (ok(h)) this.depth.set(k, new Lowest(h)); }
   /** somebody has this market open */
   hot(id: string) { if (this.markets.has(id)) this.hotUntil.set(id, this.o.now() + HOT_MS); }
   /** an order for this market has just arrived */
@@ -99,7 +111,7 @@ export class OrdersFeed {
         if (w && first.has(m.id)) this.lag = Math.min(600, Math.max(0, this.lag + (at > w.a ? -10 : 20))); // two of three first reads have the slot
         const p = priceOf(m, lane.reader, (l) => res.get(legKey(l)) === null); if (!p) continue;
         if ((this.last.get(m.id)?.at ?? 0) >= at) continue; // nothing newer than what was said already
-        let low = this.depth.get(m.id); if (!low) this.depth.set(m.id, (low = new Lowest())); const room = BigInt(Math.floor(low.add(p.depthUsd, end) * CAP_OF_DEPTH * 1e6)), x = { m: m.id, at, px: `${p.px}`, capUsd: `${room < m.capUsd ? room : m.capUsd}` };
+        let low = this.depth.get(m.id); if (!low) this.depth.set(m.id, (low = new Lowest())); const room = BigInt(Math.floor(low.add(p.depthUsd, end) * (this.o.capShare ?? CAP_OF_DEPTH) * 1e6)), x = { m: m.id, at, px: `${p.px}`, capUsd: `${room < m.capUsd ? room : m.capUsd}` };
         this.last.set(m.id, x); if (w && at > w.b) this.want.delete(m.id); else if (w && at > w.a) w.a = at; this.o.send(x);
       }
     } catch (e) { if (/429|too many/i.test(String((e as Error)?.message))) this.o.reads.refused(); this.fail(String((e as Error)?.message ?? e).slice(0, 160)); } finally { this.free.push(lane); }
