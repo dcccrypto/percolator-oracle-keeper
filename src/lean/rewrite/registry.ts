@@ -62,6 +62,8 @@ export class Registry {
     return [...this.pins.launcherCfgs, ...[...due.filter((l) => l.official !== null), ...both(wait, LOOK_MAX - n), ...old.slice(0, n)].flatMap((l) => [l.market, l.cfg])];
   }
 
+  /** the newest slot was wrong, it is `slot`: what was read "after" it does not keep the next answers out */
+  reset(slot: number): void { for (const l of this.launches.values()) { if ((l.bank ?? 0) > slot) l.bank = 0; if (l.no && l.no.bank > slot) delete l.no; } }
   /** every launch of the read whose accounts are in it is judged anew */
   use(read: ReadonlyMap<string, Acct | null>): void {
     for (const k of this.pins.launcherCfgs) { const a = read.get(k.toBase58()); if (!a || !this.pins.launcher || !a.owner.equals(this.pins.launcher)) continue; try { const c = parseLauncherCfg(a.data); this.counts.set(k.toBase58(), c.marketCount); this.cfgs.set(k.toBase58(), c); } catch { /* not a cfg of this version: said by health */ } }
