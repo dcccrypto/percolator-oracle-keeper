@@ -3,7 +3,7 @@
  * margins and refusals are not modelled but real. What is modelled is around them: slots, a node with a budget, answers that take time or come late, requests that fail, transactions that land some slots later or
  * never, other people who crank, and what the crowd's actors do between two steps of the keeper.
  */
-import bs58 from "bs58";
+import * as fs from "node:fs"; import * as path from "node:path"; import bs58 from "bs58";
 import { PublicKey, Transaction, VersionedTransaction, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { core, FR, U, type Feed, type Launched, type Trader } from "./lab/world.js";
 import { SeatWorld, type Pool } from "./lab/seatworld.js";
@@ -18,6 +18,8 @@ export interface Mk { key: PublicKey; name: string; kind: string; l: Launched; f
 export interface LegF { m: Mk; side: 1 | -1; units: bigint; un: number; entry: bigint; unpaid: number }
 export interface Look { /** money without gains, gains not paid yet, maintenance margin of all positions: dollars */ money: number; gains: number; mm: number; broke: boolean; trouble: boolean }
 interface Sent { raw: Buffer; tx: Transaction; sig: string; at: number; until: number }
+/** The RiskController closes seats of a user's pool from this share of the way between maintenance and opening margin on (12.5 % with 10 and 20). Programs before pools that take contracts over close at the maintenance margin */
+const LINE = fs.existsSync(path.join(process.env.LEAN_ELF_OURS ?? "", "risk_controller_v7.so")) ? 0.25 : 0;
 const pks = new Map<string, PublicKey>(), pkOf = (b: Uint8Array): PublicKey => { const t = Buffer.from(b).toString("latin1"); let k = pks.get(t); if (!k) { k = new PublicKey(b); const s = k.toBase58(); Object.defineProperty(k, "toBase58", { value: () => s }); pks.set(t, k); } return k; };
 
 export class Lab extends SeatWorld {
@@ -98,7 +100,7 @@ export class Lab extends SeatWorld {
   private cranks(): void { for (const m of this.mk) if (m.every && this.slotNo % m.every === m.i % m.every && !m.halted && m.status === 0) { this.fresh(m); if (m.mark !== Number(m.feed.price) / 1e6) this.crankNow(m); } }
   fresh(m: Mk): Mk {
     const k = m.key.toBase58(); if (!this.dirty.has(k)) return m; this.dirty.delete(k); const d = this.get(m.key)?.data; if (!d || d.length !== MARKET_SIZE) return m; const q = (o: number) => d.readBigUInt64LE(o), n = (o: number) => Number(q(o));
-    m.status = d[MktOff.status]; m.mark = n(MktOff.markPrice) / 1e6; m.kL = q(MktOff.kLong); m.kS = q(MktOff.kShort); m.oiL = n(MktOff.oiLong); m.oiS = n(MktOff.oiShort); m.rawL = n(MktOff.rawBasisLong); m.rawS = n(MktOff.rawBasisShort); m.mm = n(MktOff.mmBps) / 1e4; m.fee = n(MktOff.liqFeeBps) / 1e4; m.move = n(MktOff.maxMoveBps) / 1e4; m.minMm = n(MktOff.minMm) / 1e6; m.buffer = n(MktOff.buffer) / 1e6; m.last = n(MktOff.lastOracleSlot); return m;
+    m.status = d[MktOff.status]; m.mark = n(MktOff.markPrice) / 1e6; m.kL = q(MktOff.kLong); m.kS = q(MktOff.kShort); m.oiL = n(MktOff.oiLong); m.oiS = n(MktOff.oiShort); m.rawL = n(MktOff.rawBasisLong); m.rawS = n(MktOff.rawBasisShort); m.mm = n(MktOff.mmBps) / 1e4; if (m.pool) m.mm += (n(MktOff.imBps) / 1e4 - m.mm) * LINE; m.fee = n(MktOff.liqFeeBps) / 1e4; m.move = n(MktOff.maxMoveBps) / 1e4; m.minMm = n(MktOff.minMm) / 1e6; m.buffer = n(MktOff.buffer) / 1e6; m.last = n(MktOff.lastOracleSlot); return m;
   }
 
   // ---- how somebody stands: in floats, exact when it is close and gains are in play
@@ -109,7 +111,7 @@ export class Lab extends SeatWorld {
   }
   look(k: string, key: PublicKey, exact = false): Look | null {
     const b = this.book(k, key); if (!b) return null; let money = b.money, gains = 0, mm = 0; for (const l of b.legs) { const m = this.fresh(l.m); if (l.units > 0n) { const d = Number((l.side > 0 ? m.kL : m.kS) - l.entry), pnl = (l.un * d) / 1e16 + l.unpaid; if (pnl < 0) money += pnl; else gains += pnl; const oi = l.side > 0 ? m.oiL : m.oiS, raw = l.side > 0 ? m.rawL : m.rawS, c = raw > oi ? (l.un * oi) / raw : l.un; mm += Math.max(m.minMm, (c / 1e6) * m.mark * m.mm); } else gains += l.unpaid; }
-    let broke = money < -1e-6, trouble = broke || (mm > 0 && money + gains < mm - 1e-6 && money < mm); if (exact && gains > 1e-6 && money < mm) { const y = this.judge(key); if (y) { broke = y.broke; trouble = y.trouble; } } return { money, gains, mm, broke, trouble };
+    let broke = money < -1e-6, trouble = broke || (mm > 0 && money + gains < mm - 1e-6 && money < mm); if (exact && gains > 1e-6 && money < mm && !b.legs.some((l) => l.m.pool)) { const y = this.judge(key); if (y) { broke = y.broke; trouble = y.trouble; } } return { money, gains, mm, broke, trouble };
   }
   /** the program's own rule, exactly */
   judge(key: PublicKey): { broke: boolean; trouble: boolean } | null {
