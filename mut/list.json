@@ -213,7 +213,7 @@
   "old": "had.why === GONE",
   "new": "false",
   "cases": "launch:L_BACK",
-  "line": 137
+  "line": 136
  },
  {
   "name": "Q06_unsure_feed_is_sent",
@@ -1277,7 +1277,7 @@
   "old": "(!l.no || l.no.why !== no || at <= l.no.bank)",
   "new": "false",
   "cases": "@src/lean/rewrite/registry.test.ts",
-  "line": 76
+  "line": 75
  },
  {
   "name": "N08_flat_pool_forgotten",
@@ -1333,7 +1333,7 @@
   "old": "(oi > known ? oi : known)",
   "new": "oi",
   "cases": "shares:W_CUT_AND_OPENED",
-  "line": 153
+  "line": 152
  },
  {
   "name": "N15_well_for_a_round",
@@ -1429,7 +1429,7 @@
   "old": " + (m?.totalPosPnl ?? 0n)",
   "new": "",
   "cases": "odd-answers:W_UNPAID",
-  "line": 153
+  "line": 152
  },
  {
   "name": "N30_a_mark_from_before_the_restart",
@@ -1493,7 +1493,7 @@
   "old": "both(wait, LOOK_MAX - n)",
   "new": "wait.slice(0, LOOK_MAX - n)",
   "cases": "shares:W_UNENDED_LAUNCHES",
-  "line": 63
+  "line": 62
  },
  {
   "name": "N40_late_is_lost",
