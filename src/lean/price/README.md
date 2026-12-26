@@ -10,7 +10,7 @@ The price robots, the orders feed and "how much may be open" all stand on this f
 
 **3. Time only asks.** Every clock here says when to ask again, none makes a number. After 9 s an order has no price.
 
-**4. The robots' price** is the mean of the looks of the last 20 s: at least three over at least 8 s, the newest no older than 15 s. Two pools must agree within the feed's spread; of three the middle one counts. No rule judges a move. The program moves a market by 10 % in 150 slots at most, and the room below makes a push cost more than it brings.
+**4. The robots' price** is the mean of the looks of the last 20 s: at least three over at least 8 s, so there is none when the newest is 15 s old. Two pools must agree within the feed's spread; of three the middle one counts. No rule judges a move. The program moves a market by 10 % in 150 slots at most, and the room below makes a push cost more than it brings.
 
 **5. One picture.** All pools of a token come in one call, of one slot. Anything missing: that picture says nothing. For the depth the tick arrays (bins) around the price come with them; where a provider gives few accounts a call, in parts: they do not move with the price. An answer is unpacked to 16 KB for each account asked and no further.
 
@@ -26,11 +26,11 @@ The price robots, the orders feed and "how much may be open" all stand on this f
 | place | robots | feed |
 |---|---|---|
 | 1 Helius, key | no limit | no limit |
-| 2 api.mainnet-beta, free, refuses 3 of 10 | 0.6 | 3 |
+| 2 api.mainnet-beta, free, about 1.5 calls a second for one address, then shut for 10 s | 0.3 | 0.6 |
 | 3 publicnode, free, 10 accounts, 120 calls a minute for one address | 0.3 | 0.9 |
 | 3 or one with a key and 100 accounts | no limit | no limit |
 
-With all three well both ways carry ten markets. **With publicnode in place 3 there is hardly a price while provider 1 or 2 lies, lags or is away**: nothing wrong is posted, but nothing is posted. With a key in place 3 the robots go on and few orders are without a price. While a market has no price nobody can open **or close** through the order servers.
+A provider that says "too many" is left alone for as long as it says, at most 10 s. With all three well both ways carry ten markets. **With publicnode in place 3 there is hardly a price while provider 1 or 2 lies, lags or is away**: nothing wrong is posted, but nothing is posted. With a key in place 3 the robots go on and few orders are without a price. While a market has no price nobody can open **or close** through the order servers.
 
 **Not solved, and said so:** two providers that are wrong together; somebody who owns all of a token's liquidity; two pools that disagree stop the market; a one-pool token follows a push that is held, by 10 % a minute, and the room bounds what that brings; a token whose only pool is nearly empty still has that pool's price, its room is nearly nothing, but positions that were open stay open. One that is wrong can still choose within what the pools really had while an order was waiting.
 

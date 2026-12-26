@@ -12,14 +12,14 @@ export interface Picture { slot: number; at: Map<string, Account | null> }
 
 /** a call that has no answer by then has none */
 const CALL_MS = 1_500;
-/** after "too many calls" a provider is left alone for this long */
-export const REST_MS = 700;
+/** after "too many calls" a provider is left alone for as long as it says, but for no less and no more than this: api.mainnet-beta says 10 s, and stays shut for whoever asks it in them (26 Dec 2026) */
+export const REST_MS = 700, MOST_REST_MS = 10_000;
 /** unused calls are kept, but no more than these */
 export const BURST = 3;
 /** the most text that is read for an account (the largest that is asked for has 10,240 bytes, in base64 and with its frame), and for what is around them */
 const ACCOUNT_CHARS = 16_000, FRAME_CHARS = 1_000;
 
-class Refused extends Error { constructor(readonly code: number) { super(`code ${code}`); } }
+class Refused extends Error { constructor(readonly code: number, readonly restMs = 0) { super(`code ${code}`); } }
 /** the text of an answer, unpacked no further than it may be long: a small packed one can be of any size */
 async function text(r: Response, most: number): Promise<string> {
   const from = r.body?.getReader(), parts: Uint8Array[] = []; let n = 0;
@@ -43,7 +43,7 @@ export class Node {
     try {
       const ask = (async () => {
         const r = await env.fetch(cfg.url, { method: "POST", headers: { "content-type": "application/json", ...cfg.headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: stop.signal });
-        if (!r.ok) throw new Refused(r.status);
+        if (!r.ok) throw new Refused(r.status, 1_000 * (Number(r.headers.get("retry-after")) || 0));
         const j = JSON.parse(await text(r, most)) as { result?: unknown; error?: { code?: unknown } } | null;
         if (j?.error) throw new Refused(Number.isSafeInteger(j.error.code) ? (j.error.code as number) : 2);
         return j?.result;
@@ -52,7 +52,7 @@ export class Node {
       this.ok++; return got;
     } catch (e) {
       stop.abort(); // nothing more of it is read
-      this.failed++; this.code = e instanceof Refused ? e.code : 2; if (this.code === 429) this.restUntil = env.now() + REST_MS;
+      this.failed++; this.code = e instanceof Refused ? e.code : 2; if (this.code === 429) this.restUntil = env.now() + Math.min(MOST_REST_MS, Math.max(REST_MS, e instanceof Refused ? e.restMs : 0));
       throw new Refused(this.code);
     }
   }

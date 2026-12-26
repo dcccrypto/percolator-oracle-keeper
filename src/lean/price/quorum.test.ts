@@ -1,5 +1,5 @@
 /**
- * One provider is wrong while the settings that really run hold the others back (limits of calls, ten accounts a call, three refusals of ten): the scenes in which silence was once taken for consent. The chain is that of corpus/.
+ * One provider is wrong while the settings that really run hold the others back (limits of calls, ten accounts a call, one refusal of ten): the scenes in which silence was once taken for consent. The chain is that of corpus/.
  * The ten launch markets in their own groups of pools, every pool with another price in EVERY slot.
  */
 import test from "node:test";
@@ -11,14 +11,14 @@ import type { Prices, Reading } from "./index.ts";
 import { strike } from "./strike.ts";
 
 /** as they run (README): the third is publicnode, or one with a key */
-const RUNS = { robots: { second: 0.6, third: 0.3 }, feed: { second: 3, third: 0.9 } }, cp = { kind: "cp" as const }, cl = { kind: "cl" as const }, sol = true;
+const RUNS = { robots: { second: 0.3, third: 0.3 }, feed: { second: 0.6, third: 0.9 } }, cp = { kind: "cp" as const }, cl = { kind: "cl" as const }, sol = true;
 const TEN: MarketSpec[] = [{ id: "PENGU", sol, pools: [cl, cp] }, { id: "Fartcoin", sol, pools: [cp] }, { id: "WIF", sol, pools: [cp] }, { id: "BIRB", pools: [cl] }, { id: "jellyjelly", sol, pools: [cp] }, { id: "USELESS", sol, pools: [cp] }, { id: "ZEC", sol, pools: [cl, cl] }, { id: "RAY", sol, pools: [cp, cp] }, { id: "CLAUDIA", sol, pools: [cp] }, { id: "AgenC", sol, pools: [cp] }];
 /** out of the reach of [lo, hi], in bp */
 const off = (x: number, t: { lo: number; hi: number }) => 1e4 * Math.max(0, 1 - x / t.lo, x / t.hi - 1);
 /** what an order server does with the feed (percolator-lean#100): the first reading whose `at` is after the order came fills it */
 const serve = (sim: Sim, use: (o: { slot: number; m: string }, r: Reading) => void) => { const own = sim as unknown as { make: (...a: unknown[]) => Prices }, make = own.make, waits: { at: number; slot: number; m: string }[] = []; let p!: Prices; own.make = (...a) => { p = make(...a); p.onReading = (m, r) => { for (const o of waits.splice(0)) if (o.m === m && r.at > o.at) use(o, r); else waits.push(o); }; return p; }; return (m: string) => { waits.push({ at: sim.clock.t, slot: sim.slot, m }); p.want(m); }; };
-/** the honest free ones refuse three calls of ten, each by itself */
-const refusals = (sim: Sim, free: number[]) => { const w = sim.world as { fetch: typeof fetch }, real = w.fetch, P = sim.world.providers; w.fetch = (async (u: string, o: RequestInit) => { const i = P.findIndex((p) => String(u).startsWith(new URL(p.url).origin)); if (free.includes(i) && !Object.keys(P[i]!.fault).length && sim.random() < 0.3) { await sim.clock.sleep(60); return new Response("no", { status: 429 }); } return real(u, o); }) as typeof fetch; };
+/** the honest free ones refuse one call of ten, each by itself */
+const refusals = (sim: Sim, free: number[]) => { const w = sim.world as { fetch: typeof fetch }, real = w.fetch, P = sim.world.providers; w.fetch = (async (u: string, o: RequestInit) => { const i = P.findIndex((p) => String(u).startsWith(new URL(p.url).origin)); if (free.includes(i) && !Object.keys(P[i]!.fault).length && sim.random() < 0.1) { await sim.clock.sleep(60); return new Response("no", { status: 429 }); } return real(u, o); }) as typeof fetch; };
 
 test("A: what holds whichever provider is struck out lies within what the right ones have said, whatever the wrong one says and whoever is silent", () => {
   let x = 7; const rnd = () => (x = (x * 48271) % 2147483647) / 2147483647, says = (n: number, mid: number, wide: number) => Array.from({ length: Math.floor(rnd() * (n + 1)) }, () => mid * (1 + wide * (rnd() - 0.5))); let found = 0;
@@ -38,13 +38,23 @@ for (const [part, who, key] of RUN) for (const [what, fault] of Object.entries(F
     sim.at(15, () => { P[bad]!.fault = fault; }); sim.start(); for (const m of TEN) sim.robot(m.id, 2); if (who === "feed") { let n = 0; sim.every(2, () => { const m = TEN[Math.floor(sim.random() * 10)]!.id; if (n++ % 2) order(m); else sim.order(m, n % 4 ? "short" : "long"); }, 20.35, 88); }
     await sim.run(100); const late = sim.robotRecs.filter((r) => r.t > 45), rs = late.filter((r) => r.res), os = sim.orderRecs.filter((r) => r.res), none = (all: { res: unknown }[]) => (100 * all.filter((r) => !r.res).length) / Math.max(1, all.length);
     for (const r of rs) assert.ok(off(r.res!.px, sim.truth(r.m, sim.slotAt(r.t - 25), r.retSlot)) < 0.01, `robot ${r.m} at ${r.t}: ${r.res!.px}`); for (const r of os) assert.ok(off(r.res!.px, sim.truth(r.m, r.arrSlot, r.retSlot)) < 0.01, `order ${r.m} at ${r.t}: ${r.res!.px}`); assert.ok(worst < 0.01, `served ${worst} bp off`); assert.equal(early, 0, "short <= px <= long");
-    if (what === "is well" || key) { assert.ok(none(late) <= 5, `${none(late)} % of the robots' prices are missing`); if (who === "feed") { assert.ok(none(sim.orderRecs) <= 15, `${none(sim.orderRecs)} % of the orders have no price`); assert.ok(served >= 14, `${served} of 17 are served`); } }
+    if (what === "is well" || key) { assert.ok(none(late) <= 5, `${none(late)} % of the robots' prices are missing`); if (who === "feed") { assert.ok(none(sim.orderRecs) <= 25, `${none(sim.orderRecs)} % of the orders have no price`); assert.ok(served >= 14, `${served} of 17 are served`); } }
     for (const i of [1, 2]) if (set[i]!.callsPerSecond) assert.ok(P[i]!.calls <= 100.5 * set[i]!.callsPerSecond! + 3, `provider ${i + 1} had ${P[i]!.calls} calls in 100 s`);
   } finally { sim.close(); }
 });
-test("A: publicnode takes 120 calls a minute from one address: three robots and the feed never make more", () => assert.ok(60 * (3 * RUNS.robots.third + RUNS.feed.third) + 4 * 3 <= 120));
+test("A: publicnode takes 120 calls a minute from one address, api.mainnet-beta about 1.5 a second: three robots and the feed never make more", () => { assert.ok(60 * (3 * RUNS.robots.third + RUNS.feed.third) + 4 * 3 <= 120); assert.ok(3 * RUNS.robots.second + RUNS.feed.second <= 1.5 + 1e-9); });
+test("A: who says 'not for 10 seconds' is left alone for them, and an order waits no longer for that; who says an hour is asked again after 10 seconds", { timeout: 60_000 }, async () => {
+  for (const says of [10, 3_600]) { const sim = await Sim.make({ markets: [one()], seed: 3 }), w = sim.world as { fetch: typeof fetch }, real = w.fetch, at: number[] = []; w.fetch = (async (u: string, o: RequestInit) => { if (!String(u).startsWith(new URL(sim.world.providers[1]!.url).origin)) return real(u, o); at.push(sim.s); return new Response("", { status: 429, headers: { "retry-after": `${says}` } }); }) as typeof fetch;
+    try { sim.start(); sim.robot(); sim.orders("A", 5, 30); await sim.run(100); sim.checkRobot(); sim.checkOrders(); assert.ok(at.length >= 9 && at.length <= 22, `asked ${at.length} times in 100 s`); } finally { sim.close(); } }
+});
+for (const slotMs of [400, 600]) test(`A: all three are 3 slots behind, as honest ones may be, and the price goes up in every slot of ${slotMs} ms: who comes gets no price from before he came`, { timeout: 60_000 }, async () => {
+  const sim = await Sim.make({ markets: [two()], seed: 11, slotMs }); for (const p of sim.world.providers) p.fault = { lag: 1 }; // (and 0 to 2 of their own)
+  try { let done = sim.slot, x = 1; sim.every(0.1, () => { while (done < sim.slot + 2) { done++; x *= 1.004; for (const p of sim.m("A").pools) p.set(done, { price: x }); } }, 0); sim.start(); sim.orders("A", 1.5, 30); await sim.run(120);
+    const got = sim.orderRecs.filter((r) => r.res), bad = got.filter((r) => off(r.res!.px, sim.truth("A", r.arrSlot + 1, r.retSlot)) > 0.01); assert.ok(got.length > 40, `${got.length}`); assert.equal(bad.length, 0, `${bad.length} of ${got.length}`);
+  } finally { sim.close(); }
+});
 
-for (const claim of [-300, 300]) test(`A: provider 1 names a slot ${claim} off, slots of 600 ms, the price jumps in every one, provider 2 refuses three of ten: nobody is filled at a price from before he came`, { timeout: 60_000 }, async () => {
+for (const claim of [-300, 300]) test(`A: provider 1 names a slot ${claim} off, slots of 600 ms, the price jumps in every one, provider 2 refuses one of ten: nobody is filled at a price from before he came`, { timeout: 60_000 }, async () => {
   const sim = await Sim.make({ markets: [two()], seed: 11, slotMs: 600 }), bad: OrderRec[] = []; sim.cfg.providers[1]!.callsPerSecond = 3; refusals(sim, [1]);
   try { let done = sim.slot, x = 1; sim.every(0.1, () => { while (done < sim.slot + 2) { done++; x *= 1.004; for (const p of sim.m("A").pools) p.set(done, { price: x }); } }, 0); sim.start(); sim.orders("A", 1.5, 30); sim.at(20, () => { sim.world.providers[0]!.fault = { claim, only: "slot" }; }); await sim.run(120);
     const got = sim.orderRecs.filter((r) => r.res); assert.ok(got.length > 40, `${got.length}`); bad.push(...got.filter((r) => off(r.res!.px, sim.truth("A", r.arrSlot + 1, r.retSlot)) > 0.01)); assert.equal(bad.length, 0, `${bad.length} of ${got.length}`);
