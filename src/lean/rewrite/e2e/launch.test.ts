@@ -180,6 +180,7 @@ test("L_WAVES a small node that refuses the closings gets two in a round, not al
 test("L_OLDNODE a node that was restored from an old snapshot knows no market for more than two minutes: all are served again as soon as it is up to date", T, async () => {
   const s = await stage(1, 3, 100n), { w, k, all: [all], l: [l] } = s, mine = new Set([w.keeperKey.publicKey, w.launcherCfg.publicKey].map(String)), before = w.slot - 5_000; posts(w, 200_000);
   w.fault = (m, a) => { if (m === "getMultipleAccounts") return { context: { slot: before }, value: a[0].map((x: PublicKey) => (mine.has(String(x)) || String(x).startsWith("Sysvar") ? w.get(x) : null)) }; if (m === "getProgramAccounts") throw new Error("503"); return undefined; };
+  (k as any).put(new Map([[l.market.toBase58(), null]]), w.slot - 100); assert.ok((k as any).markets.has(l.market.toBase58()), "an older answer without it says nothing");
   await w.run(k, 135_000); w.fault = () => undefined; await w.run(k, 30_000); assert.equal(k.served.size, 1); fall(s, (U * 70n) / 100n); await w.run(k, 400_000, () => !all.some((t) => open(w, l, t))); assert.ok(!all.some((t) => open(w, l, t)));
 });
 
