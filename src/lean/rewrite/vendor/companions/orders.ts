@@ -3,7 +3,7 @@
  * A trader's app signs an order; the price servers put their prices and signatures next to it and send one transaction.
  */
 import { Ed25519Program, Keypair, PublicKey, SYSVAR_INSTRUCTIONS_PUBKEY, SystemProgram, TransactionInstruction } from "@solana/web3.js";
-import { RC_CFG_ORDERS, deriveTakerRec, initRec, isUserMarket, parseRiskCfg } from "./risk.js";
+import { deriveTakerRec, hasBook, initRec, parseRiskCfg } from "./risk.js";
 import type { PoolKeys } from "./risk-exit.js";
 import { refreshPortfolio } from "../core2/ix.js";
 
@@ -90,10 +90,10 @@ export const closeWinner = (p: Pool, a: { seat: PublicKey; portfolio: PublicKey 
 /**
  * What the pool of a user's market lost lately (docs/pool-orders.md, "Whoever can move the price"), as the next fill will count it. `cfg`: the pool's account; `equity`: the
  * pool's settled money (capital + locked margin); `owed`: the gains that the market still owes it (`posPnl` of its leg after a Refresh), they count for `closeWinners` only; `position`: its contracts, long above 0. `room`: how much, in collateral atoms, a side of the market may be worth now.
- * Null: this pool has no book (a market on a public feed, by its `maxMoveBps`, or a pool of version 7).
+ * Null: this pool has no book (`hasBook`: a pool on a public feed in an open dex, or one of version 7).
  */
 export function lossBook(cfg: Uint8Array, x: { maxMoveBps: bigint; mark: bigint; slot: bigint; equity: bigint; owed?: bigint; position: bigint }): { loss: bigint; room: bigint; closeWinners: boolean } | null {
-  if (parseRiskCfg(Buffer.from(cfg)).version !== RC_CFG_ORDERS || !isUserMarket(x)) return null;
+  if (!hasBook(parseRiskCfg(Buffer.from(cfg)), x)) return null;
   const q = (o: number) => Buffer.from(cfg).readBigUInt64LE(o), P = 1_000_000n, max0 = (v: bigint) => (v > 0n ? v : 0n), dt = max0(x.slot - q(408));
   const gone = x.position * (q(400) - x.mark), fade = ((x.equity / 10n) * (dt < 78_840_000n ? dt : 78_840_000n)) / 216_000n, was = max0(q(392) - fade), all = x.equity + (x.owed ?? 0n);
   const loss = gone > 0n ? was + (gone + P - 1n) / P : max0(was - -gone / P); return { loss, room: 2n * max0(x.equity / 10n - loss), closeWinners: loss > all / 5n || ((x.position < 0n ? -x.position : x.position) * x.mark + P - 1n) / P > all / 2n };
@@ -120,7 +120,7 @@ export const closeTwo = (p: Pool, a: { relayCfg: PublicKey; source: PublicKey; l
  * `lossBook`; the rest are the market's fields. The pool must not lose more when one side leaves after a run than when there had been only the other.
  */
 export function sideOver(cfg: Uint8Array, x: { maxMoveBps: bigint; markPrice: bigint; oiLong: bigint; oiShort: bigint; rawBasisLong: bigint; rawBasisShort: bigint; equity: bigint; owed?: bigint; position: bigint }): bigint {
-  if (parseRiskCfg(Buffer.from(cfg)).version !== RC_CFG_ORDERS || !isUserMarket(x) || x.markPrice === 0n) return 0n;
+  if (!hasBook(parseRiskCfg(Buffer.from(cfg)), x) || x.markPrice === 0n) return 0n;
   const rec = (o: number) => Buffer.from(cfg).readBigUInt64LE(o), max0 = (v: bigint) => (v > 0n ? v : 0n), least = (a: bigint, b: bigint) => (a < b ? a : b), most = (((x.equity + (x.owed ?? 0n)) / 2n) * 1_000_000n) / x.markPrice;
   const held = (units: bigint, oi: bigint, raw: bigint, pool: bigint) => least(raw <= oi ? units : (units * oi) / raw, max0(oi - max0(pool)));
   const l = held(rec(440), x.oiLong, x.rawBasisLong, x.position), s = held(rec(448), x.oiShort, x.rawBasisShort, -x.position); return max0((l < s ? s : l) - most);
@@ -133,6 +133,8 @@ export const closeSeat = (p: Pool, a: { wallet: PublicKey; portfolio: PublicKey 
 export type Seat = { bump: number; /** a close on chain is open */ asked: boolean; /** and it is the pool's (`closeWinner`): it ends `PUSH_LIFE` slots after `askSlot` at the latest */ forced: boolean; seq: bigint; wallet: PublicKey; rcfg: PublicKey; portfolio: PublicKey; /** while `forced`: what the owner asked for beside the pool's part, 0: nothing */ askQty: bigint; /** 0: any price. It never stops the pool's part */ askWorst: bigint; /** while `forced`: when the pool's close began */ askSlot: bigint; /** when the owner asked: a price fills the wish from 15 slots after it on */ ownSlot: bigint; /** the owner's wish closes only within a tenth of the mark (1052 further away): it stood beside a close by the pool, or a key was changed since */ near: boolean; askTime: bigint; /** the 64 numbers of resting orders that are valid now begin here; bit i of restUsed: filled or cancelled */ restBase: bigint; restUsed: bigint; keys: { place: number; key: PublicKey; end: bigint }[] };
 /** The slot of the owner's wish beside a close by the pool that began in slot `at`, from byte 7 of the seat: so many slots after it, or above 150 before it, one by one up to 60 and in steps of two up to 150. */
 export const wishSlot = (at: bigint, late: number) => at + BigInt(late <= 150 ? late : late <= 210 ? 150 - late : 360 - 2 * late);
+/** The second of the pool's mark on a seat in a pool with a public price, while the pool closes it: `askTime` is the one of the owner's wish, if there is one, and byte 7 tells how far apart they are. */
+export const markSecond = (askTime: bigint, late: number) => askTime + BigInt(late <= 150 ? -late : late - 150);
 /** The seat of `wallet` in this pool, out of an account as an RPC node gives it: program, address and pool are checked. */
 export function parseSeat(p: Pool, wallet: PublicKey, address: PublicKey, a: { owner: PublicKey; data: Buffer | Uint8Array }): Seat {
   const s = seatFields(p.program, a);

@@ -1,4 +1,5 @@
 /** What the second audit wave found (25 Dec), each as its own case on the real programs: every one of them failed on 6671d973. */
+import path from "node:path";
 import assert from "node:assert/strict";
 import { ComputeBudgetProgram, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction } from "@solana/web3.js";
 import { askClose, closeWinner } from "../vendor/companions/orders.js";
@@ -56,10 +57,10 @@ test("G_WS_KNOWN a price that the websocket told is not replaced by an older one
   await k.priced(new Map([[f.key.toBase58(), { data: Buffer.from(a.data), owner: a.owner, lamports: a.lamports, slot: w.slot }]])); await k.quiet(); assert.equal(price(), 800_000n);
   w.fault = (m, x) => (m === "getMultipleAccounts" && (x[0] as PublicKey[]).some((y) => y.equals(f.key)) ? { context: { slot: slot + 1 }, value: (x[0] as PublicKey[]).map((y) => (y.equals(f.key) ? before : w.get(y))) } : undefined); await k.round(); await k.quiet(); assert.equal(price(), 800_000n);
 });
-for (const short of [10n, 5n]) test(`G_PART_${short} on a public feed the pool holds ${short === 5n ? "half of what" : "nothing that"} a long below his line would need: nobody can close him yet, and that is no code 2`, T, async () => {
-  const w = new SeatWorld(), f = w.feed("PART", 100n * U), l = w.launch(f, { terms: { maxMoveBps: 50n } }); w.buffer(l.market, 10_000n * U); const p = w.pool(l, 50_000n * U), k = w.launchKeeper({ env: PER_MIN }); await w.run(k, 4_000, () => w.M(l.market).markPrice === 100n * U);
-  const long = w.sit(p, 215n * U), other = w.sit(p, 500n * U); assert.ok(w.fill(long, true, 10n * U).ok); assert.ok(w.fill(other, false, short * U).ok); await w.run(k, 10_000); w.post(f, 82n * U); await w.run(k, 60_000, () => w.M(l.market).markPrice <= 82n * U); await w.run(k, 25_000);
-  assert.ok(open(w, long)); const h = k.health(); assert.notEqual(h.code, 2, h.reasons.join(" | "));
+for (const old of [true, false]) for (const short of [10n, 5n]) test(`G_PART${old ? "_OLD" : ""}_${short} on a public feed the pool holds ${short === 5n ? "half of what" : "nothing that"} a long below his line would need: ${old ? "with the controller of before nobody can close him yet, and that is no code 2" : "he is closed in time, the pool takes his place, and nobody pays for him"}`, T, async () => {
+  const w = new SeatWorld(old ? { risk_controller: path.join(import.meta.dirname, "programs", "risk_controller_c33.so") } : {}), f = w.feed("PART", 100n * U), l = w.launch(f, { terms: { maxMoveBps: 50n } }); w.buffer(l.market, 10_000n * U); const p = w.pool(l, 50_000n * U), k = w.launchKeeper({ env: PER_MIN }); await w.run(k, 4_000, () => w.M(l.market).markPrice === 100n * U);
+  const long = w.sit(p, 215n * U), other = w.sit(p, 500n * U); assert.ok(w.fill(long, true, 10n * U).ok); assert.ok(w.fill(other, false, short * U).ok); await w.run(k, 10_000); const buffer = w.M(l.market).buffer; w.post(f, 82n * U); await w.run(k, 60_000, () => w.M(l.market).markPrice <= 82n * U); await w.run(k, 25_000);
+  assert.equal(open(w, long), old); if (!old) { assert.ok(open(w, other)); assert.ok(w.M(l.market).buffer >= buffer); } const h = k.health(); assert.notEqual(h.code, 2, h.reasons.join(" | "));
 });
 test("G_DUST_REFUSED twelve seats of $12 that were refused once do not go before new transactions of $1,400", T, async (c) => {
   const s = await stage(0, 200n, { perMin: 60, pool: 200_000n, maxOi: 50_000n }), { w, k } = s, tiny = new Set(Array.from({ length: 12 }, () => s.sit(12n, true, 2_165n).pfl.toBase58())), all = Array.from({ length: 70 }, () => s.sit(200n, true, 2_400n)); posts(w); await w.run(k, 40_000); const order: string[] = []; let began = false;
