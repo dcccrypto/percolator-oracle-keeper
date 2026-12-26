@@ -34,10 +34,10 @@ test("G_RESET_PAUSE the first answer names a slot far ahead: a pause that ends a
   await w.run(k, 5_000, () => k.served.has(key)); await w.run(k, 25_000, () => k.chain.resets > 0); assert.ok(k.chain.resets > 0); halt(false); posts(w);
   await w.run(k, 40_000, () => !k.served.get(key)?.halted && w.M(l.market).markPrice > 0n); assert.equal(k.served.get(key)?.halted, false); assert.ok(w.M(l.market).markPrice > 0n);
 });
-test("G_RESET_MARKED a restart whose first answers name a slot far ahead: the winner that was marked before it is closed", T, async () => {
-  const { w, k, p, all: [him] } = await stage(1, 1_500n, { bps: 9_000n, pool: 50_000n }); past(w, p.cfg); await w.run(k, 60_000, () => w.get(him.seat)!.data[6] === 2); assert.equal(w.get(him.seat)!.data[6], 2); past(w, p.cfg, 0n);
-  const k2 = w.launchKeeper({ told: true, env: PER_MIN }), until = w.ms + 4_000; w.fault = (m, a) => (m === "getMultipleAccounts" && w.ms <= until ? ahead(w, a[0]) : undefined);
-  await w.run(k2, 60_000, () => !open(w, him) && k2.chain.resets > 0); assert.ok(k2.chain.resets > 0); assert.ok(!open(w, him), `seat state ${w.get(him.seat)!.data[6]}`);
+test("G_RESET_MARKED a restart whose first answers name a slot far ahead: the winner that was marked before it is closed", T, async (c) => {
+  const { w, k, p, all: [him] } = await stage(1, 1_500n, { bps: 9_000n, pool: 50_000n }); w.fault = (m: string, a: any[]) => { if (m === "sendTransaction" && Transaction.from(a[0]).instructions.some((i) => i.programId.equals(w.ids.risk_controller) && i.data[0] === 16)) throw new Error("fetch failed"); return undefined; }; past(w, p.cfg); await w.run(k, 60_000, () => w.get(him.seat)!.data[6] === 2); w.pass(2_000); assert.equal(w.get(him.seat)!.data[6], 2); past(w, p.cfg, 0n);
+  const k2 = w.launchKeeper({ told: true, env: PER_MIN }), until = w.ms + 4_000, at = w.slot; w.fault = (m, a) => (m === "getMultipleAccounts" && w.ms <= until ? ahead(w, a[0]) : undefined);
+  await w.run(k2, 60_000, () => !open(w, him) && k2.chain.resets > 0); c.diagnostic(`closed ${w.slot - at} slots after the restart`); assert.ok(k2.chain.resets > 0); assert.ok(!open(w, him), `seat state ${w.get(him.seat)!.data[6]}`);
 });
 test("G_TWO_NODES behind one address a node that is 80 slots late answers in turn with a good one: the keeper goes by the good one, and when the price falls by 30 % all are closed", T, async (c) => {
   const { w, f, l, all } = await stage(3, 1_000n, { told: false }), before = w.get(f.key)!, k = w.launchKeeper({ told: false, env: PER_MIN }); let n = 0, fell = Infinity;

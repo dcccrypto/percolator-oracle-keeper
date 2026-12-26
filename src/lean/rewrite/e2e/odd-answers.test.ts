@@ -141,12 +141,22 @@ test("W_FORCED_ODD while a pool has its winners closed, a node that is behind gi
   w.fault = () => undefined; await w.run(k, 60_000, () => marked(x) && winners.marked.get(key)?.since != null); assert.ok(marked(x)); seen = odd(w, x.seat, (keys) => ({ context: { slot: w.slot - 30 }, value: keys.map((y) => (y.equals(x.seat) ? null : w.get(y))) })); await k.round(); await k.quiet(); assert.equal(seen.n, 1); assert.ok(winners.marked.has(key), "he counts as filled");
 });
 
-test("W_RESTART the keeper is restarted while winners are marked and the pool is well again: they are filled all the same", T, async () => {
-  const s = await past(3), { w, k, all, lose, marked } = s; lose(15_000n * U); await w.run(k, 60_000, () => all.every(marked)); assert.ok(all.every(marked)); assert.equal(ops(w, "risk_controller:16"), 0);
-  lose(0n); const next = w.launchKeeper({ told: true, env: PER_MIN }); await w.run(next, 45_000, () => !all.some((x) => open(w, x))); assert.equal(all.filter((x) => open(w, x)).length, 0, `${all.filter(marked).length} are still marked`);
+test("W_RESTART the keeper is restarted while winners are marked and the pool is well again: they are filled all the same", T, async (c) => {
+  const s = await past(3), { w, k, all, lose, marked } = s; /* (none of its closes leaves: all are left to the next one) */ w.fault = (m: string, a: any[]) => { if (m === "sendTransaction" && Transaction.from(a[0]).instructions.some((i) => i.programId.equals(w.ids.risk_controller) && i.data[0] === 16)) throw new Error("fetch failed"); return undefined; }; lose(15_000n * U); await w.run(k, 60_000, () => all.every(marked)); w.pass(2_000); w.fault = () => undefined; assert.ok(all.every(marked)); assert.equal(ops(w, "risk_controller:16"), 0);
+  lose(0n); const next = w.launchKeeper({ told: true, env: PER_MIN }), at = w.slot; await w.run(next, 45_000, () => !all.some((x) => open(w, x))); c.diagnostic(`closed ${w.slot - at} slots after the restart`); assert.equal(all.filter((x) => open(w, x)).length, 0, `${all.filter(marked).length} are still marked`);
 });
 
 // ---- answers that are slow or missing
+/** every answer of accounts by their addresses says that there is none at this one */
+const nobody = (w: SeatWorld, key: PublicKey) => { w.fault = (m, a) => (m === "getMultipleAccounts" && (a[0] as PublicKey[]).some((x) => x.equals(key)) ? { context: { slot: w.slot }, value: (a[0] as PublicKey[]).map((x) => (x.equals(key) ? null : w.get(x))) } : undefined); };
+test("W_NULL_SEAT the node says for minutes that there is no such account, for one trader; his market still counts his contracts: he is closed at his line like the others, and health tells it until then", T, async (c) => {
+  const { w, k, f, l, all: [him, other], paid } = await stage(2, 1_000n); nobody(w, him.pfl); for (let i = 1; i <= 6; i++) w.later.push({ ms: w.ms + 60_000 + i * 5_000, f: () => { w.post(f, U - (U * BigInt(i) * 3n) / 100n); void w.tell(f.key); } }); let code = 0, at = 0, his = 0; const t = w.slot;
+  await w.run(k, 60_000); for (let i = 1; i <= 3; i++) await w.run(k, 60_000, () => { code = Math.max(code, k.health().code); if (!at && !open(w, other)) at = w.slot; if (!his && !open(w, him)) his = w.slot; return at > 0 && his > 0; });
+  c.diagnostic(`closed after ${his - t} slots, the other after ${at - t}; code ${code}; paid ${paid()}`); assert.ok(at > 0 && his > 0 && his <= at + 15, `${his} ${at}`); assert.equal(paid(), 0n); await w.run(k, 40_000); assert.equal(k.health().code, 0, k.health().reasons.join()); assert.ok(l);
+});
+test("W_NULL_MARKET the node says for minutes that a market with positions does not exist: that is code 2 within 20 s and stays, and the market is served on as soon as it is there again", T, async () => {
+  const { w, k, l, f, all, paid } = await stage(2, 1_000n), key = l.market.toBase58(); assert.equal(k.health().code, 0); nobody(w, l.market); await w.run(k, 20_000); assert.equal(k.health().code, 2); assert.match(k.health().reasons.join(), /no answer has in it/); await w.run(k, 200_000); assert.equal(k.health().code, 2); assert.ok(k.served.has(key), "given up"); w.fault = () => undefined; await w.run(k, 10_000); w.post(f, (U * 70n) / 100n); void w.tell(f.key); await w.run(k, 120_000, () => !all.some((x) => open(w, x))); assert.ok(!all.some((x) => open(w, x))); assert.equal(paid(), 0n);
+});
 test("W_HANGING one batch of price updates gets no answer and another fails: the failed one is sent again while the first still hangs", T, async () => {
   const { w, k, feeds } = await pyth(12, false); for (const f of feeds) w.post(f, (U * 97n) / 100n); let sends = 0, release = () => {};
   w.fault = (m, a) => { if (m !== "sendTransaction" || !Transaction.from(a[0]).instructions.some((x) => x.programId.equals(w.ids.feed_relay))) return undefined; sends++; if (sends === 1) return new Promise((_, no) => { release = () => no(new Error("503 Service Unavailable")); }); if (sends <= 3) throw new Error("503 Service Unavailable"); return undefined; };
