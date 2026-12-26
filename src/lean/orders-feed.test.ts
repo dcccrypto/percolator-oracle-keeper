@@ -90,8 +90,10 @@ test("more waiting markets than one call can carry: they take turns", () => {
   for (let i = 0; i < 40; i++) for (const m of s.f.pick(t0 + 1_000 + i)) seen.set(m.id, (seen.get(m.id) ?? 0) + 1); assert.equal(seen.size, 40); assert.ok(Math.min(...seen.values()) >= 30);
 });
 test("which markets go into a call: the ones with an order first, one in three to those that were not read for long, and without orders some calls are kept back", async () => {
-  const ms = Array.from({ length: 60 }, (_, i) => market(`m${i}`, -9, [["ps", Keypair.generate().publicKey.toBase58(), "SOL"]])), s = start(base(), ms); s.tick(10_000); s.f.order("m57"); s.f.order("m58"); s.f.order("m59"); s.tick(600);
-  const got = s.f.pick(s.t).map((m) => m.id); assert.deepEqual(got.slice(0, 5).sort(), ["m0", "m57", "m58", "m59", "m1"].sort(), got.join()); assert.ok(["m57", "m58", "m59"].includes(got[0]!)); assert.ok(got.length > 25, "and the call is filled");
+  const px: Record<string, number> = { [sol]: 200 }, side: Record<string, number> = {}, ms = Array.from({ length: 60 }, (_, i) => { const p = Keypair.generate().publicKey.toBase58(); px[p] = 0.00001; side[p] = 100; return market(`m${i}`, -9, [["ps", p, "SOL"]]); }), s = start(new Fake(px, side), ms), W = ["m57", "m58", "m59"];
+  s.tick(10_000); for (let i = 0; i < 3; i++) await s.f.round(); assert.equal(s.f.last.size, 60); s.tick(7_500); W.forEach((m) => s.f.order(m)); s.tick(600); const pick = () => s.f.pick(s.t).map((m) => (W.includes(m.id) ? "o" : "-")).join("");
+  const some = pick(); assert.match(some, /^oo-o-+$/, "two with an order, one without"); assert.ok(some.length > 25, "and the call is filled"); s.tick(1_000); W.forEach((m) => s.f.order(m)); assert.match(pick(), /^o--o--o-+$/, "soon there would be orders refused there: two without");
+  s.f.pick = () => ms.slice(57, 59); await s.f.round(); delete (s.f as { pick?: unknown }).pick; s.tick(500); W.forEach((m) => s.f.order(m)); s.tick(600); for (let i = 0; i < 4; i++) assert.equal(s.f.pick(s.t)[0]!.id, "m59", "the one that was read longest ago goes first");
   const r = base(), z = start(r, [market("a"), market("b")], 2, 1e-9); for (let i = 0; i < 20; i++) { z.tick(COLD_MS); await z.f.round(); } assert.equal(r.legs.length, 6, "two of eight are left"); z.f.order("a"); z.tick(600); await z.f.round(); assert.equal(r.legs.length, 7, "for an order"); assert.ok(z.out.at(-1)!.at > z.t - 600);
 });
 test("a pool that was not read, or whose SOL was not: no price from the others if it holds more than they do", async () => {

@@ -149,7 +149,8 @@ export class PoolReader {
   /** when each leg was last asked for: with more legs than one round can read, the ones waiting longest go first */
   private askedMs = new Map<string, number>();
   private restUntilMs = -Infinity;
-  private vaults = new Map<string, [string, string]>();
+  /** the vaults of each pool, which never change: readers of the same pools can share them */
+  vaults = new Map<string, [string, string]>();
   /** quote-side reserve (whole quote tokens) of each leg whose vaults were read in the latest round */
   private quoteSide = new Map<string, number>();
   /** where the liquidity of the pools lies (depth.ts) */
@@ -219,7 +220,7 @@ export class PoolReader {
     const learn = [...uniq].filter(([k, l]) => needsVaults(k, l) && !this.vaults.has(l.pool)).map(([, l]) => l);
     for (const l of learn) { const a = at.get(l.pool), d = DEXES[l.dex]; if (a && a.owner.toBase58() === d.program) try { const v = d.view(a.data); this.vaults.set(l.pool, [v.vaultA, v.vaultB]); } catch { /* reported below */ } }
     const want = [...new Set(learn.flatMap((l) => this.vaults.get(l.pool) ?? []))].filter((k) => !at.has(k));
-    if (want.length) await this.read(want, at);
+    if (want.length) try { await this.read(want, at); } catch { /* these pools are Unread, the others of the round are not lost */ }
     const tMs = this.nowMs();
     const shapes = await this.steps([...uniq].filter(([k]) => floor.has(k)).map(([, l]) => l), at);
     const res = new Map<string, Error | null>([...every.keys()].map((k) => [k, new Unread()]));

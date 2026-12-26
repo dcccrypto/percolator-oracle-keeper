@@ -85,6 +85,8 @@ test("the chain stands still: both nodes do, neither is left alone for it, and p
 });
 test("orders for a few markets never leave the others without a price: the servers refuse orders after 12 s", async () => {
   for (const [markets, on, perSec] of [[83, 1, 5], [83, 4, 5], [83, 10, 5], [83, 40, 60], [240, 10, 5]] as const) { const x = await play({ nodes: [{}, second], mixed: true, markets, on, perSec, secs: 70 }); assert.equal(x.old, 0); assert.ok(x.gap < 12_000 && x.none <= x.orders * 0.05, `${on} of ${markets}: ${show(x)}`); }
+  // one node alone, more markets than fit in ten calls: a market whose price is about to be too old goes first, and of those with orders the one that was read longest ago
+  for (const [markets, on, perSec, none] of [[300, 40, 60, 0.03], [83, 83, 150, 0.03], [300, 300, 150, 0.7]] as const) { const x = await play({ nodes: [{}], rate: 3, mixed: true, markets, on, perSec, secs: 50 }); assert.equal(x.old, 0); assert.ok(x.gap < 12_000 && x.none <= x.orders * none, `${on} of ${markets}, ${perSec} a second: ${show(x)}`); }
 });
 test("300 markets that are all open have their prices, the last ones in the list too", async () => { for (const markets of [160, 300]) { const x = await play({ nodes: [{}, second], markets, open: true, perSec: 0, secs: 60 }); assert.ok(x.gap < 12_000, `${markets}: ${show(x)}`); } });
 test("never more than 40 calls to one node in 10 s, from the start on, however many orders come and whichever node answers", async () => {

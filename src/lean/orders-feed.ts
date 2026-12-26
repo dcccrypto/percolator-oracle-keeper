@@ -20,7 +20,7 @@ export const HOT_MS = 600_000;
 /** how often a market is read without an order: while somebody has it open (the shown price, and "is there a live price"), and else */
 export const OPEN_MS = 1_000, COLD_MS = 5_000;
 /** the servers refuse orders on a price older than 12 s: a market that was not read for so long has its share of every call */
-export const URGENT_MS = 7_000;
+export const URGENT_MS = 7_000, /** and from here on the larger one */ LAST_MS = 9_000;
 /** an order waits at most this long for its price */
 export const WANT_MS = 3_000;
 /** a state that began this long ago is a sign of a node that is far behind */
@@ -194,12 +194,12 @@ export interface Dex {
 }
 /** The pools are read from these nodes, best first, and the slots are heard from all of them: from the websocket of each, where the first shred of a slot is the earliest news that it runs, and from every answer: the state of slot X says that X is over */
 export function listen(dexes: Dex[], o: { now: () => number; log: (s: string) => void; /** calls a second to one node, and at once */ rate: number; burst: number; lanes?: number }): { slots: Slots; reads: Pick<Reads, "have" | "take" | "refused">; lanes: Lane[] } {
-  const slots = new Slots(dexes.length), ticks = new Ticks(), nodes = new Nodes(dexes, o.now, o.log, undefined, { rate: o.rate, burst: o.burst }, slots);
+  const slots = new Slots(dexes.length), ticks = new Ticks(), vaults = new Map<string, [string, string]>(), nodes = new Nodes(dexes, o.now, o.log, undefined, { rate: o.rate, burst: o.burst }, slots);
   dexes.forEach((d, i) => { const who = `${i + 1} ws`; d.onSlotUpdate((u) => { if (u.type === "firstShredReceived" || u.type === "createdBank") slots.hear(u.slot, dated(u.timestamp, o.now()), who); }); d.onSlotChange((s) => slots.hear(s.slot, o.now(), who)); });
   const lane = (): Lane => {
     let slot: number | undefined, begun = false;
     const c = { getMultipleAccountsInfo: async (ks: PublicKey[], co?: Commitment) => { const more = begun; begun = true; const r = await nodes.ask((n) => n.getMultipleAccountsInfoAndContext(ks, co), (x) => x.context.slot, more); slot = Math.min(slot ?? Infinity, r.context.slot); return r.value; } };
-    const reader = new PoolReader(c, o.now, 5_000, undefined, 0, "processed"); reader.ticks = ticks; return { reader, reset: () => { slot = undefined; begun = false; }, slot: () => slot };
+    const reader = new PoolReader(c, o.now, 5_000, undefined, 0, "processed"); reader.ticks = ticks; reader.vaults = vaults; return { reader, reset: () => { slot = undefined; begun = false; }, slot: () => slot };
   };
   return { slots, reads: nodes.room, lanes: Array.from({ length: o.lanes ?? 3 }, lane) };
 }
@@ -222,8 +222,8 @@ export class OrdersFeed {
   order(id: string) { if (!this.markets.has(id)) return; this.hot(id); const b = this.o.now(), w = this.want.get(id); if (w) w.b = b; else this.want.set(id, { a: b, b }); }
   get hotCount() { const t = this.o.now(); return [...this.hotUntil.values()].filter((x) => x > t).length; }
   /**
-   * Which markets to read now: those with an order whose slot the node should have (a different first one each time, should they not all fit), and with them, one for every two, the ones that
-   * were not read for URGENT_MS, those that waited longest first. So nobody's orders take the whole of a call, and the other markets keep their prices. What is free in a call goes to the ones that are due. Due ones alone are read only while calls are left for orders.
+   * Which markets to read now: those with an order whose slot the node should have (the one that was read longest ago first; of equal ones a different one each time), and with them, one for every two, the ones that
+   * were not read for URGENT_MS, those that waited longest first (two for every one when that is LAST_MS). So nobody's orders take the whole of a call, and the other markets keep their prices. What is free in a call goes to the ones that are due. Due ones alone are read only while calls are left for orders.
    */
   pick(t: number): FeedMarket[] {
     for (const [id, w] of this.want) if (t - w.a > WANT_MS) { if (t - w.b > WANT_MS) this.want.delete(id); else w.a = w.b; }
@@ -235,9 +235,9 @@ export class OrdersFeed {
       else { const over = ago / ((this.hotUntil.get(m.id) ?? 0) > t ? OPEN_MS : COLD_MS); if (over >= 1 && tried >= RETRY_MS) due.push({ m, over, ago }); }
     }
     if (!wait.length && left < 3) return [];
-    due.sort((x, y) => y.over - x.over); const k = wait.length ? this.turn++ % wait.length : 0, first = [...wait.slice(k), ...wait.slice(0, k)], then = due.filter((x) => x.ago >= URGENT_MS), rest = due.filter((x) => x.ago < URGENT_MS), out: FeedMarket[] = [], seen = new Set<string>(); let keys = 2;
+    due.sort((x, y) => y.over - x.over); const k = wait.length ? this.turn++ % wait.length : 0, read = (m: FeedMarket) => this.readAt.get(m.id) ?? 0, first = [...wait.slice(k), ...wait.slice(0, k)].sort((x, y) => read(x) - read(y)), then = due.filter((x) => x.ago >= URGENT_MS), rest = due.filter((x) => x.ago < URGENT_MS), out: FeedMarket[] = [], seen = new Set<string>(), mine = (i: number) => ((then[0]?.ago ?? 0) >= LAST_MS ? i % 3 !== 0 : i % 3 === 2); let keys = 2;
     const fits = (m: FeedMarket): boolean => { const l = legsOf(m).flatMap((x) => [x.pool, ...(x.quote ? [x.quote.pool] : [])]).filter((x) => !seen.has(x)), n = 3 * new Set(l).size; if (keys + n > MAX_KEYS_PER_READ) return false; keys += n; l.forEach((x) => seen.add(x)); out.push(m); return true; };
-    for (let i = 0, full = false; !full && (first.length || then.length || rest.length); i++) { const m = (i % 3 === 2 ? then.shift()?.m : first.shift()) ?? first.shift() ?? (then.shift() ?? rest.shift())!.m; full = !fits(m); }
+    for (let i = 0, full = false; !full && (first.length || then.length || rest.length); i++) { const m = (mine(i) ? then.shift()?.m : first.shift()) ?? first.shift() ?? (then.shift() ?? rest.shift())!.m; full = !fits(m); }
     return out;
   }
   async round(): Promise<void> {
