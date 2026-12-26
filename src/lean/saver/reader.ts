@@ -85,7 +85,7 @@ export class Reader {
     const most = this.most * (KEYS - 8), many = Math.floor(most / Math.max(1, watch.filter(([, l]) => l.length).length)), room = watch.reduce((n, [, l, w]) => n + w * l.length, 0) <= most ? Infinity : many;
     for (const [x, l, w] of watch) { l.sort((a, b) => a.slot - b.slot); const mine = l.slice(0, Math.max(1, Math.floor(room / w))), size = Math.floor((KEYS - 8) / w); for (let i = 0; i === 0 || i < mine.length; i += size) put([...head(x), ...mine.slice(i, i + size).flatMap((r) => (w === 2 ? pair(r) : [keyOf(r.p.key)]))], x.market.toBase58()); }
     for (const r of rest.sort((a, b) => a.slot - b.slot)) if (!put(pair(r), "", true)) break;
-    const got = await Promise.all(parts.map((x) => this.read(x.keys, (a) => x.markets.every((k) => a.of.get(k) && this.adds(k, a))).then((a) => { this.use(a, x.markets); return true; }, (e) => { this.say("look", `LOOK failed: ${errText(e).slice(0, 160)}`); this.ref!.next = Math.min(this.ref!.next, this.ref!.ms + 5_000); return false; })));
+    const got = await Promise.all(parts.map((x) => this.read(x.keys, (a) => x.markets.every((k) => a.of.get(k) && this.adds(k, a))).then((a) => { this.use(a, x.markets); return true; }, (e) => { this.say("look", `LOOK failed: ${errText(e).slice(0, 160)}`); const f = this.ref; if (f) f.next = Math.min(f.next, f.ms + 5_000); return false; })));
     this.stats.looks++; if (got.every(Boolean)) this.lookMs = this.now; else this.stats.failed++;
   }
   /** An answer that shows no account where the market still counts its position is wrong */
@@ -120,10 +120,10 @@ export class Reader {
   /** All portfolios of the dex, only as far as their first place (a seat has no other). Whoever has a position and is not in the list stays until his own account says that he is gone */
   private async list(): Promise<void> {
     if (this.listing) return; this.listing = true; const { pins } = this.o; try {
-      const { slot: said, rows } = await this.many(pins.percolator, portfolioDexFilters(pins.dex), { offset: 0, length: PORTFOLIO_HEADER_SIZE + LEG_SIZE }), found = new Set<string>(), slot = Math.min(said, this.slot || this.ref!.slot); this.listed = slot; // (a list has no clock: it counts as no newer than the newest look)
+      const { slot: said, rows } = await this.many(pins.percolator, portfolioDexFilters(pins.dex), { offset: 0, length: PORTFOLIO_HEADER_SIZE + LEG_SIZE }), slot = Math.min(said, this.slot || (this.ref?.slot ?? 0)); this.listed = slot; // (a list has no clock: it counts as no newer than the newest look)
       this.stats.lists++;
-      for (const r of rows) { found.add(r.key); const had = this.rows.get(r.key); if (!had || had.slot <= slot) this.row(r.key, { owner: r.owner, data: Buffer.concat([r.data.subarray(0, PORTFOLIO_HEADER_SIZE + LEG_SIZE), Buffer.alloc(PORTFOLIO_SIZE)], PORTFOLIO_SIZE) }, slot); }
-      for (const [k, r] of this.rows) if (!found.has(k) && r.slot < slot && !r.p.legs.some(isOpen)) { this.rows.delete(k); this.marks.delete(k); }
+      for (const r of rows) { const had = this.rows.get(r.key); if (!had || had.slot <= slot) this.row(r.key, { owner: r.owner, data: Buffer.concat([r.data.subarray(0, PORTFOLIO_HEADER_SIZE + LEG_SIZE), Buffer.alloc(PORTFOLIO_SIZE)], PORTFOLIO_SIZE) }, slot); }
+      for (const [k, r] of this.rows) if (r.slot < slot && !r.p.legs.some(isOpen)) { this.rows.delete(k); this.marks.delete(k); }
     } catch (e) { this.say("list", `LIST failed: ${errText(e).slice(0, 160)}`); } finally { this.listing = false; }
   }
 }

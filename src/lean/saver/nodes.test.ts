@@ -27,3 +27,10 @@ test("a silent node: the next one after 1.2 s, and whoever answers first counts"
 test("an answer that is not good: the next one is asked; the best that there was when the time is up", async () => {
   const a = set(2), r = a.ask((n) => n, { ms: 4_000, good: (x) => x === 1 }); await a.clock.to(0); assert.equal(r.is, 1); const b = set(2), s = b.ask((n) => (n === 0 ? "half" : no()), { ms: 1_000, good: () => false }); await b.clock.to(999); assert.equal(s.at, undefined); await b.clock.to(1_000); assert.equal(s.is, "half");
 });
+test("an answer that comes after another node's answer changes nothing: the order stays and nobody more is asked", async () => {
+  const a = set(2), r = a.ask((n) => a.clock.sleep(n === 0 ? 1_500 : 0).then(() => n), { ms: 4_000 }); await a.clock.to(5_000); assert.equal(r.is, 1); assert.equal(a.nodes.first, 1);
+  const b = set(1), s = b.ask(() => b.clock.sleep(1_300).then(() => "late"), { ms: 4_000 }); await b.clock.to(5_000); assert.equal(s.is, "late"); assert.equal(b.asked.length, 1, "the pause that was running ends without a request");
+});
+test("once the time is up no further node is asked", async () => {
+  const a = set(2), r = a.ask(silent, { ms: 1_000 }); await a.clock.to(5_000); assert.ok(r.no); assert.equal(a.asked.length, 1);
+});
