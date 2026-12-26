@@ -9,17 +9,17 @@ import { CLOCK } from "../rewrite/answers.js";
 import { errText, isOpen, keyOf, mkt, portfolioDexFilters, readMarket, readPortfolio, type Mkt, type Pfl } from "../rewrite/core.js";
 import { feedPrice, pushPrice } from "../rewrite/answers.js";
 import { LEG_SIZE, PORTFOLIO_HEADER_SIZE, PORTFOLIO_SIZE } from "../rewrite/vendor/core2/index.js";
-import { SOURCE_PUSH, deriveRelayPda, parseRelayCfg } from "../rewrite/vendor/companions/feedrelay.js";
+import { SOURCE_PUSH, deriveRelayPda, paceRoom, parseRelayCfg } from "../rewrite/vendor/companions/feedrelay.js";
 import { MARKET_RECORD_SIZE, parseMarketRecord } from "../rewrite/vendor/companions/launcher.js";
 import { RC_CFG_SIZE, deriveRcPda, deriveRiskCfg, parseRiskCfg } from "../rewrite/vendor/companions/risk.js";
 import type { Nodes } from "./nodes.js";
-import type { Feed, Pool, Seat } from "./work.js";
+import { GAP_BPS, type Feed, type Pool, type Seat } from "./work.js";
 
 /** an answer is waited for so long */ export const LOOK_MS = 4_000; const LIST_MS = 15_000;
 /** all seats are listed again after this, and as soon as something does not add up */ const LIST_SLOTS = 60;
 /** an answer so many slots behind the newest one is only used when there is no other */ const BEHIND = 12;
 const KEYS = 100;
-/** was it the fault of what was asked for, so that asking for it once more is of no use? */ const refused = (e: unknown): boolean => !/\b(429|50\d)\b|too many requests|rate limit|an answer|time|fetch failed|abort/i.test(errText(e));
+/** does the node say that it will not answer for what was asked for (and not that it has a bad moment), so that asking for it once more is of no use? */ const refused = (e: unknown): boolean => /invalid|excluded|forbidden|denied|not (allowed|permitted|supported)|too (large|big)|too many (?!requests)|\b(400|403|413)\b|-3260\d|-32010/i.test(errText(e));
 /** the bank's own clock is the first account of an answer; what a node says beside it can be wrong */
 const slotOf = (r: { context: { slot: number }; value: ({ data: Buffer } | null)[] }): number => { const c = r.value[0]; if (!c || c.data.length < 40) throw new Error("an answer without the clock"); return Math.min(r.context.slot, Number(Buffer.from(c.data).readBigUInt64LE(0))); };
 
@@ -37,6 +37,7 @@ export class Reader {
   /** newest slot of an answer, when that grew last, and whether it ever did */ slot = 0; protected slotMs: number; protected moved = false; private listed = -Infinity; private listing = false; /** when a look last showed something, and a list of the seats */ lookMs: number; protected listMs = -Infinity;
   /** each market by itself: the slot at which all of it was read last (its own account, its price, its pool, every seat that was asked for), and when that was. No other market, and no count, says anything about it */ readonly read = new Map<string, { slot: number; ms: number }>(); private readonly shown = new Map<string, number>();
   readonly stats = { looks: 0, failed: 0, lists: 0 }; private readonly said = new Map<string, number>();
+  /** ms from one request of a look to the next: a node that counts seconds refuses a heap */ protected get apart(): number { return 100; }
   /** requests of one look for seats that have to be watched; in turns when they are more */ protected get most(): number { return 4; }
   constructor(readonly o: { nodes: Nodes; pins: Pins; log: (l: string) => void }) { this.lookMs = this.slotMs = o.nodes.clock.now(); }
   get stuckMs(): number { return this.now - this.slotMs; }
@@ -63,7 +64,8 @@ export class Reader {
   /** markets in which somebody we know holds a position */
   live(): Set<string> { const out = new Set<string>(); for (const { p } of this.rows.values()) for (const l of p.legs) if (isOpen(l)) out.add(mkt(l)); return out; }
   /** Does what we know of a market not add up to what it counts? */
-  hidden(market: string, m: Mkt | undefined = this.pools.get(market)?.pool.m): boolean { if (!m) return false; let long = 0n, short = 0n; for (const { p } of this.rows.values()) for (const l of p.legs) if (mkt(l) === market) if (l.side === 1) long += l.rawBasis; else if (l.side === 2) short += l.rawBasis; return long !== m.rawBasisLong || short !== m.rawBasisShort; }
+  hidden(market: string): boolean { return this.missing(market) !== "0/0"; }
+  /** by how much, on each side */ protected missing(market: string): string { const m = this.pools.get(market)?.pool.m; if (!m) return "0/0"; let long = 0n, short = 0n; for (const { p } of this.rows.values()) for (const l of p.legs) if (mkt(l) === market) if (l.side === 1) long += l.rawBasis; else if (l.side === 2) short += l.rawBasis; return `${m.rawBasisLong - long}/${m.rawBasisShort - short}`; }
 
   /** Every market with positions, its price and its pool, and of its seats those that may be due. Free places in a request go to those who were not read for the longest time */
   private async look(is: Near): Promise<void> {
@@ -81,7 +83,7 @@ export class Reader {
     // (the node refuses what these ask for together: each half alone, so that one account that nobody may read hides no market but its own)
     const bad = new Set<string>(), halves = (l: { keys: PublicKey[]; market: string }[], keys: PublicKey[]): Promise<boolean> => ask(keys, l.map((y) => y.market)).then(() => true, async (e) => {
       const n = Math.ceil(l.length / 2); if (refused(e) && l.length && (l.length > 1 || l[0].keys.length < keys.length)) return (await Promise.all((n < l.length ? [l.slice(0, n), l.slice(n)] : [l]).map((y) => halves(y, y.flatMap((z) => z.keys))))).some(Boolean); for (const y of l) bad.add(y.market); this.say("look", `LOOK failed: ${errText(e).slice(0, 160)}`); return false; });
-    if ((await Promise.all(parts.map((x) => halves(x.own, x.keys)))).some(Boolean)) this.lookMs = this.now; this.stats.looks++; if (bad.size) this.stats.failed++;
+    if ((await Promise.all(parts.map(async (x, i) => { if (i) await this.o.nodes.clock.sleep(i * this.apart); return halves(x.own, x.keys); }))).some(Boolean)) this.lookMs = this.now; this.stats.looks++; if (bad.size) this.stats.failed++;
     for (const k of new Set(parts.flatMap((x) => x.own.map((y) => y.market)))) { const slot = this.shown.get(k) ?? 0; if (!bad.has(k) && slot > (this.read.get(k)?.slot ?? 0)) this.read.set(k, { slot, ms: this.moved ? this.now : -Infinity }); }
   }
   /** An answer that shows no account where the market still counts its position is wrong. A market that is gone itself was closed, if nobody we know holds a position in it */
@@ -99,7 +101,7 @@ export class Reader {
   private market(key: string, a: Answer): boolean {
     const { pins } = this.o, x = this.places.get(key)!, get = (k: PublicKey | null) => (k ? a.of.get(k.toBase58()) ?? null : null), raw = get(x.market), relay = get(x.relay), cfg = get(x.cfg); if (!raw) return true; if (!raw.owner.equals(pins.percolator)) return false; const m = readMarket(key, raw.data), held = m.rawBasisLong > 0n || m.rawBasisShort > 0n; if (!a.of.has(x.cfg.toBase58())) return !held;
     let feed: Feed | null = null; if (relay && relay.owner.equals(pins.feedRelay)) { const r = parseRelayCfg(relay.data); if (!x.source) this.more = true; x.source = r.sourceAccount; const s = get(x.source), acct = s && { ...s, slot: a.slot, lamports: 0 }, push = r.sourceType === SOURCE_PUSH, f = !acct ? "its price account was not read" : push ? pushPrice(acct, a.slot, a.unix) : feedPrice(acct, a.unix);
-      if (!m.oracleAuth.equals(x.authority)) this.say(`auth:${key}`, `MARKET ${key}: its relay is not its oracle`); else if (r.halt === 1 || typeof f === "string" || f.ageS > r.maxSourceAge || (!push && f.conf !== undefined && f.conf * 10_000n > f.price * r.maxConfBps)) { if (typeof f === "string") this.say(`feed:${key}`, `MARKET ${key}: ${f}`); } else feed = { target: held ? f.price : f.limited ?? f.price, price: f.price, age: f.ageS }; }
+      if (!m.oracleAuth.equals(x.authority)) this.say(`auth:${key}`, `MARKET ${key}: its relay is not its oracle`); else if (r.halt === 1 || typeof f === "string" || f.ageS > r.maxSourceAge || (!push && f.conf !== undefined && f.conf * 10_000n > f.price * r.maxConfBps)) { if (typeof f === "string") this.say(`feed:${key}`, `MARKET ${key}: ${f}`); } else feed = { target: held ? f.price : f.limited ?? f.price, price: f.price, age: f.ageS, still: push && held && paceRoom(r, m.markPrice, f.agreed!) * 10_000n < m.markPrice * GAP_BPS }; }
     if (cfg && cfg.owner.equals(pins.riskController) && cfg.data.length === RC_CFG_SIZE) x.lp = parseRiskCfg(cfg.data).lpPortfolio; const lp = x.lp ? this.rows.get(x.lp.toBase58())?.p ?? null : null, ready = !!cfg && !!lp && x.source !== null;
     const seats: Seat[] = []; for (const { p } of this.rows.values()) if (p.key !== lp?.key && p.legs.some((l) => mkt(l) === key && isOpen(l))) { const s = this.marks.get(p.key); seats.push({ p, state: s?.state ?? 0, since: s?.since ?? 0n }); }
     const keys = { program: pins.riskController, cfg: x.cfg, percolator: pins.percolator, dex: pins.dex, market: x.market, lpPortfolio: x.lp ?? x.market, rcPda: x.pda };
@@ -118,7 +120,7 @@ export class Reader {
     } catch (e) { this.say("find", `FIND failed: ${errText(e).slice(0, 160)}`); } return n;
   }
   protected many(program: PublicKey, filters: object[], dataSlice?: { offset: number; length: number }): Promise<{ slot: number; rows: { key: string; owner: PublicKey; data: Buffer }[] }> {
-    return this.o.nodes.ask("getProgramAccounts", async (c) => { const r: any = await (c as any).getProgramAccounts(program, { commitment: "confirmed", filters, withContext: true, ...(dataSlice ? { dataSlice } : {}) }); if (!Array.isArray(r?.value) || typeof r.context?.slot !== "number") throw new Error("a list that can not be right"); return { slot: r.context.slot, rows: r.value.map((x: any) => ({ key: x.pubkey.toBase58(), owner: x.account.owner, data: Buffer.from(x.account.data) })) }; }, { ms: LIST_MS, skip: 0, good: (x) => x.slot >= this.slot - BEHIND - 10 });
+    return this.o.nodes.ask("getProgramAccounts", async (c) => { const r: any = await (c as any).getProgramAccounts(program, { commitment: "confirmed", filters, withContext: true, ...(dataSlice ? { dataSlice } : {}) }); if (!Array.isArray(r?.value) || typeof r.context?.slot !== "number") throw new Error("a list that can not be right"); return { slot: r.context.slot, rows: r.value.map((x: any) => ({ key: x.pubkey.toBase58(), owner: x.account.owner, data: Buffer.from(x.account.data) })) }; }, { ms: LIST_MS, good: (x) => x.slot >= this.slot - BEHIND - 10 });
   }
   /** All portfolios of the dex, only as far as their first place (a seat has no other). Whoever has a position and is not in the list stays until his own account says that he is gone */
   private async list(): Promise<void> {

@@ -19,7 +19,7 @@ import { Drains } from "./drains.js";
 import { Reader } from "./reader.js";
 import type { Pool } from "./work.js";
 
-/** longer than this without a change, in slots. (The machine: a saver serves a pool within 50, whatever its nodes do) */ export const TOLD = { stop: 60, broke: 60, under: 100, mark: 100, price: 150, /** past its stop at all */ long: 900, /** seats that do not add up to what their market counts */ odd: 240 } as const;
+/** longer than this without a change, in slots. (The machine: a saver serves a pool within 50, whatever its nodes do) */ export const TOLD = { stop: 60, broke: 60, under: 100, mark: 100, price: 150, /** past its stop at all */ long: 900, /** seats that do not add up to what their market counts, by the same amount all the time (in a market that trades they are from different moments) */ odd: 240 } as const;
 const EVERY_MS = 5_000, BLIND_MS = 60_000, /** the lists may be so much older */ LIST_MS = 60_000, /** the markets are listed so often */ LEARN_MS = 20_000, /** a balance could not be read for so long */ SOL_MS = 600_000, /** markets without a position that are looked at in one round */ IDLE_MOST = 300, usd = (x: bigint): string => `$${(Number(x) / 1e6).toFixed(0)}`;
 export interface Verdict { code: 0 | 1 | 2; reasons: string[] }
 
@@ -30,7 +30,7 @@ export class Outsider extends Reader {
   /** (somebody can open in them before the next list; those read longest ago first) */ protected override idle(): string[] { const live = this.live(), at = (k: string) => this.read.get(k)?.slot ?? 0; return [...this.places.keys()].filter((k) => !live.has(k)).sort((a, b) => at(a) - at(b)).slice(0, IDLE_MOST); }
   /** each market that this one knows of, and when it read it last ("the lists": when they had something in them). In one that is not ours there is nothing to see */
   sight(): Map<string, number> { const out = new Map([["the lists", Math.min(this.listMs, this.learntMs) + LIST_MS]]); for (const k of new Set([...this.places.keys(), ...this.live()])) out.set(k, this.read.get(k)?.ms ?? -Infinity); for (const k of this.foreign) out.set(k, Infinity); return out; }
-  async round(): Promise<void> { if (this.now - this.learntMs >= LEARN_MS && (await this.learn())) this.learntMs = this.now; await this.see(() => 2);
+  async round(): Promise<void> { if (this.now - this.learntMs >= LEARN_MS && (await this.learn())) this.learntMs = this.now; await this.see((_, pool) => (pool && this.seen.has(`stop/${pool.m.key}`) ? 2 : 1)); // (who was asked to close matters only then)
     for (const k of this.keys) await this.o.nodes.ask("getBalance", (c) => c.getBalance(k, "confirmed"), { ms: 4_000 }).then((x) => this.sol.set(k.toBase58(), { x, ms: this.now }), () => undefined); }
 
   private readonly drains = new Drains(); private readonly beganMs = this.o.nodes.clock.now();
@@ -39,7 +39,7 @@ export class Outsider extends Reader {
   verdict(): Verdict {
     const bad: string[] = [], warn: string[] = [], now = new Set<string>();
     // (time goes on for a market only while it is read: what nobody sees any more is for `Bench` to say)
-    for (const [k, { pool, slot }] of this.pools) if (this.now - (this.read.get(k)?.ms ?? -Infinity) <= BLIND_MS) { if (this.hidden(k) && this.stands(`odd/${k}`, "", now, slot) >= TOLD.odd) warn.push(`the seats that the nodes show do not add up on ${k}`); this.judge(pool, slot, now, bad, warn); }
+    for (const [k, { pool, slot }] of this.pools) if (this.now - (this.read.get(k)?.ms ?? -Infinity) <= BLIND_MS) { const odd = this.missing(k); if (odd !== "0/0" && this.stands(`odd/${k}`, odd, now, slot) >= TOLD.odd) warn.push(`the seats that the nodes show do not add up on ${k}`); this.judge(pool, slot, now, bad, warn); }
     this.drains.look(new Map([...this.pools].map(([k, x]) => [k, x.pool])), new Map([...this.pools].map(([k, x]) => [k, x.pool.m])), this.rows.values(), new Set([...this.pools.values()].flatMap(({ pool }) => (pool.lp ? [pool.lp.key] : []))), this.now); warn.push(...this.drains.falling.values(), ...this.drains.unlocked.values());
     for (const k of this.keys.map((y) => y.toBase58())) if (this.now - (this.sol.get(k)?.ms ?? this.beganMs) > SOL_MS) warn.push(`the balance of ${k} could not be read for ten minutes`);
     for (const [k, { x }] of this.sol) if (x < this.crit) bad.push(`the key ${k} has only ${(x / 1e9).toFixed(3)} SOL`); else if (x < this.warn) warn.push(`the key ${k} has ${(x / 1e9).toFixed(3)} SOL left`);
@@ -52,7 +52,7 @@ export class Outsider extends Reader {
     const past = active && wins.length > 0 && !!lossBook(cfg, x)?.closeWinners && (x.position < 0n ? -x.position : x.position) * m.markPrice * 200n > money * 1_000_000n;
     const gap = active && feed && m.markPrice > 0n ? Number(((feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 10_000n) / m.markPrice) : 0;
     // (at the stop of the pool the program keeps the mark where it is until the winners are out: then "stop" and "long" below say whether that goes on)
-    if (gap >= 100 && !(past && markWaits(cfg, x) === (feed!.target > m.markPrice ? "up" : "down"))) late("mark", m.key, String(m.lastOracleSlot), TOLD.mark, (n) => `the mark of ${name} stands ${(gap / 100).toFixed(1)} % from its price for ${n} slots`);
+    if (gap >= 100 && !feed!.still && !(past && markWaits(cfg, x) === (feed!.target > m.markPrice ? "up" : "down"))) late("mark", m.key, String(m.lastOracleSlot), TOLD.mark, (n) => `the mark of ${name} stands ${(gap / 100).toFixed(1)} % from its price for ${n} slots`);
     if (active && !feed) { const n = this.stands(`price/${m.key}`, "", now, at); if (n >= TOLD.price) warn.push(`${name} has positions and no price that its relay takes, for ${n} slots`); }
     for (const { p } of seats) { const l = leg(p)!, side = sideOfMarket(m, l.side), money = p.capital + p.totalLockedMm + l.posPnl + unsettledPnl(m, l), mm = math.marginFor({ mark: m.markPrice, minMargin: m.minMm }, side, l.rawBasis, math.worth(side, l.rawBasis), m.mmBps); if (money >= mm || (money >= 0n && !active)) continue; const n = this.stands(`seat/${p.key}`, "", now, at); // (one time for both: who was under his margin before he was broke does not begin anew)
       if (money < 0n && n >= TOLD.broke) bad.push(`${p.key} on ${name} is broke and owes ${usd(-money)}, under his margin for ${n} slots`); else if (money >= 0n && n >= TOLD.under) bad.push(`${p.key} on ${name} is under his maintenance margin for ${n} slots`); }
@@ -67,7 +67,7 @@ export class Bench {
     const t = this.now(), all = this.l().map((x) => ({ v: x.verdict(), at: x.sight() })), off = (ms: number) => t - ms > BLIND_MS, newest = new Map([...this.seen].map(([k, ms]) => [k, ms === Infinity ? ms : -Infinity])); for (const { at } of all) for (const [k, ms] of at) newest.set(k, Math.max(newest.get(k) ?? -Infinity, ms));
     // (what nobody has read yet counts from when we heard of it; nothing is ever forgotten here: a worker that begins anew knows of nothing)
     for (const [k, ms] of newest) this.seen.set(k, Math.max(ms, this.seen.get(k) ?? (ms === -Infinity ? t : ms))); const dark = [...newest].filter(([, ms]) => off(ms)).map(([k]) => k), since = Math.min(...dark.map((k) => this.seen.get(k)!)), some = (l: string[]) => `${l.slice(0, 3).join(", ")}${l.length > 3 ? ` and ${l.length - 3} more` : ""}`;
-    const { v, i } = all.map(({ v }, i) => ({ v, i })).reduce((a, b) => (b.v.code > a.v.code ? b : a)), blind = all.flatMap(({ at }, j) => { const l = [...at].filter(([, ms]) => off(ms)), ms = Math.max(...at.values()); return l.length && all.length > 1 ? [`node ${j + 1} ${ms === -Infinity ? "has not shown everything yet" : `does not show ${some(l.map(([k]) => k))}`}`] : []; });
-    return { code: Math.max(v.code, dark.length ? (off(since) ? 2 : 1) : blind.length ? 1 : 0) as Verdict["code"], reasons: [...(dark.length ? [`nobody has seen everything for ${Math.round((t - since) / 1_000)} s: ${some(dark)}`] : []), ...v.reasons.map((x) => (all.length > 1 ? `${x} (node ${i + 1})` : x)), ...blind] };
+    const top = Math.max(...all.map(({ v }) => v.code)), said = all.flatMap(({ v }, i) => (v.code === top ? v.reasons.map((x) => (all.length > 1 ? `${x} (node ${i + 1})` : x)) : [])), blind = all.flatMap(({ at }, j) => { const l = [...at].filter(([, ms]) => off(ms)), ms = Math.max(...at.values()); return l.length && all.length > 1 ? [`node ${j + 1} ${ms === -Infinity ? "has not shown everything yet" : `does not show ${some(l.map(([k]) => k))}`}`] : []; });
+    return { code: Math.max(top, dark.length ? (off(since) ? 2 : 1) : blind.length ? 1 : 0) as Verdict["code"], reasons: [...(dark.length ? [`nobody has seen everything for ${Math.round((t - since) / 1_000)} s: ${some(dark)}`] : []), ...said, ...blind] };
   }
 }

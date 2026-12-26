@@ -22,7 +22,7 @@ import { UNDER_MOST, due, pastStop, standing, type Job } from "./work.js";
 /** what was sent is sent again when a look so many slots later still shows it */ const SEEN_SLOTS = 5;
 /** a blockhash serves for this long, and for OLD_MS when no new one is to be had (it lives for 150 slots, 30 s at the fastest) */ const HASH_MS = 10_000, OLD_MS = 20_000;
 /** the fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that the thing is due (not when it may be that the program leaves him alone: that would be paid for ever) */ const FEE = 5_000, STEP_SLOTS = 12;
-/** what all fees above the lowest may cost together, in lamports: so much at once, and so much more a day. A node that makes work up (op 22 leaves out who is well, and says nothing) costs no more than this and the lowest fees */ const PURSE = 1e8, PURSE_DAY = 1e9;
+/** what all fees above the lowest may cost together, in lamports: so much at once, and as much again in a day. A node that makes work up (op 22 leaves out who is well, and says nothing) costs no more than this and the lowest fees. It is the purse of the node: a worker that begins anew finds what the one before it left */ const PURSE = 1e9, purses = new WeakMap<object, { left: number; ms: number }>();
 interface Due { since: number; /** when it was sent first: what waits for its place is not late, only what does not work is */ first: number | null; sent: number; tries: number }
 
 /** one transaction: its parts */ type Load = Job[][];
@@ -32,6 +32,7 @@ export class Saver extends Reader {
   constructor(readonly o: { nodes: Nodes; pins: Pins; payer: Keypair; live: boolean; /** requests a minute that we may make */ perMin: number; feeMost?: number; dice?: () => number; log: (l: string) => void }) { super(o); }
 
   /** more is due than there were places for: then a second look at who waits is worth less than a place */ private short = false;
+  protected override get apart(): number { return 30_000 / this.o.perMin; }
   /** a fifth of the requests */ protected override get most(): number { return this.short ? 1 : Math.max(1, Math.min(4, Math.floor((this.o.perMin * MOST_MS) / 60_000 / 5))); }
 
   async run(stop: AbortSignal): Promise<void> { while (!stop.aborted) await this.o.nodes.clock.sleep(await this.round().catch((e) => { this.say("round", `ROUND failed: ${errText(e).slice(0, 200)}`); return LEAST_MS; })); }
@@ -76,9 +77,9 @@ export class Saver extends Reader {
     this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length < 2 || r.index < 0 || r.index >= load.length) return; // (each part of such a one is one instruction)
     await this.fire(this.still(load.filter((_, i) => i !== r.index)));
   }
-  private purse = PURSE; private purseMs = -Infinity;
   /** the fee that it can have */
-  private offer(want: number, units: number): number { const fee = Math.min(this.o.feeMost ?? 1_000_000, want), more = ((fee - FEE) * units) / 1e6; this.purse = Math.min(PURSE, this.purse + ((this.now - this.purseMs) * PURSE_DAY) / 86_400_000); this.purseMs = this.now; if (more > this.purse) return Math.min(fee, FEE); this.purse -= Math.max(0, more); return fee; }
+  private offer(want: number, units: number): number { const fee = Math.min(this.o.feeMost ?? 1_000_000, want), more = ((fee - FEE) * units) / 1e6; const x = this.purse; x.left = Math.min(PURSE, x.left + ((this.now - x.ms) * PURSE) / 86_400_000); x.ms = this.now; if (more > x.left) return Math.min(fee, FEE); x.left -= Math.max(0, more); return fee; }
+  private get purse() { const k = this.o.nodes.list[0]; let x = purses.get(k); if (!x) purses.set(k, (x = { left: PURSE, ms: this.now })); return x; }
   private async hand(ixs: readonly TransactionInstruction[], fee: number, units: number, skip: number): Promise<Fired> {
     try {
       const { nodes, payer, live } = this.o, tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: await this.blockhash() }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: units - (this.count = (this.count + 1) % 5_000) }), ...ixs, ComputeBudgetProgram.setComputeUnitPrice({ microLamports: fee })); tx.sign(payer); const raw = tx.serialize(), sig = bs58.encode(tx.signature!); if (!live) return { ok: true, sig: "DRY" };

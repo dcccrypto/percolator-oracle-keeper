@@ -25,8 +25,8 @@ const P = 1_000_000n, most0 = (x: bigint): bigint => (x > 0n ? x : 0n), abs = (x
 /** seats in one op 22 */ export const UNDER_MOST = 7;
 /** a pool that holds less than this part of its money (bps) keeps nobody waiting, nor is it worth an op 23 */ const CRUMB_BPS = 50n;
 
-/** a price that the relay takes: what the mark follows, what a seat is closed at, and how old it is, in slots (Pyth: seconds) */
-export interface Feed { target: bigint; price: bigint; age: bigint }
+/** a price that the relay takes: what the mark follows, what a seat is closed at, and how old it is, in slots (Pyth: seconds). `still`: the relay would not let the mark go anywhere now, because the pushers have not agreed since it last did */
+export interface Feed { target: bigint; price: bigint; age: bigint; still?: boolean }
 export interface Seat { p: Pfl; /** 1: the owner asks to close, 2: the pool does (op 21) */ state: number; since: bigint }
 /** one market with positions, as one answer showed it */
 export interface Pool { keys: PoolKeys; name: string; relay: PublicKey; source: PublicKey; authority: PublicKey; feedRelay: PublicKey; m: Mkt; /** null: the relay would refuse it */ feed: Feed | null; /** the pool's account */ cfg: Buffer; lp: Pfl | null; seats: readonly Seat[] }
@@ -63,7 +63,7 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
   if (m.status === STATUS.ACTIVE && feed) {
     const gap = m.markPrice === 0n ? 10_000n : (abs(feed.target - m.markPrice) * 10_000n) / m.markPrice, hold = holdSlots(m.maxStaleness), most = (m.maxStaleness * 3n) / 4n;
     /** the pool is at its stop, and the mark waits for it: asking for more changes nothing */ const wait = b && gap >= GAP_BPS && markWaits(x.cfg, b) === (feed.target > m.markPrice ? "up" : "down");
-    if (wait) { /* its winners go first */ } else if (gap >= GAP_BPS || age >= (hold < most ? hold : most) || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, gap < GAP_BPS || gap > FAR_BPS ? total : (total * gap) / FAR_BPS, () => [crank(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator, ...(lp ? { pool: { cfg: keys.cfg, lpPortfolio: keyOf(lp.key) } } : {}) })]);
+    const far = gap >= GAP_BPS && !feed.still; if (wait) { /* its winners go first */ } else if (far || age >= (hold < most ? hold : most) || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, !far || gap > FAR_BPS ? total : (total * gap) / FAR_BPS, () => [crank(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator, ...(lp ? { pool: { cfg: keys.cfg, lpPortfolio: keyOf(lp.key) } } : {}) })]);
   }
   const refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: [market] }), all = lp ? [...seats, { p: lp, state: 0, since: 0n }] : seats, seatOf = (s: Seat) => ({ seat: s.p.owner, portfolio: keyOf(s.p.key) }), account = { relayCfg: x.relay, source: x.source };
   const priced = !!feed && m.status === STATUS.ACTIVE && (!isUserMarket(m) || feed.age <= PUSH_LIFE), held = lp ? sizeOf(lp, m) : 0n, one = new Map([[m.key, m]]);

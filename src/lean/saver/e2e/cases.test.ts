@@ -3,6 +3,7 @@
  *   N   a pool past its stop has one of its winners marked or closed within so many slots, always
  */
 import assert from "node:assert/strict";
+import bs58 from "bs58";
 import { ComputeBudgetProgram, Transaction } from "@solana/web3.js";
 import { missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
@@ -109,6 +110,18 @@ test("LIAR one of three nodes shows 30 seats that are well as if they had no mon
   await s.run(60); let t = s.t; await x.go(); const got = passed; await s.run(2_000); t = s.t; fees = 0; const from = passed; await s.run(2_000); const day = ((fees / 1e9) * 86_400_000) / (s.t - t); c.diagnostic(`${got} transactions landed while it mattered; later ${passed - from} in ${((s.t - t) / 1_000).toFixed(0)} s, ${day.toFixed(2)} SOL a day, ${JSON.stringify(k.is.map((y) => y.sends))}`); well(x, c); assert.ok(day < 4, `${day} SOL`);
 });
 
+/** what is paid for the transactions that a node lets land */
+const paidBy = (raw: Buffer): number => { const l = Transaction.from(raw).instructions.filter((y) => y.programId.equals(ComputeBudgetProgram.programId)).map((y) => y.data), price = l.find((d) => d[0] === 3)?.readBigUInt64LE(1) ?? 0n; return 5_000 + (Number(price) * (l.find((d) => d[0] === 2)?.readUInt32LE(1) ?? 0)) / 1e6; };
+test("AW7_LIAR a node that makes work up stands still for a minute again and again, so that its worker is begun anew: that gives it no new money for fees", T, async (c) => {
+  const s = new Sim(5); s.slotMs = [240, 240]; const p = await s.market("T0", 200_000), ids = new Set(Array.from({ length: 30 }, () => s.sit(p, 100, true, 9_000).pfl.toBase58())), had = new Set<string>(); let fees = 0, slot = 0;
+  const lie = alters(() => s, (keys, r) => { if (s.t % 93_000 < 30_000 || !slot) slot = r.context.slot; const d = Buffer.from(r.value[0].data); d.writeBigUInt64LE(BigInt(slot), 0); return { context: { slot }, value: r.value.map((y: any, i: number) => (!i ? { ...y, data: d } : y && ids.has(keys[i]) ? { ...y, data: poorer(y.data) } : y)) }; });
+  const k = s.saver([s.node({ also: (m, a) => { if (m !== "sendTransaction") return lie.also!(m, a); return (s.w.conn as any).sendRawTransaction(...a).then((sig: string) => { if (!had.has(sig)) { had.add(sig); fees += paidBy(a[0]); } return sig; }); } })], { perMin: 120 }); await s.run(20); (k.is[0] as any).purse.left = 0; const t = s.t; await s.run(1_600);
+  const day = ((fees / 1e9) * 86_400_000) / (s.t - t), anew = s.lines.filter((l) => /begun anew/.test(l)).length; c.diagnostic(`${anew} new workers, ${day.toFixed(1)} SOL a day once the purse is empty`); assert.ok(anew >= 3, `${anew}`); assert.ok(day < 4, `${day}`);
+});
+test("AW7_CROWDED the chain takes nothing under 800,000 and loses two of three: five markets fall, and when that is over a sixth one is served as if nothing had been", T, async (c) => {
+  const s = new Sim(88); s.slotMs = [240, 240]; const first: Pool[] = []; for (let i = 0; i < 5; i++) { const q = await s.market(`W${i}`, 50_000); for (let j = 0; j < 20; j++) s.sit(q, 400, true, 2_300); first.push(q); } const p = await s.market("LAST", 50_000), see = new Watch(s, p, Array.from({ length: 10 }, () => s.sit(p, 900, true, 2_300))), dice = s.dice;
+  const k = s.saver(nodes(s, [{ also: (m, a) => (m === "sendTransaction" && (paidBy(a[0]) < 5_000 + 800_000 * 0.39 || dice() < 0.65) ? "lost" : undefined) }]), { perMin: 240 }); await s.run(60); for (const q of first) s.price(q, 0.35); await s.run(350); s.price(p, 0.35); s.each.push((slot) => { if (slot % 5 === 0) s.w.send([crankOf(s.w, p.l)]); }); await s.run(450); assert.ok(see.under > 0); safe({ see, k }, c, 100);
+});
 test("HALT the chain stands still for a minute while a pool is past its stop", T, async (c) => { const x = await stage(); x.s.saver([x.s.node()]); await x.s.run(60); x.s.price(x.p, 3); await x.s.run(400, () => x.see.over.length > 0); x.s.slotMs = [60_000, 60_000]; await x.s.run(1); x.s.slotMs = [240, 240]; await x.go(); well(x, c); });
 
 // ---- the outsider
@@ -147,6 +160,19 @@ test("AW7_F3 no node of ours may read one seat of a market: saver and helper are
   const x = await fall([no], { slots: 600, more: async (s) => { const q = await s.market("T1", 50_000); other = q.l.market.toBase58(); bad = s.sit(q, 500, true, 9_000).pfl.toBase58(); o = outsider(s, [no]); s.each.push(() => void o.verdict()); h = s.saver([s.node(no)], { as: Helper, perMin: 120 }); first = h.is[0]; } }); const v = o.verdict(); c.diagnostic(`${JSON.stringify(v)} saver ${x.k.facts().sinceLookMs}`);
   assert.ok((x.k.facts().sinceLookMs as number) < 10_000); assert.equal(h.is[0], first, "the helper was begun anew"); assert.equal(v.code, 2); assert.equal(v.reasons.length, 1); assert.match(v.reasons[0], /nobody has seen everything for \d+ s: /); assert.ok(v.reasons[0].includes(other)); assert.ok(!v.reasons[0].includes(x.see.p.l.market.toBase58()));
   x.s.kill(x.k); for (let i = 0; i < 3; i++) prime(x.s, x.see.p, 0.3); await x.s.run(150); assert.ok(o.verdict().reasons.length > 1 || x.see.over.length === 0, "the other market is still judged");
+});
+test("AW7_DECOY nobody saves, and the outsider's node leaves every seat of that market out of its lists, while another market is whole", T, async (c) => {
+  let s!: Sim, k = ""; const hide: Habit = { also: (m, a) => (m === "getProgramAccounts" && k ? (s.w.conn as any).getProgramAccounts(...a).then((r: any) => ({ ...r, value: r.value.filter((y: any) => !a[0].equals(s.pins.percolator) || !Buffer.from(y.account.data).includes(bs58.decode(k))) })) : undefined) };
+  const x = new Sim(12); s = x; x.slotMs = [240, 240]; const q = await x.market("DECOY", 50_000); x.sit(q, 900, true, 9_000); const p = await x.market("T0", 50_000); k = p.l.market.toBase58(); for (let i = 0; i < 7; i++) x.sit(p, 900, true, 2_300); const o = outsider(x, [hide]); x.each.push((slot) => { if (slot % 5 === 0) x.w.send([crankOf(x.w, p.l)]); }); await x.run(60); x.price(p, 0.35); const at = x.w.slot; await x.run(400, () => o.verdict().code === 2); c.diagnostic(`after ${x.w.slot - at} slots: ${o.verdict().reasons[0]}`); assert.equal(o.verdict().code, 2); assert.ok(o.verdict().reasons[0].includes(k)); assert.ok(x.w.slot - at <= 260);
+});
+test("AW7_BUSY 60 seats, two of them trade in every slot, for eight minutes: the outsider has nothing to say", T, async (c) => {
+  const s = new Sim(6); s.slotMs = [240, 240]; const p = await s.market("T0", 200_000), l = Array.from({ length: 60 }, (_, i) => s.sit(p, 200, i % 2 === 0, 9_000)), o = outsider(s); s.saver([s.node()]); await s.run(30); let worst = 0, text = ""; s.each.push((slot) => { for (const y of [l[slot % 60], l[(slot * 7 + 3) % 60]]) s.w.fill(y, slot % 2 === 0, U); if (slot % 5 === 0) { const v = o.verdict(); if (v.code > worst) { worst = v.code; text = v.reasons[0]; } } }); await s.run(2_000); c.diagnostic(`${worst} ${text}`); assert.equal(worst, 0, text);
+});
+test("AW7_FLOOD one of three nodes says a slot 500 ahead, makes work up and gives no lists; the others take 4 requests a second: they serve the pool as ever, and are asked for no list but their own", T, async (c) => {
+  const x = await stage({ wins: 5 }), { s } = x, crowd = await s.market("T1", 200_000), ids = new Set(Array.from({ length: 30 }, () => s.sit(crowd, 100, true, 9_000).pfl.toBase58())); let lists = 0;
+  const lie = alters(() => s, (keys, r) => { const d = Buffer.from(r.value[0].data); d.writeBigUInt64LE(d.readBigUInt64LE(0) + 500n, 0); return { context: { slot: r.context.slot + 500 }, value: r.value.map((y: any, i: number) => (!i ? { ...y, data: d } : y && ids.has(keys[i]) ? { ...y, data: poorer(y.data) } : y)) }; });
+  const good: Habit = { perSec: 4, also: (m) => { if (m === "getProgramAccounts") lists++; return undefined; } }, run = async (first: Habit) => { lists = 0; const k = s.saver(nodes(s, [first, good, good]), { perMin: 120 }); await s.run(60); const n = lists; return { k, n }; };
+  let failing = false; const { k } = await run({ also: (m, a) => { if (m === "getProgramAccounts" && failing) throw new Error("503"); return m === "sendTransaction" ? "lost" : lie.also!(m, a); } }); failing = true; const from = lists, t = s.w.slot; await x.go(); const rate = (lists - from) / 2 / ((s.w.slot - t) / 60); c.diagnostic(`${lists - from} lists in ${s.w.slot - t} slots, ${rate.toFixed(1)} for each node in 60 slots, ${JSON.stringify(k.is.map((y) => y.sends))}`); well(x, c); assert.ok(rate <= 12, `${rate}`);
 });
 test("AW6_F6 20 markets that somebody launched under a launcher of his own are not ours: no saver works for them and no outsider speaks of them", T, async (c) => {
   const x = await stage(), { s } = x, k = s.saver([s.node()]), o = outsider(s), him = x.wins[0]; void him; await s.run(60); const z = k.is[0] as any, had = [...z.places.keys()]; for (const m of had) { z.places.delete(m); z.pools.delete(m); } const cfgs = z.o.pins.launcherCfgs; z.o.pins.launcherCfgs = []; await s.run(30); assert.deepEqual([...z.foreign], had); assert.equal(z.pools.size, 0); assert.equal(k.facts().markets, 0); z.o.pins.launcherCfgs = cfgs; assert.equal(o.verdict().code, 0); void c;

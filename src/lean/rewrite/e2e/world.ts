@@ -27,7 +27,7 @@ import { readMarket, readPortfolio, mkt } from "../core.js";
 const REAL = process.env.LEAN_REAL_PROGRAMS === "1", here = path.join(import.meta.dirname, "programs"), CORE = process.env.LEAN_ELF_CORE || (REAL ? here : ""), OURS = process.env.LEAN_ELF_OURS || (REAL ? here : ""), LITE = process.env.LITESVM_DIR || (REAL ? import.meta.dirname : "");
 const files: Record<string, string> = { percolator: path.join(CORE, "percolator.so"), insurance_module: path.join(CORE, "insurance_module.so"), oracle_adapter: path.join(CORE, "oracle_adapter.so"), feed_relay: path.join(OURS, "feed_relay.so"), launcher: path.join(OURS, "launcher.so"), risk_controller: path.join(OURS, "risk_controller.so") };
 /** the program before pools that trade by signed orders: tests that open positions against a pool directly */
-export const OLD: Record<string, string> = { risk_controller: path.join(here, "risk_controller_v7.so") };
+export const OLD: Record<string, string> = { risk_controller: path.join(here, "risk_controller_v7.so"), /** (the relays from c42 on do not take that controller) */ feed_relay: path.join(here, "feed_relay_v7.so") };
 /** the next Launcher, with a config that gives a fourth part of the fees to the pool */
 export const FOUR: Record<string, string> = { launcher: path.join(here, "launcher_next.so") };
 export const missing: string | false = !CORE || !OURS || !LITE ? "set LEAN_REAL_PROGRAMS=1 to run the end-to-end tests on the real programs" : Object.values(files).find((f) => !fs.existsSync(f)) ? `no ${Object.values(files).find((f) => !fs.existsSync(f))}` : false;
@@ -100,7 +100,7 @@ export class World {
   private clock(slot: bigint): void { const c = this.svm.getClock(); this.svm.setClock(new this.lite.Clock(slot, c.epochStartTimestamp, c.epoch, c.leaderScheduleEpoch, this.unix)); }
   /** time passes, slot by slot; what was sent lands; the price pusher posts every 20 s and whenever a price moved */
   pass(ms: number): void {
-    this.frac += ms; while (this.frac >= this.slotMs) { this.frac -= this.slotMs; this.ms += this.slotMs; this.clock(BigInt(this.slot) + 1n); for (const f of this.feeds) if (f.live && this.slot % 50 === 0) this.post(f, f.price); this.land(); for (const x of this.later.splice(0)) if (x.ms <= this.ms) x.f(); else this.later.push(x); }
+    this.frac += ms; while (this.frac >= this.slotMs) { this.frac -= this.slotMs; this.ms += this.slotMs; this.clock(BigInt(this.slot) + 1n); for (const f of this.feeds) if (f.live && this.slot % 15 === 0) this.post(f, f.price); /* (our robots agree every 15 slots; the relay of c43 pays for at most 25 slots of each agreement) */ this.land(); for (const x of this.later.splice(0)) if (x.ms <= this.ms) x.f(); else this.later.push(x); }
   }
   private land(): void { const q = this.queue; this.queue = []; for (const x of q) if (this.slot < x.at) this.queue.push(x); else if (this.slot <= x.until) this.statuses.set(x.sig, this.exec(x.tx, x.raw.length, x.sig)); }
 
