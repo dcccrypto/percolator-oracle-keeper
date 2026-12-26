@@ -18,9 +18,10 @@ import { isOpen, keyOf, mkt, type Mkt, type Pfl } from "../rewrite/core.js";
 import { check, deadLegs, shortOf } from "../rewrite/plan.js";
 import { STATUS, claimResolved, clearDeadLeg, deriveDexVault, marketsOf, refreshPortfolio, resolveMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
 import { crank as crankMark, holdSlots } from "../rewrite/vendor/companions/feedrelay.js";
-import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda, distribute, parseLauncherCfg, parseMarketRecord } from "../rewrite/vendor/companions/launcher.js";
+import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda, distribute, parseLauncherCfg } from "../rewrite/vendor/companions/launcher.js";
 import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose } from "../rewrite/vendor/companions/orders.js";
 import { REC_SIZE, crank, isUserMarket, parseRiskCfg, parseTakerRec, syncRec } from "../rewrite/vendor/companions/risk.js";
+import type { Rec } from "./reader.js";
 import { Saver } from "./saver.js";
 import { sizeOf, type Job, type Kind, type Pool } from "./work.js";
 
@@ -28,7 +29,6 @@ import { sizeOf, type Job, type Kind, type Pool } from "./work.js";
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
 const DOLLAR = 1_000_000n, /** a creator without a token account gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
 /** for so long after its launch a market without a price is looked at every NEW_MS: its creator needs a second transaction */ const YOUNG_SLOTS = 300n;
-type Rec = ReturnType<typeof parseMarketRecord> & { key: PublicKey };
 
 export class Helper extends Saver {
   /** the launcher's records, as last read */ private records = new Map<string, Rec>(); private counts = ""; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey; size: bigint }[] = []; private pays: Job[] = [];
@@ -46,12 +46,11 @@ export class Helper extends Saver {
 
   // ---- what only this one reads
   private async launched(): Promise<void> {
-    const { rows } = await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }]), ours = new Set(this.o.pins.launcherCfgs.map((k) => k.toBase58()));
-    for (const r of rows) try { const x = { ...parseMarketRecord(r.data), key: new PublicKey(r.key) }; if (ours.has(x.cfg.toBase58()) && x.oracleClass === ORACLE_CLASS.feedRelay) this.records.set(x.market.toBase58(), x); } catch { /* not a record */ } // (a record never goes away: a list without it is short)
+    for (const x of (await this.ours((await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }])).rows))) if (x.oracleClass === ORACLE_CLASS.feedRelay) this.records.set(x.market.toBase58(), x); // (a record never goes away: a list without it is short)
   }
   /** is there a new market, one whose creator is not done yet, or a close that an owner asked for? */
   private async grew(): Promise<boolean> {
-    const a = await this.get(this.o.pins.launcherCfgs), was = this.counts; this.counts = [...a.of.values()].map((x) => (x ? String(parseLauncherCfg(x.data).marketCount) : "")).join(); return (was !== "" && was !== this.counts) || [...this.marks].some(([k, x]) => x.state === 1 && BigInt(this.slot) <= x.since + PUSH_LIFE && this.rows.get(k)?.p.legs.some(isOpen)) || [...this.records].some(([k, r]) => BigInt(this.slot) - r.launchSlot < YOUNG_SLOTS && !this.pools.get(k)?.pool.m.markPrice);
+    const a = await this.get([...this.cfgs.values()]), was = this.counts; this.counts = [...a.of.values()].map((x) => (x ? String(parseLauncherCfg(x.data).marketCount) : "")).join(); return (was !== "" && was !== this.counts) || [...this.marks].some(([k, x]) => x.state === 1 && BigInt(this.slot) <= x.since + PUSH_LIFE && this.rows.get(k)?.p.legs.some(isOpen)) || [...this.records].some(([k, r]) => BigInt(this.slot) - r.launchSlot < YOUNG_SLOTS && !this.pools.get(k)?.pool.m.markPrice);
   }
   /** records of positions that say more than their seat has. One that was opened since the seats were listed looks like that too: the program cuts a record only to what is there */
   private async recs(): Promise<void> {
@@ -61,7 +60,7 @@ export class Helper extends Saver {
   /** `Distribute` pays all fees of a market at once, a part to its pool if the config that it was launched under says so. A token account that can not take them (frozen, of somebody else) holds up this market alone */
   private async fees(): Promise<void> {
     this.pays = []; const { pins, payer } = this.o, due = [...this.pools].filter(([k, { pool: { m } }]) => this.records.has(k) && m.rewardAccrued >= DOLLAR && m.bufferAuth).sort(([, a], [, b]) => (b.pool.m.rewardAccrued > a.pool.m.rewardAccrued ? 1 : -1)).slice(0, 25); if (!due.length) return;
-    const cfgs = new Map([...(await this.get(pins.launcherCfgs)).of].map(([k, a]) => [k, a && parseLauncherCfg(a.data)])), ways = due.flatMap(([k, { pool }]) => { const r = this.records.get(k)!, c = cfgs.get(r.cfg.toBase58()); if (!c) return []; const split = deriveSplitPda(pins.launcher, r.key)[0]; return [{ k, pool, r, c, split, to: [c.protocolOwner, r.creator, split].map((owner) => ({ owner, at: getAssociatedTokenAddressSync(c.quoteMint, owner, true) })) }]; });
+    const cfgs = new Map([...(await this.get([...this.cfgs.values()])).of].map(([k, a]) => [k, a && parseLauncherCfg(a.data)])), ways = due.flatMap(([k, { pool }]) => { const r = this.records.get(k)!, c = cfgs.get(r.cfg.toBase58()); if (!c) return []; const split = deriveSplitPda(pins.launcher, r.key)[0]; return [{ k, pool, r, c, split, to: [c.protocolOwner, r.creator, split].map((owner) => ({ owner, at: getAssociatedTokenAddressSync(c.quoteMint, owner, true) })) }]; });
     const has = (await this.get([...new Map(ways.flatMap((w) => w.to.map((x) => [x.at.toBase58(), x.at]))).values()])).of;
     for (const { k, pool, r, c, split, to } of ways) {
       const m = pool.m, got = to.map((x) => has.get(x.at.toBase58()) ?? null), bad = got.findIndex((a, i) => a && !(a.owner.equals(TOKEN_PROGRAM_ID) && a.data.length >= 165 && a.data.subarray(0, 32).equals(c.quoteMint.toBuffer()) && a.data.subarray(32, 64).equals(to[i].owner.toBuffer()) && a.data[108] === 1));

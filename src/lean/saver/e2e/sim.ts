@@ -86,8 +86,8 @@ export class Sim {
 
   // ---- a stage
   /** a market with a pool and money in its buffer */
-  async market(name: string, money: number, buffer = 5_000): Promise<Pool> {
-    const { w } = this, f = w.pushFeed(name, U), l = w.launchUser(f); for (let i = 0; i < 40 && w.M(l.market).markPrice === 0n; i++) { await this.run(5); w.send([crankOf(w, l)]); } w.buffer(l.market, BigInt(buffer) * U); const p = w.pool(l, BigInt(money) * U); memo(l.market, l.relay, f.key, p.cfg, p.lp.pfl); return p;
+  async market(name: string, money: number, buffer = 5_000, cfg?: PublicKey): Promise<Pool> {
+    const { w } = this, f = w.pushFeed(name, U), l = w.launchUser(f, cfg); for (let i = 0; i < 40 && w.M(l.market).markPrice === 0n; i++) { await this.run(5); w.send([crankOf(w, l)]); } w.buffer(l.market, BigInt(buffer) * U); const p = w.pool(l, BigInt(money) * U); memo(l.market, l.relay, f.key, p.cfg, p.lp.pfl); return p;
   }
   /** a seat with a position worth `usd`, or as much of it as the pool takes */
   sit(p: Pool, usd: number, buys: boolean, marginBps: number): Seat { const { w } = this, mark = Number(w.M(p.l.market).markPrice) / 1e6, s = w.sit(p, BigInt(Math.round(usd * marginBps * 100))); memo(s.pfl, s.seat); for (let part = 1; part > 0.02; part *= 0.6) { const r = w.fill(s, buys, BigInt(Math.round(((usd * part) / mark) * 1e6))); if (r.ok) return s; if (r.code !== 1024 && r.code !== 1025) throw new Error(`fill refused with ${r.code}`); } return s; }
