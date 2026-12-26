@@ -139,6 +139,10 @@ for (const seed of [1, 2, 3]) test(`A: a third that takes ten accounts a call an
   P[2]!.maxAccounts = set[2]!.maxAccounts = 10; set[2]!.callsPerSecond = 1.2; P[1]!.fault.refuse = "429"; (sim.cfg as { rooms?: boolean }).rooms = false;
   try { sim.start(); sim.every(0.2, () => { for (const id of ids) { seen++; if (!p.mean(id)) none++; } }, 40); await sim.run(140); assert.ok(seen >= 6_900); assert.equal(none, 0, `${none} of ${seen}`); assert.ok(P[2]!.calls <= 1.2 * 140 + 3, `${P[2]!.calls}`); } finally { sim.close(); }
 });
+test("A: a provider without a limit of ours that refuses, and says nothing of when to come back, is left alone for 0.7 s each time", async () => {
+  const sim = await Sim.make({ markets: TEN, seed: 4 }), P = sim.world.providers; P[0]!.fault.refuse = "429"; (sim.cfg as { rooms?: boolean }).rooms = false; let n = 0;
+  try { sim.start(); sim.every(0.1, () => sim.order(TEN[n++ % 10]!.id, "long"), 1); await sim.run(61); const asked = P[0]!.calls; assert.ok(asked > 20 && asked <= 2 * (61 / 0.7), `${asked} calls in a minute`); } finally { sim.close(); }
+});
 test("A: a pool with fine steps is known by what two providers say of it; one alone says nothing, so it takes nobody's place", async () => {
   const of = (spacing: number) => ({ id: `S${spacing}`, pools: [{ kind: "cl" as const, depth: 400_000, spacing }], dexVol: 0 }), sim = await Sim.make({ markets: [of(1), of(4), of(8), of(64)], seed: 3 }), P = sim.world.providers, own = sim as unknown as { make: (...a: unknown[]) => Prices }, make = own.make; let p!: Prices; own.make = (...a) => (p = make(...a));
   const fine = () => [1, 4, 8, 64].map((n) => p.fine(sim.m(`S${n}`).pools[0]!.leg.pool)); P[1]!.fault.hang = P[2]!.fault.hang = true;
