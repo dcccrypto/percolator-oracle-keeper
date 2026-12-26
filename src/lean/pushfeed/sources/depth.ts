@@ -1,0 +1,85 @@
+/**
+ * What really lies at the price of a concentrated pool (Orca Whirlpool, Raydium CLMM, Meteora DAMM v2). One rule for the price robots, the orders feed and the create page of the app
+ * (app/lib/feeds: the same function): what one takes, the others must not refuse.
+ *
+ * A pool states the liquidity of the one price step it stands in. $20 in a step of 0.08 % states as much as $20,000 over all prices, and its vaults also hold what lies far away. So the steps are read
+ * (`tick arrays`, accounts of their own), and the pool counts as the largest ordinary pool (x * y = k) that is nowhere harder to push, up or down, as far as BAND: liquidity = the least mean over
+ * every distance up to there. And never for more than what the vaults hold, on either side: a pool without the token is swept for what little of it there is.
+ */
+import { PublicKey } from "@solana/web3.js";
+
+/** a quarter up, and as many steps down */
+export const BAND = 1.25;
+const STEP = 1.0001, BAND_STEPS = Math.ceil(Math.log(BAND) / Math.log(STEP));
+const WP_FIXED = Buffer.from([69, 97, 189, 190, 110, 7, 66, 187]), WP_DYNAMIC = Buffer.from([17, 216, 246, 142, 225, 199, 218, 56]), RAY_ARRAY = Buffer.from([192, 155, 85, 205, 49, 249, 129, 42]);
+const WP_TICKS = 88, RAY_TICKS = 60;
+
+/** where the liquidity of a pool changes: the step and by how much, going up */
+export type Tick = readonly [at: number, net: number];
+/** what of a pool's account says where its liquidity lies. `every` = its steps lie this far apart, in accounts of their own; `from`, `to` (roots of the raw price): all of it lies between these two */
+export interface Shape { liquidity: number; /** root of the raw price */ root: number; now?: number; every?: number; from?: number; to?: number }
+
+const u128 = (b: Buffer, o: number) => b.readBigUInt64LE(o) | (b.readBigUInt64LE(o + 8) << 64n), i128 = (b: Buffer, o: number) => BigInt.asIntN(128, u128(b, o)), q64 = (b: Buffer, o: number) => Number(u128(b, o)) / 2 ** 64;
+/** undefined = its vaults are all at its price (or it is of a kind that is not read, see pool.ts) */
+export function shapeOf(dex: string, d: Buffer): Shape | undefined {
+  if (dex === "orca-whirlpool") return { liquidity: Number(u128(d, 49)), root: q64(d, 65), now: d.readInt32LE(81), every: d.readUInt16LE(41) };
+  if (dex === "raydium-clmm") return { liquidity: Number(u128(d, 237)), root: q64(d, 253), now: d.readInt32LE(269), every: d.readUInt16LE(235) };
+  if (dex === "meteora-damm-v2") return { liquidity: Number(u128(d, 360) >> 64n), root: q64(d, 456), from: q64(d, 424), to: q64(d, 440) || Infinity };
+  return undefined;
+}
+/** the numbers of the first and the last account that hold steps within BAND of the price, counted in accounts from step 0 */
+function rangeOf(dex: string, s: Shape): [number, number] | undefined {
+  const at = Math.round((2 * Math.log(s.root)) / Math.log(STEP)), span = (s.every ?? 0) * (dex === "orca-whirlpool" ? WP_TICKS : RAY_TICKS);
+  return span && Number.isFinite(at) ? [Math.floor((at - BAND_STEPS) / span), Math.floor((at + BAND_STEPS) / span)] : undefined;
+}
+/** the accounts that hold the steps within BAND of the price */
+export function tickAccounts(dex: string, pool: string, s: Shape): string[] {
+  const r = rangeOf(dex, s); return r ? accountsOf(dex, pool, s.every!, r) : [];
+}
+function accountsOf(dex: string, pool: string, every: number, r: [number, number]): string[] {
+  const wp = dex === "orca-whirlpool", span = every * (wp ? WP_TICKS : RAY_TICKS), out: string[] = [], key = new PublicKey(pool).toBuffer(), program = new PublicKey(wp ? "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc" : "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK");
+  for (let i = r[0]; i <= r[1]; i++) { const n = Buffer.alloc(4); n.writeInt32BE(i * span); out.push(PublicKey.findProgramAddressSync([Buffer.from("tick_array"), key, wp ? Buffer.from(String(i * span)) : n], program)[0].toBase58()); }
+  return out;
+}
+/** the steps in one such account; an account that is not there holds none */
+export function ticksOf(d: Buffer, every: number): Tick[] {
+  const kind = d.subarray(0, 8), out: Tick[] = [];
+  if (kind.equals(WP_FIXED) && d.length === 9_988) { const from = d.readInt32LE(8); for (let i = 0; i < WP_TICKS; i++) { const o = 12 + 113 * i; if (d[o]) out.push([from + i * every, Number(i128(d, o + 1))]); } return out; }
+  if (kind.equals(WP_DYNAMIC) && d.length >= 148) { const from = d.readInt32LE(8); let o = 60; for (let i = 0; i < WP_TICKS; i++) { if (d[o] === 0) { o++; continue; } if (d[o] !== 1) throw new Error("a tick array that cannot be read"); out.push([from + i * every, Number(i128(d, o + 1))]); o += 113; } return out; }
+  if (kind.equals(RAY_ARRAY) && d.length === 10_240) { for (let i = 0; i < RAY_TICKS; i++) { const o = 44 + 168 * i; if (u128(d, o + 20) !== 0n) out.push([d.readInt32LE(o), Number(i128(d, o + 4))]); } return out; }
+  throw new Error("a tick array of an unknown kind");
+}
+/** the liquidity of the ordinary pool that this one is as good as (see above) */
+export function evenLiquidity(s: Shape, ticks: readonly Tick[] = []): number {
+  if (!(s.liquidity > 0 && s.root > 0)) return 0;
+  const rootAt = (t: number) => STEP ** (t / 2), here = s.now ?? 0, far = Math.sqrt(BAND); let least = s.liquidity;
+  const walk = (steps: Tick[], end: number, way: 1 | -1, width: (a: number, b: number) => number, stop?: number) => {
+    let l = s.liquidity, at = s.root, sum = 0; const mean = (to: number) => { sum += l * width(at, to); at = to; const w = width(s.root, to); if (w > 0) least = Math.min(least, sum / w); };
+    for (const [t, net] of steps) { const r = rootAt(t); if (way * (end - r) <= 0) break; if (way * (r - at) > 0) mean(r); l = Math.max(0, l + way * net); }
+    if (stop !== undefined && way * (end - stop) > 0) { if (way * (stop - at) > 0) mean(stop); l = 0; }
+    mean(end);
+  };
+  // what is paid for the way down is the quote of the step, what is bought on the way up is the token: each is even in its own measure
+  walk(ticks.filter(([t]) => t <= here).sort((a, b) => b[0] - a[0]), s.root / far, -1, (a, b) => a - b, s.from);
+  walk(ticks.filter(([t]) => t > here).sort((a, b) => a[0] - b[0]), s.root * far, 1, (a, b) => 1 / a - 1 / b, s.to);
+  return least;
+}
+/** of each token as many atoms as count, [A, B]; the vaults' own balances are the most */
+export function sidesOf(s: Shape, ticks: readonly Tick[] = []): [number, number] { const l = evenLiquidity(s, ticks); return s.root > 0 ? [l / s.root, l * s.root] : [0, 0]; }
+
+/** the accounts with the steps around a price, and which they are */
+export interface Steps { keys: string[]; range: [number, number] }
+/** `old`: those that were read before. One more account than needed is kept, or a price that goes to and fro over the border of two would need a second call every time */
+export function stepsAt(dex: string, pool: string, s: Shape, old?: Steps): Steps | undefined {
+  const r = rangeOf(dex, s); if (!r) return undefined; const both: [number, number] | undefined = old && [Math.min(r[0], old.range[0]), Math.max(r[1], old.range[1])], range = both && both[1] - both[0] <= r[1] - r[0] + 1 ? both : r; return { keys: accountsOf(dex, pool, s.every!, range), range };
+}
+/**
+ * What counts of a pool at its price, from ONE PICTURE: its account and its steps out of the same answer of a node. Nothing is kept of older steps and nothing is worked out from them: a position that is gone would be
+ * taken off once by the pool and once more by its old steps, and money that has moved away would count where it was. `got`: the accounts `of.keys`, null = not there. undefined = these steps do not reach as far
+ * as BAND from the price, or one of them was not read: then nothing is known.
+ */
+export function sidesIn(dex: string, s: Shape, of?: Steps, got: (Buffer | null | undefined)[] = []): [number, number] | undefined {
+  if (!s.every) return sidesOf(s);
+  const r = rangeOf(dex, s); if (!r || !of || of.range[0] > r[0] || of.range[1] < r[1] || got.length !== of.keys.length || got.some((d) => d === undefined)) return undefined;
+  return sidesOf(s, got.flatMap((d) => (d ? ticksOf(d, s.every!) : [])));
+}

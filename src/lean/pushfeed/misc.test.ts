@@ -227,3 +227,8 @@ test("start-up retry: rate limits / network blips are retried with backoff; a re
   assert.equal(k, 3);
   assert.ok(isTransient(new Error("failed to get recent blockhash: x")) && !isTransient(new Error("not a PushFeed set account")));
 });
+test("masking: a key that was cut off with the message is masked too", () => {
+  const m = makeMasker(), key = "k3y-made-up-0123456789abcdef"; m.addSecret(key); const said = `401 Unauthorized: bad key ${key} in /?token=${key}`;
+  for (let n = 0; n <= said.length; n++) { const t = m.mask(said.slice(0, n)); for (let i = 0; i + 8 <= key.length; i++) assert.ok(!t.includes(key.slice(i, i + 8)), t); }
+  assert.equal(m.mask("a k3y-mad of nothing"), "a k3y-mad of nothing");
+});
