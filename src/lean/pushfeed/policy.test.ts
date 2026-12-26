@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { Keypair } from "@solana/web3.js";
+import { expandUserPolicy, memoText, USDC_MINT, type FeedEvent } from "./user-policy.ts";
 import { allowlistCheck, jcs, loadPolicy, policyHashOf, policyTagOf, sourceId, validatePolicy } from "./policy.ts";
 
 const DIR = path.join(import.meta.dirname, "..", "..", "..", "config", "pushfeed", "devnet");
@@ -60,4 +62,31 @@ test("validatePolicy refuses bad shapes: unknown field, birdeye / CEX kinds, one
 test("sourceId: identical reads share an id regardless of maxAgeSec", () => {
   const a = sourceId({ kind: "jupiter-v3", mint: "m", maxAgeSec: 5 }), b = sourceId({ kind: "jupiter-v3", mint: "m", maxAgeSec: 50 });
   assert.equal(a, b);
+});
+const key = () => Keypair.generate().publicKey.toBase58(), EVENT: FeedEvent = { pf: 1, op: "feed", f: key(), m: key(), s: "WIF", d: 6, u: -6, p: [["r4", key(), "SOL"]], t: "standard", g: [] };
+test("shared golden: event -> memo -> jcs -> sha256, and each expansion is a valid policy with a token", () => {
+  const golden = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "user-policy.golden.json"), "utf8"));
+  assert.ok(golden.length >= 2);
+  for (const g of golden) {
+    const policy = expandUserPolicy(g.event);
+    assert.equal(memoText(g.event), g.memo); assert.equal(jcs(policy), g.jcs); assert.equal(policyHashOf(policy).toString("hex"), g.sha256);
+    assert.equal(loadPolicy(policy).hashHex, g.sha256);
+  }
+});
+test("policy.token is validated: fields, flags order, and it must name the mint that is priced", () => {
+  const good = () => structuredClone(expandUserPolicy(EVENT)) as any;
+  assert.doesNotThrow(() => validatePolicy(good()));
+  const f = (m: (p: any) => void, re: RegExp) => { const p = good(); m(p); assert.throws(() => validatePolicy(p), re); };
+  f((p) => { p.token.extra = 1; }, /unknown field/);
+  f((p) => { p.token.tier = "gold"; }, /tier/);
+  f((p) => { p.token.symbol = "a b"; }, /symbol/);
+  f((p) => { p.token.flags = ["new", "copycat"]; }, /flags/);
+  f((p) => { p.token.mint = USDC_MINT; }, /differs/);
+  f((p) => { p.sources[0].dex = "lifinity"; }, /dex must be one of/);
+});
+
+test("policy.token.mint must also be the mint the Jupiter source prices", () => {
+  const p = structuredClone(expandUserPolicy(EVENT)) as any;
+  p.sources.find((s: any) => s.kind === "jupiter-v3").mint = USDC_MINT;
+  assert.throws(() => validatePolicy(p), /differs from a source's mint/);
 });

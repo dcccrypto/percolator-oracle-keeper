@@ -41,7 +41,7 @@ export interface Policy {
   maxSpreadBps: number; minSources: number; moveBps: number; heartbeatSec: number;
   /** a user-token feed (user-policy.ts): its pool sources are under the liquidity floor */
   token?: { mint: string; symbol: string; tier: "standard" | "thin"; flags: string[] };
-  /** the feed's own time limit: never post further than this from the on-chain price, per minute since it was published (value.ts limitMove) */
+  /** of the time when the robots limited moves; part of the hash on chain, not used */
   maxMovePerMinBps?: number;
 }
 export interface LoadedPolicy { policy: Policy; hash: Buffer; hashHex: string; tag: number; file: string }
