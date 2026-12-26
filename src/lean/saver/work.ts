@@ -60,7 +60,7 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
   const total = m.oiLong > m.oiShort ? m.oiLong : m.oiShort, age = slot - m.lastOracleSlot;
   if (m.status === STATUS.ACTIVE && feed) {
     const gap = m.markPrice === 0n ? 10_000n : (abs(feed.target - m.markPrice) * 10_000n) / m.markPrice, hold = holdSlots(m.maxStaleness), most = (m.maxStaleness * 3n) / 4n;
-    if (gap >= GAP_BPS || age >= (hold < most ? hold : most) || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, total, () => [crank(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator })]);
+    if (gap >= GAP_BPS || age >= (hold < most ? hold : most) || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, total, () => [crank(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator, ...(lp ? { pool: { cfg: keys.cfg, lpPortfolio: keyOf(lp.key) } } : {}) })]);
   }
   const refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: [market] }), all = lp ? [...seats, { p: lp, state: 0, since: 0n }] : seats, seatOf = (s: Seat) => ({ seat: s.p.owner, portfolio: keyOf(s.p.key) }), account = { relayCfg: x.relay, source: x.source };
   const priced = !!feed && m.status === STATUS.ACTIVE && (!isUserMarket(m) || feed.age <= PUSH_LIFE), held = lp ? sizeOf(lp, m) : 0n, one = new Map([[m.key, m]]);

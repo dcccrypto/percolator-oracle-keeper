@@ -2,6 +2,7 @@
  * saver/e2e/sim.ts — the real programs in a small cluster with a clock of its own, in which everything of a saver is true to time: an answer takes a while, a node refuses, hangs, lags or leaves things out,
  * slots are 200 to 400 ms long, and several savers run at once. Nothing waits for real time; the same seed gives the same run.
  */
+import { deriveRiskCfg, parseRiskCfg } from "../../rewrite/vendor/companions/risk.js";
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { Keypair, SystemProgram } from "@solana/web3.js";
 import { SeatWorld, type Pool, type Seat } from "../../rewrite/e2e/seatworld.js";
@@ -30,10 +31,10 @@ interface Hist { slot: number; a: ReturnType<SeatWorld["get"]> }
 const memo = (...l: PublicKey[]): void => { for (const k of l) { const t = k.toBase58(); Object.defineProperty(k, "toBase58", { value: () => t, enumerable: false }); } };
 
 export class Sim {
-  readonly w = new SeatWorld(); readonly dice: () => number; /** ms */ t: number; private readonly timers: { at: number; n: number; f: () => void }[] = []; private count = 0; private slotAt: number;
+  readonly w: SeatWorld; readonly dice: () => number; /** ms */ t: number; private readonly timers: { at: number; n: number; f: () => void }[] = []; private count = 0; private slotAt: number;
   /** what happens after each slot */ readonly each: ((slot: number) => void)[] = []; private readonly hist = new Map<string, Hist[]>(); private keeps = 0;
   /** length of a slot in ms: from, to */ slotMs: [number, number] = [200, 400]; readonly savers: { is: Saver; stop: AbortController; done: Promise<void> }[] = []; readonly lines: string[] = [];
-  constructor(readonly seed = 1) { this.dice = seeded(seed); this.t = this.w.ms; this.slotAt = this.t; for (let i = 0; i < 3; i++) this.dice(); }
+  constructor(readonly seed = 1, programs?: Record<string, string>) { this.w = new SeatWorld(programs); this.dice = seeded(seed); this.t = this.w.ms; this.slotAt = this.t; for (let i = 0; i < 3; i++) this.dice(); }
   readonly clock: Clock = { now: () => this.t, sleep: (ms) => new Promise((r) => { this.timers.push({ at: this.t + Math.max(0, ms), n: this.count++, f: r }); }) };
   between(a: number, b: number): number { return a + (b - a) * this.dice(); }
 
@@ -88,7 +89,9 @@ export class Sim {
 }
 import * as FR from "../../rewrite/vendor/companions/feedrelay.js";
 import type { Launched } from "../../rewrite/e2e/world.js";
-export const crankOf = (w: SeatWorld, l: Launched) => FR.crank(w.ids.feed_relay, { cfg: l.relay, market: l.market, source: l.feed.key, relayPda: FR.deriveRelayPda(w.ids.feed_relay, l.relay)[0], percolator: w.ids.percolator });
+export const crankOf = (w: SeatWorld, l: Launched) => FR.crank(w.ids.feed_relay, { cfg: l.relay, market: l.market, source: l.feed.key, relayPda: FR.deriveRelayPda(w.ids.feed_relay, l.relay)[0], percolator: w.ids.percolator, ...poolOf(w, l) });
+/** the accounts of its pool, as soon as there is one: a FeedRelay from c40 on asks for them where somebody holds a position */
+const poolOf = (w: SeatWorld, l: Launched) => { const cfg = deriveRiskCfg(w.ids.risk_controller, l.market, l.creator.publicKey)[0], a = w.get(cfg); return a ? { pool: { cfg, lpPortfolio: parseRiskCfg(a.data).lpPortfolio } } : {}; };
 
 /** What the chain itself says about one pool after every slot. The keeper has no part in it */
 export class Watch {

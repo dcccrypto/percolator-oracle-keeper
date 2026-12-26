@@ -55,19 +55,20 @@ export class Saver extends Reader {
     const dice = this.o.dice ?? Math.random, ready = jobs.filter((j) => Math.min(this.pools.get(j.market)!.slot, ...j.who.map((k) => this.rows.get(k)?.slot ?? 0)) >= this.due.get(j.id)!.sent + SEEN_SLOTS), mix = <T>(l: readonly T[]) => l.map((x) => ({ x, n: dice() })).sort((a, b) => a.n - b.n).map((y) => y.x), loads: Load[] = [];
     // several parts in one transaction as far as it holds them: only what the refusal can name
     const pack = (l: readonly Job[][], most: number) => { let open: Load | null = null, had: TransactionInstruction[] = []; for (const x of l) { const more = this.made(x); if (open && open.length < most && txSize([...had, ...more], this.o.payer.publicKey) + 12 <= TX_MAX) { open.push(x); had.push(...more); } else { loads.push((open = [x])); had = [...more]; } } }, of = (kind: string) => mix(ready.filter((j) => j.kind === kind)).map((j) => [j]);
-    pack(of("mark"), 8); const marks = loads.length; pack(of("refresh"), 6);
+    pack(of("mark"), 8); const marks = loads.length; pack(of("refresh"), 6); pack(of("ask"), 8);
     // op 22: the more often it did not work, the smaller the company
-    const pools = new Map<string, Job[]>(); for (const j of ready) if (j.kind === "under") { const k = `${j.market}/${j.sure ? Math.min(2, this.due.get(j.id)!.tries >> 1) : 0}`, l = pools.get(k); if (l) l.push(j); else pools.set(k, [j]); } else if (j.kind !== "mark" && j.kind !== "refresh") loads.push([[j]]);
+    const pools = new Map<string, Job[]>(); for (const j of ready) if (j.kind === "under") { const k = `${j.market}/${j.sure ? Math.min(2, this.due.get(j.id)!.tries >> 1) : 0}`, l = pools.get(k); if (l) l.push(j); else pools.set(k, [j]); } else if (j.kind !== "mark" && j.kind !== "refresh" && j.kind !== "ask") loads.push([[j]]);
     const full: Job[][] = [], some: Job[][] = []; for (const [k, l] of pools) { const n = Number(k.at(-1)), most = [UNDER_MOST, 3, 1][n], all = mix(l); for (let i = 0; i < all.length; i += most) { const g = all.slice(i, i + most); if (n) loads.push([g]); else (g.length === most ? full : some).push(g); } } for (const g of full) loads.push([g]); pack(some.sort((a, b) => b.length - a.length), 3);
     const worth = (l: Load) => l.flat().reduce((n, j) => n + Number(j.worth) * (j.kind === "ask" ? 2 : 1), 1), chosen = [...loads.slice(0, marks), ...loads.slice(marks).map((l) => ({ l, n: Math.log(Math.max(1e-12, dice())) / worth(l) })).sort((a, b) => b.n - a.n).slice(0, places).map((x) => x.l)];
-    for (const l of chosen) void this.fire(l); return chosen.length;
+    for (const l of chosen) void this.fire(l).catch((e) => this.say("fire", `SENDING failed: ${errText(e).slice(0, 200)}`)); return chosen.length;
   }
   private async fire(load: Load): Promise<void> {
     const at = this.slot, jobs = load.flat(), all = jobs.map((j) => this.due.get(j.id)!); for (const d of [...all, this.due.get(`${jobs[0].kind}:${jobs[0].market}`)!]) { d.sent = at; d.first ??= at; }
     const since = Math.min(...all.map((d) => d.first!)), tries = Math.max(...all.map((d) => d.tries++)), parts = load.map((l) => this.made(l)), text = `${jobs[0].text}${jobs.length > 1 ? ` and ${jobs.length - 1} more` : ""}`;
     const r = await this.hand(parts.flat(), Math.min(this.o.feeMost ?? 1_000_000, jobs.some((j) => j.sure) ? FEE * 4 ** Math.floor((at - since) / STEP_SLOTS) : FEE), load.length > 1 ? 1_400_000 : 400_000, tries); if (r.ok) { this.sends.sent++; this.o.log(`SENT ${text} | ${r.sig}`); return; }
     if (!r.refused) { this.sends.lost++; for (const d of all) d.sent = -Infinity; this.say("send", `NOT SENT ${text}: ${r.why}`); return; }
-    this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length > 1 && r.index >= 0 && r.index < load.length) await this.fire(load.filter((_, i) => i !== r.index)); // (each part of such a one is one instruction)
+    this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length < 2 || r.index < 0 || r.index >= load.length) return; // (each part of such a one is one instruction)
+    const rest = load.filter((l, i) => i !== r.index && l.every((j) => this.due.has(j.id) && this.pools.has(j.market))); if (rest.length) await this.fire(rest); // (a look since then can have shown that some of it is done)
   }
   private async hand(ixs: readonly TransactionInstruction[], fee: number, units: number, skip: number): Promise<Fired> {
     try {

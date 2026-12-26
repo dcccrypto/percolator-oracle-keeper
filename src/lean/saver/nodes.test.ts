@@ -1,0 +1,29 @@
+/** nodes.ts: whom it asks, when, and what counts */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Connection } from "@solana/web3.js";
+import { Nodes, type Clock } from "./nodes.js";
+
+/** time passes only here */
+class Time implements Clock {
+  t = 0; private l: { at: number; f: () => void }[] = []; now = () => this.t; sleep = (ms: number) => new Promise<void>((f) => { this.l.push({ at: this.t + ms, f }); });
+  async to(t: number): Promise<void> { const still = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); }; await still(); for (;;) { const x = this.l.filter((y) => y.at <= t).sort((a, b) => a.at - b.at)[0]; if (!x) break; this.l.splice(this.l.indexOf(x), 1); this.t = x.at; x.f(); await still(); } this.t = t; await still(); }
+}
+const set = (n: number) => { const clock = new Time(), nodes = new Nodes(Array.from({ length: n }, (_, i) => i as unknown as Connection), clock), asked: [number, number][] = [], ask = (how: (node: number, nth: number) => unknown, o: Parameters<Nodes["ask"]>[2]) => { const r: { is?: unknown; no?: string; at?: number } = {}; void nodes.ask("m", async (c) => { asked.push([c as unknown as number, clock.t]); return how(c as unknown as number, asked.length); }, o as any).then((x) => { r.is = x; r.at = clock.t; }, (e) => { r.no = String((e as Error).message); r.at = clock.t; }); return r; }; return { clock, nodes, asked, ask }; };
+const no = () => { throw new Error("429"); }, silent = () => new Promise(() => undefined);
+
+test("a node that refuses: the next one at once, and that one is asked first from then on", async () => {
+  const { clock, nodes, asked, ask } = set(3), r = ask((n) => (n === 0 ? no() : `from ${n}`), { ms: 4_000 }); await clock.to(0); assert.deepEqual(r, { is: "from 1", at: 0 }); assert.deepEqual(asked, [[0, 0], [1, 0]]); assert.equal(nodes.first, 1); assert.equal(nodes.asked, 2); assert.deepEqual(nodes.calls, { m: 2 });
+  asked.length = 0; const skip = ask((n) => n, { ms: 4_000, skip: 1 }); await clock.to(1); assert.equal(skip.is, 2); assert.equal(nodes.first, 1, "a try with another one does not change the order"); await clock.to(10_000); assert.equal(asked.length, 1, "nothing goes on afterwards"); assert.throws(() => new Nodes([], clock));
+});
+test("all refuse: round again after 250 ms, 500 ms, then every second, and the last error when the time is up", async () => {
+  const { clock, asked, ask } = set(2), r = ask(no, { ms: 4_000 }); await clock.to(3_999); assert.equal(r.at, undefined); await clock.to(4_000); assert.equal(r.no, "429"); assert.deepEqual(asked.map(([, t]) => t), [0, 0, 250, 250, 750, 750, 1_750, 1_750, 2_750, 2_750, 3_750, 3_750]); assert.deepEqual(asked.slice(0, 4).map(([n]) => n), [0, 1, 0, 1]);
+});
+test("a silent node: the next one after 1.2 s, and whoever answers first counts", async () => {
+  const a = set(2), r = a.ask((n) => (n === 0 ? silent() : "b"), { ms: 4_000 }); await a.clock.to(1_199); assert.equal(a.asked.length, 1); await a.clock.to(1_200); assert.deepEqual(r, { is: "b", at: 1_200 });
+  const b = set(2), late = b.ask((n) => b.clock.sleep(n === 0 ? 1_500 : 1_000).then(() => n), { ms: 4_000 }); await b.clock.to(4_000); assert.deepEqual(late, { is: 0, at: 1_500 }, "his answer still came first"); assert.equal(b.asked.length, 2, "one step for each question, not two");
+  const c = set(1), none = c.ask(silent, { ms: 2_000 }); await c.clock.to(2_000); assert.match(none.no!, /no answer within 2000 ms/);
+});
+test("an answer that is not good: the next one is asked; the best that there was when the time is up", async () => {
+  const a = set(2), r = a.ask((n) => n, { ms: 4_000, good: (x) => x === 1 }); await a.clock.to(0); assert.equal(r.is, 1); const b = set(2), s = b.ask((n) => (n === 0 ? "half" : no()), { ms: 1_000, good: () => false }); await b.clock.to(999); assert.equal(s.at, undefined); await b.clock.to(1_000); assert.equal(s.is, "half");
+});

@@ -4,9 +4,10 @@ import { Keypair, type PublicKey } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
-import { U, core, test } from "../../rewrite/e2e/world.js";
+import { FOUR, U, core, test } from "../../rewrite/e2e/world.js";
 import * as ord from "../../rewrite/vendor/companions/orders.js";
 import { deriveTakerRec, parseRiskCfg, parseTakerRec } from "../../rewrite/vendor/companions/risk.js";
+import { parseMarketRecord } from "../../rewrite/vendor/companions/launcher.js";
 import { Helper } from "../helper.js";
 import { Sim, crankOf, type Habit } from "./sim.js";
 
@@ -31,6 +32,9 @@ test("HELP_WISHES forty owners ask at once", T, async (c) => { const s = new Sim
 test("HELP_PAY fees go to those they belong to once a dollar waits; a creator gets a token account from us only for five", T, async (c) => {
   const s = new Sim(7), p = await s.market("T0", 50_000), { w } = s, creator = p.l.creator.publicKey; earn(s, p, 1.5); help(s); await s.run(300); assert.equal(ran(s, "launcher:2"), 0); earn(s, p, 5.5); const all = M(s, p).rewardAccrued; await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n); assert.ok(has(s, creator)! > all / 3n); assert.equal(has(s, creator)! + has(s, w.owner.publicKey)!, all);
   earn(s, p, 1.2); await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n, "he has an account now"); c.diagnostic(`${ran(s, "launcher:2")} payouts`); fine(s);
+});
+test("HELP_FOUR the next Launcher: a config that gives a part of the fees to the pool", T, async (c) => {
+  const s = new Sim(8, FOUR), { w } = s, p = await s.market("T0", 50_000); assert.equal(parseMarketRecord(w.get(p.l.record)!.data).liquidityBps, 4_800n); earn(s, p, 5.5); const all = M(s, p).rewardAccrued, had = w.P(p.lp).capital; help(s); await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n); const got = w.P(p.lp).capital - had; c.diagnostic(`${got} of ${all} to the pool`); assert.ok(got * 10_000n >= all * 4_800n); fine(s);
 });
 test("HELP_DUTIES the controller sees that the buffer grew; a record that says more than its seat has is cut", T, async (c) => {
   const s = new Sim(8), p = await s.market("T0", 50_000), { w } = s, him = s.sit(p, 500, true, 9_000); s.sit(p, 500, true, 9_000); help(s); await s.run(300); const n = ran(s, "risk_controller:2"); w.buffer(p.l.market, 700n * U); await s.run(300); c.diagnostic(`${n} cranks before, ${ran(s, "risk_controller:2")} after`); assert.equal(ran(s, "risk_controller:2"), n + 1); assert.equal(parseRiskCfg(w.get(p.cfg)!.data).bufferSeen, M(s, p).buffer);
