@@ -125,19 +125,21 @@ Tests `L_CAPS_*` with Op 12 alone (what is left when a pool's program does not k
 Those are for slots of 400 ms and a post every 10 s. The mark follows in steps, and a step that goes past the point where somebody is broke is paid by the buffer whatever the keeper does: with slots of 240 ms $137 for each full market at a post every 10 s, $29 at one every 5 s. Op 22 does not have this cost.
 
 ### At how many markets it stops being safe
-Measured with `bench/run.sh ... spec` (bench/README.md): every market full (20 seats of $490 at 5x), all fall together, at once by 30 % and slowly by 24 % in 150 s, 400 ms slots.
+Measured with `bench/run.sh ... spec` (bench/README.md): every market full (20 seats of $490 at 5x), all fall together, at once by 30 % and slowly by 24 % in 150 s, with slots of 240 ms (devnet) and of 400 ms.
 
-Eight runs of each size (seeds 7 to 10 of both falls: other delays, other lost and late answers), on this version. "All well" is the bench's own rule in every run: the buffers pay nothing, everybody is closed, nobody waits more than 1.5 times as long as with the best plan for half of the requests, and the traders lose no more than with that plan and a tenth. The buffers pay $0 in all 96 runs, also in those that fail.
+Eight runs of each size and slot time (seeds 7 to 10 of both falls: other delays, other lost and late answers), on this version, 192 in all. "All well" means that all eight pass the bench's own rule (`bench/src/verdict.ts`), which compares with the best plan for half of the requests: the buffers pay no more than there, nobody more is left broke, nobody waits more than 1.5 times as long, and the traders lose no more than there plus a tenth of what a perfect keeper would have left them. The buffers paid $0 in every run except those with 20 markets at 2 a second and 240 ms.
 
-| requests a second | full markets with all well, longest wait | next size tried |
-|---|---|---|
-| 1 | 10, 64 s (5: 23 s, in one run twice as long as it had to be) | none on this version |
-| 2 | 20, 78 s (15: 47 s; 10: 25 s) | none on this version |
-| 4 | 20, 31 s | 30: three of the four slow falls fail, the traders lose up to $11,892 where $7,497 was possible, 64 s (58 s in a sudden fall) |
-| 10 | 50, 33 s | 75 is the edge: in 4 of 12 slow falls the traders lose up to $35,920 where $26,145 was possible, 63 s |
-| 25 | 100, 30 s (60, the launch: 18 s) | 150 is the edge: in one of four slow falls the traders lose $62,727 where $45,351 was possible, 52 s |
+| requests a second | full markets with all well at 240 ms, longest wait | at 400 ms | the edge |
+|---|---|---|---|
+| 1 | 10, 51 s | 10, 64 s (5: one run of eight 23 s where 10 s was possible) | none tried |
+| 2 | 10, 22 s | 20, 78 s | at 240 ms 15: in one of four slow falls the traders lose $4,635 where $2,842 was possible, buffers $0; **20: the buffers pay $186 to $398 in every sudden fall** |
+| 4 | **20, 29 s** (25: 46 s; the version before, in a review with another seed: the buffers paid $74) | 20, 31 s | 30: three of four slow falls fail at 400 ms (the traders lose up to $13,681 where $7,497 was possible); at 240 ms not run on this version (the version before, in a review: the buffers paid $279 to $372) |
+| 10 | 50, 32 s | 50, 34 s | 75 at 400 ms: in one of four slow falls the traders lose $34,955 where $26,145 was possible, 63 s; buffers $0 |
+| 25 | 100, 27 s (60, the launch: 16 s) | 100, 31 s (60: 18 s) | 150 at 400 ms: in two of four slow falls the traders lose up to $66,575 where $45,351 was possible, 56 s; buffers $0 |
 
-Health code 2 says so before it happens: it counts the transactions that would close every seat of $10 or more (7 in one) and compares them with what the budget allows (`safeLoad` in launch.ts: 30, 45, 60, 150 and 300 at 1, 2, 4, 10 and 25 requests a second). With 20 seats in each market that is 10, 15, 20, 50 and 100 full markets: at 2 a second earlier than the table, on purpose, because somebody waits for about a minute there. 200 markets are more than one keeper is for: a second one with a budget of its own.
+So on devnet: 20 full markets at 240 requests a minute, 50 at 600, 100 at 1,500. Never plan with the last column.
+
+Health code 2 says so before it happens: it counts the transactions that would close every seat of $10 or more (7 in one) and compares them with what the budget allows (`safeLoad` in launch.ts: 30, 45, 60, 150 and 300 at 1, 2, 4, 10 and 25 requests a second). With 20 seats in each market that is 10, 15, 20, 50 and 100 full markets. (At 2 a second that is one size above the table for 240 ms: at 15 the buffers paid nothing, but somebody waited for 56 s.) 200 markets are more than one keeper is for: a second one with a budget of its own.
 
 The bench's node answers all that the budget allows. One that keeps only 20 requests in store and refuses the rest is harder (`U_DUST`, `U_CAPS`): at 60 requests a minute 6, 10 and 20 full markets cost the buffers $0, and take 76, 124 and 254 s. (10 cost $1,170 with prices before closings; 10 with 96 small markets of a stranger beside them $2,422, now $0.)
 
