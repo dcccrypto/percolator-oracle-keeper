@@ -13,9 +13,6 @@ export interface SeatOf { seat: PublicKey; cfg: string }
 /** who has no seat is asked again after this time */
 const AGAIN_MS = 60_000, SOON_MS = 4_000;
 
-/** state 2 (the pool closes this seat, op 21) as state 1: a client from before op 21 takes it for no seat at all */
-const plain = (a: Acct): Acct => { if (a.data[6] !== 2) return a; const data = Buffer.from(a.data); data[6] = 1; return { ...a, data }; };
-
 type Who = { key: string; owner: PublicKey };
 /** The owner of a seat's portfolio is the seat, so nothing has to be searched: the owners of those who may need it are part of a read, once for each owner (a portfolio that is closed can come back at the same address in another seat) */
 export class Seats {
@@ -32,7 +29,7 @@ export class Seats {
   }
   /** `sure` = the answer that shows no such account is not older than what we know of the portfolio */
   use(read: ReadonlyMap<string, Acct | null>, sure: (portfolio: string, owner: string) => boolean = () => true, /** he has to sit in a seat (a closed dex, and he is no pool): an answer without one is wrong, he is asked again soon */ seated: (portfolio: string) => boolean = () => false, /** the pool closes this seat (op 21), since when */ forced: (portfolio: string, seat: SeatOf, since: bigint, bank: number) => void = () => undefined): void {
-    for (const [k, owner] of this.asked) { const a = read.get(owner.toBase58()); if (a === undefined || (a === null && !sure(k, owner.toBase58()))) continue; let s: SeatOf | number = a || !seated(k) ? this.now() : this.now() - AGAIN_MS + SOON_MS; if (a) try { const x = seatFields(this.program!, plain(a)); if (x.portfolio.toBase58() === k) { s = { seat: owner, cfg: x.rcfg.toBase58() }; if (a.data[6] === 2) forced(k, s, a.data.readBigUInt64LE(128), a.slot); } } catch { /* a wallet */ } this.of.set(k, { owner: owner.toBase58(), is: s }); }
+    for (const [k, owner] of this.asked) { const a = read.get(owner.toBase58()); if (a === undefined || (a === null && !sure(k, owner.toBase58()))) continue; let s: SeatOf | number = a || !seated(k) ? this.now() : this.now() - AGAIN_MS + SOON_MS; if (a) try { const x = seatFields(this.program!, a); if (x.portfolio.toBase58() === k) { s = { seat: owner, cfg: x.rcfg.toBase58() }; if (a.data[6] === 2) forced(k, s, a.data.readBigUInt64LE(128), a.slot); } } catch { /* a wallet */ } this.of.set(k, { owner: owner.toBase58(), is: s }); }
   }
   keep(rows: ReadonlyMap<string, unknown>): void { for (const k of this.of.keys()) if (!rows.has(k)) this.of.delete(k); }
 }

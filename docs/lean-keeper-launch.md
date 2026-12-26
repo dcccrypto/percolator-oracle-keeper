@@ -125,17 +125,17 @@ Those are for slots of 400 ms and a post every 10 s. The mark follows in steps, 
 ### At how many markets it stops being safe
 Measured with `bench/run.sh ... spec` (bench/README.md): every market full (20 seats of $490 at 5x), all fall together, at once by 30 % and slowly by 24 % in 150 s, 400 ms slots.
 
-Eight runs of each size (seeds 7 to 10 of both falls: other delays, other lost and late answers), on 9c712bd1. "All well" is the bench's own rule in every run: the buffers pay nothing, everybody is closed, nobody waits more than 1.5 times as long as with the best plan for half of the requests, and the traders lose no more than with that plan and a tenth.
+Eight runs of each size (seeds 7 to 10 of both falls: other delays, other lost and late answers), on b733050c. "All well" is the bench's own rule in every run: the buffers pay nothing, everybody is closed, nobody waits more than 1.5 times as long as with the best plan for half of the requests, and the traders lose no more than with that plan and a tenth. The buffers pay $0 in all 96 runs, also in those that fail.
 
 | requests a second | full markets with all well, longest wait | next size tried |
 |---|---|---|
-| 1 | 10, 53 s (5: 26 s, in one run twice as long as it had to be) | none on this version |
-| 2 | 20, 71 s (10: 24 s) | none on this version |
-| 4 | 30, 59 s (20: 34 s) | none on this version |
-| 10 | 50, 35 s | 75: all four slow falls fail, a buffer pays $353 in one, up to 82 s |
-| 25 | 100, 23 s (60, the launch: 16 s) | 150: one of eight fails, 64 s; the buffers pay $0 |
+| 1 | 10, 59 s (5: 21 s, in one run twice as long as it had to be) | none on this version |
+| 2 | 20, 71 s (15: 44 s; 10: 20 s) | none on this version |
+| 4 | 20, 30 s | 30: two of the four slow falls fail, the traders lose $10,805 where $7,497 was possible, 62 s (66 s in a sudden fall) |
+| 10 | 75, 53 s (50: 33 s) | none on this version |
+| 25 | 150, 46 s (100: 25 s; 60, the launch: 17 s) | none on this version |
 
-Health code 2 says so before it happens: it counts the transactions that would close every seat of $10 or more (7 in one) and compares them with what the budget allows (`safeLoad` in launch.ts: 30, 45, 60, 150 and 300 at 1, 2, 4, 10 and 25 requests a second). With 20 seats in each market that is 10, 15, 20, 50 and 100 full markets: at 2 and 4 a second a little earlier than the table, on purpose, because somebody waits for about a minute there. 200 markets are more than one keeper is for: a second one with a budget of its own.
+Health code 2 says so before it happens: it counts the transactions that would close every seat of $10 or more (7 in one) and compares them with what the budget allows (`safeLoad` in launch.ts: 30, 45, 60, 150 and 300 at 1, 2, 4, 10 and 25 requests a second). With 20 seats in each market that is 10, 15, 20, 50 and 100 full markets: at 2, 10 and 25 a second earlier than the table, on purpose, because somebody waits for about a minute there. 200 markets are more than one keeper is for: a second one with a budget of its own.
 
 The bench's node answers all that the budget allows. One that keeps only 20 requests in store and refuses the rest is harder (`U_DUST`, `U_CAPS`): at 60 requests a minute 6, 10 and 20 full markets cost the buffers $0, and take 76, 124 and 254 s. (10 cost $1,170 with prices before closings; 10 with 96 small markets of a stranger beside them $2,422, now $0.)
 
@@ -146,5 +146,5 @@ More than that at once is served by size. 20 full markets of $10 seats (20,000 s
 Closes that a trader asked for on chain (op 15, then 16) are filled by the pool's seat keeper, another process, or by the trader's browser.
 Winners are only closed on markets whose price our pushers make, not on a market of a user with a Pyth price.
 
-The program files of the tests are the certified Core of percolator-lean `rw/closed-dex` 648a730b2 (sha256 baf7946f) and the certified RiskController of `rw/pool-orders` 88fda18e7 (c34, sha256 ed7936ed); the others are the certified ones of 242dbdd5f; their hashes are in `src/lean/rewrite/e2e/programs/SHA256SUMS`.
+The program files of the tests are the certified Core of percolator-lean `rw/closed-dex` 648a730b2 (sha256 baf7946f) and the certified RiskController of `rw/pool-orders` 30b0b6f3e (c34e, sha256 feda1b01); the others are the certified ones of 242dbdd5f; their hashes are in `src/lean/rewrite/e2e/programs/SHA256SUMS`.
 A trader who is broke in one market and has an unpaid gain in another is closed like anybody else: seats have one market. `LEAN_KEEPER=full` books the losses that pay such a gain first.
