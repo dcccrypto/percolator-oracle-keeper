@@ -7,12 +7,12 @@ import { U, core, mkt, test } from "../../rewrite/e2e/world.js";
 import { K_SCALE, POS_SCALE } from "../../rewrite/vendor/core2/index.js";
 import { holdSlots } from "../../rewrite/vendor/companions/feedrelay.js";
 import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda } from "../../rewrite/vendor/companions/launcher.js";
-import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose } from "../../rewrite/vendor/companions/orders.js";
+import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose, sideOver } from "../../rewrite/vendor/companions/orders.js";
 import { Helper } from "../helper.js";
 import { Nodes } from "../nodes.js";
 import { Outsider, TOLD } from "../outsider.js";
 import { Saver } from "../saver.js";
-import { FUND_SLOTS, LATE, due, pastStop, sizeOf, standing, type Pool, type Seat } from "../work.js";
+import { FUND_SLOTS, LATE, due, moneyOf, pastStop, sizeOf, standing, type Pool, type Seat } from "../work.js";
 import { prime } from "./machine.js";
 import { Sim, crankOf } from "./sim.js";
 
@@ -63,7 +63,7 @@ test("WORK_STOP op 21 for who wins from a pool past its stop, op 16 for who is m
   const b = await base(0.3), { x, kinds, at } = b, calm = (await base(0.1)), wins = ["ask a", "ask b", "ask c"]; assert.ok(pastStop(x, at)); assert.ok(!pastStop(calm.x, calm.at)); assert.deepEqual(kinds(x), wins);
   const state = (y: Pool, key: string, st: number, since: bigint): Pool => ({ ...y, seats: y.seats.map((s): Seat => (s.p.key === key ? { ...s, state: st, since } : s)) }), a = idOf(b, "a"), fill = ["ask b", "ask c", "fill a"];
   assert.deepEqual(kinds(state(x, a, 2, at - 1n)), fill); assert.deepEqual(kinds(state(x, a, 2, at - PUSH_LIFE)), fill); assert.deepEqual(kinds(state(x, a, 2, at - PUSH_LIFE - 1n)), wins, "that one is over"); assert.deepEqual(kinds(state(x, a, 1, at)), wins, "a wish of his own");
-  const ca = idOf(calm, "a"); assert.deepEqual(calm.kinds(state(calm.x, ca, 2, calm.at)), ["fill a"], "he stays marked when the pool is well again"); assert.deepEqual(calm.kinds(state(calm.x, ca, 2, calm.at - PUSH_LIFE - 1n)), []);
+  const ca = idOf(calm, "a"); assert.deepEqual(calm.kinds(state(calm.x, ca, 2, calm.at)), ["fill a"], "he stays marked when the pool is well again"); assert.deepEqual(calm.kinds(state(calm.x, ca, 2, calm.at - PUSH_LIFE)), ["fill a"]); assert.deepEqual(calm.kinds(state(calm.x, ca, 2, calm.at - PUSH_LIFE - 1n)), []);
   assert.deepEqual(kinds({ ...x, feed: null }), []); assert.deepEqual(kinds({ ...x, feed: { ...x.feed!, age: PUSH_LIFE + 1n } }), []); assert.deepEqual(kinds(M(x, { status: core.STATUS.WINDDOWN })), []); assert.equal(pastStop(M(x, { status: core.STATUS.WINDDOWN }), at), false); assert.equal(pastStop(M(x, { markPrice: 0n }), at), false); assert.equal(pastStop({ ...x, lp: null }, at), false);
   // a pool that holds nothing any more: no op 21, and no refresh of its account, which the Core refuses
   const jobs = (y: Pool, n: number) => due(y, b.s.pins.percolator, b.s.pins.dex, at, () => n).filter((j) => j.kind === "fill").map((j) => j.ixs()), marked = state(x, a, 2, at), empty: Pool = { ...marked, lp: { ...x.lp!, legs: [] } }; assert.deepEqual(kinds(empty), ["fill a"]); assert.equal(jobs(marked, 0)[0].length, 3); assert.equal(jobs(empty, 0)[0].length, 2);
@@ -74,6 +74,21 @@ test("WORK_TWO a side worth too much: the largest against the largest, before op
   const longs = { ...big, seats: big.seats.filter((s) => s.p.key !== idOf(b, "z")) }; assert.deepEqual(b.kinds(longs).filter((k) => k.startsWith("two")), [], "nobody on the other side");
   const z = seat(b, big, "z"), poor = money(big, z.p.key, -z.p.capital - z.p.totalLockedMm + 20n * U), rest = (n: number) => b.kinds(poor, () => n).filter((k) => !k.startsWith("ask")); assert.deepEqual(rest(0), ["two a z"], "he waits: without him the pool holds still more"); assert.deepEqual(rest(3 * LATE - 1), ["two a z"]); assert.deepEqual(rest(3 * LATE), ["two a z", "under z"]);
   const a = seat(b, big, "a"), pa = money(big, a.p.key, -a.p.capital - a.p.totalLockedMm + 100n * U); assert.ok(b.kinds(pa).includes("under a"), "closing him makes the pool hold less");
+});
+test("WORK_WEIGHT what stands on a mark: the larger side, by how far the mark is from the price; all of it from 40 % on, or when only its age asks for it", T, async () => {
+  const b = await base(), { x, at } = b, P = b.s.pins, mark = x.m.markPrice, of = (y: Pool, t = at) => due(y, P.percolator, P.dex, t, () => 0).find((j) => j.kind === "mark")!.worth, to = (pct: bigint, y = x): Pool => ({ ...y, feed: { ...y.feed!, target: mark + (mark * pct) / 100n } }), side = x.m.oiLong > x.m.oiShort ? x.m.oiLong : x.m.oiShort, all = (side * mark) / U + 1n;
+  const near = (a: bigint, c: bigint) => assert.ok(a - c <= 2n && c - a <= 2n, `${a} ${c}`); near(of(to(10n)), all / 4n); near(of(to(20n)), all / 2n); near(of(to(39n)), (all * 39n) / 40n); near(of(to(41n)), all); near(of(to(-41n)), all); near(of(x, at + 10_000n), all);
+  for (const more of [{ oiLong: side * 2n }, { oiShort: side * 2n }]) near(of(to(50n, M(x, more))), 2n * all); assert.equal(FUND_SLOTS, 150n);
+});
+test("WORK_SAVED a price in his favour helps him by exactly what he wins at it", T, async () => {
+  const b = await base(), { x } = b; for (const [n, up] of [["a", 1n], ["z", -1n]] as const) { const id = idOf(b, n), at = (y: Pool, f = y.feed) => standing(seat(b, y, n).p, y.m, f)!; let lo = -20_000n * U, hi = 0n; while (hi - lo > 1n) { const c = (lo + hi) / 2n; if (at(money(x, id, c)) < 1_000) lo = c; else hi = c; }
+    const size = sizeOf(seat(b, x, n).p, x.m), worth = ((size < 0n ? -size : size) * x.m.markPrice) / U, feed = { ...x.feed!, price: x.m.markPrice + (up * x.m.markPrice) / 100n }, wins = worth / 100n; assert.ok(at(money(x, id, hi - wins + 20n), feed) >= 1_000, n); assert.ok(at(money(x, id, hi - wins - worth / 1_000n), feed) < 1_000, n); assert.ok(at(money(x, id, hi - wins - worth / 1_000n), feed) > at(money(x, id, hi - wins - worth / 1_000n))); }
+  const a = seat(b, x, "a").p; assert.equal(sizeOf(a, M(x, { key: idOf(b, "z") }).m), 0n, "his place in another market does not count here");
+});
+test("WORK_TWO_MORE two on the other side: one after the other; a trifle too much is left alone", T, async () => {
+  const b = await base(), { x } = b, z = seat(b, x, "z"), z2: Seat = { ...z, p: { ...z.p, key: Keypair.generate().publicKey.toBase58(), owner: Keypair.generate().publicKey } }; b.who[z2.p.key] = "z2"; const rich = (c: bigint): Pool => ({ ...x, lp: { ...x.lp!, capital: c - x.lp!.totalLockedMm } }), twos = (y: Pool, n = 0) => b.kinds(y, () => n).filter((k) => k.startsWith("two"));
+  const both = { ...rich(9_000n * U), seats: [...x.seats, z2] }; assert.deepEqual(twos(both), ["two a z", "two a z2"]);
+  let lo = 9_000n * U, hi = 200_000n * U; assert.equal(twos(rich(hi)).length, 0); while (hi - lo > 1n) { const c = (lo + hi) / 2n; if (twos(rich(c)).length) lo = c; else hi = c; } const y = rich(hi), over = sideOver(y.cfg, { ...y.m, ...moneyOf(y.lp!, y.m), position: sizeOf(y.lp!, y.m) }); assert.ok(over > 0n, "there is something over, but less than half a percent of the pool's money");
 });
 
 test("OUTSIDER_LINES it speaks exactly so many slots after the last change, and not before", T, async () => {
