@@ -76,6 +76,10 @@ for (const [kind, op, code] of [["FORCED", 16, "0x41c"], ["TWO", 23, "0x41f"]] a
   await w.run(k, 1_800_000, () => { const x = [...due()].filter(([y]) => y.startsWith(name)).map(([, y]) => y.ms); if (x.length && !from) from = Math.min(...x); const h = k.health(); most = Math.max(most, h.code); const y = h.undone.work.find((z) => z.what.startsWith(name)); if (y && h.undone.code === 2 && !told) { told = w.ms; why = h.reasons.join(" | "); } return told > 0; });
   c.diagnostic(`due at ${from}, told ${told - from} ms later: ${why.slice(0, 200)}`); assert.ok(told > 0, `never told, the highest code was ${most}`); assert.ok(told - from <= 15_500, `${told - from} ms`); assert.match(why, kind === "TWO" ? /a side is worth more than half of its pool/ : /marked, and could have been closed/);
 });
+test("R_RETRY a part of a read that fails is asked for once more at once; not when the node says that it has too much to do, and not a third time", T, async () => {
+  const s = await stage([1_000n], 9_000n), { w, k, l } = s; let n = 0; const ask = async (fails: number, why: string) => { n = 0; w.fault = (m) => { if (m === "getMultipleAccounts" && n++ < fails) throw new Error(why); return undefined; }; const r = await k.chain.retry([l.market]).then((x) => x.accts.size, () => -1); w.fault = () => undefined; return [r, n]; };
+  assert.deepEqual(await ask(1, "503 Service Unavailable"), [1, 2]); assert.deepEqual(await ask(9, "503 Service Unavailable"), [-1, 2]); assert.deepEqual(await ask(9, "429 Too Many Requests"), [-1, 1]);
+});
 test("R_HEALTH_LISTS three lists in a row do not name everybody: health says on which market somebody is unknown", T, async () => {
   const s = await stage([1_000n], 9_000n), { k, l } = s, key = l.market.toBase58(); assert.equal(k.health().code, 0); (k.book as any).gap = { n: 2, names: [key] }; assert.equal(k.health().code, 0); (k.book as any).gap = { n: 3, names: [key] }; const h = k.health(); assert.equal(h.code, 1); assert.match(h.reasons.join(), /do not name everybody/);
 });
