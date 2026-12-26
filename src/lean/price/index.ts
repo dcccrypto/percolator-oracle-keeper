@@ -24,7 +24,7 @@ export interface Prices {
   room(market: string): number; health(): string; stop(): void;
   /** the newest reading, and every one as it comes (orders feed) */ last(market: string): Reading | undefined; onReading?: (market: string, r: Reading) => void;
   /** an order came: a reading of its own, as soon as can be */ want(market: string): void;
-  /** the markets from now on */ set(markets: MarketCfg[]): void;
+  /** the markets from now on */ set(markets: MarketCfg[]): void; /** has this pool fine steps (`accountsOf`)? Two providers must have said so: one alone could take a token's place */ fine(pool: string): boolean;
   /** the mean that the robot posts, and from when it is */ mean(market: string): { px: number; at: number; low: number; high: number } | undefined;
 }
 
@@ -142,7 +142,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     mean(id) { const of = (looks.get(id) ?? []).filter((x) => now() - x.at <= MEAN_MS), n = of.at(-1), px = of.map((x) => x.px); return !n || of.length < LEAST || n.at - of[0]!.at < SPAN_MS ? undefined : { px: px.reduce((a, x) => a + x, 0) / px.length, at: n.at, low: Math.min(...px), high: Math.max(...px) }; },
     order: (id, side) => new Promise((done) => { prices.want(id); const q = wanted.get(id); if (q) q.done.push((r) => done(r && { px: r[side] })); else done(null); }),
     want(id) { const m = markets.get(id); if (on && m && !wanted.has(id)) wanted.set(id, question(m, false)); },
-    last: (id) => newest.get(id), room: (id) => rooms.room(id),
+    fine: (pool) => plans.filter((p) => p.fine(pool)).length >= 2, last: (id) => newest.get(id), room: (id) => rooms.room(id),
     health: () => JSON.stringify({ nodes: nodes.map((n) => ({ name: n.name, ok: n.ok, failed: n.failed, code: n.code })), markets: Object.fromEntries([...markets.keys()].map((k) => { const l = prices.last(k); return [k, { ageMs: l ? Math.round(now() - l.at) : null, room: Math.floor(rooms.room(k)) }]; })) }),
     stop() { on = false; for (const q of wanted.values()) open.add(q); wanted.clear(); for (const q of [...open]) end(q, null); },
   };

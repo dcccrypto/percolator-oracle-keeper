@@ -4,7 +4,7 @@
  */
 import { Connection, PublicKey, Transaction, type Commitment, type TransactionInstruction } from "@solana/web3.js";
 import { loadKeypairFile } from "./lean/mainnet-guard.ts";
-import { carries, createPrices } from "./lean/price/index.ts";
+import { carries, createPrices, type Prices } from "./lean/price/index.ts";
 import { marketOf } from "./lean/price/market.ts";
 import { readProviders, sleep } from "./lean/price/settings.ts";
 import { parseConfig } from "./lean/pushfeed/config.ts";
@@ -43,17 +43,18 @@ async function main() {
     getMultipleAccountsInfo: (k, c) => at().getMultipleAccountsInfo(k, c),
     getProgramAccounts: async (p, o) => (await at().getProgramAccounts(p, o)) as never,
   };
-  const feeds = new UserFeeds({ conn, programId, set, ...programs, stateFile: cfg.feedsFile ?? `pfp-user-feeds-${key}.json`, log, most, first: cfg.firstFeeds });
+  let prices: Prices | undefined;
+  const feeds = new UserFeeds({ conn, programId, set, ...programs, stateFile: cfg.feedsFile ?? `pfp-user-feeds-${key}.json`, log, most, first: cfg.firstFeeds, fine: (pool) => !!prices?.fine(pool) });
   const marketsOf = (ps: LoadedPolicy[]) => ps.flatMap((l) => marketOf(l.policy.market, l.policy) ?? []);
   // who has a place: in the health file, and in one of its own that the create page may see, so that nobody pays for a feed that would get no price
   let waited = "";
   const places = () => { const { served, waiting, doc } = feeds.places(); writeHealth(cfg.publicFile, { v: 1, at: Math.floor(Date.now() / 1_000), tokens: doc }); if (waiting.join() !== waited) { waited = waiting.join(); log(pfp("WAIT", { tokens: doc.taken, most: doc.max, accounts: doc.accounts.taken, mostAccounts: doc.accounts.max, waiting: waited })); } return { policies: namedOnce(served), doc }; };
   await feeds.poll();
   let { policies, doc } = places();
-  const prices = createPrices({ now: Date.now, sleep, fetch, log: (l) => log(pfp("PRICE", { said: l })), store: { get: () => undefined, set: () => {} } }, { providers, markets: marketsOf(policies), devnet: true, rooms: false });
+  const reader = prices = createPrices({ now: Date.now, sleep, fetch, log: (l) => log(pfp("PRICE", { said: l })), store: { get: () => undefined, set: () => {} } }, { providers, markets: marketsOf(policies), devnet: true, rooms: false });
 
   const pusher = new PushFeedPusher({
-    conn: ring, programId, set, payer, policies, prices, live: cfg.live, log, tickMs: cfg.tickMs, ...(cfg.tickPhaseMs !== undefined ? { tickPhaseMs: cfg.tickPhaseMs } : {}), landWaitMs: cfg.landWaitMs,
+    conn: ring, programId, set, payer, policies, prices: reader, live: cfg.live, log, tickMs: cfg.tickMs, ...(cfg.tickPhaseMs !== undefined ? { tickPhaseMs: cfg.tickPhaseMs } : {}), landWaitMs: cfg.landWaitMs,
     lowBalanceLamports: Math.round(cfg.lowBalanceSol * LAMPORTS_PER_SOL), ...(cfg.healthFile ? { healthFile: cfg.healthFile } : {}), ...(cfg.archiveDir ? { archiveDir: cfg.archiveDir } : {}),
   });
   pusher.setPolicies(policies, doc);
@@ -80,20 +81,20 @@ async function main() {
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { if (stopping) process.exit(1); stopping = true; log(pfp("STOP", { signal: s })); pusher.stop(); });
   if (cfg.once) {
     await sleep(FIRST_LOOK_MS); const r = await pusher.tick();
-    log(pfp("TICK", { once: true, sent: r.sent, batches: r.batches.length, skipped: Object.entries(r.skipped).map(([m, w]) => `${m}=${w}`).join(","), notDue: r.notDue.join(",") })); prices.stop(); return;
+    log(pfp("TICK", { once: true, sent: r.sent, batches: r.batches.length, skipped: Object.entries(r.skipped).map(([m, w]) => `${m}=${w}`).join(","), notDue: r.notDue.join(",") })); reader.stop(); return;
   }
   const table = lutKeeper(lutOpts, lut, (l) => pusher.setLut(l));
   // its own loop: a slow log walk or a table extension never delays a beat
   void (async () => {
     while (!stopping) {
       await new Promise((r) => { setTimeout(r, cfg.feedsEveryMs).unref(); });
-      try { await feeds.poll(); ({ policies, doc } = places()); prices.set(marketsOf(policies)); pusher.setPolicies(policies, doc); void table.want(wanted()); }
+      try { await feeds.poll(); ({ policies, doc } = places()); reader.set(marketsOf(policies)); pusher.setPolicies(policies, doc); void table.want(wanted()); }
       catch (e) { log(pfp("FAIL", { stage: "userfeeds", err: errText(e) })); }
     }
   })();
   // a feed that never had a price does not wait for the beat
-  prices.onReading = (id) => { if (pusher.waits(id)) void pusher.tick(); };
-  await pusher.run(); prices.stop();
+  reader.onReading = (id) => { if (pusher.waits(id)) void pusher.tick(); };
+  await pusher.run(); reader.stop();
 }
 /** a run of one beat waits this long for the mean of the last looks */
 const FIRST_LOOK_MS = 26_000;

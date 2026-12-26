@@ -134,6 +134,11 @@ for (const [many, few, key] of [[19, 41, false], [32, 0, false], [200, 0, true]]
   const can = carries(set), needs = sim.cfg.markets.reduce((n, m) => n + accountsOf(m), 0); assert.deepEqual(can, key ? { tokens: 200, accounts: 600 } : { tokens: 60, accounts: 98 }); assert.ok(markets.length <= can.tokens && needs <= can.accounts, `${needs} accounts`);
   try { sim.start(); for (const m of markets) sim.robot(m.id, 10, 0.05); await sim.run(240); const late = sim.robotRecs.filter((r) => r.t > 40); assert.ok(late.length >= 19 * markets.length); assert.equal(late.filter((r) => !r.res).length, 0, `of ${late.length}`); } finally { sim.close(); }
 });
+test("A: a pool with fine steps is known by what two providers say of it; one alone says nothing, so it takes nobody's place", async () => {
+  const of = (spacing: number) => ({ id: `S${spacing}`, pools: [{ kind: "cl" as const, depth: 400_000, spacing }], dexVol: 0 }), sim = await Sim.make({ markets: [of(1), of(4), of(8), of(64)], seed: 3 }), P = sim.world.providers, own = sim as unknown as { make: (...a: unknown[]) => Prices }, make = own.make; let p!: Prices; own.make = (...a) => (p = make(...a));
+  const fine = () => [1, 4, 8, 64].map((n) => p.fine(sim.m(`S${n}`).pools[0]!.leg.pool)); P[1]!.fault.hang = P[2]!.fault.hang = true;
+  try { sim.start(); await sim.run(10); assert.deepEqual(fine(), [false, false, false, false]); P[1]!.fault.hang = false; await sim.run(20); assert.deepEqual(fine(), [true, true, false, false]); } finally { sim.close(); }
+});
 test("A: how much is carried hangs on the second best of the three providers", () => {
   const k = {}, beta = { callsPerSecond: 0.3 }, ten = { callsPerSecond: 0.3, maxAccounts: 10 }; assert.deepEqual(carries([k, beta, ten]), { tokens: 60, accounts: 98 }); assert.deepEqual(carries([ten, k, beta]), { tokens: 60, accounts: 98 }); assert.deepEqual(carries([k, beta, k]), { tokens: 200, accounts: 600 });
   assert.deepEqual(carries([k, beta, k], 100), { tokens: 100, accounts: 300 }, "a setting of fewer tokens is one of fewer accounts too"); assert.deepEqual(carries([k, beta, ten], 28), { tokens: 28, accounts: 84 }); assert.deepEqual(carries([k, beta, ten], 40), { tokens: 40, accounts: 98 });

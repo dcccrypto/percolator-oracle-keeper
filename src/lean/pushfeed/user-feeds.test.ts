@@ -64,7 +64,7 @@ function setup(stateFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pfp-
   const root = Buffer.alloc(ROOT_SIZE); ADMIN.toBuffer().copy(root, 8);
   chain.accounts.set(deriveRoot(PROG)[0].toBase58(), { data: root, owner: PROG, lamports: 1, executable: false });
   const clock = { sec: T0 }, logs: string[] = [];
-  const make = (marketsPerCheck?: number, places: Pick<UserFeedsOpts, "most" | "first"> = {}) => new UserFeeds({ ...places, marketsPerCheck, conn: chain, programId: PROG, set: SET, adapterProgram: ADAPTER, coreProgram: CORE, stateFile, log: (l) => logs.push(l), now: () => clock.sec * 1000 });
+  const make = (marketsPerCheck?: number, places: Pick<UserFeedsOpts, "most" | "first" | "fine"> = {}) => new UserFeeds({ ...places, marketsPerCheck, conn: chain, programId: PROG, set: SET, adapterProgram: ADAPTER, coreProgram: CORE, stateFile, log: (l) => logs.push(l), now: () => clock.sec * 1000 });
   return { chain, clock, logs, make, uf: make(), stateFile };
 }
 const feeds = (u: UserFeeds) => u.active().map((l) => l.policy.feed).sort();
@@ -431,6 +431,34 @@ test("places: a feed that slept starts at the back, woken or with a new market; 
   chain.market(a.f, { oi: 9n }); clock.sec += 60; await u.poll(); assert.deepEqual(served(), [b.f, older.f]); u = make(undefined, places); assert.deepEqual(served(), [b.f, older.f], "from the state file"); await u.poll(); assert.deepEqual(served(), [b.f, older.f]);
   // the positions are closed: for ten checks nothing changes (one answer that leaves something out proves nothing), then the place is free
   mine.oi(0n); for (let i = 0; i < MISSES_ALLOWED; i++) { clock.sec += 60; await u.poll(); assert.equal(served()[0], b.f, `check ${i}`); } clock.sec += 60; await u.poll(); assert.deepEqual(served(), [older.f, a.f]);
+});
+for (const dead of [0, 60]) for (const mine of ["before", "after"]) test(`places: a token whose market has positions keeps its place in three robots, whatever other markets a stranger makes on it and opens and closes positions in, read ${mine} its own, and with ${dead} closed ones on another feed`, async () => {
+  const { chain, clock, make, stateFile } = setup(), most = { tokens: 100, accounts: 11 }, dir = path.dirname(stateFile), [a, b] = [Keypair.generate().publicKey, Keypair.generate().publicKey].sort((x, y) => (x.toBase58() < y.toBase58() ? -1 : 1)) as [PublicKey, PublicKey];
+  const older = chain.create(ev({ p: pool(3) }), T0 - 300), held = chain.create(ev(), T0 - 200), theirs = chain.create(ev(), T0 - 100); chain.market(older.f); chain.market(held.f, { at: mine === "before" ? b : a, oi: 1_000n });
+  const robot = (n: number) => { const u = make(20, { most }); (u as unknown as { o: UserFeedsOpts }).o.stateFile = path.join(dir, `r${n}.json`); (u as unknown as { load(): void }).load(); return u; }, robots = [robot(0), robot(1), robot(2)];
+  const checks = async (n: number) => { for (let i = 0; i < n; i++) { clock.sec += 60; for (const u of robots) await u.poll(); for (const u of robots) assert.ok(u.places().doc.served.includes(held.f), `lost after ${i + 1} checks`); } };
+  await checks(2); const other = chain.market(held.f, { at: mine === "before" ? a : b, oi: 1n }); await checks(2); for (let i = 0; i < dead; i++) chain.accounts.delete(chain.market(theirs.f, { status: 2 }).market); await checks(2);
+  other.oi(0n); await checks(30); for (let i = 0; i < dead; i++) chain.accounts.delete(chain.market(held.f, { status: 2 }).market); robots[1] = robot(1); await checks(30); assert.deepEqual(robots[0]!.places().waiting, [older.f], "who has none waits");
+});
+test("places: when the reading of closed markets fails, those of the feeds that are awake have been read; when theirs fails nothing changes", async () => {
+  const { chain, clock, make } = setup(), e = chain.create(ev(), T0 - 2 * AWAKE_SEC), idle = chain.create(ev(), T0 - 2 * AWAKE_SEC), m = chain.market(e.f); for (let i = 0; i < 300; i++) chain.market(idle.f, { status: 1 }); const uf = make(); await uf.poll(); assert.deepEqual(feeds(uf), [e.f]);
+  let left = 1; const base = chain.getMultipleAccountsInfo.bind(chain), pos = () => (uf as unknown as { used: Map<string, { pos: number }> }).used.get(e.f)!.pos; chain.getMultipleAccountsInfo = async (keys) => { if (left-- <= 0) throw new Error("429"); return base(keys); }; m.oi(5n); clock.sec += 60; await uf.poll(); assert.ok(pos() > 0);
+  const was = pos(); left = 0; clock.sec += 60; await uf.poll(); assert.equal(pos(), was); for (let i = 0; i < 3 * MISSES_ALLOWED; i++) { left = 0; clock.sec += 60; await uf.poll(); } assert.equal(pos(), was, "a node that does not answer proves nothing"); assert.deepEqual(feeds(uf), [e.f]);
+});
+test("places: the markets of sleeping feeds are read in turn, and nobody is passed over when others leave the turn", async () => {
+  for (let k = 0; k < 40; k++) {
+    const { chain, clock, make } = setup(), at = T0 - 2 * AWAKE_SEC, es = Array.from({ length: 30 }, () => chain.create(ev(), at).f), live = es.filter((_, i) => i % 5 === 0).sort(), uf = make(10); for (const f of es) chain.market(f, { status: live.includes(f) ? 0 : 1 });
+    for (let i = 0; i < 6; i++) { await uf.poll(); clock.sec += 60; } assert.deepEqual(feeds(uf), live, "one lap: 30 feeds, five or more a check");
+  }
+});
+test("places: closed markets on a token that is served are read ten times, then in turn; one that an answer left out once is still read in every check", async () => {
+  const { chain, clock, make } = setup(), e = chain.create(ev(), T0), m = chain.market(e.f, { oi: 1n }), uf = make(20), reads: string[][] = []; for (let i = 0; i < 300; i++) chain.market(e.f, { status: 1 });
+  let out = false; const base = chain.getMultipleAccountsInfo.bind(chain); chain.getMultipleAccountsInfo = async (keys) => { const l = keys.map((k) => k.toBase58()); reads.at(-1)?.push(...l); return (await base(keys)).map((x, i) => (out && l[i] === m.market ? null : x)); };
+  const check = async (n: number) => { for (let i = 0; i < n; i++) { clock.sec += 60; reads.push([]); await uf.poll(); assert.ok(reads.at(-1)!.includes(m.market), "the market with the positions"); } }; await check(MISSES_ALLOWED); assert.ok(reads.at(-1)!.length >= 301); await check(1); assert.ok(reads.at(-1)!.length <= 21, `${reads.at(-1)!.length}`); out = true; await check(1); out = false; await check(9);
+});
+test("places: a pool with fine steps counts as three accounts, and who does not fit then waits, not those before; the state file says who is served, also when only that has changed", async () => {
+  const { chain, clock, make, stateFile } = setup(), fine = new Set<string>(), a = chain.create(ev(), T0 - 3), b = chain.create(ev({ p: pool(3, "wp") }), T0 - 2), uf = make(undefined, { most: { tokens: 9, accounts: 8 }, fine: (p) => fine.has(p) }), file = () => JSON.parse(fs.readFileSync(stateFile, "utf8")).served; await uf.poll(); assert.deepEqual(file(), [a.f, b.f].sort());
+  fine.add(b.p[0]![1]); clock.sec += 3; await uf.poll(); assert.deepEqual(file(), [a.f, b.f].sort()); assert.equal(uf.places().doc.accounts.taken, 8); fine.add(b.p[1]![1]); clock.sec += 3; await uf.poll(); assert.deepEqual(file(), [a.f]); assert.deepEqual(uf.places().waiting, [b.f]);
 });
 test("places: the market with the positions is read in every check, however many empty ones strangers make for the same feed", async () => {
   const { chain, clock, make } = setup(), e = chain.create(ev(), T0), ks = Array.from({ length: 41 }, () => Keypair.generate().publicKey).sort((a, b) => (a.toBase58() < b.toBase58() ? -1 : 1)); chain.market(e.f, { at: ks.at(-1)!, oi: 1n }); const uf = make(4); await uf.poll(); for (const at of ks.slice(0, -1)) chain.market(e.f, { at });

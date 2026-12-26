@@ -7,18 +7,22 @@ import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AddressInfo } from "node:net";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import { RC_CFG_SIZE } from "./lean/rewrite/vendor/companions/risk.js";
 import { GENESIS_HASH } from "./rpc-failover.ts";
+import { DEVNET_GENESIS } from "./lean/pushfeed/endpoints.ts";
 import { V2_SIZE, PFR2 } from "./lean/pushfeed/feed.ts";
+import { clockAccount, PROG, SET, setAccount } from "./lean/pushfeed/testkit.ts";
+import { AWAKE_SEC } from "./lean/pushfeed/user-feeds.ts";
+import type { FeedEvent } from "./lean/pushfeed/user-policy.ts";
 import { fakeProvider, pumpPools, type Provider } from "./lean/price/testkit.ts";
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms)), KEYS = ["ab12", "k9x2short", "SECRET-with.dots_and-dashes"], STACK = "st4ck-node-key", CAP = 5_000_000_000n;
 const K = () => Keypair.generate().publicKey, put = (d: Buffer, k: PublicKey, o: number) => { k.toBuffer().copy(d, o); };
 /** a stack with `n` markets, a chain that quotes its own address when it refuses, three providers */
-async function world(n: number, own = false, made: { cap?: bigint; genesis?: string } = {}) {
+async function world(n: number, own = false, made: { cap?: bigint; genesis?: string; /** so many of them have a place */ served?: number } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orders-feed-")), file = (f: string, v: unknown) => { const p = path.join(dir, f); fs.writeFileSync(p, typeof v === "string" ? v : JSON.stringify(v), { mode: 0o600 }); return p; };
-  const rc = K(), rp = K(), mints = Array.from({ length: n }, () => K().toBase58()), pools = pumpPools(mints.map((mint, i) => ({ mint, usd: 0.05 * (i + 1) }))), cfgs: object[] = [], relays: object[] = [], feeds: object[] = [], ids: string[] = [], accounts = new Map<string, object>();
+  const rc = K(), rp = K(), mints = Array.from({ length: n }, () => K().toBase58()), pools = pumpPools(mints.map((mint, i) => ({ mint, usd: 0.05 * (i + 1) }))), cfgs: object[] = [], relays: object[] = [], feeds: { event: FeedEvent }[] = [], ids: string[] = [], accounts = new Map<string, object>();
   const js = (owner: PublicKey, size: number, f: (d: Buffer) => void) => { const d = Buffer.alloc(size); f(d); return { owner: owner.toBase58(), lamports: 1, executable: false, rentEpoch: 0, data: [d.toString("base64"), "base64"] }; };
   mints.forEach((mint, i) => {
     const id = K(), market = K(), feed = K(); ids.push(id.toBase58());
@@ -29,11 +33,11 @@ async function world(n: number, own = false, made: { cap?: bigint; genesis?: str
   });
   const chain = { refuses: false }, stack = http.createServer((q, r) => { let t = ""; q.on("data", (d) => (t += d)); q.on("end", () => {
     const j = JSON.parse(t); r.setHeader("content-type", "application/json"); if (chain.refuses) { r.statusCode = 403; r.end(`bad key in ${q.url}`); return; }
-    const result = j.method === "getGenesisHash" ? made.genesis ?? K().toBase58() : j.method === "getProgramAccounts" ? (j.params[0] === rc.toBase58() ? cfgs : relays) : { context: { slot: 1 }, value: j.params[0].map((k: string) => accounts.get(k) ?? null) }; r.end(JSON.stringify({ jsonrpc: "2.0", id: j.id, result }));
+    const result = j.method === "getGenesisHash" ? made.genesis ?? K().toBase58() : j.method === "getProgramAccounts" ? (j.params[0] === rc.toBase58() ? cfgs : relays) : j.method === "getBalance" ? { context: { slot: 1 }, value: 5_000_000_000 } : j.method !== "getMultipleAccounts" ? null : { context: { slot: 1 }, value: j.params[0].map((k: string) => accounts.get(k) ?? null) }; r.end(JSON.stringify({ jsonrpc: "2.0", id: j.id, result }));
   }); }); await new Promise<void>((ok) => stack.listen(0, "127.0.0.1", ok));
   const seen = KEYS.map(() => (own ? new Map(pools.accounts) : pools.accounts)), nodes = await Promise.all(KEYS.map((k, i) => fakeProvider(seen[i]!, k))) as [Provider, Provider, Provider];
-  const env = { OF_MANIFEST: file("m.json", { programs: { risk_controller: { id: rc.toBase58() }, feed_relay: { id: rp.toBase58() } }, singletons: { relayRoot: "x", pushSet: "y" } }), OF_FEEDS: file("f.json", { feeds }), OF_MARKETS: path.join(dir, "markets.json"), OF_RPC_URL: `http://127.0.0.1:${(stack.address() as AddressInfo).port}/v2/${STACK}`, OF_PORT: `${20_000 + Math.floor(Math.random() * 40_000)}`, OF_PROVIDERS: file("p.json", nodes.map((x, i) => ({ url: x.url, header: "x-api-key", keyFile: file(`k${i}`, KEYS[i]!) }))) };
-  return { dir, ids, pools, seen, nodes, chain, env, file, close: () => { for (const x of nodes) x.close(); stack.close(); stack.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  const env = { OF_MANIFEST: file("m.json", { programs: { risk_controller: { id: rc.toBase58() }, feed_relay: { id: rp.toBase58() } }, singletons: { relayRoot: "x", pushSet: "y" } }), OF_FEEDS: file("f.json", { feeds, served: feeds.slice(0, made.served ?? n).map((x) => x.event.f) }), OF_MARKETS: path.join(dir, "markets.json"), OF_RPC_URL: `http://127.0.0.1:${(stack.address() as AddressInfo).port}/v2/${STACK}`, OF_PORT: `${20_000 + Math.floor(Math.random() * 40_000)}`, OF_PROVIDERS: file("p.json", nodes.map((x, i) => ({ url: x.url, header: "x-api-key", keyFile: file(`k${i}`, KEYS[i]!) }))) };
+  return { dir, ids, feeds, accounts, js, pools, seen, nodes, chain, env, file, close: () => { for (const x of nodes) x.close(); stack.close(); stack.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 type Tick = { m: string; at: number; px: string; long: string; short: string; capUsd: string; got: number };
 function run(env: Record<string, string>) {
@@ -54,6 +58,37 @@ test("orders are filled on a state from after they came, also when any one provi
     w.chain.refuses = true; w.nodes[0].mode = "refuses"; w.nodes[2].mode = "refuses"; await sleep(3_500); assert.equal((await r.order(w.ids[0]!)).wait, Infinity, "two away"); const health = await (await fetch(`http://127.0.0.1:${w.env.OF_PORT}/`)).text(); assert.equal(JSON.parse(health).nodes.length, 3);
     assert.match(r.me.out, /markets: error 403/); for (const k of [...KEYS, STACK]) assert.ok(!(r.me.out + health + fs.readdirSync(w.dir).filter((f) => f.startsWith("markets")).map((f) => fs.readFileSync(path.join(w.dir, f), "utf8")).join()).includes(k), k);
   } finally { r.me.p.kill(); await r.over; w.close(); }
+});
+const until = async (what: string, ok: () => boolean, ms = 30_000) => { for (const end = Date.now() + ms; !ok(); await sleep(100)) assert.ok(Date.now() < end, what); }, json = (f: string) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return undefined; } };
+/** writes a robot's file: the feeds of all, and whom it serves */
+const lister = (w: Awaited<ReturnType<typeof world>>, f: string) => (at: number[] | undefined) => { fs.writeFileSync(`${f}.n`, JSON.stringify({ feeds: w.feeds, ...(at ? { served: at.map((i) => w.feeds[i]!.event.f) } : {}) })); fs.renameSync(`${f}.n`, f); };
+/** the pools that are asked for, out of these */
+const asked = (w: Awaited<ReturnType<typeof world>>) => w.pools.at.flatMap((p, i) => (w.nodes.some((n) => n.asked.has(p)) ? [i] : [])), served = (w: Awaited<ReturnType<typeof world>>) => (json(w.env.OF_MARKETS) ?? []).map((x: { pool: { cfg: string } }) => w.ids.indexOf(x.pool.cfg)).sort();
+test("only who has a place on the robots' lists is served and asked for, however many feeds and markets there are; a file without a list changes nothing", { timeout: 60_000 }, async () => {
+  const w = await world(40, false, { served: 3 }), r = run(w.env), list = lister(w, w.env.OF_FEEDS); try {
+    await r.listen(); await r.order(w.ids[0]!); await sleep(3_000); assert.deepEqual(served(w), [0, 1, 2]); assert.deepEqual(asked(w), [0, 1, 2]); assert.equal((await r.order(w.ids[7]!)).wait, Infinity, "an order for one that has no place");
+    list([1, 2, 39]); await until("the new list", () => served(w).join() === "1,2,39"); await sleep(1_000); for (const n of w.nodes) n.asked.clear(); await sleep(4_000); assert.deepEqual(asked(w), [1, 2, 39]);
+    list(undefined); await until("it says so", () => /0 of 1 robots' files say who is served/.test(r.me.out)); assert.deepEqual(served(w), [1, 2, 39]); assert.ok((await r.order(w.ids[39]!)).t);
+  } finally { r.me.p.kill(); await r.over; w.close(); }
+});
+test("no robot is needed: while any one is away, with its last list or without a file, a new market gets its price and one that has lost its place goes; whom one robot alone serves is not served; with two files gone nothing changes", { timeout: 90_000 }, async () => {
+  const w = await world(8), files = [0, 1, 2].map((i) => path.join(w.dir, `robot-${i}.json`)), lists = files.map((f) => lister(w, f)); for (const l of lists) l([0, 1]); const r = run({ ...w.env, OF_FEEDS: files.join() }); try {
+    await r.listen(); assert.deepEqual(served(w), [0, 1]); let now = [0, 1];
+    for (const away of [0, 1, 2]) { const next = [0, 2 + away]; lists.forEach((l, i) => { if (i !== away) l(next); }); await until(`robot ${away} is away`, () => served(w).join() === next.join()); assert.ok((await r.order(w.ids[2 + away]!)).t, "the new market has a price"); lists[away]!(next); now = next; }
+    fs.rmSync(files[0]!); lists[1]!([...now, 5]); lists[2]!([...now, 5]); await until("a file is gone", () => served(w).join() === "0,4,5"); lists[1]!([0, 4, 5, 6]); lists[2]!([0, 4, 5, 7]); await sleep(4_000); assert.deepEqual(served(w), [0, 4, 5], "one robot alone");
+    lists[1]!(undefined); await until("it says so", () => /1 of 3 robots' files say who is served/.test(r.me.out)); await sleep(3_500); assert.deepEqual(served(w), [0, 4, 5]);
+  } finally { r.me.p.kill(); await r.over; w.close(); }
+});
+test("the started robot and the started feed serve the same few, those that the robot has places for: the launch market first, asleep or not, nobody who waits or sleeps; and both follow when somebody's place is free", { timeout: 120_000 }, async () => {
+  const w = await world(4, false, { genesis: DEVNET_GENESIS }), kp = Keypair.generate(), now = Math.floor(Date.now() / 1000), born = [now - 9 * AWAKE_SEC, now - AWAKE_SEC + 25, now - 60, now - 9 * AWAKE_SEC], state = path.join(w.dir, "robot.json"), pub = path.join(w.dir, "public.json"); // the launch market; one that sleeps in 25 s; one that waits for its place; one that sleeps
+  for (const [k, a] of [[SYSVAR_CLOCK_PUBKEY, clockAccount(now)], [SET, setAccount({ keys: [{ key: kp.publicKey }], confCapBps: 100n })]] as const) w.accounts.set(k.toBase58(), { ...w.js(a.owner, a.data.length, (d) => { a.data.copy(d); }) });
+  fs.writeFileSync(state, JSON.stringify({ v: 1, program: PROG.toBase58(), set: SET.toBase58(), cursor: "done", feeds: w.feeds.map((x, i) => ({ event: x.event, createdAt: born[i] })), pending: [], wakes: [], used: [], nextWalkAt: now + 3_600 }));
+  const robot = spawn(process.execPath, ["--import", "tsx/esm", "src/lean-pushfeed-pusher.ts"], { cwd: path.join(import.meta.dirname, ".."), env: { PATH: process.env.PATH ?? "", PFP_RPC_URL: w.env.OF_RPC_URL, PFP_KEYPAIR: w.file("key.json", [...kp.secretKey]), PFP_PROGRAM_ID: PROG.toBase58(), PFP_SET: SET.toBase58(), PFP_RELAY_PROGRAM: PROG.toBase58(), PFP_CORE_PROGRAM: PROG.toBase58(), PFP_USER_FEEDS_STATE: state, PFP_USER_FEEDS_MS: "1000", PFP_LUT_FILE: path.join(w.dir, "lut.json"), PFP_PROVIDERS: w.env.OF_PROVIDERS, PFP_MAX_TOKENS: "2", PFP_FIRST_FEEDS: w.feeds[0]!.event.f, PFP_PUBLIC_FILE: pub } });
+  let out = ""; for (const s of [robot.stdout, robot.stderr]) s.on("data", (d) => { out += d; }); const over = new Promise((ok) => robot.on("close", ok)), names = (at: number[]) => at.map((i) => w.feeds[i]!.event.f).sort().join(), says = (at: number[]) => json(state)?.served?.join() === names(at) && json(pub)?.tokens.served.join() === names(at); let r: ReturnType<typeof run> | undefined; try {
+    await until("the robot's list", () => says([0, 1]), 24_000).catch((e) => { throw new Error(`${(e as Error).message}: ${out}`); }); assert.equal(json(pub).tokens.waiting.join(), names([2])); assert.equal(json(pub).tokens.room, false); await until("the robot's looks", () => asked(w).length > 0); assert.deepEqual(asked(w), [0, 1]);
+    r = run({ ...w.env, OF_FEEDS: state }); await r.listen(); assert.deepEqual(served(w), [0, 1]); await until("the free place", () => says([0, 2]), 40_000); await until("in the feed", () => served(w).join() === "0,2");
+    await sleep(1_500); for (const n of w.nodes) n.asked.clear(); await sleep(7_000); assert.deepEqual(asked(w), [0, 2]); assert.equal(robot.exitCode, null, out);
+  } finally { robot.kill("SIGKILL"); await over; r?.me.p.kill(); await r?.over; w.close(); }
 });
 test("the price rises while they are asked, and provider 2 is a moment ahead: a buyer pays the top of what both had, a seller gets the bottom", { timeout: 60_000 }, async () => {
   const w = await world(1, true), r = run(w.env), t0 = Date.now(), at = (ms: number) => 1 + (Date.now() - t0 + ms) / 200_000, rise = setInterval(() => w.seen.forEach((on, i) => w.pools.move(0, at(i === 1 ? 1_500 : 0), on)), 20); w.nodes[2].mode = "refuses"; try {

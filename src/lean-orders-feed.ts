@@ -1,7 +1,7 @@
 /**
  * The orders feed: gives the price servers of one machine the price of every open market, and an order the first price that is from after it came. All of that is `lean/price`; this file finds the markets and speaks HTTP.
  * Reads only: the stack's pools and their relays from the chain, the tokens' pools from the three providers of OF_PROVIDERS (lean/price/settings.ts), their 24 h volume from DexScreener.
- *   OF_RPC_URL (the stack's chain), OF_PROVIDERS, OF_MANIFEST (public stack manifest), OF_FEEDS (the state file of this machine's price robot: which feed reads which pools),
+ *   OF_RPC_URL (the stack's chain), OF_PROVIDERS, OF_MANIFEST (public stack manifest), OF_FEEDS (the state files of the price robots, with commas: which feed reads which pools, and whom each serves. Who is on the lists of more than half of them is served, and nobody else: it takes two of three robots to give a market a price, and none of them is needed),
  *   OF_MARKETS (the file it writes for the price servers; `.room` beside it is what it remembers of the depth), OF_PORT, OF_MIN_USD (5, the least order)
  * GET /ticks: one JSON line per price, `{m, at, px, long, short, capUsd}`, for as long as the connection stays: it serves every order that came before `at` (Date.now of this machine). A buyer pays `long`, a seller gets `short`.
  * GET /order?m=<pool>: an order waits for its price; GET /: health.
@@ -15,7 +15,7 @@ import { marketOf, toUnits, Volumes } from "./lean/price/market.ts";
 import type { MarketCfg } from "./lean/price/pools.ts";
 import { fileStore, readProviders, sleep } from "./lean/price/settings.ts";
 import { parseAnyFeed } from "./lean/pushfeed/feed.ts";
-import { errText } from "./lean/pushfeed/log.ts";
+import { errText, Said } from "./lean/pushfeed/log.ts";
 import { expandUserPolicy, type FeedEvent } from "./lean/pushfeed/user-policy.ts";
 import { parseRelayCfg, RELAY_CFG_SIZE, SOURCE_PUSH } from "./lean/rewrite/vendor/companions/feedrelay.js";
 import { deriveRcPda, RC_CFG_SIZE } from "./lean/rewrite/vendor/companions/risk.js";
@@ -28,7 +28,7 @@ process.on("uncaughtException", (e) => { log(`stopped: ${errText(e)}`); process.
 function settings() {
   try {
     const M = JSON.parse(fs.readFileSync(need("OF_MANIFEST"), "utf8")), id = (n: string) => new PublicKey(M.programs[n].id), minUsd = Math.round(Number(process.env.OF_MIN_USD ?? 5) * 1e6), port = Number(need("OF_PORT")); if (!(minUsd >= 0) || !(port >= 0)) throw new Error("OF_MIN_USD and OF_PORT must be numbers");
-    return { M, rc: id("risk_controller"), relayProg: id("feed_relay"), providers: readProviders(need("OF_PROVIDERS")), feeds: need("OF_FEEDS"), markets: need("OF_MARKETS"), minUsd: `${minUsd}`, port, conn: new Connection(need("OF_RPC_URL"), { commitment: "processed", disableRetryOnRateLimit: true }) };
+    return { M, rc: id("risk_controller"), relayProg: id("feed_relay"), providers: readProviders(need("OF_PROVIDERS")), feeds: need("OF_FEEDS").split(","), markets: need("OF_MARKETS"), minUsd: `${minUsd}`, port, conn: new Connection(need("OF_RPC_URL"), { commitment: "processed", disableRetryOnRateLimit: true }) };
   } catch (e) { log(`refusing to start: ${(e as Error).message}`); process.exit(1); }
 }
 const S = settings();
@@ -38,7 +38,9 @@ interface Market { cfg: MarketCfg; unitExp: number; /** the most a side that the
 const markets = new Map<string, Market>(), last = new Map<string, string>(), outs = new Set<http.ServerResponse>();
 
 async function find(): Promise<Market[]> {
-  const events = new Map<string, FeedEvent>(JSON.parse(fs.readFileSync(S.feeds, "utf8")).feeds.map((x: { event: FeedEvent }) => [x.event.f, x.event]));
+  const lists = S.feeds.flatMap((f) => { try { const { feeds, served } = JSON.parse(fs.readFileSync(f, "utf8")) as { feeds: { event: FeedEvent }[]; served?: string[] }; if (!Array.isArray(served)) return []; const on = new Set(served); return [new Map(feeds.filter((x) => on.has(x.event.f)).map((x) => [x.event.f, x.event]))]; } catch { return []; } }), most = Math.floor(S.feeds.length / 2) + 1;
+  if (lists.length < most) throw new Said(`${lists.length} of ${S.feeds.length} robots' files say who is served`);
+  const events = new Map(lists.flatMap((l) => [...l]).filter(([f]) => lists.filter((l) => l.has(f)).length >= most));
   const [cfgs, relays] = await Promise.all([S.conn.getProgramAccounts(S.rc, { filters: [{ dataSize: RC_CFG_SIZE }] }), S.conn.getProgramAccounts(S.relayProg, { filters: [{ dataSize: RELAY_CFG_SIZE }] })]);
   const by = new Map<string, { at: string; feed: string }>(); for (const r of relays) { try { const c = parseRelayCfg(r.account.data as Buffer); if (c.mode === 1 && c.sourceType === SOURCE_PUSH) by.set(c.market.toBase58(), { at: r.pubkey.toBase58(), feed: c.sourceAccount.toBase58() }); } catch { /* another layout */ } }
   const found = cfgs.flatMap((x) => { const d = x.account.data as Buffer, k = (o: number) => new PublicKey(d.subarray(o, o + 32)).toBase58(); if (d.readUInt32LE(0) !== 0x43524c50 || d[7] !== V_ORDERS) return []; const r = by.get(k(72)), e = r && events.get(r.feed); return r && e ? [{ id: x.pubkey, core: k(8), dex: k(40), market: k(72), lp: k(104), relay: r.at, feed: r.feed, e }] : []; });

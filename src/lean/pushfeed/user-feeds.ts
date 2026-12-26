@@ -59,6 +59,7 @@ export interface UserFeedsOpts {
   stateFile: string; log: Log; now?: () => number; marketsPerCheck?: number;
   /** how many tokens have a place, and how many accounts a look at all of them may need (price/index.ts, `carries`) */ most?: { tokens: number; accounts: number };
   /** feeds that always have one, whatever becomes of them: the launch markets */ first?: string[];
+  /** has this pool steps so fine that its depth takes many accounts (price/index.ts, `fine`)? */ fine?: (pool: string) => boolean;
 }
 /** who is served, and whether one more could be: what the create page asks before anybody pays */
 export interface Places { served: LoadedPolicy[]; /** awake, but without a place: no price service */ waiting: string[]; doc: { room: boolean; max: number; taken: number; accounts: { max: number; taken: number }; served: string[]; waiting: string[] } }
@@ -69,7 +70,7 @@ interface Used { misses: number; flat: number; pos: number }
 interface Pending { event: FeedEvent; createdAt: number; seenAt: number; tries: number }
 interface Wake { feed: string; sig: string; at: number }
 interface Walk { head: string; before: string }
-interface StateDoc { v: 1; program: string; set: string; cursor?: string; walk?: Walk; feeds: { event: FeedEvent; createdAt: number; wokenAt?: number; since?: number; slept?: boolean }[]; /** feeds with positions, and from when */ positions?: Record<string, number>; pending: Pending[]; wakes: Wake[]; used: string[]; rewalk?: boolean; /** unix s the log is read from its start again */ nextWalkAt?: number }
+interface StateDoc { v: 1; program: string; set: string; cursor?: string; walk?: Walk; feeds: { event: FeedEvent; createdAt: number; wokenAt?: number; since?: number; slept?: boolean }[]; /** feeds with positions, and from when */ positions?: Record<string, number>; pending: Pending[]; wakes: Wake[]; used: string[]; /** who has a place now (`places`): the orders feed serves these and nobody else */ served: string[]; rewalk?: boolean; /** unix s the log is read from its start again */ nextWalkAt?: number }
 
 const policyOf = (e: FeedEvent): LoadedPolicy => loadPolicy(expandUserPolicy(e), "<feed-log>");
 
@@ -80,12 +81,12 @@ export class UserFeeds {
   private cursor: string | undefined;
   private walk: Walk | undefined;
   private used = new Map<string, Used>(); // feeds an Active market reads
-  private live = new Map<string, boolean>(); // markets found Active in the last check, and whether there are positions in it: read first in the next one
-  private turn = 0; private nextMarket = new Map<string, number>(); // whose turn it is: feeds with a live market, and the markets of each feed
+  private quiet = new Map<string, number>(); // markets, and in how many readings in a row they were not Active
+  private lastFeed: string | undefined; private lastMarket = new Map<string, string>(); // whose turn it was last, and which market of each feed
   private auths = new Map<string, PublicKey>(); // adapter -> its oracle PDA: finding one costs ~0.4 ms, and strangers can make adapters
   private rewalk = false; private rewalkedAt = -Infinity; private nextWalkAt: number;
   private marketAtMs = -Infinity;
-  private dirty = false;
+  private dirty = false; private served: string[] = [];
   private readonly logAddress: PublicKey;
   constructor(private o: UserFeedsOpts) { this.logAddress = feedLogAddress(o.programId, o.set); this.nextWalkAt = this.nowSec() + REWALK_SEC; this.load(); }
   private nowSec() { return Math.floor((this.o.now ?? Date.now)() / 1000); }
@@ -111,7 +112,7 @@ export class UserFeeds {
       v: 1, program: this.o.programId.toBase58(), set: this.o.set.toBase58(), ...(this.cursor ? { cursor: this.cursor } : {}), ...(this.walk ? { walk: this.walk } : {}),
       feeds: [...this.accepted.values()].map(({ event, createdAt, wokenAt, since, slept }) => ({ event, createdAt, ...(wokenAt !== undefined ? { wokenAt } : {}), ...(since !== undefined ? { since } : {}), ...(slept ? { slept } : {}) })),
       positions: Object.fromEntries([...this.used].flatMap(([f, u]) => (u.pos ? [[f, u.pos]] : []))),
-      pending: [...this.pending.values()], wakes: [...this.wakes.values()], used: [...this.used.keys()], ...(this.rewalk ? { rewalk: true } : {}), nextWalkAt: this.nextWalkAt,
+      pending: [...this.pending.values()], wakes: [...this.wakes.values()], used: [...this.used.keys()], served: this.served, ...(this.rewalk ? { rewalk: true } : {}), nextWalkAt: this.nextWalkAt,
     };
     try {
       const tmp = `${this.o.stateFile}.${process.pid}.tmp`;
@@ -131,7 +132,7 @@ export class UserFeeds {
     try { await this.checkWakes(); } catch (e) { this.fail("feedwake", e); }
     const t = (this.o.now ?? Date.now)();
     if (this.accepted.size && t - this.marketAtMs >= MARKET_CHECK_MS) try { await this.checkMarkets(); this.marketAtMs = t; } catch (e) { this.fail("feedmarkets", e); }
-    this.sleepers(); this.save();
+    this.sleepers(); const { served } = this.places().doc; if (served.join() !== this.served.join()) { this.served = served; this.dirty = true; } this.save();
   }
   private awake(a: Accepted): boolean { return this.used.has(a.event.f) || this.nowSec() - Math.max(a.createdAt, a.wokenAt ?? 0) < AWAKE_SEC; }
   /** who wakes after a sleep starts at the back: an old feed that was put away does not come before those that are served meanwhile */
@@ -244,34 +245,22 @@ export class UserFeeds {
     return a;
   }
 
-  /**
-   * At most `max` markets, so that no feed's markets can crowd out another's: first one live market of each feed that had one in the last check (up to half of `max`),
-   * then the others, one of each feed at a time, feeds without such a market first; each feed goes on where its last turn ended.
-   */
-  private marketsToRead(bound: { feed: string; market: PublicKey }[], max: number): string[] {
-    const sets = new Map<string, Set<string>>(), out = new Set<string>();
+  /** At most `max` markets, one of each feed at a time. It goes on after the feed, and in a feed after the market, that was read last: by name, so that nobody is passed over when others come or go */
+  private inTurn(bound: { feed: string; market: PublicKey }[], max: number): string[] {
+    const sets = new Map<string, Set<string>>(), out = new Set<string>(), after = (l: Iterable<string>, last = "") => { const s = [...l].sort(), i = s.findIndex((x) => x > last); return i > 0 ? [...s.slice(i), ...s.slice(0, i)] : s; };
     for (const b of bound) { const l = sets.get(b.feed) ?? new Set(); sets.set(b.feed, l.add(b.market.toBase58())); }
-    const lists = new Map([...sets].map(([f, l]) => [f, [...l].sort()]));
-    // every check starts further on, so with more feeds than a check reads each has its turn too
-    const half = Math.ceil(max / 2), all = [...lists.keys()].sort(), start = all.length ? this.turn % all.length : 0, feeds = [...all.slice(start), ...all.slice(0, start)]; this.turn = start + half;
-    const alive = new Map(feeds.flatMap((f) => { const l = lists.get(f)!, k = l.find((x) => this.live.get(x)) ?? l.find((x) => this.live.has(x)); return k ? [[f, k] as const] : []; }));
-    for (const k of [...alive.values()].slice(0, half)) out.add(k);
-    for (const f of [...this.nextMarket.keys()]) if (!lists.has(f)) this.nextMarket.delete(f);
-    for (const group of [feeds.filter((f) => !alive.has(f)), feeds.filter((f) => alive.has(f))]) {
-      const left = new Map(group.map((f) => [f, lists.get(f)!.length]));
-      while (left.size && out.size < max) for (const [f, n] of left) {
-        if (out.size >= max) break;
-        const l = lists.get(f)!, at = (this.nextMarket.get(f) ?? 0) % l.length;
-        out.add(l[at]!); this.nextMarket.set(f, at + 1); if (n > 1) left.set(f, n - 1); else left.delete(f);
-      }
-    }
+    for (const f of [...this.lastMarket.keys()]) if (!sets.has(f)) this.lastMarket.delete(f);
+    const all = after(sets.keys(), this.lastFeed), lists = new Map(all.map((f) => [f, after(sets.get(f)!, this.lastMarket.get(f))])); this.lastFeed = all[Math.min(max, all.length) - 1];
+    for (let n = 0, left = all; left.length && out.size < max; n++) { left = left.filter((f) => lists.get(f)!.length > n); for (const f of left) if (out.size < max) { const k = lists.get(f)![n]!; out.add(k); this.lastMarket.set(f, k); } }
     return [...out];
   }
 
   /**
    * Feeds that an Active Core market reads: adapter configs of known feeds, then their markets (the market must name the adapter's PDA as its oracle). A market is read once
-   * however many adapters name it, and at most MARKETS_PER_CHECK in one check; a feed with a market still unread keeps its last answer. A feed counts in either leg
-   * (price or quote) and in either layout. Being wrong here only costs pushes or a sleeping feed: the price limits do not depend on it.
+   * however many adapters name it. A feed counts in either leg (price or quote) and in either layout.
+   *
+   * The markets of the feeds that are awake come first, those that have a place before the rest, and ALL of them, in every check: whoever has positions is seen whatever others make, for the same token or for another one.
+   * Only a market that was not Active in ten readings in a row (it was closed for good) is not among them. Those, and the markets of feeds that sleep, share what is left of MARKETS_PER_CHECK, at least half of it, in turn.
    */
   private async checkMarkets() {
     const { conn, adapterProgram, coreProgram } = this.o;
@@ -294,28 +283,28 @@ export class UserFeeds {
     for (const b of bound) if (!this.auths.has(b.adapter.toBase58())) { this.authOf(b.adapter); if (++fresh % 200 === 0) await new Promise((res) => setImmediate(res)); }
     const byMarket = new Map<string, typeof bound>();
     for (const b of bound) { const k = b.market.toBase58(), l = byMarket.get(k); if (l) l.push(b); else byMarket.set(k, [b]); }
-    const todo = this.marketsToRead(bound, this.o.marketsPerCheck ?? MARKETS_PER_CHECK);
-    const used = new Set<string>(), held = new Set<string>(), live = new Map<string, boolean>();
+    for (const k of [...this.quiet.keys()]) if (!byMarket.has(k)) this.quiet.delete(k);
+    const { served } = this.places().doc, placed = new Set(served), max = this.o.marketsPerCheck ?? MARKETS_PER_CHECK, own = bound.filter((b) => this.awake(this.accepted.get(b.feed)!) && (this.quiet.get(b.market.toBase58()) ?? 0) < MISSES_ALLOWED);
+    const first = new Set([...own.filter((b) => placed.has(b.feed)), ...own].map((b) => b.market.toBase58())), todo = [...first, ...this.inTurn(bound.filter((b) => !first.has(b.market.toBase58())), Math.max(Math.ceil(max / 2), max - first.size))];
+    const used = new Set<string>(), held = new Set<string>();
     for (let i = 0; i < todo.length; i += MAX_KEYS_PER_READ) {
       const chunk = todo.slice(i, i + MAX_KEYS_PER_READ);
-      const infos = await conn.getMultipleAccountsInfo(chunk.map((k) => new PublicKey(k)), "confirmed");
+      let infos: (AccountInfo<Buffer> | null)[];
+      // without those that come first nothing is known; without some of the others only these are not
+      try { infos = await conn.getMultipleAccountsInfo(chunk.map((k) => new PublicKey(k)), "confirmed"); } catch (e) { if (i < first.size) throw e; this.fail("feedmarkets", e); break; }
       chunk.forEach((k, n) => {
-        const info = infos[n];
+        const info = infos[n]; this.quiet.set(k, (this.quiet.get(k) ?? 0) + 1);
         if (!info || !info.owner.equals(coreProgram)) return;
         try {
           const m = relay ? parseMarket2(Buffer.from(info.data)) : parseMarket(Buffer.from(info.data)); if (m.status !== (relay ? STATUS2 : STATUS).ACTIVE) return;
           const open = m.oiLong > 0n || m.oiShort > 0n;
-          for (const b of byMarket.get(k)!) if (m.oracleAuth.equals(this.authOf(b.adapter))) { used.add(b.feed); live.set(k, open); if (open) held.add(b.feed); }
+          for (const b of byMarket.get(k)!) if (m.oracleAuth.equals(this.authOf(b.adapter))) { used.add(b.feed); this.quiet.set(k, 0); if (open) held.add(b.feed); }
         } catch { /* not a market */ }
       });
     }
-    const read = new Set(todo), unread = new Set(bound.filter((b) => !read.has(b.market.toBase58())).map((b) => b.feed));
-    this.live = live;
-    // a feed with more markets than one check reads has missed once when all of them were read, not never
-    const part = (f: string) => { if (!unread.has(f)) return 1; const l = new Set(bound.filter((b) => b.feed === f).map((b) => b.market.toBase58())); return [...l].filter((k) => read.has(k)).length / l.size; };
     const text = () => JSON.stringify([...this.used].map(([f, u]) => [f, u.pos])), was = text(), now = this.nowSec(), next = new Map<string, Used>();
-    for (const f of used) { const u = this.used.get(f), flat = held.has(f) ? 0 : (u?.flat ?? 0) + part(f); next.set(f, { misses: 0, flat, pos: held.has(f) ? u?.pos || now : flat > MISSES_ALLOWED ? 0 : (u?.pos ?? 0) }); }
-    for (const [f, u] of this.used) if (!used.has(f) && u.misses < MISSES_ALLOWED) next.set(f, { ...u, misses: u.misses + part(f) });
+    for (const f of used) { const u = this.used.get(f), flat = held.has(f) ? 0 : (u?.flat ?? 0) + 1; next.set(f, { misses: 0, flat, pos: held.has(f) ? u?.pos || now : flat > MISSES_ALLOWED ? 0 : (u?.pos ?? 0) }); }
+    for (const [f, u] of this.used) if (!used.has(f) && u.misses < MISSES_ALLOWED) next.set(f, { ...u, misses: u.misses + 1 });
     this.used = next; if (text() !== was) this.dirty = true;
   }
 
@@ -326,7 +315,7 @@ export class UserFeeds {
    * and only who still fits. So nobody who comes later takes a place from somebody who has one, but for a token with positions, which goes before those without. (A position can be opened only at a price, so who has one had a place then.)
    */
   places(): Places {
-    const { first = [], most = { tokens: USER_FEEDS_MAX, accounts: Infinity } } = this.o, cost = (a: Accepted) => { const m = marketOf(a.lp.policy.market, a.lp.policy); return m ? accountsOf(m) : 0; }, pos = (a: Accepted) => this.used.get(a.event.f)?.pos || Infinity, since = (a: Accepted) => a.since ?? a.createdAt;
+    const { first = [], most = { tokens: USER_FEEDS_MAX, accounts: Infinity } } = this.o, cost = (a: Accepted) => { const m = marketOf(a.lp.policy.market, a.lp.policy); return m ? accountsOf(m, this.o.fine) : 0; }, pos = (a: Accepted) => this.used.get(a.event.f)?.pos || Infinity, since = (a: Accepted) => a.since ?? a.createdAt;
     const listed = first.map((f) => this.accepted.get(f)), served = listed.flatMap((a) => a ?? []), waiting: Accepted[] = []; let taken = first.length, accounts = listed.reduce((n, a) => n + (a ? cost(a) : DEAREST), 0);
     for (const a of [...this.accepted.values()].filter((x) => !first.includes(x.event.f) && this.awake(x)).sort((x, y) => (pos(x) === pos(y) ? 0 : pos(x) - pos(y)) || since(x) - since(y) || (x.event.f < y.event.f ? -1 : 1))) {
       const n = cost(a); if (taken < most.tokens && accounts + n <= most.accounts) { served.push(a); taken++; accounts += n; } else waiting.push(a);

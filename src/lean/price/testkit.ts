@@ -21,14 +21,15 @@ export function pumpPools(tokens: { mint: string; usd: number }[]) {
   });
   return { accounts, at, move };
 }
-export interface Provider { url: string; calls: number; /** slots that its state is behind */ behind: number; mode: "ok" | "refuses" | "hangs"; close(): void }
+export interface Provider { url: string; calls: number; /** every account that it was asked for */ asked: Set<string>; /** slots that its state is behind */ behind: number; mode: "ok" | "refuses" | "hangs"; close(): void }
 /** a provider with slots of 400 ms that wants `key` in the header x-api-key, and quotes the key in whatever it refuses */
 export async function fakeProvider(accounts: Made, key: string): Promise<Provider> {
   const slot = () => Math.floor(Date.now() / 400), js = (a: { owner: string; data: Buffer } | undefined) => (a ? { owner: a.owner, lamports: 1, executable: false, rentEpoch: 0, data: [a.data.toString("base64"), "base64"] } : null);
   const s = http.createServer((q, r) => { let t = ""; q.on("data", (d) => (t += d)); q.on("end", () => {
     me.calls++; const j = JSON.parse(t), end = (o: object) => r.end(JSON.stringify({ jsonrpc: "2.0", id: j.id, ...o })); if (me.mode === "hangs") return; r.setHeader("content-type", "application/json");
     if (me.mode === "refuses" || q.headers["x-api-key"] !== key) { if (me.calls % 2) r.statusCode = 401; end({ error: { code: -32401, message: `bad key ${q.headers["x-api-key"]} at ${q.url}`, data: key } }); return; }
+    if (j.method !== "getSlot") for (const k of j.params[0]) me.asked.add(k);
     end({ result: j.method === "getSlot" ? slot() - me.behind : { context: { slot: slot() - 1 - me.behind }, value: j.params[0].map((k: string) => js(accounts.get(k))) } });
   }); });
-  const me: Provider = { url: "", calls: 0, behind: 0, mode: "ok", close: () => { s.close(); s.closeAllConnections(); } }; await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); me.url = `http://127.0.0.1:${(s.address() as AddressInfo).port}/`; return me;
+  const me: Provider = { url: "", calls: 0, asked: new Set(), behind: 0, mode: "ok", close: () => { s.close(); s.closeAllConnections(); } }; await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); me.url = `http://127.0.0.1:${(s.address() as AddressInfo).port}/`; return me;
 }

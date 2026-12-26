@@ -49,12 +49,14 @@ const VIEWS: Record<string, (d: Buffer) => View> = {
 
 /** Which accounts to ask one node for: learnt from what that node itself said last. A wrong word costs only its own next picture */
 export class Plan {
-  private of = new Map<string, { vaults: [string, string]; fee?: string; steps: string[] }>();
+  private of = new Map<string, { vaults: [string, string]; fee?: string; steps: string[]; fine: boolean }>();
   learn(pool: string, v: View): boolean {
     const old = this.of.get(pool), fee = typeof v.fee === "object" ? v.fee.at : undefined, steps = v.curve?.every ? stepAccounts(pool, v) : [];
     if (old && old.vaults[0] === v.va && old.vaults[1] === v.vb && old.fee === fee && steps.every((k) => old.steps.includes(k))) return false;
-    this.of.set(pool, { vaults: [v.va, v.vb], ...(fee ? { fee } : {}), steps }); return true;
+    this.of.set(pool, { vaults: [v.va, v.vb], ...(fee ? { fee } : {}), steps, fine: !!v.curve?.every && (2 * BAND_STEPS) / spanOf(v) > FINE }); return true;
   }
+  /** are its steps so fine that its depth takes many accounts? */
+  fine(pool: string): boolean { return !!this.of.get(pool)?.fine; }
   /** `deep`: with all that says how much lies there */
   keys(m: MarketCfg, deep = false): string[] {
     const out = new Set<string>(); for (const l of legs(m)) { out.add(l.pool); const p = this.of.get(l.pool); if (l.dex === "pumpswap") out.add(PUMP_GLOBAL); if (p && (deep || !curved(l.dex))) p.vaults.forEach((k) => out.add(k)); if (p && deep && l !== m.quote) { if (p.fee) out.add(p.fee); p.steps.forEach((k) => out.add(k)); } }
@@ -62,8 +64,10 @@ export class Plan {
   }
 }
 const curved = (dex: string) => dex === "raydium-clmm" || dex === "orca-whirlpool" || dex === "meteora-damm-v2";
-/** the accounts that a look at this token needs at most, without the two that all tokens share (SHARED: what SOL costs, PumpSwap's switch); a feed names three pools at most, so none needs more than DEAREST */
-export const accountsOf = (m: Pick<MarketCfg, "pools">): number => m.pools.reduce((n, l) => n + (curved(l.dex) ? 1 : 3), 0);
+/** (a step never changes, so this does not either) */
+const FINE = 12;
+/** the accounts that a look at this token needs at most (and three for a pool with fine steps: its depth, read once a minute, takes 14 to 80), without the two that all tokens share (SHARED: what SOL costs, PumpSwap's switch); a feed names three pools at most, so none needs more than DEAREST */
+export const accountsOf = (m: Pick<MarketCfg, "pools">, fine: (pool: string) => boolean = () => false): number => m.pools.reduce((n, l) => n + (curved(l.dex) && !fine(l.pool) ? 1 : 3), 0);
 export const SHARED = 2, DEAREST = 9;
 const legs = (m: MarketCfg): PoolLeg[] => [...m.pools, ...(m.quote && m.pools.some((p) => p.quoteMint === SOL) ? [m.quote] : [])];
 
@@ -111,8 +115,10 @@ export const BAND = 1.25;
 const STEP = 1.0001, BAND_STEPS = Math.ceil(Math.log(BAND) / Math.log(STEP)), WHIRL_TICKS = 88, RAY_TICKS = 60;
 const WHIRL_FIXED = disc(69, 97, 189, 190, 110, 7, 66, 187), WHIRL_DYNAMIC = disc(17, 216, 246, 142, 225, 199, 218, 56), RAY_STEPS = disc(192, 155, 85, 205, 49, 249, 129, 42);
 export type Tick = readonly [at: number, net: number];
+/** so many ticks lie in one account */
+const spanOf = (v: View): number => v.curve!.every! * (typeof v.fee === "object" ? RAY_TICKS : WHIRL_TICKS);
 function stepAccounts(pool: string, v: View): string[] {
-  const c = v.curve!, ray = typeof v.fee === "object", span = c.every! * (ray ? RAY_TICKS : WHIRL_TICKS), at = Math.round((2 * Math.log(c.root)) / Math.log(STEP)), out: string[] = [], program = key(PROGRAMS[ray ? "raydium-clmm" : "orca-whirlpool"]!); if (!span || !Number.isFinite(at)) return no("no steps");
+  const c = v.curve!, ray = typeof v.fee === "object", span = spanOf(v), at = Math.round((2 * Math.log(c.root)) / Math.log(STEP)), out: string[] = [], program = key(PROGRAMS[ray ? "raydium-clmm" : "orca-whirlpool"]!); if (!span || !Number.isFinite(at)) return no("no steps");
   for (let i = Math.floor((at - BAND_STEPS) / span); i <= Math.floor((at + BAND_STEPS) / span); i++) { const n = Buffer.alloc(4); n.writeInt32BE(i * span); out.push(address(pool, ray ? n : Buffer.from(String(i * span)), program)); }
   return out;
 }
