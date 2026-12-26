@@ -33,6 +33,11 @@ test("PY_OWN he asks for all himself beside the pool's close: the pool's part go
   assert.equal(size(w, him), 20n * U, "as much as the pool held of the other side"); assert.equal(size(w, p.lp), 0n); assert.ok(seat(w, him).askQty > 0n); assert.ok(open(w, y)); const n = w.landed.length; await w.run(k, 60_000); assert.equal(w.landed.slice(n).filter((x) => !x.ok).length, 0); assert.equal(k.winners.o.batch.stats.refused, 0); fine(w, p);
 });
 
+test("PY_FIRST he asked himself just before the pool marks him: the keeper reads the time of the pool's mark, not his, and closes the pool's part at the first price that fits", T, async (c) => {
+  const s = await stage([5_000n], { every: 5 }), { w, k, p, all: [him] } = s; assert.ok(w.send([ord.askClose(p.keys, { seat: him.seat, signer: him.kp.publicKey, qty: U })], [him.kp]).ok); const his = w.unix; await w.run(k, 4_000); lost(w, p, 11_000n); let at = 0n, late = 0; await w.run(k, 60_000, () => { const d = w.get(him.seat)!.data; if (!at && d[6] === 2) { at = w.unix; late = d[7]; } return !open(w, him); });
+  c.diagnostic(`asked himself, marked ${at - his} s later (byte 7: ${late}), closed ${w.unix - at} s after that; ${k.winners.o.batch.stats.refused} refused`); assert.ok(at > his && late > 150); assert.ok(!open(w, him)); assert.ok(w.unix - at >= 12n && w.unix - at <= 25n); assert.equal(k.winners.o.batch.stats.refused, 0); fine(w, p);
+});
+
 test("PY_THIN a seat against a seat, the pool holds nothing: at a jump of 8 % the thin one is closed in time and the pool takes its contracts", T, async (c) => {
   const s = await stage([], { bps: 1_300n, dials: { lLaunch: 900n, lev: [900n, 950n, 1_000n] } }), { w, k, p, f, l } = s, thin = s.sit(4_500n), rich = s.sit(4_500n, false, 9_000n), buffer = w.M(l.market).buffer; await w.run(k, 30_000); assert.equal(w.P(p.lp).legs.filter((x) => x.rawBasis > 0n).length, 0); f.price = 92n * U; w.post(f, f.price); await w.run(k, 400_000, () => !open(w, thin));
   c.diagnostic(`closed at a mark of ${Number(w.M(l.market).markPrice) / 1e6}, keeps $${money(w, thin)}; ${count(w, 22)} op 22`); assert.ok(!open(w, thin)); assert.ok(money(w, thin) > 0); assert.ok(open(w, rich)); assert.equal(size(w, p.lp), 45n * U); assert.equal(w.M(l.market).buffer, buffer); fine(w, p);
