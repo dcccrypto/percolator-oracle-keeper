@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { Nodes, CAP_MAINNET, CAP_OF_DEPTH, capShare, COLD_MS, dated, DAY_MS, EARLY_MS, HOT_MS, LATE_MS, Lowest, MAINNET, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, STEADY_MS, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
+import { WAY_MS, Nodes, CAP_MAINNET, CAP_OF_DEPTH, capShare, COLD_MS, dated, DAY_MS, EARLY_MS, HOT_MS, LATE_MS, Lowest, MAINNET, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, STEADY_MS, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
 import { loadPolicy, type PoolLeg } from "./pushfeed/policy.ts";
 import { DEXES, legKey, PoolReader, Unread } from "./pushfeed/sources/pool.ts";
 import { expandUserPolicy, SOL_USD_LEG, USDC_MINT, type FeedEvent } from "./pushfeed/user-policy.ts";
@@ -120,7 +120,7 @@ test("one of two nodes says that the chain stood still: its slots count as older
   const c = two(); say(c, "1 ws", 140, 140 + 2_700, 2_030); assert.ok(off(c, 2_839, 2_030) < 0); say(c, "1 ws", 2_840, 2_960, 2_030); assert.ok(off(c, 2_959, 2_030) > 1_500, "the other one does not come back");
   const one = new Slots(1); say(one, "1 ws", 0, 100, 30); say(one, "1 ws", 110, 140, 2_030); assert.ok(off(one, 139, 2_030) > 1_900, "with one node there is nobody to ask");
 });
-test("a message that a node dated itself counts from then, unless its clock can not be right", () => { assert.equal(dated(9_900, 10_000), 9_900); assert.equal(dated(undefined, 10_000), 10_000); assert.equal(dated(10_001, 10_000), 10_000); assert.equal(dated(7_999, 10_000), 10_000); });
+test("a message that a node dated itself counts from then, unless its clock can not be right", () => { assert.equal(dated(9_900, 10_000), 9_900); assert.equal(dated(undefined, 10_000), 10_000); assert.equal(dated(10_001, 10_000), 10_000); assert.equal(dated(7_999, 10_000), 10_000); assert.equal(dated(8_100, 10_000), 10_000 - WAY_MS, "nothing is on its way for so long"); });
 test("the room follows the least depth of the last day", () => {
   const l = new Lowest(), h = 3_600_000; assert.equal(l.add(50_000, 10 * h), 50_000); assert.equal(l.add(20_000, 11 * h), 20_000); assert.equal(l.add(900_000, 11 * h + 5), 20_000, "money put in for a moment makes no room");
   assert.equal(l.add(900_000, 34 * h), 20_000); assert.equal(l.add(900_000, 35 * h), 900_000, "a day later the low hour is gone");

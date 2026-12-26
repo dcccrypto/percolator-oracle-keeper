@@ -90,12 +90,10 @@ export const UNKNOWN_MS = 400, UNKNOWN_ANSWER_MS = 1_200, /** the earliest of FE
 /** what is known of one source of slot numbers: `who` is "<node> ws" or "<node> http" */
 interface Source { h: { s: number; t: number }[]; /** by minutes: how much later than the first of all sources it was, at most and mostly */ late: { m: number; most: number; all: number[] }[] }
 const answers = (who: string) => who.endsWith(" http");
-/** the time of a message that a node dated itself: what it took to get here is not part of the news. A node whose clock is wrong counts with the time of arrival */
-export const dated = (at: number | undefined, now: number): number => (at !== undefined && at <= now && now - at <= 2_000 ? at : now);
-/** no way takes longer than this every time: what the quickest message of a minute took beyond it is the node's clock, which is slow */
+/** no message is believed to have been on its way for longer: more than that is the node's clock, which is slow, or a message that was held up, and then a later one tells better */
 export const WAY_MS = 250;
-/** the clock of one node */
-export class Clock { private low: { m: number; v: number }[] = []; at(said: number | undefined, now: number): number { const at = dated(said, now), m = Math.floor(now / 60_000); if (at === said) { const x = this.low[this.low.length - 1]; if (x?.m === m) x.v = Math.min(x.v, now - at); else this.low = [...this.low, { m, v: now - at }].filter((y) => y.m >= m - 1); return Math.min(now, at + Math.max(0, Math.min(...this.low.map((y) => y.v)) - WAY_MS)); } return at; } }
+/** the time of a message that a node dated itself: what it took to get here is not part of the news. A node whose clock can not be right counts with the time of arrival */
+export const dated = (at: number | undefined, now: number): number => (at !== undefined && at <= now && now - at <= 2_000 ? Math.max(at, now - WAY_MS) : now);
 const median = (x: number[]) => [...x].sort((p, q) => p - q)[x.length >> 1]!;
 export class Slots {
   private h: { s: number; t: number }[] = []; newest = 0; /** the length of a slot before the last halt; until it is known that of mainnet on 26 Dec 2026: too short makes an order wait a moment longer, too long would give it an old price */ private was = 216;
@@ -214,7 +212,7 @@ export interface Heard { slots: Slots; reads: Pick<Reads, "have" | "take" | "ref
  *  that it runs, and from every answer: the state of slot X says that X is over */
 export function listen(dexes: Dex[], o: { now: () => number; log: (s: string) => void; /** calls a second to one node, and at once */ rate: number; burst: number; lanes?: number; ears?: Dex[] }): Heard {
   const all = [...dexes, ...(o.ears ?? [])], slots = new Slots(all.length), steps = new Map<string, Steps>(), vaults = new Map<string, [string, string]>(), nodes = new Nodes(dexes, o.now, o.log, undefined, { rate: o.rate, burst: o.burst }, slots);
-  let on = true; const ids = all.map((d, i) => { const who = `${i + 1} ws`, clock = new Clock(); return [d.onSlotUpdate((u) => { if (on && (u.type === "firstShredReceived" || u.type === "createdBank")) slots.hear(u.slot, clock.at(u.timestamp, o.now()), who); }), d.onSlotChange((s) => { if (on) slots.hear(s.slot, o.now(), who); })] as const; });
+  let on = true; const ids = all.map((d, i) => { const who = `${i + 1} ws`; return [d.onSlotUpdate((u) => { if (on && (u.type === "firstShredReceived" || u.type === "createdBank")) slots.hear(u.slot, dated(u.timestamp, o.now()), who); }), d.onSlotChange((s) => { if (on) slots.hear(s.slot, o.now(), who); })] as const; });
   const lane = (): Lane => {
     let slot: number | undefined, begun = false;
     const c = { getMultipleAccountsInfo: async (ks: PublicKey[], co?: Commitment) => { const more = begun; begun = true; const r = await nodes.ask((n) => n.getMultipleAccountsInfoAndContext(ks, co), (x) => x.context.slot, more); slot = Math.min(slot ?? Infinity, r.context.slot); return r.value; } };

@@ -48,3 +48,6 @@ test("the other node is late by about as much as two may differ: the better one 
   for (const by of [3, 4, 5, 6, 8, 12]) { const x = two(), end = 400; x.run(0, 20, ["1", 0], ["2", -by]); for (let n = 20; n < end; n++) { x.say("2", n, -by); assert.notEqual(x.say("1", n), false, `${by} late, ${n}`); } assert.equal(x.a.top!.slot, S + end - 1); }
   const y = two(); y.run(0, 20, ["1", 0], ["2", -1], ["3", 0]); for (let n = 20; n < 600; n++) { y.say("1", n); y.say("3", n, -1); y.say("2", n, Math.floor((n - 20) * 0.15)); } assert.ok(y.a.top!.slot - S - 599 <= 20, `${y.a.top!.slot - S - 599}`);
 });
+test("forty words in one message, each a little further than the one before, are not a way forward", () => {
+  const l = new SlotLine(() => MS, 4), x = two(); for (let n = 0; n < 30; n++) { l.hear(S + n, n * MS); x.say("1", n); x.say("2", n); } for (let i = 1; i <= 40; i++) { l.hear(S + 29 + 4 * i, 29 * MS + 1); x.a.hear(S + 29 + 4 * i, x.t(29) + 1, "2"); } assert.ok(l.top!.slot <= S + 34, `${l.top!.slot - S}`); assert.ok(x.a.top!.slot <= S + 34); for (let n = 30; n < 60; n++) { assert.ok(l.hear(S + n, n * MS)); x.say("1", n); } assert.equal(l.top!.slot, S + 59); assert.equal(x.a.top!.slot, S + 59);
+});
