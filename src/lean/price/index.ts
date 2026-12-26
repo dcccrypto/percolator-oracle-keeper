@@ -41,7 +41,7 @@ export const READ_MS = 3_000;
 const WORD_MS = 700;
 /** two providers have different prices, and one of them may be the liar: the third has as long to say who is right as an honest one may be behind (NEAR slots of 600 ms, and the call), unless its answer is not an honest one's. Only one has an answer: the third is asked after ALONE_MS */
 const THIRD_MS = 2_300, ALONE_MS = 300;
-const TICK_MS = 100, /** orders that come faster than this share a question */ BATCH_MS = 300, /** a question without an answer ends */ GIVE_UP_MS = 9_000, /** a provider with few calls left goes round all markets in this time: one picture then answers all looks that wait for it */ LOOK_GIVE_UP_MS = 15_000;
+const TICK_MS = 100, /** orders that come faster than this share a question: a stranger who sends many must not use up the calls of a provider that the robots need too */ BATCH_MS = 1_000, /** a question without an answer ends */ GIVE_UP_MS = 9_000, /** a provider with few calls left goes round all markets in this time: one picture then answers all looks that wait for it */ LOOK_GIVE_UP_MS = 15_000;
 /** the robots' price is the mean of the readings of 20 s; the newest one is up to 3 s old when it comes */
 export const MEAN_MS = 23_000;
 /** and of so many at least; none when the newest is older than STALE_MS */
@@ -63,11 +63,13 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
       const keys = plan.keys(m, deep); if (keys.length > node.most) { use(m, undefined, 0); continue; }
       const c = calls.find((x) => new Set([...x.keys, ...keys]).size <= node.most); if (c) { c.ms.push(m); keys.forEach((k) => c.keys.add(k)); } else calls.push({ ms: [m], keys: new Set(keys), now: n < first });
     }
-    await Promise.all(calls.map(async (c) => {
+    const make = async (c: (typeof calls)[number]) => {
       if (deep) while (on && !node.may()) await env.sleep(TICK_MS); else if (!c.now && !node.may()) { c.ms.forEach((m) => use(m, undefined, -1)); return; }
       let p: Picture; try { p = await node.picture([...c.keys]); } catch { c.ms.forEach((m) => use(m, undefined, 0)); return; }
       for (const m of c.ms) { let s: Says | undefined; try { s = says(m, p.at, plan, deep); } catch (e) { if (!(e instanceof More)) throw e; if (again) { more.push(m); continue; } } use(m, s, p.slot); }
-    }));
+    };
+    // the depth is in no hurry: one call after the other, so that the prices have their turn
+    if (deep) for (const c of calls) await make(c); else await Promise.all(calls.map(make));
     if (more.length) await look(i, more, deep, use, more.length, false);
   };
 
@@ -84,7 +86,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
       if (c !== undefined) high = b; else if (b !== undefined) { if (all ? over : a! - b <= NEAR) high = a; else if (!all) { all = true; tell(2); wait(); } } else if (over && !all) high = a;
       if (high !== undefined) for (const x of of) x.bar = high + GAP;
     };
-    wait(); tell(0); tell(1); if (of.some((a) => !a.look)) { all = true; tell(2); }
+    wait(); tell(0); tell(1); if (of.some((a) => !a.look) && nodes[2]!.may()) { all = true; tell(2); }
   };
   const end = (a: Ask, r: Reading | null) => { if (asks.delete(a)) a.done(r); };
   const settle = (a: Ask) => {
@@ -98,11 +100,12 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   };
   const step = () => {
     const t = now();
-    if (fresh.length && t - questionAt >= BATCH_MS) { questionAt = t; const of = fresh; fresh = []; for (const a of of) { a.at = t; a.from = t + (a.look ? LOOK_MS : GAP * SLOT_MS); asks.add(a); } question(of); }
+    const hurry = fresh.some((a) => !a.look);
+    if (fresh.length && (!hurry || t - questionAt >= BATCH_MS)) { if (hurry) questionAt = t; const of = fresh; fresh = []; for (const a of of) { a.at = t; a.from = t + (a.look ? LOOK_MS : GAP * SLOT_MS); asks.add(a); } question(of); }
     for (const a of asks) if (t - a.at > (a.look ? LOOK_GIVE_UP_MS : GIVE_UP_MS)) end(a, null); else settle(a);
     nodes.forEach((_, i) => {
-      // an order asks all three, it is in a hurry. A look asks the third only where the first two do not do: they differ, or one of them has nothing
-      const due = [...asks].filter((a) => a.bar !== undefined && t >= a.from && !a.got[i] && !a.busy[i] && t >= a.next[i]! && (i < 2 || !a.look || a.odd !== undefined || (a.first !== undefined && t - a.first >= ALONE_MS))); if (!due.length) return;
+      // an order asks all three, it is in a hurry (while the third has calls left). A look asks the third only where the first two do not do: they differ, or one of them has nothing
+      const due = [...asks].filter((a) => a.bar !== undefined && t >= a.from && !a.got[i] && !a.busy[i] && (i < 2 || (!a.look && nodes[i]!.may()) || a.odd !== undefined || (a.first !== undefined && t - a.first >= ALONE_MS))); if (!due.some((a) => t >= a.next[i]!)) return; // (one picture serves all that wait)
       for (const a of due) a.busy[i] = true;
       // orders first, then the market that has waited longest
       const age = (a: Ask) => (a.look ? newest.get(a.m.id)?.at ?? 0 : -1), of = [...new Map(due.sort((a, b) => age(a) - age(b)).map((a) => [a.m.id, a.m])).values()], first = new Set(due.filter((a) => !a.look).map((a) => a.m.id)).size;
@@ -124,11 +127,12 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   });
 
   const every = (ms: number, f: () => void) => void (async () => { while (on) { f(); await env.sleep(ms); } })();
-  const depths = () => { for (const m of markets.values()) rooms.tick(m); const got = new Map<string, (Says | undefined)[]>();
+  let reading = false;
+  const depths = () => { for (const m of markets.values()) rooms.tick(m); if (reading) return; reading = true; const got = new Map<string, (Says | undefined)[]>();
     const ms = [...markets.values()], use = (i: number) => (m: MarketCfg, s: Says | undefined) => { let g = got.get(m.id); if (!g) got.set(m.id, (g = [])); g[i] = s; };
     void Promise.all([0, 1].map((i) => look(i, ms, true, use(i)))).then(async () => {
       const odd = ms.filter((m) => !rooms.read(m, got.get(m.id) ?? [])); if (odd.length) { await look(2, odd, true, use(2)); odd.forEach((m) => rooms.read(m, got.get(m.id) ?? [])); } rooms.save();
-    });
+    }).finally(() => { reading = false; });
   };
 
   const prices: Prices = {
