@@ -227,7 +227,7 @@
   "old": "if ([f, q].some((x) => x?.conf !== undefined",
   "new": "if ([f, q].some((x) => false && x?.conf !== undefined",
   "cases": "-",
-  "line": 78
+  "line": 79
  },
  {
   "name": "Q07_unfinished_launch_keeps_it_fast",
@@ -243,7 +243,7 @@
   "old": "x && x.owner === p.owner.toBase58() ? x.is",
   "new": "x ? x.is",
   "cases": "-",
-  "line": 24
+  "line": 21
  },
  {
   "name": "Q09_losses_booked_in_a_fall",
@@ -486,14 +486,6 @@
   "line": 147
  },
  {
-  "name": "T10_marked_seat_is_no_seat",
-  "file": "seats.ts",
-  "old": "plain(a)",
-  "new": "a",
-  "cases": "stops:S_RESTART",
-  "line": 35
- },
- {
   "name": "T11_mark_not_made_again",
   "file": "winners.ts",
   "old": "on?.since != null && on.own === undefined && now <= on.since + PUSH_LIFE,",
@@ -627,7 +619,7 @@
   "old": "if (x === undefined || this.of.get(p.key)!.old) this.asked.set(p.key, p.owner); else if (typeof x",
   "new": "if (x === undefined || this.of.get(p.key)!.old) old.push(p); else if (typeof x",
   "cases": "-",
-  "line": 31
+  "line": 28
  },
  {
   "name": "V11_cap_is_silent",
@@ -1555,7 +1547,7 @@
   "old": "most > 20n ? most - 10n : most / 2n",
   "new": "50n",
   "cases": "closes:C_OLD_FEED",
-  "line": 40
+  "line": 41
  },
  {
   "name": "M04_the_wish_is_not_ours",
@@ -1603,7 +1595,7 @@
   "old": "for (const x of this.of.values()) x.old = true;",
   "new": "",
   "cases": "second-wave:G_RESET_MARKED",
-  "line": 28
+  "line": 25
  },
  {
   "name": "A03_a_late_node_ends_the_doubt",
@@ -1715,7 +1707,7 @@
   "old": "if (typeof q === \"string\") { this.alarms.set(s.key, late + q); this.feeds.delete(s.key); continue; }",
   "new": "if (typeof q === \"string\") { this.alarms.set(s.key, late + q); continue; }",
   "cases": "second-wave:G_QUOTE_AHEAD",
-  "line": 71
+  "line": 72
  },
  {
   "name": "A18_cranks_that_move_nothing",
@@ -1723,7 +1715,7 @@
   "old": "m.markPrice * m.maxMoveBps < 10_000n",
   "new": "false",
   "cases": "second-wave:G_FLOOR_50",
-  "line": 79
+  "line": 80
  },
  {
   "name": "A19_the_mark_runs_ahead",
@@ -1731,7 +1723,7 @@
   "old": "ageS > PUSH_AGE && this.against(s.key, target > m.markPrice)",
   "new": "false",
   "cases": "second-wave:G_OLD_6X_AWAY",
-  "line": 80
+  "line": 81
  },
  {
   "name": "A20_an_old_answer_makes_a_price_old",
@@ -1739,7 +1731,7 @@
   "old": "const now = BigInt(Math.max(a.slot, slot - LAG_SLOTS))",
   "new": "const now = BigInt(slot)",
   "cases": "second-wave:G_OLD_4X_LATE",
-  "line": 35
+  "line": 36
  },
  {
   "name": "A21_a_silent_stop_is_no_alarm",
@@ -1820,5 +1812,21 @@
   "new": "close(false)",
   "cases": "second-wave:G_FILL_PART",
   "line": 147
+ },
+ {
+  "name": "P90_age_by_the_slot_of_the_price",
+  "file": "prices.ts",
+  "old": "x.postSlot <= f.lastAggSlot",
+  "new": "x.postSlot <= f.publishSlot",
+  "cases": "-",
+  "line": 36
+ },
+ {
+  "name": "P91_dlmm_counts_with_its_vaults",
+  "file": "../pushfeed/sources/pool.ts",
+  "old": "depth: [0n, 0n] };",
+  "new": "};",
+  "cases": "@src/lean/pushfeed/user-pools.test.ts",
+  "line": 95
  }
 ]
