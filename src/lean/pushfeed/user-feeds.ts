@@ -16,9 +16,8 @@ import { parseMarket as parseMarket2, STATUS as STATUS2 } from "../rewrite/vendo
 import { deriveRelayPda, parseRelayCfg, RELAY_CFG_SIZE, RELAY_VERSION, SOURCE_PUSH } from "../rewrite/vendor/companions/feedrelay.js";
 import { deriveRoot, parseRoot, ROOT_SIZE } from "./client.ts";
 import { parseAnyFeed } from "./feed.ts";
-import { pfp, type Log } from "./log.ts";
+import { errText, pfp, Said, type Log } from "./log.ts";
 import { loadPolicy, type LoadedPolicy } from "./policy.ts";
-import { MAX_KEYS_PER_READ } from "./sources/pool.ts";
 import { expandUserPolicy, FEED_LOG_SEED, feedEventsInMemo, parseFeedEvent, type FeedEvent } from "./user-policy.ts";
 
 /** a feed nobody has opened a market on stays pushed this long after it was created or asked for again */
@@ -37,6 +36,8 @@ export const REWALK_ALWAYS_SEC = 3_600;
 /** most user feeds pushed at once (the registrar's capacity) */
 export const USER_FEEDS_MAX = 200;
 export const PAGE = 1_000;
+/** getMultipleAccounts takes at most this many keys in one call */
+const MAX_KEYS_PER_READ = 100;
 /** memos whose feed account is not there yet: how many are remembered, for how long, and how many old ones are looked at again per poll */
 export const PENDING_MAX = 1_000, PENDING_TTL_SEC = 900, RETRY_PER_POLL = 200;
 /** wake memos waiting for their signer check, and checks (one getTransaction each) per poll */
@@ -80,7 +81,7 @@ export class UserFeeds {
   private readonly logAddress: PublicKey;
   constructor(private o: UserFeedsOpts) { this.logAddress = feedLogAddress(o.programId, o.set); this.nextWalkAt = this.nowSec() + REWALK_SEC; this.load(); }
   private nowSec() { return Math.floor((this.o.now ?? Date.now)() / 1000); }
-  private fail(stage: string, e: unknown) { this.o.log(pfp("FAIL", { stage, err: String((e as Error)?.message ?? e).slice(0, 200) })); }
+  private fail(stage: string, e: unknown) { this.o.log(pfp("FAIL", { stage, err: errText(e) })); }
 
   /** A missing, torn or foreign state file = start over: the log is walked from the beginning again. */
   private load() {
@@ -205,7 +206,7 @@ export class UserFeeds {
     if (!todo.length) return;
     const root = deriveRoot(this.o.programId)[0];
     const [info] = await this.o.conn.getMultipleAccountsInfo([root], "confirmed");
-    if (!info || !info.owner.equals(this.o.programId) || info.data.length !== ROOT_SIZE) throw new Error("PushFeed root account missing");
+    if (!info || !info.owner.equals(this.o.programId) || info.data.length !== ROOT_SIZE) throw new Said("PushFeed root account missing");
     const admin = parseRoot(Buffer.from(info.data)).admin;
     for (const w of todo) {
       if (!this.wakes.has(w.sig)) continue;
@@ -309,16 +310,10 @@ export class UserFeeds {
   }
 }
 
-/**
- * File policies first (they win a feed both name); the pusher keys its state by market name, so a user feed whose name is taken gets the feed key appended.
- * Only the in-memory name changes: hash and tag stay those of the announced policy.
- */
-export function mergePolicies(files: LoadedPolicy[], user: LoadedPolicy[]): LoadedPolicy[] {
-  const out = [...files], names = new Set(files.map((l) => l.policy.market)), feeds = new Set(files.map((l) => l.policy.feed));
-  for (const l of [...user].sort((a, b) => (a.policy.feed < b.policy.feed ? -1 : 1))) {
-    if (feeds.has(l.policy.feed)) continue;
-    const lp = names.has(l.policy.market) ? { ...l, policy: { ...l.policy, market: `${l.policy.market}.${l.policy.feed.slice(0, 8)}` } } : l;
-    names.add(lp.policy.market); feeds.add(lp.policy.feed); out.push(lp);
-  }
-  return out;
+/** The robot keys its state by market name, so of two feeds with the same name the later one gets its key appended. Only the name in memory changes: hash and tag stay those of the announced policy. */
+export function namedOnce(user: LoadedPolicy[]): LoadedPolicy[] {
+  const names = new Set<string>();
+  return [...user].sort((a, b) => (a.policy.feed < b.policy.feed ? -1 : 1)).map((l) => {
+    const lp = names.has(l.policy.market) ? { ...l, policy: { ...l.policy, market: `${l.policy.market}.${l.policy.feed.slice(0, 8)}` } } : l; names.add(lp.policy.market); return lp;
+  });
 }

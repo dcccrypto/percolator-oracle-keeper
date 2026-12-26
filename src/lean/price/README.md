@@ -1,0 +1,45 @@
+# One way to a price
+
+The price robots, the orders feed and "how much may be open" all stand on this folder. The create page counts depth and cap the same way.
+
+**What it withstands.** Any ONE of the three providers may lie, lag, hang or refuse, for any time, while honest ones refuse now and then or are held back by our own limits: no wrong price. Slots of 200 to 600 ms. A restart at any moment. Outside of that the answer is *no price*. Inside of it the answer may be *no price* too, see 6.
+
+**1. Strike out any one.** `strike.ts` makes every number. It counts when it holds whichever ONE provider is struck out: it lies between the lowest and the highest that the others have said, for each of the three; and if somebody then stands alone, there is no number. The wrong one is among those struck out, so the number lies within what the right ones have said. Two that say the same, and the middle one of three, are cases of it. There is no tolerance between providers. **Who has not spoken has said nothing**: that a provider is late, refuses, or was not asked because of our own limits is never taken for a word. All words of one question count: a provider that was asked before and after another one spans what that one says. Where the rule leaves a range, a buyer pays its top, a seller gets its bottom, the robots take its middle.
+
+**2. Own word.** For an order each provider is asked for its newest slot after the order came, and its state counts from 6 slots after that one on. Slots of two providers are never compared. The robots' looks, each 3 s, ask for no slot; so a look serves only orders that came 3.6 s before it was asked (6 slots of 600 ms).
+
+**3. Time only asks.** Every clock here says when to ask again, none makes a number. After 9 s an order has no price.
+
+**4. The robots' price** is the mean of the looks of the last 20 s: at least three over at least 8 s, so there is none when the newest is 15 s old. Two pools must agree within the feed's spread; of three the middle one counts. No rule judges a move. The program moves a market by 10 % in 150 slots at most, and the room below makes a push cost more than it brings.
+
+**5. One picture.** All pools of a token come in one call, of one slot. Anything missing: that picture says nothing. For the depth the tick arrays (bins) around the price come with them; where a provider gives few accounts a call, in parts: they do not move with the price. An answer is unpacked to 16 KB for each account asked and no further.
+
+**The room**, USD a side: `min($20,000, 0.11 % x fee/25 bp x counted depth + 0.05 % x 24 h DEX volume)`.
+* counted depth: twice the smaller side of every listed pool, in USD. Of an ordinary pool that is all there is in it. Of a pool with steps it is what an ordinary pool would hold that is nowhere harder to push within 25 % of the price. The fee is the lowest of the listed pools, and counts up to 25 bp.
+* the providers' words on it are struck out as in 1, once a minute, and count for 2.2 minutes; no number then: no room. A minute that one wrong provider could not have made so low alone is remembered: the room follows the least of the last hour, falls at once and rises by 10 % of the target an hour, only in such minutes, from nothing when the store was lost.
+* devnet: never under $200, because its money is not real. Mainnet has no such floor.
+
+**Keys** are in a header, from a file of their own (`settings.ts`). A provider's text is never written anywhere: an error is a number, and a provider is `node 1`, `node 2`, `node 3`.
+
+**6. Providers and their limits** are settings only: `maxAccounts` (a call), `callsPerSecond` (of one process; orders do not pass it either). As they run, for three robots and one feed at one address:
+
+| place | robots | feed |
+|---|---|---|
+| 1 Helius, key | no limit | no limit |
+| 2 api.mainnet-beta, free, about 1.5 calls a second for one address, then shut for 10 s | 0.3 | 0.6 |
+| 3 publicnode, free, 10 accounts, 120 calls a minute for one address | 0.3 | 0.9 |
+| 3 or one with a key and 100 accounts | no limit | no limit |
+
+A provider that says "too many" is left alone for as long as it says, at most 10 s. With all three well both ways carry ten markets. **With publicnode in place 3 there is hardly a price while provider 1 or 2 lies or is away, and few orders are filled while any one lies**: nothing wrong is posted, but nothing is posted. With a key in place 3 the robots go on whichever one fails, and most orders are filled. Measured with ten markets on real providers, an order every 2 s, 26 Dec 2026 (the key: a second Helius one):
+
+| one provider away, lying or 40 slots late | robots without a price | orders filled |
+|---|---|---|
+| publicnode in place 3; provider 1 or 2 at fault | 23 to 99 % | 12 to 36 % |
+| publicnode in place 3 and itself at fault | 0 to 44 % | 9 to 85 % |
+| a key in place 3; any one at fault | 0 % | 70 to 100 % |
+
+While a market has no price nobody can open **or close** through the order servers.
+
+**Not solved, and said so:** two providers that are wrong together; somebody who owns all of a token's liquidity; two pools that disagree stop the market; a one-pool token follows a push that is held, by 10 % a minute, and the room bounds what that brings; a token whose only pool is nearly empty still has that pool's price, its room is nearly nothing, but positions that were open stay open. One that is wrong can still choose within what the pools really had while an order was waiting.
+
+`strike.ts` the rule · `nodes.ts` providers · `pools.ts` what a picture says · `index.ts` the question · `room.ts` how much may be open · `market.ts` feed policy to market, volume · `settings.ts` providers from a file · `corpus/` every old attack as a case (another team's) · `quorum.test.ts` one wrong provider under the settings above
