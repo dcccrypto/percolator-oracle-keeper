@@ -22,7 +22,6 @@ import { UNDER_MOST, due, pastStop, standing, type Job } from "./work.js";
 /** what was sent is sent again when a look so many slots later still shows it */ const SEEN_SLOTS = 5;
 /** a blockhash serves for this long, and for OLD_MS when no new one is to be had (it lives for 150 slots, 30 s at the fastest) */ const HASH_MS = 10_000, OLD_MS = 20_000;
 /** the fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that the thing is due (not when it may be that the program leaves him alone: that would be paid for ever) */ const FEE = 5_000, STEP_SLOTS = 12;
-/** what all fees above the lowest may cost together, in lamports: so much at once, and so much more a day. A node that makes work up (op 22 leaves out who is well, and says nothing) costs no more than this and the lowest fees */ const PURSE = 1e8, PURSE_DAY = 1e9;
 interface Due { since: number; /** when it was sent first: what waits for its place is not late, only what does not work is */ first: number | null; sent: number; tries: number }
 
 /** one transaction: its parts */ type Load = Job[][];
@@ -32,6 +31,7 @@ export class Saver extends Reader {
   constructor(readonly o: { nodes: Nodes; pins: Pins; payer: Keypair; live: boolean; /** requests a minute that we may make */ perMin: number; feeMost?: number; dice?: () => number; log: (l: string) => void }) { super(o); }
 
   /** more is due than there were places for: then a second look at who waits is worth less than a place */ private short = false;
+  protected override get apart(): number { return 30_000 / this.o.perMin; }
   /** a fifth of the requests */ protected override get most(): number { return this.short ? 1 : Math.max(1, Math.min(4, Math.floor((this.o.perMin * MOST_MS) / 60_000 / 5))); }
 
   async run(stop: AbortSignal): Promise<void> { while (!stop.aborted) await this.o.nodes.clock.sleep(await this.round().catch((e) => { this.say("round", `ROUND failed: ${errText(e).slice(0, 200)}`); return LEAST_MS; })); }
@@ -71,14 +71,11 @@ export class Saver extends Reader {
   private async fire(load: Load): Promise<void> {
     if (!load.length) return; const at = this.slot, jobs = load.flat(), all = jobs.map((j) => this.due.get(j.id)!); for (const d of [...all, this.due.get(`${jobs[0].kind}:${jobs[0].market}`)!]) { d.sent = at; d.first ??= at; }
     const since = Math.min(...all.map((d) => d.first!)), tries = Math.max(...all.map((d) => d.tries++)), parts = load.map((l) => this.made(l)), text = `${jobs[0].text}${jobs.length > 1 ? ` and ${jobs.length - 1} more` : ""}`;
-    const units = load.length > 1 ? 1_400_000 : 400_000, r = await this.hand(parts.flat(), this.offer(jobs.some((j) => j.sure) ? FEE * 4 ** Math.floor((at - since) / STEP_SLOTS) : FEE, units), units, tries); if (r.ok) { this.sends.sent++; this.o.log(`SENT ${text} | ${r.sig}`); return; }
+    const units = load.length > 1 ? 1_400_000 : 400_000, r = await this.hand(parts.flat(), Math.min(this.o.feeMost ?? 1_000_000, jobs.some((j) => j.sure) ? FEE * 4 ** Math.floor((at - since) / STEP_SLOTS) : FEE), units, tries); if (r.ok) { this.sends.sent++; this.o.log(`SENT ${text} | ${r.sig}`); return; }
     if (!r.refused) { this.sends.lost++; for (const d of all) d.sent = -Infinity; this.say("send", `NOT SENT ${text}: ${r.why}`); return; }
     this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length < 2 || r.index < 0 || r.index >= load.length) return; // (each part of such a one is one instruction)
     await this.fire(this.still(load.filter((_, i) => i !== r.index)));
   }
-  private purse = PURSE; private purseMs = -Infinity;
-  /** the fee that it can have */
-  private offer(want: number, units: number): number { const fee = Math.min(this.o.feeMost ?? 1_000_000, want), more = ((fee - FEE) * units) / 1e6; this.purse = Math.min(PURSE, this.purse + ((this.now - this.purseMs) * PURSE_DAY) / 86_400_000); this.purseMs = this.now; if (more > this.purse) return Math.min(fee, FEE); this.purse -= Math.max(0, more); return fee; }
   private async hand(ixs: readonly TransactionInstruction[], fee: number, units: number, skip: number): Promise<Fired> {
     try {
       const { nodes, payer, live } = this.o, tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: await this.blockhash() }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: units - (this.count = (this.count + 1) % 5_000) }), ...ixs, ComputeBudgetProgram.setComputeUnitPrice({ microLamports: fee })); tx.sign(payer); const raw = tx.serialize(), sig = bs58.encode(tx.signature!); if (!live) return { ok: true, sig: "DRY" };
@@ -91,9 +88,9 @@ export class Saver extends Reader {
     const t = this.now, had = this.hash; if (had && t - had.ms < HASH_MS) return had.is; const next = (this.asking ??= this.o.nodes.ask("getLatestBlockhash", (c) => c.getLatestBlockhash("confirmed"), { ms: LOOK_MS, skip: 0 }).then((r) => { this.hash = { is: r.blockhash, ms: t }; return r.blockhash; }).finally(() => { this.asking = null; })); if (had && t - had.ms < OLD_MS) { next.catch(() => undefined); return had.is; } return next;
   } private asking: Promise<string> | null = null;
 
-  /** for so long it has not seen everything, or nothing newer */ get sinceLookMs(): number { return this.now - Math.min(this.lookMs, this.slotMs); }
+  /** for so long no look has shown anything, or nothing newer. (A market that can not be read is in `unread`: no reason to end a process that saves the others) */ get sinceLookMs(): number { return this.now - Math.min(this.lookMs, this.slotMs); }
   /** facts for whoever judges (outsider.ts): this process does not say of itself that it is well */
-  facts(): Record<string, unknown> { return { slot: this.slot, sinceLookMs: this.sinceLookMs, markets: this.pools.size, seats: this.rows.size, open: [...this.live()].length, doesNotAddUp: [...this.pools.keys()].filter((k) => this.hidden(k)), due: [...this.due].filter(([, d]) => this.slot - d.since >= STEP_SLOTS).map(([id, d]) => ({ id, slots: this.slot - d.since, tries: d.tries })).slice(0, 50), requests: this.o.nodes.calls, ...this.stats, ...this.sends }; }
+  facts(): Record<string, unknown> { return { slot: this.slot, sinceLookMs: this.sinceLookMs, markets: this.pools.size, seats: this.rows.size, open: [...this.live()].length, doesNotAddUp: [...this.pools.keys()].filter((k) => this.hidden(k)), unread: [...this.live()].filter((k) => this.now - (this.read.get(k)?.ms ?? -Infinity) > 60_000), due: [...this.due].filter(([, d]) => this.slot - d.since >= STEP_SLOTS).map(([id, d]) => ({ id, slots: this.slot - d.since, tries: d.tries })).slice(0, 50), requests: this.o.nodes.calls, ...this.stats, ...this.sends }; }
 }
 /** the facts of the one that sees best, and a few of each */
 export const factsOf = (l: readonly Saver[]): Record<string, unknown> => { const best = [...l].sort((a, b) => a.sinceLookMs - b.sinceLookMs)[0]; return { ...best.facts(), nodes: l.map((x) => ({ slot: x.slot, sinceLookMs: Math.round(x.sinceLookMs), markets: x.pools.size, failed: x.stats.failed, ...x.sends })) }; };

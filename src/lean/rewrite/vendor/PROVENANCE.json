@@ -14,7 +14,7 @@
   "companions/feedrelay.ts": {
    "tree": "percolator-lean rw/orders-c40 (#103)",
    "path": "companions/client",
-   "commit": "e433da8797e064f7002364dcdecdb1a0f90fc9fb"
+   "commit": "7e0b17f1c5eaa4d0912c334e94e415eb51c0adf7"
   },
   "companions/launcher.ts": {
    "tree": "percolator-lean launcher/next-1226 (#101)",
@@ -24,21 +24,21 @@
   "companions/risk.ts": {
    "tree": "percolator-lean rw/orders-c40 (#103)",
    "path": "companions/client",
-   "commit": "e433da8797e064f7002364dcdecdb1a0f90fc9fb"
+   "commit": "7e0b17f1c5eaa4d0912c334e94e415eb51c0adf7"
   },
   "companions/orders.ts": {
    "tree": "percolator-lean rw/orders-c40 (#103)",
    "path": "companions/client",
-   "commit": "e433da8797e064f7002364dcdecdb1a0f90fc9fb"
+   "commit": "7e0b17f1c5eaa4d0912c334e94e415eb51c0adf7"
   },
   "companions/pushfeed.ts": {
    "tree": "percolator-lean rw/orders-c40 (#103)",
    "path": "companions/client",
-   "commit": "e433da8797e064f7002364dcdecdb1a0f90fc9fb"
+   "commit": "7e0b17f1c5eaa4d0912c334e94e415eb51c0adf7"
   }
  },
  "sha256": {
-  "companions/feedrelay.ts": "84ceca4874fe2a5aa0f092704dd2645d62863025dee78c70fee1b0cb81eef42b",
+  "companions/feedrelay.ts": "d5cf961028b3d89c8ceef4dd46da30fe42c05c7957d0d19f45cd5033c5efbd4e",
   "companions/launcher.ts": "a9bf643d6ac44e3cdb8772185df615b8a27392de5f172afe1527e14d3e34456e",
   "companions/orders.ts": "dd690e108016eb8463cef1ba07347825a2090a9a45ce20ef8e79e9bc1ef24890",
   "companions/pushfeed.ts": "a7a8949975fad6c62de9da69f1aaec699e94ceae3fbdae2c7a94e59f49e69fa6",

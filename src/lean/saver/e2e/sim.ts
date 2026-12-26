@@ -86,8 +86,8 @@ export class Sim {
 
   // ---- a stage
   /** a market with a pool and money in its buffer */
-  async market(name: string, money: number, buffer = 5_000): Promise<Pool> {
-    const { w } = this, f = w.pushFeed(name, U), l = w.launchUser(f); for (let i = 0; i < 40 && w.M(l.market).markPrice === 0n; i++) { await this.run(5); w.send([crankOf(w, l)]); } w.buffer(l.market, BigInt(buffer) * U); const p = w.pool(l, BigInt(money) * U); memo(l.market, l.relay, f.key, p.cfg, p.lp.pfl); return p;
+  async market(name: string, money: number, buffer = 5_000, cfg?: PublicKey): Promise<Pool> {
+    const { w } = this, f = w.pushFeed(name, U), l = w.launchUser(f, cfg); for (let i = 0; i < 40 && w.M(l.market).markPrice === 0n; i++) { await this.run(5); w.send([crankOf(w, l)]); } w.buffer(l.market, BigInt(buffer) * U); const p = w.pool(l, BigInt(money) * U); memo(l.market, l.relay, f.key, p.cfg, p.lp.pfl); return p;
   }
   /** a seat with a position worth `usd`, or as much of it as the pool takes */
   sit(p: Pool, usd: number, buys: boolean, marginBps: number): Seat { const { w } = this, mark = Number(w.M(p.l.market).markPrice) / 1e6, s = w.sit(p, BigInt(Math.round(usd * marginBps * 100))); memo(s.pfl, s.seat); for (let part = 1; part > 0.02; part *= 0.6) { const r = w.fill(s, buys, BigInt(Math.round(((usd * part) / mark) * 1e6))); if (r.ok) return s; if (r.code !== 1024 && r.code !== 1025) throw new Error(`fill refused with ${r.code}`); } return s; }
@@ -115,9 +115,9 @@ export class Watch {
     const wins = mine.filter((x) => x.size !== 0n && x.size > 0n !== b.position > 0n), /** (with less than half a percent of its money in it the pool holds nothing) */ holds = (b.position < 0n ? -b.position : b.position) * m.markPrice * 200n > (b.equity + b.owed) * 1_000_000n, past = holds && wins.length > 0 && !!lossBook(cfg, b)?.closeWinners, now = wins.map((x) => `${x.p.key}${w.get(x.x.seat)!.data[6] === 2 ? "*" : ""}${x.size}`).join();
     if (past) { this.over.push(slot); this.lastOver = slot; } if (!past) this.since = null; else if (this.since === null || now !== this.last) this.since = slot; if (this.since !== null) this.longest = Math.max(this.longest, slot - this.since); this.last = now; if (process.env.WATCH && this.since !== null && slot - this.since > Number(process.env.WATCH)) console.log(`${slot} ${m.key.slice(0, 6)} ${slot - this.since} slots: ${now} position ${b.position} mark ${m.markPrice} equity ${b.equity} owed ${b.owed}`);
     const two = sideOver(cfg, b) > 0n && [1n, -1n].every((z) => mine.some((x) => x.size * z > 0n)); if (!two) this.wideSince = null; else { this.wideSince ??= slot; this.wide = Math.max(this.wide, slot - this.wideSince); }
-    const f = w.get(this.p.l.feed.key)!, q = pushPrice({ ...f, slot }, slot, w.unix), feed = typeof q === "string" ? null : { target: q.limited!, price: q.price, age: q.ageS };
-    // a mark that is half a percent or more away from what the relay would take has to move, unless it waits for the pool
-    const far = feed && !past && m.status === core.STATUS.ACTIVE && m.oiLong > 0n && (feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 200n >= m.markPrice; if (!far || m.lastOracleSlot !== this.marked) this.still = slot; this.marked = m.lastOracleSlot; this.stands = Math.max(this.stands, slot - this.still);
+    const f = w.get(this.p.l.feed.key)!, q = pushPrice({ ...f, slot }, slot, w.unix), feed = typeof q === "string" ? null : { target: q.price, price: q.price, age: q.ageS };
+    // a mark that is half a percent or more away from what the relay would take has to move, unless it waits for the pool or nothing was agreed since
+    const pays = typeof q !== "string" && FR.paceRoom(FR.parseRelayCfg(w.get(this.p.l.relay)!.data), m.markPrice, q.agreed!) * 200n >= m.markPrice, far = feed && pays && !past && m.status === core.STATUS.ACTIVE && m.oiLong > 0n && (feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 200n >= m.markPrice; if (!far || m.lastOracleSlot !== this.marked) this.still = slot; this.marked = m.lastOracleSlot; this.stands = Math.max(this.stands, slot - this.still);
     for (const x of mine) { const at = standing(x.p, m, feed); if (at === null || at >= 1_000) { this.below.delete(x.p.key); continue; } const from = this.below.get(x.p.key) ?? slot; this.below.set(x.p.key, from); this.under = Math.max(this.under, slot - from); if (at < 0) this.broke.add(x.p.key); }
   }
 }

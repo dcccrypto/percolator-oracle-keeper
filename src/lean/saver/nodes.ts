@@ -1,5 +1,5 @@
 /**
- * saver/nodes.ts — asks nodes. The first of the list is the worker's own (lanes.ts): what is so is only asked of that one. Where the answer does not have to be believed (a transaction, a blockhash, a list of whom to look at) the others are asked after it.
+ * saver/nodes.ts — asks nodes. The first of the list is the worker's own (lanes.ts): what is so is only asked of that one. Where the answer does not have to be believed (a transaction, a blockhash) the others are asked after it. Lists are for the own node too: one that lies would have the others make them all day.
  * There is no budget and no memory of what a node refused: a request that fails, stays silent or gives an answer that is not good is asked again, with a growing pause after each round.
  * The first good answer counts. When none is good before the time is up, the last of the others is given back, or the last error is thrown.
  */
