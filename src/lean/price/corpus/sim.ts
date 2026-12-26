@@ -180,7 +180,7 @@ export class Sim {
       if (!(r.res.px >= t.lo * (1 - slack) && r.res.px <= t.hi * (1 + slack))) bad.push(`${at}: ${r.res.px.toFixed(5)} is not in [${t.lo.toFixed(5)}, ${t.hi.toFixed(5)}]`);
       // the 2nd highest of the providers' slots at arrival is at least 2 behind the chain's when two are honest
       // the old heads say no slot: -1
-      else if (!o.anyState && !(UNDER_TEST !== "new" && r.res.slot < 0) && !(r.res.slot >= r.arrSlot + 4 && r.res.slot <= r.retSlot)) bad.push(`${at}: state of slot ${r.res.slot}, arrival at ${r.arrSlot}, answer at ${r.retSlot}`);
+      else if (!o.anyState && r.res.slot !== undefined && !(UNDER_TEST !== "new" && r.res.slot < 0) && !(r.res.slot >= r.arrSlot + 4 && r.res.slot <= r.retSlot)) bad.push(`${at}: state of slot ${r.res.slot}, arrival at ${r.arrSlot}, answer at ${r.retSlot}`);
       else if ((o.none ?? "bad") === "bad" && r.ret - r.t > (o.latency ?? (6 * this.chain.slotMsBetween(this.at0(r.t), this.at0(r.ret)) + 3000) / 1000)) bad.push(`${at}: answered after ${(r.ret - r.t).toFixed(1)}s`);
     }
     this.report("orders", bad, all.length);

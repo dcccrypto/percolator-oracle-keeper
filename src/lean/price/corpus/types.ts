@@ -13,7 +13,7 @@ export interface Env {
 }
 export interface ProviderCfg { url: string; headers?: Record<string, string>; maxAccounts?: number; /** what the node may be asked a second */ callsPerSecond?: number }
 export interface MarketCfg { id: string; pools: PoolLeg[]; quote?: PoolLeg; maxSpreadBps: number; dexVol24hUsd: number }
-export interface Price { px: number; slot: number }
+export interface Price { px: number; /** heads that name none are judged on the price alone: it must be one of the time from the arrival to the answer */ slot?: number }
 export type Side = "long" | "short";
 export interface Prices {
   robot(market: string, last: { px: number; atMs: number } | null): Promise<Price | null>;
