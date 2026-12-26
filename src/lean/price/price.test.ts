@@ -91,4 +91,12 @@ test("ten orders a second on many markets: each is filled in time, and the provi
     assert.equal(none, 0); assert.ok(Math.max(...took) < 4_500, `${Math.max(...took)}`); assert.ok(calls[1]! < 5 && calls[2]! < 1, `${calls}`);
   } finally { p.stop(); for (const n of nodes) n.close(); }
 });
+test("one provider is away and another refuses every second question for its slot, as the free ones do: it is asked again, and every order is filled", { timeout: 60_000 }, async () => {
+  // the clock runs 10 times as fast
+  const SPEED = 10, t0 = Date.now(), now = () => t0 + (Date.now() - t0) * SPEED, mint = K(), pools = pumpPools([{ mint, usd: 1 }]), m = marketOf("x", expandUserPolicy({ ...event([["ps", pools.at[0]!, "SOL"]]), m: mint }))!, slot = () => Math.floor(now() / 400); let n = 0;
+  const env = { now, log: () => {}, store: { get: () => undefined, set: () => {} }, sleep: (ms: number) => sleep(ms / SPEED), fetch: (async (u: string, o: { body: string }) => { const j = JSON.parse(o.body); if (u.includes("three") || (u.includes("two") && j.method === "getSlot" && n++ % 2 === 0)) return new Response("", { status: 429 });
+    return Response.json({ result: j.method === "getSlot" ? slot() : { context: { slot: slot() }, value: j.params[0].map((k: string) => { const a = pools.accounts.get(k); return a ? { owner: a.owner, data: [a.data.toString("base64"), "base64"] } : null; }) } }); }) as unknown as typeof fetch };
+  const p = createPrices(env, { providers: ["one", "two", "three"].map((x) => ({ url: `https://${x}/` })), markets: [m], devnet: true, rooms: false });
+  try { const got: (object | null)[] = []; for (let i = 0; i < 25; i++) got.push(await p.order("x", i % 2 ? "long" : "short")); assert.equal(got.filter((x) => !x).length, 0, `${got.filter((x) => !x).length} of 25 orders have no price`); } finally { p.stop(); }
+});
 test.after(() => fs.rmSync(dir, { recursive: true }));

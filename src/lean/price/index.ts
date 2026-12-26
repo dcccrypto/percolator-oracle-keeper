@@ -44,11 +44,11 @@ const THIRD_MS = 2_300, ALONE_MS = 300;
 const TICK_MS = 100, /** orders that come faster than this share a question: a stranger who sends many must not use up the calls of a provider that the robots need too */ BATCH_MS = 1_000, /** a question without an answer ends */ GIVE_UP_MS = 9_000, /** a provider with few calls left goes round all markets in this time: one picture then answers all looks that wait for it */ LOOK_GIVE_UP_MS = 15_000;
 /** the robots' price is the mean of the readings of 20 s; the newest one is up to 3 s old when it comes */
 export const MEAN_MS = 23_000;
-/** and of so many at least; none when the newest is older than STALE_MS */
+/** and of so many moments at least; none when the newest is older than STALE_MS */
 const LEAST = 3, STALE_MS = 15_000;
 
 interface Got { px: number; slot: number }
-interface Ask { m: MarketCfg; at: number; /** one of the looks at every market, not an order: whoever sends orders must not choose the moments that the mean is made of */ look: boolean; bar?: number; from: number; /** of each provider the first answer from the bar on */ got: (Got | undefined)[]; next: number[]; busy: boolean[]; /** when the first answer came, and since when two do not say the same */ first?: number; odd?: number; /** whose last answer cannot be an honest one's: none, not readable, or from long before the other two */ bad: boolean[]; done: (r: Reading | null) => void }
+interface Ask { m: MarketCfg; at: number; /** one of the looks at every market, not an order: whoever sends orders must not choose the moments that the mean is made of */ look: boolean; bar?: number; /** the question that it is from */ by?: number[]; from: number; /** of each provider the first answer from the bar on */ got: (Got | undefined)[]; next: number[]; busy: boolean[]; /** when the first answer came, and since when two do not say the same */ first?: number; odd?: number; /** whose last answer cannot be an honest one's: none, not readable, or from long before the other two */ bad: boolean[]; done: (r: Reading | null) => void }
 
 export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets: MarketCfg[]; devnet: boolean; /** false: nobody asks for `room` here, so the depth is not read */ rooms?: boolean }): Prices {
   if (cfg.providers.length !== 3) throw new Error("three providers of three operators are needed");
@@ -84,7 +84,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     const bar = () => {
       const [a, b, c] = [...said].sort((x, y) => y - x), over = late || !open; let high: number | undefined;
       if (c !== undefined) high = b; else if (b !== undefined) { if (all ? over : a! - b <= NEAR) high = a; else if (!all) { all = true; tell(2); wait(); } } else if (over && !all) high = a;
-      if (high !== undefined) for (const x of of) x.bar = high + GAP;
+      if (high !== undefined) for (const x of of) if (x.bar === undefined || x.by === said) { x.bar = high + GAP; x.by = said; }
     };
     wait(); tell(0); tell(1); if (of.some((a) => !a.look) && nodes[2]!.may()) { all = true; tell(2); }
   };
@@ -100,8 +100,9 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   };
   const step = () => {
     const t = now();
-    const hurry = fresh.some((a) => !a.look);
-    if (fresh.length && (!hurry || t - questionAt >= BATCH_MS)) { if (hurry) questionAt = t; const of = fresh; fresh = []; for (const a of of) { a.at = t; a.from = t + (a.look ? LOOK_MS : GAP * SLOT_MS); asks.add(a); } question(of); }
+    // one question for all that have no bar yet: it holds for those who came earlier too. A provider that refuses now and then is so asked again, and never more than once in BATCH_MS for orders
+    const open = [...asks].filter((a) => a.bar === undefined), hurry = [...open, ...fresh].some((a) => !a.look);
+    if (hurry ? t - questionAt >= BATCH_MS : fresh.length) { if (hurry) questionAt = t; for (const a of fresh) { a.at = t; a.from = t + (a.look ? LOOK_MS : GAP * SLOT_MS); asks.add(a); } open.push(...fresh); fresh = []; question(open); }
     for (const a of asks) if (t - a.at > (a.look ? LOOK_GIVE_UP_MS : GIVE_UP_MS)) end(a, null); else settle(a);
     nodes.forEach((_, i) => {
       // an order asks all three, it is in a hurry (while the third has calls left). A look asks the third only where the first two do not do: they differ, or one of them has nothing
@@ -138,7 +139,8 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   const prices: Prices = {
     set(ms) { markets = new Map(ms.map((m) => [m.id, m])); for (const k of [...newest.keys()]) if (!markets.has(k)) { newest.delete(k); looks.delete(k); } },
     async robot(id) { const r = prices.mean(id); return r ? { px: r.px, slot: r.slot } : null; },
-    mean(id) { const of = (looks.get(id) ?? []).filter((x) => now() - x.at <= MEAN_MS), n = of.at(-1); return !n || now() - n.at > STALE_MS || of.length < LEAST ? undefined : { px: of.reduce((s, x) => s + x.px, 0) / of.length, at: n.at, slot: n.slot, low: Math.min(...of.map((x) => x.px)), high: Math.max(...of.map((x) => x.px)) }; },
+    mean(id) { let was = -Infinity; const all = (looks.get(id) ?? []).filter((x) => now() - x.at <= MEAN_MS), n = all.at(-1), of = all.filter((x) => { const other = x.slot - was >= NEAR; if (other) was = x.slot; return other; }); // (a picture that answered several looks counts once)
+      return !n || now() - n.at > STALE_MS || of.length < LEAST ? undefined : { px: of.reduce((s, x) => s + x.px, 0) / of.length, at: n.at, slot: n.slot, low: Math.min(...of.map((x) => x.px)), high: Math.max(...of.map((x) => x.px)) }; },
     async order(id, side) { const m = markets.get(id), r = m ? await ask(m, false) : null; return r ? { px: r[side], slot: r.slot } : null; },
     want(id) { const m = markets.get(id); if (m && !fresh.some((a) => a.m.id === id && !a.look)) void ask(m, false); },
     last: (id) => newest.get(id), room: (id) => rooms.room(id),
