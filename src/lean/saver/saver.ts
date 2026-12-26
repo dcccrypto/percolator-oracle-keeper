@@ -40,10 +40,12 @@ export class Saver extends Reader {
     return Math.max(50, Math.min(MOST_MS, Math.max(LEAST_MS, ((asked + sent) * 60_000) / perMin)) - (this.now - t));
   }
 
-  /** what the last answers show as due, and since when */
+  /** what is due on each market; one that can not be worked out does not keep the others from it */
+  protected wants(late: (id: string) => number): Job[] { const { percolator, dex } = this.o.pins; return [...this.pools.values()].flatMap(({ pool }) => { try { return due(pool, percolator, dex, BigInt(this.slot), late); } catch (e) { this.say(`due:${pool.m.key}`, `DUE ${pool.name}: ${errText(e).slice(0, 160)}`); return []; } }); }
+  /** the same, and since when */
   plan(): Job[] {
-    const { pins } = this.o, out: Job[] = [], seen = new Set<string>(), late = (id: string) => { const d = this.due.get(id); return d && d.first !== null ? this.slot - d.first : 0; };
-    for (const { pool } of this.pools.values()) try { for (const j of due(pool, pins.percolator, pins.dex, BigInt(this.slot), late)) { if (j.kind === "mark") j.id += `:${pool.m.lastOracleSlot}`; out.push(j); for (const id of [j.id, `${j.kind}:${j.market}`]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0 }); } } } catch (e) { this.say(`due:${pool.m.key}`, `DUE ${pool.name}: ${errText(e).slice(0, 160)}`); }
+    const out: Job[] = [], seen = new Set<string>(), late = (id: string) => { const d = this.due.get(id); return d && d.first !== null ? this.slot - d.first : 0; };
+    for (const j of this.wants(late)) { if (j.kind === "mark") j.id += `:${this.pools.get(j.market)!.pool.m.lastOracleSlot}`; out.push(j); for (const id of [j.id, `${j.kind}:${j.market}`]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0 }); }}
     for (const id of this.due.keys()) if (!seen.has(id)) this.due.delete(id); return out;
   }
   /** the instructions of one part of a transaction: one job, or several seats of one pool in one op 22 */

@@ -29,7 +29,7 @@ export function nodesFrom(env: Env, cluster: string, genesis: string | null, log
   const raw = cluster === "local" ? fetch : keeperSockets(env).fetch, one = (async (i: any, init: any) => (raw as typeof fetch)(i, { ...init, signal: AbortSignal.timeout(HANG_MS) })) as typeof fetch; log(`${urls.length} node(s)`);
   return new Nodes(urls.map((u, i) => guarded(new Connection(u, { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: one }), genesis, log, `node ${i + 1}`)), realClock);
 }
-export function pinsOf(cfg: RewriteConfig): Pins { const { percolator, dex, launcher, feedRelay, riskController } = cfg.pins; if (!launcher || !feedRelay || !riskController) throw new Error("the saver needs programs.launcher, programs.feed_relay and programs.risk_controller in the manifest"); return { percolator, dex, launcher, feedRelay, riskController }; }
+export function pinsOf(cfg: RewriteConfig): Pins { const { percolator, dex, launcher, launcherCfgs, feedRelay, riskController } = cfg.pins; if (!launcher || !feedRelay || !riskController) throw new Error("the saver needs programs.launcher, programs.feed_relay and programs.risk_controller in the manifest"); return { percolator, dex, launcher, launcherCfgs, feedRelay, riskController }; }
 
 export async function runSaver(a: { kind: "saver" | "outsider"; cfg: RewriteConfig; cluster: string; genesis: string | null; env: Env; live: boolean; payer: Keypair | null; sol: (name: string, def: number) => number; log: (l: string) => void }): Promise<void> {
   const { env, log, cfg } = a, nodes = nodesFrom(env, a.cluster, a.genesis, log), pins = pinsOf(cfg), ac = new AbortController(); for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { log(`${s}: stopping`); ac.abort(); });

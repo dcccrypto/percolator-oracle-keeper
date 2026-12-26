@@ -20,7 +20,7 @@ import type { Feed, Pool, Seat } from "./work.js";
 /** an answer so many slots behind the newest one is only used when there is no other */ const BEHIND = 12;
 const KEYS = 100, /** no cluster is faster */ FAST_MS = 180, AGREE_MS = 60_000, /** the middle node may be so many slots behind */ AHEAD = 40;
 
-export interface Pins { percolator: PublicKey; dex: PublicKey; launcher: PublicKey; feedRelay: PublicKey; riskController: PublicKey }
+export interface Pins { percolator: PublicKey; dex: PublicKey; launcher: PublicKey; launcherCfgs: PublicKey[]; feedRelay: PublicKey; riskController: PublicKey }
 type Acct = { data: Buffer; owner: PublicKey } | null;
 interface Answer { slot: number; unix: bigint; of: Map<string, Acct> }
 interface Row { p: Pfl; slot: number }
@@ -29,7 +29,7 @@ type Near = (r: Row, pool: Pool | undefined) => 0 | 1 | 2;
 interface Place { market: PublicKey; relay: PublicKey; authority: PublicKey; cfg: PublicKey; pda: PublicKey; source: PublicKey | null; lp: PublicKey | null }
 
 export class Reader {
-  /** every portfolio of the dex */ readonly rows = new Map<string, Row>(); /** the seats that were read: 1 = its owner wants to close, 2 = the pool does, and since when */ readonly marks = new Map<string, { state: number; since: bigint; slot: number }>();
+  /** every portfolio of the dex */ readonly rows = new Map<string, Row>(); /** the seats that were read: 1 = its owner wants to close, 2 = the pool does, and since when */ readonly marks = new Map<string, { state: number; since: bigint; worst: bigint; slot: number }>();
   readonly places = new Map<string, Place>(); readonly pools = new Map<string, { pool: Pool; slot: number }>();
   /** newest slot of an answer */ slot = 0; private ref: { slot: number; ms: number; next: number } | null = null; /** no slot is shorter, in ms */ private pace = FAST_MS; private listed = -Infinity; private listing = false; /** when all of a look was answered last */ lookMs = 0;
   readonly stats = { looks: 0, failed: 0, lists: 0 }; private readonly said = new Map<string, number>();
@@ -38,13 +38,15 @@ export class Reader {
   protected get now(): number { return this.o.nodes.clock.now(); }
   protected say(key: string, l: string): void { if (this.now - (this.said.get(key) ?? -Infinity) < 60_000) return; if (this.said.size > 1_000) this.said.clear(); this.said.set(key, this.now); this.o.log(l); }
 
+  /** the last look showed a market whose price it did not ask for */ private more = false;
   /** one look at everything. `near`: is this seat to be read every time, and (2) with who asked to close it? The others are read in turns, in the free places of the requests */
   async see(near: Near): Promise<void> {
-    if (!this.ref || this.now > this.ref.next) await this.agree();
+    await this.sure();
     if (!this.rows.size) await this.list(); else if (this.slot - this.listed >= LIST_SLOTS || [...this.pools.keys()].some((k) => this.hidden(k))) void this.list();
-    await this.look(near); if ([...this.live()].some((k) => this.places.get(k)?.source === null)) await this.look(near); // (where the price and the pool are is only known after the first look at a market)
+    this.more = false; await this.look(near); if (this.more) await this.look(near); // (where the price of a market is, is only known after the first look at it)
   }
 
+  /** (no answer is believed before this) */ protected async sure(): Promise<void> { if (!this.ref || this.now > this.ref.next) await this.agree(); }
   /** Which slot is it? The middle one of what the nodes say: one that is wrong is not believed. More than half of them have to answer; when that never happens, those that do. The second time gives the speed of the chain */
   private async agree(): Promise<void> {
     const { nodes } = this.o, { clock, list } = nodes, had = this.ref; for (let i = 0; ; i++) {
@@ -60,7 +62,7 @@ export class Reader {
   private newest(slot: number): void { if (slot > this.slot) this.slot = slot; }
 
   /** accounts from one bank, with the time of that bank. `good`: what else has to be true of the answer; if no node gives such a one, the last is used */
-  private async read(keys: readonly PublicKey[], good: (a: Answer) => boolean = () => true): Promise<Answer> {
+  protected async read(keys: readonly PublicKey[], good: (a: Answer) => boolean = () => true): Promise<Answer> {
     const parse = (r: { context: { slot: number }; value: any[] }): Answer => {
       if (!Array.isArray(r?.value) || r.value.length !== keys.length + 1) throw new Error(`an answer about ${r?.value?.length ?? 0} of ${keys.length + 1} accounts`); const slot = r.context.slot; if (!this.possible(slot)) throw new Error(`an answer for slot ${slot}, it is about ${this.slot}`);
       const clock = r.value[0]; if (!clock || clock.data.length < 40) throw new Error("an answer without the clock"); return { slot, unix: Buffer.from(clock.data).readBigInt64LE(32), of: new Map(keys.map((k, i) => [k.toBase58(), r.value[i + 1] ? { data: Buffer.from(r.value[i + 1].data), owner: r.value[i + 1].owner } : null])) };
@@ -87,18 +89,18 @@ export class Reader {
   }
   /** An answer that shows no account where the market still counts its position is wrong */
   private adds(market: string, a: Answer): boolean {
-    let m: Mkt; try { m = readMarket(market, a.of.get(market)!.data); } catch { return false; } const x = this.places.get(market)!; for (const k of [x.relay, x.cfg, x.source, x.lp]) if (k && !a.of.get(k.toBase58())) return false;
+    let m: Mkt; try { m = readMarket(market, a.of.get(market)!.data); } catch { return false; } if (!m.rawBasisLong && !m.rawBasisShort) return true; const x = this.places.get(market)!; for (const k of [x.relay, x.cfg, x.source, x.lp]) if (k && !a.of.get(k.toBase58())) return false;
     let gone = false, long = 0n, short = 0n; for (const [k, { p }] of this.rows) for (const l of p.legs) if (mkt(l) === market && isOpen(l)) if (a.of.get(k) === null) gone = true; else if (l.side === 1) long += l.rawBasis; else short += l.rawBasis; return !gone || (long >= m.rawBasisLong && short >= m.rawBasisShort);
   }
   private use(a: Answer, markets: readonly string[]): void {
     const wrong = new Set(markets.filter((k) => !this.adds(k, a))); for (const [k, x] of a.of) { const r = this.rows.get(k); if (!r || r.slot > a.slot) continue; if (x) this.row(k, x, a.slot); else if (!r.p.legs.some((l) => wrong.has(mkt(l)))) { this.rows.delete(k); this.marks.delete(k); } }
-    for (const { p } of this.rows.values()) { const s = a.of.get(p.owner.toBase58()); if (s && s.owner.equals(this.o.pins.riskController) && s.data.length >= 136 && (this.marks.get(p.key)?.slot ?? -1) <= a.slot) this.marks.set(p.key, { state: s.data[6], since: s.data.readBigUInt64LE(128), slot: a.slot }); }
+    for (const { p } of this.rows.values()) { const s = a.of.get(p.owner.toBase58()); if (s && s.owner.equals(this.o.pins.riskController) && s.data.length >= 136 && (this.marks.get(p.key)?.slot ?? -1) <= a.slot) this.marks.set(p.key, { state: s.data[6], since: s.data.readBigUInt64LE(128), worst: s.data.readBigUInt64LE(120), slot: a.slot }); }
     for (const k of markets) if ((this.pools.get(k)?.slot ?? -1) <= a.slot) try { this.market(k, a); } catch (e) { this.say(`m:${k}`, `MARKET ${k}: ${errText(e).slice(0, 160)}`); }
   }
   private row(key: string, x: NonNullable<Acct>, slot: number): void { try { if (!x.owner.equals(this.o.pins.percolator)) throw new Error(); const p = readPortfolio(key, x.data); if (!p.dex.equals(this.o.pins.dex)) throw new Error(); this.rows.set(key, { p, slot }); } catch { this.rows.delete(key); } }
   private market(key: string, a: Answer): void {
     const { pins } = this.o, x = this.places.get(key)!, get = (k: PublicKey | null) => (k ? a.of.get(k.toBase58()) ?? null : null), raw = get(x.market), relay = get(x.relay), cfg = get(x.cfg); if (!raw || !raw.owner.equals(pins.percolator)) return; const m = readMarket(key, raw.data);
-    let feed: Feed | null = null; if (relay && relay.owner.equals(pins.feedRelay)) { const r = parseRelayCfg(relay.data); x.source = r.sourceAccount; const s = get(x.source), acct = s && { ...s, slot: a.slot, lamports: 0 }, push = r.sourceType === SOURCE_PUSH, f = !acct ? "its price account was not read" : push ? pushPrice(acct, a.slot, a.unix) : feedPrice(acct, a.unix);
+    let feed: Feed | null = null; if (relay && relay.owner.equals(pins.feedRelay)) { const r = parseRelayCfg(relay.data); if (!x.source) this.more = true; x.source = r.sourceAccount; const s = get(x.source), acct = s && { ...s, slot: a.slot, lamports: 0 }, push = r.sourceType === SOURCE_PUSH, f = !acct ? "its price account was not read" : push ? pushPrice(acct, a.slot, a.unix) : feedPrice(acct, a.unix);
       if (!m.oracleAuth.equals(x.authority)) this.say(`auth:${key}`, `MARKET ${key}: its relay is not its oracle`); else if (r.halt === 1 || typeof f === "string" || f.ageS > r.maxSourceAge || (!push && f.conf !== undefined && f.conf * 10_000n > f.price * r.maxConfBps)) { if (typeof f === "string") this.say(`feed:${key}`, `MARKET ${key}: ${f}`); } else feed = { target: f.limited ?? f.price, price: f.price, age: f.ageS }; }
     if (cfg && cfg.owner.equals(pins.riskController) && cfg.data.length === RC_CFG_SIZE) x.lp = parseRiskCfg(cfg.data).lpPortfolio; const lp = x.lp ? this.rows.get(x.lp.toBase58())?.p ?? null : null, ready = !!cfg && !!lp && x.source !== null;
     const seats: Seat[] = []; for (const { p } of this.rows.values()) if (p.key !== lp?.key && p.legs.some((l) => mkt(l) === key && isOpen(l))) { const s = this.marks.get(p.key); seats.push({ p, state: s?.state ?? 0, since: s?.since ?? 0n }); }
@@ -111,7 +113,7 @@ export class Reader {
     await Promise.all((one ? markets : [undefined]).map((m) => this.many(pins.launcher, filters(m)).then(({ rows }) => { for (const r of rows) try { const x = parseMarketRecord(r.data); if (markets.includes(x.market.toBase58())) this.places.set(x.market.toBase58(), { market: x.market, relay: x.adapterCfg, authority: deriveRelayPda(pins.feedRelay, x.adapterCfg)[0], ...((cfg) => ({ cfg, pda: deriveRcPda(pins.riskController, cfg)[0] }))(deriveRiskCfg(pins.riskController, x.market, x.creator)[0]), source: null, lp: null }); } catch { /* not a record */ } }, (e) => this.say("find", `FIND failed: ${errText(e).slice(0, 160)}`))));
     for (const k of markets) if (!this.places.has(k)) this.say(`find:${k}`, `MARKET ${k} has positions and no record of the launcher`);
   }
-  private many(program: PublicKey, filters: object[], dataSlice?: { offset: number; length: number }): Promise<{ slot: number; rows: { key: string; owner: PublicKey; data: Buffer }[] }> {
+  protected many(program: PublicKey, filters: object[], dataSlice?: { offset: number; length: number }): Promise<{ slot: number; rows: { key: string; owner: PublicKey; data: Buffer }[] }> {
     return this.o.nodes.ask("getProgramAccounts", async (c) => { const r: any = await (c as any).getProgramAccounts(program, { commitment: "confirmed", filters, withContext: true, ...(dataSlice ? { dataSlice } : {}) }); if (!Array.isArray(r?.value) || !this.possible(r.context.slot)) throw new Error("a list that can not be right"); return { slot: r.context.slot, rows: r.value.map((x: any) => ({ key: x.pubkey.toBase58(), owner: x.account.owner, data: Buffer.from(x.account.data) })) }; }, { ms: LIST_MS, good: (x) => x.slot >= this.slot - BEHIND - 10 });
   }
   /** All portfolios of the dex, only as far as their first place (a seat has no other). Whoever has a position and is not in the list stays until his own account says that he is gone */

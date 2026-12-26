@@ -9,6 +9,7 @@ import type { PushFeed } from "../../rewrite/e2e/pushworld.js";
 import { U, core } from "../../rewrite/e2e/world.js";
 import { lossBook, sideOver } from "../../rewrite/vendor/companions/orders.js";
 import { Nodes, type Clock } from "../nodes.js";
+import type { Pins } from "../reader.js";
 import { Saver } from "../saver.js";
 import { moneyOf, sizeOf, standing } from "../work.js";
 import { readPortfolio } from "../../rewrite/core.js";
@@ -52,9 +53,12 @@ export class Sim {
       getLatestBlockhash: () => run("getLatestBlockhash", [], () => c.getLatestBlockhash()), sendRawTransaction: (raw: Buffer, o: any) => run("sendTransaction", [raw, o], () => c.sendRawTransaction(raw, o)),
     } as unknown as Connection;
   }
-  saver(nodes: Connection[], o: { perMin?: number; payer?: Keypair } = {}): Saver {
+  /** what a process of ours needs to know */
+  get pins(): Pins { const { w } = this; return { percolator: w.ids.percolator, dex: w.dex.publicKey as PublicKey, launcher: w.ids.launcher, launcherCfgs: [w.launcherCfg.publicKey], feedRelay: w.ids.feed_relay, riskController: w.ids.risk_controller }; }
+  /** starts a saver, or (`as`) a helper */
+  saver(nodes: Connection[], o: { perMin?: number; payer?: Keypair; as?: typeof Saver } = {}): Saver {
     const { w } = this, n = this.savers.length, payer = o.payer ?? (n ? Keypair.generate() : w.keeperKey); if (payer !== w.keeperKey) w.set(payer.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000_000);
-    const is = new Saver({ nodes: new Nodes(nodes, this.clock), pins: { percolator: w.ids.percolator, dex: w.dex.publicKey as PublicKey, launcher: w.ids.launcher, feedRelay: w.ids.feed_relay, riskController: w.ids.risk_controller }, payer, live: true, perMin: o.perMin ?? 240, dice: seeded(this.seed * 7 + n), log: (l) => { this.lines.push(`${w.slot} #${n} ${l}`); if (process.env.VERBOSE) console.log(`${w.slot} #${n} ${l}`); } }), stop = new AbortController();
+    const is = new (o.as ?? Saver)({ nodes: new Nodes(nodes, this.clock), pins: this.pins, payer, live: true, perMin: o.perMin ?? 240, dice: seeded(this.seed * 7 + n), log: (l) => { this.lines.push(`${w.slot} #${n} ${l}`); if (process.env.VERBOSE) console.log(`${w.slot} #${n} ${l}`); } }), stop = new AbortController();
     this.savers.push({ is, stop, done: is.run(stop.signal) }); return is;
   }
   /** it ends, whatever was on its way */
