@@ -49,6 +49,11 @@ test("the limit after a read that failed, and after money that was away for one 
   // a pool that is gone is not a read that failed
   r.side[P[0]] = 100; const q = base(), z = start(q, [market("a")]); await z.f.round(); q.fail.add(P[0]); for (let i = 0; i < 14; i++) { z.tick(COLD_MS); await z.f.round(); } q.fail.clear(); z.tick(COLD_MS); await z.f.round(); assert.equal(cap(z), 1_000);
 });
+test("a node that does not answer for a pool for a minute lowers no limit for the day; money that is away for three readings of the last twelve does, for two it does not", async () => {
+  const cap = (s: ReturnType<typeof start>) => Number(s.out.at(-1)!.capUsd) / 1e6, away = async (n: number, how: (r: Fake, on: boolean) => void) => { const r = base(), s = start(r, [market("a")]), next = async () => { s.tick(COLD_MS); await s.f.round(); return cap(s); }; for (let i = 0; i < 12; i++) await next(); assert.equal(cap(s), 5_000); how(r, true); let least = Infinity; for (let i = 0; i < n; i++) least = Math.min(least, await next()); how(r, false); return [least, await next()]; };
+  assert.deepEqual(await away(14, (r, on) => { if (on) r.unread.add(P[1]); else r.unread.clear(); }), [4_000, 5_000], "not read: less room while it lasts, no longer");
+  const gone = (r: Fake, on: boolean) => { r.side[P[0]] = on ? 30 : 100; }; assert.deepEqual(await away(2, gone), [2_200, 5_000]); assert.deepEqual(await away(3, gone), [2_200, 2_200]);
+});
 test("which slot runs: the earliest news counts, late and jumpy news does not", () => {
   const x = new Slots(); assert.equal(x.start(5, 1), undefined);
   for (let i = 0; i < 60; i++) x.hear(100 + i, 10_000 + i * 250 + [180, 40, 300, 90][i % 4]!); // slot 100 + i began at 10,000 + 250 i
@@ -77,7 +82,7 @@ test("without an order: every second while it is open, else every 5 s; a failed 
   r.fail.clear(); s.node.behind = 25; await s.f.round(); assert.equal(s.out.length, 5, "a node far behind is not used");
 });
 test("a slow answer does not replace a newer price, and an order without a price stops being read", async () => {
-  const r = base(), s = start(r, [market("a")]); s.f.order("a"); let go!: () => void; r.wait = new Promise((ok) => { go = ok; }); const slow = s.f.round(); s.tick(600); r.wait = undefined; s.f.order("a"); await s.f.round(); const n = s.out.length, at = s.out.at(-1)!.at; go(); await slow; assert.equal(s.out.length, n); assert.equal(s.out.at(-1)!.at, at);
+  const r = base(), s = start(r, [market("a")]); s.f.order("a"); let go!: () => void; r.wait = new Promise((ok) => { go = ok; }); s.tick(600); const slow = s.f.round(); assert.equal(r.legs.length, 1, "the slow round has asked"); r.wait = undefined; s.f.order("a"); s.tick(600); await s.f.round(); const n = s.out.length, at = s.out.at(-1)!.at; assert.equal(n, 1, "the newer one is out"); go(); await slow; assert.equal(s.out.length, n); assert.equal(s.out.at(-1)!.at, at);
   r.fail.add(P[0]); r.fail.add(P[1]); s.f.order("a"); s.tick(WANT_MS + 1); await s.f.round(); const k = r.legs.length; s.tick(90); await s.f.round(); assert.equal(r.legs.length, k);
 });
 test("more waiting markets than one call can carry: they take turns", () => {
