@@ -9,6 +9,7 @@ import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { RC, U, test } from "../../rewrite/e2e/world.js";
 import * as ord from "../../rewrite/vendor/companions/orders.js";
 import { PflOff } from "../../rewrite/vendor/core2/index.js";
+import { Helper } from "../helper.js";
 import { Lanes } from "../lanes.js";
 import { Bench, Outsider } from "../outsider.js";
 import { prime, world } from "./machine.js";
@@ -121,13 +122,31 @@ const alone = async (habits: Habit[], c: any, most: number, says: RegExp, each: 
 };
 const listless = (f: () => unknown): Habit => ({ also: (m, a) => (m === "getProgramAccounts" && a[0] ? f() : undefined) });
 test("AW6_F2 nobody saves, and the outsider's node gives no list", T, async (c) => alone([listless(() => { throw new Error("503"); })], c, 260, /nobody has seen everything for \d+ s/));
-test("AW6_F2 nobody saves, and the outsider's node gives empty lists", T, async (c) => alone([listless(() => ({ context: { slot: 1e9 }, value: [] }))], c, 260, /no account of the dex, but \d+ market/));
+test("AW6_F2 nobody saves, and the outsider's node gives empty lists", T, async (c) => alone([listless(() => ({ context: { slot: 1e9 }, value: [] }))], c, 260, /nobody has seen everything for \d+ s: the lists/));
 test("AW6_F2 nobody saves, and the outsider's node stands still", T, async (c) => alone([{ stops: 5_000 }], c, 330, /nobody has seen everything for \d+ s/));
 test("AW6_F2 nobody saves, and one of the outsider's two nodes stands still", T, async (c) => alone([{ stops: 5_000 }, {}], c, 450, /margin .*node 1 /));
 test("AW6_F3A nobody saves, and a stranger pays a millionth of a dollar into each seat every 40 slots", T, async (c) => alone([{}], c, 450, /margin/, (s, _, l) => (slot) => { if (slot % 40 === 0) for (const y of l) if (s.open(y)) s.w.deposit(y.pfl, 1n); }));
 test("AW6_F3B nobody closes the winners of a pool past its stop, and three seats of $20 are marked and let go in turn", T, async (c) => {
   const x = await stage(), { s, p } = x, tiny = Array.from({ length: 3 }, () => s.sit(p, 20, true, 9_000)), o = outsider(s); await s.run(60); for (let i = 0; i < 3; i++) prime(s, p, 0.25); const at = s.w.slot; let first = 0; s.each.push((slot) => { if (slot % 5 === 0) s.w.send([crankOf(s.w, p.l)]); if (slot % 35 === 0) for (const y of tiny) { const on = s.w.get(y.seat)!.data[6] === 0; s.w.send([on ? ord.askClose(p.keys, { seat: y.seat, signer: y.kp.publicKey, qty: ord.ALL }) : ord.dropClose(p.keys, { seat: y.seat, signer: y.kp.publicKey })], [y.kp]); } });
   await s.run(400, () => { if (o.verdict().code === 2) first ||= s.w.slot; return !!first; }); c.diagnostic(`after ${first - at} slots: ${o.verdict().reasons[0]}`); assert.ok(first && first - at <= 110, `${first - at}`); assert.match(o.verdict().reasons[0], /past its stop/);
+});
+/** a node that gives no accounts of a program in a list, and these single accounts not at all */
+const holds = (s: () => Sim, list: (program: string) => boolean, no: (key: string) => boolean, how: "null" | "503" = "null"): Habit => ({ also: (m, a) => {
+  if (m === "getProgramAccounts" && list(a[0].toBase58())) return { context: { slot: s().w.slot }, value: [] }; if (m !== "getMultipleAccounts" || !a[0].some((k: any) => no(k.toBase58()))) return undefined; if (how === "503") throw new Error("503 Service Unavailable");
+  return (s().w.conn as any).getMultipleAccountsInfoAndContext(...a).then((r: any) => ({ ...r, value: r.value.map((y: any, i: number) => (no(a[0][i].toBase58()) ? null : y)) })); } });
+for (const [name, list, no, how] of [
+  ["empty lists, and the launcher's config as null", () => true, (s: Sim) => s.pins.launcherCfgs[0], "null"], ["empty lists, and 503 for the launcher's config", () => true, (s: Sim) => s.pins.launcherCfgs[0], "503"],
+  ["an empty list of the seats, but one of the markets", (s: Sim, k: string) => k === s.pins.percolator.toBase58(), () => null, "null"], ["an empty list of the markets, but one of the seats", (s: Sim, k: string) => k === s.pins.launcher.toBase58(), () => null, "null"],
+] as [string, (s: Sim, k: string) => boolean, (s: Sim) => { toBase58(): string } | null, "null" | "503"][]) test(`AW7_F1 nobody saves, and the outsider's node gives ${name}`, T, async (c) => { let s!: Sim; await alone([holds(() => s, (k) => list(s, k), (k) => k === no(s)?.toBase58(), how)], c, 260, /nobody has seen everything for \d+ s/, (y) => ((s = y), null)); });
+test("AW7_F1 nobody saves, and the outsider's node leaves out the controller's account of the market", T, async (c) => { let s!: Sim, cfg = ""; await alone([holds(() => s, () => false, (k) => k === cfg)], c, 260, /nobody has seen everything for \d+ s: \S+/, (y, p) => ((s = y), (cfg = p.cfg.toBase58()), null)); });
+test("AW7_F2 a pool past its stop with 60 winners, its mark waits for longer than a mark may stand: no alarm while they are closed", T, async (c) => {
+  const x = await stage({ wins: 60 }), o = outsider(x.s); x.s.saver([x.s.node({ perSec: 2 })], { perMin: 120 }); await x.s.run(60); let worst = 0, text = ""; x.s.each.push(() => { const v = o.verdict(); if (v.code > worst) { worst = v.code; text = v.reasons[0]; } }); await x.go(); c.diagnostic(`${x.see.over.length} slots over, ${text}`); assert.ok(x.see.over.length > 120, `${x.see.over.length}`); assert.equal(worst, 0, text);
+});
+test("AW7_F3 no node of ours may read one seat of a market: saver and helper are well, the outsider names that market and judges the other", T, async (c) => {
+  let bad = "", other = ""; const no: Habit = { also: (m, a) => { if (m === "getMultipleAccounts" && a[0].some((k: any) => k.toBase58() === bad)) throw new Error("failed to get info about accounts: account is excluded"); return undefined; } }; let o!: ReturnType<typeof outsider>, h!: ReturnType<Sim["saver"]>, first: unknown;
+  const x = await fall([no], { slots: 600, more: async (s) => { const q = await s.market("T1", 50_000); other = q.l.market.toBase58(); bad = s.sit(q, 500, true, 9_000).pfl.toBase58(); o = outsider(s, [no]); s.each.push(() => void o.verdict()); h = s.saver([s.node(no)], { as: Helper, perMin: 120 }); first = h.is[0]; } }); const v = o.verdict(); c.diagnostic(`${JSON.stringify(v)} saver ${x.k.facts().sinceLookMs}`);
+  assert.ok((x.k.facts().sinceLookMs as number) < 10_000); assert.equal(h.is[0], first, "the helper was begun anew"); assert.equal(v.code, 2); assert.equal(v.reasons.length, 1); assert.match(v.reasons[0], /nobody has seen everything for \d+ s: /); assert.ok(v.reasons[0].includes(other)); assert.ok(!v.reasons[0].includes(x.see.p.l.market.toBase58()));
+  x.s.kill(x.k); for (let i = 0; i < 3; i++) prime(x.s, x.see.p, 0.3); await x.s.run(150); assert.ok(o.verdict().reasons.length > 1 || x.see.over.length === 0, "the other market is still judged");
 });
 test("AW6_F6 20 markets that somebody launched under a launcher of his own are not ours: no saver works for them and no outsider speaks of them", T, async (c) => {
   const x = await stage(), { s } = x, k = s.saver([s.node()]), o = outsider(s), him = x.wins[0]; void him; await s.run(60); const z = k.is[0] as any, had = [...z.places.keys()]; for (const m of had) { z.places.delete(m); z.pools.delete(m); } const cfgs = z.o.pins.launcherCfgs; z.o.pins.launcherCfgs = []; await s.run(30); assert.deepEqual([...z.foreign], had); assert.equal(z.pools.size, 0); assert.equal(k.facts().markets, 0); z.o.pins.launcherCfgs = cfgs; assert.equal(o.verdict().code, 0); void c;
