@@ -464,7 +464,7 @@
  {
   "name": "T06_nobody_is_marked",
   "file": "winners.ts",
-  "old": "if (!over || !young ||",
+  "old": "if (!wins || (!fits && !live) ||",
   "new": "if (true ||",
   "cases": "stops:S_PUMP",
   "line": 158
@@ -472,7 +472,7 @@
  {
   "name": "T07_nobody_is_filled",
   "file": "winners.ts",
-  "old": "if (young && x.priced >= on!.since! + PUSH_DELAY &&",
+  "old": "if (fits && x.priced >= on!.since! + PUSH_DELAY &&",
   "new": "if (false &&",
   "cases": "stops:S_PUMP",
   "line": 152
@@ -480,8 +480,8 @@
  {
   "name": "T08_filled_too_early",
   "file": "winners.ts",
-  "old": "young && x.priced >= on!.since! + PUSH_DELAY",
-  "new": "young",
+  "old": "fits && x.priced >= on!.since! + PUSH_DELAY",
+  "new": "fits",
   "cases": "stops:S_PUMP",
   "line": 152
  },
@@ -504,10 +504,10 @@
  {
   "name": "T13_losers_marked_too",
   "file": "winners.ts",
-  "old": "|| s.size > 0n === size > 0n ||",
-  "new": "||",
+  "old": " && s.size > 0n !== size > 0n, fits =",
+  "new": ", fits =",
   "cases": "stops:S_LOSER",
-  "line": 158
+  "line": 151
  },
  {
   "name": "T14_pool_read_every_round",
@@ -544,8 +544,8 @@
  {
   "name": "V01_mark_without_a_price",
   "file": "winners.ts",
-  "old": "if (!over || !young ||",
-  "new": "if (!over ||",
+  "old": "(!wins || (!fits && !live) ||",
+  "new": "(!wins ||",
   "cases": "stops-audit:B_DEAD",
   "line": 158
  },
@@ -560,8 +560,8 @@
  {
   "name": "V03_dead_mark_keeps_it_fast",
   "file": "winners.ts",
-  "old": "if (young) this.busy = true; }",
-  "new": "this.busy = true; }",
+  "old": "if (fits || (wins && ageOf(x, now) <= PUSH_LIFE)) this.busy = true;",
+  "new": "this.busy = true;",
   "cases": "stops-audit:B_DEAD",
   "line": 151
  },
@@ -1688,8 +1688,8 @@
  {
   "name": "A15_the_first_fill_takes_all",
   "file": "winners.ts",
-  "old": "if (!refused(`fill:${k}`)) left = given(left, s.size); }",
-  "new": "}",
+  "old": "if (!refused(`fill:${k}`)) left = given(left, s.size); continue; }",
+  "new": "continue; }",
   "cases": "second-wave:G_FILL_TWO",
   "line": 152
  },
@@ -1864,7 +1864,7 @@
  {
   "name": "A47_a_wish_that_waits_keeps_him_in",
   "file": "winners.ts",
-  "old": "else if (!wins) continue;",
+  "old": "else if (!wins || !fits) continue;",
   "new": "else continue;",
   "cases": "third-wave:T_OWN_WISH",
   "line": 156
@@ -2172,6 +2172,70 @@
   "new": "const free = true;",
   "cases": "own-wish:O_BUSY",
   "line": 131
+ },
+ {
+  "name": "B01_a_close_does_not_go_on",
+  "file": "winners.ts",
+  "old": "if (!wins || now < on!.since! + FORCE_AGAIN[0]) continue; }",
+  "new": "continue; }",
+  "cases": "again:G_AGAIN_DROP_60",
+  "line": 152
+ },
+ {
+  "name": "B02_it_goes_on_too_late",
+  "file": "winners.ts",
+  "old": "on!.since! + FORCE_AGAIN[0])",
+  "new": "on!.since! + FORCE_AGAIN[0] + 27n)",
+  "cases": "again:G_AGAIN_DROP_600",
+  "line": 152
+ },
+ {
+  "name": "B03_it_goes_on_only_with_a_price",
+  "file": "winners.ts",
+  "old": "(!fits && !live)",
+  "new": "!fits",
+  "cases": "again:G_AGAIN_DROP_600",
+  "line": 158
+ },
+ {
+  "name": "B04_fills_at_sixty_slots_only",
+  "file": "winners.ts",
+  "old": "fits = ageOf(x, now) <= FORCE_AGE;",
+  "new": "fits = young;",
+  "cases": "again:G_AGAIN_OLD",
+  "line": 151
+ },
+ {
+  "name": "B05_marks_at_sixty_slots_only",
+  "file": "winners.ts",
+  "old": "if (!wins || (!fits && !live)",
+  "new": "if (!wins || (!young && !live)",
+  "cases": "again:G_AGAIN_OLD",
+  "line": 158
+ },
+ {
+  "name": "B06_nobody_hears_of_a_stuck_one",
+  "file": "winners.ts",
+  "old": "if (live && ageOf(x, now) <= FORCE_AGE)",
+  "new": "if (live)",
+  "cases": "again:G_AGAIN_EARLY_400",
+  "line": 128
+ },
+ {
+  "name": "B07_a_renewed_mark_is_a_new_one",
+  "file": "winners.ts",
+  "old": "if (x?.since != null && x.own === undefined && BigInt(slot) <= x.since + PUSH_LIFE) x.asked = slot; /* (it goes on: he stays marked) */ else if (s)",
+  "new": "if (s)",
+  "cases": "again:G_AGAIN_DROP_60",
+  "line": 175
+ },
+ {
+  "name": "B08_the_renewal_counts_as_on_its_way",
+  "file": "winners.ts",
+  "old": "if (x.since !== null && on !== x.since) this.o.batch.landed(`ask:${k}`); /* (it goes on) */",
+  "new": "",
+  "cases": "again:G_AGAIN_DROP_600",
+  "line": 110
  },
  {
   "name": "P90_age_by_the_slot_of_the_price",
