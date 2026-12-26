@@ -4,13 +4,13 @@
  *   LEAN_MANIFEST or LEAN_STACK_MANIFEST   the public stack manifest. It is only read at start: launched markets are found on chain, not in a file
  *   LEAN_CLUSTER, LEAN_RPC_URL, LEAN_RPC_FALLBACKS, LEAN_KEYPAIR, LEAN_HEALTH_FILE, LEAN_HEALTH_MS, LEAN_INFLIGHT_FILE, LEAN_PAYER_WARN_SOL, LEAN_PAYER_CRIT_SOL   as for the other keeper
  *   LEAN_WS_URL   websocket that tells when a price changes: default the public one on devnet, that of LEAN_RPC_URL elsewhere; `off` = the rounds find the prices
- *   LEAN_KEEPER   `launch` = the small keeper of the public launch (launch.ts): positions against pools, no takeover portfolios. `full` or nothing = keeper.ts, which also takes over between users
+ *   LEAN_KEEPER   `saver` = the process that keeps the pools' money, `outsider` = the one that says whether it does (../saver). `launch` = the small keeper of the public launch (launch.ts): positions against pools, no takeover portfolios. `full` or nothing = keeper.ts, which also takes over between users
  *   the rest: rewrite/config.ts
  * Order at start, as before: mode and cluster guards, then the genesis hash of the RPC, then the key file. It signs only with --live (or LEAN_LIVE=1 off mainnet) and never under the dry-run switch.
  */
 import { Connection } from "@solana/web3.js";
 import { writeHealthSnapshot } from "../../cross-cluster/health-file.ts";
-import { rpcFailoverHealth } from "../../rpc-failover.ts";
+import { GENESIS_HASH, rpcFailoverHealth } from "../../rpc-failover.ts";
 import { parseLeanCluster } from "../config.ts";
 import { inflightJournalFile } from "../liquidation.ts";
 import { leanLiveDecision } from "../live-switch.ts";
@@ -19,6 +19,7 @@ import { assertBootCluster, buildLeanRpc, retryTransient } from "../rpc.ts";
 import { loadRewriteConfig } from "./config.js";
 import { Keeper } from "./keeper.js";
 import { LaunchKeeper } from "./launch.js";
+import { runSaver } from "../saver/main.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 const sol = (env: Env, name: string, def: number): number => { const raw = env[name]?.trim(); if (!raw) return def * 1e9; const v = Number(raw); if (!Number.isFinite(v) || v < 0 || v > 1e5) throw new Error(`${name} must be a number of SOL, got "${raw}"`); return Math.round(v * 1e9); };
@@ -36,7 +37,7 @@ export function patient(conn: Connection): Connection {
 }
 
 /** which of the two keepers */
-export function whichKeeper(env: Env): "launch" | "full" { const x = env.LEAN_KEEPER?.trim() || "full"; if (x !== "launch" && x !== "full") throw new Error(`LEAN_KEEPER must be "launch" or "full", got "${x}"`); return x; }
+export function whichKeeper(env: Env): "launch" | "full" | "saver" | "outsider" { const x = env.LEAN_KEEPER?.trim() || "full"; if (x !== "launch" && x !== "full" && x !== "saver" && x !== "outsider") throw new Error(`LEAN_KEEPER must be "saver", "outsider", "launch" or "full", got "${x}"`); return x; }
 
 /** The launch keeper counts its requests itself and has to see each refusal (429): then closings go first. The pacer below it would try again for 5 s without a word, and go on after the keeper has given up */
 export const rpcEnv = (kind: "launch" | "full", env: Env): Env => (kind === "launch" ? { ...env, LEAN_RPC_PACE: env.LEAN_RPC_PACE?.trim() || "0", LEAN_RPC_ACCOUNTS_MS: env.LEAN_RPC_ACCOUNTS_MS?.trim() || "2000" } : env);
@@ -48,6 +49,7 @@ export async function runRewrite(manifest: any, env: Env, argv: readonly string[
   log(`rewrite keeper mode: ${mode.notice}`); if (ignoredLiveEnv) log("WARNING LEAN_LIVE=1 is ignored on mainnet: the keeper signs only with the --live argument (staying DRY)");
   if (cluster === "mainnet") setMainnetUrls([env.LEAN_RPC_URL ?? "", ...(env.LEAN_RPC_FALLBACKS ?? "").split(",").map((u) => u.trim())].filter((u) => u && u !== "off" && u !== "none"));
   assertMainnetRun(cluster, env, live); const check = assertManifestForCluster(cluster, manifest, "the manifest");
+  if (kind === "saver" || kind === "outsider") return runSaver({ kind, cfg, cluster, genesis: check.genesis ?? (cluster === "local" ? null : GENESIS_HASH[cluster]), env, live, log, sol: (name, def) => sol(env, name, def), payer: kind === "saver" ? loadKeypairFile(need("LEAN_KEYPAIR"), { cluster, what: "LEAN_KEYPAIR", warn: log }) : null });
   const journal = inflightJournalFile(env, live), rpc = await buildLeanRpc({ cluster, primary: need("LEAN_RPC_URL"), env: rpcEnv(kind, env), log });
   await retryTransient(() => assertBootCluster(rpc, cluster, check.genesis), { log, what: "genesis check" });
   const payer = loadKeypairFile(need("LEAN_KEYPAIR"), { cluster, what: "LEAN_KEYPAIR", warn: log }), k = (x: { toBase58(): string } | null) => x?.toBase58() ?? "-";
