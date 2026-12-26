@@ -82,6 +82,7 @@ export class World {
     const P = this.ids.percolator, own = Keypair.generate(), pay = this.admin.publicKey; this.dex = closed ? { publicKey: RC.deriveClosedDex(this.ids.risk_controller, P, this.mint) } : own;
     if (closed) this.must(RC.makeDexIxs(this.ids.risk_controller, { percolator: P, mint: this.mint, payer: pay, tokenProgram: TOKEN, lamports: core.rentExempt(core.DEX_SIZE) })); else this.must(core.createDexIxs(P, { dex: this.dex.publicKey, payer: pay, mint: this.mint }), [own]); this.vault = core.deriveDexVault(P, this.dex.publicKey)[0];
     this.must([FR.initRoot(this.ids.feed_relay, { authority: this.admin.publicKey, registrar: this.admin.publicKey, pythPushProg: this.pushProg, ownerPyth: this.pythOwner })]);
+    this.send([FR.setControl(this.ids.feed_relay, { registrar: this.admin.publicKey, control: this.ids.risk_controller })]); // (a relay before c40 does not know it)
     this.must([core.createProgramAccount({ payer: this.admin.publicKey, account: this.launcherCfg.publicKey, programId: this.ids.launcher, space: LC.LAUNCHER_CFG_SIZE }), core.createProgramAccount({ payer: this.admin.publicKey, account: this.registry.publicKey, programId: this.ids.launcher, space: LC.FEED_REGISTRY_SIZE })], [this.launcherCfg, this.registry]);
     this.must([this.launcherIx(this.launcherCfg.publicKey, this.registry.publicKey)], [this.launcherCfg, this.registry]);
   }

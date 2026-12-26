@@ -49,7 +49,7 @@ test("PROCESSES two savers, a helper and an outsider start, serve a pool past it
     const at = w.slot, open = () => seats.filter((x) => s.open(x)).length; s.price(p, 1.5); kids.a.kill("SIGKILL"); await ends.a; start("a", "saver");
     const under = await until("the seat under its line is closed", 30, () => !s.open(weak)), first = await until("the first winner is closed", 30, () => open() < 4); const slots = w.slot - at; await sleep(3_000);
     const by = [...keys].map(([n, x]) => `${n} ${w.landed.filter((l) => l.ok && w.signed.get(l.sig)?.tx.feePayer?.equals(x.publicKey)).length}`).join(", ");
-    for (const n of Object.keys(kids)) kids[n].kill("SIGTERM"); const codes = await Promise.race([Promise.all(Object.values(ends)), sleep(10_000).then(() => "they do not end")]);
+    for (const n of Object.keys(kids)) kids[n].kill("SIGTERM"); const codes = await Promise.race([Promise.all(Object.values(ends)), sleep(3_000).then(() => "they do not end")]);
     c.diagnostic(`up after ${up.toFixed(1)} s; seat under its line ${under.toFixed(1)} s, first winner ${first.toFixed(1)} s later, ${slots} slots after the price; landed: ${by}; requests ${JSON.stringify(seen)}; verdict ${JSON.stringify(health("outsider")).slice(0, 300)}`);
     assert.deepEqual(codes, [0, 0, 0, 0]); assert.deepEqual(odd, []); assert.equal(w.conserved(), 0n); assert.ok(!Object.values(logs).some((l) => /FATAL|another chain/.test(l)));
   } finally { clearInterval(clock); for (const x of Object.values(kids)) x.kill("SIGKILL"); server.closeAllConnections(); server.close(); fs.rmSync(dir, { recursive: true, force: true }); }

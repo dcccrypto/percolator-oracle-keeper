@@ -39,5 +39,6 @@ export async function runSaver(a: { kind: Part; cfg: RewriteConfig; cluster: str
   log(`${a.kind} "${cfg.name}" ${saver ? `${a.live ? "LIVE" : "DRY"}, key ${a.payer!.publicKey.toBase58()}, ${cfg.perMin} requests/min` : `watches ${keys.length} key(s)`}: core ${pins.percolator.toBase58()} dex ${pins.dex.toBase58()} controller ${pins.riskController.toBase58()}`);
   const health = () => (saver ? { keeper: a.kind, mode: a.live ? "live" : "dry", ...saver.facts() } : { keeper: "outsider", ...outsider!.verdict(), slot: outsider!.slot, markets: outsider!.pools.size, seats: outsider!.rows.size, requests: nodes.calls }), file = env.LEAN_HEALTH_FILE?.trim();
   const timers = [setInterval(() => log(JSON.stringify(health()).slice(0, 1_500)), 60_000), ...(file ? [setInterval(() => void writeHealthSnapshot(async () => JSON.stringify(health()), file, "lean-keeper"), Number(env.LEAN_HEALTH_MS ?? 2_000))] : [])]; for (const t of timers) t.unref();
-  try { await (saver ?? outsider)!.run(ac.signal); } finally { for (const t of timers) clearInterval(t); } log("stopped");
+  // (told to stop, it ends at once: nothing that it knows is worth waiting for)
+  try { await Promise.race([(saver ?? outsider)!.run(ac.signal), new Promise<void>((f) => ac.signal.addEventListener("abort", () => f()))]); } finally { for (const t of timers) clearInterval(t); } log("stopped");
 }

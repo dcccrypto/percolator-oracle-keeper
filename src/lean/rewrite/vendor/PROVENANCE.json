@@ -11,6 +11,11 @@
    "path": "companions/client",
    "commit": "47d68c7df2ce5aa1bee4b2342c86c02baa0e7b2d (percolator-lean rw/pool-orders-clients)"
   },
+  "companions/feedrelay.ts": {
+   "tree": "percolator-lean rw/orders-c40 (#103); a relay of c38 takes no notice of the two accounts more",
+   "path": "companions/client",
+   "commit": "772541de03a9747d6fba0cc1c8c10f7f3ed4de0c"
+  },
   "companions/launcher.ts": {
    "tree": "percolator-lean launcher/next-1226 (#101)",
    "path": "companions/client",
@@ -28,7 +33,7 @@
   }
  },
  "sha256": {
-  "companions/feedrelay.ts": "689dba7d9ad35904ec802e307c5cd66b2b7aaca278b381a879f59a9290ac06a4",
+  "companions/feedrelay.ts": "90efdf55653e71fac7f563811346f0cd856aea96c090ebc0418daa023cca7441",
   "companions/launcher.ts": "a9bf643d6ac44e3cdb8772185df615b8a27392de5f172afe1527e14d3e34456e",
   "companions/orders.ts": "a90f5f8259fd0e9041c5cdc1da6190584dbe281afc91c11e6152514076b0ab5c",
   "companions/pushfeed.ts": "019d890f2c639b7c96b7a104e5f9a3c56863ea6597bd18ff53c44070855b5ba7",

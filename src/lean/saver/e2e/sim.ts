@@ -2,6 +2,7 @@
  * saver/e2e/sim.ts — the real programs in a small cluster with a clock of its own, in which everything of a saver is true to time: an answer takes a while, a node refuses, hangs, lags or leaves things out,
  * slots are 200 to 400 ms long, and several savers run at once. Nothing waits for real time; the same seed gives the same run.
  */
+import { deriveRiskCfg, parseRiskCfg } from "../../rewrite/vendor/companions/risk.js";
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { Keypair, SystemProgram } from "@solana/web3.js";
 import { SeatWorld, type Pool, type Seat } from "../../rewrite/e2e/seatworld.js";
@@ -88,7 +89,9 @@ export class Sim {
 }
 import * as FR from "../../rewrite/vendor/companions/feedrelay.js";
 import type { Launched } from "../../rewrite/e2e/world.js";
-export const crankOf = (w: SeatWorld, l: Launched) => FR.crank(w.ids.feed_relay, { cfg: l.relay, market: l.market, source: l.feed.key, relayPda: FR.deriveRelayPda(w.ids.feed_relay, l.relay)[0], percolator: w.ids.percolator });
+export const crankOf = (w: SeatWorld, l: Launched) => FR.crank(w.ids.feed_relay, { cfg: l.relay, market: l.market, source: l.feed.key, relayPda: FR.deriveRelayPda(w.ids.feed_relay, l.relay)[0], percolator: w.ids.percolator, ...poolOf(w, l) });
+/** the accounts of its pool, as soon as there is one: a FeedRelay from c40 on asks for them where somebody holds a position */
+const poolOf = (w: SeatWorld, l: Launched) => { const cfg = deriveRiskCfg(w.ids.risk_controller, l.market, l.creator.publicKey)[0], a = w.get(cfg); return a ? { pool: { cfg, lpPortfolio: parseRiskCfg(a.data).lpPortfolio } } : {}; };
 
 /** What the chain itself says about one pool after every slot. The keeper has no part in it */
 export class Watch {
