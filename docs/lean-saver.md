@@ -93,6 +93,8 @@ The tests run on the files of c45 (RiskController a6d3ad94, FeedRelay 5a24cc68, 
 
 In a market with positions the mark goes to the price that the pushers agreed on, not to the limited one, by at most 1/1500 a slot and at most 25 slots for one agreement. Between two agreements the relay does not let it move: no mark is sent then, and the outsider does not call it late. So the pushers have to agree at least every 25 slots; ours do every 15.
 
+A price that rests is renewed after an eighth of its life (it was three quarters). When the provider of the prices goes away, nobody can end a launch market (4,500 slots) for at least 3,900 slots, 15 minutes at 240 ms. This costs 640 renewals a day for a market whose price never moves instead of 107, at most 0.005 SOL each day; up to eight fit into one transaction. Saver and helper never start the end of a market, with a price or without one: a person does that (`AWAY`).
+
 The age of a price is that of the last agreement (`aggTime` of the feed), not that of the posts: a pusher keeps only its last post, so the posts can all be newer than what they agreed on (`AW10_AGREED`).
 
 Op 23 (a side worth more than half of the pool) closes nothing while the agreed price is more than 1 % from the mark, and lands without an error. The saver sends it only within that 1 %, op 22 does not wait for it, and the outsider counts its time only then.
