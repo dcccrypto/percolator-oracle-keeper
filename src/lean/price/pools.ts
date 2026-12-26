@@ -75,7 +75,7 @@ function readPool(l: PoolLeg, at: At, plan: Plan, deep: boolean): { px: number; 
   if (!first && !(v.b === l.baseMint && v.a === l.quoteMint)) no("other tokens"); if (v.off) no("closed");
   const decA = first ? l.baseDecimals : l.quoteDecimals, decB = first ? l.quoteDecimals : l.baseDecimals; if ((v.decA ?? decA) !== decA || (v.decB ?? decB) !== decB) no("other decimals");
   if (l.dex === "pumpswap") { const g = get(PUMP_GLOBAL, program); if (g.length < 57 || !g.subarray(0, 8).equals(GLOBAL) || g[56]! & 0b11000) no("closed"); }
-  const vault = (k: string, mint: string, take: bigint) => { const d = get(k); if (d.length < 72 || pk(d, 0) !== mint) no("not its vault"); return Number(u64(d, 64) - take); };
+  const vault = (k: string, mint: string, take: bigint) => { const d = get(k); if (d.length < 72 || pk(d, 0) !== mint) no("not its vault"); if (d[108] === 2) no("frozen"); return Number(u64(d, 64) - take); };
   let a = 0, b = 0, raw: number; const c = v.curve;
   if (!c || deep) { a = vault(v.va, v.a, v.takeA); b = vault(v.vb, v.b, v.takeB); }
   if (c) { if (!(c.liquidity > 0 && c.root > 0)) no("nothing at its price"); raw = c.root ** 2; } else { if (!(a > 0 && b + Number(v.virtualB) > 0)) no("empty"); raw = (b + Number(v.virtualB)) / a; }
@@ -85,7 +85,7 @@ function readPool(l: PoolLeg, at: At, plan: Plan, deep: boolean): { px: number; 
   return { px, base: (first ? a : b) / 10 ** l.baseDecimals, quote: (first ? b : a) / 10 ** l.quoteDecimals, fee: !deep ? 0 : typeof v.fee === "number" ? v.fee : v.fee.read(get(v.fee.at, program)) };
 }
 
-export interface Says { /** USD of one token; undefined = there is none now (two pools that do not agree) */ px?: number; /** both sides of all pools, USD */ depth: number; /** the lowest fee, bp */ feeBp: number }
+export interface Says { /** USD of one token; undefined = there is none now (two pools that do not agree) */ px?: number; /** both sides, USD, of the pools that have to be moved to move the price: the smallest ones, one more than half of them (one of one, both of two, two of three) */ depth: number; /** the part that this is of what lies in all of them */ share: number; /** the lowest fee, bp */ feeBp: number }
 /** what one picture says of a market; undefined = nothing. Throws More when it has to be asked again */
 export function says(m: MarketCfg, at: At, plan: Plan, deep = false): Says | undefined {
   try {
@@ -93,7 +93,8 @@ export function says(m: MarketCfg, at: At, plan: Plan, deep = false): Says | und
     const all = m.pools.flatMap((l) => { try { const p = readPool(l, at, plan, deep), q = l.quoteMint === SOL ? usd : 1; return [{ ...p, px: p.px * q, usd: q }]; } catch (e) { if (e instanceof More) { more = e; return []; } throw e; } }); if (more) throw more;
     const px = one(all.map((p) => p.px), m.maxSpreadBps);
     // the smaller side twice: a pool without one of the two is swept for what little of it there is
-    return { ...(px === undefined ? {} : { px }), depth: all.reduce((n, p) => n + 2 * Math.max(0, Math.min(p.base * p.px, p.quote * p.usd)), 0), feeBp: Math.min(...all.map((p) => p.fee)) / 100 };
+    const deeps = all.map((p) => 2 * Math.max(0, Math.min(p.base * p.px, p.quote * p.usd))).sort((x, y) => x - y), sum = (l: number[]) => l.reduce((n, x) => n + x, 0), depth = sum(deeps.slice(0, Math.floor(deeps.length / 2) + 1)), whole = sum(deeps);
+    return { ...(px === undefined ? {} : { px }), depth, share: whole > 0 ? depth / whole : 0, feeBp: Math.min(...all.map((p) => p.fee)) / 100 };
   } catch (e) { if (e instanceof More) throw e; return undefined; }
 }
 /** one pool: its price; two: their mean, when they agree; three or more: the middle one */

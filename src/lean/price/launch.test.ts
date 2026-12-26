@@ -12,6 +12,7 @@ import type { PoolLeg } from "../pushfeed/policy.ts";
 import { capOf, createPrices } from "./index.ts";
 import type { Account } from "./nodes.ts";
 import { More, Plan, says, type MarketCfg, type Says } from "./pools.ts";
+import { Rooms } from "./room.ts";
 import { sleep } from "./settings.ts";
 
 const F = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "__fixtures__", "launch-pools.json"), "utf8")) as { markets: MarketCfg[]; dexscreener: Record<string, { base: string; usd: number }>; accounts: Record<string, [string, string] | null> };
@@ -42,7 +43,7 @@ for (const m of F.markets) for (const l of m.pools) test(`${m.id}, ${l.dex} agai
   nothing(new Map(w).set(l.pool, null), "not there"); nothing(new Map(w).set(l.pool, { ...w.get(l.pool)!, owner: "11111111111111111111111111111111" }), "of another program"); nothing(new Map(w).set(l.pool, { ...w.get(l.pool)!, data: w.get(l.pool)!.data.subarray(0, -3) }), "three bytes short (PumpSwap has accounts of 300 and of 301)");
   if (o.mark) nothing(at((d) => { d[3]! ^= 1; }), "not marked as such a pool"); for (const x of o.mints) nothing(at((d) => { Keypair.generate().publicKey.toBuffer().copy(d, x); }), "of another token");
   // a pool that names somebody else's vault, or one that is away
-  for (const v of [base, quote]) for (const x of [null, { ...w.get(v)!, data: w.get(v)!.data.subarray(0, 60) }, { ...w.get(v)!, data: w.get(v === base ? quote : base)!.data }]) { const y = new Map(w).set(v, x); assert.equal(deep(y)?.depth, undefined); if (!o.root) assert.equal(px(y), undefined); else assert.equal(px(y), now, "its price is stated by the pool itself"); }
+  for (const v of [base, quote]) for (const x of [null, { ...w.get(v)!, data: w.get(v)!.data.subarray(0, 60) }, { ...w.get(v)!, data: w.get(v === base ? quote : base)!.data }, /* frozen: nobody can trade there */ changed(w, v, (d) => { assert.equal(d[108], 1); d[108] = 2; }).get(v)!]) { const y = new Map(w).set(v, x); assert.equal(deep(y)?.depth, undefined); if (!o.root) assert.equal(px(y), undefined); else assert.equal(px(y), now, "its price is stated by the pool itself"); }
   // one side nearly empty: a hundredth of the money is a hundredth of the depth. (In an ordinary pool less of the token is a higher price, and the quote side stays what it is)
   const thin = deep(pay(w, quote, 0.01))!; assert.ok(thin.depth < 0.03 * all.depth, `quote side: $${thin.depth} of $${all.depth}`); const few = deep(pay(w, base, 0.01))!; if (o.root) assert.ok(few.depth < 0.03 * all.depth, `$${few.depth} of $${all.depth}`); else assert.ok(few.px! > 50 * now && few.depth <= all.depth * 1.01);
 });
@@ -51,6 +52,20 @@ for (const id of ["PENGU", "ZEC", "RAY"]) test(`${id}, two pools: one 3 % off, a
   const m = F.markets.find((x) => x.id === id)!, w = chain(); assert.ok(ask(m, w, false)!.px); for (const l of m.pools) {
     assert.equal(ask(m, new Map(w).set(l.pool, null), false), undefined); const o = AT[l.dex]!; assert.equal(ask(m, o.root ? changed(w, l.pool, (d) => put128(d, o.root!, times(get128(d, o.root!), 1.015))) : pay(w, vaults(w, l)[1], 1.03), false)?.px, undefined);
   }
+});
+
+test("three pools: the room counts the two smallest, whose middle price it is, and the volume in the same part: who owns two and empties them sets a price at which nearly nothing can be opened", () => {
+  const w = chain(), m = { ...F.markets.find((x) => x.id === "Fartcoin")!, maxSpreadBps: 200, dexVol24hUsd: 10_000_000 }, real = m.pools[0]!, one = ask(m, w, true)!;
+  /** a copy of the pool with vaults of its own that hold `part` of the money, the quote side `push` times that */
+  const copy = (part: number, push = 1): PoolLeg => {
+    const quote = vaults(w, real)[1], d = Buffer.from(w.get(real.pool)!.data), at = Keypair.generate().publicKey.toBase58(); for (const o of [192, 200]) d.writeBigUInt64LE(0n, o); // (nothing is owed yet)
+    for (const o of AT[real.dex]!.vaults) { const v = key(d, o), mine = Keypair.generate().publicKey; w.set(mine.toBase58(), { ...w.get(v)!, data: pay(w, v, part * (v === quote ? push : 1)).get(v)!.data }); mine.toBuffer().copy(d, o); }
+    w.set(at, { ...w.get(real.pool)!, data: d }); return { ...real, pool: at };
+  };
+  const say = (...pools: PoolLeg[]) => ask({ ...m, pools }, w, true)!, near = (x: number, y: number) => assert.ok(Math.abs(x / y - 1) < 0.01, `${x}, not ${y}`), two = say(real, copy(0.3)), full = say(real, copy(0.3), copy(0.4)), dust = say(real, copy(1e-5, 2), copy(1e-5, 2.2));
+  near(one.share, 1); near(two.depth, 1.3 * one.depth); near(two.share, 1); near(full.px!, one.px!); near(full.depth, 0.7 * one.depth); near(full.share, 0.7 / 1.7); near(dust.px!, 2 * one.px!); assert.ok(dust.depth < 200 && dust.share < 1e-4, `$${dust.depth}`);
+  let t = 1_800_000_000_000; const rooms = new Rooms({ now: () => t, store: { get: () => undefined, set: () => {} }, log: () => {} } as never, false), minute = (s: Says) => { for (const i of [0, 1, 2]) rooms.say(m, i, s); rooms.minute([m.id]); t += 60_000; };
+  for (let i = 0; i < 12 * 60; i++) minute(full); assert.ok(rooms.room(m.id) > 4_000, `$${rooms.room(m.id)} while they are full`); minute(dust); assert.ok(rooms.room(m.id) < 1, `$${rooms.room(m.id)} once they are empty`);
 });
 
 /** what one provider can say of all pools at once */

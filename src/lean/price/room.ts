@@ -32,7 +32,7 @@ export class Rooms {
   }
   /** what one picture of provider i says of the depth */
   say(m: MarketCfg, i: number, s: Says | undefined): void {
-    if (!s) return; const t = this.env.now(); let r = this.of.get(m.id); if (!r) this.of.set(m.id, (r = { v: 0, t, low: [], words: [] })); r.words[i] = { cap: capOf(s.depth, s.feeBp, m.dexVol24hUsd), t };
+    if (!s) return; const t = this.env.now(); let r = this.of.get(m.id); if (!r) this.of.set(m.id, (r = { v: 0, t, low: [], words: [] })); r.words[i] = { cap: capOf(s.depth, s.feeBp, m.dexVol24hUsd * s.share), t };
   }
   /** the most that holds whichever provider is struck out. `sure`: one that is wrong could not have made it so low alone */
   private cap(r: Room, ahead = 0): { cap: number; sure: boolean } | undefined {
