@@ -37,9 +37,9 @@ export class Batcher {
   /** the slot the last one was sent in, while no effect is seen */
   sentAt(key: string): number | null { return this.marks.get(key)?.sentSlot ?? null; }
   /** transactions on their way for `SEEN_SLOTS` that carry several items: when one of them failed the others did too */
-  shared(slot: number): Map<string, string[]> { const out = new Map<string, string[]>(); for (const [k, m] of this.marks) if (m.sig && m.sentSlot !== null && slot - m.sentSlot >= SEEN_SLOTS) out.set(m.sig, [...(out.get(m.sig) ?? []), k]); for (const [s, l] of out) if (l.length < 2) out.delete(s); return out; }
-  /** it landed and failed: nothing happened, so it may go again, alone */
-  broke(key: string): void { const m = this.marks.get(key); if (m) { m.sentSlot = null; m.alone = true; delete m.sig; } }
+  shared(slot: number): Map<string, string[]> { const out = new Map<string, string[]>(); for (const [k, m] of this.marks) if (m.sig && !m.told && m.sentSlot !== null && slot - m.sentSlot >= SEEN_SLOTS) out.set(m.sig, [...(out.get(m.sig) ?? []), k]); for (const [s, l] of out) if (l.length < 2) out.delete(s); return out; }
+  /** it landed. When it failed nothing happened, so it may go again, alone */
+  fell(key: string, failed: boolean): void { const m = this.marks.get(key); if (!m) return; m.told = true; if (failed) { m.sentSlot = null; m.alone = true; } }
   /** how often the program refused this one since it last worked */
   refusals(key: string): number { return this.marks.get(key)?.fails ?? 0; }
   /** did the program refuse one for this market because its price is too old, and took none since? It says so by the newest slot, whatever the node shows */
