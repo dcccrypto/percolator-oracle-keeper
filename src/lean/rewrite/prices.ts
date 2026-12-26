@@ -43,7 +43,7 @@ export class Prices {
   /** market -> the last feed price seen, with its age */
   readonly feeds = new Map<string, FeedPrice>();
   private readonly fundMs = new Map<string, number>(); private readonly seen = new Map<string, bigint>();
-  constructor(private readonly o: { pins: Pins; batch: Batcher; now: () => number; gapBps?: bigint; emptyGapBps?: bigint }) {}
+  constructor(private readonly o: { pins: Pins; batch: Batcher; now: () => number; gapBps?: bigint; emptyGapBps?: bigint; /** the pool of a market, once its controller was read */ pool?: (key: string) => { cfg: PublicKey; lp: PublicKey } | null }) {}
 
   /** price accounts of the served markets (few: markets share them) */
   wants(list: readonly Served[]): PublicKey[] { return [...new Map(list.flatMap((s) => s.sources).map((k) => [k.toBase58(), k])).values()]; }
@@ -73,6 +73,8 @@ export class Prices {
       if (fund) this.fundMs.set(s.key, t); // asked for once a minute, also when the program holds it
       const P = this.o.pins, ixs = s.oracle === "relay" ? [crank(P.feedRelay!, { cfg: s.cfg, market: s.market, source: s.sources[0], relayPda: s.authority, percolator: P.percolator })]
         : adapterRecordAndCrank(P.oracleAdapter!, { cfg: s.cfg, market: s.market, percolator: P.percolator, feed: s.sources[0], feedType: 1, ...(s.sources[1] ? { quoteFeed: s.sources[1], quoteFeedType: 1 } : {}) });
+      // the next FeedRelay asks for the market's pool while a market on our own pushers has positions (984 without it); today's does not look at more than six accounts
+      const pool = s.push ? this.o.pool?.(s.key) : null; if (pool) ixs[0].keys.push(...[pool.cfg, pool.lp].map((pubkey) => ({ pubkey, isSigner: false, isWritable: false })));
       const worth = ((m.oiLong > m.oiShort ? m.oiLong : m.oiShort) * m.markPrice) / 1_000_000n, group = worth >= 1_000_000n ? "positions" : "empty";
       out.push({ rank: (s.official ? 1n << 62n : 0n) + (group === "positions" ? 1n << 60n : 0n) + (renew ? 1n << 50n : 0n) + gap, i: { key: s.key, ixs, group, own: s.official, ...(s.official && group === "positions" ? { quick: true } : {}), must: group === "positions", ...(renew ? { renew } : {}), ...(group === "positions" || s.official ? { maxPauseMs: 15_000 } : {}), text: `${s.name} ${m.markPrice} -> ${target} (${m.markPrice === 0n ? "first price" : far ? `${gap} bps` : renew ? `${age} slots old` : "funding"})` } });
     } catch (e) { this.alarms.set(s.key, `left out: ${errText(e).slice(0, 120)}`); } // never at the cost of the other markets

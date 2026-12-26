@@ -57,6 +57,10 @@ test("a pusher that lies is outvoted; two silent ones stop the price, the keeper
   f.each = [U, null, null]; await w.run(k, 90_000); assert.ok(!w.order(l, rc, b, true, 100n * U).ok, "opened on an old price"); assert.match([...k.prices.alarms.values()].join(), /feed price is \d+ slots old/); assert.ok(w.order(l, rc, a, false, (1n << 64n) - 1n, false).ok, "closing");
   f.each = undefined; await w.run(k, 30_000); assert.ok(w.order(l, rc, b, true, 100n * U).ok, "back"); assert.equal(w.conserved(), 0n);
 });
+test("with positions open, every price names the pool: its controller's config and its portfolio (the next FeedRelay asks for both)", { skip }, async () => {
+  const { w, l, f, k, rc } = await stage(), a = w.trader(2_000n * U); assert.ok(w.order(l, rc, a, true, 500n * U).ok); const from = w.landed.length; w.post(f, (U * 102n) / 100n); await w.run(k, 60_000);
+  const marks = w.landed.slice(from).filter((x) => x.ok && x.keys.includes(l.relay.toBase58()) && x.keys.includes(f.key.toBase58())); assert.ok(marks.length > 0); assert.ok(mark(w, l) > U); for (const x of marks) assert.deepEqual([rc.cfg, rc.lp.pfl].map((y) => x.keys.includes(y.toBase58())), [true, true]);
+});
 test("a halt by the registrar shows within seconds and ends", { skip }, async () => {
   const { w, l, k } = await stage(), halt = (on: boolean) => w.must([FR.setHalt(w.ids.feed_relay, { cfg: l.relay, guardian: w.admin.publicKey, halt: on })]); halt(true); await w.run(k, 65_000); assert.ok(k.served.get(l.market.toBase58())!.halted);
   halt(false); await w.run(k, 20_000); assert.ok(!k.served.get(l.market.toBase58())!.halted); void core; void PF;
