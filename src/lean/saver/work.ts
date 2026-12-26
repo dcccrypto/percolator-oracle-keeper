@@ -67,7 +67,7 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
   }
   const refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: [market] }), all = lp ? [...seats, { p: lp, state: 0, since: 0n }] : seats, seatOf = (s: Seat) => ({ seat: s.p.owner, portfolio: keyOf(s.p.key) }), account = { relayCfg: x.relay, source: x.source };
   const priced = !!feed && m.status === STATUS.ACTIVE && (!isUserMarket(m) || feed.age <= PUSH_LIFE), held = lp ? sizeOf(lp, m) : 0n, one = new Map([[m.key, m]]);
-  const sized = seats.map((s) => ({ ...s, size: sizeOf(s.p, m) })).filter((s) => s.size !== 0n).sort((a, c) => (abs(c.size) > abs(a.size) ? 1 : -1)), pairs = priced && two > 0n && sized.some((s) => s.size > 0n) && sized.some((s) => s.size < 0n);
+  const sized = seats.map((s) => ({ ...s, size: sizeOf(s.p, m) })).filter((s) => s.size !== 0n).sort((a, c) => (abs(c.size) > abs(a.size) ? 1 : -1)), /** op 23 closes nothing while the mark is more than a hundredth from the price: then op 22 does not wait for it */ pairs = priced && abs(feed.price - m.markPrice) * 100n <= m.markPrice && two > 0n && sized.some((s) => s.size > 0n) && sized.some((s) => s.size < 0n);
 
   for (const s of all) {
     const at = standing(s.p, m, feed), own = s.p === lp, size = sizeOf(s.p, m); if (at === null || at >= 1_000) continue;
