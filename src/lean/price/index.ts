@@ -7,12 +7,13 @@
  * Outside of that (two providers wrong or away) the answer is: no price.
  */
 import { Node, type Env, type Picture, type ProviderCfg } from "./nodes.ts";
-import { More, Plan, says, type MarketCfg, type Says } from "./pools.ts";
+import { More, Plan, says, SHARED, DEAREST, type MarketCfg, type Says } from "./pools.ts";
 import { Rooms, ROOM_MS } from "./room.ts";
 import { strike } from "./strike.ts";
 export type { Env, ProviderCfg } from "./nodes.ts";
 export type { MarketCfg } from "./pools.ts";
 export { capOf } from "./room.ts";
+export { accountsOf, DEAREST } from "./pools.ts";
 
 export interface Price { /** USD of one token */ px: number }
 /** one reading of a market. `at`: from when it is; as `onReading` gives it, it serves everybody who came before that. `long` pays the most that the pools surely had since then, `short` gets the least */
@@ -43,6 +44,15 @@ const GIVE_UP_MS = 9_000;
 const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
 /** orders that come faster than this share a question: a stranger who sends many must not use up the calls that the robots need too */
 const BATCH_MS = 500;
+
+/**
+ * How many tokens a robot serves without a gap while nobody is at fault: at most so many, and in a look at most so many accounts of all of them together. A look needs two providers, and the mean three looks in 20 s: a provider
+ * with few calls has ONE for each. So what counts is how many accounts the second best of the three gives in a call, not how many tokens there are (measured: README 6). Two without a limit: no such bound, 200 tokens were tried.
+ */
+export function carries(providers: Pick<ProviderCfg, "maxAccounts" | "callsPerSecond">[]): { tokens: number; accounts: number } {
+  const most = providers.map((p) => (p.callsPerSecond === undefined ? Infinity : p.callsPerSecond >= 0.3 ? (p.maxAccounts ?? 100) : 0)).sort((a, b) => b - a)[1]!;
+  return most === Infinity ? { tokens: 200, accounts: 200 * DEAREST } : { tokens: 60, accounts: Math.max(0, most - SHARED) };
+}
 
 interface Word { /** when it was asked for */ t: number; px: number }
 /** What is asked for one market: for orders, or for the robots (a look). Whoever sends orders must not choose the moments that the mean is made of, so the two are kept apart */
@@ -122,7 +132,11 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   const every = (ms: number, f: () => unknown) => void (async () => { while (on) { const t = now(); await f(); await env.sleep(Math.max(TICK_MS, ms - (now() - t))); } })();
 
   const prices: Prices = {
-    set(ms) { markets = new Map(ms.map((m) => [m.id, m])); for (const k of [...newest.keys()]) if (!markets.has(k)) { newest.delete(k); looks.delete(k); lookedAt.delete(k); } for (const q of [...open]) if (!markets.has(q.m.id)) end(q, null); },
+    set(ms) {
+      const was = markets, what = (m?: MarketCfg) => JSON.stringify(m && [m.pools, m.quote, m.maxSpreadBps]); markets = new Map(ms.map((m) => [m.id, m]));
+      // a name may go over to another token: nothing that was said of the one before counts for it
+      for (const [id, m] of was) if (what(m) !== what(markets.get(id))) { newest.delete(id); looks.delete(id); lookedAt.delete(id); if (markets.has(id)) rooms.forget(id); const w = wanted.get(id); if (w) { wanted.delete(id); open.add(w); } for (const q of [...open]) if (q.m.id === id) end(q, null); }
+    },
     async robot(id) { const r = prices.mean(id); return r ? { px: r.px } : null; },
     mean(id) { const of = (looks.get(id) ?? []).filter((x) => now() - x.at <= MEAN_MS), n = of.at(-1), px = of.map((x) => x.px); return !n || of.length < LEAST || n.at - of[0]!.at < SPAN_MS ? undefined : { px: px.reduce((a, x) => a + x, 0) / px.length, at: n.at, low: Math.min(...px), high: Math.max(...px) }; },
     order: (id, side) => new Promise((done) => { prices.want(id); const q = wanted.get(id); if (q) q.done.push((r) => done(r && { px: r[side] })); else done(null); }),

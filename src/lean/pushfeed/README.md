@@ -24,12 +24,18 @@ It refuses to start when an RPC endpoint does not report the expected genesis (m
 | `PFP_USER_FEEDS_MS` (3000), `PFP_USER_FEEDS_STATE` | how often the feed log is read; cursor and accepted feeds (deleting it only means reading the log again) |
 | `PFP_TICK_MS` (10000), `PFP_TICK_PHASE_MS` | the beat; with a phase, beats lie on the wall clock at multiples of the beat plus the phase, and one that overruns skips to the next. Three keys: a third of a beat apart |
 | `PFP_LAND_WAIT_MS` (5000), `PFP_RPC_SHARE` (0.3), `PFP_LOW_BALANCE_SOL` (0.5) | when an unseen post counts as failed; share of the free devnet quota; alert |
+| `PFP_MAX_TOKENS` | how many tokens have a place; left out: as many as the providers carry (60 with publicnode as the third, 200 with a key; `../price/README.md` 6). More than that is refused at the start. The same for all three robots |
+| `PFP_FIRST_FEEDS` | feeds, with commas, that always have a place: the launch markets |
+| `PFP_PUBLIC_FILE` | who has a place and whether there is room for a new token, for the create page (no key in it) |
 | `PFP_HEALTH_FILE`, `PFP_ARCHIVE_DIR`, `PFP_LUT_FILE` | health snapshot, audit archive (live only), address of the lookup table |
 
 ## Which feeds
-Feeds are announced in the feed log (`user-policy.ts`, byte for byte the app's; a golden file pins the hashes) and served without a restart, up to 200. `policyHash = sha256(JCS(policy))`.
+Feeds are announced in the feed log (`user-policy.ts`, byte for byte the app's; a golden file pins the hashes) and served without a restart, as long as there is a place. `policyHash = sha256(JCS(policy))`.
 - A memo counts only when the feed account is owned by PushFeed, is on `PFP_SET`, has the memo's unit and stores the expanded policy's hash. A `wake` counts only when the PushFeed root admin signed it.
 - A feed is served while it was made or woken less than 60 min ago, or an Active Core market reads it (looked up every 60 s, at most 1,000 markets a time, each feed in turn; gone = not found eleven times in a row).
+- **Places.** All tokens share the few calls of the free providers: one too many, and every robot loses the prices of all. So the number of tokens and the accounts of their pools are limited (`PFP_MAX_TOKENS`). Who has a place: first the feeds of `PFP_FIRST_FEEDS`, always, asleep or not there yet; then tokens whose market has open positions; then the others that are awake; in both the one that has been so for longest, and only who still fits. A feed that wakes after a sleep starts at the back. A token without a place gets no post.
+- So a stranger can fill what is free, and new tokens then wait; but not take a place from a launch market or from a market with positions. A market without any position goes when one with positions needs its place.
+- `PFP_PUBLIC_FILE`, every poll: `{"v":1,"at":<unix s>,"tokens":{"room":true,"max":60,"taken":28,"accounts":{"max":98,"taken":67},"served":[feeds],"waiting":[feeds]}}`. `room`: a token of any three pools fits and nobody waits. Older than a minute: this robot is down. The same is under `tokens` in the health file.
 - The log is read again from its start ten minutes after the first reading and then every hour.
 - The policy still names Jupiter and a move limit, because its hash is on chain. Neither is used. A Meteora DLMM pair is not read; a token with nothing else has no price.
 
@@ -37,7 +43,7 @@ Feeds are announced in the feed log (`user-policy.ts`, byte for byte the app's; 
 The program compares a post's time with the chain's clock, which can be far from ours. The robot reads that clock every beat and gives a time as many seconds before it as the price is old. More than 10 s apart: `ALERT kind=clock_apart`. A price that would be older than the set's `maxAgeSecs` when it lands is not posted.
 
 ## Logs, health, audit
-- Every line is `PFP <EVENT> k=v ...`: START, SKIP (`no_price`, `too_old`, `allowlist`, `feed_mismatch`, `paused`, `key_inactive`), DRYRUN, POST, LAND, FAIL, PRICE, ALERT (`low_balance`, `key_not_live`, `setpolicy_pending`, `entry_skipped_onchain`, `clock_apart`, `clock_unread`), FEED, REFUSE, WAKE, POLICIES, RPC, LUT, STOP. The same SKIP or ALERT at most every 30 s.
+- Every line is `PFP <EVENT> k=v ...`: START, SKIP (`no_price`, `too_old`, `allowlist`, `feed_mismatch`, `paused`, `key_inactive`), DRYRUN, POST, LAND, FAIL, PRICE, ALERT (`low_balance`, `key_not_live`, `setpolicy_pending`, `entry_skipped_onchain`, `clock_apart`, `clock_unread`), FEED, REFUSE, WAKE, WAIT (tokens without a place), POLICIES, RPC, LUT, STOP. The same SKIP or ALERT at most every 30 s.
 - Nobody else's text is written anywhere: of an error only its number, or node's own word for a failed connection.
 - Health: `prices` (the three nodes with answers, failures and the last code; age of each market's reading), `clockBehindSec`, and per market `lastValue`, `lastLandedSlot`, `skips`, `consecutiveFailures`, `lastReason`.
 - Audit: `digest = sha256(JCS({v, pusher, tickSec, markets}))` goes into the Post; the document is one line in `$PFP_ARCHIVE_DIR/<first 8 hex of digest>.jsonl`.

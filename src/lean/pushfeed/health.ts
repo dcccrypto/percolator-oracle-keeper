@@ -11,9 +11,9 @@ export interface HealthDoc {
   startedAt: string; at: string; pusher: string; keyIdx: number | null; dryRun: boolean; tickMs: number; ticks: number;
   payerLamports: number | null; payerLow: boolean; consecutiveTxFailures: number; txLanded: number; txFailed: number; lastError: string;
   /** seconds that the chain's clock is behind ours at the last read; negative = ahead; null = not read */ clockBehindSec: number | null;
-  /** what the price package says of its providers and markets */ prices: unknown; markets: Record<string, MarketHealth>;
+  /** what the price package says of its providers and markets */ prices: unknown; /** who has a place, who waits for one, and is there room for a new token (user-feeds.ts, `places`) */ tokens: unknown; markets: Record<string, MarketHealth>;
 }
-export function writeHealth(file: string | undefined, doc: HealthDoc): void {
+export function writeHealth(file: string | undefined, doc: object): void {
   if (!file) return;
   try { fs.writeFileSync(file + ".tmp", JSON.stringify(doc)); fs.renameSync(file + ".tmp", file); } catch { /* health is best effort */ }
 }

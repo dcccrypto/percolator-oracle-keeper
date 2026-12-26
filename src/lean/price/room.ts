@@ -22,33 +22,36 @@ export function capOf(depthUsd: number, feeBp: number, dexVol24hUsd: number): nu
 const WORD_MS = 2.2 * ROOM_MS;
 interface Room {
   /** what may be open, and until when it has risen */ v: number; t: number; /** the least cap of each minute of the last hour */ low: [minute: number, cap: number][];
-  /** of each provider the last word on what the depth allows, and when */ words: ({ cap: number; t: number } | null)[]; /** what they allow together, and when that was worked out */ cap: number; seen: number;
+  /** of each provider the last word on what the depth allows, and when */ words: ({ cap: number; t: number } | null)[];
 }
 export class Rooms {
   private of = new Map<string, Room>();
   constructor(private env: Env, private devnet: boolean) {
     // what is not of this form is as if it were not there: the room starts from nothing
-    const past = (x: unknown) => num(x) && x <= env.now(); try { const j = JSON.parse(env.store.get() ?? "{}") as Record<string, Room>; for (const [k, r] of Object.entries(j)) if (num(r?.v) && past(r.t) && num(r.cap) && past(r.seen) && Array.isArray(r.low) && r.low.every((x) => num(x?.[0]) && num(x[1])) && Array.isArray(r.words) && r.words.every((x) => !x || (num(x.cap) && past(x.t)))) this.of.set(k, { ...r, t: env.now() }); } catch { /* the same */ }
+    const past = (x: unknown) => num(x) && x <= env.now(); try { const j = JSON.parse(env.store.get() ?? "{}") as Record<string, Room>; for (const [k, r] of Object.entries(j)) if (num(r?.v) && past(r.t) && Array.isArray(r.low) && r.low.every((x) => num(x?.[0]) && num(x[1])) && Array.isArray(r.words) && r.words.every((x) => !x || (num(x.cap) && past(x.t)))) this.of.set(k, { ...r, t: env.now() }); } catch { /* the same */ }
   }
   /** what one picture of provider i says of the depth */
   say(m: MarketCfg, i: number, s: Says | undefined): void {
-    if (!s) return; const t = this.env.now(); let r = this.of.get(m.id); if (!r) this.of.set(m.id, (r = { v: 0, t, low: [], words: [], cap: 0, seen: t })); r.words[i] = { cap: capOf(s.depth, s.feeBp, m.dexVol24hUsd), t };
+    if (!s) return; const t = this.env.now(); let r = this.of.get(m.id); if (!r) this.of.set(m.id, (r = { v: 0, t, low: [], words: [] })); r.words[i] = { cap: capOf(s.depth, s.feeBp, m.dexVol24hUsd), t };
   }
   /** the most that holds whichever provider is struck out. `sure`: one that is wrong could not have made it so low alone */
-  private cap(r: Room): { cap: number; sure: boolean } | undefined {
-    const said = [0, 1, 2].map((i) => { const x = r.words[i]; return x && this.env.now() - x.t < WORD_MS ? [x.cap] : []; }), s = strike(said); return s && { cap: s.hi, sure: s.lo <= s.hi * NEAR };
+  private cap(r: Room, ahead = 0): { cap: number; sure: boolean } | undefined {
+    const said = [0, 1, 2].map((i) => { const x = r.words[i]; return x && this.env.now() + ahead - x.t < WORD_MS ? [x.cap] : []; }), s = strike(said); return s && { cap: s.hi, sure: s.lo <= s.hi * NEAR };
   }
-  /** is it known, or is one more provider needed? */
-  sure(id: string): boolean { const r = this.of.get(id); return !!r && !!this.cap(r)?.sure; }
-  /** once in ROOM_MS. What holds counts at once; but only a minute that is sure is remembered, and only in one it rises: by a tenth of what it may be, an hour */
+  /** will it still be known when the depth is read again, or is one more provider needed? */
+  sure(id: string): boolean { const r = this.of.get(id); return !!r && !!this.cap(r, ROOM_MS)?.sure; }
+  /** its pools are others now */
+  forget(id: string): void { this.of.delete(id); }
+  /** once in ROOM_MS. Only a minute that is sure is remembered, and only in one it rises: by a tenth of what it may be, an hour */
   minute(ids: string[]): void {
     const t = this.env.now(), minute = Math.floor(t / ROOM_MS);
     for (const id of ids) {
-      const r = this.of.get(id); if (!r) continue; const c = this.cap(r), since = Math.min(t - r.t, 2 * ROOM_MS); r.cap = c?.cap ?? 0; r.seen = r.t = t; if (!c?.sure) continue;
+      const r = this.of.get(id); if (!r) continue; const c = this.cap(r), since = Math.min(t - r.t, 2 * ROOM_MS); r.t = t; if (!c?.sure) continue;
       r.low = r.low.filter(([m]) => m > minute - 60); if (!r.low.length) r.v = 0; /* an hour of not knowing: from nothing again */ r.low.push([minute, c.cap]); const low = Math.min(...r.low.map(([, x]) => x)); r.v = Math.min(low, r.v + (RISE * low * since) / HOUR);
     }
     try { this.env.store.set(JSON.stringify(Object.fromEntries(this.of))); } catch { this.env.log("room: not written"); }
   }
-  room(id: string): number { const r = this.of.get(id), v = r && this.env.now() - r.seen < WORD_MS ? Math.min(r.v, r.cap) : 0; return this.devnet ? Math.max(DEVNET_LEAST_USD, v) : v; }
+  /** what holds NOW: a word that is too old by then has gone, whenever the last minute was worked out */
+  room(id: string): number { const r = this.of.get(id), c = r && this.cap(r), v = c ? Math.min(r.v, c.cap) : 0; return this.devnet ? Math.max(DEVNET_LEAST_USD, v) : v; }
 }
 const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x >= 0;

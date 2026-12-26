@@ -81,7 +81,7 @@ export class PushFeedPusher {
   constructor(private o: PusherOpts) {
     this.h = {
       startedAt: new Date((o.now ?? Date.now)()).toISOString(), at: "", pusher: o.payer.publicKey.toBase58(), keyIdx: null, dryRun: !o.live, tickMs: o.tickMs ?? 2_000, ticks: 0,
-      payerLamports: null, payerLow: false, consecutiveTxFailures: 0, txLanded: 0, txFailed: 0, lastError: "", clockBehindSec: null, prices: null,
+      payerLamports: null, payerLow: false, consecutiveTxFailures: 0, txLanded: 0, txFailed: 0, lastError: "", clockBehindSec: null, prices: null, tokens: null,
       markets: Object.fromEntries(o.policies.map((p) => [p.policy.market, newMarketHealth(p.policy.market, p.policy.feed)])),
     };
   }
@@ -121,7 +121,7 @@ export class PushFeedPusher {
   waits(market: string): boolean { return this.first.has(market) && !this.pending.has(market); }
 
   /** Replaces the markets served. During a tick the change waits for its end; a market that stays (same name and feed) keeps its state. */
-  setPolicies(next: LoadedPolicy[]) { this.nextPolicies = next; if (!this.running) this.applyPolicies(); }
+  setPolicies(next: LoadedPolicy[], tokens: unknown = this.h.tokens) { this.nextPolicies = next; this.h.tokens = tokens; if (!this.running) this.applyPolicies(); }
   private applyPolicies() {
     const next = this.nextPolicies; if (!next) return;
     this.nextPolicies = null;

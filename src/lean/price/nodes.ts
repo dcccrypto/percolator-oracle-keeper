@@ -28,14 +28,15 @@ async function text(r: Response, most: number): Promise<string> {
 
 export class Node {
   ok = 0; failed = 0; /** of the last failure: the HTTP status, the number of a JSON-RPC error, 1 = no answer in time, 2 = not an answer, 3 = too long */ code = 0;
-  private restUntil = -Infinity; private left = BURST; private filledAt = 0;
-  constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) {}
+  private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
+  /** (it starts with none kept and asks only when they are all there: a process that starts again and again makes no more calls than one that runs) */
+  constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) { this.filledAt = env.now(); }
   get most(): number { return this.cfg.maxAccounts ?? 100; }
   get limited(): boolean { return this.cfg.callsPerSecond !== undefined; }
   /** may it be asked `n` times now? Whoever asks looks here first: the limit holds for orders too */
   may(n = 1): boolean {
     const t = this.env.now(), rate = this.cfg.callsPerSecond; if (t < this.restUntil) return false; if (rate === undefined) return true;
-    this.left = Math.min(BURST, this.left + (Math.max(0, t - this.filledAt) / 1_000) * rate); this.filledAt = t; return this.left >= n;
+    this.left = Math.min(BURST, this.left + (Math.max(0, t - this.filledAt) / 1_000) * rate); this.filledAt = t; this.full ||= this.left >= BURST; return this.full && this.left >= n;
   }
 
   private async call(method: string, params: unknown[], most: number): Promise<unknown> {

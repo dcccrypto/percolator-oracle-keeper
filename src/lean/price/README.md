@@ -16,7 +16,7 @@ The price robots, the orders feed and "how much may be open" all stand on this f
 
 **The room**, USD a side: `min($20,000, 0.11 % x fee/25 bp x counted depth + 0.05 % x 24 h DEX volume)`.
 * counted depth: twice the smaller side of every listed pool, in USD. Of an ordinary pool that is all there is in it. Of a pool with steps it is what an ordinary pool would hold that is nowhere harder to push within 25 % of the price. The fee is the lowest of the listed pools, and counts up to 25 bp.
-* the providers' words on it are struck out as in 1, once a minute, and count for 2.2 minutes; no number then: no room. A minute that one wrong provider could not have made so low alone is remembered: the room follows the least of the last hour, falls at once and rises by 10 % of the target an hour, only in such minutes, from nothing when the store was lost.
+* the providers' words on it are struck out as in 1, once a minute, and count for 2.2 minutes, to the second: so the room has followed money that left after that time, whoever refuses or stays at the old depth. The third is asked when the words of the first two would not last until the next minute. No number: no room. A minute that one wrong provider could not have made so low alone is remembered: the room follows the least of the last hour, falls at once and rises by 10 % of the target an hour, only in such minutes, from nothing when the store was lost.
 * devnet: never under $200, because its money is not real. Mainnet has no such floor.
 
 **Keys** are in a header, from a file of their own (`settings.ts`). A provider's text is never written anywhere: an error is a number, and a provider is `node 1`, `node 2`, `node 3`.
@@ -30,7 +30,18 @@ The price robots, the orders feed and "how much may be open" all stand on this f
 | 3 publicnode, free, 10 accounts, 120 calls a minute for one address | 0.3 | 0.9 |
 | 3 or one with a key and 100 accounts | no limit | no limit |
 
-A provider that says "too many" is left alone for as long as it says, at most 10 s. With all three well both ways carry ten markets. **With publicnode in place 3 there is hardly a price while provider 1 or 2 lies or is away, and few orders are filled while any one lies**: nothing wrong is posted, but nothing is posted. With a key in place 3 the robots go on whichever one fails, and most orders are filled. Measured with ten markets on real providers, an order every 2 s, 26 Dec 2026 (the key: a second Helius one):
+A provider that says "too many" is left alone for as long as it says, at most 10 s. A provider with a limit is asked for the first time when three calls are there, 3 to 10 s after a start: so a process that starts again and again makes no more calls than one that runs.
+
+**How many tokens** (`carries` in `index.ts`; the robots refuse to start with more, and serve no more: `../pushfeed/README.md`). A look needs two providers and the mean needs three looks in 20 s, so a provider with few calls has one call for each look, for all tokens together. What counts is therefore the accounts, not the tokens: 3 for a pool of PumpSwap, Raydium AMM v4 or CPMM, 1 for Raydium CLMM, Orca or Meteora DAMM v2, 2 more for all together.
+
+| place 3 | tokens | accounts of their pools |
+|---|---|---|
+| publicnode | 60 | 98 |
+| one with a key and no limit | 200 | 1,800 |
+
+Measured in made-up time with all three well: no robot misses a price up to there (60 tokens in 98 accounts; 200 tokens of three pools each with a key); 34 tokens in 103 accounts miss 3 %, 28 tokens in 253 accounts 99 %. When the free ones refuse one call of ten, up to 4 % are missing, with 10 tokens as with 60. The orders feed has no such bound: of 265 orders it fills 260 in 6 s with 10 tokens and 246 with 160 tokens in some 540 accounts.
+
+With all three well both ways carry ten markets. **With publicnode in place 3 there is hardly a price while provider 1 or 2 lies or is away, and few orders are filled while any one lies**: nothing wrong is posted, but nothing is posted. With a key in place 3 the robots go on whichever one fails, and about half of the orders or more are filled. Measured with ten markets on real providers, an order every 2 s, 26 Dec 2026 (the key: a second Helius one):
 
 | one provider away, lying or 40 slots late | robots without a price | orders filled |
 |---|---|---|
@@ -38,7 +49,9 @@ A provider that says "too many" is left alone for as long as it says, at most 10
 | publicnode in place 3 and itself at fault | 0 to 44 % | 9 to 85 % |
 | a key in place 3; any one at fault | 0 % | 70 to 100 % |
 
-While a market has no price nobody can open **or close** through the order servers.
+These are single scenes of about 33 orders. In made-up time (61 orders, six runs) a key in place 3 gives fewer: with place 1 or 3 at fault 57 to 59 % of the orders are filled in the 6 s that an order server waits, with place 2 at fault all. When api.mainnet-beta refuses one call of ten besides: 24 to 65 % while place 1 or 3 hangs, 47 to 88 % while it lies or is late.
+
+While a market has no price nobody can open **or close** through the order servers. **And a silence of the robots has an end that is worse:** a market whose price is older than its `maxStaleness` (4,500 slots, 18 to 30 minutes) may be ended by anybody, for good, at the last mark; after 150 slots its pool liquidates nobody. An outage of place 1 or 2 of that length does it with publicnode in place 3.
 
 **Not solved, and said so:** two providers that are wrong together; somebody who owns all of a token's liquidity; two pools that disagree stop the market; a one-pool token follows a push that is held, by 10 % a minute, and the room bounds what that brings; a token whose only pool is nearly empty still has that pool's price, its room is nearly nothing, but positions that were open stay open. One that is wrong can still choose within what the pools really had while an order was waiting.
 

@@ -62,6 +62,8 @@ test("config: what is required, flags, mainnet genesis refused, limits", () => {
   const c = parseConfig(base, []); assert.equal(c.live, false); assert.equal(c.tickMs, 10_000); assert.equal(c.feedsEveryMs, 3_000); assert.equal(parseConfig(base, ["--live"]).live, true); assert.throws(() => parseConfig(base, ["--yolo"]), /unknown argument/);
   for (const k of ["PFP_PROVIDERS", "PFP_RPC_URL", "PFP_SET", "PFP_CORE_PROGRAM"]) assert.throws(() => parseConfig({ ...base, [k]: "" }, []), new RegExp(`${k} is required`));
   assert.throws(() => parseConfig({ ...base, PFP_EXPECT_GENESIS: MAINNET_GENESIS }, []), /mainnet/); assert.throws(() => parseConfig({ ...base, PFP_TICK_MS: "10" }, []), /PFP_TICK_MS/);
+  assert.deepEqual([c.maxTokens, c.firstFeeds, c.publicFile], [undefined, [], undefined]); const [a, b] = [SET.toBase58(), Keypair.generate().publicKey.toBase58()], d = parseConfig({ ...base, PFP_MAX_TOKENS: "28", PFP_FIRST_FEEDS: `${a}, ${b}\n${a}`, PFP_PUBLIC_FILE: "/t.json" }, []); assert.deepEqual([d.maxTokens, d.firstFeeds, d.publicFile], [28, [a, b], "/t.json"]);
+  for (const x of ["0", "201", "many"]) assert.throws(() => parseConfig({ ...base, PFP_MAX_TOKENS: x }, []), /PFP_MAX_TOKENS/); assert.throws(() => parseConfig({ ...base, PFP_FIRST_FEEDS: "PENGU" }, []), /PFP_FIRST_FEEDS/);
 });
 test("of somebody else's error only a number is told, or node's own word for a connection that failed", () => {
   const cause = (code: unknown) => Object.assign(new Error("fetch failed"), { cause: { code } });

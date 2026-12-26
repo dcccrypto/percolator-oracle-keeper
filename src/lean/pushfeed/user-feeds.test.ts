@@ -11,7 +11,7 @@ import { deriveRoot, ROOT_SIZE } from "./client.ts";
 import { policyHashOf } from "./policy.ts";
 import { PROG, SET, feedAccount } from "./testkit.ts";
 import { expandUserPolicy, memoText, SOL_MINT, type FeedEvent } from "./user-policy.ts";
-import { AWAKE_SEC, MARKET_CHECK_MS, MARKETS_PER_CHECK, MISSES_ALLOWED, PENDING_MAX, REWALK_SEC, USER_FEEDS_MAX, UserFeeds, feedLogAddress, namedOnce, type FeedConn } from "./user-feeds.ts";
+import { AWAKE_SEC, MARKET_CHECK_MS, MARKETS_PER_CHECK, MISSES_ALLOWED, PENDING_MAX, REWALK_SEC, USER_FEEDS_MAX, UserFeeds, feedLogAddress, namedOnce, type FeedConn, type UserFeedsOpts } from "./user-feeds.ts";
 
 const ADMIN = Keypair.generate().publicKey, ADAPTER = Keypair.generate().publicKey, CORE = Keypair.generate().publicKey;
 const T0 = 1_800_000_000;
@@ -51,19 +51,20 @@ class Chain implements FeedConn {
   async getMultipleAccountsInfo(keys: PublicKey[]) { this.hit("accounts", undefined, keys.length); assert.ok(keys.length <= 100); return keys.map((k) => this.accounts.get(k.toBase58()) ?? null); }
   async getProgramAccounts(p: PublicKey, o: any) { this.hit("gpa", o); assert.equal(p.toBase58(), ADAPTER.toBase58()); return this.adapters.filter((a) => a.account.data.length === o.filters[0].dataSize); }
   /** an adapter for `feed` and its Core market */
-  market(feed: string, over: { status?: number; oracleAuth?: PublicKey; owner?: PublicKey; core?: PublicKey; at?: PublicKey; hybrid?: boolean; quote?: boolean } = {}) {
+  market(feed: string, over: { status?: number; oracleAuth?: PublicKey; owner?: PublicKey; core?: PublicKey; at?: PublicKey; hybrid?: boolean; quote?: boolean; /** open positions */ oi?: bigint } = {}) {
     const adapter = Keypair.generate().publicKey, market = over.at ?? Keypair.generate().publicKey, a = Buffer.alloc(ADAPTER_CFG_SIZE + (over.hybrid ? 16 : 0)), m = Buffer.alloc(MARKET_SIZE);
     a.writeUInt32LE(MAGIC.ADAPTER, 0); (over.core ?? CORE).toBuffer().copy(a, AdapterOff.percProg); market.toBuffer().copy(a, AdapterOff.market); Keypair.generate().publicKey.toBuffer().copy(a, AdapterOff.feedAccount); new PublicKey(feed).toBuffer().copy(a, over.quote ? AdapterOff.quoteFeed : AdapterOff.feedAccount);
-    m.writeUInt32LE(MAGIC.MARKET, 0); m[MktOff.status] = over.status ?? 0; (over.oracleAuth ?? deriveOracleAuth(ADAPTER, adapter)[0]).toBuffer().copy(m, MktOff.oracleAuth);
+    m.writeUInt32LE(MAGIC.MARKET, 0); m[MktOff.status] = over.status ?? 0; m.writeBigUInt64LE(over.oi ?? 0n, MktOff.oiLong); (over.oracleAuth ?? deriveOracleAuth(ADAPTER, adapter)[0]).toBuffer().copy(m, MktOff.oracleAuth);
     this.adapters.push({ pubkey: adapter, account: { data: a } });
     this.accounts.set(market.toBase58(), { data: m, owner: over.owner ?? CORE, lamports: 1, executable: false });
+    return { market: market.toBase58(), /** positions in it are opened or closed */ oi: (n: bigint) => { m.writeBigUInt64LE(n, MktOff.oiLong); } };
   }
 }
 function setup(stateFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pfp-uf-")), "state.json"), chain = new Chain()) {
   const root = Buffer.alloc(ROOT_SIZE); ADMIN.toBuffer().copy(root, 8);
   chain.accounts.set(deriveRoot(PROG)[0].toBase58(), { data: root, owner: PROG, lamports: 1, executable: false });
   const clock = { sec: T0 }, logs: string[] = [];
-  const make = (marketsPerCheck?: number) => new UserFeeds({ marketsPerCheck, conn: chain, programId: PROG, set: SET, adapterProgram: ADAPTER, coreProgram: CORE, stateFile, log: (l) => logs.push(l), now: () => clock.sec * 1000 });
+  const make = (marketsPerCheck?: number, places: Pick<UserFeedsOpts, "most" | "first"> = {}) => new UserFeeds({ ...places, marketsPerCheck, conn: chain, programId: PROG, set: SET, adapterProgram: ADAPTER, coreProgram: CORE, stateFile, log: (l) => logs.push(l), now: () => clock.sec * 1000 });
   return { chain, clock, logs, make, uf: make(), stateFile };
 }
 const feeds = (u: UserFeeds) => u.active().map((l) => l.policy.feed).sort();
@@ -395,4 +396,43 @@ test("which feeds markets use is kept over a restart even when nothing else chan
   chain.market(e.f); clock.sec += MARKET_CHECK_MS / 1000; await uf.poll(); // only the used set changes here
   chain.adapters = []; clock.sec += AWAKE_SEC; const again = make(); await again.poll();
   assert.deepEqual(feeds(again), [e.f]);
+});
+
+// ---- places: how many tokens are served, and who
+const pool = (n: number, kind: "ps" | "wp" = "ps") => Array.from({ length: n }, () => [kind, key(), "SOL"]) as FeedEvent["p"], free = { tokens: 60, accounts: 98 };
+test("places: the launch markets on the list first and always, then tokens with open positions, then the others, in each the one that was there first; who has none is named, and there is no room for a new token", async () => {
+  const { chain, clock, make } = setup(), at = (n: number) => T0 - 100 + n, launch = chain.create(ev(), T0 - 9 * AWAKE_SEC), old = chain.create(ev(), at(1)), later = chain.create(ev(), at(2)), held = chain.create(ev(), at(3)), newest = chain.create(ev(), at(4)); chain.market(held.f, { oi: 1n }); chain.market(newest.f);
+  const uf = make(undefined, { most: { tokens: 3, accounts: 98 }, first: [launch.f] }); await uf.poll(); let p = uf.places();
+  assert.deepEqual(p.served.map((l) => l.policy.feed), [launch.f, held.f, old.f], "the launch market sleeps and is served"); assert.deepEqual(p.waiting, [later.f, newest.f].sort());
+  assert.deepEqual(p.doc, { room: false, max: 3, taken: 3, accounts: { max: 98, taken: 9 }, served: [launch.f, held.f, old.f].sort(), waiting: [later.f, newest.f].sort() });
+  clock.sec = at(1) + AWAKE_SEC; await uf.poll(); p = uf.places(); assert.deepEqual(p.served.map((l) => l.policy.feed), [launch.f, held.f, later.f], "a place that is free goes to who has waited longest");
+});
+test("places: what a token costs counts, not only how many there are: three pools of the dearest kind take nine accounts; one that does not fit waits, a cheaper one after it does not; a launch market that is not there yet keeps its place", async () => {
+  const { chain, make } = setup(), first = key(), uf = make(undefined, { most: { tokens: 60, accounts: 24 }, first: [first] }), a = chain.create(ev({ p: pool(3) }), T0 - 5), b = chain.create(ev({ p: pool(3) }), T0 - 4), c = chain.create(ev({ p: pool(3, "wp") }), T0 - 3), d = chain.create(ev({ p: pool(2, "wp") }), T0 - 2);
+  await uf.poll(); const p = uf.places(); assert.deepEqual(p.served.map((l) => l.policy.feed), [a.f, c.f, d.f]); assert.deepEqual(p.waiting, [b.f]); assert.deepEqual([p.doc.taken, p.doc.accounts.taken, p.doc.room], [4, 23, false], "9 kept for the one on the list, 9, 3 and 2");
+  const roomy = make(undefined, { most: { tokens: 60, accounts: 41 }, first: [first] }); await roomy.poll(); assert.deepEqual([roomy.places().doc.accounts.taken, roomy.places().doc.room], [32, true]); const tight = make(undefined, { most: { tokens: 60, accounts: 40 }, first: [first] }); await tight.poll(); assert.equal(tight.places().doc.room, false, "eight accounts are left: not every token fits");
+});
+test("places: a stranger who starts 25 dear feeds an hour for a day, with markets and positions of his own, pushes out nobody with a position and no launch market, in none of three robots, one of which starts again every hour and one from nothing", async () => {
+  const { chain, clock, make, stateFile } = setup(), launch = Array.from({ length: 10 }, () => chain.create(ev(), T0 - 5 * AWAKE_SEC).f), people = Array.from({ length: 12 }, (_, i) => { const e = chain.create(ev(), T0 - 500 + i); chain.market(e.f, { oi: 5n }); return e.f; }), places = { most: free, first: launch }, dir = path.dirname(stateFile);
+  const robot = (n: number) => { const u = make(undefined, places); (u as unknown as { o: UserFeedsOpts }).o.stateFile = path.join(dir, `r${n}.json`); (u as unknown as { load(): void }).load(); return u; }, robots = [robot(0), robot(1), robot(2)]; for (const u of robots) await u.poll();
+  let seen = 0; for (let hour = 0; hour < 24; hour++) {
+    for (let i = 0; i < 25; i++) { const e = chain.create(ev({ p: pool(3) }), clock.sec + i); if (i % 2) chain.market(e.f, { oi: BigInt(i % 4) }); }
+    if (hour === 12) { const e = chain.create(ev({ p: pool(1, "wp") }), clock.sec + 30); void e; }
+    for (let k = 0; k < 6; k++) { clock.sec += 600; for (const u of robots) await u.poll(); for (const u of robots) { const p = u.places(), s = new Set(p.doc.served); seen++; for (const f of [...launch, ...people]) assert.ok(s.has(f), `hour ${hour}`); assert.ok(p.doc.taken <= free.tokens && p.doc.accounts.taken <= free.accounts); assert.equal(p.doc.room, false); } }
+    robots[1] = robot(1); await robots[1].poll(); if (hour === 6) { fs.rmSync(path.join(dir, "r2.json"), { force: true }); robots[2] = robot(2); await robots[2].poll(); }
+  }
+  assert.equal(seen, 24 * 6 * 3); assert.deepEqual(robots[0]!.places().doc.served, robots[1]!.places().doc.served, "after a restart the same are served");
+});
+test("places: a feed that slept starts at the back, woken or with a new market; a position keeps its place, opened later than the stranger's feed was made, also over a restart", async () => {
+  const { chain, uf, clock, make } = setup(), most = { tokens: 2, accounts: 98 }, places = { most }, old = chain.create(ev(), T0 - 3 * AWAKE_SEC), older = chain.create(ev(), T0 - 4 * AWAKE_SEC), a = chain.create(ev(), T0), b = chain.create(ev(), T0 + 1); void uf;
+  let u = make(undefined, places); await u.poll(); const served = () => u.places().served.map((l) => l.policy.feed); assert.deepEqual(served(), [a.f, b.f]); clock.sec += 60; await u.poll();
+  chain.send(memoText({ pf: 1, op: "wake", f: old.f }), clock.sec); chain.market(older.f); clock.sec += 60; await u.poll(); assert.deepEqual(served(), [a.f, b.f]); assert.deepEqual(u.places().waiting, [old.f, older.f].sort());
+  const mine = chain.market(b.f, { oi: 7n }); clock.sec += 60; await u.poll(); assert.deepEqual(served(), [b.f, a.f]); chain.market(older.f, { oi: 9n }); clock.sec += 60; await u.poll(); assert.deepEqual(served(), [b.f, older.f], "who has positions goes before who has none, not before who had them first");
+  chain.market(a.f, { oi: 9n }); clock.sec += 60; await u.poll(); assert.deepEqual(served(), [b.f, older.f]); u = make(undefined, places); assert.deepEqual(served(), [b.f, older.f], "from the state file"); await u.poll(); assert.deepEqual(served(), [b.f, older.f]);
+  // the positions are closed: for ten checks nothing changes (one answer that leaves something out proves nothing), then the place is free
+  mine.oi(0n); for (let i = 0; i < MISSES_ALLOWED; i++) { clock.sec += 60; await u.poll(); assert.equal(served()[0], b.f, `check ${i}`); } clock.sec += 60; await u.poll(); assert.deepEqual(served(), [older.f, a.f]);
+});
+test("places: the market with the positions is read in every check, however many empty ones strangers make for the same feed", async () => {
+  const { chain, clock, make } = setup(), e = chain.create(ev(), T0), ks = Array.from({ length: 41 }, () => Keypair.generate().publicKey).sort((a, b) => (a.toBase58() < b.toBase58() ? -1 : 1)); chain.market(e.f, { at: ks.at(-1)!, oi: 1n }); const uf = make(4); await uf.poll(); for (const at of ks.slice(0, -1)) chain.market(e.f, { at });
+  let reads = 0; const base = chain.getMultipleAccountsInfo.bind(chain); chain.getMultipleAccountsInfo = async (keys) => { if (keys.some((k) => k.equals(ks.at(-1)!))) reads++; return base(keys); }; for (let i = 0; i < 9; i++) { clock.sec += 60; await uf.poll(); } assert.equal(reads, 9);
 });

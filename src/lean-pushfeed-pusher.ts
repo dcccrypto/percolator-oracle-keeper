@@ -4,12 +4,13 @@
  */
 import { Connection, PublicKey, Transaction, type Commitment, type TransactionInstruction } from "@solana/web3.js";
 import { loadKeypairFile } from "./lean/mainnet-guard.ts";
-import { createPrices } from "./lean/price/index.ts";
+import { carries, createPrices } from "./lean/price/index.ts";
 import { marketOf } from "./lean/price/market.ts";
 import { readProviders, sleep } from "./lean/price/settings.ts";
 import { parseConfig } from "./lean/pushfeed/config.ts";
 import { EndpointRing } from "./lean/pushfeed/endpoints.ts";
 import { ensureLut, lutKeeper } from "./lean/pushfeed/lut.ts";
+import { writeHealth } from "./lean/pushfeed/health.ts";
 import { errText, pfp, Said } from "./lean/pushfeed/log.ts";
 import type { LoadedPolicy } from "./lean/pushfeed/policy.ts";
 import { PushFeedPusher, LAMPORTS_PER_SOL } from "./lean/pushfeed/pusher.ts";
@@ -23,13 +24,14 @@ console.error = console.warn = () => log(pfp("FAIL", { stage: "library", err: "a
 /** everything that is read before anybody else has said a word: its errors are our own words */
 function settings() {
   try {
-    const cfg = parseConfig(process.env, process.argv.slice(2));
-    return { cfg, payer: loadKeypairFile(cfg.keypairFile, { cluster: "devnet", what: "PFP_KEYPAIR", warn: log }), providers: readProviders(cfg.providersFile), programId: new PublicKey(cfg.programId), set: new PublicKey(cfg.set), adapterProgram: new PublicKey(cfg.adapterProgram), coreProgram: new PublicKey(cfg.coreProgram), ...(cfg.relayProgram ? { relayProgram: new PublicKey(cfg.relayProgram) } : {}) };
+    const cfg = parseConfig(process.env, process.argv.slice(2)), providers = readProviders(cfg.providersFile), can = carries(providers), most = { ...can, tokens: cfg.maxTokens ?? can.tokens };
+    if (most.tokens > can.tokens) throw new Error(`PFP_MAX_TOKENS is more than the ${can.tokens} tokens that these providers carry`); if (cfg.firstFeeds.length > most.tokens) throw new Error("PFP_FIRST_FEEDS names more feeds than there are places"); if (!can.accounts) throw new Error("PFP_PROVIDERS: two of the three must take 0.3 calls a second or more");
+    return { cfg, most, payer: loadKeypairFile(cfg.keypairFile, { cluster: "devnet", what: "PFP_KEYPAIR", warn: log }), providers, programId: new PublicKey(cfg.programId), set: new PublicKey(cfg.set), adapterProgram: new PublicKey(cfg.adapterProgram), coreProgram: new PublicKey(cfg.coreProgram), ...(cfg.relayProgram ? { relayProgram: new PublicKey(cfg.relayProgram) } : {}) };
   } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); }
 }
 
 async function main() {
-  const { cfg, payer, providers, programId, set, ...programs } = settings(), key = payer.publicKey.toBase58().slice(0, 8);
+  const { cfg, most, payer, providers, programId, set, ...programs } = settings(), key = payer.publicKey.toBase58().slice(0, 8);
   // fail closed: every endpoint reports the devnet genesis, before anything is read for real or sent
   const mk = makeConnectionFactory({ share: cfg.rpcShare, log }), ring = new EndpointRing(cfg.rpcUrls, cfg.genesis, (u) => mk(u).getGenesisHash(), mk, log);
   await ring.verifyAll();
@@ -41,16 +43,20 @@ async function main() {
     getMultipleAccountsInfo: (k, c) => at().getMultipleAccountsInfo(k, c),
     getProgramAccounts: async (p, o) => (await at().getProgramAccounts(p, o)) as never,
   };
-  const feeds = new UserFeeds({ conn, programId, set, ...programs, stateFile: cfg.feedsFile ?? `pfp-user-feeds-${key}.json`, log });
+  const feeds = new UserFeeds({ conn, programId, set, ...programs, stateFile: cfg.feedsFile ?? `pfp-user-feeds-${key}.json`, log, most, first: cfg.firstFeeds });
   const marketsOf = (ps: LoadedPolicy[]) => ps.flatMap((l) => marketOf(l.policy.market, l.policy) ?? []);
+  // who has a place: in the health file, and in one of its own that the create page may see, so that nobody pays for a feed that would get no price
+  let waited = "";
+  const places = () => { const { served, waiting, doc } = feeds.places(); writeHealth(cfg.publicFile, { v: 1, at: Math.floor(Date.now() / 1_000), tokens: doc }); if (waiting.join() !== waited) { waited = waiting.join(); log(pfp("WAIT", { tokens: doc.taken, most: doc.max, accounts: doc.accounts.taken, mostAccounts: doc.accounts.max, waiting: waited })); } return { policies: namedOnce(served), doc }; };
   await feeds.poll();
-  let policies = namedOnce(feeds.active());
+  let { policies, doc } = places();
   const prices = createPrices({ now: Date.now, sleep, fetch, log: (l) => log(pfp("PRICE", { said: l })), store: { get: () => undefined, set: () => {} } }, { providers, markets: marketsOf(policies), devnet: true, rooms: false });
 
   const pusher = new PushFeedPusher({
     conn: ring, programId, set, payer, policies, prices, live: cfg.live, log, tickMs: cfg.tickMs, ...(cfg.tickPhaseMs !== undefined ? { tickPhaseMs: cfg.tickPhaseMs } : {}), landWaitMs: cfg.landWaitMs,
     lowBalanceLamports: Math.round(cfg.lowBalanceSol * LAMPORTS_PER_SOL), ...(cfg.healthFile ? { healthFile: cfg.healthFile } : {}), ...(cfg.archiveDir ? { archiveDir: cfg.archiveDir } : {}),
   });
+  pusher.setPolicies(policies, doc);
   await retryTransient("init", () => pusher.init(), { log }); // refuses to start when this key is not a live key of the set
 
   const send = async (ixs: TransactionInstruction[]) => {
@@ -81,7 +87,7 @@ async function main() {
   void (async () => {
     while (!stopping) {
       await new Promise((r) => { setTimeout(r, cfg.feedsEveryMs).unref(); });
-      try { await feeds.poll(); policies = namedOnce(feeds.active()); prices.set(marketsOf(policies)); pusher.setPolicies(policies); void table.want(wanted()); }
+      try { await feeds.poll(); ({ policies, doc } = places()); prices.set(marketsOf(policies)); pusher.setPolicies(policies, doc); void table.want(wanted()); }
       catch (e) { log(pfp("FAIL", { stage: "userfeeds", err: errText(e) })); }
     }
   })();
@@ -90,6 +96,6 @@ async function main() {
   await pusher.run(); prices.stop();
 }
 /** a run of one beat waits this long for the mean of the last looks */
-const FIRST_LOOK_MS = 14_000;
+const FIRST_LOOK_MS = 26_000;
 process.on("unhandledRejection", (e) => log(pfp("FAIL", { stage: "unhandled", err: errText(e) })));
 main().then(() => process.exit(0), (e) => { log(pfp("STOP", { err: errText(e) })); process.exit(1); });

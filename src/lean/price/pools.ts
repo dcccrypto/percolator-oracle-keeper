@@ -62,6 +62,9 @@ export class Plan {
   }
 }
 const curved = (dex: string) => dex === "raydium-clmm" || dex === "orca-whirlpool" || dex === "meteora-damm-v2";
+/** the accounts that a look at this token needs at most, without the two that all tokens share (SHARED: what SOL costs, PumpSwap's switch); a feed names three pools at most, so none needs more than DEAREST */
+export const accountsOf = (m: Pick<MarketCfg, "pools">): number => m.pools.reduce((n, l) => n + (curved(l.dex) ? 1 : 3), 0);
+export const SHARED = 2, DEAREST = 9;
 const legs = (m: MarketCfg): PoolLeg[] => [...m.pools, ...(m.quote && m.pools.some((p) => p.quoteMint === SOL) ? [m.quote] : [])];
 
 export type At = ReadonlyMap<string, Account | null>;
