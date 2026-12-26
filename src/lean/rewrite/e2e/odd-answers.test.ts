@@ -226,8 +226,8 @@ test("W_QUIET_PRICE a feed that the program does not take, its range too wide or
   for (let i = 0; i < 6; i++) { await w.run(k, 5_000); spoil(); } const h = k.health(); assert.deepEqual(h.undone.work.filter((x) => x.what.startsWith("mark/")), []); assert.notEqual(h.code, 2, h.reasons.join()); assert.equal(k.cranks.stats.refused, refused);
 });
 
-test("W_QUIET_POOL a Pyth pool that holds nothing can not take a seat over: a seat that is not broke is no code 2", T, async () => {
-  const w = new SeatWorld(), f = w.feed("ZERO", 100n * U), l = w.launch(f, { terms: { maxMoveBps: 50n } }); w.buffer(l.market, 10_000n * U); const p = w.pool(l, 50_000n * U), k = w.launchKeeper({ env: PER_MIN }); await w.run(k, 4_000, () => w.M(l.market).markPrice === 100n * U);
+for (const old of [true, false]) test(`W_QUIET_POOL${old ? "_OLD a Pyth pool from before (no loss book) that holds nothing can not take a seat over: a seat that is not broke is no code 2" : " a Pyth pool that holds nothing takes the seat over in time"}`, T, async () => {
+  const w = new SeatWorld(old ? { risk_controller: path.join(import.meta.dirname, "programs", "risk_controller_c33.so") } : {}), f = w.feed("ZERO", 100n * U), l = w.launch(f, { terms: { maxMoveBps: 50n } }); w.buffer(l.market, 10_000n * U); const p = w.pool(l, 50_000n * U), k = w.launchKeeper({ env: PER_MIN }); await w.run(k, 4_000, () => w.M(l.market).markPrice === 100n * U);
   const long = w.sit(p, 215n * U), short = w.sit(p, 500n * U); assert.ok(w.fill(long, true, 10n * U).ok); assert.ok(w.fill(short, false, 10n * U).ok); assert.equal(w.P(p.lp).legs.length, 0);
-  w.post(f, 82n * U); await w.run(k, 60_000, () => w.M(l.market).markPrice <= 82n * U); await w.run(k, 20_000); assert.ok(open(w, long)); const h = k.health(); assert.deepEqual(h.undone.work.filter((x) => x.what.startsWith("under/")), []); assert.notEqual(h.code, 2, h.reasons.join());
+  w.post(f, 82n * U); await w.run(k, 60_000, () => w.M(l.market).markPrice <= 82n * U); await w.run(k, 20_000); assert.equal(open(w, long), old); assert.ok(open(w, short)); const h = k.health(); assert.deepEqual(h.undone.work.filter((x) => x.what.startsWith("under/")), []); assert.notEqual(h.code, 2, h.reasons.join());
 });
