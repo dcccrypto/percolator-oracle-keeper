@@ -1,10 +1,11 @@
 /** What the third audit wave found (26 Dec), each as its own case on the real programs: every one of them failed on ce534c2c. */
 import assert from "node:assert/strict";
-import { Transaction, type PublicKey } from "@solana/web3.js";
+import { Transaction, TransactionInstruction, type PublicKey } from "@solana/web3.js";
 import { moneyOf } from "../winners.js";
 import { missingPush, type PushFeed } from "./pushworld.js";
 import { SeatWorld, type Pool, type Seat } from "./seatworld.js";
-import { FR, U, test } from "./world.js";
+import { FR, U, core, test } from "./world.js";
+import { deriveTakerRec } from "../vendor/companions/risk.js";
 
 const T = { skip: missingPush, timeout: 600_000 };
 const open = (w: SeatWorld, s: Seat): boolean => !!w.get(s.pfl) && w.P(s).legs.some((l) => l.rawBasis > 0n);
@@ -66,4 +67,25 @@ for (const cold of [false, true]) test(`T_FIRST_23_${cold} a token is at four an
 });
 test("T_NO_PRICE the pushers of the only market with positions are silent: after 10 s without a price that the program takes that is code 2, and over as soon as one posts", T, async () => {
   const { w, f, k, p } = await stage(50_000n); sit(w, p, 1_000n, 5_000n); posts(w, f, 60_000); await w.run(k, 60_000); assert.equal(k.health().code, 0); f.live = false; await w.run(k, 45_000); assert.ok(k.health().code < 2); await w.run(k, 45_000); assert.equal(k.health().code, 2); assert.match(k.health().reasons.join(), /no market with positions has a price of our pushers/); f.live = true; tell(w, f, U); await w.run(k, 10_000); assert.equal(k.health().code, 0, k.health().reasons.join());
+});
+test("T_THIN with one place in the round op 22 goes to the pool whose seats have the least margin left, not to the larger one that has more; and seats of $10 that are nearly broke keep nobody waiting", T, async () => {
+  const w = new SeatWorld(), feeds = ["LARGE", "THIN", "DUST"].map((x) => w.pushFeed(x, U)), k = w.launchKeeper({ told: true, env: { LEAN_RPC_PER_MIN: "600" } }); await w.run(k, 5_000); const l = feeds.map((f) => w.launchUser(f)); await w.run(k, 60_000, () => l.every((x) => w.M(x.market).markPrice > 0n));
+  const [large, thin, dust] = l.map((x) => { w.buffer(x.market, 5_000n * U); return w.pool(x, 100_000n * U); }); for (let i = 0; i < 7; i++) { sit(w, large, 1_400n, 2_250n); sit(w, thin, 100n, 2_250n); sit(w, dust, 10n, 2_250n); } for (const f of feeds) posts(w, f, 60_000); await w.run(k, 45_000);
+  const K = k as any, close = K.under.bind(K); K.under = () => []; K.close = async () => {}; for (const f of feeds) tell(w, f, 850_000n); const move = async (names: string[], to: bigint) => { for (let i = 0; i < 200; i++) for (const [j, f] of feeds.entries()) if (names.includes(["LARGE", "THIN", "DUST"][j]) && w.M(l[j].market).markPrice > to) { w.pass(700); w.post(f, 850_000n); w.send([FR.crank(w.ids.feed_relay, { cfg: l[j].relay, market: l[j].market, source: f.key, relayPda: FR.deriveRelayPda(w.ids.feed_relay, l[j].relay)[0], percolator: w.ids.percolator })]); } };
+  K.cranks.send = async () => 0; await move(["LARGE"], 862_000n); await move(["DUST"], 852_000n); await move(["THIN"], 855_000n); for (const f of feeds) w.post(f, w.M(l[feeds.indexOf(f)].market).markPrice); await k.round(); const all = K.trouble(BigInt(w.slot + 1), K.here()).filter((x: any) => x.c.state === "takeover"), name = (most: number) => close(all, w.slot, most).map((x: any) => x.name);
+  assert.equal(all.length, 21, `${all.length}: ${l.map((x) => w.M(x.market).markPrice).join(" ")} ${K.trouble(BigInt(w.slot + 1), K.here()).map((x: any) => `${x.c.state} ${x.c.risk[0]?.notional}`).join(", ")}`); const [a, b, c] = [large, thin, dust].map((p) => K.pooled(w.slot).find((x: any) => x.market === p.l.market.toBase58()).name); assert.deepEqual(name(1), [b]); assert.deepEqual(name(3), [b, a, c]);
+});
+test("T_BY_SIZE somebody else marks a seat while the pool holds more than half of its money, and right after it the pool is well again without a loss: the mark is found and filled", T, async () => {
+  const { w, f, k, l, p } = await stage(20_000n), him = sit(w, p, 1_000n, 13_300n), other = sit(w, p, 2_500n, 13_300n), short = sit(w, p, 3_500n, 150_000n, false), rise = () => w.send([FR.crank(w.ids.feed_relay, { cfg: l.relay, market: l.market, source: f.key, relayPda: FR.deriveRelayPda(w.ids.feed_relay, l.relay)[0], percolator: w.ids.percolator })]), size = (s: Seat) => w.P(s).legs.reduce((n, x) => n + x.rawBasis, 0n); await w.run(k, 35_000, () => k.book.rows.size >= 4 && k.seats.get(k.book.rows.get(him.pfl.toBase58())!.p) !== null);
+  for (let i = 0; i < 120 && w.M(l.market).markPrice < 3_150_000n; i++) { w.pass(8_000); w.post(f, 3_500_000n); rise(); } const at = w.M(l.market).markPrice; w.post(f, at); w.send([core.refreshPortfolio(w.ids.percolator, { dex: w.dex.publicKey, portfolio: short.pfl, markets: [l.market] })]); assert.ok(w.fill(short, true, size(short)).ok);
+  const W = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: true }), R = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: false }), was = w.send([new TransactionInstruction({ programId: w.ids.risk_controller, data: Buffer.from([21]), keys: [W(p.cfg), R(l.market), R(p.lp.pfl), W(him.seat), R(him.pfl), W(deriveTakerRec(w.ids.risk_controller, p.cfg, him.pfl)[0])] })]); assert.ok(was.ok, `op 21: ${was.code}`); assert.ok(w.fill(other, false, size(other)).ok);
+  assert.equal(w.get(him.seat)!.data[6], 2); for (let ms = 6_000; ms < 60_000; ms += 6_000) w.later.push({ ms: w.ms + ms, f: () => w.post(f, at) }); await w.run(k, 52_000, () => !open(w, him)); assert.ok(!open(w, him), "still marked");
+});
+test("T_FALLS one market falls, and the price of another one changes a little: the keeper does not forget the first one until its next round", T, async () => {
+  const w = new SeatWorld(), f1 = w.pushFeed("CRASH", U), f2 = w.pushFeed("QUIET", U), k = w.launchKeeper({ told: true, env: { LEAN_RPC_PER_MIN: "60" } }), K = k as any; await w.run(k, 5_000); const l = [f1, f2].map((f) => w.launchUser(f)); await w.run(k, 40_000, () => l.every((x) => w.M(x.market).markPrice > 0n)); const [p1, p2] = l.map((x) => { w.buffer(x.market, 5_000n * U); return w.pool(x, 50_000n * U); }); sit(w, p1, 2_000n, 2_250n); sit(w, p2, 100n, 5_000n); await w.run(k, 45_000, () => k.book.rows.size >= 4);
+  for (const ms of [15_000, 10_000]) { w.pass(ms); w.post(f1, 700_000n); await k.round(); } assert.equal(K.falls, true); k.chain.bucket.take(Math.floor(k.chain.bucket.level - k.chain.bucket.size * 0.8)); w.pass(5_000); w.post(f2, 1_005_000n); let moved = 0; const move = K.move.bind(K); K.move = (...x: unknown[]) => { moved++; return move(...x); }; await k.priced(new Map([[f2.key.toBase58(), { ...w.get(f2.key)!, slot: w.slot }]])); assert.equal(moved, 1); assert.equal(K.falls, true);
+});
+test("T_ASKED a mark that could not be sent is not looked for, one that the program refused is; and of more marks than fit into a round those seen longest ago are read first", T, async () => {
+  const { w, k, p, l } = await stage(50_000n), him = sit(w, p, 1_000n, 5_000n); await w.run(k, 45_000); const W = k.winners as any, key = him.pfl.toBase58(), seat = { seat: him.seat, cfg: p.cfg.toBase58() }, item: any = { key: `ask:${key}`, group: `ask:${l.market.toBase58()}` }; W.sent([item], () => seat, w.slot); assert.equal(k.winners.marks(key), false); const no = W.o.batch.refusals.bind(W.o.batch); W.o.batch.refusals = () => 1; W.sent([item], () => seat, w.slot); W.o.batch.refusals = no; assert.equal(k.winners.marks(key), true);
+  W.marked.clear(); const some = Array.from({ length: 150 }, (_, i) => ({ i })); for (const { i } of some) W.marked.set(`m${i}`, { cfg: seat.cfg, seat: i, since: 1n, asked: 0, seen: i < 100 ? 500 : 400 }); const first = W.wants([], new Map(), new Map(), w.slot).must.slice(0, 100); assert.ok(some.slice(100).every(({ i }) => first.includes(i)));
 });
