@@ -14,7 +14,7 @@ import { errText, pfp, type Log } from "./log.ts";
 import { allowlistCheck, type LoadedPolicy } from "./policy.ts";
 import type { MarketObs, SourceRecord } from "./pusher-types.ts";
 import type { HubResult } from "./sources/index.ts";
-import { computeValue, isDue, limitMove, readFeed, SLOTS_PER_MIN, type LastPost, type Seen, type SkipReason, QUIET_ALARM_SEC, QUIET_MAX_SEC } from "./value.ts";
+import { computeValue, isDue, limitMove, readFeed, SLOTS_PER_MIN, type LastPost, type Seen, type SkipReason, QUIET_ALARM_SEC } from "./value.ts";
 
 export const LAMPORTS_PER_SOL = 1_000_000_000;
 /** balance check cadence: a Post costs 5,000 lamports, so 1.5 SOL lasts months; one getBalance per 5 min keeps the shared devnet RPC budget for Posts */
@@ -260,9 +260,9 @@ export class PushFeedPusher {
         if (this.pending.has(p.market)) { res.notDue.push(p.market); m.lastReason = "pending"; continue; }
         const v = computeValue(p, hub.obs.get(p.market) ?? [], nowSec, { confCapBps: set.params.confCapBps, maxAgeSecs: set.params.maxAgeSecs, behindSec: this.behindSec, ...(stored.has(p.market) ? { storedPubTime: stored.get(p.market)! } : {}) });
         m.sourcesTotal = p.sources.length; m.sourcesFresh = v.all.filter((x) => x.state === "fresh").length;
-        const jup = v.all.find((x) => x.kind === "jupiter-v3"), quiet = jup && jup.state !== "fresh" ? (jup.time ? nowSec - jup.time : -1) : 0; m.quietSec = quiet; // -1: it never answered, or says it has no price
-        if (quiet > QUIET_ALARM_SEC) this.logOnce(`alert:quiet:${p.market}`, pfp("ALERT", { kind: "jupiter_silent", market: p.market, minutes: Math.floor(quiet / 60), stopsAfter: `${QUIET_MAX_SEC / 60} min` }));
-        if (!v.ok && quiet === -1) { /* (after a restart, or it does not know the token: there is no last price to go on with) */ const since = this.noJup.get(p.market) ?? nowSec; this.noJup.set(p.market, since); if (nowSec - since > QUIET_ALARM_SEC) this.logOnce(`alert:quiet:${p.market}`, pfp("ALERT", { kind: "jupiter_silent", market: p.market, minutes: Math.floor((nowSec - since) / 60), stopsAfter: "nothing is published" })); } else this.noJup.delete(p.market);
+        // Jupiter says nothing about this token: a token with one pool has no price then. Without any answer (after a restart, or it does not know the token) the time runs from when we first asked
+        const jup = v.all.find((x) => x.kind === "jupiter-v3"), silent = !!jup && (jup.time === undefined || nowSec - jup.time > jup.maxAgeSec); m.quietSec = !silent ? 0 : jup.time ? nowSec - jup.time : -1;
+        if (!silent) this.noJup.delete(p.market); else { const since = this.noJup.get(p.market) ?? jup.time ?? nowSec; this.noJup.set(p.market, since); if (nowSec - since > QUIET_ALARM_SEC) this.logOnce(`alert:quiet:${p.market}`, pfp("ALERT", { kind: "jupiter_silent", market: p.market, minutes: Math.floor((nowSec - since) / 60), price: v.ok })); }
         if (!v.ok) { this.skip(p.market, v.reason, v.detail, res); continue; }
         let { price, conf } = v;
         if (p.maxMovePerMinBps !== undefined && limitedHere.has(p.market)) {
@@ -277,7 +277,7 @@ export class PushFeedPusher {
         const due = isDue(p, price, this.lastPost.get(p.market), beatSec);
         if (!due.due) { res.notDue.push(p.market); m.lastReason = "not_due"; m.consecutiveFailures = 0; continue; }
         dueInfo.set(p.market, due.why);
-        const srcRecs: SourceRecord[] = v.all.map((x) => ({ kind: x.kind, id: x.id, price: x.price ?? null, time: x.time ?? null, state: x.state, used: x.state === "fresh" || x.state === "quiet", ...(x.err ? { err: x.err.slice(0, 120) } : {}) }));
+        const srcRecs: SourceRecord[] = v.all.map((x) => ({ kind: x.kind, id: x.id, price: x.price ?? null, time: x.time ?? null, state: x.state, used: v.used.includes(x), ...(x.err ? { err: x.err.slice(0, 120) } : {}) }));
         obsByMarket.set(p.market, { market: p.market, feed: p.feed, policyHash: lp.hashHex, unitExp: p.unitExp, sources: srcRecs, value: { price: price.toString(), conf: conf.toString(), pubTime: v.pubTime.toString(), policyTag: lp.tag } });
         entries.push({ market: p.market, feed: new PublicKey(p.feed), price, conf, pubTime: v.pubTime, policyTag: lp.tag });
       }
@@ -373,7 +373,7 @@ export class PushFeedPusher {
         this.lastPost.set(market, { price: p.price, atSec: p.sentSec, slot: st.slot });
         this.logOnce(`alert:onchain:${market}`, pfp("ALERT", { kind: "entry_skipped_onchain", market, sig: p.sig.slice(0, 12), landedSlot: st.slot, storedPostSlot: mine?.postSlot }));
       } else {
-        const err = st && st !== "error" && st.err ? `failed: ${JSON.stringify(st.err)}` : st === "error" ? "status unavailable" : "not on chain (dropped or expired)";
+        const err = st && st !== "error" && st.err ? `failed: ${errText(new Error(JSON.stringify(st.err)))}` : st === "error" ? "status unavailable" : "not on chain (dropped or expired)";
         this.h.txFailed++; this.h.consecutiveTxFailures++; m.consecutiveFailures++; m.lastReason = "tx_failed"; this.h.lastError = err;
         this.o.log(pfp("FAIL", { stage: "post", consecutive: this.h.consecutiveTxFailures, markets: market, sig: p.sig.slice(0, 12), err }));
       }

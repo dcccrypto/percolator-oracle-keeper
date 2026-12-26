@@ -12,7 +12,7 @@ import type { DexName, PoolLeg } from "../policy.ts";
 import type { Fetcher, RawQuote } from "./types.ts";
 import { FREE_DEVNET_LIMITS } from "../../rpc-pacer.ts";
 import { shapeOf, sidesIn, stepsAt, type Steps } from "./depth.ts";
-import { SlotLine } from "./slot-line.ts";
+import { Chain } from "./chain.ts";
 
 export const CPMM_PROGRAM = "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C";
 export const WHIRLPOOL_PROGRAM = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
@@ -144,14 +144,9 @@ export interface PoolConn {
   getMultipleAccountsInfoAndContext?(keys: PublicKey[], commitment?: Commitment, /** the keys come in groups of these sizes, each to be answered in one go if that can be */ sizes?: number[]): Promise<{ context: { slot: number; /** of each key, when they were asked for in parts */ slots?: number[] }; value: (AccountInfo<Buffer> | null)[] }>;
   /** the same for a look between two rounds; null = no node is good for that; left out = the call above */
   look?: PoolConn["getMultipleAccountsInfoAndContext"] | null;
+  /** where the chain is, when the connection has several nodes and tells it their words (pool-nodes.ts) */
+  chain?: Chain;
 }
-/** how long a slot is taken to be when a node is some slots behind one that answered before */
-/** mainnet on 25 and 26 Dec 2026: 210 to 226 ms (it was 400 before). Only until the pace is known from what Jupiter tells (`told`) */
-export const SLOT_MS = 216;
-/** a node that is well was 0 to 3 slots behind the best one (26 Dec 2026), and Jupiter's answer is timed in whole seconds; were it more, a reading is told 1 s older than it is, no worse */
-const TOLD_SLACK_SLOTS = 5, AHEAD_SLOTS = 30;
-/** Jupiter's index is behind when it is further from the nodes' slot than this (6.5 s; it was 0 to 3 slots behind on 26 Dec 2026, and its answer is timed in whole seconds), and the nodes were heard within a minute */
-const LAG_SLOTS = 30, LAG_KNOWN_MS = 60_000;
 export const legKey = (l: PoolLeg) => `${l.dex}:${l.pool}:${l.baseMint}/${l.quoteMint}`;
 interface Sample { tMs: number; price: number }
 
@@ -173,33 +168,9 @@ export class PoolReader {
   /** longest window any leg needs (ms); samples older than this (plus the one that covers the window start) are pruned */
   constructor(private conn: PoolConn, private nowMs: () => number = Date.now, private keepMs = 60_000, /** getMultipleAccounts calls this reader may make per 10 s; unset = no limit */ private callsPer10s?: number,
     /** how long a reading may stand in for the ones after it, when the limit does not make the rounds longer; Infinity = until the next one, however long that takes */ private holdMs = Infinity) {}
-  /** the newest slot that the nodes answered at (slot-line.ts), and when we first heard of it */
-  private line = new SlotLine(() => this.slotMs, AHEAD_SLOTS);
-  private heard: { slot: number; tMs: number; runs: boolean } | null = null;
-  /**
-   * The chain was at `slot` at `tMs`, says Jupiter. The nodes alone do not show it when a slow one stands in for a good one that went silent (once it has passed the last slot of that one, its state of a minute
-   * ago would be "now"), or when one names a slot that never was (then every good reading after it would be old). An index that stands still (`runs`) says nothing.
-   */
-  told(slot: number, tMs: number): void { const h = this.heard, d = h ? tMs - h.tMs : Infinity; if (d >= 3_000) this.heard = { slot, tMs, runs: !h || (slot - h.slot) * 2 * this.slotMs >= d };
-    const f = this.pace, n = f ? slot - f.slot : 0, ms = f ? (tMs - f.tMs) / n : 0; if (f && tMs - f.tMs < 20_000) return;
-    if (n > 0 && ms >= 150 && ms <= 600) this.slotMs = ms; this.pace = { slot, tMs };
-  }
-  private pace: { slot: number; tMs: number } | null = null;
-  /** how long a slot takes now: a day of 216 ms slots read as 400 makes every trade and every reading twice as old as it is, and the other way round they look too young */
-  slotMs = SLOT_MS;
-  /**
-   * The time of what was read at `slot`. An answer is as old as its slot, not as our question: while the chain stands still, or a node hangs, every read shows the same old state, and with our own time on it
-   * a price from hours ago would look new. A node behind the others is that much older.
-   */
-  private timeOf(slot: number | undefined, now: number): number {
-    if (slot === undefined) return now;
-    const h = this.heard?.runs && !this.lagSec(this.heard.slot, this.heard.tMs) ? this.heard : null;
-    // a slot that is not believed says nothing about the age of what came with it
-    const top = this.line.hear(slot, now) ? this.line.top! : { slot, t: now }, own = top.t - (top.slot - slot) * this.slotMs;
-    return h && h.slot - slot > TOLD_SLACK_SLOTS ? Math.min(own, h.tMs - (h.slot - slot) * this.slotMs) : own;
-  }
-  /** Jupiter named `slot` as now at `tMs`: how many seconds its index is behind the chain that the nodes show. 0 = not more than usual, or the nodes do not say */
-  lagSec(slot: number, tMs: number): number { const now = this.line.at(tMs, LAG_KNOWN_MS), n = now === undefined ? 0 : now - slot; return n > LAG_SLOTS ? (n * this.slotMs) / 1000 : 0; }
+  /** The time of what was read at a slot is that of the slot, not of our question: while the chain stands still, or a node hangs, every read shows the same old state, and with our own time on it a price from hours ago
+   *  would look new. A node behind the others is that much older. */
+  get chain(): Chain { return (this.own ??= this.conn.chain ?? new Chain()); } private own?: Chain;
   /** with a call limit: how long it takes to read all legs once */ private lapMs = 0;
 
   /** the calls of the last round are not paid off yet: a new round now would queue behind them */
@@ -229,7 +200,7 @@ export class PoolReader {
     let slot: number | undefined;
     const got = await Promise.allSettled(chunks.map(async ({ keys, sizes }) => {
       const ks = keys.map((k) => new PublicKey(k)), look = extra === "look" ? this.conn.look : undefined; if (!look && !this.conn.getMultipleAccountsInfoAndContext) return this.conn.getMultipleAccountsInfo(ks, "confirmed");
-      const r = await (look ? look(ks, "confirmed", sizes) : this.conn.getMultipleAccountsInfoAndContext!(ks, "confirmed", sizes)); slot = Math.min(slot ?? Infinity, r.context.slot);
+      const r = await (look ? look(ks, "confirmed", sizes) : this.conn.getMultipleAccountsInfoAndContext!(ks, "confirmed", sizes)); if (!this.conn.chain && !this.chain.hear(r.context.slot, this.nowMs(), "node")) throw new Error("pool node: its slot is not known to be the chain's"); slot = Math.min(slot ?? Infinity, r.context.slot);
       const of = r.context.slots; if (of && apart) { let i = 0; for (const n of sizes) { if (new Set(of.slice(i, i + n)).size > 1) apart.add(keys[i]!); i += n; } } return r.value;
     }));
     got.forEach((r, n) => { if (r.status === "fulfilled") chunks[n]!.keys.forEach((k, i) => at.set(k, r.value[i] ?? null)); });
@@ -269,8 +240,7 @@ export class PoolReader {
       const more = floor.has(k) && (this.depthIn(l, at) === "more" || apart.has(l.pool)); if (more) { const s = stepsAt(l.dex, l.pool, shapeOf(l.dex, a.data)!, this.steps.get(l.pool)); if (s) this.steps.set(l.pool, s); } if (learn || more) again.push([k, l]); } catch { /* reported below */ } }
     if (again.length) try { apart.clear(); slots.push(await this.read(group(again), at, extra, apart)); } catch { /* these pools are Unread, the others of the round are not lost */ }
     const known = slots.filter((x) => x !== undefined), slot = known.length ? Math.min(...known) : undefined;
-    if (known.length > 1) this.line.hear(Math.max(...known), this.nowMs()); // (what the newer picture showed is what the older one is behind)
-    const tMs = this.timeOf(slot, this.nowMs());
+    const tMs = slot === undefined ? this.nowMs() : this.chain.timeOf(slot)!;
     const res = new Map<string, Error | null>([...every.keys()].map((k) => [k, new Unread()]));
     for (const [key, l] of uniq) {
       try {
@@ -350,8 +320,6 @@ export class PoolReader {
   /** drop the readings of legs nothing asks for any more */
   forget(keys: string[]): void { for (const k of keys) this.samples.delete(k); }
 
-  /** the newest reading of a leg, in its quote token */
-  latest(l: PoolLeg): number | undefined { return this.samples.get(legKey(l))?.at(-1)?.price; }
   /** the quote-side reserve read in the latest round (whole quote tokens), undefined when its vaults were not read */
   quoteReserve(l: PoolLeg): number | undefined { return this.quoteSide.get(legKey(l)); }
 
@@ -392,8 +360,8 @@ export const poolSource: Fetcher<"pool"> = async (reqs, ctx) => {
     if (now && !(now instanceof Unread && ctx.nowMs() / 1000 - main.timeSec <= r.spec.maxAgeSec)) { out.set(r.id, now); continue; }
     const q = r.spec.quote ? ctx.pool.twap(r.spec.quote, r.spec.twapSec) : undefined;
     if (q instanceof Error) { out.set(r.id, q); continue; }
-    const spot = ctx.pool.latest?.(r.spec), quoteUsd = q?.price ?? 1, side = r.floor ? ctx.pool.quoteReserve(r.spec) : undefined;
-    out.set(r.id, { price: main.price * quoteUsd, ...(spot !== undefined ? { spot } : {}), time: q ? Math.min(main.timeSec, q.timeSec) : main.timeSec, ...(side !== undefined ? { liquidityUsd: side * quoteUsd } : {}) });
+    const quoteUsd = q?.price ?? 1, side = r.floor ? ctx.pool.quoteReserve(r.spec) : undefined;
+    out.set(r.id, { price: main.price * quoteUsd, time: q ? Math.min(main.timeSec, q.timeSec) : main.timeSec, ...(side !== undefined ? { liquidityUsd: side * quoteUsd } : {}) });
   }
   return out;
 };

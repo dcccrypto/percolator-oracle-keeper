@@ -43,7 +43,7 @@ export class SlotLine {
   }
 }
 
-/** a node that said nothing for so long has no voice */
+/** a node that said nothing for so long has no voice (the feed hears every slot; who hears less often says how long, `voiceMs`) */
 export const VOICE_MS = 3_000;
 /** and so long nothing is known, at a start or when two contradict each other and no third one is there */
 export const DISPUTE_MS = 3_000;
@@ -59,13 +59,13 @@ const FAR = 3;
  */
 export class Agreed {
   private of = new Map<string, { line: SlotLine; t: number; first: number; /** when it began to say more than the common line allows */ off?: number }>(); private line?: At; private reach: Reach;
-  constructor(private slotMs: () => number, private near: number) { this.reach = new Reach(slotMs, near); }
+  constructor(private slotMs: () => number, private near: number, private voiceMs = VOICE_MS) { this.reach = new Reach(slotMs, near); }
   get top(): At | undefined { return this.line; }
   /** false = not believed; undefined = not settled yet: it may be right */
   hear(slot: number, t: number, who: string): boolean | undefined {
-    let me = this.of.get(who); if (!me) this.of.set(who, (me = { line: new SlotLine(this.slotMs, this.near, true), t, first: t })); else if (t - me.t > VOICE_MS) { me.first = t; me.off = undefined; }
+    let me = this.of.get(who); if (!me) this.of.set(who, (me = { line: new SlotLine(this.slotMs, this.near, true), t, first: t })); else if (t - me.t > this.voiceMs) { me.first = t; me.off = undefined; }
     me.t = t; if (!me.line.hear(slot, t)) return false;
-    const others = [...this.of].filter(([w, x]) => w !== who && t - x.t <= VOICE_MS && x.line.top).map(([, x]) => x.line), take = () => { const l = this.line, far = !!l && slot > this.reach.most(t); me!.off = undefined; if (!l || slot > l.slot) this.line = { slot, t }; this.reach.set(slot, t, far); return true; };
+    const others = [...this.of].filter(([w, x]) => w !== who && t - x.t <= this.voiceMs && x.line.top).map(([, x]) => x.line), take = () => { const l = this.line, far = !!l && slot > this.reach.most(t); me!.off = undefined; if (!l || slot > l.slot) this.line = { slot, t }; this.reach.set(slot, t, far); return true; };
     const says = (o: SlotLine) => o.top!.slot + (t - o.top!.t) / this.slotMs(), agree = others.some((o) => Math.abs(says(o) - slot) <= this.near);
     if (!this.line) return agree || (t - Math.min(...[...this.of.values()].map((x) => x.first)) >= DISPUTE_MS && me.line.sure && others.every((o) => says(o) <= slot)) ? take() : undefined;
     const on = others.filter((o) => o.top!.slot >= this.line!.slot - FAR * this.near);
@@ -76,5 +76,5 @@ export class Agreed {
     return t - me.off < DISPUTE_MS || !me.line.sure ? undefined : take();
   }
   /** somebody whose own line did not break says that the common one is behind, and it is not settled who is right */
-  disputed(t: number): boolean { return [...this.of.values()].some((x) => x.off !== undefined && t - x.t <= VOICE_MS && t - x.off <= DISPUTE_MS && x.line.turned <= x.first && x.line.top!.slot > this.reach.most(t)); }
+  disputed(t: number): boolean { return [...this.of.values()].some((x) => x.off !== undefined && t - x.t <= this.voiceMs && t - x.off <= DISPUTE_MS && x.line.turned <= x.first && x.line.top!.slot > this.reach.most(t)); }
 }

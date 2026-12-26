@@ -1,27 +1,25 @@
 /**
  * Value per market from the fresh source prices.
  *   price   = median of the fresh prices (even count: mean of the two middle values, rounded down), integer units of 10^unitExp
- *             One pool and Jupiter: the pool's average, held to within 1.5 % of Jupiter's price (HOLD_BPS). Jupiter's price is that of the last trade and flips between the buy and the sell side (1.9 % on a small pool),
- *             so the middle of the two would jump while the pool stands still; the hold limits what a push of the only pool can do. Jupiter does not answer: its last price goes on
- *             holding the pool for 5 minutes (QUIET_MAX_SEC), at the edge however far the pool is, then there is no value; the pool alone is never the price. Jupiter answers and is off by more than 1.5 %: the price stays
- *             1.5 % from Jupiter's, for as long as that lasts; by more than FAR_BPS (5 %): no value. (A rule for the value, not for the policy: the hash of that is on chain for every feed)
+ *             One pool that counts (the token has no other, or no other can be read) and Jupiter: the pool's average, and only while Jupiter's last trade was made in the last ONE_POOL_TRADE_SEC and is within HOLD_BPS of
+ *             it. Too far apart, or no young trade: no value, until they agree again. With one pool nobody can know which of the two is right, so in doubt there is no price: never the pool alone, never the trade alone
  *   conf    = half the spread (max - min) of the used prices
- *   pubTime = the OLDEST used source time (unix s), never in the future, told in the chain's time: so many seconds before its clock as the source is old
+ *   pubTime = the OLDEST used source time (with one pool: the pool's) (unix s), never in the future, told in the chain's time: so many seconds before its clock as the source is old
  * A source past its own max age is dropped (never carried). Fewer than minSources fresh, spread > maxSpreadBps, a value the program would skip
  * (conf*1e4 > confCapBps*price, or older than maxAgeSecs) -> no value this tick, with the reason.
  */
 import { aggregate, MAX_PRICE, type KeyEnt, type Params, type parseFeed } from "./client.ts";
-import { isMute, type Policy } from "./policy.ts";
+import type { Policy } from "./policy.ts";
 
 export interface Obs {
   kind: string; id: string; maxAgeSec: number;
   /** USD price as read; undefined when the fetch failed */
   price?: number; /** unix seconds of the data (see each source for what it means) */ time?: number; err?: string;
-  /** Jupiter only: `price` is the pool's own, since its trade moved nothing (sources/index.ts); the trade was at this one */ told?: number;
+  /** Jupiter only: when the trade was made that it tells (unix s); left out when nobody knows. `time` is when it answered */ made?: number;
 }
-/** quiet = Jupiter does not answer, or its last trade is no longer the price (sources/index.ts), and that price, up to QUIET_MAX_SEC old, only holds the pool's; it is never a price itself.
- *  witness = a pool that was read before our last post: its price may not be posted any more, but it says that the other pool is right */
-export type ObsState = "fresh" | "stale" | "behind" | "future" | "error" | "bad_price" | "quiet" | "apart" | "witness";
+/** old = Jupiter's last trade is older than TRADE_YOUNG_SEC: it says nothing about pools that agree. apart = left out, since most others agree without it
+ *  witness = not a price itself, but it says that the only fresh pool is right: Jupiter's young trade, or a pool that was read before our last post */
+export type ObsState = "fresh" | "stale" | "behind" | "future" | "error" | "bad_price" | "old" | "apart" | "witness";
 export interface ObsEval extends Obs { state: ObsState; units?: bigint }
 
 export type SkipReason = "min_sources" | "spread" | "conf_cap" | "too_old" | "pubtime_regress" | "allowlist" | "feed_mismatch" | "paused" | "key_inactive" | "not_due" | "no_data" | "old_read" | "no_base";
@@ -52,17 +50,17 @@ export function evalObs(policy: Pick<Policy, "unitExp">, o: Obs, nowSec: number,
   return { ...o, state: "fresh", units };
 }
 
-/** the price of a token with one pool is at most this far from Jupiter's */
+/** a token with one pool that counts has a price only while Jupiter's last trade is at most this far from the pool's average */
 export const HOLD_BPS = 150n;
-/** When Jupiter does not answer, its LAST price goes on holding the pool this long: a pool further off than HOLD_BPS gives the edge, not the pool, however far it went. So whoever pushes the pool gets HOLD_BPS at
- *  most, as while Jupiter answers; and when the token itself moves, the price stands at the edge and an opening is refused, since the servers' prices are more than 1 % from it (1050), while a close gets the
- *  worse of the two. After that, or with no last price, there is no value: the pool alone is never the price */
-export const QUIET_MAX_SEC = 300;
-/** how far Jupiter may be from pools that agree with each other, and from the only pool (then the price is held to HOLD_BPS from Jupiter's) */
+/** and only while that trade is at most this old. Measured on 25 and 26 Dec 2026 on 18 tokens with one pool (share of the day with a price): 60 s 58 %, 2 min 71 %, 5 min 84 %, 10 min 91 %. An older trade does not let
+ *  anybody push the pool further than HOLD_BPS from it */
+export const ONE_POOL_TRADE_SEC = 300;
+/** a trade counts beside several pools for this long (their price is a mean of 20 s): whoever makes one far off has to make the next one a minute later */
+export const TRADE_YOUNG_SEC = 60;
+/** how far Jupiter may be from pools that agree with each other */
 export const FAR_BPS = 500;
 /** Jupiter silent for longer than this is told (pusher.ts) */
 export const QUIET_ALARM_SEC = 60;
-const held = (pool: bigint, jup: bigint): bigint => { const lo = (jup * (10_000n - HOLD_BPS) + 9_999n) / 10_000n, hi = (jup * (10_000n + HOLD_BPS)) / 10_000n; return pool < lo ? lo : pool > hi ? hi : pool; };
 
 export function medianUnits(xs: bigint[]): bigint {
   if (!xs.length) throw new Error("median of nothing");
@@ -87,14 +85,26 @@ export function computeValue(policy: Policy, obs: Obs[], nowSec: number, o: Valu
   // chain's now as the source is old. The stored time of our last post may stand, if it is no later than the source's own: the two clocks do not run evenly, and the program takes none that goes back
   const shift = o.behindSec ?? 0, onChain = (t: number): bigint => { const real = BigInt(Math.floor(t)), said = BigInt(Math.floor(t) - shift), was = o.storedPubTime ?? 0n; return said < was && was <= real ? was : said; };
   const all = obs.map((x) => evalObs(policy, x, nowSec, cap)).map((x) => (x.state === "fresh" && o.storedPubTime !== undefined && onChain(x.time!) < o.storedPubTime ? { ...x, state: "behind" as const } : x));
-  // A token with several pools of which one can be posted now. The other was read, only a moment earlier: the two agree, or there is no price. Without it Jupiter would take its place at once and pull the price
-  // to 1.5 % from its own (2.9 % in one step, with both pools standing still)
-  const many = obs.filter((x) => x.kind === "pool" && !isMute(policy, x.id)).length > 1, first = all.filter((x) => x.state === "fresh" && x.kind === "pool"), second = first.length === 1 && obs.some((x) => x.kind === "jupiter-v3") ? all.filter((x) => x.state === "behind" && x.kind === "pool") : [];
+  const jup = all.find((x) => x.kind === "jupiter-v3"), first = all.filter((x) => x.state === "fresh" && x.kind === "pool"), age = jup?.made === undefined ? undefined : nowSec - jup.made;
+  const states = (): string => all.map((x) => `${x.kind}=${x.state}`).join(","), no = (reason: SkipReason, detail: string): ValueResult => ({ ok: false, reason, detail, all });
+  // A token with several pools of which one can be posted now. The other was read, only a moment earlier: the two agree, or there is no price
+  const second = first.length === 1 && jup ? all.filter((x) => x.state === "behind" && x.kind === "pool") : [];
   for (const x of second) x.state = "witness";
-  const alone = all.filter((x) => x.state === "fresh"), last = all.find((x) => x.kind === "jupiter-v3" && (x.state === "stale" || x.state === "behind") && x.units !== undefined && nowSec - x.time! <= QUIET_MAX_SEC);
-  if (last && !second.length && alone.length === 1 && alone[0]!.kind === "pool") last.state = "quiet";
+  // conf: half of how far the sources are apart; no wider than what the policy allows between two of them and the program takes in a post
+  const bounded = (gap: bigint, price: bigint): bigint => [gap / 2n, (price * BigInt(Math.round(policy.maxSpreadBps * 1_000))) / 20_000_000n, ...(o.confCapBps !== undefined ? [(price * o.confCapBps) / 10_000n] : [])].reduce((x, y) => (y < x ? y : x));
+  if (jup && first.length === 1 && !second.length && all.every((x) => x.state !== "fresh" || x === jup || x === first[0])) {
+    const pool = first[0]!, price = pool.units!;
+    if (jup.state !== "fresh" && jup.state !== "behind") return no("min_sources", `one pool, and Jupiter does not answer (${states()})`);
+    if (age === undefined || age > ONE_POOL_TRADE_SEC) return no("min_sources", `one pool, and no trade is known from the last ${ONE_POOL_TRADE_SEC} s (${age === undefined ? "when the last one was is not known" : `the last one was ${Math.round(age)} s ago`})`);
+    const trade = jup.units!, gap = trade > price ? trade - price : price - trade;
+    if (gap * 10_000n > HOLD_BPS * trade) return no("spread", `one pool at ${price}, and the last trade was at ${trade}: more than ${HOLD_BPS} bps apart`);
+    if (policy.minSources > 2) return no("min_sources", `one pool and Jupiter < minSources ${policy.minSources}`);
+    jup.state = "witness"; const made = Math.floor(Math.min(pool.time!, nowSec));
+    return { ok: true, price, conf: bounded(gap, price), pubTime: onChain(made), used: [pool, jup], all };
+  }
+  if (jup?.state === "fresh" && age !== undefined && age > TRADE_YOUNG_SEC) jup.state = "old";
   // Jupiter tells the last trade, a pool its mean of 20 s: when the price moves by 5 % a minute they are more than the allowed spread apart, though nothing is wrong, and the feed was silent for up to 50 s, just then (19 hours of real prices). So when enough pools agree with each other,
-  // Jupiter may be up to FAR_BPS from them and is left out; the only pool may be as far, but there the price is held to 1.5 % from Jupiter's. Further away there is no price: thin pools can be moved together, and Jupiter is what tells. And one pool of three or more that is far from Jupiter while most are near it is left out: one thin pool, cheap to move, stopped the whole market
+  // Jupiter may be up to FAR_BPS from them and is left out. Further away there is no price: thin pools can be moved together, and Jupiter is what tells. And one pool of three or more that is far from Jupiter while most are near it is left out: one thin pool, cheap to move, stopped the whole market
   // It is left out from where half the distance is more than the range that the program takes in a post (`wide`): between that and the allowed spread there was no price either (two pools 1 to 2 % from the last trade of a quiet token: for hours)
   const off = (l: readonly ObsEval[], bps: number): boolean => { const v = l.map((x) => x.units!); return (v.reduce((a, b) => (b > a ? b : a)) - v.reduce((a, b) => (b < a ? b : a))) * 10_000_000n > BigInt(Math.round(bps * 1_000)) * medianUnits(v); };
   const fresh = all.filter((x) => x.state === "fresh"), j = fresh.find((x) => x.kind === "jupiter-v3"), deep = [...fresh.filter((x) => x.kind === "pool"), ...second], most = policy.maxSpreadBps, wide = Math.min(most, o.confCapBps !== undefined ? 2 * Number(o.confCapBps) : Infinity); let apart = 0n;
@@ -103,28 +113,18 @@ export function computeValue(policy: Policy, obs: Obs[], nowSec: number, o: Valu
     if (!off(deep, most)) { if (!off([{ ...j, units: mid }, j], Math.max(most, FAR_BPS))) { j.state = "apart"; apart = j.units! > mid ? j.units! - mid : mid - j.units!; } }
     else if (deep.length >= 3 && near.length * 2 > deep.length && !off([...near, j], most)) for (const x of deep) if (!near.includes(x)) x.state = "apart";
   }
-  const used = all.filter((x) => x.state === "fresh" || x.state === "quiet");
-  const states = all.map((x) => `${x.kind}=${x.state}`).join(",");
-  if (second.length && off([...first, ...second], most)) return { ok: false, reason: "spread", detail: `the pools do not agree (${states})`, all };
-  if (used.length + second.length < policy.minSources && used.length + all.filter((x) => x.state === "behind").length >= policy.minSources) return { ok: false, reason: "pubtime_regress", detail: `only ${used.length} sources are not older than the stored ${o.storedPubTime} (${states})`, all };
-  if (used.length + second.length < policy.minSources) return { ok: false, reason: "min_sources", detail: `${used.length} fresh < minSources ${policy.minSources} (${states})`, all };
-  const prices = used.map((x) => x.units!);
-  const pools = used.filter((x) => x.kind === "pool");
-  const one = pools.length === 1 && used.every((x) => x.kind === "pool" || x.kind === "jupiter-v3"), jup = used.find((x) => x.kind === "jupiter-v3");
-  if (one && !jup && !second.length && all.some((x) => x.kind === "jupiter-v3")) return { ok: false, reason: "min_sources", detail: `one pool, and no price of Jupiter to hold it to (${states})`, all };
-  const price = one && jup ? held(pools[0]!.units!, jup.units!) : medianUnits(prices);
-  const min = prices.reduce((a, b) => (b < a ? b : a)), max = prices.reduce((a, b) => (b > a ? b : a));
-  const spread = max - min;
-  // a token of several pools with only one to speak for it: Jupiter may hold that one, but not pull it, so there is a price only while the two are within the policy's spread (0.5 % at most from the pool's)
-  if ((jup?.state !== "quiet" || many) && off(used, one && !many ? Math.max(most, FAR_BPS) : most)) return { ok: false, reason: "spread", detail: `spread ${spread} of ${price} > ${policy.maxSpreadBps} bps`, all };
-  // the edge of a quiet Jupiter can be far from the pool: no wider there than what the policy allows between two sources and the program takes in a post
-  const bound = [(price * BigInt(Math.round(policy.maxSpreadBps * 1_000))) / 20_000_000n, ...(o.confCapBps !== undefined ? [(price * o.confCapBps) / 10_000n] : [])].reduce((x, y) => (y < x ? y : x)), told = one && jup?.told !== undefined ? toUnits(jup.told, policy.unitExp) ?? price : price; if (told !== price) apart = told > price ? told - price : price - told;
-  const gap = apart > spread ? apart : spread, conf = (one || apart > 0n) && gap / 2n > bound ? bound : gap / 2n;
-  if (o.confCapBps !== undefined && conf * 10_000n > o.confCapBps * price) return { ok: false, reason: "conf_cap", detail: `conf ${conf} of ${price} > confCapBps ${o.confCapBps}`, all };
-  const oldest = used.filter((x) => x.state === "fresh").reduce((a, b) => (b.time! < a ? b.time! : a), Infinity);
+  const used = all.filter((x) => x.state === "fresh");
+  if (second.length && off([...first, ...second], most)) return no("spread", `the pools do not agree (${states()})`);
+  if (used.length + second.length < policy.minSources && used.length + all.filter((x) => x.state === "behind").length >= policy.minSources) return no("pubtime_regress", `only ${used.length} sources are not older than the stored ${o.storedPubTime} (${states()})`);
+  if (used.length + second.length < policy.minSources) return no("min_sources", `${used.length} fresh < minSources ${policy.minSources} (${states()})`);
+  const prices = used.map((x) => x.units!), price = medianUnits(prices), min = prices.reduce((a, b) => (b < a ? b : a)), max = prices.reduce((a, b) => (b > a ? b : a)), spread = max - min;
+  if (off(used, most)) return no("spread", `spread ${spread} of ${price} > ${policy.maxSpreadBps} bps`);
+  const conf = apart > 0n ? bounded(apart > spread ? apart : spread, price) : spread / 2n;
+  if (o.confCapBps !== undefined && conf * 10_000n > o.confCapBps * price) return no("conf_cap", `conf ${conf} of ${price} > confCapBps ${o.confCapBps}`);
+  const oldest = used.reduce((a, b) => (b.time! < a ? b.time! : a), Infinity);
   const made = Math.floor(Math.min(oldest, nowSec)), pubTime = onChain(made);
-  if (o.maxAgeSecs !== undefined && BigInt(Math.floor(nowSec) - made) > o.maxAgeSecs) return { ok: false, reason: "too_old", detail: `oldest used source is ${Math.floor(nowSec) - made}s old > on-chain maxAgeSecs ${o.maxAgeSecs}`, all };
-  if (o.storedPubTime !== undefined && pubTime < o.storedPubTime) return { ok: false, reason: "pubtime_regress", detail: `pubTime ${pubTime} < stored ${o.storedPubTime}`, all };
+  if (o.maxAgeSecs !== undefined && BigInt(Math.floor(nowSec) - made) > o.maxAgeSecs) return no("too_old", `oldest used source is ${Math.floor(nowSec) - made}s old > on-chain maxAgeSecs ${o.maxAgeSecs}`);
+  if (o.storedPubTime !== undefined && pubTime < o.storedPubTime) return no("pubtime_regress", `pubTime ${pubTime} < stored ${o.storedPubTime}`);
   return { ok: true, price, conf, pubTime, used, all };
 }
 
