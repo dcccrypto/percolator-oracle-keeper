@@ -13,11 +13,11 @@ def test(d,f):
     except subprocess.TimeoutExpired: return 'time'
     return None if r.returncode==0 else next((l.strip()[:60] for l in r.stdout.split('\n') if l.strip().startswith('not ok')),'failed')
 def quick(d):
-    try: r=subprocess.run(['node','--import','tsx/esm','--test','--test-reporter=tap',*[f'src/lean/saver/{f}.test.ts' for f in ('saver','nodes','e2e/work','e2e/reader')]],cwd=d,env=env,capture_output=True,text=True,timeout=120)
+    try: r=subprocess.run(['node','--import','tsx/esm','--test','--test-reporter=tap',*[f'src/lean/saver/{f}.test.ts' for f in ('saver','nodes','lanes','e2e/work','e2e/reader')]],cwd=d,env=env,capture_output=True,text=True,timeout=120)
     except subprocess.TimeoutExpired: return 'time'
     return None if r.returncode==0 else next((l.strip()[:60] for l in r.stdout.split('\n') if l.strip().startswith('not ok')),'failed')
 def seeds(d):
-    try: r=subprocess.run(['node','--import','tsx/esm','src/lean/saver/e2e/machine.ts'],cwd=d,env={**env,'SEEDS':'1-40','STEP':'4','MOST':'60'},capture_output=True,text=True,timeout=300)
+    try: r=subprocess.run(['node','--import','tsx/esm','src/lean/saver/e2e/machine.ts'],cwd=d,env={**env,'SEEDS':'1000001-1000040','STEP':'4','MOST':'60'},capture_output=True,text=True,timeout=300)
     except subprocess.TimeoutExpired: return 'time'
     return None if r.returncode==0 else 'world: '+next((l[:50] for l in r.stdout.split('\n') if 'BROKEN' in l or 'ERROR' in l),'')
 def one(m):
