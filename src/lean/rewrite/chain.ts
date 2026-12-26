@@ -120,6 +120,8 @@ export class Chain {
   async twice(keys: readonly PublicKey[]): Promise<{ slot: number; accts: Map<string, Acct | null> }> {
     return this.again(() => this.part(keys));
   }
+  /** a part that fails is asked for once more at once (another node may answer), but not a node that has too much to do */
+  async retry(keys: readonly PublicKey[]): Promise<{ slot: number; accts: Map<string, Acct | null> }> { return this.part(keys).catch((e) => { if (crowded(errText(e))) throw e; return this.part(keys); }); }
   /** a third copy goes out when the second is silent too, never to a node that refuses because it has too much to do. (Two silent ones were 8 s without anything) */
   private async again<T>(ask: () => Promise<T>): Promise<T> {
     const runs = [ask()]; let full = false; for (const ms of [AGAIN_MS, 2 * AGAIN_MS]) {

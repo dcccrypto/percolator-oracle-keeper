@@ -19,7 +19,7 @@
   "companions/orders.ts": {
    "tree": "percolator-lean rw/pool-orders",
    "path": "companions/client",
-   "commit": "e172409d83c7281365ab2050598ada768bde35cc"
+   "commit": "d7d426b79010c504af048969a354b59a678a89a5"
   }
  },
  "sha256": {

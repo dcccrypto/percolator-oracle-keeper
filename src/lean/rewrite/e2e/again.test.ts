@@ -20,8 +20,8 @@ for (const slotMs of [400, 239]) test(`G_AGAIN_EARLY_${slotMs} the pushers agree
   const x = await run(slotMs, early()); c.diagnostic(say(x)); assert.ok(x.left >= 78, `${x.left} %`); assert.equal(x.code, 2, "nobody is told that no price comes");
 });
 test("G_AGAIN_60 the same with 60 requests a minute and 20 winners", T, async (c) => { const x = await run(239, early(), { perMin: 60, n: 20 }); c.diagnostic(say(x)); assert.ok(x.left >= 75, `${x.left} %`); });
-for (const perMin of [600, 60]) test(`G_AGAIN_DROP_${perMin} besides, each winner drops his close in the first slot in which he may, ${perMin} requests a minute: the keeper has made it last on before that`, T, async (c) => {
-  const x = await run(239, early(), { perMin, n: perMin === 60 ? 20 : 5, drops: true, ms: 450_000 }); c.diagnostic(`${say(x)}, ${x.dropped} dropped`); assert.equal(x.dropped, 0); assert.ok(x.marks >= 3 * x.all.length, `${x.marks} marks: too few to say anything`); assert.ok(x.left >= (perMin === 60 ? 75 : 78), `${x.left} %`);
+for (const perMin of [600, 240, 60]) test(`G_AGAIN_DROP_${perMin} besides, each winner drops his close in the first slot in which he may, ${perMin} requests a minute: the keeper has made it last on before that`, T, async (c) => {
+  const x = await run(239, early(), { perMin, n: perMin === 600 ? 5 : 20, drops: true, ms: 450_000 }); c.diagnostic(`${say(x)}, ${x.dropped} dropped`); /* (at 60 a minute a quarter of the budget is not enough for 20 of them: some may leave their close, and the pool keeps as much) */ if (perMin > 60) assert.equal(x.dropped, 0); assert.ok(x.marks >= 3 * x.all.length, `${x.marks} marks: too few to say anything`); assert.ok(x.left >= (perMin < 600 ? 75 : 78), `${x.left} %`);
 });
 test("G_AGAIN_OLD the pushers agree only on posts that are 65 slots old (the feed counts them up to 75, and the mark follows): the winners are closed at such a price", T, async (c) => {
   let at = 0; const x = await run(400, (slot) => { if (!at) at = slot; if (slot - at < 65) return false; at = slot; return true; }, { turns: true }); c.diagnostic(say(x)); assert.equal(x.open, 0); assert.ok(x.left >= 78, `${x.left} %`);

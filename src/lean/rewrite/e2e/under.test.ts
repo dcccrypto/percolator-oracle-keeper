@@ -133,6 +133,12 @@ test("U_ALONE a seat that the program leaves alone each time is asked less and l
   fall(s, 87n); await w.run(k, 250_000); const gaps = at.slice(1).map((x, i) => x - at[i]); assert.ok(gaps.length >= 4 && gaps.length <= 14, gaps.join(" ")); assert.ok(gaps.at(-1)! >= 80, gaps.join(" ")); on = false; await w.run(k, 100_000, () => !open(w, him)); assert.ok(!open(w, him)); fine(s);
 });
 
+test("U_ALONE_MOVES the same, and then the price goes 0.6 % further against him: he is asked for again after 10 slots, not after 80", T, async () => {
+  const s = await stage(1, [1_000n]), { w, k, feeds } = s, at: number[] = [], send = w.accept.bind(w); w.accept = (raw: Buffer) => { if (!has22(raw, w)) return send(raw); at.push(w.slot); return `ok${at.length}`; };
+  w.fault = (m, a) => (m === "getSignatureStatuses" ? { context: { slot: w.slot }, value: a[0].map(() => ({ slot: w.slot, confirmations: 1, err: null, confirmationStatus: "confirmed" })) } : undefined);
+  fall(s, 87n); await w.run(k, 250_000); const n = at.length; await w.run(k, 60_000, () => at.length > n); await w.run(k, 8_000); /* (he was asked for just now: the next time would be in 80 slots) */ const m = at.length; let from = 0; for (const f of feeds) { w.post(f, (U * 865n) / 1_000n); void w.tell(f.key); } await w.run(k, 60_000, () => { if (!from && w.M(s.pools[0].l.market).markPrice <= 865_100n) from = w.slot; return at.length > m; }); assert.ok(at.length > m, "not asked for at all"); assert.ok(at[m] - (from || w.slot) <= 12, `${at[m] - from} slots after the mark`); assert.ok(at[m] - at[m - 1] < 80, `${at[m] - at[m - 1]} slots after the last time`);
+});
+
 test("U_SLOW the node takes 1.3 s for every closing: a round ends all the same, so that prices are looked at again", T, async (c) => {
   const s = await stage(1, Array(100).fill(100n), { perMin: 60 }), { w, k, all } = s; let longest = 0; const round = k.round.bind(k); k.round = async () => { const t = w.ms, x = await round(); longest = Math.max(longest, w.ms - t); return x; };
   w.fault = (m, a) => { if (m === "sendTransaction" && has22(a[0], w)) w.ms += 1_300; return undefined; }; fall(s, 70n); await w.run(k, 600_000, () => !all.some((x) => open(w, x))); c.diagnostic(`the longest round took ${longest} ms`); assert.ok(!all.some((x) => open(w, x))); assert.ok(longest <= 8_000, `${longest} ms`); assert.equal(broke(w), 0);
