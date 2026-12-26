@@ -19,6 +19,7 @@ import { isUserMarket } from "../rewrite/vendor/companions/risk.js";
 
 const P = 1_000_000n, most0 = (x: bigint): bigint => (x > 0n ? x : 0n), abs = (x: bigint): bigint => (x < 0n ? -x : x);
 /** a mark further than this from its feed is moved, bps */ export const GAP_BPS = 10n;
+/** a mark so far away is worth all that stands on its market when places are drawn, a nearer one that part of it */ const FAR_BPS = 4_000n;
 /** funding is settled at least this often while both sides hold something, slots */ export const FUND_SLOTS = 150n;
 /** what is due for so many slots is tried the other way too */ export const LATE = 20;
 /** seats in one op 22 */ export const UNDER_MOST = 7;
@@ -60,7 +61,7 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
   const total = m.oiLong > m.oiShort ? m.oiLong : m.oiShort, age = slot - m.lastOracleSlot;
   if (m.status === STATUS.ACTIVE && feed) {
     const gap = m.markPrice === 0n ? 10_000n : (abs(feed.target - m.markPrice) * 10_000n) / m.markPrice, hold = holdSlots(m.maxStaleness), most = (m.maxStaleness * 3n) / 4n;
-    if (gap >= GAP_BPS || age >= (hold < most ? hold : most) || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, total, () => [crank(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator, ...(lp ? { pool: { cfg: keys.cfg, lpPortfolio: keyOf(lp.key) } } : {}) })]);
+    if (gap >= GAP_BPS || age >= (hold < most ? hold : most) || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, gap < GAP_BPS || gap > FAR_BPS ? total : (total * gap) / FAR_BPS, () => [crank(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator, ...(lp ? { pool: { cfg: keys.cfg, lpPortfolio: keyOf(lp.key) } } : {}) })]);
   }
   const refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: [market] }), all = lp ? [...seats, { p: lp, state: 0, since: 0n }] : seats, seatOf = (s: Seat) => ({ seat: s.p.owner, portfolio: keyOf(s.p.key) }), account = { relayCfg: x.relay, source: x.source };
   const priced = !!feed && m.status === STATUS.ACTIVE && (!isUserMarket(m) || feed.age <= PUSH_LIFE), held = lp ? sizeOf(lp, m) : 0n, one = new Map([[m.key, m]]);

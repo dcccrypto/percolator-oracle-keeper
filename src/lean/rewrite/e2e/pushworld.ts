@@ -32,6 +32,8 @@ export class PushWorld extends World {
   /** (a pool for a market of a user has a spread of 1 % at least) */
   override controller(l: Launched, money: bigint, dials: Partial<RC.Dials> = {}) { return super.controller(l, money, { spreadBps: 100n, ...dials }); }
   launchUser(f: PushFeed): Launched { return this.launch(f, { terms: USER_TERMS, guardian: this.admin.publicKey, relay: { ...FR.USER_MARKET.relay, minFundDt: 25n } }); }
+  /** (closed dex) a pool of $1,000 that nobody trades with, once there is a price: the FeedRelay of c40 moves no mark of a market with positions that has none */
+  pooled(...l: Launched[]): void { for (const x of l) this.controller(x, 1_000_000_000n, { lLaunch: 200n, lev: [300n, 400n, 500n] }); }
   feedOf(f: Feed) { return PF.parseFeed(this.get(f.key)!.data); }
   /** an order against the creator's pool, as the client sends it */
   order(l: Launched, rc: { cfg: PublicKey; lp: Trader }, t: Trader, buys: boolean, qty: bigint, check = true, reduceOnly = !check) {
