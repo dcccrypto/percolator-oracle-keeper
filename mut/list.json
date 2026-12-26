@@ -2002,24 +2002,136 @@
   "file": "launch.ts",
   "old": "await this.pools(slot, read); this.own(slot);",
   "new": "await this.pools(slot, read);",
-  "cases": "own-wish:O_WISH",
+  "cases": "wish-turns:W_TOLD",
   "line": 188
  },
  {
-  "name": "A88_the_list_of_wishes_whatever_the_budget",
+  "name": "A88_a_turn_takes_as_long_as_a_wish_lives",
   "file": "wishes.ts",
-  "old": "Math.max(1_000, ((roomy ? 1 : 3) * SHARE * 60_000) / perMin)",
-  "new": "10_000",
-  "cases": "own-wish:O_BUSY",
-  "line": 26
+  "old": "TURN_MS = 16_000",
+  "new": "TURN_MS = 32_000",
+  "cases": "own-wish:O_TURNS",
+  "line": 21
  },
  {
   "name": "A90_only_the_largest_are_read",
   "file": "wishes.ts",
-  "old": ".slice(0, MOST / 2), had",
-  "new": ".slice(0, MOST), had",
+  "old": ".slice(0, places / 2)",
+  "new": ".slice(0, places)",
   "cases": "own-wish:O_TURNS",
-  "line": 34
+  "line": 38
+ },
+ {
+  "name": "A92_health_is_silent_about_seats_that_wait",
+  "file": "wishes.ts",
+  "old": "if (ms > LATE_MS)",
+  "new": "if (ms > 1e12)",
+  "cases": "own-wish:O_TURNS",
+  "line": 44
+ },
+ {
+  "name": "A93_a_deaf_websocket_is_believed",
+  "file": "wishes.ts",
+  "old": "this.hears = false; if",
+  "new": "{} if",
+  "cases": "wish-turns:W_DEAF,W_LIES",
+  "line": 52
+ },
+ {
+  "name": "A94_a_silent_websocket_is_believed",
+  "file": "watch.ts",
+  "old": "this.o.now() - Math.max(this.bornMs, this.stats.lastMs) < SILENT_MS",
+  "new": "true",
+  "cases": "wish-turns:W_DEAF",
+  "line": 26
+ },
+ {
+  "name": "A95_the_websocket_is_believed_with_any_budget",
+  "file": "wishes.ts",
+  "old": " && this.o.perMin < SMALL",
+  "new": "",
+  "cases": "own-wish:O_TURNS",
+  "line": 35
+ },
+ {
+  "name": "A96_all_are_read_though_the_websocket_tells",
+  "file": "wishes.ts",
+  "old": "told && this.hears && this.o.perMin < SMALL",
+  "new": "false",
+  "cases": "own-wish:O_TURNS",
+  "line": 35
+ },
+ {
+  "name": "A97_a_read_from_before_he_asked_counts",
+  "file": "wishes.ts",
+  "old": "if (had && BigInt(slot) < had.own) continue;",
+  "new": "",
+  "cases": "wish-turns:W_LIES",
+  "line": 52
+ },
+ {
+  "name": "A98_a_wish_from_the_future",
+  "file": "wishes.ts",
+  "old": " || s.ownSlot > BigInt(a.slot)",
+  "new": "",
+  "cases": "wish-turns:W_LIES",
+  "line": 41
+ },
+ {
+  "name": "A99_a_filled_wish_is_a_miss",
+  "file": "wishes.ts",
+  "old": "if (size > 0n && batch.ready(`wish:${k}`, slot))",
+  "new": "if (batch.ready(`wish:${k}`, slot) && size > 0n)",
+  "cases": "own-wish:O_WISH",
+  "line": 60
+ },
+ {
+  "name": "A100_told_before_the_list_is_forgotten",
+  "file": "wishes.ts",
+  "old": "!rows.has(k) && t - x.ms > 2 * LIFE_MS",
+  "new": "!rows.has(k)",
+  "cases": "wish-turns:W_LIES",
+  "line": 30
+ },
+ {
+  "name": "A101_an_old_wish_makes_the_websocket_deaf",
+  "file": "wishes.ts",
+  "old": "own.own > this.from && ",
+  "new": "",
+  "cases": "wish-turns:W_LIES",
+  "line": 52
+ },
+ {
+  "name": "A102_the_seats_are_not_watched",
+  "file": "launch.ts",
+  "old": "seats: pins.riskController, seat:",
+  "new": "seats: null, seat:",
+  "cases": "wish-turns:W_TOLD",
+  "line": 83
+ },
+ {
+  "name": "A105_whoever_was_just_seen_waits_for_the_next_round",
+  "file": "launch.ts",
+  "old": "this.own(this.chain.slot); /* (whoever",
+  "new": "/* (whoever",
+  "cases": "wish-turns:W_60 ",
+  "line": 131
+ },
+ {
+  "name": "A103_one_request_for_all_seats",
+  "file": "wishes.ts",
+  "old": "Math.min(Math.ceil(due.length / MOST),",
+  "new": "Math.min(1,",
+  "cases": "own-wish:O_TURNS",
+  "line": 37
+ },
+ {
+  "name": "A104_the_reads_have_no_limit",
+  "file": "wishes.ts",
+  "old": "this.eyes.take(parts * cost);",
+  "new": "",
+  "cases": "own-wish:O_TURNS",
+  "line": 37
  },
  {
   "name": "A91_a_node_behind_brings_a_wish_back",
@@ -2027,14 +2139,14 @@
   "old": " || slot < (this.seen.get(k)?.slot ?? 0)",
   "new": "",
   "cases": "own-wish:O_TURNS",
-  "line": 39
+  "line": 50
  },
  {
   "name": "A89_the_list_goes_on_in_a_fall",
   "file": "launch.ts",
   "old": "const free = this.chain.bucket.fill >= SPARE && !this.hot && !this.falls && !this.winners.busy;",
   "new": "const free = true;",
-  "cases": "own-wish:O_BUSY",
+  "cases": "wish-turns:W_TOLD_FALL",
   "line": 131
  },
  {
