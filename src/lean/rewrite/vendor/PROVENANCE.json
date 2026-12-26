@@ -35,10 +35,10 @@
  "sha256": {
   "companions/feedrelay.ts": "90efdf55653e71fac7f563811346f0cd856aea96c090ebc0418daa023cca7441",
   "companions/launcher.ts": "a9bf643d6ac44e3cdb8772185df615b8a27392de5f172afe1527e14d3e34456e",
-  "companions/orders.ts": "a90f5f8259fd0e9041c5cdc1da6190584dbe281afc91c11e6152514076b0ab5c",
-  "companions/pushfeed.ts": "019d890f2c639b7c96b7a104e5f9a3c56863ea6597bd18ff53c44070855b5ba7",
+  "companions/orders.ts": "dd690e108016eb8463cef1ba07347825a2090a9a45ce20ef8e79e9bc1ef24890",
+  "companions/pushfeed.ts": "a7a8949975fad6c62de9da69f1aaec699e94ceae3fbdae2c7a94e59f49e69fa6",
   "companions/risk-exit.ts": "e3078c806b24cfc1b102c21a0e42f10ead2605bcdf98288fb1da93b3b5bafbb4",
-  "companions/risk.ts": "68ef06c6bccc8431b13e67cf6dad580fce652ce966c1b40b1726f89bb147e6ac",
+  "companions/risk.ts": "d6875af24e731e6ff6f702b99d34b176c7f7a9fb1c13ef42ded0eb48edf90267",
   "core2/accounts.ts": "157d0497d70cf2d75ec86381818fef99e05baaae2f71f70bb2493470fd2ae45f",
   "core2/bytes.ts": "4b440e480e5f8460e0b70cfc1748aabc590ac917a90744e9e16f9351ba0cb503",
   "core2/constants.ts": "6f9b7d651cbcfde1c98b2bbccc2cb1104a4d408ca18159c0e24f13acdba61220",
