@@ -40,7 +40,7 @@ A pool that is past its stop for five minutes because nobody can be marked, slot
 | for 4 s, every minute, 60 requests a minute, 20 winners | 26 |
 | the nodes answer 2 requests a second, 80 seats of a stranger ask for a close again and again | 19 |
 | 1 a second, the same 80 seats | 19 |
-| one request in two seconds | 19 |
+| one request in two seconds; the same with 60 more markets | 19; 19 |
 | 60 requests a minute, 20 winners | 13 |
 | the budget is low, or overdrawn (`G_LOOKS_*`) | 13 |
 | the first of the nodes hangs (`rpc-failover-hung.test.ts`) | 13 |
