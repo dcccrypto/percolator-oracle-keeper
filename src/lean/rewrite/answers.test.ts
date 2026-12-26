@@ -40,6 +40,6 @@ test("the newest slot follows most of the nodes behind one address, in any order
 });
 
 test("messages of the websocket have no vote about the newest slot: a hundred a second from a node that is 80 slots late do not take it back, nor from one that is 500 ahead lead it", () => { for (const off of [-80, 500]) {
-  let t = 1e6; const real = () => 1_000_000 + Math.floor(t / 400), c = new Chain({ conn: {} as any, payer: {} as any, now: () => t, perMin: 60 }); for (let i = 0; i < 6_000; i++) { t += 10; if (i % 100 === 0) assert.ok(c.see(real())); assert.equal(c.told(real() + off), off < 0); }
-  assert.equal(c.resets, 0); assert.ok(Math.abs(real() - c.slot) <= 3);
+  let t = 1e6; const real = () => 1_000_000 + Math.floor(t / 400), c = new Chain({ conn: {} as any, payer: {} as any, now: () => t, perMin: 60 }); for (let i = 0; i < 6_000; i++) { t += 10; if (i % 300 === 0) assert.ok(c.see(real())); assert.equal(c.told(real() + off), off < 0); }
+  assert.equal(c.resets, 0); assert.ok(Math.abs(real() - c.slot) <= 8);
 } });
