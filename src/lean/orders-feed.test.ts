@@ -204,6 +204,22 @@ test("pools: when the first node refuses or says nothing the next one answers in
   t += 31_000; bad = ""; assert.equal(await ask(), 0); assert.deepEqual(asked, [4, 3]); assert.ok(!said.join().includes("SECRET")); assert.equal(said.length, 2, said.join());
   const both = new Nodes([0, 1], () => t, () => {}, 20); let n = 0; const all = () => both.ask(async () => { n++; throw new Error("no"); }); await assert.rejects(all()); await assert.rejects(all()); assert.equal(n, 4, "all are away: all are asked all the same");
 });
+test("a node whose answers show the same slot for a second and a half: the next one is asked in that round, and first for a while; when all show the same one none is left alone", async () => {
+  let t = 1_000; const slot = [100, 100], asked = [0, 0], ns = new Nodes([0, 1], () => t, () => {}, 20), ask = () => ns.ask(async (n) => { asked[n]!++; return n; }, (n) => slot[n]!);
+  assert.equal(await ask(), 0); t += 1_400; assert.equal(await ask(), 0, "not yet"); t += 200; slot[1] = 107; assert.equal(await ask(), 1); assert.deepEqual(asked, [3, 1]); slot[1] = 108; assert.equal(await ask(), 1); assert.deepEqual(asked, [3, 2], "left alone");
+  const both = new Nodes([0, 1], () => t, () => {}, 20), all = [0, 0]; for (let i = 0; i < 5; i++) { await both.ask(async (n) => { all[n]!++; return n; }, () => 100); t += 1_000; } assert.equal(all[0], 5);
+});
+test("the node that alone says that the chain stood still is not the one that is asked first", async () => {
+  const x = new Slots(2), at = (s: number, late: number) => 1_000_000 + s * 216 + late; for (let s = 0; s < 100; s++) x.hear(s, at(s, 30), "1 ws"); for (let s = 110; s < 140; s++) x.hear(s, at(s, 2_030), "1 ws");
+  const t = at(140, 2_030), first = (slots?: Slots) => new Nodes([1, 2], () => t, () => {}, 20, undefined, slots).ask(async (n) => n, () => 139); assert.equal(x.doubted, "1"); assert.equal(await first(x), 2); assert.equal(await first(), 1);
+});
+test("only answers, and nobody knows how late they are: one of a few can be late by more than the earliest of many", () => {
+  const x = new Slots(2), at = (s: number) => 1_000_000 + s * 216, off = (n: number) => { for (let i = 0; i < n; i++) x.hear(1_000 + i * 2, at(i * 2) + 200, "1 http"); return x.start(1_000 + (n - 1) * 2, at((n - 1) * 2) + 200)! - at((n - 1) * 2) - 200; };
+  assert.ok(Math.abs(off(4) + 1_200) < 30, `${off(4)}`); assert.ok(Math.abs(off(8) + 600) < 30, `${off(8)}`);
+});
+test("a node that hung for 2 s and goes on at the pace of the chain for two seconds before it catches up did not see the chain stand still", () => {
+  const x = new Slots(), at = (s: number) => 1_000_000 + s * 216; for (let s = 0; s < 100; s++) x.hear(s, at(s) + 50); for (let s = 100; s < 110; s++) { x.hear(s, at(s) + 2_050); const b = x.start(s, at(s) + 2_050); assert.ok(b === undefined || b <= at(s) + 60, `${s}: ${b! - at(s)}`); }
+});
 test("$20 in one price step of a pool with a full vault is no depth, and as a second listed pool 3 % away it does not take the price from somebody else's market", async () => {
   const WP = DEXES["orca-whirlpool"].program, A = Keypair.generate().publicKey.toBase58(), B = Keypair.generate().publicKey.toBase58(), at = new Map<string, { data: Buffer; owner: PublicKey }>(), steps = new Map<string, string[]>(), i128 = (d: Buffer, x: bigint, o: number) => { d.writeBigUInt64LE(x & ((1n << 64n) - 1n), o); d.writeBigInt64LE(x >> 64n, o + 8); };
   /** one position of `usd` over the steps lo to hi, of eight; its two vaults hold `vaultUsd` each */
