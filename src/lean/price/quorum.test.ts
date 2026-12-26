@@ -49,6 +49,7 @@ test("A: who says 'not for 10 seconds' is left alone for them, and an order wait
 });
 for (const slotMs of [400, 600]) test(`A: all three are 3 slots behind, as honest ones may be, and the price goes up in every slot of ${slotMs} ms: who comes gets no price from before he came`, { timeout: 60_000 }, async () => {
   const sim = await Sim.make({ markets: [two()], seed: 11, slotMs }); for (const p of sim.world.providers) p.fault = { lag: 1 }; // (and 0 to 2 of their own)
+  const w = sim.world as { fetch: typeof fetch }, real = w.fetch; w.fetch = (async (u: string, o: RequestInit) => { const r = await real(u, o), j = JSON.parse(String(o.body)) as { method: string; params?: { commitment?: string }[] }; if (j.method !== "getSlot" || j.params?.[0]?.commitment === "processed") return r; const x = await r.json() as { result: number }; return Response.json({ ...x, result: x.result - 32 }); }) as typeof fetch; // (the newest slot of all is what must be asked for: a final one is 32 old)
   try { let done = sim.slot, x = 1; sim.every(0.1, () => { while (done < sim.slot + 2) { done++; x *= 1.004; for (const p of sim.m("A").pools) p.set(done, { price: x }); } }, 0); sim.start(); sim.orders("A", 1.5, 30); await sim.run(120);
     const got = sim.orderRecs.filter((r) => r.res), bad = got.filter((r) => off(r.res!.px, sim.truth("A", r.arrSlot + 1, r.retSlot)) > 0.01); assert.ok(got.length > 40, `${got.length}`); assert.equal(bad.length, 0, `${bad.length} of ${got.length}`);
   } finally { sim.close(); }
