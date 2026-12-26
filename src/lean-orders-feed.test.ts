@@ -15,7 +15,7 @@ import { fakeProvider, pumpPools, type Provider } from "./lean/price/testkit.ts"
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms)), KEYS = ["ab12", "k9x2short", "SECRET-with.dots_and-dashes"], STACK = "st4ck-node-key", CAP = 5_000_000_000n;
 const K = () => Keypair.generate().publicKey, put = (d: Buffer, k: PublicKey, o: number) => { k.toBuffer().copy(d, o); };
 /** a stack with `n` markets, a chain that quotes its own address when it refuses, three providers */
-async function world(n: number) {
+async function world(n: number, own = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orders-feed-")), file = (f: string, v: unknown) => { const p = path.join(dir, f); fs.writeFileSync(p, typeof v === "string" ? v : JSON.stringify(v), { mode: 0o600 }); return p; };
   const rc = K(), rp = K(), mints = Array.from({ length: n }, () => K().toBase58()), pools = pumpPools(mints.map((mint, i) => ({ mint, usd: 0.05 * (i + 1) }))), cfgs: object[] = [], relays: object[] = [], feeds: object[] = [], ids: string[] = [], accounts = new Map<string, object>();
   const js = (owner: PublicKey, size: number, f: (d: Buffer) => void) => { const d = Buffer.alloc(size); f(d); return { owner: owner.toBase58(), lamports: 1, executable: false, rentEpoch: 0, data: [d.toString("base64"), "base64"] }; };
@@ -30,9 +30,9 @@ async function world(n: number) {
     const j = JSON.parse(t); r.setHeader("content-type", "application/json"); if (chain.refuses) { r.statusCode = 403; r.end(`bad key in ${q.url}`); return; }
     const result = j.method === "getGenesisHash" ? K().toBase58() : j.method === "getProgramAccounts" ? (j.params[0] === rc.toBase58() ? cfgs : relays) : { context: { slot: 1 }, value: j.params[0].map((k: string) => accounts.get(k) ?? null) }; r.end(JSON.stringify({ jsonrpc: "2.0", id: j.id, result }));
   }); }); await new Promise<void>((ok) => stack.listen(0, "127.0.0.1", ok));
-  const nodes = await Promise.all(KEYS.map((k) => fakeProvider(pools.accounts, k))) as [Provider, Provider, Provider];
+  const seen = KEYS.map(() => (own ? new Map(pools.accounts) : pools.accounts)), nodes = await Promise.all(KEYS.map((k, i) => fakeProvider(seen[i]!, k))) as [Provider, Provider, Provider];
   const env = { OF_MANIFEST: file("m.json", { programs: { risk_controller: { id: rc.toBase58() }, feed_relay: { id: rp.toBase58() } }, singletons: { relayRoot: "x", pushSet: "y" } }), OF_FEEDS: file("f.json", { feeds }), OF_MARKETS: path.join(dir, "markets.json"), OF_RPC_URL: `http://127.0.0.1:${(stack.address() as AddressInfo).port}/v2/${STACK}`, OF_PORT: `${20_000 + Math.floor(Math.random() * 40_000)}`, OF_PROVIDERS: file("p.json", nodes.map((x, i) => ({ url: x.url, header: "x-api-key", keyFile: file(`k${i}`, KEYS[i]!) }))) };
-  return { dir, ids, pools, nodes, chain, env, file, close: () => { for (const x of nodes) x.close(); stack.close(); stack.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { dir, ids, pools, seen, nodes, chain, env, file, close: () => { for (const x of nodes) x.close(); stack.close(); stack.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 type Tick = { m: string; at: number; px: string; long: string; short: string; capUsd: string; got: number };
 function run(env: Record<string, string>) {
@@ -53,6 +53,12 @@ test("orders are filled on a state from after they came, also when any one provi
     w.chain.refuses = true; w.nodes[0].mode = "refuses"; w.nodes[2].mode = "refuses"; await sleep(3_500); assert.equal((await r.order(w.ids[0]!)).wait, Infinity, "two away"); const health = await (await fetch(`http://127.0.0.1:${w.env.OF_PORT}/`)).text(); assert.equal(JSON.parse(health).nodes.length, 3);
     assert.match(r.me.out, /markets: error 403/); for (const k of [...KEYS, STACK]) assert.ok(!(r.me.out + health + fs.readdirSync(w.dir).filter((f) => f.startsWith("markets")).map((f) => fs.readFileSync(path.join(w.dir, f), "utf8")).join()).includes(k), k);
   } finally { r.me.p.kill(); await r.over; w.close(); }
+});
+test("the price rises while they are asked, and provider 2 is a moment ahead: a buyer pays the top of what both had, a seller gets the bottom", { timeout: 60_000 }, async () => {
+  const w = await world(1, true), r = run(w.env), t0 = Date.now(), at = (ms: number) => 1 + (Date.now() - t0 + ms) / 200_000, rise = setInterval(() => w.seen.forEach((on, i) => w.pools.move(0, at(i === 1 ? 1_500 : 0), on)), 20); w.nodes[2].mode = "refuses"; try {
+    await r.listen(); let apart = 0; for (let i = 0; i < 6; i++) { const from = at(0), { t } = await r.order(w.ids[0]!); assert.ok(t, "no price"); const [short, px, long] = [t.short, t.px, t.long].map(Number) as [number, number, number]; assert.ok(short <= px && px <= long, `short ${short}, price ${px}, long ${long}`); assert.ok(short >= from * 1e9 && long <= at(1_500) * 1e9, `${short} to ${long}, the pools went from ${from}`); if (short < long) apart++; }
+    assert.ok(apart > 0, "long and short were never apart: this row shows nothing");
+  } finally { clearInterval(rise); r.me.p.kill(); await r.over; w.close(); }
 });
 test("it does not start with two providers, two of one operator, a key in an address, or a chain that does not answer; and tells no key", { timeout: 60_000 }, async () => {
   const w = await world(1), at = (list: object[], n: number) => ({ ...w.env, OF_PROVIDERS: w.file(`bad${n}.json`, list) }), three = JSON.parse(fs.readFileSync(w.env.OF_PROVIDERS, "utf8")) as { url: string }[]; w.chain.refuses = true;

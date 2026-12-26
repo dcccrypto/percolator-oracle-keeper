@@ -223,7 +223,7 @@ export class PushFeedPusher {
       const due = isDue(p, price, this.lastPost.get(p.market), nowSec);
       if (!due.due) { res.notDue.push(p.market); m.lastReason = "not_due"; m.consecutiveFailures = 0; continue; }
       dueInfo.set(p.market, due.why);
-      obsByMarket.set(p.market, { market: p.market, feed: p.feed, policyHash: lp.hashHex, unitExp: p.unitExp, sources: [{ kind: "pools", id: p.market, price: x.px, time: Math.floor(x.at / 1000), slot: x.slot, state: "fresh", used: true }], value: { price: price.toString(), conf: conf.toString(), pubTime: pubTime.toString(), policyTag: lp.tag } });
+      obsByMarket.set(p.market, { market: p.market, feed: p.feed, policyHash: lp.hashHex, unitExp: p.unitExp, sources: [{ kind: "pools", id: p.market, price: x.px, time: Math.floor(x.at / 1000), state: "fresh", used: true }], value: { price: price.toString(), conf: conf.toString(), pubTime: pubTime.toString(), policyTag: lp.tag } });
       entries.push({ market: p.market, feed: new PublicKey(p.feed), price, conf, pubTime, policyTag: lp.tag });
     }
 
