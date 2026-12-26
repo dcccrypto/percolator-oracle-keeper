@@ -5,7 +5,7 @@ import { PublicKey, type Connection } from "@solana/web3.js";
 import { readMarket } from "../../rewrite/core.js";
 import { PRICE_UPDATE_V2_DISC } from "../../vendor/percolator-cli/lean/pyth.js";
 import { missingPush } from "../../rewrite/e2e/pushworld.js";
-import { test } from "../../rewrite/e2e/world.js";
+import { U, test } from "../../rewrite/e2e/world.js";
 import { Nodes, type Clock } from "../nodes.js";
 import { Reader, type Pins } from "../reader.js";
 import type { Seat } from "../work.js";
@@ -46,7 +46,7 @@ test("READ_ADDS an account that is gone while its market still counts it: the an
   hide = new Set(); assert.ok(s.w.fill(a, false, s.w.P(a).legs[0].rawBasis, true).ok); await during(s, r.see(() => 1)); assert.ok(!r.rows.get(him)?.p.legs.some((l) => l.rawBasis > 0n)); assert.equal(r.hidden(k), false); assert.ok(!lines.some((l) => /undefined|Cannot/.test(l)), lines.join("\n"));
 });
 test("READ_LIST all seats are listed again after 60 slots, and at once when something does not add up", T, async () => {
-  const s = new Sim(1), p = await s.market("T0", 50_000); s.sit(p, 1_000, true, 9_000); const { r } = reader(s), look = () => during(s, r.see(() => 1)); await look(); assert.equal(r.stats.lists, 1); await look(); assert.equal(r.stats.lists, 1); const c = s.sit(p, 1_000, true, 9_000); await look(); assert.equal(r.hidden(p.l.market.toBase58()), true, "somebody whom we do not know"); await look(); await s.run(2); assert.ok(r.rows.has(c.pfl.toBase58())); const n = r.stats.lists; await look(); assert.equal(r.hidden(p.l.market.toBase58()), false); await look(); await s.run(2); const m = r.stats.lists; assert.ok(m - n <= 1);
+  const s = new Sim(1), p = await s.market("T0", 50_000); s.sit(p, 1_000, true, 9_000); const { r } = reader(s), look = () => during(s, r.see(() => 1)); await look(); assert.equal(r.stats.lists, 1); await look(); await s.run(2); assert.equal(r.stats.lists, 2, "once more after the first look: only that one says which slot it is"); await look(); await s.run(2); assert.equal(r.stats.lists, 2); const c = s.sit(p, 1_000, true, 9_000); await look(); assert.equal(r.hidden(p.l.market.toBase58()), true, "somebody whom we do not know"); await look(); await s.run(2); assert.ok(r.rows.has(c.pfl.toBase58())); const n = r.stats.lists; await look(); assert.equal(r.hidden(p.l.market.toBase58()), false); await look(); await s.run(2); const m = r.stats.lists; assert.ok(m - n <= 1);
   await s.run(50); await look(); await look(); await s.run(3); assert.equal(r.stats.lists, m); await s.run(20); await look(); await look(); await s.run(3); assert.equal(r.stats.lists, m + 1); assert.equal(r.stats.failed, 0); const q = r as any; assert.ok(q.lookMs > 0);
 });
 
@@ -57,6 +57,14 @@ class Time implements Clock {
 }
 const key = () => PublicKey.unique(), pins: Pins = { percolator: key(), dex: key(), launcher: key(), launcherCfgs: [], feedRelay: key(), riskController: key() };
 /** nodes that only say which slot it is; null: that one fails */
+test("READ_FIRST a start while only a node answers that names a slot 200 ahead: its list does not hold back what is read after it", T, async () => {
+  const s = new Sim(1), p = await s.market("T0", 50_000), x = s.sit(p, 1_000, true, 9_000), { r } = reader(s, [{ ahead: 200 }]), look = () => during(s, r.see(() => 1)), k = x.pfl.toBase58(); await look(); await look(); assert.ok(r.rows.get(k)!.slot > 0 && r.rows.get(k)!.slot <= s.w.slot, `${r.rows.get(k)!.slot} at ${s.w.slot}`);
+  s.w.fill(x, false, 200n * U); await look(); assert.equal(r.rows.get(k)!.p.legs[0].rawBasis, s.w.P(x).legs[0].rawBasis);
+});
+test("READ_WRONG_LIST a list from a slot that can not be is not taken, the next node is asked; a look that failed asks for the slot again after 5 s; a line is said once a minute", T, async () => {
+  const s = new Sim(1), p = await s.market("T0", 50_000), x = s.sit(p, 1_000, true, 9_000), { r, z, lines } = reader(s, [{ ahead: 100_000 }, {}, {}]); await during(s, r.see(() => 1)); await during(s, r.see(() => 1)); assert.ok(r.rows.has(x.pfl.toBase58())); assert.ok(count(r, "getProgramAccounts") >= 2, `${count(r, "getProgramAccounts")}`); assert.ok(z.listed <= s.w.slot);
+  const t = z.ref.ms, far = z.ref.next; assert.ok(far > t + 5_000); z.read = async () => { throw new Error("none"); }; await during(s, r.see(() => 1)); assert.equal(z.ref.next, t + 5_000); const n = lines.length; assert.ok(lines.some((l) => /^LOOK failed: .*none/.test(l))); z.say("k", "one"); z.say("k", "one"); assert.equal(lines.length, n + 1);
+});
 const slots = (...at: (number | null)[]) => { const clock = new Time(), n = at.map(() => 0), backs: number[] = [], nodes = new Nodes(at.map((_, i) => ({ getSlot: async () => { n[i]++; if (at[i] === null) throw new Error("503"); return at[i]; } }) as unknown as Connection), clock);
   class R extends Reader { protected override back(x: number): void { backs.push(x); } } const r = new R({ nodes, pins, log: () => undefined }), z = r as any;
   const sure = async () => { let done = false; void z.sure().then(() => (done = true)); await clock.to(clock.t); return () => done; }; return { at, n, clock, r, z, sure, backs }; };
@@ -70,7 +78,7 @@ plain("SLOT_AGAIN the nodes are asked again after 10 s, then every minute; witho
   a.at[0] = 1_900; a.at[1] = a.at[2] = null; assert.equal(await calls(130_003), 4); assert.equal(a.z.ref.slot, 1_000, "one of three does not move a slot that was agreed"); assert.equal(await calls(135_003), 4); assert.equal(await calls(135_004), 5);
 });
 plain("SLOT_SPEED the time of a slot is learned only over more than 20 slots, with a tenth off and 40 slots to spare", async () => {
-  const a = slots(1_000), at = async (t: number, slot: number) => { await a.clock.to(t); a.at[0] = slot; a.z.ref && (a.z.ref.next = -1); await a.sure(); return a.z.pace; }; assert.equal(await at(0, 1_000), 180); assert.equal(await at(8_000, 1_005), 180); assert.equal(await at(16_000, 1_025), 180); assert.equal(Math.round(await at(56_000, 1_125)), 257, "40 s for 100 slots, and 40 more because the middle node may be behind now");
+  const a = slots(1_000), at = async (t: number, slot: number) => { await a.clock.to(t); a.at[0] = slot; a.z.ref && (a.z.ref.next = -1); await a.sure(); return a.z.pace; }; assert.equal(await at(0, 1_000), 180); assert.equal(await at(8_000, 1_005), 180); assert.equal(await at(16_000, 1_025), 180); assert.equal(Math.round(await at(56_000, 1_125)), 257, "40 s for 100 slots, and 40 more because the middle node may be behind now"); const c = slots(1_000); await c.sure(); await c.clock.to(20_000); c.at[0] = 1_020; c.z.ref.next = -1; await c.sure(); assert.equal(c.z.pace, 180, "20 slots are too few to learn from");
 });
 plain("SLOT_POSSIBLE an answer may be 40 slots ahead of the agreed one and one more for each slot of time since", async () => {
   const a = slots(1_000); assert.equal(a.z.possible(1), false); await a.sure(); assert.equal(a.z.possible(1_040), true); assert.equal(a.z.possible(1_041), false); await a.clock.to(1_800); assert.equal(a.z.possible(1_050), true); assert.equal(a.z.possible(1_051), false); assert.equal(a.r.hidden("a market never read"), false);

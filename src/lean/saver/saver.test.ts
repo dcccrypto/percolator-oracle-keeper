@@ -1,7 +1,7 @@
 /** saver.ts: what goes into which transaction, how often, and for what fee. The jobs are made up, the chain is not there */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Keypair, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, Transaction, TransactionInstruction } from "@solana/web3.js";
 import type { Fired } from "../rewrite/answers.js";
 import { Nodes } from "./nodes.js";
 import { Saver } from "./saver.js";
@@ -66,7 +66,7 @@ test("a look's requests and what it may send set the pause: 20 at once at 240 a 
 });
 test("a round that throws is said, and the next one comes after a second", async () => { const w = wire(), stop = new AbortController(); w.z.round = async () => { stop.abort(); throw new Error("odd"); }; w.sleeps.length = 0; await w.s.run(stop.signal); assert.deepEqual(w.sleeps, [1_000]); assert.ok(w.lines.some((l) => /ROUND failed: odd/.test(l))); });
 test("a transaction is signed and differs from the last one; when we are not live nothing goes to a node", async () => {
-  const a = wire(); assert.equal((await a.hand()).ok, true); assert.equal((await a.hand()).ok, true); assert.equal(a.raws.length, 2); assert.notDeepEqual(a.raws[0], a.raws[1]); assert.ok(a.raws.every((r) => Transaction.from(r).verifySignatures())); const b = wire({ live: false }); assert.deepEqual(await b.hand(), { ok: true, sig: "DRY" }); assert.equal(b.raws.length, 0);
+  const a = wire(); assert.equal((await a.hand()).ok, true); assert.equal((await a.hand()).ok, true); assert.equal(a.raws.length, 2); assert.notDeepEqual(a.raws[0], a.raws[1]); assert.ok(a.raws.every((r) => Transaction.from(r).verifySignatures())); const b = wire({ live: false }); assert.deepEqual(await b.hand(), { ok: true, sig: "DRY" }); assert.equal(b.raws.length, 0); for (const raw of a.raws) { const ix = Transaction.from(raw).instructions.find((i) => i.programId.equals(ComputeBudgetProgram.programId) && i.data[0] === 2)!; assert.ok(ix.data.readUInt32LE(1) <= 400_000, "never more units than were asked for"); }
 });
 test("one that has landed already counts as sent; an unknown blockhash is thrown away, and a new one is asked for", async () => {
   const a = wire({ send: async () => { throw new Error("Transaction simulation failed: This transaction has already been processed"); } }); assert.equal((await a.hand()).ok, true);
@@ -84,4 +84,8 @@ test("facts: what is due for 12 slots, with its age, and how long ago the last w
 test("what was sent twice and shows no effect is handed over twice, the same bytes; not when the program refuses it", async () => {
   const later = () => new Promise((r) => setImmediate(r)), a = wire(); await a.hand(1); await later(); assert.equal(a.raws.length, 1); await a.hand(2); await later(); assert.equal(a.raws.length, 3); assert.deepEqual(a.raws[1], a.raws[2]);
   const b = wire({ send: async () => { throw Object.assign(new Error("Transaction simulation failed: Error processing Instruction 1: custom program error: 0x412"), { logs: [] }); } }); assert.equal((await b.hand(5)).ok, false); await later(); assert.equal(b.raws.length, 1);
+});
+test("since when: the work is told for how many slots a thing has been tried, not how long it is due; every kind goes out", async () => {
+  const a = set(), x = job("ask", "a"), told: number[] = [], jobs = a.s as any; await a.look(100, [x], 0); const wants = jobs.wants; jobs.wants = (late: (id: string) => number) => { told.push(late("ask:a")); return wants(late); }; await a.look(110, [x]); await a.look(130, [x]); await a.look(140, []); await a.look(141, []); assert.deepEqual(told, [0, 20, 30, 0]);
+  const b = set(); assert.deepEqual((await b.look(100, [job("refresh", "r"), job("ask", "a"), job("mark", "m"), job("fill", "f")])).flatMap((l) => l.ids).map((i) => i.split(":")[0]).sort(), ["ask", "fill", "mark", "refresh"]);
 });

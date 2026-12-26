@@ -17,7 +17,7 @@ They share no node, no key and no memory. Give each its own `LEAN_RPC_URL`, `LEA
 4. **When there is more to do than places**, they are drawn by lot, each with the chance of the money that stands on it. So nobody can take all places, and nobody has none.
 5. **The fee goes up only for what was sent and still shows**: 4 times every 12 slots, up to `LEAN_FEE_MAX`.
 
-6. **Nothing goes out in a heap.** What is sent in one look follows the draw, the heaviest first, one after another at twice the rate the saver may ask at. A node that counts seconds refuses a heap, and the repeats would use up the room of the next look.
+6. **Nothing goes out in a heap.** What is sent in one look follows the draw, the heaviest first, one after another at twice the rate the saver may ask at. A node that counts seconds refuses a heap, and the repeats would use up the room of the next look. What was sent twice and shows no effect is given to the next node as well, the same bytes: a node that says yes and forwards nothing holds nobody up. Marks are drawn by the money behind them and by how far the mark is from the price; from 40 % on, or when it is old, all the money counts.
 
 Two savers do the same work twice; the program refuses or leaves out the second. That costs fees and nothing else.
 
@@ -46,31 +46,35 @@ One pool of $50,000 past its stop, one saver, one node that refuses everything a
 
 | requests a minute | 5 winners | 20 winners | 60 winners | 20 winners and 100 other seats |
 |---|---|---|---|---|
-| 60 | served 15, over 62 | 41, 234 | 37, more than 650 | 70, 517 |
-| 120 | 6, 19 | 6, 66 | 25, 225 | 12, 136 |
+| 60 | served 12, over 46 | 16, 165 | 25, more than 650 | 54, 472 |
+| 120 | 6, 19 | 6, 66 | 22, 217 | 10, 137 |
 | 240 | 4, 11 | 5, 30 | 6, 79 | 15, 55 |
 
-The pool kept 96.4 % or more, and 94 % with 60 winners at 60 a minute. So: 120 is the least for a saver, 240 is what it should have. A pool with more winners needs more time, not more money.
+The pool kept 97.4 % of its money in all of them, because its mark waits. So: 120 is the least for a saver, 240 is what it should have. A pool with more winners needs more time, not more money.
 
 ## Two copies
 One on the Mac and one on AWS, each with a key and nodes of its own. 30 seats get under their line one after another while the price falls by 60 % (`COPIES`). The longest time that one of them stayed under it, slots of 240 ms:
 
 | | slots |
 |---|---|
-| both well | 5 |
+| both well | 4 |
 | one hangs for good, the other is well | 5 |
-| one hangs, the other may ask 2 times a second | 8 |
+| one hangs, the other may ask 2 times a second | 5 |
 | one hangs, the other has a node 35 slots behind | 40 |
-| both have a node 35 slots behind | 40 |
-| one says a wrong slot and hides accounts, the other loses half of what it sends | 38 |
+| both have a node 35 slots behind | 38 |
+| one says a wrong slot and hides accounts, the other loses half of what it sends | 37 |
 
 All were closed, no buffer paid, and no transaction landed for nothing. A seat is broke some 190 slots after its line in a crash (c40's own measurement).
 
-## With the programs of c40
-The same code runs on c38 and on c40: each mark names the pool's accounts, which the FeedRelay of c40 asks for and that of c38 does not look at. On c40 the mark waits while a pool is past its stop, so being late costs the pool nothing (97.4 % left at every rate of the table, at 60 a minute too), and the 75 slots stop being a condition for its money. What stays is the time for seats under their line. Before c40 is deployed the relay's registrar has to name the RiskController once (`setControl`), else every mark of a market with positions is refused (984).
+## Which programs
+The tests run on the certified files of c40 (RiskController 9db90da0, FeedRelay 142a4e0b, PushFeed c4316960; percolator-lean#103). There the mark waits while a pool is past its stop, so being late costs the pool nothing, and the 75 slots are no condition for its money. What stays is the time for seats under their line.
+
+The same code ran on c38 before (every case and test, 7cc864e): each mark names the pool's accounts, which the FeedRelay of c38 does not look at. On c38 the price goes on while the pool waits; it kept 94 % or more there.
+
+The FeedRelay of c40 has to be told once which RiskController it belongs to (`setControl`, after `initRelayRoot`), else it refuses every mark of a market with positions (984). It also refuses them in a market that has positions and no pool; the closed dex of the launch has none.
 
 ## What strangers can cost us
-Small markets: with 60 markets of $5 each whose prices never rest, at 120 requests a minute, the large pool is served within 20 slots instead of 5 (`TINY`). Each market with a position takes 6 of the 100 places of a request in every look, so 150 of them already take the whole rate of 120 a minute. A limit on the number of markets at the launch keeps that away.
+Small markets: with 60 markets of $5 each whose prices never rest, at 120 requests a minute, the large pool is served within 20 slots instead of 5 (`TINY` has 40 of them). Each market with a position takes 6 of the 100 places of a request in every look, so 150 of them already take the whole rate of 120 a minute. A limit on the number of markets at the launch keeps that away.
 
 Everything the helper does is paid with 0.000005 SOL a transaction, and never more often than its rate allows. A stranger who wants to cause work pays more himself: a launch, a trade, or the fee of his own wish. A creator who closes his token account after each payout gets a new one only when $5 of fees wait.
 
