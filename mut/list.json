@@ -490,7 +490,7 @@
   "file": "winners.ts",
   "old": "on?.since != null && on.own === undefined && now <= on.since + PUSH_LIFE,",
   "new": "on?.since != null && on.own === undefined,",
-  "cases": "stops:S_SILENT",
+  "cases": "stops:S_AWAY",
   "line": 153
  },
  {
@@ -1722,7 +1722,7 @@
   "file": "prices.ts",
   "old": "(ageS > PUSH_AGE || (tip > PUSH_AGE && this.undone(s.key, slot))) && this.against(s.key, target > m.markPrice)",
   "new": "false",
-  "cases": "second-wave:G_OLD_6X_AWAY",
+  "cases": "third-wave:T_MARK_WAITS_105",
   "line": 82
  },
  {
@@ -1882,7 +1882,7 @@
   "file": "winners.ts",
   "old": "return this.waiting.has(market) || this.o.batch.old(",
   "new": "return this.o.batch.old(",
-  "cases": "third-wave:T_LATE_FEED_8",
+  "cases": "stops:S_WAITS",
   "line": 135
  },
  {
@@ -1890,7 +1890,7 @@
   "file": "winners.ts",
   "old": "return this.waiting.has(market) || this.o.batch.old(market, slot);",
   "new": "return this.waiting.has(market);",
-  "cases": "third-wave:T_LATE_FEED_35",
+  "cases": "stops:S_WAITS",
   "line": 135
  },
  {
@@ -2218,7 +2218,7 @@
   "file": "winners.ts",
   "old": "if (live && ageOf(x, now) <= FORCE_AGE)",
   "new": "if (live)",
-  "cases": "again:G_AGAIN_EARLY_400",
+  "cases": "stops:S_SILENT",
   "line": 131
  },
  {
@@ -2226,7 +2226,7 @@
   "file": "winners.ts",
   "old": "if (x?.since != null && x.own === undefined && BigInt(slot) <= x.since + PUSH_LIFE) x.asked = slot; /* (it goes on: he stays marked) */ else if (s)",
   "new": "if (s)",
-  "cases": "again:G_AGAIN_DROP_60",
+  "cases": "again:G_AGAIN_DROP_600",
   "line": 178
  },
  {
