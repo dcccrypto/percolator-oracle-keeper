@@ -134,7 +134,7 @@ Eight runs of each size and slot time (seeds 7 to 10 of both falls: other delays
 | 1 | 10, 51 s | 10, 64 s (5: one run of eight 23 s where 10 s was possible) | none tried |
 | 2 | 10, 22 s | 20, 78 s | at 240 ms 15: in one of four slow falls the traders lose $4,635 where $2,842 was possible, buffers $0; **20: the buffers pay $186 to $398 in every sudden fall** |
 | 4 | **20, 29 s** (25: 46 s; the version before, in a review with another seed: the buffers paid $74) | 20, 31 s | 30: three of four slow falls fail at 400 ms (the traders lose up to $13,681 where $7,497 was possible); at 240 ms not run on this version (the version before, in a review: the buffers paid $279 to $372) |
-| 10 | 50, 32 s | 50, 34 s | 75 at 400 ms: in one of four slow falls the traders lose $34,955 where $26,145 was possible, 63 s; buffers $0 |
+| 10 | 50, 32 s | 50, 34 s | 75 at 400 ms: in one of four slow falls the traders lose $34,955 where $26,145 was possible; longest wait of the eight 63 s; buffers $0 |
 | 25 | 100, 27 s (60, the launch: 16 s) | 100, 31 s (60: 18 s) | 150 at 400 ms: in two of four slow falls the traders lose up to $66,575 where $45,351 was possible, 56 s; buffers $0 |
 
 So on devnet: 20 full markets at 240 requests a minute, 50 at 600, 100 at 1,500. Never plan with the last column.
