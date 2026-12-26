@@ -2170,7 +2170,7 @@
   "file": "launch.ts",
   "old": "const free = this.chain.bucket.fill >= SPARE && !this.hot && !this.falls && !this.winners.busy;",
   "new": "const free = true;",
-  "cases": "wish-turns:W_TOLD_FALL",
+  "cases": "own-wish:O_BUSY",
   "line": 131
  },
  {
