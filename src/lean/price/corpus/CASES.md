@@ -2,7 +2,7 @@
 
 Rules: `price-core-1226/DESIGN.md` (26 Dec 2026). Fault budget: any one of three providers may lie, lag, hang or refuse; slots of 200 to 600 ms; restarts at any time. Outside it: no price.
 
-Run: `CORPUS=new node --import tsx/esm --test src/lean/price/corpus/*.test.ts` (virtual time). On an old head: `CORPUS=old606|old601 CORPUS_OLD_ROOT=<checkout>`. `RED.md` has the proof.
+Run: `CORPUS=new node --import tsx/esm --test src/lean/price/corpus/*.test.ts` (virtual time). On an old head: `CORPUS=old606|old601 CORPUS_OLD_ROOT=<checkout>`; add `CORPUS_NO_RISE=1` so that room cases are judged without the limit on the rise, which no old head had. `RED.md` has the proof.
 
 The builder does not change these files. A case that is wrong: a note to price-corpus.
 
@@ -109,6 +109,18 @@ The builder does not change these files. A case that is wrong: a note to price-c
 | `within the budget, seed 1-12` | random faults, one provider at a time, wandering price, changing slot length, restarts |
 | `outside the budget, seed 101-112` | two or three faults at once: none, or a price not better for the trader; right again after |
 | `all three providers hang/refuse` | none, then back |
+
+`hostile.test.ts`, what no review had tried:
+
+| Case | What it asks |
+|---|---|
+| `provider N names other vaults from the start` / `later` | a provider names vaults of its own in the pool accounts and serves them: no price of those vaults, nothing stops |
+| `provider N gives no pool from the start for 20 s` | priced from then on |
+| `provider N says from the start that the pool's fee is 100 times what it is` | the room is not made of it |
+| `provider N answers text / empty / no-context / short / null / slot-text` | nothing changes, nothing stops |
+| `provider N names a slot -300 / +300 / +5,000,000 off in getSlot only` / `in its account answers only` | nothing changes, nothing stops |
+| `provider N serves the state of 40 slots ago under a slot 100 ahead` | no old price, nothing stops |
+| `restarts every 12 s, provider N ...` | an order right after a start is filled right or not at all; 3 s later it is filled |
 
 ## Limits of this suite
 

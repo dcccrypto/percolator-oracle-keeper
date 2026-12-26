@@ -5,7 +5,7 @@ export interface Env {
   now(): number; sleep(ms: number): Promise<void>; fetch: typeof fetch; log(line: string): void;
   /** the only disk; a restart may find it empty */ store: { get(): string | undefined; set(v: string): void };
 }
-export interface ProviderCfg { url: string; headers?: Record<string, string>; /** accounts in a call; 100 when left out */ maxAccounts?: number }
+export interface ProviderCfg { url: string; headers?: Record<string, string>; /** accounts in a call; 100 when left out */ maxAccounts?: number; /** calls for accounts that the looks may make; no limit when left out. Orders do not wait for it */ callsPerSecond?: number }
 export interface Account { owner: string; data: Buffer }
 /** one answer: the slot of the state, and the accounts in it (null = not there) */
 export interface Picture { slot: number; at: Map<string, Account | null> }
@@ -22,6 +22,9 @@ export class Node {
   private restUntil = -Infinity;
   constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) {}
   get most(): number { return this.cfg.maxAccounts ?? 100; }
+  private left = 3; private filledAt = 0;
+  /** is there a call left for a look? */
+  may(): boolean { const rate = this.cfg.callsPerSecond; if (rate === undefined) return true; const t = this.env.now(); this.left = Math.min(3, this.left + (Math.max(0, t - this.filledAt) / 1_000) * rate); this.filledAt = t; return this.left >= 1; }
 
   private async call(method: string, params: unknown[]): Promise<unknown> {
     const { env, cfg } = this, stop = new AbortController(); let late = false;
@@ -47,6 +50,7 @@ export class Node {
 
   /** these accounts, all of one moment */
   async picture(keys: string[]): Promise<Picture> {
+    this.left--;
     const r = (await this.call("getMultipleAccounts", [keys, { encoding: "base64", commitment: "confirmed" }])) as { context?: { slot?: unknown }; value?: unknown } | undefined;
     const slot = r?.context?.slot, v = r?.value; if (!isSlot(slot) || !Array.isArray(v) || v.length !== keys.length) return this.bad();
     return { slot, at: new Map(keys.map((k, i) => { const a = v[i]; if (a === null) return [k, null]; if (typeof a?.owner !== "string" || typeof a?.data?.[0] !== "string") return this.bad(); return [k, { owner: a.owner, data: Buffer.from(a.data[0], "base64") }]; })) };

@@ -25,7 +25,7 @@ kase("F2-1a a small position leaves the pool once: orders are priced on, the roo
   sim.at(1, () => extra(sim, [{ lo: 0.98, hi: 1.02, depth: 3_000 }])); sim.at(200, () => extra(sim, []));
   sim.orders("A", 0.4); sim.rooms(); await sim.run(330);
   sim.checkOrders();
-  if (has("room")) assert.ok(sim.roomAt("A", 330) >= 0.9 * sim.roomAt("A", 195), `${sim.roomAt("A", 195)} to ${sim.roomAt("A", 330)}`);
+  if (has("room")) assert.ok(sim.roomAt("A", 330) >= 0.9 * sim.roomAt("A", 195) && sim.roomAt("A", 330) > 0, `${sim.roomAt("A", 195)} to ${sim.roomAt("A", 330)}`);
 });
 room("F2-1c somebody puts $32 in and takes it out again for a minute: a stranger's room stays", cl(20_000), (sim) => {
   let inside = false;
@@ -39,7 +39,7 @@ room("F1-7 forgetting (a restart with an empty disk) starts small again: no jump
 room("a restart that keeps the disk: no jump up", m(), (sim) => sim.at(600, () => sim.restart()), 900);
 room("prices-07 all providers refuse for 10 s: a read that failed cuts no room", m(), (sim) => {
   sim.at(600, () => { for (const p of sim.world.providers) p.fault.refuse = "429"; }); sim.at(610, () => { for (const p of sim.world.providers) p.fault = {}; });
-}, 800, (sim) => { sim.checkRoom(); assert.ok(sim.roomAt("A", 800) >= 0.9 * sim.roomAt("A", 595), `${sim.roomAt("A", 595)} to ${sim.roomAt("A", 800)}`); });
+}, 800, (sim) => { sim.checkRoom(); assert.ok(sim.roomAt("A", 800) >= 0.9 * sim.roomAt("A", 595) && sim.roomAt("A", 800) > 0, `${sim.roomAt("A", 595)} to ${sim.roomAt("A", 800)}`); });
 for (let i = 0; i < 3; i++) for (const [how, f] of [["1,000 times more", 1_000], ["1,000 times less", 0.001]] as const)
   room(`one liar: provider ${i + 1} says the pools hold ${how}: the room is as it was`, m(), (sim) => sim.at(100, () => { sim.world.providers[i]!.fault.lie = (s) => ({ ...s, depth: s.depth * f }); }), 700,
     (sim) => { sim.checkRoom(); assert.ok(sim.roomAt("A", 700) > 0.8 * sim.roomAt("A", 100) && sim.roomAt("A", 700) > 0, `${sim.roomAt("A", 100)} at 100 s, ${sim.roomAt("A", 700)} at 700 s`); });
