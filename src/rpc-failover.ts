@@ -183,6 +183,9 @@ export interface RpcFailoverOptions {
   /** Consecutive network errors / 5xx before an endpoint is marked down. Default 3. */
   networkErrorThreshold?: number;
   probeTimeoutMs?: number; // default 5_000
+  /** A read of accounts (getMultipleAccounts) that has no answer after so many ms goes to the next endpoint, while there is one to ask. A node that
+   *  takes requests and never answers held each of them for 30 s, and was given up after three. Default 0: no limit. */
+  accountsMs?: number;
   /** Upper bound on chain speed (slots/s) until it is measured; also caps an uncorroborated rate report. Default 5. */
   slotsPerSecond?: number;
   /** Re-measure the chain speed at the next agreement of two endpoints once the measurement is this old. Default 600_000. */
@@ -237,6 +240,8 @@ interface Endpoint {
   rawAt: number;
   refused: boolean; // wrong cluster, permanent
   consecutiveFailures: number;
+  /** When the last read of accounts began that it did not answer in `accountsMs`. */
+  hungAt: number;
   /** how often it was marked down */
   downs: number;
   /** Consecutive failed slot probes of an endpoint that passed its last vet. Cleared ONLY by a passing vet (not by calls). */
@@ -307,6 +312,7 @@ export class RpcFailover {
       | "backoffMaxMs"
       | "networkErrorThreshold"
       | "probeTimeoutMs"
+      | "accountsMs"
       | "slotsPerSecond"
       | "rateRefreshMs"
       | "pinMs"
@@ -388,6 +394,7 @@ export class RpcFailover {
       backoffMaxMs: opts.backoffMaxMs ?? 300_000,
       networkErrorThreshold: opts.networkErrorThreshold ?? 3,
       probeTimeoutMs: opts.probeTimeoutMs ?? 5_000,
+      accountsMs: opts.accountsMs ?? 0,
       slotsPerSecond: opts.slotsPerSecond ?? DEFAULT_MAX_SLOTS_PER_SECOND,
       rateRefreshMs: opts.rateRefreshMs ?? 600_000,
       pinMs: opts.pinMs ?? 60_000,
@@ -416,6 +423,7 @@ export class RpcFailover {
       rawAt: 0,
       refused: false,
       consecutiveFailures: 0,
+      hungAt: -Infinity,
       downs: 0,
       probeFailures: 0,
       backoffExp: 0,
@@ -1241,6 +1249,7 @@ export class RpcFailover {
     const isWrite = /"method"\s*:\s*"(sendTransaction|requestAirdrop)"/.test(body0);
     const isStatusPoll = /"method"\s*:\s*"(getSignatureStatuses|getSignatureStatus|getTransaction|isBlockhashValid|getBlockHeight)"/.test(body0);
     const isBlockhash = /"method"\s*:\s*"getLatestBlockhash"/.test(body0);
+    const isAccounts = /"method"\s*:\s*"getMultipleAccounts"/.test(body0);
     // D12: what #0 itself answered with a transient 429 on this request (the cooldown it was given, when it ends, its response).
     let p0Rl: { ms: number; until: number; res: Response | null } | null = null;
     for (let pass = 0; ; pass++) {
@@ -1389,6 +1398,24 @@ export class RpcFailover {
         }
         if (r === null) continue; // #0's retry moment came first: not a failure of this endpoint, no strike
         res = r;
+      } else if (isAccounts && this.cfg.accountsMs > 0 && order.slice(order.indexOf(ep) + 1).some((e) => !e.refused && this.now() >= e.downUntil)) {
+        let r: Response | null;
+        try {
+          r = await this.requestUntil(ep, init, this.now() + this.cfg.accountsMs);
+        } catch (e) {
+          failed(e);
+          continue;
+        }
+        if (r === null) {
+          requestRejected = true; // one slow answer does not move `active`
+          // Reads of the same moment are one strike: a node that pauses for a second or two stays, one that hangs is down after three.
+          if (t0 - ep.hungAt >= 1_000) {
+            ep.hungAt = t0;
+            failed(new Error(`no answer to a read of accounts within ${this.cfg.accountsMs} ms`));
+          }
+          continue;
+        }
+        res = r;
       } else {
         try {
           res = await this.base(ep.url, init);
@@ -1445,6 +1472,12 @@ export class RpcFailover {
         lastRes = lastRes ?? res;
         continue;
       }
+      // A JSON-RPC error inside a 200 is no answer to a read of accounts: whoever is due in it would stay unseen for as long as this node says so. The next one is asked; park nothing.
+      if (isAccounts && this.eps.length > 1 && (await RpcFailover.isErrorBody(res))) {
+        lastRes = res;
+        requestRejected = true;
+        continue;
+      }
       ep.consecutiveFailures = 0;
       if (isBlockhash && res.status === 200) {
         const lag = await this.blockhashLag(res, ep);
@@ -1497,6 +1530,19 @@ export class RpcFailover {
     if (p0Rl?.res && (isWrite || handBack)) return p0Rl.res; // D12: what a lone #0 returns (web3.js then applies its own 429 retry); r19: reads too
     if (lastRes) return lastRes; // let web3.js apply its own 429 retry; our cooldown makes repeats fail fast
     throw new Error(`rpc-degraded: all ${this.cluster} RPC endpoints are down${lastErr ? ` (last: ${this.scrub(lastErr instanceof Error ? lastErr.message : String(lastErr))})` : ""}`);
+    }
+  }
+
+  /** A 200 whose body is a JSON-RPC error. Such a body is short; one that says to be longer is not read here. */
+  private static async isErrorBody(res: Response): Promise<boolean> {
+    if (res.status !== 200 || Number(res.headers?.get?.("content-length") ?? 0) > 4_096) return false;
+    try {
+      const t = await res.clone().text();
+      if (t.length > 4_096 || !t.includes('"error"')) return false;
+      const j = JSON.parse(t) as { error?: unknown; result?: unknown };
+      return j?.error !== undefined && j.error !== null && j.result === undefined;
+    } catch {
+      return false;
     }
   }
 

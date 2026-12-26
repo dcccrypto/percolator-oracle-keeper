@@ -74,3 +74,28 @@ jobs:
           node --import tsx/esm --test --test-reporter=spec src/lean/rewrite/e2e/*.test.ts | tee out.txt
           if grep -E '^﹣' out.txt | grep -v 'in another shard'; then echo "a test was skipped"; exit 1; fi
           grep -qE '^✔' out.txt
+
+  # The launch keeper against crowds that all get into trouble together, compared with the best that anybody could have done (bench/README.md).
+  # FOUND_SEATS_77_AT_2RPS is a known limit: 77 seats that all top up in the moment they are closed, at 2 requests a second. The buffers pay nothing, the traders lose $616 where $192 was possible.
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 25.6.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: short run
+        run: |
+          bench/run.sh --which launch short | tee out.txt || true
+          grep -qE '^(19|20) of 20 pass' out.txt
+          if grep -E '^FAIL' out.txt | grep -vE '^FAIL FOUND_SEATS_77_AT_2RPS '; then exit 1; fi
+          if grep -E '^FAIL .*(debts of|market\(s\) ended)' out.txt; then exit 1; fi
+          awk '$2 == "FOUND_SEATS_77_AT_2RPS" { n++; sub(/[$]/, "", $4); if ($4 + 0 > 1200) bad = 1 } END { exit bad || n != 1 }' out.txt

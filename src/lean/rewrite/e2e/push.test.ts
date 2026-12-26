@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
 import * as PF from "../vendor/companions/pushfeed.js";
 import { PushWorld, missingPush, type PushFeed } from "./pushworld.js";
-import { FR, U, core, mkt, test, type Launched, type Trader } from "./world.js";
+import { FR, OLD, U, core, mkt, test, type Launched, type Trader } from "./world.js";
 
 const skip = missingPush, ops = (w: PushWorld, op: string) => w.landed.filter((x) => x.ok && x.ops.includes(op)), said = (w: PushWorld, re: RegExp) => w.lines.filter((l) => re.test(l));
 const held = (w: PushWorld, l: Launched, t: Trader[]) => t.reduce((s, x) => s + w.P(x).legs.filter((g) => mkt(g) === l.market.toBase58()).reduce((a, g) => a + (g.rawBasis * w.M(l.market).markPrice) / U, 0n), 0n);
 async function stage(o: { takers?: number; money?: bigint } = {}) {
-  const w = new PushWorld(), f = w.pushFeed("NOPYTH", U), takers = Array.from({ length: o.takers ?? 0 }, () => w.taker(100_000n * U)), k = w.keeper({ userTakers: takers.map((t) => t.pfl), env: { LEAN_USER_SHARE: "90" } }); // (as where launched markets are all there is)
+  const w = new PushWorld(OLD), f = w.pushFeed("NOPYTH", U), takers = Array.from({ length: o.takers ?? 0 }, () => w.taker(100_000n * U)), k = w.keeper({ userTakers: takers.map((t) => t.pfl), env: { LEAN_USER_SHARE: "90" } }); // (as where launched markets are all there is)
   await w.run(k, 5_000); const l = w.launchUser(f); await w.run(k, 30_000, () => w.M(l.market).markPrice > 0n); const rc = w.controller(l, o.money ?? 50_000n * U, { lLaunch: 200n, lev: [300n, 400n, 500n] }); await w.run(k, 5_000); return { w, f, l, k, rc, takers };
 }
 const mark = (w: PushWorld, l: Launched) => w.M(l.market).markPrice;
@@ -81,5 +81,5 @@ test("TOLD_LATE a feed that is made after the start is told too; a halted market
   const w = new PushWorld(), k = w.keeper({ told: true }), first = w.pushFeed("ONE", U), l = w.launchUser(first); await w.run(k, 40_000, () => w.M(l.market).markPrice > 0n); await w.run(k, 20_000); const twice = (f: PushFeed, p: bigint) => { w.post(f, p); w.pass(12_000); w.post(f, p); }, n = () => k.told, other = w.pushFeed("TWO", U); w.post(other, 2n * U); await w.tell(other.key); assert.equal(n(), 0, "no market has it");
   first.live = other.live = false; w.pass(12_000); w.post(first, U + 500n); await w.tell(first.key); assert.equal(n(), 0, "5 bps"); w.pass(12_000); twice(first, U + 9_000n); k.prices.alarms.set("another", "silent"); await w.tell(first.key); assert.equal(n(), 1); assert.equal(k.prices.alarms.get("another"), "silent", "what is known of the other markets stays"); await w.tell(first.key); assert.equal(n(), 1, "one crank on its way is enough");
   const m = w.launchUser(other); await w.run(k, 40_000, () => w.M(m.market).markPrice > 0n); w.pass(12_000); twice(other, 2n * U + 20_000n); await w.tell(other.key); assert.equal(n(), 2); await w.run(k, 20_000);
-  k.served.get(l.market.toBase58())!.halted = true; twice(first, U + 30_000n); await w.tell(first.key); assert.equal(n(), 2, "halted"); assert.equal([...w.listens.values()].filter((x) => x.program).length, 1, "one subscription for all");
+  k.served.get(l.market.toBase58())!.halted = true; twice(first, U + 30_000n); await w.tell(first.key); assert.equal(n(), 2, "halted"); assert.equal([...w.listens.values()].filter((x) => x.program && !x.byte).length, 1, "one subscription for all");
 });

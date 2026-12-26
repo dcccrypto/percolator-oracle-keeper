@@ -63,6 +63,7 @@ export async function buildLeanRpc(a: {
       ...(a.cluster === "local" ? { slotsPerSecond: 5 } : {}), log: a.log,
       ...(a.env.LEAN_RPC_BACKOFF_BASE_MS ? { backoffBaseMs: Number(a.env.LEAN_RPC_BACKOFF_BASE_MS) } : {}),
       ...(a.env.LEAN_RPC_PRIMARY_RETRY_MS ? { primaryRetryMs: Number(a.env.LEAN_RPC_PRIMARY_RETRY_MS) } : {}),
+      ...(a.env.LEAN_RPC_ACCOUNTS_MS ? { accountsMs: Number(a.env.LEAN_RPC_ACCOUNTS_MS) } : {}),
       ...(a.env.LEAN_RPC_SLOT_CHECK_MS ? { slotCheckIntervalMs: Number(a.env.LEAN_RPC_SLOT_CHECK_MS) } : {}),
     });
     registerRpcFailover(`lean-${a.cluster}`, failover);

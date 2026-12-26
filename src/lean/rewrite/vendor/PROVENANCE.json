@@ -1,22 +1,34 @@
 {
- "note": "copied, not edited; checked by src/lean/rewrite/service.test.ts. Source: percolator-sdk#959 and percolator-lean#84",
+ "note": "copied, not edited; checked by src/lean/rewrite/service.test.ts. Source: percolator-sdk#964 and percolator-lean rw/pool-orders-clients",
  "sources": {
   "core2": {
    "tree": "rwsdk",
    "path": "lean/src/core2",
-   "commit": "c9e3beb90833e2a559937a89e478d1a95f1d8498"
+   "commit": "a561e3de397eebade72f8010da7fc05b03a05a78"
   },
   "companions/*": {
    "tree": "percolator-lean rw/launch-clients",
    "path": "companions/client",
-   "commit": "2c0e127f3ad220e0141339a449e23880701ecbd5 (percolator-lean#84)"
+   "commit": "47d68c7df2ce5aa1bee4b2342c86c02baa0e7b2d (percolator-lean rw/pool-orders-clients)"
+  },
+  "companions/risk.ts": {
+   "tree": "percolator-lean rw/pool-orders",
+   "path": "companions/client",
+   "commit": "f373c4e3bc6e032ab3997cd608ff2c66e0492101"
+  },
+  "companions/orders.ts": {
+   "tree": "percolator-lean rw/pool-orders",
+   "path": "companions/client",
+   "commit": "d7d426b79010c504af048969a354b59a678a89a5"
   }
  },
  "sha256": {
   "companions/feedrelay.ts": "689dba7d9ad35904ec802e307c5cd66b2b7aaca278b381a879f59a9290ac06a4",
   "companions/launcher.ts": "504cabcd710ee030615f9a661ec36a5cf0da2eaff499e990f40b9a2390088f7f",
-  "companions/pushfeed.ts": "0e93657df06179d1bab252bf394579d3bce0dbc091f412ac235d7e94f5c8f4d9",
-  "companions/risk.ts": "0a9f3bbfb8112b1d616ab9534fd55f6768dccd3bd49650aeb5bd02eac4dd2739",
+  "companions/orders.ts": "ae52de9041a6aae41cd14d80a12aa44b0e97281660d00fee717cb299216f6e9d",
+  "companions/pushfeed.ts": "019d890f2c639b7c96b7a104e5f9a3c56863ea6597bd18ff53c44070855b5ba7",
+  "companions/risk-exit.ts": "e3078c806b24cfc1b102c21a0e42f10ead2605bcdf98288fb1da93b3b5bafbb4",
+  "companions/risk.ts": "68ef06c6bccc8431b13e67cf6dad580fce652ce966c1b40b1726f89bb147e6ac",
   "core2/accounts.ts": "157d0497d70cf2d75ec86381818fef99e05baaae2f71f70bb2493470fd2ae45f",
   "core2/bytes.ts": "4b440e480e5f8460e0b70cfc1748aabc590ac917a90744e9e16f9351ba0cb503",
   "core2/constants.ts": "6f9b7d651cbcfde1c98b2bbccc2cb1104a4d408ca18159c0e24f13acdba61220",
@@ -30,9 +42,9 @@
   "core2/oracle.ts": "019bb44cdce29e9179c4d51eecf4101a08a767b93db8a4a38c0815a5b44ddb77",
   "core2/pda.ts": "0077571dd8f78aa46701f464cdb3b17c17f3aff97dfa264e78a3468080324463",
   "core2/programs.ts": "6e7b77ca91aef0fce04eda30e04299e77aae531e6498f0734d593df72ef84434",
-  "core2/reads.ts": "72485251739b9adc6807db4116827558f204f3c7e6bc00fe3c7daa5afc952167",
-  "core2/simulate.ts": "2853e5cd7c3eb7ac90aa637f55b7eeb4fff2ab62d4ed0199815995b1abd31b31",
-  "core2/snapshot.ts": "83841e8a6327816964ac080d66151f1f22d9d06394723389adeeb9bf3b34ecbb",
+  "core2/reads.ts": "1c681362dbc41e958ed6bdca97756089c3278e2e3ac25b60845b2ea8d523400a",
+  "core2/simulate.ts": "019f8c04264e7c0500965754e8c63aad89fa59a836010e1e82daee84715dfa35",
+  "core2/snapshot.ts": "153a73c8db07dbd60ef18e5284dc5e505561cee7cf88d474f59ecf695c9bc725",
   "core2/u64.ts": "95b65fefe9c5864594cc37714bacbf7ea95d4764e27060dcfe7495b329dfbd23"
  }
 }
