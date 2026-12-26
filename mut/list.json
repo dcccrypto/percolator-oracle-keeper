@@ -2006,6 +2006,38 @@
   "line": 188
  },
  {
+  "name": "A88_the_list_of_wishes_whatever_the_budget",
+  "file": "wishes.ts",
+  "old": "Math.max(1_000, ((roomy ? 1 : 3) * SHARE * 60_000) / perMin)",
+  "new": "10_000",
+  "cases": "own-wish:O_BUSY",
+  "line": 26
+ },
+ {
+  "name": "A90_only_the_largest_are_read",
+  "file": "wishes.ts",
+  "old": ".slice(0, MOST / 2), had",
+  "new": ".slice(0, MOST), had",
+  "cases": "own-wish:O_TURNS",
+  "line": 34
+ },
+ {
+  "name": "A91_a_node_behind_brings_a_wish_back",
+  "file": "wishes.ts",
+  "old": " || slot < (this.seen.get(k)?.slot ?? 0)",
+  "new": "",
+  "cases": "own-wish:O_TURNS",
+  "line": 39
+ },
+ {
+  "name": "A89_the_list_goes_on_in_a_fall",
+  "file": "launch.ts",
+  "old": "const free = this.chain.bucket.fill >= SPARE && !this.hot && !this.falls && !this.winners.busy;",
+  "new": "const free = true;",
+  "cases": "own-wish:O_BUSY",
+  "line": 131
+ },
+ {
   "name": "P90_age_by_the_slot_of_the_price",
   "file": "prices.ts",
   "old": "x.postSlot <= f.lastAggSlot",
