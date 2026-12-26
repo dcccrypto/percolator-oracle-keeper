@@ -48,13 +48,13 @@ export function parseConfig(env: Env, argv: string[], hermesKey?: string): PfpCo
     coingecko: { url: https(env.COINGECKO_URL?.trim() || (plan === "pro" && ckey ? "https://pro-api.coingecko.com" : "https://api.coingecko.com"), "COINGECKO_URL"), plan, ...(ckey ? { key: ckey } : {}) },
   };
 }
-/** token-like parts of an RPC URL (raw and percent-decoded): user, password and query values of 4+ characters, whatever they are; host labels and path segments of 12+, or 8+ with a digit */
+/** token-like parts of an RPC URL (raw and percent-decoded): the password and query values of 4+ characters, whatever they are; the user, host labels and path segments of 12+, or 8+ with a digit */
 export function urlSecrets(u: string): string[] {
   let url: URL; try { url = new URL(u); } catch { return []; }
   const dec = (x: string) => { try { return decodeURIComponent(x); } catch { return x; } };
   const tok = (x: string) => x.length >= 12 || (x.length >= 8 && /\d/.test(x));
   const typedHost = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?([^/:?#]+)/i.exec(u)?.[1] ?? ""; // as typed: URL() lower-cases the host
-  const said = [url.username, url.password, ...url.search.slice(1).split("&").map((kv) => kv.slice(kv.indexOf("=") + 1))], raw = [...url.hostname.split("."), ...typedHost.split("."), ...url.pathname.split("/")], both = (x: string) => [x, dec(x)];
+  const said = [url.password, ...url.search.slice(1).split("&").map((kv) => kv.slice(kv.indexOf("=") + 1))], raw = [url.username, ...url.hostname.split("."), ...typedHost.split("."), ...url.pathname.split("/")], both = (x: string) => [x, dec(x)];
   return [...new Set([...said.flatMap(both).filter((x) => x.length >= 4), ...raw.flatMap(both).filter(tok)])];
 }
 export const secretsOf = (c: PfpConfig): string[] =>
