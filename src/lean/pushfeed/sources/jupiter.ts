@@ -1,10 +1,9 @@
 import { SOL_MINT } from "../user-policy.ts";
+import { SLOT_MS } from "./pool.ts";
 import { getJson, type Fetcher, type RawQuote } from "./types.ts";
 
 /** mints per call: the API takes 50, one of them is SOL */
 export const JUPITER_BATCH = 49;
-/** an estimate that is only used for a trade that was already old when this pusher first saw it */
-const SLOT_SEC = 0.4;
 /**
  * Jupiter Price API v3 (GET /price/v3?ids=mint,mint; up to 50 per call): the price of the token's last trade, however long ago that was (quiet tokens: hours), and `blockId`, the slot of that trade.
  * `time` = when the response arrived; `madeSec` = when the trade was made. SOL is asked for in every call: it trades all the time, so its slot is "now" (our own cluster's slot is no help, on devnet it is another chain),
@@ -19,7 +18,7 @@ export const jupiterV3: Fetcher<"jupiter-v3"> = async (reqs, ctx) => {
       const time = Math.floor(ctx.nowMs() / 1000), num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : undefined), sol = num(j?.[SOL_MINT]?.usdPrice), top = num(j?.[SOL_MINT]?.blockId);
       for (const r of chunk) {
         const p = Number(j?.[r.spec.mint]?.usdPrice), block = num(j?.[r.spec.mint]?.blockId); if (!(p > 0 && Number.isFinite(p))) { out.set(r.id, new Error("jupiter: no price for mint")); continue; }
-        const madeSec = time - (block !== undefined && top !== undefined && top > block ? Math.round((top - block) * SLOT_SEC) : 0);
+        const madeSec = time - (block !== undefined && top !== undefined && top > block ? Math.round(((top - block) * (ctx.pool?.slotMs ?? SLOT_MS)) / 1000) : 0);
         out.set(r.id, { price: p, time, madeSec, ...(block !== undefined ? { block } : {}), ...(top !== undefined ? { tip: top } : {}), ...(sol !== undefined ? { sol, solThen: sol } : {}) });
       }
     } catch (e) { for (const r of chunk) out.set(r.id, e as Error); }

@@ -11,7 +11,7 @@ export const NODE_REST_MS = 15_000;
 /** a node that does not answer in this time counts as failed */
 export const NODE_WAIT_MS = 2_500;
 /**
- * 6 s: with an answer this far behind the newest one seen the next node is asked. Measured on 26 Dec 2026: the free nodes were 0 to 3 slots behind the paid one.
+ * 3 s: with an answer this far behind the newest one seen the next node is asked. Measured on 26 Dec 2026: the free nodes were 0 to 3 slots behind the paid one.
  */
 export const NODE_LAG_SLOTS = 15;
 

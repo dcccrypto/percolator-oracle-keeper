@@ -1,5 +1,7 @@
 import * as fs from "node:fs";
+import { jupiterV3 } from "./sources/jupiter.ts";
 import { PoolReader } from "./sources/pool.ts";
+import type { RawQuote } from "./sources/types.ts";
 import { PublicKey } from "@solana/web3.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -61,4 +63,12 @@ test("the paid node fails for a minute: the free one, a little behind, carries t
 test("a node names once a slot that never was: the next round has a reading all the same, and the order of the nodes stays", async () => {
   const calls: string[] = []; let t = 0, a = 1_000; const c = firstOf([node("a", () => a, calls), node("b", () => 1_001, calls)], { now: () => t });
   a = 6_000; assert.equal(await read(c), "a"); a = 1_002; t += 10_000; assert.equal(await read(c), "a"); calls.length = 0; t += 10_000; assert.equal(await read(c), "a"); assert.deepEqual(calls, ["a"]);
+});
+test("how long a slot takes is learnt from Jupiter's slots: 216 ms or 400 ms, a trade of 100 s ago is one of 100 s ago; a wrong slot does not spoil it", async () => {
+  for (const ms of [216, 400]) {
+    let t = 1_800_000_000_000; const at = (x: number) => Math.floor((x - 1_790_000_000_000) / ms), mint = "m", pool = new PoolReader({} as never, () => t);
+    const ask = async () => { const q = (await jupiterV3([{ id: "x", spec: { kind: "jupiter-v3", mint, maxAgeSec: 15 } }], { fetchFn: (async () => new Response(JSON.stringify({ [mint]: { usdPrice: 1, blockId: at(t - 100_000) }, So11111111111111111111111111111111111111112: { usdPrice: 150, blockId: at(t) } }))) as typeof fetch, nowMs: () => t, timeoutMs: 1000, jupiter: { url: "http://x" }, pool } as never)).get("x") as RawQuote; pool.told(q.tip!, q.time * 1000); return q.time - q.madeSec!; };
+    for (let i = 0; i < 9; i++) { await ask(); t += 10_300; } const age = await ask(); assert.ok(Math.abs(age - 100) <= 6, `${ms} ms a slot: ${age} s`);
+    t += 21_000; pool.told(at(t) + 5_000, t); t += 21_000; pool.told(at(t), t); assert.ok(Math.abs(pool.slotMs - ms) < 25, `${pool.slotMs}`);
+  }
 });
