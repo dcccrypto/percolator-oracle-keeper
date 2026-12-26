@@ -19,7 +19,7 @@ import type { Feed, Pool, Seat } from "./work.js";
 /** all seats are listed again after this, and as soon as something does not add up */ const LIST_SLOTS = 60;
 /** an answer so many slots behind the newest one is only used when there is no other */ const BEHIND = 12;
 /** requests of one look for seats that have to be watched, in turns when they are more */ const WATCH_MOST = 4;
-const KEYS = 100, /** no cluster is faster */ FAST_MS = 180, AGREE_MS = 60_000;
+const KEYS = 100, /** no cluster is faster */ FAST_MS = 180, AGREE_MS = 60_000, /** the middle node may be so many slots behind */ AHEAD = 40;
 
 export interface Pins { percolator: PublicKey; dex: PublicKey; launcher: PublicKey; feedRelay: PublicKey; riskController: PublicKey }
 type Acct = { data: Buffer; owner: PublicKey } | null;
@@ -31,7 +31,7 @@ interface Place { market: PublicKey; relay: PublicKey; authority: PublicKey; cfg
 export class Reader {
   /** every portfolio of the dex */ readonly rows = new Map<string, Row>(); /** the seats that were read: 1 = its owner wants to close, 2 = the pool does, and since when */ readonly marks = new Map<string, { state: number; since: bigint; slot: number }>();
   readonly places = new Map<string, Place>(); readonly pools = new Map<string, { pool: Pool; slot: number }>();
-  /** newest slot of an answer */ slot = 0; private ref: { slot: number; ms: number } | null = null; private listed = -Infinity; private listing = false; /** when all of a look was answered last */ lookMs = 0;
+  /** newest slot of an answer */ slot = 0; private ref: { slot: number; ms: number; next: number } | null = null; /** no slot is shorter, in ms */ private pace = FAST_MS; private listed = -Infinity; private listing = false; /** when all of a look was answered last */ lookMs = 0;
   readonly stats = { looks: 0, failed: 0, lists: 0 }; private readonly said = new Map<string, number>();
   constructor(readonly o: { nodes: Nodes; pins: Pins; log: (l: string) => void }) {}
   protected get now(): number { return this.o.nodes.clock.now(); }
@@ -39,20 +39,23 @@ export class Reader {
 
   /** one look at everything. `near`: is this seat to be read every time? The others are read in turns, in the free places of the requests */
   async see(near: (r: Row, pool: Pool | undefined) => boolean): Promise<void> {
-    if (!this.ref || this.now - this.ref.ms > AGREE_MS) await this.agree();
+    if (!this.ref || this.now > this.ref.next) await this.agree();
     if (!this.rows.size) await this.list(); else if (this.slot - this.listed >= LIST_SLOTS || [...this.pools.keys()].some((k) => this.hidden(k))) void this.list();
-    await this.look(near);
+    await this.look(near); if ([...this.live()].some((k) => this.places.get(k)?.source === null)) await this.look(near); // (where the price and the pool are is only known after the first look at a market)
   }
 
-  /** Which slot is it? The middle one of what the nodes say, once a minute: one that is on another chain is not believed */
+  /** Which slot is it? The middle one of what the nodes say: one that is wrong is not believed. More than half of them have to answer; when that never happens, those that do. The second time gives the speed of the chain */
   private async agree(): Promise<void> {
-    const { nodes } = this.o, all = (await Promise.all(nodes.list.map((c) => Promise.race([Promise.resolve().then(() => c.getSlot("confirmed")).catch(() => null), nodes.clock.sleep(2_000).then(() => null)])))).filter((x): x is number => typeof x === "number").sort((a, b) => a - b); nodes.asked += nodes.list.length;
-    if (all.length) { this.ref = { slot: all[(all.length - 1) >> 1], ms: this.now }; if (this.slot > this.ref.slot + 60) this.forget(this.ref.slot); } else if (this.ref) this.ref.ms += 5_000;
+    const { nodes } = this.o, { clock, list } = nodes, had = this.ref; for (let i = 0; ; i++) {
+      const all = (await Promise.all(list.map((c) => Promise.race([Promise.resolve().then(() => c.getSlot("confirmed")).catch(() => null), clock.sleep(2_000).then(() => null)])))).filter((x): x is number => typeof x === "number").sort((a, b) => a - b); nodes.asked += list.length;
+      if (all.length * 2 > list.length || (all.length && i >= 5)) { const slot = all[(all.length - 1) >> 1], ms = this.now; if (had && slot > had.slot + 20) this.pace = Math.max(FAST_MS, (0.9 * (ms - had.ms)) / (slot - had.slot)); this.ref = { slot, ms, next: ms + (had ? AGREE_MS : AGREE_MS / 6) }; if (this.slot > slot + 60) this.forget(slot); return; }
+      if (had) { had.next = this.now + 5_000; return; } await clock.sleep(300);
+    }
   }
   /** the newest slot never was: what we hold is taken as from before */
   private forget(slot: number): void { this.slot = slot; this.listed = -Infinity; for (const m of [this.rows, this.marks, this.pools]) for (const x of m.values()) x.slot = 0; this.back(slot); }
   /** (for who has slots of his own) */ protected back(_slot: number): void { /* nothing here */ }
-  private possible(slot: number): boolean { return typeof slot === "number" && !!this.ref && slot <= this.ref.slot + 40 + (this.now - this.ref.ms) / FAST_MS; }
+  private possible(slot: number): boolean { return typeof slot === "number" && !!this.ref && slot <= this.ref.slot + AHEAD + (this.now - this.ref.ms) / this.pace; }
   private newest(slot: number): void { if (slot > this.slot) this.slot = slot; }
 
   /** accounts from one bank, with the time of that bank. `good`: what else has to be true of the answer; if no node gives such a one, the last is used */

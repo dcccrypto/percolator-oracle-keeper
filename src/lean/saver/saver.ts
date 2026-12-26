@@ -21,7 +21,7 @@ import { LATE, UNDER_MOST, due, pastStop, standing, type Job } from "./work.js";
 /** the time between two looks */ const LEAST_MS = 1_000, MOST_MS = 5_000; const SEND_MS = 4_000;
 /** what was sent is sent again when a look so many slots later still shows it */ const SEEN_SLOTS = 5;
 /** a blockhash serves for this long, and for OLD_MS when no new one is to be had (it lives for 150 slots, 30 s at the fastest) */ const HASH_MS = 10_000, OLD_MS = 20_000;
-/** the fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that the thing is due */ const FEE = 5_000, STEP_SLOTS = 25;
+/** the fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that the thing is due (not when it may be that the program leaves him alone: that would be paid for ever) */ const FEE = 5_000, STEP_SLOTS = 12;
 interface Due { since: number; sent: number; tries: number }
 
 export class Saver extends Reader {
@@ -57,7 +57,7 @@ export class Saver extends Reader {
   private async fire(jobs: readonly Job[]): Promise<void> {
     const at = this.slot, all = jobs.map((j) => this.due.get(j.id)!); for (const d of all) d.sent = at;
     const since = Math.min(...all.map((d) => d.since)), tries = Math.max(...all.map((d) => d.tries++)), pool = this.pools.get(jobs[0].market)!.pool, ixs = jobs[0].seat ? [closeUnder(pool.keys, { relayCfg: pool.relay, source: pool.source, seats: jobs.map((j) => j.seat!) })] : jobs.flatMap((j) => j.ixs()), text = `${jobs[0].text}${jobs.length > 1 ? ` and ${jobs.length - 1} more` : ""}`;
-    const r = await this.hand(ixs, Math.min(this.o.feeMost ?? 1_000_000, FEE * 4 ** Math.floor((at - since) / STEP_SLOTS)), jobs.length > 1 && !jobs[0].seat ? 1_400_000 : 400_000, tries); if (r.ok) { this.sends.sent++; this.o.log(`SENT ${text} | ${r.sig}`); return; }
+    const r = await this.hand(ixs, Math.min(this.o.feeMost ?? 1_000_000, jobs.some((j) => j.sure) ? FEE * 4 ** Math.floor((at - since) / STEP_SLOTS) : FEE), jobs.length > 1 && !jobs[0].seat ? 1_400_000 : 400_000, tries); if (r.ok) { this.sends.sent++; this.o.log(`SENT ${text} | ${r.sig}`); return; }
     if (!r.refused) { this.sends.lost++; for (const d of all) d.sent = -Infinity; this.say("send", `NOT SENT ${text}: ${r.why}`); return; }
     this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); const bad = jobs.length > 1 && !jobs[0].seat && r.index >= 0 && r.index < jobs.length ? r.index : null; if (bad !== null) await this.fire(jobs.filter((_, i) => i !== bad));
   }
