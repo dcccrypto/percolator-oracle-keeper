@@ -51,7 +51,8 @@ export class Reader {
   private async agree(): Promise<void> {
     const { nodes } = this.o, { clock, list } = nodes, had = this.ref; for (let i = 0; ; i++) {
       const all = (await Promise.all(list.map((c) => Promise.race([Promise.resolve().then(() => c.getSlot("confirmed")).catch(() => null), clock.sleep(2_000).then(() => null)])))).filter((x): x is number => typeof x === "number").sort((a, b) => a - b); nodes.asked += list.length;
-      if (all.length * 2 > list.length || (all.length && i >= 5)) { const slot = all[(all.length - 1) >> 1], ms = this.now; if (had && slot > had.slot + 20) this.pace = Math.max(FAST_MS, (0.9 * (ms - had.ms)) / (slot - had.slot)); this.ref = { slot, ms, next: ms + (had ? AGREE_MS : AGREE_MS / 6) }; if (this.slot > slot + 60) this.forget(slot); return; }
+      if (all.length * 2 > list.length || (all.length && i >= 5)) { const slot = all[(all.length - 1) >> 1], ms = this.now; if (had && slot > had.slot + 20) this.pace = Math.max(FAST_MS, (0.9 * (ms - had.ms)) / (slot + AHEAD - had.slot)); // (this time the middle one may be behind, and was not before)
+         this.ref = { slot, ms, next: ms + (had ? AGREE_MS : AGREE_MS / 6) }; if (this.slot > slot + 60) this.forget(slot); return; }
       if (had) { had.next = this.now + 5_000; return; } await clock.sleep(300);
     }
   }
@@ -64,8 +65,8 @@ export class Reader {
   /** accounts from one bank, with the time of that bank. `good`: what else has to be true of the answer; if no node gives such a one, the last is used */
   protected async read(keys: readonly PublicKey[], good: (a: Answer) => boolean = () => true): Promise<Answer> {
     const parse = (r: { context: { slot: number }; value: any[] }): Answer => {
-      if (!Array.isArray(r?.value) || r.value.length !== keys.length + 1) throw new Error(`an answer about ${r?.value?.length ?? 0} of ${keys.length + 1} accounts`); const slot = r.context.slot; if (!this.possible(slot)) throw new Error(`an answer for slot ${slot}, it is about ${this.slot}`);
-      const clock = r.value[0]; if (!clock || clock.data.length < 40) throw new Error("an answer without the clock"); return { slot, unix: Buffer.from(clock.data).readBigInt64LE(32), of: new Map(keys.map((k, i) => [k.toBase58(), r.value[i + 1] ? { data: Buffer.from(r.value[i + 1].data), owner: r.value[i + 1].owner } : null])) };
+      if (!Array.isArray(r?.value) || r.value.length !== keys.length + 1) throw new Error(`an answer about ${r?.value?.length ?? 0} of ${keys.length + 1} accounts`); const clock = r.value[0]; if (!clock || clock.data.length < 40) throw new Error("an answer without the clock");
+      const slot = Math.min(r.context.slot, Number(Buffer.from(clock.data).readBigUInt64LE(0))); if (!this.possible(slot)) throw new Error(`an answer for slot ${slot}, it is about ${this.slot}`); return { slot, unix: Buffer.from(clock.data).readBigInt64LE(32), of: new Map(keys.map((k, i) => [k.toBase58(), r.value[i + 1] ? { data: Buffer.from(r.value[i + 1].data), owner: r.value[i + 1].owner } : null])) };
     };
     const a = await this.o.nodes.ask("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([CLOCK, ...keys], { commitment: "confirmed", dataSlice: { offset: 0, length: 1_024 } }).then(parse), { ms: LOOK_MS, good: (x) => x.slot >= this.slot - BEHIND && good(x) }); this.newest(a.slot); return a;
   }
@@ -84,7 +85,7 @@ export class Reader {
     const most = this.most * (KEYS - 8), many = Math.floor(most / Math.max(1, watch.filter(([, l]) => l.length).length)), room = watch.reduce((n, [, l, w]) => n + w * l.length, 0) <= most ? Infinity : many;
     for (const [x, l, w] of watch) { l.sort((a, b) => a.slot - b.slot); const mine = l.slice(0, Math.max(1, Math.floor(room / w))), size = Math.floor((KEYS - 8) / w); for (let i = 0; i === 0 || i < mine.length; i += size) put([...head(x), ...mine.slice(i, i + size).flatMap((r) => (w === 2 ? pair(r) : [keyOf(r.p.key)]))], x.market.toBase58()); }
     for (const r of rest.sort((a, b) => a.slot - b.slot)) if (!put(pair(r), "", true)) break;
-    const got = await Promise.all(parts.map((x) => this.read(x.keys, (a) => x.markets.every((k) => a.of.get(k) && this.adds(k, a))).then((a) => { this.use(a, x.markets); return true; }, (e) => { this.say("look", `LOOK failed: ${errText(e).slice(0, 160)}`); return false; })));
+    const got = await Promise.all(parts.map((x) => this.read(x.keys, (a) => x.markets.every((k) => a.of.get(k) && this.adds(k, a))).then((a) => { this.use(a, x.markets); return true; }, (e) => { this.say("look", `LOOK failed: ${errText(e).slice(0, 160)}`); this.ref!.next = Math.min(this.ref!.next, this.ref!.ms + 5_000); return false; })));
     this.stats.looks++; if (got.every(Boolean)) this.lookMs = this.now; else this.stats.failed++;
   }
   /** An answer that shows no account where the market still counts its position is wrong */
@@ -119,7 +120,8 @@ export class Reader {
   /** All portfolios of the dex, only as far as their first place (a seat has no other). Whoever has a position and is not in the list stays until his own account says that he is gone */
   private async list(): Promise<void> {
     if (this.listing) return; this.listing = true; const { pins } = this.o; try {
-      const { slot, rows } = await this.many(pins.percolator, portfolioDexFilters(pins.dex), { offset: 0, length: PORTFOLIO_HEADER_SIZE + LEG_SIZE }), found = new Set<string>(); this.newest(slot); this.listed = slot; this.stats.lists++;
+      const { slot: said, rows } = await this.many(pins.percolator, portfolioDexFilters(pins.dex), { offset: 0, length: PORTFOLIO_HEADER_SIZE + LEG_SIZE }), found = new Set<string>(), slot = Math.min(said, this.slot || this.ref!.slot); this.listed = slot; // (a list has no clock: it counts as no newer than the newest look)
+      this.stats.lists++;
       for (const r of rows) { found.add(r.key); const had = this.rows.get(r.key); if (!had || had.slot <= slot) this.row(r.key, { owner: r.owner, data: Buffer.concat([r.data.subarray(0, PORTFOLIO_HEADER_SIZE + LEG_SIZE), Buffer.alloc(PORTFOLIO_SIZE)], PORTFOLIO_SIZE) }, slot); }
       for (const [k, r] of this.rows) if (!found.has(k) && r.slot < slot && !r.p.legs.some(isOpen)) { this.rows.delete(k); this.marks.delete(k); }
     } catch (e) { this.say("list", `LIST failed: ${errText(e).slice(0, 160)}`); } finally { this.listing = false; }

@@ -10,7 +10,7 @@ import { RC, U, test } from "../../rewrite/e2e/world.js";
 import * as ord from "../../rewrite/vendor/companions/orders.js";
 import { Nodes } from "../nodes.js";
 import { Outsider } from "../outsider.js";
-import { prime } from "./machine.js";
+import { prime, world } from "./machine.js";
 import { Sim, Watch, crankOf, type Habit } from "./sim.js";
 
 const N = 50, T = { skip: missingPush, timeout: 300_000 };
@@ -48,6 +48,9 @@ test("ENEMY_07 60 broke seats on a market whose relay is halted: nobody can clos
 test("ENEMY_01 LAUNCH_R1_1 150 markets that strangers launched, with no position in them: not one request goes to them", T, async (c) => { const x = await stage(); for (let i = 0; i < 150; i++) x.s.w.launchUser(x.p.l.feed as PushFeed); const k = x.s.saver([x.s.node({ perSec: 2 })]); await x.s.run(60); await x.go(); well(x, c); assert.equal(k.places.size, 1); });
 test("AW4_WISH_01 60 seats of a stranger open and close all the time, on the pool that gets to its stop", T, async (c) => { const x = await stage(), all = Array.from({ length: 60 }, () => x.s.sit(x.p, 10, true, 9_000)); x.s.saver([x.s.node({ perSec: 3 })]); x.s.each.push((slot) => { const y = all[slot % 60]; x.s.w.fill(y, slot % 120 < 60, U); }); await x.s.run(60); await x.go(); well(x, c); });
 
+// ---- worlds of the machine that once broke the sentence. 187: a refusal about something that was done by then. 405324: a node that says a slot 30 ahead made all others look late. 408528: the speed of the chain, measured with a node that is behind
+for (const n of [187, 405_324, 408_528]) test(`WORLD ${n}`, T, async (c) => { const r = await world(n); c.diagnostic(JSON.stringify(r)); assert.ok(r.served <= 75, `${r.served} slots`); assert.equal(r.slip, undefined); assert.equal(r.broke, 0); assert.ok(r.paid <= 0.01 && r.conserved); });
+
 // ---- the work itself
 test("AW2_WORLD_07 the market can not pay the winners before the losers are settled (108): they are settled first", T, async (c) => { const x = await stage({ wins: 3, others: 12, margin: 60_000 }); x.s.saver([x.s.node()]); await x.s.run(60); await x.go(6); well(x, c); });
 test("AW3_WORLD_05 a restart in a rally, with a side worth more than half of the pool: op 23 goes before op 22", T, async (c) => {
@@ -61,6 +64,14 @@ for (const [n, perSec, name] of [[60, 4, "BLIND_K_07 60 seats of three sizes"], 
   c.diagnostic(`${all.filter((y) => s.open(y)).length} still open, paid $${see.map((x) => x.paid.toFixed(2)).join("/")}, longest under the line ${Math.max(...see.map((x) => x.under))} slots, ${JSON.stringify(k.sends)} ${JSON.stringify(k.o.nodes.calls)}`); assert.ok(see.every((x) => x.paid <= 0.01)); assert.ok(!all.some((y) => s.open(y))); assert.equal(s.w.conserved(), 0n);
 });
 test("TWO two savers at once: the same work, no harm", T, async (c) => { const x = await stage({ wins: 10, others: 8 }); x.s.saver([x.s.node()]); x.s.saver([x.s.node({ lag: 3 })]); await x.s.run(60); await x.go(); well(x, c); assert.equal(ran(x.s, 16), 10); const failed = x.s.w.landed.filter((y) => !y.ok).length; c.diagnostic(`${failed} transactions landed for nothing`); assert.ok(failed <= 40, `${failed}`); });
+// two copies on two machines, each with a key and nodes of its own; seats get under their line one after another for 1,500 slots. What counts: the longest time that one of them stays there until op 22 closed him
+for (const [name, first, second, perMin, most] of [["both well", {}, {}, 240, 12], ["one hangs from the start of the fall, the other is well", "hangs", {}, 240, 12], ["one hangs, the other has a node 35 slots behind", "hangs", { lag: 35 }, 240, 60], ["one hangs, the other has 2 requests a second", "hangs", { perSec: 2 }, 120, 20], ["both have a node 35 slots behind", { lag: 35 }, { lag: 35 }, 240, 60], ["one says a wrong slot and hides accounts, the other loses half of what it sends", { ahead: 30, nulls: 0.3 }, { loses: 0.5 }, 240, 60]] as [string, Habit | "hangs", Habit, number, number][])
+  test(`COPIES op 22 while ${name}`, T, async (c) => {
+    const s = new Sim(5); s.slotMs = [240, 240]; const see: Watch[] = [], all: Seat[] = [], pools: Pool[] = []; for (let i = 0; i < 2; i++) { const p = await s.market(`T${i}`, 200_000, 20_000), l = Array.from({ length: 15 }, (_, j) => s.sit(p, [500, 200, 20][j % 3], true, 2_300 + 250 * j)); pools.push(p); all.push(...l); see.push(new Watch(s, p, l)); }
+    let dead = false; const hang: Habit = { also: () => (dead ? new Promise(() => undefined) : undefined) }; s.saver([s.node(first === "hangs" ? hang : first)], { perMin }); s.saver([s.node(second)], { perMin }); await s.run(60); dead = true; for (const p of pools) s.price(p, 0.4); await s.run(1_500, () => !all.some((y) => s.open(y)));
+    const under = Math.max(...see.map((x) => x.under)), closed = all.filter((y) => !s.open(y)).length, vain = s.w.landed.filter((x) => !x.ok).length; c.diagnostic(`longest under the line ${under} slots, ${closed} of ${all.length} closed, paid $${see.map((x) => x.paid.toFixed(2)).join("/")}, broke ${see.reduce((n, x) => n + x.broke.size, 0)}, sent ${s.savers.map((k) => k.is.sends.sent).join(" and ")}, ${vain} landed for nothing`);
+    assert.ok(under <= most, `${under} slots`); assert.ok(closed >= 15, `${closed}`); assert.ok(see.every((x) => x.paid <= 0.01 && !x.broke.size)); assert.equal(s.w.conserved(), 0n);
+  });
 test("HALT the chain stands still for a minute while a pool is past its stop", T, async (c) => { const x = await stage(); x.s.saver([x.s.node()]); await x.s.run(60); x.s.price(x.p, 3); await x.s.run(400, () => x.see.over.length > 0); x.s.slotMs = [60_000, 60_000]; await x.s.run(1); x.s.slotMs = [240, 240]; await x.go(); well(x, c); });
 
 // ---- the outsider
