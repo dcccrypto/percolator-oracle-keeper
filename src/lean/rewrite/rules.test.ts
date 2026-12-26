@@ -10,11 +10,12 @@ import { Chain, refusal, type Acct } from "./chain.js";
 import { loadRewriteConfig } from "./config.js";
 import { readMarket, readPortfolio, type Mkt } from "./core.js";
 import { Controllers } from "./controller.js";
+import * as PF from "./vendor/companions/pushfeed.js";
 import { parseRiskCfg, RC_CFG_SIZE } from "./vendor/companions/risk.js";
 import { foreignOrder } from "./keeper.js";
 import { check, inTrouble, planTakeover, rescue } from "./plan.js";
 import { Liquidator } from "./liquidator.js";
-import { Prices, feedPrice, gapBps, renewAt } from "./prices.js";
+import { Prices, feedPrice, gapBps, pushPrice, renewAt } from "./prices.js";
 import type { Served } from "./registry.js";
 
 const M = K("market").toBase58(), F = K("feed").toBase58(), served = (o: Partial<Served> = {}): Served => ({ market: K("market"), key: M, name: "BTC", official: true, oracle: "relay", cfg: K("relay"), authority: K("relay"), sources: [K("feed")], maxSourceAge: 60n, maxConfBps: 200n, halted: false, creator: null, record: null, under: null, launchSlot: 0n, ...o });
@@ -145,4 +146,12 @@ test("a takeover that cannot be handed over (no blockhash) does not end the roun
 test("a pool that trades by signed orders (version 8) is read like one of version 7, any other version is not", () => {
   const b = Buffer.alloc(RC_CFG_SIZE, 1); b.writeUInt32LE(0x43524c50, 0); b[7] = 7; const seven = parseRiskCfg(b); b[7] = 8; const { version, ...eight } = parseRiskCfg(b), { version: old, ...rest } = seven; assert.deepEqual([old, version], [7, 8]); assert.deepEqual(eight, rest); assert.equal(b[7], 8, "the account that was read stays as it is");
   for (const v of [0, 6, 9]) { b[7] = v; assert.throws(() => parseRiskCfg(b)); }
+});
+
+test("the age of a PushFeed price counts from the posts made until the pushers agreed, not until the slot of the price: a pusher keeps only its last post. After a halt of the chain an old price is old all the same", () => {
+  const T = 1_800_002_100n, of = (at: bigint, agreed: bigint, posts: [bigint, bigint][], slot: number, unix = T) => { const b = Buffer.alloc(PF.FEED_SIZE); b.writeUInt32LE(0x32524650, 0); b.writeUInt32LE(0x41444650, 32); b.writeBigUInt64LE(4_043_627_307n, 8); b.writeBigUInt64LE(at, 24); b.writeBigUInt64LE(agreed, 104); b.writeBigUInt64LE(3_430_000_000n, 512);
+    posts.forEach(([made, time], i) => { const o = 120 + 40 * i; b.writeBigUInt64LE(4_000_000_000n, o); b.writeBigUInt64LE(time, o + 16); b.writeBigUInt64LE(made, o + 24); }); const r = pushPrice({ data: b, slot } as any, slot, unix); assert.ok(typeof r !== "string", String(r)); return r.ageS; };
+  const posts: [bigint, bigint][] = [[7315n, T], [7297n, T - 7n], [7306n, T - 3n]];
+  assert.equal(of(7297n, 7306n, posts, 7315), 18n); assert.equal(of(7288n, 7306n, posts, 7315), 27n, "agreed at 7306 on a price of 7288; who posted at 7288 has posted again");
+  assert.equal(of(7306n, 7306n, [[7308n, T + 600n], [7297n, T - 7n], [7306n, T - 3n]], 7308, T + 600n), 603n, "the chain stood still for ten minutes, one pusher is back: two slots, but 603 seconds");
 });

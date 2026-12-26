@@ -91,7 +91,8 @@ export function pumpSwapHalted(d: Buffer): boolean {
 }
 export function decodeDlmm(d: Buffer): PoolView {
   need(d, [DLMM_LEN], LB_DISC, "a Meteora DLMM pair account");
-  return { ...none, mintA: pk(d, 88), mintB: pk(d, 120), vaultA: pk(d, 152), vaultB: pk(d, 184), disabled: d[82] !== 0, raw: (1 + d.readUInt16LE(80) / 10_000) ** d.readInt32LE(76) };
+  return { ...none, mintA: pk(d, 88), mintB: pk(d, 120), vaultA: pk(d, 152), vaultB: pk(d, 184), disabled: d[82] !== 0, raw: (1 + d.readUInt16LE(80) / 10_000) ** d.readInt32LE(76),
+    /* what lies at its price is in bin accounts of their own, which are not read: the vaults say nothing about it, so it counts for nothing (no user's token is priced from it) */ depth: [0n, 0n] };
 }
 export function decodeDammV2(d: Buffer): PoolView {
   need(d, [DAMM_LEN], POOL_DISC, "a Meteora DAMM v2 pool account");
