@@ -17,8 +17,8 @@ for m in json.load(open('mut/list.json'))[i::n]:
     try:
         if c.startswith('@'): unit, real, ran = run([c[1:]], {}, 300)[0], [], 1
         else:
-            unit, _ = run(units, {}, 300); real, ran = [], 1
-            if c != '-': file, case = c.split(':'); real, ran = run([B + f'e2e/{file}.test.ts'], {'LEAN_REAL_PROGRAMS': '1', 'CASE': case}, 600); ran += len(real)
+            unit = []; real, ran = [], 1
+            if c != '-': file, case = c.split(':'); real, ran = run([B + f'e2e/{file}.test.ts'], {'LEAN_REAL_PROGRAMS': '1', **({} if case == 'ALL' else {'CASE': case})}, 1500); ran += len(real)
     finally: open(f, 'w').write(s)
     dead = unit or real; alive += not dead
     print(f"{m['name']}: {'KILLED' if dead else 'ALIVE' if ran else 'NO CASE RAN'} {f}:{m['line']} ({c}) unit{unit} real{real} {time.time() - t:.0f} s", flush=True)

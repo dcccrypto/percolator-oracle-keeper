@@ -1,7 +1,7 @@
 name: mutants
 on:
   push:
-    branches: [rw/launch-keeper-mutants]
+    branches: [rw/launch-keeper-mutants, rw/launch-keeper-diag]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -24,7 +24,7 @@ jobs:
           node-version: 25.6.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: python3 mut/run.py ${{ matrix.shard }} 12
+      - run: python3 mut/run.py ${{ matrix.shard }} 17
   # the tests of the head on the keeper of 3a19c4de, which the first public review found faults in
   red:
     runs-on: ubuntu-latest
