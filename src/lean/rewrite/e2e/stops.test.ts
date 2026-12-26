@@ -43,19 +43,20 @@ test("S_RESTART marked, and then the keeper starts again: the new one finds the 
   const k2 = w.launchKeeper({ told: true, env: { LEAN_RPC_PER_MIN: "600" } }); await w.run(k2, 90_000, () => !all.some((x) => open(w, x))); assert.ok(!all.some((x) => open(w, x))); assert.equal(count(w, 21), 2, "nobody was marked twice");
 });
 
-test("S_SILENT the pushers are silent for as long as a mark can be filled: it is made again when they are back", T, async () => {
-  let on = true; const s = await stage([4_500n], { post: () => on }), { w, k, all: [him] } = s; s.to(500n); await w.run(k, 1_500_000, () => marked(w, him)); on = s.f.live = false; assert.ok(marked(w, him)); const first = w.get(him.seat)!.data.readBigUInt64LE(128); await w.run(k, 70_000); assert.ok(open(w, him));
-  { const h = k.health(); assert.equal(h.code, 2, "his close goes on and no price can fill it: that has to be known"); assert.ok(h.undone.work.some((x) => x.what === `winner/${him.pfl.toBase58()}`), JSON.stringify(h.undone.work)); }
-  on = s.f.live = true; await w.run(k, 120_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.ok(count(w, 21) >= 2); assert.ok(BigInt(w.slot) > first + 150n);
+/** no transaction with op 16 reaches the node */ const deaf = (w: SeatWorld) => { w.fault = (m, a) => { if (m === "sendTransaction" && Transaction.from(a[0]).instructions.some((i) => i.programId.equals(w.ids.risk_controller) && i.data[0] === 16)) throw new Error("fetch failed"); return undefined; }; };
+test("S_SILENT nothing fills a mark for as long as it stands: it is made again after that", T, async () => {
+  let on = true; const s = await stage([4_500n], { post: () => on }), { w, k, all: [him] } = s; deaf(w); s.to(500n); await w.run(k, 1_500_000, () => marked(w, him)); on = s.f.live = false; assert.ok(marked(w, him)); const first = w.get(him.seat)!.data.readBigUInt64LE(128); await w.run(k, 70_000); assert.ok(open(w, him));
+  { const h = k.health(); assert.equal(h.code, 2, "nobody can fill his close: that has to be known"); assert.ok(h.undone.work.some((x) => x.what === `winner/${him.pfl.toBase58()}`), JSON.stringify(h.undone.work)); }
+  w.fault = () => undefined; on = s.f.live = true; await w.run(k, 120_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.equal(count(w, 21), 2); assert.ok(BigInt(w.slot) > first + 150n);
 });
 
 test("S_AWAY our keeper was away for longer than a mark lives: the winner is marked again, and nothing is sent that the program can only refuse", T, async () => {
-  const s = await stage([4_500n]), { w, k, all: [him] } = s; s.to(500n); await w.run(k, 1_500_000, () => marked(w, him)); await w.run(k, 1_000); assert.ok(marked(w, him)); const first = w.get(him.seat)!.data.readBigUInt64LE(128); w.pass(70_000); assert.ok(BigInt(w.slot) > first + 150n); assert.ok(open(w, him));
+  const s = await stage([4_500n]), { w, k, all: [him] } = s; deaf(w); s.to(500n); await w.run(k, 1_500_000, () => marked(w, him)); const first = w.get(him.seat)!.data.readBigUInt64LE(128); w.fault = () => undefined; w.pass(70_000); assert.ok(BigInt(w.slot) > first + 150n); assert.ok(open(w, him));
   await w.run(k, 60_000, () => !open(w, him)); assert.ok(!open(w, him)); assert.equal(count(w, 21), 2); assert.equal(count(w, 16), 1); assert.equal(k.winners.o.batch.stats.refused, 0);
 });
 test("S_WAITS with a node that is late the mark waits only while a marked winner is not filled, or after the program refused something of ours because the price was too old", T, async () => {
   let on = true; const s = await stage([4_500n], { post: () => on }), { w, k, l, all: [him] } = s, m = l.market.toBase58(), waits = () => k.prices.undone(m, w.slot); assert.equal(waits(), false); (k.winners.o.batch as any).aged.set(m, w.slot); assert.equal(waits(), true, "refused a moment ago"); (k.winners.o.batch as any).aged.clear(); assert.equal(waits(), false);
-  s.to(500n); await w.run(k, 1_500_000, () => marked(w, him)); on = s.f.live = false; await w.run(k, 4_000); assert.ok(marked(w, him) && open(w, him)); assert.equal(k.winners.o.batch.old(m, w.slot), false, "nothing was refused"); assert.equal(waits(), true, "he is not filled yet"); on = s.f.live = true; await w.run(k, 120_000, () => !open(w, him)); await w.run(k, 5_000); assert.equal(waits(), false);
+  deaf(w); s.to(500n); await w.run(k, 1_500_000, () => marked(w, him)); on = s.f.live = false; await w.run(k, 4_000); assert.ok(marked(w, him) && open(w, him)); assert.equal(k.winners.o.batch.old(m, w.slot), false, "nothing was refused"); assert.equal(waits(), true, "he is not filled yet"); w.fault = () => undefined; on = s.f.live = true; await w.run(k, 120_000, () => !open(w, him)); await w.run(k, 5_000); assert.equal(waits(), false);
 });
 test("S_REFUSED one whom the program refuses to mark, whatever the reason, does not keep the others open", T, async () => {
   const s = await stage([1_500n, 1_000n, 1_000n, 1_000n]), { w, k, all } = s, bad = all[0].seat; let no = 0;
