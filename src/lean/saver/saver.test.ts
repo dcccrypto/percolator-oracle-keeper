@@ -34,6 +34,9 @@ test("the fee: 5,000, four times as much for every 12 slots since it was sent fi
   const fees = async (j: Job, feeMost?: number) => { const a = set({ feeMost }), out: number[] = []; await a.look(90, [j], 0); for (const n of [100, 111, 124, 136, 148, 172]) out.push((await a.look(n, [j]))[0].fee); return out; };
   assert.deepEqual(await fees(job("ask", "a")), [5_000, 5_000, 80_000, 320_000, 1_000_000, 1_000_000], "waiting for a place does not count"); assert.deepEqual(await fees(job("ask", "a"), 50_000), [5_000, 5_000, 50_000, 50_000, 50_000, 50_000]); const t = set(); await t.look(100, [job("ask", "a")]); assert.equal((await t.look(112, [job("ask", "a")]))[0].fee, 20_000); assert.deepEqual(new Set(await fees(job("ask", "a", { sure: false }))), new Set([5_000]));
 });
+test("what others have cost does not lower the fee: after 400 sendings at the most, the next thing climbs as fast as the first one did", async () => {
+  const a = set(), x = job("ask", "a"), y = job("ask", "b"); let n = 100; for (let i = 0; i < 400; i++) await a.look((n += 6), [x]); assert.equal(a.sent.at(-1)!.fee, 1_000_000); const out: number[] = []; for (const d of [0, 12, 24, 36, 48, 60]) out.push((await a.look(n + 6 + d, [y]))[0].fee); assert.deepEqual(out, [5_000, 20_000, 80_000, 320_000, 1_000_000, 1_000_000]);
+});
 test("a sending that got lost is made again at the next look, through the next node; a refused one waits for a newer look", async () => {
   const a = set(), x = job("ask", "a"); a.reply(() => lost); assert.equal((await a.look(100, [x]))[0].skip, 0); const again = await a.look(100, [x]); assert.equal(again.length, 1); assert.equal(again[0].skip, 1); assert.equal(a.s.sends.lost, 2); const b = set(); b.reply(() => no(0)); await b.look(100, [x]); assert.equal((await b.look(100, [x])).length, 0); assert.equal(b.s.sends.refused, 1); assert.ok(b.lines.some((l) => /REFUSED ask a: 1042/.test(l)));
 });
