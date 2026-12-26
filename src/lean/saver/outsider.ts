@@ -20,7 +20,7 @@ export class Outsider extends Reader {
   /** what is wrong, how it looked, and since when it looks like that */ private readonly seen = new Map<string, { as: string; slot: number }>(); private readonly sol = new Map<string, number>(); private startMs = this.now; private oddMs: number | null = null;
   constructor(o: Reader["o"] & { /** keys that have to be able to pay */ keys?: PublicKey[]; warnLamports?: number; critLamports?: number }) { super(o); this.keys = o.keys ?? []; this.warn = o.warnLamports ?? 5e8; this.crit = o.critLamports ?? 1e8; } private readonly keys: PublicKey[]; private readonly warn: number; private readonly crit: number;
   async run(stop: AbortSignal): Promise<void> { while (!stop.aborted) { await this.round().catch((e) => this.say("round", String(e))); await this.o.nodes.clock.sleep(EVERY_MS); } }
-  async round(): Promise<void> { await this.see(() => true); for (const k of this.keys) await this.o.nodes.ask("getBalance", (c) => c.getBalance(k, "confirmed"), { ms: 4_000 }).then((x) => this.sol.set(k.toBase58(), x), () => undefined); this.oddMs = [...this.pools.keys()].some((k) => this.hidden(k)) ? this.oddMs ?? this.now : null; }
+  async round(): Promise<void> { await this.see(() => 2); for (const k of this.keys) await this.o.nodes.ask("getBalance", (c) => c.getBalance(k, "confirmed"), { ms: 4_000 }).then((x) => this.sol.set(k.toBase58(), x), () => undefined); this.oddMs = [...this.pools.keys()].some((k) => this.hidden(k)) ? this.oddMs ?? this.now : null; }
 
   /** for how many slots this has looked like that */
   private stands(id: string, as: string, now: Set<string>): number { now.add(id); const x = this.seen.get(id); if (x && x.as === as) return this.slot - x.slot; this.seen.set(id, { as, slot: this.slot }); return 0; }

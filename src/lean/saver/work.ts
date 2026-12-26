@@ -31,7 +31,7 @@ export interface Seat { p: Pfl; /** 1: the owner asks to close, 2: the pool does
 export interface Pool { keys: PoolKeys; name: string; relay: PublicKey; source: PublicKey; authority: PublicKey; feedRelay: PublicKey; m: Mkt; /** null: the relay would refuse it */ feed: Feed | null; /** the pool's account */ cfg: Buffer; lp: Pfl | null; seats: readonly Seat[] }
 
 export type Kind = "mark" | "under" | "broke" | "two" | "ask" | "fill" | "refresh";
-export interface Job { id: string; kind: Kind; market: string; /** what stands on it, in millionths of a dollar */ worth: bigint; /** made when it is sent */ ixs: () => TransactionInstruction[]; text: string; /** no rounding can make it undone: a higher fee is offered the longer it takes */ sure: boolean; /** op 22: whom, for a transaction with others of his pool */ seat?: { seat: PublicKey; portfolio: PublicKey } }
+export interface Job { id: string; kind: Kind; market: string; /** the portfolios that it is about */ who: readonly string[]; /** what stands on it, in millionths of a dollar */ worth: bigint; /** made when it is sent */ ixs: () => TransactionInstruction[]; text: string; /** no rounding can make it undone: a higher fee is offered the longer it takes */ sure: boolean; /** op 22: whom, for a transaction with others of his pool */ seat?: { seat: PublicKey; portfolio: PublicKey } }
 
 const legOf = (p: Pfl, m: Mkt) => p.legs.find((l) => mkt(l) === m.key && isOpen(l));
 /** contracts of a portfolio in this market, long above 0 */
@@ -54,9 +54,9 @@ export function standing(p: Pfl, m: Mkt, feed: Feed | null): number | null {
   return of(money + best, need(closeLineBps({ book: user, imBps: m.imBps, mmBps: m.mmBps })));
 }
 
-/** Everything that is due on one market. `late(id)`: for how many slots that has been so already */
+/** Everything that is due on one market. `late(id)`: for how many slots it has been tried already */
 export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint, late: (id: string) => number): Job[] {
-  const { m, keys, feed, lp, seats } = x, out: Job[] = [], market = keyOf(m.key), worth = (n: bigint) => (abs(n) * m.markPrice) / P, add = (kind: Kind, who: string, size: bigint, ixs: () => TransactionInstruction[], more: Partial<Job> = {}) => out.push({ id: `${kind}:${who}`, kind, market: m.key, worth: worth(size) + 1n, ixs, sure: true, text: `${kind} ${x.name} ${kind === "mark" ? "" : who.slice(0, 6)}`, ...more });
+  const { m, keys, feed, lp, seats } = x, out: Job[] = [], market = keyOf(m.key), worth = (n: bigint) => (abs(n) * m.markPrice) / P, add = (kind: Kind, who: string, size: bigint, ixs: () => TransactionInstruction[], more: Partial<Job> = {}) => out.push({ id: `${kind}:${who}`, kind, market: m.key, worth: worth(size) + 1n, ixs, who: kind === "mark" ? [] : who.split(":"), sure: true, text: `${kind} ${x.name} ${kind === "mark" ? "" : who.slice(0, 6)}`, ...more });
   const total = m.oiLong > m.oiShort ? m.oiLong : m.oiShort, age = slot - m.lastOracleSlot;
   if (m.status === STATUS.ACTIVE && feed) {
     const gap = m.markPrice === 0n ? 10_000n : (abs(feed.target - m.markPrice) * 10_000n) / m.markPrice, hold = holdSlots(m.maxStaleness), most = (m.maxStaleness * 3n) / 4n;
@@ -72,7 +72,7 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
     const at = standing(s.p, m, feed), own = s.p === lp, size = sizeOf(s.p, m); if (at === null || at >= 1_000) continue;
     const c = check(s.p, one, slot), dead = c.state === "broke" && !c.risk[0]?.stale;
     // when a side is too large, op 23 goes first: closing a seat of the other side makes the pool hold still more
-    if (!own && priced && lp && !(pairs && held !== 0n && size > 0n === held > 0n && late(`under:${s.p.key}`) < 2 * LATE)) add("under", s.p.key, size, () => [closeUnder(keys, { ...account, seats: [seatOf(s)] })], { seat: seatOf(s), sure: at < 950 });
+    if (!own && priced && lp && !(pairs && held !== 0n && size > 0n === held > 0n && late(`two:${m.key}`) < 3 * LATE)) add("under", s.p.key, size, () => [closeUnder(keys, { ...account, seats: [seatOf(s)] })], { seat: seatOf(s), sure: at < 950 });
     if (dead && (own || !priced || late(`under:${s.p.key}`) >= LATE)) add("broke", s.p.key, size, () => [liquidatePortfolio(percolator, { dex, portfolio: keyOf(s.p.key), markets: marketsOf(s.p).map((y) => y.market) })]);
   }
   if (!b || !lp || !priced) return out;
