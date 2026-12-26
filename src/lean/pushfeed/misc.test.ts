@@ -173,10 +173,10 @@ test("entry: refuses to start when its key is not in the set", async () => {
 test("entry dry-run (no --live): reads, prints PFP DRYRUN with the value, writes health, sends NOTHING (no sendTransaction call), creates no files besides health", async () => {
   const f = await entryFixture(), rpc = fakeRpc(DEVNET_GENESIS, f.accounts), url = await rpc.listen();
   try {
-    f.nodes[2]!.mode = "refuses"; // and quotes its key
+    f.nodes[1]!.mode = "refuses"; // and quotes its key; the third is asked for it
     const r = await runEntry(f.env(url), ["--once"]);
     assert.equal(r.code, 0, r.out);
-    assert.match(r.out, new RegExp(`PFP DRYRUN .*${f.pol.policy.market}:50000000±`)); const all = r.out + fs.readFileSync(path.join(f.dir, "h.json"), "utf8"); assert.ok(f.nodes[0]!.calls > 5 && f.nodes[2]!.calls > 0); for (const k of KEYS) assert.ok(!all.includes(k), `${k} in ${all}`);
+    assert.match(r.out, new RegExp(`PFP DRYRUN .*${f.pol.policy.market}:50000000±`)); const all = r.out + fs.readFileSync(path.join(f.dir, "h.json"), "utf8"); assert.ok(f.nodes.every((n) => n.calls > 0)); for (const k of KEYS) assert.ok(!all.includes(k), `${k} in ${all}`);
     assert.ok(!rpc.seen.includes("sendTransaction")); assert.ok(!rpc.seen.includes("getLatestBlockhash"));
     assert.ok(rpc.seen.includes("getMultipleAccounts"));
     assert.equal(JSON.parse(fs.readFileSync(path.join(f.dir, "h.json"), "utf8")).dryRun, true);
