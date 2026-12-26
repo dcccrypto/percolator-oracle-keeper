@@ -92,7 +92,7 @@ export class Lab extends SeatWorld {
 
   // ---- markets
   addMarket(name: string, kind: string, l: Launched, every: number, group: number, base: number, pool?: Pool): Mk {
-    const crank = this.build([FR.crank(this.ids.feed_relay, { cfg: l.relay, market: l.market, source: l.feed.key, relayPda: FR.deriveRelayPda(this.ids.feed_relay, l.relay)[0], percolator: this.ids.percolator })]);
+    const crank = this.build([FR.crank(this.ids.feed_relay, { cfg: l.relay, market: l.market, source: l.feed.key, relayPda: FR.deriveRelayPda(this.ids.feed_relay, l.relay)[0], percolator: this.ids.percolator, ...(pool ? { pool: { cfg: pool.cfg, lpPortfolio: pool.lp.pfl } } : {}) })]);
     const m = { key: l.market, name, kind, l, feed: l.feed, crank, every, i: this.mk.length, group, pool, base } as Mk; this.mk.push(m); this.byKey.set(l.market.toBase58(), m); this.dirty.add(l.market.toBase58()); return m;
   }
   /** once by somebody else */

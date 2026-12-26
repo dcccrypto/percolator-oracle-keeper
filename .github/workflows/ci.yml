@@ -136,7 +136,7 @@ jobs:
           for x in "${pids[@]}"; do wait "$x" || ok=1; done; cat a b c d; exit $ok
 
   # The saver against crowds that all get into trouble together, compared with the best that anybody could have done (bench/README.md).
-  # FOUND_SEATS_77_AT_2RPS is a known limit: 77 seats that all top up in the moment they are closed, at 2 requests a second. The buffers pay nothing, the traders lose $741 where $392 was possible.
+  # FOUND_SEATS_77_AT_2RPS (77 seats that all top up in the moment they are closed, at 2 requests a second) was the last one that failed; it passes since 26 December.
   bench:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -155,7 +155,4 @@ jobs:
       - name: short run
         run: |
           bench/run.sh --which launch short | tee out.txt || true
-          grep -qE '^(19|20) of 20 pass' out.txt
-          if grep -E '^FAIL' out.txt | grep -vE '^FAIL FOUND_SEATS_77_AT_2RPS '; then exit 1; fi
-          if grep -E '^FAIL .*(debts of|market\(s\) ended)' out.txt; then exit 1; fi
-          awk '$2 == "FOUND_SEATS_77_AT_2RPS" { n++; sub(/[$]/, "", $4); if ($4 + 0 > 1200) bad = 1 } END { exit bad || n != 1 }' out.txt
+          grep -qE '^20 of 20 pass' out.txt
