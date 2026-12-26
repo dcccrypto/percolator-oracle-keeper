@@ -100,6 +100,14 @@ export async function walk<T>(queue: readonly T[], places: number, asked: number
   let i = 0; const most = Math.min(queue.length, asked); await Promise.all(Array.from({ length: places }, async () => { while (i < most) if (!(await refused(queue[i++]))) return; }));
 }
 
+/** The requests of a round on a crowded node, when takeovers and closings both wait: a shared takeover costs two and a shared closing one, each serves up to PACK. One of each, then whatever has more at stake per request. Both lists in the order of the
+ *  queue, as what is at stake for each. A closing that waits costs the buffer with every step of the price, so in a crash that breaks many at once most of them go to closings */
+export function split(requests: number, takes: readonly bigint[], closes: readonly bigint[]): { takes: number; closes: number } {
+  const sum = (l: readonly bigint[], n: number) => l.slice(n * PACK, (n + 1) * PACK).reduce((s, x) => s + x, 0n), out = { takes: takes.length ? 1 : 0, closes: closes.length ? 1 : 0 }; let left = requests - 2 * out.takes - out.closes;
+  while (left > 0) { const t = left > 1 && out.takes * PACK < takes.length ? sum(takes, out.takes) : -1n, c = out.closes * PACK < closes.length ? 2n * sum(closes, out.closes) : -1n; if (t < 0n && c < 0n) break; if (c >= t) { out.closes++; left--; } else { out.takes++; left -= 2; } }
+  return out;
+}
+
 /** adds one piece of work on a portfolio */
 type Add = (list: Item[], c: Check, kind: Kind, own: boolean, ixs: TransactionInstruction[], text: string) => void;
 /** may this kind of work be done on this portfolio now? */
@@ -147,8 +155,8 @@ export class Liquidator {
     for (const k of this.speeds.keys()) if (!markets.has(k)) this.speeds.delete(k);
   }
   /** transactions for takeovers in one round: with one trader each, and shared ones. `n` = traders in the queue */
-  private places(own: boolean, slow: boolean, n: number, /** the first of the queue */ first?: Job, /** closings share what is left */ both = false): { alone: number; packs: number } {
-    const left = this.o.chain.left / (both ? 2 : 1); // a crowded node: two requests serve seven who share a transaction, or one alone. So alone goes only the first of all, when he has a gain to try first (one more request is for the prices)
+  private places(own: boolean, slow: boolean, n: number, /** the first of the queue */ first?: Job, /** requests for them, when closings need some too */ left = this.o.chain.left): { alone: number; packs: number } {
+    // a crowded node: two requests serve seven who share a transaction, or one alone. So alone goes only the first of all, when he has a gain to try first (one more request is for the prices)
     if (left < Infinity) { const alone = first?.save ? 1 : 0; return { alone, packs: Math.min(own ? PACKS[1] : this.their.places, Math.max(own || left >= 2 ? 1 - alone : 0, Math.floor((left - 1) / 2) - alone)) }; }
     if (own) return slow ? { alone: SLOW, packs: 1 } : { alone: PLACES, packs: Math.max(PACKS[0], Math.min(PACKS[1], Math.floor(this.o.chain.own.level / PACK_REQUESTS))) };
     const all = slow ? SLOW : this.their.places; if (n <= all) return { alone: all, packs: 0 }; const alone = Math.max(1, Math.floor(all / 3)); return { alone, packs: all - alone };
@@ -242,7 +250,8 @@ export class Liquidator {
   }
   /** everything for one class of markets: the urgent things at the same time, each kind with its own places, then the rest */
   private async lane(r: Round, own: boolean, w: Work): Promise<void> {
-    const queue = this.queue(r, own, w.all.values()); if (own) this.front = new Set(queue.map((c) => c.p.key)); const { chain } = this.o, asked = own ? ASKED : this.their.asked, { closes, saves, takes } = this.sort(r, own, queue, w), both = takes.length > 0 && closes.length > 0, { alone, packs } = this.places(own, r.slow, takes.length, takes[0], both), places = Math.min(r.slow ? SLOW : own ? PLACES : this.their.places, Math.max(own || chain.left > 0 ? 1 : 0, Math.floor(chain.left / (both ? 2 : 1))));
+    const queue = this.queue(r, own, w.all.values()); if (own) this.front = new Set(queue.map((c) => c.p.key)); const { chain } = this.o, asked = own ? ASKED : this.their.asked, { closes, saves, takes } = this.sort(r, own, queue, w), crowded = chain.left < Infinity, on = this.on(own), at = (l: readonly Job[]) => l.map((x) => atStake(x.c.after ?? x.c.p, r.markets, on)), part = crowded && takes.length && closes.length && (own || chain.left > 3) ? split(Math.max(0, chain.left - 1), at(takes), at(closes)) : null;
+    const { alone, packs } = this.places(own, r.slow, takes.length, takes[0], part ? 2 * part.takes + 1 : undefined), places = part ? part.closes : Math.min(r.slow && !crowded ? SLOW : own ? PLACES : this.their.places, Math.max(own || chain.left > 0 ? 1 : 0, chain.left));
     // closings share transactions like takeovers do: the first go alone (none with a crowded node), and whoever has a gain to try first
     const solo = chain.left < Infinity ? 0 : places, single = closes.filter((x, i) => i < solo || x.save), more = closes.filter((x, i) => i >= solo && !x.save).map((x): Item => ({ ...x.item, packs: true })), together = chain.left < Infinity ? places : r.slow ? 1 : own ? Math.max(PACKS[0], Math.min(PACKS[1], Math.floor(chain.own.level / PACK_REQUESTS))) : places;
     await Promise.all([this.takeovers(r, own, takes, alone, w).then(() => this.packs(r, own, takes, packs, w)), this.send(r, more, together, own), walk(single, places, asked, async (x) => (x.save && (await this.saves(r, own, x.save, x.c, w)) ? false : this.send(r, [x.item], 1, own))), own ? walk(saves, places, ASKED, (x) => this.parts(r, x, w)) : this.send(r, saves.flat(), this.their.few, false)]);

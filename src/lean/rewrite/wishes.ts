@@ -1,0 +1,59 @@
+/**
+ * rewrite/wishes.ts — closes that the owners of seats asked for on the chain themselves (RiskController op 15): the way out when our price servers are away. Anybody may fill one (op 16), at the first price of our pushers that is at least
+ * 15 slots younger; nobody else does.
+ *
+ * The seats that we know are read for it in turns. A wish costs a stranger next to nothing, so these are kept apart from what the pool closes (winners.ts): a list of their own, one transaction in a round, last of all, from a budget of their own. Whoever has no position is left out, and so is
+ * one that the program refused a moment ago; the places go to the largest and to those who wait longest, in turns.
+ */
+import { PublicKey } from "@solana/web3.js";
+import type { Batcher, Item } from "./batch.js";
+import type { Bucket } from "./budget.js";
+import type { Acct } from "./chain.js";
+import { isOpen, mkt, type Mkt, type Pfl } from "./core.js";
+import type { SeatOf } from "./seats.js";
+import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, seatFields } from "./vendor/companions/orders.js";
+import { deriveTakerRec, isUserMarket } from "./vendor/companions/risk.js";
+import { STATUS, refreshPortfolio } from "./vendor/core2/index.js";
+import { given, settleClose, sizeOf, type PoolOf } from "./winners.js";
+
+const /** seats in one read */ MOST = 100, /** a read for them is one of so many requests of the budget, and one of three times as many while somebody has to be closed or there is little room */ SHARE = 20, /** nobody is looked at more often than this */ AGAIN_MS = 10_000, /** in one transaction */ FILLS = 3;
+export interface Wish { cfg: string; seat: PublicKey; /** the slot in which he asked */ own: bigint }
+
+export class Wishes {
+  readonly stats = { looks: 0, filled: 0 }; private lookMs = -Infinity; /** portfolio -> when its seat was read for this last, and the bank of the answer */ private readonly seen = new Map<string, { ms: number; slot: number }>();
+  /** portfolio -> what its owner asked for, as far as we know */ readonly of = new Map<string, Wish>();
+  constructor(private readonly o: { program: PublicKey | null; percolator: PublicKey; dex: PublicKey; batch: Batcher; now: () => number }) {}
+  due(roomy: boolean, perMin: number): boolean { return this.o.program !== null && this.o.now() - this.lookMs >= Math.max(1_000, ((roomy ? 1 : 3) * SHARE * 60_000) / perMin); }
+  /** The seats to read now, of those who have a position: half of the places for the largest, the others for those who were read longest ago. (A list of all seats with a wish would be one request, but one that free nodes hardly answer) */
+  wants(rows: ReadonlyMap<string, { p: Pfl; none?: boolean; lost?: boolean }>, markets: ReadonlyMap<string, Mkt>, seat: (p: Pfl) => SeatOf | null): { portfolio: string; seat: PublicKey }[] {
+    const t = this.o.now(), list: { portfolio: string; seat: PublicKey; size: bigint; ms: number }[] = []; this.lookMs = t; for (const k of [...this.seen.keys(), ...this.of.keys()]) if (!rows.has(k)) { this.seen.delete(k); this.of.delete(k); }
+    for (const [k, r] of rows) {
+      const ms = this.seen.get(k)?.ms ?? -Infinity; if (r.none || t - ms < AGAIN_MS) continue; const l = r.lost ? undefined : r.p.legs.find(isOpen), m = l && markets.get(mkt(l)), n = m && isUserMarket(m) ? sizeOf(r.p, m) : 0n; if (n === 0n && !this.of.has(k)) continue; /* (whose wish is known is read until it is gone) */
+      const s = seat(r.p); if (s) list.push({ portfolio: k, seat: s.seat, size: n === 0n ? 0n : (n < 0n ? -n : n) * m!.markPrice, ms });
+    }
+    const large = [...list].sort((a, b) => (b.size > a.size ? 1 : b.size < a.size ? -1 : 0)).slice(0, MOST / 2), had = new Set(large), out = [...large, ...list.filter((x) => !had.has(x)).sort((a, b) => (a.ms < b.ms ? -1 : a.ms > b.ms ? 1 : 0)).slice(0, MOST - large.length)]; if (out.length) this.stats.looks++; return out;
+  }
+  /** `slot`: the bank of the answer */
+  use(asked: readonly { portfolio: string; seat: PublicKey }[], read: ReadonlyMap<string, Acct | null>, slot: number): void {
+    for (const { portfolio: k, seat } of asked) {
+      const a = read.get(seat.toBase58()); if (a === undefined || slot < (this.seen.get(k)?.slot ?? 0)) continue; /* (a node that is behind) */ this.seen.set(k, { ms: this.o.now(), slot }); let own: Wish | undefined;
+      if (a) try { const s = seatFields(this.o.program!, a); if (s.asked && !s.forced && s.portfolio.toBase58() === k) own = { cfg: s.rcfg.toBase58(), seat, own: s.ownSlot }; } catch { /* no seat */ }
+      const had = this.of.get(k); if (had && had.own !== own?.own) { if (this.o.batch.sentAt(`wish:${k}`) !== null) this.stats.filled++; this.o.batch.landed(`wish:${k}`); } if (own) this.of.set(k, own); else this.of.delete(k);
+    }
+  }
+  /** at most one transaction */
+  plan(pools: readonly PoolOf[], markets: ReadonlyMap<string, Mkt>, rows: ReadonlyMap<string, { p: Pfl; none?: boolean; lost?: boolean }>, slot: number, /** the pool closes him, and winners.ts fills his own wish with it or after it */ marked: (portfolio: string) => boolean = () => false): Item[] {
+    const { program, percolator, dex, batch } = this.o; if (!program || !this.of.size) return []; const now = BigInt(slot), by = new Map(pools.map((x) => [x.cfg.toBase58(), x])), list: { k: string; w: Wish; x: PoolOf; m: Mkt; size: bigint; n: bigint }[] = [];
+    for (const [k, w] of this.of) {
+      const x = by.get(w.cfg), m = x && markets.get(x.market), r = rows.get(k); if (!x || !m || !r || marked(k) || r.none || r.lost || !isUserMarket(m) || m.status !== STATUS.ACTIVE || (x.age ?? now - x.priced) > PUSH_AGE || x.priced < w.own + PUSH_DELAY || now > w.own + PUSH_LIFE || !batch.ready(`wish:${k}`, slot)) continue;
+      const n = sizeOf(r.p, m), size = (n < 0n ? -n : n) * m.markPrice; if (size > 0n) list.push({ k, w, x, m, size, n });
+    }
+    const large = [...list].sort((a, b) => (b.size > a.size ? 1 : b.size < a.size ? -1 : 0)), old = [...list].sort((a, b) => (a.w.own < b.w.own ? -1 : a.w.own > b.w.own ? 1 : 0)), out: typeof list = []; for (let i = 0; out.length < Math.min(FILLS, list.length); i++) out.push((i % 2 ? old : large).find((y) => !out.includes(y))!);
+    const /** what each pool still holds after the fills before this one (the Core refuses a refresh with a market where it holds nothing) */ left = new Map<string, bigint>(); return out.map(({ k, w, x, m, n }) => {
+      const portfolio = new PublicKey(k), market = new PublicKey(x.market), fresh = (p: PublicKey) => refreshPortfolio(percolator, { dex, portfolio: p, markets: [market] }), lp = rows.get(x.lp.toBase58())?.p, holds = left.get(x.market) ?? (lp ? sizeOf(lp, m) : 0n); left.set(x.market, given(holds, n));
+      return { key: `wish:${k}`, group: "wish", own: true, maxPauseMs: 10_000, text: `${x.name} ${k.slice(0, 6)}… asked for a close himself`, ixs: [...(holds !== 0n ? [fresh(x.lp)] : []), fresh(portfolio), settleClose(program, x, { percolator, dex, portfolio, seat: w.seat, rec: deriveTakerRec(program, x.cfg, portfolio)[0] })] };
+    });
+  }
+  /** sends them, as far as their own budget goes; one that was refused leaves, and the others go again */
+  async send(items: readonly Item[], slot: number, purse: Bucket): Promise<void> { if (items.length && purse.level >= 1) await this.o.batch.send(items, slot, 2, purse); }
+}
