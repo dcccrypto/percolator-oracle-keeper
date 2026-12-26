@@ -7,7 +7,7 @@ import { AddressLookupTableAccount, Keypair, PublicKey, VersionedTransaction, ty
 import { KEYS_MAX, KIND, parseFeed } from "./client.ts";
 import type { PusherConn } from "./endpoints.ts";
 import { loadPolicy, type LoadedPolicy, type Policy } from "./policy.ts";
-import { PushFeedPusher, type Hub, type PusherOpts } from "./pusher.ts";
+import { PushFeedPusher, type Hub, type PusherOpts, BLOCKHASH_REUSE_MS } from "./pusher.ts";
 import { sha256 } from "./batch.ts";
 import type { HubResult } from "./sources/index.ts";
 import type { Obs } from "./value.ts";
@@ -226,6 +226,10 @@ test("health file: per-market value, sources fresh/total, landed slot, skips, fa
   assert.ok(r.logs.some((l) => l.startsWith("PFP ALERT kind=low_balance")));
   assert.ok(!JSON.stringify(h).includes(Buffer.from(r.kp.secretKey).toString("hex")));
 });
+test("the sources take 2.5 s (a node that hangs), beats every 10 s, the price stands still: every beat posts, not every second one", async () => { // the time after the reads counted: 7 s to the next beat, under the heartbeat of 8
+  let slow = 2_500, sent = 0; const r = rig({ live: true, hub: { fetch: async (ps) => { r.now.ms += slow; return hubOf(() => fixedObs(Math.floor(r.now.ms / 1000))).fetch(ps); } } }); await r.pusher.init();
+  for (let i = 0; i < 12; i++) { r.now.ms = T0 + 600 + i * 10_000; slow = i % 2 ? 0 : 2_500; sent += (await r.pusher.tick()).sent; } assert.equal(sent, 12);
+});
 test("a landed Post whose entry the program skipped (confirmed, but our record did not move) is alerted and retried at the heartbeat, not every tick", async () => {
   const r = rig({ opts: { landWaitMs: 4_000 } }); await r.pusher.init(); r.conn.mode = "skip";
   assert.equal((await r.pusher.tick()).sent, 1);
@@ -289,6 +293,8 @@ test("config: PFP_TICK_PHASE_MS unset = no phase (today's loop); set = a number 
 });
 void KEYS_MAX; void parseFeed;
 
+test("a blockhash is reused only while a Post signed with it can still land: 150 slots, 32 s at the fastest", () => { for (const slotMs of [239, 216]) assert.ok(BLOCKHASH_REUSE_MS / slotMs <= 120, `${BLOCKHASH_REUSE_MS / slotMs} slots`); });
+
 test("blockhash: a failed fetch backs off (no call while it lasts), a recent blockhash is reused so the Post still goes out, and the back-off ends", async () => {
   const r = rig({ opts: { random: () => 0 } }); await r.pusher.init();
   let fail = false; const base = r.conn.getLatestBlockhash.bind(r.conn);
@@ -298,8 +304,8 @@ test("blockhash: a failed fetch backs off (no call while it lasts), a recent blo
   fail = true;
   const s1 = await tick(); assert.equal(r.conn.bhCalls, 2); assert.equal(s1.error, undefined); assert.equal(s1.sent, 1, "fetch failed (back-off 2 s) but the blockhash from 10 s ago is reused: the Post goes out");
   const s2 = await tick(); assert.equal(r.conn.bhCalls, 3); assert.equal(s2.sent, 1); // 2 s back-off over: tried again, failed (back-off 4 s)
-  const s3 = await tick(); assert.equal(r.conn.bhCalls, 4); assert.equal(s3.sent, 1); // failed again (back-off 8 s); the blockhash is 30 s old, still reusable
-  const s4 = await tick(); assert.equal(r.conn.bhCalls, 5); assert.equal(s4.sent, 0); assert.match(s4.error!, /429/); // 40 s old: nothing to reuse, the RPC's error is the tick's error (back-off 16 s)
+  const s3 = await tick(); assert.equal(r.conn.bhCalls, 4); assert.equal(s3.sent, 0); assert.match(s3.error!, /429/); // failed again (back-off 8 s); the blockhash is 30 s old = 125 slots at 239 ms: it would be dead before the Post lands (it was reused up to 40 s: 167 slots, and the Post vanished without a word)
+  const s4 = await tick(); assert.equal(r.conn.bhCalls, 5); assert.equal(s4.sent, 0); assert.match(s4.error!, /429/); // nothing to reuse, the RPC's error is the tick's error (back-off 16 s)
   const s5 = await tick(); assert.equal(r.conn.bhCalls, 5, "inside the back-off: no RPC call"); assert.match(s5.error!, /backing off after 4 failure/);
   fail = false;
   const s6 = await tick(); assert.equal(r.conn.bhCalls, 6); assert.equal(s6.error, undefined); assert.equal(s6.sent, 1); // back-off over: one call, it works

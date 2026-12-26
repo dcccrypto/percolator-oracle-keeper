@@ -1,7 +1,13 @@
 import type { Policy, SourceSpec } from "../policy.ts";
 
 /** USD price and the unix-second time of the data. `liquidityUsd` = what the quote-side vault of a pool is worth (read only for reqs under the floor). */
-export interface RawQuote { price: number; time: number; liquidityUsd?: number }
+export interface RawQuote {
+  price: number; time: number; liquidityUsd?: number;
+  /** pools only: the newest single reading, in the pool's quote token (`price` is a mean of 20 s) */
+  spot?: number;
+  /** Jupiter only: the slot of the trade that made the price; when that trade was made, as far as we can tell (unix s); the price of SOL now and when we first saw the trade; the slot of SOL's last trade, so where the chain was at `time` */
+  block?: number; tip?: number; madeSec?: number; sol?: number; solThen?: number;
+}
 export interface SourceCtx {
   fetchFn: typeof fetch; nowMs: () => number; timeoutMs: number;
   /** key values are never logged; they travel in headers only */

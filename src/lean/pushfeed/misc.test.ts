@@ -9,9 +9,13 @@ import { Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
 import { DEVNET_GENESIS, EndpointRing, MAINNET_GENESIS, expectedGenesis, type PusherConn } from "./endpoints.ts";
 import { parseConfig, readHermesKey, secretsOf } from "./config.ts";
 import { chunk, ensureLut, LUT_EXTEND_CHUNK, lutMissing, lutPlan } from "./lut.ts";
-import { makeMasker, pfp } from "./log.ts";
+import { errText, makeMasker, pfp } from "./log.ts";
 import { feedAccount, setAccount, PROG, SET } from "./testkit.ts";
 import { loadPolicy } from "./policy.ts";
+import { PushFeedPusher } from "./pusher.ts";
+import { SourceCache } from "./sources/cache.ts";
+import { SourceHub } from "./sources/index.ts";
+import { PoolReader } from "./sources/pool.ts";
 
 const ROOT = path.join(import.meta.dirname, "..", "..", "..");
 
@@ -74,6 +78,10 @@ test("RPC URL keys are secrets: path segment and query value (council pushfeed-a
   const base = { PFP_KEYPAIR: "/k.json", PFP_PROGRAM_ID: "p", PFP_SET: "s", PFP_POLICY_DIR: "/p" };
   const c = parseConfig({ ...base, PFP_RPC_URL: "https://rpc.example/k9x2short", PFP_RPC_FALLBACKS: "https://rpc2.example/?token=abcd1234", PFP_POOL_RPC_URL: "https://m.example/v2/0123456789abcdef" }, []);
   assert.deepEqual(secretsOf(c).sort(), ["0123456789abcdef", "abcd1234", "k9x2short"]);
+  // several pool nodes in one setting: the key alone, as a node's answer may quote it, is masked too
+  const list = secretsOf(parseConfig({ ...base, PFP_RPC_URL: "https://rpc.example", PFP_POOL_RPC_URL: "https://paid.example/?token=1b2c3d4e-made-up|100, https://free.example, https://b.example/v2/fedcba9876543210|10" }, [])), told = makeMasker(); list.forEach(told.addSecret);
+  assert.deepEqual(list.sort(), ["1b2c3d4e-made-up", "fedcba9876543210"]);
+  assert.equal(told.mask('401 {"error":"bad key 1b2c3d4e-made-up"} fedcba9876543210'), '401 {"error":"bad key ***"} ***');
   const g = parseConfig({ ...base, PFP_RPC_URL: "http://127.0.0.1:8821/pushfeed" }, []);
   assert.deepEqual(secretsOf(g), []);
   const h = parseConfig({ ...base, PFP_RPC_URL: "https://user:pa55word99@k3y4host9x.rpc.example/a%2Fb%zz/v1%3Dtok3n123?x=1" }, []);
@@ -226,4 +234,22 @@ test("start-up retry: rate limits / network blips are retried with backoff; a re
   await assert.rejects(retryTransient("x", async () => { k++; throw new Error("fetch failed"); }, { attempts: 3, sleep: async () => {} }), /fetch failed/);
   assert.equal(k, 3);
   assert.ok(isTransient(new Error("failed to get recent blockhash: x")) && !isTransient(new Error("not a PushFeed set account")));
+});
+test("masking: a key that was cut off with the message is masked too", () => {
+  const m = makeMasker(), key = "k3y-made-up-0123456789abcdef"; m.addSecret(key); const said = `401 Unauthorized: bad key ${key} in /?token=${key}`;
+  for (let n = 0; n <= said.length; n++) { const t = m.mask(said.slice(0, n)); for (let i = 0; i + 8 <= key.length; i++) assert.ok(!t.includes(key.slice(i, i + 8)), t); }
+  assert.equal(m.mask("a k3y-mad of nothing"), "a k3y-mad of nothing");
+  for (let n = 1; n < 12; n++) assert.ok(!errText(new Error("x".repeat(300 - n) + key)).includes("k3"), "an error is masked before it is cut");
+});
+test("a node or a service that quotes our key puts it in no file: health, the cache that the robots share", async () => {
+  const key = "made-up-key-1234abcd5678", dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfk-")), now = Date.now(), { mask, addSecret } = makeMasker(); addSecret(key);
+  const mint = Keypair.generate().publicKey.toBase58(), usdc = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", kp = Keypair.generate(), logs: string[] = [], said = `${"x".repeat(105)} invalid api key ${key}`;
+  const lp = loadPolicy({ market: "M", feed: Keypair.generate().publicKey.toBase58(), class: "longtail", unitExp: -6, maxSpreadBps: 100, minSources: 2, moveBps: 10, heartbeatSec: 8, sources: [
+    { kind: "pool", dex: "orca-whirlpool", pool: Keypair.generate().publicKey.toBase58(), baseMint: mint, quoteMint: usdc, baseDecimals: 6, quoteDecimals: 6, twapSec: 20, maxAgeSec: 20 }, { kind: "jupiter-v3", mint, maxAgeSec: 30 }] } as never);
+  const bad = async () => { throw new Error(said); }, hub = new SourceHub({ fetchFn: bad as never, nowMs: () => now, timeoutMs: 1_000, hermes: { url: "https://h" }, jupiter: { url: "https://j" }, coingecko: { url: "https://c", plan: "demo" }, pool: new PoolReader({ getMultipleAccountsInfo: bad }), allowFixed: false }, undefined, undefined, new SourceCache(path.join(dir, "cache")));
+  let down = false; const conn = { async getMultipleAccountsInfoAndContext(ks: PublicKey[]) { if (down) throw new Error(said); return { context: { slot: 1 }, value: ks.map((k) => (k.equals(SET) ? setAccount({ keys: [{ key: kp.publicKey }] }) : k.toBase58() === lp.policy.feed ? feedAccount({ policyHash: lp.hash }) : null)) }; }, async getBalance() { return 2e9; } };
+  const p = new PushFeedPusher({ conn: conn as never, programId: PROG, set: SET, payer: kp, policies: [lp], hub, live: false, log: (l) => logs.push(mask(l)), healthFile: path.join(dir, "health.json") }); await p.init();
+  const files = () => [path.join(dir, "health.json"), ...fs.readdirSync(path.join(dir, "cache")).map((f) => path.join(dir, "cache", f))].map((f) => fs.readFileSync(f, "utf8"));
+  await p.tick(); assert.equal(files().length, 2); down = true; for (const text of files()) { assert.match(text, /invalid api key/); assert.ok(!text.includes(key.slice(0, 9)), text); }
+  await p.tick(); const h = JSON.parse(files()[0]!); assert.match(h.lastError, /invalid api key \*\*\*/); assert.ok(![...files(), ...logs].join().includes(key.slice(0, 9)));
 });
