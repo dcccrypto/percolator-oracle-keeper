@@ -19,8 +19,8 @@ import { computeValue, isDue, limitMove, readFeed, SLOTS_PER_MIN, type LastPost,
 export const LAMPORTS_PER_SOL = 1_000_000_000;
 /** balance check cadence: a Post costs 5,000 lamports, so 1.5 SOL lasts months; one getBalance per 5 min keeps the shared devnet RPC budget for Posts */
 export const BALANCE_EVERY_MS = 300_000;
-/** a blockhash is valid ~150 slots (~60 s): while the fetch is failing / backing off, one fetched less than this ago is reused so a Post still goes out */
-export const BLOCKHASH_REUSE_MS = 40_000;
+/** a blockhash is valid for 150 slots: 36 s on devnet (239 ms a slot), 32 s at 216 ms. While the fetch is failing / backing off, one fetched less than this ago is reused so a Post still goes out, with 7 s left to land */
+export const BLOCKHASH_REUSE_MS = 25_000;
 /** Posts of one tick on the wire at once (200 feeds = 8 batches) */
 export const SEND_CONCURRENCY = 4;
 /** a last price that the history did not give is asked for again after this long */

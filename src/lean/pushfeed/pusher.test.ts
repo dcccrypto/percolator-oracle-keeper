@@ -7,7 +7,7 @@ import { AddressLookupTableAccount, Keypair, PublicKey, VersionedTransaction, ty
 import { KEYS_MAX, KIND, parseFeed } from "./client.ts";
 import type { PusherConn } from "./endpoints.ts";
 import { loadPolicy, type LoadedPolicy, type Policy } from "./policy.ts";
-import { PushFeedPusher, type Hub, type PusherOpts } from "./pusher.ts";
+import { PushFeedPusher, type Hub, type PusherOpts, BLOCKHASH_REUSE_MS } from "./pusher.ts";
 import { sha256 } from "./batch.ts";
 import type { HubResult } from "./sources/index.ts";
 import type { Obs } from "./value.ts";
@@ -289,6 +289,8 @@ test("config: PFP_TICK_PHASE_MS unset = no phase (today's loop); set = a number 
 });
 void KEYS_MAX; void parseFeed;
 
+test("a blockhash is reused only while a Post signed with it can still land: 150 slots, 32 s at the fastest", () => { for (const slotMs of [239, 216]) assert.ok(BLOCKHASH_REUSE_MS / slotMs <= 120, `${BLOCKHASH_REUSE_MS / slotMs} slots`); });
+
 test("blockhash: a failed fetch backs off (no call while it lasts), a recent blockhash is reused so the Post still goes out, and the back-off ends", async () => {
   const r = rig({ opts: { random: () => 0 } }); await r.pusher.init();
   let fail = false; const base = r.conn.getLatestBlockhash.bind(r.conn);
@@ -298,8 +300,8 @@ test("blockhash: a failed fetch backs off (no call while it lasts), a recent blo
   fail = true;
   const s1 = await tick(); assert.equal(r.conn.bhCalls, 2); assert.equal(s1.error, undefined); assert.equal(s1.sent, 1, "fetch failed (back-off 2 s) but the blockhash from 10 s ago is reused: the Post goes out");
   const s2 = await tick(); assert.equal(r.conn.bhCalls, 3); assert.equal(s2.sent, 1); // 2 s back-off over: tried again, failed (back-off 4 s)
-  const s3 = await tick(); assert.equal(r.conn.bhCalls, 4); assert.equal(s3.sent, 1); // failed again (back-off 8 s); the blockhash is 30 s old, still reusable
-  const s4 = await tick(); assert.equal(r.conn.bhCalls, 5); assert.equal(s4.sent, 0); assert.match(s4.error!, /429/); // 40 s old: nothing to reuse, the RPC's error is the tick's error (back-off 16 s)
+  const s3 = await tick(); assert.equal(r.conn.bhCalls, 4); assert.equal(s3.sent, 0); assert.match(s3.error!, /429/); // failed again (back-off 8 s); the blockhash is 30 s old = 125 slots at 239 ms: it would be dead before the Post lands (it was reused up to 40 s: 167 slots, and the Post vanished without a word)
+  const s4 = await tick(); assert.equal(r.conn.bhCalls, 5); assert.equal(s4.sent, 0); assert.match(s4.error!, /429/); // nothing to reuse, the RPC's error is the tick's error (back-off 16 s)
   const s5 = await tick(); assert.equal(r.conn.bhCalls, 5, "inside the back-off: no RPC call"); assert.match(s5.error!, /backing off after 4 failure/);
   fail = false;
   const s6 = await tick(); assert.equal(r.conn.bhCalls, 6); assert.equal(s6.error, undefined); assert.equal(s6.sent, 1); // back-off over: one call, it works
