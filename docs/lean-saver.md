@@ -43,7 +43,7 @@ The limits for the one: it answers 2 requests a second, is at most 35 slots late
 9,922 worlds, each with other nodes: the pools kept 96.5 % or more of their money, no buffer paid anything, nobody went broke. A worker makes a full turn about every 1 to 5 s, by `LEAN_RPC_PER_MIN`.
 
 **What it can not do.**
-- All its nodes are bad at once: dead, late, or hiding the same seat. Three nodes of three providers are the least for a saver. When all hide the same seat, nobody closes him; the saver says that the market does not add up, and the outsider, with other nodes, says it too (`R2_F3`).
+- All its nodes are bad at once: dead, late, or hiding the same seat. (An outsider whose nodes are all late by the same says what was true then.) Three nodes of three providers are the least for a saver. When all hide the same seat, nobody closes him; the saver says that the market does not add up, and the outsider, with other nodes, says it too (`R2_F3`).
 - Fewer than 2 requests a second from its best node for more than a few seconds. The bench (`bench/README.md`) says how many seats fit into a rate: 200 seats that fall together are out after 23 s at 2 a second, 2.4 s at 25.
 - **A node that invents answers.** The nodes of a saver are a paid provider and a spare of ours; such a one may hang, be late, refuse or be away. One that shows healthy seats as broke does not keep the others from serving a pool (`LIAR`), but its worker sends for what it is shown and pays for it: 61 SOL a day in that test, at the highest fee and 120 requests a minute. When a key loses more than "What it costs" says, take the node out; a small balance on the key and a lower `LEAN_FEE_MAX` keep the loss small.
 - A market whose pushers agree on nothing for 150 slots: no program takes a price then (`HISTORY_02`).
@@ -89,9 +89,13 @@ A transaction costs 0.000007 SOL at the lowest fee. Four markets whose prices ch
 `LEAN_RPC_PER_MIN` is the ceiling: 120 a minute for a node are 1.2 SOL a day for its worker at the lowest fee. Higher fees come on top only while something was sent and still shows. On devnet this is nothing; for mainnet marks could be sent by one worker in turn.
 
 ## Which programs
-The tests run on the files of c44 (RiskController 9db90da0, FeedRelay 5a24cc68, PushFeed f93d7ae6; percolator-lean#103). There the mark waits while a pool is past its stop, so being late costs the pool nothing, and the 75 slots are no condition for its money. What stays is the time for seats under their line.
+The tests run on the files of c45 (RiskController a6d3ad94, FeedRelay 5a24cc68, PushFeed f93d7ae6; percolator-lean#103). There the mark waits while a pool is past its stop, so being late costs the pool nothing, and the 75 slots are no condition for its money. What stays is the time for seats under their line.
 
 In a market with positions the mark goes to the price that the pushers agreed on, not to the limited one, by at most 1/1500 a slot and at most 25 slots for one agreement. Between two agreements the relay does not let it move: no mark is sent then, and the outsider does not call it late. So the pushers have to agree at least every 25 slots; ours do every 15.
+
+The age of a price is that of the last agreement (`aggTime` of the feed), not that of the posts: a pusher keeps only its last post, so the posts can all be newer than what they agreed on (`AW10_AGREED`).
+
+Op 23 (a side worth more than half of the pool) closes nothing while the agreed price is more than 1 % from the mark, and lands without an error. The saver sends it only within that 1 %, op 22 does not wait for it, and the outsider counts its time only then.
 
 The FeedRelay has to be told once which RiskController it belongs to (`setControl`, after `initRelayRoot`), else it refuses every mark of a market with positions (984). It takes the RiskController of c40 or later only.
 
