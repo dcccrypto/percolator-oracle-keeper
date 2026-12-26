@@ -94,6 +94,23 @@ export class Slots {
 /** at most `rate` reads a second, `burst` at once: a free node answers 40 in 10 s */
 export class Reads { private left: number; private t = 0; constructor(private rate: number, private burst: number) { this.left = burst; } have(now: number) { if (this.t) this.left = Math.min(this.burst, this.left + ((now - this.t) / 1000) * this.rate); this.t = now; return this.left; } take() { this.left--; } /** the node said: too many */ refused() { this.left = Math.min(this.left, -this.rate / 2); } }
 /** one reader with the slot of its last round: the oldest answer counts */
+/** how long a node that refused, or said nothing for ANSWER_MS, is left alone */
+export const AWAY_MS = 30_000, ANSWER_MS = 1_500;
+/** The nodes that the pools are read from, best first. When one refuses the next one is asked in the same round. All refuse: the round has no answer, as with one node. */
+export class Nodes<N> {
+  private away: number[];
+  constructor(private nodes: N[], private now: () => number, private log: (s: string) => void, private answerMs = ANSWER_MS) { this.away = nodes.map(() => 0); }
+  async ask<T>(f: (n: N) => Promise<T>): Promise<T> {
+    const t = this.now(), order = this.nodes.map((_, i) => i).sort((a, b) => Number(this.away[a]! > t) - Number(this.away[b]! > t) || a - b); let why: unknown;
+    for (const i of order) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try { const r = await Promise.race([f(this.nodes[i]!), new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("no answer")), this.answerMs); })]); if (this.away[i]) { this.away[i] = 0; this.log(`node ${i + 1} of ${this.nodes.length} answers again`); } return r; }
+      catch (e) { why = e; if (!this.away[i]) this.log(`node ${i + 1} of ${this.nodes.length} left alone: ${String((e as Error)?.message ?? e).replace(/https?:\S+/g, "").slice(0, 100)}`); this.away[i] = this.now() + AWAY_MS; }
+      finally { clearTimeout(timer); }
+    }
+    throw why;
+  }
+}
 export interface Lane { reader: PoolReader; /** starts a round */ reset(): void; slot(): number | undefined }
 
 export class OrdersFeed {

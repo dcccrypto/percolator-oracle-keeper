@@ -1,6 +1,6 @@
 /**
  * Runs lean/orders-feed.ts next to one price server. Reads only: the stack's pools and their relays from the chain, the tokens' DEX pools from a mainnet RPC.
- *   OF_RPC_URL, OF_POOL_RPC_URL, OF_MANIFEST (public stack manifest), OF_FEEDS (the state file of this machine's pusher: which feed reads which pools),
+ *   OF_RPC_URL, OF_POOL_RPC_URL (one or more, best first, with commas between: when one refuses the next one is asked), OF_MANIFEST (public stack manifest), OF_FEEDS (the state file of this machine's pusher: which feed reads which pools),
  *   OF_MARKETS (file it writes for the price server), OF_PORT, OF_READS (3.8, a second: a free node takes 40 in 10 s), OF_MIN_USD (5),
  *   OF_CAP_SHARE: a side of a market may be worth this share of the token's DEX pools: 0.1 where the money is not real, on mainnet 0.00035 and never more (lean/orders-feed.ts)
  * GET /ticks: one JSON line per price, for as long as the connection stays; GET /hot?m=<pool>: somebody has it open; GET /order?m=<pool>: an order waits for its price; GET /: health.
@@ -9,7 +9,7 @@
 import * as fs from "node:fs";
 import * as http from "node:http";
 import { Connection, PublicKey, type Commitment } from "@solana/web3.js";
-import { capShare, OrdersFeed, Reads, Slots, type FeedMarket, type Lane, type Tick } from "./lean/orders-feed.ts";
+import { capShare, Nodes, OrdersFeed, Reads, Slots, type FeedMarket, type Lane, type Tick } from "./lean/orders-feed.ts";
 import { parseAnyFeed } from "./lean/pushfeed/feed.ts";
 import { loadPolicy } from "./lean/pushfeed/policy.ts";
 import { PoolReader } from "./lean/pushfeed/sources/pool.ts";
@@ -20,14 +20,15 @@ import { deriveRcPda, RC_CFG_SIZE } from "./lean/rewrite/vendor/companions/risk.
 const need = (k: string) => { const v = process.env[k]; if (!v) throw new Error(`${k} is not set`); return v; };
 const now = Date.now, log = (s: string) => console.log(`${new Date().toISOString()} ${s}`);
 const M = JSON.parse(fs.readFileSync(need("OF_MANIFEST"), "utf8")), id = (n: string) => new PublicKey(M.programs[n].id), rc = id("risk_controller"), relayProg = id("feed_relay");
-const conn = new Connection(need("OF_RPC_URL"), { commitment: "processed", disableRetryOnRateLimit: true }), dex = new Connection(need("OF_POOL_RPC_URL"), { commitment: "processed", disableRetryOnRateLimit: true });
+const conn = new Connection(need("OF_RPC_URL"), { commitment: "processed", disableRetryOnRateLimit: true }), dexes = need("OF_POOL_RPC_URL").split(",").map((u) => new Connection(u.trim(), { commitment: "processed", disableRetryOnRateLimit: true })), dex = dexes[0]!;
 const outs = new Set<http.ServerResponse>(), send = (t: Tick) => { const s = JSON.stringify(t) + "\n"; for (const r of outs) r.write(s); };
 const slots = new Slots(); 
 // the first shred of a slot is the earliest news that it runs; an answer of the state of slot X says that X is over
 dex.onSlotUpdate((u) => { if (u.type === "firstShredReceived" || u.type === "createdBank") slots.hear(u.slot, now()); }); dex.onSlotChange((s) => slots.hear(s.slot, now()));
+const nodes = new Nodes(dexes, now, log);
 const lane = (): Lane => {
   let slot: number | undefined;
-  const c = { getMultipleAccountsInfo: async (ks: PublicKey[], co?: Commitment) => { const r = await dex.getMultipleAccountsInfoAndContext(ks, co); slots.hear(r.context.slot + 1, now()); slot = Math.min(slot ?? Infinity, r.context.slot); return r.value; } };
+  const c = { getMultipleAccountsInfo: async (ks: PublicKey[], co?: Commitment) => { const r = await nodes.ask((n) => n.getMultipleAccountsInfoAndContext(ks, co)); slots.hear(r.context.slot + 1, now()); slot = Math.min(slot ?? Infinity, r.context.slot); return r.value; } };
   return { reader: new PoolReader(c, now, 5_000, undefined, 0, "processed"), reset: () => { slot = undefined; }, slot: () => slot };
 };
 const share = capShare(process.env.OF_CAP_SHARE, await conn.getGenesisHash()); log(`a side may be worth ${share * 100} % of a token's pools`);

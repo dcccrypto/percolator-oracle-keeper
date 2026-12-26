@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { CAP_MAINNET, CAP_OF_DEPTH, capShare, COLD_MS, DAY_MS, EARLY_MS, HOT_MS, LATE_MS, Lowest, MAINNET, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, STEADY_MS, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
+import { Nodes, CAP_MAINNET, CAP_OF_DEPTH, capShare, COLD_MS, DAY_MS, EARLY_MS, HOT_MS, LATE_MS, Lowest, MAINNET, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, STEADY_MS, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
 import { loadPolicy, type PoolLeg } from "./pushfeed/policy.ts";
 import { DEXES, legKey, PoolReader, Unread } from "./pushfeed/sources/pool.ts";
 import { expandUserPolicy, SOL_USD_LEG, USDC_MINT, type FeedEvent } from "./pushfeed/user-policy.ts";
@@ -154,4 +154,13 @@ test("a Meteora DLMM pool, whose bins are not read, sets no price and no limit: 
   const r = new Fake({ [P[0]]: 0.5, [P[1]]: 0.00202 }, { [P[0]]: 1_000_000, [P[1]]: 5_000 }), alone = market("a", -9, [["md", P[0], "USDC"]]), both = market("b", -9, [["md", P[0], "USDC"], ["rl", P[1], "USDC"]]);
   assert.equal(priceOf(alone, r as never, () => true), undefined); assert.deepEqual(priceOf(both, r as never, () => true), { px: 2_020_000n, depthUsd: 10_000 });
   const s = start(r, [alone, both]); await s.f.round(); assert.deepEqual(s.out.map((x) => x.px), ["2020000"]); assert.ok(!r.legs.flat().includes(P[0]));
+});
+
+test("pools: when the first node refuses or says nothing the next one answers in the same round, and the first one is asked again after a while", async () => {
+  let t = 1_000, bad: "" | "refuses" | "silent" = ""; const said: string[] = [], asked = [0, 0], ns = new Nodes([0, 1], () => t, (s) => said.push(s), 20);
+  const ask = () => ns.ask(async (n) => { asked[n]!++; if (n === 0 && bad === "refuses") throw new Error("429 at https://node.example/?key=SECRET"); if (n === 0 && bad === "silent") return new Promise<number>(() => {}); return n; });
+  assert.equal(await ask(), 0); assert.deepEqual(asked, [1, 0]); bad = "refuses"; assert.equal(await ask(), 1); assert.deepEqual(asked, [2, 1]);
+  t += 10_000; assert.equal(await ask(), 1); assert.deepEqual(asked, [2, 2], "left alone"); t += 25_000; bad = "silent"; assert.equal(await ask(), 1); assert.deepEqual(asked, [3, 3]);
+  t += 31_000; bad = ""; assert.equal(await ask(), 0); assert.deepEqual(asked, [4, 3]); assert.ok(!said.join().includes("SECRET")); assert.equal(said.length, 2, said.join());
+  const both = new Nodes([0, 1], () => t, () => {}, 20); let n = 0; const all = () => both.ask(async () => { n++; throw new Error("no"); }); await assert.rejects(all()); await assert.rejects(all()); assert.equal(n, 4, "all are away: all are asked all the same");
 });
