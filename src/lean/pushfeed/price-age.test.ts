@@ -19,7 +19,7 @@ const pool = (base: string, quote: string, price: number): AccountInfo<Buffer> =
   d.writeBigUInt64LE(q & (2n ** 64n - 1n), 65); d.writeBigUInt64LE(q >> 64n, 73); new PublicKey(base).toBuffer().copy(d, 101); new PublicKey(quote).toBuffer().copy(d, 181);
   return { data: d, owner: new PublicKey(WHIRLPOOL_PROGRAM), lamports: 1, executable: false };
 };
-interface World { /** price of each pool, in its quote */ pools: number[]; sol: number; /** Jupiter's last trade: its price in USD, and how many seconds before T0 (or after) it was made */ trade: { usd: number; at: number }; /** the slots stand still from this second on */ halt?: number; /** Jupiter's index stands still from this second on */ hung?: number; noBlock?: boolean; /** the pools' node is this many slots behind */ late?: number }
+interface World { /** price of each pool, in its quote */ pools: number[]; sol: number; /** Jupiter's last trade: its price in USD, and how many seconds before T0 (or after) it was made */ trade: { usd: number; at: number }; /** the slots stand still from this second on */ halt?: number; /** Jupiter's index stands still from this second on */ hung?: number; noBlock?: boolean; /** the pools' node is this many slots behind */ late?: number; /** and once in 50 s it names one that is this many ahead */ odd?: number }
 /** `secs` ticks of one second over the real sources; what the feed shows after each: the price of the last post, how old, and why there was none now */
 async function run(quote: "USDC" | "SOL", w: World, secs: number, change: (t: number, w: World) => void = () => {}) {
   const mint = Keypair.generate().publicKey.toBase58(), quoteMint = quote === "SOL" ? SOL : USDC, at = w.pools.map(() => Keypair.generate().publicKey.toBase58()), solPool = Keypair.generate().publicKey.toBase58();
@@ -28,7 +28,7 @@ async function run(quote: "USDC" | "SOL", w: World, secs: number, change: (t: nu
     sources: [...at.map((p) => ({ kind: "pool", twapSec: 20, maxAgeSec: 15, ...leg(p, mint, quoteMint), ...(quote === "SOL" ? { quote: leg(solPool, SOL, USDC) } : {}) })), { kind: "jupiter-v3", mint, maxAgeSec: 15 }] }).policy;
   let t = 0; const slotAt = (s: number) => 400_000_000 + Math.floor(s * 2.5), nowMs = () => (T0 + t) * 1000;
   const read = (keys: PublicKey[]) => keys.map((k) => { const s = k.toBase58(), i = at.indexOf(s); return i >= 0 ? pool(mint, quoteMint, w.pools[i]!) : s === solPool ? pool(SOL, USDC, w.sol) : null; });
-  const conn = { getMultipleAccountsInfo: async (keys: PublicKey[]) => read(keys), getMultipleAccountsInfoAndContext: async (keys: PublicKey[]) => ({ context: { slot: slotAt(Math.min(t, w.halt ?? Infinity)) - (w.late ?? 0) }, value: read(keys) }) };
+  const conn = { getMultipleAccountsInfo: async (keys: PublicKey[]) => read(keys), getMultipleAccountsInfoAndContext: async (keys: PublicKey[]) => ({ context: { slot: slotAt(Math.min(t, w.halt ?? Infinity)) - (w.late ?? 0) + (t % 50 === 0 ? w.odd ?? 0 : 0) }, value: read(keys) }) };
   const fetchFn = (async () => ({ ok: true, status: 200, json: async () => ({
     [mint]: { usdPrice: w.trade.usd, ...(w.noBlock ? {} : { blockId: slotAt(w.trade.at) }) }, [SOL]: { usdPrice: w.sol, ...(w.noBlock ? {} : { blockId: slotAt(Math.min(t, w.hung ?? Infinity)) }) } }) })) as unknown as typeof fetch;
   const hub = new SourceHub({ fetchFn, nowMs, timeoutMs: 1000, hermes: { url: "http://x" }, jupiter: { url: "http://x" }, coingecko: { url: "http://x", plan: "demo" }, allowFixed: false, pool: new PoolReader(conn, nowMs) });
@@ -88,6 +88,9 @@ test("the good node of the pools goes silent and one that is 40 s behind stands 
   const r = await run("USDC", quiet(), 300, (t, w) => { if (t === 60) w.late = 100; }); assert.ok(r.at(59).now.ok);
   for (let s = 80; s <= 300; s++) assert.equal(r.at(s).now.ok, false, `second ${s}`);
   const k = await run("USDC", quiet(), 200, (t, w) => { if (t === 60) w.late = 5; }); assert.ok(k.longest(20) <= 11, `${k.longest(20)}`);
+});
+for (const odd of [20, 200, 5_000]) test(`now and then the pools' node names a slot ${odd} ahead: no price stops for it, also right after a start`, async () => {
+  for (const from of [0, 60]) { const r = await run("USDC", quiet(), 200, (t, w) => { if (t === from) w.odd = odd; }); assert.ok(r.longest(from ? 20 : 40) <= 11, `from ${from}: ${r.longest(from ? 20 : 40)} s without a post`); }
 });
 test("two pools, one of them read before our last post: it still says that the other is right, so Jupiter does not pull the price (2.9 % in one step)", () => {
   for (const jup of [95.7, 98.2, 100, 101.8, 104.4]) { const v = val([ob("pool", 100), ob("pool", 100.02, 5), ob("jupiter-v3", jup)]); assert.ok(v.ok && Math.abs(Number(v.price) / 1e8 - 1) < 0.0001 && v.pubTime >= BigInt(NOW - 3), `Jupiter ${jup}: ${v.ok ? v.price : v.detail}`); }

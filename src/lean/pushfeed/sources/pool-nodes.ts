@@ -11,8 +11,7 @@ export const NODE_REST_MS = 15_000;
 /** a node that does not answer in this time counts as failed */
 export const NODE_WAIT_MS = 2_500;
 /**
- * 6 s: an answer this far behind the newest one seen is no reading of now. A node that stands in for longer sets the newest slot itself; then Jupiter tells what it is
- * behind (`told` in pool.ts). Measured on 26 Dec 2026: the free nodes were 0 to 3 slots behind the paid one.
+ * 6 s: with an answer this far behind the newest one seen the next node is asked. Measured on 26 Dec 2026: the free nodes were 0 to 3 slots behind the paid one.
  */
 export const NODE_LAG_SLOTS = 15;
 
@@ -28,26 +27,27 @@ export function firstOf(nodes: PoolNode[], o: { now?: () => number; log?: (l: st
     let timer: NodeJS.Timeout | undefined;
     try {
       const r = await Promise.race([call(i, keys), new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("pool node: no answer in time")), NODE_WAIT_MS); })]);
-      if (r.slot < newest - NODE_LAG_SLOTS) throw new Error(`pool node is ${newest - r.slot} slots behind`);
-      newest = Math.max(newest, r.slot);
       return { context: { slot: r.slot }, value: r.value };
     } finally { clearTimeout(timer); }
   };
   /** with the slot of the answer: a reading is as old as that (pool.ts `timeOf`) */
   const first = async (keys: PublicKey[]) => {
       const t = now(), order = nodes.map((_, i) => i).sort((a, b) => Number(restUntil[a]! > t) - Number(restUntil[b]! > t) || a - b);
-      let err: unknown;
+      let err: unknown, late: { i: number; v: Awaited<ReturnType<typeof ask>> } | undefined;
+      const take = (i: number) => { restUntil[i] = -Infinity; if (i !== on) { on = i; o.log?.(`PFP POOLNODE now=${i}`); } };
       for (const i of order) {
         try {
           const v = await ask(i, keys);
-          restUntil[i] = -Infinity; if (i !== on) { on = i; o.log?.(`PFP POOLNODE now=${i}`); }
-          return v;
+          if (v.context.slot < newest - NODE_LAG_SLOTS) { restUntil[i] = now() + NODE_REST_MS; if (!late || v.context.slot > late.v.context.slot) late = { i, v }; continue; }
+          newest = Math.max(newest, v.context.slot); take(i); return v;
         } catch (e) {
           err ??= e;
           // a connection that was closed under us says nothing about the node
           if (!/hang up|ECONNRESET/i.test(String((e as Error)?.message))) restUntil[i] = now() + NODE_REST_MS;
         }
       }
+      // none is near the newest slot: the good one is silent, or that slot never was (a node behind the one address named it). The best of them, with its own slot: the reader knows how old that is
+      if (late) { newest = late.v.context.slot; take(late.i); return late.v; }
       throw err;
   };
   return { getMultipleAccountsInfoAndContext: first, getMultipleAccountsInfo: async (keys) => (await first(keys)).value };

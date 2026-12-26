@@ -144,7 +144,7 @@ export interface PoolConn {
 /** how long a slot is taken to be when a node is some slots behind one that answered before */
 const SLOT_MS = 400;
 /** a node that is well was 0 to 3 slots behind the best one (26 Dec 2026), and Jupiter's answer is timed in whole seconds; were it more, a reading is told 2 s older than it is, no worse */
-const TOLD_SLACK_SLOTS = 5;
+const TOLD_SLACK_SLOTS = 5, AHEAD_SLOTS = 15, /** slots do not come faster than this */ LEAST_SLOT_MS = 350;
 export const legKey = (l: PoolLeg) => `${l.dex}:${l.pool}:${l.baseMint}/${l.quoteMint}`;
 interface Sample { tMs: number; price: number }
 
@@ -164,20 +164,23 @@ export class PoolReader {
     /** how long a reading may stand in for the ones after it, when the limit does not make the rounds longer; Infinity = until the next one, however long that takes */ private holdMs = Infinity) {}
   /** the newest slot that a node answered at, and when we first heard of it */
   private top: { slot: number; tMs: number } | null = null;
-  private heard: { slot: number; tMs: number } | null = null;
+  private heard: { slot: number; tMs: number; runs: boolean } | null = null;
   /**
-   * The chain was at `slot` at `tMs`, says Jupiter. Among the nodes alone a slow one shows only until it has passed the last slot of the better one that went silent; then its state of a minute ago would be "now".
-   * It only ever makes a reading older, and only the last thing told counts.
+   * The chain was at `slot` at `tMs`, says Jupiter. The nodes alone do not show it when a slow one stands in for a good one that went silent (once it has passed the last slot of that one, its state of a minute
+   * ago would be "now"), or when one names a slot that never was (then every good reading after it would be old). An index that stands still (`runs`) says nothing.
    */
-  told(slot: number, tMs: number): void { if (!this.heard || tMs > this.heard.tMs || (tMs === this.heard.tMs && slot > this.heard.slot)) this.heard = { slot, tMs }; }
+  told(slot: number, tMs: number): void { const h = this.heard, d = h ? tMs - h.tMs : Infinity; if (d >= 3_000) this.heard = { slot, tMs, runs: !h || (slot - h.slot) * 2 * SLOT_MS >= d }; }
   /**
    * The time of what was read at `slot`. An answer is as old as its slot, not as our question: while the chain stands still, or a node hangs, every read shows the same old state, and with our own time on it
    * a price from hours ago would look new. A node behind the others is that much older.
    */
   private timeOf(slot: number | undefined, now: number): number {
     if (slot === undefined) return now;
+    const h = this.heard?.runs ? this.heard : null, most = h ? h.slot + (now - h.tMs) / LEAST_SLOT_MS + AHEAD_SLOTS : Infinity; // no chain is further than this
+    if (this.top && this.top.slot > most) this.top = null;
+    if (slot > most) return now;
     if (!this.top || slot > this.top.slot) this.top = { slot, tMs: now };
-    const own = this.top.tMs - (this.top.slot - slot) * SLOT_MS, h = this.heard;
+    const own = this.top.tMs - (this.top.slot - slot) * SLOT_MS;
     return h && h.slot - slot > TOLD_SLACK_SLOTS ? Math.min(own, h.tMs - (h.slot - slot) * SLOT_MS) : own;
   }
   /** with a call limit: how long it takes to read all legs once */ private lapMs = 0;

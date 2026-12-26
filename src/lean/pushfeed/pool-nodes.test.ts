@@ -58,3 +58,7 @@ test("the paid node fails for a minute: the free one, a little behind, carries t
   paid = true; await go(16); assert.equal(age(), 0); assert.deepEqual(said, ["PFP POOLNODE now=1", "PFP POOLNODE now=0"]);
   paid = free = false; await go(10); assert.equal(age(), 10);
 });
+test("a node names once a slot that never was: the next round has a reading all the same, and the order of the nodes stays", async () => {
+  const calls: string[] = []; let t = 0, a = 1_000; const c = firstOf([node("a", () => a, calls), node("b", () => 1_001, calls)], { now: () => t });
+  a = 6_000; assert.equal(await read(c), "a"); a = 1_002; t += 10_000; assert.equal(await read(c), "a"); calls.length = 0; t += 10_000; assert.equal(await read(c), "a"); assert.deepEqual(calls, ["a"]);
+});
