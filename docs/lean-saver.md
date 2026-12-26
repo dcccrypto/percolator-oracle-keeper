@@ -54,9 +54,9 @@ One pool of $50,000 past its stop, one saver, one node that refuses everything a
 
 | requests a minute | 5 winners | 20 winners | 60 winners | 20 winners and 100 other seats |
 |---|---|---|---|---|
-| 60 | served 14, over 51 | 12, 150 | 30, 546 | 38, 351 |
-| 120 | 5, 21 | 6, 60 | 24, 194 | 8, 114 |
-| 240 | 4, 10 | 6, 30 | 6, 77 | 15, 51 |
+| 60 | served 12, over 45 | 12, 148 | 25, 541 | 50, 334 |
+| 120 | 4, 16 | 5, 59 | 10, 184 | 6, 95 |
+| 240 | 3, 10 | 4, 29 | 8, 77 | 15, 52 |
 
 The pool kept 97.4 % of its money in all of them, because its mark waits. So: 120 is the least for a node of a saver, 240 is what it should have. A pool with more winners needs more time, not more money.
 
@@ -67,17 +67,17 @@ One on the Mac and one on AWS, each with a key and nodes of its own. 30 seats ge
 |---|---|
 | both well | 5 |
 | one hangs for good, the other is well | 4 |
-| one hangs, the other may ask 2 times a second | 6 |
-| one hangs, the other has a node 35 slots behind | 39 |
+| one hangs, the other may ask 2 times a second | 5 |
+| one hangs, the other has a node 35 slots behind | 38 |
 | both have a node 35 slots behind | 38 |
-| one says a wrong slot and hides accounts, the other loses half of what it sends | 25 |
+| one says a wrong slot and hides accounts, the other loses half of what it sends | 21 |
 
-All were closed, no buffer paid, and no transaction landed for nothing. A seat is broke some 190 slots after its line in a crash (c40's own measurement).
+All were closed, no buffer paid, and no transaction landed for nothing. A seat is broke some 190 slots after its line in a crash (measured on c40).
 
 Each copy has one node here. With a second or third good node the lines with a late or hanging node become the first one (`AW6_F1A`, `AW6_F5`).
 
 ## What it costs
-A transaction costs 0.000007 SOL at the lowest fee. Four markets whose prices change by up to 0.2 % every second, all day (up to eight marks fit into one transaction):
+A transaction costs 0.000007 SOL at the lowest fee. Four markets whose prices change by up to 0.2 % every second, all day (up to eight marks fit into one transaction; measured on c40):
 
 | | transactions a minute | SOL a day |
 |---|---|---|
