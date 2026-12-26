@@ -2,13 +2,14 @@
  * saver/outsider.ts — says whether the savers do their work. It has nodes of its own, sends nothing, asks no saver, and judges by what the chain shows, with rules of its own (none from work.ts).
  *
  *   2  somebody has to come now: a pool is past its stop, somebody is broke or under his maintenance margin, or a mark stands far from a young price, and nothing has changed about it for longer than a saver needs
- *   1  it can not see everything, prices are old, or a key runs out of SOL
+ *   1  it can not see everything, prices are old, a key runs out of SOL, or somebody takes money out of a loss buffer (drains.ts)
  * One runs on each machine that has a saver (docs/lean-saver.md). Its file has the form of the keepers' health files, so the watch on the Mac reads it as one of them; that one also says when the file gets old.
  */
 import type { PublicKey } from "@solana/web3.js";
 import { isOpen, mkt, type Pfl } from "../rewrite/core.js";
 import { STATUS, math, sideOfMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
 import { lossBook, sideOver } from "../rewrite/vendor/companions/orders.js";
+import { Drains } from "./drains.js";
 import { Reader } from "./reader.js";
 import type { Pool } from "./work.js";
 
@@ -22,12 +23,14 @@ export class Outsider extends Reader {
   async run(stop: AbortSignal): Promise<void> { while (!stop.aborted) { await this.round().catch((e) => this.say("round", String(e))); await this.o.nodes.clock.sleep(EVERY_MS); } }
   async round(): Promise<void> { await this.see(() => 2); for (const k of this.keys) await this.o.nodes.ask("getBalance", (c) => c.getBalance(k, "confirmed"), { ms: 4_000 }).then((x) => this.sol.set(k.toBase58(), x), () => undefined); this.oddMs = [...this.pools.keys()].some((k) => this.hidden(k)) ? this.oddMs ?? this.now : null; }
 
+  private readonly drains = new Drains();
   /** for how many slots this has looked like that */
   private stands(id: string, as: string, now: Set<string>): number { now.add(id); const x = this.seen.get(id); if (x && x.as === as) return this.slot - x.slot; this.seen.set(id, { as, slot: this.slot }); return 0; }
   verdict(): Verdict {
     const bad: string[] = [], warn: string[] = [], now = new Set<string>(), blind = this.now - (this.lookMs || this.startMs);
     if (blind > BLIND_MS) bad.push(`nothing could be read for ${Math.round(blind / 1_000)} s`); if (this.oddMs !== null && this.now - this.oddMs > BLIND_MS) warn.push(`the seats that the nodes show do not add up on ${[...this.pools.keys()].filter((k) => this.hidden(k)).slice(0, 3).join(", ")}`);
     for (const { pool } of this.pools.values()) this.judge(pool, now, bad, warn);
+    this.drains.look(new Map([...this.pools].map(([k, x]) => [k, x.pool])), new Map([...this.pools].map(([k, x]) => [k, x.pool.m])), this.rows.values(), new Set([...this.pools.values()].flatMap(({ pool }) => (pool.lp ? [pool.lp.key] : []))), this.now); warn.push(...this.drains.falling.values(), ...this.drains.unlocked.values());
     for (const [k, x] of this.sol) if (x < this.crit) bad.push(`the key ${k} has only ${(x / 1e9).toFixed(3)} SOL`); else if (x < this.warn) warn.push(`the key ${k} has ${(x / 1e9).toFixed(3)} SOL left`);
     for (const k of this.seen.keys()) if (!now.has(k)) this.seen.delete(k); return { code: bad.length ? 2 : warn.length ? 1 : 0, reasons: [...bad, ...warn].slice(0, 12) };
   }

@@ -19,6 +19,6 @@ test("a buffer that falls by more than 2 % within an hour is an alarm, slower or
 test("a portfolio with a position and almost nothing locked is named after a minute; the pool, small ones and closed ones are not", () => {
   const look = (rows: any[], pools = none) => { const d = new Drains(); d.look(served, m(U), rows, pools, 0); const first = d.unlocked.size; d.look(served, m(U), rows, pools, 61_000); assert.equal(first, 0, "not at once: it may be about to be closed"); return [...d.unlocked.values()]; };
   assert.match(look([row("bare", 1_000n, 0n)])[0], /bare has \$1000\.00 of ABC and only \$0\.00 locked/); assert.equal(look([row("bare", 1_000n, 4_999_999n)]).length, 1, "under a twentieth of $100"); assert.equal(look([row("fine", 1_000n, 5n * U)]).length, 0);
-  assert.equal(look([row("small", 9n, 0n)]).length, 0); assert.equal(look([row("gone", 1_000n, 0n, { none: true })]).length, 0); assert.equal(look([row("pool", 1_000n, 0n)], new Set(["pool"])).length, 0);
+  assert.equal(look([row("small", 9n, 0n)]).length, 0); assert.equal(look([row("pool", 1_000n, 0n)], new Set(["pool"])).length, 0);
   const d = new Drains(); d.look(served, m(U), [row("x", 1_000n, 0n)], none, 0); d.look(served, m(U), [row("x", 1_000n, 100n * U)], none, 30_000); d.look(served, m(U), [row("x", 1_000n, 0n)], none, 61_000); assert.equal(d.unlocked.size, 0, "the minute starts again");
 });

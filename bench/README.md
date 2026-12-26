@@ -14,7 +14,7 @@ bench/run.sh check [N]                            the model behind the yardstick
 
 Without `--keeper` it tests the checkout it lies in. A checkout needs its `node_modules`. The end code is 0 only if everything passes. Results: `bench/out/<commit>/TABLE.md` and `*.jsonl` (every row has its spec, so it can be run again with `spec`).
 
-Options: `--which full|launch|both` (keeper.ts, launch.ts; default: launch.ts too if the checkout has one), `--jobs 2`, `--minutes 10` and `--seed 1` and `--rate 25` and `--crowd 80` (search), `--most 900` (seconds for one crowd).
+Options: `--which full|launch|both` (keeper.ts; ../saver/saver.ts, or launch.ts in an older checkout), `--jobs 2`, `--minutes 10` and `--seed 1` and `--rate 25` and `--crowd 80` (search), `--most 900` (seconds for one crowd).
 Long form in the queue: `~/orch-lab/bin/heavy run --name keeper-stress --mem 4 -- bench/run.sh --keeper CHECKOUT long`.
 
 ## What is real, what is modelled

@@ -24,7 +24,7 @@ const ran = (s: Sim, op: number, ok = true): number => s.w.landed.filter((x) => 
 /** he was served in time, and it cost what the stop costs */
 const well = (x: Stage, c: any, served = N, left = 0.78): void => { c.diagnostic(`served within ${x.see.longest} slots, all out after ${x.see.over.length}, ${(x.see.left * 100).toFixed(1)} % of the pool left, the buffer paid $${x.see.paid.toFixed(2)}, ${JSON.stringify(x.s.savers[0]?.is.sends)}`); assert.ok(x.see.over.length > 0, "it never got to its stop"); assert.ok(!x.wins.some((y) => x.s.open(y)) || x.s.w.slot - x.see.lastOver > 30, "it is past its stop at the end"); assert.ok(x.see.longest <= served, `${x.see.longest} slots`); assert.ok(x.see.left >= left, `${x.see.left}`); assert.equal(x.s.w.conserved(), 0n); };
 const nodes = (s: Sim, l: Habit[]) => l.map((h) => s.node(h));
-const outsider = (s: Sim) => { const { w } = s, o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: { percolator: w.ids.percolator, dex: w.dex.publicKey as any, launcher: w.ids.launcher, feedRelay: w.ids.feed_relay, riskController: w.ids.risk_controller }, log: () => undefined }); void o.run(new AbortController().signal); return o; };
+const outsider = (s: Sim) => { const { w } = s, o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: s.pins, log: () => undefined }); void o.run(new AbortController().signal); return o; };
 
 // ---- nodes
 for (const [name, habits, perMin] of [

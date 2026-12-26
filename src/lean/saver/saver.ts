@@ -7,16 +7,16 @@
  *                        refusal names the one that is dropped. Who is in one op 22 together is drawn anew each time
  * What it remembers: the newest bytes of each account, since when each thing is due and when it was last sent (for the fee, and to see the effect before it is sent again), one blockhash. A restart loses nothing.
  * When there is more to do than places, they are drawn by lot, each with the chance of the money that stands on it.
- * Launches, fees, records, owners' wishes, tidying: another process (rewrite/launch.ts). Whether this one does its work is said by a third (outsider.ts), not by itself.
+ * Launches, fees, records, owners' wishes, tidying: another process (helper.ts). Whether this one does its work is said by a third (outsider.ts), not by itself.
  */
 import bs58 from "bs58";
 import { ComputeBudgetProgram, Transaction, type Keypair, type TransactionInstruction } from "@solana/web3.js";
-import { refusal, type Fired } from "../rewrite/chain.js";
+import { refusal, type Fired } from "../rewrite/answers.js";
 import { TX_MAX, errText, txSize } from "../rewrite/core.js";
 import { closeUnder } from "../rewrite/vendor/companions/orders.js";
 import type { Nodes } from "./nodes.js";
 import { LOOK_MS, Reader, type Pins } from "./reader.js";
-import { LATE, UNDER_MOST, due, pastStop, standing, type Job } from "./work.js";
+import { UNDER_MOST, due, pastStop, standing, type Job } from "./work.js";
 
 /** the time between two looks */ const LEAST_MS = 1_000, MOST_MS = 5_000; const SEND_MS = 4_000; /** so many requests at once: nodes refuse more, or a second's worth */ const BURST = 20;
 /** what was sent is sent again when a look so many slots later still shows it */ const SEEN_SLOTS = 5;
@@ -40,10 +40,12 @@ export class Saver extends Reader {
     return Math.max(50, Math.min(MOST_MS, Math.max(LEAST_MS, ((asked + sent) * 60_000) / perMin)) - (this.now - t));
   }
 
-  /** what the last answers show as due, and since when */
+  /** what is due on each market; one that can not be worked out does not keep the others from it */
+  protected wants(late: (id: string) => number): Job[] { const { percolator, dex } = this.o.pins; return [...this.pools.values()].flatMap(({ pool }) => { try { return due(pool, percolator, dex, BigInt(this.slot), late); } catch (e) { this.say(`due:${pool.m.key}`, `DUE ${pool.name}: ${errText(e).slice(0, 160)}`); return []; } }); }
+  /** the same, and since when */
   plan(): Job[] {
-    const { pins } = this.o, out: Job[] = [], seen = new Set<string>(), late = (id: string) => { const d = this.due.get(id); return d && d.first !== null ? this.slot - d.first : 0; };
-    for (const { pool } of this.pools.values()) try { for (const j of due(pool, pins.percolator, pins.dex, BigInt(this.slot), late)) { if (j.kind === "mark") j.id += `:${pool.m.lastOracleSlot}`; out.push(j); for (const id of [j.id, `${j.kind}:${j.market}`]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0 }); } } } catch (e) { this.say(`due:${pool.m.key}`, `DUE ${pool.name}: ${errText(e).slice(0, 160)}`); }
+    const out: Job[] = [], seen = new Set<string>(), late = (id: string) => { const d = this.due.get(id); return d && d.first !== null ? this.slot - d.first : 0; };
+    for (const j of this.wants(late)) { if (j.kind === "mark") j.id += `:${this.pools.get(j.market)!.pool.m.lastOracleSlot}`; out.push(j); for (const id of [j.id, `${j.kind}:${j.market}`]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0 }); }}
     for (const id of this.due.keys()) if (!seen.has(id)) this.due.delete(id); return out;
   }
   /** the instructions of one part of a transaction: one job, or several seats of one pool in one op 22 */

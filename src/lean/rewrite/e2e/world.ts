@@ -22,7 +22,6 @@ import * as LC from "../vendor/companions/launcher.js";
 import * as RC from "../vendor/companions/risk.js";
 import { loadRewriteConfig } from "../config.js";
 import { Keeper } from "../keeper.js";
-import { LaunchKeeper } from "../launch.js";
 import { readMarket, readPortfolio, mkt } from "../core.js";
 
 const REAL = process.env.LEAN_REAL_PROGRAMS === "1", here = path.join(import.meta.dirname, "programs"), CORE = process.env.LEAN_ELF_CORE || (REAL ? here : ""), OURS = process.env.LEAN_ELF_OURS || (REAL ? here : ""), LITE = process.env.LITESVM_DIR || (REAL ? import.meta.dirname : "");
@@ -213,10 +212,6 @@ export class World {
   keeper(o: { official?: Record<string, Launched>; /** takeover portfolios for the markets of the manifest */ takers?: PublicKey[]; /** and for those that users launched */ userTakers?: PublicKey[]; journal?: string | null; live?: boolean; /** price changes are told at once */ told?: boolean; env?: Record<string, string> } = {}): Keeper {
     const cfg = loadRewriteConfig(this.manifest(o), { LIQ_PORTFOLIOS: (o.takers ?? []).map((k) => k.toBase58()).join(","), LIQ_USER_PORTFOLIOS: (o.userTakers ?? []).map((k) => k.toBase58()).join(","), ...o.env });
     return new Keeper({ cfg, conn: this.conn, watch: o.told ? this.ws : null, payer: this.keeperKey, live: o.live ?? true, journal: o.journal ?? null, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
-  }
-  /** the keeper of the public launch */
-  launchKeeper(o: { official?: Record<string, Launched>; live?: boolean; told?: boolean; env?: Record<string, string> } = {}): LaunchKeeper {
-    let seed = 7; return new LaunchKeeper({ gatherMs: 0, dice: () => (seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647, cfg: loadRewriteConfig(this.manifest(o), o.env ?? {}), conn: this.conn, watch: o.told ? this.ws : null, payer: this.keeperKey, live: o.live ?? true, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
   }
   /** the websocket: who listens to what; `tell` passes on what an account says now, and waits until the keeper has done what it does about it */
   readonly listens = new Map<number, { key: string; program: boolean; size: number; /** the first byte of a second filter, and where */ byte?: [number, number]; f: (...a: any[]) => void }>(); private subs = 0;

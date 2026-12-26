@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
 import { bench, chainOf } from "./fixtures/fixture.js";
 import { Chain } from "./chain.js";
-import { FEE_FIRST, Fees } from "./fees.js";
 
 const key = () => Keypair.generate().publicKey, real = (ms: number) => new Promise((r) => setTimeout(r, ms)), never = () => new Promise(() => undefined), ms = () => performance.now();
 const one = { context: { slot: 5 }, value: [null] };
@@ -24,12 +23,6 @@ test("a node that refuses because it has too much to do is asked twice, never th
   n = 0; const slow = chainOf({ getMultipleAccountsInfoAndContext: async () => { n++; await real(2_000); return one; } }, bench().now); await slow.twice([key()]); await real(300); assert.equal(n, 2);
   n = 0; const second = chainOf({ getMultipleAccountsInfoAndContext: () => { if (++n === 1) return never(); throw new Error("429 Too Many Requests"); } }, bench().now); await assert.rejects(second.twice([key()])); assert.equal(n, 2);
 });
-test("the fee of price updates: one lost in twenty changes nothing, two in a row or three of ten raise it; a closing that is lost raises it at once", () => {
-  const b = bench(), f = new Fees(b.now); for (let i = 1; i <= 400; i++) { b.ms += 3_000; f.fate("m", i % 20 === 0, i * 8); assert.equal(f.tip(["m"]), FEE_FIRST, `${i}`); } assert.equal(f.lost, 20, "each is counted");
-  f.fate("m", false, 3_990); f.fate("m", true, 4_000); assert.equal(f.tip(["m"]), FEE_FIRST); f.fate("m", true, 4_010); assert.equal(f.tip(["m"]), 4 * FEE_FIRST); assert.equal(f.tip(["n"]), FEE_FIRST, "that market only");
-  const g = new Fees(b.now); for (const [i, x] of [true, false, false, true, false, false].entries()) g.fate("m", x, i * 20); assert.equal(g.tip(["m"]), FEE_FIRST); g.fate("m", true, 200); assert.equal(g.tip(["m"]), 4 * FEE_FIRST, "three of the last ten");
-  const c = chainOf({}, b.now); c.lost("m", 100, "a", 90, true); assert.equal(c.fees.tip(["m"]), FEE_FIRST); c.lost("n", 100, "b", 90); assert.equal(c.fees.tip(["n"]), 4 * FEE_FIRST); assert.equal(c.fees.lost, 2); c.landed("n", 12); assert.equal(c.fees.tip(["n"]), FEE_FIRST, "it was only late"); assert.equal(c.fees.lost, 1);
-});
 
 test("the newest slot follows most of the nodes behind one address, in any order of their answers: one of five or of four that is 200 slots ahead does not lead it, one of two that is 80 late does not hold it", () => {
   const rng = (s: number) => () => ((s = (Math.imul(s, 1_664_525) + 1_013_904_223) >>> 0) / 2 ** 32);
@@ -39,7 +32,3 @@ test("the newest slot follows most of the nodes behind one address, in any order
   }
 });
 
-test("messages of the websocket have no vote about the newest slot: a hundred a second from a node that is 80 slots late do not take it back, nor from one that is 500 ahead lead it", () => { for (const off of [-80, 500]) {
-  let t = 1e6; const real = () => 1_000_000 + Math.floor(t / 400), c = new Chain({ conn: {} as any, payer: {} as any, now: () => t, perMin: 60 }); for (let i = 0; i < 6_000; i++) { t += 10; if (i % 300 === 0) assert.ok(c.see(real())); assert.equal(c.told(real() + off), off < 0); }
-  assert.equal(c.resets, 0); assert.ok(Math.abs(real() - c.slot) <= 8);
-} });

@@ -7,38 +7,20 @@
  */
 import { decodeSolLog64, errText } from "./core.js";
 import { EVT_CRANK, EVT_HOLD, crank, holdSlots } from "./vendor/companions/feedrelay.js";
-import { PUSH_AGE } from "./vendor/companions/orders.js";
-import { FEED_SIZE, parseFeed } from "./vendor/companions/pushfeed.js";
 import { STATUS, adapterRecordAndCrank, type Market } from "./vendor/core2/index.js";
-import { parsePriceUpdateV2 } from "../vendor/percolator-cli/lean/pyth.js";
 import type { PublicKey } from "@solana/web3.js";
+import { feedPrice, pushPrice, type FeedPrice } from "./answers.js";
 import type { Acct } from "./chain.js";
+export { feedPrice, pushPrice, type FeedPrice };
 import type { Batcher, Item } from "./batch.js";
 import type { Pins, Served } from "./registry.js";
 
-/** the relay takes no price from further ahead than this */ const EARLY_S = 30n, /** a price is used for so long when the reads after it do not bring it */ FEED_MS = 10_000;
+const /** a price is used for so long when the reads after it do not bring it */ FEED_MS = 10_000;
 export const GAP_BPS = 10n, GAP_EMPTY_BPS = 25n, FUND_MS = 60_000;
 /** the newest slots of its life in which a price is renewed whatever the feed does: the relay's own rule, and not later than 3/4 of its life for any other */
 export const renewAt = (maxStaleness: bigint): bigint => { const h = holdSlots(maxStaleness), q = (maxStaleness * 3n) / 4n; return h < q ? h : q; };
-/** `ageS`: seconds, for a PushFeed slots. `limited`: only there, the price that the mark follows (at most 10 % a minute); `price` is then what the pushers say now */
-export interface FeedPrice { price: bigint; ageS: bigint; limited?: bigint; /** how far the price may be off, same unit */ conf?: bigint; /** the slot it was agreed on (PushFeed) */ at?: bigint }
-/** price of a feed account in 1e-6, or why there is none */
-export function feedPrice(a: Acct | null | undefined, unix: bigint | null): FeedPrice | string {
-  if (!a) return "the price account does not show"; if (unix === null) return "the clock does not show";
-  try { const p = parsePriceUpdateV2(a.data.subarray(0, 134)); if (!p.full || p.priceE6 === null) return "the price account has no verified price"; if (p.publishTime > unix + EARLY_S) return `its feed price is from ${p.publishTime - unix} s ahead of the chain's clock: the program refuses it`; return { price: p.priceE6, ageS: unix - p.publishTime, ...(p.confE6 !== null ? { conf: p.confE6 } : {}) }; } catch { return "the price account is not a Pyth price"; }
-}
-/** The same of a PushFeed account. A pause clears the price: then there is none, as in the program. Its age counts to the slot of the answer, when that is at most LAG_SLOTS behind the newest one: a node that is late shows an old price, and the program
- *  has a newer one (the stops of a pool waited for nothing). The seconds since its newest post count too: slots do not pass while the chain stands still, and after that the program takes no price from before (ops 16, 22 and 23).
- *  As there, the posts made until the slot in which the pushers agreed show the time (`lastAggSlot`), not only those until the slot of the price: a pusher keeps only its last post */
-export function pushPrice(a: Acct | null | undefined, slot: number, unix: bigint | null = null): FeedPrice | string {
-  if (!a) return "the price account does not show"; if (a.data.length !== FEED_SIZE) return "the price account is not a PushFeed";
-  const f = parseFeed(a.data); if (f.paused) return "its price feed is paused"; if (f.price === 0n || f.limPrice === 0n) return "its price feed has no price yet: two pushers have to agree";
-  const now = BigInt(Math.max(a.slot, slot - LAG_SLOTS)), slots = now > f.publishSlot ? now - f.publishSlot : 0n, time = f.posts.reduce((n, x) => (x.postSlot <= f.lastAggSlot && x.pubTime > n ? x.pubTime : n), 0n), secs = unix !== null && unix > time ? unix - time : 0n; return { price: f.price, limited: f.limPrice, ageS: secs > slots ? secs : slots, at: f.publishSlot };
-}
-const LAG_SLOTS = 40;
 /** all units and contracts are zero: the program then takes any price */
 export const isEmpty = (m: Market): boolean => m.oiLong === 0n && m.oiShort === 0n && m.rawBasisLong === 0n && m.rawBasisShort === 0n;
-/** The oldest price of our pushers, in slots, that op 22 is sent on, and the mark is moved to: the program takes both as long as the relay does. Ten slots are left for landing */ export const oldest = (most: bigint): bigint => (most > 20n ? most - 10n : most / 2n);
 export const gapBps = (mark: bigint, feed: bigint): bigint => (mark === 0n ? 10_000n : ((feed > mark ? feed - mark : mark - feed) * 10_000n) / mark);
 
 export class Prices {
@@ -50,19 +32,17 @@ export class Prices {
   readonly feeds = new Map<string, FeedPrice>();
   /** markets whose feed has too wide a range: the program refuses its price */ readonly unsure = new Set<string>(); /** a mark of so few atoms that the largest step is less than one: nothing can move it any more */ readonly stuck = new Set<string>();
   private readonly fundMs = new Map<string, number>(); private readonly seen = new Map<string, bigint>(); /** when a feed was read last, and how old its price was then */ private readonly readAt = new Map<string, { ms: number; slot: number; ageS: bigint }>();
-  /** Is a pool on this market that loses when the mark goes up (or down), or is a side of it too large? Then the mark does not move on a price over PUSH_AGE: its stops take one up to PUSH_LIFE, so they are always a hundred slots ahead of the mark, also when the node is late (with one of three pushers away a pool lost three quarters of its money) */ against: (market: string, up: boolean) => boolean = () => false; /** markets whose mark waits for that reason now, and since when: nobody has to move it */ readonly held = new Map<string, number>();
   constructor(private readonly o: { pins: Pins; batch: Batcher; now: () => number; gapBps?: bigint; emptyGapBps?: bigint }) {}
 
-  /** the newest slot was wrong: how old a price was then says nothing */ reset(): void { this.readAt.clear(); }
   /** price accounts of the served markets (few: markets share them) */
   wants(list: readonly Served[]): PublicKey[] { return [...new Map(list.flatMap((s) => s.sources).map((k) => [k.toBase58(), k])).values()]; }
 
   /** cranks that are due: our own markets first, then by positions, age and distance. `users` = false: the markets of users wait for a later round, and what is known of them stays */
   plan(list: readonly Served[], markets: ReadonlyMap<string, Market>, read: ReadonlyMap<string, Acct | null>, unix: bigint | null, slot: number, users = true, /** false: only these markets, now, because their price changed; what is known of the others stays */ all = true, /** markets that this round did not ask for: what is known of them stays */ rest?: ReadonlySet<string>): Item[] {
     const out: { i: Item; rank: bigint }[] = [], t = this.o.now(); if (all) this.behind = false; if (all && users) this.behindUser = false; const names = new Set(list.map((s) => s.key));
-    if (all) for (const m of [this.alarms, this.feeds, this.fundMs, this.seen, this.unsure, this.stuck, this.readAt, this.held]) for (const k of m.keys()) if (!names.has(k)) m.delete(k);
+    if (all) for (const m of [this.alarms, this.feeds, this.fundMs, this.seen, this.unsure, this.stuck, this.readAt]) for (const k of m.keys()) if (!names.has(k)) m.delete(k);
     for (const s of list) if ((s.official || users) && !rest?.has(s.key)) try {
-      this.unsure.delete(s.key); this.stuck.delete(s.key); const waits = this.held.get(s.key); this.held.delete(s.key); const m = markets.get(s.key); if (!m) { this.alarms.set(s.key, "its market does not show"); continue; }
+      this.unsure.delete(s.key); this.stuck.delete(s.key); const m = markets.get(s.key); if (!m) { this.alarms.set(s.key, "its market does not show"); continue; }
       if (m.status !== STATUS.ACTIVE) { this.alarms.delete(s.key); this.feeds.delete(s.key); continue; }
       const last = this.seen.get(s.key); if (last === undefined || m.lastOracleSlot > last) { if (last !== undefined) { this.o.batch.landed(s.key); this.fundMs.set(s.key, t); } this.seen.set(s.key, m.lastOracleSlot); }
       const age = BigInt(slot) > m.lastOracleSlot ? BigInt(slot) - m.lastOracleSlot : 0n, old = m.markPrice > 0n && age > m.maxStaleness, late = old ? `its price is ${age} slots old (limit ${m.maxStaleness}): ` : "";
@@ -78,7 +58,6 @@ export class Prices {
       const unit = s.push ? "slots" : "s"; if (ageS > s.maxSourceAge + (s.push ? 0n : 2n)) { if (far || renew || old || m.markPrice === 0n || s.push /* nobody can open there without a young one */) { this.alarms.set(s.key, `${late}its feed price is ${ageS} ${unit} old (limit ${s.maxSourceAge} ${unit}): the price pusher has to post`); if (!empty && s.official) soon(); } continue; }
       if ([f, q].some((x) => x?.conf !== undefined && x.conf > (x.price * s.maxConfBps) / 10_000n)) { this.alarms.set(s.key, `${late}its feed is not sure enough of its price (limit ${s.maxConfBps} bps): the program refuses it`); this.unsure.add(s.key); continue; }
       if (!empty && m.markPrice > 0n && target !== m.markPrice && m.markPrice * m.maxMoveBps < 10_000n) { this.stuck.add(s.key); this.alarms.set(s.key, `${late}its mark of ${m.markPrice} atoms can not move any more (one step is at most ${m.maxMoveBps} bps, less than an atom): closings go on at the price of the feed, and the market ends when its mark is too old`); continue; }
-      if (s.push && far && !empty && !renew && !old && ageS > PUSH_AGE && this.against(s.key, target > m.markPrice)) { this.held.set(s.key, waits ?? t); this.alarms.set(s.key, `its feed price is ${ageS} slots old and a pool on it loses when the mark goes on: over ${PUSH_AGE} the mark waits for the price pushers`); continue; }
       this.alarms.delete(s.key); if (old) this.alarms.set(s.key, `${late}a crank is on its way`);
       if (!empty && far) soon();
       if (!(far || renew || fund) || !this.o.batch.ready(s.key, slot)) continue;

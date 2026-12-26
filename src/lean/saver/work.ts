@@ -30,7 +30,7 @@ export interface Seat { p: Pfl; /** 1: the owner asks to close, 2: the pool does
 /** one market with positions, as one answer showed it */
 export interface Pool { keys: PoolKeys; name: string; relay: PublicKey; source: PublicKey; authority: PublicKey; feedRelay: PublicKey; m: Mkt; /** null: the relay would refuse it */ feed: Feed | null; /** the pool's account */ cfg: Buffer; lp: Pfl | null; seats: readonly Seat[] }
 
-export type Kind = "mark" | "under" | "broke" | "two" | "ask" | "fill" | "refresh";
+export type Kind = "mark" | "under" | "broke" | "two" | "ask" | "fill" | "refresh" | /** those of the helper */ "wish" | "crank" | "record" | "pay" | "clear" | "claim" | "resolve";
 export interface Job { id: string; kind: Kind; market: string; /** the portfolios that it is about */ who: readonly string[]; /** what stands on it, in millionths of a dollar */ worth: bigint; /** made when it is sent */ ixs: () => TransactionInstruction[]; text: string; /** no rounding can make it undone: a higher fee is offered the longer it takes */ sure: boolean; /** op 22: whom, for a transaction with others of his pool */ seat?: { seat: PublicKey; portfolio: PublicKey } }
 
 const legOf = (p: Pfl, m: Mkt) => p.legs.find((l) => mkt(l) === m.key && isOpen(l));
