@@ -126,17 +126,17 @@ Those are for slots of 400 ms and a post every 10 s. The mark follows in steps, 
 ### At how many markets it stops being safe
 Measured with `bench/run.sh ... spec` (bench/README.md): every market full (20 seats of $490 at 5x), all fall together, at once by 30 % and slowly by 24 % in 150 s, 400 ms slots.
 
-Eight runs of each size (seeds 7 to 10 of both falls: other delays, other lost and late answers), on b733050c. "All well" is the bench's own rule in every run: the buffers pay nothing, everybody is closed, nobody waits more than 1.5 times as long as with the best plan for half of the requests, and the traders lose no more than with that plan and a tenth. The buffers pay $0 in all 96 runs, also in those that fail.
+Eight runs of each size (seeds 7 to 10 of both falls: other delays, other lost and late answers), on this version. "All well" is the bench's own rule in every run: the buffers pay nothing, everybody is closed, nobody waits more than 1.5 times as long as with the best plan for half of the requests, and the traders lose no more than with that plan and a tenth. The buffers pay $0 in all 96 runs, also in those that fail.
 
 | requests a second | full markets with all well, longest wait | next size tried |
 |---|---|---|
-| 1 | 10, 59 s (5: 21 s, in one run twice as long as it had to be) | none on this version |
-| 2 | 20, 71 s (15: 44 s; 10: 20 s) | none on this version |
-| 4 | 20, 30 s | 30: two of the four slow falls fail, the traders lose $10,805 where $7,497 was possible, 62 s (66 s in a sudden fall) |
-| 10 | 75, 53 s (50: 33 s) | none on this version |
-| 25 | 150, 46 s (100: 25 s; 60, the launch: 17 s) | none on this version |
+| 1 | 10, 64 s (5: 23 s, in one run twice as long as it had to be) | none on this version |
+| 2 | 20, 78 s (15: 47 s; 10: 25 s) | none on this version |
+| 4 | 20, 31 s | 30: three of the four slow falls fail, the traders lose up to $11,635 where $7,497 was possible, 62 s (62 s in a sudden fall) |
+| 10 | 50, 38 s | 75 is the edge: in 2 of 12 slow falls (1 of 12 before) the traders lose $33,842 where $26,145 was possible, 57 s |
+| 25 | 150, 51 s (100: 33 s; 60, the launch: 17 s) | none on this version |
 
-Health code 2 says so before it happens: it counts the transactions that would close every seat of $10 or more (7 in one) and compares them with what the budget allows (`safeLoad` in launch.ts: 30, 45, 60, 150 and 300 at 1, 2, 4, 10 and 25 requests a second). With 20 seats in each market that is 10, 15, 20, 50 and 100 full markets: at 2, 10 and 25 a second earlier than the table, on purpose, because somebody waits for about a minute there. 200 markets are more than one keeper is for: a second one with a budget of its own.
+Health code 2 says so before it happens: it counts the transactions that would close every seat of $10 or more (7 in one) and compares them with what the budget allows (`safeLoad` in launch.ts: 30, 45, 60, 150 and 300 at 1, 2, 4, 10 and 25 requests a second). With 20 seats in each market that is 10, 15, 20, 50 and 100 full markets: at 2 and 25 a second earlier than the table, on purpose, because somebody waits for about a minute there. 200 markets are more than one keeper is for: a second one with a budget of its own.
 
 The bench's node answers all that the budget allows. One that keeps only 20 requests in store and refuses the rest is harder (`U_DUST`, `U_CAPS`): at 60 requests a minute 6, 10 and 20 full markets cost the buffers $0, and take 76, 124 and 254 s. (10 cost $1,170 with prices before closings; 10 with 96 small markets of a stranger beside them $2,422, now $0.)
 
@@ -144,7 +144,7 @@ More than that at once is served by size. 20 full markets of $10 seats (20,000 s
 
 ## Settings
 `LEAN_KEEPER=launch`, `LEAN_MANIFEST`, `LEAN_CLUSTER`, `LEAN_RPC_URL`, `LEAN_KEYPAIR`, `LEAN_RPC_PER_MIN` (60 on the shared devnet node), `LEAN_WS_URL`, `LEAN_MAX_MARKETS` (default: as many as requests a minute, from 200 to 2,000), `LEAN_FEE_MAX` (highest priority fee, micro-lamports a unit, 1,000,000), `LEAN_HEALTH_FILE`; without `--live` (or `LEAN_LIVE=1` off mainnet) it only says what it would do. `LIQ_*` and `LEAN_USER_*` are not used. A websocket that is refused is opened again after 2 s, 4 s and so on up to a minute; `LEAN_WS_URL=off` where the node allows none. The key needs SOL for fees and nothing else.
-Closes that a trader asked for on chain (op 15) are filled by this keeper too (`wishes.ts`, op 16), so there is a way out while the price servers are away, as long as the pushers post. It asks for the list of them every 10 s (20 s when the budget is not full) and fills one at the first price 15 slots after the wish. They come last: one transaction in a round, a twentieth of the budget and at least 6 a minute for all of them together, half of the places to the largest and half to those who wait longest, none for a seat without a position (`O_WISH`, `O_CROWD`). When the program refuses one it is tried again after 5 to 10 s until the wish ends, 150 slots after it was made.
+Closes that a trader asked for on chain (op 15) are filled by this keeper too (`wishes.ts`, op 16), so there is a way out while the price servers are away, as long as the pushers post. For that it reads the seats that it knows and that have a position, 100 in one request, half of them the largest and half those read longest ago, with a twentieth of the budget (100 seats every 20 s with 60 requests a minute, 1,000 with 600) and a third of that while somebody has to be closed, a market falls or the budget is not full. It fills a wish at the first price 15 slots after it. They come last: one transaction in a round, a twentieth of the budget and at least 6 a minute for all of them together, half of the places to the largest and half to those who wait longest, none for a seat without a position (`O_WISH`, `O_CROWD`). When the program refuses one it is tried again after 5 to 10 s until the wish ends, 150 slots after it was made.
 Winners are only closed on markets whose price our pushers make, not on a market of a user with a Pyth price.
 
 The program files of the tests are the certified Core of percolator-lean `rw/closed-dex` 648a730b2 (sha256 baf7946f) and the certified RiskController of `rw/pool-orders` 30b0b6f3e (c34e, sha256 feda1b01); the others are the certified ones of 242dbdd5f; their hashes are in `src/lean/rewrite/e2e/programs/SHA256SUMS`.
