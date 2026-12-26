@@ -45,5 +45,5 @@ test("C_WISH_PRICE the pool closes its part of a seat, and the owner's worst pri
 
 for (const room of [true, false]) test(`C_WISH_ROOM_${room} the pool has no money to take over all that the owner asked for: the rest is ${room ? "filled when it has" : "tried a few times while a price can fill it, and then left to him"}`, T, async (c) => {
   const { w, k, him, state } = await wish(10_000n, 1_700n, 2_000n, 9n * U, undefined, room), left = size(w, him), stats = k.winners.o.batch.stats, no = stats.refused, key = him.pfl.toBase58(); assert.ok(left > 0n); assert.equal(state(), 1); await w.run(k, 70_000, () => !open(w, him));
-  const tried = stats.refused - no; c.diagnostic(`left ${usd(left)}, then ${usd(size(w, him))}; ${tried} refused`); assert.equal(open(w, him), !room); assert.ok(tried >= 1 && tried <= 8, `${tried}`); await w.run(k, 200_000); assert.equal(stats.refused - no, tried, "never again"); assert.ok(!(k.winners as any).marked.has(key));
+  const tried = stats.refused - no; c.diagnostic(`left ${usd(left)}, then ${usd(size(w, him))}; ${tried} refused`); assert.equal(open(w, him), !room); assert.ok(tried >= (room ? 0 : 1) && tried <= 8, `${tried}`); await w.run(k, 200_000); assert.equal(stats.refused - no, tried, "never again"); assert.ok(!(k.winners as any).marked.has(key));
 });

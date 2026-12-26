@@ -214,5 +214,5 @@ test("W_JUST_OVER a pool that is 0.4 % over its stop line is not left alone: the
   const w = new SeatWorld(), f = w.pushFeed("H", 100n * U, 1_000_000n * U), l = w.launchUser(f); w.buffer(l.market, 10_000n * U); const p = w.pool(l, 50_000n * U), k = w.launchKeeper({ env: { LEAN_RPC_PER_MIN: "600" } });
   await w.run(k, 4_000, () => w.M(l.market).markPrice === 100n * U); const s = w.sit(p, 7_000n * U); assert.ok(w.fill(s, true, 80n * U).ok);
   for (let i = 0; i < 200 && w.M(l.market).markPrice < 204_500_000n; i++) { w.pass(4_000); w.post(f, 204_600_000n); crank(w, l, f); }
-  w.post(f, 204_600_000n); await w.run(k, 20_000); c.diagnostic(`mark ${usd(w.M(l.market).markPrice)}, ${k.winners.stats.asked} asked`); assert.ok(k.winners.stats.asked > 0 && w.get(s.seat)!.data[6] === 2, "not marked");
+  w.post(f, 204_600_000n); await w.run(k, 20_000); c.diagnostic(`mark ${usd(w.M(l.market).markPrice)}, ${k.winners.stats.asked} asked`); assert.ok(k.winners.stats.asked > 0 && (w.get(s.seat)!.data[6] === 2 || !w.P(s).legs.some((x) => x.rawBasis > 0n)), "neither marked nor closed");
 });

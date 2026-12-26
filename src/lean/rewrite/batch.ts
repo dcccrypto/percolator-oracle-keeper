@@ -17,11 +17,11 @@ export interface BatchStats { sent: number; items: number; refused: number; noVe
 const PAUSE_MS = 5_000, PAUSE_MAX_MS = 600_000, MISSES = 2;
 /** a sent item with no effect after this many slots has missed */
 export const MISS_SLOTS = 25;
-const TOO_OLD = 1052, OLD_SLOTS = 600, QUICK_SLOTS = 8, SEEN_SLOTS = 4, /** a price of ours without effect so many times: it goes alone (somebody else in the transaction may be at fault) */ QUICK_MISSES = 4, /** more than this many are only kept while they say something */ MARKS = 20_000;
+const QUICK_SLOTS = 8, SEEN_SLOTS = 4, /** a price of ours without effect so many times: it goes alone (somebody else in the transaction may be at fault) */ QUICK_MISSES = 4, /** more than this many are only kept while they say something */ MARKS = 20_000;
 
 export class Batcher {
   readonly stats: BatchStats = { sent: 0, items: 0, refused: 0, noVerdict: 0, held: 0 };
-  private readonly marks = new Map<string, Mark>(); /** market -> the slot in which the program refused one of these last because the price there is too old (1052) */ private readonly aged = new Map<string, number>();
+  private readonly marks = new Map<string, Mark>();
   constructor(private readonly o: { chain: Chain; payer: PublicKey; live: boolean; now: () => number; log: (l: string) => void; name: string; /** most items in one transaction */ max: number;
     /** an instruction that works but does nothing (a hold), told from its logs */ nothing?: (logs: string[]) => boolean }) {}
   private mark(k: string): Mark { let m = this.marks.get(k); if (!m) this.marks.set(k, (m = { rush: 0, quick: false, maxPauseMs: PAUSE_MAX_MS, fails: 0, untilMs: 0, alone: false, misses: 0, sentSlot: null, why: "" })); return m; }
@@ -42,8 +42,6 @@ export class Batcher {
   fell(key: string, failed: boolean): void { const m = this.marks.get(key); if (!m) return; m.told = true; if (failed) { m.sentSlot = null; m.alone = true; } }
   /** how often the program refused this one since it last worked */
   refusals(key: string): number { return this.marks.get(key)?.fails ?? 0; }
-  /** did the program refuse one for this market because its price is too old, and took none since? It says so by the newest slot, whatever the node shows */
-  old(market: string, slot: number): boolean { const at = this.aged.get(market); if (at === undefined) return false; if (Math.abs(slot - at) <= OLD_SLOTS) return true; this.aged.delete(market); return false; }
   /** those with this beginning that were refused the last time and are not due yet */
   held(start: string, slot: number): string[] { return [...this.marks].filter(([k, m]) => m.fails > 0 && k.startsWith(start) && !this.ready(k, slot)).map(([k]) => k); }
   /** a read shows its effect */
@@ -84,12 +82,12 @@ export class Batcher {
           if (r.ok && !this.o.live) { this.o.log(`DRY would ${this.o.name} ${batch.map((i) => i.text).join("; ")}`); for (const i of batch) this.mark(i.key).sentSlot = slot; return; }
           if (r.ok) r = await this.o.chain.fire(ixs, batch.some((i) => i.must), fee, tip);
         } else r = await this.o.chain.fire(ixs, batch.some((i) => i.must), fee, tip);
-        if (r.ok) { this.stats.sent++; this.stats.items += batch.length; done += batch.length; for (const i of batch) { const m = this.mark(i.key); m.sentSlot = Math.max(slot, this.o.chain.slot); m.sig = r.sig; m.told = false; m.market = i.market; if (i.market && !i.key.startsWith("ask:")) this.aged.delete(i.market); } this.o.log(`${this.o.name} ${batch.map((i) => i.text).join("; ")} | ${r.sig}`); return; }
+        if (r.ok) { this.stats.sent++; this.stats.items += batch.length; done += batch.length; for (const i of batch) { const m = this.mark(i.key); m.sentSlot = Math.max(slot, this.o.chain.slot); m.sig = r.sig; m.told = false; m.market = i.market; } this.o.log(`${this.o.name} ${batch.map((i) => i.text).join("; ")} | ${r.sig}`); return; }
         if (!r.refused) { this.stats.noVerdict++; this.o.log(`NOT SENT ${this.o.name} (${batch.length}): ${r.why}`); return; } // the node or the way to it: nobody's fault, the next round tries again
         // whose instruction was it?
         let at = r.index, bad = -1; for (let j = 0; j < batch.length && at >= 0; j++) { at -= batch[j].ixs.length; if (at < 0) bad = j; }
         if (bad < 0) { if (batch.length === 1) bad = 0; else { for (const i of batch) this.mark(i.key).alone = true; this.o.log(`REFUSED ${this.o.name} (${batch.length}) without saying which: each goes alone from now on: ${r.why}`); return; } }
-        /* (the owner's own wish, not `quick`, has this code too when the price is far from the mark) */ if (r.code === TOO_OLD && batch[bad].quick && batch[bad].market) this.aged.set(batch[bad].market!, this.o.chain.slot); this.fail(batch[bad], `${r.code ?? ""} ${r.why}`.trim().slice(0, 160)); batch.splice(bad, 1);
+        this.fail(batch[bad], `${r.code ?? ""} ${r.why}`.trim().slice(0, 160)); batch.splice(bad, 1);
       }
       } finally { for (const i of mine) { const m = this.marks.get(i.key); if (m) m.flying = false; } }
     }));
