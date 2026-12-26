@@ -8,6 +8,7 @@ import { jupiterV3, sameTrade } from "./jupiter.ts";
 import { legKey, poolSource } from "./pool.ts";
 import { pythHermes } from "./pyth-hermes.ts";
 import { backoffMs, NO_PRICE, type SourceCache } from "./cache.ts";
+import { errText } from "../log.ts";
 import type { Fetcher, RawQuote, Req, SourceCtx } from "./types.ts";
 
 export type Kind = SourceSpec["kind"];
@@ -92,13 +93,18 @@ export class SourceHub {
   /** sources that nothing is priced from yet (tokens about to be launched, warm.ts): they ride along in a call that is made anyway and go to the shared cache only */
   ahead?: () => SourceSpec[];
   /** Through the shared cache: sources with a usable entry are not fetched; the rest go out in ONE call per kind and every result (error too) is stored. */
+  /** a node or a service may quote the key that it was asked with. These texts go into the health file, the shared cache and the archive */
+  private async ask(kind: Kind, reqs: Req[]): Promise<Map<string, RawQuote | Error>> {
+    const clean = (e: unknown): Error => { const x = e instanceof Error ? e : new Error(String(e)), m = errText(x, Infinity); return m === x.message ? x : new Error(m); };
+    try { const got = await FETCHERS[kind](reqs, this.ctx); for (const [k, v] of got) if (v instanceof Error) got.set(k, clean(v)); return got; } catch (e) { throw clean(e); }
+  }
   private async fetchShared(kind: Kind, reqs: Req[]): Promise<Map<string, RawQuote | Error>> {
     const fc = this.fileCache!, out = new Map<string, RawQuote | Error>(), stale: Req[] = [];
     for (const r of reqs) { const hit = fc.lookup(r.id, this.minIntervalMs[kind], this.ctx.nowMs()); if (hit) out.set(r.id, hit); else stale.push(r); }
     if (!stale.length) return out;
     let got: Map<string, RawQuote | Error>, thrown: Error | undefined;
     const more = (this.ahead?.() ?? []).filter((x) => x.kind === kind && !reqs.some((r) => r.id === sourceId(x))).map((spec): Req => ({ id: sourceId(spec), spec }));
-    try { got = await FETCHERS[kind]([...stale, ...more], this.ctx); }
+    try { got = await this.ask(kind, [...stale, ...more]); }
     catch (e) { thrown = e instanceof Error ? e : new Error(String(e)); got = new Map(stale.map((r) => [r.id, thrown!])); }
     const t = this.ctx.nowMs();
     for (const r of more) { const v = got.get(r.id); if (v && !(v instanceof Error)) fc.store(r.id, v, t); }
@@ -121,6 +127,12 @@ export class SourceHub {
       if (p.token) floor.add(legKey(s));
     }
     if (legs.length) await this.ctx.pool?.sample(legs, floor, new Set(), true);
+  }
+  /** a look at the pools between two beats (PoolReader.glance). Whatever goes wrong is told by the next beat */
+  async glance(policies: Policy[]): Promise<void> {
+    if ((this.backoffUntil.get("pool") ?? 0) > this.ctx.nowMs()) return;
+    const legs: Parameters<NonNullable<SourceCtx["pool"]>["sample"]>[0] = [], shared = new Set<string>(); for (const p of policies) for (const s of p.sources) if (s.kind === "pool" && !isMute(p, sourceId(s))) { legs.push(s, ...(s.quote ? [s.quote] : [])); if (s.quote) shared.add(legKey(s.quote)); }
+    if (legs.length) try { await this.ctx.pool?.glance?.(legs, shared); } catch (e) { if (/429/.test(String((e as Error)?.message))) this.backoffUntil.set("pool", this.ctx.nowMs() + RATE_LIMIT_BACKOFF_MS); }
   }
   /** the next fetch reads the pools again, however recent the last read (unless the reader rests or backs off) */
   expirePool(): void { const c = this.cache.get("pool"); if (c) c.atMs = -Infinity; }
@@ -156,7 +168,7 @@ export class SourceHub {
         try {
           let timer: NodeJS.Timeout | undefined;
           got = await Promise.race([
-            FETCHERS[kind](reqs, this.ctx),
+            this.ask(kind, reqs),
             new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(`${kind}: timed out`)), this.kindTimeoutMs); }),
           ]).finally(() => clearTimeout(timer));
           if ([...got.values()].some((v) => v instanceof Error && /HTTP 429/.test(v.message))) {

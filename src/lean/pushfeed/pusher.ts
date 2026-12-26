@@ -10,7 +10,7 @@ import { BATCH_MAX, KIND, SET_SIZE, parseSet, type PostEntry } from "./client.ts
 import { parseAnyFeed } from "./feed.ts";
 import type { PusherConn } from "./endpoints.ts";
 import { newMarketHealth, writeHealth, type HealthDoc } from "./health.ts";
-import { pfp, type Log } from "./log.ts";
+import { errText, pfp, type Log } from "./log.ts";
 import { allowlistCheck, type LoadedPolicy } from "./policy.ts";
 import type { MarketObs, SourceRecord } from "./pusher-types.ts";
 import type { HubResult } from "./sources/index.ts";
@@ -43,7 +43,9 @@ export function clockShift(ourSec: number, chainSec: number | undefined, last = 
 /** getMultipleAccounts takes at most 100 keys */
 const READ_KEYS = 100;
 export const BLOCKHASH_BACKOFF_BASE_MS = 2_000, BLOCKHASH_BACKOFF_MAX_MS = 30_000;
-export interface Hub { fetch(policies: LoadedPolicy["policy"][]): Promise<HubResult> }
+export interface Hub { fetch(policies: LoadedPolicy["policy"][]): Promise<HubResult>; /** one more reading of the pools, for their average */ glance?(policies: LoadedPolicy["policy"][]): Promise<void> }
+/** between two beats the pools are looked at every GLANCE_MS or so, at a moment that nobody can know: the beats are seen on the chain. Not in the last GLANCE_LAST_MS before a beat, an answer can take that long */
+export const GLANCE_MS = 2_500, GLANCE_LAST_MS = 2_500;
 export interface PusherOpts {
   conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; hub: Hub; live: boolean; log: Log;
   /** a key that is not (or not yet) a live key of the set is no error: values are computed and logged, nothing is signed, and Posts start on the first tick that finds the key in the set */
@@ -177,7 +179,7 @@ export class PushFeedPusher {
     this.applyPolicies();
     this.ticking = true;
     try { await this.tickInner(res, nowMs, nowSec); }
-    catch (e) { res.error = (e as Error)?.message ?? String(e); this.h.lastError = res.error.slice(0, 300); this.logOnce("fail:tick", pfp("FAIL", { stage: "tick", err: this.h.lastError })); }
+    catch (e) { res.error = errText(e, Infinity); this.h.lastError = res.error.slice(0, 300); this.logOnce("fail:tick", pfp("FAIL", { stage: "tick", err: this.h.lastError })); }
     finally { this.ticking = false; }
     this.h.at = new Date(this.now()).toISOString();
     writeHealth(this.o.healthFile, this.h);
@@ -310,7 +312,7 @@ export class PushFeedPusher {
           for (const e of b) { this.pending.set(e.market, { price: e.price, pubTime: e.pubTime, sig, sentMs: this.now(), sentSec: beatSec, ctxSlot: context.slot }); this.h.markets[e.market]!.lastReason = "sent"; }
         } catch (e) {
           this.h.txFailed++; this.h.consecutiveTxFailures++;
-          const err = ((e as Error)?.message ?? String(e)).slice(0, 300); this.h.lastError = err;
+          const err = errText(e); this.h.lastError = err;
           for (const m of br.markets) this.h.markets[m]!.consecutiveFailures++;
           this.o.log(pfp("FAIL", { stage: "post", consecutive: this.h.consecutiveTxFailures, markets: br.markets.join(","), err }));
           failed = true; // the next tick builds fresh values with a fresh blockhash
@@ -330,7 +332,7 @@ export class PushFeedPusher {
     this.asking = (async () => {
       for (const x of todo) {
         let price: bigint | undefined, err: string | undefined;
-        try { price = await history(new PublicKey(x.feed), x.slot, x.count); } catch (e) { err = ((e as Error)?.message ?? String(e)).slice(0, 160); }
+        try { price = await history(new PublicKey(x.feed), x.slot, x.count); } catch (e) { err = errText(e, 160); }
         this.published.set(x.feed, { count: x.count, ...(price !== undefined ? { price } : {}), askAgainMs: this.now() + LOOKUP_AGAIN_MS });
         this.o.log(pfp("LASTPRICE", { feed: x.feed, slot: x.slot, count: x.count, price: price ?? "unknown", ...(err ? { err } : {}) }));
       }
@@ -385,7 +387,7 @@ export class PushFeedPusher {
       const lamports = await this.o.conn.getBalance(this.o.payer.publicKey, "confirmed");
       this.h.payerLamports = lamports; this.h.payerLow = lamports < (this.o.lowBalanceLamports ?? 0.5 * LAMPORTS_PER_SOL);
       if (this.h.payerLow) this.logOnce("alert:balance", pfp("ALERT", { kind: "low_balance", sol: (lamports / LAMPORTS_PER_SOL).toFixed(4), pusher: this.o.payer.publicKey.toBase58() }));
-    } catch (e) { this.o.log(pfp("FAIL", { stage: "balance", err: ((e as Error)?.message ?? "").slice(0, 120) })); }
+    } catch (e) { this.o.log(pfp("FAIL", { stage: "balance", err: errText(e, 120) })); }
   }
 
   /**
@@ -409,7 +411,11 @@ export class PushFeedPusher {
       while (!this.stopped) {
         if (this.now() < last - every) last = -Infinity; // the clock was set back: do not wait until it is there again
         const slot = slotAtOrAfter(Math.max(this.now(), last + 1));
-        for (let w = slot - this.now(); w > 0 && w <= every && !this.stopped; w = slot - this.now()) await this.sleep(Math.min(w, 1_000)); // in 1 s steps so a stop signal is honoured at once
+        const pause = () => GLANCE_MS * (0.5 + (this.o.random ?? Math.random)()); let look = this.now() + pause();
+        for (let w = slot - this.now(); w > 0 && w <= every && !this.stopped; w = slot - this.now()) { // in 1 s steps so a stop signal is honoured at once
+          if (this.o.hub.glance && this.now() >= look) { look = this.now() + pause(); if (w >= GLANCE_LAST_MS) void this.o.hub.glance(this.o.policies.map((p) => p.policy)).catch(() => {}); }
+          await this.sleep(Math.max(1, Math.min(w, 1_000, this.o.hub.glance ? look - this.now() : Infinity)));
+        }
         if (this.stopped) break;
         last = slot;
         await this.tick();

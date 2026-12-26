@@ -4,16 +4,14 @@
  */
 import type { AccountInfo, PublicKey } from "@solana/web3.js";
 import type { PoolConn } from "./pool.ts";
+import { NODE_LAG_SLOTS } from "./slot-line.ts";
 
 export interface PoolNode { getMultipleAccountsInfoAndContext(keys: PublicKey[], commitment?: "confirmed"): Promise<{ context: { slot: number }; value: (AccountInfo<Buffer> | null)[] }>; /** accounts in a call; 100 when not said */ most?: number }
 /** a node that refused is asked last for this long; one that hangs for twice as long each time it goes on, up to REST_MOST_MS: to ask it costs NODE_WAIT_MS */
 export const NODE_REST_MS = 15_000, REST_MOST_MS = 120_000;
 /** a node that does not answer in this time counts as failed */
 export const NODE_WAIT_MS = 2_500;
-/**
- * 3 s: with an answer this far behind the newest one seen the next node is asked. Measured on 26 Dec 2026: the free nodes were 0 to 3 slots behind the paid one.
- */
-export const NODE_LAG_SLOTS = 15;
+export { NODE_LAG_SLOTS };
 
 const HANGS = new Error("pool node: no answer in time");
 export function firstOf(nodes: PoolNode[], o: { now?: () => number; log?: (l: string) => void } = {}): PoolConn {
@@ -53,7 +51,7 @@ export function firstOf(nodes: PoolNode[], o: { now?: () => number; log?: (l: st
       if (late) { newest = late.v.context.slot; take(late.i); return late.v; }
       throw err;
   };
-  return { getMultipleAccountsInfoAndContext: first, getMultipleAccountsInfo: async (keys) => (await first(keys)).value };
+  return { get most() { return nodes[on]!.most ?? 100; }, getMultipleAccountsInfoAndContext: first, getMultipleAccountsInfo: async (keys) => (await first(keys)).value };
 }
 /** `url[|accounts a call][,url...]` */
 export const poolNodeUrls = (v: string): { url: string; most?: number }[] => v.split(",").map((x) => x.trim()).filter(Boolean).map((x) => {

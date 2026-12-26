@@ -267,3 +267,11 @@ test("the service's pool reader is held to its share of the free limit (0.3 = 15
   assert.equal(holdMsFor({ tickMs: 30_000 }), Infinity, "without user feeds a reading is held as before"); assert.equal(holdMsFor({ tickMs: 10_500, userFeeds: {} }), 15_750);
   assert.match(entry, /const pool = cfg\.poolRpcUrl \? budgetedPoolReader\(poolConn\(\), cfg\.rpcShare, undefined, holdMsFor\(cfg\)\)/); assert.doesNotMatch(entry, /new PoolReader/);
 });
+test("the liquidity floor is $5,000 of what a pool holds on its quote side", async () => {
+  assert.equal(LIQUIDITY_FLOOR_USD, 5_000);
+});
+test("the first read of a new pool's vaults fails: the other pools of that round have their reading", async () => {
+  const f = fx("v4_wif_sol"), m = chain(), base = connOf(m); let n = 0; const legs = [f.leg, FIX.solUsdPool ? SOL_USD_LEG : f.leg] as PoolLeg[];
+  const r = new PoolReader({ getMultipleAccountsInfo: (k, c) => (++n === 2 ? Promise.reject(new Error("429")) : base.getMultipleAccountsInfo(k, c)) }), got = await r.sample(legs, new Set([legKey(f.leg)]));
+  assert.equal(got.get(legKey(SOL_USD_LEG)), null); assert.match(String(got.get(legKey(f.leg))), /not read this round/);
+});

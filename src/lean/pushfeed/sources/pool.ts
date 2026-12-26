@@ -31,6 +31,8 @@ const CPMM_LEN = 637, WP_LEN = 653, V4_LEN = 752, CLMM_LEN = 1544, DLMM_LEN = 90
 const PUMP_LENS = [211, 243, 300, 301];
 /** getMultipleAccounts takes at most 100 keys */
 export const MAX_KEYS_PER_READ = 100;
+/** a look between two rounds costs a node that takes few accounts a call no more calls than this */
+const GLANCE_PARTS = 3;
 
 const pk = (b: Buffer, o: number) => new PublicKey(b.subarray(o, o + 32)).toBase58();
 const u128 = (b: Buffer, o: number) => b.readBigUInt64LE(o) | (b.readBigUInt64LE(o + 8) << 64n);
@@ -142,6 +144,8 @@ export interface PoolConn {
   getMultipleAccountsInfo(keys: PublicKey[], commitment?: Commitment): Promise<(AccountInfo<Buffer> | null)[]>;
   /** the same call, with the slot that the node answered at */
   getMultipleAccountsInfoAndContext?(keys: PublicKey[], commitment?: Commitment): Promise<{ context: { slot: number }; value: (AccountInfo<Buffer> | null)[] }>;
+  /** accounts in a call to the node that answers now: a longer list is asked for in parts */
+  readonly most?: number;
 }
 /** how long a slot is taken to be when a node is some slots behind one that answered before */
 /** mainnet on 25 and 26 Dec 2026: 210 to 226 ms (it was 400 before). Only until the pace is known from what Jupiter tells (`told`) */
@@ -161,6 +165,8 @@ export class PoolReader {
   /** when each leg was last asked for: with more legs than one round can read, the ones waiting longest go first */
   private askedMs = new Map<string, number>();
   private restUntilMs = -Infinity;
+  /** when the calls of the last ten seconds were made; how many the last round took; and when each leg was last looked at between the rounds */
+  private callsMs: { t: number; extra: boolean }[] = []; private roundCalls = 0; private glancedMs = new Map<string, number>(); private glancing = false;
   private vaults = new Map<string, [string, string]>();
   /** quote-side reserve (whole quote tokens) of each leg whose vaults were read in the latest round */
   private quoteSide = new Map<string, number>();
@@ -218,6 +224,7 @@ export class PoolReader {
   private async read(keys: string[], at: Map<string, AccountInfo<Buffer> | null>, extra = false): Promise<number | undefined> {
     const chunks: string[][] = [];
     for (let i = 0; i < keys.length; i += MAX_KEYS_PER_READ) chunks.push(keys.slice(i, i + MAX_KEYS_PER_READ));
+    const t = this.nowMs(); this.callsMs = [...this.callsMs.filter((x) => t - x.t < 10_000), ...chunks.map(() => ({ t, extra }))]; if (!extra) this.roundCalls += chunks.length;
     if (this.callsPer10s && !extra) this.restUntilMs = Math.max(this.restUntilMs, this.nowMs()) + (chunks.length * 10_000) / this.callsPer10s;
     let slot: number | undefined;
     const got = await Promise.allSettled(chunks.map(async (c) => {
@@ -249,6 +256,7 @@ export class PoolReader {
    * `floor` = leg keys whose quote-side reserve is wanted too: their vaults are read even when the price does not come from them.
    */
   async sample(legs: PoolLeg[], floor: ReadonlySet<string> = new Set(), shared: ReadonlySet<string> = new Set(), /** a read of a few legs between the rounds (a new feed): leaves the rounds' order and rest time alone */ extra = false): Promise<Map<string, Error | null>> {
+    if (!extra) this.roundCalls = 0;
     const every = new Map(legs.map((l) => [legKey(l), l]));
     const needsVaults = (key: string, l: PoolLeg) => floor.has(key) || l.dex === "raydium-cpmm" || l.dex === "raydium-amm-v4" || l.dex === "pumpswap";
     if (this.callsPer10s && !extra) this.lapMs = Math.ceil([...every].reduce((n, [k, l]) => n + (needsVaults(k, l) ? 3 : 1), 0) / MAX_KEYS_PER_READ) * (10_000 / this.callsPer10s);
@@ -262,7 +270,7 @@ export class PoolReader {
     const learn = [...uniq].filter(([k, l]) => needsVaults(k, l) && !this.vaults.has(l.pool)).map(([, l]) => l);
     for (const l of learn) { const a = at.get(l.pool), d = DEXES[l.dex]; if (a && a.owner.toBase58() === d.program) try { const v = d.view(a.data); this.vaults.set(l.pool, [v.vaultA, v.vaultB]); } catch { /* reported below */ } }
     const want = [...new Set(learn.flatMap((l) => this.vaults.get(l.pool) ?? []))].filter((k) => !at.has(k));
-    if (want.length) slots.push(await this.read(want, at, extra));
+    if (want.length) try { slots.push(await this.read(want, at, extra)); } catch { /* these pools are Unread, the others of the round are not lost */ }
     const shapes = await this.steps([...uniq].filter(([k]) => floor.has(k)).map(([, l]) => l), at, extra);
     const known = slots.filter((x) => x !== undefined), slot = known.length ? Math.min(...known) : undefined, tMs = this.timeOf(slot, this.nowMs());
     const res = new Map<string, Error | null>([...every.keys()].map((k) => [k, new Unread()]));
@@ -310,6 +318,20 @@ export class PoolReader {
       }
     }
     return res;
+  }
+
+  /**
+   * One call between two rounds, for the average alone: with two readings in a window whoever moves the pool for the moment of a round moves the whole average. As many legs as fit in the call, those that were looked at
+   * longest ago first (and `shared` ones, the quotes' own prices, always), without their depth. Only with calls to spare: the next round, as large as the last one, must not have to wait for this. false = none was made.
+   */
+  async glance(legs: PoolLeg[], shared: ReadonlySet<string> = new Set()): Promise<boolean> {
+    const now = this.nowMs(), near = this.callsMs.filter((x) => now - x.t < 10_000), when = Math.max(near.length, near.filter((x) => x.extra).length + Math.max(1, this.roundCalls)); /* the last round will be out of the ten seconds when the next one comes */ if (this.glancing || this.resting || when + 1 > (this.callsPer10s ?? Infinity)) return false;
+    const uniq = [...new Map(legs.map((l) => [legKey(l), l]))], ago = (k: string) => this.glancedMs.get(k) ?? -Infinity, pick: PoolLeg[] = []; let room = Math.min(MAX_KEYS_PER_READ, GLANCE_PARTS * (this.conn.most ?? MAX_KEYS_PER_READ)) - 1; // (PumpSwap's own account)
+    for (const [k, l] of uniq.sort(([a], [b]) => Number(shared.has(b)) - Number(shared.has(a)) || ago(a) - ago(b) || (a < b ? -1 : 1))) {
+      const vaults = l.dex === "raydium-cpmm" || l.dex === "raydium-amm-v4" || l.dex === "pumpswap", n = vaults ? 3 : 1; if (vaults && !this.vaults.has(l.pool)) continue; if (n > room) break; room -= n; pick.push(l); this.glancedMs.set(k, now);
+    }
+    if (!pick.length) return false; for (const k of [...this.glancedMs.keys()]) if (!uniq.some(([x]) => x === k)) this.glancedMs.delete(k);
+    this.glancing = true; try { await this.sample(pick, new Set(), shared, true); return true; } finally { this.glancing = false; }
   }
 
   /**
