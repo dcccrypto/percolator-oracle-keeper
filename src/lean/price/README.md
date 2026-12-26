@@ -30,7 +30,15 @@ The price robots, the orders feed and "how much may be open" all stand on this f
 | 3 publicnode, free, 10 accounts, 120 calls a minute for one address | 0.3 | 0.9 |
 | 3 or one with a key and 100 accounts | no limit | no limit |
 
-A provider that says "too many" is left alone for as long as it says, at most 10 s. With all three well both ways carry ten markets. **With publicnode in place 3 there is hardly a price while provider 1 or 2 lies, lags or is away**: nothing wrong is posted, but nothing is posted. With a key in place 3 the robots go on and few orders are without a price. While a market has no price nobody can open **or close** through the order servers.
+A provider that says "too many" is left alone for as long as it says, at most 10 s. With all three well both ways carry ten markets. **With publicnode in place 3 there is hardly a price while provider 1 or 2 lies or is away, and few orders are filled while any one lies**: nothing wrong is posted, but nothing is posted. With a key in place 3 the robots go on whichever one fails, and most orders are filled. Measured with ten markets on real providers, an order every 2 s, 26 Dec 2026 (the key: a second Helius one):
+
+| one provider away, lying or 40 slots late | robots without a price | orders filled |
+|---|---|---|
+| publicnode in place 3; provider 1 or 2 at fault | 23 to 99 % | 12 to 36 % |
+| publicnode in place 3 and itself at fault | 0 to 44 % | 9 to 85 % |
+| a key in place 3; any one at fault | 0 % | 70 to 100 % |
+
+While a market has no price nobody can open **or close** through the order servers.
 
 **Not solved, and said so:** two providers that are wrong together; somebody who owns all of a token's liquidity; two pools that disagree stop the market; a one-pool token follows a push that is held, by 10 % a minute, and the room bounds what that brings; a token whose only pool is nearly empty still has that pool's price, its room is nearly nothing, but positions that were open stay open. One that is wrong can still choose within what the pools really had while an order was waiting.
 
