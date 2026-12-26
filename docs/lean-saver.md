@@ -39,6 +39,20 @@ The limits: all nodes together answer 2 requests a second; one of them is at mos
 - A market whose pushers agree on nothing for 150 slots: no program takes a price then (`HISTORY_02`).
 - A key without SOL. The outsider watches it (`LEAN_WATCH_KEYS`).
 
+## How many requests it needs
+One pool of $50,000 past its stop, one saver, one node that refuses everything above the rate, slots of 240 ms. "Served": the longest time without one of the winners being marked or closed. "Over": slots until the pool was well again.
+
+| requests a minute | 5 winners | 20 winners | 60 winners | 20 winners and 100 other seats |
+|---|---|---|---|---|
+| 60 | served 16, over 60 | 28, 229 | 37, more than 264 | 54, more than 660 |
+| 120 | 5, 20 | 8, 66 | 21, 213 | 16, 160 |
+| 240 | 4, 9 | 6, 30 | 8, 78 | 12, 60 |
+
+The pool kept 95.8 % or more in all of them. So: 120 is the least for a saver, 240 is what it should have. A pool with more winners needs more time, not more money.
+
+## With the programs of c40
+The same code runs on c38 and on c40: each mark names the pool's accounts, which the FeedRelay of c40 asks for and that of c38 does not look at. On c40 the mark waits while a pool is past its stop, so being late costs the pool nothing (97.4 % left at every rate of the table, at 60 a minute too), and the 75 slots stop being a condition for its money. What stays is the time for seats under their line. Before c40 is deployed the relay's registrar has to name the RiskController once (`setControl`), else every mark of a market with positions is refused (984).
+
 ## What strangers can cost us
 Everything the helper does is paid with 0.000005 SOL a transaction, and never more often than its rate allows. A stranger who wants to cause work pays more himself: a launch, a trade, or the fee of his own wish. A creator who closes his token account after each payout gets a new one only when $5 of fees wait.
 
