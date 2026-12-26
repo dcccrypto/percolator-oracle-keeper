@@ -12,7 +12,7 @@ export type Fired = { ok: true; sig: string; logs?: string[]; slot?: number } | 
 export function refusal(e: unknown): Extract<Fired, { ok: false }> {
   const o = e as { logs?: unknown; message?: unknown } | null, logs = Array.isArray(o?.logs) ? o.logs.map(String) : [], text = typeof e === "string" ? e : [errText(e), ...logs].join("\n");
   const hex = /custom program error: 0x([0-9a-f]+)/i.exec(text), dec = /"Custom":\s*(\d+)/.exec(text), code = hex ? parseInt(hex[1], 16) : dec ? Number(dec[1]) : null;
-  const at = /(?:Error processing Instruction |"InstructionError":\s*\[\s*)(\d+)/i.exec(text), known = code !== null || at !== null || /insufficient lamports|InsufficientFundsForRent/i.test(text); // (that our key can not pay is nobody's fault in there)
+  const at = /(?:Error processing Instruction |"InstructionError":\s*\[\s*)(\d+)/i.exec(text), known = code !== null || at !== null || /insufficient lamports|insufficient funds|InsufficientFundsFor(Rent|Fee)|Attempt to debit/i.test(text); // (that our key can not pay is nobody's fault in there)
   return { ok: false, refused: known, index: at ? Number(at[1]) - 1 : -1, code, why: errText(e).replace(/\s+/g, " ").slice(0, 200), logs };
 }
 

@@ -131,8 +131,8 @@ jobs:
           NEW: ${{ github.run_number }}
         run: |
           run() { STEP=6 SEEDS=$1-$2 SECS=$3 node --import tsx/esm src/lean/saver/e2e/machine.ts > "$4" 2>&1; }
-          p=${{ matrix.part }}; ok=0; pids=()
-          run $((1 + p)) 250 600 a & pids+=($!); run $((4 + p)) 250 600 b & pids+=($!); run $((NEW * 1000 + p)) $((NEW * 1000 + 999)) 240 c & pids+=($!); run $((NEW * 1000 + 3 + p)) $((NEW * 1000 + 999)) 240 d & pids+=($!)
+          p=${{ matrix.part }}; M=1000000; ok=0; pids=() # (from a million on all nodes of a saver but one may do whatever they like)
+          run $((1 + p)) 250 600 a & pids+=($!); run $((M + 1 + p)) $((M + 250)) 600 b & pids+=($!); run $((M + NEW * 1000 + p)) $((M + NEW * 1000 + 999)) 240 c & pids+=($!); run $((M + NEW * 1000 + 3 + p)) $((M + NEW * 1000 + 999)) 240 d & pids+=($!)
           for x in "${pids[@]}"; do wait "$x" || ok=1; done; cat a b c d; exit $ok
 
   # The saver against crowds that all get into trouble together, compared with the best that anybody could have done (bench/README.md).
