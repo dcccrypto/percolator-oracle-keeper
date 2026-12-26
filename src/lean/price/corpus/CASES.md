@@ -122,6 +122,15 @@ The builder does not change these files. A case that is wrong: a note to price-c
 | `provider N serves the state of 40 slots ago under a slot 100 ahead` | no old price, nothing stops |
 | `restarts every 12 s, provider N ...` | an order right after a start is filled right or not at all; 3 s later it is filled |
 
+`misses.test.ts`, rules the builder broke on purpose that no case noticed:
+
+| Case | What it asks |
+|---|---|
+| `the first look after a start ...` | one look at a pushed pool is never the price |
+| `all three stop answering and the pool falls 30 % ...` | an old mean is not given half a minute on |
+| `somebody sends ten orders a second while a push lasts ...` | what orders read does not weigh the robots' mean |
+| `a node with 6 calls a second ...` | a provider's `callsPerSecond` is kept to |
+
 ## Limits of this suite
 
 - The programs on chain are not here. That the mark moves at most 10 % a minute is the program's job (PushFeed `limitU`); the robots' limit is gone by design.

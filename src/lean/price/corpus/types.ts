@@ -11,7 +11,7 @@ export interface Env {
   log(line: string): void;
   store: { get(): string | undefined; set(v: string): void };
 }
-export interface ProviderCfg { url: string; headers?: Record<string, string>; maxAccounts?: number }
+export interface ProviderCfg { url: string; headers?: Record<string, string>; maxAccounts?: number; /** what the node may be asked a second */ callsPerSecond?: number }
 export interface MarketCfg { id: string; pools: PoolLeg[]; quote?: PoolLeg; maxSpreadBps: number; dexVol24hUsd: number }
 export interface Price { px: number; slot: number }
 export type Side = "long" | "short";
