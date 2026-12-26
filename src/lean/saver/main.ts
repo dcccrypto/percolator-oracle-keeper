@@ -1,10 +1,10 @@
 /**
- * saver/main.ts — starts the saver (LEAN_KEEPER=saver) or the outsider (LEAN_KEEPER=outsider). The guards about cluster, live and key are those of rewrite/main.ts, which comes here.
+ * saver/main.ts — starts the saver, the helper or the outsider (LEAN_KEEPER). The guards about cluster, live and key are those of rewrite/main.ts, which comes here.
  *
- *   LEAN_RPC_URL, LEAN_RPC_FALLBACKS   its nodes; each is asked by itself, none is used before it has shown the genesis hash of the cluster. Not those of the helper: a node that one of them wears out must not stop the other
+ *   LEAN_RPC_URL, LEAN_RPC_FALLBACKS   its nodes; each is asked by itself, none is used before it has shown the genesis hash of the cluster. Saver and helper have different ones: a node that one of them wears out must not stop the other
  *   LEAN_RPC_PER_MIN   requests a minute it may make over a longer time (default 60). It sets the pace, nothing else: docs/lean-saver.md says how many seats fit into it
- *   LEAN_KEYPAIR       a key of its own (saver). LEAN_WATCH_KEYS: addresses whose SOL is watched (outsider)
- *   LEAN_HEALTH_FILE   saver: facts about itself; outsider: its verdict
+ *   LEAN_KEYPAIR       a key of its own (saver, helper). LEAN_WATCH_KEYS: addresses whose SOL is watched (outsider)
+ *   LEAN_HEALTH_FILE   saver, helper: facts about itself; outsider: its verdict
  */
 import { Connection, PublicKey, type Keypair } from "@solana/web3.js";
 import { writeHealthSnapshot } from "../../cross-cluster/health-file.ts";
@@ -15,8 +15,10 @@ import type { RewriteConfig } from "../rewrite/config.js";
 import { Nodes, realClock } from "./nodes.js";
 import { Outsider } from "./outsider.js";
 import type { Pins } from "./reader.js";
+import { Helper } from "./helper.js";
 import { Saver } from "./saver.js";
 
+/** the three processes of the public launch */ export type Part = "saver" | "helper" | "outsider";
 type Env = Readonly<Record<string, string | undefined>>;
 const HANG_MS = 15_000;
 /** a node that is only used once it has shown that it is on the right chain */
@@ -31,11 +33,11 @@ export function nodesFrom(env: Env, cluster: string, genesis: string | null, log
 }
 export function pinsOf(cfg: RewriteConfig): Pins { const { percolator, dex, launcher, launcherCfgs, feedRelay, riskController } = cfg.pins; if (!launcher || !feedRelay || !riskController) throw new Error("the saver needs programs.launcher, programs.feed_relay and programs.risk_controller in the manifest"); return { percolator, dex, launcher, launcherCfgs, feedRelay, riskController }; }
 
-export async function runSaver(a: { kind: "saver" | "outsider"; cfg: RewriteConfig; cluster: string; genesis: string | null; env: Env; live: boolean; payer: Keypair | null; sol: (name: string, def: number) => number; log: (l: string) => void }): Promise<void> {
+export async function runSaver(a: { kind: Part; cfg: RewriteConfig; cluster: string; genesis: string | null; env: Env; live: boolean; payer: Keypair | null; sol: (name: string, def: number) => number; log: (l: string) => void }): Promise<void> {
   const { env, log, cfg } = a, nodes = nodesFrom(env, a.cluster, a.genesis, log), pins = pinsOf(cfg), ac = new AbortController(); for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { log(`${s}: stopping`); ac.abort(); });
-  const keys = (env.LEAN_WATCH_KEYS ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => new PublicKey(x)), saver = a.kind === "saver" ? new Saver({ nodes, pins, payer: a.payer!, live: a.live, perMin: cfg.perMin, feeMost: cfg.feeMost, log }) : null, outsider = saver ? null : new Outsider({ nodes, pins, log, keys, warnLamports: a.sol("LEAN_PAYER_WARN_SOL", 0.5), critLamports: a.sol("LEAN_PAYER_CRIT_SOL", 0.1) });
+  const keys = (env.LEAN_WATCH_KEYS ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => new PublicKey(x)), saver = a.kind !== "outsider" ? new (a.kind === "helper" ? Helper : Saver)({ nodes, pins, payer: a.payer!, live: a.live, perMin: cfg.perMin, feeMost: cfg.feeMost, log }) : null, outsider = saver ? null : new Outsider({ nodes, pins, log, keys, warnLamports: a.sol("LEAN_PAYER_WARN_SOL", 0.5), critLamports: a.sol("LEAN_PAYER_CRIT_SOL", 0.1) });
   log(`${a.kind} "${cfg.name}" ${saver ? `${a.live ? "LIVE" : "DRY"}, key ${a.payer!.publicKey.toBase58()}, ${cfg.perMin} requests/min` : `watches ${keys.length} key(s)`}: core ${pins.percolator.toBase58()} dex ${pins.dex.toBase58()} controller ${pins.riskController.toBase58()}`);
-  const health = () => (saver ? { keeper: "saver", mode: a.live ? "live" : "dry", ...saver.facts() } : { keeper: "outsider", ...outsider!.verdict(), slot: outsider!.slot, markets: outsider!.pools.size, seats: outsider!.rows.size, requests: nodes.calls }), file = env.LEAN_HEALTH_FILE?.trim();
+  const health = () => (saver ? { keeper: a.kind, mode: a.live ? "live" : "dry", ...saver.facts() } : { keeper: "outsider", ...outsider!.verdict(), slot: outsider!.slot, markets: outsider!.pools.size, seats: outsider!.rows.size, requests: nodes.calls }), file = env.LEAN_HEALTH_FILE?.trim();
   const timers = [setInterval(() => log(JSON.stringify(health()).slice(0, 1_500)), 60_000), ...(file ? [setInterval(() => void writeHealthSnapshot(async () => JSON.stringify(health()), file, "lean-keeper"), Number(env.LEAN_HEALTH_MS ?? 2_000))] : [])]; for (const t of timers) t.unref();
   try { await (saver ?? outsider)!.run(ac.signal); } finally { for (const t of timers) clearInterval(t); } log("stopped");
 }

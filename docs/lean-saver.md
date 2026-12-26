@@ -1,0 +1,65 @@
+# The keeper of the public launch: saver, helper, outsider
+
+Three small processes (`src/lean/saver`), started with `LEAN_KEEPER=saver|helper|outsider`. For the closed dex of the launch: every position sits in a seat against its market's pool.
+
+| | does | if it stands still |
+|---|---|---|
+| **saver** | marks of markets with positions, seats under their line (op 22, Core Op 12), the stop of a pool (ops 21, 16, 23) | pools and seats lose money. Two of them run, on two machines |
+| **helper** | first prices, prices of empty markets, closes that owners ask for on the chain, losses that somebody's gain waits for, ended markets, records, fees | nobody loses money |
+| **outsider** | reads the chain through nodes of its own, sends nothing, asks no keeper; its health file says whether the savers do their work | nobody is told: one runs on each machine, and the watch on the Mac says when its file is old |
+
+They share no node, no key and no memory. Give each its own `LEAN_RPC_URL`, `LEAN_RPC_FALLBACKS` and `LEAN_KEYPAIR`.
+
+## The rules of the saver
+1. **The chain decides.** What is due comes from the last answer alone (`work.ts`, pure). Whoever is due is sent for in every look that still shows it. Nobody is put off for what happened to him or to others, and there is no question whether the budget allows it.
+2. **Nobody waits for another.** A look does not wait for what is on its way. One seat, or one pair, in a transaction, except where the refusal names who is at fault (marks, refreshes, op 22 for several pools) and in one op 22, which leaves out who is well. There the company is drawn anew each time and gets smaller when it did not work twice.
+3. **An answer counts only when it is complete.** Positions that we know have to add up to what the market counts itself; an account that is gone while its market still counts it is a wrong answer; a slot that can not be is not believed (the middle one of all nodes counts). Then the next node is asked, and all seats are listed again.
+4. **When there is more to do than places**, they are drawn by lot, each with the chance of the money that stands on it. So nobody can take all places, and nobody has none.
+5. **The fee goes up only for what was sent and still shows**: 4 times every 12 slots, up to `LEAN_FEE_MAX`.
+
+Two savers do the same work twice; the program refuses or leaves out the second. That costs fees and nothing else.
+
+## What it promises
+> Whatever nodes and strangers do within these limits, a pool past its stop has one of its winners marked or closed within **75 slots**, always, and seats under their line are closed.
+
+`e2e/machine.ts` tries to break this sentence, on the real programs, with a clock of its own. A seed makes a world: 1 to 3 pools close to their stop, 1 to 11 winners each, losers, a crowd that opens and closes all the time, strangers who mark first, pushers that agree seldom, slots of 200 to 400 ms, transactions that land late, one or two savers, restarts, and 1 to 3 nodes with any of these habits: refuse above a rate, refuse everything for some seconds, hang, fail, lag, leave accounts or lists out, lose transactions, say a wrong slot. `e2e/cases.test.ts` has every way in which a keeper of ours failed before.
+
+The limits: all nodes together answer 2 requests a second; one of them is at most 35 slots late and leaves nothing out; one of three at most says a wrong slot; no trouble lasts longer than 4 s.
+
+| last run (`machine.yml`) | median | 95 % | 99 % | worst |
+|---|---|---|---|---|
+| slots until a winner of a pool past its stop is served | 8 | 26 | 38 | 57 |
+| slots until a seat under its line is closed | 2 | 24 | 40 | 89 |
+
+2,441 worlds: the pools kept 95.9 % or more of their money, no buffer paid anything, nobody went broke. A saver makes a full turn about every 1 to 5 s, by `LEAN_RPC_PER_MIN`.
+
+**What it can not do.**
+- All its nodes hide the same seat: nobody closes him. The saver says that the market does not add up, and the outsider, with other nodes, says it too (`R2_F3`).
+- Fewer than 2 requests a second for more than a few seconds. The bench (`bench/README.md`) says how many seats fit into a rate: 200 seats that fall together are out after 27 s at 2 a second, 1.2 s at 25.
+- A market whose pushers agree on nothing for 150 slots: no program takes a price then (`HISTORY_02`).
+- A key without SOL. The outsider watches it (`LEAN_WATCH_KEYS`).
+
+## What strangers can cost us
+Everything the helper does is paid with 0.000005 SOL a transaction, and never more often than its rate allows. A stranger who wants to cause work pays more himself: a launch, a trade, or the fee of his own wish. A creator who closes his token account after each payout gets a new one only when $5 of fees wait.
+
+## Settings
+`LEAN_KEEPER`, `LEAN_MANIFEST`, `LEAN_CLUSTER`, `LEAN_RPC_URL`, `LEAN_RPC_FALLBACKS`, `LEAN_RPC_PER_MIN` (saver: 120 or more), `LEAN_KEYPAIR`, `LEAN_LIVE` or `--live` (else it only says what it would do), `LEAN_FEE_MAX`, `LEAN_HEALTH_FILE`; outsider: `LEAN_WATCH_KEYS`, `LEAN_PAYER_WARN_SOL`, `LEAN_PAYER_CRIT_SOL`.
+
+The outsider's verdict: 2 = somebody has to come now (a pool past its stop, somebody broke, under his margin, or a mark far away, and nothing has changed about it for longer than a saver needs; or it could read nothing for a minute); 1 = prices are old, the seats do not add up, a key runs low, or money leaves a loss buffer; 0 = well. Saver and helper write facts about themselves, no verdict.
+
+## What they remember
+Nothing here decides whether somebody is served. A restart loses nothing.
+
+| field | what for |
+|---|---|
+| `Reader.rows`, `Reader.marks`, `Reader.pools` | the newest answer about each portfolio, seat and market; never an older one |
+| `Reader.places` | where the accounts of a market are: they never change |
+| `Reader.slot`, `Reader.ref`, `Reader.pace` | the newest slot; which slot most nodes agreed on, and how fast the chain is: a slot that can not be is not believed |
+| `Reader.listed`, `Reader.listing`, `Reader.more` | when all seats were listed; one list at a time; a market whose price has to be asked for in a second look |
+| `Reader.most`, `Reader.said`, `Reader.lookMs`, `Reader.stats` | requests of one look; one line of the log a minute for each thing; facts |
+| `Saver.due` | since when each thing is due, when it was sent first and last, and how often: for the fee, the company in op 22, and so that its effect is seen before it is sent again. Gone when the chain does not show it any more |
+| `Saver.hash`, `Saver.asking`, `Saver.count`, `Saver.sends` | the blockhash, for 10 s, and one question for it at a time; no two transactions have the same bytes; facts |
+| `Nodes.first`, `Nodes.calls`, `Nodes.asked` | which node answered last: it is asked first; how many requests were made |
+| `Helper.records`, `Helper.counts`, `Helper.stale`, `Helper.pays` | the launcher's records, how many it counts, records that say too much, payouts: all read anew in each round |
+| `Outsider.seen`, `Outsider.oddMs`, `Outsider.startMs`, `Outsider.sol` | what is wrong, how it looked and since when; the balances of the keys |
+| `Outsider.keys`, `Outsider.warn`, `Outsider.crit`, `Outsider.drains`, `Drains.had`, `Drains.bare`, `Drains.falling`, `Drains.unlocked` | settings; how much each loss buffer had within the last hour, and who has a position and next to nothing locked for it |

@@ -13,7 +13,7 @@
  *   LEAN_GAP_BPS         a market with positions is cranked when its feed is this far away (default 10)
  */
 import { PublicKey } from "@solana/web3.js";
-import { FEE_MOST } from "./fees.js";
+/** the most that a transaction offers, micro-lamports a unit: 0.0004 SOL for 400,000 units */ const FEE_MOST = 1_000_000;
 import type { Pins } from "./registry.js";
 
 type Env = Readonly<Record<string, string | undefined>>;

@@ -10,7 +10,7 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { RELAY_CFG_SIZE, RELAY_VERSION, SOURCE_PUSH, SOURCE_PYTH_V2, USER_MARKET, deriveRelayPda, parseRelayCfg } from "./vendor/companions/feedrelay.js";
-import { LAUNCHER_VERSION, MARKET_RECORD_SIZE, ORACLE_CLASS, parseLauncherCfg, parseMarketRecord } from "./vendor/companions/launcher.js";
+import { MARKET_RECORD_SIZE, ORACLE_CLASS, parseLauncherCfg, parseMarketRecord } from "./vendor/companions/launcher.js";
 import { STATUS, deriveOracleAuth, parseAdapterConfig, parseMarket, type Market } from "./vendor/core2/index.js";
 import type { Acct } from "./chain.js";
 
@@ -62,8 +62,6 @@ export class Registry {
     return [...this.pins.launcherCfgs, ...[...due.filter((l) => l.official !== null), ...both(wait, LOOK_MAX - n), ...old.slice(0, n)].flatMap((l) => [l.market, l.cfg])];
   }
 
-  /** the newest slot was wrong, it is `slot`: what was read "after" it does not keep the next answers out */
-  reset(slot: number): void { for (const l of this.launches.values()) { if ((l.bank ?? 0) > slot) l.bank = 0; if (l.no && l.no.bank > slot) delete l.no; } }
   /** every launch of the read whose accounts are in it is judged anew */
   use(read: ReadonlyMap<string, Acct | null>): void {
     for (const k of this.pins.launcherCfgs) { const a = read.get(k.toBase58()); if (!a || !this.pins.launcher || !a.owner.equals(this.pins.launcher)) continue; try { const c = parseLauncherCfg(a.data); this.counts.set(k.toBase58(), c.marketCount); this.cfgs.set(k.toBase58(), c); } catch { /* not a cfg of this version: said by health */ } }
@@ -143,7 +141,6 @@ export class Registry {
     this.scanned = new Map(this.counts); this.short = [...this.counts].some(([k, c]) => c > BigInt(n.get(k) ?? 0)); this.fails = this.short ? this.fails + 1 : 0;
   }
   scanFilters() { return [{ dataSize: MARKET_RECORD_SIZE }]; }
-  static readonly VERSION = LAUNCHER_VERSION;
 
   /** a market that is gone for good (closed, or resolved with nothing left) */
   /** `ended` = the program itself has ended it; else a market of the manifest is looked at again */

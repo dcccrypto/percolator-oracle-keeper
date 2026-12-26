@@ -13,7 +13,7 @@ import type { Pins } from "../reader.js";
 import { Saver } from "../saver.js";
 import { moneyOf, sizeOf, standing } from "../work.js";
 import { readPortfolio } from "../../rewrite/core.js";
-import { pushPrice } from "../../rewrite/prices.js";
+import { pushPrice } from "../../rewrite/answers.js";
 
 export { U };
 export const seeded = (seed: number): (() => number) => { let x = (seed * 2_654_435_761) % 2_147_483_647 || 7; return () => (x = (x * 48_271) % 2_147_483_647) / 2_147_483_647; };

@@ -5,7 +5,7 @@
 import { ComputeBudgetProgram, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { core } from "./lab/world.js";
-import { closeUnder } from "../../src/lean/rewrite/seats.js";
+import { closeUnder } from "../../src/lean/rewrite/vendor/companions/orders.js";
 import { txSize, readMarket } from "../../src/lean/rewrite/core.js";
 import { simulateRefresh, math } from "../../src/lean/rewrite/vendor/core2/index.js";
 import type { Man, Stage, start } from "./run.js";
@@ -28,7 +28,7 @@ export const oracle: typeof start = (st: Stage) => {
     while (tokens >= 1 && list.length) {
       const pool = list[0].m.pool && !list[0].broke ? list[0].m : null, tx: Job[] = []; let ixs: TransactionInstruction[] = [], bad = new Set<Job>(), raw!: Transaction;
       const build = (l: Job[]) => { const used = new Set<Mk>(), all: { j: Job; ixs: TransactionInstruction[] }[] = []; for (const j of l) { all.push({ j, ixs: parts(j, used) }); if (!j.broke) used.add(j.m); } return all; };
-      if (pool) { for (const j of list) if (j.m === pool && !j.broke && tx.length < 7) tx.push(j); ixs = [closeUnder(lab.ids.risk_controller, { cfg: pool.pool!.cfg, percolator: P, dex, market: pool.key, lp: pool.pool!.lp.pfl, relayCfg: pool.l.relay, source: pool.feed.key }, tx.map((j) => ({ portfolio: j.x.t.pfl, seat: (j.x.t as any).seat })))]; }
+      if (pool) { for (const j of list) if (j.m === pool && !j.broke && tx.length < 7) tx.push(j); ixs = [closeUnder(pool.pool!.keys, { relayCfg: pool.l.relay, source: pool.feed.key, seats: tx.map((j) => ({ portfolio: j.x.t.pfl, seat: (j.x.t as any).seat })) })]; }
       else { let misses = 0; for (const j of list) { if (j.m.pool && !j.broke) continue; const l = build([...tx, j]).flatMap((y) => y.ixs); if (tx.length && txSize([ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), ...l], me.publicKey) > 1_232) { if (++misses > 4) break; continue; } tx.push(j); ixs = l; } }
       for (let tries = 0; ; tries++) { raw = new Transaction({ feePayer: me.publicKey, recentBlockhash: PublicKey.default.toBase58() }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 - (n++ % 5_000) }), ...ixs); raw.sign(me); if (pool) { if (process.env.BENCH_SAY) { const v = lab.raw(raw.serialize(), true); console.error(lab.slotNo, "op 22", v.err ?? "ok", v.logs.slice(-4).join(" | "), tx.map((j) => [j.order.toFixed(4), pool.mark, Number(pool.feed.price) / 1e6]).join(" ")); } break; } const v = lab.raw(raw.serialize(), true); if (!v.err || !tx.length) break;
         const all = build(tx); let at = v.err.index - 1, k = 0; while (k < all.length && at >= all[k].ixs.length) at -= all[k++].ixs.length; const j = tx[Math.min(k, tx.length - 1)]; if (j.pay) j.pay = false; else if (v.err.code === 107 && !j.broke) j.broke = true; else { tx.splice(tx.indexOf(j), 1); bad.add(j); } ixs = build(tx).flatMap((y) => y.ixs); if (tries > 30) { tx.length = 0; break; } }

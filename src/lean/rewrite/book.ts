@@ -13,7 +13,7 @@ import { PORTFOLIO_SIZE, math, sideOfMarket, unsettledPnl, type Market } from ".
 import { isOpen, mkt, readPortfolio, type Pfl } from "./core.js";
 import type { Acct } from "./chain.js";
 
-export interface Row { p: Pfl; slot: number; readMs: number; /** the last scan did not show it, though it has a place in a market */ lost?: boolean; /** (launch.ts) a bank that is not older than this does not know the account: it was closed */ none?: boolean; /** (launch.ts) and a second answer said so too */ sure?: boolean }
+export interface Row { p: Pfl; slot: number; readMs: number; /** the last scan did not show it, though it has a place in a market */ lost?: boolean }
 const SCAN_MS = 60_000, SCAN_SOON_MS = 8_000, /** when only positions on markets of users changed: anybody can change those all day long */ SCAN_USER_MS = 20_000, FAIL_MS = 5_000, /** longest pause between lists that are asked for because somebody is missing */ GAP_MAX_MS = 20_000;
 /** A portfolio is near trouble a little (percent) above the line where the first market acts: a quarter of the way from its maintenance to its initial margin (seats on markets of users, op 22). With an initial margin twice the other one that is 130 % of it */
 const NEAR_PCT = 104n, /** contracts x price x bps */ SCALE = 10_000_000_000n;
@@ -42,16 +42,13 @@ export class Book {
   scanDue(): boolean { const t = this.o.now(); return t - this.failMs >= FAIL_MS && (t - this.lastMs >= SCAN_MS || ((this.changed || this.soon) && t - this.ownMs >= SCAN_SOON_MS) || (this.changedUser && t - this.lastMs >= SCAN_USER_MS) || this.missing); }
   /** somebody is missing in the last list, and it is time for another one */
   private get missing(): boolean { return this.gap !== null && this.o.now() >= this.gap.ms; }
-  /** markets with positions of somebody whom the last lists (three at least) did not name */
-  get gaps(): string[] { return this.gap && this.gap.n >= 3 ? this.gap.names : []; }
   /** the units of all positions, by market and side: in the markets, and in the book */
   private count(): void {
-    const has = new Map<string, [bigint, bigint]>(); for (const { p, none } of this.rows.values()) if (!none) for (const l of p.legs) if (isOpen(l)) { const k = mkt(l), x = has.get(k) ?? [0n, 0n]; x[l.side === 1 ? 0 : 1] += l.rawBasis; has.set(k, x); }
+    const has = new Map<string, [bigint, bigint]>(); for (const { p } of this.rows.values()) for (const l of p.legs) if (isOpen(l)) { const k = mkt(l), x = has.get(k) ?? [0n, 0n]; x[l.side === 1 ? 0 : 1] += l.rawBasis; has.set(k, x); }
     const names = [...this.seen.own.keys()].filter((k) => { const m = this.seen.markets.get(k), [long, short] = has.get(k) ?? [0n, 0n]; return m && (m.rawBasisLong > long || m.rawBasisShort > short); }), own = names.some((k) => this.seen.own.get(k)), n = (this.gap?.n ?? 0) + 1;
     // (a trade between the two reads looks the same: then the next list is complete. When a users' market changed since the list was asked for, that alone brings the next one, after 20 s. Asked for less and less often, so that nobody can make the keeper list all the time)
     this.gap = names.length ? { names, own, n, ms: this.o.now() + Math.min(GAP_MAX_MS, (own || !this.changedUser ? SCAN_SOON_MS : SCAN_USER_MS) * 2 ** (n - 1)) } : null;
   }
-  /** ms since the last scan */ get ageMs(): number { return this.o.now() - this.lastMs; }
   /** a position was opened that nobody watches yet: this scan is made whatever the request budget says (a trader we do not know is a trader nobody protects) */
   get overdue(): boolean { const t = this.o.now(); return t - this.lastMs >= 120_000 || ((this.changed || this.soon) && t - this.ownMs >= 15_000) || (this.missing && this.gap!.own); }
   scanStart(): void { if (!this.forUsers) this.ownMs = this.o.now(); this.changed = this.changedUser = false; this.soon = false; this.lastMs = this.o.now(); }

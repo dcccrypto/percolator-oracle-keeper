@@ -7,16 +7,16 @@
  *                        refusal names the one that is dropped. Who is in one op 22 together is drawn anew each time
  * What it remembers: the newest bytes of each account, since when each thing is due and when it was last sent (for the fee, and to see the effect before it is sent again), one blockhash. A restart loses nothing.
  * When there is more to do than places, they are drawn by lot, each with the chance of the money that stands on it.
- * Launches, fees, records, owners' wishes, tidying: another process (rewrite/launch.ts). Whether this one does its work is said by a third (outsider.ts), not by itself.
+ * Launches, fees, records, owners' wishes, tidying: another process (helper.ts). Whether this one does its work is said by a third (outsider.ts), not by itself.
  */
 import bs58 from "bs58";
 import { ComputeBudgetProgram, Transaction, type Keypair, type TransactionInstruction } from "@solana/web3.js";
-import { refusal, type Fired } from "../rewrite/chain.js";
+import { refusal, type Fired } from "../rewrite/answers.js";
 import { TX_MAX, errText, txSize } from "../rewrite/core.js";
 import { closeUnder } from "../rewrite/vendor/companions/orders.js";
 import type { Nodes } from "./nodes.js";
 import { LOOK_MS, Reader, type Pins } from "./reader.js";
-import { LATE, UNDER_MOST, due, pastStop, standing, type Job } from "./work.js";
+import { UNDER_MOST, due, pastStop, standing, type Job } from "./work.js";
 
 /** the time between two looks */ const LEAST_MS = 1_000, MOST_MS = 5_000; const SEND_MS = 4_000; /** so many requests at once: nodes refuse more, or a second's worth */ const BURST = 20;
 /** what was sent is sent again when a look so many slots later still shows it */ const SEEN_SLOTS = 5;

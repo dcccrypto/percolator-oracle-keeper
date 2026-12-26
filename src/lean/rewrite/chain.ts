@@ -9,11 +9,10 @@
 import bs58 from "bs58";
 import { ComputeBudgetProgram, PublicKey, Transaction, VersionedTransaction, type Connection, type Keypair, type TransactionInstruction } from "@solana/web3.js";
 import { Bucket, RESERVE, type Need } from "./budget.js";
+import { CLOCK, refusal, type Acct, type Fired } from "./answers.js";
 import { TX_MAX, errText, txSize } from "./core.js";
-import { FEE_FIRST, Fees } from "./fees.js";
+export { CLOCK, refusal, type Acct, type Fired };
 
-export interface Acct { data: Buffer; owner: PublicKey; lamports: number; slot: number }
-export const CLOCK = new PublicKey("SysvarC1ock11111111111111111111111111111111");
 const STARVED_MS = 600_000;
 /** a second copy of the most important read is asked for after this long without an answer */
 const AGAIN_MS = 1_500, /** and this long after a refusal: a crowded gateway refuses the next one of the same moment too */ REFUSED_MS = 250;
@@ -24,40 +23,32 @@ const AGAIN_MS = 1_500, /** and this long after a refusal: a crowded gateway ref
  *  After CALM_MS without a refusal there is no limit but the budget */
 const FROM_MS = 20_000, CROWD = 3, CUT_MS = 2_000, GROW = 1.01, CALM_MS = 60_000, LEAST = 0.5, /** most requests planned for one round then */ ROUND_MOST = 20;
 /** no answer is this many slots before all others, and no cluster makes slots faster than this */
-const AHEAD = 40, /** a good node is not further ahead than this of one that lags (its own health check fails long before) */ NEAR = 300, FAST_MS = 100, VOTES = 60, VOTES_MS = 12_000, PATIENCE = 8, PATIENCE_MOST = 40;
+const AHEAD = 40, /** a good node is not further ahead than this of one that lags (its own health check fails long before) */ NEAR = 300, FAST_MS = 100, VOTES = 60, VOTES_MS = 12_000;
 const crowded = (why: string) => /\b429\b|too many requests|rate limit/i.test(why);
 /** a blockhash is replaced after HASH_MS; when no new one is to be had it still serves until HASH_OLD_MS. It lives for 150 slots: 36 s on devnet with 239 ms each, 32 s with 216, and what is signed with it has to land in that time too */
 const HASH_MS = 20_000, HASH_OLD_MS = 25_000;
 const RUSH_CU = 400_000, /** and how long its answer is waited for: it is sent again anyway */ RUSH_MS = 3_000;
 /** what the priority fee adds to a transaction */ export const TIP_BYTES = 12;
-/** what a refused transaction says: the instruction that failed (without the compute-limit one, -1 = unknown) and its custom error */
-export type Fired = { ok: true; sig: string; logs?: string[]; slot?: number } | { ok: false; refused: boolean; index: number; code: number | null; why: string; logs: string[] };
 
 /** the answer, or an error after `ms` (a late answer is dropped) */
 export const within = <T>(ms: number, p: Promise<T>): Promise<T> => { let h: ReturnType<typeof setTimeout>; return Promise.race([p, new Promise<never>((_, no) => { h = setTimeout(() => no(new Error(`timed out: no answer within ${ms / 1000} s`)), ms); })]).finally(() => clearTimeout(h)); };
 
-/** does this error say that the PROGRAM refused (and not that the node or the way to it failed)? */
-export function refusal(e: unknown): Extract<Fired, { ok: false }> {
-  const o = e as { logs?: unknown; message?: unknown } | null, logs = Array.isArray(o?.logs) ? o.logs.map(String) : [], text = typeof e === "string" ? e : [errText(e), ...logs].join("\n");
-  const hex = /custom program error: 0x([0-9a-f]+)/i.exec(text), dec = /"Custom":\s*(\d+)/.exec(text), code = hex ? parseInt(hex[1], 16) : dec ? Number(dec[1]) : null;
-  const at = /(?:Error processing Instruction |"InstructionError":\s*\[\s*)(\d+)/i.exec(text), known = code !== null || at !== null || /insufficient lamports|InsufficientFundsForRent/i.test(text); // (that our key can not pay is nobody's fault in there)
-  return { ok: false, refused: known, index: at ? Number(at[1]) - 1 : -1, code, why: errText(e).replace(/\s+/g, " ").slice(0, 200), logs };
-}
 /** more than any account that this keeper parses (a portfolio has 904): a longer one is cut here, and its length is none of those that are accepted */
 const MOST_BYTES = 1_024;
+
+/** micro-lamports a unit; at 400,000 units 0.000002 SOL for a transaction */ const FEE_FIRST = 5_000;
 
 export class Chain {
   readonly calls: Record<string, number> = {};
   private readonly recent: number[] = [];
   readonly bucket: Bucket;
   /** the same without what is spent for markets of users: what our own markets may still do does not depend on how many of the others there are */ readonly own: Bucket;
-  /** the priority fee of each market */ readonly fees: Fees;
-  /** transactions that show no effect, and their market: did they land? (launch.ts asks) */ readonly unsure = new Map<string, { market: string; slot: number; price?: boolean }>();
   /** since the last transaction that the node took: how many it did not, since when, and what it said */ failed: { n: number; sinceMs: number; why: string } | null = null;
   /** newest bank any answer came from */
   slot = 0;
   private bh: { blockhash: string; lastValid: number; atMs: number } | null = null; private asking: Promise<{ blockhash: string; lastValid: number; atMs: number }> | null = null; private once = false; private askedMs = 0; private nonce = 0;
-  constructor(readonly o: { conn: Connection; payer: Keypair; now: () => number; perMin?: number; timeoutMs?: number; cu?: number; feeMost?: number }) { this.fees = new Fees(o.now, o.feeMost); this.bucket = new Bucket(o.perMin ?? 60, Math.max(20, o.perMin ?? 60), o.now); this.own = new Bucket(this.bucket.perMin, this.bucket.size, o.now); }
+  /** micro-lamports a unit, for what is urgent */ readonly fee: number;
+  constructor(readonly o: { conn: Connection; payer: Keypair; now: () => number; perMin?: number; timeoutMs?: number; cu?: number; feeMost?: number }) { this.fee = Math.min(FEE_FIRST, o.feeMost ?? FEE_FIRST); this.bucket = new Bucket(o.perMin ?? 60, Math.max(20, o.perMin ?? 60), o.now); this.own = new Bucket(this.bucket.perMin, this.bucket.size, o.now); }
 
   private readonly had = new Map<string, number>();
   /** may something of this kind be done now? When the budget never recovers, once every 10 minutes all the same: nothing is put off for ever.
@@ -93,23 +84,20 @@ export class Chain {
   /** The bank of an answer. false: it can not be there yet (another cluster behind the same gateway, a broken node). With one such answer every price looked hours old and nothing was sent any more, so it is not used. It is believed when for two seconds
    *  nearly half of all answers say so, or all of them do. And when most answers of ten seconds are far below the newest one, that one was wrong: single answers near it do not save it. (One node of five that was 200 slots ahead was believed after three answers, and
    *  each new one of its own kept it: no price was young enough for any stop) */
-  see(slot: unknown, /** (a message of the websocket: hundreds of them come from one node, so they have no vote) */ told = false): boolean {
+  see(slot: unknown): boolean {
     if (typeof slot !== "number" || !Number.isFinite(slot)) return true; const t = this.o.now(), far = (from: number, ms: number) => slot > from + AHEAD + Math.max(0, t - ms) / FAST_MS;
     /* An answer that is believed speaks against those that were ahead of it. (Not when they were not that far: then the lower ones may be wrong. Behind one address a node that lags answered in turn with a good one, and the good one was never believed) */ const calm = () => { const o = this.odd; if (o && (slot >= o.slot - AHEAD || o.slot > this.slot + NEAR || t - o.ms > 10_000)) this.odd = null; };
     if (slot <= this.slot) {
-      calm(); if (this.slot - slot <= AHEAD) { if (!told) this.vote(0); return true; } if (told) return true; this.vote(-1); const low = this.votes.filter((x) => x.v < 0);
-      if (low.length >= 5 && t - low[0].ms >= 10_000 && this.share(0) < 0.35) { this.slot = slot; this.slotMs = t; this.votes = []; this.resets++; for (const l of [this.unsure, this.doubt]) for (const x of l.values()) x.slot = Math.min(x.slot, slot); } return true;
+      calm(); if (this.slot - slot <= AHEAD) { this.vote(0); return true; } this.vote(-1); const low = this.votes.filter((x) => x.v < 0);
+      if (low.length >= 5 && t - low[0].ms >= 10_000 && this.share(0) < 0.35) { this.slot = slot; this.slotMs = t; this.votes = []; this.resets++; } return true;
     }
     if (this.slot > 0 && far(this.slot, this.slotMs)) {
-      if (told) return false;
       const o = this.odd; if (o && slot >= o.slot - AHEAD && !far(o.slot, o.ms)) { o.n++; o.slot = Math.max(o.slot, slot); o.ms = t; } else this.odd = { slot, ms: t, firstMs: t, n: 1 }; this.vote(1); const { n, firstMs } = this.odd!;
       if (n < 3 || t - firstMs < 2_000 || (this.share(1) < 0.45 && !(n >= 5 && this.votes.every((x) => x.v > 0 || x.ms < firstMs)))) return false; this.votes = [];
-    } else if (!told) this.vote(0);
+    } else this.vote(0);
     this.slot = slot; this.slotMs = t; calm(); return true;
   }
 
-  /** May an account that the websocket shows for this slot be used? It is told before the bank is confirmed, so it can be further ahead than an answer; then it does not move our clock */
-  told(slot: number): boolean { return (this.slot > 0 && slot > this.slot + AHEAD && slot <= this.slot + NEAR) || this.see(slot, true); }
 
   /** at most 100 accounts in one request; one that does not exist is null. Of each only the first `MOST_BYTES`: anybody can name an account of 10 MB in a launch of his own, and the answer would never come */
   async part(keys: readonly PublicKey[]): Promise<{ slot: number; accts: Map<string, Acct | null> }> {
@@ -120,8 +108,6 @@ export class Chain {
   async twice(keys: readonly PublicKey[]): Promise<{ slot: number; accts: Map<string, Acct | null> }> {
     return this.again(() => this.part(keys));
   }
-  /** a part that fails is asked for once more at once (another node may answer), but not a node that has too much to do */
-  async retry(keys: readonly PublicKey[]): Promise<{ slot: number; accts: Map<string, Acct | null> }> { return this.part(keys).catch((e) => { if (crowded(errText(e))) throw e; return this.part(keys); }); }
   /** a third copy goes out when the second is silent too, never to a node that refuses because it has too much to do. (Two silent ones were 8 s without anything) */
   private async again<T>(ask: () => Promise<T>): Promise<T> {
     const runs = [ask()]; let full = false; for (const ms of [AGAIN_MS, 2 * AGAIN_MS]) {
@@ -144,28 +130,21 @@ export class Chain {
     this.nonce = (this.nonce + 1) % 5_000; const tip = (rush || fee > FEE_FIRST) && fee > 0 && txSize(ixs, this.o.payer.publicKey) + TIP_BYTES <= TX_MAX ? [ComputeBudgetProgram.setComputeUnitPrice({ microLamports: fee })] : [];
     return new Transaction({ feePayer: this.o.payer.publicKey, recentBlockhash: blockhash }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: (rush ? RUSH_CU : this.o.cu ?? 1_400_000) - this.nonce }), ...ixs, ...tip);
   }
-  async build(ixs: readonly TransactionInstruction[], rush = false, fee = this.fees.first): Promise<{ tx: Transaction; lastValid: number }> { const b = await this.blockhash(); return { tx: this.tx(ixs, b.blockhash, rush, fee), lastValid: b.lastValid }; }
+  async build(ixs: readonly TransactionInstruction[], rush = false, fee = this.fee): Promise<{ tx: Transaction; lastValid: number }> { const b = await this.blockhash(); return { tx: this.tx(ixs, b.blockhash, rush, fee), lastValid: b.lastValid }; }
 
   /** (the node puts in a blockhash of its own) */
   async simulate(ixs: readonly TransactionInstruction[], rush = false, limit?: number): Promise<Fired> {
     try {
-      const tx = this.tx(ixs, PublicKey.default.toBase58(), rush, this.fees.first), r = await this.call("simulateTransaction", (c) => c.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed" }), limit);
+      const tx = this.tx(ixs, PublicKey.default.toBase58(), rush, this.fee), r = await this.call("simulateTransaction", (c) => c.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed" }), limit);
       this.see(r.context?.slot); const logs = r.value.logs ?? [];
       if (!r.value.err) return { ok: true, sig: "", logs, slot: r.context?.slot };
       return { ...refusal(JSON.stringify(r.value.err)), logs };
     } catch (e) { return refusal(e); }
   }
   /** `must`: when the node gives no verdict (an outage, a node behind) the same bytes are handed over once more without asking for one: the program judges them */
-  async fire(ixs: readonly TransactionInstruction[], must = false, rush = false, /** micro-lamports a unit */ fee = this.fees.first): Promise<Fired> {
+  async fire(ixs: readonly TransactionInstruction[], must = false, rush = false, /** micro-lamports a unit */ fee = this.fee): Promise<Fired> {
     const r = await this.hand(ixs, must, rush, fee); if (r.ok) this.failed = null; else this.failed = { n: (this.failed?.n ?? 0) + 1, sinceMs: this.failed?.sinceMs ?? this.o.now(), why: r.why }; return r;
   }
-  /** Slots until a transaction that the node does not know counts as lost. Where one landed much later, then longer for that market (`landed`): the others offer more as soon as before */ patience(market: string): number { return this.patient.get(market)?.slots ?? PATIENCE; } private readonly patient = new Map<string, { slots: number; ms: number }>();
-  /** those that counted as lost: asked for once more later on */ readonly doubt = new Map<string, { market: string; slot: number; /** its fee was raised for it */ more?: boolean; price?: boolean }>();
-  /** the chain never saw it: the next one for this market offers more, on a new blockhash */
-  lost(market: string, slot: number, sig?: string, sent = slot, /** a price update: they are sent all the time (fees.ts `fate`) */ price = false): void { let more = true; if (price) more = this.fees.fate(market, true, slot); else this.fees.miss(market, slot); this.dropBlockhash(); if (sig && this.doubt.size < 200) this.doubt.set(sig, { market, slot: sent, more, price }); }
-  /** it was not lost, the node only said so too early: that loss does not count, and we wait longer there from now on */
-  landed(market: string, slots: number, more = true, price = false): void { this.fees.undo(market, more, price); if (this.patient.size >= 2_000) this.patient.clear(); this.patient.set(market, { slots: Math.min(PATIENCE_MOST, Math.max(this.patience(market), slots + 2)), ms: this.o.now() }); }
-  /** (a node that is quick again is believed again) */ calm(): void { for (const [k, x] of this.patient) if (this.o.now() - x.ms > 600_000) this.patient.delete(k); }
   private async hand(ixs: readonly TransactionInstruction[], must: boolean, rush: boolean, fee: number): Promise<Fired> {
     try {
       for (let again = false; ; again = true) { const { tx } = await this.build(ixs, rush, fee); tx.sign(this.o.payer); const raw = tx.serialize(), sig = bs58.encode(tx.signature!);

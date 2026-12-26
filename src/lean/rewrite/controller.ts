@@ -63,7 +63,7 @@ export class Controllers {
     if (!rows) { this.stats.scanFails++; return; } const by = new Map([...this.rcs].filter(([, x]) => x.lp).map(([k, x]) => [x.cfg.toBase58(), k])); this.stats.records = 0; this.stale = [];
     for (const row of rows) {
       let r: ReturnType<typeof parseTakerRec>; try { r = parseTakerRec(row.data); } catch { continue; } const market = by.get(r.cfg.toBase58()); if (!market) continue; this.stats.records++;
-      if (r.mag === 0n) continue; const his = book.rows.get(r.portfolio.toBase58()), l = (his?.none ? undefined : his)?.p.legs.find((x) => mkt(x) === market && isOpen(x)), has = l && (l.side === 1) === r.isLong ? l.rawBasis : 0n; if (r.mag > has) this.stale.push({ rec: row.pubkey, cfg: r.cfg, market, portfolio: r.portfolio });
+      if (r.mag === 0n) continue; const his = book.rows.get(r.portfolio.toBase58()), l = his?.p.legs.find((x) => mkt(x) === market && isOpen(x)), has = l && (l.side === 1) === r.isLong ? l.rawBasis : 0n; if (r.mag > has) this.stale.push({ rec: row.pubkey, cfg: r.cfg, market, portfolio: r.portfolio });
     }
   }
 
