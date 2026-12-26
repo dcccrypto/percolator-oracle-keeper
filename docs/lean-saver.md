@@ -44,7 +44,7 @@ The limits for the one: it answers 2 requests a second, is at most 35 slots late
 
 **What it can not do.**
 - All its nodes are bad at once: dead, late, or hiding the same seat. Three nodes of three providers are the least for a saver. When all hide the same seat, nobody closes him; the saver says that the market does not add up, and the outsider, with other nodes, says it too (`R2_F3`).
-- Fewer than 2 requests a second from its best node for more than a few seconds. The bench (`bench/README.md`) says how many seats fit into a rate: 200 seats that fall together are out after 27 s at 2 a second, 1.2 s at 25.
+- Fewer than 2 requests a second from its best node for more than a few seconds. The bench (`bench/README.md`) says how many seats fit into a rate: 200 seats that fall together are out after 23 s at 2 a second, 2.4 s at 25.
 - A market whose pushers agree on nothing for 150 slots: no program takes a price then (`HISTORY_02`).
 - A key without SOL. The outsider watches it (`LEAN_WATCH_KEYS`).
 
