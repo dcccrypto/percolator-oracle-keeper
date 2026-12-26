@@ -16,3 +16,7 @@ test("what is due keeps its clock until the chain shows that it is done, whateve
   u.note([{ ...due("under/b"), small: true }], 43_000, 116); assert.deepEqual(u.late(60_000, 159).map((x) => x.small), [true]); u.note([due("under/b")], 44_000, 119); assert.equal(u.late(60_000, 159)[0].small, undefined, "it is told as what it is now");
   u.note([due("under/abcdefgh"), due("under/b"), due("pool/m")], 44_000, 119); assert.deepEqual(Undone.say(u.late(60_000, 159), (m) => `<${m}>`), ["NOT DONE for 19 s: 2 below the line of their pool and still open (first <m> b…)", "NOT DONE for 16 s: 1 there are positions, and the pool is not known (first <m> m…)"]);
 });
+test("one that counted as lost landed after all, after a calm minute: the fee goes back to what it was after that minute, not to the first one", () => {
+  let t = 0; const f = new Fees(() => t); for (const s of [10, 20, 30]) f.miss("a", s); assert.equal(f.tip(["a"]), 320_000); t += 61_000; assert.equal(f.tip(["a"]), 80_000); f.undo("a"); assert.equal(f.tip(["a"]), 80_000); f.miss("a", 100); assert.equal(f.tip(["a"]), 320_000); f.undo("a"); assert.equal(f.tip(["a"]), 80_000);
+  const g = new Fees(() => t); g.miss("a", 10); g.undo("a"); assert.equal(g.tip(["a"]), FEE_FIRST);
+});
