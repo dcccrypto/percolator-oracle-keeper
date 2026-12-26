@@ -2186,7 +2186,7 @@
   "file": "winners.ts",
   "old": "LATE_AGAIN = 134n",
   "new": "LATE_AGAIN = 153n",
-  "cases": "again:G_AGAIN_DROP_600",
+  "cases": "again:G_AGAIN_LOW",
   "line": 30
  },
  {
