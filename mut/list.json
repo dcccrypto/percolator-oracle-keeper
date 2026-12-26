@@ -8,17 +8,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4195,
-  "to": 4196,
-  "text": "-",
-  "what": "helper:43 op: + -> -"
+  "from": 4211,
+  "to": 4212,
+  "text": "+",
+  "what": "helper:43 op: - -> +"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11681,
-  "to": 11690,
-  "text": "true",
-  "what": "helper:87 ?: size > 0n -> true"
+  "from": 11686,
+  "to": 11687,
+  "text": "<=",
+  "what": "helper:87 op: > -> <="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -36,29 +36,29 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4336,
-  "to": 4339,
-  "text": "!==",
-  "what": "helper:43 op: === -> !=="
+  "from": 4449,
+  "to": 4450,
+  "text": "+",
+  "what": "helper:43 op: - -> +"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 2873,
-  "to": 2885,
-  "text": ";",
-  "what": "outsider:28 call: now.add(id); -> ;"
+  "from": 2919,
+  "to": 2935,
+  "text": "false",
+  "what": "outsider:28 if: x && x.as === as -> false"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11492,
-  "to": 11494,
+  "from": 11477,
+  "to": 11479,
   "text": "&&",
   "what": "helper:87 op: || -> &&"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11348,
-  "to": 11350,
+  "from": 11329,
+  "to": 11331,
   "text": "||",
   "what": "helper:86 op: && -> ||"
  },
@@ -78,17 +78,17 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 2621,
-  "to": 2671,
-  "text": "true",
-  "what": "outsider:24 ?: [...this.pools.keys()].some((k) => this.hidden(k)) -> true"
+  "from": 2873,
+  "to": 2885,
+  "text": ";",
+  "what": "outsider:28 call: now.add(id); -> ;"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11601,
-  "to": 11604,
-  "text": "!==",
-  "what": "helper:87 op: === -> !=="
+  "from": 11596,
+  "to": 11597,
+  "text": "<=",
+  "what": "helper:87 op: > -> <="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -204,10 +204,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6482,
-  "to": 6497,
-  "text": "true",
-  "what": "outsider:45 ?: x.position < 0n -> true"
+  "from": 6493,
+  "to": 6494,
+  "text": ">=",
+  "what": "outsider:45 op: < -> >="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -218,17 +218,17 @@
  },
  {
   "file": "src/lean/saver/reader.ts",
-  "from": 17775,
-  "to": 17814,
-  "text": "false",
-  "what": "reader:126 if: r.slot < slot && !r.p.legs.some(isOpen) -> false"
+  "from": 17806,
+  "to": 17808,
+  "text": "||",
+  "what": "reader:126 op: && -> ||"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5684,
-  "to": 5685,
-  "text": ">=",
-  "what": "outsider:42 op: < -> >="
+  "from": 5690,
+  "to": 5805,
+  "text": ";",
+  "what": "outsider:42 call: late(\"broke\", p.key, as, TOLD.broke, (n) => `${p.key} on ${name} is br -> ;"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -246,24 +246,17 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2364,
-  "to": 2384,
-  "text": "false",
-  "what": "nodes:26 if: o.good && !o.good(x) -> false"
+  "from": 2371,
+  "to": 2373,
+  "text": "||",
+  "what": "nodes:26 op: && -> ||"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6942,
-  "to": 7064,
-  "text": ";",
-  "what": "outsider:46 call: late(\"two\", m.key, String(two), TOLD.stop, (n) => `a side of ${name} i -> ;"
- },
- {
-  "file": "src/lean/saver/outsider.ts",
-  "from": 3552,
-  "to": 3800,
-  "text": ";",
-  "what": "outsider:33 call: this.drains.look(new Map([...this.pools].map(([k, x]) => [k, x.pool])) -> ;"
+  "from": 3757,
+  "to": 3764,
+  "text": "true",
+  "what": "outsider:33 ?: pool.lp -> true"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -281,17 +274,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10844,
-  "to": 10978,
-  "text": ";",
-  "what": "helper:83 call: add(\"mark\", k, 1n, () => [crankMark(x.feedRelay, { cfg: x.relay, marke -> ;"
+  "from": 10989,
+  "to": 11048,
+  "text": "false",
+  "what": "helper:84 if: active && lp && parseRiskCfg(x.cfg).bufferSeen !== m.buffer -> false"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5259,
-  "to": 5344,
-  "text": ";",
-  "what": "outsider:41 call: warn.push(`${name} has positions and no price that its relay takes, fo -> ;"
+  "from": 5478,
+  "to": 5479,
+  "text": "-",
+  "what": "outsider:42 op: + -> -"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -316,24 +309,24 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5678,
-  "to": 5688,
+  "from": 5684,
+  "to": 5685,
+  "text": ">=",
+  "what": "outsider:42 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5990,
+  "to": 5993,
   "text": "false",
-  "what": "outsider:42 if: money < 0n -> false"
+  "what": "outsider:43 if: !lp -> false"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5960,
-  "to": 5962,
+  "from": 6053,
+  "to": 6056,
   "text": "true",
-  "what": "outsider:43 ?: lp -> true"
- },
- {
-  "file": "src/lean/saver/outsider.ts",
-  "from": 6026,
-  "to": 6027,
-  "text": "-",
-  "what": "outsider:43 op: + -> -"
+  "what": "outsider:43 ?: own -> true"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -351,15 +344,15 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4952,
-  "to": 4953,
-  "text": "+",
-  "what": "outsider:39 op: - -> +"
+  "from": 5006,
+  "to": 5016,
+  "text": "false",
+  "what": "outsider:40 if: gap >= 100 -> false"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5478,
-  "to": 5479,
+  "from": 5467,
+  "to": 5468,
   "text": "-",
   "what": "outsider:42 op: + -> -"
  },
@@ -393,24 +386,24 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5468,
-  "to": 5470,
-  "text": "<",
-  "what": "helper:53 op: <= -> <"
+  "from": 5479,
+  "to": 5480,
+  "text": "-",
+  "what": "helper:53 op: + -> -"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 8314,
-  "to": 8320,
-  "text": "true",
-  "what": "helper:68 ?: got[i] -> true"
+  "from": 8434,
+  "to": 9010,
+  "text": ";",
+  "what": "helper:69 call: this.pays.push(job(\"pay\", k, k, m.rewardAccrued, `pay ${pool.name} $${ -> ;"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11308,
-  "to": 11371,
-  "text": "false",
-  "what": "helper:86 if: active && lp && feed && isUserMarket(m) && feed.age <= PUSH_AGE -> false"
+  "from": 11348,
+  "to": 11350,
+  "text": "||",
+  "what": "helper:86 op: && -> ||"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -435,8 +428,8 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11002,
-  "to": 11004,
+  "from": 10996,
+  "to": 10998,
   "text": "||",
   "what": "helper:84 op: && -> ||"
  },
@@ -456,10 +449,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12889,
-  "to": 13001,
+  "from": 13007,
+  "to": 13080,
   "text": ";",
-  "what": "helper:93 call: this.say(`end:${k}`, `MARKET ${x.name} can be resolved, but its pool d -> ;"
+  "what": "helper:93 call: add(\"resolve\", k, 1n, () => [resolveMarket(percolator, { market })], \" -> ;"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -498,8 +491,8 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 7910,
-  "to": 7912,
+  "from": 7886,
+  "to": 7888,
   "text": "||",
   "what": "helper:66 op: && -> ||"
  },
@@ -526,10 +519,10 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2235,
-  "to": 2236,
-  "text": ">=",
-  "what": "nodes:25 op: < -> >="
+  "from": 2227,
+  "to": 2228,
+  "text": "-",
+  "what": "nodes:25 op: + -> -"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -547,10 +540,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4005,
-  "to": 4018,
-  "text": "false",
-  "what": "outsider:34 if: x < this.warn -> false"
+  "from": 4007,
+  "to": 4008,
+  "text": ">=",
+  "what": "outsider:34 op: < -> >="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -589,10 +582,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6378,
-  "to": 6379,
-  "text": "<=",
-  "what": "helper:58 op: > -> <="
+  "from": 6385,
+  "to": 6497,
+  "text": ";",
+  "what": "helper:58 call: this.stale.push({ rec: new PublicKey(row.key), cfg: r.cfg, market, por -> ;"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -638,15 +631,15 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6174,
-  "to": 6197,
-  "text": "false",
-  "what": "helper:58 if: !market || r.mag === 0n -> false"
+  "from": 6182,
+  "to": 6184,
+  "text": "&&",
+  "what": "helper:58 op: || -> &&"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11321,
-  "to": 11323,
+  "from": 11315,
+  "to": 11317,
   "text": "||",
   "what": "helper:86 op: && -> ||"
  },
@@ -680,8 +673,8 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12609,
-  "to": 12612,
+  "from": 12643,
+  "to": 12646,
   "text": "!==",
   "what": "helper:92 op: === -> !=="
  },
@@ -694,10 +687,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6324,
-  "to": 6325,
-  "text": "-",
-  "what": "outsider:43 op: + -> -"
+  "from": 6432,
+  "to": 6567,
+  "text": "false",
+  "what": "outsider:45 if: wins.length && lossBook(cfg, x)?.closeWinners && (x.position < 0n ? -x -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -715,31 +708,31 @@
  },
  {
   "file": "src/lean/saver/reader.ts",
-  "from": 17661,
-  "to": 17662,
-  "text": "-",
-  "what": "reader:125 op: + -> -"
+  "from": 17792,
+  "to": 17831,
+  "text": "false",
+  "what": "reader:126 if: r.slot < slot && !r.p.legs.some(isOpen) -> false"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12659,
-  "to": 12771,
-  "text": ";",
-  "what": "helper:92 call: add(\"claim\", p.key, 1n, () => [claimResolved(percolator, { market, por -> ;"
+  "from": 12782,
+  "to": 12851,
+  "text": "false",
+  "what": "helper:93 if: ends && !m.activeLegs && !held && !m.rawBasisLong && !m.rawBasisShort -> false"
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 1717,
-  "to": 1726,
+  "from": 1785,
+  "to": 1794,
   "text": ";",
-  "what": "nodes:21 call: no(last); -> ;"
+  "what": "nodes:22 call: finish(); -> ;"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12643,
-  "to": 12646,
-  "text": "!==",
-  "what": "helper:92 op: === -> !=="
+  "from": 12656,
+  "to": 12657,
+  "text": "false",
+  "what": "helper:92 if: l -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -764,10 +757,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 7012,
-  "to": 7013,
-  "text": "<=",
-  "what": "helper:62 op: > -> <="
+  "from": 7066,
+  "to": 7077,
+  "text": "false",
+  "what": "helper:62 if: !due.length -> false"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -778,17 +771,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10774,
-  "to": 10776,
+  "from": 10812,
+  "to": 10814,
   "text": ">",
   "what": "helper:83 op: >= -> >"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 8040,
-  "to": 8043,
-  "text": "!==",
-  "what": "helper:66 op: === -> !=="
+  "from": 8059,
+  "to": 8067,
+  "text": "false",
+  "what": "helper:67 if: bad >= 0 -> false"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -806,10 +799,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4449,
-  "to": 4450,
-  "text": "+",
-  "what": "helper:43 op: - -> +"
+  "from": 4816,
+  "to": 4886,
+  "text": "false",
+  "what": "helper:49 if: ours.has(x.cfg.toBase58()) && x.oracleClass === ORACLE_CLASS.feedRelay -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -820,17 +813,17 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3326,
-  "to": 3465,
+  "from": 3514,
+  "to": 3547,
   "text": ";",
-  "what": "outsider:31 call: warn.push(`the seats that the nodes show do not add up on ${[...this.p -> ;"
+  "what": "outsider:32 call: this.judge(pool, now, bad, warn); -> ;"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10494,
-  "to": 10497,
-  "text": "===",
-  "what": "helper:82 op: !== -> ==="
+  "from": 10516,
+  "to": 10539,
+  "text": "false",
+  "what": "helper:83 if: active && feed && !held -> false"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -841,38 +834,38 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5827,
-  "to": 5941,
-  "text": ";",
-  "what": "outsider:42 call: late(\"under\", p.key, as, TOLD.under, (n) => `${p.key} on ${name} is un -> ;"
- },
- {
-  "file": "src/lean/saver/helper.ts",
-  "from": 9281,
-  "to": 9282,
-  "text": "false",
-  "what": "helper:75 if: x -> false"
- },
- {
-  "file": "src/lean/saver/helper.ts",
-  "from": 2638,
-  "to": 2641,
-  "text": "125n",
-  "what": "helper:28 number: 25n -> 125n"
- },
- {
-  "file": "src/lean/saver/helper.ts",
-  "from": 11596,
-  "to": 11597,
-  "text": "<=",
-  "what": "helper:87 op: > -> <="
- },
- {
-  "file": "src/lean/saver/helper.ts",
-  "from": 13905,
-  "to": 13957,
+  "from": 5960,
+  "to": 5962,
   "text": "true",
-  "what": "helper:101 ?: [\"wish\", \"clear\", \"claim\", \"refresh\"].includes(kind) -> true"
+  "what": "outsider:43 ?: lp -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 9284,
+  "to": 9294,
+  "text": ";",
+  "what": "helper:75 call: x.push(p); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 2658,
+  "to": 2668,
+  "text": "5000000n",
+  "what": "helper:29 number: 1_000_000n -> 5000000n"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11617,
+  "to": 11618,
+  "text": ">=",
+  "what": "helper:87 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 1387,
+  "to": 1392,
+  "text": "25000",
+  "what": "outsider:17 number: 5_000 -> 25000"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -883,15 +876,15 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3301,
-  "to": 3302,
-  "text": "+",
-  "what": "outsider:31 op: - -> +"
+  "from": 3326,
+  "to": 3465,
+  "text": ";",
+  "what": "outsider:31 call: warn.push(`the seats that the nodes show do not add up on ${[...this.p -> ;"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6478,
-  "to": 6480,
+  "from": 6444,
+  "to": 6446,
   "text": "||",
   "what": "outsider:45 op: && -> ||"
  },
@@ -904,10 +897,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6432,
-  "to": 6567,
-  "text": "false",
-  "what": "outsider:45 if: wins.length && lossBook(cfg, x)?.closeWinners && (x.position < 0n ? -x -> false"
+  "from": 6478,
+  "to": 6480,
+  "text": "||",
+  "what": "outsider:45 op: && -> ||"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -918,8 +911,8 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12804,
-  "to": 12806,
+  "from": 12787,
+  "to": 12789,
   "text": "||",
   "what": "helper:93 op: && -> ||"
  },
@@ -946,10 +939,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 2929,
-  "to": 2932,
-  "text": "!==",
-  "what": "outsider:28 op: === -> !=="
+  "from": 2954,
+  "to": 2955,
+  "text": "+",
+  "what": "outsider:28 op: - -> +"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -974,10 +967,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 9592,
-  "to": 9831,
-  "text": ";",
-  "what": "helper:77 call: out.push(job(\"record\", s.rec.toBase58(), s.market, 1n, `record of ${s. -> ;"
+  "from": 10403,
+  "to": 10406,
+  "text": "!==",
+  "what": "helper:82 op: === -> !=="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -1023,10 +1016,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11686,
-  "to": 11687,
-  "text": "<=",
-  "what": "helper:87 op: > -> <="
+  "from": 11696,
+  "to": 11697,
+  "text": ">=",
+  "what": "helper:87 op: < -> >="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1037,10 +1030,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13620,
-  "to": 13666,
-  "text": ";",
-  "what": "helper:96 call: add(\"refresh\", p.key, 1n, () => [refresh(p)]); -> ;"
+  "from": 13905,
+  "to": 13957,
+  "text": "true",
+  "what": "helper:101 ?: [\"wish\", \"clear\", \"claim\", \"refresh\"].includes(kind) -> true"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1058,10 +1051,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6938,
-  "to": 6940,
-  "text": ">",
-  "what": "helper:62 op: >= -> >"
+  "from": 6989,
+  "to": 7036,
+  "text": "true",
+  "what": "helper:62 ?: b.pool.m.rewardAccrued > a.pool.m.rewardAccrued -> true"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1079,10 +1072,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3269,
-  "to": 3324,
-  "text": "false",
-  "what": "outsider:31 if: this.oddMs !== null && this.now - this.oddMs > BLIND_MS -> false"
+  "from": 3289,
+  "to": 3291,
+  "text": "||",
+  "what": "outsider:31 op: && -> ||"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1100,10 +1093,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 9439,
-  "to": 9527,
-  "text": ";",
-  "what": "helper:76 call: this.say(`due:${k}`, `DUE ${pool.name}: ${String((e as Error).message) -> ;"
+  "from": 9566,
+  "to": 9590,
+  "text": "false",
+  "what": "helper:77 if: this.pools.has(s.market) -> false"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1128,10 +1121,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5618,
-  "to": 5620,
-  "text": "||",
-  "what": "helper:53 op: && -> ||"
+  "from": 5604,
+  "to": 5605,
+  "text": ">=",
+  "what": "helper:53 op: < -> >="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -1170,10 +1163,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6191,
-  "to": 6194,
-  "text": "!==",
-  "what": "helper:58 op: === -> !=="
+  "from": 6295,
+  "to": 6297,
+  "text": "||",
+  "what": "helper:58 op: && -> ||"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -1205,17 +1198,17 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2403,
-  "to": 2410,
-  "text": ";",
-  "what": "nodes:26 call: next(); -> ;"
+  "from": 2438,
+  "to": 2445,
+  "text": "false",
+  "what": "nodes:26 if: !o.skip -> false"
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 1651,
-  "to": 1664,
-  "text": "false",
-  "what": "nodes:21 if: done || !over -> false"
+  "from": 1656,
+  "to": 1658,
+  "text": "&&",
+  "what": "nodes:21 op: || -> &&"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -1226,10 +1219,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 1405,
-  "to": 1411,
-  "text": "300000",
-  "what": "outsider:17 number: 60_000 -> 300000"
+  "from": 1986,
+  "to": 1995,
+  "text": ";",
+  "what": "outsider:22 call: super(o); -> ;"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -1247,10 +1240,10 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2102,
-  "to": 2117,
-  "text": "true",
-  "what": "nodes:25 ?: n % list.length -> true"
+  "from": 2181,
+  "to": 2182,
+  "text": "+",
+  "what": "nodes:25 op: - -> +"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1275,17 +1268,17 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2493,
-  "to": 2500,
+  "from": 2568,
+  "to": 2573,
   "text": ";",
-  "what": "nodes:26 call: next(); -> ;"
+  "what": "nodes:29 call: go(); -> ;"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11739,
-  "to": 11976,
-  "text": ";",
-  "what": "helper:88 call: add(\"wish\", p.key, (size < 0n ? -size : size) * m.markPrice / DOLLAR,  -> ;"
+  "from": 11759,
+  "to": 11768,
+  "text": "true",
+  "what": "helper:88 ?: size < 0n -> true"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1296,17 +1289,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12115,
-  "to": 12117,
-  "text": "||",
-  "what": "helper:91 op: && -> ||"
+  "from": 12108,
+  "to": 12111,
+  "text": "!==",
+  "what": "helper:91 op: === -> !=="
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5373,
-  "to": 5375,
-  "text": "||",
-  "what": "helper:53 op: && -> ||"
+  "from": 5366,
+  "to": 5369,
+  "text": "===",
+  "what": "helper:53 op: !== -> ==="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -1324,45 +1317,45 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2227,
-  "to": 2228,
-  "text": "-",
-  "what": "nodes:25 op: + -> -"
- },
- {
-  "file": "src/lean/saver/helper.ts",
-  "from": 7179,
-  "to": 7181,
-  "text": "||",
-  "what": "helper:63 op: && -> ||"
- },
- {
-  "file": "src/lean/saver/outsider.ts",
-  "from": 3514,
-  "to": 3547,
+  "from": 2287,
+  "to": 2504,
   "text": ";",
-  "what": "outsider:32 call: this.judge(pool, now, bad, warn); -> ;"
+  "what": "nodes:26 call: Promise.resolve().then(() => f(list[i])).then((x) => { if (done) retur -> ;"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 8224,
-  "to": 8261,
+  "from": 7319,
+  "to": 7321,
   "text": "false",
-  "what": "helper:67 if: !got[1] && m.rewardAccrued < OPEN_MIN -> false"
+  "what": "helper:63 if: !c -> false"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 2919,
-  "to": 2935,
-  "text": "false",
-  "what": "outsider:28 if: x && x.as === as -> false"
+  "from": 3552,
+  "to": 3800,
+  "text": ";",
+  "what": "outsider:33 call: this.drains.look(new Map([...this.pools].map(([k, x]) => [k, x.pool])) -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 8232,
+  "to": 8234,
+  "text": "||",
+  "what": "helper:67 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 2921,
+  "to": 2923,
+  "text": "||",
+  "what": "outsider:28 op: && -> ||"
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2181,
-  "to": 2182,
-  "text": "+",
-  "what": "nodes:25 op: - -> +"
+  "from": 2192,
+  "to": 2198,
+  "text": "false",
+  "what": "nodes:25 if: !pause -> false"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1373,17 +1366,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6385,
-  "to": 6497,
-  "text": ";",
-  "what": "helper:58 call: this.stale.push({ rec: new PublicKey(row.key), cfg: r.cfg, market, por -> ;"
+  "from": 6488,
+  "to": 6489,
+  "text": "+",
+  "what": "helper:58 op: - -> +"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12228,
-  "to": 12242,
-  "text": "false",
-  "what": "helper:91 if: frozen || ends -> false"
+  "from": 12235,
+  "to": 12237,
+  "text": "&&",
+  "what": "helper:91 op: || -> &&"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1422,17 +1415,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13152,
-  "to": 13158,
-  "text": "false",
-  "what": "helper:95 if: active -> false"
+  "from": 13224,
+  "to": 13227,
+  "text": "!==",
+  "what": "helper:95 op: === -> !=="
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 1698,
-  "to": 1711,
+  "from": 1717,
+  "to": 1726,
   "text": ";",
-  "what": "nodes:21 call: yes(spare.x); -> ;"
+  "what": "nodes:21 call: no(last); -> ;"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1443,17 +1436,17 @@
  },
  {
   "file": "src/lean/saver/reader.ts",
-  "from": 17565,
-  "to": 17730,
-  "text": ";",
-  "what": "reader:125 call: this.row(r.key, { owner: r.owner, data: Buffer.concat([r.data.subarray -> ;"
+  "from": 17678,
+  "to": 17679,
+  "text": "-",
+  "what": "reader:125 op: + -> -"
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 1656,
-  "to": 1658,
-  "text": "&&",
-  "what": "nodes:21 op: || -> &&"
+  "from": 1691,
+  "to": 1696,
+  "text": "false",
+  "what": "nodes:21 if: spare -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -1471,10 +1464,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5441,
-  "to": 5444,
-  "text": "!==",
-  "what": "helper:53 op: === -> !=="
+  "from": 5468,
+  "to": 5470,
+  "text": "<",
+  "what": "helper:53 op: <= -> <"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -1485,17 +1478,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13577,
-  "to": 13608,
-  "text": "false",
-  "what": "helper:96 if: !check(p, one, slot + 1n).after -> false"
+  "from": 13597,
+  "to": 13598,
+  "text": "-",
+  "what": "helper:96 op: + -> -"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6919,
-  "to": 6921,
-  "text": "||",
-  "what": "helper:62 op: && -> ||"
+  "from": 6938,
+  "to": 6940,
+  "text": ">",
+  "what": "helper:62 op: >= -> >"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -1513,10 +1506,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12296,
-  "to": 12297,
-  "text": "-",
-  "what": "helper:91 op: + -> -"
+  "from": 12310,
+  "to": 12329,
+  "text": "true",
+  "what": "helper:91 ?: c.state === \"broke\" -> true"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -1527,15 +1520,15 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11534,
-  "to": 11536,
+  "from": 11492,
+  "to": 11494,
   "text": "&&",
   "what": "helper:87 op: || -> &&"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 7967,
-  "to": 7969,
+  "from": 7910,
+  "to": 7912,
   "text": "||",
   "what": "helper:66 op: && -> ||"
  },
@@ -1548,10 +1541,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12782,
-  "to": 12851,
-  "text": "false",
-  "what": "helper:93 if: ends && !m.activeLegs && !held && !m.rawBasisLong && !m.rawBasisShort -> false"
+  "from": 12832,
+  "to": 12834,
+  "text": "||",
+  "what": "helper:93 op: && -> ||"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1576,10 +1569,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5479,
-  "to": 5480,
-  "text": "-",
-  "what": "helper:53 op: + -> -"
+  "from": 5618,
+  "to": 5620,
+  "text": "||",
+  "what": "helper:53 op: && -> ||"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -1590,17 +1583,17 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5010,
-  "to": 5012,
-  "text": ">",
-  "what": "outsider:40 op: >= -> >"
+  "from": 5018,
+  "to": 5170,
+  "text": ";",
+  "what": "outsider:40 call: late(\"mark\", m.key, String(m.lastOracleSlot), TOLD.mark, (n) => `the m -> ;"
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 1691,
-  "to": 1696,
-  "text": "false",
-  "what": "nodes:21 if: spare -> false"
+  "from": 1698,
+  "to": 1711,
+  "text": ";",
+  "what": "nodes:21 call: yes(spare.x); -> ;"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -1618,10 +1611,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5380,
-  "to": 5383,
-  "text": "===",
-  "what": "helper:53 op: !== -> ==="
+  "from": 5491,
+  "to": 5493,
+  "text": "||",
+  "what": "helper:53 op: && -> ||"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -1632,17 +1625,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10785,
-  "to": 10787,
-  "text": "&&",
-  "what": "helper:83 op: || -> &&"
+  "from": 10774,
+  "to": 10776,
+  "text": ">",
+  "what": "helper:83 op: >= -> >"
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2463,
-  "to": 2470,
+  "from": 2493,
+  "to": 2500,
   "text": ";",
-  "what": "nodes:26 call: yes(x); -> ;"
+  "what": "nodes:26 call: next(); -> ;"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -1674,10 +1667,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 2534,
-  "to": 2540,
-  "text": "100000",
-  "what": "helper:27 number: 20_000 -> 100000"
+  "from": 2551,
+  "to": 2556,
+  "text": "15000",
+  "what": "helper:27 number: 3_000 -> 15000"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1695,17 +1688,17 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4565,
-  "to": 4566,
+  "from": 4620,
+  "to": 4632,
   "text": "true",
-  "what": "outsider:38 ?: l -> true"
+  "what": "outsider:38 ?: l.side === 1 -> true"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4884,
-  "to": 4909,
-  "text": "true",
-  "what": "outsider:39 ?: feed.target > m.markPrice -> true"
+  "from": 4896,
+  "to": 4897,
+  "text": "<=",
+  "what": "outsider:39 op: > -> <="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -1723,10 +1716,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10403,
-  "to": 10406,
-  "text": "!==",
-  "what": "helper:82 op: === -> !=="
+  "from": 10443,
+  "to": 10445,
+  "text": "&&",
+  "what": "helper:82 op: || -> &&"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -1772,10 +1765,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11360,
-  "to": 11362,
-  "text": "<",
-  "what": "helper:86 op: <= -> <"
+  "from": 11462,
+  "to": 11568,
+  "text": "false",
+  "what": "helper:87 if: w?.state !== 1 || size === 0n || slot - feed.age < w.since + PUSH_DELA -> false"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -1807,17 +1800,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12857,
-  "to": 12887,
-  "text": "false",
-  "what": "helper:93 if: m.realizedPool < m.totalPosPnl -> false"
+  "from": 12872,
+  "to": 12873,
+  "text": ">=",
+  "what": "helper:93 op: < -> >="
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10523,
-  "to": 10525,
-  "text": "||",
-  "what": "helper:83 op: && -> ||"
+  "from": 10624,
+  "to": 10642,
+  "text": "true",
+  "what": "helper:83 ?: m.markPrice === 0n -> true"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1828,10 +1821,10 @@
  },
  {
   "file": "src/lean/saver/reader.ts",
-  "from": 17818,
-  "to": 17838,
+  "from": 17856,
+  "to": 17877,
   "text": ";",
-  "what": "reader:126 call: this.rows.delete(k); -> ;"
+  "what": "reader:126 call: this.marks.delete(k); -> ;"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -1870,10 +1863,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12094,
-  "to": 12096,
-  "text": "||",
-  "what": "helper:91 op: && -> ||"
+  "from": 12139,
+  "to": 12141,
+  "text": "&&",
+  "what": "helper:91 op: || -> &&"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1884,15 +1877,15 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 9284,
-  "to": 9294,
+  "from": 9300,
+  "to": 9315,
   "text": ";",
-  "what": "helper:75 call: x.push(p); -> ;"
+  "what": "helper:75 call: by.set(k, [p]); -> ;"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 8025,
-  "to": 8027,
+  "from": 7967,
+  "to": 7969,
   "text": "||",
   "what": "helper:66 op: && -> ||"
  },
@@ -1905,10 +1898,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5179,
-  "to": 5184,
+  "from": 5242,
+  "to": 5257,
   "text": "false",
-  "what": "outsider:41 if: !feed -> false"
+  "what": "outsider:41 if: n >= TOLD.price -> false"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -1919,10 +1912,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11477,
-  "to": 11479,
-  "text": "&&",
-  "what": "helper:87 op: || -> &&"
+  "from": 11471,
+  "to": 11474,
+  "text": "===",
+  "what": "helper:87 op: !== -> ==="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -1933,10 +1926,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 2964,
-  "to": 3007,
-  "text": ";",
-  "what": "outsider:28 call: this.seen.set(id, { as, slot: this.slot }); -> ;"
+  "from": 3136,
+  "to": 3137,
+  "text": "+",
+  "what": "outsider:30 op: - -> +"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -1947,10 +1940,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4175,
-  "to": 4185,
+  "from": 4192,
+  "to": 4203,
   "text": "true",
-  "what": "outsider:35 ?: bad.length -> true"
+  "what": "outsider:35 ?: warn.length -> true"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -1968,10 +1961,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 2551,
-  "to": 2556,
-  "text": "15000",
-  "what": "helper:27 number: 3_000 -> 15000"
+  "from": 2638,
+  "to": 2641,
+  "text": "125n",
+  "what": "helper:28 number: 25n -> 125n"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2003,10 +1996,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 1387,
-  "to": 1392,
-  "text": "25000",
-  "what": "outsider:17 number: 5_000 -> 25000"
+  "from": 1405,
+  "to": 1411,
+  "text": "300000",
+  "what": "outsider:17 number: 60_000 -> 300000"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2024,31 +2017,31 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4868,
-  "to": 4869,
-  "text": "<=",
-  "what": "outsider:39 op: > -> <="
+  "from": 4884,
+  "to": 4909,
+  "text": "true",
+  "what": "outsider:39 ?: feed.target > m.markPrice -> true"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5006,
-  "to": 5016,
-  "text": "false",
-  "what": "outsider:40 if: gap >= 100 -> false"
+  "from": 5010,
+  "to": 5012,
+  "text": ">",
+  "what": "outsider:40 op: >= -> >"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6161,
-  "to": 6162,
+  "from": 6179,
+  "to": 6180,
   "text": "-",
   "what": "outsider:43 op: + -> -"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13007,
-  "to": 13080,
-  "text": ";",
-  "what": "helper:93 call: add(\"resolve\", k, 1n, () => [resolveMarket(percolator, { market })], \" -> ;"
+  "from": 13152,
+  "to": 13158,
+  "text": "false",
+  "what": "helper:95 if: active -> false"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2066,10 +2059,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 3846,
-  "to": 3847,
-  "text": "+",
-  "what": "helper:41 op: - -> +"
+  "from": 3911,
+  "to": 3992,
+  "text": ";",
+  "what": "helper:41 call: this.send(this.plan(), Math.max(3, Math.floor((perMin * all) / 60_000) -> ;"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -2080,17 +2073,17 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 1988,
-  "to": 1989,
-  "text": "-",
-  "what": "nodes:24 op: + -> -"
+  "from": 2051,
+  "to": 2064,
+  "text": "false",
+  "what": "nodes:25 if: moved || done -> false"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12520,
-  "to": 12548,
-  "text": "false",
-  "what": "helper:92 if: m.status === STATUS.RESOLVED -> false"
+  "from": 12529,
+  "to": 12532,
+  "text": "!==",
+  "what": "helper:92 op: === -> !=="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -2122,17 +2115,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10812,
-  "to": 10814,
-  "text": ">",
-  "what": "helper:83 op: >= -> >"
+  "from": 10793,
+  "to": 10794,
+  "text": "+",
+  "what": "helper:83 op: - -> +"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4279,
-  "to": 4281,
-  "text": ">",
-  "what": "helper:43 op: >= -> >"
+  "from": 4346,
+  "to": 4348,
+  "text": "&&",
+  "what": "helper:43 op: || -> &&"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2143,17 +2136,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5366,
-  "to": 5369,
+  "from": 5380,
+  "to": 5383,
   "text": "===",
   "what": "helper:53 op: !== -> ==="
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11557,
-  "to": 11558,
-  "text": "-",
-  "what": "helper:87 op: + -> -"
+  "from": 11591,
+  "to": 11629,
+  "text": "true",
+  "what": "helper:87 ?: size > 0n === m.markPrice < feed.price -> true"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -2178,8 +2171,8 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 7848,
-  "to": 7850,
+  "from": 8025,
+  "to": 8027,
   "text": "||",
   "what": "helper:66 op: && -> ||"
  },
@@ -2199,17 +2192,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5397,
-  "to": 5399,
-  "text": "&&",
-  "what": "helper:53 op: || -> &&"
+  "from": 5373,
+  "to": 5375,
+  "text": "||",
+  "what": "helper:53 op: && -> ||"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3918,
-  "to": 3931,
-  "text": "false",
-  "what": "outsider:34 if: x < this.crit -> false"
+  "from": 3920,
+  "to": 3921,
+  "text": ">=",
+  "what": "outsider:34 op: < -> >="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -2226,11 +2219,11 @@
   "what": "work:62 op: && -> ||"
  },
  {
-  "file": "src/lean/saver/reader.ts",
-  "from": 17881,
-  "to": 17942,
-  "text": ";",
-  "what": "reader:127 call: this.say(\"list\", `LIST failed: ${errText(e).slice(0, 160)}`); -> ;"
+  "file": "src/lean/saver/nodes.ts",
+  "from": 729,
+  "to": 734,
+  "text": "6000",
+  "what": "nodes:10 number: 1_200 -> 6000"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -2248,17 +2241,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6284,
-  "to": 6287,
-  "text": "!==",
-  "what": "helper:58 op: === -> !=="
+  "from": 6316,
+  "to": 6348,
+  "text": "true",
+  "what": "helper:58 ?: l && (l.side === 1) === r.isLong -> true"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4255,
-  "to": 4256,
-  "text": ">=",
-  "what": "helper:43 op: < -> >="
+  "from": 4259,
+  "to": 4260,
+  "text": "-",
+  "what": "helper:43 op: + -> -"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -2269,10 +2262,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3801,
-  "to": 3878,
-  "text": ";",
-  "what": "outsider:33 call: warn.push(...this.drains.falling.values(), ...this.drains.unlocked.val -> ;"
+  "from": 3918,
+  "to": 3931,
+  "text": "false",
+  "what": "outsider:34 if: x < this.crit -> false"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2304,10 +2297,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6569,
-  "to": 6792,
-  "text": ";",
-  "what": "outsider:45 call: late(\"stop\", m.key, wins.map((s) => `${s.p.key}${s.state}${size(s.p)}` -> ;"
+  "from": 6831,
+  "to": 6940,
+  "text": "false",
+  "what": "outsider:46 if: two * m.markPrice * 20n > money * 1_000_000n && [1n, -1n].every((s) => -> false"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -2318,10 +2311,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5290,
-  "to": 5291,
-  "text": "true",
-  "what": "helper:53 ?: x -> true"
+  "from": 5533,
+  "to": 5535,
+  "text": "&&",
+  "what": "helper:53 op: || -> &&"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -2346,10 +2339,10 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 841,
-  "to": 844,
-  "text": "1250",
-  "what": "nodes:11 number: 250 -> 1250"
+  "from": 862,
+  "to": 867,
+  "text": "5000",
+  "what": "nodes:11 number: 1_000 -> 5000"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -2374,10 +2367,10 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2051,
-  "to": 2064,
-  "text": "false",
-  "what": "nodes:25 if: moved || done -> false"
+  "from": 2057,
+  "to": 2059,
+  "text": "&&",
+  "what": "nodes:25 op: || -> &&"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -2388,17 +2381,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11670,
-  "to": 11673,
-  "text": "===",
-  "what": "helper:87 op: !== -> ==="
+  "from": 11681,
+  "to": 11690,
+  "text": "true",
+  "what": "helper:87 ?: size > 0n -> true"
  },
  {
   "file": "src/lean/saver/reader.ts",
-  "from": 17556,
-  "to": 17558,
-  "text": "<",
-  "what": "reader:125 op: <= -> <"
+  "from": 17582,
+  "to": 17747,
+  "text": ";",
+  "what": "reader:125 call: this.row(r.key, { owner: r.owner, data: Buffer.concat([r.data.subarray -> ;"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2430,10 +2423,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 3982,
-  "to": 3983,
-  "text": "+",
-  "what": "helper:41 op: - -> +"
+  "from": 4195,
+  "to": 4196,
+  "text": "-",
+  "what": "helper:43 op: + -> -"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2493,10 +2486,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11511,
-  "to": 11512,
-  "text": ">=",
-  "what": "helper:87 op: < -> >="
+  "from": 11500,
+  "to": 11501,
+  "text": "+",
+  "what": "helper:87 op: - -> +"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -2507,10 +2500,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13304,
-  "to": 13305,
-  "text": "-",
-  "what": "helper:95 op: + -> -"
+  "from": 13307,
+  "to": 13318,
+  "text": "true",
+  "what": "helper:95 ?: pnl(p) > 0n -> true"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2535,10 +2528,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6989,
-  "to": 7036,
-  "text": "true",
-  "what": "helper:62 ?: b.pool.m.rewardAccrued > a.pool.m.rewardAccrued -> true"
+  "from": 7012,
+  "to": 7013,
+  "text": "<=",
+  "what": "helper:62 op: > -> <="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -2563,10 +2556,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13559,
-  "to": 13561,
-  "text": "<",
-  "what": "helper:96 op: <= -> <"
+  "from": 13577,
+  "to": 13608,
+  "text": "false",
+  "what": "helper:96 if: !check(p, one, slot + 1n).after -> false"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2577,10 +2570,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5604,
-  "to": 5605,
-  "text": ">=",
-  "what": "helper:53 op: < -> >="
+  "from": 5589,
+  "to": 5590,
+  "text": "+",
+  "what": "helper:53 op: - -> +"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -2591,10 +2584,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5589,
-  "to": 5590,
-  "text": "+",
-  "what": "helper:53 op: - -> +"
+  "from": 6174,
+  "to": 6197,
+  "text": "false",
+  "what": "helper:58 if: !market || r.mag === 0n -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -2626,34 +2619,6 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 8232,
-  "to": 8234,
-  "text": "||",
-  "what": "helper:67 op: && -> ||"
- },
- {
-  "file": "src/lean/saver/helper.ts",
-  "from": 6336,
-  "to": 6339,
-  "text": "!==",
-  "what": "helper:58 op: === -> !=="
- },
- {
-  "file": "src/lean/saver/helper.ts",
-  "from": 9300,
-  "to": 9315,
-  "text": ";",
-  "what": "helper:75 call: by.set(k, [p]); -> ;"
- },
- {
-  "file": "src/lean/saver/nodes.ts",
-  "from": 1886,
-  "to": 1887,
-  "text": "-",
-  "what": "nodes:24 op: + -> -"
- },
- {
-  "file": "src/lean/saver/helper.ts",
   "from": 8251,
   "to": 8252,
   "text": ">=",
@@ -2661,10 +2626,38 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13307,
-  "to": 13318,
+  "from": 6329,
+  "to": 6332,
+  "text": "!==",
+  "what": "helper:58 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 9368,
+  "to": 9424,
+  "text": ";",
+  "what": "helper:76 call: out.push(...this.ofMarket(pool, slot, by.get(k) ?? [])); -> ;"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 1988,
+  "to": 1989,
+  "text": "-",
+  "what": "nodes:24 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 8314,
+  "to": 8320,
   "text": "true",
-  "what": "helper:95 ?: pnl(p) > 0n -> true"
+  "what": "helper:68 ?: got[i] -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13314,
+  "to": 13315,
+  "text": "<=",
+  "what": "helper:95 op: > -> <="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -2703,17 +2696,17 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5815,
-  "to": 5825,
-  "text": "false",
-  "what": "outsider:42 if: money < mm -> false"
+  "from": 5821,
+  "to": 5822,
+  "text": ">=",
+  "what": "outsider:42 op: < -> >="
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4620,
-  "to": 4632,
-  "text": "true",
-  "what": "outsider:38 ?: l.side === 1 -> true"
+  "from": 4627,
+  "to": 4630,
+  "text": "!==",
+  "what": "outsider:38 op: === -> !=="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2724,10 +2717,10 @@
  },
  {
   "file": "src/lean/saver/reader.ts",
-  "from": 17539,
+  "from": 17561,
   "to": 17563,
-  "text": "false",
-  "what": "reader:125 if: !had || had.slot <= slot -> false"
+  "text": "&&",
+  "what": "reader:125 op: || -> &&"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2745,10 +2738,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6316,
-  "to": 6348,
-  "text": "true",
-  "what": "helper:58 ?: l && (l.side === 1) === r.isLong -> true"
+  "from": 6318,
+  "to": 6320,
+  "text": "||",
+  "what": "helper:58 op: && -> ||"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2766,10 +2759,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12615,
-  "to": 12617,
-  "text": "||",
-  "what": "helper:92 op: && -> ||"
+  "from": 12609,
+  "to": 12612,
+  "text": "!==",
+  "what": "helper:92 op: === -> !=="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -2787,10 +2780,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5244,
-  "to": 5246,
-  "text": ">",
-  "what": "outsider:41 op: >= -> >"
+  "from": 5259,
+  "to": 5344,
+  "text": ";",
+  "what": "outsider:41 call: warn.push(`${name} has positions and no price that its relay takes, fo -> ;"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -2808,10 +2801,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6831,
-  "to": 6940,
-  "text": "false",
-  "what": "outsider:46 if: two * m.markPrice * 20n > money * 1_000_000n && [1n, -1n].every((s) => -> false"
+  "from": 6876,
+  "to": 6878,
+  "text": "||",
+  "what": "outsider:46 op: && -> ||"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2850,10 +2843,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10443,
-  "to": 10445,
-  "text": "&&",
-  "what": "helper:82 op: || -> &&"
+  "from": 10438,
+  "to": 10439,
+  "text": "<=",
+  "what": "helper:82 op: > -> <="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -2885,31 +2878,31 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 1847,
-  "to": 1849,
-  "text": "&&",
-  "what": "nodes:24 op: || -> &&"
+  "from": 1902,
+  "to": 1903,
+  "text": "-",
+  "what": "nodes:24 op: + -> -"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4811,
-  "to": 4828,
-  "text": ";",
-  "what": "outsider:38 call: bad.push(say(n)); -> ;"
+  "from": 4848,
+  "to": 4872,
+  "text": "true",
+  "what": "outsider:39 ?: feed && m.markPrice > 0n -> true"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3289,
-  "to": 3291,
-  "text": "||",
-  "what": "outsider:31 op: && -> ||"
+  "from": 3280,
+  "to": 3283,
+  "text": "===",
+  "what": "outsider:31 op: !== -> ==="
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11500,
-  "to": 11501,
-  "text": "+",
-  "what": "helper:87 op: - -> +"
+  "from": 11521,
+  "to": 11522,
+  "text": "-",
+  "what": "helper:87 op: + -> -"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -2920,10 +2913,10 @@
  },
  {
   "file": "src/lean/saver/reader.ts",
-  "from": 17782,
-  "to": 17783,
-  "text": ">=",
-  "what": "reader:126 op: < -> >="
+  "from": 17835,
+  "to": 17855,
+  "text": ";",
+  "what": "reader:126 call: this.rows.delete(k); -> ;"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2955,10 +2948,10 @@
  },
  {
   "file": "src/lean/saver/reader.ts",
-  "from": 17544,
-  "to": 17546,
-  "text": "&&",
-  "what": "reader:125 op: || -> &&"
+  "from": 17573,
+  "to": 17575,
+  "text": "<",
+  "what": "reader:125 op: <= -> <"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -2969,17 +2962,17 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4382,
-  "to": 4408,
-  "text": "false",
-  "what": "outsider:38 if: m.status !== STATUS.ACTIVE -> false"
+  "from": 4391,
+  "to": 4394,
+  "text": "===",
+  "what": "outsider:38 op: !== -> ==="
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6488,
-  "to": 6489,
-  "text": "+",
-  "what": "helper:58 op: - -> +"
+  "from": 6948,
+  "to": 6950,
+  "text": "||",
+  "what": "helper:62 op: && -> ||"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -3011,17 +3004,17 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 1141,
-  "to": 1153,
-  "text": "false",
-  "what": "nodes:16 if: !list.length -> false"
+  "from": 1430,
+  "to": 1431,
+  "text": "-",
+  "what": "nodes:19 op: + -> -"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6205,
-  "to": 6214,
-  "text": "true",
-  "what": "outsider:43 ?: gain > 0n -> true"
+  "from": 6210,
+  "to": 6211,
+  "text": "<=",
+  "what": "outsider:43 op: > -> <="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -3081,10 +3074,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5018,
-  "to": 5170,
-  "text": ";",
-  "what": "outsider:40 call: late(\"mark\", m.key, String(m.lastOracleSlot), TOLD.mark, (n) => `the m -> ;"
+  "from": 5179,
+  "to": 5184,
+  "text": "false",
+  "what": "outsider:41 if: !feed -> false"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -3109,10 +3102,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 8059,
-  "to": 8067,
-  "text": "false",
-  "what": "helper:67 if: bad >= 0 -> false"
+  "from": 8063,
+  "to": 8065,
+  "text": ">",
+  "what": "helper:67 op: >= -> >"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -3123,10 +3116,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11820,
-  "to": 11840,
-  "text": "true",
-  "what": "helper:88 ?: sizeOf(lp, m) !== 0n -> true"
+  "from": 11834,
+  "to": 11837,
+  "text": "===",
+  "what": "helper:88 op: !== -> ==="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -3137,10 +3130,10 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2438,
-  "to": 2445,
-  "text": "false",
-  "what": "nodes:26 if: !o.skip -> false"
+  "from": 2463,
+  "to": 2470,
+  "text": ";",
+  "what": "nodes:26 call: yes(x); -> ;"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -3158,10 +3151,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11591,
-  "to": 11629,
-  "text": "true",
-  "what": "helper:87 ?: size > 0n === m.markPrice < feed.price -> true"
+  "from": 11601,
+  "to": 11604,
+  "text": "!==",
+  "what": "helper:87 op: === -> !=="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -3179,31 +3172,31 @@
  },
  {
   "file": "src/lean/saver/reader.ts",
-  "from": 17789,
-  "to": 17791,
-  "text": "||",
-  "what": "reader:126 op: && -> ||"
+  "from": 17799,
+  "to": 17800,
+  "text": ">=",
+  "what": "reader:126 op: < -> >="
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6444,
-  "to": 6446,
-  "text": "||",
-  "what": "outsider:45 op: && -> ||"
+  "from": 6547,
+  "to": 6548,
+  "text": "<=",
+  "what": "outsider:45 op: > -> <="
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6876,
-  "to": 6878,
-  "text": "||",
-  "what": "outsider:46 op: && -> ||"
+  "from": 6855,
+  "to": 6856,
+  "text": "<=",
+  "what": "outsider:46 op: > -> <="
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13438,
-  "to": 13440,
-  "text": ">",
-  "what": "helper:96 op: >= -> >"
+  "from": 13430,
+  "to": 13431,
+  "text": "-",
+  "what": "helper:96 op: + -> -"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -3214,17 +3207,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11036,
-  "to": 11039,
-  "text": "===",
-  "what": "helper:84 op: !== -> ==="
+  "from": 11050,
+  "to": 11166,
+  "text": ";",
+  "what": "helper:84 call: add(\"crank\", k, 1n, () => [crank(riskController, { cfg: keys.cfg, mark -> ;"
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2287,
-  "to": 2504,
-  "text": ";",
-  "what": "nodes:26 call: Promise.resolve().then(() => f(list[i])).then((x) => { if (done) retur -> ;"
+  "from": 2346,
+  "to": 2350,
+  "text": "false",
+  "what": "nodes:26 if: done -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -3242,10 +3235,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6144,
-  "to": 6153,
-  "text": "true",
-  "what": "outsider:43 ?: gain < 0n -> true"
+  "from": 6149,
+  "to": 6150,
+  "text": ">=",
+  "what": "outsider:43 op: < -> >="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -3263,24 +3256,24 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6182,
-  "to": 6184,
+  "from": 6191,
+  "to": 6194,
+  "text": "!==",
+  "what": "helper:58 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11534,
+  "to": 11536,
   "text": "&&",
-  "what": "helper:58 op: || -> &&"
+  "what": "helper:87 op: || -> &&"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11462,
-  "to": 11568,
-  "text": "false",
-  "what": "helper:87 if: w?.state !== 1 || size === 0n || slot - feed.age < w.since + PUSH_DELA -> false"
- },
- {
-  "file": "src/lean/saver/helper.ts",
-  "from": 13430,
-  "to": 13431,
-  "text": "-",
-  "what": "helper:96 op: + -> -"
+  "from": 13493,
+  "to": 13495,
+  "text": ">",
+  "what": "helper:96 op: >= -> >"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -3291,10 +3284,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5690,
-  "to": 5805,
-  "text": ";",
-  "what": "outsider:42 call: late(\"broke\", p.key, as, TOLD.broke, (n) => `${p.key} on ${name} is br -> ;"
+  "from": 5815,
+  "to": 5825,
+  "text": "false",
+  "what": "outsider:42 if: money < mm -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -3312,10 +3305,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10657,
-  "to": 10682,
-  "text": "true",
-  "what": "helper:83 ?: feed.target > m.markPrice -> true"
+  "from": 10669,
+  "to": 10670,
+  "text": "<=",
+  "what": "helper:83 op: > -> <="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -3333,10 +3326,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11050,
-  "to": 11166,
-  "text": ";",
-  "what": "helper:84 call: add(\"crank\", k, 1n, () => [crank(riskController, { cfg: keys.cfg, mark -> ;"
+  "from": 11140,
+  "to": 11142,
+  "text": "||",
+  "what": "helper:84 op: && -> ||"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -3354,31 +3347,31 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10531,
-  "to": 10533,
+  "from": 10523,
+  "to": 10525,
   "text": "||",
   "what": "helper:83 op: && -> ||"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6157,
-  "to": 6172,
-  "text": "true",
-  "what": "outsider:43 ?: had + gain > 0n -> true"
+  "from": 6168,
+  "to": 6169,
+  "text": "<=",
+  "what": "outsider:43 op: > -> <="
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10636,
-  "to": 10639,
-  "text": "!==",
-  "what": "helper:83 op: === -> !=="
+  "from": 10657,
+  "to": 10682,
+  "text": "true",
+  "what": "helper:83 ?: feed.target > m.markPrice -> true"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5242,
-  "to": 5257,
-  "text": "false",
-  "what": "outsider:41 if: n >= TOLD.price -> false"
+  "from": 5244,
+  "to": 5246,
+  "text": ">",
+  "what": "outsider:41 op: >= -> >"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -3396,10 +3389,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13314,
-  "to": 13315,
-  "text": "<=",
-  "what": "helper:95 op: > -> <="
+  "from": 13394,
+  "to": 13395,
+  "text": "-",
+  "what": "helper:95 op: + -> -"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -3424,17 +3417,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12629,
-  "to": 12631,
+  "from": 12615,
+  "to": 12617,
   "text": "||",
   "what": "helper:92 op: && -> ||"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12133,
-  "to": 12134,
-  "text": "<=",
-  "what": "helper:91 op: > -> <="
+  "from": 12160,
+  "to": 12162,
+  "text": "||",
+  "what": "helper:91 op: && -> ||"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -3466,10 +3459,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 1986,
-  "to": 1995,
-  "text": ";",
-  "what": "outsider:22 call: super(o); -> ;"
+  "from": 2621,
+  "to": 2671,
+  "text": "true",
+  "what": "outsider:24 ?: [...this.pools.keys()].some((k) => this.hidden(k)) -> true"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -3515,10 +3508,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 8071,
-  "to": 8207,
-  "text": ";",
-  "what": "helper:67 call: this.say(`pay:${k}`, `FEES of ${pool.name} wait: the token account of  -> ;"
+  "from": 8224,
+  "to": 8261,
+  "text": "false",
+  "what": "helper:67 if: !got[1] && m.rewardAccrued < OPEN_MIN -> false"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -3564,17 +3557,17 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6855,
-  "to": 6856,
+  "from": 6934,
+  "to": 6935,
   "text": "<=",
   "what": "outsider:46 op: > -> <="
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12160,
-  "to": 12162,
-  "text": "||",
-  "what": "helper:91 op: && -> ||"
+  "from": 12153,
+  "to": 12156,
+  "text": "!==",
+  "what": "helper:91 op: === -> !=="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -3592,10 +3585,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10624,
-  "to": 10642,
-  "text": "true",
-  "what": "helper:83 ?: m.markPrice === 0n -> true"
+  "from": 10636,
+  "to": 10639,
+  "text": "!==",
+  "what": "helper:83 op: === -> !=="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -3620,10 +3613,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3177,
-  "to": 3193,
-  "text": "false",
-  "what": "outsider:31 if: blind > BLIND_MS -> false"
+  "from": 3183,
+  "to": 3184,
+  "text": "<=",
+  "what": "outsider:31 op: > -> <="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -3634,10 +3627,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10793,
-  "to": 10794,
-  "text": "+",
-  "what": "helper:83 op: - -> +"
+  "from": 10816,
+  "to": 10827,
+  "text": "true",
+  "what": "helper:83 ?: hold < most -> true"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -3669,31 +3662,31 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3136,
-  "to": 3137,
-  "text": "+",
-  "what": "outsider:30 op: - -> +"
+  "from": 3151,
+  "to": 3153,
+  "text": "&&",
+  "what": "outsider:30 op: || -> &&"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6053,
-  "to": 6056,
-  "text": "true",
-  "what": "outsider:43 ?: own -> true"
+  "from": 6070,
+  "to": 6071,
+  "text": "-",
+  "what": "outsider:43 op: + -> -"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 2954,
-  "to": 2955,
-  "text": "+",
-  "what": "outsider:28 op: - -> +"
+  "from": 2964,
+  "to": 3007,
+  "text": ";",
+  "what": "outsider:28 call: this.seen.set(id, { as, slot: this.slot }); -> ;"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11547,
-  "to": 11548,
-  "text": "<=",
-  "what": "helper:87 op: > -> <="
+  "from": 11542,
+  "to": 11543,
+  "text": "-",
+  "what": "helper:87 op: + -> -"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -3704,8 +3697,8 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10697,
-  "to": 10698,
+  "from": 10725,
+  "to": 10726,
   "text": "+",
   "what": "helper:83 op: - -> +"
  },
@@ -3718,17 +3711,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12832,
-  "to": 12834,
+  "from": 12813,
+  "to": 12815,
   "text": "||",
   "what": "helper:93 op: && -> ||"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4346,
-  "to": 4348,
-  "text": "&&",
-  "what": "helper:43 op: || -> &&"
+  "from": 4336,
+  "to": 4339,
+  "text": "!==",
+  "what": "helper:43 op: === -> !=="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -3739,10 +3732,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5990,
-  "to": 5993,
-  "text": "false",
-  "what": "outsider:43 if: !lp -> false"
+  "from": 6026,
+  "to": 6027,
+  "text": "-",
+  "what": "outsider:43 op: + -> -"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -3753,45 +3746,45 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 3911,
-  "to": 3992,
-  "text": ";",
-  "what": "helper:41 call: this.send(this.plan(), Math.max(3, Math.floor((perMin * all) / 60_000) -> ;"
+  "from": 3982,
+  "to": 3983,
+  "text": "+",
+  "what": "helper:41 op: - -> +"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4007,
-  "to": 4008,
-  "text": ">=",
-  "what": "outsider:34 op: < -> >="
+  "from": 4020,
+  "to": 4083,
+  "text": ";",
+  "what": "outsider:34 call: warn.push(`the key ${k} has ${(x / 1e9).toFixed(3)} SOL left`); -> ;"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11315,
-  "to": 11317,
+  "from": 11360,
+  "to": 11362,
+  "text": "<",
+  "what": "helper:86 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 7848,
+  "to": 7850,
   "text": "||",
-  "what": "helper:86 op: && -> ||"
- },
- {
-  "file": "src/lean/saver/helper.ts",
-  "from": 7319,
-  "to": 7321,
-  "text": "false",
-  "what": "helper:63 if: !c -> false"
+  "what": "helper:66 op: && -> ||"
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 729,
-  "to": 734,
-  "text": "6000",
-  "what": "nodes:10 number: 1_200 -> 6000"
+  "from": 841,
+  "to": 844,
+  "text": "1250",
+  "what": "nodes:11 number: 250 -> 1250"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 2921,
-  "to": 2923,
-  "text": "||",
-  "what": "outsider:28 op: && -> ||"
+  "from": 2929,
+  "to": 2932,
+  "text": "!==",
+  "what": "outsider:28 op: === -> !=="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -3830,10 +3823,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10996,
-  "to": 10998,
-  "text": "||",
-  "what": "helper:84 op: && -> ||"
+  "from": 11036,
+  "to": 11039,
+  "text": "===",
+  "what": "helper:84 op: !== -> ==="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -3858,15 +3851,15 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 7886,
-  "to": 7888,
-  "text": "||",
-  "what": "helper:66 op: && -> ||"
+  "from": 7903,
+  "to": 7905,
+  "text": ">",
+  "what": "helper:66 op: >= -> >"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11329,
-  "to": 11331,
+  "from": 11321,
+  "to": 11323,
   "text": "||",
   "what": "helper:86 op: && -> ||"
  },
@@ -3942,17 +3935,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 7903,
-  "to": 7905,
-  "text": ">",
-  "what": "helper:66 op: >= -> >"
+  "from": 8040,
+  "to": 8043,
+  "text": "!==",
+  "what": "helper:66 op: === -> !=="
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4843,
-  "to": 4845,
-  "text": "||",
-  "what": "helper:49 op: && -> ||"
+  "from": 4860,
+  "to": 4863,
+  "text": "!==",
+  "what": "helper:49 op: === -> !=="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -3963,10 +3956,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6934,
-  "to": 6935,
-  "text": "<=",
-  "what": "outsider:46 op: > -> <="
+  "from": 6942,
+  "to": 7064,
+  "text": ";",
+  "what": "outsider:46 call: late(\"two\", m.key, String(two), TOLD.stop, (n) => `a side of ${name} i -> ;"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -3977,10 +3970,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12235,
-  "to": 12237,
-  "text": "&&",
-  "what": "helper:91 op: || -> &&"
+  "from": 12296,
+  "to": 12297,
+  "text": "-",
+  "what": "helper:91 op: + -> -"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -3991,10 +3984,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3757,
-  "to": 3764,
-  "text": "true",
-  "what": "outsider:33 ?: pool.lp -> true"
+  "from": 3801,
+  "to": 3878,
+  "text": ";",
+  "what": "outsider:33 call: warn.push(...this.drains.falling.values(), ...this.drains.unlocked.val -> ;"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -4005,10 +3998,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6300,
-  "to": 6301,
-  "text": ">=",
-  "what": "outsider:43 op: < -> >="
+  "from": 6324,
+  "to": 6325,
+  "text": "-",
+  "what": "outsider:43 op: + -> -"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4019,17 +4012,17 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 1430,
-  "to": 1431,
-  "text": "-",
-  "what": "nodes:19 op: + -> -"
+  "from": 1651,
+  "to": 1664,
+  "text": "false",
+  "what": "nodes:21 if: done || !over -> false"
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 1842,
-  "to": 1854,
-  "text": "false",
-  "what": "nodes:24 if: done || over -> false"
+  "from": 1847,
+  "to": 1849,
+  "text": "&&",
+  "what": "nodes:24 op: || -> &&"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4047,10 +4040,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13597,
-  "to": 13598,
-  "text": "-",
-  "what": "helper:96 op: + -> -"
+  "from": 13620,
+  "to": 13666,
+  "text": ";",
+  "what": "helper:96 call: add(\"refresh\", p.key, 1n, () => [refresh(p)]); -> ;"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -4089,10 +4082,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13527,
-  "to": 13528,
-  "text": ">=",
-  "what": "helper:96 op: < -> >="
+  "from": 13554,
+  "to": 13564,
+  "text": "false",
+  "what": "helper:96 if: need <= 0n -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4124,10 +4117,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 2963,
-  "to": 2967,
-  "text": "1500n",
-  "what": "helper:30 number: 300n -> 1500n"
+  "from": 3846,
+  "to": 3847,
+  "text": "+",
+  "what": "helper:41 op: - -> +"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4152,8 +4145,8 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12813,
-  "to": 12815,
+  "from": 12804,
+  "to": 12806,
   "text": "||",
   "what": "helper:93 op: && -> ||"
  },
@@ -4173,24 +4166,24 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11542,
-  "to": 11543,
+  "from": 11557,
+  "to": 11558,
   "text": "-",
   "what": "helper:87 op: + -> -"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3195,
-  "to": 3264,
-  "text": ";",
-  "what": "outsider:31 call: bad.push(`nothing could be read for ${Math.round(blind / 1_000)} s`); -> ;"
+  "from": 3269,
+  "to": 3324,
+  "text": "false",
+  "what": "outsider:31 if: this.oddMs !== null && this.now - this.oddMs > BLIND_MS -> false"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10770,
-  "to": 10842,
-  "text": "false",
-  "what": "helper:83 if: gap >= GAP_BPS || slot - m.lastOracleSlot >= (hold < most ? hold : mos -> false"
+  "from": 10785,
+  "to": 10787,
+  "text": "&&",
+  "what": "helper:83 op: || -> &&"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4201,24 +4194,24 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 1902,
-  "to": 1903,
+  "from": 1886,
+  "to": 1887,
   "text": "-",
   "what": "nodes:24 op: + -> -"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13416,
-  "to": 13447,
-  "text": "false",
-  "what": "helper:96 if: m.totalPosPnl + gains >= DOLLAR -> false"
+  "from": 13438,
+  "to": 13440,
+  "text": ">",
+  "what": "helper:96 op: >= -> >"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11759,
-  "to": 11768,
-  "text": "true",
-  "what": "helper:88 ?: size < 0n -> true"
+  "from": 11764,
+  "to": 11765,
+  "text": ">=",
+  "what": "helper:88 op: < -> >="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4229,17 +4222,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11471,
-  "to": 11474,
-  "text": "===",
-  "what": "helper:87 op: !== -> ==="
+  "from": 11485,
+  "to": 11488,
+  "text": "!==",
+  "what": "helper:87 op: === -> !=="
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3933,
-  "to": 3995,
-  "text": ";",
-  "what": "outsider:34 call: bad.push(`the key ${k} has only ${(x / 1e9).toFixed(3)} SOL`); -> ;"
+  "from": 4005,
+  "to": 4018,
+  "text": "false",
+  "what": "outsider:34 if: x < this.warn -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4257,17 +4250,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4289,
-  "to": 4291,
-  "text": "||",
-  "what": "helper:43 op: && -> ||"
+  "from": 4279,
+  "to": 4281,
+  "text": ">",
+  "what": "helper:43 op: >= -> >"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12153,
-  "to": 12156,
-  "text": "!==",
-  "what": "helper:91 op: === -> !=="
+  "from": 12179,
+  "to": 12180,
+  "text": "<=",
+  "what": "helper:91 op: > -> <="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4299,10 +4292,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10725,
-  "to": 10726,
-  "text": "+",
-  "what": "helper:83 op: - -> +"
+  "from": 10770,
+  "to": 10842,
+  "text": "false",
+  "what": "helper:83 if: gap >= GAP_BPS || slot - m.lastOracleSlot >= (hold < most ? hold : mos -> false"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -4348,17 +4341,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10516,
-  "to": 10539,
-  "text": "false",
-  "what": "helper:83 if: active && feed && !held -> false"
+  "from": 10531,
+  "to": 10533,
+  "text": "||",
+  "what": "helper:83 op: && -> ||"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11834,
-  "to": 11837,
-  "text": "===",
-  "what": "helper:88 op: !== -> ==="
+  "from": 12094,
+  "to": 12096,
+  "text": "||",
+  "what": "helper:91 op: && -> ||"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -4369,10 +4362,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6179,
-  "to": 6180,
-  "text": "-",
-  "what": "outsider:43 op: + -> -"
+  "from": 6205,
+  "to": 6214,
+  "text": "true",
+  "what": "outsider:43 ?: gain > 0n -> true"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -4411,17 +4404,17 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3151,
-  "to": 3153,
-  "text": "&&",
-  "what": "outsider:30 op: || -> &&"
+  "from": 3177,
+  "to": 3193,
+  "text": "false",
+  "what": "outsider:31 if: blind > BLIND_MS -> false"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6149,
-  "to": 6150,
-  "text": ">=",
-  "what": "outsider:43 op: < -> >="
+  "from": 6157,
+  "to": 6172,
+  "text": "true",
+  "what": "outsider:43 ?: had + gain > 0n -> true"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -4432,22 +4425,22 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11662,
-  "to": 11721,
-  "text": "false",
-  "what": "helper:87 if: w.worst !== 0n && (size > 0n ? at < w.worst : at > w.worst) -> false"
+  "from": 11677,
+  "to": 11679,
+  "text": "||",
+  "what": "helper:87 op: && -> ||"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12656,
-  "to": 12657,
-  "text": "false",
-  "what": "helper:92 if: l -> false"
+  "from": 12659,
+  "to": 12771,
+  "text": ";",
+  "what": "helper:92 call: add(\"claim\", p.key, 1n, () => [claimResolved(percolator, { market, por -> ;"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5467,
-  "to": 5468,
+  "from": 5449,
+  "to": 5450,
   "text": "-",
   "what": "outsider:42 op: + -> -"
  },
@@ -4467,17 +4460,17 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2346,
-  "to": 2350,
+  "from": 2364,
+  "to": 2384,
   "text": "false",
-  "what": "nodes:26 if: done -> false"
+  "what": "nodes:26 if: o.good && !o.good(x) -> false"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4391,
-  "to": 4394,
-  "text": "===",
-  "what": "outsider:38 op: !== -> ==="
+  "from": 4504,
+  "to": 4506,
+  "text": "||",
+  "what": "outsider:38 op: && -> ||"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -4488,10 +4481,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4853,
-  "to": 4855,
-  "text": "||",
-  "what": "outsider:39 op: && -> ||"
+  "from": 4868,
+  "to": 4869,
+  "text": "<=",
+  "what": "outsider:39 op: > -> <="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -4523,24 +4516,24 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2057,
-  "to": 2059,
-  "text": "&&",
-  "what": "nodes:25 op: || -> &&"
+  "from": 2102,
+  "to": 2117,
+  "text": "true",
+  "what": "nodes:25 ?: n % list.length -> true"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 7066,
-  "to": 7077,
-  "text": "false",
-  "what": "helper:62 if: !due.length -> false"
+  "from": 7179,
+  "to": 7181,
+  "text": "||",
+  "what": "helper:63 op: && -> ||"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12529,
-  "to": 12532,
-  "text": "!==",
-  "what": "helper:92 op: === -> !=="
+  "from": 12629,
+  "to": 12631,
+  "text": "||",
+  "what": "helper:92 op: && -> ||"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -4551,10 +4544,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12310,
-  "to": 12329,
-  "text": "true",
-  "what": "helper:91 ?: c.state === \"broke\" -> true"
+  "from": 12318,
+  "to": 12321,
+  "text": "!==",
+  "what": "helper:91 op: === -> !=="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4565,10 +4558,10 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2200,
-  "to": 2205,
-  "text": ";",
-  "what": "nodes:25 call: go(); -> ;"
+  "from": 2215,
+  "to": 2240,
+  "text": "false",
+  "what": "nodes:25 if: clock.now() + pause < end -> false"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -4586,17 +4579,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4211,
-  "to": 4212,
-  "text": "+",
-  "what": "helper:43 op: - -> +"
+  "from": 4265,
+  "to": 4267,
+  "text": "||",
+  "what": "helper:43 op: && -> ||"
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2371,
-  "to": 2373,
-  "text": "||",
-  "what": "nodes:26 op: && -> ||"
+  "from": 2403,
+  "to": 2410,
+  "text": ";",
+  "what": "nodes:26 call: next(); -> ;"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4614,10 +4607,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12179,
-  "to": 12180,
-  "text": "<=",
-  "what": "helper:91 op: > -> <="
+  "from": 12203,
+  "to": 12206,
+  "text": "!==",
+  "what": "helper:91 op: === -> !=="
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4677,10 +4670,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4139,
-  "to": 4159,
-  "text": ";",
-  "what": "outsider:35 call: this.seen.delete(k); -> ;"
+  "from": 4175,
+  "to": 4185,
+  "text": "true",
+  "what": "outsider:35 ?: bad.length -> true"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4691,8 +4684,8 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5491,
-  "to": 5493,
+  "from": 5447,
+  "to": 5449,
   "text": "||",
   "what": "helper:53 op: && -> ||"
  },
@@ -4726,17 +4719,17 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4494,
-  "to": 4497,
-  "text": "!==",
-  "what": "outsider:38 op: === -> !=="
+  "from": 4565,
+  "to": 4566,
+  "text": "true",
+  "what": "outsider:38 ?: l -> true"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6318,
-  "to": 6320,
-  "text": "||",
-  "what": "helper:58 op: && -> ||"
+  "from": 6336,
+  "to": 6339,
+  "text": "!==",
+  "what": "helper:58 op: === -> !=="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -4775,10 +4768,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3280,
-  "to": 3283,
-  "text": "===",
-  "what": "outsider:31 op: !== -> ==="
+  "from": 3314,
+  "to": 3315,
+  "text": "<=",
+  "what": "outsider:31 op: > -> <="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -4789,10 +4782,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10816,
-  "to": 10827,
-  "text": "true",
-  "what": "helper:83 ?: hold < most -> true"
+  "from": 10821,
+  "to": 10822,
+  "text": ">=",
+  "what": "helper:83 op: < -> >="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -4803,52 +4796,52 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6372,
-  "to": 6383,
+  "from": 6378,
+  "to": 6379,
+  "text": "<=",
+  "what": "helper:58 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13416,
+  "to": 13447,
   "text": "false",
-  "what": "helper:58 if: r.mag > has -> false"
+  "what": "helper:96 if: m.totalPosPnl + gains >= DOLLAR -> false"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13394,
-  "to": 13395,
-  "text": "-",
-  "what": "helper:95 op: + -> -"
+  "from": 8898,
+  "to": 8912,
+  "text": "true",
+  "what": "helper:69 ?: r.liquidityBps -> true"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 8434,
-  "to": 9010,
-  "text": ";",
-  "what": "helper:69 call: this.pays.push(job(\"pay\", k, k, m.rewardAccrued, `pay ${pool.name} $${ -> ;"
- },
- {
-  "file": "src/lean/saver/helper.ts",
-  "from": 6948,
-  "to": 6950,
+  "from": 6919,
+  "to": 6921,
   "text": "||",
   "what": "helper:62 op: && -> ||"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 2658,
-  "to": 2668,
-  "text": "5000000n",
-  "what": "helper:29 number: 1_000_000n -> 5000000n"
+  "from": 2963,
+  "to": 2967,
+  "text": "1500n",
+  "what": "helper:30 number: 300n -> 1500n"
  },
  {
   "file": "src/lean/saver/reader.ts",
-  "from": 17839,
-  "to": 17860,
+  "from": 17898,
+  "to": 17959,
   "text": ";",
-  "what": "reader:126 call: this.marks.delete(k); -> ;"
+  "what": "reader:127 call: this.say(\"list\", `LIST failed: ${errText(e).slice(0, 160)}`); -> ;"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4800,
-  "to": 4809,
-  "text": "false",
-  "what": "outsider:38 if: n >= most -> false"
+  "from": 4802,
+  "to": 4804,
+  "text": ">",
+  "what": "outsider:38 op: >= -> >"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4873,15 +4866,15 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12787,
-  "to": 12789,
-  "text": "||",
-  "what": "helper:93 op: && -> ||"
+  "from": 12857,
+  "to": 12887,
+  "text": "false",
+  "what": "helper:93 if: m.realizedPool < m.totalPosPnl -> false"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4924,
-  "to": 4925,
+  "from": 4952,
+  "to": 4953,
   "text": "+",
   "what": "outsider:39 op: - -> +"
  },
@@ -4908,10 +4901,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6493,
-  "to": 6494,
-  "text": ">=",
-  "what": "outsider:45 op: < -> >="
+  "from": 6569,
+  "to": 6792,
+  "text": ";",
+  "what": "outsider:45 call: late(\"stop\", m.key, wins.map((s) => `${s.p.key}${s.state}${size(s.p)}` -> ;"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -4922,17 +4915,17 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2192,
-  "to": 2198,
-  "text": "false",
-  "what": "nodes:25 if: !pause -> false"
+  "from": 2200,
+  "to": 2205,
+  "text": ";",
+  "what": "nodes:25 call: go(); -> ;"
  },
  {
-  "file": "src/lean/saver/nodes.ts",
-  "from": 2568,
-  "to": 2573,
-  "text": ";",
-  "what": "nodes:29 call: go(); -> ;"
+  "file": "src/lean/saver/helper.ts",
+  "from": 2534,
+  "to": 2540,
+  "text": "100000",
+  "what": "helper:27 number: 20_000 -> 100000"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -4950,10 +4943,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 9368,
-  "to": 9424,
+  "from": 9439,
+  "to": 9527,
   "text": ";",
-  "what": "helper:76 call: out.push(...this.ofMarket(pool, slot, by.get(k) ?? [])); -> ;"
+  "what": "helper:76 call: this.say(`due:${k}`, `DUE ${pool.name}: ${String((e as Error).message) -> ;"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -4964,38 +4957,38 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12139,
-  "to": 12141,
-  "text": "&&",
-  "what": "helper:91 op: || -> &&"
+  "from": 12115,
+  "to": 12117,
+  "text": "||",
+  "what": "helper:91 op: && -> ||"
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 862,
-  "to": 867,
-  "text": "5000",
-  "what": "nodes:11 number: 1_000 -> 5000"
+  "from": 1141,
+  "to": 1153,
+  "text": "false",
+  "what": "nodes:16 if: !list.length -> false"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11485,
-  "to": 11488,
-  "text": "!==",
-  "what": "helper:87 op: === -> !=="
+  "from": 11511,
+  "to": 11512,
+  "text": ">=",
+  "what": "helper:87 op: < -> >="
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11521,
-  "to": 11522,
-  "text": "-",
-  "what": "helper:87 op: + -> -"
+  "from": 11547,
+  "to": 11548,
+  "text": "<=",
+  "what": "helper:87 op: > -> <="
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4020,
-  "to": 4083,
-  "text": ";",
-  "what": "outsider:34 call: warn.push(`the key ${k} has ${(x / 1e9).toFixed(3)} SOL left`); -> ;"
+  "from": 4126,
+  "to": 4137,
+  "text": "false",
+  "what": "outsider:35 if: !now.has(k) -> false"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -5027,10 +5020,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12372,
-  "to": 12509,
-  "text": ";",
-  "what": "helper:91 call: add(\"clear\", p.key, 1n, () => [refresh(p), ...dead.map((l) => clearDea -> ;"
+  "from": 12520,
+  "to": 12548,
+  "text": "false",
+  "what": "helper:92 if: m.status === STATUS.RESOLVED -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5069,17 +5062,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10989,
-  "to": 11048,
-  "text": "false",
-  "what": "helper:84 if: active && lp && parseRiskCfg(x.cfg).bufferSeen !== m.buffer -> false"
+  "from": 11002,
+  "to": 11004,
+  "text": "||",
+  "what": "helper:84 op: && -> ||"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 8063,
-  "to": 8065,
-  "text": ">",
-  "what": "helper:67 op: >= -> >"
+  "from": 8071,
+  "to": 8207,
+  "text": ";",
+  "what": "helper:67 call: this.say(`pay:${k}`, `FEES of ${pool.name} wait: the token account of  -> ;"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5090,10 +5083,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10456,
-  "to": 10457,
-  "text": "<=",
-  "what": "helper:82 op: > -> <="
+  "from": 10494,
+  "to": 10497,
+  "text": "===",
+  "what": "helper:82 op: !== -> ==="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -5111,10 +5104,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13554,
-  "to": 13564,
-  "text": "false",
-  "what": "helper:96 if: need <= 0n -> false"
+  "from": 13559,
+  "to": 13561,
+  "text": "<",
+  "what": "helper:96 op: <= -> <"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -5146,10 +5139,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6329,
-  "to": 6332,
-  "text": "!==",
-  "what": "helper:58 op: === -> !=="
+  "from": 6372,
+  "to": 6383,
+  "text": "false",
+  "what": "helper:58 if: r.mag > has -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5167,17 +5160,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11711,
-  "to": 11712,
-  "text": "<=",
-  "what": "helper:87 op: > -> <="
+  "from": 11739,
+  "to": 11976,
+  "text": ";",
+  "what": "helper:88 call: add(\"wish\", p.key, (size < 0n ? -size : size) * m.markPrice / DOLLAR,  -> ;"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6070,
-  "to": 6071,
-  "text": "-",
-  "what": "outsider:43 op: + -> -"
+  "from": 6144,
+  "to": 6153,
+  "text": "true",
+  "what": "outsider:43 ?: gain < 0n -> true"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5209,17 +5202,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11140,
-  "to": 11142,
-  "text": "||",
-  "what": "helper:84 op: && -> ||"
+  "from": 11308,
+  "to": 11371,
+  "text": "false",
+  "what": "helper:86 if: active && lp && feed && isUserMarket(m) && feed.age <= PUSH_AGE -> false"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5447,
-  "to": 5449,
-  "text": "||",
-  "what": "helper:53 op: && -> ||"
+  "from": 5441,
+  "to": 5444,
+  "text": "!==",
+  "what": "helper:53 op: === -> !=="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -5230,24 +5223,24 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13493,
-  "to": 13495,
-  "text": ">",
-  "what": "helper:96 op: >= -> >"
+  "from": 13520,
+  "to": 13535,
+  "text": "true",
+  "what": "helper:96 ?: pnl(a) < pnl(b) -> true"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6547,
-  "to": 6548,
-  "text": "<=",
-  "what": "outsider:45 op: > -> <="
+  "from": 6482,
+  "to": 6497,
+  "text": "true",
+  "what": "outsider:45 ?: x.position < 0n -> true"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6168,
-  "to": 6169,
-  "text": "<=",
-  "what": "outsider:43 op: > -> <="
+  "from": 6161,
+  "to": 6162,
+  "text": "-",
+  "what": "outsider:43 op: + -> -"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5258,10 +5251,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4860,
-  "to": 4863,
-  "text": "!==",
-  "what": "helper:49 op: === -> !=="
+  "from": 4888,
+  "to": 4929,
+  "text": ";",
+  "what": "helper:49 call: this.records.set(x.market.toBase58(), x); -> ;"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -5272,10 +5265,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10669,
-  "to": 10670,
-  "text": "<=",
-  "what": "helper:83 op: > -> <="
+  "from": 10697,
+  "to": 10698,
+  "text": "+",
+  "what": "helper:83 op: - -> +"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5286,10 +5279,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4504,
-  "to": 4506,
-  "text": "||",
-  "what": "outsider:38 op: && -> ||"
+  "from": 4494,
+  "to": 4497,
+  "text": "!==",
+  "what": "outsider:38 op: === -> !=="
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -5307,24 +5300,24 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4265,
-  "to": 4267,
-  "text": "||",
-  "what": "helper:43 op: && -> ||"
- },
- {
-  "file": "src/lean/saver/helper.ts",
-  "from": 10821,
-  "to": 10822,
+  "from": 4255,
+  "to": 4256,
   "text": ">=",
-  "what": "helper:83 op: < -> >="
+  "what": "helper:43 op: < -> >="
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 9566,
-  "to": 9590,
-  "text": "false",
-  "what": "helper:77 if: this.pools.has(s.market) -> false"
+  "from": 10844,
+  "to": 10978,
+  "text": ";",
+  "what": "helper:83 call: add(\"mark\", k, 1n, () => [crankMark(x.feedRelay, { cfg: x.relay, marke -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 9592,
+  "to": 9831,
+  "text": ";",
+  "what": "helper:77 call: out.push(job(\"record\", s.rec.toBase58(), s.market, 1n, `record of ${s. -> ;"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -5342,10 +5335,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5449,
-  "to": 5450,
-  "text": "-",
-  "what": "outsider:42 op: + -> -"
+  "from": 5678,
+  "to": 5688,
+  "text": "false",
+  "what": "outsider:42 if: money < 0n -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5391,10 +5384,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3920,
-  "to": 3921,
-  "text": ">=",
-  "what": "outsider:34 op: < -> >="
+  "from": 3933,
+  "to": 3995,
+  "text": ";",
+  "what": "outsider:34 call: bad.push(`the key ${k} has only ${(x / 1e9).toFixed(3)} SOL`); -> ;"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5412,17 +5405,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11677,
-  "to": 11679,
-  "text": "||",
-  "what": "helper:87 op: && -> ||"
+  "from": 11670,
+  "to": 11673,
+  "text": "===",
+  "what": "helper:87 op: !== -> ==="
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3314,
-  "to": 3315,
-  "text": "<=",
-  "what": "outsider:31 op: > -> <="
+  "from": 3301,
+  "to": 3302,
+  "text": "+",
+  "what": "outsider:31 op: - -> +"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -5454,10 +5447,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4259,
-  "to": 4260,
-  "text": "-",
-  "what": "helper:43 op: + -> -"
+  "from": 4289,
+  "to": 4291,
+  "text": "||",
+  "what": "helper:43 op: && -> ||"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5468,10 +5461,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12359,
-  "to": 12370,
-  "text": "false",
-  "what": "helper:91 if: dead.length -> false"
+  "from": 12372,
+  "to": 12509,
+  "text": ";",
+  "what": "helper:91 call: add(\"clear\", p.key, 1n, () => [refresh(p), ...dead.map((l) => clearDea -> ;"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -5482,10 +5475,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12872,
-  "to": 12873,
-  "text": ">=",
-  "what": "helper:93 op: < -> >="
+  "from": 12889,
+  "to": 13001,
+  "text": ";",
+  "what": "helper:93 call: this.say(`end:${k}`, `MARKET ${x.name} can be resolved, but its pool d -> ;"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -5496,17 +5489,17 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4802,
-  "to": 4804,
-  "text": ">",
-  "what": "outsider:38 op: >= -> >"
+  "from": 4811,
+  "to": 4828,
+  "text": ";",
+  "what": "outsider:38 call: bad.push(say(n)); -> ;"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 6295,
-  "to": 6297,
-  "text": "||",
-  "what": "helper:58 op: && -> ||"
+  "from": 6284,
+  "to": 6287,
+  "text": "!==",
+  "what": "helper:58 op: === -> !=="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -5517,10 +5510,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12108,
-  "to": 12111,
-  "text": "!==",
-  "what": "helper:91 op: === -> !=="
+  "from": 12133,
+  "to": 12134,
+  "text": "<=",
+  "what": "helper:91 op: > -> <="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -5538,10 +5531,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 3183,
-  "to": 3184,
-  "text": "<=",
-  "what": "outsider:31 op: > -> <="
+  "from": 3195,
+  "to": 3264,
+  "text": ";",
+  "what": "outsider:31 call: bad.push(`nothing could be read for ${Math.round(blind / 1_000)} s`); -> ;"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5552,15 +5545,15 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11764,
-  "to": 11765,
-  "text": ">=",
-  "what": "helper:88 op: < -> >="
+  "from": 11820,
+  "to": 11840,
+  "text": "true",
+  "what": "helper:88 ?: sizeOf(lp, m) !== 0n -> true"
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 5533,
-  "to": 5535,
+  "from": 5397,
+  "to": 5399,
   "text": "&&",
   "what": "helper:53 op: || -> &&"
  },
@@ -5587,10 +5580,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4627,
-  "to": 4630,
-  "text": "!==",
-  "what": "outsider:38 op: === -> !=="
+  "from": 4800,
+  "to": 4809,
+  "text": "false",
+  "what": "outsider:38 if: n >= most -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5608,17 +5601,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13224,
-  "to": 13227,
-  "text": "!==",
-  "what": "helper:95 op: === -> !=="
+  "from": 13239,
+  "to": 13240,
+  "text": "true",
+  "what": "helper:95 ?: l -> true"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 5821,
-  "to": 5822,
-  "text": ">=",
-  "what": "outsider:42 op: < -> >="
+  "from": 5827,
+  "to": 5941,
+  "text": ";",
+  "what": "outsider:42 call: late(\"under\", p.key, as, TOLD.under, (n) => `${p.key} on ${name} is un -> ;"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5629,10 +5622,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11617,
-  "to": 11618,
-  "text": ">=",
-  "what": "helper:87 op: < -> >="
+  "from": 11662,
+  "to": 11721,
+  "text": "false",
+  "what": "helper:87 if: w.worst !== 0n && (size > 0n ? at < w.worst : at > w.worst) -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5692,10 +5685,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12318,
-  "to": 12321,
-  "text": "!==",
-  "what": "helper:91 op: === -> !=="
+  "from": 12359,
+  "to": 12370,
+  "text": "false",
+  "what": "helper:91 if: dead.length -> false"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -5706,10 +5699,10 @@
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 2215,
-  "to": 2240,
-  "text": "false",
-  "what": "nodes:25 if: clock.now() + pause < end -> false"
+  "from": 2235,
+  "to": 2236,
+  "text": ">=",
+  "what": "nodes:25 op: < -> >="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -5762,10 +5755,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13239,
-  "to": 13240,
-  "text": "true",
-  "what": "helper:95 ?: l -> true"
+  "from": 13304,
+  "to": 13305,
+  "text": "-",
+  "what": "helper:95 op: + -> -"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -5790,10 +5783,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4896,
-  "to": 4897,
-  "text": "<=",
-  "what": "outsider:39 op: > -> <="
+  "from": 4924,
+  "to": 4925,
+  "text": "+",
+  "what": "outsider:39 op: - -> +"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5811,10 +5804,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4888,
-  "to": 4929,
-  "text": ";",
-  "what": "helper:49 call: this.records.set(x.market.toBase58(), x); -> ;"
+  "from": 5290,
+  "to": 5291,
+  "text": "true",
+  "what": "helper:53 ?: x -> true"
  },
  {
   "file": "src/lean/saver/saver.ts",
@@ -5825,17 +5818,17 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 12203,
-  "to": 12206,
-  "text": "!==",
-  "what": "helper:91 op: === -> !=="
+  "from": 12228,
+  "to": 12242,
+  "text": "false",
+  "what": "helper:91 if: frozen || ends -> false"
  },
  {
   "file": "src/lean/saver/nodes.ts",
-  "from": 1785,
-  "to": 1794,
-  "text": ";",
-  "what": "nodes:22 call: finish(); -> ;"
+  "from": 1842,
+  "to": 1854,
+  "text": "false",
+  "what": "nodes:24 if: done || over -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -5846,10 +5839,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 11696,
-  "to": 11697,
-  "text": ">=",
-  "what": "helper:87 op: < -> >="
+  "from": 11711,
+  "to": 11712,
+  "text": "<=",
+  "what": "helper:87 op: > -> <="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -5867,8 +5860,8 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 10438,
-  "to": 10439,
+  "from": 10456,
+  "to": 10457,
   "text": "<=",
   "what": "helper:82 op: > -> <="
  },
@@ -5881,10 +5874,10 @@
  },
  {
   "file": "src/lean/saver/reader.ts",
-  "from": 17329,
-  "to": 17331,
-  "text": "&&",
-  "what": "reader:123 op: || -> &&"
+  "from": 17556,
+  "to": 17580,
+  "text": "false",
+  "what": "reader:125 if: !had || had.slot <= slot -> false"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -5923,24 +5916,24 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4192,
-  "to": 4203,
-  "text": "true",
-  "what": "outsider:35 ?: warn.length -> true"
+  "from": 4382,
+  "to": 4408,
+  "text": "false",
+  "what": "outsider:38 if: m.status !== STATUS.ACTIVE -> false"
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 6210,
-  "to": 6211,
-  "text": "<=",
-  "what": "outsider:43 op: > -> <="
+  "from": 6300,
+  "to": 6301,
+  "text": ">=",
+  "what": "outsider:43 op: < -> >="
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 13520,
-  "to": 13535,
-  "text": "true",
-  "what": "helper:96 ?: pnl(a) < pnl(b) -> true"
+  "from": 13527,
+  "to": 13528,
+  "text": ">=",
+  "what": "helper:96 op: < -> >="
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -5951,10 +5944,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 8898,
-  "to": 8912,
-  "text": "true",
-  "what": "helper:69 ?: r.liquidityBps -> true"
+  "from": 9281,
+  "to": 9282,
+  "text": "false",
+  "what": "helper:75 if: x -> false"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -6007,10 +6000,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4848,
-  "to": 4872,
-  "text": "true",
-  "what": "outsider:39 ?: feed && m.markPrice > 0n -> true"
+  "from": 4853,
+  "to": 4855,
+  "text": "||",
+  "what": "outsider:39 op: && -> ||"
  },
  {
   "file": "src/lean/saver/reader.ts",
@@ -6035,10 +6028,10 @@
  },
  {
   "file": "src/lean/saver/outsider.ts",
-  "from": 4126,
-  "to": 4137,
-  "text": "false",
-  "what": "outsider:35 if: !now.has(k) -> false"
+  "from": 4139,
+  "to": 4159,
+  "text": ";",
+  "what": "outsider:35 call: this.seen.delete(k); -> ;"
  },
  {
   "file": "src/lean/saver/work.ts",
@@ -6056,10 +6049,10 @@
  },
  {
   "file": "src/lean/saver/helper.ts",
-  "from": 4816,
-  "to": 4886,
-  "text": "false",
-  "what": "helper:49 if: ours.has(x.cfg.toBase58()) && x.oracleClass === ORACLE_CLASS.feedRelay -> false"
+  "from": 4843,
+  "to": 4845,
+  "text": "||",
+  "what": "helper:49 op: && -> ||"
  },
  {
   "file": "src/lean/saver/work.ts",
