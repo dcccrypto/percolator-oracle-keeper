@@ -36,7 +36,7 @@ export class Reader {
   /** markets that somebody launched under another config: not ours */ readonly foreign = new Set<string>(); readonly places = new Map<string, Place>(); readonly pools = new Map<string, { pool: Pool; slot: number }>();
   /** newest slot of an answer, when that grew last, and whether it ever did */ slot = 0; protected slotMs: number; protected moved = false; private listed = -Infinity; private listing = false; /** when all of a look was answered last, and all seats were listed */ lookMs: number; protected listMs: number;
   readonly stats = { looks: 0, failed: 0, lists: 0 }; private readonly said = new Map<string, number>();
-  /** requests of one look for seats that have to be watched; in turns when they are more */ protected most = 4;
+  /** requests of one look for seats that have to be watched; in turns when they are more */ protected get most(): number { return 4; }
   constructor(readonly o: { nodes: Nodes; pins: Pins; log: (l: string) => void }) { this.lookMs = this.slotMs = this.listMs = o.nodes.clock.now(); }
   get stuckMs(): number { return this.now - this.slotMs; }
   protected get now(): number { return this.o.nodes.clock.now(); }

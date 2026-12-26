@@ -157,6 +157,16 @@ test("WORK_LOSERS the market can not pay the winners yet: the largest losers are
   const z3 = pool.seats.find((q) => who[q.p.key] === "z3")!.p.key; assert.ok(!go(M({ ...pool, seats: pool.seats.map((q) => (q.p.key === z3 ? { ...q, p: { ...q.p, capital: 0n, legs: q.p.legs.map((y) => ({ ...y, posPnl: -q.p.totalLockedMm - U })) } } : q)) }, { maxFrontBps: 0n, realizedPool: 0n })).includes("z3"), "a broke one can not be settled");
 });
 
+/** a saver without a chain */
+const lone = (perMin: number, feeMost?: number): { z: any; to: (ms: number) => void } => { let ms = 0; return { z: new Saver({ nodes: new Nodes([{} as never], { now: () => ms, sleep: () => new Promise(() => undefined) }), pins: {} as never, payer: Keypair.generate(), live: false, perMin, feeMost, log: () => undefined }) as any, to: (t) => { ms = t; } }; };
+test("SAVER_PURSE fees above the lowest: a tenth of a SOL at once, one more SOL a day, and the lowest one when that is gone", {}, async () => {
+  const { z, to } = lone(120), all = (want: number, units: number): number => { let n = 0; while (z.offer(want, units) === want) n++; assert.equal(z.offer(want, units), 5_000); return n; }; assert.equal(all(1_000_000, 400_000), 251); assert.equal(z.offer(5_000, 1_400_000), 5_000); to(3_600_000); assert.equal(all(1_000_000, 400_000), 104); to(3_600_000 + 86_400_000); assert.equal(all(1_000_000, 400_000), 251, "never more than that at once"); assert.equal(lone(120).z.offer(4e9, 400_000), 1_000_000); const low = lone(120, 1_000).z; assert.equal(low.offer(5_000, 400_000), 1_000); assert.equal(low.offer(80_000, 400_000), 1_000);
+});
+test("SAVER_SHORT while more is due than fits, a look reads fewer of the seats", {}, async () => {
+  const { z } = lone(240), job = (i: number) => ({ id: `fill:${i}`, kind: "fill", market: "m", who: [], worth: 1n, sure: true, text: "", ixs: () => [] }), jobs = [0, 1, 2, 3].map(job); z.pools.set("m", { pool: {}, slot: 100 }); for (const id of ["fill:m", ...jobs.map((j) => j.id)]) z.due.set(id, { since: 0, first: null, sent: -Infinity, tries: 0 }); assert.equal(z.most, 4); assert.equal(z.send(jobs, 3), 3); assert.equal(z.most, 1); assert.equal(z.send(jobs.slice(1), 3) <= 3, true); assert.equal(z.most, 4);
+  assert.deepEqual([60, 120, 180, 240, 600].map((n) => lone(n).z.most), [1, 2, 3, 4, 4]);
+});
+
 // ---- the helper's duties, at their lines
 const helper = (b: Set, y: Pool, o: { at?: bigint; marks?: Record<string, [number, bigint, bigint?]> } = {}): string[] => { const h = new Helper({ nodes: new Nodes([b.s.node()], b.s.clock), pins: b.s.pins, payer: b.s.w.keeperKey, live: false, perMin: 60, log: () => undefined }), z = h as any; for (const [n, [state, since, worst]] of Object.entries(o.marks ?? {})) h.marks.set(idOf(b, n), { state, since, worst: worst ?? 0n, slot: 1 }); return (z.ofMarket(y, o.at ?? b.at, [...y.seats.map((q) => q.p), ...(y.lp ? [y.lp] : [])]) as { id: string }[]).map((j) => { const [k, ...ids] = j.id.split(":"); return [k, ...ids.map((i) => b.who[i] ?? i)].join(" "); }).sort(); };
 test("HELPER_MARK an empty market: its first price, steps of a quarter percent, and never too old", T, async () => {

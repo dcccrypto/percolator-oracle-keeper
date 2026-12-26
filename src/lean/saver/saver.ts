@@ -29,7 +29,10 @@ interface Due { since: number; /** when it was sent first: what waits for its pl
 
 export class Saver extends Reader {
   readonly due = new Map<string, Due>(); private hash: { is: string; ms: number } | null = null; readonly sends = { sent: 0, refused: 0, lost: 0 };
-  constructor(readonly o: { nodes: Nodes; pins: Pins; payer: Keypair; live: boolean; /** requests a minute that we may make */ perMin: number; feeMost?: number; dice?: () => number; log: (l: string) => void }) { super(o); this.most = Math.max(1, Math.min(4, Math.floor((o.perMin * MOST_MS) / 60_000 / 5))); } // (a fifth of the requests)
+  constructor(readonly o: { nodes: Nodes; pins: Pins; payer: Keypair; live: boolean; /** requests a minute that we may make */ perMin: number; feeMost?: number; dice?: () => number; log: (l: string) => void }) { super(o); }
+
+  /** more is due than there were places for: then a second look at who waits is worth less than a place */ private short = false;
+  /** a fifth of the requests */ protected override get most(): number { return this.short ? 1 : Math.max(1, Math.min(4, Math.floor((this.o.perMin * MOST_MS) / 60_000 / 5))); }
 
   async run(stop: AbortSignal): Promise<void> { while (!stop.aborted) await this.o.nodes.clock.sleep(await this.round().catch((e) => { this.say("round", `ROUND failed: ${errText(e).slice(0, 200)}`); return LEAST_MS; })); }
   /** one look and what follows from it; gives back the pause until the next one */
@@ -59,7 +62,7 @@ export class Saver extends Reader {
     // op 22: the more often it did not work, the smaller the company
     const pools = new Map<string, Job[]>(); for (const j of ready) if (j.kind === "under") { const k = `${j.market}/${j.sure ? Math.min(2, this.due.get(j.id)!.tries >> 1) : 0}`, l = pools.get(k); if (l) l.push(j); else pools.set(k, [j]); } else if (j.kind !== "mark" && j.kind !== "refresh" && j.kind !== "ask") loads.push([[j]]);
     const full: Job[][] = [], some: Job[][] = []; for (const [k, l] of pools) { const n = Number(k.at(-1)), most = [UNDER_MOST, 3, 1][n], all = mix(l); for (let i = 0; i < all.length; i += most) { const g = all.slice(i, i + most); if (n) loads.push([g]); else (g.length === most ? full : some).push(g); } } for (const g of full) loads.push([g]); pack(some.sort((a, b) => b.length - a.length), 3);
-    const worth = (l: Load) => l.flat().reduce((n, j) => n + Number(j.worth) * (j.kind === "ask" ? 2 : 1), 1), chosen = loads.map((l) => ({ l, n: Math.log(Math.max(1e-12, dice())) / worth(l) })).sort((a, b) => b.n - a.n).slice(0, places).map((x) => x.l);
+    const worth = (l: Load) => l.flat().reduce((n, j) => n + Number(j.worth) * (j.kind === "ask" ? 2 : 1), 1), chosen = loads.map((l) => ({ l, n: Math.log(Math.max(1e-12, dice())) / worth(l) })).sort((a, b) => b.n - a.n).slice(0, places).map((x) => x.l); this.short = loads.length > places;
     // the heaviest at once, the others one by one, twice as fast as we may ask on average: a node that counts seconds refuses what comes in a heap
     for (const [i, l] of chosen.entries()) void (async () => { if (i) await this.o.nodes.clock.sleep((i * 30_000) / this.o.perMin); await this.fire(i ? this.still(l) : l); })().catch((e) => this.say("fire", `SENDING failed: ${errText(e).slice(0, 200)}`)); return chosen.length;
   }

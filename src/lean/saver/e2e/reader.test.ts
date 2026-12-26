@@ -83,7 +83,7 @@ plain("LIST_LATE a list from 22 slots behind the newest is taken, from 23 the ne
 });
 
 /** one look, with requests that are only written down */
-const looker = (most = 4) => { const sent: string[][] = []; class R extends Reader { override most = most; protected override async read(keys: readonly PublicKey[]): Promise<never> { sent.push(keys.map((k) => k.toBase58())); throw new Error("fetch failed"); } } const r = new R({ nodes: new Nodes([{} as Connection], new Time()), pins, log: () => undefined }), z = r as any;
+const looker = (most = 4) => { const sent: string[][] = []; class R extends Reader { protected override get most(): number { return most; } protected override async read(keys: readonly PublicKey[]): Promise<never> { sent.push(keys.map((k) => k.toBase58())); throw new Error("fetch failed"); } } const r = new R({ nodes: new Nodes([{} as Connection], new Time()), pins, log: () => undefined }), z = r as any;
   /** a market with `n` seats; the one read longest ago is the last that was added */ const market = (n: number, state = 1) => { const m = key(), k = m.toBase58(); r.places.set(k, { market: m, relay: key(), authority: key(), cfg: key(), pda: key(), source: null, lp: null }); const l = Array.from({ length: n }, (_, i) => seat(k, {}, 10_000 - i)); for (const x of l) r.rows.set(x.p.key, x); return { k, l, state }; };
   const look = async (near: (x: any) => number) => { sent.length = 0; await z.look(near); const all = new Set(sent.flat()); return { all, read: (l: { p: { key: string } }[]) => l.filter((x) => all.has(x.p.key)).length, owners: (l: { p: { owner: PublicKey } }[]) => l.filter((x) => all.has(x.p.owner.toBase58())).length }; }; return { r, z, sent, market, look }; };
 
