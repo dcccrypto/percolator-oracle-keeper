@@ -57,7 +57,7 @@ test("B_PACE while a mark is on its way the rounds stay fast, also when no price
   const s = await stage([1_000n]), { w, k } = s, rounds = async () => { const n = k.stats.rounds; await w.run(k, 60_000); return k.stats.rounds - n; }, calm = await rounds(); Object.defineProperty(k.winners, "busy", { get: () => true, set: () => {} }); const busy = await rounds(); assert.ok(busy >= 2 * calm, `${calm} rounds a minute, ${busy} while busy`);
 });
 
-test("B_MANY one pool with 100 winners: all are closed", T, async (c) => { const s = await stage(Array(100).fill(45n)); s.to(s.f, 500n); const slots = await s.until(s.all); c.diagnostic(`${slots} slots`); assert.ok(slots <= 75, `${slots}`); });
+test("B_MANY one pool with 100 winners: all are closed", T, async (c) => { const s = await stage(Array(100).fill(45n)); s.to(s.f, 500n); const slots = await s.until(s.all); c.diagnostic(`${slots} slots`); assert.ok(slots <= 60, `${slots}`); });
 
 test("B_MANYBAD 100 larger winners whom the program refuses to mark, whatever the reason: the others are closed all the same", T, async (c) => {
   const s = await stage([...Array(100).fill(44n), ...Array(6).fill(30n)]), { w, all } = s, bad = new Set(all.slice(0, 100).map((x) => x.seat.toBase58())); let no = 0;
@@ -91,9 +91,10 @@ test("B_CALM the pool is well again in five moments, each time when we ask, and 
   s.to(s.f, 500n); await s.until(s.all); c.diagnostic(`${w.slot - at} slots after the last refusal`); assert.equal(no, 5); assert.ok(w.slot - at <= MOST, `${w.slot - at}`);
 });
 
-test("B_DEAD a pool is over its line and the pushers of its token stop for good: no marks that nobody can fill, and the normal pace", T, async (c) => {
-  let on = true; const s = await stage(Array(40).fill(112n), { post: () => on, perMin: 60 }), { w, k, all } = s; s.to(s.f, 500n); await w.run(k, 1_500_000, () => all.some((x) => marked(w, x))); on = s.f.live = false; await w.run(k, 40_000); assert.equal(k.winners.busy, false, "100 slots without a price: the marks still stand, but nothing can fill them"); await w.run(k, 80_000); const a = count(w, 21), n = w.calls.length; await w.run(k, 600_000);
-  c.diagnostic(`${count(w, 21) - a} marked, ${w.calls.length - n} requests in 10 minutes`); assert.equal(count(w, 21) - a, 0); assert.ok(w.calls.length - n <= 300); assert.equal(k.winners.busy, false);
+test("B_DEAD a pool is over its line and the pushers of its token stop for good: nobody new is marked, those who are stay marked until a price comes, and the pace is the normal one", T, async (c) => {
+  let on = true; const s = await stage(Array(40).fill(112n), { post: () => on, perMin: 60 }), { w, k, all } = s; s.to(s.f, 500n); await w.run(k, 1_500_000, () => all.some((x) => marked(w, x))); on = s.f.live = false; const who = all.filter((x) => marked(w, x)).length; await w.run(k, 64_000); /* (160 slots: until 150 the next mark of a renewed close may still be due) */ assert.equal(k.winners.busy, false, "no price for 160 slots: nothing can fill the marks"); await w.run(k, 56_000); const a = count(w, 21), n = w.calls.length; await w.run(k, 600_000);
+  c.diagnostic(`${count(w, 21) - a} marked, ${w.calls.length - n} requests in 10 minutes`); /* (a close that ends lets whoever holds the price choose when the pushers agree next: G_AGAIN_*. So it goes on, for the largest first, for a quarter of the requests at most, and only while half of the budget is left) */ assert.ok(who > 0); assert.ok(count(w, 21) - a <= 160 * 8, `${count(w, 21) - a} marks of ${who}`); assert.ok(w.calls.length - n <= 520, `${w.calls.length - n}`); assert.equal(k.winners.busy, false);
+  /* and none of it when something else needs the budget */ const its = k as any, go = (room: boolean) => k.winners.plan(its.pooled(w.slot), k.markets, k.book.rows, (x) => k.seats.get(x), w.slot, 6, room).length; await w.run(k, 60_000, () => go(true) > 0); assert.equal(go(false), 0);
 });
 
 test("B_ENDED a market ends while 20 seats of it are marked: the keeper goes back to its normal pace, and the market is resolved", T, async (c) => {
