@@ -13,13 +13,14 @@ import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { isOpen, keyOf, mkt, type Mkt, type Pfl } from "../rewrite/core.js";
 import { check, shortOf } from "../rewrite/plan.js";
 import { STATUS, liquidatePortfolio, math, marketsOf, refreshPortfolio, sideOfMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
-import { crank, holdSlots } from "../rewrite/vendor/companions/feedrelay.js";
+import { crank } from "../rewrite/vendor/companions/feedrelay.js";
 import { PUSH_LIFE, closeLineBps, closeTwo, closeUnder, closeWinner, lossBook, markWaits, settleClose, sideOver, type Pool as PoolKeys } from "../rewrite/vendor/companions/orders.js";
 import { isUserMarket } from "../rewrite/vendor/companions/risk.js";
 
 const P = 1_000_000n, most0 = (x: bigint): bigint => (x > 0n ? x : 0n), abs = (x: bigint): bigint => (x < 0n ? -x : x);
 /** a mark further than this from its feed is moved, bps */ export const GAP_BPS = 10n;
 /** a mark so far away is worth all that stands on its market when places are drawn, a nearer one that part of it */ const FAR_BPS = 4_000n;
+/** a price that rests is renewed after this part of its life: when nobody has a price any more, the rest of it goes by before anybody can end the market */ export const RENEW = 8n;
 /** funding is settled at least this often while both sides hold something, slots */ export const FUND_SLOTS = 150n;
 /** what is due for so many slots is tried the other way too */ export const LATE = 20;
 /** seats in one op 22 */ export const UNDER_MOST = 7;
@@ -61,9 +62,9 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
   const total = m.oiLong > m.oiShort ? m.oiLong : m.oiShort, age = slot - m.lastOracleSlot;
   const b = lp && m.status === STATUS.ACTIVE && m.markPrice > 0n ? book(x, slot) : null, wealth = b ? b.equity + b.owed : 0n, more = b ? sideOver(x.cfg, b) : 0n, two = more * m.markPrice * 10_000n > wealth * P * CRUMB_BPS ? more : 0n;
   if (m.status === STATUS.ACTIVE && feed) {
-    const gap = m.markPrice === 0n ? 10_000n : (abs(feed.target - m.markPrice) * 10_000n) / m.markPrice, hold = holdSlots(m.maxStaleness), most = (m.maxStaleness * 3n) / 4n;
+    const gap = m.markPrice === 0n ? 10_000n : (abs(feed.target - m.markPrice) * 10_000n) / m.markPrice;
     /** the pool is at its stop, and the mark waits for it: asking for more changes nothing */ const wait = b && gap >= GAP_BPS && markWaits(x.cfg, b) === (feed.target > m.markPrice ? "up" : "down");
-    const far = gap >= GAP_BPS && !feed.still; if (wait) { /* its winners go first */ } else if (far || age >= (hold < most ? hold : most) || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, !far || gap > FAR_BPS ? total : (total * gap) / FAR_BPS, () => [crank(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator, ...(lp ? { pool: { cfg: keys.cfg, lpPortfolio: keyOf(lp.key) } } : {}) })]);
+    const far = gap >= GAP_BPS && !feed.still; if (wait) { /* its winners go first */ } else if (far || age * RENEW >= m.maxStaleness || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, !far || gap > FAR_BPS ? total : (total * gap) / FAR_BPS, () => [crank(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator, ...(lp ? { pool: { cfg: keys.cfg, lpPortfolio: keyOf(lp.key) } } : {}) })]);
   }
   const refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: [market] }), all = lp ? [...seats, { p: lp, state: 0, since: 0n }] : seats, seatOf = (s: Seat) => ({ seat: s.p.owner, portfolio: keyOf(s.p.key) }), account = { relayCfg: x.relay, source: x.source };
   const priced = !!feed && m.status === STATUS.ACTIVE && (!isUserMarket(m) || feed.age <= PUSH_LIFE), held = lp ? sizeOf(lp, m) : 0n, one = new Map([[m.key, m]]);

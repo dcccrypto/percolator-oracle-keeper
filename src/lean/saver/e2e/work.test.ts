@@ -5,7 +5,6 @@ import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-tok
 import { missingPush } from "../../rewrite/e2e/pushworld.js";
 import { U, core, mkt, test } from "../../rewrite/e2e/world.js";
 import { K_SCALE, POS_SCALE } from "../../rewrite/vendor/core2/index.js";
-import { holdSlots } from "../../rewrite/vendor/companions/feedrelay.js";
 import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda } from "../../rewrite/vendor/companions/launcher.js";
 import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose, sideOver } from "../../rewrite/vendor/companions/orders.js";
 import { Helper } from "../helper.js";
@@ -35,8 +34,7 @@ const idOf = (b: Set, n: string) => Object.entries(b.who).find(([, y]) => y === 
 test("WORK_MARK when a mark is moved", T, async () => {
   const b = await base(), { x, at, kinds } = b, mark = x.m.markPrice, to = (target: bigint) => ({ ...x, feed: { ...x.feed!, target } }), age = (y: Pool, n: bigint) => kinds({ ...y, m: { ...y.m, lastOracleSlot: at - n } });
   assert.deepEqual(kinds(x), []); assert.deepEqual(kinds(to(mark + mark / 1_000n + 1n)), ["mark it"]); assert.deepEqual(kinds(to(mark - mark / 1_000n - 1n)), ["mark it"]); assert.deepEqual(kinds(to(mark + mark / 1_000n - 2n)), []); assert.deepEqual(kinds(to(mark - mark / 1_000n + 2n)), []);
-  const { maxStaleness } = x.m, hold = holdSlots(maxStaleness), most = (maxStaleness * 3n) / 4n, line = hold < most ? hold : most; assert.deepEqual(age(x, line - 1n), []); assert.deepEqual(age(x, line), ["mark it"]);
-  const short = M(x, { maxStaleness: 20n }), h2 = holdSlots(20n), l2 = h2 < 15n ? h2 : 15n; assert.deepEqual(age(short, l2 - 1n), []); assert.deepEqual(age(short, l2), ["mark it"]);
+  for (const [life, line] of [[4_500n, 563n], [600n, 75n], [20n, 3n]]) { const y = M(x, { maxStaleness: life }); assert.deepEqual(age(y, line - 1n), []); assert.deepEqual(age(y, line), ["mark it"], "an eighth of its life"); }
   const pays = M(x, { fundingCfg: 1n }); assert.deepEqual(age(pays, FUND_SLOTS - 1n), []); assert.deepEqual(age(pays, FUND_SLOTS), ["mark it"]); assert.deepEqual(age(x, FUND_SLOTS), []); assert.deepEqual(age(M(pays, { oiLong: 0n }), FUND_SLOTS), []); assert.deepEqual(age(M(pays, { oiShort: 0n }), FUND_SLOTS), []);
   const far = to(mark * 2n); assert.deepEqual(kinds({ ...far, feed: null }), []); assert.deepEqual(kinds(M(far, { status: core.STATUS.WINDDOWN })), []);
   assert.deepEqual(kinds(M(x, { markPrice: 0n })), ["mark it"], "a market without a price gets one");
@@ -176,7 +174,7 @@ const helper = (b: Set, y: Pool, o: { at?: bigint; marks?: Record<string, [numbe
 test("HELPER_MARK an empty market: its first price, steps of a quarter percent, and never too old", T, async () => {
   const b = await base(0.05), none = M({ ...b.x, seats: [], lp: null }, { oiLong: 0n, oiShort: 0n }), mark = b.x.m.markPrice, to = (t: bigint) => ({ ...none, feed: { ...b.x.feed!, target: t } }), age = (y: Pool, n: bigint) => helper(b, M(y, { lastOracleSlot: b.at - n })); assert.deepEqual(helper(b, none), []);
   const q = (mark * 25n) / 10_000n; for (const d of [q + 1n, -q - 1n]) assert.deepEqual(helper(b, to(mark + d)), ["mark it"]); for (const d of [q - 2n, 2n - q]) assert.deepEqual(helper(b, to(mark + d)), []); assert.deepEqual(helper(b, M(none, { markPrice: 0n })), ["mark it"]);
-  for (const life of [b.x.m.maxStaleness, 20n]) { const h = holdSlots(life), m = (life * 3n) / 4n, line = h < m ? h : m, y = M(none, { maxStaleness: life }); assert.deepEqual(age(y, line - 1n), []); assert.deepEqual(age(y, line), ["mark it"]); }
+  for (const [life, line] of [[4_500n, 563n], [600n, 75n], [20n, 3n]]) { const y = M(none, { maxStaleness: life }); assert.deepEqual(age(y, line - 1n), []); assert.deepEqual(age(y, line), ["mark it"]); }
   assert.deepEqual(helper(b, { ...to(mark * 2n), feed: null }), []); assert.deepEqual(helper(b, M(to(mark * 2n), { status: core.STATUS.WINDDOWN })), []); assert.deepEqual(helper(b, M(to(mark * 2n), { oiLong: 1n })), [], "with positions the saver does it"); assert.deepEqual(helper(b, M(to(mark * 2n), { oiShort: 1n })), []);
 });
 test("HELPER_WISH a close that an owner asked for: when a price is young enough for it, holds his worst price, and before it ends", T, async () => {
