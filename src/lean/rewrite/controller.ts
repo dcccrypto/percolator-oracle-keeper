@@ -52,6 +52,9 @@ export class Controllers {
     this.stats.controllers = [...this.rcs.values()].filter((x) => x.lp).length;
   }
 
+  /** the pool of a market: its controller's config and the portfolio that this names */
+  pool(key: string): { cfg: PublicKey; lp: PublicKey } | null { const x = this.rcs.get(key); return x?.lp ? { cfg: x.cfg, lp: x.lp } : null; }
+
   scanDue(): boolean { const t = this.o.now(); return this.stats.controllers > 0 && (t - this.scanMs >= SYNC_MS || (this.soonMs !== null && t >= this.soonMs && t - this.scanMs >= SOON_GAP_MS)); }
   scanStart(): void { this.scanMs = this.o.now(); this.soonMs = null; }
   /** a position was cleared, taken over or closed: records may say too much now. Looked at once the new portfolios are known, at most once a minute */
