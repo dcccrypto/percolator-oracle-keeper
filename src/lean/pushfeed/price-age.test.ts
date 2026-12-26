@@ -84,6 +84,10 @@ test("the pools' node hangs, or the chain stands still: the same state again and
 const P = { unitExp: -6, maxSpreadBps: 200, minSources: 2, sources: [] } as unknown as Policy, NOW = T0;
 const ob = (kind: string, price: number | undefined, age = 1): Obs => ({ kind, id: `${kind}${age}`, maxAgeSec: 15, ...(price === undefined ? { err: "gone" } : { price, time: NOW - age }) });
 const val = (obs: Obs[], stored = NOW - 3) => computeValue(P, obs, NOW, { confCapBps: 50n, maxAgeSecs: 30n, storedPubTime: BigInt(stored) });
+test("Jupiter's index stands still and says so of the chain: a node that then hangs too is still seen", async () => {
+  const r = await run("USDC", quiet({ hung: 0, trade: { usd: 1, at: 0 } }), 160, (t, w) => { if (t === 60) w.halt = 60; }); assert.ok(r.at(59).now.ok);
+  for (let s = 80; s <= 160; s++) assert.equal(r.at(s).now.ok, false, `second ${s}`);
+});
 test("the good node of the pools goes silent and one that is 40 s behind stands in: its state is not a price of now, however long it goes on; one that is 2 s behind is as good as ever", async () => {
   const r = await run("USDC", quiet(), 300, (t, w) => { if (t === 60) w.late = 100; }); assert.ok(r.at(59).now.ok);
   for (let s = 80; s <= 300; s++) assert.equal(r.at(s).now.ok, false, `second ${s}`);

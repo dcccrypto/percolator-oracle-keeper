@@ -161,3 +161,9 @@ test("a token about to be launched: its Jupiter price rides along in a call that
   now.ms += 3_000; const one = await b.fetch([pol("N", [next])]); assert.equal(one.obs.get("N")![0]!.price, 3); assert.equal(urls.length, 1);
   now.ms += 3_000; limited = true; const two = await b.fetch([pol("N", [next])]); assert.equal(urls.length, 2); assert.equal(two.obs.get("N")![0]!.price, 3); assert.equal(two.obs.get("N")![0]!.time, T / 1000, "with its own time");
 });
+test("cache: what Jupiter tells besides the price reaches the other pushers, also where the chain was; a file of the version before has none of it and is read as before; nonsense is a miss", () => {
+  const dir = tmp(), a = new SourceCache(dir), b = new SourceCache(dir), q = { price: 1, time: T / 1000, block: 90, madeSec: T / 1000 - 4, sol: 150, solThen: 149, tip: 100 };
+  a.store("jupiter-v3:m1", q, T); assert.deepEqual(b.lookup("jupiter-v3:m1", 4_000, T + 1), q);
+  const raw = (quote: object) => { fs.writeFileSync(a.fileOf("jupiter-v3:m2"), JSON.stringify({ v: 1, id: "jupiter-v3:m2", quote, quoteAtMs: T })); return b.lookup("jupiter-v3:m2", 4_000, T + 1); };
+  assert.deepEqual(raw({ price: 1, time: 5 }), { price: 1, time: 5 }); assert.equal(raw({ price: 1, time: 5, tip: "x" }), null);
+});

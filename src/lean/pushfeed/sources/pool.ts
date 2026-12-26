@@ -178,7 +178,6 @@ export class PoolReader {
     if (slot === undefined) return now;
     const h = this.heard?.runs ? this.heard : null, most = h ? h.slot + (now - h.tMs) / LEAST_SLOT_MS + AHEAD_SLOTS : Infinity; // no chain is further than this
     if (this.top && this.top.slot > most) this.top = null;
-    if (slot > most) return now;
     if (!this.top || slot > this.top.slot) this.top = { slot, tMs: now };
     const own = this.top.tMs - (this.top.slot - slot) * SLOT_MS;
     return h && h.slot - slot > TOLD_SLACK_SLOTS ? Math.min(own, h.tMs - (h.slot - slot) * SLOT_MS) : own;
