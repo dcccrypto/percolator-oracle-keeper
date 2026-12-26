@@ -24,7 +24,7 @@ const AGAIN_MS = 1_500, /** and this long after a refusal: a crowded gateway ref
  *  After CALM_MS without a refusal there is no limit but the budget */
 const FROM_MS = 20_000, CROWD = 3, CUT_MS = 2_000, GROW = 1.01, CALM_MS = 60_000, LEAST = 0.5, /** most requests planned for one round then */ ROUND_MOST = 20;
 /** no answer is this many slots before all others, and no cluster makes slots faster than this */
-const AHEAD = 40, /** a good node is not further ahead than this of one that lags (its own health check fails long before) */ NEAR = 300, FAST_MS = 100, PATIENCE = 8, PATIENCE_MOST = 40;
+const AHEAD = 40, /** a good node is not further ahead than this of one that lags (its own health check fails long before) */ NEAR = 300, FAST_MS = 100, VOTES = 60, VOTES_MS = 12_000, PATIENCE = 8, PATIENCE_MOST = 40;
 const crowded = (why: string) => /\b429\b|too many requests|rate limit/i.test(why);
 /** a blockhash is replaced after HASH_MS; when no new one is to be had it still serves until HASH_OLD_MS (it lives 60 to 90 s) */
 const HASH_MS = 20_000, HASH_OLD_MS = 45_000;
@@ -87,19 +87,29 @@ export class Chain {
   }
   /** `n` requests that were or will be made are for markets of users */
   theirs(n: number): void { this.own.take(-n); }
-  private slotMs = -Infinity; private odd: { slot: number; ms: number; firstMs: number; n: number } | null = null; private low: { n: number; firstMs: number } | null = null; /** how often the newest bank turned out to be one that never was */ resets = 0;
-  /** The bank of an answer. false: it can not be there yet (another cluster behind the same gateway, a broken node). With one such answer every price looked hours old and nothing was sent any more, so it is not used; when three in a row
-   *  over two seconds say so it is believed (our clock stood still). And when all answers of ten seconds are far below the newest one, that one was wrong */
-  see(slot: unknown): boolean {
+  private slotMs = -Infinity; private odd: { slot: number; ms: number; firstMs: number; n: number } | null = null; /** what the last answers said about the newest slot since it was last set by one far from it: 1 far ahead, 0 about there, -1 far behind. As many as came in 12 s, and at least the last 60 of a minute and a half */ private votes: { ms: number; v: 1 | 0 | -1 }[] = [];
+  private vote(v: 1 | 0 | -1): void { const t = this.o.now(), l = this.votes; l.push({ ms: t, v }); while (l[0].ms < t - VOTES_MS && (l.length > VOTES || l[0].ms < t - 90_000)) l.shift(); }
+  private share(v: 1 | 0 | -1): number { return this.votes.filter((x) => x.v === v).length / Math.max(1, this.votes.length); } /** how often the newest bank turned out to be one that never was */ resets = 0;
+  /** The bank of an answer. false: it can not be there yet (another cluster behind the same gateway, a broken node). With one such answer every price looked hours old and nothing was sent any more, so it is not used. It is believed when for two seconds
+   *  nearly half of all answers say so, or all of them do. And when most answers of ten seconds are far below the newest one, that one was wrong: single answers near it do not save it. (One node of five that was 200 slots ahead was believed after three answers, and
+   *  each new one of its own kept it: no price was young enough for any stop) */
+  see(slot: unknown, /** (a message of the websocket: hundreds of them come from one node, so they have no vote) */ told = false): boolean {
     if (typeof slot !== "number" || !Number.isFinite(slot)) return true; const t = this.o.now(), far = (from: number, ms: number) => slot > from + AHEAD + Math.max(0, t - ms) / FAST_MS;
     /* An answer that is believed speaks against those that were ahead of it. (Not when they were not that far: then the lower ones may be wrong. Behind one address a node that lags answered in turn with a good one, and the good one was never believed) */ const calm = () => { const o = this.odd; if (o && (slot >= o.slot - AHEAD || o.slot > this.slot + NEAR || t - o.ms > 10_000)) this.odd = null; };
-    if (slot <= this.slot) { calm(); if (this.slot - slot <= AHEAD) { this.low = null; return true; } const l = (this.low ??= { n: 0, firstMs: t }); if (++l.n >= 5 && t - l.firstMs >= 10_000) { this.slot = slot; this.slotMs = t; this.low = null; this.resets++; for (const l of [this.unsure, this.doubt]) for (const x of l.values()) x.slot = Math.min(x.slot, slot); } return true; }
-    if (this.slot > 0 && far(this.slot, this.slotMs)) { const o = this.odd; if (o && slot >= o.slot - AHEAD && !far(o.slot, o.ms)) { o.n++; o.slot = Math.max(o.slot, slot); o.ms = t; } else this.odd = { slot, ms: t, firstMs: t, n: 1 }; if (this.odd!.n < 3 || t - this.odd!.firstMs < 2_000) return false; }
-    this.low = null; this.slot = slot; this.slotMs = t; calm(); return true;
+    if (slot <= this.slot) {
+      calm(); if (this.slot - slot <= AHEAD) { if (!told) this.vote(0); return true; } if (told) return true; this.vote(-1); const low = this.votes.filter((x) => x.v < 0);
+      if (low.length >= 5 && t - low[0].ms >= 10_000 && this.share(0) < 0.35) { this.slot = slot; this.slotMs = t; this.votes = []; this.resets++; for (const l of [this.unsure, this.doubt]) for (const x of l.values()) x.slot = Math.min(x.slot, slot); } return true;
+    }
+    if (this.slot > 0 && far(this.slot, this.slotMs)) {
+      if (told) return false;
+      const o = this.odd; if (o && slot >= o.slot - AHEAD && !far(o.slot, o.ms)) { o.n++; o.slot = Math.max(o.slot, slot); o.ms = t; } else this.odd = { slot, ms: t, firstMs: t, n: 1 }; this.vote(1); const { n, firstMs } = this.odd!;
+      if (n < 3 || t - firstMs < 2_000 || (this.share(1) < 0.45 && !(n >= 5 && this.votes.every((x) => x.v > 0 || x.ms < firstMs)))) return false; this.votes = [];
+    } else if (!told) this.vote(0);
+    this.slot = slot; this.slotMs = t; calm(); return true;
   }
 
   /** May an account that the websocket shows for this slot be used? It is told before the bank is confirmed, so it can be further ahead than an answer; then it does not move our clock */
-  told(slot: number): boolean { return (this.slot > 0 && slot > this.slot + AHEAD && slot <= this.slot + NEAR) || this.see(slot); }
+  told(slot: number): boolean { return (this.slot > 0 && slot > this.slot + AHEAD && slot <= this.slot + NEAR) || this.see(slot, true); }
 
   /** at most 100 accounts in one request; one that does not exist is null. Of each only the first `MOST_BYTES`: anybody can name an account of 10 MB in a launch of his own, and the answer would never come */
   async part(keys: readonly PublicKey[]): Promise<{ slot: number; accts: Map<string, Acct | null> }> {
