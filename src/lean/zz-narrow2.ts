@@ -1,6 +1,0 @@
-import { play, show, BEGIN, second } from "./zz-risk-play.ts";
-const R = 20_000_000_000n, base = BEGIN + 40_000, P = R, cost = (Number(P) * (Math.sqrt(1.0001 ** 64) - 1)) / 1e6;
-const run = async (what: string, on: (t: number) => boolean, perSec: number, secs = 200) => { let prev = BEGIN + 15_000; const holes: string[] = []; const h = (a: number, b: number) => { if (b - a > 4000) holes.push(`${((a - BEGIN) / 1000).toFixed(0)}-${((b - BEGIN) / 1000).toFixed(0)}s`); };
-  const x = await play({ secs, markets: 10, perSec, on: 1, open: true, nodes: [{ rtt: 60 }, second], spacing: () => 64, liq: (i, t) => i ? { L: 10n ** 13n, ticks: [] } : { L: R + (on(t) ? P : 0n), ticks: on(t) ? [[0, P], [64, -P]] : [] }, seen: (t, k) => { if (k.m !== "m0" || t < BEGIN + 15_000) return; h(prev, t); prev = t; } }); h(prev, BEGIN + secs * 1000);
-  console.log(what, JSON.stringify({ positionUsd: Math.round(cost), noPriceForM0: holes }), show(x)); };
-for (const r of [0.3, 1, 3]) { await run(`control: no position, ${r} orders a second on m0`, () => false, r); await run(`one position of $64 taken out ONCE at 40 s, ${r} orders a second on m0`, (t) => t < base, r, 420); await run(`in 1.5 s, out 4.5 s, ${r} orders a second on m0`, (t) => t > base && (t - base) % 6000 < 1500, r); }

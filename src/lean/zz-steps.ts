@@ -1,4 +1,0 @@
-import { play, show, second } from "./zz-risk-play.ts";
-// what reading the steps costs: the same load with pools that have no steps (all the author's scenes) and with pools that have
-const N = Number(process.argv[2] ?? 83), secs = Number(process.argv[3] ?? 150); const sets: Record<string, (i: number) => number> = { "no steps (as the author's rows)": () => 0, "all spacing 64": () => 64, "all spacing 8": () => 8, "a third 0, a third 64, a sixth 8, a sixth 1": (i) => [0, 64, 0, 64, 8, 1][i % 6]!, "all spacing 1": () => 1 };
-for (const [w, spacing] of Object.entries(sets)) for (const perSec of [0, 4]) { const x = await play({ secs, markets: N, mixed: true, perSec, open: false, nodes: [{ rtt: 60 }, second], spacing }); console.log(`${N} markets, ${perSec}/s, ${w}:`, show(x), "fails", x.feed.fails, "noPriceYet", N - x.feed.last.size); }
