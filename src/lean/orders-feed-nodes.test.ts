@@ -69,11 +69,14 @@ test("one slot number that can not be, in an answer or on a websocket, far ahead
 });
 test("a first node that answers but stands still, or is far behind: the next one is asked in the same round", async () => {
   for (const ws of [up, down]) { fine(await play({ nodes: [{ mode: (t) => (t > FAULT ? "stands" : "ok"), ws }, second] }), "stands"); fine(await play({ nodes: [{ behind: (t) => (t > FAULT ? 5_000 : 0), ws }, second] }), "5 s behind"); }
+  fine(await play({ nodes: [{ mode: (t) => (t > FAULT ? "stands" : "ok"), ws: down }, { ...second, ws: () => false }] }), "stands, and nobody tells of a newer slot");
+  const x = await play({ nodes: [{ behind: () => 4_000 }, { ...second, behind: () => 4_000 }] }); assert.equal(x.old, 0); assert.ok(x.gap < 8_000, `both 4 s behind: an order waits, the price that is shown goes on ${show(x)}`);
 });
 test("no order gets a price from before it came, whichever node is away", async () => {
   for (const mode of ["refuses", "hangs"] as const) for (const seed of [1, 2]) {
     fine(await play({ seed, nodes: [{ mode: (t) => (t > FAULT ? mode : "ok"), ws: down }, second] }), `the first one ${mode}`); fine(await play({ seed, nodes: [{}, { ...second, mode: (t) => (t > FAULT ? mode : "ok"), ws: down }] }), `the second one ${mode}`);
     fine(await play({ seed, nodes: [{ mode: (t) => (t > FAULT ? mode : "ok"), ws: down }, { ...second, ws: () => false }] }), `the first one ${mode}, and the second one has no websocket`);
+    const x = await play({ seed, nodes: [{ mode: () => mode, ws: () => false }, { ...second, ready: 200, rtt: 200, ws: () => false }] }); assert.equal(x.old, 0, `the first one was never there, and what is told of the second one is only its answers ${show(x)}`); assert.ok(x.none <= x.orders * 0.2, show(x));
   }
   for (const seed of [1, 2]) { const x = await play({ seed, nodes: [{ mode: (t) => (t > FAULT ? "hangs" : "ok"), ws: down }, { ...second, ready: 200, rtt: 200, late: 150 }], snipe: 40, secs: 80 }); assert.equal(x.old, 0, `right after a slot began ${show(x)}`); assert.ok(x.none <= x.orders * 0.05, show(x)); }
 });
@@ -81,12 +84,12 @@ test("the first node is silent for a while and is 2 s behind after that, the sec
   for (const seed of [1, 2, 3, 4]) { const gone = (t: number) => t < BEGIN + 25_000, x = await play({ seed, nodes: [{ mode: (t) => (t > FAULT && t < FAULT + 2_000 ? "hangs" : "ok"), behind: (t) => (t > FAULT ? 2_000 : 0), ws: down }, { ...second, mode: (t) => (gone(t) ? "ok" : "refuses"), ws: gone }] }); assert.equal(x.old, 0, show(x)); }
 });
 test("the chain stands still: both nodes do, neither is left alone for it, and prices go on 5 s after it runs", async () => {
-  for (const halt of [1_200, 3_000, 8_000]) { const x = await play({ halt, nodes: [{}, second] }); assert.equal(x.old, 0, show(x)); assert.ok(x.gap <= halt + 7_000 && x.lateNone <= (halt > 5_000 ? 12 : 1), `${halt}: ${show(x)}`); }
+  for (const ws of [up, () => false]) for (const halt of [1_200, 3_000, 8_000]) { const x = await play({ halt, nodes: [{}, { ...second, ws }] }); assert.equal(x.old, 0, show(x)); assert.ok(x.gap <= halt + 7_000 && x.lateNone <= (halt > 5_000 ? 12 : 1), `${halt}: ${show(x)}`); }
 });
 test("orders for a few markets never leave the others without a price: the servers refuse orders after 12 s", async () => {
   for (const [markets, on, perSec] of [[83, 1, 5], [83, 4, 5], [83, 10, 5], [83, 40, 60], [240, 10, 5]] as const) { const x = await play({ nodes: [{}, second], mixed: true, markets, on, perSec, secs: 70 }); assert.equal(x.old, 0); assert.ok(x.gap < 12_000 && x.none <= x.orders * 0.05, `${on} of ${markets}: ${show(x)}`); }
   // one node alone, more markets than fit in ten calls: a market whose price is about to be too old goes first, and of those with orders the one that was read longest ago
-  for (const [markets, on, perSec, none] of [[300, 40, 60, 0.03], [83, 83, 150, 0.03], [300, 300, 150, 0.7]] as const) { const x = await play({ nodes: [{}], rate: 3, mixed: true, markets, on, perSec, secs: 50 }); assert.equal(x.old, 0); assert.ok(x.gap < 12_000 && x.none <= x.orders * none, `${on} of ${markets}, ${perSec} a second: ${show(x)}`); }
+  for (const [markets, on, perSec, none] of [[300, 40, 60, 0.03], [83, 83, 150, 0.03], [300, 300, 20, 0.01], [300, 300, 150, 0.7]] as const) { const x = await play({ nodes: [{}], rate: 3, mixed: true, markets, on, perSec, secs: 50 }); assert.equal(x.old, 0); assert.ok(x.gap < 12_000 && x.none <= x.orders * none, `${on} of ${markets}, ${perSec} a second: ${show(x)}`); }
 });
 test("300 markets that are all open have their prices, the last ones in the list too", async () => { for (const markets of [160, 300]) { const x = await play({ nodes: [{}, second], markets, open: true, perSec: 0, secs: 60 }); assert.ok(x.gap < 12_000, `${markets}: ${show(x)}`); } });
 test("never more than 40 calls to one node in 10 s, from the start on, however many orders come and whichever node answers", async () => {
@@ -95,4 +98,8 @@ test("never more than 40 calls to one node in 10 s, from the start on, however m
 test("a list without the markets, or a short one, does not forget the least depth of the day", async () => {
   const { feed, markets } = await play({ nodes: [{}], markets: 3, perSec: 0, secs: 30 }), was = feed.depths; assert.equal(Object.keys(JSON.parse(was)).length, 3); feed.set([]); feed.set(markets.slice(1)); feed.set(markets); assert.equal(feed.depths, was);
   T += 26 * 3_600_000; feed.set([]); assert.equal(feed.depths, "{}", "but only for a day");
+});
+test("the slots are heard from the websocket of every node", () => {
+  const told: ((u: { slot: number; type: string; timestamp?: number }) => void)[] = [], changed: ((u: { slot: number }) => void)[] = [], node = (i: number): Dex => ({ onSlotUpdate: (f) => { told[i] = f; }, onSlotChange: (f) => { changed[i] = f; }, getMultipleAccountsInfoAndContext: async () => { throw new Error("no"); } });
+  let t = 1_000_000; const { slots } = listen([node(0), node(1)], { now: () => t, log: () => {}, rate: 3, burst: 8 }); told[1]!({ slot: 500, type: "firstShredReceived" }); assert.equal(slots.newest, 500); assert.ok(slots.start(500, t)! <= t); t += 216; changed[1]!({ slot: 501 }); assert.equal(slots.newest, 501); t += 216; told[0]!({ slot: 502, type: "createdBank" }); told[0]!({ slot: 503, type: "optimisticConfirmation" }); assert.equal(slots.newest, 502);
 });

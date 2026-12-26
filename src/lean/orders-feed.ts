@@ -71,7 +71,11 @@ export function priceOf(m: FeedMarket, r: Pick<PoolReader, "spot" | "quoteReserv
 export const STALL_MS = 1_000;
 /** for so long after that the slots have to run at their usual pace: a node that was hung catches up, and its first news is as late, but the chain is far ahead of it */
 export const STEADY_MS = 3_000;
-const lengthOf = (h: { s: number; t: number }[], else_: number): number => { const n = h.length; if (n < 20) return else_; const mid = (x: number[]) => x.sort((p, q) => p - q)[x.length >> 1]!, k = n >> 1, d: number[] = []; for (let i = 0; i + k < n; i++) d.push((h[i + k]!.t - h[i]!.t) / (h[i + k]!.s - h[i]!.s)); return Math.min(800, Math.max(150, mid(d))); };
+/** a slot is 0.85 to 1.15 times as long as the others around it, over a minute as much as 1.04 times: news that seems late by that much, so long after a hole, is not */
+const DRIFT = 0.04;
+/** so many slots say how long one is */
+const KNOWN = 20;
+const lengthOf = (h: { s: number; t: number }[], else_: number): number => { const n = h.length; if (n < KNOWN) return else_; const mid = (x: number[]) => x.sort((p, q) => p - q)[x.length >> 1]!, k = n >> 1, d: number[] = []; for (let i = 0; i + k < n; i++) d.push((h[i + k]!.t - h[i]!.t) / (h[i + k]!.s - h[i]!.s)); return Math.min(800, Math.max(150, mid(d))); };
 /** Which slot runs, from every slot number that we heard and when. News is late by a varying time and never early, so slot X began no later than any of it
  *  says: the earliest of (heard s at t) -> t + (X - s) * the length of a slot. What is left is the delay of the fastest news: hence EARLY_MS.
  *  After a halt of the chain this would say hours too early for 30 slots, and no order had a price: what was heard before it is forgotten, once the slots have run on for STEADY_MS. */
@@ -80,9 +84,9 @@ const FASTEST_MS = 180, AHEAD_SLOTS = 4;
 /** a node of which no news came for this long is gone (QUIET_MS: its news of the slots before is not relied on, four slots may be over sooner than usual); one whose news is this much later than usual, against the others, is as good as gone */
 const GONE_MS = 1_000, QUIET_MS = 500, SLIPS_MS = 100, /** seconds */ COMPARED = 10;
 /** with several nodes, one alone can not say that the chain stood still: it may be the node that fell behind. For so long its slots count as that much older, or until another node says the same */
-export const ALONE_MS = 600_000;
+export const ALONE_MS = 600_000; /** (three words of it) */ const OTHERS = 3;
 /** how late the news of a node may be that was never heard together with another one. Measured for an hour on 26 Dec 2026: the slots of a free node were at most 277 ms behind those of the paid one, slots that are told by answers up to 1,141 ms */
-export const UNKNOWN_MS = 400, UNKNOWN_ANSWER_MS = 1_200;
+export const UNKNOWN_MS = 400, UNKNOWN_ANSWER_MS = 1_200, /** the earliest of FEW answers in a row was 308 ms late at most, on the worst of three nodes: twice that */ UNKNOWN_ANSWERS_MS = 600; const FEW = 5;
 /** what is known of one source of slot numbers: `who` is "<node> ws" or "<node> http" */
 interface Source { h: { s: number; t: number }[]; /** by minutes: how much later than the first of all sources it was, at most and mostly */ late: { m: number; most: number; all: number[] }[] }
 const answers = (who: string) => who.endsWith(" http");
@@ -90,7 +94,7 @@ const answers = (who: string) => who.endsWith(" http");
 export const dated = (at: number | undefined, now: number): number => (at !== undefined && at <= now && now - at <= 2_000 ? at : now);
 const median = (x: number[]) => [...x].sort((p, q) => p - q)[x.length >> 1]!;
 export class Slots {
-  private h: { s: number; t: number }[] = []; newest = 0; /** the length of a slot before the last halt */ private was = 400;
+  private h: { s: number; t: number }[] = []; newest = 0; /** the length of a slot before the last halt; until it is known that of mainnet on 26 Dec 2026: too short makes an order wait a moment longer, too long would give it an old price */ private was = 216;
   private line = new SlotLine(() => FASTEST_MS, AHEAD_SLOTS); private from = new Map<string, Source>(); private lookedAt = 0; /** the source whose news is the first, as a rule: also while it is gone, for the others are not earlier for it */ private first?: string;
   /** `nodes`: how many are listened to. With one there is nothing to compare its news with, and EARLY_MS is all there is */
   constructor(private nodes = 1) {}
@@ -98,7 +102,7 @@ export class Slots {
   hear(s: number, t: number, who = "1 ws"): boolean {
     if (!this.line.hear(s, t)) return false;
     let x = this.from.get(who); if (!x) this.from.set(who, (x = { h: [], late: [] })); const l = x.h[x.h.length - 1]; if (!l || s > l.s) x.h = [...x.h, { s, t }].filter((y) => y.s > s - 30);
-    this.take(s, t); if (this.alone && (t - this.alone.since > ALONE_MS || this.heard(this.alone.since, 5).length >= 2)) this.alone = undefined; if (t - this.lookedAt >= 1_000) { this.lookedAt = t; this.compare(t); } return true;
+    this.take(s, t); if (this.alone && (t - this.alone.since > ALONE_MS || this.heard(this.alone.since, OTHERS).some((w) => w !== this.alone!.who))) this.alone = undefined; if (t - this.lookedAt >= 1_000) { this.lookedAt = t; this.compare(t); } return true;
   }
   /**
    * The first news of a slot is late by less than EARLY_MS; the news of another node, or an answer that shows a slot, is later than that. While the first node is heard that does no harm. When it falls silent its
@@ -113,10 +117,12 @@ export class Slots {
   }
   /** the nodes with at least `n` news since then */
   private heard(since: number, n: number): string[] { return [...new Set([...this.from].filter(([, x]) => x.h.filter((y) => y.t >= since).length >= n).map(([w]) => w.split(" ")[0]!))]; }
-  /** what only one of several nodes says: how much later its slots are since then than by the ones before */ private alone?: { ms: number; since: number };
+  /** what only one of several nodes says: how much later its slots are since then than by the ones before */ private alone?: { ms: number; since: number; who: string };
+  /** the node whose word alone it is that the chain stood still: the others are asked first then */
+  get doubted(): string | undefined { return this.alone?.who; }
   /** compared often enough to say how late it is */
   private known(x: Source): boolean { return x.late.reduce((n, y) => n + y.all.length, 0) >= COMPARED; }
-  private lateBy(w: string, x: Source): number { const most = Math.max(0, ...x.late.map((y) => y.most)) + (x.late.length ? SLIPS_MS : 0); return this.known(x) ? most : Math.max(most, answers(w) ? UNKNOWN_ANSWER_MS : this.nodes < 2 ? 0 : UNKNOWN_MS); }
+  private lateBy(w: string, x: Source): number { const most = Math.max(0, ...x.late.map((y) => y.most)) + (x.late.length ? SLIPS_MS : 0); return this.known(x) ? most : Math.max(most, answers(w) ? (this.nodes > 1 && x.h.filter((y) => y.s > this.newest - 30).length >= FEW ? UNKNOWN_ANSWERS_MS : UNKNOWN_ANSWER_MS) : this.nodes < 2 ? 0 : UNKNOWN_MS); }
   /** when the first node is gone, or slips: no slot began earlier than this, by what is known of the others */
   private without(x: number, now: number): number {
     const d = this.ms, line = (h: Source["h"]) => Math.min(...h.filter((y) => y.s > this.newest - 30).map((y) => y.t + (x - y.s) * d)), f = this.first === undefined ? undefined : this.from.get(this.first), last = f?.h[f.h.length - 1]?.t ?? -Infinity;
@@ -124,7 +130,9 @@ export class Slots {
     // of those that are known the most careful one; else each has the most that any was ever late by, and one is enough
     const sure = rest.filter(([, y]) => this.known(y)), least = (sure.length ? sure : rest).map(([w, y]) => line(y.h) - this.lateBy(w, y)).filter(Number.isFinite); return !least.length ? Infinity : sure.length ? Math.min(...least) : Math.max(...least);
   }
-  private take(s: number, t: number) { this.len = undefined; const x = this.h.find((y) => y.s === s); if (x) x.t = Math.min(x.t, t); else { this.h.push({ s, t }); this.h.sort((p, q) => p.s - q.s); } if (s > this.newest) { this.newest = s; this.h = this.h.filter((y) => y.s >= s - 150); this.halt(); this.len = undefined; } }
+  private take(s: number, t: number) {
+    // a slot that began at t shows that what we heard of the ones before it was late: by more than a second, and it says nothing about when they ran, nor about how long they are (a second node comes back beside one that is behind)
+    const d = this.ms; this.h = this.h.filter((y) => y.s >= s || y.t - (t - (s - y.s) * d) <= STALL_MS); this.len = undefined; const x = this.h.find((y) => y.s === s); if (x) x.t = Math.min(x.t, t); else { this.h.push({ s, t }); this.h.sort((p, q) => p.s - q.s); } if (s > this.newest) { this.newest = s; this.h = this.h.filter((y) => y.s >= s - 150); this.halt(); this.len = undefined; } }
   /** the length of a slot, ms */
   get ms(): number { return this.pace ?? (this.len ??= lengthOf(this.h, this.was)); } private len?: number;
   /** the last news before a hole that is not explained yet: until it is, no slot began later than this says */ private before?: { s: number; t: number }; /** the length of a slot before the last hole in the news: what came late since says nothing about it */ private pace?: number;
@@ -132,15 +140,16 @@ export class Slots {
     const h = this.h, end = h[h.length - 1]!.t; this.before = this.pace = undefined;
     for (let i = h.length - 1; i > 0; i--) {
       const span = end - h[i]!.t; if (h[i]!.t - h[i - 1]!.t <= STALL_MS) continue;
-      const d = lengthOf(h.slice(0, i), this.was); this.pace ??= d; const from = h[i - 1]!, late = (y: { s: number; t: number }) => y.t - from.t - (y.s - from.s) * d, half = h[i]!.t + span / 2, least = (x: { s: number; t: number }[]) => Math.min(...x.map(late));
+      const d = i >= KNOWN ? lengthOf(h.slice(0, i), this.was) : lengthOf(h.slice(i), this.was); /* (too few before the hole: the ones after it say how long a slot is) */ if (i >= KNOWN) this.pace ??= d; const from = h[i - 1]!, late = (y: { s: number; t: number }) => y.t - from.t - (y.s - from.s) * d, half = h[i]!.t + span / 2, least = (x: { s: number; t: number }[]) => Math.min(...x.map(late));
       const a = least(h.slice(i).filter((y) => y.t <= half)), b = least(h.slice(i).filter((y) => y.t > half)); if (Math.min(a, b) <= EARLY_MS) continue;
       if (span >= STEADY_MS && h.length - i >= 4 && b > a - span / 15) {
         const since = h[i]!.t, by = Math.max(a, b), on = [...this.from].filter(([, y]) => y.h.some((z) => z.t >= since)); // (what the source is known to be late by is taken off in `without`)
-        if (this.nodes > 1 && this.heard(since, 1).length < 2 && by > EARLY_MS + Math.min(...on.map(([w, y]) => this.lateBy(w, y)))) this.alone = { ms: (this.alone?.ms ?? 0) + by + UNKNOWN_MS, since: end }; // (and slots are not all of one length: by how much is not known better)
+        if (this.nodes > 1 && this.heard(since, 1).length < 2 && by > EARLY_MS + span * DRIFT + Math.min(...on.map(([w, y]) => this.lateBy(w, y)))) this.alone = { ms: (this.alone?.ms ?? 0) + by + UNKNOWN_MS, since: end, who: this.heard(since, 1)[0]! }; // (and slots are not all of one length: by how much is not known better)
         this.was = d; this.h = h.slice(i); this.pace = undefined; for (const y of this.from.values()) y.h = y.h.filter((z) => z.s >= this.h[0]!.s);
       } else this.before = from;
       return;
     }
+    if (h.length >= KNOWN) this.was = lengthOf(h, this.was);
   }
   /** when slot X began or will begin; undefined = nothing heard lately */
   start(x: number, now: number): number | undefined { const t = this.told(x, now); return t === undefined ? undefined : Math.min(t, this.without(x, now)); }
@@ -162,9 +171,9 @@ export class Nodes<N> {
   get room() { return { have: (t: number) => Math.max(0, ...this.reads.map((r, i) => (this.away[i]! > t && this.away.some((x) => x <= t) ? 0 : r.have(t)))), take: () => {}, refused: () => {} }; }
   /** `slotOf`: the slot of the state in an answer. `more`: without this call the one before it was for nothing */
   async ask<T>(f: (n: N) => Promise<T>, slotOf?: (r: T) => number, more = false): Promise<T> {
-    const t = this.now(), order = this.nodes.map((_, i) => i).sort((a, b) => Number(this.away[a]! > t) - Number(this.away[b]! > t) || a - b); let why: unknown, late: { r: T; slot: number } | undefined; const stood: { i: number; slot: number }[] = [];
+    const t = this.now(), doubted = (i: number) => Number(this.slots?.doubted === `${i + 1}`), order = this.nodes.map((_, i) => i).sort((a, b) => Number(this.away[a]! > t) - Number(this.away[b]! > t) || doubted(a) - doubted(b) || a - b); let why: unknown, late: { r: T; slot: number } | undefined; const stood: { i: number; slot: number }[] = [];
     const leave = (i: number, e: unknown) => { if (!this.away[i]) this.log(`node ${i + 1} of ${this.nodes.length} left alone: ${String((e as Error)?.message ?? e).replace(/https?:\S+/g, "").slice(0, 100)}`); this.away[i] = this.now() + AWAY_MS; };
-    const left = (slot: number) => { for (const x of stood) if (x.slot < slot) leave(x.i, new Error("stands still")); }; // (when the chain stands still, all of them do, and none is worse than the others)
+    const left = (slot: number) => { for (const x of stood) if (x.slot < slot) leave(x.i, new Error("stands still")); }; // (when the chain stands still all of them do, and none is worse than the others)
     for (const i of order) {
       const reads = this.reads[i]; if (reads && reads.have(this.now()) < (more ? 0 : 1)) { why ??= new Error("no call left for now"); continue; } reads?.take();
       let timer: ReturnType<typeof setTimeout> | undefined;

@@ -103,6 +103,23 @@ test("a pool that was not read, or whose SOL was not: no price from the others i
     if (!prices) { r.unread.clear(); s.tick(1_000); await s.f.round(); assert.equal(s.out.length, 2, "and it is read again after a second"); }
   }
 });
+test("no price is from later than now, though the node answers with a slot that by our count still runs", async () => {
+  const r = base(), s = start(r, [market("a")]); s.tick(10_000); s.node.behind = 0; s.tick(60); await s.f.round(); assert.equal(s.out.at(-1)!.at, s.t - EARLY_MS);
+});
+test("a call of a round that already asked once may be made on credit, any other not", async () => {
+  const n = new Nodes([0], () => 1_000, () => {}, 20, { rate: 1e-9, burst: 2 }), ask = (more?: boolean) => n.ask(async () => 1, undefined, more); assert.equal(await ask(), 1); await assert.rejects(ask(), /no call left/); assert.equal(await ask(true), 1); await assert.rejects(ask(true), /no call left/);
+});
+test("markets whose pools never answer take turns, so that one that could be read is", () => {
+  const ms = Array.from({ length: 60 }, (_, i) => market(`m${i}`, -9, [["ps", Keypair.generate().publicKey.toBase58(), "SOL"]])), s = start(base(), ms); s.tick(10_000); ms.forEach((m) => s.f.order(m.id)); s.tick(600); const seen = new Set<string>(); for (let i = 0; i < 60; i++) for (const m of s.f.pick(s.t)) seen.add(m.id); assert.equal(seen.size, 60);
+});
+test("one of two nodes says that the chain stood still: its slots count as older until the other one says so too, or for ten minutes", () => {
+  const say = (x: Slots, who: string, from: number, to: number, late: number) => { for (let s = from; s < to; s++) x.hear(s, 1_000_000 + s * 216 + late, who); }, off = (x: Slots, s: number, late: number) => x.start(s, 1_000_000 + s * 216 + late)! - (1_000_000 + s * 216);
+  const two = () => { const x = new Slots(2); say(x, "1 ws", 0, 100, 30); say(x, "1 ws", 110, 140, 2_030); assert.ok(off(x, 139, 2_030) < 0, `${off(x, 139, 2_030)}`); return x; };
+  const a = two(); for (let s = 140; s < 160; s++) { a.hear(s, 1_000_000 + s * 216 + 60, "2 ws"); } assert.ok(Math.abs(off(a, 159, 60) - 60) < 30, `the second one shows where the chain is: ${off(a, 159, 60)}`);
+  const b = two(); for (let s = 140; s < 160; s++) for (const who of ["1 ws", "2 ws"]) b.hear(s, 1_000_000 + s * 216 + 2_030, who); assert.ok(Math.abs(off(b, 159, 2_030) - 2_030) < 30, `both say it: the chain did stand still ${off(b, 159, 2_030)}`);
+  const c = two(); say(c, "1 ws", 140, 140 + 2_700, 2_030); assert.ok(off(c, 2_839, 2_030) < 0); say(c, "1 ws", 2_840, 2_960, 2_030); assert.ok(off(c, 2_959, 2_030) > 1_500, "the other one does not come back");
+  const one = new Slots(1); say(one, "1 ws", 0, 100, 30); say(one, "1 ws", 110, 140, 2_030); assert.ok(off(one, 139, 2_030) > 1_900, "with one node there is nobody to ask");
+});
 test("a message that a node dated itself counts from then, unless its clock can not be right", () => { assert.equal(dated(9_900, 10_000), 9_900); assert.equal(dated(undefined, 10_000), 10_000); assert.equal(dated(10_001, 10_000), 10_000); assert.equal(dated(7_999, 10_000), 10_000); });
 test("the room follows the least depth of the last day", () => {
   const l = new Lowest(), h = 3_600_000; assert.equal(l.add(50_000, 10 * h), 50_000); assert.equal(l.add(20_000, 11 * h), 20_000); assert.equal(l.add(900_000, 11 * h + 5), 20_000, "money put in for a moment makes no room");
@@ -131,6 +148,9 @@ const stopped = (ms: number, halt: number, secs = 90, late = (i: number) => [180
   }
   return { quiet, ahead, lagS, ms: x.ms };
 };
+test("a hole in the news just after the start says nothing about how long a slot is", () => {
+  const x = new Slots(); x.hear(1_000, 1_000_000); for (let i = 7; i < 60; i++) { x.hear(1_000 + i, 1_000_030 + i * 216); assert.ok(Math.abs(x.ms - 216) < 3, `${i}: ${x.ms}`); assert.ok(x.start(1_000 + i + 3, 1_000_030 + i * 216)! <= 1_000_035 + (i + 3) * 216, `${i}`); }
+});
 test("the chain stands still for seconds or for hours: orders have a price again after 5 s at most, no price says that it is from later than it is, and the length of a slot is right", () => {
   for (const ms of [250, 400, 600]) for (const halt of [6_000, 600_000, 18_000_000]) {
     const r = stopped(ms, halt), what = `${ms} ms, ${halt / 1000} s: ${JSON.stringify(r)}`; assert.ok(r.quiet <= STEADY_MS + 2_000, what); assert.ok(r.ahead <= 0, what); assert.ok(r.lagS <= 100, what); assert.ok(Math.abs(r.ms - ms) < 25, what);
@@ -183,4 +203,17 @@ test("pools: when the first node refuses or says nothing the next one answers in
   t += 10_000; assert.equal(await ask(), 1); assert.deepEqual(asked, [2, 2], "left alone"); t += 25_000; bad = "silent"; assert.equal(await ask(), 1); assert.deepEqual(asked, [3, 3]);
   t += 31_000; bad = ""; assert.equal(await ask(), 0); assert.deepEqual(asked, [4, 3]); assert.ok(!said.join().includes("SECRET")); assert.equal(said.length, 2, said.join());
   const both = new Nodes([0, 1], () => t, () => {}, 20); let n = 0; const all = () => both.ask(async () => { n++; throw new Error("no"); }); await assert.rejects(all()); await assert.rejects(all()); assert.equal(n, 4, "all are away: all are asked all the same");
+});
+test("$20 in one price step of a pool with a full vault is no depth, and as a second listed pool 3 % away it does not take the price from somebody else's market", async () => {
+  const WP = DEXES["orca-whirlpool"].program, A = Keypair.generate().publicKey.toBase58(), B = Keypair.generate().publicKey.toBase58(), at = new Map<string, { data: Buffer; owner: PublicKey }>(), steps = new Map<string, string[]>(), i128 = (d: Buffer, x: bigint, o: number) => { d.writeBigUInt64LE(x & ((1n << 64n) - 1n), o); d.writeBigInt64LE(x >> 64n, o + 8); };
+  /** one position of `usd` over the steps lo to hi, of eight; its two vaults hold `vaultUsd` each */
+  const put = (l: PoolLeg, lo: number, hi: number, usd: number, vaultUsd: number) => {
+    for (const k of steps.get(l.pool) ?? []) at.delete(k); steps.set(l.pool, []); const now = (lo + hi) >> 1, r = (t: number) => 1.0001 ** (t / 2), s = r(now), L = BigInt(Math.floor((usd * 1e6) / ((1 / s - 1 / r(hi)) * s * s + (s - r(lo))))), d = Buffer.alloc(653), key = (k: string, o: number) => new PublicKey(k).toBuffer().copy(d, o), va = Keypair.generate().publicKey, vb = Keypair.generate().publicKey, own = new PublicKey(WP);
+    Buffer.from([63, 149, 209, 12, 225, 128, 99, 9]).copy(d); d.writeUInt16LE(8, 41); i128(d, L, 49); i128(d, BigInt(Math.round(s * 2 ** 52)) << 12n, 65); d.writeInt32LE(now, 81); key(l.baseMint, 101); va.toBuffer().copy(d, 133); key(l.quoteMint, 181); vb.toBuffer().copy(d, 213); at.set(l.pool, { data: d, owner: own });
+    for (const [v, m] of [[va, l.baseMint], [vb, l.quoteMint]] as const) { const x = Buffer.alloc(165); new PublicKey(m).toBuffer().copy(x); x.writeBigUInt64LE(BigInt(vaultUsd * 1e6), 64); at.set(v.toBase58(), { data: x, owner: new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA") }); }
+    for (const [t, net] of [[lo, L], [hi, -L]] as const) { const from = Math.floor(t / 704) * 704, k = PublicKey.findProgramAddressSync([Buffer.from("tick_array"), new PublicKey(l.pool).toBuffer(), Buffer.from(String(from))], own)[0].toBase58(), x = at.get(k)?.data ?? Buffer.alloc(9_988); Buffer.from([69, 97, 189, 190, 110, 7, 66, 187]).copy(x); x.writeInt32LE(from, 8); const o = 12 + 113 * ((t - from) / 8); x[o] = 1; i128(x, net, o + 1); at.set(k, { data: x, owner: own }); steps.get(l.pool)!.push(k); }
+  };
+  const m = market("a", -6, [["wp", A, "USDC"], ["wp", B, "USDC"]]), ls = m.policy.sources.filter((x) => x.kind === "pool") as unknown as PoolLeg[], read = async (which: PoolLeg[]) => { const r = new PoolReader({ getMultipleAccountsInfo: async (k) => k.map((x) => (at.get(x.toBase58()) as never) ?? null) }), res = await r.sample(ls, new Set(ls.map(legKey))); return priceOf(m, r, (l) => which.some((w) => w.pool === l.pool) && res.get(legKey(l)) === null); };
+  put(ls[0]!, -443_632, 443_632, 80_000, 40_000); put(ls[1]!, 296, 304, 20, 20_000); const alone = await read([ls[0]!]); assert.ok(alone && alone.depthUsd > 79_000 && alone.depthUsd < 81_000, `${alone?.depthUsd}`); assert.equal(await read([ls[1]!]), undefined, "$20"); assert.deepEqual(await read(ls), alone);
+  put(ls[1]!, -4_000, 4_600, 20_000, 20_000); assert.equal(await read(ls), undefined, "with real money there: nobody knows which one is right");
 });
