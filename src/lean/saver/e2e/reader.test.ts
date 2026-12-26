@@ -5,7 +5,7 @@ import { PublicKey, type Connection } from "@solana/web3.js";
 import { readMarket } from "../../rewrite/core.js";
 import { PRICE_UPDATE_V2_DISC } from "../../vendor/percolator-cli/lean/pyth.js";
 import { missingPush } from "../../rewrite/e2e/pushworld.js";
-import { test } from "../../rewrite/e2e/world.js";
+import { U, test } from "../../rewrite/e2e/world.js";
 import { Nodes, type Clock } from "../nodes.js";
 import { Reader, type Pins } from "../reader.js";
 import type { Seat } from "../work.js";
@@ -46,7 +46,7 @@ test("READ_ADDS an account that is gone while its market still counts it: the an
   hide = new Set(); assert.ok(s.w.fill(a, false, s.w.P(a).legs[0].rawBasis, true).ok); await during(s, r.see(() => 1)); assert.ok(!r.rows.get(him)?.p.legs.some((l) => l.rawBasis > 0n)); assert.equal(r.hidden(k), false); assert.ok(!lines.some((l) => /undefined|Cannot/.test(l)), lines.join("\n"));
 });
 test("READ_LIST all seats are listed again after 60 slots, and at once when something does not add up", T, async () => {
-  const s = new Sim(1), p = await s.market("T0", 50_000); s.sit(p, 1_000, true, 9_000); const { r } = reader(s), look = () => during(s, r.see(() => 1)); await look(); assert.equal(r.stats.lists, 1); await look(); assert.equal(r.stats.lists, 1); const c = s.sit(p, 1_000, true, 9_000); await look(); assert.equal(r.hidden(p.l.market.toBase58()), true, "somebody whom we do not know"); await look(); await s.run(2); assert.ok(r.rows.has(c.pfl.toBase58())); const n = r.stats.lists; await look(); assert.equal(r.hidden(p.l.market.toBase58()), false); await look(); await s.run(2); const m = r.stats.lists; assert.ok(m - n <= 1);
+  const s = new Sim(1), p = await s.market("T0", 50_000); s.sit(p, 1_000, true, 9_000); const { r } = reader(s), look = () => during(s, r.see(() => 1)); await look(); assert.equal(r.stats.lists, 1); await look(); await s.run(2); assert.equal(r.stats.lists, 2, "once more after the first look: only that one says which slot it is"); await look(); await s.run(2); assert.equal(r.stats.lists, 2); const c = s.sit(p, 1_000, true, 9_000); await look(); assert.equal(r.hidden(p.l.market.toBase58()), true, "somebody whom we do not know"); await look(); await s.run(2); assert.ok(r.rows.has(c.pfl.toBase58())); const n = r.stats.lists; await look(); assert.equal(r.hidden(p.l.market.toBase58()), false); await look(); await s.run(2); const m = r.stats.lists; assert.ok(m - n <= 1);
   await s.run(50); await look(); await look(); await s.run(3); assert.equal(r.stats.lists, m); await s.run(20); await look(); await look(); await s.run(3); assert.equal(r.stats.lists, m + 1); assert.equal(r.stats.failed, 0); const q = r as any; assert.ok(q.lookMs > 0);
 });
 
@@ -57,6 +57,10 @@ class Time implements Clock {
 }
 const key = () => PublicKey.unique(), pins: Pins = { percolator: key(), dex: key(), launcher: key(), launcherCfgs: [], feedRelay: key(), riskController: key() };
 /** nodes that only say which slot it is; null: that one fails */
+test("READ_FIRST a start while only a node answers that names a slot 200 ahead: its list does not hold back what is read after it", T, async () => {
+  const s = new Sim(1), p = await s.market("T0", 50_000), x = s.sit(p, 1_000, true, 9_000), { r } = reader(s, [{ ahead: 200 }]), look = () => during(s, r.see(() => 1)), k = x.pfl.toBase58(); await look(); await look(); assert.ok(r.rows.get(k)!.slot > 0 && r.rows.get(k)!.slot <= s.w.slot, `${r.rows.get(k)!.slot} at ${s.w.slot}`);
+  s.w.fill(x, false, 200n * U); await look(); assert.equal(r.rows.get(k)!.p.legs[0].rawBasis, s.w.P(x).legs[0].rawBasis);
+});
 const slots = (...at: (number | null)[]) => { const clock = new Time(), n = at.map(() => 0), backs: number[] = [], nodes = new Nodes(at.map((_, i) => ({ getSlot: async () => { n[i]++; if (at[i] === null) throw new Error("503"); return at[i]; } }) as unknown as Connection), clock);
   class R extends Reader { protected override back(x: number): void { backs.push(x); } } const r = new R({ nodes, pins, log: () => undefined }), z = r as any;
   const sure = async () => { let done = false; void z.sure().then(() => (done = true)); await clock.to(clock.t); return () => done; }; return { at, n, clock, r, z, sure, backs }; };
