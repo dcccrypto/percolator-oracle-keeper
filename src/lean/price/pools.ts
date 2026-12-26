@@ -1,6 +1,6 @@
 /**
  * What a picture (nodes.ts) says about a token: its price, what lies at that price and the lowest fee. Raydium AMM v4 / CPMM / CLMM, PumpSwap, Orca Whirlpool, Meteora DAMM v2. No memory and no guess: an account that
- * is not in the picture or does not read as it should means that the picture says nothing. Layouts verified against mainnet accounts (../pushfeed/__fixtures__/pools*.json).
+ * is not in the picture or does not read as it should means that the picture says nothing. Layouts verified against mainnet accounts (__fixtures__).
  */
 import { PublicKey } from "@solana/web3.js";
 import type { PoolLeg } from "../pushfeed/policy.ts";
@@ -32,7 +32,7 @@ interface View {
   /** hundredths of a basis point; or the account that states it, and where */ fee: number | { at: string; read: (d: Buffer) => number };
 }
 /** `root` = root of B atoms per A atom; `every` = the steps lie this far apart, in accounts of their own; `from`, `to`: all of the liquidity is between these two roots */
-interface Curve { liquidity: number; root: number; now: number; every?: number; from?: number; to?: number }
+export interface Curve { liquidity: number; root: number; now: number; every?: number; from?: number; to?: number }
 
 const is = (d: Buffer, len: number | number[], what?: Buffer) => { if (!([] as number[]).concat(len).includes(d.length) || (what && !d.subarray(0, 8).equals(what))) no("not such a pool"); };
 const plain = { takeA: 0n, takeB: 0n, virtualB: 0n, off: false };
@@ -106,7 +106,7 @@ export function one(px: number[], spreadBps: number): number | undefined {
 export const BAND = 1.25;
 const STEP = 1.0001, BAND_STEPS = Math.ceil(Math.log(BAND) / Math.log(STEP)), WHIRL_TICKS = 88, RAY_TICKS = 60;
 const WHIRL_FIXED = disc(69, 97, 189, 190, 110, 7, 66, 187), WHIRL_DYNAMIC = disc(17, 216, 246, 142, 225, 199, 218, 56), RAY_STEPS = disc(192, 155, 85, 205, 49, 249, 129, 42);
-type Tick = readonly [at: number, net: number];
+export type Tick = readonly [at: number, net: number];
 function stepAccounts(pool: string, v: View): string[] {
   const c = v.curve!, ray = typeof v.fee === "object", span = c.every! * (ray ? RAY_TICKS : WHIRL_TICKS), at = Math.round((2 * Math.log(c.root)) / Math.log(STEP)), out: string[] = [], program = key(PROGRAMS[ray ? "raydium-clmm" : "orca-whirlpool"]!); if (!span || !Number.isFinite(at)) return no("no steps");
   for (let i = Math.floor((at - BAND_STEPS) / span); i <= Math.floor((at + BAND_STEPS) / span); i++) { const n = Buffer.alloc(4); n.writeInt32BE(i * span); out.push(address(pool, ray ? n : Buffer.from(String(i * span)), program)); }
@@ -122,7 +122,7 @@ function ticksOf(d: Buffer, every: number): Tick[] {
   if (kind.equals(RAY_STEPS) && d.length === 10_240) { for (let i = 0; i < RAY_TICKS; i++) { const o = 44 + 168 * i; if (u128(d, o + 20) !== 0n) out.push([d.readInt32LE(o), net(o + 4)]); } return out; }
   return no("steps of an unknown kind");
 }
-function evenLiquidity(c: Curve, ticks: readonly Tick[]): number {
+export function evenLiquidity(c: Curve, ticks: readonly Tick[]): number {
   const rootAt = (t: number) => STEP ** (t / 2), far = Math.sqrt(BAND); let least = c.liquidity;
   const walk = (steps: Tick[], end: number, way: 1 | -1, width: (a: number, b: number) => number, stop?: number) => {
     let l = c.liquidity, at = c.root, sum = 0; const mean = (to: number) => { sum += l * width(at, to); at = to; const w = width(c.root, to); if (w > 0) least = Math.min(least, sum / w); };

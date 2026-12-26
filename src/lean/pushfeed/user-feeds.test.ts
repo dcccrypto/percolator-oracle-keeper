@@ -11,7 +11,7 @@ import { deriveRoot, ROOT_SIZE } from "./client.ts";
 import { policyHashOf } from "./policy.ts";
 import { PROG, SET, feedAccount } from "./testkit.ts";
 import { expandUserPolicy, memoText, SOL_MINT, type FeedEvent } from "./user-policy.ts";
-import { AWAKE_SEC, MARKET_CHECK_MS, MARKETS_PER_CHECK, MISSES_ALLOWED, PENDING_MAX, REWALK_SEC, USER_FEEDS_MAX, UserFeeds, feedLogAddress, mergePolicies, type FeedConn } from "./user-feeds.ts";
+import { AWAKE_SEC, MARKET_CHECK_MS, MARKETS_PER_CHECK, MISSES_ALLOWED, PENDING_MAX, REWALK_SEC, USER_FEEDS_MAX, UserFeeds, feedLogAddress, namedOnce, type FeedConn } from "./user-feeds.ts";
 
 const ADMIN = Keypair.generate().publicKey, ADAPTER = Keypair.generate().publicKey, CORE = Keypair.generate().publicKey;
 const T0 = 1_800_000_000;
@@ -196,15 +196,13 @@ test("state file: written atomically, a torn or foreign one means walking again"
   }
 });
 
-test("mergePolicies: file policies win a shared feed; two user feeds with one market name both stay, under different names and the announced hashes", async () => {
+test("two feeds with one market name both stay, under different names and the announced hashes", async () => {
   const { chain, uf } = setup();
   const m = key(), a = chain.create(ev({ m })), b = chain.create(ev({ m }));
   await uf.poll();
-  const merged = mergePolicies([], uf.active());
+  const merged = namedOnce(uf.active());
   assert.equal(new Set(merged.map((l) => l.policy.market)).size, 2);
   assert.ok(merged.every((l) => l.hashHex === policyHashOf(expandUserPolicy(l.policy.feed === a.f ? a : b)).toString("hex")));
-  const file = uf.active().find((l) => l.policy.feed === a.f)!;
-  assert.equal(mergePolicies([file], uf.active()).length, 2);
   assert.ok(a.m !== SOL_MINT);
 });
 

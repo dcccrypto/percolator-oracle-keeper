@@ -1,9 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { allowlistCheck, jcs, loadPolicy, loadPolicyDir, policyHashOf, policyTagOf, sourceId, validatePolicy } from "./policy.ts";
+import { allowlistCheck, jcs, loadPolicy, policyHashOf, policyTagOf, sourceId, validatePolicy } from "./policy.ts";
 
 const DIR = path.join(import.meta.dirname, "..", "..", "..", "config", "pushfeed", "devnet");
 const good = () => JSON.parse(fs.readFileSync(path.join(DIR, "major", "SOL-USD.json"), "utf8"));
@@ -23,7 +22,7 @@ test("JCS: key order of the input does not matter; undefined fields vanish; non-
   assert.equal(jcs("é\n"), '"é\\n"');
 });
 test("example policies: hashes are pinned (a change to a policy file changes its hash and needs a new on-chain SetPolicy)", () => {
-  const major = loadPolicyDir(path.join(DIR, "major")), lt = loadPolicyDir(path.join(DIR, "longtail"));
+  const dir = (d: string) => fs.readdirSync(path.join(DIR, d)).filter((f) => f.endsWith(".json")).sort().map((f) => loadPolicy(JSON.parse(fs.readFileSync(path.join(DIR, d, f), "utf8")))), major = dir("major"), lt = dir("longtail");
   assert.deepEqual(major.map((l) => l.policy.market), ["SOL-USD"]);
   assert.deepEqual(lt.map((l) => l.policy.market), ["BONK-USD", "JUP-USD"]);
   const by = Object.fromEntries([...major, ...lt].map((l) => [l.policy.market, l]));
@@ -57,17 +56,6 @@ test("validatePolicy refuses bad shapes: unknown field, birdeye / CEX kinds, one
   const long = lt(); long.sources[0].twapSec = 31; assert.throws(() => validatePolicy(long), /twapSec/);
   const short = lt(); short.sources[0].twapSec = 14; assert.throws(() => validatePolicy(short), /twapSec/);
   const badq = lt(); badq.sources[0].quote.baseMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"; assert.throws(() => validatePolicy(badq), /quote.baseMint/);
-});
-test("loadPolicyDir: only the dir's *.json are served; duplicate markets or feeds are refused", () => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-pol-"));
-  assert.throws(() => loadPolicyDir(d), /no policy files/);
-  fs.writeFileSync(path.join(d, "a.json"), JSON.stringify(good()));
-  fs.writeFileSync(path.join(d, "note.txt"), "ignored");
-  assert.equal(loadPolicyDir(d).length, 1);
-  fs.writeFileSync(path.join(d, "b.json"), JSON.stringify(good()));
-  assert.throws(() => loadPolicyDir(d), /duplicate market/);
-  fs.writeFileSync(path.join(d, "b.json"), "{ not json");
-  assert.throws(() => loadPolicyDir(d), /not valid JSON/);
 });
 test("sourceId: identical reads share an id regardless of maxAgeSec", () => {
   const a = sourceId({ kind: "jupiter-v3", mint: "m", maxAgeSec: 5 }), b = sourceId({ kind: "jupiter-v3", mint: "m", maxAgeSec: 50 });
