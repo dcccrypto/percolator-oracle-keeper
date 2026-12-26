@@ -115,8 +115,8 @@ test("R_FEE22 the same for op 22: those below their line are closed at a higher 
 });
 
 test("R_SHUT the program refuses op 22 for the whole pool for a moment (its price was too old): it is asked again after 3 s, not after a long pause", T, async (c) => {
-  const s = await stage(Array(10).fill(500n), 2_165n), { w, k, all, f } = s; let no = 0, until = 0, at = 0; w.fault = (m, a) => { if (m === "sendTransaction" && has(w, Transaction.from(a[0]), 22)) { until ||= w.ms + 5_000; if (w.ms < until) { no++; throw Object.assign(new Error("Transaction simulation failed: Error processing Instruction 1: custom program error: 0x6a. "), { logs: [] }); } at ||= w.ms; } return undefined; };
-  tell(w, f, (U * 88n) / 100n); await w.run(k, 400_000, () => !all.some((x) => open(w, x))); c.diagnostic(`${no} refused, asked again ${at - until} ms after the program was well`); assert.ok(no >= 1); assert.ok(at - until <= 6_000, `${at - until}`); assert.ok(!all.some((x) => open(w, x))); assert.equal(count(w, "percolator:12"), 0);
+  const s = await stage(Array(10).fill(500n), 2_165n), { w, k, all, f } = s; let no = 0, until = 0, at = 0; const tries: number[] = []; w.fault = (m, a) => { if (m === "sendTransaction" && has(w, Transaction.from(a[0]), 22)) { until ||= w.ms + 5_000; if (tries.at(-1) !== w.ms) tries.push(w.ms); if (w.ms < until) { no++; throw Object.assign(new Error("Transaction simulation failed: Error processing Instruction 1: custom program error: 0x6a. "), { logs: [] }); } at ||= w.ms; } return undefined; };
+  tell(w, f, (U * 88n) / 100n); await w.run(k, 400_000, () => !all.some((x) => open(w, x))); c.diagnostic(`${no} refused, asked again ${at - until} ms after the program was well`); assert.ok(no >= 1); assert.ok(at - until <= 6_000, `${at - until}`); const again = tries.find((x) => x - tries[0] >= 1_000)! - tries[0]; assert.ok(again >= 2_900 && again <= 4_500, `asked again after ${again} ms`); assert.ok(!all.some((x) => open(w, x))); assert.equal(count(w, "percolator:12"), 0);
 });
 
 test("R_LATE every second closing is answered after 2.9 s: the round does not wait for these answers, and nobody is sent for twice", T, async (c) => {

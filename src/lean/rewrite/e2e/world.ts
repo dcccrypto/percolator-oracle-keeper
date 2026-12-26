@@ -216,7 +216,7 @@ export class World {
   }
   /** the keeper of the public launch */
   launchKeeper(o: { official?: Record<string, Launched>; live?: boolean; told?: boolean; env?: Record<string, string> } = {}): LaunchKeeper {
-    return new LaunchKeeper({ gatherMs: 0, cfg: loadRewriteConfig(this.manifest(o), o.env ?? {}), conn: this.conn, watch: o.told ? this.ws : null, payer: this.keeperKey, live: o.live ?? true, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
+    let seed = 7; return new LaunchKeeper({ gatherMs: 0, dice: () => (seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647, cfg: loadRewriteConfig(this.manifest(o), o.env ?? {}), conn: this.conn, watch: o.told ? this.ws : null, payer: this.keeperKey, live: o.live ?? true, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
   }
   /** the websocket: who listens to what; `tell` passes on what an account says now, and waits until the keeper has done what it does about it */
   readonly listens = new Map<number, { key: string; program: boolean; size: number; /** the first byte of a second filter, and where */ byte?: [number, number]; f: (...a: any[]) => void }>(); private subs = 0;

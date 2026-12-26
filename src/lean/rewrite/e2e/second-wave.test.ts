@@ -34,10 +34,10 @@ test("G_RESET_PAUSE the first answer names a slot far ahead: a pause that ends a
   await w.run(k, 5_000, () => k.served.has(key)); await w.run(k, 25_000, () => k.chain.resets > 0); assert.ok(k.chain.resets > 0); halt(false); posts(w);
   await w.run(k, 40_000, () => !k.served.get(key)?.halted && w.M(l.market).markPrice > 0n); assert.equal(k.served.get(key)?.halted, false); assert.ok(w.M(l.market).markPrice > 0n);
 });
-test("G_RESET_MARKED a restart whose first answers name a slot far ahead: the winner that was marked before it is closed", T, async () => {
-  const { w, k, p, all: [him] } = await stage(1, 1_500n, { bps: 9_000n, pool: 50_000n }); past(w, p.cfg); await w.run(k, 60_000, () => w.get(him.seat)!.data[6] === 2); assert.equal(w.get(him.seat)!.data[6], 2); past(w, p.cfg, 0n);
-  const k2 = w.launchKeeper({ told: true, env: PER_MIN }), until = w.ms + 4_000; w.fault = (m, a) => (m === "getMultipleAccounts" && w.ms <= until ? ahead(w, a[0]) : undefined);
-  await w.run(k2, 60_000, () => !open(w, him) && k2.chain.resets > 0); assert.ok(k2.chain.resets > 0); assert.ok(!open(w, him), `seat state ${w.get(him.seat)!.data[6]}`);
+test("G_RESET_MARKED a restart whose first answers name a slot far ahead: the winner that was marked before it is closed", T, async (c) => {
+  const { w, k, p, all: [him] } = await stage(1, 1_500n, { bps: 9_000n, pool: 50_000n }); w.fault = (m: string, a: any[]) => { if (m === "sendTransaction" && Transaction.from(a[0]).instructions.some((i) => i.programId.equals(w.ids.risk_controller) && i.data[0] === 16)) throw new Error("fetch failed"); return undefined; }; past(w, p.cfg); await w.run(k, 60_000, () => w.get(him.seat)!.data[6] === 2); w.pass(2_000); assert.equal(w.get(him.seat)!.data[6], 2); past(w, p.cfg, 0n);
+  const k2 = w.launchKeeper({ told: true, env: PER_MIN }), until = w.ms + 4_000, at = w.slot; w.fault = (m, a) => (m === "getMultipleAccounts" && w.ms <= until ? ahead(w, a[0]) : undefined);
+  await w.run(k2, 60_000, () => !open(w, him) && k2.chain.resets > 0); c.diagnostic(`closed ${w.slot - at} slots after the restart`); assert.ok(k2.chain.resets > 0); assert.ok(!open(w, him), `seat state ${w.get(him.seat)!.data[6]}`);
 });
 test("G_TWO_NODES behind one address a node that is 80 slots late answers in turn with a good one: the keeper goes by the good one, and when the price falls by 30 % all are closed", T, async (c) => {
   const { w, f, l, all } = await stage(3, 1_000n, { told: false }), before = w.get(f.key)!, k = w.launchKeeper({ told: false, env: PER_MIN }); let n = 0, fell = Infinity;
@@ -137,7 +137,7 @@ for (const [name, times, every, away, late] of [["6X", 6n, 125, false, 0], ["6X_
   const x = await rise(times, every * SLOT, away, late); c.diagnostic(JSON.stringify(x)); assert.ok(x.left >= 75, `${x.left} % left`); if (name === "6X_AWAY") assert.ok(x.open === 0 || x.code === 2, "and when it has to wait it says so"); else assert.equal(x.open, 0, "their price is young enough: they are closed");
 });
 test("G_OLD_STOP a pool is past its stop and its price is too old to act on: that is code 2, for as long as it lasts", T, async () => {
-  const { w, f, k, p, all: [him] } = await stage(1, 1_500n, { bps: 9_000n, pool: 50_000n }); f.live = false; w.later.length = 0; w.pass(45_000); /* (over 100 slots: since controller c35 a close by the pool takes prices up to that age, it was 60; at 75 slots he is marked now, G_AGAIN_OLD) */ past(w, p.cfg); await w.run(k, 20_000); assert.ok(open(w, him)); const h = k.health(); assert.equal(h.code, 2); assert.match(h.undone.work.map((x) => x.what).join(" "), /winner\//); assert.equal(k.winners.stats.asked, 0);
+  const { w, f, k, p, all: [him] } = await stage(1, 1_500n, { bps: 9_000n, pool: 50_000n }); f.live = false; w.later.length = 0; w.pass(62_000); /* (over 150 slots: since controller c38 a close by the pool takes prices up to that age) */ past(w, p.cfg); await w.run(k, 20_000); assert.ok(open(w, him)); const h = k.health(); assert.equal(h.code, 2); assert.match(h.undone.work.map((x) => x.what).join(" "), /winner\//); assert.equal(k.winners.stats.asked, 0);
 });
 test("G_STATUS_429 the node refuses the question what became of our transactions once: it is asked again after 2 s, and the fees go on rising", T, async () => {
   const { w, k, p, all } = await stage(5, 1_000n), send = w.accept.bind(w); let n = 0, asked: number[] = []; w.accept = (raw: Buffer) => { const tx = Transaction.from(raw), sig = send(raw); if (writes(tx, p.cfg) && tipOf(tx) < 100_000) lost(w, sig); return sig; };

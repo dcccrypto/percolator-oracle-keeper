@@ -184,8 +184,8 @@ test("L_OLDNODE a node that was restored from an old snapshot knows no market fo
   await w.run(k, 135_000); w.fault = () => undefined; await w.run(k, 30_000); assert.equal(k.served.size, 1); fall(s, (U * 70n) / 100n); await w.run(k, 400_000, () => !all.some((t) => open(w, l, t))); assert.ok(!all.some((t) => open(w, l, t)));
 });
 
-test("L_BACK a node that is up to date does not know a market for more than two minutes: the next scan that has its record brings it back", T, async () => {
-  const s = await stage(1, 1, 100n), { w, k, l: [l] } = s, gone = l.market.toBase58(); posts(w, 900_000); w.fault = (m, a) => (m === "getMultipleAccounts" ? { context: { slot: w.slot }, value: a[0].map((x: PublicKey) => (String(x) === gone ? null : w.get(x))) } : undefined);
+test("L_BACK a node that is up to date does not know a market without positions for more than two minutes: the next scan that has its record brings it back (one with positions is never given up, `W_NULL_MARKET`)", T, async () => {
+  const s = await stage(1, 0, 100n), { w, k, l: [l] } = s, gone = l.market.toBase58(); posts(w, 900_000); w.fault = (m, a) => (m === "getMultipleAccounts" ? { context: { slot: w.slot }, value: a[0].map((x: PublicKey) => (String(x) === gone ? null : w.get(x))) } : undefined);
   await w.run(k, 135_000); assert.equal(k.served.size, 0); w.fault = () => undefined; await w.run(k, 320_000, () => k.served.size === 1); assert.equal(k.served.size, 1);
 });
 

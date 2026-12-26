@@ -19,13 +19,13 @@
   "companions/orders.ts": {
    "tree": "percolator-lean rw/pool-orders",
    "path": "companions/client",
-   "commit": "d7d426b79010c504af048969a354b59a678a89a5"
+   "commit": "61aba9c6dfdb35d5224bdab632c9b17224275cc6"
   }
  },
  "sha256": {
   "companions/feedrelay.ts": "689dba7d9ad35904ec802e307c5cd66b2b7aaca278b381a879f59a9290ac06a4",
   "companions/launcher.ts": "504cabcd710ee030615f9a661ec36a5cf0da2eaff499e990f40b9a2390088f7f",
-  "companions/orders.ts": "ae52de9041a6aae41cd14d80a12aa44b0e97281660d00fee717cb299216f6e9d",
+  "companions/orders.ts": "a90f5f8259fd0e9041c5cdc1da6190584dbe281afc91c11e6152514076b0ab5c",
   "companions/pushfeed.ts": "019d890f2c639b7c96b7a104e5f9a3c56863ea6597bd18ff53c44070855b5ba7",
   "companions/risk-exit.ts": "e3078c806b24cfc1b102c21a0e42f10ead2605bcdf98288fb1da93b3b5bafbb4",
   "companions/risk.ts": "68ef06c6bccc8431b13e67cf6dad580fce652ce966c1b40b1726f89bb147e6ac",
