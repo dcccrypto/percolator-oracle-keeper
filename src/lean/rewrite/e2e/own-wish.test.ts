@@ -6,6 +6,7 @@ import { deriveTakerRec, parseTakerRec } from "../vendor/companions/risk.js";
 import { missingPush } from "./pushworld.js";
 import { SeatWorld, type Pool, type Seat } from "./seatworld.js";
 import { closeUnder } from "../seats.js";
+import { Wishes } from "../wishes.js";
 import { U, core, test } from "./world.js";
 import { gate } from "./limits.js";
 
@@ -43,4 +44,14 @@ test("O_CROWD forty strangers with seats of $20 ask for a close again and again 
     w.post(feeds[0], (U * 85n) / 100n); void w.tell(feeds[0].key); let out = -1; await w.run(k, 150_000, () => { if (out < 0 && !open(w, big)) out = w.slot - from; return !them.some((x) => open(w, x)) && (!crowd || out >= 0); });
     const slots = w.slot - from, pay = paid(s), near = broke(w); assert.ok(!them.some((x) => open(w, x))); return { slots, pay, near, out, asks: k.wishes.stats.filled, fills: fills(w).length };
   }, a = await run(false), b = await run(true); c.diagnostic(JSON.stringify({ a, b })); assert.equal(a.pay, 0); assert.equal(b.pay, 0); assert.equal(b.near, 0); assert.ok(b.out >= 0 && b.out <= 150, `${b.out} slots`); assert.ok(b.slots <= Math.max(a.slots, b.out) + 25, `${b.slots} slots, ${a.slots} without them`);
+});
+test("O_BUSY with 60 requests a minute the seats are read for wishes every 20 s, and less often while a market falls and seats have to be closed: it takes nothing from them", T, async (c) => {
+  const s = await stage(2, [], { perMin: 60 }), { w, k, feeds, pools: [p, q], sit } = s, him = sit(q, 3_000n, 9_000n), them = Array.from({ length: 21 }, () => sit(p, 450n)), looks = () => k.wishes.stats.looks; await w.run(k, 20_000); let n = looks(); await w.run(k, 60_000); n = looks() - n; assert.ok(n >= 2 && n <= 4, `${n} in a calm minute`);
+  w.post(feeds[0], (U * 72n) / 100n); void w.tell(feeds[0].key); await w.run(k, 5_000); n = looks(); await w.run(k, 120_000, () => !them.some((x) => open(w, x))); n = looks() - n; c.diagnostic(`${n} reads in the fall`); assert.ok(!them.some((x) => open(w, x))); assert.ok(n <= 4, `${n} in the fall`); assert.equal(paid(s), 0); await w.run(k, 20_000); wish(w, q, him); await w.run(k, 60_000, () => !open(w, him)); assert.ok(!open(w, him), "after it he is out within a minute");
+  const K = k as any; sit(q, 100n, 9_000n); await w.run(k, 60_000); await k.quiet(); const asks = async (hot: boolean, ms: number) => { K.hot = hot; K.falls = false; K.wishes.lookMs = w.ms; w.pass(ms); k.chain.bucket.take(-1_000); K.scans(); const x = K.busy.has("wishes"); await k.quiet(); return x; }; assert.equal(await asks(true, 30_000), false); assert.equal(await asks(true, 61_000), true); assert.equal(await asks(false, 30_000), true);
+});
+test("O_TURNS 300 seats: half of the places go to the largest, and everybody is read within five reads; nobody twice in 10 s; an older answer changes nothing", T, async () => {
+  const { w, k } = await stage(1, []), m = [...k.markets.values()].find((x) => x.activeLegs === 0n)!, program = w.ids.risk_controller, W = new Wishes({ program, percolator: w.ids.percolator, dex: w.dex.publicKey, batch: k.winners.o.batch, now: () => w.ms }), keys = Array.from({ length: 300 }, () => Keypair.generate().publicKey), rows = new Map(keys.map((x, i) => [x.toBase58(), { p: { key: x.toBase58(), legs: [{ market: new PublicKey(m.key), side: 1, rawBasis: BigInt(1_000 - i) * U }] } as any }])), seat = (p: any) => ({ seat: new PublicKey(p.key), cfg: "" });
+  const read = new Set<string>(); for (let i = 0; i < 5; i++) { const l = W.wants(rows, new Map([[m.key, m]]), seat); assert.ok(l.length <= 100); if (!i) assert.deepEqual(l.slice(0, 50).map((x) => x.portfolio), keys.slice(0, 50).map(String)); W.use(l, new Map(l.map((x) => [x.portfolio, null])), 100); for (const x of l) read.add(x.portfolio); if (!i) assert.ok(!W.wants(rows, new Map([[m.key, m]]), seat).some((x) => l.some((y) => y.portfolio === x.portfolio))); w.pass(10_000); } assert.equal(read.size, 300);
+  const one = [{ portfolio: String(keys[0]), seat: keys[0] }], data = Buffer.alloc(320); data.writeUInt32LE(0x54534c50, 0); data[5] = 1; data[6] = 1; keys[0].toBuffer().copy(data, 80); data.writeBigUInt64LE(77n, 128); const a = { data, owner: program, lamports: 1, slot: 200 }; W.use(one, new Map([[String(keys[0]), a]]), 99); assert.equal(W.of.size, 0); W.use(one, new Map([[String(keys[0]), a]]), 200); assert.equal(W.of.get(String(keys[0]))!.own, 77n); W.use(one, new Map([[String(keys[0]), null]]), 199); assert.equal(W.of.size, 1); W.use(one, new Map([[String(keys[0]), null]]), 201); assert.equal(W.of.size, 0);
 });
