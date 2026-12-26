@@ -43,7 +43,7 @@ export class SourceCache {
       const j = JSON.parse(raw) as CacheEntry;
       if (j?.v !== 1 || j.id !== id) return null;
       const q = j.quote;
-      const quoteOk = !q || (isNum(q.price) && q.price > 0 && isNum(q.time) && isNum(j.quoteAtMs) && [q.block, q.madeSec, q.sol, q.solThen].every((x) => x === undefined || (isNum(x) && x > 0)));
+      const quoteOk = !q || (isNum(q.price) && q.price > 0 && isNum(q.time) && isNum(j.quoteAtMs) && [q.block, q.madeSec, q.sol, q.solThen, q.tip].every((x) => x === undefined || (isNum(x) && x > 0)));
       const errOk = j.err === undefined || (typeof j.err === "string" && isNum(j.errAtMs));
       return quoteOk && errOk ? j : null;
     } catch { return null; }
@@ -75,7 +75,7 @@ export class SourceCache {
       const q = v instanceof Error ? undefined : sameTrade(prev?.quote, v);
       const next: CacheEntry = v instanceof Error
         ? { v: 1, id, ...(prev?.quote && !NO_PRICE.test(v.message) ? { quote: prev.quote, quoteAtMs: prev.quoteAtMs! } : {}), err: v.message.slice(0, 200), errAtMs: now }
-        : { v: 1, id, quote: { price: v.price, time: v.time, ...Object.fromEntries((["block", "madeSec", "sol", "solThen"] as const).flatMap((k) => (q![k] !== undefined ? [[k, q![k]]] : []))) }, quoteAtMs: now };
+        : { v: 1, id, quote: { price: v.price, time: v.time, ...Object.fromEntries((["block", "madeSec", "sol", "solThen", "tip"] as const).flatMap((k) => (q![k] !== undefined ? [[k, q![k]]] : []))) }, quoteAtMs: now };
       const f = this.fileOf(id), tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(next), { mode: 0o600 });
       try { fs.renameSync(tmp, f); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }

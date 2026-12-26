@@ -74,6 +74,10 @@ test("RPC URL keys are secrets: path segment and query value (council pushfeed-a
   const base = { PFP_KEYPAIR: "/k.json", PFP_PROGRAM_ID: "p", PFP_SET: "s", PFP_POLICY_DIR: "/p" };
   const c = parseConfig({ ...base, PFP_RPC_URL: "https://rpc.example/k9x2short", PFP_RPC_FALLBACKS: "https://rpc2.example/?token=abcd1234", PFP_POOL_RPC_URL: "https://m.example/v2/0123456789abcdef" }, []);
   assert.deepEqual(secretsOf(c).sort(), ["0123456789abcdef", "abcd1234", "k9x2short"]);
+  // several pool nodes in one setting: the key alone, as a node's answer may quote it, is masked too
+  const list = secretsOf(parseConfig({ ...base, PFP_RPC_URL: "https://rpc.example", PFP_POOL_RPC_URL: "https://paid.example/?api-key=1b2c3d4e-made-up|100, https://free.example, https://b.example/v2/fedcba9876543210|10" }, [])), told = makeMasker(); list.forEach(told.addSecret);
+  assert.deepEqual(list.sort(), ["1b2c3d4e-made-up", "fedcba9876543210"]);
+  assert.equal(told.mask('401 {"error":"bad key 1b2c3d4e-made-up"} fedcba9876543210'), '401 {"error":"bad key ***"} ***');
   const g = parseConfig({ ...base, PFP_RPC_URL: "http://127.0.0.1:8821/pushfeed" }, []);
   assert.deepEqual(secretsOf(g), []);
   const h = parseConfig({ ...base, PFP_RPC_URL: "https://user:pa55word99@k3y4host9x.rpc.example/a%2Fb%zz/v1%3Dtok3n123?x=1" }, []);

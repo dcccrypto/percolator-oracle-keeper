@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { HERMES_URL } from "../vendor/percolator-cli/lean/pyth.js";
 import { readSecretFile } from "../mainnet-guard.ts";
 import { expectedGenesis } from "./endpoints.ts";
+import { poolNodeUrls } from "./sources/pool-nodes.ts";
 
 export interface PfpConfig {
   live: boolean; once: boolean; rpcUrls: string[]; genesis: string; keypairFile: string; programId: string; set: string; policyDir: string;
@@ -84,4 +85,4 @@ export function urlSecrets(u: string): string[] {
   return [...new Set(raw.flatMap((x) => [x, dec(x)]))].filter(tok);
 }
 export const secretsOf = (c: PfpConfig): string[] =>
-  [...new Set([c.hermes.key, c.jupiter.key, c.coingecko.key, c.wake?.url, ...[...c.rpcUrls, c.poolRpcUrl ?? "", c.wake?.url ?? ""].flatMap(urlSecrets)].filter((x): x is string => !!x))];
+  [...new Set([c.hermes.key, c.jupiter.key, c.coingecko.key, c.wake?.url, ...[...c.rpcUrls, ...poolNodeUrls(c.poolRpcUrl ?? "").map((n) => n.url), c.wake?.url ?? ""].flatMap(urlSecrets)].filter((x): x is string => !!x))];

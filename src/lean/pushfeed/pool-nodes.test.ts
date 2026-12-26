@@ -47,3 +47,14 @@ test("the slot of the answer reaches the reader: a node that hangs gives no new 
   const r = new PoolReader(firstOf([{ async getMultipleAccountsInfoAndContext(k) { return { context: { slot }, value: k.map(() => a) }; } }], { now: () => t }), () => t), at = () => { const x = r.twap(leg, 20); return x instanceof Error ? x.message : x.timeSec; };
   for (let i = 0; i < 30; i++) { t += 1_000; slot += 2; await r.sample([leg]); } const live = at(); assert.equal(live, t / 1000); for (let i = 0; i < 30; i++) { t += 1_000; await r.sample([leg]); } assert.equal(at(), live, "the time of the slot, not of the question");
 });
+test("the paid node fails for a minute: the free one, a little behind, carries the price on; the paid node is read again after its rest; when both fail the last reading keeps its time", async () => {
+  const fix = JSON.parse(fs.readFileSync(new URL("./__fixtures__/pools.json", import.meta.url), "utf8")).orca_sol_usdc, a = { data: Buffer.from(fix.data, "base64"), owner: new PublicKey(fix.owner), lamports: 1, executable: false }; let t = 1_800_000_000_000, slot = 1_000, paid = true, free = true; const said: string[] = [];
+  const leg = { dex: "orca-whirlpool", pool: fix.address, baseMint: "So11111111111111111111111111111111111111112", quoteMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", baseDecimals: 9, quoteDecimals: 6 } as const;
+  const n = (up: () => boolean, behind: () => number): PoolNode => ({ async getMultipleAccountsInfoAndContext(k) { if (!up()) throw new Error("503"); return { context: { slot: slot - behind() }, value: k.map(() => a) }; } });
+  const r = new PoolReader(firstOf([n(() => paid, () => 0), n(() => free, () => 10)], { now: () => t, log: (l) => said.push(l) }), () => t), age = () => { const x = r.twap(leg, 20); return x instanceof Error ? Infinity : t / 1000 - x.timeSec; };
+  const go = async (secs: number) => { let worst = 0; for (let i = 0; i < secs; i++) { t += 1_000; slot += 2.5; try { await r.sample([leg]); } catch { /* told by the source */ } worst = Math.max(worst, age()); } return worst; };
+  await go(30); assert.equal(age(), 0);
+  paid = false; const w = await go(60); assert.ok(w <= 5, `worst ${w}`);
+  paid = true; await go(16); assert.equal(age(), 0); assert.deepEqual(said, ["PFP POOLNODE now=1", "PFP POOLNODE now=0"]);
+  paid = free = false; await go(10); assert.equal(age(), 10);
+});

@@ -10,8 +10,11 @@ export interface PoolNode { getMultipleAccountsInfoAndContext(keys: PublicKey[],
 export const NODE_REST_MS = 15_000;
 /** a node that does not answer in this time counts as failed */
 export const NODE_WAIT_MS = 2_500;
-/** 20 s: an answer this far behind the newest one seen is no reading of now */
-export const NODE_LAG_SLOTS = 50;
+/**
+ * 6 s: an answer this far behind the newest one seen is no reading of now. A node that stands in for longer sets the newest slot itself; then Jupiter tells what it is
+ * behind (`told` in pool.ts). Measured on 26 Dec 2026: the free nodes were 0 to 3 slots behind the paid one.
+ */
+export const NODE_LAG_SLOTS = 15;
 
 export function firstOf(nodes: PoolNode[], o: { now?: () => number; log?: (l: string) => void } = {}): PoolConn {
   const now = o.now ?? Date.now, restUntil = nodes.map(() => -Infinity); let newest = 0, on = 0;

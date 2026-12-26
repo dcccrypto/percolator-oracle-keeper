@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Keypair, PublicKey, VersionedTransaction, type AccountInfo } from "@solana/web3.js";
-import { loadPolicy, type LoadedPolicy, type Policy, type PoolLeg } from "./policy.ts";
+import { loadPolicy, sourceId, type LoadedPolicy, type Policy, type PoolLeg } from "./policy.ts";
 import { SourceHub } from "./sources/index.ts";
 import { PoolReader, WHIRLPOOL_PROGRAM } from "./sources/pool.ts";
 import { computeValue, isDue, type LastPost, type Obs, type ValueResult } from "./value.ts";
@@ -19,7 +19,7 @@ const pool = (base: string, quote: string, price: number): AccountInfo<Buffer> =
   d.writeBigUInt64LE(q & (2n ** 64n - 1n), 65); d.writeBigUInt64LE(q >> 64n, 73); new PublicKey(base).toBuffer().copy(d, 101); new PublicKey(quote).toBuffer().copy(d, 181);
   return { data: d, owner: new PublicKey(WHIRLPOOL_PROGRAM), lamports: 1, executable: false };
 };
-interface World { /** price of each pool, in its quote */ pools: number[]; sol: number; /** Jupiter's last trade: its price in USD, and how many seconds before T0 (or after) it was made */ trade: { usd: number; at: number }; /** the slots stand still from this second on */ halt?: number; /** Jupiter's index stands still from this second on */ hung?: number; noBlock?: boolean }
+interface World { /** price of each pool, in its quote */ pools: number[]; sol: number; /** Jupiter's last trade: its price in USD, and how many seconds before T0 (or after) it was made */ trade: { usd: number; at: number }; /** the slots stand still from this second on */ halt?: number; /** Jupiter's index stands still from this second on */ hung?: number; noBlock?: boolean; /** the pools' node is this many slots behind */ late?: number }
 /** `secs` ticks of one second over the real sources; what the feed shows after each: the price of the last post, how old, and why there was none now */
 async function run(quote: "USDC" | "SOL", w: World, secs: number, change: (t: number, w: World) => void = () => {}) {
   const mint = Keypair.generate().publicKey.toBase58(), quoteMint = quote === "SOL" ? SOL : USDC, at = w.pools.map(() => Keypair.generate().publicKey.toBase58()), solPool = Keypair.generate().publicKey.toBase58();
@@ -28,7 +28,7 @@ async function run(quote: "USDC" | "SOL", w: World, secs: number, change: (t: nu
     sources: [...at.map((p) => ({ kind: "pool", twapSec: 20, maxAgeSec: 15, ...leg(p, mint, quoteMint), ...(quote === "SOL" ? { quote: leg(solPool, SOL, USDC) } : {}) })), { kind: "jupiter-v3", mint, maxAgeSec: 15 }] }).policy;
   let t = 0; const slotAt = (s: number) => 400_000_000 + Math.floor(s * 2.5), nowMs = () => (T0 + t) * 1000;
   const read = (keys: PublicKey[]) => keys.map((k) => { const s = k.toBase58(), i = at.indexOf(s); return i >= 0 ? pool(mint, quoteMint, w.pools[i]!) : s === solPool ? pool(SOL, USDC, w.sol) : null; });
-  const conn = { getMultipleAccountsInfo: async (keys: PublicKey[]) => read(keys), getMultipleAccountsInfoAndContext: async (keys: PublicKey[]) => ({ context: { slot: slotAt(Math.min(t, w.halt ?? Infinity)) }, value: read(keys) }) };
+  const conn = { getMultipleAccountsInfo: async (keys: PublicKey[]) => read(keys), getMultipleAccountsInfoAndContext: async (keys: PublicKey[]) => ({ context: { slot: slotAt(Math.min(t, w.halt ?? Infinity)) - (w.late ?? 0) }, value: read(keys) }) };
   const fetchFn = (async () => ({ ok: true, status: 200, json: async () => ({
     [mint]: { usdPrice: w.trade.usd, ...(w.noBlock ? {} : { blockId: slotAt(w.trade.at) }) }, [SOL]: { usdPrice: w.sol, ...(w.noBlock ? {} : { blockId: slotAt(Math.min(t, w.hung ?? Infinity)) }) } }) })) as unknown as typeof fetch;
   const hub = new SourceHub({ fetchFn, nowMs, timeoutMs: 1000, hermes: { url: "http://x" }, jupiter: { url: "http://x" }, coingecko: { url: "http://x", plan: "demo" }, allowFixed: false, pool: new PoolReader(conn, nowMs) });
@@ -84,6 +84,11 @@ test("the pools' node hangs, or the chain stands still: the same state again and
 const P = { unitExp: -6, maxSpreadBps: 200, minSources: 2, sources: [] } as unknown as Policy, NOW = T0;
 const ob = (kind: string, price: number | undefined, age = 1): Obs => ({ kind, id: `${kind}${age}`, maxAgeSec: 15, ...(price === undefined ? { err: "gone" } : { price, time: NOW - age }) });
 const val = (obs: Obs[], stored = NOW - 3) => computeValue(P, obs, NOW, { confCapBps: 50n, maxAgeSecs: 30n, storedPubTime: BigInt(stored) });
+test("the good node of the pools goes silent and one that is 40 s behind stands in: its state is not a price of now, however long it goes on; one that is 2 s behind is as good as ever", async () => {
+  const r = await run("USDC", quiet(), 300, (t, w) => { if (t === 60) w.late = 100; }); assert.ok(r.at(59).now.ok);
+  for (let s = 80; s <= 300; s++) assert.equal(r.at(s).now.ok, false, `second ${s}`);
+  const k = await run("USDC", quiet(), 200, (t, w) => { if (t === 60) w.late = 5; }); assert.ok(k.longest(20) <= 11, `${k.longest(20)}`);
+});
 test("two pools, one of them read before our last post: it still says that the other is right, so Jupiter does not pull the price (2.9 % in one step)", () => {
   for (const jup of [95.7, 98.2, 100, 101.8, 104.4]) { const v = val([ob("pool", 100), ob("pool", 100.02, 5), ob("jupiter-v3", jup)]); assert.ok(v.ok && Math.abs(Number(v.price) / 1e8 - 1) < 0.0001 && v.pubTime >= BigInt(NOW - 3), `Jupiter ${jup}: ${v.ok ? v.price : v.detail}`); }
   const apart = val([ob("pool", 100), ob("pool", 97, 5), ob("jupiter-v3", 100)]); assert.ok(!apart.ok && apart.reason === "spread");
@@ -93,6 +98,18 @@ test("two pools, one of them gone: the other is the price while Jupiter is withi
   for (const jup of [95.7, 104.4]) assert.equal(val([ob("pool", 100), ob("pool", undefined), ob("jupiter-v3", jup)]).ok, false, `Jupiter ${jup}`);
 });
 
+test("a user's token with one pool that counts and a Meteora DLMM pair, which never gives a price: it is a token of one pool, not of two with one gone", () => {
+  const token = { ...P, token: { mint: "m" } } as unknown as Policy, dlmm = { ...ob("pool", undefined), id: "pool:meteora-dlmm:x:m/USDC:20" }, say = (p: Policy, obs: Obs[]) => computeValue(p, obs, NOW, { confCapBps: 50n, maxAgeSecs: 30n });
+  for (const jup of [96, 98.2, 104]) { const obs = [ob("pool", 100), ob("jupiter-v3", jup)], one = say(token, obs), v = say(token, [...obs, dlmm]); assert.ok(one.ok && v.ok && v.price === one.price, `Jupiter ${jup}: ${v.ok ? v.price : v.detail}`); }
+  assert.equal(say(token, [ob("pool", 100), ob("jupiter-v3", 94), dlmm]).ok, false, "5 % is the end for one pool as well");
+  assert.equal(say(P, [ob("pool", 100), ob("jupiter-v3", 96), dlmm]).ok, false, "a policy from a file reads that pair, so there it is a pool that is gone");
+});
+test("the same token, its pool against SOL and the Meteora pair against USDC: the last trade goes along with SOL, the pair does not count", () => {
+  const legs = [["orca-whirlpool", SOL], ["meteora-dlmm", USDC]].map(([dex, quoteMint]) => ({ kind: "pool", twapSec: 20, maxAgeSec: 15, dex, pool: dex, baseMint: "m", quoteMint })), p = { feed: "f", token: { mint: "m" }, sources: legs } as unknown as Policy;
+  const hub = new SourceHub({ fetchFn: fetch, nowMs: () => T0 * 1000, timeoutMs: 1000, hermes: { url: "http://x" }, jupiter: { url: "http://x" }, coingecko: { url: "http://x", plan: "demo" }, allowFixed: false }) as unknown as { trueUntil(p: Policy, v: object, r: Map<string, object>): { price: number; time: number } };
+  const v = { price: 1, time: T0, madeSec: T0 - 36_000, sol: 165, solThen: 150 }, r = hub.trueUntil(p, v, new Map<string, object>([[sourceId(p.sources[0]!), { price: 1.1, time: T0 - 1, liquidityUsd: 50_000 }], [sourceId(p.sources[1]!), new Error("liquidity floor")]]));
+  assert.ok(Math.abs(r.price - 1.1) < 1e-9 && r.time === T0, JSON.stringify(r));
+});
 test("the chain's clock falls back by a second or two between two posts: the time of the last one stands, if the source is not older than that", () => {
   const f = (age: number, behindSec: number, stored: number) => computeValue(P, [ob("fixed", 100, age), ob("fixed", 100.1, age)], NOW, { confCapBps: 50n, maxAgeSecs: 30n, storedPubTime: BigInt(stored), behindSec });
   const a = f(1, 12, NOW - 12); assert.ok(a.ok && a.pubTime === BigInt(NOW - 12)); const b = f(1, 10, NOW - 12); assert.ok(b.ok && b.pubTime === BigInt(NOW - 11)); assert.equal(f(5, 0, NOW - 3).ok, false, "a source from before the last post");

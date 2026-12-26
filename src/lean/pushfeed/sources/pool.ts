@@ -143,6 +143,8 @@ export interface PoolConn {
 }
 /** how long a slot is taken to be when a node is some slots behind one that answered before */
 const SLOT_MS = 400;
+/** a node that is well was 0 to 3 slots behind the best one (26 Dec 2026), and Jupiter's answer is timed in whole seconds; were it more, a reading is told 2 s older than it is, no worse */
+const TOLD_SLACK_SLOTS = 5;
 export const legKey = (l: PoolLeg) => `${l.dex}:${l.pool}:${l.baseMint}/${l.quoteMint}`;
 interface Sample { tMs: number; price: number }
 
@@ -162,6 +164,12 @@ export class PoolReader {
     /** how long a reading may stand in for the ones after it, when the limit does not make the rounds longer; Infinity = until the next one, however long that takes */ private holdMs = Infinity) {}
   /** the newest slot that a node answered at, and when we first heard of it */
   private top: { slot: number; tMs: number } | null = null;
+  private heard: { slot: number; tMs: number } | null = null;
+  /**
+   * The chain was at `slot` at `tMs`, says Jupiter. Among the nodes alone a slow one shows only until it has passed the last slot of the better one that went silent; then its state of a minute ago would be "now".
+   * It only ever makes a reading older, and only the last thing told counts.
+   */
+  told(slot: number, tMs: number): void { if (!this.heard || tMs > this.heard.tMs || (tMs === this.heard.tMs && slot > this.heard.slot)) this.heard = { slot, tMs }; }
   /**
    * The time of what was read at `slot`. An answer is as old as its slot, not as our question: while the chain stands still, or a node hangs, every read shows the same old state, and with our own time on it
    * a price from hours ago would look new. A node behind the others is that much older.
@@ -169,7 +177,8 @@ export class PoolReader {
   private timeOf(slot: number | undefined, now: number): number {
     if (slot === undefined) return now;
     if (!this.top || slot > this.top.slot) this.top = { slot, tMs: now };
-    return this.top.tMs - (this.top.slot - slot) * SLOT_MS;
+    const own = this.top.tMs - (this.top.slot - slot) * SLOT_MS, h = this.heard;
+    return h && h.slot - slot > TOLD_SLACK_SLOTS ? Math.min(own, h.tMs - (h.slot - slot) * SLOT_MS) : own;
   }
   /** with a call limit: how long it takes to read all legs once */ private lapMs = 0;
 

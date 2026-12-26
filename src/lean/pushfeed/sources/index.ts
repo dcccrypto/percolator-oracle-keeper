@@ -1,5 +1,5 @@
 /** SourceHub: fetch every distinct source once per tick (one batched call per kind), independently: one failing kind or source never fails the others. */
-import { sourceId, type Policy, type SourceSpec } from "../policy.ts";
+import { isMute, sourceId, type Policy, type SourceSpec } from "../policy.ts";
 import { HOLD_BPS, type Obs } from "../value.ts";
 import { SOL_MINT } from "../user-policy.ts";
 import { coingecko } from "./coingecko.ts";
@@ -45,7 +45,7 @@ export class SourceHub {
    */
   private trueUntil(p: Policy, v: RawQuote, results: Map<string, RawQuote | Error>): { price: number; time: number } {
     if (v.madeSec === undefined) return v;
-    const pools = p.sources.filter((s) => s.kind === "pool"), price = pools.length && pools.every((s) => s.quoteMint === SOL_MINT) && v.sol && v.solThen ? (v.price * v.sol) / v.solThen : v.price;
+    const pools = p.sources.filter((s) => s.kind === "pool" && !isMute(p, sourceId(s))) as Extract<SourceSpec, { kind: "pool" }>[], price = pools.length && pools.every((s) => s.quoteMint === SOL_MINT) && v.sol && v.solThen ? (v.price * v.sol) / v.solThen : v.price;
     const at = pools.flatMap((s) => { const x = results.get(sourceId(s)); return x && !(x instanceof Error) && v.time - x.time <= s.maxAgeSec && (!p.token || x.liquidityUsd! >= LIQUIDITY_FLOOR_USD) ? [x.price] : []; }).sort((a, b) => a - b), n = at.length;
     const mid = n % 2 ? at[(n - 1) / 2]! : (at[n / 2 - 1]! + at[n / 2]!) / 2, near = n > 0 && Math.abs(mid / price - 1) * 10_000 <= Number(HOLD_BPS);
     if (!pools.length || v.time - v.madeSec <= TRADE_YOUNG_SEC || near) this.good.set(p.feed, Math.max(v.time, this.good.get(p.feed) ?? 0));
@@ -143,6 +143,7 @@ export class SourceHub {
       for (const r of reqs) { const v = got.get(r.id) ?? new Error("no result"); results.set(r.id, kind === "jupiter-v3" ? this.kept(r.id, v) : v); if (v instanceof Error) bad ??= v; }
       kinds.set(kind, { ok: !bad, ...(bad ? { err: bad.message } : {}), requests: reqs.length });
     }));
+    for (const v of results.values()) if (!(v instanceof Error) && v.tip !== undefined) this.ctx.pool?.told?.(v.tip, v.time * 1000); // for the next round of pool reads
     const obs = new Map<string, Obs[]>();
     for (const p of policies) {
       obs.set(p.market, p.sources.map((s) => {

@@ -124,6 +124,8 @@ export function validatePolicy(p: unknown): Policy {
   return p as unknown as Policy;
 }
 
+/** a Meteora DLMM pair of a user's token never gives a price (pool.ts counts it as $0, because nobody looks whether anything lies at its price), so it is not a pool that is missing either */
+export const isMute = (p: Pick<Policy, "token">, id: string): boolean => !!p.token && id.startsWith("pool:meteora-dlmm:");
 /** Stable identity of what a source reads (not of its max age): equal ids are fetched once per tick. */
 export function sourceId(s: SourceSpec): string {
   switch (s.kind) {

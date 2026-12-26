@@ -20,7 +20,7 @@ export const jupiterV3: Fetcher<"jupiter-v3"> = async (reqs, ctx) => {
       for (const r of chunk) {
         const p = Number(j?.[r.spec.mint]?.usdPrice), block = num(j?.[r.spec.mint]?.blockId); if (!(p > 0 && Number.isFinite(p))) { out.set(r.id, new Error("jupiter: no price for mint")); continue; }
         const madeSec = time - (block !== undefined && top !== undefined && top > block ? Math.round((top - block) * SLOT_SEC) : 0);
-        out.set(r.id, { price: p, time, madeSec, ...(block !== undefined ? { block } : {}), ...(sol !== undefined ? { sol, solThen: sol } : {}) });
+        out.set(r.id, { price: p, time, madeSec, ...(block !== undefined ? { block } : {}), ...(top !== undefined ? { tip: top } : {}), ...(sol !== undefined ? { sol, solThen: sol } : {}) });
       }
     } catch (e) { for (const r of chunk) out.set(r.id, e as Error); }
   }

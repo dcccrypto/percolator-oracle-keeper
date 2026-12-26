@@ -11,7 +11,7 @@
  * (conf*1e4 > confCapBps*price, or older than maxAgeSecs) -> no value this tick, with the reason.
  */
 import { aggregate, MAX_PRICE, type KeyEnt, type Params, type parseFeed } from "./client.ts";
-import type { Policy } from "./policy.ts";
+import { isMute, type Policy } from "./policy.ts";
 
 export interface Obs {
   kind: string; id: string; maxAgeSec: number;
@@ -88,7 +88,7 @@ export function computeValue(policy: Policy, obs: Obs[], nowSec: number, o: Valu
   const all = obs.map((x) => evalObs(policy, x, nowSec, cap)).map((x) => (x.state === "fresh" && o.storedPubTime !== undefined && onChain(x.time!) < o.storedPubTime ? { ...x, state: "behind" as const } : x));
   // A token with several pools of which one can be posted now. The other was read, only a moment earlier: the two agree, or there is no price. Without it Jupiter would take its place at once and pull the price
   // to 1.5 % from its own (2.9 % in one step, with both pools standing still)
-  const many = obs.filter((x) => x.kind === "pool").length > 1, first = all.filter((x) => x.state === "fresh" && x.kind === "pool"), second = first.length === 1 && obs.some((x) => x.kind === "jupiter-v3") ? all.filter((x) => x.state === "behind" && x.kind === "pool") : [];
+  const many = obs.filter((x) => x.kind === "pool" && !isMute(policy, x.id)).length > 1, first = all.filter((x) => x.state === "fresh" && x.kind === "pool"), second = first.length === 1 && obs.some((x) => x.kind === "jupiter-v3") ? all.filter((x) => x.state === "behind" && x.kind === "pool") : [];
   for (const x of second) x.state = "witness";
   const alone = all.filter((x) => x.state === "fresh"), last = all.find((x) => x.kind === "jupiter-v3" && (x.state === "stale" || x.state === "behind") && x.units !== undefined && nowSec - x.time! <= QUIET_MAX_SEC);
   if (last && !second.length && alone.length === 1 && alone[0]!.kind === "pool") last.state = "quiet";
