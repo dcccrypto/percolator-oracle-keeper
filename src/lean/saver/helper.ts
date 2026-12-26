@@ -35,12 +35,13 @@ export class Helper extends Saver {
   /** every launched market, not only those with positions */
   override live(): Set<string> { return new Set([...this.records.keys(), ...super.live()]); }
 
+  /** (it lives off lists: a node that gives none is of no use to it) */ override get stuckMs(): number { return this.now - Math.min(this.lookMs, this.slotMs); }
   override async round(): Promise<number> {
-    const t = this.now, { nodes, perMin } = this.o, from = nodes.asked; await this.sure(); await this.launched(); await this.see(() => 2);
+    const t = this.now, { nodes, perMin } = this.o, from = nodes.asked; await this.launched(); await this.see(() => 2);
     await Promise.all([this.recs(), this.fees()].map((p) => p.catch((e) => this.say("extra", `EXTRA failed: ${String(e?.message ?? e).slice(0, 160)}`))));
     const asked = nodes.asked - from, all = Math.max(EVERY_MS, (asked * 2 * 60_000) / perMin); this.send(this.plan(), Math.max(3, Math.floor((perMin * all) / 60_000) - asked));
     // the next one when it is time, or sooner for whom waits: a new market, an owner who wants to close, or what had no place in this one. Never faster than our requests allow
-    const pace = () => t + ((nodes.asked - from) * 60_000) / perMin; while (this.now < t + all && !(this.now >= pace() && ([...this.due.values()].some((d) => d.first === null) || await this.grew().catch(() => false)))) await nodes.clock.sleep(NEW_MS); return Math.max(50, pace() - this.now);
+    const pace = () => t + ((nodes.asked - from) * 60_000) / perMin; while (this.now < t + all && !(this.now >= pace() && ([...this.due.values()].some((d) => d.first === null) || await this.grew().catch(() => false)))) { const left = pace() - this.now; await nodes.clock.sleep(left > 0 ? Math.min(NEW_MS, left) : NEW_MS); } return Math.max(50, pace() - this.now);
   }
 
   // ---- what only this one reads

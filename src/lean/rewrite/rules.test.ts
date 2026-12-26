@@ -70,7 +70,7 @@ test("a crowded gateway that needs ten seconds for an answer is waited for after
 });
 test("what a refusal is: only the program's own words count, everything else is no verdict", () => {
   const p = refusal(Object.assign(new Error("Transaction simulation failed: Error processing Instruction 3: custom program error: 0x74"), { logs: ["a"] })); assert.deepEqual([p.refused, p.index, p.code], [true, 2, 116]); const q = refusal('{"InstructionError":[1,{"Custom":107}]}'); assert.deepEqual([q.refused, q.index, q.code], [true, 0, 107]);
-  for (const t of ["429 Too Many Requests", "fetch failed", "Blockhash not found", "timed out", "503"]) assert.equal(refusal(new Error(t)).refused, false, t); assert.ok(!/SECRET/.test(refusal(new Error("https://x.y/?api-key=SECRET 429")).why));
+  for (const t of ["429 Too Many Requests", "fetch failed", "Blockhash not found", "timed out", "503"]) assert.equal(refusal(new Error(t)).refused, false, t); for (const t of ["Transaction simulation failed: Attempt to debit an account but found no record of a prior credit.", "Transaction results in an account (0) with insufficient funds for rent", "InsufficientFundsForFee"]) assert.equal(refusal(new Error(t)).refused, true, t); assert.ok(!/SECRET/.test(refusal(new Error("https://x.y/?api-key=SECRET 429")).why));
 });
 
 const long = () => readPortfolio(K("long"), account("long").data), short = () => readPortfolio(K("short"), account("short").data);
