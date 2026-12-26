@@ -70,5 +70,6 @@ test("how long a slot takes is learnt from Jupiter's slots: 216 ms or 400 ms, a 
     const ask = async () => { const q = (await jupiterV3([{ id: "x", spec: { kind: "jupiter-v3", mint, maxAgeSec: 15 } }], { fetchFn: (async () => new Response(JSON.stringify({ [mint]: { usdPrice: 1, blockId: at(t - 100_000) }, So11111111111111111111111111111111111111112: { usdPrice: 150, blockId: at(t) } }))) as typeof fetch, nowMs: () => t, timeoutMs: 1000, jupiter: { url: "http://x" }, pool } as never)).get("x") as RawQuote; pool.told(q.tip!, q.time * 1000); return q.time - q.madeSec!; };
     for (let i = 0; i < 9; i++) { await ask(); t += 10_300; } const age = await ask(); assert.ok(Math.abs(age - 100) <= 6, `${ms} ms a slot: ${age} s`);
     t += 21_000; pool.told(at(t) + 5_000, t); t += 21_000; pool.told(at(t), t); assert.ok(Math.abs(pool.slotMs - ms) < 25, `${pool.slotMs}`);
+    t += 21_000; pool.told(at(t - 20_000), t); assert.ok(Math.abs(pool.slotMs - ms) < 25, `an index that all but stands still: ${pool.slotMs}`);
   }
 });
