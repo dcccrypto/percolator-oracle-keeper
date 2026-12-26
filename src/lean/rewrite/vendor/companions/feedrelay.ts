@@ -284,7 +284,7 @@ export function smoothSource(prev: bigint, raw: bigint, alphaBps: bigint, maxDev
 export const ewmaLagAtoms = (alphaBps: bigint, v: bigint): bigint => (alphaBps === 0n || alphaBps >= 10_000n ? 0n : ((10_000n - alphaBps) * v + alphaBps - 1n) / alphaBps);
 export function parseRelayCfg(b: Buffer) {
   if (b.length !== RELAY_CFG_SIZE || b.readUInt32LE(0) !== 0x594c5246) throw new Error("not a RelayCfg");
-  return { version: b[4], sourceType: b[5], mode: b[6], halt: b[7], percolator: pk(b, 8), feed: pk(b, 40),
+  return { version: b[4], sourceType: b[5], mode: b[6], halt: b[7], percolator: pk(b, 8), /** mode 0: the feed that it writes; mode 1: the market's dex, zero in a relay from before that */ feed: pk(b, 40),
     sourceAccount: pk(b, 72), sourceOwner: pk(b, 104), sourceFeedId: b.subarray(136, 168), guardian: pk(b, 168),
     maxSourceAge: u64(b, 200), maxConfBps: u64(b, 208), lastPushSlot: u64(b, 216), pushCount: u64(b, 224),
     market: pk(b, 232), marketId: u64(b, 264), pdaBump: b[272], ewmaAlphaBps: u64(b, 280), ewmaMaxDevBps: u64(b, 288),
