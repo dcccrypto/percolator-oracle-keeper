@@ -84,9 +84,9 @@ plain("LIST_LATE a list from 22 slots behind the newest is taken, from 23 on it 
 });
 
 /** one look, with requests that are only written down */
-const looker = (most = 4) => { const sent: string[][] = []; class R extends Reader { protected override get most(): number { return most; } protected override async get(keys: readonly PublicKey[]): Promise<never> { sent.push(keys.map((k) => k.toBase58())); throw new Error("fetch failed"); } } const r = new R({ nodes: new Nodes([{} as Connection], new Time()), pins, log: () => undefined }), z = r as any;
+const looker = (most = 4) => { const sent: string[][] = []; class R extends Reader { protected override get most(): number { return most; } protected override async get(keys: readonly PublicKey[]): Promise<never> { sent.push(keys.map((k) => k.toBase58())); throw new Error("fetch failed"); } } const clock = new Time(), r = new R({ nodes: new Nodes([{} as Connection], clock), pins, log: () => undefined }), z = r as any;
   /** a market with `n` seats; the one read longest ago is the last that was added */ const market = (n: number, state = 1) => { const m = key(), k = m.toBase58(); r.places.set(k, { market: m, relay: key(), authority: key(), cfg: key(), pda: key(), source: null, lp: null }); const l = Array.from({ length: n }, (_, i) => seat(k, {}, 10_000 - i)); for (const x of l) r.rows.set(x.p.key, x); return { k, l, state }; };
-  const look = async (near: (x: any) => number) => { sent.length = 0; await z.look(near); const all = new Set(sent.flat()); return { all, read: (l: { p: { key: string } }[]) => l.filter((x) => all.has(x.p.key)).length, owners: (l: { p: { owner: PublicKey } }[]) => l.filter((x) => all.has(x.p.owner.toBase58())).length }; }; return { r, z, sent, market, look }; };
+  const look = async (near: (x: any) => number) => { sent.length = 0; const done = z.look(near); await clock.to(clock.t + 10_000); await done; const all = new Set(sent.flat()); return { all, read: (l: { p: { key: string } }[]) => l.filter((x) => all.has(x.p.key)).length, owners: (l: { p: { owner: PublicKey } }[]) => l.filter((x) => all.has(x.p.owner.toBase58())).length }; }; return { r, z, sent, market, look }; };
 
 plain("LOOK_ALL when the watched seats fit into the requests of one look, all of them are read, up to the very last place", async () => {
   const a = looker(), x = a.market(300), y = a.market(68), got = await a.look(() => 1); assert.equal(got.read(x.l), 300); assert.equal(got.read(y.l), 68); assert.ok(a.sent.every((q) => q.length < 100));
@@ -155,7 +155,7 @@ test("PRICE_AGE a price as old as the relay allows is taken, one slot older is n
 test("PRICE_PYTH a Pyth price is taken up to the relay's age and confidence, both at the limit included", T, async () => {
   const feed = async (age: bigint, conf: bigint) => { const t = await fixture(), r = t.at(t.x.relay).data, d = Buffer.alloc(134); r[5] = 0; r.writeBigUInt64LE(150n, 200); r.writeBigUInt64LE(200n, 208);
     d.writeBigUInt64LE(PRICE_UPDATE_V2_DISC, 0); d[40] = 1; d.writeBigInt64LE(1_000_000n, 73); d.writeBigUInt64LE(conf, 81); d.writeInt32LE(-6, 89); d.writeBigInt64LE(t.ans.unix - age, 93); t.at(t.x.source).data = d; return t.use()!.pool.feed; };
-  assert.deepEqual(await feed(150n, 20_000n), { target: 1_000_000n, price: 1_000_000n, age: 150n }); assert.equal(await feed(151n, 0n), null); assert.equal(await feed(5n, 20_001n), null);
+  assert.deepEqual(await feed(150n, 20_000n), { target: 1_000_000n, price: 1_000_000n, age: 150n, still: false }); assert.equal(await feed(151n, 0n), null); assert.equal(await feed(5n, 20_001n), null);
 });
 test("POOL_ACCOUNT the pool is named only by the controller's own account of the right size; without that account no pool is given", T, async () => {
   const other = async (f: (c: { data: Buffer; owner: PublicKey }) => void) => { const t = await fixture(), lp = t.x.lp.toBase58(), c = t.at(t.x.cfg); key().toBuffer().copy(c.data, 104); f(c); const pool = t.use(); return { kept: t.x.lp.toBase58() === lp, pool }; };
