@@ -31,7 +31,7 @@ export class Rooms {
     const cap = n === 3 ? caps[1] : n === 2 && caps[1]! <= caps[0]! * NEAR ? caps[0] : undefined; if (cap === undefined) return got.length === 3;
     let r = this.of.get(m.id); if (!r) this.of.set(m.id, (r = { v: 0, t: this.env.now(), low: [] }));
     const minute = Math.floor(this.env.now() / ROOM_MS), l = r.low.at(-1); if (l?.[0] === minute) l[1] = Math.min(l[1], cap); else r.low.push([minute, cap]);
-    r.v = Math.min(r.v, this.low(r)!); return true; // (it falls here; it rises in `now`)
+    return true; // (`now` falls with it at once)
   }
   /** what it is by now: a tenth of what it may be, an hour. Time in which nobody looked does not count */
   private now(r: Room): number { const low = this.low(r); return low === undefined ? 0 : Math.min(low, r.v + (RISE * low * Math.min(this.env.now() - r.t, 2 * ROOM_MS)) / HOUR); }

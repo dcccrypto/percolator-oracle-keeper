@@ -21,6 +21,10 @@ kase("F1-6 160 markets: the last in the list has a price like the first", "order
   others(sim, some, 40); await sim.run(75);
   for (const id of some) sim.checkOrders(id);
 });
+kase("F1-6c 160 markets, an order on every one within 10 s, three times over: every one is priced", "order", { markets: many(160) }, async (sim) => {
+  flood(sim, 160, 16, 30); await sim.run(75);
+  for (let i = 0; i < 160; i++) sim.checkOrders(i ? `M${i}` : "A");
+});
 kase("F1-6b 160 markets: the robot has a price for each that it is asked for", "robot", { markets: many(160) }, async (sim) => {
   for (let i = 0; i < 160; i++) sim.robot(i ? `M${i}` : "A", 2, 0.05 + i * 0.012);
   await sim.run(70);

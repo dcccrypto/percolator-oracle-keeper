@@ -2,7 +2,7 @@
 
 Rules: `price-core-1226/DESIGN.md` (26 Dec 2026). Fault budget: any one of three providers may lie, lag, hang or refuse; slots of 200 to 600 ms; restarts at any time. Outside it: no price.
 
-Run: `CORPUS=new node --import tsx/esm --test src/lean/price/corpus/*.test.ts` (virtual time). On an old head: `CORPUS=old606|old601 CORPUS_OLD_ROOT=<checkout>`; add `CORPUS_NO_RISE=1` so that room cases are judged without the limit on the rise, which no old head had. `RED.md` has the proof.
+Run: `CORPUS=new node --import tsx/esm --test src/lean/price/corpus/*.test.ts` (virtual time). On an old head: `CORPUS=old606|old601 CORPUS_OLD_ROOT=<checkout>`; add `CORPUS_OWN_ONLY=1` so that a room case is judged by what it says itself, not by the new formula and rise, which no old head had. `RED.md` has the proof.
 
 The builder does not change these files. A case that is wrong: a note to price-corpus.
 
@@ -45,11 +45,11 @@ The builder does not change these files. A case that is wrong: a note to price-c
 |---|---|---|---|
 | 1 one far slot stops all markets | `F1-1` (+5,000, +1,000,000; each provider) | all priced | No |
 | 2 node 1 stands at a slot but answers: 0 of 28 | `F1-2` | all priced | No |
-| 3 node 1 gone, news late: prices from before the order | `F1-3` | none old | No |
+| 3 node 1 gone, news late: prices from before the order | `F1-3`, `F1-3b` (orders 50 ms after a jump) | none old | No |
 | 4 4 to 5 orders a second starve other markets | `F1-4`, `F1-4b` | all priced | No |
 | 5 $20 in one price step counts as $40,000 | `F1-5` | only real money counts | No |
-| 6 160 markets: the last get none | `F1-6`, `F1-6b` | all priced | No |
-| 7 an empty market list forgets the least depth | `F1-7` | forgetting starts small | **Yes**: no market list in the interface; what is left of the finding is that nothing forgotten raises the room. |
+| 6 160 markets: the last get none | `F1-6`, `F1-6b`, `F1-6c` (an order on all 160 within 10 s) | all priced | No |
+| 7 an empty market list forgets the least depth | `F1-7` (100 times the money, then forgotten) | forgetting starts small, never what the new depth gives | **Yes**: no market list in the interface; what is left of the finding is that nothing forgotten raises the room. |
 | 8 49 calls in 10 s, a free node takes 40 | `F1-8` | a node that refuses above 40 is one faulty provider: all priced | **Yes**: no call budget is asserted, only that the limit stops nothing. |
 | 9 key in the log from a path echo | `keys of N characters` | no key | No |
 | 10 slots 240 to 400 ms at once: orders none | `F1-10/F3-6` | all priced, none old | No |
@@ -62,7 +62,7 @@ The builder does not change these files. A case that is wrong: a note to price-c
 | 1a $64 taken out once: deep pool "empty", no price 110 s | `F2-1a` | priced on, room kept | No |
 | 1b large pool skipped, pushed small one sets the price | `F2-1b`, `F3-5`, `F3-5b` | a listed pool missing: no price | No |
 | 1c $32 in and out: a stranger's room $10,000 to $2,000 | `F2-1c` | room stays | No |
-| 2 money moved away from the price still counts | `F2-2` | only within a quarter counts | No |
+| 2 money moved away from the price still counts | `F2-2` (two markets, one with far money), `F2-2b` (money that moves away) | only within a quarter counts | No |
 | 3 three far words, or the first word, stop all | `F2-3`, `F2-3b` | nothing stops | No |
 | 4 the node heard first is 5 or more behind: 29 of 29 old | `F2-4` (5, 20, 200 behind) | none old | No |
 | 5 one node away and a 3 s chain gap: nothing for 10 min | `F2-5` | back with the chain | No |
@@ -75,7 +75,7 @@ The builder does not change these files. A case that is wrong: a note to price-c
 | Finding | Case | Expected now | Changed? |
 |---|---|---|---|
 | 1 one of two away, the other late or hung: the watch forgets, 4 to 14 s old | `F3-1a`, `F3-1b`, `F3-1c` | one fault: priced. Two (away and late, no third): no price or a right one | **Yes**: with three providers "one of two away" is one fault of three only if the third is there. |
-| 2 a node late 10 min ago, then the other goes: none priced | `F3-2` | priced | No |
+| 2 a node late 10 min ago, then the other goes: none priced | `F3-2`, `F3-2b` (the review's own times) | priced | No |
 | 3 both fall behind, only one recovers: not believed | `F3-3a`, `F3-3b` | prices, none old, once one is back | **Yes**: while two are behind by the same they are wrong together (stated limit) and are not judged. |
 | 4 one source creeps 12 slots ahead | `F3-4` | nothing stops | No |
 | 5 an unread large pool's depth from an old lane | `F3-5`, `F3-5b` | never the small pool's price | No |

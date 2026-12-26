@@ -40,11 +40,11 @@ export interface PoolState { price: number; depth: number; /** money of one narr
 export interface Extra { lo: number; hi: number; depth: number }
 export type Kind = "cp" | "cl";
 
-export interface PoolOpts { name: string; kind: Kind; base: string; quote: string; baseDecimals: number; quoteDecimals: number; price: number; depth: number; feeBps: number; /** quote's price in USD */ quoteUsd?: number }
+export interface PoolOpts { name: string; kind: Kind; base: string; quote: string; baseDecimals: number; quoteDecimals: number; price: number; depth: number; feeBps: number; /** quote's price in USD */ quoteUsd?: number; /** tick spacing of a concentrated pool */ spacing?: number }
 
-const SPACING = 64, ARRAY = 88 * SPACING, STEP = 1.0001;
+const SPACING = 64, STEP = 1.0001;
 const tickAt = (raw: number) => Math.log(raw) / Math.log(STEP);
-const snap = (t: number) => Math.round(t / SPACING) * SPACING;
+const snap = (t: number, step: number) => Math.round(t / step) * step;
 
 export class Pool {
   readonly address: string; readonly vaultBase: string; readonly vaultQuote: string; readonly config: string; readonly leg: PoolLeg;
@@ -56,8 +56,9 @@ export class Pool {
     this.address = keyOf(`pool ${o.name}`); this.vaultBase = keyOf(`vault base ${o.name}`); this.vaultQuote = keyOf(`vault quote ${o.name}`); this.config = keyOf(`config ${o.name}`);
     this.leg = { dex: o.kind === "cp" ? "raydium-cpmm" : "orca-whirlpool", pool: this.address, baseMint: o.base, quoteMint: o.quote, baseDecimals: o.baseDecimals, quoteDecimals: o.quoteDecimals };
     this.hist = [{ slot: 0, s: { price: o.price, depth: o.depth } }];
-    if (o.kind === "cl") { const t = tickAt(this.raw(o.price)); this.lo = snap(t + tickAt(0.2)); this.hi = snap(t + tickAt(5)); }
+    if (o.kind === "cl") { const t = tickAt(this.raw(o.price)); this.lo = snap(t + tickAt(0.2), this.spacing); this.hi = snap(t + tickAt(5), this.spacing); }
   }
+  private get spacing() { return this.o.spacing ?? SPACING; }
   private raw(price: number) { return price * 10 ** (this.o.quoteDecimals - this.o.baseDecimals); }
   at(slot: number): PoolState { const h = this.hist; let i = h.length - 1; while (i > 0 && h[i]!.slot > slot) i--; return h[i]!.s; }
   get last(): PoolState { return this.hist[this.hist.length - 1]!.s; }
@@ -94,7 +95,7 @@ export class Pool {
   }
   private cl(s: PoolState): Map<string, Account | null> {
     const raw = this.raw(s.price), root = Math.sqrt(raw), tick = Math.floor(tickAt(raw)), unit = 10 ** this.o.quoteDecimals / (this.o.quoteUsd ?? 1);
-    const positions = [{ lo: this.lo, hi: this.hi, depth: s.depth }, ...(s.extra ?? []).map((x) => { const t = tickAt(this.raw(this.o.price)); return { lo: snap(t + tickAt(x.lo)), hi: snap(t + tickAt(x.hi)), depth: x.depth }; })]
+    const positions = [{ lo: this.lo, hi: this.hi, depth: s.depth }, ...(s.extra ?? []).map((x) => { const t = tickAt(this.raw(this.o.price)); const sp = this.spacing, lo = Math.floor((t + tickAt(x.lo)) / sp) * sp; return { lo, hi: Math.max(lo + sp, Math.ceil((t + tickAt(x.hi)) / sp) * sp), depth: x.depth }; })]
       .map((p) => ({ ...p, l: (p.depth * unit) / Math.sqrt(this.raw(this.o.price)) }));
     let active = 0, amountBase = 0, amountQuote = 0;
     const net = new Map<number, number>(), gross = new Map<number, number>();
@@ -105,7 +106,7 @@ export class Pool {
       for (const [t, sign] of [[p.lo, 1], [p.hi, -1]] as const) { net.set(t, (net.get(t) ?? 0) + sign * p.l); gross.set(t, (gross.get(t) ?? 0) + p.l); }
     }
     const d = bytes("orca_sol_usdc");
-    d.writeUInt16LE(SPACING, 41); d.writeUInt16LE(this.o.feeBps * 100, 45);
+    d.writeUInt16LE(this.spacing, 41); d.writeUInt16LE(this.o.feeBps * 100, 45);
     u128(d, 49, big(active)); u128(d, 65, BigInt(Math.round(root * 2 ** 40)) << 24n); d.writeInt32LE(tick, 81);
     u64(d, 85, 0n); u64(d, 93, 0n);
     put(d, 101, this.o.base); put(d, 133, this.vaultBase); put(d, 181, this.o.quote); put(d, 213, this.vaultQuote);
@@ -114,11 +115,11 @@ export class Pool {
       [this.vaultBase, this.token(this.o.base, big(amountBase))],
       [this.vaultQuote, this.token(this.o.quote, big(amountQuote))],
     ]);
-    const ticks = positions.flatMap((p) => [p.lo, p.hi]).concat(this.lo - ARRAY, this.hi + ARRAY);
+    const ARRAY = 88 * this.spacing, ticks = positions.flatMap((p) => [p.lo, p.hi]).concat(this.lo - ARRAY, this.hi + ARRAY);
     for (let start = Math.floor(Math.min(...ticks) / ARRAY) * ARRAY; start <= Math.max(...ticks); start += ARRAY) {
       const a = Buffer.alloc(9_988); disc("TickArray").copy(a); a.writeInt32LE(start, 8); put(a, 9_956, this.address);
       for (let i = 0; i < 88; i++) {
-        const t = start + i * SPACING, g = gross.get(t); if (!g) continue;
+        const t = start + i * this.spacing, g = gross.get(t); if (!g) continue;
         const o = 12 + 113 * i; a[o] = 1;
         const n = big(net.get(t)!); u128(a, o + 1, n < 0n ? n + 2n ** 128n : n); u128(a, o + 17, big(g));
       }
