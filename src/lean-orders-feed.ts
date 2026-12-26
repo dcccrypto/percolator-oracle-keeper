@@ -1,38 +1,37 @@
 /**
  * Runs lean/orders-feed.ts next to one price server. Reads only: the stack's pools and their relays from the chain, the tokens' DEX pools from a mainnet RPC.
- *   OF_RPC_URL, OF_POOL_RPC_URL (one or more, best first, with commas between: when one refuses the next one is asked), OF_MANIFEST (public stack manifest), OF_FEEDS (the state file of this machine's pusher: which feed reads which pools),
- *   OF_MARKETS (file it writes for the price server), OF_PORT, OF_READS (3.8, a second: a free node takes 40 in 10 s), OF_MIN_USD (5),
+ *   OF_RPC_URL, OF_POOL_RPC_URL (one or more, best first, with commas between: when one refuses, stands still or names a slot that can not be, the next one is asked; the slots are heard from all of them), OF_MANIFEST (public stack manifest), OF_FEEDS (the state file of this machine's pusher: which feed reads which pools),
+ *   OF_MARKETS (file it writes for the price server), OF_PORT, OF_READS (3.2, calls a second to one node, and 8 at once: never more than 40 in 10 s, what a free node takes), OF_MIN_USD (5),
  *   OF_CAP_SHARE: a side of a market may be worth this share of the token's DEX pools: 0.1 where the money is not real, on mainnet 0.00035 and never more (lean/orders-feed.ts)
  * GET /ticks: one JSON line per price, for as long as the connection stays; GET /hot?m=<pool>: somebody has it open; GET /order?m=<pool>: an order waits for its price; GET /: health.
  * One service can serve several price servers on one machine; it and they use the clock of the machine (Date.now).
  */
 import * as fs from "node:fs";
 import * as http from "node:http";
-import { Connection, PublicKey, type Commitment } from "@solana/web3.js";
-import { capShare, Nodes, OrdersFeed, Reads, Slots, type FeedMarket, type Lane, type Tick } from "./lean/orders-feed.ts";
+import { format } from "node:util";
+import { Connection, PublicKey } from "@solana/web3.js";
+import { capShare, listen, OrdersFeed, type FeedMarket, type Tick } from "./lean/orders-feed.ts";
 import { parseAnyFeed } from "./lean/pushfeed/feed.ts";
 import { loadPolicy } from "./lean/pushfeed/policy.ts";
-import { PoolReader } from "./lean/pushfeed/sources/pool.ts";
+import { urlSecrets } from "./lean/pushfeed/config.ts";
+import { makeMasker } from "./lean/pushfeed/log.ts";
 import { expandUserPolicy, type FeedEvent } from "./lean/pushfeed/user-policy.ts";
 import { parseRelayCfg, RELAY_CFG_SIZE, SOURCE_PUSH } from "./lean/rewrite/vendor/companions/feedrelay.js";
 import { deriveRcPda, RC_CFG_SIZE } from "./lean/rewrite/vendor/companions/risk.js";
 
 const need = (k: string) => { const v = process.env[k]; if (!v) throw new Error(`${k} is not set`); return v; };
+const POOL_URLS = need("OF_POOL_RPC_URL").split(",").map((u) => u.trim()).filter(Boolean);
+// a node can repeat the path of a request, with the key in it, in what it answers; web3.js writes such errors to the console by itself
+const { mask, addSecret } = makeMasker(); [need("OF_RPC_URL"), ...POOL_URLS].flatMap(urlSecrets).forEach(addSecret); const masked = (f: (...a: unknown[]) => void) => (...a: unknown[]) => f(mask(format(...a)));
+console.log = masked(console.log.bind(console)); console.warn = masked(console.warn.bind(console)); console.error = masked(console.error.bind(console));
+process.on("uncaughtException", (e) => { console.error(e?.stack ?? String(e)); process.exit(1); });
 const now = Date.now, log = (s: string) => console.log(`${new Date().toISOString()} ${s}`);
 const M = JSON.parse(fs.readFileSync(need("OF_MANIFEST"), "utf8")), id = (n: string) => new PublicKey(M.programs[n].id), rc = id("risk_controller"), relayProg = id("feed_relay");
-const conn = new Connection(need("OF_RPC_URL"), { commitment: "processed", disableRetryOnRateLimit: true }), dexes = need("OF_POOL_RPC_URL").split(",").map((u) => new Connection(u.trim(), { commitment: "processed", disableRetryOnRateLimit: true })), dex = dexes[0]!;
+const conn = new Connection(need("OF_RPC_URL"), { commitment: "processed", disableRetryOnRateLimit: true }), dexes = POOL_URLS.map((u) => new Connection(u, { commitment: "processed", disableRetryOnRateLimit: true }));
 const outs = new Set<http.ServerResponse>(), send = (t: Tick) => { const s = JSON.stringify(t) + "\n"; for (const r of outs) r.write(s); };
-const slots = new Slots(); 
-// the first shred of a slot is the earliest news that it runs; an answer of the state of slot X says that X is over
-dex.onSlotUpdate((u) => { if (u.type === "firstShredReceived" || u.type === "createdBank") slots.hear(u.slot, now()); }); dex.onSlotChange((s) => slots.hear(s.slot, now()));
-const nodes = new Nodes(dexes, now, log);
-const lane = (): Lane => {
-  let slot: number | undefined;
-  const c = { getMultipleAccountsInfo: async (ks: PublicKey[], co?: Commitment) => { const r = await nodes.ask((n) => n.getMultipleAccountsInfoAndContext(ks, co)); slots.hear(r.context.slot + 1, now()); slot = Math.min(slot ?? Infinity, r.context.slot); return r.value; } };
-  return { reader: new PoolReader(c, now, 5_000, undefined, 0, "processed"), reset: () => { slot = undefined; }, slot: () => slot };
-};
+const heard = listen(dexes, { now, log, rate: Number(process.env.OF_READS ?? 3.2), burst: 8 });
 const share = capShare(process.env.OF_CAP_SHARE, await conn.getGenesisHash()); log(`a side may be worth ${share * 100} % of a token's pools`);
-const feed = new OrdersFeed({ lanes: [lane(), lane(), lane()], slots, reads: new Reads(Number(process.env.OF_READS ?? 3.8), 8), now, send, log, capShare: share });
+const feed = new OrdersFeed({ ...heard, now, send, log, capShare: share });
 // the least depth of the last day outlives a restart
 const DEPTHS = `${need("OF_MARKETS")}.depths`; try { feed.remember(fs.readFileSync(DEPTHS, "utf8")); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") log(`depths: ${String((e as Error).message).slice(0, 160)}`); }
 setInterval(() => { try { fs.writeFileSync(`${DEPTHS}.new`, feed.depths); fs.renameSync(`${DEPTHS}.new`, DEPTHS); } catch (e) { log(`depths: ${String((e as Error).message).slice(0, 160)}`); } }, 60_000);

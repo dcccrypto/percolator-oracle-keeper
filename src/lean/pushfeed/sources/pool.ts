@@ -154,6 +154,8 @@ export class PoolReader {
   private quoteSide = new Map<string, number>();
   /** where the liquidity of the pools lies (depth.ts) */
   ticks = new Ticks();
+  /** false = somebody waits for this round: steps that are only due are left for a later one */
+  calm = true;
   /** longest window any leg needs (ms); samples older than this (plus the one that covers the window start) are pruned */
   constructor(private conn: PoolConn, private nowMs: () => number = Date.now, private keepMs = 60_000, /** getMultipleAccounts calls this reader may make per 10 s; unset = no limit */ private callsPer10s?: number,
     /** how long a reading may stand in for the ones after it (at least the window itself); Infinity = until the next one, however long that takes */ private holdMs = 0,
@@ -191,7 +193,7 @@ export class PoolReader {
     const out = new Map<string, Shape>(), want: { l: PoolLeg; s: Shape; keys: string[] }[] = [], due: typeof want = [], now = this.nowMs();
     for (const l of legs) {
       const a = at.get(l.pool); if (!a || out.has(l.pool) || a.owner.toBase58() !== DEXES[l.dex].program) continue;
-      try { DEXES[l.dex].view(a.data); const s = shapeOf(l.dex, a.data); if (!s) continue; out.set(l.pool, s); const w = this.ticks.wants(l.dex, l.pool, s, now); if (w.keys.length) (w.must ? want : due).push({ l, s, keys: w.keys }); } catch { /* reported below */ }
+      try { DEXES[l.dex].view(a.data); const s = shapeOf(l.dex, a.data); if (!s) continue; out.set(l.pool, s); const w = this.ticks.wants(l.dex, l.pool, s, now); if (w.keys.length && (w.must || this.calm)) (w.must ? want : due).push({ l, s, keys: w.keys }); } catch { /* reported below */ }
     }
     let room = MAX_KEYS_PER_READ - (want.reduce((n, w) => n + w.keys.length, 0) % MAX_KEYS_PER_READ || (want.length ? MAX_KEYS_PER_READ : 0)); for (const w of due) if (w.keys.length <= room) { room -= w.keys.length; want.push(w); }
     const got = new Map<string, AccountInfo<Buffer> | null>(), keys = want.flatMap((w) => w.keys); if (keys.length) try { await this.read(keys, got); } catch { /* what is known already stands, for a while */ }

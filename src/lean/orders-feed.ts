@@ -6,8 +6,11 @@
  * slot less EARLY_MS: a price serves the orders that arrived before that. For a waiting order the token's pools are read when the node should have the slot, and
  * again until it has; other markets are read now and then. There is no average: the fill is at the worse of this price and the market's mark, and the mark is the average.
  */
+import type { AccountInfo, Commitment, PublicKey } from "@solana/web3.js";
 import type { LoadedPolicy, PoolLeg } from "./pushfeed/policy.ts";
-import { legKey, MAX_KEYS_PER_READ, Unread, type PoolReader } from "./pushfeed/sources/pool.ts";
+import { Ticks } from "./pushfeed/sources/depth.ts";
+import { legKey, MAX_KEYS_PER_READ, PoolReader, Unread } from "./pushfeed/sources/pool.ts";
+import { NODE_LAG_SLOTS, SlotLine } from "./pushfeed/sources/slot-line.ts";
 import { LIQUIDITY_FLOOR_USD } from "./pushfeed/sources/index.ts";
 
 export interface FeedMarket { /** the pool's RiskCfg */ id: string; /** what the feed's policy says */ policy: LoadedPolicy["policy"]; /** the most open interest a side that the feed allows, 1e-6 USD */ capUsd: bigint }
@@ -16,6 +19,8 @@ export interface Tick { m: string; at: number; px: string; capUsd: string }
 export const HOT_MS = 600_000;
 /** how often a market is read without an order: while somebody has it open (the shown price, and "is there a live price"), and else */
 export const OPEN_MS = 1_000, COLD_MS = 5_000;
+/** the servers refuse orders on a price older than 12 s: a market that was not read for so long has its share of every call */
+export const URGENT_MS = 7_000;
 /** an order waits at most this long for its price */
 export const WANT_MS = 3_000;
 /** a state that began this long ago is a sign of a node that is far behind */
@@ -23,8 +28,8 @@ export const LATE_MS = 5_000;
 /** news of a slot is late by less than this, at its fastest: the first shred of a slot reaches a node 30 to 80 ms after it was made. Without it somebody who sees the
  *  first trades of a slot before we know that it has begun could still get the price from before it */
 export const EARLY_MS = 120;
-/** between two reads for the same waiting order */
-export const AGAIN_MS = 150;
+/** between two reads for the same waiting order; and for a market without one, after a read that had no answer */
+export const AGAIN_MS = 150, RETRY_MS = 1_000;
 /** open interest a side, at most this share of the least that was in the token's pools (both sides) in the last day, so nobody makes room with money that he
  *  takes out again. The feed's own cap was set from the depth at the launch, and the pool has its own limit (RiskController's loss book) */
 export const CAP_OF_DEPTH = 0.1, DAY_MS = 86_400_000;
@@ -70,11 +75,58 @@ const lengthOf = (h: { s: number; t: number }[], else_: number): number => { con
 /** Which slot runs, from every slot number that we heard and when. News is late by a varying time and never early, so slot X began no later than any of it
  *  says: the earliest of (heard s at t) -> t + (X - s) * the length of a slot. What is left is the delay of the fastest news: hence EARLY_MS.
  *  After a halt of the chain this would say hours too early for 30 slots, and no order had a price: what was heard before it is forgotten, once the slots have run on for STEADY_MS. */
+/** no chain makes a slot in less than 150 ms, and news of the same slot does not come from two nodes in the same order: further ahead than this a slot number is not believed (slot-line.ts, the robots' rule) */
+const FASTEST_MS = 180, AHEAD_SLOTS = 4;
+/** a node of which no news came for this long is gone (QUIET_MS: its news of the slots before is not relied on, four slots may be over sooner than usual); one whose news is this much later than usual, against the others, is as good as gone */
+const GONE_MS = 1_000, QUIET_MS = 500, SLIPS_MS = 100, /** seconds */ COMPARED = 10;
+/** with several nodes, one alone can not say that the chain stood still: it may be the node that fell behind. For so long its slots count as that much older, or until another node says the same */
+export const ALONE_MS = 600_000;
+/** how late the news of a node may be that was never heard together with another one. Measured for an hour on 26 Dec 2026: the slots of a free node were at most 277 ms behind those of the paid one, slots that are told by answers up to 1,141 ms */
+export const UNKNOWN_MS = 400, UNKNOWN_ANSWER_MS = 1_200;
+/** what is known of one source of slot numbers: `who` is "<node> ws" or "<node> http" */
+interface Source { h: { s: number; t: number }[]; /** by minutes: how much later than the first of all sources it was, at most and mostly */ late: { m: number; most: number; all: number[] }[] }
+const answers = (who: string) => who.endsWith(" http");
+/** the time of a message that a node dated itself: what it took to get here is not part of the news. A node whose clock is wrong counts with the time of arrival */
+export const dated = (at: number | undefined, now: number): number => (at !== undefined && at <= now && now - at <= 2_000 ? at : now);
+const median = (x: number[]) => [...x].sort((p, q) => p - q)[x.length >> 1]!;
 export class Slots {
   private h: { s: number; t: number }[] = []; newest = 0; /** the length of a slot before the last halt */ private was = 400;
-  hear(s: number, t: number) { const x = this.h.find((y) => y.s === s); if (x) x.t = Math.min(x.t, t); else { this.h.push({ s, t }); this.h.sort((p, q) => p.s - q.s); } if (s > this.newest) { this.newest = s; this.h = this.h.filter((y) => y.s >= s - 150); this.halt(); } }
+  private line = new SlotLine(() => FASTEST_MS, AHEAD_SLOTS); private from = new Map<string, Source>(); private lookedAt = 0; /** the source whose news is the first, as a rule: also while it is gone, for the others are not earlier for it */ private first?: string;
+  /** `nodes`: how many are listened to. With one there is nothing to compare its news with, and EARLY_MS is all there is */
+  constructor(private nodes = 1) {}
+  /** false = a slot that can not run yet: not believed */
+  hear(s: number, t: number, who = "1 ws"): boolean {
+    if (!this.line.hear(s, t)) return false;
+    let x = this.from.get(who); if (!x) this.from.set(who, (x = { h: [], late: [] })); const l = x.h[x.h.length - 1]; if (!l || s > l.s) x.h = [...x.h, { s, t }].filter((y) => y.s > s - 30);
+    this.take(s, t); if (this.alone && (t - this.alone.since > ALONE_MS || this.heard(this.alone.since, 5).length >= 2)) this.alone = undefined; if (t - this.lookedAt >= 1_000) { this.lookedAt = t; this.compare(t); } return true;
+  }
+  /**
+   * The first news of a slot is late by less than EARLY_MS; the news of another node, or an answer that shows a slot, is later than that. While the first node is heard that does no harm. When it falls silent its
+   * own last news holds for some seconds, and after that every slot would seem to begin later than it did: an order would get a price from before it arrived. So how late each source is, is learnt while there are
+   * several, and taken off when the first one is gone. One that was never heard beside another node counts as late as any we saw: then an order waits a moment longer.
+   */
+  private compare(t: number) {
+    const on = [...this.from].filter(([, x]) => x.h.length >= 5 && t - x.h[x.h.length - 1]!.t <= GONE_MS); if (on.length < 2 || !on.some(([w]) => !answers(w)) || new Set(on.map(([w]) => w.split(" ")[0])).size < Math.min(2, this.nodes)) return;
+    const d = this.ms, line = on.map(([w, x]) => ({ w, x, a: Math.min(...x.h.map((y) => y.t - (y.s - this.newest) * d)) })), least = Math.min(...line.map((y) => y.a)), m = Math.floor(t / 60_000);
+    for (const { x, a } of line) { let b = x.late[x.late.length - 1]; if (b?.m !== m) { x.late = x.late.filter((y) => y.m > m - 10); x.late.push((b = { m, most: 0, all: [] })); } b.most = Math.max(b.most, a - least); b.all.push(a - least); }
+    this.first = [...this.from].filter(([, x]) => x.late.length).map(([w, x]) => ({ w, v: median(x.late.map((y) => median(y.all))) })).reduce((p, q) => (q.v < p.v ? q : p)).w;
+  }
+  /** the nodes with at least `n` news since then */
+  private heard(since: number, n: number): string[] { return [...new Set([...this.from].filter(([, x]) => x.h.filter((y) => y.t >= since).length >= n).map(([w]) => w.split(" ")[0]!))]; }
+  /** what only one of several nodes says: how much later its slots are since then than by the ones before */ private alone?: { ms: number; since: number };
+  /** compared often enough to say how late it is */
+  private known(x: Source): boolean { return x.late.reduce((n, y) => n + y.all.length, 0) >= COMPARED; }
+  private lateBy(w: string, x: Source): number { const most = Math.max(0, ...x.late.map((y) => y.most)) + (x.late.length ? SLIPS_MS : 0); return this.known(x) ? most : Math.max(most, answers(w) ? UNKNOWN_ANSWER_MS : this.nodes < 2 ? 0 : UNKNOWN_MS); }
+  /** when the first node is gone, or slips: no slot began earlier than this, by what is known of the others */
+  private without(x: number, now: number): number {
+    const d = this.ms, line = (h: Source["h"]) => Math.min(...h.filter((y) => y.s > this.newest - 30).map((y) => y.t + (x - y.s) * d)), f = this.first === undefined ? undefined : this.from.get(this.first), last = f?.h[f.h.length - 1]?.t ?? -Infinity;
+    const rest = [...this.from].filter(([w, y]) => w !== this.first && y.h.length && now - y.h[y.h.length - 1]!.t <= LATE_MS); if (!rest.length || (f && now - last <= QUIET_MS && !rest.some(([, y]) => line(f.h) - line(y.h) > SLIPS_MS))) return Infinity;
+    // of those that are known the most careful one; else each has the most that any was ever late by, and one is enough
+    const sure = rest.filter(([, y]) => this.known(y)), least = (sure.length ? sure : rest).map(([w, y]) => line(y.h) - this.lateBy(w, y)).filter(Number.isFinite); return !least.length ? Infinity : sure.length ? Math.min(...least) : Math.max(...least);
+  }
+  private take(s: number, t: number) { this.len = undefined; const x = this.h.find((y) => y.s === s); if (x) x.t = Math.min(x.t, t); else { this.h.push({ s, t }); this.h.sort((p, q) => p.s - q.s); } if (s > this.newest) { this.newest = s; this.h = this.h.filter((y) => y.s >= s - 150); this.halt(); this.len = undefined; } }
   /** the length of a slot, ms */
-  get ms(): number { return this.pace ?? lengthOf(this.h, this.was); }
+  get ms(): number { return this.pace ?? (this.len ??= lengthOf(this.h, this.was)); } private len?: number;
   /** the last news before a hole that is not explained yet: until it is, no slot began later than this says */ private before?: { s: number; t: number }; /** the length of a slot before the last hole in the news: what came late since says nothing about it */ private pace?: number;
   private halt() {
     const h = this.h, end = h[h.length - 1]!.t; this.before = this.pace = undefined;
@@ -82,43 +134,84 @@ export class Slots {
       const span = end - h[i]!.t; if (h[i]!.t - h[i - 1]!.t <= STALL_MS) continue;
       const d = lengthOf(h.slice(0, i), this.was); this.pace ??= d; const from = h[i - 1]!, late = (y: { s: number; t: number }) => y.t - from.t - (y.s - from.s) * d, half = h[i]!.t + span / 2, least = (x: { s: number; t: number }[]) => Math.min(...x.map(late));
       const a = least(h.slice(i).filter((y) => y.t <= half)), b = least(h.slice(i).filter((y) => y.t > half)); if (Math.min(a, b) <= EARLY_MS) continue;
-      if (span >= STEADY_MS && h.length - i >= 4 && b > a - span / 15) { this.was = d; this.h = h.slice(i); this.pace = undefined; } else this.before = from;
+      if (span >= STEADY_MS && h.length - i >= 4 && b > a - span / 15) {
+        const since = h[i]!.t, by = Math.max(a, b), on = [...this.from].filter(([, y]) => y.h.some((z) => z.t >= since)); // (what the source is known to be late by is taken off in `without`)
+        if (this.nodes > 1 && this.heard(since, 1).length < 2 && by > EARLY_MS + Math.min(...on.map(([w, y]) => this.lateBy(w, y)))) this.alone = { ms: (this.alone?.ms ?? 0) + by + UNKNOWN_MS, since: end }; // (and slots are not all of one length: by how much is not known better)
+        this.was = d; this.h = h.slice(i); this.pace = undefined; for (const y of this.from.values()) y.h = y.h.filter((z) => z.s >= this.h[0]!.s);
+      } else this.before = from;
       return;
     }
   }
   /** when slot X began or will begin; undefined = nothing heard lately */
-  start(x: number, now: number): number | undefined { const d = this.ms; let t = Infinity, last = 0; for (const y of this.h) if (y.s >= this.newest - 30 || y === this.before) { t = Math.min(t, y.t + (x - y.s) * d); last = Math.max(last, y.t); } return t === Infinity || now - last > LATE_MS ? undefined : t; }
+  start(x: number, now: number): number | undefined { const t = this.told(x, now); return t === undefined ? undefined : Math.min(t, this.without(x, now)); }
+  private told(x: number, now: number): number | undefined { const d = this.ms; let t = Infinity, last = 0; for (const y of this.h) if (y.s >= this.newest - 30 || y === this.before) { t = Math.min(t, y.t + (x - y.s) * d); last = Math.max(last, y.t); } return t === Infinity || now - last > LATE_MS ? undefined : t - (this.alone?.ms ?? 0); }
   /** the slot that ran at time t */
   at(t: number, now: number): number | undefined { const b = this.start(this.newest, now); return b === undefined ? undefined : this.newest + Math.floor((t - b) / this.ms); }
 }
 /** at most `rate` reads a second, `burst` at once: a free node answers 40 in 10 s */
 export class Reads { private left: number; private t = 0; constructor(private rate: number, private burst: number) { this.left = burst; } have(now: number) { if (this.t) this.left = Math.min(this.burst, this.left + ((now - this.t) / 1000) * this.rate); this.t = now; return this.left; } take() { this.left--; } /** the node said: too many */ refused() { this.left = Math.min(this.left, -this.rate / 2); } }
-/** one reader with the slot of its last round: the oldest answer counts */
 /** how long a node that refused, or said nothing for ANSWER_MS, is left alone */
 export const AWAY_MS = 30_000, ANSWER_MS = 1_500;
-/** The nodes that the pools are read from, best first. When one refuses the next one is asked in the same round. All refuse: the round has no answer, as with one node. */
+/** a node this far behind the newest slot (the robots' limit, pool-nodes.ts), or whose answer shows the same slot for STOOD_MS, stands still: the next one is asked in the same round */
+export const LATE_SLOTS = NODE_LAG_SLOTS, STOOD_MS = 1_500;
+/** The nodes that the pools are read from, best first. When one refuses, or its answer is not to be believed, the next one is asked in the same round. All refuse: the round has no answer, as with one node. */
 export class Nodes<N> {
-  private away: number[];
-  constructor(private nodes: N[], private now: () => number, private log: (s: string) => void, private answerMs = ANSWER_MS) { this.away = nodes.map(() => 0); }
-  async ask<T>(f: (n: N) => Promise<T>): Promise<T> {
-    const t = this.now(), order = this.nodes.map((_, i) => i).sort((a, b) => Number(this.away[a]! > t) - Number(this.away[b]! > t) || a - b); let why: unknown;
+  private away: number[]; private reads: Reads[]; /** the slot of each node's answers, and since when it is that one */ private at: { slot: number; t: number }[];
+  constructor(private nodes: N[], private now: () => number, private log: (s: string) => void, private answerMs = ANSWER_MS, /** every call counts for the node that it goes to; one of `burst` is kept for the second call of a round */ limit?: { rate: number; burst: number }, private slots?: Slots) { this.away = nodes.map(() => 0); this.at = nodes.map(() => ({ slot: 0, t: 0 })); this.reads = limit ? nodes.map(() => new Reads(limit.rate, limit.burst - 1)) : []; }
+  /** for `OrdersFeed`: how many calls the best node that is not left alone has room for. They are taken in `ask`, one for each */
+  get room() { return { have: (t: number) => Math.max(0, ...this.reads.map((r, i) => (this.away[i]! > t && this.away.some((x) => x <= t) ? 0 : r.have(t)))), take: () => {}, refused: () => {} }; }
+  /** `slotOf`: the slot of the state in an answer. `more`: without this call the one before it was for nothing */
+  async ask<T>(f: (n: N) => Promise<T>, slotOf?: (r: T) => number, more = false): Promise<T> {
+    const t = this.now(), order = this.nodes.map((_, i) => i).sort((a, b) => Number(this.away[a]! > t) - Number(this.away[b]! > t) || a - b); let why: unknown, late: { r: T; slot: number } | undefined; const stood: { i: number; slot: number }[] = [];
+    const leave = (i: number, e: unknown) => { if (!this.away[i]) this.log(`node ${i + 1} of ${this.nodes.length} left alone: ${String((e as Error)?.message ?? e).replace(/https?:\S+/g, "").slice(0, 100)}`); this.away[i] = this.now() + AWAY_MS; };
+    const left = (slot: number) => { for (const x of stood) if (x.slot < slot) leave(x.i, new Error("stands still")); }; // (when the chain stands still, all of them do, and none is worse than the others)
     for (const i of order) {
+      const reads = this.reads[i]; if (reads && reads.have(this.now()) < (more ? 0 : 1)) { why ??= new Error("no call left for now"); continue; } reads?.take();
       let timer: ReturnType<typeof setTimeout> | undefined;
-      try { const r = await Promise.race([f(this.nodes[i]!), new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("no answer")), this.answerMs); })]); if (this.away[i]) { this.away[i] = 0; this.log(`node ${i + 1} of ${this.nodes.length} answers again`); } return r; }
-      catch (e) { why = e; if (!this.away[i]) this.log(`node ${i + 1} of ${this.nodes.length} left alone: ${String((e as Error)?.message ?? e).replace(/https?:\S+/g, "").slice(0, 100)}`); this.away[i] = this.now() + AWAY_MS; }
+      try {
+        const r = await Promise.race([f(this.nodes[i]!), new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("no answer")), this.answerMs); })]), slot = slotOf?.(r), end = this.now(), was = this.at[i]!;
+        if (slot !== undefined) {
+          // what it answers is the state at the end of that slot, so the next one runs: is that possible?
+          if (this.slots && !this.slots.hear(slot + 1, end, `${i + 1} http`)) { why = new Error(`names slot ${slot}, which can not be`); leave(i, why); continue; }
+          const stands = slot <= was.slot && end - was.t > STOOD_MS; if (slot > was.slot) this.at[i] = { slot, t: end };
+          if (stands || (this.slots && slot < this.slots.newest - LATE_SLOTS)) { stood.push({ i, slot }); if (!late || slot > late.slot) late = { r, slot }; continue; }
+          left(slot);
+        }
+        if (this.away[i]) { this.away[i] = 0; this.log(`node ${i + 1} of ${this.nodes.length} answers again`); } return r;
+      } catch (e) { why = e; if (/429|too many/i.test(String((e as Error)?.message))) reads?.refused(); leave(i, e); }
       finally { clearTimeout(timer); }
     }
+    if (late) { left(late.slot); return late.r; } // none is better: the state of its own slot, however old that is
     throw why;
   }
 }
+/** one reader with the slot of its last round: the oldest answer counts */
 export interface Lane { reader: PoolReader; /** starts a round */ reset(): void; slot(): number | undefined }
+/** what is used of a node (web3.js Connection) */
+export interface Dex {
+  getMultipleAccountsInfoAndContext(keys: PublicKey[], c?: Commitment): Promise<{ context: { slot: number }; value: (AccountInfo<Buffer> | null)[] }>;
+  onSlotUpdate(f: (u: { slot: number; type: string; timestamp?: number }) => void): unknown; onSlotChange(f: (s: { slot: number }) => void): unknown;
+}
+/** The pools are read from these nodes, best first, and the slots are heard from all of them: from the websocket of each, where the first shred of a slot is the earliest news that it runs, and from every answer: the state of slot X says that X is over */
+export function listen(dexes: Dex[], o: { now: () => number; log: (s: string) => void; /** calls a second to one node, and at once */ rate: number; burst: number; lanes?: number }): { slots: Slots; reads: Pick<Reads, "have" | "take" | "refused">; lanes: Lane[] } {
+  const slots = new Slots(dexes.length), ticks = new Ticks(), nodes = new Nodes(dexes, o.now, o.log, undefined, { rate: o.rate, burst: o.burst }, slots);
+  dexes.forEach((d, i) => { const who = `${i + 1} ws`; d.onSlotUpdate((u) => { if (u.type === "firstShredReceived" || u.type === "createdBank") slots.hear(u.slot, dated(u.timestamp, o.now()), who); }); d.onSlotChange((s) => slots.hear(s.slot, o.now(), who)); });
+  const lane = (): Lane => {
+    let slot: number | undefined, begun = false;
+    const c = { getMultipleAccountsInfo: async (ks: PublicKey[], co?: Commitment) => { const more = begun; begun = true; const r = await nodes.ask((n) => n.getMultipleAccountsInfoAndContext(ks, co), (x) => x.context.slot, more); slot = Math.min(slot ?? Infinity, r.context.slot); return r.value; } };
+    const reader = new PoolReader(c, o.now, 5_000, undefined, 0, "processed"); reader.ticks = ticks; return { reader, reset: () => { slot = undefined; begun = false; }, slot: () => slot };
+  };
+  return { slots, reads: nodes.room, lanes: Array.from({ length: o.lanes ?? 3 }, lane) };
+}
 
 export class OrdersFeed {
-  private markets = new Map<string, FeedMarket>(); private hotUntil = new Map<string, number>(); private readAt = new Map<string, number>(); /** per market the first arrival that has no price yet, and the last one */ private want = new Map<string, { a: number; b: number }>(); /** how long after a slot's end the node has it */ private lag = 100;
+  private markets = new Map<string, FeedMarket>(); private hotUntil = new Map<string, number>(); private readAt = new Map<string, number>(); /** the last try; `readAt` is the last one that had an answer */ private triedAt = new Map<string, number>(); /** per market the first arrival that has no price yet, and the last one */ private want = new Map<string, { a: number; b: number }>(); /** how long after a slot's end the node has it */ private lag = 100;
   private free: Lane[]; private turn = 0;
   readonly last = new Map<string, Tick>(); private depth = new Map<string, Lowest>(); fails = 0;
-  constructor(private o: { lanes: Lane[]; slots: Slots; reads: Reads; now: () => number; send: (t: Tick) => void; log: (s: string) => void; /** a side may be worth this share of the token's pools */ capShare?: number }) { this.free = [...o.lanes]; }
-  set(ms: FeedMarket[]) { this.markets = new Map(ms.map((m) => [m.id, m])); for (const k of [...this.last.keys(), ...this.depth.keys()]) if (!this.markets.has(k)) { this.last.delete(k); this.depth.delete(k); } }
+  constructor(private o: { lanes: Lane[]; slots: Slots; reads: Pick<Reads, "have" | "take" | "refused">; now: () => number; send: (t: Tick) => void; log: (s: string) => void; /** a side may be worth this share of the token's pools */ capShare?: number }) { this.free = [...o.lanes]; }
+  set(ms: FeedMarket[]) { this.markets = new Map(ms.map((m) => [m.id, m])); for (const k of [...this.last.keys()]) if (!this.markets.has(k)) this.last.delete(k);
+    // a list without a market can be one bad answer of a node: what its pools held in the last day is kept for a day, or that market would come back with the room of this moment
+    const old = Math.floor(this.o.now() / 3_600_000) - DAY_MS / 3_600_000; for (const [k, l] of this.depth) if (!this.markets.has(k) && !((l.hours[l.hours.length - 1]?.t ?? 0) > old)) this.depth.delete(k); }
   /** what the last day's least depths are, by market, for a file */
   get depths(): string { return JSON.stringify(Object.fromEntries([...this.depth].map(([k, l]) => [k, l.hours]))); }
   /** before the first `set`; what is not of this form is left out */
@@ -128,28 +221,34 @@ export class OrdersFeed {
   /** an order for this market has just arrived */
   order(id: string) { if (!this.markets.has(id)) return; this.hot(id); const b = this.o.now(), w = this.want.get(id); if (w) w.b = b; else this.want.set(id, { a: b, b }); }
   get hotCount() { const t = this.o.now(); return [...this.hotUntil.values()].filter((x) => x > t).length; }
-  /** which markets to read now: those with an order whose slot the node should have (a different first one each time, should they not all fit), then the ones that are due */
+  /**
+   * Which markets to read now: those with an order whose slot the node should have (a different first one each time, should they not all fit), and with them, one for every two, the ones that
+   * were not read for URGENT_MS, those that waited longest first. So nobody's orders take the whole of a call, and the other markets keep their prices. What is free in a call goes to the ones that are due. Due ones alone are read only while calls are left for orders.
+   */
   pick(t: number): FeedMarket[] {
     for (const [id, w] of this.want) if (t - w.a > WANT_MS) { if (t - w.b > WANT_MS) this.want.delete(id); else w.a = w.b; }
     const left = this.o.reads.have(t); if (left < 1) return [];
-    const wait: FeedMarket[] = [], due: FeedMarket[] = [];
+    const wait: FeedMarket[] = [], due: { m: FeedMarket; over: number; ago: number }[] = [];
     for (const m of this.markets.values()) {
-      const w = this.want.get(m.id), ago = t - (this.readAt.get(m.id) ?? 0);
-      if (w) { const s = this.o.slots.at(w.a + EARLY_MS, t), ready = s === undefined ? undefined : this.o.slots.start(s + 1, t); if (ago >= AGAIN_MS && (ready === undefined || t >= ready + this.lag)) wait.push(m); }
-      else if (left >= 3 && ago >= ((this.hotUntil.get(m.id) ?? 0) > t ? OPEN_MS : COLD_MS)) due.push(m);
+      const w = this.want.get(m.id), ago = t - (this.readAt.get(m.id) ?? 0), tried = t - (this.triedAt.get(m.id) ?? 0);
+      if (w) { const s = this.o.slots.at(w.a + EARLY_MS, t), ready = s === undefined ? undefined : this.o.slots.start(s + 1, t); if (tried >= AGAIN_MS && (ready === undefined || t >= ready + this.lag)) wait.push(m); }
+      else { const over = ago / ((this.hotUntil.get(m.id) ?? 0) > t ? OPEN_MS : COLD_MS); if (over >= 1 && tried >= RETRY_MS) due.push({ m, over, ago }); }
     }
-    const k = wait.length ? this.turn++ % wait.length : 0, out: FeedMarket[] = []; let keys = 2;
-    for (const m of [...wait.slice(k), ...wait.slice(0, k), ...due]) { const n = 3 * legsOf(m).length; if (keys + n > MAX_KEYS_PER_READ) break; keys += n; out.push(m); }
+    if (!wait.length && left < 3) return [];
+    due.sort((x, y) => y.over - x.over); const k = wait.length ? this.turn++ % wait.length : 0, first = [...wait.slice(k), ...wait.slice(0, k)], then = due.filter((x) => x.ago >= URGENT_MS), rest = due.filter((x) => x.ago < URGENT_MS), out: FeedMarket[] = [], seen = new Set<string>(); let keys = 2;
+    const fits = (m: FeedMarket): boolean => { const l = legsOf(m).flatMap((x) => [x.pool, ...(x.quote ? [x.quote.pool] : [])]).filter((x) => !seen.has(x)), n = 3 * new Set(l).size; if (keys + n > MAX_KEYS_PER_READ) return false; keys += n; l.forEach((x) => seen.add(x)); out.push(m); return true; };
+    for (let i = 0, full = false; !full && (first.length || then.length || rest.length); i++) { const m = (i % 3 === 2 ? then.shift()?.m : first.shift()) ?? first.shift() ?? (then.shift() ?? rest.shift())!.m; full = !fits(m); }
     return out;
   }
   async round(): Promise<void> {
     const lane = this.free.pop(); if (!lane) return;
     try {
-      const t = this.o.now(), ms = this.pick(t); if (!ms.length) return; this.o.reads.take(); const first = new Set(ms.filter((m) => { const w = this.want.get(m.id); return w && (this.readAt.get(m.id) ?? 0) < w.a; }).map((m) => m.id)); ms.forEach((m) => this.readAt.set(m.id, t)); lane.reset();
+      const t = this.o.now(), ms = this.pick(t); if (!ms.length) return; this.o.reads.take(); const first = new Set(ms.filter((m) => { const w = this.want.get(m.id); return w && (this.triedAt.get(m.id) ?? 0) < w.a; }).map((m) => m.id)); ms.forEach((m) => this.triedAt.set(m.id, t)); lane.reset(); lane.reader.calm = !ms.some((m) => this.want.has(m.id));
       const legs = ms.flatMap((m) => legsOf(m).flatMap((l) => (l.quote ? [l, l.quote] : [l]))), mine = new Set(ms.flatMap((m) => legsOf(m).map(legKey)));
-      const res = await lane.reader.sample(legs, mine), slot = lane.slot(), end = this.o.now(), over = slot === undefined ? undefined : this.o.slots.start(slot + 1, end), at = over === undefined ? undefined : over - EARLY_MS; if (at === undefined || end - at > LATE_MS) { this.fail("a node far behind, or no slots heard"); return; }
+      const res = await lane.reader.sample(legs, mine), slot = lane.slot(), end = this.o.now(), over = slot === undefined ? undefined : this.o.slots.start(slot + 1, end), at = over === undefined ? undefined : Math.min(over, end) - EARLY_MS; // (a state that we have is of a slot that is over)
+       if (at === undefined || end - at > LATE_MS) { this.fail("a node far behind, or no slots heard"); return; }
       for (const m of ms) {
-        const w = this.want.get(m.id);
+        const w = this.want.get(m.id); if (!legsOf(m).some((l) => [l, l.quote].some((y) => y && res.get(legKey(y)) instanceof Unread))) this.readAt.set(m.id, t);
         if (w && first.has(m.id)) this.lag = Math.min(600, Math.max(0, this.lag + (at > w.a ? -10 : 20))); // two of three first reads have the slot
         const p = priceOf(m, lane.reader, (l) => res.get(legKey(l)) === null); if (!p) continue;
         // a pool that the node did not answer for has its money still: with more in it than in those that were read there is no price in this round. The small one alone is cheap to push

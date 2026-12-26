@@ -6,6 +6,8 @@
  * A line that is confirmed is never taken back for words behind it: those come from a node that is late.
  */
 export const SURE = 3;
+/** 3 s: with an answer this far behind the newest one seen the next node is asked. Measured on 26 Dec 2026: the free nodes were 0 to 3 slots behind the paid one */
+export const NODE_LAG_SLOTS = 15;
 export class SlotLine {
   private line?: { slot: number; t: number; n: number }; private odd?: { slot: number; t: number; n: number };
   /** `ahead`: so many slots may a word be off the line (nodes are not equally fast, and are asked at uneven times) */

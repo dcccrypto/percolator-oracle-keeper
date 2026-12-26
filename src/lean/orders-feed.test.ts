@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { Nodes, CAP_MAINNET, CAP_OF_DEPTH, capShare, COLD_MS, DAY_MS, EARLY_MS, HOT_MS, LATE_MS, Lowest, MAINNET, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, STEADY_MS, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
+import { Nodes, CAP_MAINNET, CAP_OF_DEPTH, capShare, COLD_MS, dated, DAY_MS, EARLY_MS, HOT_MS, LATE_MS, Lowest, MAINNET, OPEN_MS, OrdersFeed, priceOf, Reads, Slots, STEADY_MS, WANT_MS, type FeedMarket, type Tick } from "./orders-feed.ts";
 import { loadPolicy, type PoolLeg } from "./pushfeed/policy.ts";
 import { DEXES, legKey, PoolReader, Unread } from "./pushfeed/sources/pool.ts";
 import { expandUserPolicy, SOL_USD_LEG, USDC_MINT, type FeedEvent } from "./pushfeed/user-policy.ts";
@@ -89,6 +89,19 @@ test("more waiting markets than one call can carry: they take turns", () => {
   const ms = Array.from({ length: 40 }, (_, i) => market(`m${i}`, -9, [["ps", P[0], "SOL"]])), s = start(base(), ms); s.tick(10_000); const t0 = s.t; ms.forEach((m) => s.f.order(m.id)); const seen = new Map<string, number>();
   for (let i = 0; i < 40; i++) for (const m of s.f.pick(t0 + 1_000 + i)) seen.set(m.id, (seen.get(m.id) ?? 0) + 1); assert.equal(seen.size, 40); assert.ok(Math.min(...seen.values()) >= 30);
 });
+test("which markets go into a call: the ones with an order first, one in three to those that were not read for long, and without orders some calls are kept back", async () => {
+  const ms = Array.from({ length: 60 }, (_, i) => market(`m${i}`, -9, [["ps", Keypair.generate().publicKey.toBase58(), "SOL"]])), s = start(base(), ms); s.tick(10_000); s.f.order("m57"); s.f.order("m58"); s.f.order("m59"); s.tick(600);
+  const got = s.f.pick(s.t).map((m) => m.id); assert.deepEqual(got.slice(0, 5).sort(), ["m0", "m57", "m58", "m59", "m1"].sort(), got.join()); assert.ok(["m57", "m58", "m59"].includes(got[0]!)); assert.ok(got.length > 25, "and the call is filled");
+  const r = base(), z = start(r, [market("a"), market("b")], 2, 1e-9); for (let i = 0; i < 20; i++) { z.tick(COLD_MS); await z.f.round(); } assert.equal(r.legs.length, 6, "two of eight are left"); z.f.order("a"); z.tick(600); await z.f.round(); assert.equal(r.legs.length, 7, "for an order"); assert.ok(z.out.at(-1)!.at > z.t - 600);
+});
+test("a pool that was not read, or whose SOL was not: no price from the others if it holds more than they do", async () => {
+  for (const [side, prices] of [[15_000, 1], [21_000, 0]] as const) for (const what of ["pool", "SOL"]) { // $20,000 a side in the pool that is read
+    const pools: FeedEvent["p"] = what === "pool" ? [["ps", P[0], "USDC"], ["rl", P[1], "USDC"]] : [["ps", P[0], "USDC"], ["rl", P[1], "SOL"]], r = new Fake({ [sol]: 200, [P[0]]: 0.002, [P[1]]: what === "pool" ? 0.002 : 0.00001 }, { [P[0]]: 20_000, [P[1]]: what === "pool" ? side : side / 200 }), s = start(r, [market("a", -9, pools)]);
+    await s.f.round(); assert.equal(s.out.length, 1); r.unread.add(what === "pool" ? P[1] : sol); s.tick(COLD_MS); await s.f.round(); assert.equal(s.out.length, 1 + prices, `${what} ${side}`);
+    if (!prices) { r.unread.clear(); s.tick(1_000); await s.f.round(); assert.equal(s.out.length, 2, "and it is read again after a second"); }
+  }
+});
+test("a message that a node dated itself counts from then, unless its clock can not be right", () => { assert.equal(dated(9_900, 10_000), 9_900); assert.equal(dated(undefined, 10_000), 10_000); assert.equal(dated(10_001, 10_000), 10_000); assert.equal(dated(7_999, 10_000), 10_000); });
 test("the room follows the least depth of the last day", () => {
   const l = new Lowest(), h = 3_600_000; assert.equal(l.add(50_000, 10 * h), 50_000); assert.equal(l.add(20_000, 11 * h), 20_000); assert.equal(l.add(900_000, 11 * h + 5), 20_000, "money put in for a moment makes no room");
   assert.equal(l.add(900_000, 34 * h), 20_000); assert.equal(l.add(900_000, 35 * h), 900_000, "a day later the low hour is gone");
