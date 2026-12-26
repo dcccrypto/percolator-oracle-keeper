@@ -128,11 +128,12 @@ export class SourceHub {
     }
     if (legs.length) await this.ctx.pool?.sample(legs, floor, new Set(), true);
   }
-  /** a look at the pools between two beats (PoolReader.glance). Whatever goes wrong is told by the next beat */
+  /** a look at the pools between two beats (PoolReader.glance). Whatever goes wrong is told by the next beat, which comes as ever: a refused look only ends the looks for a while */
+  private noLookUntil = -Infinity;
   async glance(policies: Policy[]): Promise<void> {
-    if ((this.backoffUntil.get("pool") ?? 0) > this.ctx.nowMs()) return;
+    if (Math.max(this.noLookUntil, this.backoffUntil.get("pool") ?? 0) > this.ctx.nowMs()) return;
     const legs: Parameters<NonNullable<SourceCtx["pool"]>["sample"]>[0] = [], shared = new Set<string>(); for (const p of policies) for (const s of p.sources) if (s.kind === "pool" && !isMute(p, sourceId(s))) { legs.push(s, ...(s.quote ? [s.quote] : [])); if (s.quote) shared.add(legKey(s.quote)); }
-    if (legs.length) try { await this.ctx.pool?.glance?.(legs, shared); } catch (e) { if (/429/.test(String((e as Error)?.message))) this.backoffUntil.set("pool", this.ctx.nowMs() + RATE_LIMIT_BACKOFF_MS); }
+    if (legs.length) try { await this.ctx.pool?.glance?.(legs, shared); } catch (e) { if (/429/.test(String((e as Error)?.message))) this.noLookUntil = this.ctx.nowMs() + RATE_LIMIT_BACKOFF_MS; }
   }
   /** the next fetch reads the pools again, however recent the last read (unless the reader rests or backs off) */
   expirePool(): void { const c = this.cache.get("pool"); if (c) c.atMs = -Infinity; }

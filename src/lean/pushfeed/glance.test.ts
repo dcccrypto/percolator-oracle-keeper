@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
 import { loadPolicy, type PoolLeg } from "./policy.ts";
 import { GLANCE_LAST_MS, GLANCE_MS, PushFeedPusher, type Hub } from "./pusher.ts";
-import { firstOf } from "./sources/pool-nodes.ts";
+import { firstOf, type PoolNode } from "./sources/pool-nodes.ts";
 import { SourceHub } from "./sources/index.ts";
 import { legKey, MAX_KEYS_PER_READ, PoolReader, WHIRLPOOL_PROGRAM, type PoolConn } from "./sources/pool.ts";
 import { feedAccount, PROG, SET, setAccount } from "./testkit.ts";
@@ -44,14 +44,13 @@ test("nobody can know when the looks are, and none is on its way when the beat c
   for (let s = 1; s < 7; s++) { const n = after.filter((ms) => ms >= s * 1_000 && ms < (s + 1) * 1_000).length; assert.ok(n > 5 && n < looks.length / 2, `second ${s}: ${n} of ${looks.length}`); }
 });
 test("a look costs one call, only when the next round does not have to wait for it, and all pools have their turn", async () => {
-  let now = T0; const calls: { t: number; keys: string[] }[] = [], node = (most?: number): PoolConn => ({ ...(most ? { most } : {}), async getMultipleAccountsInfo(ks) { calls.push({ t: now, keys: ks.map((k) => k.toBase58()) }); return ks.map(() => at(100)); } });
+  let now = T0; const calls: { t: number; keys: string[] }[] = [], node = (): PoolConn => ({ async getMultipleAccountsInfo(ks) { calls.push({ t: now, keys: ks.map((k) => k.toBase58()) }); return ks.map(() => at(100)); } });
   const legs = Array.from({ length: 250 }, leg), quote = legs[200]!, shared = new Set([legKey(quote)]);
   const small = new PoolReader(node(), () => now, undefined, 4); for (let i = 0; i < 6; i++) { await small.sample(legs); for (const ms of [2_500, 5_000]) { now += ms; await small.glance(legs); } now += 2_500; assert.equal(small.resting, false, "the round comes as if nobody had looked"); }
   for (const c of calls) assert.ok(calls.filter((x) => x.t > c.t - 10_000 && x.t <= c.t).length <= 4); assert.ok(calls.length > 18, "and one look fits in");
   const none = new PoolReader(node(), () => now, undefined, 3); await none.sample(legs); now += 5_000; assert.equal(await none.glance(legs), false);
   calls.length = 0; const r = new PoolReader(node(), () => now, undefined, 8); for (let i = 0; i < 3; i++) { now += 3_000; assert.equal(await r.glance(legs, shared), true); } assert.equal(calls.length, 3);
   assert.ok(calls.every((c) => c.keys.length < MAX_KEYS_PER_READ && c.keys[0] === quote.pool), "the quote's own price in each"); assert.equal(new Set(calls.flatMap((c) => c.keys)).size, 250);
-  calls.length = 0; await new PoolReader(node(10), () => now).glance(legs); assert.ok(calls[0]!.keys.length < 30, `a node that takes 10 accounts a call: ${calls[0]!.keys.length}`);
 });
 test("a look that fails, or is still on its way, takes nothing from the round", async () => {
   let now = T0, bad = false, free: (() => void) | undefined; const l = leg(), r = new PoolReader({ async getMultipleAccountsInfo(ks) { if (bad) throw new Error("no"); if (free) await new Promise<void>((ok) => { free = ok; }); return ks.map(() => at(100)); } }, () => now, undefined, 8);
@@ -62,11 +61,16 @@ test("the looks of ten seconds and the round after them stay inside the budget t
   let now = T0; const r = new PoolReader({ async getMultipleAccountsInfo(ks) { return ks.map(() => at(100)); } }, () => now, undefined, 4), legs = Array.from({ length: 250 }, leg); await r.sample(legs); // three calls of four
   now += 7_600; assert.equal(await r.glance(legs), true); now += 1_000; assert.equal(await r.glance(legs), false, "the fifth call in 10 s"); now += 3_000; assert.equal(await r.glance(legs), false, "the round is over ten seconds old, the next one needs as much"); now += 6_100; assert.equal(await r.glance(legs), true);
 });
-test("the hub: no look at a pool that counts for nothing, none after the node said 429 until its rest is over; a list of nodes says how many accounts the one that answers takes", async () => {
+test("the hub: no look at a pool that counts for nothing, none for a while after the node said 429, but the beat reads as ever", async () => {
   let now = T0, bad = false; const seen: string[][] = [], good = leg(), mute = { ...leg(), dex: "meteora-dlmm" as const }, conn: PoolConn = { async getMultipleAccountsInfo(ks) { seen.push(ks.map((k) => k.toBase58())); if (bad) throw new Error("429 Too Many Requests"); return ks.map(() => at(100)); } };
   const hub = new SourceHub({ fetchFn: (async () => new Response("{}")) as never, nowMs: () => now, timeoutMs: 1_000, hermes: { url: "https://h" }, jupiter: { url: "https://j" }, coingecko: { url: "https://c", plan: "demo" }, pool: new PoolReader(conn, () => now), allowFixed: false });
   const p = { feed: "f", market: "M", token: { mint: SOL }, sources: [good, mute].map((l) => ({ kind: "pool", ...l, twapSec: 20, maxAgeSec: 20 })) } as never; await hub.glance([p]); assert.deepEqual(seen, [[good.pool]]);
-  bad = true; now += 3_000; await hub.glance([p]); now += 3_000; await hub.glance([p]); assert.equal(seen.length, 2); bad = false; now += 10_000; await hub.glance([p]); assert.equal(seen.length, 3);
-  let down = false; const node = (most?: number) => ({ ...(most ? { most } : {}), async getMultipleAccountsInfoAndContext(ks: PublicKey[]) { if (down && !most) throw new Error("no"); return { context: { slot: 1 }, value: ks.map(() => null) }; } }), two = firstOf([node(), node(10)], { now: () => now });
-  assert.equal(two.most, 100); down = true; await two.getMultipleAccountsInfo([new PublicKey(SOL)]); assert.equal(two.most, 10);
+  bad = true; now += 3_000; await hub.glance([p]); now += 3_000; await hub.glance([p]); assert.equal(seen.length, 2); bad = false; await hub.fetch([p]); const n = seen.length; assert.ok(n > 2); now += 1; await hub.glance([p]); assert.equal(seen.length, n); now += 10_000; await hub.glance([p]); assert.equal(seen.length, n + 1);
+});
+test("looks go to the nodes that take a whole call, in their order; a refused one changes nothing for the beats, and with none of them there is no look", async () => {
+  let now = T0; const bad = new Set<string>(), calls: string[] = [], said: string[] = [], l = leg(), node = (name: string, most?: number): PoolNode => ({ ...(most ? { most } : {}), async getMultipleAccountsInfoAndContext(ks) { calls.push(name); if (bad.has(name)) throw new Error("429"); return { context: { slot: 1_000 + Math.floor((now - T0) / 216) }, value: ks.map(() => at(100)) }; } });
+  const o = { now: () => now, log: (x: string) => said.push(x) }, r = new PoolReader(firstOf([node("free", 10), node("beta"), node("paid", 100)], o), () => now), did = () => calls.splice(0).join(); await r.sample([l]); assert.equal(did(), "free");
+  now += 3_000; assert.equal(await r.glance([l]), true); assert.equal(did(), "beta"); bad.add("beta"); now += 3_000; await r.glance([l]); assert.equal(did(), "beta,paid"); now += 3_000; await r.glance([l]); assert.equal(did(), "paid", "the one that refused rests");
+  bad.add("free"); now += 1_000; await r.sample([l]).catch(() => {}); assert.equal(did(), "free,beta,paid", "for the beats beta was not left alone"); assert.deepEqual(said, ["PFP POOLNODE now=2"]);
+  bad.clear(); const small = new PoolReader(firstOf([node("free", 10)], o), () => now); await small.sample([l]); assert.equal(await small.glance([l]), false);
 });

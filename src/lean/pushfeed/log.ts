@@ -14,7 +14,7 @@ export const mask = (x: unknown): string => {
   for (const s of secrets) if (/^[\w-]{12,}$/.test(s)) t = t.replace(new RegExp(`${s.slice(0, 8)}[\\w-]*`, "g"), "***");
   return t;
 };
-export const addSecret = (s: string | undefined): void => { if (s && s.length >= 8) secrets.add(s); };
+export const addSecret = (s: string | undefined): void => { if (s && s.length >= 4) secrets.add(s); };
 export const makeMasker = () => ({ mask, addSecret });
 /** what went wrong, without our keys. Masked before it is cut: a cut can go through a key */
 export const errText = (e: unknown, most = 300): string => mask((e as Error)?.message ?? e).slice(0, most);
