@@ -203,3 +203,10 @@ test("still: the two clocks agree, or jitter by a second or two: posts as ever, 
 test("the chain's clock does not show: posts as ever, and it is told", async () => {
   const r = await chain(() => 0, 90, true); assert.ok(r.gap <= 6 && !r.refused.length); assert.ok(r.logs.some((l) => l.includes("clock_unread")));
 });
+test("a pool that nobody read for over a minute did not stand still for all we know; an index 10 slots behind is not late, one 40 behind is", async () => {
+  const hub = new SourceHub({ nowMs: () => 0 } as never) as unknown as { stood(id: string, x: { spot: number; time: number }, own: boolean): { since: number } };
+  for (const [gap, since] of [[59, 0], [61, 61]] as const) { hub.stood(`p${gap}`, { spot: 1, time: 0 }, false); assert.equal(hub.stood(`p${gap}`, { spot: 1.001, time: gap }, false).since, since); }
+  let t = 1_800_000_000_000; const slot = () => 1_000 + Math.floor((t - 1_800_000_000_000) / 216), r = new PoolReader({ getMultipleAccountsInfo: async () => [], getMultipleAccountsInfoAndContext: async (ks) => ({ context: { slot: slot() }, value: ks.map(() => null) }) }, () => t);
+  for (let i = 0; i < 6; i++) { t += 10_000; await r.sample([{ dex: "orca-whirlpool", pool: "So11111111111111111111111111111111111111112", baseMint: "a", quoteMint: "b", baseDecimals: 6, quoteDecimals: 6 }]); }
+  assert.equal(r.lagSec(slot() - 10, t), 0); assert.ok(Math.abs(r.lagSec(slot() - 40, t) - 8.6) < 1, `${r.lagSec(slot() - 40, t)}`);
+});

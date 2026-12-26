@@ -9,7 +9,7 @@ import { Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
 import { DEVNET_GENESIS, EndpointRing, MAINNET_GENESIS, expectedGenesis, type PusherConn } from "./endpoints.ts";
 import { parseConfig, readHermesKey, secretsOf } from "./config.ts";
 import { chunk, ensureLut, LUT_EXTEND_CHUNK, lutMissing, lutPlan } from "./lut.ts";
-import { makeMasker, pfp } from "./log.ts";
+import { errText, makeMasker, pfp } from "./log.ts";
 import { feedAccount, setAccount, PROG, SET } from "./testkit.ts";
 import { loadPolicy } from "./policy.ts";
 import { PushFeedPusher } from "./pusher.ts";
@@ -239,6 +239,7 @@ test("masking: a key that was cut off with the message is masked too", () => {
   const m = makeMasker(), key = "k3y-made-up-0123456789abcdef"; m.addSecret(key); const said = `401 Unauthorized: bad key ${key} in /?token=${key}`;
   for (let n = 0; n <= said.length; n++) { const t = m.mask(said.slice(0, n)); for (let i = 0; i + 8 <= key.length; i++) assert.ok(!t.includes(key.slice(i, i + 8)), t); }
   assert.equal(m.mask("a k3y-mad of nothing"), "a k3y-mad of nothing");
+  for (let n = 1; n < 12; n++) assert.ok(!errText(new Error("x".repeat(300 - n) + key)).includes("k3"), "an error is masked before it is cut");
 });
 test("a node or a service that quotes our key puts it in no file: health, the cache that the robots share", async () => {
   const key = "made-up-key-1234abcd5678", dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfk-")), now = Date.now(), { mask, addSecret } = makeMasker(); addSecret(key);
