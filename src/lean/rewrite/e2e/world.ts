@@ -62,7 +62,7 @@ export class World {
   readonly vault: PublicKey; readonly pushProg = Keypair.generate().publicKey; readonly pythOwner = Keypair.generate().publicKey;
   readonly feeds: Feed[] = []; readonly launched: Launched[] = []; readonly traders: Trader[] = [];
   /** what the node makes of a list of accounts */ list: (rows: any[]) => any[] = (rows) => rows;
-  /** ms of the test clock */ ms = 1_800_000_000_000; private frac = 0;
+  /** ms of the test clock */ ms = 1_800_000_000_000; private frac = 0; /** of this world; the default is SLOT_MS */ slotMs = SLOT;
   private queue: Queued[] = []; private readonly statuses = new Map<string, { slot: number; err: unknown }>(); private hash = 0;
   /** what went to the chain: for the assertions */
   readonly landed: { sig: string; slot: number; ok: boolean; err: string | null; ops: string[]; keys: string[]; bytes: number; cu: number; logs: string[] }[] = []; readonly calls: { method: string; ms: number }[] = [];
@@ -98,7 +98,7 @@ export class World {
   private clock(slot: bigint): void { const c = this.svm.getClock(); this.svm.setClock(new this.lite.Clock(slot, c.epochStartTimestamp, c.epoch, c.leaderScheduleEpoch, this.unix)); }
   /** time passes, slot by slot; what was sent lands; the price pusher posts every 20 s and whenever a price moved */
   pass(ms: number): void {
-    this.frac += ms; while (this.frac >= SLOT) { this.frac -= SLOT; this.ms += SLOT; this.clock(BigInt(this.slot) + 1n); for (const f of this.feeds) if (f.live && this.slot % 50 === 0) this.post(f, f.price); this.land(); for (const x of this.later.splice(0)) if (x.ms <= this.ms) x.f(); else this.later.push(x); }
+    this.frac += ms; while (this.frac >= this.slotMs) { this.frac -= this.slotMs; this.ms += this.slotMs; this.clock(BigInt(this.slot) + 1n); for (const f of this.feeds) if (f.live && this.slot % 50 === 0) this.post(f, f.price); this.land(); for (const x of this.later.splice(0)) if (x.ms <= this.ms) x.f(); else this.later.push(x); }
   }
   private land(): void { const q = this.queue; this.queue = []; for (const x of q) if (this.slot < x.at) this.queue.push(x); else if (this.slot <= x.until) this.statuses.set(x.sig, this.exec(x.tx, x.raw.length, x.sig)); }
 
@@ -219,14 +219,14 @@ export class World {
     return new LaunchKeeper({ gatherMs: 0, cfg: loadRewriteConfig(this.manifest(o), o.env ?? {}), conn: this.conn, watch: o.told ? this.ws : null, payer: this.keeperKey, live: o.live ?? true, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
   }
   /** the websocket: who listens to what; `tell` passes on what an account says now, and waits until the keeper has done what it does about it */
-  readonly listens = new Map<number, { key: string; program: boolean; size: number; f: (...a: any[]) => void }>(); private subs = 0;
-  readonly ws: any = { onAccountChange: (k: PublicKey, f: any) => { this.listens.set(++this.subs, { key: k.toBase58(), program: false, size: 0, f }); return this.subs; }, onProgramAccountChange: (k: PublicKey, f: any, o: any) => { this.listens.set(++this.subs, { key: k.toBase58(), program: true, size: o.filters[0].dataSize, f }); return this.subs; }, removeAccountChangeListener: async (id: number) => { this.listens.delete(id); } };
-  async tell(k: PublicKey): Promise<void> { const a = this.get(k)!, c = { slot: this.slot }; for (const x of [...this.listens.values()]) if (x.program ? x.key === a.owner.toBase58() && x.size === a.data.length : x.key === k.toBase58()) if (x.program) x.f({ accountId: k, accountInfo: a }, c); else x.f(a, c); for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); }
+  readonly listens = new Map<number, { key: string; program: boolean; size: number; /** the first byte of a second filter, and where */ byte?: [number, number]; f: (...a: any[]) => void }>(); private subs = 0;
+  readonly ws: any = { onAccountChange: (k: PublicKey, f: any) => { this.listens.set(++this.subs, { key: k.toBase58(), program: false, size: 0, f }); return this.subs; }, onProgramAccountChange: (k: PublicKey, f: any, o: any) => { this.listens.set(++this.subs, { key: k.toBase58(), program: true, size: o.filters[0].dataSize, ...(o.filters[1] ? { byte: [o.filters[1].memcmp.offset, bs58.decode(o.filters[1].memcmp.bytes)[0]] as [number, number] } : {}), f }); return this.subs; }, removeAccountChangeListener: async (id: number) => { this.listens.delete(id); } };
+  async tell(k: PublicKey): Promise<void> { const a = this.get(k)!, c = { slot: this.slot }; for (const x of [...this.listens.values()]) if (x.program ? x.key === a.owner.toBase58() && x.size === a.data.length && (!x.byte || a.data[x.byte[0]] === x.byte[1]) : x.key === k.toBase58()) if (x.program) x.f({ accountId: k, accountInfo: a }, c); else x.f(a, c); for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); }
   /** a takeover portfolio of the keeper */
   taker(money: bigint): Trader { return this.trader(money, this.keeperKey); }
   /** runs the keeper for `ms` of test time, or until `done` */
   async run(k: Pick<Keeper, "round" | "quiet">, ms: number, done?: () => boolean): Promise<number> {
-    const t0 = this.ms, end = t0 + ms; while (this.ms < end) { const pause = await k.round(); await k.quiet(); if (done?.()) break; this.pass(Math.max(SLOT, pause)); } return this.ms - t0;
+    const t0 = this.ms, end = t0 + ms; while (this.ms < end) { const pause = await k.round(); await k.quiet(); if (done?.()) break; this.pass(Math.max(this.slotMs, pause)); } return this.ms - t0;
   }
   /** requests in the last `ms`, by method */
   requests(ms: number): Record<string, number> { const out: Record<string, number> = {}; for (const c of this.calls) if (c.ms > this.ms - ms) out[c.method] = (out[c.method] ?? 0) + 1; return out; }
