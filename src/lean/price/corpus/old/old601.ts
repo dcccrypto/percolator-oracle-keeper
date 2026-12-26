@@ -1,6 +1,6 @@
 /**
  * #601 (d4ab032e): the orders feed, wired as src/lean-orders-feed.ts of that head wires it, with the third source for slots that its last review recommended:
- * two nodes that are read, the third heard only. An order gets the first price made after it arrived, as the price server takes it.
+ * two nodes that are read, the third heard only (CORPUS_OLD_TWO=1: no third, as the head's launch script sets it). An order gets the first price made after it arrived, as the price server takes it.
  */
 import { Keypair } from "@solana/web3.js";
 import type { Impl, Sim } from "../sim.ts";
@@ -35,7 +35,7 @@ export function create(given: Env, cfg: PriceCfg, sim: Sim): Impl {
   };
   const all = cfg.providers.map((_, i) => dex(i));
   // the head of round 1 (3154f6cd) wires its slots by hand: from the first node only
-  const hear = () => feedMod.listen ? feedMod.listen(all.slice(0, 2), { now: env.now, log: env.log, rate: 3.2, burst: 8, ears: all.slice(2) }) : (() => {
+  const hear = () => feedMod.listen ? feedMod.listen(all.slice(0, 2), { now: env.now, log: env.log, rate: 3.2, burst: 8, ears: process.env.CORPUS_OLD_TWO === "1" ? [] : all.slice(2) }) : (() => {
     const slots = new feedMod.Slots(), dex = all[0]!, dexes = all.slice(0, 2);
     dex.onSlotUpdate((u: any) => { if (u.type === "firstShredReceived" || u.type === "createdBank") slots.hear(u.slot, env.now()); }); dex.onSlotChange((s) => slots.hear(s.slot, env.now()));
     const nodes = new feedMod.Nodes(dexes, env.now, env.log);

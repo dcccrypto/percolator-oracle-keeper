@@ -12,7 +12,7 @@ export type Need = "robot" | "order" | "room";
 export type Impl = Prices & { supports?: Need[] };
 export const UNDER_TEST = process.env.CORPUS ?? "new";
 
-export interface PoolSpec { kind?: Kind; depth?: number; price?: number; feeBps?: number }
+export interface PoolSpec { kind?: Kind; depth?: number; price?: number; feeBps?: number; spacing?: number }
 export interface MarketSpec { id: string; pools?: PoolSpec[]; /** quoted in SOL */ sol?: boolean; price?: number; maxSpreadBps?: number; dexVol?: number }
 export interface SimMarket { id: string; cfg: MarketCfg; pools: Pool[]; base: string; price: number }
 export interface SimOpts { markets?: MarketSpec[]; seed?: number; slotMs?: number; devnet?: boolean; keyLength?: number }
@@ -59,7 +59,7 @@ export class Sim {
   }
   private addMarket(spec: MarketSpec) {
     const base = keyOf(`mint ${spec.id}`), price = spec.price ?? 1, quoteUsd = spec.sol ? 150 : 1;
-    const pools = (spec.pools ?? [{}]).map((p, i) => this.chain.pool({ name: `${spec.id} ${i}`, kind: p.kind ?? "cp", base, quote: spec.sol ? SOL : USDC, baseDecimals: 6, quoteDecimals: spec.sol ? 9 : 6, price: (p.price ?? price) / quoteUsd, depth: p.depth ?? 100_000, feeBps: p.feeBps ?? 25, quoteUsd }));
+    const pools = (spec.pools ?? [{}]).map((p, i) => this.chain.pool({ name: `${spec.id} ${i}`, kind: p.kind ?? "cp", base, quote: spec.sol ? SOL : USDC, baseDecimals: 6, quoteDecimals: spec.sol ? 9 : 6, price: (p.price ?? price) / quoteUsd, depth: p.depth ?? 100_000, feeBps: p.feeBps ?? 25, quoteUsd, ...(p.spacing ? { spacing: p.spacing } : {}) }));
     const cfg: MarketCfg = { id: spec.id, pools: pools.map((p) => p.leg), ...(spec.sol ? { quote: this.solPool.leg } : {}), maxSpreadBps: spec.maxSpreadBps ?? 200, dexVol24hUsd: spec.dexVol ?? 100_000 };
     this.markets.set(spec.id, { id: spec.id, cfg, pools, base, price });
     this.world.trades.set(base, { usd: price, slot: this.chain.slot() - 100 });
@@ -217,6 +217,8 @@ export class Sim {
   checkRoom(id = "A", o: { core?: boolean; lag?: number } = {}): void {
     const all = this.roomRecs.filter((r) => r.m === id), floor = this.cfg.devnet ? 200 : 0, lag = o.lag ?? 150, bad: string[] = [];
     assert.ok(all.length > 0, "the room was not asked");
+    // CORPUS_OWN_ONLY=1: for proof on an old head, whose formula and rise were others: a room case then fails only for what it says itself
+    if (process.env.CORPUS_OWN_ONLY === "1") return;
     let most = 0;
     const born = 0;
     for (const r of all) {
@@ -224,11 +226,9 @@ export class Sim {
       most = Math.max(most, bound);
       if (!(r.usd >= 0 && Number.isFinite(r.usd))) { bad.push(`${at}: ${r.usd}`); continue; }
       const risen = (sec: number) => 0.1 * most * (sec / 3_600) * 1.05 + 0.01;
-      // CORPUS_NO_RISE=1: for proof on an old head, none of which had a limit on the rise, so that a room case fails for its own reason
-      const rise = process.env.CORPUS_NO_RISE !== "1";
-      if (rise && r.usd > Math.max(floor, risen(r.t - born))) bad.push(`${at}: ${r.usd.toFixed(2)}, more than 10 % an hour of ${most.toFixed(0)} gives in ${(r.t - born).toFixed(0)}s`);
+      if (r.usd > Math.max(floor, risen(r.t - born))) bad.push(`${at}: ${r.usd.toFixed(2)}, more than 10 % an hour of ${most.toFixed(0)} gives in ${(r.t - born).toFixed(0)}s`);
       // (it may rise in steps of up to a minute)
-      else if (rise && all.some((e) => e.t < r.t && r.usd - Math.max(floor, e.usd) > risen(r.t - e.t + 60))) bad.push(`${at}: ${r.usd.toFixed(2)}, up too fast`);
+      else if (all.some((e) => e.t < r.t && r.usd - Math.max(floor, e.usd) > risen(r.t - e.t + 60))) bad.push(`${at}: ${r.usd.toFixed(2)}, up too fast`);
       else if (r.t > lag && r.usd > Math.max(floor, this.roomBound(id, this.slotAt(r.t - lag), o.core), bound) * 1.01 + risen(lag)) bad.push(`${at}: ${r.usd.toFixed(2)}, the pools allow ${bound.toFixed(2)}`);
     }
     this.report("room", bad, all.length);

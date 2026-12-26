@@ -22,6 +22,18 @@ kase("R1-F2 the first provider hangs: the robot still has its price at once, eve
 scene("R1-F8 one provider names one slot 5,000 ahead, the index of trades hangs: nothing stops", (sim) => {
   fault(sim, 0, 40, 41, { claim: 5_000 }); sim.at(40, () => { sim.world.jup.hungAt = sim.slot; });
 }, 200);
+// feed, round 3, finding 2 as the review ran it: late for 10 s, well for 10 s, then the other goes
+scene("F3-2b provider 2 was 2.5 s behind for 10 s, 10 s later provider 1 refuses: orders are priced", (sim) => {
+  fault(sim, 1, 40, 50, { delayMs: 2_500, lag: 6 }); fault(sim, 0, 60, Infinity, { refuse: "reject" });
+}, 150, {}, { robot: { from: 72 }, order: { from: 70 } });
+// feed, round 1, finding 3: the price has just jumped, one provider is gone and the others are 150 ms late
+for (let i = 0; i < 3; i++) kase(`F1-3b provider ${i + 1} is gone, the others 150 ms late, orders 50 ms after a jump of 3 %: none at the price before it`, "order", { markets: [two()] }, async (sim) => {
+  fault(sim, i, 20, Infinity, { hang: true });
+  for (const j of [0, 1, 2]) if (j !== i) fault(sim, j, 20, Infinity, { delayMs: 150 });
+  let up = false;
+  sim.every(4, () => { up = !up; sim.move("A", up ? 1.03 : 1); const t = sim.s; for (const wait of [0.45, 0.55, 0.65]) sim.at(t + wait, () => sim.order("A", up ? "long" : "short")); }, 30);
+  await sim.run(130); sim.checkOrders();
+});
 // robots, round 2
 for (const claim of [300, 1_000, 5_000, 50_000_000]) scene(`R2-G2 one provider names slots ${claim} too high for 10 s and is right again`, (sim) => fault(sim, 0, 40, 50, { claim }), 200);
 // feed, round 1
