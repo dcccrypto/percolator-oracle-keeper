@@ -1,7 +1,7 @@
 /** What the second audit wave found (25 Dec), each as its own case on the real programs: every one of them failed on 6671d973. */
 import assert from "node:assert/strict";
 import { ComputeBudgetProgram, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction } from "@solana/web3.js";
-import { askClose } from "../vendor/companions/orders.js";
+import { askClose, closeWinner } from "../vendor/companions/orders.js";
 import { Prices } from "../prices.js";
 import { missingPush, USER_TERMS } from "./pushworld.js";
 import { SeatWorld, type Seat } from "./seatworld.js";
@@ -63,8 +63,8 @@ for (const short of [10n, 5n]) test(`G_PART_${short} on a public feed the pool h
 });
 test("G_DUST_REFUSED twelve seats of $12 that were refused once do not go before new transactions of $1,400", T, async (c) => {
   const s = await stage(0, 200n, { perMin: 60, pool: 200_000n, maxOi: 50_000n }), { w, k } = s, tiny = new Set(Array.from({ length: 12 }, () => s.sit(12n, true, 2_165n).pfl.toBase58())), all = Array.from({ length: 70 }, () => s.sit(200n, true, 2_400n)); posts(w); await w.run(k, 40_000); const order: string[] = []; let began = false;
-  w.fault = (m, a) => { if (m !== "sendTransaction") return undefined; const tx = Transaction.from(a[0]); if (opAt(w, tx, 22) < 0) return undefined; w.pass(1_400); const bad = opAt(w, tx, 22, tiny); if (bad >= 0) { if (began) order.push("tiny"); throw refusal(bad, "0x411"); } began = true; order.push("large"); return undefined; };
-  move(w, 70n); await w.run(k, 260_000, () => !all.some((x) => open(w, x))); c.diagnostic(order.join(" ")); assert.ok(!all.some((x) => open(w, x))); const last = order.lastIndexOf("large"); assert.ok(order.slice(0, last).filter((x) => x === "tiny").length <= 1, order.join(" "));
+  w.fault = (m, a) => { if (m !== "sendTransaction") return undefined; const tx = Transaction.from(a[0]); if (opAt(w, tx, 22) < 0) return undefined; w.pass(1_400); const bad = opAt(w, tx, 22, tiny); if (bad >= 0) { order.push(began ? "tiny" : "before"); throw refusal(bad, "0x411"); } began = true; order.push("large"); return undefined; };
+  move(w, 70n); await w.run(k, 260_000, () => !all.some((x) => open(w, x))); c.diagnostic(order.join(" ")); assert.ok(!all.some((x) => open(w, x))); assert.ok(order.filter((x) => x === "before").length <= 40, order.join(" ")); const last = order.lastIndexOf("large"); assert.ok(order.slice(0, last).filter((x) => x === "tiny").length <= 1, order.join(" "));
 });
 test("G_LATE_ONE one transaction lands late while others are lost: the fee that they raised stays, and other markets do not wait longer", T, async () => {
   const { w, k, l, p, all } = await stage(16, 500n), send = w.accept.bind(w), fees: number[] = []; let late = false, floor = 0;
@@ -134,7 +134,7 @@ async function rise(times: bigint, everyMs: number, away: boolean, late = 0) {
   await w.run(k, 850_000, () => !all.some((s) => open(w, s))); return { left: Number((wealth() * 1_000n) / had) / 10, open: all.filter((s) => open(w, s)).length, code, mark: Number(w.M(l.market).markPrice) / 1e6 };
 }
 for (const [name, times, every, away, late] of [["6X", 6n, 125, false, 0], ["6X_AWAY", 6n, 125, true, 0], ["4X_LATE", 4n, 50, true, 38]] as const) test(`G_OLD_${name} a token rises to ${times} times, posts every ${every} slots${away ? ", one of three pushers is away" : ""}${late ? `, the node is ${late} slots late` : ""}: the mark never runs ahead of the stops, the pool keeps three quarters of its money`, T, async (c) => {
-  const x = await rise(times, every * SLOT, away, late); c.diagnostic(JSON.stringify(x)); assert.ok(x.left >= 75, `${x.left} % left`); if (name === "6X_AWAY") assert.ok(x.open === 0 || x.code === 2, "and when it has to wait it says so");
+  const x = await rise(times, every * SLOT, away, late); c.diagnostic(JSON.stringify(x)); assert.ok(x.left >= 75, `${x.left} % left`); if (name === "6X_AWAY") assert.ok(x.open === 0 || x.code === 2, "and when it has to wait it says so"); else assert.equal(x.open, 0, "their price is young enough: they are closed");
 });
 test("G_OLD_STOP a pool is past its stop and its price is too old to act on: that is code 2, for as long as it lasts", T, async () => {
   const { w, f, k, p, all: [him] } = await stage(1, 1_500n, { bps: 9_000n, pool: 50_000n }); f.live = false; w.later.length = 0; w.pass(30_000); past(w, p.cfg); await w.run(k, 20_000); assert.ok(open(w, him)); const h = k.health(); assert.equal(h.code, 2); assert.match(h.undone.work.map((x) => x.what).join(" "), /winner\//); assert.equal(k.winners.stats.asked, 0);
@@ -151,4 +151,23 @@ test("G_LAG_LOST a stranger has 110 empty markets, so the seats are read from an
   w.fault = (m, a) => (m === "getMultipleAccounts" && !(a[0] as PublicKey[]).some((x) => x.equals(SYSVAR_CLOCK_PUBKEY)) ? { context: { slot: Math.max(1, w.slot - 35) }, value: (a[0] as PublicKey[]).map((x) => w.get(x)) } : undefined);
   w.post(f, (U * 60n) / 100n); void w.tell(f.key); const from = w.slot; await w.run(k, 180_000, () => !all.some((x) => open(w, x))); const slots = w.slot - from, paid = Number(had - w.M(l.market).buffer) / 1e6;
   c.diagnostic(`${n} lost, all closed after ${slots} slots, the buffer paid $${paid}`); assert.ok(n >= 4); assert.ok(!all.some((x) => open(w, x))); assert.equal(paid, 0); assert.ok(slots <= 150, `${slots} slots`);
+});
+test("G_FILL_PART the program refuses to close all that a marked winner's seat asks for: the keeper asks for the pool's part only, and he is out", T, async () => {
+  const { w, k, p, all: [him] } = await stage(1, 1_500n, { bps: 9_000n, pool: 50_000n }); let n = 0; w.fault = (m, a) => { if (m !== "sendTransaction") return undefined; const tx = Transaction.from(a[0]), at = opAt(w, tx, 16); if (at >= 0 && tx.instructions[at].data.length === 1) { n++; throw refusal(at, "0x41c"); } return undefined; };
+  past(w, p.cfg); await w.run(k, 60_000, () => !open(w, him)); assert.ok(n > 0); assert.ok(!open(w, him));
+});
+for (const usd of [300n, 12n]) test(`G_FORCED_REFRESH_${usd} a winner without other money is marked, the price falls a little, and those who owe him (${usd === 12n ? "less than a dollar each" : "one short"}) were settled 5 s before: they are settled again at once (else the program refuses to fill him, 108)`, T, async (c) => {
+  const few = usd === 12n, { w, f, k, l, p, sit } = await stage(0, 1_000n, { pool: 50_000n }), him = sit(1_500n), others = Array.from({ length: few ? 8 : 1 }, () => sit(usd, false, 90_000n)), tidy = (k as any).tidy.bind(k), state = () => w.get(him.seat)!.data[6], owed = () => others.map((x) => -core.unsettledPnl(w.M(l.market), w.P(x).legs[0])), settle = (x: Seat) => w.must([core.refreshPortfolio(w.ids.percolator, { dex: w.dex.publicKey, portfolio: x.pfl, markets: [l.market] })]);
+  const to = async (pct: bigint) => { w.post(f, (U * pct) / 100n); void w.tell(f.key); await w.run(k, 1_500_000, () => w.M(l.market).markPrice >= (U * (pct * 10n - 2n)) / 1_000n); }; let was = false; if (!few) (k as any).tidy = async () => {}; await to(420n); if (few) { for (const x of others) settle(x); (k as any).tidy = async () => {}; await to(424n); }
+  settle(him); assert.ok(owed().every((x) => x > 0n && (!few || x < U)), owed().join(" ")); (k as any).tidy = tidy; past(w, p.cfg); w.later.length = 0; posts(w, 200_000, 4_000); for (const x of others) (k as any).refreshMs.set(x.pfl.toBase58(), w.ms - 5_000); w.post(f, U * 390n / 100n); void w.tell(f.key); const from = w.slot, had = k.stats.refreshed; await w.run(k, 60_000, () => { was ||= state() === 2; return was && state() !== 2; });
+  c.diagnostic(`${was ? "marked" : "not marked"}, filled after ${w.slot - from} slots, ${k.stats.refreshed - had} settled`); assert.ok(k.stats.refreshed - had >= others.length, "all who owe him, also the small ones"); assert.ok(was && state() !== 2); assert.ok(w.slot - from <= 45, `${w.slot - from} slots`);
+});
+for (const seen of [true, false]) test(`G_FOREIGN_MARK_${seen} somebody else marks a winner in the moment in which his pool is over the line${seen ? "" : ", while we hear nothing from the node"}, and it is well again at once: the keeper sees the mark all the same, and fills it`, T, async () => {
+  const { w, k, p, all: [him] } = await stage(1, 1_500n, { bps: 9_000n, pool: 50_000n }), state = () => w.get(him.seat)!.data[6]; if (seen) past(w, p.cfg, 9_000n); await w.run(k, 20_000); assert.equal(k.winners.over.size, 0); const asked = k.winners.stats.asked;
+  past(w, p.cfg, 10_500n); const s = w.send([closeWinner(p.keys, { seat: him.seat, portfolio: him.pfl })]); assert.ok(s.ok, `op 21 ${s.code} ${s.logs?.slice(-3).join(" | ")}`); const a = w.get(p.cfg)!, d = Buffer.from(a.data); if (seen) d.writeBigUInt64LE(9_000n * U, 392); else d.writeBigUInt64LE((d.readBigUInt64LE(400) * 3n) / 2n, 400); /* (marked at the top of a jump, and the price came back: less than half way to the line, only the book tells) */ w.set(p.cfg, d, a.owner, a.lamports); if (!seen) w.deposit(p.lp.pfl, 52_000n * U); assert.equal(state(), 2);
+  const from = w.slot; await w.run(k, 60_000, () => state() !== 2); assert.notEqual(state(), 2); assert.ok(w.slot - from <= 75, `${w.slot - from} slots`); assert.equal(k.winners.stats.asked, asked); assert.ok(k.winners.stats.filled > 0);
+});
+test("G_MARK_AGAIN his own wish was left after a forced close, and somebody else marks the seat again: that is a mark like any other", T, async () => {
+  const { w, k, p, all: [him] } = await stage(1, 1_500n, { bps: 9_000n, pool: 50_000n }), W = k.winners as any, key = him.pfl.toBase58(), a = w.get(him.seat)!, data = Buffer.from(a.data); data[6] = 2; data.writeBigUInt64LE(BigInt(w.slot), 128);
+  W.marked.set(key, { cfg: p.cfg.toBase58(), seat: him.seat, since: 1n, asked: 1, seen: 1, own: BigInt(w.slot - 40) }); assert.equal(k.winners.forced(w.slot).size, 0); k.winners.use(new Map([[him.seat.toBase58(), { data, owner: a.owner, lamports: a.lamports, slot: w.slot }]]), (k as any).pooled(w.slot), w.slot); assert.equal(k.winners.forced(w.slot).size, 1); assert.equal(W.marked.get(key).own, undefined);
 });
