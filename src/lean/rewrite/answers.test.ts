@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
 import { bench, chainOf } from "./fixtures/fixture.js";
+import { Chain } from "./chain.js";
 import { FEE_FIRST, Fees } from "./fees.js";
 
 const key = () => Keypair.generate().publicKey, real = (ms: number) => new Promise((r) => setTimeout(r, ms)), never = () => new Promise(() => undefined), ms = () => performance.now();
@@ -29,3 +30,16 @@ test("the fee of price updates: one lost in twenty changes nothing, two in a row
   const g = new Fees(b.now); for (const [i, x] of [true, false, false, true, false, false].entries()) g.fate("m", x, i * 20); assert.equal(g.tip(["m"]), FEE_FIRST); g.fate("m", true, 200); assert.equal(g.tip(["m"]), 4 * FEE_FIRST, "three of the last ten");
   const c = chainOf({}, b.now); c.lost("m", 100, "a", 90, true); assert.equal(c.fees.tip(["m"]), FEE_FIRST); c.lost("n", 100, "b", 90); assert.equal(c.fees.tip(["n"]), 4 * FEE_FIRST); assert.equal(c.fees.lost, 2); c.landed("n", 12); assert.equal(c.fees.tip(["n"]), FEE_FIRST, "it was only late"); assert.equal(c.fees.lost, 1);
 });
+
+test("the newest slot follows most of the nodes behind one address, in any order of their answers: one of five or of four that is 200 slots ahead does not lead it, one of two that is 80 late does not hold it", () => {
+  const rng = (s: number) => () => ((s = (Math.imul(s, 1_664_525) + 1_013_904_223) >>> 0) / 2 ** 32);
+  for (const [part, off, most] of [[0.2, 200, 0.03], [0.25, 200, 0.05], [0.5, -80, 0.04], [0.2, -80, 0.01]] as const) for (const perMin of [60, 600]) {
+    let wrong = 0, n = 0; for (let seed = 1; seed <= 12; seed++) { let t = 1e6; const r = rng(seed * 7_919), real = () => 1_000_000 + Math.floor(t / 400), c = new Chain({ conn: {} as any, payer: {} as any, now: () => t, perMin }); for (let i = 0; i < perMin * 10; i++) { t += (120_000 / perMin) * r(); c.see(r() < part ? real() + off : real()); n++; if (Math.abs(c.slot - real()) > 40) wrong++; } }
+    assert.ok(wrong / n < most, `${off} slots, ${part} of the answers, ${perMin} a minute: wrong for ${((100 * wrong) / n).toFixed(1)} %`);
+  }
+});
+
+test("messages of the websocket have no vote about the newest slot: a hundred a second from a node that is 80 slots late do not take it back, nor from one that is 500 ahead lead it", () => { for (const off of [-80, 500]) {
+  let t = 1e6; const real = () => 1_000_000 + Math.floor(t / 400), c = new Chain({ conn: {} as any, payer: {} as any, now: () => t, perMin: 60 }); for (let i = 0; i < 6_000; i++) { t += 10; if (i % 100 === 0) assert.ok(c.see(real())); assert.equal(c.told(real() + off), off < 0); }
+  assert.equal(c.resets, 0); assert.ok(Math.abs(real() - c.slot) <= 3);
+} });
