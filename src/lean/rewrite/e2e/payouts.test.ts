@@ -1,9 +1,10 @@
 /** The fees of launched markets reach those they belong to, with nobody asking, and never at the cost of anything urgent. On the real programs. */
 import assert from "node:assert/strict";
-import { PublicKey, SystemProgram } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { PushWorld, missingPush, type PushFeed } from "./pushworld.js";
-import { U, test, type Launched, type Trader } from "./world.js";
+import * as LC from "../vendor/companions/launcher.js";
+import { PushWorld, USER_TERMS, missingPush, type PushFeed } from "./pushworld.js";
+import { FR, U, core, test, type Launched, type Trader } from "./world.js";
 
 const skip = missingPush, PAID = "launcher:2", env = { LEAN_USER_SHARE: "90" };
 const ata = (w: PushWorld, owner: PublicKey) => getAssociatedTokenAddressSync(w.mint, owner, true), has = (w: PushWorld, owner: PublicKey): bigint | null => w.get(ata(w, owner))?.data.readBigUInt64LE(64) ?? null;
@@ -38,4 +39,19 @@ for (const [name, spoil] of spoils) test(`PAY_STUCK a creator's token account th
 test("PAY_ENDED a market that has ended is paid out before it is dropped", { skip, timeout: 300_000 }, async () => {
   const { w, k, l, f, a, b } = await stage(); earn(w, l, a, b, 6); await w.run(k, 60_000, () => waits(w, l) === 0n); earn(w, l, a, b, 1.5); assert.ok(waits(w, l) >= U); f.live = false;
   await w.run(k, 5_000_000, () => !w.get(l.market) || waits(w, l) === 0n && w.M(l.market).status === 2); assert.ok(!w.get(l.market) || waits(w, l) === 0n, `state ${w.get(l.market) && w.M(l.market).status}`); assert.equal(w.conserved(), 0n);
+});
+test("PAY_SECOND a market launched under a second launcher cfg of the manifest (singletons.launcherCfgBuffer: 20 / 80 / 0) is found, served and paid by its own split; without that name it is not ours", { skip }, async () => {
+  const w = new PushWorld(), f = w.pushFeed("TOK", U), cfg = Keypair.generate(), registry = Keypair.generate(), P = w.ids, own = w.admin.publicKey;
+  const ix = w.launcherIx(cfg.publicKey, registry.publicKey); ix.data.writeBigUInt64LE(8_000n, 16); // bufferBps
+  w.must([core.createProgramAccount({ payer: own, account: cfg.publicKey, programId: P.launcher, space: LC.LAUNCHER_CFG_SIZE }), core.createProgramAccount({ payer: own, account: registry.publicKey, programId: P.launcher, space: LC.FEED_REGISTRY_SIZE }), ix], [cfg, registry]);
+  const plain = w.manifest.bind(w), blind = w.keeper({ env }), l = w.launch(f, { terms: USER_TERMS, guardian: own, relay: { ...FR.USER_MARKET.relay, minFundDt: 25n }, cfg: cfg.publicKey }); await w.run(blind, 60_000); assert.equal(blind.registry.served.size, 0); assert.equal(w.M(l.market).markPrice, 0n);
+  w.manifest = (o) => { const m = plain(o); return { ...m, singletons: { ...m.singletons, launcherCfgBuffer: cfg.publicKey.toBase58() } }; };
+  const k = w.keeper({ env }), beside = w.launchUser(w.pushFeed("TWO", U)); await w.run(k, 60_000, () => w.M(l.market).markPrice > 0n && w.M(beside.market).markPrice > 0n); assert.equal(k.registry.served.size, 2); posts(w, 1_000_000);
+  // the creator's own money stands in the buffer, as every launch of the app puts it there
+  const [pool] = LC.deriveBufferPool(P.insurance_module, l.market, 150n, 4_500n), receipt = Keypair.generate(), from = Keypair.generate().publicKey, me = l.creator.publicKey; tokens(w, from, me); { const a = w.get(from)!; a.data.writeBigUInt64LE(50n * U, 64); w.set(from, a.data, TOKEN_PROGRAM_ID); }
+  const at = (pubkey: PublicKey, isWritable: boolean, isSigner = false) => ({ pubkey, isWritable, isSigner }), data = Buffer.alloc(17); data[0] = 1; data.writeBigUInt64LE(50n * U, 1); data.writeBigUInt64LE(1n, 9);
+  w.must([core.createProgramAccount({ payer: own, account: receipt.publicKey, programId: P.insurance_module, space: core.MODULE_INS_RECEIPT_SIZE }), new TransactionInstruction({ programId: P.insurance_module, data,
+    keys: [at(pool, true), at(receipt.publicKey, true, true), at(me, false, true), at(w.dex.publicKey, true), at(l.market, true), at(from, true), at(w.mint, false), at(w.vault, true), at(TOKEN_PROGRAM_ID, false), at(P.percolator, false)] })], [receipt, l.creator]);
+  const a = w.trader(20_000n * U), b = w.trader(20_000n * U); earn(w, l, a, b, 6); const fees = waits(w, l), buffer = w.M(l.market).buffer; await w.run(k, 320_000, () => waits(w, l) === 0n);
+  const half = (bps: bigint) => (fees * bps) / 10_000n; assert.deepEqual([waits(w, l), w.M(l.market).buffer - buffer, has(w, w.owner.publicKey), has(w, me)], [0n, half(8_000n), half(2_000n), fees - half(8_000n) - half(2_000n)]); assert.ok(has(w, me)! <= 1n); assert.equal(w.conserved(), 0n); assert.equal(refused(w), 0);
 });
