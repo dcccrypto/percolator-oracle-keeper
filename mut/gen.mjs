@@ -1,0 +1,9 @@
+// gen.mjs: small faults in the saver, the helper and the outsider, one at a time -> mut/list.json
+import ts from "typescript"; import fs from "node:fs";
+const out = []; for (const f of ["work", "saver", "reader", "nodes", "helper", "outsider"]) { const file = `src/lean/saver/${f}.ts`, s = fs.readFileSync(file, "utf8"), sf = ts.createSourceFile(file, s, 99, true), put = (n, text, what) => out.push({ file, from: n.getStart(sf), to: n.getEnd(), text, what: `${f}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1} ${what}: ${n.getText(sf).slice(0, 70)} -> ${text.slice(0, 50)}` }), SWAP = { ">=": ">", "<=": "<", ">": "<=", "<": ">=", "===": "!==", "!==": "===", "&&": "||", "||": "&&", "+": "-", "-": "+" };
+  const walk = (n) => { if (ts.isImportDeclaration(n) || ts.isTypeNode(n) || ts.isInterfaceDeclaration(n)) return; if (ts.isCallExpression(n) && /\.(say|log)$/.test(n.expression.getText(sf))) return; if (ts.isTemplateExpression(n)) return;
+    if (ts.isBinaryExpression(n)) { const o = n.operatorToken.getText(sf); if (SWAP[o] && !(o === "+" && /["`]/.test(n.getText(sf)))) put(n.operatorToken, SWAP[o], "op"); }
+    if (ts.isIfStatement(n)) { put(n.expression, "false", "if"); } if (ts.isConditionalExpression(n)) put(n.condition, "true", "?");
+    if (ts.isNumericLiteral(n) || ts.isBigIntLiteral(n)) { const t = n.text.replace(/n$/, ""), v = Number(t.replace(/_/g, "")); if (v >= 2 && ts.isVariableDeclaration(n.parent)) put(n, `${v * 5}${ts.isBigIntLiteral(n) ? "n" : ""}`, "number"); }
+    if (ts.isExpressionStatement(n) && ts.isCallExpression(n.expression)) put(n, ";", "call"); n.forEachChild(walk); }; walk(sf); }
+let x = 11; const mix = out.map((m) => ({ m, k: (x = (x * 48271) % 2147483647) })).sort((a, b) => a.k - b.k).map((y) => y.m); fs.writeFileSync("mut/list.json", JSON.stringify(mix, null, 1)); const n = {}; for (const m of mix) n[m.file.split("/").pop()] = (n[m.file.split("/").pop()] ?? 0) + 1; console.log(mix.length, n);

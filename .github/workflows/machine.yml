@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   seeds:
+    if: ${{ !contains(github.event.head_commit.message, 'mutants') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -31,13 +32,14 @@ jobs:
           . ./seeds.env
           for i in 0 1 2 3; do STEP=48 SEEDS=$(( FROM + 4 * ${{ matrix.part }} + i ))-$TO SECS=$SECS timeout $(( SECS + 120 )) node --import tsx/esm src/lean/saver/e2e/machine.ts > out.$i 2>&1 & done; wait
           cat out.? | sort -n | sed 's/^/@@ /'
-  cases:
+  mutants:
+    if: ${{ contains(github.event.head_commit.message, 'mutants') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -50,8 +52,4 @@ jobs:
           node-version: 25.6.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: cases
-        env:
-          LEAN_REAL_PROGRAMS: "1"
-          SHARD: ${{ matrix.shard }}/7
-        run: node --import tsx/esm --test --test-reporter=spec src/lean/saver/e2e/cases.test.ts | tee out.txt | sed 's/^/@C /'; if grep -qE '^✖' out.txt; then exit 1; fi
+      - run: python3 mut/run.py ${{ matrix.shard }} 16
