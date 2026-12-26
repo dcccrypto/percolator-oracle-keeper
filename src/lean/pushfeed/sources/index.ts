@@ -24,6 +24,8 @@ export const SHARED_CACHE_KINDS: ReadonlySet<Kind> = new Set<Kind>(["pyth-hermes
 export const TRADE_YOUNG_SEC = 60;
 /** A pool has stood still for this long, and Jupiter tells no trade since: then its price is the price, whatever the last trade was. Until then there is none (a trade ends that at once) */
 export const STOOD_SEC = 600;
+/** a trade far from a pool that stood still through it: for so long the pool is watched, two more readings. Money that lies there to be taken is taken within seconds */
+const STILL_SEC = 20;
 /** without a reading for longer than this nobody knows whether the pool stood */
 const UNSEEN_SEC = 60;
 export interface KindStatus { ok: boolean; err?: string; requests: number }
@@ -50,7 +52,8 @@ export class SourceHub {
    *
    * One pool, and the last trade is not at its price: the trade must not pull the price away from what everybody can trade at now. A round trip in one transaction, for $11, leaves the pool where it was and a last
    * trade 40 % off. So a trade that the pool has stood still through (each reading since before it within HOLD_BPS; the newest one can be a moment older than the trade: then a trade that did move the pool shows one beat later) moves nothing: up to FAR_BPS away the pool's own price goes on at once, further away
-   * when the trade is no longer young. An index that is behind the chain (lagOf) makes each trade that much older; it can not have seen what moved the pool, so there the pool counts after TRADE_YOUNG_SEC. Without that, an old trade more than FAR_BPS away holds nothing: no price.
+   * after STILL_SEC. Seen on 26 Dec 2026: 15 AgenC (3 cents) went through a pool of another pair at 4.4 % less, Jupiter named that for 90 s, and the price stood 2.8 % under the pool; so for cents anybody could have
+   * stopped the price of any token with one pool, again and again. An index that is behind the chain (lagOf) makes each trade that much older; it can not have seen what moved the pool, so there the pool counts after TRADE_YOUNG_SEC. Without that, an old trade more than FAR_BPS away holds nothing: no price.
    */
   private trueUntil(p: Policy, v: RawQuote, results: Map<string, RawQuote | Error>, silent = false, /** so many seconds is Jupiter's index behind the chain */ lag = 0): { price: number; time: number; told?: number } | Error {
     if (v.madeSec === undefined) return v;
@@ -60,10 +63,11 @@ export class SourceHub {
     if (!pools.length || !old || near) this.good.set(p.feed, Math.max(v.time, this.good.get(p.feed) ?? 0));
     const made = v.madeSec - lag, said = { price, time: Math.min(v.time, Math.max(made, this.good.get(p.feed) ?? 0)) };
     if (pools.length !== 1 || !n) return said;
-    const id = sourceId(pools[0]!), s = this.stood(id, results.get(id) as RawQuote), hold = this.hold.get(p.feed);
+    const id = sourceId(pools[0]!), s = this.stood(id, results.get(id) as RawQuote, this.own.has(p.feed)), hold = this.hold.get(p.feed); this.own.delete(p.feed);
     // Jupiter does not answer: what held the pool when it last did goes on holding it. A trade that was too far from the pool then does not
     if (silent && hold !== undefined) return hold === null ? new Error(FAR_TRADE) : { price: hold, time: said.time };
-    const before = s !== undefined && s.since < made, stands = s ? s.time - s.since : 0, own = !near && !silent && (old ? before || stands >= STOOD_SEC || (lag > 0 && stands >= TRADE_YOUNG_SEC && !far) : before && !far);
+    if (!far) this.away.delete(p.feed); else if (!silent && !this.away.has(p.feed)) this.away.set(p.feed, made);
+    const from = this.away.get(p.feed) ?? made, before = s !== undefined && s.since < from, stands = s ? s.time - s.since : 0, own = !near && !silent && s !== undefined && ((before && (!far || s.time - from >= STILL_SEC)) || (old && stands >= STOOD_SEC) || (lag > 0 && stands >= TRADE_YOUNG_SEC && !far)); if (own) this.own.add(p.feed);
     this.hold.set(p.feed, own ? mid : far ? null : price);
     if (own) return { price: mid, time: v.time, ...(old ? {} : { told: price }) };
     return old && far ? new Error(FAR_TRADE) : said;
@@ -73,11 +77,13 @@ export class SourceHub {
   private lagOf(v: RawQuote): number { if (v.tip === undefined) return 0; if (v.time > this.lag.time) this.lag = { time: v.time, sec: this.ctx.pool?.lagSec?.(v.tip, v.time * 1000) ?? 0 }; return this.lag.sec; }
   /** per feed with one pool: the price that the pool was held to when Jupiter last answered; null = the last trade was too far away to hold it */
   private hold = new Map<string, number | null>();
+  /** per feed with one pool: since when the trades told have been further than FAR_BPS from it; and whether the pool's own price counted at the last look */
+  private away = new Map<string, number>(); private own = new Set<string>();
   private stands = new Map<string, { price: number; since: number; time: number }>();
-  /** since when every reading of this pool (not its mean) has been within HOLD_BPS of the first of them */
-  private stood(id: string, x: RawQuote): { since: number; time: number } | undefined {
+  /** since when every reading of this pool (not its mean) has been within HOLD_BPS of the first of them; while its own price counts it may walk, by less than FAR_BPS from one reading to the next */
+  private stood(id: string, x: RawQuote, own: boolean): { since: number; time: number } | undefined {
     if (x.spot === undefined) return undefined;
-    const s = this.stands.get(id), same = s && x.time - s.time <= UNSEEN_SEC && Math.abs(x.spot / s.price - 1) * 10_000 <= Number(HOLD_BPS), now = same ? { ...s, time: Math.max(s.time, x.time) } : { price: x.spot, since: x.time, time: x.time };
+    const s = this.stands.get(id), same = s && x.time - s.time <= UNSEEN_SEC && Math.abs(x.spot / s.price - 1) * 10_000 <= (own ? FAR_BPS : Number(HOLD_BPS)), now = same ? { ...s, ...(own ? { price: x.spot } : {}), time: Math.max(s.time, x.time) } : { price: x.spot, since: x.time, time: x.time };
     this.stands.set(id, now); return now;
   }
   /** `fileCache` (opt-in, PFP_SOURCE_CACHE_DIR): a per-host cache shared with the other pusher processes; unset = every process fetches on its own */

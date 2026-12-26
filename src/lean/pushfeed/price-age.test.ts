@@ -83,10 +83,10 @@ test("the pools' node hangs, or the chain stands still: the same state again and
 
 /** how far from the pool the posts made from second `a` to `b` were, at most */
 const off = (r: Awaited<ReturnType<typeof run>>, pool: number, a = 61, b = Infinity) => Math.max(0, ...r.shown.filter((x) => x.age === 0 && x.t >= a && x.t <= b).map((x) => Math.abs(x.price / pool - 1)));
-test("one pool stands still and the last trade was far from it (a round trip in one transaction, $11): the trade never makes the price; none while it is young, the pool's own after that", async () => {
+test("one pool stands still and the last trade was far from it (a round trip in one transaction, $11): the trade never makes the price; the pool is watched for 20 s, then its own price goes on", async () => {
   for (const usd of [1.41, 2, 1.08, 0.7, 0.5]) {
     const r = await run("USDC", quiet({ pools: [1] }), 460, (t, w) => { if (t === 60) w.trade = { usd, at: 60 }; });
-    assert.ok(off(r, 1) < 1e-6, `${usd}: ${off(r, 1)} from the pool`); assert.equal(r.at(100).now.ok, false, `${usd}`); assert.ok(r.longest(61) <= 75 && r.longest(130) <= 9, `${usd}: ${r.longest(61)}, ${r.longest(130)} s without a post`);
+    assert.ok(off(r, 1) < 1e-6, `${usd}: ${off(r, 1)} from the pool`); assert.equal(r.at(75).now.ok, false, `${usd}`); assert.ok(r.longest(61) <= 30 && r.longest(90) <= 9, `${usd}: ${r.longest(61)}, ${r.longest(130)} s without a post`);
   }
 });
 test("one pool stands still and the last trade was up to 5 % from it: the trade moves nothing, so the price does not move either, nor does it stop", async () => { // it stood 3.3 % off for 354 s, for $5
@@ -94,6 +94,14 @@ test("one pool stands still and the last trade was up to 5 % from it: the trade 
     const r = await run("USDC", quiet({ pools: [1] }), 460, (t, w) => { if (t >= 60 && (t - 60) % every === 0) w.trade = { usd, at: t }; });
     assert.ok(off(r, 1) < 1e-6 && r.longest(20) <= 9, `${usd}: ${off(r, 1)} from the pool, ${r.longest(20)} s without a post`);
   }
+});
+test("a token with one pool, as recorded on 26 Dec 2026 at 07:32Z: 15 AgenC go through another pair at 4.4 % less and Jupiter names that trade: the price stays at the pool", async () => { // 0.002056363 was posted, 2.8 % under a pool that stood at 0.002116445
+  const r = await run("USDC", quiet({ pools: [2.108], trade: { usd: 2.1079, at: 0 } }), 300, (t, w) => { if (t === 40) w.pools = [2.116445]; if (t === 47) w.trade = { usd: 2.025973, at: 47 }; if (t === 127) w.trade = { usd: 2.111, at: 127 }; });
+  assert.ok(off(r, 2.116445, 60) < 1e-3 && r.longest(20) <= 9, `${off(r, 2.116445, 60)} from the pool, ${r.longest(20)} s without a post`);
+});
+test("somebody goes on making tiny trades 10 % off, every 15 s, in a pool of his own, while the token's only pool moves as ever: its price goes on", async () => { // each of them stopped it for more than a minute
+  let p = 1; const track: number[] = [], r = await run("USDC", quiet({ pools: [1] }), 900, (t, w) => { if (t >= 60 && t % 15 === 0) w.trade = { usd: p * 0.9, at: t }; if (t % 40 === 0) { p *= t % 80 ? 1.021 : 0.99; w.pools = [p]; } track[t] = p; });
+  assert.ok(r.longest(61) <= 40 && r.longest(120) <= 9, `${r.longest(61)}, ${r.longest(120)} s without a post`); assert.ok(r.shown.slice(120).every((x) => x.age !== 0 || Math.abs(x.price / track[x.t]! - 1) < 0.022));
 });
 test("an honest large sale takes the only pool down 12 %, its mean price 6.4 % above that, then nobody trades: never a price between the two; none for 10 minutes at most, then the pool's own", async () => {
   const r = await run("USDC", quiet({ pools: [1] }), 720, (t, w) => { if (t === 60) { w.pools = [0.88]; w.trade = { usd: 0.9357, at: 60 }; } });
@@ -108,7 +116,7 @@ test("the only pool is 4.5 % or 30 % from the last trade, and nobody trades: 10 
   const u = await run("USDC", quiet({ pools: [1] }), 1_500, (t, w) => { if (t >= 60 && t % 60 === 0) w.pools = [t % 120 ? 0.75 : 0.7]; }); assert.equal(u.shown.slice(100).some((x) => x.now.ok), false);
 });
 test("Jupiter falls silent right after a trade far from the only pool: that trade does not hold the pool either", async () => {
-  const r = await run("USDC", quiet({ pools: [1] }), 460, (t, w) => { if (t === 60) { w.trade = { usd: 1.41, at: 60 }; w.dead = 70; } }); assert.ok(off(r, 1) < 1e-6); assert.equal(r.at(300).now.ok, false);
+  const r = await run("USDC", quiet({ pools: [1] }), 460, (t, w) => { if (t === 60) { w.trade = { usd: 1.41, at: 60 }; w.dead = 62; } }); assert.ok(off(r, 1) < 1e-6); assert.equal(r.at(300).now.ok, false);
   const k = await run("USDC", quiet({ pools: [1] }), 300, (t, w) => { if (t === 60) { w.trade = { usd: 1.049, at: 60 }; w.dead = 70; } }); assert.ok(off(k, 1) < 1e-6 && k.longest(20) <= 9, `${off(k, 1)}, ${k.longest(20)}`);
 });
 test("Jupiter's index runs, but 2 or 5 minutes behind the chain: the only pool falls 4 % and is the price after a minute, not when the index has caught up; the trades it tells are not young", async () => {
