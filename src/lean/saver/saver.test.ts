@@ -1,7 +1,7 @@
 /** saver.ts: what goes into which transaction, how often, and for what fee. The jobs are made up, the chain is not there */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Keypair, TransactionInstruction } from "@solana/web3.js";
+import { Keypair, Transaction, TransactionInstruction } from "@solana/web3.js";
 import type { Fired } from "../rewrite/answers.js";
 import { Nodes } from "./nodes.js";
 import { Saver } from "./saver.js";
@@ -53,4 +53,35 @@ test("marks share transactions and are drawn like the rest: by the money that st
   const a = set(), marks = Array.from({ length: 10 }, (_, i) => job("mark", `m${i}`, { market: key().toBase58() })), r = await a.look(100, [...marks, ...["a", "b", "c"].map((x) => job("fill", x))], 5); assert.deepEqual(r.filter((x) => x.ids[0].startsWith("mark")).map((x) => x.ids.length).sort(), [2, 8]); assert.equal(r.length, 5); assert.equal((await set().look(100, marks, 1)).length, 1);
   const big = await set().look(100, Array.from({ length: 4 }, (_, i) => job("mark", `n${i}`, { market: key().toBase58(), bytes: 450 }))); assert.deepEqual(sizes(big), [2, 2], "what does not fit goes into the next one");
   let x = 5; const dice = () => (x = (x * 48_271) % 2_147_483_647) / 2_147_483_647, won = { rich: 0, poor: 0 }; for (let i = 0; i < 400; i++) { const s = await set({ dice }).look(100, [job("fill", "rich", { worth: 900n }), job("fill", "poor", { worth: 100n })], 1); assert.equal(s.length, 1); won[s[0].ids[0].slice(5) as "rich"]++; } assert.ok(won.poor > 20 && won.poor < 65, `${won.poor} of 400 for a tenth of the money`);
+});
+/** the requests themselves: a node that is made up, and time that only passes here */
+function wire(o: { live?: boolean; send?: (raw: Buffer) => Promise<string>; hash?: () => Promise<unknown>; perMin?: number } = {}) {
+  let ms = 1_000, hashes = 0; const raws: Buffer[] = [], lines: string[] = [], sleeps: number[] = [], conn = { getLatestBlockhash: () => (hashes++, o.hash ? o.hash() : Promise.resolve({ blockhash: Keypair.generate().publicKey.toBase58() })), sendRawTransaction: (raw: Buffer) => { raws.push(raw); return o.send ? o.send(raw) : Promise.resolve("x"); } };
+  const s = new Saver({ nodes: new Nodes([conn as any], { now: () => ms, sleep: async (n) => { sleeps.push(n); if (n >= 1_200) await new Promise(() => undefined); } }), pins: {} as any, payer: Keypair.generate(), live: o.live ?? true, perMin: o.perMin ?? 240, log: (l) => lines.push(l) }), z = s as any, ix = [new TransactionInstruction({ programId: program, keys: [], data: Buffer.from([7]) })];
+  return { s, z, raws, lines, sleeps, hashes: () => hashes, pass: (n: number) => { ms += n; }, hand: (skip = 0) => z.hand(ix, 5_000, 400_000, skip) as Promise<Fired> };
+}
+test("a look's requests and what it may send set the pause: 20 at once at 240 a minute, 5 at 60, three at least, and never longer than 5 s", async () => {
+  const go = async (perMin: number, asked: number, sent: number, took = 0) => { const w = wire({ perMin }); let places = -1; w.z.see = async () => { w.s.o.nodes.asked += asked; w.pass(took); }; w.z.plan = () => []; w.z.send = (_: unknown, n: number) => { places = n; return sent; }; const pause = await w.s.round(); return [places, pause]; };
+  assert.deepEqual(await go(240, 4, 4), [16, 2_000]); assert.deepEqual(await go(240, 4, 4, 700), [16, 1_300]); assert.deepEqual(await go(240, 4, 16), [16, 5_000]); assert.deepEqual(await go(240, 1, 0), [19, 1_000], "a second at least"); assert.deepEqual(await go(60, 1, 2), [4, 3_000]); assert.deepEqual(await go(60, 4, 3), [3, 5_000]); assert.deepEqual(await go(6_000, 10, 10), [90, 1_000]); assert.deepEqual(await go(240, 4, 4, 6_000), [16, 50]);
+});
+test("a round that throws is said, and the next one comes after a second", async () => { const w = wire(), stop = new AbortController(); w.z.round = async () => { stop.abort(); throw new Error("odd"); }; w.sleeps.length = 0; await w.s.run(stop.signal); assert.deepEqual(w.sleeps, [1_000]); assert.ok(w.lines.some((l) => /ROUND failed: odd/.test(l))); });
+test("a transaction is signed and differs from the last one; when we are not live nothing goes to a node", async () => {
+  const a = wire(); assert.equal((await a.hand()).ok, true); assert.equal((await a.hand()).ok, true); assert.equal(a.raws.length, 2); assert.notDeepEqual(a.raws[0], a.raws[1]); assert.ok(a.raws.every((r) => Transaction.from(r).verifySignatures())); const b = wire({ live: false }); assert.deepEqual(await b.hand(), { ok: true, sig: "DRY" }); assert.equal(b.raws.length, 0);
+});
+test("one that has landed already counts as sent; an unknown blockhash is thrown away, and a new one is asked for", async () => {
+  const a = wire({ send: async () => { throw new Error("Transaction simulation failed: This transaction has already been processed"); } }); assert.equal((await a.hand()).ok, true);
+  let n = 0; const b = wire({ send: async () => { if (n++ === 0) throw new Error("Transaction simulation failed: Blockhash not found"); return "x"; } }); assert.equal((await b.hand()).ok, true, "the same bytes, once more"); assert.equal(b.hashes(), 1); await b.hand(); assert.equal(b.hashes(), 2);
+});
+test("a blockhash serves for 10 s; until 20 s the old one goes on while a new one is on its way, after that it is waited for", async () => {
+  let slow: (() => void) | null = null; const w = wire({ hash: () => (slow === null ? Promise.resolve({ blockhash: "one" }) : new Promise((f) => { slow = () => f({ blockhash: "two" }); })) }), is = () => w.z.blockhash() as Promise<string>; assert.equal(await is(), "one"); w.pass(9_999); assert.equal(await is(), "one"); assert.equal(w.hashes(), 1); slow = () => undefined; w.pass(1); assert.equal(await is(), "one"); assert.equal(w.hashes(), 2); await is(); assert.equal(w.hashes(), 2, "one question at a time");
+  w.pass(9_999); assert.equal(await is(), "one"); w.pass(1); let got = ""; void is().then((x) => { got = x; }); await new Promise((r) => setImmediate(r)); assert.equal(got, ""); slow!(); await new Promise((r) => setImmediate(r)); assert.equal(got, "two"); assert.equal(await is(), "two");
+});
+test("sends of one look follow each other at twice the average rate, the first at once, and one that is done by then is left out", async () => {
+  const a = set({ perMin: 240 }), waits: number[] = [], go: (() => void)[] = []; (a.s.o.nodes.clock as any).sleep = (n: number) => { waits.push(n); return new Promise<void>((f) => go.push(f)); }; const first = await a.look(100, ["a", "b", "c"].map((x) => job("fill", x))); assert.equal(first.length, 1); assert.deepEqual(waits, [125, 250]); const [, b, c] = [first[0].ids[0], ...["fill:a", "fill:b", "fill:c"].filter((x) => x !== first[0].ids[0])]; a.s.due.delete(b); for (const f of go) f(); await new Promise((r) => setImmediate(r)); assert.deepEqual(a.sent.slice(1).map((x) => x.ids[0]), [c]);
+});
+test("op 21 weighs twice as much as the same money elsewhere when places are drawn", async () => { let x = 5; const dice = () => (x = (x * 48_271) % 2_147_483_647) / 2_147_483_647; let n = 0; for (let i = 0; i < 400; i++) if ((await set({ dice }).look(100, [job("ask", "a", { worth: 500n }), job("fill", "b", { worth: 500n })], 1))[0].ids[0] === "ask:a") n++; assert.ok(n > 235 && n < 300, `${n} of 400`); });
+test("facts: what is due for 12 slots, with its age, and how long ago the last whole look was", () => { const w = wire(); w.z.slot = 100; w.z.lookMs = 400; w.s.due.set("new", { since: 89, first: null, sent: 0, tries: 0 }); w.s.due.set("old", { since: 88, first: null, sent: 0, tries: 3 }); const f = w.s.facts(); assert.deepEqual(f.due, [{ id: "old", slots: 12, tries: 3 }]); assert.equal(f.sinceLookMs, 600); });
+test("what was sent twice and shows no effect is handed over twice, the same bytes; not when the program refuses it", async () => {
+  const later = () => new Promise((r) => setImmediate(r)), a = wire(); await a.hand(1); await later(); assert.equal(a.raws.length, 1); await a.hand(2); await later(); assert.equal(a.raws.length, 3); assert.deepEqual(a.raws[1], a.raws[2]);
+  const b = wire({ send: async () => { throw Object.assign(new Error("Transaction simulation failed: Error processing Instruction 1: custom program error: 0x412"), { logs: [] }); } }); assert.equal((await b.hand(5)).ok, false); await later(); assert.equal(b.raws.length, 1);
 });

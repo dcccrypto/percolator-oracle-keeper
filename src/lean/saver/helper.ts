@@ -45,9 +45,8 @@ export class Helper extends Saver {
 
   // ---- what only this one reads
   private async launched(): Promise<void> {
-    const { rows } = await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }]), now = new Map<string, Rec>(), ours = new Set(this.o.pins.launcherCfgs.map((k) => k.toBase58()));
-    for (const r of rows) try { const x = { ...parseMarketRecord(r.data), key: new PublicKey(r.key) }; if (ours.has(x.cfg.toBase58()) && x.oracleClass === ORACLE_CLASS.feedRelay) now.set(x.market.toBase58(), x); } catch { /* not a record */ }
-    if (now.size >= this.records.size) this.records = now; else for (const [k, x] of now) this.records.set(k, x); // (a record never goes away: a list with fewer is short)
+    const { rows } = await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }]), ours = new Set(this.o.pins.launcherCfgs.map((k) => k.toBase58()));
+    for (const r of rows) try { const x = { ...parseMarketRecord(r.data), key: new PublicKey(r.key) }; if (ours.has(x.cfg.toBase58()) && x.oracleClass === ORACLE_CLASS.feedRelay) this.records.set(x.market.toBase58(), x); } catch { /* not a record */ } // (a record never goes away: a list without it is short)
   }
   /** is there a new market, one whose creator is not done yet, or a close that an owner asked for? */
   private async grew(): Promise<boolean> {

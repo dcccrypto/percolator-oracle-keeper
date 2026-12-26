@@ -76,7 +76,8 @@ export class Saver extends Reader {
   private async hand(ixs: readonly TransactionInstruction[], fee: number, units: number, skip: number): Promise<Fired> {
     try {
       const { nodes, payer, live } = this.o, tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: await this.blockhash() }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: units - (this.count = (this.count + 1) % 5_000) }), ...ixs, ComputeBudgetProgram.setComputeUnitPrice({ microLamports: fee })); tx.sign(payer); const raw = tx.serialize(), sig = bs58.encode(tx.signature!); if (!live) return { ok: true, sig: "DRY" };
-      const answer = await nodes.ask<Fired>("sendTransaction", (c) => c.sendRawTransaction(raw, { preflightCommitment: "confirmed" }).then(() => ({ ok: true as const, sig }), (e) => { const r = refusal(e); if (/already been processed/i.test(r.why)) return { ok: true as const, sig }; if (/blockhash not found/i.test(r.why)) this.hash = null; if (r.refused) return r; throw e; }), { ms: SEND_MS, skip }); return answer;
+      const give = (skip: number) => nodes.ask<Fired>("sendTransaction", (c) => c.sendRawTransaction(raw, { preflightCommitment: "confirmed" }).then(() => ({ ok: true as const, sig }), (e) => { const r = refusal(e); if (/already been processed/i.test(r.why)) return { ok: true as const, sig }; if (/blockhash not found/i.test(r.why)) this.hash = null; if (r.refused) return r; throw e; }), { ms: SEND_MS, skip }), answer = await give(skip);
+      if (answer.ok && skip >= 2) void give(skip + 1).catch(() => undefined); return answer; // (it was sent before and nothing came of it: the same bytes once more, through the next node. They can land only once)
     } catch (e) { return refusal(e); }
   }
   /** (each try has bytes of its own: the same ones do nothing when they have landed already) */ private count = 0;
