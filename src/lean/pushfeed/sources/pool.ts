@@ -11,6 +11,7 @@ import { PublicKey, type AccountInfo, type Commitment } from "@solana/web3.js";
 import type { DexName, PoolLeg } from "../policy.ts";
 import type { Fetcher, RawQuote } from "./types.ts";
 import { FREE_DEVNET_LIMITS } from "../../rpc-pacer.ts";
+import { shapeOf, Ticks, type Shape } from "./depth.ts";
 import { SlotLine } from "./slot-line.ts";
 
 export const CPMM_PROGRAM = "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C";
@@ -59,7 +60,7 @@ export function decodeTokenAccount(data: Buffer): { mint: string; amount: bigint
 /** What every supported pool comes down to. A = the pool's first token. `raw` = price as B atoms per A atom when the pool states it; without it the price is the reserve ratio. */
 export interface PoolView {
   mintA: string; mintB: string; vaultA: string; vaultB: string; decA?: number; decB?: number; disabled?: boolean; raw?: number; /** nothing is for sale at this price: anybody can move it, for nothing */ dry?: boolean;
-  /** what lies at this price, [A, B] atoms: the price can not go far without somebody paying for these. Only for pools whose vaults also hold what is offered elsewhere */ depth?: [bigint, bigint];
+  /** what lies at this price, [A, B] atoms: the price can not go far without somebody paying for these. As if its liquidity were the same at all prices: how far it really reaches is in depth.ts */ depth?: [bigint, bigint];
   /** vault atoms that are not the pool's (fees owed) */ takeA: bigint; takeB: bigint; /** reserve that is priced but not in the vault (PumpSwap, signed) */ virtualB: bigint;
 }
 const none = { takeA: 0n, takeB: 0n, virtualB: 0n };
@@ -163,6 +164,8 @@ export class PoolReader {
   private vaults = new Map<string, [string, string]>();
   /** quote-side reserve (whole quote tokens) of each leg whose vaults were read in the latest round */
   private quoteSide = new Map<string, number>();
+  /** where the liquidity of the pools lies (depth.ts) */
+  ticks = new Ticks();
   /** longest window any leg needs (ms); samples older than this (plus the one that covers the window start) are pruned */
   constructor(private conn: PoolConn, private nowMs: () => number = Date.now, private keepMs = 60_000, /** getMultipleAccounts calls this reader may make per 10 s; unset = no limit */ private callsPer10s?: number,
     /** how long a reading may stand in for the ones after it, when the limit does not make the rounds longer; Infinity = until the next one, however long that takes */ private holdMs = Infinity) {}
@@ -227,6 +230,19 @@ export class PoolReader {
     return slot;
   }
 
+  /** where the liquidity of these pools lies, and reads the accounts that say it: those without which nothing is known, and of the ones that are due (oldest pools of the round first) as many as fit in one call */
+  private async steps(legs: PoolLeg[], at: ReadonlyMap<string, AccountInfo<Buffer> | null>, extra: boolean): Promise<Map<string, Shape>> {
+    const out = new Map<string, Shape>(), want: { l: PoolLeg; s: Shape; keys: string[] }[] = [], due: typeof want = [], now = this.nowMs();
+    for (const l of legs) {
+      const a = at.get(l.pool); if (!a || out.has(l.pool) || a.owner.toBase58() !== DEXES[l.dex].program) continue;
+      try { DEXES[l.dex].view(a.data); const s = shapeOf(l.dex, a.data); if (!s) continue; out.set(l.pool, s); const w = this.ticks.wants(l.dex, l.pool, s, now); if (w.keys.length) (w.must ? want : due).push({ l, s, keys: w.keys }); } catch { /* reported below */ }
+    }
+    let room = MAX_KEYS_PER_READ - (want.reduce((n, w) => n + w.keys.length, 0) % MAX_KEYS_PER_READ || (want.length ? MAX_KEYS_PER_READ : 0)); for (const w of due) if (w.keys.length <= room) { room -= w.keys.length; want.push(w); }
+    const got = new Map<string, AccountInfo<Buffer> | null>(), keys = want.flatMap((w) => w.keys); if (keys.length) try { await this.read(keys, got, extra); } catch { /* what is known already stands, for a while */ }
+    for (const { l, s, keys: ks } of want) try { this.ticks.put(l.dex, l.pool, s, ks, ks.map((k) => { const a = got.get(k); return a && (a.owner.toBase58() === DEXES[l.dex].program ? a.data : null); /* (anybody can send a coin to an address that is not used yet: no steps there) */ }), now); } catch { /* a kind of account not known here: its steps stay unknown */ }
+    return out;
+  }
+
   /**
    * One round of reads for `legs` (deduplicated by pool); records a sample per leg. Per-leg failures are returned, not thrown; a failed RPC throws.
    * With a call limit, legs beyond it are left for the next rounds (Unread). `shared` = leg keys many others need (a quote's own price): always read first.
@@ -247,6 +263,7 @@ export class PoolReader {
     for (const l of learn) { const a = at.get(l.pool), d = DEXES[l.dex]; if (a && a.owner.toBase58() === d.program) try { const v = d.view(a.data); this.vaults.set(l.pool, [v.vaultA, v.vaultB]); } catch { /* reported below */ } }
     const want = [...new Set(learn.flatMap((l) => this.vaults.get(l.pool) ?? []))].filter((k) => !at.has(k));
     if (want.length) slots.push(await this.read(want, at, extra));
+    const shapes = await this.steps([...uniq].filter(([k]) => floor.has(k)).map(([, l]) => l), at, extra);
     const known = slots.filter((x) => x !== undefined), slot = known.length ? Math.min(...known) : undefined, tMs = this.timeOf(slot, this.nowMs());
     const res = new Map<string, Error | null>([...every.keys()].map((k) => [k, new Unread()]));
     for (const [key, l] of uniq) {
@@ -275,7 +292,12 @@ export class PoolReader {
         }
         const price = poolSpot(view, l, amounts);
         if (!(price > 0) || !Number.isFinite(price)) throw new Error("pool price is not positive");
-        if (amounts) { const i = view.mintA === l.quoteMint ? 0 : 1, all = reserves(view, ...amounts)[i], near = view.depth?.[i] ?? all; this.quoteSide.set(key, Number(near < all ? near : all) / 10 ** l.quoteDecimals); }
+        if (amounts) {
+          const i = view.mintA === l.quoteMint ? 0 : 1, held = reserves(view, ...amounts).map(Number) as [number, number], s = shapes.get(l.pool), near = s ? this.ticks.sides(l.dex, l.pool, s, this.nowMs()) : view.depth?.map(Number);
+          if (s && !near) throw new Unread(); // its steps were not read: nothing is known about what lies at its price
+          // both sides count (depth.ts): what lies near the price, and never more than the vaults hold, the token's own valued at the price
+          const other = view.raw === undefined ? Infinity : i ? held[0] * view.raw : held[1] / view.raw; this.quoteSide.set(key, Math.max(0, Math.min(held[i]!, other, near?.[i] ?? Infinity)) / 10 ** l.quoteDecimals);
+        }
         const arr = this.samples.get(key) ?? [];
         if (slot !== undefined && arr.length && tMs <= arr[arr.length - 1]!.tMs) throw new Unread(); // nothing newer than what we have: the last reading stands, with its own time
         arr.push({ tMs, price });
