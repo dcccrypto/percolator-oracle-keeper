@@ -39,7 +39,7 @@ export function patient(conn: Connection): Connection {
 export function whichKeeper(env: Env): "launch" | "full" { const x = env.LEAN_KEEPER?.trim() || "full"; if (x !== "launch" && x !== "full") throw new Error(`LEAN_KEEPER must be "launch" or "full", got "${x}"`); return x; }
 
 /** The launch keeper counts its requests itself and has to see each refusal (429): then closings go first. The pacer below it would try again for 5 s without a word, and go on after the keeper has given up */
-export const rpcEnv = (kind: "launch" | "full", env: Env): Env => (kind === "launch" && !env.LEAN_RPC_PACE?.trim() ? { ...env, LEAN_RPC_PACE: "0" } : env);
+export const rpcEnv = (kind: "launch" | "full", env: Env): Env => (kind === "launch" ? { ...env, LEAN_RPC_PACE: env.LEAN_RPC_PACE?.trim() || "0", LEAN_RPC_ACCOUNTS_MS: env.LEAN_RPC_ACCOUNTS_MS?.trim() || "2000" } : env);
 
 export async function runRewrite(manifest: any, env: Env, argv: readonly string[], log: (l: string) => void, setMainnetUrls: (u: string[]) => void): Promise<void> {
   const need = (name: string): string => { const v = env[name]?.trim(); if (!v) throw new Error(`${name} is required`); return v; };
