@@ -10,6 +10,8 @@ export function makeMasker() {
     let t = maskPythSecrets(String(x)).replace(/(https?:\/\/[^\s"')]*?)\/[A-Za-z0-9_-]{24,}/g, "$1/***");
     t = t.replace(/(x-cg-(?:demo|pro)-api-key|x-api-key)["':= ]+[A-Za-z0-9_-]+/gi, "$1=***");
     for (const s of secrets) t = t.split(s).join("***");
+    // a message is often cut to a length before it gets here, and the cut can go through a key: its first eight characters are enough to know it
+    for (const s of secrets) if (/^[\w-]{12,}$/.test(s)) t = t.replace(new RegExp(`${s.slice(0, 8)}[\\w-]*`, "g"), "***");
     return t;
   };
   return { mask, addSecret: (s: string | undefined) => { if (s && s.length >= 8) secrets.add(s); } };
