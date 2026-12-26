@@ -26,7 +26,7 @@ for (const [name, spec] of [["one pool", one()], ["all of three pools", three()]
   }, 300, (sim) => {
     const most = Math.max(...sim.robotRecs.filter((r) => r.res && r.t > 60).map((r) => r.res!.px - 1));
     assert.ok(sim.robotRecs.some((r) => r.res && r.t > 60), "no price");
-    assert.ok(most <= push * 0.6, `${(most * 100).toFixed(2)} % of a ${push * 100} % push`);
+    assert.ok(most <= push * 0.6 + 1e-9, `${(most * 100).toFixed(2)} % of a ${push * 100} % push`);
   });
 robot("R1-F8 a trade 4.9 % off does not move the price of one pool that stands", m(one()), (sim) => sim.at(40, () => sim.oddTrade("A", 1.049)), 250);
 

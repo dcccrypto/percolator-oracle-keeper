@@ -36,6 +36,9 @@ export function secret(length: number, seed: number): string {
   return Array.from({ length }, () => abc[Math.floor(r() * abc.length)]).join("");
 }
 
+const encoded = new WeakMap<Account, string>();
+const base64 = (a: Account): string => encoded.get(a) ?? encoded.set(a, a.data.toString("base64")).get(a)!;
+
 export class World {
   readonly providers: Provider[] = [];
   readonly trades = new Map<string, Trade>();
@@ -69,7 +72,7 @@ export class World {
   }
   private answer(i: number, method: string, params: unknown[]): { result?: unknown; error?: { code: number; message: string } } {
     const slot = this.namedSlot(i), context = { slot, apiVersion: "2.2.0" };
-    const json = (a: Account | null, slice?: { offset: number; length: number }) => a && { data: [(slice ? a.data.subarray(slice.offset, slice.offset + slice.length) : a.data).toString("base64"), "base64"], executable: false, lamports: 1_000_000, owner: a.owner, rentEpoch: 0, space: a.data.length };
+    const json = (a: Account | null, slice?: { offset: number; length: number }) => a && { data: [slice ? a.data.subarray(slice.offset, slice.offset + slice.length).toString("base64") : base64(a), "base64"], executable: false, lamports: 1_000_000, owner: a.owner, rentEpoch: 0, space: a.data.length };
     const opt = (params[params.length - 1] ?? {}) as { minContextSlot?: number; dataSlice?: { offset: number; length: number } };
     if (opt.minContextSlot !== undefined && slot < opt.minContextSlot && (method === "getMultipleAccounts" || method === "getAccountInfo" || method === "getSlot")) return { error: { code: -32016, message: "Minimum context slot has not been reached" } };
     switch (method) {

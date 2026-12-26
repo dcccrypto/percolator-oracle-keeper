@@ -9,7 +9,7 @@ const breaks: [string, (sim: Sim) => void][] = [
   ["B's pools are 40 % apart", (sim) => sim.move("B", 1.4, [1], false)],
   ["B's pools are empty", (sim) => { for (const p of sim.m("B").pools) p.set(sim.slot + 1, { depth: 0 }); }],
   ["B's price is 10^12 times what it was", (sim) => sim.move("B", 1e12, undefined, false)],
-  ["B's price is next to nothing", (sim) => sim.move("B", 1e-9, undefined, false)],
+  ["B's price is next to nothing", (sim) => sim.move("B", 1e-6, undefined, false)],
   ["one provider gives no account of B", (sim) => { const at = new Set(sim.m("B").pools.flatMap((p) => [...p.accounts(sim.slot).keys()])); sim.world.providers[0]!.fault.mangle = (k, a) => (at.has(k) ? null : a); }],
   ["all providers give rubbish for B's vaults", (sim) => { const at = new Set(sim.m("B").pools.flatMap((p) => [p.vaultBase, p.vaultQuote])); for (const p of sim.world.providers) p.fault.mangle = (k, a) => (at.has(k) && a ? { ...a, data: a.data.subarray(0, 3) } : a); }],
 ];

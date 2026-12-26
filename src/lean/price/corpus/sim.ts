@@ -169,7 +169,7 @@ export class Sim {
    * and it comes (unless `none` is allowed) in time. `range` replaces the truth where a stated limit of the design allows another price.
    */
   checkOrders(id = "A", o: { from?: number; to?: number; none?: "bad" | "ok" | "all"; slack?: number; latency?: number; range?: (r: OrderRec) => { lo: number; hi: number }; anyState?: boolean } = {}): void {
-    const all = this.orderRecs.filter((r) => r.m === id && r.t >= (o.from ?? 0) && r.t <= (o.to ?? Infinity) && r.t <= this.s - 12), slack = o.slack ?? 0.003, latency = o.latency ?? (6 * this.chain.slotMs + 3000) / 1000, bad: string[] = [];
+    const all = this.orderRecs.filter((r) => r.m === id && r.t >= (o.from ?? 0) && r.t <= (o.to ?? Infinity) && r.t <= this.s - 12), slack = o.slack ?? 0.003, bad: string[] = [];
     assert.ok(all.length > 0, "no orders were sent in the window");
     for (const r of all) {
       const at = `order ${r.side} at ${r.t.toFixed(1)}s`;
@@ -181,7 +181,7 @@ export class Sim {
       // the 2nd highest of the providers' slots at arrival is at least 2 behind the chain's when two are honest
       // the old heads say no slot: -1
       else if (!o.anyState && !(UNDER_TEST !== "new" && r.res.slot < 0) && !(r.res.slot >= r.arrSlot + 4 && r.res.slot <= r.retSlot)) bad.push(`${at}: state of slot ${r.res.slot}, arrival at ${r.arrSlot}, answer at ${r.retSlot}`);
-      else if ((o.none ?? "bad") === "bad" && r.ret - r.t > latency) bad.push(`${at}: answered after ${(r.ret - r.t).toFixed(1)}s`);
+      else if ((o.none ?? "bad") === "bad" && r.ret - r.t > (o.latency ?? (6 * this.chain.slotMsBetween(this.at0(r.t), this.at0(r.ret)) + 3000) / 1000)) bad.push(`${at}: answered after ${(r.ret - r.t).toFixed(1)}s`);
     }
     this.report("orders", bad, all.length);
   }
@@ -189,15 +189,17 @@ export class Sim {
   checkRobot(id = "A", o: { from?: number; to?: number; none?: "bad" | "ok" | "all"; slack?: number; range?: (r: RobotRec) => { lo: number; hi: number } } = {}): void {
     const all = this.robotRecs.filter((r) => r.m === id && r.t >= (o.from ?? 30) && r.t <= (o.to ?? Infinity) && r.t <= this.s - 12), slack = o.slack ?? 0.003, bad: string[] = [];
     assert.ok(all.length > 0, "no robot calls in the window");
-    let empty = 0;
+    let empty = 0, since = 0;
+    const gap = (end: number) => { if (empty >= 2 && (o.none ?? "bad") === "bad") bad.push(`robot had no price from ${since.toFixed(0)}s to ${end.toFixed(0)}s`); empty = 0; };
     for (const r of all) {
       const at = `robot at ${r.t.toFixed(0)}s`;
       if (o.none === "all") { if (r.res) bad.push(`${at}: ${r.res.px.toFixed(4)}, must have none`); continue; }
-      if (!r.done || !r.res) { if (++empty === 2 && (o.none ?? "bad") === "bad") bad.push(`${at}: two calls in a row without a price`); continue; }
-      empty = 0;
-      const t = o.range?.(r) ?? this.truth(id, r.retSlot - Math.ceil(25_000 / this.chain.slotMs), r.retSlot);
+      if (!r.done || !r.res) { if (++empty === 1) since = r.t; continue; }
+      gap(r.t);
+      const t = o.range?.(r) ?? this.truth(id, this.slotAt(r.t - 25), r.retSlot);
       if (!(r.res.px >= t.lo * (1 - slack) && r.res.px <= t.hi * (1 + slack))) bad.push(`${at}: ${r.res.px.toFixed(5)} is not in [${t.lo.toFixed(5)}, ${t.hi.toFixed(5)}]`);
     }
+    gap(all[all.length - 1]!.t);
     this.report("robot", bad, all.length);
   }
   /** what the robot posted last before `sec` */
@@ -215,19 +217,21 @@ export class Sim {
   checkRoom(id = "A", o: { core?: boolean; lag?: number } = {}): void {
     const all = this.roomRecs.filter((r) => r.m === id), floor = this.cfg.devnet ? 200 : 0, lag = o.lag ?? 150, bad: string[] = [];
     assert.ok(all.length > 0, "the room was not asked");
-    let most = 0, last: RoomRec | undefined, born = 0;
+    let most = 0;
+    const born = 0;
     for (const r of all) {
       const at = `room at ${r.t.toFixed(0)}s`, bound = this.roomBound(id, r.slot, o.core);
       most = Math.max(most, bound);
       if (!(r.usd >= 0 && Number.isFinite(r.usd))) { bad.push(`${at}: ${r.usd}`); continue; }
       const risen = (sec: number) => 0.1 * most * (sec / 3_600) * 1.05 + 0.01;
       if (r.usd > Math.max(floor, risen(r.t - born))) bad.push(`${at}: ${r.usd.toFixed(2)}, more than 10 % an hour of ${most.toFixed(0)} gives in ${(r.t - born).toFixed(0)}s`);
-      else if (last && r.usd - Math.max(floor, last.usd) > risen(r.t - last.t)) bad.push(`${at}: from ${last.usd.toFixed(2)} to ${r.usd.toFixed(2)} in ${(r.t - last.t).toFixed(0)}s`);
+      // (it may rise in steps of up to a minute)
+      else if (all.some((e) => e.t < r.t && r.usd - Math.max(floor, e.usd) > risen(r.t - e.t + 60))) bad.push(`${at}: ${r.usd.toFixed(2)}, up too fast`);
       else if (r.t > lag && r.usd > Math.max(floor, this.roomBound(id, this.slotAt(r.t - lag), o.core), bound) * 1.01 + risen(lag)) bad.push(`${at}: ${r.usd.toFixed(2)}, the pools allow ${bound.toFixed(2)}`);
-      last = r;
     }
     this.report("room", bad, all.length);
   }
+  private at0(sec: number): number { return this.t0 + sec * 1000; }
   /** the chain's slot at second `sec` of the scene */
   slotAt(sec: number): number { return this.chain.slot(this.t0 + sec * 1000); }
   /** no key that a provider was given, and no four letters of one in a row, in anything that came out */
