@@ -233,3 +233,7 @@ test("$20 in one price step of a pool with a full vault is no depth, and as a se
   put(ls[0]!, -443_632, 443_632, 80_000, 40_000); put(ls[1]!, 296, 304, 20, 20_000); const alone = await read([ls[0]!]); assert.ok(alone && alone.depthUsd > 79_000 && alone.depthUsd < 81_000, `${alone?.depthUsd}`); assert.equal(await read([ls[1]!]), undefined, "$20"); assert.deepEqual(await read(ls), alone);
   put(ls[1]!, -4_000, 4_600, 20_000, 20_000); assert.equal(await read(ls), undefined, "with real money there: nobody knows which one is right");
 });
+test("one node is left, a second without news, and then slots that are 3 % longer: that is not a halt that it alone tells of", () => {
+  const x = new Slots(2), at = (s: number) => 1_000_000 + s * 216 + (s >= 156 ? 200 : 0) + Math.max(0, s - 156) * 6.5; for (let s = 0; s < 400; s++) { if (s >= 150 && s < 156) continue; x.hear(s, at(s) + 30, "1 ws"); if (s < 100) x.hear(s, at(s) + 60, "2 ws"); assert.equal(x.doubted, undefined, `slot ${s}`); }
+  assert.ok(Math.abs(x.start(399, at(399) + 40)! - at(399) - 30) < 300, `${x.start(399, at(399) + 40)! - at(399)}`);
+});

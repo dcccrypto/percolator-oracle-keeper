@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { listen, OrdersFeed, type Dex, type FeedMarket, Slots, type Tick } from "./orders-feed.ts";
+import { listen, Nodes, OrdersFeed, type Dex, type FeedMarket, Slots, type Tick } from "./orders-feed.ts";
 import { loadPolicy, type PoolLeg } from "./pushfeed/policy.ts";
 import { shapeOf, tickAccounts } from "./pushfeed/sources/depth.ts";
 import { DEXES, legKey, type PoolReader, Unread } from "./pushfeed/sources/pool.ts";
@@ -111,6 +111,20 @@ test("the watch: when no order gets a price though a node answers and the chain 
   const heard = () => ({ slots, reads: { have: () => 9, take: () => {}, refused: () => {} }, lanes: [{ reader, reset: () => {}, slot: () => Math.floor(t / 216) - 1 }], answered: () => answered }), { policy } = loadPolicy(expandUserPolicy({ pf: 1, op: "feed", f: key(), m: key(), s: "TOK", d: 6, u: -6, p: [["wp", key(), "SOL"]], t: "thin", g: [] } as never), "t");
   const f = new OrdersFeed({ ...heard(), now: () => t, log: () => {}, send: (x) => said.push(x) }); f.set(["a", "b"].map((id) => ({ id, policy, capUsd: 10n ** 10n }))); const run = async (sec: number, order = true) => { const n = begun.length; for (const end = t + sec * 1_000; t < end; t += 100) { answered = t; if (moved) slots.hear(Math.floor(t / 216), t); if (order && t % 1_000 === 0) f.order("a"); await f.round(); if (f.stuck()) { begun.push(t); f.start(heard()); } } return begun.length - n; };
   assert.equal(await run(60, false), 0, "nobody waits"); const t0 = t; assert.equal(await run(30), 1); assert.ok(begun[0]! - t0 >= 10_000 && begun[0]! - t0 < 11_500, `${begun[0]! - t0}`); assert.equal(await run(3_400), 5, "six in an hour"); await run(600); const n = begun.length; good = true; assert.equal(await run(300), 0, "it works"); assert.ok(said.length > 100); good = false; t += 3_600_000; moved = false; assert.equal(await run(60), 0, "the chain stands still"); assert.ok(n >= 6);
+  moved = good = true; await run(30); good = false; assert.equal(await run(60, false), 0, "all orders were served");
+  const only = { sample: async (l: PoolLeg[]) => new Map(l.map((y) => [legKey(y), y.pool === bad ? new Unread() : null])), quoteReserve: () => 1e6, spot: () => ({ price: 1, tMs: t }) } as unknown as PoolReader, other = loadPolicy(expandUserPolicy({ pf: 1, op: "feed", f: key(), m: key(), s: "TOK", d: 6, u: -6, p: [["wp", key(), "SOL"]], t: "thin", g: [] } as never), "t").policy, bad = (policy.sources.find((x) => x.kind === "pool") as unknown as PoolLeg).pool;
+  t += 7_200_000; const g = new OrdersFeed({ ...heard(), lanes: [{ reader: only, reset: () => {}, slot: () => Math.floor(t / 216) - 1 }], now: () => t, log: () => {}, send: () => {} }); g.set([{ id: "a", policy, capUsd: 1n }, { id: "b", policy: other, capUsd: 1n }]);
+  for (const end = t + 60_000; t < end; t += 100) { answered = t; slots.hear(Math.floor(t / 216), t); if (t % 1_000 === 0) g.order("a"); await g.round(); assert.equal(g.stuck(), undefined, "one market alone"); } assert.ok(g.last.has("b") && !g.last.has("a"));
+});
+test("what costs four fifths of a call: an order for it waits longer, but not for ever, the rest of the call goes to the others, and a market without an order gets there too", async () => {
+  const policy = () => loadPolicy(expandUserPolicy({ pf: 1, op: "feed", f: key(), m: key(), s: "TOK", d: 6, u: -6, p: [["wp", key(), "SOL"]], t: "thin", g: [] } as never), "t").policy, pool = (p: FeedMarket["policy"]) => (p.sources.find((x) => x.kind === "pool") as unknown as PoolLeg).pool; let t = 1_000_000;
+  const ms = Array.from({ length: 24 }, (_, i): FeedMarket => ({ id: `m${i}`, policy: policy(), capUsd: 1n })), big = new Set(ms.slice(0, 4).map((m) => pool(m.policy))), reader = { cost: (l: PoolLeg) => (big.has(l.pool) ? 79 : 5), sample: async (l: PoolLeg[]) => new Map(l.map((y) => [legKey(y), null])), quoteReserve: () => 1e6, spot: () => ({ price: 1, tMs: t }) } as unknown as PoolReader, slots = new Slots(1); for (let i = 0; i < 40; i++) slots.hear(Math.floor(t / 216) - 40 + i, t - (40 - i) * 216);
+  const f = new OrdersFeed({ slots, reads: { have: () => 9, take: () => {}, refused: () => {} }, lanes: [{ reader, reset: () => {}, slot: () => Math.floor(t / 216) - 1 }], now: () => t, log: () => {}, send: () => {} }), real = f.pick.bind(f), took: string[][] = [], reads = new Map<string, number>(); f.set(ms); f.pick = (x) => { const p = real(x); if (p.length) { took.push(p.map((m) => m.id)); for (const m of p) reads.set(m.id, (reads.get(m.id) ?? 0) + 1); } return p; };
+  for (const end = t + 20_000; t < end; t += 300) { slots.hear(Math.floor(t / 216), t); for (let i = 0; i < 12; i++) f.order(`m${i}`); await f.round(); } const n = (i: number) => reads.get(`m${i}`) ?? 0;
+  assert.ok(took.every((x) => x.filter((m) => Number(m.slice(1)) < 4).length <= 1), "one of them at most in a call"); assert.ok(took.filter((x) => x.length > 1).length >= took.length - 1, "and what is left of it is used"); const cheap = Math.min(...[4, 5, 6, 7, 8, 9, 10, 11].map(n)), dear = [0, 1, 2, 3].map(n); assert.ok(Math.min(...dear) >= 3, `${dear}`); assert.ok(cheap > 1.5 * Math.max(...dear), `${cheap} and ${dear}`); for (let i = 12; i < 24; i++) assert.ok(n(i) >= 2, `m${i}: ${n(i)}`);
+});
+test("a node whose first answer named a slot that can not be is not taken for one that stands still ever after", async () => {
+  let t = 1_000_000, first = true; const slots = new Slots(1), asked = [0, 0], n = new Nodes([0, 1], () => t, () => {}, 50, undefined, undefined); void slots; for (let i = 0; i < 40; i++) { t += 1_000; const said = 5_000 + i * 5 + (first ? 1_000_000 : 0); first = false; await n.ask(async (k) => { asked[k]!++; return said; }, (x) => x); } assert.ok(asked[1]! <= 2, `${asked}`);
 });
 
 test("one slot number that can not be, in an answer or on a websocket, far ahead or a little, stops no price", async () => {
