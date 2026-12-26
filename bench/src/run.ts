@@ -4,13 +4,16 @@ import { Keypair, PublicKey, SystemProgram, type TransactionInstruction } from "
 import { FR, U, core, type Trader } from "./lab/world.js";
 import { USER_TERMS } from "./lab/pushworld.js";
 import { Lab, type Mk } from "./lab.js";
-import { Time, wall } from "./time.js";
+import { Time, wall, rng } from "./time.js";
 import { reseed } from "./fastkeys.js";
 import type { Spec } from "./spec.js";
 import { enough, optimum, type Input } from "./optimum.js";
 import { loadRewriteConfig } from "@under/config.ts";
 import { Keeper } from "@under/keeper.ts";
 import { LaunchKeeper } from "@under/launch.ts";
+import { Nodes, realClock } from "@saver/nodes.ts";
+import { Saver } from "@saver/saver.ts";
+import { pinsOf } from "@saver/main.ts";
 
 export interface Result {
   name: string; keeper: string; crowd: number; markets: number; rate: number;
@@ -49,7 +52,7 @@ export function start(st: Stage, o: { journal: string | null; log: (l: string) =
   const { s, lab, time } = st, dead = { is: false }, never = new Promise<never>(() => undefined), conn = new Proxy(lab.rpc as any, { get: (t, k) => { const f = t[k]; return typeof f === "function" ? (...a: any[]) => { if (dead.is) return never; const p = f(...a); return p?.then ? p.then((x: any) => (dead.is ? never : x), (e: any) => (dead.is ? never : Promise.reject(e))) : p; } : f; } });
   const official: any = {}; for (const m of lab.mk) if (m.kind === "own") official[m.name] = m.l; const which = s.which ?? "full", env: Record<string, string> = { LIQ_PORTFOLIOS: st.takers.map((t) => t.pfl.toBase58()).join(","), LIQ_USER_PORTFOLIOS: st.users.map((t) => t.pfl.toBase58()).join(","), LEAN_RPC_PER_MIN: String(Math.max(10, Math.min(6_000, Math.round(s.node.rate * 60)))), LEAN_USER_CAP_USD: "100000000", LEAN_USER_SHARE: Object.keys(official).length ? "50" : "90", LEAN_MAX_MARKETS: "300", ...s.env };
   let cfg: any; try { cfg = loadRewriteConfig(lab.manifest({ official }), env); } catch (e) { if (!/portfolios, at most/.test(String(e))) throw e; /* a keeper with a limit of its own gets 8 and 8, and has to live with it */ env.LIQ_PORTFOLIOS = env.LIQ_PORTFOLIOS.split(",").slice(0, 8).join(); env.LIQ_USER_PORTFOLIOS = env.LIQ_USER_PORTFOLIOS.split(",").slice(0, 8).join(); cfg = loadRewriteConfig(lab.manifest({ official }), env); } const base = { cfg, conn, watch: lab.ws, payer: lab.keeperKey, live: true, log: o.log, now: () => time.now, warnLamports: 0, critLamports: 1e8 }; if (which === "launch" && !LaunchKeeper) throw new Error("this checkout has no launch keeper");
-  const k = which === "launch" ? new LaunchKeeper(base) : new Keeper({ ...base, journal: o.journal }), ac = new AbortController(); k.run(ac.signal).catch((e: any) => { if (!dead.is) o.log(`THE KEEPER STOPPED: ${e?.stack ?? e}`); (st as any).crashed = String(e?.message ?? e); }); return { keeper: k, stop: () => { dead.is = true; ac.abort(); lab.listens.clear(); } };
+  const k = which === "launch" && process.env.BENCH_SAVER === "1" ? new Saver({ nodes: new Nodes([conn], realClock), pins: pinsOf(cfg), payer: lab.keeperKey, live: true, perMin: cfg.perMin, dice: rng(`saver ${s.seed}`), log: o.log }) : which === "launch" ? new LaunchKeeper(base) : new Keeper({ ...base, journal: o.journal }), ac = new AbortController(); k.run(ac.signal).catch((e: any) => { if (!dead.is) o.log(`THE KEEPER STOPPED: ${e?.stack ?? e}`); (st as any).crashed = String(e?.message ?? e); }); return { keeper: k, stop: () => { dead.is = true; ac.abort(); lab.listens.clear(); } };
 }
 
 export async function run(s: Spec, o: { limits?: boolean; verbose?: boolean; trace?: (l: string) => void; start?: typeof start } = {}): Promise<Result> {

@@ -18,13 +18,13 @@ import type { Feed, Pool, Seat } from "./work.js";
 /** an answer is waited for so long */ export const LOOK_MS = 4_000; const LIST_MS = 15_000;
 /** all seats are listed again after this, and as soon as something does not add up */ const LIST_SLOTS = 60;
 /** an answer so many slots behind the newest one is only used when there is no other */ const BEHIND = 12;
-/** requests of one look for seats that have to be watched, in turns when they are more */ const WATCH_MOST = 4;
 const KEYS = 100, /** no cluster is faster */ FAST_MS = 180, AGREE_MS = 60_000, /** the middle node may be so many slots behind */ AHEAD = 40;
 
 export interface Pins { percolator: PublicKey; dex: PublicKey; launcher: PublicKey; feedRelay: PublicKey; riskController: PublicKey }
 type Acct = { data: Buffer; owner: PublicKey } | null;
 interface Answer { slot: number; unix: bigint; of: Map<string, Acct> }
 interface Row { p: Pfl; slot: number }
+type Near = (r: Row, pool: Pool | undefined) => 0 | 1 | 2;
 /** where the accounts of a market are; they never change */
 interface Place { market: PublicKey; relay: PublicKey; authority: PublicKey; cfg: PublicKey; pda: PublicKey; source: PublicKey | null; lp: PublicKey | null }
 
@@ -33,12 +33,13 @@ export class Reader {
   readonly places = new Map<string, Place>(); readonly pools = new Map<string, { pool: Pool; slot: number }>();
   /** newest slot of an answer */ slot = 0; private ref: { slot: number; ms: number; next: number } | null = null; /** no slot is shorter, in ms */ private pace = FAST_MS; private listed = -Infinity; private listing = false; /** when all of a look was answered last */ lookMs = 0;
   readonly stats = { looks: 0, failed: 0, lists: 0 }; private readonly said = new Map<string, number>();
+  /** requests of one look for seats that have to be watched; in turns when they are more */ protected most = 4;
   constructor(readonly o: { nodes: Nodes; pins: Pins; log: (l: string) => void }) {}
   protected get now(): number { return this.o.nodes.clock.now(); }
   protected say(key: string, l: string): void { if (this.now - (this.said.get(key) ?? -Infinity) < 60_000) return; if (this.said.size > 1_000) this.said.clear(); this.said.set(key, this.now); this.o.log(l); }
 
-  /** one look at everything. `near`: is this seat to be read every time? The others are read in turns, in the free places of the requests */
-  async see(near: (r: Row, pool: Pool | undefined) => boolean): Promise<void> {
+  /** one look at everything. `near`: is this seat to be read every time, and (2) with who asked to close it? The others are read in turns, in the free places of the requests */
+  async see(near: Near): Promise<void> {
     if (!this.ref || this.now > this.ref.next) await this.agree();
     if (!this.rows.size) await this.list(); else if (this.slot - this.listed >= LIST_SLOTS || [...this.pools.keys()].some((k) => this.hidden(k))) void this.list();
     await this.look(near); if ([...this.live()].some((k) => this.places.get(k)?.source === null)) await this.look(near); // (where the price and the pool are is only known after the first look at a market)
@@ -72,14 +73,14 @@ export class Reader {
   hidden(market: string, m: Mkt | undefined = this.pools.get(market)?.pool.m): boolean { if (!m) return false; let long = 0n, short = 0n; for (const { p } of this.rows.values()) for (const l of p.legs) if (mkt(l) === market) if (l.side === 1) long += l.rawBasis; else if (l.side === 2) short += l.rawBasis; return long !== m.rawBasisLong || short !== m.rawBasisShort; }
 
   /** Every market with positions, its price and its pool, and of its seats those that may be due. Free places in a request go to those who were not read for the longest time */
-  private async look(is: (r: Row, pool: Pool | undefined) => boolean): Promise<void> {
+  private async look(is: Near): Promise<void> {
     const live = this.live(); for (const k of this.pools.keys()) if (!live.has(k)) this.pools.delete(k); await this.find([...live].filter((k) => !this.places.has(k)));
     const seats = new Map<string, Row[]>(); for (const r of this.rows.values()) for (const l of r.p.legs) if (isOpen(l)) { const k = mkt(l), x = this.places.get(k); if (x && x.lp?.toBase58() !== r.p.key) { const s = seats.get(k); if (s) s.push(r); else seats.set(k, [r]); } }
     const parts: { keys: PublicKey[]; markets: string[] }[] = [], put = (keys: PublicKey[], market: string, only?: boolean) => { let x = parts.find((q) => q.keys.length + keys.length < KEYS); if (!x) { if (only) return false; parts.push((x = { keys: [], markets: [] })); } x.keys.push(...keys); if (market) x.markets.push(market); return true; };
-    const head = (x: Place) => [x.market, x.relay, x.cfg, ...(x.source ? [x.source] : []), ...(x.lp ? [x.lp] : [])], pair = (r: Row) => [keyOf(r.p.key), r.p.owner], rest: Row[] = [], watch: [Place, Row[]][] = [];
-    for (const k of live) { const x = this.places.get(k); if (!x) continue; const mine = seats.get(k) ?? [], pool = this.pools.get(k)?.pool, near = mine.filter((r) => is(r, pool)); watch.push([x, near]); const had = new Set(near); rest.push(...mine.filter((r) => !had.has(r))); }
-    const size = Math.floor((KEYS - 8) / 2), many = Math.max(1, Math.floor((WATCH_MOST * size) / Math.max(1, watch.filter(([, l]) => l.length).length))), room = watch.reduce((n, [, l]) => n + l.length, 0) <= WATCH_MOST * size ? Infinity : many;
-    for (const [x, l] of watch) { l.sort((a, b) => a.slot - b.slot); const mine = l.slice(0, room); put([...head(x), ...mine.slice(0, size).flatMap(pair)], x.market.toBase58()); for (let i = size; i < mine.length; i += size) put([...head(x), ...mine.slice(i, i + size).flatMap(pair)], x.market.toBase58()); }
+    const head = (x: Place) => [x.market, x.relay, x.cfg, ...(x.source ? [x.source] : []), ...(x.lp ? [x.lp] : [])], pair = (r: Row) => [keyOf(r.p.key), r.p.owner], rest: Row[] = [], watch: [Place, Row[], number][] = [];
+    for (const k of live) { const x = this.places.get(k); if (!x) continue; const mine = seats.get(k) ?? [], pool = this.pools.get(k)?.pool, how = new Map(mine.map((r) => [r, is(r, pool)])), near = mine.filter((r) => how.get(r)); watch.push([x, near, near.some((r) => how.get(r) === 2) ? 2 : 1]); const had = new Set(near); rest.push(...mine.filter((r) => !had.has(r))); }
+    const most = this.most * (KEYS - 8), many = Math.floor(most / Math.max(1, watch.filter(([, l]) => l.length).length)), room = watch.reduce((n, [, l, w]) => n + w * l.length, 0) <= most ? Infinity : many;
+    for (const [x, l, w] of watch) { l.sort((a, b) => a.slot - b.slot); const mine = l.slice(0, Math.max(1, Math.floor(room / w))), size = Math.floor((KEYS - 8) / w); for (let i = 0; i === 0 || i < mine.length; i += size) put([...head(x), ...mine.slice(i, i + size).flatMap((r) => (w === 2 ? pair(r) : [keyOf(r.p.key)]))], x.market.toBase58()); }
     for (const r of rest.sort((a, b) => a.slot - b.slot)) if (!put(pair(r), "", true)) break;
     const got = await Promise.all(parts.map((x) => this.read(x.keys, (a) => x.markets.every((k) => a.of.get(k) && this.adds(k, a))).then((a) => { this.use(a, x.markets); return true; }, (e) => { this.say("look", `LOOK failed: ${errText(e).slice(0, 160)}`); return false; })));
     this.stats.looks++; if (got.every(Boolean)) this.lookMs = this.now; else this.stats.failed++;

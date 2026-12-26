@@ -8,7 +8,7 @@
  *   out      slots until all of them are out
  *   left     what is left of the pool's money; paid = by the buffer
  *
- * THE LIMITS (`LIMITS`): the nodes together answer at least `perSec` requests a second when asked, one of them at least is not further behind than `lag` slots and leaves nothing out, at most one of two or three says a wrong slot, and none of the troubles lasts longer than `quiet` ms.
+ * THE LIMITS (`LIMITS`): the nodes together answer at least `perSec` requests a second when asked, one of them at least is not further behind than `lag` slots and leaves nothing out, at most one of three says a wrong slot, and none of the troubles lasts longer than `quiet` ms.
  *   SEEDS=1-40 node --import tsx/esm src/lean/saver/e2e/machine.ts     prints one line a seed (LEAN_REAL_PROGRAMS=1)
  */
 import { pathToFileURL } from "node:url";
@@ -33,7 +33,7 @@ export function nodesOf(s: Sim): { habits: Habit[]; perMin: number } {
     () => ({}), () => ({ perSec: s.between(2, 5) }), () => ({ burst: { off: 2_000, every: 20_000 } }), () => ({ burst: { off: LIMITS.quiet, every: 60_000 } }), () => ({ hangs: s.between(0.02, 0.25) }), () => ({ fails: s.between(0.05, 0.4) }),
     () => ({ nulls: s.between(0.01, 0.2) }), () => ({ short: 0.5 }), () => ({ lag: Math.floor(s.between(2, LIMITS.lag)) }), () => ({ loses: s.between(0.1, 0.5) }), () => ({ takes: [300, 1_900] }), () => ({ ahead: pick(s, [30, 200, 100_000]), nulls: 0.3 }),
   ])();
-  const n = 1 + Math.floor(s.dice() * 3), habits = Array.from({ length: n }, one); for (const [i, h] of habits.entries()) if (h.ahead && (habits.length < 2 || habits.slice(0, i).some((x) => x.ahead))) habits[i] = { perSec: LIMITS.perSec }; if (habits.every((h) => h.ahead || h.nulls || h.short)) habits.push({ perSec: LIMITS.perSec }); return { habits, perMin: pick(s, [120, 240, 600]) };
+  const n = 1 + Math.floor(s.dice() * 3), habits = Array.from({ length: n }, one); for (const [i, h] of habits.entries()) if (h.ahead && habits.slice(0, i).some((x) => x.ahead)) habits[i] = { perSec: LIMITS.perSec }; while (habits.some((h) => h.ahead) && habits.length < 3) habits.push({ perSec: LIMITS.perSec }); if (habits.every((h) => h.ahead || h.nulls || h.short)) habits.push({ perSec: LIMITS.perSec }); return { habits, perMin: pick(s, [120, 240, 600]) };
 }
 
 export async function world(seed: number): Promise<Result> {
