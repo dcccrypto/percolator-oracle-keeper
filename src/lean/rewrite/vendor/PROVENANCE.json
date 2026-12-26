@@ -14,12 +14,12 @@
   "companions/risk.ts": {
    "tree": "percolator-lean rw/btc-pools",
    "path": "companions/client",
-   "commit": "a4fcfe1fcc71fcec8d260a151a08553de72e918a"
+   "commit": "e62294a1898dccd74d37d193f0e5a8903f62bdea"
   },
   "companions/orders.ts": {
    "tree": "percolator-lean rw/btc-pools",
    "path": "companions/client",
-   "commit": "a4fcfe1fcc71fcec8d260a151a08553de72e918a"
+   "commit": "e62294a1898dccd74d37d193f0e5a8903f62bdea"
   }
  },
  "sha256": {
