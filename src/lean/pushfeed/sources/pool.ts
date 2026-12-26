@@ -11,7 +11,7 @@ import { PublicKey, type AccountInfo, type Commitment } from "@solana/web3.js";
 import type { DexName, PoolLeg } from "../policy.ts";
 import type { Fetcher, RawQuote } from "./types.ts";
 import { FREE_DEVNET_LIMITS } from "../../rpc-pacer.ts";
-import { shapeOf, Ticks, type Shape } from "./depth.ts";
+import { shapeOf, sidesIn, stepsAt, type Steps } from "./depth.ts";
 
 export const CPMM_PROGRAM = "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C";
 export const WHIRLPOOL_PROGRAM = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
@@ -153,10 +153,8 @@ export class PoolReader {
   vaults = new Map<string, [string, string]>();
   /** quote-side reserve (whole quote tokens) of each leg whose vaults were read in the latest round */
   private quoteSide = new Map<string, number>();
-  /** where the liquidity of the pools lies (depth.ts) */
-  ticks = new Ticks();
-  /** false = somebody waits for this round: steps that are only due are left for a later one */
-  calm = true;
+  /** the accounts with the steps around the price of each pool, as it was read last (depth.ts): only which ones to ask for. Readers of the same pools can share them */
+  steps = new Map<string, Steps>();
   /** longest window any leg needs (ms); samples older than this (plus the one that covers the window start) are pruned */
   constructor(private conn: PoolConn, private nowMs: () => number = Date.now, private keepMs = 60_000, /** getMultipleAccounts calls this reader may make per 10 s; unset = no limit */ private callsPer10s?: number,
     /** how long a reading may stand in for the ones after it (at least the window itself); Infinity = until the next one, however long that takes */ private holdMs = 0,
@@ -168,38 +166,33 @@ export class PoolReader {
   /** The legs this round can afford (all of them without a limit). One call is kept back: a pool seen for the first time needs its vaults read in a second step. */
   private affordable(uniq: Map<string, PoolLeg>, keysOf: (key: string, l: PoolLeg) => number, shared: ReadonlySet<string>): Set<string> {
     if (this.callsPer10s === undefined) return new Set(uniq.keys());
-    let room = Math.max(1, this.callsPer10s - 1) * MAX_KEYS_PER_READ - 1;
+    const room = Array.from({ length: Math.max(1, this.callsPer10s - 1) }, (_, i) => MAX_KEYS_PER_READ - (i ? 0 : 1)); // (as `read` fills its calls)
     const pick = new Set<string>(), asked = (k: string) => this.askedMs.get(k) ?? -Infinity;
     // equal waits go by key, not by feed: the pools of one feed then rarely miss the same round
     const order = [...uniq].sort(([a], [b]) => Number(shared.has(b)) - Number(shared.has(a)) || (asked(a) === asked(b) ? (a < b ? -1 : 1) : asked(a) - asked(b)));
-    for (const [k, l] of order) { const n = keysOf(k, l); if (n > room) break; room -= n; pick.add(k); }
+    for (const [k, l] of order) { const n = keysOf(k, l), i = room.findIndex((x) => x >= n); if (i < 0) break; room[i]! -= n; pick.add(k); }
     for (const k of [...this.askedMs.keys()]) if (!uniq.has(k)) this.askedMs.delete(k);
     for (const k of pick) this.askedMs.set(k, this.nowMs());
     return pick;
   }
 
-  /** reads `keys` into `at`, MAX_KEYS_PER_READ per call; a failed chunk leaves its keys absent (see Unread), and only a round with no successful call throws */
-  private async read(keys: string[], at: Map<string, AccountInfo<Buffer> | null>): Promise<void> {
-    const chunks: string[][] = [];
-    for (let i = 0; i < keys.length; i += MAX_KEYS_PER_READ) chunks.push(keys.slice(i, i + MAX_KEYS_PER_READ));
+  /** reads these accounts into `at`, MAX_KEYS_PER_READ per call, a group always in one call: what is in it is of one moment. A failed call leaves its keys absent (see Unread), and only a round with no successful call throws */
+  private async read(groups: string[][], at: Map<string, AccountInfo<Buffer> | null>): Promise<void> {
+    const chunks: string[][] = []; for (const g of groups) { const c = chunks.find((x) => x.length + g.length <= MAX_KEYS_PER_READ); if (c) c.push(...g); else chunks.push([...g]); }
     if (this.callsPer10s) this.restUntilMs = Math.max(this.restUntilMs, this.nowMs()) + (chunks.length * 10_000) / this.callsPer10s;
     const got = await Promise.allSettled(chunks.map((c) => this.conn.getMultipleAccountsInfo(c.map((k) => new PublicKey(k)), this.commitment)));
     got.forEach((r, n) => { if (r.status === "fulfilled") chunks[n]!.forEach((k, i) => at.set(k, r.value[i] ?? null)); });
     const bad = got.find((r) => r.status === "rejected");
     if (bad && !got.some((r) => r.status === "fulfilled")) throw (bad as PromiseRejectedResult).reason;
   }
+  /** how many accounts a leg takes with its depth, or with its vaults only; the first time its own is read twice, and its steps are `guess` */
+  cost(l: PoolLeg, deep = true, guess = 0): number { const k = this.steps.get(l.pool)?.keys.length; return (this.vaults.has(l.pool) ? 3 : 4) + (deep ? k ?? (l.dex === "orca-whirlpool" || l.dex === "raydium-clmm" ? guess : 0) : 0); }
 
-  /** where the liquidity of these pools lies, and reads the accounts that say it: those without which nothing is known, and of the ones that are due (oldest pools of the round first) as many as fit in one call */
-  private async steps(legs: PoolLeg[], at: ReadonlyMap<string, AccountInfo<Buffer> | null>): Promise<Map<string, Shape>> {
-    const out = new Map<string, Shape>(), want: { l: PoolLeg; s: Shape; keys: string[] }[] = [], due: typeof want = [], now = this.nowMs();
-    for (const l of legs) {
-      const a = at.get(l.pool); if (!a || out.has(l.pool) || a.owner.toBase58() !== DEXES[l.dex].program) continue;
-      try { DEXES[l.dex].view(a.data); const s = shapeOf(l.dex, a.data); if (!s) continue; out.set(l.pool, s); const w = this.ticks.wants(l.dex, l.pool, s, now); if (w.keys.length && (w.must || this.calm)) (w.must ? want : due).push({ l, s, keys: w.keys }); } catch { /* reported below */ }
-    }
-    let room = MAX_KEYS_PER_READ - (want.reduce((n, w) => n + w.keys.length, 0) % MAX_KEYS_PER_READ || (want.length ? MAX_KEYS_PER_READ : 0)); for (const w of due) if (w.keys.length <= room) { room -= w.keys.length; want.push(w); }
-    const got = new Map<string, AccountInfo<Buffer> | null>(), keys = want.flatMap((w) => w.keys); if (keys.length) try { await this.read(keys, got); } catch { /* what is known already stands, for a while */ }
-    for (const { l, s, keys: ks } of want) try { this.ticks.put(l.dex, l.pool, s, ks, ks.map((k) => { const a = got.get(k); return a && (a.owner.toBase58() === DEXES[l.dex].program ? a.data : null); /* (anybody can send a coin to an address that is not used yet: no steps there) */ }), now); } catch { /* a kind of account not known here: its steps stay unknown */ }
-    return out;
+  /** the depth at the price, from the accounts of one answer (depth.ts). "more" = other steps have to be read for it */
+  private depthIn(l: PoolLeg, at: ReadonlyMap<string, AccountInfo<Buffer> | null>): [number, number] | "more" | undefined {
+    const program = DEXES[l.dex].program, s = shapeOf(l.dex, at.get(l.pool)!.data); if (!s) return undefined; const of = this.steps.get(l.pool);
+    // (anybody can send a coin to an address that is not used yet: no steps there; and a kind of account not known here says nothing)
+    try { return sidesIn(l.dex, s, of, of?.keys.map((k) => { const a = at.get(k); return a && (a.owner.toBase58() === program ? a.data : null); })) ?? "more"; } catch { return "more"; }
   }
 
   /**
@@ -210,19 +203,17 @@ export class PoolReader {
   async sample(legs: PoolLeg[], floor: ReadonlySet<string> = new Set(), shared: ReadonlySet<string> = new Set()): Promise<Map<string, Error | null>> {
     const every = new Map(legs.map((l) => [legKey(l), l]));
     const needsVaults = (key: string, l: PoolLeg) => floor.has(key) || l.dex === "raydium-cpmm" || l.dex === "raydium-amm-v4" || l.dex === "pumpswap";
-    const pick = this.affordable(every, (k, l) => (needsVaults(k, l) ? 3 : 1), shared), uniq = new Map([...every].filter(([k]) => pick.has(k)));
-    const poolKeys = [...new Set([...uniq.values()].map((l) => l.pool))];
-    if ([...uniq.values()].some((l) => l.dex === "pumpswap")) poolKeys.push(PUMPSWAP_GLOBAL);
-    const vaultKeys = [...uniq].filter(([k, l]) => needsVaults(k, l)).flatMap(([, l]) => this.vaults.get(l.pool) ?? []);
-    const at = new Map<string, AccountInfo<Buffer> | null>();
-    await this.read([...new Set([...poolKeys, ...vaultKeys])], at);
-    // first sight of a pool: learn its (immutable) vault addresses, then read the vaults in the same round
-    const learn = [...uniq].filter(([k, l]) => needsVaults(k, l) && !this.vaults.has(l.pool)).map(([, l]) => l);
-    for (const l of learn) { const a = at.get(l.pool), d = DEXES[l.dex]; if (a && a.owner.toBase58() === d.program) try { const v = d.view(a.data); this.vaults.set(l.pool, [v.vaultA, v.vaultB]); } catch { /* reported below */ } }
-    const want = [...new Set(learn.flatMap((l) => this.vaults.get(l.pool) ?? []))].filter((k) => !at.has(k));
-    if (want.length) try { await this.read(want, at); } catch { /* these pools are Unread, the others of the round are not lost */ }
+    const pick = this.affordable(every, (k, l) => (needsVaults(k, l) ? this.cost(l, floor.has(k), 8) : 1), shared), uniq = new Map([...every].filter(([k]) => pick.has(k)));
+    // one picture of each pool: its account, its vaults and the steps around its price in the same call
+    const group = (legs: [string, PoolLeg][]) => { const g = new Map<string, Set<string>>(); for (const [k, l] of legs) { const x = g.get(l.pool) ?? new Set([l.pool]); g.set(l.pool, x); if (needsVaults(k, l)) this.vaults.get(l.pool)?.forEach((v) => x.add(v)); if (floor.has(k)) this.steps.get(l.pool)?.keys.forEach((v) => x.add(v)); } return [...g.values()].map((x) => [...x]); };
+    const at = new Map<string, AccountInfo<Buffer> | null>(), groups = group([...uniq]); if ([...uniq.values()].some((l) => l.dex === "pumpswap")) groups.unshift([PUMPSWAP_GLOBAL]);
+    await this.read(groups, at);
+    // a pool seen for the first time: its vaults (they never change) and where its price is are known now. And a price that has left the steps that were read. The whole picture once more, in the same round
+    const again: [string, PoolLeg][] = []; for (const [k, l] of uniq) { const a = at.get(l.pool), d = DEXES[l.dex]; if (!a || a.owner.toBase58() !== d.program) continue; try {
+      const v = d.view(a.data), learn = needsVaults(k, l) && !this.vaults.has(l.pool); if (learn) this.vaults.set(l.pool, [v.vaultA, v.vaultB]);
+      const more = floor.has(k) && this.depthIn(l, at) === "more"; if (more) { const s = stepsAt(l.dex, l.pool, shapeOf(l.dex, a.data)!, this.steps.get(l.pool)); if (s) this.steps.set(l.pool, s); } if (learn || more) again.push([k, l]); } catch { /* reported below */ } }
+    if (again.length) try { await this.read(group(again), at); } catch { /* these pools are Unread, the others of the round are not lost */ }
     const tMs = this.nowMs();
-    const shapes = await this.steps([...uniq].filter(([k]) => floor.has(k)).map(([, l]) => l), at);
     const res = new Map<string, Error | null>([...every.keys()].map((k) => [k, new Unread()]));
     for (const [key, l] of uniq) {
       try {
@@ -251,8 +242,8 @@ export class PoolReader {
         const price = poolSpot(view, l, amounts);
         if (!(price > 0) || !Number.isFinite(price)) throw new Error("pool price is not positive");
         if (amounts) {
-          const i = view.mintA === l.quoteMint ? 0 : 1, held = reserves(view, ...amounts).map(Number) as [number, number], s = shapes.get(l.pool), near = s ? this.ticks.sides(l.dex, l.pool, s, this.nowMs()) : view.depth?.map(Number);
-          if (s && !near) throw new Unread(); // its steps were not read: nothing is known about what lies at its price
+          const i = view.mintA === l.quoteMint ? 0 : 1, held = reserves(view, ...amounts).map(Number) as [number, number], deep = floor.has(key) ? this.depthIn(l, at) : undefined, near = deep ?? view.depth?.map(Number);
+          if (near === "more") throw new Unread(); // its steps were not read: nothing is known about what lies at its price
           // both sides count (depth.ts): what lies near the price, and never more than the vaults hold, the token's own valued at the price
           const other = view.raw === undefined ? Infinity : i ? held[0] * view.raw : held[1] / view.raw; this.quoteSide.set(key, Math.max(0, Math.min(held[i]!, other, near?.[i] ?? Infinity)) / 10 ** l.quoteDecimals);
         }

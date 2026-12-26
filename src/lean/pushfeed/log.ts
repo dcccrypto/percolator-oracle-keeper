@@ -14,7 +14,7 @@ export function makeMasker() {
     for (const s of secrets) if (/^[\w-]{12,}$/.test(s)) t = t.replace(new RegExp(`${s.slice(0, 8)}[\\w-]*`, "g"), "***");
     return t;
   };
-  return { mask, addSecret: (s: string | undefined) => { if (s && s.length >= 8) secrets.add(s); } };
+  return { mask, addSecret: (s: string | undefined) => { if (s && s.length >= 4) secrets.add(s); } };
 }
 
 const fmt = (v: unknown): string => {

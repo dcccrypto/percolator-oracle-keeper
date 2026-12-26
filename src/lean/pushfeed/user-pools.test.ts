@@ -253,9 +253,9 @@ test("PumpSwap: when the call with the global config fails, the pool is unread (
   const others = Array.from({ length: 120 }, () => ({ ...fx("clmm_trump_usdc").leg, pool: Keypair.generate().publicKey.toBase58() }));
   const base = connOf(m), conn: PoolConn = { async getMultipleAccountsInfo(k, c) { if (broken && !k.some((x) => x.toBase58() === f.leg.pool)) throw new Error("502"); return base.getMultipleAccountsInfo(k, c); } };
   const reader = new PoolReader(conn, () => now);
-  await reader.sample([f.leg, ...others]); assert.equal((await reader.sample([f.leg, ...others])).get(legKey(f.leg)), null);
+  await reader.sample([...others, f.leg]); assert.equal((await reader.sample([...others, f.leg])).get(legKey(f.leg)), null);
   broken = true; now += 5_000;
-  assert.match(String((await reader.sample([f.leg, ...others])).get(legKey(f.leg))), /pool not read this round/);
+  assert.match(String((await reader.sample([...others, f.leg])).get(legKey(f.leg))), /pool not read this round/);
 });
 
 test("the service's pool reader is held to its share of the free limit (0.3 = 15 calls per 10 s), and the service uses that one", async () => {

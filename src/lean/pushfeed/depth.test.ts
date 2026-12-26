@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { inflateSync } from "node:zlib";
 import { Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
-import { BAND, evenLiquidity, shapeOf, sidesOf, tickAccounts, Ticks, TICKS_AGAIN_MS, TICKS_MOST_MS, TICKS_SOON_MS, ticksOf, type Shape, type Tick } from "./sources/depth.ts";
+import { BAND, evenLiquidity, shapeOf, sidesOf, sidesIn, stepsAt, tickAccounts, ticksOf, type Shape, type Tick } from "./sources/depth.ts";
 import { DEXES, legKey, PoolReader, WHIRLPOOL_PROGRAM } from "./sources/pool.ts";
 import type { PoolLeg } from "./policy.ts";
 
@@ -42,14 +42,13 @@ test("whatever the steps: to move the price by any distance up to a quarter cost
 test("DAMM v2 states one range: a range narrower than a quarter counts for less, one that ends at the price for nothing", () => {
   const { s, d } = real("met"); near(evenLiquidity(s), s.liquidity); const w: Shape = { liquidity: 1e9, root: 1, from: 1 / 1.0025, to: 1.0025 }, l = evenLiquidity(w); assert.ok(l > 0 && l < 0.03 * 1e9, `${l}`); assert.equal(evenLiquidity({ liquidity: 1e9, root: 1, from: 1, to: 2 }), 0); assert.ok(d.length === 1112);
 });
-test("steps are read once, again after half a minute, soon when money came or went, at once when the price leaves what was read; new money does not count before its steps are known, money that went at once", () => {
-  const { r, d, s } = real("pyth"), k = new Ticks(), keys = Object.keys(r.ticks), data = Object.values(r.ticks).map((x) => (x ? un(x) : null)); void d;
-  assert.deepEqual(k.wants(r.dex, r.pool, s, 0), { keys, must: true }); assert.equal(k.sides(r.dex, r.pool, s, 0), undefined);
-  k.put(r.dex, r.pool, s, keys, data.map((x, i) => (i ? x : undefined)), 0); assert.equal(k.sides(r.dex, r.pool, s, 0), undefined, "one did not answer");
-  k.put(r.dex, r.pool, s, keys, data, 0); const all = k.sides(r.dex, r.pool, s, 1)!; near(all[1], sidesOf(s, real("pyth").ticks)[1]); assert.equal(k.wants(r.dex, r.pool, s, TICKS_AGAIN_MS - 1).keys.length, 0); assert.deepEqual(k.wants(r.dex, r.pool, s, TICKS_AGAIN_MS + 1), { keys, must: false });
-  const more = { ...s, liquidity: s.liquidity * 5 }, less = { ...s, liquidity: s.liquidity / 5 }; near(k.sides(r.dex, r.pool, more, 1)![1], all[1]); assert.ok(k.sides(r.dex, r.pool, less, 1)![1] <= all[1] / 5 + 1); assert.equal(k.wants(r.dex, r.pool, more, TICKS_SOON_MS - 1).keys.length, 0); assert.equal(k.wants(r.dex, r.pool, more, TICKS_SOON_MS + 1).keys.length, keys.length);
-  assert.equal(k.wants(r.dex, r.pool, { ...s, root: s.root * 2 }, 1).must, true); assert.equal(k.sides(r.dex, r.pool, { ...s, root: s.root * 2 }, 1), undefined); assert.equal(k.sides(r.dex, r.pool, s, TICKS_MOST_MS + 1), undefined);
-  k.forget(new Set()); assert.equal(k.sides(r.dex, r.pool, s, 1), undefined);
+test("the depth is known from one picture only: the pool and all accounts with steps as far as a quarter from its price, out of the same answer", () => {
+  const { r, s, ticks } = real("pyth"), of = stepsAt(r.dex, r.pool, s)!, data = Object.values(r.ticks).map((x) => (x ? un(x) : null)); assert.deepEqual(of.keys, Object.keys(r.ticks)); near(sidesIn(r.dex, s, of, data)![1], sidesOf(s, ticks)[1]);
+  assert.equal(sidesIn(r.dex, s), undefined); assert.equal(sidesIn(r.dex, s, of, data.slice(1)), undefined); assert.equal(sidesIn(r.dex, s, of, data.map((x, i) => (i ? x : undefined))), undefined, "one was not read"); assert.equal(sidesIn(r.dex, { ...s, root: s.root * 2 }, of, data), undefined, "the price is not where they are");
+});
+test("a price that goes to and fro over the border of two accounts asks for one more of them, not for others each time; one that wanders off does not collect them", () => {
+  const pool = REAL["cashcat"]!.pool, w = "orca-whirlpool", at0 = (t: number) => ({ liquidity: 1, root: 1.0001 ** (t / 2), now: t, every: 8 }), span = 88 * 8, edge = span * 10 + 2_232; let of = stepsAt(w, pool, at0(edge - 5))!; const n = of.keys.length; of = stepsAt(w, pool, at0(edge + 5), of)!; const both = of.keys; assert.ok(both.length <= n + 1);
+  for (const d of [-5, 5, -50, 50]) assert.deepEqual(stepsAt(w, pool, at0(edge + d), of)!.keys, both); for (let t = edge; t < edge + 40 * span; t += 300) { of = stepsAt(w, pool, at0(t), of)!; assert.ok(of.keys.length <= n + 1, `${of.keys.length}`); }
 });
 
 /** a mainnet of one real pool, and a reader that asks for it as a user's token does */
@@ -61,13 +60,31 @@ function reader(n: string, change: (m: Map<string, AccountInfo<Buffer> | null>) 
   const quoteB = v.mintB === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" || v.mintB.startsWith("So111"), leg = { dex: r.dex, pool: r.pool, baseMint: quoteB ? v.mintA : v.mintB, quoteMint: quoteB ? v.mintB : v.mintA, baseDecimals: (quoteB ? v.decA : v.decB) ?? 6, quoteDecimals: (quoteB ? v.decB : v.decA) ?? 6 } as PoolLeg;
   let t = 0; const p = new PoolReader(c, () => t); return { p, leg, asked, round: async (at: number) => { t = at; return (await p.sample([leg], new Set([legKey(leg)]))).get(legKey(leg)); }, r };
 }
-test("the reader of the robots and of the orders feed: CASHCAT's quote side is $3,809 and not $21,450; the steps cost one call in half a minute", async () => {
-  const x = reader("cashcat"); assert.equal(await x.round(0), null); near(x.p.quoteReserve(x.leg)!, 3_809.185, 1e-4);
-  const n = x.asked.length; for (let t = 1; t <= 9; t++) assert.equal(await x.round(t * 3_000), null); assert.equal(x.asked.length, n + 9, "none of them for the steps"); await x.round(31_000); assert.equal(x.asked.length, n + 11);
+test("the reader of the robots and of the orders feed: CASHCAT's quote side is $3,809 and not $21,450; from the second round on pool, vaults and steps are one call", async () => {
+  const x = reader("cashcat"); assert.equal(await x.round(0), null); near(x.p.quoteReserve(x.leg)!, 3_809.185, 1e-4); assert.equal(x.asked.length, 2); const all = [x.r.pool, ...Object.keys(x.r.ticks)];
+  for (let t = 1; t <= 200; t++) { assert.equal(await x.round(t * 3_000), null); assert.equal(x.asked.length, 2 + t); assert.ok(all.every((k) => x.asked.at(-1)!.includes(k)) && x.asked.at(-1)!.length === all.length + 2, "one picture"); } assert.ok(all.every((k) => x.asked[1]!.includes(k)), "the first one too");
 });
 test("the steps cannot be read: the pool is unread, not empty and not full; someone who sends a coin to the address of an account that is not there yet stops nothing", async () => {
   const keys = new Set(Object.keys(real("cashcat").r.ticks)); let bad = true; const x = reader("cashcat", undefined, (k) => bad && k.some((y) => keys.has(y)));
-  assert.match(String(await x.round(0)), /not read this round/); assert.equal(x.p.quoteReserve(x.leg), undefined); bad = false; assert.equal(await x.round(3_000), null); bad = true; assert.equal(await x.round(40_000), null, "known steps stand for some minutes"); assert.match(String(await x.round(400_000)), /not read/);
+  assert.match(String(await x.round(0)), /not read this round/); assert.equal(x.p.quoteReserve(x.leg), undefined); bad = false; assert.equal(await x.round(3_000), null); bad = true; await assert.rejects(x.round(6_000), /no/, "nothing at all was read");
   const gone = Object.entries(real("nopal").r.ticks).find(([, v]) => v === null)![0], y = reader("nopal", (m) => m.set(gone, { data: Buffer.alloc(0), owner: PublicKey.default, lamports: 1, executable: false })); assert.equal(await y.round(0), null); assert.ok(y.p.quoteReserve(y.leg)! > 20_000);
+  let m!: Map<string, AccountInfo<Buffer> | null>; const z = reader("cashcat", (y) => { m = y; }), k = Object.entries(z.r.ticks).find(([, v]) => v)![0]; assert.equal(await z.round(0), null); m.set(k, { ...m.get(k)!, data: Buffer.alloc(500, 7) }); assert.match(String(await z.round(3_000)), /not read this round/, "a kind of account that is not known here");
+});
+test("a position is taken out, money moves to one step, or the price leaves the steps that were read: what counts is what the same answer shows, in the same round", async () => {
+  const pool = REAL["jto_thin"]!.pool, base = un(REAL["jto_thin"]!.account), L = 20_000e6; let m!: Map<string, AccountInfo<Buffer> | null>; const x = reader("jto_thin", (y) => { m = y; }), v = DEXES["orca-whirlpool"].view(base), every = 8, program = new PublicKey(WHIRLPOOL_PROGRAM);
+  for (const k of [v.vaultA, v.vaultB]) { const d = Buffer.from(m.get(k)!.data); d.writeBigUInt64LE(10n ** 15n, 64); m.set(k, { ...m.get(k)!, data: d }); }
+  const is = (now: number, pos: [number, number, number][]) => { // the pool as it is on the chain with these positions
+    const d = Buffer.from(base), put = (b: Buffer, n: bigint, o: number) => { const u = BigInt.asUintN(128, n); b.writeBigUInt64LE(u & ((1n << 64n) - 1n), o); b.writeBigUInt64LE(u >> 64n, o + 8); }, root = 1.0001 ** ((now + 0.5) / 2); d.writeUInt16LE(every, 41); put(d, BigInt(Math.round(pos.filter(([a, b]) => a <= now && now < b).reduce((n, [, , l]) => n + l, 0))), 49); put(d, BigInt(Math.round(root * 2 ** 40)) << 24n, 65); d.writeInt32LE(now, 81); m.set(pool, { data: d, owner: program, lamports: 1, executable: false });
+    const net = new Map<number, number>(); for (const [a, b, l] of pos) { net.set(a, (net.get(a) ?? 0) + l); net.set(b, (net.get(b) ?? 0) - l); } const s = shapeOf("orca-whirlpool", d)!, of = stepsAt("orca-whirlpool", pool, s)!;
+    of.keys.forEach((k, i) => { const from = (of.range[0] + i) * 88 * every, here = [...net].filter(([t]) => t >= from && t < from + 88 * every), b = Buffer.alloc(9_988); if (!here.length) { m.set(k, null); return; } Buffer.from([69, 97, 189, 190, 110, 7, 66, 187]).copy(b); b.writeInt32LE(from, 8); for (const [t, n] of here) { const o = 12 + 113 * ((t - from) / every); b[o] = 1; put(b, BigInt(Math.round(n)), o + 1); } m.set(k, { data: b, owner: program, lamports: 1, executable: false }); });
+    return L * root / 10 ** x.leg.quoteDecimals; };
+  const wide: [number, number, number] = [-200_000, 200_000, L]; let t = 0; const side = async () => { assert.equal(await x.round((t += 1_000)), null); return x.p.quoteReserve(x.leg)!; };
+  is(0, [wide, [0, 8, L]]); assert.ok((await side()) > 20_000); let full = is(0, [wide]); near(await side(), full, 1e-3); is(0, [wide, [0, 8, 3 * L]]); assert.ok((await side()) >= full * 0.999); is(0, [wide]); near(await side(), full, 1e-3);
+  is(0, [[0, 8, L]]); assert.ok((await side()) < 500, "one step only"); full = is(0, [wide]); near(await side(), full, 1e-3); const n = x.asked.length; full = is(9_000, [wide]); near(await side(), full, 1e-3); assert.equal(x.asked.length, n + 2, "far away: once more in the same round"); is(-9_000, [[-9_000, -8_992, L]]); assert.ok((await side()) < 500);
+});
+test("the accounts of one pool are never spread over two calls, and what a round may read is counted as it is read", async () => {
+  const many = Array.from({ length: 40 }, () => Keypair.generate().publicKey.toBase58()), { d } = real("pyth"), asked: string[][] = [], c = { getMultipleAccountsInfo: async (ks: PublicKey[]) => { const k = ks.map((y) => y.toBase58()); asked.push(k); return k.map((y) => (many.includes(y) ? { data: d, owner: new PublicKey(DEXES[REAL["pyth"]!.dex as "orca-whirlpool"].program), lamports: 1, executable: false } : null)); } };
+  const v = DEXES[REAL["pyth"]!.dex as "orca-whirlpool"].view(d), legs = many.map((pool): PoolLeg => ({ dex: REAL["pyth"]!.dex, pool, baseMint: v.mintA, quoteMint: v.mintB, baseDecimals: 6, quoteDecimals: 6 }) as PoolLeg), p = new PoolReader(c, () => 0); await p.sample(legs, new Set(legs.map(legKey))); asked.length = 0; await p.sample(legs, new Set(legs.map(legKey)));
+  const size = p.cost(legs[0]!); assert.ok(size > 4); assert.equal(asked.length, Math.ceil(40 / Math.floor(100 / size))); for (const l of legs) { const of = p.steps.get(l.pool)!.keys; assert.equal(asked.filter((k) => [l.pool, ...of].every((y) => k.includes(y))).length, 1); }
 });
 void WHIRLPOOL_PROGRAM; void Keypair;

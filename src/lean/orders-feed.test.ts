@@ -214,8 +214,8 @@ test("the node that alone says that the chain stood still is not the one that is
   const t = at(140, 2_030), first = (slots?: Slots) => new Nodes([1, 2], () => t, () => {}, 20, undefined, slots).ask(async (n) => n, () => 139); assert.equal(x.doubted, "1"); assert.equal(await first(x), 2); assert.equal(await first(), 1);
 });
 test("only answers, and nobody knows how late they are: one of a few can be late by more than the earliest of many", () => {
-  const x = new Slots(2), at = (s: number) => 1_000_000 + s * 216, off = (n: number) => { for (let i = 0; i < n; i++) x.hear(1_000 + i * 2, at(i * 2) + 200, "1 http"); return x.start(1_000 + (n - 1) * 2, at((n - 1) * 2) + 200)! - at((n - 1) * 2) - 200; };
-  assert.ok(Math.abs(off(4) + 1_200) < 30, `${off(4)}`); assert.ok(Math.abs(off(8) + 600) < 30, `${off(8)}`);
+  const x = new Slots(2), at = (s: number) => 1_000_000 + s * 216, off = (n: number) => { for (let i = 0; i < n; i++) x.hear(1_000 + i * 2, at(i * 2) + 200, "1 http"); return x.start(1_000 + (n - 1) * 2, at((n - 1) * 2) + 200)! - at((n - 1) * 2) - 200; }; assert.ok(Number.isNaN(off(7)), "3 s: the other one is not heard");
+  assert.ok(Math.abs(off(10) + 1_200) < 30, `${off(10)}`); assert.ok(Math.abs(off(14) + 600) < 30, `${off(14)}`);
 });
 test("a node that hung for 2 s and goes on at the pace of the chain for two seconds before it catches up did not see the chain stand still", () => {
   const x = new Slots(), at = (s: number) => 1_000_000 + s * 216; for (let s = 0; s < 100; s++) x.hear(s, at(s) + 50); for (let s = 100; s < 110; s++) { x.hear(s, at(s) + 2_050); const b = x.start(s, at(s) + 2_050); assert.ok(b === undefined || b <= at(s) + 60, `${s}: ${b! - at(s)}`); }

@@ -1,0 +1,12 @@
+import { play, show, BEGIN, second } from "./zz-risk-play.ts";
+const F = BEGIN + 40_000; const run = async (what: string, o: any) => { let worst = 0, n = 0, bad = 0, after = 0; const x = await play({ secs: 100, markets: 10, perSec: 3, ...o, seen: (t: number, k: any, over: number) => { n++; if (t > F + 5000) after++; if (k.at > over) { bad++; worst = Math.max(worst, k.at - over); } } }); console.log(what.padEnd(76), JSON.stringify({ ticks: n, after45s: after, datedLate: bad, worstMs: Math.round(worst) }), show(x), [...new Set(x.logs)].slice(0, 2).join(" | ")); };
+const n1 = { rtt: 60 }, down = () => false;
+await run("control, both websockets", { nodes: [n1, second] });
+await run("control, only node 1 has a websocket", { nodes: [n1, { ...second, ws: down }] });
+for (const secs of [0.3, 0.7, 1, 3]) for (const both of [true, false]) await run(`node 1's websocket is 5000 slots ahead for ${secs} s, ${both ? "both websockets" : "node 2 without one"}`, { nodes: [n1, both ? second : { ...second, ws: down }], wsNames: (i: number, s: number, t: number) => (i === 0 && t >= F && t < F + secs * 1000 ? s + 5000 : s) });
+for (const k of [1, 2, 3, 4, 5]) await run(`node 2's websocket always ${k} slots ahead`, { nodes: [n1, second], wsNames: (i: number, s: number) => (i === 1 ? s + k : s) });
+await run("node 2's websocket runs 1.15 times as fast from 40 s on", { nodes: [n1, second], wsNames: (i: number, s: number, t: number) => (i === 1 && t > F ? s + Math.floor(((t - F) / 216) * 0.15) : s) });
+await run("node 2's websocket runs 1.4 times as fast from 40 s on", { nodes: [n1, second], wsNames: (i: number, s: number, t: number) => (i === 1 && t > F ? s + Math.floor(((t - F) / 216) * 0.4) : s) });
+for (const k of [1, 2, 4]) await run(`node 1's answers name ${k} slots more than their state`, { nodes: [{ ...n1, names: (s: number) => s + k }, second] });
+for (const lag of [700, 1500, 3000]) await run(`node 1 falls ${lag} ms behind at 40 s (state and websocket), node 2 good`, { nodes: [{ ...n1, behind: (t: number) => (t > F ? lag : 0) }, second], wsNames: (i: number, s: number, t: number) => (i === 0 && t > F ? s - Math.round(lag / 216) : s) });
+for (const lag of [700, 1500, 3000]) await run(`node 2 falls ${lag} ms behind at 40 s, node 1 gone at 45 s`, { nodes: [{ ...n1, ws: (t: number) => t < F + 5000, mode: (t: number) => (t < F + 5000 ? "ok" : "refuses") }, { ...second, behind: (t: number) => (t > F ? lag : 0) }], wsNames: (i: number, s: number, t: number) => (i === 1 && t > F ? s - Math.round(lag / 216) : s) });

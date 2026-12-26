@@ -34,8 +34,10 @@ function rangeOf(dex: string, s: Shape): [number, number] | undefined {
 }
 /** the accounts that hold the steps within BAND of the price */
 export function tickAccounts(dex: string, pool: string, s: Shape): string[] {
-  const r = rangeOf(dex, s), wp = dex === "orca-whirlpool"; if (!r) return [];
-  const span = s.every! * (wp ? WP_TICKS : RAY_TICKS), out: string[] = [], key = new PublicKey(pool).toBuffer(), program = new PublicKey(wp ? "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc" : "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK");
+  const r = rangeOf(dex, s); return r ? accountsOf(dex, pool, s.every!, r) : [];
+}
+function accountsOf(dex: string, pool: string, every: number, r: [number, number]): string[] {
+  const wp = dex === "orca-whirlpool", span = every * (wp ? WP_TICKS : RAY_TICKS), out: string[] = [], key = new PublicKey(pool).toBuffer(), program = new PublicKey(wp ? "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc" : "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK");
   for (let i = r[0]; i <= r[1]; i++) { const n = Buffer.alloc(4); n.writeInt32BE(i * span); out.push(PublicKey.findProgramAddressSync([Buffer.from("tick_array"), key, wp ? Buffer.from(String(i * span)) : n], program)[0].toBase58()); }
   return out;
 }
@@ -65,30 +67,19 @@ export function evenLiquidity(s: Shape, ticks: readonly Tick[] = []): number {
 /** of each token as many atoms as count, [A, B]; the vaults' own balances are the most */
 export function sidesOf(s: Shape, ticks: readonly Tick[] = []): [number, number] { const l = evenLiquidity(s, ticks); return s.root > 0 ? [l / s.root, l * s.root] : [0, 0]; }
 
-/** steps are read again after this; known steps are used for so long at most; and when the liquidity changed though no known step was passed, somebody put money in or took it out: again after a moment */
-export const TICKS_AGAIN_MS = 30_000, TICKS_MOST_MS = 300_000, TICKS_SOON_MS = 5_000;
-interface Known { t: number; range: [number, number]; keys: string[]; ticks: Tick[]; liquidity: number; now: number }
-/** The steps of each pool, as read last: an account of them has up to 10 KB, and they change far less often than the price. Readers of the same pools can share one */
-export class Ticks {
-  private m = new Map<string, Known>();
-  /** `must`: without these the depth is not known. Else they are only due. No keys: nothing to read */
-  wants(dex: string, pool: string, s: Shape, t: number): { keys: string[]; must: boolean } {
-    const r = rangeOf(dex, s); if (!r) return { keys: [], must: false };
-    const k = this.m.get(pool), same = k && k.range[0] <= r[0] && k.range[1] >= r[1], must = !same || t - k.t > TICKS_MOST_MS, moved = same && Math.abs(this.expected(k, s) - s.liquidity) > 1e-6 * s.liquidity;
-    return must || t - k!.t > (moved ? TICKS_SOON_MS : TICKS_AGAIN_MS) ? { keys: same && k.range[0] === r[0] && k.range[1] === r[1] ? k.keys : tickAccounts(dex, pool, s), must } : { keys: [], must: false };
-  }
-  /** what was read of them, null = no such account; undefined = no answer: then nothing is known anew */
-  put(dex: string, pool: string, s: Shape, keys: string[], got: (Buffer | null | undefined)[], t: number): void {
-    const range = rangeOf(dex, s); if (!range || got.length !== keys.length || got.some((d) => d === undefined)) return;
-    this.m.set(pool, { t, range, keys, ticks: got.flatMap((d) => (d ? ticksOf(d, s.every!) : [])), liquidity: s.liquidity, now: s.now! });
-  }
-  /** the liquidity that there would be now, had nobody put any in or taken any out since */
-  private expected(k: Known, s: Shape): number { let l = k.liquidity; const up = s.now! > k.now, [a, b] = up ? [k.now, s.now!] : [s.now!, k.now]; for (const [t, net] of k.ticks) if (t > a && t <= b) l += up ? net : -net; return Math.max(0, l); }
-  /** as `sidesOf`; undefined = the steps are not known. Money that came since the steps were read does not count until its steps are read; money that went counts at once */
-  sides(dex: string, pool: string, s: Shape, t: number): [number, number] | undefined {
-    if (!s.every) return sidesOf(s);
-    const k = this.m.get(pool), r = rangeOf(dex, s); if (!k || !r || k.range[0] > r[0] || k.range[1] < r[1] || t - k.t > TICKS_MOST_MS) return undefined;
-    return sidesOf({ ...s, liquidity: Math.min(s.liquidity, this.expected(k, s)) }, k.ticks);
-  }
-  forget(pools: ReadonlySet<string>): void { for (const p of [...this.m.keys()]) if (!pools.has(p)) this.m.delete(p); }
+/** the accounts with the steps around a price, and which they are */
+export interface Steps { keys: string[]; range: [number, number] }
+/** `old`: those that were read before. One more account than needed is kept, or a price that goes to and fro over the border of two would need a second call every time */
+export function stepsAt(dex: string, pool: string, s: Shape, old?: Steps): Steps | undefined {
+  const r = rangeOf(dex, s); if (!r) return undefined; const both: [number, number] | undefined = old && [Math.min(r[0], old.range[0]), Math.max(r[1], old.range[1])], range = both && both[1] - both[0] <= r[1] - r[0] + 1 ? both : r; return { keys: accountsOf(dex, pool, s.every!, range), range };
+}
+/**
+ * What counts of a pool at its price, from ONE PICTURE: its account and its steps out of the same answer of a node. Nothing is kept of older steps and nothing is worked out from them: a position that is gone would be
+ * taken off once by the pool and once more by its old steps, and money that has moved away would count where it was. `got`: the accounts `of.keys`, null = not there. undefined = these steps do not reach as far
+ * as BAND from the price, or one of them was not read: then nothing is known.
+ */
+export function sidesIn(dex: string, s: Shape, of?: Steps, got: (Buffer | null | undefined)[] = []): [number, number] | undefined {
+  if (!s.every) return sidesOf(s);
+  const r = rangeOf(dex, s); if (!r || !of || of.range[0] > r[0] || of.range[1] < r[1] || got.length !== of.keys.length || got.some((d) => d === undefined)) return undefined;
+  return sidesOf(s, got.flatMap((d) => (d ? ticksOf(d, s.every!) : [])));
 }
