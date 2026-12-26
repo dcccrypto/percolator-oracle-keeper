@@ -37,6 +37,13 @@ test("a node that does not answer is left after a moment; when none answers the 
   await Promise.resolve(); t.mock.timers.tick(NODE_WAIT_MS + 1); assert.equal(await r, "b");
   await assert.rejects(read(firstOf([node("a", () => 1, calls, () => "first"), node("b", () => 1, calls, () => "second")])), /first/);
 });
+test("two of three nodes hang: a round waits for one of them at most, and they are asked less and less often; one that answers again is the first again", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] }); const calls: string[] = []; let now = 0, bad: string | null = "silent"; const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const c = firstOf([node("a", () => 1, calls, () => bad), node("b", () => 1, calls, () => bad), node("c", () => 1, calls)], { now: () => now });
+  const waits: number[] = []; for (let beat = 0; beat < 60; beat++) { now = beat * 10_000; let done = "", n = 0; void read(c).then((x) => { done = x; }); await flush(); while (!done && n < 5) { n++; now += NODE_WAIT_MS; t.mock.timers.tick(NODE_WAIT_MS + 1); await flush(); } assert.equal(done, "c"); waits.push(n); }
+  assert.equal(waits[0], 2); assert.ok(waits.slice(1).every((n) => n <= 1), waits.join()); assert.ok(waits.slice(1).filter((n) => n).length <= 14, waits.join());
+  bad = null; let on = ""; for (let beat = 60; beat < 73 && on !== "a"; beat++) { now = beat * 10_000; on = await read(c); } assert.equal(on, "a", "within two minutes");
+});
 test("a node that takes 10 accounts a call is asked in tens, and the answers stay in order", async () => {
   const sizes: number[] = [], keys = Array.from({ length: 23 }, (_, i) => ({ i }) as never);
   const c = firstOf([{ most: 10, async getMultipleAccountsInfoAndContext(k) { sizes.push(k.length); return { context: { slot: 5 }, value: k as never }; } }]);

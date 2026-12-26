@@ -186,6 +186,8 @@ export class PushFeedPusher {
 
   private async tickInner(res: TickResult, nowMs: number, nowSec0: number) {
     let nowSec = nowSec0;
+    /** when this beat began. A post is due by beats: with the time after a slow fetch (a node that hangs costs 2.5 s) the next beat came 7 s after the last post, under the heartbeat of 8, and every second one was left out */
+    const beatSec = nowSec0;
     const { conn, policies, payer } = this.o;
     const feedKeys = policies.map((p) => new PublicKey(p.policy.feed));
     const { context, oldest, value: [clock, ...value] } = await this.readAccounts(conn, [SYSVAR_CLOCK_PUBKEY, this.o.set, ...feedKeys]);
@@ -270,7 +272,7 @@ export class PushFeedPusher {
           }
         }
         m.lastValue = { price: price.toString(), conf: conf.toString(), pubTime: v.pubTime.toString(), atSec: nowSec };
-        const due = isDue(p, price, this.lastPost.get(p.market), nowSec);
+        const due = isDue(p, price, this.lastPost.get(p.market), beatSec);
         if (!due.due) { res.notDue.push(p.market); m.lastReason = "not_due"; m.consecutiveFailures = 0; continue; }
         dueInfo.set(p.market, due.why);
         const srcRecs: SourceRecord[] = v.all.map((x) => ({ kind: x.kind, id: x.id, price: x.price ?? null, time: x.time ?? null, state: x.state, used: x.state === "fresh" || x.state === "quiet", ...(x.err ? { err: x.err.slice(0, 120) } : {}) }));
@@ -305,7 +307,7 @@ export class PushFeedPusher {
           const sig = await conn.sendRawTransaction(built.tx.serialize(), { skipPreflight: true, maxRetries: 3 });
           br.sig = sig; res.sent++;
           this.o.log(pfp("POST", { markets: br.markets.length, bytes: br.bytes, mode: br.mode, digest: br.digest.slice(0, 16), sig: sig.slice(0, 12), post: list }));
-          for (const e of b) { this.pending.set(e.market, { price: e.price, pubTime: e.pubTime, sig, sentMs: this.now(), sentSec: nowSec, ctxSlot: context.slot }); this.h.markets[e.market]!.lastReason = "sent"; }
+          for (const e of b) { this.pending.set(e.market, { price: e.price, pubTime: e.pubTime, sig, sentMs: this.now(), sentSec: beatSec, ctxSlot: context.slot }); this.h.markets[e.market]!.lastReason = "sent"; }
         } catch (e) {
           this.h.txFailed++; this.h.consecutiveTxFailures++;
           const err = ((e as Error)?.message ?? String(e)).slice(0, 300); this.h.lastError = err;

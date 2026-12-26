@@ -1,6 +1,6 @@
 /** SourceHub: fetch every distinct source once per tick (one batched call per kind), independently: one failing kind or source never fails the others. */
 import { isMute, sourceId, type Policy, type SourceSpec } from "../policy.ts";
-import { HOLD_BPS, type Obs } from "../value.ts";
+import { FAR_BPS, HOLD_BPS, type Obs } from "../value.ts";
 import { SOL_MINT } from "../user-policy.ts";
 import { coingecko } from "./coingecko.ts";
 import { fixed } from "./fixed.ts";
@@ -22,9 +22,14 @@ export const RATE_LIMIT_BACKOFF_MS = 10_000;
 export const SHARED_CACHE_KINDS: ReadonlySet<Kind> = new Set<Kind>(["pyth-hermes", "jupiter-v3", "coingecko"]);
 /** a trade that Jupiter tells is the price for this long, whatever the pools say (a pool's own price is a mean of 20 s) */
 export const TRADE_YOUNG_SEC = 60;
+/** A pool has stood still for this long, and Jupiter tells no trade since: then its price is the price, whatever the last trade was. Until then there is none (a trade ends that at once) */
+export const STOOD_SEC = 600;
+/** without a reading for longer than this nobody knows whether the pool stood */
+const UNSEEN_SEC = 60;
 export interface KindStatus { ok: boolean; err?: string; requests: number }
 export interface HubResult { obs: Map<string, Obs[]>; kinds: Map<Kind, KindStatus> }
 
+const FAR_TRADE = "jupiter: its last trade is too far from the pool, and old";
 export class SourceHub {
   private cache = new Map<Kind, { atMs: number; ids: string; results: Map<string, RawQuote | Error> }>();
   /** after an HTTP 429 a kind is left alone for this long (quotes already read keep ageing and are dropped at their maxAgeSec) */
@@ -41,15 +46,39 @@ export class SourceHub {
   /**
    * Jupiter tells the last trade, and goes on telling it for hours. It is the price for TRADE_YOUNG_SEC, and after that as long as the token's pools still stand within HOLD_BPS of it: then nothing has
    * happened, however quiet the token is. When the pools have moved and Jupiter has seen no trade, it does not know, and its price keeps the time at which it was last true: two pools that agree go on
-   * without it, one pool is held to it for some minutes more (`quiet` in value.ts), then there is no price. In a token whose pools are all against SOL the last trade is worth more or less as SOL moves.
+   * without it, one pool is held to it for some minutes more (`quiet` in value.ts), then there is no price until somebody trades or the pool has stood for STOOD_SEC. In a token whose pools are all against SOL the last trade is worth more or less as SOL moves.
+   *
+   * One pool, and the last trade is not at its price: the trade must not pull the price away from what everybody can trade at now. A round trip in one transaction, for $11, leaves the pool where it was and a last
+   * trade 40 % off. So a trade that the pool has stood still through (each reading since before it within HOLD_BPS; the newest one can be a moment older than the trade: then a trade that did move the pool shows one beat later) moves nothing: up to FAR_BPS away the pool's own price goes on at once, further away
+   * when the trade is no longer young. An index that is behind the chain (lagOf) makes each trade that much older; it can not have seen what moved the pool, so there the pool counts after TRADE_YOUNG_SEC. Without that, an old trade more than FAR_BPS away holds nothing: no price.
    */
-  private trueUntil(p: Policy, v: RawQuote, results: Map<string, RawQuote | Error>): { price: number; time: number } {
+  private trueUntil(p: Policy, v: RawQuote, results: Map<string, RawQuote | Error>, silent = false, /** so many seconds is Jupiter's index behind the chain */ lag = 0): { price: number; time: number; told?: number } | Error {
     if (v.madeSec === undefined) return v;
     const pools = p.sources.filter((s) => s.kind === "pool" && !isMute(p, sourceId(s))) as Extract<SourceSpec, { kind: "pool" }>[], price = pools.length && pools.every((s) => s.quoteMint === SOL_MINT) && v.sol && v.solThen ? (v.price * v.sol) / v.solThen : v.price;
     const at = pools.flatMap((s) => { const x = results.get(sourceId(s)); return x && !(x instanceof Error) && v.time - x.time <= s.maxAgeSec && (!p.token || x.liquidityUsd! >= LIQUIDITY_FLOOR_USD) ? [x.price] : []; }).sort((a, b) => a - b), n = at.length;
-    const mid = n % 2 ? at[(n - 1) / 2]! : (at[n / 2 - 1]! + at[n / 2]!) / 2, near = n > 0 && Math.abs(mid / price - 1) * 10_000 <= Number(HOLD_BPS);
-    if (!pools.length || v.time - v.madeSec <= TRADE_YOUNG_SEC || near) this.good.set(p.feed, Math.max(v.time, this.good.get(p.feed) ?? 0));
-    return { price, time: Math.min(v.time, Math.max(v.madeSec, this.good.get(p.feed) ?? 0)) };
+    const mid = n % 2 ? at[(n - 1) / 2]! : (at[n / 2 - 1]! + at[n / 2]!) / 2, near = n > 0 && Math.abs(mid / price - 1) * 10_000 <= Number(HOLD_BPS), /* (measured as value.ts does) */ far = !(Math.abs(mid - price) * 20_000 <= FAR_BPS * (mid + price)), old = v.time - v.madeSec + lag > TRADE_YOUNG_SEC;
+    if (!pools.length || !old || near) this.good.set(p.feed, Math.max(v.time, this.good.get(p.feed) ?? 0));
+    const made = v.madeSec - lag, said = { price, time: Math.min(v.time, Math.max(made, this.good.get(p.feed) ?? 0)) };
+    if (pools.length !== 1 || !n) return said;
+    const id = sourceId(pools[0]!), s = this.stood(id, results.get(id) as RawQuote), hold = this.hold.get(p.feed);
+    // Jupiter does not answer: what held the pool when it last did goes on holding it. A trade that was too far from the pool then does not
+    if (silent && hold !== undefined) return hold === null ? new Error(FAR_TRADE) : { price: hold, time: said.time };
+    const before = s !== undefined && s.since < made, stands = s ? s.time - s.since : 0, own = !near && !silent && (old ? before || stands >= STOOD_SEC || (lag > 0 && stands >= TRADE_YOUNG_SEC && !far) : before && !far);
+    this.hold.set(p.feed, own ? mid : far ? null : price);
+    if (own) return { price: mid, time: v.time, ...(old ? {} : { told: price }) };
+    return old && far ? new Error(FAR_TRADE) : said;
+  }
+  /** by the time of the answer, judged when it is first used: later, while Jupiter is silent, the nodes no longer know where the chain was then */
+  private lag = { time: 0, sec: 0 };
+  private lagOf(v: RawQuote): number { if (v.tip === undefined) return 0; if (v.time > this.lag.time) this.lag = { time: v.time, sec: this.ctx.pool?.lagSec?.(v.tip, v.time * 1000) ?? 0 }; return this.lag.sec; }
+  /** per feed with one pool: the price that the pool was held to when Jupiter last answered; null = the last trade was too far away to hold it */
+  private hold = new Map<string, number | null>();
+  private stands = new Map<string, { price: number; since: number; time: number }>();
+  /** since when every reading of this pool (not its mean) has been within HOLD_BPS of the first of them */
+  private stood(id: string, x: RawQuote): { since: number; time: number } | undefined {
+    if (x.spot === undefined) return undefined;
+    const s = this.stands.get(id), same = s && x.time - s.time <= UNSEEN_SEC && Math.abs(x.spot / s.price - 1) * 10_000 <= Number(HOLD_BPS), now = same ? { ...s, time: Math.max(s.time, x.time) } : { price: x.spot, since: x.time, time: x.time };
+    this.stands.set(id, now); return now;
   }
   /** `fileCache` (opt-in, PFP_SOURCE_CACHE_DIR): a per-host cache shared with the other pusher processes; unset = every process fetches on its own */
   constructor(private ctx: SourceCtx, private minIntervalMs: Record<Kind, number> = DEFAULT_MIN_INTERVAL_MS, private kindTimeoutMs = 8_000, private fileCache?: SourceCache) {}
@@ -147,12 +176,13 @@ export class SourceHub {
     const obs = new Map<string, Obs[]>();
     for (const p of policies) {
       obs.set(p.market, p.sources.map((s) => {
-        const v = results.get(sourceId(s));
+        let v = results.get(sourceId(s));
         const base = { kind: s.kind, id: sourceId(s), maxAgeSec: s.maxAgeSec };
         if (!v || v instanceof Error) return { ...base, err: v?.message ?? "no result" };
         // fail closed: an unknown liquidity is below the floor. Judged per policy: the same pool may also serve a file policy, which has no floor
         if (p.token && s.kind === "pool" && !(v.liquidityUsd! >= LIQUIDITY_FLOOR_USD)) return { ...base, err: `below the liquidity floor: quote side $${Math.round(v.liquidityUsd ?? 0)} < $${LIQUIDITY_FLOOR_USD}` };
-        return { ...base, ...(s.kind === "jupiter-v3" ? this.trueUntil(p, v, results) : { price: v.price, time: v.time }) };
+        if (s.kind !== "jupiter-v3") return { ...base, price: v.price, time: v.time };
+        const t = this.trueUntil(p, v, results, this.ctx.nowMs() / 1000 - v.time > s.maxAgeSec, this.lagOf(v)); return t instanceof Error ? { ...base, err: t.message } : { ...base, ...t };
       }));
     }
     return { obs, kinds };

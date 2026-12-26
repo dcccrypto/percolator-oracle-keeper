@@ -226,6 +226,10 @@ test("health file: per-market value, sources fresh/total, landed slot, skips, fa
   assert.ok(r.logs.some((l) => l.startsWith("PFP ALERT kind=low_balance")));
   assert.ok(!JSON.stringify(h).includes(Buffer.from(r.kp.secretKey).toString("hex")));
 });
+test("the sources take 2.5 s (a node that hangs), beats every 10 s, the price stands still: every beat posts, not every second one", async () => { // the time after the reads counted: 7 s to the next beat, under the heartbeat of 8
+  let slow = 2_500, sent = 0; const r = rig({ live: true, hub: { fetch: async (ps) => { r.now.ms += slow; return hubOf(() => fixedObs(Math.floor(r.now.ms / 1000))).fetch(ps); } } }); await r.pusher.init();
+  for (let i = 0; i < 12; i++) { r.now.ms = T0 + 600 + i * 10_000; slow = i % 2 ? 0 : 2_500; sent += (await r.pusher.tick()).sent; } assert.equal(sent, 12);
+});
 test("a landed Post whose entry the program skipped (confirmed, but our record did not move) is alerted and retried at the heartbeat, not every tick", async () => {
   const r = rig({ opts: { landWaitMs: 4_000 } }); await r.pusher.init(); r.conn.mode = "skip";
   assert.equal((await r.pusher.tick()).sent, 1);

@@ -17,6 +17,7 @@ export interface Obs {
   kind: string; id: string; maxAgeSec: number;
   /** USD price as read; undefined when the fetch failed */
   price?: number; /** unix seconds of the data (see each source for what it means) */ time?: number; err?: string;
+  /** Jupiter only: `price` is the pool's own, since its trade moved nothing (sources/index.ts); the trade was at this one */ told?: number;
 }
 /** quiet = Jupiter does not answer, or its last trade is no longer the price (sources/index.ts), and that price, up to QUIET_MAX_SEC old, only holds the pool's; it is never a price itself.
  *  witness = a pool that was read before our last post: its price may not be posted any more, but it says that the other pool is right */
@@ -117,7 +118,8 @@ export function computeValue(policy: Policy, obs: Obs[], nowSec: number, o: Valu
   // a token of several pools with only one to speak for it: Jupiter may hold that one, but not pull it, so there is a price only while the two are within the policy's spread (0.5 % at most from the pool's)
   if ((jup?.state !== "quiet" || many) && off(used, one && !many ? Math.max(most, FAR_BPS) : most)) return { ok: false, reason: "spread", detail: `spread ${spread} of ${price} > ${policy.maxSpreadBps} bps`, all };
   // the edge of a quiet Jupiter can be far from the pool: no wider there than what the policy allows between two sources and the program takes in a post
-  const bound = [(price * BigInt(Math.round(policy.maxSpreadBps * 1_000))) / 20_000_000n, ...(o.confCapBps !== undefined ? [(price * o.confCapBps) / 10_000n] : [])].reduce((x, y) => (y < x ? y : x)), gap = apart > spread ? apart : spread, conf = (one || apart > 0n) && gap / 2n > bound ? bound : gap / 2n;
+  const bound = [(price * BigInt(Math.round(policy.maxSpreadBps * 1_000))) / 20_000_000n, ...(o.confCapBps !== undefined ? [(price * o.confCapBps) / 10_000n] : [])].reduce((x, y) => (y < x ? y : x)), told = one && jup?.told !== undefined ? toUnits(jup.told, policy.unitExp) ?? price : price; if (told !== price) apart = told > price ? told - price : price - told;
+  const gap = apart > spread ? apart : spread, conf = (one || apart > 0n) && gap / 2n > bound ? bound : gap / 2n;
   if (o.confCapBps !== undefined && conf * 10_000n > o.confCapBps * price) return { ok: false, reason: "conf_cap", detail: `conf ${conf} of ${price} > confCapBps ${o.confCapBps}`, all };
   const oldest = used.filter((x) => x.state === "fresh").reduce((a, b) => (b.time! < a ? b.time! : a), Infinity);
   const made = Math.floor(Math.min(oldest, nowSec)), pubTime = onChain(made);
