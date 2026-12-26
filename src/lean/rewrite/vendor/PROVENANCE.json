@@ -11,6 +11,11 @@
    "path": "companions/client",
    "commit": "47d68c7df2ce5aa1bee4b2342c86c02baa0e7b2d (percolator-lean rw/pool-orders-clients)"
   },
+  "companions/launcher.ts": {
+   "tree": "percolator-lean launcher/next-1226 (#101)",
+   "path": "companions/client",
+   "commit": "82f3668544df32ff2927b380fb8a2d3a563eee3d"
+  },
   "companions/risk.ts": {
    "tree": "percolator-lean rw/pool-orders",
    "path": "companions/client",
@@ -24,7 +29,7 @@
  },
  "sha256": {
   "companions/feedrelay.ts": "689dba7d9ad35904ec802e307c5cd66b2b7aaca278b381a879f59a9290ac06a4",
-  "companions/launcher.ts": "504cabcd710ee030615f9a661ec36a5cf0da2eaff499e990f40b9a2390088f7f",
+  "companions/launcher.ts": "a9bf643d6ac44e3cdb8772185df615b8a27392de5f172afe1527e14d3e34456e",
   "companions/orders.ts": "a90f5f8259fd0e9041c5cdc1da6190584dbe281afc91c11e6152514076b0ab5c",
   "companions/pushfeed.ts": "019d890f2c639b7c96b7a104e5f9a3c56863ea6597bd18ff53c44070855b5ba7",
   "companions/risk-exit.ts": "e3078c806b24cfc1b102c21a0e42f10ead2605bcdf98288fb1da93b3b5bafbb4",

@@ -30,10 +30,10 @@ interface Hist { slot: number; a: ReturnType<SeatWorld["get"]> }
 const memo = (...l: PublicKey[]): void => { for (const k of l) { const t = k.toBase58(); Object.defineProperty(k, "toBase58", { value: () => t, enumerable: false }); } };
 
 export class Sim {
-  readonly w = new SeatWorld(); readonly dice: () => number; /** ms */ t: number; private readonly timers: { at: number; n: number; f: () => void }[] = []; private count = 0; private slotAt: number;
+  readonly w: SeatWorld; readonly dice: () => number; /** ms */ t: number; private readonly timers: { at: number; n: number; f: () => void }[] = []; private count = 0; private slotAt: number;
   /** what happens after each slot */ readonly each: ((slot: number) => void)[] = []; private readonly hist = new Map<string, Hist[]>(); private keeps = 0;
   /** length of a slot in ms: from, to */ slotMs: [number, number] = [200, 400]; readonly savers: { is: Saver; stop: AbortController; done: Promise<void> }[] = []; readonly lines: string[] = [];
-  constructor(readonly seed = 1) { this.dice = seeded(seed); this.t = this.w.ms; this.slotAt = this.t; for (let i = 0; i < 3; i++) this.dice(); }
+  constructor(readonly seed = 1, programs?: Record<string, string>) { this.w = new SeatWorld(programs); this.dice = seeded(seed); this.t = this.w.ms; this.slotAt = this.t; for (let i = 0; i < 3; i++) this.dice(); }
   readonly clock: Clock = { now: () => this.t, sleep: (ms) => new Promise((r) => { this.timers.push({ at: this.t + Math.max(0, ms), n: this.count++, f: r }); }) };
   between(a: number, b: number): number { return a + (b - a) * this.dice(); }
 
