@@ -31,15 +31,17 @@ export interface Prices {
 export const GAP = 6;
 /** shorter than any slot: the bar cannot be reached before GAP of these */
 const SLOT_MS = 200;
+/** a look at the markets is in no hurry: it asks when the state is surely there, once and not three times */
+const LOOK_MS = 2_200;
 /** every market is looked at this often. A look gives a price about 2 s later */
-export const READ_MS = 4_000;
+export const READ_MS = 3_000;
 /** a provider that has not said its slot by then says none */
 const WORD_MS = 700;
 /** two providers have different prices: the third has this long to say who is right. Only one has an answer: the third is asked after ALONE_MS */
-const THIRD_MS = 1_500, ALONE_MS = 300;
+const THIRD_MS = 1_000, ALONE_MS = 300;
 const TICK_MS = 100, /** orders that come faster than this share a question */ BATCH_MS = 300, /** a question without an answer ends */ GIVE_UP_MS = 9_000;
-/** the robots' price is the mean of the readings of this long */
-export const MEAN_MS = 20_000;
+/** the robots' price is the mean of the readings of 20 s; the newest one is up to 3 s old when it comes */
+export const MEAN_MS = 23_000;
 /** and of so many at least; none when the newest is older than STALE_MS */
 const LEAST = 3, STALE_MS = 12_000;
 
@@ -78,18 +80,20 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     if (g.length === 3) return say([...g].sort((x, y) => x.px - y.px)[1]!.px);
     if (g.length === 2 && g[0]!.px === g[1]!.px) return say(g[0]!.px);
     if (g.length) a.first ??= now(); if (g.length < 2) return; a.odd ??= now(); if (!a.gone && now() - a.odd < THIRD_MS) return;
-    const hi = Math.max(g[0]!.px, g[1]!.px), lo = Math.min(g[0]!.px, g[1]!.px), px = one([lo, hi], a.m.maxSpreadBps); if (px !== undefined) say(px, hi, lo);
+    const hi = Math.max(g[0]!.px, g[1]!.px), lo = Math.min(g[0]!.px, g[1]!.px), px = one([lo, hi], a.m.maxSpreadBps); if (px !== undefined) return say(px, hi, lo);
+    // they stand on two sides of a jump: the older one is asked again
+    const old = a.got.findIndex((x) => x?.slot === slot); a.got[old] = undefined; a.next[old] = now(); a.odd = undefined;
   };
   const step = () => {
     const t = now();
-    if (fresh.length && t - questionAt >= BATCH_MS) { questionAt = t; const of = fresh; fresh = []; for (const a of of) { a.at = t; a.from = t + GAP * SLOT_MS; asks.add(a); } question(of); }
+    if (fresh.length && t - questionAt >= BATCH_MS) { questionAt = t; const of = fresh; fresh = []; for (const a of of) { a.at = t; a.from = t + (a.look ? LOOK_MS : GAP * SLOT_MS); asks.add(a); } question(of); }
     for (const a of asks) if (t - a.at > GIVE_UP_MS) end(a, null); else settle(a);
     nodes.forEach((_, i) => {
-      // the third one only where the first two do not do: they differ, or one of them has nothing
-      const due = [...asks].filter((a) => a.bar !== undefined && t >= a.from && !a.got[i] && !a.busy[i] && t >= a.next[i]! && (i < 2 || a.odd !== undefined || (a.first !== undefined && t - a.first >= ALONE_MS))); if (!due.length) return;
+      // an order asks all three, it is in a hurry. A look asks the third only where the first two do not do: they differ, or one of them has nothing
+      const due = [...asks].filter((a) => a.bar !== undefined && t >= a.from && !a.got[i] && !a.busy[i] && t >= a.next[i]! && (i < 2 || !a.look || a.odd !== undefined || (a.first !== undefined && t - a.first >= ALONE_MS))); if (!due.length) return;
       for (const a of due) a.busy[i] = true;
       void look(i, [...new Map(due.map((a) => [a.m.id, a.m])).values()], false, (m, s, slot) => {
-        for (const a of due) if (a.m.id === m.id) { a.busy[i] = false; if (s?.px !== undefined && slot >= a.bar!) { a.got[i] = { px: s.px, slot }; settle(a); } else { if (i === 2 && !slot) a.gone = true; a.next[i] = now() + Math.min(1_000, Math.max(TICK_MS, slot ? (a.bar! - slot) * SLOT_MS : 3 * TICK_MS)); } }
+        for (const a of due) if (a.m.id === m.id) { a.busy[i] = false; if (s?.px !== undefined && slot >= a.bar!) { a.got[i] = { px: s.px, slot }; settle(a); } else { if (!slot) a.gone = true; a.next[i] = now() + Math.min(1_000, Math.max(TICK_MS, slot ? (a.bar! - slot) * SLOT_MS : 3 * TICK_MS)); } }
       });
     });
   };
@@ -112,7 +116,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   const prices: Prices = {
     set(ms) { markets = new Map(ms.map((m) => [m.id, m])); for (const k of [...newest.keys()]) if (!markets.has(k)) { newest.delete(k); looks.delete(k); } },
     async robot(id) { const r = prices.mean(id); return r ? { px: r.px, slot: r.slot } : null; },
-    mean(id) { const of = looks.get(id) ?? [], n = of.at(-1); if (!n || now() - n.at > STALE_MS) return undefined; return of.length < LEAST ? undefined : { px: of.reduce((s, x) => s + x.px, 0) / of.length, at: n.at, slot: n.slot, low: Math.min(...of.map((x) => x.px)), high: Math.max(...of.map((x) => x.px)) }; },
+    mean(id) { const of = (looks.get(id) ?? []).filter((x) => now() - x.at <= MEAN_MS), n = of.at(-1); return !n || now() - n.at > STALE_MS || of.length < LEAST ? undefined : { px: of.reduce((s, x) => s + x.px, 0) / of.length, at: n.at, slot: n.slot, low: Math.min(...of.map((x) => x.px)), high: Math.max(...of.map((x) => x.px)) }; },
     async order(id, side) { const m = markets.get(id), r = m ? await ask(m, false) : null; return r ? { px: r[side], slot: r.slot } : null; },
     want(id) { const m = markets.get(id); if (m && !fresh.some((a) => a.m.id === id && !a.look)) void ask(m, false); },
     last: (id) => newest.get(id), room: (id) => rooms.room(id),
@@ -120,7 +124,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     stop() { on = false; for (const a of [...asks, ...fresh]) { asks.delete(a); a.done(null); } fresh = []; },
   };
   prices.set(cfg.markets);
-  every(READ_MS, () => { for (const m of markets.values()) if (!fresh.some((a) => a.m === m && a.look)) void ask(m, true); });
+  every(READ_MS, () => { for (const m of markets.values()) if (!fresh.some((a) => a.m.id === m.id && a.look)) void ask(m, true); });
   if (cfg.rooms !== false) every(ROOM_MS, depths);
   return prices;
 }

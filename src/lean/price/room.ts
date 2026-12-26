@@ -31,11 +31,13 @@ export class Rooms {
     const cap = n === 3 ? caps[1] : n === 2 && caps[1]! <= caps[0]! * NEAR ? caps[0] : undefined; if (cap === undefined) return got.length === 3;
     let r = this.of.get(m.id); if (!r) this.of.set(m.id, (r = { v: 0, t: this.env.now(), low: [] }));
     const minute = Math.floor(this.env.now() / ROOM_MS), l = r.low.at(-1); if (l?.[0] === minute) l[1] = Math.min(l[1], cap); else r.low.push([minute, cap]);
-    r.v = Math.min(r.v, this.low(r)!); return true;
+    r.v = Math.min(r.v, this.low(r)!); return true; // (it falls here; it rises in `now`)
   }
-  /** once in ROOM_MS: a tenth of what it may be, an hour. Time in which nobody looked does not count */
-  tick(m: MarketCfg): void { const r = this.of.get(m.id); if (!r) return; const t = this.env.now(), low = this.low(r); r.v = low === undefined ? 0 : Math.min(low, r.v + (RISE * low * Math.min(t - r.t, 2 * ROOM_MS)) / HOUR); r.t = t; }
+  /** what it is by now: a tenth of what it may be, an hour. Time in which nobody looked does not count */
+  private now(r: Room): number { const low = this.low(r); return low === undefined ? 0 : Math.min(low, r.v + (RISE * low * Math.min(this.env.now() - r.t, 2 * ROOM_MS)) / HOUR); }
+  /** once in ROOM_MS */
+  tick(m: MarketCfg): void { const r = this.of.get(m.id); if (r) { r.v = this.now(r); r.t = this.env.now(); } }
   save(): void { try { this.env.store.set(JSON.stringify(Object.fromEntries(this.of))); } catch { this.env.log("room: not written"); } }
-  room(id: string): number { const r = this.of.get(id), v = r ? Math.min(r.v, this.low(r) ?? 0) : 0; return this.devnet ? Math.max(DEVNET_LEAST_USD, v) : v; }
+  room(id: string): number { const r = this.of.get(id), v = r ? this.now(r) : 0; return this.devnet ? Math.max(DEVNET_LEAST_USD, v) : v; }
 }
 const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x >= 0;
