@@ -77,3 +77,11 @@ test("A: an answer of any size is read no further than an honest one can be long
   w.fetch = (async (u: string, o: RequestInit) => { if (!String(u).startsWith(new URL(sim.world.providers[0]!.url).origin)) return real(u, o); asked++; const plain = new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip")); return new Response(plain.pipeThrough(new TransformStream({ transform(x: Uint8Array, c) { read += x.length; c.enqueue(x); } }))); }) as typeof fetch;
   try { sim.start(); sim.robot(); sim.orders("A", 5, 30); await sim.run(60); sim.checkRobot(); sim.checkOrders(); assert.ok(asked > 20); assert.ok(read / asked < 600_000, `${Math.round(read / asked)} bytes of 30,000,000 are unpacked`); } finally { sim.close(); }
 });
+/** [calls a second of provider 2 and 3, at most so many of 100 without a price within the 6 s of an order server]. The second: as the feed runs with publicnode, which is few calls for so many orders */
+for (const [second, third, late] of [[3, 0.4, 0], [0.6, 0.9, 40]] as const) test(`A: ten orders a second on 14 markets, ${second} and ${third} calls a second at the providers with few: ${late ? `${100 - late} of 100` : "each"} filled in 6 s, no limit is passed, and orders of the same moment share their questions`, { timeout: 60_000 }, async () => {
+  const ids = Array.from({ length: 14 }, (_, i) => `m${i}`), sim = await Sim.make({ markets: ids.map((id) => ({ id, sol: true, pools: [{ kind: "cp" as const }] })), seed: 1 }), P = sim.world.providers, set = sim.cfg.providers; set[1]!.callsPerSecond = second; set[2]!.callsPerSecond = third; P[2]!.maxAccounts = set[2]!.maxAccounts = 10; (sim.cfg as { rooms?: boolean }).rooms = false;
+  try {
+    let n = 0, was: number[] = [], calls: number[] = []; sim.start(); sim.at(30, () => { was = P.map((x) => x.calls); }); sim.every(0.1, () => sim.order(ids[n++ % 14]!, "long"), 30, 39.95); sim.at(40, () => { calls = P.map((x, i) => (x.calls - was[i]!) / 10); }); await sim.run(55);
+    const over = sim.orderRecs.filter((r) => !r.res || r.ret - r.t > 6).length; assert.equal(sim.orderRecs.length, 100); assert.ok(over <= late, `${over} of 100`); assert.ok(calls[0]! <= 8 && calls[1]! <= second + 0.3 && calls[2]! <= third + 0.3, `${calls}`); // (13 at the first when each order asks by itself; 0.3: the calls that were kept)
+  } finally { sim.close(); }
+});

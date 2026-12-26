@@ -81,16 +81,6 @@ test("the depth is read again only when the last reading of it is done, and leav
     assert.ok(most < 25, `${most} waits at once`); /* 120 calls of two markets each, less what the depth takes */ assert.ok(seen > 130, `${seen} readings`); assert.ok(ms.some((m) => p.room(m.id) > 0), "and the depth is known");
   } finally { p.stop(); }
 });
-test("ten orders a second on many markets: each is filled in time, and the providers with few calls are spared (the robots need them, from the same address)", { timeout: 60_000 }, async () => {
-  const mints = Array.from({ length: 14 }, K), pools = pumpPools(mints.map((mint) => ({ mint, usd: 1 }))), nodes = await Promise.all(["a", "b", "c"].map((k) => fakeProvider(pools.accounts, k))), ms = mints.map((mint, i) => marketOf(`m${i}`, expandUserPolicy({ ...event([["ps", pools.at[i]!, "SOL"]]), m: mint }))!);
-  const p = createPrices({ now: Date.now, sleep, fetch, log: () => {}, store: { get: () => undefined, set: () => {} } }, { providers: nodes.map((n, i) => ({ url: n.url, headers: { "x-api-key": "abc"[i]! }, ...(i === 1 ? { callsPerSecond: 3 } : i === 2 ? { maxAccounts: 10, callsPerSecond: 0.4 } : {}) })), markets: ms, devnet: true, rooms: false });
-  try {
-    while (!ms.every((m) => p.mean(m.id))) await sleep(50); const was = nodes.map((n) => n.calls), took: number[] = [], all: Promise<void>[] = [], t0 = Date.now(); let none = 0;
-    for (let i = 0; i < 100; i++) { const a = Date.now(); all.push(p.order(`m${i % 14}`, "long").then((r) => { if (r) took.push(Date.now() - a); else none++; })); await sleep(100); }
-    await Promise.all(all); const s = (Date.now() - t0) / 1_000, calls = nodes.map((n, i) => (n.calls - was[i]!) / s); console.log(`calls a second ${calls.map((x) => x.toFixed(1))}, the longest wait ${Math.max(...took)} ms, none ${none}`);
-    assert.equal(none, 0); const slow = took.filter((x) => x > 6_000).length; assert.ok(slow <= 10 && Math.max(...took) < 7_500, `${slow} of 100 waited longer than the 6 s of an order server, up to ${Math.max(...took)} ms`); assert.ok(calls[0]! <= 11 && calls[1]! <= 3.4 && calls[2]! <= 0.7, `${calls}`); // (without a question shared by the orders of half a second the first gets 16)
-  } finally { p.stop(); for (const n of nodes) n.close(); }
-});
 test("one provider is away and another refuses every second question for its slot, as the free ones do: it is asked again, and every order is filled", { timeout: 60_000 }, async () => {
   // the clock runs 10 times as fast
   const SPEED = 10, t0 = Date.now(), now = () => t0 + (Date.now() - t0) * SPEED, mint = K(), pools = pumpPools([{ mint, usd: 1 }]), m = marketOf("x", expandUserPolicy({ ...event([["ps", pools.at[0]!, "SOL"]]), m: mint }))!, slot = () => Math.floor(now() / 400); let n = 0;
