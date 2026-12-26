@@ -1921,7 +1921,7 @@
   "name": "A51_no_price_anywhere_is_no_alarm",
   "file": "launch.ts",
   "old": "this.blindMs ??= this.now();",
-  "new": "",
+  "new": "this.blindMs = null;",
   "cases": "third-wave:T_NO_PRICE",
   "line": 383
  },
