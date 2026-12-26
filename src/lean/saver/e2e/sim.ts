@@ -2,6 +2,7 @@
  * saver/e2e/sim.ts — the real programs in a small cluster with a clock of its own, in which everything of a saver is true to time: an answer takes a while, a node refuses, hangs, lags or leaves things out,
  * slots are 200 to 400 ms long, and several savers run at once. Nothing waits for real time; the same seed gives the same run.
  */
+import { createHash } from "node:crypto";
 import { deriveRiskCfg, parseRiskCfg } from "../../rewrite/vendor/companions/risk.js";
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { Keypair, SystemProgram } from "@solana/web3.js";
@@ -41,7 +42,7 @@ export class Sim {
   readonly w: SeatWorld; readonly dice: () => number; /** ms */ t: number; private readonly timers: { at: number; n: number; f: () => void }[] = []; private count = 0; private slotAt: number;
   /** what happens after each slot */ readonly each: ((slot: number) => void)[] = []; private readonly hist = new Map<string, Hist[]>(); private keeps = 0;
   /** length of a slot in ms: from, to */ slotMs: [number, number] = [200, 400]; readonly savers: { is: Process; stop: AbortController; done: Promise<void> }[] = []; readonly lines: string[] = [];
-  constructor(readonly seed = 1, programs?: Record<string, string>) { this.w = new SeatWorld(programs); this.dice = seeded(seed); this.t = this.w.ms; this.slotAt = this.t; for (let i = 0; i < 3; i++) this.dice(); }
+  constructor(readonly seed = 1, programs?: Record<string, string>) { let n = 0; /* (the keys follow from the seed too: their order decides who comes first) */ Keypair.generate = () => Keypair.fromSeed(createHash("sha256").update(`${seed}/${n++}`).digest()); this.w = new SeatWorld(programs); this.dice = seeded(seed); this.t = this.w.ms; this.slotAt = this.t; for (let i = 0; i < 3; i++) this.dice(); }
   readonly clock: Clock = { now: () => this.t, sleep: (ms) => new Promise((r) => { this.timers.push({ at: this.t + Math.max(0, ms), n: this.count++, f: r }); }) };
   between(a: number, b: number): number { return a + (b - a) * this.dice(); }
 
