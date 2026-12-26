@@ -39,8 +39,8 @@ export class Helper extends Saver {
     const t = this.now, { nodes, perMin } = this.o, from = nodes.asked; await this.sure(); await this.launched(); await this.see(() => 2);
     await Promise.all([this.recs(), this.fees()].map((p) => p.catch((e) => this.say("extra", `EXTRA failed: ${String(e?.message ?? e).slice(0, 160)}`))));
     const asked = nodes.asked - from, all = Math.max(EVERY_MS, (asked * 2 * 60_000) / perMin); this.send(this.plan(), Math.max(3, Math.floor((perMin * all) / 60_000) - asked));
-    // the next one when it is time, or sooner for whom waits: a new market, an owner who wants to close. Never faster than our requests allow
-    const pace = () => t + ((nodes.asked - from) * 60_000) / perMin; while (this.now < t + all && !(await this.grew().catch(() => false) && this.now >= pace())) await nodes.clock.sleep(NEW_MS); return Math.max(50, pace() - this.now);
+    // the next one when it is time, or sooner for whom waits: a new market, an owner who wants to close, or what had no place in this one. Never faster than our requests allow
+    const pace = () => t + ((nodes.asked - from) * 60_000) / perMin; while (this.now < t + all && !(this.now >= pace() && ([...this.due.values()].some((d) => d.first === null) || await this.grew().catch(() => false)))) await nodes.clock.sleep(NEW_MS); return Math.max(50, pace() - this.now);
   }
 
   // ---- what only this one reads

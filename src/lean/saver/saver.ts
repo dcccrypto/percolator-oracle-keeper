@@ -60,8 +60,8 @@ export class Saver extends Reader {
     const pools = new Map<string, Job[]>(); for (const j of ready) if (j.kind === "under") { const k = `${j.market}/${j.sure ? Math.min(2, this.due.get(j.id)!.tries >> 1) : 0}`, l = pools.get(k); if (l) l.push(j); else pools.set(k, [j]); } else if (j.kind !== "mark" && j.kind !== "refresh" && j.kind !== "ask") loads.push([[j]]);
     const full: Job[][] = [], some: Job[][] = []; for (const [k, l] of pools) { const n = Number(k.at(-1)), most = [UNDER_MOST, 3, 1][n], all = mix(l); for (let i = 0; i < all.length; i += most) { const g = all.slice(i, i + most); if (n) loads.push([g]); else (g.length === most ? full : some).push(g); } } for (const g of full) loads.push([g]); pack(some.sort((a, b) => b.length - a.length), 3);
     const worth = (l: Load) => l.flat().reduce((n, j) => n + Number(j.worth) * (j.kind === "ask" ? 2 : 1), 1), chosen = loads.map((l) => ({ l, n: Math.log(Math.max(1e-12, dice())) / worth(l) })).sort((a, b) => b.n - a.n).slice(0, places).map((x) => x.l);
-    // the heaviest at once, the others one by one until the next look: a node that counts seconds refuses what comes in a heap
-    for (const [i, l] of chosen.entries()) void (async () => { if (i) await this.o.nodes.clock.sleep((i * 60_000) / this.o.perMin); await this.fire(i ? this.still(l) : l); })().catch((e) => this.say("fire", `SENDING failed: ${errText(e).slice(0, 200)}`)); return chosen.length;
+    // the heaviest at once, the others one by one, twice as fast as we may ask on average: a node that counts seconds refuses what comes in a heap
+    for (const [i, l] of chosen.entries()) void (async () => { if (i) await this.o.nodes.clock.sleep((i * 30_000) / this.o.perMin); await this.fire(i ? this.still(l) : l); })().catch((e) => this.say("fire", `SENDING failed: ${errText(e).slice(0, 200)}`)); return chosen.length;
   }
   /** what of it is still due: a look since then can have shown that some of it is done */
   private still(load: Load): Load { return load.filter((l) => l.every((j) => this.due.has(j.id) && this.pools.has(j.market))); }
