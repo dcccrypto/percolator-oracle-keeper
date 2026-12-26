@@ -16,7 +16,8 @@ export interface Fault {
   /** what it says a pool is */ lie?: (s: PoolState, p: Pool) => PoolState;
   /** its answers for these keys are changed */ mangle?: (key: string, a: Account | null) => Account | null;
   /** its clock is off by so much (it stamps its news of slots; only the old orders feed heard them) */ clockMs?: number;
-  /** only getMultipleAccounts / only getSlot is touched by hang, refuse and delay */ only?: "accounts" | "slot";
+  /** its replies are not what a node sends */ garble?: "text" | "empty" | "no-context" | "short" | "null" | "slot-text";
+  /** only getMultipleAccounts / only getSlot is touched by claim, garble, hang, refuse and delay */ only?: "accounts" | "slot";
 }
 export interface Provider {
   name: string; url: string; headers: Record<string, string>; maxAccounts?: number; key: string;
@@ -38,6 +39,15 @@ export function secret(length: number, seed: number): string {
 
 const encoded = new WeakMap<Account, string>();
 const base64 = (a: Account): string => encoded.get(a) ?? encoded.set(a, a.data.toString("base64")).get(a)!;
+
+function garbled(how: NonNullable<Fault["garble"]>, o: { result?: any }): unknown {
+  const r = o.result;
+  if (how === "null") return { ...o, result: null };
+  if (how === "slot-text") return { ...o, result: typeof r === "number" ? String(r) : r?.context ? { ...r, context: { slot: "latest" } } : r };
+  if (how === "no-context") return { ...o, result: r?.context ? { value: r.value } : {} };
+  if (how === "short") return { ...o, result: Array.isArray(r?.value) ? { ...r, value: r.value.slice(0, -1) } : r };
+  return o;
+}
 
 export class World {
   readonly providers: Provider[] = [];
@@ -63,7 +73,7 @@ export class World {
     if (f.frozen !== undefined) return f.frozen;
     return this.chain.slot() - (this.chain.halted ? 0 : this.skew[i]!) - (f.lag ?? 0);
   }
-  namedSlot(i: number): number { return this.stateSlot(i) + (this.providers[i]!.fault.claim ?? 0); }
+  namedSlot(i: number, method?: string): number { const f = this.providers[i]!.fault; return this.stateSlot(i) + (!f.only || method === undefined || (method === "getSlot") === (f.only === "slot") ? f.claim ?? 0 : 0); }
   private account(i: number, key: string): Account | null {
     const f = this.providers[i]!.fault, slot = this.stateSlot(i) - (f.oldState ?? 0);
     let a = this.chain.account(key, slot);
@@ -71,7 +81,7 @@ export class World {
     return f.mangle ? f.mangle(key, a) : a;
   }
   private answer(i: number, method: string, params: unknown[]): { result?: unknown; error?: { code: number; message: string } } {
-    const slot = this.namedSlot(i), context = { slot, apiVersion: "2.2.0" };
+    const slot = this.namedSlot(i, method), context = { slot, apiVersion: "2.2.0" };
     const json = (a: Account | null, slice?: { offset: number; length: number }) => a && { data: [slice ? a.data.subarray(slice.offset, slice.offset + slice.length).toString("base64") : base64(a), "base64"], executable: false, lamports: 1_000_000, owner: a.owner, rentEpoch: 0, space: a.data.length };
     const opt = (params[params.length - 1] ?? {}) as { minContextSlot?: number; dataSlice?: { offset: number; length: number } };
     if (opt.minContextSlot !== undefined && slot < opt.minContextSlot && (method === "getMultipleAccounts" || method === "getAccountInfo" || method === "getSlot")) return { error: { code: -32016, message: "Minimum context slot has not been reached" } };
@@ -132,6 +142,7 @@ export class World {
     if (touched && f.refuse === "http") return new Response(quoted, { status: 403, statusText: "Forbidden" });
     if (touched && f.refuse === "reject") throw new TypeError(`fetch failed: ${quoted}`, { cause: new Error(quoted) });
     const out = calls.map((c) => ({ jsonrpc: "2.0", id: c.id, ...(touched && f.refuse === "rpc" ? { error: { code: -32000, message: quoted } } : this.answer(i, c.method, c.params ?? [])) }));
-    return new Response(JSON.stringify(Array.isArray(body) ? out : out[0]), { status: 200, headers: { "content-type": "application/json" } });
+    const sent = touched && f.garble ? out.map((o) => garbled(f.garble!, o as { result?: any })) : out;
+    return new Response(touched && f.garble === "text" ? `<html>${quoted}</html>` : touched && f.garble === "empty" ? "" : JSON.stringify(Array.isArray(body) ? sent : sent[0]), { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
 }

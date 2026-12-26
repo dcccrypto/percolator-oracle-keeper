@@ -57,7 +57,7 @@ export function create(given: Env, cfg: PriceCfg, sim: Sim): Impl {
     sources: [...m.pools.map((l) => ({ kind: "pool", twapSec: 20, maxAgeSec: 15, ...l, ...(m.quote ? { quote: m.quote } : {}) })), { kind: "jupiter-v3", mint: m.pools[0]!.baseMint, maxAgeSec: 15 }],
     token: { mint: m.pools[0]!.baseMint, symbol: m.id, tier: "thin", flags: [] } }).policy })));
   timers.push(setInterval(() => void feed.round(), 20), setInterval(() => env.store.set(feed.depths), 10_000),
-    setInterval(() => { if (feed.stuck()) feed.start(hear()); }, 1_000));
+    setInterval(() => { if (feed.stuck?.()) feed.start(hear()); }, 1_000));
   return {
     supports: ["order", "room"],
     async robot() { return null; },

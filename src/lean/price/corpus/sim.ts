@@ -224,9 +224,11 @@ export class Sim {
       most = Math.max(most, bound);
       if (!(r.usd >= 0 && Number.isFinite(r.usd))) { bad.push(`${at}: ${r.usd}`); continue; }
       const risen = (sec: number) => 0.1 * most * (sec / 3_600) * 1.05 + 0.01;
-      if (r.usd > Math.max(floor, risen(r.t - born))) bad.push(`${at}: ${r.usd.toFixed(2)}, more than 10 % an hour of ${most.toFixed(0)} gives in ${(r.t - born).toFixed(0)}s`);
+      // CORPUS_NO_RISE=1: for proof on an old head, none of which had a limit on the rise, so that a room case fails for its own reason
+      const rise = process.env.CORPUS_NO_RISE !== "1";
+      if (rise && r.usd > Math.max(floor, risen(r.t - born))) bad.push(`${at}: ${r.usd.toFixed(2)}, more than 10 % an hour of ${most.toFixed(0)} gives in ${(r.t - born).toFixed(0)}s`);
       // (it may rise in steps of up to a minute)
-      else if (all.some((e) => e.t < r.t && r.usd - Math.max(floor, e.usd) > risen(r.t - e.t + 60))) bad.push(`${at}: ${r.usd.toFixed(2)}, up too fast`);
+      else if (rise && all.some((e) => e.t < r.t && r.usd - Math.max(floor, e.usd) > risen(r.t - e.t + 60))) bad.push(`${at}: ${r.usd.toFixed(2)}, up too fast`);
       else if (r.t > lag && r.usd > Math.max(floor, this.roomBound(id, this.slotAt(r.t - lag), o.core), bound) * 1.01 + risen(lag)) bad.push(`${at}: ${r.usd.toFixed(2)}, the pools allow ${bound.toFixed(2)}`);
     }
     this.report("room", bad, all.length);
