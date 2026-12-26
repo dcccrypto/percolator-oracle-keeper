@@ -1,9 +1,9 @@
-/** The three providers from a file: `[{ "url": "https://...", "header": "x-api-key", "keyFile": "/...", "maxAccounts": 100, "callsPerSecond": 1 }, ...]`. A key is only in its own file (as the header wants it: `Bearer ...` too) and in the header it is sent in: a url that carries one is refused. */
+/** The three providers from a file: `[{ "url": "https://...", "header": "x-api-key", "keyFile": "/...", "maxAccounts": 100, "callsPerSecond": 1 }, ...]`. Two of one operator are wrong together, so the second one is refused, but for `"sameOperator": true` in it: then this operator is TRUSTED (README 6). A key is only in its own file (as the header wants it: `Bearer ...` too) and in the header it is sent in: a url that carries one is refused. */
 import * as fs from "node:fs";
 import { readSecretFile } from "../mainnet-guard.ts";
 import type { ProviderCfg } from "./nodes.ts";
 
-const FIELDS = ["url", "header", "keyFile", "maxAccounts", "callsPerSecond"], local = (u: URL) => u.hostname === "127.0.0.1";
+const FIELDS = ["url", "header", "keyFile", "maxAccounts", "callsPerSecond", "sameOperator"], local = (u: URL) => u.hostname === "127.0.0.1";
 /** whose it is, as far as the name says */
 const operator = (u: URL): string => (local(u) ? u.host : u.hostname.split(".").slice(-2).join("."));
 
@@ -17,7 +17,8 @@ export function readProviders(file: string): ProviderCfg[] {
     let u: URL; try { u = new URL(String(p.url)); } catch { return no("has no url"); }
     if (u.protocol !== "https:" && !local(u)) no("is not https");
     if (u.search || u.hash || u.username || u.password || u.pathname.split("/").some((x) => x.length > 20)) no("has a key in its url: give it as header and keyFile");
-    if (seen.has(operator(u))) no("is of the same operator as another one"); seen.add(operator(u));
+    if (p.sameOperator !== undefined && p.sameOperator !== true) no("sameOperator can only be true");
+    if (seen.has(operator(u)) !== (p.sameOperator === true)) no(p.sameOperator ? "says sameOperator, but none before it is of its operator" : "is of the same operator as another one, and does not say so"); seen.add(operator(u));
     if ((p.header === undefined) !== (p.keyFile === undefined)) no("needs both header and keyFile, or neither");
     if (p.maxAccounts !== undefined && !(Number.isInteger(p.maxAccounts) && (p.maxAccounts as number) >= 5 && (p.maxAccounts as number) <= 100)) no("maxAccounts must be 5 to 100");
     if (p.callsPerSecond !== undefined && !(typeof p.callsPerSecond === "number" && p.callsPerSecond >= 0.1 && p.callsPerSecond <= 100)) no("callsPerSecond must be 0.1 to 100");

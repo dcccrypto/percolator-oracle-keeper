@@ -7,7 +7,7 @@
  * Outside of that (two providers wrong or away) the answer is: no price.
  */
 import { Node, type Env, type Picture, type ProviderCfg } from "./nodes.ts";
-import { More, Plan, says, SHARED, DEAREST, type MarketCfg, type Says } from "./pools.ts";
+import { More, Plan, says, SHARED, type MarketCfg, type Says } from "./pools.ts";
 import { Rooms, ROOM_MS } from "./room.ts";
 import { strike } from "./strike.ts";
 export type { Env, ProviderCfg } from "./nodes.ts";
@@ -47,11 +47,12 @@ const BATCH_MS = 500;
 
 /**
  * How many tokens a robot serves without a gap while nobody is at fault: at most so many, and in a look at most so many accounts of all of them together. A look needs two providers, and the mean three looks in 20 s: a provider
- * with few calls has ONE for each. So what counts is how many accounts the second best of the three gives in a call, not how many tokens there are (measured: README 6). Two without a limit: no such bound, 200 tokens were tried.
+ * with few calls has ONE for each. So what counts is how many accounts the second best of the three gives in a call, not how many tokens there are (measured: README 6). Two without a limit: 200 tokens were tried.
+ * `tokens`: fewer of them, by a setting. Then the accounts are fewer too, three for each token (one ordinary pool), because they are what the calls to a provider that is paid by the call go by.
  */
-export function carries(providers: Pick<ProviderCfg, "maxAccounts" | "callsPerSecond">[]): { tokens: number; accounts: number } {
+export function carries(providers: Pick<ProviderCfg, "maxAccounts" | "callsPerSecond">[], tokens?: number): { tokens: number; accounts: number } {
   const most = providers.map((p) => (p.callsPerSecond === undefined ? Infinity : p.callsPerSecond >= 0.3 ? (p.maxAccounts ?? 100) : 0)).sort((a, b) => b - a)[1]!;
-  return most === Infinity ? { tokens: 200, accounts: 200 * DEAREST } : { tokens: 60, accounts: Math.max(0, most - SHARED) };
+  const n = tokens ?? (most === Infinity ? 200 : 60); return { tokens: n, accounts: Math.min(3 * n, Math.max(0, most - SHARED)) };
 }
 
 interface Word { /** when it was asked for */ t: number; px: number }
@@ -59,7 +60,7 @@ interface Word { /** when it was asked for */ t: number; px: number }
 interface Question { m: MarketCfg; look: boolean; at: number; /** of each provider: from which slot on its state counts; undefined = it has not named one yet */ from: (number | undefined)[]; said: Word[][]; next: number[]; done: ((r: Reading | null) => void)[] }
 
 export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets: MarketCfg[]; devnet: boolean; /** false: nobody asks for `room` here, so the depth is not read */ rooms?: boolean }): Prices {
-  if (cfg.providers.length !== 3) throw new Error("three providers of three operators are needed");
+  if (cfg.providers.length !== 3) throw new Error("three providers are needed");
   const nodes = cfg.providers.map((p, i) => new Node(`node ${i + 1}`, env, p)), plans = nodes.map(() => new Plan()), rooms = new Rooms(env, cfg.devnet), now = () => env.now();
   let markets = new Map<string, MarketCfg>(), on = true, second = -1, askedAt = -Infinity;
   const open = new Set<Question>(), wanted = new Map<string, Question>(), lookedAt = new Map<string, number>(), newest = new Map<string, Reading>(), looks = new Map<string, Reading[]>(), naming = nodes.map(() => false), asking = nodes.map(() => false);

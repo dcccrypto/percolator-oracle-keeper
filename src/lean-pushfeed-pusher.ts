@@ -24,7 +24,7 @@ console.error = console.warn = () => log(pfp("FAIL", { stage: "library", err: "a
 /** everything that is read before anybody else has said a word: its errors are our own words */
 function settings() {
   try {
-    const cfg = parseConfig(process.env, process.argv.slice(2)), providers = readProviders(cfg.providersFile), can = carries(providers), most = { ...can, tokens: cfg.maxTokens ?? can.tokens };
+    const cfg = parseConfig(process.env, process.argv.slice(2)), providers = readProviders(cfg.providersFile), can = carries(providers), most = carries(providers, cfg.maxTokens);
     if (most.tokens > can.tokens) throw new Error(`PFP_MAX_TOKENS is more than the ${can.tokens} tokens that these providers carry`); if (cfg.firstFeeds.length > most.tokens) throw new Error("PFP_FIRST_FEEDS names more feeds than there are places"); if (!can.accounts) throw new Error("PFP_PROVIDERS: two of the three must take 0.3 calls a second or more");
     return { cfg, most, payer: loadKeypairFile(cfg.keypairFile, { cluster: "devnet", what: "PFP_KEYPAIR", warn: log }), providers, programId: new PublicKey(cfg.programId), set: new PublicKey(cfg.set), adapterProgram: new PublicKey(cfg.adapterProgram), coreProgram: new PublicKey(cfg.coreProgram), ...(cfg.relayProgram ? { relayProgram: new PublicKey(cfg.relayProgram) } : {}) };
   } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); }

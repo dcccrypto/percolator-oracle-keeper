@@ -2,7 +2,9 @@
 
 The price robots, the orders feed and "how much may be open" all stand on this folder. The create page counts depth and cap the same way.
 
-**What it withstands.** Any ONE of the three providers may lie, lag, hang or refuse, for any time, while honest ones refuse now and then or are held back by our own limits: no wrong price. Slots of 200 to 600 ms. A restart at any moment. Outside of that the answer is *no price*. Inside of it the answer may be *no price* too, see 6.
+**Whom it trusts.** Decided on 26 Dec 2026: we read the pools through the provider we pay for. Places 1 and 3 are both Helius, with two keys of one account; place 2 is api.mainnet-beta. **So Helius is trusted: if it is wrong at both places, the price is wrong, and if it is away there is no price at all.** With three different operators the same code trusts none of them.
+
+**What it withstands.** Any ONE of the three places may lie, lag, hang or refuse, for any time, while honest ones refuse now and then or are held back by our own limits: no wrong price. Slots of 200 to 600 ms. A restart at any moment. Outside of that the answer is *no price*. Inside of it the answer may be *no price* too, see 6.
 
 **1. Strike out any one.** `strike.ts` makes every number. It counts when it holds whichever ONE provider is struck out: it lies between the lowest and the highest that the others have said, for each of the three; and if somebody then stands alone, there is no number. The wrong one is among those struck out, so the number lies within what the right ones have said. Two that say the same, and the middle one of three, are cases of it. There is no tolerance between providers. **Who has not spoken has said nothing**: that a provider is late, refuses, or was not asked because of our own limits is never taken for a word. All words of one question count: a provider that was asked before and after another one spans what that one says. Where the rule leaves a range, a buyer pays its top, a seller gets its bottom, the robots take its middle.
 
@@ -27,31 +29,41 @@ The price robots, the orders feed and "how much may be open" all stand on this f
 |---|---|---|
 | 1 Helius, key | no limit | no limit |
 | 2 api.mainnet-beta, free, about 1.5 calls a second for one address, then shut for 10 s | 0.3 | 0.6 |
-| 3 publicnode, free, 10 accounts, 120 calls a minute for one address | 0.3 | 0.9 |
-| 3 or one with a key and 100 accounts | no limit | no limit |
+| 3 Helius, a second key (`"sameOperator": true`, else it is refused) | no limit | no limit |
+| 3 publicnode, free, 10 accounts, 120 calls a minute for one address (not in use) | 0.3 | 0.9 |
 
 A provider that says "too many" is left alone for as long as it says, at most 10 s. A provider with a limit is asked for the first time when three calls are there, 3 to 10 s after a start: so a process that starts again and again makes no more calls than one that runs.
 
-**How many tokens** (`carries` in `index.ts`; the robots refuse to start with more, and serve no more: `../pushfeed/README.md`). A look needs two providers and the mean needs three looks in 20 s, so a provider with few calls has one call for each look, for all tokens together. What counts is therefore the accounts, not the tokens: 3 for a pool of PumpSwap, Raydium AMM v4 or CPMM, 1 for Raydium CLMM, Orca or Meteora DAMM v2, 2 more for all together.
+**How many tokens** (`carries` in `index.ts`; the robots refuse to start with more, and serve no more: `../pushfeed/README.md`). A look needs two providers and the mean needs three looks in 20 s, so what counts is the accounts of a look: 3 for a pool of PumpSwap, Raydium AMM v4 or CPMM, 1 for Raydium CLMM, Orca or Meteora DAMM v2, 2 more for all tokens together. `PFP_MAX_TOKENS` gives each token three.
 
 | place 3 | tokens | accounts of their pools |
 |---|---|---|
+| with a key and no limit | 200 | 600 |
 | publicnode | 60 | 98 |
-| one with a key and no limit | 200 | 1,800 |
 
-Measured in made-up time with all three well: no robot misses a price up to there (60 tokens in 98 accounts; 200 tokens of three pools each with a key); 34 tokens in 103 accounts miss 3 %, 28 tokens in 253 accounts 99 %. When the free ones refuse one call of ten, up to 4 % are missing, with 10 tokens as with 60. The orders feed has no such bound: of 265 orders it fills 260 in 6 s with 10 tokens and 246 with 160 tokens in some 540 accounts.
+Up to there no robot misses a price in made-up time while all are well. **We run 100 tokens and 300 accounts, because of the plan:** Helius Business gives 100 M calls a month and 200 a second for the whole account, a list of accounts (getProgramAccounts) counts ten, and with an overage limit of 0 it stops when they are used up. Both keys are one account: one month's sum for both, and we count on one limit a second for both. Three robots and one feed, one ordinary pool a token:
 
-With all three well both ways carry ten markets. **With publicnode in place 3 there is hardly a price while provider 1 or 2 lies or is away, and few orders are filled while any one lies**: nothing wrong is posted, but nothing is posted. With a key in place 3 the robots go on whichever one fails, and about half of the orders or more are filled. Measured with ten markets on real providers, an order every 2 s, 26 Dec 2026 (the key: a second Helius one):
+| tokens | calls a second, an order each 2 s | a month | while strangers send ten orders a second | a month |
+|---|---|---|---|---|
+| 10 | 3.7 | 9.5 M | 7.5 | 19 M |
+| 50 | 6.3 | 16 M | 10 | 26 M |
+| 100 | 12 | 31 M | 16 | 41 M |
+| 200 | 20 | 52 M | 24 | 62 M |
+| 200 with three dear pools each (refused) | 53 | 137 M | 57 | 148 M |
 
-| one provider away, lying or 40 slots late | robots without a price | orders filled |
+What else runs on the account behind the devnet gateway took 22.5 M a month on 26 Dec (13.8 hours, 88 users' markets) and grows with the markets. Fifty orders a second cost no more than 5 to 15 % above ten: they share their questions. The orders feed serves every market it is given; it has no such bound.
+
+**One place at fault.** The robots go on whichever it is; orders are fewer. Ten markets on real providers, an order every 2 s, 26 Dec 2026, about 33 orders a scene:
+
+| away, lying or 40 slots late | robots without a price | orders filled |
 |---|---|---|
-| publicnode in place 3; provider 1 or 2 at fault | 23 to 99 % | 12 to 36 % |
-| publicnode in place 3 and itself at fault | 0 to 44 % | 9 to 85 % |
-| a key in place 3; any one at fault | 0 % | 70 to 100 % |
+| any one place, Helius in places 1 and 3 | 0 % | 70 to 100 % |
+| publicnode in place 3; place 1 or 2 | 23 to 99 % | 12 to 36 % |
+| publicnode in place 3, itself | 0 to 44 % | 9 to 85 % |
 
-These are single scenes of about 33 orders. In made-up time (61 orders, six runs) a key in place 3 gives fewer: with place 1 or 3 at fault 57 to 59 % of the orders are filled in the 6 s that an order server waits, with place 2 at fault all. When api.mainnet-beta refuses one call of ten besides: 24 to 65 % while place 1 or 3 hangs, 47 to 88 % while it lies or is late.
+In made-up time it looks worse, because there api.mainnet-beta refuses one call of ten besides (ten markets, 100 s, 6 and 12 seeds). Orders that are filled in the 6 s that an order server waits: 24 to 65 % while place 1 or 3 hangs, 47 to 88 % while it lies or is late, all while place 2 is at fault or nobody is; without those refusals 57 to 59 % at worst. Robots without a price: on average 6 to 11 %, at worst 31 % and 24 s in a row while place 1 or 3 hangs, else under 1 %.
 
-While a market has no price nobody can open **or close** through the order servers. **And a silence of the robots has an end that is worse:** a market whose price is older than its `maxStaleness` (4,500 slots, 18 to 30 minutes) may be ended by anybody, for good, at the last mark; after 150 slots its pool liquidates nobody. An outage of place 1 or 2 of that length does it with publicnode in place 3.
+**Helius away.** Nobody has a price; the robots have one again within 20 s after. While a market has no price nobody can open **or close** through the order servers, and its pool stops opening at 100 slots and liquidating at 150. **And there is an end that is worse:** when the mark of a market is older than its `maxStaleness` (4,500 slots, set when the market is made, for good), anybody may end the market for good at that mark. 4,500 slots were 18 minutes on devnet on 26 Dec (0.24 s a slot, 12 hours; 30 minutes at 0.4 s). They count from the last crank, not from the last price, and the keeper renews a price that stands still only at 3,375 slots: of 88 markets the oldest mark was 3,319 slots old. **So the first market can be ended 4 to 5 minutes after Helius goes away, one whose price moves after 18.**
 
 **Not solved, and said so:** two providers that are wrong together; somebody who owns all of a token's liquidity; two pools that disagree stop the market; a one-pool token follows a push that is held, by 10 % a minute, and the room bounds what that brings; a token whose only pool is nearly empty still has that pool's price, its room is nearly nothing, but positions that were open stay open. One that is wrong can still choose within what the pools really had while an order was waiting.
 
