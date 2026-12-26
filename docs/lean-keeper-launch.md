@@ -58,7 +58,7 @@ Pause: 1 s while somebody has to be closed or a mark is on its way, 3 s with pos
 | the owner of a marked seat had asked to close more than the pool closes | op 16 closes the pool's part and leaves the owner's wish. The keeper settles that one too, from a price 15 slots after it on: at the first price that does not hold the owner's worst price it ends (`C_WISH_PRICE`); while the pool has no money for the rest it stays, and is tried again after 5 and then every 10 s, for 150 slots after the wish: later no price fills it, and only its owner can drop it (`C_WISH_ROOM`) |
 | such a wish is left, and the pool is past its stop again | while it can be filled it is; when the program refuses it (1052, further than a tenth from the mark), or no late enough price is there, his seat is marked again, and his wish stays beside the mark (`T_OWN_WISH`) |
 | a part of the read, or a scan, fails | its accounts are left out of this round. A feed's price still counts for 10 s, and gets older meanwhile |
-| an answer never comes | the main read is asked for again after 1.5 s and a third time after 4.5 s, never a third time from a node that says it has too much to do. The last blockhash serves on after 1.5 s, up to 45 s old |
+| an answer never comes | the main read is asked for again after 1.5 s and a third time after 4.5 s, never a third time from a node that says it has too much to do. The last blockhash serves on after 1.5 s, up to 25 s old |
 | one of several nodes is behind | whatever it shows, nothing goes back: what is known already takes the place of an older answer (prices, pools, seats, marks, configs, portfolios, markets, messages of the websocket) |
 | an answer names a slot that can not be there yet | it is not used, and its message neither. It is believed when for two seconds nearly half (45 %) of the last answers say so, or all of them do (`G_TWO_NODES`). When most answers of ten seconds are far below the newest slot and less than 35 % are near it, that one was wrong, and everything is read anew: seats, marks and pauses too (`G_RESET_*`). So one node of five that is 200 slots ahead leads nobody (`T_SLOT_*`; in random order the slot is wrong for 1 % of the time, before for nearly all of it). One of three is too many: 9 to 16 % of the time. A message of the websocket may be up to 300 slots ahead of the answers: its price is used, the clock stays (`G_WS_AHEAD`) |
 | an answer has fewer accounts than were asked for | it counts as failed: the missing ones are not gone |
@@ -132,11 +132,11 @@ Eight runs of each size (seeds 7 to 10 of both falls: other delays, other lost a
 |---|---|---|
 | 1 | 10, 64 s (5: 23 s, in one run twice as long as it had to be) | none on this version |
 | 2 | 20, 78 s (15: 47 s; 10: 25 s) | none on this version |
-| 4 | 20, 31 s | 30: three of the four slow falls fail, the traders lose up to $11,635 where $7,497 was possible, 62 s (62 s in a sudden fall) |
-| 10 | 50, 38 s | 75 is the edge: in 2 of 12 slow falls (1 of 12 before) the traders lose $33,842 where $26,145 was possible, 57 s |
-| 25 | 150, 51 s (100: 33 s; 60, the launch: 17 s) | none on this version |
+| 4 | 20, 31 s | 30: three of the four slow falls fail, the traders lose up to $11,892 where $7,497 was possible, 64 s (58 s in a sudden fall) |
+| 10 | 50, 33 s | 75 is the edge: in 4 of 12 slow falls the traders lose up to $35,920 where $26,145 was possible, 63 s |
+| 25 | 100, 30 s (60, the launch: 18 s) | 150 is the edge: in one of four slow falls the traders lose $62,727 where $45,351 was possible, 52 s |
 
-Health code 2 says so before it happens: it counts the transactions that would close every seat of $10 or more (7 in one) and compares them with what the budget allows (`safeLoad` in launch.ts: 30, 45, 60, 150 and 300 at 1, 2, 4, 10 and 25 requests a second). With 20 seats in each market that is 10, 15, 20, 50 and 100 full markets: at 2 and 25 a second earlier than the table, on purpose, because somebody waits for about a minute there. 200 markets are more than one keeper is for: a second one with a budget of its own.
+Health code 2 says so before it happens: it counts the transactions that would close every seat of $10 or more (7 in one) and compares them with what the budget allows (`safeLoad` in launch.ts: 30, 45, 60, 150 and 300 at 1, 2, 4, 10 and 25 requests a second). With 20 seats in each market that is 10, 15, 20, 50 and 100 full markets: at 2 a second earlier than the table, on purpose, because somebody waits for about a minute there. 200 markets are more than one keeper is for: a second one with a budget of its own.
 
 The bench's node answers all that the budget allows. One that keeps only 20 requests in store and refuses the rest is harder (`U_DUST`, `U_CAPS`): at 60 requests a minute 6, 10 and 20 full markets cost the buffers $0, and take 76, 124 and 254 s. (10 cost $1,170 with prices before closings; 10 with 96 small markets of a stranger beside them $2,422, now $0.)
 
