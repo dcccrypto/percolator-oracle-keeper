@@ -89,7 +89,7 @@ A transaction costs 0.000007 SOL at the lowest fee. Four markets whose prices ch
 `LEAN_RPC_PER_MIN` is the ceiling: 120 a minute for a node are 1.2 SOL a day for its worker at the lowest fee. Higher fees come on top only while something was sent and still shows. On devnet this is nothing; for mainnet marks could be sent by one worker in turn.
 
 ## Which programs
-The tests run on the files of c45 (RiskController a6d3ad94, FeedRelay 5a24cc68, PushFeed f93d7ae6; percolator-lean#103). There the mark waits while a pool is past its stop, so being late costs the pool nothing, and the 75 slots are no condition for its money. What stays is the time for seats under their line.
+The tests run on the files of c46 (RiskController 9360d76c, FeedRelay 5a24cc68, PushFeed f93d7ae6; percolator-lean#103). There the mark waits while a pool is past its stop, so being late costs the pool nothing, and the 75 slots are no condition for its money. What stays is the time for seats under their line.
 
 In a market with positions the mark goes to the price that the pushers agreed on, not to the limited one, by at most 1/1500 a slot and at most 25 slots for one agreement. Between two agreements the relay does not let it move: no mark is sent then, and the outsider does not call it late. So the pushers have to agree at least every 25 slots; ours do every 15.
 
@@ -97,7 +97,7 @@ A price that rests is renewed after an eighth of its life (it was three quarters
 
 The age of a price is that of the last agreement (`aggTime` of the feed), not that of the posts: a pusher keeps only its last post, so the posts can all be newer than what they agreed on (`AW10_AGREED`).
 
-Op 23 (a side worth more than half of the pool) closes nothing while the agreed price is more than 1 % from the mark, and lands without an error. The saver sends it only within that 1 %, op 22 does not wait for it, and the outsider counts its time only then.
+Op 23 closes what a side is worth above half of the pool's money; while the agreed price is more than 1 % from the mark, only what is above all of it. Saver and outsider count the same way, so op 22 waits for op 23 only when it does something (`WORK_TWO`, `AW3_WORLD_05`).
 
 The FeedRelay has to be told once which RiskController it belongs to (`setControl`, after `initRelayRoot`), else it refuses every mark of a market with positions (984). It takes the RiskController of c40 or later only.
 
