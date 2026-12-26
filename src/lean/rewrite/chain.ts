@@ -26,8 +26,8 @@ const FROM_MS = 20_000, CROWD = 3, CUT_MS = 2_000, GROW = 1.01, CALM_MS = 60_000
 /** no answer is this many slots before all others, and no cluster makes slots faster than this */
 const AHEAD = 40, /** a good node is not further ahead than this of one that lags (its own health check fails long before) */ NEAR = 300, FAST_MS = 100, VOTES = 60, VOTES_MS = 12_000, PATIENCE = 8, PATIENCE_MOST = 40;
 const crowded = (why: string) => /\b429\b|too many requests|rate limit/i.test(why);
-/** a blockhash is replaced after HASH_MS; when no new one is to be had it still serves until HASH_OLD_MS (it lives 60 to 90 s) */
-const HASH_MS = 20_000, HASH_OLD_MS = 45_000;
+/** a blockhash is replaced after HASH_MS; when no new one is to be had it still serves until HASH_OLD_MS. It lives for 150 slots: 36 s on devnet with 239 ms each, 32 s with 216, and what is signed with it has to land in that time too */
+const HASH_MS = 20_000, HASH_OLD_MS = 25_000;
 const RUSH_CU = 400_000, /** and how long its answer is waited for: it is sent again anyway */ RUSH_MS = 3_000;
 /** what the priority fee adds to a transaction */ export const TIP_BYTES = 12;
 /** what a refused transaction says: the instruction that failed (without the compute-limit one, -1 = unknown) and its custom error */
