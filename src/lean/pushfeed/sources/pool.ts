@@ -268,7 +268,9 @@ export class PoolReader {
       const v = d.view(a.data), learn = needsVaults(k, l) && !this.vaults.has(l.pool); if (learn) this.vaults.set(l.pool, [v.vaultA, v.vaultB]);
       const more = floor.has(k) && (this.depthIn(l, at) === "more" || apart.has(l.pool)); if (more) { const s = stepsAt(l.dex, l.pool, shapeOf(l.dex, a.data)!, this.steps.get(l.pool)); if (s) this.steps.set(l.pool, s); } if (learn || more) again.push([k, l]); } catch { /* reported below */ } }
     if (again.length) try { apart.clear(); slots.push(await this.read(group(again), at, extra, apart)); } catch { /* these pools are Unread, the others of the round are not lost */ }
-    const known = slots.filter((x) => x !== undefined), slot = known.length ? Math.min(...known) : undefined, tMs = this.timeOf(slot, this.nowMs());
+    const known = slots.filter((x) => x !== undefined), slot = known.length ? Math.min(...known) : undefined;
+    if (known.length > 1) this.line.hear(Math.max(...known), this.nowMs()); // (what the newer picture showed is what the older one is behind)
+    const tMs = this.timeOf(slot, this.nowMs());
     const res = new Map<string, Error | null>([...every.keys()].map((k) => [k, new Unread()]));
     for (const [key, l] of uniq) {
       try {
