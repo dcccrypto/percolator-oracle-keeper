@@ -138,23 +138,45 @@ The FeedRelay has to be told once which RiskController it belongs to (`setContro
 
 Configs of our launcher are found on the chain: only the launcher's upgrade authority can make one, and it names its exchange. The manifest needs one of them; the markets of a later one are taken over without a restart (`AW9_CFG`). A market on a public feed may have positions and no pool, as on the earlier exchange: it is marked, and its accounts are not seats, so nothing closes them here (`AW9_PYTH`).
 
+## Closes that owners ask for on the chain
+An owner asks with op 15, the helper fills it with op 16, 15 slots later at the earliest, and after 150 slots the wish is over. The helper has a loop of its own for that (`serve` in `helper.ts`), beside its round over the markets, so no number of seats or markets makes it longer. Every 10 s it asks for one list: the seats whose state says that their owner wants to close (a filter on one byte, 136 bytes of each). It reads those, up to 45 in one request, and sends for them, up to six of a market in one transaction. While somebody waits it looks again after 4 s. All of this takes at most half of the requests of `LEAN_RPC_PER_MIN`, and the round counts it as its own, so the sum stays the same. The list alone is 4 to 6 requests a minute, of the kind for which many providers ask more (`getProgramAccounts`); the round has three of that kind every 20 s.
+
+Measured with 400 seats, owners who ask one after the other at any price, slots of 240 ms; filled after so many slots, "over" is a wish that ran out (`WISH_*` in `e2e/wishes.test.ts`):
+
+| | before (#612) | now |
+|---|---|---|
+| 120 requests a minute (`WISH_SEATS`) | 12 of 20 over | 20 of 20, at most 50 |
+| 60 a minute | | 10 of 10, at most 39 |
+| the node loses 40 % of what it takes, 120 | | 10 of 10, at most 88 |
+| its lists leave out half every second time, 120 | | 10 of 10, at most 85 (127 in `WISH_LISTS`) |
+| 40 seats of a stranger ask for one unit each, again and again, 60 (`WISH_UNITS`) | 6 of 10 over | 10 of 10, at most 63 |
+| 400 markets that nobody trades, 60 (`WISH_EMPTY`) | 4 of 12 over | 12 of 12, at most 103 |
+
+**Whose wish comes first**, when more wait than there is room for: those who had none filled within the last 2,500 slots (10 minutes), then those who had, or whose wish was sent twice and is still there, then those at a price that is not there now. Within each the oldest and the one worth most take turns, and in the row of the oldest a wish for a whole position comes before one for a part. So whoever asks for one unit again and again stands behind everybody else. To be before a small owner who closes all, somebody has to close more himself, once with each seat (`WISH_PARTS`, `WISH_HOLLOW`).
+
+**What it can not do.** When very many ask in the same moment the requests are the limit: about 100 at 120 a minute, about 50 at 60; the rest have to ask again. When the node refuses this one list, the helper reads all seats with their owners in turns, with half of the requests of a round (`WISH_LISTS`). While the pushers have no price younger than 60 slots nobody can be filled.
+
+**Who says it when it does not work.** The helper's health file has `closes`: how many were filled and how many ran out since it started (at any price, a dollar or more), and whether the list comes. The outsider asks for the same list with its own nodes every 20 s and says 1 when such a wish ran out within the last 2,500 slots though its market had a young price all the time, whether a helper runs or not (`WISH_ALARM`: 158 slots after he asked). It says 1 too when that list has not come for ten minutes.
+
+**Markets without a position** share a fifth of the helper's requests: 76 in a round at 60 a minute, 152 at 120, whose turn was longest ago first, every second place for a new one without a price. At 60 a minute the turn comes to each of 2,000 such markets before the mark is half of its life old.
+
 ## What strangers can cost us
 Small markets: with 60 markets of $5 each whose prices never rest, at 120 requests a minute, the large pool is served within 20 slots instead of 5 (`TINY` has 40 of them). Each market with a position takes 6 of the 100 places of a request in every look, so 150 of them already take the whole rate of 120 a minute. A limit on the number of markets at the launch keeps that away.
 
 Everything the helper does is paid with 0.000005 SOL a transaction, and never more often than its rate allows. A stranger who wants to cause work pays more himself: a launch, a trade, or the fee of his own wish. A creator who closes his token account after each payout gets a new one only when $5 of fees wait.
 
 ## Settings
-`LEAN_KEEPER`, `LEAN_MANIFEST`, `LEAN_CLUSTER`, `LEAN_RPC_URL`, `LEAN_RPC_FALLBACKS`, `LEAN_RPC_PER_MIN` (for each node; saver: 120 or more), `LEAN_KEYPAIR`, `LEAN_LIVE` or `--live` (else nothing is signed or sent, and its node simulates each transaction: the log says `SENT … | DRY` or `REFUSED`), `LEAN_FEE_MAX`, `LEAN_FEE_DAY_SOL` (1: what a key may pay above the lowest fee in a day), `LEAN_HEALTH_FILE`; outsider: `LEAN_WATCH_KEYS`, `LEAN_PAYER_WARN_SOL`, `LEAN_PAYER_CRIT_SOL`, `LEAN_PAYER_DAY_SOL` (2).
+`LEAN_KEEPER`, `LEAN_MANIFEST`, `LEAN_CLUSTER`, `LEAN_RPC_URL`, `LEAN_RPC_FALLBACKS`, `LEAN_RPC_PER_MIN` (for each node; saver: 120 or more; helper: 120, 60 is enough for 400 seats), `LEAN_KEYPAIR`, `LEAN_LIVE` or `--live` (else nothing is signed or sent, and its node simulates each transaction: the log says `SENT … | DRY` or `REFUSED`), `LEAN_FEE_MAX`, `LEAN_FEE_DAY_SOL` (1: what a key may pay above the lowest fee in a day), `LEAN_HEALTH_FILE`; outsider: `LEAN_WATCH_KEYS`, `LEAN_PAYER_WARN_SOL`, `LEAN_PAYER_CRIT_SOL`, `LEAN_PAYER_DAY_SOL` (2).
 
 The outsider's verdict follows from one rule: **for each market it holds the time at which it last read all of that market itself** (its account, its price, its pool, every seat in it), **and at which the seats it knows added up to what the market counts itself**. A list that leaves seats out makes that market unseen, whatever strangers open meanwhile (`REVIEW_S2`). No other market says anything about it.
 - **0** only when each market was read by one of its nodes within the last minute and added up within the last two, the lists had something in them, and nothing was wrong.
 - **2**, somebody has to come now: a market, or the lists, that nobody has read for a minute ("nobody has seen everything for ..."; also a market with positions that has no record of our launcher, and an empty or failed list, so it says 2 until the first market is there); a pool past its stop, a seat broke or under his margin, or a mark far from its price for longer than a saver needs. It is the time in which it was so, in sum: when it is well in between, that takes off as much as it was well, and no more (`ON_AND_OFF`). What a stranger can do, pay something in, mark a seat, close a small one, does not start it again; a marked winner only gives the pool until 100 slots instead of 60, because he may be let go a while after that (`STOP_MARKED`: 2 after 116 slots, before 785 and more). Nor does a crank: it takes off twice the slots that the relay gives for the way that the mark really went. So somebody who cranks every 50 or 95 slots does not hide that nobody saves (`REVIEW_S3`: 2 after 245 and 159 slots; at 50 it was 0 for ever). Who cranks every 25 slots gets the mark on at half of the pace that is possible, as a slow saver does, and of that nothing is said. A mark that waits for its pool, or for the next agreement of the pushers, is no reason. **It can say 2 while a saver works**: a stranger who hands a pool past its stop one unit after each close keeps it there, and a unit is no progress; 2 came after 90 to 135 slots though each unit was closed within 8. Look whether the winners are marked and closed (the saver's log says so); then nothing is to be done.
-- **1**: one of its nodes does not show a market that another one shows (which), prices are old, more than 400 seats have a position, a pool is past its stop for 900 slots though somebody is let go all the time, the mark of a market without positions is older than half of its life (the helper stands), a key runs low, pays more than 2 SOL within a day or its balance can not be read, or money leaves a loss buffer.
+- **1**: one of its nodes does not show a market that another one shows (which), prices are old, more than 400 seats have a position, a pool is past its stop for 900 slots though somebody is let go all the time, the mark of a market without positions is older than half of its life (the helper stands), a close that an owner asked for on the chain ran out, a key runs low, pays more than 2 SOL within a day or its balance can not be read, or money leaves a loss buffer.
 
 Saver and helper write facts about themselves, no verdict. `nodes` in their health file has a line for each worker; `sinceLookMs` is the time since a look showed anything at a slot that had grown, and the only thing to end a process for; `unread` names the markets with positions that were not read for a minute. That is for the outsider to judge, not a reason to end a process that serves the others.
 
 ## What they remember
-Nothing here decides whether somebody is served. A restart loses nothing.
+Nothing here decides whether somebody is served (who had a wish filled lately only comes later). A restart loses nothing.
 
 | field | what for |
 |---|---|
@@ -175,6 +197,12 @@ Nothing here decides whether somebody is served. A restart loses nothing.
 | `Purse.any`, `Purse.kept`, `Purse.ms` | what is left for fees above the lowest, and when that was counted last |
 | `Lanes.is`, `Lanes.at`, `Lanes.each` | the workers of now, the node of the helper, and how to end each |
 | `Helper.records`, `Helper.counts`, `Helper.stale`, `Helper.pays` | the launcher's records, how many it counts, records that say too much, payouts: all read anew in each round |
+| `Helper.turn`, `Helper.had`, `Helper.turns` | the markets without a position that this round reads, and which round each was in last |
+| `Helper.known`, `Helper.missed`, `Helper.wishMs` | whether the list of the wishes came, how often in a row it did not, and when it was asked for |
+| `Helper.sent`, `Helper.served` | whose wish was sent for; who had one filled within the last 2,500 slots, so that he comes after others. A restart forgets it: then he is first once more |
+| `Helper.closes`, `Helper.began`, `Helper.counted` | how many were filled and ran out since the start; facts |
+| `Reader.newly` | portfolios that only the list of the wishes names |
+| `Outsider.ranOut`, `Outsider.closesMs`, `Outsider.closesTriedMs`, `Outsider.dry` | closes that ran out within the last 2,500 slots; when their list came and was asked for last; when a market had no young price last |
 | `Outsider.seen`, `Outsider.sol`, `Outsider.beganMs`, `Outsider.learntMs` | what is wrong, for how long in sum, and in which slot its market was judged last; the balances of the keys and what they paid within a day; when the markets were listed last |
 | `Bench.seen` | when each market was read last by any of its nodes; a market is never forgotten, also when a worker begins anew |
 | `Outsider.keys`, `Outsider.warn`, `Outsider.crit`, `Outsider.day`, `Outsider.drains`, `Drains.had`, `Drains.bare`, `Drains.falling`, `Drains.unlocked` | settings; how much each loss buffer had within the last hour, and who has a position and next to nothing locked for it |

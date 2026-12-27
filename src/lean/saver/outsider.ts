@@ -8,19 +8,20 @@
  *   0  every market was read by one of the nodes within the last minute, and nobody saw anything wrong
  *   2  somebody has to come now: something is unseen; or a pool is past its stop, somebody is broke or under his maintenance margin, or a mark stands far from a young price, for longer than a saver needs.
  *      It is the time in which it was so, in sum: when it is well in between, that takes off as much as it lasted. What a stranger can do (pay something in, crank now and then, mark a seat, close a small one) does not start it again
- *   1  one of the nodes shows nothing, prices are old, a key runs out of SOL, or somebody takes money out of a loss buffer (drains.ts)
+ *   1  one of the nodes shows nothing, prices are old, closes that owners asked for on the chain ran out (the helper stands or is late), a key runs out of SOL, or somebody takes money out of a loss buffer (drains.ts)
  * One runs on each machine that has a saver (docs/lean-saver.md). Its file has the form of the keepers' health files, so the watch on the Mac reads it as one of them; that one also says when the file gets old.
  */
-import type { PublicKey } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import { isOpen, mkt, type Pfl } from "../rewrite/core.js";
 import { STATUS, math, sideOfMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
-import { lossBook, markWaits, sideOver } from "../rewrite/vendor/companions/orders.js";
+import { PUSH_AGE, PUSH_LIFE, SEAT_SIZE, lossBook, markWaits, sideOver } from "../rewrite/vendor/companions/orders.js";
 import { Drains } from "./drains.js";
 import { Reader, against } from "./reader.js";
 import type { Pool } from "./work.js";
 
-/** longer than this without a change, in slots. (The machine: a saver serves a pool within 50, whatever its nodes do) */ export const TOLD = { stop: 60, broke: 60, under: 100, mark: 100, /** past its stop while one of its winners is marked: he can be let go a while after that */ marked: 100, price: 150, /** past its stop at all, though somebody is let go all the time: worth a look */ long: 900, /** more seats than this with a position, on all markets: a saver may need longer than its promise when all fall together (docs/lean-saver.md) */ seats: 400 } as const;
+/** longer than this without a change, in slots. (The machine: a saver serves a pool within 50, whatever its nodes do) */ export const TOLD = { stop: 60, broke: 60, under: 100, mark: 100, /** past its stop while one of its winners is marked: he can be let go a while after that */ marked: 100, price: 150, /** past its stop at all, though somebody is let go all the time: worth a look */ long: 900, /** more seats than this with a position, on all markets: a saver may need longer than its promise when all fall together (docs/lean-saver.md) */ seats: 400, /** a close that an owner asked for on the chain and that ran out is told of for so long after he asked */ closes: 2_500 } as const;
 const EVERY_MS = 5_000, BLIND_MS = 60_000, /** the lists may be so much older, and the moment at which the seats of a market added up (in one that trades they are from different moments) */ LIST_MS = 60_000, /** the markets are listed so often */ LEARN_MS = 20_000, /** a balance could not be read for so long */ SOL_MS = 600_000, DAY_MS = 86_400_000, /** markets without a position that are looked at in one round */ IDLE_MOST = 300, usd = (x: bigint): string => `$${(Number(x) / 1e6).toFixed(0)}`;
+/** and from so much on: for less nobody has to come */ const CLOSE_USD = 1_000_000n;
 export interface Verdict { code: 0 | 1 | 2; reasons: string[] }
 
 export class Outsider extends Reader {
@@ -32,7 +33,17 @@ export class Outsider extends Reader {
   /** each market that this one knows of, and when it read it last ("the lists": when they had something in them). */
   sight(): Map<string, number> { const out = new Map([["the lists", Math.min(this.listMs, this.learntMs) + LIST_MS]]); for (const k of new Set([...this.places.keys(), ...this.live()])) out.set(k, Math.min(this.read.get(k)?.ms ?? -Infinity, this.pools.has(k) ? (this.whole.get(k) ?? -Infinity) + LIST_MS : Infinity)); return out; }
   async round(): Promise<void> { if (this.now - this.learntMs >= LEARN_MS && (await this.learn())) this.learntMs = this.now; await this.see((r, pool) => (pool && this.seen.has(`stop/${pool.m.key}`) && against(r, pool) ? 2 : 1)); // (who was asked to close matters only then)
+    for (const [k, { pool, slot }] of this.pools) if (!pool.feed || pool.feed.age > PUSH_AGE) this.dry.set(k, slot); if (this.now - this.closesTriedMs >= LEARN_MS) { this.closesTriedMs = this.now; await this.closes().then(() => { this.closesMs = this.now; }, (e) => this.say("closes", `CLOSES failed: ${String(e?.message ?? e).slice(0, 160)}`)); }
     for (const k of this.keys) await this.o.nodes.ask("getBalance", (c) => c.getBalance(k, "confirmed"), { ms: 4_000 }).then((x) => { const id = k.toBase58(), y = this.sol.get(id), old = !y || this.now - y.from > DAY_MS; this.sol.set(id, { x, ms: this.now, from: old ? this.now : y.from, paid: old ? 0 : y.paid + Math.max(0, y.x - x) }); }, () => undefined); }
+
+  /** closes that owners asked for on the chain and that nobody filled in time: the seat keeps the wish, with its slot, until he asks again */ private readonly ranOut = new Map<string, { slot: number; market: string }>(); private closesMs = this.o.nodes.clock.now(); private closesTriedMs = -Infinity; /** when a market had no price that is young enough for such a close, last */ private readonly dry = new Map<string, number>();
+  /** (not one with a price of his own, one for next to nothing, or one while the pushers had no young price: no helper has to fill these) */
+  private async closes(): Promise<void> {
+    const { slot, rows } = await this.many(this.o.pins.riskController, [{ dataSize: SEAT_SIZE }, { memcmp: { offset: 6, bytes: "2" /* (the byte 1: a wish of the owner) */ } }], { offset: 0, length: 136 }); for (const [k, x] of this.ranOut) if (this.slot - x.slot > TOLD.closes) this.ranOut.delete(k);
+    for (const { key, data: d } of rows) {
+      const since = Number(d.readBigUInt64LE(128)); if (slot - since > TOLD.closes) continue; const r = this.rows.get(new PublicKey(d.subarray(80, 112)).toBase58()), l = r?.p.legs.find(isOpen), m = l && this.pools.get(mkt(l))?.pool.m; if (!r || !l || !m || m.status !== STATUS.ACTIVE || r.p.owner.toBase58() !== key || d.readBigUInt64LE(120) !== 0n || Math.min(slot, this.slot) <= since + Number(PUSH_LIFE) || (this.dry.get(m.key) ?? 0) >= since) continue;
+      const all = math.worth(sideOfMarket(m, l.side), l.rawBasis), qty = d.readBigUInt64LE(112); if ((qty < all ? qty : all) * m.markPrice >= CLOSE_USD * 1_000_000n) this.ranOut.set(`${r.p.key}/${since}`, { slot: since, market: m.key }); }
+  }
 
   private readonly drains = new Drains(); private readonly beganMs = this.o.nodes.clock.now();
   /** For how many slots has this looked like that? A number has to get smaller by a hundredth than it ever was: what somebody adds and takes away again is no progress */
@@ -47,6 +58,7 @@ export class Outsider extends Reader {
     for (const [k, { pool, slot }] of this.pools) if (this.now - (this.read.get(k)?.ms ?? -Infinity) <= BLIND_MS) { at.set(k, slot); this.judge(pool, slot, now, bad, warn); } this.well(now, at);
     this.drains.look(new Map([...this.pools].map(([k, x]) => [k, x.pool])), new Map([...this.pools].map(([k, x]) => [k, x.pool.m])), this.rows.values(), new Set([...this.pools.values()].flatMap(({ pool }) => (pool.lp ? [pool.lp.key] : []))), this.now); warn.push(...this.drains.falling.values(), ...this.drains.unlocked.values());
     for (const [k, m] of this.empty) { const n = this.slot - Number(m.lastOracleSlot); if (m.status === STATUS.ACTIVE && m.markPrice > 0n && BigInt(n) * 2n > m.maxStaleness) warn.push(`the mark of ${k.slice(0, 6)}, where nobody holds a position, is ${n} slots old: at ${m.maxStaleness} nobody can open there`); }
+    if (this.ranOut.size) warn.push(`${this.ranOut.size} close(s) that owners asked for on the chain ran out unfilled within ${TOLD.closes} slots, on ${[...new Set([...this.ranOut.values()].map((x) => x.market.slice(0, 6)))].slice(0, 3).join(", ")}: the helper stands or is late`); if (this.now - this.closesMs > SOL_MS) warn.push("the closes that owners ask for on the chain could not be listed for ten minutes");
     const lps = new Set([...this.pools.values()].map(({ pool }) => pool.lp?.key)), open = [...this.rows.values()].filter(({ p }) => p.legs.some(isOpen) && !lps.has(p.key)).length; if (open > TOLD.seats) warn.push(`${open} seats have a position: more than ${TOLD.seats} may be too many for a saver when they fall together`);
     for (const k of this.keys.map((y) => y.toBase58())) if (this.now - (this.sol.get(k)?.ms ?? this.beganMs) > SOL_MS) warn.push(`the balance of ${k} could not be read for ten minutes`);
     for (const [k, { paid }] of this.sol) if (paid > this.day) warn.push(`the key ${k} paid ${(paid / 1e9).toFixed(1)} SOL within a day: one of its nodes is late or loses what it takes, or somebody makes work`); for (const [k, { x }] of this.sol) if (x < this.crit) bad.push(`the key ${k} has only ${(x / 1e9).toFixed(3)} SOL`); else if (x < this.warn) warn.push(`the key ${k} has ${(x / 1e9).toFixed(3)} SOL left`);
