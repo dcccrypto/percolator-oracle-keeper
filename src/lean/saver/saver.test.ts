@@ -5,7 +5,7 @@ import { ComputeBudgetProgram, Keypair, Transaction, TransactionInstruction } fr
 import type { Fired } from "../rewrite/answers.js";
 import { TX_MAX, txSize } from "../rewrite/core.js";
 import { Nodes } from "./nodes.js";
-import { Saver } from "./saver.js";
+import { Saver, factsOf } from "./saver.js";
 import type { Job, Kind } from "./work.js";
 
 const key = () => Keypair.generate().publicKey, program = key(), T0 = key().toBase58();
@@ -123,7 +123,14 @@ test("who goes with whom is drawn anew in each look", async () => {
 test("groups of several pools: the largest first, so that they fill as few transactions as they can", async () => {
   for (const order of [[1, 1, 5, 6], [6, 5, 1, 1], [1, 6, 1, 5]]) { const l = order.flatMap((n) => { const market = key().toBase58(); return Array.from({ length: n }, () => under(key().toBase58(), { market })); }); assert.deepEqual(sizes(await set().look(100, l)), [12, 1], order.join()); }
 });
-test("what did not reach a node is said, with the reason", async () => { const a = set(); a.reply(() => lost); await a.look(100, [job("fill", "a")]); assert.deepEqual(a.lines, ["NOT SENT fill a: 503"]); });
+test("what did not reach a node is said, with the reason", async () => { const a = set(); a.reply(() => lost); await a.look(100, [job("fill", "a")]); assert.deepEqual(a.lines, ["NOT SENT fill a: 503"]); const b = set(); await b.look(100, [job("fill", "a")]); assert.deepEqual(b.lines, ["SENT fill a | s"]); });
+test("the second handing over goes to the node after the first one", async () => {
+  const w = wire(), to: number[] = [], { nodes } = w.s.o, ask = nodes.ask.bind(nodes); (nodes as any).ask = (m: string, f: any, o: any) => { if (m === "sendTransaction") { to.push(o.skip); assert.equal(o.ms, 4_000, "a sending is not waited for longer than a look takes"); } return ask(m, f, o); }; await w.hand(4); await new Promise((r) => setImmediate(r)); assert.deepEqual(to, [4, 5]);
+});
+test("the facts of several workers are those of the one that looked last", () => { const one = (slot: number, sinceLookMs: number) => ({ slot, sinceLookMs, pools: new Map(), stats: { failed: 0 }, sends: {}, facts: () => ({ slot }) }) as unknown as Saver; for (const l of [[one(1, 900), one(2, 30), one(3, 400)], [one(2, 30), one(1, 900)], [one(1, 900), one(2, 30)]]) assert.equal(factsOf(l).slot, 2); });
+test("a market whose work can not be told is said, and the others get theirs", () => {
+  const w = wire(), said: string[] = []; w.z.say = (k: string, l: string) => said.push(`${k} ${l}`); w.s.pools.set("bad", { slot: 1, pool: { name: "BAD", m: { key: "bad" } } as any }); assert.deepEqual(w.z.wants(() => 0), []); assert.equal(said.length, 1); assert.match(said[0], /^due:bad DUE BAD: ./);
+});
 test("a transaction is filled up to its very last byte", async () => {
   const T1 = key().toBase58(), two = async (n: number) => sizes(await set().look(100, [job("mark", "a", { bytes: 450 }), job("mark", "b", { bytes: n, market: T1 })])).length === 1; let lo = 10, hi = 900; assert.ok((await two(lo)) && !(await two(hi))); while (hi - lo > 1) { const c = (lo + hi) >> 1; if (await two(c)) lo = c; else hi = c; }
   const ix = (n: number) => new TransactionInstruction({ programId: program, keys: [], data: Buffer.alloc(n) }); assert.equal(txSize([ix(450), ix(lo)], key()) + 12, TX_MAX);
