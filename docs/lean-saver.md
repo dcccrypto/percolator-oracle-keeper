@@ -34,18 +34,19 @@ Two savers, and the workers of one, do the same work several times; the program 
 
 The limits for the one: it answers 2 requests a second, is at most 35 slots late, leaves no account out, and none of its other troubles (it refuses, hangs, fails, loses half of what it gets) lasts longer than 4 s at a time.
 
-| last run (`machine.yml`) | median | 95 % | 99 % | worst |
+| 6,381 worlds with a saver (27 Dec, programs of c48) | median | 95 % | 99 % | worst |
 |---|---|---|---|---|
-| slots until a winner of a pool past its stop is served | 4 | 15 | 29 | 47 |
-| slots until a seat under its line is closed | 0 | 6 | 15 | 53 |
-| slots that a mark stands half a percent or more from its price | 14 | 26 | 36 | 62 |
+| slots until a winner of a pool past its stop is served | 4 | 16 | 30 | 41 |
+| slots until a seat under its line is closed | 0 | 6 | 16 | 57 |
+| slots that a mark stands half a percent or more from its price | 14 | 26 | 36 | 93 (next: 58) |
 
-9,040 worlds, each with other nodes: the pools kept 96.5 % or more of their money, no buffer paid anything, nobody went broke. A worker makes a full turn about every 1 to 5 s, by `LEAN_RPC_PER_MIN`.
+Each with other nodes, 2,485 of all 6,721 with the crowds: the pools kept 96.5 % or more of their money, no buffer paid anything, nobody went broke. In the 340 where nobody saves the outsider said 2 each time it had to. The run on the last code, with c49, is in the text of the pull request. A worker makes a full turn about every 1 to 5 s, by `LEAN_RPC_PER_MIN`.
 
 **What it can not do.**
 - All its nodes are bad at once: dead, late, or hiding the same seat. (An outsider whose nodes are all late by the same says what was true then.) Three nodes of three providers are the least for a saver. When all hide the same seat, nobody closes him; the saver says that the market does not add up, and the outsider, with other nodes, says it too (`R2_F3`).
 - Fewer than 2 requests a second from its best node for more than a few seconds. The bench (`bench/README.md`) says how many seats fit into a rate: 200 seats that fall together are out after 25 s at 2 a second, 2 s at 25.
 - **A node that invents answers.** The nodes of a saver are a paid provider and a spare of ours; such a one may hang, be late, refuse or be away. One that shows healthy seats as broke does not keep the others from serving a pool (`LIAR`), but its worker sends for what it is shown and pays for it: 61 SOL a day in that test, at the highest fee and 120 requests a minute. When a key loses more than "What it costs" says, take the node out; a small balance on the key and a lower `LEAN_FEE_MAX` keep the loss small.
+- A best node that leaves half of its lists out can hide the record of a new market for a while: its first mark came after 93 slots in one of 6,721 random worlds (5006265). Nothing was past its stop there, and nobody lost anything.
 - A market whose pushers agree on nothing for 150 slots: no program takes a price then (`HISTORY_02`).
 - A key without SOL. The outsider watches it (`LEAN_WATCH_KEYS`).
 - A chain that takes nothing below a high fee, together with a best node that is 35 slots late: the fee needs 12 slots for each step up, and until it is up the first mark of a market waits, 48 slots at the most. From then on it stays up: a pool that gets to its stop is served within 37 slots, whatever the chain asks for (`REVIEW_S6`; 88 before).
