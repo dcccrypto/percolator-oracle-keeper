@@ -128,7 +128,7 @@ Somebody can also wait until the pool holds nothing, and hand it one unit while 
 
 **Whom op 22 leaves alone.** While the agreed price is more than 1 % from the mark, it does nothing for a seat that has the maintenance margin at the mark (10 % at our launch, the line is 12.5 %), and says no error. Mostly the mark gets him first. For the rest the saver asks after 48 slots and again after as many, because the buffer pays when nobody has asked for 105. These asks go in transactions of their own, at the plain fee, and weigh an eighth when places are drawn (`WORK_WAITS`).
 
-A price that rests is renewed after an eighth of its life (it was three quarters). When the provider of the prices goes away, nobody can end a launch market (4,500 slots) for at least 3,900 slots, 15 minutes at 240 ms. This costs 640 renewals a day for a market whose price never moves instead of 107, at most 0.005 SOL each day; up to eight fit into one transaction. Saver and helper never start the end of a market, with a price or without one: a person does that (`AWAY`).
+A price that rests is renewed after an eighth of its life (it was three quarters; the helper, which looks every 20 s, begins at a tenth: `AWAY`). When the provider of the prices goes away, nobody can end a launch market (4,500 slots) for at least 3,900 slots, 15 minutes at 240 ms. This costs 640 renewals a day for a market whose price never moves instead of 107, at most 0.005 SOL each day; up to eight fit into one transaction. Saver and helper never start the end of a market, with a price or without one: a person does that (`AWAY`).
 
 The age of a price is that of the last agreement (`aggTime` of the feed), not that of the posts: a pusher keeps only its last post, so the posts can all be newer than what they agreed on (`AW10_AGREED`).
 
@@ -156,7 +156,7 @@ Measured with 400 seats, owners who ask one after the other at any price, slots 
 
 **What it can not do.** When very many ask in the same moment the requests are the limit: about 100 at 120 a minute, about 50 at 60; the rest have to ask again. When the node refuses this one list, the helper reads all seats with their owners in turns, with half of the requests of a round (`WISH_LISTS`). While the pushers have no price younger than 60 slots nobody can be filled.
 
-**Who says it when it does not work.** The helper's health file has `closes`: how many were filled and how many ran out since it started (at any price, a dollar or more), and whether the list comes. The outsider asks for the same list with its own nodes every 20 s and says 1 when such a wish ran out within the last 2,500 slots though its market had a young price all the time, whether a helper runs or not (`WISH_ALARM`: 158 slots after he asked). It says 1 too when that list has not come for ten minutes.
+**Who says it when it does not work.** The helper's health file has `closes`: how many were filled and how many ran out since it started (at any price, a dollar or more), and whether the list comes. The outsider asks for the same list with its own nodes every 20 s and says 1 when such a wish ran out within the last 900 slots though its market had a young price all the time, whether a helper runs or not (`WISH_ALARM`: 158 slots after he asked). One with a worst price counts when that price was there each time the outsider looked (`CLOSES_LATE`). It says 1 too when that list has not come for ten minutes.
 
 **Markets without a position** share a fifth of the helper's requests: 76 in a round at 60 a minute, 152 at 120, whose turn was longest ago first, every second place for a new one without a price. At 60 a minute the turn comes to each of 2,000 such markets before the mark is half of its life old.
 
@@ -202,7 +202,7 @@ Nothing here decides whether somebody is served (who had a wish filled lately on
 | `Helper.sent`, `Helper.served` | whose wish was sent for; who had one filled within the last 2,500 slots, so that he comes after others. A restart forgets it: then he is first once more |
 | `Helper.closes`, `Helper.began`, `Helper.counted` | how many were filled and ran out since the start; facts |
 | `Reader.newly` | portfolios that only the list of the wishes names |
-| `Outsider.ranOut`, `Outsider.closesMs`, `Outsider.closesTriedMs`, `Outsider.dry` | closes that ran out within the last 2,500 slots; when their list came and was asked for last; when a market had no young price last |
+| `Outsider.ranOut`, `Outsider.held`, `Outsider.closesMs`, `Outsider.closesTriedMs`, `Outsider.dry` | closes that ran out within the last 900 slots; whether the owner's own price was there while his wish stood; when their list came and was asked for last; when a market had no young price last |
 | `Outsider.seen`, `Outsider.sol`, `Outsider.beganMs`, `Outsider.learntMs` | what is wrong, for how long in sum, and in which slot its market was judged last; the balances of the keys and what they paid within a day; when the markets were listed last |
 | `Bench.seen` | when each market was read last by any of its nodes; a market is never forgotten, also when a worker begins anew |
 | `Outsider.keys`, `Outsider.warn`, `Outsider.crit`, `Outsider.day`, `Outsider.drains`, `Drains.had`, `Drains.bare`, `Drains.falling`, `Drains.unlocked` | settings; how much each loss buffer had within the last hour, and who has a position and next to nothing locked for it |
