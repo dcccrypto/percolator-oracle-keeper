@@ -87,7 +87,7 @@ export class UserFeeds {
   private auths = new Map<string, PublicKey>(); // adapter -> its oracle PDA: finding one costs ~0.4 ms, and strangers can make adapters
   private rewalk = false; private rewalkedAt = -Infinity; private nextWalkAt: number;
   private marketAtMs = -Infinity;
-  private dirty = false; private served: string[] = [];
+  private dirty = false;
   private seats: Places; // who has a place
   private readonly logAddress: PublicKey;
   constructor(private o: UserFeedsOpts) {
@@ -118,7 +118,7 @@ export class UserFeeds {
     const d: StateDoc = {
       v: 1, program: this.o.programId.toBase58(), set: this.o.set.toBase58(), ...(this.cursor ? { cursor: this.cursor } : {}), ...(this.walk ? { walk: this.walk } : {}),
       feeds: [...this.accepted.values()].map(({ event, createdAt, wokenAt, since, slept }) => ({ event, createdAt, ...(wokenAt !== undefined ? { wokenAt } : {}), ...(since !== undefined ? { since } : {}), ...(slept ? { slept } : {}) })),
-      pending: [...this.pending.values()], wakes: [...this.wakes.values()], used: [...this.used.keys()], served: this.served, ...(this.seats.fresh ? {} : { places: this.seats.held }), ...(this.rewalk ? { rewalk: true } : {}), nextWalkAt: this.nextWalkAt,
+      pending: [...this.pending.values()], wakes: [...this.wakes.values()], used: [...this.used.keys()], served: this.places().doc.served, ...(this.seats.fresh ? {} : { places: this.seats.held }), ...(this.rewalk ? { rewalk: true } : {}), nextWalkAt: this.nextWalkAt,
     };
     try {
       const tmp = `${this.o.stateFile}.${process.pid}.tmp`;
@@ -143,7 +143,7 @@ export class UserFeeds {
     // a place is taken back only after a look that found nobody: while the markets cannot be read nobody loses one
     const text = () => JSON.stringify([this.seats.fresh, ...this.seats.held]), was = text(), has = new Set(this.seats.held);
     this.seats.give([...this.accepted.values()].filter((a) => this.awake(a, sec) || (!checked && has.has(a.event.f))).map((a) => ({ f: a.event.f, pos: !!this.used.get(a.event.f)?.pos, since: a.since ?? a.createdAt })), checked && !!this.cursor); if (text() !== was) this.dirty = true;
-    const { served } = this.places().doc; if (served.join() !== this.served.join()) { this.served = served; this.dirty = true; } this.save();
+    this.save();
   }
   private awake(a: Accepted, now = this.nowSec()): boolean { return this.used.has(a.event.f) || now - Math.max(a.createdAt, a.wokenAt ?? 0) < AWAKE_SEC; }
   /** who wakes after a sleep starts at the back: an old feed that was put away does not come before those that are served meanwhile */
