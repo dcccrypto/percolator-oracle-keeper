@@ -16,6 +16,7 @@ import { Lanes } from "../lanes.js";
 import { Bench, Outsider } from "../outsider.js";
 import { prime, world } from "./machine.js";
 import { Sim, Watch, crankOf, type Habit } from "./sim.js";
+import { standing } from "../work.js";
 
 const N = 50, T = { skip: missingPush, timeout: 300_000 };
 interface Stage { s: Sim; p: Pool; wins: Seat[]; others: Seat[]; see: Watch; go: (x?: number) => Promise<void> }
@@ -69,6 +70,10 @@ test("NEXT the price falls away from nine seats that stand just over their line:
   const s = new Sim(23); s.slotMs = [240, 240]; const p = await s.market("T0", 50_000), l = Array.from({ length: 9 }, (_, i) => s.sit(p, 600, true, 2_300 + 60 * i)), see = new Watch(s, p, l), k = s.saver([s.node()]); await s.run(60); s.price(p, 0.75); await s.run(700, () => !l.some((y) => s.open(y)));
   const with22 = s.w.landed.filter((x) => x.ok && x.ops.includes("risk_controller:22")), one = with22.filter((x) => x.ops.join().includes("feed_relay:")); c.diagnostic(`${with22.length} op 22, ${one.length} right after a mark, the longest under his line ${see.under} slots, ${JSON.stringify(k.is[0].sends)}, most ${Math.max(...with22.map((x) => x.cu))} units, ${Math.max(...with22.map((x) => x.bytes))} bytes`);
   assert.ok(!l.some((y) => s.open(y))); assert.ok(one.length > 0); assert.ok(see.under <= 1, `${see.under} slots`); safe({ see, k }, c, 2);
+});
+test("POISON seven seats are under their line when a saver begins, and the program refuses every op 22 with one of them in it, whose record is damaged: the other six are closed at once all the same", T, async (c) => {
+  const s = new Sim(29); s.slotMs = [240, 240]; const p = await s.market("T0", 50_000), l = Array.from({ length: 7 }, () => s.sit(p, 600, true, 2_300)), rest = l.slice(1), due = () => l.every((y) => (standing(s.w.P(y), s.w.M(p.l.market), null) ?? 1e9) < 780); { const a = s.w.get(l[0].seat)!, d = Buffer.from(a.data); d.fill(0xff, 0, 6); s.w.set(l[0].seat, d, a.owner, a.lamports); }
+  s.price(p, 0.75); for (let i = 0; i < 400 && !due(); i++) { await s.run(2); s.w.send([crankOf(s.w, p.l)]); } assert.ok(due()); const from = s.w.slot, k = s.saver([s.node()]), n = await s.run(200, () => !rest.some((y) => s.open(y))); c.diagnostic(`six closed after ${n} slots, ${JSON.stringify(k.sends)}`); assert.ok(k.sends.refused > 0, "he was in one with them"); assert.ok(!rest.some((y) => s.open(y))); assert.ok(s.w.slot - from <= 15, `${n} slots`);
 });
 // (since c46 op 23 closes only what is above all of the money while the price is more than a hundredth from the mark)
 for (const leap of [false, true]) test(`AW3_WORLD_05 a restart in a rally, with a side worth more than half of the pool: ${leap ? "the price leaps, op 23 comes when the mark is there and not before" : "the mark follows the price, op 23 goes before op 22"}`, T, async (c) => {
