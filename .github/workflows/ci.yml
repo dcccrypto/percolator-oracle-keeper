@@ -82,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -95,10 +95,10 @@ jobs:
           node-version: 25.6.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: fixed cases, shard ${{ matrix.shard }} of 7
+      - name: fixed cases, shard ${{ matrix.shard }} of 10
         env:
           LEAN_REAL_PROGRAMS: "1"
-          SHARD: ${{ matrix.shard }}/7
+          SHARD: ${{ matrix.shard }}/10
         run: |
           set -o pipefail
           node --import tsx/esm --test --test-reporter=spec src/lean/saver/e2e/*.test.ts | tee out.txt

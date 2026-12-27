@@ -16,12 +16,12 @@ import { TX_MAX, errText, txSize } from "../rewrite/core.js";
 import { closeUnder } from "../rewrite/vendor/companions/orders.js";
 import type { Nodes } from "./nodes.js";
 import { LOOK_MS, Reader, type Pins } from "./reader.js";
-import { UNDER_MOST, due, pastStop, standing, type Job } from "./work.js";
+import { UNDER_MOST, due, standing, type Job } from "./work.js";
 
 /** the time between two looks */ const LEAST_MS = 1_000, MOST_MS = 5_000; const SEND_MS = 4_000; /** so many requests at once: nodes refuse more, or a second's worth */ const BURST = 20;
 /** what was sent is sent again when a look so many slots later still shows it */ const SEEN_SLOTS = 5;
 /** a blockhash serves for this long, and for OLD_MS when no new one is to be had (it lives for 150 slots, 30 s at the fastest) */ const HASH_MS = 10_000, OLD_MS = 20_000;
-/** the fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that the thing is due (not when it may be that the program leaves him alone: that would be paid for ever) */ const FEE = 5_000, STEP_SLOTS = 12;
+/** the fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that the thing is due (not when it may be that the program leaves him alone: that would be paid for ever) */ const FEE = 5_000, STEP_SLOTS = 12, /** (marks are due every ten slots or so while a price moves) */ CALM_SLOTS = 60;
 interface Due { since: number; /** when it was sent first: what waits for its place is not late, only what does not work is */ first: number | null; sent: number; tries: number }
 
 /** one transaction: its parts */ type Load = Job[][];
@@ -31,6 +31,7 @@ export class Saver extends Reader {
   constructor(readonly o: { nodes: Nodes; pins: Pins; payer: Keypair; live: boolean; /** requests a minute that we may make */ perMin: number; feeMost?: number; dice?: () => number; log: (l: string) => void }) { super(o); }
 
   /** halves of what was refused that this look has sent: never more than it had places, and the next one counts them as its own requests */ private halves = 0; private halvesMost = 0;
+  /** what was due at the last look */ private jobs: Job[] = []; /** how often the fee was raised on each market, and when something was due there last. It stays up until nothing was for CALM_SLOTS, so the next step does not climb from the bottom again */ private readonly raised = new Map<string, { up: number; slot: number }>();
   /** more is due than there were places for: then a second look at who waits is worth less than a place */ private short = false;
   protected override get apart(): number { return 30_000 / this.o.perMin; }
   /** a fifth of the requests */ protected override get most(): number { return this.short ? 1 : Math.max(1, Math.min(4, Math.floor((this.o.perMin * MOST_MS) / 60_000 / 5))); }
@@ -38,10 +39,11 @@ export class Saver extends Reader {
   async run(stop: AbortSignal): Promise<void> { while (!stop.aborted) await this.o.nodes.clock.sleep(await this.round().catch((e) => { this.say("round", `ROUND failed: ${errText(e).slice(0, 200)}`); return LEAST_MS; })); }
   /** one look and what follows from it; gives back the pause until the next one */
   async round(): Promise<number> {
-    const t = this.now, { nodes, perMin } = this.o, from = nodes.asked, over = new Map<string, boolean>();
-    await this.see((r, pool) => { if (!pool) return 2; let o = over.get(pool.m.key); if (o === undefined) over.set(pool.m.key, (o = pastStop(pool, BigInt(this.slot)))); return o || this.marks.get(r.p.key)?.state === 2 ? 2 : (standing(r.p, pool.m, pool.feed) ?? 1e9) < 1_100 ? 1 : 0; });
-    const asked = nodes.asked - from + this.halves, sent = this.send(this.plan(), Math.max(3, Math.floor(Math.min(Math.max(BURST, perMin / 60), (perMin * MOST_MS) / 60_000)) - asked));
-    return Math.max(50, Math.min(MOST_MS, Math.max(LEAST_MS, ((asked + sent) * 60_000) / perMin)) - (this.now - t));
+    const t = this.now, { nodes, perMin } = this.o, from = nodes.asked, sent = new Map<string, 1 | 2>(); for (const j of this.jobs) if ((this.due.get(j.id)?.sent ?? -Infinity) > -Infinity) for (const k of j.who) if (sent.get(k) !== 2) sent.set(k, j.kind === "ask" || j.kind === "fill" ? 2 : 1);
+    // (read is for whom something was sent, with his owner when it was about his mark; and who is near his line. So what has to be read is never more than what was sent, however many win from a pool)
+    await this.see((r, pool) => (!pool ? 2 : sent.get(r.p.key) ?? ((standing(r.p, pool.m, pool.feed) ?? 1e9) < 1_100 ? 1 : 0)));
+    const asked = nodes.asked - from + this.halves, n = this.send(this.plan(), Math.max(3, Math.floor(Math.min(Math.max(BURST, perMin / 60), (perMin * MOST_MS) / 60_000)) - asked));
+    return Math.max(50, Math.min(MOST_MS, Math.max(LEAST_MS, ((asked + n) * 60_000) / perMin)) - (this.now - t));
   }
 
   /** what is due on each market; one that can not be worked out does not keep the others from it */
@@ -50,7 +52,7 @@ export class Saver extends Reader {
   plan(): Job[] {
     const out: Job[] = [], seen = new Set<string>(), late = (id: string) => { const d = this.due.get(id); return d && d.first !== null ? this.slot - d.first : 0; };
     for (const j of this.wants(late)) { if (j.kind === "mark") j.id += `:${this.pools.get(j.market)!.pool.m.lastOracleSlot}`; out.push(j); for (const id of [j.id, `${j.kind}:${j.market}`]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0 }); }}
-    for (const id of this.due.keys()) if (!seen.has(id)) this.due.delete(id); return out;
+    for (const id of this.due.keys()) if (!seen.has(id)) this.due.delete(id); for (const [k, x] of this.raised) if (out.some((j) => j.market === k)) x.slot = this.slot; else if (this.slot - x.slot > CALM_SLOTS) this.raised.delete(k); return (this.jobs = out);
   }
   /** the instructions of one part of a transaction: one job, or several seats of one pool in one op 22 */
   private made(l: readonly Job[]): TransactionInstruction[] { if (!l[0].seat) return l[0].ixs(); const { pool } = this.pools.get(l[0].market)!; return [...(l[0].first ? [l[0].first()] : []), closeUnder(pool.keys, { relayCfg: pool.relay, source: pool.source, seats: l.map((j) => j.seat!) })]; }
@@ -73,7 +75,8 @@ export class Saver extends Reader {
   private async fire(load: Load): Promise<void> {
     if (!load.length) return; const at = this.slot, jobs = load.flat(), all = jobs.map((j) => this.due.get(j.id)!); for (const d of [...all, this.due.get(`${jobs[0].kind}:${jobs[0].market}`)!]) { d.sent = at; d.first ??= at; }
     const since = Math.min(...all.map((d) => d.first!)), tries = Math.max(...all.map((d) => d.tries++)), parts = load.map((l) => this.made(l)), text = `${jobs[0].text}${jobs.length > 1 ? ` and ${jobs.length - 1} more` : ""}`;
-    const units = load.length > 1 || jobs[0].first ? 1_400_000 : 400_000, r = await this.hand(parts.flat(), Math.min(this.o.feeMost ?? 1_000_000, jobs.some((j) => j.sure) ? FEE * 4 ** Math.floor((at - since) / STEP_SLOTS) : FEE), units, tries); if (r.ok) { this.sends.sent++; this.o.log(`SENT ${text} | ${r.sig}`); return; }
+    const sure = jobs.filter((j) => j.sure), up = sure.length ? Math.max(Math.floor((at - since) / STEP_SLOTS), ...sure.map((j) => this.raised.get(j.market)?.up ?? 0)) : 0; for (const j of sure) this.raised.set(j.market, { up, slot: at });
+    const units = load.length > 1 || jobs[0].first ? 1_400_000 : 400_000, r = await this.hand(parts.flat(), Math.min(this.o.feeMost ?? 1_000_000, FEE * 4 ** up), units, tries); if (r.ok) { this.sends.sent++; this.o.log(`SENT ${text} | ${r.sig}`); return; }
     if (!r.refused) { this.sends.lost++; for (const d of all) d.sent = -Infinity; this.say("send", `NOT SENT ${text}: ${r.why}`); return; }
     this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length === 1 && jobs.length > 1 && r.index === parts[0].length - 1 && this.halves + 2 <= this.halvesMost) { this.halves += 2; const h = Math.ceil(jobs.length / 2); await Promise.all([jobs.slice(0, h), jobs.slice(h)].map((l) => this.fire(this.still([l])))); return; } /* (op 22 does not say whom it refused: each half goes alone) */ if (load.length < 2 || r.index < 0 || r.index >= load.length) return; // (each part of such a one is one instruction)
     await this.fire(this.still(load.filter((_, i) => i !== r.index)));
