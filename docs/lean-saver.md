@@ -36,11 +36,11 @@ The limits for the one: it answers 2 requests a second, is at most 35 slots late
 
 | last run (`machine.yml`) | median | 95 % | 99 % | worst |
 |---|---|---|---|---|
-| slots until a winner of a pool past its stop is served | 4 | 16 | 31 | 60 |
-| slots until a seat under its line is closed | 1 | 10 | 24 | 78 |
-| slots that a mark stands half a percent or more from its price | 8 | 24 | 36 | 61 |
+| slots until a winner of a pool past its stop is served | 4 | 15 | 29 | 47 |
+| slots until a seat under its line is closed | 0 | 6 | 15 | 53 |
+| slots that a mark stands half a percent or more from its price | 14 | 26 | 36 | 62 |
 
-9,922 worlds, each with other nodes: the pools kept 96.5 % or more of their money, no buffer paid anything, nobody went broke. A worker makes a full turn about every 1 to 5 s, by `LEAN_RPC_PER_MIN`.
+9,040 worlds, each with other nodes: the pools kept 96.5 % or more of their money, no buffer paid anything, nobody went broke. A worker makes a full turn about every 1 to 5 s, by `LEAN_RPC_PER_MIN`.
 
 **What it can not do.**
 - All its nodes are bad at once: dead, late, or hiding the same seat. (An outsider whose nodes are all late by the same says what was true then.) Three nodes of three providers are the least for a saver. When all hide the same seat, nobody closes him; the saver says that the market does not add up, and the outsider, with other nodes, says it too (`R2_F3`).
