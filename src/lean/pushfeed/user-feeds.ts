@@ -138,12 +138,13 @@ export class UserFeeds {
     try { await this.verify([...this.pending].filter(([, p]) => p.tries > 0).sort((a, b) => a[1].tries - b[1].tries).slice(0, RETRY_PER_POLL)); } catch (e) { this.fail("feedverify", e); }
     try { await this.checkWakes(); } catch (e) { this.fail("feedwake", e); }
     const t = (this.o.now ?? Date.now)(), sec = Math.floor(t / 1000); let checked = false;
-    // who would go to sleep and has a place is looked at once more before it is taken back
+    // who has a place and is no longer awake is looked at now, so that the place is free soon
     if (this.accepted.size && (t - this.marketAtMs >= MARKET_CHECK_MS || this.seats.held.some((f) => !this.o.first?.includes(f) && !this.awake(this.accepted.get(f)!, sec)))) try { await this.checkMarkets(); this.marketAtMs = t; checked = true; } catch (e) { this.fail("feedmarkets", e); }
     this.sleepers();
-    if (checked) {
-      const text = () => JSON.stringify([this.seats.fresh, ...this.seats.held]), was = text();
-      this.seats.give([...this.accepted.values()].filter((a) => this.awake(a, sec)).map((a) => ({ f: a.event.f, pos: !!this.used.get(a.event.f)?.pos, since: a.since ?? a.createdAt })), !!this.cursor); if (text() !== was) this.dirty = true;
+    // a place is taken back only after a look that found nobody; while the markets cannot be read nobody loses one, and a robot that does not know who had one gives none
+    if (checked || !this.seats.fresh) {
+      const text = () => JSON.stringify([this.seats.fresh, ...this.seats.held]), was = text(), has = new Set(this.seats.held);
+      this.seats.give([...this.accepted.values()].filter((a) => this.awake(a, sec) || (!checked && has.has(a.event.f))).map((a) => ({ f: a.event.f, pos: !!this.used.get(a.event.f)?.pos, since: a.since ?? a.createdAt })), !!this.cursor); if (text() !== was) this.dirty = true;
     }
     const { served } = this.places().doc; if (served.join() !== this.served.join()) { this.served = served; this.dirty = true; } this.save();
   }
@@ -247,7 +248,7 @@ export class UserFeeds {
       this.wakes.delete(w.sig); this.dirty = true;
       const m = tx.transaction.message;
       if (tx.meta?.err || !m.staticAccountKeys.slice(0, m.header.numRequiredSignatures).some((k) => k.equals(admin))) continue;
-      a.wokenAt = w.at; this.marketAtMs = -Infinity; // places are given out after a look at the markets
+      a.wokenAt = w.at;
       this.o.log(pfp("WAKE", { feed: w.feed, market: a.lp.policy.market }));
     }
   }

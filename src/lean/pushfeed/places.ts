@@ -27,7 +27,7 @@ export class Places {
     for (const w of waiting) take(w.f, !(this.fresh && w.pos));
     return { served, taken: served.length, accounts: Math.min(kept, most.accounts) };
   }
-  /** After a look at all markets: takes back the places of those that are not awake, and gives out what is free. `whole`: the robot has read everything once, so from now on places are held */
+  /** Takes back the places of those that are not among `awake`, and gives out what is free. `whole`: the robot has read everything once, so from now on places are held */
   give(awake: Awake[], whole: boolean): void {
     const on = new Set(awake.map((a) => a.f)), { first } = this.o; this.held = this.fresh ? [] : this.held.filter((f) => on.has(f) || first.includes(f));
     const has = new Set([...first, ...this.held]), waiting = awake.filter((a) => !has.has(a.f)).sort((a, b) => Number(b.pos) - Number(a.pos) || a.since - b.since || (a.f < b.f ? -1 : 1));
