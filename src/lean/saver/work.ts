@@ -23,17 +23,18 @@ const P = 1_000_000n, most0 = (x: bigint): bigint => (x > 0n ? x : 0n), abs = (x
 /** a price that rests is renewed after this part of its life: when nobody has a price any more, the rest of it goes by before anybody can end the market */ export const RENEW = 8n;
 /** funding is settled at least this often while both sides hold something, slots */ export const FUND_SLOTS = 150n;
 /** what is due for so many slots is tried the other way too */ export const LATE = 20;
+/** whom op 22 leaves alone for now is asked for after so many slots, and again after as many (the buffer pays when nobody has for 105). Mostly the mark gets there first */ export const ASK_SLOTS = 48;
 /** seats in one op 22 */ export const UNDER_MOST = 7;
 /** a pool that holds less than this part of its money (bps) keeps nobody waiting, nor is it worth an op 23 */ const CRUMB_BPS = 50n;
 
-/** a price that the relay takes: what the mark follows, what a seat is closed at, and how old it is, in slots (Pyth: seconds). `still`: the relay would not let the mark go anywhere now, because the pushers have not agreed since it last did */
-export interface Feed { target: bigint; price: bigint; age: bigint; still?: boolean }
+/** a price that the relay takes: what the mark follows, what a seat is closed at, and how old it is, in slots (Pyth: seconds). `still`: the relay would let the mark go next to nowhere now: the pushers have not agreed since it last did, or that was a moment ago */
+export interface Feed { target: bigint; price: bigint; age: bigint; still?: boolean; /** so far may the next mark go */ room?: bigint }
 export interface Seat { p: Pfl; /** 1: the owner asks to close, 2: the pool does (op 21) */ state: number; since: bigint }
 /** one market with positions, as one answer showed it */
 export interface Pool { keys: PoolKeys; name: string; relay: PublicKey; source: PublicKey; authority: PublicKey; feedRelay: PublicKey; m: Mkt; /** null: the relay would refuse it */ feed: Feed | null; /** the pool's account */ cfg: Buffer; lp: Pfl | null; seats: readonly Seat[] }
 
 export type Kind = "mark" | "under" | "broke" | "two" | "ask" | "fill" | "refresh" | /** those of the helper */ "wish" | "crank" | "record" | "pay" | "clear" | "claim" | "resolve";
-export interface Job { id: string; kind: Kind; market: string; /** the portfolios that it is about */ who: readonly string[]; /** what stands on it, in millionths of a dollar */ worth: bigint; /** made when it is sent */ ixs: () => TransactionInstruction[]; text: string; /** no rounding can make it undone: a higher fee is offered the longer it takes */ sure: boolean; /** op 22: whom, for a transaction with others of his pool */ seat?: { seat: PublicKey; portfolio: PublicKey } }
+export interface Job { id: string; kind: Kind; market: string; /** the portfolios that it is about */ who: readonly string[]; /** what stands on it, in millionths of a dollar */ worth: bigint; /** made when it is sent */ ixs: () => TransactionInstruction[]; text: string; /** no rounding can make it undone: a higher fee is offered the longer it takes */ sure: boolean; /** op 22: whom, for a transaction with others of his pool */ seat?: { seat: PublicKey; portfolio: PublicKey }; /** he is under his line only at the next mark: that one goes first, in the same transaction */ first?: () => TransactionInstruction; /** it does nothing yet, but has to be asked for: when it is due for so many slots, and again after as many */ every?: number }
 
 const legOf = (p: Pfl, m: Mkt) => p.legs.find((l) => mkt(l) === m.key && isOpen(l));
 /** contracts of a portfolio in this market, long above 0 */
@@ -45,11 +46,17 @@ const book = (x: Pool, slot: bigint) => ({ ...x.m, mark: x.m.markPrice, slot, ..
 /** is the pool past its stop? */
 export const pastStop = (x: Pool, slot: bigint): boolean => { const b = x.lp && x.m.status === STATUS.ACTIVE && x.m.markPrice > 0n ? book(x, slot) : null; return !!b && abs(b.position) * x.m.markPrice * 10_000n > (b.equity + b.owed) * P * CRUMB_BPS && !!lossBook(x.cfg, b)?.closeWinners; };
 
+/** what he has here and what Core's margins ask of him; null: he holds nothing here */
+function sums(p: Pfl, m: Mkt) {
+  const l = legOf(p, m); if (!l || m.markPrice === 0n) return null; const side = sideOfMarket(m, l.side), size = math.worth(side, l.rawBasis), need = (bps: bigint) => math.marginFor({ mark: m.markPrice, minMargin: m.minMm }, side, l.rawBasis, size, bps);
+  return { l, size, need, money: p.capital + p.totalLockedMm + l.posPnl + unsettledPnl(m, l), mm: need(m.mmBps) };
+}
+/** the mark is more than a hundredth from the price: ops 22 and 23 do less then */ const behind = (m: Mkt, feed: Feed | null): boolean => !!feed && abs(feed.price - m.markPrice) * 100n > m.markPrice;
+/** op 22 leaves him alone until the mark has followed: on a market of a user, whoever has the maintenance margin at the mark. It says no error; it has to be asked again all the same, because the buffer pays when nobody does for 105 slots */
+export function waits(p: Pfl, m: Mkt, feed: Feed | null): boolean { const x = sums(p, m); return !!x && isUserMarket(m) && behind(m, feed) && x.money >= x.mm; }
 /** his money over the line of his pool, in thousandths of it: below 1,000 op 22 closes him. null: he holds nothing here */
 export function standing(p: Pfl, m: Mkt, feed: Feed | null): number | null {
-  const l = legOf(p, m); if (!l || m.markPrice === 0n) return null;
-  const side = sideOfMarket(m, l.side), size = math.worth(side, l.rawBasis), user = isUserMarket(m), need = (bps: bigint) => math.marginFor({ mark: m.markPrice, minMargin: m.minMm }, side, l.rawBasis, size, bps);
-  const money = p.capital + p.totalLockedMm + l.posPnl + unsettledPnl(m, l), of = (have: bigint, line: bigint) => (line === 0n ? 1e9 : Number((have * 1_000n) / line)), mm = need(m.mmBps);
+  const x = sums(p, m); if (!x) return null; const { l, size, need, money, mm } = x, user = isUserMarket(m), of = (have: bigint, line: bigint) => (line === 0n ? 1e9 : Number((have * 1_000n) / line));
   // on a market of a user whoever is under the maintenance margin at the mark is closed whatever the feed says; between that and the line only when the feed's price does not save him
   if (user && money < mm) return Math.min(999, of(money, need(closeLineBps({ book: true, ...m }))));
   const best = feed && (l.side === 1 ? feed.price > m.markPrice : feed.price < m.markPrice) ? (size * (l.side === 1 ? feed.price - m.markPrice : m.markPrice - feed.price)) / P : 0n;
@@ -60,21 +67,25 @@ export function standing(p: Pfl, m: Mkt, feed: Feed | null): number | null {
 export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint, late: (id: string) => number): Job[] {
   const { m, keys, feed, lp, seats } = x, out: Job[] = [], market = keyOf(m.key), worth = (n: bigint) => (abs(n) * m.markPrice) / P, add = (kind: Kind, who: string, size: bigint, ixs: () => TransactionInstruction[], more: Partial<Job> = {}) => out.push({ id: `${kind}:${who}`, kind, market: m.key, worth: worth(size) + 1n, ixs, who: kind === "mark" ? [] : who.split(":"), sure: true, text: `${kind} ${x.name} ${kind === "mark" ? "" : who.slice(0, 6)}`, ...more });
   const total = m.oiLong > m.oiShort ? m.oiLong : m.oiShort, age = slot - m.lastOracleSlot;
-  const b = lp && m.status === STATUS.ACTIVE && m.markPrice > 0n ? book(x, slot) : null, wealth = b ? b.equity + b.owed : 0n, /** op 23: what is above half of the money; while the mark is more than a hundredth from the price, only what is above all of it */ far = !!feed && abs(feed.price - m.markPrice) * 100n > m.markPrice, more = b ? sideOver(x.cfg, far ? { ...b, equity: 2n * b.equity, owed: 2n * b.owed } : b) : 0n, two = more * m.markPrice * 10_000n > wealth * P * CRUMB_BPS ? more : 0n;
+  const b = lp && m.status === STATUS.ACTIVE && m.markPrice > 0n ? book(x, slot) : null, wealth = b ? b.equity + b.owed : 0n, /** op 23: what is above half of the money; while the mark is more than a hundredth from the price, only what is above all of it */ far = behind(m, feed), more = b ? sideOver(x.cfg, far ? { ...b, equity: 2n * b.equity, owed: 2n * b.owed } : b) : 0n, two = more * m.markPrice * 10_000n > wealth * P * CRUMB_BPS ? more : 0n;
+  const move = () => crank(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator, ...(lp ? { pool: { cfg: keys.cfg, lpPortfolio: keyOf(lp.key) } } : {}) }); /** so far does our next mark go */ let step = 0n;
   if (m.status === STATUS.ACTIVE && feed) {
     const gap = m.markPrice === 0n ? 10_000n : (abs(feed.target - m.markPrice) * 10_000n) / m.markPrice;
     /** the pool is at its stop, and the mark waits for it: asking for more changes nothing */ const wait = b && gap >= GAP_BPS && markWaits(x.cfg, b) === (feed.target > m.markPrice ? "up" : "down");
-    const far = gap >= GAP_BPS && !feed.still; if (wait) { /* its winners go first */ } else if (far || age * RENEW >= m.maxStaleness || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, !far || gap > FAR_BPS ? total : (total * gap) / FAR_BPS, () => [crank(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator, ...(lp ? { pool: { cfg: keys.cfg, lpPortfolio: keyOf(lp.key) } } : {}) })]);
+    const far = gap >= GAP_BPS && !feed.still; if (wait) { /* its winners go first */ } else if (far || age * RENEW >= m.maxStaleness || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, !far || gap > FAR_BPS ? total : (total * gap) / FAR_BPS, () => [move()]);
+    if (far && !wait) { const room = feed.room ?? 0n, d = feed.target - m.markPrice; step = d > room ? room : d < -room ? -room : d; }
   }
   const refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: [market] }), all = lp ? [...seats, { p: lp, state: 0, since: 0n }] : seats, seatOf = (s: Seat) => ({ seat: s.p.owner, portfolio: keyOf(s.p.key) }), account = { relayCfg: x.relay, source: x.source };
   const priced = !!feed && m.status === STATUS.ACTIVE && (!isUserMarket(m) || feed.age <= PUSH_LIFE), held = lp ? sizeOf(lp, m) : 0n, one = new Map([[m.key, m]]);
   const sized = seats.map((s) => ({ ...s, size: sizeOf(s.p, m) })).filter((s) => s.size !== 0n).sort((a, c) => (abs(c.size) > abs(a.size) ? 1 : -1)), pairs = priced && two > 0n && sized.some((s) => s.size > 0n) && sized.some((s) => s.size < 0n);
 
   for (const s of all) {
-    const at = standing(s.p, m, feed), own = s.p === lp, size = sizeOf(s.p, m); if (at === null || at >= 1_000) continue;
-    const c = check(s.p, one, slot), dead = c.state === "broke" && !c.risk[0]?.stale;
+    const now = standing(s.p, m, feed), own = s.p === lp, size = sizeOf(s.p, m); if (now === null) continue;
+    // op 22 does nothing for him now, but after our next mark it does: both in one transaction, so that no slot goes by in between
+    const idle = waits(s.p, m, feed), then = { ...m, markPrice: m.markPrice + step }, p = { ...s.p, capital: s.p.capital + (size * step) / P }, next = !own && step !== 0n && (now >= 1_000 || idle) && !waits(p, then, feed) ? standing(p, then, feed)! : 1_000, soon = next < 1_000, at = soon ? next : now; if (at >= 1_000) continue;
+    const c = check(s.p, one, slot), dead = now < 1_000 && c.state === "broke" && !c.risk[0]?.stale;
     // when a side is too large, op 23 goes first: closing a seat of the other side makes the pool hold still more
-    if (!own && priced && lp && !(pairs && held !== 0n && size > 0n === held > 0n && late(`two:${m.key}`) < 3 * LATE)) add("under", s.p.key, size, () => [closeUnder(keys, { ...account, seats: [seatOf(s)] })], { seat: seatOf(s), sure: at < 950 });
+    if (!own && priced && lp && !(pairs && held !== 0n && size > 0n === held > 0n && late(`two:${m.key}`) < 3 * LATE)) add("under", s.p.key, idle && !soon ? size / 8n : size, () => [closeUnder(keys, { ...account, seats: [seatOf(s)] })], { seat: seatOf(s), sure: at < 950, ...(soon ? { first: move } : idle ? { id: `wait:${s.p.key}`, sure: false, every: ASK_SLOTS } : {}) });
     if (dead && (own || !priced || late(`under:${s.p.key}`) >= LATE)) add("broke", s.p.key, size, () => [liquidatePortfolio(percolator, { dex, portfolio: keyOf(s.p.key), markets: marketsOf(s.p).map((y) => y.market) })]);
   }
   if (!b || !lp || !priced) return out;

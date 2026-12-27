@@ -149,8 +149,8 @@ test("a pool that trades by signed orders (version 8) is read like one of versio
 });
 
 test("the age of a PushFeed price counts from the last agreement, by the slot and by the clock that the feed keeps of it: a pusher keeps only its last post. After a halt of the chain an old price is old all the same", () => {
-  const T = 1_800_002_100n, of = (at: bigint, agreed: bigint, posts: bigint[], slot: number, unix = T) => { const b = Buffer.alloc(PF.FEED_SIZE); b.writeUInt32LE(0x32524650, 0); b.writeUInt32LE(0x41444650, 32); b.writeBigUInt64LE(4_043_627_307n, 8); b.writeBigUInt64LE(at, 24); b.writeBigUInt64LE(at, 104); b.writeBigUInt64LE(3_430_000_000n, 512); b.writeBigUInt64LE(agreed, 536);
-    posts.forEach((made, i) => { const o = 120 + 40 * i; b.writeBigUInt64LE(4_000_000_000n, o); b.writeBigUInt64LE(T, o + 16); b.writeBigUInt64LE(made, o + 24); }); const r = pushPrice({ data: b, slot } as any, slot, unix); assert.ok(typeof r !== "string", String(r)); assert.equal(r.agreed, at); return r.ageS; };
+  const T = 1_800_002_100n, of = (at: bigint, agreed: bigint, posts: bigint[], slot: number, unix = T) => { const b = Buffer.alloc(PF.FEED_SIZE); b.writeUInt32LE(0x32524650, 0); b.writeUInt32LE(0x41444650, 32); b.writeBigUInt64LE(4_043_627_307n, 8); b.writeBigUInt64LE(at, 24); b.writeBigUInt64LE(at, 104); b.writeBigUInt64LE(9n, 112); b.writeBigUInt64LE(3_430_000_000n, 512); b.writeBigUInt64LE(agreed, 536);
+    posts.forEach((made, i) => { const o = 120 + 40 * i; b.writeBigUInt64LE(4_000_000_000n, o); b.writeBigUInt64LE(T, o + 16); b.writeBigUInt64LE(made, o + 24); }); const r = pushPrice({ data: b, slot } as any, slot, unix); assert.ok(typeof r !== "string", String(r)); assert.equal(r.aggCount, 9n); return r.ageS; };
   assert.equal(of(7297n, T - 7n, [7315n, 7297n, 7306n], 7315), 18n); assert.equal(of(7297n, T - 7n, [7315n, 7310n, 7306n], 7315), 18n, "all of them have posted again since, and agreed on nothing");
   assert.equal(of(7306n, T - 3n, [7308n, 7297n, 7306n], 7308, T + 600n), 603n, "the chain stood still for ten minutes, one pusher is back: two slots, but 603 seconds");
 });
