@@ -6,6 +6,7 @@ import { readMarket } from "../../rewrite/core.js";
 import { PRICE_UPDATE_V2_DISC } from "../../vendor/percolator-cli/lean/pyth.js";
 import { missingPush } from "../../rewrite/e2e/pushworld.js";
 import { U, test } from "../../rewrite/e2e/world.js";
+import { MktOff } from "../../rewrite/vendor/core2/constants.js";
 import { Nodes, type Clock } from "../nodes.js";
 import { Reader, type Pins } from "../reader.js";
 import type { Seat } from "../work.js";
@@ -152,10 +153,15 @@ test("PRICE_AGE a price as old as the relay allows is taken, one slot older is n
   const at = async (less: bigint) => { const t = await fixture(); t.ans.slot += 100; const age = t.use()!.pool.feed!.age; assert.ok(age > 1n); t.at(t.x.relay).data.writeBigUInt64LE(age - less, 200); return t.use()!.pool.feed; };
   assert.ok(await at(0n)); assert.equal(await at(1n), null);
 });
+test("PRICE_PACE how far the mark may go now: a 1500th for each slot since the relay let it go last, when the pushers have agreed since then; the saver asks for it from ten slots on", T, async () => {
+  const at = async (ago: number, o: { left?: bigint; same?: boolean; empty?: boolean } = {}) => { const t = await fixture(), r = t.at(t.x.relay).data, f = t.at(t.x.source).data; r.writeBigUInt64LE(BigInt(t.ans.slot - ago), 216); r.writeBigUInt64LE(o.left ?? 0n, 224); f.writeBigUInt64LE((7n << 32n) + 9n, 112); r.writeUInt32LE(o.same ? 9 : 8, 276); if (o.empty) for (const n of [MktOff.rawBasisLong, MktOff.rawBasisShort]) t.at(t.x.market).data.writeBigUInt64LE(0n, n); const { m, feed } = t.use()!.pool; return { still: feed!.still, slots: Number((feed!.room! * 1_500n * 100n) / m.markPrice) / 100 }; };
+  for (const [n, still] of [[1, true], [9, true], [10, false], [25, false], [400, false]] as const) { const x = await at(n); assert.equal(x.still, still, `${n}`); assert.ok(Math.abs(x.slots - Math.min(n, 25)) < 0.02, `${n}: ${x.slots}`); }
+  assert.deepEqual(await at(25, { same: true }), { still: true, slots: 0 }); const left = await at(5, { left: 5_100_000n * 2n }); assert.equal(left.still, false, "what was left over counts too"); assert.equal((await at(1, { empty: true })).still, false, "a market without positions is not paced");
+});
 test("PRICE_PYTH a Pyth price is taken up to the relay's age and confidence, both at the limit included", T, async () => {
   const feed = async (age: bigint, conf: bigint) => { const t = await fixture(), r = t.at(t.x.relay).data, d = Buffer.alloc(134); r[5] = 0; r.writeBigUInt64LE(150n, 200); r.writeBigUInt64LE(200n, 208);
     d.writeBigUInt64LE(PRICE_UPDATE_V2_DISC, 0); d[40] = 1; d.writeBigInt64LE(1_000_000n, 73); d.writeBigUInt64LE(conf, 81); d.writeInt32LE(-6, 89); d.writeBigInt64LE(t.ans.unix - age, 93); t.at(t.x.source).data = d; return t.use()!.pool.feed; };
-  assert.deepEqual(await feed(150n, 20_000n), { target: 1_000_000n, price: 1_000_000n, age: 150n, still: false }); assert.equal(await feed(151n, 0n), null); assert.equal(await feed(5n, 20_001n), null);
+  assert.deepEqual(await feed(150n, 20_000n), { target: 1_000_000n, price: 1_000_000n, age: 150n, still: false, room: 0n }); assert.equal(await feed(151n, 0n), null); assert.equal(await feed(5n, 20_001n), null);
 });
 test("POOL_ACCOUNT the pool is named only by the controller's own account of the right size; without that account no pool is given", T, async () => {
   const other = async (f: (c: { data: Buffer; owner: PublicKey }) => void) => { const t = await fixture(), lp = t.x.lp.toBase58(), c = t.at(t.x.cfg); key().toBuffer().copy(c.data, 104); f(c); const pool = t.use(); return { kept: t.x.lp.toBase58() === lp, pool }; };

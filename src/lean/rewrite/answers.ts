@@ -18,7 +18,7 @@ export function refusal(e: unknown): Extract<Fired, { ok: false }> {
 
 /** the relay takes no price from further ahead than this */ const EARLY_S = 30n;
 /** `ageS`: seconds, for a PushFeed slots. `limited`: only there, the price that the mark follows (at most 10 % a minute); `price` is then what the pushers say now */
-export interface FeedPrice { price: bigint; ageS: bigint; limited?: bigint; /** how far the price may be off, same unit */ conf?: bigint; /** the slot it was agreed on (PushFeed) */ at?: bigint; /** the last slot in which the pushers agreed, on the same price too */ agreed?: bigint }
+export interface FeedPrice { price: bigint; ageS: bigint; limited?: bigint; /** how far the price may be off, same unit */ conf?: bigint; /** the slot it was agreed on (PushFeed) */ at?: bigint; /** how often the pushers have agreed, on the same price too */ aggCount?: bigint }
 /** price of a feed account in 1e-6, or why there is none */
 export function feedPrice(a: Acct | null | undefined, unix: bigint | null): FeedPrice | string {
   if (!a) return "the price account does not show"; if (unix === null) return "the clock does not show";
@@ -29,6 +29,6 @@ export function feedPrice(a: Acct | null | undefined, unix: bigint | null): Feed
 export function pushPrice(a: Acct | null | undefined, slot: number, unix: bigint | null = null): FeedPrice | string {
   if (!a) return "the price account does not show"; if (a.data.length !== FEED_SIZE) return "the price account is not a PushFeed";
   const f = parseFeed(a.data); if (f.paused) return "its price feed is paused"; if (f.price === 0n || f.limPrice === 0n) return "its price feed has no price yet: two pushers have to agree";
-  const now = BigInt(Math.max(a.slot, slot - LAG_SLOTS)), slots = now > f.publishSlot ? now - f.publishSlot : 0n, time = f.aggTime, secs = unix !== null && unix > time ? unix - time : 0n; return { price: f.price, limited: f.limPrice, ageS: secs > slots ? secs : slots, at: f.publishSlot, agreed: f.lastAggSlot };
+  const now = BigInt(Math.max(a.slot, slot - LAG_SLOTS)), slots = now > f.publishSlot ? now - f.publishSlot : 0n, time = f.aggTime, secs = unix !== null && unix > time ? unix - time : 0n; return { price: f.price, limited: f.limPrice, ageS: secs > slots ? secs : slots, at: f.publishSlot, aggCount: f.aggCount };
 }
 const LAG_SLOTS = 40;
