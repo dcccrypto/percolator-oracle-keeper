@@ -6,6 +6,7 @@ import { missingPush } from "../../rewrite/e2e/pushworld.js";
 import { U, core, mkt, test } from "../../rewrite/e2e/world.js";
 import { K_SCALE, POS_SCALE } from "../../rewrite/vendor/core2/index.js";
 import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda } from "../../rewrite/vendor/companions/launcher.js";
+import { REC_SIZE } from "../../rewrite/vendor/companions/risk.js";
 import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose, sideOver } from "../../rewrite/vendor/companions/orders.js";
 import { Helper } from "../helper.js";
 import { Nodes } from "../nodes.js";
@@ -250,8 +251,9 @@ test("OUTSIDER_ROUND while the seats that the nodes show add up, it says nothing
 /** a helper with nothing behind it but what a test puts there; its clock moves only when it sleeps */
 const bare = (b: Set, perMin = 60) => { let ms = 1_000_000, sleeps = 0; const nodes = new Nodes([b.s.node()], { now: () => ms, sleep: async (n) => { assert.ok(++sleeps < 100, "it never stops waiting"); ms += n; } }), h = new Helper({ nodes, pins: b.s.pins, payer: b.s.w.keeperKey, live: false, perMin, log: () => undefined }); return { h, z: h as any, nodes, now: () => ms }; };
 test("HELPER_PACE the next round starts after 20 s, later when a round asked for much; a new market or a wish ends the wait, but never sooner than the requests allow", T, async () => {
-  const b = await base(0.05), round = async (asks: number, grew: boolean) => { const { z, nodes, now } = bare(b); let places = 0; nodes.asked = 100; Object.assign(z, { sure: async () => undefined, launched: async () => undefined, see: async () => { nodes.asked += asks; }, recs: async () => undefined, fees: async () => undefined, plan: () => [], send: (_: unknown, n: number) => { places = n; }, grew: async () => grew }); const from = now(), pause = await z.round(); return { waited: now() - from, pause, places }; };
+  const b = await base(0.05), round = async (asks: number, grew: boolean, first?: number | null) => { const { z, nodes, now } = bare(b); let places = 0; nodes.asked = 100; if (first !== undefined) z.due.set("x", { since: 0, first, sent: 0, tries: 0 }); Object.assign(z, { sure: async () => undefined, launched: async () => undefined, see: async () => { nodes.asked += asks; }, recs: async () => undefined, fees: async () => undefined, plan: () => [], send: (_: unknown, n: number) => { places = n; }, grew: async () => grew }); const from = now(), pause = await z.round(); return { waited: now() - from, pause, places }; };
   assert.deepEqual(await round(4, false), { waited: 22_000, pause: 50, places: 16 }); assert.deepEqual(await round(4, true), { waited: 4_000, pause: 50, places: 16 }); assert.deepEqual(await round(6, true), { waited: 6_000, pause: 50, places: 14 }); assert.deepEqual(await round(30, false), { waited: 60_000, pause: 50, places: 30 });
+  assert.deepEqual(await round(4, false, null), { waited: 4_000, pause: 50, places: 16 }, "what had no place in this round"); assert.deepEqual(await round(4, false, 5), { waited: 22_000, pause: 50, places: 16 }, "what was sent");
 });
 test("HELPER_GREW what ends the wait: another market was launched, an owner's wish that still holds, a young market without a price", T, async () => {
   const b = await base(0.05), cfg = b.s.w.get(b.s.w.launcherCfg.publicKey)!.data, counted = (n: bigint) => { const d = Buffer.from(cfg); d.writeBigUInt64LE(n, 240); return { data: d, owner: b.s.pins.launcher }; };
@@ -275,11 +277,11 @@ test("HELPER_FEES the largest 25 first; a creator's missing token account is mad
     const { z } = bare(b); z.records = new Map(); z.pools.clear();
     const list = markets.map((x, i) => { const k = `m${i}`, r = { key: key(), cfg: x.cfg ?? b.s.pins.launcherCfgs[0], creator: key(), market: key(), liquidityBps: 0n }; z.records.set(k, r); z.pools.set(k, { slot: 1, pool: { name: k, m: { rewardAccrued: BigInt(x.usd * 100) * (U / 100n), bufferAuth: key() } } }); return { ...x, r }; });
     z.get = async (keys: PublicKey[]) => { if (keys[0].equals(b.s.pins.launcherCfgs[0])) return { of: new Map([[keys[0].toBase58(), { data: cfg, owner: b.s.pins.launcher }]]) }; const of = new Map<string, unknown>(); for (const x of list) { const holders = [protocol, x.r.creator, deriveSplit(x.r.key)]; holders.forEach((h, j) => { const at = getAssociatedTokenAddressSync(mint, h, true); if (!(x.missing && j === 1) && !of.has(at.toBase58())) of.set(at.toBase58(), account(h, x.at === j ? x.bad : {})); }); } return { of }; };
-    await z.fees(); return (z.pays as { id: string; text: string; ixs: () => unknown[] }[]).map((j) => `${j.id} ${j.text} ${j.ixs().length}`);
+    const lines = told(z); await z.fees(); held = lines; return (z.pays as { id: string; text: string; ixs: () => unknown[] }[]).map((j) => `${j.id} ${j.text} ${j.ixs().length}`);
   };
-  const deriveSplit = (record: PublicKey) => deriveSplitPda(b.s.pins.launcher, record)[0], ids = (l: string[]) => l.map((x) => x.split(" ")[0]);
+  let held: string[] = []; const deriveSplit = (record: PublicKey) => deriveSplitPda(b.s.pins.launcher, record)[0], ids = (l: string[]) => l.map((x) => x.split(" ")[0]);
   assert.deepEqual(await paid([{ usd: 1 }]), ["pay:m0 pay m0 $1.00 1"]); assert.deepEqual(await paid([{ usd: 0.99 }]), []); assert.deepEqual(await paid([{ usd: 4.99, missing: true }]), []); assert.deepEqual(await paid([{ usd: 5, missing: true }]), ["pay:m0 pay m0 $5.00 2"]);
-  for (const bad of [{ owner: key() }, { size: 164 }, { mint: key() }, { holder: key() }, { state: 2 }]) for (const at of [0, 1, 2]) assert.deepEqual(ids(await paid([{ usd: 9, at, bad }, { usd: 2 }])), at ? ["pay:m1"] : [], `${at} ${Object.keys(bad)} (the protocol account is every market's)`);
+  for (const bad of [{ owner: key() }, { size: 164 }, { mint: key() }, { holder: key() }, { state: 2 }]) for (const at of [0, 1, 2]) { assert.deepEqual(ids(await paid([{ usd: 9, at, bad }, { usd: 2 }])), at ? ["pay:m1"] : [], `${at} ${Object.keys(bad)} (the protocol account is every market's)`); assert.equal(held.length, at ? 1 : 2); assert.match(held[0], new RegExp(`^pay:m0 FEES of m0 wait: the token account of the ${["protocol", "creator", "buffer"][at]} can`)); }
   assert.deepEqual(ids(await paid([{ usd: 9, cfg: key() }, { usd: 2 }])), ["pay:m1"], "a config that is not ours");
   const many = ids(await paid(Array.from({ length: 27 }, (_, i) => ({ usd: 2 + i })))); assert.equal(many.length, 25); assert.equal(many[0], "pay:m26"); assert.ok(!many.includes("pay:m0") && !many.includes("pay:m1"));
 });
@@ -312,4 +314,22 @@ test("OUTSIDER_MONEY what a seat or the pool has lost and not booked counts, wha
 test("HELPER_CLAIM in a resolved market nothing is claimed for an emptied place of another market", T, async () => {
   const b = await base(0.05), other = Keypair.generate().publicKey, y: Pool = { ...M(b.x, { status: core.STATUS.RESOLVED }), seats: b.x.seats.map((q) => ({ ...q, p: { ...q.p, legs: q.p.legs.map((l) => ({ ...l, market: other, side: 0, rawBasis: 0n })) } })), lp: null };
   assert.deepEqual(helper(b, y).filter((k) => k.startsWith("claim")), []);
+});
+/** what it writes, by what it is about */
+const told = (z: any): string[] => { const out: string[] = []; z.say = (k: string, text: string) => { out.push(`${k} ${text}`); }; return out; };
+test("HELPER_STALE a record is cut when it says more than its owner has in that market, on that side; one without a size, or of a market that is not ours, is left alone", T, async () => {
+  const b = await base(0.05), { z } = bare(b), k = b.x.m.key, a = seat(b, b.x, "a").p, short = seat(b, b.x, "z").p, cfg = Keypair.generate().publicKey, has = a.legs[0].rawBasis; assert.equal(a.legs[0].side, 1); z.places.set(k, { cfg }); for (const p of [a, short]) z.rows.set(p.key, { p, slot: 1 });
+  const cut = async (mag: bigint, o: { long?: boolean; cfg?: PublicKey; of?: string } = {}): Promise<bigint[]> => { const d = Buffer.alloc(REC_SIZE); d.writeUInt32LE(0x54524c50, 0); d[5] = o.long === false ? 0 : 1; d.writeBigUInt64LE(mag, 8); (o.cfg ?? cfg).toBuffer().copy(d, 16); new PublicKey(o.of ?? a.key).toBuffer().copy(d, 48); z.many = async () => ({ slot: 1, rows: [{ key: k, data: Buffer.alloc(3) }, { key: k, data: d }] }); await z.recs(); return z.stale.map((r: { size: bigint }) => r.size); };
+  assert.deepEqual(await cut(has), []); assert.deepEqual(await cut(has + 1n), [1n]); assert.deepEqual(await cut(5n, { long: false }), [5n], "he is long"); assert.deepEqual(await cut(short.legs[0].rawBasis, { long: false, of: short.key }), []); assert.deepEqual(await cut(5n, { of: Keypair.generate().publicKey.toBase58() }), [5n], "he has nothing"); assert.deepEqual(await cut(0n, { long: false }), []); assert.deepEqual(await cut(has + 1n, { cfg: Keypair.generate().publicKey }), []);
+  z.rows.set(a.key, { p: { ...a, legs: [{ ...a.legs[0], market: Keypair.generate().publicKey, rawBasis: has * 9n }, ...a.legs] }, slot: 1 }); assert.deepEqual(await cut(has + 1n), [1n], "what he has in another market does not count");
+});
+test("HELPER_SAYS a market whose pool does not pay all gains is left to a person, and said; so is a market whose work fails, and the others get theirs", T, async () => {
+  const b = await base(0.05), x = b.x, gone = M({ ...x, seats: [], lp: null }, { status: core.STATUS.WINDDOWN, activeLegs: 0n as any, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, totalPosPnl: 5n, realizedPool: 4n }), { z } = bare(b), lines = told(z);
+  assert.deepEqual(z.ofMarket(gone, b.at, []), []); assert.equal(lines.length, 1); assert.match(lines[0], /^end:\S+ MARKET \S+ can be resolved, but its pool does not pay all gains/); z.ofMarket(M(gone, { realizedPool: 5n }), b.at, []); assert.equal(lines.length, 1);
+  const first = M({ ...x, seats: [], lp: null }, { oiLong: 0n, oiShort: 0n, markPrice: 0n }); z.slot = Number(b.at); z.rows.clear(); z.pools.clear(); z.pools.set("bad", { pool: { name: "BAD" }, slot: 1 }); z.pools.set(x.m.key, { pool: first, slot: 1 });
+  assert.deepEqual(z.wants().map((j: { kind: string }) => j.kind), ["mark"]); assert.equal(lines.length, 2); assert.match(lines[1], /^due:bad DUE BAD: /);
+});
+test("HELPER_ELSEWHERE an account that has no position in this market does not count among its gains and losses", T, async () => {
+  const b = await base(0.05), y = losing(b.x, { [idOf(b, "a")]: 5n * U }, U), { z } = bare(b), a = seat(b, y, "b").p, other = { ...a, legs: a.legs.map((l) => ({ ...l, market: Keypair.generate().publicKey })) };
+  assert.deepEqual((z.ofMarket(y, b.at, [other, ...y.seats.filter((q) => q.p.key !== a.key).map((q) => q.p), y.lp!]) as { kind: string; who: string[] }[]).filter((j) => j.kind === "refresh").map((j) => b.who[j.who[0]]), ["a"]);
 });
