@@ -34,19 +34,19 @@ Two savers, and the workers of one, do the same work several times; the program 
 
 The limits for the one: it answers 2 requests a second, is at most 35 slots late, leaves no account out, and none of its other troubles (it refuses, hangs, fails, loses half of what it gets) lasts longer than 4 s at a time.
 
-| 6,381 worlds with a saver (27 Dec, programs of c48) | median | 95 % | 99 % | worst |
+| 5,773 worlds with a saver (27 Dec, programs of c49) | median | 95 % | 99 % | worst |
 |---|---|---|---|---|
-| slots until a winner of a pool past its stop is served | 4 | 16 | 30 | 41 |
-| slots until a seat under its line is closed | 0 | 6 | 16 | 57 |
-| slots that a mark stands half a percent or more from its price | 14 | 26 | 36 | 93 (next: 58) |
+| slots until a winner of a pool past its stop is served | 4 | 16 | 31 | 56 |
+| slots until a seat under its line is closed | 0 | 7 | 17 | 57 |
+| slots that a mark stands half a percent or more from its price | 14 | 27 | 38 | 60 |
 
-Each with other nodes, 2,485 of all 6,721 with the crowds: the pools kept 96.5 % or more of their money, no buffer paid anything, nobody went broke. In the 340 where nobody saves the outsider said 2 each time it had to. The run on the last code, with c49, is in the text of the pull request. A worker makes a full turn about every 1 to 5 s, by `LEAN_RPC_PER_MIN`.
+None of all 6,086 broke the promise. Each has other nodes, 2,303 have the crowds: the pools kept 96.5 % or more of their money, no buffer paid anything, nobody went broke. In the 313 where nobody saves the outsider said 2 each time it had to. The run on the last code, with c50, is in the text of the pull request. A worker makes a full turn about every 1 to 5 s, by `LEAN_RPC_PER_MIN`.
 
 **What it can not do.**
 - All its nodes are bad at once: dead, late, or hiding the same seat. (An outsider whose nodes are all late by the same says what was true then.) Three nodes of three providers are the least for a saver. When all hide the same seat, nobody closes him; the saver says that the market does not add up, and the outsider, with other nodes, says it too (`R2_F3`).
 - Fewer than 2 requests a second from its best node for more than a few seconds. The bench (`bench/README.md`) says how many seats fit into a rate: 200 seats that fall together are out after 25 s at 2 a second, 2 s at 25.
 - **A node that invents answers.** The nodes of a saver are a paid provider and a spare of ours; such a one may hang, be late, refuse or be away. One that shows healthy seats as broke does not keep the others from serving a pool (`LIAR`), but its worker sends for what it is shown and pays for it: 61 SOL a day in that test, at the highest fee and 120 requests a minute. When a key loses more than "What it costs" says, take the node out; a small balance on the key and a lower `LEAN_FEE_MAX` keep the loss small.
-- A best node that leaves half of its lists out can hide the record of a new market for a while: its first mark came after 93 slots in one of 6,721 random worlds (5006265). Nothing was past its stop there, and nobody lost anything.
+- A best node that leaves half of its lists out can hide the record of a new market for a while: its first mark came after 93 slots in one of 6,721 random worlds of the run before (5006265). Nothing was past its stop there, and nobody lost anything.
 - A market whose pushers agree on nothing for 150 slots: no program takes a price then (`HISTORY_02`).
 - A key without SOL. The outsider watches it (`LEAN_WATCH_KEYS`).
 - A chain that takes nothing below a high fee, together with a best node that is 35 slots late: the fee needs 12 slots for each step up, and until it is up the first mark of a market waits, 48 slots at the most. From then on it stays up: a pool that gets to its stop is served within 37 slots, whatever the chain asks for (`REVIEW_S6`; 88 before).
@@ -103,9 +103,11 @@ A transaction costs 0.000007 SOL at the lowest fee. Four markets whose prices ch
 `LEAN_RPC_PER_MIN` is the ceiling: 120 a minute for a node are 1.2 SOL a day for its worker at the lowest fee. Higher fees come on top only while something was sent and still shows, and for 60 slots after. With a node that is 35 slots late all day everything still shows, so its worker pays 5.1 SOL a day in these four markets instead of 0.6 (`LEAN_FEE_MAX` limits it): take such a node out. On devnet this is nothing; for mainnet marks could be sent by one worker in turn.
 
 ## Which programs
-The tests run on the files of c49 (RiskController 8dd74d95, FeedRelay b4f68875, PushFeed f93d7ae6; percolator-lean#103). There the mark waits while a pool is past its stop, for whatever the pool still holds, one unit too (`REVIEW_S4`), so being late costs the pool nothing, and the 75 slots are no condition for its money. What stays is the time for seats under their line.
+The tests run on the files of c50 (RiskController 8dd74d95, FeedRelay e8acf040, PushFeed f93d7ae6; percolator-lean#103). There the mark waits while a pool is past its stop, for whatever the pool still holds, one unit too (`REVIEW_S4`), so being late costs the pool nothing, and the 75 slots are no condition for its money. What stays is the time for seats under their line.
 
 In a market with positions the mark goes to the price that the pushers agreed on, not to the limited one, by at most 1/1500 for each slot since the crank that moved it last, 25 slots at most, and only when the pushers have agreed since then. So asking more often moves it no further: the saver asks from 10 slots on (`PRICE_PACE`). Those slots do not count when the outsider judges the mark. The pushers have to agree at least every 25 slots; ours do every 15.
+
+While the mark waits the relay writes nothing, so nothing is asked of it, whatever its age or the funding. Only after 3,938 slots without an update (of the 4,500 after which anybody may end a market) it takes one, and that is asked for.
 
 **The close and the mark in one transaction.** While the mark waits, somebody can hand the pool one unit again after each close, and the mark has to wait again. So the transaction that closes a winner cranks as its last step: when the pool holds nothing at that moment, the mark goes on before anybody can do something in between (`ATOMS`: it stands for 17 slots at most and stays 0.3 % from the price; without that 74 slots and 5 %, in longer runs 284 and 10 %). When the program refuses such a transaction, the next try is the close alone (`ATOMS_ALONE`). With a node that is 35 slots late each round takes 80 slots, so the mark falls behind there all the same: another reason for a second good node.
 
