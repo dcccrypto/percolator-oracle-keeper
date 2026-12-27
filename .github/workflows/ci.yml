@@ -156,3 +156,10 @@ jobs:
         run: |
           bench/run.sh --which launch short | tee out.txt || true
           grep -qE '^20 of 20 pass' out.txt
+      # is the yardstick itself in order? Both also when the keeper has failed above
+      - name: the model against the compiled programs
+        if: ${{ !cancelled() }}
+        run: bench/run.sh --which launch check 9
+      - name: a keeper that does nothing fails everywhere, the one of the head before comes out as recorded
+        if: ${{ !cancelled() }}
+        run: bench/controls.sh
