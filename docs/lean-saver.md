@@ -137,6 +137,7 @@ Nothing here decides whether somebody is served. A restart loses nothing.
 | `Saver.due` | since when each thing is due, when it was sent first and last, and how often: for the fee, the company in op 22, and so that its effect is seen before it is sent again. Gone when the chain does not show it any more |
 | `Saver.hash`, `Saver.asking`, `Saver.count`, `Saver.sends` | the blockhash, for 10 s, and one question for it at a time; no two transactions have the same bytes; facts |
 | `Saver.short` | whether more was due than fitted |
+| `Saver.halves`, `Saver.halvesMost` | halves of a refused op 22 that this look has sent, and how many it may: the next look counts them as its own requests |
 | `Nodes.calls`, `Nodes.asked` | how many requests were made |
 | `Lanes.is`, `Lanes.at`, `Lanes.each` | the workers of now, the node of the helper, and how to end each |
 | `Helper.records`, `Helper.counts`, `Helper.stale`, `Helper.pays` | the launcher's records, how many it counts, records that say too much, payouts: all read anew in each round |
