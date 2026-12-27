@@ -4,10 +4,12 @@ import { ComputeBudgetProgram, Transaction } from "@solana/web3.js";
 import { missingPush } from "../../rewrite/e2e/pushworld.js";
 import { test } from "../../rewrite/e2e/world.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
+import { contractsOf, look } from "../../rewrite/vendor/companions/orders.js";
+import { liquidatePortfolio } from "../../rewrite/vendor/core2/index.js";
 import { prime } from "./machine.js";
 import { Sim, Watch, crankOf, type Habit } from "./sim.js";
 
-const T = { skip: missingPush, timeout: 900_000 }, N = 75;
+const T = { skip: missingPush, timeout: 900_000 }, N = 75, U = 1_000_000n;
 /** `n` seats of $5 on the pool's own side, one winner of $9,000; `every`: somebody opens a small seat in another market every so many slots */
 const beside = async (c: any, n: number, every: number, seed: number, o: { savers: number; nodes: number; perMin: number }): Promise<Watch> => {
   const s = new Sim(seed); s.slotMs = [240, 240]; const p = await s.market("T0", 50_000), him = s.sit(p, 9_000, true, 9_000); for (let i = 0; i < n; i++) s.sit(p, 5, false, 20_000); const other = await s.market("X", 50_000); s.sit(other, 100, true, 9_000); prime(s, p, 0.185); const see = new Watch(s, p, [him]);
@@ -58,4 +60,22 @@ for (const [up, lag] of [[1.003, 0], [0.997, 0], [1.003, 20]]) test(`ATOMS_TIMED
   const seen: Habit = { lag, also: (m, a) => { if (m === "sendTransaction" && w.slot > start && Transaction.from(a[0]).instructions.some((i) => i.programId.equals(relay))) { if (!holds() && w.fill(his, long, 1n, true).ok) units++; armed = w.slot; } return undefined; } }; let start = Infinity; const k = s.saver([s.node(seen)]); await s.run(60); for (let i = 0; i < 6 && holds(); i++) { const l = w.P(p.lp).legs.find((x) => x.rawBasis > 0n)!, n = l.side === 1 ? l.rawBasis : l.rawBasis; w.fill(l.side === 1 ? (long ? his : him) : long ? him : his, l.side !== 1 ? false : true, n, true); }
   prime(s, p, 0.25); await s.run(20); const mark = () => w.M(p.l.market).markPrice; let px = Number(mark()) / 1e6, last = mark(), at = w.slot, longest = 0; start = w.slot; s.each.push((slot) => { if (slot % 15 === 1) s.price(p, (px *= up)); if (armed && slot - armed >= 3 && holds()) { w.fill(him, !long, 1n, true); armed = 0; } if (mark() !== last) { last = mark(); at = slot; } longest = Math.max(longest, slot - at); });
   await s.run(500); const away = Math.abs(px / (Number(mark()) / 1e6) - 1); c.diagnostic(`${units} units, the mark stood for ${longest} slots at most and is ${(100 * away).toFixed(2)} % from the price, ${JSON.stringify(k.sends)}`); assert.ok(units >= 10, `${units}`); assert.ok(longest <= (lag ? 75 : 35), `${longest}`); assert.ok(away < (lag ? 0.03 : 0.012), `${away}`);
+});
+// (c51: the loss of a pool whose position somebody cuts in Core, past the controller, was in no book. Now the mark waits, whichever way it goes, until somebody has looked)
+for (const to of [0.45, 1.2]) test(`CUT somebody closes a broke seat in Core himself, so the pool holds less than at its last look: the saver looks before it cranks, and the mark goes on to ${to}`, T, async (c) => {
+  const s = new Sim(3), { w } = s; s.slotMs = [240, 240]; const p = await s.market("T0", 50_000), weak = s.sit(p, 6_000, true, 2_300), calm = s.sit(p, 1_000, true, 20_000); await s.run(20); s.price(p, 0.5); const mark = () => Number(w.M(p.l.market).markPrice) / 1e6; for (let i = 0; i < 200 && mark() > 0.6; i++) { s.price(p, 0.5); await s.run(12); w.send([look(p.keys), crankOf(w, p.l)]); }
+  const held = () => w.P(p.lp).legs.reduce((n, l) => n + l.rawBasis, 0n), had = held(), cut = w.send([liquidatePortfolio(s.pins.percolator, { dex: s.pins.dex, portfolio: weak.pfl, markets: [p.l.market] })]); const m = w.M(p.l.market), now = contractsOf(held(), m.oiShort, m.rawBasisShort); assert.ok(cut.ok, JSON.stringify(cut)); assert.ok(now < had, `${had} -> ${now}`);
+  s.price(p, to); await s.run(20); const from = mark(); s.each.push((slot) => { if (slot % 15 === 1) s.price(p, to); }); for (let i = 0; i < 4; i++) { await s.run(16); w.send([crankOf(w, p.l)]); } assert.equal(mark(), from, "a crank without a look does nothing"); const k = s.saver([s.node()]); await s.run(150); c.diagnostic(`the pool held ${had}, now ${now}; mark ${from} -> ${mark()}, ${JSON.stringify(k.sends)}`); assert.ok(to < from ? mark() < from * 0.93 : mark() > from * 1.06, `${mark()}`); assert.ok(s.open(calm));
+});
+// (the outside check of c51: after a cut a seat with one unit is worth no contract, so ops 21, 16 and 22 land on it and close nothing. A pool past its stop that holds a few units against such seats only would keep its mark for ever)
+for (const lag of [0, 20]) test(`DUST a pool past its stop holds a few units against seats that are worth no contract${lag ? `, a node ${lag} slots late` : ""}: they are cleared in Core and the mark goes on`, T, async (c) => {
+  const s = new Sim(3), { w } = s; s.slotMs = [240, 240]; const p = await s.market("T0", 50_000), low = s.sit(p, 4_500, false, 20_000), high = s.sit(p, 4_000, true, 20_000), dust = Array.from({ length: 12 }, () => { const x = w.sit(p, 100n * U); assert.ok(w.fill(x, false, 1n).ok); return x; }), weak = s.sit(p, 1_500, true, 2_300); await s.run(20);
+  const M = () => w.M(p.l.market), mark = () => Number(M().markPrice) / 1e6, cut = () => w.send([liquidatePortfolio(s.pins.percolator, { dex: s.pins.dex, portfolio: weak.pfl, markets: [p.l.market] })]).ok; for (let i = 0; i < 300 && !cut(); i++) { s.price(p, 0.5); await s.run(12); w.send([look(p.keys), crankOf(w, p.l)]); } assert.ok(!s.open(weak));
+  s.price(p, mark()); await s.run(5); for (const [x, buys] of [[low, true], [high, false]] as const) { const m = M(), l = w.P(x).legs[0], n = contractsOf(l.rawBasis, buys ? m.oiShort : m.oiLong, buys ? m.rawBasisShort : m.rawBasisLong), r = w.fill(x, buys, n, true); assert.ok(r.ok, JSON.stringify(r)); }
+  const m = M(), worth = (x: { pfl: any; seat: any }) => { const l = w.P(x as any).legs.find((y) => y.rawBasis > 0n); return l ? contractsOf(l.rawBasis, M().oiShort, M().rawBasisShort) : 0n; }; c.diagnostic(`contracts ${m.oiLong}/${m.oiShort}, units ${m.rawBasisLong}/${m.rawBasisShort}`); assert.ok(m.oiShort > 0n && dust.every((x) => s.open(x) && worth(x) === 0n)); assert.equal(w.P(p.lp).legs.find((l) => l.rawBasis > 0n)!.side, 1);
+  prime(s, p, 0.25); let px = mark(); const from = px, k = s.saver([s.node({ lag })]), start = w.slot; s.each.push((slot) => { if (slot % 15 === 1) s.price(p, (px = Math.max(from * 0.8, px * 0.998))); });
+  await s.run(20); w.send([look(p.keys), crankOf(w, p.l)]); const free = (): boolean => M().oiLong === 0n && M().oiShort === 0n && M().rawBasisLong === 0n && M().rawBasisShort === 0n; await s.run(400, free); const slots = w.slot - start;
+  c.diagnostic(`nobody holds anything after ${slots} slots, ${JSON.stringify(k.sends)}, fullest ${JSON.stringify(s.fullest())}`); assert.ok(free()); assert.ok(slots <= (lag ? 100 : 60), `${slots}`); assert.ok(s.fullest().part <= 0.5);
+  // (a market without a position is the helper's: any crank moves its mark now)
+  s.kill(k); for (let i = 0; i < 40; i++) { await s.run(12); w.send([look(p.keys), crankOf(w, p.l)]); } assert.ok(Math.abs(mark() / px - 1) < 0.012, `${mark()} and ${px}`); assert.equal(w.conserved(), 0n);
 });

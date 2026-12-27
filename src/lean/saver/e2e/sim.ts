@@ -5,7 +5,8 @@
 import { createHash } from "node:crypto";
 import { deriveRiskCfg, parseRiskCfg } from "../../rewrite/vendor/companions/risk.js";
 import type { Connection, PublicKey } from "@solana/web3.js";
-import { Keypair, SystemProgram } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, SystemProgram, Transaction } from "@solana/web3.js";
+import bs58 from "bs58";
 import { SeatWorld, type Pool, type Seat } from "../../rewrite/e2e/seatworld.js";
 import type { PushFeed } from "../../rewrite/e2e/pushworld.js";
 import { U, core } from "../../rewrite/e2e/world.js";
@@ -59,9 +60,12 @@ export class Sim {
       getSlot: () => run("getSlot", [], at),
       getMultipleAccountsInfoAndContext: (keys: PublicKey[], o: any) => run("getMultipleAccounts", [keys, o], () => { if (keys.length > 100) throw new Error("too many accounts"); if (this.keeps) for (const k of keys) if (!this.hist.has(k.toBase58())) this.hist.set(k.toBase58(), [{ slot: w.slot, a: w.get(k) }]); return { context: { slot: at() }, value: keys.map((k, i) => { let a = i ? old(k) : w.get(k); if (!i && a && (behind() || h.forges)) { const d = Buffer.from(a.data); d.writeBigUInt64LE(BigInt(w.slot - behind() + (h.forges ?? 0)), 0); a = { ...a, data: d }; } return i && h.nulls && this.dice() < h.nulls ? null : a; }) }; }),
       getProgramAccounts: (p: PublicKey, o: any) => run("getProgramAccounts", [p, o], async () => { const r = await c.getProgramAccounts(p, o); let l = r.value; if (h.short && this.dice() < h.short) l = l.filter(() => this.dice() < 0.5); return { context: { slot: at() }, value: l.map((x: any) => { const a = behind() ? old(x.pubkey) ?? x.account : x.account, d = Buffer.from(a.data); return { pubkey: x.pubkey, account: { ...a, data: o.dataSlice ? d.subarray(o.dataSlice.offset, o.dataSlice.offset + o.dataSlice.length) : d } }; }) }; }),
-      getLatestBlockhash: () => run("getLatestBlockhash", [], () => c.getLatestBlockhash()), sendRawTransaction: (raw: Buffer, o: any) => run("sendTransaction", [raw, o], () => c.sendRawTransaction(raw, o)),
+      getLatestBlockhash: () => run("getLatestBlockhash", [], () => c.getLatestBlockhash()), sendRawTransaction: (raw: Buffer, o: any) => run("sendTransaction", [raw, o], () => { const tx = Transaction.from(raw); this.limits.set(bs58.encode(tx.signature!), tx.instructions.find((i) => i.programId.equals(ComputeBudgetProgram.programId) && i.data[0] === 2)!.data.readUInt32LE(1)); return c.sendRawTransaction(raw, o); }),
     } as unknown as Connection;
   }
+  private readonly limits = new Map<string, number>();
+  /** the transaction of ours that used most of the compute units that it had asked for: what part, and what was in it */
+  fullest(): { part: number; ops: string } { let best = { part: 0, ops: "" }; for (const x of this.w.landed) { const n = this.limits.get(x.sig); if (n && x.cu / n > best.part) best = { part: x.cu / n, ops: `${x.cu} of ${n}: ${x.ops.join()}` }; } return best; }
   /** what a process of ours needs to know */
   get pins(): Pins { const { w } = this; return { percolator: w.ids.percolator, dex: w.dex.publicKey as PublicKey, launcher: w.ids.launcher, launcherCfgs: [w.launcherCfg.publicKey], feedRelay: w.ids.feed_relay, riskController: w.ids.risk_controller }; }
   /** starts a saver, or (`as`) a helper */
