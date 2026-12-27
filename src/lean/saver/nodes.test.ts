@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Connection } from "@solana/web3.js";
+import { nodesFrom } from "./main.js";
 import { Nodes, type Clock } from "./nodes.js";
 
 /** time passes only here */
@@ -36,4 +37,8 @@ test("what is so is only asked of our own node, again after 250 ms, whatever the
 });
 test("once the time is up no further node is asked", async () => {
   const a = set(2), r = a.ask(silent, { ms: 1_000 }); await a.clock.to(5_000); assert.ok(r.no); assert.equal(a.asked.length, 1);
+});
+test("RULE_6 on a public cluster no node is taken that was not named: without LEAN_RPC_FALLBACKS it does not start, `off` means its own node alone", () => {
+  const from = (env: Record<string, string>, cluster = "devnet") => nodesFrom(env, cluster, null, () => undefined).map((c) => c.rpcEndpoint), a = "https://a.invalid", b = "https://b.invalid";
+  assert.throws(() => from({ LEAN_RPC_URL: a }), /LEAN_RPC_FALLBACKS is required/); assert.throws(() => from({ LEAN_RPC_FALLBACKS: a }), /LEAN_RPC_URL is required/); assert.deepEqual(from({ LEAN_RPC_URL: a, LEAN_RPC_FALLBACKS: "off" }), [a]); assert.deepEqual(from({ LEAN_RPC_URL: a, LEAN_RPC_FALLBACKS: `${b},${a}` }), [a, b]); assert.deepEqual(from({ LEAN_RPC_URL: "http://127.0.0.1:1" }, "local"), ["http://127.0.0.1:1"]);
 });

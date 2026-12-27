@@ -27,9 +27,11 @@ const slotOf = (r: { context: { slot: number }; value: ({ data: Buffer } | null)
 export interface Pins { percolator: PublicKey; dex: PublicKey; launcher: PublicKey; launcherCfgs: PublicKey[]; feedRelay: PublicKey; riskController: PublicKey }
 type Acct = { data: Buffer; owner: PublicKey } | null;
 interface Answer { slot: number; unix: bigint; of: Map<string, Acct> }
-interface Row { p: Pfl; slot: number }
+interface Row { p: Pfl; slot: number; /** the slot of the look that read him last (a list does not count: it shows everybody at once, and would begin the turn of the seats anew) */ at: number }
 export type Rec = ReturnType<typeof parseMarketRecord> & { key: PublicKey };
 type Near = (r: Row, pool: Pool | undefined) => 0 | 1 | 2;
+/** does his position stand against that of the pool? */
+export const against = (r: { p: Pfl }, { m, lp }: Pool): boolean => { const side = (p: Pfl | null) => p?.legs.find((l) => mkt(l) === m.key && isOpen(l))?.side; const a = side(r.p), b = side(lp); return !!a && !!b && a !== b; };
 /** where the accounts of a market are; they never change */
 interface Place { market: PublicKey; relay: PublicKey; authority: PublicKey; cfg: PublicKey; pda: PublicKey; source: PublicKey | null; lp: PublicKey | null }
 
@@ -38,7 +40,7 @@ export class Reader {
   /** the configs of our launcher that name our exchange. Only we can make one (it takes the program's upgrade authority), so a new one is taken over from the chain as it comes; `others` do not */ readonly cfgs: Map<string, PublicKey>; private readonly others = new Set<string>();
   /** markets with positions whose record we do not have, and at which slot it was asked for last: nobody can read them, so they are blind */ private readonly sought = new Map<string, number>(); readonly places = new Map<string, Place>(); readonly pools = new Map<string, { pool: Pool; slot: number }>();
   /** newest slot of an answer, when that grew last, and whether it ever did */ slot = 0; protected slotMs: number; protected moved = false; private listed = -Infinity; private listing = false; /** when a look last showed something, and a list of the seats */ lookMs: number; protected listMs = -Infinity;
-  /** each market by itself: the slot at which all of it was read last (its own account, its price, its pool, every seat that was asked for), and when that was. No other market, and no count, says anything about it */ readonly read = new Map<string, { slot: number; ms: number }>(); private readonly shown = new Map<string, number>();
+  /** each market by itself: the slot at which all of it was read last (its own account, its price, its pool, every seat that was asked for), and when that was. No other market, and no count, says anything about it */ readonly read = new Map<string, { slot: number; ms: number }>(); private readonly shown = new Map<string, number>(); /** when the seats that we know of a market added up to what it counts, last */ readonly whole = new Map<string, number>();
   readonly stats = { looks: 0, failed: 0, lists: 0 }; private readonly said = new Map<string, number>();
   /** ms from one request of a look to the next: a node that counts seconds refuses a heap */ protected get apart(): number { return 100; }
   /** requests of one look for seats that have to be watched; in turns when they are more */ protected get most(): number { return 4; }
@@ -68,19 +70,22 @@ export class Reader {
   live(): Set<string> { const out = new Set<string>(); for (const { p } of this.rows.values()) for (const l of p.legs) if (isOpen(l)) out.add(mkt(l)); return out; }
   /** Does what we know of a market not add up to what it counts? */
   hidden(market: string): boolean { return this.missing(market) !== "0/0"; }
-  /** by how much, on each side */ protected missing(market: string): string { const m = this.pools.get(market)?.pool.m; if (!m) return "0/0"; let long = 0n, short = 0n; for (const { p } of this.rows.values()) for (const l of p.legs) if (mkt(l) === market) if (l.side === 1) long += l.rawBasis; else if (l.side === 2) short += l.rawBasis; return `${m.rawBasisLong - long}/${m.rawBasisShort - short}`; }
+  private sums(): void { for (const k of this.pools.keys()) if (!this.hidden(k)) this.whole.set(k, this.now); }
+  /** by how much, on each side */ private missing(market: string): string { const m = this.pools.get(market)?.pool.m; if (!m) return "0/0"; let long = 0n, short = 0n; for (const { p } of this.rows.values()) for (const l of p.legs) if (mkt(l) === market) if (l.side === 1) long += l.rawBasis; else if (l.side === 2) short += l.rawBasis; return `${m.rawBasisLong - long}/${m.rawBasisShort - short}`; }
 
   /** Every market with positions, its price and its pool, and of its seats those that may be due. Free places in a request go to those who were not read for the longest time */
   private async look(is: Near): Promise<void> {
     const live = this.live(); for (const k of this.pools.keys()) if (!live.has(k)) this.pools.delete(k); await this.find([...live].filter((k) => !this.places.has(k) && this.slot - (this.sought.get(k) ?? -Infinity) >= BEHIND));
     const seats = new Map<string, Row[]>(); for (const r of this.rows.values()) for (const l of r.p.legs) if (isOpen(l)) { const k = mkt(l), x = this.places.get(k); if (x && x.lp?.toBase58() !== r.p.key) { const s = seats.get(k); if (s) s.push(r); else seats.set(k, [r]); } }
     const parts: { keys: PublicKey[]; own: { keys: PublicKey[]; market: string }[] }[] = [], put = (keys: PublicKey[], market: string, only?: boolean) => { let x = parts.find((q) => q.keys.length + keys.length < KEYS); if (!x) { if (only) return false; parts.push((x = { keys: [], own: [] })); } x.keys.push(...keys); if (market) x.own.push({ keys, market }); return true; };
-    const head = (x: Place) => [x.market, x.relay, x.cfg, ...(x.source ? [x.source] : []), ...(x.lp ? [x.lp] : [])], pair = (r: Row) => [keyOf(r.p.key), r.p.owner], rest: Row[] = [], watch: [Place, Row[], number][] = [];
-    for (const k of live) { const x = this.places.get(k); if (!x) continue; const mine = seats.get(k) ?? [], pool = this.pools.get(k)?.pool, how = new Map(mine.map((r) => [r, is(r, pool)])), near = mine.filter((r) => how.get(r)); watch.push([x, near, near.some((r) => how.get(r) === 2) ? 2 : 1]); const had = new Set(near); rest.push(...mine.filter((r) => !had.has(r))); }
-    const most = this.most * (KEYS - 8), many = Math.floor(most / Math.max(1, watch.filter(([, l]) => l.length).length)), room = watch.reduce((n, [, l, w]) => n + w * l.length, 0) <= most ? Infinity : many;
-    for (const [x, l, w] of watch) { l.sort((a, b) => a.slot - b.slot); const mine = l.slice(0, Math.max(1, Math.floor(room / w))), size = Math.floor((KEYS - 8) / w); for (let i = 0; i === 0 || i < mine.length; i += size) put([...head(x), ...mine.slice(i, i + size).flatMap((r) => (w === 2 ? pair(r) : [keyOf(r.p.key)]))], x.market.toBase58()); }
+    const head = (x: Place) => [x.market, x.relay, x.cfg, ...(x.source ? [x.source] : []), ...(x.lp ? [x.lp] : [])], pair = (r: Row) => [keyOf(r.p.key), r.p.owner], rest: Row[] = [], watch: [Place, (readonly [Row, number])[]][] = [], /** whose turn it is: who was read longest ago; `both`: with his owner */ turn = (a: Row, b: Row, both: boolean) => { const own = (r: Row) => (both ? this.marks.get(r.p.key)?.slot ?? -1 : 0); return own(a) - own(b) || a.at - b.at; };
+    for (const k of live) { const x = this.places.get(k); if (!x) continue; const mine = seats.get(k) ?? [], pool = this.pools.get(k)?.pool, how = mine.map((r) => [r, is(r, pool)] as const), by = (n: number) => how.filter(([, w]) => w === n).sort(([a], [b]) => turn(a, b, n === 2)).map((y, i) => ({ y, i }));
+      // (those with their owner and those without take turns, so that neither keeps the other out)
+      watch.push([x, [...by(2), ...by(1)].sort((a, b) => a.i - b.i).map(({ y }) => y)]); rest.push(...how.filter(([, w]) => !w).map(([r]) => r)); }
+    const most = this.most * (KEYS - 8), many = Math.floor(most / Math.max(1, watch.filter(([, l]) => l.length).length)), room = watch.reduce((n, [, l]) => l.reduce((k, [, w]) => k + w, n), 0) <= most ? Infinity : many;
+    for (const [x, l] of watch) { let left = room; const boxes: PublicKey[][] = [[]]; for (const [r, w] of l) { if (left < w && left < room) break; left -= w; const keys = w === 2 ? pair(r) : [keyOf(r.p.key)]; if (boxes.at(-1)!.length + w > KEYS - 8) boxes.push(keys); else boxes.at(-1)!.push(...keys); } for (const b of boxes) put([...head(x), ...b], x.market.toBase58()); }
     for (const k of this.idle()) put([this.places.get(k)!.market], k);
-    for (const r of rest.sort((a, b) => a.slot - b.slot)) if (!put(pair(r), "", true)) break;
+    for (const r of rest.sort((a, b) => turn(a, b, true))) if (!put(pair(r), "", true)) break;
     if (!parts.length) parts.push({ keys: [], own: [] }); // (nobody has a position: the clock alone, else time stands still here and the seats are never listed again)
     const ask = (keys: PublicKey[], markets: string[]): Promise<void> => this.get(keys, (a) => markets.every((k) => this.adds(k, a))).then((a) => this.use(a, markets));
     // (the node refuses what these ask for together: each half alone, so that one account that nobody may read hides no market but its own)
@@ -88,6 +93,7 @@ export class Reader {
       const n = Math.ceil(l.length / 2); if (refused(e) && l.length && (l.length > 1 || l[0].keys.length < keys.length)) return (await Promise.all((n < l.length ? [l.slice(0, n), l.slice(n)] : [l]).map((y) => halves(y, y.flatMap((z) => z.keys))))).some(Boolean); for (const y of l) bad.add(y.market); this.say("look", `LOOK failed: ${errText(e).slice(0, 160)}`); return false; });
     if ((await Promise.all(parts.map(async (x, i) => { if (i) await this.o.nodes.clock.sleep(i * this.apart); return halves(x.own, x.keys); }))).some(Boolean)) this.lookMs = this.now; this.stats.looks++; if (bad.size) this.stats.failed++;
     for (const k of new Set(parts.flatMap((x) => x.own.map((y) => y.market)))) { const slot = this.shown.get(k) ?? 0; if (!bad.has(k) && slot > (this.read.get(k)?.slot ?? 0)) this.read.set(k, { slot, ms: this.moved ? this.now : -Infinity }); }
+    this.sums();
   }
   /** An answer that shows no account where the market still counts its position is wrong. A market that is gone itself was closed, if nobody we know holds a position in it */
   private adds(market: string, a: Answer): boolean {
@@ -95,11 +101,11 @@ export class Reader {
     let gone = false, long = 0n, short = 0n; for (const [k, { p }] of this.rows) for (const l of p.legs) if (mkt(l) === market && isOpen(l)) if (a.of.get(k) === null) gone = true; else if (l.side === 1) long += l.rawBasis; else short += l.rawBasis; return !gone || (long >= m.rawBasisLong && short >= m.rawBasisShort);
   }
   private use(a: Answer, markets: readonly string[]): void {
-    const wrong = new Set(markets.filter((k) => !this.adds(k, a))); for (const [k, x] of a.of) { const r = this.rows.get(k); if (!r || r.slot > a.slot) continue; if (x) this.row(k, x, a.slot); else if (!r.p.legs.some((l) => wrong.has(mkt(l)))) { this.rows.delete(k); this.marks.delete(k); } }
+    const wrong = new Set(markets.filter((k) => !this.adds(k, a))); for (const [k, x] of a.of) { const r = this.rows.get(k); if (!r || r.slot > a.slot) continue; if (x) this.row(k, x, a.slot, a.slot); else if (!r.p.legs.some((l) => wrong.has(mkt(l)))) { this.rows.delete(k); this.marks.delete(k); } }
     for (const { p } of this.rows.values()) { const s = a.of.get(p.owner.toBase58()); if (s && s.owner.equals(this.o.pins.riskController) && s.data.length >= 136 && (this.marks.get(p.key)?.slot ?? -1) <= a.slot) this.marks.set(p.key, { state: s.data[6], since: s.data.readBigUInt64LE(128), worst: s.data.readBigUInt64LE(120), slot: a.slot }); }
     for (const k of markets) if ((this.pools.get(k)?.slot ?? -1) <= a.slot) try { if (this.market(k, a) && !wrong.has(k)) this.shown.set(k, a.slot); } catch (e) { this.say(`m:${k}`, `MARKET ${k}: ${errText(e).slice(0, 160)}`); }
   }
-  private row(key: string, x: NonNullable<Acct>, slot: number): void { try { if (!x.owner.equals(this.o.pins.percolator)) throw new Error(); const p = readPortfolio(key, x.data); if (!p.dex.equals(this.o.pins.dex)) throw new Error(); this.rows.set(key, { p, slot }); } catch { this.rows.delete(key); } }
+  private row(key: string, x: NonNullable<Acct>, slot: number, at = this.rows.get(key)?.at ?? -1): void { try { if (!x.owner.equals(this.o.pins.percolator)) throw new Error(); const p = readPortfolio(key, x.data); if (!p.dex.equals(this.o.pins.dex)) throw new Error(); this.rows.set(key, { p, slot, at }); } catch { this.rows.delete(key); } }
   /** gives back whether the market can be judged by what was shown: its price and its pool too, if somebody holds a position in it */
   private market(key: string, a: Answer): boolean {
     const { pins } = this.o, x = this.places.get(key)!, get = (k: PublicKey | null) => (k ? a.of.get(k.toBase58()) ?? null : null), raw = get(x.market), relay = get(x.relay), cfg = get(x.cfg); if (!raw) return true; if (!raw.owner.equals(pins.percolator)) return false; const m = readMarket(key, raw.data), held = m.rawBasisLong > 0n || m.rawBasisShort > 0n; if (!a.of.has(x.cfg.toBase58())) return !held;
@@ -138,6 +144,7 @@ export class Reader {
       this.stats.lists++; if (rows.length) this.listMs = this.now;
       for (const r of rows) { const had = this.rows.get(r.key); if (!had || had.slot <= slot) this.row(r.key, { owner: r.owner, data: Buffer.concat([r.data.subarray(0, PORTFOLIO_HEADER_SIZE + LEG_SIZE), Buffer.alloc(PORTFOLIO_SIZE)], PORTFOLIO_SIZE) }, slot); }
       for (const [k, r] of this.rows) if (r.slot < slot && !r.p.legs.some(isOpen)) { this.rows.delete(k); this.marks.delete(k); }
+      this.sums();
     } catch (e) { this.say("list", `LIST failed: ${errText(e).slice(0, 160)}`); } finally { this.listing = false; }
   }
 }

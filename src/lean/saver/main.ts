@@ -28,7 +28,7 @@ export function guarded(conn: Connection, genesis: string | null, log: (l: strin
   return new Proxy(conn, { get: (c: any, k) => (typeof c[k] === "function" ? async (...a: any[]) => { await sure(); return c[k](...a); } : c[k]) });
 }
 export function nodesFrom(env: Env, cluster: string, genesis: string | null, log: (l: string) => void): Connection[] {
-  const first = env.LEAN_RPC_URL?.trim(); if (!first) throw new Error("LEAN_RPC_URL is required"); const urls = [first, ...parseFallbackUrls(env.LEAN_RPC_FALLBACKS, cluster === "devnet" ? ["https://api.devnet.solana.com"] : []).filter((u) => u !== first)]; if (cluster === "mainnet") for (const u of urls) assertMainnetRpcUrl(u, "a node of the saver");
+  const first = env.LEAN_RPC_URL?.trim(); if (!first) throw new Error("LEAN_RPC_URL is required"); if (cluster !== "local" && env.LEAN_RPC_FALLBACKS === undefined) throw new Error("LEAN_RPC_FALLBACKS is required (`off` for none): saver, helper and outsider share no node, so none is taken by itself"); const urls = [first, ...parseFallbackUrls(env.LEAN_RPC_FALLBACKS, []).filter((u) => u !== first)]; if (cluster === "mainnet") for (const u of urls) assertMainnetRpcUrl(u, "a node of the saver");
   const raw = cluster === "local" ? fetch : keeperSockets(env).fetch, one = (async (i: any, init: any) => (raw as typeof fetch)(i, { ...init, signal: AbortSignal.timeout(HANG_MS) })) as typeof fetch; log(`${urls.length} node(s)`);
   return urls.map((u, i) => guarded(new Connection(u, { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: one }), genesis, log, `node ${i + 1}`));
 }

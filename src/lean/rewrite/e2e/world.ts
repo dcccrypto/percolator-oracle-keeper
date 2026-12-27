@@ -128,6 +128,11 @@ export class World {
     const tx = new Transaction({ feePayer: this.admin.publicKey, recentBlockhash: this.nextHash() }).add(...ixs), all = [this.admin, ...signers.filter((k) => ixs.some((i) => i.keys.some((x) => x.isSigner && x.pubkey.equals(k.publicKey))) && !k.publicKey.equals(this.admin.publicKey))]; tx.sign(...all);
     const bytes = tx.serialize({ requireAllSignatures: false }).length, v = this.verdict(this.svm.sendTransaction(this.shape(tx))); return { ok: !v.err, code: v.err?.code ?? null, logs: v.logs, cu: v.cu, bytes };
   }
+  /** what would come of it now, without doing it: the accounts as they would be, or null when it is refused */
+  would(ixs: TransactionInstruction[]): Map<string, Buffer> | null {
+    const tx = new Transaction({ feePayer: this.admin.publicKey, recentBlockhash: this.nextHash() }).add(...ixs); tx.sign(this.admin); const r = this.svm.simulateTransaction(this.shape(tx)); if (this.verdict(r).err) return null;
+    return new Map(r.postAccounts().map((x: any) => [String(x.address ?? x[0]), Buffer.from((x.data ?? x[1].data) as Uint8Array)]));
+  }
   must(ixs: TransactionInstruction[], signers: Keypair[] = []) { const r = this.send(ixs, signers); if (!r.ok) throw new Error(`refused with ${r.code}\n${r.logs.join("\n")}`); return r; }
   private nextHash(): string { return bs58.encode(createHash("sha256").update(`h${this.hash++}`).digest()); }
 

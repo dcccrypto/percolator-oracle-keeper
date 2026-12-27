@@ -44,7 +44,7 @@ export function moneyOf(p: Pfl, m: Mkt): { equity: bigint; owed: bigint } { cons
 /** the pool as its two books want it */
 const book = (x: Pool, slot: bigint) => ({ ...x.m, mark: x.m.markPrice, slot, ...moneyOf(x.lp!, x.m), position: sizeOf(x.lp!, x.m) });
 /** is the pool past its stop? */
-export const pastStop = (x: Pool, slot: bigint): boolean => { const b = x.lp && x.m.status === STATUS.ACTIVE && x.m.markPrice > 0n ? book(x, slot) : null; return !!b && abs(b.position) * x.m.markPrice * 10_000n > (b.equity + b.owed) * P * CRUMB_BPS && !!lossBook(x.cfg, b)?.closeWinners; };
+export const pastStop = (x: Pool, slot: bigint): boolean => { const b = x.lp && x.m.status === STATUS.ACTIVE && x.m.markPrice > 0n ? book(x, slot) : null; return !!b && b.position !== 0n && !!lossBook(x.cfg, b)?.closeWinners; };
 
 /** what he has here and what Core's margins ask of him; null: he holds nothing here */
 function sums(p: Pfl, m: Mkt) {

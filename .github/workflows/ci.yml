@@ -82,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -95,10 +95,10 @@ jobs:
           node-version: 25.6.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: fixed cases, shard ${{ matrix.shard }} of 7
+      - name: fixed cases, shard ${{ matrix.shard }} of 10
         env:
           LEAN_REAL_PROGRAMS: "1"
-          SHARD: ${{ matrix.shard }}/7
+          SHARD: ${{ matrix.shard }}/10
         run: |
           set -o pipefail
           node --import tsx/esm --test --test-reporter=spec src/lean/saver/e2e/*.test.ts | tee out.txt
@@ -131,8 +131,8 @@ jobs:
           NEW: ${{ github.run_number }}
         run: |
           run() { STEP=6 SEEDS=$1-$2 SECS=$3 node --import tsx/esm src/lean/saver/e2e/machine.ts > "$4" 2>&1; }
-          p=${{ matrix.part }}; M=1000000; ok=0; pids=() # (from a million on all nodes of a saver but one may do whatever they like)
-          run $((1 + p)) 250 600 a & pids+=($!); run $((M + 1 + p)) $((M + 250)) 600 b & pids+=($!); run $((M + NEW * 1000 + p)) $((M + NEW * 1000 + 999)) 240 c & pids+=($!); run $((M + NEW * 1000 + 3 + p)) $((M + NEW * 1000 + 999)) 240 d & pids+=($!)
+          p=${{ matrix.part }}; M=1000000; L=10000000; ok=0; pids=() # (from a million on all nodes of a saver but one may do whatever they like; from ten million on there are crowds, an outsider and worlds in which nobody saves)
+          run $((1 + p)) 250 600 a & pids+=($!); run $((M + 1 + p)) $((M + 250)) 600 b & pids+=($!); run $((L + 1 + p)) $((L + 250)) 600 c & pids+=($!); run $((L + NEW * 1000 + p)) $((L + NEW * 1000 + 999)) 600 d & pids+=($!)
           for x in "${pids[@]}"; do wait "$x" || ok=1; done; cat a b c d; exit $ok
 
   # The saver against crowds that all get into trouble together, compared with the best that anybody could have done (bench/README.md).

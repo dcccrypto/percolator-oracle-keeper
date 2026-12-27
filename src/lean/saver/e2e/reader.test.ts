@@ -66,7 +66,7 @@ plain("TIME the newest clock of its node counts: nothing goes back, and stuckMs 
 
 /** a reader whose lists of a program come from here */
 const lister = (give: (program: PublicKey, filters: any[]) => Promise<{ slot: number; rows: any[] }>, p: Pins = pins) => { const asked: any[][] = []; class R extends Reader { protected override many(program: PublicKey, filters: object[]) { asked.push(filters); return give(program, filters); } } const r = new R({ nodes: new Nodes([{} as Connection], new Time()), pins: p, log: () => undefined }), z = r as any; return { r, z, asked }; };
-const seat = (market: string, more: { side?: number; rawBasis?: bigint } = {}, slot = 0) => { const k = key(); return { p: { key: k.toBase58(), owner: key(), dex: pins.dex, legs: [{ market: new PublicKey(market), side: 1, rawBasis: 5n, ...more }] } as any, slot }; };
+const seat = (market: string, more: { side?: number; rawBasis?: bigint } = {}, slot = 0) => { const k = key(); return { p: { key: k.toBase58(), owner: key(), dex: pins.dex, legs: [{ market: new PublicKey(market), side: 1, rawBasis: 5n, ...more }] } as any, slot, at: slot }; };
 
 plain("LIST_DUE at 60 slots after the last list the seats are listed again, not at 59", async () => {
   const a = lister(async () => ({ slot: 100, rows: [] })); a.z.look = async () => undefined; const x = seat(key().toBase58()); a.r.rows.set(x.p.key, x); a.z.slot = 100; a.z.listed = 41; await a.r.see(() => 1); assert.equal(a.asked.length, 0); a.z.listed = 40; await a.r.see(() => 1); assert.equal(a.asked.length, 1);
@@ -98,6 +98,12 @@ plain("LOOK_TURNS when they do not fit, 368 of 400 are read, those read longest 
 plain("LOOK_OWNERS a seat that the pool closes takes two places (its owner is read too), another seat only one", async () => {
   const a = looker(), x = a.market(200), got = await a.look(() => 2); assert.equal(got.read(x.l), 184); assert.equal(got.owners(x.l), 184); assert.equal(got.read(x.l.slice(16)), 184); assert.ok(a.sent.every((q) => q.length < 100), a.sent.map((q) => q.length).join());
   const b = looker(), y = b.market(20), plain = await b.look(() => 1); assert.equal(plain.read(y.l), 20); assert.equal(plain.owners(y.l), 0);
+});
+plain("LOOK_KEPT a list shows everybody at once and puts nobody back in the turn: those read longest ago stay first, and who was never read is before them", async () => {
+  const a = looker(), x = a.market(400); const z = a.z; for (const s of x.l) z.rows.set(s.p.key, { ...s, slot: 20_000 }); /* (as a list does it: all bytes from one slot) */ const got = await a.look(() => 1); assert.equal(got.read(x.l.slice(32)), 368); const b = looker(), y = b.market(400), late = y.l[0]; b.r.rows.get(late.p.key)!.at = -1; assert.equal((await b.look(() => 1)).read([late]), 1);
+});
+plain("LOOK_BOTH those with their owner and those without take turns: 400 of the one kind do not keep the other out", async () => {
+  const a = looker(1), x = a.market(400), few = new Set(x.l.slice(0, 5).map((s) => s.p.key)), got = await a.look((r) => (few.has(r.p.key) ? 2 : 1)); assert.equal(got.read(x.l.slice(0, 5)), 5); assert.equal(got.owners(x.l.slice(0, 5)), 5); const b = looker(1), y = b.market(400), some = new Set(y.l.slice(0, 5).map((s) => s.p.key)), other = await b.look((r) => (some.has(r.p.key) ? 1 : 2)); assert.equal(other.read(y.l.slice(0, 5)), 5); assert.equal(other.owners(y.l.slice(0, 5)), 0);
 });
 plain("LOOK_FREE seats that need no watching only fill the free places, those read longest ago first", async () => {
   const a = looker(), x = a.market(200), first = x.l[0].p.key, got = await a.look((r) => (r.p.key === first ? 1 : 0)), rest = x.l.slice(1), n = got.read(rest); assert.equal(a.sent.length, 1); assert.ok(n > 40 && n < 50, `${n}`); assert.equal(got.read(rest.slice(-n)), n); assert.equal(got.read([x.l[0]]), 1);

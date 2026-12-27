@@ -9,13 +9,13 @@ import { Keypair, SystemProgram } from "@solana/web3.js";
 import { SeatWorld, type Pool, type Seat } from "../../rewrite/e2e/seatworld.js";
 import type { PushFeed } from "../../rewrite/e2e/pushworld.js";
 import { U, core } from "../../rewrite/e2e/world.js";
-import { lossBook, sideOver } from "../../rewrite/vendor/companions/orders.js";
+import { closeLineBps, closeUnder, closeWinner, sideOver } from "../../rewrite/vendor/companions/orders.js";
 import { Lanes } from "../lanes.js";
 import type { Clock } from "../nodes.js";
 import type { Pins } from "../reader.js";
 import { Saver, factsOf } from "../saver.js";
-import { moneyOf, sizeOf, standing, waits } from "../work.js";
-import { readPortfolio } from "../../rewrite/core.js";
+import { math, sideOfMarket, unsettledPnl } from "../../rewrite/vendor/core2/index.js";
+import { isOpen, mkt, readPortfolio, type Mkt, type Pfl } from "../../rewrite/core.js";
 import { pushPrice } from "../../rewrite/answers.js";
 
 export { U };
@@ -102,9 +102,15 @@ export const crankOf = (w: SeatWorld, l: Launched) => FR.crank(w.ids.feed_relay,
 /** the accounts of its pool, as soon as there is one: a FeedRelay from c40 on asks for them where somebody holds a position */
 const poolOf = (w: SeatWorld, l: Launched) => { const cfg = deriveRiskCfg(w.ids.risk_controller, l.market, l.creator.publicKey)[0], a = w.get(cfg); return a ? { pool: { cfg, lpPortfolio: parseRiskCfg(a.data).lpPortfolio } } : {}; };
 
-/** What the chain itself says about one pool after every slot. The keeper has no part in it */
+/** what a portfolio holds in this market (long above 0), what it has, and what of that is a gain not paid yet */
+const holds = (p: Pfl, m: Mkt): { size: bigint; had: bigint; gain: bigint } => { const l = p.legs.find((x) => mkt(x) === m.key && isOpen(x)), side = l && sideOfMarket(m, l.side), n = l ? math.worth(side!, l.rawBasis) : 0n; return { size: l?.side === 1 ? n : -n, had: p.capital + p.totalLockedMm, gain: l ? l.posPnl + unsettledPnl(m, l) : 0n }; };
+const size = (n: bigint) => (n < 0n ? -n : n);
+/**
+ * What the chain itself says about one pool after every slot. The keeper has no part in it, and none of its functions: whether a pool is past its stop, and whether a seat is under its line, the programs are asked themselves
+ * (would op 21 be taken now? would op 22 close him?), without anything being done.
+ */
 export class Watch {
-  /** slots in which the pool was past its stop with winners against it */ over: number[] = []; /** the longest time from a slot in which that was so until one of its winners was marked or closed, or it was well again */ longest = 0; private since: number | null = null; private last = "";
+  /** slots in which the pool was past its stop with winners against it */ over: number[] = []; /** the longest time from a slot in which that was so until one of its winners was marked or closed, or it was well again */ longest = 0; private since: number | null = null; private last = ""; private past = false;
   /** longest time that a side was too large while op 23 could act */ wide = 0; private wideSince: number | null = null; /** a seat under its line: the longest time until it was closed */ under = 0; private readonly below = new Map<string, number>(); broke = new Set<string>(); readonly start: { pool: number; buffer: number }; /** the last slot in which it was past its stop */ lastOver = 0; private readonly gone = new Set<Seat>();
   /** the longest time that a mark far from its price stood still */ stands = 0; private still = 0; private marked = -1n;
   constructor(readonly s: Sim, readonly p: Pool, readonly seats: Seat[]) { this.start = { pool: s.money(p.lp), buffer: this.buffer }; s.each.push((slot) => this.look(slot)); }
@@ -112,14 +118,19 @@ export class Watch {
   /** what is left of the pool's money */ get left(): number { return this.s.money(this.p.lp) / this.start.pool; }
   get paid(): number { return this.start.buffer - this.buffer; }
   private look(slot: number): void {
-    const { w } = this.s, m = w.M(this.p.l.market), lp = w.P(this.p.lp), cfg = w.get(this.p.cfg)!.data, b = { ...m, mark: m.markPrice, slot: BigInt(slot), ...moneyOf(lp, m), position: sizeOf(lp, m) }, mine = this.seats.flatMap((x) => { const a = this.gone.has(x) ? null : w.get(x.pfl); if (!a) { this.gone.add(x); return []; } const p = readPortfolio(x.pfl, a.data), size = sizeOf(p, m); return size === 0n ? [] : [{ x, p, size }]; });
-    const wins = mine.filter((x) => x.size !== 0n && x.size > 0n !== b.position > 0n), /** (with less than half a percent of its money in it the pool holds nothing) */ holds = (b.position < 0n ? -b.position : b.position) * m.markPrice * 200n > (b.equity + b.owed) * 1_000_000n, past = holds && wins.length > 0 && !!lossBook(cfg, b)?.closeWinners, now = wins.map((x) => `${x.p.key}${w.get(x.x.seat)!.data[6] === 2 ? "*" : ""}${x.size}`).join();
+    const { w } = this.s, { keys } = this.p, m = w.M(this.p.l.market), pool = holds(w.P(this.p.lp), m), cfg = w.get(this.p.cfg)!.data, b = { ...m, mark: m.markPrice, slot: BigInt(slot), equity: pool.gain < 0n ? pool.had + pool.gain : pool.had, owed: pool.gain > 0n ? pool.gain : 0n, position: pool.size }, mine = this.seats.flatMap((x) => { const a = this.gone.has(x) ? null : w.get(x.pfl); if (!a) { this.gone.add(x); return []; } const p = readPortfolio(x.pfl, a.data), h = holds(p, m); return h.size === 0n ? [] : [{ x, p, ...h }]; });
+    const wins = mine.filter((x) => pool.size !== 0n && x.size > 0n !== pool.size > 0n), marked = (x: Seat) => { const d = w.get(x.seat)!.data; return d[6] === 2 && BigInt(slot) <= d.readBigUInt64LE(128) + 150n; }, free = wins.filter((x) => !marked(x.x)).sort((x, y) => (size(y.size) > size(x.size) ? 1 : -1))[0], now = wins.map((x) => `${x.p.key}${marked(x.x) ? "*" : ""}${x.size}`).join();
+    // (when all of them are marked already, op 21 says nothing about the pool: it is as it was until one is closed)
+    const past = (this.past = wins.length > 0 && m.status === core.STATUS.ACTIVE && (free ? w.would([closeWinner(keys, { seat: free.x.seat, portfolio: free.x.pfl })])?.get(free.x.seat.toBase58())?.[6] === 2 : this.past));
     if (past) { this.over.push(slot); this.lastOver = slot; } if (!past) this.since = null; else if (this.since === null || now !== this.last) this.since = slot; if (this.since !== null) this.longest = Math.max(this.longest, slot - this.since); this.last = now; if (process.env.WATCH && this.since !== null && slot - this.since > Number(process.env.WATCH)) console.log(`${slot} ${m.key.slice(0, 6)} ${slot - this.since} slots: ${now} position ${b.position} mark ${m.markPrice} equity ${b.equity} owed ${b.owed}`);
     const two = sideOver(cfg, b) > 0n && [1n, -1n].every((z) => mine.some((x) => x.size * z > 0n)); if (!two) this.wideSince = null; else { this.wideSince ??= slot; this.wide = Math.max(this.wide, slot - this.wideSince); }
     const f = w.get(this.p.l.feed.key)!, q = pushPrice({ ...f, slot }, slot, w.unix), feed = typeof q === "string" ? null : { target: q.price, price: q.price, age: q.ageS };
     // a mark that is half a percent or more away from what the relay would take has to move, unless it waits for the pool or nothing was agreed since
     const pays = typeof q !== "string" && FR.paceRoom(FR.parseRelayCfg(w.get(this.p.l.relay)!.data), m.markPrice, { aggCount: q.aggCount! }, BigInt(slot)) * 200n >= m.markPrice, far = feed && pays && !past && m.status === core.STATUS.ACTIVE && m.oiLong > 0n && (feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 200n >= m.markPrice; if (!far || m.lastOracleSlot !== this.marked) this.still = slot; this.marked = m.lastOracleSlot; this.stands = Math.max(this.stands, slot - this.still);
-    for (const x of mine) { const at = standing(x.p, m, feed); if (at === null || at >= 1_000 || waits(x.p, m, feed)) { this.below.delete(x.p.key); continue; } const from = this.below.get(x.p.key) ?? slot; this.below.set(x.p.key, from); this.under = Math.max(this.under, slot - from); if (at < 0) this.broke.add(x.p.key); }
+    // (op 22 closes nobody who is over his line at the mark, so it is asked only for the others, and a little more: seven at once, and each alone when it refuses them together)
+    const near = mine.filter((x) => { const money = x.had + x.gain; if (money < 0n) this.broke.add(x.p.key); return money * 10_000n * 1_000_000n * 100n < size(x.size) * m.markPrice * closeLineBps({ book: true, ...m }) * 102n; }), closed = new Set<string>();
+    const ask = (l: typeof near): void => { const after = w.would([closeUnder(keys, { relayCfg: this.p.l.relay, source: this.p.l.feed.key, seats: l.map(({ x }) => ({ seat: x.seat, portfolio: x.pfl })) })]); if (!after) { if (l.length > 1) for (const x of l) ask([x]); return; } for (const x of l) if (size(holds(readPortfolio(x.x.pfl, after.get(x.p.key)!), m).size) < size(x.size)) closed.add(x.p.key); };
+    for (let i = 0; i < near.length; i += 7) ask(near.slice(i, i + 7)); for (const k of this.below.keys()) if (!closed.has(k)) this.below.delete(k); for (const k of closed) { const from = this.below.get(k) ?? slot; this.below.set(k, from); this.under = Math.max(this.under, slot - from); }
   }
 }
 export { core };
