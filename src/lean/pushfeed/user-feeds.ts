@@ -71,7 +71,7 @@ interface Used { misses: number; flat: number; pos: number }
 interface Pending { event: FeedEvent; createdAt: number; seenAt: number; tries: number }
 interface Wake { feed: string; sig: string; at: number }
 interface Walk { head: string; before: string }
-interface StateDoc { v: 1; program: string; set: string; cursor?: string; walk?: Walk; feeds: { event: FeedEvent; createdAt: number; wokenAt?: number; since?: number; slept?: boolean }[]; /** feeds with positions, and from when */ positions?: Record<string, number>; pending: Pending[]; wakes: Wake[]; used: string[]; /** who has a place now: the orders feed serves these and nobody else */ served: string[]; /** the same in the order in which they got their places, each with the accounts kept for it */ places?: [string, number][]; rewalk?: boolean; /** unix s the log is read from its start again */ nextWalkAt?: number }
+interface StateDoc { v: 1; program: string; set: string; cursor?: string; walk?: Walk; feeds: { event: FeedEvent; createdAt: number; wokenAt?: number; since?: number; slept?: boolean }[]; /** feeds with positions, and from when */ positions?: Record<string, number>; pending: Pending[]; wakes: Wake[]; used: string[]; /** who has a place now: the orders feed serves these and nobody else */ served: string[]; /** the same in the order in which they got their places */ places?: string[]; rewalk?: boolean; /** unix s the log is read from its start again */ nextWalkAt?: number }
 
 const policyOf = (e: FeedEvent): LoadedPolicy => loadPolicy(expandUserPolicy(e), "<feed-log>");
 
@@ -109,7 +109,7 @@ export class UserFeeds {
       for (const f of feeds) this.accepted.set(f.event.f, f);
       this.pending = new Map(pending); this.wakes = new Map(d.wakes.map((w) => [w.sig, w]));
       this.cursor = d.cursor; this.walk = d.walk; this.used = new Map(d.used.map((f) => { const pos = d.positions?.[f]; return [f, { misses: 0, flat: 0, pos: Number.isFinite(pos) ? pos! : 0 }]; })); this.rewalk = !!d.rewalk;
-      if (d.places) { this.seats.held = new Map(d.places.filter(([f]) => this.accepted.has(f))); this.seats.fresh = false; }
+      if (d.places) { this.seats.held = d.places.filter((f) => this.accepted.has(f)); this.seats.fresh = false; }
       if (this.cursor && Number.isFinite(d.nextWalkAt)) this.nextWalkAt = Math.min(d.nextWalkAt!, this.nowSec() + REWALK_ALWAYS_SEC); // a restart does not put off a reading that is due
     } catch (e) { this.fail("feedstate_parse", e); }
   }
@@ -119,7 +119,7 @@ export class UserFeeds {
       v: 1, program: this.o.programId.toBase58(), set: this.o.set.toBase58(), ...(this.cursor ? { cursor: this.cursor } : {}), ...(this.walk ? { walk: this.walk } : {}),
       feeds: [...this.accepted.values()].map(({ event, createdAt, wokenAt, since, slept }) => ({ event, createdAt, ...(wokenAt !== undefined ? { wokenAt } : {}), ...(since !== undefined ? { since } : {}), ...(slept ? { slept } : {}) })),
       positions: Object.fromEntries([...this.used].flatMap(([f, u]) => (u.pos ? [[f, u.pos]] : []))),
-      pending: [...this.pending.values()], wakes: [...this.wakes.values()], used: [...this.used.keys()], served: this.served, ...(this.seats.fresh ? {} : { places: [...this.seats.held] }), ...(this.rewalk ? { rewalk: true } : {}), nextWalkAt: this.nextWalkAt,
+      pending: [...this.pending.values()], wakes: [...this.wakes.values()], used: [...this.used.keys()], served: this.served, ...(this.seats.fresh ? {} : { places: this.seats.held }), ...(this.rewalk ? { rewalk: true } : {}), nextWalkAt: this.nextWalkAt,
     };
     try {
       const tmp = `${this.o.stateFile}.${process.pid}.tmp`;
@@ -139,7 +139,7 @@ export class UserFeeds {
     try { await this.checkWakes(); } catch (e) { this.fail("feedwake", e); }
     const t = (this.o.now ?? Date.now)(), sec = Math.floor(t / 1000); let checked = false;
     // who would go to sleep and has a place is looked at once more before it is taken back
-    if (this.accepted.size && (t - this.marketAtMs >= MARKET_CHECK_MS || [...this.seats.held.keys()].some((f) => !this.o.first?.includes(f) && !this.awake(this.accepted.get(f)!, sec)))) try { await this.checkMarkets(); this.marketAtMs = t; checked = true; } catch (e) { this.fail("feedmarkets", e); }
+    if (this.accepted.size && (t - this.marketAtMs >= MARKET_CHECK_MS || this.seats.held.some((f) => !this.o.first?.includes(f) && !this.awake(this.accepted.get(f)!, sec)))) try { await this.checkMarkets(); this.marketAtMs = t; checked = true; } catch (e) { this.fail("feedmarkets", e); }
     this.sleepers();
     if (checked) {
       const text = () => JSON.stringify([this.seats.fresh, ...this.seats.held]), was = text();
