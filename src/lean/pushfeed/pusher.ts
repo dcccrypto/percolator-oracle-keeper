@@ -5,7 +5,8 @@
  */
 import { AddressLookupTableAccount, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import { appendArchive, digestOf, type BatchDoc } from "./archive.ts";
-import { buildPostTx, minPostSize, planBatches, type Ctx, type TxMode } from "./batch.ts";
+import { signerFrom, type Signer } from "../signer.ts";
+import { minPostSize, planBatches, postTx, type Ctx, type TxMode } from "./batch.ts";
 import { BATCH_MAX, KIND, SET_SIZE, parseSet, type PostEntry } from "./client.ts";
 import { parseAnyFeed } from "./feed.ts";
 import { unixOf, type PusherConn } from "./endpoints.ts";
@@ -46,7 +47,7 @@ export function isDue(policy: Pick<Policy, "moveBps" | "heartbeatSec">, price: b
 export function postTime(atSec: number, behindSec: number, stored = 0n): bigint { const real = BigInt(Math.floor(atSec)), said = BigInt(Math.floor(atSec - behindSec)); return said < stored && stored <= real ? stored : said; }
 
 export interface PusherOpts {
-  conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; prices: Pick<Prices, "mean" | "last" | "health">; live: boolean; log: Log;
+  conn: PusherConn; programId: PublicKey; set: PublicKey; /** the key of this robot, or a way to its signatures (../signer.ts) */ payer: Keypair | Signer; policies: LoadedPolicy[]; prices: Pick<Prices, "mean" | "last" | "health">; live: boolean; log: Log;
   tickMs?: number; tickPhaseMs?: number; now?: () => number; /** the machine's clock, where `now` is another (`onward`) */ wall?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
   healthFile?: string; archiveDir?: string; lut?: AddressLookupTableAccount | null;
   lowBalanceLamports?: number; balanceEveryMs?: number; landWaitMs?: number; maxEntries?: number; logRepeatMs?: number;
@@ -76,7 +77,9 @@ export class PushFeedPusher {
   private nextPolicies: LoadedPolicy[] | null = null;
   private bh: { v: Blockhash; atMs: number } | null = null;
   private bhFails = 0; private bhRetryAt = 0;
+  private signer: Signer;
   constructor(private o: PusherOpts) {
+    this.signer = signerFrom(o.payer);
     this.h = {
       startedAt: new Date((o.wall ?? o.now ?? Date.now)()).toISOString(), at: "", pusher: o.payer.publicKey.toBase58(), keyIdx: null, dryRun: !o.live, tickMs: o.tickMs ?? 2_000, ticks: 0,
       payerLamports: null, payerLow: false, consecutiveTxFailures: 0, txLanded: 0, txFailed: 0, lastError: "", lastErrorAt: null, consecutiveReadFailures: 0, lastReadAt: null, clockBehindSec: null, prices: null, tokens: null,
@@ -246,13 +249,14 @@ export class PushFeedPusher {
       const one = async (b: (typeof batches)[number]) => {
         const doc: BatchDoc = { v: 1, pusher: payer.publicKey.toBase58(), tickSec: nowSec, markets: b.map((e) => obsByMarket.get(e.market)!) };
         const digest = digestOf(doc);
-        const built = buildPostTx(c, payer, b, digest, bh.blockhash, this.o.lut);
+        const built = postTx(c, b, digest, bh.blockhash, this.o.lut);
         const br: BatchResult = { markets: b.map((e) => e.market), entries: b.length, bytes: built.bytes, mode: built.mode, digest: digest.toString("hex"), dataHex: Buffer.from(built.tx.message.compiledInstructions[0]!.data).toString("hex") };
         res.batches.push(br);
         const list = b.map((e) => `${e.market}:${e.price}±${e.conf}`).join(" ");
         if (!this.o.live) { this.o.log(pfp("DRYRUN", { markets: br.markets.length, bytes: br.bytes, mode: br.mode, digest: br.digest.slice(0, 16), post: list, due: [...dueInfo].map(([m, w]) => `${m}=${w}`).join(",") })); return; }
         try {
           if (this.o.archiveDir) appendArchive(this.o.archiveDir, digest, doc);
+          built.tx.addSignature(payer.publicKey, await this.signer.sign(built.tx.message.serialize()));
           const sig = await conn.sendRawTransaction(built.tx.serialize(), { skipPreflight: true, maxRetries: 3 });
           br.sig = sig; res.sent++;
           this.o.log(pfp("POST", { markets: br.markets.length, bytes: br.bytes, mode: br.mode, digest: br.digest.slice(0, 16), sig: sig.slice(0, 12), post: list }));

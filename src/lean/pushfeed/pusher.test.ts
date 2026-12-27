@@ -7,6 +7,7 @@ import { AddressLookupTableAccount, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Ver
 import { KEYS_MAX, KIND, parseFeed } from "./client.ts";
 import type { PusherConn } from "./endpoints.ts";
 import { loadPolicy, type LoadedPolicy, type Policy } from "./policy.ts";
+import { local, SignerError } from "../signer.ts";
 import { PushFeedPusher, isDue, postTime, type PusherOpts } from "./pusher.ts";
 import { sha256 } from "./batch.ts";
 import { clockAccount, feedAccount, pricesOf, setAccount, type FeedOpts, type Mean } from "./testkit.ts";
@@ -205,6 +206,11 @@ test("a dead pool: an alarm that names market, pool and reason, and whether ther
   await r.pusher.tick(); assert.deepEqual(alarms(), ['PFP ALERT kind=dead_pool market=M0 pools="P1 nothing at its price, P2 empty" price=goes_on']);
   px = undefined; r.now.ms += 2_000; await r.pusher.tick(); assert.equal(alarms().length, 2); assert.ok(alarms()[1]!.endsWith("price=none")); r.now.ms += 2_000; await r.pusher.tick(); assert.equal(alarms().length, 2, "said once in 30 s"); r.now.ms += 30_000; await r.pusher.tick(); assert.equal(alarms().length, 3);
   dead = {}; r.now.ms += 40_000; await r.pusher.tick(); assert.equal(alarms().length, 3); assert.deepEqual((JSON.parse(fs.readFileSync(path.join(r.dir, "health.json"), "utf8")) as { prices: { markets: object } }).prices.markets, { M0: { ageMs: 1, room: 200 }, gone: { dead: { P3: "empty" } } });
+});
+test("a key that is not here (KMS): its signature goes out; without one nothing is sent, and the next beat tries again", async () => {
+  const k = Keypair.generate(), far = local(k, "kms"); let down = false; const r = rig({ opts: { payer: { ...far, sign: async (m) => { if (down) throw new SignerError("KMS Sign: ThrottlingException", true); return far.sign(m); } } } }); r.conn.accounts.set(SET.toBase58(), setAccount({ keys: [{ key: k.publicKey }] }));
+  await r.pusher.init(); down = true; await r.pusher.tick(); assert.equal(r.conn.sent.length, 0); assert.ok(r.logs.some((l) => /^PFP FAIL stage=post .*signer: KMS Sign: ThrottlingException/.test(l))); down = false; r.now.ms += 10_000; await r.pusher.tick(); assert.equal(r.conn.sent.length, 1);
+  const tx = VersionedTransaction.deserialize(r.conn.sent[0]!); assert.deepEqual(Buffer.from(tx.signatures[0]!), Buffer.from(await far.sign(tx.message.serialize())));
 });
 test("health file: per-market value, what the price package says, landed slot, skips, failures, payer balance; low balance alerts", async () => {
   const r = rig({ markets: 2, hashOverride: (i, h) => (i === 1 ? Buffer.alloc(32, 3) : h) }); r.conn.balance = 100_000_000; await r.pusher.init();

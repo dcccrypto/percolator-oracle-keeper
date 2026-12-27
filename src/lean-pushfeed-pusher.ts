@@ -5,6 +5,7 @@
  */
 import { Connection, PublicKey, Transaction, type Commitment, type TransactionInstruction } from "@solana/web3.js";
 import { loadKeypairFile } from "./lean/mainnet-guard.ts";
+import { awsKms, kms, local } from "./lean/signer.ts";
 import { carries, createPrices, type Prices } from "./lean/price/index.ts";
 import { marketOf } from "./lean/price/market.ts";
 import { onward, readProviders, sleep } from "./lean/price/settings.ts";
@@ -29,12 +30,15 @@ function settings() {
     const cfg = parseConfig(process.env, process.argv.slice(2)), providers = readProviders(cfg.providersFile), can = carries(providers), most = carries(providers, cfg.maxTokens);
     if (most.tokens > can.tokens) throw new Error(`PFP_MAX_TOKENS is more than the ${can.tokens} tokens that these providers carry`); if (cfg.firstFeeds.length > most.tokens) throw new Error("PFP_FIRST_FEEDS names more feeds than there are places"); if (!can.accounts) throw new Error("PFP_PROVIDERS: two of the three must take 0.3 calls a second or more");
     const stack = cfg.manifests ? readStack(cfg.manifests) : undefined; if (stack && [stack.core, stack.relay.toBase58(), stack.pushSet].join() !== [cfg.coreProgram, cfg.relayProgram, cfg.set].join()) throw new Error("PFP_MANIFEST is of another stack than PFP_CORE_PROGRAM, PFP_RELAY_PROGRAM and PFP_SET");
-    return { cfg, stack, most, payer: loadKeypairFile(cfg.keypairFile, { cluster: "devnet", what: "PFP_KEYPAIR", warn: log }), providers, programId: new PublicKey(cfg.programId), set: new PublicKey(cfg.set), adapterProgram: new PublicKey(cfg.adapterProgram), coreProgram: new PublicKey(cfg.coreProgram), ...(cfg.relayProgram ? { relayProgram: new PublicKey(cfg.relayProgram) } : {}) };
+    return { cfg, stack, most, key: cfg.keypairFile ? local(loadKeypairFile(cfg.keypairFile, { cluster: "devnet", what: "PFP_KEYPAIR", warn: log })) : undefined, providers, programId: new PublicKey(cfg.programId), set: new PublicKey(cfg.set), adapterProgram: new PublicKey(cfg.adapterProgram), coreProgram: new PublicKey(cfg.coreProgram), ...(cfg.relayProgram ? { relayProgram: new PublicKey(cfg.relayProgram) } : {}) };
   } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); }
 }
 
+/** a key that is not the one in the settings, or no answer: the robot does not start */
+const inKms = async (k: NonNullable<ReturnType<typeof parseConfig>["kms"]>) => { try { return await kms(await awsKms(k.region, k.endpoint), k.keyId, k.address, { ms: 3_000, tries: 3 }); } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); } };
+
 async function main() {
-  const { cfg, stack, most, payer, providers, programId, set, ...programs } = settings(), key = payer.publicKey.toBase58().slice(0, 8);
+  const { cfg, stack, most, key: file, providers, programId, set, ...programs } = settings(), payer = file ?? (await inKms(cfg.kms!)), key = payer.publicKey.toBase58().slice(0, 8);
   // fail closed: every endpoint reports the devnet genesis, before anything is read for real or sent
   const mk = makeConnectionFactory({ share: cfg.rpcShare, log }), ring = new EndpointRing(cfg.rpcUrls, cfg.genesis, (u) => mk(u).getGenesisHash(), mk, log);
   await ring.verifyAll();
@@ -69,7 +73,7 @@ async function main() {
 
   const send = async (ixs: TransactionInstruction[]) => {
     const c = at(), bh = await c.getLatestBlockhash("confirmed"), tx = new Transaction({ feePayer: payer.publicKey, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight }).add(...ixs);
-    tx.sign(payer);
+    tx.addSignature(payer.publicKey, Buffer.from(await payer.sign(tx.serializeMessage())));
     const sig = await c.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 3 }); // the node that simulates may lag the one that leads
     // poll over HTTP (confirmTransaction opens a websocket, which the free RPC rate-limits)
     for (let i = 0; ; i++) {

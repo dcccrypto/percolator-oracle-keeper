@@ -2,7 +2,7 @@
 import { expectedGenesis } from "./endpoints.ts";
 
 export interface PfpConfig {
-  live: boolean; once: boolean; /** the operator gives a robot that has no list one, from this file; then it exits */ list?: string; rpcUrls: string[]; genesis: string; keypairFile: string; programId: string; set: string; /** the three providers of the tokens' pools (../price/settings.ts) */ providersFile: string;
+  live: boolean; once: boolean; /** the operator gives a robot that has no list one, from this file; then it exits */ list?: string; rpcUrls: string[]; genesis: string; /** one of the two: a key file, or a key in KMS (../signer.ts) */ keypairFile?: string; kms?: { keyId: string; region: string; address: string; endpoint?: string }; programId: string; set: string; /** the three providers of the tokens' pools (../price/settings.ts) */ providersFile: string;
   tickMs: number; tickPhaseMs?: number; healthFile?: string; archiveDir?: string; lutFile?: string; landWaitMs: number; rpcShare: number; lowBalanceSol: number;
   /** the feeds announced in the feed log are picked up while running. `relayProgram`: the stack of the rewritten Core (then PFP_ADAPTER_PROGRAM is not needed) */
   feedsEveryMs: number; feedsFile?: string; /** a second place for a copy of that file, once an hour */ feedsCopy?: string; adapterProgram: string; coreProgram: string; relayProgram?: string; /** with it: the public manifests, with commas, one for each exchange of the stack. Only their markets count (`ours.ts`) */ manifests?: string;
@@ -16,6 +16,12 @@ const numEnv = (env: Env, n: string, def: number, lo: number, hi: number): numbe
   const v = Number(raw); if (!Number.isFinite(v) || v < lo || v > hi) throw new Error(`${n} must be a number in [${lo}, ${hi}]`); return v;
 };
 
+/** never both: which key signs must not depend on which of them is found first */
+const keyPlace = (env: Env): Pick<PfpConfig, "keypairFile" | "kms"> => {
+  const keyId = say(env, "PFP_KMS_KEY_ID"), endpoint = say(env, "PFP_KMS_ENDPOINT"); if (!keyId) return { keypairFile: need(env, "PFP_KEYPAIR") };
+  if (say(env, "PFP_KEYPAIR")) throw new Error("PFP_KEYPAIR or PFP_KMS_KEY_ID, not both");
+  return { kms: { keyId, region: need(env, "PFP_KMS_REGION"), address: need(env, "PFP_KMS_ADDRESS"), ...(endpoint ? { endpoint } : {}) } };
+};
 const feedList = (env: Env): string[] => {
   const l = [...new Set((env.PFP_FIRST_FEEDS ?? "").split(/[\s,]+/).filter(Boolean))]; for (const f of l) if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(f)) throw new Error("PFP_FIRST_FEEDS must be feed addresses, with commas between them"); return l;
 };
@@ -26,7 +32,7 @@ export function parseConfig(env: Env, argv: string[]): PfpConfig {
   const relayProgram = say(env, "PFP_RELAY_PROGRAM"), opt = <K extends string>(k: K, n: string) => { const v = say(env, n); return (v ? { [k]: v } : {}) as { [P in K]?: string }; };
   return {
     live: argv.includes("--live"), once: argv.includes("--once"), ...(list ? { list } : {}), rpcUrls: [need(env, "PFP_RPC_URL"), ...(env.PFP_RPC_FALLBACKS ?? "").split(",").map((s) => s.trim()).filter(Boolean)], genesis: expectedGenesis(env.PFP_EXPECT_GENESIS),
-    keypairFile: need(env, "PFP_KEYPAIR"), programId: need(env, "PFP_PROGRAM_ID"), set: need(env, "PFP_SET"), providersFile: need(env, "PFP_PROVIDERS"),
+    ...keyPlace(env), programId: need(env, "PFP_PROGRAM_ID"), set: need(env, "PFP_SET"), providersFile: need(env, "PFP_PROVIDERS"),
     tickMs: numEnv(env, "PFP_TICK_MS", 10_000, 1_000, 60_000), ...(say(env, "PFP_TICK_PHASE_MS") ? { tickPhaseMs: numEnv(env, "PFP_TICK_PHASE_MS", 0, 0, 3_600_000) } : {}),
     ...opt("healthFile", "PFP_HEALTH_FILE"), ...opt("archiveDir", "PFP_ARCHIVE_DIR"), ...opt("lutFile", "PFP_LUT_FILE"), landWaitMs: numEnv(env, "PFP_LAND_WAIT_MS", 5_000, 2_000, 120_000), rpcShare: numEnv(env, "PFP_RPC_SHARE", 0.3, 0.05, 1), lowBalanceSol: numEnv(env, "PFP_LOW_BALANCE_SOL", 0.5, 0, 1_000),
     feedsEveryMs: numEnv(env, "PFP_USER_FEEDS_MS", 3_000, 1_000, 600_000), ...opt("feedsFile", "PFP_USER_FEEDS_STATE"), ...opt("feedsCopy", "PFP_USER_FEEDS_COPY"), ...opt("relayProgram", "PFP_RELAY_PROGRAM"), ...(relayProgram ? { manifests: need(env, "PFP_MANIFEST") } : {}), adapterProgram: say(env, "PFP_ADAPTER_PROGRAM") ?? relayProgram ?? need(env, "PFP_ADAPTER_PROGRAM"), coreProgram: need(env, "PFP_CORE_PROGRAM"),

@@ -37,15 +37,16 @@ export function planBatches<E>(items: E[], size: (batch: E[]) => number, maxEntr
   return out;
 }
 
-/** Legacy when it fits, else v0 with the lookup table. Signed with the pusher key (which is also the fee payer). */
-export function buildPostTx(c: Ctx, payer: Keypair, entries: PostEntry[], digest: Buffer, blockhash: string, lut?: AddressLookupTableAccount | null): { tx: VersionedTransaction; mode: TxMode; bytes: number } {
+/** Legacy when it fits, else v0 with the lookup table. Not signed yet: the pusher key is also the fee payer, and the only signer. */
+export function postTx(c: Ctx, entries: PostEntry[], digest: Buffer, blockhash: string, lut?: AddressLookupTableAccount | null): { tx: VersionedTransaction; mode: TxMode; bytes: number } {
   const sz = postTxSize(c, entries, lut);
   const ixs = [postIx(c, entries, digest)];
   const m = new TransactionMessage({ payerKey: c.pusher, recentBlockhash: blockhash, instructions: ixs });
   const v0 = sz.legacy > MAX_TX_BYTES;
   if (v0 && (sz.v0 === null || sz.v0 > MAX_TX_BYTES)) throw new Error(`Post of ${entries.length} entries is ${Math.min(sz.legacy, sz.v0 ?? Infinity)} B, over ${MAX_TX_BYTES}`);
   const tx = new VersionedTransaction(v0 ? m.compileToV0Message([lut!]) : m.compileToLegacyMessage());
-  tx.sign([payer]);
   return { tx, mode: v0 ? "v0" : "legacy", bytes: tx.serialize().length };
 }
+/** the same, signed with a key that is at hand */
+export function buildPostTx(c: Ctx, payer: Keypair, ...a: Parameters<typeof postTx> extends [Ctx, ...infer R] ? R : never): ReturnType<typeof postTx> { const x = postTx(c, ...a); x.tx.sign([payer]); return x; }
 export const sha256 = (b: Buffer | string): Buffer => createHash("sha256").update(b).digest();
