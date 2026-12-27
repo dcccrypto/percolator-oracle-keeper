@@ -10,7 +10,7 @@ import bs58 from "bs58";
 import { SeatWorld, type Pool, type Seat } from "../../rewrite/e2e/seatworld.js";
 import type { PushFeed } from "../../rewrite/e2e/pushworld.js";
 import { U, core } from "../../rewrite/e2e/world.js";
-import { closeLineBps, closeUnder, closeWinner, sideOver } from "../../rewrite/vendor/companions/orders.js";
+import { askClose, closeLineBps, closeUnder, closeWinner, dropClose, sideOver } from "../../rewrite/vendor/companions/orders.js";
 import { Lanes } from "../lanes.js";
 import type { Clock } from "../nodes.js";
 import { Purse } from "../purse.js";
@@ -115,7 +115,7 @@ const size = (n: bigint) => (n < 0n ? -n : n);
  * (would op 21 be taken now? would op 22 close him?), without anything being done.
  */
 export class Watch {
-  /** slots in which the pool was past its stop with winners against it */ over: number[] = []; /** the longest time from a slot in which that was so until one of its winners was marked or closed, or it was well again */ longest = 0; private since: number | null = null; private last = ""; private past = false;
+  /** slots in which the pool was past its stop with winners against it */ over: number[] = []; /** the longest time from a slot in which that was so until one of its winners was marked or closed, or it was well again */ longest = 0; private since: number | null = null; private last = ""; private past = false; /** the same, but only a close counts: whom a mark hits can step back, and then the pool is not served by it */ held = 0; private heldSince: number | null = null; private was = new Map<string, bigint>();
   /** longest time that a side was too large while op 23 could act */ wide = 0; private wideSince: number | null = null; /** a seat under its line: the longest time until it was closed */ under = 0; private readonly below = new Map<string, number>(); broke = new Set<string>(); readonly start: { pool: number; buffer: number }; /** the last slot in which it was past its stop */ lastOver = 0; private readonly gone = new Set<Seat>();
   /** the longest time that a mark far from its price stood still */ stands = 0; /** in how many slots it was a hundredth or more away, whoever moved it */ away = 0; private still = 0; private marked = -1n;
   constructor(readonly s: Sim, readonly p: Pool, readonly seats: Seat[]) { this.start = { pool: s.money(p.lp), buffer: this.buffer }; s.each.push((slot) => this.look(slot)); }
@@ -127,7 +127,7 @@ export class Watch {
     const wins = mine.filter((x) => pool.size !== 0n && x.size > 0n !== pool.size > 0n), marked = (x: Seat) => { const d = w.get(x.seat)!.data; return d[6] === 2 && BigInt(slot) <= d.readBigUInt64LE(128) + 150n; }, free = wins.filter((x) => !marked(x.x)).sort((x, y) => (size(y.size) > size(x.size) ? 1 : -1))[0], now = wins.map((x) => `${x.p.key}${marked(x.x) ? "*" : ""}${x.size}`).join();
     // (when all of them are marked already, op 21 says nothing about the pool: it is as it was until one is closed)
     const past = (this.past = wins.length > 0 && m.status === core.STATUS.ACTIVE && (free ? w.would([closeWinner(keys, { seat: free.x.seat, portfolio: free.x.pfl })])?.get(free.x.seat.toBase58())?.[6] === 2 : this.past));
-    if (past) { this.over.push(slot); this.lastOver = slot; } if (!past) this.since = null; else if (this.since === null || now !== this.last) this.since = slot; if (this.since !== null) this.longest = Math.max(this.longest, slot - this.since); this.last = now; if (process.env.WATCH && this.since !== null && slot - this.since > Number(process.env.WATCH)) console.log(`${slot} ${m.key.slice(0, 6)} ${slot - this.since} slots: ${now} position ${b.position} mark ${m.markPrice} equity ${b.equity} owed ${b.owed}`);
+    if (past) { this.over.push(slot); this.lastOver = slot; } if (!past) this.since = null; else if (this.since === null || now !== this.last) this.since = slot; if (this.since !== null) this.longest = Math.max(this.longest, slot - this.since); this.last = now; const sizes = new Map(wins.map((x) => [x.p.key, size(x.size)])); if (!past) this.heldSince = null; else if (this.heldSince === null || [...this.was].some(([k, n]) => (sizes.get(k) ?? 0n) < n)) this.heldSince = slot; if (this.heldSince !== null) this.held = Math.max(this.held, slot - this.heldSince); this.was = sizes; if (process.env.WATCH && this.since !== null && slot - this.since > Number(process.env.WATCH)) console.log(`${slot} ${m.key.slice(0, 6)} ${slot - this.since} slots: ${now} position ${b.position} mark ${m.markPrice} equity ${b.equity} owed ${b.owed}`);
     const two = sideOver(cfg, b) > 0n && [1n, -1n].every((z) => mine.some((x) => x.size * z > 0n)); if (!two) this.wideSince = null; else { this.wideSince ??= slot; this.wide = Math.max(this.wide, slot - this.wideSince); }
     const f = w.get(this.p.l.feed.key)!, q = pushPrice({ ...f, slot }, slot, w.unix), feed = typeof q === "string" ? null : { target: q.price, price: q.price, age: q.ageS };
     // a mark that is half a percent or more away from what the relay would take has to move, unless it waits for the pool or nothing was agreed since
@@ -137,5 +137,12 @@ export class Watch {
     const ask = (l: typeof near): void => { const after = w.would([closeUnder(keys, { relayCfg: this.p.l.relay, source: this.p.l.feed.key, seats: l.map(({ x }) => ({ seat: x.seat, portfolio: x.pfl })) })]); if (!after) { if (l.length > 1) for (const x of l) ask([x]); return; } for (const x of l) if (size(holds(readPortfolio(x.x.pfl, after.get(x.p.key)!), m).size) < size(x.size)) closed.add(x.p.key); };
     for (let i = 0; i < near.length; i += 7) ask(near.slice(i, i + 7)); for (const k of this.below.keys()) if (!closed.has(k)) this.below.delete(k); for (const k of closed) { const from = this.below.get(k) ?? slot; this.below.set(k, from); this.under = Math.max(this.under, slot - from); }
   }
+}
+/** Owners who write and withdraw wishes while the pool closes them: `late` slots after one of `all` was marked he asks for a close of one unit at a price that never comes, and drops it when the mark on him is over. Gives back how many asked */
+export function stepBack(s: Sim, p: Pool, all: readonly Seat[], late: number): () => number {
+  const { w } = s, hit = new Map<Seat, number>(), asked = new Map<Seat, number>(); let n = 0;
+  s.each.push((slot) => { for (const x of all) { if (!s.open(x)) continue; const d = w.get(x.seat)!.data, at = asked.get(x), own = { seat: x.seat, signer: x.kp.publicKey };
+    if (at !== undefined) { if (slot - Number(d.readBigUInt64LE(128)) > 151 && slot - at > 90 && w.send([dropClose(p.keys, own)], [x.kp]).ok) { asked.delete(x); hit.delete(x); } } else if (d[6] !== 2) hit.delete(x); else { if (!hit.has(x)) hit.set(x, slot); if (slot - hit.get(x)! >= late - 1 && w.send([askClose(p.keys, { ...own, qty: 1n, worst: Number(w.P(x.pfl).legs[0].side) === 1 ? 1_000n * U : 1n })], [x.kp]).ok) { asked.set(x, slot); n++; } } } });
+  return () => n;
 }
 export { core };
