@@ -16,9 +16,11 @@ import { TX_MAX, errText, txSize } from "../rewrite/core.js";
 import { closeUnder } from "../rewrite/vendor/companions/orders.js";
 import type { Nodes } from "./nodes.js";
 import { LOOK_MS, Reader, type Pins } from "./reader.js";
-import { UNDER_MOST, due, standing, type Job } from "./work.js";
+import { UNDER_MOST, due, standing, type Job, type Kind } from "./work.js";
 
 /** the time between two looks */ const LEAST_MS = 1_000, MOST_MS = 5_000; const SEND_MS = 4_000; /** so many requests at once: nodes refuse more, or a second's worth */ const BURST = 20;
+/** The compute units that a transaction may use, by what is in it: a higher fee is paid for each unit asked for, used or not. The real programs use less than half (`Sim.fullest`): so much for an instruction, and for each seat of ops 22 and 23. What is not in the list may use OTHER_UNITS */
+const UNITS = 25_000, LEAST_UNITS = 50_000, OTHER_UNITS = 400_000, MOST_UNITS = 1_400_000, KNOWN: ReadonlySet<Kind> = new Set(<const>["mark", "ask", "fill", "refresh", "clear", "under", "two"]);
 /** what was sent is sent again when a look so many slots later still shows it */ const SEEN_SLOTS = 5;
 /** a blockhash serves for this long, and for OLD_MS when no new one is to be had (it lives for 150 slots, 30 s at the fastest) */ const HASH_MS = 10_000, OLD_MS = 20_000;
 /** The fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that this very thing waits since it was sent first (not when it may be that the program leaves him alone: that would be paid for ever). Nothing else raises it, and the next thing begins at the bottom.
@@ -56,7 +58,7 @@ export class Saver extends Reader {
     for (const id of this.due.keys()) if (!seen.has(id)) this.due.delete(id); return (this.jobs = out);
   }
   /** the instructions of one part of a transaction: one job, or several seats of one pool in one op 22 */
-  private made(l: readonly Job[]): TransactionInstruction[] { if (!l[0].seat) return l[0].ixs(); const { pool } = this.pools.get(l[0].market)!; return [...(l[0].first ? [l[0].first()] : []), closeUnder(pool.keys, { relayCfg: pool.relay, source: pool.source, seats: l.map((j) => j.seat!) })]; }
+  private made(l: readonly Job[]): TransactionInstruction[] { if (!l[0].seat) return l[0].ixs(); const { pool } = this.pools.get(l[0].market)!; return [...(l[0].first?.() ?? []), closeUnder(pool.keys, { relayCfg: pool.relay, source: pool.source, seats: l.map((j) => j.seat!) })]; }
   /** Sends what is due as far as there are places; does not wait for the answers. Gives back how many transactions */
   send(jobs: readonly Job[], places: number): number {
     this.halvesMost = places; this.halves = 0;
@@ -76,10 +78,10 @@ export class Saver extends Reader {
   private async fire(load: Load): Promise<void> {
     if (!load.length) return; const at = this.slot, jobs = load.flat(), all = jobs.map((j) => this.due.get(j.id)!); for (const d of [...all, this.due.get(`${jobs[0].kind}:${jobs[0].market}`)!]) { d.sent = at; d.first ??= at; }
     const up = Math.max(...jobs.map((j, i) => (j.sure ? Math.floor((at - all[i].first!) / (j.kind === "mark" ? STEP_SLOTS : SEAT_STEP_SLOTS)) : 0))), tries = Math.max(...all.map((d) => d.tries++)), parts = load.map((l) => this.made(l)), text = `${jobs[0].text}${jobs.length > 1 ? ` and ${jobs.length - 1} more` : ""}`;
-    const units = load.length > 1 || jobs[0].first ? 1_400_000 : 400_000, r = await this.hand(parts.flat(), Math.min(this.o.feeMost ?? 1_000_000, FEE * 4 ** up), units, tries); if (r.ok) { this.sends.sent++; this.o.log(`SENT ${text} | ${r.sig}`); return; }
+    const units = Math.max(LEAST_UNITS, Math.min(MOST_UNITS, load.reduce((n, l, i) => n + (KNOWN.has(l[0].kind) ? UNITS * (parts[i].length + (l[0].seat ? l.length : l[0].kind === "two" ? 2 : 0)) : OTHER_UNITS), 0))), r = await this.hand(parts.flat(), Math.min(this.o.feeMost ?? 1_000_000, FEE * 4 ** up), units, tries); if (r.ok) { this.sends.sent++; this.o.log(`SENT ${text} | ${r.sig}`); return; }
     if (!r.refused) { this.sends.lost++; for (const d of all) d.sent = -Infinity; this.say("send", `NOT SENT ${text}: ${r.why}`); return; }
-    this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length === 1 && jobs.length > 1 && r.index === parts[0].length - 1 && this.halves + 2 <= this.halvesMost) { this.halves += 2; const h = Math.ceil(jobs.length / 2); await Promise.all([jobs.slice(0, h), jobs.slice(h)].map((l) => this.fire(this.still([l])))); return; } /* (op 22 does not say whom it refused: each half goes alone) */ if (load.length < 2 || r.index < 0 || r.index >= load.length) return; // (each part of such a one is one instruction)
-    await this.fire(this.still(load.filter((_, i) => i !== r.index)));
+    this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length === 1 && jobs.length > 1 && r.index === parts[0].length - 1 && this.halves + 2 <= this.halvesMost) { this.halves += 2; const h = Math.ceil(jobs.length / 2); await Promise.all([jobs.slice(0, h), jobs.slice(h)].map((l) => this.fire(this.still([l])))); return; } /* (op 22 does not say whom it refused: each half goes alone) */ let n = 0; const which = r.index < 0 ? -1 : parts.findIndex((p) => (n += p.length) > r.index); if (load.length < 2 || which < 0) return;
+    await this.fire(this.still(load.filter((_, i) => i !== which)));
   }
   private async hand(ixs: readonly TransactionInstruction[], fee: number, units: number, skip: number): Promise<Fired> {
     try {
