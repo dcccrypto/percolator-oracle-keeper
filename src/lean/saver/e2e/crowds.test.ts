@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { ComputeBudgetProgram, Transaction } from "@solana/web3.js";
 import { missingPush } from "../../rewrite/e2e/pushworld.js";
 import { test } from "../../rewrite/e2e/world.js";
-import type { Seat } from "../../rewrite/e2e/seatworld.js";
+import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { prime } from "./machine.js";
 import { Sim, Watch, crankOf, type Habit } from "./sim.js";
 
@@ -31,7 +31,7 @@ for (const delay of [null, 0, 2]) test(`REVIEW_S4 the winner closes until the po
   for (let i = 0; i < 12; i++) { const x = now(), d = x.held - x.line; let q = (d * 1_000_000n) / x.mark; if (!i) q -= q / 100n; if (q <= 0n || !w.fill(him, false, q, true).ok) break; } const small = now(); if (delay === null) { prime(s, p, 0.25); s.saver([s.node()]); }
   const see = new Watch(s, p, [him]); await s.run(30); s.price(p, 2); const from = w.M(p.l.market).markPrice; await s.run(300); c.diagnostic(`it held ${small.held} of ${small.line * 200n}, served within ${see.longest}, mark ${from} -> ${w.M(p.l.market).markPrice}`); assert.ok(see.longest <= 10, `${see.longest}`); assert.equal(s.open(him), false); assert.ok(w.M(p.l.market).markPrice > from);
 });
-for (const floor of [0, 1_000_000]) test(`REVIEW_S6 the chain takes nothing under a fee of ${floor}, and the only node is 35 slots late: the fee that the marks climbed to serves the stop as well`, T, async (c) => {
+for (const floor of [0, 1_000_000]) test(`REVIEW_S6 the chain takes nothing under a fee of ${floor}, and the only node is 35 slots late: the pool is served within 50 slots`, T, async (c) => {
   const s = new Sim(3); s.slotMs = [240, 240]; const p = await s.market("B", 50_000), l = Array.from({ length: 5 }, () => s.sit(p, 1_800, true, 9_000)); prime(s, p, 0.185); const see = new Watch(s, p, l), dear: Habit = { lag: 35, also: (m, a) => { if (m !== "sendTransaction") return undefined; let fee = 0; for (const i of Transaction.from(a[0]).instructions) if (i.programId.equals(ComputeBudgetProgram.programId) && i.data[0] === 3) fee = Number(i.data.readBigUInt64LE(1)); return fee < floor ? "lost" : undefined; } };
   s.saver([s.node(dear)], { perMin: 240 }); await s.run(60); s.price(p, 3); await s.run(600, () => !l.some((x) => s.open(x))); c.diagnostic(`served within ${see.longest} slots, ${see.over.length} past the stop, ${(see.left * 100).toFixed(1)} % left`); assert.ok(see.over.length > 0); assert.ok(see.longest <= 50, `${see.longest}`); assert.equal(l.filter((x) => s.open(x)).length, 0); assert.ok(see.paid <= 0);
 });
@@ -45,4 +45,10 @@ test("ATOMS_ALONE the program refuses every close that takes the mark along: the
   const s = new Sim(3); s.slotMs = [240, 240]; const p = await s.market("T0", 50_000), l = Array.from({ length: 3 }, () => s.sit(p, 3_000, true, 9_000)), see = new Watch(s, p, l); let both = 0, relay = s.pins.feedRelay, rc = s.pins.riskController!;
   const no: Habit = { also: (m, a) => { if (m !== "sendTransaction") return undefined; const of = Transaction.from(a[0]).instructions; if (!of.at(-2)?.programId.equals(relay!) || !of.some((i) => i.programId.equals(rc) && i.data[0] === 16)) return undefined; both++; throw Object.assign(new Error("Transaction simulation failed: Error processing Instruction 4: custom program error: 0x3d8"), { logs: [] }); } };
   s.saver([s.node(no)]); await s.run(60); s.price(p, 1.2); await s.run(20); prime(s, p, 0.25); await s.run(400, () => !l.some((x) => s.open(x))); c.diagnostic(`${both} refused, served within ${see.longest} slots`); assert.ok(both > 0, "none took the mark along"); assert.ok(see.longest <= N, `${see.longest}`); assert.equal(l.filter((x) => s.open(x)).length, 0);
+});
+// (the review of 27 Dec, second round, point 1: a fee that stayed up while prices moved cost 47 SOL a day, for ever, after 12 s in which nothing landed)
+for (const [what, floor, first] of [["nothing at all lands", Infinity, false], ["the chain takes nothing under the highest fee", 1_000_000, false], ["somebody outbids us on one of them", 1_000_000, true]] as const) test(`FEE_FALLS four restless markets, and for 60 slots ${what}: after that each transaction costs what it did before`, T, async (c) => {
+  const s = new Sim(5), { w } = s; s.slotMs = [240, 240]; const l: Pool[] = []; for (let i = 0; i < 4; i++) { const p = await s.market(`F${i}`, 50_000); s.sit(p, 2_000, true, 9_000); s.sit(p, 1_500, false, 9_000); l.push(p); } const hot = l[0].l.market.toBase58(); let busy = false, fees: number[] = [];
+  const k = s.saver([s.node({ also: (m, a) => { if (m !== "sendTransaction") return undefined; let fee = 0; const tx = Transaction.from(a[0]); for (const i of tx.instructions) if (i.programId.equals(ComputeBudgetProgram.programId) && i.data[0] === 3) fee = Number(i.data.readBigUInt64LE(1)); fees.push(fee); return busy && fee < floor && (!first || tx.instructions.some((i) => i.keys.some((x) => x.pubkey.toBase58() === hot))) ? "lost" : undefined; } })], { perMin: 120 });
+  const px = l.map(() => 1), top = () => Math.max(...fees); s.each.push((slot) => { if (slot % 4 === 0) for (const [i, p] of l.entries()) s.price(p, (px[i] *= 1 + s.between(-0.002, 0.002))); }); await s.run(200); assert.equal(top(), 5_000); busy = true; await s.run(60); const most = top(); busy = false; await s.run(60); fees = []; await s.run(400); c.diagnostic(`up to ${most}, later ${fees.length} at ${top()}, ${JSON.stringify(k.sends)}`); assert.ok(most >= 80_000); assert.ok(fees.length > 30); assert.equal(top(), 5_000);
 });

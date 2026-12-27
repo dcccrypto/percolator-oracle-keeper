@@ -10,7 +10,7 @@
  * Launches, fees, records, owners' wishes, tidying: another process (helper.ts). Whether this one does its work is said by a third (outsider.ts), not by itself.
  */
 import bs58 from "bs58";
-import { ComputeBudgetProgram, Transaction, type Keypair, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Transaction, VersionedTransaction, type Keypair, type TransactionInstruction } from "@solana/web3.js";
 import { refusal, type Fired } from "../rewrite/answers.js";
 import { TX_MAX, errText, txSize } from "../rewrite/core.js";
 import { closeUnder } from "../rewrite/vendor/companions/orders.js";
@@ -21,7 +21,8 @@ import { UNDER_MOST, due, standing, type Job } from "./work.js";
 /** the time between two looks */ const LEAST_MS = 1_000, MOST_MS = 5_000; const SEND_MS = 4_000; /** so many requests at once: nodes refuse more, or a second's worth */ const BURST = 20;
 /** what was sent is sent again when a look so many slots later still shows it */ const SEEN_SLOTS = 5;
 /** a blockhash serves for this long, and for OLD_MS when no new one is to be had (it lives for 150 slots, 30 s at the fastest) */ const HASH_MS = 10_000, OLD_MS = 20_000;
-/** the fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that the thing is due (not when it may be that the program leaves him alone: that would be paid for ever) */ const FEE = 5_000, STEP_SLOTS = 12, /** (marks are due every ten slots or so while a price moves) */ CALM_SLOTS = 60;
+/** The fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that this very thing waits since it was sent first (not when it may be that the program leaves him alone: that would be paid for ever). Nothing else raises it, and the next thing begins at the bottom.
+ * Marks are due all day; what is about a seat is rare and has money on it, so that is offered at the top when it is sent again */ const FEE = 5_000, STEP_SLOTS = 12, SEAT_STEP_SLOTS = 1;
 interface Due { since: number; /** when it was sent first: what waits for its place is not late, only what does not work is */ first: number | null; sent: number; tries: number }
 
 /** one transaction: its parts */ type Load = Job[][];
@@ -31,7 +32,7 @@ export class Saver extends Reader {
   constructor(readonly o: { nodes: Nodes; pins: Pins; payer: Keypair; live: boolean; /** requests a minute that we may make */ perMin: number; feeMost?: number; dice?: () => number; log: (l: string) => void }) { super(o); }
 
   /** halves of what was refused that this look has sent: never more than it had places, and the next one counts them as its own requests */ private halves = 0; private halvesMost = 0;
-  /** what was due at the last look */ private jobs: Job[] = []; /** how often the fee was raised on each market, and when something was due there last. It stays up until nothing was for CALM_SLOTS, so the next step does not climb from the bottom again */ private readonly raised = new Map<string, { up: number; slot: number }>();
+  /** what was due at the last look */ private jobs: Job[] = [];
   /** more is due than there were places for: then a second look at who waits is worth less than a place */ private short = false;
   protected override get apart(): number { return 30_000 / this.o.perMin; }
   /** a fifth of the requests */ protected override get most(): number { return this.short ? 1 : Math.max(1, Math.min(4, Math.floor((this.o.perMin * MOST_MS) / 60_000 / 5))); }
@@ -52,7 +53,7 @@ export class Saver extends Reader {
   plan(): Job[] {
     const out: Job[] = [], seen = new Set<string>(), late = (id: string) => { const d = this.due.get(id); return d && d.first !== null ? this.slot - d.first : 0; };
     for (const j of this.wants(late)) { if (j.kind === "mark") j.id += `:${this.pools.get(j.market)!.pool.m.lastOracleSlot}`; out.push(j); for (const id of [j.id, `${j.kind}:${j.market}`]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0 }); }}
-    for (const id of this.due.keys()) if (!seen.has(id)) this.due.delete(id); for (const [k, x] of this.raised) if (out.some((j) => j.market === k)) x.slot = this.slot; else if (this.slot - x.slot > CALM_SLOTS) this.raised.delete(k); return (this.jobs = out);
+    for (const id of this.due.keys()) if (!seen.has(id)) this.due.delete(id); return (this.jobs = out);
   }
   /** the instructions of one part of a transaction: one job, or several seats of one pool in one op 22 */
   private made(l: readonly Job[]): TransactionInstruction[] { if (!l[0].seat) return l[0].ixs(); const { pool } = this.pools.get(l[0].market)!; return [...(l[0].first ? [l[0].first()] : []), closeUnder(pool.keys, { relayCfg: pool.relay, source: pool.source, seats: l.map((j) => j.seat!) })]; }
@@ -74,8 +75,7 @@ export class Saver extends Reader {
   private still(load: Load): Load { return load.filter((l) => l.every((j) => this.due.has(j.id) && this.pools.has(j.market))); }
   private async fire(load: Load): Promise<void> {
     if (!load.length) return; const at = this.slot, jobs = load.flat(), all = jobs.map((j) => this.due.get(j.id)!); for (const d of [...all, this.due.get(`${jobs[0].kind}:${jobs[0].market}`)!]) { d.sent = at; d.first ??= at; }
-    const since = Math.min(...all.map((d) => d.first!)), tries = Math.max(...all.map((d) => d.tries++)), parts = load.map((l) => this.made(l)), text = `${jobs[0].text}${jobs.length > 1 ? ` and ${jobs.length - 1} more` : ""}`;
-    const sure = jobs.filter((j) => j.sure), up = sure.length ? Math.max(Math.floor((at - since) / STEP_SLOTS), ...sure.map((j) => this.raised.get(j.market)?.up ?? 0)) : 0; for (const j of sure) this.raised.set(j.market, { up, slot: at });
+    const up = Math.max(...jobs.map((j, i) => (j.sure ? Math.floor((at - all[i].first!) / (j.kind === "mark" ? STEP_SLOTS : SEAT_STEP_SLOTS)) : 0))), tries = Math.max(...all.map((d) => d.tries++)), parts = load.map((l) => this.made(l)), text = `${jobs[0].text}${jobs.length > 1 ? ` and ${jobs.length - 1} more` : ""}`;
     const units = load.length > 1 || jobs[0].first ? 1_400_000 : 400_000, r = await this.hand(parts.flat(), Math.min(this.o.feeMost ?? 1_000_000, FEE * 4 ** up), units, tries); if (r.ok) { this.sends.sent++; this.o.log(`SENT ${text} | ${r.sig}`); return; }
     if (!r.refused) { this.sends.lost++; for (const d of all) d.sent = -Infinity; this.say("send", `NOT SENT ${text}: ${r.why}`); return; }
     this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length === 1 && jobs.length > 1 && r.index === parts[0].length - 1 && this.halves + 2 <= this.halvesMost) { this.halves += 2; const h = Math.ceil(jobs.length / 2); await Promise.all([jobs.slice(0, h), jobs.slice(h)].map((l) => this.fire(this.still([l])))); return; } /* (op 22 does not say whom it refused: each half goes alone) */ if (load.length < 2 || r.index < 0 || r.index >= load.length) return; // (each part of such a one is one instruction)
@@ -83,7 +83,7 @@ export class Saver extends Reader {
   }
   private async hand(ixs: readonly TransactionInstruction[], fee: number, units: number, skip: number): Promise<Fired> {
     try {
-      const { nodes, payer, live } = this.o, tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: await this.blockhash() }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: units - (this.count = (this.count + 1) % 5_000) }), ...ixs, ComputeBudgetProgram.setComputeUnitPrice({ microLamports: fee })); tx.sign(payer); const raw = tx.serialize(), sig = bs58.encode(tx.signature!); if (!live) return { ok: true, sig: "DRY" };
+      const { nodes, payer, live } = this.o, tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: await this.blockhash() }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: units - (this.count = (this.count + 1) % 5_000) }), ...ixs, ComputeBudgetProgram.setComputeUnitPrice({ microLamports: fee })); if (!live) { /* (nothing is signed; the node says what the programs would) */ const { value: v } = await nodes.ask("simulateTransaction", (c) => c.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "confirmed" }), { ms: SEND_MS, skip }); return v.err ? refusal({ message: JSON.stringify(v.err), logs: v.logs ?? [] }) : { ok: true, sig: "DRY" }; } tx.sign(payer); const raw = tx.serialize(), sig = bs58.encode(tx.signature!);
       const give = (skip: number) => nodes.ask<Fired>("sendTransaction", (c) => c.sendRawTransaction(raw, { preflightCommitment: "confirmed" }).then(() => ({ ok: true as const, sig }), (e) => { const r = refusal(e); if (/already been processed/i.test(r.why)) return { ok: true as const, sig }; if (/blockhash not found/i.test(r.why)) this.hash = null; if (r.refused) return r; throw e; }), { ms: SEND_MS, skip }), answer = await give(skip);
       if (answer.ok && skip >= 2) void give(skip + 1).catch(() => undefined); return answer; // (it was sent before and nothing came of it: the same bytes once more, through the next node. They can land only once)
     } catch (e) { return refusal(e); }

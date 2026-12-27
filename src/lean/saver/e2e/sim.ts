@@ -41,7 +41,7 @@ const memo = (...l: PublicKey[]): void => { for (const k of l) { const t = k.toB
 export class Sim {
   readonly w: SeatWorld; readonly dice: () => number; /** ms */ t: number; private readonly timers: { at: number; n: number; f: () => void }[] = []; private count = 0; private slotAt: number;
   /** what happens after each slot */ readonly each: ((slot: number) => void)[] = []; private readonly hist = new Map<string, Hist[]>(); private keeps = 0;
-  /** length of a slot in ms: from, to */ slotMs: [number, number] = [200, 400]; readonly savers: { is: Process; stop: AbortController; done: Promise<void> }[] = []; readonly lines: string[] = [];
+  /** length of a slot in ms: from, to */ slotMs: [number, number] = [200, 400]; readonly savers: { is: Process; stop: AbortController; done: Promise<void>; /** SOL paid by its key so far, and in how many ms */ paid: () => { sol: number; ms: number } }[] = []; readonly lines: string[] = [];
   constructor(readonly seed = 1, programs?: Record<string, string>) { let n = 0; /* (the keys follow from the seed too: their order decides who comes first) */ Keypair.generate = () => Keypair.fromSeed(createHash("sha256").update(`${seed}/${n++}`).digest()); this.w = new SeatWorld(programs); this.dice = seeded(seed); this.t = this.w.ms; this.slotAt = this.t; for (let i = 0; i < 3; i++) this.dice(); }
   readonly clock: Clock = { now: () => this.t, sleep: (ms) => new Promise((r) => { this.timers.push({ at: this.t + Math.max(0, ms), n: this.count++, f: r }); }) };
   between(a: number, b: number): number { return a + (b - a) * this.dice(); }
@@ -69,7 +69,7 @@ export class Sim {
     const { w } = this, n = this.savers.length, payer = o.payer ?? (n ? Keypair.generate() : w.keeperKey); if (payer !== w.keeperKey) w.set(payer.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000_000);
     const log = (i: number) => (l: string) => { const x = `${w.slot} #${n}${nodes.length > 1 ? `.${i}` : ""} ${l}`; this.lines.push(x); if (process.env.VERBOSE) console.log(x); };
     const is = new Process({ nodes, clock: this.clock, log: log(-1), inTurn: !!o.as, make: (nodes, i) => new (o.as ?? Saver)({ nodes, pins: this.pins, payer, live: true, perMin: o.perMin ?? 240, dice: seeded(this.seed * 7 + n + 1_000 * i), log: log(i) }) }), stop = new AbortController();
-    this.savers.push({ is, stop, done: is.run(stop.signal) }); return is;
+    const had = w.get(payer.publicKey)!.lamports, from = this.t; this.savers.push({ is, stop, done: is.run(stop.signal), paid: () => ({ sol: (had - w.get(payer.publicKey)!.lamports) / 1e9, ms: this.t - from }) }); return is;
   }
   /** it ends, whatever was on its way */
   kill(s: Process): void { this.savers.find((x) => x.is === s)?.stop.abort(); }
@@ -112,7 +112,7 @@ const size = (n: bigint) => (n < 0n ? -n : n);
 export class Watch {
   /** slots in which the pool was past its stop with winners against it */ over: number[] = []; /** the longest time from a slot in which that was so until one of its winners was marked or closed, or it was well again */ longest = 0; private since: number | null = null; private last = ""; private past = false;
   /** longest time that a side was too large while op 23 could act */ wide = 0; private wideSince: number | null = null; /** a seat under its line: the longest time until it was closed */ under = 0; private readonly below = new Map<string, number>(); broke = new Set<string>(); readonly start: { pool: number; buffer: number }; /** the last slot in which it was past its stop */ lastOver = 0; private readonly gone = new Set<Seat>();
-  /** the longest time that a mark far from its price stood still */ stands = 0; private still = 0; private marked = -1n;
+  /** the longest time that a mark far from its price stood still */ stands = 0; /** in how many slots it was a hundredth or more away, whoever moved it */ away = 0; private still = 0; private marked = -1n;
   constructor(readonly s: Sim, readonly p: Pool, readonly seats: Seat[]) { this.start = { pool: s.money(p.lp), buffer: this.buffer }; s.each.push((slot) => this.look(slot)); }
   get buffer(): number { return Number(this.s.w.M(this.p.l.market).buffer) / 1e6; }
   /** what is left of the pool's money */ get left(): number { return this.s.money(this.p.lp) / this.start.pool; }
@@ -126,7 +126,7 @@ export class Watch {
     const two = sideOver(cfg, b) > 0n && [1n, -1n].every((z) => mine.some((x) => x.size * z > 0n)); if (!two) this.wideSince = null; else { this.wideSince ??= slot; this.wide = Math.max(this.wide, slot - this.wideSince); }
     const f = w.get(this.p.l.feed.key)!, q = pushPrice({ ...f, slot }, slot, w.unix), feed = typeof q === "string" ? null : { target: q.price, price: q.price, age: q.ageS };
     // a mark that is half a percent or more away from what the relay would take has to move, unless it waits for the pool or nothing was agreed since
-    const pays = typeof q !== "string" && FR.paceRoom(FR.parseRelayCfg(w.get(this.p.l.relay)!.data), m.markPrice, { aggCount: q.aggCount! }, BigInt(slot)) * 200n >= m.markPrice, far = feed && pays && !past && m.status === core.STATUS.ACTIVE && m.oiLong > 0n && (feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 200n >= m.markPrice; if (!far || m.lastOracleSlot !== this.marked) this.still = slot; this.marked = m.lastOracleSlot; this.stands = Math.max(this.stands, slot - this.still);
+    const pays = typeof q !== "string" && FR.paceRoom(FR.parseRelayCfg(w.get(this.p.l.relay)!.data), m.markPrice, { aggCount: q.aggCount! }, BigInt(slot)) * 200n >= m.markPrice, far = feed && pays && !past && m.status === core.STATUS.ACTIVE && m.oiLong > 0n && (feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 200n >= m.markPrice; if (far && (feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 100n >= m.markPrice) this.away++; if (!far || m.lastOracleSlot !== this.marked) this.still = slot; this.marked = m.lastOracleSlot; this.stands = Math.max(this.stands, slot - this.still);
     // (op 22 closes nobody who is over his line at the mark, so it is asked only for the others, and a little more: seven at once, and each alone when it refuses them together)
     const near = mine.filter((x) => { const money = x.had + x.gain; if (money < 0n) this.broke.add(x.p.key); return money * 10_000n * 1_000_000n * 100n < size(x.size) * m.markPrice * closeLineBps({ book: true, ...m }) * 102n; }), closed = new Set<string>();
     const ask = (l: typeof near): void => { const after = w.would([closeUnder(keys, { relayCfg: this.p.l.relay, source: this.p.l.feed.key, seats: l.map(({ x }) => ({ seat: x.seat, portfolio: x.pfl })) })]); if (!after) { if (l.length > 1) for (const x of l) ask([x]); return; } for (const x of l) if (size(holds(readPortfolio(x.x.pfl, after.get(x.p.key)!), m).size) < size(x.size)) closed.add(x.p.key); };

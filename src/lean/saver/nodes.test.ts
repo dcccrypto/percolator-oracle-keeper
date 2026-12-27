@@ -40,5 +40,6 @@ test("once the time is up no further node is asked", async () => {
 });
 test("RULE_6 on a public cluster no node is taken that was not named: without LEAN_RPC_FALLBACKS it does not start, `off` means its own node alone", () => {
   const from = (env: Record<string, string>, cluster = "devnet") => nodesFrom(env, cluster, null, () => undefined).map((c) => c.rpcEndpoint), a = "https://a.invalid", b = "https://b.invalid";
+  for (const none of ["", "  ", ",,", " , "]) assert.throws(() => from({ LEAN_RPC_URL: a, LEAN_RPC_FALLBACKS: none }), /names no node/); assert.deepEqual(from({ LEAN_RPC_URL: `${a}/x?key=A`, LEAN_RPC_FALLBACKS: `https://A.invalid/x/?key=A,${b}/,${b},${a}/x?key=a` }), [`${a}/x?key=A`, `${b}/`, `${a}/x?key=a`], "one node twice is one");
   assert.throws(() => from({ LEAN_RPC_URL: a }), /LEAN_RPC_FALLBACKS is required/); assert.throws(() => from({ LEAN_RPC_FALLBACKS: a }), /LEAN_RPC_URL is required/); assert.deepEqual(from({ LEAN_RPC_URL: a, LEAN_RPC_FALLBACKS: "off" }), [a]); assert.deepEqual(from({ LEAN_RPC_URL: a, LEAN_RPC_FALLBACKS: `${b},${a}` }), [a, b]); assert.deepEqual(from({ LEAN_RPC_URL: "http://127.0.0.1:1" }, "local"), ["http://127.0.0.1:1"]);
 });
