@@ -30,6 +30,7 @@ jobs:
           LEAN_REAL_PROGRAMS: "1"
         run: |
           . ./seeds.env
+          if [ $(( ${{ matrix.part }} % 2 )) = 1 ]; then FROM=$FROM2; TO=$TO2; fi # (from ten million on: crowds, an outsider, worlds in which nobody saves)
           for i in 0 1 2 3; do { STEP=48 SEEDS=$(( FROM + 4 * ${{ matrix.part }} + i ))-$TO SECS=$SECS timeout $(( SECS + 120 )) node --import tsx/esm src/lean/saver/e2e/machine.ts || echo "0 ENDED BADLY $i"; } > out.$i 2>&1 & done; wait
           cat out.? | sort -n | sed 's/^/@@ /'
           grep -q " served " out.? || { echo "no world was run"; exit 1; }
