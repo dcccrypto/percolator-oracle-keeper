@@ -9,6 +9,8 @@ import * as ord from "../../rewrite/vendor/companions/orders.js";
 import { deriveTakerRec, parseRiskCfg, parseTakerRec } from "../../rewrite/vendor/companions/risk.js";
 import { parseMarketRecord } from "../../rewrite/vendor/companions/launcher.js";
 import { Helper } from "../helper.js";
+import { Nodes } from "../nodes.js";
+import { Outsider } from "../outsider.js";
 import { Sim, crankOf, type Habit } from "./sim.js";
 
 const T = { skip: missingPush, timeout: 300_000 };
@@ -21,6 +23,12 @@ const earn = (s: Sim, p: Pool, usd: number) => { const a = s.sit(p, 500, true, 9
 test("HELP_FIRST a new market has its first price seconds after its creator is done, follows its feed, and its price never gets too old", T, async (c) => {
   const s = new Sim(3), { w } = s, f = w.pushFeed("NEW", U); help(s); await s.run(100); const l = w.launchUser(f), t0 = s.t; await s.run(200, () => w.M(l.market).markPrice > 0n); const first = (s.t - t0) / 1_000; assert.ok(first <= 8, `${first} s`); await s.run(60);
   w.post(f, (U * 104n) / 100n); const slots = await s.run(400, () => w.M(l.market).markPrice >= (U * 1_039n) / 1_000n); let old = 0; s.each.push(() => { const m = w.M(l.market); old = Math.max(old, (w.slot - Number(m.lastOracleSlot)) / Number(m.maxStaleness)); }); await s.run(3_000); c.diagnostic(`first price after ${first} s, 4 % within ${slots} slots, at most ${(old * 100).toFixed(0)} % of its life`); assert.ok(old < 0.95); assert.ok(slots < 400); fine(s);
+});
+// (found by live-test-1225 beside c51: since then the relay asks for the pool in each market that ever had a position, and the helper cranked without it. 984 for ever, and nobody could open there again)
+test("HELP_EMPTY nine markets whose last position was closed: their marks follow the feeds and never get too old, and people can open there again; without a helper the outsider says it", T, async (c) => {
+  const s = new Sim(13), { w } = s, l: Pool[] = []; s.slotMs = [240, 240]; for (let i = 0; i < 9; i++) { const p = await s.market(`T${i}`, 50_000), a = s.sit(p, 500, true, 9_000), b = s.sit(p, 400, false, 9_000); l.push(p); for (const [x, buys] of [[a, false], [b, true]] as const) { const r = w.fill(x, buys, 10_000n * U, true); assert.ok(r.ok, `${r.code}`); } } assert.ok(l.every((p) => M(s, p).oiLong === 0n && M(s, p).oiShort === 0n));
+  const o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: s.pins, log: () => undefined }); void o.run(new AbortController().signal); const says: number[] = []; for (const p of l) s.price(p, 1.04); await s.run(300); says.push(o.verdict().code); for (const p of l) s.price(p, 1); await s.run(60); says.push(o.verdict().code); await s.run(4_600); const late = o.verdict(); c.diagnostic(`nobody works: ${says} and ${late.code}, ${late.reasons[0]}`); assert.deepEqual(says, [0, 0]); assert.equal(late.code, 1); assert.match(late.reasons[0], /nobody can open there/);
+  const k = help(s); await s.run(100); for (const p of l) s.price(p, 1.04); const n = await s.run(400, () => l.every((p) => M(s, p).markPrice >= (U * 1_039n) / 1_000n)); let old = 0; s.each.push(() => { for (const p of l) { const m = M(s, p); old = Math.max(old, (w.slot - Number(m.lastOracleSlot)) / Number(m.maxStaleness)); } }); await s.run(3_000); c.diagnostic(`4 % within ${n} slots, at most ${(old * 100).toFixed(0)} % of its life, ${JSON.stringify(k.sends)}, fullest ${JSON.stringify(s.fullest())}`); assert.ok(n < 400); assert.ok(old < 0.5); assert.ok(s.fullest().part <= 0.5); assert.equal(o.verdict().code, 0, o.verdict().reasons.join()); for (const p of l) assert.ok(s.open(s.sit(p, 300, true, 9_000))); fine(s);
 });
 test("HELP_MANY 120 markets that strangers launched, 120 requests a minute: all have prices, and a new one gets its first soon", T, async (c) => {
   const s = new Sim(4), { w } = s, feeds = [1, 2, 3].map((i) => w.pushFeed(`F${i}`, U)), l = Array.from({ length: 120 }, (_, i) => w.launchUser(feeds[i % 3])); help(s, [{}], 120); const n = await s.run(600, () => l.every((x) => w.M(x.market).markPrice > 0n)); assert.ok(n < 600); const young = w.launchUser(feeds[0]), m = await s.run(300, () => w.M(young.market).markPrice > 0n); c.diagnostic(`${n} slots for all, ${m} for a new one, ${s.savers[0].is.asked} requests in ${(n + m) * 0.3} s`); assert.ok(m < 100, `${m}`); fine(s);

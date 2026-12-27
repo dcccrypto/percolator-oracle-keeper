@@ -17,13 +17,12 @@ import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, ge
 import { isOpen, keyOf, mkt, type Mkt, type Pfl } from "../rewrite/core.js";
 import { check, deadLegs, shortOf } from "../rewrite/plan.js";
 import { STATUS, claimResolved, clearDeadLeg, deriveDexVault, marketsOf, refreshPortfolio, resolveMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
-import { crank as crankMark } from "../rewrite/vendor/companions/feedrelay.js";
 import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda, distribute, parseLauncherCfg } from "../rewrite/vendor/companions/launcher.js";
 import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose } from "../rewrite/vendor/companions/orders.js";
 import { REC_SIZE, crank, isUserMarket, parseRiskCfg, parseTakerRec, syncRec } from "../rewrite/vendor/companions/risk.js";
 import type { Rec } from "./reader.js";
 import { Saver } from "./saver.js";
-import { RENEW, sizeOf, type Job, type Kind, type Pool } from "./work.js";
+import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
 
 /** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000;
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
@@ -80,7 +79,7 @@ export class Helper extends Saver {
   private ofMarket(x: Pool, slot: bigint, all: readonly Pfl[]): Job[] {
     const { percolator, dex, riskController } = this.o.pins, { m, feed, lp, keys } = x, k = m.key, market = keyOf(k), out: Job[] = [], one = new Map([[k, m]]), add = (kind: Kind, who: string, worth: bigint, ixs: Job["ixs"], text = who.slice(0, 6)) => out.push(job(kind, who, k, worth, `${kind} ${x.name} ${text}`, ixs));
     const refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: marketsOf(p).map((y) => y.market) }), active = m.status === STATUS.ACTIVE, held = m.oiLong > 0n || m.oiShort > 0n, seats = all.filter((p) => p.key !== lp?.key);
-    if (active && feed && !held) { const gap = m.markPrice === 0n ? 10_000n : ((feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 10_000n) / m.markPrice; if (gap >= GAP_BPS || (slot - m.lastOracleSlot) * RENEW >= m.maxStaleness) add("mark", k, 1n, () => [crankMark(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator })], ""); }
+    if (active && feed && !held) { const gap = m.markPrice === 0n ? 10_000n : ((feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 10_000n) / m.markPrice; if (gap >= GAP_BPS || (slot - m.lastOracleSlot) * RENEW >= m.maxStaleness) add("mark", k, 1n, () => moveMark(x), ""); }
     if (active && lp && parseRiskCfg(x.cfg).bufferSeen !== m.buffer) add("crank", k, 1n, () => [crank(riskController, { cfg: keys.cfg, market, lpPortfolio: lp && keyOf(lp.key) })], "");
     // a wish: at the first price that is PUSH_DELAY younger. One whose worst price does not hold now waits: op 16 would only end it
     if (active && lp && feed && isUserMarket(m) && feed.age <= PUSH_AGE) for (const p of seats) {

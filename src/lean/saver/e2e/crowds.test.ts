@@ -4,7 +4,7 @@ import { ComputeBudgetProgram, Transaction } from "@solana/web3.js";
 import { missingPush } from "../../rewrite/e2e/pushworld.js";
 import { test } from "../../rewrite/e2e/world.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
-import { contractsOf, look } from "../../rewrite/vendor/companions/orders.js";
+import { ALL, askClose, contractsOf, look } from "../../rewrite/vendor/companions/orders.js";
 import { liquidatePortfolio } from "../../rewrite/vendor/core2/index.js";
 import { prime } from "./machine.js";
 import { Sim, Watch, crankOf, type Habit } from "./sim.js";
@@ -78,4 +78,16 @@ for (const lag of [0, 20]) test(`DUST a pool past its stop holds a few units aga
   c.diagnostic(`nobody holds anything after ${slots} slots, ${JSON.stringify(k.sends)}, fullest ${JSON.stringify(s.fullest())}`); assert.ok(free()); assert.ok(slots <= (lag ? 100 : 60), `${slots}`); assert.ok(s.fullest().part <= 0.5);
   // (a market without a position is the helper's: any crank moves its mark now)
   s.kill(k); for (let i = 0; i < 40; i++) { await s.run(12); w.send([look(p.keys), crankOf(w, p.l)]); } assert.ok(Math.abs(mark() / px - 1) < 0.012, `${mark()} and ${px}`); assert.equal(w.conserved(), 0n);
+});
+// (aw17-keeper-1227: with one unit whenever the pool held none, a stranger made us close fifty marked winners at the highest fee, 97 SOL a day)
+for (const [every, savers, nodes, most] of [[1, 1, 1, 0.7], [1, 2, 3, 3.5], [20, 2, 3, 1.2]]) test(`HANDS 50 winners, a pool past its stop that holds nothing, and a stranger who hands it one unit ${every === 1 ? "in each slot" : `every ${every} slots`}: ${savers} x ${nodes} workers send for one of them and not for all, at the lowest fee`, T, async (c) => {
+  const s = new Sim(21), { w } = s; s.slotMs = [240, 240]; const p = await s.market("T0", 50_000), wins = Array.from({ length: 50 }, () => s.sit(p, 5, true, 20_000)), his = s.sit(p, 250, false, 20_000), leg = () => w.P(p.lp).legs.find((x) => x.rawBasis > 0n); for (let i = 0, l = leg(); i < 6 && l; i++, l = leg()) w.fill(l.side === 1 ? his : wins[0], l.side !== 1, l.rawBasis, true); prime(s, p, 0.25);
+  const fees = new Map<number, number>(), seen: Habit = { also: (m, a) => { if (m === "sendTransaction") for (const i of Transaction.from(a[0]).instructions) if (i.programId.equals(ComputeBudgetProgram.programId) && i.data[0] === 3) { const f = Number(i.data.readBigUInt64LE(1)); fees.set(f, (fees.get(f) ?? 0) + 1); } return undefined; } };
+  for (let i = 0; i < savers; i++) s.saver(Array.from({ length: nodes }, () => s.node(seen)), { perMin: 240 }); await s.run(60); const t0 = s.t, was = s.savers.map((k) => k.paid().sol); let hands = 0; s.each.push((slot) => { if (!leg() && slot % every === 0 && w.fill(his, true, 1n, true).ok) hands++; }); await s.run(600);
+  const day = (s.savers.reduce((n, k, i) => n + k.paid().sol - was[i], 0) / (s.t - t0)) * 86_400_000, high = [...fees].reduce((n, [f, k]) => n + (f > 5_000 ? k : 0), 0), all = [...fees.values()].reduce((n, k) => n + k, 0); c.diagnostic(`${hands} hands, ${day.toFixed(2)} SOL a day, ${high} of ${all} above the lowest fee`); assert.ok(hands >= 25, `${hands}`); assert.ok(day < most, `${day}`); assert.ok(high <= all / 20, `${high} of ${all}`); assert.equal(w.conserved(), 0n);
+});
+test("WISH the pool past its stop holds nothing, and the only winner has asked for a close at a better price: his wish stays; a stranger who does that again and again does not hold the mark", T, async (c) => {
+  for (const again of [false, true]) { const s = new Sim(3), { w } = s; s.slotMs = [240, 240]; const p = await s.market("T0", 50_000), him = s.sit(p, 9_000, true, 20_000), his = s.sit(p, 9_000, false, 20_000), leg = () => w.P(p.lp).legs.find((x) => x.rawBasis > 0n), state = () => w.get(him.seat)!.data[6], mark = () => Number(w.M(p.l.market).markPrice) / 1e6, ask = (worst: bigint) => w.send([askClose(p.keys, { seat: him.seat, signer: him.kp.publicKey, qty: again ? 1n : ALL, worst })], [him.kp]).ok;
+    const k = s.saver([s.node()], { perMin: 240 }); await s.run(60); for (let i = 0, l = leg(); i < 6 && l; i++, l = leg()) w.fill(l.side === 1 ? his : him, l.side !== 1, l.rawBasis, true); prime(s, p, 0.25); await s.run(20); const from = mark(); assert.ok(ask(again ? 100n * U : (U * 14n) / 10n)); s.price(p, again ? 2 : 1.05); s.each.push((slot) => { if (slot % 15 === 1) s.price(p, again ? 2 : 1.05); if (again && state() === 0) ask(100n * U); });
+    await s.run(again ? 600 : 100); c.diagnostic(`${again ? "again and again" : "once"}: mark ${from} -> ${mark()}, his wish ${state()}, ${JSON.stringify(k.sends)}`); if (again) { assert.ok(mark() >= from * 1.45, `${mark()}`); assert.ok(k.sends.refused < k.sends.sent / 5); } else { assert.equal(state(), 1); assert.ok(mark() > from * 1.045); } assert.equal(w.conserved(), 0n); }
 });
