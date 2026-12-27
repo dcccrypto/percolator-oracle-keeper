@@ -67,23 +67,23 @@ One pool of $50,000 past its stop, one saver, one node that refuses everything a
 
 | requests a minute | 5 winners | 20 winners | 60 winners | 20 winners and 100 other seats |
 |---|---|---|---|---|
-| 60 | served 12, over 45 | 12, 148 | 25, 541 | 50, 334 |
-| 120 | 4, 16 | 5, 59 | 10, 184 | 6, 95 |
-| 240 | 3, 10 | 4, 29 | 8, 77 | 15, 52 |
+| 60 | served 13, over 44 | 14, 161 | 18, 521 | 15, 253 |
+| 120 | 4, 16 | 5, 56 | 8, 183 | 7, 112 |
+| 240 | 3, 11 | 7, 29 | 8, 78 | 13, 49 |
 
-The pool kept 97.4 % of its money in all of them, because its mark waits. So: 120 is the least for a node of a saver, 240 is what it should have. A pool with more winners needs more time, not more money.
+The pool kept 97.3 % or more of its money in all of them, because its mark waits. So: 120 is the least for a node of a saver, 240 is what it should have. A pool with more winners needs more time, not more money.
 
 ## Two copies
 One on the Mac and one on AWS, each with a key and nodes of its own. 30 seats get under their line one after another while the price falls by 60 % (`COPIES`). The longest time that one of them stayed under it, slots of 240 ms:
 
 | | slots |
 |---|---|
-| both well | 5 |
-| one hangs for good, the other is well | 4 |
-| one hangs, the other may ask 2 times a second | 5 |
-| one hangs, the other has a node 35 slots behind | 38 |
-| both have a node 35 slots behind | 38 |
-| one says a wrong slot and hides accounts, the other loses half of what it sends | 21 |
+| both well | 3 |
+| one hangs for good, the other is well | 7 |
+| one hangs, the other may ask 2 times a second | 6 |
+| one hangs, the other has a node 35 slots behind | 37 |
+| both have a node 35 slots behind | 36 |
+| one says a wrong slot and hides accounts, the other loses half of what it sends | 15 |
 
 All were closed, no buffer paid, and no transaction landed for nothing. A seat is broke some 190 slots after its line in a crash (measured on c40).
 
@@ -102,9 +102,11 @@ A transaction costs 0.000007 SOL at the lowest fee. Four markets whose prices ch
 `LEAN_RPC_PER_MIN` is the ceiling: 120 a minute for a node are 1.2 SOL a day for its worker at the lowest fee. Higher fees come on top only while something was sent and still shows, and for 60 slots after. With a node that is 35 slots late all day everything still shows, so its worker pays 5.1 SOL a day in these four markets instead of 0.6 (`LEAN_FEE_MAX` limits it): take such a node out. On devnet this is nothing; for mainnet marks could be sent by one worker in turn.
 
 ## Which programs
-The tests run on the files of c48 (RiskController 8dd74d95, FeedRelay 93f447b6, PushFeed f93d7ae6; percolator-lean#103). There the mark waits while a pool is past its stop, for whatever the pool still holds, one unit too (`REVIEW_S4`), so being late costs the pool nothing, and the 75 slots are no condition for its money. What stays is the time for seats under their line.
+The tests run on the files of c49 (RiskController 8dd74d95, FeedRelay b4f68875, PushFeed f93d7ae6; percolator-lean#103). There the mark waits while a pool is past its stop, for whatever the pool still holds, one unit too (`REVIEW_S4`), so being late costs the pool nothing, and the 75 slots are no condition for its money. What stays is the time for seats under their line.
 
 In a market with positions the mark goes to the price that the pushers agreed on, not to the limited one, by at most 1/1500 for each slot since the crank that moved it last, 25 slots at most, and only when the pushers have agreed since then. So asking more often moves it no further: the saver asks from 10 slots on (`PRICE_PACE`). Those slots do not count when the outsider judges the mark. The pushers have to agree at least every 25 slots; ours do every 15.
+
+**The close and the mark in one transaction.** While the mark waits, somebody can hand the pool one unit again after each close, and the mark has to wait again. So the transaction that closes a winner cranks as its last step: when the pool holds nothing at that moment, the mark goes on before anybody can do something in between (`ATOMS`: it stands for 17 slots at most and stays 0.3 % from the price; without that 74 slots and 5 %, in longer runs 284 and 10 %). When the program refuses such a transaction, the next try is the close alone (`ATOMS_ALONE`). With a node that is 35 slots late each round takes 80 slots, so the mark falls behind there all the same: another reason for a second good node.
 
 **The mark and the close in one transaction.** From the relay's own numbers the saver knows where the next mark will be. Whoever is under his line there is closed by an op 22 in the same transaction, right after the crank, up to six seats with one mark. So nobody stands under his line between two transactions (`NEXT`: nine seats in a falling market, 0 slots; 6 before). The mark is sent alone as well, so that a refusal of the op 22 does not hold it up.
 
