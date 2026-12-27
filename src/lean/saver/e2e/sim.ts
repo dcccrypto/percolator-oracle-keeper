@@ -29,6 +29,7 @@ export interface Habit {
   /** part of the requests that never get an answer */ hangs?: number; /** part that fails with 503 */ fails?: number; /** part of the accounts that it says do not exist */ nulls?: number; /** part of the lists that come back short */ short?: number; /** slots that it is behind */ lag?: number; /** it stands still from so many ms after its start on, and answers as if nothing had happened */ stops?: number; /** it says it is so many slots further */ ahead?: number; /** the clock in its answers is so many slots off as well */ forges?: number;
   /** transactions that it takes and loses */ loses?: number; /** anything else: throw, or give back an answer */ also?: (method: string, args: any[]) => unknown;
 }
+let shifts = 0;
 interface Hist { slot: number; a: ReturnType<SeatWorld["get"]> }
 
 /** a process with a worker for each of its nodes */
@@ -53,6 +54,7 @@ export class Sim {
     const { w } = this; let store = 2 * (h.perSec ?? 0), last = this.t; if (h.lag) this.keeps = Math.max(this.keeps, h.lag); const born = this.t; let stood: number | null = null; if (h.stops !== undefined) { this.keeps = Infinity; this.each.push((slot) => { if (stood === null && this.t - born >= h.stops!) stood = slot; }); } const behind = () => (stood === null ? h.lag ?? 0 : w.slot - stood);
     const run = async (method: string, args: any[], f: () => any): Promise<any> => {
       if (h.perSec) { store = Math.min(2 * h.perSec, store + ((this.t - last) * h.perSec) / 1_000); last = this.t; } const full = (h.burst && (this.t - born) % h.burst.every < h.burst.off) || (h.perSec !== undefined && store < 1); if (h.perSec && !full) store--;
+      if (++shifts === Number(process.env.SHIFT ?? 100)) this.dice();
       if (h.hangs && this.dice() < h.hangs) return new Promise(() => undefined); await this.clock.sleep(this.between(...(h.takes ?? [40, 250]))); if (full) throw new Error("429 Too Many Requests"); if (h.fails && this.dice() < h.fails) throw new Error("503 Service Unavailable");
       const other = h.also?.(method, args); if (other !== undefined) return other; if (method === "sendTransaction" && h.loses && this.dice() < h.loses) return "lost"; return f();
     };
