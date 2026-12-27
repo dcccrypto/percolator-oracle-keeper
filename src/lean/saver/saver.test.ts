@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ComputeBudgetProgram, Keypair, Transaction, TransactionInstruction } from "@solana/web3.js";
 import type { Fired } from "../rewrite/answers.js";
+import { TX_MAX, txSize } from "../rewrite/core.js";
 import { Nodes } from "./nodes.js";
 import { Saver } from "./saver.js";
 import type { Job, Kind } from "./work.js";
@@ -67,7 +68,7 @@ test("op 22 is refused because of one seat, and does not say whose: each half go
   // all of them refused: never more than twice as many transactions as seats. Somebody who is done by then is left out
   const b = set(); b.reply(() => no(0)); assert.equal((await b.look(100, l)).length, 13); const c = set(); c.reply(() => { for (const j of l.slice(0, 6)) c.s.due.delete(j.id); return no(0); }); assert.ok((await c.look(100, l)).length <= 2);
   // somebody with many seats that are refused every time: the halves of one look are never more than its places, and they count for the pause
-  const g = set(), crowd = Array.from({ length: 42 }, (_, i) => under(`x${i}`)); g.reply(() => no(0)); const n6 = (await g.look(100, crowd, 6)).length; assert.ok(n6 > 6 && n6 <= 12, `${n6} transactions`); assert.equal(g.z.halves, n6 - 6);
+  const g = set(), crowd = Array.from({ length: 42 }, (_, i) => under(`x${i}`)); g.reply(() => no(0)); const n6 = (await g.look(100, crowd, 6)).length; assert.ok(n6 > 6 && n6 <= 12, `${n6} transactions`); assert.equal(g.z.halves, n6 - 6); const h = set(); h.reply(() => no(0)); assert.equal((await h.look(100, l.slice(0, 4), 2)).length, 3, "two places: both halves, not a quarter");
   // not when nobody says which part it was, and not when it was the mark before it: that one goes alone in any case
   const d = set(); d.reply(() => no(-1)); assert.equal((await d.look(100, l)).length, 1); const first = () => new TransactionInstruction({ programId: program, keys: [], data: Buffer.alloc(2) }), n = l.slice(0, 4).map((j) => ({ ...j, first })), real = (s: ReturnType<typeof set>) => { const made = s.z.made; s.z.made = (g: Job[]) => [...(g[0].first ? [g[0].first()] : []), ...made(g)]; };
   const e = set(); real(e); e.reply(() => no(0)); assert.equal((await e.look(100, n)).length, 1, "the mark was refused"); const f = set(); real(f); f.reply(() => no(1)); assert.equal((await f.look(100, n)).length, 7);
@@ -85,7 +86,7 @@ function wire(o: { live?: boolean; send?: (raw: Buffer) => Promise<string>; hash
 }
 test("a look's requests and what it may send set the pause: 20 at once at 240 a minute, 5 at 60, three at least, and never longer than 5 s", async () => {
   const go = async (perMin: number, asked: number, sent: number, took = 0, halves = 0) => { const w = wire({ perMin }); w.z.halves = halves; let places = -1; w.z.see = async () => { w.s.o.nodes.asked += asked; w.pass(took); }; w.z.plan = () => []; w.z.send = (_: unknown, n: number) => { places = n; return sent; }; const pause = await w.s.round(); return [places, pause]; };
-  assert.deepEqual(await go(240, 4, 4), [16, 2_000]); assert.deepEqual(await go(240, 4, 4, 700), [16, 1_300]); assert.deepEqual(await go(240, 4, 16), [16, 5_000]); assert.deepEqual(await go(240, 1, 0), [19, 1_000], "a second at least"); assert.deepEqual(await go(60, 1, 2), [4, 3_000]); assert.deepEqual(await go(60, 4, 3), [3, 5_000]); assert.deepEqual(await go(6_000, 10, 10), [90, 1_000]); assert.deepEqual(await go(240, 4, 4, 6_000), [16, 50]); assert.deepEqual(await go(240, 4, 4, 0, 6), [10, 3_500], "the halves of the look before");
+  assert.deepEqual(await go(240, 4, 4), [16, 2_000]); assert.deepEqual(await go(240, 4, 4, 700), [16, 1_300]); assert.deepEqual(await go(240, 4, 16), [16, 5_000]); assert.deepEqual(await go(240, 1, 0), [19, 1_000], "a second at least"); assert.deepEqual(await go(60, 1, 2), [4, 3_000]); assert.deepEqual(await go(60, 4, 3), [3, 5_000]); assert.deepEqual(await go(6_000, 10, 10), [90, 1_000]); assert.deepEqual(await go(240, 4, 4, 6_000), [16, 50]); assert.deepEqual((await go(600, 4, 0))[0], 16, "20 at once, not what five seconds would allow"); assert.deepEqual(await go(240, 4, 4, 0, 6), [10, 3_500], "the halves of the look before");
 });
 test("a round that throws is said, and the next one comes after a second", async () => { const w = wire(), stop = new AbortController(); w.z.round = async () => { stop.abort(); throw new Error("odd"); }; w.sleeps.length = 0; await w.s.run(stop.signal); assert.deepEqual(w.sleeps, [1_000]); assert.ok(w.lines.some((l) => /ROUND failed: odd/.test(l))); });
 test("a transaction is signed and differs from the last one; when we are not live nothing goes to a node", async () => {
@@ -111,4 +112,19 @@ test("what was sent twice and shows no effect is handed over twice, the same byt
 test("since when: the work is told for how many slots a thing has been tried, not how long it is due; every kind goes out", async () => {
   const a = set(), x = job("ask", "a"), told: number[] = [], jobs = a.s as any; await a.look(100, [x], 0); const wants = jobs.wants; jobs.wants = (late: (id: string) => number) => { told.push(late("ask:a")); return wants(late); }; await a.look(110, [x]); await a.look(130, [x]); await a.look(140, []); await a.look(141, []); assert.deepEqual(told, [0, 20, 30, 0]);
   const b = set(); assert.deepEqual((await b.look(100, [job("refresh", "r"), job("ask", "a"), job("mark", "m"), job("fill", "f")])).flatMap((l) => l.ids).map((i) => i.split(":")[0]).sort(), ["ask", "fill", "mark", "refresh"]);
+});
+test("a mark is another thing when the last one has landed: it goes at once; while it has not, only a newer look sends it again", async () => {
+  const a = set(), x = job("mark", "m"), wants = a.z.wants; let last = 1n; a.z.wants = (late: unknown) => { a.s.pools.get(T0)!.pool.m.lastOracleSlot = last; return wants(late); }; assert.equal((await a.look(100, [x])).length, 1); assert.equal((await a.look(101, [x])).length, 0); last = 101n; assert.equal((await a.look(102, [x])).length, 1); assert.equal((await a.look(103, [x])).length, 0);
+});
+test("who goes with whom is drawn anew in each look", async () => {
+  const l = Array.from({ length: 8 }, (_, i) => under(`u${i}`)), alone = async (d: (i: number) => number) => { let i = 0; const r = await set({ dice: () => (i < 8 ? d(i++) : 0.5) }).look(100, l); return r.find((x) => x.ids.length === 1)!.ids[0]; };
+  assert.equal(await alone((i) => (i + 1) / 10), "under:u7"); assert.equal(await alone((i) => (9 - i) / 10), "under:u0"); assert.equal(await alone((i) => (i === 3 ? 0.9 : i / 10)), "under:u3");
+});
+test("groups of several pools: the largest first, so that they fill as few transactions as they can", async () => {
+  for (const order of [[1, 1, 5, 6], [6, 5, 1, 1], [1, 6, 1, 5]]) { const l = order.flatMap((n) => { const market = key().toBase58(); return Array.from({ length: n }, () => under(key().toBase58(), { market })); }); assert.deepEqual(sizes(await set().look(100, l)), [12, 1], order.join()); }
+});
+test("what did not reach a node is said, with the reason", async () => { const a = set(); a.reply(() => lost); await a.look(100, [job("fill", "a")]); assert.deepEqual(a.lines, ["NOT SENT fill a: 503"]); });
+test("a transaction is filled up to its very last byte", async () => {
+  const T1 = key().toBase58(), two = async (n: number) => sizes(await set().look(100, [job("mark", "a", { bytes: 450 }), job("mark", "b", { bytes: n, market: T1 })])).length === 1; let lo = 10, hi = 900; assert.ok((await two(lo)) && !(await two(hi))); while (hi - lo > 1) { const c = (lo + hi) >> 1; if (await two(c)) lo = c; else hi = c; }
+  const ix = (n: number) => new TransactionInstruction({ programId: program, keys: [], data: Buffer.alloc(n) }); assert.equal(txSize([ix(450), ix(lo)], key()) + 12, TX_MAX);
 });
