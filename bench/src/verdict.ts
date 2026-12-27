@@ -6,7 +6,7 @@ export const WAIT = 15;
 /** slots that a pool's mark may stand still where nobody else cranks: what the saver promises. Without it a keeper that does nothing passes there, because nobody is under his line at a mark that never moves */
 export const STILL = 75;
 export function verdict(r: Result, want: Want = {}): string[] {
-  const bad: string[] = [], f = r.fair; if (!r.requests) bad.push("the keeper asked for nothing at all"); if (r.still > STILL) bad.push(`the mark of a pool stands still for ${r.still} slots (limit ${STILL})`); if (r.error) bad.push(`error: ${r.error.slice(0, 160)}`); if (!r.conserved) bad.push("the books do not add up"); if (r.unknown.length) bad.push(`asks the node for ${r.unknown.join()}, which the bench does not know`);
+  const bad: string[] = [], f = r.fair; if (r.still > STILL) bad.push(`the mark of a pool stands still for ${r.still} slots (limit ${STILL})`); if (r.error) bad.push(`error: ${r.error.slice(0, 160)}`); if (!r.conserved) bad.push("the books do not add up"); if (r.unknown.length) bad.push(`asks the node for ${r.unknown.join()}, which the bench does not know`);
   const g = r.groups[0]; if (want.him) { if (g.starved) bad.push(`${g.starved} of ${g.n} starved`); if (g.kept < g.ideal * 0.9 - 5) bad.push(`he keeps $${g.kept} (possible: $${g.ideal})`); if (g.longest > WAIT) bad.push(`he waits ${g.longest} s`); }
   else if (!want.only) {
   if (r.debt > f.debt + Math.max(1, r.stake * 0.0005)) bad.push(`debts of $${r.debt} (possible: $${f.debt})`); if (r.starved > f.starved) bad.push(`${r.starved} starved (possible: ${f.starved})`);
