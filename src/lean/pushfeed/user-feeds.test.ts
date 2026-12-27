@@ -11,7 +11,7 @@ import { deriveRoot, ROOT_SIZE } from "./client.ts";
 import { policyHashOf } from "./policy.ts";
 import { PROG, SET, feedAccount } from "./testkit.ts";
 import { expandUserPolicy, memoText, SOL_MINT, type FeedEvent } from "./user-policy.ts";
-import { AWAKE_SEC, MARKET_CHECK_MS, MARKETS_PER_CHECK, MISSES_ALLOWED, PENDING_MAX, REWALK_SEC, USER_FEEDS_MAX, UserFeeds, feedLogAddress, namedOnce, type FeedConn, type UserFeedsOpts } from "./user-feeds.ts";
+import { AWAKE_SEC, MARKET_CHECK_MS, MARKETS_PER_CHECK, MISSES_ALLOWED, PENDING_MAX, REFUSED_PER_LOOK, REWALK_SEC, USER_FEEDS_MAX, UserFeeds, feedLogAddress, namedOnce, type FeedConn, type UserFeedsOpts } from "./user-feeds.ts";
 
 const ADMIN = Keypair.generate().publicKey, ADAPTER = Keypair.generate().publicKey, CORE = Keypair.generate().publicKey;
 const T0 = 1_800_000_000;
@@ -532,10 +532,13 @@ for (const how of ["one refused read", "one answer without a market", "one answe
   }
   assert.ok(ids.every(h.feed)); if (bad) assert.ok(h.logs.some((l) => l.includes("SKIP") && l.includes(bad)), "it is named");
 });
-test("places: a robot without a store whose node refuses everything after a few reads goes on where it was, skips nobody, and holds nothing before; one with a file of before, without the list, holds nothing at once either", async () => {
+test("places: a robot without a store whose node refuses everything after a few reads goes on where it was, skips nobody, and holds nothing before; one whose node never reads sixty markets does so too, in short looks; one with a file of before, without the list, holds nothing at once either", async () => {
   const h = await house(80), { chain, clock, robots, ids } = h; for (let i = 0; i < 700; i++) chain.market(ids[i % 80]!, { status: 1 }); h.more(30); await h.min(1); h.lose(0); const read = chain.getMultipleAccountsInfo.bind(chain), fresh = (n: number) => !fs.existsSync(h.file(n)) || !JSON.parse(fs.readFileSync(h.file(n), "utf8")).places;
   let left = 0; chain.getMultipleAccountsInfo = async (k) => { if (left-- <= 0) throw new Error("429"); return read(k); };
   let n = 0; for (; n < 60 && fresh(0); n++) { left = 3; clock.sec += 10; await robots[0]!.poll(); } assert.ok(n > 4 && n < 60, `${n} looks`); assert.ok(ids.every((f) => h.has(f)[0])); assert.ok(!h.logs.some((l) => l.includes("unreadable"))); chain.getMultipleAccountsInfo = read;
+  // sixty markets that no node reads: a look stays short, and they do not keep the robot from holding its list
+  const bad = new Set(Array.from({ length: 60 }, (_, i) => chain.market(ids[i]!).market)); let calls = 0; chain.getMultipleAccountsInfo = async (k) => { calls++; if (k.some((x) => bad.has(x.toBase58()))) throw new Error("413"); return read(k); }; h.lose(2);
+  for (n = 0; n < 60 && fresh(2); n++) { calls = 0; clock.sec += 10; await robots[2]!.poll(); assert.ok(calls <= 2 * REFUSED_PER_LOOK + 40, `${calls} calls`); } assert.ok(n < 60); assert.ok(ids.every((f) => h.has(f)[2])); chain.getMultipleAccountsInfo = read;
   // the switch: the file of a robot from before the list was kept
   const d = JSON.parse(fs.readFileSync(h.file(1), "utf8")); d.places = undefined; d.start = undefined; fs.writeFileSync(h.file(1), JSON.stringify(d)); robots[1] = h.robot(1); chain.down.add("gpa"); clock.sec += 10; await robots[1]!.poll(); assert.ok(fresh(1)); chain.down.clear(); await h.min(2); assert.ok(!fresh(1)); assert.ok(ids.every((f) => h.has(f)[1]));
 });

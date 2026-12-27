@@ -32,6 +32,8 @@ export const MARKETS_PER_CHECK = 1_000;
 export const MISSES_ALLOWED = 10;
 /** a robot without a store asks this often for a market that the node refuses, though it answers for others: with 99 more, with nine, then alone */
 export const REFUSALS_ALLOWED = 5;
+/** and stops after this many refused reads in one look, however many there are to ask for alone: the first look is over before the first price */
+export const REFUSED_PER_LOOK = 20;
 /** OracleAdapter has two config layouts: the hybrid one has 16 bytes more */
 const ADAPTER_SIZES = [ADAPTER_CFG_SIZE, ADAPTER_CFG_SIZE + 16];
 /** a feed dropped from a full `pending` may have been a real one: the log is read again from the start, at most this often; after a first reading too, once */
@@ -310,7 +312,7 @@ export class UserFeeds {
     // Without a store every market is read, however many there are: those that exist when the reading begins, so that nobody can make it endless. What has been read stays read when the node breaks off
     const left = this.left = this.seats.fresh && this.cursor ? this.left ?? new Map([...byMarket.keys()].map((k) => [k, 0])) : undefined;
     const todo = left ? [...[...first].filter((k) => left.has(k)), ...[...left.keys()].filter((k) => !first.has(k)).slice(0, rest), ...[...first].filter((k) => !left.has(k))] : [...first, ...this.inTurn(bound.filter((b) => !first.has(b.market.toBase58())), rest)];
-    const used = new Set<string>(), held = new Set<string>(), together = (k: string) => [MAX_KEYS_PER_READ, MAX_KEYS_PER_READ / 10][left?.get(k) ?? 0] ?? 1; let part = false;
+    const used = new Set<string>(), held = new Set<string>(), together = (k: string) => [MAX_KEYS_PER_READ, MAX_KEYS_PER_READ / 10][left?.get(k) ?? 0] ?? 1; let refused = 0;
     for (let i = 0, n = 1; i < todo.length; i += n) {
       const most = together(todo[i]!); for (n = 1; n < most && i + n < todo.length && together(todo[i + n]!) === most;) n++;
       const chunk = todo.slice(i, i + n);
@@ -319,9 +321,9 @@ export class UserFeeds {
       try { infos = await conn.getMultipleAccountsInfo(chunk.map((k) => new PublicKey(k)), "confirmed"); } catch (e) {
         if (!left) { if (i < first.size) throw e; this.fail("feedmarkets", e); break; }
         // is it these, or does the node refuse everything now? Then it has broken off, and nothing is counted
-        this.fail("feedmarkets", e); part = true; try { await conn.getMultipleAccountsInfo([this.o.set], "confirmed"); } catch { break; }
+        this.fail("feedmarkets", e); refused++; try { await conn.getMultipleAccountsInfo([this.o.set], "confirmed"); } catch { break; }
         const given = chunk.filter((k) => { if (!left.has(k)) return false; const n = left.get(k)! + 1; left.set(k, n); return n >= REFUSALS_ALLOWED && left.delete(k); }); if (given.length) this.o.log(pfp("SKIP", { market: given.join(), reason: "unreadable" }));
-        continue;
+        if (refused < REFUSED_PER_LOOK) continue; else break;
       }
       chunk.forEach((k, n) => {
         const info = infos[n]; left?.delete(k); this.quiet.set(k, (this.quiet.get(k) ?? 0) + 1);
@@ -336,9 +338,9 @@ export class UserFeeds {
     if (left && !left.size) { this.left = undefined; this.readings++; }
     // of what was not read nothing is known: it does not count as gone or closed
     const text = () => [...this.used.keys()].join(), was = text(), now = this.nowSec(), next = new Map<string, Used>();
-    for (const f of used) { const u = this.used.get(f), flat = held.has(f) ? 0 : (u?.flat ?? 0) + (part ? 0 : 1); next.set(f, { misses: 0, flat, pos: held.has(f) ? u?.pos || now : flat > MISSES_ALLOWED ? 0 : (u?.pos ?? 0) }); }
-    for (const [f, u] of this.used) if (!used.has(f) && u.misses < MISSES_ALLOWED) next.set(f, { ...u, misses: u.misses + (part ? 0 : 1) });
-    this.used = next; if (text() !== was) this.dirty = true; return !part;
+    for (const f of used) { const u = this.used.get(f), flat = held.has(f) ? 0 : (u?.flat ?? 0) + (refused ? 0 : 1); next.set(f, { misses: 0, flat, pos: held.has(f) ? u?.pos || now : flat > MISSES_ALLOWED ? 0 : (u?.pos ?? 0) }); }
+    for (const [f, u] of this.used) if (!used.has(f) && u.misses < MISSES_ALLOWED) next.set(f, { ...u, misses: u.misses + (refused ? 0 : 1) });
+    this.used = next; if (text() !== was) this.dirty = true; return !refused;
   }
 
   /** the feeds to push now */
