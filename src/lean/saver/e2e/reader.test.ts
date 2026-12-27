@@ -102,6 +102,16 @@ plain("LOOK_OWNERS a seat that the pool closes takes two places (its owner is re
 plain("LOOK_KEPT a list shows everybody at once and puts nobody back in the turn: those read longest ago stay first, and who was never read is before them", async () => {
   const a = looker(), x = a.market(400); const z = a.z; for (const s of x.l) z.rows.set(s.p.key, { ...s, slot: 20_000 }); /* (as a list does it: all bytes from one slot) */ const got = await a.look(() => 1); assert.equal(got.read(x.l.slice(32)), 368); const b = looker(), y = b.market(400), late = y.l[0]; b.r.rows.get(late.p.key)!.at = -1; assert.equal((await b.look(() => 1)).read([late]), 1);
 });
+plain("LOOK_ORDER when his owner was read says whose turn it is only for those who are read with their owner, oldest first", async () => {
+  // without the owner: the last 32 of the turn have an owner that was never read, all others one that was. That is no reason to go first
+  const a = looker(), x = a.market(400); for (const s of x.l.slice(32)) a.r.marks.set(s.p.key, { state: 0, since: 0n, worst: 0n, slot: 90 }); const got = await a.look(() => 1); assert.equal(got.read(x.l.slice(32)), 368);
+  // with the owner: his time comes before that of the seat itself (here it says the opposite)
+  const b = looker(), y = b.market(200); for (const [i, s] of y.l.entries()) b.r.marks.set(s.p.key, { state: 0, since: 0n, worst: 0n, slot: 50 + i }); const two = await b.look(() => 2); assert.equal(two.read(y.l.slice(0, 184)), 184); assert.equal(two.owners(y.l.slice(0, 184)), 184); assert.equal(two.read(y.l.slice(184)), 0);
+  const c = looker(), z = c.market(200); for (const [i, s] of z.l.entries()) c.r.marks.set(s.p.key, { state: 0, since: 0n, worst: 0n, slot: 500 - i }); const back = await c.look(() => 2); assert.equal(back.read(z.l.slice(16)), 184); assert.equal(back.read(z.l.slice(0, 16)), 0);
+});
+plain("LIST_SUMS a list that makes the seats of a market add up says so itself", async () => {
+  const k = key().toBase58(), a = lister(async () => ({ slot: 100, rows: [] })), x = seat(k, {}, 100); a.z.slot = 100; a.r.rows.set(x.p.key, x); const at = (n: bigint) => a.r.pools.set(k, { pool: { m: { rawBasisLong: n, rawBasisShort: 0n } } as any, slot: 100 }); at(6n); await a.z.list(); assert.equal(a.z.whole.has(k), false); at(5n); await a.z.list(); assert.equal(a.z.whole.has(k), true);
+});
 plain("LOOK_BOTH those with their owner and those without take turns: 400 of the one kind do not keep the other out", async () => {
   const a = looker(1), x = a.market(400), few = new Set(x.l.slice(0, 5).map((s) => s.p.key)), got = await a.look((r) => (few.has(r.p.key) ? 2 : 1)); assert.equal(got.read(x.l.slice(0, 5)), 5); assert.equal(got.owners(x.l.slice(0, 5)), 5); const b = looker(1), y = b.market(400), some = new Set(y.l.slice(0, 5).map((s) => s.p.key)), other = await b.look((r) => (some.has(r.p.key) ? 1 : 2)); assert.equal(other.read(y.l.slice(0, 5)), 5); assert.equal(other.owners(y.l.slice(0, 5)), 0);
 });

@@ -13,7 +13,7 @@ import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { isOpen, keyOf, mkt, type Mkt, type Pfl } from "../rewrite/core.js";
 import { check, shortOf } from "../rewrite/plan.js";
 import { STATUS, liquidatePortfolio, math, marketsOf, refreshPortfolio, sideOfMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
-import { crank } from "../rewrite/vendor/companions/feedrelay.js";
+import { crank, holdSlots } from "../rewrite/vendor/companions/feedrelay.js";
 import { PUSH_LIFE, closeLineBps, closeTwo, closeUnder, closeWinner, lossBook, markWaits, settleClose, sideOver, type Pool as PoolKeys } from "../rewrite/vendor/companions/orders.js";
 import { isUserMarket } from "../rewrite/vendor/companions/risk.js";
 
@@ -72,8 +72,8 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
   const move = () => crank(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator, ...(lp ? { pool: { cfg: keys.cfg, lpPortfolio: keyOf(lp.key) } } : {}) }); /** so far does our next mark go */ let step = 0n; /** the mark waits for the pool */ let waiting = false;
   if (m.status === STATUS.ACTIVE && feed) {
     const gap = m.markPrice === 0n ? 10_000n : (abs(feed.target - m.markPrice) * 10_000n) / m.markPrice;
-    /** the pool is at its stop, and the mark waits for it: asking for more changes nothing */ const wait = b && gap >= GAP_BPS && markWaits(x.cfg, b) === (feed.target > m.markPrice ? "up" : "down"); waiting = !!wait;
-    const far = gap >= GAP_BPS && !feed.still; if (wait) { /* its winners go first */ } else if (far || age * RENEW >= m.maxStaleness || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, !far || gap > FAR_BPS ? total : (total * gap) / FAR_BPS, () => [move()]);
+    /** the pool is at its stop, and the mark waits for it: the relay writes nothing then, but for one time in so many slots, so that the market does not count as one without a price */ const wait = b && feed.target !== m.markPrice && markWaits(x.cfg, b) === (feed.target > m.markPrice ? "up" : "down"); waiting = !!wait;
+    const far = gap >= GAP_BPS && !feed.still; if (wait ? age >= holdSlots(m.maxStaleness) : far || age * RENEW >= m.maxStaleness || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, !far || gap > FAR_BPS ? total : (total * gap) / FAR_BPS, () => [move()]);
     if (far && !wait) { const room = feed.room ?? 0n, d = feed.target - m.markPrice; step = d > room ? room : d < -room ? -room : d; }
   }
   const refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: [market] }), all = lp ? [...seats, { p: lp, state: 0, since: 0n }] : seats, seatOf = (s: Seat) => ({ seat: s.p.owner, portfolio: keyOf(s.p.key) }), account = { relayCfg: x.relay, source: x.source };
