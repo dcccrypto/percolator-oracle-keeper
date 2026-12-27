@@ -450,6 +450,10 @@ test("places: when the reading of closed markets fails, those of the feeds that 
   let left = 1; const base = chain.getMultipleAccountsInfo.bind(chain), pos = () => (uf as unknown as { used: Map<string, { pos: number }> }).used.get(e.f)!.pos; chain.getMultipleAccountsInfo = async (keys) => { if (left-- <= 0) throw new Error("429"); return base(keys); }; m.oi(5n); clock.sec += 60; await uf.poll(); assert.ok(pos() > 0);
   const was = pos(); left = 0; clock.sec += 60; await uf.poll(); assert.equal(pos(), was); for (let i = 0; i < 3 * MISSES_ALLOWED; i++) { left = 0; clock.sec += 60; await uf.poll(); } assert.equal(pos(), was, "a node that does not answer proves nothing"); assert.deepEqual(feeds(uf), [e.f]);
 });
+test("places: a robot that holds its list sees new positions also while the node refuses the reading of the closed markets", async () => {
+  const { chain, clock, make } = setup(), e = chain.create(ev(), T0 - 2 * AWAKE_SEC), idle = chain.create(ev(), T0 - 2 * AWAKE_SEC), m = chain.market(e.f), uf = make(undefined, { most: { tokens: 1, accounts: 300 } }), inside = uf as unknown as { used: Map<string, { pos: number }>; seats: { fresh: boolean } }; for (let i = 0; i < 300; i++) chain.market(idle.f, { status: 1 });
+  for (let i = 0; i < 3; i++) { await uf.poll(); clock.sec += 60; } assert.equal(inside.seats.fresh, false); assert.deepEqual(feeds(uf), [e.f]); const read = chain.getMultipleAccountsInfo.bind(chain); let left = 1; chain.getMultipleAccountsInfo = async (k) => { if (left-- <= 0) throw new Error("429"); return read(k); }; m.oi(5n); await uf.poll(); assert.ok(inside.used.get(e.f)!.pos > 0);
+});
 test("places: the markets of sleeping feeds are read in turn, and nobody is passed over when others leave the turn", async () => {
   for (let k = 0; k < 40; k++) {
     const { chain, clock, make } = setup(), at = T0 - 2 * AWAKE_SEC, es = Array.from({ length: 30 }, () => chain.create(ev(), at).f), live = es.filter((_, i) => i % 5 === 0).sort(), uf = make(10); for (const f of es) chain.market(f, { status: live.includes(f) ? 0 : 1 });
