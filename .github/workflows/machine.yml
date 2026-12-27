@@ -32,6 +32,7 @@ jobs:
           . ./seeds.env
           for i in 0 1 2 3; do { STEP=48 SEEDS=$(( FROM + 4 * ${{ matrix.part }} + i ))-$TO SECS=$SECS timeout $(( SECS + 120 )) node --import tsx/esm src/lean/saver/e2e/machine.ts || echo "0 ENDED BADLY $i"; } > out.$i 2>&1 & done; wait
           cat out.? | sort -n | sed 's/^/@@ /'
+          grep -q " served " out.? || { echo "no world was run"; exit 1; }
   mutants:
     if: ${{ contains(github.event.head_commit.message, 'mutants') }}
     runs-on: ubuntu-latest
