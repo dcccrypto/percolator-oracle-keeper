@@ -99,5 +99,5 @@ test("who owns one pool and pushes another one past its last step moves the pric
 
 test("the providers see it at different slots (one is 40 behind, or stands), or one says of a good pool that it is dead, or of a dead one that it lives: every beat and order has a price of the pools that live", async () => {
   const dead = (i: number) => (s: PoolState, p: Pool): PoolState => (p.o.name === `A ${i}` ? { ...s, depth: 0 } : s), alive = (s: PoolState, p: Pool): PoolState => (p.o.name === "A 1" ? { ...s, depth: 100_000, price: 0.5 } : s);
-  for (const bad of [0, 1, 2]) for (const fault of [{ lag: 40 }, { lie: dead(0) }, { lie: alive }]) await scene({ id: "A", pools: [cp(100_000, 1), { kind: "cl", depth: 100_000 }, cp(100_000, 1.004)] }, 150, (s) => { s.at(20, () => { s.world.providers[bad]!.fault = fault; }); depth(s, 80, 1, 0); }, (s) => within(s, [0, 2], 30, 138), bad + 1);
+  for (const bad of [0, 1, 2]) for (const fault of [{ lag: 40 }, { lie: dead(0) }, { lie: alive }]) await scene({ id: "A", pools: [cp(100_000, 1), { kind: "cl", depth: 100_000 }, cp(100_000, 1.004)] }, 150, (s) => { s.at(20, () => { s.world.providers[bad]!.fault = fault; }); depth(s, 80, 1, 0); }, (s) => { within(s, [0, 2], 30, 138); assert.ok(!(pool(s, 0).address in (health(s) ?? {})), "one alone raises no alarm"); }, bad + 1);
 });
