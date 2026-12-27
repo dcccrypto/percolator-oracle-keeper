@@ -1,7 +1,7 @@
 name: machine
 on:
   push:
-    branches: [rw/saver-machine, rw/base-dice]
+    branches: [rw/saver-machine, rw/base-plain]
 permissions:
   contents: read
 jobs:
