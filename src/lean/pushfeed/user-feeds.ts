@@ -71,7 +71,7 @@ interface Used { misses: number; flat: number; pos: number }
 interface Pending { event: FeedEvent; createdAt: number; seenAt: number; tries: number }
 interface Wake { feed: string; sig: string; at: number }
 interface Walk { head: string; before: string }
-interface StateDoc { v: 1; program: string; set: string; cursor?: string; walk?: Walk; feeds: { event: FeedEvent; createdAt: number; wokenAt?: number; since?: number; slept?: boolean }[]; /** feeds with positions, and from when */ positions?: Record<string, number>; pending: Pending[]; wakes: Wake[]; used: string[]; /** who has a place now: the orders feed serves these and nobody else */ served: string[]; /** the same in the order in which they got their places */ places?: string[]; rewalk?: boolean; /** unix s the log is read from its start again */ nextWalkAt?: number }
+interface StateDoc { v: 1; program: string; set: string; cursor?: string; walk?: Walk; feeds: { event: FeedEvent; createdAt: number; wokenAt?: number; since?: number; slept?: boolean }[]; pending: Pending[]; wakes: Wake[]; used: string[]; /** who has a place now: the orders feed serves these and nobody else */ served: string[]; /** the same in the order in which they got their places */ places?: string[]; rewalk?: boolean; /** unix s the log is read from its start again */ nextWalkAt?: number }
 
 const policyOf = (e: FeedEvent): LoadedPolicy => loadPolicy(expandUserPolicy(e), "<feed-log>");
 
@@ -108,7 +108,7 @@ export class UserFeeds {
       const pending = d.pending.map((p) => [policyOf(p.event).hashHex, p] as const);
       for (const f of feeds) this.accepted.set(f.event.f, f);
       this.pending = new Map(pending); this.wakes = new Map(d.wakes.map((w) => [w.sig, w]));
-      this.cursor = d.cursor; this.walk = d.walk; this.used = new Map(d.used.map((f) => { const pos = d.positions?.[f]; return [f, { misses: 0, flat: 0, pos: Number.isFinite(pos) ? pos! : 0 }]; })); this.rewalk = !!d.rewalk;
+      this.cursor = d.cursor; this.walk = d.walk; this.used = new Map(d.used.map((f) => [f, { misses: 0, flat: 0, pos: 0 }])); this.rewalk = !!d.rewalk;
       if (d.places) { this.seats.held = d.places.filter((f) => this.accepted.has(f)); this.seats.fresh = false; }
       if (this.cursor && Number.isFinite(d.nextWalkAt)) this.nextWalkAt = Math.min(d.nextWalkAt!, this.nowSec() + REWALK_ALWAYS_SEC); // a restart does not put off a reading that is due
     } catch (e) { this.fail("feedstate_parse", e); }
@@ -118,7 +118,6 @@ export class UserFeeds {
     const d: StateDoc = {
       v: 1, program: this.o.programId.toBase58(), set: this.o.set.toBase58(), ...(this.cursor ? { cursor: this.cursor } : {}), ...(this.walk ? { walk: this.walk } : {}),
       feeds: [...this.accepted.values()].map(({ event, createdAt, wokenAt, since, slept }) => ({ event, createdAt, ...(wokenAt !== undefined ? { wokenAt } : {}), ...(since !== undefined ? { since } : {}), ...(slept ? { slept } : {}) })),
-      positions: Object.fromEntries([...this.used].flatMap(([f, u]) => (u.pos ? [[f, u.pos]] : []))),
       pending: [...this.pending.values()], wakes: [...this.wakes.values()], used: [...this.used.keys()], served: this.served, ...(this.seats.fresh ? {} : { places: this.seats.held }), ...(this.rewalk ? { rewalk: true } : {}), nextWalkAt: this.nextWalkAt,
     };
     try {
@@ -141,11 +140,9 @@ export class UserFeeds {
     // who has a place and is no longer awake is looked at now, so that the place is free soon
     if (this.accepted.size && (t - this.marketAtMs >= MARKET_CHECK_MS || this.seats.held.some((f) => !this.o.first?.includes(f) && !this.awake(this.accepted.get(f)!, sec)))) try { await this.checkMarkets(); this.marketAtMs = t; checked = true; } catch (e) { this.fail("feedmarkets", e); }
     this.sleepers();
-    // a place is taken back only after a look that found nobody; while the markets cannot be read nobody loses one, and a robot that does not know who had one gives none
-    if (checked || !this.seats.fresh) {
-      const text = () => JSON.stringify([this.seats.fresh, ...this.seats.held]), was = text(), has = new Set(this.seats.held);
-      this.seats.give([...this.accepted.values()].filter((a) => this.awake(a, sec) || (!checked && has.has(a.event.f))).map((a) => ({ f: a.event.f, pos: !!this.used.get(a.event.f)?.pos, since: a.since ?? a.createdAt })), !!this.cursor); if (text() !== was) this.dirty = true;
-    }
+    // a place is taken back only after a look that found nobody: while the markets cannot be read nobody loses one
+    const text = () => JSON.stringify([this.seats.fresh, ...this.seats.held]), was = text(), has = new Set(this.seats.held);
+    this.seats.give([...this.accepted.values()].filter((a) => this.awake(a, sec) || (!checked && has.has(a.event.f))).map((a) => ({ f: a.event.f, pos: !!this.used.get(a.event.f)?.pos, since: a.since ?? a.createdAt })), checked && !!this.cursor); if (text() !== was) this.dirty = true;
     const { served } = this.places().doc; if (served.join() !== this.served.join()) { this.served = served; this.dirty = true; } this.save();
   }
   private awake(a: Accepted, now = this.nowSec()): boolean { return this.used.has(a.event.f) || now - Math.max(a.createdAt, a.wokenAt ?? 0) < AWAKE_SEC; }
@@ -316,7 +313,7 @@ export class UserFeeds {
         } catch { /* not a market */ }
       });
     }
-    const text = () => JSON.stringify([...this.used].map(([f, u]) => [f, u.pos])), was = text(), now = this.nowSec(), next = new Map<string, Used>();
+    const text = () => [...this.used.keys()].join(), was = text(), now = this.nowSec(), next = new Map<string, Used>();
     for (const f of used) { const u = this.used.get(f), flat = held.has(f) ? 0 : (u?.flat ?? 0) + 1; next.set(f, { misses: 0, flat, pos: held.has(f) ? u?.pos || now : flat > MISSES_ALLOWED ? 0 : (u?.pos ?? 0) }); }
     for (const [f, u] of this.used) if (!used.has(f) && u.misses < MISSES_ALLOWED) next.set(f, { ...u, misses: u.misses + 1 });
     this.used = next; if (text() !== was) this.dirty = true;
