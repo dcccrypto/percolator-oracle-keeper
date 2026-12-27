@@ -30,8 +30,8 @@ import { moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
 const DOLLAR = 1_000_000n, /** a creator without a token account gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
 /** for so long after its launch a market without a price is looked at every NEW_MS: its creator needs a second transaction */ const YOUNG_SLOTS = 300n;
-/** The list of the owners' wishes is asked for so often, and while one waits that can be filled they are looked at so often. All of that takes at most half of our requests: `WISH_MS` of them at a time */ const WISH_MS = 10_000, SOON_MS = 4_000;
-/** whoever had a wish filled within so many slots comes after the others */ const AGAIN_SLOTS = 2_500; /** a wish that ran out longer ago is of no interest */ const TOLD_SLOTS = 600n;
+/** The list of the owners' wishes is asked for so often, and while one waits that can be filled they are looked at so often. All of that takes half of our requests; what it left of them within the last minute it may take besides, so that many who ask at once are served at our full rate */ const WISH_MS = 10_000, SOON_MS = 4_000;
+/** whoever had a wish filled within so many slots comes after the others */ const AGAIN_SLOTS = 2_500; /** a wish that ran out longer ago is of no interest */ const TOLD_SLOTS = 600n; /** so long after its end some list has shown a wish that ran out */ const GONE_SLOTS = 200n;
 
 export class Helper extends Saver {
   /** the launcher's records, as last read */ private records = new Map<string, Rec>(); private counts = ""; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey; size: bigint }[] = []; private pays: Job[] = [];
@@ -55,22 +55,22 @@ export class Helper extends Saver {
   }
 
   // ---- closes that owners ask for on the chain
-  /** did the last list of them come? */ private known = true; /** how many in a row did not */ private missed = 0; private wishMs = -Infinity;
+  /** requests that closes may take now */ private credit = Infinity; private creditMs = 0; /** did the last list of them come? */ private known = true; /** how many in a row did not */ private missed = 0; private wishMs = -Infinity;
   /** whose wish was sent, and which one; and who had one filled, and when */ private readonly sent = new Map<string, bigint>(); private readonly served = new Map<string, number>();
   /** wishes at any price, for a dollar or more, that were filled and that ran out, since `began`; and those of them that are counted already */ private readonly closes = { filled: 0, ranOut: 0 }; private began: bigint | null = null; private readonly counted = new Map<string, bigint>();
   override facts(): Record<string, unknown> { return { ...super.facts(), closes: { ...this.closes, listed: this.known } }; }
   override async run(stop: AbortSignal): Promise<void> { await Promise.all([super.run(stop), (async () => { while (!stop.aborted) await this.o.nodes.clock.sleep(await this.serve().catch((e) => { this.say("serve", `CLOSES failed: ${String(e?.message ?? e).slice(0, 160)}`); return SOON_MS; })); })()]); }
-  /** One look at who asked, and what follows from it; gives back the pause until the next. However many seats and markets there are it is one list, and one request for up to 45 of those who asked. It takes half of our requests at most; the round counts them as its own */
+  /** One look at who asked, and what follows from it; gives back the pause until the next. However many seats and markets there are it is one list, and one request for up to 45 of those who asked. It takes half of our requests, and what is left of that half from the last minute; the round counts them as its own */
   private async serve(): Promise<number> {
-    const t = this.now, half = this.o.perMin / 2, most = Math.max(3, Math.floor((half * WISH_MS) / 60_000)), others = new Map<string, { seat: PublicKey; market: string }>(); let used = 0;
+    const t = this.now, { perMin } = this.o, half = perMin / 2; this.credit = Math.min(half, this.credit + ((t - this.creditMs) * half) / 60_000); this.creditMs = t; const most = Math.max(3, Math.floor(Math.min(this.credit, (perMin * WISH_MS) / 60_000))), others = new Map<string, { seat: PublicKey; market: string }>(); let used = 0;
     if (t - this.wishMs >= WISH_MS * Math.min(6, 1 + this.missed)) { this.wishMs = t; used++; this.known = await this.asked(others).then(() => true, (e) => (this.say("wishes", `WISHES failed: ${String(e?.message ?? e).slice(0, 160)}`), false)); this.missed = this.known ? 0 : this.missed + 1; } this.tally();
-    // whoever is chosen is read, so that nothing is sent for what is done already; as many as there are places to send for
+    // whoever is chosen is read, so that nothing is sent for what is done already; as many as there are places to send for. Who needs a place that is not there is passed over: others go along with those of their market
     const { l, soon } = this.order(others), boxes: Own[][] = [], in_ = new Map<string, Own>(), per = new Map<string, number>(), chosen = new Set<string>(); let loads = 0;
     for (const { k, seat, market } of l) { const place = this.places.get(market)!, alone = this.tried(k) > 0, n = per.get(market) ?? 0, keys = [keyOf(k), seat]; let own = in_.get(market), box = own && boxes.at(-1)!.includes(own) ? boxes.at(-1) : undefined; const size = (b: Own[]) => b.reduce((m, y) => m + y.keys.length, 1);
       if (!box) { own = { market, keys: headOf(place) }; box = boxes.at(-1); if (!box || size(box) + own.keys.length + 2 > KEYS) box = undefined; } else if (size(box) + 2 > KEYS) { own = { market, keys: headOf(place) }; box = undefined; }
-      if (used + boxes.length + (box ? 0 : 1) + loads + (alone || n % WISHES === 0 ? 1 : 0) > most) break; if (!box) boxes.push((box = [])); if (!box.includes(own!)) box.push(own!); own!.keys.push(...keys); in_.set(market, own!); if (alone || n % WISHES === 0) loads++; if (!alone) per.set(market, n + 1); chosen.add(k); }
+      if (used + boxes.length + (box ? 0 : 1) + loads + (alone || n % WISHES === 0 ? 1 : 0) > most) continue; if (!box) boxes.push((box = [])); if (!box.includes(own!)) box.push(own!); own!.keys.push(...keys); in_.set(market, own!); if (alone || n % WISHES === 0) loads++; if (!alone) per.set(market, n + 1); chosen.add(k); }
     if (boxes.length) { this.newly = new Set(others.keys()); const bad = new Set<string>(); await Promise.all(boxes.map((b) => this.ask(b, b.flatMap((y) => y.keys), bad))); const jobs = this.plan().filter((j) => j.kind === "wish" && chosen.has(j.who[0])); used += boxes.length + this.send(jobs, loads); for (const j of jobs) this.sent.set(j.who[0], this.marks.get(j.who[0])!.since); }
-    return Math.max(50, Math.max(soon ? SOON_MS : WISH_MS, (used * 60_000) / half) - (this.now - t));
+    this.credit -= used; return Math.max(50, Math.max(soon ? SOON_MS : WISH_MS, (used * 60_000) / perMin, ((Math.max(3, (half * WISH_MS) / 60_000) - this.credit) * 60_000) / half) - (this.now - t));
   }
   /** Every seat whose owner's wish stands, by one list. It may leave some out, and says nothing of who is not in it. `others`: those whose portfolio no list has shown yet */
   private async asked(others: Map<string, { seat: PublicKey; market: string }>): Promise<void> {
@@ -81,9 +81,9 @@ export class Helper extends Saver {
   /** what a wish would close: how much of the position, and whether all of it */
   private worth(k: string): { market: string; seat: PublicKey; size: bigint; usd: bigint; whole: boolean; holds: boolean } | null {
     const r = this.rows.get(k), l = r?.p.legs.find(isOpen), x = this.marks.get(k), pool = l && this.pools.get(mkt(l))?.pool; if (!r || !l || !x) return null; if (!pool) return { market: mkt(l), seat: r.p.owner, size: 0n, usd: 0n, whole: true, holds: true };
-    const size = sizeOf(r.p, pool.m), all = size < 0n ? -size : size, qty = x.qty < all ? x.qty : all, at = pool.feed?.price ?? pool.m.markPrice; return { market: mkt(l), seat: r.p.owner, size, usd: (qty * pool.m.markPrice) / DOLLAR, whole: x.qty >= all, holds: x.worst === 0n || (size > 0n ? at >= x.worst : at <= x.worst) };
+    const size = sizeOf(r.p, pool.m), all = size < 0n ? -size : size, qty = x.qty < all ? x.qty : all; return { market: mkt(l), seat: r.p.owner, size, usd: (qty * pool.m.markPrice) / DOLLAR, whole: x.qty >= all, holds: fits(pool, size, x.worst) };
   }
-  /** Whose wish comes first. First those who had none filled lately, at a price that holds; then those who had, and whose wish was sent twice and is still there; then who asks for a price that is not there, or was never seen. Within each: one after the other the oldest wish (one for a whole position before one for a part), and the one worth most.
+  /** Whose wish comes first. First those who had none filled lately, at a price that is there; then those who had, and whose wish was sent twice and is still there; then whom nobody can fill now (his price is not there, or the pushers have none), or who was never seen. Within each: one after the other the oldest wish (one for a whole position before one for a part), and the one worth most.
    * So a wish that leaves the position as it was, asked for again and again, stands behind the wishes of all others, and to be before a small one that closes all somebody has to close more himself, once with each seat */
   private order(others: ReadonlyMap<string, { seat: PublicKey; market: string }>): { l: { k: string; seat: PublicKey; market: string }[]; soon: boolean } {
     const slot = BigInt(this.slot), l: { k: string; seat: PublicKey; market: string; group: number; whole: boolean; since: bigint; usd: bigint }[] = []; let soon = false;
@@ -91,10 +91,10 @@ export class Helper extends Saver {
     for (const [k, x] of others) l.push({ k, ...x, group: 2, whole: true, since: slot, usd: 0n });
     return { soon, l: [0, 1, 2].flatMap((g) => { const of = l.filter((x) => x.group === g); return mixed([...of].sort((a, b) => Number(b.whole) - Number(a.whole) || Number(a.since - b.since)), [...of].sort((a, b) => (a.usd < b.usd ? 1 : a.usd > b.usd ? -1 : 0))); }) };
   }
-  /** what became of the wishes */
+  /** What became of the wishes. The list goes on showing one that ran out (its seat keeps it) and shows none that was filled: so one is judged by what was read after its end, and one that no list showed any more was filled */
   private tally(): void {
-    const slot = BigInt(this.slot); this.began ??= slot || null; for (const [k, since] of this.sent) { const x = this.marks.get(k), done = !x || x.state !== 1 || (x.since !== since && x.since < since + PUSH_LIFE) || !this.rows.get(k)?.p.legs.some(isOpen); if (!done && x!.since === since && slot <= since + PUSH_LIFE) continue; this.sent.delete(k); if (done) { this.served.set(k, this.slot); this.closes.filled++; } }
-    for (const [k, x] of this.marks) if (x.state === 1 && x.worst === 0n && slot > x.since + PUSH_LIFE && this.began !== null && x.since >= this.began && this.counted.get(k) !== x.since && (this.worth(k)?.usd ?? 0n) >= DOLLAR) { this.counted.set(k, x.since); this.closes.ranOut++; this.say("ranout", `RAN OUT: the close that ${k.slice(0, 6)} asked for on the chain`); }
+    const slot = BigInt(this.slot); this.began ??= slot || null; for (const [k, since] of this.sent) { const x = this.marks.get(k), done = !x || x.state !== 1 || (x.since !== since && x.since < since + PUSH_LIFE) || !this.rows.get(k)?.p.legs.some(isOpen); const over = since + PUSH_LIFE, gone = this.known && x?.since === since && BigInt(x.slot) <= over && slot > over + GONE_SLOTS; if (!done && !gone && x!.since === since && BigInt(x!.slot) <= over && slot <= over + GONE_SLOTS) continue; this.sent.delete(k); if (done || gone) { this.served.set(k, this.slot); this.closes.filled++; } }
+    for (const [k, x] of this.marks) if (x.state === 1 && x.worst === 0n && BigInt(Math.min(x.slot, this.rows.get(k)?.slot ?? 0)) > x.since + PUSH_LIFE && this.began !== null && x.since >= this.began && this.counted.get(k) !== x.since && (this.worth(k)?.usd ?? 0n) >= DOLLAR) { this.counted.set(k, x.since); this.closes.ranOut++; this.say("ranout", `RAN OUT: the close that ${k.slice(0, 6)} asked for on the chain`); }
     for (const [k, at] of this.served) if (this.slot - at >= AGAIN_SLOTS) this.served.delete(k); for (const k of this.counted.keys()) if (!this.rows.has(k)) this.counted.delete(k);
   }
 
@@ -137,8 +137,8 @@ export class Helper extends Saver {
     if (active && feed && !held) { const gap = m.markPrice === 0n ? 10_000n : ((feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 10_000n) / m.markPrice; if (gap >= GAP_BPS || (slot - m.lastOracleSlot) * EMPTY_RENEW >= m.maxStaleness) add("mark", k, 1n, () => moveMark(x), ""); }
     if (active && lp && parseRiskCfg(x.cfg).bufferSeen !== m.buffer) add("crank", k, 1n, () => [crank(riskController, { cfg: keys.cfg, market, lpPortfolio: lp && keyOf(lp.key) })], "");
     // a wish: at the first price that is PUSH_DELAY younger. One whose worst price does not hold now waits: op 16 would only end it
-    if (active && lp && feed && isUserMarket(m) && feed.age <= PUSH_AGE) for (const p of seats) {
-      const w = this.marks.get(p.key), size = sizeOf(p, m); if (w?.state !== 1 || size === 0n || slot - feed.age < w.since + PUSH_DELAY || slot + 5n > w.since + PUSH_LIFE) continue; const at = size > 0n === m.markPrice < feed.price ? m.markPrice : feed.price; if (w.worst !== 0n && (size > 0n ? at < w.worst : at > w.worst)) continue;
+    if (lp && feed) for (const p of seats) {
+      const w = this.marks.get(p.key), size = sizeOf(p, m); if (w?.state !== 1 || size === 0n || slot - feed.age < w.since + PUSH_DELAY || slot + 5n > w.since + PUSH_LIFE || !fits(x, size, w.worst)) continue;
       /* (tries belong to this wish, not to the seat: its next one begins anew) */ add("wish", `${p.key}:${w.since}`, 1n, () => [refresh(p), settleClose(keys, { seat: p.owner, portfolio: keyOf(p.key), relayCfg: x.relay, price: x.source })]); out.at(-1)!.first = () => [refreshPortfolio(percolator, { dex, portfolio: keyOf(lp.key), markets: [market] })], (out.at(-1)!.who as string[]) = [p.key];
     }
     // positions worth no contract: nobody can open on that side until they are gone
@@ -151,6 +151,8 @@ export class Helper extends Saver {
     return out;
   }
 }
+/** can op 16 fill a wish of this size and worst price now, by what was read last? The one answer for whose turn it is and for what is sent */
+const fits = ({ m, feed, lp }: Pool, size: bigint, worst: bigint): boolean => { if (m.status !== STATUS.ACTIVE || !lp || !feed || feed.age > PUSH_AGE || !isUserMarket(m)) return false; const at = size > 0n === m.markPrice < feed.price ? m.markPrice : feed.price; return worst === 0n || (size > 0n ? at >= worst : at <= worst); };
 /** one of each in turn, nobody twice */
 const mixed = <T>(a: readonly T[], b: readonly T[]): T[] => [...new Set(Array.from({ length: Math.max(a.length, b.length) }, (_, i) => [...a.slice(i, i + 1), ...b.slice(i, i + 1)]).flat())];
 /** (none of this is worth a higher fee) */
