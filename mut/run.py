@@ -27,12 +27,12 @@ def quick(d): return run(d,'fast',[*node,'--test','--test-reporter=tap',*FAST],n
 def seeds(d): return run(d,'worlds',[*node,'src/lean/saver/e2e/machine.ts'],lambda l:'BROKEN' in l or 'ERROR' in l,{'SEEDS':'1000001-1000040','STEP':'4','MOST':'60'})
 def base(k):
     d=W.get(); out=[]
-    for n,f in (('fast',quick),('cases',lambda d:test(d,'cases')),('helper',lambda d:test(d,'helper')),('watched',lambda d:test(d,'watched')),('crowds',lambda d:test(d,'crowds')),('worlds',seeds)): t=time.time(); why=f(d); out.append((n,time.time()-t,why))
+    for n,f in (('fast',quick),('cases',lambda d:test(d,'cases')),('helper',lambda d:test(d,'helper')),('wishes',lambda d:test(d,'wishes')),('watched',lambda d:test(d,'watched')),('crowds',lambda d:test(d,'crowds')),('worlds',seeds)): t=time.time(); why=f(d); out.append((n,time.time()-t,why))
     W.put(d); return out
 def one(m):
     d=W.get(); p=f"{d}/{m['file']}"; s=open(p).read(); u=s.encode('utf-16-le')
     try:
-        open(p,'w').write((u[:2*m['from']]+m['text'].encode('utf-16-le')+u[2*m['to']:]).decode('utf-16-le')); h='helper.ts' in m['file']; why=quick(d) or (test(d,'helper') if h else test(d,'cases') or ('work.ts' in m['file'] and test(d,'crowds')) or (test(d,'watched') or test(d,'helper') if 'outsider' in m['file'] else seeds(d)))
+        open(p,'w').write((u[:2*m['from']]+m['text'].encode('utf-16-le')+u[2*m['to']:]).decode('utf-16-le')); h='helper.ts' in m['file']; why=quick(d) or (test(d,'wishes') or test(d,'helper') if h else test(d,'cases') or ('work.ts' in m['file'] and test(d,'crowds')) or (test(d,'watched') or test(d,'wishes') or test(d,'helper') if 'outsider' in m['file'] else test(d,'wishes') or seeds(d)))
         print(('@K ' if why else '@S ')+m['what'].replace('\n',' ')+f" @{m['from']}"+(f' | {why}' if why else ''),flush=True)
     finally: open(p,'w').write(s); W.put(d)
 with ThreadPoolExecutor(4) as ex:

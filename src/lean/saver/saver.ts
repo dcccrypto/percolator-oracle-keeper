@@ -21,7 +21,8 @@ import { UNDER_MOST, due, standing, type Job, type Kind } from "./work.js";
 
 /** the time between two looks */ const LEAST_MS = 1_000, MOST_MS = 5_000; const SEND_MS = 4_000; /** so many requests at once: nodes refuse more, or a second's worth */ const BURST = 20;
 /** The compute units that a transaction may use, by what is in it: a higher fee is paid for each unit asked for, used or not. The real programs use less than half (`Sim.fullest`): so much for an instruction, and for each seat of ops 22 and 23. What is not in the list may use OTHER_UNITS */
-const UNITS = 25_000, LEAST_UNITS = 50_000, OTHER_UNITS = 400_000, MOST_UNITS = 1_400_000, KNOWN: ReadonlySet<Kind> = new Set(<const>["mark", "ask", "fill", "refresh", "clear", "under", "two"]);
+const UNITS = 25_000, LEAST_UNITS = 50_000, OTHER_UNITS = 400_000, MOST_UNITS = 1_400_000, KNOWN: ReadonlySet<Kind> = new Set(<const>["mark", "ask", "fill", "refresh", "clear", "under", "two", "wish"]);
+/** closes that owners asked for in one transaction */ export const WISHES = 6;
 /** what was sent is sent again when a look so many slots later still shows it */ const SEEN_SLOTS = 5;
 /** a blockhash serves for this long, and for OLD_MS when no new one is to be had (it lives for 150 slots, 30 s at the fastest) */ const HASH_MS = 10_000, OLD_MS = 20_000;
 /** The fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that this very thing waits since it was sent first (not when it may be that the program leaves him alone: that would be paid for ever). Nothing else raises it, and the next thing begins at the bottom.
@@ -67,8 +68,10 @@ export class Saver extends Reader {
     // several parts in one transaction as far as it holds them: only what the refusal can name
     const pack = (l: readonly Job[][], most: number) => { let open: Load | null = null, had: TransactionInstruction[] = []; for (const x of l) { const more = this.made(x); if (open && open.length < most && txSize([...had, ...more], this.o.payer.publicKey) + 12 <= TX_MAX) { open.push(x); had.push(...more); } else { loads.push((open = [x])); had = [...more]; } } }, of = (kind: string) => mix(ready.filter((j) => j.kind === kind)).map((j) => [j]);
     pack(of("mark"), 8); pack(of("refresh"), 6); pack(of("ask"), 8);
+    // (op 16 of several seats of one market; whose did not work before goes alone)
+    const wishes = new Map<string, Job[][]>(); for (const [j] of of("wish")) { const k = this.due.get(j.id)!.tries ? j.id : j.market, l = wishes.get(k); if (l) l.push([j]); else wishes.set(k, [[j]]); } for (const l of wishes.values()) pack(l, WISHES);
     // op 22: the more often it did not work, the smaller the company
-    const pools = new Map<string, Job[]>(); for (const j of ready) if (j.kind === "under") { const k = `${j.market}/${j.first ? "+" : j.every ? "~" : ""}${j.sure ? Math.min(2, this.due.get(j.id)!.tries >> 1) : 0}`, l = pools.get(k); if (l) l.push(j); else pools.set(k, [j]); } else if (j.kind !== "mark" && j.kind !== "refresh" && j.kind !== "ask") loads.push([[j]]);
+    const pools = new Map<string, Job[]>(); for (const j of ready) if (j.kind === "under") { const k = `${j.market}/${j.first ? "+" : j.every ? "~" : ""}${j.sure ? Math.min(2, this.due.get(j.id)!.tries >> 1) : 0}`, l = pools.get(k); if (l) l.push(j); else pools.set(k, [j]); } else if (!["mark", "refresh", "ask", "wish"].includes(j.kind)) loads.push([[j]]);
     const full: Job[][] = [], some: Job[][] = []; for (const [k, l] of pools) { const n = Number(k.at(-1)), most = [UNDER_MOST - (l[0].first ? 1 : 0), 3, 1][n], all = mix(l); for (let i = 0; i < all.length; i += most) { const g = all.slice(i, i + most); if (n || g[0].first) loads.push([g]); else (g.length === most ? full : some).push(g); } } for (const g of full) loads.push([g]); for (const idle of [false, true]) pack(some.filter((g) => !!g[0].every === idle).sort((a, b) => b.length - a.length), 3);
     const worth = (l: Load) => l.flat().reduce((n, j) => n + Number(j.worth) * (j.kind === "ask" ? 2 : 1), 1), chosen = loads.map((l) => ({ l, n: Math.log(Math.max(1e-12, dice())) / worth(l) })).sort((a, b) => b.n - a.n).slice(0, places).map((x) => x.l); this.short = loads.length > places;
     // the heaviest at once, the others one by one, twice as fast as we may ask on average: a node that counts seconds refuses what comes in a heap
@@ -76,16 +79,19 @@ export class Saver extends Reader {
   }
   /** what of it is still due: a look since then can have shown that some of it is done */
   private still(load: Load): Load { return load.filter((l) => l.every((j) => this.due.has(j.id) && this.pools.has(j.market))); }
-  private async fire(load: Load): Promise<void> {
+  /** `other`: with a refresh of the pool where it seemed to hold nothing, or without */
+  private async fire(load: Load, other = false): Promise<void> {
     if (!load.length) return; const at = this.slot, jobs = load.flat(), all = jobs.map((j) => this.due.get(j.id)!); for (const d of [...all, this.due.get(`${jobs[0].kind}:${jobs[0].market}`)!]) { d.sent = at; d.first ??= at; }
-    const up = Math.max(...jobs.map((j, i) => (j.sure ? Math.floor((at - all[i].first!) / (j.kind === "mark" ? STEP_SLOTS : SEAT_STEP_SLOTS)) : 0))), tries = Math.max(...all.map((d) => d.tries++)), parts = load.map((l) => this.made(l)), text = `${jobs[0].text}${jobs.length > 1 ? ` and ${jobs.length - 1} more` : ""}`;
+    const up = Math.max(...jobs.map((j, i) => (j.sure ? Math.floor((at - all[i].first!) / (j.kind === "mark" ? STEP_SLOTS : SEAT_STEP_SLOTS)) : 0))), tries = Math.max(...all.map((d) => d.tries++)), lead = jobs[0].kind === "wish" && !!this.pools.get(jobs[0].market)!.pool.lp!.legs.length !== other ? jobs[0].first!() : [], parts = load.map((l, i) => [...(i ? [] : lead), ...this.made(l)]), text = `${jobs[0].text}${jobs.length > 1 ? ` and ${jobs.length - 1} more` : ""}`;
     const units = Math.max(LEAST_UNITS, Math.min(MOST_UNITS, load.reduce((n, l, i) => n + (KNOWN.has(l[0].kind) ? UNITS * (parts[i].length + (l[0].seat ? l.length : l[0].kind === "two" ? 2 : 0)) : OTHER_UNITS), 0)));
     // (above the lowest fee only what the purse has. Not enough for this step: the lowest, so that it saves up for it; a step in between would be paid for and not land)
     const { purse, feeMost = 1_000_000 } = this.o, stake = jobs.reduce((n, j) => n + (j.stake ?? 0n), 0n), over = (fee: number) => ((fee - FEE) * units) / 1e6; const wanted = Math.min(feeMost, FEE * 4 ** up), fee = wanted > FEE && !purse?.take(over(wanted), stake) ? Math.min(feeMost, FEE) : wanted;
     const r = await this.hand(parts.flat(), fee, units, tries); if (r.ok) { this.sends.sent++; this.o.log(`SENT ${text} | ${r.sig}`); return; }
     if (!r.refused) { this.sends.lost++; for (const d of all) d.sent = -Infinity; this.say("send", `NOT SENT ${text}: ${r.why}`); return; }
-    this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length === 1 && jobs.length > 1 && r.index === parts[0].length - 1 && this.halves + 2 <= this.halvesMost) { this.halves += 2; const h = Math.ceil(jobs.length / 2); await Promise.all([jobs.slice(0, h), jobs.slice(h)].map((l) => this.fire(this.still([l])))); return; } /* (op 22 does not say whom it refused: each half goes alone) */ let n = 0; const which = r.index < 0 ? -1 : parts.findIndex((p) => (n += p.length) > r.index); if (load.length < 2 || which < 0) return;
-    await this.fire(this.still(load.filter((_, i) => i !== which)));
+    this.sends.refused++;
+    // (the pool is settled once before the first of the wishes; Core refuses that when the pool holds nothing, and the wish without it when it does. Every fill can change which: once the other way)
+    if (jobs[0].kind === "wish" && r.code === 122 && !other && (lead.length ? r.index === 0 : r.index === parts[0].length - 1)) return this.fire(load, true); this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length === 1 && jobs.length > 1 && r.index === parts[0].length - 1 && this.halves + 2 <= this.halvesMost) { this.halves += 2; const h = Math.ceil(jobs.length / 2); await Promise.all([jobs.slice(0, h), jobs.slice(h)].map((l) => this.fire(this.still([l])))); return; } /* (op 22 does not say whom it refused: each half goes alone) */ let n = 0; const which = r.index < 0 ? -1 : parts.findIndex((p) => (n += p.length) > r.index); if (load.length < 2 || which < 0) return;
+    await this.fire(this.still(load.filter((_, i) => i !== which)), other);
   }
   private async hand(ixs: readonly TransactionInstruction[], fee: number, units: number, skip: number): Promise<Fired> {
     try {
