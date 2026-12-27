@@ -102,11 +102,13 @@ export function says(m: MarketCfg, at: At, plan: Plan, deep = false): Says | und
     const sol = legs(m).includes(m.quote!) ? readPool(m.quote!, at, plan, false) : undefined, usd = sol ? sol.px : 1; let more: More | undefined; if (sol?.dead) return undefined;
     const said = (l: PoolLeg, why?: string) => { if (why) plan.mute.set(l.pool, why); else plan.mute.delete(l.pool); };
     const all = m.pools.flatMap((l) => { try { const p = readPool(l, at, plan, deep), q = l.quoteMint === SOL ? usd : 1; said(l, p.dead); return [{ ...p, px: p.px * q, usd: q }]; } catch (e) { if (e instanceof More) { more = e; return []; } if (e instanceof No) said(l, e.message); throw e; } }); if (more) throw more;
-    if (all.some((p) => p.dead)) return undefined;
-    const px = one(all.map((p) => p.px), m.maxSpreadBps);
+    // a dead pool has no vote. But one pool never speaks for a feed of two or three: whoever empties the deep one, or pushes it past its last step, would set the price with a small one, against positions that both let be opened
+    const live = all.filter((p) => !p.dead), alive = live.length === all.length; if (!alive && live.length < 2) return undefined;
+    const px = one(live.map((p) => p.px), m.maxSpreadBps);
     // the smaller side twice: a pool without one of the two is swept for what little of it there is
     const deeps = all.map((p) => 2 * Math.max(0, Math.min(p.base * p.px, p.quote * p.usd))).sort((x, y) => x - y), sum = (l: number[]) => l.reduce((n, x) => n + x, 0), depth = sum(deeps.slice(0, Math.floor(deeps.length / 2) + 1)), whole = sum(deeps);
-    return { ...(px === undefined ? {} : { px }), depth, share: whole > 0 ? depth / whole : 0, feeBp: Math.min(...all.map((p) => p.fee)) / 100 };
+    // no room grows because a pool died: it counts as $0 with the fee that it had, and what was traded in it today cannot be told from the rest, so no volume counts
+    return { ...(px === undefined ? {} : { px }), depth, share: whole > 0 && alive ? depth / whole : 0, feeBp: Math.min(...all.map((p) => p.fee)) / 100 };
   } catch (e) { if (e instanceof More) throw e; return undefined; }
 }
 /** one pool: its price; two: their mean, when they agree; three or more: the middle one */
