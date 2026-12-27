@@ -15,7 +15,7 @@ import { parseMarket } from "../vendor/percolator-cli/lean/parsers.js";
 import { parseMarket as parseMarket2, STATUS as STATUS2 } from "../rewrite/vendor/core2/index.js";
 import { deriveRelayPda, parseRelayCfg, RELAY_CFG_SIZE, RELAY_VERSION, SOURCE_PUSH } from "../rewrite/vendor/companions/feedrelay.js";
 import { deriveRoot, parseRoot, ROOT_SIZE } from "./client.ts";
-import { parseAnyFeed } from "./feed.ts";
+import { parseAnyFeed, V2_SIZE } from "./feed.ts";
 import { accountsOf, DEAREST } from "../price/index.ts";
 import { marketOf } from "../price/market.ts";
 import { errText, pfp, Said, type Log } from "./log.ts";
@@ -30,10 +30,6 @@ export const MARKET_CHECK_MS = 60_000;
 export const MARKETS_PER_CHECK = 1_000;
 /** a feed whose market a check no longer finds is still pushed for this many checks: one answer that leaves something out is not proof that a market is gone */
 export const MISSES_ALLOWED = 10;
-/** a robot without a store asks this often for a market that the node refuses, though it answers for others: with 99 more, with nine, then alone */
-export const REFUSALS_ALLOWED = 5;
-/** and stops after this many refused reads in one look, however many there are to ask for alone: the first look is over before the first price */
-export const REFUSED_PER_LOOK = 20;
 /** OracleAdapter has two config layouts: the hybrid one has 16 bytes more */
 const ADAPTER_SIZES = [ADAPTER_CFG_SIZE, ADAPTER_CFG_SIZE + 16];
 /** a feed dropped from a full `pending` may have been a real one: the log is read again from the start, at most this often; after a first reading too, once */
@@ -61,7 +57,7 @@ export interface FeedConn {
 }
 export interface UserFeedsOpts {
   conn: FeedConn; programId: PublicKey; set: PublicKey; /** OracleAdapter and Core program ids: what "a market uses it" means */ adapterProgram: PublicKey; coreProgram: PublicKey; /** the stack of the rewritten Core: markets are found by their relay, and `adapterProgram` is not asked */ relayProgram?: PublicKey;
-  stateFile: string; log: Log; now?: () => number; marketsPerCheck?: number;
+  stateFile: string; /** a second place for a copy of it, once an hour */ copyFile?: string; log: Log; now?: () => number; marketsPerCheck?: number;
   /** how many tokens have a place, and how many accounts a look at all of them may need (price/index.ts, `carries`) */ most?: Most;
   /** feeds that always have one, whatever becomes of them: the launch markets */ first?: string[];
   /** has this pool steps so fine that its depth takes many accounts (price/index.ts, `fine`)? undefined = nobody knows yet */ fine?: (pool: string) => boolean | undefined;
@@ -75,8 +71,13 @@ interface Used { misses: number; flat: number; pos: number }
 interface Pending { event: FeedEvent; createdAt: number; seenAt: number; tries: number }
 interface Wake { feed: string; sig: string; at: number }
 interface Walk { head: string; before: string }
-interface StateDoc { v: 1; program: string; set: string; cursor?: string; walk?: Walk; feeds: { event: FeedEvent; createdAt: number; wokenAt?: number; since?: number; slept?: boolean }[]; pending: Pending[]; wakes: Wake[]; used: string[]; /** who has a place now: the orders feed serves these and nobody else */ served: string[]; /** the same in the order in which they got their places */ places?: string[]; rewalk?: boolean; /** unix s the log is read from its start again */ nextWalkAt?: number; /** unix s from when there was no store; until the log has been read a second time */ start?: number }
+interface StateDoc { v: 1; /** unix s when it was written */ at?: number; program: string; set: string; cursor?: string; walk?: Walk; feeds: { event: FeedEvent; createdAt: number; wokenAt?: number; since?: number; slept?: boolean }[]; pending: Pending[]; wakes: Wake[]; used: string[]; /** who has a place now: the orders feed serves these and nobody else */ served: string[]; /** the same in the order in which they got their places: the list. A file of a robot from before has none */ places?: string[]; rewalk?: boolean; /** unix s the log is read from its start again */ nextWalkAt?: number }
 
+/** this robot has no list of who has a place and may not make one: it does not start */
+export class NoList extends Said {}
+/** so old may the copy in the second place become */
+const COPY_EVERY_MS = 3_600_000;
+const readDoc = <T,>(file: string): T => JSON.parse(fs.readFileSync(file, "utf8")) as T;
 const policyOf = (e: FeedEvent): LoadedPolicy => loadPolicy(expandUserPolicy(e), "<feed-log>");
 
 export class UserFeeds {
@@ -91,68 +92,102 @@ export class UserFeeds {
   private auths = new Map<string, PublicKey>(); // adapter -> its oracle PDA: finding one costs ~0.4 ms, and strangers can make adapters
   private rewalk = false; private rewalkedAt = -Infinity; private nextWalkAt: number;
   private marketAtMs = -Infinity;
-  private dirty = false;
+  private dirty = false; private copyAt = 0;
   private seats: Places; // who has a place
-  /** Without a store: the markets that are still to be read, with how often the node refused them; how many times all of them have been read; and since when (until the log has been read twice) */
-  private left: Map<string, number> | undefined; private readings = 0; private start: number | undefined; private again = false;
+  private listed = false; // it has its list
   private readonly logAddress: PublicKey;
   constructor(private o: UserFeedsOpts) {
     const { most = { tokens: USER_FEEDS_MAX, accounts: Infinity }, first = [], fine = () => false } = o;
     this.seats = new Places({ most, first, cost: (f) => { const a = this.accepted.get(f), m = a && marketOf(a.lp.policy.market, a.lp.policy); return a && (m ? [accountsOf(m, (p) => fine(p) === true), accountsOf(m, (p) => fine(p) !== false)] : [0, 0]); } }, DEAREST);
-    this.logAddress = feedLogAddress(o.programId, o.set); this.nextWalkAt = this.nowSec() + REWALK_SEC; this.start = this.nowSec(); this.load();
+    this.logAddress = feedLogAddress(o.programId, o.set); this.nextWalkAt = this.nowSec() + REWALK_SEC; this.load();
   }
   private nowSec() { return Math.floor((this.o.now ?? Date.now)() / 1000); }
   private fail(stage: string, e: unknown) { this.o.log(pfp("FAIL", { stage, err: errText(e) })); }
 
-  /** A missing, torn or foreign state file = start over: the log is walked from the beginning again. */
-  private load() {
+  /** A missing, torn or foreign state file = no store */
+  private load(file = this.o.stateFile) {
     let d: StateDoc;
-    try { d = JSON.parse(fs.readFileSync(this.o.stateFile, "utf8")) as StateDoc; } catch (e) { if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") this.fail("feedstate_read", e); return; }
+    try { d = readDoc(file); } catch (e) { if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") this.fail("feedstate_read", e); return; }
     try {
       if (d.v !== 1 || d.program !== this.o.programId.toBase58() || d.set !== this.o.set.toBase58()) return;
       const feeds = d.feeds.map((f) => ({ ...f, lp: policyOf(f.event) }));
       const pending = d.pending.map((p) => [policyOf(p.event).hashHex, p] as const);
       for (const f of feeds) this.accepted.set(f.event.f, f);
       this.pending = new Map(pending); this.wakes = new Map(d.wakes.map((w) => [w.sig, w]));
-      this.cursor = d.cursor; this.walk = d.walk; this.used = new Map(d.used.map((f) => [f, { misses: 0, flat: 0, pos: 0 }])); this.rewalk = !!d.rewalk; this.start = d.start;
-      if (d.places) { this.seats.held = d.places.filter((f) => this.accepted.has(f)); this.seats.fresh = false; }
+      this.cursor = d.cursor; this.walk = d.walk; this.used = new Map(d.used.map((f) => [f, { misses: 0, flat: 0, pos: 0 }])); this.rewalk = !!d.rewalk;
+      if (d.places) { this.seats.held = d.places.filter((f) => this.accepted.has(f)); this.listed = true; }
       if (this.cursor && Number.isFinite(d.nextWalkAt)) this.nextWalkAt = Math.min(d.nextWalkAt!, this.nowSec() + REWALK_ALWAYS_SEC); // a restart does not put off a reading that is due
     } catch (e) { this.fail("feedstate_parse", e); }
   }
   private save() {
     if (!this.dirty) return;
     const d: StateDoc = {
-      v: 1, program: this.o.programId.toBase58(), set: this.o.set.toBase58(), ...(this.cursor ? { cursor: this.cursor } : {}), ...(this.walk ? { walk: this.walk } : {}),
+      v: 1, at: this.nowSec(), program: this.o.programId.toBase58(), set: this.o.set.toBase58(), ...(this.cursor ? { cursor: this.cursor } : {}), ...(this.walk ? { walk: this.walk } : {}),
       feeds: [...this.accepted.values()].map(({ event, createdAt, wokenAt, since, slept }) => ({ event, createdAt, ...(wokenAt !== undefined ? { wokenAt } : {}), ...(since !== undefined ? { since } : {}), ...(slept ? { slept } : {}) })),
-      pending: [...this.pending.values()], wakes: [...this.wakes.values()], used: [...this.used.keys()], served: this.places().doc.served, ...(this.seats.fresh ? {} : { places: this.seats.held }), ...(this.rewalk ? { rewalk: true } : {}), nextWalkAt: this.nextWalkAt, ...(this.start !== undefined ? { start: this.start } : {}),
+      pending: [...this.pending.values()], wakes: [...this.wakes.values()], used: [...this.used.keys()], served: this.places().doc.served, places: this.seats.held, ...(this.rewalk ? { rewalk: true } : {}), nextWalkAt: this.nextWalkAt,
     };
     try {
-      const tmp = `${this.o.stateFile}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(d), { mode: 0o600 });
-      fs.renameSync(tmp, this.o.stateFile);
-      this.dirty = false;
+      this.write(this.o.stateFile, d); this.dirty = false;
+      this.write(`${this.o.stateFile}.copy`, d); // beside it, for the operator: the robot itself never reads it
     } catch (e) { this.fail("feedstate_write", e); }
+  }
+  private write(file: string, d: StateDoc) { const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(d), { mode: 0o600, flush: true }); fs.renameSync(tmp, file); }
+  /** the copy in the second place, when the one that lies there is an hour old; looked at once a minute */
+  private copy() {
+    const { copyFile, stateFile } = this.o; if (!copyFile || this.nowSec() < this.copyAt) return; this.copyAt = this.nowSec() + 60;
+    try { if (Date.now() - (fs.statSync(copyFile, { throwIfNoEntry: false })?.mtimeMs ?? 0) < COPY_EVERY_MS) return; fs.copyFileSync(stateFile, `${copyFile}.tmp`); fs.renameSync(`${copyFile}.tmp`, copyFile); } catch (e) { this.fail("feedstate_copy", e); }
+  }
+
+  /** The whole log, checked against the feeds that the program has: only the root admin makes one, so nobody else can add to them. Two different questions to the node: what one answer leaves out is seen in the other */
+  private async whole() {
+    // the feeds first: one that is made meanwhile is not missing
+    const there = (await this.o.conn.getProgramAccounts(this.o.programId, { commitment: "confirmed", filters: [{ dataSize: V2_SIZE }] })).filter((a) => parseAnyFeed(a.account.data)?.set.equals(this.o.set));
+    this.cursor = this.walk = undefined; do await this.readLog(); while (this.walk);
+    const missing = there.filter((a) => !this.accepted.has(a.pubkey.toBase58())).length; if (missing) throw new NoList(`${missing} of ${there.length} feeds of this set are not in the log that the node gave`);
+  }
+  /** These have a place, and nobody else. As with a store each of them counts as used by a market until eleven checks in a row have found none */
+  private hold(list: string[]) { this.seats.held = list; this.used = new Map(list.map((f) => [f, { misses: 0, flat: 0, pos: 0 }])); this.listed = this.dirty = true; }
+  /**
+   * Before the first poll. With its list the robot goes on where it was. Without one it does not work out who had a place. Only while everything in the log takes less than half of the tokens and accounts all of it gets one, as on the first day.
+   * Otherwise it does not start (`NoList`), nothing is written, and the operator gives it a list: `take`.
+   */
+  async start(): Promise<void> {
+    if (this.listed) return;
+    await this.whole(); const all = [...this.accepted.values()].sort((a, b) => a.createdAt - b.createdAt).map((a) => a.event.f);
+    if (this.o.most && !this.seats.half(all)) throw new NoList(`no list of who has a place, and the ${all.length} tokens in the log may take half of the places or more. Give it one: --list FILE`);
+    this.hold(all); this.o.log(pfp("LIST", { from: "the log", places: all.length }));
+  }
+  /**
+   * The operator's list for a robot that has none: a copy of a store (this robot's or another's), or the public file of another robot. What came after it is in the log and waits, those with positions first; what is free is given out at once. Returns what was taken and who is left without.
+   */
+  async take(file: string): Promise<Record<string, unknown>> {
+    if (this.listed) throw new Said("this robot has a store with a list and takes no other");
+    let d: Partial<StateDoc> & { tokens?: { served?: string[] } }; try { d = readDoc(file); } catch { throw new Said(`${file} cannot be read`); }
+    const list = d.places ?? (d.feeds ? d.used : d.tokens?.served); if (!Array.isArray(list) || !list.length) throw new Said(`${file} has no list in it`);
+    if (d.feeds) this.load(file); this.listed = false; await this.whole();
+    const strange = list.filter((f) => !this.accepted.has(f)).length; if (strange) throw new Said(`${strange} of the ${list.length} on the list are not in the log of this set`);
+    this.hold([...list]); const on = new Set(this.places().doc.served), out = list.filter((f) => !on.has(f)).length; if (out) { this.listed = false; throw new Said(`${out} of the ${list.length} on the list do not fit`); }
+    await this.poll(); if (this.dirty) throw new Said("the list could not be written"); const { doc } = this.places(), pos = (l: string[]) => l.filter((f) => this.used.get(f)?.pos);
+    return { from: d.feeds ? "a copy of a store" : "another robot's public file", file, lastChange: !Number.isFinite(d.at) ? "?" : new Date(d.at! * 1000).toISOString(), places: list.length, gotAFreePlace: doc.served.filter((f) => !on.has(f)).join(), leftWithout: doc.waiting.join(), ofThemWithPositions: this.marketAtMs === -Infinity ? "not known, the markets could not be read" : pos(doc.waiting).join() };
   }
 
   /** one round: new log entries, feed accounts still unseen, wake signers, and (every MARKET_CHECK_MS) which feeds markets use. Never throws. */
   async poll(): Promise<void> {
     // accepted feeds are skipped by the walk, so a second one costs its pages and the unknown memos
     const now = this.nowSec();
-    if (!this.walk && ((this.rewalk && now - this.rewalkedAt >= REWALK_SEC) || now >= this.nextWalkAt)) { this.rewalk = false; this.again = true; this.rewalkedAt = now; this.nextWalkAt = now + REWALK_ALWAYS_SEC; this.cursor = undefined; this.dirty = true; }
+    if (!this.walk && ((this.rewalk && now - this.rewalkedAt >= REWALK_SEC) || now >= this.nextWalkAt)) { this.rewalk = false; this.rewalkedAt = now; this.nextWalkAt = now + REWALK_ALWAYS_SEC; this.cursor = undefined; this.dirty = true; }
     try { await this.readLog(); } catch (e) { this.fail("feedlog", e); }
     try { await this.verify([...this.pending].filter(([, p]) => p.tries > 0).sort((a, b) => a[1].tries - b[1].tries).slice(0, RETRY_PER_POLL)); } catch (e) { this.fail("feedverify", e); }
     try { await this.checkWakes(); } catch (e) { this.fail("feedwake", e); }
     const t = (this.o.now ?? Date.now)(), sec = Math.floor(t / 1000); let checked = false;
-    // who has a place and is no longer awake is looked at now, so that the place is free soon; and a first reading of all of them goes on at once
-    if (this.accepted.size && (this.left || t - this.marketAtMs >= MARKET_CHECK_MS || this.seats.held.some((f) => !this.o.first?.includes(f) && !this.awake(this.accepted.get(f)!, sec)))) try { checked = await this.checkMarkets(); if (!this.left || this.readings) this.marketAtMs = t; } catch (e) { this.fail("feedmarkets", e); }
+    // who has a place and is no longer awake is looked at now, so that the place is free soon
+    if (this.accepted.size && (t - this.marketAtMs >= MARKET_CHECK_MS || this.seats.held.some((f) => !this.o.first?.includes(f) && !this.awake(this.accepted.get(f)!, sec)))) try { await this.checkMarkets(); this.marketAtMs = t; checked = true; } catch (e) { this.fail("feedmarkets", e); }
     this.sleepers();
     // a place is taken back only after a look that found nobody: while the markets cannot be read nobody loses one
-    const text = () => JSON.stringify([this.seats.fresh, ...this.seats.held]), was = text(), has = new Set(this.seats.held);
-    this.seats.give([...this.accepted.values()].filter((a) => this.awake(a, sec) || (!checked && has.has(a.event.f))).map((a) => ({ f: a.event.f, pos: !!this.used.get(a.event.f)?.pos, since: a.since ?? a.createdAt })), this.readings > 1, this.readings > 0 || this.allFit()); if (text() !== was) this.dirty = true;
-    this.save();
+    const text = () => this.seats.held.join(), was = text(), has = new Set(this.seats.held);
+    this.seats.give([...this.accepted.values()].filter((a) => this.awake(a, sec) || (!checked && has.has(a.event.f))).map((a) => ({ f: a.event.f, pos: !!this.used.get(a.event.f)?.pos, since: a.since ?? a.createdAt }))); if (text() !== was) this.dirty = true;
+    this.save(); this.copy();
   }
-  /** everything that is in the log fits together: then nobody can be shut out. (A robot that was given no limits has nobody to shut out) */
-  private allFit(): boolean { return !this.o.most || (!!this.cursor && this.seats.fit([...this.accepted.keys(), ...[...this.pending.values()].map((p) => p.event.f)])); }
   private awake(a: Accepted, now = this.nowSec()): boolean { return this.used.has(a.event.f) || now - Math.max(a.createdAt, a.wokenAt ?? 0) < AWAKE_SEC; }
   /** who wakes after a sleep starts at the back: an old feed that was put away does not come before those that are served meanwhile */
   private sleepers() {
@@ -170,7 +205,7 @@ export class UserFeeds {
       for (const s of got) if (!s.err) this.ingest(s.signature, s.memo, s.blockTime ?? this.nowSec());
       try { await this.verify([...this.pending].filter(([, p]) => p.tries === 0)); }
       finally { this.trim(); } // on a failed read the cursor has not moved, so anything trimmed is read again
-      if (got.length < PAGE) { if (head && head !== this.cursor) { this.cursor = head; this.dirty = true; } if (this.again && this.start !== undefined) { this.start = undefined; this.dirty = true; } if (this.walk) { this.walk = undefined; this.dirty = true; } return; }
+      if (got.length < PAGE) { if (head && head !== this.cursor) { this.cursor = head; this.dirty = true; } if (this.walk) { this.walk = undefined; this.dirty = true; } return; }
       before = got[got.length - 1]!.signature;
       this.walk = { head: head!, before }; this.dirty = true;
     }
@@ -224,8 +259,6 @@ export class UserFeeds {
         if (bad) { refused++; why = `${p.event.f}: ${bad}`; return; }
         const old = this.accepted.get(p.event.f);
         this.accepted.set(p.event.f, { ...old, event: p.event, lp, createdAt: p.createdAt });
-        // it was there when this robot began without a store, and the first reading of the log did not show it: so that was not all, and the list is made anew
-        if (this.start !== undefined && p.createdAt < this.start) { this.seats.fresh = true; this.left = undefined; this.readings = 0; }
         this.marketAtMs = -Infinity; // ask at once whether a market already uses it (a restart without state)
         this.o.log(pfp("FEED", { feed: p.event.f, market: lp.policy.market, mint: p.event.m, tier: p.event.t }));
       });
@@ -282,10 +315,8 @@ export class UserFeeds {
    *
    * The markets of the feeds that are awake or have a place come first, those that have a place before the rest, and ALL of them, in every check: whoever has positions is seen whatever others make, for the same token or for another one.
    * Only a market that was not Active in ten readings in a row (it was closed for good) is not among them. Those, and the markets of feeds that sleep, share what is left of MARKETS_PER_CHECK, at least half of it, in turn.
-   * Without a store it is a reading of every market there is, however many looks that takes: `left`, `readings`.
-   * True: everything that comes first has been read. False: the node refused some of it, so this look proves nothing about who is gone.
    */
-  private async checkMarkets(): Promise<boolean> {
+  private async checkMarkets() {
     const { conn, adapterProgram, coreProgram } = this.o;
     const key = (b: Buffer, o: number) => new PublicKey(b.subarray(o, o + 32)), relay = this.o.relayProgram;
     // whole accounts (312 B or 352 B each): the repo allows partial reads only at reviewed sites (no-market-dataslice.test.ts)
@@ -308,39 +339,27 @@ export class UserFeeds {
     for (const b of bound) { const k = b.market.toBase58(), l = byMarket.get(k); if (l) l.push(b); else byMarket.set(k, [b]); }
     for (const k of [...this.quiet.keys()]) if (!byMarket.has(k)) this.quiet.delete(k);
     const { served } = this.places().doc, placed = new Set(served), max = this.o.marketsPerCheck ?? MARKETS_PER_CHECK, own = bound.filter((b) => (placed.has(b.feed) || this.awake(this.accepted.get(b.feed)!)) && (this.quiet.get(b.market.toBase58()) ?? 0) < MISSES_ALLOWED);
-    const first = new Set([...own.filter((b) => placed.has(b.feed)), ...own].map((b) => b.market.toBase58())), rest = Math.max(Math.ceil(max / 2), max - first.size);
-    // Without a store every market is read, however many there are: those that exist when the reading begins, so that nobody can make it endless. What has been read stays read when the node breaks off
-    const left = this.left = this.seats.fresh && this.cursor ? this.left ?? new Map([...byMarket.keys()].map((k) => [k, 0])) : undefined;
-    const todo = left ? [...[...first].filter((k) => left.has(k)), ...[...left.keys()].filter((k) => !first.has(k)).slice(0, rest), ...[...first].filter((k) => !left.has(k))] : [...first, ...this.inTurn(bound.filter((b) => !first.has(b.market.toBase58())), rest)];
-    const used = new Set<string>(), held = new Set<string>(), together = (k: string) => [MAX_KEYS_PER_READ, MAX_KEYS_PER_READ / 10][left?.get(k) ?? 0] ?? 1; let refused = 0;
-    for (let i = 0, n = 1; i < todo.length; i += n) {
-      const most = together(todo[i]!); for (n = 1; n < most && i + n < todo.length && together(todo[i + n]!) === most;) n++;
-      const chunk = todo.slice(i, i + n);
+    const first = new Set([...own.filter((b) => placed.has(b.feed)), ...own].map((b) => b.market.toBase58())), todo = [...first, ...this.inTurn(bound.filter((b) => !first.has(b.market.toBase58())), Math.max(Math.ceil(max / 2), max - first.size))];
+    const used = new Set<string>(), held = new Set<string>();
+    for (let i = 0; i < todo.length; i += MAX_KEYS_PER_READ) {
+      const chunk = todo.slice(i, i + MAX_KEYS_PER_READ);
       let infos: (AccountInfo<Buffer> | null)[];
       // without those that come first nothing is known; without some of the others only these are not
-      try { infos = await conn.getMultipleAccountsInfo(chunk.map((k) => new PublicKey(k)), "confirmed"); } catch (e) {
-        if (!left) { if (i < first.size) throw e; this.fail("feedmarkets", e); break; }
-        // is it these, or does the node refuse everything now? Then it has broken off, and nothing is counted
-        this.fail("feedmarkets", e); refused++; try { await conn.getMultipleAccountsInfo([this.o.set], "confirmed"); } catch { break; }
-        const given = chunk.filter((k) => { if (!left.has(k)) return false; const n = left.get(k)! + 1; left.set(k, n); return n >= REFUSALS_ALLOWED && left.delete(k); }); if (given.length) this.o.log(pfp("SKIP", { market: given.join(), reason: "unreadable" }));
-        if (refused < REFUSED_PER_LOOK) continue; else break;
-      }
+      try { infos = await conn.getMultipleAccountsInfo(chunk.map((k) => new PublicKey(k)), "confirmed"); } catch (e) { if (i < first.size) throw e; this.fail("feedmarkets", e); break; }
       chunk.forEach((k, n) => {
-        const info = infos[n]; left?.delete(k); this.quiet.set(k, (this.quiet.get(k) ?? 0) + 1);
+        const info = infos[n]; this.quiet.set(k, (this.quiet.get(k) ?? 0) + 1);
         if (!info || !info.owner.equals(coreProgram)) return;
         try {
           const m = relay ? parseMarket2(Buffer.from(info.data)) : parseMarket(Buffer.from(info.data)); if (m.status !== (relay ? STATUS2 : STATUS).ACTIVE) return;
           const open = m.oiLong > 0n || m.oiShort > 0n;
-          for (const b of byMarket.get(k) ?? []) if (m.oracleAuth.equals(this.authOf(b.adapter))) { used.add(b.feed); this.quiet.set(k, 0); if (open) held.add(b.feed); }
+          for (const b of byMarket.get(k)!) if (m.oracleAuth.equals(this.authOf(b.adapter))) { used.add(b.feed); this.quiet.set(k, 0); if (open) held.add(b.feed); }
         } catch { /* not a market */ }
       });
     }
-    if (left && !left.size) { this.left = undefined; this.readings++; }
-    // of what was not read nothing is known: it does not count as gone or closed
     const text = () => [...this.used.keys()].join(), was = text(), now = this.nowSec(), next = new Map<string, Used>();
-    for (const f of used) { const u = this.used.get(f), flat = held.has(f) ? 0 : (u?.flat ?? 0) + (refused ? 0 : 1); next.set(f, { misses: 0, flat, pos: held.has(f) ? u?.pos || now : flat > MISSES_ALLOWED ? 0 : (u?.pos ?? 0) }); }
-    for (const [f, u] of this.used) if (!used.has(f) && u.misses < MISSES_ALLOWED) next.set(f, { ...u, misses: u.misses + (refused ? 0 : 1) });
-    this.used = next; if (text() !== was) this.dirty = true; return !refused;
+    for (const f of used) { const u = this.used.get(f), flat = held.has(f) ? 0 : (u?.flat ?? 0) + 1; next.set(f, { misses: 0, flat, pos: held.has(f) ? u?.pos || now : flat > MISSES_ALLOWED ? 0 : (u?.pos ?? 0) }); }
+    for (const [f, u] of this.used) if (!used.has(f) && u.misses < MISSES_ALLOWED) next.set(f, { ...u, misses: u.misses + 1 });
+    this.used = next; if (text() !== was) this.dirty = true;
   }
 
   /** the feeds to push now */

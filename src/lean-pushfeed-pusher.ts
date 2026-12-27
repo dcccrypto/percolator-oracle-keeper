@@ -1,5 +1,6 @@
 /**
  * lean-pushfeed-pusher.ts: the devnet price robot (src/lean/pushfeed/README.md). Dry run unless `--live`; `--once` runs one beat and exits.
+ * `--list FILE`: the operator gives a robot that has lost its list of who has a place one from FILE; it says what it took and exits. Exit code 3: no list, not started.
  * Devnet only: every RPC endpoint must report the expected genesis (mainnet is refused). The tokens' pools are read, and only read, from the three providers of PFP_PROVIDERS.
  */
 import { Connection, PublicKey, Transaction, type Commitment, type TransactionInstruction } from "@solana/web3.js";
@@ -10,11 +11,11 @@ import { readProviders, sleep } from "./lean/price/settings.ts";
 import { parseConfig } from "./lean/pushfeed/config.ts";
 import { EndpointRing } from "./lean/pushfeed/endpoints.ts";
 import { ensureLut, lutKeeper } from "./lean/pushfeed/lut.ts";
-import { writeHealth } from "./lean/pushfeed/health.ts";
+import { stopped, writeHealth } from "./lean/pushfeed/health.ts";
 import { errText, pfp, Said } from "./lean/pushfeed/log.ts";
 import type { LoadedPolicy } from "./lean/pushfeed/policy.ts";
 import { PushFeedPusher, LAMPORTS_PER_SOL } from "./lean/pushfeed/pusher.ts";
-import { namedOnce, UserFeeds, type FeedConn } from "./lean/pushfeed/user-feeds.ts";
+import { namedOnce, NoList, UserFeeds, type FeedConn } from "./lean/pushfeed/user-feeds.ts";
 import { makeConnectionFactory, retryTransient } from "./lean/pushfeed/rpcfetch.ts";
 
 const log = (l: string) => console.log(`${new Date().toISOString()} ${l}`);
@@ -44,11 +45,13 @@ async function main() {
     getProgramAccounts: async (p, o) => (await at().getProgramAccounts(p, o)) as never,
   };
   let prices: Prices | undefined;
-  const feeds = new UserFeeds({ conn, programId, set, ...programs, stateFile: cfg.feedsFile ?? `pfp-user-feeds-${key}.json`, log, most, first: cfg.firstFeeds, fine: (pool) => prices?.fine(pool) });
+  const feeds = new UserFeeds({ conn, programId, set, ...programs, stateFile: cfg.feedsFile ?? `pfp-user-feeds-${key}.json`, ...(cfg.feedsCopy ? { copyFile: cfg.feedsCopy } : {}), log, most, first: cfg.firstFeeds, fine: (pool) => prices?.fine(pool) });
   const marketsOf = (ps: LoadedPolicy[]) => ps.flatMap((l) => marketOf(l.policy.market, l.policy) ?? []);
   // who has a place: in the health file, and in one of its own that the create page may see, so that nobody pays for a feed that would get no price
   let waited = "";
   const places = () => { const { served, waiting, doc } = feeds.places(); writeHealth(cfg.publicFile, { v: 1, at: Math.floor(Date.now() / 1_000), tokens: doc }); if (waiting.join() !== waited) { waited = waiting.join(); log(pfp("WAIT", { tokens: doc.taken, most: doc.max, accounts: doc.accounts.taken, mostAccounts: doc.accounts.max, waiting: waited })); } return { policies: namedOnce(served), doc }; };
+  if (cfg.list) { log(pfp("LIST", await feeds.take(cfg.list))); return; }
+  try { await feeds.start(); } catch (e) { if (e instanceof NoList) { log(pfp("ALERT", { kind: "no_list", say: e.message })); stopped(cfg.healthFile, "no_list", e.message); } throw e; }
   await feeds.poll();
   let { policies, doc } = places();
   const reader = prices = createPrices({ now: Date.now, sleep, fetch, log: (l) => log(pfp("PRICE", { said: l })), store: { get: () => undefined, set: () => {} } }, { providers, markets: marketsOf(policies), devnet: true, rooms: false });
@@ -99,4 +102,4 @@ async function main() {
 /** a run of one beat waits this long for the mean of the last looks */
 const FIRST_LOOK_MS = 26_000;
 process.on("unhandledRejection", (e) => log(pfp("FAIL", { stage: "unhandled", err: errText(e) })));
-main().then(() => process.exit(0), (e) => { log(pfp("STOP", { err: errText(e) })); process.exit(1); });
+main().then(() => process.exit(0), (e) => { log(pfp("STOP", { err: errText(e) })); process.exit(e instanceof NoList ? 3 : 1); });

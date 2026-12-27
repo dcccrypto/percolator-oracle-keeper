@@ -17,6 +17,10 @@ export function writeHealth(file: string | undefined, doc: object): void {
   if (!file) return;
   try { fs.writeFileSync(file + ".tmp", JSON.stringify(doc)); fs.renameSync(file + ".tmp", file); } catch { /* health is best effort */ }
 }
+/** a robot that does not start says why in the file of its last run, whose time stays as it was: so whoever looks at the age sees it too */
+export function stopped(file: string | undefined, why: string, say: string): void {
+  let last = {}; try { last = JSON.parse(fs.readFileSync(file ?? "", "utf8")) as object; } catch { /* its first run */ } writeHealth(file, { ...last, stopped: why, lastError: say });
+}
 export const newMarketHealth = (market: string, feed: string): MarketHealth => ({
   market, feed, servable: false, lastReason: null, lastValue: null, lastLandedSlot: null, onchainPostSlot: null, skips: {}, consecutiveFailures: 0,
 });
