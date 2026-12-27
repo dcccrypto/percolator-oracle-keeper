@@ -99,7 +99,7 @@ A transaction costs 0.000007 SOL at the lowest fee. Four markets whose prices ch
 | one saver, three nodes | 133 | 1.3 |
 | two savers, three nodes each | 196 | 2.0 |
 
-`LEAN_RPC_PER_MIN` is the ceiling: 120 a minute for a node are 1.2 SOL a day for its worker at the lowest fee. Higher fees come on top only while something was sent and still shows. On devnet this is nothing; for mainnet marks could be sent by one worker in turn.
+`LEAN_RPC_PER_MIN` is the ceiling: 120 a minute for a node are 1.2 SOL a day for its worker at the lowest fee. Higher fees come on top only while something was sent and still shows, and for 60 slots after. With a node that is 35 slots late all day everything still shows, so its worker pays 5.1 SOL a day in these four markets instead of 0.6 (`LEAN_FEE_MAX` limits it): take such a node out. On devnet this is nothing; for mainnet marks could be sent by one worker in turn.
 
 ## Which programs
 The tests run on the files of c48 (RiskController 8dd74d95, FeedRelay 93f447b6, PushFeed f93d7ae6; percolator-lean#103). There the mark waits while a pool is past its stop, for whatever the pool still holds, one unit too (`REVIEW_S4`), so being late costs the pool nothing, and the 75 slots are no condition for its money. What stays is the time for seats under their line.
