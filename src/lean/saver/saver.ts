@@ -30,6 +30,7 @@ export class Saver extends Reader {
   readonly due = new Map<string, Due>(); private hash: { is: string; ms: number } | null = null; readonly sends = { sent: 0, refused: 0, lost: 0 };
   constructor(readonly o: { nodes: Nodes; pins: Pins; payer: Keypair; live: boolean; /** requests a minute that we may make */ perMin: number; feeMost?: number; dice?: () => number; log: (l: string) => void }) { super(o); }
 
+  /** halves of what was refused that this look has sent: never more than it had places, and the next one counts them as its own requests */ private halves = 0; private halvesMost = 0;
   /** more is due than there were places for: then a second look at who waits is worth less than a place */ private short = false;
   protected override get apart(): number { return 30_000 / this.o.perMin; }
   /** a fifth of the requests */ protected override get most(): number { return this.short ? 1 : Math.max(1, Math.min(4, Math.floor((this.o.perMin * MOST_MS) / 60_000 / 5))); }
@@ -39,7 +40,7 @@ export class Saver extends Reader {
   async round(): Promise<number> {
     const t = this.now, { nodes, perMin } = this.o, from = nodes.asked, over = new Map<string, boolean>();
     await this.see((r, pool) => { if (!pool) return 2; let o = over.get(pool.m.key); if (o === undefined) over.set(pool.m.key, (o = pastStop(pool, BigInt(this.slot)))); return o || this.marks.get(r.p.key)?.state === 2 ? 2 : (standing(r.p, pool.m, pool.feed) ?? 1e9) < 1_100 ? 1 : 0; });
-    const asked = nodes.asked - from, sent = this.send(this.plan(), Math.max(3, Math.floor(Math.min(Math.max(BURST, perMin / 60), (perMin * MOST_MS) / 60_000)) - asked));
+    const asked = nodes.asked - from + this.halves, sent = this.send(this.plan(), Math.max(3, Math.floor(Math.min(Math.max(BURST, perMin / 60), (perMin * MOST_MS) / 60_000)) - asked));
     return Math.max(50, Math.min(MOST_MS, Math.max(LEAST_MS, ((asked + sent) * 60_000) / perMin)) - (this.now - t));
   }
 
@@ -55,6 +56,7 @@ export class Saver extends Reader {
   private made(l: readonly Job[]): TransactionInstruction[] { if (!l[0].seat) return l[0].ixs(); const { pool } = this.pools.get(l[0].market)!; return [...(l[0].first ? [l[0].first()] : []), closeUnder(pool.keys, { relayCfg: pool.relay, source: pool.source, seats: l.map((j) => j.seat!) })]; }
   /** Sends what is due as far as there are places; does not wait for the answers. Gives back how many transactions */
   send(jobs: readonly Job[], places: number): number {
+    this.halvesMost = places; this.halves = 0;
     const dice = this.o.dice ?? Math.random, ready = jobs.filter((j) => Math.min(this.pools.get(j.market)!.slot, ...j.who.map((k) => this.rows.get(k)?.slot ?? 0)) >= (j.every ? Math.max(this.due.get(j.id)!.sent, this.due.get(j.id)!.since) + j.every : this.due.get(j.id)!.sent + SEEN_SLOTS)), mix = <T>(l: readonly T[]) => l.map((x) => ({ x, n: dice() })).sort((a, b) => a.n - b.n).map((y) => y.x), loads: Load[] = [];
     // several parts in one transaction as far as it holds them: only what the refusal can name
     const pack = (l: readonly Job[][], most: number) => { let open: Load | null = null, had: TransactionInstruction[] = []; for (const x of l) { const more = this.made(x); if (open && open.length < most && txSize([...had, ...more], this.o.payer.publicKey) + 12 <= TX_MAX) { open.push(x); had.push(...more); } else { loads.push((open = [x])); had = [...more]; } } }, of = (kind: string) => mix(ready.filter((j) => j.kind === kind)).map((j) => [j]);
@@ -73,7 +75,7 @@ export class Saver extends Reader {
     const since = Math.min(...all.map((d) => d.first!)), tries = Math.max(...all.map((d) => d.tries++)), parts = load.map((l) => this.made(l)), text = `${jobs[0].text}${jobs.length > 1 ? ` and ${jobs.length - 1} more` : ""}`;
     const units = load.length > 1 || jobs[0].first ? 1_400_000 : 400_000, r = await this.hand(parts.flat(), Math.min(this.o.feeMost ?? 1_000_000, jobs.some((j) => j.sure) ? FEE * 4 ** Math.floor((at - since) / STEP_SLOTS) : FEE), units, tries); if (r.ok) { this.sends.sent++; this.o.log(`SENT ${text} | ${r.sig}`); return; }
     if (!r.refused) { this.sends.lost++; for (const d of all) d.sent = -Infinity; this.say("send", `NOT SENT ${text}: ${r.why}`); return; }
-    this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length === 1 && jobs.length > 1 && r.index === parts[0].length - 1) { const h = Math.ceil(jobs.length / 2); await Promise.all([jobs.slice(0, h), jobs.slice(h)].map((l) => this.fire(this.still([l])))); return; } /* (op 22 does not say whom it refused: each half goes alone) */ if (load.length < 2 || r.index < 0 || r.index >= load.length) return; // (each part of such a one is one instruction)
+    this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length === 1 && jobs.length > 1 && r.index === parts[0].length - 1 && this.halves + 2 <= this.halvesMost) { this.halves += 2; const h = Math.ceil(jobs.length / 2); await Promise.all([jobs.slice(0, h), jobs.slice(h)].map((l) => this.fire(this.still([l])))); return; } /* (op 22 does not say whom it refused: each half goes alone) */ if (load.length < 2 || r.index < 0 || r.index >= load.length) return; // (each part of such a one is one instruction)
     await this.fire(this.still(load.filter((_, i) => i !== r.index)));
   }
   private async hand(ixs: readonly TransactionInstruction[], fee: number, units: number, skip: number): Promise<Fired> {
