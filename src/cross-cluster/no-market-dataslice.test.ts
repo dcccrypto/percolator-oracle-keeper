@@ -32,6 +32,7 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
   "lean/saver/reader.ts": { count: 4, why: "as chain.ts: the first 1,024 bytes of every account, and markets, portfolios and configs are taken by their exact length only, all below that; the list of all PORTFOLIOS (filtered by their length) brings the header and the first place of each; no list of markets is cut. The v2.2 tiler is not used there" },
   "lean/saver/e2e/sim.ts": { count: 4, why: "the simulated node of the saver's tests cuts a list as the real one does" },
   "lean/rewrite/e2e/world.ts": { count: 1, why: "the simulated node of the end-to-end tests cuts as the real one does" },
+  "lean/price/corpus/world.ts": { count: 3, why: "the simulated node of the price attack suite cuts as the real one does; it decodes nothing" },
   "cross-cluster/v22/lifecycle.ts": { count: 1, why: "keys-only discovery scan (length 0); every market found is then read whole (batched getMultipleAccountsInfoAndContext) and decoded by buildV22MarketCtx" },
 };
 
