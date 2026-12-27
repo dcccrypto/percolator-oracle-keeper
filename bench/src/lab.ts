@@ -14,7 +14,7 @@ import { readMarket, readPortfolio } from "../../src/lean/rewrite/core.js";
 
 const { MktOff, PflOff, LegOff, PORTFOLIO_SIZE, PORTFOLIO_HEADER_SIZE, LEG_SIZE, MARKET_SIZE } = core as any;
 export interface Mk { key: PublicKey; name: string; kind: string; l: Launched; feed: Feed; crank: Buffer; every: number; i: number; group: number; pool?: Pool; base: number;
-  /** read from the account */ mark: number; kL: bigint; kS: bigint; oiL: number; oiS: number; rawL: number; rawS: number; mm: number; minMm: number; fee: number; move: number; status: number; buffer: number; last: number; halted?: boolean }
+  /** read from the account */ mark: number; kL: bigint; kS: bigint; oiL: number; oiS: number; rawL: number; rawS: number; /** Core's own margin: from there on op 22 waits for the mark (c47) */ core: number; mm: number; minMm: number; fee: number; move: number; status: number; buffer: number; last: number; halted?: boolean }
 export interface LegF { m: Mk; side: 1 | -1; units: bigint; un: number; entry: bigint; unpaid: number }
 export interface Look { /** money without gains, gains not paid yet, maintenance margin of all positions: dollars */ money: number; gains: number; mm: number; broke: boolean; trouble: boolean }
 interface Sent { raw: Buffer; tx: Transaction; sig: string; at: number; until: number }
@@ -91,8 +91,10 @@ export class Lab extends SeatWorld {
   override async tell(k: PublicKey): Promise<void> { const a = this.get(k)!, c = { slot: this.slotNo }; for (const x of [...this.listens.values()]) if (x.program ? x.key === a.owner.toBase58() && x.size === a.data.length : x.key === k.toBase58()) if (x.program) x.f({ accountId: k, accountInfo: a }, c); else x.f(a, c); }
 
   // ---- markets
+  /** the crank of a stranger: since c40 the relay wants the pool as well, as soon as there is one */
+  crankTx(l: Launched, pool?: Pool) { return this.build([FR.crank(this.ids.feed_relay, { cfg: l.relay, market: l.market, source: l.feed.key, relayPda: FR.deriveRelayPda(this.ids.feed_relay, l.relay)[0], percolator: this.ids.percolator, ...(pool ? { pool: { cfg: pool.cfg, lpPortfolio: pool.lp.pfl } } : {}) })]); }
   addMarket(name: string, kind: string, l: Launched, every: number, group: number, base: number, pool?: Pool): Mk {
-    const crank = this.build([FR.crank(this.ids.feed_relay, { cfg: l.relay, market: l.market, source: l.feed.key, relayPda: FR.deriveRelayPda(this.ids.feed_relay, l.relay)[0], percolator: this.ids.percolator, ...(pool ? { pool: { cfg: pool.cfg, lpPortfolio: pool.lp.pfl } } : {}) })]);
+    const crank = this.crankTx(l, pool);
     const m = { key: l.market, name, kind, l, feed: l.feed, crank, every, i: this.mk.length, group, pool, base } as Mk; this.mk.push(m); this.byKey.set(l.market.toBase58(), m); this.dirty.add(l.market.toBase58()); return m;
   }
   /** once by somebody else */
@@ -100,7 +102,7 @@ export class Lab extends SeatWorld {
   private cranks(): void { for (const m of this.mk) if (m.every && this.slotNo % m.every === m.i % m.every && !m.halted && m.status === 0) { this.fresh(m); if (m.mark !== Number(m.feed.price) / 1e6) this.crankNow(m); } }
   fresh(m: Mk): Mk {
     const k = m.key.toBase58(); if (!this.dirty.has(k)) return m; this.dirty.delete(k); const d = this.get(m.key)?.data; if (!d || d.length !== MARKET_SIZE) return m; const q = (o: number) => d.readBigUInt64LE(o), n = (o: number) => Number(q(o));
-    m.status = d[MktOff.status]; m.mark = n(MktOff.markPrice) / 1e6; m.kL = q(MktOff.kLong); m.kS = q(MktOff.kShort); m.oiL = n(MktOff.oiLong); m.oiS = n(MktOff.oiShort); m.rawL = n(MktOff.rawBasisLong); m.rawS = n(MktOff.rawBasisShort); m.mm = n(MktOff.mmBps) / 1e4; if (m.pool) m.mm += (n(MktOff.imBps) / 1e4 - m.mm) * LINE; m.fee = n(MktOff.liqFeeBps) / 1e4; m.move = n(MktOff.maxMoveBps) / 1e4; m.minMm = n(MktOff.minMm) / 1e6; m.buffer = n(MktOff.buffer) / 1e6; m.last = n(MktOff.lastOracleSlot); return m;
+    m.status = d[MktOff.status]; m.mark = n(MktOff.markPrice) / 1e6; m.kL = q(MktOff.kLong); m.kS = q(MktOff.kShort); m.oiL = n(MktOff.oiLong); m.oiS = n(MktOff.oiShort); m.rawL = n(MktOff.rawBasisLong); m.rawS = n(MktOff.rawBasisShort); m.mm = n(MktOff.mmBps) / 1e4; m.core = m.mm; if (m.pool) m.mm += (n(MktOff.imBps) / 1e4 - m.mm) * LINE; m.fee = n(MktOff.liqFeeBps) / 1e4; m.move = n(MktOff.maxMoveBps) / 1e4; m.minMm = n(MktOff.minMm) / 1e6; m.buffer = n(MktOff.buffer) / 1e6; m.last = n(MktOff.lastOracleSlot); return m;
   }
 
   // ---- how somebody stands: in floats, exact when it is close and gains are in play
@@ -111,7 +113,7 @@ export class Lab extends SeatWorld {
   }
   look(k: string, key: PublicKey, exact = false): Look | null {
     const b = this.book(k, key); if (!b) return null; let money = b.money, gains = 0, mm = 0; for (const l of b.legs) { const m = this.fresh(l.m); if (l.units > 0n) { const d = Number((l.side > 0 ? m.kL : m.kS) - l.entry), pnl = (l.un * d) / 1e16 + l.unpaid; if (pnl < 0) money += pnl; else gains += pnl; const oi = l.side > 0 ? m.oiL : m.oiS, raw = l.side > 0 ? m.rawL : m.rawS, c = raw > oi ? (l.un * oi) / raw : l.un; mm += Math.max(m.minMm, (c / 1e6) * m.mark * m.mm); } else gains += l.unpaid; }
-    const l0 = b.legs[0]; if (b.legs.length === 1 && l0.m.pool && l0.units > 0n) { const m = l0.m, up = Math.max(0, (l0.side * l0.un * (Number(m.feed.price) / 1e6 - m.mark)) / 1e6), all = money + gains + up; return { money, gains, mm, broke: all < -1e-6, trouble: all < mm - 1e-6 }; }
+    const l0 = b.legs[0]; if (b.legs.length === 1 && l0.m.pool && l0.units > 0n) { const m = l0.m, up = Math.max(0, (l0.side * l0.un * (Number(m.feed.price) / 1e6 - m.mark)) / 1e6), all = money + gains + up; return { money, gains, mm, broke: all < -1e-6, trouble: all < mm - 1e-6 && !(Math.abs(Number(m.feed.price) / 1e6 - m.mark) > m.mark / 100 && money + gains >= Math.max(m.minMm, (l0.un / 1e6) * m.mark * m.core)) }; }
     let broke = money < -1e-6, trouble = broke || (mm > 0 && money + gains < mm - 1e-6 && money < mm); if (exact && gains > 1e-6 && money < mm && !b.legs.some((l) => l.m.pool)) { const y = this.judge(key); if (y) { broke = y.broke; trouble = y.trouble; } } return { money, gains, mm, broke, trouble };
   }
   /** the program's own rule, exactly */

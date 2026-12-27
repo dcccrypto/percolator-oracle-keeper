@@ -5,7 +5,7 @@
  *   plan     the best of many plans that keep to the budget: a loss above it was avoidable
  *   floor    no plan at all does better than this (a proof by counting, see `floorOf`): a loss below it is the budget's fault, not the keeper's. Between floor and plan nobody knows
  */
-export interface Term { mm: number; minMm: number; fee: number; pool: boolean; /** a market of a user: there we never buy at a mark that is further from the feed than the fee pays (docs/lean-keeper-rewrite.md), or its owner could sell to us at an old price */ user?: boolean }
+export interface Term { core?: number; mm: number; minMm: number; fee: number; pool: boolean; /** a market of a user: there we never buy at a mark that is further from the feed than the fee pays (docs/lean-keeper-rewrite.md), or its owner could sell to us at an old price */ user?: boolean }
 export interface Man { /** the slot from which on he is there */ from?: number; /** money that somebody paid in later, before slot `s` */ puts?: { s: number; usd: number }[]; money: number; legs: { m: number; side: 1 | -1; q: number }[] }
 export interface Input { terms: Term[]; /** marks[slot][market], feeds the same: slot 0 is the start */ marks: Float64Array[]; feeds: Float64Array[]; men: Man[]; /** requests for each slot, and most in store */ perSlot: number; burst: number }
 export interface Outcome { loss: number; debt: number; lost: number; starved: number; longest: number; sent: number; served: number; kept: Float64Array; how: string }
@@ -17,9 +17,11 @@ const mmOf = (t: Term, q: number, mark: number) => (q > 0 ? Math.max(t.minMm, q 
 const paid = (x: { puts?: Man["puts"] }, a: number, b: number): number => { let n = 0; if (x.puts) for (const p of x.puts) if (p.s > a && p.s <= b) n += p.usd; return n; };
 /** op 22 leaves a seat alone while its margin would do at the feed's price, if that is better for it than the mark: what it would gain up to there */
 const upTo = (I: Input, x: Live, s: number): number => { const l = x.legs[0]; return x.legs.length === 1 && I.terms[l.m].pool ? Math.max(0, l.side * l.q * (I.feeds[s][l.m] - I.marks[s][l.m])) : 0; };
+/** ... and while the mark is more than a hundredth from the price it leaves alone whoever has Core's own margin at the mark (c47) */
+const leftAlone = (I: Input, x: Live, s: number, e: number): boolean => { const l = x.legs[0]; if (x.legs.length !== 1 || !I.terms[l.m].pool) return false; const t = I.terms[l.m], mark = I.marks[s][l.m]; return Math.abs(I.feeds[s][l.m] - mark) > mark / 100 && e >= Math.max(t.minMm, l.q * mark * (t.core ?? t.mm)); };
 /** from the state at `at` on: when he is below his margin and when he owes more than he has, if nobody helps */
 function scan(I: Input, x: Live): void {
-  x.elig = x.broke = Infinity; if (!x.legs.length) return; const a = I.marks[x.at]; for (let s = x.at; s < I.marks.length; s++) { const b = I.marks[s]; let e = x.money + paid(x, x.at, s), mm = 0; for (const l of x.legs) { e += l.side * l.q * (b[l.m] - a[l.m]); mm += mmOf(I.terms[l.m], l.q, b[l.m]); } e += upTo(I, x, s); if (e < mm - 1e-9 && s < x.elig) x.elig = s; if (e < 0) { x.broke = s; return; } }
+  x.elig = x.broke = Infinity; if (!x.legs.length) return; const a = I.marks[x.at]; for (let s = x.at; s < I.marks.length; s++) { const b = I.marks[s]; let e = x.money + paid(x, x.at, s), mm = 0; for (const l of x.legs) { e += l.side * l.q * (b[l.m] - a[l.m]); mm += mmOf(I.terms[l.m], l.q, b[l.m]); } const waits = leftAlone(I, x, s, e); e += upTo(I, x, s); if (e < mm - 1e-9 && !waits && s < x.elig) x.elig = s; if (e < 0) { x.broke = s; return; } }
 }
 function move(I: Input, x: Live, s: number): number { const a = I.marks[x.at], b = I.marks[s]; let mm = 0; x.money += paid(x, x.at, s); for (const l of x.legs) { x.money += l.side * l.q * (b[l.m] - a[l.m]); mm += mmOf(I.terms[l.m], l.q, b[l.m]); } x.at = s; return mm; }
 /** may somebody take a position of this side over here now? */

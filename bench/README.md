@@ -9,7 +9,8 @@ bench/run.sh [--keeper CHECKOUT] cases [NAME..]   every case of the four reviews
 bench/run.sh [--keeper CHECKOUT] search           looks for the worst crowd for this keeper and shrinks it
 bench/run.sh [--keeper CHECKOUT] spec FILE..      one crowd from a file: what the search wrote, or your own
 bench/run.sh [--keeper CHECKOUT] long             table, cases and search
-bench/run.sh check [N]                            the model behind the yardstick against the compiled programs
+bench/run.sh check [N]                            the model behind the yardstick against the compiled programs; fails where they differ
+bench/controls.sh                                 is the bench able to see a bad keeper? Two whose results are known
 ```
 
 Without `--keeper` it tests the checkout it lies in. A checkout needs its `node_modules`. The end code is 0 only if everything passes. Results: `bench/out/<commit>/TABLE.md` and `*.jsonl` (every row has its spec, so it can be run again with `spec`).
@@ -34,7 +35,16 @@ Not modelled: priority fees and full blocks, forks, a node that shows old state,
 
 Loss = debts that the buffers or winners paid + what traders lost against the ideal. `src/verdict.ts` has the rule: no debts, nobody starved and no market ended beyond what was possible, traders' losses within 10 % of the ideal, nobody waits over 15 s (or 1.5 times the possible). What our own portfolios gain or lose by it is shown, not judged. Starved = went broke before anybody served him, or was broke for over 10 s.
 
-`check` lets somebody who reads for free act on the compiled programs by one of the plans, and compares the losses.
+- On a pool's market op 22 leaves a seat with Core's own margin at the mark alone while the price is more than 1 % from the mark (programs since c47). The model does the same (`leftAlone`), and nobody "waits for the keeper" then.
+- Where nobody but the keeper cranks, the mark of a pool may stand still for 75 slots while its price is elsewhere and nobody in it is closed.
+
+`check` lets somebody who reads for free act on the compiled programs by one of the plans. It fails when the losses differ by 1 % of what is at stake, the debts by $1, the number of those served at all, or when the programs let somebody wait longer than the model says (the model may be the slower one: its plan is the cheapest). It also fails when hardly anybody had to be closed, because then it has compared nothing.
+
+## Controls
+
+`controls.sh` runs `short` with two keepers. **asleep** asks for the slot every second and sends nothing: all 20 crowds have to fail by what happens to the traders or the marks. **e8472461** is the saver of 26 December with the clients of c47 (`controls/e8472461.patch`): 15 of 20 pass, with the figures in `controls/e8472461.txt`. Time and dice are the bench's own, so the figures are the same on every machine. After a change of the programs or of the yardstick: `controls.sh --write`, and say in the pull request why they moved.
+
+Why: from c40 on the stranger's crank named no pool and the relay refused it, so only the keeper under test moved the marks. A keeper that did nothing passed 20 of 20, and `check` compared crowds in which nobody had to be closed.
 
 ## Adding a crowd
 

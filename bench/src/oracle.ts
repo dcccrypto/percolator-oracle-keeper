@@ -36,3 +36,5 @@ export const oracle: typeof start = (st: Stage) => {
     }
   }); return { keeper: null, stop: () => { on = false; } };
 };
+/** a control: it asks its node for the slot every second and sends nothing. What it fails by is what happens to the traders (`bench/controls.sh`) */
+export const asleep: typeof start = (st: Stage) => { const h = setInterval(() => void (st.lab.rpc as any).getSlot().catch(() => undefined), 1_000); return { keeper: null, stop: () => clearInterval(h) }; };
