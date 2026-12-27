@@ -55,8 +55,8 @@ export class Plan {
     if (old && old.vaults[0] === v.va && old.vaults[1] === v.vb && old.fee === fee && steps.every((k) => old.steps.includes(k))) return false;
     this.of.set(pool, { vaults: [v.va, v.vb], ...(fee ? { fee } : {}), steps, fine: !!v.curve?.every && (2 * BAND_STEPS) / spanOf(v) > FINE }); return true;
   }
-  /** are its steps so fine that its depth takes many accounts? */
-  fine(pool: string): boolean { return !!this.of.get(pool)?.fine; }
+  /** are its steps so fine that its depth takes many accounts? undefined = not seen yet */
+  fine(pool: string): boolean | undefined { return this.of.get(pool)?.fine; }
   /** `deep`: with all that says how much lies there */
   keys(m: MarketCfg, deep = false): string[] {
     const out = new Set<string>(); for (const l of legs(m)) { out.add(l.pool); const p = this.of.get(l.pool); if (l.dex === "pumpswap") out.add(PUMP_GLOBAL); if (p && (deep || !curved(l.dex))) p.vaults.forEach((k) => out.add(k)); if (p && deep && l !== m.quote) { if (p.fee) out.add(p.fee); p.steps.forEach((k) => out.add(k)); } }

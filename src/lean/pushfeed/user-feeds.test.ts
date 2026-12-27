@@ -157,7 +157,7 @@ test("sleep and wake: asleep after 60 min; a wake the root admin signed revives 
   chain.down.add("tx"); await uf.poll(); assert.deepEqual(feeds(uf), []);
   chain.down.clear(); await uf.poll(); assert.deepEqual(feeds(uf), [e.f], "the failed check was retried");
   clock.sec += AWAKE_SEC - 1; await uf.poll(); assert.deepEqual(feeds(uf), [e.f]);
-  clock.sec += 1; assert.deepEqual(feeds(uf), []);
+  clock.sec += 1; await uf.poll(); assert.deepEqual(feeds(uf), []);
 });
 
 test("first run: a wake is read before (newer than) the feed it wakes, and a copied creation memo never makes a feed younger", async () => {
@@ -423,14 +423,16 @@ test("places: a stranger who starts 25 dear feeds an hour for a day, with market
   }
   assert.equal(seen, 24 * 6 * 3); assert.deepEqual(robots[0]!.places().doc.served, robots[1]!.places().doc.served, "after a restart the same are served");
 });
-test("places: a feed that slept starts at the back, woken or with a new market; a position keeps its place, opened later than the stranger's feed was made, also over a restart", async () => {
+test("places: a feed that slept starts at the back, woken or with a new market; who has a place keeps it, with positions or without, also over a restart; what is free goes to who waits with positions, then to who has waited longest", async () => {
   const { chain, uf, clock, make } = setup(), most = { tokens: 2, accounts: 98 }, places = { most }, old = chain.create(ev(), T0 - 3 * AWAKE_SEC), older = chain.create(ev(), T0 - 4 * AWAKE_SEC), a = chain.create(ev(), T0), b = chain.create(ev(), T0 + 1); void uf;
   let u = make(undefined, places); await u.poll(); const served = () => u.places().served.map((l) => l.policy.feed); assert.deepEqual(served(), [a.f, b.f]); clock.sec += 60; await u.poll();
   chain.send(memoText({ pf: 1, op: "wake", f: old.f }), clock.sec); chain.market(older.f); clock.sec += 60; await u.poll(); assert.deepEqual(served(), [a.f, b.f]); assert.deepEqual(u.places().waiting, [old.f, older.f].sort());
-  const mine = chain.market(b.f, { oi: 7n }); clock.sec += 60; await u.poll(); assert.deepEqual(served(), [b.f, a.f]); chain.market(older.f, { oi: 9n }); clock.sec += 60; await u.poll(); assert.deepEqual(served(), [b.f, older.f], "who has positions goes before who has none, not before who had them first");
-  chain.market(a.f, { oi: 9n }); clock.sec += 60; await u.poll(); assert.deepEqual(served(), [b.f, older.f]); u = make(undefined, places); assert.deepEqual(served(), [b.f, older.f], "from the state file"); await u.poll(); assert.deepEqual(served(), [b.f, older.f]);
-  // the positions are closed: for ten checks nothing changes (one answer that leaves something out proves nothing), then the place is free
-  mine.oi(0n); for (let i = 0; i < MISSES_ALLOWED; i++) { clock.sec += 60; await u.poll(); assert.equal(served()[0], b.f, `check ${i}`); } clock.sec += 60; await u.poll(); assert.deepEqual(served(), [older.f, a.f]);
+  const mine = chain.market(b.f, { oi: 7n }); clock.sec += 60; await u.poll(); assert.deepEqual(served(), [a.f, b.f]); chain.market(older.f, { oi: 9n }); clock.sec += 60; await u.poll(); assert.deepEqual(served(), [a.f, b.f], "who waits with positions takes no place from who has one");
+  u = make(undefined, places); assert.deepEqual(served(), [a.f, b.f], "from the state file"); await u.poll(); assert.deepEqual(served(), [a.f, b.f]);
+  // the first one sleeps: its place is free, for who waits with positions and not for the one that has waited longer
+  clock.sec = T0 + AWAKE_SEC; await u.poll(); assert.deepEqual(served(), [b.f, older.f]); assert.deepEqual(u.places().waiting, [old.f]);
+  // the positions are closed and the market is ended: for ten checks nothing changes (one answer that leaves something out proves nothing), then the place is free
+  mine.oi(0n); chain.accounts.delete(mine.market); for (let i = 0; i < MISSES_ALLOWED; i++) { clock.sec += 60; await u.poll(); assert.equal(served()[0], b.f, `check ${i}`); } clock.sec += 60; await u.poll(); assert.deepEqual(served(), [older.f], "the other one sleeps again by now");
 });
 for (const dead of [0, 60]) for (const mine of ["before", "after"]) test(`places: a token whose market has positions keeps its place in three robots, whatever other markets a stranger makes on it and opens and closes positions in, read ${mine} its own, and with ${dead} closed ones on another feed`, async () => {
   const { chain, clock, make, stateFile } = setup(), most = { tokens: 100, accounts: 11 }, dir = path.dirname(stateFile), [a, b] = [Keypair.generate().publicKey, Keypair.generate().publicKey].sort((x, y) => (x.toBase58() < y.toBase58() ? -1 : 1)) as [PublicKey, PublicKey];
@@ -463,4 +465,42 @@ test("places: a pool with fine steps counts as three accounts, and who does not 
 test("places: the market with the positions is read in every check, however many empty ones strangers make for the same feed", async () => {
   const { chain, clock, make } = setup(), e = chain.create(ev(), T0), ks = Array.from({ length: 41 }, () => Keypair.generate().publicKey).sort((a, b) => (a.toBase58() < b.toBase58() ? -1 : 1)); chain.market(e.f, { at: ks.at(-1)!, oi: 1n }); const uf = make(4); await uf.poll(); for (const at of ks.slice(0, -1)) chain.market(e.f, { at });
   let reads = 0; const base = chain.getMultipleAccountsInfo.bind(chain); chain.getMultipleAccountsInfo = async (keys) => { if (keys.some((k) => k.equals(ks.at(-1)!))) reads++; return base(keys); }; for (let i = 0; i < 9; i++) { clock.sec += 60; await uf.poll(); } assert.equal(reads, 9);
+});
+/** three robots on one chain, each with its own state file; `min`: so many minutes, a look of each in every one */
+const three = (s: ReturnType<typeof setup>, places: Pick<UserFeedsOpts, "most" | "first" | "fine">) => {
+  const file = (n: number) => path.join(path.dirname(s.stateFile), `r${n}.json`), robot = (n: number) => { const u = s.make(undefined, places); (u as unknown as { o: UserFeedsOpts }).o.stateFile = file(n); (u as unknown as { load(): void }).load(); return u; }, robots = [robot(0), robot(1), robot(2)];
+  const min = async (n: number, each?: () => void) => { for (let i = 0; i < n; i++) { s.clock.sec += 60; for (const u of robots) await u.poll(); each?.(); } }, has = (f: string) => robots.map((u) => u.places().doc.served.includes(f)), feed = (f: string) => robots.filter((_, n) => JSON.parse(fs.readFileSync(file(n), "utf8")).served.includes(f)).length >= 2;
+  return { robots, robot, file, min, has, feed };
+}, full = { tokens: 100, accounts: 300 };
+test("places: a dear token that waits, with older positions, does not take the places of others when a stranger ends one of his small ones (ATK-1 of round 4)", async () => {
+  const s = setup(), { chain, clock } = s, first = Array.from({ length: 10 }, () => chain.create(ev(), T0 - 5 * AWAKE_SEC).f), { robots, min, has, feed } = three(s, { most: full, first });
+  for (let i = 0; i < 29; i++) chain.market(chain.create(ev({ p: pool(3) }), T0 - 900 + i).f, { oi: 1n }); const small = chain.market(chain.create(ev(), T0 - 800).f, { oi: 1n }); await min(2);
+  const dear = chain.create(ev({ p: pool(3) }), T0 - 700), theirs = chain.market(dear.f); await min(2); theirs.oi(1n); await min(2); assert.deepEqual(robots[0]!.places().waiting, [dear.f]);
+  const mine = [0, 1].map((i) => { const e = chain.create(ev(), clock.sec + i); return { f: e.f, m: chain.market(e.f) }; }); await min(1); for (const h of mine) { assert.deepEqual(has(h.f), [true, true, true]); h.m.oi(1_000_000n); } await min(20);
+  small.oi(0n); chain.accounts.delete(small.market); const kept = () => { for (const h of mine) assert.ok(has(h.f).every(Boolean) && feed(h.f), "a token with open positions lost its place"); for (const u of robots) assert.ok(u.places().doc.accounts.taken <= 300); }; await min(600, kept);
+});
+test("places: the whole chain, positions only at a mark not older than 18 minutes, 25 new feeds an hour: others' fillers that come and end take nobody's place away (ATK-2 of round 4)", async () => {
+  const s = setup(), { chain, clock } = s, first = Array.from({ length: 10 }, () => chain.create(ev(), T0 - 5 * AWAKE_SEC).f), { robots, min: raw, has, feed } = three(s, { most: full, first }), marked = new Map<string, number>(); let made = 0, opened = 0;
+  const min = async (n: number, each?: () => void) => { for (let i = 0; i < n; i++) { const was = robots.map((u) => new Set(u.places().doc.served)); await raw(1); for (const f of robots[0]!.places().doc.served) if (was.every((b) => b.has(f))) marked.set(f, clock.sec); each?.(); } };
+  const token = (p: FeedEvent["p"]) => { made++; const e = chain.create(ev({ p }), clock.sec); return { f: e.f, m: chain.market(e.f) }; }, open = (t: ReturnType<typeof token>) => { if (clock.sec - (marked.get(t.f) ?? -Infinity) < 18 * 60) { t.m.oi(1n); opened++; } }, end = (t: ReturnType<typeof token>) => { t.m.oi(0n); chain.accounts.get(t.m.market)!.data[MktOff.status] = 1; };
+  const until = async (ok: () => boolean) => { for (let n = 0; !ok() && n < 90; n++) await min(1); };
+  const a = token(pool(1, "wp")), b = token(pool(2)), c = token(pool(1)), fill: ReturnType<typeof token>[] = []; for (let k = 0; k < 2; k++) { while (made < 25 * (k + 1) && fill.length < 28) fill.push(token(pool(3))); await min(3); for (const t of k ? fill : [a, b, c, ...fill]) open(t); await min(58); }
+  const d = token(pool(3)); await min(1); const w = token([...pool(2), ...pool(1, "wp")]); await min(3); const mine = [token(pool(1)), token(pool(1))]; await min(1);
+  end(a); await until(() => has(d.f).every(Boolean)); await min(2); open(d); await min(2); open(w); await min(2); end(b); await until(() => mine.every((x) => has(x.f).every(Boolean))); assert.ok(mine.every((x) => has(x.f).every(Boolean))); await min(2); for (const x of mine) { open(x); x.m.oi(1_000_000n); }
+  const kept = () => { for (const x of mine) assert.ok(has(x.f).every(Boolean) && feed(x.f), "a token with open positions lost its place"); }; await min(180, kept); end(c); await min(24 * 60, kept); assert.ok(opened >= 32, `${opened}`);
+});
+test("places: before a place is taken back its markets are looked at once more, however many closed ones there are and whatever the node refuses: one that was made in the last minute counts", async () => {
+  const s = setup(), { chain, clock } = s, places = { most: full }, e = chain.create(ev(), T0), idle = chain.create(ev(), T0 - 2 * AWAKE_SEC); for (let i = 0; i < 3_000; i++) chain.market(idle.f, { status: 1 }); const uf = s.make(20, places); await uf.poll();
+  clock.sec = T0 + AWAKE_SEC - 30; await uf.poll(); const m = chain.market(e.f, { oi: 1n }); chain.down.add("accounts"); for (let i = 0; i < 40; i++) { clock.sec += 3; await uf.poll(); assert.deepEqual(feeds(uf), [e.f]); } chain.down.clear(); clock.sec += 3; await uf.poll(); assert.deepEqual(feeds(uf), [e.f]);
+  clock.sec += 9 * AWAKE_SEC; await uf.poll(); assert.deepEqual(feeds(uf), [e.f]); chain.accounts.delete(m.market); for (let i = 0; i <= MISSES_ALLOWED; i++) { clock.sec += 60; await uf.poll(); } assert.deepEqual(feeds(uf), []);
+});
+test("places: a robot without a store gives them first to those with positions, once it has read the whole log, the same as another one that starts so; what a place takes is kept over a restart until it is known again", async () => {
+  const s = setup(), { chain, clock } = s, known = new Set<string>(), old = Array.from({ length: 3 }, (_, i) => chain.create(ev({ p: pool(3, "wp") }), T0 - 500 + i)), places = { most: { tokens: 9, accounts: 27 }, fine: (p: string) => (known.has(p) ? false : undefined) }, tell = () => { for (const e of old) for (const [, p] of e.p) known.add(p); }, t = three(s, places);
+  await t.min(1); assert.equal(t.robots[0]!.places().doc.accounts.taken, 27, "nine each, until two providers have told"); const late = chain.create(ev({ p: pool(3) }), clock.sec); await t.min(1); assert.deepEqual(t.robots[0]!.places().waiting, [late.f]); tell(); await t.min(2); assert.ok(t.has(late.f).every(Boolean)); assert.equal(t.robots[0]!.places().doc.accounts.taken, 18);
+  chain.market(late.f, { oi: 1n }); for (const e of old) chain.market(e.f, { oi: 1n }); await t.min(1); const all = [...old.map((e) => e.f), late.f].sort(), more = chain.create(ev({ p: pool(3) }), clock.sec), extra = chain.create(ev({ p: pool(1) }), clock.sec + 1); await t.min(1); assert.deepEqual(t.robots[0]!.places().doc.served, [...all, more.f].sort()); assert.deepEqual(t.robots[0]!.places().waiting, [extra.f]);
+  // with its store: nobody leaves though nothing is known of the pools
+  known.clear(); t.robots[0] = t.robot(0); await t.robots[0].poll(); assert.deepEqual(t.robots[0].places().doc.served, [...all, more.f].sort()); assert.equal(t.robots[0].places().doc.accounts.taken, 27);
+  // without it: thousands of memos lie in the log and one page of it fails, then those with positions come first, though it is not known that they fit
+  for (let i = 0; i < 2_500; i++) chain.send("x"); for (const n of [1, 2]) fs.rmSync(t.file(n), { force: true }); t.robots[1] = t.robot(1); t.robots[2] = t.robot(2); let page = 0; const real = chain.getSignaturesForAddress.bind(chain); chain.getSignaturesForAddress = async (a, o) => { if (++page === 2) throw new Error("429"); return real(a, o); };
+  for (let i = 0; i < 3; i++) await t.min(1); for (const n of [1, 2]) for (const f of all) assert.ok(t.robots[n]!.places().doc.served.includes(f), `robot ${n}`); assert.deepEqual(t.robots[1]!.places().doc.served, t.robots[2]!.places().doc.served); tell(); await t.min(2); for (const u of t.robots) assert.deepEqual(u.places().doc.served, [...all, more.f].sort());
 });

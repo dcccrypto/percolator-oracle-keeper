@@ -14,7 +14,7 @@ import { DEVNET_GENESIS } from "./lean/pushfeed/endpoints.ts";
 import { V2_SIZE, PFR2 } from "./lean/pushfeed/feed.ts";
 import { clockAccount, PROG, SET, setAccount } from "./lean/pushfeed/testkit.ts";
 import { AWAKE_SEC } from "./lean/pushfeed/user-feeds.ts";
-import type { FeedEvent } from "./lean/pushfeed/user-policy.ts";
+import { SOL_USD_LEG, type FeedEvent } from "./lean/pushfeed/user-policy.ts";
 import { fakeProvider, pumpPools, type Provider } from "./lean/price/testkit.ts";
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms)), KEYS = ["ab12", "k9x2short", "SECRET-with.dots_and-dashes"], STACK = "st4ck-node-key", CAP = 5_000_000_000n;
@@ -89,6 +89,19 @@ test("the started robot and the started feed serve the same few, those that the 
     r = run({ ...w.env, OF_FEEDS: state }); await r.listen(); assert.deepEqual(served(w), [0, 1]); await until("the free place", () => says([0, 2]), 40_000); await until("in the feed", () => served(w).join() === "0,2");
     await sleep(1_500); for (const n of w.nodes) n.asked.clear(); await sleep(7_000); assert.deepEqual(asked(w), [0, 2]); assert.equal(robot.exitCode, null, out);
   } finally { robot.kill("SIGKILL"); await over; r?.me.p.kill(); await r?.over; w.close(); }
+});
+test("the started robot keeps 300 accounts for 100 tokens, and counts three for a pool with fine steps and one for a pool with wide ones, once two providers have shown it", { timeout: 60_000 }, async () => {
+  const w = await world(35, false, { genesis: DEVNET_GENESIS }), kp = Keypair.generate(), now = Math.floor(Date.now() / 1000), state = path.join(w.dir, "robot.json"), pub = path.join(w.dir, "public.json");
+  for (const [k, a] of [[SYSVAR_CLOCK_PUBKEY, clockAccount(now)], [SET, setAccount({ keys: [{ key: kp.publicKey }], confCapBps: 100n })]] as const) w.accounts.set(k.toBase58(), { ...w.js(a.owner, a.data.length, (d) => { a.data.copy(d); }) });
+  const orca = w.pools.accounts.get(SOL_USD_LEG.pool)!, whirl = (every: number) => { const k = K().toBase58(), data = Buffer.from(orca.data); data.writeUInt16LE(every, 41); w.pools.accounts.set(k, { ...orca, data }); return k; };
+  // 32 of nine accounts, one with fine steps, one with wide ones: 288 + 3 + 1. The last one takes nine and waits
+  w.feeds.forEach((x, i) => { x.event.p = i === 32 ? [["wp", whirl(1), "SOL"]] : i === 33 ? [["wp", whirl(64), "SOL"]] : [0, 1, 2].map(() => ["ps", K().toBase58(), "SOL"] as [string, string, string]) as FeedEvent["p"]; });
+  fs.writeFileSync(state, JSON.stringify({ v: 1, program: PROG.toBase58(), set: SET.toBase58(), cursor: "done", feeds: w.feeds.map((x, i) => ({ event: x.event, createdAt: now - 600 + i })), pending: [], wakes: [], used: [], nextWalkAt: now + 3_600 }));
+  const robot = spawn(process.execPath, ["--import", "tsx/esm", "src/lean-pushfeed-pusher.ts"], { cwd: path.join(import.meta.dirname, ".."), env: { PATH: process.env.PATH ?? "", PFP_RPC_URL: w.env.OF_RPC_URL, PFP_KEYPAIR: w.file("key.json", [...kp.secretKey]), PFP_PROGRAM_ID: PROG.toBase58(), PFP_SET: SET.toBase58(), PFP_RELAY_PROGRAM: PROG.toBase58(), PFP_CORE_PROGRAM: PROG.toBase58(), PFP_USER_FEEDS_STATE: state, PFP_USER_FEEDS_MS: "1000", PFP_LUT_FILE: path.join(w.dir, "lut.json"), PFP_PROVIDERS: w.env.OF_PROVIDERS, PFP_MAX_TOKENS: "100", PFP_PUBLIC_FILE: pub } });
+  let out = ""; for (const s of [robot.stdout, robot.stderr]) s.on("data", (d) => { out += d; }); const over = new Promise((ok) => robot.on("close", ok)), doc = () => json(pub)?.tokens, last = [w.feeds[34]!.event.f]; try {
+    await until("the public file", () => !!doc()).catch((e) => { throw new Error(`${(e as Error).message}: ${out}`); }); assert.deepEqual(doc().accounts, { max: 300, taken: 294 }, "the most that they can take"); assert.deepEqual(doc().waiting, last);
+    await until("two have shown the steps", () => doc().accounts.taken !== 294); await sleep(3_000); assert.deepEqual([doc().accounts.taken, doc().taken, doc().waiting], [292, 34, last]);
+  } finally { robot.kill("SIGKILL"); await over; w.close(); }
 });
 test("the price rises while they are asked, and provider 2 is a moment ahead: a buyer pays the top of what both had, a seller gets the bottom", { timeout: 60_000 }, async () => {
   const w = await world(1, true), r = run(w.env), t0 = Date.now(), at = (ms: number) => 1 + (Date.now() - t0 + ms) / 200_000, rise = setInterval(() => w.seen.forEach((on, i) => w.pools.move(0, at(i === 1 ? 1_500 : 0), on)), 20); w.nodes[2].mode = "refuses"; try {
