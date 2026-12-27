@@ -24,6 +24,7 @@ const P = 1_000_000n, most0 = (x: bigint): bigint => (x > 0n ? x : 0n), abs = (x
 /** funding is settled at least this often while both sides hold something, slots */ export const FUND_SLOTS = 150n;
 /** what is due for so many slots is tried the other way too */ export const LATE = 20;
 /** whom op 22 leaves alone for now is asked for after so many slots, and again after as many (the buffer pays when nobody has for 105). Mostly the mark gets there first */ export const ASK_SLOTS = 48;
+/** for so many slots a close of the pool's takes the mark along */ const WITH_MARK = 5;
 /** seats in one op 22 */ export const UNDER_MOST = 7;
 /** a pool that holds less than this part of its money (bps) keeps nobody waiting, nor is it worth an op 23 */ const CRUMB_BPS = 50n;
 
@@ -68,10 +69,10 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
   const { m, keys, feed, lp, seats } = x, out: Job[] = [], market = keyOf(m.key), worth = (n: bigint) => (abs(n) * m.markPrice) / P, add = (kind: Kind, who: string, size: bigint, ixs: () => TransactionInstruction[], more: Partial<Job> = {}) => out.push({ id: `${kind}:${who}`, kind, market: m.key, worth: worth(size) + 1n, ixs, who: kind === "mark" ? [] : who.split(":"), sure: true, text: `${kind} ${x.name} ${kind === "mark" ? "" : who.slice(0, 6)}`, ...more });
   const total = m.oiLong > m.oiShort ? m.oiLong : m.oiShort, age = slot - m.lastOracleSlot;
   const b = lp && m.status === STATUS.ACTIVE && m.markPrice > 0n ? book(x, slot) : null, wealth = b ? b.equity + b.owed : 0n, /** op 23: what is above half of the money; while the mark is more than a hundredth from the price, only what is above all of it */ far = behind(m, feed), more = b ? sideOver(x.cfg, far ? { ...b, equity: 2n * b.equity, owed: 2n * b.owed } : b) : 0n, two = more * m.markPrice * 10_000n > wealth * P * CRUMB_BPS ? more : 0n;
-  const move = () => crank(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator, ...(lp ? { pool: { cfg: keys.cfg, lpPortfolio: keyOf(lp.key) } } : {}) }); /** so far does our next mark go */ let step = 0n;
+  const move = () => crank(x.feedRelay, { cfg: x.relay, market, source: x.source, relayPda: x.authority, percolator, ...(lp ? { pool: { cfg: keys.cfg, lpPortfolio: keyOf(lp.key) } } : {}) }); /** so far does our next mark go */ let step = 0n; /** the mark waits for the pool */ let waiting = false;
   if (m.status === STATUS.ACTIVE && feed) {
     const gap = m.markPrice === 0n ? 10_000n : (abs(feed.target - m.markPrice) * 10_000n) / m.markPrice;
-    /** the pool is at its stop, and the mark waits for it: asking for more changes nothing */ const wait = b && gap >= GAP_BPS && markWaits(x.cfg, b) === (feed.target > m.markPrice ? "up" : "down");
+    /** the pool is at its stop, and the mark waits for it: asking for more changes nothing */ const wait = b && gap >= GAP_BPS && markWaits(x.cfg, b) === (feed.target > m.markPrice ? "up" : "down"); waiting = !!wait;
     const far = gap >= GAP_BPS && !feed.still; if (wait) { /* its winners go first */ } else if (far || age * RENEW >= m.maxStaleness || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, !far || gap > FAR_BPS ? total : (total * gap) / FAR_BPS, () => [move()]);
     if (far && !wait) { const room = feed.room ?? 0n, d = feed.target - m.markPrice; step = d > room ? room : d < -room ? -room : d; }
   }
@@ -99,7 +100,8 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
     const marked = s.state === 2 && slot <= s.since + PUSH_LIFE, l = legOf(s.p, m)!; gains += most0(unsettledPnl(m, l));
     if (!marked) { if (b.position !== 0n) add("ask", s.p.key, s.size, () => [closeWinner(keys, seatOf(s))]); continue; }
     // (the Core refuses a refresh with a market where the pool holds nothing. Refused for LATE slots: only the pool's part, a wish of his own may be in the way)
-    const part = late(`fill:${s.p.key}`) % (2 * LATE) >= LATE; add("fill", s.p.key, s.size, () => [...(b.position !== 0n ? [refresh(lp)] : []), refresh(s.p), settleClose(keys, { ...seatOf(s), relayCfg: x.relay, price: x.source, poolPart: part })]);
+    // the mark goes on in the same transaction as soon as the pool holds nothing: else somebody who puts one unit back after each close holds it for as long as he likes. Did that not work at once, the close goes alone
+    const part = late(`fill:${s.p.key}`) % (2 * LATE) >= LATE, go = waiting && late(`fill:${s.p.key}`) < WITH_MARK; add("fill", s.p.key, s.size, () => [...(b.position !== 0n ? [refresh(lp)] : []), refresh(s.p), settleClose(keys, { ...seatOf(s), relayCfg: x.relay, price: x.source, poolPart: part }), ...(go ? [move()] : [])]);
   }
   if (wins.length) { // the losses that pay those gains, the largest first, until they are enough. The pool's own comes with each fill
     const lost = (p: Pfl) => { const l = legOf(p, m); return l ? most0(-unsettledPnl(m, l)) : 0n; }; let need = shortOf({ ...m, totalPosPnl: m.totalPosPnl + gains, realizedPool: m.realizedPool + lost(lp) });

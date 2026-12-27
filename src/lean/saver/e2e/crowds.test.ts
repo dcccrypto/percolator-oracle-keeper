@@ -5,7 +5,7 @@ import { missingPush } from "../../rewrite/e2e/pushworld.js";
 import { test } from "../../rewrite/e2e/world.js";
 import type { Seat } from "../../rewrite/e2e/seatworld.js";
 import { prime } from "./machine.js";
-import { Sim, Watch, type Habit } from "./sim.js";
+import { Sim, Watch, crankOf, type Habit } from "./sim.js";
 
 const T = { skip: missingPush, timeout: 900_000 }, N = 75;
 /** `n` seats of $5 on the pool's own side, one winner of $9,000; `every`: somebody opens a small seat in another market every so many slots */
@@ -34,4 +34,15 @@ for (const delay of [null, 0, 2]) test(`REVIEW_S4 the winner closes until the po
 for (const floor of [0, 1_000_000]) test(`REVIEW_S6 the chain takes nothing under a fee of ${floor}, and the only node is 35 slots late: the fee that the marks climbed to serves the stop as well`, T, async (c) => {
   const s = new Sim(3); s.slotMs = [240, 240]; const p = await s.market("B", 50_000), l = Array.from({ length: 5 }, () => s.sit(p, 1_800, true, 9_000)); prime(s, p, 0.185); const see = new Watch(s, p, l), dear: Habit = { lag: 35, also: (m, a) => { if (m !== "sendTransaction") return undefined; let fee = 0; for (const i of Transaction.from(a[0]).instructions) if (i.programId.equals(ComputeBudgetProgram.programId) && i.data[0] === 3) fee = Number(i.data.readBigUInt64LE(1)); return fee < floor ? "lost" : undefined; } };
   s.saver([s.node(dear)], { perMin: 240 }); await s.run(60); s.price(p, 3); await s.run(600, () => !l.some((x) => s.open(x))); c.diagnostic(`served within ${see.longest} slots, ${see.over.length} past the stop, ${(see.left * 100).toFixed(1)} % left`); assert.ok(see.over.length > 0); assert.ok(see.longest <= 50, `${see.longest}`); assert.equal(l.filter((x) => s.open(x)).length, 0); assert.ok(see.paid <= 0);
+});
+// Somebody with a long and a short seat closes one unit of the short whenever the pool past its stop holds nothing, so that it holds one again and the mark has to wait; and he cranks right after each agreement of the pushers. The mark goes on all the same: whoever closes for the pool takes it along
+for (const up of [1.003, 0.997]) test(`ATOMS one unit goes to the pool after each close, the price goes to ${up} of itself every 15 slots: the mark stands for at most 25 slots and stays with the price`, T, async (c) => {
+  const s = new Sim(3), { w } = s; s.slotMs = [240, 240]; const p = await s.market("T0", 50_000), long = up > 1, him = s.sit(p, 9_000, long, 20_000), his = s.sit(p, 3_000, !long, 20_000); for (let i = 0; i < 3; i++) s.sit(p, 1_000, !long, 9_000); const k = s.saver([s.node()]); await s.run(60); prime(s, p, 0.25); await s.run(20);
+  const mark = () => w.M(p.l.market).markPrice; let px = Number(mark()) / 1e6, last = mark(), at = w.slot, longest = 0, units = 0; s.each.push((slot) => { if (slot % 15 === 1) { s.price(p, (px *= up)); w.send([crankOf(w, p.l)]); } if (!w.P(p.lp).legs.some((x) => x.rawBasis > 0n) && w.fill(his, long, 1n, true).ok) units++; if (mark() !== last) { last = mark(); at = slot; } longest = Math.max(longest, slot - at); });
+  await s.run(600); const away = Math.abs(px / (Number(mark()) / 1e6) - 1); c.diagnostic(`${units} units, the mark stood for ${longest} slots at most and is ${(100 * away).toFixed(2)} % from the price, ${JSON.stringify(k.sends)}`); assert.ok(units >= 20, `${units}`); assert.ok(longest <= 25, `${longest}`); assert.ok(away < 0.01, `${away}`); assert.ok(s.open(him));
+});
+test("ATOMS_ALONE the program refuses every close that takes the mark along: the close goes alone, and the pool is served within 75 slots", T, async (c) => {
+  const s = new Sim(3); s.slotMs = [240, 240]; const p = await s.market("T0", 50_000), l = Array.from({ length: 3 }, () => s.sit(p, 3_000, true, 9_000)), see = new Watch(s, p, l); let both = 0, relay = s.pins.feedRelay, rc = s.pins.riskController!;
+  const no: Habit = { also: (m, a) => { if (m !== "sendTransaction") return undefined; const of = Transaction.from(a[0]).instructions; if (!of.at(-2)?.programId.equals(relay!) || !of.some((i) => i.programId.equals(rc) && i.data[0] === 16)) return undefined; both++; throw Object.assign(new Error("Transaction simulation failed: Error processing Instruction 4: custom program error: 0x3d8"), { logs: [] }); } };
+  s.saver([s.node(no)]); await s.run(60); s.price(p, 1.2); await s.run(20); prime(s, p, 0.25); await s.run(400, () => !l.some((x) => s.open(x))); c.diagnostic(`${both} refused, served within ${see.longest} slots`); assert.ok(both > 0, "none took the mark along"); assert.ok(see.longest <= N, `${see.longest}`); assert.equal(l.filter((x) => s.open(x)).length, 0);
 });
