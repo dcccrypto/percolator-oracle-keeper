@@ -5,6 +5,7 @@ import { ComputeBudgetProgram, Keypair, Transaction, TransactionInstruction } fr
 import type { Fired } from "../rewrite/answers.js";
 import { TX_MAX, txSize } from "../rewrite/core.js";
 import { Nodes } from "./nodes.js";
+import { Purse, REAL } from "./purse.js";
 import { Saver, factsOf } from "./saver.js";
 import type { Job, Kind } from "./work.js";
 
@@ -13,9 +14,9 @@ const key = () => Keypair.generate().publicKey, program = key(), T0 = key().toBa
 const job = (kind: Kind, id: string, o: Partial<Job> & { bytes?: number } = {}): Job => ({ id: `${kind}:${id}`, kind, market: T0, who: kind === "mark" ? [] : [id], worth: 1n, ixs: () => [new TransactionInstruction({ programId: program, keys: [], data: Buffer.alloc(o.bytes ?? 10) })], text: `${kind} ${id}`, sure: true, ...o });
 const under = (id: string, o: Partial<Job> = {}): Job => job("under", id, { seat: { seat: key(), portfolio: key() }, ...o });
 interface Sent { ids: string[]; fee: number; units: number; skip: number; parts: number }
-function set(o: { feeMost?: number; dice?: () => number; perMin?: number } = {}) {
+function set(o: { feeMost?: number; dice?: () => number; perMin?: number; day?: number } = {}) {
   let ms = 0, answer: (s: Sent) => Fired | Promise<Fired> = () => ({ ok: true, sig: "s" }); const lines: string[] = [], sent: Sent[] = [], clock = { now: () => ms, sleep: async () => undefined };
-  const s = new Saver({ nodes: new Nodes([{} as any], clock), pins: {} as any, payer: Keypair.generate(), live: true, perMin: o.perMin ?? 240, feeMost: o.feeMost, dice: o.dice ?? (() => 0.5), log: (l) => lines.push(l) }), z = s as any; let jobs: Job[] = []; z.wants = () => jobs.map((j) => ({ ...j }));
+  const s = new Saver({ nodes: new Nodes([{} as any], clock), pins: {} as any, payer: Keypair.generate(), live: true, perMin: o.perMin ?? 240, feeMost: o.feeMost, dice: o.dice ?? (() => 0.5), purse: new Purse(o.day ?? 1e15, clock), log: (l) => lines.push(l) }), z = s as any; let jobs: Job[] = []; z.wants = () => jobs.map((j) => ({ ...j }));
   const made = z.made.bind(z); let now: Job[][] = []; z.made = (l: Job[]) => { now.push(l); return l[0].seat ? [new TransactionInstruction({ programId: program, keys: l.flatMap((j) => [{ pubkey: j.seat!.seat, isSigner: false, isWritable: true }, { pubkey: j.seat!.portfolio, isSigner: false, isWritable: true }]), data: Buffer.alloc(1) })] : made(l); };
   z.hand = async (ixs: TransactionInstruction[], fee: number, units: number, skip: number) => { const l = now.splice(0).slice(-ixs.length), x: Sent = { ids: l.flat().map((j) => j.id.replace(/^(mark:[^:]+):.*/, "$1")), fee, units, skip, parts: ixs.length }; sent.push(x); return answer(x); };
   const market = (slot: number, k = T0) => s.pools.set(k, { slot, pool: { m: { key: k, lastOracleSlot: 1n }, keys: {} } as any });
@@ -147,3 +148,18 @@ test("a transaction is filled up to its very last byte", async () => {
   const T1 = key().toBase58(), two = async (n: number) => sizes(await set().look(100, [job("mark", "a", { bytes: 450 }), job("mark", "b", { bytes: n, market: T1 })])).length === 1; let lo = 10, hi = 900; assert.ok((await two(lo)) && !(await two(hi))); while (hi - lo > 1) { const c = (lo + hi) >> 1; if (await two(c)) lo = c; else hi = c; }
   const ix = (n: number) => new TransactionInstruction({ programId: program, keys: [], data: Buffer.alloc(n) }); assert.equal(txSize([ix(450), ix(lo)], key()) + 12, TX_MAX);
 });
+test("the purse: half a day's worth at most, a start has half of that, and the lower half is for work with real money behind it", () => {
+  let ms = 1.8e12; const p = new Purse(1_000, { now: () => ms }), H = 3_600_000; assert.equal(p.most, 500); assert.equal(p.left, 250); assert.ok(!p.take(1, REAL - 1n), "nothing for small things at a start"); assert.ok(p.take(250, REAL)); assert.equal(p.left, 0); assert.ok(!p.take(1, REAL));
+  ms += 6 * H; assert.equal(p.left, 250); ms += 3 * H; assert.equal(p.left, 375); assert.ok(!p.take(126, 0n)); assert.ok(p.take(125, 0n)); assert.ok(!p.take(1, REAL - 1n)); assert.ok(p.take(1, REAL)); ms += 100 * H; assert.equal(p.left, 500, "never more"); p.back(100); assert.equal(p.left, 500); assert.ok(p.take(200, 0n)); p.back(150); assert.equal(p.left, 450); ms -= H; assert.equal(p.left, 450, "a clock that goes back");
+});
+test("whatever is asked for, a worker never pays more above the lowest fee than its purse has: with an empty one everything goes on at the lowest", async () => {
+  // a day's worth of 0.4 SOL: 0.1 at the start, all of it for real work. One transaction at the top is 49,750 lamports above the lowest here
+  const real = 1_000_000_000n, over = (l: Sent[]) => l.reduce((n, x) => n + ((x.fee - 5_000) * x.units) / 1e6, 0), run = async (day: number, stake: bigint | undefined, looks = 4_000, answer?: Fired & { unsent?: boolean }) => { const a = set({ day, perMin: 6_000 }), jobs = [job("ask", "a", { stake }), job("fill", "b", { stake }), job("mark", "c", { market: "T1", stake })]; if (answer) a.reply(() => answer); for (let i = 0; i < looks; i++) await a.look(100 + 5 * i, jobs); return a.sent; };
+  const some = await run(4e8, real), ms = 4_000 * 400, limit = 1e8 + (4e8 * ms) / 86_400_000; assert.ok(over(some) <= limit, `${over(some)} of ${limit}`); assert.ok(over(some) > limit * 0.99); assert.ok(some.length > 10_000, "it goes on"); assert.ok(some.slice(-1_000).some((x) => x.fee === 5_000)); assert.ok(some.slice(3, 1_000).every((x) => x.fee > 5_000 || x.ids[0].startsWith("mark")));
+  for (const stake of [undefined, REAL - 1n]) { const small = await run(4e8, stake, 1_000); assert.ok(over(small) <= (4e8 * 400_000) / 86_400_000, `${over(small)}: only what has come in since, not the half at the start`); }
+  // several small things in one transaction are not small together; what the first node refused was never paid; what may be on its way counts as paid
+  const no2 = await run(4e8, real, 1_000, { ...no(-1), unsent: true } as any); assert.ok(no2.filter((x) => x.fee > 5_000).length > 2_000); const maybe = await run(4e8, real, 4_000, no(-1)); assert.ok(over(maybe) <= limit);
+  // not enough for the step that is due: the lowest fee, and it saves up
+  const c = set({ day: 4 * 40_000 }), y = job("ask", "a", { stake: real }); await c.look(100, [y]); assert.equal((await c.look(105, [y]))[0].fee, 5_000, "for 49,750 there is not enough"); assert.ok(c.s.o.purse!.left >= 40_000, "and nothing was taken"); const none = new Saver({ ...a0().o, purse: undefined }); assert.equal(none.facts().purse, 0);
+});
+const a0 = () => set().s;

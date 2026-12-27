@@ -13,6 +13,7 @@ import { U, core } from "../../rewrite/e2e/world.js";
 import { closeLineBps, closeUnder, closeWinner, sideOver } from "../../rewrite/vendor/companions/orders.js";
 import { Lanes } from "../lanes.js";
 import type { Clock } from "../nodes.js";
+import { Purse } from "../purse.js";
 import type { Pins } from "../reader.js";
 import { Saver, factsOf } from "../saver.js";
 import { math, sideOfMarket, unsettledPnl } from "../../rewrite/vendor/core2/index.js";
@@ -42,7 +43,7 @@ const memo = (...l: PublicKey[]): void => { for (const k of l) { const t = k.toB
 export class Sim {
   readonly w: SeatWorld; readonly dice: () => number; /** ms */ t: number; private readonly timers: { at: number; n: number; f: () => void }[] = []; private count = 0; private slotAt: number;
   /** what happens after each slot */ readonly each: ((slot: number) => void)[] = []; private readonly hist = new Map<string, Hist[]>(); private keeps = 0;
-  /** length of a slot in ms: from, to */ slotMs: [number, number] = [200, 400]; readonly savers: { is: Process; stop: AbortController; done: Promise<void>; /** SOL paid by its key so far, and in how many ms */ paid: () => { sol: number; ms: number } }[] = []; readonly lines: string[] = [];
+  /** length of a slot in ms: from, to */ slotMs: [number, number] = [200, 400]; readonly savers: { is: Process; stop: AbortController; done: Promise<void>; /** SOL paid by its key so far, and in how many ms */ paid: () => { sol: number; ms: number; /** SOL of it above the lowest fee */ over: number } }[] = []; readonly lines: string[] = [];
   constructor(readonly seed = 1, programs?: Record<string, string>) { let n = 0; /* (the keys follow from the seed too: their order decides who comes first) */ Keypair.generate = () => Keypair.fromSeed(createHash("sha256").update(`${seed}/${n++}`).digest()); this.w = new SeatWorld(programs); this.dice = seeded(seed); this.t = this.w.ms; this.slotAt = this.t; for (let i = 0; i < 3; i++) this.dice(); }
   readonly clock: Clock = { now: () => this.t, sleep: (ms) => new Promise((r) => { this.timers.push({ at: this.t + Math.max(0, ms), n: this.count++, f: r }); }) };
   between(a: number, b: number): number { return a + (b - a) * this.dice(); }
@@ -60,20 +61,20 @@ export class Sim {
       getSlot: () => run("getSlot", [], at),
       getMultipleAccountsInfoAndContext: (keys: PublicKey[], o: any) => run("getMultipleAccounts", [keys, o], () => { if (keys.length > 100) throw new Error("too many accounts"); if (this.keeps) for (const k of keys) if (!this.hist.has(k.toBase58())) this.hist.set(k.toBase58(), [{ slot: w.slot, a: w.get(k) }]); return { context: { slot: at() }, value: keys.map((k, i) => { let a = i ? old(k) : w.get(k); if (!i && a && (behind() || h.forges)) { const d = Buffer.from(a.data); d.writeBigUInt64LE(BigInt(w.slot - behind() + (h.forges ?? 0)), 0); a = { ...a, data: d }; } return i && h.nulls && this.dice() < h.nulls ? null : a; }) }; }),
       getProgramAccounts: (p: PublicKey, o: any) => run("getProgramAccounts", [p, o], async () => { const r = await c.getProgramAccounts(p, o); let l = r.value; if (h.short && this.dice() < h.short) l = l.filter(() => this.dice() < 0.5); return { context: { slot: at() }, value: l.map((x: any) => { const a = behind() ? old(x.pubkey) ?? x.account : x.account, d = Buffer.from(a.data); return { pubkey: x.pubkey, account: { ...a, data: o.dataSlice ? d.subarray(o.dataSlice.offset, o.dataSlice.offset + o.dataSlice.length) : d } }; }) }; }),
-      getLatestBlockhash: () => run("getLatestBlockhash", [], () => c.getLatestBlockhash()), sendRawTransaction: (raw: Buffer, o: any) => run("sendTransaction", [raw, o], () => { const tx = Transaction.from(raw); this.limits.set(bs58.encode(tx.signature!), tx.instructions.find((i) => i.programId.equals(ComputeBudgetProgram.programId) && i.data[0] === 2)!.data.readUInt32LE(1)); return c.sendRawTransaction(raw, o); }),
+      getLatestBlockhash: () => run("getLatestBlockhash", [], () => c.getLatestBlockhash()), sendRawTransaction: (raw: Buffer, o: any) => run("sendTransaction", [raw, o], () => { const tx = Transaction.from(raw), sig = bs58.encode(tx.signature!), budget = (n: number) => tx.instructions.find((i) => i.programId.equals(ComputeBudgetProgram.programId) && i.data[0] === n)!.data, units = budget(2).readUInt32LE(1), fee = Number(budget(3).readBigUInt64LE(1)); this.limits.set(sig, units); this.over.set(sig, { by: tx.feePayer!.toBase58(), lamports: (Math.max(0, fee - 5_000) * units) / 1e6 }); return fee < this.floor ? Promise.resolve(sig) : c.sendRawTransaction(raw, o); }),
     } as unknown as Connection;
   }
-  private readonly limits = new Map<string, number>();
+  private readonly limits = new Map<string, number>(); /** what each transaction pays above the lowest fee, if it lands */ private readonly over = new Map<string, { by: string; lamports: number }>(); /** the chain takes nothing under this fee a unit */ floor = 0;
   /** the transaction of ours that used most of the compute units that it had asked for: what part, and what was in it */
   fullest(): { part: number; ops: string } { let best = { part: 0, ops: "" }; for (const x of this.w.landed) { const n = this.limits.get(x.sig); if (n && x.cu / n > best.part) best = { part: x.cu / n, ops: `${x.cu} of ${n}: ${x.ops.join()}` }; } return best; }
   /** what a process of ours needs to know */
   get pins(): Pins { const { w } = this; return { percolator: w.ids.percolator, dex: w.dex.publicKey as PublicKey, launcher: w.ids.launcher, launcherCfgs: [w.launcherCfg.publicKey], feedRelay: w.ids.feed_relay, riskController: w.ids.risk_controller }; }
   /** starts a saver, or (`as`) a helper */
-  saver(nodes: Connection[], o: { perMin?: number; payer?: Keypair; as?: typeof Saver } = {}): Process {
+  saver(nodes: Connection[], o: { perMin?: number; payer?: Keypair; as?: typeof Saver; /** SOL that its key may pay above the lowest fee within a day */ feeDay?: number; /** nothing is left of that */ empty?: boolean } = {}): Process {
     const { w } = this, n = this.savers.length, payer = o.payer ?? (n ? Keypair.generate() : w.keeperKey); if (payer !== w.keeperKey) w.set(payer.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000_000);
     const log = (i: number) => (l: string) => { const x = `${w.slot} #${n}${nodes.length > 1 ? `.${i}` : ""} ${l}`; this.lines.push(x); if (process.env.VERBOSE) console.log(x); };
-    const is = new Process({ nodes, clock: this.clock, log: log(-1), inTurn: !!o.as, make: (nodes, i) => new (o.as ?? Saver)({ nodes, pins: this.pins, payer, live: true, perMin: o.perMin ?? 240, dice: seeded(this.seed * 7 + n + 1_000 * i), log: log(i) }) }), stop = new AbortController();
-    const had = w.get(payer.publicKey)!.lamports, from = this.t; this.savers.push({ is, stop, done: is.run(stop.signal), paid: () => ({ sol: (had - w.get(payer.publicKey)!.lamports) / 1e9, ms: this.t - from }) }); return is;
+    const purses = (o.as ? [0] : nodes).map((_, __, l) => new Purse(((o.feeDay ?? 1) * 1e9) / l.length, this.clock)); if (o.empty) for (const x of purses) x.take(x.left, 1_000_000_000_000n); const is = new Process({ nodes, clock: this.clock, log: log(-1), inTurn: !!o.as, make: (nodes, i) => new (o.as ?? Saver)({ nodes, pins: this.pins, payer, live: true, perMin: o.perMin ?? 240, dice: seeded(this.seed * 7 + n + 1_000 * i), purse: purses[o.as ? 0 : i], log: log(i) }) }), stop = new AbortController();
+    const had = w.get(payer.publicKey)!.lamports, from = this.t, first = w.landed.length; this.savers.push({ is, stop, done: is.run(stop.signal), paid: () => ({ sol: (had - w.get(payer.publicKey)!.lamports) / 1e9, ms: this.t - from, over: w.landed.slice(first).reduce((n, x) => { const y = this.over.get(x.sig); return y?.by === payer.publicKey.toBase58() ? n + y.lamports : n; }, 0) / 1e9 }) }); return is;
   }
   /** it ends, whatever was on its way */
   kill(s: Process): void { this.savers.find((x) => x.is === s)?.stop.abort(); }
