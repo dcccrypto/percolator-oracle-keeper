@@ -31,6 +31,8 @@ export const BLOCKHASH_BACKOFF_BASE_MS = 2_000, BLOCKHASH_BACKOFF_MAX_MS = 30_00
 export type SkipReason = "no_price" | "too_old" | "allowlist" | "feed_mismatch" | "paused" | "key_inactive";
 /** the chain's clock and ours further apart than this is told: a hint that one of them is wrong */
 export const CLOCK_ALARM_SEC = 10;
+/** no new slot for so long: the node, or the chain, stands (30 slots of 0.4 s, FAR_SLOTS: another node that goes on is that far ahead then). What it says is old */
+export const STILL_SEC = 12;
 /** Clock: slot u64, epoch start i64, epoch u64, leader epoch u64, unix time i64 */
 const unixOf = (a: AccountInfo<Buffer> | null | undefined): number | undefined => (a && a.data.length >= 40 ? Number(a.data.readBigInt64LE(32)) : undefined);
 export interface LastPost { price: bigint; atSec: number }
@@ -70,7 +72,7 @@ export class PushFeedPusher {
   private lastLog = new Map<string, { text: string; atMs: number }>();
   private lastBalanceMs = -Infinity;
   /** seconds that the chain's clock is behind ours */
-  private behindSec = 0;
+  private behindSec = 0; /** the newest slot that a read has shown, and when */ private newest = { slot: -1, ms: 0 };
   /** feeds that never had a price */
   private first = new Set<string>();
   private stopped = false;
@@ -81,7 +83,7 @@ export class PushFeedPusher {
   constructor(private o: PusherOpts) {
     this.h = {
       startedAt: new Date((o.now ?? Date.now)()).toISOString(), at: "", pusher: o.payer.publicKey.toBase58(), keyIdx: null, dryRun: !o.live, tickMs: o.tickMs ?? 2_000, ticks: 0,
-      payerLamports: null, payerLow: false, consecutiveTxFailures: 0, txLanded: 0, txFailed: 0, lastError: "", lastErrorAt: null, consecutiveReadFailures: 0, lastReadAt: null, clockBehindSec: null, prices: null, tokens: null,
+      payerLamports: null, payerLow: false, consecutiveTxFailures: 0, txLanded: 0, txFailed: 0, lastError: "", lastErrorAt: null, consecutiveReadFailures: 0, lastReadAt: null, clockBehindSec: null, slotStillSec: 0, prices: null, tokens: null,
       markets: Object.fromEntries(o.policies.map((p) => [p.policy.market, newMarketHealth(p.policy.market, p.policy.feed)])),
     };
   }
@@ -115,6 +117,7 @@ export class PushFeedPusher {
     this.lastLog.set(key, { text: line, atMs: t }); this.o.log(line);
   }
   get health(): HealthDoc { return this.h; }
+  private still(): number { return (this.h.slotStillSec = this.newest.slot < 0 ? 0 : Math.floor((this.now() - this.newest.ms) / 1_000)); }
   private failed(why: string) { this.h.lastError = why; this.h.lastErrorAt = new Date(this.now()).toISOString(); }
   setLut(l: AddressLookupTableAccount | null) { this.o.lut = l; }
   stop() { this.stopped = true; }
@@ -176,12 +179,15 @@ export class PushFeedPusher {
     const { conn, policies, payer } = this.o;
     const { slot, value: [clock, ...value] } = await this.readAccounts(conn, [SYSVAR_CLOCK_PUBKEY, this.o.set, ...policies.map((p) => new PublicKey(p.policy.feed))]).catch((e: unknown) => {
       // what was so at the last read is not said of now
-      this.h.consecutiveReadFailures++; this.h.clockBehindSec = null; for (const p of policies) this.h.markets[p.policy.market]!.servable = false; throw e;
+      this.h.consecutiveReadFailures++; this.h.clockBehindSec = null; this.still(); for (const p of policies) this.h.markets[p.policy.market]!.servable = false; throw e;
     });
     this.h.consecutiveReadFailures = 0; this.h.lastReadAt = new Date(this.now()).toISOString();
     const chainSec = unixOf(clock), off = chainSec === undefined ? undefined : Math.round(this.now() / 1000 - chainSec); this.h.clockBehindSec = off ?? null; if (off !== undefined) this.behindSec = off;
     if (off === undefined || Math.abs(off) > CLOCK_ALARM_SEC) this.logOnce("alert:clock", pfp("ALERT", { kind: off === undefined ? "clock_unread" : "clock_apart", chainBehindSec: off === undefined ? "?" : Math.round(off / 5) * 5 }));
-    if (off !== undefined && off > CLOCK_ALARM_SEC) void conn.behind?.(slot).catch(() => {});
+    if (slot > this.newest.slot) this.newest = { slot, ms: this.now() };
+    // the slot says it whatever the two clocks say: a chain's clock that is a minute ahead of ours hides for a minute that a node stands
+    const still = this.still(), stands = still >= STILL_SEC; if (stands) this.logOnce("alert:stands", pfp("ALERT", { kind: "chain_stands", slot: this.newest.slot, sec: Math.floor(still / 60) * 60 }));
+    if (stands || (off !== undefined && off > CLOCK_ALARM_SEC)) void conn.behind?.(slot).catch(() => {});
     const setInfo = value[0];
     if (!setInfo || !setInfo.owner.equals(this.o.programId) || setInfo.data.length !== SET_SIZE) throw new Said("set account missing or not owned by the program");
     const set = parseSet(Buffer.from(setInfo.data));
@@ -212,7 +218,7 @@ export class PushFeedPusher {
       m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;
       mineBy.set(lp.policy.market, mine);
       if (mine.gen === keyEnt.gen && mine.pubTime > 0n) stored.set(lp.policy.market, mine.pubTime);
-      m.servable = true; servable.push(lp);
+      m.servable = !stands; servable.push(lp);
     });
 
     await this.resolvePending(mineBy, keyEnt.gen, nowMs);

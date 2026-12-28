@@ -132,3 +132,23 @@ test("it does not start with two providers, two of one operator, a key in an add
     }));
   } finally { w.close(); }
 });
+/** the machine's clock as this process sees it: a minute back from the signal on */
+const BACK = 60_000, preload = (w: Awaited<ReturnType<typeof world>>) => ({ NODE_OPTIONS: `--import=${w.file("back.mjs", `const now = Date.now; let back = 0; Date.now = () => now() - back; process.on("SIGUSR2", () => { back = ${BACK}; });`)}` });
+test("the machine's clock is set back a minute: the started feed goes on, and says its times in the machine's new time", { timeout: 60_000 }, async () => {
+  const w = await world(1), r = run({ ...w.env, ...preload(w) }), id = w.ids[0]!; try {
+    await r.listen(); assert.ok((await r.order(id)).t); r.me.p.kill("SIGUSR2"); await sleep(300);
+    for (let i = 0; i < 3; i++) {
+      const a = Date.now() - BACK, n = r.me.ticks.length; await fetch(`http://127.0.0.1:${w.env.OF_PORT}/order?m=${id}`); await until("a price for the order", () => r.me.ticks.slice(n).some((x) => x.at > a), 6_000);
+      for (const x of r.me.ticks.slice(n)) assert.ok(x.at <= x.got - BACK, `said to be ${x.at - (x.got - BACK)} ms later than now`);
+    }
+  } finally { r.me.p.kill(); await r.over; w.close(); }
+});
+test("the machine's clock is set back a minute: the started robot goes on looking", { timeout: 60_000 }, async () => {
+  const w = await world(1, false, { genesis: DEVNET_GENESIS }), kp = Keypair.generate(), now = Math.floor(Date.now() / 1000), state = path.join(w.dir, "robot.json");
+  for (const [k, a] of [[SYSVAR_CLOCK_PUBKEY, clockAccount(now)], [SET, setAccount({ keys: [{ key: kp.publicKey }], confCapBps: 100n })]] as const) w.accounts.set(k.toBase58(), { ...w.js(a.owner, a.data.length, (d) => { a.data.copy(d); }) });
+  fs.writeFileSync(state, JSON.stringify({ v: 1, program: PROG.toBase58(), set: SET.toBase58(), cursor: "done", feeds: w.feeds.map((x) => ({ event: x.event, createdAt: now - 60 })), pending: [], wakes: [], used: [], places: [w.feeds[0]!.event.f], nextWalkAt: now + 3_600 }));
+  const robot = spawn(process.execPath, ["--import", "tsx/esm", "src/lean-pushfeed-pusher.ts"], { cwd: path.join(import.meta.dirname, ".."), env: { PATH: process.env.PATH ?? "", ...preload(w), PFP_RPC_URL: w.env.OF_RPC_URL, PFP_KEYPAIR: w.file("key.json", [...kp.secretKey]), PFP_PROGRAM_ID: PROG.toBase58(), PFP_SET: SET.toBase58(), PFP_RELAY_PROGRAM: PROG.toBase58(), PFP_CORE_PROGRAM: PROG.toBase58(), PFP_USER_FEEDS_STATE: state, PFP_USER_FEEDS_MS: "1000", PFP_LUT_FILE: path.join(w.dir, "lut.json"), PFP_PROVIDERS: w.env.OF_PROVIDERS } });
+  let out = ""; for (const s of [robot.stdout, robot.stderr]) s.on("data", (d) => { out += d; }); const over = new Promise((ok) => robot.on("close", ok)); try {
+    await until("the robot's looks", () => asked(w).length > 0).catch((e) => { throw new Error(`${(e as Error).message}: ${out}`); }); await sleep(4_000); robot.kill("SIGUSR2"); await sleep(1_500); for (const n of w.nodes) n.asked.clear(); await until("looks after it", () => asked(w).length > 0, 10_000); assert.equal(robot.exitCode, null, out);
+  } finally { robot.kill("SIGKILL"); await over; w.close(); }
+});

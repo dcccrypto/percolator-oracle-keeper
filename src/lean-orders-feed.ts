@@ -3,7 +3,7 @@
  * Reads only: the stack's pools and their relays from the chain, the tokens' pools from the three providers of OF_PROVIDERS (lean/price/settings.ts), their 24 h volume from DexScreener.
  *   OF_RPC_URL (the stack's chain), OF_PROVIDERS, OF_MANIFEST (public stack manifest), OF_FEEDS (the state files of the price robots, with commas: which feed reads which pools, and whom each serves. Who is on the lists of more than half of them is served, and nobody else: it takes two of three robots to give a market a price, and none of them is needed),
  *   OF_MARKETS (the file it writes for the price servers; `.room` beside it is what it remembers of the depth), OF_PORT, OF_MIN_USD (5, the least order)
- * GET /ticks: one JSON line per price, `{m, at, px, long, short, capUsd}`, for as long as the connection stays: it serves every order that came before `at` (Date.now of this machine). A buyer pays `long`, a seller gets `short`.
+ * GET /ticks: one JSON line per price, `{m, at, px, long, short, capUsd}`, for as long as the connection stays: it serves every order that came before `at` (Date.now of this machine, also after that clock was set back). A buyer pays `long`, a seller gets `short`.
  * GET /order?m=<pool>: an order waits for its price; GET /: health.
  */
 import * as fs from "node:fs";
@@ -13,7 +13,7 @@ import { GENESIS_HASH } from "./rpc-failover.ts";
 import { createPrices, type Reading } from "./lean/price/index.ts";
 import { marketOf, toUnits, Volumes } from "./lean/price/market.ts";
 import type { MarketCfg } from "./lean/price/pools.ts";
-import { fileStore, readProviders, sleep } from "./lean/price/settings.ts";
+import { feedClock, fileStore, readProviders, sleep } from "./lean/price/settings.ts";
 import { parseAnyFeed } from "./lean/pushfeed/feed.ts";
 import { errText, Said } from "./lean/pushfeed/log.ts";
 import { expandUserPolicy, type FeedEvent } from "./lean/pushfeed/user-policy.ts";
@@ -55,6 +55,7 @@ async function find(): Promise<Market[]> {
   }
   return out;
 }
+const clock = feedClock();
 const volumes = new Volumes({ now: Date.now, fetch, log }), poolsOf = (m: Market) => m.cfg.pools.map((p) => p.pool), cfgs = () => [...markets.values()].map((m) => ({ ...m.cfg, dexVol24hUsd: volumes.usd(poolsOf(m)) }));
 let was = "";
 async function look() {
@@ -65,7 +66,7 @@ async function look() {
 }
 function tick(id: string, r: Reading) {
   const m = markets.get(id), px = m && toUnits(r.px, m.unitExp), long = m && toUnits(r.long, m.unitExp), short = m && toUnits(r.short, m.unitExp); if (!m || !px || !long || !short) return;
-  const room = BigInt(Math.floor(prices!.room(id) * 1e6)), line = JSON.stringify({ m: id, at: r.at, px: `${px}`, long: `${long}`, short: `${short}`, capUsd: `${room < m.capUsd ? room : m.capUsd}` }) + "\n";
+  const room = BigInt(Math.floor(prices!.room(id) * 1e6)), line = JSON.stringify({ m: id, at: clock.saidAt(r.at), px: `${px}`, long: `${long}`, short: `${short}`, capUsd: `${room < m.capUsd ? room : m.capUsd}` }) + "\n";
   last.set(id, line); for (const o of outs) o.write(line);
 }
 const every = async (ms: number, f: () => Promise<void>, what: string) => { for (;;) { try { await f(); } catch (e) { log(`${what}: ${errText(e)}`); } await sleep(ms); } };
@@ -74,7 +75,7 @@ let prices: ReturnType<typeof createPrices> | undefined;
 let genesis = ""; for (let i = 0; !genesis; i++) try { genesis = await S.conn.getGenesisHash(); } catch (e) { log(`the stack's chain does not answer: ${errText(e)}`); if (i === 9) process.exit(1); await sleep(1_000); }
 if (!fs.existsSync(S.markets)) fs.writeFileSync(S.markets, "[]");
 try { await look(); } catch (e) { log(`markets: ${errText(e)}`); }
-prices = createPrices({ now: Date.now, sleep, fetch, log, store: fileStore(`${S.markets}.room`) }, { providers: S.providers, markets: cfgs(), devnet: genesis !== GENESIS_HASH.mainnet });
+prices = createPrices({ now: clock.now, sleep, fetch, log, store: fileStore(`${S.markets}.room`) }, { providers: S.providers, markets: cfgs(), devnet: genesis !== GENESIS_HASH.mainnet });
 prices.onReading = tick;
 void every(3_000, look, "markets"); void every(600_000, () => volumes.read([...markets.values()].flatMap(poolsOf)), "volume");
 http.createServer((q, r) => {

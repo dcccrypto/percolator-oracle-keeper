@@ -55,6 +55,10 @@ What else runs on the account behind the devnet gateway took 22.5 M a month on 2
 
 **A token without a price** (its pool is dead, or its two pools stand apart) is asked for again at once for 3 s, and then with each look at the others, for as long as that lasts. It takes the third place's word each time, which the others mostly do without. Three robots, places 1 and 3, in made-up time (`calls.test.ts`): 10 tokens 3.0 M calls a month, 7.5 M when one of them has no price; 100 tokens 18.6 M, 20.7 M when 40 have none.
 
+**A place that refuses** three times in a row, whatever it says, is left alone for 0.7 s, then twice as long each time, up to 3 s, and one answer ends that: 0.3 calls a second, as when all is well, and not 2.3 (`away.test.ts`). It is asked again at once after a single failure. A place that gives no answer at all does not rest: each call has waited 1.5 s then, so it is asked 0.6 times a second at most.
+
+**The machine's clock is set back:** robots and orders feed wait by a clock that goes on (`onward`, `feedClock` in `settings.ts`). The feed says the time of a price in the machine's time all the while, never later than it was, because the order servers compare it with their own clock (`said-at.test.ts`).
+
 **One place at fault.** The robots go on whichever it is; orders are fewer. Ten markets on real providers, an order every 2 s, 26 Dec 2026, about 33 orders a scene:
 
 | away, lying or 40 slots late | robots without a price | orders filled |

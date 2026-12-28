@@ -14,6 +14,8 @@ export interface Picture { slot: number; at: Map<string, Account | null> }
 const CALL_MS = 1_500;
 /** after "too many calls" a provider is left alone for as long as it says, but for no less and no more than this: api.mainnet-beta says 10 s, and stays shut for whoever asks it in them (26 Dec 2026) */
 export const REST_MS = 700, MOST_REST_MS = 10_000;
+/** whoever refuses so often in a row, whatever the reason, is left alone for REST_MS, then twice as long each time, up to this: about as often as it is asked when all is well (READ_MS in index.ts). Not whoever gives no answer: CALL_MS has gone by then, so it is asked little as it is */
+export const FAILS = 3, FAILING_REST_MS = 3_000;
 /** unused calls are kept, but no more than these */
 export const BURST = 3;
 /** the most text that is read for an account (the largest that is asked for has 10,240 bytes, in base64 and with its frame), and for what is around them */
@@ -28,7 +30,7 @@ async function text(r: Response, most: number): Promise<string> {
 
 export class Node {
   ok = 0; failed = 0; /** of the last failure: the HTTP status, the number of a JSON-RPC error, 1 = no answer in time, 2 = not an answer, 3 = too long */ code = 0;
-  private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
+  private inRow = 0; private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
   /** (it starts with none kept and asks only when they are all there: a process that starts again and again makes no more calls than one that runs) */
   constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) { this.filledAt = env.now(); }
   get most(): number { return this.cfg.maxAccounts ?? 100; }
@@ -50,10 +52,11 @@ export class Node {
         return j?.result;
       })();
       const got = await Promise.race([ask, env.sleep(CALL_MS).then(() => { throw new Refused(1); })]);
-      this.ok++; return got;
+      this.ok++; this.inRow = 0; return got;
     } catch (e) {
       stop.abort(); // nothing more of it is read
-      this.failed++; this.code = e instanceof Refused ? e.code : 2; if (this.code === 429) this.restUntil = env.now() + Math.min(MOST_REST_MS, Math.max(REST_MS, e instanceof Refused ? e.restMs : 0));
+      this.failed++; this.code = e instanceof Refused ? e.code : 2; const said = this.code !== 429 ? 0 : Math.min(MOST_REST_MS, Math.max(REST_MS, e instanceof Refused ? e.restMs : 0)), row = this.code === 1 || ++this.inRow < FAILS ? 0 : Math.min(FAILING_REST_MS, REST_MS * 2 ** (this.inRow - FAILS));
+      if (said || row) this.restUntil = env.now() + Math.max(said, row);
       throw new Refused(this.code);
     }
   }
