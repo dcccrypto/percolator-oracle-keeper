@@ -210,6 +210,7 @@ Nothing here decides whether somebody is served (who had a wish filled lately on
 | `Helper.credit`, `Helper.creditMs` | how many requests closes may use now, and when that was counted. A restart gives them the half of a minute |
 | `Helper.spent`, `Helper.own`, `Helper.full` | how many requests closes took so far, how many the last round took for itself, and whether somebody had no place in the last look. After a restart closes have half until the first round is over |
 | `Helper.sent`, `Helper.served` | whose wish was sent for; who had one filled within the last 2,500 slots, so that he comes after others. A restart forgets it: then he is first once more |
+| `Helper.stood` | whose wishes the last list showed: read anew with each list |
 | `Helper.closes`, `Helper.began`, `Helper.counted` | how many were filled and ran out since the start; facts |
 | `Reader.newly` | portfolios that only the list of the wishes names |
 | `Outsider.bare`, `Outsider.bareMs` | markets without a first price, and whether their creator is done; when that was asked for |
