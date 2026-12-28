@@ -1,130 +1,130 @@
-w lossy 30 25 60 0 72 {\"short\":0.5}
-w lossy 60 6 60 0 73 {\"short\":0.5}
-w risk2-flow 100 30 60 10 71 240 {\"short\":0.5}
-w lossy 30 25 60 0 71 {\"lag\":20}
-w risk2-flow 100 30 60 10 72 240 {\"short\":0.5}
-w lossy 30 25 60 0 73 {\"fails\":0.3}
-o risk2-flow 100 30 60 10 72 240 {\"nulls\":0.1}
-w lossy 30 25 60 0 72 {\"nulls\":0.1}
-w lossy 40 30 120 0 73 {\"nulls\":0.1}
-o risk2-flow 100 30 60 10 71 240 {\"loses\":0.4}
-o lossy 60 6 60 0 72 {\"fails\":0.3}
-o lossy 60 6 60 0 73 {\"loses\":0.4}
-w lossy 30 25 60 0 71 {\"loses\":0.4}
-w risk2-flow 100 30 60 10 72 240 {\"lag\":20}
-o risk2-flow 100 30 120 4 72 240 {\"nulls\":0.1}
-w lossy 40 30 120 0 73 {\"lag\":20}
-w risk2-flow 100 30 120 4 71 240 {\"nulls\":0.1}
-o lossy 30 25 60 0 73 {\"nulls\":0.1}
-o lossy 40 30 120 0 72 {\"lag\":20}
-w lossy 40 30 120 0 73 {\"loses\":0.4}
-w lossy 60 6 60 0 73 {\"lag\":20}
-o risk2-flow 100 30 120 4 71 240 {\"short\":0.5}
-w lossy 60 6 60 0 72 {\"lag\":20}
-w risk2-flow 100 30 120 4 72 240 {\"loses\":0.4}
-w risk2-flow 100 30 120 4 72 240 {\"lag\":20}
-w risk2-flow 100 30 120 4 71 240 {\"fails\":0.3}
-w lossy 30 25 60 0 73 {\"short\":0.5}
-w risk2-flow 100 30 120 4 71 240 {\"loses\":0.4}
-w risk2-flow 100 30 60 10 72 240 {\"fails\":0.3}
-w lossy 30 25 60 0 73 {\"nulls\":0.1}
-o lossy 30 25 60 0 73 {\"loses\":0.4}
-o risk2-flow 100 30 120 4 72 240 {\"lag\":20}
-o risk2-flow 100 30 60 10 71 240 {\"nulls\":0.1}
-w lossy 60 6 60 0 72 {\"loses\":0.4}
-o risk2-flow 100 30 120 4 71 240 {\"fails\":0.3}
-w risk2-flow 100 30 120 4 71 240 {\"lag\":20}
-w lossy 30 25 60 0 71 {\"fails\":0.3}
-w lossy 30 25 60 0 73 {\"loses\":0.4}
-o risk2-flow 100 30 60 10 71 240 {\"lag\":20}
-o risk2-flow 100 30 120 4 71 240 {\"nulls\":0.1}
-w lossy 40 30 120 0 71 {\"lag\":20}
-o risk2-flow 100 30 60 10 71 240 {\"fails\":0.3}
-o lossy 40 30 120 0 73 {\"loses\":0.4}
-o lossy 60 6 60 0 72 {\"loses\":0.4}
-o lossy 60 6 60 0 72 {\"nulls\":0.1}
-o lossy 40 30 120 0 72 {\"loses\":0.4}
-w lossy 40 30 120 0 72 {\"loses\":0.4}
-w risk2-flow 100 30 60 10 72 240 {\"nulls\":0.1}
-o lossy 40 30 120 0 73 {\"fails\":0.3}
-w risk2-flow 100 30 60 10 72 240 {\"loses\":0.4}
-o risk2-flow 100 30 60 10 72 240 {\"fails\":0.3}
-o lossy 30 25 60 0 71 {\"fails\":0.3}
-w lossy 40 30 120 0 72 {\"nulls\":0.1}
-w lossy 40 30 120 0 72 {\"fails\":0.3}
-o lossy 30 25 60 0 71 {\"short\":0.5}
-o lossy 30 25 60 0 72 {\"lag\":20}
-w lossy 60 6 60 0 72 {\"short\":0.5}
-o lossy 60 6 60 0 73 {\"lag\":20}
-w lossy 40 30 120 0 71 {\"fails\":0.3}
-w lossy 40 30 120 0 73 {\"short\":0.5}
-w risk2-flow 100 30 60 10 71 240 {\"loses\":0.4}
-o lossy 40 30 120 0 72 {\"nulls\":0.1}
-o lossy 30 25 60 0 71 {\"loses\":0.4}
-w lossy 60 6 60 0 72 {\"nulls\":0.1}
-o risk2-flow 100 30 120 4 72 240 {\"short\":0.5}
-o lossy 40 30 120 0 71 {\"short\":0.5}
-o lossy 30 25 60 0 71 {\"lag\":20}
-o lossy 40 30 120 0 73 {\"nulls\":0.1}
-o lossy 40 30 120 0 73 {\"short\":0.5}
-o lossy 30 25 60 0 72 {\"nulls\":0.1}
-w risk2-flow 100 30 120 4 72 240 {\"nulls\":0.1}
-o lossy 30 25 60 0 72 {\"short\":0.5}
-w lossy 30 25 60 0 71 {\"short\":0.5}
-w lossy 60 6 60 0 71 {\"short\":0.5}
-o risk2-flow 100 30 60 10 71 240 {\"short\":0.5}
-o lossy 30 25 60 0 73 {\"lag\":20}
-o lossy 60 6 60 0 71 {\"fails\":0.3}
-o lossy 30 25 60 0 73 {\"fails\":0.3}
-o lossy 60 6 60 0 73 {\"short\":0.5}
-o lossy 60 6 60 0 73 {\"fails\":0.3}
-o risk2-flow 100 30 120 4 72 240 {\"loses\":0.4}
-w lossy 40 30 120 0 73 {\"fails\":0.3}
-w lossy 60 6 60 0 72 {\"fails\":0.3}
-o lossy 40 30 120 0 71 {\"loses\":0.4}
-o risk2-flow 100 30 60 10 72 240 {\"short\":0.5}
-w lossy 30 25 60 0 71 {\"nulls\":0.1}
-o risk2-flow 100 30 120 4 72 240 {\"fails\":0.3}
-o lossy 40 30 120 0 71 {\"fails\":0.3}
-o lossy 60 6 60 0 71 {\"short\":0.5}
-o lossy 60 6 60 0 71 {\"lag\":20}
-w risk2-flow 100 30 60 10 71 240 {\"fails\":0.3}
-o lossy 60 6 60 0 73 {\"nulls\":0.1}
-o lossy 60 6 60 0 71 {\"nulls\":0.1}
-o lossy 40 30 120 0 72 {\"fails\":0.3}
-o lossy 40 30 120 0 73 {\"lag\":20}
-w lossy 30 25 60 0 72 {\"fails\":0.3}
-o risk2-flow 100 30 60 10 72 240 {\"loses\":0.4}
-o lossy 40 30 120 0 72 {\"short\":0.5}
-w lossy 40 30 120 0 72 {\"lag\":20}
-o lossy 30 25 60 0 72 {\"fails\":0.3}
-o lossy 60 6 60 0 72 {\"lag\":20}
-o lossy 30 25 60 0 71 {\"nulls\":0.1}
-o risk2-flow 100 30 60 10 72 240 {\"lag\":20}
-w risk2-flow 100 30 60 10 71 240 {\"lag\":20}
-w risk2-flow 100 30 120 4 72 240 {\"short\":0.5}
-w lossy 60 6 60 0 73 {\"loses\":0.4}
-w lossy 40 30 120 0 71 {\"short\":0.5}
-w lossy 60 6 60 0 71 {\"loses\":0.4}
-o risk2-flow 100 30 120 4 71 240 {\"lag\":20}
-w lossy 60 6 60 0 73 {\"fails\":0.3}
-w lossy 60 6 60 0 71 {\"lag\":20}
-w lossy 30 25 60 0 72 {\"loses\":0.4}
-w lossy 30 25 60 0 73 {\"lag\":20}
-w lossy 60 6 60 0 73 {\"nulls\":0.1}
-o lossy 30 25 60 0 73 {\"short\":0.5}
-o lossy 60 6 60 0 71 {\"loses\":0.4}
-o risk2-flow 100 30 120 4 71 240 {\"loses\":0.4}
-w risk2-flow 100 30 120 4 72 240 {\"fails\":0.3}
-w lossy 60 6 60 0 71 {\"fails\":0.3}
-w lossy 30 25 60 0 72 {\"lag\":20}
-w lossy 40 30 120 0 71 {\"nulls\":0.1}
-o lossy 60 6 60 0 72 {\"short\":0.5}
-o lossy 40 30 120 0 71 {\"nulls\":0.1}
-w lossy 40 30 120 0 72 {\"short\":0.5}
-o lossy 40 30 120 0 71 {\"lag\":20}
-w lossy 40 30 120 0 71 {\"loses\":0.4}
-w risk2-flow 100 30 120 4 71 240 {\"short\":0.5}
-w risk2-flow 100 30 60 10 71 240 {\"nulls\":0.1}
-w lossy 60 6 60 0 71 {\"nulls\":0.1}
-o lossy 30 25 60 0 72 {\"loses\":0.4}
+w lossy 30 25 60 0 72 \'{\"short\":0.5}\'
+w lossy 60 6 60 0 73 \'{\"short\":0.5}\'
+w risk2-flow 100 30 60 10 71 240 \'{\"short\":0.5}\'
+w lossy 30 25 60 0 71 \'{\"lag\":20}\'
+w risk2-flow 100 30 60 10 72 240 \'{\"short\":0.5}\'
+w lossy 30 25 60 0 73 \'{\"fails\":0.3}\'
+o risk2-flow 100 30 60 10 72 240 \'{\"nulls\":0.1}\'
+w lossy 30 25 60 0 72 \'{\"nulls\":0.1}\'
+w lossy 40 30 120 0 73 \'{\"nulls\":0.1}\'
+o risk2-flow 100 30 60 10 71 240 \'{\"loses\":0.4}\'
+o lossy 60 6 60 0 72 \'{\"fails\":0.3}\'
+o lossy 60 6 60 0 73 \'{\"loses\":0.4}\'
+w lossy 30 25 60 0 71 \'{\"loses\":0.4}\'
+w risk2-flow 100 30 60 10 72 240 \'{\"lag\":20}\'
+o risk2-flow 100 30 120 4 72 240 \'{\"nulls\":0.1}\'
+w lossy 40 30 120 0 73 \'{\"lag\":20}\'
+w risk2-flow 100 30 120 4 71 240 \'{\"nulls\":0.1}\'
+o lossy 30 25 60 0 73 \'{\"nulls\":0.1}\'
+o lossy 40 30 120 0 72 \'{\"lag\":20}\'
+w lossy 40 30 120 0 73 \'{\"loses\":0.4}\'
+w lossy 60 6 60 0 73 \'{\"lag\":20}\'
+o risk2-flow 100 30 120 4 71 240 \'{\"short\":0.5}\'
+w lossy 60 6 60 0 72 \'{\"lag\":20}\'
+w risk2-flow 100 30 120 4 72 240 \'{\"loses\":0.4}\'
+w risk2-flow 100 30 120 4 72 240 \'{\"lag\":20}\'
+w risk2-flow 100 30 120 4 71 240 \'{\"fails\":0.3}\'
+w lossy 30 25 60 0 73 \'{\"short\":0.5}\'
+w risk2-flow 100 30 120 4 71 240 \'{\"loses\":0.4}\'
+w risk2-flow 100 30 60 10 72 240 \'{\"fails\":0.3}\'
+w lossy 30 25 60 0 73 \'{\"nulls\":0.1}\'
+o lossy 30 25 60 0 73 \'{\"loses\":0.4}\'
+o risk2-flow 100 30 120 4 72 240 \'{\"lag\":20}\'
+o risk2-flow 100 30 60 10 71 240 \'{\"nulls\":0.1}\'
+w lossy 60 6 60 0 72 \'{\"loses\":0.4}\'
+o risk2-flow 100 30 120 4 71 240 \'{\"fails\":0.3}\'
+w risk2-flow 100 30 120 4 71 240 \'{\"lag\":20}\'
+w lossy 30 25 60 0 71 \'{\"fails\":0.3}\'
+w lossy 30 25 60 0 73 \'{\"loses\":0.4}\'
+o risk2-flow 100 30 60 10 71 240 \'{\"lag\":20}\'
+o risk2-flow 100 30 120 4 71 240 \'{\"nulls\":0.1}\'
+w lossy 40 30 120 0 71 \'{\"lag\":20}\'
+o risk2-flow 100 30 60 10 71 240 \'{\"fails\":0.3}\'
+o lossy 40 30 120 0 73 \'{\"loses\":0.4}\'
+o lossy 60 6 60 0 72 \'{\"loses\":0.4}\'
+o lossy 60 6 60 0 72 \'{\"nulls\":0.1}\'
+o lossy 40 30 120 0 72 \'{\"loses\":0.4}\'
+w lossy 40 30 120 0 72 \'{\"loses\":0.4}\'
+w risk2-flow 100 30 60 10 72 240 \'{\"nulls\":0.1}\'
+o lossy 40 30 120 0 73 \'{\"fails\":0.3}\'
+w risk2-flow 100 30 60 10 72 240 \'{\"loses\":0.4}\'
+o risk2-flow 100 30 60 10 72 240 \'{\"fails\":0.3}\'
+o lossy 30 25 60 0 71 \'{\"fails\":0.3}\'
+w lossy 40 30 120 0 72 \'{\"nulls\":0.1}\'
+w lossy 40 30 120 0 72 \'{\"fails\":0.3}\'
+o lossy 30 25 60 0 71 \'{\"short\":0.5}\'
+o lossy 30 25 60 0 72 \'{\"lag\":20}\'
+w lossy 60 6 60 0 72 \'{\"short\":0.5}\'
+o lossy 60 6 60 0 73 \'{\"lag\":20}\'
+w lossy 40 30 120 0 71 \'{\"fails\":0.3}\'
+w lossy 40 30 120 0 73 \'{\"short\":0.5}\'
+w risk2-flow 100 30 60 10 71 240 \'{\"loses\":0.4}\'
+o lossy 40 30 120 0 72 \'{\"nulls\":0.1}\'
+o lossy 30 25 60 0 71 \'{\"loses\":0.4}\'
+w lossy 60 6 60 0 72 \'{\"nulls\":0.1}\'
+o risk2-flow 100 30 120 4 72 240 \'{\"short\":0.5}\'
+o lossy 40 30 120 0 71 \'{\"short\":0.5}\'
+o lossy 30 25 60 0 71 \'{\"lag\":20}\'
+o lossy 40 30 120 0 73 \'{\"nulls\":0.1}\'
+o lossy 40 30 120 0 73 \'{\"short\":0.5}\'
+o lossy 30 25 60 0 72 \'{\"nulls\":0.1}\'
+w risk2-flow 100 30 120 4 72 240 \'{\"nulls\":0.1}\'
+o lossy 30 25 60 0 72 \'{\"short\":0.5}\'
+w lossy 30 25 60 0 71 \'{\"short\":0.5}\'
+w lossy 60 6 60 0 71 \'{\"short\":0.5}\'
+o risk2-flow 100 30 60 10 71 240 \'{\"short\":0.5}\'
+o lossy 30 25 60 0 73 \'{\"lag\":20}\'
+o lossy 60 6 60 0 71 \'{\"fails\":0.3}\'
+o lossy 30 25 60 0 73 \'{\"fails\":0.3}\'
+o lossy 60 6 60 0 73 \'{\"short\":0.5}\'
+o lossy 60 6 60 0 73 \'{\"fails\":0.3}\'
+o risk2-flow 100 30 120 4 72 240 \'{\"loses\":0.4}\'
+w lossy 40 30 120 0 73 \'{\"fails\":0.3}\'
+w lossy 60 6 60 0 72 \'{\"fails\":0.3}\'
+o lossy 40 30 120 0 71 \'{\"loses\":0.4}\'
+o risk2-flow 100 30 60 10 72 240 \'{\"short\":0.5}\'
+w lossy 30 25 60 0 71 \'{\"nulls\":0.1}\'
+o risk2-flow 100 30 120 4 72 240 \'{\"fails\":0.3}\'
+o lossy 40 30 120 0 71 \'{\"fails\":0.3}\'
+o lossy 60 6 60 0 71 \'{\"short\":0.5}\'
+o lossy 60 6 60 0 71 \'{\"lag\":20}\'
+w risk2-flow 100 30 60 10 71 240 \'{\"fails\":0.3}\'
+o lossy 60 6 60 0 73 \'{\"nulls\":0.1}\'
+o lossy 60 6 60 0 71 \'{\"nulls\":0.1}\'
+o lossy 40 30 120 0 72 \'{\"fails\":0.3}\'
+o lossy 40 30 120 0 73 \'{\"lag\":20}\'
+w lossy 30 25 60 0 72 \'{\"fails\":0.3}\'
+o risk2-flow 100 30 60 10 72 240 \'{\"loses\":0.4}\'
+o lossy 40 30 120 0 72 \'{\"short\":0.5}\'
+w lossy 40 30 120 0 72 \'{\"lag\":20}\'
+o lossy 30 25 60 0 72 \'{\"fails\":0.3}\'
+o lossy 60 6 60 0 72 \'{\"lag\":20}\'
+o lossy 30 25 60 0 71 \'{\"nulls\":0.1}\'
+o risk2-flow 100 30 60 10 72 240 \'{\"lag\":20}\'
+w risk2-flow 100 30 60 10 71 240 \'{\"lag\":20}\'
+w risk2-flow 100 30 120 4 72 240 \'{\"short\":0.5}\'
+w lossy 60 6 60 0 73 \'{\"loses\":0.4}\'
+w lossy 40 30 120 0 71 \'{\"short\":0.5}\'
+w lossy 60 6 60 0 71 \'{\"loses\":0.4}\'
+o risk2-flow 100 30 120 4 71 240 \'{\"lag\":20}\'
+w lossy 60 6 60 0 73 \'{\"fails\":0.3}\'
+w lossy 60 6 60 0 71 \'{\"lag\":20}\'
+w lossy 30 25 60 0 72 \'{\"loses\":0.4}\'
+w lossy 30 25 60 0 73 \'{\"lag\":20}\'
+w lossy 60 6 60 0 73 \'{\"nulls\":0.1}\'
+o lossy 30 25 60 0 73 \'{\"short\":0.5}\'
+o lossy 60 6 60 0 71 \'{\"loses\":0.4}\'
+o risk2-flow 100 30 120 4 71 240 \'{\"loses\":0.4}\'
+w risk2-flow 100 30 120 4 72 240 \'{\"fails\":0.3}\'
+w lossy 60 6 60 0 71 \'{\"fails\":0.3}\'
+w lossy 30 25 60 0 72 \'{\"lag\":20}\'
+w lossy 40 30 120 0 71 \'{\"nulls\":0.1}\'
+o lossy 60 6 60 0 72 \'{\"short\":0.5}\'
+o lossy 40 30 120 0 71 \'{\"nulls\":0.1}\'
+w lossy 40 30 120 0 72 \'{\"short\":0.5}\'
+o lossy 40 30 120 0 71 \'{\"lag\":20}\'
+w lossy 40 30 120 0 71 \'{\"loses\":0.4}\'
+w risk2-flow 100 30 120 4 71 240 \'{\"short\":0.5}\'
+w risk2-flow 100 30 60 10 71 240 \'{\"nulls\":0.1}\'
+w lossy 60 6 60 0 71 \'{\"nulls\":0.1}\'
+o lossy 30 25 60 0 72 \'{\"loses\":0.4}\'
