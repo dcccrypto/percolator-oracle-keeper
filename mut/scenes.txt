@@ -1,388 +1,692 @@
-c risk2-flow 120 40 60 8 171
-c lossy 30 25 60 0 77 \'{\"short\":0.5}\'
-c lossy 30 25 60 0 73 \'{\"loses\":0.4}\'
-c risk2-flow 120 40 60 10 175
-c lossy 60 6 60 0 71 \'{\"perSec\":2}\'
-c attacker-reopen 60 4 60 new 1
-c lossy 30 25 60 0 74 \'{\"short\":0.5}\'
-c lossy 30 25 120 0 73 \'{\"perSec\":2}\'
-c risk2-flow 100 30 60 10 71 240 \'{\"nulls\":0.1}\'
-c lossy 40 40 60 0 72 \'{\"loses\":0.4}\'
-c lossy 60 6 60 0 72 \'{\"short\":0.5}\'
-c conv-atonce 40 40 60 0 25
-c risk2-flow 120 40 60 8 92
-c lossy 30 25 60 0 73 \'{\"perSec\":1}\'
-c lossy 60 6 60 0 72 \'{\"nulls\":0.1}\'
-c attacker-dry 40 101 60 dry 100
-c lossy 60 6 60 0 72 \'{\"loses\":0.4}\'
-c risk2-flow 100 30 120 4 72 240 \'{\"short\":0.5}\'
-c lossy 40 30 120 0 72 \'{\"perSec\":2}\'
-c conv-stream 80 40 120 6 72
-c risk2-flow 100 30 60 10 71 240 \'{\"perSec\":1}\'
-c lossy 30 25 60 0 77 \'{\"loses\":0.4}\'
-c drain 60 40 16 15
-c many2 100 120 any
-c lossy 30 25 60 0 75 \'{\"short\":0.5}\'
-c risk-stale 120 100 10 stale 100 60 8
-c crowd 300 120 hopeless
-c conv-issue620 400 120
-c lossy 60 6 120 0 72 \'{\"perSec\":4}\'
-c attacker-reopen 60 4 60 new 2
-c risk2-flow 100 30 120 4 72 240 \'{\"perSec\":4}\'
-c lossy 60 6 120 0 73 \'{\"perSec\":4}\'
-c risk2-flow 100 30 60 10 72 240 \'{\"fails\":0.3}\'
-c lossy 60 6 60 0 72 \'{\"perSec\":2}\'
-c risk-stale 60 48 10 stale 100 60 8
-c lossy 30 25 120 0 73 \'{\"perSec\":4}\'
-c lossy 40 30 60 0 71 \'{\"perSec\":2}\'
-c risk2-flow 100 30 120 4 72 240 \'{\"lag\":20}\'
-c risk2-flow 100 30 120 4 71 240 \'{\"perSec\":2}\'
-c lossy 40 40 60 0 71 \'{\"loses\":0.4}\'
-c attacker-spread 50 1 100 60
-c attacker-reopen 60 4 60 flat 3
-c risk2-flow 120 40 60 6 91
-c lossy 40 30 120 0 71 \'{\"perSec\":4}\'
-c attacker-reopen 60 4 60 flat 2
-c attacker-newdry 40 1 60 silent
-c conv-atonce 20 20 120 0 53
-c risk2-flow 100 30 60 10 71 240 \'{\"lag\":20}\'
-c risk2-window 120 limit 20 60 73
-c risk2-flow 100 30 60 10 72 240 \'{\"lag\":20}\'
-c risk2-window 60 resume 112 0 79
-c risk2-flow 100 30 120 4 71 240 \'{\"short\":0.5}\'
-c risk2-flow 60 30 60 10 171
-c lossy 40 30 60 0 72 \'{\"perSec\":1}\'
-c risk2-flow 100 30 120 4 71 240 \'{\"nulls\":0.1}\'
-c risk2-window 120 limit 20 60 79
-c lossy 30 25 60 0 72 \'{\"lag\":20}\'
-c risk2-window 60 control 30 45 71
-c conv-back worst 75 85 0 6
-c lossy 60 6 60 0 73 \'{\"fails\":0.3}\'
-c lossy 40 30 120 0 71 \'{\"nulls\":0.1}\'
-c lossy 30 25 60 0 71 \'{\"lag\":20}\'
-c conv-atonce 16 15 60 0 54
-c risk2-flow 100 30 60 10 71 240 \'{\"loses\":0.4}\'
-c lossy 60 6 60 0 72 \'{\"lag\":20}\'
-c risk2-flow 120 40 60 10 171
-c lossy 30 25 60 0 74 \'{\"loses\":0.4}\'
-c lossy 60 6 60 0 71 \'{\"nulls\":0.1}\'
-c conv-atonce 40 40 60 0 71
-c lossy 30 25 60 0 75 \'{\"loses\":0.4}\'
-c lossy 40 30 120 0 73 \'{\"perSec\":4}\'
-c conv-dry2 40 100 60 1 1 1
-c risk2-flow 100 30 60 10 72 240 \'{\"short\":0.5}\'
-c risk2-window 60 limit 20 60 82
-c risk-limit 60 48 10 limit 8 30
-c lossy 60 6 60 0 73 \'{\"loses\":0.4}\'
-c lossy 60 6 60 0 73 \'{\"lag\":20}\'
-c lossy 30 25 60 0 78 \'{\"loses\":0.4}\'
-c lossy 30 25 60 0 76 \'{\"loses\":0.4}\'
-c risk2-flow 100 30 120 4 72 240 \'{\"loses\":0.4}\'
-c risk2-flow 120 40 60 6 92
-c conv-atonce 80 80 120 0 71
-c risk2-flow 100 30 120 4 71 240 \'{\"perSec\":4}\'
-c lossy 40 30 120 0 71 \'{\"perSec\":2}\'
-c attacker-spread 50 25 100 60
-c lossy 40 30 120 0 72 \'{\"lag\":20}\'
-c lossy 40 30 120 0 73 \'{\"loses\":0.4}\'
-c risk2-flow 120 40 60 6 174
-c conv-dry2 24 100 120 1 12 1
-c lossy 30 25 60 0 71 \'{\"perSec\":1}\'
-c lossy 30 25 60 0 73 \'{\"lag\":20}\'
-c attacker-dry 100 101 120 dry 100
-c attacker-loss 16 15 60 0 54 0.4
-c conv-idle 800 60 2500
-c lossy 40 30 120 0 72 \'{\"short\":0.5}\'
-c attacker-loss 40 30 120 0 51 0.4
-c risk2-flow 120 40 60 8 174
-c risk2-window 60 limit 20 60 79
-c attacker-reopen 60 4 60 new 3
-c conv-back worst 60 81 0 6
-c lossy 40 30 120 0 73 \'{\"perSec\":2}\'
-c more reopen 40 60 42
-c risk2-flow 120 40 60 6 93
-c attacker-newdry 40 1 60 dry
-c lossy 60 6 60 0 73 \'{\"nulls\":0.1}\'
-c risk2-flow 120 40 60 8 172
-c risk2-flow 120 40 60 10 174
-c conv-stream 60 30 60 10 71
-c conv-back worst 60 85 0 6
-c lossy 60 6 60 0 71 \'{\"fails\":0.3}\'
-c conv-stream 80 40 120 6 71
-c lossy 60 6 120 0 72 \'{\"perSec\":2}\'
-c lossy 60 6 60 0 72 \'{\"fails\":0.3}\'
-c conv-issue624 400 60
-c risk2-flow 120 40 60 8 94
-c lossy 30 25 120 0 71 \'{\"perSec\":2}\'
-c crowd 60 60 any
-c lossy 40 40 60 0 73 \'{\"short\":0.5}\'
-c risk2-flow 100 30 60 10 71 240 \'{\"fails\":0.3}\'
-c risk2-flow 100 30 60 10 72 240 \'{\"perSec\":2}\'
-c lossy 30 25 120 0 72 \'{\"perSec\":2}\'
-c lossy 30 25 60 0 72 \'{\"short\":0.5}\'
-c conv-back worst 75 81 0 6
-c lossy 30 25 60 0 78 \'{\"short\":0.5}\'
-c lossy 30 25 60 0 71 \'{\"loses\":0.4}\'
-c risk2-window 120 limit 20 60 71
-c risk-many 120 8 100
-c risk2-flow 100 30 60 10 72 240 \'{\"nulls\":0.1}\'
-c lossy 60 6 120 0 71 \'{\"perSec\":4}\'
-c risk2-flow 100 30 120 4 72 240 \'{\"nulls\":0.1}\'
-c lossy 30 25 60 0 71 \'{\"fails\":0.3}\'
-c risk2-flow 120 40 60 8 91
-c lossy 40 40 60 0 72 \'{\"short\":0.5}\'
-c risk-many 120 30 40
-c risk2-flow 100 30 60 10 73 240 \'{\"short\":0.5}\'
-c lossy 40 30 120 0 73 \'{\"lag\":20}\'
-c lossy 40 30 120 0 73 \'{\"short\":0.5}\'
-c lossy 40 30 60 0 73 \'{\"perSec\":2}\'
-c risk2-flow 120 40 60 10 176
-c lossy 30 25 60 0 73 \'{\"perSec\":2}\'
-c lossy 40 30 60 0 73 \'{\"perSec\":1}\'
-c lossy 40 30 120 0 72 \'{\"fails\":0.3}\'
-c lossy 60 6 60 0 71 \'{\"short\":0.5}\'
-c conv-issue623 80 100 120
-c lossy 40 40 60 0 73 \'{\"loses\":0.4}\'
-c lossy 40 30 120 0 73 \'{\"nulls\":0.1}\'
-c conv-atonce 60 60 60 0 62
-c risk2-window 60 limit 20 60 71
-c conv-back price 112 85 0 6
-c lossy 40 30 120 0 73 \'{\"fails\":0.3}\'
-c risk2-flow 120 40 60 10 173
-c risk2-window 120 limit 20 60 82
-c risk2-flow 120 40 60 8 173
-c more reopen 40 60 43
-c lossy 30 25 60 0 72 \'{\"perSec\":1}\'
-c conv-atonce 60 60 60 0 61
-c risk2-flow 100 30 60 10 72 240 \'{\"loses\":0.4}\'
-c conv-back price 105 81 0 6
-c risk2-window 120 limit 20 60 81
-c lossy 60 6 120 0 73 \'{\"perSec\":2}\'
-c lossy 30 25 60 0 72 \'{\"perSec\":2}\'
-c risk2-window 120 control 30 45 71
-c lossy 30 25 120 0 71 \'{\"perSec\":4}\'
-c risk-many 120 40 100
-c risk2-flow 60 30 60 10 172
-c risk2-window 120 resume 112 0 79
-c crowd 100 120 any
-c lossy 60 6 60 0 71 \'{\"lag\":20}\'
-c lossy 60 6 120 0 71 \'{\"perSec\":2}\'
-c risk2-window 60 limit 20 60 81
-c conv-stream 60 30 60 10 72
-c lossy 40 30 120 0 71 \'{\"loses\":0.4}\'
-c risk-many 60 30 60
-c risk-many 60 40 40
-c lossy 60 6 60 0 73 \'{\"short\":0.5}\'
-c lossy 60 6 60 0 73 \'{\"perSec\":1}\'
-c conv-back price 112 81 0 6
-c risk2-flow 120 40 60 8 93
-c risk-many 60 8 50
-c conv-atonce 80 80 120 0 25
-c more reopen 80 120 41
-c lossy 40 30 60 0 71 \'{\"perSec\":1}\'
-c lossy 60 6 60 0 73 \'{\"perSec\":2}\'
-c lossy 40 30 120 0 72 \'{\"perSec\":4}\'
-c lossy 40 30 120 0 71 \'{\"short\":0.5}\'
-c drain 120 40 40 30
-c risk2-flow 100 30 60 10 73 240 \'{\"loses\":0.4}\'
-c conv-atonce 60 60 60 0 25
-c attacker-reopen 60 4 60 flat 1
-c lossy 30 25 60 0 76 \'{\"short\":0.5}\'
-c more reopen 40 60 41
-c conv-back price 95 85 0 6
-c conv-atonce 40 30 120 0 51
-c risk2-window 60 limit 20 60 73
-c attacker-dry 40 101 60 dry 100 52
-c conv-issue623 40 100 60
-c lossy 30 25 60 0 72 \'{\"nulls\":0.1}\'
-c risk2-flow 100 30 120 4 71 240 \'{\"lag\":20}\'
-c risk2-flow 100 30 120 4 71 240 \'{\"loses\":0.4}\'
-c lossy 60 6 60 0 72 \'{\"perSec\":1}\'
-c conv-issue620 400 60
-c conv-idle 400 60 1500
-c lossy 60 6 60 0 71 \'{\"loses\":0.4}\'
-c risk2-flow 120 40 60 6 171
-c risk-many 120 8 30 \'{\"fails\":0.2,\"loses\":0.4}\'
-c risk2-flow 120 40 60 6 172
-c lossy 40 30 120 0 71 \'{\"lag\":20}\'
-c lossy 30 25 60 0 71 \'{\"short\":0.5}\'
-c risk2-flow 120 40 60 6 173
-c lossy 40 30 120 0 71 \'{\"fails\":0.3}\'
-c lossy 30 25 60 0 73 \'{\"short\":0.5}\'
-c lossy 30 25 120 0 72 \'{\"perSec\":4}\'
-c lossy 30 25 60 0 72 \'{\"fails\":0.3}\'
-c conv-back price 95 81 0 6
-c risk2-flow 120 40 60 10 172
-c lossy 40 30 120 0 72 \'{\"loses\":0.4}\'
-c lossy 40 30 120 0 72 \'{\"nulls\":0.1}\'
-c risk2-flow 100 30 120 4 72 240 \'{\"fails\":0.3}\'
-c lossy 40 40 60 0 71 \'{\"short\":0.5}\'
-c lossy 30 25 60 0 73 \'{\"nulls\":0.1}\'
-c lossy 40 30 60 0 72 \'{\"perSec\":2}\'
-c risk2-flow 100 30 120 4 71 240 \'{\"fails\":0.3}\'
-c conv-atonce 40 30 120 30 52
-c risk2-flow 100 30 60 10 71 240 \'{\"perSec\":2}\'
-c lossy 30 25 60 0 73 \'{\"fails\":0.3}\'
-c lossy 30 25 60 0 71 \'{\"perSec\":2}\'
-c risk2-flow 100 30 60 10 71 240 \'{\"short\":0.5}\'
-c lossy 30 25 60 0 72 \'{\"loses\":0.4}\'
-c lossy 30 25 60 0 71 \'{\"nulls\":0.1}\'
-c lossy 60 6 60 0 71 \'{\"perSec\":1}\'
-c risk-stale 60 24 10 stale 60 60 8
-c risk2-flow 100 30 60 10 72 240 \'{\"perSec\":1}\'
-c risk2-flow 100 30 120 4 72 240 \'{\"perSec\":2}\'
-c risk-many 120 1 100
-c conv-back price 105 85 0 6
-c starts clean 120 11
-c starts clean 120 12
-c starts clean 120 13
-c starts clean 60 11
-c starts clean 60 12
-c starts clean 60 13
-c starts crash 120 11
-c starts crash 120 12
-c starts crash 120 13
-c starts crash 60 11
-c starts crash 60 12
-c starts crash 60 13
-c starts node 120 11
-c starts node 120 12
-c starts node 120 13
-c starts node 60 11
-c starts node 60 12
-c starts node 60 13
-c starts outage-reads 120 11
-c starts outage-reads 120 12
-c starts outage-reads 120 13
-c starts outage-reads 60 11
-c starts outage-reads 60 12
-c starts outage-reads 60 13
-c starts two-outage-reads 120 11
-c starts two-outage-reads 120 12
-c starts two-outage-reads 120 13
-c starts two-outage-reads 60 11
-c starts two-outage-reads 60 12
-c starts two-outage-reads 60 13
-c starts outage-hang 120 11
-c starts outage-hang 120 12
-c starts outage-hang 120 13
-c starts outage-hang 60 11
-c starts outage-hang 60 12
-c starts outage-hang 60 13
-c starts two-outage-hang 120 11
-c starts two-outage-hang 120 12
-c starts two-outage-hang 120 13
-c starts two-outage-hang 60 11
-c starts two-outage-hang 60 12
-c starts two-outage-hang 60 13
-c starts outage-fail 120 11
-c starts outage-fail 120 12
-c starts outage-fail 120 13
-c starts outage-fail 60 11
-c starts outage-fail 60 12
-c starts outage-fail 60 13
-c conv3-start 4 2 0 8 110 120 132
-c conv3-start 4 2 0 8 60 120 132
-c conv3-start 4 2 0 8 105 120 135
-c conv3-start 4 2 0 8 125 60 133
-c conv3-start 4 2 0 8 100 120 131
-c conv3-start 10 5 0 10 120 120 122
-c conv3-start 10 5 0 10 120 60 124
-c conv3-start 10 30 20 4 125 120 123
-c risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":41}\'
-c risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":42}\'
-c risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":43}\'
-c risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":41}\'
-c risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":42}\'
-c risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":43}\'
-c risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":41}\'
-c risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":42}\'
-c risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":43}\'
-c conv3-turn \'{\"hangs\":1}\' 40 8 120 141
-c conv3-turn \'{\"hangs\":1}\' 40 8 120 142
-c conv3-turn \'{\"hangs\":1}\' 40 8 120 151
-c conv3-turn \'{\"hangs\":1}\' 40 8 120 152
-c conv3-turn \'{\"hangs\":1}\' 40 8 120 153
-c conv3-turn \'{\"hangs\":1}\' 40 8 60 141
-c conv3-turn \'{\"hangs\":1}\' 40 8 60 142
-c conv3-turn \'{\"hangs\":1}\' 40 8 60 151
-c conv3-turn \'{\"hangs\":1}\' 40 8 60 152
-c conv3-turn \'{\"hangs\":1}\' 40 8 60 153
-c conv3-turn \'{}\' 40 8 120 141
-c attacker3-flow 90 40 60 8 flat 1
-c attacker3-flow 90 40 60 8 flat 2
-c attacker3-flow 90 40 60 8 flat 3
-c attacker3-flow 90 40 60 8 flat 4
-c attacker3-flow 90 40 60 8 new 1
-c attacker3-flow 90 40 60 10 flat 1
-c attacker3-refused 60 60 0.7 1 1 8
-c attacker3-refused 60 60 0.7 2 1 8
-c attacker3-end 40 60 10 60 1 1 none
-c attacker3-end 40 60 10 60 1 1 worst
-c attacker3-stand 120 20 60 first worst 2 6
-c attacker3-remade 60 same 1 6 40
-o conv3-start 10 5 0 10 105 60 127
-x conv3-start 10 5 0 10 105 60 127
-c conv3-start 10 5 0 10 105 60 127
-o conv3-start 10 5 0 10 105 60 128
-x conv3-start 10 5 0 10 105 60 128
-c conv3-start 10 5 0 10 105 60 128
-o conv3-start 10 5 0 10 112 60 127
-x conv3-start 10 5 0 10 112 60 127
-c conv3-start 10 5 0 10 112 60 127
-o conv3-start 10 5 0 10 112 60 128
-x conv3-start 10 5 0 10 112 60 128
-c conv3-start 10 5 0 10 112 60 128
-o conv3-start 10 5 0 10 116 60 127
-x conv3-start 10 5 0 10 116 60 127
-c conv3-start 10 5 0 10 116 60 127
-o conv3-start 10 5 0 10 116 60 128
-x conv3-start 10 5 0 10 116 60 128
-c conv3-start 10 5 0 10 116 60 128
-o conv3-start 10 5 0 10 120 60 127
-x conv3-start 10 5 0 10 120 60 127
-c conv3-start 10 5 0 10 120 60 127
-o conv3-start 10 5 0 10 120 60 128
-x conv3-start 10 5 0 10 120 60 128
-c conv3-start 10 5 0 10 120 60 128
-o conv3-start 10 5 0 10 124 60 127
-x conv3-start 10 5 0 10 124 60 127
-c conv3-start 10 5 0 10 124 60 127
-o conv3-start 10 5 0 10 124 60 128
-x conv3-start 10 5 0 10 124 60 128
-c conv3-start 10 5 0 10 124 60 128
-o conv3-start 20 3 0 20 105 120 127
-x conv3-start 20 3 0 20 105 120 127
-c conv3-start 20 3 0 20 105 120 127
-o conv3-start 20 3 0 20 105 120 128
-x conv3-start 20 3 0 20 105 120 128
-c conv3-start 20 3 0 20 105 120 128
-o conv3-start 20 3 0 20 120 120 127
-x conv3-start 20 3 0 20 120 120 127
-c conv3-start 20 3 0 20 120 120 127
-o conv3-start 20 3 0 20 120 120 128
-x conv3-start 20 3 0 20 120 120 128
-c conv3-start 20 3 0 20 120 120 128
-o conv-atonce 40 30 120 30 52
+x risk2-flow 120 40 60 8 171
+x lossy 30 25 60 0 77 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 73 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 10 175
+x lossy 60 6 60 0 71 \'{\"perSec\":2}\'
+x attacker-reopen 60 4 60 new 1
+x lossy 30 25 60 0 74 \'{\"short\":0.5}\'
+x lossy 30 25 120 0 73 \'{\"perSec\":2}\'
+x risk2-flow 100 30 60 10 71 240 \'{\"nulls\":0.1}\'
+x lossy 40 40 60 0 72 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 72 \'{\"short\":0.5}\'
+x conv-atonce 40 40 60 0 25
+x risk2-flow 120 40 60 8 92
+x lossy 30 25 60 0 73 \'{\"perSec\":1}\'
+x lossy 60 6 60 0 72 \'{\"nulls\":0.1}\'
+x attacker-dry 40 101 60 dry 100
+x lossy 60 6 60 0 72 \'{\"loses\":0.4}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"short\":0.5}\'
+x lossy 40 30 120 0 72 \'{\"perSec\":2}\'
+x conv-stream 80 40 120 6 72
+x risk2-flow 100 30 60 10 71 240 \'{\"perSec\":1}\'
+x lossy 30 25 60 0 77 \'{\"loses\":0.4}\'
+x drain 60 40 16 15
+x many2 100 120 any
+x lossy 30 25 60 0 75 \'{\"short\":0.5}\'
+x risk-stale 120 100 10 stale 100 60 8
+x crowd 300 120 hopeless
+x conv-issue620 400 120
+x lossy 60 6 120 0 72 \'{\"perSec\":4}\'
+x attacker-reopen 60 4 60 new 2
+x risk2-flow 100 30 120 4 72 240 \'{\"perSec\":4}\'
+x lossy 60 6 120 0 73 \'{\"perSec\":4}\'
+x risk2-flow 100 30 60 10 72 240 \'{\"fails\":0.3}\'
+x lossy 60 6 60 0 72 \'{\"perSec\":2}\'
+x risk-stale 60 48 10 stale 100 60 8
+x lossy 30 25 120 0 73 \'{\"perSec\":4}\'
+x lossy 40 30 60 0 71 \'{\"perSec\":2}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"lag\":20}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"perSec\":2}\'
+x lossy 40 40 60 0 71 \'{\"loses\":0.4}\'
+x attacker-spread 50 1 100 60
+x attacker-reopen 60 4 60 flat 3
+x risk2-flow 120 40 60 6 91
+x lossy 40 30 120 0 71 \'{\"perSec\":4}\'
+x attacker-reopen 60 4 60 flat 2
+x attacker-newdry 40 1 60 silent
+x conv-atonce 20 20 120 0 53
+x risk2-flow 100 30 60 10 71 240 \'{\"lag\":20}\'
+x risk2-window 120 limit 20 60 73
+x risk2-flow 100 30 60 10 72 240 \'{\"lag\":20}\'
+x risk2-window 60 resume 112 0 79
+x risk2-flow 100 30 120 4 71 240 \'{\"short\":0.5}\'
+x risk2-flow 60 30 60 10 171
+x lossy 40 30 60 0 72 \'{\"perSec\":1}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"nulls\":0.1}\'
+x risk2-window 120 limit 20 60 79
+x lossy 30 25 60 0 72 \'{\"lag\":20}\'
+x risk2-window 60 control 30 45 71
+x conv-back worst 75 85 0 6
+x lossy 60 6 60 0 73 \'{\"fails\":0.3}\'
+x lossy 40 30 120 0 71 \'{\"nulls\":0.1}\'
+x lossy 30 25 60 0 71 \'{\"lag\":20}\'
+x conv-atonce 16 15 60 0 54
+x risk2-flow 100 30 60 10 71 240 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 72 \'{\"lag\":20}\'
+x risk2-flow 120 40 60 10 171
+x lossy 30 25 60 0 74 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 71 \'{\"nulls\":0.1}\'
+x conv-atonce 40 40 60 0 71
+x lossy 30 25 60 0 75 \'{\"loses\":0.4}\'
+x lossy 40 30 120 0 73 \'{\"perSec\":4}\'
+x conv-dry2 40 100 60 1 1 1
+x risk2-flow 100 30 60 10 72 240 \'{\"short\":0.5}\'
+x risk2-window 60 limit 20 60 82
+x risk-limit 60 48 10 limit 8 30
+x lossy 60 6 60 0 73 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 73 \'{\"lag\":20}\'
+x lossy 30 25 60 0 78 \'{\"loses\":0.4}\'
+x lossy 30 25 60 0 76 \'{\"loses\":0.4}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 6 92
+x conv-atonce 80 80 120 0 71
+x risk2-flow 100 30 120 4 71 240 \'{\"perSec\":4}\'
+x lossy 40 30 120 0 71 \'{\"perSec\":2}\'
+x attacker-spread 50 25 100 60
+x lossy 40 30 120 0 72 \'{\"lag\":20}\'
+x lossy 40 30 120 0 73 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 6 174
+x conv-dry2 24 100 120 1 12 1
+x lossy 30 25 60 0 71 \'{\"perSec\":1}\'
+x lossy 30 25 60 0 73 \'{\"lag\":20}\'
+x attacker-dry 100 101 120 dry 100
+x attacker-loss 16 15 60 0 54 0.4
+x conv-idle 800 60 2500
+x lossy 40 30 120 0 72 \'{\"short\":0.5}\'
+x attacker-loss 40 30 120 0 51 0.4
+x risk2-flow 120 40 60 8 174
+x risk2-window 60 limit 20 60 79
+x attacker-reopen 60 4 60 new 3
+x conv-back worst 60 81 0 6
+x lossy 40 30 120 0 73 \'{\"perSec\":2}\'
+x more reopen 40 60 42
+x risk2-flow 120 40 60 6 93
+x attacker-newdry 40 1 60 dry
+x lossy 60 6 60 0 73 \'{\"nulls\":0.1}\'
+x risk2-flow 120 40 60 8 172
+x risk2-flow 120 40 60 10 174
+x conv-stream 60 30 60 10 71
+x conv-back worst 60 85 0 6
+x lossy 60 6 60 0 71 \'{\"fails\":0.3}\'
+x conv-stream 80 40 120 6 71
+x lossy 60 6 120 0 72 \'{\"perSec\":2}\'
+x lossy 60 6 60 0 72 \'{\"fails\":0.3}\'
+x conv-issue624 400 60
+x risk2-flow 120 40 60 8 94
+x lossy 30 25 120 0 71 \'{\"perSec\":2}\'
+x crowd 60 60 any
+x lossy 40 40 60 0 73 \'{\"short\":0.5}\'
+x risk2-flow 100 30 60 10 71 240 \'{\"fails\":0.3}\'
+x risk2-flow 100 30 60 10 72 240 \'{\"perSec\":2}\'
+x lossy 30 25 120 0 72 \'{\"perSec\":2}\'
+x lossy 30 25 60 0 72 \'{\"short\":0.5}\'
+x conv-back worst 75 81 0 6
+x lossy 30 25 60 0 78 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 71 \'{\"loses\":0.4}\'
+x risk2-window 120 limit 20 60 71
+x risk-many 120 8 100
+x risk2-flow 100 30 60 10 72 240 \'{\"nulls\":0.1}\'
+x lossy 60 6 120 0 71 \'{\"perSec\":4}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"nulls\":0.1}\'
+x lossy 30 25 60 0 71 \'{\"fails\":0.3}\'
+x risk2-flow 120 40 60 8 91
+x lossy 40 40 60 0 72 \'{\"short\":0.5}\'
+x risk-many 120 30 40
+x risk2-flow 100 30 60 10 73 240 \'{\"short\":0.5}\'
+x lossy 40 30 120 0 73 \'{\"lag\":20}\'
+x lossy 40 30 120 0 73 \'{\"short\":0.5}\'
+x lossy 40 30 60 0 73 \'{\"perSec\":2}\'
+x risk2-flow 120 40 60 10 176
+x lossy 30 25 60 0 73 \'{\"perSec\":2}\'
+x lossy 40 30 60 0 73 \'{\"perSec\":1}\'
+x lossy 40 30 120 0 72 \'{\"fails\":0.3}\'
+x lossy 60 6 60 0 71 \'{\"short\":0.5}\'
+x conv-issue623 80 100 120
+x lossy 40 40 60 0 73 \'{\"loses\":0.4}\'
+x lossy 40 30 120 0 73 \'{\"nulls\":0.1}\'
+x conv-atonce 60 60 60 0 62
+x risk2-window 60 limit 20 60 71
+x conv-back price 112 85 0 6
+x lossy 40 30 120 0 73 \'{\"fails\":0.3}\'
+x risk2-flow 120 40 60 10 173
+x risk2-window 120 limit 20 60 82
+x risk2-flow 120 40 60 8 173
+x more reopen 40 60 43
+x lossy 30 25 60 0 72 \'{\"perSec\":1}\'
+x conv-atonce 60 60 60 0 61
+x risk2-flow 100 30 60 10 72 240 \'{\"loses\":0.4}\'
+x conv-back price 105 81 0 6
+x risk2-window 120 limit 20 60 81
+x lossy 60 6 120 0 73 \'{\"perSec\":2}\'
+x lossy 30 25 60 0 72 \'{\"perSec\":2}\'
+x risk2-window 120 control 30 45 71
+x lossy 30 25 120 0 71 \'{\"perSec\":4}\'
+x risk-many 120 40 100
+x risk2-flow 60 30 60 10 172
+x risk2-window 120 resume 112 0 79
+x crowd 100 120 any
+x lossy 60 6 60 0 71 \'{\"lag\":20}\'
+x lossy 60 6 120 0 71 \'{\"perSec\":2}\'
+x risk2-window 60 limit 20 60 81
+x conv-stream 60 30 60 10 72
+x lossy 40 30 120 0 71 \'{\"loses\":0.4}\'
+x risk-many 60 30 60
+x risk-many 60 40 40
+x lossy 60 6 60 0 73 \'{\"short\":0.5}\'
+x lossy 60 6 60 0 73 \'{\"perSec\":1}\'
+x conv-back price 112 81 0 6
+x risk2-flow 120 40 60 8 93
+x risk-many 60 8 50
+x conv-atonce 80 80 120 0 25
+x more reopen 80 120 41
+x lossy 40 30 60 0 71 \'{\"perSec\":1}\'
+x lossy 60 6 60 0 73 \'{\"perSec\":2}\'
+x lossy 40 30 120 0 72 \'{\"perSec\":4}\'
+x lossy 40 30 120 0 71 \'{\"short\":0.5}\'
+x drain 120 40 40 30
+x risk2-flow 100 30 60 10 73 240 \'{\"loses\":0.4}\'
+x conv-atonce 60 60 60 0 25
+x attacker-reopen 60 4 60 flat 1
+x lossy 30 25 60 0 76 \'{\"short\":0.5}\'
+x more reopen 40 60 41
+x conv-back price 95 85 0 6
+x conv-atonce 40 30 120 0 51
+x risk2-window 60 limit 20 60 73
+x attacker-dry 40 101 60 dry 100 52
+x conv-issue623 40 100 60
+x lossy 30 25 60 0 72 \'{\"nulls\":0.1}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"lag\":20}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 72 \'{\"perSec\":1}\'
+x conv-issue620 400 60
+x conv-idle 400 60 1500
+x lossy 60 6 60 0 71 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 6 171
+x risk-many 120 8 30 \'{\"fails\":0.2,\"loses\":0.4}\'
+x risk2-flow 120 40 60 6 172
+x lossy 40 30 120 0 71 \'{\"lag\":20}\'
+x lossy 30 25 60 0 71 \'{\"short\":0.5}\'
+x risk2-flow 120 40 60 6 173
+x lossy 40 30 120 0 71 \'{\"fails\":0.3}\'
+x lossy 30 25 60 0 73 \'{\"short\":0.5}\'
+x lossy 30 25 120 0 72 \'{\"perSec\":4}\'
+x lossy 30 25 60 0 72 \'{\"fails\":0.3}\'
+x conv-back price 95 81 0 6
+x risk2-flow 120 40 60 10 172
+x lossy 40 30 120 0 72 \'{\"loses\":0.4}\'
+x lossy 40 30 120 0 72 \'{\"nulls\":0.1}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"fails\":0.3}\'
+x lossy 40 40 60 0 71 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 73 \'{\"nulls\":0.1}\'
+x lossy 40 30 60 0 72 \'{\"perSec\":2}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"fails\":0.3}\'
 x conv-atonce 40 30 120 30 52
-o conv-atonce 40 30 120 30 53
-x conv-atonce 40 30 120 30 53
-c conv-atonce 40 30 120 30 53
-o conv-atonce 40 30 120 30 54
-x conv-atonce 40 30 120 30 54
-c conv-atonce 40 30 120 30 54
-o conv-atonce 40 30 120 30 55
-x conv-atonce 40 30 120 30 55
-c conv-atonce 40 30 120 30 55
-o attacker3-flow 90 40 60 8 flat 5
-x attacker3-flow 90 40 60 8 flat 5
-c attacker3-flow 90 40 60 8 flat 5
-o attacker3-flow 90 40 60 8 flat 6
-x attacker3-flow 90 40 60 8 flat 6
-c attacker3-flow 90 40 60 8 flat 6
-o attacker3-flow 90 40 60 8 flat 7
-x attacker3-flow 90 40 60 8 flat 7
-c attacker3-flow 90 40 60 8 flat 7
-o attacker3-flow 90 40 60 8 flat 8
-x attacker3-flow 90 40 60 8 flat 8
-c attacker3-flow 90 40 60 8 flat 8
+x risk2-flow 100 30 60 10 71 240 \'{\"perSec\":2}\'
+x lossy 30 25 60 0 73 \'{\"fails\":0.3}\'
+x lossy 30 25 60 0 71 \'{\"perSec\":2}\'
+x risk2-flow 100 30 60 10 71 240 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 72 \'{\"loses\":0.4}\'
+x lossy 30 25 60 0 71 \'{\"nulls\":0.1}\'
+x lossy 60 6 60 0 71 \'{\"perSec\":1}\'
+x risk-stale 60 24 10 stale 60 60 8
+x risk2-flow 100 30 60 10 72 240 \'{\"perSec\":1}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"perSec\":2}\'
+x risk-many 120 1 100
+x conv-back price 105 85 0 6
+x starts clean 120 11
+x starts clean 120 12
+x starts clean 120 13
+x starts clean 60 11
+x starts clean 60 12
+x starts clean 60 13
+x starts crash 120 11
+x starts crash 120 12
+x starts crash 120 13
+x starts crash 60 11
+x starts crash 60 12
+x starts crash 60 13
+x starts node 120 11
+x starts node 120 12
+x starts node 120 13
+x starts node 60 11
+x starts node 60 12
+x starts node 60 13
+x starts outage-reads 120 11
+x starts outage-reads 120 12
+x starts outage-reads 120 13
+x starts outage-reads 60 11
+x starts outage-reads 60 12
+x starts outage-reads 60 13
+x starts two-outage-reads 120 11
+x starts two-outage-reads 120 12
+x starts two-outage-reads 120 13
+x starts two-outage-reads 60 11
+x starts two-outage-reads 60 12
+x starts two-outage-reads 60 13
+x starts outage-hang 120 11
+x starts outage-hang 120 12
+x starts outage-hang 120 13
+x starts outage-hang 60 11
+x starts outage-hang 60 12
+x starts outage-hang 60 13
+x starts two-outage-hang 120 11
+x starts two-outage-hang 120 12
+x starts two-outage-hang 120 13
+x starts two-outage-hang 60 11
+x starts two-outage-hang 60 12
+x starts two-outage-hang 60 13
+x starts outage-fail 120 11
+x starts outage-fail 120 12
+x starts outage-fail 120 13
+x starts outage-fail 60 11
+x starts outage-fail 60 12
+x starts outage-fail 60 13
+x conv3-start 4 2 0 8 110 120 132
+x conv3-start 4 2 0 8 60 120 132
+x conv3-start 4 2 0 8 105 120 135
+x conv3-start 4 2 0 8 125 60 133
+x conv3-start 4 2 0 8 100 120 131
+x conv3-start 10 5 0 10 120 120 122
+x conv3-start 10 5 0 10 120 60 124
+x conv3-start 10 30 20 4 125 120 123
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":41}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":42}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":43}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":41}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":42}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":43}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":41}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":42}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":43}\'
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 141
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 142
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 151
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 152
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 153
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 141
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 142
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 151
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 152
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 153
+x conv3-turn \'{}\' 40 8 120 141
+x attacker3-flow 90 40 60 8 flat 1
+x attacker3-flow 90 40 60 8 flat 2
+x attacker3-flow 90 40 60 8 flat 3
+x attacker3-flow 90 40 60 8 flat 4
+x attacker3-flow 90 40 60 8 new 1
+x attacker3-flow 90 40 60 10 flat 1
+x attacker3-refused 60 60 0.7 1 1 8
+x attacker3-refused 60 60 0.7 2 1 8
+x attacker3-end 40 60 10 60 1 1 none
+x attacker3-end 40 60 10 60 1 1 worst
+x attacker3-stand 120 20 60 first worst 2 6
+x attacker3-remade 60 same 1 6 40
+o conv3-start 1 6 0 4 125 60 234
+r conv3-start 1 6 0 4 125 60 234
+x conv3-start 1 6 0 4 125 60 234
+o conv3-start 4 2 0 8 110 120 232
+r conv3-start 4 2 0 8 110 120 232
+x conv3-start 4 2 0 8 110 120 232
+o conv3-start 4 2 0 8 125 60 233
+r conv3-start 4 2 0 8 125 60 233
+x conv3-start 4 2 0 8 125 60 233
+o conv3-turn \'{\"hangs\":1}\' 40 8 120 241
+r conv3-turn \'{\"hangs\":1}\' 40 8 120 241
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 241
+o conv4-part 2 4 0 110 120 0 40 250 301,302,303,304,305,306,307,308
+r conv4-part 2 4 0 110 120 0 40 250 301,302,303,304,305,306,307,308
+x conv4-part 2 4 0 110 120 0 40 250 301,302,303,304,305,306,307,308
+o conv4-part 2 4 0 110 120 0 40 250 309,310,311,312,313,314,315,316
+r conv4-part 2 4 0 110 120 0 40 250 309,310,311,312,313,314,315,316
+x conv4-part 2 4 0 110 120 0 40 250 309,310,311,312,313,314,315,316
+o conv4-part 2 4 0 110 60 0 40 250 301,302,303,304,305,306,307,308
+r conv4-part 2 4 0 110 60 0 40 250 301,302,303,304,305,306,307,308
+x conv4-part 2 4 0 110 60 0 40 250 301,302,303,304,305,306,307,308
+o conv4-part 2 4 0 110 60 0 40 250 309,310,311,312,313,314,315,316
+r conv4-part 2 4 0 110 60 0 40 250 309,310,311,312,313,314,315,316
+x conv4-part 2 4 0 110 60 0 40 250 309,310,311,312,313,314,315,316
+o conv4-part 2 4 1 118 120 0 100 1000 251,252,253,254,255,256
+r conv4-part 2 4 1 118 120 0 100 1000 251,252,253,254,255,256
+x conv4-part 2 4 1 118 120 0 100 1000 251,252,253,254,255,256
+o conv4-part 2 4 1 118 120 0 200 2000 251,252,253,254,255,256
+r conv4-part 2 4 1 118 120 0 200 2000 251,252,253,254,255,256
+x conv4-part 2 4 1 118 120 0 200 2000 251,252,253,254,255,256
+o conv4-part 2 4 1 118 120 0 40 250 251,252,253,254,255,256
+r conv4-part 2 4 1 118 120 0 40 250 251,252,253,254,255,256
+x conv4-part 2 4 1 118 120 0 40 250 251,252,253,254,255,256
+o conv4-part 2 4 1 118 120 1000 40 250 251,252,253,254,255,256
+r conv4-part 2 4 1 118 120 1000 40 250 251,252,253,254,255,256
+x conv4-part 2 4 1 118 120 1000 40 250 251,252,253,254,255,256
+o conv4-part 2 4 1 118 120 1500 40 250 251,252,253,254,255,256
+r conv4-part 2 4 1 118 120 1500 40 250 251,252,253,254,255,256
+x conv4-part 2 4 1 118 120 1500 40 250 251,252,253,254,255,256
+o conv4-part 2 4 1 118 120 300 40 250 251,252,253,254,255,256
+r conv4-part 2 4 1 118 120 300 40 250 251,252,253,254,255,256
+x conv4-part 2 4 1 118 120 300 40 250 251,252,253,254,255,256
+o conv4-part 2 4 1 118 120 600 40 250 251,252,253,254,255,256
+r conv4-part 2 4 1 118 120 600 40 250 251,252,253,254,255,256
+x conv4-part 2 4 1 118 120 600 40 250 251,252,253,254,255,256
+o conv4-part 2 4 1 120 120 1500 40 250 251
+r conv4-part 2 4 1 120 120 1500 40 250 251
+x conv4-part 2 4 1 120 120 1500 40 250 251
+o conv4-part 3 6 0 110 120 0 40 250 301,302,303,304,305,306,307,308
+r conv4-part 3 6 0 110 120 0 40 250 301,302,303,304,305,306,307,308
+x conv4-part 3 6 0 110 120 0 40 250 301,302,303,304,305,306,307,308
+o conv4-part 3 6 0 110 120 0 40 250 309,310,311,312,313,314,315,316
+r conv4-part 3 6 0 110 120 0 40 250 309,310,311,312,313,314,315,316
+x conv4-part 3 6 0 110 120 0 40 250 309,310,311,312,313,314,315,316
+o conv4-part 3 6 0 118 120 0 200 2000 251,252,253,254,255,256
+r conv4-part 3 6 0 118 120 0 200 2000 251,252,253,254,255,256
+x conv4-part 3 6 0 118 120 0 200 2000 251,252,253,254,255,256
+o risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":41}\'
+r risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":41}\'
+x risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":41}\'
+o risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":42}\'
+r risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":42}\'
+x risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":42}\'
+o risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":43}\'
+r risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":43}\'
+x risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":43}\'
+o attacker4-start \'{\"seed\":502,\"X\":120,\"XM\":8,\"his\":\"worst\"}\'
+r attacker4-start \'{\"seed\":502,\"X\":120,\"XM\":8,\"his\":\"worst\"}\'
+x attacker4-start \'{\"seed\":502,\"X\":120,\"XM\":8,\"his\":\"worst\"}\'
+o attacker4-start \'{\"seed\":503,\"X\":120,\"XM\":8,\"his\":\"unit\"}\'
+r attacker4-start \'{\"seed\":503,\"X\":120,\"XM\":8,\"his\":\"unit\"}\'
+x attacker4-start \'{\"seed\":503,\"X\":120,\"XM\":8,\"his\":\"unit\"}\'
+o attacker4-start \'{\"seed\":504,\"X\":240,\"XM\":8,\"his\":\"worst\",\"pm\":120}\'
+r attacker4-start \'{\"seed\":504,\"X\":240,\"XM\":8,\"his\":\"worst\",\"pm\":120}\'
+x attacker4-start \'{\"seed\":504,\"X\":240,\"XM\":8,\"his\":\"worst\",\"pm\":120}\'
+o attacker4-start \'{\"seed\":505,\"L\":20}\'
+r attacker4-start \'{\"seed\":505,\"L\":20}\'
+x attacker4-start \'{\"seed\":505,\"L\":20}\'
+o attacker4-start \'{\"seed\":506,\"ms\":400}\'
+r attacker4-start \'{\"seed\":506,\"ms\":400}\'
+x attacker4-start \'{\"seed\":506,\"ms\":400}\'
+o attacker4-start \'{\"seed\":507,\"bad\":15000}\'
+r attacker4-start \'{\"seed\":507,\"bad\":15000}\'
+x attacker4-start \'{\"seed\":507,\"bad\":15000}\'
+o attacker4-start \'{\"seed\":508,\"habit\":{\"takes\":[600,1800]}}\'
+r attacker4-start \'{\"seed\":508,\"habit\":{\"takes\":[600,1800]}}\'
+x attacker4-start \'{\"seed\":508,\"habit\":{\"takes\":[600,1800]}}\'
+o attacker4-start \'{\"seed\":509,\"M\":16,\"S\":3,\"N\":32,\"gap\":4,\"pm\":120,\"L\":12,\"ms\":400}\'
+r attacker4-start \'{\"seed\":509,\"M\":16,\"S\":3,\"N\":32,\"gap\":4,\"pm\":120,\"L\":12,\"ms\":400}\'
+x attacker4-start \'{\"seed\":509,\"M\":16,\"S\":3,\"N\":32,\"gap\":4,\"pm\":120,\"L\":12,\"ms\":400}\'
+o attacker4-start \'{\"seed\":511}\'
+r attacker4-start \'{\"seed\":511}\'
+x attacker4-start \'{\"seed\":511}\'
+o attacker4-start \'{\"seed\":512}\'
+r attacker4-start \'{\"seed\":512}\'
+x attacker4-start \'{\"seed\":512}\'
+o attacker4-start \'{\"seed\":513,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":513,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":513,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":514,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":514,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":514,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":521,\"M\":24,\"S\":2,\"gap\":6}\'
+r attacker4-start \'{\"seed\":521,\"M\":24,\"S\":2,\"gap\":6}\'
+x attacker4-start \'{\"seed\":521,\"M\":24,\"S\":2,\"gap\":6}\'
+o attacker4-start \'{\"seed\":522,\"M\":24,\"S\":2,\"gap\":6}\'
+r attacker4-start \'{\"seed\":522,\"M\":24,\"S\":2,\"gap\":6}\'
+x attacker4-start \'{\"seed\":522,\"M\":24,\"S\":2,\"gap\":6}\'
+o attacker4-start \'{\"seed\":523,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":523,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":523,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":524,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":524,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":524,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":525,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+r attacker4-start \'{\"seed\":525,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+x attacker4-start \'{\"seed\":525,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+o attacker4-start \'{\"seed\":526,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+r attacker4-start \'{\"seed\":526,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+x attacker4-start \'{\"seed\":526,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+o attacker4-start \'{\"seed\":531,\"M\":16,\"S\":2,\"gap\":15,\"N\":12}\'
+r attacker4-start \'{\"seed\":531,\"M\":16,\"S\":2,\"gap\":15,\"N\":12}\'
+x attacker4-start \'{\"seed\":531,\"M\":16,\"S\":2,\"gap\":15,\"N\":12}\'
+o attacker4-start \'{\"seed\":532,\"M\":16,\"S\":2,\"gap\":15,\"N\":12}\'
+r attacker4-start \'{\"seed\":532,\"M\":16,\"S\":2,\"gap\":15,\"N\":12}\'
+x attacker4-start \'{\"seed\":532,\"M\":16,\"S\":2,\"gap\":15,\"N\":12}\'
+o attacker4-start \'{\"seed\":541,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":541,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":541,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":542,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":542,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":542,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":543,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":543,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":543,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":544,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":544,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":544,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":545,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":545,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":545,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":546,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":546,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":546,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":551,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+r attacker4-start \'{\"seed\":551,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+x attacker4-start \'{\"seed\":551,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+o attacker4-start \'{\"seed\":552,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+r attacker4-start \'{\"seed\":552,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+x attacker4-start \'{\"seed\":552,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+o attacker4-start \'{\"seed\":553,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+r attacker4-start \'{\"seed\":553,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+x attacker4-start \'{\"seed\":553,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+o attacker4-start \'{\"seed\":554,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+r attacker4-start \'{\"seed\":554,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+x attacker4-start \'{\"seed\":554,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+o attacker4-start \'{\"seed\":561,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":561,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":561,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":562,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":562,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":562,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":563,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":563,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":563,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":564,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+r attacker4-start \'{\"seed\":564,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker4-start \'{\"seed\":564,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+o attacker4-start \'{\"seed\":571,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+r attacker4-start \'{\"seed\":571,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+x attacker4-start \'{\"seed\":571,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+o attacker4-start \'{\"seed\":572,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+r attacker4-start \'{\"seed\":572,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+x attacker4-start \'{\"seed\":572,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+o attacker4-start \'{\"seed\":573,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+r attacker4-start \'{\"seed\":573,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+x attacker4-start \'{\"seed\":573,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+o attacker4-start \'{\"seed\":581,\"habit\":{\"short\":0.5}}\'
+r attacker4-start \'{\"seed\":581,\"habit\":{\"short\":0.5}}\'
+x attacker4-start \'{\"seed\":581,\"habit\":{\"short\":0.5}}\'
+o attacker4-start \'{\"seed\":582,\"habit\":{\"short\":0.5}}\'
+r attacker4-start \'{\"seed\":582,\"habit\":{\"short\":0.5}}\'
+x attacker4-start \'{\"seed\":582,\"habit\":{\"short\":0.5}}\'
+o attacker4-start \'{\"seed\":583,\"habit\":{\"hangs\":0.2}}\'
+r attacker4-start \'{\"seed\":583,\"habit\":{\"hangs\":0.2}}\'
+x attacker4-start \'{\"seed\":583,\"habit\":{\"hangs\":0.2}}\'
+o attacker4-start \'{\"seed\":584,\"habit\":{\"hangs\":0.2}}\'
+r attacker4-start \'{\"seed\":584,\"habit\":{\"hangs\":0.2}}\'
+x attacker4-start \'{\"seed\":584,\"habit\":{\"hangs\":0.2}}\'
+o attacker4-start \'{\"seed\":585,\"X\":120,\"XM\":8,\"his\":\"all\",\"L\":16}\'
+r attacker4-start \'{\"seed\":585,\"X\":120,\"XM\":8,\"his\":\"all\",\"L\":16}\'
+x attacker4-start \'{\"seed\":585,\"X\":120,\"XM\":8,\"his\":\"all\",\"L\":16}\'
+o conv4-part 2 4 1 118 120 600 40 250 701,702,703,704,705,706
+r conv4-part 2 4 1 118 120 600 40 250 701,702,703,704,705,706
+x conv4-part 2 4 1 118 120 600 40 250 701,702,703,704,705,706
+o conv4-part 2 4 0 118 120 600 40 250 701,702,703,704,705,706
+r conv4-part 2 4 0 118 120 600 40 250 701,702,703,704,705,706
+x conv4-part 2 4 0 118 120 600 40 250 701,702,703,704,705,706
+o conv4-part 2 4 1 90 120 600 40 250 701,702,703,704,705,706
+r conv4-part 2 4 1 90 120 600 40 250 701,702,703,704,705,706
+x conv4-part 2 4 1 90 120 600 40 250 701,702,703,704,705,706
+o conv4-part 2 4 1 80 120 600 40 250 701,702,703,704,705,706
+r conv4-part 2 4 1 80 120 600 40 250 701,702,703,704,705,706
+x conv4-part 2 4 1 80 120 600 40 250 701,702,703,704,705,706
+o conv4-part 2 4 1 118 120 0 40 250 711,712,713,714,715,716,717,718,719,720
+r conv4-part 2 4 1 118 120 0 40 250 711,712,713,714,715,716,717,718,719,720
+x conv4-part 2 4 1 118 120 0 40 250 711,712,713,714,715,716,717,718,719,720
+o conv4-part 2 4 1 118 120 0 200 800 711,712,713,714,715,716,717,718,719,720
+r conv4-part 2 4 1 118 120 0 200 800 711,712,713,714,715,716,717,718,719,720
+x conv4-part 2 4 1 118 120 0 200 800 711,712,713,714,715,716,717,718,719,720
+o conv4-part 2 4 1 118 120 0 200 1500 711,712,713,714,715,716
+r conv4-part 2 4 1 118 120 0 200 1500 711,712,713,714,715,716
+x conv4-part 2 4 1 118 120 0 200 1500 711,712,713,714,715,716
+o conv4-part 2 4 1 105 120 0 200 2000 711,712,713,714,715,716
+r conv4-part 2 4 1 105 120 0 200 2000 711,712,713,714,715,716
+x conv4-part 2 4 1 105 120 0 200 2000 711,712,713,714,715,716
+o conv4-part 2 1 1 95 120 600 40 250 721,722,723,724,725,726
+r conv4-part 2 1 1 95 120 600 40 250 721,722,723,724,725,726
+x conv4-part 2 1 1 95 120 600 40 250 721,722,723,724,725,726
+o conv4-part 2 1 1 105 120 600 40 250 721,722,723,724,725,726
+r conv4-part 2 1 1 105 120 600 40 250 721,722,723,724,725,726
+x conv4-part 2 1 1 105 120 600 40 250 721,722,723,724,725,726
+o conv4-part 2 1 1 105 120 300 40 250 721,722,723,724,725,726
+r conv4-part 2 1 1 105 120 300 40 250 721,722,723,724,725,726
+x conv4-part 2 1 1 105 120 300 40 250 721,722,723,724,725,726
+o conv4-part 2 4 1 90 120 600 40 250 861,862,863,864,865,866
+r conv4-part 2 4 1 90 120 600 40 250 861,862,863,864,865,866
+x conv4-part 2 4 1 90 120 600 40 250 861,862,863,864,865,866
+o conv4-part 2 4 1 100 120 600 40 250 861,862,863,864,865,866
+r conv4-part 2 4 1 100 120 600 40 250 861,862,863,864,865,866
+x conv4-part 2 4 1 100 120 600 40 250 861,862,863,864,865,866
+o conv4-part 2 4 1 118 120 600 40 250 861,862,863,864,865,866
+r conv4-part 2 4 1 118 120 600 40 250 861,862,863,864,865,866
+x conv4-part 2 4 1 118 120 600 40 250 861,862,863,864,865,866
+o conv4-part 2 4 0 116 120 0 40 250 801,802,803,804,805,806,807,808,809,810,811,812,813,814,815,816
+r conv4-part 2 4 0 116 120 0 40 250 801,802,803,804,805,806,807,808,809,810,811,812,813,814,815,816
+x conv4-part 2 4 0 116 120 0 40 250 801,802,803,804,805,806,807,808,809,810,811,812,813,814,815,816
+o conv4-part 2 4 0 116 120 0 100 600 821,822,823,824,825,826,827,828
+r conv4-part 2 4 0 116 120 0 100 600 821,822,823,824,825,826,827,828
+x conv4-part 2 4 0 116 120 0 100 600 821,822,823,824,825,826,827,828
+o conv4-part 2 4 0 116 120 0 200 2000 831,832,833,834,835,836,837,838
+r conv4-part 2 4 0 116 120 0 200 2000 831,832,833,834,835,836,837,838
+x conv4-part 2 4 0 116 120 0 200 2000 831,832,833,834,835,836,837,838
+o conv4-part 2 4 0 90 120 0 200 2000 831,832,833,834,835,836
+r conv4-part 2 4 0 90 120 0 200 2000 831,832,833,834,835,836
+x conv4-part 2 4 0 90 120 0 200 2000 831,832,833,834,835,836
+o conv4-part 2 4 1 118 120 0 40 250 401,402,403,404,405,406,407,408,409,410
+r conv4-part 2 4 1 118 120 0 40 250 401,402,403,404,405,406,407,408,409,410
+x conv4-part 2 4 1 118 120 0 40 250 401,402,403,404,405,406,407,408,409,410
+o conv4-part 2 4 1 100 120 600 40 250 251,252,253,254,255,256
+r conv4-part 2 4 1 100 120 600 40 250 251,252,253,254,255,256
+x conv4-part 2 4 1 100 120 600 40 250 251,252,253,254,255,256
+o risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":30}\' 901 902 903 904
+r risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":30}\' 901 902 903 904
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":30}\' 901 902 903 904
+o risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":45}\' 901 902 903 904
+r risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":45}\' 901 902 903 904
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":45}\' 901 902 903 904
+o risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":70}\' 901 902 903 904
+r risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":70}\' 901 902 903 904
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":70}\' 901 902 903 904
+o risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":30}\' 901 902 903 904
+r risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":30}\' 901 902 903 904
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":30}\' 901 902 903 904
+o risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":45}\' 901 902 903 904
+r risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":45}\' 901 902 903 904
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":45}\' 901 902 903 904
+o risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":70}\' 901 902 903 904
+r risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":70}\' 901 902 903 904
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":70}\' 901 902 903 904
+o risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":[25,140]}\' 901 902 903 904
+r risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":[25,140]}\' 901 902 903 904
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":[25,140]}\' 901 902 903 904
+o risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":[8,140]}\' 901 902 903 904
+r risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":[8,140]}\' 901 902 903 904
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":[8,140]}\' 901 902 903 904
+o risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":30}\' 901 902 903 904
+r risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":30}\' 901 902 903 904
+x risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":30}\' 901 902 903 904
+o risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":45}\' 901 902 903 904
+r risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":45}\' 901 902 903 904
+x risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":45}\' 901 902 903 904
+o risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":70}\' 901 902 903 904
+r risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":70}\' 901 902 903 904
+x risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":70}\' 901 902 903 904
+o risk4-start \'{\"N\":14,\"M\":2,\"S\":3,\"pm\":120,\"left\":[8,140],\"takes\":[200,2000]}\' 901 902 903 904
+r risk4-start \'{\"N\":14,\"M\":2,\"S\":3,\"pm\":120,\"left\":[8,140],\"takes\":[200,2000]}\' 901 902 903 904
+x risk4-start \'{\"N\":14,\"M\":2,\"S\":3,\"pm\":120,\"left\":[8,140],\"takes\":[200,2000]}\' 901 902 903 904
+o risk4-start \'{\"N\":14,\"M\":2,\"S\":3,\"pm\":120,\"left\":[8,140]}\' 901 902 903 904
+r risk4-start \'{\"N\":14,\"M\":2,\"S\":3,\"pm\":120,\"left\":[8,140]}\' 901 902 903 904
+x risk4-start \'{\"N\":14,\"M\":2,\"S\":3,\"pm\":120,\"left\":[8,140]}\' 901 902 903 904
+o risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":30}\' 901 902 903 904
+r risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":30}\' 901 902 903 904
+x risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":30}\' 901 902 903 904
+o risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":45}\' 901 902 903 904
+r risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":45}\' 901 902 903 904
+x risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":45}\' 901 902 903 904
+o risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":70}\' 901 902 903 904
+r risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":70}\' 901 902 903 904
+x risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":70}\' 901 902 903 904
+o risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":30}\' 901 902 903 904
+r risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":30}\' 901 902 903 904
+x risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":30}\' 901 902 903 904
+o risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":45}\' 901 902 903 904
+r risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":45}\' 901 902 903 904
+x risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":45}\' 901 902 903 904
+o risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":70}\' 901 902 903 904
+r risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":70}\' 901 902 903 904
+x risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":70}\' 901 902 903 904
+o risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":30}\' 901 902 903 904
+r risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":30}\' 901 902 903 904
+x risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":30}\' 901 902 903 904
+o risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":45}\' 901 902 903 904
+r risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":45}\' 901 902 903 904
+x risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":45}\' 901 902 903 904
+o risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":70}\' 901 902 903 904
+r risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":70}\' 901 902 903 904
+x risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":70}\' 901 902 903 904
+o risk4-start \'{\"N\":6,\"M\":3,\"ms\":400,\"left\":30,\"pm\":60}\' 901 902 903 904
+r risk4-start \'{\"N\":6,\"M\":3,\"ms\":400,\"left\":30,\"pm\":60}\' 901 902 903 904
+x risk4-start \'{\"N\":6,\"M\":3,\"ms\":400,\"left\":30,\"pm\":60}\' 901 902 903 904
+o risk4-start \'{\"N\":6,\"M\":3,\"ms\":400,\"left\":30}\' 901 902 903 904
+r risk4-start \'{\"N\":6,\"M\":3,\"ms\":400,\"left\":30}\' 901 902 903 904
+x risk4-start \'{\"N\":6,\"M\":3,\"ms\":400,\"left\":30}\' 901 902 903 904
+o risk4-start \'{\"N\":8,\"M\":2,\"ms\":[200,400],\"left\":[20,110],\"pm\":60}\' 901 902 903 904
+r risk4-start \'{\"N\":8,\"M\":2,\"ms\":[200,400],\"left\":[20,110],\"pm\":60}\' 901 902 903 904
+x risk4-start \'{\"N\":8,\"M\":2,\"ms\":[200,400],\"left\":[20,110],\"pm\":60}\' 901 902 903 904
+o risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":30}\' 901 902 903 904
+r risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":30}\' 901 902 903 904
+x risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":30}\' 901 902 903 904
+o risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":45}\' 901 902 903 904
+r risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":45}\' 901 902 903 904
+x risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":45}\' 901 902 903 904
+o risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":70}\' 901 902 903 904
+r risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":70}\' 901 902 903 904
+x risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":70}\' 901 902 903 904
+o risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7}\' 901 902 903 904
+r risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7}\' 901 902 903 904
+x risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7}\' 901 902 903 904
+o risk4-start \'{\"kind\":\"launch\",\"N\":4,\"M\":4,\"pm\":60,\"left\":60}\' 901 902 903 904
+r risk4-start \'{\"kind\":\"launch\",\"N\":4,\"M\":4,\"pm\":60,\"left\":60}\' 901 902 903 904
+x risk4-start \'{\"kind\":\"launch\",\"N\":4,\"M\":4,\"pm\":60,\"left\":60}\' 901 902 903 904
+o risk4-start \'{\"kind\":\"lists\",\"N\":4,\"M\":2,\"left\":80,\"part\":1,\"sick\":7000}\' 901 902 903 904
+r risk4-start \'{\"kind\":\"lists\",\"N\":4,\"M\":2,\"left\":80,\"part\":1,\"sick\":7000}\' 901 902 903 904
+x risk4-start \'{\"kind\":\"lists\",\"N\":4,\"M\":2,\"left\":80,\"part\":1,\"sick\":7000}\' 901 902 903 904
+o risk4-start \'{\"kind\":\"none\",\"N\":6,\"M\":3,\"pm\":120,\"lonely\":1500}\' 901 902 903 904
+r risk4-start \'{\"kind\":\"none\",\"N\":6,\"M\":3,\"pm\":120,\"lonely\":1500}\' 901 902 903 904
+x risk4-start \'{\"kind\":\"none\",\"N\":6,\"M\":3,\"pm\":120,\"lonely\":1500}\' 901 902 903 904
+o risk4-start \'{\"kind\":\"none\",\"N\":6,\"M\":3,\"pm\":60,\"lonely\":400}\' 901 902 903 904
+r risk4-start \'{\"kind\":\"none\",\"N\":6,\"M\":3,\"pm\":60,\"lonely\":400}\' 901 902 903 904
+x risk4-start \'{\"kind\":\"none\",\"N\":6,\"M\":3,\"pm\":60,\"lonely\":400}\' 901 902 903 904
+o risk4-start \'{\"kind\":\"reads\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.8}\' 901 902 903 904
+r risk4-start \'{\"kind\":\"reads\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.8}\' 901 902 903 904
+x risk4-start \'{\"kind\":\"reads\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.8}\' 901 902 903 904
+o risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":80}\' 901 902 903 904
+r risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":80}\' 901 902 903 904
+x risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":80}\' 901 902 903 904
+o attacker4-none 60 591 1500 240
+r attacker4-none 60 591 1500 240
+x attacker4-none 60 591 1500 240
+o attacker4-none 120 592 3000 400
+r attacker4-none 120 592 3000 400
+x attacker4-none 120 592 3000 400
+o risk4-400 120 701
+r risk4-400 120 701
+x risk4-400 120 701
+o risk4-400 120 702 restart
+r risk4-400 120 702 restart
+x risk4-400 120 702 restart

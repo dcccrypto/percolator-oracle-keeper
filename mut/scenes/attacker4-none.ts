@@ -1,0 +1,6 @@
+/** Council seat "attacker", round 4, local simulator only. The helper runs for <wait> slots while there is no market at all; then the first is launched, owners open and ask at once. attacker4-none.ts <perMin> <seed> <wait> <slot ms> */
+import * as ord from "../../rewrite/vendor/companions/orders.js"; import { Helper } from "../helper.js"; import { Sim } from "./sim.js";
+const [a, b, wait, ms] = process.argv.slice(2).map(Number), s = new Sim(b), { w } = s; s.slotMs = [ms, ms]; s.saver([s.node()], { perMin: 240 }); const k = s.saver([s.node()], { perMin: a, as: Helper }); await s.run(wait); const idle = Math.round((k.asked * 60_000) / (wait * ms));
+const p = await s.market("T0", 50_000), at = new Map<any, number>(), done = new Map<any, number>(); s.each.push((n) => { for (const x of at.keys()) if (!done.has(x) && !s.open(x)) done.set(x, n - at.get(x)!); });
+for (let i = 0; i < 6; i++) { const x = s.sit(p, 80, i % 2 === 0, 9_000); w.must([ord.askClose(p.keys, { seat: x.seat, signer: x.kp.publicKey, qty: ord.ALL })], [x.kp]); at.set(x, w.slot); await s.run(9); } await s.run(155, () => done.size === 6);
+console.log(`none for ${wait}, ${a}/min, ${ms} ms, seed ${b}: idle ${idle} req/min; filled ${done.size} of 6: ${[...at.keys()].map((x) => done.get(x) ?? "-").join(" ")}; conserved ${w.conserved()} ${JSON.stringify(k.sends)}`); process.exit(0);
