@@ -148,8 +148,8 @@ Owners who ask for all that they have, at any price, slots of 240 ms; filled aft
 | 400 seats, 120 requests a minute (`WISH_SEATS`, `HELP_SEATS`) | 12 of 20 over | none over, at most 53 |
 | 60 a minute | 18 of 20 over | none over, at most 60 |
 | the node loses 40 % of what it takes, 120 | | none over, at most 60 |
-| its lists leave out half every second time, 120 (`WISH_LISTS`) | | none over, at most 127 |
-| it refuses that one list, 120 (`WISH_LISTS`) | | none over, at most 98 |
+| its lists leave out half every second time, 120 (`WISH_LISTS`) | 33 of 288 over | 6 of 288 over: whom three lists in a row leave out |
+| it refuses that one list, 120 (`WISH_LISTS`) | | none over, at most 100 |
 | 40 seats of a stranger ask for one unit each, again and again, 60 (`WISH_UNITS`) | 6 of 10 over | none over, at most 79 |
 | 400 markets that nobody trades, 60 (`WISH_EMPTY`, `HELP_IDLE`) | 4 of 12 over | none over, at most 105 |
 | 40 owners in a market whose price has stopped ask too, 60 (`WISH_DRY`) | none over, at most 70 | none over, at most 68 |

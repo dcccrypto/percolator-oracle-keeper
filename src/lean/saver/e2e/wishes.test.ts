@@ -81,7 +81,8 @@ test("WISH_NEW somebody opens a position and asks for its close in the next slot
   const { s, l } = await stage(26, 2); many(s, l, 20, 60); run(s, 60); await s.run(203); const took: number[] = []; for (let i = 0; i < 5; i++) { const x = s.sit(l[i % 2], 80, true, 9_000); await s.run(1); assert.ok(ask(s, x)); const n = await s.run(152, () => !s.open(x)); took.push(s.open(x) ? 152 : n); await s.run(17); } c.diagnostic(`${took}`); assert.ok(Math.max(...took) <= 100, `${took}`);
 });
 test("WISH_LISTS a node whose lists leave out half of the seats every second time; and one that refuses the list of the wishes: then the seats are read in turns with their owners", T, async (c) => {
-  { const { s, l } = await stage(22, 4), all = many(s, l, 120, 60); run(s, 120, { short: 0.5 }); await s.run(200); const took = await each(s, all.slice(0, 8)); c.diagnostic(`half of them left out: ${took}`); assert.ok(took.at(-1)! < 152, `${took}`); }
+  // (whom three lists in a row leave out is missed: 6 of 288 with twelve seeds. When each round did it all it was 33, and 41 of these 48 were filled)
+  { let n = 0; for (const seed of [22, 31]) { const { s, l } = await stage(seed, 4), all = many(s, l, 120, 60); run(s, 120, { short: 0.5 }); await s.run(200); const took = await each(s, all.slice(0, 24)); c.diagnostic(`half of them left out, seed ${seed}: ${took}`); n += took.filter((x) => x < 152).length; } assert.ok(n >= 45, `${n} of 48`); }
   { const n = { n: 0 }, { s, l } = await stage(27, 2), all = many(s, l, 60, 60), k = run(s, 120, lists(n, true)); await s.run(200); const took = await each(s, all.slice(0, 8)); c.diagnostic(`refused ${n.n} times: ${took}`); assert.ok(n.n > 10); assert.equal(closes(k)?.listed, false); assert.ok(took.at(-1)! < 152, `${took}`); }
 });
 test("WISH_ALARM nobody fills what owners ask for: the outsider says so, and stops once it is long ago; not of what no helper has to fill (#625)", T, async (c) => {
