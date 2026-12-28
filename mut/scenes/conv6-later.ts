@@ -1,0 +1,17 @@
+/** NOT a start: the helper has run for a while; a new market is launched, its record is left out of the first <omit> answers that should hold it. Owners there open at once and ask for a close <wait> slots after the launch; two owners in an old market ask at the same time (near). conv6-later.ts '<json>' seeds */
+import * as ord from "../../rewrite/vendor/companions/orders.js"; import type { Seat } from "../../rewrite/e2e/seatworld.js";
+import { Helper } from "../helper.js"; import { Sim } from "./sim.js";
+/* CAUSE4=1: only this is changed: a round is also due soon while a market with positions has no record */ if (process.env.CAUSE4) { const p = Helper.prototype as any, g = p.grew; p.grew = async function () { return (await g.call(this)) || [...this.live()].some((k: string) => !this.places.has(k)); }; }
+const o = { M: 2, near: 2, far: 2, pm: 120, wait: 5, omit: 3, ...JSON.parse(process.argv[2]!) } as any; let FN = 0, FF = 0, AN = 0, AF = 0, H = 0; const tn: number[] = [], tf: number[] = [];
+for (const seed of process.argv.slice(3).map(Number)) {
+  const s = new Sim(seed), { w } = s; s.slotMs = [240, 240]; const l: any[] = []; for (let i = 0; i < o.M; i++) l.push(await s.market(`T${i}`, 50_000)); for (let i = 0; i < o.M * 2; i++) s.sit(l[i % o.M], 100, i < o.M, 9_000);
+  const near: Seat[] = Array.from({ length: o.near }, (_, i) => s.sit(l[0], 60 + i * 20, i % 2 === 0, 9_000)); s.saver([s.node()], { perMin: 240 });
+  const c = s.node({ takes: [40, 250] }) as any, g = c.getProgramAccounts; let on = false, hits = 0; const known = new Set(l.map((x: any) => x.keys.market.toBase58())), fresh = (x: any) => { const k = of(x); return k !== "" && !known.has(k) && launcher(x); }; const of = (x: any) => x.account.data.length >= 72 ? new (l[0].keys.market.constructor)(x.account.data.subarray(40, 72)).toBase58() : ""; let len = 0; const launcher = (x: any) => x.account.data.length === len;
+  c.getProgramAccounts = async (p: any, q: any) => { const r = await g(p, q); if (!len) { const y = r.value.find((x: any) => known.has(of(x)) && r.value.length === known.size); if (y) len = y.account.data.length; } if (on && hits < o.omit && r.value.some(fresh)) { hits++; return { ...r, value: r.value.filter((x: any) => !fresh(x)) }; } return r; };
+  s.saver([c], { perMin: o.pm, as: Helper }); await s.run(400 + (seed % 37));
+  on = true; const n = await s.market("NEW", 50_000); s.sit(n, 100, true, 9_000); s.sit(n, 100, false, 9_000); const far: Seat[] = Array.from({ length: o.far }, (_, i) => s.sit(n, 60 + i * 20, i % 2 === 0, 9_000)); await s.run(o.wait);
+  const all = [...near, ...far], t0 = w.slot, done = new Map<Seat, number>(); for (const x of all) { const r = w.send([ord.askClose(x.pool.keys, { seat: x.seat, signer: x.kp.publicKey, qty: ord.ALL })], [x.kp]); if (!r.ok) throw new Error("ask"); }
+  s.each.push((k) => { for (const x of all) if (!done.has(x) && !s.open(x)) done.set(x, k); }); await s.run(153, () => done.size === all.length); H += hits;
+  for (const x of near) { AN++; if (done.has(x)) { FN++; tn.push(done.get(x)! - t0); } } for (const x of far) { AF++; if (done.has(x)) { FF++; tf.push(done.get(x)! - t0); } } for (const x of s.savers) x.stop.abort();
+}
+const m = (a: number[]) => (a.length ? `${Math.min(...a)}-${Math.max(...a)}` : "-"); console.log(`${process.argv[2]} near ${FN}/${AN} after ${m(tn)}; new market ${FF}/${AF} after ${m(tf)}; left out ${H} times`); process.exit(0);
