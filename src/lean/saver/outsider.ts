@@ -49,7 +49,7 @@ export class Outsider extends Reader {
 
   /** Markets without a first price, and whether their creator is done: before he made its relay nobody can give it one */ private readonly bare = new Map<string, boolean>(); private bareMs = -Infinity;
   private unpriced(): string[] { return [...this.empty.values()].filter((m) => { const n = this.slot - (this.places.get(m.key)?.launched ?? -Infinity); return m.status === STATUS.ACTIVE && m.markPrice === 0n && n >= TOLD.first && n < TOLD.old; }).map((m) => m.key); }
-  private async relays(): Promise<void> { const l = this.unpriced().slice(0, KEYS - 1); if (!l.length || this.now - this.bareMs < LEARN_MS) return; this.bareMs = this.now; const at = l.map((k) => this.places.get(k)!.relay), a = await this.get(at); this.bare.clear(); for (const [i, k] of l.entries()) this.bare.set(k, !!a.of.get(at[i].toBase58())?.owner.equals(this.o.pins.feedRelay)); }
+  private async relays(): Promise<void> { const l = this.unpriced().slice(0, KEYS - 1); if (!l.length || this.now - this.bareMs < LEARN_MS) return; this.bareMs = this.now; const at = l.map((k) => this.places.get(k)!.relay), a = await this.get(at); for (const [i, k] of l.entries()) this.bare.set(k, !!a.of.get(at[i].toBase58())?.owner.equals(this.o.pins.feedRelay)); }
 
   private readonly drains = new Drains(); private readonly beganMs = this.o.nodes.clock.now();
   /** For how many slots has this looked like that? A number has to get smaller by a hundredth than it ever was: what somebody adds and takes away again is no progress */
