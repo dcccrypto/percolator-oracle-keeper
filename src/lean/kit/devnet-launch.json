@@ -1,0 +1,32 @@
+{
+  "schema": "percolator-lean-stack/1",
+  "network": "devnet",
+  "coreRules": "rewrite-v1",
+  "coreRev": "78333d06",
+  "genesisHash": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+  "dex": "5CuDemDHRmupGrFhA2D7M8zwcZLniwNw98qr1LqttuaU",
+  "singletons": {
+    "dex": "5CuDemDHRmupGrFhA2D7M8zwcZLniwNw98qr1LqttuaU",
+    "launcherCfg": "39NwoYfAtSjFAYJafk91SggF1dYwRN9tTyjrKmYTds8M",
+    "launcherCfgEarlier": "3Z2UsSpyPXrenvxhXkDVTxBFLopn8S4wS5wVmJd9SrYt"
+  },
+  "programs": {
+    "percolator": {
+      "id": "4Az46WvF3DG3pDQjrGQtZcrxMPyrhdUd4BcJGjmwSjKa",
+      "sha256": "baf7946f841d16ef6936db719108dbecc234e80d14ac3ab33e925c353682decf"
+    },
+    "feed_relay": {
+      "id": "4jFuWmjNRanhsMtB1bPUDXR6xJ51WfRpTd2EoV8su76f",
+      "sha256": "7047de28854eb390df9fabfb159d362a3fcba330fef5c8fd0661b941f5c1575b"
+    },
+    "launcher": {
+      "id": "AcJrdUVAEEvxg7StF7LvyWf6ALH2wY7kKf7vkxR2T5Rt",
+      "sha256": "3d3419e8ba7348eacf6fcf26c1e99099c0001286199b1504e39457d6d3e18410"
+    },
+    "risk_controller": {
+      "id": "GGdBYP2u4xiA9Ukf2GyEY4x9j5uuxn47fJR6FKxhcx4z",
+      "sha256": "6974447d6d1604093e1a0affbfd5f495feacbe3f9422afcf7dc57ef842978d1b"
+    }
+  },
+  "markets": {}
+}

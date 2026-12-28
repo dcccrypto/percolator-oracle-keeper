@@ -4,6 +4,9 @@
   "description": "Oracle keeper service for Percolator \u2014 mirrors price feeds to Percolator devnet markets via PushOraclePrice + KeeperCrank",
   "private": true,
   "type": "module",
+  "bin": {
+    "percolator-keeper": "bin/keeper-kit.mjs"
+  },
   "scripts": {
     "start": "tsx src/cross-cluster.ts",
     "dev": "tsx watch src/cross-cluster.ts",
@@ -12,6 +15,7 @@
     "cross-cluster": "tsx src/cross-cluster.ts",
     "cross-cluster:dry-run": "tsx src/dry-run.ts",
     "cross-cluster:live": "tsx src/cross-cluster.ts",
+    "keeper-kit": "node bin/keeper-kit.mjs",
     "lean-keeper": "tsx src/lean-keeper.ts",
     "lean-pushfeed-pusher": "tsx src/lean-pushfeed-pusher.ts",
     "lean:vendor-check": "node scripts/sync-lean-upstream.mjs --check",
