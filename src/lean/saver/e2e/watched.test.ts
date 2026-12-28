@@ -1,8 +1,8 @@
 /** The outsider when nobody saves, against nodes that leave seats out and strangers who crank (the scripts of the review of 27 Dec, S2 and S3); and that it says nothing while somebody does */
 import assert from "node:assert/strict";
-import { PublicKey } from "@solana/web3.js";
+import { PublicKey, SystemProgram } from "@solana/web3.js";
 import { missingPush } from "../../rewrite/e2e/pushworld.js";
-import { test } from "../../rewrite/e2e/world.js";
+import { U, test } from "../../rewrite/e2e/world.js";
 import { Lanes } from "../lanes.js";
 import { Nodes } from "../nodes.js";
 import { Bench, Outsider } from "../outsider.js";
@@ -50,4 +50,22 @@ test("CLOSES_LATE owners ask for a close on the chain: 1 when no helper runs, wi
   };
   const [none, one, limit] = [await go(false), await go(true), await go(false, { worst: 1n })]; c.diagnostic(`nobody: after ${none.first} slots, ${none.text}`); assert.equal(none.open, 3); assert.ok(none.first && none.first <= 160, `${none.first}`); assert.match(none.text, /^3 close/); assert.equal(none.ends, 0, "over"); assert.equal(one.open, 0); assert.equal(one.first, 0, one.text); assert.match(limit.text, /^3 close/, "with a limit that holds, as the page sends it");
   for (const [what, ask] of [["one unit", { qty: 1n }], ["at a price that does not come", { worst: 1_000n * 1_000_000n }], ["the pushers are silent", { mute: true }]] as const) { const x = await go(false, ask); assert.equal(x.open, 3); assert.equal(x.first, 0, `${what}: ${x.text}`); }
+});
+// (the next two are David's: #639, #640)
+for (const other of [true, false]) test(`TOLD_BUFFER the buffer pays for a broke seat; ${other ? "somebody else stays in the market" : "it was the last one there"}`, T, async (c) => {
+  const s = new Sim(22), { w } = s; s.slotMs = [240, 240]; const p = await s.market("T0", 50_000, 500), a = s.sit(p, 2_000, true, 2_300); if (other) s.sit(p, 100, true, 60_000); const b = outsider(s); await s.run(100);
+  const M = () => w.M(p.l.market), before = M().buffer; let px = 1, named = 0; for (let i = 0; i < 40; i++) { px *= 0.985; s.price(p, px); await s.run(10); w.send([crankOf(w, p.l)]); }
+  s.saver([s.node()], { perMin: 240 }); s.saver([s.node()], { perMin: 60, as: Helper }); s.each.push(() => { if (b.verdict().reasons.some((r) => /loss buffer/.test(r))) named++; }); await s.run(1_500);
+  c.diagnostic(`buffer $${(Number(before) / 1e6).toFixed(2)} -> $${(Number(M().buffer) / 1e6).toFixed(2)}; his seat is ${s.open(a) ? "open" : "closed"}; the outsider named the buffer in ${named} of 1500 slots, code at the end ${b.verdict().code}`);
+  assert.ok(M().buffer < before); assert.ok(named > 1_300, `${named}`);
+});
+for (const helper of [true, false]) test(`TOLD_FIRST a new market, ${helper ? "the helper runs" : "the helper stands"}`, T, async (c) => {
+  const s = new Sim(23), { w } = s; s.slotMs = [400, 400]; const feed = w.pushFeed("NEW", U), p = await s.market("T0", 50_000); s.sit(p, 500, true, 9_000); s.saver([s.node()]); if (helper) s.saver([s.node()], { perMin: 60, as: Helper }); const b = outsider(s); await s.run(200);
+  const l = w.launchUser(feed), at = w.slot; let priced = 0, told = 0, said = ""; s.each.push((slot) => { if (w.M(l.market).markPrice > 0n) priced ||= slot - at; const v = b.verdict(); if (v.code) { told ||= slot - at; said ||= v.reasons[0]; } }); await s.run(1_200);
+  c.diagnostic(`first price: ${priced ? `after ${priced} slots` : "none in 1200 slots"}; the outsider spoke: ${told ? `after ${told} slots: ${said}` : "never"}`);
+  if (helper) assert.equal(told, 0); else { assert.ok(told >= 300 && told < 400, `${told}`); assert.match(said, /no first price/); }
+});
+test("TOLD_UNDONE a creator who never comes back for the rest of his launch: nobody can give that market a price, and the outsider says nothing; of one that is done it says it until 9,000 slots after the launch", T, async (c) => {
+  const s = new Sim(24), { w } = s; s.slotMs = [400, 400]; const feed = w.pushFeed("NEW", U), p = await s.market("T0", 50_000); s.sit(p, 500, true, 9_000); s.saver([s.node()]); const b = outsider(s); await s.run(200); const l = w.launchUser(feed), relay = w.get(l.relay)!, at = w.slot; w.set(l.relay, Buffer.alloc(0), SystemProgram.programId, 0); let said = 0; s.each.push(() => { if (b.verdict().code) said ||= w.slot - at; }); await s.run(700); assert.equal(said, 0);
+  w.set(l.relay, relay.data, relay.owner, relay.lamports); await s.run(200); c.diagnostic(`${said}: ${b.verdict().reasons}`); assert.ok(said > 700 && said < 800, `${said}`); assert.match(b.verdict().reasons.join(), /1 market\(s\) have no first price/);
 });

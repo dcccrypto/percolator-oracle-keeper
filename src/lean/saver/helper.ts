@@ -34,7 +34,7 @@ const DOLLAR = 1_000_000n, /** a creator without a token account gets one from u
 /** whoever had a wish filled within so many slots comes after the others */ const AGAIN_SLOTS = 2_500; /** a wish that ran out longer ago is of no interest */ const TOLD_SLOTS = 600n; /** so long after its end some list has shown a wish that ran out */ const GONE_SLOTS = 200n;
 
 export class Helper extends Saver {
-  /** the launcher's records, as last read */ private records = new Map<string, Rec>(); private counts = ""; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey; size: bigint }[] = []; private pays: Job[] = [];
+  /** the launcher's records, as last read */ private records = new Map<string, Rec>(); /** what each of our configs counts itself, and how many that are; and since when the list has fewer, or lacks one that we know */ private counts = ""; private told = 0; private shortMs: number | null = null; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey; size: bigint }[] = []; private pays: Job[] = [];
   /** the markets without positions whose turn it is in this round, and when each had its last one */ private turn: readonly string[] = []; private readonly had = new Map<string, number>(); private turns = 0;
   override live(): Set<string> { return new Set([...this.turn, ...super.live()]); }
   /** Nothing takes a launched market away again, so those without positions share a fifth of the requests: whose last turn was longest ago, and every second place for a new one without a price. (Whether it could be read does not matter: one that nobody can read must not stay the first) */
@@ -45,7 +45,7 @@ export class Helper extends Saver {
   private priced(k: string): boolean { return ((this.pools.get(k)?.pool.m ?? this.empty.get(k))?.markPrice ?? 0n) > 0n; }
 
   /** a fifth of the requests of 5 s for the seats, as the saver; without a list of the wishes half of those of a round, else 400 seats take too many turns */ protected override get most(): number { const { perMin } = this.o; return this.known ? Math.max(1, Math.min(4, Math.floor(perMin / 60))) : Math.max(4, Math.floor(perMin / 6)); }
-  /** (it lives off lists: a node that gives none is of no use to it) */ override get stuckMs(): number { return this.sinceLookMs; }
+  /** (it lives off lists: a node that gives none, or for a minute one with markets left out, is of no use to it while there is another) */ override get stuckMs(): number { return Math.max(this.sinceLookMs, this.shortMs === null || this.o.nodes.list.length < 2 ? 0 : this.now - this.shortMs); }
   override async round(): Promise<number> {
     const t = this.now, { nodes, perMin } = this.o, from = nodes.asked; await this.launched(); this.turn = this.next(); await this.see(() => (this.known ? 1 : 2)); // (no list of the wishes: every seat with its owner, in turns)
     await Promise.all([this.recs(), this.fees()].map((p) => p.catch((e) => this.say("extra", `EXTRA failed: ${String(e?.message ?? e).slice(0, 160)}`))));
@@ -58,7 +58,7 @@ export class Helper extends Saver {
   /** requests that closes may take now */ private credit = Infinity; private creditMs = 0; /** did the last list of them come? */ private known = true; /** how many in a row did not */ private missed = 0; private wishMs = -Infinity;
   /** whose wish was sent, and which one; and who had one filled, and when */ private readonly sent = new Map<string, bigint>(); private readonly served = new Map<string, number>();
   /** wishes at any price, for a dollar or more, that were filled and that ran out, since `began`; and those of them that are counted already */ private readonly closes = { filled: 0, ranOut: 0 }; private began: bigint | null = null; private readonly counted = new Map<string, bigint>();
-  override facts(): Record<string, unknown> { return { ...super.facts(), closes: { ...this.closes, listed: this.known } }; }
+  override facts(): Record<string, unknown> { return { ...super.facts(), closes: { ...this.closes, listed: this.known }, /** markets that the launcher counts and that we have */ launched: [this.told, this.records.size] }; }
   override async run(stop: AbortSignal): Promise<void> { await Promise.all([super.run(stop), (async () => { while (!stop.aborted) await this.o.nodes.clock.sleep(await this.serve().catch((e) => { this.say("serve", `CLOSES failed: ${String(e?.message ?? e).slice(0, 160)}`); return SOON_MS; })); })()]); }
   /** One look at who asked, and what follows from it; gives back the pause until the next. However many seats and markets there are it is one list, and one request for up to 45 of those who asked. It takes half of our requests, and what is left of that half from the last minute; the round counts them as its own */
   private async serve(): Promise<number> {
@@ -100,11 +100,13 @@ export class Helper extends Saver {
 
   // ---- what only this one reads
   private async launched(): Promise<void> {
-    for (const x of (await this.ours((await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }])).rows))) if (x.oracleClass === ORACLE_CLASS.feedRelay) this.records.set(x.market.toBase58(), x); // (a record never goes away: a list without it is short)
+    const told = this.told, l = await this.ours((await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }])).rows), has = new Set(l.map((x) => x.market.toBase58()));
+    // (a record never goes away: a list without it is short. What it does show is used)
+    if (has.size >= told && [...this.records.keys()].every((k) => has.has(k))) this.shortMs = null; else { this.shortMs ??= this.now; this.say("short", `LIST short: ${has.size} markets, the launcher counts ${told}`); } for (const x of l) if (x.oracleClass === ORACLE_CLASS.feedRelay) this.records.set(x.market.toBase58(), x);
   }
   /** is there a new market, or one whose creator is not done yet? */
   private async grew(): Promise<boolean> {
-    const a = await this.get([...this.cfgs.values()]), was = this.counts; this.counts = [...a.of.values()].map((x) => (x ? String(parseLauncherCfg(x.data).marketCount) : "")).join(); return (was !== "" && was !== this.counts) || [...this.records].some(([k, r]) => BigInt(this.slot) - r.launchSlot < YOUNG_SLOTS && !this.priced(k));
+    const a = await this.get([...this.cfgs.values()]), was = this.counts, n = [...a.of.values()].map((x) => (x ? parseLauncherCfg(x.data).marketCount : null)); this.counts = n.join(); this.told = Number(n.reduce<bigint>((m, x) => m + (x ?? 0n), 0n)); return (was !== "" && was !== this.counts) || [...this.records].some(([k, r]) => BigInt(this.slot) - r.launchSlot < YOUNG_SLOTS && !this.priced(k));
   }
   /** records of positions that say more than their seat has. One that was opened since the seats were listed looks like that too: the program cuts a record only to what is there */
   private async recs(): Promise<void> {

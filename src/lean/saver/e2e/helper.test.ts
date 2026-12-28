@@ -80,3 +80,28 @@ test("HELP_CLEAR a side whose contracts were all wiped out: nobody can open ther
 test("HELP_BAD nodes that refuse, hang and leave things out: it does its work, only later", T, async (c) => {
   const s = new Sim(12), p = await s.market("T0", 50_000), { w } = s, l = w.launchUser(w.pushFeed("T1", U)); earn(s, p, 6); help(s, [{ hangs: 0.3, nulls: 0.2 }, { perSec: 2 }]); const n = await s.run(1_500, () => M(s, p).rewardAccrued === 0n && w.M(l.market).markPrice > 0n); c.diagnostic(`${n} slots`); assert.equal(M(s, p).rewardAccrued, 0n); assert.ok(w.M(l.market).markPrice > 0n); assert.equal(s.w.conserved(), 0n);
 });
+// (the next two are David's: #637, #638)
+for (const list of ["good", "error", "empty"] as const) test(`SHORT_LIST the list of markets of the first node: ${list}`, T, async (c) => {
+  const s = new Sim(23), { w } = s; s.slotMs = [400, 400]; const feed = w.pushFeed("NEW", U), p = await s.market("T0", 50_000), seats = Array.from({ length: 6 }, () => s.sit(p, 500, true, 9_000)); s.saver([s.node()]);
+  const first: Habit = list === "good" ? {} : { also: (method, a) => { if (method !== "getProgramAccounts" || !a[0].equals(s.pins.launcher)) return undefined; if (list === "error") throw new Error("503"); return { context: { slot: w.slot }, value: [] }; } };
+  const h = s.saver([s.node(first), s.node()], { perMin: 60, as: Helper }), took: string[] = []; await s.run(400);
+  for (const x of seats) { w.must([ord.askClose(p.keys, { seat: x.seat, signer: x.kp.publicKey, qty: ord.ALL })], [x.kp]); const n = await s.run(160, () => !s.open(x)); took.push(s.open(x) ? "not filled" : String(n)); }
+  const l = w.launchUser(feed), n = await s.run(600, () => w.M(l.market).markPrice > 0n), priced = w.M(l.market).markPrice > 0n;
+  c.diagnostic(`closes filled after: ${took.join(", ")} slots; first price of a new market: ${priced ? `after ${n} slots` : "not in 600 slots"}; the helper listens to node ${h.at + 1}`);
+  assert.ok(!took.includes("not filled")); assert.ok(priced); assert.equal(h.at, list === "good" ? 0 : 1);
+});
+const WHY = { "503": "503 Service Unavailable: ", "-32603": '500 Internal Server Error: {"jsonrpc":"2.0","error":{"code":-32603,"message":"Internal error"},"id":"1"}' };
+for (const seed of [31, 32]) for (const [name, why] of Object.entries(WHY)) test(`BAD_MOMENT ${name}, seed ${seed}`, T, async (c) => {
+  const s = new Sim(seed), { w } = s; s.slotMs = [400, 400]; const feeds = [1, 2, 3].map((i) => w.pushFeed(`F${i}`, U)), p = await s.market("T0", 50_000), seats = Array.from({ length: 8 }, () => s.sit(p, 500, true, 9_000)); for (let i = 0; i < 40; i++) w.launchUser(feeds[i % 3]);
+  let bad = false; const t0 = s.t; s.each.push(() => { bad = (s.t - t0) % 15_000 < 1_500; });
+  s.saver([s.node({ also: (method) => { if (bad && method === "getMultipleAccounts") throw new Error(why); return undefined; } })], { perMin: 60, as: Helper }); await s.run(200); const took: string[] = [];
+  for (const x of seats) { w.must([ord.askClose(p.keys, { seat: x.seat, signer: x.kp.publicKey, qty: ord.ALL })], [x.kp]); const n = await s.run(150, () => !s.open(x)); took.push(s.open(x) ? "not filled" : String(n)); await s.run(7); }
+  const anew = s.lines.filter((x) => /begun anew/.test(x)).length; c.diagnostic(`closes filled after: ${took.join(", ")} slots; helper begun anew: ${anew}`);
+  assert.ok(!took.includes("not filled")); assert.equal(anew, 0);
+});
+test("SHORT_ALL every node leaves one market out: what they do show is served all the same, and a good node that is there is kept", T, async (c) => {
+  const s = new Sim(23), { w } = s; s.slotMs = [400, 400]; const feed = w.pushFeed("NEW", U), p = await s.market("T0", 50_000), seats = Array.from({ length: 6 }, () => s.sit(p, 500, true, 9_000)), lost = w.launchUser(feed).market; s.saver([s.node()]);
+  const cut: Habit = { also: (m, a) => (m === "getProgramAccounts" && a[0].equals(s.pins.launcher) ? (w.conn as any).getProgramAccounts(...a).then((r: any) => ({ ...r, value: r.value.filter((x: any) => !Buffer.from(x.account.data).includes(lost.toBuffer())) })) : undefined) }, h = help(s, [cut, cut]); await s.run(200); const l = w.launchUser(feed), n = await s.run(200, () => w.M(l.market).markPrice > 0n), took = await oneByOne(s, seats), anew = s.lines.filter((x) => /begun anew/.test(x)).length;
+  c.diagnostic(`first price after ${n} slots, closes after ${took} slots, begun anew ${anew} times`); assert.ok(n < 200); assert.ok(anew > 0 && anew <= Math.ceil((s.w.slot * 0.4) / 60)); assert.equal(w.M(lost).markPrice, 0n); assert.ok(s.lines.some((x) => /LIST short: \d+ markets, the launcher counts \d+/.test(x))); assert.ok(h.at >= 0);
+  const one = new Sim(23), q = await one.market("T0", 50_000), y = one.sit(q, 500, true, 9_000), none: Habit = { also: (m, a) => (m === "getProgramAccounts" && a[0].equals(one.pins.launcher) ? { context: { slot: one.w.slot }, value: [] } : undefined) }; one.saver([one.node()]); help(one, [none]); await one.run(600); assert.ok(one.open(y)); assert.ok(!one.lines.some((x) => /begun anew/.test(x)), "it has no other node");
+});
