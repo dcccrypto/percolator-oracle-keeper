@@ -162,19 +162,19 @@ Owners who ask for all that they have, at any price, slots of 240 ms; filled aft
 
 **When the helper starts** (for the first time, after a crash, with its next node, or once its only node shows accounts again after 15 minutes) it asks for the wishes as soon as it has the launcher's record of every market in which somebody holds a position. A list that came sooner would be lost for the markets it does not know yet, and the next one comes 10 s later. A record that does not come holds up nobody in the other markets for long: an answer without it ends the wait at once, and when that one request is never answered the wait ends after 15 s (`WISH_PAIR`). The owners in that market itself can be lost by it, see below. Only a start waits, later nothing does (`HELPER_LISTED`). With nodes that answer within a quarter of a second the first close was filled 3 to 23 slots after the start in all runs (before: 3 to 18); with nodes that are slow, refuse or leave things out, mostly 5 to 61 (before: 6 to 46). That is no bound: 87 to 96 (before: 87 to 92) when the record of a market is missing from three answers and nobody waits in another. A node that falls silent is left after a minute; whose wish ends in that minute has to ask again.
 
-**A start at which one market's record is missing.** This is worse than before. The node leaves the launcher's record of one market out of its first answers and is well after that. The helper asks for the record again only with its next round, 20 s later. Before this change that round came sooner while somebody waited in another market, and there was no list of wishes that comes every 10 s only. So a close asked for in that market can wait up to 129 slots or run out, where the old helper filled it. Closes in the other markets were all filled. Counted in two, four and six markets, most runs at 120 requests a minute, some at 60:
+**A start at which one market's record is missing.** This is worse than before. The node leaves the launcher's record of one market out of its first answers and is well after that. The helper asks for the record three times in its first seconds and then again only with its next round, 20 s later. Before this change that round came sooner while somebody waited in another market. And once the record is there, the wishes in that market are seen only with the next list, up to 10 s later; the helper before had no such list to wait for. So a close asked for in that market can wait up to 129 slots or run out, where the old helper filled it. Closes in the other markets were all filled. Counted in two, four and six markets, most runs at 120 requests a minute, some at 60:
 
 | the record is missing from | does somebody wait in another market? | the wish has so many slots left at the start | filled | before |
 |---|---|---|---|---|
-| one or two answers | yes | 32 to 100 | all, after 4 to 22 slots | all, after 4 to 56 |
+| one or two answers | yes | 20 to 140 | all 384, after 4 to 30 slots | 344 of 384, after 4 to 56 |
 | two | no | 32 to 42 | 62 of 208 | 208 of 208 |
 | two | no | 50 | 76 of 80 | 80 of 80 |
-| three or four | yes | 40 to 106 | 2 of 272 | 272 of 272, after 26 to 58 |
+| three or four | yes | 32 to 106 | 2 of 352 | 350 of 352, after 26 to 58 |
 | three or four | yes | 108 to 115 | 64 of 80 | 80 of 80 |
 | three or four | yes | 118 to 145 | all, after 87 to 129 | all, after 20 to 57 |
-| three | no | 100 to 145 | all, after 88 to 96 | all, after 87 to 92 |
-| five to eight | yes | 60 to 112 | none of 144 | none of 144 |
-| five to eight | yes | 120 to 145 | none of 224 | 200 of 224 |
+| three | no | 100 to 145 | all, after 87 to 96 | all, after 87 to 92 |
+| five to eight | yes | 32 to 112 | none of 224 | none of 224 |
+| five to eight | yes | 120 to 145 | none of 240 | 216 of 240 |
 
 It takes a start, a node that leaves the same record out at least twice in a row, and a wish in that market. We know of no way for a stranger to cause it. No money is lost: the owner can ask again or send op 16 himself. No row holds it. Before real money it has to be repaired.
 
