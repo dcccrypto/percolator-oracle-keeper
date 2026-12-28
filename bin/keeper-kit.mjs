@@ -1,24 +1,17 @@
 #!/usr/bin/env node
 /**
  * One-command launcher for the Percolator devnet keeper kit.
- * Works from any working directory (including an empty folder) by resolving tsx from this repository.
+ * Works from any working directory (including an empty folder) by registering tsx in-process,
+ * and scrubs the OS process title immediately so RPC URLs or mistyped values never sit in `ps`.
  */
-import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
+
+process.title = "percolator-keeper";
 
 const require = createRequire(import.meta.url);
-const tsxLoader = pathToFileURL(require.resolve("tsx/esm")).href;
-const cliPath = fileURLToPath(new URL("../src/lean/kit/cli.ts", import.meta.url));
+const tsxApiUrl = pathToFileURL(require.resolve("tsx/esm/api")).href;
+const { register } = await import(tsxApiUrl);
+register();
 
-const res = spawnSync(
-  process.execPath,
-  ["--import", tsxLoader, cliPath, ...process.argv.slice(2)],
-  { stdio: "inherit", env: process.env },
-);
-
-if (res.error) {
-  console.error(`keeper-kit: failed to launch (${res.error.message})`);
-  process.exit(1);
-}
-process.exit(res.status ?? (res.signal ? 1 : 0));
+await import("../src/lean/kit/cli.ts");

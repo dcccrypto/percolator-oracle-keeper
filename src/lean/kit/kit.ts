@@ -16,7 +16,7 @@ import { writeHealthSnapshot } from "../../cross-cluster/health-file.ts";
 import { dryRunDecision } from "../../dry-run-switch.ts";
 import { GENESIS_HASH, parseFallbackUrls, redactText } from "../../rpc-failover.ts";
 import { maskSecrets } from "../vendor/percolator-cli/lean/index.js";
-import { loadKeypairFile, maskUrls } from "../mainnet-guard.ts";
+import { loadKeypairFile } from "../mainnet-guard.ts";
 import { keeperSockets } from "../rpc.ts";
 import { loadRewriteConfig, type RewriteConfig } from "../rewrite/config.js";
 import { Helper } from "../saver/helper.js";
@@ -84,31 +84,153 @@ export interface PurseAssessment {
   messages: string[];
 }
 
+export const KEY_PATH_REFUSAL =
+  "Pass a file path to a Solana keypair .json file, never a secret key, seed phrase, or token.";
+const SECRET_JSON_ARRAY_RE = /\[\s*\d+(?:\s*,\s*\d+){31,}\s*\]/g;
+const SECRET_HEX_128_RE = /\b(?:0x)?[0-9a-fA-F]{128}\b/g;
+const SECRET_B58_64_RE = /\b[1-9A-HJ-NP-Za-km-z]{80,100}\b/g;
+const SECRET_B64_64_RE = /(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/]{86}==(?![A-Za-z0-9+/=_-])/g;
+
+export function expandHomePath(raw: string, homeDir = os.homedir()): string {
+  if (raw === "~") return homeDir;
+  if (raw.startsWith("~/") || raw.startsWith("~\\")) {
+    return path.join(homeDir, raw.slice(2));
+  }
+  return raw;
+}
+
 export function defaultKeyPath(homeDir = os.homedir()): string {
   return path.join(homeDir, ".percolator-keeper", "devnet-keypair.json");
 }
 
-/** Scrub RPC keys, query params, and any accidental secret-like tokens from output lines. */
-export function scrubKitLine(line: string, knownUrls: readonly string[] = []): string {
-  const red = redactText(line, knownUrls, true);
-  return maskUrls(maskSecrets(red), false);
+/** Mask a single URL to origin only (plus `/***` whenever path, query, hash, or credentials are present). Never throws. */
+export function maskUrlStrict(raw: string): string {
+  try {
+    const u = new URL(raw);
+    const hasSecretSurface = Boolean(u.username || u.password || u.search || u.hash || (u.pathname && u.pathname !== "/"));
+    return hasSecretSurface ? `${u.origin}/***` : u.origin;
+  } catch {
+    return "<url>";
+  }
 }
 
-/** Reject raw key material passed where a file path is expected, without echoing a single byte of it. */
-export function assertKeyPathNotInlineSecret(raw: string, label: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) throw new KitRefusalError(`${label}: key file path is empty`);
-  if (
-    trimmed.startsWith("[") ||
-    trimmed.startsWith("{") ||
-    /^\d+(?:\s*,\s*\d+){15,}$/.test(trimmed) ||
-    /^[1-9A-HJ-NP-Za-km-z]{80,100}$/.test(trimmed)
-  ) {
-    throw new KitRefusalError(
-      `${label}: pass a file path to a Solana keypair JSON file, never inline secret key bytes`,
-    );
+/** Collect any URLs passed on argv or via kit/RPC env vars so error handlers can always scrub their path/query/userinfo tokens. */
+export function collectSensitiveUrls(argv: readonly string[], env: Env = process.env): string[] {
+  const found: string[] = [];
+  const pushFromText = (raw: string | undefined) => {
+    if (!raw) return;
+    for (const part of raw.split(",")) {
+      const t = part.trim();
+      if (/^(?:https?|wss?):\/\//i.test(t)) found.push(t);
+    }
+  };
+  for (const arg of argv) {
+    const eq = arg.indexOf("=");
+    if (eq > 0 && arg.startsWith("--")) {
+      pushFromText(arg.slice(eq + 1));
+    } else {
+      pushFromText(arg);
+    }
   }
-  return trimmed;
+  for (const k of [
+    "KEEPER_RPC_URL",
+    "LEAN_RPC_URL",
+    "LEAN_RPC_FALLBACKS",
+    "KEEPER_MANIFEST",
+    "LEAN_MANIFEST",
+    "LEAN_STACK_MANIFEST",
+  ] as const) {
+    pushFromText(env[k]);
+  }
+  return found;
+}
+
+/** Scrub RPC keys, path/query/userinfo tokens, and any accidental secret-like values from output lines and errors. */
+export function scrubKitLine(line: string, knownUrls: readonly string[] = []): string {
+  let out = redactText(line, knownUrls, true);
+  for (const raw of knownUrls) {
+    let u: URL;
+    try {
+      u = new URL(raw);
+    } catch {
+      continue;
+    }
+    const stripToken = (tok: string) => {
+      if (!tok) return;
+      out = out.split(tok).join("***");
+      try {
+        const decoded = decodeURIComponent(tok);
+        if (decoded && decoded !== tok && decoded.length >= 3) {
+          out = out.split(decoded).join("***");
+        }
+      } catch {
+        // Ignore malformed percent-encoding.
+      }
+    };
+    for (const frag of [u.pathname, u.search, u.password, u.username, u.hash.slice(1)]) {
+      if (frag.length > 1 && frag !== "/") stripToken(frag);
+    }
+    for (const seg of u.pathname.split("/")) {
+      if (seg.length >= 4) stripToken(seg);
+    }
+    for (const [k, val] of u.searchParams.entries()) {
+      if (val.length >= 3) stripToken(val);
+      if (val === "" && k.length >= 4) stripToken(k);
+    }
+  }
+  out = maskSecrets(out);
+  out = out.replace(/\b(?:https?|wss?):\/\/[^\s"'<>),]+/gi, (m) => maskUrlStrict(m));
+  out = out
+    .replace(SECRET_JSON_ARRAY_RE, "[***]")
+    .replace(SECRET_HEX_128_RE, "***")
+    .replace(SECRET_B58_64_RE, "***")
+    .replace(SECRET_B64_64_RE, "***");
+  return out;
+}
+
+/** Reject anything that is not a Solana keypair .json file path, with one plain sentence that never repeats what was typed. */
+export function assertKeyPathNotInlineSecret(raw: string, _label?: string, homeDir = os.homedir()): string {
+  if (/[\r\n\t\0"'`]/.test(raw)) {
+    throw new KitRefusalError(KEY_PATH_REFUSAL);
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) throw new KitRefusalError(KEY_PATH_REFUSAL);
+  if (
+    trimmed.startsWith("-") ||
+    /[\[\]{},=+]/.test(trimmed) ||
+    trimmed.includes("://") ||
+    !/\.json$/i.test(trimmed)
+  ) {
+    throw new KitRefusalError(KEY_PATH_REFUSAL);
+  }
+  const expanded = expandHomePath(trimmed, homeDir);
+  const base = path.basename(expanded);
+  const stem = base.replace(/\.json$/i, "");
+  if (
+    !stem ||
+    /\s/.test(stem) ||
+    /^(?:0x)?[0-9a-fA-F]{64,}$/.test(stem) ||
+    /^[1-9A-HJ-NP-Za-km-z]{64,}$/.test(stem) ||
+    /^[A-Za-z0-9_-]{64,}$/.test(stem)
+  ) {
+    throw new KitRefusalError(KEY_PATH_REFUSAL);
+  }
+  const expandedDir = path.dirname(expanded);
+  if (!fs.existsSync(path.resolve(expandedDir))) {
+    const dirPart = path.dirname(trimmed);
+    for (const seg of dirPart.split(/[\\/]/)) {
+      if (!seg || seg === "." || seg === ".." || seg === "~") continue;
+      if (
+        seg.trim().split(/\s+/).length >= 4 ||
+        /^(?:0x)?[0-9a-fA-F]{64,}$/.test(seg) ||
+        /^[1-9A-HJ-NP-Za-km-z]{64,}$/.test(seg) ||
+        /^[A-Za-z0-9_-]{64,}$/.test(seg)
+      ) {
+        throw new KitRefusalError(KEY_PATH_REFUSAL);
+      }
+    }
+  }
+  return expanded;
 }
 
 /** This kit runs on devnet only. Mainnet is refused unconditionally, even if CONFIRM_MAINNET=yes. */
@@ -122,14 +244,14 @@ export function assertDevnetCluster(raw: string | undefined, source: string): vo
     );
   }
   throw new KitRefusalError(
-    `REFUSED (${source}): unsupported cluster "${v}". This keeper kit runs on Solana devnet only.`,
+    `REFUSED (${source}): unsupported cluster. This keeper kit runs on Solana devnet only.`,
   );
 }
 
 const isLoopbackHost = (host: string): boolean =>
   host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
 
-/** Validate an RPC URL and refuse any URL targeting mainnet before making a network call. */
+/** Validate an RPC URL and refuse non-loopback plain http:// or any URL targeting mainnet before making a network call. */
 export function assertDevnetRpcUrl(raw: string, label: string): string {
   const trimmed = raw.trim();
   let u: URL;
@@ -138,8 +260,10 @@ export function assertDevnetRpcUrl(raw: string, label: string): string {
   } catch {
     throw new KitRefusalError(`${label}: not a valid URL (value withheld)`);
   }
-  if (u.protocol !== "https:" && u.protocol !== "http:") {
-    throw new KitRefusalError(`${label}: RPC URL must use https:// or http:// (value withheld)`);
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && isLoopbackHost(u.hostname))) {
+    throw new KitRefusalError(
+      `REFUSED (${label}): RPC URL must use https:// (plain http:// is allowed for localhost/127.0.0.1 only).`,
+    );
   }
   const hostAndPath = `${u.hostname}${u.pathname}`.toLowerCase();
   if (/(^|[.\-_/])mainnet(-beta)?([.\-_/]|$)/.test(hostAndPath)) {
@@ -153,7 +277,7 @@ export function assertDevnetRpcUrl(raw: string, label: string): string {
 function parseNum(raw: string, name: string, lo: number, hi: number): number {
   const n = Number(raw);
   if (!Number.isFinite(n) || n < lo || n > hi) {
-    throw new KitRefusalError(`${name} must be a number from ${lo} to ${hi}, got "${raw}"`);
+    throw new KitRefusalError(`${name} must be a number from ${lo} to ${hi}`);
   }
   return n;
 }
@@ -164,6 +288,38 @@ function dedupeUrls(urls: readonly string[]): string[] {
     return `${u.host}${u.pathname.replace(/\/+$/, "")}${u.search}`;
   };
   return urls.filter((u, i, all) => all.findIndex((x) => key(x) === key(u)) === i);
+}
+
+const KNOWN_CLI_FLAGS = new Set([
+  "-h",
+  "--help",
+  "--explain",
+  "--live",
+  "--dry-run",
+  "--dry",
+  "--saver",
+  "--helper",
+  "--outsider",
+  "--role",
+  "--rpc",
+  "--key",
+  "--manifest",
+  "--rpm",
+  "--fee-day",
+  "--warn-sol",
+  "--crit-sol",
+  "--health",
+  "--duration",
+  "--watch",
+  "--cluster",
+]);
+
+function unknownOptionError(rawArg: string): KitRefusalError {
+  const flagName = rawArg.includes("=") ? rawArg.slice(0, rawArg.indexOf("=")) : rawArg;
+  if (/^--[a-zA-Z0-9_-]{1,32}$/.test(flagName)) {
+    return new KitRefusalError(`Unknown option "${flagName}". Run with --help to see available options.`);
+  }
+  return new KitRefusalError("Unknown option. Run with --help to see available options.");
 }
 
 export function parseKitArgs(
@@ -178,7 +334,8 @@ export function parseKitArgs(
   let liveFlag = false;
   let dryFlag = false;
   const cliRpcs: string[] = [];
-  let keyRaw = env.KEEPER_KEYPAIR ?? env.LEAN_KEYPAIR;
+  let keyRaw = (env.KEEPER_KEYPAIR === "" ? undefined : env.KEEPER_KEYPAIR) ?? (env.LEAN_KEYPAIR === "" ? undefined : env.LEAN_KEYPAIR);
+  let sawKeyFlag = false;
   let manifestSource: string | null = env.KEEPER_MANIFEST?.trim() || env.LEAN_STACK_MANIFEST?.trim() || env.LEAN_MANIFEST?.trim() || null;
   let rpm = env.LEAN_RPC_PER_MIN?.trim() ? parseNum(env.LEAN_RPC_PER_MIN.trim(), "LEAN_RPC_PER_MIN", 10, 6_000) : DEFAULT_RPM;
   let feeDaySol = env.LEAN_FEE_DAY_SOL?.trim() ? parseNum(env.LEAN_FEE_DAY_SOL.trim(), "LEAN_FEE_DAY_SOL", 0, 10) : DEFAULT_FEE_DAY_SOL;
@@ -193,64 +350,99 @@ export function parseKitArgs(
     .map((s) => s.trim())
     .filter(Boolean);
 
-  const needVal = (i: number, flag: string): string => {
-    const v = argv[i + 1];
-    if (v === undefined || v.startsWith("-")) throw new KitRefusalError(`${flag} requires a value`);
-    return v;
-  };
-
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "-h" || arg === "--help") {
       helpOnly = true;
-    } else if (arg === "--explain") {
+      continue;
+    }
+    if (arg === "--explain") {
       explainOnly = true;
-    } else if (arg === "--live") {
+      continue;
+    }
+    if (arg === "--live") {
       liveFlag = true;
-    } else if (arg === "--dry-run" || arg === "--dry") {
+      continue;
+    }
+    if (arg === "--dry-run" || arg === "--dry") {
       dryFlag = true;
-    } else if (arg === "--role") {
-      roleRaw = needVal(i++, arg);
-    } else if (arg === "--saver") {
+      continue;
+    }
+    if (arg === "--saver") {
       roleRaw = "saver";
-    } else if (arg === "--helper") {
+      continue;
+    }
+    if (arg === "--helper") {
       roleRaw = "helper";
-    } else if (arg === "--outsider") {
+      continue;
+    }
+    if (arg === "--outsider") {
       roleRaw = "outsider";
-    } else if (arg === "--rpc") {
-      cliRpcs.push(...needVal(i++, arg).split(",").map((s) => s.trim()).filter(Boolean));
-    } else if (arg === "--key") {
-      keyRaw = needVal(i++, arg);
-    } else if (arg === "--manifest") {
-      manifestSource = needVal(i++, arg).trim();
-    } else if (arg === "--rpm") {
-      rpm = parseNum(needVal(i++, arg), "--rpm", 10, 6_000);
-    } else if (arg === "--fee-day") {
-      feeDaySol = parseNum(needVal(i++, arg), "--fee-day", 0, 10);
-    } else if (arg === "--warn-sol") {
-      warnSol = parseNum(needVal(i++, arg), "--warn-sol", 0, 1_000);
-    } else if (arg === "--crit-sol") {
-      critSol = parseNum(needVal(i++, arg), "--crit-sol", 0, 1_000);
-    } else if (arg === "--health") {
-      healthFile = needVal(i++, arg).trim();
-    } else if (arg === "--duration") {
-      durationSec = parseNum(needVal(i++, arg), "--duration", 1, 86_400);
-    } else if (arg === "--watch") {
-      watchKeyStrings.push(...needVal(i++, arg).split(",").map((s) => s.trim()).filter(Boolean));
-    } else if (arg === "--cluster") {
-      assertDevnetCluster(needVal(i++, arg), "--cluster");
-    } else if (arg.startsWith("--cluster=")) {
-      assertDevnetCluster(arg.slice("--cluster=".length), "--cluster");
-    } else if (arg.startsWith("--")) {
-      throw new KitRefusalError(`Unknown option "${arg}". Run with --help to see available options.`);
+      continue;
+    }
+
+    if (!arg.startsWith("--")) {
+      if (sawKeyFlag) throw new KitRefusalError(KEY_PATH_REFUSAL);
+      throw new KitRefusalError("Unexpected argument. Run with --help to see available options.");
+    }
+
+    const eq = arg.indexOf("=");
+    const flag = eq >= 0 ? arg.slice(0, eq) : arg;
+    const inlineVal = eq >= 0 ? arg.slice(eq + 1) : undefined;
+
+    const takeVal = (): string => {
+      if (inlineVal !== undefined) return inlineVal;
+      const v = argv[i + 1];
+      if (v === undefined || v.startsWith("-")) throw new KitRefusalError(`${flag} requires a value`);
+      i++;
+      return v;
+    };
+
+    if (flag === "--key") {
+      sawKeyFlag = true;
+      let val: string;
+      if (inlineVal !== undefined) {
+        val = inlineVal;
+      } else {
+        const next = argv[i + 1];
+        if (next === undefined || KNOWN_CLI_FLAGS.has(next)) {
+          throw new KitRefusalError(KEY_PATH_REFUSAL);
+        }
+        i++;
+        val = next;
+      }
+      // Validate immediately so unquoted multi-word secrets stop on token 1 with zero echo.
+      keyRaw = assertKeyPathNotInlineSecret(val, "keypair", homeDir);
+    } else if (flag === "--role") {
+      roleRaw = takeVal();
+    } else if (flag === "--rpc") {
+      cliRpcs.push(...takeVal().split(",").map((s) => s.trim()).filter(Boolean));
+    } else if (flag === "--manifest") {
+      manifestSource = takeVal().trim();
+    } else if (flag === "--rpm") {
+      rpm = parseNum(takeVal(), "--rpm", 10, 6_000);
+    } else if (flag === "--fee-day") {
+      feeDaySol = parseNum(takeVal(), "--fee-day", 0, 10);
+    } else if (flag === "--warn-sol") {
+      warnSol = parseNum(takeVal(), "--warn-sol", 0, 1_000);
+    } else if (flag === "--crit-sol") {
+      critSol = parseNum(takeVal(), "--crit-sol", 0, 1_000);
+    } else if (flag === "--health") {
+      healthFile = takeVal().trim();
+    } else if (flag === "--duration") {
+      durationSec = parseNum(takeVal(), "--duration", 1, 86_400);
+    } else if (flag === "--watch") {
+      watchKeyStrings.push(...takeVal().split(",").map((s) => s.trim()).filter(Boolean));
+    } else if (flag === "--cluster") {
+      assertDevnetCluster(takeVal(), "--cluster");
     } else {
-      throw new KitRefusalError(`Unexpected argument "${arg}". Run with --help to see available options.`);
+      throw unknownOptionError(arg);
     }
   }
 
   const role = roleRaw.trim().toLowerCase();
   if (role !== "saver" && role !== "helper" && role !== "outsider") {
-    throw new KitRefusalError(`--role must be saver, helper, or outsider, got "${roleRaw}"`);
+    throw new KitRefusalError("--role must be saver, helper, or outsider");
   }
 
   if (critSol > warnSol) {
@@ -258,24 +450,47 @@ export function parseKitArgs(
   }
 
   const envPrimary = env.KEEPER_RPC_URL?.trim() || env.LEAN_RPC_URL?.trim();
-  const envFallbacks = parseFallbackUrls(env.LEAN_RPC_FALLBACKS, []);
-  const rawRpcs = cliRpcs.length
-    ? cliRpcs
-    : envPrimary
-      ? [envPrimary, ...envFallbacks]
-      : [DEFAULT_DEVNET_RPC];
+  let rawRpcs: string[];
+  if (cliRpcs.length) {
+    rawRpcs = cliRpcs;
+  } else if (envPrimary) {
+    let envFallbacks: string[];
+    try {
+      envFallbacks = parseFallbackUrls(env.LEAN_RPC_FALLBACKS, []);
+    } catch (e) {
+      throw new KitRefusalError(String((e as Error)?.message ?? e));
+    }
+    rawRpcs = [envPrimary, ...envFallbacks];
+  } else {
+    rawRpcs = [DEFAULT_DEVNET_RPC];
+  }
 
   const rpcUrls = dedupeUrls(rawRpcs.map((u, idx) => assertDevnetRpcUrl(u, idx === 0 ? "primary RPC" : `fallback RPC #${idx}`)));
 
   const keyPath = keyRaw !== undefined
-    ? assertKeyPathNotInlineSecret(keyRaw, "keypair")
+    ? assertKeyPathNotInlineSecret(keyRaw, "keypair", homeDir)
     : defaultKeyPath(homeDir);
+
+  if (manifestSource && !/^https?:\/\//i.test(manifestSource)) {
+    manifestSource = expandHomePath(manifestSource, homeDir);
+  }
+  if (healthFile) {
+    if (
+      /[\r\n\t\0"'`\[\]{},=+]/.test(healthFile) ||
+      healthFile.trim().split(/\s+/).length >= 4 ||
+      /^(?:0x)?[0-9a-fA-F]{64,}$/.test(path.basename(healthFile)) ||
+      /^[1-9A-HJ-NP-Za-km-z]{64,}$/.test(path.basename(healthFile))
+    ) {
+      throw new KitRefusalError("--health: pass a file path, never a secret or token");
+    }
+    healthFile = expandHomePath(healthFile, homeDir);
+  }
 
   const watchKeys = watchKeyStrings.map((k) => {
     try {
       return new PublicKey(k);
     } catch {
-      throw new KitRefusalError(`--watch: invalid Solana public key "${k}"`);
+      throw new KitRefusalError("--watch: invalid Solana public key");
     }
   });
 
@@ -358,7 +573,7 @@ export async function loadKitManifest(
     if (u.protocol !== "https:" && !isLoopbackHost(u.hostname)) {
       throw new KitRefusalError("REFUSED (--manifest): remote manifest URL must use https://");
     }
-    const safeLabel = `${u.origin}${u.pathname}`;
+    const safeLabel = maskUrlStrict(source);
     const res = await fetchImpl(source, { signal: AbortSignal.timeout(10_000) });
     if (!res.ok) {
       throw new KitRefusalError(`--manifest: failed to fetch ${safeLabel} (HTTP ${res.status})`);
@@ -377,31 +592,36 @@ export async function loadKitManifest(
     return { manifest, label: safeLabel };
   }
 
+  const localPath = expandHomePath(source);
   let text: string;
   try {
-    text = fs.readFileSync(source, "utf8");
+    text = fs.readFileSync(localPath, "utf8");
   } catch {
-    throw new KitRefusalError(`--manifest: cannot read file ${source}`);
+    throw new KitRefusalError("--manifest: cannot read manifest file (check the path)");
   }
   let manifest: any;
   try {
     manifest = JSON.parse(text);
   } catch {
-    throw new KitRefusalError(`--manifest: ${source} is not valid JSON`);
+    throw new KitRefusalError("--manifest: manifest file is not valid JSON");
   }
-  assertDevnetManifest(manifest, source);
-  return { manifest, label: source };
+  assertDevnetManifest(manifest, localPath);
+  return { manifest, label: localPath };
 }
 
 /** Load an existing devnet keypair file or generate a new 0600 one at keyPath. Never prints or echoes secret bytes. */
 export function ensureDevnetKeypair(
   keyPath: string,
-  opts: { warn?: (line: string) => void } = {},
+  opts: { warn?: (line: string) => void; homeDir?: string } = {},
 ): { keypair: Keypair; path: string; created: boolean } {
-  const safePath = assertKeyPathNotInlineSecret(keyPath, "keeper keypair");
+  const safePath = assertKeyPathNotInlineSecret(keyPath, "keeper keypair", opts.homeDir);
   const resolved = path.resolve(safePath);
 
   if (fs.existsSync(resolved)) {
+    const st = fs.statSync(resolved);
+    if (!st.isFile()) {
+      throw new KitRefusalError(KEY_PATH_REFUSAL);
+    }
     const keypair = loadKeypairFile(resolved, {
       cluster: "devnet",
       what: "keeper keypair",
@@ -482,7 +702,7 @@ export function estimateDailyCost(input: {
     const baseCeilingSolPerDay = Number((txPerDayCeiling * 0.000005).toFixed(2));
     return {
       role: "helper",
-      typicalSolPerDay: 0.03,
+      typicalSolPerDay: Math.min(0.03, baseCeilingSolPerDay),
       baseCeilingSolPerDay,
       priorityCapSolPerDay: 0,
       totalCeilingSolPerDay: baseCeilingSolPerDay,
@@ -492,16 +712,17 @@ export function estimateDailyCost(input: {
   }
   // Saver: measured in docs/lean-saver.md — 4 active markets: 0.34 SOL/day (1 node), 0.64 SOL/day (3 nodes).
   const nodes = Math.max(1, input.nodeCount);
-  const typicalSolPerDay = Number((0.34 + (Math.min(nodes, 6) - 1) * 0.15).toFixed(2));
+  const rawTypicalSolPerDay = Number((0.34 + (Math.min(nodes, 6) - 1) * 0.15).toFixed(2));
   const txPerDayCeiling = Math.round(nodes * input.rpm * 1_440);
   const baseCeilingSolPerDay = Number((txPerDayCeiling * LOWEST_TX_SOL).toFixed(2));
   const priorityCapSolPerDay = Number(input.feeDaySol.toFixed(2));
+  const totalCeilingSolPerDay = Number((baseCeilingSolPerDay + priorityCapSolPerDay).toFixed(2));
   return {
     role: "saver",
-    typicalSolPerDay,
+    typicalSolPerDay: Math.min(rawTypicalSolPerDay, totalCeilingSolPerDay),
     baseCeilingSolPerDay,
     priorityCapSolPerDay,
-    totalCeilingSolPerDay: Number((baseCeilingSolPerDay + priorityCapSolPerDay).toFixed(2)),
+    totalCeilingSolPerDay,
     txPerDayCeiling,
     earnsSolPerDay: 0,
   };
@@ -515,6 +736,7 @@ export function assessPurse(input: {
   balanceLamports: number | null;
   priorityPurseSol?: number | null;
   feeDaySol: number;
+  nodeCount?: number;
   warnSol: number;
   critSol: number;
   purseLowSol?: number;
@@ -528,7 +750,7 @@ export function assessPurse(input: {
 
   if (input.balanceLamports !== null) {
     const sol = input.balanceLamports / 1e9;
-    const fundHint = `Top up on devnet: solana airdrop 2 ${input.pubkey} --url devnet`;
+    const fundHint = `Top up on devnet: solana airdrop 2 ${input.pubkey} --url devnet (or faucet.solana.com)`;
     if (input.balanceLamports === 0) {
       level = "empty";
       messages.push(
@@ -549,7 +771,12 @@ export function assessPurse(input: {
     }
   }
 
-  const purseLowSol = input.purseLowSol ?? DEFAULT_PURSE_LOW_SOL;
+  const nodeCount = Math.max(1, input.nodeCount ?? 1);
+  const startPurseSol = input.feeDaySol / nodeCount / 4;
+  const purseLowSol =
+    input.purseLowSol !== undefined
+      ? input.purseLowSol
+      : Math.min(DEFAULT_PURSE_LOW_SOL, startPurseSol * 0.5);
   if (
     input.role === "saver" &&
     input.feeDaySol > 0 &&
@@ -583,6 +810,7 @@ export function formatPlainSummary(input: {
   pubkey: string | null;
   keyPath: string | null;
   keyCreated: boolean;
+  keyState?: "created" | "existing" | "will-create";
   balanceLamports: number | null;
   cost: CostEstimate;
 }): string[] {
@@ -600,7 +828,7 @@ export function formatPlainSummary(input: {
     `Mode:     ${modeLine}`,
     `Cluster:  Solana devnet ONLY (mainnet is refused).`,
     `Settings: ${input.manifestLabel} | dex ${pins.dex.toBase58()} | controller ${pins.riskController.toBase58()} | relay ${pins.feedRelay.toBase58()}`,
-    `RPC:      ${opts.rpcUrls.length} node(s) @ ${opts.rpm} req/min/node (${opts.rpcUrls.map((u) => maskUrls(u, true)).join(", ")})`,
+    `RPC:      ${opts.rpcUrls.length} node(s) @ ${opts.rpm} req/min/node (${opts.rpcUrls.map((u) => maskUrlStrict(u)).join(", ")})`,
   ];
 
   if (input.pubkey && input.keyPath) {
@@ -608,9 +836,15 @@ export function formatPlainSummary(input: {
       input.balanceLamports === null
         ? "not checked yet"
         : `${(input.balanceLamports / 1e9).toFixed(4)} SOL on devnet`;
+    const keyStatus =
+      input.keyState === "will-create"
+        ? "will be created with mode 0600 on first run"
+        : input.keyCreated || input.keyState === "created"
+          ? "created with mode 0600"
+          : "existing file";
     lines.push(
       `Wallet:   ${input.pubkey} (${bal})`,
-      `Key file: ${input.keyPath} (${input.keyCreated ? "created with mode 0600" : "existing file"}; secret key is never printed)`,
+      `Key file: ${input.keyPath} (${keyStatus}; secret key is never printed)`,
     );
   } else {
     lines.push("Wallet:   none (outsider is read-only)");
@@ -646,13 +880,13 @@ export function formatUsage(): string {
     "",
     "Runs a permissionless Percolator keeper on Solana devnet (dry-run by default).",
     "",
-    "Options:",
-    "  --live                 Sign and send transactions on devnet (default: dry run, sends nothing)",
+    "Options (both --flag value and --flag=value are supported):",
+    "  --live                 Sign and send transactions on devnet (requires funded wallet; default: dry run)",
     "  --dry-run              Force dry run (always overrides --live)",
     "  --role <name>          saver (default) | helper | outsider",
-    "  --rpc <url>            Devnet RPC URL (repeatable or comma-separated; default: public devnet)",
-    "  --key <path>           Path to Solana keypair JSON (auto-created 0600 if missing; never printed)",
-    "  --manifest <path|url>  Public devnet manifest file or https:// URL (default: shipped devnet launch)",
+    "  --rpc <url>            Devnet https:// RPC URL (repeatable or comma-separated; env: KEEPER_RPC_URL)",
+    "  --key <path>           Path to Solana keypair .json file (~ expanded; auto-created 0600; never printed)",
+    "  --manifest <path|url>  Public devnet manifest file (~ expanded) or https:// URL (default: shipped devnet launch)",
     "  --rpm <n>              Max RPC requests/min per node (default: 60; 120-240 for private RPC)",
     "  --fee-day <sol>        Max extra priority fees per day in SOL (default: 1)",
     "  --warn-sol <sol>       Low wallet balance warning threshold in SOL (default: 0.5)",
@@ -687,6 +921,20 @@ export interface RunResult {
   health: Record<string, unknown>;
 }
 
+async function readBalanceAny(
+  conns: readonly Pick<Connection, "getBalance">[],
+  pubkey: PublicKey,
+): Promise<number | null> {
+  for (const conn of conns) {
+    try {
+      return await conn.getBalance(pubkey, "confirmed");
+    } catch {
+      // Try next RPC node.
+    }
+  }
+  return null;
+}
+
 /** Run the devnet keeper kit end-to-end. Safe by default (dry run sends nothing; mainnet always refused). */
 export async function runKeeperKit(
   opts: KitOptions,
@@ -699,14 +947,40 @@ export async function runKeeperKit(
     createConnection?: (url: string) => Connection;
   } = {},
 ): Promise<RunResult> {
+  const knownUrls = [
+    ...opts.rpcUrls,
+    ...(opts.manifestSource && /^https?:\/\//i.test(opts.manifestSource) ? [opts.manifestSource] : []),
+  ];
+  try {
+    return await runKeeperKitInner(opts, deps, knownUrls);
+  } catch (err) {
+    const scrubbed = scrubKitLine(String((err as Error)?.message ?? err), knownUrls);
+    if (err instanceof KitRefusalError) {
+      throw new KitRefusalError(scrubbed);
+    }
+    throw new Error(scrubbed);
+  }
+}
+
+async function runKeeperKitInner(
+  opts: KitOptions,
+  deps: {
+    env?: Env;
+    log?: (line: string) => void;
+    fetchImpl?: typeof fetch;
+    signal?: AbortSignal;
+    heartbeatMs?: number;
+    createConnection?: (url: string) => Connection;
+  },
+  knownUrls: readonly string[],
+): Promise<RunResult> {
   const env = deps.env ?? process.env;
   const rawLog = deps.log ?? ((line: string) => console.log(`${new Date().toISOString()} ${line}`));
-  const log = (line: string) => rawLog(scrubKitLine(line, opts.rpcUrls));
+  const log = (line: string) => rawLog(scrubKitLine(line, knownUrls));
 
   // 1. Load & validate devnet manifest (shipped, local file, or https URL).
   const { manifest, label: manifestLabel } = await loadKitManifest(opts.manifestSource, deps.fetchImpl);
   const cfg = loadRewriteConfig(manifest, {
-    ...env,
     LEAN_RPC_PER_MIN: String(opts.rpm),
   });
   const pins = pinsOf(cfg);
@@ -718,36 +992,81 @@ export async function runKeeperKit(
   });
 
   if (opts.explainOnly) {
+    const resolvedKey = opts.role === "outsider" ? null : path.resolve(expandHomePath(opts.keyPath));
+    let keyExists = false;
+    if (resolvedKey !== null && fs.existsSync(resolvedKey)) {
+      if (!fs.statSync(resolvedKey).isFile()) {
+        throw new KitRefusalError(KEY_PATH_REFUSAL);
+      }
+      keyExists = true;
+    }
     const lines = formatPlainSummary({
       opts,
       manifestLabel,
       pins,
       pubkey: opts.role === "outsider" ? null : "(loaded or created at start)",
-      keyPath: opts.role === "outsider" ? null : path.resolve(opts.keyPath),
+      keyPath: resolvedKey,
       keyCreated: false,
+      keyState: keyExists ? "existing" : "will-create",
       balanceLamports: null,
       cost,
     });
-    for (const l of lines) rawLog(l);
+    for (const l of lines) log(l);
     return {
       role: opts.role,
       live: opts.live,
       pubkey: null,
-      keyPath: opts.role === "outsider" ? null : path.resolve(opts.keyPath),
+      keyPath: resolvedKey,
       keyCreated: false,
       balanceLamports: null,
       health: { explained: true },
     };
   }
 
-  // 2. Build raw connections and verify EVERY node is genuinely Solana devnet before touching keys or starting workers.
+  // 2. Probe all RPC nodes in parallel: refuse immediately if ANY node returns mainnet/non-devnet genesis;
+  //    if at least one node verifies as devnet, warn on unreachable secondaries and continue safely.
   const buildConn = deps.createConnection ?? ((u: string) => makeConnection(u, env));
   const rawConns = opts.rpcUrls.map((u) => buildConn(u));
-  for (let i = 0; i < rawConns.length; i++) {
-    await assertDevnetGenesis(rawConns[i], `RPC node ${i + 1} (${maskUrls(opts.rpcUrls[i], true)})`);
+  const probeResults = await Promise.all(
+    rawConns.map(async (conn, i) => {
+      const label = `RPC node ${i + 1} (${maskUrlStrict(opts.rpcUrls[i])})`;
+      try {
+        await assertDevnetGenesis(conn, label);
+        return { idx: i, ok: true as const, refusal: null as KitRefusalError | null, err: null as unknown };
+      } catch (err) {
+        if (err instanceof KitRefusalError) {
+          return { idx: i, ok: false as const, refusal: err, err: null };
+        }
+        return { idx: i, ok: false as const, refusal: null, err };
+      }
+    }),
+  );
+
+  const genesisRefusal = probeResults.find((r) => r.refusal)?.refusal;
+  if (genesisRefusal) throw genesisRefusal;
+
+  const healthyIndices = probeResults.filter((r) => r.ok).map((r) => r.idx);
+  const unhealthyIndices = probeResults.filter((r) => !r.ok).map((r) => r.idx);
+  if (healthyIndices.length === 0) {
+    const firstErr = probeResults[0]?.err;
+    throw new Error(
+      `could not reach any devnet RPC node: ${String((firstErr as Error)?.message ?? firstErr)}`,
+    );
+  }
+  for (const idx of unhealthyIndices) {
+    log(
+      `WARNING RPC node ${idx + 1} (${maskUrlStrict(opts.rpcUrls[idx])}) unreachable at startup; continuing with ${healthyIndices.length} healthy node(s) — it will be genesis-checked before use`,
+    );
   }
 
-  // 3. Load or create keypair (0600, never printed) and read devnet SOL balance.
+  // Wrap connections in healthy-first order: devnet genesis guard + hard dry-run send guard when not live.
+  const orderedIndices = [...healthyIndices, ...unhealthyIndices];
+  const conns = orderedIndices.map((idx) => {
+    const g = guarded(rawConns[idx], DEVNET_GENESIS, log, `node ${idx + 1}`);
+    return opts.live ? g : dryGuardConnection(g);
+  });
+
+  // 3. Load or create keypair (0600, never printed) and read devnet SOL balance across healthy-first nodes.
   let payer: Keypair | null = null;
   let resolvedKeyPath: string | null = null;
   let keyCreated = false;
@@ -758,17 +1077,22 @@ export async function runKeeperKit(
     payer = k.keypair;
     resolvedKeyPath = k.path;
     keyCreated = k.created;
-    try {
-      balanceLamports = await rawConns[0].getBalance(payer.publicKey, "confirmed");
-    } catch {
-      balanceLamports = null;
+    balanceLamports = await readBalanceAny(conns, payer.publicKey);
+    if (balanceLamports === null) {
       log("WARNING could not read wallet devnet SOL balance at startup");
     }
   }
 
   const pubkey = payer ? payer.publicKey.toBase58() : null;
 
-  // 4. Print plain-English summary and startup purse status.
+  // Refuse --live with a confirmed 0 SOL wallet so a stranger funds first instead of failing live txs.
+  if (opts.live && opts.role !== "outsider" && pubkey && balanceLamports === 0) {
+    throw new KitRefusalError(
+      `REFUSED (--live): wallet ${pubkey} has 0.000 SOL on devnet. Fund it first with "solana airdrop 2 ${pubkey} --url devnet" (or faucet.solana.com), then rerun with --live.`,
+    );
+  }
+
+  // 4. Print plain-English summary and startup purse status (all scrubbed).
   const summary = formatPlainSummary({
     opts,
     manifestLabel,
@@ -779,7 +1103,7 @@ export async function runKeeperKit(
     balanceLamports,
     cost,
   });
-  for (const l of summary) rawLog(l);
+  for (const l of summary) log(l);
 
   const bootPurse = assessPurse({
     role: opts.role,
@@ -787,17 +1111,12 @@ export async function runKeeperKit(
     pubkey,
     balanceLamports,
     feeDaySol: opts.feeDaySol,
+    nodeCount: conns.length,
     warnSol: opts.warnSol,
     critSol: opts.critSol,
     typicalSolPerDay: cost.typicalSolPerDay,
   });
   for (const m of bootPurse.messages) log(m);
-
-  // 5. Wrap connections: devnet genesis guard + hard dry-run send guard when not live.
-  const conns = rawConns.map((c, i) => {
-    const g = guarded(c, DEVNET_GENESIS, log, `node ${i + 1}`);
-    return opts.live ? g : dryGuardConnection(g);
-  });
 
   // 6. Start the requested launch worker(s) using src/lean/saver/* directly.
   const ac = new AbortController();
@@ -902,11 +1221,8 @@ export async function runKeeperKit(
 
   const checkAndReport = async () => {
     if (payer) {
-      try {
-        balanceLamports = await rawConns[0].getBalance(payer.publicKey, "confirmed");
-      } catch {
-        // Keep last known balance.
-      }
+      const nextBal = await readBalanceAny(conns, payer.publicKey);
+      if (nextBal !== null) balanceLamports = nextBal;
     }
     const h = snapshot();
     if (saver) {
@@ -923,6 +1239,7 @@ export async function runKeeperKit(
         balanceLamports,
         priorityPurseSol: purseSol,
         feeDaySol: opts.feeDaySol,
+        nodeCount: conns.length,
         warnSol: opts.warnSol,
         critSol: opts.critSol,
         typicalSolPerDay: cost.typicalSolPerDay,
@@ -939,9 +1256,11 @@ export async function runKeeperKit(
   timers.push(heartbeatTimer);
   if (opts.healthFile) {
     const file = opts.healthFile;
+    const rawHealthMs = Number(env.LEAN_HEALTH_MS ?? 2_000);
+    const healthMs = Number.isFinite(rawHealthMs) && rawHealthMs >= 250 ? rawHealthMs : 2_000;
     const ht = setInterval(
       () => void writeHealthSnapshot(async () => JSON.stringify(snapshot()), file, "keeper-kit"),
-      Number(env.LEAN_HEALTH_MS ?? 2_000),
+      healthMs,
     );
     ht.unref();
     timers.push(ht);
