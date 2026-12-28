@@ -1,282 +1,235 @@
-x risk-many 120 8 100
-h conv-issue624 400 60
-o attacker-dry 100 101 120 dry 100
-h risk2-flow 60 30 60 10 171
-o risk-many 120 1 100
-x attacker-spread 50 25 100 60
-o attacker-reopen 60 4 60 flat 2
-h conv-atonce 40 30 120 30 52
-o risk2-window 60 limit 20 60 81
-h risk-stale 60 24 10 stale 60 60 8
-h risk2-flow 60 30 60 10 172
-x crowd 300 120 hopeless
-x risk-many 120 30 40
-o conv-back worst 75 81 0 6
-o conv-back worst 75 85 0 6
-x more reopen 40 60 43
-x risk2-window 60 limit 20 60 71
-o conv-issue624 400 60
-o risk2-flow 120 40 60 10 175
-o conv-idle 400 60 1500
-h drain 60 40 16 15
-o conv-stream 60 30 60 10 71
-o many2 100 120 any
-h risk-many 120 8 100
-h conv-back price 105 85 0 6
-o risk2-flow 120 40 60 6 171
-o attacker-dry 40 101 60 dry 100
-x risk2-window 60 limit 20 60 73
-h crowd 100 120 any
-h attacker-loss 16 15 60 0 54 0.4
-h risk2-flow 120 40 60 8 174
-o risk2-window 120 limit 20 60 71
-x conv-atonce 40 30 120 30 52
-h risk-stale 60 48 10 stale 100 60 8
-x risk-many 60 30 60
-x conv-stream 80 40 120 6 72
-x risk2-flow 120 40 60 6 174
-h risk-many 120 8 30 \'{\"fails\":0.2,\"loses\":0.4}\'
-x risk2-flow 120 40 60 6 172
-o risk2-window 120 resume 112 0 79
-h conv-back worst 75 81 0 6
-h risk2-flow 120 40 60 8 171
-o conv-issue620 400 60
-x attacker-dry 40 101 60 dry 100
-x conv-dry2 40 100 60 1 1 1
-o risk2-flow 120 40 60 6 172
-x conv-atonce 20 20 120 0 53
-o risk-many 60 40 40
-o risk-many 120 30 40
-h risk-stale 120 100 10 stale 100 60 8
-o risk-many 120 8 100
-o attacker-reopen 60 4 60 new 1
-h attacker-dry 100 101 120 dry 100
-o risk2-flow 120 40 60 10 176
-o conv-idle 800 60 2500
-o conv-dry2 40 100 60 1 1 1
-h many2 100 120 any
-x conv-issue620 400 120
-o risk2-flow 60 30 60 10 171
-x risk2-flow 120 40 60 10 174
-x more reopen 40 60 42
-x attacker-spread 50 1 100 60
-h attacker-reopen 60 4 60 new 1
-x risk2-window 120 limit 20 60 73
-o attacker-newdry 40 1 60 dry
-x conv-atonce 40 30 120 0 51
-x conv-issue624 400 60
-o conv-issue623 40 100 60
-o risk2-window 120 control 30 45 71
-x risk2-flow 120 40 60 10 176
-h conv-atonce 20 20 120 0 53
-x risk2-window 60 limit 20 60 82
-o risk2-window 60 resume 112 0 79
-x risk2-flow 120 40 60 6 173
-o conv-back price 112 85 0 6
-h conv-back worst 60 81 0 6
-h risk-many 120 1 100
-h attacker-spread 50 1 100 60
-o risk2-flow 120 40 60 10 173
-o crowd 100 120 any
-x conv-idle 800 60 2500
-x attacker-reopen 60 4 60 new 2
-h risk-many 120 40 100
-x conv-issue620 400 60
-x conv-issue623 40 100 60
-o risk2-flow 120 40 60 10 174
-h attacker-spread 50 25 100 60
-x conv-atonce 16 15 60 0 54
-o risk2-window 120 limit 20 60 73
-o conv-stream 60 30 60 10 72
-h risk2-window 120 control 30 45 71
-x more reopen 80 120 41
-h risk-many 60 30 60
-h risk2-window 120 resume 112 0 79
-x attacker-newdry 40 1 60 silent
-o risk2-window 120 limit 20 60 81
-x risk2-window 60 limit 20 60 81
-h risk2-window 60 limit 20 60 79
-x attacker-dry 100 101 120 dry 100
-x risk2-window 60 control 30 45 71
-x risk2-flow 60 30 60 10 171
-o conv-back price 105 85 0 6
-x risk-stale 120 100 10 stale 100 60 8
-o risk2-window 120 limit 20 60 82
-o crowd 300 120 hopeless
-x attacker-loss 16 15 60 0 54 0.4
-x attacker-reopen 60 4 60 flat 3
-x conv-back worst 60 81 0 6
-o risk2-window 60 limit 20 60 71
-x risk2-window 120 control 30 45 71
-h attacker-dry 40 101 60 dry 100 52
-x drain 120 40 40 30
-x conv-back price 95 81 0 6
-h risk2-window 120 limit 20 60 71
-o conv-atonce 16 15 60 0 54
-h conv-issue620 400 60
-o risk-stale 60 24 10 stale 60 60 8
-h more reopen 40 60 42
-x crowd 100 120 any
-o risk-many 120 8 30 \'{\"fails\":0.2,\"loses\":0.4}\'
-h risk2-window 60 limit 20 60 82
-h conv-back worst 60 85 0 6
-x risk2-flow 120 40 60 8 174
-h conv-stream 80 40 120 6 71
-o risk2-flow 120 40 60 10 172
-h conv-idle 400 60 1500
-o risk2-window 60 limit 20 60 82
-o risk2-flow 120 40 60 8 174
-o more reopen 40 60 43
-h conv-dry2 40 100 60 1 1 1
-o risk-many 60 30 60
-h conv-issue620 400 120
-o risk2-flow 60 30 60 10 172
-h risk2-window 60 limit 20 60 71
-h risk2-flow 120 40 60 10 175
-o attacker-loss 16 15 60 0 54 0.4
-h drain 120 40 40 30
-x risk-many 60 8 50
-x risk-many 120 40 100
-x risk-stale 60 24 10 stale 60 60 8
-h crowd 60 60 any
-h risk-many 60 40 40
-x crowd 60 60 any
-x risk2-window 120 limit 20 60 82
-h risk2-flow 120 40 60 6 172
-x many2 100 120 any
-h risk2-window 120 limit 20 60 79
-x risk2-flow 120 40 60 8 173
-o conv-back price 95 85 0 6
-h attacker-reopen 60 4 60 flat 2
-h risk2-flow 120 40 60 10 174
-h risk2-flow 120 40 60 8 172
-x drain 60 40 16 15
-h conv-back price 105 81 0 6
-h risk2-window 120 limit 20 60 81
-h crowd 300 120 hopeless
-h attacker-reopen 60 4 60 new 2
-o more reopen 80 120 41
-h risk2-flow 120 40 60 10 176
-x risk2-flow 120 40 60 6 171
-h conv-atonce 40 30 120 0 51
-o conv-dry2 24 100 120 1 12 1
-h attacker-reopen 60 4 60 flat 3
-x attacker-reopen 60 4 60 new 3
-o risk2-window 60 control 30 45 71
-o conv-issue623 80 100 120
-h conv-back price 112 81 0 6
-h conv-stream 80 40 120 6 72
-h conv-issue623 80 100 120
-x conv-back price 105 81 0 6
-o conv-atonce 20 20 120 0 53
-x risk2-window 120 limit 20 60 79
-h risk2-window 60 limit 20 60 73
-h conv-back price 112 85 0 6
-x more reopen 40 60 41
-o conv-back worst 60 81 0 6
-h risk2-flow 120 40 60 6 174
-h risk2-window 60 resume 112 0 79
-x risk2-window 120 resume 112 0 79
-o risk2-flow 120 40 60 10 171
-x conv-dry2 24 100 120 1 12 1
-h risk2-flow 120 40 60 8 173
-o risk-stale 120 100 10 stale 100 60 8
-h more reopen 40 60 43
-x risk2-window 60 resume 112 0 79
-x risk2-flow 60 30 60 10 172
-h risk2-flow 120 40 60 10 172
-h conv-back worst 75 85 0 6
-h conv-idle 800 60 2500
-o conv-stream 80 40 120 6 71
-o attacker-spread 50 25 100 60
-x conv-issue623 80 100 120
-o risk-limit 60 48 10 limit 8 30
-h risk2-window 120 limit 20 60 73
-o conv-issue620 400 120
-o risk-stale 60 48 10 stale 100 60 8
-x conv-stream 60 30 60 10 72
-x conv-back price 105 85 0 6
-h conv-back price 95 85 0 6
-o risk2-flow 120 40 60 8 171
-o drain 120 40 40 30
-h risk2-window 60 limit 20 60 81
 x risk2-flow 120 40 60 8 171
-x conv-back worst 75 85 0 6
-h conv-atonce 16 15 60 0 54
-o risk2-window 60 limit 20 60 79
-x risk2-flow 120 40 60 8 172
-o attacker-spread 50 1 100 60
-o risk2-flow 120 40 60 8 173
-x conv-idle 400 60 1500
-o attacker-reopen 60 4 60 new 3
-o more reopen 40 60 41
-x risk-stale 60 48 10 stale 100 60 8
-h risk2-flow 120 40 60 6 171
-x conv-back price 112 85 0 6
+x lossy 30 25 60 0 77 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 73 \'{\"loses\":0.4}\'
 x risk2-flow 120 40 60 10 175
-o attacker-loss 40 30 120 0 51 0.4
-x conv-stream 80 40 120 6 71
-o risk2-flow 120 40 60 6 174
-h attacker-dry 40 101 60 dry 100
-h attacker-reopen 60 4 60 flat 1
-x risk2-flow 120 40 60 10 171
-o conv-atonce 40 30 120 30 52
-o risk2-flow 120 40 60 6 173
-o conv-atonce 40 30 120 0 51
+x lossy 60 6 60 0 71 \'{\"perSec\":2}\'
 x attacker-reopen 60 4 60 new 1
-x attacker-newdry 40 1 60 dry
-o risk2-window 120 limit 20 60 79
-x conv-back worst 60 85 0 6
-h attacker-newdry 40 1 60 dry
-h more reopen 40 60 41
-x risk2-window 120 limit 20 60 81
-o conv-back price 105 81 0 6
-h risk2-flow 120 40 60 6 173
-o attacker-newdry 40 1 60 silent
-x conv-back worst 75 81 0 6
-h risk-many 60 8 50
-o conv-back price 95 81 0 6
-o risk2-window 60 limit 20 60 73
-x conv-back price 112 81 0 6
-x risk2-window 60 limit 20 60 79
-h conv-dry2 24 100 120 1 12 1
-o crowd 60 60 any
-x conv-back price 95 85 0 6
-x risk-many 60 40 40
-h conv-back price 95 81 0 6
-x risk-limit 60 48 10 limit 8 30
-x risk2-flow 120 40 60 10 172
-o attacker-dry 40 101 60 dry 100 52
-o conv-back worst 60 85 0 6
-h conv-stream 60 30 60 10 71
-o attacker-reopen 60 4 60 flat 3
+x lossy 30 25 60 0 74 \'{\"short\":0.5}\'
+x lossy 30 25 120 0 73 \'{\"perSec\":2}\'
+x risk2-flow 100 30 60 10 71 240 \'{\"nulls\":0.1}\'
+x lossy 40 40 60 0 72 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 72 \'{\"short\":0.5}\'
+x conv-atonce 40 40 60 0 25
+x risk2-flow 120 40 60 8 92
+x lossy 30 25 60 0 73 \'{\"perSec\":1}\'
+x lossy 60 6 60 0 72 \'{\"nulls\":0.1}\'
+x attacker-dry 40 101 60 dry 100
+x lossy 60 6 60 0 72 \'{\"loses\":0.4}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"short\":0.5}\'
+x lossy 40 30 120 0 72 \'{\"perSec\":2}\'
+x conv-stream 80 40 120 6 72
+x risk2-flow 100 30 60 10 71 240 \'{\"perSec\":1}\'
+x lossy 30 25 60 0 77 \'{\"loses\":0.4}\'
+x drain 60 40 16 15
+x many2 100 120 any
+x lossy 30 25 60 0 75 \'{\"short\":0.5}\'
+x risk-stale 120 100 10 stale 100 60 8
+x crowd 300 120 hopeless
+x conv-issue620 400 120
+x lossy 60 6 120 0 72 \'{\"perSec\":4}\'
+x attacker-reopen 60 4 60 new 2
+x risk2-flow 100 30 120 4 72 240 \'{\"perSec\":4}\'
+x lossy 60 6 120 0 73 \'{\"perSec\":4}\'
+x risk2-flow 100 30 60 10 72 240 \'{\"fails\":0.3}\'
+x lossy 60 6 60 0 72 \'{\"perSec\":2}\'
+x risk-stale 60 48 10 stale 100 60 8
+x lossy 30 25 120 0 73 \'{\"perSec\":4}\'
+x lossy 40 30 60 0 71 \'{\"perSec\":2}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"lag\":20}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"perSec\":2}\'
+x lossy 40 40 60 0 71 \'{\"loses\":0.4}\'
+x attacker-spread 50 1 100 60
+x attacker-reopen 60 4 60 flat 3
+x risk2-flow 120 40 60 6 91
+x lossy 40 30 120 0 71 \'{\"perSec\":4}\'
 x attacker-reopen 60 4 60 flat 2
-h risk2-window 120 limit 20 60 82
-h risk2-flow 120 40 60 10 173
-o risk2-flow 120 40 60 8 172
+x attacker-newdry 40 1 60 silent
+x conv-atonce 20 20 120 0 53
+x risk2-flow 100 30 60 10 71 240 \'{\"lag\":20}\'
+x risk2-window 120 limit 20 60 73
+x risk2-flow 100 30 60 10 72 240 \'{\"lag\":20}\'
+x risk2-window 60 resume 112 0 79
+x risk2-flow 100 30 120 4 71 240 \'{\"short\":0.5}\'
+x risk2-flow 60 30 60 10 171
+x lossy 40 30 60 0 72 \'{\"perSec\":1}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"nulls\":0.1}\'
+x risk2-window 120 limit 20 60 79
+x lossy 30 25 60 0 72 \'{\"lag\":20}\'
+x risk2-window 60 control 30 45 71
+x conv-back worst 75 85 0 6
+x lossy 60 6 60 0 73 \'{\"fails\":0.3}\'
+x lossy 40 30 120 0 71 \'{\"nulls\":0.1}\'
+x lossy 30 25 60 0 71 \'{\"lag\":20}\'
+x conv-atonce 16 15 60 0 54
+x risk2-flow 100 30 60 10 71 240 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 72 \'{\"lag\":20}\'
+x risk2-flow 120 40 60 10 171
+x lossy 30 25 60 0 74 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 71 \'{\"nulls\":0.1}\'
+x conv-atonce 40 40 60 0 71
+x lossy 30 25 60 0 75 \'{\"loses\":0.4}\'
+x lossy 40 30 120 0 73 \'{\"perSec\":4}\'
+x conv-dry2 40 100 60 1 1 1
+x risk2-flow 100 30 60 10 72 240 \'{\"short\":0.5}\'
+x risk2-window 60 limit 20 60 82
+x risk-limit 60 48 10 limit 8 30
+x lossy 60 6 60 0 73 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 73 \'{\"lag\":20}\'
+x lossy 30 25 60 0 78 \'{\"loses\":0.4}\'
+x lossy 30 25 60 0 76 \'{\"loses\":0.4}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 6 92
+x conv-atonce 80 80 120 0 71
+x risk2-flow 100 30 120 4 71 240 \'{\"perSec\":4}\'
+x lossy 40 30 120 0 71 \'{\"perSec\":2}\'
+x attacker-spread 50 25 100 60
+x lossy 40 30 120 0 72 \'{\"lag\":20}\'
+x lossy 40 30 120 0 73 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 6 174
+x conv-dry2 24 100 120 1 12 1
+x lossy 30 25 60 0 71 \'{\"perSec\":1}\'
+x lossy 30 25 60 0 73 \'{\"lag\":20}\'
+x attacker-dry 100 101 120 dry 100
+x attacker-loss 16 15 60 0 54 0.4
+x conv-idle 800 60 2500
+x lossy 40 30 120 0 72 \'{\"short\":0.5}\'
 x attacker-loss 40 30 120 0 51 0.4
-x risk2-window 120 limit 20 60 71
-x risk-many 120 8 30 \'{\"fails\":0.2,\"loses\":0.4}\'
-x risk-many 120 1 100
-h risk2-flow 120 40 60 10 171
-x risk2-flow 120 40 60 10 173
-x attacker-reopen 60 4 60 flat 1
-h more reopen 80 120 41
-h conv-stream 60 30 60 10 72
-o attacker-reopen 60 4 60 new 2
-h conv-issue623 40 100 60
-h risk-many 120 30 40
-h risk2-window 60 control 30 45 71
-o drain 60 40 16 15
-o conv-back price 112 81 0 6
-h risk-limit 60 48 10 limit 8 30
+x risk2-flow 120 40 60 8 174
+x risk2-window 60 limit 20 60 79
+x attacker-reopen 60 4 60 new 3
+x conv-back worst 60 81 0 6
+x lossy 40 30 120 0 73 \'{\"perSec\":2}\'
+x more reopen 40 60 42
+x risk2-flow 120 40 60 6 93
+x attacker-newdry 40 1 60 dry
+x lossy 60 6 60 0 73 \'{\"nulls\":0.1}\'
+x risk2-flow 120 40 60 8 172
+x risk2-flow 120 40 60 10 174
 x conv-stream 60 30 60 10 71
-o more reopen 40 60 42
-o risk-many 60 8 50
-o conv-stream 80 40 120 6 72
-h attacker-newdry 40 1 60 silent
-o risk-many 120 40 100
-h attacker-loss 40 30 120 0 51 0.4
+x conv-back worst 60 85 0 6
+x lossy 60 6 60 0 71 \'{\"fails\":0.3}\'
+x conv-stream 80 40 120 6 71
+x lossy 60 6 120 0 72 \'{\"perSec\":2}\'
+x lossy 60 6 60 0 72 \'{\"fails\":0.3}\'
+x conv-issue624 400 60
+x risk2-flow 120 40 60 8 94
+x lossy 30 25 120 0 71 \'{\"perSec\":2}\'
+x crowd 60 60 any
+x lossy 40 40 60 0 73 \'{\"short\":0.5}\'
+x risk2-flow 100 30 60 10 71 240 \'{\"fails\":0.3}\'
+x risk2-flow 100 30 60 10 72 240 \'{\"perSec\":2}\'
+x lossy 30 25 120 0 72 \'{\"perSec\":2}\'
+x lossy 30 25 60 0 72 \'{\"short\":0.5}\'
+x conv-back worst 75 81 0 6
+x lossy 30 25 60 0 78 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 71 \'{\"loses\":0.4}\'
+x risk2-window 120 limit 20 60 71
+x risk-many 120 8 100
+x risk2-flow 100 30 60 10 72 240 \'{\"nulls\":0.1}\'
+x lossy 60 6 120 0 71 \'{\"perSec\":4}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"nulls\":0.1}\'
+x lossy 30 25 60 0 71 \'{\"fails\":0.3}\'
+x risk2-flow 120 40 60 8 91
+x lossy 40 40 60 0 72 \'{\"short\":0.5}\'
+x risk-many 120 30 40
+x risk2-flow 100 30 60 10 73 240 \'{\"short\":0.5}\'
+x lossy 40 30 120 0 73 \'{\"lag\":20}\'
+x lossy 40 30 120 0 73 \'{\"short\":0.5}\'
+x lossy 40 30 60 0 73 \'{\"perSec\":2}\'
+x risk2-flow 120 40 60 10 176
+x lossy 30 25 60 0 73 \'{\"perSec\":2}\'
+x lossy 40 30 60 0 73 \'{\"perSec\":1}\'
+x lossy 40 30 120 0 72 \'{\"fails\":0.3}\'
+x lossy 60 6 60 0 71 \'{\"short\":0.5}\'
+x conv-issue623 80 100 120
+x lossy 40 40 60 0 73 \'{\"loses\":0.4}\'
+x lossy 40 30 120 0 73 \'{\"nulls\":0.1}\'
+x conv-atonce 60 60 60 0 62
+x risk2-window 60 limit 20 60 71
+x conv-back price 112 85 0 6
+x lossy 40 30 120 0 73 \'{\"fails\":0.3}\'
+x risk2-flow 120 40 60 10 173
+x risk2-window 120 limit 20 60 82
+x risk2-flow 120 40 60 8 173
+x more reopen 40 60 43
+x lossy 30 25 60 0 72 \'{\"perSec\":1}\'
+x conv-atonce 60 60 60 0 61
+x risk2-flow 100 30 60 10 72 240 \'{\"loses\":0.4}\'
+x conv-back price 105 81 0 6
+x risk2-window 120 limit 20 60 81
+x lossy 60 6 120 0 73 \'{\"perSec\":2}\'
+x lossy 30 25 60 0 72 \'{\"perSec\":2}\'
+x risk2-window 120 control 30 45 71
+x lossy 30 25 120 0 71 \'{\"perSec\":4}\'
+x risk-many 120 40 100
+x risk2-flow 60 30 60 10 172
+x risk2-window 120 resume 112 0 79
+x crowd 100 120 any
+x lossy 60 6 60 0 71 \'{\"lag\":20}\'
+x lossy 60 6 120 0 71 \'{\"perSec\":2}\'
+x risk2-window 60 limit 20 60 81
+x conv-stream 60 30 60 10 72
+x lossy 40 30 120 0 71 \'{\"loses\":0.4}\'
+x risk-many 60 30 60
+x risk-many 60 40 40
+x lossy 60 6 60 0 73 \'{\"short\":0.5}\'
+x lossy 60 6 60 0 73 \'{\"perSec\":1}\'
+x conv-back price 112 81 0 6
+x risk2-flow 120 40 60 8 93
+x risk-many 60 8 50
+x conv-atonce 80 80 120 0 25
+x more reopen 80 120 41
+x lossy 40 30 60 0 71 \'{\"perSec\":1}\'
+x lossy 60 6 60 0 73 \'{\"perSec\":2}\'
+x lossy 40 30 120 0 72 \'{\"perSec\":4}\'
+x lossy 40 30 120 0 71 \'{\"short\":0.5}\'
+x drain 120 40 40 30
+x risk2-flow 100 30 60 10 73 240 \'{\"loses\":0.4}\'
+x conv-atonce 60 60 60 0 25
+x attacker-reopen 60 4 60 flat 1
+x lossy 30 25 60 0 76 \'{\"short\":0.5}\'
+x more reopen 40 60 41
+x conv-back price 95 85 0 6
+x conv-atonce 40 30 120 0 51
+x risk2-window 60 limit 20 60 73
 x attacker-dry 40 101 60 dry 100 52
-h attacker-reopen 60 4 60 new 3
-o attacker-reopen 60 4 60 flat 1
+x conv-issue623 40 100 60
+x lossy 30 25 60 0 72 \'{\"nulls\":0.1}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"lag\":20}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 72 \'{\"perSec\":1}\'
+x conv-issue620 400 60
+x conv-idle 400 60 1500
+x lossy 60 6 60 0 71 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 6 171
+x risk-many 120 8 30 \'{\"fails\":0.2,\"loses\":0.4}\'
+x risk2-flow 120 40 60 6 172
+x lossy 40 30 120 0 71 \'{\"lag\":20}\'
+x lossy 30 25 60 0 71 \'{\"short\":0.5}\'
+x risk2-flow 120 40 60 6 173
+x lossy 40 30 120 0 71 \'{\"fails\":0.3}\'
+x lossy 30 25 60 0 73 \'{\"short\":0.5}\'
+x lossy 30 25 120 0 72 \'{\"perSec\":4}\'
+x lossy 30 25 60 0 72 \'{\"fails\":0.3}\'
+x conv-back price 95 81 0 6
+x risk2-flow 120 40 60 10 172
+x lossy 40 30 120 0 72 \'{\"loses\":0.4}\'
+x lossy 40 30 120 0 72 \'{\"nulls\":0.1}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"fails\":0.3}\'
+x lossy 40 40 60 0 71 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 73 \'{\"nulls\":0.1}\'
+x lossy 40 30 60 0 72 \'{\"perSec\":2}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"fails\":0.3}\'
+x conv-atonce 40 30 120 30 52
+x risk2-flow 100 30 60 10 71 240 \'{\"perSec\":2}\'
+x lossy 30 25 60 0 73 \'{\"fails\":0.3}\'
+x lossy 30 25 60 0 71 \'{\"perSec\":2}\'
+x risk2-flow 100 30 60 10 71 240 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 72 \'{\"loses\":0.4}\'
+x lossy 30 25 60 0 71 \'{\"nulls\":0.1}\'
+x lossy 60 6 60 0 71 \'{\"perSec\":1}\'
+x risk-stale 60 24 10 stale 60 60 8
+x risk2-flow 100 30 60 10 72 240 \'{\"perSec\":1}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"perSec\":2}\'
+x risk-many 120 1 100
+x conv-back price 105 85 0 6
