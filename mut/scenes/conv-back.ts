@@ -1,0 +1,14 @@
+/** Nobody attacks. One owner at a time wants out at a moment at which nobody can fill him, and that changes while his wish stands. conv-back.ts <price|worst> <slots until it changes> <seed> <busy 0|1> [owners]
+ *  price: any price; the pushers of his market stood still before he asked and come back so many slots after it, for good.  worst: his worst price is not there, so many slots after he asked it is, for 30 slots.
+ *  busy 1: others, in another market, ask one every 40 slots meanwhile. CAUSE=1: the head with one thing changed, the pause is 4 s while any wish stands (order().soon). Prints how many slots after the change he was filled. */
+import type { PushFeed } from "../../rewrite/e2e/pushworld.js";
+import * as ord from "../../rewrite/vendor/companions/orders.js";
+import { Helper } from "../helper.js"; import { Sim } from "./sim.js";
+if (process.env.CAUSE) { const p = Helper.prototype as any, was = p.order; p.order = function (o: any) { const r = was.call(this, o); return { ...r, soon: r.soon || [...this.marks].some(([k, x]: any) => x.state === 1 && BigInt(this.slot) + 5n <= x.since + 150n && this.rows.has(k)) }; }; }
+const [how, n_, seed, busy, N = "6"] = process.argv.slice(2), n = Number(n_), s = new Sim(Number(seed)), { w } = s; s.slotMs = [240, 240];
+const a = await s.market("A", 50_000), b = await s.market("B", 50_000), us = Array.from({ length: Number(N) }, () => s.sit(a, 100, true, 9_000)), them = Array.from({ length: 24 }, (_, i) => s.sit(b, 100, i % 2 === 0, 9_000));
+s.saver([s.node()], { perMin: 240 }); const k = s.saver([s.node()], { perMin: 120, as: Helper }); await s.run(90 + Number(seed) % 40);
+const ask = (x: any, worst?: bigint) => w.send([ord.askClose(x.pool.keys, { seat: x.seat, signer: x.kp.publicKey, qty: ord.ALL, ...(worst ? { worst } : {}) })], [x.kp]).ok; let i = 0; if (busy === "1") s.each.push((slot) => { if (slot % 40 === 0 && i < them.length) ask(them[i++]); });
+const res: string[] = []; let filled = 0; for (const x of us) { const f = a.l.feed as PushFeed; if (how === "price") { f.live = false; await s.run(70 + Math.floor(s.dice() * 30)); } else { s.price(a, 0.985); await s.run(60 + Math.floor(s.dice() * 30)); }
+  const ok = ask(x, how === "worst" ? 992_000n : undefined); await s.run(n); if (how === "price") f.live = true; else s.price(a, 1); const t = await s.run(Math.min(how === "worst" ? 30 : 999, 152 - n), () => !s.open(x)); if (how === "worst") s.price(a, 0.985); await s.run(Math.max(0, 8)); if (!s.open(x)) filled++; res.push(!ok ? "NOT TAKEN" : s.open(x) ? "never" : String(t)); f.live = true; await s.run(how === "worst" ? 60 : 30); }
+console.log(`${how} back after ${n}, seed ${seed}, others ${busy}${process.env.CAUSE ? ", CAUSE" : ""}: ${filled} of ${us.length} filled, so many slots after it was back: ${res.join(" ")}; conserved ${w.conserved()}; ${JSON.stringify(k.sends)}`); process.exit(0);
