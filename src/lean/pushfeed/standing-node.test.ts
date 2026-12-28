@@ -20,3 +20,4 @@ test("with one endpoint, or a chain that stands, the health file says so", { tim
 });
 test("a node that falls behind slowly is left too, though its slot grows", { timeout: 60_000 }, async () => { assert.equal((await run("the first falls behind", { first: "late" })).endpoint, 1); });
 test("while no read succeeds the seconds without a new slot go on", { timeout: 60_000 }, async () => { const r = await run("one endpoint, it refuses", { alone: true, first: "refuses" }); assert.ok(r.health.slotStillSec > 500, `${r.health.slotStillSec}`); assert.equal(r.health.markets.A!.servable, false); });
+test("the first one says new slots, but what it keeps has stopped: it is left too", { timeout: 60_000 }, async () => { const r = await run("the first one's state stands", { first: "says" }); assert.equal(r.endpoint, 1); assert.ok(r.gap <= 60, `${r.gap} s without a post`); });

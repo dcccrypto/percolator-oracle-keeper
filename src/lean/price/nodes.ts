@@ -30,7 +30,7 @@ async function text(r: Response, most: number): Promise<string> {
 
 export class Node {
   ok = 0; failed = 0; /** of the last failure: the HTTP status, the number of a JSON-RPC error, 1 = no answer in time, 2 = not an answer, 3 = too long */ code = 0;
-  private inRow = 0; private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
+  private inRow = 0; /** failures that were counted in the row so far */ private counted = 0; private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
   /** (it starts with none kept and asks only when they are all there: a process that starts again and again makes no more calls than one that runs) */
   constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) { this.filledAt = env.now(); }
   get most(): number { return this.cfg.maxAccounts ?? 100; }
@@ -41,8 +41,9 @@ export class Node {
     this.left = Math.min(BURST, this.left + (Math.max(0, t - this.filledAt) / 1_000) * rate); this.filledAt = t; this.full ||= this.left >= BURST; return this.full && this.left >= n;
   }
 
-  private async call(method: string, params: unknown[], most: number): Promise<unknown> {
-    const { env, cfg } = this, stop = new AbortController(); this.left--;
+  /** `read`: what the answer says; bad() when it is none */
+  private async call<T>(method: string, params: unknown[], most: number, read: (result: unknown) => T): Promise<T> {
+    const { env, cfg, counted } = this, stop = new AbortController(); this.left--;
     try {
       const ask = (async () => {
         const r = await env.fetch(cfg.url, { method: "POST", headers: { "content-type": "application/json", ...cfg.headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: stop.signal });
@@ -52,24 +53,25 @@ export class Node {
         return j?.result;
       })();
       const got = await Promise.race([ask, env.sleep(CALL_MS).then(() => { throw new Refused(1); })]);
-      this.ok++; this.inRow = 0; return got;
+      const said = read(got); this.ok++; this.inRow = 0; return said;
     } catch (e) {
       stop.abort(); // nothing more of it is read
-      this.failed++; this.code = e instanceof Refused ? e.code : 2; const said = this.code !== 429 ? 0 : Math.min(MOST_REST_MS, Math.max(REST_MS, e instanceof Refused ? e.restMs : 0)), row = this.code === 1 || ++this.inRow < FAILS ? 0 : Math.min(FAILING_REST_MS, REST_MS * 2 ** (this.inRow - FAILS));
+      this.failed++; this.code = e instanceof Refused ? e.code : 2; const said = this.code !== 429 ? 0 : Math.min(MOST_REST_MS, Math.max(REST_MS, e instanceof Refused ? e.restMs : 0)), /* calls that were out together and fail together are one failure */ again = this.code !== 1 && counted === this.counted, row = !again || (this.counted++, ++this.inRow) < FAILS ? 0 : Math.min(FAILING_REST_MS, REST_MS * 2 ** (this.inRow - FAILS));
       if (said || row) this.restUntil = env.now() + Math.max(said, row);
       throw new Refused(this.code);
     }
   }
 
   /** the newest slot that it knows of */
-  async slot(): Promise<number> { const s = await this.call("getSlot", [{ commitment: "processed" }], FRAME_CHARS); return isSlot(s) ? s : this.bad(); }
+  async slot(): Promise<number> { return this.call("getSlot", [{ commitment: "processed" }], FRAME_CHARS, (s) => (isSlot(s) ? s : bad())); }
 
   /** these accounts, all of one moment */
   async picture(keys: string[]): Promise<Picture> {
-    const r = (await this.call("getMultipleAccounts", [keys, { encoding: "base64", commitment: "confirmed" }], FRAME_CHARS + keys.length * ACCOUNT_CHARS)) as { context?: { slot?: unknown }; value?: unknown } | undefined;
-    const slot = r?.context?.slot, v = r?.value; if (!isSlot(slot) || !Array.isArray(v) || v.length !== keys.length) return this.bad();
-    return { slot, at: new Map(keys.map((k, i) => { const a = v[i]; if (a === null) return [k, null]; if (typeof a?.owner !== "string" || typeof a?.data?.[0] !== "string") return this.bad(); return [k, { owner: a.owner, data: Buffer.from(a.data[0], "base64") }]; })) };
+    return this.call("getMultipleAccounts", [keys, { encoding: "base64", commitment: "confirmed" }], FRAME_CHARS + keys.length * ACCOUNT_CHARS, (x) => {
+      const r = x as { context?: { slot?: unknown }; value?: unknown } | undefined, slot = r?.context?.slot, v = r?.value; if (!isSlot(slot) || !Array.isArray(v) || v.length !== keys.length) return bad();
+      return { slot, at: new Map(keys.map((k, i) => { const a = v[i]; if (a === null) return [k, null]; if (typeof a?.owner !== "string" || typeof a?.data?.[0] !== "string") return bad(); return [k, { owner: a.owner, data: Buffer.from(a.data[0], "base64") }]; })) };
+    });
   }
-  private bad(): never { this.failed++; this.code = 2; throw new Refused(2); }
 }
+const bad = (): never => { throw new Refused(2); };
 const isSlot = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) > 0;

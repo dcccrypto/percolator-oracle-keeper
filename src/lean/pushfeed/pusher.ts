@@ -8,7 +8,7 @@ import { appendArchive, digestOf, type BatchDoc } from "./archive.ts";
 import { buildPostTx, minPostSize, planBatches, type Ctx, type TxMode } from "./batch.ts";
 import { BATCH_MAX, KIND, SET_SIZE, parseSet, type PostEntry } from "./client.ts";
 import { parseAnyFeed } from "./feed.ts";
-import type { PusherConn } from "./endpoints.ts";
+import { slotOf, type PusherConn } from "./endpoints.ts";
 import { newMarketHealth, writeHealth, type HealthDoc } from "./health.ts";
 import { errText, pfp, Said, type Log } from "./log.ts";
 import { allowlistCheck, type LoadedPolicy, type Policy } from "./policy.ts";
@@ -187,7 +187,7 @@ export class PushFeedPusher {
     if (slot > this.newest.slot) this.newest = { slot, ms: this.now() };
     // the slot says it whatever the two clocks say: a chain's clock that is a minute ahead of ours hides for a minute that a node stands
     const still = this.still(), stands = still >= STILL_SEC; if (stands) this.logOnce("alert:stands", pfp("ALERT", { kind: "chain_stands", slot: this.newest.slot, sec: Math.floor(still / 60) * 60 }));
-    if (stands || (off !== undefined && off > CLOCK_ALARM_SEC)) void conn.behind?.(slot).catch(() => {});
+    if (stands || (off !== undefined && off > CLOCK_ALARM_SEC)) void conn.behind?.(Math.min(slot, slotOf(clock) || slot)).catch(() => {});
     const setInfo = value[0];
     if (!setInfo || !setInfo.owner.equals(this.o.programId) || setInfo.data.length !== SET_SIZE) throw new Said("set account missing or not owned by the program");
     const set = parseSet(Buffer.from(setInfo.data));

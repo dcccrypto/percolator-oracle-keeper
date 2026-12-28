@@ -2,7 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Sim, one } from "./corpus/sim.ts";
-import { Node } from "./nodes.ts";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import { Node, type Env } from "./nodes.ts";
+import type { createPrices } from "./index.ts";
+type PriceCfg = Parameters<typeof createPrices>[1];
 
 const scene = async () => { const s = await Sim.make({ markets: Array.from({ length: 10 }, (_, i) => one(`T${i}`)), seed: 3 }); s.cfg.providers[1]!.callsPerSecond = 0.3; (s.cfg as { rooms?: boolean }).rooms = false; return s; };
 /** calls a second at each place over five minutes, with these places refusing from second 5 on */
@@ -31,4 +34,28 @@ test("a place rests after three failures in a row, and not after one or two", as
   assert.deepEqual([await ask(false), await ask(false), await ask(true), await ask(false), await ask(false)], [true, true, true, true, true]);
   const rests: number[] = []; for (let i = 0; i < 5; i++) { assert.equal(await ask(false), false); rests.push(rest()); } assert.deepEqual(rests, [700, 1_400, 2_800, 3_000, 3_000]);
   assert.equal(await ask(true), true); assert.equal(await ask(false), true);
+});
+/** a place that answers with `say()`, at a time that stands */
+const place = (say: () => Response) => { const c = { t: 0, calls: 0 }; return Object.assign(c, { node: new Node("n", { now: () => c.t, sleep: () => new Promise<void>(() => {}), log: () => {}, store: { get: () => undefined, set: () => {} }, fetch: (async () => { c.calls++; return say(); }) as unknown as typeof fetch }, { url: "http://x" }) }); };
+const said = (result: unknown) => () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result })), KEY = "11111111111111111111111111111111", acc = { owner: KEY, data: ["", "base64"] };
+for (const [name, result] of [["nothing", null], ["no slot", { context: {}, value: [acc] }], ["too few accounts", { context: { slot: 5 }, value: [] }], ["an account without data", { context: { slot: 5 }, value: [{ owner: KEY }] }]] as const) test(`an answer with ${name} is no answer: it is counted as failed, and the place rests as for a refusal`, async () => {
+  const p = place(said(result)); for (let i = 0; i < 3; i++) { assert.equal(p.node.may(), true); await assert.rejects(p.node.picture([KEY])); }
+  assert.equal(p.node.may(), false); assert.deepEqual([p.node.ok, p.node.failed, p.node.code], [0, 3, 2]); p.t += 700; assert.equal(p.node.may(), true);
+});
+test("a slot that is none: the same", async () => { const p = place(said("5")); for (let i = 0; i < 3; i++) await assert.rejects(p.node.slot()); assert.equal(p.node.may(), false); assert.deepEqual([p.node.ok, p.node.failed], [0, 3]); });
+test("calls that go out together and fail together are one failure; the third such round rests it", async () => {
+  const p = place(() => new Response("", { status: 503 })), round = () => Promise.allSettled([p.node.slot(), p.node.slot(), p.node.slot(), p.node.slot()]);
+  await round(); assert.equal(p.node.may(), true); await round(); assert.equal(p.node.may(), true); await round(); assert.equal(p.node.may(), false); assert.equal(p.node.failed, 12);
+});
+test("a pool that names new accounts every time is asked for with the others, every 3 s, not 3 times a second", { timeout: 60_000 }, async () => {
+  const s = await scene(), P = s.world.providers; let was: number[] = [], all: number[] = [];
+  const market = { id: "ODD", pools: [{ dex: "raydium-cpmm", pool: Keypair.generate().publicKey.toBase58(), baseMint: Keypair.generate().publicKey.toBase58(), quoteMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", baseDecimals: 6, quoteDecimals: 6 }], maxSpreadBps: 200, dexVol24hUsd: 0 } as unknown as PriceCfg["markets"][number], at = market.pools[0]!.pool;
+  const odd = () => { const d = Buffer.alloc(637), to = (k: string | undefined, o: number) => (k ? new PublicKey(k) : Keypair.generate().publicKey).toBuffer().copy(d, o); Buffer.from([247, 237, 227, 245, 215, 195, 222, 70]).copy(d); to(undefined, 8); to(undefined, 72); to(undefined, 104); to(market.pools[0]!.baseMint, 168); to(market.pools[0]!.quoteMint, 200); d[331] = 6; d[332] = 6; return d.toString("base64"); };
+  const make = (s as unknown as { make: (env: Env, cfg: PriceCfg) => unknown }).make;
+  (s as unknown as { make: unknown }).make = (env: Env, cfg: PriceCfg) => make({ ...env, fetch: (async (u: string, i: { body: string }) => {
+    const r = await env.fetch(u, i as RequestInit), { method, params } = JSON.parse(i.body) as { method: string; params: [string[]] }, k = method === "getMultipleAccounts" ? params[0].indexOf(at) : -1; if (k < 0 || !r.ok) return r;
+    const j = (await r.json()) as { result: { value: unknown[] } }; j.result.value[k] = { owner: "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C", data: [odd(), "base64"], lamports: 1, executable: false }; return new Response(JSON.stringify(j));
+  }) as unknown as typeof fetch }, { ...cfg, markets: [...cfg.markets, market] });
+  try { s.start(); await s.run(60); was = P.map((p) => p.calls); await s.run(180); all = P.map((p, i) => (p.calls - was[i]!) / 120); } finally { s.close(); }
+  console.log(`one odd pool among ten good ones: ${all.map((r) => r.toFixed(2)).join(", ")} calls a second`); for (const i of [0, 2]) assert.ok(all[i]! < 1.4, `place ${i + 1}: ${all[i]!.toFixed(2)} calls a second`);
 });

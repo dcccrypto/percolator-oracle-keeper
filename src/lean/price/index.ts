@@ -98,7 +98,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
         while (!node.may()) { if (!on || !deep) return none(-1); await env.sleep(TICK_MS); }
         try { const p = await node.picture(keys.slice(k, k + node.most)); slot = p.slot; for (const [x, a] of p.at) at.set(x, a); } catch { return none(0); }
       }
-      for (const m of c.ms) { let s: Says | undefined; try { s = says(m, at, plan, deep); } catch (e) { if (!(e instanceof More)) throw e; if (again) more.push(m); else use(m, undefined, 0); continue; } for (const l of legs(m)) { const why = plan.mute.get(l.pool); if (why) mute[i]!.set(l.pool, { why, t: now() }); else mute[i]!.delete(l.pool); } use(m, s, slot); }
+      for (const m of c.ms) { let s: Says | undefined; try { s = says(m, at, plan, deep); } catch (e) { if (!(e instanceof More)) throw e; if (again) more.push(m); else use(m, undefined, slot); /* it has answered, only without a price */ continue; } for (const l of legs(m)) { const why = plan.mute.get(l.pool); if (why) mute[i]!.set(l.pool, { why, t: now() }); else mute[i]!.delete(l.pool); } use(m, s, slot); }
     };
     if (deep) for (const c of calls) await make(c); else await Promise.all(calls.map(make));
     if (more.length) await ask(i, more, deep, use, false);

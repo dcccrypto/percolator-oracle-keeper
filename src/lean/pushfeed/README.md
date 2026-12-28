@@ -18,7 +18,7 @@ It refuses to start when an RPC endpoint does not report the expected genesis (m
 | var | meaning |
 |---|---|
 | `PFP_PROVIDERS` | file with the three providers of the tokens' pools (`../price/settings.ts`): `[{"url": "https://...", "header": "x-api-key", "keyFile": "/...", "maxAccounts": 100}, ...]`. No key in a url |
-| `PFP_RPC_URL` (+ `PFP_RPC_FALLBACKS`, comma list) | devnet RPC for reads and sends; the genesis is checked at start and before each switch. The next one takes over after two failed calls in a row, and when the one in use is 30 slots or more behind it: a node that has stopped following the chain answers every call. That is looked at when no new slot has come for 12 s or the chain's clock is more than 10 s behind ours, every 30 s at most |
+| `PFP_RPC_URL` (+ `PFP_RPC_FALLBACKS`, comma list) | devnet RPC for reads and sends; the genesis is checked at start and before each switch. The next one takes over after two failed calls in a row, and when the one in use is 30 slots or more behind it: a node that has stopped following the chain answers every call. How far a node is, its clock account says too, not only the slot it names. That is looked at when no new slot has come for 12 s or the chain's clock is more than 10 s behind ours: all the others are asked at once, with 5 s to answer, every 30 s at most, and after 12 s when ours has not moved |
 | `PFP_EXPECT_GENESIS` | another expected genesis (local validator); mainnet's is refused |
 | `PFP_KEYPAIR`, `PFP_PROGRAM_ID`, `PFP_SET` | key file, PushFeed program, set |
 | `PFP_RELAY_PROGRAM`, `PFP_CORE_PROGRAM` | FeedRelay and Core of the stack: which feeds a market reads (`PFP_ADAPTER_PROGRAM` instead of the first for a stack with OracleAdapter) |
