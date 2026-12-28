@@ -64,18 +64,6 @@ A seat that is calm costs nothing: its owner alone can change it, and the list s
 | 120 | 180 | 71 slots |
 | 240 | 400 | 70 slots |
 
-**The number of markets counts too** (#642). The table is of one market. Each market that falls needs a mark of its own about every 25 slots, and few marks fit into one transaction. 160 seats with $4,000 of positions in all, every price down by 40 % within 180 s, one worker, two runs each; the longest time under the line:
-
-| markets x seats | 120 requests a minute | 240 |
-|---|---|---|
-| 1 x 160 | 70 and 88 slots | 22 and 32 |
-| 5 x 32 | 76 and 84 | |
-| 10 x 16 | 110 and 142 | 22 and 48 |
-| 20 x 8 | 152 and 158 | 48 and 52 |
-| 40 x 4 | 258 and 264, 88 seats still open after 600 | 80 and 102 |
-
-At 120 a mark was up to 35 % behind its price with 40 markets, and from 20 on some seats owed more than they had at the price itself; no seat was broke at the mark and no buffer paid. So with more than five markets that can fall together a node of a saver should give 240 a minute, and with more than 20 more than that.
-
 Above that they are closed too, later: 200 at 120 a minute took 82 slots. With more than **400 seats** that have a position, on all markets together, the outsider says 1. The limit for the launch should be there.
 
 Winners of a pool past its stop: with 400 small ones beside a large one, at 120 a minute, one of them is served within 8 slots all the time, the large one is marked after 4 and closed after 23 (`CROWD_WINS`). To close all 400 takes many minutes; the mark waits meanwhile. Small seats on the pool's own side, 400 and 600 of them, with somebody who opens more elsewhere all the time: 19 to 21 slots (`REVIEW_S1`; 1,303 with the head before).
