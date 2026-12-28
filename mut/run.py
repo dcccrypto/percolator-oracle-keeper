@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from queue import Queue
 shard,of=int(sys.argv[1]),int(sys.argv[2]); A=json.load(open('mut/list.json'))
 if len(sys.argv)>3: only=set(json.load(open(sys.argv[3]))); A=[m for m in A if m['what'].replace('\n',' ') in only]
-L=[m for i,m in enumerate(A) if i%of==shard]; root=os.getcwd(); W=Queue(); FAST=[f'src/lean/saver/{f}.test.ts' for f in ('saver','nodes','lanes','e2e/work','e2e/reader')]; LIMIT={}
+L=[m for i,m in enumerate(A) if i%of==shard]; root=os.getcwd(); W=Queue(); FAST=[f'src/lean/saver/{f}.test.ts' for f in ('saver','nodes','lanes','drains','e2e/work','e2e/reader')]; LIMIT={}
 for k in range(4):
     d=f'/tmp/w{k}'; os.makedirs(d,exist_ok=True)
     for x in ('src','package.json','tsconfig.json'): (shutil.copytree if os.path.isdir(x) else shutil.copy)(x,f'{d}/{x}')
