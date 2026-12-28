@@ -1,39 +1,40 @@
 # Percolator Devnet Keeper Kit
 
-Anyone with a Solana devnet wallet can keep Percolator's devnet launch markets alive. No special permission or allowlist is needed. Requires **Node >= 20** and **pnpm** (`corepack enable pnpm`).
+Anyone with a Solana devnet wallet can keep Percolator's devnet launch markets alive. No allowlist is needed. Requires **Node >= 20** and **pnpm** (`corepack enable pnpm`).
 
-## Run it
+## Run it (works from any empty folder)
 
 ```bash
-git clone https://github.com/dcccrypto/percolator-oracle-keeper.git && cd percolator-oracle-keeper && pnpm install
-./bin/keeper-kit.mjs                           # 1. dry run (default): creates wallet, prints <PUBKEY>, sends nothing
-solana airdrop 2 <PUBKEY> --url devnet         # 2. fund on devnet before --live (or use https://faucet.solana.com)
-./bin/keeper-kit.mjs --live                    # 3. live on devnet: signs and sends (add --rpc url1,url2 for failover)
+git clone https://github.com/dcccrypto/percolator-oracle-keeper.git && pnpm --dir percolator-oracle-keeper install
+KEEPER="$PWD/percolator-oracle-keeper/bin/keeper-kit.mjs"
+"$KEEPER" --init                               # 1. creates 0600 devnet wallet, prints <PUBKEY>, exits
+solana airdrop 2 <PUBKEY> --url devnet         # 2. fund on devnet (or https://faucet.solana.com)
+"$KEEPER" --live                               # 3. live on devnet: signs and sends
 ```
 
-Works from this folder or any empty folder (`pnpm keeper-kit` also works; direct `./bin/keeper-kit.mjs` avoids `pnpm` echoing CLI flags).
+For private or failover devnet RPC nodes, store them in a file or enter them at a prompt (never on the command line):
+`"$KEEPER" --rpc-prompt` (saves mode `0600` `~/.percolator-keeper/rpc-urls.txt`) or `"$KEEPER" --rpc-file <existing-file>`.
 
 ## What it does, costs, and earns
 
-- **Does:** Reads all live devnet markets (`dex 5CuDem...`, RiskController `6974447d`, FeedRelay `7047de28`), updates stale mark prices, closes seats below maintenance margin, and unwinds winners when a pool hits its stop.
-- **Costs:** ~`0.34` devnet SOL/day typical (1 RPC node, 4 active markets; ~`0.0000053` SOL/tx lowest fee). Daily priority fees above the lowest fee are capped at `1 SOL/day` (`--fee-day`).
-- **Earns:** **`0 SOL/day` (nothing).** The devnet programs pay no keeper bounty; trading fees go to the protocol, market creator, loss buffer, and pool. You spend free devnet SOL to keep markets healthy or protect your own positions.
-- **Purse alerts:** Refuses `--live` at `0 SOL`, warns below `0.5 SOL`, alerts critical below `0.1 SOL`, and notifies if today's priority-fee purse runs low.
+- **Does:** Reads live devnet markets (`dex 5CuDem...`, RiskController `6974447d`, FeedRelay `7047de28`), updates stale marks, closes under-margin seats, and unwinds winners when a pool hits its stop.
+- **Costs:** ~`0.34` devnet SOL/day typical (1 node, 4 active markets; ~`0.0000053` SOL/tx lowest fee). The stated daily ceiling (`1.46` SOL/day default: `0.46` base + `1.00` `--fee-day`) is a **hard 24h sum** over all fees, ATA rent, starts, and restarts, persisted in a file.
+- **Earns:** **`0 SOL/day` (nothing).** Devnet programs pay no keeper bounty; you spend free devnet SOL.
+- **Purse floor:** Refuses `--live` and stops sending if balance is unread or below the stated 1-hour floor (`ceiling / 24`, e.g. `0.0609` SOL default). Warns below `0.5` SOL, critical below `0.1` SOL.
 
-## Wallet & safety
+## Safety
 
-- **Key file path only, never printed:** Creates `~/.percolator-keeper/devnet-keypair.json` (mode `0600`) or reads `--key <path>.json` (`~` expanded). Never paste a raw secret key or seed phrase — invalid `--key` values are refused without echoing them, and RPC keys/tokens are hidden from logs, errors, and `ps`.
-- **Dry run & devnet only:** Dry run is default (`--dry-run` / `DRY_RUN=1` always beats `--live`). Refuses mainnet flags, env vars, URLs, manifests, and non-devnet RPC genesis hashes; continues on healthy nodes if a secondary `--rpc` is down.
+- **Secrets:** Never prints or stores what you typed. Keys come only from the default `0600` file or an existing valid `0600` keypair file. Nodes print as host only; node answers never print (kind/code only).
+- **Devnet only & one key, one keeper:** Dry run is default (`--dry-run` / `DRY_RUN=1` beats `--live`). Re-checks devnet genesis before each send, within a minute, and on every node change; non-devnet stops with no key used. A per-key lock stops a second copy.
 
 ## Useful options
 
 | Flag (`--flag val` or `--flag=val`) | Default | Purpose |
 |---|---|---|
-| `--live` | off (dry run) | Sign and send transactions on devnet (requires funded wallet) |
-| `--key <path>` | `~/.percolator-keeper/devnet-keypair.json` | Solana keypair `.json` file path (0600, `~` supported) |
-| `--rpc <url>` | `https://api.devnet.solana.com` | Devnet `https://` RPC URL (repeat or comma-separate for failover) |
-| `--rpm <n>` | `60` | Requests/min per node (`120`–`240` for a private RPC) |
-| `--role <name>` | `saver` | `saver` (keep pools/seats safe), `helper` (idle marks/fees), `outsider` (read-only) |
-| `--manifest <path\|url>` | shipped `devnet-launch.json` | Custom devnet manifest file (`~` supported) or `https://` URL |
-| `--duration <sec>` | unlimited | Stop cleanly after N seconds (good for dry-run checks) |
-| `--explain` | — | Print plain-words summary of role, cost, and earnings, then exit |
+| `--init` | off | Create/show devnet wallet, cost, floor, and exit |
+| `--live` | off (dry run) | Sign and send on devnet (requires balance >= floor) |
+| `--rpc-prompt` / `--rpc-file <file>` | `api.devnet.solana.com` | Read devnet `https://` RPC nodes from prompt or existing file |
+| `--key <existing-file>` | `~/.percolator-keeper/devnet-keypair.json` | Existing `0600` Solana keypair `.json` file (`~` expanded) |
+| `--role <name>` / `--rpm <n>` / `--fee-day <sol>` | `saver` / `60` / `1` | Role (`saver`/`helper`/`outsider`), rate, and daily priority cap |
+| `--manifest <file\|url>` / `--health [file]` | shipped / off | Devnet manifest or health JSON (default or existing file) |
+| `--duration <sec>` / `--explain` | unlimited | Stop cleanly after N seconds, or print summary and exit |

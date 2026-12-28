@@ -368,9 +368,8 @@ describe("keeper-kit URL and error scrubbing", () => {
     const dir = mkTmp("dir-as-key-");
     const fakeDir = path.join(dir, "tricky.json");
     fs.mkdirSync(fakeDir);
-    const opts = parseKitArgs(["--explain", "--key", fakeDir], {}, dir);
-    await assert.rejects(
-      () => runKeeperKit(opts, { env: {}, log: () => undefined }),
+    assert.throws(
+      () => parseKitArgs(["--explain", "--key", fakeDir], {}, dir),
       (e: unknown) => e instanceof KitRefusalError && /file path/i.test(e.message) && !e.message.includes("tricky.json"),
     );
   });
@@ -408,7 +407,8 @@ describe("keeper-kit onboarding, tilde paths, flags, funding before --live, and 
       assert.equal(fs.existsSync(homeKeyPath), true);
       const homeKp = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(homeKeyPath, "utf8"))));
 
-      // Second run passes KEEPER_KEYPAIR=~/... plus --manifest ~/... and --health ~/...
+      // Second run passes KEEPER_KEYPAIR=~/... plus --manifest ~/... and existing --health ~/...
+      fs.writeFileSync(path.join(home, "health.json"), "{}\n");
       const second = await runProc(
         process.execPath,
         [BIN_PATH, "--rpc", rpc.url, "--manifest", "~/custom-manifest.json", "--health", "~/health.json", "--duration", "1"],
@@ -452,6 +452,13 @@ describe("keeper-kit onboarding, tilde paths, flags, funding before --live, and 
   it("supports --flag=value syntax across all value-taking flags", () => {
     const pk = Keypair.generate().publicKey.toBase58();
     const home = mkTmp("eq-home-");
+    const keyPath = path.join(home, "k.json");
+    const manifestPath = path.join(home, "m.json");
+    const healthPath = path.join(home, "h.json");
+    fs.writeFileSync(keyPath, JSON.stringify(Array.from(Keypair.generate().secretKey)) + "\n", { mode: 0o600 });
+    fs.chmodSync(keyPath, 0o600);
+    fs.writeFileSync(manifestPath, "{}\n");
+    fs.writeFileSync(healthPath, "{}\n");
     const opts = parseKitArgs(
       [
         "--cluster=devnet",
@@ -472,13 +479,13 @@ describe("keeper-kit onboarding, tilde paths, flags, funding before --live, and 
     );
     assert.equal(opts.role, "helper");
     assert.deepEqual(opts.rpcUrls, ["http://127.0.0.1:8899"]);
-    assert.equal(opts.keyPath, path.join(home, "k.json"));
-    assert.equal(opts.manifestSource, path.join(home, "m.json"));
+    assert.equal(opts.keyPath, fs.realpathSync(keyPath));
+    assert.equal(opts.manifestSource, fs.realpathSync(manifestPath));
     assert.equal(opts.rpm, 120);
     assert.equal(opts.feeDaySol, 0.5);
     assert.equal(opts.warnSol, 0.8);
     assert.equal(opts.critSol, 0.2);
-    assert.equal(opts.healthFile, path.join(home, "h.json"));
+    assert.equal(opts.healthFile, fs.realpathSync(healthPath));
     assert.equal(opts.durationSec, 5);
     assert.equal(opts.watchKeys[0]?.toBase58(), pk);
   });
@@ -604,15 +611,16 @@ describe("keeper-kit multi-RPC failover (dead second node & runtime balance fail
         const logs: string[] = [];
         const ac = new AbortController();
         setTimeout(() => ac.abort(), 350);
-        const opts = parseKitArgs(["--rpc", pair, "--key", path.join(dir, "k.json")], {}, dir);
+        const opts = parseKitArgs(["--rpc", pair], {}, dir);
         const res = await runKeeperKit(opts, { env: {}, log: (l) => logs.push(l), signal: ac.signal, heartbeatMs: 10_000 });
         assert.equal(res.balanceLamports, 2_000_000_000);
         assert.ok(logs.some((l) => /WARNING.*unreachable at startup/i.test(l)), `expected startup warning in logs: ${logs.join("\n")}`);
       }
 
       // A mainnet node in the list must STILL be refused before creating any key
-      const neverKey = path.join(dir, "never-mainnet.json");
-      const badOpts = parseKitArgs(["--rpc", `${good.url},${main.url}`, "--key", neverKey], {}, dir);
+      const mainnetHome = mkTmp("failover-main-");
+      const neverKey = path.join(mainnetHome, ".percolator-keeper", "devnet-keypair.json");
+      const badOpts = parseKitArgs(["--rpc", `${good.url},${main.url}`], {}, mainnetHome);
       await assert.rejects(
         () => runKeeperKit(badOpts, { env: {}, log: () => undefined }),
         (e: unknown) => e instanceof KitRefusalError && /mainnet-beta genesis/i.test(e.message),
@@ -638,7 +646,7 @@ describe("keeper-kit multi-RPC failover (dead second node & runtime balance fail
     const logs: string[] = [];
     const ac = new AbortController();
     try {
-      const opts = parseKitArgs(["--rpc", `${n1.url},${n2.url}`, "--key", path.join(dir, "k.json")], {}, dir);
+      const opts = parseKitArgs(["--rpc", `${n1.url},${n2.url}`], {}, dir);
       setTimeout(() => {
         node1Down = true;
         bal = 0;

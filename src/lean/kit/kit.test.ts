@@ -200,9 +200,9 @@ describe("keeper-kit mainnet refusals", () => {
   it("refuses an innocuous RPC URL whose live getGenesisHash returns mainnet, before creating any key", async () => {
     const rpc = await startMockRpc({ genesis: MAINNET_GENESIS });
     const dir = mkTmp();
-    const keyFile = path.join(dir, "should-not-be-created.json");
+    const keyFile = path.join(dir, ".percolator-keeper", "devnet-keypair.json");
     try {
-      const opts = parseKitArgs(["--rpc", rpc.url, "--key", keyFile, "--duration", "1"], {}, dir);
+      const opts = parseKitArgs(["--rpc", rpc.url, "--duration", "1"], {}, dir);
       await assert.rejects(
         () => runKeeperKit(opts, { env: {}, log: () => undefined }),
         (e: unknown) => e instanceof KitRefusalError && /mainnet-beta genesis/i.test(e.message),
@@ -380,15 +380,16 @@ describe("keeper-kit dry-run guarantees and mock-RPC end-to-end run", () => {
   it("runs a dry-run loop against a mock devnet RPC, warns on low purse, never prints key bytes, and sends nothing", async () => {
     const rpc = await startMockRpc({ genesis: DEVNET_GENESIS, balanceLamports: 200_000_000 });
     const dir = mkTmp();
-    const keyFile = path.join(dir, "keeper.json");
+    const keyFile = path.join(dir, ".percolator-keeper", "devnet-keypair.json");
     const healthFile = path.join(dir, "health.json");
+    fs.writeFileSync(healthFile, "{}\n");
     const logs: string[] = [];
     const ac = new AbortController();
     setTimeout(() => ac.abort(), 450);
 
     try {
       const opts = parseKitArgs(
-        ["--rpc", `${rpc.url}/?api-key=MOCK_SECRET_XYZ`, "--key", keyFile, "--health", healthFile],
+        ["--rpc", `${rpc.url}/?api-key=MOCK_SECRET_XYZ`, "--health", healthFile],
         {},
         dir,
       );
