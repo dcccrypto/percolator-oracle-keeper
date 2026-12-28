@@ -1,196 +1,423 @@
-x dice 34301238 EVERY 18
-o dice 34000049 SHIFT 13
-o dice 34000049 SHIFT 17
-o dice 34301238 SHIFT 28
-o dice 34301238 SHIFT 13
-o dice 34000049 SHIFT 19
-x dice 34000049 EVERY 7
-o dice 34000049 SHIFT 6
-o dice 34301238 EVERY 3
-x dice 34000049 SHIFT 10
-x dice 34000049 SHIFT 19
-o dice 34301238 EVERY 19
-o dice 34000049 EVERY 18
-x dice 34000049 SHIFT 12
-o dice 34301238 SHIFT 17
-o dice 34000049 SHIFT 26
-x dice 34000049 SHIFT 11
-x dice 34301238 SHIFT 1
-o dice 34000049 SHIFT 28
-x dice 34301238 SHIFT 11
-x dice 34000049 EVERY 16
-x dice 34000049 EVERY 19
-x dice 34000049 SHIFT 23
-x dice 34000049 EVERY 12
-x dice 34301238 SHIFT 21
-o dice 34000049 SHIFT 23
-o dice 34000049 EVERY 17
-x dice 34301238 SHIFT 3
-o dice 34301238 EVERY 17
-o dice 34301238 EVERY 6
-x dice 34301238 SHIFT 26
-o dice 34000049 SHIFT 3
-x dice 34301238 EVERY 19
-x dice 34000049 SHIFT 6
-x dice 34301238 SHIFT 5
-o dice 34301238 SHIFT 20
-o dice 34301238 SHIFT 16
-x dice 34301238 SHIFT 28
-o dice 34000049 EVERY 12
-x dice 34301238 EVERY 9
-x dice 34000049 EVERY 2
-o dice 34301238 EVERY 11
-x dice 34000049 SHIFT 24
-o dice 34301238 SHIFT 25
-o dice 34000049 EVERY 2
-o dice 34000049 SHIFT 15
-x dice 34301238 SHIFT 4
-x dice 34000049 SHIFT 16
-o dice 34301238 SHIFT 5
-x dice 34000049 none 0
-x dice 34000049 SHIFT 15
-o dice 34301238 EVERY 7
-o dice 34000049 SHIFT 22
-o dice 34301238 SHIFT 21
-o dice 34000049 none 0
-o dice 34000049 SHIFT 24
-o dice 34301238 SHIFT 19
-o dice 34301238 EVERY 5
-o dice 34000049 SHIFT 27
-o dice 34301238 SHIFT 2
-o dice 34301238 SHIFT 30
-x dice 34301238 SHIFT 25
-x dice 34301238 SHIFT 17
-x dice 34000049 SHIFT 25
-o dice 34301238 SHIFT 27
-x dice 34000049 EVERY 13
-x dice 34301238 EVERY 8
-x dice 34301238 SHIFT 8
-o dice 34301238 SHIFT 6
-x dice 34301238 SHIFT 9
-o dice 34000049 EVERY 13
-o dice 34301238 EVERY 4
-x dice 34000049 SHIFT 1
-x dice 34000049 SHIFT 22
-x dice 34000049 SHIFT 29
-x dice 34301238 SHIFT 10
-x dice 34301238 EVERY 17
-x dice 34000049 EVERY 11
-x dice 34301238 SHIFT 20
-o dice 34301238 EVERY 9
-x dice 34000049 EVERY 14
-x dice 34000049 SHIFT 8
-x dice 34301238 EVERY 2
-o dice 34301238 SHIFT 15
-o dice 34301238 EVERY 15
-x dice 34301238 EVERY 10
-x dice 34301238 EVERY 6
-o dice 34301238 SHIFT 23
-x dice 34000049 EVERY 5
-x dice 34301238 SHIFT 13
-o dice 34000049 EVERY 3
-o dice 34000049 SHIFT 7
-x dice 34301238 SHIFT 22
-o dice 34000049 SHIFT 5
-o dice 34000049 SHIFT 8
-o dice 34000049 EVERY 7
-o dice 34000049 SHIFT 11
-x dice 34301238 EVERY 7
-o dice 34000049 EVERY 4
-o dice 34000049 SHIFT 1
-o dice 34000049 EVERY 19
-x dice 34301238 SHIFT 12
-o dice 34301238 SHIFT 14
-x dice 34301238 EVERY 4
-x dice 34301238 EVERY 11
-x dice 34000049 EVERY 15
-x dice 34301238 SHIFT 16
-o dice 34000049 EVERY 5
-x dice 34000049 EVERY 10
-x dice 34301238 SHIFT 15
-o dice 34301238 EVERY 18
-x dice 34301238 EVERY 15
-x dice 34301238 SHIFT 29
-o dice 34301238 SHIFT 7
-x dice 34000049 SHIFT 13
-o dice 34000049 EVERY 14
-o dice 34301238 SHIFT 11
-x dice 34301238 SHIFT 6
-o dice 34301238 none 0
-x dice 34301238 EVERY 14
-x dice 34301238 SHIFT 7
-x dice 34000049 SHIFT 7
-o dice 34000049 SHIFT 21
-x dice 34000049 SHIFT 26
-o dice 34000049 EVERY 10
-o dice 34000049 SHIFT 30
-o dice 34000049 SHIFT 10
-x dice 34301238 SHIFT 24
-x dice 34000049 EVERY 4
-o dice 34000049 EVERY 16
-x dice 34301238 SHIFT 18
-x dice 34000049 SHIFT 30
-x dice 34000049 SHIFT 4
-o dice 34301238 SHIFT 26
-x dice 34301238 EVERY 3
-o dice 34000049 SHIFT 18
-o dice 34000049 SHIFT 12
-x dice 34000049 SHIFT 3
-x dice 34301238 EVERY 5
-o dice 34000049 SHIFT 25
-o dice 34000049 EVERY 9
-x dice 34000049 SHIFT 28
-x dice 34000049 EVERY 8
-o dice 34301238 SHIFT 24
-x dice 34301238 SHIFT 2
-o dice 34000049 EVERY 15
-x dice 34000049 EVERY 9
-o dice 34000049 EVERY 6
-o dice 34301238 SHIFT 1
-x dice 34301238 EVERY 16
-x dice 34301238 SHIFT 14
-o dice 34000049 SHIFT 16
-x dice 34000049 SHIFT 5
-x dice 34000049 SHIFT 17
-x dice 34301238 SHIFT 23
-x dice 34000049 EVERY 18
-x dice 34000049 SHIFT 14
-o dice 34301238 EVERY 14
-x dice 34000049 EVERY 17
-x dice 34000049 SHIFT 20
-o dice 34000049 SHIFT 20
-x dice 34000049 SHIFT 27
-x dice 34301238 SHIFT 19
-x dice 34000049 SHIFT 18
-x dice 34301238 none 0
-o dice 34301238 SHIFT 10
-x dice 34000049 SHIFT 9
-x dice 34000049 EVERY 3
-o dice 34301238 SHIFT 29
-o dice 34301238 SHIFT 8
-o dice 34301238 EVERY 2
-o dice 34301238 EVERY 12
-o dice 34301238 SHIFT 3
-o dice 34301238 SHIFT 9
-o dice 34301238 EVERY 10
-o dice 34301238 SHIFT 18
-x dice 34000049 SHIFT 2
-o dice 34301238 SHIFT 22
-o dice 34301238 EVERY 13
-x dice 34000049 SHIFT 21
-o dice 34301238 EVERY 8
-o dice 34000049 SHIFT 29
-x dice 34301238 EVERY 13
-o dice 34301238 EVERY 16
-x dice 34301238 SHIFT 30
-o dice 34000049 EVERY 8
-x dice 34301238 SHIFT 27
-o dice 34000049 SHIFT 14
-o dice 34000049 SHIFT 4
-o dice 34301238 SHIFT 12
-o dice 34000049 EVERY 11
-o dice 34000049 SHIFT 9
-x dice 34301238 EVERY 12
-x dice 34000049 EVERY 6
-o dice 34000049 SHIFT 2
-o dice 34301238 SHIFT 4
+x risk2-flow 120 40 60 8 171
+x lossy 30 25 60 0 77 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 73 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 10 175
+x lossy 60 6 60 0 71 \'{\"perSec\":2}\'
+x attacker-reopen 60 4 60 new 1
+x lossy 30 25 60 0 74 \'{\"short\":0.5}\'
+x lossy 30 25 120 0 73 \'{\"perSec\":2}\'
+x risk2-flow 100 30 60 10 71 240 \'{\"nulls\":0.1}\'
+x lossy 40 40 60 0 72 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 72 \'{\"short\":0.5}\'
+x conv-atonce 40 40 60 0 25
+x risk2-flow 120 40 60 8 92
+x lossy 30 25 60 0 73 \'{\"perSec\":1}\'
+x lossy 60 6 60 0 72 \'{\"nulls\":0.1}\'
+x attacker-dry 40 101 60 dry 100
+x lossy 60 6 60 0 72 \'{\"loses\":0.4}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"short\":0.5}\'
+x lossy 40 30 120 0 72 \'{\"perSec\":2}\'
+x conv-stream 80 40 120 6 72
+x risk2-flow 100 30 60 10 71 240 \'{\"perSec\":1}\'
+x lossy 30 25 60 0 77 \'{\"loses\":0.4}\'
+x drain 60 40 16 15
+x many2 100 120 any
+x lossy 30 25 60 0 75 \'{\"short\":0.5}\'
+x risk-stale 120 100 10 stale 100 60 8
+x crowd 300 120 hopeless
+x conv-issue620 400 120
+x lossy 60 6 120 0 72 \'{\"perSec\":4}\'
+x attacker-reopen 60 4 60 new 2
+x risk2-flow 100 30 120 4 72 240 \'{\"perSec\":4}\'
+x lossy 60 6 120 0 73 \'{\"perSec\":4}\'
+x risk2-flow 100 30 60 10 72 240 \'{\"fails\":0.3}\'
+x lossy 60 6 60 0 72 \'{\"perSec\":2}\'
+x risk-stale 60 48 10 stale 100 60 8
+x lossy 30 25 120 0 73 \'{\"perSec\":4}\'
+x lossy 40 30 60 0 71 \'{\"perSec\":2}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"lag\":20}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"perSec\":2}\'
+x lossy 40 40 60 0 71 \'{\"loses\":0.4}\'
+x attacker-spread 50 1 100 60
+x attacker-reopen 60 4 60 flat 3
+x risk2-flow 120 40 60 6 91
+x lossy 40 30 120 0 71 \'{\"perSec\":4}\'
+x attacker-reopen 60 4 60 flat 2
+x attacker-newdry 40 1 60 silent
+x conv-atonce 20 20 120 0 53
+x risk2-flow 100 30 60 10 71 240 \'{\"lag\":20}\'
+x risk2-window 120 limit 20 60 73
+x risk2-flow 100 30 60 10 72 240 \'{\"lag\":20}\'
+x risk2-window 60 resume 112 0 79
+x risk2-flow 100 30 120 4 71 240 \'{\"short\":0.5}\'
+x risk2-flow 60 30 60 10 171
+x lossy 40 30 60 0 72 \'{\"perSec\":1}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"nulls\":0.1}\'
+x risk2-window 120 limit 20 60 79
+x lossy 30 25 60 0 72 \'{\"lag\":20}\'
+x risk2-window 60 control 30 45 71
+x conv-back worst 75 85 0 6
+x lossy 60 6 60 0 73 \'{\"fails\":0.3}\'
+x lossy 40 30 120 0 71 \'{\"nulls\":0.1}\'
+x lossy 30 25 60 0 71 \'{\"lag\":20}\'
+x conv-atonce 16 15 60 0 54
+x risk2-flow 100 30 60 10 71 240 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 72 \'{\"lag\":20}\'
+x risk2-flow 120 40 60 10 171
+x lossy 30 25 60 0 74 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 71 \'{\"nulls\":0.1}\'
+x conv-atonce 40 40 60 0 71
+x lossy 30 25 60 0 75 \'{\"loses\":0.4}\'
+x lossy 40 30 120 0 73 \'{\"perSec\":4}\'
+x conv-dry2 40 100 60 1 1 1
+x risk2-flow 100 30 60 10 72 240 \'{\"short\":0.5}\'
+x risk2-window 60 limit 20 60 82
+x risk-limit 60 48 10 limit 8 30
+x lossy 60 6 60 0 73 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 73 \'{\"lag\":20}\'
+x lossy 30 25 60 0 78 \'{\"loses\":0.4}\'
+x lossy 30 25 60 0 76 \'{\"loses\":0.4}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 6 92
+x conv-atonce 80 80 120 0 71
+x risk2-flow 100 30 120 4 71 240 \'{\"perSec\":4}\'
+x lossy 40 30 120 0 71 \'{\"perSec\":2}\'
+x attacker-spread 50 25 100 60
+x lossy 40 30 120 0 72 \'{\"lag\":20}\'
+x lossy 40 30 120 0 73 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 6 174
+x conv-dry2 24 100 120 1 12 1
+x lossy 30 25 60 0 71 \'{\"perSec\":1}\'
+x lossy 30 25 60 0 73 \'{\"lag\":20}\'
+x attacker-dry 100 101 120 dry 100
+x attacker-loss 16 15 60 0 54 0.4
+x conv-idle 800 60 2500
+x lossy 40 30 120 0 72 \'{\"short\":0.5}\'
+x attacker-loss 40 30 120 0 51 0.4
+x risk2-flow 120 40 60 8 174
+x risk2-window 60 limit 20 60 79
+x attacker-reopen 60 4 60 new 3
+x conv-back worst 60 81 0 6
+x lossy 40 30 120 0 73 \'{\"perSec\":2}\'
+x more reopen 40 60 42
+x risk2-flow 120 40 60 6 93
+x attacker-newdry 40 1 60 dry
+x lossy 60 6 60 0 73 \'{\"nulls\":0.1}\'
+x risk2-flow 120 40 60 8 172
+x risk2-flow 120 40 60 10 174
+x conv-stream 60 30 60 10 71
+x conv-back worst 60 85 0 6
+x lossy 60 6 60 0 71 \'{\"fails\":0.3}\'
+x conv-stream 80 40 120 6 71
+x lossy 60 6 120 0 72 \'{\"perSec\":2}\'
+x lossy 60 6 60 0 72 \'{\"fails\":0.3}\'
+x conv-issue624 400 60
+x risk2-flow 120 40 60 8 94
+x lossy 30 25 120 0 71 \'{\"perSec\":2}\'
+x crowd 60 60 any
+x lossy 40 40 60 0 73 \'{\"short\":0.5}\'
+x risk2-flow 100 30 60 10 71 240 \'{\"fails\":0.3}\'
+x risk2-flow 100 30 60 10 72 240 \'{\"perSec\":2}\'
+x lossy 30 25 120 0 72 \'{\"perSec\":2}\'
+x lossy 30 25 60 0 72 \'{\"short\":0.5}\'
+x conv-back worst 75 81 0 6
+x lossy 30 25 60 0 78 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 71 \'{\"loses\":0.4}\'
+x risk2-window 120 limit 20 60 71
+x risk-many 120 8 100
+x risk2-flow 100 30 60 10 72 240 \'{\"nulls\":0.1}\'
+x lossy 60 6 120 0 71 \'{\"perSec\":4}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"nulls\":0.1}\'
+x lossy 30 25 60 0 71 \'{\"fails\":0.3}\'
+x risk2-flow 120 40 60 8 91
+x lossy 40 40 60 0 72 \'{\"short\":0.5}\'
+x risk-many 120 30 40
+x risk2-flow 100 30 60 10 73 240 \'{\"short\":0.5}\'
+x lossy 40 30 120 0 73 \'{\"lag\":20}\'
+x lossy 40 30 120 0 73 \'{\"short\":0.5}\'
+x lossy 40 30 60 0 73 \'{\"perSec\":2}\'
+x risk2-flow 120 40 60 10 176
+x lossy 30 25 60 0 73 \'{\"perSec\":2}\'
+x lossy 40 30 60 0 73 \'{\"perSec\":1}\'
+x lossy 40 30 120 0 72 \'{\"fails\":0.3}\'
+x lossy 60 6 60 0 71 \'{\"short\":0.5}\'
+x conv-issue623 80 100 120
+x lossy 40 40 60 0 73 \'{\"loses\":0.4}\'
+x lossy 40 30 120 0 73 \'{\"nulls\":0.1}\'
+x conv-atonce 60 60 60 0 62
+x risk2-window 60 limit 20 60 71
+x conv-back price 112 85 0 6
+x lossy 40 30 120 0 73 \'{\"fails\":0.3}\'
+x risk2-flow 120 40 60 10 173
+x risk2-window 120 limit 20 60 82
+x risk2-flow 120 40 60 8 173
+x more reopen 40 60 43
+x lossy 30 25 60 0 72 \'{\"perSec\":1}\'
+x conv-atonce 60 60 60 0 61
+x risk2-flow 100 30 60 10 72 240 \'{\"loses\":0.4}\'
+x conv-back price 105 81 0 6
+x risk2-window 120 limit 20 60 81
+x lossy 60 6 120 0 73 \'{\"perSec\":2}\'
+x lossy 30 25 60 0 72 \'{\"perSec\":2}\'
+x risk2-window 120 control 30 45 71
+x lossy 30 25 120 0 71 \'{\"perSec\":4}\'
+x risk-many 120 40 100
+x risk2-flow 60 30 60 10 172
+x risk2-window 120 resume 112 0 79
+x crowd 100 120 any
+x lossy 60 6 60 0 71 \'{\"lag\":20}\'
+x lossy 60 6 120 0 71 \'{\"perSec\":2}\'
+x risk2-window 60 limit 20 60 81
+x conv-stream 60 30 60 10 72
+x lossy 40 30 120 0 71 \'{\"loses\":0.4}\'
+x risk-many 60 30 60
+x risk-many 60 40 40
+x lossy 60 6 60 0 73 \'{\"short\":0.5}\'
+x lossy 60 6 60 0 73 \'{\"perSec\":1}\'
+x conv-back price 112 81 0 6
+x risk2-flow 120 40 60 8 93
+x risk-many 60 8 50
+x conv-atonce 80 80 120 0 25
+x more reopen 80 120 41
+x lossy 40 30 60 0 71 \'{\"perSec\":1}\'
+x lossy 60 6 60 0 73 \'{\"perSec\":2}\'
+x lossy 40 30 120 0 72 \'{\"perSec\":4}\'
+x lossy 40 30 120 0 71 \'{\"short\":0.5}\'
+x drain 120 40 40 30
+x risk2-flow 100 30 60 10 73 240 \'{\"loses\":0.4}\'
+x conv-atonce 60 60 60 0 25
+x attacker-reopen 60 4 60 flat 1
+x lossy 30 25 60 0 76 \'{\"short\":0.5}\'
+x more reopen 40 60 41
+x conv-back price 95 85 0 6
+x conv-atonce 40 30 120 0 51
+x risk2-window 60 limit 20 60 73
+x attacker-dry 40 101 60 dry 100 52
+x conv-issue623 40 100 60
+x lossy 30 25 60 0 72 \'{\"nulls\":0.1}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"lag\":20}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"loses\":0.4}\'
+x lossy 60 6 60 0 72 \'{\"perSec\":1}\'
+x conv-issue620 400 60
+x conv-idle 400 60 1500
+x lossy 60 6 60 0 71 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 6 171
+x risk-many 120 8 30 \'{\"fails\":0.2,\"loses\":0.4}\'
+x risk2-flow 120 40 60 6 172
+x lossy 40 30 120 0 71 \'{\"lag\":20}\'
+x lossy 30 25 60 0 71 \'{\"short\":0.5}\'
+x risk2-flow 120 40 60 6 173
+x lossy 40 30 120 0 71 \'{\"fails\":0.3}\'
+x lossy 30 25 60 0 73 \'{\"short\":0.5}\'
+x lossy 30 25 120 0 72 \'{\"perSec\":4}\'
+x lossy 30 25 60 0 72 \'{\"fails\":0.3}\'
+x conv-back price 95 81 0 6
+x risk2-flow 120 40 60 10 172
+x lossy 40 30 120 0 72 \'{\"loses\":0.4}\'
+x lossy 40 30 120 0 72 \'{\"nulls\":0.1}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"fails\":0.3}\'
+x lossy 40 40 60 0 71 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 73 \'{\"nulls\":0.1}\'
+x lossy 40 30 60 0 72 \'{\"perSec\":2}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"fails\":0.3}\'
+x conv-atonce 40 30 120 30 52
+x risk2-flow 100 30 60 10 71 240 \'{\"perSec\":2}\'
+x lossy 30 25 60 0 73 \'{\"fails\":0.3}\'
+x lossy 30 25 60 0 71 \'{\"perSec\":2}\'
+x risk2-flow 100 30 60 10 71 240 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 72 \'{\"loses\":0.4}\'
+x lossy 30 25 60 0 71 \'{\"nulls\":0.1}\'
+x lossy 60 6 60 0 71 \'{\"perSec\":1}\'
+x risk-stale 60 24 10 stale 60 60 8
+x risk2-flow 100 30 60 10 72 240 \'{\"perSec\":1}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"perSec\":2}\'
+x risk-many 120 1 100
+x conv-back price 105 85 0 6
+o starts clean 120 11
+x starts clean 120 11
+o starts clean 120 12
+x starts clean 120 12
+o starts clean 120 13
+x starts clean 120 13
+o starts clean 60 11
+x starts clean 60 11
+o starts clean 60 12
+x starts clean 60 12
+o starts clean 60 13
+x starts clean 60 13
+o starts crash 120 11
+x starts crash 120 11
+o starts crash 120 12
+x starts crash 120 12
+o starts crash 120 13
+x starts crash 120 13
+o starts crash 60 11
+x starts crash 60 11
+o starts crash 60 12
+x starts crash 60 12
+o starts crash 60 13
+x starts crash 60 13
+o starts node 120 11
+x starts node 120 11
+o starts node 120 12
+x starts node 120 12
+o starts node 120 13
+x starts node 120 13
+o starts node 60 11
+x starts node 60 11
+o starts node 60 12
+x starts node 60 12
+o starts node 60 13
+x starts node 60 13
+o starts outage-reads 120 11
+x starts outage-reads 120 11
+o starts outage-reads 120 12
+x starts outage-reads 120 12
+o starts outage-reads 120 13
+x starts outage-reads 120 13
+o starts outage-reads 60 11
+x starts outage-reads 60 11
+o starts outage-reads 60 12
+x starts outage-reads 60 12
+o starts outage-reads 60 13
+x starts outage-reads 60 13
+o starts two-outage-reads 120 11
+x starts two-outage-reads 120 11
+o starts two-outage-reads 120 12
+x starts two-outage-reads 120 12
+o starts two-outage-reads 120 13
+x starts two-outage-reads 120 13
+o starts two-outage-reads 60 11
+x starts two-outage-reads 60 11
+o starts two-outage-reads 60 12
+x starts two-outage-reads 60 12
+o starts two-outage-reads 60 13
+x starts two-outage-reads 60 13
+o starts outage-hang 120 11
+x starts outage-hang 120 11
+o starts outage-hang 120 12
+x starts outage-hang 120 12
+o starts outage-hang 120 13
+x starts outage-hang 120 13
+o starts outage-hang 60 11
+x starts outage-hang 60 11
+o starts outage-hang 60 12
+x starts outage-hang 60 12
+o starts outage-hang 60 13
+x starts outage-hang 60 13
+o starts two-outage-hang 120 11
+x starts two-outage-hang 120 11
+o starts two-outage-hang 120 12
+x starts two-outage-hang 120 12
+o starts two-outage-hang 120 13
+x starts two-outage-hang 120 13
+o starts two-outage-hang 60 11
+x starts two-outage-hang 60 11
+o starts two-outage-hang 60 12
+x starts two-outage-hang 60 12
+o starts two-outage-hang 60 13
+x starts two-outage-hang 60 13
+o starts outage-fail 120 11
+x starts outage-fail 120 11
+o starts outage-fail 120 12
+x starts outage-fail 120 12
+o starts outage-fail 120 13
+x starts outage-fail 120 13
+o starts outage-fail 60 11
+x starts outage-fail 60 11
+o starts outage-fail 60 12
+x starts outage-fail 60 12
+o starts outage-fail 60 13
+x starts outage-fail 60 13
+r starts clean 120 11
+r starts clean 120 12
+r starts clean 120 13
+r starts crash 120 11
+r starts crash 120 12
+r starts crash 120 13
+r starts node 120 11
+r starts node 120 12
+r starts node 120 13
+r starts outage-reads 120 11
+r starts outage-reads 120 12
+r starts outage-reads 120 13
+o conv3-start 4 2 0 8 110 120 132
+x conv3-start 4 2 0 8 110 120 132
+o conv3-start 4 2 0 8 60 120 132
+x conv3-start 4 2 0 8 60 120 132
+o conv3-start 4 2 0 8 105 120 135
+x conv3-start 4 2 0 8 105 120 135
+o conv3-start 4 2 0 8 125 60 133
+x conv3-start 4 2 0 8 125 60 133
+o conv3-start 4 2 0 8 100 120 131
+x conv3-start 4 2 0 8 100 120 131
+o conv3-start 10 5 0 10 120 120 122
+x conv3-start 10 5 0 10 120 120 122
+o conv3-start 10 5 0 10 120 60 124
+x conv3-start 10 5 0 10 120 60 124
+o conv3-start 10 30 20 4 125 120 123
+x conv3-start 10 30 20 4 125 120 123
+o risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":41}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":41}\'
+o risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":42}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":42}\'
+o risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":43}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":43}\'
+o risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":41}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":41}\'
+o risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":42}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":42}\'
+o risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":43}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":43}\'
+o risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":41}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":41}\'
+o risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":42}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":42}\'
+o risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":43}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":43}\'
+o conv3-turn \'{\"hangs\":1}\' 40 8 120 141
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 141
+o conv3-turn \'{\"hangs\":1}\' 40 8 120 142
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 142
+o conv3-turn \'{\"hangs\":1}\' 40 8 120 151
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 151
+o conv3-turn \'{\"hangs\":1}\' 40 8 120 152
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 152
+o conv3-turn \'{\"hangs\":1}\' 40 8 120 153
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 153
+o conv3-turn \'{\"hangs\":1}\' 40 8 60 141
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 141
+o conv3-turn \'{\"hangs\":1}\' 40 8 60 142
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 142
+o conv3-turn \'{\"hangs\":1}\' 40 8 60 151
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 151
+o conv3-turn \'{\"hangs\":1}\' 40 8 60 152
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 152
+o conv3-turn \'{\"hangs\":1}\' 40 8 60 153
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 153
+o conv3-turn \'{}\' 40 8 120 141
+x conv3-turn \'{}\' 40 8 120 141
+o attacker3-flow 90 40 60 8 flat 1
+x attacker3-flow 90 40 60 8 flat 1
+o attacker3-flow 90 40 60 8 flat 2
+x attacker3-flow 90 40 60 8 flat 2
+o attacker3-flow 90 40 60 8 flat 3
+x attacker3-flow 90 40 60 8 flat 3
+o attacker3-flow 90 40 60 8 flat 4
+x attacker3-flow 90 40 60 8 flat 4
+o attacker3-flow 90 40 60 8 new 1
+x attacker3-flow 90 40 60 8 new 1
+o attacker3-flow 90 40 60 10 flat 1
+x attacker3-flow 90 40 60 10 flat 1
+o attacker3-refused 60 60 0.7 1 1 8
+x attacker3-refused 60 60 0.7 1 1 8
+o attacker3-refused 60 60 0.7 2 1 8
+x attacker3-refused 60 60 0.7 2 1 8
+o attacker3-end 40 60 10 60 1 1 none
+x attacker3-end 40 60 10 60 1 1 none
+o attacker3-end 40 60 10 60 1 1 worst
+x attacker3-end 40 60 10 60 1 1 worst
+o attacker3-stand 120 20 60 first worst 2 6
+x attacker3-stand 120 20 60 first worst 2 6
+o attacker3-remade 60 same 1 6 40
+x attacker3-remade 60 same 1 6 40
