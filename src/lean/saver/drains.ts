@@ -12,7 +12,7 @@ export class Drains {
   /** portfolios with a position and less than a twentieth of its maintenance margin locked */ unlocked = new Map<string, string>();
 
   look(served: ReadonlyMap<string, { name: string }>, markets: ReadonlyMap<string, Mkt>, rows: Iterable<{ p: Pfl }>, pools: ReadonlySet<string>, t: number): void {
-    const had: Drains["had"] = new Map([...this.had].flatMap(([k, l]) => { const x = served.has(k) ? [] : l.filter((y) => t - y.ms <= HOUR_MS); return x.length ? [[k, x]] : []; })), bare: Drains["bare"] = new Map();
+    const had: Drains["had"] = new Map([...this.had].filter(([k]) => !served.has(k))), bare: Drains["bare"] = new Map();
     this.falling = new Map(); this.unlocked = new Map();
     for (const [k, s] of served) {
       const m = markets.get(k), l = (this.had.get(k) ?? []).filter((x) => t - x.ms <= HOUR_MS), last = l.at(-1);

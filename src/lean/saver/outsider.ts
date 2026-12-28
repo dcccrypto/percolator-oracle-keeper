@@ -16,7 +16,7 @@ import { isOpen, mkt, type Pfl } from "../rewrite/core.js";
 import { STATUS, math, sideOfMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
 import { PUSH_AGE, PUSH_LIFE, SEAT_SIZE, lossBook, markWaits, sideOver } from "../rewrite/vendor/companions/orders.js";
 import { Drains } from "./drains.js";
-import { KEYS, Reader, against } from "./reader.js";
+import { KEYS, LOOK_MS, Reader, against } from "./reader.js";
 import type { Pool } from "./work.js";
 
 /** longer than this without a change, in slots. (The machine: a saver serves a pool within 50, whatever its nodes do) */ export const TOLD = { stop: 60, broke: 60, under: 100, mark: 100, /** past its stop while one of its winners is marked: he can be let go a while after that */ marked: 100, price: 150, /** past its stop at all, though somebody is let go all the time: worth a look */ long: 900, /** more seats than this with a position, on all markets: a saver may need longer than its promise when all fall together (docs/lean-saver.md) */ seats: 400, /** a close that an owner asked for on the chain and that ran out is told of for so long after it was over */ closes: 900, /** a market whose creator is done has no first price so many slots after its launch; told of until `old` */ first: 300, old: 9_000 } as const;
@@ -39,7 +39,7 @@ export class Outsider extends Reader {
   /** closes that owners asked for on the chain and that nobody filled in time: the seat keeps the wish, with its slot, until he asks again */ private readonly ranOut = new Map<string, { slot: number; market: string }>(); private closesMs = this.o.nodes.clock.now(); private closesTriedMs = -Infinity; /** those with a price of the owner's own that still stand: was it there each time when we looked? */ private readonly held = new Map<string, boolean>(); /** when a market had no price that is young enough for such a close, last */ private readonly dry = new Map<string, number>();
   /** (not one at a price that was not there, one for next to nothing, or one while the pushers had no young price: no helper has to fill these) */
   private async closes(): Promise<void> {
-    const { slot, rows } = await this.many(this.o.pins.riskController, [{ dataSize: SEAT_SIZE }, { memcmp: { offset: 6, bytes: "2" /* (the byte 1: a wish of the owner) */ } }], { offset: 0, length: 136 }); const over = Number(PUSH_LIFE), keep = new Set<string>(); for (const [k, x] of this.ranOut) if (this.slot - x.slot > over + TOLD.closes) this.ranOut.delete(k);
+    const { slot, rows } = await this.many(this.o.pins.riskController, [{ dataSize: SEAT_SIZE }, { memcmp: { offset: 6, bytes: "2" /* (the byte 1: a wish of the owner) */ } }], { offset: 0, length: 136 }, LOOK_MS); const over = Number(PUSH_LIFE), keep = new Set<string>(); for (const [k, x] of this.ranOut) if (this.slot - x.slot > over + TOLD.closes) this.ranOut.delete(k);
     for (const { key, data: d } of rows) {
       const since = Number(d.readBigUInt64LE(128)); if (slot - since > over + TOLD.closes) continue; const r = this.rows.get(new PublicKey(d.subarray(80, 112)).toBase58()), l = r?.p.legs.find(isOpen), pool = l && this.pools.get(mkt(l))?.pool, m = pool?.m; if (!r || !l || !pool || !m || m.status !== STATUS.ACTIVE || r.p.owner.toBase58() !== key || (this.dry.get(m.key) ?? 0) >= since) continue;
       const id = `${r.p.key}/${since}`, worst = d.readBigUInt64LE(120), price = pool.feed?.price ?? m.markPrice, at = (l.side === 1) === m.markPrice < price ? m.markPrice : price, holds = worst === 0n || (l.side === 1 ? at >= worst : at <= worst);
@@ -49,7 +49,7 @@ export class Outsider extends Reader {
 
   /** Markets without a first price, and whether their creator is done: before he made its relay nobody can give it one */ private readonly bare = new Map<string, boolean>(); private bareMs = -Infinity;
   private unpriced(): string[] { return [...this.empty.values()].filter((m) => { const n = this.slot - (this.places.get(m.key)?.launched ?? -Infinity); return m.status === STATUS.ACTIVE && m.markPrice === 0n && n >= TOLD.first && n < TOLD.old; }).map((m) => m.key); }
-  private async relays(): Promise<void> { const l = this.unpriced().slice(0, KEYS - 1); if (!l.length || this.now - this.bareMs < LEARN_MS) return; this.bareMs = this.now; const at = l.map((k) => this.places.get(k)!.relay), a = await this.get(at); this.bare.clear(); for (const [i, k] of l.entries()) this.bare.set(k, !!a.of.get(at[i].toBase58())?.owner.equals(this.o.pins.feedRelay)); }
+  private async relays(): Promise<void> { const l = this.unpriced().slice(0, KEYS - 1); if (!l.length || this.now - this.bareMs < LEARN_MS) return; this.bareMs = this.now; const at = l.map((k) => this.places.get(k)!.relay), a = await this.get(at); for (const [i, k] of l.entries()) this.bare.set(k, !!a.of.get(at[i].toBase58())?.owner.equals(this.o.pins.feedRelay)); }
 
   private readonly drains = new Drains(); private readonly beganMs = this.o.nodes.clock.now();
   /** For how many slots has this looked like that? A number has to get smaller by a hundredth than it ever was: what somebody adds and takes away again is no progress */
