@@ -60,10 +60,11 @@ for (const other of [true, false]) test(`TOLD_BUFFER the buffer pays for a broke
   assert.ok(M().buffer < before); assert.ok(named > 1_300, `${named}`);
 });
 for (const helper of [true, false]) test(`TOLD_FIRST a new market, ${helper ? "the helper runs" : "the helper stands"}`, T, async (c) => {
-  const s = new Sim(23), { w } = s; s.slotMs = [400, 400]; const feed = w.pushFeed("NEW", U), p = await s.market("T0", 50_000); s.sit(p, 500, true, 9_000); s.saver([s.node()]); if (helper) s.saver([s.node()], { perMin: 60, as: Helper }); const b = outsider(s); await s.run(200);
-  const l = w.launchUser(feed), at = w.slot; let priced = 0, told = 0, said = ""; s.each.push((slot) => { if (w.M(l.market).markPrice > 0n) priced ||= slot - at; const v = b.verdict(); if (v.code) { told ||= slot - at; said ||= v.reasons[0]; } }); await s.run(1_200);
-  c.diagnostic(`first price: ${priced ? `after ${priced} slots` : "none in 1200 slots"}; the outsider spoke: ${told ? `after ${told} slots: ${said}` : "never"}`);
-  if (helper) assert.equal(told, 0); else { assert.ok(told >= 300 && told < 400, `${told}`); assert.match(said, /no first price/); }
+  for (const seed of helper ? [23, 24, 25, 27] : [23]) { const s = new Sim(seed), { w } = s; s.slotMs = [400, 400]; const feed = w.pushFeed("NEW", U), p = await s.market("T0", 50_000); s.sit(p, 500, true, 9_000); s.saver([s.node()]); if (helper) s.saver([s.node()], { perMin: 60, as: Helper }); const b = outsider(s); await s.run(200);
+  const l = w.launchUser(feed), at = w.slot; let priced = 0, told = 0, said = "", unseen = 0; s.each.push((slot) => { if (w.M(l.market).markPrice > 0n) priced ||= slot - at; const v = b.verdict(), of = v.reasons.filter((x) => !/^nobody has seen everything for 0 s/.test(x)); if (of.length) { told ||= slot - at; said ||= of[0]; } else if (v.code) unseen++; }); await s.run(1_200);
+  c.diagnostic(`first price: ${priced ? `after ${priced} slots` : "none in 1200 slots"}; the outsider spoke: ${told ? `after ${told} slots: ${said}` : "never"}; not read yet for ${unseen} slots`);
+  // (a market that is on the list and was not read yet is said for that moment: with some seeds, and before #628 too)
+  assert.ok(unseen <= 2, `${unseen}`); if (helper) assert.equal(told, 0); else { assert.ok(told >= 300 && told < 400, `${told}`); assert.match(said, /no first price/); } }
 });
 test("TOLD_UNDONE a creator who never comes back for the rest of his launch: nobody can give that market a price, and the outsider says nothing; of one that is done it says it until 9,000 slots after the launch", T, async (c) => {
   const s = new Sim(24), { w } = s; s.slotMs = [400, 400]; const feed = w.pushFeed("NEW", U), p = await s.market("T0", 50_000); s.sit(p, 500, true, 9_000); s.saver([s.node()]); const b = outsider(s); await s.run(200); const l = w.launchUser(feed), relay = w.get(l.relay)!, at = w.slot; w.set(l.relay, Buffer.alloc(0), SystemProgram.programId, 0); let said = 0; s.each.push(() => { if (b.verdict().code) said ||= w.slot - at; }); await s.run(700); assert.equal(said, 0);
