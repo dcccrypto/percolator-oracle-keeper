@@ -1,0 +1,15 @@
+/** Council seat "attacker", round 5, local simulator only. The helper starts <late> slots after N owners asked, all in the last of M markets. One thing goes wrong ONCE at that start, afterwards the node is well:
+ *  "norec" the first <times> answers about launcher records with that market in them lack it | "noport" the first <times> lists of portfolios lack those of that market | "slowport" that list comes <ms> later | "none" control
+ *  attacker5-once.ts <what> <times> <M> <N> <late> <perMin> <seeds,comma> [ms] [last 1|0: 0 = owners spread] */
+import * as ord from "../../rewrite/vendor/companions/orders.js"; import { Helper } from "../helper.js"; import { Sim } from "./sim.js";
+const a = process.argv.slice(2), what = a[0]!, [times, M, N, late, perMin] = a.slice(1, 6).map(Number) as number[], seeds = a[6]!.split(",").map(Number), ms = Number(a[7] ?? 0), last = a[8] !== "0"; let sum = 0, all_ = 0; const per: string[] = [];
+for (const seed of seeds) {
+  const s = new Sim(seed); s.slotMs = [240, 240]; const l: any[] = []; for (let i = 0; i < M!; i++) l.push(await s.market(`T${i}`, 50_000)); for (let i = 0; i < 2 * M!; i++) s.sit(l[i % M!], 100, i < M!, 9_000);
+  const us = Array.from({ length: N! }, (_, i) => s.sit(last ? l[M! - 1] : l[i % M!], 60 + (i % 7) * 20, i % 2 === 0, 9_000)); s.saver([s.node()], { perMin: 240 }); await s.run(60);
+  for (const x of us) s.w.must([ord.askClose(x.pool.keys, { seat: x.seat, signer: x.kp.publicKey, qty: ord.ALL })], [x.kp]); const t0 = s.w.slot, done = new Map<unknown, number>(); s.each.push((n) => { for (const x of us) if (!done.has(x) && !s.open(x)) done.set(x, n - t0); }); await s.run(late!);
+  const mk = l[M! - 1].l.market, c = s.node({ takes: [40, 250], ...JSON.parse(process.env.HABIT ?? "{}") }) as any, g = c.getProgramAccounts; let hit = 0, lists = 0; const isRec = (o: any) => o.filters?.some((f: any) => f.memcmp?.offset === 40), P = s.pins;
+  c.getProgramAccounts = async (p: any, o: any) => { if (o.filters?.some((f: any) => f.memcmp?.offset === 6)) lists++; const r = await g(p, o); const rec = p.equals(P.launcher), port = p.equals(P.percolator); if (what === "slowport" && port && hit < times!) { hit++; await s.clock.sleep(ms); } 
+    if (((what === "norec" && rec) || (what === "noport" && port)) && hit < times!) { const n = r.value.length, v = r.value.filter((x: any) => !Buffer.from(x.account.data).includes(mk.toBuffer())); if (v.length < n) { hit++; return { ...r, value: v }; } } return r; }; void isRec;
+  s.saver([c], { perMin, as: Helper }); await s.run(152 - late!, () => done.size === N); const t = [...done.values()].map((x) => x - late!).sort((x, y) => x - y); sum += t.length; all_ += N!; per.push(`${t.length}[${t[0] ?? "-"}..${t.at(-1) ?? "-"}]h${hit}`); if (s.w.conserved() !== 0n) console.log("NOT CONSERVED"); for (const x of s.savers) x.stop.abort();
+}
+console.log(`[${a.join(" ")}] filled ${sum} of ${all_}; per seed filled[first..last slot after the start]hits ${per.join(" ")}`); process.exit(0);
