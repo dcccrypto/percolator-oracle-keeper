@@ -1,368 +1,300 @@
-b risk2-window 60 limit 20 60 73
-c risk2-window 120 resume 112 0 84
-a conv-stream 80 40 120 6 71
-b risk-many 120 30 40
-o conv-atonce 40 30 120 0 51
-a risk2-window 60 limit 20 60 80
-o conv-back worst 75 91 0 6
-o risk2-window 60 limit 20 60 82
-c conv-atonce 20 20 120 0 53
-c risk2-flow 60 30 60 10 72
-a attacker-reopen 60 4 60 flat 1
-o risk2-flow 120 40 120 4 74
-c conv-back worst 75 81 0 6
-c risk2-window 60 limit 20 60 80
-b conv-back price 112 91 0 6
-a risk2-window 120 limit 20 60 72
-b risk2-window 120 limit 20 60 80
-c risk2-window 120 limit 20 60 71
-o risk2-flow 120 40 60 8 74
-o risk2-window 60 limit 20 60 79
-o risk2-flow 60 30 60 10 72
-a risk2-flow 120 40 120 4 71
-o risk2-flow 120 40 60 10 75
-b risk2-flow 120 40 120 4 74
-a risk2-flow 60 30 60 10 72
-c risk2-window 60 limit 20 60 71
-c attacker-reopen 60 4 60 flat 1
-a risk2-flow 120 40 120 5 71
-o risk2-flow 120 40 60 10 73
-c conv-stream 60 30 60 10 71
-a risk2-window 120 limit 20 60 81
-o conv-atonce 20 20 120 0 53
-c risk2-window 60 limit 20 60 78
-c risk2-flow 120 40 60 8 72
-a attacker-dry 100 101 120 dry 100
-c risk2-flow 120 40 120 5 71
-a risk2-window 120 resume 112 0 79
-c risk2-flow 120 8 60 5 73
-b conv-back worst 60 81 0 6
-c risk2-window 60 limit 20 60 75
-o risk2-flow 120 40 120 4 72
-b risk2-flow 120 8 60 5 72
-o risk2-flow 120 40 60 8 72
-a risk2-window 120 limit 20 60 71
-c attacker-reopen 60 4 60 new 1
-o risk2-window 120 limit 20 60 81
-c risk-many 120 40 100
-b risk2-flow 120 40 60 10 75
-b risk2-window 120 limit 20 60 75
-a attacker-dry 40 101 60 dry 100
-c conv-back price 112 91 0 6
-o risk2-flow 120 40 120 5 74
-a risk2-flow 60 30 60 16 72
-b risk2-flow 120 40 60 10 73
-c risk2-flow 120 40 120 4 72
-a conv-dry2 24 100 120 1 12 1
-b risk2-window 60 limit 20 60 82
-a risk2-window 120 limit 20 60 77
-c attacker-spread 50 25 100 60
-o conv-back worst 60 81 0 6
-o risk2-flow 60 30 60 16 72
-c risk2-flow 120 40 60 8 71
-c risk2-flow 120 40 60 8 74
-a risk2-flow 120 8 60 5 71
-b risk2-flow 120 40 120 5 73
-b risk-many 120 8 100
-o conv-back worst 60 91 0 6
-c risk2-window 120 limit 20 60 74
-o risk2-flow 150 1 60 4 72
-b attacker-spread 50 1 100 60
-a risk2-window 60 limit 20 60 82
-c attacker-spread 50 1 100 60
-o risk2-window 60 limit 20 60 72
-a conv-back worst 75 81 0 6
-c risk2-flow 60 30 60 10 74
-c risk2-window 60 limit 20 60 76
-a risk2-flow 120 40 60 8 73
-a risk2-flow 120 40 120 5 72
-b risk2-flow 60 30 60 10 73
-c risk-many 60 8 50
-b conv-stream 60 30 60 10 71
-c risk2-flow 60 30 60 16 71
-b conv-atonce 20 20 120 0 53
-o conv-back price 105 91 0 6
-c risk2-flow 120 8 60 5 71
-b risk2-flow 120 40 120 5 75
-c risk-stale 120 100 10 stale 100 60 8
-a risk2-window 120 limit 20 60 75
-a risk2-flow 120 8 60 5 73
-b conv-back worst 75 81 0 6
-b risk-many 120 40 100
-b risk2-window 120 limit 20 60 77
-o risk2-flow 120 8 60 5 72
-a risk-many 120 1 100
-o risk-stale 60 48 10 stale 100 60 8
-c attacker-dry 100 101 120 dry 100
-o risk2-flow 120 40 120 5 73
-a conv-back price 112 81 0 6
-c risk2-flow 150 1 60 4 71
-c attacker-dry 40 101 60 dry 100
-b attacker-spread 50 25 100 60
-a conv-stream 60 30 60 10 71
-a conv-back price 112 91 0 6
-a conv-back worst 60 81 0 6
-o conv-dry2 24 100 120 1 12 1
-o conv-stream 80 40 120 6 71
-a risk-many 120 30 40
-c conv-atonce 40 30 120 0 51
-c risk2-flow 60 30 60 10 73
-a risk2-flow 120 40 120 5 74
-o risk2-window 120 limit 20 60 82
-a risk2-window 120 control 30 45 71
-o conv-back price 112 91 0 6
-c risk2-flow 120 40 60 10 75
-c risk-stale 60 48 10 stale 100 60 8
-b risk2-window 60 limit 20 60 80
-c risk2-window 120 limit 20 60 79
-a attacker-newdry 40 1 60 dry
-o risk2-window 120 limit 20 60 78
-b risk2-flow 120 40 60 10 71
-o risk2-window 60 resume 112 0 79
-c risk2-window 60 control 30 45 71
-b risk2-window 60 limit 20 60 76
-b risk2-flow 120 8 60 5 73
-a risk2-flow 60 30 60 10 71
-a risk2-window 120 limit 20 60 82
-a risk2-window 120 resume 112 0 84
-a risk-many 60 8 50
-b risk2-flow 120 40 60 8 72
-c risk2-flow 60 30 60 10 71
-c conv-dry2 24 100 120 1 12 1
-b risk2-flow 120 8 60 5 71
-c risk2-flow 150 1 60 4 72
-o risk2-flow 60 30 60 10 71
-a risk2-flow 60 30 60 10 74
-b conv-dry2 40 100 60 1 1 1
-c risk2-flow 120 40 120 4 74
-o attacker-reopen 60 4 60 flat 1
-o conv-back price 112 81 0 6
-a risk2-flow 120 40 60 10 72
-a conv-atonce 40 30 120 0 51
-b risk2-flow 120 40 60 10 76
-a risk2-flow 120 40 60 10 73
-b risk2-window 60 limit 20 60 77
-o risk2-flow 120 8 60 5 74
-b risk2-flow 120 40 120 5 74
-o risk-many 120 1 100
-o risk2-window 120 limit 20 60 71
-b conv-atonce 40 30 120 30 52
-o risk2-flow 120 8 60 5 71
-o risk2-flow 60 30 60 16 71
-c risk2-window 120 limit 20 60 80
-c conv-back worst 60 81 0 6
-a risk2-flow 60 30 60 16 71
-o attacker-spread 50 1 100 60
-c risk2-flow 120 40 60 10 73
-o risk2-window 120 limit 20 60 80
-b risk2-flow 60 30 60 16 71
-b risk2-flow 120 40 60 8 74
-c risk2-flow 60 30 60 16 72
-b risk2-flow 60 30 60 10 71
-c conv-stream 80 40 120 6 71
-c risk2-window 120 limit 20 60 81
-b risk2-window 120 resume 112 0 84
-b risk2-flow 150 1 60 4 71
-b risk2-flow 120 40 120 4 71
-a risk2-flow 60 30 60 10 73
-b risk2-window 60 limit 20 60 75
-o risk-many 60 8 50
-a risk-many 120 40 100
-o risk-limit 60 48 10 limit 8 30
-b risk2-flow 120 40 120 5 72
-o attacker-spread 50 25 100 60
-o risk2-flow 150 1 60 4 71
-o conv-dry2 40 100 60 1 1 1
-a risk2-window 60 resume 112 0 84
-o risk2-flow 120 40 120 5 75
-o risk2-window 60 resume 112 0 84
-o risk2-window 120 resume 112 0 79
+d attacker-reopen 60 4 60 flat 1
+g risk-many 60 8 50
+d risk2-window 120 limit 20 60 74
+e risk-many 120 8 100
+d risk2-window 120 limit 20 60 72
+d risk-many 60 30 60
+g risk2-window 120 limit 20 60 74
 o risk-many 120 30 40
-c risk2-window 120 resume 112 0 79
-o risk2-window 120 limit 20 60 72
-b risk2-window 120 limit 20 60 79
-b risk2-window 60 limit 20 60 74
-c risk2-window 120 limit 20 60 77
-a risk2-flow 120 40 120 5 75
-c risk-limit 60 48 10 limit 8 30
-b conv-atonce 40 30 120 0 51
-o risk2-window 120 limit 20 60 79
-a risk2-window 120 limit 20 60 79
-a risk2-flow 120 40 60 8 71
-o conv-back price 105 81 0 6
-o risk2-window 120 limit 20 60 75
-b attacker-dry 40 101 60 dry 100
-c risk2-window 120 limit 20 60 76
-b risk-limit 60 48 10 limit 8 30
-a attacker-reopen 60 4 60 new 1
-b risk2-flow 120 40 120 5 71
-b attacker-reopen 60 4 60 new 1
-c risk2-window 60 limit 20 60 74
-o risk2-window 120 limit 20 60 77
-c risk-many 120 8 100
-o risk-many 120 8 100
-a risk2-window 60 limit 20 60 74
-c risk-many 120 30 40
-a risk2-window 120 limit 20 60 78
-o risk2-flow 120 40 60 8 73
-b risk2-window 60 limit 20 60 78
-c conv-atonce 16 15 60 0 54
-b risk2-flow 120 40 60 10 74
-o risk2-window 60 limit 20 60 74
-o attacker-dry 100 101 120 dry 100
-c risk2-flow 120 40 120 4 71
-c risk2-window 60 limit 20 60 81
-a risk2-flow 120 40 60 8 74
-b conv-atonce 16 15 60 0 54
-c risk2-flow 120 8 60 5 74
-b attacker-dry 100 101 120 dry 100
-c risk2-window 120 limit 20 60 78
-a risk2-flow 120 8 60 5 72
-a risk2-window 60 limit 20 60 79
-b risk-stale 120 100 10 stale 100 60 8
-c attacker-newdry 40 1 60 dry
-b conv-stream 80 40 120 6 71
-b risk2-window 120 limit 20 60 72
-a risk2-flow 120 40 60 10 76
-o risk2-flow 120 40 60 10 71
-o risk2-flow 120 40 120 4 73
-o risk2-flow 60 30 60 10 74
-b conv-back price 105 91 0 6
-c risk-many 120 1 100
-c conv-back price 105 91 0 6
-a conv-back worst 75 91 0 6
-o attacker-reopen 60 4 60 new 1
-o risk2-window 60 limit 20 60 75
-a risk2-window 120 limit 20 60 76
-o risk2-window 60 limit 20 60 76
-o conv-back worst 75 81 0 6
-a risk2-flow 120 40 120 4 74
-a attacker-spread 50 1 100 60
-o risk2-window 60 limit 20 60 71
-b attacker-newdry 40 1 60 dry
-o risk2-flow 120 40 60 8 71
-c risk2-flow 120 40 120 4 73
-c risk2-window 120 limit 20 60 73
-o risk2-window 60 limit 20 60 77
-c conv-back price 105 81 0 6
-a risk2-window 60 limit 20 60 71
-b conv-back price 112 81 0 6
-a risk2-flow 150 1 60 4 71
-o risk-stale 120 100 10 stale 100 60 8
-o risk2-window 120 limit 20 60 73
-b risk2-flow 120 40 120 4 73
-c conv-dry2 40 100 60 1 1 1
-a risk2-window 60 limit 20 60 72
-o risk2-window 60 limit 20 60 80
-a risk2-window 120 limit 20 60 80
-a risk-stale 60 48 10 stale 100 60 8
-c risk2-flow 120 40 120 5 73
-b risk2-window 60 limit 20 60 72
-b risk2-window 60 control 30 45 71
-c risk2-window 120 limit 20 60 72
-b risk2-flow 120 40 60 8 73
-b risk2-window 120 limit 20 60 82
-c conv-atonce 40 30 120 30 52
-a risk-many 120 8 100
-o conv-atonce 40 30 120 30 52
-a conv-back price 105 81 0 6
-c risk2-flow 120 40 60 10 74
-b risk2-window 60 resume 112 0 84
-b risk2-window 120 limit 20 60 73
-a conv-atonce 20 20 120 0 53
-a conv-back worst 60 91 0 6
-a risk-limit 60 48 10 limit 8 30
-c risk2-flow 120 40 120 5 75
-b risk-stale 60 48 10 stale 100 60 8
-b risk2-window 120 control 30 45 71
-a risk2-flow 120 40 60 10 75
-b risk2-window 120 limit 20 60 78
-a risk2-window 60 limit 20 60 78
-b risk2-window 60 resume 112 0 79
-a risk2-window 60 limit 20 60 77
-c conv-back worst 75 91 0 6
-c risk2-window 120 limit 20 60 75
-a risk2-flow 120 40 60 10 74
-a risk2-window 60 limit 20 60 73
-a conv-atonce 40 30 120 30 52
-o risk2-flow 120 40 60 10 74
-c risk2-flow 120 40 120 5 72
-b risk2-flow 60 30 60 10 72
-b risk2-window 60 limit 20 60 71
-b attacker-reopen 60 4 60 flat 1
-a risk2-flow 120 40 120 5 73
-c risk2-window 60 limit 20 60 73
-o risk-many 120 40 100
-o conv-stream 60 30 60 10 71
-o risk2-window 60 limit 20 60 73
-b risk2-window 120 limit 20 60 81
-c risk2-flow 120 40 60 10 76
-a risk2-flow 120 40 120 4 72
-a risk2-flow 150 1 60 4 72
-a risk2-flow 120 8 60 5 74
-b conv-dry2 24 100 120 1 12 1
-o risk2-flow 120 40 120 4 71
-c conv-back worst 60 91 0 6
-a risk2-window 120 limit 20 60 73
-b conv-back worst 60 91 0 6
-o risk2-window 60 limit 20 60 81
-o risk2-flow 120 40 60 10 72
-c risk2-window 60 limit 20 60 77
-b risk2-window 120 resume 112 0 79
-c risk2-flow 120 40 120 5 74
-o risk2-flow 120 40 120 5 72
-c risk2-window 60 resume 112 0 84
-b risk-many 60 8 50
+e risk2-window 60 limit 20 60 72
 o risk2-flow 120 40 120 5 71
-c risk2-flow 120 40 60 8 73
-a risk-stale 120 100 10 stale 100 60 8
-o risk2-flow 120 8 60 5 73
-c risk2-flow 120 40 60 10 72
-a attacker-spread 50 25 100 60
-a risk2-window 60 control 30 45 71
-c conv-back price 112 81 0 6
-a risk2-flow 120 40 60 10 71
-o conv-atonce 16 15 60 0 54
-a risk2-window 120 limit 20 60 74
-c risk2-window 60 resume 112 0 79
-b risk2-flow 120 40 120 4 72
-b risk2-window 60 limit 20 60 79
-c risk2-window 120 control 30 45 71
-c risk2-window 60 limit 20 60 79
-c risk2-flow 120 8 60 5 72
-b risk2-flow 60 30 60 16 72
-o risk2-flow 120 40 60 10 76
-b risk-many 120 1 100
+d risk2-window 120 limit 20 60 73
+g risk2-window 60 limit 20 60 71
+e risk2-window 60 limit 20 60 74
+e attacker-reopen 60 4 60 flat 1
+o risk2-window 120 limit 20 60 73
+e risk2-flow 120 8 60 5 72
+o risk2-flow 120 40 120 5 72
+d risk2-window 60 limit 20 60 76
+d conv-back worst 60 91 0 6
+o risk-stale 60 48 10 stale 100 60 8
+e attacker-spread 50 1 100 60
+g risk-stale 60 48 10 stale 100 60 8
+o risk2-window 60 limit 20 60 72
+o risk2-window 120 limit 20 60 77
+e risk2-flow 120 40 60 10 73
+g conv-back price 112 81 0 6
+e risk2-flow 150 1 60 4 71
+d conv-atonce 20 20 120 0 53
+o risk2-window 60 limit 20 60 77
+g conv-back price 112 91 0 6
+e risk2-flow 120 40 60 6 71
+g risk-many 60 30 60
+d risk2-flow 120 40 120 3 71
+d risk2-flow 120 40 60 8 75
+o risk2-flow 120 40 60 8 71
 o risk2-window 120 limit 20 60 74
-b risk2-flow 60 30 60 10 74
-a conv-dry2 40 100 60 1 1 1
+d risk2-flow 120 40 60 8 73
+g conv-stream 60 30 60 10 71
+e risk2-window 60 limit 20 60 78
+d risk2-window 120 limit 20 60 71
+g risk2-flow 150 1 60 4 71
+g conv-atonce 40 30 120 30 52
+g risk2-window 120 limit 20 60 71
+d risk2-window 120 resume 112 0 79
+d risk2-flow 120 40 60 8 74
+d risk2-flow 120 40 60 10 71
+o attacker-spread 50 25 100 60
+e conv-atonce 40 30 120 0 51
+d risk2-window 60 limit 20 60 73
+d attacker-newdry 40 1 60 dry
+d risk2-window 60 limit 20 60 75
+e conv-atonce 16 15 60 0 54
+d risk2-flow 120 40 60 10 76
+o conv-atonce 24 20 60 0 55
+g risk2-flow 120 40 60 8 72
+o risk2-flow 120 40 60 8 76
+d risk2-flow 120 8 60 5 72
+e risk2-window 60 limit 20 60 71
+d risk2-flow 120 40 60 8 71
+d risk2-flow 150 1 60 4 71
+d risk2-flow 120 40 120 5 71
+e conv-back worst 60 81 0 6
+e risk2-flow 120 40 60 10 74
+g risk2-flow 120 40 120 5 71
+e risk-many 60 30 60
+o risk2-flow 120 40 120 3 72
+g attacker-reopen 60 4 60 flat 1
+d risk2-flow 120 40 60 10 73
+d risk2-flow 120 40 60 8 72
+d risk-limit 60 48 10 limit 8 30
+o risk2-window 60 limit 20 60 76
+o risk-many 60 8 50
+o risk2-window 120 limit 20 60 78
+d risk2-flow 60 30 60 10 73
+e risk2-flow 120 40 60 10 75
+g risk2-flow 120 40 60 8 76
+g risk2-window 60 limit 20 60 72
+e conv-stream 60 30 60 10 71
+e risk2-flow 120 40 120 5 71
+o risk2-window 120 limit 20 60 75
+d risk2-flow 120 40 60 6 71
+g risk-limit 60 48 10 limit 8 30
+d conv-back price 112 81 0 6
+o risk-limit 60 48 10 limit 8 30
+g risk-many 120 1 100
+g risk2-window 60 limit 20 60 78
+e risk2-flow 120 40 60 8 71
+g risk2-flow 60 30 60 10 73
+d risk2-flow 120 40 60 6 73
+d risk2-flow 120 40 120 4 73
+g risk2-window 120 limit 20 60 75
+d risk2-flow 120 40 60 6 74
+e risk-limit 60 48 10 limit 8 30
+g attacker-dry 40 101 60 dry 100
+d conv-atonce 40 30 120 30 52
+g risk2-window 120 limit 20 60 76
+g conv-atonce 40 30 120 0 51
+d risk-many 60 8 50
+e risk2-flow 60 30 60 10 73
+d risk2-flow 60 30 60 10 72
+o risk2-flow 120 40 120 5 73
+g risk2-flow 120 40 60 10 73
+g risk-many 120 8 100
+o risk2-flow 120 40 60 10 76
+g risk2-flow 120 40 60 6 74
+d risk-stale 60 48 10 stale 100 60 8
+o risk-many 120 1 100
+o risk2-flow 120 40 60 8 75
+o risk-many 120 8 100
+d conv-atonce 24 20 60 0 55
+e risk2-window 120 limit 20 60 75
+g risk2-flow 120 8 60 5 71
+e risk2-flow 120 8 60 5 73
+d risk2-flow 120 40 120 4 71
+d risk2-flow 120 40 60 8 76
+d risk2-flow 120 40 60 6 72
+g risk2-window 60 limit 20 60 73
+o conv-atonce 20 20 120 0 53
+e risk2-window 120 limit 20 60 72
+o risk2-window 60 limit 20 60 75
+e risk2-flow 120 40 60 6 73
+o risk2-window 120 resume 112 0 79
+e risk2-flow 60 30 60 10 72
+e risk2-window 120 limit 20 60 71
+g risk2-flow 120 8 60 5 73
+g risk2-window 120 resume 112 0 79
+g risk2-flow 120 8 60 5 72
+e risk2-window 60 limit 20 60 76
+o conv-atonce 40 30 120 30 52
+e risk2-flow 120 40 60 8 73
+e risk2-flow 120 40 120 5 73
+o risk2-flow 120 40 60 8 74
+e risk2-flow 120 40 120 3 73
+e risk2-flow 120 40 60 6 72
+g risk2-flow 60 30 60 10 71
+o attacker-dry 100 101 120 dry 100
+o risk2-flow 120 8 60 5 72
+e risk-many 120 30 40
+g conv-back worst 60 91 0 6
+d risk2-flow 120 40 120 5 72
+g risk2-flow 120 40 60 10 72
+g risk2-flow 120 40 60 10 76
+g risk2-window 120 limit 20 60 77
+g risk2-flow 120 40 120 3 72
+d risk2-flow 120 40 60 10 75
+g risk2-flow 120 40 60 6 73
+o risk2-flow 120 40 60 6 73
+d risk2-window 120 limit 20 60 75
+g risk2-flow 120 40 120 4 73
+e risk-many 120 40 100
+o attacker-reopen 60 4 60 flat 1
+e risk2-flow 120 40 120 5 72
+e conv-atonce 24 20 60 0 55
+e risk2-flow 120 40 120 4 72
+d conv-atonce 16 15 60 0 54
+o risk2-flow 120 40 60 8 72
+d risk2-flow 120 40 120 3 73
+d conv-atonce 40 30 120 0 51
+g attacker-spread 50 1 100 60
+o risk2-window 60 limit 20 60 73
+o conv-back worst 60 81 0 6
+o conv-atonce 16 15 60 0 54
+o risk2-flow 120 40 60 6 71
+d risk2-flow 60 30 60 10 71
+g risk2-flow 120 40 120 5 72
+o conv-back worst 60 91 0 6
+d risk2-window 120 limit 20 60 77
+e conv-atonce 40 30 120 30 52
+o risk2-flow 120 40 120 4 71
+e risk2-window 120 limit 20 60 76
+o risk-many 120 40 100
+o risk2-window 120 limit 20 60 72
+e attacker-dry 40 101 60 dry 100
+g conv-atonce 20 20 120 0 53
+d attacker-dry 100 101 120 dry 100
+g risk2-flow 120 40 120 5 73
+g attacker-newdry 40 1 60 dry
+o risk2-flow 120 40 120 3 71
+g risk2-flow 120 40 60 6 71
+g risk2-flow 120 40 120 4 71
+e risk2-window 60 limit 20 60 75
+e risk2-flow 120 40 120 4 73
+o risk-many 60 30 60
+o risk2-flow 120 40 60 10 72
+o risk2-flow 60 30 60 10 72
+o risk2-flow 120 8 60 5 71
+g risk2-window 60 resume 112 0 79
+d risk2-window 60 limit 20 60 71
+g risk2-window 120 limit 20 60 72
+o conv-dry2 40 100 60 1 1 1
+d conv-back worst 60 81 0 6
+g risk2-window 60 limit 20 60 76
+e risk2-flow 120 40 60 10 72
+g conv-atonce 16 15 60 0 54
+d risk-many 120 30 40
+g risk2-window 120 limit 20 60 73
+e risk2-flow 120 8 60 5 71
+d attacker-dry 40 101 60 dry 100
+e risk2-flow 120 40 60 8 76
+d attacker-spread 50 25 100 60
+g risk2-flow 120 40 60 8 75
+o risk2-flow 120 40 60 10 71
+e risk2-flow 120 40 60 8 72
+e risk2-window 60 limit 20 60 73
+d risk2-flow 120 40 120 3 72
+e risk2-window 120 limit 20 60 74
+e risk2-window 120 resume 112 0 79
+g risk2-flow 60 30 60 10 72
+e risk2-window 120 limit 20 60 78
+d attacker-spread 50 1 100 60
+d risk-many 120 1 100
+g risk2-flow 120 40 60 8 71
+e conv-dry2 40 100 60 1 1 1
+d risk-many 120 40 100
+o risk2-flow 120 40 60 10 73
+d risk-many 120 8 100
+d conv-dry2 40 100 60 1 1 1
+d risk2-flow 120 8 60 5 71
+o risk2-flow 120 40 60 6 72
+o conv-back price 112 91 0 6
+g risk2-flow 120 40 60 10 74
+o conv-atonce 40 30 120 0 51
+g risk2-flow 120 40 60 10 71
+g risk2-flow 120 40 120 3 71
+d conv-back price 112 91 0 6
+d risk2-window 60 limit 20 60 74
+o conv-stream 60 30 60 10 71
+d risk2-window 120 limit 20 60 78
+o risk2-flow 120 40 120 4 72
+o risk2-flow 120 40 60 8 73
+e conv-atonce 20 20 120 0 53
+g risk2-window 120 limit 20 60 78
 o attacker-newdry 40 1 60 dry
-b risk2-flow 120 40 60 10 72
-o risk2-window 120 resume 112 0 84
-c risk2-window 60 limit 20 60 72
-c risk2-window 60 limit 20 60 82
-a risk2-window 60 limit 20 60 81
+e risk2-flow 120 40 120 4 71
+g risk2-flow 120 40 60 8 73
+e risk2-window 60 limit 20 60 77
+g risk-many 120 30 40
+e risk2-flow 120 40 60 10 71
+g risk2-window 60 limit 20 60 77
+e risk-many 60 8 50
+e risk2-window 60 resume 112 0 79
+d risk2-flow 120 40 120 4 72
+d risk2-flow 120 40 120 5 73
+e risk-many 120 1 100
+d conv-stream 60 30 60 10 71
+e risk2-flow 120 40 60 6 74
+e risk2-flow 60 30 60 10 71
+d risk2-flow 120 8 60 5 73
+d risk2-window 60 limit 20 60 77
+g risk-many 120 40 100
+o risk2-window 120 limit 20 60 71
 o attacker-dry 40 101 60 dry 100
-a conv-back price 105 91 0 6
-a risk2-window 60 limit 20 60 75
-b risk2-window 60 limit 20 60 81
-b risk2-window 120 limit 20 60 76
-o risk2-window 120 control 30 45 71
-a risk2-window 60 resume 112 0 79
+d risk2-window 120 limit 20 60 76
+g attacker-spread 50 25 100 60
+e risk2-window 120 limit 20 60 77
+o risk2-flow 150 1 60 4 71
+o risk2-flow 120 40 120 4 73
+g conv-back worst 60 81 0 6
+o risk2-flow 60 30 60 10 71
+o risk2-flow 120 40 120 3 73
+o risk2-flow 120 40 60 10 74
+g attacker-dry 100 101 120 dry 100
+o risk2-flow 120 40 60 10 75
+d risk2-flow 120 40 60 10 74
 o risk2-flow 60 30 60 10 73
-b risk2-flow 150 1 60 4 72
-b risk2-flow 120 8 60 5 74
-a risk2-window 60 limit 20 60 76
-b conv-back worst 75 91 0 6
-o risk2-window 60 control 30 45 71
-a conv-atonce 16 15 60 0 54
-a risk2-flow 120 40 60 8 72
-b conv-back price 105 81 0 6
-b risk2-window 120 limit 20 60 71
-b risk2-window 120 limit 20 60 74
-c risk2-window 120 limit 20 60 82
-a risk2-flow 120 40 120 4 73
-b risk2-flow 120 40 60 8 71
+o risk2-flow 120 40 60 6 74
+d risk2-window 60 resume 112 0 79
+o risk2-window 60 resume 112 0 79
+e risk-stale 60 48 10 stale 100 60 8
+g risk2-flow 120 40 60 10 75
+e conv-back price 112 81 0 6
+o conv-back price 112 81 0 6
+g risk2-window 60 limit 20 60 74
+o risk2-window 60 limit 20 60 74
+g conv-atonce 24 20 60 0 55
+g risk2-window 60 limit 20 60 75
 o risk2-window 120 limit 20 60 76
-c risk2-flow 120 40 60 10 71
+d risk2-window 60 limit 20 60 78
+g risk2-flow 120 40 120 3 73
+d risk2-flow 120 40 60 10 72
+g risk2-flow 120 40 60 6 72
+o risk2-flow 120 8 60 5 73
+e risk2-flow 120 40 60 10 76
+e conv-back price 112 91 0 6
+e attacker-newdry 40 1 60 dry
+o risk2-window 60 limit 20 60 71
+e attacker-dry 100 101 120 dry 100
+e risk2-flow 120 40 120 3 72
+e risk2-flow 120 40 60 8 74
+o attacker-spread 50 1 100 60
+e risk2-flow 120 40 120 3 71
+d risk2-window 60 limit 20 60 72
 o risk2-window 60 limit 20 60 78
+e risk2-window 120 limit 20 60 73
+g risk2-flow 120 40 60 8 74
+e attacker-spread 50 25 100 60
+e conv-back worst 60 91 0 6
+g conv-dry2 40 100 60 1 1 1
+g risk2-flow 120 40 120 4 72
+e risk2-flow 120 40 60 8 75
