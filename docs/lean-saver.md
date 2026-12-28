@@ -145,16 +145,16 @@ Owners who ask for all that they have, at any price, slots of 240 ms; filled aft
 
 | | before (#612) | now |
 |---|---|---|
-| 400 seats, 120 requests a minute (`WISH_SEATS`, `HELP_SEATS`) | 12 of 20 over | none over, at most 70 |
+| 400 seats, 120 requests a minute (`WISH_SEATS`, `HELP_SEATS`) | 12 of 20 over | none over, at most 53 |
 | 60 a minute | 18 of 20 over | none over, at most 58 |
-| the node loses 40 % of what it takes, 120 | | none over, at most 88 |
+| the node loses 40 % of what it takes, 120 | | none over, at most 60 |
 | its lists leave out half every second time, 120 (`WISH_LISTS`) | | none over, at most 127 |
-| it refuses that one list, 120 (`WISH_LISTS`) | | none over, at most 129 |
-| 40 seats of a stranger ask for one unit each, again and again, 60 (`WISH_UNITS`) | 6 of 10 over | none over, at most 64 |
+| it refuses that one list, 120 (`WISH_LISTS`) | | none over, at most 98 |
+| 40 seats of a stranger ask for one unit each, again and again, 60 (`WISH_UNITS`) | 6 of 10 over | none over, at most 79 |
 | 400 markets that nobody trades, 60 (`WISH_EMPTY`, `HELP_IDLE`) | 4 of 12 over | none over, at most 105 |
-| 40 owners in a market whose price has stopped ask too, 60 (`WISH_DRY`) | none over, at most 70 | none over, at most 71 |
-| 40 owners in 30 markets in the same moment, 120 (`WISH_MANY`) | none over, at most 122 | none over, at most 105 |
-| 16 owners in 15 markets in the same moment, 60 (`WISH_MANY`) | none over, at most 62 | none over, at most 105: it keeps to its rate now |
+| 40 owners in a market whose price has stopped ask too, 60 (`WISH_DRY`) | none over, at most 70 | none over, at most 68 |
+| 40 owners in 30 markets in the same moment, 120 (`WISH_MANY`) | none over, at most 122 | none over, at most 78 |
+| 16 owners in 15 markets in the same moment, 60 (`WISH_MANY`) | none over, at most 62 | none over, at most 79, with 89 requests a minute instead of 109 |
 
 **Whose wish comes first**, when more wait than there is room for: those who had none filled within the last 2,500 slots (10 minutes), then those who had, or whose wish was sent twice and is still there, then those whom nobody can fill now: their price is not there, or the pushers of their market have none that is young enough. The same function says that for whose turn it is and for what is sent (`fits`), so a market whose price has stopped takes nothing from the others (`WISH_DRY`, `WISH_BETWEEN`). Somebody whose market has a transaction already goes along in it, up to six, also when others before him have to wait for one. Within each the oldest and the one worth most take turns, and in the row of the oldest a wish for a whole position comes before one for a part. So whoever asks for one unit again and again stands behind everybody else. To be before a small owner who closes all, somebody has to close more himself, once with each seat (`WISH_PARTS`, `WISH_HOLLOW`).
 
