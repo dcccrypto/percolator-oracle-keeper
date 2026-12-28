@@ -1,285 +1,130 @@
-q risk2-flow 120 40 60 4 91
-o risk2-window 120 limit 20 60 74
-o risk2-flow 120 40 120 1 93
-w risk2-flow 120 40 60 4 96
-q risk2-flow 120 20 60 6 98
-o risk2-window 60 limit 20 60 76
-q attacker-dry 40 101 60 dry 100
-q attacker-full 60 100 60 silent 100
-w risk-stale 60 48 10 stale 100 60 8
-w risk2-flow 120 40 60 8 97
-q risk2-window 120 limit 20 60 72
-q risk2-flow 120 40 60 10 93
-o conv-atonce 28 28 60 0 71
-q risk2-flow 120 40 60 8 93
-q conv-back worst 60 81 0 6
-w risk2-window 60 limit 20 60 71
-o risk2-flow 120 40 60 8 100
-q risk2-flow 120 40 60 6 94
-w risk2-flow 120 40 60 8 102
-q risk2-window 120 limit 20 60 76
-q risk2-flow 120 40 60 6 98
-o risk2-flow 120 40 60 4 98
-o risk2-flow 120 40 60 10 93
-q risk2-window 60 limit 20 60 71
-q risk2-flow 120 20 60 6 94
-w risk2-flow 120 40 60 4 97
-w conv-stream 60 30 60 10 71
-o risk-many 120 40 100
-q risk-many 60 30 60
-o risk2-flow 120 40 60 10 96
-q risk-stale 60 48 10 stale 100 60 8
-o risk2-window 120 limit 20 60 72
-w conv-dry2 40 100 60 1 1 1
-o risk2-flow 120 40 60 8 99
-o risk2-flow 120 20 60 6 91
-o conv-atonce 50 50 60 40 71
-q risk-many 60 40 40
-q conv-atonce 50 50 60 40 71
-o risk2-flow 120 40 60 8 91
-w risk2-flow 120 40 60 6 99
-q risk2-flow 120 40 60 10 92
-o risk-many 60 40 40
-w risk2-flow 120 40 60 6 100
-q conv-atonce 60 60 120 0 25
-o risk2-flow 120 40 120 2 91
-o conv-atonce 80 80 120 0 71
-w risk-many 60 30 60
-o risk2-window 60 limit 20 60 74
-o attacker-reopen 60 4 60 flat 1
-q risk2-flow 120 40 60 4 95
-o risk2-flow 120 40 60 6 99
-w risk2-window 120 resume 112 0 79
-o risk2-flow 120 40 60 4 95
-w risk2-flow 120 40 60 6 92
-o conv-atonce 100 50 120 0 25
-w risk2-flow 120 40 60 8 101
-o risk2-flow 120 40 60 4 91
-w conv-atonce 40 40 60 0 71
-w risk2-flow 120 40 60 6 93
-q risk2-flow 120 8 60 5 91
-q conv-dry2 40 100 60 1 1 1
-q risk2-flow 120 40 60 10 96
-w conv-atonce 80 80 120 0 71
-o risk2-flow 120 20 60 6 94
-w conv-back price 112 81 0 6
-q conv-atonce 80 80 120 0 25
-w risk2-flow 120 20 60 6 95
-o risk2-flow 120 40 60 6 97
-o risk2-window 120 limit 20 60 76
-o risk2-flow 120 20 60 6 92
-w risk2-flow 120 40 60 8 96
-o risk2-flow 120 40 60 6 91
-w risk2-window 120 limit 20 60 72
-q risk2-window 120 limit 20 60 74
-q risk2-flow 120 40 60 6 92
-o conv-atonce 40 40 60 20 25
-w risk2-flow 120 20 60 6 94
-o conv-back worst 60 81 0 6
-w risk2-window 120 limit 20 60 73
-q risk2-flow 120 40 60 10 91
-w risk2-flow 120 40 60 4 94
-q risk2-window 60 resume 112 0 79
-o risk2-flow 120 40 60 10 91
-q risk2-window 120 resume 112 0 79
-w risk2-flow 120 40 60 10 96
-w risk2-flow 120 40 60 10 98
-w risk2-flow 120 40 60 8 98
-o risk2-flow 120 20 60 6 95
-o risk2-flow 120 40 60 4 97
-o risk2-flow 120 40 60 6 96
-w risk2-flow 120 40 60 10 95
-o risk2-flow 120 40 60 8 97
-q risk2-flow 120 40 120 1 93
-q risk2-flow 120 40 60 4 94
-o risk2-flow 120 20 60 6 96
-o risk2-flow 120 8 60 5 91
-q risk2-window 60 limit 20 60 74
-q conv-stream 60 30 60 10 71
-o risk2-flow 120 40 60 8 95
-o conv-atonce 50 50 60 40 25
-o risk-many 60 30 60
-q risk2-flow 120 40 60 6 97
-w risk2-flow 120 20 60 6 97
-q risk2-window 60 limit 20 60 75
-q risk2-flow 120 20 60 6 95
-q risk2-flow 120 40 60 8 91
-w risk2-flow 120 40 60 4 92
-o attacker-full 60 100 60 silent 100
-q conv-atonce 28 28 60 0 25
-q risk2-flow 120 40 60 8 97
-o risk2-window 60 limit 20 60 72
-o conv-atonce 60 60 120 0 25
-w risk2-flow 120 40 60 10 91
-o conv-atonce 40 40 60 20 71
-q risk2-flow 120 40 60 8 99
-o risk2-flow 120 40 60 8 98
-q risk2-flow 120 40 60 6 99
-w risk2-window 60 limit 20 60 72
-o risk2-flow 120 40 60 6 93
-o conv-back price 112 81 0 6
-o conv-atonce 100 50 120 0 71
-q risk2-flow 120 40 60 8 95
-q risk2-flow 120 20 60 6 96
-w risk2-window 60 limit 20 60 73
-o risk2-flow 120 20 60 6 98
-w risk2-window 120 limit 20 60 71
-q risk2-flow 120 40 60 10 94
-q risk2-flow 120 40 120 1 92
-q risk2-flow 120 40 60 10 97
-q conv-back price 112 81 0 6
-q risk2-flow 120 40 60 8 101
-o risk2-flow 120 40 60 6 100
-o conv-atonce 80 80 120 0 25
-w attacker-full 60 100 60 silent 100
-w risk2-flow 120 40 120 1 93
-q conv-atonce 40 40 60 20 71
-o risk-stale 60 48 10 stale 100 60 8
-o risk2-flow 120 40 60 4 92
-q risk2-flow 120 20 60 6 97
-q risk2-flow 120 40 60 8 94
-w risk2-flow 120 40 60 6 98
-o risk2-window 120 limit 20 60 75
-o risk2-window 120 resume 112 0 79
-o risk2-flow 120 40 60 8 102
-q risk2-window 120 limit 20 60 73
-o conv-dry2 40 100 60 1 1 1
-o risk2-flow 120 40 60 10 92
-q risk2-flow 120 40 60 4 92
-w risk2-flow 120 40 60 10 93
-q risk2-flow 120 20 60 6 91
-w risk2-flow 120 40 60 8 95
-o risk2-window 120 limit 20 60 73
-o attacker-dry 40 101 60 dry 100
-w risk2-flow 120 40 60 4 91
-w risk2-flow 120 40 60 8 94
-w risk2-flow 120 40 120 2 92
-w risk2-window 60 limit 20 60 76
-q risk2-flow 120 40 60 4 98
-q risk2-flow 120 40 60 10 98
-w risk2-flow 120 20 60 6 98
-q risk2-flow 120 20 60 6 92
-w risk2-flow 120 20 60 6 96
-o risk2-flow 120 40 60 8 92
-o risk2-window 60 limit 20 60 75
-q risk2-flow 120 40 60 8 96
-o risk2-flow 120 40 120 1 91
-o risk2-window 120 limit 20 60 71
-q risk2-window 60 limit 20 60 72
-q risk2-flow 120 40 60 10 95
-q risk2-window 60 limit 20 60 76
-o risk2-flow 120 40 60 6 94
-q risk2-flow 120 40 60 6 96
-q risk2-flow 120 40 60 8 102
-q risk2-flow 120 40 60 4 93
-o risk2-flow 120 40 60 10 97
-q risk2-window 60 limit 20 60 73
-o risk2-flow 120 40 60 8 101
-o risk2-flow 120 40 60 6 98
-w risk2-window 120 limit 20 60 76
-w risk2-flow 120 40 120 1 91
-q risk2-flow 120 40 60 8 92
-o risk2-flow 120 40 60 4 96
-q risk2-flow 120 40 120 2 92
-w conv-atonce 28 28 60 0 25
-o risk2-flow 120 40 60 6 95
-w risk2-window 60 limit 20 60 75
-w conv-atonce 50 50 60 40 25
-w risk2-window 120 limit 20 60 75
-o risk2-flow 120 40 60 4 94
-q risk2-flow 120 40 60 6 93
-o attacker-newdry 40 1 60 dry
-q conv-atonce 40 40 60 20 25
-q conv-atonce 28 28 60 0 71
-q risk2-flow 120 40 60 4 97
-w risk2-flow 120 40 60 6 97
-w risk-many 60 40 40
-q conv-atonce 50 50 60 40 25
-w risk2-flow 120 40 120 2 91
-w risk2-flow 120 40 60 4 95
-w conv-atonce 60 60 120 0 71
-o risk2-flow 120 40 120 2 92
-q risk2-flow 120 40 60 6 100
-q risk-many 120 40 100
-w risk2-window 60 limit 20 60 74
-w conv-atonce 40 40 60 20 71
-w risk2-flow 120 40 60 8 93
-q risk2-flow 120 40 120 2 91
-w risk2-flow 120 40 60 6 91
-q risk2-flow 120 40 60 8 100
-w risk2-flow 120 40 60 6 94
-o risk2-window 60 resume 112 0 79
-w risk2-flow 120 40 60 8 100
-q conv-atonce 40 40 60 0 71
-o risk2-flow 120 40 60 6 92
-q conv-atonce 100 50 120 0 71
-o conv-atonce 60 60 120 0 71
-w conv-atonce 40 40 60 0 25
-o risk2-flow 120 40 60 10 94
-o risk2-window 60 limit 20 60 73
-w risk2-flow 120 8 60 5 92
-w risk-many 120 40 100
-q risk2-flow 120 40 60 6 95
-o risk2-flow 120 20 60 6 93
-q conv-atonce 100 50 120 0 25
-o conv-atonce 40 40 60 0 25
-w risk2-flow 120 40 60 6 96
-q conv-atonce 80 80 120 0 71
-q risk2-flow 120 8 60 5 92
-w risk2-flow 120 40 60 4 98
-o risk2-flow 120 40 60 8 94
-o conv-stream 60 30 60 10 71
-o conv-atonce 28 28 60 0 25
-w conv-atonce 100 50 120 0 71
-w risk2-flow 120 40 60 8 99
-w risk2-window 120 limit 20 60 74
-o risk2-flow 120 40 60 10 98
-q risk2-flow 120 40 120 1 91
-w conv-atonce 40 40 60 20 25
-o risk2-flow 120 40 60 8 93
-o risk2-flow 120 40 120 2 93
-q conv-atonce 40 40 60 0 25
-q risk2-flow 120 40 120 2 93
-q risk2-flow 120 40 60 4 96
-o attacker-spread 50 25 100 60
-w conv-atonce 28 28 60 0 71
-o risk2-flow 120 20 60 6 97
-o risk2-flow 120 40 60 10 95
-w attacker-newdry 40 1 60 dry
-w risk2-flow 120 40 60 8 91
-w attacker-spread 50 25 100 60
-w risk2-flow 120 40 120 1 92
-w attacker-reopen 60 4 60 flat 1
-w risk2-flow 120 20 60 6 93
-q conv-atonce 60 60 120 0 71
-w risk2-flow 120 40 120 2 93
-w risk2-flow 120 8 60 5 91
-o risk2-flow 120 40 60 8 96
-w risk2-flow 120 40 60 8 92
-w risk2-flow 120 40 60 6 95
-q attacker-spread 50 25 100 60
-q risk2-flow 120 20 60 6 93
-w conv-atonce 100 50 120 0 25
-q risk2-window 120 limit 20 60 71
-q attacker-reopen 60 4 60 flat 1
-w attacker-dry 40 101 60 dry 100
-w conv-atonce 80 80 120 0 25
-q risk2-flow 120 40 60 8 98
-q risk2-window 120 limit 20 60 75
-w risk2-flow 120 40 60 10 92
-o risk2-flow 120 8 60 5 92
-o risk2-flow 120 40 120 1 92
-w risk2-flow 120 40 60 10 94
-w risk2-flow 120 20 60 6 92
-w conv-atonce 60 60 120 0 25
-o risk2-flow 120 40 60 4 93
-w conv-atonce 50 50 60 40 71
-w conv-back worst 60 81 0 6
-w risk2-window 60 resume 112 0 79
-w risk2-flow 120 40 60 4 93
-o conv-atonce 40 40 60 0 71
-w risk2-flow 120 40 60 10 97
-q attacker-newdry 40 1 60 dry
-q risk2-flow 120 40 60 6 91
-w risk2-flow 120 20 60 6 91
-o risk2-window 60 limit 20 60 71
+w lossy 30 25 60 0 72 {\"short\":0.5}
+w lossy 60 6 60 0 73 {\"short\":0.5}
+w risk2-flow 100 30 60 10 71 240 {\"short\":0.5}
+w lossy 30 25 60 0 71 {\"lag\":20}
+w risk2-flow 100 30 60 10 72 240 {\"short\":0.5}
+w lossy 30 25 60 0 73 {\"fails\":0.3}
+o risk2-flow 100 30 60 10 72 240 {\"nulls\":0.1}
+w lossy 30 25 60 0 72 {\"nulls\":0.1}
+w lossy 40 30 120 0 73 {\"nulls\":0.1}
+o risk2-flow 100 30 60 10 71 240 {\"loses\":0.4}
+o lossy 60 6 60 0 72 {\"fails\":0.3}
+o lossy 60 6 60 0 73 {\"loses\":0.4}
+w lossy 30 25 60 0 71 {\"loses\":0.4}
+w risk2-flow 100 30 60 10 72 240 {\"lag\":20}
+o risk2-flow 100 30 120 4 72 240 {\"nulls\":0.1}
+w lossy 40 30 120 0 73 {\"lag\":20}
+w risk2-flow 100 30 120 4 71 240 {\"nulls\":0.1}
+o lossy 30 25 60 0 73 {\"nulls\":0.1}
+o lossy 40 30 120 0 72 {\"lag\":20}
+w lossy 40 30 120 0 73 {\"loses\":0.4}
+w lossy 60 6 60 0 73 {\"lag\":20}
+o risk2-flow 100 30 120 4 71 240 {\"short\":0.5}
+w lossy 60 6 60 0 72 {\"lag\":20}
+w risk2-flow 100 30 120 4 72 240 {\"loses\":0.4}
+w risk2-flow 100 30 120 4 72 240 {\"lag\":20}
+w risk2-flow 100 30 120 4 71 240 {\"fails\":0.3}
+w lossy 30 25 60 0 73 {\"short\":0.5}
+w risk2-flow 100 30 120 4 71 240 {\"loses\":0.4}
+w risk2-flow 100 30 60 10 72 240 {\"fails\":0.3}
+w lossy 30 25 60 0 73 {\"nulls\":0.1}
+o lossy 30 25 60 0 73 {\"loses\":0.4}
+o risk2-flow 100 30 120 4 72 240 {\"lag\":20}
+o risk2-flow 100 30 60 10 71 240 {\"nulls\":0.1}
+w lossy 60 6 60 0 72 {\"loses\":0.4}
+o risk2-flow 100 30 120 4 71 240 {\"fails\":0.3}
+w risk2-flow 100 30 120 4 71 240 {\"lag\":20}
+w lossy 30 25 60 0 71 {\"fails\":0.3}
+w lossy 30 25 60 0 73 {\"loses\":0.4}
+o risk2-flow 100 30 60 10 71 240 {\"lag\":20}
+o risk2-flow 100 30 120 4 71 240 {\"nulls\":0.1}
+w lossy 40 30 120 0 71 {\"lag\":20}
+o risk2-flow 100 30 60 10 71 240 {\"fails\":0.3}
+o lossy 40 30 120 0 73 {\"loses\":0.4}
+o lossy 60 6 60 0 72 {\"loses\":0.4}
+o lossy 60 6 60 0 72 {\"nulls\":0.1}
+o lossy 40 30 120 0 72 {\"loses\":0.4}
+w lossy 40 30 120 0 72 {\"loses\":0.4}
+w risk2-flow 100 30 60 10 72 240 {\"nulls\":0.1}
+o lossy 40 30 120 0 73 {\"fails\":0.3}
+w risk2-flow 100 30 60 10 72 240 {\"loses\":0.4}
+o risk2-flow 100 30 60 10 72 240 {\"fails\":0.3}
+o lossy 30 25 60 0 71 {\"fails\":0.3}
+w lossy 40 30 120 0 72 {\"nulls\":0.1}
+w lossy 40 30 120 0 72 {\"fails\":0.3}
+o lossy 30 25 60 0 71 {\"short\":0.5}
+o lossy 30 25 60 0 72 {\"lag\":20}
+w lossy 60 6 60 0 72 {\"short\":0.5}
+o lossy 60 6 60 0 73 {\"lag\":20}
+w lossy 40 30 120 0 71 {\"fails\":0.3}
+w lossy 40 30 120 0 73 {\"short\":0.5}
+w risk2-flow 100 30 60 10 71 240 {\"loses\":0.4}
+o lossy 40 30 120 0 72 {\"nulls\":0.1}
+o lossy 30 25 60 0 71 {\"loses\":0.4}
+w lossy 60 6 60 0 72 {\"nulls\":0.1}
+o risk2-flow 100 30 120 4 72 240 {\"short\":0.5}
+o lossy 40 30 120 0 71 {\"short\":0.5}
+o lossy 30 25 60 0 71 {\"lag\":20}
+o lossy 40 30 120 0 73 {\"nulls\":0.1}
+o lossy 40 30 120 0 73 {\"short\":0.5}
+o lossy 30 25 60 0 72 {\"nulls\":0.1}
+w risk2-flow 100 30 120 4 72 240 {\"nulls\":0.1}
+o lossy 30 25 60 0 72 {\"short\":0.5}
+w lossy 30 25 60 0 71 {\"short\":0.5}
+w lossy 60 6 60 0 71 {\"short\":0.5}
+o risk2-flow 100 30 60 10 71 240 {\"short\":0.5}
+o lossy 30 25 60 0 73 {\"lag\":20}
+o lossy 60 6 60 0 71 {\"fails\":0.3}
+o lossy 30 25 60 0 73 {\"fails\":0.3}
+o lossy 60 6 60 0 73 {\"short\":0.5}
+o lossy 60 6 60 0 73 {\"fails\":0.3}
+o risk2-flow 100 30 120 4 72 240 {\"loses\":0.4}
+w lossy 40 30 120 0 73 {\"fails\":0.3}
+w lossy 60 6 60 0 72 {\"fails\":0.3}
+o lossy 40 30 120 0 71 {\"loses\":0.4}
+o risk2-flow 100 30 60 10 72 240 {\"short\":0.5}
+w lossy 30 25 60 0 71 {\"nulls\":0.1}
+o risk2-flow 100 30 120 4 72 240 {\"fails\":0.3}
+o lossy 40 30 120 0 71 {\"fails\":0.3}
+o lossy 60 6 60 0 71 {\"short\":0.5}
+o lossy 60 6 60 0 71 {\"lag\":20}
+w risk2-flow 100 30 60 10 71 240 {\"fails\":0.3}
+o lossy 60 6 60 0 73 {\"nulls\":0.1}
+o lossy 60 6 60 0 71 {\"nulls\":0.1}
+o lossy 40 30 120 0 72 {\"fails\":0.3}
+o lossy 40 30 120 0 73 {\"lag\":20}
+w lossy 30 25 60 0 72 {\"fails\":0.3}
+o risk2-flow 100 30 60 10 72 240 {\"loses\":0.4}
+o lossy 40 30 120 0 72 {\"short\":0.5}
+w lossy 40 30 120 0 72 {\"lag\":20}
+o lossy 30 25 60 0 72 {\"fails\":0.3}
+o lossy 60 6 60 0 72 {\"lag\":20}
+o lossy 30 25 60 0 71 {\"nulls\":0.1}
+o risk2-flow 100 30 60 10 72 240 {\"lag\":20}
+w risk2-flow 100 30 60 10 71 240 {\"lag\":20}
+w risk2-flow 100 30 120 4 72 240 {\"short\":0.5}
+w lossy 60 6 60 0 73 {\"loses\":0.4}
+w lossy 40 30 120 0 71 {\"short\":0.5}
+w lossy 60 6 60 0 71 {\"loses\":0.4}
+o risk2-flow 100 30 120 4 71 240 {\"lag\":20}
+w lossy 60 6 60 0 73 {\"fails\":0.3}
+w lossy 60 6 60 0 71 {\"lag\":20}
+w lossy 30 25 60 0 72 {\"loses\":0.4}
+w lossy 30 25 60 0 73 {\"lag\":20}
+w lossy 60 6 60 0 73 {\"nulls\":0.1}
+o lossy 30 25 60 0 73 {\"short\":0.5}
+o lossy 60 6 60 0 71 {\"loses\":0.4}
+o risk2-flow 100 30 120 4 71 240 {\"loses\":0.4}
+w risk2-flow 100 30 120 4 72 240 {\"fails\":0.3}
+w lossy 60 6 60 0 71 {\"fails\":0.3}
+w lossy 30 25 60 0 72 {\"lag\":20}
+w lossy 40 30 120 0 71 {\"nulls\":0.1}
+o lossy 60 6 60 0 72 {\"short\":0.5}
+o lossy 40 30 120 0 71 {\"nulls\":0.1}
+w lossy 40 30 120 0 72 {\"short\":0.5}
+o lossy 40 30 120 0 71 {\"lag\":20}
+w lossy 40 30 120 0 71 {\"loses\":0.4}
+w risk2-flow 100 30 120 4 71 240 {\"short\":0.5}
+w risk2-flow 100 30 60 10 71 240 {\"nulls\":0.1}
+w lossy 60 6 60 0 71 {\"nulls\":0.1}
+o lossy 30 25 60 0 72 {\"loses\":0.4}
