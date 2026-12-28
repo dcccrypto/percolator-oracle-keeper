@@ -139,8 +139,11 @@ export class Reader {
   protected async learn(market?: string): Promise<number> {
     const { pins } = this.o; try {
       const l = await this.ours((await this.many(pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }, ...(market ? [{ memcmp: { offset: 40, bytes: market } }] : [])])).rows);
-      for (const x of l) { const k = x.market.toBase58(), cfg = deriveRiskCfg(pins.riskController, x.market, x.creator)[0]; if (!this.places.has(k)) this.places.set(k, { market: x.market, relay: x.adapterCfg, authority: deriveRelayPda(pins.feedRelay, x.adapterCfg)[0], cfg, pda: deriveRcPda(pins.riskController, cfg)[0], source: null, lp: null, launched: Number(x.launchSlot) }); } return l.length;
+      this.take(l); return l.length;
     } catch (e) { this.say("find", `FIND failed: ${errText(e).slice(0, 160)}`); return 0; }
+  }
+  protected take(l: readonly Rec[]): void {
+    const { pins } = this.o; for (const x of l) { const k = x.market.toBase58(), cfg = deriveRiskCfg(pins.riskController, x.market, x.creator)[0]; if (!this.places.has(k)) this.places.set(k, { market: x.market, relay: x.adapterCfg, authority: deriveRelayPda(pins.feedRelay, x.adapterCfg)[0], cfg, pda: deriveRcPda(pins.riskController, cfg)[0], source: null, lp: null, launched: Number(x.launchSlot) }); }
   }
   protected many(program: PublicKey, filters: object[], dataSlice?: { offset: number; length: number }, ms = LIST_MS): Promise<{ slot: number; rows: { key: string; owner: PublicKey; data: Buffer }[] }> {
     return this.o.nodes.ask("getProgramAccounts", async (c) => { const r: any = await (c as any).getProgramAccounts(program, { commitment: "confirmed", filters, withContext: true, ...(dataSlice ? { dataSlice } : {}) }); if (!Array.isArray(r?.value) || typeof r.context?.slot !== "number") throw new Error("a list that can not be right"); return { slot: r.context.slot, rows: r.value.map((x: any) => ({ key: x.pubkey.toBase58(), owner: x.account.owner, data: Buffer.from(x.account.data) })) }; }, { ms, good: (x) => x.slot >= this.slot - BEHIND - 10 });
