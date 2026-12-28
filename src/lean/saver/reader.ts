@@ -20,7 +20,7 @@ import { type Feed, type Pool, type Seat } from "./work.js";
 /** an answer so many slots behind the newest one is only used when there is no other */ const BEHIND = 12;
 /** the relay lets a mark go a 1500th for each slot since it did last, however often it is asked: so it is asked when so many have gone by */ const PACE = 1_500n, PAID_SLOTS = 10n;
 /** accounts in one request, the clock among them */ export const KEYS = 100;
-/** does the node say that it will not answer for what was asked for (and not that it has a bad moment), so that asking for it once more is of no use? */ const refused = (e: unknown): boolean => /invalid|excluded|forbidden|denied|not (allowed|permitted|supported)|too (large|big)|too many (?!requests)|\b(400|403|413)\b|-3260\d|-32010/i.test(errText(e));
+/** does the node say that it will not answer for what was asked for (and not that it has a bad moment), so that asking for it once more is of no use? (-32603 is a fault of the node's own) */ const refused = (e: unknown): boolean => /invalid|excluded|forbidden|denied|not (allowed|permitted|supported)|too (large|big)|too many (?!requests)|\b(400|403|413)\b|-3260[0-2]|-32010/i.test(errText(e));
 /** the bank's own clock is the first account of an answer; what a node says beside it can be wrong */
 const slotOf = (r: { context: { slot: number }; value: ({ data: Buffer } | null)[] }): number => { const c = r.value[0]; if (!c || c.data.length < 40) throw new Error("an answer without the clock"); return Math.min(r.context.slot, Number(Buffer.from(c.data).readBigUInt64LE(0))); };
 
@@ -33,7 +33,7 @@ type Near = (r: Row, pool: Pool | undefined) => 0 | 1 | 2;
 /** does his position stand against that of the pool? */
 export const against = (r: { p: Pfl }, { m, lp }: Pool): boolean => { const side = (p: Pfl | null) => p?.legs.find((l) => mkt(l) === m.key && isOpen(l))?.side; const a = side(r.p), b = side(lp); return !!a && !!b && a !== b; };
 /** where the accounts of a market are; they never change */
-interface Place { market: PublicKey; relay: PublicKey; authority: PublicKey; cfg: PublicKey; pda: PublicKey; source: PublicKey | null; lp: PublicKey | null }
+interface Place { market: PublicKey; relay: PublicKey; authority: PublicKey; cfg: PublicKey; pda: PublicKey; source: PublicKey | null; lp: PublicKey | null; /** the slot of its launch */ launched?: number }
 
 /** what a request asks for about one market */ export interface Own { keys: PublicKey[]; market: string }
 export const headOf = (x: Place): PublicKey[] => [x.market, x.relay, x.cfg, ...(x.source ? [x.source] : []), ...(x.lp ? [x.lp] : [])];
@@ -138,7 +138,7 @@ export class Reader {
   protected async learn(market?: string): Promise<number> {
     const { pins } = this.o; try {
       const l = await this.ours((await this.many(pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }, ...(market ? [{ memcmp: { offset: 40, bytes: market } }] : [])])).rows);
-      for (const x of l) { const k = x.market.toBase58(), cfg = deriveRiskCfg(pins.riskController, x.market, x.creator)[0]; if (!this.places.has(k)) this.places.set(k, { market: x.market, relay: x.adapterCfg, authority: deriveRelayPda(pins.feedRelay, x.adapterCfg)[0], cfg, pda: deriveRcPda(pins.riskController, cfg)[0], source: null, lp: null }); } return l.length;
+      for (const x of l) { const k = x.market.toBase58(), cfg = deriveRiskCfg(pins.riskController, x.market, x.creator)[0]; if (!this.places.has(k)) this.places.set(k, { market: x.market, relay: x.adapterCfg, authority: deriveRelayPda(pins.feedRelay, x.adapterCfg)[0], cfg, pda: deriveRcPda(pins.riskController, cfg)[0], source: null, lp: null, launched: Number(x.launchSlot) }); } return l.length;
     } catch (e) { this.say("find", `FIND failed: ${errText(e).slice(0, 160)}`); return 0; }
   }
   protected many(program: PublicKey, filters: object[], dataSlice?: { offset: number; length: number }, ms = LIST_MS): Promise<{ slot: number; rows: { key: string; owner: PublicKey; data: Buffer }[] }> {
