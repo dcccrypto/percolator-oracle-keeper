@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { Sim, type SimOpts } from "./corpus/sim.ts";
 import type { Fault } from "./corpus/world.ts";
 import type { Prices, Reading } from "./index.ts";
-import { SETTLED, STEADY } from "./nodes.ts";
+import { Node, SETTLED, STEADY } from "./nodes.ts";
 
 const OLD = 1, NEW = 1.2, STOP = 60, sol: SimOpts["markets"] = [{ id: "A", sol: true, pools: [{ kind: "cl", depth: 500_000 }] }], usdc: SimOpts["markets"] = [{ id: "A", pools: [{ kind: "cp", depth: 500_000 }] }];
 interface Served { came: number; after?: number; r?: Reading }
@@ -86,3 +86,18 @@ for (const i of [0, 1, 2]) test(`H13 provider ${i + 1} alone says that its chain
   const g = await scene({ stop: 5, until: 60, during: lie((_, __, s0) => s0) }); assert.ok(g.rooms.every((r) => r.usd > 0), `stands: $0 at ${g.rooms.find((r) => !r.usd)?.s} s`);
 });
 for (const stop of [5, 30, 120]) for (const slotMs of [200, 600]) test(`H14 a stop of ${stop} s with slots of ${slotMs} ms takes no limit away`, async () => { const g = await scene({ stop, slotMs, until: 60 }); assert.ok(g.rooms.every((r) => r.usd > 0), `$0 at ${g.rooms.find((r) => !r.usd)?.s} s`); });
+for (const again of [-1, 1]) test(`H15 no provider says when a block was, and ours is started ${Math.abs(again)} s ${again < 0 ? "before" : "after"} the chain goes on: silence is not believed, there is no price until the slots have been seen`, async () => {
+  noneOld(await scene({ stop: 600, late: 20, again, set: (sim) => { const w = sim.world as unknown as { answer(i: number, m: string, p: unknown[]): unknown }, real = w.answer.bind(sim.world); w.answer = (k, m, p) => (m === "getBlockTime" ? { error: { code: -32009, message: "" } } : real(k, m, p)); } }));
+});
+test("H16 one provider alone: what it is asked and what is made of its slots", async () => {
+  let t = 1_800_000_000_000, slot = 1_000_000, dated = 0, says: (n: number) => number | null = () => null;
+  const fetch_ = (async (_: string, o: { body: string }) => { const j = JSON.parse(o.body); if (j.method === "getBlockTime") { dated++; return Response.json({ result: says(j.params[0]) }); } return Response.json({ result: { context: { slot }, value: [null] } }); }) as unknown as typeof fetch;
+  const node = () => new Node("x", { now: () => t, sleep: () => new Promise<void>(() => {}), fetch: fetch_, log: () => {}, store: { get: () => undefined, set: () => {} } }, { url: "https://x/" }), look = async (n: Node) => (await n.picture(["k"])).steady, go = (sec: number, slots: number) => { t += sec * 1_000; slot += slots; };
+  let n = node(); for (let i = 0; i < 10; i++) { assert.equal(await look(n), false, "nothing is known"); t += 100; } assert.equal(dated, 2, "it is asked once a second for the one block and once in ten for the other");
+  for (let i = 0; i < 61; i++) { go(1, i % 2 ? 2 : 3); await look(n); } assert.equal(await look(n), true, "150 slots have been seen"); assert.ok(n.stood(SETTLED), "and 1,500 not"); assert.ok(!n.stood(STEADY));
+  t += 25_000; assert.ok(!n.stood(SETTLED), "who has shown nothing for 20 s says nothing"); go(600, 0); assert.equal(await look(n), false, "it stood"); assert.ok(n.stood(STEADY));
+  // the clock of this machine is set back by an hour: what was seen before lies an hour ahead, and is no proof
+  n = node(); for (let i = 0; i < 70; i++) { await look(n); go(1, 3); } assert.equal(await look(n), true); go(-3_600, 200); assert.equal(await look(n), false, "seen an hour from now");
+  // the time of a block is enough, when it is young enough
+  says = () => Math.floor(t / 1_000) - 60; assert.equal(await look(node()), true); says = () => Math.floor(t / 1_000) - 131; assert.equal(await look(node()), false); says = () => Math.floor(t / 1_000) + 3_600; assert.equal(await look(node()), false);
+});

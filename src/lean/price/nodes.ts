@@ -39,7 +39,7 @@ async function text(r: Response, most: number): Promise<string> {
 export class Node {
   ok = 0; failed = 0; /** of the last failure: the HTTP status, the number of a JSON-RPC error, 1 = no answer in time, 2 = not an answer, 3 = too long */ code = 0;
   /** slots of its chain, and when they were: one a second as we saw them; before these, what it says of single blocks */
-  private seen: { t: number; slot: number }[] = []; private dating = new Map<Going, Promise<void>>(); private datedAt = new Map<Going, number>(); private tries = 0;
+  private seen: { t: number; slot: number }[] = []; private dating = new Map<Going, Promise<void>>(); private datedAt = new Map<Going, number>();
   private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
   /** (it starts with none kept and asks only when they are all there: a process that starts again and again makes no more calls than one that runs) */
   constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) { this.filledAt = env.now(); }
@@ -80,7 +80,7 @@ export class Node {
   /** What we have not seen ourselves (we have just started) the time of that block says. Who does not say it is not believed until we have seen it */
   private async date(g: Going, slot: number): Promise<void> {
     const t = this.env.now(); if (this.dating.has(g) || Math.abs(t - (this.datedAt.get(g) ?? -Infinity)) < g.again || !this.may()) return this.dating.get(g);
-    const of = slot - g.slots - (this.tries++ % 4); /* (a slot may have no block) */ this.datedAt.set(g, t);
+    const of = slot - g.slots; /* (it may have had no block: then of a later one, `again`) */ this.datedAt.set(g, t);
     const asked = this.call("getBlockTime", [of], FRAME_CHARS).then((x) => { if (isSlot(x)) this.seen.unshift({ t: x * 1_000, slot: of }); }, () => {}).finally(() => { this.dating.delete(g); }); this.dating.set(g, asked); return asked;
   }
   private async steady(slot: number): Promise<boolean> {
