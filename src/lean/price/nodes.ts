@@ -39,7 +39,7 @@ async function text(r: Response, most: number): Promise<string> {
 export class Node {
   ok = 0; failed = 0; /** of the last failure: the HTTP status, the number of a JSON-RPC error, 1 = no answer in time, 2 = not an answer, 3 = too long */ code = 0;
   /** slots of its chain, and when they were: one a second as we saw them; before these, what it says of single blocks */
-  private seen: { t: number; slot: number }[] = []; private dating = new Map<Going, Promise<void>>(); private datedAt = new Map<Going, number>();
+  private seen: { t: number; slot: number }[] = []; private dating = new Map<Going, Promise<void>>(); private datedAt = new Map<Going, number>(); private says = false;
   private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
   /** (it starts with none kept and asks only when they are all there: a process that starts again and again makes no more calls than one that runs) */
   constructor(readonly name: string, private env: Env, private cfg: ProviderCfg, /** which of the two anybody asks for here */ private rules: Going[] = [STEADY, SETTLED]) { this.filledAt = env.now(); }
@@ -84,13 +84,14 @@ export class Node {
       for (let i = 0; i < 3; i++) {
         // (a limited one: it has the next call, as before it is known there is no price, or no opening)
         for (; !this.may(); await this.env.sleep(100)) if (this.env.now() - t > MOST_REST_MS) return;
-        const of = slot - g.slots - i, x = await this.call("getBlockTime", [of], FRAME_CHARS).catch(() => undefined); if (isSlot(x)) { this.seen.unshift({ t: x * 1_000, slot: of }); return; }
+        const of = slot - g.slots - i, x = await this.call("getBlockTime", [of], FRAME_CHARS).catch(() => undefined); if (isSlot(x)) { this.says = true; this.seen.unshift({ t: x * 1_000, slot: of }); return; }
       }
     })().finally(() => { this.dating.delete(g); }); this.dating.set(g, asked); return asked;
   }
   private async steady(slot: number): Promise<boolean> {
     // (what a block said wears off before we have seen as many slots ourselves: it is asked again before that, and nobody waits for it)
-    await Promise.all(this.rules.map((g) => { if (this.going(g, slot, g.ms - 6 * g.again)) return; const asked = this.date(g, slot); return this.going(g, slot) ? undefined : asked; }));
+    // (STEADY first: who does not say when that block was does not say it of an older one, and is not asked)
+    for (const g of this.rules) if ((g === STEADY || this.says) && !this.going(g, slot, g.ms - 6 * g.again)) { const asked = this.date(g, slot); if (!this.going(g, slot)) await asked; }
     const t = this.env.now(), last = this.seen.at(-1); if (!last || Math.abs(t - last.t) >= 1_000) this.seen = [...this.seen.filter((x) => Math.abs(t - x.t) <= SETTLED.ms), { t, slot }];
     return this.going(STEADY, slot);
   }
