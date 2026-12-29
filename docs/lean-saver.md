@@ -75,6 +75,8 @@ On the closed exchange of the launch there are none: Core wants the exchange's s
 
 `e2e/accounts.ts` draws accounts that open and close at random in up to nine markets, one of them made by hand, some without a price, and asks Core itself after every slot (`PLACE_DRAWN` has three of these worlds). Core refuses to end him while he owes something in an active market whose price is too old (106): then nobody can, and he is ended as soon as that market has a price again (`PLACE_HELD`) or somebody winds it down. Who is under his margin and not broke is left to others: taking his position over (Core Op 15) needs money of ours, and op 22 takes seats only.
 
+The RiskController refuses all of them in ops 21 to 23 (1041), so none is ever sent for them: a seat belongs to an address of the program, for which nobody has a key, and whoever has one for his account is no seat. An address of some other program counts as one until it was refused alone; then it is left out for 600 slots. So such accounts take no place from a seat that is due (`PLACE_DECOYS`: 25 of $350 beside a seat of $10, closed after 4 slots, 41 before) and do not stop the closing of a side that is worth too much (`PLACE_PAIRS`; the pairs of op 23 go round both sides, `WORK_STRANGE`). Who has nothing left is ended by Core at once, also in a market without a pool, where op 22 can not work (`PLACE_POOLLESS`: 5 slots, never before).
+
 The markets of such accounts that are not ours are read with one request in 12 slots at most, those behind the most money first, so a stranger with many small ones keeps nobody waiting (`PLACE_CROWD`: 300 accounts in 2,100 markets).
 
 ## How many requests it needs
@@ -240,6 +242,7 @@ Nothing here decides whether somebody is served (who had a wish filled lately on
 | `Saver.short` | whether more was due than fitted |
 | `Saver.jobs` | what was due at the last look: those for whom it was sent are read |
 | `Saver.halves`, `Saver.halvesMost` | halves of a refused op 22 that this look has sent, and how many it may: the next look counts them as its own requests |
+| `Saver.strange`, `Saver.keyless` | who was refused alone as no seat, and when; whose account no key can sign for, worked out once for each reading. A restart asks once more |
 | `Nodes.calls`, `Nodes.asked`, `Nodes.made` | how many requests were made; the last without what was asked again |
 | `Purse.any`, `Purse.kept`, `Purse.ms` | what is left for fees above the lowest, and when that was counted last |
 | `Lanes.is`, `Lanes.at`, `Lanes.each` | the workers of now, the node of the helper, and how to end each |
