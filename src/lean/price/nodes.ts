@@ -16,7 +16,7 @@ export interface Picture { slot: number; at: Map<string, Account | null>; steady
  * Each provider is judged by its own slots alone, so a wrong one can neither free nor stop another; for openings two must have made them, and silence is no vote. `again`: how often we ask when a block was, where we have not seen it ourselves
  */
 export interface Going { slots: number; ms: number; again: number }
-export const STEADY: Going = { slots: 150, ms: 130_000, again: 1_000 }, SETTLED: Going = { slots: 1_500, ms: 1_200_000, again: 10_000 };
+export const STEADY: Going = { slots: 150, ms: 130_000, again: 1_000 }, SETTLED: Going = { slots: 1_500, ms: 1_200_000, again: 5_000 };
 /** and so often, while its last answer is good enough: what it says then takes the place of what it said while it was wrong */
 const RENEW_MS = 120_000;
 /** a chain that is slower than STEADY has prices too, when it made its slots without a break and no longer ago than this (2.2 s a slot): so that everybody can close. Nobody opens at them (index.ts) */
