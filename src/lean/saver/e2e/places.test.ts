@@ -1,10 +1,10 @@
 /** An account has eight places for positions, and Core takes the first free one. Who opens in two markets and closes the first has an empty first place: every place has to be seen, on the real programs */
 import assert from "node:assert/strict";
 import { isOpen, mkt } from "../../rewrite/core.js";
-import { missingPush } from "../../rewrite/e2e/pushworld.js";
+import { missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
 import type { Pool } from "../../rewrite/e2e/seatworld.js";
 import { U, test } from "../../rewrite/e2e/world.js";
-import { MAX_LEGS } from "../../rewrite/vendor/core2/index.js";
+import { MAX_LEGS, liquidatePortfolio, marketsOf } from "../../rewrite/vendor/core2/index.js";
 import { Lanes } from "../lanes.js";
 import { Nodes } from "../nodes.js";
 import { Bench, Outsider } from "../outsider.js";
@@ -66,6 +66,21 @@ test("PLACE_SPLIT he loses in two markets, in neither of them more than he has: 
   const a = await go(true), b = await go(false); c.diagnostic(`closed after ${a.n}; without a saver: ${b.said[0]}`); assert.equal(a.open, 0); assert.deepEqual(a.said, []); assert.equal(b.open, 2); assert.match(b.said[0], /is broke and owes \$\d+/);
 });
 test("PLACE_LAST the same from the last place of all", T, async (c) => { const r = await falls(11, ({ l, move }) => { for (const p of l.slice(0, -1)) move(p, true, U); }, ({ l, move }) => { for (const p of l.slice(0, -1)) move(p, false, U); }, MAX_LEGS); c.diagnostic(`${r.slots} slots`); assert.deepEqual(r.places, [MAX_LEGS - 1]); assert.ok(r.slots < 700, `${r.slots}`); });
+/** he fills `n` places in the order of the markets; the large position is in market `bad`, whose price halves. After how many slots is he out there, and what of the others is left? */
+const fills = async (n: number, bad: number, o: { habit?: (x: Awaited<ReturnType<typeof stage>>) => Habit; then?: (x: Awaited<ReturnType<typeof stage>>) => void } = {}) => {
+  const x = await stage(17, n), { s, w, l, him, move } = x, key = l[bad].l.market.toBase58(), there = () => !!w.get(him.pfl) && w.P(him).legs.some((y) => mkt(y) === key && isOpen(y)); s.each.push((slot) => { if (slot % 10 === 0) for (const p of l) w.send([crankOf(w, p.l)]); });
+  l.forEach((p, i) => move(p, i === bad || i % 2 === 0, i === bad ? 1_500n * U : 5n * U)); assert.equal(w.P(him).legs.findIndex((y) => mkt(y) === key), bad); s.saver([s.node(o.habit?.(x))]); await s.run(100); o.then?.(x); s.price(l[bad], 0.5); const slots = await s.run(1_500, () => !there()); return { slots, left: w.get(him.pfl) ? w.P(him).legs.filter(isOpen).length : 0 };
+};
+test("PLACE_FULL 2, 3 and all places filled, the bad one first, in the middle or last: closed as fast each time, and the others go on", T, async (c) => {
+  const out: string[] = []; for (const [n, bad] of [[1, 0], [2, 0], [2, 1], [3, 1], [MAX_LEGS, 0], [MAX_LEGS, 4], [MAX_LEGS, MAX_LEGS - 1]]) { const r = await fills(n, bad); out.push(`${bad + 1} of ${n} after ${r.slots}, ${r.left} left`); assert.ok(r.slots < 700, out.at(-1)); assert.equal(r.left, n - 1, "Core ends only what can not be paid"); } c.diagnostic(out.join("; "));
+});
+test("PLACE_NO_PRICE another of his markets has no price any more, or the launcher's record of it comes in no list: he is closed where he is broke", T, async (c) => {
+  const a = await fills(3, 1, { then: ({ l }) => { (l[2].l.feed as PushFeed).live = false; } }), b = await fills(3, 1, { habit: ({ s, w, l }) => ({ also: (m, q) => (m === "getProgramAccounts" && q[0].equals(s.pins.launcher) ? (w.conn as any).getProgramAccounts(...q).then((r: any) => ({ ...r, value: r.value.filter((y: any) => !Buffer.from(y.account.data).includes(l[2].l.market.toBuffer())) })) : undefined) }) }); c.diagnostic(`${a.slots} and ${b.slots} slots`); assert.ok(a.slots < 700); assert.ok(b.slots < 700);
+});
+test("PLACE_HELD he owes in a market without a young price too: Core refuses to end him (106) until that price comes back, then he is ended at once", T, async (c) => {
+  const { s, w, l, him, move } = await stage(19, 2); let on = true; s.each.push((slot) => { if (slot % 10 === 0) for (const [i, p] of l.entries()) if (i === 0 || on) w.send([crankOf(w, p.l)]); }); for (const p of l) move(p, true, 900n * U); await s.run(20); for (const p of l) s.price(p, 0.55); await s.run(200); on = false; (l[1].l.feed as PushFeed).live = false; const life = Number(w.M(l[1].l.market).maxStaleness), end = () => w.send([liquidatePortfolio(w.ids.percolator, { dex: w.dex.publicKey, portfolio: him.pfl, markets: marketsOf(w.P(him)).map((y) => y.market) })]);
+  await s.run(life + 20); const no = end(); assert.equal(no.ok, false); c.diagnostic(`a price lives ${life} slots; without one Core says ${no.code}`); assert.equal(no.code, 106); s.saver([s.node()]); await s.run(30); assert.ok(w.P(him).legs.some(isOpen)); (l[1].l.feed as PushFeed).live = true; on = true; s.price(l[1], 0.55); const n = await s.run(400, () => !w.get(him.pfl) || !w.P(him).legs.some(isOpen)); c.diagnostic(`ended ${n} slots after it came back`); assert.ok(n < 120, `${n}`);
+});
 test("PLACE_DRAWN accounts that open and close at random in up to nine markets, one of them made by hand, some without a price: whoever Core lets us end is ended within 50 slots (accounts.ts)", { ...T, timeout: 900_000 }, async (c) => {
   let ended = 0; for (const seed of [2, 3, 7]) { const x = await draw(seed); ended += x.ended; c.diagnostic(`seed ${seed}: ${x.ended} ended, the longest after ${x.most}: ${x.shapes.join("; ")}`); assert.deepEqual(x.bad, []); } assert.ok(ended >= 6, `${ended}`);
 });
