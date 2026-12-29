@@ -1,13 +1,15 @@
 /** Closes that owners ask for on the chain (op 15), on the real programs: the helper fills them in time, however many seats and markets there are and whatever strangers ask for; and somebody says it when it does not (#620, #623, #624, #625) */
 import assert from "node:assert/strict";
-import { missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
+import { Keypair, SystemProgram } from "@solana/web3.js";
+import { USER_TERMS, missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
-import { U, test } from "../../rewrite/e2e/world.js";
+import { TERMS, U, core, test } from "../../rewrite/e2e/world.js";
+import * as FR from "../../rewrite/vendor/companions/feedrelay.js";
 import * as ord from "../../rewrite/vendor/companions/orders.js";
 import { Helper } from "../helper.js";
 import { Lanes } from "../lanes.js";
 import { Bench, Outsider } from "../outsider.js";
-import { Sim, seeded, type Habit } from "./sim.js";
+import { Sim, crankOf, seeded, type Habit } from "./sim.js";
 
 const T = { skip: missingPush, timeout: 300_000 };
 const stage = async (seed: number, markets: number) => { const s = new Sim(seed), l: Pool[] = []; s.slotMs = [240, 240]; for (let i = 0; i < markets; i++) l.push(await s.market(`T${i}`, 50_000)); return { s, l, w: s.w }; };
@@ -85,6 +87,24 @@ test("WISH_GONE the launcher's record of one market is away for up to two minute
     const { s, l } = await stage(seed, 2), n = s.node({ takes: [40, 250] }) as any, g = n.getProgramAccounts, end = s.w.slot + 60 + Math.round((Number(gone) * 1_000) / 240), away = l[1].keys.market.toBuffer(); n.getProgramAccounts = async (p: any, o: unknown) => { const r = await g(p, o); return p.equals(s.pins.launcher) && (s.w.slot < end || (all && (o as any).filters.length > 1)) ? { ...r, value: r.value.filter((x: any) => !Buffer.from(x.account.data).subarray(40, 72).equals(away)) } : r; };
     many(s, l, 4, 100); const by = near ? many(s, [l[0]], 4, 100) : [], us = many(s, [l[1]], 2, 100); s.saver([s.node()], { perMin: 240 }); await s.run(60); const k = s.saver([n], { perMin: Number(perMin), as: Helper }), from = s.t; await s.run(end - 150 + Number(left) - s.w.slot); for (const x of us) assert.ok(ask(s, x)); await s.run(60); for (const x of by) assert.ok(ask(s, x)); await s.run(end - s.w.slot);
     const slots = await s.run(Number(left) + 2, () => !us.some((x) => s.open(x))), most = 20, req = perMin === 60 ? 78 : 132 /* (60: the start is in it, as before) */, rate = (k.asked * 60_000) / (s.t - from), open = us.filter((x) => s.open(x)).length; c.diagnostic(`away for ${gone} s, ${left} left, seed ${seed}: ${open} open ${slots} slots after it is there, ${rate.toFixed(0)} requests a minute`); assert.equal(open, 0, `${gone} ${seed}`); assert.ok(slots <= most, `${gone} ${seed}: ${slots}`); assert.ok(rate <= req, `${rate}`); })));
+});
+test("WISH_THREE the launcher's records of three of 15 markets are away for 144 s from the start of the helper, 60 requests a minute, and beside that one owner after the other asks: whoever asks in the three and has 60 slots left when they are there again is filled", T, async (c) => {
+  await Promise.all([281, 282, 283].map(async (seed) => {
+    const { s, l } = await stage(seed, 15), n = s.node({ takes: [40, 250] }) as any, g = n.getProgramAccounts, away = l.slice(12).map((p) => p.keys.market.toBuffer()); let end = Infinity; n.getProgramAccounts = async (p: any, o: unknown) => { const r = await g(p, o); return p.equals(s.pins.launcher) && s.w.slot < end ? { ...r, value: r.value.filter((x: any) => !away.some((y) => Buffer.from(x.account.data).subarray(40, 72).equals(y))) } : r; };
+    many(s, l, 30, 100); const by = many(s, l.slice(0, 12), 50, 120), us = many(s, l.slice(12), 6, 100); s.saver([s.node()], { perMin: 240 }); await s.run(60); const k = s.saver([n], { perMin: 60, as: Helper }), from = s.t; end = s.w.slot + 600;
+    for (let i = 0; s.w.slot < end; i++) { if (i >= 60 && i % 10 === 0 && by.length) assert.ok(ask(s, by.shift()!)); if (i === 510) for (const x of us) assert.ok(ask(s, x)); await s.run(1); }
+    const rate = (k.asked * 60_000) / (s.t - from), slots = await s.run(62, () => !us.some((x) => s.open(x))), open = us.filter((x) => s.open(x)).length; c.diagnostic(`seed ${seed}: ${open} open ${slots} slots after they are there, ${rate.toFixed(0)} requests a minute`); assert.equal(open, 0, `${seed}`); assert.ok(slots <= 30, `${seed}: ${slots}`); assert.ok(rate <= 78, `${rate}`); }));
+});
+test("WISH_OWN a stranger makes two markets without our launcher and asks for closes there again and again: that there is no record is known from the launcher's count, so nobody goes on asking for it, 60 requests a minute", T, async (c) => {
+  const { s, l } = await stage(291, 30), { w } = s, us = many(s, l, 60, 100), P = w.ids, his: Seat[] = [];
+  for (const p of l.slice(0, 2)) {
+    const [market, relay, creator] = [Keypair.generate(), Keypair.generate(), Keypair.generate()], f = (p as any).l.feed, [pda, pdaBump] = FR.deriveRelayPda(P.feed_relay, relay.publicKey); w.set(creator.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000);
+    w.must(core.createMarketIxs(P.percolator, { dex: w.dex.publicKey, payer: w.admin.publicKey, market: market.publicKey, mint: w.mint, oracleAuth: pda, terms: { ...TERMS, ...USER_TERMS, maxFrontBps: 0n, rewardRecipient: creator.publicKey, insuranceAuth: null, bufferAuth: creator.publicKey, rentTo: creator.publicKey } as any }), [market]);
+    w.must([core.createProgramAccount({ payer: w.admin.publicKey, account: relay.publicKey, programId: P.feed_relay, space: FR.RELAY_CFG_SIZE }), FR.initRelay(P.feed_relay, { cfg: relay.publicKey, percolator: P.percolator, source: f.key, guardian: w.admin.publicKey, feedOrMarket: market.publicKey, params: { feedId: f.feedId, multBps: 10_000n, pdaBump, rootIdx: f.idx, ...FR.USER_MARKET.relay, minFundDt: 25n } as any })], [relay]);
+    const x = { market: market.publicKey, relay: relay.publicKey, creator, feed: f } as any; for (let j = 0; j < 40 && w.M(x.market).markPrice === 0n; j++) { await s.run(5); w.send([crankOf(w, x)]); } w.buffer(x.market, 5_000n * U); his.push(s.sit(w.pool(x, 5_000n * U), 50, true, 9_000));
+  }
+  let recs = 0; const n = again(s, his, () => ({ qty: 1n })), k = run(s, 60, { also: (m, a) => { if (m === "getProgramAccounts" && a[0].equals(s.pins.launcher)) recs++; return undefined; } }); await s.run(700); const from = s.t, asked = k.asked, r0 = recs; for (const x of us) { assert.ok(ask(s, x)); await s.run(4); } await s.run(152, () => !us.some((x) => s.open(x)));
+  const min = (s.t - from) / 60_000, rate = (k.asked - asked) / min, done = us.filter((x) => !s.open(x)).length; c.diagnostic(`${done} of 60 filled, ${rate.toFixed(0)} requests a minute, ${((recs - r0) / min).toFixed(0)} of them for records; he asked ${n.asks} times`); assert.ok(n.asks > 8); assert.ok(done >= 54, `${done}`); assert.ok(rate <= 78, `${rate}`); assert.ok((recs - r0) / min <= 12);
 });
 test("WISH_FLOW one owner after the other asks for minutes, 25 a minute in 40 markets, 60 requests a minute: not fewer are filled than when each round did it all", { ...T, timeout: 900_000 }, async (c) => {
   const { s, l } = await stage(71, 40), all = many(s, l, 120, 100), k = run(s, 60); await s.run(250); const from = s.t, asked = k.asked; for (const x of all) { assert.ok(ask(s, x)); await s.run(10); } await s.run(152, () => !all.some((x) => s.open(x)));

@@ -125,8 +125,8 @@ export class Reader {
     if (x.source) this.pools.set(key, { slot: a.slot, pool: { keys, name: key.slice(0, 6), relay: x.relay, source: x.source, authority: x.authority, feedRelay: pins.feedRelay, m, feed, cfg: cfg?.data ?? Buffer.alloc(0), lp: ready ? lp : null, seats } }); return !held || ready || (!isUserMarket(m) && !cfg && !!x.source);
   }
   /** the launcher's record of a market says where the rest is */
-  protected async find(markets: readonly string[]): Promise<void> {
-    if (markets.length) await Promise.all((markets.length < 3 ? markets : [undefined]).map((m) => this.learn(m)));
+  protected async find(markets: readonly string[], many = 3): Promise<void> {
+    if (markets.length) await Promise.all((markets.length < many ? markets : [undefined]).map((m) => this.learn(m)));
     for (const k of markets) if (this.places.has(k)) this.sought.delete(k); else { this.sought.set(k, this.slot); this.say(`find:${k}`, `MARKET ${k} has positions and no record of our launcher`); }
   }
   /** the records in a list that are ours. (One whose config is not shown is left out, and with it nothing but its own market) */
