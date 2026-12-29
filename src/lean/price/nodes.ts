@@ -23,7 +23,7 @@ const RENEW_MS = 120_000;
 const SLOW: Going = { ...STEADY, ms: 330_000 };
 /** a provider that has shown nothing for so long says nothing of now */
 const SILENT_MS = 20_000;
-/** a chain without a new slot for so long had a break; and what a provider that we did not hear for so long did meanwhile we have not seen */
+/** a chain without a new slot for so long had a break */
 const BREAK_MS = 30_000;
 /** a slot takes at least this long: numbers that come faster are a leap of the slot number, and no progress. (EARLY: so many more may come, as answers are not equally old) */
 const FAST_MS = 180, EARLY = 4;
@@ -116,7 +116,7 @@ export class Node {
   private async steady(slot: number): Promise<boolean> {
     const t = this.env.now(); this.heardAt = t; if (slot < (this.seen.at(-1)?.slot ?? 0) - LATE) this.seen = this.seen.filter((x) => x.slot <= slot);
     const last = this.seen.at(-1), ago = last ? Math.abs(t - last.t) : Infinity;
-    if (!last || ago > BREAK_MS) { this.seen = [{ t, slot, made: 0 }]; this.dated.clear(); this.moved = -Infinity; this.made = this.from = 0; } // we begin; how long this slot has been there is not known
+    if (!last || ago > STEADY.ms) { this.seen = [{ t, slot, made: 0 }]; this.dated.clear(); this.moved = -Infinity; this.made = this.from = 0; } // we begin, or have not heard it for too long; how long this slot has been there is not known
     else if (slot >= last.slot) {
       const n = slot - last.slot, leap = n > (last.t - this.moved > QUIET_MS ? Math.min(ago, QUIET_MS) : ago) / FAST_MS + EARLY; this.made = last.made + (leap ? 0 : n);
       if (n) { if (Math.abs(t - this.moved) > BREAK_MS) this.from = last.made; this.moved = t; }

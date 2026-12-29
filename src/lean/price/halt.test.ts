@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Sim, type SimOpts } from "./corpus/sim.ts";
-import { course } from "./corpus/course.ts";
+import { course, pieces } from "./corpus/course.ts";
 import { rng, type Fault } from "./corpus/world.ts";
 import type { Prices, Reading } from "./index.ts";
 import { Node, SETTLED, STEADY } from "./nodes.ts";
@@ -188,3 +188,25 @@ test("H33 no stop, ours is started and nobody orders; provider 1 says of older b
   const sim = await Sim.make({ markets: sol, seed: 1, devnet: true }), w = sim.world as unknown as { answer(k: number, m: string, p: unknown[]): unknown }, real = w.answer.bind(sim.world), shut: number[] = []; w.answer = (k, m, p) => (k === 0 && m === "getBlockTime" && sim.slot - (p[0] as number) > 1_000 ? { result: Math.floor(sim.clock.t / 1_000) - 36_000 } : real(k, m, p));
   try { sim.start(); sim.every(1, () => { if (!(sim.impl.room("A") > 0)) shut.push(sim.s); }, 30.5); await sim.run(500); assert.equal(shut.length, 0, `shut for ${shut.length} s, the last ${shut.at(-1)?.toFixed(0)} s after the start`); } finally { sim.close(); }
 });
+/** every reading with the second it came at (from `on`), its price for longs and whether there was a limit then; and the seconds with a limit */
+const watch = async (sim: Sim, on: number, set: () => void, end: number) => {
+  const own = sim as unknown as { make: (...a: unknown[]) => Prices }, make = own.make, all: { s: number; long: number; open: boolean }[] = [], limit: number[] = []; own.make = (...a) => { const p = make(...a); p.onReading = (_, r) => { all.push({ s: sim.s - on, long: r.long, open: p.room("A") > 0 }); }; return p; };
+  try { sim.cfg.providers[1]!.callsPerSecond = 0.6; sim.start(); set(); sim.every(2, () => (sim.impl as unknown as Prices).want("A"), on - 20); sim.every(1, () => { if (sim.impl.room("A") > 0) limit.push(sim.s - on); }, on + 0.3); await sim.run(on + end); return { all: all.filter((x) => x.s > 0), limit }; } finally { sim.close(); }
+};
+for (const [after, leap] of [[1, 1_500], [2, 200], [2, 1_500], [7, 140], [30, 200], [30, 1_500], [200, 700]] as const) test(`H34 a stop of 25 minutes, all three are right, and ${after} s after its end the slot number leaps by ${leap}: a leap is no progress whenever it comes`, async () => {
+  const sim = await Sim.make({ markets: sol, seed: 1 }), on = STOP + LONG, g = await watch(sim, on, () => { sim.at(STOP, () => sim.chain.pace(0)); sim.at(on, () => sim.chain.pace(400)); sim.at(on + after, () => sim.chain.pace(400, leap)); }, 640);
+  assert.ok(g.all[0]!.s >= 59 && g.all[0]!.s <= 72, `the first price after ${g.all[0]!.s} s`); assert.ok(g.limit[0]! >= 598 && g.limit[0]! <= 612, `the first limit after ${g.limit[0]} s`);
+});
+for (const slotMs of [220, 400]) for (const [stand, go] of [[25, 1], [10, 1]] as const) test(`H35 slots of ${slotMs} ms, and then the chain stands ${stand} s and goes ${go} s, again and again, and nobody trades: the slots from before that vouch for no opening after 130 s and for no close after 330 s, and both are back when it goes on`, async () => {
+  const sim = await Sim.make({ markets: sol, seed: 6, slotMs }), on = 900, crawl = 780 - (780 % (stand + go)), g = await watch(sim, on, () => { for (let t = 0; t < crawl; t += stand + go) { sim.at(on + t, () => sim.chain.pace(0)); sim.at(on + t + stand, () => sim.chain.pace(slotMs)); } }, crawl + 1_500 * slotMs / 1_000 + 30);
+  const during = g.all.filter((x) => x.s < crawl), open = during.filter((x) => x.open).at(-1)?.s ?? 0, last = during.at(-1)!.s; assert.ok(open <= 140, `a reading with a limit after ${open.toFixed(0)} s`); if ((150 / (go * 1_000 / slotMs)) * (stand + go) > 400) assert.ok(last <= 345, `a reading after ${last.toFixed(0)} s`);
+  const back = g.all.find((x) => x.s > crawl)?.s ?? Infinity; assert.ok(back <= crawl + 150 * slotMs / 1_000 + 10, `a price ${(back - crawl).toFixed(0)} s after it goes on`); assert.ok(g.all.at(-1)!.open, "and a limit in the end");
+});
+for (const again of [false, true]) test(`H36 in a stop of 25 minutes provider 1 says for a minute that its blocks are new, and is right again; later provider 3 says that there was no stop${again ? " (and ours was started in that minute)" : ""}: never two wrong at once, so nobody has the old price`, async () => {
+  const sim = await Sim.make({ markets: sol, seed: 1 }), on = STOP + LONG, first = on - 300, w = sim.world as unknown as { answer(k: number, m: string, p: number[]): { result: number & { context: { slot: number } } } }; const g = await watch(sim, on, () => {
+    sim.at(STOP, () => { sim.chain.pace(0); const s0 = sim.slot, t0 = sim.clock.t, ans = w.answer.bind(w); sim.solPool.set(s0 + 100, { price: 180 });
+      w.answer = (k, m, p) => { const x = ans(k, m, p); if (k === 0 && m === "getBlockTime" && sim.s > first && sim.s < first + 60) return { result: Math.floor(sim.clock.t / 1_000) - 60 } as typeof x; if (k !== 2 || sim.s < first + 60 + 125) return x; const s = s0 + Math.floor((sim.clock.t - t0) / 400); if (m === "getSlot") return { result: s } as typeof x; if (m === "getBlockTime") return { result: Math.floor(sim.clock.t / 1_000 - (s - p[0]!) * 0.4) } as typeof x; if (x.result?.context) x.result.context.slot = s; return x; }; });
+    if (again) sim.at(first + 20, () => sim.restart(true)); sim.at(on, () => sim.chain.pace(400)); }, 300);
+  assert.ok(g.all.length > 50); assert.deepEqual(g.all.filter((x) => !near(x.long, NEW)).map((x) => x.s), [], "old prices"); assert.deepEqual(g.limit, [], "a limit");
+});
+for (let part = 0; part < 4; part++) test(`H37 drawn courses ${part * 6 + 1} to ${part * 6 + 6}: stops, pieces, leaps at any moment, one that is wrong (or another one later), an honest one silent, refusals, starts of ours: every price is made of 150 slots that took their time, every opening of 1,500`, { timeout: 180_000 }, async () => { for (let seed = part * 6 + 1; seed <= part * 6 + 6; seed++) { const g = await pieces(seed); assert.deepEqual(g.bad.slice(0, 3), [], `course ${seed}: ${g.what}`); assert.ok(g.readings > 20, `course ${seed}: ${g.readings} readings`); } });
