@@ -1,0 +1,172 @@
+x attacker6-rec \'{\"M\":2,\"pat\":\"ememhmmk\",\"near\":0,\"left\":110,\"pm\":60}\' 81210 81211 81212
+x attacker6-rec \'{\"M\":2,\"pat\":\"hemmmkmek\",\"near\":0,\"left\":140,\"pm\":60}\' 81160 81161 81162
+x attacker6-rec \'{\"M\":2,\"pat\":\"kem\",\"near\":0,\"left\":60,\"pm\":120}\' 81230 81231 81232
+x attacker6-rec \'{\"M\":2,\"pat\":\"kkkmk\",\"near\":2,\"left\":140,\"pm\":120}\' 81040 81041 81042
+x attacker6-rec \'{\"M\":2,\"pat\":\"kmhhkkmmm\",\"near\":0,\"left\":36,\"pm\":60}\' 81290 81291 81292
+x attacker6-rec \'{\"M\":2,\"pat\":\"me\",\"near\":2,\"pm\":60,\"when\":\"launch\",\"wait\":60}\' 81240 81241 81242
+x attacker6-rec \'{\"M\":2,\"pat\":\"mmk\",\"near\":0,\"left\":36,\"pm\":120}\' 81060 81061 81062
+x attacker6-rec \'{\"M\":2,\"pat\":\"mmkk\",\"near\":2,\"left\":30,\"pm\":120}\' 81070 81071 81072
+x attacker6-rec \'{\"M\":2,\"pat\":\"mmmeehmme\",\"near\":1,\"left\":45,\"pm\":120}\' 81220 81221 81222
+x attacker6-rec \'{\"M\":2,\"pat\":\"mmmhkkmek\",\"near\":1,\"left\":60,\"pm\":60}\' 81170 81171 81172
+x attacker6-rec \'{\"M\":2,\"pat\":\"mmmkemmmm\",\"near\":0,\"pm\":60,\"when\":\"launch\",\"wait\":60}\' 81050 81051 81052
+x attacker6-rec \'{\"M\":3,\"pat\":\"hm\",\"near\":1,\"left\":36,\"pm\":60}\' 81120 81121 81122
+x attacker6-rec \'{\"M\":3,\"pat\":\"m\",\"near\":0,\"pm\":60,\"when\":\"launch\",\"wait\":20}\' 81190 81191 81192
+x attacker6-rec \'{\"M\":3,\"pat\":\"m\",\"near\":2,\"left\":30,\"pm\":120}\' 81130 81131 81132
+x attacker6-rec \'{\"M\":4,\"pat\":\"k\",\"near\":1,\"left\":36,\"pm\":60,\"miss\":[-1,-2]}\' 81140 81141 81142
+x attacker6-rec \'{\"M\":4,\"pat\":\"khhmkkkke\",\"near\":0,\"left\":45,\"pm\":60}\' 81030 81031 81032
+x attacker6-rec \'{\"M\":4,\"pat\":\"kmkmmee\",\"near\":0,\"pm\":60,\"when\":\"launch\",\"wait\":60}\' 81080 81081 81082
+x attacker6-rec \'{\"M\":4,\"pat\":\"mkkmmmm\",\"near\":0,\"left\":80,\"pm\":120,\"miss\":[-1,-2]}\' 81020 81021 81022
+x attacker6-rec \'{\"M\":4,\"pat\":\"mm\",\"near\":0,\"left\":45,\"pm\":120,\"miss\":[-1,-2]}\' 81260 81261 81262
+x attacker6-rec \'{\"M\":4,\"pat\":\"mmkmmk\",\"near\":0,\"left\":80,\"pm\":120}\' 81270 81271 81272
+x attacker6-rec \'{\"M\":6,\"pat\":\"\",\"near\":2,\"left\":36,\"pm\":60}\' 82001 82002
+x attacker6-rec \'{\"M\":6,\"pat\":\"\",\"near\":2,\"left\":36,\"pm\":60}\' 82003 82004
+x attacker6-rec \'{\"M\":6,\"pat\":\"\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006
+x attacker6-rec \'{\"M\":6,\"pat\":\"ehkk\",\"near\":2,\"left\":36,\"pm\":60}\' 81090 81091 81092
+x attacker6-rec \'{\"M\":6,\"pat\":\"ehkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006 82007
+x attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 81090 81091 81092
+x attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82001 82002
+x attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82003 82004
+x attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006
+x attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006 82007
+x attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82007 82008 82009
+x attacker6-rec \'{\"M\":6,\"pat\":\"emkm\",\"near\":2,\"left\":30,\"pm\":120,\"miss\":[-1,-2]}\' 81000 81001 81002
+x attacker6-rec \'{\"M\":6,\"pat\":\"k\",\"near\":2,\"left\":60,\"pm\":60}\' 81010 81011 81012
+x attacker6-rec \'{\"M\":6,\"pat\":\"kekk\",\"near\":1,\"left\":60,\"pm\":60}\' 81110 81111 81112
+x attacker6-rec \'{\"M\":6,\"pat\":\"kemem\",\"near\":1,\"left\":30,\"pm\":120}\' 81280 81281 81282
+x attacker6-rec \'{\"M\":6,\"pat\":\"kkmmmk\",\"near\":1,\"pm\":60,\"when\":\"launch\",\"wait\":0}\' 81180 81181 81182
+x attacker6-rec \'{\"M\":6,\"pat\":\"m\",\"near\":0,\"left\":36,\"pm\":120,\"miss\":[-1,-2]}\' 81200 81201 81202
+x attacker6-rec \'{\"M\":6,\"pat\":\"mmm\",\"near\":2,\"left\":36,\"pm\":60}\' 82001 82002
+x attacker6-rec \'{\"M\":6,\"pat\":\"mmm\",\"near\":2,\"left\":36,\"pm\":60}\' 82003 82004
+x attacker6-rec \'{\"M\":6,\"pat\":\"mmm\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006
+x attacker6-rec \'{\"M\":6,\"pat\":\"mmmme\",\"near\":1,\"left\":140,\"pm\":60,\"miss\":[-1,-2]}\' 81250 81251 81252
+x attacker6-rec \'{\"M\":6,\"pat\":\"mmmmmemmm\",\"near\":1,\"left\":30,\"pm\":120,\"miss\":[-1,-2]}\' 81100 81101 81102
+x attacker6-rec \'{\"M\":6,\"pat\":\"mmmmmmek\",\"near\":2,\"left\":36,\"pm\":60,\"miss\":[-1,-2]}\' 81150 81151 81152
+x attacker6-rec \'{\"pat\":\"\",\"near\":1,\"left\":55}\' 8821 8822 8823 8824
+x attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":36}\' 70161 70162 70163 70164
+x attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":36}\' 8821 8822 8823 8824
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":55}\' 70171 70172 70173 70174
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":55}\' 8821 8822 8823 8824
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":36,\"gap\":6,\"habit\":{\"perSec\":1}}\' 81 82 83
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 401
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 402
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 403
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 81 82 83
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 84 85 86
+x attacker7-byhand \'{\"K\":0,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+x attacker7-byhand \'{\"K\":1,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+x attacker7-byhand \'{\"K\":1}\' 71
+x attacker7-byhand \'{\"K\":1}\' 71 72
+x attacker7-byhand \'{\"K\":2,\"M\":12,\"N\":36,\"gap\":6,\"habit\":{\"perSec\":1}}\' 81 82 83
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 401
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 402
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 403
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"asks\":false}\' 81 82 83
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4}\' 81 82 83
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4}\' 84 85 86
+x attacker7-byhand \'{\"K\":2,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+x attacker7-byhand \'{\"K\":2,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 90 91 92
+x attacker7-byhand \'{\"K\":2,\"M\":4,\"N\":16,\"gap\":20,\"pm\":120,\"habit\":{\"perSec\":2}}\' 87 88 89
+x attacker7-byhand \'{\"K\":2,\"alone\":true,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+x attacker7-byhand \'{\"K\":2,\"asks\":false,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+x attacker7-byhand \'{\"K\":2,\"asks\":false}\' 71 72
+x attacker7-byhand \'{\"K\":2}\' 71 72
+x attacker7-byhand \'{\"K\":3}\' 71 72
+x attacker7-byhand \'{\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"K\":0}\' 7601
+x attacker7-byhand \'{\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"K\":0}\' 7602
+x attacker7-byhand \'{\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 7601
+x attacker7-byhand \'{\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 7602
+x attacker7-windows \'{\"M\":3,\"begin\":20,\"N\":24,\"gap\":18,\"two\":20000,\"gone\":{\"1\":[[0,9000]],\"2\":[[4000,14000]]}}\' 91 92 93
+x attacker7-windows \'{\"M\":3,\"begin\":20,\"N\":24,\"gap\":18,\"two\":20000,\"gone\":{\"1\":[[0,9000]],\"2\":[[4000,14000]]}}\' 94 95 96
+x attacker7-windows \'{\"M\":4,\"launch\":2,\"begin\":10,\"gone\":{\"2\":[[0,9000]],\"3\":[[0,15000]]}}\' 91 92 93
+x attacker7-windows \'{\"M\":4,\"launch\":2,\"begin\":10,\"gone\":{\"2\":[[0,9000]],\"3\":[[0,15000]]}}\' 94 95 96
+x attacker7-windows \'{\"M\":4,\"launch\":3,\"begin\":10,\"pm\":60,\"gone\":{\"1\":[[0,9000]],\"2\":[[0,15000]],\"3\":[[0,5000]]}}\' 91 92 93
+x attacker7-windows \'{\"M\":4,\"launch\":3,\"begin\":10,\"pm\":60,\"gone\":{\"1\":[[0,9000]],\"2\":[[0,15000]],\"3\":[[0,5000]]}}\' 94 95 96
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[0,6000]]},\"habit\":{\"takes\":[200,1200]}}\' 91 92 93
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[0,6000]]},\"habit\":{\"takes\":[200,1200]}}\' 94 95 96
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[3000,9000]]},\"habit\":{\"hangs\":0.15}}\' 91 92 93
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[3000,9000]]},\"habit\":{\"hangs\":0.15}}\' 94 95 96
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]]},\"habit\":{\"fails\":0.4}}\' 91 92 93
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]]},\"habit\":{\"fails\":0.4}}\' 94 95 96
+x attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,4000]],\"2\":[[0,9000]],\"3\":[[0,14000]]}}\' 91 92 93
+x attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,4000]],\"2\":[[0,9000]],\"3\":[[0,14000]]}}\' 94 95 96
+x attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,700],[1500,9000]],\"2\":[[2500,12000]]}}\' 91 92 93
+x attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,700],[1500,9000]],\"2\":[[2500,12000]]}}\' 94 95 96
+x attacker7-windows \'{\"gone\":{\"1\":[[0,6000]],\"2\":[[0,9000]]}}\' 71
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":145,\"omit\":3}\' 70131 70132
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":135,\"omit\":5}\' 8851 8852 8853 8854
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":145,\"omit\":0}\' 8801 8802 8803 8804
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":145,\"omit\":5}\' 8801 8802 8803 8804
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":50,\"omit\":4}\' 8841 8842 8843 8844
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":50,\"omit\":5}\' 8841 8842 8843 8844
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":60,\"omit\":4}\' 8841 8842 8843 8844
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":60,\"omit\":5}\' 8841 8842 8843 8844
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":70,\"omit\":4}\' 8841 8842 8843 8844
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":70,\"omit\":5}\' 8841 8842 8843 8844
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":121,\"omit\":3}\' 70121 70122 70123 70124
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":121,\"omit\":3}\' 9911 9912 9913 9914
+x conv5-left \'{\"left\":100,\"omit\":0}\' 8811 8812 8813 8814
+x conv5-left \'{\"left\":100,\"omit\":3}\' 8811 8812 8813 8814
+x conv5-left \'{\"left\":32,\"omit\":2}\' 70151 70152 70153 70154
+x conv5-left \'{\"left\":60,\"omit\":3}\' 70141 70142 70143 70144
+x conv5-left \'{\"left\":92,\"omit\":3,\"near\":0}\' 9911 9912 9913 9914
+x conv6-later \'{\"omit\":0,\"wait\":25}\' 70101 70102 70103 70104
+x conv6-later \'{\"omit\":0,\"wait\":25}\' 8801 8802 8803 8804
+x conv6-later \'{\"omit\":2,\"wait\":25}\' 70101 70102 70103 70104
+x conv6-later \'{\"omit\":2,\"wait\":25}\' 8801 8802 8803 8804
+x conv6-later \'{\"omit\":2,\"wait\":25}\' 9731
+x conv6-later \'{\"omit\":4,\"wait\":60}\' 70111 70112 70113 70114
+x conv6-later \'{\"omit\":4,\"wait\":60}\' 8831 8832 8833 8834
+x conv7-away \'{\"gone\":0,\"left\":60,\"near\":2,\"pm\":120}\' 900 910 920
+x conv7-away \'{\"gone\":110,\"left\":60,\"near\":0,\"pm\":60}\' 90110 91110 92110
+x conv7-away \'{\"gone\":70,\"left\":34,\"near\":1,\"pm\":60}\' 9070 9170 9270
+x conv7-away \'{\"gone\":70,\"left\":40,\"near\":0,\"pm\":120}\' 9070 9170 9270
+x conv7-away \'{\"gone\":95,\"left\":36,\"near\":2,\"pm\":120}\' 9095 9195 9295
+x conv7-roll \'{\"K\":0,\"asks\":false,\"habit\":{\"perSec\":1}}\' 301
+x conv7-roll \'{\"K\":0,\"asks\":false,\"habit\":{\"perSec\":1}}\' 302
+x conv7-roll \'{\"K\":0,\"asks\":false}\' 301
+x conv7-roll \'{\"K\":0,\"asks\":false}\' 302
+x conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false,\"habit\":{\"perSec\":1}}\' 301
+x conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false,\"habit\":{\"perSec\":1}}\' 302
+x conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false}\' 301
+x conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false}\' 302
+x risk7-long2 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"habit\":{\"perSec\":1},\"gone\":600,\"farask\":\"hold\"}\' 7401 7402
+x risk7-long2 \'{\"M\":27,\"X\":2,\"pm\":60,\"N\":50,\"gap\":0,\"at\":300,\"gone\":600,\"farask\":\"hold\"}\' 7401 7402
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"left\":40}\' 88301
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"left\":40}\' 88302
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":0,\"gone\":600}\' 7501 7502 7503
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88301
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88302
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":30,\"gap\":10,\"gone\":120}\' 88201
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":30,\"gap\":10,\"gone\":120}\' 88202
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":30,\"gap\":10,\"gone\":120}\' 88203
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":30,\"gap\":10,\"gone\":120}\' 88204
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":38,\"gap\":10,\"gone\":450}\' 88401
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":38,\"gap\":10,\"gone\":450}\' 88402
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":40,\"gap\":10,\"gone\":300}\' 88301
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":40,\"gap\":10,\"gone\":300}\' 88302
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":46,\"gap\":10,\"gone\":530}\' 88401
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":46,\"gap\":10,\"gone\":530}\' 88402
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":570}\' 88401
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":570}\' 88402
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"ctl\":true}\' 7501 7502 7503
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"ctl\":true}\' 8811 8812
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"left\":100}\' 7501 7502 7503
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"when\":\"launch\"}\' 7501 7502 7503
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 7501 7502 7503
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88101
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88102
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88103
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88104
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88105
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88106
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 8811 8812
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":57,\"gap\":10,\"gone\":640}\' 88401
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":57,\"gap\":10,\"gone\":640}\' 88402
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":65,\"gap\":10,\"gone\":720}\' 88401
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":65,\"gap\":10,\"gone\":720}\' 88402
+x risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88402
+x risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88403
+x risk7-long3 \'{\"M\":18,\"X\":6,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":600}\' 88301
+x risk7-long3 \'{\"M\":18,\"X\":6,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":600}\' 88302
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 8901 8902
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4}\' 8911 8912

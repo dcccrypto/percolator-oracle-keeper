@@ -29,7 +29,6 @@ export interface Habit {
   /** part of the requests that never get an answer */ hangs?: number; /** part that fails with 503 */ fails?: number; /** part of the accounts that it says do not exist */ nulls?: number; /** part of the lists that come back short */ short?: number; /** slots that it is behind */ lag?: number; /** it stands still from so many ms after its start on, and answers as if nothing had happened */ stops?: number; /** it says it is so many slots further */ ahead?: number; /** the clock in its answers is so many slots off as well */ forges?: number;
   /** transactions that it takes and loses */ loses?: number; /** anything else: throw, or give back an answer */ also?: (method: string, args: any[]) => unknown;
 }
-let shifts = 0;
 interface Hist { slot: number; a: ReturnType<SeatWorld["get"]> }
 
 /** a process with a worker for each of its nodes */
@@ -41,6 +40,8 @@ export class Process extends Lanes<Saver> {
 /** its text is made once: most of the time of a run went into that */
 const memo = (...l: PublicKey[]): void => { for (const k of l) { const t = k.toBase58(); Object.defineProperty(k, "toBase58", { value: () => t, enumerable: false }); } };
 
+/** (scenes only) requests of each helper: the most in any 60 s, and on average when it ran for two minutes or more */
+const METER: { per: number; l: [number, number][] }[] = []; process.on("exit", () => { let most = 0, mean = 0; for (const { per, l } of METER) { let j = 0, sum = 0, all = 0; for (let i = 0; i < l.length; i++) { sum += l[i][1]; all += l[i][1]; while (l[i][0] - l[j][0] >= 60_000) sum -= l[j++][1]; most = Math.max(most, sum / per); } const span = l.length ? l.at(-1)![0] - l[0][0] : 0; if (span >= 120_000) mean = Math.max(mean, (all * 60_000) / span / per); } if (METER.length) console.log(`@most ${most.toFixed(2)} mean ${mean.toFixed(2)}`); });
 export class Sim {
   readonly w: SeatWorld; readonly dice: () => number; /** ms */ t: number; private readonly timers: { at: number; n: number; f: () => void }[] = []; private count = 0; private slotAt: number;
   /** what happens after each slot */ readonly each: ((slot: number) => void)[] = []; private readonly hist = new Map<string, Hist[]>(); private keeps = 0;
@@ -54,7 +55,6 @@ export class Sim {
     const { w } = this; let store = 2 * (h.perSec ?? 0), last = this.t; if (h.lag) this.keeps = Math.max(this.keeps, h.lag); const born = this.t; let stood: number | null = null; if (h.stops !== undefined) { this.keeps = Infinity; this.each.push((slot) => { if (stood === null && this.t - born >= h.stops!) stood = slot; }); } const behind = () => (stood === null ? h.lag ?? 0 : w.slot - stood);
     const run = async (method: string, args: any[], f: () => any): Promise<any> => {
       if (h.perSec) { store = Math.min(2 * h.perSec, store + ((this.t - last) * h.perSec) / 1_000); last = this.t; } const full = (h.burst && (this.t - born) % h.burst.every < h.burst.off) || (h.perSec !== undefined && store < 1); if (h.perSec && !full) store--;
-      if (++shifts === Number(process.env.SHIFT ?? 0) || (process.env.EVERY && shifts % Number(process.env.EVERY) === 0)) this.dice();
       if (h.hangs && this.dice() < h.hangs) return new Promise(() => undefined); await this.clock.sleep(this.between(...(h.takes ?? [40, 250]))); if (full) throw new Error("429 Too Many Requests"); if (h.fails && this.dice() < h.fails) throw new Error("503 Service Unavailable");
       const other = h.also?.(method, args); if (other !== undefined) return other; if (method === "sendTransaction" && h.loses && this.dice() < h.loses) return "lost"; return f();
     };
@@ -76,7 +76,7 @@ export class Sim {
     const { w } = this, n = this.savers.length, payer = o.payer ?? (n ? Keypair.generate() : w.keeperKey); if (payer !== w.keeperKey) w.set(payer.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000_000);
     const log = (i: number) => (l: string) => { const x = `${w.slot} #${n}${nodes.length > 1 ? `.${i}` : ""} ${l}`; this.lines.push(x); if (process.env.VERBOSE) console.log(x); };
     const purses = (o.as ? [0] : nodes).map((_, __, l) => new Purse(((o.feeDay ?? 1) * 1e9) / l.length, this.clock)); if (o.empty) for (const x of purses) x.take(x.left, 1_000_000_000_000n); const is = new Process({ nodes, clock: this.clock, log: log(-1), inTurn: !!o.as, make: (nodes, i) => new (o.as ?? Saver)({ nodes, pins: this.pins, payer, live: true, perMin: o.perMin ?? 240, dice: seeded(this.seed * 7 + n + 1_000 * i), purse: purses[o.as ? 0 : i], log: log(i) }) }), stop = new AbortController();
-    const had = w.get(payer.publicKey)!.lamports, from = this.t, first = w.landed.length; this.savers.push({ is, stop, done: is.run(stop.signal), paid: () => ({ sol: (had - w.get(payer.publicKey)!.lamports) / 1e9, ms: this.t - from, over: w.landed.slice(first).reduce((n, x) => { const y = this.over.get(x.sig); return y?.by === payer.publicKey.toBase58() ? n + y.lamports : n; }, 0) / 1e9 }) }); return is;
+    const had = w.get(payer.publicKey)!.lamports, from = this.t, first = w.landed.length; this.savers.push({ is, stop, done: is.run(stop.signal), paid: () => ({ sol: (had - w.get(payer.publicKey)!.lamports) / 1e9, ms: this.t - from, over: w.landed.slice(first).reduce((n, x) => { const y = this.over.get(x.sig); return y?.by === payer.publicKey.toBase58() ? n + y.lamports : n; }, 0) / 1e9 }) }); if (o.as) { const m = { per: o.perMin ?? 240, l: [] as [number, number][] }; let was = 0; METER.push(m); const see = () => { const n = is.asked; if (n !== was && !stop.signal.aborted) m.l.push([this.t, n < was ? n : n - was]); was = n; }; this.each.push(see); } return is;
   }
   /** it ends, whatever was on its way */
   kill(s: Process): void { this.savers.find((x) => x.is === s)?.stop.abort(); }
