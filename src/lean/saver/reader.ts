@@ -12,13 +12,14 @@ import { SOURCE_PUSH, deriveRelayPda, paceRoom, parseRelayCfg } from "../rewrite
 import { MARKET_RECORD_SIZE, parseLauncherCfg, parseMarketRecord } from "../rewrite/vendor/companions/launcher.js";
 import { RC_CFG_SIZE, deriveRcPda, deriveRiskCfg, isUserMarket, parseRiskCfg } from "../rewrite/vendor/companions/risk.js";
 import type { Nodes } from "./nodes.js";
-import { type Feed, type Pool, type Seat } from "./work.js";
+import { sizeOf, type Feed, type Pool, type Seat } from "./work.js";
 
 /** an answer is waited for so long */ export const LOOK_MS = 4_000; const LIST_MS = 15_000;
 /** all seats are listed again after this, and as soon as something does not add up */ const LIST_SLOTS = 60;
 /** an answer so many slots behind the newest one is only used when there is no other */ const BEHIND = 12;
 /** the relay lets a mark go a 1500th for each slot since it did last, however often it is asked: so it is asked when so many have gone by */ const PACE = 1_500n, PAID_SLOTS = 10n;
 const KEYS = 100;
+/** a market that was never read counts as read so many slots ago */ const UNREAD = 600;
 /** does the node say that it will not answer for what was asked for (and not that it has a bad moment), so that asking for it once more is of no use? */ const refused = (e: unknown): boolean => /invalid|excluded|forbidden|denied|not (allowed|permitted|supported)|too (large|big)|too many (?!requests)|\b(400|403|413)\b|-3260\d|-32010/i.test(errText(e));
 /** the bank's own clock is the first account of an answer; what a node says beside it can be wrong */
 const slotOf = (r: { context: { slot: number }; value: ({ data: Buffer } | null)[] }): number => { const c = r.value[0]; if (!c || c.data.length < 40) throw new Error("an answer without the clock"); return Math.min(r.context.slot, Number(Buffer.from(c.data).readBigUInt64LE(0))); };
@@ -68,11 +69,11 @@ export class Reader {
   /** markets without a position that we know of, to be looked at too (outsider) */ protected idle(): string[] { return []; }
   /** markets that are none of `pools`, but in which somebody who holds a position in one of those has a place too: not launched by us, or without a position that counts. Core judges him by all his places together, and so do we (null: not read yet) */ private readonly beside = new Map<string, { m: Mkt | null; slot: number }>(); private besideAt = -Infinity;
   /** every market that was read, for `check` */ protected markets(): Map<string, Mkt> { return new Map([...[...this.beside].flatMap(([k, { m }]) => (m ? [[k, m] as const] : [])), ...this.empty, ...[...this.pools].map(([k, { pool }]) => [k, pool.m] as const)]); }
-  /** those of `beside` that it is time to read again, longest ago first: one request in BEHIND slots at most, however many a stranger makes */
+  /** those of `beside` that it is time to read again: one request in BEHIND slots at most, and the first are those with the most money of one account on them times the slots since they were read, so that a stranger with many small ones keeps nobody waiting */
   private besides(): string[] {
-    const need = new Set<string>(); for (const { p } of this.rows.values()) if (p.legs.length > 1 && p.legs.some(isOpen)) for (const l of p.legs) if (!this.pools.has(mkt(l))) need.add(mkt(l));
-    for (const k of this.beside.keys()) if (!need.has(k)) this.beside.delete(k); for (const k of need) if (!this.beside.has(k)) this.beside.set(k, { m: null, slot: -1 });
-    if (!need.size || this.slot - this.besideAt < BEHIND) return []; this.besideAt = this.slot; return [...this.beside].sort(([, a], [, b]) => a.slot - b.slot).slice(0, KEYS - 10).map(([k]) => k);
+    if (this.slot - this.besideAt < BEHIND) return []; const need = new Map<string, number>(); for (const { p } of this.rows.values()) if (p.legs.length > 1) { const money = p.legs.reduce((n, l) => { const m = this.pools.get(mkt(l))?.pool.m, z = m ? sizeOf(p, m) * m.markPrice : 0n; return n + Math.abs(Number(z)); }, 0); if (money) for (const l of p.legs) if (!this.pools.has(mkt(l))) need.set(mkt(l), Math.max(money, need.get(mkt(l)) ?? 0)); }
+    for (const k of this.beside.keys()) if (!need.has(k)) this.beside.delete(k); for (const k of need.keys()) if (!this.beside.has(k)) this.beside.set(k, { m: null, slot: this.slot - UNREAD });
+    if (!need.size) return []; this.besideAt = this.slot; const turn = ([k, y]: [string, { slot: number }]): number => need.get(k)! * (this.slot - y.slot + 1); return [...this.beside].sort((a, b) => turn(b) - turn(a)).slice(0, KEYS - 10).map(([k]) => k);
   }
   /** markets in which somebody we know holds a position */
   live(): Set<string> { const out = new Set<string>(); for (const { p } of this.rows.values()) for (const l of p.legs) if (isOpen(l)) out.add(mkt(l)); return out; }
