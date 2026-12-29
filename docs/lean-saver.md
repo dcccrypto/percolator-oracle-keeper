@@ -69,6 +69,15 @@ Above that they are closed too, later: 200 at 120 a minute took 82 slots. With m
 
 Winners of a pool past its stop: with 400 small ones beside a large one, at 120 a minute, one of them is served within 8 slots all the time, the large one is marked after 4 and closed after 23 (`CROWD_WINS`). To close all 400 takes many minutes; the mark waits meanwhile. Small seats on the pool's own side, 400 and 600 of them, with somebody who opens more elsewhere all the time: 19 to 21 slots (`REVIEW_S1`; 1,303 with the head before).
 
+## Accounts that are no seats
+A seat of the app has one position. Somebody who trades with Core himself has an account with eight places: he can hold positions in several markets, and when he closes the first his position stands in the second place and the first is empty. The list shows every place of every account (`PLACE_EACH`), and he is judged by all his markets together, as Core judges him, also by those that our launcher did not make.
+
+> An account that is no seat and that Core lets us end (op 12) is ended within **50 slots**, whatever else it holds and wherever it stands.
+
+`e2e/accounts.ts` draws accounts that open and close at random in up to nine markets, one of them made by hand, some without a price, and asks Core itself after every slot (`PLACE_DRAWN` has three of these worlds). Core refuses to end him while he owes something in an active market whose price is too old (106): then nobody can, and he is ended as soon as that market has a price again (`PLACE_HELD`) or winds down. Who is under his margin and not broke is left to others: taking his position over (op 11) needs money of ours, and op 22 takes seats only.
+
+The markets of such accounts that are not ours are read with one request in 12 slots at most, those behind the most money first, so a stranger with many small ones keeps nobody waiting (`PLACE_CROWD`: 300 accounts in 2,100 markets).
+
 ## How many requests it needs
 One pool of $50,000 past its stop, one saver, one node that refuses everything above the rate, slots of 240 ms. "Served": the longest time without one of the winners being marked or closed. "Over": slots until the pool was well again.
 
@@ -79,6 +88,8 @@ One pool of $50,000 past its stop, one saver, one node that refuses everything a
 | 240 | 3, 11 | 7, 29 | 8, 78 | 13, 49 |
 
 The pool kept 97.3 % or more of its money in all of them, because its mark waits. So: 120 is the least for a node of a saver, 240 is what it should have. A pool with more winners needs more time, not more money.
+
+All accounts are listed with one request in 60 slots, and more often only while something does not add up. A list carries 904 bytes for each account, about 1.5 kB as it is sent: 0.24 MB for 162 accounts, 1.5 MB for 1,000. (Until 29 December it was 232 and about 0.6 kB, and showed the first place alone.)
 
 ## Two copies
 One on the Mac and one on AWS, each with a key and nodes of its own. 30 seats get under their line one after another while the price falls by 60 % (`COPIES`). The longest time that one of them stayed under it, slots of 240 ms:
@@ -166,6 +177,7 @@ Nothing here decides whether somebody is served. A restart loses nothing.
 | `Reader.read`, `Reader.shown`, `Reader.whole` | when all of a market was read last, by itself, and when its seats added up |
 | `Reader.listed`, `Reader.listMs`, `Reader.listing`, `Reader.more` | when all seats were listed; one list at a time; a market whose price has to be asked for in a second look |
 | `Reader.empty` | the markets without a position, as last read |
+| `Reader.beside`, `Reader.besideAt` | markets that are not ours in which an account with a position in one of ours has a place too, as last read; when they were asked for last |
 | `Reader.said`, `Reader.lookMs`, `Reader.stats` | one line of the log a minute for each thing; facts |
 | `Saver.due` | since when each thing is due, when it was sent first and last, and how often: for the fee, the company in op 22, and so that its effect is seen before it is sent again. Gone when the chain does not show it any more |
 | `Saver.hash`, `Saver.asking`, `Saver.count`, `Saver.sends` | the blockhash, for 10 s, and one question for it at a time; no two transactions have the same bytes; facts |

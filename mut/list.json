@@ -1,0 +1,8717 @@
+[
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 1712,
+  "to": 1722,
+  "text": "5000000n",
+  "what": "work:21 number: 1_000_000n -> 5000000n"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5022,
+  "to": 5023,
+  "text": "-",
+  "what": "outsider:34 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16464,
+  "to": 16466,
+  "text": "||",
+  "what": "reader:110 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12386,
+  "to": 12389,
+  "text": "!==",
+  "what": "helper:91 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 23197,
+  "to": 23395,
+  "text": ";",
+  "what": "reader:144 call: this.places.set(k, { market: x.market, relay: x.adapterCfg, authority: -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 4641,
+  "to": 4651,
+  "text": "true",
+  "what": "saver:41 ?: this.short -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 2043,
+  "to": 2048,
+  "text": "20000",
+  "what": "saver:22 number: 4_000 -> 20000"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16608,
+  "to": 16610,
+  "text": ">",
+  "what": "reader:110 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 1957,
+  "to": 1959,
+  "text": "<",
+  "what": "lanes:20 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 21366,
+  "to": 21384,
+  "text": "true",
+  "what": "reader:131 ?: markets.length < 3 -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20883,
+  "to": 21119,
+  "text": ";",
+  "what": "reader:127 call: this.pools.set(key, { slot: a.slot, pool: { keys, name: key.slice(0, 6 -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 16219,
+  "to": 16222,
+  "text": "!==",
+  "what": "work:109 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13181,
+  "to": 13183,
+  "text": ">",
+  "what": "helper:95 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15943,
+  "to": 15944,
+  "text": "-",
+  "what": "work:105 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 1935,
+  "to": 1937,
+  "text": "||",
+  "what": "lanes:20 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10621,
+  "to": 10623,
+  "text": "&&",
+  "what": "helper:82 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 22529,
+  "to": 22531,
+  "text": "false",
+  "what": "reader:137 if: is -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9347,
+  "to": 9348,
+  "text": ">=",
+  "what": "reader:74 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10533,
+  "to": 10534,
+  "text": "+",
+  "what": "helper:82 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 8863,
+  "to": 8865,
+  "text": "true",
+  "what": "work:69 ?: lp -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12766,
+  "to": 12777,
+  "text": "true",
+  "what": "saver:87 ?: r.index < 0 -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 11493,
+  "to": 11512,
+  "text": "true",
+  "what": "saver:82 ?: l[0].kind === \"two\" -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13045,
+  "to": 13047,
+  "text": ">",
+  "what": "outsider:66 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15915,
+  "to": 15922,
+  "text": "false",
+  "what": "work:105 if: !a.left -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 7736,
+  "to": 7750,
+  "text": "true",
+  "what": "reader:64 ?: r.value[i + 1] -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18897,
+  "to": 18907,
+  "text": "false",
+  "what": "work:123 if: need <= 0n -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6006,
+  "to": 6007,
+  "text": "+",
+  "what": "reader:48 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7482,
+  "to": 7485,
+  "text": "!==",
+  "what": "outsider:44 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7076,
+  "to": 7077,
+  "text": "<=",
+  "what": "outsider:42 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7540,
+  "to": 7561,
+  "text": ";",
+  "what": "outsider:44 call: this.seen.delete(id); -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 15087,
+  "to": 15089,
+  "text": "||",
+  "what": "saver:99 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 17782,
+  "to": 17975,
+  "text": ";",
+  "what": "work:117 call: add(\"fill\", s.p.key, s.size, () => ((l) => (go ? move(l) : l))([refres -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12148,
+  "to": 12154,
+  "text": "false",
+  "what": "reader:89 if: market -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12829,
+  "to": 12831,
+  "text": "&&",
+  "what": "work:84 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10658,
+  "to": 10660,
+  "text": ">",
+  "what": "helper:82 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9652,
+  "to": 9668,
+  "text": ";",
+  "what": "saver:72 call: loads.push([g]); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13375,
+  "to": 13377,
+  "text": "||",
+  "what": "work:88 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 9894,
+  "to": 9897,
+  "text": "!==",
+  "what": "work:74 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8587,
+  "to": 8588,
+  "text": "-",
+  "what": "saver:68 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5407,
+  "to": 5409,
+  "text": "||",
+  "what": "outsider:35 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 9140,
+  "to": 9141,
+  "text": "false",
+  "what": "helper:74 if: x -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 6742,
+  "to": 6744,
+  "text": "||",
+  "what": "work:56 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13572,
+  "to": 13574,
+  "text": "||",
+  "what": "reader:95 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 2929,
+  "to": 2936,
+  "text": "3000000",
+  "what": "outsider:24 number: 600_000 -> 3000000"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6803,
+  "to": 6805,
+  "text": "||",
+  "what": "helper:61 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8804,
+  "to": 8827,
+  "text": ";",
+  "what": "saver:69 call: pack(of(\"refresh\"), 6); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9873,
+  "to": 9892,
+  "text": "false",
+  "what": "reader:75 if: !this.beside.has(k) -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10628,
+  "to": 10630,
+  "text": "true",
+  "what": "outsider:58 ?: lp -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 15510,
+  "to": 15576,
+  "text": ";",
+  "what": "reader:104 call: this.read.set(k, { slot, ms: this.moved ? this.now : -Infinity }); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10308,
+  "to": 10311,
+  "text": "!==",
+  "what": "helper:81 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4256,
+  "to": 4258,
+  "text": "||",
+  "what": "helper:43 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 10790,
+  "to": 10802,
+  "text": "false",
+  "what": "saver:80 if: !load.length -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7998,
+  "to": 8017,
+  "text": ";",
+  "what": "outsider:48 call: this.well(now, at); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13041,
+  "to": 13053,
+  "text": "false",
+  "what": "work:85 if: far && !wait -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20440,
+  "to": 20443,
+  "text": "===",
+  "what": "reader:124 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6184,
+  "to": 6187,
+  "text": "!==",
+  "what": "helper:57 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 10297,
+  "to": 10298,
+  "text": "false",
+  "what": "saver:75 if: i -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 7028,
+  "to": 7029,
+  "text": "<=",
+  "what": "reader:59 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12263,
+  "to": 12291,
+  "text": "false",
+  "what": "helper:91 if: m.status === STATUS.RESOLVED -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11561,
+  "to": 11581,
+  "text": "true",
+  "what": "helper:87 ?: sizeOf(lp, m) !== 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 1322,
+  "to": 1327,
+  "text": "20000",
+  "what": "reader:17 number: 4_000 -> 20000"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6343,
+  "to": 6344,
+  "text": "+",
+  "what": "helper:57 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6921,
+  "to": 6932,
+  "text": "false",
+  "what": "helper:61 if: !due.length -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 7179,
+  "to": 7181,
+  "text": "false",
+  "what": "helper:62 if: !c -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9703,
+  "to": 9790,
+  "text": ";",
+  "what": "saver:72 call: pack(some.filter((g) => !!g[0].every === idle).sort((a, b) => b.length -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11751,
+  "to": 11752,
+  "text": "-",
+  "what": "outsider:64 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12294,
+  "to": 12296,
+  "text": "||",
+  "what": "work:83 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6037,
+  "to": 6039,
+  "text": "&&",
+  "what": "helper:57 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6227,
+  "to": 6238,
+  "text": "false",
+  "what": "helper:57 if: r.mag > has -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 6633,
+  "to": 6654,
+  "text": "true",
+  "what": "saver:57 ?: d && d.first !== null -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11262,
+  "to": 11263,
+  "text": "-",
+  "what": "helper:86 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9466,
+  "to": 9467,
+  "text": "<=",
+  "what": "reader:74 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11545,
+  "to": 11548,
+  "text": "!==",
+  "what": "work:80 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10647,
+  "to": 10662,
+  "text": "false",
+  "what": "reader:82 if: !this.hidden(k) -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10558,
+  "to": 10559,
+  "text": "<=",
+  "what": "outsider:58 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9626,
+  "to": 9637,
+  "text": "true",
+  "what": "outsider:54 ?: warn.length -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17347,
+  "to": 17467,
+  "text": "false",
+  "what": "reader:115 if: s && s.owner.equals(this.o.pins.riskController) && s.data.length >= 13 -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19432,
+  "to": 19434,
+  "text": "&&",
+  "what": "reader:123 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20873,
+  "to": 20881,
+  "text": "false",
+  "what": "reader:127 if: x.source -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10395,
+  "to": 10397,
+  "text": "true",
+  "what": "outsider:58 ?: lp -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12933,
+  "to": 12936,
+  "text": "===",
+  "what": "saver:88 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 2468,
+  "to": 2474,
+  "text": "250000",
+  "what": "saver:24 number: 50_000 -> 250000"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14988,
+  "to": 14990,
+  "text": "&&",
+  "what": "work:99 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 14371,
+  "to": 14427,
+  "text": ";",
+  "what": "outsider:74 call: newest.set(k, Math.max(newest.get(k) ?? -Infinity, ms)); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20542,
+  "to": 20544,
+  "text": "||",
+  "what": "reader:125 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5713,
+  "to": 5715,
+  "text": "&&",
+  "what": "outsider:36 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11332,
+  "to": 11370,
+  "text": "true",
+  "what": "helper:86 ?: size > 0n === m.markPrice < feed.price -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12129,
+  "to": 12131,
+  "text": ">",
+  "what": "outsider:64 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12888,
+  "to": 12890,
+  "text": "||",
+  "what": "work:84 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8467,
+  "to": 8469,
+  "text": "||",
+  "what": "outsider:50 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14213,
+  "to": 14215,
+  "text": "||",
+  "what": "work:95 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2377,
+  "to": 2379,
+  "text": "&&",
+  "what": "nodes:25 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18902,
+  "to": 18904,
+  "text": "<",
+  "what": "work:123 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15027,
+  "to": 15029,
+  "text": ">",
+  "what": "work:99 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11418,
+  "to": 11420,
+  "text": "||",
+  "what": "helper:86 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12135,
+  "to": 12137,
+  "text": "&&",
+  "what": "outsider:64 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 11503,
+  "to": 11506,
+  "text": "!==",
+  "what": "saver:82 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12017,
+  "to": 12018,
+  "text": "<=",
+  "what": "outsider:64 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12414,
+  "to": 12417,
+  "text": "!==",
+  "what": "work:83 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 16436,
+  "to": 16437,
+  "text": "+",
+  "what": "saver:107 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9095,
+  "to": 9096,
+  "text": "<=",
+  "what": "outsider:52 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10561,
+  "to": 10562,
+  "text": "+",
+  "what": "helper:82 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18906,
+  "to": 18908,
+  "text": "||",
+  "what": "reader:122 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1523,
+  "to": 1525,
+  "text": "<",
+  "what": "drains:18 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1681,
+  "to": 1702,
+  "text": "false",
+  "what": "drains:20 if: m.buffer > last.value -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14600,
+  "to": 14709,
+  "text": "false",
+  "what": "work:98 if: !own && priced && lp && !(pairs && held !== 0n && size > 0n === held > -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12285,
+  "to": 12287,
+  "text": "||",
+  "what": "work:83 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12083,
+  "to": 12087,
+  "text": "false",
+  "what": "saver:85 if: r.ok -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 15304,
+  "to": 15312,
+  "text": "false",
+  "what": "reader:103 if: bad.size -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15127,
+  "to": 15132,
+  "text": "false",
+  "what": "work:103 if: pairs -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 1905,
+  "to": 1908,
+  "text": "50n",
+  "what": "work:22 number: 10n -> 50n"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 6391,
+  "to": 6394,
+  "text": "!==",
+  "what": "outsider:40 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4327,
+  "to": 4330,
+  "text": "!==",
+  "what": "helper:43 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18262,
+  "to": 18265,
+  "text": "!==",
+  "what": "work:120 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7209,
+  "to": 7210,
+  "text": "+",
+  "what": "outsider:42 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5328,
+  "to": 5365,
+  "text": "true",
+  "what": "saver:46 ?: j.kind === \"ask\" || j.kind === \"fill\" -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13739,
+  "to": 13741,
+  "text": "||",
+  "what": "work:93 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9593,
+  "to": 9596,
+  "text": "!==",
+  "what": "saver:72 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12241,
+  "to": 12288,
+  "text": ";",
+  "what": "saver:86 call: this.say(\"send\", `NOT SENT ${text}: ${r.why}`); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18104,
+  "to": 18140,
+  "text": ";",
+  "what": "reader:118 call: this.rows.set(key, { p, slot, at }); -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8989,
+  "to": 9007,
+  "text": "false",
+  "what": "saver:71 if: j.kind === \"under\" -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 10155,
+  "to": 10156,
+  "text": "true",
+  "what": "work:74 ?: b -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 8110,
+  "to": 8111,
+  "text": "+",
+  "what": "reader:66 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9891,
+  "to": 9894,
+  "text": "===",
+  "what": "outsider:57 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 6303,
+  "to": 6305,
+  "text": "||",
+  "what": "outsider:40 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11500,
+  "to": 11509,
+  "text": "true",
+  "what": "helper:87 ?: size < 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 15426,
+  "to": 15436,
+  "text": "true",
+  "what": "outsider:78 ?: off(since) -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9174,
+  "to": 9192,
+  "text": ";",
+  "what": "saver:71 call: pools.set(k, [j]); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12862,
+  "to": 12863,
+  "text": "-",
+  "what": "outsider:66 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9321,
+  "to": 9355,
+  "text": "false",
+  "what": "reader:74 if: this.slot - this.besideAt < BEHIND -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13057,
+  "to": 13058,
+  "text": "<=",
+  "what": "helper:94 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13127,
+  "to": 13128,
+  "text": "<=",
+  "what": "work:85 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17458,
+  "to": 17460,
+  "text": "<",
+  "what": "reader:115 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 21142,
+  "to": 21144,
+  "text": "&&",
+  "what": "reader:127 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10595,
+  "to": 10604,
+  "text": "true",
+  "what": "outsider:58 ?: gain > 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12865,
+  "to": 12866,
+  "text": ">=",
+  "what": "saver:87 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9546,
+  "to": 9548,
+  "text": "&&",
+  "what": "saver:72 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18227,
+  "to": 18229,
+  "text": "||",
+  "what": "work:120 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15745,
+  "to": 15746,
+  "text": "<=",
+  "what": "work:105 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 1984,
+  "to": 1997,
+  "text": "false",
+  "what": "nodes:21 if: done || !over -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7548,
+  "to": 7559,
+  "text": "true",
+  "what": "work:61 ?: line === 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 8091,
+  "to": 8093,
+  "text": "||",
+  "what": "helper:66 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 295,
+  "to": 304,
+  "text": "18000000",
+  "what": "drains:5 number: 3_600_000 -> 18000000"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 6441,
+  "to": 6489,
+  "text": ";",
+  "what": "outsider:40 call: this.seen.set(id, { as, slot, of, last: slot }); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12881,
+  "to": 12884,
+  "text": "===",
+  "what": "work:84 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 7476,
+  "to": 7479,
+  "text": "===",
+  "what": "reader:64 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13563,
+  "to": 13586,
+  "text": "false",
+  "what": "reader:95 if: left < w && left < room -> false"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2031,
+  "to": 2044,
+  "text": ";",
+  "what": "nodes:21 call: yes(spare.x); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 14050,
+  "to": 14063,
+  "text": "false",
+  "what": "reader:98 if: !parts.length -> false"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 1989,
+  "to": 1991,
+  "text": "&&",
+  "what": "nodes:21 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12363,
+  "to": 12365,
+  "text": "true",
+  "what": "work:83 ?: up -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 16025,
+  "to": 16026,
+  "text": "+",
+  "what": "saver:104 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11337,
+  "to": 11338,
+  "text": "<=",
+  "what": "helper:86 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5610,
+  "to": 5615,
+  "text": "true",
+  "what": "saver:48 ?: !pool -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12895,
+  "to": 12901,
+  "text": "false",
+  "what": "helper:94 if: active -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18722,
+  "to": 18723,
+  "text": "<=",
+  "what": "reader:121 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10791,
+  "to": 10907,
+  "text": ";",
+  "what": "helper:83 call: add(\"crank\", k, 1n, () => [crank(riskController, { cfg: keys.cfg, mark -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9605,
+  "to": 9606,
+  "text": "-",
+  "what": "reader:74 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1837,
+  "to": 1946,
+  "text": ";",
+  "what": "drains:22 call: this.falling.set(k, `the loss buffer of ${s.name} fell from ${usd(top) -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20208,
+  "to": 20210,
+  "text": "||",
+  "what": "reader:124 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11348,
+  "to": 11449,
+  "text": ";",
+  "what": "outsider:62 call: bad.push(`the mark of ${name} stands ${(gap / 100).toFixed(1)} % from  -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19139,
+  "to": 19142,
+  "text": "!==",
+  "what": "reader:122 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 11080,
+  "to": 11081,
+  "text": "+",
+  "what": "saver:81 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11550,
+  "to": 11575,
+  "text": "true",
+  "what": "work:80 ?: feed.target > m.markPrice -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13213,
+  "to": 13214,
+  "text": "+",
+  "what": "outsider:67 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16635,
+  "to": 16637,
+  "text": ">",
+  "what": "reader:110 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7910,
+  "to": 7922,
+  "text": "true",
+  "what": "work:64 ?: l.side === 1 -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4186,
+  "to": 4187,
+  "text": "-",
+  "what": "helper:43 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12631,
+  "to": 12633,
+  "text": "&&",
+  "what": "outsider:66 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19745,
+  "to": 19749,
+  "text": "true",
+  "what": "reader:123 ?: held -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11342,
+  "to": 11345,
+  "text": "!==",
+  "what": "helper:86 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15089,
+  "to": 15091,
+  "text": "&&",
+  "what": "work:101 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6867,
+  "to": 6868,
+  "text": "<=",
+  "what": "helper:61 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12095,
+  "to": 12098,
+  "text": "!==",
+  "what": "outsider:64 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12358,
+  "to": 12360,
+  "text": "||",
+  "what": "helper:91 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19419,
+  "to": 19422,
+  "text": "!==",
+  "what": "reader:123 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9999,
+  "to": 10001,
+  "text": "||",
+  "what": "outsider:57 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16233,
+  "to": 16235,
+  "text": "||",
+  "what": "reader:109 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 22535,
+  "to": 22557,
+  "text": ";",
+  "what": "reader:137 call: this.cfgs.set(k, key); -> ;"
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 881,
+  "to": 886,
+  "text": "5000",
+  "what": "lanes:10 number: 1_000 -> 5000"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 9879,
+  "to": 9931,
+  "text": "true",
+  "what": "work:74 ?: lp && m.status === STATUS.ACTIVE && m.markPrice > 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5817,
+  "to": 5820,
+  "text": "true",
+  "what": "outsider:36 ?: old -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 3973,
+  "to": 3974,
+  "text": "+",
+  "what": "helper:41 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13047,
+  "to": 13048,
+  "text": "-",
+  "what": "helper:94 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 8173,
+  "to": 8179,
+  "text": "true",
+  "what": "helper:67 ?: got[i] -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12079,
+  "to": 12119,
+  "text": ";",
+  "what": "reader:89 call: parts.push((x = { keys: [], own: [] })); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 8110,
+  "to": 8111,
+  "text": ">=",
+  "what": "helper:66 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10098,
+  "to": 10099,
+  "text": "+",
+  "what": "reader:76 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2180,
+  "to": 2182,
+  "text": "&&",
+  "what": "nodes:24 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10428,
+  "to": 10430,
+  "text": "||",
+  "what": "helper:82 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12402,
+  "to": 12514,
+  "text": ";",
+  "what": "helper:91 call: add(\"claim\", p.key, 1n, () => [claimResolved(percolator, { market, por -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12472,
+  "to": 12473,
+  "text": "+",
+  "what": "saver:87 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11544,
+  "to": 11559,
+  "text": "false",
+  "what": "outsider:63 if: n >= TOLD.price -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18246,
+  "to": 18248,
+  "text": "||",
+  "what": "work:120 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14198,
+  "to": 14200,
+  "text": "||",
+  "what": "work:95 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 2065,
+  "to": 2078,
+  "text": "true",
+  "what": "lanes:21 ?: this.o.inTurn -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12328,
+  "to": 12330,
+  "text": ">",
+  "what": "outsider:65 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 6979,
+  "to": 6992,
+  "text": ";",
+  "what": "saver:58 call: seen.add(id); -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8093,
+  "to": 8094,
+  "text": "-",
+  "what": "saver:66 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9246,
+  "to": 9248,
+  "text": "||",
+  "what": "saver:71 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19546,
+  "to": 19567,
+  "text": "false",
+  "what": "reader:123 if: typeof f === \"string\" -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13247,
+  "to": 13249,
+  "text": "&&",
+  "what": "work:87 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13263,
+  "to": 13278,
+  "text": "true",
+  "what": "helper:95 ?: pnl(a) < pnl(b) -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 9965,
+  "to": 9966,
+  "text": "true",
+  "what": "work:74 ?: b -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 7458,
+  "to": 7460,
+  "text": "&&",
+  "what": "reader:64 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 16233,
+  "to": 16235,
+  "text": "<",
+  "what": "work:109 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 2089,
+  "to": 2090,
+  "text": "+",
+  "what": "purse:19 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 15448,
+  "to": 15460,
+  "text": "true",
+  "what": "outsider:78 ?: blind.length -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11252,
+  "to": 11253,
+  "text": ">=",
+  "what": "helper:86 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6674,
+  "to": 6675,
+  "text": "+",
+  "what": "reader:55 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 2726,
+  "to": 2727,
+  "text": "25",
+  "what": "work:28 number: 5 -> 25"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 23433,
+  "to": 23494,
+  "text": ";",
+  "what": "reader:145 call: this.say(\"find\", `FIND failed: ${errText(e).slice(0, 160)}`); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12517,
+  "to": 12519,
+  "text": "||",
+  "what": "outsider:65 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12659,
+  "to": 12660,
+  "text": "+",
+  "what": "reader:90 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 863,
+  "to": 869,
+  "text": "300000",
+  "what": "lanes:10 number: 60_000 -> 300000"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9479,
+  "to": 9480,
+  "text": ">=",
+  "what": "saver:72 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10630,
+  "to": 10631,
+  "text": "+",
+  "what": "helper:82 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 10699,
+  "to": 10701,
+  "text": "||",
+  "what": "saver:78 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18613,
+  "to": 18647,
+  "text": "false",
+  "what": "reader:121 if: !raw.owner.equals(pins.percolator) -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10997,
+  "to": 11009,
+  "text": "false",
+  "what": "reader:83 if: l.side === 2 -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15427,
+  "to": 15428,
+  "text": ">=",
+  "what": "work:104 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 2605,
+  "to": 2615,
+  "text": "5000000n",
+  "what": "helper:29 number: 1_000_000n -> 5000000n"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 7980,
+  "to": 7982,
+  "text": ">",
+  "what": "saver:66 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 15092,
+  "to": 15093,
+  "text": "+",
+  "what": "saver:99 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11334,
+  "to": 11336,
+  "text": ">",
+  "what": "outsider:62 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19479,
+  "to": 19482,
+  "text": "===",
+  "what": "reader:123 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12036,
+  "to": 12037,
+  "text": ">=",
+  "what": "reader:89 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11522,
+  "to": 11524,
+  "text": "||",
+  "what": "work:80 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 14655,
+  "to": 14671,
+  "text": "true",
+  "what": "outsider:76 ?: ms === -Infinity -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 2434,
+  "to": 2436,
+  "text": "100",
+  "what": "work:26 number: 20 -> 100"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11894,
+  "to": 11897,
+  "text": "!==",
+  "what": "helper:90 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 2268,
+  "to": 2269,
+  "text": ">=",
+  "what": "drains:28 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11856,
+  "to": 11858,
+  "text": "||",
+  "what": "helper:90 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13650,
+  "to": 13702,
+  "text": "true",
+  "what": "helper:100 ?: [\"wish\", \"clear\", \"claim\", \"refresh\"].includes(kind) -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17395,
+  "to": 17397,
+  "text": "||",
+  "what": "reader:115 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 5616,
+  "to": 5625,
+  "text": "true",
+  "what": "work:45 ?: gain < 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 11056,
+  "to": 11062,
+  "text": "true",
+  "what": "saver:81 ?: j.sure -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11193,
+  "to": 11196,
+  "text": "!==",
+  "what": "outsider:62 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1602,
+  "to": 1634,
+  "text": "false",
+  "what": "drains:20 if: !last || t - last.ms >= EVERY_MS -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9531,
+  "to": 9532,
+  "text": "-",
+  "what": "saver:72 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 17116,
+  "to": 17118,
+  "text": "||",
+  "what": "work:111 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9961,
+  "to": 9971,
+  "text": "false",
+  "what": "reader:76 if: !need.size -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12115,
+  "to": 12252,
+  "text": ";",
+  "what": "helper:90 call: add(\"clear\", p.key, 1n, () => [refresh(p), ...dead.map((l) => clearDea -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17635,
+  "to": 17676,
+  "text": "false",
+  "what": "reader:116 if: (this.pools.get(k)?.slot ?? -1) <= a.slot -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14326,
+  "to": 14330,
+  "text": "true",
+  "what": "work:95 ?: soon -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18727,
+  "to": 18728,
+  "text": "-",
+  "what": "work:122 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 11741,
+  "to": 11744,
+  "text": "===",
+  "what": "reader:88 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 6736,
+  "to": 6739,
+  "text": "!==",
+  "what": "saver:58 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 2175,
+  "to": 2176,
+  "text": "-",
+  "what": "purse:19 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10916,
+  "to": 10917,
+  "text": "+",
+  "what": "outsider:60 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 15583,
+  "to": 15595,
+  "text": ";",
+  "what": "reader:105 call: this.sums(); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13775,
+  "to": 13820,
+  "text": ";",
+  "what": "reader:95 call: put([...head(x), ...b], x.market.toBase58()); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 15504,
+  "to": 15515,
+  "text": "true",
+  "what": "outsider:78 ?: dark.length -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5316,
+  "to": 5375,
+  "text": ";",
+  "what": "saver:46 call: sent.set(k, j.kind === \"ask\" || j.kind === \"fill\" ? 2 : 1); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12575,
+  "to": 12577,
+  "text": "||",
+  "what": "helper:92 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 1677,
+  "to": 1757,
+  "text": ";",
+  "what": "lanes:18 call: stop.addEventListener(\"abort\", () => { for (const x of this.each) x.ab -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12865,
+  "to": 12867,
+  "text": "||",
+  "what": "work:84 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 7433,
+  "to": 7495,
+  "text": "false",
+  "what": "reader:64 if: !Array.isArray(r?.value) || r.value.length !== keys.length + 1 -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5157,
+  "to": 5174,
+  "text": "true",
+  "what": "outsider:34 ?: this.pools.has(k) -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 14865,
+  "to": 14866,
+  "text": ">=",
+  "what": "reader:102 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 7141,
+  "to": 7154,
+  "text": "false",
+  "what": "saver:59 if: !seen.has(id) -> false"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 432,
+  "to": 438,
+  "text": "300000",
+  "what": "drains:5 number: 60_000 -> 300000"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12343,
+  "to": 12500,
+  "text": ";",
+  "what": "outsider:65 call: bad.push(`${p.key} on ${name} is broke and owes ${usd(money < 0n ? -mo -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8751,
+  "to": 8754,
+  "text": "!==",
+  "what": "saver:68 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 2895,
+  "to": 2901,
+  "text": "100000",
+  "what": "saver:26 number: 20_000 -> 100000"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 15947,
+  "to": 15950,
+  "text": "!==",
+  "what": "reader:109 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8523,
+  "to": 8659,
+  "text": ";",
+  "what": "outsider:50 call: warn.push(`the mark of ${k.slice(0, 6)}, where nobody holds a position -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 23950,
+  "to": 23952,
+  "text": "&&",
+  "what": "reader:148 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10737,
+  "to": 10739,
+  "text": "||",
+  "what": "helper:83 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 15863,
+  "to": 15864,
+  "text": "+",
+  "what": "saver:104 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 25036,
+  "to": 25060,
+  "text": "false",
+  "what": "reader:155 if: !had || had.slot <= slot -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17098,
+  "to": 17099,
+  "text": "<=",
+  "what": "reader:114 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5983,
+  "to": 5984,
+  "text": "+",
+  "what": "saver:50 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6209,
+  "to": 6231,
+  "text": "false",
+  "what": "reader:50 if: this.said.size > 1_000 -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 15457,
+  "to": 15508,
+  "text": "false",
+  "what": "reader:104 if: !bad.has(k) && slot > (this.read.get(k)?.slot ?? 0) -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18756,
+  "to": 18760,
+  "text": "false",
+  "what": "reader:121 if: held -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4202,
+  "to": 4203,
+  "text": "+",
+  "what": "helper:43 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19314,
+  "to": 19384,
+  "text": ";",
+  "what": "reader:123 call: this.say(`auth:${key}`, `MARKET ${key}: its relay is not its oracle`); -> ;"
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 2009,
+  "to": 2021,
+  "text": "false",
+  "what": "lanes:20 if: stop.aborted -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11901,
+  "to": 11903,
+  "text": "||",
+  "what": "helper:90 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 14997,
+  "to": 15015,
+  "text": ";",
+  "what": "reader:102 call: bad.add(y.market); -> ;"
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 1456,
+  "to": 1468,
+  "text": "500000000n",
+  "what": "purse:10 number: 100_000_000n -> 500000000n"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12264,
+  "to": 12272,
+  "text": "true",
+  "what": "reader:90 ?: x.source -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18151,
+  "to": 18173,
+  "text": ";",
+  "what": "reader:118 call: this.rows.delete(key); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 25175,
+  "to": 25195,
+  "text": ";",
+  "what": "reader:156 call: this.rows.delete(k); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12049,
+  "to": 12051,
+  "text": "false",
+  "what": "reader:89 if: !x -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9740,
+  "to": 9743,
+  "text": "!==",
+  "what": "saver:72 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 6000,
+  "to": 6001,
+  "text": "<=",
+  "what": "work:49 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14443,
+  "to": 14446,
+  "text": "!==",
+  "what": "work:96 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15588,
+  "to": 15589,
+  "text": ">=",
+  "what": "work:105 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2501,
+  "to": 2502,
+  "text": "+",
+  "what": "nodes:25 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7101,
+  "to": 7102,
+  "text": "+",
+  "what": "outsider:42 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 14010,
+  "to": 14033,
+  "text": "false",
+  "what": "reader:97 if: !put(pair(r), \"\", true) -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10837,
+  "to": 10839,
+  "text": "||",
+  "what": "outsider:60 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1636,
+  "to": 1671,
+  "text": ";",
+  "what": "drains:20 call: l.push({ ms: t, value: m.buffer }); -> ;"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 2301,
+  "to": 2303,
+  "text": ">",
+  "what": "drains:28 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10406,
+  "to": 10422,
+  "text": ";",
+  "what": "reader:79 call: out.add(mkt(l)); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8814,
+  "to": 8816,
+  "text": "||",
+  "what": "outsider:51 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10700,
+  "to": 10701,
+  "text": ">=",
+  "what": "outsider:58 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12537,
+  "to": 12616,
+  "text": ";",
+  "what": "outsider:65 call: bad.push(`${p.key} on ${name} is under his maintenance margin for ${n} -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13408,
+  "to": 13409,
+  "text": "-",
+  "what": "reader:94 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13856,
+  "to": 13893,
+  "text": ";",
+  "what": "reader:96 call: put([this.places.get(k)!.market], k); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 10600,
+  "to": 10617,
+  "text": "true",
+  "what": "work:76 ?: p.legs.length > 1 -> true"
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 1937,
+  "to": 1938,
+  "text": "+",
+  "what": "purse:18 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5257,
+  "to": 5258,
+  "text": "<=",
+  "what": "saver:46 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17231,
+  "to": 17252,
+  "text": ";",
+  "what": "reader:114 call: this.marks.delete(k); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13196,
+  "to": 13198,
+  "text": "||",
+  "what": "work:87 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2839,
+  "to": 2845,
+  "text": ";",
+  "what": "nodes:26 call: no(e); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18570,
+  "to": 18593,
+  "text": ";",
+  "what": "reader:121 call: this.empty.delete(key); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 2947,
+  "to": 2957,
+  "text": "432000000",
+  "what": "outsider:24 number: 86_400_000 -> 432000000"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 6815,
+  "to": 6829,
+  "text": "false",
+  "what": "saver:58 if: seen.has(j.id) -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9331,
+  "to": 9332,
+  "text": "+",
+  "what": "reader:74 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 25226,
+  "to": 25238,
+  "text": ";",
+  "what": "reader:157 call: this.sums(); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12102,
+  "to": 12113,
+  "text": "false",
+  "what": "helper:90 if: dead.length -> false"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 2127,
+  "to": 2129,
+  "text": "&&",
+  "what": "drains:27 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14193,
+  "to": 14263,
+  "text": "true",
+  "what": "work:95 ?: !own && step !== 0n && (now >= 1_000 || idle) && !waits(p, then, feed) -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 21331,
+  "to": 21345,
+  "text": "false",
+  "what": "reader:131 if: markets.length -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18900,
+  "to": 18943,
+  "text": "false",
+  "what": "reader:122 if: relay && relay.owner.equals(pins.feedRelay) -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13573,
+  "to": 13575,
+  "text": "||",
+  "what": "outsider:67 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 11419,
+  "to": 11439,
+  "text": "true",
+  "what": "saver:82 ?: KNOWN.has(l[0].kind) -> true"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2050,
+  "to": 2059,
+  "text": ";",
+  "what": "nodes:21 call: no(last); -> ;"
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 2149,
+  "to": 2150,
+  "text": "+",
+  "what": "purse:19 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 1854,
+  "to": 1857,
+  "text": "3000",
+  "what": "reader:22 number: 600 -> 3000"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12482,
+  "to": 12487,
+  "text": "true",
+  "what": "work:83 ?: other -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12053,
+  "to": 12072,
+  "text": "true",
+  "what": "helper:90 ?: c.state === \"broke\" -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5310,
+  "to": 5312,
+  "text": ">",
+  "what": "outsider:35 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11288,
+  "to": 11289,
+  "text": "<=",
+  "what": "helper:86 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12796,
+  "to": 12798,
+  "text": "&&",
+  "what": "work:84 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17419,
+  "to": 17421,
+  "text": "||",
+  "what": "reader:115 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18163,
+  "to": 18167,
+  "text": "false",
+  "what": "work:120 if: over -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6150,
+  "to": 6152,
+  "text": "||",
+  "what": "helper:57 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13926,
+  "to": 13946,
+  "text": ";",
+  "what": "reader:96 call: put([keyOf(k)], \"\"); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12460,
+  "to": 12463,
+  "text": "===",
+  "what": "work:83 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 5504,
+  "to": 5506,
+  "text": "false",
+  "what": "work:45 if: !l -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17125,
+  "to": 17156,
+  "text": ";",
+  "what": "reader:114 call: this.row(k, x, a.slot, a.slot); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12556,
+  "to": 12558,
+  "text": "||",
+  "what": "helper:92 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 2003,
+  "to": 2008,
+  "text": "5000",
+  "what": "saver:22 number: 1_000 -> 5000"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20204,
+  "to": 20243,
+  "text": "false",
+  "what": "reader:124 if: own && !this.rows.has(x.lp!.toBase58()) -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 15958,
+  "to": 15960,
+  "text": "||",
+  "what": "reader:109 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18920,
+  "to": 18961,
+  "text": "false",
+  "what": "work:123 if: check(p, markets, slot).state === \"broke\" -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11241,
+  "to": 11242,
+  "text": "+",
+  "what": "helper:86 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15751,
+  "to": 15873,
+  "text": ";",
+  "what": "work:105 call: add(\"two\", `${a.s.p.key}:${c.s.p.key}`, q, () => [closeTwo(keys, { ... -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9232,
+  "to": 9235,
+  "text": "===",
+  "what": "saver:71 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5686,
+  "to": 5687,
+  "text": ">=",
+  "what": "saver:48 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9989,
+  "to": 9992,
+  "text": "!==",
+  "what": "outsider:57 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16072,
+  "to": 16074,
+  "text": "||",
+  "what": "reader:109 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6142,
+  "to": 6195,
+  "text": "false",
+  "what": "reader:50 if: this.now - (this.said.get(key) ?? -Infinity) < 60_000 -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12642,
+  "to": 12643,
+  "text": "+",
+  "what": "reader:90 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5228,
+  "to": 5230,
+  "text": "||",
+  "what": "helper:52 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13320,
+  "to": 13353,
+  "text": "false",
+  "what": "helper:95 if: !check(p, every, slot + 1n).after -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5459,
+  "to": 5460,
+  "text": ">=",
+  "what": "helper:52 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12847,
+  "to": 12849,
+  "text": "||",
+  "what": "work:84 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11546,
+  "to": 11548,
+  "text": ">",
+  "what": "outsider:63 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18689,
+  "to": 18690,
+  "text": "-",
+  "what": "work:122 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19555,
+  "to": 19558,
+  "text": "!==",
+  "what": "reader:123 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12474,
+  "to": 12478,
+  "text": "true",
+  "what": "work:83 ?: free -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 17742,
+  "to": 17744,
+  "text": "||",
+  "what": "work:117 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11944,
+  "to": 11947,
+  "text": "!==",
+  "what": "helper:90 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10664,
+  "to": 10692,
+  "text": ";",
+  "what": "reader:82 call: this.whole.set(k, this.now); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 9978,
+  "to": 9979,
+  "text": "-",
+  "what": "work:74 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 1747,
+  "to": 1750,
+  "text": "50n",
+  "what": "reader:20 number: 10n -> 50n"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 1459,
+  "to": 1461,
+  "text": "300",
+  "what": "reader:18 number: 60 -> 300"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 21171,
+  "to": 21173,
+  "text": "||",
+  "what": "reader:127 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 6729,
+  "to": 6746,
+  "text": "false",
+  "what": "saver:58 if: j.kind === \"mark\" -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13125,
+  "to": 13133,
+  "text": "true",
+  "what": "work:85 ?: d > room -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5734,
+  "to": 5735,
+  "text": "<=",
+  "what": "outsider:36 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9871,
+  "to": 9910,
+  "text": "false",
+  "what": "outsider:57 if: !active && m.status !== STATUS.WINDDOWN -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6224,
+  "to": 6225,
+  "text": "<=",
+  "what": "reader:50 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5725,
+  "to": 5726,
+  "text": "+",
+  "what": "outsider:36 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7159,
+  "to": 7161,
+  "text": "||",
+  "what": "work:58 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2308,
+  "to": 2309,
+  "text": "-",
+  "what": "nodes:24 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19855,
+  "to": 19857,
+  "text": "<",
+  "what": "reader:123 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12022,
+  "to": 12023,
+  "text": "-",
+  "what": "reader:89 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13619,
+  "to": 13626,
+  "text": "true",
+  "what": "reader:95 ?: w === 2 -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14632,
+  "to": 14634,
+  "text": "||",
+  "what": "work:98 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18863,
+  "to": 18878,
+  "text": "true",
+  "what": "work:123 ?: c.loss > a.loss -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 6061,
+  "to": 6063,
+  "text": "||",
+  "what": "work:49 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14999,
+  "to": 15001,
+  "text": "&&",
+  "what": "work:99 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 10072,
+  "to": 10073,
+  "text": "<=",
+  "what": "saver:73 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 24562,
+  "to": 24574,
+  "text": "false",
+  "what": "reader:152 if: this.listing -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 8134,
+  "to": 8154,
+  "text": ";",
+  "what": "reader:66 call: this.newest(a.slot); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19442,
+  "to": 19443,
+  "text": "<=",
+  "what": "reader:123 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18819,
+  "to": 18846,
+  "text": "false",
+  "what": "reader:121 if: !a.of.has(x.cfg.toBase58()) -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9639,
+  "to": 9644,
+  "text": "false",
+  "what": "reader:74 if: money -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6171,
+  "to": 6203,
+  "text": "true",
+  "what": "helper:57 ?: l && (l.side === 1) === r.isLong -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 17110,
+  "to": 17112,
+  "text": "<",
+  "what": "work:111 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 21381,
+  "to": 21382,
+  "text": ">=",
+  "what": "reader:131 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14698,
+  "to": 14699,
+  "text": ">=",
+  "what": "work:98 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 2126,
+  "to": 2127,
+  "text": "-",
+  "what": "lanes:21 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1765,
+  "to": 1776,
+  "text": "true",
+  "what": "drains:21 ?: x.value > n -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12750,
+  "to": 12909,
+  "text": "false",
+  "what": "work:84 if: wait ? age >= holdSlots(m.maxStaleness) : far || age * RENEW >= m.maxS -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4734,
+  "to": 4774,
+  "text": "false",
+  "what": "helper:48 if: x.oracleClass === ORACLE_CLASS.feedRelay -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10818,
+  "to": 10820,
+  "text": "false",
+  "what": "reader:83 if: !m -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 10005,
+  "to": 10006,
+  "text": "+",
+  "what": "saver:73 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16196,
+  "to": 16268,
+  "text": "false",
+  "what": "reader:109 if: k && a.of.get(k.toBase58()) === null && (k !== x.cfg || isUserMarket(m -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 11798,
+  "to": 11799,
+  "text": "-",
+  "what": "saver:84 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6252,
+  "to": 6281,
+  "text": ";",
+  "what": "reader:50 call: this.said.set(key, this.now); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13259,
+  "to": 13261,
+  "text": "<",
+  "what": "work:87 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15722,
+  "to": 15727,
+  "text": "true",
+  "what": "work:105 ?: u < v -> true"
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 1403,
+  "to": 1411,
+  "text": "true",
+  "what": "lanes:15 ?: o.inTurn -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 7984,
+  "to": 7991,
+  "text": "true",
+  "what": "saver:66 ?: j.every -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 17826,
+  "to": 17828,
+  "text": "true",
+  "what": "work:117 ?: go -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12525,
+  "to": 12594,
+  "text": "false",
+  "what": "helper:92 if: ends && !m.activeLegs && !held && !m.rawBasisLong && !m.rawBasisShort -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5473,
+  "to": 5475,
+  "text": "||",
+  "what": "helper:52 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6046,
+  "to": 6049,
+  "text": "!==",
+  "what": "helper:57 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 7899,
+  "to": 7902,
+  "text": "!==",
+  "what": "helper:65 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10677,
+  "to": 10719,
+  "text": ";",
+  "what": "helper:82 call: add(\"mark\", k, 1n, () => moveMark(x), \"\"); -> ;"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2422,
+  "to": 2437,
+  "text": "true",
+  "what": "nodes:25 ?: n % list.length -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 14364,
+  "to": 14365,
+  "text": "-",
+  "what": "saver:94 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 16370,
+  "to": 16371,
+  "text": "+",
+  "what": "work:109 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16249,
+  "to": 16251,
+  "text": "&&",
+  "what": "reader:109 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12811,
+  "to": 12813,
+  "text": ">",
+  "what": "work:84 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12081,
+  "to": 12083,
+  "text": "&&",
+  "what": "outsider:64 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 14796,
+  "to": 14797,
+  "text": "<=",
+  "what": "reader:102 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 1322,
+  "to": 1334,
+  "text": "false",
+  "what": "nodes:16 if: !list.length -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12309,
+  "to": 12312,
+  "text": "===",
+  "what": "work:83 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9158,
+  "to": 9168,
+  "text": ";",
+  "what": "saver:71 call: l.push(j); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15037,
+  "to": 15075,
+  "text": ";",
+  "what": "work:99 call: add(\"broke\", s.p.key, size, end(s.p)); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12039,
+  "to": 12040,
+  "text": "-",
+  "what": "helper:90 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 11930,
+  "to": 11979,
+  "text": "true",
+  "what": "saver:84 ?: wanted > FEE && !purse?.take(over(wanted), stake) -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10547,
+  "to": 10562,
+  "text": "true",
+  "what": "outsider:58 ?: had + gain > 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20245,
+  "to": 20285,
+  "text": ";",
+  "what": "reader:124 call: this.row(x.lp!.toBase58(), own, a.slot); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16599,
+  "to": 16601,
+  "text": "&&",
+  "what": "reader:110 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9871,
+  "to": 9887,
+  "text": "true",
+  "what": "saver:73 ?: j.kind === \"ask\" -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17122,
+  "to": 17123,
+  "text": "false",
+  "what": "reader:114 if: x -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 22286,
+  "to": 22288,
+  "text": "false",
+  "what": "reader:137 if: !a -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 2446,
+  "to": 2452,
+  "text": "125000",
+  "what": "saver:24 number: 25_000 -> 125000"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13734,
+  "to": 13761,
+  "text": "false",
+  "what": "work:93 if: !own && s.p.legs.length > 1 -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15724,
+  "to": 15725,
+  "text": ">=",
+  "what": "work:105 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18791,
+  "to": 18814,
+  "text": ";",
+  "what": "reader:121 call: this.empty.set(key, m); -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9544,
+  "to": 9559,
+  "text": "false",
+  "what": "saver:72 if: n || g[0].first -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5345,
+  "to": 5347,
+  "text": "&&",
+  "what": "saver:46 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17088,
+  "to": 17090,
+  "text": "&&",
+  "what": "reader:114 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4280,
+  "to": 4282,
+  "text": "||",
+  "what": "helper:43 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5877,
+  "to": 5878,
+  "text": "+",
+  "what": "saver:49 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 8015,
+  "to": 8016,
+  "text": "+",
+  "what": "work:64 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13661,
+  "to": 13696,
+  "text": "false",
+  "what": "reader:95 if: boxes.at(-1)!.length + w > KEYS - 8 -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10888,
+  "to": 10889,
+  "text": "<=",
+  "what": "outsider:60 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 6256,
+  "to": 6258,
+  "text": "&&",
+  "what": "work:53 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9583,
+  "to": 9625,
+  "text": ";",
+  "what": "saver:72 call: (g.length === most ? full : some).push(g); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17688,
+  "to": 17722,
+  "text": "false",
+  "what": "reader:116 if: this.market(k, a) && !wrong.has(k) -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11070,
+  "to": 11072,
+  "text": "||",
+  "what": "helper:85 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16494,
+  "to": 16497,
+  "text": "!==",
+  "what": "reader:110 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 2878,
+  "to": 2884,
+  "text": "50000",
+  "what": "saver:26 number: 10_000 -> 50000"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4250,
+  "to": 4251,
+  "text": "-",
+  "what": "helper:43 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10938,
+  "to": 10941,
+  "text": "!==",
+  "what": "reader:83 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9222,
+  "to": 9224,
+  "text": "||",
+  "what": "saver:71 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11506,
+  "to": 11509,
+  "text": "===",
+  "what": "work:80 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18973,
+  "to": 19040,
+  "text": ";",
+  "what": "work:123 call: add(\"refresh\", p.key, sizeOf(p, m), () => [refresh(p)], { stake }); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 9159,
+  "to": 9174,
+  "text": ";",
+  "what": "helper:74 call: by.set(k, [p]); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 16290,
+  "to": 16291,
+  "text": "<=",
+  "what": "work:109 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8846,
+  "to": 8863,
+  "text": "false",
+  "what": "outsider:51 if: open > TOLD.seats -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16859,
+  "to": 16922,
+  "text": ";",
+  "what": "reader:113 call: this.beside.set(k, { m: readMarket(k, x.data), slot: a.slot }); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 9912,
+  "to": 9914,
+  "text": "||",
+  "what": "work:74 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9204,
+  "to": 9265,
+  "text": "false",
+  "what": "saver:71 if: j.kind !== \"mark\" && j.kind !== \"refresh\" && j.kind !== \"ask\" -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7906,
+  "to": 7908,
+  "text": "||",
+  "what": "work:64 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12632,
+  "to": 12744,
+  "text": ";",
+  "what": "helper:92 call: this.say(`end:${k}`, `MARKET ${x.name} can be resolved, but its pool d -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12912,
+  "to": 12943,
+  "text": "true",
+  "what": "outsider:66 ?: wins.some((s) => s.state === 2) -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10460,
+  "to": 10478,
+  "text": "true",
+  "what": "helper:82 ?: m.markPrice === 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13305,
+  "to": 13308,
+  "text": "true",
+  "what": "outsider:67 ?: far -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13682,
+  "to": 13683,
+  "text": "-",
+  "what": "reader:95 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13226,
+  "to": 13228,
+  "text": "||",
+  "what": "work:87 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 2262,
+  "to": 2319,
+  "text": "false",
+  "what": "drains:28 if: worth < WORTH || l.lockedMm * 200_000n >= worth * m.mmBps -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12189,
+  "to": 12190,
+  "text": "<=",
+  "what": "work:83 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14605,
+  "to": 14607,
+  "text": "||",
+  "what": "work:98 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 14820,
+  "to": 14821,
+  "text": ">=",
+  "what": "reader:102 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 2229,
+  "to": 2231,
+  "text": "40n",
+  "what": "work:24 number: 8n -> 40n"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 23176,
+  "to": 23195,
+  "text": "false",
+  "what": "reader:144 if: !this.places.has(k) -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13420,
+  "to": 13422,
+  "text": "<",
+  "what": "reader:94 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 2445,
+  "to": 2447,
+  "text": "&&",
+  "what": "reader:25 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14733,
+  "to": 14746,
+  "text": "true",
+  "what": "work:98 ?: idle && !soon -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12865,
+  "to": 12879,
+  "text": "true",
+  "what": "outsider:66 ?: size(s.p) < 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11880,
+  "to": 11882,
+  "text": "&&",
+  "what": "helper:90 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 7812,
+  "to": 7813,
+  "text": "-",
+  "what": "reader:64 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10954,
+  "to": 10966,
+  "text": "false",
+  "what": "reader:83 if: l.side === 1 -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13631,
+  "to": 13632,
+  "text": "<=",
+  "what": "outsider:67 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10539,
+  "to": 10540,
+  "text": ">=",
+  "what": "outsider:58 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16446,
+  "to": 16476,
+  "text": "false",
+  "what": "reader:110 if: mkt(l) === market && isOpen(l) -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 11100,
+  "to": 11117,
+  "text": "true",
+  "what": "saver:81 ?: j.kind === \"mark\" -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 6054,
+  "to": 6057,
+  "text": "===",
+  "what": "work:49 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 11470,
+  "to": 11479,
+  "text": "true",
+  "what": "saver:82 ?: l[0].seat -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6985,
+  "to": 7001,
+  "text": "false",
+  "what": "reader:59 if: slot > this.slot -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10777,
+  "to": 10779,
+  "text": "||",
+  "what": "outsider:59 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 8119,
+  "to": 8121,
+  "text": "||",
+  "what": "reader:66 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11079,
+  "to": 11082,
+  "text": "===",
+  "what": "work:77 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15086,
+  "to": 15106,
+  "text": "false",
+  "what": "work:101 if: !b || !lp || !priced -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9439,
+  "to": 9501,
+  "text": ";",
+  "what": "outsider:53 call: bad.push(`the key ${k} has only ${(x / 1e9).toFixed(3)} SOL`); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 8097,
+  "to": 8099,
+  "text": ">",
+  "what": "reader:66 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 21521,
+  "to": 21551,
+  "text": ";",
+  "what": "reader:132 call: this.sought.set(k, this.slot); -> ;"
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 2131,
+  "to": 2132,
+  "text": "-",
+  "what": "purse:19 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 2781,
+  "to": 2782,
+  "text": "35",
+  "what": "work:29 number: 7 -> 35"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2535,
+  "to": 2560,
+  "text": "false",
+  "what": "nodes:25 if: clock.now() + pause < end -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12297,
+  "to": 12301,
+  "text": "true",
+  "what": "reader:90 ?: x.lp -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9559,
+  "to": 9560,
+  "text": "true",
+  "what": "reader:74 ?: m -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5995,
+  "to": 5996,
+  "text": "+",
+  "what": "saver:50 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18727,
+  "to": 18729,
+  "text": "&&",
+  "what": "reader:121 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 15008,
+  "to": 15022,
+  "text": "true",
+  "what": "outsider:77 ?: v.code === top -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11089,
+  "to": 11091,
+  "text": "||",
+  "what": "helper:85 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 2364,
+  "to": 2365,
+  "text": "+",
+  "what": "purse:21 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13341,
+  "to": 13343,
+  "text": "||",
+  "what": "work:88 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 9800,
+  "to": 9801,
+  "text": "<=",
+  "what": "work:73 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5102,
+  "to": 5233,
+  "text": ";",
+  "what": "outsider:34 call: out.set(k, Math.min(this.read.get(k)?.ms ?? -Infinity, this.pools.has( -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18595,
+  "to": 18596,
+  "text": "true",
+  "what": "work:122 ?: l -> true"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2817,
+  "to": 2822,
+  "text": "false",
+  "what": "nodes:26 if: !done -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12404,
+  "to": 12513,
+  "text": "false",
+  "what": "saver:87 if: load.length === 1 && jobs.length > 1 && r.index === parts[0].length -  -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17349,
+  "to": 17351,
+  "text": "||",
+  "what": "reader:115 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11155,
+  "to": 11157,
+  "text": ">",
+  "what": "outsider:62 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 6646,
+  "to": 6649,
+  "text": "===",
+  "what": "saver:57 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17412,
+  "to": 17414,
+  "text": ">",
+  "what": "reader:115 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 9882,
+  "to": 9884,
+  "text": "||",
+  "what": "work:74 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8507,
+  "to": 8601,
+  "text": "false",
+  "what": "saver:68 if: open && open.length < most && txSize([...had, ...more], this.o.payer.p -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7140,
+  "to": 7142,
+  "text": "||",
+  "what": "work:58 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 9643,
+  "to": 9658,
+  "text": "true",
+  "what": "work:72 ?: kind === \"mark\" -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19394,
+  "to": 19538,
+  "text": "false",
+  "what": "reader:123 if: r.halt === 1 || typeof f === \"string\" || f.ageS > r.maxSourceAge || (! -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17765,
+  "to": 17828,
+  "text": ";",
+  "what": "reader:116 call: this.say(`m:${k}`, `MARKET ${k}: ${errText(e).slice(0, 160)}`); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13297,
+  "to": 13307,
+  "text": "false",
+  "what": "helper:95 if: need <= 0n -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19493,
+  "to": 19495,
+  "text": "||",
+  "what": "reader:123 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9526,
+  "to": 9589,
+  "text": ";",
+  "what": "outsider:53 call: warn.push(`the key ${k} has ${(x / 1e9).toFixed(3)} SOL left`); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 14800,
+  "to": 14802,
+  "text": "&&",
+  "what": "reader:102 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19459,
+  "to": 19461,
+  "text": "&&",
+  "what": "reader:123 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2555,
+  "to": 2556,
+  "text": ">=",
+  "what": "nodes:25 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 4091,
+  "to": 4100,
+  "text": ";",
+  "what": "saver:35 call: super(o); -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8191,
+  "to": 8192,
+  "text": "+",
+  "what": "saver:66 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10185,
+  "to": 10186,
+  "text": "+",
+  "what": "reader:76 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5957,
+  "to": 5958,
+  "text": "-",
+  "what": "saver:50 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 14780,
+  "to": 14807,
+  "text": "false",
+  "what": "saver:99 if: had && t - had.ms < HASH_MS -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11969,
+  "to": 11983,
+  "text": "false",
+  "what": "helper:90 if: frozen || ends -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6793,
+  "to": 6795,
+  "text": ">",
+  "what": "helper:61 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12112,
+  "to": 12146,
+  "text": "false",
+  "what": "outsider:64 if: !broke && (money >= mm || !active) -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5221,
+  "to": 5224,
+  "text": "===",
+  "what": "helper:52 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8512,
+  "to": 8514,
+  "text": "||",
+  "what": "saver:68 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13262,
+  "to": 13263,
+  "text": "+",
+  "what": "reader:94 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 8906,
+  "to": 8907,
+  "text": "true",
+  "what": "reader:71 ?: m -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 6997,
+  "to": 7014,
+  "text": "false",
+  "what": "saver:58 if: !this.due.has(id) -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17706,
+  "to": 17708,
+  "text": "||",
+  "what": "reader:116 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10743,
+  "to": 10745,
+  "text": "||",
+  "what": "helper:83 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12452,
+  "to": 12455,
+  "text": "!==",
+  "what": "saver:87 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10317,
+  "to": 10319,
+  "text": ">",
+  "what": "outsider:57 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12269,
+  "to": 12271,
+  "text": ">",
+  "what": "work:83 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 1763,
+  "to": 1764,
+  "text": "-",
+  "what": "nodes:19 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 5951,
+  "to": 5953,
+  "text": "||",
+  "what": "work:49 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12935,
+  "to": 12937,
+  "text": "&&",
+  "what": "work:84 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6191,
+  "to": 6194,
+  "text": "!==",
+  "what": "helper:57 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14206,
+  "to": 14209,
+  "text": "===",
+  "what": "work:95 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1824,
+  "to": 1825,
+  "text": ">=",
+  "what": "drains:22 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10421,
+  "to": 10444,
+  "text": "false",
+  "what": "helper:82 if: active && feed && !held -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6664,
+  "to": 6755,
+  "text": "false",
+  "what": "reader:55 if: this.slot - this.listed >= LIST_SLOTS || [...this.pools.keys()].some(( -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 9227,
+  "to": 9283,
+  "text": ";",
+  "what": "helper:75 call: out.push(...this.ofMarket(pool, slot, by.get(k) ?? [])); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12579,
+  "to": 12583,
+  "text": "true",
+  "what": "reader:90 ?: both -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13486,
+  "to": 13489,
+  "text": "!==",
+  "what": "work:91 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 15113,
+  "to": 15141,
+  "text": ";",
+  "what": "saver:99 call: next.catch(() => undefined); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12409,
+  "to": 12410,
+  "text": "<=",
+  "what": "work:83 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 16127,
+  "to": 16130,
+  "text": "!==",
+  "what": "work:108 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12937,
+  "to": 12940,
+  "text": "!==",
+  "what": "outsider:66 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19569,
+  "to": 19616,
+  "text": ";",
+  "what": "reader:123 call: this.say(`feed:${key}`, `MARKET ${key}: ${f}`); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10343,
+  "to": 10344,
+  "text": "<=",
+  "what": "helper:81 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11480,
+  "to": 11717,
+  "text": ";",
+  "what": "helper:87 call: add(\"wish\", p.key, (size < 0n ? -size : size) * m.markPrice / DOLLAR,  -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12750,
+  "to": 12754,
+  "text": "true",
+  "what": "work:84 ?: wait -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 15969,
+  "to": 15971,
+  "text": ">",
+  "what": "saver:104 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 11004,
+  "to": 11007,
+  "text": "!==",
+  "what": "reader:83 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7917,
+  "to": 7920,
+  "text": "!==",
+  "what": "work:64 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 14783,
+  "to": 14785,
+  "text": "||",
+  "what": "reader:102 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11211,
+  "to": 11212,
+  "text": "<=",
+  "what": "outsider:62 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5296,
+  "to": 5299,
+  "text": "!==",
+  "what": "helper:52 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 2910,
+  "to": 2914,
+  "text": "1500n",
+  "what": "helper:30 number: 300n -> 1500n"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 21552,
+  "to": 21633,
+  "text": ";",
+  "what": "reader:132 call: this.say(`find:${k}`, `MARKET ${k} has positions and no record of our  -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7477,
+  "to": 7538,
+  "text": "false",
+  "what": "outsider:44 if: slot === undefined || (x.slot += 2 * (slot - x.last)) >= slot -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7553,
+  "to": 7556,
+  "text": "!==",
+  "what": "work:61 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13580,
+  "to": 13581,
+  "text": ">=",
+  "what": "reader:95 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5744,
+  "to": 5860,
+  "text": ";",
+  "what": "outsider:36 call: this.sol.set(id, { x, ms: this.now, from: old ? this.now : y.from, pai -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8482,
+  "to": 8483,
+  "text": "<=",
+  "what": "outsider:50 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 15432,
+  "to": 15433,
+  "text": "+",
+  "what": "saver:102 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5309,
+  "to": 5312,
+  "text": "===",
+  "what": "saver:46 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13342,
+  "to": 13343,
+  "text": "-",
+  "what": "helper:95 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8056,
+  "to": 8057,
+  "text": "-",
+  "what": "saver:66 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11115,
+  "to": 11116,
+  "text": "<=",
+  "what": "work:77 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13356,
+  "to": 13427,
+  "text": "true",
+  "what": "reader:94 ?: watch.reduce((n, [, l]) => l.reduce((k, [, w]) => k + w, n), 0) <= mos -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13140,
+  "to": 13141,
+  "text": "+",
+  "what": "reader:93 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4776,
+  "to": 4817,
+  "text": ";",
+  "what": "helper:48 call: this.records.set(x.market.toBase58(), x); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10606,
+  "to": 10675,
+  "text": "false",
+  "what": "helper:82 if: gap >= GAP_BPS || (slot - m.lastOracleSlot) * RENEW >= m.maxStaleness -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18453,
+  "to": 18454,
+  "text": "true",
+  "what": "reader:121 ?: k -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9416,
+  "to": 9426,
+  "text": "true",
+  "what": "saver:72 ?: l[0].first -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12325,
+  "to": 12327,
+  "text": "||",
+  "what": "work:83 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14868,
+  "to": 14872,
+  "text": "true",
+  "what": "work:98 ?: soon -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 14230,
+  "to": 14239,
+  "text": "false",
+  "what": "saver:93 if: r.refused -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13698,
+  "to": 13715,
+  "text": ";",
+  "what": "reader:95 call: boxes.push(keys); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 7922,
+  "to": 7924,
+  "text": ">",
+  "what": "helper:66 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8227,
+  "to": 8234,
+  "text": "true",
+  "what": "outsider:49 ?: pool.lp -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11358,
+  "to": 11359,
+  "text": ">=",
+  "what": "helper:86 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12627,
+  "to": 12641,
+  "text": "false",
+  "what": "outsider:66 if: !lp || !active -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12998,
+  "to": 13001,
+  "text": "true",
+  "what": "work:84 ?: far -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 3037,
+  "to": 3040,
+  "text": "1500",
+  "what": "outsider:24 number: 300 -> 1500"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9674,
+  "to": 9697,
+  "text": "false",
+  "what": "reader:74 if: !this.pools.has(mkt(l)) -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12110,
+  "to": 12148,
+  "text": ";",
+  "what": "saver:85 call: this.o.log(`SENT ${text} | ${r.sig}`); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14893,
+  "to": 14897,
+  "text": "true",
+  "what": "work:98 ?: idle -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 11107,
+  "to": 11110,
+  "text": "!==",
+  "what": "saver:81 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14738,
+  "to": 14740,
+  "text": "||",
+  "what": "work:98 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10931,
+  "to": 10948,
+  "text": "false",
+  "what": "reader:83 if: mkt(l) === market -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12476,
+  "to": 12478,
+  "text": "||",
+  "what": "saver:87 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6139,
+  "to": 6142,
+  "text": "!==",
+  "what": "helper:57 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10600,
+  "to": 10601,
+  "text": "<=",
+  "what": "outsider:58 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9584,
+  "to": 9601,
+  "text": "true",
+  "what": "saver:72 ?: g.length === most -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14615,
+  "to": 14617,
+  "text": "||",
+  "what": "work:98 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18841,
+  "to": 18842,
+  "text": "<=",
+  "what": "work:123 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19160,
+  "to": 19165,
+  "text": "true",
+  "what": "reader:122 ?: !acct -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14455,
+  "to": 14457,
+  "text": "||",
+  "what": "work:96 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 24254,
+  "to": 24255,
+  "text": "+",
+  "what": "reader:148 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5322,
+  "to": 5324,
+  "text": "||",
+  "what": "outsider:35 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10493,
+  "to": 10518,
+  "text": "true",
+  "what": "helper:82 ?: feed.target > m.markPrice -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11437,
+  "to": 11438,
+  "text": ">=",
+  "what": "helper:86 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 6635,
+  "to": 6637,
+  "text": "||",
+  "what": "saver:57 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 15867,
+  "to": 15871,
+  "text": "false",
+  "what": "reader:109 if: !raw -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7189,
+  "to": 7191,
+  "text": ">",
+  "what": "work:58 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11056,
+  "to": 11058,
+  "text": "||",
+  "what": "helper:85 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 11943,
+  "to": 11945,
+  "text": "||",
+  "what": "saver:84 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 22437,
+  "to": 22439,
+  "text": "||",
+  "what": "reader:137 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9699,
+  "to": 9756,
+  "text": ";",
+  "what": "reader:74 call: need.set(mkt(l), Math.max(money, need.get(mkt(l)) ?? 0)); -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 3339,
+  "to": 3344,
+  "text": "25000",
+  "what": "saver:28 number: 5_000 -> 25000"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13568,
+  "to": 13569,
+  "text": ">=",
+  "what": "reader:95 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 8293,
+  "to": 8869,
+  "text": ";",
+  "what": "helper:68 call: this.pays.push(job(\"pay\", k, k, m.rewardAccrued, `pay ${pool.name} $${ -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 9298,
+  "to": 9386,
+  "text": ";",
+  "what": "helper:75 call: this.say(`due:${k}`, `DUE ${pool.name}: ${String((e as Error).message) -> ;"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2684,
+  "to": 2704,
+  "text": "false",
+  "what": "nodes:26 if: o.good && !o.good(x) -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11874,
+  "to": 11875,
+  "text": "<=",
+  "what": "helper:90 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12860,
+  "to": 12861,
+  "text": "<=",
+  "what": "work:84 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20579,
+  "to": 20581,
+  "text": "||",
+  "what": "reader:125 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 15469,
+  "to": 15471,
+  "text": "||",
+  "what": "reader:104 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 4961,
+  "to": 4963,
+  "text": "||",
+  "what": "work:41 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12076,
+  "to": 12077,
+  "text": ">=",
+  "what": "outsider:64 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 2015,
+  "to": 2016,
+  "text": "-",
+  "what": "purse:18 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12317,
+  "to": 12341,
+  "text": "false",
+  "what": "outsider:65 if: broke && n >= TOLD.broke -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11218,
+  "to": 11220,
+  "text": "&&",
+  "what": "helper:86 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12852,
+  "to": 12853,
+  "text": ">=",
+  "what": "saver:87 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 7826,
+  "to": 7828,
+  "text": "||",
+  "what": "helper:65 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 6522,
+  "to": 6523,
+  "text": "-",
+  "what": "work:54 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15603,
+  "to": 15605,
+  "text": "||",
+  "what": "work:105 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17469,
+  "to": 17599,
+  "text": ";",
+  "what": "reader:115 call: this.marks.set(p.key, { state: s.data[6], since: s.data.readBigUInt64L -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 21163,
+  "to": 21165,
+  "text": "||",
+  "what": "reader:127 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2691,
+  "to": 2693,
+  "text": "||",
+  "what": "nodes:26 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10944,
+  "to": 10945,
+  "text": "+",
+  "what": "outsider:60 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 6914,
+  "to": 6926,
+  "text": ";",
+  "what": "saver:58 call: out.push(j); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6774,
+  "to": 6776,
+  "text": "||",
+  "what": "helper:61 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11201,
+  "to": 11219,
+  "text": "true",
+  "what": "work:79 ?: m.markPrice === 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 11488,
+  "to": 11490,
+  "text": "||",
+  "what": "reader:87 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19961,
+  "to": 19962,
+  "text": ">=",
+  "what": "reader:123 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 15901,
+  "to": 15902,
+  "text": "<=",
+  "what": "saver:104 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 14798,
+  "to": 14799,
+  "text": ">=",
+  "what": "saver:99 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20571,
+  "to": 20574,
+  "text": "!==",
+  "what": "reader:125 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 6317,
+  "to": 6320,
+  "text": "!==",
+  "what": "outsider:40 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 2136,
+  "to": 2138,
+  "text": "100",
+  "what": "saver:22 number: 20 -> 100"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7963,
+  "to": 7964,
+  "text": ">=",
+  "what": "work:64 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19825,
+  "to": 19827,
+  "text": "||",
+  "what": "reader:123 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 7745,
+  "to": 7747,
+  "text": "||",
+  "what": "helper:65 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19946,
+  "to": 19989,
+  "text": "true",
+  "what": "reader:123 ?: room * 10_000n < m.markPrice * m.maxMoveBps -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6173,
+  "to": 6175,
+  "text": "||",
+  "what": "helper:57 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8783,
+  "to": 8803,
+  "text": ";",
+  "what": "saver:69 call: pack(of(\"mark\"), 8); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10395,
+  "to": 10404,
+  "text": "false",
+  "what": "reader:79 if: isOpen(l) -> false"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2547,
+  "to": 2548,
+  "text": "-",
+  "what": "nodes:25 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9236,
+  "to": 9384,
+  "text": ";",
+  "what": "outsider:53 call: warn.push(`the key ${k} paid ${(paid / 1e9).toFixed(1)} SOL within a d -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6187,
+  "to": 6188,
+  "text": ">=",
+  "what": "reader:50 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 2807,
+  "to": 2813,
+  "text": "300000",
+  "what": "outsider:24 number: 60_000 -> 300000"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 10249,
+  "to": 10302,
+  "text": "true",
+  "what": "work:74 ?: more * m.markPrice * 10_000n > wealth * P * CRUMB_BPS -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14674,
+  "to": 14676,
+  "text": "||",
+  "what": "work:98 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 1694,
+  "to": 1697,
+  "text": "!==",
+  "what": "nodes:19 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 25053,
+  "to": 25055,
+  "text": "<",
+  "what": "reader:155 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 15101,
+  "to": 15102,
+  "text": ">=",
+  "what": "saver:99 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 14789,
+  "to": 14790,
+  "text": "+",
+  "what": "saver:99 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 9847,
+  "to": 9848,
+  "text": "+",
+  "what": "work:73 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13281,
+  "to": 13283,
+  "text": "true",
+  "what": "work:87 ?: lp -> true"
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 1743,
+  "to": 1753,
+  "text": ";",
+  "what": "lanes:18 call: x.abort(); -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8534,
+  "to": 8536,
+  "text": "||",
+  "what": "saver:68 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13137,
+  "to": 13138,
+  "text": "-",
+  "what": "helper:94 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5834,
+  "to": 5835,
+  "text": "-",
+  "what": "outsider:36 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7531,
+  "to": 7533,
+  "text": ">",
+  "what": "outsider:44 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 11803,
+  "to": 11821,
+  "text": ";",
+  "what": "reader:88 call: seats.set(k, [r]); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11411,
+  "to": 11414,
+  "text": "===",
+  "what": "helper:86 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7136,
+  "to": 7196,
+  "text": ";",
+  "what": "outsider:42 call: this.seen.set(id, { as: mark, slot: from, of, last: slot }); -> ;"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 2124,
+  "to": 2146,
+  "text": "false",
+  "what": "drains:27 if: !m || !s || !isOpen(l) -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 15246,
+  "to": 15247,
+  "text": "<=",
+  "what": "outsider:77 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 16315,
+  "to": 16317,
+  "text": "||",
+  "what": "work:109 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 7016,
+  "to": 7095,
+  "text": ";",
+  "what": "saver:58 call: this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tri -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 11406,
+  "to": 11427,
+  "text": ";",
+  "what": "reader:87 call: this.pools.delete(k); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7956,
+  "to": 7995,
+  "text": ";",
+  "what": "outsider:48 call: this.judge(pool, slot, now, bad, warn); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5786,
+  "to": 5789,
+  "text": "true",
+  "what": "outsider:36 ?: old -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9155,
+  "to": 9156,
+  "text": "false",
+  "what": "saver:71 if: l -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19279,
+  "to": 19312,
+  "text": "false",
+  "what": "reader:123 if: !m.oracleAuth.equals(x.authority) -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10830,
+  "to": 10864,
+  "text": "true",
+  "what": "outsider:60 ?: active && feed && m.markPrice > 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5355,
+  "to": 5358,
+  "text": "!==",
+  "what": "saver:46 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 2412,
+  "to": 2413,
+  "text": "+",
+  "what": "purse:21 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 6040,
+  "to": 6042,
+  "text": "||",
+  "what": "work:49 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14163,
+  "to": 14164,
+  "text": "-",
+  "what": "work:95 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11198,
+  "to": 11224,
+  "text": "true",
+  "what": "outsider:62 ?: feed!.target > m.markPrice -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 7746,
+  "to": 7747,
+  "text": "-",
+  "what": "reader:64 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 2490,
+  "to": 2497,
+  "text": "2000000",
+  "what": "saver:24 number: 400_000 -> 2000000"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12840,
+  "to": 12868,
+  "text": "false",
+  "what": "saver:87 if: load.length < 2 || which < 0 -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11298,
+  "to": 11299,
+  "text": "-",
+  "what": "helper:86 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 9425,
+  "to": 9449,
+  "text": "false",
+  "what": "helper:76 if: this.pools.has(s.market) -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 25062,
+  "to": 25087,
+  "text": ";",
+  "what": "reader:155 call: this.row(r.key, r, slot); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 3481,
+  "to": 3483,
+  "text": "||",
+  "what": "reader:34 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9803,
+  "to": 9815,
+  "text": "false",
+  "what": "reader:75 if: !need.has(k) -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12547,
+  "to": 12549,
+  "text": "||",
+  "what": "helper:92 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19842,
+  "to": 19843,
+  "text": "-",
+  "what": "reader:123 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 15223,
+  "to": 15249,
+  "text": "true",
+  "what": "outsider:77 ?: l.length && all.length > 1 -> true"
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 2070,
+  "to": 2071,
+  "text": "-",
+  "what": "purse:19 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 5946,
+  "to": 6004,
+  "text": "true",
+  "what": "work:49 ?: x.lp && x.m.status === STATUS.ACTIVE && x.m.markPrice > 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 10614,
+  "to": 10615,
+  "text": "<=",
+  "what": "work:76 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 11660,
+  "to": 11669,
+  "text": "false",
+  "what": "reader:88 if: isOpen(l) -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 2481,
+  "to": 2487,
+  "text": "100000",
+  "what": "helper:27 number: 20_000 -> 100000"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12856,
+  "to": 12858,
+  "text": "&&",
+  "what": "saver:87 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 14604,
+  "to": 14684,
+  "text": ";",
+  "what": "outsider:76 call: this.seen.set(k, Math.max(ms, this.seen.get(k) ?? (ms === -Infinity ?  -> ;"
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 2352,
+  "to": 2353,
+  "text": "<=",
+  "what": "purse:21 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20349,
+  "to": 20353,
+  "text": "true",
+  "what": "reader:124 ?: x.lp -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10860,
+  "to": 10861,
+  "text": "<=",
+  "what": "outsider:60 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 6551,
+  "to": 6552,
+  "text": "-",
+  "what": "work:54 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7496,
+  "to": 7498,
+  "text": "&&",
+  "what": "outsider:44 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13270,
+  "to": 13271,
+  "text": ">=",
+  "what": "helper:95 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 13694,
+  "to": 13699,
+  "text": "true",
+  "what": "saver:92 ?: v.err -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7791,
+  "to": 7809,
+  "text": "false",
+  "what": "work:63 if: user && money < mm -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12911,
+  "to": 13032,
+  "text": ";",
+  "what": "work:84 call: add(\"mark\", m.key, !far || gap > FAR_BPS ? total : (total * gap) / FAR -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11332,
+  "to": 11346,
+  "text": "false",
+  "what": "outsider:62 if: n >= TOLD.mark -> false"
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 2154,
+  "to": 2299,
+  "text": ";",
+  "what": "lanes:21 call: this.o.log(`node ${n + 1} has shown nothing newer for a minute: begun  -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 15232,
+  "to": 15234,
+  "text": "||",
+  "what": "outsider:77 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 7707,
+  "to": 7709,
+  "text": "||",
+  "what": "helper:65 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 2098,
+  "to": 2111,
+  "text": "false",
+  "what": "lanes:21 if: this.o.inTurn -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10122,
+  "to": 10125,
+  "text": "!==",
+  "what": "outsider:57 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 22109,
+  "to": 22111,
+  "text": "&&",
+  "what": "reader:136 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 14343,
+  "to": 14345,
+  "text": ">",
+  "what": "saver:94 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13270,
+  "to": 13271,
+  "text": "<=",
+  "what": "outsider:67 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11452,
+  "to": 11453,
+  "text": "<=",
+  "what": "helper:86 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20098,
+  "to": 20100,
+  "text": "||",
+  "what": "reader:124 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7178,
+  "to": 7180,
+  "text": "||",
+  "what": "work:58 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2118,
+  "to": 2127,
+  "text": ";",
+  "what": "nodes:22 call: finish(); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16626,
+  "to": 16628,
+  "text": "||",
+  "what": "reader:110 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 1485,
+  "to": 1495,
+  "text": "432000000",
+  "what": "purse:11 number: 86_400_000 -> 432000000"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11467,
+  "to": 11469,
+  "text": "||",
+  "what": "outsider:63 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13806,
+  "to": 13857,
+  "text": "false",
+  "what": "work:93 if: c.state === \"broke\" && !c.risk.some((y) => y.stale) -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 7039,
+  "to": 7041,
+  "text": "||",
+  "what": "helper:62 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 501,
+  "to": 512,
+  "text": "50000000n",
+  "what": "drains:5 number: 10_000_000n -> 50000000n"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8828,
+  "to": 8847,
+  "text": ";",
+  "what": "saver:69 call: pack(of(\"ask\"), 8); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16239,
+  "to": 16242,
+  "text": "===",
+  "what": "reader:109 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4402,
+  "to": 4403,
+  "text": "+",
+  "what": "helper:43 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10399,
+  "to": 10402,
+  "text": "===",
+  "what": "helper:81 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 21133,
+  "to": 21135,
+  "text": "&&",
+  "what": "reader:127 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18762,
+  "to": 18785,
+  "text": ";",
+  "what": "reader:121 call: this.empty.delete(key); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13686,
+  "to": 13687,
+  "text": "<=",
+  "what": "reader:95 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9224,
+  "to": 9225,
+  "text": "<=",
+  "what": "outsider:53 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 2042,
+  "to": 2054,
+  "text": ";",
+  "what": "lanes:21 call: end.abort(); -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5335,
+  "to": 5338,
+  "text": "!==",
+  "what": "saver:46 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12944,
+  "to": 12947,
+  "text": "!==",
+  "what": "reader:91 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10773,
+  "to": 10774,
+  "text": "<=",
+  "what": "outsider:59 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11203,
+  "to": 11309,
+  "text": "false",
+  "what": "helper:86 if: w?.state !== 1 || size === 0n || slot - feed.age < w.since + PUSH_DELA -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 4874,
+  "to": 4937,
+  "text": ";",
+  "what": "saver:43 call: this.say(\"round\", `ROUND failed: ${errText(e).slice(0, 200)}`); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13236,
+  "to": 13238,
+  "text": ">",
+  "what": "helper:95 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9105,
+  "to": 9172,
+  "text": ";",
+  "what": "outsider:52 call: warn.push(`the balance of ${k} could not be read for ten minutes`); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11233,
+  "to": 11235,
+  "text": "&&",
+  "what": "helper:86 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13403,
+  "to": 13404,
+  "text": ">=",
+  "what": "work:88 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8996,
+  "to": 8999,
+  "text": "!==",
+  "what": "saver:71 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20530,
+  "to": 20533,
+  "text": "===",
+  "what": "reader:125 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15632,
+  "to": 15633,
+  "text": "<=",
+  "what": "work:105 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13145,
+  "to": 13146,
+  "text": ">=",
+  "what": "work:85 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9774,
+  "to": 9775,
+  "text": "+",
+  "what": "saver:72 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18988,
+  "to": 18997,
+  "text": "false",
+  "what": "reader:122 if: !x.source -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 21089,
+  "to": 21094,
+  "text": "true",
+  "what": "reader:127 ?: ready -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 2442,
+  "to": 2466,
+  "text": "false",
+  "what": "reader:25 if: !c || c.data.length < 40 -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8022,
+  "to": 8270,
+  "text": ";",
+  "what": "outsider:49 call: this.drains.look(new Map([...this.pools].map(([k, x]) => [k, x.pool])) -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 1758,
+  "to": 1759,
+  "text": "<=",
+  "what": "work:21 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13208,
+  "to": 13211,
+  "text": "!==",
+  "what": "work:87 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5446,
+  "to": 5448,
+  "text": "||",
+  "what": "outsider:35 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12967,
+  "to": 12970,
+  "text": "!==",
+  "what": "helper:94 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13758,
+  "to": 13759,
+  "text": "<=",
+  "what": "work:93 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12842,
+  "to": 12843,
+  "text": "<=",
+  "what": "work:84 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 6429,
+  "to": 6430,
+  "text": "+",
+  "what": "outsider:40 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13045,
+  "to": 13047,
+  "text": "||",
+  "what": "work:85 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9894,
+  "to": 9952,
+  "text": ";",
+  "what": "reader:75 call: this.beside.set(k, { m: null, slot: this.slot - UNREAD }); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11283,
+  "to": 11284,
+  "text": "-",
+  "what": "helper:86 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12441,
+  "to": 12443,
+  "text": "||",
+  "what": "saver:87 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 2434,
+  "to": 2435,
+  "text": "+",
+  "what": "drains:30 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12818,
+  "to": 12976,
+  "text": ";",
+  "what": "outsider:66 call: late(\"stop\", m.key, wins.reduce((n, s) => n + (size(s.p) < 0n ? -size( -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12930,
+  "to": 12951,
+  "text": "true",
+  "what": "work:84 ?: !far || gap > FAR_BPS -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10570,
+  "to": 10573,
+  "text": "===",
+  "what": "reader:81 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19079,
+  "to": 19081,
+  "text": "||",
+  "what": "reader:122 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16810,
+  "to": 16812,
+  "text": "||",
+  "what": "reader:113 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8592,
+  "to": 8594,
+  "text": "<",
+  "what": "saver:68 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 9451,
+  "to": 9690,
+  "text": ";",
+  "what": "helper:76 call: out.push(job(\"record\", s.rec.toBase58(), s.market, 1n, `record of ${s. -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10730,
+  "to": 10789,
+  "text": "false",
+  "what": "helper:83 if: active && lp && parseRiskCfg(x.cfg).bufferSeen !== m.buffer -> false"
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 2529,
+  "to": 2530,
+  "text": "+",
+  "what": "purse:21 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11976,
+  "to": 11978,
+  "text": "&&",
+  "what": "helper:90 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 4951,
+  "to": 4954,
+  "text": "!==",
+  "what": "work:41 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 25196,
+  "to": 25217,
+  "text": ";",
+  "what": "reader:156 call: this.marks.delete(k); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11769,
+  "to": 11770,
+  "text": "-",
+  "what": "outsider:64 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14349,
+  "to": 14360,
+  "text": "false",
+  "what": "work:95 if: at >= 1_000 -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10363,
+  "to": 10365,
+  "text": "true",
+  "what": "outsider:58 ?: lp -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4246,
+  "to": 4247,
+  "text": ">=",
+  "what": "helper:43 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12422,
+  "to": 12424,
+  "text": "||",
+  "what": "saver:87 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 8083,
+  "to": 8120,
+  "text": "false",
+  "what": "helper:66 if: !got[1] && m.rewardAccrued < OPEN_MIN -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 5481,
+  "to": 5482,
+  "text": "-",
+  "what": "work:45 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13721,
+  "to": 13749,
+  "text": ";",
+  "what": "reader:95 call: boxes.at(-1)!.push(...keys); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5285,
+  "to": 5345,
+  "text": "false",
+  "what": "outsider:35 if: this.now - this.learntMs >= LEARN_MS && (await this.learn()) -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 14760,
+  "to": 14834,
+  "text": "false",
+  "what": "reader:102 if: refused(e) && l.length && (l.length > 1 || l[0].keys.length < keys.len -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14239,
+  "to": 14241,
+  "text": "||",
+  "what": "work:95 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12824,
+  "to": 12825,
+  "text": "<=",
+  "what": "saver:87 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2915,
+  "to": 2920,
+  "text": ";",
+  "what": "nodes:29 call: go(); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10443,
+  "to": 10446,
+  "text": "true",
+  "what": "outsider:58 ?: own -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 6370,
+  "to": 6372,
+  "text": ">",
+  "what": "outsider:40 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 3404,
+  "to": 3407,
+  "text": "!==",
+  "what": "reader:34 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 5116,
+  "to": 5118,
+  "text": "false",
+  "what": "work:43 if: !l -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 1765,
+  "to": 1768,
+  "text": "500",
+  "what": "reader:21 number: 100 -> 500"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 2442,
+  "to": 2444,
+  "text": ">",
+  "what": "drains:30 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5743,
+  "to": 5744,
+  "text": "-",
+  "what": "saver:49 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 1806,
+  "to": 1807,
+  "text": ">=",
+  "what": "work:21 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2788,
+  "to": 2798,
+  "text": "false",
+  "what": "nodes:26 if: !o.no?.(e) -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11575,
+  "to": 11578,
+  "text": "===",
+  "what": "helper:87 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12510,
+  "to": 12515,
+  "text": "true",
+  "what": "work:83 ?: other -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8865,
+  "to": 8985,
+  "text": ";",
+  "what": "outsider:51 call: warn.push(`${open} seats have a position: more than ${TOLD.seats} may  -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9055,
+  "to": 9056,
+  "text": "+",
+  "what": "outsider:52 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13195,
+  "to": 13199,
+  "text": "true",
+  "what": "outsider:67 ?: feed -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11162,
+  "to": 11164,
+  "text": "||",
+  "what": "outsider:62 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 14094,
+  "to": 14131,
+  "text": "false",
+  "what": "saver:93 if: /already been processed/i.test(r.why) -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 3888,
+  "to": 3897,
+  "text": ";",
+  "what": "outsider:29 call: super(o); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 15015,
+  "to": 15018,
+  "text": "!==",
+  "what": "outsider:77 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11147,
+  "to": 11181,
+  "text": "false",
+  "what": "work:78 if: m.status === STATUS.ACTIVE && feed -> false"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1808,
+  "to": 1835,
+  "text": "false",
+  "what": "drains:22 if: m.buffer * 100n < top * 98n -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11226,
+  "to": 11229,
+  "text": "!==",
+  "what": "helper:86 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 11537,
+  "to": 11539,
+  "text": ">",
+  "what": "reader:87 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16224,
+  "to": 16227,
+  "text": "!==",
+  "what": "reader:109 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 6253,
+  "to": 6277,
+  "text": "false",
+  "what": "work:53 if: !l || m.markPrice === 0n -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12255,
+  "to": 12257,
+  "text": "||",
+  "what": "work:83 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 6307,
+  "to": 6357,
+  "text": "true",
+  "what": "outsider:40 ?: typeof as === \"bigint\" && typeof x.as === \"bigint\" -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 2043,
+  "to": 2049,
+  "text": "20000n",
+  "what": "work:23 number: 4_000n -> 20000n"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2175,
+  "to": 2187,
+  "text": "false",
+  "what": "nodes:24 if: done || over -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10505,
+  "to": 10506,
+  "text": "<=",
+  "what": "helper:82 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 2399,
+  "to": 2419,
+  "text": ";",
+  "what": "drains:29 call: bare.set(id, since); -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5297,
+  "to": 5314,
+  "text": "false",
+  "what": "saver:46 if: sent.get(k) !== 2 -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10881,
+  "to": 10883,
+  "text": "||",
+  "what": "helper:83 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 2455,
+  "to": 2562,
+  "text": ";",
+  "what": "drains:30 call: this.unlocked.set(id, `${p.key} has ${usd(worth)} of ${s.name} and onl -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14660,
+  "to": 14663,
+  "text": "!==",
+  "what": "work:98 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 6932,
+  "to": 6944,
+  "text": ";",
+  "what": "outsider:42 call: now.add(id); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 22132,
+  "to": 22147,
+  "text": ";",
+  "what": "reader:136 call: what.delete(k); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 2585,
+  "to": 2588,
+  "text": "125n",
+  "what": "helper:28 number: 25n -> 125n"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20117,
+  "to": 20120,
+  "text": "!==",
+  "what": "reader:124 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10472,
+  "to": 10475,
+  "text": "!==",
+  "what": "helper:82 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13552,
+  "to": 13553,
+  "text": "<=",
+  "what": "outsider:67 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14647,
+  "to": 14649,
+  "text": "||",
+  "what": "work:98 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 14771,
+  "to": 14773,
+  "text": "||",
+  "what": "reader:102 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2666,
+  "to": 2670,
+  "text": "false",
+  "what": "nodes:26 if: done -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10348,
+  "to": 10350,
+  "text": "&&",
+  "what": "helper:81 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 23976,
+  "to": 23979,
+  "text": "===",
+  "what": "reader:148 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12730,
+  "to": 12732,
+  "text": "||",
+  "what": "work:84 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7033,
+  "to": 7038,
+  "text": "true",
+  "what": "outsider:42 ?: still -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 21471,
+  "to": 21489,
+  "text": "false",
+  "what": "reader:132 if: this.places.has(k) -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4337,
+  "to": 4339,
+  "text": "&&",
+  "what": "helper:43 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13143,
+  "to": 13152,
+  "text": "true",
+  "what": "work:85 ?: d < -room -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18950,
+  "to": 18953,
+  "text": "!==",
+  "what": "work:123 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16533,
+  "to": 16536,
+  "text": "!==",
+  "what": "reader:110 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11101,
+  "to": 11103,
+  "text": "<",
+  "what": "helper:85 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 25132,
+  "to": 25171,
+  "text": "false",
+  "what": "reader:156 if: r.slot < slot && !r.p.legs.some(isOpen) -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 8712,
+  "to": 8714,
+  "text": "true",
+  "what": "work:69 ?: lp -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 8086,
+  "to": 8087,
+  "text": "-",
+  "what": "work:65 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12719,
+  "to": 12721,
+  "text": ">",
+  "what": "work:84 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9413,
+  "to": 9414,
+  "text": "+",
+  "what": "saver:72 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20057,
+  "to": 20059,
+  "text": "||",
+  "what": "reader:124 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 17769,
+  "to": 17770,
+  "text": ">=",
+  "what": "work:117 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 5564,
+  "to": 5565,
+  "text": "-",
+  "what": "work:45 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 16295,
+  "to": 16298,
+  "text": "===",
+  "what": "work:109 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15096,
+  "to": 15098,
+  "text": "&&",
+  "what": "work:101 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 14239,
+  "to": 14240,
+  "text": "<=",
+  "what": "outsider:74 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 6271,
+  "to": 6274,
+  "text": "!==",
+  "what": "work:53 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6702,
+  "to": 6704,
+  "text": "&&",
+  "what": "reader:55 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11780,
+  "to": 11781,
+  "text": "-",
+  "what": "outsider:64 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 2432,
+  "to": 2453,
+  "text": "false",
+  "what": "drains:30 if: t - since >= STAYS_MS -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19833,
+  "to": 19835,
+  "text": "||",
+  "what": "reader:123 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 15047,
+  "to": 15061,
+  "text": "true",
+  "what": "outsider:77 ?: all.length > 1 -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 24245,
+  "to": 24246,
+  "text": "+",
+  "what": "reader:148 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1773,
+  "to": 1774,
+  "text": "<=",
+  "what": "drains:21 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9267,
+  "to": 9285,
+  "text": ";",
+  "what": "saver:71 call: loads.push([[j]]); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11275,
+  "to": 11277,
+  "text": "&&",
+  "what": "helper:86 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 7918,
+  "to": 7926,
+  "text": "false",
+  "what": "helper:66 if: bad >= 0 -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5217,
+  "to": 5268,
+  "text": "false",
+  "what": "saver:46 if: (this.due.get(j.id)?.sent ?? -Infinity) > -Infinity -> false"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 2133,
+  "to": 2135,
+  "text": "&&",
+  "what": "drains:27 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12122,
+  "to": 12143,
+  "text": ";",
+  "what": "reader:89 call: x.keys.push(...keys); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12510,
+  "to": 12535,
+  "text": "false",
+  "what": "outsider:65 if: !broke && n >= TOLD.under -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10060,
+  "to": 10061,
+  "text": "true",
+  "what": "outsider:57 ?: l -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13369,
+  "to": 13370,
+  "text": "<=",
+  "what": "work:88 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13173,
+  "to": 13174,
+  "text": "-",
+  "what": "helper:95 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8505,
+  "to": 8506,
+  "text": "<=",
+  "what": "outsider:50 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 6782,
+  "to": 6783,
+  "text": "<=",
+  "what": "work:56 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10411,
+  "to": 10412,
+  "text": "-",
+  "what": "outsider:58 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12875,
+  "to": 12876,
+  "text": ">=",
+  "what": "outsider:66 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18270,
+  "to": 18396,
+  "text": ";",
+  "what": "work:120 call: add(\"clear\", p.key, b.position, () => [refresh(p), clearDeadLeg(percol -> ;"
+ },
+ {
+  "file": "src/lean/saver/lanes.ts",
+  "from": 2324,
+  "to": 2337,
+  "text": "true",
+  "what": "lanes:21 ?: this.o.inTurn -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 7769,
+  "to": 7771,
+  "text": "||",
+  "what": "helper:65 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 14325,
+  "to": 14347,
+  "text": "false",
+  "what": "saver:94 if: answer.ok && skip >= 2 -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 22615,
+  "to": 22634,
+  "text": ";",
+  "what": "reader:137 call: this.others.add(k); -> ;"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2024,
+  "to": 2029,
+  "text": "false",
+  "what": "nodes:21 if: spare -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 2865,
+  "to": 2871,
+  "text": "100000",
+  "what": "outsider:24 number: 20_000 -> 100000"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6233,
+  "to": 6234,
+  "text": "<=",
+  "what": "helper:57 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12732,
+  "to": 12734,
+  "text": "false",
+  "what": "reader:91 if: !x -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12323,
+  "to": 12325,
+  "text": "||",
+  "what": "outsider:65 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1995,
+  "to": 2011,
+  "text": "false",
+  "what": "drains:25 if: pools.has(p.key) -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12003,
+  "to": 12020,
+  "text": "true",
+  "what": "outsider:64 ?: p.legs.length > 1 -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 17063,
+  "to": 17064,
+  "text": "+",
+  "what": "work:111 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 15477,
+  "to": 15478,
+  "text": "<=",
+  "what": "reader:104 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9426,
+  "to": 9427,
+  "text": ">=",
+  "what": "outsider:53 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5145,
+  "to": 5146,
+  "text": "true",
+  "what": "helper:52 ?: x -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 16225,
+  "to": 16227,
+  "text": "||",
+  "what": "work:109 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5334,
+  "to": 5335,
+  "text": "-",
+  "what": "helper:52 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12352,
+  "to": 12355,
+  "text": "!==",
+  "what": "helper:91 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 7783,
+  "to": 7784,
+  "text": "-",
+  "what": "reader:64 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12942,
+  "to": 12943,
+  "text": "<=",
+  "what": "work:84 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10107,
+  "to": 10108,
+  "text": "-",
+  "what": "reader:76 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9561,
+  "to": 9577,
+  "text": ";",
+  "what": "saver:72 call: loads.push([g]); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 14863,
+  "to": 14875,
+  "text": "true",
+  "what": "reader:102 ?: n < l.length -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18746,
+  "to": 18747,
+  "text": "<=",
+  "what": "reader:121 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12272,
+  "to": 12275,
+  "text": "!==",
+  "what": "helper:91 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 1687,
+  "to": 1707,
+  "text": "true",
+  "what": "nodes:19 ?: o.skip === undefined -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7046,
+  "to": 7047,
+  "text": "+",
+  "what": "outsider:42 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 1726,
+  "to": 1732,
+  "text": "7500n",
+  "what": "reader:20 number: 1_500n -> 7500n"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 25257,
+  "to": 25318,
+  "text": ";",
+  "what": "reader:158 call: this.say(\"list\", `LIST failed: ${errText(e).slice(0, 160)}`); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 15058,
+  "to": 15059,
+  "text": "<=",
+  "what": "outsider:77 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13329,
+  "to": 13331,
+  "text": "||",
+  "what": "work:88 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 15104,
+  "to": 15254,
+  "text": "false",
+  "what": "reader:103 if: (await Promise.all(parts.map(async (x, i) => { if (i) await this.o.nod -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 17105,
+  "to": 17131,
+  "text": "false",
+  "what": "work:111 if: left <= 0n && extra-- <= 0 -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 13405,
+  "to": 13410,
+  "text": "false",
+  "what": "saver:92 if: !live -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16453,
+  "to": 16456,
+  "text": "!==",
+  "what": "reader:110 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 15539,
+  "to": 15549,
+  "text": "true",
+  "what": "reader:104 ?: this.moved -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 9927,
+  "to": 9928,
+  "text": "<=",
+  "what": "work:74 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14312,
+  "to": 14313,
+  "text": ">=",
+  "what": "work:95 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 25146,
+  "to": 25148,
+  "text": "||",
+  "what": "reader:156 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13103,
+  "to": 13104,
+  "text": "+",
+  "what": "work:85 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18870,
+  "to": 18871,
+  "text": "<=",
+  "what": "work:123 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6151,
+  "to": 6152,
+  "text": "+",
+  "what": "reader:50 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12774,
+  "to": 12775,
+  "text": ">=",
+  "what": "saver:87 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6282,
+  "to": 6296,
+  "text": ";",
+  "what": "reader:50 call: this.o.log(l); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5210,
+  "to": 5211,
+  "text": "-",
+  "what": "outsider:34 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13525,
+  "to": 13528,
+  "text": "!==",
+  "what": "work:91 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14118,
+  "to": 14119,
+  "text": "-",
+  "what": "work:95 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13240,
+  "to": 13248,
+  "text": "true",
+  "what": "outsider:67 ?: off < 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6233,
+  "to": 6251,
+  "text": ";",
+  "what": "reader:50 call: this.said.clear(); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4512,
+  "to": 4513,
+  "text": "+",
+  "what": "helper:43 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11103,
+  "to": 11128,
+  "text": "true",
+  "what": "work:77 ?: abs(c.size) > abs(a.size) -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17166,
+  "to": 17206,
+  "text": "false",
+  "what": "reader:114 if: !r.p.legs.some((l) => wrong.has(mkt(l))) -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 6760,
+  "to": 6761,
+  "text": "+",
+  "what": "work:56 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14655,
+  "to": 14656,
+  "text": "<=",
+  "what": "work:98 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 7156,
+  "to": 7176,
+  "text": ";",
+  "what": "saver:59 call: this.due.delete(id); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14424,
+  "to": 14425,
+  "text": ">=",
+  "what": "work:96 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10569,
+  "to": 10570,
+  "text": "-",
+  "what": "outsider:58 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5252,
+  "to": 5254,
+  "text": "&&",
+  "what": "helper:52 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11403,
+  "to": 11462,
+  "text": "false",
+  "what": "helper:86 if: w.worst !== 0n && (size > 0n ? at < w.worst : at > w.worst) -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17724,
+  "to": 17750,
+  "text": ";",
+  "what": "reader:116 call: this.shown.set(k, a.slot); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18225,
+  "to": 18268,
+  "text": "false",
+  "what": "work:120 if: l && l.rawBasis > 0n && sizeOf(p, m) === 0n -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15743,
+  "to": 15749,
+  "text": "false",
+  "what": "work:105 if: q > 0n -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 14335,
+  "to": 14337,
+  "text": "||",
+  "what": "saver:94 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9878,
+  "to": 9881,
+  "text": "!==",
+  "what": "saver:73 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 15411,
+  "to": 15422,
+  "text": "true",
+  "what": "outsider:78 ?: dark.length -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12061,
+  "to": 12064,
+  "text": "!==",
+  "what": "helper:90 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10876,
+  "to": 10901,
+  "text": "true",
+  "what": "outsider:60 ?: feed.target > m.markPrice -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12437,
+  "to": 12438,
+  "text": "<=",
+  "what": "saver:87 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 3837,
+  "to": 3838,
+  "text": "+",
+  "what": "helper:41 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7520,
+  "to": 7521,
+  "text": "+",
+  "what": "outsider:44 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14711,
+  "to": 14966,
+  "text": ";",
+  "what": "work:98 call: add(\"under\", s.p.key, idle && !soon ? size / 8n : size, () => [closeUn -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20428,
+  "to": 20430,
+  "text": "||",
+  "what": "reader:124 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18241,
+  "to": 18242,
+  "text": "<=",
+  "what": "work:120 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18053,
+  "to": 18083,
+  "text": "false",
+  "what": "reader:118 if: !p.dex.equals(this.o.pins.dex) -> false"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2607,
+  "to": 2851,
+  "text": ";",
+  "what": "nodes:26 call: Promise.resolve().then(() => f(list[i])).then((x) => { if (done) retur -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19407,
+  "to": 19409,
+  "text": "&&",
+  "what": "reader:123 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 18562,
+  "to": 18566,
+  "text": "false",
+  "what": "reader:121 if: !raw -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16198,
+  "to": 16200,
+  "text": "||",
+  "what": "reader:109 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13621,
+  "to": 13624,
+  "text": "!==",
+  "what": "reader:95 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5346,
+  "to": 5348,
+  "text": "||",
+  "what": "helper:52 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14432,
+  "to": 14434,
+  "text": "||",
+  "what": "work:96 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11049,
+  "to": 11112,
+  "text": "false",
+  "what": "helper:85 if: active && lp && feed && isUserMarket(m) && feed.age <= PUSH_AGE -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 16244,
+  "to": 16245,
+  "text": "-",
+  "what": "work:109 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6688,
+  "to": 6690,
+  "text": ">",
+  "what": "reader:55 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2222,
+  "to": 2223,
+  "text": "-",
+  "what": "nodes:24 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 2642,
+  "to": 2648,
+  "text": "300000",
+  "what": "outsider:24 number: 60_000 -> 300000"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7030,
+  "to": 7031,
+  "text": "-",
+  "what": "outsider:42 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8440,
+  "to": 8521,
+  "text": "false",
+  "what": "outsider:50 if: m.status === STATUS.ACTIVE && m.markPrice > 0n && BigInt(n) * 2n > m.m -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6029,
+  "to": 6052,
+  "text": "false",
+  "what": "helper:57 if: !market || r.mag === 0n -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7901,
+  "to": 7977,
+  "text": "true",
+  "what": "work:64 ?: feed && (l.side === 1 ? feed.price > m.markPrice : feed.price < m.mark -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12495,
+  "to": 12497,
+  "text": "<",
+  "what": "saver:87 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9817,
+  "to": 9839,
+  "text": ";",
+  "what": "reader:75 call: this.beside.delete(k); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7886,
+  "to": 7887,
+  "text": "+",
+  "what": "outsider:48 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 9143,
+  "to": 9153,
+  "text": ";",
+  "what": "helper:74 call: x.push(p); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 7492,
+  "to": 7493,
+  "text": "-",
+  "what": "reader:64 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1613,
+  "to": 1614,
+  "text": "+",
+  "what": "drains:20 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 15016,
+  "to": 15077,
+  "text": ";",
+  "what": "reader:102 call: this.say(\"look\", `LOOK failed: ${errText(e).slice(0, 160)}`); -> ;"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1578,
+  "to": 1580,
+  "text": "false",
+  "what": "drains:19 if: !m -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11849,
+  "to": 11852,
+  "text": "!==",
+  "what": "helper:90 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16056,
+  "to": 16091,
+  "text": "false",
+  "what": "reader:109 if: !m.rawBasisLong && !m.rawBasisShort -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7429,
+  "to": 7431,
+  "text": "false",
+  "what": "work:61 if: !x -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11156,
+  "to": 11159,
+  "text": "!==",
+  "what": "work:78 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19469,
+  "to": 19471,
+  "text": "||",
+  "what": "reader:123 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 2512,
+  "to": 2521,
+  "text": "7000000",
+  "what": "saver:24 number: 1_400_000 -> 7000000"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10115,
+  "to": 10127,
+  "text": "true",
+  "what": "outsider:57 ?: l.side === 1 -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 24931,
+  "to": 24942,
+  "text": "false",
+  "what": "reader:154 if: rows.length -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13693,
+  "to": 13694,
+  "text": "+",
+  "what": "reader:95 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 21491,
+  "to": 21513,
+  "text": ";",
+  "what": "reader:132 call: this.sought.delete(k); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10315,
+  "to": 10324,
+  "text": "false",
+  "what": "outsider:57 if: n >= most -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12372,
+  "to": 12374,
+  "text": "||",
+  "what": "helper:91 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 22092,
+  "to": 22130,
+  "text": "false",
+  "what": "reader:136 if: this.cfgs.has(k) || this.others.has(k) -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4438,
+  "to": 4446,
+  "text": "true",
+  "what": "helper:43 ?: left > 0 -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14640,
+  "to": 14643,
+  "text": "===",
+  "what": "work:98 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13814,
+  "to": 13817,
+  "text": "!==",
+  "what": "work:93 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 6667,
+  "to": 6668,
+  "text": "+",
+  "what": "saver:57 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 8043,
+  "to": 8044,
+  "text": "+",
+  "what": "work:64 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1559,
+  "to": 1573,
+  "text": ";",
+  "what": "drains:19 call: had.set(k, l); -> ;"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 1122,
+  "to": 1127,
+  "text": "5000",
+  "what": "nodes:12 number: 1_000 -> 5000"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11174,
+  "to": 11176,
+  "text": "||",
+  "what": "work:78 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12059,
+  "to": 12063,
+  "text": "false",
+  "what": "reader:89 if: only -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 1804,
+  "to": 1810,
+  "text": "true",
+  "what": "work:21 ?: x < 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13336,
+  "to": 13337,
+  "text": "<=",
+  "what": "work:88 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 2276,
+  "to": 2278,
+  "text": "&&",
+  "what": "drains:28 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13639,
+  "to": 13772,
+  "text": ";",
+  "what": "outsider:67 call: late(\"two\", m.key, two, TOLD.stop, (n) => `a side of ${name} is worth  -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14975,
+  "to": 15035,
+  "text": "false",
+  "what": "work:99 if: dead && (own || !priced || late(`under:${s.p.key}`) >= LATE) -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20524,
+  "to": 20592,
+  "text": "false",
+  "what": "reader:125 if: p.key !== lp?.key && p.legs.some((l) => mkt(l) === key && isOpen(l)) -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19203,
+  "to": 19207,
+  "text": "true",
+  "what": "reader:122 ?: push -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10777,
+  "to": 10780,
+  "text": "===",
+  "what": "helper:83 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 5983,
+  "to": 5985,
+  "text": "||",
+  "what": "work:49 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19644,
+  "to": 19646,
+  "text": "||",
+  "what": "reader:123 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 17127,
+  "to": 17129,
+  "text": "<",
+  "what": "work:111 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 6301,
+  "to": 6398,
+  "text": "false",
+  "what": "outsider:40 if: x && (typeof as === \"bigint\" && typeof x.as === \"bigint\" ? as * 100n > -> false"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1690,
+  "to": 1691,
+  "text": "<=",
+  "what": "drains:20 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14980,
+  "to": 14982,
+  "text": "||",
+  "what": "work:99 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9513,
+  "to": 9514,
+  "text": ">=",
+  "what": "outsider:53 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2800,
+  "to": 2807,
+  "text": ";",
+  "what": "nodes:26 call: next(); -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 14784,
+  "to": 14786,
+  "text": "||",
+  "what": "saver:99 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 10175,
+  "to": 10178,
+  "text": "true",
+  "what": "work:74 ?: far -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 16324,
+  "to": 16326,
+  "text": "&&",
+  "what": "work:109 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13826,
+  "to": 13828,
+  "text": "||",
+  "what": "work:93 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17951,
+  "to": 17990,
+  "text": "false",
+  "what": "reader:118 if: !x.owner.equals(this.o.pins.percolator) -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13859,
+  "to": 13897,
+  "text": ";",
+  "what": "work:93 call: add(\"broke\", s.p.key, size, end(s.p)); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 11719,
+  "to": 11752,
+  "text": "false",
+  "what": "reader:88 if: x && x.lp?.toBase58() !== r.p.key -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9424,
+  "to": 9437,
+  "text": "false",
+  "what": "outsider:53 if: x < this.crit -> false"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1608,
+  "to": 1610,
+  "text": "&&",
+  "what": "drains:20 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 23925,
+  "to": 23988,
+  "text": "false",
+  "what": "reader:148 if: !Array.isArray(r?.value) || typeof r.context?.slot !== \"number\" -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11151,
+  "to": 11242,
+  "text": "false",
+  "what": "outsider:62 if: gap >= 100 && !(past && markWaits(cfg, x) === (feed!.target > m.markPr -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 7884,
+  "to": 7886,
+  "text": "||",
+  "what": "helper:65 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7936,
+  "to": 7937,
+  "text": "<=",
+  "what": "work:64 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 1990,
+  "to": 1991,
+  "text": "-",
+  "what": "purse:18 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8605,
+  "to": 8618,
+  "text": ";",
+  "what": "saver:68 call: open.push(x); -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12491,
+  "to": 12492,
+  "text": "-",
+  "what": "saver:87 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13365,
+  "to": 13411,
+  "text": ";",
+  "what": "helper:95 call: add(\"refresh\", p.key, 1n, () => [refresh(p)]); -> ;"
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1623,
+  "to": 1625,
+  "text": ">",
+  "what": "drains:20 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12522,
+  "to": 12524,
+  "text": ">",
+  "what": "outsider:65 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 16116,
+  "to": 16133,
+  "text": "false",
+  "what": "work:108 if: b.position === 0n -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12119,
+  "to": 12121,
+  "text": "||",
+  "what": "outsider:64 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20629,
+  "to": 20692,
+  "text": ";",
+  "what": "reader:125 call: seats.push({ p, state: s?.state ?? 0, since: s?.since ?? 0n }); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17210,
+  "to": 17230,
+  "text": ";",
+  "what": "reader:114 call: this.rows.delete(k); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 18405,
+  "to": 18416,
+  "text": "false",
+  "what": "work:121 if: wins.length -> false"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2723,
+  "to": 2730,
+  "text": ";",
+  "what": "nodes:26 call: next(); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 8757,
+  "to": 8771,
+  "text": "true",
+  "what": "helper:68 ?: r.liquidityBps -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 7762,
+  "to": 7764,
+  "text": ">",
+  "what": "helper:65 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9609,
+  "to": 9619,
+  "text": "true",
+  "what": "outsider:54 ?: bad.length -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 9607,
+  "to": 9608,
+  "text": "-",
+  "what": "work:72 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8271,
+  "to": 8348,
+  "text": ";",
+  "what": "outsider:49 call: warn.push(...this.drains.falling.values(), ...this.drains.unlocked.val -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16790,
+  "to": 16792,
+  "text": "||",
+  "what": "reader:113 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9211,
+  "to": 9214,
+  "text": "===",
+  "what": "saver:71 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10724,
+  "to": 10725,
+  "text": "-",
+  "what": "outsider:58 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20053,
+  "to": 20132,
+  "text": "false",
+  "what": "reader:124 if: cfg && cfg.owner.equals(pins.riskController) && cfg.data.length === RC -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14352,
+  "to": 14354,
+  "text": ">",
+  "what": "work:95 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11212,
+  "to": 11215,
+  "text": "===",
+  "what": "helper:86 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12982,
+  "to": 12983,
+  "text": "true",
+  "what": "helper:94 ?: l -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5388,
+  "to": 5390,
+  "text": "&&",
+  "what": "helper:52 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 17304,
+  "to": 17311,
+  "text": "false",
+  "what": "work:114 if: !marked -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 10811,
+  "to": 10813,
+  "text": "true",
+  "what": "work:76 ?: lp -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16482,
+  "to": 16502,
+  "text": "false",
+  "what": "reader:110 if: a.of.get(k) === null -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 20420,
+  "to": 20422,
+  "text": "||",
+  "what": "reader:124 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13159,
+  "to": 13190,
+  "text": "false",
+  "what": "helper:95 if: m.totalPosPnl + gains >= DOLLAR -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11422,
+  "to": 11431,
+  "text": "true",
+  "what": "helper:86 ?: size > 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7877,
+  "to": 7935,
+  "text": "false",
+  "what": "outsider:48 if: this.now - (this.read.get(k)?.ms ?? -Infinity) <= BLIND_MS -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19513,
+  "to": 19514,
+  "text": "<=",
+  "what": "reader:123 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8527,
+  "to": 8528,
+  "text": ">=",
+  "what": "saver:68 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11172,
+  "to": 11174,
+  "text": "||",
+  "what": "outsider:62 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8408,
+  "to": 8409,
+  "text": "+",
+  "what": "outsider:50 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9848,
+  "to": 9851,
+  "text": "!==",
+  "what": "outsider:57 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10160,
+  "to": 10161,
+  "text": "+",
+  "what": "reader:76 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6240,
+  "to": 6352,
+  "text": ";",
+  "what": "helper:57 call: this.stale.push({ rec: new PublicKey(row.key), cfg: r.cfg, market, por -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10551,
+  "to": 10552,
+  "text": "-",
+  "what": "outsider:58 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12895,
+  "to": 12897,
+  "text": ">",
+  "what": "work:84 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11835,
+  "to": 11837,
+  "text": "||",
+  "what": "helper:90 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13520,
+  "to": 13637,
+  "text": "false",
+  "what": "outsider:67 if: feed && two * m.markPrice * 20n > money * 1_000_000n && [1n, -1n].ever -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 9791,
+  "to": 9811,
+  "text": "true",
+  "what": "work:73 ?: m.oiLong > m.oiShort -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7924,
+  "to": 7926,
+  "text": "<",
+  "what": "outsider:48 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 11787,
+  "to": 11797,
+  "text": ";",
+  "what": "reader:88 call: s.push(r); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12651,
+  "to": 12653,
+  "text": "&&",
+  "what": "reader:90 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11213,
+  "to": 11216,
+  "text": "!==",
+  "what": "work:79 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 317,
+  "to": 323,
+  "text": "300000",
+  "what": "drains:5 number: 60_000 -> 300000"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 14234,
+  "to": 14235,
+  "text": "+",
+  "what": "outsider:74 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12167,
+  "to": 12177,
+  "text": "false",
+  "what": "saver:86 if: !r.refused -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 6330,
+  "to": 6332,
+  "text": "||",
+  "what": "outsider:40 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4270,
+  "to": 4272,
+  "text": ">",
+  "what": "helper:43 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12547,
+  "to": 12550,
+  "text": "true",
+  "what": "work:83 ?: him -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 6345,
+  "to": 6348,
+  "text": "!==",
+  "what": "outsider:40 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 2728,
+  "to": 2729,
+  "text": "25",
+  "what": "saver:25 number: 5 -> 25"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8449,
+  "to": 8452,
+  "text": "!==",
+  "what": "outsider:50 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10326,
+  "to": 10343,
+  "text": ";",
+  "what": "outsider:57 call: bad.push(say(n)); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 22979,
+  "to": 22985,
+  "text": "true",
+  "what": "reader:143 ?: market -> true"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 3902,
+  "to": 3983,
+  "text": ";",
+  "what": "helper:41 call: this.send(this.plan(), Math.max(3, Math.floor((perMin * all) / 60_000) -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 1345,
+  "to": 1351,
+  "text": "75000",
+  "what": "reader:17 number: 15_000 -> 75000"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 13796,
+  "to": 13811,
+  "text": ";",
+  "what": "saver:92 call: tx.sign(payer); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7004,
+  "to": 7005,
+  "text": "true",
+  "what": "outsider:42 ?: x -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 11392,
+  "to": 11404,
+  "text": "false",
+  "what": "reader:87 if: !live.has(k) -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9046,
+  "to": 9103,
+  "text": "false",
+  "what": "outsider:52 if: this.now - (this.sol.get(k)?.ms ?? this.beganMs) > SOL_MS -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5402,
+  "to": 5465,
+  "text": "true",
+  "what": "outsider:35 ?: pool && this.seen.has(`stop/${pool.m.key}`) && against(r, pool) -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 7380,
+  "to": 7390,
+  "text": "false",
+  "what": "saver:62 if: !l[0].seat -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 4619,
+  "to": 4620,
+  "text": "+",
+  "what": "outsider:31 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16526,
+  "to": 16538,
+  "text": "false",
+  "what": "reader:110 if: l.side === 1 -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14230,
+  "to": 14232,
+  "text": "&&",
+  "what": "work:95 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 1101,
+  "to": 1104,
+  "text": "1250",
+  "what": "nodes:12 number: 250 -> 1250"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10610,
+  "to": 10612,
+  "text": ">",
+  "what": "helper:82 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5294,
+  "to": 5295,
+  "text": "+",
+  "what": "outsider:35 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9452,
+  "to": 9469,
+  "text": "false",
+  "what": "reader:74 if: p.legs.length > 1 -> false"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2371,
+  "to": 2384,
+  "text": "false",
+  "what": "nodes:25 if: moved || done -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12325,
+  "to": 12399,
+  "text": ";",
+  "what": "saver:87 call: this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? \"\"} ${r.why -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5302,
+  "to": 5304,
+  "text": "||",
+  "what": "helper:52 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7430,
+  "to": 7442,
+  "text": "false",
+  "what": "outsider:44 if: !now.has(id) -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13050,
+  "to": 13061,
+  "text": "true",
+  "what": "helper:94 ?: pnl(p) > 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17667,
+  "to": 17669,
+  "text": "<",
+  "what": "reader:116 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 10961,
+  "to": 10964,
+  "text": "!==",
+  "what": "reader:83 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 25041,
+  "to": 25043,
+  "text": "&&",
+  "what": "reader:155 op: || -> &&"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 11852,
+  "to": 11853,
+  "text": "+",
+  "what": "saver:84 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 6255,
+  "to": 6267,
+  "text": ";",
+  "what": "outsider:40 call: now.add(id); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 2344,
+  "to": 2348,
+  "text": "750n",
+  "what": "work:25 number: 150n -> 750n"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7939,
+  "to": 7955,
+  "text": ";",
+  "what": "outsider:48 call: at.set(k, slot); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 2498,
+  "to": 2503,
+  "text": "15000",
+  "what": "helper:27 number: 3_000 -> 15000"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 5613,
+  "to": 5614,
+  "text": "-",
+  "what": "work:45 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 24232,
+  "to": 24234,
+  "text": ">",
+  "what": "reader:148 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11062,
+  "to": 11064,
+  "text": "||",
+  "what": "helper:85 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 17085,
+  "to": 17106,
+  "text": "false",
+  "what": "reader:114 if: !r || r.slot > a.slot -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 10278,
+  "to": 10279,
+  "text": "<=",
+  "what": "work:74 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13244,
+  "to": 13245,
+  "text": ">=",
+  "what": "outsider:67 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6619,
+  "to": 6634,
+  "text": "false",
+  "what": "reader:55 if: !this.rows.size -> false"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10845,
+  "to": 10847,
+  "text": "||",
+  "what": "outsider:60 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 3414,
+  "to": 3416,
+  "text": "||",
+  "what": "reader:34 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5235,
+  "to": 5238,
+  "text": "===",
+  "what": "helper:52 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 2913,
+  "to": 2916,
+  "text": "250n",
+  "what": "work:30 number: 50n -> 250n"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10361,
+  "to": 10362,
+  "text": "<=",
+  "what": "helper:81 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10758,
+  "to": 10760,
+  "text": "||",
+  "what": "outsider:59 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12761,
+  "to": 12763,
+  "text": ">",
+  "what": "work:84 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 10436,
+  "to": 10438,
+  "text": "||",
+  "what": "helper:82 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10460,
+  "to": 10461,
+  "text": "-",
+  "what": "outsider:58 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 2624,
+  "to": 2629,
+  "text": "25000",
+  "what": "outsider:24 number: 5_000 -> 25000"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9879,
+  "to": 9881,
+  "text": "||",
+  "what": "outsider:57 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9511,
+  "to": 9524,
+  "text": "false",
+  "what": "outsider:53 if: x < this.warn -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12600,
+  "to": 12630,
+  "text": "false",
+  "what": "helper:92 if: m.realizedPool < m.totalPosPnl -> false"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2512,
+  "to": 2518,
+  "text": "false",
+  "what": "nodes:25 if: !pause -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 6844,
+  "to": 6891,
+  "text": "true",
+  "what": "helper:61 ?: b.pool.m.rewardAccrued > a.pool.m.rewardAccrued -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7996,
+  "to": 7999,
+  "text": "!==",
+  "what": "work:64 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 22558,
+  "to": 22607,
+  "text": ";",
+  "what": "reader:137 call: this.o.log(`a new config of our launcher: ${k}`); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 5621,
+  "to": 5622,
+  "text": ">=",
+  "what": "work:45 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 15959,
+  "to": 15960,
+  "text": "+",
+  "what": "saver:104 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13085,
+  "to": 13167,
+  "text": ";",
+  "what": "reader:93 call: watch.push([x, [...by(2), ...by(1)].sort((a, b) => a.i - b.i).map(({ y -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15608,
+  "to": 15609,
+  "text": ">=",
+  "what": "work:105 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7071,
+  "to": 7081,
+  "text": "true",
+  "what": "outsider:42 ?: mark > had -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 9648,
+  "to": 9651,
+  "text": "!==",
+  "what": "work:72 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 13302,
+  "to": 13304,
+  "text": "<",
+  "what": "helper:95 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 13280,
+  "to": 13281,
+  "text": "+",
+  "what": "saver:92 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13043,
+  "to": 13057,
+  "text": "false",
+  "what": "outsider:66 if: n >= TOLD.long -> false"
+ },
+ {
+  "file": "src/lean/saver/purse.ts",
+  "from": 2347,
+  "to": 2444,
+  "text": "false",
+  "what": "purse:21 if: cost > this.left - Math.min(this.kept, this.half * Math.max(0, 1 - Num -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7796,
+  "to": 7798,
+  "text": "||",
+  "what": "work:63 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 1567,
+  "to": 1569,
+  "text": "60",
+  "what": "reader:19 number: 12 -> 60"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 989,
+  "to": 994,
+  "text": "6000",
+  "what": "nodes:11 number: 1_200 -> 6000"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8851,
+  "to": 8852,
+  "text": "<=",
+  "what": "outsider:51 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14669,
+  "to": 14670,
+  "text": "<=",
+  "what": "work:98 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 15155,
+  "to": 15156,
+  "text": "false",
+  "what": "reader:103 if: i -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 2462,
+  "to": 2463,
+  "text": ">=",
+  "what": "reader:25 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 17315,
+  "to": 17392,
+  "text": ";",
+  "what": "work:114 call: add(\"ask\", s.p.key, s.size, () => [closeWinner(keys, seatOf(s))], { st -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 13521,
+  "to": 13533,
+  "text": "false",
+  "what": "work:91 if: now === null -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6825,
+  "to": 6834,
+  "text": "false",
+  "what": "reader:56 if: this.more -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 1756,
+  "to": 1762,
+  "text": "true",
+  "what": "work:21 ?: x > 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15624,
+  "to": 15626,
+  "text": "||",
+  "what": "work:105 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5736,
+  "to": 5737,
+  "text": "+",
+  "what": "saver:49 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 8487,
+  "to": 8489,
+  "text": "||",
+  "what": "outsider:50 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2520,
+  "to": 2525,
+  "text": ";",
+  "what": "nodes:25 call: go(); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7089,
+  "to": 7090,
+  "text": "+",
+  "what": "outsider:42 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 15350,
+  "to": 15351,
+  "text": "<=",
+  "what": "work:104 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 11501,
+  "to": 11502,
+  "text": "+",
+  "what": "reader:87 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 5644,
+  "to": 5693,
+  "text": "true",
+  "what": "saver:48 ?: (standing(r.p, pool.m, pool.feed) ?? 1e9) < 1_100 -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 9219,
+  "to": 9234,
+  "text": "false",
+  "what": "outsider:53 if: paid > this.day -> false"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5444,
+  "to": 5445,
+  "text": "+",
+  "what": "helper:52 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 5197,
+  "to": 5209,
+  "text": "true",
+  "what": "work:43 ?: l.side === 1 -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12283,
+  "to": 12379,
+  "text": "true",
+  "what": "work:83 ?: b && !wait && feed.target !== m.markPrice && markWaits(x.cfg, { ...b,  -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16800,
+  "to": 16802,
+  "text": "<",
+  "what": "reader:113 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 6369,
+  "to": 6448,
+  "text": ";",
+  "what": "saver:54 call: this.say(`due:${pool.m.key}`, `DUE ${pool.name}: ${errText(e).slice(0, -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12530,
+  "to": 12532,
+  "text": "||",
+  "what": "helper:92 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12750,
+  "to": 12823,
+  "text": ";",
+  "what": "helper:92 call: add(\"resolve\", k, 1n, () => [resolveMarket(percolator, { market })], \" -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 7060,
+  "to": 7061,
+  "text": "-",
+  "what": "outsider:42 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 25139,
+  "to": 25140,
+  "text": ">=",
+  "what": "reader:156 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 14065,
+  "to": 14099,
+  "text": ";",
+  "what": "reader:98 call: parts.push({ keys: [], own: [] }); -> ;"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 10534,
+  "to": 10543,
+  "text": "true",
+  "what": "outsider:58 ?: gain < 0n -> true"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11562,
+  "to": 11563,
+  "text": "<=",
+  "what": "work:80 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 23885,
+  "to": 23894,
+  "text": "true",
+  "what": "reader:148 ?: dataSlice -> true"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11460,
+  "to": 11475,
+  "text": "false",
+  "what": "outsider:63 if: active && !feed -> false"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 11937,
+  "to": 11938,
+  "text": "<=",
+  "what": "saver:84 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 15083,
+  "to": 15109,
+  "text": "false",
+  "what": "saver:99 if: had && t - had.ms < OLD_MS -> false"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19639,
+  "to": 19651,
+  "text": "true",
+  "what": "reader:123 ?: push && held -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 9256,
+  "to": 9259,
+  "text": "===",
+  "what": "saver:71 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 13168,
+  "to": 13224,
+  "text": ";",
+  "what": "reader:93 call: rest.push(...how.filter(([, w]) => !w).map(([r]) => r)); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12156,
+  "to": 12185,
+  "text": ";",
+  "what": "reader:89 call: x.own.push({ keys, market }); -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14221,
+  "to": 14223,
+  "text": ">",
+  "what": "work:95 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11427,
+  "to": 11428,
+  "text": "<=",
+  "what": "helper:86 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 5852,
+  "to": 5853,
+  "text": "+",
+  "what": "outsider:36 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 2020,
+  "to": 2025,
+  "text": "25000",
+  "what": "saver:22 number: 5_000 -> 25000"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 3493,
+  "to": 3496,
+  "text": "===",
+  "what": "reader:34 op: !== -> ==="
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 11721,
+  "to": 11723,
+  "text": "||",
+  "what": "reader:88 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4748,
+  "to": 4751,
+  "text": "!==",
+  "what": "helper:48 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 7930,
+  "to": 8066,
+  "text": ";",
+  "what": "helper:66 call: this.say(`pay:${k}`, `FEES of ${pool.name} wait: the token account of  -> ;"
+ },
+ {
+  "file": "src/lean/saver/nodes.ts",
+  "from": 2754,
+  "to": 2761,
+  "text": ";",
+  "what": "nodes:26 call: yes(x); -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 10378,
+  "to": 10379,
+  "text": "true",
+  "what": "saver:75 ?: i -> true"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 19401,
+  "to": 19404,
+  "text": "!==",
+  "what": "reader:123 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 12655,
+  "to": 12659,
+  "text": "false",
+  "what": "outsider:66 if: past -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 5965,
+  "to": 5968,
+  "text": "!==",
+  "what": "work:49 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11491,
+  "to": 11493,
+  "text": "||",
+  "what": "work:80 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 12905,
+  "to": 12908,
+  "text": "!==",
+  "what": "reader:91 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13059,
+  "to": 13174,
+  "text": ";",
+  "what": "outsider:66 call: warn.push(`the pool of ${name} (${usd(money)}) is past its stop for ${ -> ;"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 12249,
+  "to": 12251,
+  "text": ">",
+  "what": "work:83 op: >= -> >"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 3488,
+  "to": 3490,
+  "text": "||",
+  "what": "reader:34 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 3359,
+  "to": 3361,
+  "text": "60",
+  "what": "saver:28 number: 12 -> 60"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8619,
+  "to": 8637,
+  "text": ";",
+  "what": "saver:68 call: had.push(...more); -> ;"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 5323,
+  "to": 5325,
+  "text": "<",
+  "what": "helper:52 op: <= -> <"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 9940,
+  "to": 9941,
+  "text": "+",
+  "what": "reader:75 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12615,
+  "to": 12616,
+  "text": ">=",
+  "what": "helper:92 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14857,
+  "to": 14858,
+  "text": ">=",
+  "what": "work:98 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 14621,
+  "to": 14623,
+  "text": "||",
+  "what": "work:98 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11920,
+  "to": 11921,
+  "text": "<=",
+  "what": "helper:90 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 11505,
+  "to": 11506,
+  "text": ">=",
+  "what": "helper:87 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 4443,
+  "to": 4444,
+  "text": "<=",
+  "what": "helper:43 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 2636,
+  "to": 2638,
+  "text": "240",
+  "what": "work:27 number: 48 -> 240"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 6540,
+  "to": 6541,
+  "text": "-",
+  "what": "work:54 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 16788,
+  "to": 16851,
+  "text": "false",
+  "what": "reader:113 if: x && y.slot <= a.slot && x.owner.equals(this.o.pins.percolator) -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 5204,
+  "to": 5207,
+  "text": "!==",
+  "what": "work:43 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 13525,
+  "to": 13527,
+  "text": "||",
+  "what": "outsider:67 op: && -> ||"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 11784,
+  "to": 11785,
+  "text": "false",
+  "what": "reader:88 if: s -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 11249,
+  "to": 11250,
+  "text": "+",
+  "what": "work:79 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 14658,
+  "to": 14661,
+  "text": "!==",
+  "what": "outsider:76 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/drains.ts",
+  "from": 1516,
+  "to": 1517,
+  "text": "+",
+  "what": "drains:18 op: - -> +"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 12416,
+  "to": 12419,
+  "text": "!==",
+  "what": "saver:87 op: === -> !=="
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 16310,
+  "to": 16311,
+  "text": "<=",
+  "what": "work:109 op: > -> <="
+ },
+ {
+  "file": "src/lean/saver/helper.ts",
+  "from": 12399,
+  "to": 12400,
+  "text": "false",
+  "what": "helper:91 if: l -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7805,
+  "to": 7806,
+  "text": ">=",
+  "what": "work:63 op: < -> >="
+ },
+ {
+  "file": "src/lean/saver/outsider.ts",
+  "from": 11561,
+  "to": 11646,
+  "text": ";",
+  "what": "outsider:63 call: warn.push(`${name} has positions and no price that its relay takes, fo -> ;"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 13308,
+  "to": 13309,
+  "text": "-",
+  "what": "saver:92 op: + -> -"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 14172,
+  "to": 14206,
+  "text": "false",
+  "what": "saver:93 if: /blockhash not found/i.test(r.why) -> false"
+ },
+ {
+  "file": "src/lean/saver/work.ts",
+  "from": 7989,
+  "to": 8001,
+  "text": "true",
+  "what": "work:64 ?: l.side === 1 -> true"
+ },
+ {
+  "file": "src/lean/saver/saver.ts",
+  "from": 8647,
+  "to": 8672,
+  "text": ";",
+  "what": "saver:68 call: loads.push((open = [x])); -> ;"
+ },
+ {
+  "file": "src/lean/saver/reader.ts",
+  "from": 6990,
+  "to": 6991,
+  "text": "<=",
+  "what": "reader:59 op: > -> <="
+ }
+]
