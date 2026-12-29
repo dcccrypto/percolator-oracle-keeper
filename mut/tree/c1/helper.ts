@@ -25,7 +25,7 @@ import { KEYS, LOOK_MS, headOf, type Own, type Rec } from "./reader.js";
 import { SEEN_SLOTS, Saver, WISHES } from "./saver.js";
 import { moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
 
-/** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000; /** and the most, however much was asked: a worker that has not looked for a minute counts as one whose node stands */ const ROUND_MS = 45_000; /** so much longer while the looks of the closes show that the node answers */ const MORE_MS = 15_000;
+/** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000; /** and the most, however much was asked: a worker that has not looked for a minute counts as one whose node stands */ const ROUND_MS = 45_000; /** so much longer while the looks for closes show that the node answers: what a round ended before it is paid is asked beside the next one, and a crowd brings that about */ const MORE_MS = 15_000;
 /** an empty market's price is renewed after a tenth of its life: it is looked at every 20 s only, and an eighth is what is promised (work.ts) */ const EMPTY_RENEW = 10n;
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
 const DOLLAR = 1_000_000n, /** a creator without a token account gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
@@ -46,7 +46,7 @@ export class Helper extends Saver {
 
   /** a fifth of the requests of 5 s for the seats, as the saver; without a list of the wishes half of those of a round, else 400 seats take too many turns */ protected override get most(): number { const { perMin } = this.o; return this.known ? Math.max(1, Math.min(4, Math.floor(perMin / 60))) : Math.max(4, Math.floor(perMin / 6)); }
   /** (it lives off lists: a node that gives none, or for a minute one with markets left out, is of no use to it while there is another) */ override get stuckMs(): number { return Math.max(this.sinceLookMs, this.shortMs === null || this.o.nodes.list.length < 2 ? 0 : this.now - this.shortMs); }
-  /** when a look for closes last showed something */ private aidMs = -Infinity;
+  /** when a look for closes last showed something: that too says that the node answers, for MORE_MS after the last look of a round (one whose rounds show nothing is left all the same) */ private aidMs = -Infinity;
   override get sinceLookMs(): number { return this.now - Math.min(Math.max(this.lookMs, Math.min(this.aidMs, this.lookMs + MORE_MS)), this.slotMs); }
   override async round(): Promise<number> {
     const t = this.now, { nodes, perMin } = this.o, from = nodes.asked, before = this.spent; await this.launched(); this.turn = this.next(); await this.see(() => (this.known ? 1 : 2)); // (no list of the wishes: every seat with its owner, in turns)
