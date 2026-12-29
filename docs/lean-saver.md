@@ -228,7 +228,7 @@ Nothing here decides whether somebody is served (who had a wish filled lately on
 | `Saver.short` | whether more was due than fitted |
 | `Saver.jobs` | what was due at the last look: those for whom it was sent are read |
 | `Saver.halves`, `Saver.halvesMost` | halves of a refused op 22 that this look has sent, and how many it may: the next look counts them as its own requests |
-| `Nodes.calls`, `Nodes.asked` | how many requests were made |
+| `Nodes.calls`, `Nodes.asked`, `Nodes.made` | how many requests were made; the last without what was asked again |
 | `Purse.any`, `Purse.kept`, `Purse.ms` | what is left for fees above the lowest, and when that was counted last |
 | `Lanes.is`, `Lanes.at`, `Lanes.each` | the workers of now, the node of the helper, and how to end each |
 | `Helper.records`, `Helper.counts`, `Helper.stale`, `Helper.pays` | the launcher's records, how many it counts, records that say too much, payouts: all read anew in each round |
@@ -242,7 +242,9 @@ Nothing here decides whether somebody is served (who had a wish filled lately on
 | `Helper.told`, `Helper.toldMs`, `Helper.shortMs` | how many markets the launcher counts, when that was read, and since when its list has fewer |
 | `Helper.ever` | every record of a market that any answer has shown: it never goes away. A restart reads them anew |
 | `Helper.credit`, `Helper.creditMs` | how many requests closes may use now, and when that was counted. A restart gives them the half of a minute |
-| `Helper.spent`, `Helper.own`, `Helper.full` | how many requests closes took so far, how many the last round took for itself, and whether somebody had no place in the last look. After a restart closes have half until the first round is over |
+| `Helper.over`, `Helper.overMs`, `Helper.overAt` | how many requests all that we asked is ahead of our rate, when that was reckoned, and how many had been made by then. A restart begins with none |
+| `Helper.aidMs` | when a look for closes last showed something. After a restart no look has |
+| `Helper.spent`, `Helper.own`, `Helper.lastMs`, `Helper.full` | how many requests closes took so far, how many the last round took for itself and how long it lasted, and whether somebody had no place in the last look. After a restart closes have half until the first round is over |
 | `Helper.sent`, `Helper.served` | whose wish was sent for; who had one filled within the last 2,500 slots, so that he comes after others. A restart forgets it: then he is first once more |
 | `Helper.stood` | whose wishes the last list showed: read anew with each list |
 | `Helper.closes`, `Helper.began`, `Helper.counted` | how many were filled and ran out since the start; facts |
