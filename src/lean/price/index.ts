@@ -75,6 +75,8 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
 
   /** have two shown that their chain has made its SETTLED slots? It holds until these are too old, whoever is heard meanwhile, and over a start of ours */
   const openings = () => { rooms.until = Math.max(rooms.until - now() > SETTLED.ms ? -Infinity : rooms.until, nodes.map((n) => n.until(SETTLED)).sort((a, b) => b - a)[1]!); const left = rooms.until - now(); return left >= 0 && left <= SETTLED.ms; };
+  /** a price that not even one right provider can vouch for but as one of a slow chain: closes only */
+  const slow = () => nodes.filter((n) => n.going(STEADY)).length < 2 && nodes.some((n) => n.slow());
   const question = (m: MarketCfg, look: boolean): Question => ({ m, look, at: 0, from: look ? [0, 0, 0] : [], said: [[], [], []], next: [], done: [] });
   /** (who came in this very millisecond is served too) */
   const begin = (q: Question, t: number) => { q.at = t + 1; q.next = [t, t, q.look ? t + THIRD_MS : t]; open.add(q); };
@@ -153,7 +155,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     order: (id, side) => new Promise((done) => { prices.want(id); const q = wanted.get(id); if (q) q.done.push((r) => done(r && { px: r[side] })); else done(null); }),
     want(id) { const m = markets.get(id); if (on && m && !wanted.has(id)) wanted.set(id, question(m, false)); },
     fine: (pool) => [true, false].find((x) => plans.filter((p) => p.fine(pool) === x).length >= 2), last: (id) => newest.get(id),
-    /* (what two can show: who is silent or not heard yet has no vote, so one that is wrong lets nobody open; nor does it stop anybody while the other two are heard) */ room: (id) => (openings() ? rooms.room(id) : 0),
+    /* (what two can show: who is silent or not heard yet has no vote, so one that is wrong lets nobody open; nor does it stop anybody while the other two are heard) */ room: (id) => (openings() && !slow() ? rooms.room(id) : 0),
     health: () => JSON.stringify({ nodes: nodes.map((n) => ({ name: n.name, ok: n.ok, failed: n.failed, code: n.code, ...(n.stood(STEADY) ? { steady: false } : {}) })), markets: Object.fromEntries([...markets].map(([k, m]) => { const l = prices.last(k), dead = muted(m); return [k, { ageMs: l ? Math.round(now() - l.at) : null, room: Math.floor(rooms.room(k)), ...(dead.length ? { dead: Object.fromEntries(dead) } : {}) }]; })) }),
     stop() { on = false; for (const q of wanted.values()) open.add(q); wanted.clear(); for (const q of [...open]) end(q, null); },
   };
