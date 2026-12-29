@@ -151,7 +151,7 @@ Owners who ask for all that they have, at any price, slots of 240 ms; filled aft
 | its lists leave out half every second time, 120 (`WISH_LISTS`) | 33 of 288 over | 3 of 288 over: whom three lists in a row leave out |
 | it refuses that one list, 120 (`WISH_LISTS`) | | none over, at most 94 |
 | 40 seats of a stranger ask for one unit each, again and again, 60 (`WISH_UNITS`) | 6 of 10 over | none over, at most 58 |
-| 400 markets that nobody trades, 60 (`WISH_EMPTY`, `HELP_IDLE`) | 4 of 12 over | none over, at most 99 |
+| 400 markets that nobody trades, 60 (`WISH_EMPTY`, `HELP_IDLE`) | 4 of 12 over | none over, at most 100 |
 | 40 owners in a market whose price has stopped ask too, 60 (`WISH_DRY`) | none over, at most 70 | none over, at most 71 |
 | 40 owners in 30 markets in the same moment, 120 (`WISH_MANY`) | none over, at most 122 | none over, at most 76 |
 | 16 owners in 15 markets in the same moment, 60 (`WISH_MANY`) | none over, at most 62 | none over, at most 83 |
@@ -192,7 +192,7 @@ In 21 of 2,093 kinds of scenes fewer were filled than before, 153 closes togethe
 
 **When its node shows less than there is.** The helper takes another node when no list has come for a minute, and also when for a minute the launcher's list has fewer markets than the launcher counts itself, or lacks one that it had shown (`SHORT_LIST`; the log says `LIST short`, the health file has both numbers in `launched`). What a short list shows is used meanwhile, also when every node leaves the same market out (`SHORT_ALL`). With one node there is nothing to change to. A node that says it had a fault of its own (-32603) is asked again, like one that answers 503; a refusal (-32600 to -32602, 400, 403, 413) is answered with smaller requests at once (`BAD_MOMENT`). One that says -32603 to the same request for four seconds means the request: then that too is a refusal for requests with the same markets, until one of them is answered whole (`AW6_F4_INNER`; the saver and the outsider read with the same code).
 
-**Markets without a position** share a fifth of the helper's requests: 76 in a round at 60 a minute, 152 at 120, whose turn was longest ago first, every second place for a new one without a price. With 400 at 60 a minute the oldest mark had 15 % of its life (`HELP_IDLE`). Reckoned, not run: with 2,000 a turn is 27 rounds, 9 minutes, which is half of a mark's life at 240 ms a slot, and longer while closes take their half; so not more than that at 60 a minute.
+**Markets without a position** share a fifth of the helper's requests: 76 in a round at 60 a minute, 152 at 120, whose turn was longest ago first, every second place for a new one without a price. With 400 at 60 a minute the oldest mark had 18 % of its life (`HELP_IDLE`). Reckoned, not run: with 2,000 a turn is 27 rounds, 9 minutes, which is half of a mark's life at 240 ms a slot, and longer while closes take their half; so not more than that at 60 a minute.
 
 ## What strangers can cost us
 Small markets: with 40 markets in each of which a stranger holds $5 and whose prices never rest, at 120 requests a minute, the large pool is served within 20 slots (`TINY`). Each market with a position takes 6 of the 100 places of a request in every look, so 150 of them already take the whole rate of 120 a minute. A limit on the number of markets at the launch keeps that away.
