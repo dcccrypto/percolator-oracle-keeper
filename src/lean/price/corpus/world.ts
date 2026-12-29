@@ -55,6 +55,7 @@ export class World {
   jup: Jup = {};
   readonly unknown = new Set<string>();
   private rand: () => number;
+  /** (dice of its own: the other calls are as before there was this question) */ private randTime = rng(78);
   private skew: number[] = [0, 1, 2];
   constructor(readonly clock: Clock, readonly chain: Chain, seed: number, keyLength = 32) {
     this.rand = rng(seed);
@@ -120,7 +121,7 @@ export class World {
       const id = Number.isFinite(ms) ? this.clock.timer(() => res(), ms) : 0;
       signal?.addEventListener("abort", () => { this.clock.clear(id); rej(signal.reason ?? new DOMException("aborted", "AbortError")); }, { once: true });
     });
-    const latency = 40 + Math.floor(this.rand() * 110);
+    const latency = 40 + Math.floor((String(init?.body).includes('"getBlockTime"') ? this.randTime : this.rand)() * 110);
     if (url.includes("/price/v3")) {
       await wait(latency);
       if (this.jup.dead) return new Response("unavailable", { status: 503 });

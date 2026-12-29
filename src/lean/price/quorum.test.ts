@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { gzipSync } from "node:zlib";
 import { one, Sim, three, two, type MarketSpec, type OrderRec } from "./corpus/sim.ts";
-import type { Fault } from "./corpus/world.ts";
+import { rng, type Fault } from "./corpus/world.ts";
 import { accountsOf, carries, type Prices, type Reading } from "./index.ts";
 import { Node } from "./nodes.ts";
 import { strike } from "./strike.ts";
@@ -20,8 +20,10 @@ const TEN: MarketSpec[] = [{ id: "PENGU", sol, pools: [cl, cp] }, { id: "Fartcoi
 const off = (x: number, t: { lo: number; hi: number }) => 1e4 * Math.max(0, 1 - x / t.lo, x / t.hi - 1);
 /** what an order server does with the feed (percolator-lean#100): the first reading whose `at` is after the order came fills it */
 const serve = (sim: Sim, use: (o: { slot: number; m: string }, r: Reading) => void) => { const own = sim as unknown as { make: (...a: unknown[]) => Prices }, make = own.make, waits: { at: number; slot: number; m: string }[] = []; let p!: Prices; own.make = (...a) => { p = make(...a); p.onReading = (m, r) => { for (const o of waits.splice(0)) if (o.m === m && r.at > o.at) use(o, r); else waits.push(o); }; return p; }; return (m: string) => { waits.push({ at: sim.clock.t, slot: sim.slot, m }); p.want(m); }; };
+/** the question when a block was has dice of its own, with the same share of refusals: so every other call is drawn as before there was this question */
+const dice = (sim: Sim) => { const own = rng(77); return (o: RequestInit) => (String(o.body).includes('"getBlockTime"') ? own() : sim.random()); };
 /** the honest free ones refuse one call of ten, each by itself */
-const refusals = (sim: Sim, free: number[]) => { const w = sim.world as { fetch: typeof fetch }, real = w.fetch, P = sim.world.providers; w.fetch = (async (u: string, o: RequestInit) => { const i = P.findIndex((p) => String(u).startsWith(new URL(p.url).origin)); if (free.includes(i) && !Object.keys(P[i]!.fault).length && sim.random() < 0.1) { await sim.clock.sleep(60); return new Response("no", { status: 429 }); } return real(u, o); }) as typeof fetch; };
+const refusals = (sim: Sim, free: number[]) => { const draw = dice(sim), w = sim.world as { fetch: typeof fetch }, real = w.fetch, P = sim.world.providers; w.fetch = (async (u: string, o: RequestInit) => { const i = P.findIndex((p) => String(u).startsWith(new URL(p.url).origin)); if (free.includes(i) && !Object.keys(P[i]!.fault).length && draw(o) < 0.1) { await sim.clock.sleep(60); return new Response("no", { status: 429 }); } return real(u, o); }) as typeof fetch; };
 
 test("A: what holds whichever provider is struck out lies within what the right ones have said, whatever the wrong one says and whoever is silent", () => {
   let x = 7; const rnd = () => (x = (x * 48271) % 2147483647) / 2147483647, says = (n: number, mid: number, wide: number) => Array.from({ length: Math.floor(rnd() * (n + 1)) }, () => mid * (1 + wide * (rnd() - 0.5))); let found = 0;
@@ -155,7 +157,7 @@ test("A: how much is carried hangs on the second best of the three providers", (
 });
 for (const [scene, seed, share] of [["the first stays at the old depth", 2, 0.3], ["the first stays at the old depth", 3, 0.3], ["all are right", 2, 0.3], ["all are right", 1, 0.1]] as const) test(`A: the room when ${scene} and the second refuses ${share * 100} % (${seed}): 2.2 minutes after the money left it is down, and until then it is there`, { timeout: 60_000 }, async () => {
   const ids = Array.from({ length: 10 }, (_, i) => `m${i}`), sim = await Sim.make({ markets: ids.map((id) => ({ id, pools: [{ kind: "cl" as const, depth: 4_000_000, spacing: 4, feeBps: 25 }], dexVol: 0 })), seed }), P = sim.world.providers, set = sim.cfg.providers; P[2]!.maxAccounts = set[2]!.maxAccounts = 10; set[2]!.callsPerSecond = RUNS.feed.third; set[1]!.callsPerSecond = RUNS.feed.second;
-  const w = sim.world as { fetch: typeof fetch }, real = w.fetch, no = [0, share, share / 3]; w.fetch = (async (u: string, o: RequestInit) => { const i = P.findIndex((p) => String(u).startsWith(new URL(p.url).origin)); if (sim.random() < no[i]!) { await sim.clock.sleep(60); return new Response("no", { status: 429 }); } return real(u, o); }) as typeof fetch;
+  const draw = dice(sim), w = sim.world as { fetch: typeof fetch }, real = w.fetch, no = [0, share, share / 3]; w.fetch = (async (u: string, o: RequestInit) => { const i = P.findIndex((p) => String(u).startsWith(new URL(p.url).origin)); if (draw(o) < no[i]!) { await sim.clock.sleep(60); return new Response("no", { status: 429 }); } return real(u, o); }) as typeof fetch;
   const leave = 900 + seed * 7; try { sim.start(); sim.at(leave - 100, () => { if (scene.startsWith("the first")) P[0]!.fault = { lie: (s) => ({ ...s, depth: Math.max(s.depth, 4_000_000) }) }; }); sim.at(leave, () => { for (const id of ids) sim.m(id).pools[0]!.set(sim.slot + 1, { depth: 12_000 }); }); for (const id of ids) sim.rooms(id, 2); await sim.run(leave + 300);
     const before = sim.roomRecs.filter((r) => r.t > 400 && r.t <= leave), after = sim.roomRecs.filter((r) => r.t > leave + 133); assert.ok(before.filter((r) => !(r.usd > 0)).length <= before.length * 0.03, `gone in ${before.filter((r) => !(r.usd > 0)).length} of ${before.length} before`); for (const r of after) assert.ok(r.usd <= sim.roomBound(r.m) * 1.01, `$${r.usd} ${(r.t - leave).toFixed(0)} s after`); } finally { sim.close(); }
 });
