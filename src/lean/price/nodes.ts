@@ -87,8 +87,10 @@ export class Node {
   /** the newest slot that it knows of */
   async slot(): Promise<number> { const s = await this.call("getSlot", [{ commitment: "processed" }], FRAME_CHARS); return isSlot(s) ? s : this.bad(); }
 
-  /** when did its chain have all but its last `slots`? What we have seen ourselves counts before what it says */
-  private since(g: Going): number { const made = this.made - g.slots, own = this.seen.filter((x) => x.made <= made).at(-1), said = this.dated.get(g); return own ? own.t : said && said.made <= made ? said.t : -Infinity; }
+  /** the last moment at which we saw it have so many or fewer, and the first at which it had more */
+  private around(made: number) { const i = this.seen.findIndex((x) => x.made > made); return [i < 0 ? this.seen.at(-1) : this.seen[i - 1], this.seen[i]] as const; }
+  /** when did its chain have all but its last `slots`? What it says itself counts only where it fits between what we have seen */
+  private since(g: Going): number { const made = this.made - g.slots, [lo, hi] = this.around(made), own = lo?.t ?? -Infinity, said = this.dated.get(g); return said && hi && said.made <= made && said.t >= own && said.t <= hi.t ? said.t : own; }
   /** has it made them within `ms`? (either way: our clock may jump) */
   going(g: Going, ms = g.ms): boolean { return Math.abs(this.env.now() - this.since(g)) <= ms; }
   /** until when that is true, if we hear no more of it: a silent one loses it by itself, and one that we have not heard never had it */
@@ -106,10 +108,10 @@ export class Node {
       for (let i = 0; i < 3; i++) {
         // (a limited one: it has the next call, as before it is known there is no price, or no opening)
         for (; !this.may(); await this.env.sleep(100)) if (this.env.now() - t > MOST_REST_MS) return;
-        const first = this.seen[0]!, made = this.made - g.slots - i, before = first.made - made; if (before <= 0) return;
-        const x = await this.call("getBlockTime", [first.slot - before], FRAME_CHARS).catch(() => undefined); if (!isSlot(x)) continue;
-        // (so many slots take their time before the first that we saw: else the number leapt before we came)
-        this.says = true; if (first === this.seen[0] && first.t - x * 1_000 >= before * FAST_MS) this.dated.set(g, { t: x * 1_000, made }); else this.dated.delete(g); return;
+        const made = this.made - g.slots - i, hi = this.around(made)[1]; if (!hi) return; const before = hi.made - made;
+        const x = await this.call("getBlockTime", [hi.slot - before], FRAME_CHARS).catch(() => undefined); if (!isSlot(x)) continue;
+        // (so many slots take their time: else the number leapt while we did not look)
+        this.says = true; if (this.seen.includes(hi) && hi.t - x * 1_000 >= before * FAST_MS) this.dated.set(g, { t: x * 1_000, made }); else this.dated.delete(g); return;
       }
     })().finally(() => { this.dating.delete(g); }); this.dating.set(g, asked); return asked;
   }
@@ -122,8 +124,8 @@ export class Node {
       if (n) { if (Math.abs(t - this.moved) > BREAK_MS) this.from = last.made; this.moved = t; }
       if (!n && this.seen.at(-2)?.slot === slot) last.t = t; else if ((n && leap) || ago >= 1_000) this.seen = [...this.seen.filter((_, i, all) => Math.abs(t - (all[i + 1]?.t ?? t)) <= SETTLED.ms), { t, slot, made: this.made }];
     }
-    // STEADY first: who does not say when that block was does not say it of an older one, and is not asked. Nor is anybody asked what we have seen ourselves. While the last answer is good enough nobody waits for the next
-    for (const g of this.rules) { const first = this.seen[0]!; if ((g === STEADY || this.says) && first.made > this.made - g.slots && Math.abs(t - first.t) <= g.ms) { const asked = this.date(g); if (!this.going(g)) await asked; } }
+    // STEADY first: who does not say when that block was does not say it of an older one, and is not asked. Nor is anybody asked what we have seen ourselves, to 10 s. While the last answer is good enough nobody waits for the next
+    for (const g of this.rules) { const [lo, hi] = this.around(this.made - g.slots), own = lo?.t ?? -Infinity; if ((g === STEADY || this.says) && hi && Math.abs(t - hi.t) <= g.ms && Math.abs(t - own) > g.ms && Math.abs(hi.t - own) > 10_000) { const asked = this.date(g); if (!this.going(g)) await asked; } }
     return this.going(STEADY) || this.slow();
   }
 
