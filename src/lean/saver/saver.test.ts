@@ -1,7 +1,7 @@
 /** saver.ts: what goes into which transaction, how often, and for what fee. The jobs are made up, the chain is not there */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ComputeBudgetProgram, Keypair, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import type { Fired } from "../rewrite/answers.js";
 import { TX_MAX, txSize } from "../rewrite/core.js";
 import { Nodes } from "./nodes.js";
@@ -50,6 +50,16 @@ test("several in one transaction: the one that is refused is left out, the rest 
   const b = set(); let first = true; b.reply((x) => { if (!first) return { ok: true, sig: "s" }; first = false; for (const id of ["ask:a", "ask:c"]) b.s.due.delete(id); return no(x.ids.indexOf("ask:b")); }); const q = await b.look(100, l); assert.deepEqual(q.map((x) => x.ids.length), [4, 1]); assert.deepEqual(q[1].ids, ["ask:d"]);
   const c = set(); c.reply(() => { c.s.due.clear(); return no(0); }); assert.equal((await c.look(100, l)).length, 1); const d = set(); d.reply(() => no(-1)); assert.equal((await d.look(100, l)).length, 1, "nobody is named"); const e = set(); e.reply(() => no(4)); assert.equal((await e.look(100, l)).length, 1); const one = set(); one.reply(() => no(0)); assert.equal((await one.look(100, [l[0]])).length, 1); assert.equal(one.sent[0].units, 50_000);
   for (const x of [a, b, c, d, e]) assert.ok(!x.lines.some((y) => /SENDING failed/.test(y)), x.lines.join()); const f = set(); f.reply(() => { throw new Error("odd"); }); await f.look(100, l); assert.ok(f.lines.some((y) => /SENDING failed: odd/.test(y)), "an error of ours does not end the process");
+  const g = set(), told: unknown[] = []; Object.assign(g.s, { refused: (part: Job[], rest: Job[][]) => { told.push(part.map((j) => j.id), rest.flat().map((j) => j.id).sort()); return rest.slice(1); } }); n = 0; g.reply((x) => (n++ === 0 ? no(x.ids.indexOf("ask:b")) : { ok: true, sig: "s" })); const h = await g.look(100, l); assert.deepEqual(told, [["ask:b"], ["ask:a", "ask:c", "ask:d"]], "whose part it was, and the rest"); assert.equal(h[1].ids.length, 2, "what it gives back goes");
+});
+test("who has places in several markets is due in each of them and is sent for once", async () => {
+  const a = set(), T1 = key().toBase58(); const l = await a.look(100, [job("broke", "x"), job("broke", "x", { market: T1 }), job("broke", "y", { market: T1 })]); assert.deepEqual(l.map((x) => x.ids.join()).sort(), ["broke:x", "broke:y"]);
+});
+test("whoever is refused alone as no seat (1041) is taken for none for 600 slots, whether he went alone or beside others; not after another refusal, nor for a pair, which does not say whom it means", async () => {
+  const bad = (index: number, code = 1041): Fired => ({ ok: false, refused: true, index, code, why: "no", logs: [] }), p = { key: "a", owner: PublicKey.findProgramAddressSync([Buffer.from("x")], program)[0] } as any, is = (a: ReturnType<typeof set>, slot: number): boolean => { a.s.slot = slot; return a.z.seated(p); };
+  const a = set(); assert.equal(is(a, 100), true); assert.equal(a.z.seated({ ...p, owner: Keypair.generate().publicKey }), false, "a key signs for him"); a.reply(() => bad(0)); await a.look(100, [under("a")]); assert.equal(is(a, 100), false); assert.equal(is(a, 699), false); assert.equal(is(a, 700), true, "the node may have been behind");
+  const ask = set(); ask.reply(() => bad(0)); await ask.look(100, [job("ask", "a")]); assert.equal(is(ask, 101), false); const other = set(); other.reply(() => bad(0, 1042)); await other.look(100, [under("a")]); assert.equal(is(other, 101), true); const two = set(); two.reply(() => bad(0)); await two.look(100, [job("two", "a:b", { who: ["a", "b"] })]); assert.equal(is(two, 101), true);
+  const beside = set(); beside.reply((x) => (x.ids.length > 1 ? bad(x.ids.indexOf("ask:a")) : { ok: true, sig: "s" })); await beside.look(100, [job("ask", "a"), job("ask", "b"), job("ask", "c")]); assert.equal(is(beside, 101), false); assert.equal(beside.z.seated({ ...p, key: "b" }), true);
 });
 test("marks of several instructions in one transaction: whichever of them is refused, its market is left out and the others go", async () => {
   const two = (id: string): Job => job("mark", id, { market: `T${id}`, ixs: () => [2, 3].map((n) => new TransactionInstruction({ programId: program, keys: [], data: Buffer.alloc(n) })) }), one = (id: string): Job => job("mark", id, { market: `T${id}` });
