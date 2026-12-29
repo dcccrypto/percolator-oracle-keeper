@@ -99,6 +99,9 @@ const looker = (most = 4) => { const sent: string[][] = [], at: number[] = []; c
 plain("LOOK_ALL when the watched seats fit into the requests of one look, all of them are read, up to the very last place", async () => {
   const a = looker(), x = a.market(300), y = a.market(68), got = await a.look(() => 1); assert.equal(got.read(x.l), 300); assert.equal(got.read(y.l), 68); assert.ok(a.sent.every((q) => q.length < 100));
 });
+plain("LOOK_UNKNOWN a look asks for the records of the markets that it does not know, without those that somebody else asks for", async () => {
+  const a = looker(), one = key().toBase58(), two = key().toBase58(), asked: string[][] = []; for (const k of [one, two]) { const x = seat(k, {}, 1); a.r.rows.set(x.p.key, x); } a.z.slot = 1_000; a.z.find = async (l: string[]) => { asked.push([...l]); }; await a.look(() => 1); a.z.unknown = (l: string[]) => l.filter((k) => k !== one); await a.look(() => 1); assert.deepEqual(asked.map((l) => l.sort()), [[one, two].sort(), [two]]);
+});
 plain("LOOK_TURNS when they do not fit, 368 of 400 are read, those read longest ago first, in requests of less than 100 accounts", async () => {
   const a = looker(), x = a.market(400), got = await a.look(() => 1); assert.equal(got.read(x.l), 368); assert.equal(got.read(x.l.slice(32)), 368); assert.equal(a.sent.length, 4); assert.ok(a.sent.every((q) => q.length < 100), a.sent.map((q) => q.length).join()); const gap = a.z.apart as number; assert.ok(gap > 0); assert.deepEqual(a.at.map((t) => t - a.at[0]), [0, gap, 2 * gap, 3 * gap], "one after the other"); assert.deepEqual([a.r.stats.looks, a.r.stats.failed], [1, 1]);
 });
