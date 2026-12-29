@@ -44,7 +44,7 @@ const GIVE_UP_MS = 9_000;
 const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
 /** orders that come faster than this share a question: a stranger who sends many must not use up the calls that the robots need too */
 const BATCH_MS = 500;
-/** while openings are shut because two cannot show that their chain goes, those that nobody asks are asked this often */
+/** while openings are shut because two cannot show that their chain goes, or would be if the third were needed and not heard, those that nobody asks are asked this often */
 const HEAR_MS = 5_000;
 /** what a provider showed of a pool that has no price counts for so long in the health text */
 const MUTE_MS = 60_000;
@@ -160,6 +160,6 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     stop() { on = false; for (const q of wanted.values()) open.add(q); wanted.clear(); for (const q of [...open]) end(q, null); },
   };
   prices.set(cfg.markets); every(TICK_MS, tick);
-  if (cfg.rooms !== false) { every(ROOM_MS, depths); every(HEAR_MS, async () => { if (!openings()) await Promise.all(nodes.map((n) => n.hear())); }); }
+  if (cfg.rooms !== false) { every(ROOM_MS, depths); every(HEAR_MS, async () => { if (!openings() || nodes.some((n) => n.ebbs())) await Promise.all(nodes.map((n) => n.hear())); }); }
   return prices;
 }

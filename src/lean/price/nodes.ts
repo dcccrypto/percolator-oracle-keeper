@@ -97,6 +97,8 @@ export class Node {
   until(g: Going): number { return this.since(g) + g.ms; }
   /** a price of it is only one of a slow chain, or of one that stands again and again */
   slow(): boolean { return !this.going(STEADY) && this.made - this.from >= SLOW.slots && Math.abs(this.env.now() - this.moved) <= BREAK_MS && this.going(SLOW); }
+  /** we hear it, and soon it will be no more than slow: then two others are needed for openings (at up to 600 ms a slot 40 s are left all the time) */
+  ebbs(): boolean { return Math.abs(this.env.now() - this.heardAt) <= SILENT_MS && this.until(STEADY) - this.env.now() < BREAK_MS; }
   /** it has just shown that its chain has not (who shows nothing says nothing): for the health text */
   stood(g: Going): boolean { return this.seen.length > 0 && Math.abs(this.env.now() - this.heardAt) <= SILENT_MS && !this.going(g) && !(g === STEADY && this.slow()); }
   /** nobody else has asked it for a while: which slot is it at? */
@@ -121,7 +123,7 @@ export class Node {
     if (!last || ago > STEADY.ms) { this.seen = [{ t, slot, made: 0 }]; this.dated.clear(); this.moved = -Infinity; this.made = this.from = 0; } // we begin, or have not heard it for too long; how long this slot has been there is not known
     else if (slot >= last.slot) {
       const n = slot - last.slot, stands = last.t - this.moved, leap = stands > BREAK_MS || n > (stands > QUIET_MS ? Math.min(ago, QUIET_MS) : ago) / FAST_MS + EARLY; this.made = last.made + (leap ? 0 : n);
-      if (n) { if (Math.abs(t - this.moved) > BREAK_MS) this.from = last.made; this.moved = t; }
+      if (n) { if (Math.abs(t - this.moved) > BREAK_MS) this.from = this.made; this.moved = t; }
       if (!n && this.seen.at(-2)?.slot === slot) last.t = t; else if ((n && leap) || ago >= 1_000) this.seen = [...this.seen.filter((_, i, all) => Math.abs(t - (all[i + 1]?.t ?? t)) <= SETTLED.ms), { t, slot, made: this.made }];
     }
     // STEADY first: who does not say when that block was does not say it of an older one, and is not asked. Nor is anybody asked what we have seen ourselves, to 10 s. While the last answer is good enough nobody waits for the next
