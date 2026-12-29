@@ -1101,7 +1101,9 @@ describe("rpc-failover: real chain speeds and keeper clocks (2026-10-29 dry run)
   });
 
   it("devnet 4.2: a rogue sole fallback pacing the ceiling for 1 h gains no more than the 15% headroom of the MEASURED rate", async () => {
-    const s = sim({ rate: DEVNET, extra: { slotCheckIntervalMs: 1, primaryRetryMs: 1, backoffBaseMs: 1, backoffMaxMs: 1 } });
+    // The keeper waits out each of the primary's 429s (2 s, 328 times). Here that wait is the test's, like its clock: it returns at once, and the
+    // clock stands still during it, as it did when the wait was a real one (11 minutes of it). Same requests, same lead, same bound.
+    const s = sim({ rate: DEVNET, extra: { slotCheckIntervalMs: 1, primaryRetryMs: 1, backoffBaseMs: 1, backoffMaxMs: 1, sleep: async () => {} } });
     await call(s.f);
     const a0 = s.head(T0);
     const start = s.now();
