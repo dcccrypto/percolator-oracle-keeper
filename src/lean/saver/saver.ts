@@ -10,10 +10,10 @@
  * Launches, fees, records, owners' wishes, tidying: another process (helper.ts). Whether this one does its work is said by a third (outsider.ts), not by itself.
  */
 import bs58 from "bs58";
-import { ComputeBudgetProgram, Transaction, VersionedTransaction, type Keypair, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, Transaction, VersionedTransaction, type Keypair, type TransactionInstruction } from "@solana/web3.js";
 import { refusal, type Fired } from "../rewrite/answers.js";
-import { TX_MAX, errText, txSize } from "../rewrite/core.js";
-import { closeUnder } from "../rewrite/vendor/companions/orders.js";
+import { TX_MAX, errText, txSize, type Pfl } from "../rewrite/core.js";
+import { OERR, closeUnder } from "../rewrite/vendor/companions/orders.js";
 import type { Nodes } from "./nodes.js";
 import type { Purse } from "./purse.js";
 import { LOOK_MS, Reader, type Pins } from "./reader.js";
@@ -22,7 +22,7 @@ import { UNDER_MOST, due, standing, type Job, type Kind } from "./work.js";
 /** the time between two looks */ const LEAST_MS = 1_000, MOST_MS = 5_000; const SEND_MS = 4_000; /** so many requests at once: nodes refuse more, or a second's worth */ const BURST = 20;
 /** The compute units that a transaction may use, by what is in it: a higher fee is paid for each unit asked for, used or not. The real programs use less than half (`Sim.fullest`): so much for an instruction, and for each seat of ops 22 and 23. What is not in the list may use OTHER_UNITS */
 const UNITS = 25_000, LEAST_UNITS = 50_000, OTHER_UNITS = 400_000, MOST_UNITS = 1_400_000, KNOWN: ReadonlySet<Kind> = new Set(<const>["mark", "ask", "fill", "refresh", "clear", "under", "two"]);
-/** what was sent is sent again when a look so many slots later still shows it */ const SEEN_SLOTS = 5;
+/** what was sent is sent again when a look so many slots later still shows it */ const SEEN_SLOTS = 5; /** who was refused as no seat is not taken for one for so long */ const STRANGE_SLOTS = 600;
 /** a blockhash serves for this long, and for OLD_MS when no new one is to be had (it lives for 150 slots, 30 s at the fastest) */ const HASH_MS = 10_000, OLD_MS = 20_000;
 /** The fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that this very thing waits since it was sent first (not when it may be that the program leaves him alone: that would be paid for ever). Nothing else raises it, and the next thing begins at the bottom.
  * Marks are due all day; what is about a seat is rare and has money on it, so that is offered at the top when it is sent again */ const FEE = 5_000, STEP_SLOTS = 12, SEAT_STEP_SLOTS = 1;
@@ -51,7 +51,10 @@ export class Saver extends Reader {
   }
 
   /** what is due on each market; one that can not be worked out does not keep the others from it */
-  protected wants(late: (id: string) => number): Job[] { const { percolator, dex } = this.o.pins, all = this.markets(); return [...this.pools.values()].flatMap(({ pool }) => { try { return due(pool, percolator, dex, BigInt(this.slot), late, all); } catch (e) { this.say(`due:${pool.m.key}`, `DUE ${pool.name}: ${errText(e).slice(0, 160)}`); return []; } }); }
+  protected wants(late: (id: string) => number): Job[] { const { percolator, dex } = this.o.pins, all = this.markets(); return [...this.pools.values()].flatMap(({ pool }) => { try { return due(pool, percolator, dex, BigInt(this.slot), late, all, (p) => this.seated(p)); } catch (e) { this.say(`due:${pool.m.key}`, `DUE ${pool.name}: ${errText(e).slice(0, 160)}`); return []; } }); }
+  /** who was refused alone as no seat (1041), and at which slot: asked again after a while, because a node can be behind */ private readonly strange = new Map<string, number>();
+  /** Can he be a seat? The account of a seat belongs to an address of the program, for which nobody has a key */
+  private seated(p: Pfl): boolean { let x = this.keyless.get(p); if (x === undefined) this.keyless.set(p, (x = !PublicKey.isOnCurve(p.owner.toBytes()))); return x && this.slot - (this.strange.get(p.key) ?? -Infinity) >= STRANGE_SLOTS; } private readonly keyless = new WeakMap<Pfl, boolean>();
   /** the same, and since when */
   plan(): Job[] {
     const out: Job[] = [], seen = new Set<string>(), late = (id: string) => { const d = this.due.get(id); return d && d.first !== null ? this.slot - d.first : 0; };
@@ -84,7 +87,7 @@ export class Saver extends Reader {
     const { purse, feeMost = 1_000_000 } = this.o, stake = jobs.reduce((n, j) => n + (j.stake ?? 0n), 0n), over = (fee: number) => ((fee - FEE) * units) / 1e6; const wanted = Math.min(feeMost, FEE * 4 ** up), fee = wanted > FEE && !purse?.take(over(wanted), stake) ? Math.min(feeMost, FEE) : wanted;
     const r = await this.hand(parts.flat(), fee, units, tries); if (r.ok) { this.sends.sent++; this.o.log(`SENT ${text} | ${r.sig}`); return; }
     if (!r.refused) { this.sends.lost++; for (const d of all) d.sent = -Infinity; this.say("send", `NOT SENT ${text}: ${r.why}`); return; }
-    this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length === 1 && jobs.length > 1 && r.index === parts[0].length - 1 && this.halves + 2 <= this.halvesMost) { this.halves += 2; const h = Math.ceil(jobs.length / 2); await Promise.all([jobs.slice(0, h), jobs.slice(h)].map((l) => this.fire(this.still([l])))); return; } /* (op 22 does not say whom it refused: each half goes alone) */ let n = 0; const which = r.index < 0 ? -1 : parts.findIndex((p) => (n += p.length) > r.index); if (load.length < 2 || which < 0) return;
+    this.sends.refused++; this.say(`no:${jobs[0].id}`, `REFUSED ${text}: ${r.code ?? ""} ${r.why}`); if (load.length === 1 && jobs.length > 1 && r.index === parts[0].length - 1 && this.halves + 2 <= this.halvesMost) { this.halves += 2; const h = Math.ceil(jobs.length / 2); await Promise.all([jobs.slice(0, h), jobs.slice(h)].map((l) => this.fire(this.still([l])))); return; } /* (op 22 does not say whom it refused: each half goes alone) */ let n = 0; const which = r.index < 0 ? -1 : parts.findIndex((p) => (n += p.length) > r.index), it = load[which]; if (it?.length === 1 && (it[0].kind === "under" || it[0].kind === "ask") && r.code === OERR.badSeat) this.strange.set(it[0].who[0], at); if (load.length < 2 || which < 0) return;
     await this.fire(this.still(load.filter((_, i) => i !== which)));
   }
   private async hand(ixs: readonly TransactionInstruction[], fee: number, units: number, skip: number): Promise<Fired> {
