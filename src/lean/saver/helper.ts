@@ -121,8 +121,8 @@ export class Helper extends Saver {
     if (has.size >= told && [...this.records.keys()].every((k) => has.has(k))) this.shortMs = null; else { this.shortMs ??= this.now; this.say("short", `LIST short: ${has.size} markets, the launcher counts ${told}`); } for (const x of l) if (x.oracleClass === ORACLE_CLASS.feedRelay) this.records.set(x.market.toBase58(), x);
   }
   protected override async ours(rows: readonly { key: string; data: Buffer }[]): Promise<Rec[]> { const l = await super.ours(rows); for (const x of l) this.ever.set(x.market.toBase58(), x); return l; }
-  /** how many markets the launcher counts. (The time stands for a read that is not older than what we knew) */
-  private async tell(): Promise<string> { const t = this.now, slot = this.slot, a = await this.get([...this.cfgs.values()]), n = [...a.of.values()].map((x) => (x ? parseLauncherCfg(x.data).marketCount : null)); this.told = Number(n.reduce<bigint>((m, x) => m + (x ?? 0n), 0n)); if (a.slot >= slot && n.length && !n.includes(null)) this.toldMs = t; return n.join(); }
+  /** how many markets the launcher counts: never fewer than before, no record goes away. (The time stands for a read that is not older than what we knew) */
+  private async tell(): Promise<string> { const t = this.now, slot = this.slot, a = await this.get([...this.cfgs.values()]), n = [...a.of.values()].map((x) => (x ? parseLauncherCfg(x.data).marketCount : null)); this.told = Math.max(this.told, Number(n.reduce<bigint>((m, x) => m + (x ?? 0n), 0n))); if (a.slot >= slot && n.length && !n.includes(null)) this.toldMs = t; return n.join(); }
   /** is there a new market, or one whose creator is not done yet? */
   private async grew(): Promise<boolean> {
     const was = this.counts; this.counts = await this.tell(); return (was !== "" && was !== this.counts) || [...this.records].some(([k, r]) => BigInt(this.slot) - r.launchSlot < YOUNG_SLOTS && !this.priced(k));
