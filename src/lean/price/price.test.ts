@@ -103,3 +103,14 @@ test("limits that are set otherwise count only where the money is not real: on m
   const set = rooms[3]!; for (const d of [500_000, 1_000_000]) { t += 60_000; for (const k of [0, 1]) set.say(m, k, { depth: d, feeBp: 4, share: 1 } as never); if (d < 1_000_000) set.minute(["x"]); }
   assert.equal(set.room("x"), 100 * 1_000_000 + 1_000, "devnet without a warm-up: what is there now, not the least of the hour");
 });
+test("what is remembered of the depth belongs to one chain and one set of limits: under another, or without a mark, the room starts from nothing", () => {
+  let t = 1_800_000_000_000, disk: string | undefined; const env = { now: () => t, sleep: async () => {}, fetch, log: () => {}, store: { get: () => disk, set: (v: string) => { disk = v; } } };
+  const m: MarketCfg = { id: "x", pools: [], maxSpreadBps: 200, dexVol24hUsd: 0 }, says = { depth: 1_000_000, feeBp: 25, share: 1 } as never, loose = { share: 0.1, most: Infinity, rise: Infinity, fullFeeBp: 0 };
+  const r = new Rooms(env, true, loose, "A"); t += 60_000; for (const k of [0, 1]) r.say(m, k, says); r.minute(["x"]); assert.equal(r.room("x"), 100_000);
+  assert.equal(new Rooms(env, true, loose, "A").room("x"), 100_000, "the same chain and limits: it is taken");
+  assert.equal(new Rooms(env, false, undefined, "M").room("x"), 0, "real money reads what was made where it is not");
+  assert.equal(new Rooms(env, false, undefined, "A").room("x"), 0, "the same chain, real money");
+  assert.equal(new Rooms(env, true, loose, "B").room("x"), 200, "another chain");
+  assert.equal(new Rooms(env, true, { ...loose, share: 0.2 }, "A").room("x"), 200, "other limits");
+  disk = JSON.stringify(JSON.parse(disk!).rooms); assert.equal(new Rooms(env, true, loose, "A").room("x"), 200, "no mark");
+});

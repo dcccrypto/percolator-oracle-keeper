@@ -37,10 +37,12 @@ interface Room {
 export class Rooms {
   private of = new Map<string, Room>();
   private l: Readonly<Limits>;
-  constructor(private env: Env, devnet: boolean, set?: Partial<Limits>) {
-    this.l = limitsOf(devnet, set);
+  /** what the memory was made under: the chain, whether its money is real, and the limits. A memory with another mark, or with none, is not taken: the room starts from nothing */
+  private mark: string;
+  constructor(private env: Env, devnet: boolean, set?: Partial<Limits>, chain = "") {
+    this.l = limitsOf(devnet, set); this.mark = [chain, devnet, ...Object.values(this.l)].join(" ");
     // what is not of this form is as if it were not there: the room starts from nothing
-    const past = (x: unknown) => num(x) && x <= env.now(); try { const j = JSON.parse(env.store.get() ?? "{}") as Record<string, Room>; for (const [k, r] of Object.entries(j)) if (num(r?.v) && past(r.t) && Array.isArray(r.low) && r.low.every((x) => num(x?.[0]) && num(x[1])) && Array.isArray(r.words) && r.words.every((x) => !x || (num(x.cap) && past(x.t)))) this.of.set(k, { ...r, t: env.now() }); } catch { /* the same */ }
+    const past = (x: unknown) => num(x) && x <= env.now(); try { const s = JSON.parse(env.store.get() ?? "{}") as { mark?: unknown; rooms?: Record<string, Room> }; for (const [k, r] of Object.entries((s.mark === this.mark && s.rooms) || {})) if (num(r?.v) && past(r.t) && Array.isArray(r.low) && r.low.every((x) => num(x?.[0]) && num(x[1])) && Array.isArray(r.words) && r.words.every((x) => !x || (num(x.cap) && past(x.t)))) this.of.set(k, { ...r, t: env.now() }); } catch { /* the same */ }
   }
   /** what one picture of provider i says of the depth */
   say(m: MarketCfg, i: number, s: Says | undefined): void {
@@ -61,7 +63,7 @@ export class Rooms {
       const r = this.of.get(id); if (!r) continue; const c = this.cap(r), since = Math.min(t - r.t, 2 * ROOM_MS); r.t = t; if (!c?.sure) continue;
       r.low = r.low.filter(([m]) => m > minute - 60); if (!r.low.length) r.v = 0; /* an hour of not knowing: from nothing again */ r.low.push([minute, c.cap]); const low = Math.min(...r.low.map(([, x]) => x)); r.v = this.l.rise === Infinity ? low : Math.min(low, r.v + (this.l.rise * low * since) / HOUR);
     }
-    try { this.env.store.set(JSON.stringify(Object.fromEntries(this.of))); } catch { this.env.log("room: not written"); }
+    try { this.env.store.set(JSON.stringify({ mark: this.mark, rooms: Object.fromEntries(this.of) })); } catch { this.env.log("room: not written"); }
   }
   /** what holds NOW: a word that is too old by then has gone, whenever the last minute was worked out */
   room(id: string): number { const r = this.of.get(id), c = r && this.cap(r), v = c ? (this.l.rise === Infinity ? c.cap : Math.min(r.v, c.cap)) : 0; return Math.max(this.l.least, v); }

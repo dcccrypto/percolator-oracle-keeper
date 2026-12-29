@@ -61,9 +61,9 @@ interface Word { /** when it was asked for */ t: number; px: number }
 /** What is asked for one market: for orders, or for the robots (a look). Whoever sends orders must not choose the moments that the mean is made of, so the two are kept apart */
 interface Question { m: MarketCfg; look: boolean; at: number; /** of each provider: from which slot on its state counts; undefined = it has not named one yet */ from: (number | undefined)[]; said: Word[][]; next: number[]; done: ((r: Reading | null) => void)[] }
 
-export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets: MarketCfg[]; devnet: boolean; /** false: nobody asks for `room` here, so the depth is not read */ rooms?: boolean; /** other limits of `room`; only where the money is not real */ limits?: Partial<Limits> }): Prices {
+export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets: MarketCfg[]; devnet: boolean; /** false: nobody asks for `room` here, so the depth is not read */ rooms?: boolean; /** other limits of `room`; only where the money is not real */ limits?: Partial<Limits>; /** the chain's genesis hash: what `room` remembers belongs to it */ chain?: string }): Prices {
   if (cfg.providers.length !== 3) throw new Error("three providers are needed");
-  const nodes = cfg.providers.map((p, i) => new Node(`node ${i + 1}`, env, p)), plans = nodes.map(() => new Plan()), rooms = new Rooms(env, cfg.devnet, cfg.limits), now = () => env.now();
+  const nodes = cfg.providers.map((p, i) => new Node(`node ${i + 1}`, env, p)), plans = nodes.map(() => new Plan()), rooms = new Rooms(env, cfg.devnet, cfg.limits, cfg.chain), now = () => env.now();
   let markets = new Map<string, MarketCfg>(), on = true, second = -1, askedAt = -Infinity;
   const open = new Set<Question>(), wanted = new Map<string, Question>(), lookedAt = new Map<string, number>(), newest = new Map<string, Reading>(), looks = new Map<string, Reading[]>(), naming = nodes.map(() => false), asking = nodes.map(() => false);
   /** of each provider: the pools that had no price when it was asked last, why, and when that was (for the alarm only) */

@@ -143,8 +143,15 @@ test("where the money is not real a side holds a tenth of the depth at once, and
     const w = await world(1, false, { cap: 100_000_000_000n, ...made }); try { const usd = await limit({ ...w.env, ...set }, w.ids[0]!, right); assert.ok(right(usd), `${JSON.stringify(set)}: $${usd}`); } finally { w.close(); }
   }));
 });
-test("a setting that is no number: it does not start", { timeout: 60_000 }, async () => {
-  const w = await world(1), r = run({ ...w.env, OF_ROOM_SHARE: "much" }); try { assert.equal(await r.over, 1, r.me.out); assert.match(r.me.out, /OF_ROOM_SHARE is not a number/); } finally { w.close(); }
+test("what the feed remembers of the depth carries its chain and whether its money is real", { timeout: 60_000 }, async () => {
+  const w = await world(1, false, { genesis: DEVNET_GENESIS }), r = run(w.env); try {
+    await r.listen(); const file = `${w.env.OF_MARKETS}.room`; for (const end = Date.now() + 20_000; !fs.existsSync(file) && Date.now() < end; ) await sleep(100);
+    const mark = (JSON.parse(fs.readFileSync(file, "utf8")) as { mark: string }).mark; assert.ok(mark.startsWith(`${DEVNET_GENESIS} true `), mark);
+  } finally { r.me.p.kill(); await r.over; w.close(); }
+});
+test("a setting that is no finite number in its range: it does not start", { timeout: 60_000 }, async () => {
+  const bad: [Record<string, string>, RegExp][] = [[{ OF_ROOM_SHARE: "much" }, /OF_ROOM_SHARE is not a number/], [{ OF_ROOM_SHARE: "2" }, /OF_ROOM_SHARE is not/], [{ OF_ROOM_LEAST_USD: "Infinity" }, /OF_ROOM_LEAST_USD is not/], [{ OF_ROOM_MOST_USD: "Infinity" }, /OF_ROOM_MOST_USD is not/], [{ OF_ROOM_RISE: "-1" }, /OF_ROOM_RISE is not/], [{ OF_ROOM_MOST_USD: "100" }, /under the floor/]];
+  await Promise.all(bad.map(async ([set, why]) => { const w = await world(1), r = run({ ...w.env, ...set }), end = setTimeout(() => r.me.p.kill(), 20_000); try { assert.equal(await r.over, 1, `${JSON.stringify(set)}: ${r.me.out}`); assert.match(r.me.out, why); } finally { clearTimeout(end); r.me.p.kill(); w.close(); } }));
 });
 test("it does not start with two providers, two of one operator, a key in an address, or a chain that does not answer; and tells no key", { timeout: 60_000 }, async () => {
   const w = await world(1), at = (list: object[], n: number) => ({ ...w.env, OF_PROVIDERS: w.file(`bad${n}.json`, list) }), three = JSON.parse(fs.readFileSync(w.env.OF_PROVIDERS, "utf8")) as { url: string }[]; w.chain.refuses = true;

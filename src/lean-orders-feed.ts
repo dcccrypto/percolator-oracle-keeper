@@ -3,7 +3,8 @@
  * Reads only: the stack's pools and their relays from the chain, the tokens' pools from the three providers of OF_PROVIDERS (lean/price/settings.ts), their 24 h volume from DexScreener.
  *   OF_RPC_URL (the stack's chain), OF_PROVIDERS, OF_MANIFEST (public stack manifest), OF_FEEDS (the state files of the price robots, with commas: which feed reads which pools, and whom each serves. Who is on the lists of more than half of them is served, and nobody else: it takes two of three robots to give a market a price, and none of them is needed),
  *   OF_MARKETS (the file it writes for the price servers; `.room` beside it is what it remembers of the depth), OF_PORT, OF_MIN_USD (5, the least order)
- *   On a chain that is not mainnet (by its genesis hash) only: OF_ROOM_SHARE (0.1 of the pools' depth), OF_ROOM_MOST_USD (none but the feed's own), OF_ROOM_LEAST_USD (200), OF_ROOM_RISE (of the limit an hour; none). On mainnet they are not read.
+ *   On a chain that is not mainnet (by its genesis hash) only: OF_ROOM_SHARE (0.1 of the pools' depth; 0 to 1), OF_ROOM_MOST_USD (none but the feed's own; up to 1e9, not under the floor), OF_ROOM_LEAST_USD (200; up to 1e6), OF_ROOM_RISE (of the limit an hour; none; up to 1000).
+ *   One that is not such a number stops the start. On mainnet they are not read.
  * GET /ticks: one JSON line per price, `{m, at, px, long, short, capUsd}`, for as long as the connection stays: it serves every order that came before `at` (Date.now of this machine). A buyer pays `long`, a seller gets `short`.
  * GET /order?m=<pool>: an order waits for its price; GET /: health.
  */
@@ -35,8 +36,10 @@ function settings() {
 const S = settings();
 /** where the money is not real a side holds what it held before lean/price: a tenth of the depth, at once. The pool's own vault limits it on chain (hard limits by depth are for mainnet) */
 function devnetLimits() {
-  const n = (k: string, unset: number) => { const v = process.env[k]; if (v === undefined || v === "") return unset; const x = Number(v); if (!(x >= 0)) { log(`refusing to start: ${k} is not a number from 0 on`); process.exit(1); } return x; };
-  return { share: n("OF_ROOM_SHARE", DEVNET_ROOM.share), most: n("OF_ROOM_MOST_USD", DEVNET_ROOM.most), least: n("OF_ROOM_LEAST_USD", DEVNET_ROOM.least), rise: n("OF_ROOM_RISE", DEVNET_ROOM.rise), fullFeeBp: DEVNET_ROOM.fullFeeBp };
+  const no = (why: string): never => { log(`refusing to start: ${why}`); process.exit(1); };
+  const n = (k: string, unset: number, top: number) => { const v = process.env[k]; if (v === undefined || v === "") return unset; const x = Number(v); return x >= 0 && x <= top ? x : no(`${k} is not a number from 0 to ${top}`); };
+  const l = { share: n("OF_ROOM_SHARE", DEVNET_ROOM.share, 1), most: n("OF_ROOM_MOST_USD", DEVNET_ROOM.most, 1e9), least: n("OF_ROOM_LEAST_USD", DEVNET_ROOM.least, 1e6), rise: n("OF_ROOM_RISE", DEVNET_ROOM.rise, 1_000), fullFeeBp: DEVNET_ROOM.fullFeeBp };
+  return l.most >= l.least ? l : no(`the ceiling OF_ROOM_MOST_USD is under the floor of ${l.least}`);
 }
 /** pools of version 8 (RiskController InitRisk since the priced orders) whose relay follows one of our robots' feeds */
 const V_ORDERS = 8;
@@ -80,7 +83,7 @@ let prices: ReturnType<typeof createPrices> | undefined;
 let genesis = ""; for (let i = 0; !genesis; i++) try { genesis = await S.conn.getGenesisHash(); } catch (e) { log(`the stack's chain does not answer: ${errText(e)}`); if (i === 9) process.exit(1); await sleep(1_000); }
 if (!fs.existsSync(S.markets)) fs.writeFileSync(S.markets, "[]");
 try { await look(); } catch (e) { log(`markets: ${errText(e)}`); }
-prices = createPrices({ now: Date.now, sleep, fetch, log, store: fileStore(`${S.markets}.room`) }, { providers: S.providers, markets: cfgs(), devnet: genesis !== GENESIS_HASH.mainnet, ...(genesis !== GENESIS_HASH.mainnet ? { limits: devnetLimits() } : {}) });
+prices = createPrices({ now: Date.now, sleep, fetch, log, store: fileStore(`${S.markets}.room`) }, { providers: S.providers, markets: cfgs(), devnet: genesis !== GENESIS_HASH.mainnet, chain: genesis, ...(genesis !== GENESIS_HASH.mainnet ? { limits: devnetLimits() } : {}) });
 prices.onReading = tick;
 void every(3_000, look, "markets"); void every(600_000, () => volumes.read([...markets.values()].flatMap(poolsOf)), "volume");
 http.createServer((q, r) => {
