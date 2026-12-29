@@ -50,7 +50,7 @@ function run(env: Record<string, string>) {
 }
 
 test("orders are filled on a state from after they came, also when any one provider refuses, hangs or lags; two away: no price; no key anywhere", { timeout: 90_000 }, async () => {
-  const w = await world(4), r = run(w.env); try {
+  const w = await world(4), r = run({ ...w.env, OF_ROOM_SHARE: "0" }); try { // the floor alone: this row is about orders, not about limits
     await r.listen(); const first = await Promise.all(w.ids.map(r.order)); first.forEach(({ wait, t }, i) => { assert.ok(wait < 4_500, `${wait}`); assert.equal(t!.px, `${50_000_000 * (i + 1)}`); assert.equal(t!.long, t!.px); assert.equal(t!.capUsd, "200000000", "a room starts from nothing, on devnet at $200"); });
     const rows = JSON.parse(fs.readFileSync(w.env.OF_MARKETS, "utf8")) as { pool: { cfg: string } }[]; assert.deepEqual(rows.map((x) => x.pool.cfg), w.ids);
     for (const i of [0, 1, 2]) for (const how of ["refuses", "hangs", "lags"] as const) {
@@ -123,6 +123,28 @@ test("the price rises while they are asked, and provider 2 is a moment ahead: a 
 });
 test("no more may be open than the feed's policy allows; and on mainnet a room starts from nothing", { timeout: 60_000 }, async () => {
   await Promise.all(([[{ cap: 100_000_000n }, (usd: number) => usd === 100], [{ genesis: GENESIS_HASH.mainnet }, (usd: number) => usd < 0.01]] as const).map(async ([made, right]) => { const w = await world(1, false, made), r = run(w.env); try { await r.listen(); const usd = Number((await r.order(w.ids[0]!)).t?.capUsd) / 1e6; assert.ok(right(usd), `$${usd}`); } finally { r.me.p.kill(); await r.over; w.close(); } }));
+});
+/** the limit a side, in dollars, once it says `right` (or what it says after 20 s) */
+async function limit(env: Record<string, string>, id: string, right: (usd: number) => boolean) {
+  const r = run(env); try {
+    await r.listen(); let usd = NaN; for (const end = Date.now() + 20_000; Date.now() < end && !right(usd); await sleep(200)) usd = Number((await r.order(id)).t?.capUsd) / 1e6; return usd;
+  } finally { r.me.p.kill(); await r.over; }
+}
+test("where the money is not real a side holds a tenth of the depth at once, and the four settings move that; on mainnet they move nothing", { timeout: 120_000 }, async () => {
+  const loose = { OF_ROOM_SHARE: "10", OF_ROOM_MOST_USD: "1000000000", OF_ROOM_LEAST_USD: "1000000", OF_ROOM_RISE: "1000000000" };
+  await Promise.all(([
+    [{}, {}, (usd: number) => usd > 10_000 && usd <= 100_000], // the pools hold some $400,000: a tenth of what counts of it, under the feed's own $100,000
+    [{}, { OF_ROOM_MOST_USD: "300" }, (usd: number) => usd === 300],
+    [{}, { OF_ROOM_SHARE: "0.001" }, (usd: number) => usd > 200 && usd < 1_000],
+    [{}, { OF_ROOM_SHARE: "0", OF_ROOM_LEAST_USD: "700" }, (usd: number) => usd === 700],
+    [{}, { OF_ROOM_RISE: "0.1" }, (usd: number) => usd === 200], // a warm-up, from nothing: at first the floor stands alone
+    [{ genesis: GENESIS_HASH.mainnet }, loose, (usd: number) => usd < 0.01],
+  ] as const).map(async ([made, set, right]) => {
+    const w = await world(1, false, { cap: 100_000_000_000n, ...made }); try { const usd = await limit({ ...w.env, ...set }, w.ids[0]!, right); assert.ok(right(usd), `${JSON.stringify(set)}: $${usd}`); } finally { w.close(); }
+  }));
+});
+test("a setting that is no number: it does not start", { timeout: 60_000 }, async () => {
+  const w = await world(1), r = run({ ...w.env, OF_ROOM_SHARE: "much" }); try { assert.equal(await r.over, 1, r.me.out); assert.match(r.me.out, /OF_ROOM_SHARE is not a number/); } finally { w.close(); }
 });
 test("it does not start with two providers, two of one operator, a key in an address, or a chain that does not answer; and tells no key", { timeout: 60_000 }, async () => {
   const w = await world(1), at = (list: object[], n: number) => ({ ...w.env, OF_PROVIDERS: w.file(`bad${n}.json`, list) }), three = JSON.parse(fs.readFileSync(w.env.OF_PROVIDERS, "utf8")) as { url: string }[]; w.chain.refuses = true;

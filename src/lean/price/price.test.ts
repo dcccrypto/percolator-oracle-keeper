@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createPrices, capOf } from "./index.ts";
+import { createPrices, capOf, limitsOf, REVIEWED } from "./index.ts";
 import { marketOf, toUnits, Volumes } from "./market.ts";
 import { Rooms } from "./room.ts";
 import type { MarketCfg } from "./pools.ts";
@@ -92,3 +92,11 @@ test("one provider is away and another refuses every second question for its slo
   try { const got: (object | null)[] = []; for (let i = 0; i < 25; i++) got.push(await p.order("x", i % 2 ? "long" : "short")); assert.equal(got.filter((x) => !x).length, 0, `${got.filter((x) => !x).length} of 25 orders have no price`); } finally { p.stop(); }
 });
 test.after(() => fs.rmSync(dir, { recursive: true }));
+test("limits that are set otherwise count only where the money is not real: on mainnet the reviewed room, whatever is set", () => {
+  let t = 1_800_000_000_000; const env = () => { let disk: string | undefined; return { now: () => t, sleep: async () => {}, fetch, log: () => {}, store: { get: () => disk, set: (v: string) => { disk = v; } } }; };
+  const loose = { share: 100, most: Infinity, least: 1_000_000, rise: Infinity, fullFeeBp: 0 }, m: MarketCfg = { id: "x", pools: [], maxSpreadBps: 200, dexVol24hUsd: 2_000_000 }, says = { depth: 1_000_000, feeBp: 4, share: 1 } as never;
+  const rooms = [new Rooms(env(), false), new Rooms(env(), false, loose), new Rooms(env(), true), new Rooms(env(), true, loose)], seen: number[][] = [];
+  for (let i = 0; i < 300; i++) { t += 60_000; for (const r of rooms) { for (const k of [0, 1]) r.say(m, k, says); r.minute(["x"]); } if (i % 50 === 0) seen.push(rooms.map((r) => r.room("x"))); }
+  for (const [reviewed, set, devnet, today] of seen) { assert.equal(set, reviewed, "mainnet: a setting changed the room"); assert.equal(devnet, Math.max(200, reviewed!), "devnet with nothing set: as before"); assert.equal(today, 100 * 1_000_000 + 1_000, "devnet as set: the share of the depth and the volume's part, at once"); }
+  assert.ok(seen[0]![0]! < 200 && seen.at(-1)![0]! > 200, `the reviewed room warms up: ${seen.map((x) => Math.round(x[0]!))}`); assert.equal(limitsOf(false, loose), REVIEWED);
+});
