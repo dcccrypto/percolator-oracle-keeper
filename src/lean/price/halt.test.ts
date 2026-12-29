@@ -110,3 +110,20 @@ for (const slotMs of [400, 600]) test(`H17 no stop at all, slots of ${slotMs} ms
   own.make = (...a) => { const p = make(...a); p.onReading = () => { n++; if (last) waits.push(sim.s - last); last = sim.s; if (!p.room("A")) none.push(sim.s); }; return p; };
   try { sim.start(); await sim.run(1_300); assert.ok(n > 300, `${n}`); assert.deepEqual(none.map(Math.round), []); assert.ok(Math.max(...waits) < 15, `${Math.max(...waits)} s without a price`); } finally { sim.close(); }
 });
+test("H18 one provider alone, slots of 600 ms, no stop: what its blocks said is renewed before it wears off, so a question that is refused at that moment takes nothing away", async () => {
+  const t0 = 1_800_000_000_000, slotAt = (ms: number) => 1_000_000 + Math.floor((ms - t0) / 600); let t = t0, dated = 0;
+  // refused around the moments at which the first answers are 130 s and 20 minutes old: 40 s and 300 s after the start
+  const shut = () => { const s = (t - t0) / 1_000; return (s >= 38 && s < 43) || (s >= 290 && s < 325); };
+  const n = new Node("x", { now: () => t, sleep: (ms: number) => (ms > 1_000 ? new Promise<void>(() => {}) : Promise.resolve(void (t += ms))), log: () => {}, store: { get: () => undefined, set: () => {} }, fetch: (async (_: string, o: { body: string }) => {
+    const j = JSON.parse(o.body); if (j.method !== "getBlockTime") return Response.json({ result: { context: { slot: slotAt(t) }, value: [null] } }); dated++;
+    return shut() ? new Response("no", { status: 503 }) : Response.json({ result: Math.floor((t0 + (j.params[0] - 1_000_000) * 600) / 1_000) }); }) as unknown as typeof fetch }, { url: "https://x/" });
+  for (let s = 0; s < 1_300; s++) { t = t0 + s * 1_000; assert.ok((await n.picture(["k"])).steady, `no price at ${s} s`); assert.ok(!n.stood(SETTLED), `no openings at ${s} s`); }
+  assert.ok(dated < 60, `${dated} questions about blocks in 1,300 s`);
+});
+test("H19 robots ask when one block was, the feed when two were: nobody asks for what is not used here", async () => {
+  for (const [rooms, far] of [[true, [STEADY.slots, SETTLED.slots]], [false, [STEADY.slots]]] as const) {
+    const sim = await Sim.make({ markets: sol, seed: 1 }), w = sim.world as unknown as { answer(i: number, m: string, p: unknown[]): unknown }, real = w.answer.bind(sim.world), asked = new Set<number>(); if (!rooms) (sim.cfg as { rooms?: boolean }).rooms = false;
+    w.answer = (k, m, p) => { if (m === "getBlockTime") { const back = sim.slot - (p[0] as number); asked.add(back < SETTLED.slots / 2 ? STEADY.slots : SETTLED.slots); } return real(k, m, p); };
+    try { sim.start(); await sim.run(60); assert.deepEqual([...asked].sort((a, b) => a - b), [...far], `rooms: ${rooms}`); } finally { sim.close(); }
+  }
+});
