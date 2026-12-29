@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import bs58 from "bs58";
-import { ComputeBudgetProgram, Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { RC, U, core, test } from "../../rewrite/e2e/world.js";
@@ -225,3 +225,12 @@ test("AW9_PYTH a market on a public feed without a pool, as the earlier exchange
   const o = outsider(s), k = s.saver([s.node()]); await s.run(100); assert.equal(o.verdict().code, 0, JSON.stringify(o.verdict())); w.post(f, 104n * U); let worst = 0, last = ""; s.each.push(() => { const v = o.verdict(); if (v.code > worst) { worst = v.code; last = v.reasons[0]; } }); await s.run(900); const mark = Number(w.M(l.market).markPrice) / 1e6; c.diagnostic(`mark ${mark}, ${worst} ${last}, ${JSON.stringify(k.sends)}`); assert.ok(Math.abs(mark - 104) < 0.5, `${mark}`); assert.equal(worst, 0, last); assert.deepEqual(k.facts().unread, []); assert.equal(k.sends.refused, 0);
 });
 void RC;
+test("CLOSED on the exchange of the launch nobody gets an account but a pool and a seat, and a seat trades in its own market alone: the saver counts on one position in the first place of each", T, async () => {
+  const s = new Sim(1), p = await s.market("T0", 50_000), q = await s.market("T1", 50_000), { w } = s, a = s.sit(p, 1_000, true, 9_000), P = w.ids.percolator, his = Keypair.generate(), own = Keypair.generate(); w.set(his.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000);
+  const make = (): ReturnType<typeof core.createPortfolioIxs> => core.createPortfolioIxs(P, { dex: w.dex.publicKey, portfolio: own.publicKey, owner: his.publicKey, payer: w.admin.publicKey }); assert.notEqual(w.get(w.dex.publicKey)!.data[7], 0, "closed");
+  const no = w.send(make(), [own, his]); assert.equal(no.ok, false, "an account of his own"); assert.match(no.logs.join(), /missing required signature/); assert.equal(w.get(own.publicKey), null);
+  // it is that signature alone which keeps him out, and the exchange is an address of the RiskController, which signs for pools and seats only
+  assert.ok(w.dex.publicKey.equals(RC.deriveClosedDex(w.ids.risk_controller, P, w.mint))); assert.equal(PublicKey.isOnCurve(w.dex.publicKey.toBytes()), false); const signed = make(); for (const x of signed[1].keys) if (x.pubkey.equals(w.dex.publicKey)) x.isSigner = true; assert.ok(w.send(signed, [own, his]).ok);
+  // who holds a seat can not trade with it at Core: it belongs to an address of the program too
+  const b = s.sit(q, 1_000, false, 9_000); for (const k of [a, b]) assert.equal(PublicKey.isOnCurve(w.P(k).owner.toBytes()), false); assert.equal(w.send(w.tradeIxs(q.l.market, a, b, U), [a.kp, b.kp]).ok, false); for (const k of [a, b, p.lp, q.lp]) assert.deepEqual(w.P(k).legs.map((l) => l.index), [0]);
+});
