@@ -82,8 +82,8 @@ export class Node {
     const t = this.env.now(); if (this.dating.has(g) || Math.abs(t - (this.datedAt.get(g) ?? -Infinity)) < g.again) return this.dating.get(g); this.datedAt.set(g, t);
     const asked = (async () => {
       for (let i = 0; i < 3; i++) {
-        // no picture is of use before STEADY is known, so its question has the next call of a limited one
-        for (; !this.may(); await this.env.sleep(100)) if (g !== STEADY || this.env.now() - t > MOST_REST_MS) return;
+        // (a limited one: it has the next call, as before it is known there is no price, or no opening)
+        for (; !this.may(); await this.env.sleep(100)) if (this.env.now() - t > MOST_REST_MS) return;
         const of = slot - g.slots - i, x = await this.call("getBlockTime", [of], FRAME_CHARS).catch(() => undefined); if (isSlot(x)) { this.seen.unshift({ t: x * 1_000, slot: of }); return; }
       }
     })().finally(() => { this.dating.delete(g); }); this.dating.set(g, asked); return asked;

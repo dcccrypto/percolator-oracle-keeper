@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Sim, type SimOpts } from "./corpus/sim.ts";
-import type { Fault } from "./corpus/world.ts";
+import { rng, type Fault } from "./corpus/world.ts";
 import type { Prices, Reading } from "./index.ts";
 import { Node, SETTLED, STEADY } from "./nodes.ts";
 
@@ -126,4 +126,21 @@ test("H19 robots ask when one block was, the feed when two were: nobody asks for
     w.answer = (k, m, p) => { if (m === "getBlockTime") { const back = sim.slot - (p[0] as number); asked.add(back < SETTLED.slots / 2 ? STEADY.slots : SETTLED.slots); } return real(k, m, p); };
     try { sim.start(); await sim.run(60); assert.deepEqual([...asked].sort((a, b) => a - b), [...far], `rooms: ${rooms}`); } finally { sim.close(); }
   }
+});
+/** getBlockTime alone is refused, for this share of the times and at all three providers, from dice of its own: every other call goes through */
+const refuse = (sim: Sim, share: number, seed: number) => { const own = rng(500 + seed), w = sim.world as { fetch: typeof fetch }, real = w.fetch, n = { asked: 0, refused: 0 }; w.fetch = (async (u: string, o: RequestInit) => { if (String(o?.body).includes('"getBlockTime"')) { n.asked++; if (own() < share) { n.refused++; await sim.clock.sleep(60); return new Response("no", { status: 429 }); } } return real(u, o); }) as typeof fetch; return n; };
+for (const share of [0.1, 0.3]) test(`H20 no stop, ten markets, the feed's own numbers of calls, and ${share * 100} % of the questions when a block was are refused: robots, orders and openings go on`, async () => {
+  let refused = 0; for (const seed of [2, 4, 6]) {
+    const sim = await Sim.make({ markets: Array.from({ length: 10 }, (_, i) => ({ id: `m${i}`, sol: true, pools: [{ kind: "cp" as const, depth: 2_000_000 }], dexVol: 0 })), seed, slotMs: 600 }); sim.cfg.providers[1]!.callsPerSecond = 0.6; const n = refuse(sim, share, seed);
+    try { sim.start(); for (let i = 0; i < 10; i++) { sim.robot(`m${i}`, 2, 0.4); sim.rooms(`m${i}`, 5); } let k = 0; sim.every(2, () => { sim.order(`m${k++ % 10}`, k % 2 ? "short" : "long"); }, 20.35); await sim.run(420);
+      const late = <T extends { t: number }>(all: T[]) => all.filter((r) => r.t > 20), none = (all: { res: unknown; done: boolean }[]) => { const d = all.filter((r) => r.done); assert.ok(d.length > 150); return (100 * d.filter((r) => !r.res).length) / d.length; };
+      assert.equal(none(late(sim.robotRecs)), 0, "robots"); assert.ok(none(late(sim.orderRecs)) <= 1, `${none(late(sim.orderRecs))} % of the orders`); assert.equal(late(sim.roomRecs).filter((r) => !(r.usd > 0)).length, 0, "openings"); assert.ok(n.asked <= 40, `${n.asked} questions in 7 minutes`); refused += n.refused; } finally { sim.close(); }
+  } assert.ok(refused >= 5, `${refused} were refused`);
+});
+for (const share of [0.1, 0.3]) for (const again of [-1, 1, 20]) test(`H21 a stop of 10 minutes, ours is started ${Math.abs(again)} s ${again < 0 ? "before" : "after"} the chain goes on, and ${share * 100} % of the questions when a block was are refused: never the old price, and nobody waits longer than the slots`, async () => {
+  let n = { asked: 0, refused: 0 }; noneOld(await scene({ stop: 600, late: 20, again, set: (sim) => { n = refuse(sim, share, 1); } })); assert.ok(n.refused >= 1, `${n.refused} of ${n.asked}`);
+});
+test("H22 no stop, ours is started, the second and the third have few calls and an order comes every second: openings go on within 15 s and stay", async () => {
+  for (const seed of [1, 2, 3, 4, 5, 6]) { const sim = await Sim.make({ markets: Array.from({ length: 10 }, (_, i) => ({ id: `m${i}`, sol: true, pools: [{ kind: "cp" as const, depth: 2_000_000 }], dexVol: 0 })), seed, slotMs: seed % 2 ? 400 : 600 }), set = sim.cfg.providers; set[1]!.callsPerSecond = 0.6; sim.world.providers[2]!.maxAccounts = set[2]!.maxAccounts = 10; set[2]!.callsPerSecond = 0.9;
+    try { sim.start(); let i = 0; sim.every(1, () => sim.order(`m${i++ % 10}`, "long"), 0.7); sim.rooms("m0", 1); await sim.run(100); const gone = sim.roomRecs.filter((r) => r.t > 15 && !(r.usd > 0)); assert.equal(gone.length, 0, `seed ${seed}: no opening for ${gone.length} s, the last ${gone.at(-1)?.t.toFixed(0)} s after the start`); } finally { sim.close(); } }
 });
