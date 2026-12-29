@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import bs58 from "bs58";
-import { ComputeBudgetProgram, Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { RC, U, core, test } from "../../rewrite/e2e/world.js";
@@ -112,10 +112,10 @@ test("FIRST_DAY saver and outsider start while nobody has a position; those that
 
 // ---- the second team (aw6-keeper-1226): ten seats that fall under their line together, on a pool of $50,000 with $5,000 in its buffer
 /** `habits`: the nodes of the saver; `then`: what happens when the price falls. How long was somebody under his line without being closed? */
-const fall = async (habits: Habit[], o: { slotMs?: [number, number]; then?: (s: Sim) => void; more?: (s: Sim) => Promise<void>; slots?: number } = {}): Promise<{ s: Sim; see: Watch; k: ReturnType<Sim["saver"]> }> => {
-  const s = new Sim(11); s.slotMs = o.slotMs ?? [240, 240]; const p = await s.market("T0", 50_000), l = Array.from({ length: 10 }, () => s.sit(p, 900, true, 2_300)), see = new Watch(s, p, l); await o.more?.(s); const k = s.saver(nodes(s, habits), { perMin: 240 }); await s.run(60); o.then?.(s); s.price(p, 0.35); await s.run(o.slots ?? 900); return { s, see, k };
+const fall = async (habits: Habit[], o: { slotMs?: [number, number]; then?: (s: Sim) => void; more?: (s: Sim) => Promise<void>; slots?: number } = {}): Promise<{ s: Sim; see: Watch; k: ReturnType<Sim["saver"]>; /** the mark at the end, as a part of what it was before the price fell to 0.35 of it */ mark: number }> => {
+  const s = new Sim(11); s.slotMs = o.slotMs ?? [240, 240]; const p = await s.market("T0", 50_000), l = Array.from({ length: 10 }, () => s.sit(p, 900, true, 2_300)), see = new Watch(s, p, l); await o.more?.(s); const k = s.saver(nodes(s, habits), { perMin: 240 }); await s.run(60); o.then?.(s); const at = () => Number(s.w.M(p.l.market).markPrice), was = at(); s.price(p, 0.35); await s.run(o.slots ?? 900); return { s, see, k, mark: at() / was };
 };
-const safe = (x: { see: Watch; k: ReturnType<Sim["saver"]> }, c: any, most: number): void => { assert.ok(x.see.s.fullest().part <= 0.5, x.see.s.fullest().ops); c.diagnostic(`under the line for ${x.see.under} slots at most, ${x.see.broke.size} broke, the buffer paid $${x.see.paid.toFixed(2)}, ${JSON.stringify(x.k.sends)}`); assert.ok(x.see.under <= most, `${x.see.under} slots`); assert.equal(x.see.broke.size, 0); assert.ok(x.see.paid <= 0.01); };
+const safe = (x: { see: Watch; k: ReturnType<Sim["saver"]>; mark?: number }, c: any, most: number): void => { assert.ok(x.see.s.fullest().part <= 0.5, x.see.s.fullest().ops); c.diagnostic(`${x.mark === undefined ? "" : `mark at ${x.mark.toFixed(3)}, `}under the line for ${x.see.under} slots at most, ${x.see.broke.size} broke, the buffer paid $${x.see.paid.toFixed(2)}, ${JSON.stringify(x.k.sends)}`); assert.ok((x.mark ?? 0) <= 0.56, `the mark stands at ${x.mark}: nobody is under a line that does not move`); assert.ok(x.see.under <= most, `${x.see.under} slots`); assert.equal(x.see.broke.size, 0); assert.ok(x.see.paid <= 0.01); };
 for (const [name, habits] of [["the first", [{ stops: 5_000 }, {}]], ["the second", [{}, { stops: 5_000 }]]] as [string, Habit[]][]) test(`AW6_F1A one of two nodes stands still, ${name}`, T, async (c) => safe(await fall(habits), c, 12));
 test("AW6_F1B slots of 500 ms get twice as fast, and one of two nodes dies", T, async (c) => { let dead = false; safe(await fall([{}, { also: () => (dead ? Promise.reject(new Error("fetch failed")) : undefined) }], { slotMs: [500, 500], then: (s) => { s.slotMs = [240, 240]; dead = true; } }), c, 12); });
 /** what a node answers, changed */
@@ -127,6 +127,10 @@ test("AW6_F5 one of three nodes forges its clock, 110 slots ahead, for 60 slots,
 });
 for (const [name, n, most] of [["the only node", 1, 20], ["one of two nodes", 2, 12]] as const) test(`AW6_F4 ${name} refuses every request with one seat of another market in it`, T, async (c) => {
   let bad = ""; const no: Habit = { also: (m, a) => { if (m === "getMultipleAccounts" && a[0].some((k: any) => k.toBase58() === bad)) throw new Error("failed to get info about accounts: account is excluded"); return undefined; } }; safe(await fall(n === 1 ? [no] : [no, {}], { more: async (s) => { const q = await s.market("T1", 50_000); bad = s.sit(q, 500, true, 9_000).pfl.toBase58(); } }), c, most);
+});
+// (some nodes call it a fault of their own, -32603: that is asked again, but not for ever)
+for (const [name, broken] of [["with one seat of another market in it", (l: string[], bad: string) => l.includes(bad)], ["for more than 30 accounts", (l: string[]) => l.length > 30]] as const) test(`AW6_F4_INNER the only node says -32603 to every request ${name}`, T, async (c) => {
+  let bad = ""; const no: Habit = { also: (m, a) => { if (m === "getMultipleAccounts" && broken(a[0].map((k: any) => k.toBase58()), bad)) throw new Error('500 Internal Server Error: {"jsonrpc":"2.0","error":{"code":-32603,"message":"Internal error"},"id":"1"}'); return undefined; } }; safe(await fall([no], { more: async (s) => { const q = await s.market("T1", 50_000); bad = s.sit(q, 500, true, 9_000).pfl.toBase58(); } }), c, 20);
 });
 test("LIAR one of three nodes shows 30 seats that are well as if they had no money, and passes on whatever it gets: the pool at its stop is served as ever; what the lie costs", T, async (c) => {
   const x = await stage({ wins: 5 }), { s } = x, { w } = s, crowd = await s.market("T1", 200_000), ids = new Set(Array.from({ length: 30 }, () => s.sit(crowd, 100, true, 9_000).pfl.toBase58())); let passed = 0, fees = 0;
@@ -221,3 +225,12 @@ test("AW9_PYTH a market on a public feed without a pool, as the earlier exchange
   const o = outsider(s), k = s.saver([s.node()]); await s.run(100); assert.equal(o.verdict().code, 0, JSON.stringify(o.verdict())); w.post(f, 104n * U); let worst = 0, last = ""; s.each.push(() => { const v = o.verdict(); if (v.code > worst) { worst = v.code; last = v.reasons[0]; } }); await s.run(900); const mark = Number(w.M(l.market).markPrice) / 1e6; c.diagnostic(`mark ${mark}, ${worst} ${last}, ${JSON.stringify(k.sends)}`); assert.ok(Math.abs(mark - 104) < 0.5, `${mark}`); assert.equal(worst, 0, last); assert.deepEqual(k.facts().unread, []); assert.equal(k.sends.refused, 0);
 });
 void RC;
+test("CLOSED on the exchange of the launch nobody gets an account but a pool and a seat, and a seat trades in its own market alone: the saver counts on one position in the first place of each", T, async () => {
+  const s = new Sim(1), p = await s.market("T0", 50_000), q = await s.market("T1", 50_000), { w } = s, a = s.sit(p, 1_000, true, 9_000), P = w.ids.percolator, his = Keypair.generate(), own = Keypair.generate(); w.set(his.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000);
+  const make = (): ReturnType<typeof core.createPortfolioIxs> => core.createPortfolioIxs(P, { dex: w.dex.publicKey, portfolio: own.publicKey, owner: his.publicKey, payer: w.admin.publicKey }); assert.notEqual(w.get(w.dex.publicKey)!.data[7], 0, "closed");
+  const no = w.send(make(), [own, his]); assert.equal(no.ok, false, "an account of his own"); assert.match(no.logs.join(), /missing required signature/); assert.equal(w.get(own.publicKey), null);
+  // it is that signature alone which keeps him out, and the exchange is an address of the RiskController, which signs for pools and seats only
+  assert.ok(w.dex.publicKey.equals(RC.deriveClosedDex(w.ids.risk_controller, P, w.mint))); assert.equal(PublicKey.isOnCurve(w.dex.publicKey.toBytes()), false); const signed = make(); for (const x of signed[1].keys) if (x.pubkey.equals(w.dex.publicKey)) x.isSigner = true; assert.ok(w.send(signed, [own, his]).ok);
+  // who holds a seat can not trade with it at Core: it belongs to an address of the program too
+  const b = s.sit(q, 1_000, false, 9_000); for (const k of [a, b]) assert.equal(PublicKey.isOnCurve(w.P(k).owner.toBytes()), false); assert.equal(w.send(w.tradeIxs(q.l.market, a, b, U), [a.kp, b.kp]).ok, false); for (const k of [a, b, p.lp, q.lp]) assert.deepEqual(w.P(k).legs.map((l) => l.index), [0]);
+});
