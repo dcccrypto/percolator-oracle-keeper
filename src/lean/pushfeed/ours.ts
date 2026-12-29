@@ -45,6 +45,8 @@ export class Ours {
     } catch (e) { if (this.records.size) return this.log("the launcher's records were not shown: new markets wait"); throw e; }
     if (!this.records.size) throw new Said("no record of the launcher was shown");
   }
+  /** the relay of this market, if a config of any exchange of ours launched it: enough to know whether its account has to be read */
+  launched(m: Named): string | undefined { const r = this.records.get(nameOf(m)); return r && [...this.stack.exchanges.values()].some((l) => l.has(r.under)) ? r.relay : undefined; }
   /** the relay of this market, if it is one of ours: on `dex`, and launched under a config of that exchange */
   relayOf(m: Named, dex: string): string | undefined { const r = this.records.get(nameOf(m)); return r && this.stack.exchanges.get(dex)?.has(r.under) ? r.relay : undefined; }
 }

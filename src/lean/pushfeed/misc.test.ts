@@ -10,7 +10,7 @@ import { DEVNET_GENESIS, EndpointRing, MAINNET_GENESIS, expectedGenesis, type Pu
 import { parseConfig } from "./config.ts";
 import { chunk, ensureLut, LUT_EXTEND_CHUNK, lutMissing, lutPlan } from "./lut.ts";
 import { errText, pfp, Said } from "./log.ts";
-import { clockAccount, feedAccount, setAccount, PROG, SET } from "./testkit.ts";
+import { clockAccount, feedAccount, manifestOf, setAccount, PROG, SET } from "./testkit.ts";
 import { loadPolicy } from "./policy.ts";
 import { expandUserPolicy, type FeedEvent } from "./user-policy.ts";
 import { fakeProvider, pumpPools } from "../price/testkit.ts";
@@ -58,7 +58,7 @@ test("failover: switches only after 2 failures AND only to an endpoint that repo
 });
 
 test("config: what is required, flags, mainnet genesis refused, limits", () => {
-  const base = { PFP_RPC_URL: "https://devnet.example", PFP_KEYPAIR: "/k.json", PFP_PROGRAM_ID: "p", PFP_SET: "s", PFP_PROVIDERS: "/p.json", PFP_CORE_PROGRAM: "c", PFP_RELAY_PROGRAM: "r" };
+  const base = { PFP_RPC_URL: "https://devnet.example", PFP_KEYPAIR: "/k.json", PFP_PROGRAM_ID: "p", PFP_SET: "s", PFP_PROVIDERS: "/p.json", PFP_CORE_PROGRAM: "c", PFP_RELAY_PROGRAM: "r", PFP_MANIFEST: "/m.json" };
   const c = parseConfig(base, []); assert.equal(c.live, false); assert.equal(c.tickMs, 10_000); assert.equal(c.feedsEveryMs, 3_000); assert.equal(parseConfig(base, ["--live"]).live, true); assert.throws(() => parseConfig(base, ["--yolo"]), /unknown argument/);
   for (const k of ["PFP_PROVIDERS", "PFP_RPC_URL", "PFP_SET", "PFP_CORE_PROGRAM"]) assert.throws(() => parseConfig({ ...base, [k]: "" }, []), new RegExp(`${k} is required`));
   assert.throws(() => parseConfig({ ...base, PFP_EXPECT_GENESIS: MAINNET_GENESIS }, []), /mainnet/); assert.throws(() => parseConfig({ ...base, PFP_TICK_MS: "10" }, []), /PFP_TICK_MS/);
@@ -145,7 +145,7 @@ async function entryFixture() {
   const kp = Keypair.generate(), ev: FeedEvent = { pf: 1, op: "feed", f: Keypair.generate().publicKey.toBase58(), m: mint, s: "FIX", d: 6, u: -9, p: [["ps", pools.at[0]!, "SOL"]], t: "thin", g: [] }, pol = loadPolicy(expandUserPolicy(ev));
   const accounts = new Map<string, AccountInfo<Buffer>>([[SYSVAR_CLOCK_PUBKEY.toBase58(), clockAccount(Date.now() / 1000)], [SET.toBase58(), setAccount({ keys: [{ key: Keypair.generate().publicKey }, { key: kp.publicKey }, { key: Keypair.generate().publicKey }], confCapBps: 100n })], [ev.f, feedAccount({ policyHash: pol.hash, unitExp: -9, aggCount: 1n })]]);
   const nodes = await Promise.all(KEYS.map((k) => fakeProvider(pools.accounts, k))), now = Math.floor(Date.now() / 1000), feedsFile = file("feeds.json", JSON.stringify({ v: 1, program: PROG.toBase58(), set: SET.toBase58(), cursor: "done", feeds: [{ event: ev, createdAt: now }], pending: [], wakes: [], used: [], places: [ev.f], nextWalkAt: now + 3_600 }));
-  const env = (rpc: string) => ({ PFP_RPC_URL: rpc, PFP_KEYPAIR: file("key.json", JSON.stringify([...kp.secretKey])), PFP_PROGRAM_ID: PROG.toBase58(), PFP_SET: SET.toBase58(), PFP_RELAY_PROGRAM: PROG.toBase58(), PFP_CORE_PROGRAM: PROG.toBase58(), PFP_USER_FEEDS_STATE: feedsFile, PFP_HEALTH_FILE: path.join(dir, "h.json"), PFP_LUT_FILE: path.join(dir, "lut.json"),
+  const env = (rpc: string) => ({ PFP_RPC_URL: rpc, PFP_KEYPAIR: file("key.json", JSON.stringify([...kp.secretKey])), PFP_PROGRAM_ID: PROG.toBase58(), PFP_SET: SET.toBase58(), PFP_RELAY_PROGRAM: PROG.toBase58(), PFP_MANIFEST: file("m.json", manifestOf(PROG, SET)), PFP_CORE_PROGRAM: PROG.toBase58(), PFP_USER_FEEDS_STATE: feedsFile, PFP_HEALTH_FILE: path.join(dir, "h.json"), PFP_LUT_FILE: path.join(dir, "lut.json"),
     PFP_PROVIDERS: file("providers.json", JSON.stringify(nodes.map((n, i) => ({ url: n.url, header: "x-api-key", keyFile: file(`k${i}`, KEYS[i]!) })))) });
   return { dir, kp, accounts, env, pol, nodes, close: () => nodes.forEach((n) => n.close()) };
 }

@@ -12,6 +12,7 @@ import { PublicKey, type AccountInfo, type Commitment, type Finality } from "@so
 import { MAGIC, STATUS, ADAPTER_CFG_SIZE, AdapterOff } from "../vendor/percolator-cli/lean/constants.js";
 import { deriveOracleAuth } from "../vendor/percolator-cli/lean/instructions.js";
 import { parseMarket } from "../vendor/percolator-cli/lean/parsers.js";
+import type { Ours } from "./ours.ts";
 import { parseMarket as parseMarket2, STATUS as STATUS2 } from "../rewrite/vendor/core2/index.js";
 import { deriveRelayPda, parseRelayCfg, RELAY_CFG_SIZE, RELAY_VERSION, SOURCE_PUSH } from "../rewrite/vendor/companions/feedrelay.js";
 import { deriveRoot, parseRoot, ROOT_SIZE } from "./client.ts";
@@ -56,7 +57,7 @@ export interface FeedConn {
   getProgramAccounts(program: PublicKey, o: { commitment?: Commitment; filters?: { dataSize: number }[] }): Promise<readonly { pubkey: PublicKey; account: { data: Buffer } }[]>;
 }
 export interface UserFeedsOpts {
-  conn: FeedConn; programId: PublicKey; set: PublicKey; /** OracleAdapter and Core program ids: what "a market uses it" means */ adapterProgram: PublicKey; coreProgram: PublicKey; /** the stack of the rewritten Core: markets are found by their relay, and `adapterProgram` is not asked */ relayProgram?: PublicKey;
+  conn: FeedConn; programId: PublicKey; set: PublicKey; /** OracleAdapter and Core program ids: what "a market uses it" means */ adapterProgram: PublicKey; coreProgram: PublicKey; /** the stack of the rewritten Core: markets are found by their relay, and `adapterProgram` is not asked */ relayProgram?: PublicKey; /** with it: which markets are ours. Anybody can point a relay at one of our feeds, for a market in our Core that costs nothing: an exchange of one's own with a worthless coin (MakeDex) */ ours?: Pick<Ours, "know" | "launched" | "relayOf">;
   stateFile: string; /** a second place for a copy of it, once an hour */ copyFile?: string; log: Log; now?: () => number; marketsPerCheck?: number;
   /** how many tokens have a place, and how many accounts a look at all of them may need (price/index.ts, `carries`) */ most?: Most;
   /** feeds that always have one, whatever becomes of them: the launch markets */ first?: string[];
@@ -97,6 +98,7 @@ export class UserFeeds {
   private listed = false; // it has its list
   private readonly logAddress: PublicKey;
   constructor(private o: UserFeedsOpts) {
+    if (o.relayProgram && !o.ours) throw new Error("with a relay program it has to be said which markets are ours");
     const { most = { tokens: USER_FEEDS_MAX, accounts: Infinity }, first = [], fine = () => false } = o;
     this.seats = new Places({ most, first, cost: (f) => { const a = this.accepted.get(f), m = a && marketOf(a.lp.policy.market, a.lp.policy); return a && (m ? [accountsOf(m, (p) => fine(p) === true), accountsOf(m, (p) => fine(p) !== false)] : [0, 0]); } }, DEAREST);
     this.logAddress = feedLogAddress(o.programId, o.set); this.nextWalkAt = this.nowSec() + REWALK_SEC; this.load();
@@ -321,16 +323,18 @@ export class UserFeeds {
     const key = (b: Buffer, o: number) => new PublicKey(b.subarray(o, o + 32)), relay = this.o.relayProgram;
     // whole accounts (312 B or 352 B each): the repo allows partial reads only at reviewed sites (no-market-dataslice.test.ts)
     const all = (await Promise.all((relay ? [RELAY_CFG_SIZE] : ADAPTER_SIZES).map((dataSize) => conn.getProgramAccounts(relay ?? adapterProgram, { commitment: "confirmed", filters: [{ dataSize }] })))).flat();
-    const bound = all.flatMap(({ pubkey, account: { data: d } }): { adapter: PublicKey; feed: string; market: PublicKey }[] => {
+    let bound = all.flatMap(({ pubkey, account: { data: d } }): { adapter: PublicKey; feed: string; market: PublicKey; marketId?: bigint }[] => {
       if (relay) {
         let r: ReturnType<typeof parseRelayCfg>; try { r = parseRelayCfg(Buffer.from(d)); } catch { return []; }
         const feed = r.sourceAccount.toBase58();
-        return r.version === RELAY_VERSION && r.sourceType === SOURCE_PUSH && r.percolator.equals(coreProgram) && r.sourceOwner.equals(this.o.programId) && this.accepted.has(feed) ? [{ adapter: pubkey, feed, market: r.market }] : [];
+        return r.version === RELAY_VERSION && r.sourceType === SOURCE_PUSH && r.percolator.equals(coreProgram) && r.sourceOwner.equals(this.o.programId) && this.accepted.has(feed) ? [{ adapter: pubkey, feed, market: r.market, marketId: r.marketId }] : [];
       }
       if (!ADAPTER_SIZES.includes(d.length) || d.readUInt32LE(0) !== MAGIC.ADAPTER || !key(d, AdapterOff.percProg).equals(coreProgram)) return [];
       return [...new Set([AdapterOff.feedAccount, AdapterOff.quoteFeed].map((o) => key(d, o).toBase58()))].filter((f) => this.accepted.has(f))
         .map((feed) => ({ adapter: pubkey, feed, market: key(d, AdapterOff.market) }));
     });
+    // only markets that our launcher made, each with the relay that its record names: with others anybody could keep a place for good, for a token that nobody of ours trades, until nobody can list a new one. Without the records nothing is known, and nothing changes
+    const { ours } = this.o; if (relay) { const named = (b: (typeof bound)[0]) => ({ market: b.market.toBase58(), marketId: b.marketId! }); await ours!.know(bound.map(named)); bound = bound.filter((b) => ours!.launched(named(b)) === b.adapter.toBase58()); }
     // a few hundred new adapters at a time, so a flood of them never holds up a tick
     let fresh = 0; const known = new Set(bound.map((b) => b.adapter.toBase58()));
     for (const k of [...this.auths.keys()]) if (!known.has(k)) this.auths.delete(k);
@@ -350,9 +354,9 @@ export class UserFeeds {
         const info = infos[n]; this.quiet.set(k, (this.quiet.get(k) ?? 0) + 1);
         if (!info || !info.owner.equals(coreProgram)) return;
         try {
-          const m = relay ? parseMarket2(Buffer.from(info.data)) : parseMarket(Buffer.from(info.data)); if (m.status !== (relay ? STATUS2 : STATUS).ACTIVE) return;
+          const m2 = relay ? parseMarket2(Buffer.from(info.data)) : undefined, m = m2 ?? parseMarket(Buffer.from(info.data)); if (m.status !== (relay ? STATUS2 : STATUS).ACTIVE) return; const its = m2 && ours!.relayOf({ market: k, marketId: m2.marketId }, m2.dex.toBase58()); /* (the number and the exchange as the market itself has them now) */
           const open = m.oiLong > 0n || m.oiShort > 0n;
-          for (const b of byMarket.get(k)!) if (m.oracleAuth.equals(this.authOf(b.adapter))) { used.add(b.feed); this.quiet.set(k, 0); if (open) held.add(b.feed); }
+          for (const b of byMarket.get(k)!) if ((!m2 || its === b.adapter.toBase58()) && m.oracleAuth.equals(this.authOf(b.adapter))) { used.add(b.feed); this.quiet.set(k, 0); if (open) held.add(b.feed); }
         } catch { /* not a market */ }
       });
     }
