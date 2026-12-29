@@ -101,8 +101,8 @@ export class Node {
   ebbs(): boolean { return Math.abs(this.env.now() - this.heardAt) <= SILENT_MS && this.until(STEADY) - this.env.now() < BREAK_MS; }
   /** it has just shown that its chain has not (who shows nothing says nothing): for the health text */
   stood(g: Going): boolean { return this.seen.length > 0 && Math.abs(this.env.now() - this.heardAt) <= SILENT_MS && !this.going(g) && !(g === STEADY && this.slow()); }
-  /** nobody else has asked it for a while: which slot is it at? */
-  async hear(): Promise<void> { const t = this.env.now(); if (Math.abs(t - this.heardAt) < SILENT_MS / 2 || !this.may()) return; const s = await this.call("getSlot", [{ commitment: "confirmed" }], FRAME_CHARS).catch(() => undefined); if (isSlot(s)) await this.steady(s); }
+  /** nobody else has asked it for a while (or we have only begun, and its next slot is the first that counts): which slot is it at? */
+  async hear(): Promise<void> { const t = this.env.now(); if ((this.made && Math.abs(t - this.heardAt) < SILENT_MS / 2) || !this.may()) return; const s = await this.call("getSlot", [{ commitment: "confirmed" }], FRAME_CHARS).catch(() => undefined); if (isSlot(s)) await this.steady(s); }
   /** What we have not seen ourselves (we have just started) the time of that block says, or of one of the two before it: a slot may have no block, and a call may be refused. Who does not say it is not believed until we have seen it */
   private date(g: Going): Promise<void> | undefined {
     const t = this.env.now(); if (this.dating.has(g) || Math.abs(t - (this.datedAt.get(g) ?? -Infinity)) < (this.going(g, g.ms - 6 * g.again) ? RENEW_MS : g.again)) return this.dating.get(g); this.datedAt.set(g, t);
