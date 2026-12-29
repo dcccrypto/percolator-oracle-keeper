@@ -42,7 +42,7 @@ export class Node {
   private seen: { t: number; slot: number }[] = []; private dating = new Map<Going, Promise<void>>(); private datedAt = new Map<Going, number>();
   private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
   /** (it starts with none kept and asks only when they are all there: a process that starts again and again makes no more calls than one that runs) */
-  constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) { this.filledAt = env.now(); }
+  constructor(readonly name: string, private env: Env, private cfg: ProviderCfg, /** which of the two anybody asks for here */ private rules: Going[] = [STEADY, SETTLED]) { this.filledAt = env.now(); }
   get most(): number { return this.cfg.maxAccounts ?? 100; }
   get limited(): boolean { return this.cfg.callsPerSecond !== undefined; }
   /** may it be asked `n` times now? Whoever asks looks here first: the limit holds for orders too */
@@ -74,17 +74,23 @@ export class Node {
   async slot(): Promise<number> { const s = await this.call("getSlot", [{ commitment: "processed" }], FRAME_CHARS); return isSlot(s) ? s : this.bad(); }
 
   /** has its chain made its last `slots` within `ms`, as of `slot`? (either way: our clock may jump) */
-  private going(g: Going, slot: number): boolean { const t = this.env.now(); return this.seen.some((x) => x.slot <= slot - g.slots && Math.abs(t - x.t) <= g.ms); }
+  private going(g: Going, slot: number, ms = g.ms): boolean { const t = this.env.now(); return this.seen.some((x) => x.slot <= slot - g.slots && Math.abs(t - x.t) <= ms); }
   /** it has just shown that its chain has not (who shows nothing says nothing) */
   stood(g: Going): boolean { const last = this.seen.at(-1); return !!last && Math.abs(this.env.now() - last.t) <= SILENT_MS && !this.going(g, last.slot); }
-  /** What we have not seen ourselves (we have just started) the time of that block says. Who does not say it is not believed until we have seen it */
-  private async date(g: Going, slot: number): Promise<void> {
-    const t = this.env.now(); if (this.dating.has(g) || Math.abs(t - (this.datedAt.get(g) ?? -Infinity)) < g.again || !this.may()) return this.dating.get(g);
-    const of = slot - g.slots; /* (it may have had no block: then of a later one, `again`) */ this.datedAt.set(g, t);
-    const asked = this.call("getBlockTime", [of], FRAME_CHARS).then((x) => { if (isSlot(x)) this.seen.unshift({ t: x * 1_000, slot: of }); }, () => {}).finally(() => { this.dating.delete(g); }); this.dating.set(g, asked); return asked;
+  /** What we have not seen ourselves (we have just started) the time of that block says, or of one of the two before it: a slot may have no block, and a call may be refused. Who does not say it is not believed until we have seen it */
+  private date(g: Going, slot: number): Promise<void> | undefined {
+    const t = this.env.now(); if (this.dating.has(g) || Math.abs(t - (this.datedAt.get(g) ?? -Infinity)) < g.again) return this.dating.get(g); this.datedAt.set(g, t);
+    const asked = (async () => {
+      for (let i = 0; i < 3; i++) {
+        // no picture is of use before STEADY is known, so its question has the next call of a limited one
+        for (; !this.may(); await this.env.sleep(100)) if (g !== STEADY || this.env.now() - t > MOST_REST_MS) return;
+        const of = slot - g.slots - i, x = await this.call("getBlockTime", [of], FRAME_CHARS).catch(() => undefined); if (isSlot(x)) { this.seen.unshift({ t: x * 1_000, slot: of }); return; }
+      }
+    })().finally(() => { this.dating.delete(g); }); this.dating.set(g, asked); return asked;
   }
   private async steady(slot: number): Promise<boolean> {
-    await Promise.all([STEADY, SETTLED].map((g) => this.going(g, slot) || this.date(g, slot)));
+    // (what a block said wears off before we have seen as many slots ourselves: it is asked again before that, and nobody waits for it)
+    await Promise.all(this.rules.map((g) => { if (this.going(g, slot, g.ms - 6 * g.again)) return; const asked = this.date(g, slot); return this.going(g, slot) ? undefined : asked; }));
     const t = this.env.now(), last = this.seen.at(-1); if (!last || Math.abs(t - last.t) >= 1_000) this.seen = [...this.seen.filter((x) => Math.abs(t - x.t) <= SETTLED.ms), { t, slot }];
     return this.going(STEADY, slot);
   }

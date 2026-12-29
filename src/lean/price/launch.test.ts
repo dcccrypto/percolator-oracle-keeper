@@ -79,7 +79,7 @@ for (const [what, lie] of Object.entries(LIES)) test(`the ten markets, one provi
   // the clock runs 20 times as fast; each of the three is the liar in a run of its own
   await Promise.all([0, 1, 2].map(async (liar) => {
     const SPEED = 20, t0 = Date.now(), now = () => t0 + (Date.now() - t0) * SPEED, truth = chain(), lies = lie(truth), slot = () => Math.floor(now() / 400), js = (a?: Account | null) => (a ? { owner: a.owner, data: [a.data.toString("base64"), "base64"] } : null);
-    const env = { now, log: () => {}, store: { get: () => undefined, set: () => {} }, sleep: (n: number) => sleep(n / SPEED), fetch: (async (u: string, o: { body: string }) => { const j = JSON.parse(o.body), w = u.includes(`p${liar}`) ? lies : truth; return Response.json({ result: j.method === "getSlot" ? slot() : { context: { slot: slot() }, value: j.params[0].map((k: string) => js(w.get(k))) } }); }) as unknown as typeof fetch };
+    const env = { now, log: () => {}, store: { get: () => undefined, set: () => {} }, sleep: (n: number) => sleep(n / SPEED), fetch: (async (u: string, o: { body: string }) => { const j = JSON.parse(o.body), w = u.includes(`p${liar}`) ? lies : truth; return Response.json({ result: j.method === "getSlot" ? slot() : j.method === "getBlockTime" ? Math.floor((j.params[0] as unknown as number) * 0.4) : { context: { slot: slot() }, value: j.params[0].map((k: string) => js(w.get(k))) } }); }) as unknown as typeof fetch };
     const p = createPrices(env, { providers: [0, 1, 2].map((i) => ({ url: `https://p${i}/` })), markets: F.markets, devnet: false });
     try {
       await sleep((4 * 60_000) / SPEED);
