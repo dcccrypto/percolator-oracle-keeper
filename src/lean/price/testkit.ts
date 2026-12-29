@@ -28,6 +28,7 @@ export async function fakeProvider(accounts: Made, key: string): Promise<Provide
   const s = http.createServer((q, r) => { let t = ""; q.on("data", (d) => (t += d)); q.on("end", () => {
     me.calls++; const j = JSON.parse(t), end = (o: object) => r.end(JSON.stringify({ jsonrpc: "2.0", id: j.id, ...o })); if (me.mode === "hangs") return; r.setHeader("content-type", "application/json");
     if (me.mode === "refuses" || q.headers["x-api-key"] !== key) { if (me.calls % 2) r.statusCode = 401; end({ error: { code: -32401, message: `bad key ${q.headers["x-api-key"]} at ${q.url}`, data: key } }); return; }
+    if (j.method === "getBlockTime") return end({ result: Math.floor((j.params[0] * 400) / 1_000) });
     if (j.method !== "getSlot") for (const k of j.params[0]) me.asked.add(k);
     end({ result: j.method === "getSlot" ? slot() - me.behind : { context: { slot: slot() - 1 - me.behind }, value: j.params[0].map((k: string) => js(accounts.get(k))) } });
   }); });

@@ -7,8 +7,18 @@ export interface Env {
 }
 export interface ProviderCfg { url: string; headers?: Record<string, string>; /** accounts in a call; 100 when left out */ maxAccounts?: number; /** calls that this process may make, whoever waits; no limit when left out */ callsPerSecond?: number }
 export interface Account { owner: string; data: Buffer }
-/** one answer: the slot of the state, and the accounts in it (null = not there) */
-export interface Picture { slot: number; at: Map<string, Account | null> }
+/** one answer: the slot of the state, and the accounts in it (null = not there). `steady`: its chain has not just stood still (STEADY), so prices may be made of it */
+export interface Picture { slot: number; at: Map<string, Account | null>; steady: boolean }
+
+/**
+ * After a stop of the chain the pools still have the prices of before it, for as long as nobody has traded in them. So what a provider shows counts by how long its chain has been going again: STEADY for a price at all, SETTLED for
+ * openings (README, "After a stop of the chain"). `slots`: so many it must have made, within `ms`: a slower pace or a short stop changes nothing, and after a longer one the wait ends with the slots, whatever the pools do.
+ * Each provider is judged by its own slots alone, so a wrong one can neither free nor stop another. `again`: how often we ask when a block was, where we have not seen it ourselves
+ */
+export interface Going { slots: number; ms: number; again: number }
+export const STEADY: Going = { slots: 150, ms: 130_000, again: 1_000 }, SETTLED: Going = { slots: 1_500, ms: 1_200_000, again: 10_000 };
+/** a provider that has shown nothing for so long says nothing of now */
+const SILENT_MS = 20_000;
 
 /** a call that has no answer by then has none */
 const CALL_MS = 1_500;
@@ -28,6 +38,8 @@ async function text(r: Response, most: number): Promise<string> {
 
 export class Node {
   ok = 0; failed = 0; /** of the last failure: the HTTP status, the number of a JSON-RPC error, 1 = no answer in time, 2 = not an answer, 3 = too long */ code = 0;
+  /** slots of its chain, and when they were: one a second as we saw them; before these, what it says of single blocks */
+  private seen: { t: number; slot: number }[] = []; private dating = new Map<Going, Promise<void>>(); private datedAt = new Map<Going, number>(); private tries = 0;
   private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
   /** (it starts with none kept and asks only when they are all there: a process that starts again and again makes no more calls than one that runs) */
   constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) { this.filledAt = env.now(); }
@@ -61,11 +73,28 @@ export class Node {
   /** the newest slot that it knows of */
   async slot(): Promise<number> { const s = await this.call("getSlot", [{ commitment: "processed" }], FRAME_CHARS); return isSlot(s) ? s : this.bad(); }
 
+  /** has its chain made its last `slots` within `ms`, as of `slot`? (either way: our clock may jump) */
+  private going(g: Going, slot: number): boolean { const t = this.env.now(); return this.seen.some((x) => x.slot <= slot - g.slots && Math.abs(t - x.t) <= g.ms); }
+  /** it has just shown that its chain has not (who shows nothing says nothing) */
+  stood(g: Going): boolean { const last = this.seen.at(-1); return !!last && Math.abs(this.env.now() - last.t) <= SILENT_MS && !this.going(g, last.slot); }
+  /** What we have not seen ourselves (we have just started) the time of that block says. Who does not say it is not believed until we have seen it */
+  private async date(g: Going, slot: number): Promise<void> {
+    const t = this.env.now(); if (this.dating.has(g) || Math.abs(t - (this.datedAt.get(g) ?? -Infinity)) < g.again || !this.may()) return this.dating.get(g);
+    const of = slot - g.slots - (this.tries++ % 4); /* (a slot may have no block) */ this.datedAt.set(g, t);
+    const asked = this.call("getBlockTime", [of], FRAME_CHARS).then((x) => { if (isSlot(x)) this.seen.unshift({ t: x * 1_000, slot: of }); }, () => {}).finally(() => { this.dating.delete(g); }); this.dating.set(g, asked); return asked;
+  }
+  private async steady(slot: number): Promise<boolean> {
+    await Promise.all([STEADY, SETTLED].map((g) => this.going(g, slot) || this.date(g, slot)));
+    const t = this.env.now(), last = this.seen.at(-1); if (!last || Math.abs(t - last.t) >= 1_000) this.seen = [...this.seen.filter((x) => Math.abs(t - x.t) <= SETTLED.ms), { t, slot }];
+    return this.going(STEADY, slot);
+  }
+
   /** these accounts, all of one moment */
   async picture(keys: string[]): Promise<Picture> {
     const r = (await this.call("getMultipleAccounts", [keys, { encoding: "base64", commitment: "confirmed" }], FRAME_CHARS + keys.length * ACCOUNT_CHARS)) as { context?: { slot?: unknown }; value?: unknown } | undefined;
     const slot = r?.context?.slot, v = r?.value; if (!isSlot(slot) || !Array.isArray(v) || v.length !== keys.length) return this.bad();
-    return { slot, at: new Map(keys.map((k, i) => { const a = v[i]; if (a === null) return [k, null]; if (typeof a?.owner !== "string" || typeof a?.data?.[0] !== "string") return this.bad(); return [k, { owner: a.owner, data: Buffer.from(a.data[0], "base64") }]; })) };
+    const steady = await this.steady(slot);
+    return { slot, steady, at: new Map(keys.map((k, i) => { const a = v[i]; if (a === null) return [k, null]; if (typeof a?.owner !== "string" || typeof a?.data?.[0] !== "string") return this.bad(); return [k, { owner: a.owner, data: Buffer.from(a.data[0], "base64") }]; })) };
   }
   private bad(): never { this.failed++; this.code = 2; throw new Refused(2); }
 }

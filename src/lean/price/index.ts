@@ -6,7 +6,7 @@
  *
  * Outside of that (two providers wrong or away) the answer is: no price.
  */
-import { Node, type Env, type Picture, type ProviderCfg } from "./nodes.ts";
+import { Node, SETTLED, STEADY, type Env, type Picture, type ProviderCfg } from "./nodes.ts";
 import { More, Plan, says, SHARED, type MarketCfg, type Says } from "./pools.ts";
 import { Rooms, ROOM_MS, type Limits } from "./room.ts";
 import { strike } from "./strike.ts";
@@ -92,13 +92,13 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     const node = nodes[i]!, plan = plans[i]!, calls: { ms: MarketCfg[]; keys: Set<string> }[] = [], more: MarketCfg[] = [];
     for (const m of ms) { const keys = plan.keys(m, deep), c = calls.find((x) => new Set([...x.keys, ...keys]).size <= node.most); if (c) { c.ms.push(m); keys.forEach((k) => c.keys.add(k)); } else calls.push({ ms: [m], keys: new Set(keys) }); }
     const make = async (c: (typeof calls)[number]) => {
-      const keys = [...c.keys], at: Picture["at"] = new Map(), none = (slot: number) => { for (const m of c.ms) use(m, undefined, slot); }; let slot = 0;
+      const keys = [...c.keys], at: Picture["at"] = new Map(), none = (slot: number) => { for (const m of c.ms) use(m, undefined, slot); }; let slot = 0, steady = true;
       if (keys.length > node.most && !deep) return none(0);
       for (let k = 0; k < keys.length; k += node.most) {
         while (!node.may()) { if (!on || !deep) return none(-1); await env.sleep(TICK_MS); }
-        try { const p = await node.picture(keys.slice(k, k + node.most)); slot = p.slot; for (const [x, a] of p.at) at.set(x, a); } catch { return none(0); }
+        try { const p = await node.picture(keys.slice(k, k + node.most)); slot = p.slot; steady &&= p.steady; for (const [x, a] of p.at) at.set(x, a); } catch { return none(0); }
       }
-      for (const m of c.ms) { let s: Says | undefined; try { s = says(m, at, plan, deep); } catch (e) { if (!(e instanceof More)) throw e; if (again) { more.push(m); continue; } } for (const l of m.pools) { const why = plan.mute.get(l.pool); if (why) mute[i]!.set(l.pool, { why, t: now() }); else mute[i]!.delete(l.pool); } use(m, s, slot); }
+      for (const m of c.ms) { let s: Says | undefined; try { s = says(m, at, plan, deep); } catch (e) { if (!(e instanceof More)) throw e; if (again) { more.push(m); continue; } } for (const l of m.pools) { const why = plan.mute.get(l.pool); if (why) mute[i]!.set(l.pool, { why, t: now() }); else mute[i]!.delete(l.pool); } use(m, steady || deep ? s : undefined, slot); }
     };
     if (deep) for (const c of calls) await make(c); else await Promise.all(calls.map(make));
     if (more.length) await ask(i, more, deep, use, false);
@@ -148,8 +148,9 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     mean(id) { const of = (looks.get(id) ?? []).filter((x) => now() - x.at <= MEAN_MS), n = of.at(-1), px = of.map((x) => x.px); return !n || of.length < LEAST || n.at - of[0]!.at < SPAN_MS ? undefined : { px: px.reduce((a, x) => a + x, 0) / px.length, at: n.at, low: Math.min(...px), high: Math.max(...px) }; },
     order: (id, side) => new Promise((done) => { prices.want(id); const q = wanted.get(id); if (q) q.done.push((r) => done(r && { px: r[side] })); else done(null); }),
     want(id) { const m = markets.get(id); if (on && m && !wanted.has(id)) wanted.set(id, question(m, false)); },
-    fine: (pool) => [true, false].find((x) => plans.filter((p) => p.fine(pool) === x).length >= 2), last: (id) => newest.get(id), room: (id) => rooms.room(id),
-    health: () => JSON.stringify({ nodes: nodes.map((n) => ({ name: n.name, ok: n.ok, failed: n.failed, code: n.code })), markets: Object.fromEntries([...markets].map(([k, m]) => { const l = prices.last(k), dead = muted(m); return [k, { ageMs: l ? Math.round(now() - l.at) : null, room: Math.floor(rooms.room(k)), ...(dead.length ? { dead: Object.fromEntries(dead) } : {}) }]; })) }),
+    fine: (pool) => [true, false].find((x) => plans.filter((p) => p.fine(pool) === x).length >= 2), last: (id) => newest.get(id),
+    /* (two of three: one that is wrong can neither let anybody open nor stop it) */ room: (id) => (nodes.filter((n) => n.stood(SETTLED)).length >= 2 ? 0 : rooms.room(id)),
+    health: () => JSON.stringify({ nodes: nodes.map((n) => ({ name: n.name, ok: n.ok, failed: n.failed, code: n.code, ...(n.stood(STEADY) ? { steady: false } : {}) })), markets: Object.fromEntries([...markets].map(([k, m]) => { const l = prices.last(k), dead = muted(m); return [k, { ageMs: l ? Math.round(now() - l.at) : null, room: Math.floor(rooms.room(k)), ...(dead.length ? { dead: Object.fromEntries(dead) } : {}) }]; })) }),
     stop() { on = false; for (const q of wanted.values()) open.add(q); wanted.clear(); for (const q of [...open]) end(q, null); },
   };
   prices.set(cfg.markets); every(TICK_MS, tick);

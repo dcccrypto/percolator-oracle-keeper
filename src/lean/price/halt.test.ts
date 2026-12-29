@@ -1,0 +1,88 @@
+/**
+ * The chain stands still and goes on: until somebody trades in them its pools have the prices of before. Nobody may be served with one of these, and after a short stop nobody may wait longer than before.
+ * SOL goes from $150 to $180 while the chain stands, so a token that is priced in SOL goes from $1.00 to $1.20; the pools hear of it `late` slots after the chain goes on.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Sim, type SimOpts } from "./corpus/sim.ts";
+import type { Fault } from "./corpus/world.ts";
+import type { Prices, Reading } from "./index.ts";
+import { SETTLED, STEADY } from "./nodes.ts";
+
+const OLD = 1, NEW = 1.2, STOP = 60, sol: SimOpts["markets"] = [{ id: "A", sol: true, pools: [{ kind: "cl", depth: 500_000 }] }], usdc: SimOpts["markets"] = [{ id: "A", pools: [{ kind: "cp", depth: 500_000 }] }];
+interface Served { came: number; after?: number; r?: Reading }
+/** what an order server does: the first reading that is from after the order came fills it; it waits 9 s at most */
+const door = (sim: Sim) => {
+  const own = sim as unknown as { make: (...a: unknown[]) => Prices }, make = own.make, all: Served[] = []; let p!: Prices;
+  own.make = (...a) => { p = make(...a); p.onReading = (_, r) => { for (const o of all) if (!o.r && r.at > o.came && sim.clock.t - o.came <= 9_000) { o.r = r; o.after = (sim.clock.t - o.came) / 1_000; } }; return p; };
+  return { all, order: () => { all.push({ came: sim.clock.t }); p.want("A"); } };
+};
+/** the chain stands from second STOP for `stop` seconds; from 20 s before it goes on somebody orders every second. `during` at the stop, `then` at its end */
+async function scene(o: { stop: number; late?: number; slotMs?: number; markets?: SimOpts["markets"]; seed?: number; set?: (sim: Sim) => void; during?: (sim: Sim) => void; /** ours starts again so many seconds after the chain goes on (before, when negative), with an empty disk */ again?: number; until?: number }) {
+  const sim = await Sim.make({ markets: o.markets ?? sol, seed: o.seed ?? 1, slotMs: o.slotMs ?? 400 }), on = STOP + o.stop, d = door(sim), means: { s: number; px: number }[] = [], rooms: { s: number; usd: number }[] = [];
+  try {
+    o.set?.(sim); sim.start(); let s0 = 0;
+    sim.at(STOP, () => { sim.chain.pace(0); s0 = sim.slot; o.during?.(sim); if (o.late !== undefined) { const p = o.markets === usdc ? sim.m("A").pools[0]! : sim.solPool; p.set(s0 + o.late, { price: p.last.price * NEW }); } });
+    sim.at(on, () => sim.chain.pace(o.slotMs ?? 400)); if (o.again !== undefined) sim.at(on + o.again, () => sim.restart(true));
+    sim.every(1, d.order, Math.max(30.3, on - 20), on + (o.until ?? 150)); sim.every(1, () => { const m = sim.impl.robot("A", null); void m.then((r) => { if (r) means.push({ s: sim.s - on, px: r.px }); }); }, on - 20); sim.every(1, () => rooms.push({ s: sim.s - on, usd: sim.impl.room("A") }), Math.max(1, on - 50));
+    await sim.run(on + (o.until ?? 150) + 12);
+    const rows = d.all.map((x) => ({ s: (x.came - (sim.clock.t - (sim.s - on) * 1_000)) / 1_000, after: x.after, long: x.r?.long, short: x.r?.short })), after = rows.filter((x) => x.s > 0);
+    return { rows, means, rooms, /** the seconds after the chain goes on at which an order came that was the first to be filled from then on */ back: after.find((x) => x.after !== undefined)?.s ?? Infinity, health: JSON.parse(sim.impl.health()) as { nodes: { steady?: boolean }[] } };
+  } finally { sim.close(); }
+}
+type Got = Awaited<ReturnType<typeof scene>>;
+const near = (x: number | undefined, y: number) => x !== undefined && Math.abs(x / y - 1) < 0.001;
+/** nobody whom the chain can still fill (it stands, so not before it goes on) had the old price, and no robot either; everybody has the new one within the slots that the rule takes and 10 s */
+const noneOld = (g: Got, slotMs = 400, robots = true) => {
+  const fills = g.rows.filter((x) => x.after !== undefined && x.s + x.after! > 0), old = fills.filter((x) => !near(x.long, NEW) || !near(x.short, NEW));
+  assert.equal(old.length, 0, `${old.length} orders have the price of before the stop, the first came at ${old[0]?.s.toFixed(1)} s: ${old[0]?.long}`); assert.ok(g.back <= (STEADY.slots * slotMs) / 1_000 + 10, `the first price came after ${g.back} s`);
+  const late = g.rows.filter((x) => x.s > g.back && x.s < 135); assert.ok(late.length > 20 && late.every((x) => x.after !== undefined), "and from then on everybody is served"); const m = g.means.filter((x) => x.s > 0.2 && !near(x.px, NEW)); if (robots) { assert.equal(m.length, 0, `the robots post ${m[0]?.px} at ${m[0]?.s} s`); assert.ok(g.means.some((x) => x.s > 0), "the robots have a price again"); }
+};
+
+for (const late of [5, 10, 40]) test(`H1 the chain stood for 10 minutes and SOL is 20 % up; its pool hears of it ${late} slots after: no order and no robot has the old price`, async () => noneOld(await scene({ stop: 600, late })));
+test("H2 the same with a pool against USDC", async () => noneOld(await scene({ stop: 600, late: 20, markets: usdc })));
+for (const slotMs of [200, 600]) test(`H3 the same with slots of ${slotMs} ms`, async () => noneOld(await scene({ stop: 600, late: 20, slotMs }), slotMs));
+for (const again of [-10, -1, 1, 3, 20]) test(`H4 ours is started ${Math.abs(again)} s ${again < 0 ? "before" : "after"} the chain goes on, and remembers nothing`, async () => noneOld(await scene({ stop: 600, late: again === 20 ? 60 : 20, again })));
+const at = (i: number, f: Fault) => (sim: Sim) => { sim.world.providers[i]!.fault = f; };
+for (const i of [0, 1, 2]) {
+  test(`H5 provider ${i + 1} alone goes on naming slots while the chain stands, and says that its blocks are new: still nobody has the old price`, async () => {
+    noneOld(await scene({ stop: 600, late: 20, again: 1, during: (sim) => { const w = sim.world as unknown as { answer(i: number, m: string, p: unknown[]): unknown }, real = w.answer.bind(sim.world), s0 = sim.slot, t0 = sim.clock.t; w.answer = (k, m, p) => { const r = real(k, m, p) as { result: number & { context: { slot: number } } }; if (k !== i) return r; const s = s0 + Math.floor((sim.clock.t - t0) / 400); if (m === "getSlot") return { result: s }; if (m === "getBlockTime") return { result: Math.floor(sim.clock.t / 1_000) - 60 }; r.result.context.slot = s; return r; }; } }), 400);
+  });
+  test(`H6 provider ${i + 1} is away from the stop on: the other two are enough, and none has the old price`, async () => noneOld(await scene({ stop: 600, late: 20, during: at(i, { hang: true }) })));
+  test(`H7 provider ${i + 1} alone stood still for 10 minutes, or never says when a block was: the others go on, and orders do not wait`, async () => {
+    const g = await scene({ stop: 0.001, set: (sim) => { const w = sim.world as unknown as { answer(i: number, m: string, p: unknown[]): unknown }, real = w.answer.bind(sim.world); w.answer = (k, m, p) => (k === i && m === "getBlockTime" ? { error: { code: -32601, message: "" } } : real(k, m, p)); sim.at(35, () => { sim.world.providers[i]!.fault = { frozen: sim.world.stateSlot(i) }; }); sim.at(100, () => { sim.world.providers[i]!.fault = {}; }); }, until: 100 });
+    const all = g.rows.filter((x) => x.s < 88); assert.ok(all.length > 80 && all.every((x) => x.after !== undefined && x.after < 6), `${all.filter((x) => !(x.after! < 6)).length} of ${all.length} waited 6 s or longer`);
+  });
+}
+/** orders that come after the chain goes on, and how long they wait: as with the head before this rule (02a3d110), measured there with the same seeds */
+for (const stop of [5, 30]) for (const slotMs of [200, 400, 600]) test(`H8 a stop of ${stop} s with slots of ${slotMs} ms makes nobody wait: the first order after it is filled at once`, async () => {
+  for (const seed of [1, 2, 3]) { const g = await scene({ stop, slotMs, seed, until: 60 }), after = g.rows.filter((x) => x.s > 0 && x.s < 45), slow = after.filter((x) => !(x.after! <= (8 * slotMs) / 1_000 + 2)); assert.ok(g.back <= 1.01, `the first is filled that came at ${g.back} s`); assert.equal(slow.length, 0, `${slow.length} of ${after.length} waited longer: ${slow[0]?.after} s`); }
+});
+test("H9 pools in which nobody trades after the stop hold nobody back: the wait ends with the slots, and the health text says why there is none", async () => {
+  const g = await scene({ stop: 600 }); assert.ok(g.back <= 70, `${g.back}`); assert.ok(g.back >= 50, `${g.back}`); assert.ok(g.health.nodes.every((n) => n.steady !== false));
+  const held = await scene({ stop: 600, until: 20 }); assert.equal(held.back, Infinity); assert.ok(held.health.nodes.every((n) => n.steady === false), JSON.stringify(held.health.nodes));
+});
+test("H10 the clock of this machine jumps, an hour on or a minute back: an old price has no way in by it, and prices are back within the slots of the rule", async () => {
+  for (const jump of [3_600_000, -60_000]) {
+    const sim = await Sim.make({ markets: sol, seed: 1 }), own = sim as unknown as { make: (e: { now(): number }, ...a: unknown[]) => Prices }, make = own.make; let off = 0; const got: { s: number; px: number }[] = [];
+    own.make = (e, ...a) => { const p = make({ ...e, now: () => e.now() + off }, ...a); p.onReading = (_, r) => got.push({ s: sim.s, px: r.px }); return p; };
+    try {
+      sim.start(); sim.at(60, () => { sim.chain.pace(0); sim.solPool.set(sim.slot + 30, { price: 180 }); }); sim.at(300, () => { off = jump; }); sim.at(660, () => sim.chain.pace(400)); await sim.run(760);
+      const after = got.filter((x) => x.s > 660.5); assert.ok(after.length > 5, `jump ${jump}: ${after.length} readings`); assert.ok(after.every((x) => near(x.px, NEW)), `jump ${jump}: ${after.find((x) => !near(x.px, NEW))?.px}`); assert.ok(after[0]!.s < 735, `jump ${jump}: back at ${after[0]!.s}`);
+    } finally { sim.close(); }
+  }
+});
+test("H11 the numbers of the rule leave room for the slowest chain that is served, 600 ms a slot, with a stop of 30 s, and for the 3 s between two looks", () => { for (const g of [STEADY, SETTLED]) assert.ok(g.slots * 600 + 33_000 <= g.ms); });
+/** the first second after the stop at which the limit of a side is more than $0 and stays so */
+const opens = (g: Got) => { const x = g.rooms.filter((r) => r.s > 0), last = x.map((r) => r.usd === 0).lastIndexOf(true); return x[last + 1]?.s ?? Infinity; };
+const LONG = 1_500, SET = (SETTLED.slots * 400) / 1_000;
+for (const again of [undefined, 5]) test(`H12 after a stop of ${LONG / 60} minutes${again ? `, and a start of ours ${again} s after it` : ""}: prices after ${STEADY.slots} slots, so that everybody can close, and a limit of $0 a side until ${SETTLED.slots}, so that nobody can open on a pool that is still late`, async () => {
+  const g = await scene({ stop: LONG, late: 20, until: SET + 30, ...(again ? { again } : {}) }); assert.ok(g.back <= 70, `closes from ${g.back} s on`); const o = opens(g); assert.ok(o >= SET - 2 && o <= SET + 5, `openings from ${o} s on`);
+  assert.ok(g.rooms.filter((r) => r.s > 1 && r.s < SET - 2).every((r) => r.usd === 0));
+});
+for (const i of [0, 1, 2]) test(`H13 provider ${i + 1} alone says that its chain never stood, or that it stands all the time: the limit is as without it`, async () => {
+  const lie = (f: (sim: Sim, t0: number, s0: number) => number) => (sim: Sim) => { const w = sim.world as unknown as { answer(i: number, m: string, p: unknown[]): unknown }, real = w.answer.bind(sim.world), s0 = sim.slot, t0 = sim.clock.t; w.answer = (k, m, p) => { const r = real(k, m, p) as { result: number & { context: { slot: number } } }; if (k !== i) return r; const s = f(sim, t0, s0); if (m === "getSlot") return { result: s }; if (m === "getBlockTime") return { result: Math.floor(sim.clock.t / 1_000) - 60 }; r.result.context.slot = s; return r; }; };
+  const free = opens(await scene({ stop: LONG, late: 20, until: SET + 30, during: lie((sim, t0, s0) => s0 + Math.floor((sim.clock.t - t0) / 400)) })); assert.ok(free >= SET - 2 && free <= SET + 5, `says it never stood: ${free} s`);
+  const g = await scene({ stop: 5, until: 60, during: lie((_, __, s0) => s0) }); assert.ok(g.rooms.every((r) => r.usd > 0), `stands: $0 at ${g.rooms.find((r) => !r.usd)?.s} s`);
+});
+for (const stop of [5, 30, 120]) for (const slotMs of [200, 600]) test(`H14 a stop of ${stop} s with slots of ${slotMs} ms takes no limit away`, async () => { const g = await scene({ stop, slotMs, until: 60 }); assert.ok(g.rooms.every((r) => r.usd > 0), `$0 at ${g.rooms.find((r) => !r.usd)?.s} s`); });

@@ -147,6 +147,8 @@ export class Chain {
     let i = this.marks.length - 1; while (i > 0 && this.marks[i]!.t > t) i--;
     const m = this.marks[i]!; return Math.floor(m.slot + (t - m.t) / m.ms);
   }
+  /** when a slot began */
+  timeOf(slot: number): number { let i = this.marks.length - 1; while (i > 0 && (this.marks[i]!.slot > slot || !Number.isFinite(this.marks[i]!.ms))) i--; const m = this.marks[i]!; return m.t + (slot - m.slot) * m.ms; }
   /** the longest slot between two moments (a stand does not count) */
   slotMsBetween(t0: number, t1: number): number {
     const m = this.marks, used = m.filter((x, i) => x.t <= t1 && (i === m.length - 1 || m[i + 1]!.t > t0) && Number.isFinite(x.ms)).map((x) => x.ms);
