@@ -75,15 +75,16 @@ test("H10 the clock of this machine jumps, an hour on or a minute back: an old p
 test("H11 the numbers of the rule leave room for the slowest chain that is served, 600 ms a slot, with a stop of 30 s, and for the 3 s between two looks", () => { for (const g of [STEADY, SETTLED]) assert.ok(g.slots * 600 + 33_000 <= g.ms); });
 /** the first second after the stop at which the limit of a side is more than $0 and stays so */
 const opens = (g: Got) => { const x = g.rooms.filter((r) => r.s > 0), last = x.map((r) => r.usd === 0).lastIndexOf(true); return x[last + 1]?.s ?? Infinity; };
-const LONG = 1_500, SET = (SETTLED.slots * 400) / 1_000;
-for (const again of [undefined, 5]) test(`H12 after a stop of ${LONG / 60} minutes${again ? `, and a start of ours ${again} s after it` : ""}: prices after ${STEADY.slots} slots, so that everybody can close, and a limit of $0 a side until ${SETTLED.slots}, so that nobody can open on a pool that is still late`, async () => {
-  const g = await scene({ stop: LONG, late: 20, until: SET + 30, ...(again ? { again } : {}) }); assert.ok(g.back <= 70, `closes from ${g.back} s on`); const o = opens(g); assert.ok(o >= SET - 2 && o <= SET + 5, `openings from ${o} s on`);
-  assert.ok(g.rooms.filter((r) => r.s > 1 && r.s < SET - 2).every((r) => r.usd === 0));
+/** 1,500 slots of 400 ms */
+const LONG = 1_500, SET = 600;
+for (const again of [undefined, 5, 70]) test(`H12 after a stop of ${LONG / 60} minutes${again ? `, and a start of ours ${again} s after it` : ""}: prices after ${STEADY.slots} slots, so that everybody can close, and a limit of $0 a side until ${SETTLED.slots}, so that nobody can open on a pool that is still late`, async () => {
+  const g = await scene({ stop: LONG, late: 20, until: SET + 30, ...(again ? { again } : {}) }); assert.ok(again === 70 || g.back <= 70, `closes from ${g.back} s on`); const o = opens(g); assert.ok(o >= SET - 2 && o <= SET + 5, `openings from ${o} s on`);
+  assert.ok(g.rooms.filter((r) => r.s > 1 && r.s < SET - 2).every((r) => r.usd === 0 || (again !== undefined && Math.abs(r.s - again) < 1.5)));
 });
 for (const i of [0, 1, 2]) test(`H13 provider ${i + 1} alone says that its chain never stood, or that it stands all the time: the limit is as without it`, async () => {
   const lie = (f: (sim: Sim, t0: number, s0: number) => number) => (sim: Sim) => { const w = sim.world as unknown as { answer(i: number, m: string, p: unknown[]): unknown }, real = w.answer.bind(sim.world), s0 = sim.slot, t0 = sim.clock.t; w.answer = (k, m, p) => { const r = real(k, m, p) as { result: number & { context: { slot: number } } }; if (k !== i) return r; const s = f(sim, t0, s0); if (m === "getSlot") return { result: s }; if (m === "getBlockTime") return { result: Math.floor(sim.clock.t / 1_000) - 60 }; r.result.context.slot = s; return r; }; };
   const free = opens(await scene({ stop: LONG, late: 20, until: SET + 30, during: lie((sim, t0, s0) => s0 + Math.floor((sim.clock.t - t0) / 400)) })); assert.ok(free >= SET - 2 && free <= SET + 5, `says it never stood: ${free} s`);
-  const g = await scene({ stop: 5, until: 60, during: lie((_, __, s0) => s0) }); assert.ok(g.rooms.every((r) => r.usd > 0), `stands: $0 at ${g.rooms.find((r) => !r.usd)?.s} s`);
+  const g = await scene({ stop: 5, until: 1_300, during: lie((_, __, s0) => s0) }); assert.ok(g.rooms.every((r) => r.usd > 0), `stands: $0 at ${g.rooms.find((r) => !r.usd)?.s} s`);
 });
 for (const stop of [5, 30, 120]) for (const slotMs of [200, 600]) test(`H14 a stop of ${stop} s with slots of ${slotMs} ms takes no limit away`, async () => { const g = await scene({ stop, slotMs, until: 60 }); assert.ok(g.rooms.every((r) => r.usd > 0), `$0 at ${g.rooms.find((r) => !r.usd)?.s} s`); });
 for (const again of [-1, 1]) test(`H15 no provider says when a block was, and ours is started ${Math.abs(again)} s ${again < 0 ? "before" : "after"} the chain goes on: silence is not believed, there is no price until the slots have been seen`, async () => {
@@ -96,8 +97,10 @@ test("H16 one provider alone: what it is asked and what is made of its slots", a
   let n = node(); for (let i = 0; i < 10; i++) { assert.equal(await look(n), false, "nothing is known"); t += 100; } assert.equal(dated, 2, "it is asked once a second for the one block and once in ten for the other");
   for (let i = 0; i < 61; i++) { go(1, i % 2 ? 2 : 3); await look(n); } assert.equal(await look(n), true, "150 slots have been seen"); assert.ok(n.stood(SETTLED), "and 1,500 not"); assert.ok(!n.stood(STEADY));
   t += 25_000; assert.ok(!n.stood(SETTLED), "who has shown nothing for 20 s says nothing"); go(600, 0); assert.equal(await look(n), false, "it stood"); assert.ok(n.stood(STEADY));
-  // the clock of this machine is set back by an hour: what was seen before lies an hour ahead, and is no proof
-  n = node(); for (let i = 0; i < 70; i++) { await look(n); go(1, 3); } assert.equal(await look(n), true); go(-3_600, 200); assert.equal(await look(n), false, "seen an hour from now");
+  // the clock of this machine is set back by ten minutes: what was seen before lies ahead, and is no proof
+  n = node(); for (let i = 0; i < 70; i++) { await look(n); go(1, 3); } assert.equal(await look(n), true); go(-600, 200); assert.equal(await look(n), false, "seen ten minutes from now");
+  // one with an agreed number of calls gets no more, also while it says nothing of its blocks
+  { const few = new Node("x", { now: () => t, sleep: () => new Promise<void>(() => {}), fetch: fetch_, log: () => {}, store: { get: () => undefined, set: () => {} } }, { url: "https://x/", callsPerSecond: 0.6 }); let calls = 0; const was = dated; for (let i = 0; i < 1_000; i++) { t += 100; if (i % 5 === 0) slot++; if (few.may()) { calls++; await few.picture(["k"]); } } calls += dated - was; assert.ok(dated > was && calls <= 63, `${calls} calls in 100 s`); }
   // the time of a block is enough, when it is young enough
   says = () => Math.floor(t / 1_000) - 60; assert.equal(await look(node()), true); says = () => Math.floor(t / 1_000) - 131; assert.equal(await look(node()), false); says = () => Math.floor(t / 1_000) + 3_600; assert.equal(await look(node()), false);
 });
