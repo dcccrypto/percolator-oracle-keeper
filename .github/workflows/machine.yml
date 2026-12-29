@@ -1,0 +1,83 @@
+name: machine
+on:
+  push:
+    branches: [rw/places-machine]
+permissions:
+  contents: read
+jobs:
+  seeds:
+    if: ${{ !contains(github.event.head_commit.message, 'mutants') && !contains(github.event.head_commit.message, 'scenes') && !contains(github.event.head_commit.message, 'drawn') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 25.6.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: seeds
+        env:
+          LEAN_REAL_PROGRAMS: "1"
+        run: |
+          . ./seeds.env
+          if [ $(( ${{ matrix.part }} % 2 )) = 1 ]; then FROM=$FROM2; TO=$TO2; fi # (from ten million on: crowds, an outsider, worlds in which nobody saves)
+          for i in 0 1 2 3; do { STEP=48 SEEDS=$(( FROM + 4 * ${{ matrix.part }} + i ))-$TO SECS=$SECS timeout $(( SECS + 120 )) node --import tsx/esm src/lean/saver/e2e/machine.ts || echo "0 ENDED BADLY $i"; } > out.$i 2>&1 & done; wait
+          cat out.? | sort -n | sed 's/^/@@ /'
+          grep -q " served " out.? || { echo "no world was run"; exit 1; }
+  mutants:
+    if: ${{ contains(github.event.head_commit.message, 'mutants') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 25.6.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: python3 mut/run.py ${{ matrix.shard }} 16 ${{ contains(github.event.head_commit.message, 'only') && 'mut/only.json' || '' }}
+  drawn:
+    if: ${{ contains(github.event.head_commit.message, 'drawn') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 25.6.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          export LEAN_REAL_PROGRAMS=1; . mut/drawn.env
+          mkdir -p /tmp/old && cp -r src package.json tsconfig.json /tmp/old/ && cp mut/old/*.ts /tmp/old/src/lean/saver/ && ln -s $PWD/node_modules /tmp/old/node_modules
+          one() { cd $1; f=$(( $2 )); node --import tsx/esm src/lean/saver/e2e/accounts.ts $f $(( f + $3 - 1 )) 2>&1 | sed "s#^#@@ $4 #"; }
+          for i in 0 1 2; do one $PWD "FROM + (${{ matrix.shard }} * 3 + i) * EACH" $EACH new > /tmp/o.$i & done; one /tmp/old "FROM + ${{ matrix.shard }} * OLD" $OLD old > /tmp/o.3 & wait; cat /tmp/o.?
+          [ $(grep -c '^@@ new' /tmp/o.? -h | paste -sd+ | bc) = $(( 3 * EACH )) ]
