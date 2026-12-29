@@ -1,0 +1,8 @@
+/* later part of WISH_PAIR: rec silent|ok, third 0|1, seed */
+import * as ord from "../../rewrite/vendor/companions/orders.js"; import { Helper } from "../helper.js"; import { Sim, seeded } from "./sim.js";
+const [rec, third, seed] = [process.argv[2], Number(process.argv[3]), Number(process.argv[4])], s = new Sim(seed!); s.slotMs = [240, 240]; const l: any[] = []; for (let i = 0; i < 2; i++) l.push(await s.market(`T${i}`, 50_000));
+for (let i = 0; i < 8; i++) s.sit(l[i % 2], 100, i % 4 < 2, 9_000); s.saver([s.node()], { perMin: 240 }); await s.run(60); const name = l[1].keys.market.toBase58(), c = s.node({ takes: [40, 250] }) as any, g = c.getProgramAccounts;
+c.getProgramAccounts = async (p: any, o: any) => { if (rec === "silent" && o.filters?.some((f: any) => f.memcmp?.bytes === name)) return new Promise(() => undefined); return g(p, o); };
+const more = Array.from({ length: 12 }, (_, i) => s.sit(l[0], 100, i % 2 < 1, 9_000)); s.saver([c], { perMin: 120, as: Helper }); const at0 = s.lines.length; await s.run(200); if (third) { const p = await s.market("T2", 50_000); s.sit(p, 100, true, 9_000); s.sit(p, 100, false, 9_000); }
+const dice = seeded(9), took: number[] = []; for (const x of more) { await s.run(5 + Math.floor(dice() * 40)); s.w.send([ord.askClose(x.pool.keys, { seat: x.seat, signer: x.kp.publicKey, qty: ord.ALL })], [x.kp]); const n = await s.run(152, () => !s.open(x)); took.push(s.open(x) ? 152 : n); }
+console.log(process.argv.slice(2).join(" "), "took", took.join(" ")); if (process.env.LINES) console.log(s.lines.slice(at0).slice(0, 40).join("\n")); process.exit(0);
