@@ -1,0 +1,71 @@
+/** An account has eight places for positions, and Core takes the first free one. Who opens in two markets and closes the first has an empty first place: every place has to be seen, on the real programs */
+import assert from "node:assert/strict";
+import { isOpen, mkt } from "../../rewrite/core.js";
+import { missingPush } from "../../rewrite/e2e/pushworld.js";
+import type { Pool } from "../../rewrite/e2e/seatworld.js";
+import { U, test } from "../../rewrite/e2e/world.js";
+import { MAX_LEGS } from "../../rewrite/vendor/core2/index.js";
+import { Lanes } from "../lanes.js";
+import { Nodes } from "../nodes.js";
+import { Bench, Outsider } from "../outsider.js";
+import { Reader } from "../reader.js";
+import { byHand, draw } from "./accounts.js";
+import { Sim, crankOf, type Habit } from "./sim.js";
+
+const T = { skip: missingPush, timeout: 300_000 };
+type Who = ReturnType<Sim["w"]["trader"]>;
+/** launched markets that go on being marked, with a pool and a seat on each side; `him`, and somebody rich who takes the other side of all that he does, straight at Core */
+const stage = async (seed: number, markets: number, money = 400n) => {
+  const s = new Sim(seed), { w } = s, l: Pool[] = []; s.slotMs = [240, 240]; for (let i = 0; i < markets; i++) { const p = await s.market(`T${i}`, 50_000); s.sit(p, 100, true, 9_000); s.sit(p, 100, false, 9_000); l.push(p); }
+  const him = w.trader(money * U), rich = w.trader(50_000n * U), move = (p: Pool, buys: boolean, qty: bigint) => { const r = w.send(w.tradeIxs(p.l.market, buys ? him : rich, buys ? rich : him, qty), [him.kp, rich.kp]); assert.ok(r.ok, `trade refused: ${r.code}`); };
+  await s.run(5); return { s, w, l, him, rich, move };
+};
+/** by the chain: place and market of each position */ const chain = (s: Sim, x: Who): string => s.w.P(x).legs.filter(isOpen).map((l) => `${l.index}:${mkt(l)}:${l.rawBasis}`).join();
+const known = (r: Reader, x: Who): string => (r.rows.get(x.pfl.toBase58())?.p.legs ?? []).filter(isOpen).map((l) => `${l.index}:${mkt(l)}:${l.rawBasis}`).join();
+const reader = (s: Sim, h: Habit = {}) => { const r = new Reader({ nodes: new Nodes([s.node({ takes: [1, 2], ...h })], s.clock), pins: s.pins, log: () => undefined }); return { r, look: async (n = 1) => { for (let i = 0; i < n; i++) { let done = false; const p = r.see(() => 1).then(() => { done = true; }); await s.run(40, () => done); await p; await s.run(2); } } }; };
+
+test("PLACE_EACH somebody opens in as many markets as an account has places and closes them from the first to the last: the list shows him in every place, and all adds up", T, async () => {
+  const { s, l, him, move } = await stage(3, MAX_LEGS, 4_000n); for (const p of l) move(p, true, 10n * U); assert.equal(s.w.P(him).legs.filter(isOpen).length, MAX_LEGS);
+  for (let gone = 0; gone < MAX_LEGS; gone++) { const legs = s.w.P(him).legs.filter(isOpen); assert.deepEqual(legs.map((x) => x.index), Array.from({ length: MAX_LEGS - gone }, (_, i) => gone + i));
+    const { r, look } = reader(s); await look(); assert.equal(known(r, him), chain(s, him), `a first look, ${gone} places empty`); for (let i = 0; i < 4; i++) { await s.run(61); await look(); assert.equal(known(r, him), chain(s, him), "after another list"); assert.deepEqual(l.filter((p) => r.hidden(p.l.market.toBase58())), []); }
+    move(l[gone], false, 10n * U); }
+  const { r, look } = reader(s); await look(3); assert.equal(chain(s, him), ""); assert.equal(known(r, him), "");
+});
+test("PLACE_ALONE nobody else holds a position in his market: it is known all the same", T, async () => {
+  const s = new Sim(5), { w } = s, l = [await s.market("T0", 50_000), await s.market("T1", 50_000)], him = w.trader(400n * U), rich = w.trader(9_000n * U); for (const p of l) for (const [a, b] of [[him, rich]]) assert.ok(w.send(w.tradeIxs(p.l.market, a, b, 10n * U), [a.kp, b.kp]).ok); assert.ok(w.send(w.tradeIxs(l[0].l.market, rich, him, 10n * U), [him.kp, rich.kp]).ok);
+  const { r, look } = reader(s); await look(3); assert.deepEqual(w.P(him).legs.filter(isOpen).map((x) => x.index), [1]); assert.deepEqual([...r.live()], [l[1].l.market.toBase58()]); assert.equal(known(r, him), chain(s, him));
+});
+test("PLACE_BETWEEN the first place is emptied after a list was made and before it arrives: the next looks show what is", T, async () => {
+  const { s, w, l, him, move } = await stage(7, 2); move(l[0], true, 10n * U); move(l[1], true, 10n * U); let armed = false, hits = 0;
+  const { r, look } = reader(s, { also: (m, a) => { if (m !== "getProgramAccounts" || !a[0].equals(s.pins.percolator) || !armed) return undefined; armed = false; hits++; const was = (w.conn as any).getProgramAccounts(...a); return Promise.resolve(was).then((x: unknown) => { move(l[0], false, 10n * U); return x; }); } });
+  await look(3); assert.equal(known(r, him), chain(s, him)); armed = true; await s.run(61); await look(2); assert.equal(hits, 1); await look(3); assert.deepEqual(w.P(him).legs.filter(isOpen).map((x) => x.index), [1]); assert.equal(known(r, him), chain(s, him)); for (const p of l) assert.equal(r.hidden(p.l.market.toBase58()), false);
+  await s.run(61); await look(3); assert.equal(known(r, him), chain(s, him));
+});
+test("PLACE_QUIET an account with a position in the first place and one in the second: no market is ever said not to add up, over ten lists (8Wp8hxcY on devnet)", T, async (c) => {
+  const { s, l, move } = await stage(9, 2); move(l[0], true, 10n * U); move(l[1], true, 10n * U); const k = s.saver([s.node()]); await s.run(20); let n = 0, bad = 0; s.each.push(() => { n++; if ((k.facts().doesNotAddUp as string[]).length) bad++; }); await s.run(600); c.diagnostic(`${bad} of ${n} slots, ${k.facts().lists} lists`); assert.ok((k.facts().lists as number) >= 10); assert.equal(bad, 0);
+});
+
+/** he is long $1,500 on $400 in the last market, the price halves: after how many slots is he out? */
+const falls = async (seed: number, before: (x: Awaited<ReturnType<typeof stage>>) => void | Promise<void>, after: (x: Awaited<ReturnType<typeof stage>>) => void, markets = 3): Promise<{ slots: number; places: number[] }> => {
+  const x = await stage(seed, markets), { s, w, l, him, move } = x, last = l.at(-1)!; s.each.push((slot) => { if (slot % 10 === 0) for (const p of l) w.send([crankOf(w, p.l)]); });
+  await before(x); move(last, true, 1_500n * U); after(x); const places = w.P(him).legs.filter(isOpen).map((y) => y.index); s.saver([s.node()]); const b = new Lanes<Outsider>({ nodes: [s.node()], clock: s.clock, log: () => undefined, make: (nodes) => new Outsider({ nodes, pins: s.pins, log: () => undefined }) }), bench = new Bench(() => b.is, () => s.t); void b.run(new AbortController().signal); await s.run(200); assert.ok(w.P(him).legs.some((y) => mkt(y) === last.l.market.toBase58() && isOpen(y)));
+  assert.doesNotMatch(bench.verdict().reasons.join(), /add up|not seen|nobody sees/); s.price(last, 0.5); const slots = await s.run(1_500, () => !w.get(him.pfl) || !w.P(him).legs.some((y) => mkt(y) === last.l.market.toBase58() && isOpen(y))); return { slots, places };
+};
+test("PLACE_SAVED whoever has no money left is closed as fast from any place as from the first: $1,500 on $400, the price halves", T, async (c) => {
+  const first = await falls(11, () => undefined, () => undefined), out: string[] = [`from place 0 after ${first.slots}`]; assert.deepEqual(first.places, [0]); assert.ok(first.slots < 700, `${first.slots}`);
+  const same = async (name: string, places: number[], before: Parameters<typeof falls>[1], after: Parameters<typeof falls>[2], markets = 3) => { const r = await falls(11, before, after, markets); out.push(`${name} after ${r.slots}`); assert.deepEqual(r.places, places); assert.ok(r.slots <= first.slots + 12, `${name}: ${r.slots} slots, ${first.slots} from the first place`); };
+  await same("from place 1", [1], ({ l, move }) => move(l[0], true, U), ({ l, move }) => move(l[0], false, U)); await same("from place 2", [2], ({ l, move }) => { move(l[0], true, U); move(l[1], true, U); }, ({ l, move }) => { move(l[0], false, U); move(l[1], false, U); }); await same("beside two others", [0, 1, 2], ({ l, move }) => { move(l[0], true, U); move(l[1], false, U); }, () => undefined);
+  c.diagnostic(out.join("; "));
+});
+test("PLACE_FOREIGN one of his places is in a market that was made without our launcher, which nobody lists: he is closed in ours all the same", T, async (c) => {
+  const r = await falls(11, async ({ s, l, move }) => { move(await byHand(s, l[0]), true, U); }, () => undefined); c.diagnostic(`${r.slots} slots`); assert.deepEqual(r.places, [0, 1]); assert.ok(r.slots < 700, `${r.slots}`);
+});
+test("PLACE_SPLIT he loses in two markets, in neither of them more than he has: closed when both together leave nothing, and the outsider says so when nobody does it", T, async (c) => {
+  const go = async (saves: boolean) => { const x = await stage(13, 2), { s, w, l, him, move } = x; s.each.push((slot) => { if (slot % 10 === 0) for (const p of l) w.send([crankOf(w, p.l)]); }); for (const p of l) move(p, true, 700n * U); if (saves) s.saver([s.node()]); const o = new Lanes<Outsider>({ nodes: [s.node()], clock: s.clock, log: () => undefined, make: (nodes) => new Outsider({ nodes, pins: s.pins, log: () => undefined }) }), bench = new Bench(() => o.is, () => s.t); void o.run(new AbortController().signal); await s.run(100);
+    for (const p of l) s.price(p, 0.62); const said: string[] = [], n = await s.run(1_200, () => { const v = bench.verdict(); if (v.code === 2) said.push(...v.reasons); return !w.get(him.pfl) || !w.P(him).legs.some(isOpen) || said.some((y) => y.includes(him.pfl.toBase58())); }); return { n, open: w.P(him).legs.filter(isOpen).length, said: said.filter((y) => y.includes(him.pfl.toBase58())) }; };
+  const a = await go(true), b = await go(false); c.diagnostic(`closed after ${a.n}; without a saver: ${b.said[0]}`); assert.equal(a.open, 0); assert.deepEqual(a.said, []); assert.equal(b.open, 2); assert.match(b.said[0], /is broke and owes \$\d+/);
+});
+test("PLACE_LAST the same from the last place of all", T, async (c) => { const r = await falls(11, ({ l, move }) => { for (const p of l.slice(0, -1)) move(p, true, U); }, ({ l, move }) => { for (const p of l.slice(0, -1)) move(p, false, U); }, MAX_LEGS); c.diagnostic(`${r.slots} slots`); assert.deepEqual(r.places, [MAX_LEGS - 1]); assert.ok(r.slots < 700, `${r.slots}`); });
+test("PLACE_DRAWN accounts that open and close at random in up to nine markets, one of them made by hand, some without a price: whoever Core lets us end is ended within 50 slots (accounts.ts)", { ...T, timeout: 900_000 }, async (c) => {
+  let ended = 0; for (const seed of [2, 3, 7]) { const x = await draw(seed); ended += x.ended; c.diagnostic(`seed ${seed}: ${x.ended} ended, the longest after ${x.most}: ${x.shapes.join("; ")}`); assert.deepEqual(x.bad, []); } assert.ok(ended >= 6, `${ended}`);
+});

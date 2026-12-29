@@ -51,11 +51,11 @@ export class Saver extends Reader {
   }
 
   /** what is due on each market; one that can not be worked out does not keep the others from it */
-  protected wants(late: (id: string) => number): Job[] { const { percolator, dex } = this.o.pins; return [...this.pools.values()].flatMap(({ pool }) => { try { return due(pool, percolator, dex, BigInt(this.slot), late); } catch (e) { this.say(`due:${pool.m.key}`, `DUE ${pool.name}: ${errText(e).slice(0, 160)}`); return []; } }); }
+  protected wants(late: (id: string) => number): Job[] { const { percolator, dex } = this.o.pins, all = this.markets(); return [...this.pools.values()].flatMap(({ pool }) => { try { return due(pool, percolator, dex, BigInt(this.slot), late, all); } catch (e) { this.say(`due:${pool.m.key}`, `DUE ${pool.name}: ${errText(e).slice(0, 160)}`); return []; } }); }
   /** the same, and since when */
   plan(): Job[] {
     const out: Job[] = [], seen = new Set<string>(), late = (id: string) => { const d = this.due.get(id); return d && d.first !== null ? this.slot - d.first : 0; };
-    for (const j of this.wants(late)) { if (j.kind === "mark") j.id += `:${this.pools.get(j.market)!.pool.m.lastOracleSlot}`; out.push(j); for (const id of [j.id, `${j.kind}:${j.market}`]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0 }); }}
+    for (const j of this.wants(late)) { if (j.kind === "mark") j.id += `:${this.pools.get(j.market)!.pool.m.lastOracleSlot}`; if (seen.has(j.id)) continue; /* (who has places in several markets is due in each, once is enough) */ out.push(j); for (const id of [j.id, `${j.kind}:${j.market}`]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0 }); }}
     for (const id of this.due.keys()) if (!seen.has(id)) this.due.delete(id); return (this.jobs = out);
   }
   /** the instructions of one part of a transaction: one job, or several seats of one pool in one op 22 */

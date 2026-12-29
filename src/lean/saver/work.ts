@@ -12,7 +12,7 @@
  */
 import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { isOpen, keyOf, mkt, type Mkt, type Pfl } from "../rewrite/core.js";
-import { check, shortOf } from "../rewrite/plan.js";
+import { check, shortOf, type Markets } from "../rewrite/plan.js";
 import { STATUS, clearDeadLeg, liquidatePortfolio, math, marketsOf, refreshPortfolio, sideOfMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
 import { crank, holdSlots } from "../rewrite/vendor/companions/feedrelay.js";
 import { PUSH_LIFE, closeLineBps, closeTwo, closeUnder, closeWinner, lossBook, look, markWaits, settleClose, sideOver, type Pool as PoolKeys } from "../rewrite/vendor/companions/orders.js";
@@ -68,12 +68,12 @@ export function standing(p: Pfl, m: Mkt, feed: Feed | null): number | null {
 /** Our crank, the only one: saver and helper send this. Before it, always, somebody has to look at the pool: when its position was cut in Core, past the controller, the mark waits until the loss is in its book. The pool's accounts go with it as soon as there is a pool: the relay asks for them in each market that ever had a position (984). `between`: what goes in the same transaction */
 export const moveMark = ({ keys, lp, feedRelay, relay, source, authority }: Pool, between: TransactionInstruction[] = []): TransactionInstruction[] => [...(lp ? [look(keys)] : []), ...between, crank(feedRelay, { cfg: relay, market: keys.market, source, relayPda: authority, percolator: keys.percolator, ...(lp ? { pool: { cfg: keys.cfg, lpPortfolio: keyOf(lp.key) } } : {}) })];
 /** Everything that is due on one market. `late(id)`: for how many slots it has been tried already */
-export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint, late: (id: string) => number): Job[] {
+export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint, late: (id: string) => number, /** every market that was read: who has places in several is judged by all of them */ markets: Markets = new Map([[x.m.key, x.m]])): Job[] {
   const { m, keys, feed, lp, seats } = x, out: Job[] = [], market = keyOf(m.key), worth = (n: bigint) => (abs(n) * m.markPrice) / P, add = (kind: Kind, who: string, size: bigint, ixs: () => TransactionInstruction[], more: Partial<Job> = {}) => out.push({ id: `${kind}:${who}`, kind, market: m.key, worth: worth(size) + 1n, stake: worth(size), ixs, who: kind === "mark" ? [] : who.split(":"), sure: true, text: `${kind} ${x.name} ${kind === "mark" ? "" : who.slice(0, 6)}`, ...more });
   const total = m.oiLong > m.oiShort ? m.oiLong : m.oiShort, age = slot - m.lastOracleSlot;
   const b = lp && m.status === STATUS.ACTIVE && m.markPrice > 0n ? book(x, slot) : null, wealth = b ? b.equity + b.owed : 0n, /** op 23: what is above half of the money; while the mark is more than a hundredth from the price, only what is above all of it */ far = behind(m, feed), more = b ? sideOver(x.cfg, far ? { ...b, equity: 2n * b.equity, owed: 2n * b.owed } : b) : 0n, two = more * m.markPrice * 10_000n > wealth * P * CRUMB_BPS ? more : 0n;
   const move = (between?: TransactionInstruction[]) => moveMark(x, between); /** so far does our next mark go */ let step = 0n; /** the mark waits for the pool */ let waiting = false;
-  const refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: [market] }), all = lp ? [...seats, { p: lp, state: 0, since: 0n }] : seats, seatOf = (s: Seat) => ({ seat: s.p.owner, portfolio: keyOf(s.p.key) }), account = { relayCfg: x.relay, source: x.source };
+  const refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: p.legs.length > 1 ? marketsOf(p).map((y) => y.market) : [market] }), end = (p: Pfl) => () => [liquidatePortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: marketsOf(p).map((y) => y.market) })], all = lp ? [...seats, { p: lp, state: 0, since: 0n }] : seats, seatOf = (s: Seat) => ({ seat: s.p.owner, portfolio: keyOf(s.p.key) }), account = { relayCfg: x.relay, source: x.source };
   const sized = seats.map((s) => ({ ...s, size: sizeOf(s.p, m) })).filter((s) => s.size !== 0n).sort((a, c) => (abs(c.size) > abs(a.size) ? 1 : -1));
   if (m.status === STATUS.ACTIVE && feed) {
     const gap = m.markPrice === 0n ? 10_000n : (abs(feed.target - m.markPrice) * 10_000n) / m.markPrice;
@@ -84,17 +84,19 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
     const far = gap >= GAP_BPS && !feed.still; if (wait ? age >= holdSlots(m.maxStaleness) : far || age * RENEW >= m.maxStaleness || (m.oiLong > 0n && m.oiShort > 0n && m.fundingCfg !== 0n && age >= FUND_SLOTS)) add("mark", m.key, !far || gap > FAR_BPS ? total : (total * gap) / FAR_BPS, () => move(far ? ahead : []), { stake: 0n });
     if (far && !wait) { const room = feed.room ?? 0n, d = feed.target - m.markPrice; step = d > room ? room : d < -room ? -room : d; }
   }
-  const priced = !!feed && m.status === STATUS.ACTIVE && (!isUserMarket(m) || feed.age <= PUSH_LIFE), held = lp ? sizeOf(lp, m) : 0n, one = new Map([[m.key, m]]);
+  const priced = !!feed && m.status === STATUS.ACTIVE && (!isUserMarket(m) || feed.age <= PUSH_LIFE), held = lp ? sizeOf(lp, m) : 0n;
   const pairs = priced && two > 0n && sized.some((s) => s.size > 0n) && sized.some((s) => s.size < 0n);
 
   for (const s of all) {
     const now = standing(s.p, m, feed), own = s.p === lp, size = sizeOf(s.p, m); if (now === null) continue;
+    // Places in several markets: no seat has them, so op 22 does not take him, and one market does not show what he is worth. Core ends him when all of them together leave nothing
+    if (!own && s.p.legs.length > 1) { const c = check(s.p, markets, slot); if (c.state === "broke" && !c.risk.some((y) => y.stale)) add("broke", s.p.key, size, end(s.p)); continue; }
     // op 22 does nothing for him now, but after our next mark it does: both in one transaction, so that no slot goes by in between
     const idle = waits(s.p, m, feed), then = { ...m, markPrice: m.markPrice + step }, p = { ...s.p, capital: s.p.capital + (size * step) / P }, next = !own && step !== 0n && (now >= 1_000 || idle) && !waits(p, then, feed) ? standing(p, then, feed)! : 1_000, soon = next < 1_000, at = soon ? next : now; if (at >= 1_000) continue;
-    const c = check(s.p, one, slot), dead = now < 1_000 && c.state === "broke" && !c.risk[0]?.stale;
+    const c = check(s.p, markets, slot), dead = now < 1_000 && c.state === "broke" && !c.risk[0]?.stale;
     // when a side is too large, op 23 goes first: closing a seat of the other side makes the pool hold still more
     if (!own && priced && lp && !(pairs && held !== 0n && size > 0n === held > 0n && late(`two:${m.key}`) < 3 * LATE)) add("under", s.p.key, idle && !soon ? size / 8n : size, () => [closeUnder(keys, { ...account, seats: [seatOf(s)] })], { seat: seatOf(s), sure: at < 950, ...(soon ? { first: move } : idle ? { id: `wait:${s.p.key}`, sure: false, every: ASK_SLOTS } : {}) });
-    if (dead && (own || !priced || late(`under:${s.p.key}`) >= LATE)) add("broke", s.p.key, size, () => [liquidatePortfolio(percolator, { dex, portfolio: keyOf(s.p.key), markets: marketsOf(s.p).map((y) => y.market) })]);
+    if (dead && (own || !priced || late(`under:${s.p.key}`) >= LATE)) add("broke", s.p.key, size, end(s.p));
   }
   if (!b || !lp || !priced) return out;
 
@@ -118,7 +120,7 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
   if (over) for (const { p } of seats) { const l = legOf(p, m); if (l && l.rawBasis > 0n && sizeOf(p, m) === 0n) add("clear", p.key, b.position, () => [refresh(p), clearDeadLeg(percolator, { market, portfolio: keyOf(p.key) })], { stake }); }
   if (wins.length) { // the losses that pay those gains, the largest first, until they are enough. The pool's own comes with each fill
     const lost = (p: Pfl) => { const l = legOf(p, m); return l ? most0(-unsettledPnl(m, l)) : 0n; }; let need = shortOf({ ...m, totalPosPnl: m.totalPosPnl + gains, realizedPool: m.realizedPool + lost(lp) });
-    for (const { p, loss } of seats.map((s) => ({ p: s.p, loss: lost(s.p) })).filter((s) => s.loss > 0n).sort((a, c) => (c.loss > a.loss ? 1 : -1))) { if (need <= 0n) break; if (check(p, one, slot).state === "broke") continue; add("refresh", p.key, sizeOf(p, m), () => [refresh(p)], { stake }); need -= loss; }
+    for (const { p, loss } of seats.map((s) => ({ p: s.p, loss: lost(s.p) })).filter((s) => s.loss > 0n).sort((a, c) => (c.loss > a.loss ? 1 : -1))) { if (need <= 0n) break; if (check(p, markets, slot).state === "broke") continue; add("refresh", p.key, sizeOf(p, m), () => [refresh(p)], { stake }); need -= loss; }
   }
   return out;
 }

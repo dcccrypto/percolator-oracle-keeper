@@ -8,7 +8,6 @@ import { PublicKey } from "@solana/web3.js";
 import { CLOCK } from "../rewrite/answers.js";
 import { errText, isOpen, keyOf, mkt, portfolioDexFilters, readMarket, readPortfolio, type Mkt, type Pfl } from "../rewrite/core.js";
 import { feedPrice, pushPrice } from "../rewrite/answers.js";
-import { LEG_SIZE, PORTFOLIO_HEADER_SIZE, PORTFOLIO_SIZE } from "../rewrite/vendor/core2/index.js";
 import { SOURCE_PUSH, deriveRelayPda, paceRoom, parseRelayCfg } from "../rewrite/vendor/companions/feedrelay.js";
 import { MARKET_RECORD_SIZE, parseLauncherCfg, parseMarketRecord } from "../rewrite/vendor/companions/launcher.js";
 import { RC_CFG_SIZE, deriveRcPda, deriveRiskCfg, isUserMarket, parseRiskCfg } from "../rewrite/vendor/companions/risk.js";
@@ -67,6 +66,14 @@ export class Reader {
   }
   /** markets without a position, as last read */ protected readonly empty = new Map<string, Mkt>();
   /** markets without a position that we know of, to be looked at too (outsider) */ protected idle(): string[] { return []; }
+  /** markets that are none of `pools`, but in which somebody who holds a position in one of those has a place too: not launched by us, or without a position that counts. Core judges him by all his places together, and so do we (null: not read yet) */ private readonly beside = new Map<string, { m: Mkt | null; slot: number }>(); private besideAt = -Infinity;
+  /** every market that was read, for `check` */ protected markets(): Map<string, Mkt> { return new Map([...[...this.beside].flatMap(([k, { m }]) => (m ? [[k, m] as const] : [])), ...this.empty, ...[...this.pools].map(([k, { pool }]) => [k, pool.m] as const)]); }
+  /** those of `beside` that it is time to read again, longest ago first: one request in BEHIND slots at most, however many a stranger makes */
+  private besides(): string[] {
+    const need = new Set<string>(); for (const { p } of this.rows.values()) if (p.legs.length > 1 && p.legs.some(isOpen)) for (const l of p.legs) if (!this.pools.has(mkt(l))) need.add(mkt(l));
+    for (const k of this.beside.keys()) if (!need.has(k)) this.beside.delete(k); for (const k of need) if (!this.beside.has(k)) this.beside.set(k, { m: null, slot: -1 });
+    if (!need.size || this.slot - this.besideAt < BEHIND) return []; this.besideAt = this.slot; return [...this.beside].sort(([, a], [, b]) => a.slot - b.slot).slice(0, KEYS - 10).map(([k]) => k);
+  }
   /** markets in which somebody we know holds a position */
   live(): Set<string> { const out = new Set<string>(); for (const { p } of this.rows.values()) for (const l of p.legs) if (isOpen(l)) out.add(mkt(l)); return out; }
   /** Does what we know of a market not add up to what it counts? */
@@ -85,7 +92,7 @@ export class Reader {
       watch.push([x, [...by(2), ...by(1)].sort((a, b) => a.i - b.i).map(({ y }) => y)]); rest.push(...how.filter(([, w]) => !w).map(([r]) => r)); }
     const most = this.most * (KEYS - 8), many = Math.floor(most / Math.max(1, watch.filter(([, l]) => l.length).length)), room = watch.reduce((n, [, l]) => l.reduce((k, [, w]) => k + w, n), 0) <= most ? Infinity : many;
     for (const [x, l] of watch) { let left = room; const boxes: PublicKey[][] = [[]]; for (const [r, w] of l) { if (left < w && left < room) break; left -= w; const keys = w === 2 ? pair(r) : [keyOf(r.p.key)]; if (boxes.at(-1)!.length + w > KEYS - 8) boxes.push(keys); else boxes.at(-1)!.push(...keys); } for (const b of boxes) put([...head(x), ...b], x.market.toBase58()); }
-    for (const k of this.idle()) put([this.places.get(k)!.market], k);
+    for (const k of this.idle()) put([this.places.get(k)!.market], k); for (const k of this.besides()) put([keyOf(k)], "");
     for (const r of rest.sort((a, b) => turn(a, b, true))) if (!put(pair(r), "", true)) break;
     if (!parts.length) parts.push({ keys: [], own: [] }); // (nobody has a position: the clock alone, else time stands still here and the seats are never listed again)
     const ask = (keys: PublicKey[], markets: string[]): Promise<void> => this.get(keys, (a) => markets.every((k) => this.adds(k, a))).then((a) => this.use(a, markets));
@@ -102,6 +109,7 @@ export class Reader {
     let gone = false, long = 0n, short = 0n; for (const [k, { p }] of this.rows) for (const l of p.legs) if (mkt(l) === market && isOpen(l)) if (a.of.get(k) === null) gone = true; else if (l.side === 1) long += l.rawBasis; else short += l.rawBasis; return !gone || (long >= m.rawBasisLong && short >= m.rawBasisShort);
   }
   private use(a: Answer, markets: readonly string[]): void {
+    for (const [k, y] of this.beside) { const x = a.of.get(k); if (x && y.slot <= a.slot && x.owner.equals(this.o.pins.percolator)) try { this.beside.set(k, { m: readMarket(k, x.data), slot: a.slot }); } catch { /* not a market */ } }
     const wrong = new Set(markets.filter((k) => !this.adds(k, a))); for (const [k, x] of a.of) { const r = this.rows.get(k); if (!r || r.slot > a.slot) continue; if (x) this.row(k, x, a.slot, a.slot); else if (!r.p.legs.some((l) => wrong.has(mkt(l)))) { this.rows.delete(k); this.marks.delete(k); } }
     for (const { p } of this.rows.values()) { const s = a.of.get(p.owner.toBase58()); if (s && s.owner.equals(this.o.pins.riskController) && s.data.length >= 136 && (this.marks.get(p.key)?.slot ?? -1) <= a.slot) this.marks.set(p.key, { state: s.data[6], since: s.data.readBigUInt64LE(128), worst: s.data.readBigUInt64LE(120), slot: a.slot }); }
     for (const k of markets) if ((this.pools.get(k)?.slot ?? -1) <= a.slot) try { if (this.market(k, a) && !wrong.has(k)) this.shown.set(k, a.slot); } catch (e) { this.say(`m:${k}`, `MARKET ${k}: ${errText(e).slice(0, 160)}`); }
@@ -138,12 +146,12 @@ export class Reader {
   protected many(program: PublicKey, filters: object[], dataSlice?: { offset: number; length: number }): Promise<{ slot: number; rows: { key: string; owner: PublicKey; data: Buffer }[] }> {
     return this.o.nodes.ask("getProgramAccounts", async (c) => { const r: any = await (c as any).getProgramAccounts(program, { commitment: "confirmed", filters, withContext: true, ...(dataSlice ? { dataSlice } : {}) }); if (!Array.isArray(r?.value) || typeof r.context?.slot !== "number") throw new Error("a list that can not be right"); return { slot: r.context.slot, rows: r.value.map((x: any) => ({ key: x.pubkey.toBase58(), owner: x.account.owner, data: Buffer.from(x.account.data) })) }; }, { ms: LIST_MS, good: (x) => x.slot >= this.slot - BEHIND - 10 });
   }
-  /** All portfolios of the dex, only as far as their first place (a seat has no other). Whoever has a position and is not in the list stays until his own account says that he is gone */
+  /** All portfolios of the dex, whole: who opened in two markets and closed the first has his position in the second place, and an empty first one. Whoever has a position and is not in the list stays until his own account says that he is gone */
   private async list(): Promise<void> {
     if (this.listing) return; this.listing = true; const { pins } = this.o; try {
-      const { slot: said, rows } = await this.many(pins.percolator, portfolioDexFilters(pins.dex), { offset: 0, length: PORTFOLIO_HEADER_SIZE + LEG_SIZE }), slot = Math.min(said, this.slot); this.listed = slot; // (a list has no clock: it counts as no newer than the newest look, and before the first look as from before)
+      const { slot: said, rows } = await this.many(pins.percolator, portfolioDexFilters(pins.dex)), slot = Math.min(said, this.slot); this.listed = slot; // (a list has no clock: it counts as no newer than the newest look, and before the first look as from before)
       this.stats.lists++; if (rows.length) this.listMs = this.now;
-      for (const r of rows) { const had = this.rows.get(r.key); if (!had || had.slot <= slot) this.row(r.key, { owner: r.owner, data: Buffer.concat([r.data.subarray(0, PORTFOLIO_HEADER_SIZE + LEG_SIZE), Buffer.alloc(PORTFOLIO_SIZE)], PORTFOLIO_SIZE) }, slot); }
+      for (const r of rows) { const had = this.rows.get(r.key); if (!had || had.slot <= slot) this.row(r.key, r, slot); }
       for (const [k, r] of this.rows) if (r.slot < slot && !r.p.legs.some(isOpen)) { this.rows.delete(k); this.marks.delete(k); }
       this.sums();
     } catch (e) { this.say("list", `LIST failed: ${errText(e).slice(0, 160)}`); } finally { this.listing = false; }
