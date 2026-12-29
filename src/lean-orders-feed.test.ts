@@ -133,7 +133,7 @@ async function limit(env: Record<string, string>, id: string, right: (usd: numbe
 test("where the money is not real a side holds a tenth of the depth at once, and the four settings move that; on mainnet they move nothing", { timeout: 120_000 }, async () => {
   const loose = { OF_ROOM_SHARE: "10", OF_ROOM_MOST_USD: "1000000000", OF_ROOM_LEAST_USD: "1000000", OF_ROOM_RISE: "1000000000" };
   await Promise.all(([
-    [{}, {}, (usd: number) => usd > 10_000 && usd <= 100_000], // the pools hold some $400,000: a tenth of what counts of it, under the feed's own $100,000
+    [{}, {}, (usd: number) => usd === 40_000], // a tenth of the $400,000 that counts in these pools: no fee weighing, no $20,000, under the feed's own $100,000
     [{}, { OF_ROOM_MOST_USD: "300" }, (usd: number) => usd === 300],
     [{}, { OF_ROOM_SHARE: "0.001" }, (usd: number) => usd > 200 && usd < 1_000],
     [{}, { OF_ROOM_SHARE: "0", OF_ROOM_LEAST_USD: "700" }, (usd: number) => usd === 700],
