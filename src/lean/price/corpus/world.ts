@@ -95,7 +95,7 @@ export class World {
         return { result: { context, value: keys.map((k) => json(this.account(i, k), opt.dataSlice)) } };
       }
       case "getAccountInfo": return { result: { context, value: json(this.account(i, params[0] as string), opt.dataSlice) } };
-      case "getBlockTime": return { result: Math.floor(this.chain.timeOf(params[0] as number) / 1000) };
+      case "getBlockTime": return !this.chain.made(params[0] as number) ? { error: { code: -32009, message: "Slot was skipped, or missing in long-term storage" } } : { result: Math.floor(this.chain.timeOf(params[0] as number) / 1000) };
       case "getEpochInfo": return { result: { absoluteSlot: slot, blockHeight: slot - 20_000_000, epoch: Math.floor(slot / 432_000), slotIndex: slot % 432_000, slotsInEpoch: 432_000 } };
       case "getVersion": return { result: { "solana-core": "2.2.0" } };
       case "getGenesisHash": return { result: keyOf("genesis") };

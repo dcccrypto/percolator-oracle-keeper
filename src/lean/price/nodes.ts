@@ -12,13 +12,15 @@ export interface Picture { slot: number; at: Map<string, Account | null>; steady
 
 /**
  * After a stop of the chain the pools still have the prices of before it, for as long as nobody has traded in them. So what a provider shows counts by how long its chain has been going again: STEADY for a price at all, SETTLED for
- * openings (README, "After a stop of the chain"). `slots`: so many it must have made, within `ms`: a slower pace or a short stop changes nothing, and after a longer one the wait ends with the slots, whatever the pools do.
- * Each provider is judged by its own slots alone, so a wrong one can neither free nor stop another. `again`: how often we ask when a block was, where we have not seen it ourselves
+ * openings (README, "After a stop of the chain"). `slots`: so many it must have made, within `ms`: a short stop changes nothing, and after a longer one the wait ends with the slots, whatever the pools do.
+ * Each provider is judged by its own slots alone, so a wrong one can neither free nor stop another; for openings two must have made them, and silence is no vote. `again`: how often we ask when a block was, where we have not seen it ourselves
  */
 export interface Going { slots: number; ms: number; again: number }
 export const STEADY: Going = { slots: 150, ms: 130_000, again: 1_000 }, SETTLED: Going = { slots: 1_500, ms: 1_200_000, again: 10_000 };
 /** a provider that has shown nothing for so long says nothing of now */
 const SILENT_MS = 20_000;
+/** a newest slot that is older than this: its chain stands, or we did not hear it. A price asks for STEADY.slots since then, or within STEADY.ms */
+const BREAK_MS = 30_000;
 
 /** a call that has no answer by then has none */
 const CALL_MS = 1_500;
@@ -38,11 +40,12 @@ async function text(r: Response, most: number): Promise<string> {
 
 export class Node {
   ok = 0; failed = 0; /** of the last failure: the HTTP status, the number of a JSON-RPC error, 1 = no answer in time, 2 = not an answer, 3 = too long */ code = 0;
-  /** slots of its chain, and when they were: one a second as we saw them; before these, what it says of single blocks */
+  /** slots of its chain, and when they were: one a second, and only from when we saw them come (while the chain stands none is added, so a slot number that leaps at the end of a stop is no progress); before these, what it says of single blocks */
   private seen: { t: number; slot: number }[] = []; private dating = new Map<Going, Promise<void>>(); private datedAt = new Map<Going, number>(); private says = false;
+  /** its newest slot, and when we saw that first */ private newest = { t: -Infinity, slot: 0 }; /** the first that we saw come after the last break */ private from = Infinity; private heardAt: number;
   private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
   /** (it starts with none kept and asks only when they are all there: a process that starts again and again makes no more calls than one that runs) */
-  constructor(readonly name: string, private env: Env, private cfg: ProviderCfg, /** which of the two anybody asks for here */ private rules: Going[] = [STEADY, SETTLED]) { this.filledAt = env.now(); }
+  constructor(readonly name: string, private env: Env, private cfg: ProviderCfg, /** which of the two anybody asks for here */ private rules: Going[] = [STEADY, SETTLED]) { this.filledAt = this.heardAt = env.now(); }
   get most(): number { return this.cfg.maxAccounts ?? 100; }
   get limited(): boolean { return this.cfg.callsPerSecond !== undefined; }
   /** may it be asked `n` times now? Whoever asks looks here first: the limit holds for orders too */
@@ -73,10 +76,14 @@ export class Node {
   /** the newest slot that it knows of */
   async slot(): Promise<number> { const s = await this.call("getSlot", [{ commitment: "processed" }], FRAME_CHARS); return isSlot(s) ? s : this.bad(); }
 
-  /** has its chain made its last `slots` within `ms`, as of `slot`? (either way: our clock may jump) */
-  private going(g: Going, slot: number, ms = g.ms): boolean { const t = this.env.now(); return this.seen.some((x) => x.slot <= slot - g.slots && Math.abs(t - x.t) <= ms); }
-  /** it has just shown that its chain has not (who shows nothing says nothing) */
-  stood(g: Going): boolean { const last = this.seen.at(-1); return !!last && Math.abs(this.env.now() - last.t) <= SILENT_MS && !this.going(g, last.slot); }
+  /** has its chain made its last `slots` within `ms`, as of `slot`? (either way: our clock may jump.) For a price a slower chain will do, when it has made them without a break */
+  private going(g: Going, slot: number, ms = g.ms): boolean { const t = this.env.now(); return this.seen.some((x) => x.slot <= slot - g.slots && Math.abs(t - x.t) <= ms) || (g === STEADY && slot - this.from >= g.slots); }
+  /** until when that is true of the slots that it has shown, if we hear no more of it: a silent one loses it by itself, and one that we have not heard never had it */
+  until(g: Going): number { return Math.max(-Infinity, ...this.seen.filter((x) => x.slot <= this.newest.slot - g.slots).map((x) => x.t + g.ms)); }
+  /** it has just shown that its chain has not (who shows nothing says nothing): for the health text */
+  stood(g: Going): boolean { return this.newest.slot > 0 && Math.abs(this.env.now() - this.heardAt) <= SILENT_MS && !this.going(g, this.newest.slot); }
+  /** nobody else has asked it for a while: which slot is it at? */
+  async hear(): Promise<void> { const t = this.env.now(); if (Math.abs(t - this.heardAt) < SILENT_MS / 2 || !this.may()) return; const s = await this.call("getSlot", [{ commitment: "confirmed" }], FRAME_CHARS).catch(() => undefined); if (isSlot(s)) await this.steady(s); }
   /** What we have not seen ourselves (we have just started) the time of that block says, or of one of the two before it: a slot may have no block, and a call may be refused. Who does not say it is not believed until we have seen it */
   private date(g: Going, slot: number): Promise<void> | undefined {
     const t = this.env.now(); if (this.dating.has(g) || Math.abs(t - (this.datedAt.get(g) ?? -Infinity)) < g.again) return this.dating.get(g); this.datedAt.set(g, t);
@@ -89,10 +96,14 @@ export class Node {
     })().finally(() => { this.dating.delete(g); }); this.dating.set(g, asked); return asked;
   }
   private async steady(slot: number): Promise<boolean> {
+    const t = this.env.now(), last = this.seen.at(-1), broken = Math.abs(t - this.newest.t) > BREAK_MS; this.heardAt = t; if (broken) this.from = Infinity;
+    if (slot > this.newest.slot || slot < this.newest.slot - SETTLED.slots) {
+      this.newest = { t, slot }; // (the first one after a start or a break may be an old one: how long it has been there is not known)
+      if (!broken) { this.from = Math.min(this.from, slot); if (!last || Math.abs(t - last.t) >= 1_000) this.seen = [...this.seen.filter((x) => Math.abs(t - x.t) <= SETTLED.ms), { t, slot }]; }
+    }
     // (what a block said wears off before we have seen as many slots ourselves: it is asked again before that, and nobody waits for it)
     // (STEADY first: who does not say when that block was does not say it of an older one, and is not asked)
     for (const g of this.rules) if ((g === STEADY || this.says) && !this.going(g, slot, g.ms - 6 * g.again)) { const asked = this.date(g, slot); if (!this.going(g, slot)) await asked; }
-    const t = this.env.now(), last = this.seen.at(-1); if (!last || Math.abs(t - last.t) >= 1_000) this.seen = [...this.seen.filter((x) => Math.abs(t - x.t) <= SETTLED.ms), { t, slot }];
     return this.going(STEADY, slot);
   }
 

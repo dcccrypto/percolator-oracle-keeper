@@ -148,6 +148,8 @@ export class Chain {
     const m = this.marks[i]!; return Math.floor(m.slot + (t - m.t) / m.ms);
   }
   /** when a slot began */
+  /** has this slot a block? */ made(slot: number): boolean { return slot <= this.slot() && !this.holes.some(([a, b]) => slot > a && slot < b); }
+  private holes: [number, number][] = [];
   timeOf(slot: number): number { let i = this.marks.length - 1; while (i > 0 && (this.marks[i]!.slot > slot || !Number.isFinite(this.marks[i]!.ms))) i--; const m = this.marks[i]!; return m.t + (slot - m.slot) * m.ms; }
   /** the longest slot between two moments (a stand does not count) */
   slotMsBetween(t0: number, t1: number): number {
@@ -156,9 +158,9 @@ export class Chain {
   }
   get slotMs() { return this.marks[this.marks.length - 1]!.ms; }
   /** from now on a slot takes so long; 0 = the chain stands still */
-  pace(ms: number) {
+  pace(ms: number, /** the chain goes on with a slot number that is so many higher, and none of these has a block */ leap = 0) {
     const t = this.now(), slot = this.slot(t);
-    if (ms === 0) { this.haltedAt = slot; this.marks.push({ t, slot, ms: Infinity }); } else { this.haltedAt = undefined; this.marks.push({ t, slot, ms }); }
+    if (ms === 0) { this.haltedAt = slot; this.marks.push({ t, slot, ms: Infinity }); } else { this.haltedAt = undefined; if (leap) this.holes.push([slot, slot + leap]); this.marks.push({ t, slot: slot + leap, ms }); }
   }
   get halted() { return this.haltedAt !== undefined; }
   pool(o: PoolOpts): Pool { const p = new Pool(o); this.pools.set(p.address, p); if (!this.mints.has(o.base)) this.mints.set(o.base, o.baseDecimals); return p; }

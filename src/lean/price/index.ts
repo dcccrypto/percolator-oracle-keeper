@@ -44,6 +44,8 @@ const GIVE_UP_MS = 9_000;
 const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
 /** orders that come faster than this share a question: a stranger who sends many must not use up the calls that the robots need too */
 const BATCH_MS = 500;
+/** while openings are shut because two cannot show that their chain goes, those that nobody asks are asked this often */
+const HEAR_MS = 5_000;
 /** what a provider showed of a pool that has no price counts for so long in the health text */
 const MUTE_MS = 60_000;
 
@@ -71,6 +73,8 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   /** a pool of this market that two providers have just shown without a price, and why */
   const muted = (m: MarketCfg): [string, string][] => m.pools.flatMap((l) => { const by = mute.flatMap((x) => { const w = x.get(l.pool); return w && now() - w.t < MUTE_MS ? [w.why] : []; }); return by.length < 2 ? [] : [[l.pool, by[0]!] as [string, string]]; });
 
+  /** have two shown that their chain has made its SETTLED slots? It holds until these are too old, whoever is heard meanwhile, and over a start of ours */
+  const openings = () => { rooms.until = Math.max(rooms.until - now() > SETTLED.ms ? -Infinity : rooms.until, nodes.map((n) => n.until(SETTLED)).sort((a, b) => b - a)[1]!); const left = rooms.until - now(); return left >= 0 && left <= SETTLED.ms; };
   const question = (m: MarketCfg, look: boolean): Question => ({ m, look, at: 0, from: look ? [0, 0, 0] : [], said: [[], [], []], next: [], done: [] });
   /** (who came in this very millisecond is served too) */
   const begin = (q: Question, t: number) => { q.at = t + 1; q.next = [t, t, q.look ? t + THIRD_MS : t]; open.add(q); };
@@ -149,11 +153,11 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     order: (id, side) => new Promise((done) => { prices.want(id); const q = wanted.get(id); if (q) q.done.push((r) => done(r && { px: r[side] })); else done(null); }),
     want(id) { const m = markets.get(id); if (on && m && !wanted.has(id)) wanted.set(id, question(m, false)); },
     fine: (pool) => [true, false].find((x) => plans.filter((p) => p.fine(pool) === x).length >= 2), last: (id) => newest.get(id),
-    /* (two of three: one that is wrong can neither let anybody open nor stop it) */ room: (id) => (nodes.filter((n) => n.stood(SETTLED)).length >= 2 ? 0 : rooms.room(id)),
+    /* (what two can show: who is silent or not heard yet has no vote, so one that is wrong lets nobody open; nor does it stop anybody while the other two are heard) */ room: (id) => (openings() ? rooms.room(id) : 0),
     health: () => JSON.stringify({ nodes: nodes.map((n) => ({ name: n.name, ok: n.ok, failed: n.failed, code: n.code, ...(n.stood(STEADY) ? { steady: false } : {}) })), markets: Object.fromEntries([...markets].map(([k, m]) => { const l = prices.last(k), dead = muted(m); return [k, { ageMs: l ? Math.round(now() - l.at) : null, room: Math.floor(rooms.room(k)), ...(dead.length ? { dead: Object.fromEntries(dead) } : {}) }]; })) }),
     stop() { on = false; for (const q of wanted.values()) open.add(q); wanted.clear(); for (const q of [...open]) end(q, null); },
   };
   prices.set(cfg.markets); every(TICK_MS, tick);
-  if (cfg.rooms !== false) every(ROOM_MS, depths);
+  if (cfg.rooms !== false) { every(ROOM_MS, depths); every(HEAR_MS, async () => { if (!openings()) await Promise.all(nodes.map((n) => n.hear())); }); }
   return prices;
 }
