@@ -12,9 +12,10 @@ on:
 permissions:
   contents: read
 
+# A newer commit of a PR cancels the PR's older run. Runs of a push or by hand have a group of their own: they are never cancelled.
 concurrency:
-  group: keeper-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: keeper-ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
