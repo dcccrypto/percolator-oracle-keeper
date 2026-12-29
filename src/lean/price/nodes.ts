@@ -27,7 +27,7 @@ const SILENT_MS = 20_000;
 const BREAK_MS = 30_000;
 /** a slot takes at least this long: numbers that come faster are a leap of the slot number, and no progress. (EARLY: so many more may come, as answers are not equally old) */
 const FAST_MS = 180, EARLY = 4;
-/** no new slot for so long: the chain may stand, and how long ago it went on we know only as of the last time that we heard the old slot, but no more than this */
+/** no new slot for so long: the chain may stand, and how long ago it went on we know only as of the last time that we heard the old slot, but no more than this. (After a break, and when we begin, the first new ones do not count at all) */
 const QUIET_MS = 5_000;
 /** an answer that is so many slots old is late; an older one takes back what was said since */
 const LATE = 32;
@@ -118,9 +118,9 @@ export class Node {
     const last = this.seen.at(-1), ago = last ? Math.abs(t - last.t) : Infinity;
     if (!last || ago > STEADY.ms) { this.seen = [{ t, slot, made: 0 }]; this.dated.clear(); this.moved = -Infinity; this.made = this.from = 0; } // we begin, or have not heard it for too long; how long this slot has been there is not known
     else if (slot >= last.slot) {
-      const n = slot - last.slot, leap = n > (last.t - this.moved > QUIET_MS ? Math.min(ago, QUIET_MS) : ago) / FAST_MS + EARLY; this.made = last.made + (leap ? 0 : n);
+      const n = slot - last.slot, stands = last.t - this.moved, leap = stands > BREAK_MS || n > (stands > QUIET_MS ? Math.min(ago, QUIET_MS) : ago) / FAST_MS + EARLY; this.made = last.made + (leap ? 0 : n);
       if (n) { if (Math.abs(t - this.moved) > BREAK_MS) this.from = last.made; this.moved = t; }
-      if (!n && this.seen.at(-2)?.slot === slot) last.t = t; else if (leap || ago >= 1_000) this.seen = [...this.seen.filter((_, i, all) => Math.abs(t - (all[i + 1]?.t ?? t)) <= SETTLED.ms), { t, slot, made: this.made }];
+      if (!n && this.seen.at(-2)?.slot === slot) last.t = t; else if ((n && leap) || ago >= 1_000) this.seen = [...this.seen.filter((_, i, all) => Math.abs(t - (all[i + 1]?.t ?? t)) <= SETTLED.ms), { t, slot, made: this.made }];
     }
     // STEADY first: who does not say when that block was does not say it of an older one, and is not asked. Nor is anybody asked what we have seen ourselves. While the last answer is good enough nobody waits for the next
     for (const g of this.rules) { const first = this.seen[0]!; if ((g === STEADY || this.says) && first.made > this.made - g.slots && Math.abs(t - first.t) <= g.ms) { const asked = this.date(g); if (!this.going(g)) await asked; } }
