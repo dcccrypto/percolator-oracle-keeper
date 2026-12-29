@@ -79,9 +79,10 @@ export class Reader {
   private sums(): void { for (const k of this.pools.keys()) if (!this.hidden(k)) this.whole.set(k, this.now); }
   /** by how much, on each side */ private missing(market: string): string { const m = this.pools.get(market)?.pool.m; if (!m) return "0/0"; let long = 0n, short = 0n; for (const { p } of this.rows.values()) for (const l of p.legs) if (mkt(l) === market) if (l.side === 1) long += l.rawBasis; else if (l.side === 2) short += l.rawBasis; return `${m.rawBasisLong - long}/${m.rawBasisShort - short}`; }
 
+  /** of those without a record, whom a look asks for */ protected unknown(l: string[]): string[] { return l; }
   /** Every market with positions, its price and its pool, and of its seats those that may be due. Free places in a request go to those who were not read for the longest time */
   private async look(is: Near): Promise<void> {
-    const live = this.live(); for (const k of this.pools.keys()) if (!live.has(k)) this.pools.delete(k); await this.find([...live].filter((k) => !this.places.has(k) && this.slot - (this.sought.get(k) ?? -Infinity) >= BEHIND));
+    const live = this.live(); for (const k of this.pools.keys()) if (!live.has(k)) this.pools.delete(k); await this.find(this.unknown([...live].filter((k) => !this.places.has(k) && this.slot - (this.sought.get(k) ?? -Infinity) >= BEHIND)));
     const seats = new Map<string, Row[]>(); for (const r of this.rows.values()) for (const l of r.p.legs) if (isOpen(l)) { const k = mkt(l), x = this.places.get(k); if (x && x.lp?.toBase58() !== r.p.key) { const s = seats.get(k); if (s) s.push(r); else seats.set(k, [r]); } }
     const parts: { keys: PublicKey[]; own: Own[] }[] = [], put = (keys: PublicKey[], market: string, only?: boolean) => { let x = parts.find((q) => q.keys.length + keys.length < KEYS); if (!x) { if (only) return false; parts.push((x = { keys: [], own: [] })); } x.keys.push(...keys); if (market) x.own.push({ keys, market }); return true; };
     const pair = (r: Row) => [keyOf(r.p.key), r.p.owner], rest: Row[] = [], watch: [Place, (readonly [Row, number])[]][] = [], /** whose turn it is: who was read longest ago; `both`: with his owner */ turn = (a: Row, b: Row, both: boolean) => { const own = (r: Row) => (both ? this.marks.get(r.p.key)?.slot ?? -1 : 0); return own(a) - own(b) || a.at - b.at; };

@@ -25,7 +25,7 @@ import { KEYS, LOOK_MS, headOf, type Own, type Rec } from "./reader.js";
 import { SEEN_SLOTS, Saver, WISHES } from "./saver.js";
 import { moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
 
-/** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000;
+/** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000; /** and the most, however much was asked: a worker that has not looked for a minute counts as one whose node stands */ const ROUND_MS = 45_000;
 /** an empty market's price is renewed after a tenth of its life: it is looked at every 20 s only, and an eighth is what is promised (work.ts) */ const EMPTY_RENEW = 10n;
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
 const DOLLAR = 1_000_000n, /** a creator without a token account gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
@@ -49,9 +49,9 @@ export class Helper extends Saver {
   override async round(): Promise<number> {
     const t = this.now, { nodes, perMin } = this.o, from = nodes.asked, before = this.spent; await this.launched(); this.turn = this.next(); await this.see(() => (this.known ? 1 : 2)); // (no list of the wishes: every seat with its owner, in turns)
     await Promise.all([this.recs(), this.fees()].map((p) => p.catch((e) => this.say("extra", `EXTRA failed: ${String(e?.message ?? e).slice(0, 160)}`))));
-    const asked = nodes.asked - from, all = () => Math.max(this.everyMs, (asked * 2 * 60_000) / perMin); this.send(this.plan().filter((j) => j.kind !== "wish"), Math.max(3, Math.floor((perMin * all()) / 60_000) - asked));
+    const asked = nodes.asked - from, all = () => Math.max(this.everyMs, Math.min(ROUND_MS, (asked * 2 * 60_000) / perMin)); this.send(this.plan().filter((j) => j.kind !== "wish"), Math.max(3, Math.floor((perMin * all()) / 60_000) - asked));
     // the next one when it is time, or sooner for whom waits: a new market, or what had no place in this one. Never faster than our requests allow
-    const pace = () => t + ((nodes.asked - from) * 60_000) / perMin; while (this.now < t + all() && !(this.now >= pace() && ([...this.due].some(([id, d]) => d.first === null && !id.startsWith("wish:")) || await this.grew().catch(() => false)))) { const left = pace() - this.now; await nodes.clock.sleep(left > 0 ? Math.min(NEW_MS, left) : NEW_MS); } this.own = nodes.asked - from - (this.spent - before); return Math.max(50, pace() - this.now);
+    /* (it waits for what closes took too) */ const pace = () => { const n = nodes.asked - from, ms = (x: number) => (x * 60_000) / perMin; return t + Math.max(ms(n - (this.spent - before)), Math.min(ROUND_MS, ms(n))); }; while (!this.ended?.aborted && this.now < t + all() && !(this.now >= pace() && ([...this.due].some(([id, d]) => d.first === null && !id.startsWith("wish:")) || await this.grew().catch(() => false)))) { const left = pace() - this.now; await nodes.clock.sleep(left > 0 ? Math.min(NEW_MS, left) : NEW_MS); } this.own = nodes.asked - from - (this.spent - before); return Math.max(50, pace() - this.now);
   }
 
   // ---- closes that owners ask for on the chain
@@ -59,7 +59,8 @@ export class Helper extends Saver {
   /** whose wish was sent, and which one; and who had one filled, and when */ private readonly sent = new Map<string, bigint>(); /** whose wishes the last list showed, and the slot that it said (one that lies about it wins nothing: before anything is sent the seat is read) */ private readonly stood = new Map<string, number>(); private readonly served = new Map<string, number>();
   /** since `began`: wishes that we sent and that are no longer there, of any size (filled, or taken back by their owner), and those that ran out, at any price, for a dollar or more; and those of them that are counted already */ private readonly closes = { filled: 0, ranOut: 0 }; private began: bigint | null = null; private readonly counted = new Map<string, bigint>();
   override facts(): Record<string, unknown> { return { ...super.facts(), closes: { ...this.closes, listed: this.known }, /** markets that the launcher counts and that we have */ launched: [this.told, this.records.size] }; }
-  override async run(stop: AbortSignal): Promise<void> { await Promise.all([super.run(stop), (async () => { while (!stop.aborted) { const pause = await this.serve().catch((e) => { this.say("serve", `CLOSES failed: ${String(e?.message ?? e).slice(0, 160)}`); return this.soonMs; }), until = this.now + pause; while (!stop.aborted && !this.came() && this.now < until) await this.o.nodes.clock.sleep(Math.min(TICK_MS, until - this.now)); } })()]); }
+  /** (a round lasts for seconds after its last look: it ends with its worker, else it would go on asking beside the next one) */ private ended: AbortSignal | null = null;
+  override async run(stop: AbortSignal): Promise<void> { this.ended = stop; await Promise.all([super.run(stop), (async () => { while (!stop.aborted) { const pause = await this.serve().catch((e) => { this.say("serve", `CLOSES failed: ${String(e?.message ?? e).slice(0, 160)}`); return this.soonMs; }), until = this.now + pause; while (!stop.aborted && !this.came() && this.now < until) await this.o.nodes.clock.sleep(Math.min(TICK_MS, until - this.now)); } })()]); }
   /** markets with positions whose record no answer has shown, and since when; when they were asked for last; and how many markets the last list of the wishes could name */ private readonly lost = new Map<string, number>(); private lostMs = 0; private asks = ASKS; private asksMs = 0; private finding = false; private knew = 0;
   /** A list can leave out the record of a market, and without it nobody there can be served. So it is asked for again every second for some seconds, then every AGAIN_MS, for a minute; after that only the rounds do. Not when the launcher counts no more markets than have shown their record: then there is none (anybody can make a market without our launcher). When it does count more it goes on while somebody there waits for a close. All markets share one allowance (`asks`), so nobody makes it dear with many of them. Closes get something extra for each that comes, because those there have waited. Gives back whether a market has become known: then the next list of the wishes is due at once, because the last one was lost for it */
   private came(): boolean {
@@ -70,6 +71,7 @@ export class Helper extends Saver {
     if (l.length && !this.finding && t - this.lostMs >= (l.some((k) => t - this.lost.get(k)! < FIRST_MS) ? SOON_MS : AGAIN_MS)) { const count = l.some((k) => this.toldMs < this.lost.get(k)!), n = count ? 2 : 1; if (this.asks >= n) { this.asks -= n; this.lostMs = t; this.finding = true; void Promise.all([this.find(l, 2), count ? this.tell().catch(() => "") : ""]).finally(() => { this.finding = false; }); } }
     if (this.places.size <= this.knew || this.wishMs === -Infinity) return false; this.wishMs = t - WISH_MS; this.missed = 0; return true;
   }
+  /** (what `came` asks for the looks leave to it) */ protected override unknown(l: string[]): string[] { return l.filter((k) => !this.lost.has(k)); }
   private waits(market: string): boolean { return [...this.marks].some(([k, x]) => x.state === 1 && BigInt(this.slot) <= x.since + PUSH_LIFE && this.worth(k)?.market === market); }
   /** between two rounds at everything */ private get everyMs(): number { return this.full ? 2 * EVERY_MS : EVERY_MS; } /** between two looks while somebody waits */ private get soonMs(): number { return (LOOK_EVERY * 60_000) / this.o.perMin; }
   /** One look at who asked, and what follows from it; gives back the pause until the next. However many seats and markets there are it is one list, and one request for up to 45 of those who asked. It takes half of our requests, or what the last round left over; the round counts them as its own. A wish that was sent and not looked at since is only looked at: nearly always it is done, and a place kept for it would be lost to the others. While others have none it is looked at only beside them */
@@ -97,7 +99,7 @@ export class Helper extends Saver {
   /** what a wish would close: how much of the position, and whether all of it */
   private worth(k: string): { market: string; seat: PublicKey; size: bigint; usd: bigint; whole: boolean; holds: boolean } | null {
     const r = this.rows.get(k), l = r?.p.legs.find(isOpen), x = this.marks.get(k), pool = l && this.pools.get(mkt(l))?.pool; if (!r || !l || !x) return null; if (!pool) return { market: mkt(l), seat: r.p.owner, size: 0n, usd: 0n, whole: true, holds: true };
-    const size = sizeOf(r.p, pool.m), all = size < 0n ? -size : size, qty = x.qty < all ? x.qty : all; return { market: mkt(l), seat: r.p.owner, size, usd: (qty * pool.m.markPrice) / DOLLAR, whole: x.qty >= all, holds: size !== 0n && fits(pool, size, x.worst) };
+    const size = sizeOf(r.p, pool.m), all = size < 0n ? -size : size, qty = x.qty < all ? x.qty : all; return { market: mkt(l), seat: r.p.owner, size, usd: (qty * pool.m.markPrice) / DOLLAR, whole: x.qty >= all, holds: size !== 0n && fits(pool, size, x.worst) && !this.broke(r.p) };
   }
   /** Whose wish comes first. First those who had none filled lately, at a price that is there; then those who had, and whose wish was sent twice and is still there; then whom nobody can fill now (his price is not there, or the pushers have none), or who was never seen. Within each: one after the other the oldest wish (one for a whole position before one for a part), and the one worth most.
    * `soon`: somebody waits. Also one whom nobody can fill now: a price that comes back can be there for the last slots of his wish only, and nothing but a look shows it.
@@ -108,11 +110,18 @@ export class Helper extends Saver {
     for (const [k, x] of others) l.push({ k, ...x, group: 2, whole: true, since: slot, usd: 0n });
     return { soon, l: [0, 1, 2].flatMap((g) => { const of = l.filter((x) => x.group === g); return mixed([...of].sort((a, b) => Number(b.whole) - Number(a.whole) || Number(a.since - b.since)), [...of].sort((a, b) => (a.usd < b.usd ? 1 : a.usd > b.usd ? -1 : 0))); }) };
   }
+  /** Seats that owe more than they have, by what was read last and by the program's word: it refused a close of theirs, or of one of the same transaction who owed more than he had too. Core refuses their refresh, and with it every close, until the price comes back or a saver has ended them: until then nothing is sent for them, however often their owners ask */ private readonly no = new Set<string>();
+  private broke(p: Pfl): boolean { return this.no.has(p.key) && this.owes(p); }
+  private owes(p: Pfl): boolean { return check(p, new Map(p.legs.flatMap((l) => { const m = this.pools.get(mkt(l))?.pool.m; return m ? [[m.key, m] as [string, Mkt]] : []; })), BigInt(this.slot) + 1n).state === "broke"; }
+  protected override refused(part: readonly Job[], rest: Job[][]): Job[][] {
+    const seat = (j: Job) => (j.kind === "wish" ? this.rows.get(j.who[0]!)?.p : undefined), p = seat(part[0]); if (!p) return rest; const dead = this.owes(p); if (dead) this.no.add(p.key);
+    const left = rest.filter(([j]) => { const q = seat(j); if (!dead || !q || !this.owes(q)) return true; this.no.add(q.key); return false; }); if (left.length) { this.credit--; this.spent++; } /* (closes pay for what is sent once more) */ return left;
+  }
   /** What became of the wishes. The list goes on showing one that ran out (its seat keeps it) and shows none that was filled: so one is judged by what was read after its end, and one that no list showed any more was filled */
   private tally(): void {
     const slot = BigInt(this.slot); this.began ??= slot || null; for (const [k, since] of this.sent) { const x = this.marks.get(k), done = !x || x.state !== 1 || (x.since !== since && x.since < since + PUSH_LIFE) || !this.rows.get(k)?.p.legs.some(isOpen); const over = since + PUSH_LIFE, gone = this.known && x?.since === since && BigInt(x.slot) <= over && slot > over + GONE_SLOTS; if (!done && !gone && x!.since === since && BigInt(x!.slot) <= over && slot <= over + GONE_SLOTS) continue; this.sent.delete(k); if (done || gone) { this.served.set(k, this.slot); this.closes.filled++; } }
     for (const [k, x] of this.marks) if (x.state === 1 && x.worst === 0n && BigInt(Math.min(x.slot, this.rows.get(k)?.slot ?? 0)) > x.since + PUSH_LIFE && this.began !== null && x.since >= this.began && this.counted.get(k) !== x.since && (this.worth(k)?.usd ?? 0n) >= DOLLAR) { this.counted.set(k, x.since); this.closes.ranOut++; this.say("ranout", `RAN OUT: the close that ${k.slice(0, 6)} asked for on the chain`); }
-    for (const [k, at] of this.served) if (this.slot - at >= AGAIN_SLOTS) this.served.delete(k); for (const k of this.counted.keys()) if (!this.rows.has(k)) this.counted.delete(k);
+    for (const [k, at] of this.served) if (this.slot - at >= AGAIN_SLOTS) this.served.delete(k); for (const k of this.counted.keys()) if (!this.rows.has(k)) this.counted.delete(k); for (const k of this.no) if (!this.rows.has(k)) this.no.delete(k);
   }
 
   // ---- what only this one reads
@@ -160,7 +169,7 @@ export class Helper extends Saver {
     if (active && lp && parseRiskCfg(x.cfg).bufferSeen !== m.buffer) add("crank", k, 1n, () => [crank(riskController, { cfg: keys.cfg, market, lpPortfolio: lp && keyOf(lp.key) })], "");
     // a wish: at the first price that is PUSH_DELAY younger. One whose worst price does not hold now waits: op 16 would only end it
     if (lp && feed) for (const p of seats) {
-      const w = this.marks.get(p.key), size = sizeOf(p, m); if (w?.state !== 1 || size === 0n || slot - feed.age < w.since + PUSH_DELAY || slot + 5n > w.since + PUSH_LIFE || !fits(x, size, w.worst)) continue;
+      const w = this.marks.get(p.key), size = sizeOf(p, m); if (w?.state !== 1 || size === 0n || slot - feed.age < w.since + PUSH_DELAY || slot + 5n > w.since + PUSH_LIFE || !fits(x, size, w.worst) || this.broke(p)) continue;
       /* (tries belong to this wish, not to the seat: its next one begins anew) */ add("wish", `${p.key}:${w.since}`, 1n, () => [refresh(p), settleClose(keys, { seat: p.owner, portfolio: keyOf(p.key), relayCfg: x.relay, price: x.source })]); out.at(-1)!.first = () => [refreshPortfolio(percolator, { dex, portfolio: keyOf(lp.key), markets: [market] })], (out.at(-1)!.who as string[]) = [p.key];
     }
     // positions worth no contract: nobody can open on that side until they are gone
