@@ -11,7 +11,7 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { GENESIS_HASH } from "./rpc-failover.ts";
-import { createPrices, type Reading } from "./lean/price/index.ts";
+import { createPrices, type Reading, DEVNET_ROOM } from "./lean/price/index.ts";
 import { marketOf, toUnits, Volumes } from "./lean/price/market.ts";
 import type { MarketCfg } from "./lean/price/pools.ts";
 import { fileStore, readProviders, sleep } from "./lean/price/settings.ts";
@@ -36,7 +36,7 @@ const S = settings();
 /** where the money is not real a side holds what it held before lean/price: a tenth of the depth, at once. The pool's own vault limits it on chain (hard limits by depth are for mainnet) */
 function devnetLimits() {
   const n = (k: string, unset: number) => { const v = process.env[k]; if (v === undefined || v === "") return unset; const x = Number(v); if (!(x >= 0)) { log(`refusing to start: ${k} is not a number from 0 on`); process.exit(1); } return x; };
-  return { share: n("OF_ROOM_SHARE", 0.1), most: n("OF_ROOM_MOST_USD", Infinity), least: n("OF_ROOM_LEAST_USD", 200), rise: n("OF_ROOM_RISE", Infinity), fullFeeBp: 0 };
+  return { share: n("OF_ROOM_SHARE", DEVNET_ROOM.share), most: n("OF_ROOM_MOST_USD", DEVNET_ROOM.most), least: n("OF_ROOM_LEAST_USD", DEVNET_ROOM.least), rise: n("OF_ROOM_RISE", DEVNET_ROOM.rise), fullFeeBp: DEVNET_ROOM.fullFeeBp };
 }
 /** pools of version 8 (RiskController InitRisk since the priced orders) whose relay follows one of our robots' feeds */
 const V_ORDERS = 8;

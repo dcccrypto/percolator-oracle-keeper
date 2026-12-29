@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createPrices, capOf, limitsOf, REVIEWED } from "./index.ts";
+import { createPrices, capOf, limitsOf, DEVNET_ROOM, REVIEWED } from "./index.ts";
 import { marketOf, toUnits, Volumes } from "./market.ts";
 import { Rooms } from "./room.ts";
 import type { MarketCfg } from "./pools.ts";
@@ -99,4 +99,7 @@ test("limits that are set otherwise count only where the money is not real: on m
   for (let i = 0; i < 300; i++) { t += 60_000; for (const r of rooms) { for (const k of [0, 1]) r.say(m, k, says); r.minute(["x"]); } if (i % 50 === 0) seen.push(rooms.map((r) => r.room("x"))); }
   for (const [reviewed, set, devnet, today] of seen) { assert.equal(set, reviewed, "mainnet: a setting changed the room"); assert.equal(devnet, Math.max(200, reviewed!), "devnet with nothing set: as before"); assert.equal(today, 100 * 1_000_000 + 1_000, "devnet as set: the share of the depth and the volume's part, at once"); }
   assert.ok(seen[0]![0]! < 200 && seen.at(-1)![0]! > 200, `the reviewed room warms up: ${seen.map((x) => Math.round(x[0]!))}`); assert.equal(limitsOf(false, loose), REVIEWED);
+  assert.equal(capOf(1_000_000, 4, 0, DEVNET_ROOM), 100_000, "devnet with nothing set: a pool with a low fee counts in full");
+  const set = rooms[3]!; for (const d of [500_000, 1_000_000]) { t += 60_000; for (const k of [0, 1]) set.say(m, k, { depth: d, feeBp: 4, share: 1 } as never); if (d < 1_000_000) set.minute(["x"]); }
+  assert.equal(set.room("x"), 100 * 1_000_000 + 1_000, "devnet without a warm-up: what is there now, not the least of the hour");
 });

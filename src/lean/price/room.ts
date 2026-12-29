@@ -19,6 +19,8 @@ const HOUR = 3_600_000, RISE = 0.1, /** two providers read a moment apart */ NEA
  */
 export interface Limits { share: number; most: number; least: number; rise: number; fullFeeBp: number }
 export const REVIEWED: Readonly<Limits> = Object.freeze({ share: DEPTH_SHARE, most: MOST_USD, least: 0, rise: RISE, fullFeeBp: FULL_FEE_BP });
+/** what money that is not real gets when nothing is set: the room of before lean/price */
+export const DEVNET_ROOM: Readonly<Limits> = Object.freeze({ share: 0.1, most: Infinity, least: DEVNET_LEAST_USD, rise: Infinity, fullFeeBp: 0 });
 export const limitsOf = (devnet: boolean, set: Partial<Limits> = {}): Readonly<Limits> => (devnet ? { ...REVIEWED, least: DEVNET_LEAST_USD, ...set } : REVIEWED);
 
 /** `depthUsd`: both sides of the pools, within a quarter of the price. `feeBp`: the lowest fee of them; more than 25 bp does not count for more */

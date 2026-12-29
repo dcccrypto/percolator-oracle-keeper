@@ -12,7 +12,7 @@ import { Rooms, ROOM_MS, type Limits } from "./room.ts";
 import { strike } from "./strike.ts";
 export type { Env, ProviderCfg } from "./nodes.ts";
 export type { MarketCfg } from "./pools.ts";
-export { capOf, limitsOf, REVIEWED, type Limits } from "./room.ts";
+export { capOf, limitsOf, DEVNET_ROOM, REVIEWED, type Limits } from "./room.ts";
 export { accountsOf, DEAREST } from "./pools.ts";
 
 export interface Price { /** USD of one token */ px: number }
