@@ -1,6 +1,6 @@
 #!/bin/bash
 # pack.sh PART : one part of the evidence for #662, each file printed after a line "@@FILE name"
-P=src/lean/price; HEAD_SHA=b73817d1fdb138256995db5d2cc4cb06557d252c; BASE=f60117b7; FIRST=14d75385
+P=src/lean/price; HEAD_SHA=d6bec7e05e8fa1f8b5f341c62db477e708de07c1; BASE=f60117b7; FIRST=14d75385
 git diff --quiet $HEAD_SHA -- src || { echo "src is not that of $HEAD_SHA"; exit 1; }
 rows() { grep -E '^(✔|✖|ℹ (tests|pass|fail))|AssertionError|minutes(,|:)' | grep -v 'failing tests' | sed -E 's/ \([0-9.]+m?s\)$//; s/^✔/PASS/; s/^✖/FAIL/' | awk '!seen[$0]++'; }
 hashes() { sha256sum $P/index.ts $P/room.ts $P/price.test.ts; }
