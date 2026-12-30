@@ -1,5 +1,5 @@
 /**
- * The most that may be open on one side of a market: so little that to push the token's pools costs more than it brings (pm-cost-0126, Pack A). Nothing else protects a token whose pools somebody can push.
+ * The most that may be open on one side of a market: it bounds what somebody wins from us who pushes the price in the token's pools (pm-cost-0126, Pack A). It does not make every push a loss: README, "What a push can still bring".
  * It follows the LEAST depth of the last hour that holds whichever provider is struck out: it falls at once and rises by a tenth an hour, so money that is only there for a while makes no room. Not known: no room.
  */
 import type { Env } from "./nodes.ts";
