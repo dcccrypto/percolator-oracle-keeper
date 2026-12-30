@@ -28,7 +28,7 @@ The price robots, the orders feed and "how much may be open" all stand on this f
 * it is kept on the disk (`<markets>.room`, for a robot beside its list of feeds): a start of ours in or after the stop does not shorten the wait. With an empty disk nothing is known, and a start in the minute after a stop serves at once, as before.
 * a provider that names slots which are far too high for a while, and is right again, is not held to them: a leap that no chain can make is remembered with the numbers from before it, and the count goes on there.
 * it is said: `stood` at a provider in the health text.
-* **not covered:** pools that are still wrong after the minute (6 Feb 2024: SOL was 1.3 to 1.5 % off for five minutes); what was signed before the stop or in its first minute; a provider that was silent since long before the stop while another one lies; in a stop of about two minutes a start of ours in its middle, a liar and a silent one together (1 of 300 drawn stops); our own clock set back in the stop.
+* **not covered:** pools that are still wrong after the minute (6 Feb 2024: SOL was 1.3 to 1.5 % off for five minutes); what was signed before the stop or in its first minute; a provider that was silent since long before the stop while another one lies; in a stop of about two minutes a start of ours, a liar and a silent one together (2 of 600 drawn stops, both of 130 s); our own clock set back in the stop.
 
 **Keys** are in a header, from a file of their own (`settings.ts`). A provider's text is never written anywhere: an error is a number, and a provider is `node 1`, `node 2`, `node 3`.
 
