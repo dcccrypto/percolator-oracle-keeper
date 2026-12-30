@@ -19,10 +19,11 @@ kase("the first look after a start, or after a minute without answers, sees a po
 
 kase("all three stop answering and the pool falls 30 %: what was read before is not given as the price half a minute on", "robot", { markets: [one()] }, async (sim) => {
   sim.at(40, () => all(sim, { hang: true })); sim.at(45, () => sim.move("A", 0.7)); sim.at(130, () => all(sim, {}));
-  sim.robot(); await sim.run(180);
+  // (after 90 s in which nobody said a word it cannot be told whether the chain has stood: a minute more, README "After a stop")
+  sim.robot(); await sim.run(230);
   const old = sim.robotRecs.filter((r) => r.res && r.ret > 75 && r.ret < 130 && r.res.px > 0.71);
   assert.equal(old.length, 0, `${old.length} times the price of before, the first at ${old[0]?.ret.toFixed(0)}s`);
-  assert.ok(Math.abs(sim.posted("A", 180)! - 0.7) < 0.007, "not back");
+  assert.ok(Math.abs(sim.posted("A", 230)! - 0.7) < 0.007, "not back");
 });
 
 // A and B are alike and pushed at the same moments; only A has orders. What the orders read must not be in A's mean.

@@ -6,7 +6,7 @@
  *
  * Outside of that (two providers wrong or away) the answer is: no price.
  */
-import { Node, type Env, type Picture, type ProviderCfg } from "./nodes.ts";
+import { BURST, Node, type Env, type Picture, type ProviderCfg } from "./nodes.ts";
 import { More, Plan, says, SHARED, type MarketCfg, type Says } from "./pools.ts";
 import { Rooms, ROOM_MS, type Limits } from "./room.ts";
 import { strike } from "./strike.ts";
@@ -41,9 +41,11 @@ const LEAST = 3, SPAN_MS = 8_000;
 /** an order without a price ends after this, and what was said longer ago than this counts for no look */
 const GIVE_UP_MS = 9_000;
 // when to ask, and when to ask again. None of these makes a price
-const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
+const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** whose chain stood is asked no faster than this */ STOOD_MS = 2_000, /** who was not heard for this long is asked for its slot, whether a price is wanted of it or not: else nobody could say that its chain did not stand; and again after (a provider with few calls when it has them all, orders come first) */ BEAT_MS = 15_000, BEAT_AGAIN_MS = 3_000, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
 /** orders that come faster than this share a question: a stranger who sends many must not use up the calls that the robots need too */
 const BATCH_MS = 500;
+/** what is known of the providers' chain is written down this often, so that a start of ours within half a minute costs nobody a price */
+const SAVE_MS = 10_000;
 /** what a provider showed of a pool that has no price counts for so long in the health text */
 const MUTE_MS = 60_000;
 
@@ -63,7 +65,7 @@ interface Question { m: MarketCfg; look: boolean; at: number; /** of each provid
 
 export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets: MarketCfg[]; devnet: boolean; /** false: nobody asks for `room` here, so the depth is not read */ rooms?: boolean; /** other limits of `room`; only where the money is not real */ limits?: Partial<Limits>; /** the chain's genesis hash: what `room` remembers belongs to it */ chain?: string }): Prices {
   if (cfg.providers.length !== 3) throw new Error("three providers are needed");
-  const nodes = cfg.providers.map((p, i) => new Node(`node ${i + 1}`, env, p)), plans = nodes.map(() => new Plan()), rooms = new Rooms(env, cfg.devnet, cfg.limits, cfg.chain), now = () => env.now();
+  const nodes = cfg.providers.map((p, i) => new Node(`node ${i + 1}`, env, p)), plans = nodes.map(() => new Plan()), rooms = new Rooms(env, cfg.devnet, cfg.limits, cfg.chain, { get: () => nodes.map((n) => n.memory), set: (x) => { if (Array.isArray(x)) nodes.forEach((n, i) => n.recall(x[i])); } }), now = () => env.now();
   let markets = new Map<string, MarketCfg>(), on = true, second = -1, askedAt = -Infinity;
   const open = new Set<Question>(), wanted = new Map<string, Question>(), lookedAt = new Map<string, number>(), newest = new Map<string, Reading>(), looks = new Map<string, Reading[]>(), naming = nodes.map(() => false), asking = nodes.map(() => false);
   /** of each provider: the pools that had no price when it was asked last, why, and when that was (for the alarm only) */
@@ -71,6 +73,8 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   /** a pool of this market that two providers have just shown without a price, and why */
   const muted = (m: MarketCfg): [string, string][] => m.pools.flatMap((l) => { const by = mute.flatMap((x) => { const w = x.get(l.pool); return w && now() - w.t < MUTE_MS ? [w.why] : []; }); return by.length < 2 ? [] : [[l.pool, by[0]!] as [string, string]]; });
 
+  /** two of the three say that the chain goes on. If not, what was read just before does not count either, neither the mean nor the last reading: a robot would post it after a stop of little more than a minute */
+  const goes = () => nodes.filter((n) => n.goes).length >= 2;
   const question = (m: MarketCfg, look: boolean): Question => ({ m, look, at: 0, from: look ? [0, 0, 0] : [], said: [[], [], []], next: [], done: [] });
   /** (who came in this very millisecond is served too) */
   const begin = (q: Question, t: number) => { q.at = t + 1; q.next = [t, t, q.look ? t + THIRD_MS : t]; open.add(q); };
@@ -108,13 +112,14 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   const others = (q: Question, i: number) => Math.max(...q.said.map((w, k) => (k === i ? -Infinity : (w.at(-1)?.t ?? -Infinity))));
   /** more of one voice alone never makes a price: one that has spoken is asked again only after somebody else. (One without a limit may be two words ahead: they lie on both sides of the other's then) */
   const useful = (q: Question, i: number) => { const own = q.said[i]!, last = own.at(nodes[i]!.limited ? -1 : -2); return last ? others(q, i) >= last.t : !own.length || others(q, i) > -Infinity; };
-  const tick = () => {
-    const t = now(), s = Math.floor(t / 1_000);
+  let stand = "", savedAt = -Infinity; const beatAt = nodes.map(() => -Infinity); const tick = () => {
+    const t = now(), s = Math.floor(t / 1_000), st = nodes.map((n) => n.stands).join(); if (st !== stand || t - savedAt >= SAVE_MS || t < savedAt) { stand = st; savedAt = t; rooms.save(); }
     // on the second, so that the looks at many markets share their calls
     if (s !== second) { second = s; const looking = new Set([...open].filter((q) => q.look).map((q) => q.m.id)); for (const [id, m] of markets) if (!looking.has(id) && t - (lookedAt.get(id) ?? -Infinity) > READ_MS - 2 * TICK_MS) { lookedAt.set(id, t); begin(question(m, true), t); } }
     if (t - askedAt >= BATCH_MS) for (const [id, q] of wanted) { askedAt = t; wanted.delete(id); begin(q, t); }
     for (const q of open) if (q.look) q.said = q.said.map((w) => w.filter((x) => t - x.t < GIVE_UP_MS)); else if (t - q.at > GIVE_UP_MS) end(q, null);
     nodes.forEach((node, i) => {
+      if (!naming[i] && t - node.heardAt >= BEAT_MS && t - beatAt[i]! >= BEAT_AGAIN_MS && node.may(t - node.heardAt < BEAT_MS + 8_000 ? BURST : 1)) { beatAt[i] = t; naming[i] = true; void node.slot().catch(() => {}).finally(() => { naming[i] = false; }); }
       const unnamed = naming[i] ? [] : [...open].filter((q) => q.from[i] === undefined && t >= q.next[i]!);
       if (unnamed.length && node.may(2)) { // (a slot without a call left for the pools is of no use)
         naming[i] = true; const wait = GAP * SLOT_MS * (node.limited ? 1.5 : 1) + (i === 2 ? THIRD_MS : 0);
@@ -126,7 +131,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
       asking[i] = true; due.sort((a, b) => rank(a) - rank(b));
       void ask(i, [...new Map(due.map((q) => [q.m.id, q.m])).values()], false, (m, said, slot) => {
         for (const q of due) if (q.m.id === m.id) {
-          const behind = q.from[i]! - slot; q.next[i] = now() + (slot < 0 ? TICK_MS : !slot ? FAILED_MS : behind > 0 ? Math.min(1_000, Math.max(TICK_MS, behind * SLOT_MS)) : AGAIN_MS);
+          const behind = q.from[i]! - slot; if (nodes[i]!.stood) { q.next[i] = now() + STOOD_MS; continue; } q.next[i] = now() + (slot < 0 ? TICK_MS : !slot ? FAILED_MS : behind > 0 ? Math.min(1_000, Math.max(TICK_MS, behind * SLOT_MS)) : AGAIN_MS);
           if (said?.px !== undefined && slot > 0 && behind <= 0) { q.said[i]!.push({ t, px: said.px }); settle(q); }
         }
       }).finally(() => { asking[i] = false; });
@@ -134,7 +139,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   };
   const depths = async () => {
     const read = (i: number, ms: MarketCfg[]) => ask(i, ms, true, (m, s) => rooms.say(m, i, s)), all = [...markets.values()];
-    await Promise.all([read(0, all), read(1, all)]); await read(2, all.filter((m) => !rooms.sure(m.id))); rooms.minute([...markets.keys()]);
+    await Promise.all([read(0, all), read(1, all)]); await read(2, all.filter((m) => !rooms.sure(m.id))); rooms.minute([...markets.keys()], goes());
   };
   const every = (ms: number, f: () => unknown) => void (async () => { while (on) { const t = now(); await f(); await env.sleep(Math.max(TICK_MS, ms - (now() - t))); } })();
 
@@ -145,11 +150,11 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
       for (const [id, m] of was) if (what(m) !== what(markets.get(id))) { newest.delete(id); looks.delete(id); lookedAt.delete(id); if (markets.has(id)) rooms.forget(id); const w = wanted.get(id); if (w) { wanted.delete(id); open.add(w); } for (const q of [...open]) if (q.m.id === id) end(q, null); }
     },
     async robot(id) { const r = prices.mean(id); return r ? { px: r.px } : null; },
-    mean(id) { const of = (looks.get(id) ?? []).filter((x) => now() - x.at <= MEAN_MS), n = of.at(-1), px = of.map((x) => x.px); return !n || of.length < LEAST || n.at - of[0]!.at < SPAN_MS ? undefined : { px: px.reduce((a, x) => a + x, 0) / px.length, at: n.at, low: Math.min(...px), high: Math.max(...px) }; },
+    mean(id) { const of = (looks.get(id) ?? []).filter((x) => now() - x.at <= MEAN_MS), n = of.at(-1), px = of.map((x) => x.px); return !n || !goes() || of.length < LEAST || n.at - of[0]!.at < SPAN_MS ? undefined : { px: px.reduce((a, x) => a + x, 0) / px.length, at: n.at, low: Math.min(...px), high: Math.max(...px) }; },
     order: (id, side) => new Promise((done) => { prices.want(id); const q = wanted.get(id); if (q) q.done.push((r) => done(r && { px: r[side] })); else done(null); }),
     want(id) { const m = markets.get(id); if (on && m && !wanted.has(id)) wanted.set(id, question(m, false)); },
-    fine: (pool) => [true, false].find((x) => plans.filter((p) => p.fine(pool) === x).length >= 2), last: (id) => newest.get(id), room: (id) => rooms.room(id),
-    health: () => JSON.stringify({ nodes: nodes.map((n) => ({ name: n.name, ok: n.ok, failed: n.failed, code: n.code })), markets: Object.fromEntries([...markets].map(([k, m]) => { const l = prices.last(k), dead = muted(m); return [k, { ageMs: l ? Math.round(now() - l.at) : null, room: Math.floor(rooms.room(k)), ...(dead.length ? { dead: Object.fromEntries(dead) } : {}) }]; })) }),
+    fine: (pool) => [true, false].find((x) => plans.filter((p) => p.fine(pool) === x).length >= 2), last: (id) => (goes() ? newest.get(id) : undefined), room: (id) => rooms.room(id),
+    health: () => JSON.stringify({ nodes: nodes.map((n) => ({ name: n.name, ok: n.ok, failed: n.failed, code: n.code, ...(n.stood ? { stood: true } : {}) })), markets: Object.fromEntries([...markets].map(([k, m]) => { const l = newest.get(k), dead = muted(m); return [k, { ageMs: l ? Math.round(now() - l.at) : null, room: Math.floor(rooms.room(k)), ...(dead.length ? { dead: Object.fromEntries(dead) } : {}) }]; })) }),
     stop() { on = false; for (const q of wanted.values()) open.add(q); wanted.clear(); for (const q of [...open]) end(q, null); },
   };
   prices.set(cfg.markets); every(TICK_MS, tick);

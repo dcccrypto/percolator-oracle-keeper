@@ -154,9 +154,9 @@ export class Chain {
   }
   get slotMs() { return this.marks[this.marks.length - 1]!.ms; }
   /** from now on a slot takes so long; 0 = the chain stands still */
-  pace(ms: number) {
+  pace(ms: number, /** the slot number goes on so many higher */ leap = 0) {
     const t = this.now(), slot = this.slot(t);
-    if (ms === 0) { this.haltedAt = slot; this.marks.push({ t, slot, ms: Infinity }); } else { this.haltedAt = undefined; this.marks.push({ t, slot, ms }); }
+    if (ms === 0) { this.haltedAt = slot; this.marks.push({ t, slot, ms: Infinity }); } else { this.haltedAt = undefined; this.marks.push({ t, slot: slot + leap, ms }); }
   }
   get halted() { return this.haltedAt !== undefined; }
   pool(o: PoolOpts): Pool { const p = new Pool(o); this.pools.set(p.address, p); if (!this.mints.has(o.base)) this.mints.set(o.base, o.baseDecimals); return p; }

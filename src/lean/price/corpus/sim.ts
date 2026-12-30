@@ -6,6 +6,7 @@ import { format } from "node:util";
 import { Chain, SOL, USDC, keyOf, type Pool, type Kind } from "./chain.ts";
 import { Clock, install } from "./clock.ts";
 import { World, rng } from "./world.ts";
+import { ran } from "../testkit.ts";
 import type { CreatePrices, Env, MarketCfg, PriceCfg, Price, Prices, Side } from "./types.ts";
 
 export type Need = "robot" | "order" | "room";
@@ -56,6 +57,7 @@ export class Sim {
     this.world = new World(this.clock, this.chain, seed, opts.keyLength);
     this.solPool = this.chain.pool({ name: "sol-usdc", kind: "cl", base: SOL, quote: USDC, baseDecimals: 9, quoteDecimals: 6, price: 150, depth: 5_000_000, feeBps: 4 });
     for (const spec of opts.markets ?? [one()]) this.addMarket(spec);
+    this.stored = this.ran();
   }
   private addMarket(spec: MarketSpec) {
     const base = keyOf(`mint ${spec.id}`), price = spec.price ?? 1, quoteUsd = spec.sol ? 150 : 1;
@@ -82,11 +84,13 @@ export class Sim {
       store: { get: () => this.stored, set: (v) => { if (alive()) { this.stored = v; this.out.push(v); } } },
     };
   }
+  /** it ran until now, so it knows that the chain goes on (halt.test.ts is about what it does when it does not) */
+  private ran(): string | undefined { return UNDER_TEST === "new" ? ran(this.clock.t, this.slot) : undefined; }
   start(): void { this.impl = this.make(this.env(), this.cfg, this); }
-  /** ours is stopped and started again; `forget`: the disk is empty */
-  restart(forget = false): void {
+  /** ours is stopped and started again; `forget`: nothing is kept of the rooms; "all": the disk is empty */
+  restart(forget: boolean | "all" = false): void {
     this.keepHealth(); this.impl.stop(); this.generation++;
-    if (forget) this.stored = undefined;
+    if (forget) this.stored = forget === "all" ? undefined : this.ran();
     this.start();
   }
   private keepHealth() { try { this.out.push(String(this.impl.health())); } catch (e) { this.out.push(String((e as Error).stack ?? e)); } }
