@@ -42,11 +42,11 @@ From which length on a stop counts, for a provider that is asked for its slot ev
 
 ${table(["slots of", "asked every 3 s: can", "does", "asked every 15 s: can", "does"], [220, 400, 600, 1000, 1500, 2000].map((ms) => { const [a, b] = countsFrom(3, ms), [c, d] = countsFrom(15, ms); return [`${ms} ms`, `${a} s`, `${b} s`, `${c} s`, `${d} s`]; }))}
 
-The chain stands for ten minutes and goes on from a slot that lies before the newest one that was named: a provider has a word again a minute after the chain has passed that one, or after half an hour and that minute. Slots of 400 ms, asked every 3 s:
+The chain stands for ten minutes and goes on from a slot that lies before the newest one that was named. Nobody has a price until two providers have a word, and that is a minute after the chain has passed that one: there is no shorter way by itself, because nodes that start again in a stop show the same numbers. Slots of 400 ms, asked every 3 s. The program lets anybody end a market whose mark is more than ${STALE.toLocaleString("en-US")} slots old, and the robot posts a new one at ${RENEWED.toLocaleString("en-US")} at the latest while it has a price. So by this wait alone those can be ended whose mark was already so old when the chain went on (arithmetic, not run):
 
-${table(["it goes on so many slots before", "a word again after"], [0, 100, 1_000, 3_000, 5_000].map((n) => [n.toLocaleString("en-US"), `${goneBack(n)} s`]))}
+${table(["it goes on so many slots before", "two have a word after", "slots made until then", "can be ended: marks older than"], [0, 100, 1_000, 3_000, 5_000].map((n) => { const w = goneBack(n), made = Math.round(w * 2.5); return [n.toLocaleString("en-US"), `${w} s`, made.toLocaleString("en-US"), made > STALE ? "every market" : STALE - made >= RENEWED ? "none" : `${(STALE - made).toLocaleString("en-US")} slots`]; }))}
 
-No stop, but one provider names slots that are 100,000 too high for 90 s and is right again: ${leapt(false)} s without a word after that. When it leaps by 100,000 once more before it is right again: ${leapt(true).toLocaleString("en-US")} s.
+No stop, but one provider names slots that are 100,000 too high for 90 s and is right again: ${leapt(false)} s without a word after that. When it leaps by 100,000 once more before it is right again: ${leapt(true).toLocaleString("en-US")} s. The two others are right all the time.
 
 The feed and the robots with the code of ${m.head.slice(0, 8)} (GitHub ${m.run}) in a made-up world: three providers, one market priced in SOL. SOL is 20 % up when the chain goes on, and the pools hear of it 40 slots later. Seconds from the end of the stop to the first price: the middle one of 5 seeds, the longest in brackets. "Old": prices of before that were served after the end.
 
@@ -105,16 +105,18 @@ export function countsFrom(ask: number, slotMs: number): [can: number, does: num
     if (hits && !can) can = len; if (hits === N) return [can, len]; if (len > 600) throw new Error("it never counts");
   }
 }
-/** for how long does one provider, asked every 3 s, slots of 400 ms, have no word after `from` s when it names these slots */
-function silent(slot: (s: number) => number, from: number): number {
-  const T = 1.8e12; let t = T, last = from; const node = new Node("x", { now: () => t } as never, { url: "https://x/" } as never), hear = (n: number) => (node as unknown as { hear(n: number): number }).hear(n);
-  for (let s = 0; s < from + 4_000; s += 3) { t = T + s * 1000; hear(Math.floor(slot(s))); if (s >= from && node.stood) last = s + 3; }
+/** in slots: a market whose mark is older may be ended by anybody (`maxStaleness` of our markets); the robot renews one that is so old (README "Helius away") */
+const STALE = 4_500, RENEWED = 3_375;
+/** for how long after `from` s are there fewer than `need` providers with a word, asked every 3 s, slots of 400 ms: the first names `slot`, the two others `rest` */
+function silent(slot: (s: number) => number, rest: (s: number) => number, need: (goes: boolean[]) => boolean, from: number): number {
+  const T = 1.8e12; let t = T, last = from; const l: Node[] = [0, 1, 2].map((i) => new Node("x", { now: () => t } as never, { url: "https://x/" } as never, () => l.filter((_, k) => k !== i)));
+  for (let s = 0; s < from + 4_000; s += 3) { t = T + s * 1000; l.forEach((n, i) => (n as unknown as { hear(n: number): number }).hear(Math.floor((i ? rest : slot)(s)))); if (s >= from && !need(l.map((n) => n.goes))) last = s + 3; }
   return last - from;
 }
-/** the chain stands for ten minutes and goes on from a slot that lies `back` before the newest one that was named */
-export const goneBack = (back: number): number => silent((s) => 1e6 + 2.5 * Math.min(s, 300) + (s > 900 ? 2.5 * (s - 900) - back : 0), 900);
-/** no stop: the provider names slots that are 100,000 too high, then 200,000 when `twice`, 90 s each, and is right again */
-export const leapt = (twice: boolean): number => silent((s) => 1e6 + 2.5 * s + (s < 300 ? 0 : s < 390 ? 1e5 : s < 480 && twice ? 2e5 : 0), twice ? 480 : 390);
+/** the chain stands for ten minutes and goes on from a slot that lies `back` before the newest one that was named: until two have a word */
+export const goneBack = (back: number): number => { const says = (s: number): number => 1e6 + 2.5 * Math.min(s, 300) + (s > 900 ? 2.5 * (s - 900) - back : 0); return silent(says, says, (g) => g.filter(Boolean).length >= 2, 900); };
+/** no stop: the first names slots that are 100,000 too high, then 200,000 when `twice`, 90 s each, and is right again: until it has a word */
+export const leapt = (twice: boolean): number => { const says = (s: number): number => 1e6 + 2.5 * s; return silent((s) => says(s) + (s < 300 ? 0 : s < 390 ? 1e5 : s < 480 && twice ? 2e5 : 0), says, (g) => g[0]!, twice ? 480 : 390); };
 const middle = (l: number[]): number => [...l].sort((a, b) => a - b)[Math.floor(l.length / 2)]!, s0 = (n: number): string => (Number.isFinite(n) ? n.toFixed(0) : "none"), both = (l: number[]): string => `${s0(middle(l))} s (${s0(Math.max(...l))})`, SEEDS = [1, 2, 3, 4, 5];
 
 async function stops(slotMs: number): Promise<void> {

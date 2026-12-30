@@ -21,19 +21,25 @@ const ACCOUNT_CHARS = 16_000, FRAME_CHARS = 1_000;
 
 /**
  * After a stop of the chain the pools have the prices of before it until somebody trades in them (SOL 20 % up: $725.80 of a $10,000 pool, scripts/halt-figures.ts). So a provider whose newest slot has risen by less than one in SLOW_MS
- * over WATCH_MS or more shows a chain that stands, and what it says of prices does not count until QUIET_MS after the first answer that shows it going again. It is judged by its own answers only: one that is wrong can silence
- * nobody but itself. A slow chain (2 s a slot) and a stop of less than some 28 s change nothing; from there to a minute it can count as one, by how fast the slots are and how often it was asked. Seen are slots of before the stop, so neither a leap of the number at its end nor a node that shows old slots once more ends it early.
+ * over WATCH_MS or more shows a chain that stands, and what it says of prices does not count until QUIET_MS after the first answer that shows it going again. A slow chain
+ * (2 s a slot) and a stop of less than some 28 s change nothing; from there to a minute it can count as one, by how fast the slots are and how often it was asked.
  *
  * A stop that nobody saw counts too. A higher slot than any before says only that the chain went on at some time since the answer before it. So the longest that it can have stood is from the last answer but the newest that
  * showed nothing new, and if that is WATCH_MS or more, it is as after a stop. So it does not matter why nothing was heard: ours was not running, the provider was silent or not asked, nothing is remembered.
+ *
+ * What is new. A node that was started again in the stop, or was away or behind, shows old slots and climbs. So a number at or below the newest that this provider ever named is nothing new, however long ago that was. And one that is not above a slot
+ * at which another provider has been seen to stand for a minute is from before that stop, new to this one or not: while that is so it does not count, and for QUIET_MS after. (It takes from nobody who is above it, and all are as soon as the chain goes on.)
+ *
+ * What is an error. A provider that names far too high a number and is right again would have nothing new for as long as that number is ahead. By its own answers that is the same as a node that was behind, caught up and starts again in a stop. The others tell
+ * them apart: all that were heard in the last minute name far less now, and one of them that counts never named as much. Then the number is struck out, and it goes on from those of before it.
  */
 export const WATCH_MS = 60_000, SLOW_MS = 4_000, QUIET_MS = 60_000;
-/** no chain makes its slots faster: a number that is higher than that allows is a leap of the chain, or wrong for a while. Then the numbers go on where they were before it, and so does the count */
+/** no chain makes its slots faster: a number that is higher than that allows, and SOME, is a leap: of the chain, of a node that was behind, or an error */
 const FASTEST_MS = 150, SOME = 30;
-/** else a provider is not held for longer than this to a slot that it names no more */
-const FORGET_MS = 1_800_000;
+/** nobody is held to a slot at which another one stood when it is so many ahead or more: no node that catches up is so far behind, it is an error */
+const DEEP = 10_000;
 /** what is kept of a provider over a restart of ours: slots that it named and when, the newest of them, and when it stood last */
-export interface Memory { seen: [t: number, top: number][]; /** the same, from before a leap */ before?: [t: number, top: number][]; stoodAt: number | null; stands: boolean; /** when it answered last, and up to when its chain surely went on */ heardAt: number | null; wentAt: number | null }
+export interface Memory { seen: [t: number, top: number][]; /** the same, from before a leap that no other provider has confirmed */ before?: [t: number, top: number][]; /** the newest slot at which it stood for a minute */ on?: number; stoodAt: number | null; stands: boolean; /** when it answered last, and up to when its chain surely went on */ heardAt: number | null; wentAt: number | null }
 
 class Refused extends Error { constructor(readonly code: number, readonly restMs = 0) { super(`code ${code}`); } }
 /** the text of an answer, unpacked no further than it may be long: a small packed one can be of any size */
@@ -46,30 +52,40 @@ export class Node {
   ok = 0; failed = 0; /** of the last failure: the HTTP status, the number of a JSON-RPC error, 1 = no answer in time, 2 = not an answer, 3 = too long */ code = 0;
   private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
   /** (it starts with none kept and asks only when they are all there: a process that starts again and again makes no more calls than one that runs) */
-  constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) { this.filledAt = env.now(); }
-  /** the highest slot that it had named by then, every few seconds; the first is WATCH_MS old, when there is one so old */ private seen: Memory["seen"] = []; private before?: Memory["seen"]; private stoodAt = -Infinity; /** by what it said last */ stands = false; private roseAt = 0; /** its last answer */ heardAt = -Infinity; /** the answer before the last one that named a higher slot than all before: its chain has gone on since then */ private wentAt = -Infinity;
+  constructor(readonly name: string, private env: Env, private cfg: ProviderCfg, /** the other providers */ private others: () => readonly Node[] = () => []) { this.filledAt = env.now(); }
+  /** the highest slot that it had named by then, every few seconds; the first is WATCH_MS old, when there is one so old */ private seen: Memory["seen"] = []; private before?: Memory["seen"]; private stoodAt = -Infinity; /** by what it said last */ stands = false; private on = 0; /** the last slot that it named */ private said = 0; /** its last answer */ heardAt = -Infinity; /** the answer before the last one that named a higher slot than all before: its chain has gone on since then */ private wentAt = -Infinity;
   private hear(slot: number): number {
-    const t = this.env.now(), last = this.seen.at(-1), low = this.before?.at(-1), leaps = (x: [number, number]) => slot - x[1] > (t - x[0]) / FASTEST_MS + SOME; if (last && t < last[0] - 3_000) { this.seen = []; this.before = undefined; this.heardAt = this.wentAt = -Infinity; } // our clock was set back: what is from after now says nothing
-    else if (last && leaps(last)) { if (!low || this.seen[0]![0] > low[0]) this.before = this.seen.map((x) => [...x]); } // (numbers that have held for a minute since the last leap are no error: they are what is gone back to)
-    else if (last && low && slot < last[1] - SOME && !leaps(low)) { this.seen = this.before!; this.before = undefined; }
-    const was = this.seen.at(-1)?.[1] ?? 0; let top = Math.max(slot, was); if (top === slot) this.roseAt = t; else if (t - this.roseAt > FORGET_MS) { this.seen = []; top = slot; this.roseAt = t; }
+    const t = this.env.now(), others = this.others(), near = others.filter((o) => t - o.heardAt < WATCH_MS), last = this.seen.at(-1);
+    /** the most that a chain can have by now that was at `n` then */ const reach = (n: number, at: number) => n + Math.max(0, t - at) / FASTEST_MS + SOME, leaps = (x: [number, number]) => slot > reach(x[1], x[0]);
+    if (last && t < last[0] - 3_000) { this.seen = [[t, last[1]]]; this.before = undefined; this.heardAt = this.wentAt = -Infinity; } // our clock was set back: when anything was is not known, but what was named is
+    else if (last) {
+      if (this.before && near.some((o) => reach(o.top, o.heardAt) >= last[1])) this.before = undefined; // another one has named as much: no error
+      const low = this.before?.at(-1), error = (n: number) => (others.length ? near.some((o) => !o.stood && reach(o.top, o.heardAt) < n) && near.every((o) => reach(o.said, o.heardAt) < n) : !!this.before); // (with no others at all its own leap must do)
+      if (leaps(last)) { if (!low || this.seen[0]![0] > low[0]) this.before = this.seen.map((x) => [...x]); }
+      else if (!low || !leaps(low)) while (slot < this.top - SOME && error(this.top)) { this.seen = this.before ?? []; this.before = undefined; }
+    }
+    const was = this.top, top = Math.max(slot, was); this.on = Math.min(this.on, was);
     while (this.seen.length > 1 && t - this.seen[1]![0] >= WATCH_MS) this.seen.shift();
     const from = this.seen[0], age = from ? t - from[0] : 0, rise = (from ? top - from[1] : 0) * SLOW_MS;
+    if (from && age >= WATCH_MS / 2 && from[1] === top && !this.before) this.on = top; // (half a minute is for the first one after a start of ours that knows nothing: later the first of `seen` is a minute old)
     // it stands: too few new slots for that time, or none since a minute. It goes on: as many new ones as a minute must have, however long ago the last was
-    if (this.stands ? rise >= WATCH_MS : age >= WATCH_MS && rise < age || slot <= was && t - this.wentAt >= WATCH_MS) { this.stands = !this.stands; this.stoodAt = t; this.seen = []; }
-    if (slot > was) { if (!this.stands && t - this.wentAt >= WATCH_MS) { this.stoodAt = t; this.seen = []; } this.wentAt = this.heardAt; } this.heardAt = t;
+    if (this.stands ? rise >= WATCH_MS : age >= WATCH_MS && rise < age || slot <= was && t - this.wentAt >= WATCH_MS) { this.stands = !this.stands; if (this.stands && !this.before && this.wentAt > -Infinity) this.on = top; this.stoodAt = t; this.seen = this.stands && from?.[1] === top ? [from] : []; }
+    if (others.some((o) => o.on >= top && o.on - top < DEEP)) this.stoodAt = t;
+    if (slot > was) { if (!this.stands && t - this.wentAt >= WATCH_MS) { if (!this.before) this.on = was; this.stoodAt = t; this.seen = []; } this.wentAt = this.heardAt; } this.heardAt = t;
     const n = this.seen.at(-1); if (!n || t - n[0] >= 3_000) this.seen.push([t, top]); else n[1] = top;
-    return slot;
+    this.said = slot; return slot;
   }
+  /** the newest slot that it named */
+  private get top(): number { return this.seen.at(-1)?.[1] ?? 0; }
   /** its chain stands, or has not been going for long enough: no price of it counts */
   get stood(): boolean { const t = this.env.now(); return this.stands || t >= this.stoodAt && t - this.stoodAt < QUIET_MS; }
   /** it was heard in the last minute, and what it says counts */
   get goes(): boolean { return !this.stood && this.env.now() - this.heardAt < WATCH_MS; }
-  get memory(): Memory { const when = (x: number) => (Number.isFinite(x) ? x : null), ends = (l: Memory["seen"]) => (l.length > 1 ? [l[0]!, l.at(-1)!] : l); return { seen: ends(this.seen), ...(this.before ? { before: ends(this.before) } : {}), stoodAt: when(this.stoodAt), stands: this.stands, heardAt: when(this.heardAt), wentAt: when(this.wentAt) }; }
+  get memory(): Memory { const when = (x: number) => (Number.isFinite(x) ? x : null), ends = (l: Memory["seen"]) => (l.length > 1 ? [l[0]!, l.at(-1)!] : l); return { seen: ends(this.seen), ...(this.before ? { before: ends(this.before) } : {}), ...(this.on ? { on: this.on } : {}), stoodAt: when(this.stoodAt), stands: this.stands, heardAt: when(this.heardAt), wentAt: when(this.wentAt) }; }
   /** what is not of this form is as if it were not there */
   recall(x: unknown): void {
     const m = x as Partial<Memory> | null | undefined, ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= this.env.now(); const seen = (l: unknown): l is Memory["seen"] => Array.isArray(l) && l.every((s) => Array.isArray(s) && ok(s[0]) && isSlot(s[1])); if (!m || !seen(m.seen)) return;
-    this.seen = m.seen.map((s) => [s[0], s[1]]); if (seen(m.before) && m.before.length) this.before = m.before.map((s) => [s[0], s[1]]); this.roseAt = this.seen.at(-1)?.[0] ?? 0; if (ok(m.stoodAt)) this.stoodAt = m.stoodAt; if (ok(m.heardAt)) this.heardAt = m.heardAt; if (ok(m.wentAt)) this.wentAt = m.wentAt; this.stands = m.stands === true;
+    this.seen = m.seen.map((s) => [s[0], s[1]]); if (seen(m.before) && m.before.length) this.before = m.before.map((s) => [s[0], s[1]]); this.said = this.top; if (isSlot(m.on)) this.on = m.on; if (ok(m.stoodAt)) this.stoodAt = m.stoodAt; if (ok(m.heardAt)) this.heardAt = m.heardAt; if (ok(m.wentAt)) this.wentAt = m.wentAt; this.stands = m.stands === true;
   }
   get most(): number { return this.cfg.maxAccounts ?? 100; }
   get limited(): boolean { return this.cfg.callsPerSecond !== undefined; }
