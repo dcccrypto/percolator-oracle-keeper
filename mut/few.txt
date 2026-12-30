@@ -1,26 +1,12 @@
-w wrong nohead 2 5402 60
-w wrong nohead 2 5403 60
-w wrong nohead 2 5404 60
-w wrong nohead 2 5405 60
-w wrong nohead 2 5406 60
-w wrong nohead 2 5407 60
-w wrong nohead 2 5408 60
-w wrong nohead 2 5409 60
-w wrong nohead 2 5410 60
-w wrong nohead 2 5401 0
-w wrong nosrc 2 5402 60
-w wrong nosrc 2 5403 60
-w wrong nosrc 2 5404 60
-w wrong nosrc 2 5405 60
-w wrong nosrc 2 5406 60
-w wrong nosrc 2 5407 60
-w wrong nosrc 2 5408 60
-w wrong nosrc 2 5409 60
-w wrong nosrc 2 5410 60
-w wrong nosrc 2 5401 0
-w wrong nohead 1 5501 0
-w wrong nohead 1 5502 60
-w wrong nosrc 1 5501 0
-w wrong nosrc 1 5502 60
-w wrong well 1 5501 0
-w wrong well 1 5502 60
+live heldmove 97001
+st heldmove 97001
+n heldmove 97001
+live heldmove 97101
+st heldmove 97101
+n heldmove 97101
+live heldmove 97102
+st heldmove 97102
+n heldmove 97102
+live heldmove 97103
+st heldmove 97103
+n heldmove 97103
