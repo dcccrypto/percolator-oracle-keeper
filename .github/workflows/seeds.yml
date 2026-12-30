@@ -6,7 +6,7 @@ jobs:
   seeds:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { v: [base, now, nobeat, ordersfirst] } }
+    strategy: { fail-fast: false, matrix: { v: [base, now, beatasbefore, clock] } }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -20,4 +20,7 @@ jobs:
           node --import tsx/esm scripts/measure/orders.mts $PWD 1 40 &
           node --import tsx/esm scripts/measure/cost.mts $PWD 1 6 &
           node --import tsx/esm scripts/measure/cost.mts $PWD 7 12 &
+          node --import tsx/esm --test src/lean/price/quorum.test.ts > q.log 2>&1 &
+          node --import tsx/esm --test src/lean/price/halt.test.ts > h.log 2>&1 &
           wait
+          grep -hE '^✖|^ℹ (pass|fail)|AssertionError' q.log h.log | cut -c1-300
