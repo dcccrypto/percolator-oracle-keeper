@@ -1,12 +1,4 @@
-live heldmove 97001
-st heldmove 97001
-n heldmove 97001
-live heldmove 97101
-st heldmove 97101
-n heldmove 97101
-live heldmove 97102
-st heldmove 97102
-n heldmove 97102
-live heldmove 97103
-st heldmove 97103
-n heldmove 97103
+live heldtrace 97001
+st heldtrace 97001
+live heldtrace 97103
+st heldtrace 97103
