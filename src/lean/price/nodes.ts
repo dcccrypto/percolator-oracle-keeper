@@ -44,7 +44,7 @@ async function text(r: Response, most: number): Promise<string> {
 
 export class Node {
   ok = 0; failed = 0; /** of the last failure: the HTTP status, the number of a JSON-RPC error, 1 = no answer in time, 2 = not an answer, 3 = too long */ code = 0;
-  private restUntil = -Infinity; private left = 0; private spare = 0; private filledAt: number; private full = false;
+  private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
   /** (it starts with none kept and asks only when they are all there: a process that starts again and again makes no more calls than one that runs) */
   constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) { this.filledAt = env.now(); }
   /** the highest slot that it had named by then, every few seconds; the first is WATCH_MS old, when there is one so old */ private seen: Memory["seen"] = []; private before?: Memory["seen"]; private stoodAt = -Infinity; /** by what it said last */ stands = false; private roseAt = 0; /** its last answer */ heardAt = -Infinity; /** the answer before the last one that named a higher slot than all before: its chain has gone on since then */ private wentAt = -Infinity;
@@ -76,10 +76,8 @@ export class Node {
   /** may it be asked `n` times now? Whoever asks looks here first: the limit holds for orders too */
   may(n = 1): boolean {
     const t = this.env.now(), rate = this.cfg.callsPerSecond; if (t < this.restUntil) return false; if (rate === undefined) return true;
-    const left = this.left + (Math.max(0, t - this.filledAt) / 1_000) * rate; this.left = Math.min(BURST, left); this.spare = Math.min(1, this.spare + left - this.left); this.filledAt = t; this.full ||= this.left >= BURST; return this.full && this.left >= n;
+    this.left = Math.min(BURST, this.left + (Math.max(0, t - this.filledAt) / 1_000) * rate); this.filledAt = t; this.full ||= this.left >= BURST; return this.full && this.left >= n;
   }
-  /** one call over those that are kept for orders, made of what would be lost while they are all there: who takes it (and calls at once) takes nothing from an order */
-  over(): boolean { if (!this.may(0)) return false; if (this.limited) { if (this.spare < 1) return false; this.spare--; this.left++; } return true; }
 
   private async call(method: string, params: unknown[], most: number): Promise<unknown> {
     const { env, cfg } = this, stop = new AbortController(); this.left--;

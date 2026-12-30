@@ -6,7 +6,7 @@
  *
  * Outside of that (two providers wrong or away) the answer is: no price.
  */
-import { Node, type Env, type Picture, type ProviderCfg } from "./nodes.ts";
+import { BURST, Node, type Env, type Picture, type ProviderCfg } from "./nodes.ts";
 import { More, Plan, says, SHARED, type MarketCfg, type Says } from "./pools.ts";
 import { Rooms, ROOM_MS, type Limits } from "./room.ts";
 import { strike } from "./strike.ts";
@@ -41,7 +41,7 @@ const LEAST = 3, SPAN_MS = 8_000;
 /** an order without a price ends after this, and what was said longer ago than this counts for no look */
 const GIVE_UP_MS = 9_000;
 // when to ask, and when to ask again. None of these makes a price
-const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** whose chain stood is asked no faster than this */ STOOD_MS = 2_000, /** who was not heard for this long is asked for its slot, whether a price is wanted of it or not: else nobody could say that its chain did not stand; and again after (one with few calls by a call that no order would have had) */ BEAT_MS = 15_000, BEAT_AGAIN_MS = 3_000, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
+const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** whose chain stood is asked no faster than this */ STOOD_MS = 2_000, /** who was not heard for this long is asked for its slot, whether a price is wanted of it or not: else nobody could say that its chain did not stand; and again after (a provider with few calls when it has them all, orders come first) */ BEAT_MS = 15_000, BEAT_AGAIN_MS = 3_000, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
 /** orders that come faster than this share a question: a stranger who sends many must not use up the calls that the robots need too */
 const BATCH_MS = 500;
 /** what is known of the providers' chain is written down this often, so that a start of ours within half a minute costs nobody a price */
@@ -119,7 +119,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     if (t - askedAt >= BATCH_MS) for (const [id, q] of wanted) { askedAt = t; wanted.delete(id); begin(q, t); }
     for (const q of open) if (q.look) q.said = q.said.map((w) => w.filter((x) => t - x.t < GIVE_UP_MS)); else if (t - q.at > GIVE_UP_MS) end(q, null);
     nodes.forEach((node, i) => {
-      if (!naming[i] && t - node.heardAt >= BEAT_MS && t - beatAt[i]! >= BEAT_AGAIN_MS && node.over()) { beatAt[i] = t; naming[i] = true; void node.slot().catch(() => {}).finally(() => { naming[i] = false; }); }
+      if (!naming[i] && t - node.heardAt >= BEAT_MS && t - beatAt[i]! >= BEAT_AGAIN_MS && node.may(t - node.heardAt < BEAT_MS + 8_000 ? BURST : 1)) { beatAt[i] = t; naming[i] = true; void node.slot().catch(() => {}).finally(() => { naming[i] = false; }); }
       const unnamed = naming[i] ? [] : [...open].filter((q) => q.from[i] === undefined && t >= q.next[i]!);
       if (unnamed.length && node.may(2)) { // (a slot without a call left for the pools is of no use)
         naming[i] = true; const wait = GAP * SLOT_MS * (node.limited ? 1.5 : 1) + (i === 2 ? THIRD_MS : 0);
