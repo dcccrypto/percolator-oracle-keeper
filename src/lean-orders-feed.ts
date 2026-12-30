@@ -1,7 +1,7 @@
 /**
  * The orders feed: gives the price servers of one machine the price of every open market, and an order the first price that is from after it came. All of that is `lean/price`; this file finds the markets and speaks HTTP.
  * Reads only: the stack's pools and their relays from the chain, the tokens' pools from the three providers of OF_PROVIDERS (lean/price/settings.ts), their 24 h volume from DexScreener.
- *   OF_RPC_URL (the stack's chain), OF_PROVIDERS, OF_MANIFEST (public stack manifest), OF_FEEDS (the state files of the price robots, with commas: which feed reads which pools, and whom each serves. Who is on the lists of more than half of them is served, and nobody else: it takes two of three robots to give a market a price, and none of them is needed),
+ *   OF_RPC_URL (the stack's chain), OF_PROVIDERS, OF_MANIFEST (the public stack manifests, with commas, one for each exchange: what they name is ours, and no other market is served, `pushfeed/ours.ts`), OF_FEEDS (the state files of the price robots, with commas: which feed reads which pools, and whom each serves. Who is on the lists of more than half of them is served, and nobody else: it takes two of three robots to give a market a price, and none of them is needed),
  *   OF_MARKETS (the file it writes for the price servers; `.room` beside it is what it remembers of the depth), OF_PORT, OF_MIN_USD (5, the least order)
  *   On a chain that is not mainnet (by its genesis hash) only: OF_ROOM_SHARE (0.1 of the pools' depth; 0 to 1), OF_ROOM_MOST_USD (none but the feed's own; up to 1e9, not under the floor), OF_ROOM_LEAST_USD (200; up to 1e6), OF_ROOM_RISE (of the limit an hour; none; up to 1000).
  *   One that is not such a number stops the start. On mainnet they are not read.
@@ -18,6 +18,7 @@ import type { MarketCfg } from "./lean/price/pools.ts";
 import { fileStore, readProviders, sleep } from "./lean/price/settings.ts";
 import { parseAnyFeed } from "./lean/pushfeed/feed.ts";
 import { errText, Said } from "./lean/pushfeed/log.ts";
+import { Ours, readStack } from "./lean/pushfeed/ours.ts";
 import { expandUserPolicy, type FeedEvent } from "./lean/pushfeed/user-policy.ts";
 import { parseRelayCfg, RELAY_CFG_SIZE, SOURCE_PUSH } from "./lean/rewrite/vendor/companions/feedrelay.js";
 import { deriveRcPda, RC_CFG_SIZE } from "./lean/rewrite/vendor/companions/risk.js";
@@ -29,11 +30,11 @@ process.on("uncaughtException", (e) => { log(`stopped: ${errText(e)}`); process.
 
 function settings() {
   try {
-    const M = JSON.parse(fs.readFileSync(need("OF_MANIFEST"), "utf8")), id = (n: string) => new PublicKey(M.programs[n].id), minUsd = Math.round(Number(process.env.OF_MIN_USD ?? 5) * 1e6), port = Number(need("OF_PORT")); if (!(minUsd >= 0) || !(port >= 0)) throw new Error("OF_MIN_USD and OF_PORT must be numbers");
-    return { M, rc: id("risk_controller"), relayProg: id("feed_relay"), providers: readProviders(need("OF_PROVIDERS")), feeds: need("OF_FEEDS").split(","), markets: need("OF_MARKETS"), minUsd: `${minUsd}`, port, conn: new Connection(need("OF_RPC_URL"), { commitment: "processed", disableRetryOnRateLimit: true }) };
+    const stack = readStack(need("OF_MANIFEST")), minUsd = Math.round(Number(process.env.OF_MIN_USD ?? 5) * 1e6), port = Number(need("OF_PORT")); if (!(minUsd >= 0) || !(port >= 0)) throw new Error("OF_MIN_USD and OF_PORT must be numbers");
+    return { stack, providers: readProviders(need("OF_PROVIDERS")), feeds: need("OF_FEEDS").split(","), markets: need("OF_MARKETS"), minUsd: `${minUsd}`, port, conn: new Connection(need("OF_RPC_URL"), { commitment: "processed", disableRetryOnRateLimit: true }) };
   } catch (e) { log(`refusing to start: ${(e as Error).message}`); process.exit(1); }
 }
-const S = settings();
+const S = settings(), ours = new Ours(S.stack, (p, o) => S.conn.getProgramAccounts(p, o), log), NONE = PublicKey.default.toBase58();
 /** where the money is not real a side holds what it held before lean/price: a tenth of the depth, at once. The pool's own vault limits it on chain (hard limits by depth are for mainnet) */
 function devnetLimits() {
   const no = (why: string): never => { log(`refusing to start: ${why}`); process.exit(1); };
@@ -41,24 +42,27 @@ function devnetLimits() {
   const l = { share: n("OF_ROOM_SHARE", DEVNET_ROOM.share, 1), most: n("OF_ROOM_MOST_USD", DEVNET_ROOM.most, 1e9), least: n("OF_ROOM_LEAST_USD", DEVNET_ROOM.least, 1e6), rise: n("OF_ROOM_RISE", DEVNET_ROOM.rise, 1_000), fullFeeBp: DEVNET_ROOM.fullFeeBp };
   return l.most >= l.least ? l : no(`the ceiling OF_ROOM_MOST_USD is under the floor of ${l.least}`);
 }
-/** pools of version 8 (RiskController InitRisk since the priced orders) whose relay follows one of our robots' feeds */
+/** Pools of version 8 (RiskController InitRisk since the priced orders) of OUR markets whose relay follows one of our robots' feeds. Every other pool on these feeds costs the price servers a start, and its fills their fees */
 const V_ORDERS = 8;
 interface Market { cfg: MarketCfg; unitExp: number; /** the most a side that the feed's policy allows, 1e-6 USD */ capUsd: bigint; row: unknown }
-const markets = new Map<string, Market>(), last = new Map<string, string>(), outs = new Set<http.ServerResponse>();
+let foreign = 0; const markets = new Map<string, Market>(), last = new Map<string, string>(), outs = new Set<http.ServerResponse>();
 
 async function find(): Promise<Market[]> {
   const lists = S.feeds.flatMap((f) => { try { const { feeds, served } = JSON.parse(fs.readFileSync(f, "utf8")) as { feeds: { event: FeedEvent }[]; served?: string[] }; if (!Array.isArray(served)) return []; const on = new Set(served); return [new Map(feeds.filter((x) => on.has(x.event.f)).map((x) => [x.event.f, x.event]))]; } catch { return []; } }), most = Math.floor(S.feeds.length / 2) + 1;
   if (lists.length < most) throw new Said(`${lists.length} of ${S.feeds.length} robots' files say who is served`);
   const events = new Map(lists.flatMap((l) => [...l]).filter(([f]) => lists.filter((l) => l.has(f)).length >= most));
-  const [cfgs, relays] = await Promise.all([S.conn.getProgramAccounts(S.rc, { filters: [{ dataSize: RC_CFG_SIZE }] }), S.conn.getProgramAccounts(S.relayProg, { filters: [{ dataSize: RELAY_CFG_SIZE }] })]);
-  const by = new Map<string, { at: string; feed: string }>(); for (const r of relays) { try { const c = parseRelayCfg(r.account.data as Buffer); if (c.mode === 1 && c.sourceType === SOURCE_PUSH) by.set(c.market.toBase58(), { at: r.pubkey.toBase58(), feed: c.sourceAccount.toBase58() }); } catch { /* another layout */ } }
-  const found = cfgs.flatMap((x) => { const d = x.account.data as Buffer, k = (o: number) => new PublicKey(d.subarray(o, o + 32)).toBase58(); if (d.readUInt32LE(0) !== 0x43524c50 || d[7] !== V_ORDERS) return []; const r = by.get(k(72)), e = r && events.get(r.feed); return r && e ? [{ id: x.pubkey, core: k(8), dex: k(40), market: k(72), lp: k(104), relay: r.at, feed: r.feed, e }] : []; });
+  const [cfgs, relays] = await Promise.all([S.conn.getProgramAccounts(S.stack.controller, { filters: [{ dataSize: RC_CFG_SIZE }] }), S.conn.getProgramAccounts(S.stack.relay, { filters: [{ dataSize: RELAY_CFG_SIZE }] })]);
+  const by = new Map(relays.flatMap((r) => { try { const c = parseRelayCfg(r.account.data as Buffer); return c.mode === 1 && c.sourceType === SOURCE_PUSH && c.percolator.toBase58() === S.stack.core ? [[r.pubkey.toBase58(), c] as const] : []; } catch { return []; /* another layout */ } }));
+  const pools = cfgs.flatMap((x) => { const d = x.account.data as Buffer, k = (o: number) => new PublicKey(d.subarray(o, o + 32)).toBase58(); return d.readUInt32LE(0) === 0x43524c50 && d[7] === V_ORDERS ? [{ id: x.pubkey, core: k(8), dex: k(40), market: k(72), lp: k(104), marketId: d.readBigUInt64LE(232) }] : []; }), own = pools.filter((p) => p.core === S.stack.core); await ours.know(own);
+  const launched = own.flatMap((p) => { const relay = ours.relayOf(p, p.dex); return relay ? [{ ...p, relay }] : []; }); if (pools.length - launched.length !== foreign) log(`pools that are not of our Core, our exchanges and our launcher: ${(foreign = pools.length - launched.length)}`);
+  // the relay that the record names, if it is for this very market: a relay that somebody made for another one at the same address, before it was launched, is not. (`feed` of a market's relay: its exchange; those from before that rule name none)
+  const found = launched.flatMap((p) => { const r = by.get(p.relay), feed = r?.sourceAccount.toBase58() ?? "", e = events.get(feed); return r && e && r.market.toBase58() === p.market && r.marketId === p.marketId && [NONE, p.dex].includes(r.feed.toBase58()) ? [{ ...p, feed, e }] : []; });
   const out: Market[] = [];
   for (let i = 0; i < found.length; i += 100) {
     const part = found.slice(i, i + 100), infos = await S.conn.getMultipleAccountsInfo(part.map((f) => new PublicKey(f.feed)));
     part.forEach((f, j) => {
       const a = infos[j], me = f.id.toBase58(), policy = expandUserPolicy(f.e), cfg = marketOf(me, policy); if (!a || !cfg) return;
-      const row = { pool: { program: S.rc.toBase58(), cfg: me, percolator: f.core, dex: f.dex, market: f.market, lpPortfolio: f.lp, rcPda: deriveRcPda(S.rc, f.id)[0].toBase58() }, relayCfg: f.relay, relayRoot: S.M.singletons.relayRoot, pusherSet: S.M.singletons.pushSet, capUsd: "0", minUsd: S.minUsd };
+      const row = { pool: { program: S.stack.controller.toBase58(), cfg: me, percolator: f.core, dex: f.dex, market: f.market, lpPortfolio: f.lp, rcPda: deriveRcPda(S.stack.controller, f.id)[0].toBase58() }, relayCfg: f.relay, relayRoot: S.stack.relayRoot, pusherSet: S.stack.pushSet, capUsd: "0", minUsd: S.minUsd };
       out.push({ cfg, unitExp: policy.unitExp, capUsd: parseAnyFeed(a.data as Buffer)?.limited?.capUsd ?? 0n, row });
     });
   }
