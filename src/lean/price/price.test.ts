@@ -96,7 +96,7 @@ test("limits that are set otherwise count only where the money is not real: on m
   let t = 1_800_000_000_000; const env = () => { let disk: string | undefined; return { now: () => t, sleep: async () => {}, fetch, log: () => {}, store: { get: () => disk, set: (v: string) => { disk = v; } } }; };
   const loose = { share: 100, most: Infinity, least: 1_000_000, rise: Infinity, fullFeeBp: 0 }, m: MarketCfg = { id: "x", pools: [], maxSpreadBps: 200, dexVol24hUsd: 2_000_000 }, says = { depth: 1_000_000, feeBp: 4, share: 1 } as never;
   const rooms = [new Rooms(env(), false), new Rooms(env(), false, loose), new Rooms(env(), true), new Rooms(env(), true, loose)], seen: number[][] = [];
-  for (let i = 0; i < 300; i++) { t += 60_000; for (const r of rooms) { for (const k of [0, 1]) r.say(m, k, says); r.minute(["x"]); } if (i % 50 === 0) seen.push(rooms.map((r) => r.room("x"))); }
+  for (let i = 0; i < 540; i++) { t += 60_000; for (const r of rooms) { for (const k of [0, 1]) r.say(m, k, says); r.minute(["x"]); } if (i % 50 === 0) seen.push(rooms.map((r) => r.room("x"))); }
   for (const [reviewed, set, devnet, today] of seen) { assert.equal(set, reviewed, "mainnet: a setting changed the room"); assert.equal(devnet, Math.max(200, reviewed!), "devnet with nothing set: as before"); assert.equal(today, 100 * 1_000_000 + 1_000, "devnet as set: the share of the depth and the volume's part, at once"); }
   assert.ok(seen[0]![0]! < 200 && seen.at(-1)![0]! > 200, `the reviewed room warms up: ${seen.map((x) => Math.round(x[0]!))}`); assert.equal(limitsOf(false, loose), REVIEWED);
   assert.equal(capOf(1_000_000, 4, 0, DEVNET_ROOM), 100_000, "devnet with nothing set: a pool with a low fee counts in full");
