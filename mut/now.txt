@@ -1,16 +1,71 @@
-live heldlive 6 97011 200 5 40 2 120 55
-live heldlive 6 97012 200 5 40 2 120 55
-live heldlive 20 97011 200 5 40 2 120 41
-live heldlive 20 97012 200 5 40 2 120 41
-live heldlive 40 97011 200 5 40 2 120 21
-live heldlive 40 97012 200 5 40 2 120 21
-live heldlive 6 97011 200 0 40 2 120 55
-live heldlive 20 97011 200 0 40 2 120 41
-live heldlive 40 97011 200 0 40 2 120 21
-live heldlive 61 97011 200 5 40 2 120 0
-hold heldlive 6 97011 200 5 40 2 120 55
-hold heldlive 20 97011 200 5 40 2 120 41
-hold heldlive 40 97011 200 5 40 2 120 21
-live heldlive 6 97013 200 5 80 2 120 55
-live heldlive 20 97013 200 5 80 2 120 41
-live heldlive 6 97014 240 5 40 2 120 55
+n attacker10-poison \'{\"how\":\"again\",\"P\":20,\"N\":1,\"gap\":0,\"tail\":1300}\' 9133
+n attacker10-poison \'{\"how\":\"again\",\"P\":24,\"N\":1,\"gap\":0,\"tail\":1500}\' 9133
+n attacker10-poison \'{\"how\":\"again\",\"P\":40,\"N\":1,\"gap\":0,\"tail\":1300}\' 9131
+n attacker10-poison \'{\"how\":\"again\",\"P\":40,\"N\":1,\"gap\":0,\"tail\":1300}\' 9132
+n attacker10-poison \'{\"how\":\"again\",\"P\":40,\"N\":1,\"gap\":0,\"tail\":1500}\' 9131
+n attacker10-poison \'{\"how\":\"again\",\"P\":40,\"N\":1,\"gap\":0,\"tail\":1500}\' 9132
+n attacker10-poison \'{\"how\":\"again\",\"P\":40,\"N\":60,\"gap\":25}\' 9141
+n attacker10-poison \'{\"how\":\"again\",\"P\":40,\"N\":60,\"gap\":25}\' 9142
+n attacker10-poison \'{\"how\":\"again\",\"P\":40}\' 9111
+n attacker10-poison \'{\"how\":\"again\",\"P\":40}\' 9112
+n attacker10-poison \'{\"how\":\"again\",\"P\":40}\' 9113
+n attacker10-poison \'{\"how\":\"again\",\"P\":76}\' 9121
+n attacker10-poison \'{\"how\":\"again\",\"P\":76}\' 9122
+n attacker10-poison \'{\"how\":\"dust\",\"P\":40}\' 9111
+n attacker10-poison \'{\"how\":\"dust\",\"P\":40}\' 9112
+n attacker10-poison \'{\"how\":\"none\",\"P\":40,\"N\":1,\"gap\":0,\"tail\":1300}\' 9131
+n attacker10-poison \'{\"how\":\"none\",\"P\":40,\"N\":1,\"gap\":0,\"tail\":1500}\' 9131
+n attacker10-poison \'{\"how\":\"none\",\"P\":40,\"N\":60,\"gap\":25}\' 9141
+n attacker10-poison \'{\"how\":\"none\",\"P\":40}\' 9111
+n attacker10-poison \'{\"how\":\"none\",\"P\":40}\' 9112
+n attacker10-poison \'{\"how\":\"none\",\"P\":40}\' 9113
+n attacker10-stand \'{\"bad\":\"lists\",\"dust\":0}\' 9201
+n attacker10-stand \'{\"bad\":\"lists\",\"dust\":80}\' 9201
+n attacker10-stand \'{\"bad\":\"looks\",\"dust\":0}\' 9201
+n attacker10-stand \'{\"bad\":\"looks\",\"dust\":80}\' 9201
+n attacker10-stand \'{\"bad\":\"silent\",\"dust\":0}\' 9201
+n attacker10-stand \'{\"bad\":\"silent\",\"dust\":80}\' 9201
+n attacker10-stand \'{\"bad\":\"stand\",\"dust\":0}\' 9201
+n attacker10-stand \'{\"bad\":\"stand\",\"dust\":80}\' 9201
+live attacker10-poison \'{\"how\":\"again\",\"P\":20,\"N\":1,\"gap\":0,\"tail\":1300}\' 9133
+live attacker10-poison \'{\"how\":\"again\",\"P\":24,\"N\":1,\"gap\":0,\"tail\":1500}\' 9133
+live attacker10-poison \'{\"how\":\"again\",\"P\":40,\"N\":1,\"gap\":0,\"tail\":1300}\' 9131
+live attacker10-poison \'{\"how\":\"again\",\"P\":40,\"N\":1,\"gap\":0,\"tail\":1300}\' 9132
+live attacker10-poison \'{\"how\":\"again\",\"P\":40,\"N\":1,\"gap\":0,\"tail\":1500}\' 9131
+live attacker10-poison \'{\"how\":\"again\",\"P\":40,\"N\":1,\"gap\":0,\"tail\":1500}\' 9132
+live attacker10-poison \'{\"how\":\"again\",\"P\":40,\"N\":60,\"gap\":25}\' 9141
+live attacker10-poison \'{\"how\":\"again\",\"P\":40,\"N\":60,\"gap\":25}\' 9142
+live attacker10-poison \'{\"how\":\"again\",\"P\":40}\' 9111
+live attacker10-poison \'{\"how\":\"again\",\"P\":40}\' 9112
+live attacker10-poison \'{\"how\":\"again\",\"P\":40}\' 9113
+live attacker10-poison \'{\"how\":\"again\",\"P\":76}\' 9121
+live attacker10-poison \'{\"how\":\"again\",\"P\":76}\' 9122
+live attacker10-poison \'{\"how\":\"dust\",\"P\":40}\' 9111
+live attacker10-poison \'{\"how\":\"dust\",\"P\":40}\' 9112
+live attacker10-poison \'{\"how\":\"none\",\"P\":40,\"N\":1,\"gap\":0,\"tail\":1300}\' 9131
+live attacker10-poison \'{\"how\":\"none\",\"P\":40,\"N\":1,\"gap\":0,\"tail\":1500}\' 9131
+live attacker10-poison \'{\"how\":\"none\",\"P\":40,\"N\":60,\"gap\":25}\' 9141
+live attacker10-poison \'{\"how\":\"none\",\"P\":40}\' 9111
+live attacker10-poison \'{\"how\":\"none\",\"P\":40}\' 9112
+live attacker10-poison \'{\"how\":\"none\",\"P\":40}\' 9113
+live attacker10-stand \'{\"bad\":\"lists\",\"dust\":0}\' 9201
+live attacker10-stand \'{\"bad\":\"lists\",\"dust\":80}\' 9201
+live attacker10-stand \'{\"bad\":\"looks\",\"dust\":0}\' 9201
+live attacker10-stand \'{\"bad\":\"looks\",\"dust\":80}\' 9201
+live attacker10-stand \'{\"bad\":\"silent\",\"dust\":0}\' 9201
+live attacker10-stand \'{\"bad\":\"silent\",\"dust\":80}\' 9201
+live attacker10-stand \'{\"bad\":\"stand\",\"dust\":0}\' 9201
+live attacker10-stand \'{\"bad\":\"stand\",\"dust\":80}\' 9201
+n heldlive 6 97011 200 5 40 2 120 55
+n heldlive 6 97012 200 5 40 2 120 55
+n heldlive 20 97011 200 5 40 2 120 41
+n heldlive 20 97012 200 5 40 2 120 41
+n heldlive 40 97011 200 5 40 2 120 21
+n heldlive 40 97012 200 5 40 2 120 21
+n heldlive 6 97011 200 0 40 2 120 55
+n heldlive 20 97011 200 0 40 2 120 41
+n heldlive 40 97011 200 0 40 2 120 21
+n heldlive 61 97011 200 5 40 2 120 0
+n heldlive 6 97013 200 5 80 2 120 55
+n heldlive 20 97013 200 5 80 2 120 41
+n heldlive 6 97014 240 5 40 2 120 55
