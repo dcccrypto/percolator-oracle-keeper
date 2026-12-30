@@ -7,6 +7,7 @@ import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { TERMS, U, core, test } from "../../rewrite/e2e/world.js";
 import * as FR from "../../rewrite/vendor/companions/feedrelay.js";
 import * as ord from "../../rewrite/vendor/companions/orders.js";
+import { RC_CFG_SIZE } from "../../rewrite/vendor/companions/risk.js";
 import { Helper } from "../helper.js";
 import { Sim, crankOf, seeded, type Habit } from "./sim.js";
 
@@ -177,10 +178,12 @@ const WRONG: Record<string, (s: Sim, c: any) => any> = {
   "lists that stay as they were": (_, c) => { const had = new Map<string, any>(); return { list: async (p: any, o: any) => { const k = p.toBase58() + JSON.stringify(o.filters); if (!had.has(k)) had.set(k, await c.getProgramAccounts(p, o)); return had.get(k); } }; },
   "nobody in the list of the wishes": (_, c) => ({ list: async (p: any, o: any) => { const r = await c.getProgramAccounts(p, o); return o.filters.length > 1 && o.filters[1].memcmp?.offset === 6 ? { ...r, value: [] } : r; } }),
   "no account but the clock": (_, c) => ({ accounts: async (k: any, o: any) => { const r = await c.getMultipleAccountsInfoAndContext(k, o); return { ...r, value: r.value.map((a: any, i: number) => (i ? null : a)) }; } }),
+  "no account of what belongs to a market, since the helper began": (s, c) => ({ start: true, accounts: async (k: any, o: any) => { const r = await c.getMultipleAccountsInfoAndContext(k, o); return { ...r, value: r.value.map((a: any) => (a && (a.owner.equals(s.pins.feedRelay) || (a.owner.equals(s.pins.riskController) && a.data.length === RC_CFG_SIZE)) ? null : a)) }; } }),
+  "half of the portfolios, since the helper began": (s, c) => ({ start: true, list: async (p: any, o: any) => { const r = await c.getProgramAccounts(p, o); return p.equals(s.pins.percolator) ? { ...r, value: r.value.filter((x: any) => x.pubkey.toBytes()[0] % 2) } : r; } }),
 };
 for (const [name, how] of Object.entries(WRONG)) for (const both of [false, true]) test(`WISH_WRONG ${name}: from ${both ? "both nodes" : "the first node; the second is asked, and the helper forgets nothing"}`, T, async (c) => {
   const { s, l } = await stage(41, 2), us = many(s, l, 10, 100); let on = false; s.saver([s.node()], { perMin: 240 });
-  const lie = (n: any): any => { const x = how(s, n); return new Proxy(n, { get: (t, k) => (k === "getProgramAccounts" && x.list ? (...a: any[]) => (on ? x.list(...a) : t[k](...a)) : k === "getMultipleAccountsInfoAndContext" && x.accounts ? (...a: any[]) => (on ? x.accounts(...a) : t[k](...a)) : typeof t[k] === "function" ? t[k].bind(t) : t[k]) }); };
+  const lie = (n: any): any => { const x = how(s, n); if (x.start) on = true; return new Proxy(n, { get: (t, k) => (k === "getProgramAccounts" && x.list ? (...a: any[]) => (on ? x.list(...a) : t[k](...a)) : k === "getMultipleAccountsInfoAndContext" && x.accounts ? (...a: any[]) => (on ? x.accounts(...a) : t[k](...a)) : typeof t[k] === "function" ? t[k].bind(t) : t[k]) }); };
   s.saver([lie(s.node()), both ? lie(s.node()) : s.node()], { perMin: 60, as: Helper }); await s.run(200); on = true; await s.run(130); const took = await each(s, us); c.diagnostic(`filled after ${took.join(", ")} slots; begun anew ${s.lines.filter((x) => /begun anew/.test(x)).length} times`);
   if (!both) { assert.ok(took.every((n) => n < 152)); assert.equal(s.lines.filter((x) => /begun anew/.test(x)).length, 0); } else if (!name.startsWith("no account")) assert.ok(took.every((n) => n < 152), "what is shown is used");
 });
