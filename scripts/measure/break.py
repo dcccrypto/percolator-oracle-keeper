@@ -16,7 +16,7 @@ M=[('base','the code before (ba5f4778)',None,None,None),('halt','nothing broken'
 ('halt','our clock set back is not noticed','nodes.ts','if (last && t < last[0])','if (false)'),
 ('halt','a slot far too high is held','nodes.ts','this.before ??= this.seen','void this.seen'),
 ('halt','a small dip is a return','nodes.ts','slot < last[1] - SOME','slot < last[1]'),
-('halt','any lower slot is a return','nodes.ts','&& slot > low[1] && !leaps(low)','&& !leaps(low)'),
+('halt','any much lower slot is a return','nodes.ts',' && !leaps(low)',''),
 ('room','the volume counts twice the depth','room.ts','VOLUME_MOST = 1;','VOLUME_MOST = 2;'),
 ('room','no tie to the depth','room.ts','Math.min(VOLUME_MOST * own, VOLUME_SHARE * fee * dexVol24hUsd)','VOLUME_SHARE * fee * dexVol24hUsd'),
 ('room','no weight by the fee','room.ts','VOLUME_SHARE * fee * dexVol24hUsd','VOLUME_SHARE * dexVol24hUsd'),
