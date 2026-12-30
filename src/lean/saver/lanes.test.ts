@@ -21,7 +21,7 @@ test("each node has a worker of its own, which has that node first and the other
 test("a node that shows nothing newer for more than a minute: its worker is replaced, the others are not touched", async () => {
   const a = set(2, (n) => (n === 1 ? 10_000 : null)); await a.clock.to(70_000); assert.equal(a.made.length, 2); await a.clock.to(71_000); assert.deepEqual(a.made.map((x) => [x.node, x.ran, x.ended]), [[0, 1, null], [1, 1, 71_000], [1, 1, null]]); assert.equal(a.lines.length, 1); assert.match(a.lines[0], /^node 2 .*begun anew$/); assert.equal(a.lanes.is.length, 2); await a.clock.to(131_000); assert.equal(a.made.length, 3); await a.clock.to(132_000); assert.equal(a.made.length, 4);
 });
-test("in turn: one worker, and its successor takes the next node, round and round", async () => {
-  const a = set(3, (n) => (n < 2 ? 0 : null), true); assert.equal(a.made.length, 1); await a.clock.to(400_000); assert.deepEqual(a.made.map((x) => x.order), [[0, 1, 2], [1, 2, 0], [2, 0, 1]]); assert.deepEqual(a.made.map((x) => x.ended), [61_000, 122_000, null]); assert.equal(a.lanes.is.length, 1); assert.match(a.lines[1], /^node 2 .* with node 3$/);
+test("in turn: one worker, replaced after 45 s, and its successor takes the next node, round and round", async () => {
+  const a = set(3, (n) => (n < 2 ? 0 : null), true); assert.equal(a.made.length, 1); await a.clock.to(400_000); assert.deepEqual(a.made.map((x) => x.order), [[0, 1, 2], [1, 2, 0], [2, 0, 1]]); assert.deepEqual(a.made.map((x) => x.ended), [46_000, 92_000, null]); assert.equal(a.lanes.is.length, 1); assert.match(a.lines[1], /^node 2 .* with node 3$/);
   const b = set(1, () => 0, true); await b.clock.to(62_000); assert.deepEqual(b.made.map((x) => x.node), [0, 0]); assert.doesNotMatch(b.lines[0], /with node/);
 });

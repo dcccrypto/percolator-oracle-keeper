@@ -26,7 +26,7 @@ import { KEYS, LOOK_MS, headOf, type Own, type Rec } from "./reader.js";
 import { SEEN_SLOTS, Saver, WISHES } from "./saver.js";
 import { moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
 
-/** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000; /** and the most that one is put off for its own requests, or for those of closes */ const ROUND_MS = 45_000; /** without anything shown for so long one market is looked at: later than a round at its usual time, and early enough to be asked again within the minute that Lanes give */ const PULSE_MS = 25_000;
+/** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000; /** and the most that one is put off for its own requests, or for those of closes */ const ROUND_MS = 45_000; /** without anything shown for so long one market is looked at: later than a round at its usual time, and early enough to be asked again seven times within the 45 s that Lanes give */ const PULSE_MS = 25_000;
 /** an empty market's price is renewed after a tenth of its life: it is looked at every 20 s only, and an eighth is what is promised (work.ts) */ const EMPTY_RENEW = 10n;
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
 const DOLLAR = 1_000_000n, /** a creator without a token account gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
@@ -46,8 +46,8 @@ export class Helper extends Saver {
   private priced(k: string): boolean { return ((this.pools.get(k)?.pool.m ?? this.empty.get(k))?.markPrice ?? 0n) > 0n; }
 
   /** a fifth of the requests of 5 s for the seats, as the saver; without a list of the wishes half of those of a round, else 400 seats take too many turns */ protected override get most(): number { const { perMin } = this.o; return this.known ? Math.max(1, Math.min(4, Math.floor(perMin / 60))) : Math.max(4, Math.floor(perMin / 6)); }
-  /** (it lives off lists: a node that gives none, or for a minute one with markets left out, is of no use to it while there is another) */ override get stuckMs(): number { return Math.max(this.sinceLookMs, this.shortMs === null || !this.twice || this.o.nodes.list.length < 2 ? 0 : this.now - this.shortMs); }
-  /** The one rule for a worker that stands: when no look has shown anything for PULSE_MS, however long a round takes, however long it waits for its requests to be paid, one market is looked at, before all else at the meter. So whoever has shown nothing for a minute (Lanes) has a node that shows nothing. A list does not count */
+  /** (it lives off lists: a node that gives none, or ones with markets left out, is of no use to it while there is another) */ override get stuckMs(): number { return Math.max(this.sinceLookMs, this.shortMs === null || !this.twice || this.o.nodes.list.length < 2 ? 0 : this.now - this.shortMs); }
+  /** The one rule for a worker that stands: when no look has shown anything for PULSE_MS, however long a round takes, however long it waits for its requests to be paid, one market is looked at, before all else at the meter. So whoever has shown nothing for 45 s (Lanes) has a node that shows nothing. A list does not count */
   private async pulse(stop: AbortSignal): Promise<void> {
     for (let n = 0; !stop.aborted; ) { const left = PULSE_MS - this.sinceLookMs; if (left > 0) { await this.o.nodes.clock.sleep(left); continue; } const l = [...this.places.values()], x = l[n++ % l.length], keys = x ? headOf(x) : []; if (!(await this.ask(x ? [{ market: x.market.toBase58(), keys }] : [], keys, new Set())) || this.sinceLookMs >= PULSE_MS) await this.o.nodes.clock.sleep(NEW_MS); }
   }
