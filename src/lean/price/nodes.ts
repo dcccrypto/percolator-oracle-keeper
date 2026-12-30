@@ -68,7 +68,7 @@ export class Node {
     while (this.seen.length > 1 && t - this.seen[1]![0] >= WATCH_MS) this.seen.shift();
     const from = this.seen[0], age = from ? t - from[0] : 0, rise = (from ? top - from[1] : 0) * SLOW_MS, same = this.seen.filter((x) => x[1] === top);
     // it stands: too few new slots for that time, or none since a minute. It goes on: as many new ones as a minute must have, however long ago the last was
-    if (this.stands ? rise >= WATCH_MS : age >= WATCH_MS && rise < age || slot <= was && t - this.wentAt >= WATCH_MS) { this.stands = !this.stands; this.stoodAt = t; this.seen = []; }
+    if (this.stands ? rise >= WATCH_MS : age >= WATCH_MS && rise < age || slot <= was && t - this.wentAt >= WATCH_MS) { this.stands = !this.stands; this.stoodAt = t; this.seen = this.stands ? same : []; }
     if (this.stands && !this.before && slot >= top - SOME && same[0] && t - same[0][0] >= WATCH_MS / 2) this.on = top; // (seen to repeat it, not only unknown since when it has it)
     if (others.some((o) => o.on > 0 && o.on >= was && o.on - was < DEEP && o.said >= o.on - SOME)) this.stoodAt = t; // (`was`: also at the first answer that is above)
     if (slot > was) { if (!this.stands && t - this.wentAt >= WATCH_MS) { this.stoodAt = t; this.seen = []; } this.wentAt = this.heardAt; } this.heardAt = t;
