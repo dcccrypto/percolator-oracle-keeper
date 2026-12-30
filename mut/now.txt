@@ -1,234 +1,687 @@
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359961
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359961
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359962
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359962
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359963
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359963
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359964
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359964
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359965
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359965
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359966
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359966
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359967
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359967
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359968
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359968
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359969
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359969
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359970
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 359970
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 359971
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 359971
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 359972
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 359972
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 359973
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 359973
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 359974
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 359974
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":6,\"seats\":2,\"M\":12,\"N\":300,\"gap\":6,\"most\":400}\' 359975
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":6,\"seats\":2,\"M\":12,\"N\":300,\"gap\":6,\"most\":400}\' 359975
-x conv8-kinds \'{\"kind\":\"launch\",\"every\":6,\"seats\":2,\"M\":12,\"N\":300,\"gap\":6,\"most\":400}\' 359976
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":6,\"seats\":2,\"M\":12,\"N\":300,\"gap\":6,\"most\":400}\' 359976
-x conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 359977
-r conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 359977
-x conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 359978
-r conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 359978
-x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 359979
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 359979
-x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 359980
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 359980
-x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 359981
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 359981
-x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 359982
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 359982
-x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 359983
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 359983
-x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 359984
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 359984
-x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":400}\' 359985
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":400}\' 359985
-x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":400}\' 359986
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":400}\' 359986
-x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":400}\' 359987
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":400}\' 359987
-x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":400}\' 359988
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":400}\' 359988
-x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":400}\' 359989
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":400}\' 359989
-x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":400}\' 359990
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":400}\' 359990
-x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 359991
-r attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 359991
-x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 359992
-r attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 359992
-x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 359993
-r attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 359993
-x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 359994
-r attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 359994
-x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 359995
-r attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 359995
-x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 359996
-r attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 359996
-x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 359997
-r attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 359997
-x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 359998
-r attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 359998
-x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 359999
-r attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 359999
-x attacker9-mix \'{\"XM\":120,\"unit\":true,\"dust\":20,\"every\":40,\"M\":12,\"N\":240,\"gap\":8}\' 360000
-r attacker9-mix \'{\"XM\":120,\"unit\":true,\"dust\":20,\"every\":40,\"M\":12,\"N\":240,\"gap\":8}\' 360000
-x attacker9-mix \'{\"XM\":120,\"unit\":true,\"dust\":20,\"every\":40,\"M\":12,\"N\":240,\"gap\":8}\' 360001
-r attacker9-mix \'{\"XM\":120,\"unit\":true,\"dust\":20,\"every\":40,\"M\":12,\"N\":240,\"gap\":8}\' 360001
-x attacker9-mix \'{\"XM\":0,\"dust\":0,\"every\":0,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 360002
-r attacker9-mix \'{\"XM\":0,\"dust\":0,\"every\":0,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 360002
-x attacker9-mix \'{\"XM\":0,\"dust\":0,\"every\":0,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 360003
-r attacker9-mix \'{\"XM\":0,\"dust\":0,\"every\":0,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 360003
-x risk9-buffer \'{}\' 360004
-r risk9-buffer \'{}\' 360004
-x risk9-buffer \'{}\' 360005
-r risk9-buffer \'{}\' 360005
-x risk9-buffer \'{}\' 360006
-r risk9-buffer \'{}\' 360006
-x risk9-buffer \'{}\' 360007
-r risk9-buffer \'{}\' 360007
-x risk9-buffer \'{\"N\":480,\"gap\":4}\' 360008
-r risk9-buffer \'{\"N\":480,\"gap\":4}\' 360008
-x risk9-buffer \'{\"N\":480,\"gap\":4}\' 360009
-r risk9-buffer \'{\"N\":480,\"gap\":4}\' 360009
-x risk9-buffer \'{\"every\":0}\' 360010
-r risk9-buffer \'{\"every\":0}\' 360010
-x risk9-buffer \'{\"every\":0}\' 360011
-r risk9-buffer \'{\"every\":0}\' 360011
-x risk9-first \'{\"M\":20,\"N\":20}\' 360012
-r risk9-first \'{\"M\":20,\"N\":20}\' 360012
-x risk9-first \'{\"M\":20,\"N\":20}\' 360013
-r risk9-first \'{\"M\":20,\"N\":20}\' 360013
-x risk9-first \'{\"M\":20,\"N\":20}\' 360014
-r risk9-first \'{\"M\":20,\"N\":20}\' 360014
-x risk9-first \'{\"M\":20,\"N\":20}\' 360015
-r risk9-first \'{\"M\":20,\"N\":20}\' 360015
-x risk9-first \'{\"M\":25,\"N\":25}\' 360016
-r risk9-first \'{\"M\":25,\"N\":25}\' 360016
-x risk9-first \'{\"M\":25,\"N\":25}\' 360017
-r risk9-first \'{\"M\":25,\"N\":25}\' 360017
-x risk9-first \'{\"M\":25,\"N\":25}\' 360018
-r risk9-first \'{\"M\":25,\"N\":25}\' 360018
-x risk9-first \'{\"M\":25,\"N\":25}\' 360019
-r risk9-first \'{\"M\":25,\"N\":25}\' 360019
-x risk9-first \'{\"M\":40,\"N\":40}\' 360020
-r risk9-first \'{\"M\":40,\"N\":40}\' 360020
-x risk9-first \'{\"M\":40,\"N\":40}\' 360021
-r risk9-first \'{\"M\":40,\"N\":40}\' 360021
-x risk9-first \'{\"M\":40,\"N\":40}\' 360022
-r risk9-first \'{\"M\":40,\"N\":40}\' 360022
-x risk9-first \'{\"M\":40,\"N\":40}\' 360023
-r risk9-first \'{\"M\":40,\"N\":40}\' 360023
-x risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 360024
-r risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 360024
-x risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 360025
-r risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 360025
-x risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 360026
-r risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 360026
-x risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 360027
-r risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 360027
-x risk9-first \'{\"M\":25,\"N\":25,\"un\":60,\"every\":10}\' 360028
-r risk9-first \'{\"M\":25,\"N\":25,\"un\":60,\"every\":10}\' 360028
-x risk9-first \'{\"M\":25,\"N\":25,\"un\":60,\"every\":10}\' 360029
-r risk9-first \'{\"M\":25,\"N\":25,\"un\":60,\"every\":10}\' 360029
-x risk9-first \'{\"M\":25,\"N\":25,\"un\":60,\"every\":10}\' 360030
-r risk9-first \'{\"M\":25,\"N\":25,\"un\":60,\"every\":10}\' 360030
-x risk9-first \'{\"M\":25,\"N\":25,\"un\":60,\"every\":10}\' 360031
-r risk9-first \'{\"M\":25,\"N\":25,\"un\":60,\"every\":10}\' 360031
-x risk9-first \'{\"M\":10,\"N\":10,\"held\":300}\' 360032
-r risk9-first \'{\"M\":10,\"N\":10,\"held\":300}\' 360032
-x risk9-first \'{\"M\":10,\"N\":10,\"held\":300}\' 360033
-r risk9-first \'{\"M\":10,\"N\":10,\"held\":300}\' 360033
-x risk9-first \'{\"M\":10,\"N\":10,\"held\":300}\' 360034
-r risk9-first \'{\"M\":10,\"N\":10,\"held\":300}\' 360034
-x risk9-first \'{\"M\":0,\"old\":25,\"N\":25,\"held\":300}\' 360035
-r risk9-first \'{\"M\":0,\"old\":25,\"N\":25,\"held\":300}\' 360035
-x risk9-first \'{\"M\":0,\"old\":25,\"N\":25,\"held\":300}\' 360036
-r risk9-first \'{\"M\":0,\"old\":25,\"N\":25,\"held\":300}\' 360036
-x risk9-first \'{\"M\":0,\"old\":25,\"N\":25,\"held\":300}\' 360037
-r risk9-first \'{\"M\":0,\"old\":25,\"N\":25,\"held\":300}\' 360037
-x risk9-first \'{\"M\":0,\"old\":40,\"N\":80,\"gap\":6,\"held\":300}\' 360038
-r risk9-first \'{\"M\":0,\"old\":40,\"N\":80,\"gap\":6,\"held\":300}\' 360038
-x risk9-first \'{\"M\":0,\"old\":40,\"N\":80,\"gap\":6,\"held\":300}\' 360039
-r risk9-first \'{\"M\":0,\"old\":40,\"N\":80,\"gap\":6,\"held\":300}\' 360039
-x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 360040
-r attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 360040
-x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 360041
-r attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 360041
-x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 360042
-r attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 360042
-x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 360043
-r attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 360043
-x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 360044
-r attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 360044
-x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 360045
-r attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 360045
-x attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":0}\' 360046
-r attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":0}\' 360046
-x attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":0}\' 360047
-r attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":0}\' 360047
-x chore10 \'{}\' 360048
-r chore10 \'{}\' 360048
-x chore10 \'{}\' 360049
-r chore10 \'{}\' 360049
-x chore10 \'{}\' 360050
-r chore10 \'{}\' 360050
-x chore10 \'{\"every\":0}\' 360051
-r chore10 \'{\"every\":0}\' 360051
-x chore10 \'{\"every\":0}\' 360052
-r chore10 \'{\"every\":0}\' 360052
-x turn10 \'{\"H\":300}\' 360053
-r turn10 \'{\"H\":300}\' 360053
-x turn10 \'{\"H\":300}\' 360054
-r turn10 \'{\"H\":300}\' 360054
-x turn10 \'{\"H\":300}\' 360055
-r turn10 \'{\"H\":300}\' 360055
-x turn10 \'{\"H\":300,\"habit\":{\"nulls\":1}}\' 360056
-r turn10 \'{\"H\":300,\"habit\":{\"nulls\":1}}\' 360056
-x turn10 \'{\"H\":300,\"habit\":{\"nulls\":1}}\' 360057
-r turn10 \'{\"H\":300,\"habit\":{\"nulls\":1}}\' 360057
-x turn10 \'{\"H\":300,\"habit\":{\"ahead\":1000}}\' 360058
-r turn10 \'{\"H\":300,\"habit\":{\"ahead\":1000}}\' 360058
-x turn10 \'{\"H\":300,\"habit\":{\"ahead\":1000}}\' 360059
-r turn10 \'{\"H\":300,\"habit\":{\"ahead\":1000}}\' 360059
-x turn10 \'{\"H\":4}\' 360060
-r turn10 \'{\"H\":4}\' 360060
-x turn10 \'{\"H\":4}\' 360061
-r turn10 \'{\"H\":4}\' 360061
-x wl 32
-x env \'{\"FLOOD\":\"1000\",\"ASKS\":\"20\"}\' many2 400 60
-x wl 37
-x many2 100 120 any
-x wl 41
-x late3 silent 1 2
-x env \'{\"ASKS\":\"20\"}\' clerk3-never 60 9 1
-x wl 22
-x late3 silent 0 2
-x env \'{\"HABIT\":\"{\\\"short\\\":0.5}\",\"ASKS\":\"20\"}\' many2 400 120
-x env \'{\"ASKS\":\"20\"}\' many2 400 60
-x wl 35
-x env \'{\"ASKS\":\"20\"}\' clerk3-never 120 9 1
-x wl 39
-x env \'{\"HABIT\":\"{\\\"short\\\":0.5}\",\"ASKS\":\"20\"}\' many2 400 60
-x env \'{\"ASKS\":\"20\"}\' clerk3-never 120 5 0
-x wl 33
-x late3 silent 1 3
-x env \'{\"ASKS\":\"20\"}\' clerk3-never 120 5 1
-x env \'{\"HABIT\":\"{\\\"loses\\\":0.4}\",\"ASKS\":\"20\"}\' many2 400 120
-x late3 silent 1 1
-x late3 silent 0 1
-x wl 38
-x wl 34
-x late3 silent 0 3
-x wl 36
-x env \'{\"ASKS\":\"20\"}\' clerk3-never 60 5 0
-x env \'{\"ASKS\":\"20\"}\' clerk3-never 60 5 1
-x env \'{\"HABIT\":\"{\\\"loses\\\":0.4}\",\"ASKS\":\"20\"}\' many2 400 60
-x wl 31
-x wl 40
-x late3 ok 0 1
+r10a1 risk2-flow 100 30 60 10 97961 240 \'{\"short\":0.5}\'
+r10c2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97952
+r10c2 risk2-flow 100 30 60 10 97963 240 \'{\"fails\":0.3}\'
+r10c1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 97952
+r10a1 risk2-flow 120 40 60 6 97962
+r10c1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97951
+r10a1 risk2-flow 100 30 60 10 97964 240 \'{\"fails\":0.3}\'
+r10c2 risk2-flow 120 40 60 6 97966
+r10c2 risk2-flow 120 40 60 8 97965
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97953
+r10c1 attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 97951
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97952
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97953
+r10a2 attacker3-flow 300 40 60 8 flat 97962 40
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97951
+r10c2 attacker3-flow 90 40 60 8 new 97962
+r10c1 risk2-flow 100 30 60 10 97963 240 \'{\"fails\":0.3}\'
+r10a2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97954
+r10a1 risk2-flow 120 40 60 6 97967
+r10a1 risk9-buffer \'{}\' 97953
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97957
+r10c1 conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 97951
+r risk2-flow 120 40 60 6 97962
+r10c2 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97952
+r10a1 risk2-flow 100 30 60 10 97963 240 \'{\"fails\":0.3}\'
+r risk2-flow 100 30 60 10 97962 240 \'{\"nulls\":0.1}\'
+r10a1 attacker3-flow 300 40 60 8 new 97962 40
+r10a1 attacker3-flow 90 40 60 8 new 97963
+r10c2 risk2-flow 100 30 60 10 97962 240 \'{\"nulls\":0.1}\'
+r10c1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97962
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97953
+r10c1 attacker3-flow 300 40 60 8 flat 97963 40
+r risk2-flow 120 40 60 10 97963
+r risk2-flow 120 40 60 8 97967
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97952
+r10c1 attacker3-flow 90 40 60 8 new 97966
+r10c1 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97952
+r10a2 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97951
+r10a2 risk2-flow 120 40 60 8 97973
+r10c2 attacker3-flow 300 40 60 8 flat 97964 40
+r10a1 risk2-flow 100 30 60 10 97961 240 \'{\"nulls\":0.1}\'
+r risk2-flow 120 40 60 8 97962
+r10a1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97961
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97952
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97958
+r risk2-flow 120 40 60 8 97969
+r10c1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97953
+r10c1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97954
+r10c1 risk2-flow 120 40 60 6 97962
+r10a2 risk2-flow 120 40 60 8 97963
+r10c2 risk2-flow 120 40 60 8 97968
+r10c2 risk9-buffer \'{\"N\":480,\"gap\":4}\' 97951
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97951
+r10c1 risk2-flow 100 30 120 4 97961 240 \'{\"short\":0.5}\'
+r10c2 attacker3-flow 90 40 60 8 flat 97963
+r10a2 risk2-flow 100 30 60 10 97961 240 \'{\"nulls\":0.1}\'
+r10c1 attacker3-flow 90 40 60 8 flat 97964
+r10c2 attacker3-flow 90 40 60 8 new 97961
+r10a1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97962
+r10a2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97952
+r10c2 attacker3-flow 300 40 60 8 new 97963 40
+r10a1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97952
+r10a2 attacker9-mix \'{\"M\":24,\"N\":240,\"gap\":8}\' 97951
+r10c2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97954
+r10c2 attacker3-flow 90 40 60 8 flat 97966
+r risk2-flow 120 40 60 6 97966
+r10c2 attacker9-mix \'{\"M\":24,\"N\":240,\"gap\":8}\' 97951
+r10c2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97963
+r10a1 risk2-flow 120 40 60 8 97964
+r10a1 attacker3-flow 90 40 60 8 new 97964
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97953
+r10c1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97964
+r10c1 risk2-flow 100 30 60 10 97963 240 \'{\"short\":0.5}\'
+r10a1 risk2-flow 120 40 60 8 97974
+r10c1 attacker3-flow 90 40 60 8 flat 97963
+r10a2 risk2-flow 120 40 60 10 97961
+r10c1 risk2-flow 120 40 60 8 97972
+r10c1 risk2-flow 120 40 60 10 97963
+r10a1 risk2-flow 100 30 60 10 97962 240 \'{\"loses\":0.4}\'
+r10a2 risk9-buffer \'{}\' 97953
+r10a1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97951
+r risk2-flow 100 30 60 10 97961 240 \'{\"perSec\":1}\'
+r10a1 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97952
+r10a2 attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 97951
+r10c2 risk2-flow 100 30 60 10 97961 240 \'{\"perSec\":1}\'
+r10a1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97953
+r10a1 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97954
+r10a2 attacker3-flow 300 40 60 8 new 97964 40
+r10c2 risk2-flow 120 40 60 6 97964
+r10c1 attacker3-flow 300 40 60 8 flat 97964 40
+r10a1 risk2-flow 120 40 60 8 97965
+r10c1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97953
+r risk2-flow 100 30 60 10 97963 240 \'{\"short\":0.5}\'
+r10a1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97962
+r10a1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97952
+r10a1 risk2-flow 120 40 60 6 97964
+r10a2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97952
+r risk2-flow 100 30 60 10 97962 240 \'{\"loses\":0.4}\'
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97958
+r10c1 risk2-flow 100 30 60 10 97964 240 \'{\"short\":0.5}\'
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97952
+r attacker3-flow 300 40 60 8 new 97961 40
+r risk2-flow 100 30 60 10 97962 240 \'{\"fails\":0.3}\'
+r10c2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97962
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97955
+r10a1 risk2-flow 120 40 60 8 97970
+r risk2-flow 120 40 60 8 97966
+r10c1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97954
+r10a1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97953
+r10a2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97962
+r10a2 risk2-flow 120 40 60 6 97961
+r risk2-flow 100 30 60 10 97964 240 \'{\"fails\":0.3}\'
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97954
+r10c1 attacker3-flow 90 40 60 8 new 97963
+r10a1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97954
+r10a1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97965
+r10c2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97954
+r10c1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97961
+r10a1 attacker3-flow 90 40 60 8 flat 97966
+r10a2 attacker3-flow 90 40 60 8 new 97961
+r risk2-flow 120 40 60 6 97967
+r10c2 risk2-flow 100 30 60 10 97961 240 \'{\"fails\":0.3}\'
+r10a2 risk9-buffer \'{\"N\":480,\"gap\":4,\"pm\":120}\' 97951
+r10c1 attacker3-flow 90 40 60 8 new 97961
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97955
+r10a1 attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 97952
+r10a1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97964
+r10c2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 97952
+r10c2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97952
+r10c1 risk2-flow 120 40 60 8 97969
+r10a1 risk2-flow 120 40 60 8 97963
+r10a1 attacker3-flow 300 40 60 8 new 97961 40
+r risk2-flow 100 30 60 10 97963 240 \'{\"fails\":0.3}\'
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97955
+r10a2 attacker3-flow 300 40 60 8 flat 97963 40
+r10c2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97964
+r10c2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 97951
+r10a1 risk2-flow 120 40 60 8 97971
+r10a1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97961
+r10c1 risk9-buffer \'{}\' 97953
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97954
+r10a1 risk2-flow 100 30 120 4 97966 240 \'{\"short\":0.5}\'
+r10c2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97954
+r risk2-flow 100 30 60 10 97963 240 \'{\"perSec\":1}\'
+r10a1 risk2-flow 120 40 60 8 97972
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97952
+r10a1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97952
+r10a1 attacker3-flow 90 40 60 8 new 97962
+r10a2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97954
+r10c1 risk2-flow 100 30 60 10 97961 240 \'{\"perSec\":1}\'
+r10c2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97952
+r10a1 risk2-flow 100 30 60 10 97962 240 \'{\"fails\":0.3}\'
+r risk2-flow 120 40 60 8 97964
+r10a2 risk2-flow 120 40 60 6 97966
+r10c2 risk2-flow 120 40 60 6 97963
+r10a1 attacker3-flow 90 40 60 8 flat 97962
+r10c2 risk2-flow 120 40 60 10 97961
+r10a1 attacker3-flow 90 40 60 8 flat 97963
+r risk2-flow 100 30 120 4 97961 240 \'{\"short\":0.5}\'
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97957
+r10a2 risk2-flow 100 30 60 10 97961 240 \'{\"perSec\":1}\'
+r10c1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97952
+r10a2 risk2-flow 100 30 120 4 97965 240 \'{\"short\":0.5}\'
+r10c1 risk2-flow 120 40 60 10 97961
+r10a1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97954
+r10a1 risk2-flow 120 40 60 8 97967
+r10c2 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97951
+r attacker3-flow 90 40 60 8 new 97961
+r10a1 risk2-flow 100 30 60 10 97963 240 \'{\"loses\":0.4}\'
+r10c2 conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 97951
+r10c1 risk2-flow 120 40 60 8 97974
+r10c1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97953
+r10c1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97954
+r10c2 risk2-flow 120 40 60 6 97968
+r10a1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97953
+r10c1 risk2-flow 120 40 60 6 97963
+r10c2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 97951
+r10a2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97954
+r10a1 risk2-flow 100 30 60 10 97964 240 \'{\"short\":0.5}\'
+r10c1 risk2-flow 100 30 120 4 97963 240 \'{\"short\":0.5}\'
+r10c2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 97952
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97956
+r10a2 risk2-flow 120 40 60 6 97962
+r10c1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97954
+r10c2 risk2-flow 100 30 60 10 97963 240 \'{\"loses\":0.4}\'
+r10c1 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97953
+r risk2-flow 120 40 60 6 97964
+r attacker3-flow 90 40 60 8 new 97966
+r10c1 risk2-flow 120 40 60 8 97962
+r10c2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97953
+r10c2 risk2-flow 120 40 60 8 97974
+r10a2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 97951
+r10a1 risk2-flow 120 40 60 8 97969
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97953
+r10c2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97961
+r risk2-flow 120 40 60 6 97965
+r10a2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97952
+r10a1 attacker3-flow 90 40 60 8 flat 97964
+r10c2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97952
+r10a2 attacker3-flow 300 40 60 8 new 97962 40
+r10c2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97953
+r risk2-flow 120 40 60 10 97961
+r10c1 attacker3-flow 300 40 60 8 new 97964 40
+r10a2 attacker3-flow 300 40 60 8 new 97961 40
+r10c2 risk9-buffer \'{\"every\":0}\' 97951
+r10a1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97963
+r10a2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97952
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97952
+r10c2 attacker3-flow 300 40 60 8 new 97961 40
+r10a2 risk9-buffer \'{\"N\":480,\"gap\":4}\' 97951
+r10c2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97954
+r10a2 risk2-flow 100 30 60 10 97961 240 \'{\"fails\":0.3}\'
+r10a1 risk2-flow 120 40 60 6 97966
+r10c1 risk2-flow 120 40 60 8 97970
+r10a1 attacker3-flow 90 40 60 8 new 97965
+r risk2-flow 100 30 60 10 97961 240 \'{\"fails\":0.3}\'
+r10a1 risk2-flow 100 30 60 10 97963 240 \'{\"short\":0.5}\'
+r10a1 attacker3-flow 300 40 60 8 flat 97961 40
+r10c2 risk2-flow 120 40 60 8 97967
+r10a1 risk2-flow 100 30 120 4 97961 240 \'{\"short\":0.5}\'
+r10a2 attacker3-flow 90 40 60 8 new 97962
+r attacker3-flow 300 40 60 8 flat 97963 40
+r10a2 risk2-flow 100 30 60 10 97964 240 \'{\"nulls\":0.1}\'
+r10a2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97966
+r10c1 risk2-flow 100 30 120 4 97966 240 \'{\"short\":0.5}\'
+r10a1 attacker3-flow 300 40 60 8 flat 97964 40
+r attacker3-flow 300 40 60 8 new 97962 40
+r10a1 risk2-flow 100 30 120 4 97963 240 \'{\"short\":0.5}\'
+r risk2-flow 100 30 60 10 97964 240 \'{\"perSec\":1}\'
+r risk2-flow 120 40 60 6 97963
+r10c1 risk2-flow 120 40 60 8 97961
+r10c1 risk2-flow 120 40 60 8 97973
+r10c1 risk2-flow 100 30 60 10 97961 240 \'{\"nulls\":0.1}\'
+r10a2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97952
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97951
+r10a1 risk9-buffer \'{\"N\":480,\"gap\":4}\' 97952
+r10c1 risk9-buffer \'{\"N\":480,\"gap\":4}\' 97951
+r10c2 risk2-flow 120 40 60 8 97964
+r10a2 risk2-flow 120 40 60 6 97967
+r10a1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97952
+r10c2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97951
+r10a2 risk9-buffer \'{\"every\":0}\' 97951
+r10c2 attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 97952
+r10c2 attacker3-flow 90 40 60 8 new 97965
+r10c2 risk2-flow 120 40 60 8 97963
+r10c2 risk2-flow 100 30 120 4 97963 240 \'{\"short\":0.5}\'
+r10c2 risk2-flow 120 40 60 8 97971
+r10c1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97951
+r10a2 attacker3-flow 90 40 60 8 flat 97965
+r10a1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97954
+r10a1 conv8-kinds \'{\"kind\":\"end\"}\' 97951
+r10a2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97951
+r10a1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97954
+r10a1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97953
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97952
+r10c1 risk2-flow 120 40 60 6 97965
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97955
+r10c2 risk2-flow 120 40 60 8 97961
+r10c1 risk2-flow 100 30 60 10 97961 240 \'{\"fails\":0.3}\'
+r10a1 risk2-flow 100 30 120 4 97965 240 \'{\"short\":0.5}\'
+r risk2-flow 100 30 120 4 97964 240 \'{\"short\":0.5}\'
+r10c1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97954
+r10a2 conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 97951
+r10a2 attacker3-flow 90 40 60 8 new 97964
+r10c1 risk2-flow 100 30 60 10 97962 240 \'{\"loses\":0.4}\'
+r10c1 risk2-flow 100 30 60 10 97961 240 \'{\"loses\":0.4}\'
+r10c2 risk9-buffer \'{}\' 97953
+r10c1 conv8-kinds \'{\"kind\":\"end\"}\' 97951
+r10a2 risk2-flow 100 30 60 10 97962 240 \'{\"fails\":0.3}\'
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97955
+r10a2 risk2-flow 100 30 60 10 97961 240 \'{\"loses\":0.4}\'
+r10a2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97951
+r10c2 attacker3-flow 300 40 60 8 new 97962 40
+r10a2 risk2-flow 100 30 60 10 97962 240 \'{\"short\":0.5}\'
+r risk2-flow 100 30 60 10 97961 240 \'{\"short\":0.5}\'
+r10a1 risk2-flow 120 40 60 8 97968
+r10c2 risk2-flow 100 30 60 10 97964 240 \'{\"nulls\":0.1}\'
+r10a1 risk2-flow 100 30 120 4 97962 240 \'{\"short\":0.5}\'
+r10c1 risk2-flow 100 30 60 10 97964 240 \'{\"fails\":0.3}\'
+r10c1 attacker3-flow 90 40 60 8 flat 97961
+r10c2 risk2-flow 100 30 60 10 97964 240 \'{\"short\":0.5}\'
+r10a2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97951
+r10c1 attacker3-flow 90 40 60 8 new 97962
+r10a2 risk2-flow 100 30 60 10 97963 240 \'{\"fails\":0.3}\'
+r10a2 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97952
+r10c2 risk2-flow 100 30 120 4 97962 240 \'{\"short\":0.5}\'
+r10a2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97964
+r10c1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97952
+r10a2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97954
+r10a2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97953
+r10a2 risk2-flow 100 30 60 10 97961 240 \'{\"short\":0.5}\'
+r10a2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97961
+r10c1 chore10 \'{\"every\":0}\' 97951
+r10a2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97951
+r10a2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97951
+r10c2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97951
+r10c2 risk2-flow 100 30 60 10 97964 240 \'{\"fails\":0.3}\'
+r risk2-flow 100 30 60 10 97964 240 \'{\"nulls\":0.1}\'
+r10c2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97966
+r10a2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97952
+r10a2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97953
+r10a2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97952
+r10c2 risk2-flow 100 30 60 10 97961 240 \'{\"short\":0.5}\'
+r risk2-flow 120 40 60 6 97968
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97957
+r10a1 risk9-buffer \'{\"N\":480,\"gap\":4}\' 97951
+r10a1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97954
+r risk2-flow 100 30 60 10 97961 240 \'{\"nulls\":0.1}\'
+r10a2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97951
+r attacker3-flow 90 40 60 8 new 97964
+r10c2 risk2-flow 100 30 60 10 97962 240 \'{\"short\":0.5}\'
+r10a2 risk2-flow 120 40 60 8 97971
+r10a2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97952
+r10c1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97952
+r10a2 risk2-flow 100 30 60 10 97964 240 \'{\"fails\":0.3}\'
+r10a2 risk2-flow 100 30 60 10 97963 240 \'{\"nulls\":0.1}\'
+r10c2 risk9-buffer \'{}\' 97951
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97951
+r10a2 risk2-flow 120 40 60 8 97969
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97955
+r10c1 risk2-flow 100 30 120 4 97965 240 \'{\"short\":0.5}\'
+r10c2 attacker3-flow 90 40 60 8 new 97966
+r10c2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97961
+r risk2-flow 120 40 60 8 97963
+r10a2 risk2-flow 120 40 60 8 97964
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97954
+r10a2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 97951
+r risk2-flow 120 40 60 8 97970
+r10a2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97954
+r10a2 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97953
+r10c1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97953
+r10c1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97963
+r10c2 risk2-flow 100 30 60 10 97962 240 \'{\"loses\":0.4}\'
+r10a2 risk2-flow 100 30 60 10 97963 240 \'{\"short\":0.5}\'
+r10a1 attacker3-flow 90 40 60 8 flat 97961
+r10c1 risk2-flow 120 40 60 6 97964
+r10a2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97961
+r10a2 attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 97952
+r10a1 risk2-flow 100 30 60 10 97963 240 \'{\"perSec\":1}\'
+r risk2-flow 100 30 60 10 97963 240 \'{\"nulls\":0.1}\'
+r10a2 attacker3-flow 90 40 60 8 new 97963
+r10a1 attacker3-flow 300 40 60 8 new 97964 40
+r10c2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97951
+r10c1 risk2-flow 120 40 60 6 97967
+r10c1 attacker3-flow 300 40 60 8 new 97963 40
+r10a2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97963
+r10a1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97954
+r10a2 risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 97951
+r10c2 attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 97951
+r10a2 risk2-flow 100 30 60 10 97964 240 \'{\"loses\":0.4}\'
+r10c2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97962
+r10a2 attacker3-flow 300 40 60 8 flat 97961 40
+r10a1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97951
+r10c1 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97954
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97954
+r10c2 attacker3-flow 90 40 60 8 new 97963
+r10c2 risk2-flow 120 40 60 8 97972
+r10c1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97952
+r10a2 risk2-flow 120 40 60 10 97963
+r risk2-flow 120 40 60 8 97968
+r risk2-flow 120 40 60 8 97971
+r attacker3-flow 300 40 60 8 flat 97961 40
+r10c2 risk2-flow 120 40 60 6 97962
+r10a2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97953
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97951
+r10a1 risk2-flow 100 30 60 10 97961 240 \'{\"perSec\":1}\'
+r10a2 risk2-flow 100 30 60 10 97964 240 \'{\"perSec\":1}\'
+r10c1 risk2-flow 100 30 60 10 97961 240 \'{\"short\":0.5}\'
+r10a2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97962
+r10c1 risk2-flow 100 30 120 4 97964 240 \'{\"short\":0.5}\'
+r10c2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97963
+r10a2 risk2-flow 100 30 60 10 97963 240 \'{\"perSec\":1}\'
+r10c1 risk2-flow 100 30 60 10 97964 240 \'{\"nulls\":0.1}\'
+r10a2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97965
+r10a1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97953
+r10c2 risk9-buffer \'{\"N\":480,\"gap\":4,\"pm\":120}\' 97951
+r attacker3-flow 90 40 60 8 flat 97965
+r10a1 conv8-kinds \'{\"kind\":\"end\"}\' 97952
+r10a1 attacker9-mix \'{\"M\":24,\"N\":240,\"gap\":8}\' 97951
+r10a2 attacker3-flow 90 40 60 8 flat 97963
+r10c1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97961
+r10c1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 97952
+r10c1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97953
+r10c2 conv8-kinds \'{\"kind\":\"end\"}\' 97952
+r10a1 risk2-flow 100 30 120 4 97964 240 \'{\"short\":0.5}\'
+r10a2 attacker3-flow 90 40 60 8 flat 97961
+r risk2-flow 100 30 60 10 97964 240 \'{\"loses\":0.4}\'
+r10c2 attacker3-flow 300 40 60 8 flat 97961 40
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97957
+r10a1 attacker3-flow 300 40 60 8 flat 97962 40
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97952
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97951
+r10c2 chore10 \'{\"every\":0}\' 97951
+r10c1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97952
+r10a2 attacker3-flow 90 40 60 8 new 97966
+r10a1 risk2-flow 100 30 60 10 97964 240 \'{\"loses\":0.4}\'
+r10c2 risk2-flow 120 40 60 6 97961
+r10a2 risk2-flow 100 30 60 10 97962 240 \'{\"nulls\":0.1}\'
+r10c1 risk2-flow 100 30 60 10 97964 240 \'{\"perSec\":1}\'
+r10c1 risk2-flow 120 40 60 8 97965
+r10c1 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97951
+r10a2 risk2-flow 100 30 60 10 97962 240 \'{\"perSec\":1}\'
+r10c1 risk2-flow 120 40 60 6 97968
+r10c1 attacker3-flow 90 40 60 8 new 97964
+r10a2 risk2-flow 120 40 60 8 97965
+r10a2 risk2-flow 120 40 60 8 97972
+r10c1 risk2-flow 100 30 60 10 97962 240 \'{\"nulls\":0.1}\'
+r10c1 attacker3-flow 90 40 60 8 new 97965
+r10c2 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97953
+r10a1 risk9-buffer \'{}\' 97952
+r10a2 conv8-kinds \'{\"kind\":\"end\"}\' 97951
+r10c1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97954
+r10c1 risk2-flow 100 30 60 10 97962 240 \'{\"perSec\":1}\'
+r10c1 attacker3-flow 300 40 60 8 new 97962 40
+r risk2-flow 100 30 60 10 97961 240 \'{\"loses\":0.4}\'
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97954
+r10a1 risk2-flow 120 40 60 10 97963
+r10c2 risk2-flow 120 40 60 8 97966
+r10c1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97952
+r10c2 risk2-flow 100 30 120 4 97961 240 \'{\"short\":0.5}\'
+r10a1 risk2-flow 120 40 60 10 97961
+r10a2 risk2-flow 120 40 60 8 97962
+r10c1 risk2-flow 120 40 60 6 97966
+r10c1 risk2-flow 120 40 60 8 97964
+r10c2 risk2-flow 100 30 60 10 97962 240 \'{\"fails\":0.3}\'
+r10a2 conv8-kinds \'{\"kind\":\"end\"}\' 97952
+r10a1 risk9-buffer \'{\"N\":480,\"gap\":4,\"pm\":120}\' 97951
+r10c2 attacker3-flow 300 40 60 8 flat 97962 40
+r10c2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97954
+r risk2-flow 120 40 60 6 97961
+r10c2 attacker3-flow 90 40 60 8 flat 97962
+r10c1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97966
+r10a2 risk9-buffer \'{\"N\":480,\"gap\":4}\' 97952
+r10c1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97963
+r10a1 risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 97951
+r10a1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97951
+r10c2 risk9-buffer \'{}\' 97952
+r10c2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97953
+r10a1 attacker3-flow 90 40 60 8 new 97961
+r10c1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97953
+r10a1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97953
+r10c1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97951
+r10c2 risk2-flow 120 40 60 6 97965
+r10c1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97951
+r10c1 risk2-flow 120 40 60 8 97968
+r10c1 attacker3-flow 300 40 60 8 flat 97962 40
+r10c1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97954
+r10a2 risk2-flow 120 40 60 8 97966
+r10c1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97964
+r10a2 risk2-flow 120 40 60 6 97964
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97958
+r10a2 risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 97952
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97951
+r10a2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97954
+r10a2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97953
+r10a1 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97953
+r10c2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97954
+r10a1 risk2-flow 100 30 60 10 97964 240 \'{\"perSec\":1}\'
+r10a1 conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 97951
+r10a1 risk2-flow 100 30 60 10 97961 240 \'{\"fails\":0.3}\'
+r10a2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97954
+r10a1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97952
+r10c1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97951
+r10a2 risk2-flow 100 30 120 4 97964 240 \'{\"short\":0.5}\'
+r risk2-flow 100 30 120 4 97962 240 \'{\"short\":0.5}\'
+r10c1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97953
+r10a2 risk2-flow 120 40 60 6 97968
+r10a1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97963
+r10c2 risk2-flow 120 40 60 8 97969
+r10c1 attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 97952
+r risk2-flow 120 40 60 8 97974
+r10c1 risk2-flow 120 40 60 8 97967
+r10a2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97951
+r10a2 risk2-flow 100 30 120 4 97961 240 \'{\"short\":0.5}\'
+r10a1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97951
+r10c2 risk2-flow 120 40 60 10 97963
+r10a2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97951
+r10c2 risk2-flow 120 40 60 10 97962
+r risk2-flow 120 40 60 8 97972
+r10a2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97953
+r10c2 risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 97952
+r10a2 risk2-flow 100 30 120 4 97962 240 \'{\"short\":0.5}\'
+r10c1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97951
+r10c1 attacker3-flow 90 40 60 8 flat 97966
+r10a1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97954
+r10c1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 97951
+r10a1 risk2-flow 120 40 60 6 97968
+r10c1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97951
+r attacker3-flow 90 40 60 8 new 97962
+r10a1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 97951
+r risk2-flow 100 30 60 10 97963 240 \'{\"loses\":0.4}\'
+r10a1 risk2-flow 120 40 60 8 97966
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97954
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97952
+r10c2 attacker3-flow 90 40 60 8 flat 97964
+r10c2 risk2-flow 120 40 60 8 97962
+r10c2 risk2-flow 100 30 120 4 97965 240 \'{\"short\":0.5}\'
+r10c2 attacker3-flow 300 40 60 8 new 97964 40
+r10c2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97954
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97951
+r10c2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97952
+r10a2 risk2-flow 120 40 60 8 97961
+r10a1 risk2-flow 120 40 60 10 97962
+r10c1 risk2-flow 100 30 60 10 97963 240 \'{\"perSec\":1}\'
+r10a1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97952
+r10a2 risk2-flow 120 40 60 6 97963
+r10a1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97952
+r10c2 risk2-flow 120 40 60 6 97967
+r10a2 risk2-flow 120 40 60 8 97967
+r10c1 attacker3-flow 300 40 60 8 flat 97961 40
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97954
+r10a1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 97952
+r risk2-flow 100 30 60 10 97962 240 \'{\"perSec\":1}\'
+r10a2 attacker3-flow 90 40 60 8 flat 97964
+r10a1 risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 97952
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97951
+r risk2-flow 120 40 60 8 97961
+r10a1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97951
+r attacker3-flow 90 40 60 8 new 97963
+r10c2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97951
+r10a1 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97951
+r10a1 risk2-flow 120 40 60 8 97973
+r10c1 risk9-buffer \'{\"N\":480,\"gap\":4,\"pm\":120}\' 97951
+r10a1 attacker3-flow 300 40 60 8 new 97963 40
+r attacker3-flow 300 40 60 8 flat 97962 40
+r10a1 risk2-flow 100 30 60 10 97961 240 \'{\"loses\":0.4}\'
+r10c2 risk2-flow 100 30 60 10 97961 240 \'{\"loses\":0.4}\'
+r10c1 risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 97951
+r10c1 risk2-flow 100 30 60 10 97963 240 \'{\"nulls\":0.1}\'
+r10a1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97953
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97956
+r10c1 risk9-buffer \'{}\' 97952
+r10c2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97953
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97954
+r10c2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97952
+r attacker3-flow 90 40 60 8 new 97965
+r10c1 attacker3-flow 90 40 60 8 flat 97965
+r10a1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97951
+r10a2 risk2-flow 120 40 60 6 97965
+r10a2 attacker3-flow 300 40 60 8 flat 97964 40
+r10c2 risk2-flow 100 30 60 10 97963 240 \'{\"nulls\":0.1}\'
+r10a1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97966
+r risk2-flow 120 40 60 8 97965
+r10a2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97953
+r10a2 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97954
+r10a1 risk2-flow 100 30 60 10 97964 240 \'{\"nulls\":0.1}\'
+r10c1 risk2-flow 100 30 60 10 97962 240 \'{\"fails\":0.3}\'
+r risk2-flow 120 40 60 8 97973
+r10a2 chore10 \'{\"every\":0}\' 97951
+r10a2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97952
+r10c2 risk2-flow 100 30 60 10 97964 240 \'{\"loses\":0.4}\'
+r10a1 risk2-flow 100 30 60 10 97962 240 \'{\"perSec\":1}\'
+r10a1 chore10 \'{\"every\":0}\' 97951
+r10c2 attacker3-flow 300 40 60 8 flat 97963 40
+r10a2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97951
+r10c1 attacker9-mix \'{\"M\":24,\"N\":240,\"gap\":8}\' 97951
+r10a2 attacker3-flow 300 40 60 8 new 97963 40
+r10c1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97952
+r10a2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97954
+r10c1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97951
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97955
+r10a2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97953
+r10c1 risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 97952
+r10c2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97965
+r10a1 risk2-flow 120 40 60 6 97963
+r10a1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97951
+r10c2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97953
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97953
+r10c1 risk9-buffer \'{}\' 97951
+r10a2 risk9-buffer \'{}\' 97951
+r10a1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97951
+r10c2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97964
+r10a1 attacker3-flow 300 40 60 8 flat 97963 40
+r10c2 risk2-flow 100 30 120 4 97964 240 \'{\"short\":0.5}\'
+r10c1 risk2-flow 100 30 60 10 97963 240 \'{\"loses\":0.4}\'
+r10a1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97954
+r10a1 risk2-flow 120 40 60 6 97965
+r10a2 attacker3-flow 90 40 60 8 new 97965
+r10c1 risk2-flow 120 40 60 8 97971
+r risk2-flow 120 40 60 10 97962
+r10a2 risk2-flow 100 30 120 4 97963 240 \'{\"short\":0.5}\'
+r10c1 conv8-kinds \'{\"kind\":\"end\"}\' 97952
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97952
+r10c1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97965
+r10a2 risk2-flow 120 40 60 8 97970
+r attacker3-flow 90 40 60 8 flat 97962
+r attacker3-flow 90 40 60 8 flat 97966
+r10c1 risk2-flow 120 40 60 10 97962
+r10a2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97953
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97956
+r attacker3-flow 300 40 60 8 flat 97964 40
+r10c1 risk2-flow 120 40 60 8 97966
+r10c2 risk2-flow 120 40 60 8 97973
+r10a2 risk2-flow 100 30 120 4 97966 240 \'{\"short\":0.5}\'
+r10a2 risk2-flow 100 30 60 10 97964 240 \'{\"short\":0.5}\'
+r10c2 risk2-flow 120 40 60 8 97970
+r10c2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97951
+r10c2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97952
+r10a1 attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 97951
+r risk2-flow 100 30 60 10 97964 240 \'{\"short\":0.5}\'
+r10c1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97954
+r10c1 risk2-flow 100 30 60 10 97962 240 \'{\"short\":0.5}\'
+r10a1 risk2-flow 120 40 60 8 97962
+r10a2 risk2-flow 100 30 60 10 97962 240 \'{\"loses\":0.4}\'
+r10a1 risk2-flow 120 40 60 6 97961
+r10c2 attacker3-flow 90 40 60 8 new 97964
+r10c1 attacker3-flow 90 40 60 8 flat 97962
+r10c2 risk2-flow 100 30 60 10 97964 240 \'{\"perSec\":1}\'
+r10c2 attacker3-flow 90 40 60 8 flat 97965
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97955
+r10c1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97962
+r10a2 risk2-flow 100 30 60 10 97963 240 \'{\"loses\":0.4}\'
+r10c1 risk2-flow 100 30 60 10 97964 240 \'{\"loses\":0.4}\'
+r10c2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97951
+r10a2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97964
+r10c2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97953
+r10a1 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97952
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97956
+r10a1 risk2-flow 100 30 60 10 97962 240 \'{\"nulls\":0.1}\'
+r10a2 risk9-buffer \'{}\' 97952
+r10a2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 97963
+r10a2 attacker3-flow 90 40 60 8 flat 97962
+r10c1 risk2-flow 120 40 60 8 97963
+r10c2 risk2-flow 100 30 60 10 97963 240 \'{\"short\":0.5}\'
+r10c1 risk2-flow 120 40 60 6 97961
+r10a2 risk2-flow 120 40 60 8 97974
+r10c1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97952
+r10c2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97951
+r10c1 risk2-flow 100 30 120 4 97962 240 \'{\"short\":0.5}\'
+r10a1 attacker3-flow 90 40 60 8 new 97966
+r attacker3-flow 90 40 60 8 flat 97961
+r10c2 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97954
+r attacker3-flow 90 40 60 8 flat 97964
+r10c2 risk9-buffer \'{\"N\":480,\"gap\":4}\' 97952
+r10a1 risk9-buffer \'{}\' 97951
+r10c1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 97951
+r10a1 risk2-flow 100 30 60 10 97962 240 \'{\"short\":0.5}\'
+r10c2 risk2-flow 100 30 60 10 97963 240 \'{\"perSec\":1}\'
+r10c2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97952
+r10a1 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97952
+r10a1 risk2-flow 100 30 60 10 97963 240 \'{\"nulls\":0.1}\'
+r10c2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97954
+r10a2 risk2-flow 120 40 60 8 97968
+r10c2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97953
+r10a1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97951
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97952
+r10a1 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 97964
+r10c1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97952
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97958
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97951
+r10c2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97951
+r risk2-flow 100 30 120 4 97963 240 \'{\"short\":0.5}\'
+r10a2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 97952
+r risk2-flow 100 30 120 4 97966 240 \'{\"short\":0.5}\'
+r10c1 risk9-buffer \'{\"N\":480,\"gap\":4}\' 97952
+r10c2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97952
+r10c2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97951
+r attacker3-flow 90 40 60 8 flat 97963
+r10c2 attacker3-flow 90 40 60 8 flat 97961
+r10c2 risk2-flow 100 30 60 10 97962 240 \'{\"perSec\":1}\'
+r10c2 risk2-flow 100 30 60 10 97961 240 \'{\"nulls\":0.1}\'
+r10a2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 97952
+r10a1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97953
+r10c2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97952
+r attacker3-flow 300 40 60 8 new 97964 40
+r10c1 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97953
+r10c2 risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 97951
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97953
+r10a2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97953
+r10a1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 97951
+r10c1 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97951
+r10c1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97951
+r10a1 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97951
+r risk2-flow 100 30 60 10 97962 240 \'{\"short\":0.5}\'
+r10a1 attacker3-flow 90 40 60 8 flat 97965
+r10c1 attacker3-flow 300 40 60 8 new 97961 40
+r attacker3-flow 300 40 60 8 new 97963 40
+r10c2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97953
+r10a2 attacker3-flow 90 40 60 8 flat 97966
+r10a1 risk9-buffer \'{\"every\":0}\' 97951
+r10c2 conv8-kinds \'{\"kind\":\"end\"}\' 97951
+r10a1 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 97952
+r risk2-flow 100 30 120 4 97965 240 \'{\"short\":0.5}\'
+r10c2 risk2-flow 100 30 120 4 97966 240 \'{\"short\":0.5}\'
+r10c1 risk9-buffer \'{\"every\":0}\' 97951
+r10a1 risk2-flow 120 40 60 8 97961
+r10a2 risk2-flow 120 40 60 10 97962
