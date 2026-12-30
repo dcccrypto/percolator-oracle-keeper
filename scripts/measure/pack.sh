@@ -1,6 +1,6 @@
 #!/bin/bash
 # pack.sh PART : one part of the evidence for the council on #657, each file printed after a line "@@FILE name"
-P=src/lean/price; HEAD_SHA=2356635ba68de3b49d61ed9001e5a866d4e87e7c; BASE=f60117b7; ROUND1=302818a4
+P=src/lean/price; HEAD_SHA=67f923edc319f185e7c3ee642e010f049886d1e7; BASE=f60117b7; ROUND1=302818a4
 rows() { grep -E '^(✔|✖|ℹ (tests|pass|fail))|AssertionError' | grep -v 'failing tests' | sed -E 's/ \([0-9.]+m?s\)$//; s/^✔/PASS/; s/^✖/FAIL/' | awk '!seen[$0]++'; }
 hashes() { sha256sum $P/room.ts $P/pools.ts $P/room-volume.test.ts $P/pools.test.ts $P/golden.test.ts $P/golden.json $P/price.test.ts $P/corpus/room.test.ts $P/corpus/sim.ts; }
 run() { node --import tsx/esm --test "$@" 2>&1 | rows; }
@@ -15,6 +15,7 @@ case $1 in
       git checkout -q $HEAD_SHA -- $P/room.ts $P/pools.ts
     done
     file green-head.log; file red-on-$BASE.log; file red-on-$ROUND1.log ;;
+  push) { echo "head $HEAD_SHA, GitHub $GITHUB_RUN_ID"; hashes | head -1; node --import tsx/esm scripts/measure/push.mts "$PWD"; } > push-grid.txt; file push-grid.txt ;;
   mutants) python3 scripts/measure/mutants.py mutants.tsv mutants.log; file mutants.tsv; file mutants.log ;;
   lives)
     many() { for i in 0 1 2 3; do node --import tsx/esm scripts/measure/lives.mts "$PWD" $((i * $1 + 1)) $(((i + 1) * $1)) $2 & done; wait; }
