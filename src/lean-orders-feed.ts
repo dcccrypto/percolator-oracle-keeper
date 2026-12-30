@@ -2,7 +2,7 @@
  * The orders feed: gives the price servers of one machine the price of every open market, and an order the first price that is from after it came. All of that is `lean/price`; this file finds the markets and speaks HTTP.
  * Reads only: the stack's pools and their relays from the chain, the tokens' pools from the three providers of OF_PROVIDERS (lean/price/settings.ts), their 24 h volume from DexScreener.
  *   OF_RPC_URL (the stack's chain), OF_PROVIDERS, OF_MANIFEST (the public stack manifests, with commas, one for each exchange: what they name is ours, and no other market is served, `pushfeed/ours.ts`), OF_FEEDS (the state files of the price robots, with commas: which feed reads which pools, and whom each serves. Who is on the lists of more than half of them is served, and nobody else: it takes two of three robots to give a market a price, and none of them is needed),
- *   OF_MARKETS (the file it writes for the price servers; `.room` beside it is what it remembers of the depth), OF_PORT, OF_MIN_USD (5, the least order)
+ *   OF_MARKETS (the file it writes for the price servers; `.room` beside it is what it remembers of the depth, `.records` which markets the launcher made: both may be deleted, and are made anew), OF_PORT, OF_MIN_USD (5, the least order)
  *   On a chain that is not mainnet (by its genesis hash) only: OF_ROOM_SHARE (0.1 of the pools' depth; 0 to 1), OF_ROOM_MOST_USD (none but the feed's own; up to 1e9, not under the floor), OF_ROOM_LEAST_USD (200; up to 1e6), OF_ROOM_RISE (of the limit an hour; none; up to 1000).
  *   One that is not such a number stops the start. On mainnet they are not read.
  * GET /ticks: one JSON line per price, `{m, at, px, long, short, capUsd}`, for as long as the connection stays: it serves every order that came before `at` (Date.now of this machine). A buyer pays `long`, a seller gets `short`.
@@ -34,7 +34,7 @@ function settings() {
     return { stack, providers: readProviders(need("OF_PROVIDERS")), feeds: need("OF_FEEDS").split(","), markets: need("OF_MARKETS"), minUsd: `${minUsd}`, port, conn: new Connection(need("OF_RPC_URL"), { commitment: "processed", disableRetryOnRateLimit: true }) };
   } catch (e) { log(`refusing to start: ${(e as Error).message}`); process.exit(1); }
 }
-const S = settings(), ours = new Ours(S.stack, (p, o) => S.conn.getProgramAccounts(p, o), log), NONE = PublicKey.default.toBase58();
+const S = settings(), ours = new Ours(S.stack, { list: (p, o) => S.conn.getProgramAccounts(p, o), accounts: (k) => S.conn.getMultipleAccountsInfo(k) }, `${S.markets}.records`), NONE = PublicKey.default.toBase58();
 /** where the money is not real a side holds what it held before lean/price: a tenth of the depth, at once. The pool's own vault limits it on chain (hard limits by depth are for mainnet) */
 function devnetLimits() {
   const no = (why: string): never => { log(`refusing to start: ${why}`); process.exit(1); };
@@ -52,8 +52,9 @@ async function find(): Promise<Market[]> {
   if (lists.length < most) throw new Said(`${lists.length} of ${S.feeds.length} robots' files say who is served`);
   const events = new Map(lists.flatMap((l) => [...l]).filter(([f]) => lists.filter((l) => l.has(f)).length >= most));
   const [cfgs, relays] = await Promise.all([S.conn.getProgramAccounts(S.stack.controller, { filters: [{ dataSize: RC_CFG_SIZE }] }), S.conn.getProgramAccounts(S.stack.relay, { filters: [{ dataSize: RELAY_CFG_SIZE }] })]);
+  if (!cfgs.length || !relays.length) throw new Said("no pools or no relays were shown"); // a node that has lost them says it like this, too: the list stays as it is
   const by = new Map(relays.flatMap((r) => { try { const c = parseRelayCfg(r.account.data as Buffer); return c.mode === 1 && c.sourceType === SOURCE_PUSH && c.percolator.toBase58() === S.stack.core ? [[r.pubkey.toBase58(), c] as const] : []; } catch { return []; /* another layout */ } }));
-  const pools = cfgs.flatMap((x) => { const d = x.account.data as Buffer, k = (o: number) => new PublicKey(d.subarray(o, o + 32)).toBase58(); return d.readUInt32LE(0) === 0x43524c50 && d[7] === V_ORDERS ? [{ id: x.pubkey, core: k(8), dex: k(40), market: k(72), lp: k(104), marketId: d.readBigUInt64LE(232) }] : []; }), own = pools.filter((p) => p.core === S.stack.core); await ours.know(own);
+  const pools = cfgs.flatMap((x) => { const d = x.account.data as Buffer, k = (o: number) => new PublicKey(d.subarray(o, o + 32)).toBase58(); return d.readUInt32LE(0) === 0x43524c50 && d[7] === V_ORDERS ? [{ id: x.pubkey, core: k(8), dex: k(40), market: k(72), lp: k(104), marketId: d.readBigUInt64LE(232) }] : []; }), own = pools.filter((p) => p.core === S.stack.core); try { await ours.know(own); } catch (e) { if (!ours.ready) throw e; log(`new markets wait: ${errText(e)}`); }
   const launched = own.flatMap((p) => { const relay = ours.relayOf(p, p.dex); return relay ? [{ ...p, relay }] : []; }); if (pools.length - launched.length !== foreign) log(`pools that are not of our Core, our exchanges and our launcher: ${(foreign = pools.length - launched.length)}`);
   // the relay that the record names, if it is for this very market: a relay that somebody made for another one at the same address, before it was launched, is not. (`feed` of a market's relay: its exchange; those from before that rule name none)
   const found = launched.flatMap((p) => { const r = by.get(p.relay), feed = r?.sourceAccount.toBase58() ?? "", e = events.get(feed); return r && e && r.market.toBase58() === p.market && r.marketId === p.marketId && [NONE, p.dex].includes(r.feed.toBase58()) ? [{ ...p, feed, e }] : []; });

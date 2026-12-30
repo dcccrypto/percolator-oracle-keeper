@@ -7,7 +7,7 @@
  */
 import * as fs from "node:fs";
 import { PublicKey } from "@solana/web3.js";
-import { MARKET_RECORD_SIZE, parseMarketRecord } from "../rewrite/vendor/companions/launcher.js";
+import { MARKET_RECORD_SIZE, parseLauncherCfg, parseMarketRecord } from "../rewrite/vendor/companions/launcher.js";
 import { Said } from "./log.ts";
 
 /** the programs and singletons that are the same in every manifest of one stack; `exchanges`: each with the launcher configs under which its markets are made */
@@ -27,23 +27,33 @@ export function readStack(files: string): Stack {
 
 /** a market by its address and its number */ export interface Named { market: string; marketId: bigint }
 type List = (program: PublicKey, o: { filters: { dataSize: number }[] }) => Promise<readonly { account: { data: Uint8Array } }[]>;
-/** A record is written before the pool and the relay can be made, so the first look finds it; a node that is behind gets this many. Who has none by then is asked for in every `SELDOM`th look: anybody can make a pool that never has one */
-export const LOOKS = 10, SELDOM = 20;
+type Accounts = (keys: PublicKey[]) => Promise<readonly ({ owner: PublicKey; data: Uint8Array } | null)[]>;
+interface Kept { launcher: string; counted: [string, number][]; records: [string, { under: string; relay: string }][] }
 
 export class Ours {
   /** they never change and never go away, so one that was seen once stays */ private records = new Map<string, { under: string; relay: string }>();
-  private vain = new Map<string, number>(); private looks = 0;
-  constructor(readonly stack: Stack, private list: List, private log: (l: string) => void) {}
-  /** Reads the records if one of these has none yet. Throws only when no record at all is known: then nobody can say what is ours, and the caller keeps what it has */
+  /** how many markets each config has counted so far: it never counts fewer again, so a node that says fewer is behind */ private counted = new Map<string, number>();
+  /** all records there were at that moment have been seen once */ ready = false; private kept = 0;
+  /** `file`: keeps what was seen, so that a start begins with it. Written only when it is whole */
+  constructor(readonly stack: Stack, private read: { list: List; accounts: Accounts }, private file?: string) {
+    try { const d = JSON.parse(fs.readFileSync(file!, "utf8")) as Kept; if (d.launcher !== stack.launcher.toBase58() || !this.configs().every((k) => d.counted.some(([c]) => c === k))) return; const records = new Map(d.records), counted = new Map(d.counted); this.records = records; this.counted = counted; this.kept = this.records.size; this.ready = true; } catch { /* none yet, or not one of ours: it is made anew */ }
+  }
+  private configs() { return [...new Set([...this.stack.exchanges.values()].flatMap((l) => [...l]))]; }
+  /** how many records are still to be seen */
+  private short(): number { const have = new Map<string, number>(); for (const r of this.records.values()) have.set(r.under, (have.get(r.under) ?? 0) + 1); return this.configs().reduce((n, k) => n + Math.max(0, this.counted.get(k)! - (have.get(k) ?? 0)), 0); }
+  /**
+   * After this, who of these has no record is not ours. It throws when that can not be said: then nothing is known of the new ones, and the caller changes nothing for them.
+   *
+   * A node that shows no records, or some of them, says it with the same words as one that shows all. But each config counts the markets that were launched under it, and only a launch writes there: as many records as it counts are all of them.
+   * So a pool or a relay without a record, which anybody can make, costs one small read a look, and not the whole list.
+   */
   async know(markets: readonly Named[]): Promise<void> {
-    const without = markets.map(nameOf).filter((k) => !this.records.has(k)); this.looks++;
-    for (const k of this.vain.keys()) if (this.records.has(k)) this.vain.delete(k);
-    if (!without.some((k) => (this.vain.get(k) ?? 0) < LOOKS) && !(without.length && this.looks % SELDOM === 0)) return;
-    try {
-      for (const { account } of await this.list(this.stack.launcher, { filters: [{ dataSize: MARKET_RECORD_SIZE }] })) try { const r = parseMarketRecord(Buffer.from(account.data)); this.records.set(nameOf({ market: r.market.toBase58(), marketId: r.marketId }), { under: r.cfg.toBase58(), relay: r.adapterCfg.toBase58() }); } catch { /* not a record */ }
-      for (const k of without) this.vain.set(k, (this.vain.get(k) ?? 0) + 1);
-    } catch (e) { if (this.records.size) return this.log("the launcher's records were not shown: new markets wait"); throw e; }
-    if (!this.records.size) throw new Said("no record of the launcher was shown");
+    if (markets.every((m) => this.records.has(nameOf(m)))) return;
+    const configs = this.configs(), got = await this.read.accounts(configs.map((k) => new PublicKey(k)));
+    configs.forEach((k, i) => { const a = got[i]; if (!a?.owner.equals(this.stack.launcher)) throw new Said("a config of the launcher was not shown"); this.counted.set(k, Math.max(this.counted.get(k) ?? 0, Number(parseLauncherCfg(Buffer.from(a.data)).marketCount))); });
+    if (this.short()) for (const { account } of await this.read.list(this.stack.launcher, { filters: [{ dataSize: MARKET_RECORD_SIZE }] })) try { const r = parseMarketRecord(Buffer.from(account.data)); this.records.set(nameOf({ market: r.market.toBase58(), marketId: r.marketId }), { under: r.cfg.toBase58(), relay: r.adapterCfg.toBase58() }); } catch { /* not a record */ }
+    if (this.short()) throw new Said(`${this.short()} records of the launcher were not shown`); this.ready = true;
+    if (this.file && this.kept !== this.records.size) { fs.writeFileSync(`${this.file}.new`, JSON.stringify({ launcher: this.stack.launcher.toBase58(), counted: [...this.counted], records: [...this.records] } satisfies Kept)); fs.renameSync(`${this.file}.new`, this.file); this.kept = this.records.size; }
   }
   /** the relay of this market, if it is one of ours: on `dex`, and launched under a config of that exchange */
   relayOf(m: Named, dex: string): string | undefined { const r = this.records.get(nameOf(m)); return r && this.stack.exchanges.get(dex)?.has(r.under) ? r.relay : undefined; }
