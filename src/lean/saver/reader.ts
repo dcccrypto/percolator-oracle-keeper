@@ -18,12 +18,14 @@ import { type Feed, type Pool, type Seat } from "./work.js";
 /** an answer is waited for so long */ export const LOOK_MS = 4_000; const LIST_MS = 15_000;
 /** all seats are listed again after this, and as soon as something does not add up */ const LIST_SLOTS = 60;
 /** an answer so many slots behind the newest one is only used when there is no other */ const BEHIND = 12;
+/** the time of a slot: at least, and at most as a rule */ const FAST_MS = 200; export const SLOT_MS = 400;
 /** the relay lets a mark go a 1500th for each slot since it did last, however often it is asked: so it is asked when so many have gone by */ const PACE = 1_500n, PAID_SLOTS = 10n;
 /** accounts in one request, the clock among them */ export const KEYS = 100;
-/** does the node say that it will not answer for what was asked for (and not that it has a bad moment), so that asking for it once more is of no use? (-32603 is a fault of the node's own: `means`) */ const refused = (e: unknown): boolean => /invalid|excluded|forbidden|denied|not (allowed|permitted|supported)|too (large|big)|too many (?!requests)|\b(400|403|413)\b|-3260[0-2]|-32010/i.test(errText(e)), inner = (e: unknown): boolean => /-32603/.test(errText(e));
+/** does the node say that it will not answer for what was asked for (and not that it has a bad moment), so that asking for it once more is of no use? (-32603 is a fault of the node's own: `means`) */ export const refused = (e: unknown): boolean => /invalid|excluded|forbidden|denied|not (allowed|permitted|supported)|too (large|big)|too many (?!requests)|\b(400|403|413)\b|-3260[0-2]|-32010/i.test(errText(e)), inner = (e: unknown): boolean => /-32603/.test(errText(e));
 /** the bank's own clock is the first account of an answer; what a node says beside it can be wrong */
 const slotOf = (r: { context: { slot: number }; value: ({ data: Buffer } | null)[] }): number => { const c = r.value[0]; if (!c || c.data.length < 40) throw new Error("an answer without the clock"); return Math.min(r.context.slot, Number(Buffer.from(c.data).readBigUInt64LE(0))); };
 
+/** what a node is asked for: accounts, or a list of one kind */ export const ACCOUNTS = "accounts", kindOf = (program: PublicKey, filters: readonly object[]): string => `list ${program.toBase58().slice(0, 6)}/${filters.map((f: any) => f.dataSize ?? f.memcmp?.offset).join("/")}`;
 export interface Pins { percolator: PublicKey; dex: PublicKey; launcher: PublicKey; launcherCfgs: PublicKey[]; feedRelay: PublicKey; riskController: PublicKey }
 type Acct = { data: Buffer; owner: PublicKey } | null;
 interface Answer { slot: number; unix: bigint; of: Map<string, Acct> }
@@ -59,6 +61,7 @@ export class Reader {
     this.more = false; await this.look(near); if (this.more) await this.look(near); // (where the price of a market is, is only known after the first look at it)
   }
 
+  /** which node is asked for what: our own (the helper goes on to another when ours does not give what can be right) */ protected node(_what: string): number { return 0; }
   private newest(slot: number): void { if (slot > this.slot) { this.moved = this.slot > 0; this.slot = slot; this.slotMs = this.now; } }
 
   /** -32603, "internal error": mostly a bad moment, so it is asked again. But who says it to one request for as long as we ask means the request, and one with these markets in it is refused from then on; until one that was not split is answered */ private readonly means = new Set<string>();
@@ -67,7 +70,7 @@ export class Reader {
     const parse = (r: { context: { slot: number }; value: any[] }): Answer => {
       if (!Array.isArray(r?.value) || r.value.length !== keys.length + 1) throw new Error(`an answer about ${r?.value?.length ?? 0} of ${keys.length + 1} accounts`); const slot = slotOf(r as any); return { slot, unix: Buffer.from(r.value[0].data).readBigInt64LE(32), of: new Map(keys.map((k, i) => [k.toBase58(), r.value[i + 1] ? { data: Buffer.from(r.value[i + 1].data), owner: r.value[i + 1].owner } : null])) };
     };
-    const a = await this.o.nodes.ask("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([CLOCK, ...keys], { commitment: "confirmed", dataSlice: { offset: 0, length: 1_024 } }).then(parse), { ms: LOOK_MS, no, good: (x) => x.slot >= this.slot - BEHIND && good(x) }); this.newest(a.slot); return a;
+    const a = await this.o.nodes.ask("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([CLOCK, ...keys], { commitment: "confirmed", dataSlice: { offset: 0, length: 1_024 } }).then(parse), { ms: LOOK_MS, no, node: this.node(ACCOUNTS), good: (x) => x.slot >= this.slot - BEHIND && good(x) }); this.newest(a.slot); return a;
   }
   /** portfolios that no list has shown yet, and that somebody else named: they are taken from their own accounts */ protected newly: ReadonlySet<string> = new Set();
   /** markets without a position, as last read */ protected readonly empty = new Map<string, Mkt>();
@@ -101,7 +104,7 @@ export class Reader {
   }
   /** One request about these markets. (The node refuses what they ask for together: each half alone, so that one account that nobody may read hides no market but its own.) Gives back whether something was shown */
   protected async ask(l: readonly Own[], keys: readonly PublicKey[], bad: Set<string>, part = false): Promise<boolean> {
-    const markets = l.map((y) => y.market), means = markets.some((k) => this.means.has(k)), no = (e: unknown) => refused(e) || (means && inner(e)); try { this.use(await this.get(keys, (a) => markets.every((k) => this.adds(k, a)), no), markets); if (!part) for (const k of markets) this.means.delete(k); this.lookMs = this.now; return true; } catch (e) {
+    const markets = l.map((y) => y.market), means = markets.some((k) => this.means.has(k)), no = (e: unknown) => refused(e) || (means && inner(e)); try { const is = this.use(await this.get(keys, (a) => markets.every((k) => this.adds(k, a)), no), markets); if (!part) for (const k of markets) this.means.delete(k); if (is) this.lookMs = this.now; return is; } catch (e) {
       if (inner(e)) for (const k of markets) this.means.add(k); const n = Math.ceil(l.length / 2); if ((refused(e) || inner(e)) && l.length && (l.length > 1 || l[0].keys.length < keys.length)) return (await Promise.all((n < l.length ? [l.slice(0, n), l.slice(n)] : [l]).map((y) => this.ask(y, y.flatMap((z) => z.keys), bad, true)))).some(Boolean); for (const y of l) bad.add(y.market); this.say("look", `LOOK failed: ${errText(e).slice(0, 160)}`); return false; }
   }
   /** An answer that shows no account where the market still counts its position is wrong. A market that is gone itself was closed, if nobody we know holds a position in it */
@@ -109,10 +112,12 @@ export class Reader {
     const raw = a.of.get(market); if (!raw) return ![...this.rows.values()].some(({ p }) => p.legs.some((l) => mkt(l) === market && isOpen(l))); let m: Mkt; try { m = readMarket(market, raw.data); } catch { return false; } if (!m.rawBasisLong && !m.rawBasisShort) return true; const x = this.places.get(market)!; for (const k of [x.relay, x.cfg, x.source, x.lp]) if (k && a.of.get(k.toBase58()) === null && (k !== x.cfg || isUserMarket(m))) return false; // (a market on a public feed can do without a pool)
     let gone = false, long = 0n, short = 0n; for (const [k, { p }] of this.rows) for (const l of p.legs) if (mkt(l) === market && isOpen(l)) if (a.of.get(k) === null) gone = true; else if (l.side === 1) long += l.rawBasis; else short += l.rawBasis; return !gone || (long >= m.rawBasisLong && short >= m.rawBasisShort);
   }
-  private use(a: Answer, markets: readonly string[]): void {
+  /** Gives back whether it shows something: one of the markets, and that one as it can be. (An answer with nothing but the clock says that the node is there, not that it is of use) */
+  private use(a: Answer, markets: readonly string[]): boolean {
     const wrong = new Set(markets.filter((k) => !this.adds(k, a))); for (const [k, x] of a.of) { const r = this.rows.get(k); if (!r && x && this.newly.has(k)) this.row(k, x, a.slot, a.slot); if (!r || r.slot > a.slot) continue; if (x) this.row(k, x, a.slot, a.slot); else if (!r.p.legs.some((l) => wrong.has(mkt(l)))) { this.rows.delete(k); this.marks.delete(k); } }
     for (const { p } of this.rows.values()) { const s = a.of.get(p.owner.toBase58()); if (s && s.owner.equals(this.o.pins.riskController) && s.data.length >= 136 && (this.marks.get(p.key)?.slot ?? -1) <= a.slot) this.marks.set(p.key, { state: s.data[6], since: s.data.readBigUInt64LE(128), worst: s.data.readBigUInt64LE(120), qty: s.data.readBigUInt64LE(112), slot: a.slot }); }
     for (const k of markets) if ((this.pools.get(k)?.slot ?? -1) <= a.slot) try { if (this.market(k, a) && !wrong.has(k)) this.shown.set(k, a.slot); } catch (e) { this.say(`m:${k}`, `MARKET ${k}: ${errText(e).slice(0, 160)}`); }
+    return !markets.length || markets.some((k) => !wrong.has(k) && !!a.of.get(k));
   }
   private row(key: string, x: NonNullable<Acct>, slot: number, at = this.rows.get(key)?.at ?? -1): void { try { if (!x.owner.equals(this.o.pins.percolator)) throw new Error(); const p = readPortfolio(key, x.data); if (!p.dex.equals(this.o.pins.dex)) throw new Error(); this.rows.set(key, { p, slot, at }); } catch { this.rows.delete(key); } }
   /** gives back whether the market can be judged by what was shown: its price and its pool too, if somebody holds a position in it */
@@ -146,8 +151,10 @@ export class Reader {
   protected take(l: readonly Rec[]): void {
     const { pins } = this.o; for (const x of l) { const k = x.market.toBase58(), cfg = deriveRiskCfg(pins.riskController, x.market, x.creator)[0]; if (!this.places.has(k)) this.places.set(k, { market: x.market, relay: x.adapterCfg, authority: deriveRelayPda(pins.feedRelay, x.adapterCfg)[0], cfg, pda: deriveRcPda(pins.riskController, cfg)[0], source: null, lp: null }); }
   }
-  protected many(program: PublicKey, filters: object[], dataSlice?: { offset: number; length: number }, ms = LIST_MS): Promise<{ slot: number; rows: { key: string; owner: PublicKey; data: Buffer }[] }> {
-    return this.o.nodes.ask("getProgramAccounts", async (c) => { const r: any = await (c as any).getProgramAccounts(program, { commitment: "confirmed", filters, withContext: true, ...(dataSlice ? { dataSlice } : {}) }); if (!Array.isArray(r?.value) || typeof r.context?.slot !== "number") throw new Error("a list that can not be right"); return { slot: r.context.slot, rows: r.value.map((x: any) => ({ key: x.pubkey.toBase58(), owner: x.account.owner, data: Buffer.from(x.account.data) })) }; }, { ms, good: (x) => x.slot >= this.slot - BEHIND - 10 });
+  /** errors of a list after which it is not asked for again at once */ protected refuses(_e: unknown): boolean { return false; }
+  /** `odd`: from a slot that the chain can not have, by the clock of the last answer (a list has none of its own). What it shows is used, as of the slot that we think it is */
+  protected many(program: PublicKey, filters: object[], dataSlice?: { offset: number; length: number }, ms = LIST_MS): Promise<{ slot: number; odd?: boolean; rows: { key: string; owner: PublicKey; data: Buffer }[] }> {
+    return this.o.nodes.ask("getProgramAccounts", async (c) => { const r: any = await (c as any).getProgramAccounts(program, { commitment: "confirmed", filters, withContext: true, ...(dataSlice ? { dataSlice } : {}) }); if (!Array.isArray(r?.value) || typeof r.context?.slot !== "number") throw new Error("a list that can not be right"); const said: number = r.context.slot, gone = this.now - this.slotMs, ahead = this.slot > 0 && said > this.slot + gone / FAST_MS + BEHIND + 10; return { slot: ahead ? this.slot + Math.floor(gone / SLOT_MS) : said, odd: ahead || said < this.slot - BEHIND - 10, rows: r.value.map((x: any) => ({ key: x.pubkey.toBase58(), owner: x.account.owner, data: Buffer.from(x.account.data) })) }; }, { ms, no: (e) => this.refuses(e), node: this.node(kindOf(program, filters)), good: (x) => x.slot >= this.slot - BEHIND - 10 });
   }
   /** All portfolios of the dex, only as far as their first place (a seat has no other). Whoever has a position and is not in the list stays until his own account says that he is gone */
   private async list(): Promise<void> {

@@ -8,6 +8,8 @@ import { FOUR, U, core, test } from "../../rewrite/e2e/world.js";
 import * as ord from "../../rewrite/vendor/companions/orders.js";
 import { deriveTakerRec, parseRiskCfg, parseTakerRec } from "../../rewrite/vendor/companions/risk.js";
 import { parseMarketRecord } from "../../rewrite/vendor/companions/launcher.js";
+import { MARKET_RECORD_SIZE } from "../../rewrite/vendor/companions/launcher.js";
+import { kindOf } from "../reader.js";
 import { Helper } from "../helper.js";
 import { Nodes } from "../nodes.js";
 import { Outsider } from "../outsider.js";
@@ -87,8 +89,8 @@ for (const list of ["good", "error", "empty"] as const) test(`SHORT_LIST the lis
   const h = s.saver([s.node(first), s.node()], { perMin: 60, as: Helper }), took: string[] = []; await s.run(400);
   for (const x of seats) { w.must([ord.askClose(p.keys, { seat: x.seat, signer: x.kp.publicKey, qty: ord.ALL })], [x.kp]); const n = await s.run(160, () => !s.open(x)); took.push(s.open(x) ? "not filled" : String(n)); }
   const l = w.launchUser(feed), n = await s.run(600, () => w.M(l.market).markPrice > 0n), priced = w.M(l.market).markPrice > 0n;
-  c.diagnostic(`closes filled after: ${took.join(", ")} slots; first price of a new market: ${priced ? `after ${n} slots` : "not in 600 slots"}; the helper listens to node ${h.at + 1}`);
-  assert.ok(!took.includes("not filled")); assert.ok(priced); assert.equal(h.at, list === "good" ? 0 : 1);
+  c.diagnostic(`closes filled after: ${took.join(", ")} slots; first price of a new market: ${priced ? `after ${n} slots` : "not in 600 slots"}`);
+  assert.ok(!took.includes("not filled")); assert.ok(priced); assert.equal(h.at, 0, "what it knows is not lost for one list"); assert.equal((h.is[0] as any).node(kindOf(s.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }])), list === "good" ? 0 : 1);
 });
 const WHY = { "503": "503 Service Unavailable: ", "-32603": '500 Internal Server Error: {"jsonrpc":"2.0","error":{"code":-32603,"message":"Internal error"},"id":"1"}' };
 for (const seed of [31, 32]) for (const [name, why] of Object.entries(WHY)) test(`BAD_MOMENT ${name}, seed ${seed}`, T, async (c) => {
