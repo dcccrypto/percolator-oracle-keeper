@@ -37,5 +37,17 @@ Taken for granted: the clock of a home's machine does not jump back (a price fro
 
 GET `/` says the last price for orders and its age, the limit, the nodes and every source. `PFP ALERT kind=order_price`: this home had no price for orders for 10 s.
 
+## Measured
+Eight minutes of real prices, 30 Dec 2026 11:00Z, one home; the rule asked again of the recording. There is no Pyth key yet, so Pyth is **played**: Coinbase's number, stamped 1 to 2 s back.
+
+| | no price within 6 s | wait for the price, middle / 99 of 100 | its age when said, middle / 99 of 100 |
+|---|---|---|---|
+| all six | 0 % | 2.0 / 2.9 s | 1.5 / 2.3 s |
+| without Jupiter, Kraken or Coinbase | 0 % | 2.0 / 3.0 s | 1.5 / 2.4 s |
+| **without Pyth** | **66 %** | 3.8 / 6.0 s | 2.2 / 3.0 s |
+| without the pools | 71 % | 4.0 / 6.0 s | 2.4 / 3.0 s |
+
+Dating the pools by their block costs 0.03 s in the middle. Jupiter's word was 5 s old in the middle, 7 s nine times in ten: too old for most orders, good enough for the robots.
+
 ## Calls
 Each source once a second, Jupiter and Kraken every two, all the time: nobody who sends orders chooses when. With the robot on the same key Jupiter gets 50 calls a minute. Each home's nodes get one `getSlot` a second and one small read in 5 s.
