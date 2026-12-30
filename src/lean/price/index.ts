@@ -41,15 +41,11 @@ const LEAST = 3, SPAN_MS = 8_000;
 /** an order without a price ends after this, and what was said longer ago than this counts for no look */
 const GIVE_UP_MS = 9_000;
 // when to ask, and when to ask again. None of these makes a price
-<<<<<<< HEAD
-const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** whose chain stood is asked no faster than this */ STOOD_MS = 2_000, /** who was not heard for this long is asked for its slot, whether a price is wanted of it or not: else nobody could say that its chain did not stand; and again after */ BEAT_MS = 15_000, BEAT_AGAIN_MS = 3_000, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
+const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** whose chain stood is asked no faster than this */ STOOD_MS = 2_000, /** who was not heard for this long is asked for its slot, whether a price is wanted of it or not: else nobody could say that its chain did not stand; and again after (a provider with few calls when it has them all, orders come first) */ BEAT_MS = 15_000, BEAT_AGAIN_MS = 3_000, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
 /** a minute of the room is worked out when the second one has done, or after this */
 const SLOW_MS = 25_000;
 /** the third one is asked for the depth of what will not be known this long from now by the words of the first two, and looks this often whether there is any */
 const THIRD_AHEAD_MS = 15_000, THIRD_EVERY_MS = 5_000;
-=======
-const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** whose chain stood is asked no faster than this */ STOOD_MS = 2_000, /** who was not heard for this long is asked for its slot, whether a price is wanted of it or not: else nobody could say that its chain did not stand; and again after (a provider with few calls when it has them all, orders come first) */ BEAT_MS = 15_000, BEAT_AGAIN_MS = 3_000, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
->>>>>>> rw/halt-minute
 /** orders that come faster than this share a question: a stranger who sends many must not use up the calls that the robots need too */
 const BATCH_MS = 500;
 /** what is known of the providers' chain is written down this often, so that a start of ours within half a minute costs nobody a price */
@@ -145,17 +141,10 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
       }).finally(() => { asking[i] = false; });
     });
   };
-<<<<<<< HEAD
   const read = (i: number, ms = [...markets.values()]) => ask(i, ms, true, (m, s) => rooms.say(m, i, s));
   // nobody's reading waits for another's: one that refuses is waited for before each of its calls, and the others' words are too old by then
   let slow = Promise.resolve();
-  const depths = async () => { await read(0); await Promise.race([slow, env.sleep(SLOW_MS)]); rooms.minute([...markets.keys()], nodes.filter((n) => !n.stood).length >= 2); }, third = () => read(2, [...markets.values()].filter((m) => !rooms.sure(m.id, THIRD_AHEAD_MS)));
-=======
-  const depths = async () => {
-    const read = (i: number, ms: MarketCfg[]) => ask(i, ms, true, (m, s) => rooms.say(m, i, s)), all = [...markets.values()];
-    await Promise.all([read(0, all), read(1, all)]); await read(2, all.filter((m) => !rooms.sure(m.id))); rooms.minute([...markets.keys()], goes());
-  };
->>>>>>> rw/halt-minute
+  const depths = async () => { await read(0); await Promise.race([slow, env.sleep(SLOW_MS)]); rooms.minute([...markets.keys()], goes()); }, third = () => read(2, [...markets.values()].filter((m) => !rooms.sure(m.id, THIRD_AHEAD_MS)));
   const every = (ms: number, f: () => unknown) => void (async () => { while (on) { const t = now(); await f(); await env.sleep(Math.max(TICK_MS, ms - (now() - t))); } })();
 
   const prices: Prices = {
