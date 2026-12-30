@@ -95,13 +95,13 @@ export class Reader {
     for (const r of rest.sort((a, b) => turn(a, b, true))) if (!put(pair(r), "", true)) break;
     if (!parts.length) parts.push({ keys: [], own: [] }); // (nobody has a position: the clock alone, else time stands still here and the seats are never listed again)
     const bad = new Set<string>();
-    if ((await Promise.all(parts.map(async (x, i) => { if (i) await this.o.nodes.clock.sleep(i * this.apart); return this.ask(x.own, x.keys, bad); }))).some(Boolean)) this.lookMs = this.now; this.stats.looks++; if (bad.size) this.stats.failed++;
+    await Promise.all(parts.map(async (x, i) => { if (i) await this.o.nodes.clock.sleep(i * this.apart); return this.ask(x.own, x.keys, bad); })); this.stats.looks++; if (bad.size) this.stats.failed++;
     for (const k of new Set(parts.flatMap((x) => x.own.map((y) => y.market)))) { const slot = this.shown.get(k) ?? 0; if (!bad.has(k) && slot > (this.read.get(k)?.slot ?? 0)) this.read.set(k, { slot, ms: this.moved ? this.now : -Infinity }); }
     this.sums();
   }
   /** One request about these markets. (The node refuses what they ask for together: each half alone, so that one account that nobody may read hides no market but its own.) Gives back whether something was shown */
   protected async ask(l: readonly Own[], keys: readonly PublicKey[], bad: Set<string>, part = false): Promise<boolean> {
-    const markets = l.map((y) => y.market), means = markets.some((k) => this.means.has(k)), no = (e: unknown) => refused(e) || (means && inner(e)); try { this.use(await this.get(keys, (a) => markets.every((k) => this.adds(k, a)), no), markets); if (!part) for (const k of markets) this.means.delete(k); return true; } catch (e) {
+    const markets = l.map((y) => y.market), means = markets.some((k) => this.means.has(k)), no = (e: unknown) => refused(e) || (means && inner(e)); try { this.use(await this.get(keys, (a) => markets.every((k) => this.adds(k, a)), no), markets); if (!part) for (const k of markets) this.means.delete(k); this.lookMs = this.now; return true; } catch (e) {
       if (inner(e)) for (const k of markets) this.means.add(k); const n = Math.ceil(l.length / 2); if ((refused(e) || inner(e)) && l.length && (l.length > 1 || l[0].keys.length < keys.length)) return (await Promise.all((n < l.length ? [l.slice(0, n), l.slice(n)] : [l]).map((y) => this.ask(y, y.flatMap((z) => z.keys), bad, true)))).some(Boolean); for (const y of l) bad.add(y.market); this.say("look", `LOOK failed: ${errText(e).slice(0, 160)}`); return false; }
   }
   /** An answer that shows no account where the market still counts its position is wrong. A market that is gone itself was closed, if nobody we know holds a position in it */

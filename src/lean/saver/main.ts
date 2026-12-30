@@ -13,7 +13,7 @@ import { assertMainnetRpcUrl } from "../mainnet-guard.ts";
 import { keeperSockets } from "../rpc.ts";
 import type { RewriteConfig } from "../rewrite/config.js";
 import { Lanes } from "./lanes.js";
-import { realClock, type Nodes } from "./nodes.js";
+import { helperMeter, realClock, type Nodes } from "./nodes.js";
 import { Bench, Outsider } from "./outsider.js";
 import { Purse } from "./purse.js";
 import type { Pins } from "./reader.js";
@@ -41,7 +41,7 @@ export async function runSaver(a: { kind: Part; cfg: RewriteConfig; cluster: str
   const keys = (env.LEAN_WATCH_KEYS ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => new PublicKey(x)), named = (i: number) => (l: string) => log(list.length > 1 ? `[${i + 1}] ${l}` : l);
   // (what a key pays above the lowest fee is one sum for the process: each worker has its part of it, and a new one goes on with that of the one before)
   const helps = a.kind === "helper", purses = (helps ? [0] : list).map((_, __, l) => new Purse(a.sol("LEAN_FEE_DAY_SOL", 1) / l.length, clock));
-  const saver = a.kind === "outsider" ? null : new Lanes<Saver>({ nodes: list, clock, log, inTurn: helps, make: (nodes, i) => new (helps ? Helper : Saver)({ nodes, pins, payer: a.payer!, live: a.live, perMin: cfg.perMin, feeMost: cfg.feeMost, purse: purses[helps ? 0 : i], log: named(i) }) });
+  const saver = a.kind === "outsider" ? null : new Lanes<Saver>({ nodes: list, clock, log, inTurn: helps, meter: helps ? helperMeter(clock, cfg.perMin) : undefined, make: (nodes, i) => new (helps ? Helper : Saver)({ nodes, pins, payer: a.payer!, live: a.live, perMin: cfg.perMin, feeMost: cfg.feeMost, purse: purses[helps ? 0 : i], log: named(i) }) });
   const outsider = saver ? null : new Lanes<Outsider>({ nodes: list, clock, log, make: (nodes, i) => new Outsider({ nodes, pins, log: named(i), keys, warnLamports: a.sol("LEAN_PAYER_WARN_SOL", 0.5), critLamports: a.sol("LEAN_PAYER_CRIT_SOL", 0.1), dayLamports: a.sol("LEAN_PAYER_DAY_SOL", 2) }) }), bench = outsider && new Bench(() => outsider.is, () => clock.now());
   log(`${a.kind} "${cfg.name}" ${saver ? `${a.live ? "LIVE" : "DRY"}, key ${a.payer!.publicKey.toBase58()}, ${cfg.perMin} requests/min to a node` : `watches ${keys.length} key(s)`}: core ${pins.percolator.toBase58()} dex ${pins.dex.toBase58()} controller ${pins.riskController.toBase58()}`);
   const health = () => (saver ? { keeper: a.kind, mode: a.live ? "live" : "dry", ...factsOf(saver.is) } : { keeper: "outsider", ...bench!.verdict(), slot: Math.max(...outsider!.is.map((x) => x.slot)), markets: Math.max(...outsider!.is.map((x) => x.pools.size)), seats: Math.max(...outsider!.is.map((x) => x.rows.size)) }), file = env.LEAN_HEALTH_FILE?.trim();

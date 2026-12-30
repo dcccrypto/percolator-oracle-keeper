@@ -104,7 +104,7 @@ export class Saver extends Reader {
   }
   /** (each try has bytes of its own: the same ones do nothing when they have landed already) */ private count = 0;
   private async blockhash(): Promise<string> {
-    const t = this.now, had = this.hash; if (had && t - had.ms < HASH_MS) return had.is; const next = (this.asking ??= this.o.nodes.ask("getLatestBlockhash", (c) => c.getLatestBlockhash("confirmed"), { ms: LOOK_MS, skip: 0 }).then((r) => { this.hash = { is: r.blockhash, ms: t }; return r.blockhash; }).finally(() => { this.asking = null; })); if (had && t - had.ms < OLD_MS) { next.catch(() => undefined); return had.is; } return next;
+    const t = this.now, had = this.hash; if (had && t - had.ms < HASH_MS) return had.is; const next = (this.asking ??= this.o.nodes.ask("getLatestBlockhash", (c) => c.getLatestBlockhash("confirmed"), { ms: LOOK_MS, skip: 0, first: true }).then((r) => { this.hash = { is: r.blockhash, ms: t }; return r.blockhash; }).finally(() => { this.asking = null; })); if (had && t - had.ms < OLD_MS) { next.catch(() => undefined); return had.is; } return next;
   } private asking: Promise<string> | null = null;
 
   /** for so long no look has shown anything, or nothing newer. (A market that can not be read is in `unread`: no reason to end a process that saves the others) */ get sinceLookMs(): number { return this.now - Math.min(this.lookMs, this.slotMs); }
