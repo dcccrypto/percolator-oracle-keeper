@@ -8,8 +8,10 @@ def one(i):
     kind, what, f, a, b = M[i]; key = f'H{i:02d}'; root = f'/tmp/mutant-{key}'
     shutil.copytree('.', root, symlinks=True, ignore=shutil.ignore_patterns('.git', 'node_modules'))
     os.symlink(os.path.abspath('node_modules'), root + '/node_modules')
-    s = open(f'{root}/{P}{f}').read(); assert s.count(a) == 1, (key, what, s.count(a))
-    line = s[:s.index(a)].count('\n') + 1; open(f'{root}/{P}{f}', 'w').write(s.replace(a, b))
+    s = open(f'{root}/{P}{f}').read(); a, b = (a, b) if isinstance(a, tuple) else ((a,), (b,)); assert all(s.count(x) == 1 for x in a), (key, what)
+    line = s[:s.index(a[0])].count('\n') + 1
+    for x, y in zip(a, b): s = s.replace(x, y)
+    open(f'{root}/{P}{f}', 'w').write(s)
     o = subprocess.run(['node', '--import', 'tsx/esm', '--test', P + 'halt.test.ts'], cwd=root, capture_output=True, text=True).stdout
     red, green = [], sum(l.startswith('✔') for l in o.split('\n'))
     for l in o.split('\n'):
