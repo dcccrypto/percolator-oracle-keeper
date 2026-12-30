@@ -1,7 +1,18 @@
 # slow_mutants.py : each break of slow.py in a copy of its own, four at a time, on the two rows of #662. Only for measuring
 import concurrent.futures as cf, os, re, shutil, subprocess
-P = 'src/lean/price/'; src = open('scripts/measure/slow.py').read(); ns = {}; exec(src[src.index('B = {'):src.index('if v == "old-14d75385"')], ns); B = {k: v for k, v in ns['B'].items() if v}
-B['minute-never-waits'] = [("env.sleep(MINUTE_WAIT_MS)", "env.sleep(0)")]
+P = 'src/lean/price/'
+LOOPS, THIRD, MIN = 'for (const i of [0, 1]) every(ROOM_MS, () => read(i));', 'every(THIRD_EVERY_MS, third);', 'every(ROOM_MS, () => rooms.minute([...markets.keys()]));'
+B = {
+ 'third-waits-for-second': [(LOOPS, 'let r2: Promise<unknown> = Promise.resolve(); every(ROOM_MS, () => read(0)); every(ROOM_MS, () => (r2 = read(1)));'), (THIRD, 'every(THIRD_EVERY_MS, async () => { await r2; await third(); });')],
+ 'minute-waits-for-both': [(LOOPS + ' ' + MIN, 'every(ROOM_MS, async () => { await Promise.all([read(0), read(1)]); rooms.minute([...markets.keys()]); });')],
+ 'minute-waits-for-first': [(LOOPS + ' ' + MIN, 'every(ROOM_MS, () => read(1)); every(ROOM_MS, async () => { await read(0); rooms.minute([...markets.keys()]); });')],
+ 'third-only-when-gone': [('THIRD_AHEAD_MS = 15_000', 'THIRD_AHEAD_MS = 0')],
+ 'third-once-a-minute': [('THIRD_EVERY_MS = 5_000', 'THIRD_EVERY_MS = 60_000')],
+ 'third-never': [(THIRD, 'void third;')],
+ 'second-reads-once': [(LOOPS, 'every(ROOM_MS, () => read(0)); void read(1);')],
+ 'first-reads-once': [(LOOPS, 'every(ROOM_MS, () => read(1)); void read(0);')],
+ 'no-minute': [(MIN, '')],
+}
 def one(x):
     i, (name, edits) = x; key = f'S{i + 1:02d}'; root = f'/tmp/mutant-{key}'; shutil.copytree('.', root, symlinks=True, ignore=shutil.ignore_patterns('.git', 'node_modules')); os.symlink(os.path.abspath('node_modules'), root + '/node_modules')
     f = f'{root}/{P}index.ts'; s = open(f).read(); line = 0
