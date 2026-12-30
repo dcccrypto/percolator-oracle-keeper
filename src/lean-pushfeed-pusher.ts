@@ -7,7 +7,7 @@ import { Connection, PublicKey, Transaction, type Commitment, type TransactionIn
 import { loadKeypairFile } from "./lean/mainnet-guard.ts";
 import { carries, createPrices, type Prices } from "./lean/price/index.ts";
 import { marketOf } from "./lean/price/market.ts";
-import { readProviders, sleep } from "./lean/price/settings.ts";
+import { fileStore, readProviders, sleep } from "./lean/price/settings.ts";
 import { parseConfig } from "./lean/pushfeed/config.ts";
 import { EndpointRing } from "./lean/pushfeed/endpoints.ts";
 import { ensureLut, lutKeeper } from "./lean/pushfeed/lut.ts";
@@ -45,7 +45,8 @@ async function main() {
     getProgramAccounts: async (p, o) => (await at().getProgramAccounts(p, o)) as never,
   };
   let prices: Prices | undefined;
-  const feeds = new UserFeeds({ conn, programId, set, ...programs, stateFile: cfg.feedsFile ?? `pfp-user-feeds-${key}.json`, ...(cfg.feedsCopy ? { copyFile: cfg.feedsCopy } : {}), log, most, first: cfg.firstFeeds, fine: (pool) => prices?.fine(pool) });
+  const stateFile = cfg.feedsFile ?? `pfp-user-feeds-${key}.json`;
+  const feeds = new UserFeeds({ conn, programId, set, ...programs, stateFile, ...(cfg.feedsCopy ? { copyFile: cfg.feedsCopy } : {}), log, most, first: cfg.firstFeeds, fine: (pool) => prices?.fine(pool) });
   const marketsOf = (ps: LoadedPolicy[]) => ps.flatMap((l) => marketOf(l.policy.market, l.policy) ?? []);
   // who has a place: in the health file, and in one of its own that the create page may see, so that nobody pays for a feed that would get no price
   let waited = "";
@@ -54,7 +55,7 @@ async function main() {
   try { await feeds.start(); } catch (e) { if (e instanceof NoList) { log(pfp("ALERT", { kind: "no_list", say: e.message })); stopped(cfg.healthFile, "no_list", e.message); } throw e; }
   await feeds.poll();
   let { policies, doc } = places();
-  const reader = prices = createPrices({ now: Date.now, sleep, fetch, log: (l) => log(pfp("PRICE", { said: l })), store: { get: () => undefined, set: () => {} } }, { providers, markets: marketsOf(policies), devnet: true, rooms: false });
+  const reader = prices = createPrices({ now: Date.now, sleep, fetch, log: (l) => log(pfp("PRICE", { said: l })), store: fileStore(`${stateFile}.chain`) }, { providers, markets: marketsOf(policies), devnet: true, rooms: false });
 
   const pusher = new PushFeedPusher({
     conn: ring, programId, set, payer, policies, prices: reader, live: cfg.live, log, tickMs: cfg.tickMs, ...(cfg.tickPhaseMs !== undefined ? { tickPhaseMs: cfg.tickPhaseMs } : {}), landWaitMs: cfg.landWaitMs,

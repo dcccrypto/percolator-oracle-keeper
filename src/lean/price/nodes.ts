@@ -19,6 +19,17 @@ export const BURST = 3;
 /** the most text that is read for an account (the largest that is asked for has 10,240 bytes, in base64 and with its frame), and for what is around them */
 const ACCOUNT_CHARS = 16_000, FRAME_CHARS = 1_000;
 
+/**
+ * After a stop of the chain the pools have the prices of before it until somebody trades in them (gem-settle-ours-1229: SOL 20 % up, $345.80 of a $10,000 pool). So a provider whose newest slot has risen by less than one in SLOW_MS
+ * over WATCH_MS or more shows a chain that stands, and what it says of prices does not count until QUIET_MS after the first answer that shows it going again. It is judged by its own answers only: one that is wrong can silence
+ * nobody but itself. A slow chain (2 s a slot) and a stop of under a minute change nothing. Seen are slots of before the stop, so neither a leap of the number at its end nor a node that shows old slots once more ends it early.
+ */
+export const WATCH_MS = 60_000, SLOW_MS = 4_000, QUIET_MS = 60_000;
+/** a provider that has named a slot that is not there yet is not held to it for longer than this */
+const FORGET_MS = 1_800_000;
+/** what is kept of a provider over a restart of ours: slots that it named and when, the newest of them, and when it stood last */
+export interface Memory { seen: [t: number, top: number][]; stoodAt: number | null; stands: boolean }
+
 class Refused extends Error { constructor(readonly code: number, readonly restMs = 0) { super(`code ${code}`); } }
 /** the text of an answer, unpacked no further than it may be long: a small packed one can be of any size */
 async function text(r: Response, most: number): Promise<string> {
@@ -31,6 +42,25 @@ export class Node {
   private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
   /** (it starts with none kept and asks only when they are all there: a process that starts again and again makes no more calls than one that runs) */
   constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) { this.filledAt = env.now(); }
+  /** the highest slot that it had named by then, every few seconds; the first is WATCH_MS old, when there is one so old */ private seen: Memory["seen"] = []; private stoodAt = -Infinity; /** by what it said last */ stands = false; private roseAt = 0;
+  private hear(slot: number): number {
+    const t = this.env.now(), last = this.seen.at(-1); if (last && t < last[0]) this.seen = []; // our clock was set back: what is from after now says nothing
+    let top = Math.max(slot, this.seen.at(-1)?.[1] ?? 0); if (top === slot) this.roseAt = t; else if (t - this.roseAt > FORGET_MS) { this.seen = []; top = slot; this.roseAt = t; }
+    while (this.seen.length > 1 && t - this.seen[1]![0] >= WATCH_MS) this.seen.shift();
+    const from = this.seen[0], age = from ? t - from[0] : 0, rise = (from ? top - from[1] : 0) * SLOW_MS;
+    // it stands: too few new slots for that time. It goes on: as many new ones as a minute must have, however long ago the last was
+    if (this.stands ? rise >= WATCH_MS : age >= WATCH_MS && rise < age) { this.stands = !this.stands; this.stoodAt = t; this.seen = []; }
+    const n = this.seen.at(-1); if (!n || t - n[0] >= 3_000) this.seen.push([t, top]); else n[1] = top;
+    return slot;
+  }
+  /** its chain stands, or has not been going for long enough: no price of it counts */
+  get stood(): boolean { const t = this.env.now(); return this.stands || t >= this.stoodAt && t - this.stoodAt < QUIET_MS; }
+  get memory(): Memory { return { seen: this.seen.length > 1 ? [this.seen[0]!, this.seen.at(-1)!] : this.seen, stoodAt: Number.isFinite(this.stoodAt) ? this.stoodAt : null, stands: this.stands }; }
+  /** what is not of this form is as if it were not there */
+  recall(x: unknown): void {
+    const m = x as Partial<Memory> | null | undefined, ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= this.env.now(); if (!Array.isArray(m?.seen) || !m.seen.every((s) => Array.isArray(s) && ok(s[0]) && isSlot(s[1]))) return;
+    this.seen = m.seen.map((s) => [s[0], s[1]]); this.roseAt = this.seen.at(-1)?.[0] ?? 0; if (ok(m.stoodAt)) this.stoodAt = m.stoodAt; this.stands = m.stands === true;
+  }
   get most(): number { return this.cfg.maxAccounts ?? 100; }
   get limited(): boolean { return this.cfg.callsPerSecond !== undefined; }
   /** may it be asked `n` times now? Whoever asks looks here first: the limit holds for orders too */
@@ -59,12 +89,12 @@ export class Node {
   }
 
   /** the newest slot that it knows of */
-  async slot(): Promise<number> { const s = await this.call("getSlot", [{ commitment: "processed" }], FRAME_CHARS); return isSlot(s) ? s : this.bad(); }
+  async slot(): Promise<number> { const s = await this.call("getSlot", [{ commitment: "processed" }], FRAME_CHARS); return isSlot(s) ? this.hear(s) : this.bad(); }
 
   /** these accounts, all of one moment */
   async picture(keys: string[]): Promise<Picture> {
     const r = (await this.call("getMultipleAccounts", [keys, { encoding: "base64", commitment: "confirmed" }], FRAME_CHARS + keys.length * ACCOUNT_CHARS)) as { context?: { slot?: unknown }; value?: unknown } | undefined;
-    const slot = r?.context?.slot, v = r?.value; if (!isSlot(slot) || !Array.isArray(v) || v.length !== keys.length) return this.bad();
+    const slot = r?.context?.slot, v = r?.value; if (!isSlot(slot) || !Array.isArray(v) || v.length !== keys.length) return this.bad(); this.hear(slot);
     return { slot, at: new Map(keys.map((k, i) => { const a = v[i]; if (a === null) return [k, null]; if (typeof a?.owner !== "string" || typeof a?.data?.[0] !== "string") return this.bad(); return [k, { owner: a.owner, data: Buffer.from(a.data[0], "base64") }]; })) };
   }
   private bad(): never { this.failed++; this.code = 2; throw new Refused(2); }
