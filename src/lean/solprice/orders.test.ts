@@ -25,7 +25,7 @@ test("an order gets a price that is made only of what was said after it had come
   // whatever the older words say, as long as the whole still agrees, it changes nothing
   for (const j of [59.6, 60.4]) assert.deepEqual(priceFor(heard({ ...ALL, jupiter: [j, 2_500] }), marks, RULE, T), p);
   // the answer came before the order, though its own time says later: it counts from when it was asked for
-  assert.equal(priceFor(heard({ ...ALL, pyth: [60.04, 1_000, 2_600] }), marks, RULE, T)!.at, T - 2_600);
+  assert.equal(priceFor(heard({ ...ALL, jupiter: [60.02, 2_900], pyth: [60.04, 1_000, 2_600] }), marks, RULE, T)!.at, T - 2_600);
 });
 test("no price where the robot has none, and none of old words", () => {
   assert.equal(priceFor(heard({ ...ALL, jupiter: [66, 9_000], pyth: [66, 1_000] }), marks, RULE, T), undefined); const { pyth: _p, jupiter: _j, ...lone } = ALL; assert.equal(priceFor(heard(lone), marks, RULE, T), undefined, "one maker");
