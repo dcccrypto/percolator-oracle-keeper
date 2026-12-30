@@ -7,7 +7,7 @@ jobs:
   pack:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy: { fail-fast: false, max-parallel: 3, matrix: { v: ["green", "31 32", "33 33", "37 37"] } }
+    strategy: { fail-fast: false, max-parallel: 3, matrix: { v: ["green", "33 33", "46 48", "37 37", "50 50"] } }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false, fetch-depth: 0 }
