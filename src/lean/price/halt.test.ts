@@ -79,6 +79,9 @@ test("no stop: a provider names slots that are far too high for 20 s, or for fiv
   for (const claim of [300, 5_000, 50_000_000]) for (const long of [20, 300]) { const { stood } = await alone((s) => line(s) - (s % 6 ? 0 : 6) + (s > 100 && s <= 100 + long ? claim : 0), 700); assert.equal(stood.filter(Boolean).length, 0, `${claim} too high for ${long} s: it does not count for ${2 * stood.filter(Boolean).length} s`); }
   const { stood } = await alone((s) => (s > 100 && s <= 300 ? 450_000_000 : line(s)), 700); assert.ok(!stood.slice(190).some(Boolean), "one number for 200 s, then right again: a minute later it counts");
 });
+test("no stop: a provider names slots that are 50 million too high, then 5,000, and is right again: it counts all the time", async () => {
+  const { stood } = await alone((s) => line(s) + (s <= 100 || s > 140 ? 0 : s <= 120 ? 50_000_000 : 5_000), 500); assert.equal(stood.filter(Boolean).length, 0);
+});
 test("ours starts again while a provider names slots that are too high: it is not held to them", async () => { const { memory } = await alone((s) => line(s) + (s > 100 ? 5_000 : 0), 120), { stood } = await alone((s) => line(s + 122), 300, (s) => s + 122, memory); assert.equal(stood.filter(Boolean).length, 0); });
 test("one wrong number in the stop, and what stood still stands: it counts a minute after the chain goes on, not before", async () => {
   const { stood } = await alone((s) => (s === 400 ? 450_000_000 : s < 100 ? line(s) : s < 700 ? line(100) : line(s - 600)), 900); assert.ok(stood.slice(85, 378).every(Boolean), `it counts at ${2 * (85 + stood.slice(85, 378).findIndex((x) => !x))} s`); assert.ok(!stood.slice(388).some(Boolean));

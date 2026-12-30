@@ -12,6 +12,7 @@ import { parseConfig } from "./lean/pushfeed/config.ts";
 import { EndpointRing } from "./lean/pushfeed/endpoints.ts";
 import { ensureLut, lutKeeper } from "./lean/pushfeed/lut.ts";
 import { stopped, writeHealth } from "./lean/pushfeed/health.ts";
+import { Ours, readStack } from "./lean/pushfeed/ours.ts";
 import { errText, pfp, Said } from "./lean/pushfeed/log.ts";
 import type { LoadedPolicy } from "./lean/pushfeed/policy.ts";
 import { PushFeedPusher, LAMPORTS_PER_SOL } from "./lean/pushfeed/pusher.ts";
@@ -27,12 +28,13 @@ function settings() {
   try {
     const cfg = parseConfig(process.env, process.argv.slice(2)), providers = readProviders(cfg.providersFile), can = carries(providers), most = carries(providers, cfg.maxTokens);
     if (most.tokens > can.tokens) throw new Error(`PFP_MAX_TOKENS is more than the ${can.tokens} tokens that these providers carry`); if (cfg.firstFeeds.length > most.tokens) throw new Error("PFP_FIRST_FEEDS names more feeds than there are places"); if (!can.accounts) throw new Error("PFP_PROVIDERS: two of the three must take 0.3 calls a second or more");
-    return { cfg, most, payer: loadKeypairFile(cfg.keypairFile, { cluster: "devnet", what: "PFP_KEYPAIR", warn: log }), providers, programId: new PublicKey(cfg.programId), set: new PublicKey(cfg.set), adapterProgram: new PublicKey(cfg.adapterProgram), coreProgram: new PublicKey(cfg.coreProgram), ...(cfg.relayProgram ? { relayProgram: new PublicKey(cfg.relayProgram) } : {}) };
+    const stack = cfg.manifests ? readStack(cfg.manifests) : undefined; if (stack && [stack.core, stack.relay.toBase58(), stack.pushSet].join() !== [cfg.coreProgram, cfg.relayProgram, cfg.set].join()) throw new Error("PFP_MANIFEST is of another stack than PFP_CORE_PROGRAM, PFP_RELAY_PROGRAM and PFP_SET");
+    return { cfg, stack, most, payer: loadKeypairFile(cfg.keypairFile, { cluster: "devnet", what: "PFP_KEYPAIR", warn: log }), providers, programId: new PublicKey(cfg.programId), set: new PublicKey(cfg.set), adapterProgram: new PublicKey(cfg.adapterProgram), coreProgram: new PublicKey(cfg.coreProgram), ...(cfg.relayProgram ? { relayProgram: new PublicKey(cfg.relayProgram) } : {}) };
   } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); }
 }
 
 async function main() {
-  const { cfg, most, payer, providers, programId, set, ...programs } = settings(), key = payer.publicKey.toBase58().slice(0, 8);
+  const { cfg, stack, most, payer, providers, programId, set, ...programs } = settings(), key = payer.publicKey.toBase58().slice(0, 8);
   // fail closed: every endpoint reports the devnet genesis, before anything is read for real or sent
   const mk = makeConnectionFactory({ share: cfg.rpcShare, log }), ring = new EndpointRing(cfg.rpcUrls, cfg.genesis, (u) => mk(u).getGenesisHash(), mk, log);
   await ring.verifyAll();
@@ -45,12 +47,12 @@ async function main() {
     getProgramAccounts: async (p, o) => (await at().getProgramAccounts(p, o)) as never,
   };
   let prices: Prices | undefined;
-  const stateFile = cfg.feedsFile ?? `pfp-user-feeds-${key}.json`;
-  const feeds = new UserFeeds({ conn, programId, set, ...programs, stateFile, ...(cfg.feedsCopy ? { copyFile: cfg.feedsCopy } : {}), log, most, first: cfg.firstFeeds, fine: (pool) => prices?.fine(pool) });
+  const stateFile = cfg.feedsFile ?? `pfp-user-feeds-${key}.json`, ours = stack && new Ours(stack, (p, o) => conn.getProgramAccounts(p, { commitment: "confirmed", ...o }), log, `${stateFile}.ours`);
+  const feeds = new UserFeeds({ conn, programId, set, ...programs, ...(ours ? { ours } : {}), stateFile, ...(cfg.feedsCopy ? { copyFile: cfg.feedsCopy } : {}), log, most, first: cfg.firstFeeds, fine: (pool) => prices?.fine(pool) });
   const marketsOf = (ps: LoadedPolicy[]) => ps.flatMap((l) => marketOf(l.policy.market, l.policy) ?? []);
   // who has a place: in the health file, and in one of its own that the create page may see, so that nobody pays for a feed that would get no price
   let waited = "";
-  const places = () => { const { served, waiting, doc } = feeds.places(); writeHealth(cfg.publicFile, { v: 1, at: Math.floor(Date.now() / 1_000), tokens: doc }); if (waiting.join() !== waited) { waited = waiting.join(); log(pfp("WAIT", { tokens: doc.taken, most: doc.max, accounts: doc.accounts.taken, mostAccounts: doc.accounts.max, waiting: waited })); } return { policies: namedOnce(served), doc }; };
+  const places = () => { const { served, waiting, doc } = feeds.places(); writeHealth(cfg.publicFile, { v: 1, at: Math.floor(Date.now() / 1_000), tokens: doc }); if (waiting.join() !== waited) { waited = waiting.join(); log(pfp("WAIT", { tokens: doc.taken, most: doc.max, accounts: doc.accounts.taken, mostAccounts: doc.accounts.max, waiting: waited })); } return { policies: namedOnce(served), doc: { ...doc, checks: feeds.checks } }; };
   if (cfg.list) { log(pfp("LIST", await feeds.take(cfg.list))); return; }
   try { await feeds.start(); } catch (e) { if (e instanceof NoList) { log(pfp("ALERT", { kind: "no_list", say: e.message })); stopped(cfg.healthFile, "no_list", e.message); } throw e; }
   await feeds.poll();
