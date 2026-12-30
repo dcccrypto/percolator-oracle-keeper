@@ -326,7 +326,7 @@ export class UserFeeds {
    */
   private async ofOurs(shown: string[], bound: Bound[]): Promise<Bound[]> {
     const ours = this.o.ours!, now = new Set(shown), id = (m: { market: string; marketId: string; relay: string }) => `${m.market}/${m.marketId}/${m.relay}`, by = new Map(bound.map((b) => [id({ market: b.market.toBase58(), marketId: `${b.marketId}`, relay: b.adapter.toBase58() }), b])), known = new Set([...ours.all()].map(id));
-    await ours.ask([...by].filter(([k, b]) => this.accepted.has(b.feed) && !known.has(k)).map(([, b]) => ({ market: b.market.toBase58(), marketId: b.marketId! })));
+    await ours.ask([...by].filter(([k, b]) => this.accepted.has(b.feed) && !known.has(k)).map(([, b]) => ({ market: b.market.toBase58(), marketId: b.marketId! })), 1);
     for (const m of ours.all()) if (now.has(m.relay)) m.feed = by.get(id(m))?.feed;
     ours.save(); return [...ours.all()].flatMap((m) => m.feed && this.accepted.has(m.feed) ? [{ adapter: new PublicKey(m.relay), feed: m.feed, market: new PublicKey(m.market), marketId: BigInt(m.marketId), dex: m.dex }] : []);
   }

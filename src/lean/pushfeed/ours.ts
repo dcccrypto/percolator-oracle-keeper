@@ -38,8 +38,8 @@ export const LOOKS = 10, SELDOM = 20;
  */
 export class Ours {
   private mine = new Map<string, Mine>(); private tries = new Map<string, number>(); private looks = 0; private kept = "";
-  /** `file`: every proof is in it before it is used, so a start begins with what was known. `seldom`: 1 for one who looks once a minute */
-  constructor(readonly stack: Stack, private list: List, private log: (l: string) => void, private file: string, private seldom = SELDOM) {
+  /** `file`: every proof is in it before it is used, so a start begins with what was known. */
+  constructor(readonly stack: Stack, private list: List, private log: (l: string) => void, private file: string) {
     if (!fs.existsSync(file)) { log("no file of the markets that are ours: it is made anew"); return; }
     try { const text = fs.readFileSync(file, "utf8"), d = JSON.parse(text) as { launcher: string; core: string; mine: Mine[] }; if (d.launcher !== stack.launcher.toBase58() || d.core !== stack.core) throw new Error(); this.mine = new Map(d.mine.filter((m) => stack.exchanges.has(m.dex)).map((m) => [keyOf(m, m.dex), { ...m, pools: [...m.pools] }])); this.kept = text; } catch { log("the file of the markets that are ours is broken or of another stack: it is made anew"); }
   }
@@ -47,10 +47,10 @@ export class Ours {
   get(m: Named, dex: string): Mine | undefined { return this.mine.get(keyOf(m, dex)); }
   /** a proven market. The same address and number can be on two exchanges (closed on one, made again on the other): these are two */
   add(m: Named, dex: string, relay: string): Mine { let e = this.get(m, dex); if (e?.relay !== relay) this.mine.set(keyOf(m, dex), e = { market: m.market, marketId: `${m.marketId}`, dex, relay, pools: [] }); return e; }
-  /** Asks for the records of these, if it is their time. Did it bring anything? */
-  async ask(without: readonly Named[]): Promise<boolean> {
+  /** Asks for the records of these, if it is their time. Did it bring anything? `seldom`: 1 for one who looks once a minute */
+  async ask(without: readonly Named[], seldom = SELDOM): Promise<boolean> {
     const names = [...new Set(without.map(nameOf))], now = new Set(names), was = this.mine.size; this.looks++; for (const k of this.tries.keys()) if (!now.has(k)) this.tries.delete(k);
-    if (!names.some((k) => (this.tries.get(k) ?? 0) < LOOKS) && !(names.length && this.looks % this.seldom === 0)) return false;
+    if (!names.some((k) => (this.tries.get(k) ?? 0) < LOOKS) && !(names.length && this.looks % seldom === 0)) return false;
     for (const { account } of await this.list(this.stack.launcher, { filters: [{ dataSize: MARKET_RECORD_SIZE }] })) try {
       const r = parseMarketRecord(Buffer.from(account.data)), under = r.cfg.toBase58(); for (const [dex, configs] of this.stack.exchanges) if (configs.has(under)) this.add({ market: r.market.toBase58(), marketId: r.marketId }, dex, r.adapterCfg.toBase58());
     } catch { /* not a record */ }
