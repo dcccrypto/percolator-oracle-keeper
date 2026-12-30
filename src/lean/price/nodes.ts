@@ -20,7 +20,7 @@ export const BURST = 3;
 const ACCOUNT_CHARS = 16_000, FRAME_CHARS = 1_000;
 
 /**
- * After a stop of the chain the pools have the prices of before it until somebody trades in them (gem-settle-ours-1229: SOL 20 % up, $345.80 of a $10,000 pool). So a provider whose newest slot has risen by less than one in SLOW_MS
+ * After a stop of the chain the pools have the prices of before it until somebody trades in them (SOL 20 % up: $725.80 of a $10,000 pool, scripts/halt-figures.ts). So a provider whose newest slot has risen by less than one in SLOW_MS
  * over WATCH_MS or more shows a chain that stands, and what it says of prices does not count until QUIET_MS after the first answer that shows it going again. It is judged by its own answers only: one that is wrong can silence
  * nobody but itself. A slow chain (2 s a slot) and a stop of under a minute change nothing. Seen are slots of before the stop, so neither a leap of the number at its end nor a node that shows old slots once more ends it early.
  *
