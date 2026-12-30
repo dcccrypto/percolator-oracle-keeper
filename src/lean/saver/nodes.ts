@@ -33,8 +33,8 @@ export class Nodes {
   /** requests made, by method */ readonly calls: Record<string, number> = {}; asked = 0; /** and those of them that closes made */ forCloses = 0;
   constructor(readonly list: readonly Connection[], readonly clock: Clock, private readonly meter?: Meter) { if (!list.length) throw new Error("no node"); }
 
-  ask<T>(method: string, f: (c: Connection) => Promise<T>, o: { /** give up after */ ms: number; good?: (x: T) => boolean; /** errors after which it is not asked again */ no?: (e: unknown) => boolean; /** any node will do; begin so many after our own */ skip?: number; /** closes may be waiting for it too */ first?: boolean }): Promise<T> {
-    const { clock, meter } = this, first = o.first || forCloses.getStore() === true, list = o.skip === undefined ? this.list.slice(0, 1) : this.list; let end = Infinity, n = 0, done = false, over = false, spare: { x: T } | null = null, last: unknown = new Error(`${method}: no answer within ${o.ms} ms`);
+  ask<T>(method: string, f: (c: Connection) => Promise<T>, o: { /** give up after */ ms: number; good?: (x: T) => boolean; /** errors after which it is not asked again */ no?: (e: unknown) => boolean; /** any node will do; begin so many after our own */ skip?: number; /** this one alone (0: our own) */ node?: number; /** closes may be waiting for it too */ first?: boolean }): Promise<T> {
+    const { clock, meter } = this, first = o.first || forCloses.getStore() === true, list = o.skip === undefined ? [this.list[o.node ?? 0]] : this.list; let end = Infinity, n = 0, done = false, over = false, spare: { x: T } | null = null, last: unknown = new Error(`${method}: no answer within ${o.ms} ms`);
     return new Promise<T>((yes, no) => {
       const finish = () => { if (done || !over) return; done = true; if (spare) yes(spare.x); else no(last); };
       /* (the time that it has begins when the first one has left) */ const begin = (): void => { end = clock.now() + o.ms; void clock.sleep(o.ms).then(() => { over = true; finish(); }); }; if (!meter) begin();

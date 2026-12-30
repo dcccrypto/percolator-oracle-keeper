@@ -18,7 +18,7 @@ export class Lanes<T extends Worker> {
     const most = this.o.inTurn ? TURN_MS : STUCK_MS; stop.addEventListener("abort", () => { for (const x of this.each) x.abort(); });
     await Promise.all(this.is.map(async (_, i) => { for (;;) {
       const end = (this.each[i] = new AbortController()), done = this.is[i].run(end.signal); while (!stop.aborted && this.is[i].stuckMs <= most) await this.o.clock.sleep(LOOK_MS); if (stop.aborted) return done;
-      end.abort(); const n = this.o.inTurn ? this.at : i; if (this.o.inTurn) this.at = (n + 1) % this.o.nodes.length; this.o.log(`node ${n + 1} has shown nothing newer, or lists that are short, for ${most / 1_000} s: begun anew${this.at !== n && this.o.inTurn ? ` with node ${this.at + 1}` : ""}`); this.is[i] = this.fresh(this.o.inTurn ? this.at : i);
+      end.abort(); const n = this.o.inTurn ? this.at : i; if (this.o.inTurn) this.at = (n + 1) % this.o.nodes.length; this.o.log(`${this.o.inTurn && this.o.nodes.length > 1 ? "no node has shown anything newer" : `node ${n + 1} has shown nothing newer`} for ${most / 1_000} s: begun anew${this.at !== n && this.o.inTurn ? ` with node ${this.at + 1}` : ""}`); this.is[i] = this.fresh(this.o.inTurn ? this.at : i);
     } }));
   }
 }

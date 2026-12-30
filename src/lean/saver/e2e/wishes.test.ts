@@ -171,6 +171,19 @@ const paced = (s: Sim, perMin: number, h: Habit = {}) => { const at: number[] = 
 test("WISH_STANDS 14 markets at 10 requests a minute: a round takes minutes, and a worker whose node is well is not one that stands (council of 30 December)", T, async (c) => {
   for (const sit of [true, false]) { const { s, l } = await stage(7, 14); if (sit) for (const p of l) { s.sit(p, 100, true, 9_000); s.sit(p, 100, false, 9_000); } const x = paced(s, 10); await s.run(1_700); c.diagnostic(`${sit ? "with" : "without"} seats: begun anew ${x.anew()} times, ${x.most(60_000).toFixed(2)} times its rate in a minute, ${x.most(300_000).toFixed(2)} in five`); assert.equal(x.anew(), 0); assert.ok(x.most(60_000) <= 1.75 && x.most(300_000) <= 1.35); }
 });
+/** what a node can say that can not be right, from now on: to a list (whose: the wishes, the portfolios, the launcher's), or to a request for accounts */
+const WRONG: Record<string, (s: Sim, c: any) => any> = {
+  "a list from a slot that is not there yet": (_, c) => ({ list: async (p: any, o: any) => { const r = await c.getProgramAccounts(p, o); return { ...r, context: { slot: r.context.slot + 700 } }; } }),
+  "lists that stay as they were": (_, c) => { const had = new Map<string, any>(); return { list: async (p: any, o: any) => { const k = p.toBase58() + JSON.stringify(o.filters); if (!had.has(k)) had.set(k, await c.getProgramAccounts(p, o)); return had.get(k); } }; },
+  "nobody in the list of the wishes": (_, c) => ({ list: async (p: any, o: any) => { const r = await c.getProgramAccounts(p, o); return o.filters.length > 1 && o.filters[1].memcmp?.offset === 6 ? { ...r, value: [] } : r; } }),
+  "no account but the clock": (_, c) => ({ accounts: async (k: any, o: any) => { const r = await c.getMultipleAccountsInfoAndContext(k, o); return { ...r, value: r.value.map((a: any, i: number) => (i ? null : a)) }; } }),
+};
+for (const [name, how] of Object.entries(WRONG)) for (const both of [false, true]) test(`WISH_WRONG ${name}: from ${both ? "both nodes" : "the first node; the second is asked, and the helper forgets nothing"}`, T, async (c) => {
+  const { s, l } = await stage(41, 2), us = many(s, l, 10, 100); let on = false; s.saver([s.node()], { perMin: 240 });
+  const lie = (n: any): any => { const x = how(s, n); return new Proxy(n, { get: (t, k) => (k === "getProgramAccounts" && x.list ? (...a: any[]) => (on ? x.list(...a) : t[k](...a)) : k === "getMultipleAccountsInfoAndContext" && x.accounts ? (...a: any[]) => (on ? x.accounts(...a) : t[k](...a)) : typeof t[k] === "function" ? t[k].bind(t) : t[k]) }); };
+  s.saver([lie(s.node()), both ? lie(s.node()) : s.node()], { perMin: 60, as: Helper }); await s.run(200); on = true; await s.run(130); const took = await each(s, us); c.diagnostic(`filled after ${took.join(", ")} slots; begun anew ${s.lines.filter((x) => /begun anew/.test(x)).length} times`);
+  if (!both) { assert.ok(took.every((n) => n < 152)); assert.equal(s.lines.filter((x) => /begun anew/.test(x)).length, 0); } else if (!name.startsWith("no account")) assert.ok(took.every((n) => n < 152), "what is shown is used");
+});
 test("WISH_CAP 40 owners ask at once and four of five requests fail at both nodes: what is asked again counts too, and it stays under 1.75 times the rate in a minute", T, async (c) => {
   const { s, l } = await stage(8, 6), us = many(s, l, 40, 100), x = paced(s, 60, { fails: 0.8 }); await s.run(200); for (const y of us) assert.ok(ask(s, y)); await s.run(600); c.diagnostic(`${x.most(60_000).toFixed(2)} times its rate in a minute, ${x.most(300_000).toFixed(2)} in five`); assert.ok(x.most(60_000) <= 1.75 && x.most(300_000) <= 1.35);
 });
