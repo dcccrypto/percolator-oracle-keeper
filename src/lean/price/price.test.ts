@@ -10,6 +10,7 @@ import { Rooms } from "./room.ts";
 import type { MarketCfg } from "./pools.ts";
 import { fileStore, readProviders, sleep } from "./settings.ts";
 import { fakeProvider, pumpPools, ran } from "./testkit.ts";
+import { Clock } from "./corpus/clock.ts";
 import { expandUserPolicy, SOL_MINT, type FeedEvent } from "../pushfeed/user-policy.ts";
 import { Keypair } from "@solana/web3.js";
 
@@ -82,6 +83,35 @@ test("the depth is read again only when the last reading of it is done, and leav
     await sleep((5 * 60_000) / SPEED); most = 0; p.onReading = () => { seen++; }; await sleep((10 * 60_000) / SPEED); console.log(`after 15 minutes ${most} waits at once, ${seen} readings in ten minutes`);
     assert.ok(most < 25, `${most} waits at once`); /* 120 calls of two markets each, less what the depth takes */ assert.ok(seen > 130, `${seen} readings`); assert.ok(ms.some((m) => p.room(m.id) > 0), "and the depth is known");
   } finally { p.stop(); }
+});
+/** 48 markets and three providers in made-up time; `is.refuses`: who says 429 to everything, 10 s of waiting for each call */
+function refusing(providers: Parameters<typeof createPrices>[1]["providers"]) {
+  const is = { refuses: "none", refused: 0 }, clock = new Clock(1_800_000_000_000), start = clock.t, mints = Array.from({ length: 48 }, K), pools = pumpPools(mints.map((mint) => ({ mint, usd: 1 }))), ms = mints.map((mint, i) => marketOf(`m${i}`, expandUserPolicy({ ...event([["ps", pools.at[i]!, "SOL"]]), m: mint }))!);
+  const slot = () => Math.floor(clock.t / 400), js = (a?: { owner: string; data: Buffer }) => (a ? { owner: a.owner, data: [a.data.toString("base64"), "base64"] } : null);
+  const env = { now: () => clock.t, sleep: (n: number) => clock.sleep(n), log: () => {}, store: { get: () => undefined, set: () => {} }, fetch: (async (u: string, o: { body: string }) => {
+    await clock.sleep(u.includes("three") ? 400 : 50); const j = JSON.parse(o.body); if (u.includes(is.refuses)) { is.refused++; return new Response("", { status: 429, headers: { "retry-after": "10" } }); }
+    return Response.json({ result: j.method === "getSlot" ? slot() : { context: { slot: slot() }, value: j.params[0].map((k: string) => js(pools.accounts.get(k))) } }); }) as unknown as typeof fetch };
+  return { is, clock, start, ms, p: createPrices(env, { providers, markets: ms, devnet: false }) };
+}
+test("a second provider that refuses everything, 10 s of waiting for each call, takes nobody's room while the two others answer", { timeout: 180_000 }, async () => {
+  const { is, clock, start, ms, p } = refusing([{ url: "https://one/" }, { url: "https://two/", maxAccounts: 10, callsPerSecond: 0.6 }, { url: "https://three/" }]), without = (of = ms) => of.filter((m) => !(p.room(m.id) > 0)).length;
+  try {
+    /* 40 s into a minute: the second one's last words are then as old as they get */ await clock.run(start + 340_000); assert.equal(without(), 0, "all have a room while everybody answers"); const before = p.room("m0"); is.refuses = "two"; let worst = 0, times = 0;
+    for (let i = 1; i <= 240; i++) { await clock.run(start + 340_000 + i * 5_000); const n = without(); worst = Math.max(worst, n); if (n) times++; }
+    console.log(`20 minutes, ${is.refused} calls refused: at worst ${worst} of 48 without a room, ${times} of 240 times`); assert.ok(is.refused > 60, `${is.refused} refused`); assert.equal(times, 0, `${times} of 240 times up to ${worst} markets had no room`); assert.ok(p.room("m0") > 2 * before, "and it goes on rising");
+    is.refuses = "none"; const few = ms.slice(0, 2); p.set(few); await clock.run(clock.t + 6 * 60_000); is.refuses = "three"; for (let i = 0; i < 60; i++) { await clock.run(clock.t + 5_000); assert.equal(without(few), 0, "the second one is back and counts, the third one refuses"); }
+  } finally { p.stop(); }
+});
+test("a first provider that refuses everything, 10 s of waiting for each of its 15 calls, does not hold the minute up: the room rises as if it answered", { timeout: 180_000 }, async () => {
+  const rise: Record<string, number> = {};
+  for (const who of ["none", "one"]) {
+    const { is, clock, start, ms, p } = refusing([{ url: "https://one/", maxAccounts: 10 }, { url: "https://two/" }, { url: "https://three/" }]);
+    try {
+      await clock.run(start + 340_000); const before = p.room("m0"); assert.ok(before > 0); is.refuses = who; await clock.run(start + 940_000); rise[who] = p.room("m0") - before;
+      assert.ok(who === "none" || is.refused > 30, `${is.refused} refused`); assert.ok(ms.every((m) => p.room(m.id) > 0));
+    } finally { p.stop(); }
+  }
+  console.log(`ten minutes: the room rises by $${rise.none!.toFixed(2)} while all answer, by $${rise.one!.toFixed(2)} while the first refuses`); assert.ok(rise.one! > 0.9 * rise.none!, `by $${rise.one} instead of $${rise.none}`);
 });
 test("one provider is away and another refuses every second question for its slot, as the free ones do: it is asked again, and every order is filled", { timeout: 60_000 }, async () => {
   // the clock runs 10 times as fast
