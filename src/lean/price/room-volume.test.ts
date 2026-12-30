@@ -56,7 +56,7 @@ test("whatever is traded, at any fee: the volume gives no more than the depth th
   assert.ok(some > 10_000, `${some}`);
 });
 
-test("three pools: when the deepest one is emptied to a small rest that still lives the room never rises, whatever was traded", () => {
+test("three pools: when the deepest one is emptied to a small rest that still lives the room does not rise, whatever was traded", () => {
   const rnd = rng(11), cap = (d: number[], feeBp: number, vol: number) => { const s = [...d].sort((a, b) => a - b), two = s[0]! + s[1]!; return capOf(two, feeBp, (vol * two) / (two + s[2]!)); }; let rose = 0;
   for (let i = 0; i < 20_000; i++) {
     const d = [0, 1, 2].map(() => 10 ** (2 + 5 * rnd())).sort((a, b) => a - b), vol = 10 ** (9 * rnd()), feeBp = [1, 5, 25, 100][Math.floor(4 * rnd())]!;
@@ -65,10 +65,24 @@ test("three pools: when the deepest one is emptied to a small rest that still li
   assert.equal(rose, 0, `it rose in ${rose} of 20,000`);
 });
 
+test("three pools: whatever is left in the deepest one, the room is never more than twice what the depth of the pools that have to be moved gives; and that depth never grows by it", () => {
+  const rnd = rng(12), two = (d: number[]) => { const s = [...d].sort((a, b) => a - b); return s[0]! + s[1]!; }; let rose = 0;
+  for (let i = 0; i < 20_000; i++) {
+    const d = [0, 1, 2].map(() => 10 ** (2 + 5 * rnd())).sort((a, b) => a - b), vol = 10 ** (9 * rnd()), feeBp = [1, 5, 25, 100][Math.floor(4 * rnd())]!, less = [d[0]!, d[1]!, d[2]! * rnd()], cap = (x: number[]) => capOf(two(x), feeBp, (vol * two(x)) / (x[0]! + x[1]! + x[2]!));
+    assert.ok(byDepth(two(less), feeBp) <= byDepth(two(d), feeBp)); assert.ok(cap(less) <= 2 * byDepth(two(d), feeBp) * (1 + 1e-9), `${d} to ${less[2]}`); if (cap(less) > cap(d) * 1.01) rose++;
+  }
+  assert.ok(rose > 0, "it can grow, up to that: said in room.ts and in the README");
+});
 test("what the feed remembers from before this rule: bought room is gone with the first minute, honest room does not start from nothing", async () => {
   // as the head before wrote it: $1m at 25 bp with $2m a day has $2,100; $50,000 at 1 bp with $40m a day had $20,000
   const memory = (v: number) => JSON.stringify({ mark: ["", false, ...Object.values(REVIEWED)].join(" "), rooms: { A: { v, t: T0, low: [[Math.floor(T0 / 60_000), v]], words: [{ cap: v, t: T0 }, { cap: v, t: T0 }, null] } } });
   assert.equal(await world(false, undefined, memory(2_100))(1, 1_000_000, 25, 2e6), 2_100); const r = await world(false, undefined, memory(20_000))(1, 50_000, 1, 40e6); assert.ok(r <= 2 * byDepth(50_000, 1), `$${r}`);
+});
+
+test("a start in a minute when nobody answers: words that were worked out by the rule before do not hold bought room up, words by this rule do hold", async () => {
+  const t = T0, old = { mark: ["", false, ...Object.values(REVIEWED)].join(" "), rooms: { A: { v: 20_000, t, low: [[Math.floor(t / 60_000), 20_000]], words: [{ cap: 20_000, t }, { cap: 20_000, t }, null] } } };
+  const room = (disk: unknown) => new Rooms({ now: () => t + 1_000, log: () => {}, sleep: async () => {}, store: { get: () => JSON.stringify(disk), set: () => {} }, fetch }, false).room("A");
+  assert.equal(room(old), 0); assert.equal(room({ ...old, rule: 2 }), 20_000);
 });
 
 /** 26 Dec 2026 06:09Z, slot 486091801: what lay in the pools of the launch's tokens, USD, and what was traded in them in 24 hours; the lowest fee is 25 bp (pm-cost-0126) */

@@ -25,7 +25,8 @@ export const limitsOf = (devnet: boolean, set: Partial<Limits> = {}): Readonly<L
 
 /**
  * What was traded in 24 hours adds this many times what the depth that is THERE gives, at the most. It is a sign that others would trade against a push, but it stays for a day when the money has left, and anybody can make it with himself.
- * 1, not more: then no room grows when the deepest of three pools is emptied (what counts halves at the least), and of the recorded tokens hardly one has less for it.
+ * 1, not more: then no room grows when the deepest of three pools is emptied (what counts halves at the least), and of the recorded tokens hardly one has less for it. When it is made only as small as the two others, more of the
+ * volume counts for them, and the room can grow: to twice what the depth of the two gives, never past it, as with volume that somebody makes himself.
  */
 export const VOLUME_MOST = 1;
 /** `depthUsd`: both sides of the pools, within a quarter of the price. `feeBp`: the lowest fee of them; more than 25 bp does not count for more. Volume counts by the fee that it paid too: a dollar of fees makes 20 cents of room */
@@ -44,10 +45,12 @@ export class Rooms {
   private l: Readonly<Limits>;
   /** what the memory was made under: the chain, whether its money is real, and the limits. A memory with another mark, or with none, is not taken: the room starts from nothing */
   private mark: string;
+  /** the rule that the words of the memory were worked out by: those of another one do not count, the room does (it follows the first new words down) */
+  private rule = 2;
   constructor(private env: Env, devnet: boolean, set?: Partial<Limits>, chain = "") {
     this.l = limitsOf(devnet, set); this.mark = [chain, devnet, ...Object.values(this.l)].join(" ");
     // what is not of this form is as if it were not there: the room starts from nothing
-    const past = (x: unknown) => num(x) && x <= env.now(); try { const s = JSON.parse(env.store.get() ?? "{}") as { mark?: unknown; rooms?: Record<string, Room> }; for (const [k, r] of Object.entries((s.mark === this.mark && s.rooms) || {})) if (num(r?.v) && past(r.t) && Array.isArray(r.low) && r.low.every((x) => num(x?.[0]) && num(x[1])) && Array.isArray(r.words) && r.words.every((x) => !x || (num(x.cap) && past(x.t)))) this.of.set(k, { ...r, t: env.now() }); } catch { /* the same */ }
+    const past = (x: unknown) => num(x) && x <= env.now(); try { const s = JSON.parse(env.store.get() ?? "{}") as { mark?: unknown; rule?: unknown; rooms?: Record<string, Room> }; for (const [k, r] of Object.entries((s.mark === this.mark && s.rooms) || {})) if (num(r?.v) && past(r.t) && Array.isArray(r.low) && r.low.every((x) => num(x?.[0]) && num(x[1])) && Array.isArray(r.words) && r.words.every((x) => !x || (num(x.cap) && past(x.t)))) this.of.set(k, { ...r, t: env.now(), ...(s.rule === this.rule ? {} : { words: [] }) }); } catch { /* the same */ }
   }
   /** what one picture of provider i says of the depth */
   say(m: MarketCfg, i: number, s: Says | undefined): void {
@@ -68,7 +71,7 @@ export class Rooms {
       const r = this.of.get(id); if (!r) continue; const c = this.cap(r), since = Math.min(t - r.t, 2 * ROOM_MS); r.t = t; if (!c?.sure) continue;
       r.low = r.low.filter(([m]) => m > minute - 60); if (!r.low.length) r.v = 0; /* an hour of not knowing: from nothing again */ r.low.push([minute, c.cap]); const low = Math.min(...r.low.map(([, x]) => x)); r.v = this.l.rise === Infinity ? low : Math.min(low, r.v + (this.l.rise * low * since) / HOUR);
     }
-    try { this.env.store.set(JSON.stringify({ mark: this.mark, rooms: Object.fromEntries(this.of) })); } catch { this.env.log("room: not written"); }
+    try { this.env.store.set(JSON.stringify({ mark: this.mark, rule: this.rule, rooms: Object.fromEntries(this.of) })); } catch { this.env.log("room: not written"); }
   }
   /** what holds NOW: a word that is too old by then has gone, whenever the last minute was worked out */
   room(id: string): number { const r = this.of.get(id), c = r && this.cap(r), v = c ? (this.l.rise === Infinity ? c.cap : Math.min(r.v, c.cap)) : 0; return Math.max(this.l.least, v); }
