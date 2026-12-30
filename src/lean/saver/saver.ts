@@ -19,7 +19,7 @@ import type { Purse } from "./purse.js";
 import { LOOK_MS, Reader, type Pins } from "./reader.js";
 import { UNDER_MOST, due, standing, type Job, type Kind } from "./work.js";
 
-/** the time between two looks */ const LEAST_MS = 1_000, MOST_MS = 5_000; const SEND_MS = 4_000; /** so many requests at once: nodes refuse more, or a second's worth */ const BURST = 20;
+/** the time between two looks */ export const LEAST_MS = 1_000; const MOST_MS = 5_000; const SEND_MS = 4_000; /** so many requests at once: nodes refuse more, or a second's worth */ const BURST = 20;
 /** The compute units that a transaction may use, by what is in it: a higher fee is paid for each unit asked for, used or not. The real programs use less than half (`Sim.fullest`): so much for an instruction, and for each seat of ops 22 and 23. What is not in the list may use OTHER_UNITS */
 const UNITS = 25_000, LEAST_UNITS = 50_000, OTHER_UNITS = 400_000, MOST_UNITS = 1_400_000, KNOWN: ReadonlySet<Kind> = new Set(<const>["mark", "ask", "fill", "refresh", "clear", "under", "two", "wish", "crank"]);
 /** closes that owners asked for in one transaction */ export const WISHES = 6;
