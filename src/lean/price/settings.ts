@@ -32,4 +32,16 @@ export const fileStore = (file: string) => ({
   get: (): string | undefined => { try { return fs.readFileSync(file, "utf8"); } catch { return undefined; } },
   set: (v: string): void => { fs.writeFileSync(`${file}.new`, v, { mode: 0o600 }); fs.renameSync(`${file}.new`, file); },
 });
+/**
+ * The time of day for waiting: as `wall` says, but when that is set back it goes on, a tenth slower until the two are one again. Whoever waits "until it is N seconds later" waits for N seconds then, and not for as long as
+ * the clock was set back besides. The robots give a price the chain's time; the orders feed has to say it in the machine's (`feedClock`).
+ */
+export function onward(wall: () => number = Date.now, passed: () => number = () => performance.now()): () => number {
+  let at = wall(), was = passed(); return () => { const p = passed(), d = Math.max(0, p - was); was = p; at = Math.max(wall(), at + d * 0.9); return at; };
+}
+/** For the orders feed: it waits by `now` (`onward`), and `saidAt` says a moment of that clock in the time of the machine, which the order servers compare with their own. Never later than it was: an order that came after a price was asked for must not get it */
+export function feedClock(wall: () => number = Date.now, passed?: () => number): { now: () => number; saidAt: (at: number) => number } {
+  const on = onward(wall, passed); let apart = -Infinity; const now = () => { const n = on(); if (n - wall() >= 1) apart = n; return n; };
+  return { now, saidAt: (at) => { const n = now(); return at > apart ? at : Math.floor(wall() - (n - at) / 0.9); } };
+}
 export const sleep = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms); });

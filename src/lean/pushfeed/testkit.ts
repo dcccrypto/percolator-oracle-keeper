@@ -29,6 +29,6 @@ export interface Mean { px: number; at: number; low?: number; high?: number }
 export const pricesOf = (f: (market: string) => Mean | undefined, first: (market: string) => Mean | undefined = () => undefined): Pick<Prices, "mean" | "last" | "health"> => ({
   mean: (m) => { const x = f(m); return x && { slot: 1, low: x.px, high: x.px, ...x }; }, last: (m) => { const x = first(m); return x && { at: x.at, slot: 1, px: x.px, long: x.px, short: x.px }; }, health: () => "{}",
 });
-export function clockAccount(sec: number): AccountInfo<Buffer> { const data = Buffer.alloc(40); data.writeBigInt64LE(BigInt(Math.floor(sec)), 32); return { data, owner: PROG, lamports: 1, executable: false }; }
+export function clockAccount(sec: number, slot = 0): AccountInfo<Buffer> { const data = Buffer.alloc(40); data.writeBigUInt64LE(BigInt(slot), 0); data.writeBigInt64LE(BigInt(Math.floor(sec)), 32); return { data, owner: PROG, lamports: 1, executable: false }; }
 /** the public manifest of a stack whose Core and FeedRelay are both `program`, as the made ones of these tests are */
 export const manifestOf = (program: PublicKey, set: PublicKey): string => JSON.stringify({ programs: Object.fromEntries(["percolator", "launcher", "risk_controller", "feed_relay"].map((n) => [n, { id: program.toBase58() }])), singletons: Object.fromEntries([["pushSet", set.toBase58()], ...["dex", "launcherCfg", "relayRoot"].map((n) => [n, program.toBase58()])]) });

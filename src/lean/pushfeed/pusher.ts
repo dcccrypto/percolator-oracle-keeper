@@ -8,7 +8,7 @@ import { appendArchive, digestOf, type BatchDoc } from "./archive.ts";
 import { buildPostTx, minPostSize, planBatches, type Ctx, type TxMode } from "./batch.ts";
 import { BATCH_MAX, KIND, SET_SIZE, parseSet, type PostEntry } from "./client.ts";
 import { parseAnyFeed } from "./feed.ts";
-import type { PusherConn } from "./endpoints.ts";
+import { slotOf, type PusherConn } from "./endpoints.ts";
 import { newMarketHealth, writeHealth, type HealthDoc } from "./health.ts";
 import { errText, pfp, Said, type Log } from "./log.ts";
 import { allowlistCheck, type LoadedPolicy, type Policy } from "./policy.ts";
@@ -31,6 +31,8 @@ export const BLOCKHASH_BACKOFF_BASE_MS = 2_000, BLOCKHASH_BACKOFF_MAX_MS = 30_00
 export type SkipReason = "no_price" | "too_old" | "allowlist" | "feed_mismatch" | "paused" | "key_inactive";
 /** the chain's clock and ours further apart than this is told: a hint that one of them is wrong */
 export const CLOCK_ALARM_SEC = 10;
+/** no new slot for so long: the node, or the chain, stands (30 slots of 0.4 s, FAR_SLOTS: another node that goes on is that far ahead then). What it says is old */
+export const STILL_SEC = 12;
 /** Clock: slot u64, epoch start i64, epoch u64, leader epoch u64, unix time i64 */
 const unixOf = (a: AccountInfo<Buffer> | null | undefined): number | undefined => (a && a.data.length >= 40 ? Number(a.data.readBigInt64LE(32)) : undefined);
 export interface LastPost { price: bigint; atSec: number }
@@ -70,7 +72,7 @@ export class PushFeedPusher {
   private lastLog = new Map<string, { text: string; atMs: number }>();
   private lastBalanceMs = -Infinity;
   /** seconds that the chain's clock is behind ours */
-  private behindSec = 0;
+  private behindSec = 0; /** the newest slot that a read has shown, and when */ private newest = { slot: -1, ms: 0 };
   /** feeds that never had a price */
   private first = new Set<string>();
   private stopped = false;
@@ -81,7 +83,7 @@ export class PushFeedPusher {
   constructor(private o: PusherOpts) {
     this.h = {
       startedAt: new Date((o.now ?? Date.now)()).toISOString(), at: "", pusher: o.payer.publicKey.toBase58(), keyIdx: null, dryRun: !o.live, tickMs: o.tickMs ?? 2_000, ticks: 0,
-      payerLamports: null, payerLow: false, consecutiveTxFailures: 0, txLanded: 0, txFailed: 0, lastError: "", clockBehindSec: null, prices: null, tokens: null,
+      payerLamports: null, payerLow: false, consecutiveTxFailures: 0, txLanded: 0, txFailed: 0, lastError: "", lastErrorAt: null, consecutiveReadFailures: 0, lastReadAt: null, clockBehindSec: null, slotStillSec: 0, prices: null, tokens: null,
       markets: Object.fromEntries(o.policies.map((p) => [p.policy.market, newMarketHealth(p.policy.market, p.policy.feed)])),
     };
   }
@@ -115,6 +117,8 @@ export class PushFeedPusher {
     this.lastLog.set(key, { text: line, atMs: t }); this.o.log(line);
   }
   get health(): HealthDoc { return this.h; }
+  private still(): number { return (this.h.slotStillSec = this.newest.slot < 0 ? 0 : Math.floor((this.now() - this.newest.ms) / 1_000)); }
+  private failed(why: string) { this.h.lastError = why; this.h.lastErrorAt = new Date(this.now()).toISOString(); }
   setLut(l: AddressLookupTableAccount | null) { this.o.lut = l; }
   stop() { this.stopped = true; }
   /** a feed that can be served and never had a price */
@@ -163,7 +167,7 @@ export class PushFeedPusher {
     const res: TickResult = { skipped: {}, notDue: [], batches: [], sent: 0 }, nowMs = this.now();
     this.applyPolicies(); this.h.ticks++;
     try { await this.tickInner(res, nowMs, Math.floor(nowMs / 1000)); }
-    catch (e) { res.error = errText(e); this.h.lastError = res.error; this.logOnce("fail:tick", pfp("FAIL", { stage: "tick", err: res.error })); }
+    catch (e) { res.error = errText(e); this.failed(res.error); this.logOnce("fail:tick", pfp("FAIL", { stage: "tick", err: res.error })); }
     this.h.at = new Date(this.now()).toISOString(); const prices = JSON.parse(this.o.prices.health()) as { markets?: Record<string, { dead?: Record<string, string> }> }; this.h.prices = prices;
     // of three pools the two others go on; of fewer there is no price, and once the mark is older than the market's maxStaleness anybody can end the market at it (price/README.md, "A dead pool")
     for (const [market, x] of Object.entries(prices.markets ?? {})) if (x.dead && this.h.markets[market]) this.logOnce(`pool:${market}`, pfp("ALERT", { kind: "dead_pool", market, pools: Object.entries(x.dead).map(([pool, why]) => `${pool} ${why}`).join(", "), price: this.o.prices.mean(market) ? "goes_on" : "none" }));
@@ -173,9 +177,17 @@ export class PushFeedPusher {
 
   private async tickInner(res: TickResult, nowMs: number, nowSec: number) {
     const { conn, policies, payer } = this.o;
-    const { slot, value: [clock, ...value] } = await this.readAccounts(conn, [SYSVAR_CLOCK_PUBKEY, this.o.set, ...policies.map((p) => new PublicKey(p.policy.feed))]);
+    const { slot, value: [clock, ...value] } = await this.readAccounts(conn, [SYSVAR_CLOCK_PUBKEY, this.o.set, ...policies.map((p) => new PublicKey(p.policy.feed))]).catch((e: unknown) => {
+      // what was so at the last read is not said of now
+      this.h.consecutiveReadFailures++; this.h.clockBehindSec = null; this.still(); for (const p of policies) this.h.markets[p.policy.market]!.servable = false; throw e;
+    });
+    this.h.consecutiveReadFailures = 0; this.h.lastReadAt = new Date(this.now()).toISOString();
     const chainSec = unixOf(clock), off = chainSec === undefined ? undefined : Math.round(this.now() / 1000 - chainSec); this.h.clockBehindSec = off ?? null; if (off !== undefined) this.behindSec = off;
     if (off === undefined || Math.abs(off) > CLOCK_ALARM_SEC) this.logOnce("alert:clock", pfp("ALERT", { kind: off === undefined ? "clock_unread" : "clock_apart", chainBehindSec: off === undefined ? "?" : Math.round(off / 5) * 5 }));
+    if (slot > this.newest.slot) this.newest = { slot, ms: this.now() };
+    // the slot says it whatever the two clocks say: a chain's clock that is a minute ahead of ours hides for a minute that a node stands
+    const still = this.still(), stands = still >= STILL_SEC; if (stands) this.logOnce("alert:stands", pfp("ALERT", { kind: "chain_stands", slot: this.newest.slot, sec: Math.floor(still / 60) * 60 }));
+    if (stands || (off !== undefined && off > CLOCK_ALARM_SEC)) void conn.behind?.(Math.min(slot, slotOf(clock) || slot)).catch(() => {});
     const setInfo = value[0];
     if (!setInfo || !setInfo.owner.equals(this.o.programId) || setInfo.data.length !== SET_SIZE) throw new Said("set account missing or not owned by the program");
     const set = parseSet(Buffer.from(setInfo.data));
@@ -206,7 +218,7 @@ export class PushFeedPusher {
       m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;
       mineBy.set(lp.policy.market, mine);
       if (mine.gen === keyEnt.gen && mine.pubTime > 0n) stored.set(lp.policy.market, mine.pubTime);
-      m.servable = true; servable.push(lp);
+      m.servable = !stands; servable.push(lp);
     });
 
     await this.resolvePending(mineBy, keyEnt.gen, nowMs);
@@ -252,7 +264,7 @@ export class PushFeedPusher {
           for (const e of b) { this.pending.set(e.market, { price: e.price, pubTime: e.pubTime, sig, sentMs: this.now(), sentSec: nowSec, ctxSlot: slot }); this.h.markets[e.market]!.lastReason = "sent"; }
         } catch (e) {
           this.h.txFailed++; this.h.consecutiveTxFailures++;
-          const err = errText(e); this.h.lastError = err;
+          const err = errText(e); this.failed(err);
           for (const m of br.markets) this.h.markets[m]!.consecutiveFailures++;
           this.o.log(pfp("FAIL", { stage: "post", consecutive: this.h.consecutiveTxFailures, markets: br.markets.join(","), err }));
           failed = true; // the next tick builds fresh values with a fresh blockhash
@@ -299,7 +311,7 @@ export class PushFeedPusher {
         this.logOnce(`alert:onchain:${market}`, pfp("ALERT", { kind: "entry_skipped_onchain", market, sig: p.sig.slice(0, 12), landedSlot: st.slot, storedPostSlot: mine?.postSlot }));
       } else {
         const err = st && st !== "error" && st.err ? "failed on chain" : st === "error" ? "status unavailable" : "not on chain (dropped or expired)";
-        this.h.txFailed++; this.h.consecutiveTxFailures++; m.consecutiveFailures++; m.lastReason = "tx_failed"; this.h.lastError = err;
+        this.h.txFailed++; this.h.consecutiveTxFailures++; m.consecutiveFailures++; m.lastReason = "tx_failed"; this.failed(err);
         this.o.log(pfp("FAIL", { stage: "post", consecutive: this.h.consecutiveTxFailures, markets: market, sig: p.sig.slice(0, 12), err }));
       }
     }
