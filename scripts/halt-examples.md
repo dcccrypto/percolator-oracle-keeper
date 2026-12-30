@@ -45,52 +45,52 @@ From which length on a stop counts, for a provider that is asked for its slot ev
 | 1500 ms | 38 s | 38 s | 29 s | 38 s |
 | 2000 ms | 31 s | 31 s | 29 s | 31 s |
 
-The chain stands for ten minutes and goes on from a slot that lies before the newest one that was named: a provider has a word again a minute after the chain has passed that one, or after half an hour and that minute. Slots of 400 ms, asked every 3 s:
+The chain stands for ten minutes and goes on from a slot that lies before the newest one that was named. Nobody has a price until two providers have a word, and that is a minute after the chain has passed that one: there is no shorter way by itself, because nodes that start again in a stop show the same numbers. Slots of 400 ms, asked every 3 s. The program lets anybody end a market whose mark is more than 4,500 slots old, and the robot posts a new one at 3,375 at the latest while it has a price. So by this wait alone those can be ended whose mark was already so old when the chain went on (arithmetic, not run):
 
-| it goes on so many slots before | a word again after |
-| --- | --- |
-| 0 | 66 s |
-| 100 | 108 s |
-| 1,000 | 468 s |
-| 3,000 | 1266 s |
-| 5,000 | 1869 s |
+| it goes on so many slots before | two have a word after | slots made until then | can be ended: marks older than |
+| --- | --- | --- | --- |
+| 0 | 66 s | 165 | none |
+| 100 | 108 s | 270 | none |
+| 1,000 | 468 s | 1,170 | 3,330 slots |
+| 3,000 | 1266 s | 3,165 | 1,335 slots |
+| 5,000 | 2067 s | 5,168 | every market |
 
-No stop, but one provider names slots that are 100,000 too high for 90 s and is right again: 0 s without a word after that. When it leaps by 100,000 once more before it is right again: 1,866 s.
+No stop, but one provider names slots that are 100,000 too high for 90 s and is right again: 0 s without a word after that. When it leaps by 100,000 once more before it is right again: 0 s. The two others are right all the time.
 
-The feed and the robots with the code of 34705d7d (GitHub 52749852009) in a made-up world: three providers, one market priced in SOL. SOL is 20 % up when the chain goes on, and the pools hear of it 40 slots later. Seconds from the end of the stop to the first price: the middle one of 5 seeds, the longest in brackets. "Old": prices of before that were served after the end.
+The feed and the robots with the code of e1dc0ce5 (GitHub 52810646629) in a made-up world: three providers, one market priced in SOL. SOL is 20 % up when the chain goes on, and the pools hear of it 40 slots later. Seconds from the end of the stop to the first price: the middle one of 5 seeds, the longest in brackets. "Old": prices of before that were served after the end.
 
 | slots of | a stop of | orders | old | robots | old | orders before #661 | old | robots before #661 | old |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 220 ms | 30 s | 0 s (0) | 89 | 1 s (1) | 160 | 0 s (0) | 89 | 1 s (1) | 164 |
 | 220 ms | 61 s | 64 s (64) | 0 | 75 s (77) | 0 | 2 s (2) | 90 | 1 s (1) | 170 |
-| 220 ms | 70 s | 64 s (64) | 0 | 75 s (75) | 0 | 2 s (2) | 87 | 1 s (1) | 170 |
-| 220 ms | 80 s | 64 s (64) | 0 | 76 s (76) | 0 | 1 s (1) | 89 | 1 s (1) | 165 |
-| 220 ms | 90 s | 64 s (64) | 0 | 75 s (77) | 0 | 0 s (0) | 89 | 1 s (1) | 160 |
-| 220 ms | 120 s | 64 s (64) | 0 | 74 s (75) | 0 | 0 s (0) | 90 | 1 s (1) | 164 |
-| 220 ms | 600 s | 64 s (64) | 0 | 75 s (75) | 0 | 0 s (0) | 89 | 1 s (1) | 160 |
-| 220 ms | 1500 s | 64 s (64) | 0 | 76 s (76) | 0 | 0 s (0) | 90 | 1 s (1) | 164 |
+| 220 ms | 70 s | 64 s (64) | 0 | 74 s (75) | 0 | 2 s (2) | 87 | 1 s (1) | 170 |
+| 220 ms | 80 s | 64 s (64) | 0 | 75 s (75) | 0 | 1 s (1) | 89 | 1 s (1) | 165 |
+| 220 ms | 90 s | 64 s (64) | 0 | 75 s (76) | 0 | 0 s (0) | 89 | 1 s (1) | 160 |
+| 220 ms | 120 s | 64 s (64) | 0 | 75 s (76) | 0 | 0 s (0) | 90 | 1 s (1) | 164 |
+| 220 ms | 600 s | 64 s (64) | 0 | 75 s (76) | 0 | 0 s (0) | 89 | 1 s (1) | 160 |
+| 220 ms | 1500 s | 64 s (64) | 0 | 75 s (76) | 0 | 0 s (0) | 90 | 1 s (1) | 164 |
 | 400 ms | 30 s | 0 s (0) | 127 | 1 s (1) | 220 | 0 s (0) | 130 | 1 s (1) | 220 |
-| 400 ms | 61 s | 67 s (67) | 0 | 78 s (80) | 0 | 2 s (2) | 126 | 1 s (1) | 210 |
+| 400 ms | 61 s | 67 s (67) | 0 | 77 s (79) | 0 | 2 s (2) | 126 | 1 s (1) | 210 |
 | 400 ms | 70 s | 67 s (67) | 0 | 77 s (78) | 0 | 2 s (2) | 125 | 1 s (1) | 210 |
-| 400 ms | 80 s | 67 s (67) | 0 | 78 s (78) | 0 | 1 s (1) | 129 | 1 s (1) | 221 |
-| 400 ms | 90 s | 67 s (67) | 0 | 78 s (78) | 0 | 0 s (0) | 129 | 1 s (1) | 220 |
+| 400 ms | 80 s | 67 s (67) | 0 | 77 s (79) | 0 | 1 s (1) | 129 | 1 s (1) | 221 |
+| 400 ms | 90 s | 67 s (67) | 0 | 78 s (79) | 0 | 0 s (0) | 129 | 1 s (1) | 220 |
 | 400 ms | 120 s | 67 s (67) | 0 | 78 s (79) | 0 | 0 s (0) | 128 | 1 s (1) | 220 |
-| 400 ms | 600 s | 67 s (67) | 0 | 77 s (78) | 0 | 0 s (0) | 131 | 1 s (1) | 220 |
-| 400 ms | 1500 s | 67 s (67) | 0 | 77 s (78) | 0 | 0 s (0) | 129 | 1 s (1) | 220 |
+| 400 ms | 600 s | 67 s (67) | 0 | 78 s (79) | 0 | 0 s (0) | 131 | 1 s (1) | 220 |
+| 400 ms | 1500 s | 67 s (67) | 0 | 78 s (79) | 0 | 0 s (0) | 129 | 1 s (1) | 220 |
 | 600 ms | 30 s | 0 s (0) | 172 | 1 s (1) | 268 | 0 s (0) | 174 | 1 s (1) | 280 |
-| 600 ms | 61 s | 70 s (70) | 0 | 81 s (83) | 0 | 2 s (2) | 168 | 1 s (1) | 270 |
-| 600 ms | 70 s | 70 s (70) | 0 | 82 s (82) | 0 | 2 s (2) | 168 | 1 s (1) | 270 |
-| 600 ms | 80 s | 70 s (70) | 0 | 81 s (83) | 0 | 1 s (1) | 170 | 1 s (1) | 265 |
-| 600 ms | 90 s | 70 s (70) | 0 | 81 s (82) | 0 | 0 s (0) | 170 | 1 s (1) | 268 |
-| 600 ms | 120 s | 70 s (70) | 0 | 82 s (82) | 0 | 0 s (0) | 171 | 1 s (1) | 276 |
-| 600 ms | 600 s | 70 s (70) | 0 | 80 s (83) | 0 | 0 s (0) | 175 | 1 s (1) | 276 |
-| 600 ms | 1500 s | 70 s (70) | 0 | 81 s (81) | 0 | 0 s (0) | 172 | 1 s (1) | 268 |
+| 600 ms | 61 s | 70 s (71) | 0 | 81 s (82) | 0 | 2 s (2) | 168 | 1 s (1) | 270 |
+| 600 ms | 70 s | 70 s (71) | 0 | 81 s (82) | 0 | 2 s (2) | 168 | 1 s (1) | 270 |
+| 600 ms | 80 s | 70 s (70) | 0 | 81 s (82) | 0 | 1 s (1) | 170 | 1 s (1) | 265 |
+| 600 ms | 90 s | 70 s (70) | 0 | 80 s (81) | 0 | 0 s (0) | 170 | 1 s (1) | 268 |
+| 600 ms | 120 s | 70 s (70) | 0 | 80 s (82) | 0 | 0 s (0) | 171 | 1 s (1) | 276 |
+| 600 ms | 600 s | 70 s (70) | 0 | 81 s (82) | 0 | 0 s (0) | 175 | 1 s (1) | 276 |
+| 600 ms | 1500 s | 70 s (71) | 0 | 81 s (82) | 0 | 0 s (0) | 172 | 1 s (1) | 268 |
 
 The chain goes on all the time; ours is away and starts again. The longest time without a price for an order, the absence included:
 
 | away for | disk kept | disk empty | before #661 |
 | --- | --- | --- | --- |
-| 2 s | 3 s (3) | 71 s (72) | 2 s (3) |
+| 2 s | 3 s (3) | 71 s (71) | 2 s (3) |
 | 10 s | 10 s (10) | 79 s (79) | 10 s (10) |
 | 20 s | 20 s (20) | 89 s (89) | 20 s (20) |
 | 30 s | 30 s (30) | 99 s (99) | 30 s (30) |
@@ -98,7 +98,7 @@ The chain goes on all the time; ours is away and starts again. The longest time 
 | 45 s | 45 s (45) | 114 s (114) | 45 s (45) |
 | 50 s | 119 s (119) | 119 s (119) | 50 s (50) |
 | 60 s | 129 s (130) | 129 s (130) | 60 s (60) |
-| 120 s | 189 s (190) | 189 s (190) | 120 s (120) |
+| 120 s | 189 s (189) | 189 s (189) | 120 s (120) |
 
 Nothing stops, but providers are at fault. Provider 1 does what is said, the two others have few calls (0.6 and 0.9 a second) and refuse a part of them. An order every 2 s. The longest time without a price in 1,200 s: the middle one of 12 seeds, the least and the most in brackets:
 
