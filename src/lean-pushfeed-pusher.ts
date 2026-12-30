@@ -47,7 +47,8 @@ async function main() {
     getProgramAccounts: async (p, o) => (await at().getProgramAccounts(p, o)) as never,
   };
   let prices: Prices | undefined;
-  const feeds = new UserFeeds({ conn, programId, set, ...programs, ...(stack ? { ours: new Ours(stack, { list: (p, o) => conn.getProgramAccounts(p, { commitment: "confirmed", ...o }), accounts: (k) => conn.getMultipleAccountsInfo(k, "confirmed") }) } : {}), stateFile: cfg.feedsFile ?? `pfp-user-feeds-${key}.json`, ...(cfg.feedsCopy ? { copyFile: cfg.feedsCopy } : {}), log, most, first: cfg.firstFeeds, fine: (pool) => prices?.fine(pool) });
+  const stateFile = cfg.feedsFile ?? `pfp-user-feeds-${key}.json`, ours = stack && new Ours(stack, (p, o) => conn.getProgramAccounts(p, { commitment: "confirmed", ...o }), log, `${stateFile}.ours`, 1);
+  const feeds = new UserFeeds({ conn, programId, set, ...programs, ...(ours ? { ours } : {}), stateFile, ...(cfg.feedsCopy ? { copyFile: cfg.feedsCopy } : {}), log, most, first: cfg.firstFeeds, fine: (pool) => prices?.fine(pool) });
   const marketsOf = (ps: LoadedPolicy[]) => ps.flatMap((l) => marketOf(l.policy.market, l.policy) ?? []);
   // who has a place: in the health file, and in one of its own that the create page may see, so that nobody pays for a feed that would get no price
   let waited = "";
