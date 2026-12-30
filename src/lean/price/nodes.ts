@@ -60,7 +60,7 @@ export class Node {
     if (last && t < last[0] - 3_000) { this.seen = [[t, last[1]]]; this.before = undefined; this.heardAt = this.wentAt = -Infinity; } // our clock was set back: when anything was is not known, but what was named is
     else if (last) {
       if (this.before && near.some((o) => reach(o.top, o.heardAt) >= last[1])) this.before = undefined; // another one has named as much: no error
-      const low = this.before?.at(-1), error = (n: number) => (others.length ? near.some((o) => !o.stood && reach(o.top, o.heardAt) < n && others.every((p) => p === o || p.on <= o.top)) && near.every((o) => reach(o.said, o.heardAt) < n) : !!this.before); // (with no others at all its own leap must do)
+      const low = this.before?.at(-1), error = (n: number) => (others.length ? near.some((o) => !o.stood && reach(o.top, o.heardAt) < n && others.every((p) => p === o || !p.stands || !!p.before || p.top <= o.top)) && near.every((o) => reach(o.said, o.heardAt) < n) : !!this.before); // (with no others at all its own leap must do)
       if (leaps(last)) { if (!low || this.seen[0]![0] > low[0]) this.before = this.seen.map((x) => [...x]); }
       else if (!low || !leaps(low)) while (slot < this.top - SOME && error(this.top)) { this.seen = this.before ?? []; this.before = undefined; }
     }
@@ -69,7 +69,7 @@ export class Node {
     const from = this.seen[0], age = from ? t - from[0] : 0, rise = (from ? top - from[1] : 0) * SLOW_MS, same = this.seen.filter((x) => x[1] === top);
     // it stands: too few new slots for that time, or none since a minute. It goes on: as many new ones as a minute must have, however long ago the last was
     if (this.stands ? rise >= WATCH_MS : age >= WATCH_MS && rise < age || slot <= was && t - this.wentAt >= WATCH_MS) { this.stands = !this.stands; this.stoodAt = t; this.seen = this.stands ? same : []; }
-    if (this.stands && !this.before && same[0] && t - same[0][0] >= WATCH_MS / 2) this.on = top; // (seen to repeat it, not only unknown since when it has it)
+    if (this.stands && !this.before && slot >= top - SOME && same[0] && t - same[0][0] >= WATCH_MS / 2) this.on = top; // (seen to repeat it, not only unknown since when it has it)
     if (others.some((o) => o.on > 0 && o.on >= was && o.on - was < DEEP && o.said >= o.on - SOME)) this.stoodAt = t; // (`was`: also at the first answer that is above)
     if (slot > was) { if (!this.stands && t - this.wentAt >= WATCH_MS) { this.stoodAt = t; this.seen = []; } this.wentAt = this.heardAt; } this.heardAt = t;
     const n = this.seen.at(-1); if (!n || t - n[0] >= 3_000) this.seen.push([t, top]); else n[1] = top;
