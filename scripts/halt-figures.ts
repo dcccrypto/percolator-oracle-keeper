@@ -1,22 +1,55 @@
 /**
- * What a stop of the chain can cost a pool of ours, and what the wait after it costs everybody else. Every figure on it in src/lean/price/README.md, "After a stop", is printed here (`halt.test.ts` holds the
- * dollars of the two together):
- *   node --import tsx/esm scripts/halt-figures.ts loss | stops SLOT_MS | starts | cost FIRST_SEED LAST_SEED        (no word: loss)
- * `loss` is arithmetic on the program's terms; the other three run the feed in made-up time and take minutes.
+ * Worked examples of what a stop of the chain can cost a pool of ours, and measurements of what the wait after it costs. Examples, not bounds.
+ *   node --import tsx/esm scripts/halt-figures.ts > scripts/halt-examples.md           (`halt.test.ts` compares that file with this, whole)
+ *   node --import tsx/esm scripts/halt-figures.ts loss | stops SLOT_MS | starts | cost FIRST_SEED LAST_SEED        (loss: arithmetic; the others run the feed in made-up time and take minutes: halt-measured.json is what they gave)
  */
+import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { Sim } from "../src/lean/price/corpus/sim.ts";
 import type { Prices } from "../src/lean/price/index.ts";
 
-/** a pool of $10,000: at most $1,900 may be open on a side (a fifth, less what the order's own fee takes); an opening pays 1.8 % when the side is full, a close nothing */
+/** a pool of $10,000: $1,900 is opened on a side (a fifth, less what the order's own fee takes); an opening pays 1.8 % when the side is full, a close nothing */
 const SIDE = 1_900, FEE = 0.018;
 /** what the pool loses, for each `move` that the price made while the chain stood: by a new order at the old price, and by those on the losing side who close at the old price and so do not pay what they lost */
 export const byOrder = (move: number, side = SIDE): number => Math.max(0, side * (move - FEE)), byCloses = (move: number, side = SIDE): number => side * move;
 export const usd = (n: number): string => `$${n.toLocaleString("en-US", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 /** the same two, as the program files gave them for a pool of $10,000 on a local chain (29 Dec 2026) */
 const SEEN = new Map([[0.02, [3.8, 38]], [0.03, [22.8, 57]], [0.05, [60.8, 95]], [0.1, [155.8, 190]], [0.2, [345.8, 380]]]);
-/** what the README says */
-export const said = (): Record<string, string> => ({ order: usd(byOrder(0.2)), closes: usd(byCloses(0.2)), together: usd(byOrder(0.2) + byCloses(0.2)), "still 1.5 % off": usd(byCloses(0.015)), "a move of 3 %": usd(byOrder(0.03) + byCloses(0.03)) });
+const table = (head: string[], rows: (string | number)[][]): string => [head, head.map(() => "---"), ...rows].map((r) => `| ${r.join(" | ")} |`).join("\n");
+interface Measured { head: string; run: string; stops: number[][]; stopsBefore: number[][]; starts: [string, number, number, number][]; startsBefore: [string, number, number, number][]; faults: [string, number, ...number[]][] }
+/** the whole of scripts/halt-examples.md */
+export function examples(): string {
+  const m = JSON.parse(readFileSync(new URL("./halt-measured.json", import.meta.url), "utf8")) as Measured, MOVES = [0.005, 0.01, 0.013, 0.015, 0.018, 0.02, 0.03, 0.05, 0.1, 0.2, 0.3, 0.5];
+  return `# Examples and measurements, not bounds
+Printed by \`scripts/halt-figures.ts\`; \`halt.test.ts\` compares this file with it, whole.
+
+**No sum and no time here is a limit of anything.** A larger move, positions from before that are worth more by now, several markets or another failure of the providers bring other ones, larger ones too.
+
+## 1. The price of before is served after a stop: what a pool of ours loses
+**Assumed.** A pool of $10,000. $1,900 is opened on a side, for 1.8 %; a close is free. The price of the token has moved while the chain stood, and nobody has traded in its pools yet. One new order at the old price; and the losing side, opened at the old price, closes at it and does not pay what it lost.
+
+${table(["the price moved by", "one new order", "closes of the losing side", "together", "run on the program files, 29 Dec 2026"], MOVES.map((x) => { const a = byOrder(x), b = byCloses(x), s = SEEN.get(x); return [`${+(x * 100).toFixed(1)} %`, usd(a), usd(b), usd(a + b), s ? (Math.abs(a - s[0]!) < 0.01 && Math.abs(b - s[1]!) < 0.01 ? "the same" : `ANOTHER: ${s.join(", ")}`) : "no"]; }))}
+
+The same with a losing side from before: longs that were opened at a lower price, the token has risen to m times that before the stop, and falls by 20 % in it. They are worth m times what was opened, and the limit on openings does not bind them (arithmetic only):
+
+${table(["m", "the losing side is worth", "its closes", "with one new order"], [1, 1.5, 2.5, 5, 10].map((x) => [x, usd(SIDE * x), usd(byCloses(0.2, SIDE * x)), usd(byOrder(0.2) + byCloses(0.2, SIDE * x))]))}
+
+Ten markets priced in SOL, a pool of $10,000 each, SOL 20 % up, all opened at the old price: ${usd(10 * (byOrder(0.2) + byCloses(0.2)))}.
+
+## 2. What the wait costs, measured in made-up time
+The feed and the robots with the code of ${m.head.slice(0, 8)} (GitHub ${m.run}) in a made-up world: three providers, one market priced in SOL. SOL is 20 % up when the chain goes on, and the pools hear of it 40 slots later. Seconds from the end of the stop to the first price: the middle one of 5 seeds, the longest in brackets. "Old": prices of before that were served after the end.
+
+${table(["slots of", "a stop of", "orders", "old", "robots", "old", "orders before #661", "old", "robots before #661", "old"], m.stops.map((x, i) => { const b = m.stopsBefore[i]!; return [`${x[0]} ms`, `${x[1]} s`, `${x[2]} s (${x[3]})`, x[4]!, `${x[5]} s (${x[6]})`, x[7]!, `${b[2]} s (${b[3]})`, b[4]!, `${b[5]} s (${b[6]})`, b[7]!]; }))}
+
+The chain goes on all the time; ours is away and starts again. The longest time without a price for an order, the absence included:
+
+${table(["away for", "disk kept", "disk empty", "before #661"], m.starts.filter((x) => x[0] === "kept").map((x) => { const e = m.starts.find((y) => y[0] === "empty" && y[1] === x[1])!, b = m.startsBefore.find((y) => y[0] === "kept" && y[1] === x[1])!; return [`${x[1]} s`, `${x[2]} s (${x[3]})`, `${e[2]} s (${e[3]})`, `${b[2]} s (${b[3]})`]; }))}
+
+Nothing stops, but providers are at fault. Provider 1 does what is said, the two others have few calls (0.6 and 0.9 a second) and refuse a part of them. An order every 2 s. The longest time without a price in 1,200 s: the middle one of 12 seeds, the least and the most in brackets:
+
+${table(["provider 1", "the others refuse", "now", "readings", "before #661", "readings"], m.faults.map((x) => [x[0], `${x[1]} %`, `${x[2]} s (${x[3]} to ${x[4]})`, x[5]!, `${x[6]} s (${x[7]} to ${x[8]})`, x[9]!]))}
+`;
+}
 
 function loss(): void {
   console.log("1. A pool of $10,000, $1,900 on a side. The price moves by so much while the chain stands, and the price of before is served. What the pool loses: by one new order; by closes of the losing side; both");
@@ -72,6 +105,6 @@ async function cost(from: number, to: number): Promise<void> {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const [, , part = "loss", a, b] = process.argv;
-  if (part === "stops") await stops(Number(a ?? 400)); else if (part === "starts") await starts(); else if (part === "cost") await cost(Number(a ?? 1), Number(b ?? 12)); else loss();
+  const [, , part, a, b] = process.argv;
+  if (part === "stops") await stops(Number(a ?? 400)); else if (part === "starts") await starts(); else if (part === "cost") await cost(Number(a ?? 1), Number(b ?? 12)); else if (part === "loss") loss(); else process.stdout.write(examples());
 }
