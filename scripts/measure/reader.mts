@@ -226,6 +226,19 @@ async function main() {
       console.log(`  At t=100s after deploy with old .room (Provider 0&1 429ing, Provider 2 healthy): room=$${p.room("A").toFixed(2)}`);
     } finally { p.stop(); }
   }
+
+  console.log("\n=== 10. n PumpSwap markets as the feed runs (provider 2: 100 accounts, 0.6 a second; 1 and 3 no limit), provider 3 (or 1) refuses for 15 minutes ===");
+  for (const [n, who] of [[32, "three"], [34, "three"], [48, "three"], [34, "one"]] as const) {
+    const clock = new Clock(1_800_000_000_000), start = clock.t, mints = Array.from({ length: n }, K), pools = pumpPools(mints.map((mint) => ({ mint, usd: 1 })));
+    const ms = mints.map((mint, i) => marketOf(`m${i}`, expandUserPolicy({ ...event([["ps", pools.at[i]!, "SOL"]]), m: mint }))!), slot = () => Math.floor(clock.t / 400), js = (a?: { owner: string; data: Buffer }) => (a ? { owner: a.owner, data: [a.data.toString("base64"), "base64"] } : null); let refuses = "none", two = 0;
+    const env = { now: () => clock.t, sleep: (x: number) => clock.sleep(x), log: () => {}, store: { get: () => undefined, set: () => {} }, fetch: (async (u: string, o: { body: string }) => { await clock.sleep(50); const j = JSON.parse(o.body); if (u.includes("two")) two++; if (u.includes(refuses)) return new Response("", { status: 429, headers: { "retry-after": "10" } }); return Response.json({ result: j.method === "getSlot" ? slot() : { context: { slot: slot() }, value: j.params[0].map((k: string) => js(pools.accounts.get(k))) } }); }) as unknown as typeof fetch };
+    const p = createPrices(env, { providers: [{ url: "https://one/" }, { url: "https://two/", maxAccounts: 100, callsPerSecond: 0.6 }, { url: "https://three/" }], markets: ms, devnet: false });
+    try {
+      await clock.run(start + 340_000); const before = ms.filter((m) => !(p.room(m.id) > 0)).length; refuses = who; const seen: number[] = [];
+      for (let i = 1; i <= 60; i++) { await clock.run(start + 340_000 + i * 15_000); seen.push(ms.filter((m) => !(p.room(m.id) > 0)).length); }
+      console.log(`  ${n} markets, ${who} refuses: ${before} without a room before; then ${seen.filter((x) => x).length} of 60 looks with some, at worst ${Math.max(...seen)}, at the end ${seen.at(-1)}; provider 2 had ${two} calls`);
+    } finally { p.stop(); }
+  }
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

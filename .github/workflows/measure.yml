@@ -84,7 +84,7 @@ jobs:
   reader:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy: { fail-fast: false, matrix: { what: [merged, alone662] } }
+    strategy: { fail-fast: false, matrix: { what: [merged, alone662, base] } }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -93,4 +93,4 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 25.6.1, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: cp scripts/measure/reader.mts /tmp/reader.mts; if [ ${{ matrix.what }} = alone662 ]; then git checkout -q 14d75385ca3880d24f225f6bb6e85204629e9150; mkdir -p scripts/measure; cp /tmp/reader.mts scripts/measure/; fi; node --import tsx/esm scripts/measure/reader.mts
+      - run: cp scripts/measure/reader.mts /tmp/reader.mts; if [ ${{ matrix.what }} != merged ]; then git checkout -q $([ ${{ matrix.what }} = base ] && echo f60117b7 || echo 14d75385); mkdir -p scripts/measure; cp /tmp/reader.mts scripts/measure/; fi; node --import tsx/esm scripts/measure/reader.mts
