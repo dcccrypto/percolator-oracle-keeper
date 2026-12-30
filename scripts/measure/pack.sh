@@ -1,9 +1,9 @@
 #!/bin/bash
 # pack.sh PART [N] : one part of the evidence for #661, each file printed after a line "@@FILE name"
-P=src/lean/price; HEAD_SHA=9a378397499b3794acb02d60765f4d275fec4aea; BASE=f60117b7; T="node --import tsx/esm"; M=scripts/measure
+P=src/lean/price; HEAD_SHA=332b61cef3077ad782160b6af331d374cc33393e; BASE=368c71dd; T="node --import tsx/esm"; M=scripts/measure
 git diff --quiet $HEAD_SHA -- src scripts/halt-figures.ts || { echo "src is not that of $HEAD_SHA"; exit 1; }
 rows() { grep -E '^(✔|✖|ℹ (tests|pass|fail))|AssertionError' | grep -v 'failing tests' | sed -E 's/ \([0-9.]+m?s\)$//; s/^✔/PASS/; s/^✖/FAIL/' | awk '!seen[$0]++'; }
-hashes() { sha256sum $P/nodes.ts $P/index.ts $P/room.ts $P/halt.test.ts $P/quorum.test.ts $P/corpus/stops.ts $P/corpus/sim.ts; }
+hashes() { sha256sum $P/nodes.ts $P/index.ts $P/room.ts $P/halt.test.ts $P/quorum.test.ts $P/corpus/stops.ts $P/corpus/ways.ts $P/corpus/sim.ts; }
 old() { for x in nodes index room; do git show $BASE:$P/$x.ts > $P/$x.ts; done; }
 file() { echo "@@FILE $1"; cat "$1"; echo "@@END"; }
 top() { echo "$1, head $HEAD_SHA, GitHub $GITHUB_RUN_ID"; hashes; }
@@ -14,6 +14,13 @@ case $1 in
   red)
     old; { top "the rows of the head on nodes.ts, index.ts and room.ts of $BASE"; $T --test $P/halt.test.ts 2>&1 | rows; } > red-on-$BASE.log
     file red-on-$BASE.log ;;
+  redold)
+    git show 9a378397:$P/nodes.ts > $P/nodes.ts; { top "the rows of the head on nodes.ts of 9a378397 (council round 1)"; $T --test $P/halt.test.ts 2>&1 | rows; } > red-on-9a378397.log
+    file red-on-9a378397.log ;;
+  examples)
+    $T scripts/halt-figures.ts > examples.md; file examples.md ;;
+  ways)
+    for i in 0 1 2 3; do $T $M/manyways.mts "$PWD" $(( i * 10000 + 1 )) $(( i * 10000 + 10000 )) > w$i.log & done; wait; { hashes | head -1; cat w0.log w1.log w2.log w3.log; } > ways.log; file ways.log ;;
   mutants)
     python3 $M/halt_mutants.py $(( $2 * 6 + 2 )) $(( $2 * 6 + 7 )) > m.log; { hashes; grep '^MUT' m.log | cut -c5-; } > mutants-$2.part
     file mutants-$2.part ;;
