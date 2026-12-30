@@ -42,6 +42,8 @@ const LEAST = 3, SPAN_MS = 8_000;
 const GIVE_UP_MS = 9_000;
 // when to ask, and when to ask again. None of these makes a price
 const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
+/** the depth is read once in ROOM_MS: the third one is asked for what is not sure when the second one has not done by then. The first one's words must still count when it answers */
+const SLOW_MS = 25_000;
 /** orders that come faster than this share a question: a stranger who sends many must not use up the calls that the robots need too */
 const BATCH_MS = 500;
 /** what a provider showed of a pool that has no price counts for so long in the health text */
@@ -132,10 +134,10 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
       }).finally(() => { asking[i] = false; });
     });
   };
-  const depths = async () => {
-    const read = (i: number, ms: MarketCfg[]) => ask(i, ms, true, (m, s) => rooms.say(m, i, s)), all = [...markets.values()];
-    await Promise.all([read(0, all), read(1, all)]); await read(2, all.filter((m) => !rooms.sure(m.id))); rooms.minute([...markets.keys()]);
-  };
+  const read = (i: number, ms = [...markets.values()]) => ask(i, ms, true, (m, s) => rooms.say(m, i, s));
+  // the second one gives few calls, and one that refuses is waited for before each: it reads in its own time, and the third is asked while the first one's words still count
+  let slow = Promise.resolve();
+  const depths = async () => { await Promise.all([read(0), Promise.race([slow, env.sleep(SLOW_MS)])]); await read(2, [...markets.values()].filter((m) => !rooms.sure(m.id, ROOM_MS + SLOW_MS))); rooms.minute([...markets.keys()]); };
   const every = (ms: number, f: () => unknown) => void (async () => { while (on) { const t = now(); await f(); await env.sleep(Math.max(TICK_MS, ms - (now() - t))); } })();
 
   const prices: Prices = {
@@ -153,6 +155,6 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     stop() { on = false; for (const q of wanted.values()) open.add(q); wanted.clear(); for (const q of [...open]) end(q, null); },
   };
   prices.set(cfg.markets); every(TICK_MS, tick);
-  if (cfg.rooms !== false) every(ROOM_MS, depths);
+  if (cfg.rooms !== false) { every(ROOM_MS, () => (slow = read(1))); every(ROOM_MS, depths); }
   return prices;
 }

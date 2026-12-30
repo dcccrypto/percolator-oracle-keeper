@@ -53,7 +53,7 @@ export class Rooms {
     const said = [0, 1, 2].map((i) => { const x = r.words[i]; return x && this.env.now() + ahead - x.t < WORD_MS ? [x.cap] : []; }), s = strike(said); return s && { cap: s.hi, sure: s.lo <= s.hi * NEAR };
   }
   /** will it still be known when the depth is read again, or is one more provider needed? */
-  sure(id: string): boolean { const r = this.of.get(id); return !!r && !!this.cap(r, ROOM_MS)?.sure; }
+  sure(id: string, ahead = ROOM_MS): boolean { const r = this.of.get(id); return !!r && !!this.cap(r, ahead)?.sure; }
   /** its pools are others now */
   forget(id: string): void { this.of.delete(id); }
   /** once in ROOM_MS. Only a minute that is sure is remembered, and only in one it rises: by a tenth of what it may be, an hour */
