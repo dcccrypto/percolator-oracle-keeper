@@ -64,14 +64,14 @@ export class Node {
       if (leaps(last)) { if (!low || this.seen[0]![0] > low[0]) this.before = this.seen.map((x) => [...x]); }
       else if (!low || !leaps(low)) while (slot < this.top - SOME && error(this.top)) { this.seen = this.before ?? []; this.before = undefined; }
     }
-    const was = this.top, top = Math.max(slot, was); this.on = Math.min(this.on, was);
+    const was = this.top, top = Math.max(slot, was), /** since when it stands is seen, not only unknown */ known = !this.before && this.wentAt > -Infinity; this.on = Math.min(this.on, was);
     while (this.seen.length > 1 && t - this.seen[1]![0] >= WATCH_MS) this.seen.shift();
     const from = this.seen[0], age = from ? t - from[0] : 0, rise = (from ? top - from[1] : 0) * SLOW_MS;
     if (from && age >= WATCH_MS / 2 && from[1] === top && !this.before) this.on = top; // (half a minute is for the first one after a start of ours that knows nothing: later the first of `seen` is a minute old)
     // it stands: too few new slots for that time, or none since a minute. It goes on: as many new ones as a minute must have, however long ago the last was
-    if (this.stands ? rise >= WATCH_MS : age >= WATCH_MS && rise < age || slot <= was && t - this.wentAt >= WATCH_MS) { this.stands = !this.stands; if (this.stands && !this.before && this.wentAt > -Infinity) this.on = top; this.stoodAt = t; this.seen = this.stands && from?.[1] === top ? [from] : []; }
-    if (others.some((o) => o.on >= top && o.on - top < DEEP)) this.stoodAt = t;
-    if (slot > was) { if (!this.stands && t - this.wentAt >= WATCH_MS) { if (!this.before) this.on = was; this.stoodAt = t; this.seen = []; } this.wentAt = this.heardAt; } this.heardAt = t;
+    if (this.stands ? rise >= WATCH_MS : age >= WATCH_MS && rise < age || slot <= was && t - this.wentAt >= WATCH_MS) { this.stands = !this.stands; if (this.stands && known) this.on = top; this.stoodAt = t; this.seen = this.stands && from?.[1] === top ? [from] : []; }
+    if (others.some((o) => o.on >= was && o.on - was < DEEP)) this.stoodAt = t; // (`was`: also at the first answer that is above)
+    if (slot > was) { if (!this.stands && t - this.wentAt >= WATCH_MS) { if (known) this.on = was; this.stoodAt = t; this.seen = []; } this.wentAt = this.heardAt; } this.heardAt = t;
     const n = this.seen.at(-1); if (!n || t - n[0] >= 3_000) this.seen.push([t, top]); else n[1] = top;
     this.said = slot; return slot;
   }
@@ -79,8 +79,8 @@ export class Node {
   private get top(): number { return this.seen.at(-1)?.[1] ?? 0; }
   /** its chain stands, or has not been going for long enough: no price of it counts */
   get stood(): boolean { const t = this.env.now(); return this.stands || t >= this.stoodAt && t - this.stoodAt < QUIET_MS; }
-  /** it was heard in the last minute, and what it says counts */
-  get goes(): boolean { return !this.stood && this.env.now() - this.heardAt < WATCH_MS; }
+  /** what it says counts, and its chain cannot have stood for a minute by now (so it was heard in the last minute) */
+  get goes(): boolean { return !this.stood && this.env.now() - this.wentAt < WATCH_MS; }
   get memory(): Memory { const when = (x: number) => (Number.isFinite(x) ? x : null), ends = (l: Memory["seen"]) => (l.length > 1 ? [l[0]!, l.at(-1)!] : l); return { seen: ends(this.seen), ...(this.before ? { before: ends(this.before) } : {}), ...(this.on ? { on: this.on } : {}), stoodAt: when(this.stoodAt), stands: this.stands, heardAt: when(this.heardAt), wentAt: when(this.wentAt) }; }
   /** what is not of this form is as if it were not there */
   recall(x: unknown): void {
