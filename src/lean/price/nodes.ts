@@ -81,7 +81,7 @@ export class Node {
   get stood(): boolean { const t = this.env.now(); return this.stands || t >= this.stoodAt && t - this.stoodAt < QUIET_MS; }
   /** what it says counts, and its chain cannot have stood for a minute by now (so it was heard in the last minute) */
   get goes(): boolean { return !this.stood && this.env.now() - this.wentAt < WATCH_MS; }
-  get memory(): Memory { const when = (x: number) => (Number.isFinite(x) ? x : null), ends = (l: Memory["seen"]) => (l.length > 1 ? [l[0]!, l.at(-1)!] : l); return { seen: ends(this.seen), ...(this.before ? { before: ends(this.before) } : {}), ...(this.on ? { on: this.on } : {}), stoodAt: when(this.stoodAt), stands: this.stands, heardAt: when(this.heardAt), wentAt: when(this.wentAt) }; }
+  get memory(): Memory { const when = (x: number) => (Number.isFinite(x) ? x : null), ends = (l: Memory["seen"]) => l.filter((x, i) => !i || i === l.length - 1 || l[i - 1]![1] < x[1] && x[1] === l.at(-1)![1]); /* the first, the last, and the first with the newest slot */ return { seen: ends(this.seen), ...(this.before ? { before: ends(this.before) } : {}), ...(this.on ? { on: this.on } : {}), stoodAt: when(this.stoodAt), stands: this.stands, heardAt: when(this.heardAt), wentAt: when(this.wentAt) }; }
   /** what is not of this form is as if it were not there */
   recall(x: unknown): void {
     const m = x as Partial<Memory> | null | undefined, ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= this.env.now(); const seen = (l: unknown): l is Memory["seen"] => Array.isArray(l) && l.every((s) => Array.isArray(s) && ok(s[0]) && isSlot(s[1])); if (!m || !seen(m.seen)) return;
