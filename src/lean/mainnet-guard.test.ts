@@ -216,3 +216,20 @@ test("lean-service.sh: devnet stays the default (live, public fallback); mainnet
   assert.match(service({ LEAN_PRICE_SOURCE: "mock" }).out, /pyth only/);
   assert.ok(!/x\.invalid/.test(service({ ...main, LEAN_RPC_URL: "https://x.invalid", CONFIRM_MAINNET: "yes" }).out), "no url in the output");
 });
+
+// ---------------------------------------------------------------- blind-improve-1229, find 5
+test("a manifest that names two clusters is refused, on every cluster; both names of one cluster are fine", () => {
+  for (const [network, cluster] of [["mainnet-beta", "devnet"], ["devnet", "mainnet-beta"], ["mainnet", "local"]]) for (const run of ["mainnet", "devnet", "local"] as const)
+    assert.throws(() => assertManifestForCluster(run, { ...mainnetManifest(), network, cluster, genesisHash: run === "local" ? undefined : GENESIS_HASH[run] }), /names two clusters/, `${network} ${cluster} ${run}`);
+  assert.throws(() => resolveStackCluster({ network: "devnet", cluster: "mainnet-beta", genesisHash: GENESIS_HASH.devnet }, {}), /names two clusters/);
+  assert.throws(() => assertManifestForCluster("mainnet", { ...mainnetManifest(), network: "mainnet-beta", cluster: "moon" }), /unknown cluster/);
+  assert.doesNotThrow(() => assertManifestForCluster("mainnet", { ...mainnetManifest(), network: "mainnet-beta", cluster: "mainnet" }));
+});
+test("HERMES_URL on mainnet is https, with or without a key: over http the key goes in clear and anybody on the way can hold prices back; this machine's own is fine", () => {
+  for (const url of ["http://hermes.provider.example", "http://hermes.pyth.network", "http://localhost.example.com", "ftp://x.example", "hermes.provider.example"]) for (const key of [{}, { PYTH_KEY: "k" }, { HERMES_KEY_FILE: "/f" }])
+    assert.throws(() => assertMainnetPriceSetup("mainnet", { ...key, HERMES_URL: url }), (e: Error) => /HERMES_URL (must be https|is not a URL)/.test(e.message) && !e.message.includes(url), url);
+  for (const url of ["https://hermes.provider.example/x", "http://127.0.0.1:8080", "http://localhost:8080"]) assert.doesNotThrow(() => assertMainnetPriceSetup("mainnet", { HERMES_URL: url }));
+  // the public one under another spelling is still the public one
+  for (const url of ["https://HERMES.pyth.network", "https://hermes.pyth.network:443/", "https://hermes.pyth.network/v2"]) assert.throws(() => assertMainnetPriceSetup("mainnet", { HERMES_URL: url }), /Hermes credential/, url);
+  assert.doesNotThrow(() => assertMainnetPriceSetup("devnet", { HERMES_URL: "http://hermes.provider.example" }));
+});

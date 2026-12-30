@@ -8,7 +8,7 @@
  *   price source          pyth only; no mock fixtures (LEAN_TARGETS_FILE, LEAN_RELAY_TARGETS_FILE, LEAN_FEED_KEYPAIR, LEAN_LOCAL_ADMIN_RPC); a Hermes credential
  *                         (PYTH_KEY or HERMES_KEY_FILE) or a non-default HERMES_URL, because the public Hermes answers 401 without a key
  *   key files             owned by the current user, mode 0600 or tighter, and (macOS) no extended ACL (mainnet: refuse; elsewhere: warn); a malformed key file never has its content echoed
- *   rpc urls              mainnet: https only (plain http only for 127.0.0.1 / localhost)
+ *   rpc urls, HERMES_URL  mainnet: https only (plain http only for 127.0.0.1 / localhost)
  */
 import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -48,10 +48,11 @@ export interface ManifestCheck { genesis: string | null }
  */
 export function assertManifestForCluster(cluster: LeanCluster, manifest: any, label = "manifest"): ManifestCheck {
   if (!manifest || typeof manifest !== "object") throw new Error(`${label} is not an object`);
-  const named = manifest.network ?? manifest.cluster;
+  const both = [manifest.network, manifest.cluster].filter((x) => x !== undefined && x !== null), named = both[0];
+  for (const x of both) if (!normalizeLeanCluster(x)) throw new Error(`${label}: unknown cluster ${JSON.stringify(x)}`);
+  if (new Set(both.map(normalizeLeanCluster)).size > 1) throw new Error(`${label} names two clusters (network ${JSON.stringify(manifest.network)}, cluster ${JSON.stringify(manifest.cluster)}): refusing`);
   if (named !== undefined && named !== null) {
     const n = normalizeLeanCluster(named);
-    if (!n) throw new Error(`${label}: unknown cluster ${JSON.stringify(named)}`);
     if (n !== cluster) throw new Error(`${label} is for ${n} but LEAN_CLUSTER is ${cluster}: refusing`);
   } else if (cluster === "mainnet") throw new Error(`${label} names no cluster (network / cluster): refusing on mainnet`);
   const g = manifest.genesisHash;
@@ -131,7 +132,8 @@ export function assertMainnetPriceSetup(cluster: LeanCluster, env: Readonly<Reco
   for (const k of ["LEAN_TARGETS_FILE", "LEAN_RELAY_TARGETS_FILE", "LEAN_FEED_KEYPAIR", "LEAN_LOCAL_ADMIN_RPC"]) if (env[k]?.trim()) throw new Error(`${k} is a mock-price fixture and is refused on mainnet`);
   const hasKey = !!(env.PYTH_KEY?.trim() || env.HERMES_KEY_FILE?.trim());
   const url = env.HERMES_URL?.trim();
-  const customUrl = !!url && !/^https:\/\/hermes\.pyth\.network\/?$/.test(url);
+  if (url) assertMainnetRpcUrl(url, "HERMES_URL"); // the key goes along in a header
+  const customUrl = !!url && new URL(url).hostname !== "hermes.pyth.network";
   if (!hasKey && !customUrl) throw new Error("mainnet needs a Hermes credential: HERMES_KEY_FILE (a 0600 file with the key) or PYTH_KEY, or HERMES_URL of your own / a provider's Hermes (the public hermes.pyth.network answers 401 without a key)");
 }
 
