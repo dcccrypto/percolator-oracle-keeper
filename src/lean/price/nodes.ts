@@ -28,7 +28,7 @@ const ACCOUNT_CHARS = 16_000, FRAME_CHARS = 1_000;
  * showed nothing new, and if that is WATCH_MS or more, it is as after a stop. So it does not matter why nothing was heard: ours was not running, the provider was silent or not asked, nothing is remembered.
  *
  * What is new. A node that was started again in the stop, or was away or behind, shows old slots and climbs. So a number at or below the newest that this provider ever named is nothing new, however long ago that was. And one that is not above a slot
- * at which another provider stands, or stood and has named nothing less since, is from before that stop, new to this one or not: while that is so it does not count, and for QUIET_MS after. (It takes from nobody who is above it, and all are as soon as the chain goes on.)
+ * at which another provider stands, or stood and has named nothing less since, is from before that stop, new to this one or not (but for a slot that the other one reached by a leap that nobody has confirmed, as that can be an error): while that is so it does not count, and for QUIET_MS after. (It takes from nobody who is above it, and all are as soon as the chain goes on.)
  *
  * What is an error. A provider that names far too high a number and is right again would have nothing new for as long as that number is ahead. By its own answers that is the same as a node that was behind, caught up and starts again in a stop. The others tell
  * them apart: all that were heard in the last minute name far less now, and one of them that counts, and is above where the third stood, never named as much. Then the number is struck out, and it goes on from those of before it.
