@@ -50,7 +50,8 @@ test("random words: a price never leans on one that is older than its time, and 
 test("a block is as old as the middle one of three nodes says", () => {
   const m = new Marks(three), all = (t: number, slot: number) => three.forEach((n) => m.note(n, t, slot)); assert.equal(m.from(5_000), undefined, "no node has named a slot: no time"); all(1_000, 100); all(3_000, 110); all(2_000, 105);
   assert.equal(m.from(100 + GAP - 1), undefined); assert.equal(m.from(100 + GAP), 1_000); assert.equal(m.from(105 + GAP), 2_000); assert.equal(m.from(110 + GAP - 1), 2_000); assert.equal(m.from(9_999), 3_000);
-  m.note("node 1", 40_000, 300); assert.equal(m.from(299), 3_000, "one alone changes nothing"); m.note("node 2", 40_000, 300); m.note("pools", 40_000, 300); assert.equal(m.from(299), undefined, "what is long ago is forgotten");
+  all(3_100, 90); assert.equal(m.from(105 + GAP), 2_000, "a node that falls back makes nothing look newer");
+  m.note("node 1", 40_000, 300); assert.equal(m.from(299), 3_100, "one alone changes nothing"); m.note("node 2", 40_000, 300); m.note("pools", 40_000, 300); assert.equal(m.from(299), undefined, "what is long ago is forgotten");
   const lone = new Marks(three); lone.note("node 1", 1_000, 100); assert.equal(lone.from(200), undefined, "two have not said anything yet"); lone.note("pools", 2_000, 105); assert.equal(lone.from(200), 1_000);
 });
 test("one node that is late, stands still, is away or names a slot of the future makes no old block look new, and keeps no price away; nor does one that is away beside one that is late", () => {
