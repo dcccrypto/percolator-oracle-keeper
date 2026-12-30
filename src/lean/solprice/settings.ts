@@ -81,7 +81,7 @@ export function checkApproval(x: unknown, s: Settings, sha256: string, live: boo
 
 const operator = (u: URL) => (u.hostname === "127.0.0.1" ? u.host : u.hostname.split(".").slice(-2).join("."));
 /** what every process of a home needs to ask for prices: its nodes and the keys of the services. `index`: which of the three robots lives here */
-interface Asks { index: number; name: string; rpc: ProviderCfg[]; node?: ProviderCfg; keys: HomeCfg["keys"]; hosts: HomeCfg["hosts"] }
+interface Asks { index: number; name: string; rpc: ProviderCfg[]; node?: ProviderCfg; /** only for the orders of a pool on another chain than the price's own pools (a test chain): two nodes of THEIR chain, that say how old a block of it is */ slotNodes?: ProviderCfg[]; keys: HomeCfg["keys"]; hosts: HomeCfg["hosts"] }
 const ASKS = ["v", "robot", "home", "rpc", "poolsNode?", "keyFiles?", "hosts?"];
 function readAsks(o: Obj, file: string, s: Settings): Asks {
   const local = s.cluster === "local", secret = (f: unknown, what: string) => { const k = readSecretFile(path.resolve(path.dirname(file), text(f, what)), { cluster: "mainnet", what }).trim(); return /^((Bearer|Basic) )?[\x21-\x7e]+$/.test(k) ? k : no(`${what} is not one line of text`); }; if (o.v !== 1) no("home: v must be 1");
@@ -91,10 +91,11 @@ function readAsks(o: Obj, file: string, s: Settings): Asks {
   };
   const index = s.robots.findIndex((r) => r.name === o.robot); if (index < 0) no("home: robot is none of the settings'"); const me = s.robots[index]!; if (o.home !== me.home) no(`home: this is ${JSON.stringify(o.home)}, robot ${me.name} lives in ${JSON.stringify(me.home)}`);
   const rpc = list(o.rpc, "home.rpc", [local ? 1 : 2, 4]).map((n, i) => node(n, `home.rpc[${i}]`)); once(rpc.map((r) => operator(new URL(r.url))), "home.rpc: two nodes of one operator are away together");
+  if (o.slotNodes !== undefined && s.cluster === "mainnet-beta") no("home.slotNodes is for a pool on another chain than mainnet"); const slotNodes = o.slotNodes === undefined ? undefined : list(o.slotNodes, "home.slotNodes", [2, 4]).map((n, i) => node(n, `home.slotNodes[${i}]`)); if (slotNodes) once(slotNodes.map((r) => operator(new URL(r.url))), "home.slotNodes: two nodes of one operator are away together");
   const all = [...s.policy.makers, ...s.policy.witnesses], files = fields(o.keyFiles ?? {}, "home.keyFiles", ["jupiter?", "pyth?"]), keys: HomeCfg["keys"] = {}; if (files.jupiter !== undefined) keys.jupiter = secret(files.jupiter, "home.keyFiles.jupiter"); if (files.pyth !== undefined) keys.pyth = `Bearer ${secret(files.pyth, "home.keyFiles.pyth").replace(/^Bearer /, "")}`;
   if (all.includes("pyth") && !keys.pyth && !local) no("home.keyFiles.pyth is missing: Pyth answers nobody without a key"); if (all.includes("pools") !== (o.poolsNode !== undefined)) no("home.poolsNode is needed for the source pools, and only for it");
   if (o.hosts !== undefined && !local) no("home.hosts is for a local test only"); const hosts = fields(o.hosts ?? {}, "home.hosts", Object.keys(SOURCES).map((k) => `${k}?`)) as HomeCfg["hosts"]; for (const h of Object.values(hosts)) if (new URL(h!).hostname !== "127.0.0.1") no("home.hosts must be on this machine");
-  return { index, name: me.name, rpc, ...(o.poolsNode === undefined ? {} : { node: node(o.poolsNode, "home.poolsNode") }), keys, hosts };
+  return { index, name: me.name, rpc, ...(o.poolsNode === undefined ? {} : { node: node(o.poolsNode, "home.poolsNode") }), ...(slotNodes ? { slotNodes } : {}), keys, hosts };
 }
 const beside = (o: Obj, file: string, k: string, what = `home.${k}`): string => path.resolve(path.dirname(file), text(o[k], what));
 
@@ -109,7 +110,7 @@ export function readHome(x: unknown, file: string, s: Settings): HomeCfg {
 /** The orders feed (../../lean-sol-orders.ts) of one home. It has no key and signs nothing. `pool`: the one pool that it gives prices for; everything else about it is read from the chain, and has to fit */
 export interface OrdersHome extends Asks { port: number; marketsFile: string; minUsd: number; pool: { controller: string; cfg: string; relay: string; relayCfg: string } }
 export function readOrdersHome(x: unknown, file: string, s: Settings): OrdersHome {
-  const o = fields(x, "home", [...ASKS, "port", "marketsFile", "minUsd", "pool"]), p = fields(o.pool, "home.pool", ["controller", "cfg", "relay", "relayCfg"]), at = (k: keyof OrdersHome["pool"]) => address(p[k], `home.pool.${k}`);
+  const o = fields(x, "home", [...ASKS, "slotNodes?", "port", "marketsFile", "minUsd", "pool"]), p = fields(o.pool, "home.pool", ["controller", "cfg", "relay", "relayCfg"]), at = (k: keyof OrdersHome["pool"]) => address(p[k], `home.pool.${k}`);
   const pool = { controller: at("controller"), cfg: at("cfg"), relay: at("relay"), relayCfg: at("relayCfg") }; once([...Object.values(pool), s.program, s.set, s.feed], "home.pool: one address stands for two things");
   return { ...readAsks(o, file, s), port: number(o.port, "home.port", s.cluster === "local" ? 0 : 1_024, 65_535), marketsFile: beside(o, file, "marketsFile"), minUsd: number(o.minUsd, "home.minUsd", 1, 1_000, false), pool };
 }

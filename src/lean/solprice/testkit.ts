@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import { GENESIS_HASH } from "../../rpc-failover.ts";
 import { APPROVES, parseSettings, policyOf, POOLS } from "./settings.ts";
 import { PYTH_SOL_USD, type SourceId } from "./sources.ts";
@@ -69,10 +69,11 @@ export function ordersFiles(o: { settings?: (s: any) => void; home?: (h: any) =>
   const home: any = { v: 1, robot: "robot-1", home: HOMES[0], rpc: [{ url: "https://rpc.one.example/" }, { url: "https://rpc.two.example/", header: "x-api-key", keyFile: "rpc.key" }], poolsNode: { url: "https://rpc.three.example/" }, keyFiles: { jupiter: "jupiter.key", pyth: "pyth.key" }, port: 8_900, marketsFile: "markets.json", minUsd: 5, pool };
   o.home?.(home); const homeFile = f.put(`${HOMES[0]}/orders.json`, home), put = (n: number, w: (b: Buffer, k: (x: string | PublicKey, at: number) => void) => void) => { const b = Buffer.alloc(n); w(b, (x, at) => { new PublicKey(x).toBuffer().copy(b, at); }); return b; };
   const at = new Map<string, { owner: string; data: Buffer } | null>([
-    [s.feed, { owner: s.program, data: put(576, (b, k) => { b.writeUInt32LE(0x32524650, 0); b.writeUInt32LE(0x41444650, 32); b.writeBigUInt64LE(77_000_000n, 8); b.writeBigUInt64LE(1_000n, 24); b.writeInt8(-6, 38); k(s.set, 40); policyOf(s).hash.copy(b, 72); b.writeBigUInt64LE(1_000_000_000n, 528); }) }],
+    [SYSVAR_CLOCK_PUBKEY.toBase58(), { owner: "Sysvar1111111111111111111111111111111111111", data: put(40, (b) => { b.writeBigInt64LE(BigInt(Math.floor(NOW / 1_000)), 32); }) }],
+    [s.feed, { owner: s.program, data: put(576, (b, k) => { b.writeUInt32LE(0x32524650, 0); b.writeUInt32LE(0x41444650, 32); b.writeBigUInt64LE(77_000_000n, 8); b.writeBigUInt64LE(1_000n, 24); b.writeInt8(-6, 38); k(s.set, 40); policyOf(s).hash.copy(b, 72); b.writeBigUInt64LE(1_000_000_000n, 528); b.writeBigUInt64LE(BigInt(Math.floor(NOW / 1_000)), 536); }) }],
     [s.set, { owner: s.program, data: put(640, (b) => { b.writeUInt32LE(0x54455350, 0); [2n, 75n, 30n, 10n, 100n, 100n].forEach((x, i) => b.writeBigUInt64LE(x, 8 + 8 * i)); }) }],
     [pool.cfg, { owner: pool.controller, data: put(472, (b, k) => { b.writeUInt32LE(0x43524c50, 0); b[7] = 8; k(core, 8); k(key(), 40); k(market, 72); k(key(), 104); b.writeBigUInt64LE(9n, 232); }) }],
-    [pool.relayCfg, { owner: pool.relay, data: put(352, (b, k) => { b.writeUInt32LE(0x594c5246, 0); b[4] = 3; b[5] = 4; b[6] = 1; k(core, 8); k(s.feed, 72); k(s.program, 104); k(market, 232); b.writeBigUInt64LE(9n, 264); }) }],
+    [pool.relayCfg, { owner: pool.relay, data: put(352, (b, k) => { b.writeUInt32LE(0x594c5246, 0); b[4] = 3; b[5] = 4; b[6] = 1; b.writeBigUInt64LE(200n, 208); k(core, 8); k(s.feed, 72); k(s.program, 104); k(market, 232); b.writeBigUInt64LE(9n, 264); }) }],
   ]);
   return { ...f, s, home, pool, at, args: [f.args[0]!, f.args[1]!, "--home", homeFile] };
 }
