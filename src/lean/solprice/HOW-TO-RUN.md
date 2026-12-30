@@ -51,9 +51,14 @@ About 1,100 posts an hour for the three on a calm day, up to 3,000 in a crash, a
 ## What was measured (30 Dec 2026)
 | | calm, live | 4 Dec 2026 22:00Z, SOL -15 % | 10 Oct 2025 21:00Z |
 |---|---|---|---|
-| a robot has a price | 99.7 % | 100 % | 81 % |
+| a robot has a price | 99.6 % | 100 % | 81 % |
 | feed young enough | 99.8 % | 99.9 % | 93 % |
 | longest gap | 9 s | 9 s | 241 s |
+| posted price from the middle of all sources, half the time / most | 1 / 4 bp | 3 / 149 bp | 11 / 333 bp |
 | Coinbase from Kraken, most | a few bp | 8 % | 21 % |
 
-The two fast hours are real trades of Coinbase, Kraken, Binance and Bitfinex. Pools, Jupiter, Pyth and Bitstamp have no public history, so stand-ins took their places: Binance SOL/USDC for the pools, the middle of the four for the oracles, Bitfinex for Bitstamp. On 10 Oct Coinbase stood 3 to 10 % above all others for half an hour.
+The two fast hours are real trades of Coinbase, Kraken, Binance and Bitfinex. Pools, Jupiter, Pyth and Bitstamp have no public history, so stand-ins took their places: Binance SOL/USDC for the pools, the middle of the four for the oracles, Bitfinex for Bitstamp. On 10 Oct Coinbase stood 4 to 10 % above the others for half an hour; there was no one price then, so "within 1 % of an honest source" can still be 3 % from the middle of all.
+
+Both oracles wrong by 3 % together: no price at all on the calm day and on 4 Dec; on 10 Oct 32 posts in the hour, up to 3.8 % from the middle, because an exchange really stood there.
+
+**The calm hour had no Pyth** (no key). Without Pyth only two makers are left: if the pools or Jupiter stop, there is no price. So the Pyth key is not optional for a market that must stay open. Pyth has not been read live by this code yet.
