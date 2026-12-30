@@ -91,7 +91,7 @@ A doubling at 25 bp unless it says otherwise. "$1m": no volume, a room of $1,100
 | way | $1m | $9.1m |
 | --- | --- | --- |
 | as in 1 | $946 | $25,227 |
-| down first (short), then up again (long) | $665 | $20,140 |
+| down first (short), then up again (long): the same two legs, the short first | $946 | $25,227 |
 | the token's pool holds nothing further than 25 % from the price, so past that the push is free | $1,550 | $30,727 |
 | the liquidity in the token's pool is his, or something else pays for the push (a perp elsewhere, tokens that he sells anyway) | $1,830 | $33,270 |
 | all that he pays us comes back to him (creator's share, stake) | $979 | $25,820 |
