@@ -149,6 +149,9 @@ test("no stop: a provider names slots that are far too high for 20 s, or for fiv
   for (const claim of [300, 5_000, 50_000_000]) for (const long of [20, 300]) { const { stood } = await alone((s) => line(s) - (s % 6 ? 0 : 6) + (s > 100 && s <= 100 + long ? claim : 0), 700); assert.equal(stood.filter(Boolean).length, 0, `${claim} too high for ${long} s: it does not count for ${2 * stood.filter(Boolean).length} s`); }
   const { stood } = await alone((s) => (s > 100 && s <= 300 ? 450_000_000 : line(s)), 700); assert.ok(!stood.slice(190).some(Boolean), "one number for 200 s, then right again: a minute later it counts");
 });
+test("our clock is set back by five minutes in a stop while a node climbs slots that it had named: it has no word before it has passed the newest one", async () => {
+  const { stood } = await alone((s) => (s < 150 ? line(Math.min(s, 100)) : line(100) - Math.max(0, 1_450 - 4 * (s - 150))), 500, (s) => (s < 160 ? s : s - 300)); assert.ok(stood.slice(85).every(Boolean), `it counts at second ${2 * (85 + stood.slice(85).indexOf(false))}`);
+});
 test("no stop: a provider names slots that are 50 million too high, then 5,000, and is right again: it counts all the time", async () => {
   const { stood } = await alone((s) => line(s) + (s <= 100 || s > 140 ? 0 : s <= 120 ? 50_000_000 : 5_000), 500); assert.equal(stood.filter(Boolean).length, 0);
 });
