@@ -84,16 +84,16 @@ test("the depth is read again only when the last reading of it is done, and leav
     assert.ok(most < 25, `${most} waits at once`); /* 120 calls of two markets each, less what the depth takes */ assert.ok(seen > 130, `${seen} readings`); assert.ok(ms.some((m) => p.room(m.id) > 0), "and the depth is known");
   } finally { p.stop(); }
 });
-test("a second provider that refuses everything, 10 s of waiting for each call, takes nobody's room while the two others answer", { timeout: 90_000 }, async () => {
+test("a second provider that refuses everything, 10 s of waiting for each call, takes nobody's room while the two others answer", { timeout: 180_000 }, async () => {
   const clock = new Clock(1_800_000_000_000), start = clock.t, mints = Array.from({ length: 48 }, K), pools = pumpPools(mints.map((mint) => ({ mint, usd: 1 }))), ms = mints.map((mint, i) => marketOf(`m${i}`, expandUserPolicy({ ...event([["ps", pools.at[i]!, "SOL"]]), m: mint }))!);
   const slot = () => Math.floor(clock.t / 400), js = (a?: { owner: string; data: Buffer }) => (a ? { owner: a.owner, data: [a.data.toString("base64"), "base64"] } : null); let refuses = "none", refused = 0;
   const env = { now: () => clock.t, sleep: (n: number) => clock.sleep(n), log: () => {}, store: { get: () => undefined, set: () => {} }, fetch: (async (u: string, o: { body: string }) => {
-    await clock.sleep(50); const j = JSON.parse(o.body); if (u.includes(refuses)) { refused++; return new Response("", { status: 429, headers: { "retry-after": "10" } }); }
+    await clock.sleep(u.includes("three") ? 400 : 50); const j = JSON.parse(o.body); if (u.includes(refuses)) { refused++; return new Response("", { status: 429, headers: { "retry-after": "10" } }); }
     return Response.json({ result: j.method === "getSlot" ? slot() : { context: { slot: slot() }, value: j.params[0].map((k: string) => js(pools.accounts.get(k))) } }); }) as unknown as typeof fetch };
   const p = createPrices(env, { providers: [{ url: "https://one/" }, { url: "https://two/", maxAccounts: 10, callsPerSecond: 0.6 }, { url: "https://three/" }], markets: ms, devnet: false }), without = (of = ms) => of.filter((m) => !(p.room(m.id) > 0)).length;
   try {
-    await clock.run(start + 10 * 60_000); assert.equal(without(), 0, "all have a room while everybody answers"); const before = p.room("m0"); refuses = "two"; let worst = 0, times = 0;
-    for (let i = 1; i <= 240; i++) { await clock.run(start + 10 * 60_000 + i * 5_000); const n = without(); worst = Math.max(worst, n); if (n) times++; }
+    /* 40 s into a minute: the second one's last words are then as old as they get */ await clock.run(start + 340_000); assert.equal(without(), 0, "all have a room while everybody answers"); const before = p.room("m0"); refuses = "two"; let worst = 0, times = 0;
+    for (let i = 1; i <= 240; i++) { await clock.run(start + 340_000 + i * 5_000); const n = without(); worst = Math.max(worst, n); if (n) times++; }
     console.log(`20 minutes, ${refused} calls refused: at worst ${worst} of 48 without a room, ${times} of 240 times`); assert.ok(refused > 60, `${refused} refused`); assert.equal(times, 0, `${times} of 240 times up to ${worst} markets had no room`); assert.ok(p.room("m0") > 2 * before, "and it goes on rising");
     refuses = "none"; const few = ms.slice(0, 2); p.set(few); await clock.run(clock.t + 6 * 60_000); refuses = "three"; for (let i = 0; i < 60; i++) { await clock.run(clock.t + 5_000); assert.equal(without(few), 0, "the second one is back and counts, the third one refuses"); }
   } finally { p.stop(); }

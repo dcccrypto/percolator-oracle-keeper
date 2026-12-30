@@ -137,7 +137,10 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   const read = (i: number, ms = [...markets.values()]) => ask(i, ms, true, (m, s) => rooms.say(m, i, s));
   // the second one gives few calls, and one that refuses is waited for before each: it reads in its own time, and the third is asked while the first one's words still count
   let slow = Promise.resolve();
-  const depths = async () => { await Promise.all([read(0), Promise.race([slow, env.sleep(SLOW_MS)])]); await read(2, [...markets.values()].filter((m) => !rooms.sure(m.id, ROOM_MS + SLOW_MS))); rooms.minute([...markets.keys()]); };
+  const depths = async () => {
+    const third = (ahead: number) => read(2, [...markets.values()].filter((m) => !rooms.sure(m.id, ahead)));
+    await read(0); await third(SLOW_MS + 5_000); /* these would not last until the second one is waited for */ await Promise.race([slow, env.sleep(SLOW_MS)]); await third(ROOM_MS); rooms.minute([...markets.keys()]);
+  };
   const every = (ms: number, f: () => unknown) => void (async () => { while (on) { const t = now(); await f(); await env.sleep(Math.max(TICK_MS, ms - (now() - t))); } })();
 
   const prices: Prices = {
