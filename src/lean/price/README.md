@@ -26,6 +26,7 @@ The price robots, the orders feed and "how much may be open" all stand on this f
 * a stop of under a minute, or slots of up to 2 s: as before. After a longer one orders and robots have no price for about 65 s; robots some 10 s more, for their mean. Nobody can close through the order servers in that time, and the pool liquidates nothing by a new price. The room is not touched.
 * without a stop: nothing, while two providers answer. When one stands and the two others have few calls and refuse some, it is as if that one were dead: the longest time without a price was 55 s instead of 27 (10 % refused) and 294 instead of 71 (30 %).
 * it is kept on the disk (`<markets>.room`, for a robot beside its list of feeds): a start of ours in or after the stop does not shorten the wait. With an empty disk nothing is known, and a start in the minute after a stop serves at once, as before.
+* a provider that names slots which are far too high for a while, and is right again, is not held to them: a leap that no chain can make is remembered with the numbers from before it, and the count goes on there.
 * it is said: `stood` at a provider in the health text.
 * **not covered:** pools that are still wrong after the minute (6 Feb 2024: SOL was 1.3 to 1.5 % off for five minutes); what was signed before the stop or in its first minute; a provider that was silent since long before the stop while another one lies; in a stop of about two minutes a start of ours in its middle, a liar and a silent one together (1 of 300 drawn stops); our own clock set back in the stop.
 

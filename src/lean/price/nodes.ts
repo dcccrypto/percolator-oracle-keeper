@@ -25,10 +25,12 @@ const ACCOUNT_CHARS = 16_000, FRAME_CHARS = 1_000;
  * nobody but itself. A slow chain (2 s a slot) and a stop of under a minute change nothing. Seen are slots of before the stop, so neither a leap of the number at its end nor a node that shows old slots once more ends it early.
  */
 export const WATCH_MS = 60_000, SLOW_MS = 4_000, QUIET_MS = 60_000;
-/** a provider that has named a slot that is not there yet is not held to it for longer than this */
+/** no chain makes its slots faster: a number that is higher than that allows is a leap of the chain, or wrong for a while. Then the numbers go on where they were before it, and so does the count */
+const FASTEST_MS = 150, SOME = 30;
+/** else a provider is not held for longer than this to a slot that it names no more */
 const FORGET_MS = 1_800_000;
 /** what is kept of a provider over a restart of ours: slots that it named and when, the newest of them, and when it stood last */
-export interface Memory { seen: [t: number, top: number][]; stoodAt: number | null; stands: boolean }
+export interface Memory { seen: [t: number, top: number][]; /** the same, from before a leap */ before?: [t: number, top: number][]; stoodAt: number | null; stands: boolean }
 
 class Refused extends Error { constructor(readonly code: number, readonly restMs = 0) { super(`code ${code}`); } }
 /** the text of an answer, unpacked no further than it may be long: a small packed one can be of any size */
@@ -42,9 +44,11 @@ export class Node {
   private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
   /** (it starts with none kept and asks only when they are all there: a process that starts again and again makes no more calls than one that runs) */
   constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) { this.filledAt = env.now(); }
-  /** the highest slot that it had named by then, every few seconds; the first is WATCH_MS old, when there is one so old */ private seen: Memory["seen"] = []; private stoodAt = -Infinity; /** by what it said last */ stands = false; private roseAt = 0;
+  /** the highest slot that it had named by then, every few seconds; the first is WATCH_MS old, when there is one so old */ private seen: Memory["seen"] = []; private before?: Memory["seen"]; private stoodAt = -Infinity; /** by what it said last */ stands = false; private roseAt = 0;
   private hear(slot: number): number {
-    const t = this.env.now(), last = this.seen.at(-1); if (last && t < last[0]) this.seen = []; // our clock was set back: what is from after now says nothing
+    const t = this.env.now(), last = this.seen.at(-1), low = this.before?.at(-1), leaps = (x: [number, number]) => slot - x[1] > (t - x[0]) / FASTEST_MS + SOME; if (last && t < last[0]) { this.seen = []; this.before = undefined; } // our clock was set back: what is from after now says nothing
+    else if (last && leaps(last)) this.before ??= this.seen.map((x) => [...x]);
+    else if (last && low && slot < last[1] - SOME && slot > low[1] && !leaps(low)) { this.seen = this.before!; this.before = undefined; }
     let top = Math.max(slot, this.seen.at(-1)?.[1] ?? 0); if (top === slot) this.roseAt = t; else if (t - this.roseAt > FORGET_MS) { this.seen = []; top = slot; this.roseAt = t; }
     while (this.seen.length > 1 && t - this.seen[1]![0] >= WATCH_MS) this.seen.shift();
     const from = this.seen[0], age = from ? t - from[0] : 0, rise = (from ? top - from[1] : 0) * SLOW_MS;
@@ -55,11 +59,11 @@ export class Node {
   }
   /** its chain stands, or has not been going for long enough: no price of it counts */
   get stood(): boolean { const t = this.env.now(); return this.stands || t >= this.stoodAt && t - this.stoodAt < QUIET_MS; }
-  get memory(): Memory { return { seen: this.seen.length > 1 ? [this.seen[0]!, this.seen.at(-1)!] : this.seen, stoodAt: Number.isFinite(this.stoodAt) ? this.stoodAt : null, stands: this.stands }; }
+  get memory(): Memory { const ends = (l: Memory["seen"]) => (l.length > 1 ? [l[0]!, l.at(-1)!] : l); return { seen: ends(this.seen), ...(this.before ? { before: ends(this.before) } : {}), stoodAt: Number.isFinite(this.stoodAt) ? this.stoodAt : null, stands: this.stands }; }
   /** what is not of this form is as if it were not there */
   recall(x: unknown): void {
-    const m = x as Partial<Memory> | null | undefined, ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= this.env.now(); if (!Array.isArray(m?.seen) || !m.seen.every((s) => Array.isArray(s) && ok(s[0]) && isSlot(s[1]))) return;
-    this.seen = m.seen.map((s) => [s[0], s[1]]); this.roseAt = this.seen.at(-1)?.[0] ?? 0; if (ok(m.stoodAt)) this.stoodAt = m.stoodAt; this.stands = m.stands === true;
+    const m = x as Partial<Memory> | null | undefined, ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= this.env.now(); const seen = (l: unknown): l is Memory["seen"] => Array.isArray(l) && l.every((s) => Array.isArray(s) && ok(s[0]) && isSlot(s[1])); if (!m || !seen(m.seen)) return;
+    this.seen = m.seen.map((s) => [s[0], s[1]]); if (seen(m.before) && m.before.length) this.before = m.before.map((s) => [s[0], s[1]]); this.roseAt = this.seen.at(-1)?.[0] ?? 0; if (ok(m.stoodAt)) this.stoodAt = m.stoodAt; this.stands = m.stands === true;
   }
   get most(): number { return this.cfg.maxAccounts ?? 100; }
   get limited(): boolean { return this.cfg.callsPerSecond !== undefined; }
