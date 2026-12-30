@@ -28,7 +28,7 @@ test("an order gets a price that is made only of what was said after it had come
 });
 test("no price where the robot has none, and none of old words", () => {
   assert.equal(priceFor(heard({ ...ALL, jupiter: [66, 9_000], pyth: [66, 1_000] }), marks, RULE, T), undefined); const { pyth: _p, jupiter: _j, ...lone } = ALL; assert.equal(priceFor(heard(lone), marks, RULE, T), undefined, "one maker");
-  const old = Object.fromEntries(Object.entries(ALL).map(([k, [p]]) => [k, [p, SAID_BY_MS + 1]])) as Record<SourceId, Px>; assert.ok("px" in decide(heard(old), RULE, T)); assert.equal(priceFor(heard(old), marks, RULE, T), undefined, "the robot still posts it, no order gets it"); assert.ok(SAID_BY_MS + 1_000 <= MOST_AGE_MS);
+  const old = Object.fromEntries(Object.entries(ALL).map(([k, [p]]) => [k, [p, SAID_BY_MS + 1] as Px])) as Record<SourceId, Px>; assert.ok("px" in decide(heard(old), RULE, T)); assert.equal(priceFor(heard(old), marks, RULE, T), undefined, "the robot still posts it, no order gets it"); assert.ok(SAID_BY_MS + 1_000 <= MOST_AGE_MS);
   // the new words disagree with old ones that still count for the robot: doubt, so none
   assert.equal(priceFor(heard({ pools: [60, 500], pyth: [60, 500], coinbase: [60, 500], jupiter: [62, 9_000], kraken: [62, 9_000], bitstamp: [62, 9_000] }), marks, RULE, T), undefined);
 });
