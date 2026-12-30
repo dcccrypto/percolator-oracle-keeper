@@ -12,11 +12,11 @@ export const realClock: Clock = { now: () => performance.now(), sleep: (ms) => n
 /** pause before the same nodes are asked once more; it doubles, up to MOST_PAUSE_MS */ const PAUSE_MS = 250, MOST_PAUSE_MS = 1_000;
 
 export class Nodes {
-  /** requests made, by method */ readonly calls: Record<string, number> = {}; asked = 0; /** and without what was asked again */ made = 0;
+  /** requests made, by method */ readonly calls: Record<string, number> = {}; asked = 0;
   constructor(readonly list: readonly Connection[], readonly clock: Clock) { if (!list.length) throw new Error("no node"); }
 
   ask<T>(method: string, f: (c: Connection) => Promise<T>, o: { /** give up after */ ms: number; good?: (x: T) => boolean; /** errors after which it is not asked again */ no?: (e: unknown) => boolean; /** any node will do; begin so many after our own */ skip?: number }): Promise<T> {
-    this.made++; const { clock } = this, list = o.skip === undefined ? this.list.slice(0, 1) : this.list, end = clock.now() + o.ms; let n = 0, done = false, over = false, spare: { x: T } | null = null, last: unknown = new Error(`${method}: no answer within ${o.ms} ms`);
+    const { clock } = this, list = o.skip === undefined ? this.list.slice(0, 1) : this.list, end = clock.now() + o.ms; let n = 0, done = false, over = false, spare: { x: T } | null = null, last: unknown = new Error(`${method}: no answer within ${o.ms} ms`);
     return new Promise<T>((yes, no) => {
       const finish = () => { if (done || !over) return; done = true; if (spare) yes(spare.x); else no(last); };
       void clock.sleep(o.ms).then(() => { over = true; finish(); });
