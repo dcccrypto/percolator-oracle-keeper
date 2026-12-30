@@ -1,0 +1,35 @@
+# SOL's price for the order servers
+
+`src/lean-sol-orders.ts`, one in each of the three homes, beside that home's order server. It asks the same kinds of sources as the robot of that home and decides by the same rule (`decide.ts`, README.md). It reads no price from the chain and none from another home. It has no key and signs nothing.
+
+    npm run lean-sol-orders -- --settings settings.json --home orders.json
+
+- `settings.json`: the robots' file, unchanged. No approval is asked for: it signs nothing, and an approval that ends must not stop the closes. The feed on the chain has to carry the hash of the same policy.
+- `orders.json`: like the robot's `home.json`, without the robot's key, and with `port`, `marketsFile` (written here, read by the order server), `minUsd` (the least opening) and `pool` (`controller`, `cfg`, `relay`, `relayCfg`).
+- The order server's settings: `"feed": "http://127.0.0.1:<port>"`, `"markets": "<marketsFile>"`. It needs the server of percolator-lean that knows `maxAgeMs`; an older one leaves that rule out.
+
+## Which price an order gets
+1. **Only of words from after the order came.** A word counts from its source's own time, but never later than when we asked. Jupiter names a block and no time: that block is as old as our own nodes say (six slots of room for a node that is late). A line `{at, px}` is for orders that came before `at`, and the oldest word in it is from `at`.
+2. **The rule holds twice:** for all that was said in the last 10 s, as for the robot, and for the new words alone. The new words make the number. If either says no, there is no line and no price.
+3. **At most 4 s old when it is signed.** Both servers that sign look at it (`maxAgeMs`). A line is not sent when its price is older than 3 s, so that a second is left to sign. 4 s because a trader who knows that much ahead wins nothing against a spread of 1 % on SOL (mn-freelook-root-1230/SIZE.md); with 10 s there is something to win.
+
+## Units
+USD of one SOL as a number until the rule has spoken, then whole 1e-6 USD, once, in one place (`toUnits`, `policy.unitExp` -6). The line, the order, the fill, the feed and the mark all count in that. A feed on the chain with another exponent, set or policy, a relay that follows another feed and a pool of another market are refused at the start.
+
+## What happens when
+| away | opening | closing |
+|---|---|---|
+| Pyth, or Jupiter, or one exchange | goes on, perhaps later | goes on |
+| Pyth and Jupiter | none: one maker is left | none through the servers; the robots have the same sources and stop too |
+| the pools' node of one home | that home goes on with Pyth, Jupiter and the exchanges | same |
+| all nodes of one home | the other two homes fill | same |
+| one home, one feed or one server | the other two fill | same |
+| two homes | none: two signatures are needed | none through the servers; on the chain (ops 15 and 16) only while two robots post |
+| the sources differ by more than 1 % | none | none until they agree again; the last way out is Core's wind-down |
+| the feed on the chain is paused, or no longer fits | none, "closing works" | goes on |
+| all robots | none once the feed is old | goes on through the servers |
+
+GET `/` says the last price for orders and its age, the limit, the nodes and every source. `PFP ALERT kind=order_price`: this home had no price for orders for 10 s.
+
+## Calls
+Each source once a second, Jupiter and Kraken every two, all the time: nobody who sends orders chooses when. With the robot on the same key Jupiter gets 50 calls a minute. Each home's nodes get one `getSlot` a second and one small read in 5 s.

@@ -89,7 +89,7 @@ export function makeSource(env: Env, c: SourceCfg): Source {
     return { id: c.id, read: async () => {
       const x = (await get(env, `${host}/price/v3?ids=${SOL_MINT}`, headers))?.[SOL_MINT], px = num(x?.usdPrice), b = num(x?.blockId);
       const now = env.now(); if (block && b < block && now - came > FORGET_MS) block = 0;
-      if (block && b - block > JUMP + (now - came) / BLOCK_MS) return bad(); if (b > block) { since = block ? now : undefined; block = b; came = now; } if (since === undefined || b < block) return bad(); return { px, at: since };
+      if (block && b - block > JUMP + (now - came) / BLOCK_MS) return bad(); if (b > block) { since = block ? now : undefined; block = b; came = now; } if (since === undefined || b < block) return bad(); return { px, at: since, block: b };
     } };
   }
   const r = READ[c.id]; return { id: c.id, read: async () => { const j = await get(env, `${host}${r.path}`, headers); try { return r.word(j); } catch (e) { throw e instanceof Away ? e : new Away(2); } } };

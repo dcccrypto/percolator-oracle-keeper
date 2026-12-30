@@ -1,11 +1,13 @@
 /** Test helpers: the three files of a robot, and the outside price services as answers of a function. */
 import * as fs from "node:fs";
+import * as http from "node:http";
+import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
-import { Keypair } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { GENESIS_HASH } from "../../rpc-failover.ts";
-import { APPROVES, POOLS } from "./settings.ts";
+import { APPROVES, parseSettings, policyOf, POOLS } from "./settings.ts";
 import { PYTH_SOL_USD, type SourceId } from "./sources.ts";
 
 const addr = () => Keypair.generate().publicKey.toBase58(), DAY = 86_400_000, day = (t: number) => new Date(t).toISOString().slice(0, 10);
@@ -48,4 +50,28 @@ export function answer(id: Exclude<SourceId, "pools">, px: number, at: number, b
     case "kraken": return { error: [], result: { SOLUSD: { asks: [[ask, "1", s]], bids: [[bid, "1", s - 4]] } } };
     case "bitstamp": return { bid, ask, timestamp: String(s) };
   }
+}
+
+/** a service on this machine; `undefined` is an answer of 503 */
+export const listen = (f: (body: string, url: string) => unknown) => new Promise<{ url: string; close(): void }>((done) => {
+  const s = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }); q.on("end", () => { const x = f(b, q.url ?? ""); if (x === undefined) { r.statusCode = 503; r.end("busy"); } else { r.setHeader("content-type", "application/json"); r.end(JSON.stringify(x)); } }); });
+  s.listen(0, "127.0.0.1", () => done({ url: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, close: () => { s.closeAllConnections(); s.close(); } }));
+});
+/** the pools of a real picture, moved to a price: root = sqrt of USDC atoms per SOL atom, in 2^-64 */
+export function poolAccounts(px: number, unix: number) {
+  const fix = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "__fixtures__/pools-1230.json"), "utf8")) as { accounts: Record<string, [string, string]> }, root = BigInt(Math.round(Math.sqrt(px / 1_000) * 2 ** 40)) << 24n;
+  return Object.fromEntries(Object.entries(fix.accounts).map(([k, [owner, b64]]) => { const d = Buffer.from(b64, "base64"), o = k === POOLS[0]!.pool ? 65 : k === POOLS[1]!.pool ? 253 : undefined; if (o === undefined) d.writeBigInt64LE(BigInt(unix), 32); else { d.writeBigUInt64LE(root & 0xffffffffffffffffn, o); d.writeBigUInt64LE(root >> 64n, o + 8); } return [k, { owner, data: [d.toString("base64"), "base64"] }]; }));
+}
+
+/** the files of an orders feed: the same settings as `files`, and a home without a key. `at`: the accounts of the pool, its relay and its feed as they have to be */
+export function ordersFiles(o: { settings?: (s: any) => void; home?: (h: any) => void } = {}) {
+  const f = files({ settings: o.settings }), key = () => Keypair.generate().publicKey, s = parseSettings(f.settings), pool = { controller: addr(), cfg: addr(), relay: addr(), relayCfg: addr() }, market = key(), core = key();
+  const home: any = { v: 1, robot: "robot-1", home: HOMES[0], rpc: [{ url: "https://rpc.one.example/" }, { url: "https://rpc.two.example/", header: "x-api-key", keyFile: "rpc.key" }], poolsNode: { url: "https://rpc.three.example/" }, keyFiles: { jupiter: "jupiter.key", pyth: "pyth.key" }, port: 8_900, marketsFile: "markets.json", minUsd: 5, pool };
+  o.home?.(home); const homeFile = f.put(`${HOMES[0]}/orders.json`, home), put = (n: number, w: (b: Buffer, k: (x: string | PublicKey, at: number) => void) => void) => { const b = Buffer.alloc(n); w(b, (x, at) => { new PublicKey(x).toBuffer().copy(b, at); }); return b; };
+  const at = new Map<string, { owner: string; data: Buffer } | null>([
+    [s.feed, { owner: s.program, data: put(576, (b, k) => { b.writeUInt32LE(0x32524650, 0); b.writeUInt32LE(0x41444650, 32); b.writeBigUInt64LE(77_000_000n, 8); b.writeInt8(-6, 38); k(s.set, 40); policyOf(s).hash.copy(b, 72); b.writeBigUInt64LE(1_000_000_000n, 528); }) }],
+    [pool.cfg, { owner: pool.controller, data: put(472, (b, k) => { b.writeUInt32LE(0x43524c50, 0); b[7] = 8; k(core, 8); k(key(), 40); k(market, 72); k(key(), 104); b.writeBigUInt64LE(9n, 232); }) }],
+    [pool.relayCfg, { owner: pool.relay, data: put(352, (b, k) => { b.writeUInt32LE(0x594c5246, 0); b[4] = 3; b[5] = 4; b[6] = 1; k(core, 8); k(s.feed, 72); k(s.program, 104); k(market, 232); b.writeBigUInt64LE(9n, 264); }) }],
+  ]);
+  return { ...f, s, home, pool, at, args: [f.args[0]!, f.args[1]!, "--home", homeFile] };
 }
