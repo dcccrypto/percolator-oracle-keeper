@@ -1,0 +1,18 @@
+# only for measuring, on this branch; never to be merged
+name: slow
+on: { push: { branches: [rw/measure-slow-node-1230] } }
+permissions: { contents: read }
+jobs:
+  slow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy: { fail-fast: false, matrix: { v: [old-14d75385, now, third-waits-for-second, minute-waits-without-limit, minute-waits-for-first-without-limit, third-only-when-gone, third-once-a-minute, third-never, second-reads-once, first-reads-once] } }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with: { version: 10.33.0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 25.6.1, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: python3 scripts/measure/slow.py ${{ matrix.v }}; git diff --stat; node --import tsx/esm --test src/lean/price/price.test.ts 2>&1 | tee o.log | grep -E '^(✖|ℹ (pass|fail))|minutes|AssertionError'; true
