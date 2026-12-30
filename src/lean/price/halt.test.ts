@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { examples } from "../../../scripts/halt-figures.ts";
+import { countsFrom, examples } from "../../../scripts/halt-figures.ts";
 import { Sim, type SimOpts } from "./corpus/sim.ts";
 import type { Fault } from "./corpus/world.ts";
 import { drawn } from "./corpus/stops.ts";
@@ -135,4 +135,5 @@ test("the control: with two wrong providers the drawn stops do let the old price
 test("mainnet: the room outlives a stop, it does not start from nothing", async () => {
   const g = await scene({ stop: 4_000, until: 330 }), was = g.rooms.filter((r) => r.s < -3_990).at(-1)!.usd, now = g.rooms.at(-1)!.usd; assert.ok(was > 0 && now >= was, `$${was} before, $${now} after`);
 });
+test("a stop of 28 s does not count and one of a minute does, whenever it begins, at 220 ms to 2 s a slot, asked every 3 s or every 15 s", () => { for (const ask of [3, 15]) for (const ms of [220, 400, 600, 1_000, 1_500, 2_000]) { const [can, does] = countsFrom(ask, ms); assert.ok(can > 28 && does < 60, `asked every ${ask} s, ${ms} ms a slot: from ${can} s, always from ${does} s`); } });
 test("scripts/halt-examples.md is what scripts/halt-figures.ts prints, whole", () => assert.equal(readFileSync(new URL("../../../scripts/halt-examples.md", import.meta.url), "utf8"), examples()));

@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { Sim } from "../src/lean/price/corpus/sim.ts";
+import { Node } from "../src/lean/price/nodes.ts";
 import type { Prices } from "../src/lean/price/index.ts";
 
 /** a pool of $10,000: $1,900 is opened on a side (a fifth, less what the order's own fee takes); an opening pays 1.8 % when the side is full, a close nothing */
@@ -37,6 +38,10 @@ ${table(["m", "the losing side is worth", "its closes", "with one new order"], [
 Ten markets priced in SOL, a pool of $10,000 each, SOL 20 % up, all opened at the old price: ${usd(10 * (byOrder(0.2) + byCloses(0.2)))}.
 
 ## 2. What the wait costs, measured in made-up time
+From which length on a stop counts, for a provider that is asked for its slot every 3 s (a look) or every 15 s (nothing else is wanted of it): the shortest that can, and the shortest that does whenever it begins (6 beginnings tried):
+
+${table(["slots of", "asked every 3 s: can", "does", "asked every 15 s: can", "does"], [220, 400, 600, 1000, 1500, 2000].map((ms) => { const [a, b] = countsFrom(3, ms), [c, d] = countsFrom(15, ms); return [`${ms} ms`, `${a} s`, `${b} s`, `${c} s`, `${d} s`]; }))}
+
 The feed and the robots with the code of ${m.head.slice(0, 8)} (GitHub ${m.run}) in a made-up world: three providers, one market priced in SOL. SOL is 20 % up when the chain goes on, and the pools hear of it 40 slots later. Seconds from the end of the stop to the first price: the middle one of 5 seeds, the longest in brackets. "Old": prices of before that were served after the end.
 
 ${table(["slots of", "a stop of", "orders", "old", "robots", "old", "orders before #661", "old", "robots before #661", "old"], m.stops.map((x, i) => { const b = m.stopsBefore[i]!; return [`${x[0]} ms`, `${x[1]} s`, `${x[2]} s (${x[3]})`, x[4]!, `${x[5]} s (${x[6]})`, x[7]!, `${b[2]} s (${b[3]})`, b[4]!, `${b[5]} s (${b[6]})`, b[7]!]; }))}
@@ -79,6 +84,20 @@ async function scene(o: { stop: number; slotMs: number; seed: number; robots?: b
     await sim.run(on + (o.away ?? 0) + 150); x.gap = Math.max(x.gap, sim.s - before);
   } finally { sim.close(); }
   return x;
+}
+/** from which length on does a stop count as one, for a provider that is asked for its slot every `ask` s: the shortest that can, and the shortest that does whenever it begins */
+export function countsFrom(ask: number, slotMs: number): [can: number, does: number] {
+  let can = 0;
+  for (let len = 1; ; len++) {
+    let hits = 0; const N = 6;
+    for (let k = 0; k < N; k++) {
+      const T = 1.8e12, at = 300 + (k * ask) / N, slot = (s: number) => 1e6 + Math.floor(((Math.min(s, at) + Math.max(0, s - at - len)) * 1000) / slotMs); let t = T, stood = false;
+      const node = new Node("x", { now: () => t } as never, { url: "https://x/" } as never), hear = (n: number) => (node as unknown as { hear(n: number): number }).hear(n);
+      for (let s = 0; s < at + len + 70; s += ask) { t = T + s * 1000; hear(slot(s)); if (s > 130 && node.stood) stood = true; }
+      if (stood) hits++;
+    }
+    if (hits && !can) can = len; if (hits === N) return [can, len]; if (len > 600) throw new Error("it never counts");
+  }
 }
 const middle = (l: number[]): number => [...l].sort((a, b) => a - b)[Math.floor(l.length / 2)]!, s0 = (n: number): string => (Number.isFinite(n) ? n.toFixed(0) : "none"), both = (l: number[]): string => `${s0(middle(l))} s (${s0(Math.max(...l))})`, SEEDS = [1, 2, 3, 4, 5];
 
