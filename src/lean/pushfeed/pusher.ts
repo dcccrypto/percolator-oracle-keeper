@@ -12,7 +12,7 @@ import type { PusherConn } from "./endpoints.ts";
 import { newMarketHealth, writeHealth, type HealthDoc } from "./health.ts";
 import { errText, pfp, Said, type Log } from "./log.ts";
 import { allowlistCheck, type LoadedPolicy, type Policy } from "./policy.ts";
-import type { MarketObs } from "./pusher-types.ts";
+import type { MarketObs, SourceRecord } from "./pusher-types.ts";
 import type { Prices } from "../price/index.ts";
 import { toUnits } from "../price/market.ts";
 
@@ -48,10 +48,11 @@ export function isDue(policy: Pick<Policy, "moveBps" | "heartbeatSec">, price: b
 export function postTime(atSec: number, behindSec: number, stored = 0n): bigint { const real = BigInt(Math.floor(atSec)), said = BigInt(Math.floor(atSec - behindSec)); return said < stored && stored <= real ? stored : said; }
 
 export interface PusherOpts {
-  conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; prices: Pick<Prices, "mean" | "last" | "health">; live: boolean; log: Log;
+  conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; prices: Pick<Prices, "mean" | "last" | "health"> & { /** for the audit: whom a price was made of; left out = the pools of the market */ sources?(market: string): SourceRecord[] }; live: boolean; log: Log;
   tickMs?: number; tickPhaseMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
   healthFile?: string; archiveDir?: string; lut?: AddressLookupTableAccount | null;
   lowBalanceLamports?: number; balanceEveryMs?: number; landWaitMs?: number; maxEntries?: number; logRepeatMs?: number;
+  /** a Post offers this for its place in a block, and twice as much after each that did not land, up to `most` */ fee?: { units: number; microLamports: number; mostMicroLamports: number };
 }
 export interface BatchResult { markets: string[]; entries: number; bytes: number; mode: TxMode; digest: string; dataHex: string; sig?: string; slot?: number }
 export interface TickResult { skipped: Record<string, string>; notDue: string[]; batches: BatchResult[]; sent: number; error?: string }
@@ -225,12 +226,12 @@ export class PushFeedPusher {
       const due = isDue(p, price, this.lastPost.get(p.market), nowSec);
       if (!due.due) { res.notDue.push(p.market); m.lastReason = "not_due"; m.consecutiveFailures = 0; continue; }
       dueInfo.set(p.market, due.why);
-      obsByMarket.set(p.market, { market: p.market, feed: p.feed, policyHash: lp.hashHex, unitExp: p.unitExp, sources: [{ kind: "pools", id: p.market, price: x.px, time: Math.floor(x.at / 1000), state: "fresh", used: true }], value: { price: price.toString(), conf: conf.toString(), pubTime: pubTime.toString(), policyTag: lp.tag } });
+      obsByMarket.set(p.market, { market: p.market, feed: p.feed, policyHash: lp.hashHex, unitExp: p.unitExp, sources: this.o.prices.sources?.(p.market) ?? [{ kind: "pools", id: p.market, price: x.px, time: Math.floor(x.at / 1000), state: "fresh", used: true }], value: { price: price.toString(), conf: conf.toString(), pubTime: pubTime.toString(), policyTag: lp.tag } });
       entries.push({ market: p.market, feed: new PublicKey(p.feed), price, conf, pubTime, policyTag: lp.tag });
     }
 
     // 3. batches: by measured serialized size, at most 28 entries each
-    const c: Ctx = { prog: this.o.programId, pusher: payer.publicKey, set: this.o.set, keyIdx: idx };
+    const fee = this.o.fee, c: Ctx = { prog: this.o.programId, pusher: payer.publicKey, set: this.o.set, keyIdx: idx, ...(fee ? { fee: { units: fee.units, microLamports: Math.min(fee.mostMicroLamports, fee.microLamports * 2 ** Math.min(20, this.h.consecutiveTxFailures)) } } : {}) };
     const bh: Blockhash = this.o.live && entries.length ? await this.blockhash() : { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0 };
     const batches = entries.length ? planBatches(entries, (b) => minPostSize(c, b, this.o.lut), Math.min(this.o.maxEntries ?? BATCH_MAX, BATCH_MAX)) : [];
     if (batches.length) {
@@ -240,7 +241,7 @@ export class PushFeedPusher {
         const doc: BatchDoc = { v: 1, pusher: payer.publicKey.toBase58(), tickSec: nowSec, markets: b.map((e) => obsByMarket.get(e.market)!) };
         const digest = digestOf(doc);
         const built = buildPostTx(c, payer, b, digest, bh.blockhash, this.o.lut);
-        const br: BatchResult = { markets: b.map((e) => e.market), entries: b.length, bytes: built.bytes, mode: built.mode, digest: digest.toString("hex"), dataHex: Buffer.from(built.tx.message.compiledInstructions[0]!.data).toString("hex") };
+        const br: BatchResult = { markets: b.map((e) => e.market), entries: b.length, bytes: built.bytes, mode: built.mode, digest: digest.toString("hex"), dataHex: Buffer.from(built.tx.message.compiledInstructions.at(-1)!.data).toString("hex") };
         res.batches.push(br);
         const list = b.map((e) => `${e.market}:${e.price}±${e.conf}`).join(" ");
         if (!this.o.live) { this.o.log(pfp("DRYRUN", { markets: br.markets.length, bytes: br.bytes, mode: br.mode, digest: br.digest.slice(0, 16), post: list, due: [...dueInfo].map(([m, w]) => `${m}=${w}`).join(",") })); return; }
