@@ -42,7 +42,7 @@ async function main() {
   const at = () => ring.current() as unknown as Connection;
   const conn: FeedConn = {
     getSignaturesForAddress: (a, o, c) => at().getSignaturesForAddress(a, o, c),
-    getTransaction: (s, o) => at().getTransaction(s, { commitment: o.commitment, maxSupportedTransactionVersion: 0 }),
+    getTransaction: (s, o) => at().getTransaction(s, o),
     getMultipleAccountsInfo: (k, c) => at().getMultipleAccountsInfo(k, c),
     getProgramAccounts: async (p, o) => (await at().getProgramAccounts(p, o)) as never,
   };

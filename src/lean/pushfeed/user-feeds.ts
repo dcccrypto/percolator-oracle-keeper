@@ -286,11 +286,12 @@ export class UserFeeds {
     const [info] = await this.o.conn.getMultipleAccountsInfo([root], "confirmed");
     if (!info || !info.owner.equals(this.o.programId) || info.data.length !== ROOT_SIZE) throw new Said("PushFeed root account missing");
     const admin = parseRoot(Buffer.from(info.data)).admin;
+    let failed: unknown;
     for (const w of todo) {
       if (!this.wakes.has(w.sig)) continue;
       const a = this.accepted.get(w.feed)!;
       if (w.at <= (a.wokenAt ?? 0)) { this.wakes.delete(w.sig); this.dirty = true; continue; }
-      const tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+      let tx; try { tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: 1 }); } catch (e) { failed ??= e; continue; } // a stranger's may be of a version that cannot be read: the others are still looked at
       if (!tx) continue; // not served yet: ask again next poll
       this.wakes.delete(w.sig); this.dirty = true;
       const m = tx.transaction.message;
@@ -298,6 +299,7 @@ export class UserFeeds {
       a.wokenAt = w.at;
       this.o.log(pfp("WAKE", { feed: w.feed, market: a.lp.policy.market }));
     }
+    if (failed) throw failed;
   }
 
   private authOf(adapter: PublicKey): PublicKey {

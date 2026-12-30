@@ -252,6 +252,20 @@ test("an answer that leaves the market out (no adapters, or no market account) d
   assert.deepEqual(await check(), []);
 });
 
+test("a stranger's wake that cannot be read does not hide the admin's: version 1 is asked for, and one failed read does not end the round", async () => {
+  for (const readable of [1, 9]) { // a version 1 transaction, and one of a later version that this client cannot read
+    const { chain, clock, uf } = setup(), e = chain.create(); await uf.poll();
+    clock.sec += AWAKE_SEC + 1; await uf.poll(); assert.deepEqual(feeds(uf), []);
+    chain.send(memoText({ pf: 1, op: "wake", f: e.f }), clock.sec);
+    const theirs = chain.send(memoText({ pf: 1, op: "wake", f: e.f }), clock.sec, Keypair.generate().publicKey), base = chain.getTransaction.bind(chain);
+    chain.getTransaction = (async (sig: string, o: { maxSupportedTransactionVersion: number }) => {
+      if (sig === theirs && o.maxSupportedTransactionVersion < readable) throw new Error(`Transaction version (${readable}) is not supported by the requesting client`);
+      return base(sig);
+    }) as never;
+    await uf.poll(); assert.deepEqual(feeds(uf), [e.f]);
+  }
+});
+
 test("a wake counts only when the admin SIGNED it: named as a plain account in a stranger's transaction it does nothing", async () => {
   const { chain, uf, clock } = setup(), e = chain.create(); await uf.poll();
   clock.sec = T0 + AWAKE_SEC; await uf.poll();
