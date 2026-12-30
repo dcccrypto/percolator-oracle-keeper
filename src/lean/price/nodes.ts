@@ -48,7 +48,7 @@ export class Node {
   private hear(slot: number): number {
     const t = this.env.now(), last = this.seen.at(-1), low = this.before?.at(-1), leaps = (x: [number, number]) => slot - x[1] > (t - x[0]) / FASTEST_MS + SOME; if (last && t < last[0]) { this.seen = []; this.before = undefined; } // our clock was set back: what is from after now says nothing
     else if (last && leaps(last)) this.before ??= this.seen.map((x) => [...x]);
-    else if (last && low && slot < last[1] - SOME && slot > low[1] && !leaps(low)) { this.seen = this.before!; this.before = undefined; }
+    else if (last && low && slot < last[1] - SOME && !leaps(low)) { this.seen = this.before!; this.before = undefined; }
     let top = Math.max(slot, this.seen.at(-1)?.[1] ?? 0); if (top === slot) this.roseAt = t; else if (t - this.roseAt > FORGET_MS) { this.seen = []; top = slot; this.roseAt = t; }
     while (this.seen.length > 1 && t - this.seen[1]![0] >= WATCH_MS) this.seen.shift();
     const from = this.seen[0], age = from ? t - from[0] : 0, rise = (from ? top - from[1] : 0) * SLOW_MS;
