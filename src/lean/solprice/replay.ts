@@ -17,19 +17,19 @@ export const FAULTS: Record<string, Fault> = {
   "walks off, 1 bp a second": (h, i) => { const w = h(i); return w && { ...w, px: w.px * (1 + i / 10_000) }; }, "stops": () => undefined,
   "30 s late, and says so": (h, i) => h(i - 30), "60 s late, and says it is new": (h, i, now) => { const w = h(i - 60); return w && { ...w, at: now }; }, "stands still, and says it is new": (h, i, now) => { const w = h(0); return w && { ...w, at: now }; },
 };
-export interface Set3 { rule: Rule; makers: SourceId[]; moveBps: number; heartbeatSec: number; bandBps?: bigint }
+export interface Set3 { rule: Rule; makers: SourceId[]; moveBps: number; heartbeatSec: number; bandBps?: bigint; /** seconds; mainnet had 0.215 on 30 Dec 2026, and a slower one is kinder */ slotSec?: number; maxAgeSlots?: bigint; /** 2: one of them is off */ robots?: number }
 export interface Said { seconds: number; /** share of seconds in which a robot has a price */ priced: number; /** share in which the feed is no older than the program allows */ alive: number; /** seconds, the longest without a new feed price */ gap: number; age50: number; age99: number; /** bp between what the robots post and the middle of the honest sources in that second */ off50: number; off99: number; offMost: number; posts: number }
-const SLOT = 0.4, quant = (xs: number[], q: number) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))]! : 0; }, middle = (xs: number[]) => quant(xs, 0.5);
+const quant = (xs: number[], q: number) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))]! : 0; }, middle = (xs: number[]) => quant(xs, 0.5);
 
 export function replay(t0: number, rec: readonly Second[], c: Set3, faults: Partial<Record<SourceId, Fault>> = {}): Said {
-  const ids = Object.keys(SOURCES) as SourceId[], P = { ...DEFAULT_PARAMS, bandBps: c.bandBps ?? 50n, confCapBps: BigInt(Math.max(50, c.rule.maxSpreadBps)) }, keys = [0, 1, 2].map(() => ({ key: PublicKey.default, activeFrom: 0n, gen: 1, live: true })), posts: PostRec[] = keys.map(() => ({ price: 0n, conf: 0n, pubTime: 0n, postSlot: 0n, gen: 0 }));
+  const SLOT = c.slotSec ?? 0.215, ids = Object.keys(SOURCES) as SourceId[], P = { ...DEFAULT_PARAMS, maxAgeSlots: c.maxAgeSlots ?? 100n, bandBps: c.bandBps ?? 50n, confCapBps: BigInt(Math.max(50, c.rule.maxSpreadBps)) }, keys = [0, 1, 2].map(() => ({ key: PublicKey.default, activeFrom: 0n, gen: 1, live: true })), posts: PostRec[] = keys.map(() => ({ price: 0n, conf: 0n, pubTime: 0n, postSlot: 0n, gen: 0 }));
   const last: (LastPost | undefined)[] = [], flying: ({ at: number; rec: PostRec; sec: number } | undefined)[] = [], say = (id: SourceId, i: number, now: number): Word | undefined => { const h = (k: number) => rec[Math.max(0, k)]?.[id], f = faults[id]; return f ? f(h, i, now) : h(i); };
   let feedSlot = 0n, lim = 0n, limSlot = 0n, landed = -1, count = 0, priced = 0, asked = 0; const ages: number[] = [], off: number[] = []; let gap = 0;
   for (let i = 5; i < rec.length; i++) {
     const now = t0 + i * 1_000, slot = BigInt(Math.floor(i / SLOT)) + 1_000n, sec = BigInt(Math.floor(now / 1_000));
     flying.forEach((f, r) => { if (!f || f.at > i) return; posts[r] = { ...f.rec, postSlot: slot }; last[r] = { price: f.rec.price, atSec: f.sec }; flying[r] = undefined; const a = aggregate(P, slot, sec, keys, posts, feedSlot); if (a) { feedSlot = a.publishSlot; lim = limitPrice(lim, a.price, slot - limSlot); limSlot = slot; if (landed >= 0) gap = Math.max(gap, i - landed); landed = i; } });
     // beats of 2 s, a third of it apart; each robot heard a source 1 or 2 s ago, not the same moment as the others
-    for (let r = 0; r < 3; r++) if ((i + r) % 2 === 0) {
+    for (let r = 0; r < (c.robots ?? 3); r++) if ((i + r) % 2 === 0) {
       asked++; const v = decide(ids.flatMap((id, n) => { const w = say(id, i - 1 - ((r + n) % 2), now); return w ? [{ ...w, id, group: SOURCES[id].group, maker: c.makers.includes(id) }] : []; }), c.rule, now); if (!("px" in v)) continue; priced++;
       const price = BigInt(Math.round(v.px * 1e6)), pub = BigInt(Math.floor(v.at / 1_000)); if (flying[r] || sec - pub > P.maxAgeSecs - LANDING_SEC || !isDue(c, price, last[r], Number(sec)).due) continue;
       const honest = ids.flatMap((id) => { const w = rec[i]?.[id]; return w && now - w.at <= c.rule.maxAgeSec * 1_000 ? [w.px] : []; }); if (honest.length) off.push(partBps(v.px, middle(honest)));

@@ -1,6 +1,7 @@
 /**
  * lean-sol-pusher.ts: the price robot for SOL in USD, the only one that may run on mainnet (src/lean/solprice/README.md).
  *   npm run lean-sol-pusher -- --settings FILE --approval FILE --home FILE [--once] [--live]
+ *   npm run lean-sol-pusher -- --check SETTINGS      says the two hashes of a settings file and exits; it asks nobody
  * Without the three files it refuses. Dry unless `--live`, and `--live` only with an approval that says so. The devnet robot (lean-pushfeed-pusher.ts) goes on refusing mainnet.
  */
 import { Connection, PublicKey } from "@solana/web3.js";
@@ -13,7 +14,7 @@ import { errText, pfp, Said } from "./lean/pushfeed/log.ts";
 import { LAMPORTS_PER_SOL, PushFeedPusher } from "./lean/pushfeed/pusher.ts";
 import { retryTransient } from "./lean/pushfeed/rpcfetch.ts";
 import { SolPrices } from "./lean/solprice/prices.ts";
-import { checkSet, MARKET, policyOf, POOLS, start, type Start } from "./lean/solprice/settings.ts";
+import { check, checkSet, MARKET, policyOf, POOLS, start, type Start } from "./lean/solprice/settings.ts";
 import { makeSource } from "./lean/solprice/sources.ts";
 
 const log = (l: string) => console.log(`${new Date().toISOString()} ${l}`);
@@ -22,7 +23,8 @@ console.error = console.warn = () => log(pfp("FAIL", { stage: "library", err: "a
 let healthFile: string | undefined;
 
 async function main() {
-  let s: Start; try { s = start(process.argv.slice(2), Date.now()); } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); }
+  const args = process.argv.slice(2); if (args[0] === "--check" && args.length === 2) { try { const c = check(args[1]!); log(pfp("CHECK", { cluster: c.settings.cluster, sha256: c.sha256, policyHash: c.policyHash })); return; } catch (e) { throw new Said((e as Error).message); } }
+  let s: Start; try { s = start(args, Date.now()); } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); }
   const { settings, home, live } = s, { policy } = settings, programId = new PublicKey(settings.program), set = new PublicKey(settings.set); healthFile = home.healthFile;
   log(pfp("SETTINGS", { cluster: settings.cluster, robot: home.name, home: settings.robots[home.index]!.home, sha256: s.sha256, policyHash: policyOf(settings).hashHex, mode: live ? "live" : "dryrun", until: new Date(s.until).toISOString() }));
 

@@ -98,6 +98,9 @@ export function readHome(x: unknown, file: string, s: Settings): HomeCfg {
   return { index, name: me.name, payer, rpc, ...(o.poolsNode === undefined ? {} : { node: node(o.poolsNode, "home.poolsNode") }), keys, hosts, ...at("healthFile"), ...at("archiveDir") };
 }
 
+/** what a settings file is called by: its own hash for the approval, and the hash that the feed on the chain has to carry */
+export function check(file: string): { settings: Settings; sha256: string; policyHash: string } { const s = read(file, "settings"), settings = parseSettings(s.json); return { settings, sha256: s.sha256, policyHash: policyOf(settings).hashHex }; }
+
 export interface Start { live: boolean; once: boolean; settings: Settings; home: HomeCfg; until: number; sha256: string }
 export function start(argv: string[], now: number): Start {
   const files: Record<string, string> = {}; let live = false, single = false;

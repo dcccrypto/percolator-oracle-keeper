@@ -30,10 +30,10 @@ export function files(o: Edits = {}) {
   o.approval?.(approval);
   const at = `${HOMES[n]}/`, home: any = {
     v: 1, robot: `robot-${n + 1}`, home: HOMES[n], keyFile: "key.json", rpc: [{ url: "https://rpc.one.example/" }, { url: "https://rpc.two.example/", header: "x-api-key", keyFile: "rpc.key" }],
-    poolsNode: { url: "https://rpc.three.example/" }, keyFiles: { jupiter: "jup.key", pyth: "pyth.key" },
+    poolsNode: { url: "https://rpc.three.example/" }, keyFiles: { jupiter: "jupiter.key", pyth: "pyth.key" },
   };
   o.home?.(home);
-  put(`${at}key.json`, JSON.stringify([...keys[n]!.secretKey])); put(`${at}rpc.key`, "RPCKEY\n"); put(`${at}jup.key`, "JUPKEY"); put(`${at}pyth.key`, "PYTHKEY\n");
+  put(`${at}key.json`, JSON.stringify([...keys[n]!.secretKey])); put(`${at}rpc.key`, "RPCKEY\n"); put(`${at}jupiter.key`, "JUPKEY"); put(`${at}pyth.key`, "PYTHKEY\n");
   const args = ["--settings", s, "--approval", put("approval.json", approval), "--home", put(`${at}home.json`, home)];
   return { dir, keys, put, args, settings, sha, homeDir: path.join(dir, HOMES[n]!) };
 }

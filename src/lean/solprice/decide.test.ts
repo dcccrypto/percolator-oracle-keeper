@@ -61,8 +61,8 @@ test("the robot's view: nothing from one source alone, no word that goes back in
   const p = new SolPrices({ now: () => clock.t, sleep: async () => {}, log: (l) => lines.push(l) }, "SOL-USD", RULE, IDS.map((id) => ({ maker: MAKERS.includes(id), source: { id, read: async () => ({ px: px[id]!, at: at[id] ?? clock.t }) } })));
   assert.equal(p.mean("SOL-USD"), undefined); await p.round();
   assert.equal(p.mean("SOL-USD")!.px, 60.02); assert.equal(p.mean("OTHER"), undefined); assert.equal(p.last(), undefined); assert.equal(p.sources().filter((s) => s.used).length, 3);
-  at.pyth = T - 9_000; px.pyth = 60.9; await p.round(); assert.equal(p.mean("SOL-USD")!.px, 60.02, "an older word came later");
-  delete at.pyth; px.pyth = ALL.pyth; px.kraken = 66; for (let i = 0; i < 70; i++) { clock.t += 1_000; await p.round(); }
+  at.pyth = at.jupiter = T - 9_000; px.pyth = px.jupiter = 60.3; await p.round(); assert.equal(p.mean("SOL-USD")!.px, 60.02, "an older word came later");
+  delete at.pyth; delete at.jupiter; px.pyth = ALL.pyth; px.jupiter = ALL.jupiter; px.kraken = 66; for (let i = 0; i < 70; i++) { clock.t += 1_000; await p.round(); }
   assert.equal(lines.filter((l) => /ALERT source kraken is \d+ bp away/.test(l)).length, 1); px.kraken = 60; await p.round(); assert.ok(lines.includes("source kraken is back"));
   const h = JSON.parse(p.health()); assert.deepEqual([h.price, h.sources.kraken.maker], [60.02, false]);
   clock.t += 11_000; assert.equal(p.mean("SOL-USD"), undefined); assert.equal(JSON.parse(p.health()).no, "few_makers");

@@ -17,7 +17,8 @@ import { parseSettings, policyOf, POOLS } from "./settings.ts";
 import { answer, files } from "./testkit.ts";
 import type { SourceId } from "./sources.ts";
 
-const ELF = path.join(import.meta.dirname, "../rewrite/e2e/programs/push_feed.so"), LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"), GENESIS = "LocaLchain1111111111111111111111111111111111", sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
+/** PUSH_FEED_SO: another file of the program */
+const ELF = process.env.PUSH_FEED_SO || path.join(import.meta.dirname, "../rewrite/e2e/programs/push_feed.so"), LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"), GENESIS = "LocaLchain1111111111111111111111111111111111", sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 const listen = (f: (body: string, url: string) => unknown) => new Promise<{ url: string; close(): void }>((done) => {
   const s = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }); q.on("end", () => { const x = f(b, q.url ?? ""); if (x === undefined) { r.statusCode = 503; r.end("busy"); } else { r.setHeader("content-type", "application/json"); r.end(JSON.stringify(x)); } }); });
   s.listen(0, "127.0.0.1", () => done({ url: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, close: () => { s.closeAllConnections(); s.close(); } }));
@@ -84,7 +85,7 @@ test("three robots on a local chain with the real program: they agree, follow, o
     px.pools = 90; px.kraken = undefined; const from = chain.sent.length; await sleep(6_000); assert.ok(chain.sent.length > from + 3, "they go on"); assert.ok(chain.sent.slice(from).every((x) => near(x.price, 60.6)), "a pool that lies and an exchange that is away move nothing"); assert.ok(near(chain.read().price, 60.6));
     px.jupiter = px.pyth = 75; px.pools = 60.6; await sleep(3_000); const quiet = chain.sent.length; await sleep(6_000); assert.equal(chain.sent.length, quiet, "the oracles say one thing and the rest another: nobody posts"); assert.ok(near(chain.read().price, 60.6));
     all(60.7); await until("the price comes back", () => near(chain.read().price, 60.7)); assert.deepEqual(new Set(chain.sent.map((x) => x.by)), new Set(keys.map((k) => k.publicKey.toBase58()))); assert.ok(chain.sent.every((x) => x.ok));
-    const h = JSON.parse(fs.readFileSync(path.join(homes[0]!.homeDir, "health.json"), "utf8")); assert.equal(h.dryRun, false); const mine = chain.sent.filter((x) => x.by === keys[0]!.publicKey.toBase58()).length; assert.ok(h.txLanded >= 3 && h.txLanded >= mine - 1, `${h.txLanded} of ${mine} seen to land`); assert.equal(h.txFailed, 0); assert.equal(h.prices.agree.length, 6);
+    const health = () => JSON.parse(fs.readFileSync(path.join(homes[0]!.homeDir, "health.json"), "utf8")); await until("all six agree again", () => health().prices.agree.length === 6); const h = health(); assert.equal(h.dryRun, false); const mine = chain.sent.filter((x) => x.by === keys[0]!.publicKey.toBase58()).length; assert.ok(h.txLanded >= 3 && h.txLanded >= mine - 1, `${h.txLanded} of ${mine} seen to land`); assert.equal(h.txFailed, 0);
     const audit = fs.readdirSync(path.join(homes[0]!.homeDir, "archive")); assert.ok(audit.length > 0); const line = JSON.parse(fs.readFileSync(path.join(homes[0]!.homeDir, "archive", audit[0]!), "utf8").split("\n")[0]!); assert.ok(line.doc.markets[0].sources.some((s: any) => s.kind === "maker" && s.used));
     for (const l of [...logs, JSON.stringify(h)]) assert.ok(!/JUPKEY|PYTHKEY|RPCKEY/.test(l)); console.log(`# units of a Post: ${Math.max(...chain.sent.map((x) => x.cu))}; posts ${chain.sent.length}`);
   } finally { for (const p of ps) p.kill("SIGKILL"); for (const s of [node, mainnet, ...Object.values(out)]) s.close(); }

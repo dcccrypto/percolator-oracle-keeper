@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { Keypair } from "@solana/web3.js";
 import { GENESIS_HASH } from "../../rpc-failover.ts";
-import { checkSet, start } from "./settings.ts";
+import { check, checkSet, start } from "./settings.ts";
 import { files, NOW, type Edits } from "./testkit.ts";
 
 const go = (o: Edits = {}, more = ["--live"]) => start([...files(o).args, ...more], NOW);
@@ -49,6 +49,11 @@ test("what stands on the chain has to fit: the three keys and no other, a majori
   const f = files(), s = start(f.args, NOW).settings, keys = f.keys.map((k) => ({ key: k.publicKey, live: true })), params = { k: 2n, confCapBps: 100n, bandBps: 100n, maxAgeSecs: 30n }, set = { nLive: 3, params, keys };
   checkSet(s, set, []); assert.throws(() => checkSet(s, { ...set, keys: [...keys.slice(0, 2), { key: Keypair.generate().publicKey, live: true }] }, []), /other keys/); assert.throws(() => checkSet(s, { ...set, nLive: 5 }, []), /minority/);
   assert.throws(() => checkSet(s, { ...set, params: { ...params, confCapBps: 50n } }, []), /confCapBps/); assert.throws(() => checkSet(s, { ...set, params: { ...params, maxAgeSecs: 20n } }, []), /holes/); assert.throws(() => checkSet(s, set, [f.keys[2]!.publicKey.toBase58()]), /admin, guardian or pauser/);
+});
+test("the example files are refused as they are, and good once they are filled in", () => {
+  const eg = (n: string) => JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "example", n), "utf8")), f = files(); assert.throws(() => start([...files({ settings: (x) => { Object.assign(x, eg("settings.json")); } }).args], NOW), /no address/);
+  const s = start(files({ settings: (x) => { const { program, set, feed, robots } = x; Object.assign(x, eg("settings.json"), { program, set, feed, robots }); }, home: (x) => { const { rpc, poolsNode } = x; Object.assign(x, eg("home.json"), { rpc, poolsNode }); } }).args, NOW); assert.equal(s.settings.policy.need, 3); assert.equal(s.home.healthFile!.endsWith("/aws/health.json"), true);
+  for (const e of Object.keys(eg("approval.json"))) if (/^</.test(String(eg("approval.json")[e]))) assert.throws(() => go({ approval: (x) => { x[e] = eg("approval.json")[e]; } }), /approval/, e); assert.equal(check(f.args[1]!).sha256, f.sha);
 });
 const run = (file: string, args: string[], env: Record<string, string> = {}) => new Promise<{ code: number | null; out: string }>((done) => {
   const p = spawn(process.execPath, ["--import", "tsx/esm", file, ...args], { env: { PATH: process.env.PATH ?? "", ...env } }); let out = ""; for (const s of [p.stdout, p.stderr]) s.on("data", (d) => { out += d; }); const t = setTimeout(() => p.kill("SIGKILL"), 60_000); p.on("close", (code) => { clearTimeout(t); done({ code, out }); });
