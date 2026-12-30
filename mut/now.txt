@@ -1,178 +1,2379 @@
-r10x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97953
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97953
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97953
-r10x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97954
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97954
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97954
-r10x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97955
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97955
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97955
-r10x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97956
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97956
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97956
-r10x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97957
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97957
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97957
-r10x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97958
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97958
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97958
-r10x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97951
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97951
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97951
-r10x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97952
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97952
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97952
-r10x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97953
-r10x2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97953
-r10x3 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97953
-r10x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97954
-r10x2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97954
-r10x3 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97954
-r10x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97951
-r10x2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97951
-r10x3 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97951
-r10x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97952
-r10x2 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97952
-r10x3 attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97952
-r10x risk9-buffer \'{\"N\":480,\"gap\":4,\"pm\":120}\' 97951
-r10x2 risk9-buffer \'{\"N\":480,\"gap\":4,\"pm\":120}\' 97951
-r10x3 risk9-buffer \'{\"N\":480,\"gap\":4,\"pm\":120}\' 97951
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97951
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97951
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97952
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97952
-r10x2 risk9-buffer \'{\"N\":480,\"gap\":4}\' 97951
-r10x3 risk9-buffer \'{\"N\":480,\"gap\":4}\' 97951
-r10x2 risk9-buffer \'{\"N\":480,\"gap\":4}\' 97952
-r10x3 risk9-buffer \'{\"N\":480,\"gap\":4}\' 97952
-r10x2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97951
-r10x3 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97951
-r10x2 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97952
-r10x3 attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97952
-r10x2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 97951
-r10x3 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 97951
-r10x2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 97952
-r10x3 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 97952
-r10x2 attacker9-mix \'{\"M\":24,\"N\":240,\"gap\":8}\' 97951
-r10x3 attacker9-mix \'{\"M\":24,\"N\":240,\"gap\":8}\' 97951
-r10x2 conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 97951
-r10x3 conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 97951
-r10x2 risk9-buffer \'{}\' 97951
-r10x3 risk9-buffer \'{}\' 97951
-r10x2 risk9-buffer \'{}\' 97952
-r10x3 risk9-buffer \'{}\' 97952
-r10x2 risk9-buffer \'{}\' 97953
-r10x3 risk9-buffer \'{}\' 97953
-r10x2 risk9-buffer \'{\"every\":0}\' 97951
-r10x3 risk9-buffer \'{\"every\":0}\' 97951
-r10x2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97951
-r10x3 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97951
-r10x2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97952
-r10x3 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97952
-r10x2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97953
-r10x3 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97953
-r10x2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97954
-r10x3 risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 97954
-r10x2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97951
-r10x3 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97951
-r10x2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97952
-r10x3 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97952
-r10x2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97953
-r10x3 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97953
-r10x2 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97954
-r10x3 risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 97954
-r10x2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97951
-r10x3 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97951
-r10x2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97952
-r10x3 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97952
-r10x2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97953
-r10x3 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97953
-r10x2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97954
-r10x3 risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 97954
-r10x2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97951
-r10x3 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97951
-r10x2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97952
-r10x3 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97952
-r10x2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97953
-r10x3 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97953
-r10x2 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97954
-r10x3 risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 97954
-r10x2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97951
-r10x3 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97951
-r10x2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97952
-r10x3 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97952
-r10x2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97953
-r10x3 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97953
-r10x2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97954
-r10x3 risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 97954
-r10x2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97951
-r10x3 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97951
-r10x2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97952
-r10x3 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97952
-r10x2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97953
-r10x3 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97953
-r10x2 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97954
-r10x3 risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 97954
-r10x2 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97951
-r10x3 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97951
-r10x2 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97952
-r10x3 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97952
-r10x2 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97953
-r10x3 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97953
-r10x2 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97954
-r10x3 risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 97954
-r10x2 risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 97951
-r10x3 risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 97951
-r10x2 risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 97952
-r10x3 risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 97952
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97951
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97951
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97952
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97952
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97953
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97953
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97954
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97954
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97955
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97955
-r10x2 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97956
-r10x3 conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 97956
-r10x2 conv8-kinds \'{\"kind\":\"end\"}\' 97951
-r10x3 conv8-kinds \'{\"kind\":\"end\"}\' 97951
-r10x2 conv8-kinds \'{\"kind\":\"end\"}\' 97952
-r10x3 conv8-kinds \'{\"kind\":\"end\"}\' 97952
-r10x2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97951
-r10x3 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97951
-r10x2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97952
-r10x3 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97952
-r10x2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97953
-r10x3 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97953
-r10x2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97954
-r10x3 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 97954
-r10x2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 97951
-r10x3 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 97951
-r10x2 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 97952
-r10x3 attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 97952
-r10x2 attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 97951
-r10x3 attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 97951
-r10x2 attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 97952
-r10x3 attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 97952
-r10x2 chore10 \'{\"every\":0}\' 97951
-r10x3 chore10 \'{\"every\":0}\' 97951
-r10x2 chore10 \'{}\' 97951
-r10x3 chore10 \'{}\' 97951
-r10x2 chore10 \'{}\' 97952
-r10x3 chore10 \'{}\' 97952
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97953
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97954
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97955
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97956
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97957
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 97958
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97951
-r conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660,\"pm\":120}\' 97952
-r attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97953
-r attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 97954
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97951
-r attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8}\' 97952
-r risk9-buffer \'{\"N\":480,\"gap\":4,\"pm\":120}\' 97951
+x risk9-first \'{\"M\":10,\"N\":10,\"pm\":60}\' 98101
+x risk9-first \'{\"M\":10,\"N\":10,\"pm\":60}\' 98102
+x risk9-first \'{\"M\":10,\"N\":10,\"pm\":60}\' 98103
+x risk9-first \'{\"M\":10,\"N\":10,\"pm\":60}\' 98104
+x risk9-first \'{\"M\":10,\"N\":10,\"pm\":60}\' 98105
+x risk9-first \'{\"M\":10,\"N\":10,\"pm\":60}\' 98106
+x risk9-first \'{\"M\":15,\"N\":15,\"pm\":60}\' 98107
+x risk9-first \'{\"M\":15,\"N\":15,\"pm\":60}\' 98108
+x risk9-first \'{\"M\":15,\"N\":15,\"pm\":60}\' 98109
+x risk9-first \'{\"M\":15,\"N\":15,\"pm\":60}\' 98110
+x risk9-first \'{\"M\":15,\"N\":15,\"pm\":60}\' 98111
+x risk9-first \'{\"M\":15,\"N\":15,\"pm\":60}\' 98112
+x risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 98113
+x risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 98114
+x risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 98115
+x risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 98116
+x risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 98117
+x risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 98118
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 98119
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 98120
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 98121
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 98122
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 98123
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 98124
+x risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 98125
+x risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 98126
+x risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 98127
+x risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 98128
+x risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 98129
+x risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 98130
+x risk9-first \'{\"M\":10,\"N\":10,\"pm\":120}\' 98131
+x risk9-first \'{\"M\":10,\"N\":10,\"pm\":120}\' 98132
+x risk9-first \'{\"M\":10,\"N\":10,\"pm\":120}\' 98133
+x risk9-first \'{\"M\":10,\"N\":10,\"pm\":120}\' 98134
+x risk9-first \'{\"M\":10,\"N\":10,\"pm\":120}\' 98135
+x risk9-first \'{\"M\":10,\"N\":10,\"pm\":120}\' 98136
+x risk9-first \'{\"M\":15,\"N\":15,\"pm\":120}\' 98137
+x risk9-first \'{\"M\":15,\"N\":15,\"pm\":120}\' 98138
+x risk9-first \'{\"M\":15,\"N\":15,\"pm\":120}\' 98139
+x risk9-first \'{\"M\":15,\"N\":15,\"pm\":120}\' 98140
+x risk9-first \'{\"M\":15,\"N\":15,\"pm\":120}\' 98141
+x risk9-first \'{\"M\":15,\"N\":15,\"pm\":120}\' 98142
+x risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 98143
+x risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 98144
+x risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 98145
+x risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 98146
+x risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 98147
+x risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 98148
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 98149
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 98150
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 98151
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 98152
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 98153
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 98154
+x risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 98155
+x risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 98156
+x risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 98157
+x risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 98158
+x risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 98159
+x risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 98160
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 7002
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 7012
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 7013
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 99321
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 99322
+x risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 99323
+x risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 7002
+x risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 98161
+x risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 98162
+x risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 98163
+x risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 98164
+x risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 98165
+x risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 7041
+x risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 98166
+x risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 98167
+x risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 98168
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":0}\' 98169
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":0}\' 98170
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":0}\' 98171
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":0}\' 98172
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":0}\' 98173
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":0}\' 98174
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 98175
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 98176
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 98177
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 98178
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 98179
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 98180
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 98181
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 98182
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 98183
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 98184
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 98185
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 98186
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":6}\' 98187
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":6}\' 98188
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":6}\' 98189
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":6}\' 98190
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":6}\' 98191
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":6}\' 98192
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":4}\' 98193
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":4}\' 98194
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":4}\' 98195
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":4}\' 98196
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":4}\' 98197
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":4}\' 98198
+x attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 98199
+x attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 98200
+x attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 98201
+x attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 98202
+x attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 98203
+x attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 98204
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":0}\' 98205
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":0}\' 98206
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":0}\' 98207
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":0}\' 98208
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":0}\' 98209
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":0}\' 98210
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 99121
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 99122
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 99123
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 99124
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 99125
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 99126
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8613
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8614
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8621
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8622
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8623
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8624
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8625
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8626
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 98211
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 98212
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 98213
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 98214
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 98215
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 98216
+x conv8-kinds \'{\"kind\":\"end\"}\' 8651
+x conv8-kinds \'{\"kind\":\"end\"}\' 8652
+x conv8-kinds \'{\"kind\":\"end\"}\' 8653
+x conv8-kinds \'{\"kind\":\"end\"}\' 8654
+x conv8-kinds \'{\"kind\":\"end\"}\' 8655
+x conv8-kinds \'{\"kind\":\"end\"}\' 8656
+x conv8-kinds \'{\"kind\":\"end\"}\' 98217
+x conv8-kinds \'{\"kind\":\"end\"}\' 98218
+x conv8-kinds \'{\"kind\":\"end\"}\' 98219
+x conv8-kinds \'{\"kind\":\"end\"}\' 98220
+x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 9301
+x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 9302
+x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98221
+x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98222
+x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98223
+x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98224
+x attacker9-mix \'{\"XM\":0,\"dust\":0,\"every\":0,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 9301
+x attacker9-mix \'{\"XM\":0,\"dust\":0,\"every\":0,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98225
+x attacker9-mix \'{\"XM\":0,\"dust\":0,\"every\":0,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98226
+x attacker9-mix \'{\"XM\":0,\"dust\":0,\"every\":0,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98227
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 9201
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 9204
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 99301
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 99302
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 99303
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 98228
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 98229
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 98230
+x attacker9-mix \'{\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 99301
+x attacker9-mix \'{\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 98231
+x attacker9-mix \'{\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 98232
+x attacker9-mix \'{\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 98233
+x risk9-buffer \'{}\' 7101
+x risk9-buffer \'{}\' 99311
+x risk9-buffer \'{}\' 99312
+x risk9-buffer \'{}\' 99313
+x risk9-buffer \'{}\' 98234
+x risk9-buffer \'{}\' 98235
+x risk9-buffer \'{}\' 98236
+x risk9-buffer \'{}\' 98237
+x risk9-buffer \'{\"every\":0}\' 99311
+x risk9-buffer \'{\"every\":0}\' 98238
+x risk9-buffer \'{\"every\":0}\' 98239
+x risk9-buffer \'{\"every\":0}\' 98240
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 98241
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 98242
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 98243
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 98244
+x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8,\"warm\":330}\' 98245
+x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8,\"warm\":330}\' 98246
+x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8,\"warm\":330}\' 98247
+x attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8,\"warm\":330}\' 98248
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":24,\"N\":480,\"gap\":4,\"tail\":0,\"pm\":120}\' 98249
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":24,\"N\":480,\"gap\":4,\"tail\":0,\"pm\":120}\' 98250
+x attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":24,\"N\":480,\"gap\":4,\"tail\":0,\"pm\":120}\' 98251
+x risk9-buffer \'{\"N\":480,\"gap\":4}\' 98252
+x risk9-buffer \'{\"N\":480,\"gap\":4}\' 98253
+x risk9-buffer \'{\"N\":480,\"gap\":4}\' 98254
+x risk9-buffer \'{\"N\":480,\"gap\":4}\' 98255
+x risk9-buffer \'{\"N\":600,\"gap\":3,\"pm\":120}\' 98256
+x risk9-buffer \'{\"N\":600,\"gap\":3,\"pm\":120}\' 98257
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 98258
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 98259
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 98260
+x conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 98261
+x conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 98262
+x conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 98263
+x conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 98264
+x conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 98265
+x conv8-kinds \'{\"kind\":\"flick\",\"N\":240,\"gap\":8}\' 98266
+x conv8-kinds \'{\"kind\":\"flick\",\"N\":240,\"gap\":8}\' 98267
+x conv8-kinds \'{\"kind\":\"flick\",\"N\":240,\"gap\":8}\' 98268
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 98269
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 98270
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 98271
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 98272
+x attacker9-mix \'{\"M\":24,\"N\":240,\"gap\":8}\' 98273
+x attacker9-mix \'{\"M\":24,\"N\":240,\"gap\":8}\' 98274
+x attacker9-mix \'{\"M\":24,\"N\":240,\"gap\":8}\' 98275
+x attacker3-flow 300 40 60 8 new 98276 40
+x attacker3-flow 300 40 60 8 new 98277 40
+x attacker3-flow 300 40 60 8 new 98278 40
+x attacker3-flow 300 40 60 8 flat 98279 40
+x attacker3-flow 300 40 60 8 flat 98280 40
+x attacker3-flow 300 40 60 8 flat 98281 40
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mmmm\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=5,left=130 7101 7102 7103 7104 7105 7106 7107 7108
+x lossy 30 25 60 0 812 \'{\"short\":0.5}\'
+x omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 7233 7234 7235 7236 7237 7238 7239 7240
+x attacker3-flow 90 40 60 8 new 805
+x attacker6-rec \'{\"pat\":\"ee\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":50,\"gap\":5,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+x more reopen 80 120 41
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":450}\' 88401 88402 88403
+x attacker7-byhand \'{\"K\":2,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"short\":0.5}}\' 97637 97638 97639
+x conv-atonce 40 30 120 30 52
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"h\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":80}\' 5504 5505 5506 5507 5508 5509
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":46,\"gap\":10,\"gone\":530}\' 88402
+x omit5 omit=0,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+x conv6-later \'{\"omit\":3,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=3,left=100,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+x long7 \'{\"gone\":74,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x risk2-flow 120 40 60 8 172
+x conv4-part 2 4 0 100 120 0 200 2000 5056,5057,5058,5059,5060,5061,5062,5063
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"fails\":0.3}}\' 97616 97617 97618
+x long7 \'{\"gone\":80,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x attacker4-start \'{\"seed\":543,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":121,\"omit\":3}\' 7601 7602 7603 7604
+x conv4-part 2 4 1 118 120 600 40 250 251,252,253,254,255,256
+x crowd 100 120 any
+x conv6-later \'{\"omit\":6,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-flow 100 30 60 10 72 240 \'{\"nulls\":0.1}\'
+x attacker5-once norec 5 2 4 118 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x attacker6-rec \'{\"pat\":\"hm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"ee\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker4-start \'{\"seed\":504,\"X\":240,\"XM\":8,\"his\":\"worst\",\"pm\":120}\'
+x attacker5-once norec 3 2 4 118 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x attacker-newdry 40 1 60 silent
+x conv-back price 105 85 0 6
+x conv7-roll \'{\"K\":0,\"asks\":false}\' 302
+x attacker-reopen 60 4 60 new 2
+x attacker7-byhand \'{\"K\":0,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true,\"asks\":false}\' 88511 88512 88513
+x conv6-later \'{\"omit\":2,\"wait\":80,\"pm\":120}\' 7701 7702 7703 7704
+x lossy 30 25 60 0 812 \'{\"loses\":0.4}\'
+x attacker6-rec \'{\"pat\":\"kkm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":4,\"pm\":120,\"left\":100,\"omit\":5}\' 7601 7602 7603 7604
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"clean\"}\' 97010 97011 97012
+x conv6-later \'{\"omit\":6,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+x starts outage-fail 120 12
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+x conv5-left \'{\"M\":6,\"pm\":120,\"left\":55,\"omit\":2}\' 7601 7602 7603 7604
+x risk4-start \'{\"N\":6,\"M\":3,\"ms\":400,\"left\":30,\"pm\":60}\' 901 902 903 904
+x conv6-later \'{\"omit\":8,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88102
+x long7 \'{\"gone\":88,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x long7 \'{\"gone\":110,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x attacker7-byhand \'{\"K\":1,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 97622 97623 97624
+x risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":43}\'
+x conv6-later \'{\"omit\":3,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"h\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":2,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-flow 120 40 60 8 174
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":40,\"gap\":10,\"gone\":300}\' 88302
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":65,\"gap\":10,\"gone\":720}\' 88402
+x lossy 40 30 120 0 71 \'{\"lag\":20}\'
+x risk7-long \'{\"M\":12,\"X\":0,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+x lossy 30 25 60 0 72 \'{\"loses\":0.4}\'
+x risk2-window 60 limit 20 60 71
+x conv4-part 2 4 1 118 120 300 40 250 251,252,253,254,255,256
+x attacker4-start \'{\"seed\":97110,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+x conv3-start 10 5 0 10 105 60 128
+x attacker5-once norec 3 2 4 100 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x conv4-part 2 4 1 112 120 0 200 800 5288,5289,5290,5291,5292,5293,5294,5295
+x risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88402
+x omit5 omit=3,left=100,age=300 7101 7102 7103 7104 7105 7106 7107 7108
+x conv6-later \'{\"omit\":6,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":110,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":300}\' 88401 88402 88403
+x conv4-part 2 4 0 112 120 0 200 1500 7517,7518,7519,7520,7521,7522,7523,7524
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300,\"left\":40}\' 88411 88412 88413
+x attacker5-once norec 5 2 4 50 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x risk2-window 120 limit 20 60 82
+x attacker4-start \'{\"seed\":97112,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x omit5 omit=1,left=20 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker6-rec \'{\"pat\":\"h\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 112 120 0 200 1500 7209,7210,7211,7212,7213,7214,7215,7216
+x starts outage-fail 120 11
+x attacker3-flow 90 40 60 8 flat 1
+x conv6-later \'{\"omit\":0,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker4-start \'{\"seed\":508,\"habit\":{\"takes\":[600,1800]}}\'
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"kmm\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"lists\"}\' 97034 97035 97036
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":120}\' 88401 88402 88403
+x attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+x risk-many 120 8 30 \'{\"fails\":0.2,\"loses\":0.4}\'
+x conv4-part 2 4 0 116 120 0 200 2000 7525,7526,7527,7528,7529,7530,7531,7532
+x starts outage-fail 60 13
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"ee\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 118 120 0 200 1500 7533,7534,7535,7536,7537,7538,7539,7540
+x conv4-part 2 4 1 118 120 0 200 1500 7209,7210,7211,7212,7213,7214,7215,7216
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker5-once norec 3 2 4 108 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+x attacker-reopen 60 4 60 new 97657
+x risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":70}\' 901 902 903 904
+x risk2-flow 120 40 60 8 807
+x starts node 60 97239
+x risk4-start \'{\"N\":4,\"M\":2,\"pm\":120,\"left\":30}\' 5600 5601 5602 5603 5604 5605 5606 5607
+x omit5 omit=0,left=30 7101 7102 7103 7104 7105 7106 7107 7108
+x omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 97387 97388 97389 97390 97391 97392 97393 97394
+x omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 7209 7210 7211 7212 7213 7214 7215 7216
+x conv5-left \'{\"left\":100,\"mode\":\"dice\",\"sick\":60000,\"part\":0.5,\"M\":4,\"near\":3,\"far\":3}\' 5601 5602 5603 5604 5605 5606 5607 5608 5609 5610 5611 5612
+x risk2-flow 120 40 60 6 174
+x conv4-part 2 4 0 118 120 0 200 800 5152,5153,5154,5155,5156,5157,5158,5159
+x conv6-later \'{\"omit\":3,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+x omit5 omit=2,left=42,near=0,far=4 7301 7302 7303 7304 7305 7306 7307 7308
+x conv4-part 2 4 0 112 120 0 200 1500 5096,5097,5098,5099,5100,5101,5102,5103
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+x long7 \'{\"gone\":47,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x attacker6-rec \'{\"pat\":\"eee\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 7602
+x lossy 30 25 60 0 809 \'{\"nulls\":0.1}\'
+x conv4-part 2 4 0 112 120 0 200 2000 5136,5137,5138,5139,5140,5141,5142,5143
+x conv4-part 2 1 1 105 120 600 40 250 721,722,723,724,725,726
+x attacker5-once norec 2 2 4 108 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x lossy 60 6 60 0 73 \'{\"loses\":0.4}\'
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":55,\"omit\":3}\' 7601 7602 7603 7604
+x conv6-later \'{\"omit\":8,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker-dry 40 101 60 dry 100
+x attacker6-rec \'{\"pat\":\"eee\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 120 0 97280 \'{\"loses\":0.4}\'
+x conv6-later \'{\"omit\":5,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=3,left=120 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker6-rec \'{\"pat\":\"kh\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=2,left=50,near=0,far=4 7301 7302 7303 7304 7305 7306 7307 7308
+x risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":30}\' 901 902 903 904
+x conv6-later \'{\"omit\":5,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":121,\"omit\":5}\' 7601 7602 7603 7604
+x conv7-roll \'{\"K\":80,\"roll\":12,\"asks\":false}\' 97653 97654
+x lossy 60 6 60 0 72 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 807 \'{\"perSec\":1}\'
+x conv4-part 2 4 1 118 120 0 200 1500 5400,5401,5402,5403,5404,5405,5406,5407
+x omit5 omit=3,left=140 7101 7102 7103 7104 7105 7106 7107 7108
+x conv3-start 20 3 0 20 105 120 127
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"launch\"}\' 97088 97089 97090
+x more reopen 40 60 97662
+x attacker4-start \'{\"seed\":97128,\"habit\":{\"perSec\":1}}\'
+x attacker-dry 100 101 120 dry 100
+x conv3-start 4 2 0 8 100 120 131
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":121,\"omit\":5}\' 7601 7602 7603 7604
+x conv3-start 20 3 0 20 120 120 128
+x long7 \'{\"gone\":74,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"mem\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 97272 \'{\"nulls\":0.1}\'
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 403
+x conv6-later \'{\"omit\":4,\"wait\":60}\' 8831 8832 8833 8834
+x attacker5-once norec 5 2 4 100 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x long7 \'{\"gone\":47,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":60}\' 5528 5529 5530 5531 5532 5533
+x conv6-later \'{\"omit\":6,\"wait\":80,\"pm\":60}\' 7701 7702 7703 7704
+x lossy 30 25 60 0 812 \'{\"nulls\":0.1}\'
+x attacker7-byhand \'{\"K\":3,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 88521 88522 88523
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mmmm\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=2,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+x lossy 30 25 60 0 808 \'{\"nulls\":0.1}\'
+x conv4-part 2 4 1 118 120 0 40 250 401,402,403,404,405,406,407,408,409,410
+x conv6-later \'{\"omit\":0,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4}\' 8911 8912
+x conv6-later \'{\"omit\":2,\"wait\":40,\"pm\":120}\' 7701 7702 7703 7704
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88301
+x conv-idle 800 60 2500
+x conv6-later \'{\"omit\":0,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"N\":4,\"M\":2,\"pm\":120,\"left\":30}\' 5592 5593 5594 5595 5596 5597 5598 5599
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":720}\' 88401 88402 88403
+x risk2-flow 100 30 120 4 72 240 \'{\"short\":0.5}\'
+x conv6-later \'{\"omit\":2,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mmmmmm\",\"near\":0,\"left\":60}\' 97335 97336 97337 97338
+x conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false,\"habit\":{\"perSec\":1}}\' 301
+x omit5 omit=5,left=100,pm=60 7301 7302 7303 7304 7305 7306 7307 7308
+x conv5-left \'{\"M\":4,\"pm\":120,\"left\":55,\"omit\":5}\' 7601 7602 7603 7604
+x attacker4-start \'{\"seed\":97113,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x conv-atonce 40 30 120 30 53
+x attacker6-rec \'{\"pat\":\"e\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-window 60 control 30 45 71
+x attacker6-rec \'{\"pat\":\"ee\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv7-roll \'{\"K\":0,\"roll\":24,\"asks\":false,\"habit\":{\"perSec\":1}}\' 88601 88602
+x risk2-window 60 limit 20 60 79
+x attacker6-rec \'{\"pat\":\"mh\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker4-start \'{\"seed\":553,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+x conv3-start 20 3 0 20 120 120 127
+x attacker7-byhand \'{\"K\":1}\' 71
+x lossy 30 25 60 0 801 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"pat\":\"kkm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 809 \'{\"loses\":0.4}\'
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":43}\'
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":530}\' 97547 97548 97549
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":121,\"omit\":3}\' 70121 70122 70123 70124
+x lossy 30 25 60 0 803 \'{\"perSec\":1}\'
+x starts node 120 12
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":97670}\'
+x attacker4-start \'{\"seed\":97130,\"habit\":{\"fails\":0.3}}\'
+x conv6-later \'{\"omit\":1,\"wait\":80,\"pm\":120}\' 7701 7702 7703 7704
+x risk2-flow 120 40 60 6 97253
+x attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"mkm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":80}\' 901 902 903 904
+x attacker4-start \'{\"seed\":544,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker6-rec \'{\"pat\":\"eee\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+x risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":110,\"part\":0.5}\' 5474 5475 5476 5477 5478 5479
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"kmm\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":133,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"clean\"}\' 97007 97008 97009
+x attacker6-rec \'{\"M\":4,\"pat\":\"kmkmmee\",\"near\":0,\"pm\":60,\"when\":\"launch\",\"wait\":60}\' 81080 81081 81082
+x risk7-long3 \'{\"M\":18,\"X\":6,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":600}\' 88431 88432 88433
+x risk2-flow 120 40 60 8 805
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":640}\' 88401 88402 88403
+x attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,700],[1500,9000]],\"2\":[[2500,12000]]}}\' 91 92 93 94 95 96
+x attacker6-rec \'{\"M\":2,\"pat\":\"me\",\"near\":2,\"pm\":60,\"when\":\"launch\",\"wait\":60}\' 81240 81241 81242
+x attacker6-rec \'{\"M\":6,\"pat\":\"k\",\"near\":2,\"left\":60,\"pm\":60}\' 81010 81011 81012
+x lossy 30 25 60 0 77 \'{\"short\":0.5}\'
+x conv-atonce 80 80 120 0 97299
+x attacker4-start \'{\"seed\":97109,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"when\":\"launch\"}\' 7501 7502 7503
+x attacker7-byhand \'{\"K\":2,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker5-once norec 3 2 4 90 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x attacker4-start \'{\"seed\":571,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"ctl\":true}\' 7501 7502 7503
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"slow\"}\' 97061 97062 97063
+x omit5 omit=2,left=36 7101 7102 7103 7104 7105 7106 7107 7108
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"when\":\"launch\"}\' 88421 88422 88423
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 88501 88502 88503
+x attacker6-rec \'{\"pat\":\"kkmm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 75 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 141
+x conv5-left \'{\"M\":12,\"pm\":120,\"left\":145,\"omit\":2}\' 7601 7602 7603 7604
+x risk2-flow 100 30 120 4 72 240 \'{\"loses\":0.4}\'
+x risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":45}\' 901 902 903 904
+x conv-stream 60 30 60 10 97302
+x attacker5-once norec 3 2 4 108 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x conv6-later \'{\"omit\":2,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"ctl\":true}\' 8811 8812
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":55,\"omit\":2}\' 7601 7602 7603 7604
+x omit5 omit=2,left=48 7101 7102 7103 7104 7105 7106 7107 7108
+x long7 \'{\"gone\":95,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x conv6-later \'{\"omit\":6,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":0,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":5,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kh\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-flow 100 30 60 10 807 240 \'{\"fails\":0.3}\'
+x long7 \'{\"gone\":133,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":145,\"omit\":5}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x starts outage-hang 60 11
+x starts clean 60 12
+x conv4-part 2 4 0 100 120 0 200 2000 5048,5049,5050,5051,5052,5053,5054,5055
+x conv4-part 2 4 1 116 120 0 200 2000 7241,7242,7243,7244,7245,7246,7247,7248
+x conv-stream 60 30 60 10 71
+x starts clean 120 13
+x attacker5-once norec 2 2 4 90 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x attacker6-rec \'{\"pat\":\"eee\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 120 0 72 \'{\"fails\":0.3}\'
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":100}\' 97355 97356 97357 97358
+x attacker4-start \'{\"seed\":97111,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+x conv6-later \'{\"omit\":2,\"wait\":40,\"pm\":60}\' 7701 7702 7703 7704
+x more reopen 40 60 42
+x attacker7-byhand \'{\"K\":2,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 97631 97632 97633
+x conv5-left \'{\"M\":6,\"pm\":120,\"left\":145,\"omit\":3}\' 7601 7602 7603 7604
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":720}\' 88401 88402 88403
+x attacker3-flow 90 40 60 8 flat 3
+x long7 \'{\"gone\":80,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-start 4 2 0 8 110 120 132
+x long7 \'{\"gone\":74,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x conv7-roll \'{\"K\":0,\"asks\":false,\"habit\":{\"perSec\":1}}\' 301
+x lossy 30 25 60 0 97269 \'{\"loses\":0.4}\'
+x attacker4-start \'{\"seed\":97108}\'
+x long7 \'{\"gone\":74,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x long7 \'{\"gone\":80,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":100}\' 97315 97316 97317 97318
+x lossy 30 25 60 0 805 \'{\"loses\":0.4}\'
+x lossy 30 25 60 0 810 \'{\"short\":0.5}\'
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":145,\"omit\":2}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+x lossy 40 30 120 0 73 \'{\"nulls\":0.1}\'
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":55,\"omit\":3}\' 7601 7602 7603 7604
+x long7 \'{\"gone\":64,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x omit5 omit=4,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+x risk2-window 60 limit 20 60 81
+x conv6-later \'{\"omit\":6,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false}\' 301
+x conv-issue624 400 60
+x conv4-part 2 4 0 118 120 600 40 250 701,702,703,704,705,706
+x conv-atonce 60 60 60 0 97295
+x attacker6-rec \'{\"pat\":\"eee\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":1,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 60 0 71 \'{\"perSec\":1}\'
+x conv5-left \'{\"M\":6,\"pm\":120,\"left\":145,\"omit\":5}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"pat\":\"mh\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":0,\"gone\":600}\' 88441 88442 88443
+x risk2-flow 100 30 120 4 806 240 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"pat\":\"mem\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"N\":8,\"M\":2,\"ms\":[200,400],\"left\":[20,110],\"pm\":60}\' 901 902 903 904
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88401 88402 88403
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":50,\"omit\":4}\' 8841 8842 8843 8844
+x lossy 30 25 60 0 73 \'{\"fails\":0.3}\'
+x conv4-part 2 4 1 118 120 0 200 2000 5424,5425,5426,5427,5428,5429,5430,5431
+x lossy 60 6 120 0 73 \'{\"perSec\":4}\'
+x risk2-flow 100 30 60 10 72 240 \'{\"loses\":0.4}\'
+x attacker3-flow 90 40 60 8 new 808
+x conv5-left \'{\"left\":32,\"omit\":2}\' 70151 70152 70153 70154
+x risk2-flow 120 40 60 6 91
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":38,\"gap\":10,\"gone\":450}\' 88401
+x conv6-later \'{\"omit\":1,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+x long7 \'{\"gone\":110,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x conv5-left \'{\"M\":12,\"pm\":120,\"left\":100,\"omit\":2}\' 7601 7602 7603 7604
+x conv-back price 95 85 0 6
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"reads\"}\' 97055 97056 97057
+x conv5-left \'{\"M\":12,\"pm\":120,\"left\":121,\"omit\":5}\' 7601 7602 7603 7604
+x attacker3-flow 90 40 60 8 flat 8
+x conv6-later \'{\"omit\":8,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 7201 7202 7203 7204 7205 7206 7207 7208
+x conv-atonce 40 30 120 30 55
+x long7 \'{\"gone\":74,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"fails\"}\' 97019 97020 97021
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"reads\"}\' 97052 97053 97054
+x conv5-left \'{\"M\":4,\"pm\":120,\"left\":55,\"omit\":2}\' 7601 7602 7603 7604
+x attacker4-start \'{\"seed\":97123,\"habit\":{\"short\":0.5}}\'
+x risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":70}\' 901 902 903 904
+x long7 \'{\"gone\":79,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x lossy 30 25 60 0 810 \'{\"loses\":0.4}\'
+x attacker5-once norec 2 2 4 118 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x risk4-start \'{\"kind\":\"reads\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.8}\' 5486 5487 5488 5489 5490 5491
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":900}\' 97565 97566 97567
+x conv4-part 2 4 1 116 120 0 200 2000 7233,7234,7235,7236,7237,7238,7239,7240
+x conv4-part 2 4 1 100 120 0 200 800 5232,5233,5234,5235,5236,5237,5238,5239
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mmmm\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 7241 7242 7243 7244 7245 7246 7247 7248
+x conv4-part 2 4 0 112 120 0 200 1500 7501,7502,7503,7504,7505,7506,7507,7508
+x more reopen 40 60 97660
+x attacker5-once norec 3 2 4 50 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"km\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-start 10 5 0 10 105 60 97134
+x lossy 60 6 60 0 73 \'{\"nulls\":0.1}\'
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"km\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=3,left=80 7101 7102 7103 7104 7105 7106 7107 7108
+x omit5 omit=2,left=60,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+x conv5-left \'{\"left\":60,\"omit\":3}\' 70141 70142 70143 70144
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":570}\' 88402
+x conv6-later \'{\"omit\":6,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":2,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 120 0 97291 \'{\"short\":0.5}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"perSec\":4}\'
+x long7 \'{\"gone\":80,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+x conv7-roll \'{\"K\":40,\"roll\":12,\"asks\":false,\"habit\":{\"perSec\":1}}\' 97655 97656
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":145,\"omit\":3}\' 7601 7602 7603 7604
+x starts clean 60 13
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":30,\"gap\":10,\"gone\":120}\' 88202
+x conv7-away \'{\"gone\":95,\"left\":36,\"near\":2,\"pm\":120}\' 9095 9195 9295
+x risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":60}\' 5534 5535 5536 5537 5538 5539
+x attacker4-start \'{\"seed\":511}\'
+x conv7-away \'{\"gone\":100,\"left\":36,\"near\":2,\"pm\":120}\' 97478 97479 97480
+x attacker6-rec \'{\"pat\":\"kkmm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":1,\"wait\":40,\"pm\":120}\' 7701 7702 7703 7704
+x conv6-later \'{\"omit\":8,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 88401 88402 88403
+x conv4-part 2 1 1 95 120 600 40 250 721,722,723,724,725,726
+x attacker3-flow 90 40 60 8 flat 6
+x attacker4-start \'{\"seed\":97119,\"X\":240,\"XM\":8,\"his\":\"unit\",\"pm\":120}\'
+x attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"slow\"}\' 97070 97071 97072
+x long7 \'{\"gone\":64,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x long7 \'{\"gone\":90,\"near\":25,\"left\":60,\"pm\":60}\' 97439 97440 97441 97442
+x attacker4-start \'{\"seed\":502,\"X\":120,\"XM\":8,\"his\":\"worst\"}\'
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+x conv3-start 10 5 0 10 124 60 128
+x attacker3-flow 90 40 60 8 new 97267
+x conv3-start 4 2 0 8 60 120 132
+x risk2-flow 100 30 120 4 72 240 \'{\"perSec\":2}\'
+x lossy 30 25 60 0 812 \'{\"perSec\":1}\'
+x conv-atonce 40 40 60 0 25
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 97598 97599 97600
+x omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 7217 7218 7219 7220 7221 7222 7223 7224
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"me\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kkmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 3 6 0 100 120 0 200 1500 97223,97224,97225,97226,97227,97228,97229,97230
+x omit5 omit=6,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker4-start \'{\"seed\":509,\"M\":16,\"S\":3,\"N\":32,\"gap\":4,\"pm\":120,\"L\":12,\"ms\":400}\'
+x conv6-later \'{\"omit\":2,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 60 6 60 0 71 \'{\"perSec\":1}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":30,\"gap\":10,\"gone\":120}\' 88203
+x starts two-outage-hang 60 11
+x omit5 omit=0,left=60,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker4-start \'{\"seed\":97122,\"habit\":{\"short\":0.5}}\'
+x attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+x conv3-start 10 5 0 10 124 60 127
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"lists\"}\' 97040 97041 97042
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":42,\"slot\":400}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-start 10 5 0 10 120 120 122
+x risk4-start \'{\"kind\":\"reads\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.8}\' 5498 5499 5500 5501 5502 5503
+x attacker4-start \'{\"seed\":532,\"M\":16,\"S\":2,\"gap\":15,\"N\":12}\'
+x attacker-reopen 60 4 60 flat 3
+x lossy 30 25 60 0 804 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"pat\":\"h\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 152
+x conv6-later \'{\"omit\":4,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-start 10 5 0 10 124 60 97137
+x risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":70}\' 901 902 903 904
+x attacker6-rec \'{\"M\":6,\"pat\":\"mmm\",\"near\":2,\"left\":36,\"pm\":60}\' 82003 82004
+x attacker6-rec \'{\"pat\":\"e\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 112 120 0 200 1500 7233,7234,7235,7236,7237,7238,7239,7240
+x lossy 30 25 60 0 97268 \'{\"loses\":0.4}\'
+x conv4-part 2 4 1 118 120 0 200 800 711,712,713,714,715,716,717,718,719,720
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":720}\' 88401 88402 88403
+x conv-atonce 40 40 60 0 97292
+x attacker4-start \'{\"seed\":97114,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x long7 \'{\"gone\":31,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+x risk2-window 60 limit 20 60 82
+x attacker6-rec \'{\"M\":6,\"pat\":\"ehkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006 82007
+x lossy 40 30 120 0 71 \'{\"fails\":0.3}\'
+x risk4-start \'{\"kind\":\"lists\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7,\"sick\":7000}\' 5558 5559 5560 5561 5562 5563
+x lossy 40 30 120 0 72 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":69,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+x risk2-flow 100 30 120 4 71 240 \'{\"perSec\":2}\'
+x attacker6-rec \'{\"pat\":\"h\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":40,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x omit5 omit=3,left=125 7101 7102 7103 7104 7105 7106 7107 7108
+x risk2-flow 100 30 60 10 804 240 \'{\"fails\":0.3}\'
+x risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 97535 97536 97537
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":530}\' 88401 88402 88403
+x attacker5-once norec 5 2 4 90 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x attacker6-rec \'{\"pat\":\"km\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":3,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker4-start \'{\"seed\":552,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+x omit5 omit=4,left=138 7301 7302 7303 7304 7305 7306 7307 7308
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[3000,9000]]},\"habit\":{\"hangs\":0.15}}\' 94 95 96
+x risk2-flow 100 30 120 4 810 240 \'{\"short\":0.5}\'
+x starts node 120 97240
+x long7 \'{\"gone\":90,\"near\":0,\"left\":30,\"pm\":60}\' 97427 97428 97429 97430
+x risk2-flow 100 30 120 4 803 240 \'{\"short\":0.5}\'
+x attacker5-once norec 5 2 4 108 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x conv6-later \'{\"omit\":1,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 76 \'{\"loses\":0.4}\'
+x risk2-flow 100 30 60 10 72 240 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"pat\":\"eee\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 60 0 806 \'{\"perSec\":1}\'
+x lossy 30 25 60 0 73 \'{\"nulls\":0.1}\'
+x attacker6-rec \'{\"pat\":\"me\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":3,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 120 0 71 \'{\"perSec\":4}\'
+x lossy 40 30 120 0 804 \'{\"loses\":0.4}\'
+x attacker7-windows \'{\"M\":4,\"launch\":2,\"begin\":10,\"gone\":{\"2\":[[0,9000]],\"3\":[[0,15000]]}}\' 94 95 96
+x attacker6-rec \'{\"pat\":\"kkm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"M\":6,\"pat\":\"mmmmmmek\",\"near\":2,\"left\":36,\"pm\":60,\"miss\":[-1,-2]}\' 81150 81151 81152
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"short\":0.5}}\' 97619 97620 97621
+x conv6-later \'{\"omit\":1,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x many2 100 120 any
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+x attacker7-byhand \'{\"K\":2,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true}\' 88511 88512 88513
+x risk2-flow 100 30 60 10 72 240 \'{\"perSec\":1}\'
+x attacker-loss 40 30 120 0 51 0.4
+x risk2-flow 100 30 120 4 71 240 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":120}\' 88401 88402 88403
+x conv3-start 10 5 0 10 112 60 128
+x attacker6-rec \'{\"M\":3,\"pat\":\"hm\",\"near\":1,\"left\":36,\"pm\":60}\' 81120 81121 81122
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":43}\'
+x risk2-window 60 resume 112 0 79
+x lossy 40 40 60 0 72 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+x long7 \'{\"gone\":40,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x risk2-flow 120 40 60 8 92
+x conv6-later \'{\"omit\":2,\"wait\":25}\' 8801 8802 8803 8804
+x conv-issue623 80 100 120
+x conv6-later \'{\"omit\":5,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mkm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv-back worst 75 97665 0 6
+x conv4-part 2 4 1 100 120 0 200 2000 5264,5265,5266,5267,5268,5269,5270,5271
+x lossy 30 25 60 0 806 \'{\"loses\":0.4}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":450}\' 88401 88402 88403
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"launch\"}\' 97076 97077 97078
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]]},\"habit\":{\"fails\":0.4}}\' 94 95 96
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"left\":40}\' 88411 88412 88413
+x conv4-part 2 4 0 118 120 0 200 2000 5200,5201,5202,5203,5204,5205,5206,5207
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mm\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":530}\' 97559 97560 97561
+x conv4-part 2 4 0 116 120 0 200 2000 7517,7518,7519,7520,7521,7522,7523,7524
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":135,\"omit\":5}\' 8851 8852 8853 8854
+x attacker4-start \'{\"seed\":97121,\"habit\":{\"short\":0.5}}\'
+x long7 \'{\"gone\":55,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x conv-back price 105 81 0 6
+x conv6-later \'{\"omit\":3,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[3000,9000]]},\"habit\":{\"hangs\":0.15}}\' 91 92 93 94 95 96
+x starts node 60 11
+x long7 \'{\"gone\":31,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x conv6-later \'{\"omit\":0,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker4-start \'{\"seed\":97120,\"X\":240,\"XM\":8,\"his\":\"unit\",\"pm\":120}\'
+x lossy 30 25 60 0 811 \'{\"nulls\":0.1}\'
+x long7 \'{\"gone\":80,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x attacker3-flow 90 40 60 8 new 802
+x long7 \'{\"gone\":80,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"pat\":\"h\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+x starts outage-reads 120 12
+x lossy 30 25 60 0 72 \'{\"nulls\":0.1}\'
+x conv5-left \'{\"M\":6,\"pm\":120,\"left\":121,\"omit\":5}\' 7601 7602 7603 7604
+x risk2-flow 100 30 120 4 72 240 \'{\"nulls\":0.1}\'
+x risk-stale 60 48 10 stale 100 60 8
+x starts crash 120 11
+x lossy 40 30 120 0 811 \'{\"loses\":0.4}\'
+x lossy 30 25 60 0 71 \'{\"perSec\":1}\'
+x long7 \'{\"gone\":133,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+x conv3-start 10 5 0 10 120 60 128
+x attacker4-start \'{\"seed\":97125,\"habit\":{\"hangs\":0.2}}\'
+x attacker4-start \'{\"seed\":97129,\"habit\":{\"perSec\":1}}\'
+x risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":80}\' 5510 5511 5512 5513 5514 5515
+x conv6-later \'{\"omit\":1,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=5,left=112 7301 7302 7303 7304 7305 7306 7307 7308
+x attacker6-rec \'{\"pat\":\"mkm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=3,left=100,near=0 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker7-byhand \'{\"K\":3,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 88501 88502 88503
+x omit5 omit=5,left=138 7301 7302 7303 7304 7305 7306 7307 7308
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+x lossy 30 25 60 0 71 \'{\"nulls\":0.1}\'
+x attacker6-rec \'{\"pat\":\"kh\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=0,left=100,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+x conv4-part 2 4 0 110 60 0 40 250 309,310,311,312,313,314,315,316
+x long7 \'{\"gone\":110,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x conv5-left \'{\"left\":100,\"mode\":\"dice\",\"sick\":60000,\"part\":0.5,\"M\":4,\"near\":3,\"far\":3}\' 5613 5614 5615 5616 5617 5618 5619 5620 5621 5622 5623 5624
+x attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+x conv-back worst 60 81 0 6
+x lossy 40 30 120 0 801 \'{\"loses\":0.4}\'
+x lossy 30 25 60 0 73 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 803 \'{\"nulls\":0.1}\'
+x conv6-later \'{\"omit\":6,\"wait\":5,\"pm\":120}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mmm\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"kind\":\"reads\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.8}\' 901 902 903 904
+x attacker4-start \'{\"seed\":97132,\"habit\":{\"fails\":0.3}}\'
+x conv6-later \'{\"omit\":4,\"wait\":60}\' 70111 70112 70113 70114
+x conv6-later \'{\"omit\":3,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+x conv-atonce 40 40 60 0 97294
+x attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":36}\' 8821 8822 8823 8824
+x omit5 omit=2,left=50,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+x conv6-later \'{\"omit\":4,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 804 \'{\"nulls\":0.1}\'
+x attacker5-once norec 5 2 4 108 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x conv-atonce 20 20 120 0 53
+x omit5 omit=4,left=130 7101 7102 7103 7104 7105 7106 7107 7108
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88401 88402 88403
+x long7 \'{\"gone\":12,\"near\":25,\"left\":60,\"pm\":60}\' 97407 97408 97409 97410
+x conv-atonce 60 60 60 0 97296
+x starts outage-fail 60 11
+x risk7-long \'{\"M\":12,\"X\":0,\"pm\":120,\"N\":50,\"gap\":5,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+x attacker6-rec \'{\"pat\":\"me\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv-atonce 80 80 120 0 97298
+x conv4-part 2 4 0 118 120 0 200 2000 5192,5193,5194,5195,5196,5197,5198,5199
+x attacker5-once norec 2 2 4 10 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":450}\' 88401 88402 88403
+x starts outage-reads 120 97244
+x long7 \'{\"gone\":55,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+x lossy 40 30 60 0 72 \'{\"perSec\":1}\'
+x conv6-later \'{\"omit\":6,\"wait\":5,\"pm\":60}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"kh\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"M\":6,\"pat\":\"kemem\",\"near\":1,\"left\":30,\"pm\":120}\' 81280 81281 81282
+x conv3-start 1 6 0 4 125 60 234
+x lossy 40 30 120 0 73 \'{\"fails\":0.3}\'
+x omit5 omit=6,left=138 7301 7302 7303 7304 7305 7306 7307 7308
+x risk2-window 120 control 30 45 71
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+x conv6-later \'{\"omit\":2,\"wait\":25}\' 70101 70102 70103 70104
+x attacker7-windows \'{\"begin\":-60,\"M\":4,\"gone\":{\"1\":[[0,5000]],\"2\":[[2000,11000]],\"3\":[[0,16000]]},\"habit\":{\"hangs\":0.15}}\' 97586 97587 97588 97589 97590 97591
+x omit5 omit=3,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":720}\' 88401 88402 88403
+x conv4-part 2 4 1 100 120 0 200 1500 5248,5249,5250,5251,5252,5253,5254,5255
+x risk2-flow 100 30 60 10 72 240 \'{\"fails\":0.3}\'
+x attacker6-rec \'{\"M\":2,\"pat\":\"kmhhkkmmm\",\"near\":0,\"left\":36,\"pm\":60}\' 81290 81291 81292
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"M\":5,\"miss\":[-1,-2,-3],\"pat\":\"mmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"M\":3,\"pat\":\"m\",\"near\":2,\"left\":30,\"pm\":120}\' 81130 81131 81132
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"h\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":40,\"near\":25,\"left\":30,\"pm\":120}\' 97419 97420 97421 97422
+x conv6-later \'{\"omit\":3,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-flow 100 30 60 10 73 240 \'{\"loses\":0.4}\'
+x conv4-part 2 4 0 112 120 0 200 1500 7541,7542,7543,7544,7545,7546,7547,7548
+x long7 \'{\"gone\":74,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x attacker5-once norec 5 2 4 10 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":30}\' 901 902 903 904
+x risk2-window 120 limit 20 60 79
+x conv3-start 10 5 0 10 116 60 127
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"ee\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-window 120 limit 20 60 81
+x risk2-flow 100 30 60 10 72 240 \'{\"perSec\":2}\'
+x attacker6-rec \'{\"M\":3,\"pat\":\"m\",\"near\":0,\"pm\":60,\"when\":\"launch\",\"wait\":20}\' 81190 81191 81192
+x conv4-part 2 4 0 118 120 0 200 800 5160,5161,5162,5163,5164,5165,5166,5167
+x attacker7-byhand \'{\"K\":1,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 88521 88522 88523
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":70,\"omit\":5}\' 8841 8842 8843 8844
+x attacker-reopen 60 4 60 flat 1
+x attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":145,\"omit\":5}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+x risk4-400 120 701
+x omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 7225 7226 7227 7228 7229 7230 7231 7232
+x conv6-later \'{\"omit\":2,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 72 \'{\"fails\":0.3}\'
+x risk7-long2 \'{\"M\":27,\"X\":2,\"pm\":60,\"N\":50,\"gap\":0,\"at\":300,\"gone\":600,\"farask\":\"hold\"}\' 7401 7402
+x long7 \'{\"gone\":110,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"pat\":\"hm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv-stream 80 40 120 6 97301
+x attacker6-rec \'{\"pat\":\"e\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":110,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x attacker4-start \'{\"seed\":507,\"bad\":15000}\'
+x conv4-part 2 4 0 100 120 0 200 800 5000,5001,5002,5003,5004,5005,5006,5007
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+x risk-many 120 8 100
+x risk2-flow 100 30 120 4 97255 240 \'{\"short\":0.5}\'
+x risk2-flow 100 30 60 10 97263 240 \'{\"perSec\":1}\'
+x lossy 40 30 120 0 72 \'{\"perSec\":2}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":57,\"gap\":10,\"gone\":640}\' 88401
+x conv6-later \'{\"omit\":3,\"wait\":40,\"pm\":120}\' 7701 7702 7703 7704
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":100,\"omit\":2}\' 7601 7602 7603 7604
+x attacker4-start \'{\"seed\":97107}\'
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":610}\' 97490 97491 97492
+x attacker6-rec \'{\"M\":2,\"pat\":\"kem\",\"near\":0,\"left\":60,\"pm\":120}\' 81230 81231 81232
+x attacker5-once norec 2 2 4 100 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x attacker6-rec \'{\"pat\":\"mh\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 120 0 97289 \'{\"short\":0.5}\'
+x conv6-later \'{\"omit\":1,\"wait\":40,\"pm\":60}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"e\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":55,\"omit\":5}\' 7601 7602 7603 7604
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":900}\' 97505 97506 97507
+x omit5 omit=3,left=145,M=4 7301 7302 7303 7304 7305 7306 7307 7308
+x conv5-left \'{\"M\":6,\"pm\":120,\"left\":145,\"omit\":2}\' 7601 7602 7603 7604
+x starts two-outage-reads 120 12
+x attacker6-rec \'{\"pat\":\"kkm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 118 120 0 200 1500 7525,7526,7527,7528,7529,7530,7531,7532
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":120}\' 88401 88402 88403
+x attacker6-rec \'{\"pat\":\"ee\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"m\",\"near\":1,\"left\":100}\' 97307 97308 97309 97310
+x attacker-reopen 60 4 60 new 1
+x risk4-start \'{\"kind\":\"lists\",\"N\":4,\"M\":2,\"left\":80,\"part\":1,\"sick\":7000}\' 901 902 903 904
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":100}\' 97323 97324 97325 97326
+x long7 \'{\"gone\":110,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x conv6-later \'{\"omit\":0,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":12,\"pm\":120,\"left\":145,\"omit\":3}\' 7601 7602 7603 7604
+x conv5-left \'{\"M\":4,\"pm\":120,\"left\":145,\"omit\":5}\' 7601 7602 7603 7604
+x risk2-flow 100 30 60 10 71 240 \'{\"lag\":20}\'
+x starts outage-reads 60 11
+x drain 120 40 40 30
+x conv4-part 2 4 1 118 120 0 200 2000 97191,97192,97193,97194,97195,97196,97197,97198
+x omit5 omit=3,left=115 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker4-start \'{\"seed\":546,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x risk4-start \'{\"N\":8,\"M\":4,\"pm\":120,\"left\":30}\' 5656 5657 5658 5659 5660 5661 5662 5663
+x risk2-flow 120 40 60 10 172
+x conv5-left \'{\"M\":4,\"pm\":120,\"left\":121,\"omit\":3}\' 7601 7602 7603 7604
+x attacker3-stand 120 20 60 first worst 2 6
+x conv4-part 2 4 1 118 120 0 200 2000 5408,5409,5410,5411,5412,5413,5414,5415
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":400,\"when\":\"launch\"}\' 97571 97572 97573
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"me\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"K\":2,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 90 91 92
+x attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":145,\"omit\":0}\' 8801 8802 8803 8804
+x long7 \'{\"gone\":80,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x omit5 omit=2,left=36,near=0,far=4 7301 7302 7303 7304 7305 7306 7307 7308
+x conv4-part 2 4 1 118 120 0 200 1500 5384,5385,5386,5387,5388,5389,5390,5391
+x conv4-part 2 4 1 118 120 0 200 2000 97199,97200,97201,97202,97203,97204,97205,97206
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":121,\"omit\":2}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"kind\":\"reads\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.8}\' 5480 5481 5482 5483 5484 5485
+x attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"hm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":100,\"omit\":2}\' 7601 7602 7603 7604
+x attacker-reopen 60 4 60 flat 2
+x conv4-part 2 4 0 112 120 0 200 1500 7509,7510,7511,7512,7513,7514,7515,7516
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+x risk2-flow 100 30 120 4 809 240 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"pat\":\"e\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 60 0 812 \'{\"perSec\":1}\'
+x conv6-later \'{\"omit\":0,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":640}\' 88401 88402 88403
+x attacker6-rec \'{\"pat\":\"mkm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":0,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7}\' 5432 5433 5434 5435 5436 5437
+x conv4-part 2 4 1 100 120 600 40 250 861,862,863,864,865,866
+x omit5 omit=3,left=60,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+x conv5-left \'{\"M\":4,\"pm\":120,\"left\":55,\"omit\":3}\' 7601 7602 7603 7604
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":30,\"gap\":10,\"gone\":120}\' 88204
+x conv6-later \'{\"omit\":3,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 60 6 60 0 73 \'{\"perSec\":2}\'
+x conv4-part 2 4 1 112 120 0 200 800 5296,5297,5298,5299,5300,5301,5302,5303
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":120}\' 88401 88402 88403
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[0,6000]]},\"habit\":{\"takes\":[200,1200]}}\' 91 92 93 94 95 96
+x lossy 40 30 120 0 810 \'{\"loses\":0.4}\'
+x risk2-flow 100 30 60 10 808 240 \'{\"fails\":0.3}\'
+x attacker6-rec \'{\"pat\":\"mem\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-flow 120 40 60 6 93
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4}\' 84 85 86
+x conv7-away \'{\"gone\":110,\"left\":60,\"near\":0,\"pm\":60}\' 88701 88702 88703
+x lossy 40 30 120 0 806 \'{\"loses\":0.4}\'
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":120}\' 88401 88402 88403
+x conv4-part 2 4 1 118 120 600 40 250 861,862,863,864,865,866
+x omit5 omit=2,left=32 7101 7102 7103 7104 7105 7106 7107 7108
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":570}\' 88401
+x attacker7-byhand \'{\"K\":1}\' 71 72
+x attacker6-rec \'{\"pat\":\"\",\"near\":1,\"left\":55}\' 8821 8822 8823 8824
+x attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+x risk2-flow 120 40 60 8 93
+x starts two-outage-hang 120 97246
+x conv6-later \'{\"omit\":0,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 120 0 71 \'{\"nulls\":0.1}\'
+x attacker7-byhand \'{\"K\":2}\' 71 72
+x risk2-flow 120 40 60 10 175
+x conv4-part 2 4 0 116 120 0 200 2000 7533,7534,7535,7536,7537,7538,7539,7540
+x risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":70}\' 901 902 903 904
+x risk2-flow 120 40 60 8 171
+x attacker7-byhand \'{\"K\":4,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"short\":0.5}}\' 97646 97647 97648
+x risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7}\' 5450 5451 5452 5453 5454 5455
+x attacker3-flow 90 40 60 8 new 803
+x attacker-reopen 60 4 60 flat 97658
+x conv4-part 2 4 1 112 120 0 200 1500 97159,97160,97161,97162,97163,97164,97165,97166
+x conv6-later \'{\"omit\":8,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":4,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kkm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kkm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"fails\"}\' 97016 97017 97018
+x conv6-later \'{\"omit\":8,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker3-flow 90 40 60 8 new 97265
+x long7 \'{\"gone\":133,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x conv6-later \'{\"omit\":4,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mem\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kh\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x crowd 60 60 any
+x conv6-later \'{\"omit\":0,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":70}\' 901 902 903 904
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":610}\' 97550 97551 97552
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"slow\"}\' 97073 97074 97075
+x lossy 30 25 60 0 801 \'{\"loses\":0.4}\'
+x attacker4-start \'{\"seed\":514,\"gap\":10,\"N\":16}\'
+x conv5-left \'{\"M\":12,\"pm\":120,\"left\":145,\"omit\":5}\' 7601 7602 7603 7604
+x conv6-later \'{\"omit\":1,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":2,\"wait\":5,\"pm\":60}\' 97363 97364 97365 97366
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+x starts outage-reads 120 11
+x conv6-later \'{\"omit\":6,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kkmm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":100,\"omit\":5}\' 7601 7602 7603 7604
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":530}\' 88401 88402 88403
+x long7 \'{\"gone\":88,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x starts outage-fail 60 12
+x lossy 60 6 60 0 73 \'{\"lag\":20}\'
+x risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":42}\'
+x conv-atonce 60 60 60 0 97297
+x risk2-flow 120 40 60 6 171
+x conv6-later \'{\"omit\":4,\"wait\":40,\"pm\":120}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 152
+x conv4-part 2 4 1 100 120 0 200 1500 5240,5241,5242,5243,5244,5245,5246,5247
+x starts crash 120 13
+x attacker6-rec \'{\"pat\":\"mh\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"K\":1,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+x attacker4-start \'{\"seed\":97117,\"X\":120,\"XM\":8,\"his\":\"worst\"}\'
+x crowd 300 120 hopeless
+x long7 \'{\"gone\":88,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"M\":6,\"pat\":\"mmmmmemmm\",\"near\":1,\"left\":30,\"pm\":120,\"miss\":[-1,-2]}\' 81100 81101 81102
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82003 82004
+x conv4-part 2 4 1 112 120 0 200 1500 5312,5313,5314,5315,5316,5317,5318,5319
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+x long7 \'{\"gone\":69,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x attacker5-once norec 5 2 4 90 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x starts two-outage-hang 60 12
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":0,\"gone\":600}\' 7501 7502 7503
+x attacker6-rec \'{\"pat\":\"mh\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":121,\"omit\":2}\' 7601 7602 7603 7604
+x attacker5-once norec 2 2 4 108 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+x attacker3-flow 90 40 60 8 new 97264
+x risk4-start \'{\"N\":8,\"M\":4,\"pm\":60,\"left\":30}\' 5640 5641 5642 5643 5644 5645 5646 5647
+x conv6-later \'{\"omit\":6,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"hm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 0 118 120 0 200 1500 5168,5169,5170,5171,5172,5173,5174,5175
+x omit5 omit=4,left=112 7301 7302 7303 7304 7305 7306 7307 7308
+x attacker4-start \'{\"seed\":97116,\"X\":120,\"XM\":8,\"his\":\"worst\"}\'
+x risk2-flow 100 30 120 4 72 240 \'{\"lag\":20}\'
+x attacker7-windows \'{\"M\":3,\"begin\":20,\"N\":24,\"gap\":18,\"two\":20000,\"gone\":{\"1\":[[0,9000]],\"2\":[[4000,14000]]}}\' 94 95 96
+x conv5-left \'{\"M\":6,\"pm\":120,\"left\":100,\"omit\":2}\' 7601 7602 7603 7604
+x risk2-flow 120 40 60 8 94
+x attacker5-once norec 3 2 4 118 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x lossy 40 30 120 0 808 \'{\"loses\":0.4}\'
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":70}\' 901 902 903 904
+x lossy 30 25 60 0 804 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 8 91
+x lossy 30 25 60 0 75 \'{\"loses\":0.4}\'
+x conv6-later \'{\"omit\":0,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker3-flow 90 40 60 8 new 801
+x long7 \'{\"gone\":55,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x risk2-flow 100 30 60 10 809 240 \'{\"fails\":0.3}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":40,\"gap\":10,\"gone\":300}\' 88301
+x attacker6-rec \'{\"pat\":\"mh\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"left\":40}\' 88411 88412 88413
+x lossy 30 25 60 0 808 \'{\"loses\":0.4}\'
+x attacker4-start \'{\"seed\":564,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":30}\' 901 902 903 904
+x attacker6-rec \'{\"pat\":\"eee\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=2,left=42,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+x risk2-flow 100 30 60 10 71 240 \'{\"nulls\":0.1}\'
+x conv6-later \'{\"omit\":1,\"wait\":5,\"pm\":120}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-flow 100 30 60 10 71 240 \'{\"fails\":0.3}\'
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":[8,140]}\' 901 902 903 904
+x conv6-later \'{\"omit\":1,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-start 10 5 0 10 116 60 97136
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+x conv4-part 2 4 1 116 120 0 200 2000 7209,7210,7211,7212,7213,7214,7215,7216
+x attacker6-rec \'{\"pat\":\"mh\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=6,left=145 7101 7102 7103 7104 7105 7106 7107 7108
+x conv-back price 112 85 0 6
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 142
+x lossy 30 25 60 0 811 \'{\"loses\":0.4}\'
+x lossy 30 25 60 0 805 \'{\"short\":0.5}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 8811 8812
+x conv6-later \'{\"omit\":4,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":4,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 120 0 97287 \'{\"perSec\":1}\'
+x conv4-part 2 4 0 112 120 0 200 1500 7525,7526,7527,7528,7529,7530,7531,7532
+x attacker3-flow 90 40 60 8 flat 7
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"none\"}\' 97091 97092 97093
+x starts clean 120 11
+x starts outage-reads 60 12
+x conv-issue623 40 100 60
+x conv4-part 2 4 1 100 120 600 40 250 251,252,253,254,255,256
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mh\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mkm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 116 120 0 200 2000 7217,7218,7219,7220,7221,7222,7223,7224
+x omit5 omit=3,left=100,M=6 7101 7102 7103 7104 7105 7106 7107 7108
+x omit5 omit=3,left=40 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker6-rec \'{\"M\":5,\"miss\":[-1,-2,-3],\"pat\":\"mm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 118 120 0 40 250 711,712,713,714,715,716,717,718,719,720
+x long7 \'{\"gone\":23,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+x risk2-flow 120 40 60 6 97252
+x lossy 30 25 60 0 809 \'{\"perSec\":1}\'
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 97604 97605 97606
+x conv4-part 2 4 1 112 120 0 200 1500 7241,7242,7243,7244,7245,7246,7247,7248
+x attacker6-rec \'{\"pat\":\"e\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":40,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x long7 \'{\"gone\":40,\"near\":25,\"left\":30,\"pm\":60}\' 97415 97416 97417 97418
+x long7 \'{\"gone\":55,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x long7 \'{\"gone\":23,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x conv4-part 2 4 1 112 120 0 200 1500 7201,7202,7203,7204,7205,7206,7207,7208
+x attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+x risk2-flow 100 30 60 10 806 240 \'{\"fails\":0.3}\'
+x omit5 omit=5,left=145 7101 7102 7103 7104 7105 7106 7107 7108
+x starts two-outage-hang 120 12
+x starts two-outage-reads 120 11
+x risk2-flow 100 30 120 4 802 240 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 810 \'{\"perSec\":1}\'
+x attacker6-rec \'{\"pat\":\"mem\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 90 120 600 40 250 701,702,703,704,705,706
+x lossy 40 30 60 0 807 \'{\"perSec\":1}\'
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+x risk2-flow 100 30 60 10 97258 240 \'{\"fails\":0.3}\'
+x attacker7-byhand \'{\"K\":2,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 88521 88522 88523
+x conv5-left \'{\"M\":4,\"pm\":120,\"left\":145,\"omit\":3}\' 7601 7602 7603 7604
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300,\"when\":\"launch\"}\' 88421 88422 88423
+x long7 \'{\"gone\":31,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x attacker4-none 120 592 3000 400
+x attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+x conv4-part 2 4 0 100 120 0 200 2000 97215,97216,97217,97218,97219,97220,97221,97222
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7}\' 5438 5439 5440 5441 5442 5443
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mmm\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"none\"}\' 97094 97095 97096
+x conv6-later \'{\"omit\":5,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"left\":40}\' 88301
+x long7 \'{\"gone\":110,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x long7 \'{\"gone\":69,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x conv6-later \'{\"omit\":5,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 97274 \'{\"perSec\":1}\'
+x attacker7-byhand \'{\"K\":4,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"fails\":0.3}}\' 97643 97644 97645
+x lossy 40 30 60 0 804 \'{\"perSec\":1}\'
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":50,\"omit\":5}\' 8841 8842 8843 8844
+x lossy 30 25 60 0 809 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mm\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"me\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":60,\"omit\":5}\' 8841 8842 8843 8844
+x long7 \'{\"gone\":64,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x lossy 30 25 60 0 807 \'{\"nulls\":0.1}\'
+x risk2-flow 100 30 60 10 71 240 \'{\"loses\":0.4}\'
+x conv4-part 2 4 0 110 60 0 40 250 301,302,303,304,305,306,307,308
+x risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":60}\' 5540 5541 5542 5543 5544 5545
+x conv5-left \'{\"M\":4,\"pm\":120,\"left\":145,\"omit\":2}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"M\":4,\"pat\":\"k\",\"near\":1,\"left\":36,\"pm\":60,\"miss\":[-1,-2]}\' 81140 81141 81142
+x attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,4000]],\"2\":[[0,9000]],\"3\":[[0,14000]]}}\' 91 92 93 94 95 96
+x attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+x lossy 60 6 60 0 72 \'{\"fails\":0.3}\'
+x conv3-start 10 5 0 10 120 60 127
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+x omit5 omit=3,left=130,M=4 7301 7302 7303 7304 7305 7306 7307 7308
+x conv4-part 2 4 1 80 120 600 40 250 701,702,703,704,705,706
+x omit5 omit=5,left=100,M=4 7301 7302 7303 7304 7305 7306 7307 7308
+x attacker6-rec \'{\"M\":6,\"pat\":\"kkmmmk\",\"near\":1,\"pm\":60,\"when\":\"launch\",\"wait\":0}\' 81180 81181 81182
+x long7 \'{\"gone\":69,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x risk2-window 60 limit 20 60 97667
+x attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+x risk2-flow 100 30 120 4 71 240 \'{\"nulls\":0.1}\'
+x conv3-start 10 5 0 10 116 60 97135
+x risk2-flow 100 30 120 4 71 240 \'{\"lag\":20}\'
+x attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 7501 7502 7503
+x conv6-later \'{\"omit\":6,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 73 \'{\"perSec\":1}\'
+x attacker6-rec \'{\"pat\":\"eee\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 100 120 0 200 1500 5256,5257,5258,5259,5260,5261,5262,5263
+x long7 \'{\"gone\":110,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82007 82008 82009
+x conv4-part 2 4 1 112 120 0 200 1500 5320,5321,5322,5323,5324,5325,5326,5327
+x omit5 omit=3,left=100,M=4 7301 7302 7303 7304 7305 7306 7307 7308
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":55,\"omit\":3}\' 7601 7602 7603 7604
+x conv-atonce 80 80 120 0 25
+x lossy 60 6 60 0 71 \'{\"nulls\":0.1}\'
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":720}\' 88401 88402 88403
+x attacker6-rec \'{\"pat\":\"me\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+x omit5 omit=3,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+x conv6-later \'{\"omit\":8,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 73 \'{\"lag\":20}\'
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4}\' 81 82 83
+x lossy 30 25 60 0 806 \'{\"nulls\":0.1}\'
+x attacker6-rec \'{\"pat\":\"mem\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 0 116 120 0 200 2000 831,832,833,834,835,836,837,838
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":100,\"omit\":5}\' 7601 7602 7603 7604
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":121,\"omit\":3}\' 7601 7602 7603 7604
+x conv6-later \'{\"omit\":8,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":6,\"pm\":120,\"left\":121,\"omit\":3}\' 7601 7602 7603 7604
+x starts two-outage-reads 120 97248
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"lists\"}\' 97037 97038 97039
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":57,\"gap\":10,\"gone\":640}\' 88402
+x attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,700],[1500,9000]],\"2\":[[2500,12000]]}}\' 91 92 93
+x conv6-later \'{\"omit\":3,\"wait\":25,\"pm\":120}\' 97367 97368 97369 97370
+x long7 \'{\"gone\":12,\"near\":0,\"left\":30,\"pm\":60}\' 97395 97396 97397 97398
+x lossy 40 40 60 0 71 \'{\"loses\":0.4}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":38,\"gap\":10,\"gone\":450}\' 88402
+x conv4-part 3 6 0 110 120 0 40 250 301,302,303,304,305,306,307,308
+x attacker7-byhand \'{\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"K\":0}\' 7602
+x long7 \'{\"gone\":40,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x starts outage-hang 60 13
+x attacker7-windows \'{\"M\":4,\"launch\":2,\"begin\":10,\"gone\":{\"2\":[[0,9000]],\"3\":[[0,15000]]}}\' 91 92 93 94 95 96
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"lists\"}\' 97043 97044 97045
+x conv6-later \'{\"omit\":4,\"wait\":40,\"pm\":60}\' 7701 7702 7703 7704
+x conv6-later \'{\"omit\":0,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":36,\"gap\":6,\"habit\":{\"perSec\":1}}\' 81 82 83
+x conv6-later \'{\"omit\":0,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"K\":0,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+x risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7}\' 901 902 903 904
+x conv6-later \'{\"omit\":8,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":4,\"pm\":120,\"left\":100,\"omit\":3}\' 7601 7602 7603 7604
+x conv5-left \'{\"M\":12,\"pm\":120,\"left\":55,\"omit\":3}\' 7601 7602 7603 7604
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":90}\' 97520 97521 97522
+x risk2-flow 120 40 60 8 812
+x attacker4-start \'{\"seed\":542,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x conv-atonce 40 30 120 0 51
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"asks\":false}\' 81 82 83
+x long7 \'{\"gone\":80,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x conv4-part 2 4 0 100 120 0 200 1500 5032,5033,5034,5035,5036,5037,5038,5039
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":30}\' 901 902 903 904
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88401 88402 88403
+x attacker4-start \'{\"seed\":97127,\"habit\":{\"perSec\":1}}\'
+x attacker6-rec \'{\"pat\":\"hm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"N\":14,\"M\":2,\"S\":3,\"pm\":120,\"left\":[8,140],\"takes\":[200,2000]}\' 901 902 903 904
+x attacker5-once norec 3 2 4 90 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x long7 \'{\"gone\":40,\"near\":25,\"left\":60,\"pm\":60}\' 97423 97424 97425 97426
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+x omit5 omit=4,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mm\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+x conv6-later \'{\"omit\":6,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 120 0 73 \'{\"short\":0.5}\'
+x conv4-part 2 4 1 112 120 0 200 1500 97167,97168,97169,97170,97171,97172,97173,97174
+x risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":45}\' 901 902 903 904
+x conv6-later \'{\"omit\":8,\"wait\":80,\"pm\":60}\' 7701 7702 7703 7704
+x conv4-part 2 4 0 116 120 0 200 2000 7509,7510,7511,7512,7513,7514,7515,7516
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"K\":8,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 97610 97611 97612
+x lossy 60 6 120 0 71 \'{\"perSec\":4}\'
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":121,\"omit\":5}\' 7601 7602 7603 7604
+x omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 97379 97380 97381 97382 97383 97384 97385 97386
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+x conv5-left \'{\"M\":6,\"pm\":120,\"left\":121,\"omit\":2}\' 7601 7602 7603 7604
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"pm\":120,\"alone\":true}\' 88531 88532 88533
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300}\' 88401 88402 88403
+x omit5 omit=3,left=130 7101 7102 7103 7104 7105 7106 7107 7108
+x omit5 omit=4,left=120 7301 7302 7303 7304 7305 7306 7307 7308
+x long7 \'{\"gone\":133,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":120}\' 88401 88402 88403
+x conv6-later \'{\"omit\":3,\"wait\":80,\"pm\":60}\' 7701 7702 7703 7704
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":145,\"omit\":2}\' 7601 7602 7603 7604
+x long7 \'{\"gone\":88,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x conv6-later \'{\"omit\":4,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=5,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+x risk-many 120 1 100
+x attacker3-flow 90 40 60 8 new 810
+x attacker6-rec \'{\"pat\":\"kkmm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":5,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 120 0 72 \'{\"loses\":0.4}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":90}\' 97508 97509 97510
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+x long7 \'{\"gone\":88,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x conv6-later \'{\"omit\":6,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 97275 \'{\"perSec\":1}\'
+x attacker6-rec \'{\"pat\":\"mh\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x more reopen 40 60 41
+x attacker6-rec \'{\"M\":6,\"pat\":\"mmm\",\"near\":2,\"left\":36,\"pm\":60}\' 82001 82002
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"kmm\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=2,left=30 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker3-flow 90 40 60 8 new 97266
+x risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":90}\' 97532 97533 97534
+x risk2-flow 100 30 120 4 71 240 \'{\"fails\":0.3}\'
+x attacker7-byhand \'{\"K\":2,\"M\":4,\"N\":16,\"gap\":20,\"pm\":120,\"habit\":{\"perSec\":2}}\' 87 88 89
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":45}\' 901 902 903 904
+x conv4-part 2 4 1 120 120 1500 40 250 251
+x attacker-newdry 40 1 60 dry
+x lossy 40 30 60 0 73 \'{\"perSec\":2}\'
+x conv6-later \'{\"omit\":3,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":450}\' 88401 88402 88403
+x long7 \'{\"gone\":23,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x conv7-away \'{\"gone\":70,\"left\":34,\"near\":1,\"pm\":60}\' 88701 88702 88703
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88401 88402 88403
+x attacker6-rec \'{\"M\":2,\"pat\":\"ememhmmk\",\"near\":0,\"left\":110,\"pm\":60}\' 81210 81211 81212
+x risk2-window 60 limit 20 60 73
+x attacker5-once norec 5 2 4 10 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x conv7-roll \'{\"K\":0,\"roll\":24,\"asks\":false}\' 88601 88602
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"me\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 60 6 60 0 73 \'{\"fails\":0.3}\'
+x omit5 omit=8,left=112 7301 7302 7303 7304 7305 7306 7307 7308
+x omit5 omit=3,left=104 7301 7302 7303 7304 7305 7306 7307 7308
+x attacker4-start \'{\"seed\":525,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+x lossy 60 6 60 0 71 \'{\"perSec\":2}\'
+x attacker6-rec \'{\"pat\":\"kkmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":69,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"pat\":\"kkmm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"K\":2,\"asks\":false,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+x conv4-part 2 4 0 110 120 0 40 250 301,302,303,304,305,306,307,308
+x attacker4-start \'{\"seed\":97126,\"habit\":{\"hangs\":0.2}}\'
+x risk2-flow 120 40 60 10 173
+x attacker6-rec \'{\"pat\":\"hm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker4-start \'{\"seed\":524,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x lossy 60 6 60 0 73 \'{\"short\":0.5}\'
+x long7 \'{\"gone\":69,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x lossy 40 30 60 0 810 \'{\"perSec\":1}\'
+x long7 \'{\"gone\":95,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x conv4-part 2 4 1 118 120 0 200 1500 7509,7510,7511,7512,7513,7514,7515,7516
+x conv7-away \'{\"gone\":70,\"left\":40,\"near\":0,\"pm\":120}\' 9070 9170 9270
+x conv3-start 10 5 0 10 105 60 97133
+x lossy 40 30 120 0 97285 \'{\"nulls\":0.1}\'
+x starts two-outage-reads 60 13
+x risk2-flow 100 30 120 4 72 240 \'{\"fails\":0.3}\'
+x attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+x attacker4-start \'{\"seed\":583,\"habit\":{\"hangs\":0.2}}\'
+x risk2-flow 60 30 60 10 172
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":100,\"omit\":3}\' 7601 7602 7603 7604
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300}\' 88401 88402 88403
+x omit5 omit=3,left=106 7301 7302 7303 7304 7305 7306 7307 7308
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":45}\' 901 902 903 904
+x long7 \'{\"gone\":90,\"near\":25,\"left\":30,\"pm\":60}\' 97431 97432 97433 97434
+x lossy 30 25 60 0 97270 \'{\"loses\":0.4}\'
+x attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,700],[1500,9000]],\"2\":[[2500,12000]]}}\' 94 95 96
+x conv6-later \'{\"omit\":3,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"ee\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker3-flow 90 40 60 8 new 811
+x attacker6-rec \'{\"pat\":\"eee\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 118 120 0 200 1500 7225,7226,7227,7228,7229,7230,7231,7232
+x attacker6-rec \'{\"pat\":\"e\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-flow 100 30 60 10 97262 240 \'{\"perSec\":1}\'
+x attacker4-start \'{\"seed\":521,\"M\":24,\"S\":2,\"gap\":6}\'
+x attacker3-flow 90 40 60 8 new 812
+x attacker7-windows \'{\"M\":4,\"launch\":3,\"begin\":10,\"pm\":60,\"gone\":{\"1\":[[0,9000]],\"2\":[[0,15000]],\"3\":[[0,5000]]}}\' 91 92 93 94 95 96
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mmm\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":6,\"pm\":120,\"left\":100,\"omit\":3}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"M\":4,\"pat\":\"mkkmmmm\",\"near\":0,\"left\":80,\"pm\":120,\"miss\":[-1,-2]}\' 81020 81021 81022
+x risk2-window 120 limit 20 60 97669
+x conv4-part 2 4 1 118 120 0 200 1500 7201,7202,7203,7204,7205,7206,7207,7208
+x attacker5-once norec 5 2 4 118 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x attacker6-rec \'{\"pat\":\"ee\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-window 120 limit 20 60 71
+x attacker6-rec \'{\"pat\":\"ee\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":400,\"when\":\"launch\"}\' 97568 97569 97570
+x lossy 40 30 120 0 805 \'{\"loses\":0.4}\'
+x risk-many 120 40 100
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":900}\' 97517 97518 97519
+x lossy 30 25 60 0 77 \'{\"loses\":0.4}\'
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+x conv6-later \'{\"omit\":3,\"wait\":80,\"pm\":120}\' 7701 7702 7703 7704
+x drain 60 40 16 15
+x long7 \'{\"gone\":80,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x lossy 30 25 60 0 805 \'{\"nulls\":0.1}\'
+x attacker6-rec \'{\"pat\":\"mem\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":88,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x long7 \'{\"gone\":47,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":41}\'
+x conv7-away \'{\"gone\":80,\"left\":36,\"near\":2,\"pm\":60}\' 97475 97476 97477
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88101 88102 88103 88104 88105 88106
+x attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+x conv4-part 2 4 0 112 120 0 200 1500 5104,5105,5106,5107,5108,5109,5110,5111
+x conv6-later \'{\"omit\":4,\"wait\":5,\"pm\":120}\' 7701 7702 7703 7704
+x omit5 omit=3,left=108 7301 7302 7303 7304 7305 7306 7307 7308
+x conv4-part 2 4 1 112 120 0 200 800 5304,5305,5306,5307,5308,5309,5310,5311
+x attacker-spread 50 1 100 60
+x omit5 omit=5,left=130,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+x attacker6-rec \'{\"pat\":\"mem\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x starts two-outage-reads 60 97247
+x attacker6-rec \'{\"pat\":\"e\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=6,left=112 7301 7302 7303 7304 7305 7306 7307 7308
+x omit5 omit=4,left=145 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker4-start \'{\"seed\":522,\"M\":24,\"S\":2,\"gap\":6}\'
+x attacker6-rec \'{\"pat\":\"ee\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker5-once norec 2 2 4 50 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x attacker7-byhand \'{\"K\":1,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"fails\":0.3}}\' 97625 97626 97627
+x risk2-flow 120 40 60 8 808
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 0 112 120 0 200 800 5088,5089,5090,5091,5092,5093,5094,5095
+x lossy 60 6 120 0 72 \'{\"perSec\":4}\'
+x attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82001 82002
+x attacker4-start \'{\"seed\":551,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+x attacker4-start \'{\"seed\":97131,\"habit\":{\"fails\":0.3}}\'
+x attacker6-rec \'{\"pat\":\"kh\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-flow 100 30 60 10 801 240 \'{\"fails\":0.3}\'
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":300}\' 88401 88402 88403
+x lossy 40 30 60 0 809 \'{\"perSec\":1}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":610}\' 97514 97515 97516
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300,\"when\":\"launch\"}\' 88421 88422 88423
+x lossy 30 25 60 0 808 \'{\"perSec\":1}\'
+x conv4-part 2 4 0 112 120 0 200 1500 7533,7534,7535,7536,7537,7538,7539,7540
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":145,\"omit\":2}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"pat\":\"hm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kkm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+x risk2-flow 120 40 60 8 803
+x conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false,\"habit\":{\"perSec\":1}}\' 88601 88602
+x conv6-later \'{\"omit\":1,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv7-roll \'{\"K\":40,\"roll\":12,\"asks\":false}\' 97649 97650
+x risk4-start \'{\"kind\":\"reads\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.8}\' 5492 5493 5494 5495 5496 5497
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 97487 97488 97489
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]]},\"habit\":{\"fails\":0.4}}\' 91 92 93
+x attacker6-rec \'{\"M\":2,\"pat\":\"mmmhkkmek\",\"near\":1,\"left\":60,\"pm\":60}\' 81170 81171 81172
+x attacker6-rec \'{\"pat\":\"h\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":31,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":600}\' 88431 88432 88433
+x risk2-flow 100 30 60 10 97261 240 \'{\"perSec\":1}\'
+x attacker4-start \'{\"seed\":541,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+x lossy 40 30 120 0 97284 \'{\"nulls\":0.1}\'
+x lossy 30 25 60 0 71 \'{\"short\":0.5}\'
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":720}\' 88401 88402 88403
+x attacker6-rec \'{\"M\":2,\"pat\":\"kkkmk\",\"near\":2,\"left\":140,\"pm\":120}\' 81040 81041 81042
+x lossy 30 25 60 0 72 \'{\"short\":0.5}\'
+x starts crash 120 12
+x conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false}\' 88601 88602
+x attacker6-rec \'{\"pat\":\"ee\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":95,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+x conv6-later \'{\"omit\":8,\"wait\":80,\"pm\":120}\' 7701 7702 7703 7704
+x risk4-start \'{\"N\":6,\"M\":3,\"pm\":60,\"left\":30}\' 5616 5617 5618 5619 5620 5621 5622 5623
+x conv6-later \'{\"omit\":2,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"K\":3,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"asks\":false}\' 88501 88502 88503
+x conv3-start 10 5 0 10 112 60 127
+x attacker7-windows \'{\"begin\":-60,\"M\":4,\"gone\":{\"1\":[[0,5000]],\"2\":[[2000,11000]],\"3\":[[0,16000]]},\"habit\":{\"takes\":[200,1200]}}\' 97592 97593 97594 97595 97596 97597
+x conv6-later \'{\"omit\":4,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":450}\' 88401 88402 88403
+x long7 \'{\"gone\":260,\"near\":0,\"left\":30,\"pm\":60}\' 97459 97460 97461 97462
+x long7 \'{\"gone\":12,\"near\":25,\"left\":30,\"pm\":120}\' 97403 97404 97405 97406
+x long7 \'{\"gone\":40,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"m\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+x conv-stream 80 40 120 6 71
+x lossy 40 30 120 0 71 \'{\"loses\":0.4}\'
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"clean\"}\' 97013 97014 97015
+x attacker6-rec \'{\"pat\":\"mkm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 120 0 72 \'{\"lag\":20}\'
+x risk2-flow 100 30 120 4 811 240 \'{\"short\":0.5}\'
+x conv4-part 2 4 0 100 120 0 200 2000 5064,5065,5066,5067,5068,5069,5070,5071
+x lossy 40 30 120 0 812 \'{\"loses\":0.4}\'
+x conv6-later \'{\"omit\":6,\"wait\":80,\"pm\":120}\' 7701 7702 7703 7704
+x conv5-left \'{\"M\":4,\"pm\":120,\"left\":100,\"omit\":2}\' 7601 7602 7603 7604
+x conv6-later \'{\"omit\":2,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 808 \'{\"short\":0.5}\'
+x long7 \'{\"gone\":23,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv-back worst 75 81 0 6
+x conv3-start 4 2 0 8 105 120 135
+x starts outage-reads 60 13
+x risk4-start \'{\"kind\":\"lists\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7,\"sick\":7000}\' 5552 5553 5554 5555 5556 5557
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":450}\' 88401 88402 88403
+x attacker6-rec \'{\"pat\":\"km\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mem\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":720}\' 88401 88402 88403
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":65,\"gap\":10,\"gone\":720}\' 88401
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 142
+x attacker6-rec \'{\"M\":6,\"pat\":\"m\",\"near\":0,\"left\":36,\"pm\":120,\"miss\":[-1,-2]}\' 81200 81201 81202
+x conv6-later \'{\"omit\":1,\"wait\":5,\"pm\":60}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+x conv6-later \'{\"omit\":1,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":8,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker4-start \'{\"seed\":513,\"gap\":10,\"N\":16}\'
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"slow\"}\' 97064 97065 97066
+x risk2-flow 100 30 60 10 71 240 \'{\"perSec\":1}\'
+x long7 \'{\"gone\":64,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x long7 \'{\"gone\":69,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x conv4-part 2 4 0 100 120 0 200 1500 5024,5025,5026,5027,5028,5029,5030,5031
+x lossy 30 25 60 0 802 \'{\"nulls\":0.1}\'
+x conv4-part 2 4 0 116 120 0 40 250 801,802,803,804,805,806,807,808,809,810,811,812,813,814,815,816
+x risk2-flow 120 40 60 8 804
+x lossy 30 25 60 0 801 \'{\"nulls\":0.1}\'
+x lossy 40 30 120 0 97290 \'{\"short\":0.5}\'
+x conv6-later \'{\"omit\":2,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":640}\' 88401 88402 88403
+x conv4-part 2 4 1 118 120 0 200 800 5360,5361,5362,5363,5364,5365,5366,5367
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":60}\' 97351 97352 97353 97354
+x omit5 omit=2,left=32,near=0,far=4 7301 7302 7303 7304 7305 7306 7307 7308
+x conv4-part 2 4 1 118 120 0 200 2000 251,252,253,254,255,256
+x starts outage-hang 60 12
+x lossy 30 25 60 0 78 \'{\"short\":0.5}\'
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"reads\"}\' 97049 97050 97051
+x attacker4-start \'{\"seed\":506,\"ms\":400}\'
+x attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mkm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":80}\' 5516 5517 5518 5519 5520 5521
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"asks\":false}\' 88501 88502 88503
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"lists\"}\' 97031 97032 97033
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88401 88402 88403
+x long7 \'{\"gone\":47,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x conv5-left \'{\"left\":100,\"mode\":\"dice\",\"sick\":60000,\"lists\":0.5,\"M\":2,\"near\":2,\"far\":2}\' 5813 5814 5815 5816 5817 5818 5819 5820 5821 5822 5823 5824
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":610}\' 97562 97563 97564
+x attacker6-rec \'{\"pat\":\"eee\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006
+x conv6-later \'{\"omit\":5,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"N\":4,\"M\":2,\"pm\":60,\"left\":30}\' 5576 5577 5578 5579 5580 5581 5582 5583
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":100,\"omit\":3}\' 7601 7602 7603 7604
+x conv4-part 2 4 1 116 120 0 200 2000 7201,7202,7203,7204,7205,7206,7207,7208
+x attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+x long7 \'{\"gone\":133,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x conv4-part 2 4 1 112 120 0 200 1500 7225,7226,7227,7228,7229,7230,7231,7232
+x attacker6-rec \'{\"M\":2,\"pat\":\"mmmkemmmm\",\"near\":0,\"pm\":60,\"when\":\"launch\",\"wait\":60}\' 81050 81051 81052
+x long7 \'{\"gone\":55,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88401 88402 88403
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300}\' 88401 88402 88403
+x attacker4-start \'{\"seed\":562,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x long7 \'{\"gone\":69,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x conv4-part 2 4 1 100 120 0 200 2000 5272,5273,5274,5275,5276,5277,5278,5279
+x lossy 30 25 60 0 811 \'{\"perSec\":1}\'
+x conv6-later \'{\"omit\":1,\"wait\":0,\"pm\":60}\' 97359 97360 97361 97362
+x risk4-start \'{\"N\":6,\"M\":3,\"ms\":400,\"left\":30}\' 901 902 903 904
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88103
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":145,\"omit\":3}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+x starts outage-hang 120 11
+x attacker4-start \'{\"seed\":505,\"L\":20}\'
+x conv4-part 2 4 0 116 120 0 200 2000 7501,7502,7503,7504,7505,7506,7507,7508
+x long7 \'{\"gone\":88,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x risk2-flow 100 30 60 10 97260 240 \'{\"fails\":0.3}\'
+x attacker7-byhand \'{\"K\":3,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1},\"asks\":false}\' 88521 88522 88523
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":300}\' 88431 88432 88433
+x attacker7-windows \'{\"M\":4,\"launch\":3,\"begin\":10,\"pm\":60,\"gone\":{\"1\":[[0,9000]],\"2\":[[0,15000]],\"3\":[[0,5000]]}}\' 94 95 96
+x conv6-later \'{\"omit\":0,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":42}\'
+x attacker4-start \'{\"seed\":97106}\'
+x risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88403
+x omit5 omit=3,left=145,pm=60 7301 7302 7303 7304 7305 7306 7307 7308
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+x conv5-left \'{\"M\":12,\"pm\":120,\"left\":55,\"omit\":2}\' 7601 7602 7603 7604
+x conv6-later \'{\"omit\":3,\"wait\":5,\"pm\":60}\' 7701 7702 7703 7704
+x attacker7-byhand \'{\"K\":3,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true,\"asks\":false}\' 88511 88512 88513
+x risk-many 60 8 50
+x risk2-flow 100 30 120 4 97257 240 \'{\"short\":0.5}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":900}\' 97529 97530 97531
+x risk-stale 60 24 10 stale 60 60 8
+x conv4-part 2 4 0 100 120 0 200 800 5008,5009,5010,5011,5012,5013,5014,5015
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 97613 97614 97615
+x long7 \'{\"gone\":133,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[0,6000]]},\"habit\":{\"takes\":[200,1200]}}\' 94 95 96
+x lossy 40 30 120 0 73 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 8 173
+x risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":45}\' 901 902 903 904
+x starts outage-hang 120 12
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 401
+x attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":69,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x risk2-flow 100 30 120 4 805 240 \'{\"short\":0.5}\'
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 401 402 403
+x conv4-part 2 4 1 112 120 0 200 1500 7217,7218,7219,7220,7221,7222,7223,7224
+x risk2-flow 120 40 60 6 92
+x attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+x long7 \'{\"gone\":23,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x long7 \'{\"gone\":40,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x attacker4-start \'{\"seed\":97118,\"X\":240,\"XM\":8,\"his\":\"unit\",\"pm\":120}\'
+x risk2-flow 120 40 60 10 176
+x long7 \'{\"gone\":260,\"near\":25,\"left\":30,\"pm\":120}\' 97467 97468 97469 97470
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"km\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"h\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker-dry 40 101 60 dry 100 52
+x attacker6-rec \'{\"pat\":\"ee\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"none\"}\' 97103 97104 97105
+x attacker6-rec \'{\"pat\":\"kkmm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":640}\' 88401 88402 88403
+x lossy 30 25 60 0 74 \'{\"short\":0.5}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88106
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+x conv-stream 80 40 120 6 72
+x lossy 40 30 120 0 802 \'{\"loses\":0.4}\'
+x attacker7-byhand \'{\"K\":1,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 88501 88502 88503
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":530}\' 88401 88402 88403
+x attacker7-windows \'{\"M\":4,\"launch\":2,\"begin\":10,\"gone\":{\"2\":[[0,9000]],\"3\":[[0,15000]]}}\' 91 92 93
+x risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7}\' 5444 5445 5446 5447 5448 5449
+x conv4-part 2 4 1 112 120 0 200 2000 5344,5345,5346,5347,5348,5349,5350,5351
+x lossy 40 30 120 0 72 \'{\"nulls\":0.1}\'
+x risk2-window 120 resume 112 0 79
+x omit5 omit=5,left=145,M=4 7301 7302 7303 7304 7305 7306 7307 7308
+x starts outage-reads 60 97243
+x conv6-later \'{\"omit\":4,\"wait\":80,\"pm\":60}\' 7701 7702 7703 7704
+x conv4-part 2 1 1 105 120 300 40 250 721,722,723,724,725,726
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+x conv-stream 60 30 60 10 72
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":70,\"omit\":4}\' 8841 8842 8843 8844
+x lossy 60 6 60 0 72 \'{\"perSec\":2}\'
+x risk2-flow 60 30 60 10 171
+x risk4-start \'{\"N\":14,\"M\":2,\"S\":3,\"pm\":120,\"left\":[8,140]}\' 901 902 903 904
+x attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"ctl\":true}\' 88101 88102 88103
+x attacker4-start \'{\"seed\":97115,\"X\":120,\"XM\":8,\"his\":\"worst\"}\'
+x long7 \'{\"gone\":80,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x long7 \'{\"gone\":55,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x attacker4-start \'{\"seed\":573,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+x attacker7-byhand \'{\"K\":2,\"M\":12,\"N\":36,\"gap\":6,\"habit\":{\"perSec\":1}}\' 81 82 83
+x conv6-later \'{\"omit\":4,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"h\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":260,\"near\":25,\"left\":60,\"pm\":60}\' 97471 97472 97473 97474
+x attacker6-rec \'{\"pat\":\"kkmm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-start 10 30 20 4 125 120 123
+x lossy 40 30 60 0 808 \'{\"perSec\":1}\'
+x starts two-outage-hang 60 13
+x attacker4-start \'{\"seed\":97124,\"habit\":{\"hangs\":0.2}}\'
+x lossy 30 25 60 0 71 \'{\"loses\":0.4}\'
+x risk2-flow 100 30 60 10 802 240 \'{\"fails\":0.3}\'
+x omit5 omit=2,left=60,M=6 7101 7102 7103 7104 7105 7106 7107 7108
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":90}\' 97556 97557 97558
+x attacker3-flow 90 40 60 8 new 806
+x omit5 omit=3,left=145,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+x long7 \'{\"gone\":31,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":[25,140]}\' 901 902 903 904
+x attacker6-rec \'{\"M\":5,\"miss\":[-1,-2,-3],\"pat\":\"mm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 120 0 71 \'{\"perSec\":4}\'
+x long7 \'{\"gone\":55,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+x conv4-part 2 4 0 100 120 0 200 1500 5040,5041,5042,5043,5044,5045,5046,5047
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mh\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 151
+x risk2-flow 100 30 120 4 808 240 \'{\"short\":0.5}\'
+x attacker5-once norec 2 2 4 118 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x risk4-start \'{\"N\":8,\"M\":4,\"pm\":60,\"left\":30}\' 5648 5649 5650 5651 5652 5653 5654 5655
+x attacker7-byhand \'{\"K\":4,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 97607 97608 97609
+x risk-stale 120 100 10 stale 100 60 8
+x lossy 30 25 60 0 803 \'{\"loses\":0.4}\'
+x conv6-later \'{\"omit\":6,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mem\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":6,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker4-start \'{\"seed\":581,\"habit\":{\"short\":0.5}}\'
+x omit5 omit=3,left=130,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker6-rec \'{\"M\":2,\"pat\":\"mmkk\",\"near\":2,\"left\":30,\"pm\":120}\' 81070 81071 81072
+x lossy 60 6 60 0 72 \'{\"perSec\":1}\'
+x conv6-later \'{\"omit\":8,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kkm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mkm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 153
+x conv-back price 112 81 0 6
+x attacker7-byhand \'{\"K\":1,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true}\' 88511 88512 88513
+x omit5 omit=3,left=60,age=300 7101 7102 7103 7104 7105 7106 7107 7108
+x lossy 40 30 120 0 97283 \'{\"nulls\":0.1}\'
+x omit5 omit=0,left=40 7101 7102 7103 7104 7105 7106 7107 7108
+x conv6-later \'{\"omit\":4,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-start 10 5 0 10 120 60 124
+x omit5 omit=3,left=118 7301 7302 7303 7304 7305 7306 7307 7308
+x long7 \'{\"gone\":12,\"near\":25,\"left\":30,\"pm\":60}\' 97399 97400 97401 97402
+x conv7-roll \'{\"K\":0,\"asks\":false}\' 301
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":100,\"omit\":2}\' 7601 7602 7603 7604
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":121,\"omit\":2}\' 7601 7602 7603 7604
+x omit5 omit=8,left=120 7301 7302 7303 7304 7305 7306 7307 7308
+x long7 \'{\"gone\":23,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"none\"}\' 97100 97101 97102
+x attacker6-rec \'{\"pat\":\"m\",\"near\":0,\"left\":60}\' 97303 97304 97305 97306
+x conv6-later \'{\"omit\":4,\"wait\":5,\"pm\":60}\' 7701 7702 7703 7704
+x long7 \'{\"gone\":88,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x lossy 60 6 60 0 71 \'{\"loses\":0.4}\'
+x conv4-part 2 4 0 112 120 0 200 1500 97143,97144,97145,97146,97147,97148,97149,97150
+x lossy 30 25 60 0 802 \'{\"short\":0.5}\'
+x starts outage-fail 120 13
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":640}\' 88401 88402 88403
+x conv6-later \'{\"omit\":1,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":69,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x starts node 120 11
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+x lossy 40 30 60 0 803 \'{\"perSec\":1}\'
+x attacker7-windows \'{\"M\":4,\"launch\":3,\"begin\":10,\"pm\":60,\"gone\":{\"1\":[[0,9000]],\"2\":[[0,15000]],\"3\":[[0,5000]]}}\' 91 92 93
+x attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+x conv6-later \'{\"omit\":4,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 97278 \'{\"short\":0.5}\'
+x lossy 30 25 60 0 811 \'{\"short\":0.5}\'
+x long7 \'{\"gone\":74,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x attacker7-byhand \'{\"K\":2,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"fails\":0.3}}\' 97634 97635 97636
+x conv4-part 2 4 1 118 120 0 200 2000 5416,5417,5418,5419,5420,5421,5422,5423
+x risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":60}\' 5546 5547 5548 5549 5550 5551
+x conv4-part 2 4 0 112 120 0 200 800 5080,5081,5082,5083,5084,5085,5086,5087
+x attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+x conv3-start 20 3 0 20 112 120 97139
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"asks\":false}\' 88501 88502 88503
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":640}\' 88401 88402 88403
+x conv-atonce 80 80 120 0 97300
+x long7 \'{\"gone\":260,\"near\":25,\"left\":30,\"pm\":60}\' 97463 97464 97465 97466
+x lossy 40 30 120 0 73 \'{\"perSec\":2}\'
+x attacker6-rec \'{\"pat\":\"mh\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":4,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kh\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":4,\"pm\":120,\"left\":121,\"omit\":2}\' 7601 7602 7603 7604
+x lossy 30 25 60 0 801 \'{\"perSec\":1}\'
+x long7 \'{\"gone\":88,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x attacker7-byhand \'{\"K\":2,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1},\"asks\":false}\' 88521 88522 88523
+x starts two-outage-reads 120 13
+x attacker6-rec \'{\"pat\":\"kh\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-flow 100 30 120 4 807 240 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"M\":2,\"pat\":\"mmk\",\"near\":0,\"left\":36,\"pm\":120}\' 81060 81061 81062
+x conv6-later \'{\"omit\":5,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006 82007
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":100,\"omit\":3}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+x conv3-start 20 3 0 20 124 120 97142
+x conv4-part 2 4 1 100 120 0 200 2000 5280,5281,5282,5283,5284,5285,5286,5287
+x long7 \'{\"gone\":64,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+x attacker5-once norec 3 2 4 50 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x conv6-later \'{\"omit\":8,\"wait\":5,\"pm\":60}\' 7701 7702 7703 7704
+x conv-back worst 75 85 0 6
+x attacker6-rec \'{\"M\":4,\"pat\":\"mmkmmk\",\"near\":0,\"left\":80,\"pm\":120}\' 81270 81271 81272
+x lossy 30 25 60 0 97273 \'{\"nulls\":0.1}\'
+x omit5 omit=5,left=145,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 84 85 86
+x risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":610}\' 97538 97539 97540
+x starts node 60 13
+x conv-atonce 80 80 120 0 71
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":41}\'
+x long7 \'{\"gone\":79,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x conv4-part 3 6 0 110 120 0 40 250 309,310,311,312,313,314,315,316
+x attacker4-start \'{\"seed\":554,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+x conv4-part 2 4 0 100 120 0 200 800 5016,5017,5018,5019,5020,5021,5022,5023
+x risk2-flow 100 30 60 10 811 240 \'{\"fails\":0.3}\'
+x starts outage-hang 120 97242
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4,\"pm\":120,\"alone\":true}\' 88531 88532 88533
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":46,\"gap\":10,\"gone\":530}\' 88401
+x risk7-long \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+x omit5 omit=6,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+x conv4-part 2 4 0 118 120 0 200 1500 97183,97184,97185,97186,97187,97188,97189,97190
+x risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":45}\' 901 902 903 904
+x lossy 30 25 60 0 71 \'{\"perSec\":2}\'
+x long7 \'{\"gone\":95,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x risk4-start \'{\"kind\":\"lists\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7,\"sick\":7000}\' 5570 5571 5572 5573 5574 5575
+x attacker3-flow 90 40 60 8 flat 2
+x attacker6-rec \'{\"pat\":\"mkm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 804 \'{\"perSec\":1}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300}\' 88401 88402 88403
+x attacker6-rec \'{\"M\":2,\"pat\":\"hemmmkmek\",\"near\":0,\"left\":140,\"pm\":60}\' 81160 81161 81162
+x attacker3-refused 60 60 0.7 1 1 8
+x long7 \'{\"gone\":64,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x conv4-part 2 4 1 118 120 0 200 1500 5392,5393,5394,5395,5396,5397,5398,5399
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 241
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":145,\"omit\":5}\' 8801 8802 8803 8804
+x long7 \'{\"gone\":90,\"near\":25,\"left\":30,\"pm\":120}\' 97435 97436 97437 97438
+x conv-issue620 400 60
+x risk7-long2 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"habit\":{\"perSec\":1},\"gone\":600,\"farask\":\"hold\"}\' 7401 7402
+x lossy 60 6 60 0 72 \'{\"nulls\":0.1}\'
+x attacker7-byhand \'{\"K\":1,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 97601 97602 97603
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 97668
+x lossy 30 25 60 0 805 \'{\"perSec\":1}\'
+x omit5 omit=0,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":530}\' 97523 97524 97525
+x lossy 40 40 60 0 71 \'{\"short\":0.5}\'
+x attacker7-byhand \'{\"K\":2,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true,\"asks\":false}\' 88511 88512 88513
+x attacker3-flow 90 40 60 8 flat 5
+x lossy 40 30 60 0 801 \'{\"perSec\":1}\'
+x attacker3-flow 90 40 60 8 new 1
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88101
+x risk2-flow 100 30 60 10 73 240 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"M\":6,\"pat\":\"\",\"near\":2,\"left\":36,\"pm\":60}\' 82003 82004
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"when\":\"launch\"}\' 88421 88422 88423
+x attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+x risk2-flow 100 30 120 4 97256 240 \'{\"short\":0.5}\'
+x risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":110,\"part\":0.5}\' 5468 5469 5470 5471 5472 5473
+x attacker3-flow 90 40 60 8 new 807
+x conv6-later \'{\"omit\":2,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 88401 88402 88403
+x long7 \'{\"gone\":74,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x conv4-part 2 4 0 100 120 0 200 2000 97207,97208,97209,97210,97211,97212,97213,97214
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":145,\"omit\":3}\' 7601 7602 7603 7604
+x risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":41}\'
+x conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false}\' 302
+x attacker6-rec \'{\"M\":6,\"pat\":\"\",\"near\":2,\"left\":36,\"pm\":60}\' 82001 82002
+x long7 \'{\"gone\":110,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x lossy 40 30 120 0 97282 \'{\"loses\":0.4}\'
+x conv6-later \'{\"omit\":5,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 806 \'{\"short\":0.5}\'
+x risk2-flow 120 40 60 6 97254
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":42}\'
+x attacker5-once norec 2 2 4 100 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":55}\' 8821 8822 8823 8824
+x conv5-left \'{\"M\":12,\"pm\":120,\"left\":121,\"omit\":3}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":80,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x conv6-later \'{\"omit\":2,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+x long7 \'{\"gone\":88,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"pat\":\"kkm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":6,\"pm\":120,\"left\":100,\"omit\":5}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"m\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-start 10 5 0 10 105 60 127
+x conv6-later \'{\"omit\":6,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 118 120 0 200 800 5368,5369,5370,5371,5372,5373,5374,5375
+x long7 \'{\"gone\":170,\"near\":25,\"left\":60,\"pm\":60}\' 97455 97456 97457 97458
+x risk-many 60 30 60
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"fails\"}\' 97025 97026 97027
+x lossy 60 6 60 0 72 \'{\"loses\":0.4}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":450}\' 88401 88402 88403
+x risk2-flow 120 40 60 8 811
+x long7 \'{\"gone\":64,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x lossy 30 25 60 0 97276 \'{\"perSec\":1}\'
+x attacker6-rec \'{\"pat\":\"kh\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-start 10 5 0 10 116 60 128
+x risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":110,\"part\":0.5}\' 5462 5463 5464 5465 5466 5467
+x risk2-window 120 limit 20 60 73
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":30,\"gap\":10,\"gone\":120}\' 88201
+x conv3-start 20 3 0 20 124 120 97141
+x lossy 30 25 60 0 802 \'{\"perSec\":1}\'
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=2,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+x conv4-part 2 4 0 112 120 0 200 800 5072,5073,5074,5075,5076,5077,5078,5079
+x attacker7-windows \'{\"M\":3,\"begin\":20,\"N\":24,\"gap\":18,\"two\":20000,\"gone\":{\"1\":[[0,9000]],\"2\":[[4000,14000]]}}\' 91 92 93 94 95 96
+x attacker3-flow 90 40 60 8 new 809
+x lossy 30 25 60 0 72 \'{\"lag\":20}\'
+x risk2-flow 100 30 60 10 803 240 \'{\"fails\":0.3}\'
+x omit5 omit=2,left=36,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+x lossy 40 30 60 0 71 \'{\"perSec\":2}\'
+x starts two-outage-hang 120 11
+x omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 7217 7218 7219 7220 7221 7222 7223 7224
+x lossy 40 30 60 0 805 \'{\"perSec\":1}\'
+x attacker6-rec \'{\"pat\":\"h\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-flow 100 30 120 4 801 240 \'{\"short\":0.5}\'
+x starts clean 60 11
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+x omit5 omit=3,left=102 7301 7302 7303 7304 7305 7306 7307 7308
+x attacker7-byhand \'{\"K\":4,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 97640 97641 97642
+x conv4-part 2 4 1 105 120 0 200 2000 711,712,713,714,715,716
+x lossy 40 30 120 0 71 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"M\":4,\"miss\":[-1,-2],\"pat\":\"mm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"K\":1,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"short\":0.5}}\' 97628 97629 97630
+x attacker3-refused 60 60 0.7 97661 1 8
+x conv6-later \'{\"omit\":2,\"wait\":25}\' 9731
+x conv-dry2 24 100 120 1 12 1
+x attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+x conv4-part 2 4 0 118 120 0 200 1500 97175,97176,97177,97178,97179,97180,97181,97182
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":640}\' 88401 88402 88403
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":90}\' 97484 97485 97486
+x conv6-later \'{\"omit\":5,\"wait\":40,\"pm\":60}\' 97371 97372 97373 97374
+x attacker6-rec \'{\"M\":4,\"pat\":\"mm\",\"near\":0,\"left\":45,\"pm\":120,\"miss\":[-1,-2]}\' 81260 81261 81262
+x attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 60 6 120 0 71 \'{\"perSec\":2}\'
+x attacker7-byhand \'{\"K\":1,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1},\"asks\":false}\' 88521 88522 88523
+x risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":110,\"part\":0.5}\' 5456 5457 5458 5459 5460 5461
+x omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 7201 7202 7203 7204 7205 7206 7207 7208
+x long7 \'{\"gone\":79,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x attacker6-rec \'{\"pat\":\"km\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"kind\":\"none\",\"N\":6,\"M\":3,\"pm\":60,\"lonely\":400}\' 901 902 903 904
+x lossy 40 30 60 0 811 \'{\"perSec\":1}\'
+x attacker6-rec \'{\"pat\":\"mh\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=3,left=110 7101 7102 7103 7104 7105 7106 7107 7108
+x lossy 30 25 120 0 72 \'{\"perSec\":4}\'
+x conv-back price 112 97664 0 6
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":121,\"omit\":3}\' 9911 9912 9913 9914
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88401 88402 88403
+x attacker7-windows \'{\"gone\":{\"1\":[[0,6000]],\"2\":[[0,9000]]}}\' 71
+x attacker6-rec \'{\"pat\":\"e\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv-atonce 60 60 60 0 62
+x attacker6-rec \'{\"pat\":\"eee\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 7233 7234 7235 7236 7237 7238 7239 7240
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+x risk4-400 120 702 restart
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":60}\' 97343 97344 97345 97346
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"launch\"}\' 97082 97083 97084
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":610}\' 97526 97527 97528
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"kkmm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"hm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"M\":6,\"pat\":\"emkm\",\"near\":2,\"left\":30,\"pm\":120,\"miss\":[-1,-2]}\' 81000 81001 81002
+x conv6-later \'{\"omit\":2,\"wait\":5,\"pm\":120}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+x conv4-part 2 4 0 116 120 0 200 2000 7541,7542,7543,7544,7545,7546,7547,7548
+x attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":64,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+x long7 \'{\"gone\":95,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":1,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x starts node 60 12
+x risk2-flow 100 30 60 10 805 240 \'{\"fails\":0.3}\'
+x conv7-roll \'{\"K\":40,\"roll\":24,\"asks\":false}\' 97651 97652
+x attacker6-rec \'{\"M\":6,\"pat\":\"kekk\",\"near\":1,\"left\":60,\"pm\":60}\' 81110 81111 81112
+x risk2-flow 100 30 60 10 71 240 \'{\"short\":0.5}\'
+x conv5-left \'{\"M\":12,\"pm\":120,\"left\":55,\"omit\":5}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+x long7 \'{\"gone\":40,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x long7 \'{\"gone\":31,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x long7 \'{\"gone\":79,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":120}\' 88401 88402 88403
+x conv6-later \'{\"omit\":0,\"wait\":25}\' 70101 70102 70103 70104
+x conv6-later \'{\"omit\":0,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 802 \'{\"loses\":0.4}\'
+x conv-idle 400 60 1500
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":60}\' 97319 97320 97321 97322
+x attacker5-once norec 5 2 4 100 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x conv5-left \'{\"left\":100,\"mode\":\"dice\",\"sick\":60000,\"lists\":0.5,\"M\":2,\"near\":2,\"far\":2}\' 5801 5802 5803 5804 5805 5806 5807 5808 5809 5810 5811 5812
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 401
+x lossy 30 25 60 0 72 \'{\"perSec\":2}\'
+x attacker6-rec \'{\"pat\":\"h\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv-back worst 60 85 0 6
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 97666
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"ee\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker4-start \'{\"seed\":523,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x lossy 40 40 60 0 73 \'{\"loses\":0.4}\'
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"clean\"}\' 97004 97005 97006
+x attacker6-rec \'{\"pat\":\"me\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv-dry2 40 100 60 1 1 1
+x long7 \'{\"gone\":69,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":30}\' 901 902 903 904
+x attacker6-rec \'{\"pat\":\"km\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 0 110 120 0 40 250 309,310,311,312,313,314,315,316
+x risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":80}\' 5522 5523 5524 5525 5526 5527
+x attacker4-start \'{\"seed\":526,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+x attacker6-rec \'{\"M\":4,\"miss\":[-1,-2],\"pat\":\"mm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 0 118 120 0 200 1500 5184,5185,5186,5187,5188,5189,5190,5191
+x conv4-part 2 4 1 112 120 0 200 2000 5352,5353,5354,5355,5356,5357,5358,5359
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":300}\' 88401 88402 88403
+x conv6-later \'{\"omit\":1,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 810 \'{\"nulls\":0.1}\'
+x omit5 omit=2,left=40,M=6 7101 7102 7103 7104 7105 7106 7107 7108
+x conv4-part 2 4 0 112 120 0 200 1500 97151,97152,97153,97154,97155,97156,97157,97158
+x attacker3-flow 90 40 60 8 flat 4
+x attacker4-start \'{\"seed\":531,\"M\":16,\"S\":2,\"gap\":15,\"N\":12}\'
+x attacker6-rec \'{\"pat\":\"hm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+x conv6-later \'{\"omit\":4,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"km\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv-atonce 40 40 60 0 97293
+x omit5 omit=3,left=60,near=0 7101 7102 7103 7104 7105 7106 7107 7108
+x conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false,\"habit\":{\"perSec\":1}}\' 302
+x conv6-later \'{\"omit\":4,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"clean\"}\' 97001 97002 97003
+x lossy 30 25 60 0 806 \'{\"perSec\":1}\'
+x conv7-away \'{\"gone\":70,\"left\":40,\"near\":0,\"pm\":120}\' 88701 88702 88703
+x risk4-start \'{\"N\":6,\"M\":3,\"pm\":60,\"left\":30}\' 5608 5609 5610 5611 5612 5613 5614 5615
+x conv7-away \'{\"gone\":70,\"left\":34,\"near\":1,\"pm\":60}\' 9070 9170 9270
+x conv7-roll \'{\"K\":40,\"roll\":24,\"asks\":false,\"habit\":{\"perSec\":1}}\' 88601 88602
+x conv6-later \'{\"omit\":6,\"wait\":40,\"pm\":120}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":12,\"pm\":120,\"left\":100,\"omit\":3}\' 7601 7602 7603 7604
+x lossy 30 25 60 0 73 \'{\"loses\":0.4}\'
+x risk2-flow 100 30 120 4 71 240 \'{\"loses\":0.4}\'
+x lossy 40 30 120 0 97286 \'{\"perSec\":1}\'
+x attacker6-rec \'{\"pat\":\"e\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":5,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker5-once norec 2 2 4 50 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x attacker6-rec \'{\"pat\":\"kkmm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"hm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":6,\"pm\":120,\"left\":55,\"omit\":3}\' 7601 7602 7603 7604
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+x omit5 omit=2,left=52 7101 7102 7103 7104 7105 7106 7107 7108
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530,\"left\":40}\' 88411 88412 88413
+x conv6-later \'{\"omit\":8,\"wait\":40,\"pm\":60}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":3,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1},\"asks\":false}\' 88521 88522 88523
+x long7 \'{\"gone\":23,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x lossy 60 6 60 0 73 \'{\"perSec\":1}\'
+x risk2-flow 120 40 60 8 809
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[0,6000]]},\"habit\":{\"takes\":[200,1200]}}\' 91 92 93
+x conv3-start 4 2 0 8 110 120 232
+x conv4-part 2 4 1 118 120 0 100 1000 251,252,253,254,255,256
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88105
+x long7 \'{\"gone\":80,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x conv4-part 2 4 0 112 120 0 200 2000 5120,5121,5122,5123,5124,5125,5126,5127
+x conv4-part 2 4 1 118 120 0 200 1500 7517,7518,7519,7520,7521,7522,7523,7524
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":47,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":55}\' 70171 70172 70173 70174
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530,\"left\":40}\' 88411 88412 88413
+x attacker6-rec \'{\"M\":4,\"miss\":[-1,-2],\"pat\":\"mmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":40,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x long7 \'{\"gone\":74,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x conv6-later \'{\"omit\":6,\"wait\":40,\"pm\":60}\' 7701 7702 7703 7704
+x omit5 omit=3,left=60,M=6 7101 7102 7103 7104 7105 7106 7107 7108
+x long7 \'{\"gone\":79,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x starts outage-hang 60 97241
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 88401 88402 88403
+x conv7-away \'{\"gone\":95,\"left\":36,\"near\":2,\"pm\":120}\' 88701 88702 88703
+x risk2-flow 120 40 60 10 174
+x lossy 30 25 120 0 72 \'{\"perSec\":2}\'
+x lossy 40 30 120 0 809 \'{\"loses\":0.4}\'
+x conv4-part 2 4 1 118 120 0 40 250 251,252,253,254,255,256
+x attacker6-rec \'{\"pat\":\"kkm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"slow\"}\' 97067 97068 97069
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":43}\'
+x attacker3-refused 60 60 0.7 97659 1 8
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+x lossy 30 25 120 0 71 \'{\"perSec\":2}\'
+x omit5 omit=5,left=120 7301 7302 7303 7304 7305 7306 7307 7308
+x long7 \'{\"gone\":110,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x conv6-later \'{\"omit\":3,\"wait\":40,\"pm\":60}\' 7701 7702 7703 7704
+x lossy 60 6 120 0 72 \'{\"perSec\":2}\'
+x lossy 30 25 60 0 74 \'{\"loses\":0.4}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300,\"when\":\"launch\"}\' 88421 88422 88423
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":42,\"slot\":400}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 116 120 0 200 2000 7225,7226,7227,7228,7229,7230,7231,7232
+x long7 \'{\"gone\":170,\"near\":25,\"left\":30,\"pm\":120}\' 97451 97452 97453 97454
+x conv4-part 2 4 1 118 120 0 200 1500 7217,7218,7219,7220,7221,7222,7223,7224
+x attacker4-start \'{\"seed\":572,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+x attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,4000]],\"2\":[[0,9000]],\"3\":[[0,14000]]}}\' 94 95 96
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+x risk2-flow 120 40 60 10 171
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"M\":2,\"pat\":\"mmmeehmme\",\"near\":1,\"left\":45,\"pm\":120}\' 81220 81221 81222
+x attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":100,\"slot\":400}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 71 \'{\"lag\":20}\'
+x attacker6-rec \'{\"pat\":\"hm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"reads\"}\' 97058 97059 97060
+x conv4-part 2 4 1 118 120 1500 40 250 251,252,253,254,255,256
+x starts two-outage-hang 60 97245
+x long7 \'{\"gone\":79,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 8901 8902
+x conv4-part 2 4 0 118 120 0 200 1500 5176,5177,5178,5179,5180,5181,5182,5183
+x lossy 40 40 60 0 73 \'{\"short\":0.5}\'
+x starts crash 60 12
+x long7 \'{\"gone\":88,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x risk2-flow 100 30 60 10 71 240 \'{\"perSec\":2}\'
+x attacker3-remade 60 same 1 6 40
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+x lossy 30 25 120 0 73 \'{\"perSec\":2}\'
+x conv4-part 2 4 1 100 120 0 200 800 5224,5225,5226,5227,5228,5229,5230,5231
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":450}\' 88401 88402 88403
+x attacker4-start \'{\"seed\":584,\"habit\":{\"hangs\":0.2}}\'
+x long7 \'{\"gone\":47,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x lossy 30 25 60 0 97279 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=5,left=145,pm=60 7301 7302 7303 7304 7305 7306 7307 7308
+x risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":300}\' 88401 88402 88403
+x risk7-long \'{\"M\":15,\"X\":3,\"pm\":120,\"N\":50,\"gap\":5,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+x attacker-spread 50 25 100 60
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":97671}\'
+x risk2-flow 120 40 60 8 802
+x conv6-later \'{\"omit\":1,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv7-away \'{\"gone\":0,\"left\":60,\"near\":2,\"pm\":120}\' 900 910 920
+x conv4-part 2 4 1 118 120 600 40 250 701,702,703,704,705,706
+x lossy 60 6 60 0 71 \'{\"fails\":0.3}\'
+x starts clean 120 12
+x attacker7-windows \'{\"begin\":-60,\"M\":4,\"gone\":{\"1\":[[0,5000]],\"2\":[[2000,11000]],\"3\":[[0,16000]]},\"habit\":{\"fails\":0.4}}\' 97580 97581 97582 97583 97584 97585
+x risk7-long3 \'{\"M\":18,\"X\":6,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":600}\' 88301
+x conv6-later \'{\"omit\":1,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":610}\' 97502 97503 97504
+x attacker3-end 40 60 10 60 1 1 none
+x conv6-later \'{\"omit\":2,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"N\":6,\"M\":3,\"pm\":120,\"left\":30}\' 5632 5633 5634 5635 5636 5637 5638 5639
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mh\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 97277 \'{\"short\":0.5}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":0,\"gone\":300}\' 88441 88442 88443
+x lossy 60 6 120 0 73 \'{\"perSec\":2}\'
+x risk2-flow 100 30 60 10 72 240 \'{\"lag\":20}\'
+x conv7-away \'{\"gone\":110,\"left\":60,\"near\":0,\"pm\":60}\' 90110 91110 92110
+x attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,4000]],\"2\":[[0,9000]],\"3\":[[0,14000]]}}\' 91 92 93
+x conv-atonce 16 15 60 0 54
+x attacker-loss 16 15 60 0 54 0.4
+x omit5 omit=3,left=100,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+x risk2-flow 120 40 60 6 172
+x conv6-later \'{\"omit\":6,\"wait\":80,\"pm\":120}\' 97375 97376 97377 97378
+x attacker7-byhand \'{\"K\":2,\"alone\":true,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+x risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":30}\' 901 902 903 904
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":100}\' 97331 97332 97333 97334
+x conv3-start 20 3 0 20 105 120 128
+x lossy 40 30 120 0 807 \'{\"loses\":0.4}\'
+x attacker4-start \'{\"seed\":512}\'
+x attacker5-once norec 2 2 4 90 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+x lossy 30 25 60 0 807 \'{\"loses\":0.4}\'
+x conv6-later \'{\"omit\":2,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"kind\":\"lists\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7,\"sick\":7000}\' 5564 5565 5566 5567 5568 5569
+x attacker7-byhand \'{\"K\":3,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true}\' 88511 88512 88513
+x starts two-outage-reads 60 12
+x lossy 30 25 60 0 97271 \'{\"nulls\":0.1}\'
+x risk2-flow 120 40 60 6 173
+x conv4-part 2 4 1 118 120 0 200 800 5376,5377,5378,5379,5380,5381,5382,5383
+x long7 \'{\"gone\":64,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x more reopen 40 60 43
+x lossy 30 25 60 0 72 \'{\"perSec\":1}\'
+x conv6-later \'{\"omit\":2,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 0 112 120 0 200 2000 5128,5129,5130,5131,5132,5133,5134,5135
+x lossy 30 25 60 0 807 \'{\"short\":0.5}\'
+x long7 \'{\"gone\":79,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x long7 \'{\"gone\":31,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+x attacker6-rec \'{\"M\":4,\"miss\":[-1,-2],\"pat\":\"mmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 7601
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":55,\"omit\":5}\' 7601 7602 7603 7604
+x attacker3-end 40 60 10 60 1 1 worst
+x risk4-start \'{\"N\":8,\"M\":4,\"pm\":120,\"left\":30}\' 5664 5665 5666 5667 5668 5669 5670 5671
+x long7 \'{\"gone\":47,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+x lossy 30 25 60 0 78 \'{\"loses\":0.4}\'
+x lossy 40 30 120 0 803 \'{\"loses\":0.4}\'
+x attacker7-byhand \'{\"K\":1,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true,\"asks\":false}\' 88511 88512 88513
+x risk7-long3 \'{\"M\":18,\"X\":6,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":300}\' 88431 88432 88433
+x attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":36}\' 70161 70162 70163 70164
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 401 402 403
+x conv6-later \'{\"omit\":4,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-flow 100 30 60 10 97259 240 \'{\"fails\":0.3}\'
+x attacker7-byhand \'{\"K\":3}\' 71 72
+x omit5 omit=3,left=112 7301 7302 7303 7304 7305 7306 7307 7308
+x conv4-part 2 4 1 118 120 0 200 1500 7233,7234,7235,7236,7237,7238,7239,7240
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 88401 88402 88403
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 403
+x risk4-start \'{\"kind\":\"launch\",\"N\":4,\"M\":4,\"pm\":60,\"left\":60}\' 901 902 903 904
+x long7 \'{\"gone\":23,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":60,\"omit\":4}\' 8841 8842 8843 8844
+x attacker6-rec \'{\"pat\":\"mem\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mem\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":95,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+x long7 \'{\"gone\":69,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x conv-back price 95 97663 0 6
+x attacker6-rec \'{\"pat\":\"eee\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 118 120 0 200 1500 7241,7242,7243,7244,7245,7246,7247,7248
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":900}\' 97553 97554 97555
+x risk4-start \'{\"kind\":\"none\",\"N\":6,\"M\":3,\"pm\":120,\"lonely\":1500}\' 901 902 903 904
+x risk2-flow 100 30 120 4 812 240 \'{\"short\":0.5}\'
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":300}\' 88431 88432 88433
+x attacker6-rec \'{\"pat\":\"kkm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":5,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 81090 81091 81092
+x long7 \'{\"gone\":64,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x conv4-part 2 4 1 100 120 0 200 800 5216,5217,5218,5219,5220,5221,5222,5223
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":121,\"omit\":3}\' 7601 7602 7603 7604
+x risk4-start \'{\"N\":6,\"M\":3,\"pm\":120,\"left\":30}\' 5624 5625 5626 5627 5628 5629 5630 5631
+x risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":900}\' 97541 97542 97543
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]]},\"habit\":{\"fails\":0.4}}\' 91 92 93 94 95 96
+x attacker6-rec \'{\"pat\":\"mh\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"fails\"}\' 97028 97029 97030
+x conv4-part 2 4 1 118 120 0 200 1500 7501,7502,7503,7504,7505,7506,7507,7508
+x lossy 40 30 60 0 802 \'{\"perSec\":1}\'
+x lossy 40 30 60 0 72 \'{\"perSec\":2}\'
+x omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 7209 7210 7211 7212 7213 7214 7215 7216
+x conv6-later \'{\"omit\":2,\"wait\":5,\"pm\":60}\' 7701 7702 7703 7704
+x conv4-part 2 4 1 112 120 0 200 2000 5336,5337,5338,5339,5340,5341,5342,5343
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":42}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 97511 97512 97513
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kh\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":5,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 73 \'{\"perSec\":2}\'
+x omit5 omit=6,left=120 7301 7302 7303 7304 7305 7306 7307 7308
+x starts node 120 13
+x conv6-later \'{\"omit\":6,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-start 10 5 0 10 124 60 97138
+x lossy 40 30 120 0 97288 \'{\"perSec\":1}\'
+x omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 7241 7242 7243 7244 7245 7246 7247 7248
+x long7 \'{\"gone\":133,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+x conv6-later \'{\"omit\":8,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"K\":0}\' 7601
+x attacker6-rec \'{\"pat\":\"mmmmmm\",\"near\":1,\"left\":100}\' 97339 97340 97341 97342
+x omit5 omit=2,left=26 7101 7102 7103 7104 7105 7106 7107 7108
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":55,\"omit\":2}\' 7601 7602 7603 7604
+x attacker3-flow 90 40 60 8 new 804
+x risk2-flow 120 40 60 8 97251
+x conv7-roll \'{\"K\":40,\"roll\":24,\"asks\":false}\' 88601 88602
+x attacker6-rec \'{\"pat\":\"mkm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 3 6 0 118 120 0 200 2000 251,252,253,254,255,256
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":640}\' 88401 88402 88403
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"when\":\"launch\"}\' 88421 88422 88423
+x lossy 30 25 60 0 76 \'{\"short\":0.5}\'
+x conv3-start 4 2 0 8 125 60 233
+x conv-atonce 40 30 120 30 54
+x conv3-start 4 2 0 8 125 60 133
+x risk2-flow 100 30 60 10 812 240 \'{\"fails\":0.3}\'
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker4-start \'{\"seed\":563,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x starts outage-reads 120 13
+x attacker5-once norec 3 2 4 10 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x risk2-flow 120 40 60 8 97250
+x long7 \'{\"gone\":74,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x conv4-part 2 4 1 90 120 600 40 250 861,862,863,864,865,866
+x omit5 omit=8,left=138 7301 7302 7303 7304 7305 7306 7307 7308
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":720}\' 88401 88402 88403
+x attacker4-none 60 591 1500 240
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"left\":40}\' 88302
+x attacker7-windows \'{\"M\":3,\"begin\":20,\"N\":24,\"gap\":18,\"two\":20000,\"gone\":{\"1\":[[0,9000]],\"2\":[[4000,14000]]}}\' 91 92 93
+x attacker6-rec \'{\"M\":6,\"pat\":\"mmm\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006
+x conv5-left \'{\"left\":100,\"omit\":3}\' 8811 8812 8813 8814
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":64,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x long7 \'{\"gone\":47,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+x attacker6-rec \'{\"pat\":\"kh\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 112 120 0 200 1500 5328,5329,5330,5331,5332,5333,5334,5335
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 402
+x lossy 40 30 60 0 73 \'{\"perSec\":1}\'
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":55,\"omit\":5}\' 7601 7602 7603 7604
+x conv6-later \'{\"omit\":2,\"wait\":80,\"pm\":60}\' 7701 7702 7703 7704
+x omit5 omit=1,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker6-rec \'{\"M\":5,\"miss\":[-1,-2,-3],\"pat\":\"mmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv3-turn \'{}\' 40 8 120 141
+x conv6-later \'{\"omit\":3,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv-atonce 60 60 60 0 61
+x lossy 40 30 120 0 73 \'{\"lag\":20}\'
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":90}\' 97544 97545 97546
+x attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+x lossy 60 6 60 0 71 \'{\"lag\":20}\'
+x omit5 omit=2,left=40,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+x conv4-part 2 4 0 116 120 0 100 600 821,822,823,824,825,826,827,828
+x conv5-left \'{\"M\":4,\"pm\":120,\"left\":121,\"omit\":5}\' 7601 7602 7603 7604
+x conv5-left \'{\"M\":12,\"pm\":120,\"left\":121,\"omit\":2}\' 7601 7602 7603 7604
+x conv7-away \'{\"gone\":150,\"left\":36,\"near\":2,\"pm\":60}\' 97481 97482 97483
+x attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+x omit5 omit=3,left=130,pm=60 7301 7302 7303 7304 7305 7306 7307 7308
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":100}\' 97347 97348 97349 97350
+x conv4-part 2 4 0 90 120 0 200 2000 831,832,833,834,835,836
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"launch\"}\' 97079 97080 97081
+x lossy 40 30 120 0 97281 \'{\"loses\":0.4}\'
+x risk2-flow 120 40 60 8 801
+x lossy 40 30 120 0 71 \'{\"perSec\":2}\'
+x attacker3-refused 60 60 0.7 2 1 8
+x attacker5-once norec 2 2 4 10 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+x long7 \'{\"gone\":95,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+x long7 \'{\"gone\":40,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+x attacker4-start \'{\"seed\":582,\"habit\":{\"short\":0.5}}\'
+x conv6-later \'{\"omit\":5,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":40,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":100,\"slot\":400}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+x omit5 omit=5,left=130,M=4 7301 7302 7303 7304 7305 7306 7307 7308
+x long7 \'{\"gone\":40,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x lossy 40 40 60 0 72 \'{\"loses\":0.4}\'
+x omit5 omit=1,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+x conv5-left \'{\"M\":6,\"pm\":120,\"left\":55,\"omit\":5}\' 7601 7602 7603 7604
+x omit5 omit=3,left=130,M=6 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker6-rec \'{\"pat\":\"h\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 60 6 60 0 71 \'{\"short\":0.5}\'
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":530}\' 88401 88402 88403
+x conv6-later \'{\"omit\":8,\"wait\":40,\"pm\":120}\' 7701 7702 7703 7704
+x risk-limit 60 48 10 limit 8 30
+x attacker6-rec \'{\"pat\":\"mkm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":0,\"wait\":25}\' 8801 8802 8803 8804
+x attacker6-rec \'{\"pat\":\"mkm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 30 25 60 0 803 \'{\"short\":0.5}\'
+x attacker6-rec \'{\"pat\":\"me\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk2-flow 120 40 60 8 806
+x long7 \'{\"gone\":40,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x conv6-later \'{\"omit\":1,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 60 6 60 0 72 \'{\"lag\":20}\'
+x conv6-later \'{\"omit\":3,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":74,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+x attacker6-rec \'{\"M\":6,\"pat\":\"mmmme\",\"near\":1,\"left\":140,\"pm\":60,\"miss\":[-1,-2]}\' 81250 81251 81252
+x attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":60}\' 97327 97328 97329 97330
+x conv6-later \'{\"omit\":6,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv-back price 95 81 0 6
+x conv-atonce 40 40 60 0 71
+x attacker4-start \'{\"seed\":585,\"X\":120,\"XM\":8,\"his\":\"all\",\"L\":16}\'
+x attacker6-rec \'{\"pat\":\"kkmm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"me\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x starts outage-hang 120 13
+x conv6-later \'{\"omit\":2,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":170,\"near\":0,\"left\":30,\"pm\":60}\' 97443 97444 97445 97446
+x conv6-later \'{\"omit\":3,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=2,left=32,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+x conv4-part 3 6 0 100 120 0 200 1500 97231,97232,97233,97234,97235,97236,97237,97238
+x conv7-away \'{\"gone\":0,\"left\":60,\"near\":2,\"pm\":120}\' 88701 88702 88703
+x omit5 omit=3,left=100,pm=60 7301 7302 7303 7304 7305 7306 7307 7308
+x conv3-start 20 3 0 20 112 120 97140
+x risk4-start \'{\"N\":4,\"M\":2,\"pm\":60,\"left\":30}\' 5584 5585 5586 5587 5588 5589 5590 5591
+x attacker6-rec \'{\"pat\":\"me\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":8,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":55,\"omit\":2}\' 7601 7602 7603 7604
+x attacker5-once norec 3 2 4 100 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+x conv6-later \'{\"omit\":4,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":8,\"wait\":5,\"pm\":120}\' 7701 7702 7703 7704
+x conv4-part 2 4 1 118 120 0 200 1500 711,712,713,714,715,716
+x conv5-left \'{\"left\":92,\"omit\":3,\"near\":0}\' 9911 9912 9913 9914
+x conv4-part 2 4 0 118 120 0 200 800 5144,5145,5146,5147,5148,5149,5150,5151
+x conv6-later \'{\"omit\":8,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x long7 \'{\"gone\":55,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+x lossy 40 30 120 0 73 \'{\"perSec\":4}\'
+x conv4-part 2 4 0 112 120 0 200 1500 5112,5113,5114,5115,5116,5117,5118,5119
+x attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+x conv6-later \'{\"omit\":3,\"wait\":5,\"pm\":120}\' 7701 7702 7703 7704
+x lossy 30 25 60 0 71 \'{\"fails\":0.3}\'
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"none\"}\' 97097 97098 97099
+x conv6-later \'{\"omit\":8,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"M\":6,\"pat\":\"\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006
+x omit5 omit=5,left=100,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+x risk-many 120 30 40
+x long7 \'{\"gone\":88,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+x conv4-part 2 4 1 118 120 1000 40 250 251,252,253,254,255,256
+x attacker6-rec \'{\"pat\":\"me\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv-issue620 400 120
+x risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"launch\"}\' 97085 97086 97087
+x conv6-later \'{\"omit\":0,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"M\":6,\"pat\":\"ehkk\",\"near\":2,\"left\":36,\"pm\":60}\' 81090 81091 81092
+x lossy 30 25 120 0 73 \'{\"perSec\":4}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300,\"left\":40}\' 88411 88412 88413
+x omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 7225 7226 7227 7228 7229 7230 7231 7232
+x attacker6-rec \'{\"pat\":\"ee\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"e\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":3,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long \'{\"M\":13,\"X\":1,\"pm\":120,\"N\":50,\"gap\":5,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+x starts crash 60 13
+x conv6-later \'{\"omit\":1,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88401 88402 88403
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+x risk2-flow 100 30 120 4 71 240 \'{\"perSec\":4}\'
+x attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 402
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+x attacker4-start \'{\"seed\":545,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x long7 \'{\"gone\":79,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+x long7 \'{\"gone\":40,\"near\":0,\"left\":30,\"pm\":60}\' 97411 97412 97413 97414
+x omit5 omit=1,left=30 7101 7102 7103 7104 7105 7106 7107 7108
+x conv4-part 2 4 0 118 120 0 200 2000 5208,5209,5210,5211,5212,5213,5214,5215
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 153
+x attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"M\":4,\"pat\":\"khhmkkkke\",\"near\":0,\"left\":45,\"pm\":60}\' 81030 81031 81032
+x long7 \'{\"gone\":64,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x attacker7-byhand \'{\"K\":1,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"asks\":false}\' 88501 88502 88503
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"left\":100,\"omit\":0}\' 8811 8812 8813 8814
+x attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[3000,9000]]},\"habit\":{\"hangs\":0.15}}\' 91 92 93
+x omit5 omit=2,left=44 7101 7102 7103 7104 7105 7106 7107 7108
+x attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x lossy 40 30 120 0 72 \'{\"perSec\":4}\'
+x attacker6-rec \'{\"pat\":\"ee\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv7-roll \'{\"K\":0,\"asks\":false,\"habit\":{\"perSec\":1}}\' 302
+x attacker6-rec \'{\"pat\":\"h\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x starts two-outage-hang 120 13
+x long7 \'{\"gone\":170,\"near\":25,\"left\":30,\"pm\":60}\' 97447 97448 97449 97450
+x conv6-later \'{\"omit\":5,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-windows \'{\"begin\":-60,\"M\":4,\"gone\":{\"1\":[[0,5000]],\"2\":[[2000,11000]],\"3\":[[0,16000]]}}\' 97574 97575 97576 97577 97578 97579
+x risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":30}\' 901 902 903 904
+x attacker6-rec \'{\"pat\":\"kh\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv6-later \'{\"omit\":8,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x omit5 omit=5,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":90}\' 97496 97497 97498
+x omit5 omit=2,left=40 7101 7102 7103 7104 7105 7106 7107 7108
+x omit5 omit=5,left=130,pm=60 7301 7302 7303 7304 7305 7306 7307 7308
+x conv3-turn \'{\"hangs\":1}\' 40 8 120 141
+x risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":41}\'
+x conv6-later \'{\"omit\":5,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":60}\' 97311 97312 97313 97314
+x attacker5-once norec 5 2 4 50 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+x attacker6-rec \'{\"pat\":\"e\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv4-part 2 4 1 118 120 0 200 1500 7541,7542,7543,7544,7545,7546,7547,7548
+x conv3-turn \'{\"hangs\":1}\' 40 8 60 151
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 97499 97500 97501
+x conv5-left \'{\"M\":4,\"pm\":60,\"left\":145,\"omit\":5}\' 7601 7602 7603 7604
+x risk2-flow 120 40 60 8 810
+x risk2-flow 100 30 60 10 810 240 \'{\"fails\":0.3}\'
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88104
+x attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker-reopen 60 4 60 new 3
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":120}\' 88401 88402 88403
+x attacker6-rec \'{\"when\":\"launch\",\"pat\":\"m\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x starts crash 60 11
+x long7 \'{\"gone\":74,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+x attacker4-start \'{\"seed\":503,\"X\":120,\"XM\":8,\"his\":\"unit\"}\'
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"fails\"}\' 97022 97023 97024
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":600}\' 88431 88432 88433
+x attacker5-once norec 3 2 4 10 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88302
+x omit5 omit=6,left=130 7101 7102 7103 7104 7105 7106 7107 7108
+x risk-many 60 40 40
+x attacker6-rec \'{\"pat\":\"mh\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+x omit5 omit=3,left=130,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+x conv6-later \'{\"omit\":4,\"wait\":80,\"pm\":120}\' 7701 7702 7703 7704
+x conv5-left \'{\"M\":12,\"pm\":120,\"left\":100,\"omit\":5}\' 7601 7602 7603 7604
+x risk2-flow 100 30 120 4 804 240 \'{\"short\":0.5}\'
+x risk2-flow 120 40 60 8 97249
+x attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+x risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":45}\' 901 902 903 904
+x long7 \'{\"gone\":31,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":70}\' 901 902 903 904
+x conv6-later \'{\"omit\":1,\"wait\":80,\"pm\":60}\' 7701 7702 7703 7704
+x attacker6-rec \'{\"pat\":\"h\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"K\":2,\"asks\":false}\' 71 72
+x risk7-long3 \'{\"M\":18,\"X\":6,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":600}\' 88302
+x risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"reads\"}\' 97046 97047 97048
+x conv5-left \'{\"M\":12,\"pm\":60,\"left\":145,\"omit\":3}\' 70131 70132
+x attacker6-rec \'{\"pat\":\"km\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 81 82 83
+x attacker4-start \'{\"seed\":561,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+x attacker6-rec \'{\"pat\":\"kkm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"hm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+x conv6-later \'{\"omit\":2,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"left\":100}\' 7501 7502 7503
+x attacker3-flow 90 40 60 10 flat 1
+x attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+x conv5-left \'{\"M\":6,\"pm\":60,\"left\":100,\"omit\":5}\' 7601 7602 7603 7604
+x starts two-outage-reads 60 11
+x long7 \'{\"gone\":110,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+x risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":900}\' 97493 97494 97495
+x conv-atonce 60 60 60 0 25
+x long7 \'{\"gone\":95,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
