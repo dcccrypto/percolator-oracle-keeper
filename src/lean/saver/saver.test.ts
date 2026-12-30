@@ -129,6 +129,17 @@ test("since when: the work is told for how many slots a thing has been tried, no
 test("a mark is another thing when the last one has landed: it goes at once; while it has not, only a newer look sends it again", async () => {
   const a = set(), x = job("mark", "m"), wants = a.z.wants; let last = 1n; a.z.wants = (late: unknown) => { a.s.pools.get(T0)!.pool.m.lastOracleSlot = last; return wants(late); }; assert.equal((await a.look(100, [x])).length, 1); assert.equal((await a.look(101, [x])).length, 0); last = 101n; assert.equal((await a.look(102, [x])).length, 1); assert.equal((await a.look(103, [x])).length, 0);
 });
+test("a mark that only gets a new stamp: again after its pause, for the lowest fee, each market of a transaction by its own clock; one that gets a way to go does not wait for that, and begins at the bottom", async () => {
+  const T1 = key().toBase58(), a = set(), told: number[][] = [], wants = a.z.wants; a.z.wants = (late: (id: string) => number) => { told.push([T0, T1].flatMap((k) => [late(`rest:${k}`), late(`mark:${k}`)])); return wants(late); };
+  const rest = (pause: number) => [T0, T1].map((market) => job("mark", market, { market, sure: false, pause })), far = [job("mark", T0)]; const one = await a.look(100, rest(0)); assert.deepEqual(sizes(one), [2]);
+  assert.equal((await a.look(104, rest(0))).length, 0); assert.equal((await a.look(105, rest(0))).length, 1, "never sooner than others"); assert.equal((await a.look(144, rest(40))).length, 0); const x = await a.look(145, rest(40)); assert.deepEqual(x.map((y) => y.fee), [5_000]); assert.deepEqual(told.at(-1), [45, 0, 45, 0], "both of them, and neither as one with a way to go");
+  assert.deepEqual((await a.look(146, far)).map((y) => y.fee), [5_000], "at once"); assert.deepEqual((await a.look(158, far)).map((y) => y.fee), [20_000]); assert.deepEqual(told.at(-1), [0, 12, 0, 0]);
+});
+test("marks that only get a new stamp come to go together: when the pause of one is over, those whose half is go along; nobody else goes sooner for that", async () => {
+  const l = [T0, key().toBase58(), key().toBase58()], a = set(), rest = (i: number) => job("mark", l[i], { market: l[i], sure: false, pause: 100 }), of = (r: Sent[]) => r.map((x) => x.ids.map((y) => l.indexOf(y.split(":")[1])).sort());
+  assert.deepEqual(of(await a.look(100, [rest(0)])), [[0]]); assert.deepEqual(of(await a.look(130, [0, 1].map(rest))), [[1]], "30 of 100"); assert.deepEqual(of(await a.look(175, [0, 1, 2].map(rest))), [[0, 2]], "75, 45 and none"); assert.equal((await a.look(229, [0, 1, 2].map(rest))).length, 0, "nobody's is over"); assert.deepEqual(of(await a.look(230, [0, 1, 2].map(rest))), [[0, 1, 2]]); assert.equal((await a.look(329, [0, 1, 2].map(rest))).length, 0); assert.deepEqual(of(await a.look(330, [0, 1, 2].map(rest))), [[0, 1, 2]]);
+  const b = set(), x = job("fill", "a"); await b.look(100, [x]); assert.deepEqual((await b.look(103, [x, rest(1)])).flatMap((y) => y.ids), [`mark:${l[1]}`], "a close has its own time");
+});
 test("who goes with whom is drawn anew in each look", async () => {
   const l = Array.from({ length: 8 }, (_, i) => under(`u${i}`)), alone = async (d: (i: number) => number) => { let i = 0; const r = await set({ dice: () => (i < 8 ? d(i++) : 0.5) }).look(100, l); return r.find((x) => x.ids.length === 1)!.ids[0]; };
   assert.equal(await alone((i) => (i + 1) / 10), "under:u7"); assert.equal(await alone((i) => (9 - i) / 10), "under:u0"); assert.equal(await alone((i) => (i === 3 ? 0.9 : i / 10)), "under:u3");
