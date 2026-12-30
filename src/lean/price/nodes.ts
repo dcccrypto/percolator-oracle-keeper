@@ -28,7 +28,7 @@ const ACCOUNT_CHARS = 16_000, FRAME_CHARS = 1_000;
  * showed nothing new, and if that is WATCH_MS or more, it is as after a stop. So it does not matter why nothing was heard: ours was not running, the provider was silent or not asked, nothing is remembered.
  *
  * What is new. A node that was started again in the stop, or was away or behind, shows old slots and climbs. So a number at or below the newest that this provider ever named is nothing new, however long ago that was. And one that is not above a slot
- * at which another provider stands, or stood and has named nothing less since, is from before that stop, new to this one or not: while that is so it does not count, and for QUIET_MS after. (It takes from nobody who is above it, and all are as soon as the chain goes on.)
+ * at which another provider stands, or stood and has named nothing less since, is from before that stop, new to this one or not (but for a slot that the other one reached by a leap that nobody has confirmed, as that can be an error): while that is so it does not count, and for QUIET_MS after. (It takes from nobody who is above it, and all are as soon as the chain goes on.)
  *
  * What is an error. A provider that names far too high a number and is right again would have nothing new for as long as that number is ahead. By its own answers that is the same as a node that was behind, caught up and starts again in a stop. The others tell
  * them apart: all that were heard in the last minute name far less now, and one of them that counts, and is above where the third stood, never named as much. Then the number is struck out, and it goes on from those of before it.
@@ -68,7 +68,7 @@ export class Node {
     while (this.seen.length > 1 && t - this.seen[1]![0] >= WATCH_MS) this.seen.shift();
     const from = this.seen[0], age = from ? t - from[0] : 0, rise = (from ? top - from[1] : 0) * SLOW_MS, same = this.seen.filter((x) => x[1] === top);
     // it stands: too few new slots for that time, or none since a minute. It goes on: as many new ones as a minute must have, however long ago the last was
-    if (this.stands ? rise >= WATCH_MS : age >= WATCH_MS && rise < age || slot <= was && t - this.wentAt >= WATCH_MS) { this.stands = !this.stands; this.stoodAt = t; this.seen = this.stands ? same : []; }
+    if (this.stands ? rise >= WATCH_MS : age >= WATCH_MS && rise < age || slot <= was && t - this.wentAt >= WATCH_MS) { this.stands = !this.stands; this.stoodAt = t; this.seen = []; }
     if (this.stands && !this.before && slot >= top - SOME && same[0] && t - same[0][0] >= WATCH_MS / 2) this.on = top; // (seen to repeat it, not only unknown since when it has it)
     if (others.some((o) => o.on > 0 && o.on >= was && o.on - was < DEEP && o.said >= o.on - SOME)) this.stoodAt = t; // (`was`: also at the first answer that is above)
     if (slot > was) { if (!this.stands && t - this.wentAt >= WATCH_MS) { this.stoodAt = t; this.seen = []; } this.wentAt = this.heardAt; } this.heardAt = t;
