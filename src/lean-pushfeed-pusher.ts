@@ -52,7 +52,7 @@ async function main() {
   const marketsOf = (ps: LoadedPolicy[]) => ps.flatMap((l) => marketOf(l.policy.market, l.policy) ?? []);
   // who has a place: in the health file, and in one of its own that the create page may see, so that nobody pays for a feed that would get no price
   let waited = "";
-  const places = () => { const { served, waiting, doc } = feeds.places(); writeHealth(cfg.publicFile, { v: 1, at: Math.floor(Date.now() / 1_000), tokens: doc }); if (waiting.join() !== waited) { waited = waiting.join(); log(pfp("WAIT", { tokens: doc.taken, most: doc.max, accounts: doc.accounts.taken, mostAccounts: doc.accounts.max, waiting: waited })); } return { policies: namedOnce(served), doc }; };
+  const places = () => { const { served, waiting, doc } = feeds.places(); writeHealth(cfg.publicFile, { v: 1, at: Math.floor(Date.now() / 1_000), tokens: doc }); if (waiting.join() !== waited) { waited = waiting.join(); log(pfp("WAIT", { tokens: doc.taken, most: doc.max, accounts: doc.accounts.taken, mostAccounts: doc.accounts.max, waiting: waited })); } return { policies: namedOnce(served), doc: { ...doc, checks: feeds.checks } }; };
   if (cfg.list) { log(pfp("LIST", await feeds.take(cfg.list))); return; }
   try { await feeds.start(); } catch (e) { if (e instanceof NoList) { log(pfp("ALERT", { kind: "no_list", say: e.message })); stopped(cfg.healthFile, "no_list", e.message); } throw e; }
   await feeds.poll();

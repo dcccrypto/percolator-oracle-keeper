@@ -12,7 +12,7 @@ import { PublicKey, type AccountInfo, type Commitment, type Finality } from "@so
 import { MAGIC, STATUS, ADAPTER_CFG_SIZE, AdapterOff } from "../vendor/percolator-cli/lean/constants.js";
 import { deriveOracleAuth } from "../vendor/percolator-cli/lean/instructions.js";
 import { parseMarket } from "../vendor/percolator-cli/lean/parsers.js";
-import type { Ours } from "./ours.ts";
+import type { Named, Ours } from "./ours.ts";
 import { parseMarket as parseMarket2, STATUS as STATUS2 } from "../rewrite/vendor/core2/index.js";
 import { deriveRelayPda, parseRelayCfg, RELAY_CFG_SIZE, RELAY_VERSION, SOURCE_PUSH } from "../rewrite/vendor/companions/feedrelay.js";
 import { deriveRoot, parseRoot, ROOT_SIZE } from "./client.ts";
@@ -96,7 +96,8 @@ export class UserFeeds {
   private lastFeed: string | undefined; private lastMarket = new Map<string, string>(); // whose turn it was last, and which market of each feed
   private auths = new Map<string, PublicKey>(); // adapter -> its oracle PDA: finding one costs ~0.4 ms, and strangers can make adapters
   private rewalk = false; private rewalkedAt = -Infinity; private nextWalkAt: number;
-  private marketAtMs = -Infinity; private failedAtMs = -Infinity;
+  private marketAtMs = -Infinity; private failedAtMs = -Infinity; private moved: Named[] = []; // markets of ours by their key that are on another exchange or have another number by now: there may be a record of that, too
+  /** checks of the markets since this start: how many were good, unix s of the last good one and of the last one that failed */ readonly checks = { good: 0, at: 0, failed: 0 };
   private dirty = false; private copyAt = 0;
   private seats: Places; // who has a place
   private listed = false; // it has its list
@@ -187,7 +188,7 @@ export class UserFeeds {
     try { await this.checkWakes(); } catch (e) { this.fail("feedwake", e); }
     const t = (this.o.now ?? Date.now)(), sec = Math.floor(t / 1000); let checked = false;
     // who has a place and is no longer awake is looked at now, so that the place is free soon
-    if (this.accepted.size && t - this.failedAtMs >= MARKET_RETRY_MS && (t - this.marketAtMs >= MARKET_CHECK_MS || this.seats.held.some((f) => !this.o.first?.includes(f) && !this.awake(this.accepted.get(f)!, sec)))) try { await this.checkMarkets(); this.marketAtMs = t; checked = true; } catch (e) { this.failedAtMs = t; this.fail("feedmarkets", e); }
+    if (this.accepted.size && t - this.failedAtMs >= MARKET_RETRY_MS && (t - this.marketAtMs >= MARKET_CHECK_MS || this.seats.held.some((f) => !this.o.first?.includes(f) && !this.awake(this.accepted.get(f)!, sec)))) try { await this.checkMarkets(); this.marketAtMs = t; checked = true; this.checks.good++; this.checks.at = sec; } catch (e) { this.failedAtMs = t; this.checks.failed = sec; this.fail("feedmarkets", e); }
     this.sleepers();
     // a place is taken back only after a look that found nobody: while the markets cannot be read nobody loses one
     const text = () => this.seats.held.join(), was = text(), has = new Set(this.seats.held);
@@ -328,7 +329,7 @@ export class UserFeeds {
    */
   private async ofOurs(shown: string[], bound: Bound[]): Promise<Bound[]> {
     const ours = this.o.ours!, now = new Set(shown), id = (m: { market: string; marketId: string; relay: string }) => `${m.market}/${m.marketId}/${m.relay}`, by = new Map(bound.map((b) => [id({ market: b.market.toBase58(), marketId: `${b.marketId}`, relay: b.adapter.toBase58() }), b])), known = new Set([...ours.all()].map(id));
-    await ours.ask([...by].filter(([k, b]) => this.accepted.has(b.feed) && !known.has(k)).map(([, b]) => ({ market: b.market.toBase58(), marketId: b.marketId! })), 1);
+    await ours.ask([...this.moved, ...[...by].filter(([k, b]) => this.accepted.has(b.feed) && !known.has(k)).map(([, b]) => ({ market: b.market.toBase58(), marketId: b.marketId! }))], 1);
     for (const m of ours.all()) if (now.has(m.relay)) m.feed = by.get(id(m))?.feed;
     ours.save(); return [...ours.all()].flatMap((m) => m.feed && this.accepted.has(m.feed) ? [{ adapter: new PublicKey(m.relay), feed: m.feed, market: new PublicKey(m.market), marketId: BigInt(m.marketId), dex: m.dex }] : []);
   }
@@ -357,7 +358,7 @@ export class UserFeeds {
     for (const k of [...this.quiet.keys()]) if (!byMarket.has(k)) this.quiet.delete(k);
     const { served } = this.places().doc, placed = new Set(served), max = this.o.marketsPerCheck ?? MARKETS_PER_CHECK, own = bound.filter((b) => (placed.has(b.feed) || this.awake(this.accepted.get(b.feed)!)) && (this.quiet.get(b.market.toBase58()) ?? 0) < MISSES_ALLOWED);
     const first = new Set([...own.filter((b) => placed.has(b.feed)), ...own].map((b) => b.market.toBase58())), todo = [...first, ...this.inTurn(bound.filter((b) => !first.has(b.market.toBase58())), Math.max(Math.ceil(max / 2), max - first.size))];
-    const used = new Set<string>(), held = new Set<string>();
+    const used = new Set<string>(), held = new Set<string>(), moved: Named[] = [];
     for (let i = 0; i < todo.length; i += MAX_KEYS_PER_READ) {
       const chunk = todo.slice(i, i + MAX_KEYS_PER_READ);
       let infos: (AccountInfo<Buffer> | null)[];
@@ -369,11 +370,12 @@ export class UserFeeds {
         try {
           const m2 = relay ? parseMarket2(Buffer.from(info.data)) : undefined, m = m2 ?? parseMarket(Buffer.from(info.data)); if (m.status !== (relay ? STATUS2 : STATUS).ACTIVE) return;
           const open = m.oiLong > 0n || m.oiShort > 0n;
+          if (m2 && !byMarket.get(k)!.some((b) => b.marketId === m2.marketId && b.dex === m2.dex.toBase58())) moved.push({ market: k, marketId: m2.marketId });
           for (const b of byMarket.get(k)!) if ((!m2 || (b.marketId === m2.marketId && b.dex === m2.dex.toBase58())) /* (as the market itself has them now) */ && m.oracleAuth.equals(this.authOf(b.adapter))) { used.add(b.feed); this.quiet.set(k, 0); if (open) held.add(b.feed); }
         } catch { /* not a market */ }
       });
     }
-    const text = () => [...this.used.keys()].join(), was = text(), now = this.nowSec(), next = new Map<string, Used>();
+    this.moved = moved; const text = () => [...this.used.keys()].join(), was = text(), now = this.nowSec(), next = new Map<string, Used>();
     for (const f of used) { const u = this.used.get(f), flat = held.has(f) ? 0 : (u?.flat ?? 0) + 1; next.set(f, { misses: 0, flat, pos: held.has(f) ? u?.pos || now : flat > MISSES_ALLOWED ? 0 : (u?.pos ?? 0) }); }
     for (const [f, u] of this.used) if (!used.has(f) && u.misses < MISSES_ALLOWED) next.set(f, { ...u, misses: u.misses + 1 });
     this.used = next; if (text() !== was) this.dirty = true;

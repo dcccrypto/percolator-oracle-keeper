@@ -87,6 +87,15 @@ test("drawn: two hours from the launch on, of a robot that is started again now 
     } assert.ok(starts && bad && kinds.size > 2, `seed ${seed}`);
   }
 });
+test("a market of ours that is closed and made again with the same key, number and relay on our other exchange keeps its feed, also when its first launch was only read and never had a relay (council rw-ownrobots2-1230-r1, F2)", async () => {
+  const on2 = (w: ReturnType<typeof world>) => { DEX2.toBuffer().copy(w.accounts.get(keyOfAccount("market").toBase58())!.data, 16); w.records.list.push(record({ cfg: CFG2 })); }, minutes = async (w: ReturnType<typeof world>, uf: UserFeeds, n: number) => { for (let i = 0; i < n; i++) { await uf.poll(); w.clock.sec += 60; assert.equal(uf.places().doc.taken, 1, `minute ${i}`); } };
+  const w = world(); assert.deepEqual(await w.later(), [w.e.f]); on2(w); await minutes(w, w.uf, 30);
+  const v = world(); v.records.relay = false; await v.uf.poll(); stranger(v); v.clock.sec += 61; await v.uf.poll(); v.more.length = 0; on2(v); v.records.relay = true; await minutes(v, v.uf, 150); const uf = v.make(); await uf.start(); await minutes(v, uf, 30);
+});
+test("how many checks were good since the start, when the last one was, and when the last one failed: what swap.sh waits for; eight minutes in which none is good, as on 28 December, count nothing", async () => {
+  const w = world(), T = () => w.clock.sec, go = async (sec: number) => { for (let t = 0; t < sec; t += 3) { await w.uf.poll(); w.clock.sec += 3; } }; assert.deepEqual(w.uf.checks, { good: 0, at: 0, failed: 0 }); await go(300); const five = { ...w.uf.checks }; assert.deepEqual([five.good, five.failed], [5, 0]); assert.ok(T() - five.at <= 63);
+  stranger(w); w.records.refused = true; await go(480); assert.deepEqual([w.uf.checks.good, w.uf.checks.at], [five.good, five.at]); assert.ok(T() - w.uf.checks.failed <= 18); w.records.refused = false; await go(60); assert.equal(w.uf.checks.good, 6); assert.ok(w.uf.checks.at > w.uf.checks.failed); assert.deepEqual(w.make().checks, { good: 0, at: 0, failed: 0 });
+});
 test("a check that failed is made again after a quarter of a minute, not at every poll: a stranger's relay and a node that refuses the records make no storm", async () => {
   const w = world(); assert.deepEqual(await w.later(), [w.e.f]); stranger(w); w.records.refused = true; w.asked.length = 0; for (let t = 0; t < 600; t += 3) { await w.uf.poll(); w.clock.sec += 3; }
   assert.ok(w.asked.length >= 60 && w.asked.length <= 2 * 41, `${w.asked.length} lists in ten minutes`); assert.deepEqual(w.uf.places().doc.served, [w.e.f]); w.records.refused = false; w.asked.length = 0; for (let t = 0; t < 21; t += 3) { await w.uf.poll(); w.clock.sec += 3; } assert.equal(w.asked.length, 2, "and once when it answers");
