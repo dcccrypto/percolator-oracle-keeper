@@ -20,7 +20,7 @@ const heard = (px: Partial<Record<SourceId, Px>>): Heard[] => Object.entries(px)
 const ALL = { pools: [60, 1_500], jupiter: [60.02, 2_500], pyth: [60.04, 1_000], coinbase: [60.01, 500], kraken: [60.03, 800], bitstamp: [60.05, 900] } as Record<SourceId, Px>;
 
 test("an order gets a price that is made only of what was said after it had come", () => {
-  const p = priceFor(heard(ALL), marks, RULE, T)!; assert.deepEqual(p, { at: T - 1_500, px: 60.02 }, "pools and Pyth are both newer than Jupiter's block: their middle, from the older of the two on");
+  const p = priceFor(heard(ALL), marks, RULE, T)!; assert.deepEqual([p.at, toUnits(p.px, -6)], [T - 1_500, 60_020_000n], "pools and Pyth are both newer than Jupiter's block: their middle, from the older of the two on");
   // whatever the older words say, as long as the whole still agrees, it changes nothing
   for (const j of [59.6, 60.4]) assert.deepEqual(priceFor(heard({ ...ALL, jupiter: [j, 2_500] }), marks, RULE, T), p);
   // the answer came before the order, though its own time says later: it counts from when it was asked for
@@ -37,14 +37,14 @@ test("any one source away: there still is a price; Pyth and Jupiter both away: n
   const { pyth: _p, jupiter: _j, ...x } = ALL; assert.equal(priceFor(heard(x), marks, RULE, T), undefined);
 });
 test("random words: a price never leans on one that is older than its time, and one liar moves it by less than the limit", () => {
-  let seed = 7; const rnd = () => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return seed / 2_147_483_648; }; let some = 0;
+  let seed = 7; const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296; }; let some = 0, moved = 0;
   for (let i = 0; i < 20_000; i++) {
-    const x = Object.fromEntries(Object.keys(ALL).filter(() => rnd() > 0.1).map((id) => [id, [60 * (1 + (rnd() - 0.5) * 0.004), rnd() * 6_000, rnd() * 6_000]])) as Partial<Record<SourceId, Px>>, liar = Object.keys(x)[Math.floor(rnd() * 6)] as SourceId | undefined; if (liar && x[liar]) x[liar]![0] = 60 * (1 + (rnd() - 0.5) * 0.1);
+    const x = Object.fromEntries(Object.keys(ALL).filter(() => rnd() > 0.1).map((id) => [id, [60 * (1 + (rnd() - 0.5) * 0.004), rnd() * 4_000, rnd() * 4_000]])) as Partial<Record<SourceId, Px>>, liar = Object.keys(x)[Math.floor(rnd() * 6)] as SourceId | undefined; if (liar && x[liar]) x[liar]![0] = 60 * (1 + (rnd() - 0.5) * 0.1);
     const h = heard(x), p = priceFor(h, marks, RULE, T); if (!p) continue; some++; assert.ok(p.at <= T && T - p.at <= SAID_BY_MS); assert.ok(Math.abs(p.px / 60 - 1) < 0.0125, `${p.px}`);
     // move everything that was made or asked for before that time, within what still counts as agreeing: the number stays, or there is none
-    const y = h.map((v) => (Math.min(v.id === "jupiter" ? marks.from(v.block!) ?? 0 : v.at, v.asked) < p.at ? { ...v, px: v.px * (1 + (rnd() - 0.5) * 0.004) } : v)), q = priceFor(y, marks, RULE, T); if (q && q.at === p.at) assert.equal(q.px, p.px);
+    const y = h.map((v) => (Math.min(v.id === "jupiter" ? marks.from(v.block!) ?? 0 : v.at, v.asked) < p.at ? { ...v, px: v.px * (1 + (rnd() - 0.5) * 0.004) } : v)), q = priceFor(y, marks, RULE, T); if (q && q.at === p.at) { assert.equal(q.px, p.px); if (y.some((v, k) => v !== h[k])) moved++; }
   }
-  assert.ok(some > 5_000, `${some}`);
+  assert.ok(some > 2_000 && moved > 1_000, `${some} prices, ${moved} with older words that were moved`);
 });
 test("a block of Jupiter's is as old as our own nodes say", () => {
   const m = new Marks(); assert.equal(m.from(5_000), undefined, "no node has named a slot: no time"); m.note(1_000, 100); m.note(3_000, 110); m.note(2_000, 105);
@@ -89,7 +89,7 @@ test("the process as it runs: its own price whatever the chain's feed says, with
     px.jupiter = px.pyth = 75; await sleep(2_500); assert.equal(await order(4_000), undefined, "the oracles say one thing and the rest another"); all(61); assert.ok(await order());
     // the pool's feed is paused, or shows another policy: prices go on, for closes, and nothing opens
     const a = f.at.get(f.s.feed)!; a.data[72]! ^= 1; await until("no openings", () => ticks.at(-1)?.capUsd === "0"); assert.equal((await order())?.px, "61000000"); a.data[72]! ^= 1; await until("openings again", () => ticks.at(-1)?.capUsd === "1000000000");
-    assert.ok(ticks.every((t) => t.came - t.at <= SAID_BY_MS + 200)); assert.ok(!/JUPKEY|PYTHKEY|RPCKEY/.test(log)); const h: any = await (await fetch(url)).json(); assert.equal(h.order.px, 61);
+    assert.ok(ticks.every((t) => t.came - t.at <= SAID_BY_MS + 200)); assert.ok(!/JUPKEY|PYTHKEY|RPCKEY/.test(log)); const h: any = await (await fetch(url)).json(); assert.equal(toUnits(h.order.px, -6), 61_000_000n);
   } finally { p?.kill("SIGKILL"); for (const s of [...nodes, mainnet, ...Object.values(out)]) s.close(); }
 });
 test("it does not start for a pool that is not this price's", { timeout: 60_000 }, async () => {
