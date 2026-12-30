@@ -71,7 +71,7 @@ export function door(clock: Clock): Record<"saver" | "helper", <T>(id: string, f
   return { saver: line(saver), helper: line(helper) };
 }
 
-const WORK: Record<string, string> = { mark: "prices", refresh: "prices", under: "seats under their line", broke: "seats under their line", two: "pools past their stop", ask: "pools past their stop", fill: "pools past their stop", wish: "owners who want to close" };
+const WORK: Record<string, string> = { mark: "prices", refresh: "prices", under: "seats under their line", broke: "seats under their line", two: "pools past their stop", ask: "pools past their stop", fill: "pools past their stop", wish: "owners who want to close", crank: "upkeep", record: "upkeep", pay: "upkeep", clear: "upkeep", claim: "upkeep", resolve: "upkeep" };
 const sol = (n: number) => (n / LAMPORTS_PER_SOL).toFixed(6);
 
 /** Runs until the purse is empty, the node is on another chain or `stop`; gives back why it ended, null when it was told to */
@@ -83,9 +83,9 @@ export async function keep(o: { conn: Connection; key: Keypair; chain: Chain; cl
   for (let i = 1, there = false; !(there && (had !== null || !live)) && !stop.signal.aborted; i++) try { await pass.helper("where", onChain); there = true; if (live) await purse(); } catch { if (!stop.signal.aborted) { if (i === TRIES) return "The node does not answer. Nothing was started."; await clock.sleep(i * 1_000); } }
   if (stop.signal.aborted) return why;
 
-  const sent = new Map<string, number>(), did: Did[] = [], log = (l: string): void => { const [first, kind] = l.split(" ", 2); if (first !== "SENT") return; const w = WORK[kind] ?? "other", sig = l.slice(l.lastIndexOf(" ") + 1); sent.set(w, (sent.get(w) ?? 0) + 1); did.unshift({ at: new Date(), what: w, sig: live && SIG.test(sig) ? sig : null }); did.length = Math.min(did.length, SHOWN); };
+  const sent = new Map<string, number>(), did: Did[] = [], log = (l: string): void => { const [first, kind] = l.split(" ", 2); if (first !== "SENT") return; const w = WORK[kind] ?? "upkeep", sig = l.slice(l.lastIndexOf(" ") + 1); sent.set(w, (sent.get(w) ?? 0) + 1); did.unshift({ at: new Date(), what: w, sig: live && SIG.test(sig) ? sig : null }); did.length = Math.min(did.length, SHOWN); };
   // all that a worker can do with the node. A transaction goes to it only after it has said, for this very transaction, that it is on devnet
-  const node = (line: "saver" | "helper") => { const ask = pass[line]; return {
+  const node = (line: "saver" | "helper") => { const ask = <T>(id: string, f: () => Promise<T>, places?: 1 | 2): Promise<T> => pass[line](id, () => (stop.signal.aborted ? Promise.reject(new Error("stopped")) : f()), places); return {
     getMultipleAccountsInfoAndContext: (keys: PublicKey[], x: any) => ask(keys.join(), () => conn.getMultipleAccountsInfoAndContext(keys, x)), getProgramAccounts: (p: PublicKey, x: any) => ask(`${p}${JSON.stringify(x)}`, () => (conn as any).getProgramAccounts(p, x)), getLatestBlockhash: () => ask("hash", () => conn.getLatestBlockhash("confirmed")),
     ...(live ? { sendRawTransaction: (raw: Buffer, x: any) => ask(raw.toString("base64"), async () => { await Promise.all([onChain(), clock.sleep(GAP_MS)]); if (stop.signal.aborted) throw new Error("stopped"); return conn.sendRawTransaction(raw, x); }, 2) }
       // (watching: the workers are told that all is well, and nobody is asked anything)
