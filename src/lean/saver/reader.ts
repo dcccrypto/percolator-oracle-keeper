@@ -33,7 +33,7 @@ type Near = (r: Row, pool: Pool | undefined) => 0 | 1 | 2;
 /** does his position stand against that of the pool? */
 export const against = (r: { p: Pfl }, { m, lp }: Pool): boolean => { const side = (p: Pfl | null) => p?.legs.find((l) => mkt(l) === m.key && isOpen(l))?.side; const a = side(r.p), b = side(lp); return !!a && !!b && a !== b; };
 /** where the accounts of a market are; they never change */
-interface Place { market: PublicKey; relay: PublicKey; authority: PublicKey; cfg: PublicKey; pda: PublicKey; source: PublicKey | null; lp: PublicKey | null; /** the slot of its launch */ launched?: number }
+interface Place { market: PublicKey; relay: PublicKey; authority: PublicKey; cfg: PublicKey; pda: PublicKey; source: PublicKey | null; lp: PublicKey | null }
 
 /** what a request asks for about one market */ export interface Own { keys: PublicKey[]; market: string }
 export const headOf = (x: Place): PublicKey[] => [x.market, x.relay, x.cfg, ...(x.source ? [x.source] : []), ...(x.lp ? [x.lp] : [])];
@@ -95,13 +95,13 @@ export class Reader {
     for (const r of rest.sort((a, b) => turn(a, b, true))) if (!put(pair(r), "", true)) break;
     if (!parts.length) parts.push({ keys: [], own: [] }); // (nobody has a position: the clock alone, else time stands still here and the seats are never listed again)
     const bad = new Set<string>();
-    if ((await Promise.all(parts.map(async (x, i) => { if (i) await this.o.nodes.clock.sleep(i * this.apart); return this.ask(x.own, x.keys, bad); }))).some(Boolean)) this.lookMs = this.now; this.stats.looks++; if (bad.size) this.stats.failed++;
+    await Promise.all(parts.map(async (x, i) => { if (i) await this.o.nodes.clock.sleep(i * this.apart); return this.ask(x.own, x.keys, bad); })); this.stats.looks++; if (bad.size) this.stats.failed++;
     for (const k of new Set(parts.flatMap((x) => x.own.map((y) => y.market)))) { const slot = this.shown.get(k) ?? 0; if (!bad.has(k) && slot > (this.read.get(k)?.slot ?? 0)) this.read.set(k, { slot, ms: this.moved ? this.now : -Infinity }); }
     this.sums();
   }
   /** One request about these markets. (The node refuses what they ask for together: each half alone, so that one account that nobody may read hides no market but its own.) Gives back whether something was shown */
   protected async ask(l: readonly Own[], keys: readonly PublicKey[], bad: Set<string>, part = false): Promise<boolean> {
-    const markets = l.map((y) => y.market), means = markets.some((k) => this.means.has(k)), no = (e: unknown) => refused(e) || (means && inner(e)); try { this.use(await this.get(keys, (a) => markets.every((k) => this.adds(k, a)), no), markets); if (!part) for (const k of markets) this.means.delete(k); return true; } catch (e) {
+    const markets = l.map((y) => y.market), means = markets.some((k) => this.means.has(k)), no = (e: unknown) => refused(e) || (means && inner(e)); try { this.use(await this.get(keys, (a) => markets.every((k) => this.adds(k, a)), no), markets); if (!part) for (const k of markets) this.means.delete(k); this.lookMs = this.now; return true; } catch (e) {
       if (inner(e)) for (const k of markets) this.means.add(k); const n = Math.ceil(l.length / 2); if ((refused(e) || inner(e)) && l.length && (l.length > 1 || l[0].keys.length < keys.length)) return (await Promise.all((n < l.length ? [l.slice(0, n), l.slice(n)] : [l]).map((y) => this.ask(y, y.flatMap((z) => z.keys), bad, true)))).some(Boolean); for (const y of l) bad.add(y.market); this.say("look", `LOOK failed: ${errText(e).slice(0, 160)}`); return false; }
   }
   /** An answer that shows no account where the market still counts its position is wrong. A market that is gone itself was closed, if nobody we know holds a position in it */
@@ -144,7 +144,7 @@ export class Reader {
     } catch (e) { this.say("find", `FIND failed: ${errText(e).slice(0, 160)}`); return 0; }
   }
   protected take(l: readonly Rec[]): void {
-    const { pins } = this.o; for (const x of l) { const k = x.market.toBase58(), cfg = deriveRiskCfg(pins.riskController, x.market, x.creator)[0]; if (!this.places.has(k)) this.places.set(k, { market: x.market, relay: x.adapterCfg, authority: deriveRelayPda(pins.feedRelay, x.adapterCfg)[0], cfg, pda: deriveRcPda(pins.riskController, cfg)[0], source: null, lp: null, launched: Number(x.launchSlot) }); }
+    const { pins } = this.o; for (const x of l) { const k = x.market.toBase58(), cfg = deriveRiskCfg(pins.riskController, x.market, x.creator)[0]; if (!this.places.has(k)) this.places.set(k, { market: x.market, relay: x.adapterCfg, authority: deriveRelayPda(pins.feedRelay, x.adapterCfg)[0], cfg, pda: deriveRcPda(pins.riskController, cfg)[0], source: null, lp: null }); }
   }
   protected many(program: PublicKey, filters: object[], dataSlice?: { offset: number; length: number }, ms = LIST_MS): Promise<{ slot: number; rows: { key: string; owner: PublicKey; data: Buffer }[] }> {
     return this.o.nodes.ask("getProgramAccounts", async (c) => { const r: any = await (c as any).getProgramAccounts(program, { commitment: "confirmed", filters, withContext: true, ...(dataSlice ? { dataSlice } : {}) }); if (!Array.isArray(r?.value) || typeof r.context?.slot !== "number") throw new Error("a list that can not be right"); return { slot: r.context.slot, rows: r.value.map((x: any) => ({ key: x.pubkey.toBase58(), owner: x.account.owner, data: Buffer.from(x.account.data) })) }; }, { ms, good: (x) => x.slot >= this.slot - BEHIND - 10 });

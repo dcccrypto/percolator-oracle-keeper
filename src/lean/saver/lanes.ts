@@ -5,15 +5,15 @@
  * A worker whose node shows nothing newer for a minute is replaced by a new one that remembers nothing. `inTurn`: a single worker, whose successor takes the next node (the helper: what it does can wait, and should not be done twice).
  */
 import type { Connection } from "@solana/web3.js";
-import { Nodes, type Clock } from "./nodes.js";
+import { Nodes, type Clock, type Meter } from "./nodes.js";
 
 const STUCK_MS = 60_000, LOOK_MS = 1_000;
 export interface Worker { run(stop: AbortSignal): Promise<void>; /** for so long its node has shown nothing newer */ readonly stuckMs: number }
 
 export class Lanes<T extends Worker> {
   /** the workers of now; [i] listens to node i, a single one to node `at` */ readonly is: T[]; at = 0; private readonly each: AbortController[] = [];
-  constructor(private readonly o: { nodes: readonly Connection[]; clock: Clock; make: (nodes: Nodes, node: number) => T; inTurn?: boolean; log: (l: string) => void }) { this.is = (o.inTurn ? [0] : o.nodes.map((_, i) => i)).map((i) => this.fresh(i)); }
-  private fresh(i: number): T { const { nodes, clock, make } = this.o; return make(new Nodes([...nodes.slice(i), ...nodes.slice(0, i)], clock), i); }
+  constructor(private readonly o: { nodes: readonly Connection[]; clock: Clock; make: (nodes: Nodes, node: number) => T; inTurn?: boolean; /** all of its requests go through this one, whatever becomes of its workers */ meter?: Meter; log: (l: string) => void }) { this.is = (o.inTurn ? [0] : o.nodes.map((_, i) => i)).map((i) => this.fresh(i)); }
+  private fresh(i: number): T { const { nodes, clock, make, meter } = this.o; return make(new Nodes([...nodes.slice(i), ...nodes.slice(0, i)], clock, meter), i); }
   async run(stop: AbortSignal): Promise<void> {
     stop.addEventListener("abort", () => { for (const x of this.each) x.abort(); });
     await Promise.all(this.is.map(async (_, i) => { for (;;) {

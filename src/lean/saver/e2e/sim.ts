@@ -12,7 +12,7 @@ import type { PushFeed } from "../../rewrite/e2e/pushworld.js";
 import { U, core } from "../../rewrite/e2e/world.js";
 import { askClose, closeLineBps, closeUnder, closeWinner, dropClose, sideOver } from "../../rewrite/vendor/companions/orders.js";
 import { Lanes } from "../lanes.js";
-import type { Clock } from "../nodes.js";
+import { helperMeter, type Clock } from "../nodes.js";
 import { Purse } from "../purse.js";
 import type { Pins } from "../reader.js";
 import { Saver, factsOf } from "../saver.js";
@@ -73,7 +73,7 @@ export class Sim {
   saver(nodes: Connection[], o: { perMin?: number; payer?: Keypair; as?: typeof Saver; /** SOL that its key may pay above the lowest fee within a day */ feeDay?: number; /** nothing is left of that */ empty?: boolean } = {}): Process {
     const { w } = this, n = this.savers.length, payer = o.payer ?? (n ? Keypair.generate() : w.keeperKey); if (payer !== w.keeperKey) w.set(payer.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000_000);
     const log = (i: number) => (l: string) => { const x = `${w.slot} #${n}${nodes.length > 1 ? `.${i}` : ""} ${l}`; this.lines.push(x); if (process.env.VERBOSE) console.log(x); };
-    const purses = (o.as ? [0] : nodes).map((_, __, l) => new Purse(((o.feeDay ?? 1) * 1e9) / l.length, this.clock)); if (o.empty) for (const x of purses) x.take(x.left, 1_000_000_000_000n); const is = new Process({ nodes, clock: this.clock, log: log(-1), inTurn: !!o.as, make: (nodes, i) => new (o.as ?? Saver)({ nodes, pins: this.pins, payer, live: true, perMin: o.perMin ?? 240, dice: seeded(this.seed * 7 + n + 1_000 * i), purse: purses[o.as ? 0 : i], log: log(i) }) }), stop = new AbortController();
+    const purses = (o.as ? [0] : nodes).map((_, __, l) => new Purse(((o.feeDay ?? 1) * 1e9) / l.length, this.clock)); if (o.empty) for (const x of purses) x.take(x.left, 1_000_000_000_000n); const is = new Process({ nodes, clock: this.clock, log: log(-1), inTurn: !!o.as, meter: o.as ? helperMeter(this.clock, o.perMin ?? 240) : undefined, make: (nodes, i) => new (o.as ?? Saver)({ nodes, pins: this.pins, payer, live: true, perMin: o.perMin ?? 240, dice: seeded(this.seed * 7 + n + 1_000 * i), purse: purses[o.as ? 0 : i], log: log(i) }) }), stop = new AbortController();
     const had = w.get(payer.publicKey)!.lamports, from = this.t, first = w.landed.length; this.savers.push({ is, stop, done: is.run(stop.signal), paid: () => ({ sol: (had - w.get(payer.publicKey)!.lamports) / 1e9, ms: this.t - from, over: w.landed.slice(first).reduce((n, x) => { const y = this.over.get(x.sig); return y?.by === payer.publicKey.toBase58() ? n + y.lamports : n; }, 0) / 1e9 }) }); return is;
   }
   /** it ends, whatever was on its way */
