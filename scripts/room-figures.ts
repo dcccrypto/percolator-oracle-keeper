@@ -39,11 +39,18 @@ export function worst(vol: number, most: number, win = BOTH, costs = cost, rule:
   return top;
 }
 /** down first: he sells, short, and buys back, long. The room is that of the deeper pool of before for 132 s, in which the mark falls by a fifth; then it follows the depth, which goes with the root of the price */
-export function downFirst(d: number, f: number, vol: number, k: number): number {
-  const R = (p: number) => capOf(d * sqrt(min(1, p * 1.25)), f, vol); let held = R(1), won = -OPEN * held; const n = 2_000;
+export function downFirst(d: number, f: number, vol: number, k: number, costs = cost, n = 200): number {
+  const R = (p: number) => capOf(d * sqrt(min(1, p * 1.25)), f, vol); let held = R(1), won = -OPEN * held;
   for (let i = 1; i <= n; i++) { const p = k ** (-i / n), was = k ** (-(i - 1) / n); won += held * (was - p); const more = R(p) / p - held; if (more > 0) { held += more; won -= OPEN * more * p; } }
-  return won + R(1 / k) * LONG(k) - cost(d / sqrt(k), f, k);
+  return won + R(1 / k) * LONG(k) - costs(d / sqrt(k), f, k);
 }
+/** the most in either order; 25 bp: a lower fee takes as much from the room as from the cost, a higher one costs more */
+export function most(vol: number, k: number, costs = cost) {
+  let top = worst(vol, k, BOTH, costs); for (let i = 0; i <= 200; i++) { const depth = 10 ** (6 + i / 100), x = downFirst(depth, 25, vol, k, costs); if (x > top.usd) top = { usd: x, depth, fee: 25 }; }
+  return top;
+}
+/** the share of the depth at which no push up to a doubling pays, without volume */
+const noPay = (costs = cost) => min(...KS(2).filter((k) => BOTH(k) > 0).map((k) => costs(1, 25, k) / BOTH(k)));
 /** the first push of a day from which on volume that he makes himself (2.2 times the depth: all that counts) and pays in full has brought more than none */
 export const pays = (f: number, k: number, d = 1e6) => { const v = (2.2 * d), each = (capOf(d, f, v) - capOf(d, f, 0)) * BOTH(k); return Math.ceil((v * f) / 1e4 / each); };
 /** how far one push must go for that */
@@ -87,7 +94,7 @@ export function afterSilence(silent: number, minutes: number): number {
 
 /** what the README says, word for word */
 export function said(): Record<string, string> {
-  const w = worst(FULL, 2), none = worst(0, 2), narrow = worst(FULL, 2, BOTH, costNarrow), three = worst(FULL, 3), v = (d: number) => 2.2 * d, day30 = day(1e6, 25, 2, 30);
+  const w = most(FULL, 2), none = most(0, 2), narrow = most(FULL, 2, costNarrow), three = most(FULL, 3), v = (d: number) => 2.2 * d, day30 = day(1e6, 25, 2, 30);
   return {
     "a doubling takes from us, for each dollar of room": `${BOTH(2).toFixed(2)} times the room`,
     "the most that a doubling takes from us": about(20_000 * BOTH(2)),
@@ -97,7 +104,7 @@ export function said(): Record<string, string> {
     "$2m, 1 bp, others' volume": about(best(capOf(2e6, 1, v(2e6)), 2e6, 1, 2)), "$2m, 1 bp, before": about(best(before(2e6, 1, v(2e6)), 2e6, 1, 2)),
     "a pool that is empty past 25 %": about(narrow.usd), "three times the price": about(three.usd),
     "two markets on one pool, $1m, no volume": about(best(2 * capOf(1e6, 25, 0), 1e6, 25, 2)),
-    "share that would not pay": `${(100 * min(...KS(2).map((k) => cost(1, 25, k) / BOTH(k)))).toFixed(2)} %`,
+    "share that would not pay": `${(100 * noPay()).toFixed(2)} %`,
     "own volume pays from": `from the ${pays(25, 2)}th doubling`, "one push with own volume pays from": `${paysOnce().toFixed(1)} times the price`,
     "a day of doublings, $1m, the first and the last": `from ${about(day30.first)} to ${about(day30.last)} a push`,
   };
@@ -116,8 +123,8 @@ function print(tokens?: string) {
   }
   say("\n3. Other ways to win on the same push (doubling, 25 bp)");
   const D = 9.1e6, R = 20_000, A = R * BOTH(2), c2 = cost(D, 25, 2);
-  let down = { usd: 0, depth: 0 }; for (let i = 0; i <= 200; i++) { const d = 10 ** (4 + i / 50), x = downFirst(d, 25, FULL, 2); if (x > down.usd) down = { usd: x, depth: d }; }
-  say(`  down first (short, then long): ${usd(downFirst(1e6, 25, 0, 2))} at $1m without volume (up first ${usd(best(capOf(1e6, 25, 0), 1e6, 25, 2))}); the most ${usd(down.usd)} at ${usd(down.depth)}`);
+  say(`  down first (short, then long): ${usd(downFirst(1e6, 25, 0, 2))} at $1m without volume (up first ${usd(best(capOf(1e6, 25, 0), 1e6, 25, 2))})`);
+  for (const k of [1.5, 2, 3]) for (const [vol, whose] of [[0, "no volume"], [FULL, "others' volume without end"]] as const) { const a = most(vol, k), b = most(vol, k, costNarrow); say(`  the most in either order, price up to ${k} times, ${whose}: ${usd(a.usd)} at ${usd(a.depth)}; in a pool empty past 25 % ${usd(b.usd)} at ${usd(b.depth)}`); }
   say(`  his own liquidity in the token's pool, the push then costs next to nothing: $1m without volume ${usd(1100 * BOTH(2))}, the most ${usd(A)}`);
   say(`  something else pays for the push (a perp elsewhere, tokens that he sells anyway, a loan against the token): from us never more than ${usd(A)}; what he wins there is not ours and not bounded by our limit`);
   say(`  all that he pays us comes back to him (creator's share, stake): ${usd(A - c2)} becomes ${usd(A - c2 + R * OPEN * (2 + log(2)))}`);
@@ -129,7 +136,8 @@ function print(tokens?: string) {
   for (const every of [30, 15]) for (const d of [1e6, 9.1e6]) { const x = day(d, 25, 2, every); say(`  a doubling each ${every} minutes, ${usd(d)}, nobody else trades (the pushes are the volume): ${x.n} pushes, the first ${usd(x.first)}, the last ${usd(x.last)}, together ${usd(x.sum)}`); }
   say("  against the money of our own pool, by the program's loss book; room $20,000, doublings, one each 15 minutes, stops when it has brought most");
   for (const P of [1e3, 8e3, 20e3, 100e3, 300e3, 1e6]) say(`    pool ${usd(P)}: ${([["$9.1m at 25 bp", c2], ["a push that costs nothing", 0]] as const).map(([n, c]) => { const x = withPool(P, R, c, 2, 15); return `${n}: one push ${usd(x.one)}, the day ${usd(x.top)} (${x.at} pushes, ${((100 * x.top) / P).toFixed(0)} % of the pool)`; }).join("; ")}`);
-  say(`  the depth's share at which no push up to a doubling pays, 25 bp, no volume: ${(100 * min(...KS(2).map((k) => cost(1, 25, k) / BOTH(k)))).toFixed(3)} %; in a pool empty past 25 % ${(100 * min(...KS(2).map((k) => costNarrow(1, 25, k) / BOTH(k)))).toFixed(3)} % (ours 0.11 %)`);
+  for (const v of [0, 2.2e6]) say(`    the launch page's line, a pool of 0.86 % of the depth, $1m, volume ${usd(v)}: ${((x) => `one push ${usd(x.one)}, the day ${usd(x.top)}`)(withPool(8_600, capOf(1e6, 25, v), cost(1e6, 25, 2), 2, 15))}`);
+  say(`  the depth's share at which no push up to a doubling pays, 25 bp, no volume: ${(100 * noPay()).toFixed(3)} %; in a pool empty past 25 % ${(100 * noPay(costNarrow)).toFixed(3)} % (ours 0.11 %)`);
   say("\n5. Silence. $2,100 of room, then no provider answers, then two do; the room after 1 minute, 1 hour, 5 hours, 10 hours");
   for (const s of [0, 30, 58, 59, 90]) say(`  ${s} minutes: ${[1, 60, 300, 600].map((m) => usd(afterSilence(s, m))).join(", ")}`);
   say("\n6. The goal's examples");

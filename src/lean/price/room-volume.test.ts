@@ -1,5 +1,5 @@
 /**
- * The room is so small that a push of the token's pools costs more than it brings (room.ts, README "The room"). What was traded in the last 24 hours must not lift it past that: it stays when the money has left the pools,
+ * The room bounds what a push of the token's pools can bring (room.ts, README "What a push can still bring"). What was traded in the last 24 hours must not lift it past twice what the depth gives: it stays when the money has left the pools,
  * and somebody who trades with himself makes as much of it as he likes. Real Volumes (what DexScreener says) and real Rooms, three honest providers.
  */
 import test from "node:test";
@@ -8,6 +8,8 @@ import { Rooms, REVIEWED, DEVNET_ROOM, capOf, type Limits } from "./room.ts";
 import { Volumes } from "./market.ts";
 import type { MarketCfg, Says } from "./pools.ts";
 import { rng } from "./corpus/world.ts";
+import { readFileSync } from "node:fs";
+import { best, said } from "../../../scripts/room-figures.ts";
 
 const POOL = "Poo1111111111111111111111111111111111111111", T0 = 1_800_000_000_000;
 /** what the depth alone gives */
@@ -38,12 +40,15 @@ test("the orders feed on devnet, the same: the floor of $200 is all that is left
   assert.ok(was >= 40_000, `$${was}`); assert.equal(now, 200);
 });
 
-/** push by m, wait until the mark is there, close at 1.1 % of the position, sell back: nobody trades against it (pm-cost-0126, "zero arbitrage", the case that 0.11 % is made for) */
-const MOVES = [0.05, 0.1, 0.2, 0.3, 0.5, 1];
-const best = (room: number, depth: number, feeBp: number, vol: number) => Math.max(...MOVES.map((m) => room * (m - 0.011) - (depth * (Math.sqrt(1 + m) - 1) * feeBp) / 1e4)) - (vol * feeBp) / 1e4;
+/** one push at its best (scripts/room-figures.ts: long up, short down, nobody trades against it), and what he paid for his volume taken off */
 const OWN: [string, number, number][] = [["control: none, 25 bp", 25, 0], ["control: none, 1 bp", 1, 0], ["$10m in a pool of 1 bp", 1, 10e6], ["$40m in a pool of 1 bp", 1, 40e6], ["$500,000 in a pool of 1 bp", 1, 500_000], ["$110,000 in a pool of 25 bp", 25, 110_000], ["$40m in a pool of 25 bp", 25, 40e6]];
-for (const [name, feeBp, vol] of OWN) test(`volume that somebody makes over $50,000 of others to have more room: ${name}. The push does not pay`, async () => {
-  const r = await world()(14 * 60, 50_000, feeBp, vol), b = best(r, 50_000, feeBp, vol); assert.ok(b <= 5, `a room of $${r.toFixed(2)}, the push brings $${b.toFixed(2)}`);
+for (const [name, feeBp, vol] of OWN) test(`volume that somebody makes over $50,000 of others to have more room: ${name}. It brings nothing for one push that doubles the price`, async () => {
+  const r = await world()(14 * 60, 50_000, feeBp, vol), own = best(r, 50_000, feeBp, 2) - (vol * feeBp) / 1e4, none = best(byDepth(50_000, feeBp), 50_000, feeBp, 2); assert.ok(own <= none + 0.01, `a room of $${r.toFixed(2)}, the push brings $${own.toFixed(2)}, without the volume $${none.toFixed(2)}`);
+});
+test("what the README says of a push is what the script works out, to the word", () => {
+  const text = readFileSync(new URL("./README.md", import.meta.url), "utf8"), at = text.indexOf("**What a push can still bring**"), part = text.slice(at, text.indexOf("\n* counted depth", at)), all = said(), money = /\$[\d.,]*\dm?/g; assert.ok(at > 0 && part.length > 1_000);
+  for (const [what, s] of Object.entries(all)) assert.ok(part.includes(s), `${what}: ${s}`);
+  const ours = Object.values(all).join(" ").match(money)!; for (const s of part.match(money)!) assert.ok(ours.includes(s) || s === "$1m" || s === "$2m", `${s} is not from the script`);
 });
 
 test("whatever is traded, at any fee: the volume gives no more than the depth that is there does, and 20 cents for a dollar of fees at the most", () => {
