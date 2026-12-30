@@ -115,6 +115,11 @@ test("a provider that was silent since long before the stop is back at its end, 
   }
 });
 for (const stop of [62, 66, 70, 75, 82, 90]) test(`a stop of ${stop} s, nobody starts again: the robots' mean of just before it was noticed is not posted after it`, async () => { for (const seed of [1, 2]) quiet(await scene({ stop, late: 20, seed })); });
+test("nobody answers for more than a minute, so nobody can say whether the chain stands: the last reading is not given any more", async () => {
+  const sim = await Sim.make({ markets: [{ id: "A", pools: [{ kind: "cp" }] }], seed: 3 }), last: [number, boolean][] = []; sim.at(40, () => { for (const p of sim.world.providers) p.fault = { hang: true }; }); sim.every(1, () => last.push([sim.s, !!(sim.impl as unknown as Prices).last("A")]), 30);
+  try { sim.start(); await sim.run(160); } finally { sim.close(); }
+  assert.ok(last.filter(([s]) => s < 90).every(([, x]) => x)); assert.ok(last.filter(([s]) => s > 101).every(([, x]) => !x));
+});
 test("our clock is set back by five minutes in the stop: nobody has the old price", async () => quiet(await scene({ stop: 600, late: 20, skew: (sim) => (sim.s > AT + 300 ? -300_000 : 0) })));
 test("no stop, our clock is set back by a second: nobody waits", async () => { for (const at of [0.2, 1.3, 2.4]) served(await scene({ stop: 0.001, until: 60, skew: (sim) => (sim.s > AT + at ? -1_000 : 0) }), 8, 55); });
 test("no stop, no orders for ten minutes: the third one is asked for its slot now and then, so when the first one fails it counts at once", async () => {

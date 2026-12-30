@@ -6,7 +6,7 @@ jobs:
   seeds:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { v: [base, now, beatasbefore, clock] } }
+    strategy: { fail-fast: false, matrix: { f: [halt, quorum, price, launch, corpus/misses, corpus/time, corpus/price] } }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -15,12 +15,5 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 25.6.1, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: |
-          bash scripts/measure/variant.sh ${{ matrix.v }}
-          node --import tsx/esm scripts/measure/orders.mts $PWD 1 40 &
-          node --import tsx/esm scripts/measure/cost.mts $PWD 1 6 &
-          node --import tsx/esm scripts/measure/cost.mts $PWD 7 12 &
-          node --import tsx/esm --test src/lean/price/quorum.test.ts > q.log 2>&1 &
-          node --import tsx/esm --test src/lean/price/halt.test.ts > h.log 2>&1 &
-          wait
-          grep -hE '^✖|^ℹ (pass|fail)|AssertionError' q.log h.log | cut -c1-300
+      - run: npx tsc --noEmit -p .
+      - run: node --import tsx/esm --test src/lean/price/${{ matrix.f }}.test.ts 2>&1 | tee o.log | grep -E '^✖|^ℹ (pass|fail|dur)|Error' ; grep -q '^ℹ fail 0' o.log
