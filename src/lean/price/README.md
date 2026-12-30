@@ -51,6 +51,8 @@ The price robots, the orders feed and "how much may be open" all stand on this f
 
 A provider that says "too many" is left alone for as long as it says, at most 10 s. A provider with a limit is asked for the first time when three calls are there, 3 to 10 s after a start: so a process that starts again and again makes no more calls than one that runs.
 
+**A free third place is not ready for the room.** The depth and the prices would share its few calls, and whoever asks at the right moment gets them. When another provider refuses, many tokens can then be without a room for minutes. Before it comes into use the depth needs calls of its own.
+
 **How many tokens** (`carries` in `index.ts`; the robots refuse to start with more and serve no more, and the orders feed serves who is on two of the three robots' lists: `../pushfeed/README.md`). A look needs two providers and the mean needs three looks in 20 s, so what counts is the accounts of a look: 3 for a pool of PumpSwap, Raydium AMM v4 or CPMM, 1 for Raydium CLMM, Orca or Meteora DAMM v2, 2 more for all tokens together. A pool with fine steps (under about 5 ticks on Orca, 7 on Raydium) counts 3; a pool of these two kinds counts 3 too until two providers have shown its steps: its depth, read once a minute, takes 14 to 80 accounts. So 33 tokens with three such pools fit into 300; all of them have room then (made-up time, Orca pools; it starts after 2 minutes). `PFP_MAX_TOKENS` gives each token three.
 
 | place 3 | tokens | accounts of their pools |
