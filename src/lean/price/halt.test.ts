@@ -8,6 +8,7 @@ import { Sim, type SimOpts } from "./corpus/sim.ts";
 import type { Fault } from "./corpus/world.ts";
 import { drawn } from "./corpus/stops.ts";
 import type { Env, Prices } from "./index.ts";
+import { Node, type Memory } from "./nodes.ts";
 
 const AT = 90, OLD = 1, NEW = 1.2, sol: SimOpts["markets"] = [{ id: "A", sol: true, pools: [{ kind: "cl", depth: 500_000 }] }], usdc: SimOpts["markets"] = [{ id: "A", pools: [{ kind: "cp", depth: 500_000 }] }];
 interface O { stop: number; late?: number; slotMs?: number; markets?: SimOpts["markets"]; seed?: number; leap?: number; /** at the stop, at its end */ during?: (sim: Sim) => void; then?: (sim: Sim) => void; /** ours starts again so many seconds after the end (before, when negative), its disk kept */ again?: number; until?: number; devnet?: boolean; /** our clock is so much off */ skew?: (sim: Sim) => number }
@@ -68,6 +69,22 @@ test("ours was away for the whole stop and starts 5 s after it, or provider 1 an
   quiet(await scene({ stop: 600, late: 20, during: (sim) => { for (const p of sim.world.providers) p.fault = { hang: true }; }, then: (sim) => sim.at(AT + 605, () => { for (const p of sim.world.providers) p.fault = {}; }) }), NEW, 85);
   quiet(await scene({ stop: 600, late: 20, during: (sim) => { for (const i of [0, 1]) fault(i, { hang: true })(sim); }, then: (sim) => sim.at(AT + 605, () => { for (const i of [0, 1]) fault(i, {})(sim); }) }), NEW, 85);
 });
+/** one provider alone, asked once in 2 s: `slot(s)` is what it names at second s; who does not count, second by second */
+async function alone(slot: (s: number) => number, to: number, clock: (s: number) => number = (s) => s, memory?: Memory): Promise<{ stood: boolean[]; memory: Memory }> {
+  let s = 0; const n = new Node("node 1", { now: () => 1_800_000_000_000 + clock(s) * 1_000, sleep: () => new Promise(() => {}), log: () => {}, store: { get: () => undefined, set: () => {} }, fetch: (async () => Response.json({ result: slot(s) })) as unknown as typeof fetch }, { url: "https://p1/" }), stood: boolean[] = [];
+  if (memory) n.recall(JSON.parse(JSON.stringify(memory))); for (; s <= to; s += 2) { await n.slot(); stood.push(n.stood); } return { stood, memory: n.memory };
+}
+const line = (s: number) => 400_000_000 + Math.floor(s / 0.4);
+test("no stop: a provider names slots that are far too high for 20 s, or for five minutes, and is right again, now and then some slots behind: it counts all the time", async () => {
+  for (const claim of [300, 5_000, 50_000_000]) for (const long of [20, 300]) { const { stood } = await alone((s) => line(s) - (s % 6 ? 0 : 6) + (s > 100 && s <= 100 + long ? claim : 0), 700); assert.equal(stood.filter(Boolean).length, 0, `${claim} too high for ${long} s: it does not count for ${2 * stood.filter(Boolean).length} s`); }
+  const { stood } = await alone((s) => (s > 100 && s <= 300 ? 450_000_000 : line(s)), 700); assert.ok(!stood.slice(190).some(Boolean), "one number for 200 s, then right again: a minute later it counts");
+});
+test("ours starts again while a provider names slots that are too high: it is not held to them", async () => { const { memory } = await alone((s) => line(s) + (s > 100 ? 5_000 : 0), 120), { stood } = await alone((s) => line(s + 122), 300, (s) => s + 122, memory); assert.equal(stood.filter(Boolean).length, 0); });
+test("one wrong number in the stop, and what stood still stands: it counts a minute after the chain goes on, not before", async () => {
+  const { stood } = await alone((s) => (s === 400 ? 450_000_000 : s < 100 ? line(s) : s < 700 ? line(100) : line(s - 600)), 900); assert.ok(stood.slice(85, 378).every(Boolean), `it counts at ${2 * (85 + stood.slice(85, 378).findIndex((x) => !x))} s`); assert.ok(!stood.slice(388).some(Boolean));
+});
+test("our clock is set back by an hour, and later the chain stands: it is noticed all the same", async () => { const { stood } = await alone((s) => (s < 300 ? line(s) : line(300)), 420, (s) => (s < 100 ? s : s - 3_600)); assert.equal(stood.slice(0, 150).filter(Boolean).length, 0); assert.ok(stood.at(-1)); });
+test("a memory that is not of this form is as if it were not there", async () => { for (const bad of [null, 1, {}, { seen: 1 }, { seen: [[1, "x"]] }, { seen: [[9e15, 5]] }, { seen: [], before: 3, stoodAt: "x", stands: 1 }]) assert.equal((await alone(line, 200, undefined, bad as unknown as Memory)).stood.filter(Boolean).length, 0, JSON.stringify(bad)); });
 test("24 drawn stops: a wrong provider, a silent one, refusals, starts of ours and leaps at once: no reading for 55 s after, and prices again", { timeout: 300_000 }, async () => { for (let k = 1; k <= 24; k++) { const x = await drawn(k); assert.deepEqual(x.bad.slice(0, 3), [], `${k}: ${x.what}`); } });
 test("the control: with two wrong providers the drawn stops do let the old price through", async () => { for (let k = 1; k <= 4; k++) assert.ok((await drawn(k, true)).bad.length, `${k}`); });
 test("mainnet: the room outlives a stop, it does not start from nothing", async () => {
