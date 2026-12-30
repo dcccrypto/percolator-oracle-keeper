@@ -19,12 +19,6 @@ export const up = (k: number) => k - 1 - OPEN, back = (k: number) => log(k) - OP
 export const held = (r0: number, r1: number, m: number, k: number) => r0 * (m * (k - 1) - 2 * OPEN) + r1 * back(k);
 /** a pool that holds nothing further than 25 % from the price: past that a push costs nothing */
 const costNarrow = (d: number, f: number, k: number) => cost(d, f, min(k, 1.25));
-/** down first: short, then long. The room is that of the pool of before while the mark falls by a fifth (a word counts for 132 s), then it follows the depth */
-export function downFirst(d: number, f: number, vol: number, k: number, n = 1_000): number {
-  const R = (p: number) => capOf(d * sqrt(min(1, p * 1.25)), f, vol); let open = R(1), won = -OPEN * open;
-  for (let i = 1; i <= n; i++) { const p = k ** (-i / n), was = k ** (-(i - 1) / n); won += open * (was - p); const more = R(p) / p - open; if (more > 0) { open += more; won -= OPEN * more * p; } }
-  return won + R(1 / k) * up(k) - cost(d, f, k);
-}
 /** which push of a day is the first after which volume that he makes himself (2.2 times the depth) and pays in full has brought more than it cost */
 export const pays = (f: number, k: number, d = 1e6) => { const v = 2.2 * d, each = (capOf(d, f, v) - capOf(d, f, 0)) * both(k); return Math.ceil((v * f) / 1e4 / each); };
 /** from which multiple of the price on `f` is over 0 */
@@ -97,7 +91,7 @@ A doubling at 25 bp unless it says otherwise. "$1m": no volume, a room of ${usd(
 
 ${table(["way", "$1m", "$9.1m"], [
     ["as in 1", usd(own1 * both(2) - cost(m1, 25, 2)), usd(R * both(2) - cost(D, 25, 2))],
-    ["down first (short), then up again (long)", usd(downFirst(m1, 25, 0, 2)), usd(downFirst(D, 25, others(D), 2))],
+    ["down first (short), then up again (long): the same two legs, the short first", usd(own1 * both(2) - cost(m1, 25, 2)), usd(R * both(2) - cost(D, 25, 2))],
     ["the token's pool holds nothing further than 25 % from the price, so past that the push is free", usd(own1 * both(2) - costNarrow(m1, 25, 2)), usd(R * both(2) - costNarrow(D, 25, 2))],
     ["the liquidity in the token's pool is his, or something else pays for the push (a perp elsewhere, tokens that he sells anyway)", usd(own1 * both(2)), usd(R * both(2))],
     ["all that he pays us comes back to him (creator's share, stake)", usd(own1 * (both(2) + OPEN * (2 + log(2))) - cost(m1, 25, 2)), usd(R * (both(2) + OPEN * (2 + log(2))) - cost(D, 25, 2))],
