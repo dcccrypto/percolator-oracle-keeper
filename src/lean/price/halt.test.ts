@@ -9,6 +9,7 @@ import { countsFrom, examples } from "../../../scripts/halt-figures.ts";
 import { Sim, type SimOpts } from "./corpus/sim.ts";
 import type { Fault } from "./corpus/world.ts";
 import { drawn } from "./corpus/stops.ts";
+import { again, at, behind, drawnWays, goesOn, stuck, two, who, X, type Chain, type Says } from "./corpus/ways.ts";
 import type { Env, Prices } from "./index.ts";
 import { Node, type Memory } from "./nodes.ts";
 
@@ -72,6 +73,60 @@ test("ours was away for the whole stop and starts 5 s after it, or provider 1 an
   quiet(await scene({ stop: 600, late: 20, during: (sim) => { for (const p of sim.world.providers) p.fault = { hang: true }; }, then: (sim) => sim.at(AT + 605, () => { for (const p of sim.world.providers) p.fault = {}; }) }), NEW, 85);
   quiet(await scene({ stop: 600, late: 20, during: (sim) => { for (const i of [0, 1]) fault(i, { hang: true })(sim); }, then: (sim) => sim.at(AT + 605, () => { for (const i of [0, 1]) fault(i, {})(sim); }) }), NEW, 85);
 });
+/** places `who` are started again in the stop: from `gone` on no answer, then `back` old slots, 4 a second, done at second `done` */
+const climbs = (sim: Sim, who: number[], back: number, done: number, gone?: number) => { for (const i of who) { if (gone !== undefined) sim.at(gone, () => fault(i, { hang: true })(sim)); for (let k = 0; k <= back; k++) sim.at(done - (back - k) / 4, () => fault(i, back > k ? { lag: back - k } : {})(sim)); } };
+for (const back of [120, 1_450]) test(`places 1 and 3 were 60 slots behind and caught up; in a stop of 1,000 s their nodes start again and climb ${back} old slots, done 20 s before its end: nobody has the old price`, async () => {
+  quiet(await scene({ stop: 1_000, late: 20, before: (sim) => { for (const i of [0, 2]) { sim.at(10, () => fault(i, { lag: 60 })(sim)); sim.at(70, () => fault(i, {})(sim)); } }, during: (sim) => climbs(sim, [0, 2], back, AT + 980) }));
+});
+for (const back of [200, 1_450]) test(`a stop of an hour: places 1 and 3 are away for most of it and climb ${back} old slots, done 38 s before its end: nobody has the old price, in the stop or after it`, async () => {
+  const g = await scene({ stop: 3_600, late: 20, during: (sim) => climbs(sim, [0, 2], back, AT + 3_562, AT + 600) }); quiet(g); assert.equal(g.read.filter((r) => r.s > -3_400 && r.s <= 0).length, 0, "nor in the stop");
+});
+test("places 1 and 3 are away since before the stop, so they climb slots that they never named: nobody has the old price", async () => quiet(await scene({ stop: 600, late: 20, before: (sim) => climbs(sim, [0, 2], 1_450, AT + 580, 12) })));
+test("ours starts with an empty disk in the stop while places 1 and 3 climb old slots: nobody has the old price", async () => quiet(await scene({ stop: 600, late: 20, again: -300, empty: true, during: (sim) => climbs(sim, [0, 2], 1_450, AT + 580) })));
+
+// every way in which a slot can move, without prices (corpus/ways.ts): two who count make a price
+const nobody = (got: Map<number, number>, from: number, to: number) => { const x = [...got].find(([s, m]) => s >= from && s < to && two(m)); assert.equal(x, undefined, `two count at second ${x?.[0]}`); };
+const price = (got: Map<number, number>, from: number, to = Infinity, all = false) => { const x = [...got].find(([s, m]) => s >= from && s < to && (all ? m !== 7 : !two(m))); assert.equal(x, undefined, `who counts at second ${x?.[0]}: ${x?.[1]}`); };
+/** [who it is, how its slot moves in a stop of `c`, how long after the end it is done] */
+const MOVES: [string, (c: Chain) => Says, number?][] = [
+  ...[40, 200, 1_450].map((n): [string, (c: Chain) => Says] => [`is started again when the stop is 10 s old and climbs ${n} old slots`, (c) => again(at(c), 10, c.stop - 30 - n / 4, n)]),
+  ["was 60 behind and caught up, then the same", (c) => again(behind(at(c), 60, -350, -250), 10, c.stop - 30 - 1_450 / 4, 1_450)],
+  ["climbs 1,450 old slots and is not done before a minute and a half after the end", (c) => again(at(c), 10, c.stop + 80 - 1_450 / 4, 1_450), 90],
+  ["is away since before the stop and climbs 1,450 slots", (c) => again(at(c), -200, c.stop + 180 - 1_450 / 4, 1_450)],
+  ["the same, and is not done before a minute and a half after the end", (c) => again(at(c), -200, c.stop + 290 - 1_450 / 4, 1_450), 90],
+  ["stands since before the stop and climbs the rest in it", (c) => stuck(at(c), -200, c.stop + 180 - 200_000 / c.ms / 4)],
+  ["is 1,450 behind all the time and catches up in the stop", (c) => (s) => at(c)(s) - Math.max(0, 1_450 - Math.max(0, Math.floor((s - c.stop + 20) * 4 + 1_450)))],
+];
+for (const [what, move, late = 0] of MOVES) for (const stop of [600, 1_800, 3_600]) test(`a stop of ${stop} s; places 1 and 3, or one place beside a wrong one: ${what}`, () => {
+  for (const ms of [220, 400, 600]) { const c = { stop, ms }, real = at(c), m = move(c); for (const says of [[m, real, m], [m, goesOn(c), real], [real, m, goesOn(c)]] as [Says, Says, Says][]) { const got = who(says, { to: stop + late + 160 }); nobody(got, 80, stop + 55); price(got, stop + late + 85); } }
+});
+test("the chain leapt by 200, and in a stop ten minutes later places 1 and 3 name one old slot, or climb 1,450: nobody counts before a minute after the stop", () => {
+  for (const ms of [220, 400, 600]) { const c = { stop: 600, ms }, real = behind(at(c), 200, -400, -300), one: Says = (s) => real(s)! - (s >= 450 && s < 453 ? 40 : 0); for (const m of [one, again(real, 10, 200, 1_450)]) { const got = who([m, real, m], { to: 760 }); nobody(got, 80, 655); price(got, 685); } }
+});
+test("all three are started again in the stop, for one of them it began before it: nobody counts before a minute after the stop", () => {
+  for (const stop of [600, 3_600]) { const c = { stop, ms: 400 }, m = again(at(c), 10, stop - 30 - 1_450 / 4, 1_450); for (const b of [m, again(at(c), -200, stop + 180 - 1_450 / 4, 1_450)]) for (const says of [[m, m, b], [b, m, m]] as [Says, Says, Says][]) { const got = who(says, { to: stop + 160 }); nobody(got, 80, stop + 55); price(got, stop + 85); } }
+});
+for (const back of [100, 1_000, 5_000, 20_000]) test(`the chain goes on ${back} slots before the newest one: two count a minute after it has passed that one, however long it takes, and not before`, () => {
+  const c = { stop: 600, ms: 400, back }, real = at(c), got = who([real, real, real], { to: 600 + 0.4 * back + 200 }); nobody(got, 80, 600 + 0.4 * back + 55); price(got, 600 + 0.4 * back + 85);
+});
+test("the chain went back 5,000 slots, by hand: ours starts with an empty disk 100 s after it goes on, and two count a minute later", () => { const c = { stop: 600, ms: 400, back: 5_000 }, real = at(c), got = who([real, real, real], { to: 900, start: 700, empty: true }); nobody(got, 80, 755); price(got, 775); });
+test("no stop: one names slots far too high, once or twice in a row, for 20 s or for five minutes, and is right again: all three count all the time", () => {
+  const c = { stop: 0, ms: 400 }, real = at(c); for (const n of [300, 5_000, 50_000_000]) for (const long of [20, 300]) for (const i of [0, 1, 2]) { const says: [Says, Says, Says] = [real, real, real]; says[i] = behind(real, -n, 0, long); price(who(says, { to: 700 }), -300, Infinity, true); says[i] = behind(behind(real, -n, 0, long), -2 * n, long, 2 * long); price(who(says, { to: 1_000 }), -300, Infinity, true); }
+});
+test("no stop: places 1 and 3 name slots far too high together and are right again: all three count all the time", () => { const c = { stop: 0, ms: 400 }, real = at(c); for (const n of [300, 5_000, 50_000_000]) for (const long of [20, 300]) { const m = behind(real, -n, 0, long); price(who([m, real, m], { to: 700 }), -300, Infinity, true); } });
+test("no stop: one names the same slot again and again, far too high or its last: the two others count all the time, also when ours has started with an empty disk", () => {
+  const c = { stop: 0, ms: 400 }, real = at(c); for (const n of [0, 60, 5_000, 50_000_000]) for (const i of [0, 1, 2]) { const says: [Says, Says, Says] = [real, real, real]; says[i] = (s) => (s < 0 ? real(s) : X + n); price(who(says, { to: 900 }), -300); }
+  for (const i of [0, 1, 2]) { const says: [Says, Says, Says] = [real, real, real]; says[i] = (s) => (s < 0 ? real(s) : X + 50_000_000); price(who(says, { to: 900, start: 100, empty: true }), 175); }
+});
+test("one goes on alone through the stop, another one falls silent when it is 10 s old: from its second minute on nobody has a price", () => { const c = { stop: 600, ms: 400 }, real = at(c), gone: Says = (s) => (s < 10 ? real(s) : null); for (const says of [[goesOn(c), gone, real], [real, goesOn(c), gone], [gone, real, goesOn(c)]] as [Says, Says, Says][]) nobody(who(says, { to: 660 }), 63, 655); });
+test("ours starts with an empty disk in the stop, and one names slots that go on: the two others have a word a minute after its end", () => { const c = { stop: 1_800, ms: 400 }, real = at(c); for (const lie of [goesOn(c), goesOn(c, 100_000), goesOn(c, -1_450)]) for (const start of [100, 1_000, 1_700]) { const got = who([lie, real, real], { to: 1_960, start, empty: true }); nobody(got, start, 1_855); price(got, 1_885); } });
+test("ours starts again in the second half minute of the stop, its disk kept, while one names slots far ahead and one climbs slots that are new to it: nobody has a price from the stop's 80th second on", () => { for (const start of [35, 49, 55]) for (const ms of [220, 400]) { const c = { stop: 180, ms }, real = at(c); for (const ask of [[2, 3, 2], [3, 2, 3]] as [number, number, number][]) nobody(who([goesOn(c, 100_000), real, again(real, -200, 1, 1_450)], { to: 235, start, ask }), 80, 235); } });
+test("one that is heard once in 20 s names now a slot that goes on and now the one of before the stop: it holds nobody, two have a word a minute after the end", () => { const c = { stop: 600, ms: 400 }, real = at(c); for (const every of [40, 70, 130]) for (const i of [0, 1, 2]) { const says: [Says, Says, Says] = [real, real, real], ask: [number, number, number] = [2, 3, 2]; ask[i] = 20; says[i] = (s) => (s < 0 || s % every < 20 ? goesOn(c)(s) : X); const got = who(says, { to: 900, ask }); nobody(got, 80, 655); price(got, 685); } });
+// what stays open, so that the texts say no more than is so (README "After a stop", "not covered")
+test("open: two climb slots that are new to them while the third is silent: both count in the stop", () => { const c = { stop: 1_800, ms: 400 }, m = again(at(c), -200, 700, 1_450); assert.ok([...who([m, (s) => (s < -200 ? at(c)(s) : null), m], { to: 1_000 })].some(([s, x]) => s > 600 && two(x))); });
+test("open: one goes on alone through a stop of ten minutes and then stands: the others wait until the chain has passed its number, ten minutes, and count then", () => { const c = { stop: 600, ms: 400 }, real = at(c), lie: Says = (s) => goesOn(c)(Math.min(s, 600)), got = who([real, lie, real], { to: 1_400 }); nobody(got, 80, 655); assert.ok([...got].some(([s, x]) => s > 700 && s < 1_200 && !two(x))); price(got, 1_275); });
+test("open: no stop; one is silent for 15 minutes, then names a slot 3,000 ahead that a chain could have by then, and repeats it: the others wait until the chain has passed it, 20 minutes, and count then", () => { const c = { stop: 0, ms: 400 }, real = at(c), lie: Says = (s) => (s < 0 ? real(s) : s < 900 ? null : X + 2_250 + 3_000), got = who([real, lie, real], { to: 2_300 }); price(got, -300, 900); assert.ok([...got].some(([s, x]) => s > 1_000 && s < 2_000 && !two(x))); price(got, 2_100 + 75); });
+test("600 drawn ways of three slots at once around a stop: never two who count from its 80th second to 55 s after it, and two again when all are done", { timeout: 300_000 }, () => { const bad: string[] = []; for (let k = 1; k <= 600; k++) { const x = drawnWays(k); if (x.bad.length) bad.push(`${k}: ${x.bad.join(", ")}: ${x.what}`); } assert.deepEqual(bad.slice(0, 8), [], `${bad.length} of 600`); });
 /** one provider alone, asked once in 2 s: `slot(s)` is what it names at second s; who does not count, second by second */
 async function alone(slot: (s: number) => number, to: number, clock: (s: number) => number = (s) => s, /** null: none at all */ memory?: Memory | null): Promise<{ stood: boolean[]; memory: Memory }> {
   let s = 0; const T0 = 1_800_000_000_000 + clock(0) * 1_000, knows: Memory = { seen: [[T0, slot(0)]], heardAt: T0, wentAt: T0, stoodAt: null, stands: false }, n = new Node("node 1", { now: () => 1_800_000_000_000 + clock(s) * 1_000, sleep: () => new Promise(() => {}), log: () => {}, store: { get: () => undefined, set: () => {} }, fetch: (async () => Response.json({ result: slot(s) })) as unknown as typeof fetch }, { url: "https://p1/" }), stood: boolean[] = [];
