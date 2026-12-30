@@ -1,6 +1,6 @@
 #!/bin/bash
 # pack.sh PART : one part of the evidence for the council on #657, each file printed after a line "@@FILE name"
-P=src/lean/price; HEAD_SHA=5207277200ba8ce85b439c972635cb69bca4a466; BASE=f60117b7; ROUND1=302818a4
+P=src/lean/price; HEAD_SHA=a29613d8a7ebf3d8ffbc9399899030078028b5bd; BASE=f60117b7; ROUND1=302818a4
 rows() { grep -E '^(✔|✖|ℹ (tests|pass|fail))|AssertionError' | grep -v 'failing tests' | sed -E 's/ \([0-9.]+m?s\)$//; s/^✔/PASS/; s/^✖/FAIL/' | awk '!seen[$0]++'; }
 hashes() { sha256sum $P/room.ts $P/pools.ts $P/room-volume.test.ts $P/pools.test.ts $P/golden.test.ts $P/golden.json $P/price.test.ts $P/corpus/room.test.ts $P/corpus/sim.ts; }
 run() { node --import tsx/esm --test "$@" 2>&1 | rows; }
