@@ -59,6 +59,6 @@ About 1,100 posts an hour for the three on a calm day, up to 3,000 in a crash, a
 
 The two fast hours are real trades of Coinbase, Kraken, Binance and Bitfinex. Pools, Jupiter, Pyth and Bitstamp have no public history, so stand-ins took their places: Binance SOL/USDC for the pools, the middle of the four for the oracles, Bitfinex for Bitstamp. On 10 Oct Coinbase stood 4 to 10 % above the others for half an hour; there was no one price then, so "within 1 % of an honest source" can still be 3 % from the middle of all.
 
-Both oracles wrong by 3 % together: no price at all on the calm day and on 4 Dec; on 10 Oct 32 posts in the hour, up to 3.8 % from the middle, because an exchange really stood there.
+Both oracles wrong by 3 % together: no price at all on the calm day and on 4 Dec; on 10 Oct 32 posts in the hour, up to 3.8 % from the middle, because in those seconds two other independent sources really stood there too (the rule asks for three voices).
 
 **The calm hour had no Pyth** (no key). Without Pyth only two makers are left: if the pools or Jupiter stop, there is no price. So the Pyth key is not optional for a market that must stay open. Pyth has not been read live by this code yet.
