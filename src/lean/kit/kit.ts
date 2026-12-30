@@ -27,7 +27,7 @@ export const DEVNET: Chain = { genesis: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxP
 const PUBLIC_NODE = "https://api.devnet.solana.com", PAGE = "page.html", SIG = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
 /** between two requests: under 60 a minute, whatever is due */ const GAP_MS = 1_050; /** what waited longer than this is dropped, by its places */ const WAIT_MS: Record<number, number> = { 1: 3_500, 2: 2_500 }; /** so many of them each may plan with; the rest is for the question before a send and for the purse */ const PER_MIN = { saver: 24, helper: 55 };
 /** the purse counts as empty below this: an account can not go under 0.00089 SOL, and a transaction costs about 0.000005 */ export const EMPTY = LAMPORTS_PER_SOL / 1_000;
-const LATER_MS = 35_000, MINUTE_MS = 60_000, HANG_MS = 10_000, TRIES = 5, PAGE_MS = 10_000, SHOWN = 100;
+const LATER_MS = 35_000, MINUTE_MS = 60_000, HANG_MS = 10_000, TRIES = 5, PAGE_MS = 10_000, FIRST_MS = 20_000, SHOWN = 100;
 /** a cost per day is only said after so long: a few minutes say nothing about a day */ const DAY_AFTER_MS = 10 * MINUTE_MS;
 
 /** ends the process with a sentence of ours: the only errors that are shown */ export class Say extends Error {}
@@ -102,7 +102,7 @@ export async function keep(o: { conn: Connection; key: Keypair; chain: Chain; cl
     ? [`sent ${work || "nothing so far"}`, "earned 0 SOL (devnet pays keepers nothing)", `cost ${sol(cost)} SOL${day === null ? "" : ` (${sol(day)} a day at this rate)`}, ${sol(had!)} left${came ? `, ${sol(came)} came in` : ""}`]
     : [`would have sent ${work || "nothing so far"}`, "watching only: nothing is sent, it costs nothing"])].join(" | "); };
   const show = (): void => { if (!o.page) return; const state: State = { at: new Date(), dry: !live, ended: why, ...seen(), work: [...sent], did, purse: live ? { address: me.toBase58(), left: had!, cost, came, perDay: perDay() } : null }; o.page(render(state)); };
-  const watch = async (): Promise<void> => { let next = clock.now() + MINUTE_MS; while (!stop.signal.aborted) { await clock.sleep(PAGE_MS); if (stop.signal.aborted) return; if (clock.now() < next) { show(); continue; } next += MINUTE_MS; let known = false; for (let i = 0; i < TRIES && !known; i++) known = await (live ? purse() : pass.helper("where", onChain)).then(() => true, () => false); if (stop.signal.aborted) return; say(line() + (known ? "" : live ? " when the node last told" : "")); show(); } };
+  const watch = async (): Promise<void> => { /* (the first line comes sooner: a minute of silence after the start looks broken) */ let next = clock.now() + FIRST_MS; while (!stop.signal.aborted) { await clock.sleep(PAGE_MS); if (stop.signal.aborted) return; if (clock.now() < next) { show(); continue; } next += MINUTE_MS; let known = false; for (let i = 0; i < TRIES && !known; i++) known = await (live ? purse() : pass.helper("where", onChain)).then(() => true, () => false); if (stop.signal.aborted) return; say(line() + (known ? "" : live ? " when the node last told" : "")); show(); } };
   say(live ? `Keeps the markets of Percolator on devnet going: moves prices, closes seats under their line, fills closes that owners ask for. Purse ${me.toBase58()} with ${sol(had!)} SOL: it can not spend more than that.`
     : "Watching the markets of Percolator on devnet: it sends nothing and needs no money. Each minute it says what it saw.");
   if (o.page) say(`The same is on a page: .percolator-keeper/${PAGE} in your home folder. Open it in a browser.`);

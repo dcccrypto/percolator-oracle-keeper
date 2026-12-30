@@ -1,23 +1,33 @@
 # Run a keeper
 
-It keeps the markets of Percolator on **devnet** going: it moves their prices, closes seats under their line and pools past their stop, and fills the closes that owners ask for on the chain. Anybody may do that, and nobody has to allow it. You need git and Node 20 or newer.
+A keeper keeps the markets of Percolator on **devnet** going: it moves each market's price to the latest one of its feed, closes seats under their line and pools past their stop, and fills the closes that owners ask for on the chain. Anybody may do that, and nobody has to allow it. You need git, Node 20 or newer, and macOS or Linux.
+
+**Watch first.** No money, no key, nothing is sent:
 
 ```sh
-git clone -b rw/longtail-keeper https://github.com/dcccrypto/percolator-oracle-keeper.git
-npx -y pnpm@9 --dir percolator-oracle-keeper install --prod --frozen-lockfile
+git clone --depth 1 -b rw/longtail-keeper https://github.com/dcccrypto/percolator-oracle-keeper.git && node percolator-oracle-keeper/keeper-kit/start.mjs --dry
+```
+
+The first start installs what it needs. Then it says once a minute what it saw, and writes the same to a page, `.percolator-keeper/page.html` in your home folder. Open it in a browser. Ctrl-C ends it.
+
+**Then let it work.** The same without `--dry`:
+
+```sh
 node percolator-oracle-keeper/keeper-kit/start.mjs
 ```
 
-The first start makes a purse, shows its address and ends. Send some devnet SOL there (free: https://faucet.solana.com) and start it again with the last line. Ctrl-C ends it.
+The first such start makes a purse, shows its address and ends. Send devnet SOL there (free from https://faucet.solana.com, which limits how often) and start it again. The page now links each transaction that it sent.
 
-**What it may spend is what you send to that address, and never more.** It makes the key itself, in `.percolator-keeper/purse.json` in your home folder, and takes no other: no key, no words, no limit, no options. Never copy a wallet of yours there. When the purse is empty (under 0.001 SOL) it says so and ends.
+**What it may spend is what you send to that address, and never more.** It makes the key itself, in `.percolator-keeper/purse.json`, and takes no other: no key, no settings, no other option. Never copy a wallet of yours there. Under 0.001 SOL it says so and ends.
 
-**It earns nothing.** Devnet pays keepers nothing. A transaction costs about 0.000005 SOL; now and then it pays 0.0023 SOL for a token account that somebody's fees need. Each minute it says in one line what it did, what it earned and what it cost:
+**What it costs.** A transaction costs about 0.000006 SOL. On 30 December it would have sent about 16 a minute for 6 markets with positions: **about 0.14 SOL a day** if every one of them landed, so 1 SOL lasts about a week. It can not send more than 28 a minute (about 0.25 SOL a day). Now and then it also pays 0.0023 SOL to open a token account for somebody's fees. It downloads up to about 3 GB a day.
 
-> Watches 2 markets with 7 seats | sent 5 for prices, 4 for pools past their stop | earned 0 SOL (devnet pays keepers nothing) | cost 0.000048 SOL, 0.999952 left
+**It earns nothing.** Devnet pays keepers nothing.
 
-(The cost is what went out of the purse. SOL that arrives in the same minute hides that minute's.)
+**What it does not do.** It makes no prices. They come from Percolator's price signers; if those stop, this keeper can not take their place.
 
-**Another node:** put its address, one line beginning with `https://`, into `.percolator-keeper/node.txt` in your home folder. Without that file it uses the public one of devnet. It asks it 57 things a minute at most, never shows the address or what the node answers, and before each transaction asks it which chain it is on: if that is not devnet, it ends.
+**Devnet only.** It asks the node which chain it is on, at the start and before each transaction, and ends if that is not devnet. It has no way to run on mainnet.
+
+**The node.** Without settings it uses the public devnet node, 57 requests a minute at most. It can refuse requests for some seconds, above all when other programs at your address use it too; the keeper goes on by itself. For another node put its address, one line beginning with `https://`, into `.percolator-keeper/node.txt`.
 
 **Two copies**, with one purse or two, do no harm: the programs let each thing happen once, and the second copy pays fees for nothing.
