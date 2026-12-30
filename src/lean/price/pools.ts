@@ -36,6 +36,14 @@ export interface Curve { liquidity: number; root: number; now: number; every?: n
 
 const is = (d: Buffer, len: number | number[], what?: Buffer) => { if (!([] as number[]).concat(len).includes(d.length) || (what && !d.subarray(0, 8).equals(what))) no("not such a pool"); };
 const plain = { takeA: 0n, takeB: 0n, virtualB: 0n, off: false };
+/**
+ * DAMM v2: the least that the pool can ever take. Its fee may begin high and fall with time or with the price (kinds 0 and 3: by the same amount each step, 1 and 4: by the same part); the last step is known from the start, and
+ * what comes on top when the price moves fast does not count. Kind 2 takes the first fee always (MeteoraAg/damm-v2-sdk 38d953af, src/math/poolFees/baseFee: getMinFeeNumerator). A kind that is not known counts as none.
+ */
+export function leastFee(d: Buffer): number {
+  const first = Number(u64(d, 8)) / 1e3, kind = d[16]!, steps = d.readUInt16LE(22), cut = Number(u64(d, 32));
+  return kind === 2 ? first : kind === 0 || kind === 3 ? Math.max(0, first - (steps * cut) / 1e3) : kind === 1 || kind === 4 ? first * Math.max(0, 1 - cut / 1e4) ** steps : 0;
+}
 const VIEWS: Record<string, (d: Buffer) => View> = {
   // status 6 (swaps only): in the others a part of the money lies in an order book
   "raydium-amm-v4": (d) => { is(d, 752); return { ...plain, off: u64(d, 0) !== 6n, decA: Number(u64(d, 32)), decB: Number(u64(d, 40)), takeA: u64(d, 192), takeB: u64(d, 200), va: pk(d, 336), vb: pk(d, 368), a: pk(d, 400), b: pk(d, 432), fee: (1e6 * Number(u64(d, 176))) / Number(u64(d, 184)) }; },
@@ -43,8 +51,7 @@ const VIEWS: Record<string, (d: Buffer) => View> = {
   "raydium-clmm": (d) => { is(d, 1544, STATE); return { ...plain, a: pk(d, 73), b: pk(d, 105), va: pk(d, 137), vb: pk(d, 169), decA: d[233]!, decB: d[234]!, off: !!(d[389]! & 16), curve: { liquidity: Number(u128(d, 237)), root: q64(d, 253), now: d.readInt32LE(269), every: d.readUInt16LE(235) }, fee: { at: pk(d, 9), read: (c) => c.readUInt32LE(47) } }; },
   "orca-whirlpool": (d) => { is(d, 653, WHIRL); return { ...plain, a: pk(d, 101), va: pk(d, 133), b: pk(d, 181), vb: pk(d, 213), curve: { liquidity: Number(u128(d, 49)), root: q64(d, 65), now: d.readInt32LE(81), every: d.readUInt16LE(41) }, fee: d.readUInt16LE(45) }; },
   pumpswap: (d) => { is(d, [211, 243, 300, 301], POOL); return { ...plain, a: pk(d, 43), b: pk(d, 75), va: pk(d, 139), vb: pk(d, 171), virtualB: d.length >= 261 ? BigInt.asIntN(128, u128(d, 245)) : 0n, fee: 2_500 }; },
-  // a fee that falls with time (bytes 16 to 40) counts as none
-  "meteora-damm-v2": (d) => { is(d, 1112, POOL); if (d[484]! > 1) no("a kind whose price is not known"); return { ...plain, a: pk(d, 168), b: pk(d, 200), va: pk(d, 232), vb: pk(d, 264), off: d[481] !== 0, curve: { liquidity: Number(u128(d, 360) >> 64n), root: q64(d, 456), now: 0, from: q64(d, 424), to: q64(d, 440) || Infinity }, fee: d.subarray(16, 40).every((x) => x === 0) ? Number(u64(d, 8)) / 1e3 : 0 }; },
+  "meteora-damm-v2": (d) => { is(d, 1112, POOL); if (d[484]! > 1) no("a kind whose price is not known"); return { ...plain, a: pk(d, 168), b: pk(d, 200), va: pk(d, 232), vb: pk(d, 264), off: d[481] !== 0, curve: { liquidity: Number(u128(d, 360) >> 64n), root: q64(d, 456), now: 0, from: q64(d, 424), to: q64(d, 440) || Infinity }, fee: leastFee(d) }; },
 };
 
 /** Which accounts to ask one node for: learnt from what that node itself said last. A wrong word costs only its own next picture */

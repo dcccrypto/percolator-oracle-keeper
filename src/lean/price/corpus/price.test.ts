@@ -31,7 +31,7 @@ for (const [name, spec] of [["one pool", one()], ["all of three pools", three()]
 robot("R1-F8 a trade 4.9 % off does not move the price of one pool that stands", m(one()), (sim) => sim.at(40, () => sim.oddTrade("A", 1.049)), 250);
 
 // ---- robots, round 2
-/** the stated limit: a token of one pool follows that pool; the program walks the mark by 10 % a minute, and the room is what bounds the loss */
+/** the stated limit: a token of one pool follows that pool; the program walks the mark by 10 % a minute, and the room is compared with openings: it does not bound the loss */
 robot("R2-G1a one pool pushed 30 % and held while others trade at 1: the price is the pool's 20 s mean, never more, never none", m(one("A", 3_000)), (sim) => {
   sim.at(40, () => sim.move("A", 1.3)); odd(sim, 1, 4, 44);
 }, 300);

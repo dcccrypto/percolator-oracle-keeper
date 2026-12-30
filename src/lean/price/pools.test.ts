@@ -8,6 +8,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { SOL_MINT, SOL_USD_LEG, USDC_MINT } from "../pushfeed/user-policy.ts";
 import type { PoolLeg } from "../pushfeed/policy.ts";
 import { BAND, evenLiquidity, More, one, Plan, PROGRAMS, says, type Curve, type MarketCfg, type Says, type Tick } from "./pools.ts";
+import { capOf } from "./room.ts";
 import { coin } from "./testkit.ts";
 import type { Account } from "./nodes.ts";
 
@@ -43,6 +44,13 @@ test("CPMM: what is owed to the protocol, the fund and the creator is not the po
   const F = load("pools"), pool = F.cpmm_jup_wsol as Raw, w: World = new Map([pool, F.cpmm_vault0, F.cpmm_vault1, FIX.solUsdPool].map((r: Raw) => [r.address, acc(r)])), d = acc(pool).data, pk = (o: number) => new PublicKey(d.subarray(o, o + 32)).toBase58(), solFirst = pk(168) === SOL_MINT, leg: PoolLeg = { dex: "raydium-cpmm", pool: pool.address, baseMint: pk(solFirst ? 200 : 168), quoteMint: SOL_MINT, baseDecimals: d[solFirst ? 332 : 331]!, quoteDecimals: 9 };
   const px = ask(market(leg), w)!.px!, half = w.get(pk(72))!.data.readBigUInt64LE(64) / 2n; for (const o of [341, 357, 397]) near(ask(market(leg), changed(w, pool.address, (x) => { x.writeBigUInt64LE(x.readBigUInt64LE(o) + half, o); }))!.px! / px, solFirst ? 0.5 : 2, 0.01);
   assert.equal(ask(market(leg), w, true), undefined, "without the settings no depth"); const cfg = Buffer.alloc(236); cfg.writeBigUInt64LE(2_500n, 12); assert.equal(ask(market(leg), new Map(w).set(pk(8), { owner: PROGRAMS["raydium-cpmm"]!, data: cfg }), true)!.feeBp, 25);
+});
+/** [what, kind, first fee in parts of 1e9, steps, cut, bp that it can never be under]; the last ones by Meteora's own formula (damm-v2-sdk 38d953af, getMinFeeNumerator) */
+const FALLS: [string, number, number, number, number, number][] = [["no schedule", 0, 2_500_000, 0, 0, 25], ["50 % to 1 % in 100 steps", 0, 500_000_000, 100, 4_900_000, 100], ["50 % by 2 % of itself, 144 times", 1, 500_000_000, 144, 200, 272.5994], ["to nothing", 0, 500_000_000, 100, 5_000_000, 0], ["past nothing", 0, 500_000_000, 100, 9_000_000, 0], ["all of it in one step", 1, 500_000_000, 1, 10_000, 0], ["one fee for all", 2, 10_000_000, 5, 1_000, 100], ["with the price, by an amount", 3, 100_000_000, 90, 1_000_000, 100], ["with the price, by a part", 4, 100_000_000, 50, 500, 76.9450], ["a kind that nobody knows", 5, 10_000_000, 0, 0, 0]];
+test("a DAMM v2 pool whose fee falls with time or with the price counts by the least that it will ever take, not as one without a fee", () => {
+  const n = "damm2_1win_sol", w = chain(), at = fx(n).account.address, m = market(fx(n).leg), s = ask(m, w, true)!; near(s.feeBp, 100, 1e-3); // 99 % at first, 180 seconds later 1 %
+  for (const [what, kind, first, steps, cut, bp] of FALLS) { const x = ask(m, changed(w, at, (d) => { d.fill(0, 8, 48); d.writeBigUInt64LE(BigInt(first), 8); d[16] = kind; d.writeUInt16LE(steps, 22); d.writeBigUInt64LE(1n, 24); d.writeBigUInt64LE(BigInt(cut), 32); }), true)!; assert.ok(Math.abs(x.feeBp - bp) < 1e-3, `${what}: ${x.feeBp} bp, not ${bp}`); assert.equal(x.depth, s.depth); }
+  assert.ok(capOf(1_000_000, s.feeBp, 2_000_000) === 2_100, "a token of $1m with such a pool has the room of any other");
 });
 /** a real pool with all its steps, asked for as a user's token is */
 const real = (n: string, change = (_: World) => {}) => {
