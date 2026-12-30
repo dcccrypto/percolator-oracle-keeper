@@ -24,7 +24,7 @@ The first such start makes a purse, shows its address and ends. Send devnet SOL 
 
 **It earns nothing.** Devnet pays keepers nothing.
 
-**What it does not do.** It makes no prices. They come from Percolator's price signers; if those stop, this keeper can not take their place.
+**What it does not do.** It makes no prices. They come from Percolator's price signers; if those stop, this keeper can not take their place. And a close that an owner asks for in the very minute in which a pool is in trouble can run out before it is filled; they ask again.
 
 **Devnet only.** It asks the node which chain it is on, at the start and before each transaction, and ends if that is not devnet. It has no way to run on mainnet.
 
