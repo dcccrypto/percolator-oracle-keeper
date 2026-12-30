@@ -1,6 +1,6 @@
 #!/bin/bash
 # pack.sh PART [N] : one part of the evidence for #661, each file printed after a line "@@FILE name"
-P=src/lean/price; HEAD_SHA=1209192d8c86e826f1933a9f16ee0b7a272ae28a; BASE=368c71dd; T="node --import tsx/esm"; M=scripts/measure
+P=src/lean/price; HEAD_SHA=6860777a99408f7a82666c0d4a0a563cc87baf53; BASE=368c71dd; T="node --import tsx/esm"; M=scripts/measure
 git diff --quiet $HEAD_SHA -- src scripts/halt-figures.ts || { echo "src is not that of $HEAD_SHA"; exit 1; }
 rows() { grep -E '^(✔|✖|ℹ (tests|pass|fail))|AssertionError' | grep -v 'failing tests' | sed -E 's/ \([0-9.]+m?s\)$//; s/^✔/PASS/; s/^✖/FAIL/' | awk '!seen[$0]++'; }
 hashes() { sha256sum $P/nodes.ts $P/index.ts $P/room.ts $P/halt.test.ts $P/quorum.test.ts $P/corpus/stops.ts $P/corpus/ways.ts $P/corpus/sim.ts; }
@@ -22,7 +22,7 @@ case $1 in
   ways)
     for i in 0 1 2 3; do $T $M/manyways.mts "$PWD" $(( i * 2500 + 1 )) $(( i * 2500 + 2500 )) > w$i.log & done; wait; { hashes | head -1; cat w0.log w1.log w2.log w3.log; } > ways.log; file ways.log ;;
   mutants)
-    python3 $M/halt_mutants.py $(( $2 * 6 + 2 )) $(( $2 * 6 + 7 )) > m.log; { hashes; grep '^MUT' m.log | cut -c5-; } > mutants-$2.part
+    python3 $M/halt_mutants.py $(( $2 * 7 + 2 )) $(( $2 * 7 + 8 )) > m.log; { hashes; grep '^MUT' m.log | cut -c5-; } > mutants-$2.part
     file mutants-$2.part ;;
   drawn)
     for i in 0 1 2 3; do $T $M/many.mts "$PWD" $(( $2 * 120 + i * 30 + 1 )) $(( $2 * 120 + i * 30 + 30 )) > d$i.log & done; wait
