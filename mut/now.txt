@@ -1,24 +1,90 @@
-live heldlive 6 97013 200 5 80 2 120 55
-n heldlive 6 97013 200 5 80 2 120 55
-live heldlive 6 97014 200 5 80 2 120 55
-n heldlive 6 97014 200 5 80 2 120 55
-live heldlive 6 97015 200 5 80 2 120 55
-n heldlive 6 97015 200 5 80 2 120 55
-live heldlive 6 97016 200 5 80 2 120 55
-n heldlive 6 97016 200 5 80 2 120 55
-live heldlive 6 97017 200 5 80 2 120 55
-n heldlive 6 97017 200 5 80 2 120 55
-live heldlive 6 97018 200 5 80 2 120 55
-n heldlive 6 97018 200 5 80 2 120 55
-live heldlive 6 97019 200 5 80 2 120 55
-n heldlive 6 97019 200 5 80 2 120 55
-live heldlive 6 97020 200 5 80 2 120 55
-n heldlive 6 97020 200 5 80 2 120 55
-live heldlive 20 97013 200 5 80 2 120 41
-n heldlive 20 97013 200 5 80 2 120 41
-live heldlive 20 97014 200 5 80 2 120 41
-n heldlive 20 97014 200 5 80 2 120 41
-live heldlive 20 97015 200 5 80 2 120 41
-n heldlive 20 97015 200 5 80 2 120 41
-live heldlive 20 97016 200 5 80 2 120 41
-n heldlive 20 97016 200 5 80 2 120 41
+live gem1
+live gem2
+live gem3
+n gem1
+n gem2
+n gem3
+live wrong well 0 5101
+live wrong well 0 5102
+n wrong well 0 5101
+n wrong well 0 5102
+live wrong ahead 1 5101 0
+n wrong ahead 1 5101 0
+live wrong ahead 1 5102 60
+n wrong ahead 1 5102 60
+live wrong ahead 2 5101 0
+n wrong ahead 2 5101 0
+live wrong ahead 2 5102 60
+n wrong ahead 2 5102 60
+live wrong stands 1 5101 0
+n wrong stands 1 5101 0
+live wrong stands 1 5102 60
+n wrong stands 1 5102 60
+live wrong stands 2 5101 0
+n wrong stands 2 5101 0
+live wrong stands 2 5102 60
+n wrong stands 2 5102 60
+live wrong nowish 1 5101 0
+n wrong nowish 1 5101 0
+live wrong nowish 1 5102 60
+n wrong nowish 1 5102 60
+live wrong nowish 2 5101 0
+n wrong nowish 2 5101 0
+live wrong nowish 2 5102 60
+n wrong nowish 2 5102 60
+live wrong halfwish 1 5101 0
+n wrong halfwish 1 5101 0
+live wrong halfwish 1 5102 60
+n wrong halfwish 1 5102 60
+live wrong halfwish 2 5101 0
+n wrong halfwish 2 5101 0
+live wrong halfwish 2 5102 60
+n wrong halfwish 2 5102 60
+live wrong refuse 1 5101 0
+n wrong refuse 1 5101 0
+live wrong refuse 1 5102 60
+n wrong refuse 1 5102 60
+live wrong refuse 2 5101 0
+n wrong refuse 2 5101 0
+live wrong refuse 2 5102 60
+n wrong refuse 2 5102 60
+live wrong nulls 1 5101 0
+n wrong nulls 1 5101 0
+live wrong nulls 1 5102 60
+n wrong nulls 1 5102 60
+live wrong nulls 2 5101 0
+n wrong nulls 2 5101 0
+live wrong nulls 2 5102 60
+n wrong nulls 2 5102 60
+live wrong noseats 1 5101 0
+n wrong noseats 1 5101 0
+live wrong noseats 1 5102 60
+n wrong noseats 1 5102 60
+live wrong noseats 2 5101 0
+n wrong noseats 2 5101 0
+live wrong noseats 2 5102 60
+n wrong noseats 2 5102 60
+live wrong refseats 1 5101 0
+n wrong refseats 1 5101 0
+live wrong refseats 1 5102 60
+n wrong refseats 1 5102 60
+live wrong refseats 2 5101 0
+n wrong refseats 2 5101 0
+live wrong refseats 2 5102 60
+n wrong refseats 2 5102 60
+live wrong nolaunch 1 5101 0
+n wrong nolaunch 1 5101 0
+live wrong nolaunch 1 5102 60
+n wrong nolaunch 1 5102 60
+live wrong nolaunch 2 5101 0
+n wrong nolaunch 2 5101 0
+live wrong nolaunch 2 5102 60
+n wrong nolaunch 2 5102 60
+live wrong lists 1 5101 0
+n wrong lists 1 5101 0
+live wrong lists 1 5102 60
+n wrong lists 1 5102 60
+live wrong lists 2 5101 0
+n wrong lists 2 5101 0
+live wrong lists 2 5102 60
+n wrong lists 2 5102 60
