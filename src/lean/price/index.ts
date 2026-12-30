@@ -41,15 +41,11 @@ const LEAST = 3, SPAN_MS = 8_000;
 /** an order without a price ends after this, and what was said longer ago than this counts for no look */
 const GIVE_UP_MS = 9_000;
 // when to ask, and when to ask again. None of these makes a price
-<<<<<<< HEAD
-const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** whose chain stood is asked no faster than this */ STOOD_MS = 2_000, /** who was not heard for this long is asked for its slot, whether a price is wanted of it or not: else nobody could say that its chain did not stand; and again after (a provider with few calls when it has them all, orders come first) */ BEAT_MS = 15_000, BEAT_AGAIN_MS = 3_000, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
+const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** whose chain stood is asked no faster than this */ STOOD_MS = 2_000, /** who was not heard for this long is asked for its slot, whether a price is wanted of it or not: else nobody could say that its chain did not stand; and again after (one with few calls by a call that no order would have had) */ BEAT_MS = 15_000, BEAT_AGAIN_MS = 3_000, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
 /** a minute of the room is worked out when the second one has done, or after this */
 const SLOW_MS = 25_000;
 /** the third one is asked for the depth of what will not be known this long from now by the words of the first two, and looks this often whether there is any */
 const THIRD_AHEAD_MS = 15_000, THIRD_EVERY_MS = 5_000;
-=======
-const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** whose chain stood is asked no faster than this */ STOOD_MS = 2_000, /** who was not heard for this long is asked for its slot, whether a price is wanted of it or not: else nobody could say that its chain did not stand; and again after (one with few calls by a call that no order would have had) */ BEAT_MS = 15_000, BEAT_AGAIN_MS = 3_000, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
->>>>>>> rw/halt-minute
 /** orders that come faster than this share a question: a stranger who sends many must not use up the calls that the robots need too */
 const BATCH_MS = 500;
 /** what is known of the providers' chain is written down this often, so that a start of ours within half a minute costs nobody a price */
