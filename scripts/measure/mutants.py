@@ -23,7 +23,7 @@ M = [
  ("M18", "pools.ts", "steps = d.readUInt16LE(22)", "steps = d.readUInt16LE(20)", "the steps are read from another place"),
  ("M19", "pools.ts", "cut = Number(u64(d, 32))", "cut = Number(u64(d, 24))", "the cut is read from another place"),
  ("M20", "pools.ts", "fee: leastFee(d) }", "fee: d.subarray(16, 40).every((x) => x === 0) ? Number(u64(d, 8)) / 1e3 : 0 }", "a falling fee counts as none, as before"),
- ("M21", "README.md", "$26,100 at the most", "$25,900 at the most", "a figure in the README that the script does not print"),
+ ("M21", "../../../scripts/room-examples.md", "| $62,821 | 3.14 |", "| $62,821 | 1.65 |", "a swapped figure in the examples file"),
  ("M22", "room.ts", "VOLUME_SHARE = 0.0005", "VOLUME_SHARE = 0.0004", "the volume counts for a fifth less"),
 ]
 def one(m):
@@ -37,13 +37,13 @@ def one(m):
     for l in o.split("\n"):
         r = re.sub(r" \([\d.]+m?s\)$", "", l[2:])
         if l.startswith("✖") and "failing tests" not in l and r not in red: red.append(r)
-    return key, f"{P}{f}:{line}", what, red, sum(l.startswith("✔") for l in o.split("\n"))
+    return key, f"{os.path.normpath(P + f)}:{line}", what, red, sum(l.startswith("✔") for l in o.split("\n"))
 if __name__ == "__main__":
     out = []
     with cf.ThreadPoolExecutor(4) as ex: out = list(ex.map(one, M))
     with open(sys.argv[1], "w") as t, open(sys.argv[2], "w") as g:
         t.write("mutant\tfile:line\tkilling row\texpected\twhat\n")
-        for f in ("room.ts", "pools.ts", "README.md"): g.write(f"{hashlib.sha256(open(P + f, 'rb').read()).hexdigest()}  {P}{f} (before each mutant)\n")
+        for f in ("room.ts", "pools.ts", "../../../scripts/room-examples.md"): g.write(f"{hashlib.sha256(open(P + f, 'rb').read()).hexdigest()}  {os.path.normpath(P + f)} (before each mutant)\n")
         for f in TESTS: g.write(f"{hashlib.sha256(open(f'{P}{f}.test.ts', 'rb').read()).hexdigest()}  {P}{f}.test.ts\n")
         for key, at, what, red, green in out:
             t.write(f"{key}\t{at}\t{red[0] if red else '-'}\tred\t{what}\n")
