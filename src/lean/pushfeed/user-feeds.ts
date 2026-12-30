@@ -322,7 +322,7 @@ export class UserFeeds {
     const { conn, adapterProgram, coreProgram } = this.o;
     const key = (b: Buffer, o: number) => new PublicKey(b.subarray(o, o + 32)), relay = this.o.relayProgram;
     // whole accounts (312 B or 352 B each): the repo allows partial reads only at reviewed sites (no-market-dataslice.test.ts)
-    const all = (await Promise.all((relay ? [RELAY_CFG_SIZE] : ADAPTER_SIZES).map((dataSize) => conn.getProgramAccounts(relay ?? adapterProgram, { commitment: "confirmed", filters: [{ dataSize }] })))).flat(); if (relay && !all.length) throw new Said("no relays were shown"); // a node that has lost them says it like this, too
+    const all = (await Promise.all((relay ? [RELAY_CFG_SIZE] : ADAPTER_SIZES).map((dataSize) => conn.getProgramAccounts(relay ?? adapterProgram, { commitment: "confirmed", filters: [{ dataSize }] })))).flat(); if (relay && !all.length && this.used.size) throw new Said("no relays were shown"); // there were some, and they never go away: a node that has lost them says it like this
     let bound = all.flatMap(({ pubkey, account: { data: d } }): { adapter: PublicKey; feed: string; market: PublicKey; marketId?: bigint }[] => {
       if (relay) {
         let r: ReturnType<typeof parseRelayCfg>; try { r = parseRelayCfg(Buffer.from(d)); } catch { return []; }

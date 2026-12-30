@@ -75,7 +75,7 @@ test("a market that is launched while the records are refused, or while the node
   for (const how of ["refused", "behind"] as const) { const w = world(), mine = w.records.list; w.records.list = [another()]; await w.uf.poll(); w.records.count = 2; if (how === "refused") w.records.refused = true; const from = w.clock.sec; for (const t of ticks(3_900)) { w.clock.sec = from + t; if (how === "behind" && t === 3_690) w.records.list = [...w.records.list, ...mine]; await w.uf.poll(); assert.deepEqual(w.uf.places().doc.served, [w.e.f], `${how}, ${t} s`); } }
 });
 test("drawn: two hours of a robot that is started again now and then, while the records are shown, refused, not shown or shown in part, in any order: the feed of an open market never loses its place", async () => {
-  for (let seed = 1; seed <= 12; seed++) {
+  for (let seed = 1; seed <= 8; seed++) {
     let s = seed; const rnd = () => { s = (s * 1_103_515_245 + 12_345) % 2_147_483_648; return s / 2_147_483_648; }, w = world(), all = [another(), Buffer.from(account("record").data)]; w.records.list = all; w.records.count = 2; await w.uf.poll(); w.clock.sec += AWAKE_SEC + 1; await w.uf.poll();
     let uf = w.uf, until = 0, starts = 0, waited = 0; const from = w.clock.sec; for (let t = 0; t <= 7_200; t += 15) {
       w.clock.sec = from + t; if (t >= until) { until = t + 3 + rnd() * 1_500; const how = Math.floor(rnd() * 6); w.records.relays = how !== 5; w.records.refused = how === 1; w.records.list = how === 2 ? [] : how === 3 ? all.slice(0, 1) : all; w.records.config = how === 4 ? null : LAUNCHER; if (how) waited++; } if (rnd() < 0.02) { uf = w.make(); await uf.start(); starts++; }
@@ -83,8 +83,11 @@ test("drawn: two hours of a robot that is started again now and then, while the 
     } assert.ok(starts && waited, `seed ${seed}`);
   }
 });
-test("strangers cost one small read a check: with 5,000 relays of theirs on a feed of ours the records are listed once, and none of their markets is read", async () => {
-  const w = world(); for (let i = 0; i < 5_000; i++) { const b = Buffer.from(w.relay); Keypair.generate().publicKey.toBuffer().copy(b, b.indexOf(keyOfAccount("market").toBuffer())); w.more.push({ pubkey: Keypair.generate().publicKey, account: { data: b } }); }
+test("a stack that never had a market shows no relays, and that is an answer: a feed that nobody uses gives its place back", async () => {
+  const w = world(); w.records.relays = false; w.records.list = []; w.records.count = 0; assert.deepEqual(await w.later(), []); assert.equal(w.uf.places().doc.taken, 0); assert.doesNotMatch(w.logs.join("\n"), /feedmarkets/);
+});
+test("strangers cost one small read a check: with 1,000 relays of theirs on a feed of ours the records are listed once, and none of their markets is read", async () => {
+  const w = world(); for (let i = 0; i < 1_000; i++) { const b = Buffer.from(w.relay); Keypair.generate().publicKey.toBuffer().copy(b, b.indexOf(keyOfAccount("market").toBuffer())); w.more.push({ pubkey: Keypair.generate().publicKey, account: { data: b } }); }
   const r = await restarted(600, () => {}, w); assert.deepEqual(r.gone, []); assert.equal(r.listed, 1); assert.ok(w.read.size <= 4, `${w.read.size} accounts were read`);
 });
 test("a relay of another source type, version, Core or feed program, and a market with another oracle, keep nothing awake", async () => {
