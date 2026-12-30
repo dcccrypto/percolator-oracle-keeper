@@ -23,5 +23,6 @@ x = the head that has one rule for it: an answer that can not be right counts as
 Seen before this was written: 233 scenes with other seeds and the wrong kinds with seeds 5101 to 5104 (52827683782, 52830070067). Tried with them and left out, because it changed no close: not to ask a slow node twice.
 Told, no rule: the eight seeds of the held scene with 80 seats.
 
-### The same evening, 21:50Z, before the run that counts
-The run of e5abf5ee (52837050666) was stopped with 14 of 28 jobs done, and is not judged: eleven more kinds of wrong answers (52841652526, 52843295173) showed one that the rule did not see, a market whose relay, config or price does not come: 0 of 30 with one such node, what runs 0 too. x = 46794254. The list and the sentences stay; in 6 the kinds are now 21, seeds 5201 to 5204 for each.
+### The same evening, 22:20Z, before the run that counts
+The run of e5abf5ee (52837050666) was stopped with 14 of 28 jobs done, and is not judged: eleven more kinds of wrong answers (52841652526, 52843295173) showed one that the rule did not see, a market whose relay, config or price does not come: 0 of 30 with one such node, what runs 0 too. x = 872c5cae. The list and the sentences stay; in 6 the kinds are now 21, seeds 5201 to 5204 for each.
+A run of 46794254 (52846620328) was stopped after half an hour, without a look at its lines: reading the rule again showed that a market that has ended could speak against a well node. Now the market that was whole last is looked at first.
