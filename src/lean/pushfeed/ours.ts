@@ -28,11 +28,19 @@ export function readStack(files: string): Stack {
 /** a market by its address and its number */ export interface Named { market: string; marketId: bigint }
 type List = (program: PublicKey, o: { filters: { dataSize: number }[] }) => Promise<readonly { account: { data: Uint8Array } }[]>;
 type Accounts = (keys: PublicKey[]) => Promise<readonly ({ owner: PublicKey; data: Uint8Array } | null)[]>;
+interface Kept { launcher: string; counted: [string, number][]; records: [string, { under: string; relay: string }][] }
 
 export class Ours {
   /** they never change and never go away, so one that was seen once stays */ private records = new Map<string, { under: string; relay: string }>();
-  /** all records there were at that moment have been seen once */ ready = false;
-  constructor(readonly stack: Stack, private read: { list: List; accounts: Accounts }) {}
+  /** how many markets each config has counted so far: it never counts fewer again, so a node that says fewer is behind */ private counted = new Map<string, number>();
+  /** all records there were at that moment have been seen once */ ready = false; private kept = 0;
+  /** `file`: keeps what was seen, so that a start begins with it. Written only when it is whole */
+  constructor(readonly stack: Stack, private read: { list: List; accounts: Accounts }, private file?: string) {
+    try { const d = JSON.parse(fs.readFileSync(file!, "utf8")) as Kept; if (d.launcher !== stack.launcher.toBase58() || !this.configs().every((k) => d.counted.some(([c]) => c === k))) return; const records = new Map(d.records), counted = new Map(d.counted); this.records = records; this.counted = counted; this.kept = this.records.size; this.ready = true; } catch { /* none yet, or not one of ours: it is made anew */ }
+  }
+  private configs() { return [...new Set([...this.stack.exchanges.values()].flatMap((l) => [...l]))]; }
+  /** how many records are still to be seen */
+  private short(): number { const have = new Map<string, number>(); for (const r of this.records.values()) have.set(r.under, (have.get(r.under) ?? 0) + 1); return this.configs().reduce((n, k) => n + Math.max(0, this.counted.get(k)! - (have.get(k) ?? 0)), 0); }
   /**
    * After this, who of these has no record is not ours. It throws when that can not be said: then nothing is known of the new ones, and the caller changes nothing for them.
    *
@@ -41,14 +49,14 @@ export class Ours {
    */
   async know(markets: readonly Named[]): Promise<void> {
     if (markets.every((m) => this.records.has(nameOf(m)))) return;
-    const configs = [...new Set([...this.stack.exchanges.values()].flatMap((l) => [...l]))], got = await this.read.accounts(configs.map((k) => new PublicKey(k)));
-    const want = configs.map((k, i) => { const a = got[i]; if (!a?.owner.equals(this.stack.launcher)) throw new Said("a config of the launcher was not shown"); return Number(parseLauncherCfg(Buffer.from(a.data)).marketCount); });
-    const short = () => { const have = new Map<string, number>(); for (const r of this.records.values()) have.set(r.under, (have.get(r.under) ?? 0) + 1); return configs.reduce((n, k, i) => n + Math.max(0, want[i]! - (have.get(k) ?? 0)), 0); };
-    if (short()) for (const { account } of await this.read.list(this.stack.launcher, { filters: [{ dataSize: MARKET_RECORD_SIZE }] })) try { const r = parseMarketRecord(Buffer.from(account.data)); this.records.set(nameOf({ market: r.market.toBase58(), marketId: r.marketId }), { under: r.cfg.toBase58(), relay: r.adapterCfg.toBase58() }); } catch { /* not a record */ }
-    if (short()) throw new Said(`${short()} records of the launcher were not shown`); this.ready = true;
+    const configs = this.configs(), got = await this.read.accounts(configs.map((k) => new PublicKey(k)));
+    configs.forEach((k, i) => { const a = got[i]; if (!a?.owner.equals(this.stack.launcher)) throw new Said("a config of the launcher was not shown"); this.counted.set(k, Math.max(this.counted.get(k) ?? 0, Number(parseLauncherCfg(Buffer.from(a.data)).marketCount))); });
+    if (this.short()) for (const { account } of await this.read.list(this.stack.launcher, { filters: [{ dataSize: MARKET_RECORD_SIZE }] })) try { const r = parseMarketRecord(Buffer.from(account.data)); this.records.set(nameOf({ market: r.market.toBase58(), marketId: r.marketId }), { under: r.cfg.toBase58(), relay: r.adapterCfg.toBase58() }); } catch { /* not a record */ }
+    if (this.short()) throw new Said(`${this.short()} records of the launcher were not shown`); this.ready = true;
+    if (this.file && this.kept !== this.records.size) { fs.writeFileSync(`${this.file}.new`, JSON.stringify({ launcher: this.stack.launcher.toBase58(), counted: [...this.counted], records: [...this.records] } satisfies Kept)); fs.renameSync(`${this.file}.new`, this.file); this.kept = this.records.size; }
   }
   /** the relay of this market, if a config of any exchange of ours launched it: enough to know whether its account has to be read */
-  launched(m: Named): string | undefined { const r = this.records.get(nameOf(m)); return r && [...this.stack.exchanges.values()].some((l) => l.has(r.under)) ? r.relay : undefined; }
+  launched(m: Named): string | undefined { const r = this.records.get(nameOf(m)); return r && this.configs().includes(r.under) ? r.relay : undefined; }
   /** the relay of this market, if it is one of ours: on `dex`, and launched under a config of that exchange */
   relayOf(m: Named, dex: string): string | undefined { const r = this.records.get(nameOf(m)); return r && this.stack.exchanges.get(dex)?.has(r.under) ? r.relay : undefined; }
 }
