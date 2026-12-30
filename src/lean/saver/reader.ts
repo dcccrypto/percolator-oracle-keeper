@@ -16,7 +16,7 @@ import type { Nodes } from "./nodes.js";
 import { type Feed, type Pool, type Seat } from "./work.js";
 
 /** an answer is waited for so long */ export const LOOK_MS = 4_000; const LIST_MS = 15_000;
-/** all seats are listed again after this, and as soon as something does not add up */ const LIST_SLOTS = 60;
+/** all seats are listed again after this, and as soon as something does not add up */ const LIST_SLOTS = 60; /** what was shown whole is not taken back for so long by an answer that lacks something: the time that an owner's wish has */ const WHOLE_SLOTS = 150;
 /** an answer so many slots behind the newest one is only used when there is no other */ const BEHIND = 12;
 /** the time of a slot: at least, and at most as a rule */ const FAST_MS = 200; export const SLOT_MS = 400;
 /** the relay lets a mark go a 1500th for each slot since it did last, however often it is asked: so it is asked when so many have gone by */ const PACE = 1_500n, PAID_SLOTS = 10n;
@@ -114,11 +114,11 @@ export class Reader {
   }
   /** Is its relay, its pool or its price not there? (A market on a public feed can do without a pool) */
   private lacks(market: string, m: Mkt, a: Answer): boolean { const x = this.places.get(market); return !!x && [x.relay, x.cfg, x.source, x.lp].some((k) => k && a.of.get(k.toBase58()) === null && (k !== x.cfg || isUserMarket(m))); }
-  /** Gives back whether it shows something: one of the markets, and that one as it can be, with all that belongs to it. (An answer with nothing but the clock says that the node is there, not that it is of use.) When there is another node to ask, one with less than that does not take the place of what was shown whole within LIST_SLOTS; after that it does, because what belongs to a market can be gone */
+  /** Gives back whether it shows something: one of the markets, and that one as it can be, with all that belongs to it. (An answer with nothing but the clock says that the node is there, not that it is of use.) When there is another node to ask, one with less than that does not take the place of what was shown whole within WHOLE_SLOTS; after that it does, because what belongs to a market can be gone */
   private use(a: Answer, markets: readonly string[]): boolean {
     const wrong = new Set(markets.filter((k) => !this.adds(k, a))), less = new Set(markets.filter((k) => { const raw = a.of.get(k); if (!raw) return true; try { return this.lacks(k, readMarket(k, raw.data), a); } catch { return true; } })); for (const [k, x] of a.of) { const r = this.rows.get(k); if (!r && x && this.newly.has(k)) this.row(k, x, a.slot, a.slot); if (!r || r.slot > a.slot) continue; if (x) this.row(k, x, a.slot, a.slot); else if (!r.p.legs.some((l) => wrong.has(mkt(l)))) { this.rows.delete(k); this.marks.delete(k); } }
     for (const { p } of this.rows.values()) { const s = a.of.get(p.owner.toBase58()); if (s && s.owner.equals(this.o.pins.riskController) && s.data.length >= 136 && (this.marks.get(p.key)?.slot ?? -1) <= a.slot) this.marks.set(p.key, { state: s.data[6], since: s.data.readBigUInt64LE(128), worst: s.data.readBigUInt64LE(120), qty: s.data.readBigUInt64LE(112), slot: a.slot }); }
-    for (const k of markets) if ((this.pools.get(k)?.slot ?? -1) <= a.slot && !(this.elsewhere && less.has(k) && a.slot - (this.shown.get(k) ?? -Infinity) < LIST_SLOTS)) try { if (this.market(k, a) && !wrong.has(k)) this.shown.set(k, a.slot); } catch (e) { this.say(`m:${k}`, `MARKET ${k}: ${errText(e).slice(0, 160)}`); }
+    for (const k of markets) if ((this.pools.get(k)?.slot ?? -1) <= a.slot && !(this.elsewhere && less.has(k) && a.slot - (this.shown.get(k) ?? -Infinity) < WHOLE_SLOTS)) try { if (this.market(k, a) && !wrong.has(k)) this.shown.set(k, a.slot); } catch (e) { this.say(`m:${k}`, `MARKET ${k}: ${errText(e).slice(0, 160)}`); }
     return !markets.length || markets.some((k) => !wrong.has(k) && !less.has(k));
   }
   private row(key: string, x: NonNullable<Acct>, slot: number, at = this.rows.get(key)?.at ?? -1): void { try { if (!x.owner.equals(this.o.pins.percolator)) throw new Error(); const p = readPortfolio(key, x.data); if (!p.dex.equals(this.o.pins.dex)) throw new Error(); this.rows.set(key, { p, slot, at }); } catch { this.rows.delete(key); } }
