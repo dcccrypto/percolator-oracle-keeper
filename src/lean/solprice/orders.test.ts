@@ -6,21 +6,22 @@ import { test } from "node:test";
 import { toUnits } from "../price/market.ts";
 import { decide, type Rule } from "./decide.ts";
 import { checkMarket } from "./market.ts";
-import { GAP, Marks, MOST_AGE_MS, priceFor, SAID_BY_MS, type Heard } from "./orders.ts";
+import { GAP, madeAfter, Marks, MOST_AGE_MS, priceFor, SAID_BY_MS, type Heard } from "./orders.ts";
 import { startOrders } from "./settings.ts";
 import { makeSource, SOURCES, type SourceId } from "./sources.ts";
 import { answer, listen, ordersFiles, poolAccounts } from "./testkit.ts";
 
 const RULE: Rule = { need: 3, maxSpreadBps: 100, maxAgeSec: 10 }, T = 1_800_000_000_000, MAKERS = ["pools", "jupiter", "pyth"], sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 /** a chain of 215 ms a slot, whose node is asked every second */
-const slotAt = (t: number) => Math.floor((t - T) / 215) + 1_000_000, marks = new Marks(); for (let t = T - 20_000; t <= T; t += 1_000) marks.note(t, slotAt(t));
+const slotAt = (t: number) => Math.floor((t - T) / 215) + 1_000_000, three = ["node 1", "node 2", "pools"], marks = new Marks(three); for (let t = T - 20_000; t <= T; t += 500) for (const n of three) marks.note(n, t, slotAt(t));
 /** [price, ms since it was made, ms since it was asked for] */
 type Px = [number, number, number?];
-const heard = (px: Partial<Record<SourceId, Px>>): Heard[] => Object.entries(px).map(([id, [p, age, asked = age - 100]]) => ({ id, px: p, at: T - age, asked: T - asked, group: SOURCES[id as SourceId].group, maker: MAKERS.includes(id), ...(id === "jupiter" ? { block: slotAt(T - age) } : {}) }));
+const heard = (px: Partial<Record<SourceId, Px>>): Heard[] => Object.entries(px).map(([id, [p, age, asked = age - 100]]) => ({ id, px: p, at: T - age, asked: T - asked, group: SOURCES[id as SourceId].group, maker: MAKERS.includes(id), ...(id === "jupiter" || id === "pools" ? { block: slotAt(T - age) + GAP } : {}) }));
 const ALL = { pools: [60, 1_500], jupiter: [60.02, 2_500], pyth: [60.04, 1_000], coinbase: [60.01, 500], kraken: [60.03, 800], bitstamp: [60.05, 900] } as Record<SourceId, Px>;
 
 test("an order gets a price that is made only of what was said after it had come", () => {
   const p = priceFor(heard(ALL), marks, RULE, T)!; assert.deepEqual([p.at, toUnits(p.px, -6)], [T - 1_500, 60_020_000n], "pools and Pyth are both newer than Jupiter's block: their middle, from the older of the two on");
+  assert.equal(priceFor(heard({ ...ALL, kraken: [60.03, 2_900] }), marks, RULE, T)!.at, T - 1_500, "the newest time that has a price: an older witness makes nobody wait"); // (an order from 2 s ago has it)
   // whatever the older words say, as long as the whole still agrees, it changes nothing
   for (const j of [59.6, 60.4]) assert.deepEqual(priceFor(heard({ ...ALL, jupiter: [j, 2_500] }), marks, RULE, T), p);
   // the answer came before the order, though its own time says later: it counts from when it was asked for
@@ -42,14 +43,27 @@ test("random words: a price never leans on one that is older than its time, and 
     const x = Object.fromEntries(Object.keys(ALL).filter(() => rnd() > 0.1).map((id) => [id, [60 * (1 + (rnd() - 0.5) * 0.004), rnd() * 4_000, rnd() * 4_000]])) as Partial<Record<SourceId, Px>>, liar = Object.keys(x)[Math.floor(rnd() * 6)] as SourceId | undefined; if (liar && x[liar]) x[liar]![0] = 60 * (1 + (rnd() - 0.5) * 0.1);
     const h = heard(x), p = priceFor(h, marks, RULE, T); if (!p) continue; some++; assert.ok(p.at <= T && T - p.at <= SAID_BY_MS); assert.ok(Math.abs(p.px / 60 - 1) < 0.0125, `${p.px}`);
     // move everything that was made or asked for before that time, within what still counts as agreeing: the number stays, or there is none
-    const y = h.map((v) => (Math.min(v.id === "jupiter" ? marks.from(v.block!) ?? 0 : v.at, v.asked) < p.at ? { ...v, px: v.px * (1 + (rnd() - 0.5) * 0.004) } : v)), q = priceFor(y, marks, RULE, T); if (q && q.at === p.at) { assert.equal(q.px, p.px); if (y.some((v, k) => v !== h[k])) moved++; }
+    const y = h.map((v) => ((madeAfter(v, marks) ?? 0) < p.at ? { ...v, px: v.px * (1 + (rnd() - 0.5) * 0.004) } : v)), q = priceFor(y, marks, RULE, T); if (q && q.at === p.at) { assert.equal(q.px, p.px); if (y.some((v, k) => v !== h[k])) moved++; }
   }
   assert.ok(some > 2_000 && moved > 1_000, `${some} prices, ${moved} with older words that were moved`);
 });
-test("a block of Jupiter's is as old as our own nodes say", () => {
-  const m = new Marks(); assert.equal(m.from(5_000), undefined, "no node has named a slot: no time"); m.note(1_000, 100); m.note(3_000, 110); m.note(2_000, 105);
+test("a block is as old as the middle one of three nodes says", () => {
+  const m = new Marks(three), all = (t: number, slot: number) => three.forEach((n) => m.note(n, t, slot)); assert.equal(m.from(5_000), undefined, "no node has named a slot: no time"); all(1_000, 100); all(3_000, 110); all(2_000, 105);
   assert.equal(m.from(100 + GAP - 1), undefined); assert.equal(m.from(100 + GAP), 1_000); assert.equal(m.from(105 + GAP), 2_000); assert.equal(m.from(110 + GAP - 1), 2_000); assert.equal(m.from(9_999), 3_000);
-  m.note(3_100, 90); assert.equal(m.from(105 + GAP), 2_000, "a second node that is late makes nothing look newer"); m.note(3_200, 1e9); assert.equal(m.from(110 + GAP), 3_100, "one that names a slot of the future gives nothing a later time"); m.note(40_000, 300); assert.equal(m.from(299), undefined, "what is long ago is forgotten");
+  m.note("node 1", 40_000, 300); assert.equal(m.from(299), 3_000, "one alone changes nothing"); m.note("node 2", 40_000, 300); m.note("pools", 40_000, 300); assert.equal(m.from(299), undefined, "what is long ago is forgotten");
+  const lone = new Marks(three); lone.note("node 1", 1_000, 100); assert.equal(lone.from(200), undefined, "two have not said anything yet"); lone.note("pools", 2_000, 105); assert.equal(lone.from(200), 1_000);
+});
+test("one node that is late, stands still, is away or names a slot of the future makes no old block look new, and keeps no price away; nor does one that is away beside one that is late", () => {
+  /** the two ways that make an old block look new: with two such nodes of three nobody could tell */ const looksNew = (x: string) => x === "late" || x === "still", WAYS: Record<string, (t: number) => number | undefined> = { late: (t) => slotAt(t) - 30, still: () => slotAt(T - 15_000), away: (t) => (t < T - 6_000 ? slotAt(t) : undefined), future: () => 10 ** 9 };
+  for (const [a, f] of Object.entries(WAYS)) for (const [b, g] of [["well", slotAt], ...Object.entries(WAYS)] as [string, (t: number) => number | undefined][]) {
+    const m = new Marks(three); for (let t = T - 20_000; t <= T; t += 500) [f, g, slotAt].forEach((h, i) => { const x = h(t); if (x !== undefined) m.note(three[i]!, t, x); });
+    for (let ago = 0; ago < 12_000; ago += 100) { const at = m.from(slotAt(T - ago)); if (!looksNew(a) || !looksNew(b)) assert.ok(at === undefined || at <= T - ago, `${a}, ${b}: a block of ${ago} ms ago is dated ${T - at!} ms ago`); }
+    if (b === "well") assert.ok(m.from(slotAt(T))! >= T - 1_200, a);
+  }
+});
+test("the pools: their node stands still while the chain's clock is ahead of ours: the clock says new, the block does not", () => {
+  const old = heard({ ...ALL, pools: [60, 0, 0], jupiter: [60.02, 1_000] }).map((v) => (v.id === "pools" ? { ...v, block: slotAt(T - 8_000) } : v)); const p = priceFor(old, marks, RULE, T); assert.ok(!p || p.px > 60.0199, "made of Jupiter and Pyth"); const lone = old.filter((v) => v.id !== "jupiter"); assert.equal(priceFor(lone, marks, RULE, T), undefined);
+  assert.equal(madeAfter({ ...old[0]!, block: undefined }, marks), undefined, "without a block there is no telling");
 });
 test("Jupiter's answer carries its block", async () => {
   let block = 500; const s = await listen(() => answer("jupiter", 60, Date.now(), block)), j = makeSource({ now: Date.now, sleep, fetch, log: () => {}, store: { get: () => undefined, set: () => {} } }, { id: "jupiter", host: s.url });
@@ -73,8 +87,8 @@ test("the pool, its relay and its feed on the chain have to be those of these se
 test("the process as it runs: its own price whatever the chain's feed says, with a source or a node away; none when the sources part; closing stays possible when the pool looks wrong", { timeout: 120_000 }, async () => {
   const px: Record<SourceId, number | undefined> = { pools: 60, jupiter: 60, pyth: 60, coinbase: 60, kraken: 60, bitstamp: 60 }, all = (p: number) => { for (const k of Object.keys(px) as SourceId[]) px[k] = p; }, slot = () => Math.floor(Date.now() / 215), up = [true, true];
   let f!: ReturnType<typeof ordersFiles>; const rpc = (i: number) => listen((b) => { const q = JSON.parse(b), ok = (result: unknown) => ({ jsonrpc: "2.0", id: q.id, result }); if (!up[i]) return undefined; return q.method === "getSlot" ? ok(slot()) : q.method === "getMultipleAccounts" ? ok({ context: { slot: slot() }, value: q.params[0].map((k: string) => { const a = f.at.get(k); return a ? { owner: a.owner, data: [a.data.toString("base64"), "base64"] } : null; }) }) : undefined; });
-  const nodes = [await rpc(0), await rpc(1)], mainnet = await listen((b) => { const q = JSON.parse(b), a = px.pools === undefined ? {} : poolAccounts(px.pools, Math.floor(Date.now() / 1_000)); return px.pools === undefined ? undefined : { jsonrpc: "2.0", id: q.id, result: { context: { slot: 5 }, value: q.params[0].map((k: string) => a[k] ?? null) } }; }), out: Record<string, Awaited<ReturnType<typeof listen>>> = {};
-  for (const id of ["jupiter", "pyth", "coinbase", "kraken", "bitstamp"] as const) out[id] = await listen(() => (px[id] === undefined ? undefined : answer(id, px[id]!, Date.now(), slot())));
+  const nodes = [await rpc(0), await rpc(1)], mainnet = await listen((b) => { const q = JSON.parse(b), a = px.pools === undefined ? {} : poolAccounts(px.pools, Math.floor(Date.now() / 1_000)); return px.pools === undefined ? undefined : { jsonrpc: "2.0", id: q.id, result: { context: { slot: slot() - 2 }, value: q.params[0].map((k: string) => a[k] ?? null) } }; }), out: Record<string, Awaited<ReturnType<typeof listen>>> = {};
+  for (const id of ["jupiter", "pyth", "coinbase", "kraken", "bitstamp"] as const) out[id] = await listen(() => (px[id] === undefined ? undefined : answer(id, px[id]!, Date.now(), slot() - 2)));
   f = ordersFiles({ settings: (s) => { s.cluster = "local"; s.genesisHash = "LocaLchain1111111111111111111111111111111111"; }, home: (h) => { h.rpc = nodes.map((n) => ({ url: `${n.url}/` })); h.poolsNode = { url: `${mainnet.url}/` }; h.hosts = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.url])); h.port = 0; } });
   let log = "", p: ChildProcess | undefined; const ticks: { m: string; at: number; px: string; capUsd: string; came: number }[] = [], until = async (what: string, g: () => boolean, ms = 15_000) => { for (const end = Date.now() + ms; !g(); await sleep(50)) assert.ok(Date.now() < end, `${what}\n${JSON.stringify(ticks.slice(-3))}\n${log.split("\n").slice(-12).join("\n")}`); };
   /** what an order that comes now is given */ const order = async (ms = 12_000) => { const from = Date.now(); let t: (typeof ticks)[number] | undefined; for (const end = from + ms; !t && Date.now() < end; await sleep(20)) t = ticks.find((x) => x.at > from); return t; };
@@ -86,7 +100,7 @@ test("the process as it runs: its own price whatever the chain's feed says, with
     for (const id of ["pyth", "jupiter", "pools", "kraken"] as SourceId[]) { const was = px[id]; px[id] = undefined; await sleep(300); const t = await order(); assert.equal(t?.px, "60000000", `${id} is away\n${log}`); px[id] = was; }
     up[0] = false; assert.ok(await order(), "one node of two is away"); up[0] = true;
     all(61); await sleep(2_500); assert.equal((await order())?.px, "61000000"); px.pools = 90; await sleep(1_500); assert.equal((await order())?.px, "61000000", "a pool that lies moves nothing"); px.pools = 61;
-    px.jupiter = px.pyth = 75; await sleep(2_500); assert.equal(await order(4_000), undefined, "the oracles say one thing and the rest another"); all(61); assert.ok(await order());
+    px.jupiter = px.pyth = 75; await sleep(2_500); assert.equal(await order(4_000), undefined, "the oracles say one thing and the rest another"); { const r = await fetch(`${url}/ticks`), from = r.body!.getReader(); assert.equal(await Promise.race([from.read().then(() => "a line"), sleep(400).then(() => "nothing")]), "nothing", "who comes now is not told the old price"); await from.cancel(); } all(61); assert.ok(await order());
     // the pool's feed is paused, or shows another policy: prices go on, for closes, and nothing opens
     const a = f.at.get(f.s.feed)!; a.data[72]! ^= 1; await until("no openings", () => ticks.at(-1)?.capUsd === "0"); assert.equal((await order())?.px, "61000000"); a.data[72]! ^= 1; await until("openings again", () => ticks.at(-1)?.capUsd === "1000000000");
     assert.ok(ticks.every((t) => t.came - t.at <= SAID_BY_MS + 200)); assert.ok(!/JUPKEY|PYTHKEY|RPCKEY/.test(log)); const h: any = await (await fetch(url)).json(); assert.equal(toUnits(h.order.px, -6), 61_000_000n);

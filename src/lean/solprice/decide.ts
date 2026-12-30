@@ -6,7 +6,7 @@
  * And nobody carries it alone: with any one group of the makers left out, the number still has to lie within `maxSpreadBps` of the middle of all the other groups. So one root that lies is held to the middle of the honest ones.
  * So as long as fewer than `need` groups lie at once, whatever else is late or away, a price that comes out lies within `maxSpreadBps` of what an honest source says now.
  */
-export interface Word { px: number; /** ms: from when it is, by the source's own time */ at: number; /** the block that it names instead of a time (Jupiter; `at` is when that was first seen here) */ block?: number }
+export interface Word { px: number; /** ms: from when it is, by the source's own time */ at: number; /** the block that it is from (the pools; and Jupiter, which names no time: `at` is when that was first seen here) */ block?: number }
 export interface Voice extends Word { id: string; group: string; maker: boolean }
 export interface Rule { need: number; maxSpreadBps: number; maxAgeSec: number }
 export type No = "few_makers" | "few_agree" | "most_differ" | "one_alone";

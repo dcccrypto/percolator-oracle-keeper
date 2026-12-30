@@ -80,7 +80,7 @@ export function makeSource(env: Env, c: SourceCfg): Source {
       if (!node.may()) throw new Away(429);
       const p = await node.picture([clock, ...plan.keys(m)]).catch(() => { throw new Away(node.code); }), t = p.at.get(clock)?.data; if (!t || t.length < 40) return bad();
       let px: number | undefined; try { px = says(m, p.at, plan)?.px; } catch (e) { if (!(e instanceof More)) throw e; } // (a kind of pool that is priced by its vaults needs a second look)
-      if (px === undefined) return unsure(); const at = Number(t.readBigInt64LE(32)) * 1_000, now = env.now(); return { px, at: at > now && at - now <= CHAIN_AHEAD_MS ? now : at };
+      if (px === undefined) return unsure(); const at = Number(t.readBigInt64LE(32)) * 1_000, now = env.now(); return { px, at: at > now && at - now <= CHAIN_AHEAD_MS ? now : at, block: p.slot };
     } };
   }
   if (c.id === "jupiter") {

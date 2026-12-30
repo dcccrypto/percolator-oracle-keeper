@@ -9,7 +9,7 @@
 - The order server's settings: `"feed": "http://127.0.0.1:<port>"`, `"markets": "<marketsFile>"`. It needs the server of percolator-lean that knows `maxAgeMs`; an older one leaves that rule out.
 
 ## Which price an order gets
-1. **Only of words from after the order came.** A word counts from its source's own time, but never later than when we asked. Jupiter names a block and no time: that block is as old as our own nodes say (six slots of room for a node that is late). A line `{at, px}` is for orders that came before `at`, and the oldest word in it is from `at`.
+1. **Only of words from after the order came.** A word counts from its source's own time, but never later than when we asked. The pools' time is the chain's clock, which can be ahead while a node stands still, and Jupiter names a block and no time. So both are also dated by their block: three nodes (the two of `rpc` and `poolsNode`) say which slot was the newest at which moment, and the middle one of them counts. One that is late, stands still, is away or names a slot of the future changes nothing. A line `{at, px}` is for orders that came before `at`, and the oldest word in it is from `at`.
 2. **The rule holds twice:** for all that was said in the last 10 s, as for the robot, and for the new words alone. The new words make the number. If either says no, there is no line and no price.
 3. **At most 4 s old when it is signed.** Both servers that sign look at it (`maxAgeMs`). A line is not sent when its price is older than 3 s, so that a second is left to sign. 4 s because a trader who knows that much ahead wins nothing against a spread of 1 % on SOL (mn-freelook-root-1230/SIZE.md); with 10 s there is something to win.
 
