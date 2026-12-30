@@ -1,0 +1,6 @@
+import { pathToFileURL } from "node:url"; const [,, root, ...at] = process.argv; const { Sim } = await import(pathToFileURL(`${root}/src/lean/price/corpus/sim.ts`).href);
+for (const from of at.map(Number)) { let late = 0, seeds = 0; const worst: number[] = [], w: number[] = [];
+  for (let seed = 1; seed <= 40; seed++) { const ids = Array.from({ length: 14 }, (_, i) => `m${i}`), sim: any = await Sim.make({ markets: ids.map((id) => ({ id, sol: true, pools: [{ kind: "cp" }] })), seed }), P = sim.world.providers, set = sim.cfg.providers; set[1].callsPerSecond = 3; set[2].callsPerSecond = 0.4; P[2].maxAccounts = set[2].maxAccounts = 10; sim.cfg.rooms = false; let n = 0;
+    try { sim.start(); sim.every(0.1, () => sim.order(ids[n++ % 14], "long"), from, from + 9.95); await sim.run(from + 25); } finally { sim.close(); }
+    const x = sim.orderRecs.map((r: any) => (r.res ? r.ret - r.t : 99)), l = x.filter((y: number) => y > 6).length; late += l; if (l) seeds++; w.push(...x); worst.push(Math.max(...x)); }
+  w.sort((a, b) => a - b); worst.sort((a, b) => a - b); console.log(`from ${from} s: ${late} of ${w.length} late in ${seeds} of 40 seeds; mean ${(w.reduce((a, b) => a + b) / w.length).toFixed(2)} s, 99th ${w[Math.floor(w.length * 0.99)]!.toFixed(1)}, longest: median ${worst[20]!.toFixed(1)}`); }
