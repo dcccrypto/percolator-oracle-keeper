@@ -45,6 +45,18 @@ From which length on a stop counts, for a provider that is asked for its slot ev
 | 1500 ms | 38 s | 38 s | 29 s | 38 s |
 | 2000 ms | 31 s | 31 s | 29 s | 31 s |
 
+The chain stands for ten minutes and goes on from a slot that lies before the newest one that was named: a provider has a word again a minute after the chain has passed that one, or after half an hour and that minute. Slots of 400 ms, asked every 3 s:
+
+| it goes on so many slots before | a word again after |
+| --- | --- |
+| 0 | 66 s |
+| 100 | 108 s |
+| 1,000 | 468 s |
+| 3,000 | 1266 s |
+| 5,000 | 1869 s |
+
+No stop, but one provider names slots that are 100,000 too high for 90 s and is right again: 0 s without a word after that. When it leaps by 100,000 once more before it is right again: 1,866 s.
+
 The feed and the robots with the code of 34705d7d (GitHub 52749852009) in a made-up world: three providers, one market priced in SOL. SOL is 20 % up when the chain goes on, and the pools hear of it 40 slots later. Seconds from the end of the stop to the first price: the middle one of 5 seeds, the longest in brackets. "Old": prices of before that were served after the end.
 
 | slots of | a stop of | orders | old | robots | old | orders before #661 | old | robots before #661 | old |
