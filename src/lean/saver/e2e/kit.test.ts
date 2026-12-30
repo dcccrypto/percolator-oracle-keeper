@@ -13,13 +13,13 @@ import { Sim, Watch, seeded, type Habit } from "./sim.js";
 const T = { skip: missingPush, timeout: 300_000 }, HERE = "here", SOL = 1_000_000_000;
 interface Kit { said: string[]; stop: AbortController; ended: () => string | null | undefined; key: Keypair; asked: Record<string, number>; left: () => number }
 /** a kit on `s`: what it says, whether it ended, what its node was asked */
-function kit(s: Sim, o: { sol?: number; key?: Keypair; habit?: Habit; chain?: () => string; seed?: number; /** it refuses everything now */ off?: () => boolean } = {}): Kit {
+function kit(s: Sim, o: { sol?: number; key?: Keypair; habit?: Habit; chain?: () => string; seed?: number; /** it refuses everything now */ off?: () => boolean; dry?: boolean; page?: (html: string) => void } = {}): Kit {
   const { w } = s, key = o.key ?? Keypair.generate(), said: string[] = [], stop = new AbortController(), asked: Record<string, number> = {}, n = s.node({ perSec: 1, ...o.habit, also: (m) => { asked[m] = (asked[m] ?? 0) + 1; return undefined; } }) as any; let why: string | null | undefined;
   if (!w.get(key.publicKey)) w.set(key.publicKey, Buffer.alloc(0), SystemProgram.programId, Math.round((o.sol ?? 1) * SOL)); const left = () => w.get(key.publicKey)?.lamports ?? 0;
   // (the two questions that no other worker asks go through the same door, so they count for its limit too)
   const conn = Object.assign(n, { getGenesisHash: () => n.getSlot().then(() => (o.chain ?? (() => HERE))()), getBalanceAndContext: () => n.getSlot().then((slot: number) => ({ context: { slot }, value: left() })) }) as Connection;
   for (const m of ["getSlot", "getMultipleAccountsInfoAndContext", "getProgramAccounts", "getLatestBlockhash", "sendRawTransaction"]) { const f = n[m]; n[m] = (...a: any[]) => (o.off?.() ? s.clock.sleep(50).then(() => { throw new Error("429 Too Many Requests"); }) : f(...a)).catch((e: Error) => { if (/429/.test(e.message)) asked.refused = (asked.refused ?? 0) + 1; throw e; }); }
-  void keep({ conn, key, chain: { genesis: HERE, pins: s.pins }, clock: s.clock, say: (l) => { said.push(l); if (process.env.VERBOSE) console.log(w.slot, l); }, stop, dice: seeded(o.seed ?? s.seed * 7 + 1) }).then((x) => { why = x; }); return { said, stop, ended: () => why, key, asked, left };
+  void keep({ conn, key, chain: { genesis: HERE, pins: s.pins }, clock: s.clock, say: (l) => { said.push(l); if (process.env.VERBOSE) console.log(w.slot, l); }, stop, dice: seeded(o.seed ?? s.seed * 7 + 1), dry: o.dry, page: o.page }).then((x) => { why = x; }); return { said, stop, ended: () => why, key, asked, left };
 }
 const wish = (s: Sim, x: Seat) => s.w.must([askClose(x.pool.keys, { seat: x.seat, signer: x.kp.publicKey, qty: ALL })], [x.kp]);
 /** a pool just before its stop, with `n` winners against it, and a calm pool with an owner who will ask */
@@ -40,6 +40,14 @@ for (const [name, shared] of [["one purse", true], ["a purse each", false]] as c
   const good = s.w.landed.filter((x) => x.ok), fills = good.filter((x) => x.ops.includes("risk_controller:16")).length, closed = [...seats, owner].filter((x) => !s.open(x)).length, paid = (shared ? [a] : [a, b]).map((k) => 1 - k.left() / SOL);
   c.diagnostic(`past its stop at most ${see.longest} slots; ${closed} positions closed by ${fills} fills; ${mine(s, a).length}${shared ? "" : ` and ${mine(s, b).length}`} transactions landed, ${s.w.landed.length - good.length} failed; paid ${paid.map((x) => x.toFixed(6))} SOL`);
   assert.ok(see.longest <= 75); assert.equal(fills, closed); assert.equal(s.w.conserved(), 0n); for (const k of [a, b]) assert.equal(k.ended(), undefined); assert.ok(paid.reduce((x, y) => x + y, 0) < 0.006);
+});
+test("KIT_DRY watching, with a pool past its stop: not one transaction, not one simulation, no money needed; it says what it would have done", T, async (c) => {
+  const s = new Sim(3); s.slotMs = [240, 240]; const { p } = await stage(s); let page = ""; const k = kit(s, { dry: true, sol: 0, page: (h) => { page = h; } }); await s.run(100); s.price(p, 1.12); const n = s.w.landed.length; await s.run(400); k.stop.abort(); await s.run(5);
+  const last = k.said.at(-1)!; c.diagnostic(last); assert.equal(k.asked.sendTransaction, undefined); assert.equal(k.asked.simulateTransaction, undefined); assert.equal(s.w.landed.length, n, "something landed"); assert.equal(k.left(), 0); assert.match(last, /Watches 2 markets .* would have sent .*pools past their stop.* watching only/); assert.match(page, /What it would have sent/); assert.ok(!page.includes("explorer.solana.com/tx/"));
+});
+test("KIT_PAGE a keeper that works: the page names what it sent with the signatures of its own transactions, and what that cost", T, async (c) => {
+  const s = new Sim(3); s.slotMs = [240, 240]; const { p, owner } = await stage(s); let page = ""; const k = kit(s, { page: (h) => { page = h; } }); await s.run(100); s.price(p, 1.12); await s.run(20); wish(s, owner); await s.run(151, () => !s.open(owner)); await s.run(100);
+  const sigs = [...page.matchAll(/explorer\.solana\.com\/tx\/([1-9A-HJ-NP-Za-km-z]+)\?/g)].map((x) => x[1]), own = new Set(mine(s, k).map((x) => x.sig)); c.diagnostic(`${sigs.length} on the page, ${own.size} landed`); assert.ok(sigs.length >= 4); assert.ok(sigs.some((x) => own.has(x)), "none of them is one that landed"); assert.match(page, /Sent for pools past their stop/); assert.ok(page.includes(k.key.publicKey.toBase58())); k.stop.abort(); await s.run(5);
 });
 test("KIT_CHAIN the node changes to another chain while it runs: not one transaction goes to it after that, and the kit ends and says why", T, async (c) => {
   const s = new Sim(4), { p } = await stage(s); let there = HERE, after = 0; const k = kit(s, { chain: () => there }); await s.run(120); s.price(p, 1.12); await s.run(300, () => (k.asked.sendTransaction ?? 0) > 1); const before = k.asked.sendTransaction!; there = "elsewhere"; after = await s.run(200, () => k.ended() !== undefined); await s.run(200);

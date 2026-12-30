@@ -5,6 +5,8 @@
  *   nothing is taken in     no options, no settings; one file may name a node. Whatever comes from there or from a node is never shown: every line it says is one of its own sentences with numbers in it
  *   devnet only             before each send the node that gets it says which chain it is on; another chain ends the process. A blockhash of one chain is worth nothing on another, so a node that changes in between gets bytes that no other chain takes
  *   two copies              do the same work twice. The programs let the first have its effect; the second costs its fee, at most what is in its purse
+ *   --dry                   watching only: no purse, no money, and the node gets no transaction (the object that the workers hold has no way to send one). It says what it would have done
+ *   the page                page.html in its folder says what it did (page.ts). Like the lines it holds our own words and numbers, our own transactions' signatures and the purse's address
  */
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -15,16 +17,18 @@ import { Lanes } from "../saver/lanes.js";
 import { realClock, type Clock } from "../saver/nodes.js";
 import type { Pins } from "../saver/reader.js";
 import { Saver } from "../saver/saver.js";
+import { render, type Did, type State } from "./page.js";
 
 export interface Chain { genesis: string; pins: Pins }
 const key = (s: string) => new PublicKey(s);
 export const DEVNET: Chain = { genesis: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG", pins: {
   percolator: key("4Az46WvF3DG3pDQjrGQtZcrxMPyrhdUd4BcJGjmwSjKa"), dex: key("5CuDemDHRmupGrFhA2D7M8zwcZLniwNw98qr1LqttuaU"), launcher: key("AcJrdUVAEEvxg7StF7LvyWf6ALH2wY7kKf7vkxR2T5Rt"),
   launcherCfgs: [key("39NwoYfAtSjFAYJafk91SggF1dYwRN9tTyjrKmYTds8M"), key("3Z2UsSpyPXrenvxhXkDVTxBFLopn8S4wS5wVmJd9SrYt")], feedRelay: key("4jFuWmjNRanhsMtB1bPUDXR6xJ51WfRpTd2EoV8su76f"), riskController: key("GGdBYP2u4xiA9Ukf2GyEY4x9j5uuxn47fJR6FKxhcx4z") } };
-const PUBLIC_NODE = "https://api.devnet.solana.com";
+const PUBLIC_NODE = "https://api.devnet.solana.com", PAGE = "page.html", SIG = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
 /** between two requests: under 60 a minute, whatever is due */ const GAP_MS = 1_050; /** what waited longer than this is dropped, by its places */ const WAIT_MS: Record<number, number> = { 1: 3_500, 2: 2_500 }; /** so many of them each may plan with; the rest is for the question before a send and for the purse */ const PER_MIN = { saver: 24, helper: 55 };
 /** the purse counts as empty below this: an account can not go under 0.00089 SOL, and a transaction costs about 0.000005 */ export const EMPTY = LAMPORTS_PER_SOL / 1_000;
-const LATER_MS = 35_000, MINUTE_MS = 60_000, HANG_MS = 10_000, TRIES = 5;
+const LATER_MS = 35_000, MINUTE_MS = 60_000, HANG_MS = 10_000, TRIES = 5, PAGE_MS = 10_000, SHOWN = 100;
+/** a cost per day is only said after so long: a few minutes say nothing about a day */ const DAY_AFTER_MS = 10 * MINUTE_MS;
 
 /** ends the process with a sentence of ours: the only errors that are shown */ export class Say extends Error {}
 
@@ -71,30 +75,46 @@ const WORK: Record<string, string> = { mark: "prices", refresh: "prices", under:
 const sol = (n: number) => (n / LAMPORTS_PER_SOL).toFixed(6);
 
 /** Runs until the purse is empty, the node is on another chain or `stop`; gives back why it ended, null when it was told to */
-export async function keep(o: { conn: Connection; key: Keypair; chain: Chain; clock: Clock; say: (l: string) => void; stop: AbortController; dice?: () => number }): Promise<string | null> {
-  const { conn, chain, clock, say, stop } = o, me = o.key.publicKey, pass = door(clock); let why: string | null = null; const end = (s: string) => { why ??= s; stop.abort(); };
+export async function keep(o: { conn: Connection; key: Keypair; chain: Chain; clock: Clock; say: (l: string) => void; stop: AbortController; dice?: () => number; /** watching only: `key` is one that holds nothing and is kept nowhere */ dry?: boolean; page?: (html: string) => void }): Promise<string | null> {
+  const { conn, chain, clock, say, stop } = o, live = !o.dry, me = o.key.publicKey, pass = door(clock); let why: string | null = null; const end = (s: string) => { why ??= s; stop.abort(); };
   const onChain = async (): Promise<void> => { if ((await conn.getGenesisHash()) !== chain.genesis) end("The node is not on devnet. Stopped."); if (stop.signal.aborted) throw new Error("stopped"); };
   // the purse: what it holds, and all that ever went out of it. Answers from before the last one do not count
-  let had: number | null = null, cost = 0, came = 0, at = -1; const purse = async (): Promise<void> => { const { context, value } = await pass.helper("purse", () => conn.getBalanceAndContext(me)); if (context.slot < at) return; at = context.slot; if (had !== null) { cost += Math.max(0, had - value); came += Math.max(0, value - had); } had = value; if (value < EMPTY) end(`The purse is empty. Send devnet SOL to ${me.toBase58()} (https://faucet.solana.com) and start it again.`); };
-  for (let i = 1; had === null && !stop.signal.aborted; i++) try { await pass.helper("where", onChain); await purse(); } catch { if (!stop.signal.aborted) { if (i === TRIES) return "The node does not answer. Nothing was started."; await clock.sleep(i * 1_000); } }
+  let had: number | null = null, cost = 0, came = 0, at = -1; const purse = async (): Promise<void> => { const { context, value } = await pass.helper("purse", () => conn.getBalanceAndContext(me)); if (context.slot < at) return; at = context.slot; if (had !== null) { cost += Math.max(0, had - value); came += Math.max(0, value - had); } had = value; if (value < EMPTY) end(`The purse is empty. Send devnet SOL to ${me.toBase58()} (https://faucet.solana.com) and start it again. (With --dry it watches without money.)`); };
+  for (let i = 1, there = false; !(there && (had !== null || !live)) && !stop.signal.aborted; i++) try { await pass.helper("where", onChain); there = true; if (live) await purse(); } catch { if (!stop.signal.aborted) { if (i === TRIES) return "The node does not answer. Nothing was started."; await clock.sleep(i * 1_000); } }
   if (stop.signal.aborted) return why;
 
-  const sent = new Map<string, number>(), log = (l: string): void => { const [first, kind] = l.split(" ", 2); if (first !== "SENT") return; const w = WORK[kind] ?? "other"; sent.set(w, (sent.get(w) ?? 0) + 1); };
+  const sent = new Map<string, number>(), did: Did[] = [], log = (l: string): void => { const [first, kind] = l.split(" ", 2); if (first !== "SENT") return; const w = WORK[kind] ?? "other", sig = l.slice(l.lastIndexOf(" ") + 1); sent.set(w, (sent.get(w) ?? 0) + 1); did.unshift({ at: new Date(), what: w, sig: live && SIG.test(sig) ? sig : null }); did.length = Math.min(did.length, SHOWN); };
   // all that a worker can do with the node. A transaction goes to it only after it has said, for this very transaction, that it is on devnet
   const node = (line: "saver" | "helper") => { const ask = pass[line]; return {
     getMultipleAccountsInfoAndContext: (keys: PublicKey[], x: any) => ask(keys.join(), () => conn.getMultipleAccountsInfoAndContext(keys, x)), getProgramAccounts: (p: PublicKey, x: any) => ask(`${p}${JSON.stringify(x)}`, () => (conn as any).getProgramAccounts(p, x)), getLatestBlockhash: () => ask("hash", () => conn.getLatestBlockhash("confirmed")),
-    sendRawTransaction: (raw: Buffer, x: any) => ask(raw.toString("base64"), async () => { await Promise.all([onChain(), clock.sleep(GAP_MS)]); if (stop.signal.aborted) throw new Error("stopped"); return conn.sendRawTransaction(raw, x); }, 2),
+    ...(live ? { sendRawTransaction: (raw: Buffer, x: any) => ask(raw.toString("base64"), async () => { await Promise.all([onChain(), clock.sleep(GAP_MS)]); if (stop.signal.aborted) throw new Error("stopped"); return conn.sendRawTransaction(raw, x); }, 2) }
+      // (watching: the workers are told that all is well, and nobody is asked anything)
+      : { simulateTransaction: async () => ({ value: { err: null } }) }),
   } as unknown as Connection; };
-  const worker = (Kind: typeof Saver, line: "saver" | "helper", perMin: number) => new Lanes<Saver>({ nodes: [node(line)], clock, log, make: (nodes) => new Kind({ nodes, pins: chain.pins, payer: o.key, live: true, perMin, dice: o.dice, log }) });
+  const worker = (Kind: typeof Saver, line: "saver" | "helper", perMin: number) => new Lanes<Saver>({ nodes: [node(line)], clock, log, make: (nodes) => new Kind({ nodes, pins: chain.pins, payer: o.key, live, perMin, dice: o.dice, log }) });
   /** Is a pool or a seat being saved? Then the helper only closes for owners: its rounds (records, fees, empty markets) can wait, and they would take a third of all places. Not for more than LATER_MS: a worker that has not looked for a minute counts as stuck */
   const saver = worker(Saver, "saver", PER_MIN.saver), busy = () => [...saver.is[0].due.keys()].some((id) => /^(ask|fill|under|broke|two):/.test(id));
   class Later extends Helper { private last = clock.now(); override async round(): Promise<number> { if (this.slot && busy() && clock.now() - this.last < LATER_MS) return 1_000; const pause = await super.round(); this.last = clock.now(); return pause; } }
   const helper = worker(Later, "helper", PER_MIN.helper);
-  const line = (): string => { const x = saver.is[0], away = Math.round(Math.max(0, x.sinceLookMs) / 1_000); return [away > 60 || !Number.isFinite(away) ? "The node has shown nothing new for a minute or more" : `Watches ${x.pools.size} markets with ${x.rows.size} seats`, `sent ${[...sent].map(([w, n]) => `${n} for ${w}`).join(", ") || "nothing so far"}`, "earned 0 SOL (devnet pays keepers nothing)", `cost ${sol(cost)} SOL, ${sol(had!)} left${came ? `, ${sol(came)} came in` : ""}`].join(" | "); };
-  const watch = async (): Promise<void> => { while (!stop.signal.aborted) { await clock.sleep(MINUTE_MS); if (stop.signal.aborted) return; let known = false; for (let i = 0; i < TRIES && !known; i++) known = await purse().then(() => true, () => false); say(line() + (known ? "" : " when the node last told")); } };
-  say(`Keeps the markets of Percolator on devnet going: moves prices, closes seats under their line, fills closes that owners ask for. Purse ${me.toBase58()} with ${sol(had!)} SOL: it can not spend more than that.`);
+  const t0 = clock.now(), perDay = (): number | null => (clock.now() - t0 >= DAY_AFTER_MS ? (cost * MINUTE_MS * 24 * 60) / (clock.now() - t0) : null);
+  const seen = (): { away: number | null; markets: number; seats: number } => { const x = saver.is[0], away = x.sinceLookMs / 1_000; return { away: Number.isFinite(away) ? Math.round(Math.max(0, away)) : null, markets: x.pools.size, seats: x.rows.size }; };
+  const line = (): string => { const { away, markets, seats } = seen(), day = perDay(), work = [...sent].map(([w, n]) => `${n} for ${w}`).join(", "); return [away === null || away > 60 ? "The node has shown nothing new for a minute or more" : `Watches ${markets} markets with ${seats} seats`, ...(live
+    ? [`sent ${work || "nothing so far"}`, "earned 0 SOL (devnet pays keepers nothing)", `cost ${sol(cost)} SOL${day === null ? "" : ` (${sol(day)} a day at this rate)`}, ${sol(had!)} left${came ? `, ${sol(came)} came in` : ""}`]
+    : [`would have sent ${work || "nothing so far"}`, "watching only: nothing is sent, it costs nothing"])].join(" | "); };
+  const show = (): void => { if (!o.page) return; const state: State = { at: new Date(), dry: !live, ended: why, ...seen(), work: [...sent], did, purse: live ? { address: me.toBase58(), left: had!, cost, came, perDay: perDay() } : null }; o.page(render(state)); };
+  const watch = async (): Promise<void> => { let next = clock.now() + MINUTE_MS; while (!stop.signal.aborted) { await clock.sleep(PAGE_MS); if (stop.signal.aborted) return; if (clock.now() < next) { show(); continue; } next += MINUTE_MS; let known = false; for (let i = 0; i < TRIES && !known; i++) known = await (live ? purse() : pass.helper("where", onChain)).then(() => true, () => false); if (stop.signal.aborted) return; say(line() + (known ? "" : live ? " when the node last told" : "")); show(); } };
+  say(live ? `Keeps the markets of Percolator on devnet going: moves prices, closes seats under their line, fills closes that owners ask for. Purse ${me.toBase58()} with ${sol(had!)} SOL: it can not spend more than that.`
+    : "Watching the markets of Percolator on devnet: it sends nothing and needs no money. Each minute it says what it saw.");
+  if (o.page) say(`The same is on a page: .percolator-keeper/${PAGE} in your home folder. Open it in a browser.`);
+  show();
   await Promise.race([Promise.all([saver.run(stop.signal), helper.run(stop.signal), watch()]), new Promise<void>((f) => stop.signal.addEventListener("abort", () => f()))]);
-  say(line()); return why;
+  say(line()); show(); return why;
+}
+
+/** writes the page beside its place and moves it there, so nobody reads half of it. A page that can not be written stops nothing */
+export function pageIn(folder: string): (html: string) => void {
+  const file = path.join(folder, PAGE), draft = `${file}.new`;
+  return (html) => { try { fs.writeFileSync(draft, html, { mode: 0o600 }); fs.renameSync(draft, file); } catch { /* the lines on the screen go on */ } };
 }
 
 /** The process: 0 = it did what it could (told to stop, or the purse is empty), 1 = somebody has to look */
@@ -102,7 +122,11 @@ export async function main(folder: string, args: readonly string[], chain: Chain
   const say = (l: string) => console.log(`${new Date().toISOString().slice(0, 19)}Z ${l}`), stop = new AbortController(), fail = (e: unknown): never => { say(e instanceof Say ? e.message : "Stopped by an error that it does not know."); process.exit(1); };
   for (const s of ["uncaughtException", "unhandledRejection"] as const) process.on(s, fail); for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => stop.abort());
   try {
-    if (args.length) throw new Say("It takes no options: it makes its own purse and shows the address. See keeper-kit/README.md.");
-    const conn = connect(nodeIn(folder)), key = purseIn(folder), why = await keep({ conn, key, chain, clock: realClock, say, stop }); if (why) say(why); process.exit(why && !why.startsWith("The purse") ? 1 : 0);
+    const dry = args.length === 1 && args[0] === "--dry";
+    if (args.length && !dry) throw new Say("The only option is --dry (watch, send nothing). Without it the keeper works, with its own purse. See keeper-kit/README.md.");
+    const conn = connect(nodeIn(folder));
+    if (dry) try { fs.mkdirSync(folder, { recursive: true, mode: 0o700 }); } catch { /* then there is no page */ }
+    const key = dry ? Keypair.generate() : purseIn(folder);
+    const why = await keep({ conn, key, chain, clock: realClock, say, stop, dry, page: pageIn(folder) }); if (why) say(why); process.exit(why && !why.startsWith("The purse") ? 1 : 0);
   } catch (e) { return fail(e); }
 }

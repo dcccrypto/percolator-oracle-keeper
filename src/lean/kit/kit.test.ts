@@ -10,6 +10,7 @@ import { after, mock, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Keypair } from "@solana/web3.js";
 import { DEVNET, Say, door, nodeIn, purseIn } from "./kit.js";
+import { render } from "./page.js";
 
 const START = fileURLToPath(new URL("../../../keeper-kit/start.mjs", import.meta.url)), SECRET = "aK9xSecretPartOfTheAddress", homes: string[] = [], nodes: (() => void)[] = [], MAINNET = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 const home = (node?: string): string => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "kit-")); homes.push(d); if (node !== undefined) { fs.mkdirSync(path.join(d, ".percolator-keeper")); fs.writeFileSync(path.join(d, ".percolator-keeper/node.txt"), node); } return d; };
@@ -38,7 +39,18 @@ test("the door: one after the other, the two lines in turns, a transaction first
   const d = door(clock), got: string[] = [], put = (l: "saver" | "helper", id: string, p?: 1 | 2) => d[l](id, async () => { got.push(`${id}@${t}`); return id; }, p).catch((e) => { got.push(`${id}: ${e.message}`); });
   void put("saver", "a"); void put("saver", "b"); void put("saver", "b"); void put("helper", "x"); void put("saver", "tx", 2); await run(20_000); assert.deepEqual(got, ["a@0", "x@1050", "tx@2100", "b: waited too long", "b: waited too long" /* (both who asked are told) */]); got.length = 0; void put("saver", "b"); await run(40_000); assert.deepEqual(got, ["b@20000"]);
 });
-test("options are refused and not shown, and nothing is made", async () => { const d = home(), x = start(d, ["--key", SECRET]); assert.equal(await x.end, 1); assert.ok(!x.out().includes(SECRET)); assert.match(x.out(), /takes no options/); assert.deepEqual(fs.readdirSync(d), []); });
+test("every option but --dry is refused and not shown, and nothing is made", async () => { for (const args of [["--key", SECRET], ["--live"], ["--dry", SECRET], [`--dry=${SECRET}`], ["--DRY"]]) { const d = home(), x = start(d, args); assert.equal(await x.end, 1); assert.ok(!x.out().includes(SECRET)); assert.match(x.out(), /only option is --dry/); assert.deepEqual(fs.readdirSync(d), []); } });
+test("--dry needs no money: no purse, no balance asked, nothing that could send, and a page that says so", async () => {
+  const n = await node(answer(0)), d = home(n.url), x = start(d, ["--dry"]), page = path.join(d, ".percolator-keeper/page.html"), t0 = Date.now(); while ((n.asked.length < 6 || !fs.existsSync(page)) && Date.now() - t0 < 30_000) await new Promise((r) => setTimeout(r, 50)); x.kid.kill("SIGTERM"); const code = await x.end; n.close(); assert.equal(code, 0, x.out());
+  assert.ok(!n.asked.some((m) => m === "getBalance" || m === "sendTransaction" || m === "simulateTransaction"), n.asked.join()); assert.deepEqual(fs.readdirSync(path.join(d, ".percolator-keeper")).sort(), ["node.txt", "page.html"]); assert.match(x.out(), /sends nothing and needs no money/); assert.match(x.out(), /would have sent nothing so far \| watching only/);
+  const html = fs.readFileSync(page, "utf8"); assert.match(html, /watching only/); assert.match(html, /Stopped\.|Running/); assert.ok(!html.includes(SECRET)); assert.equal(mode(page), 0o600);
+});
+test("--dry at a node on mainnet: one question, and that is the end", async () => { const n = await node(answer(5e9, MAINNET)), x = start(home(n.url), ["--dry"]), code = await x.end; n.close(); assert.equal(code, 1); assert.deepEqual(n.asked, ["getGenesisHash"]); assert.match(x.out(), /not on devnet/); });
+test("the page: our words, numbers, signatures and the purse; a reason to stop can not bring markup; a cost per day only when there is one", () => {
+  const base = { at: new Date(0), dry: false, ended: null, away: 1, markets: 2, seats: 7, work: [["prices", 5]] as const, did: [{ at: new Date(0), what: "prices", sig: "5".repeat(88) }], purse: { address: "A".repeat(44), left: 999_952_000, cost: 48_000, came: 0, perDay: null } };
+  const a = render(base); assert.ok(a.includes(`/tx/${"5".repeat(88)}?cluster=devnet`)); assert.ok(a.includes("0.999952 SOL")); assert.match(a, /said after 10 minutes/); assert.match(a, /Sent for prices<\/th><td>5</);
+  assert.match(render({ ...base, purse: { ...base.purse, perDay: 82_000_000 } }), /0\.082000 SOL/); assert.ok(!render({ ...base, ended: "<script>x</script>" }).includes("<script")); assert.match(render({ ...base, away: null }), /nothing new for a minute/);
+});
 test("first start: an empty purse, its address, and the end. It asks two questions, and settings in the environment change nothing", async () => {
   const n = await node(answer(0)), d = home(n.url), x = start(d, [], { LEAN_KEYPAIR: `/${SECRET}`, LEAN_RPC_URL: `https://${SECRET}.example`, LEAN_CLUSTER: "mainnet-beta", CONFIRM_MAINNET: "yes", LEAN_LIVE: "1" }), code = await x.end; n.close(); const key = purseIn(path.join(d, ".percolator-keeper"));
   assert.equal(code, 0); assert.deepEqual(n.asked, ["getGenesisHash", "getBalance"]); assert.ok(x.out().includes(`Send devnet SOL to ${key.publicKey.toBase58()}`)); assert.equal(x.out().trim().split("\n").length, 1); assert.ok(!x.out().includes(SECRET)); assert.deepEqual(fs.readdirSync(x.cwd), []);
