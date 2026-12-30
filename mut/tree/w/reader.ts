@@ -109,15 +109,17 @@ export class Reader {
   }
   /** An answer that shows no account where the market still counts its position is wrong. A market that is gone itself was closed, if nobody we know holds a position in it */
   private adds(market: string, a: Answer): boolean {
-    const raw = a.of.get(market); if (!raw) return ![...this.rows.values()].some(({ p }) => p.legs.some((l) => mkt(l) === market && isOpen(l))); let m: Mkt; try { m = readMarket(market, raw.data); } catch { return false; } if (!m.rawBasisLong && !m.rawBasisShort) return true; const x = this.places.get(market)!; for (const k of [x.relay, x.cfg, x.source, x.lp]) if (k && a.of.get(k.toBase58()) === null && (k !== x.cfg || isUserMarket(m))) return false; // (a market on a public feed can do without a pool)
+    const raw = a.of.get(market); if (!raw) return ![...this.rows.values()].some(({ p }) => p.legs.some((l) => mkt(l) === market && isOpen(l))); let m: Mkt; try { m = readMarket(market, raw.data); } catch { return false; } if (!m.rawBasisLong && !m.rawBasisShort) return true; if (this.lacks(market, m, a)) return false;
     let gone = false, long = 0n, short = 0n; for (const [k, { p }] of this.rows) for (const l of p.legs) if (mkt(l) === market && isOpen(l)) if (a.of.get(k) === null) gone = true; else if (l.side === 1) long += l.rawBasis; else short += l.rawBasis; return !gone || (long >= m.rawBasisLong && short >= m.rawBasisShort);
   }
-  /** Gives back whether it shows something: one of the markets, and that one as it can be. (An answer with nothing but the clock says that the node is there, not that it is of use) */
+  /** Is its relay, its pool or its price not there? (A market on a public feed can do without a pool) */
+  private lacks(market: string, m: Mkt, a: Answer): boolean { const x = this.places.get(market); return !!x && [x.relay, x.cfg, x.source, x.lp].some((k) => k && a.of.get(k.toBase58()) === null && (k !== x.cfg || isUserMarket(m))); }
+  /** Gives back whether it shows something: one of the markets, and that one as it can be, with all that belongs to it. (An answer with nothing but the clock says that the node is there, not that it is of use) */
   private use(a: Answer, markets: readonly string[]): boolean {
     const wrong = new Set(markets.filter((k) => !this.adds(k, a))); for (const [k, x] of a.of) { const r = this.rows.get(k); if (!r && x && this.newly.has(k)) this.row(k, x, a.slot, a.slot); if (!r || r.slot > a.slot) continue; if (x) this.row(k, x, a.slot, a.slot); else if (!r.p.legs.some((l) => wrong.has(mkt(l)))) { this.rows.delete(k); this.marks.delete(k); } }
     for (const { p } of this.rows.values()) { const s = a.of.get(p.owner.toBase58()); if (s && s.owner.equals(this.o.pins.riskController) && s.data.length >= 136 && (this.marks.get(p.key)?.slot ?? -1) <= a.slot) this.marks.set(p.key, { state: s.data[6], since: s.data.readBigUInt64LE(128), worst: s.data.readBigUInt64LE(120), qty: s.data.readBigUInt64LE(112), slot: a.slot }); }
     for (const k of markets) if ((this.pools.get(k)?.slot ?? -1) <= a.slot) try { if (this.market(k, a) && !wrong.has(k)) this.shown.set(k, a.slot); } catch (e) { this.say(`m:${k}`, `MARKET ${k}: ${errText(e).slice(0, 160)}`); }
-    return !markets.length || markets.some((k) => !wrong.has(k) && !!a.of.get(k));
+    return !markets.length || markets.some((k) => { const raw = a.of.get(k); return !wrong.has(k) && !!raw && !this.lacks(k, readMarket(k, raw.data), a); });
   }
   private row(key: string, x: NonNullable<Acct>, slot: number, at = this.rows.get(key)?.at ?? -1): void { try { if (!x.owner.equals(this.o.pins.percolator)) throw new Error(); const p = readPortfolio(key, x.data); if (!p.dex.equals(this.o.pins.dex)) throw new Error(); this.rows.set(key, { p, slot, at }); } catch { this.rows.delete(key); } }
   /** gives back whether the market can be judged by what was shown: its price and its pool too, if somebody holds a position in it */

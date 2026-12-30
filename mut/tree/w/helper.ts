@@ -65,10 +65,10 @@ export class Helper extends Saver {
   }
   override get stuckMs(): number { return this.sinceLookMs; }
   protected override get elsewhere(): boolean { return this.o.nodes.list.length > 1; }
-  /** When no look has shown anything for PULSE_MS, however long a round takes, however long it waits for its requests to be paid, one market is looked at, before all else at the meter; when that shows nothing, by the next node. So a node that shows nothing is left after that time, a well one never, and whoever has shown nothing for 45 s (Lanes) has no node that does. A list does not count. (When we know no market that is there it is our own launcher's config) */
+  /** When no look has shown anything for PULSE_MS, however long a round takes, however long it waits for its requests to be paid, one market is looked at, before all else at the meter; when that shows nothing, by the next node. So a node that shows nothing is left after that time, a well one never, and whoever has shown nothing for 45 s (Lanes) has no node that does. A list does not count. (Of the markets that are there: somebody holds a position in it, or it was shown. When we know none it is our own launcher's config) */
   private async pulse(stop: AbortSignal): Promise<void> {
     for (let n = 0, i = 0; !stop.aborted; ) { const left = PULSE_MS - this.sinceLookMs; if (left > 0) { i = 0; await this.o.nodes.clock.sleep(left); continue; }
-      const l = [...this.places].filter(([k]) => this.pools.has(k) || this.empty.has(k)), x = l[n++ % l.length]?.[1], node = this.node(ACCOUNTS); if (x) await this.ask([{ market: x.market.toBase58(), keys: headOf(x) }], headOf(x), new Set()); else if (this.cfgs.size) { if (/\d/.test(await this.tell().catch(() => ""))) this.lookMs = this.now; } else await this.ask([], [], new Set()); if (this.sinceLookMs < PULSE_MS) continue;
+      const held = super.live(), l = [...this.places].filter(([k]) => held.has(k) || this.empty.has(k)), x = l[n++ % l.length]?.[1], node = this.node(ACCOUNTS); if (x) await this.ask([{ market: x.market.toBase58(), keys: headOf(x) }], headOf(x), new Set()); else if (this.cfgs.size) { if (/\d/.test(await this.tell().catch(() => ""))) this.lookMs = this.now; } else await this.ask([], [], new Set()); if (this.sinceLookMs < PULSE_MS) continue;
       this.goOn(ACCOUNTS, node); if (++i % this.o.nodes.list.length === 0) await this.o.nodes.clock.sleep(NEW_MS); }
   }
   override async round(): Promise<number> {
