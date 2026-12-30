@@ -2,12 +2,12 @@
 name: pack
 on: { push: { branches: [rw/measure-halt-ways-1230] } }
 permissions: { contents: read }
-concurrency: { group: pack-halt-ways, cancel-in-progress: true }
+concurrency: { group: pack-ways, cancel-in-progress: true }
 jobs:
   pack:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy: { fail-fast: false, max-parallel: 3, matrix: { v: ["ways"] } }
+    strategy: { fail-fast: false, max-parallel: 3, matrix: { v: ["gap", "unasked", "unconfirmed", "both"] } }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -16,4 +16,15 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 25.6.1, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: bash scripts/measure/pack.sh ${{ matrix.v }}
+      - run: |
+          F=src/lean/price/nodes.ts; T="node --import tsx/esm"; V=${{ matrix.v }}
+          if [ $V = gap ]; then echo "@@FILE gap.log"; $T scripts/measure/gap.mts; echo "@@END"; exit; fi
+          python3 - $V <<'P'
+          import sys
+          f='src/lean/price/nodes.ts'; s=open(f).read(); v=sys.argv[1]
+          for n,a,b in [('unasked','(others.length ? near.some','(others.length && !this.before ? near.some'),('unconfirmed','near.some((o) => reach(o.top, o.heardAt) >= last[1])','false')]:
+              if v in (n,'both'): assert s.count(a)==1; s=s.replace(a,b)
+          open(f,'w').write(s)
+          P
+          for i in 0 1 2 3; do $T scripts/measure/manyways.mts "$PWD" $(( i * 2500 + 1 )) $(( i * 2500 + 2500 )) > w$i.log & done; wait
+          echo "@@FILE $V.log"; cat w?.log; echo "@@END"
