@@ -6,7 +6,7 @@ jobs:
   seeds:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { f: [halt, quorum, price, launch, corpus/misses, corpus/time, corpus/price] } }
+    strategy: { fail-fast: false, matrix: { f: [price, launch, golden, halt, room-volume, pools, quorum, dead, corpus/hostile, corpus/isolation, corpus/keys, corpus/load, corpus/misses, corpus/price, corpus/random, corpus/room, corpus/time] } }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false, fetch-depth: 0 }
