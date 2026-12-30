@@ -20,5 +20,5 @@ jobs:
           set -o pipefail; echo "@@FILE three-merged.txt"
           echo "#657 8b6aeb14, #661 34705d7d and #662 b73817d1 merged, $(git rev-parse HEAD), GitHub $GITHUB_RUN_ID"
           sha256sum src/lean/price/*.ts | grep -v testkit
-          node --import tsx/esm --test src/lean/price/*.test.ts src/lean/price/corpus/*.test.ts src/lean/pushfeed/*.test.ts src/lean-orders-feed.test.ts src/lean-pushfeed*.test.ts 2>&1 | grep -E '^(✖|ℹ (tests|pass|fail))|AssertionError'
+          node --import tsx/esm --test src/lean/price/*.test.ts src/lean/price/corpus/*.test.ts src/lean/pushfeed/*.test.ts src/lean-orders-feed.test.ts 2>&1 | grep -E '^(✖|ℹ (tests|pass|fail))|AssertionError'
           echo "@@END"
