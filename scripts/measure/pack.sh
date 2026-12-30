@@ -1,6 +1,6 @@
 #!/bin/bash
 # pack.sh PART [N] : one part of the evidence for #661, each file printed after a line "@@FILE name"
-P=src/lean/price; HEAD_SHA=b844c2d9e1c6863199eea5217a87d3a20ce4f243; BASE=368c71dd; T="node --import tsx/esm"; M=scripts/measure
+P=src/lean/price; HEAD_SHA=1209192d8c86e826f1933a9f16ee0b7a272ae28a; BASE=368c71dd; T="node --import tsx/esm"; M=scripts/measure
 git diff --quiet $HEAD_SHA -- src scripts/halt-figures.ts || { echo "src is not that of $HEAD_SHA"; exit 1; }
 rows() { grep -E '^(✔|✖|ℹ (tests|pass|fail))|AssertionError' | grep -v 'failing tests' | sed -E 's/ \([0-9.]+m?s\)$//; s/^✔/PASS/; s/^✖/FAIL/' | awk '!seen[$0]++'; }
 hashes() { sha256sum $P/nodes.ts $P/index.ts $P/room.ts $P/halt.test.ts $P/quorum.test.ts $P/corpus/stops.ts $P/corpus/ways.ts $P/corpus/sim.ts; }
