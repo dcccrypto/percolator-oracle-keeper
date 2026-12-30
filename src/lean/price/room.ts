@@ -29,7 +29,7 @@ export const limitsOf = (devnet: boolean, set: Partial<Limits> = {}): Readonly<L
  * volume counts for them, and the room can grow: to twice what the depth of the two gives, never past it, as with volume that somebody makes himself.
  */
 export const VOLUME_MOST = 1;
-/** `depthUsd`: both sides of the pools, within a quarter of the price. `feeBp`: the lowest fee of them; more than 25 bp does not count for more. Volume counts by the fee that it paid too: a dollar of fees makes 20 cents of room */
+/** `depthUsd`: both sides of the pools, within a quarter of the price. `feeBp`: the lowest fee of them; more than 25 bp does not count for more. Volume counts by the fee that it paid too: a dollar of fees makes 20 cents of room (where no fee is weighed, `fullFeeBp` 0, more) */
 export function capOf(depthUsd: number, feeBp: number, dexVol24hUsd: number, l: Readonly<Limits> = REVIEWED): number {
   const fee = l.fullFeeBp > 0 ? Math.min(1, feeBp / l.fullFeeBp) : 1, own = l.share * fee * depthUsd, n = own + Math.min(VOLUME_MOST * own, VOLUME_SHARE * fee * dexVol24hUsd); return n > 0 && Number.isFinite(n) ? Math.min(l.most, n) : 0;
 }
