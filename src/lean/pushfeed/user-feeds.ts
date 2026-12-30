@@ -333,7 +333,7 @@ export class UserFeeds {
       return [...new Set([AdapterOff.feedAccount, AdapterOff.quoteFeed].map((o) => key(d, o).toBase58()))].filter((f) => this.accepted.has(f))
         .map((feed) => ({ adapter: pubkey, feed, market: key(d, AdapterOff.market) }));
     });
-    // only markets that our launcher made, each with the relay that its record names: with others anybody could keep a place for good, for a token that nobody of ours trades, until nobody can list a new one. Without the records nothing is known, and nothing changes
+    // only markets that our launcher made, each with the relay that its record names: with others anybody could keep a place for good, for a token that nobody of ours trades, until nobody can list a new one. While it can not be said whose a market is, the check fails and nothing changes
     const { ours } = this.o; if (relay) { const named = (b: (typeof bound)[0]) => ({ market: b.market.toBase58(), marketId: b.marketId! }); await ours!.know(bound.map(named)); bound = bound.filter((b) => ours!.launched(named(b)) === b.adapter.toBase58()); }
     // a few hundred new adapters at a time, so a flood of them never holds up a tick
     let fresh = 0; const known = new Set(bound.map((b) => b.adapter.toBase58()));

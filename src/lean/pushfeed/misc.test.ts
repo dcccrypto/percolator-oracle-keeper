@@ -167,6 +167,10 @@ test("entry: a fallback endpoint on mainnet refuses the run even when the primar
     assert.notEqual(r.code, 0); assert.match(r.out, /endpoint #1/);
   } finally { good.server.close(); bad.server.close(); f.close(); }
 });
+test("entry: a manifest of another stack is refused: with another Core, FeedRelay or set no market would be ours", async () => {
+  const f = await entryFixture(), rpc = fakeRpc(DEVNET_GENESIS, f.accounts), url = await rpc.listen(), m = JSON.parse(manifestOf(PROG, SET)), other = Keypair.generate().publicKey.toBase58();
+  try { await Promise.all([{ ...m, programs: { ...m.programs, percolator: { id: other } } }, { ...m, programs: { ...m.programs, feed_relay: { id: other } } }, { ...m, singletons: { ...m.singletons, pushSet: other } }].map(async (x, i) => { const p = path.join(f.dir, `other${i}.json`); fs.writeFileSync(p, JSON.stringify(x)); const r = await runEntry({ ...f.env(url), PFP_MANIFEST: p }, ["--once"]); assert.notEqual(r.code, 0); assert.match(r.out, /PFP_MANIFEST is of another stack/); })); assert.ok(!rpc.seen.includes("sendTransaction")); } finally { rpc.server.close(); f.close(); }
+});
 test("entry: refuses to start when its key is not in the set", async () => {
   const f = await entryFixture(); f.accounts.set(SET.toBase58(), setAccount({ keys: [{ key: Keypair.generate().publicKey }] }));
   const rpc = fakeRpc(DEVNET_GENESIS, f.accounts), url = await rpc.listen();
