@@ -11,7 +11,7 @@ import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, SEAT_SIZE, settleClose, sideOver } fro
 import { Helper } from "../helper.js";
 import { Nodes } from "../nodes.js";
 import { Bench, Outsider, TOLD } from "../outsider.js";
-import { Reader, kindOf } from "../reader.js";
+import { Reader, headOf, kindOf } from "../reader.js";
 import { Saver } from "../saver.js";
 import { ASK_SLOTS, FUND_SLOTS, LATE, UNDER_MOST, due, moneyOf, pastStop, sizeOf, standing, waits, type Pool, type Seat } from "../work.js";
 import { prime } from "./machine.js";
@@ -325,6 +325,15 @@ test("HELPER_PULSE whatever keeps the rounds away, a market is looked at 25 s af
   // (another node is asked at once, and is the one that is asked from then on; nobody goes on for one that is well)
   { const x = await go((n) => n > 1, 2, 80_000, 2); assert.deepEqual(x.at.slice(0, 3), [25, 25, 50]); assert.deepEqual(x.by.slice(0, 3), [0, 1, 1]); } { const x = await go(() => false, 2, 40_000, 3); assert.deepEqual(x.at.slice(0, 7), [25, 25, 25, 28, 28, 28, 31]); assert.deepEqual(x.by.slice(0, 4), [0, 1, 2, 0]); }
   assert.ok((await go(() => false, 2, 62_000)).since > 60_000, "whoever shows nothing is left"); assert.deepEqual((await go(() => "old")).at.slice(0, 4), [25, 28, 31, 34], "one that answers with an old slot is not asked without a pause"); const { h, z, nodes, now } = bare(b), t = now(); await nodes.clock.sleep(70_000); z.slotMs = now(); z.lookMs = t; assert.equal(h.stuckMs, 70_000); z.lookMs = now(); z.slotMs = t; assert.equal(h.stuckMs, 70_000);
+});
+test("HELPER_THERE a look has shown something when a market came with its relay, its config, its price and its pool, also one without a position; before any was shown a market in which somebody holds a position is looked at, not our own config", T, async () => {
+  const b = await base(0.05), { h, z } = bare(b), k = b.x.keys, place = { market: k.market, relay: b.x.relay, cfg: k.cfg, source: b.x.source, lp: k.lpPortfolio, authority: b.x.authority, pda: k.rcPda }, name = k.market.toBase58(), keys = headOf(place as never); h.places.set(name, place as never); assert.equal(keys.length, 5);
+  const look = async (drop: PublicKey | null, flat: boolean): Promise<boolean> => { z.lookMs = -1; z.rows.clear(); z.get = async () => ({ slot: 2, unix: 0n, of: new Map(keys.map((x) => { const a = x === drop ? null : b.s.w.get(x); return [x.toBase58(), a && flat && x === k.market ? { ...a, data: Buffer.from(a.data).fill(0, 336, 352) } : a]; })) }); // (336: how much is held on each side)
+    const is = await z.ask([{ market: name, keys }], keys, new Set()); assert.equal(z.lookMs !== -1, is); return is; };
+  for (const flat of [false, true]) { assert.equal(await look(null, flat), true); for (const drop of keys) assert.equal(await look(drop, flat), false, `${flat} ${keys.indexOf(drop)}`); }
+  // (nothing shown yet: whoever holds a position names the market)
+  const asked: string[] = [], end = new AbortController(); h.pools.clear(); z.empty.clear(); z.slotMs = z.lookMs = z.now; z.ask = async (l: { market: string }[]) => { asked.push(l.map((y) => y.market).join()); if (asked.length > 1) end.abort(); return false; }; z.tell = async () => { asked.push("config"); if (asked.length > 1) end.abort(); return ""; }; h.rows.clear(); await z.pulse(end.signal); assert.deepEqual(asked, ["config", "config"]);
+  asked.length = 0; const again = new AbortController(); z.ask = async (l: { market: string }[]) => { asked.push(l.map((y) => y.market).join()); again.abort(); return false; }; h.rows.set("one", { p: { ...b.x.seats[0].p }, slot: 1, at: -1 } as never); await z.pulse(again.signal); assert.deepEqual(asked, [name]);
 });
 test("HELPER_GREW what ends the wait: another market was launched, a young market without a price; not an owner's wish, which has a loop of its own", T, async () => {
   const b = await base(0.05), cfg = b.s.w.get(b.s.w.launcherCfg.publicKey)!.data, counted = (n: bigint) => { const d = Buffer.from(cfg); d.writeBigUInt64LE(n, 240); return { data: d, owner: b.s.pins.launcher }; };
