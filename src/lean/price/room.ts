@@ -23,9 +23,14 @@ export const REVIEWED: Readonly<Limits> = Object.freeze({ share: DEPTH_SHARE, mo
 export const DEVNET_ROOM: Readonly<Limits> = Object.freeze({ share: 0.1, most: Infinity, least: DEVNET_LEAST_USD, rise: Infinity, fullFeeBp: 0 });
 export const limitsOf = (devnet: boolean, set: Partial<Limits> = {}): Readonly<Limits> => (devnet ? { ...REVIEWED, least: DEVNET_LEAST_USD, ...set } : REVIEWED);
 
-/** `depthUsd`: both sides of the pools, within a quarter of the price. `feeBp`: the lowest fee of them; more than 25 bp does not count for more */
+/**
+ * What was traded in 24 hours adds this many times what the depth that is THERE gives, at the most. It is a sign that others would trade against a push, but it stays for a day when the money has left, and anybody can make it with himself.
+ * 1, not more: then no room grows when the deepest of three pools is emptied (what counts halves at the least), and of the recorded tokens hardly one has less for it.
+ */
+export const VOLUME_MOST = 1;
+/** `depthUsd`: both sides of the pools, within a quarter of the price. `feeBp`: the lowest fee of them; more than 25 bp does not count for more. Volume counts by the fee that it paid too: a dollar of fees makes 20 cents of room */
 export function capOf(depthUsd: number, feeBp: number, dexVol24hUsd: number, l: Readonly<Limits> = REVIEWED): number {
-  const n = l.share * (l.fullFeeBp > 0 ? Math.min(1, feeBp / l.fullFeeBp) : 1) * depthUsd + VOLUME_SHARE * dexVol24hUsd; return n > 0 && Number.isFinite(n) ? Math.min(l.most, n) : 0;
+  const fee = l.fullFeeBp > 0 ? Math.min(1, feeBp / l.fullFeeBp) : 1, own = l.share * fee * depthUsd, n = own + Math.min(VOLUME_MOST * own, VOLUME_SHARE * fee * dexVol24hUsd); return n > 0 && Number.isFinite(n) ? Math.min(l.most, n) : 0;
 }
 
 /** a word on the depth counts for this long: a reading may fail once */

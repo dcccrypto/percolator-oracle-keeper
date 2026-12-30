@@ -18,8 +18,8 @@ const POOLS: { why: string; curve: Curve; ticks: Tick[]; a: number; b: number }[
   { why: "a DAMM v2 range that ends 10 % above", curve: { liquidity: 3e9, root: 1, now: 0, from: 0.5, to: 1.1 ** 0.5 }, ticks: [], a: 1e12, b: 1e12 },
 ];
 const made = () => ({
-  rule: "cap a side, USD = min(20000, 0.0011 * min(1, feeBp / 25) * depthUsd + 0.0005 * dexVol24hUsd); the depth of a pool = 2 * min(base side, quote side) within a quarter of the price; depthUsd = that of the pools that have to be moved to move the price: of one the one, of two both, of three the two with the least; dexVol24hUsd = the 24 h volume of the listed pools * depthUsd / the depth of all of them; feeBp = the lowest fee of them; Meteora DLMM pools are not listed",
-  caps: [[0, 25, 0], [100_000, 25, 0], [100_000, 100, 0], [100_000, 1, 0], [1_000_000, 25, 2_000_000], [1_000_000, 4, 50_000_000], [50_000_000, 25, 0], [7_618, 25, 120_000]].map(([depthUsd, feeBp, dexVol24hUsd]) => ({ depthUsd, feeBp, dexVol24hUsd, capUsd: capOf(depthUsd!, feeBp!, dexVol24hUsd!) })),
+  rule: "cap a side, USD = min(20000, own + min(own, 0.0005 * fee * dexVol24hUsd)), own = 0.0011 * fee * depthUsd, fee = min(1, feeBp / 25); the depth of a pool = 2 * min(base side, quote side) within a quarter of the price; depthUsd = that of the pools that have to be moved to move the price: of one the one, of two both, of three the two with the least; dexVol24hUsd = the 24 h volume of the listed pools * depthUsd / the depth of all of them; feeBp = the lowest fee of them; Meteora DLMM pools are not listed",
+  caps: [[0, 25, 0], [100_000, 25, 0], [100_000, 100, 0], [100_000, 1, 0], [1_000_000, 25, 2_000_000], [1_000_000, 4, 50_000_000], [50_000_000, 25, 0], [7_618, 25, 120_000], [100, 25, 40_000_000], [50_000, 1, 500_000]].map(([depthUsd, feeBp, dexVol24hUsd]) => ({ depthUsd, feeBp, dexVol24hUsd, capUsd: capOf(depthUsd!, feeBp!, dexVol24hUsd!) })),
   pools: POOLS.map((p) => { const [base, quote] = sides(p.curve, p.ticks, p.a, p.b); return { ...p, base, quote }; }),
 });
 test("what the create page must say too", () => {
