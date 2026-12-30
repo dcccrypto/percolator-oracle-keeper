@@ -70,7 +70,7 @@ export class Node {
     // it stands: too few new slots for that time, or none since a minute. It goes on: as many new ones as a minute must have, however long ago the last was
     if (this.stands ? rise >= WATCH_MS : age >= WATCH_MS && rise < age || slot <= was && t - this.wentAt >= WATCH_MS) { this.stands = !this.stands; this.stoodAt = t; this.seen = this.stands ? same : []; }
     if (this.stands && !this.before && same[0] && t - same[0][0] >= WATCH_MS / 2) this.on = top; // (seen to repeat it, not only unknown since when it has it)
-    if (others.some((o) => o.on >= was && o.on - was < DEEP && o.said >= o.on - SOME)) this.stoodAt = t; // (`was`: also at the first answer that is above)
+    if (others.some((o) => o.on > 0 && o.on >= was && o.on - was < DEEP && o.said >= o.on - SOME)) this.stoodAt = t; // (`was`: also at the first answer that is above)
     if (slot > was) { if (!this.stands && t - this.wentAt >= WATCH_MS) { this.stoodAt = t; this.seen = []; } this.wentAt = this.heardAt; } this.heardAt = t;
     const n = this.seen.at(-1); if (!n || t - n[0] >= 3_000) this.seen.push([t, top]); else n[1] = top;
     this.said = slot; return slot;
