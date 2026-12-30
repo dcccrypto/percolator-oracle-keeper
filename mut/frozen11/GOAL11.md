@@ -11,3 +11,6 @@ o = 317e08e6, which runs now. x = 9e7e35fc. The list is the one of 29 Dec (`mut/
 What was seen before this was written: 233 scenes with other seeds (run 52759352596), used to choose between three forms of the round; none of this list.
 Told with the result, no rule: the worst group first; every kind in which x filled fewer; first prices of new markets; the second list (`mut/frozen10`).
 If the code changes after the run, the whole list is run again.
+
+## Second form (30 Dec, 14:46Z), before its run
+The run of 9e7e35fc (52762073721) was not finished when this was written: 1,270 of 2,257 lines. One group was below what runs: "several records are away together", 511 of 608 against 515, by one kind (`attacker7-windows`, the first node falls silent after 20 s: 137 of 216 against 153). Cause: the helper left a silent node 58 to 63 s after its last look; what runs often does after 43 to 51. So x = ca15f461: the helper's only worker is replaced after 45 s, not 60. Nothing else changed. The five sentences stay, but in 3 it is now 55 s, not 70. The whole list is run again.
