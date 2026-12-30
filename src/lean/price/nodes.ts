@@ -55,14 +55,16 @@ export class Node {
     const was = this.seen.at(-1)?.[1] ?? 0; let top = Math.max(slot, was); if (top === slot) this.roseAt = t; else if (t - this.roseAt > FORGET_MS) { this.seen = []; top = slot; this.roseAt = t; }
     while (this.seen.length > 1 && t - this.seen[1]![0] >= WATCH_MS) this.seen.shift();
     const from = this.seen[0], age = from ? t - from[0] : 0, rise = (from ? top - from[1] : 0) * SLOW_MS;
-    // it stands: too few new slots for that time. It goes on: as many new ones as a minute must have, however long ago the last was
-    if (this.stands ? rise >= WATCH_MS : age >= WATCH_MS && rise < age) { this.stands = !this.stands; this.stoodAt = t; this.seen = []; }
+    // it stands: too few new slots for that time, or none since a minute. It goes on: as many new ones as a minute must have, however long ago the last was
+    if (this.stands ? rise >= WATCH_MS : age >= WATCH_MS && rise < age || slot <= was && t - this.wentAt >= WATCH_MS) { this.stands = !this.stands; this.stoodAt = t; this.seen = []; }
     if (slot > was) { if (!this.stands && t - this.wentAt >= WATCH_MS) { this.stoodAt = t; this.seen = []; } this.wentAt = this.heardAt; } this.heardAt = t;
     const n = this.seen.at(-1); if (!n || t - n[0] >= 3_000) this.seen.push([t, top]); else n[1] = top;
     return slot;
   }
   /** its chain stands, or has not been going for long enough: no price of it counts */
   get stood(): boolean { const t = this.env.now(); return this.stands || t >= this.stoodAt && t - this.stoodAt < QUIET_MS; }
+  /** it was heard in the last minute, and what it says counts */
+  get goes(): boolean { return !this.stood && this.env.now() - this.heardAt < WATCH_MS; }
   get memory(): Memory { const when = (x: number) => (Number.isFinite(x) ? x : null), ends = (l: Memory["seen"]) => (l.length > 1 ? [l[0]!, l.at(-1)!] : l); return { seen: ends(this.seen), ...(this.before ? { before: ends(this.before) } : {}), stoodAt: when(this.stoodAt), stands: this.stands, heardAt: when(this.heardAt), wentAt: when(this.wentAt) }; }
   /** what is not of this form is as if it were not there */
   recall(x: unknown): void {

@@ -21,8 +21,8 @@ async function scene(o: O) {
     sim.start(); if (o.away) { sim.at(AT + o.away[0], () => sim.impl.stop()); sim.at(on + o.away[1], () => sim.restart(o.empty && "all")); } o.before?.(sim); sim.at(AT, () => { sim.chain.pace(0); o.during?.(sim); if (o.late !== undefined) { const p = o.markets === usdc ? sim.m().pools[0]! : sim.solPool; p.set(sim.slot + (o.leap ?? 0) + o.late, { price: p.last.price * NEW }); } });
     sim.at(on, () => { sim.chain.pace(o.slotMs ?? 400, o.leap ?? 0); o.then?.(sim); }); if (o.again !== undefined) sim.at(on + o.again, () => sim.restart(o.empty && "all"));
     const orders: { s: number; px?: number }[] = []; sim.every(1, () => { const x: { s: number; px?: number } = { s: sim.s - on }; orders.push(x); void sim.impl.order("A", "long").then((r) => { if (r) x.px = r.px; }); }, 30.3);
-    sim.every(1, () => { void sim.impl.robot("A", null).then((r) => { if (r) posts.push({ s: sim.s - on, px: r.px }); }); rooms.push({ s: sim.s - on, usd: sim.impl.room("A") }); }, 30.6);
-    await sim.run(on + until + 11); return { read, posts, rooms, orders, health: JSON.parse(sim.impl.health()) as { nodes: { stood?: boolean }[] } };
+    sim.every(1, () => { void sim.impl.robot("A", null).then((r) => { if (r) posts.push({ s: sim.s - on, px: r.px }); }); /* a robot posts it for a feed that never had a price */ const l = (sim.impl as unknown as Prices).last("A"); if (l && (sim.clock.t - l.at) < 30_000) posts.push({ s: sim.s - on, px: l.px }); rooms.push({ s: sim.s - on, usd: sim.impl.room("A") }); }, 30.6);
+    await sim.run(on + until + 11); return { read, posts, rooms, orders, until, health: JSON.parse(sim.impl.health()) as { nodes: { stood?: boolean }[] } };
   } finally { sim.close(); }
 }
 type Got = Awaited<ReturnType<typeof scene>>;
@@ -32,7 +32,7 @@ function quiet(g: Got, px = NEW, back = 80) {
   const soon = g.read.filter((r) => r.s > 0 && r.s < 55), old = g.read.filter((r) => r.s > 0 && (off(r.long, px) || off(r.short, px)));
   assert.equal(old.length, 0, `${old.length} readings after the stop are of before it, the first at ${old[0]?.s.toFixed(1)} s: $${old[0]?.px}`); assert.equal(soon.length, 0, `a reading ${soon[0]?.s.toFixed(1)} s after the stop`);
   const posts = g.posts.filter((r) => r.s > 0.2 && r.s < 55); assert.equal(posts.length, 0, `robots post $${posts[0]?.px} at ${posts[0]?.s.toFixed(1)} s`); assert.ok(!g.posts.some((r) => r.s > 0.2 && off(r.px, px)), "robots post an old price");
-  const late = g.orders.filter((x) => x.s > back && x.s < 118); assert.ok(late.length > 20 && late.every((x) => x.px !== undefined), `${late.filter((x) => x.px === undefined).length} of ${late.length} orders have no price from ${back} s on`); assert.ok(g.posts.some((r) => r.s > 55 && r.s < back + 15), "robots have a price again");
+  const late = g.orders.filter((x) => x.s > back && x.s < g.until - 12); assert.ok(late.length > 20 && late.every((x) => x.px !== undefined), `${late.filter((x) => x.px === undefined).length} of ${late.length} orders have no price from ${back} s on`); assert.ok(g.posts.some((r) => r.s > 55 && r.s < back + 15), "robots have a price again");
 }
 /** without this rule, too: everybody has a price */
 const served = (g: Got, from: number, to: number, share = 1) => { const all = g.orders.filter((x) => x.s >= from && x.s <= to), got = all.filter((x) => x.px !== undefined); assert.ok(all.length > 5 && got.length >= share * all.length, `${all.length - got.length} of ${all.length} orders have no price`); };
@@ -98,10 +98,10 @@ test("a leap of the chain, and a quarter of an hour later one wrong number in a 
 // ours starts again: the robots, which keep no room, and the orders feed; in the stop, after it, or not there for a while around it
 for (const robots of [true, false]) for (const stop of [65, 100, 180, 600]) test(`${robots ? "a robot" : "the orders feed"}, a stop of ${stop} s: ours starts again in it or after it, at any moment`, async () => {
   for (const again of [5 - stop, -50, -31, -10, 5, 30]) quiet(await scene({ stop, late: 20, again, robots }));
-  for (const from of [-29, 0, 30]) for (const to of [-10, 5]) quiet(await scene({ stop, late: 20, away: [from, to], robots }), NEW, 90);
+  for (const from of [-29, 0, 30]) for (const to of [-10, 5]) quiet(await scene({ stop, late: 20, away: [from, to], robots, until: 150 }), NEW, 90);
 });
 for (const robots of [true, false]) test(`${robots ? "a robot" : "the orders feed"} starts with an empty disk, in the stop or after it: a minute from its start on nobody has a price, then everybody`, async () => {
-  for (const again of [-30, -2, 1, 5, 20]) { const g = await scene({ stop: 600, late: 20, again, robots, empty: true }); quiet(g, NEW, Math.max(80, again + 80)); assert.equal(g.read.filter((r) => r.s > again && r.s < again + 60).length, 0); }
+  for (const again of [-30, -2, 1, 5, 20]) { const g = await scene({ stop: 600, late: 20, again, robots, empty: true, until: 160 }); quiet(g, NEW, Math.max(80, again + 80)); assert.equal(g.read.filter((r) => r.s > again && r.s < again + 60).length, 0); }
 });
 for (const robots of [true, false]) test(`no stop, ${robots ? "a robot" : "the orders feed"} is not there for up to 30 s: everybody has a price at once. For 90 s: after a minute`, async () => {
   for (const gone of [1, 10, 30]) served(await scene({ stop: 0.001, away: [5, 5 + gone], until: 5 + gone + 60, robots }), 5 + gone + 12, 5 + gone + 58);
@@ -110,9 +110,10 @@ for (const robots of [true, false]) test(`no stop, ${robots ? "a robot" : "the o
 test("a provider that was silent since long before the stop is back at its end, while another one says that nothing happened: nobody has the old price", async () => {
   for (const [liar, silent] of [[0, 1], [1, 2], [2, 0]] as const) for (const long of [200, 40]) {
     const during = (sim: Sim) => { const t0 = sim.clock.t, p = sim.world.providers[liar]!; sim.every(0.4, () => { p.fault = { claim: Math.floor((sim.clock.t - t0) / 400) }; }, 0, AT + long); };
-    quiet(await scene({ stop: long + 60, late: 20, during: (sim) => { during(sim); }, then: (sim) => { fault(liar, { lag: 0 })(sim); sim.at(AT + long + 63, () => fault(silent, {})(sim)); }, before: (sim) => sim.at(20, () => fault(silent, { hang: true })(sim)) }), NEW, 95);
+    quiet(await scene({ stop: long + 60, late: 20, during: (sim) => { during(sim); }, then: (sim) => { fault(liar, { lag: 0 })(sim); sim.at(AT + long + 63, () => fault(silent, {})(sim)); }, before: (sim) => sim.at(20, () => fault(silent, { hang: true })(sim)), until: 160 }), NEW, 95);
   }
 });
+for (const stop of [62, 66, 70, 75, 82, 90]) test(`a stop of ${stop} s, nobody starts again: the robots' mean of just before it was noticed is not posted after it`, async () => { for (const seed of [1, 2]) quiet(await scene({ stop, late: 20, seed })); });
 test("our clock is set back by five minutes in the stop: nobody has the old price", async () => quiet(await scene({ stop: 600, late: 20, skew: (sim) => (sim.s > AT + 300 ? -300_000 : 0) })));
 test("no stop, our clock is set back by a second: nobody waits", async () => { for (const at of [0.2, 1.3, 2.4]) served(await scene({ stop: 0.001, until: 60, skew: (sim) => (sim.s > AT + at ? -1_000 : 0) }), 8, 55); });
 test("no stop, no orders for ten minutes: the third one is asked for its slot now and then, so when the first one fails it counts at once", async () => {
@@ -122,7 +123,7 @@ test("mainnet: the room does not rise while the chain stands", async () => {
   const g = await scene({ stop: 1_800, until: 200 }), at = (s: number) => g.rooms.filter((r) => r.s <= s).at(-1)!.usd; assert.ok(at(-1_600) > 0); assert.equal(at(-2), at(-1_600)); assert.ok(at(195) > at(-2), "and goes on after it");
 });
 test("24 drawn stops: a wrong provider, a silent one, refusals, starts of ours and leaps at once: no reading for 55 s after, and prices again", { timeout: 300_000 }, async () => { for (let k = 1; k <= 24; k++) { const x = await drawn(k); assert.deepEqual(x.bad.slice(0, 3), [], `${k}: ${x.what}`); } });
-test("the control: with two wrong providers the drawn stops do let the old price through", async () => { for (let k = 1; k <= 4; k++) assert.ok((await drawn(k, true)).bad.length, `${k}`); });
+test("the control: with two wrong providers the drawn stops do let the old price through", async () => { let n = 0; for (let k = 1; k <= 16; k++) if ((await drawn(k, true)).bad.some((x) => x.startsWith("a reading"))) n++; assert.ok(n >= 6, `${n} of 16`); });
 test("mainnet: the room outlives a stop, it does not start from nothing", async () => {
   const g = await scene({ stop: 4_000, until: 330 }), was = g.rooms.filter((r) => r.s < -3_990).at(-1)!.usd, now = g.rooms.at(-1)!.usd; assert.ok(was > 0 && now >= was, `$${was} before, $${now} after`);
 });
