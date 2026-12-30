@@ -42,8 +42,10 @@ const LEAST = 3, SPAN_MS = 8_000;
 const GIVE_UP_MS = 9_000;
 // when to ask, and when to ask again. None of these makes a price
 const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
-/** the depth is read once in ROOM_MS: the third one is asked for what is not sure when the second one has not done by then. The first one's words must still count when it answers */
+/** a minute of the room is worked out when the second one has done, or after this */
 const SLOW_MS = 25_000;
+/** the third one is asked for the depth of what will not be known this long from now by the words of the first two, and looks this often whether there is any */
+const THIRD_AHEAD_MS = 15_000, THIRD_EVERY_MS = 5_000;
 /** orders that come faster than this share a question: a stranger who sends many must not use up the calls that the robots need too */
 const BATCH_MS = 500;
 /** what a provider showed of a pool that has no price counts for so long in the health text */
@@ -135,12 +137,9 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     });
   };
   const read = (i: number, ms = [...markets.values()]) => ask(i, ms, true, (m, s) => rooms.say(m, i, s));
-  // the second one gives few calls, and one that refuses is waited for before each: it reads in its own time, and the third is asked while the first one's words still count
+  // nobody's reading waits for another's: one that refuses is waited for before each of its calls, and the others' words are too old by then
   let slow = Promise.resolve();
-  const depths = async () => {
-    const third = (ahead: number) => read(2, [...markets.values()].filter((m) => !rooms.sure(m.id, ahead)));
-    await read(0); await third(SLOW_MS + 5_000); /* these would not last until the second one is waited for */ await Promise.race([slow, env.sleep(SLOW_MS)]); await third(ROOM_MS); rooms.minute([...markets.keys()]);
-  };
+  const depths = async () => { await read(0); await Promise.race([slow, env.sleep(SLOW_MS)]); rooms.minute([...markets.keys()]); }, third = () => read(2, [...markets.values()].filter((m) => !rooms.sure(m.id, THIRD_AHEAD_MS)));
   const every = (ms: number, f: () => unknown) => void (async () => { while (on) { const t = now(); await f(); await env.sleep(Math.max(TICK_MS, ms - (now() - t))); } })();
 
   const prices: Prices = {
@@ -158,6 +157,6 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     stop() { on = false; for (const q of wanted.values()) open.add(q); wanted.clear(); for (const q of [...open]) end(q, null); },
   };
   prices.set(cfg.markets); every(TICK_MS, tick);
-  if (cfg.rooms !== false) { every(ROOM_MS, () => (slow = read(1))); every(ROOM_MS, depths); }
+  if (cfg.rooms !== false) { every(ROOM_MS, () => (slow = read(1))); every(ROOM_MS, depths); every(THIRD_EVERY_MS, third); }
   return prices;
 }
