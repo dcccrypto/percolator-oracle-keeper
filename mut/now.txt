@@ -2213,6 +2213,22 @@ w attacker10-poison \'{\"how\":\"none\",\"P\":40,\"N\":60,\"gap\":25}\' 9141
 w attacker10-poison \'{\"how\":\"none\",\"P\":40}\' 9111
 w attacker10-poison \'{\"how\":\"none\",\"P\":40}\' 9112
 w attacker10-poison \'{\"how\":\"none\",\"P\":40}\' 9113
+w winner 0 6201
+w winner 0 6202
+w winner 0 6203
+w winner 0 6204
+w winner 40 6201
+w winner 40 6202
+w winner 40 6203
+w winner 40 6204
+live winner 0 6201
+live winner 0 6202
+live winner 0 6203
+live winner 0 6204
+live winner 40 6201
+live winner 40 6202
+live winner 40 6203
+live winner 40 6204
 w wrong ahead 1 5201 0
 w wrong ahead 1 5202 0
 w wrong ahead 1 5203 60
@@ -2293,14 +2309,86 @@ w wrong lists 2 5201 0
 w wrong lists 2 5202 0
 w wrong lists 2 5203 60
 w wrong lists 2 5204 60
-w winner 0 6201
-w winner 0 6202
-w winner 0 6203
-w winner 0 6204
-w winner 40 6201
-w winner 40 6202
-w winner 40 6203
-w winner 40 6204
+w wrong halfseats 1 5201 0
+w wrong halfseats 1 5202 0
+w wrong halfseats 1 5203 60
+w wrong halfseats 1 5204 60
+w wrong halfseats 2 5201 0
+w wrong halfseats 2 5202 0
+w wrong halfseats 2 5203 60
+w wrong halfseats 2 5204 60
+w wrong halflaunch 1 5201 0
+w wrong halflaunch 1 5202 0
+w wrong halflaunch 1 5203 60
+w wrong halflaunch 1 5204 60
+w wrong halflaunch 2 5201 0
+w wrong halflaunch 2 5202 0
+w wrong halflaunch 2 5203 60
+w wrong halflaunch 2 5204 60
+w wrong nohead 1 5201 0
+w wrong nohead 1 5202 0
+w wrong nohead 1 5203 60
+w wrong nohead 1 5204 60
+w wrong nohead 2 5201 0
+w wrong nohead 2 5202 0
+w wrong nohead 2 5203 60
+w wrong nohead 2 5204 60
+w wrong nosrc 1 5201 0
+w wrong nosrc 1 5202 0
+w wrong nosrc 1 5203 60
+w wrong nosrc 1 5204 60
+w wrong nosrc 2 5201 0
+w wrong nosrc 2 5202 0
+w wrong nosrc 2 5203 60
+w wrong nosrc 2 5204 60
+w wrong nopfl 1 5201 0
+w wrong nopfl 1 5202 0
+w wrong nopfl 1 5203 60
+w wrong nopfl 1 5204 60
+w wrong nopfl 2 5201 0
+w wrong nopfl 2 5202 0
+w wrong nopfl 2 5203 60
+w wrong nopfl 2 5204 60
+w wrong noseat 1 5201 0
+w wrong noseat 1 5202 0
+w wrong noseat 1 5203 60
+w wrong noseat 1 5204 60
+w wrong noseat 2 5201 0
+w wrong noseat 2 5202 0
+w wrong noseat 2 5203 60
+w wrong noseat 2 5204 60
+w wrong oldhash 1 5201 0
+w wrong oldhash 1 5202 0
+w wrong oldhash 1 5203 60
+w wrong oldhash 1 5204 60
+w wrong oldhash 2 5201 0
+w wrong oldhash 2 5202 0
+w wrong oldhash 2 5203 60
+w wrong oldhash 2 5204 60
+w wrong nocfg 1 5201 0
+w wrong nocfg 1 5202 0
+w wrong nocfg 1 5203 60
+w wrong nocfg 1 5204 60
+w wrong nocfg 2 5201 0
+w wrong nocfg 2 5202 0
+w wrong nocfg 2 5203 60
+w wrong nocfg 2 5204 60
+w wrong hanglists 1 5201 0
+w wrong hanglists 1 5202 0
+w wrong hanglists 1 5203 60
+w wrong hanglists 1 5204 60
+w wrong hanglists 2 5201 0
+w wrong hanglists 2 5202 0
+w wrong hanglists 2 5203 60
+w wrong hanglists 2 5204 60
+w wrong hangaccts 1 5201 0
+w wrong hangaccts 1 5202 0
+w wrong hangaccts 1 5203 60
+w wrong hangaccts 1 5204 60
+w wrong hangaccts 2 5201 0
+w wrong hangaccts 2 5202 0
+w wrong hangaccts 2 5203 60
+w wrong hangaccts 2 5204 60
 live wrong ahead 1 5201 0
 live wrong ahead 1 5202 0
 live wrong ahead 1 5203 60
@@ -2381,11 +2469,91 @@ live wrong lists 2 5201 0
 live wrong lists 2 5202 0
 live wrong lists 2 5203 60
 live wrong lists 2 5204 60
-live winner 0 6201
-live winner 0 6202
-live winner 0 6203
-live winner 0 6204
-live winner 40 6201
-live winner 40 6202
-live winner 40 6203
-live winner 40 6204
+live wrong halfseats 1 5201 0
+live wrong halfseats 1 5202 0
+live wrong halfseats 1 5203 60
+live wrong halfseats 1 5204 60
+live wrong halfseats 2 5201 0
+live wrong halfseats 2 5202 0
+live wrong halfseats 2 5203 60
+live wrong halfseats 2 5204 60
+live wrong halflaunch 1 5201 0
+live wrong halflaunch 1 5202 0
+live wrong halflaunch 1 5203 60
+live wrong halflaunch 1 5204 60
+live wrong halflaunch 2 5201 0
+live wrong halflaunch 2 5202 0
+live wrong halflaunch 2 5203 60
+live wrong halflaunch 2 5204 60
+live wrong nohead 1 5201 0
+live wrong nohead 1 5202 0
+live wrong nohead 1 5203 60
+live wrong nohead 1 5204 60
+live wrong nohead 2 5201 0
+live wrong nohead 2 5202 0
+live wrong nohead 2 5203 60
+live wrong nohead 2 5204 60
+live wrong nosrc 1 5201 0
+live wrong nosrc 1 5202 0
+live wrong nosrc 1 5203 60
+live wrong nosrc 1 5204 60
+live wrong nosrc 2 5201 0
+live wrong nosrc 2 5202 0
+live wrong nosrc 2 5203 60
+live wrong nosrc 2 5204 60
+live wrong nopfl 1 5201 0
+live wrong nopfl 1 5202 0
+live wrong nopfl 1 5203 60
+live wrong nopfl 1 5204 60
+live wrong nopfl 2 5201 0
+live wrong nopfl 2 5202 0
+live wrong nopfl 2 5203 60
+live wrong nopfl 2 5204 60
+live wrong noseat 1 5201 0
+live wrong noseat 1 5202 0
+live wrong noseat 1 5203 60
+live wrong noseat 1 5204 60
+live wrong noseat 2 5201 0
+live wrong noseat 2 5202 0
+live wrong noseat 2 5203 60
+live wrong noseat 2 5204 60
+live wrong oldhash 1 5201 0
+live wrong oldhash 1 5202 0
+live wrong oldhash 1 5203 60
+live wrong oldhash 1 5204 60
+live wrong oldhash 2 5201 0
+live wrong oldhash 2 5202 0
+live wrong oldhash 2 5203 60
+live wrong oldhash 2 5204 60
+live wrong nocfg 1 5201 0
+live wrong nocfg 1 5202 0
+live wrong nocfg 1 5203 60
+live wrong nocfg 1 5204 60
+live wrong nocfg 2 5201 0
+live wrong nocfg 2 5202 0
+live wrong nocfg 2 5203 60
+live wrong nocfg 2 5204 60
+live wrong hanglists 1 5201 0
+live wrong hanglists 1 5202 0
+live wrong hanglists 1 5203 60
+live wrong hanglists 1 5204 60
+live wrong hanglists 2 5201 0
+live wrong hanglists 2 5202 0
+live wrong hanglists 2 5203 60
+live wrong hanglists 2 5204 60
+live wrong hangaccts 1 5201 0
+live wrong hangaccts 1 5202 0
+live wrong hangaccts 1 5203 60
+live wrong hangaccts 1 5204 60
+live wrong hangaccts 2 5201 0
+live wrong hangaccts 2 5202 0
+live wrong hangaccts 2 5203 60
+live wrong hangaccts 2 5204 60
+w wrong cross 2 5201 0
+w wrong cross 2 5202 0
+w wrong cross 2 5203 60
+w wrong cross 2 5204 60
+live wrong cross 2 5201 0
+live wrong cross 2 5202 0
+live wrong cross 2 5203 60
+live wrong cross 2 5204 60
