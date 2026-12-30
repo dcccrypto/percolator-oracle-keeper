@@ -76,7 +76,7 @@ async function find(): Promise<Market[]> {
   const found = [...ours.all()].flatMap((m) => { const e = m.feed && events.get(m.feed); return e ? m.pools.map((p) => ({ ...m, id: p.id, lp: p.lp, feed: m.feed!, e })) : []; });
   const out: Market[] = [];
   for (let i = 0; i < found.length; i += 100) {
-    const part = found.slice(i, i + 100), infos = await S.conn.getMultipleAccountsInfo(part.map((f) => new PublicKey(f.feed)));
+    const part = found.slice(i, i + 100), infos = await S.conn.getMultipleAccountsInfo(part.map((f) => new PublicKey(f.feed))).catch((e) => { log(`markets: ${errText(e)}, asked for the price feeds`); return []; });
     part.forEach((f, j) => {
       const a = infos[j], me = f.id, policy = expandUserPolicy(f.e), cfg = marketOf(me, policy); if (!cfg) return;
       /* not shown: as it was; at a start nothing may be opened until it is */ const capUsd = (a ? parseAnyFeed(a.data as Buffer)?.limited?.capUsd : markets.get(me)?.capUsd) ?? 0n;
