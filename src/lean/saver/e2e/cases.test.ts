@@ -5,9 +5,10 @@
 import assert from "node:assert/strict";
 import bs58 from "bs58";
 import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
-import { missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
+import { USER_TERMS, missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { RC, U, core, test } from "../../rewrite/e2e/world.js";
+import { parseRelayCfg } from "../../rewrite/vendor/companions/feedrelay.js";
 import { FEED_REGISTRY_SIZE, LAUNCHER_CFG_SIZE } from "../../rewrite/vendor/companions/launcher.js";
 import * as ord from "../../rewrite/vendor/companions/orders.js";
 import { PflOff } from "../../rewrite/vendor/core2/index.js";
@@ -213,6 +214,17 @@ test("AWAY a price that rests is renewed at an eighth of its life: when the prov
   const at = (x: Pool) => s.w.M(x.l.market), age = (x: Pool) => s.w.slot - Number(at(x).lastOracleSlot); await s.run(30); let most = [0, 0]; for (let i = 0; i < 70; i++) { await s.run(20); most = [p, q].map((x, j) => Math.max(most[j], age(x))); } c.diagnostic(`a price of ${life} slots was never older than ${most} while it rested`); for (const n of most) assert.ok(n <= life / 8 + 25, `${n} slots`);
   for (const x of [p, q]) (x.l.feed as PushFeed).live = false; const n = s.w.landed.length; await s.run(life + 200); assert.ok(age(p) > life && age(q) > life); c.diagnostic(`${s.w.landed.length - n} transactions in the ${life + 200} slots without a price`);
   for (const x of [p, q]) assert.equal(at(x).status, core.STATUS.ACTIVE); assert.ok(l.every((y) => s.open(y)));
+});
+test("HELD a quiet market on the terms of the live ones, where a part of a unit of funding is left over: the relay holds its price for 7,875 slots; a new stamp is asked for no more often than where it lands, always for the lowest fee, and the mark goes with its price as soon as that moves", T, async (c) => {
+  const terms = { ...USER_TERMS }; Object.assign(USER_TERMS, { maxStaleness: 9_000n, fundingCfg: (3_600n << 48n) | (5n << 32n) }); try {
+    const s = new Sim(97_001); s.slotMs = [300, 300]; const p = await s.market("T0", 50_000); s.sit(p, 300, true, 9_000); s.sit(p, 300, false, 9_000); s.sit(p, 40, true, 9_000);
+    const m = () => s.w.M(p.l.market), left = () => parseRelayCfg(Buffer.from(s.w.get(p.l.relay)!.data)).fundCarry; let x = 1, by = 150; s.each.push((slot) => { if (slot % 40 === 0) s.price(p, x); if (by && slot % by === 0) s.w.send([crankOf(s.w, p.l)]); });
+    // (nobody trades until the premium has died away: only then does what is left over hold it)
+    await s.run(40_000, () => s.w.slot % 150 === 0 && m().premiumEwma === 1n << 62n); by = 0; assert.equal(m().premiumEwma, 1n << 62n); assert.ok(left() > 0n, "nothing is left over"); await s.run(200);
+    const k = [s.saver([s.node()]), s.saver([s.node()], { as: Helper as any, perMin: 60 })], sent = () => k.map((y) => y.sends.sent), at = Number(m().lastOracleSlot); assert.ok(s.w.slot - at < 3_000, "it is held already"); const from = s.w.slot; await s.run(9_000, () => Number(m().lastOracleSlot) !== at);
+    const old = Number(m().lastOracleSlot) - at, slots = s.w.slot - from, n = sent(); c.diagnostic(`held for ${old} slots, ${left()} left over: ${n} transactions in ${slots} slots, ${s.savers.map((y) => y.paid().over)} SOL above the lowest fee`); assert.ok(old >= 7_875 && old <= 7_900, `${old} slots`); for (const y of n) assert.ok(y <= slots / 150 + 15, `${y} transactions`); for (const y of s.savers) assert.ok(y.paid().over < 0.0001);
+    await s.run(3_000); assert.ok(s.w.slot - Number(m().lastOracleSlot) > 2_900, "held again"); const was = m().markPrice; x = 1.005; s.price(p, x); const took = await s.run(200, () => m().markPrice !== was); c.diagnostic(`the mark moved ${took} slots after its price`); assert.ok(took <= 15, `${took} slots`);
+  } finally { Object.assign(USER_TERMS, terms); }
 });
 /** another config of our launcher, as the upgrade of the launch makes one */
 const another = (s: Sim): PublicKey => { const { w } = s, cfg = Keypair.generate(), registry = Keypair.generate(), make = (k: Keypair, space: number) => core.createProgramAccount({ payer: w.admin.publicKey, account: k.publicKey, programId: w.ids.launcher, space }); w.must([make(cfg, LAUNCHER_CFG_SIZE), make(registry, FEED_REGISTRY_SIZE)], [cfg, registry]); w.must([w.launcherIx(cfg.publicKey, registry.publicKey)], [cfg, registry]); return cfg.publicKey; };
