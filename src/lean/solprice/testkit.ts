@@ -69,7 +69,8 @@ export function ordersFiles(o: { settings?: (s: any) => void; home?: (h: any) =>
   const home: any = { v: 1, robot: "robot-1", home: HOMES[0], rpc: [{ url: "https://rpc.one.example/" }, { url: "https://rpc.two.example/", header: "x-api-key", keyFile: "rpc.key" }], poolsNode: { url: "https://rpc.three.example/" }, keyFiles: { jupiter: "jupiter.key", pyth: "pyth.key" }, port: 8_900, marketsFile: "markets.json", minUsd: 5, pool };
   o.home?.(home); const homeFile = f.put(`${HOMES[0]}/orders.json`, home), put = (n: number, w: (b: Buffer, k: (x: string | PublicKey, at: number) => void) => void) => { const b = Buffer.alloc(n); w(b, (x, at) => { new PublicKey(x).toBuffer().copy(b, at); }); return b; };
   const at = new Map<string, { owner: string; data: Buffer } | null>([
-    [s.feed, { owner: s.program, data: put(576, (b, k) => { b.writeUInt32LE(0x32524650, 0); b.writeUInt32LE(0x41444650, 32); b.writeBigUInt64LE(77_000_000n, 8); b.writeInt8(-6, 38); k(s.set, 40); policyOf(s).hash.copy(b, 72); b.writeBigUInt64LE(1_000_000_000n, 528); }) }],
+    [s.feed, { owner: s.program, data: put(576, (b, k) => { b.writeUInt32LE(0x32524650, 0); b.writeUInt32LE(0x41444650, 32); b.writeBigUInt64LE(77_000_000n, 8); b.writeBigUInt64LE(1_000n, 24); b.writeInt8(-6, 38); k(s.set, 40); policyOf(s).hash.copy(b, 72); b.writeBigUInt64LE(1_000_000_000n, 528); }) }],
+    [s.set, { owner: s.program, data: put(640, (b) => { b.writeUInt32LE(0x54455350, 0); [2n, 75n, 30n, 10n, 100n, 100n].forEach((x, i) => b.writeBigUInt64LE(x, 8 + 8 * i)); }) }],
     [pool.cfg, { owner: pool.controller, data: put(472, (b, k) => { b.writeUInt32LE(0x43524c50, 0); b[7] = 8; k(core, 8); k(key(), 40); k(market, 72); k(key(), 104); b.writeBigUInt64LE(9n, 232); }) }],
     [pool.relayCfg, { owner: pool.relay, data: put(352, (b, k) => { b.writeUInt32LE(0x594c5246, 0); b[4] = 3; b[5] = 4; b[6] = 1; k(core, 8); k(s.feed, 72); k(s.program, 104); k(market, 232); b.writeBigUInt64LE(9n, 264); }) }],
   ]);

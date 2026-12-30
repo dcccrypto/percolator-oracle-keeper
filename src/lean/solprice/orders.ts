@@ -30,12 +30,13 @@ export class Marks {
 }
 
 export interface Heard extends Voice { /** when it was asked for */ asked: number }
-/** The moment after which this word was surely made: never later than when it was asked for, for a time ahead of ours says nothing. The pools' time is the chain's clock, which may be ahead while their node stands still, and Jupiter gives none: for both the block has to say it too */
-export function madeAfter(v: Heard, marks: Marks): number | undefined { const by = v.block === undefined ? (v.id === "jupiter" || v.id === "pools" ? undefined : Infinity) : marks.from(v.block); return by === undefined ? undefined : Math.min(v.at, v.asked, by); }
+/** The moment after which this word was surely made: never later than when it was asked for, for a time ahead of ours says nothing. The pools' and Jupiter's time is that of their block and nothing else: the chain's clock may be ahead while a node stands still, and some seconds behind everywhere at once */
+export function madeAfter(v: Heard, marks: Marks): number | undefined { const at = v.id !== "jupiter" && v.id !== "pools" ? v.at : v.block === undefined ? undefined : marks.from(v.block); return at === undefined ? undefined : Math.min(at, v.asked); }
 
 export interface OrderPrice { /** it is for every order that came before this */ at: number; px: number }
 export function priceFor(all: readonly Heard[], marks: Marks, rule: Rule, now: number): OrderPrice | undefined {
-  if ("no" in decide(all, rule, now)) return;
+  // (the pools are as old as their block here too, or a late clock of the chain would take them out)
+  if ("no" in decide(all.map((v) => (v.id === "pools" ? { ...v, at: Math.max(v.at, madeAfter(v, marks) ?? v.at) } : v)), rule, now)) return;
   const told = all.flatMap((v) => { const at = madeAfter(v, marks); return at === undefined || now - at > SAID_BY_MS ? [] : [{ ...v, at }]; });
   for (const at of [...new Set(told.map((v) => v.at))].sort((a, b) => b - a)) { const v = decide(told.filter((x) => x.at >= at), rule, now); if (!("no" in v)) return { at, px: v.px }; }
   return;
