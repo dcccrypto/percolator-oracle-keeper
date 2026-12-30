@@ -77,6 +77,25 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: bash mut/scenes.sh ${{ matrix.shard }} 6
+  quick:
+    if: ${{ contains(github.event.head_commit.message, 'quick') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 25.6.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          export LEAN_REAL_PROGRAMS=1; r() { node --import tsx/esm --test "$@" 2>&1 | grep -E "^✔|^✖|^ℹ (tests|pass|fail)|AssertionError|TypeError|ReferenceError|^    at .*test.ts|^  [+-] |expected|actual|filled after" | cut -c1-400; }
+          cd src/lean/saver; (r *.test.ts e2e/work.test.ts e2e/reader.test.ts > /tmp/q1) & (r e2e/wishes.test.ts > /tmp/q2) & (r e2e/helper.test.ts > /tmp/q3) & wait; cat /tmp/q1 /tmp/q2 /tmp/q3 | sed 's/^/@@ /'
   rows:
     if: ${{ contains(github.event.head_commit.message, 'rows') }}
     runs-on: ubuntu-latest
