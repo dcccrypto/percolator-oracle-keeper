@@ -1,17 +1,2379 @@
-hold held 20 9000 97001 both 9000 5 40000
-hold held 5 9000 97001 both 9000 5 40000
-hold heldplaces 40 97003 120 5 80
-hold heldplaces 20 97001 120 5 40
-hold heldplaces 20 97002 240 5 40
-hold held 1 9000 97001 saver 9000 5 40000
-hold held 1 9000 97001 saver 9000 0 40000
-hold held 20 9000 97001 both 9000 0 40000
-x heldplaces 40 97005 120 5 80
-hold heldplaces 40 97005 120 5 80
-x heldplaces 40 97005 120 0 80
-x heldplaces 40 97006 240 5 80
-hold heldplaces 40 97006 240 5 80
-x heldplaces 40 97006 240 0 80
-x heldplaces 20 97007 120 5 40
-hold heldplaces 20 97007 120 5 40
-x heldplaces 20 97007 120 0 40
+hold risk9-first \'{\"M\":10,\"N\":10,\"pm\":60}\' 98101
+hold risk9-first \'{\"M\":10,\"N\":10,\"pm\":60}\' 98102
+hold risk9-first \'{\"M\":10,\"N\":10,\"pm\":60}\' 98103
+hold risk9-first \'{\"M\":10,\"N\":10,\"pm\":60}\' 98104
+hold risk9-first \'{\"M\":10,\"N\":10,\"pm\":60}\' 98105
+hold risk9-first \'{\"M\":10,\"N\":10,\"pm\":60}\' 98106
+hold risk9-first \'{\"M\":15,\"N\":15,\"pm\":60}\' 98107
+hold risk9-first \'{\"M\":15,\"N\":15,\"pm\":60}\' 98108
+hold risk9-first \'{\"M\":15,\"N\":15,\"pm\":60}\' 98109
+hold risk9-first \'{\"M\":15,\"N\":15,\"pm\":60}\' 98110
+hold risk9-first \'{\"M\":15,\"N\":15,\"pm\":60}\' 98111
+hold risk9-first \'{\"M\":15,\"N\":15,\"pm\":60}\' 98112
+hold risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 98113
+hold risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 98114
+hold risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 98115
+hold risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 98116
+hold risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 98117
+hold risk9-first \'{\"M\":20,\"N\":20,\"pm\":60}\' 98118
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 98119
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 98120
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 98121
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 98122
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 98123
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 98124
+hold risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 98125
+hold risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 98126
+hold risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 98127
+hold risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 98128
+hold risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 98129
+hold risk9-first \'{\"M\":40,\"N\":40,\"pm\":60}\' 98130
+hold risk9-first \'{\"M\":10,\"N\":10,\"pm\":120}\' 98131
+hold risk9-first \'{\"M\":10,\"N\":10,\"pm\":120}\' 98132
+hold risk9-first \'{\"M\":10,\"N\":10,\"pm\":120}\' 98133
+hold risk9-first \'{\"M\":10,\"N\":10,\"pm\":120}\' 98134
+hold risk9-first \'{\"M\":10,\"N\":10,\"pm\":120}\' 98135
+hold risk9-first \'{\"M\":10,\"N\":10,\"pm\":120}\' 98136
+hold risk9-first \'{\"M\":15,\"N\":15,\"pm\":120}\' 98137
+hold risk9-first \'{\"M\":15,\"N\":15,\"pm\":120}\' 98138
+hold risk9-first \'{\"M\":15,\"N\":15,\"pm\":120}\' 98139
+hold risk9-first \'{\"M\":15,\"N\":15,\"pm\":120}\' 98140
+hold risk9-first \'{\"M\":15,\"N\":15,\"pm\":120}\' 98141
+hold risk9-first \'{\"M\":15,\"N\":15,\"pm\":120}\' 98142
+hold risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 98143
+hold risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 98144
+hold risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 98145
+hold risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 98146
+hold risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 98147
+hold risk9-first \'{\"M\":20,\"N\":20,\"pm\":120}\' 98148
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 98149
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 98150
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 98151
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 98152
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 98153
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":120}\' 98154
+hold risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 98155
+hold risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 98156
+hold risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 98157
+hold risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 98158
+hold risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 98159
+hold risk9-first \'{\"M\":40,\"N\":40,\"pm\":120}\' 98160
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 7002
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 7012
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 7013
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 99321
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 99322
+hold risk9-first \'{\"M\":25,\"N\":25,\"pm\":60}\' 99323
+hold risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 7002
+hold risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 98161
+hold risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 98162
+hold risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 98163
+hold risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 98164
+hold risk9-first \'{\"M\":25,\"N\":25,\"each\":8}\' 98165
+hold risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 7041
+hold risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 98166
+hold risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 98167
+hold risk9-first \'{\"M\":0,\"old\":25,\"N\":25}\' 98168
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":0}\' 98169
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":0}\' 98170
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":0}\' 98171
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":0}\' 98172
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":0}\' 98173
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":0}\' 98174
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 98175
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 98176
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 98177
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 98178
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 98179
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":2}\' 98180
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 98181
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 98182
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 98183
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 98184
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 98185
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 98186
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":6}\' 98187
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":6}\' 98188
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":6}\' 98189
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":6}\' 98190
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":6}\' 98191
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":6}\' 98192
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":4}\' 98193
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":4}\' 98194
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":4}\' 98195
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":4}\' 98196
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":4}\' 98197
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":4}\' 98198
+hold attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 98199
+hold attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 98200
+hold attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 98201
+hold attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 98202
+hold attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 98203
+hold attacker7-byhand \'{\"K\":0,\"M\":60,\"N\":60,\"gap\":4}\' 98204
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":0}\' 98205
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":0}\' 98206
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":0}\' 98207
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":0}\' 98208
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":0}\' 98209
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":60,\"gap\":0}\' 98210
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 99121
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 99122
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 99123
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 99124
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 99125
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 99126
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8613
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8614
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8621
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8622
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8623
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8624
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8625
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 8626
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 98211
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 98212
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 98213
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 98214
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 98215
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":60,\"gap\":3}\' 98216
+hold conv8-kinds \'{\"kind\":\"end\"}\' 8651
+hold conv8-kinds \'{\"kind\":\"end\"}\' 8652
+hold conv8-kinds \'{\"kind\":\"end\"}\' 8653
+hold conv8-kinds \'{\"kind\":\"end\"}\' 8654
+hold conv8-kinds \'{\"kind\":\"end\"}\' 8655
+hold conv8-kinds \'{\"kind\":\"end\"}\' 8656
+hold conv8-kinds \'{\"kind\":\"end\"}\' 98217
+hold conv8-kinds \'{\"kind\":\"end\"}\' 98218
+hold conv8-kinds \'{\"kind\":\"end\"}\' 98219
+hold conv8-kinds \'{\"kind\":\"end\"}\' 98220
+hold attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 9301
+hold attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 9302
+hold attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98221
+hold attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98222
+hold attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98223
+hold attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98224
+hold attacker9-mix \'{\"XM\":0,\"dust\":0,\"every\":0,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 9301
+hold attacker9-mix \'{\"XM\":0,\"dust\":0,\"every\":0,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98225
+hold attacker9-mix \'{\"XM\":0,\"dust\":0,\"every\":0,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98226
+hold attacker9-mix \'{\"XM\":0,\"dust\":0,\"every\":0,\"M\":24,\"N\":24,\"gap\":0,\"warm\":330}\' 98227
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 9201
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 9204
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 99301
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 99302
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 99303
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 98228
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 98229
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 98230
+hold attacker9-mix \'{\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 99301
+hold attacker9-mix \'{\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 98231
+hold attacker9-mix \'{\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 98232
+hold attacker9-mix \'{\"M\":6,\"N\":40,\"gap\":10,\"tail\":100}\' 98233
+hold risk9-buffer \'{}\' 7101
+hold risk9-buffer \'{}\' 99311
+hold risk9-buffer \'{}\' 99312
+hold risk9-buffer \'{}\' 99313
+hold risk9-buffer \'{}\' 98234
+hold risk9-buffer \'{}\' 98235
+hold risk9-buffer \'{}\' 98236
+hold risk9-buffer \'{}\' 98237
+hold risk9-buffer \'{\"every\":0}\' 99311
+hold risk9-buffer \'{\"every\":0}\' 98238
+hold risk9-buffer \'{\"every\":0}\' 98239
+hold risk9-buffer \'{\"every\":0}\' 98240
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 98241
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 98242
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 98243
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":6,\"N\":240,\"gap\":8}\' 98244
+hold attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8,\"warm\":330}\' 98245
+hold attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8,\"warm\":330}\' 98246
+hold attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8,\"warm\":330}\' 98247
+hold attacker9-mix \'{\"XM\":50,\"dust\":40,\"every\":80,\"M\":24,\"N\":240,\"gap\":8,\"warm\":330}\' 98248
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":24,\"N\":480,\"gap\":4,\"tail\":0,\"pm\":120}\' 98249
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":24,\"N\":480,\"gap\":4,\"tail\":0,\"pm\":120}\' 98250
+hold attacker9-mix \'{\"XM\":70,\"unit\":true,\"dust\":40,\"every\":100,\"H\":4,\"hev\":100,\"M\":24,\"N\":480,\"gap\":4,\"tail\":0,\"pm\":120}\' 98251
+hold risk9-buffer \'{\"N\":480,\"gap\":4}\' 98252
+hold risk9-buffer \'{\"N\":480,\"gap\":4}\' 98253
+hold risk9-buffer \'{\"N\":480,\"gap\":4}\' 98254
+hold risk9-buffer \'{\"N\":480,\"gap\":4}\' 98255
+hold risk9-buffer \'{\"N\":600,\"gap\":3,\"pm\":120}\' 98256
+hold risk9-buffer \'{\"N\":600,\"gap\":3,\"pm\":120}\' 98257
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 98258
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 98259
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 98260
+hold conv8-kinds \'{\"kind\":\"launch\",\"every\":3,\"seats\":4,\"M\":12,\"N\":480,\"gap\":4,\"most\":660}\' 98261
+hold conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 98262
+hold conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 98263
+hold conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 98264
+hold conv8-kinds \'{\"kind\":\"end\",\"N\":240,\"gap\":8}\' 98265
+hold conv8-kinds \'{\"kind\":\"flick\",\"N\":240,\"gap\":8}\' 98266
+hold conv8-kinds \'{\"kind\":\"flick\",\"N\":240,\"gap\":8}\' 98267
+hold conv8-kinds \'{\"kind\":\"flick\",\"N\":240,\"gap\":8}\' 98268
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 98269
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 98270
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 98271
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":480,\"gap\":4}\' 98272
+hold attacker9-mix \'{\"M\":24,\"N\":240,\"gap\":8}\' 98273
+hold attacker9-mix \'{\"M\":24,\"N\":240,\"gap\":8}\' 98274
+hold attacker9-mix \'{\"M\":24,\"N\":240,\"gap\":8}\' 98275
+hold attacker3-flow 300 40 60 8 new 98276 40
+hold attacker3-flow 300 40 60 8 new 98277 40
+hold attacker3-flow 300 40 60 8 new 98278 40
+hold attacker3-flow 300 40 60 8 flat 98279 40
+hold attacker3-flow 300 40 60 8 flat 98280 40
+hold attacker3-flow 300 40 60 8 flat 98281 40
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mmmm\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=5,left=130 7101 7102 7103 7104 7105 7106 7107 7108
+hold lossy 30 25 60 0 812 \'{\"short\":0.5}\'
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 7233 7234 7235 7236 7237 7238 7239 7240
+hold attacker3-flow 90 40 60 8 new 805
+hold attacker6-rec \'{\"pat\":\"ee\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":50,\"gap\":5,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+hold more reopen 80 120 41
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":450}\' 88401 88402 88403
+hold attacker7-byhand \'{\"K\":2,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"short\":0.5}}\' 97637 97638 97639
+hold conv-atonce 40 30 120 30 52
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"h\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":80}\' 5504 5505 5506 5507 5508 5509
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":46,\"gap\":10,\"gone\":530}\' 88402
+hold omit5 omit=0,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv6-later \'{\"omit\":3,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=3,left=100,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold long7 \'{\"gone\":74,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold risk2-flow 120 40 60 8 172
+hold conv4-part 2 4 0 100 120 0 200 2000 5056,5057,5058,5059,5060,5061,5062,5063
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"fails\":0.3}}\' 97616 97617 97618
+hold long7 \'{\"gone\":80,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker4-start \'{\"seed\":543,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":121,\"omit\":3}\' 7601 7602 7603 7604
+hold conv4-part 2 4 1 118 120 600 40 250 251,252,253,254,255,256
+hold crowd 100 120 any
+hold conv6-later \'{\"omit\":6,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-flow 100 30 60 10 72 240 \'{\"nulls\":0.1}\'
+hold attacker5-once norec 5 2 4 118 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold attacker6-rec \'{\"pat\":\"hm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"ee\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker4-start \'{\"seed\":504,\"X\":240,\"XM\":8,\"his\":\"worst\",\"pm\":120}\'
+hold attacker5-once norec 3 2 4 118 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold attacker-newdry 40 1 60 silent
+hold conv-back price 105 85 0 6
+hold conv7-roll \'{\"K\":0,\"asks\":false}\' 302
+hold attacker-reopen 60 4 60 new 2
+hold attacker7-byhand \'{\"K\":0,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true,\"asks\":false}\' 88511 88512 88513
+hold conv6-later \'{\"omit\":2,\"wait\":80,\"pm\":120}\' 7701 7702 7703 7704
+hold lossy 30 25 60 0 812 \'{\"loses\":0.4}\'
+hold attacker6-rec \'{\"pat\":\"kkm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":4,\"pm\":120,\"left\":100,\"omit\":5}\' 7601 7602 7603 7604
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"clean\"}\' 97010 97011 97012
+hold conv6-later \'{\"omit\":6,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+hold starts outage-fail 120 12
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+hold conv5-left \'{\"M\":6,\"pm\":120,\"left\":55,\"omit\":2}\' 7601 7602 7603 7604
+hold risk4-start \'{\"N\":6,\"M\":3,\"ms\":400,\"left\":30,\"pm\":60}\' 901 902 903 904
+hold conv6-later \'{\"omit\":8,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88102
+hold long7 \'{\"gone\":88,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold long7 \'{\"gone\":110,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold attacker7-byhand \'{\"K\":1,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 97622 97623 97624
+hold risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":43}\'
+hold conv6-later \'{\"omit\":3,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"h\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":2,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-flow 120 40 60 8 174
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":40,\"gap\":10,\"gone\":300}\' 88302
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":65,\"gap\":10,\"gone\":720}\' 88402
+hold lossy 40 30 120 0 71 \'{\"lag\":20}\'
+hold risk7-long \'{\"M\":12,\"X\":0,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+hold lossy 30 25 60 0 72 \'{\"loses\":0.4}\'
+hold risk2-window 60 limit 20 60 71
+hold conv4-part 2 4 1 118 120 300 40 250 251,252,253,254,255,256
+hold attacker4-start \'{\"seed\":97110,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+hold conv3-start 10 5 0 10 105 60 128
+hold attacker5-once norec 3 2 4 100 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold conv4-part 2 4 1 112 120 0 200 800 5288,5289,5290,5291,5292,5293,5294,5295
+hold risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88402
+hold omit5 omit=3,left=100,age=300 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv6-later \'{\"omit\":6,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":110,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":300}\' 88401 88402 88403
+hold conv4-part 2 4 0 112 120 0 200 1500 7517,7518,7519,7520,7521,7522,7523,7524
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300,\"left\":40}\' 88411 88412 88413
+hold attacker5-once norec 5 2 4 50 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold risk2-window 120 limit 20 60 82
+hold attacker4-start \'{\"seed\":97112,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold omit5 omit=1,left=20 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker6-rec \'{\"pat\":\"h\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 112 120 0 200 1500 7209,7210,7211,7212,7213,7214,7215,7216
+hold starts outage-fail 120 11
+hold attacker3-flow 90 40 60 8 flat 1
+hold conv6-later \'{\"omit\":0,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker4-start \'{\"seed\":508,\"habit\":{\"takes\":[600,1800]}}\'
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"kmm\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"lists\"}\' 97034 97035 97036
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":120}\' 88401 88402 88403
+hold attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+hold risk-many 120 8 30 \'{\"fails\":0.2,\"loses\":0.4}\'
+hold conv4-part 2 4 0 116 120 0 200 2000 7525,7526,7527,7528,7529,7530,7531,7532
+hold starts outage-fail 60 13
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"ee\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 118 120 0 200 1500 7533,7534,7535,7536,7537,7538,7539,7540
+hold conv4-part 2 4 1 118 120 0 200 1500 7209,7210,7211,7212,7213,7214,7215,7216
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker5-once norec 3 2 4 108 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+hold attacker-reopen 60 4 60 new 97657
+hold risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":70}\' 901 902 903 904
+hold risk2-flow 120 40 60 8 807
+hold starts node 60 97239
+hold risk4-start \'{\"N\":4,\"M\":2,\"pm\":120,\"left\":30}\' 5600 5601 5602 5603 5604 5605 5606 5607
+hold omit5 omit=0,left=30 7101 7102 7103 7104 7105 7106 7107 7108
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 97387 97388 97389 97390 97391 97392 97393 97394
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 7209 7210 7211 7212 7213 7214 7215 7216
+hold conv5-left \'{\"left\":100,\"mode\":\"dice\",\"sick\":60000,\"part\":0.5,\"M\":4,\"near\":3,\"far\":3}\' 5601 5602 5603 5604 5605 5606 5607 5608 5609 5610 5611 5612
+hold risk2-flow 120 40 60 6 174
+hold conv4-part 2 4 0 118 120 0 200 800 5152,5153,5154,5155,5156,5157,5158,5159
+hold conv6-later \'{\"omit\":3,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+hold omit5 omit=2,left=42,near=0,far=4 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv4-part 2 4 0 112 120 0 200 1500 5096,5097,5098,5099,5100,5101,5102,5103
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+hold long7 \'{\"gone\":47,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold attacker6-rec \'{\"pat\":\"eee\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 7602
+hold lossy 30 25 60 0 809 \'{\"nulls\":0.1}\'
+hold conv4-part 2 4 0 112 120 0 200 2000 5136,5137,5138,5139,5140,5141,5142,5143
+hold conv4-part 2 1 1 105 120 600 40 250 721,722,723,724,725,726
+hold attacker5-once norec 2 2 4 108 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold lossy 60 6 60 0 73 \'{\"loses\":0.4}\'
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":55,\"omit\":3}\' 7601 7602 7603 7604
+hold conv6-later \'{\"omit\":8,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker-dry 40 101 60 dry 100
+hold attacker6-rec \'{\"pat\":\"eee\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 120 0 97280 \'{\"loses\":0.4}\'
+hold conv6-later \'{\"omit\":5,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=3,left=120 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker6-rec \'{\"pat\":\"kh\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=2,left=50,near=0,far=4 7301 7302 7303 7304 7305 7306 7307 7308
+hold risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":30}\' 901 902 903 904
+hold conv6-later \'{\"omit\":5,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":121,\"omit\":5}\' 7601 7602 7603 7604
+hold conv7-roll \'{\"K\":80,\"roll\":12,\"asks\":false}\' 97653 97654
+hold lossy 60 6 60 0 72 \'{\"short\":0.5}\'
+hold lossy 30 25 60 0 807 \'{\"perSec\":1}\'
+hold conv4-part 2 4 1 118 120 0 200 1500 5400,5401,5402,5403,5404,5405,5406,5407
+hold omit5 omit=3,left=140 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv3-start 20 3 0 20 105 120 127
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"launch\"}\' 97088 97089 97090
+hold more reopen 40 60 97662
+hold attacker4-start \'{\"seed\":97128,\"habit\":{\"perSec\":1}}\'
+hold attacker-dry 100 101 120 dry 100
+hold conv3-start 4 2 0 8 100 120 131
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":121,\"omit\":5}\' 7601 7602 7603 7604
+hold conv3-start 20 3 0 20 120 120 128
+hold long7 \'{\"gone\":74,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"mem\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 97272 \'{\"nulls\":0.1}\'
+hold attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 403
+hold conv6-later \'{\"omit\":4,\"wait\":60}\' 8831 8832 8833 8834
+hold attacker5-once norec 5 2 4 100 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold long7 \'{\"gone\":47,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":60}\' 5528 5529 5530 5531 5532 5533
+hold conv6-later \'{\"omit\":6,\"wait\":80,\"pm\":60}\' 7701 7702 7703 7704
+hold lossy 30 25 60 0 812 \'{\"nulls\":0.1}\'
+hold attacker7-byhand \'{\"K\":3,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 88521 88522 88523
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mmmm\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=2,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold lossy 30 25 60 0 808 \'{\"nulls\":0.1}\'
+hold conv4-part 2 4 1 118 120 0 40 250 401,402,403,404,405,406,407,408,409,410
+hold conv6-later \'{\"omit\":0,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4}\' 8911 8912
+hold conv6-later \'{\"omit\":2,\"wait\":40,\"pm\":120}\' 7701 7702 7703 7704
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88301
+hold conv-idle 800 60 2500
+hold conv6-later \'{\"omit\":0,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"N\":4,\"M\":2,\"pm\":120,\"left\":30}\' 5592 5593 5594 5595 5596 5597 5598 5599
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":720}\' 88401 88402 88403
+hold risk2-flow 100 30 120 4 72 240 \'{\"short\":0.5}\'
+hold conv6-later \'{\"omit\":2,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mmmmmm\",\"near\":0,\"left\":60}\' 97335 97336 97337 97338
+hold conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false,\"habit\":{\"perSec\":1}}\' 301
+hold omit5 omit=5,left=100,pm=60 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv5-left \'{\"M\":4,\"pm\":120,\"left\":55,\"omit\":5}\' 7601 7602 7603 7604
+hold attacker4-start \'{\"seed\":97113,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold conv-atonce 40 30 120 30 53
+hold attacker6-rec \'{\"pat\":\"e\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-window 60 control 30 45 71
+hold attacker6-rec \'{\"pat\":\"ee\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv7-roll \'{\"K\":0,\"roll\":24,\"asks\":false,\"habit\":{\"perSec\":1}}\' 88601 88602
+hold risk2-window 60 limit 20 60 79
+hold attacker6-rec \'{\"pat\":\"mh\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker4-start \'{\"seed\":553,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+hold conv3-start 20 3 0 20 120 120 127
+hold attacker7-byhand \'{\"K\":1}\' 71
+hold lossy 30 25 60 0 801 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"pat\":\"kkm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 809 \'{\"loses\":0.4}\'
+hold risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":43}\'
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":530}\' 97547 97548 97549
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":121,\"omit\":3}\' 70121 70122 70123 70124
+hold lossy 30 25 60 0 803 \'{\"perSec\":1}\'
+hold starts node 120 12
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":97670}\'
+hold attacker4-start \'{\"seed\":97130,\"habit\":{\"fails\":0.3}}\'
+hold conv6-later \'{\"omit\":1,\"wait\":80,\"pm\":120}\' 7701 7702 7703 7704
+hold risk2-flow 120 40 60 6 97253
+hold attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"mkm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":80}\' 901 902 903 904
+hold attacker4-start \'{\"seed\":544,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold attacker6-rec \'{\"pat\":\"eee\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+hold risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":110,\"part\":0.5}\' 5474 5475 5476 5477 5478 5479
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"kmm\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":133,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"clean\"}\' 97007 97008 97009
+hold attacker6-rec \'{\"M\":4,\"pat\":\"kmkmmee\",\"near\":0,\"pm\":60,\"when\":\"launch\",\"wait\":60}\' 81080 81081 81082
+hold risk7-long3 \'{\"M\":18,\"X\":6,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":600}\' 88431 88432 88433
+hold risk2-flow 120 40 60 8 805
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":640}\' 88401 88402 88403
+hold attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,700],[1500,9000]],\"2\":[[2500,12000]]}}\' 91 92 93 94 95 96
+hold attacker6-rec \'{\"M\":2,\"pat\":\"me\",\"near\":2,\"pm\":60,\"when\":\"launch\",\"wait\":60}\' 81240 81241 81242
+hold attacker6-rec \'{\"M\":6,\"pat\":\"k\",\"near\":2,\"left\":60,\"pm\":60}\' 81010 81011 81012
+hold lossy 30 25 60 0 77 \'{\"short\":0.5}\'
+hold conv-atonce 80 80 120 0 97299
+hold attacker4-start \'{\"seed\":97109,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"when\":\"launch\"}\' 7501 7502 7503
+hold attacker7-byhand \'{\"K\":2,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker5-once norec 3 2 4 90 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold attacker4-start \'{\"seed\":571,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"ctl\":true}\' 7501 7502 7503
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"slow\"}\' 97061 97062 97063
+hold omit5 omit=2,left=36 7101 7102 7103 7104 7105 7106 7107 7108
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"when\":\"launch\"}\' 88421 88422 88423
+hold attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 88501 88502 88503
+hold attacker6-rec \'{\"pat\":\"kkmm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 75 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+hold conv3-turn \'{\"hangs\":1}\' 40 8 60 141
+hold conv5-left \'{\"M\":12,\"pm\":120,\"left\":145,\"omit\":2}\' 7601 7602 7603 7604
+hold risk2-flow 100 30 120 4 72 240 \'{\"loses\":0.4}\'
+hold risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":45}\' 901 902 903 904
+hold conv-stream 60 30 60 10 97302
+hold attacker5-once norec 3 2 4 108 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold conv6-later \'{\"omit\":2,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"ctl\":true}\' 8811 8812
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":55,\"omit\":2}\' 7601 7602 7603 7604
+hold omit5 omit=2,left=48 7101 7102 7103 7104 7105 7106 7107 7108
+hold long7 \'{\"gone\":95,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold conv6-later \'{\"omit\":6,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":0,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":5,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kh\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-flow 100 30 60 10 807 240 \'{\"fails\":0.3}\'
+hold long7 \'{\"gone\":133,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":145,\"omit\":5}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold starts outage-hang 60 11
+hold starts clean 60 12
+hold conv4-part 2 4 0 100 120 0 200 2000 5048,5049,5050,5051,5052,5053,5054,5055
+hold conv4-part 2 4 1 116 120 0 200 2000 7241,7242,7243,7244,7245,7246,7247,7248
+hold conv-stream 60 30 60 10 71
+hold starts clean 120 13
+hold attacker5-once norec 2 2 4 90 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold attacker6-rec \'{\"pat\":\"eee\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 120 0 72 \'{\"fails\":0.3}\'
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":100}\' 97355 97356 97357 97358
+hold attacker4-start \'{\"seed\":97111,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+hold conv6-later \'{\"omit\":2,\"wait\":40,\"pm\":60}\' 7701 7702 7703 7704
+hold more reopen 40 60 42
+hold attacker7-byhand \'{\"K\":2,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 97631 97632 97633
+hold conv5-left \'{\"M\":6,\"pm\":120,\"left\":145,\"omit\":3}\' 7601 7602 7603 7604
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":720}\' 88401 88402 88403
+hold attacker3-flow 90 40 60 8 flat 3
+hold long7 \'{\"gone\":80,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-start 4 2 0 8 110 120 132
+hold long7 \'{\"gone\":74,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold conv7-roll \'{\"K\":0,\"asks\":false,\"habit\":{\"perSec\":1}}\' 301
+hold lossy 30 25 60 0 97269 \'{\"loses\":0.4}\'
+hold attacker4-start \'{\"seed\":97108}\'
+hold long7 \'{\"gone\":74,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold long7 \'{\"gone\":80,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":100}\' 97315 97316 97317 97318
+hold lossy 30 25 60 0 805 \'{\"loses\":0.4}\'
+hold lossy 30 25 60 0 810 \'{\"short\":0.5}\'
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":145,\"omit\":2}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+hold lossy 40 30 120 0 73 \'{\"nulls\":0.1}\'
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":55,\"omit\":3}\' 7601 7602 7603 7604
+hold long7 \'{\"gone\":64,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold omit5 omit=4,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+hold risk2-window 60 limit 20 60 81
+hold conv6-later \'{\"omit\":6,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false}\' 301
+hold conv-issue624 400 60
+hold conv4-part 2 4 0 118 120 600 40 250 701,702,703,704,705,706
+hold conv-atonce 60 60 60 0 97295
+hold attacker6-rec \'{\"pat\":\"eee\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":1,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 60 0 71 \'{\"perSec\":1}\'
+hold conv5-left \'{\"M\":6,\"pm\":120,\"left\":145,\"omit\":5}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"pat\":\"mh\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":0,\"gone\":600}\' 88441 88442 88443
+hold risk2-flow 100 30 120 4 806 240 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"pat\":\"mem\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"N\":8,\"M\":2,\"ms\":[200,400],\"left\":[20,110],\"pm\":60}\' 901 902 903 904
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88401 88402 88403
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":50,\"omit\":4}\' 8841 8842 8843 8844
+hold lossy 30 25 60 0 73 \'{\"fails\":0.3}\'
+hold conv4-part 2 4 1 118 120 0 200 2000 5424,5425,5426,5427,5428,5429,5430,5431
+hold lossy 60 6 120 0 73 \'{\"perSec\":4}\'
+hold risk2-flow 100 30 60 10 72 240 \'{\"loses\":0.4}\'
+hold attacker3-flow 90 40 60 8 new 808
+hold conv5-left \'{\"left\":32,\"omit\":2}\' 70151 70152 70153 70154
+hold risk2-flow 120 40 60 6 91
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":38,\"gap\":10,\"gone\":450}\' 88401
+hold conv6-later \'{\"omit\":1,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+hold long7 \'{\"gone\":110,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold conv5-left \'{\"M\":12,\"pm\":120,\"left\":100,\"omit\":2}\' 7601 7602 7603 7604
+hold conv-back price 95 85 0 6
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"reads\"}\' 97055 97056 97057
+hold conv5-left \'{\"M\":12,\"pm\":120,\"left\":121,\"omit\":5}\' 7601 7602 7603 7604
+hold attacker3-flow 90 40 60 8 flat 8
+hold conv6-later \'{\"omit\":8,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 7201 7202 7203 7204 7205 7206 7207 7208
+hold conv-atonce 40 30 120 30 55
+hold long7 \'{\"gone\":74,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"fails\"}\' 97019 97020 97021
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"reads\"}\' 97052 97053 97054
+hold conv5-left \'{\"M\":4,\"pm\":120,\"left\":55,\"omit\":2}\' 7601 7602 7603 7604
+hold attacker4-start \'{\"seed\":97123,\"habit\":{\"short\":0.5}}\'
+hold risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":70}\' 901 902 903 904
+hold long7 \'{\"gone\":79,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold lossy 30 25 60 0 810 \'{\"loses\":0.4}\'
+hold attacker5-once norec 2 2 4 118 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold risk4-start \'{\"kind\":\"reads\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.8}\' 5486 5487 5488 5489 5490 5491
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":900}\' 97565 97566 97567
+hold conv4-part 2 4 1 116 120 0 200 2000 7233,7234,7235,7236,7237,7238,7239,7240
+hold conv4-part 2 4 1 100 120 0 200 800 5232,5233,5234,5235,5236,5237,5238,5239
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mmmm\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 7241 7242 7243 7244 7245 7246 7247 7248
+hold conv4-part 2 4 0 112 120 0 200 1500 7501,7502,7503,7504,7505,7506,7507,7508
+hold more reopen 40 60 97660
+hold attacker5-once norec 3 2 4 50 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-start 10 5 0 10 105 60 97134
+hold lossy 60 6 60 0 73 \'{\"nulls\":0.1}\'
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"km\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=3,left=80 7101 7102 7103 7104 7105 7106 7107 7108
+hold omit5 omit=2,left=60,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv5-left \'{\"left\":60,\"omit\":3}\' 70141 70142 70143 70144
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":570}\' 88402
+hold conv6-later \'{\"omit\":6,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":2,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 120 0 97291 \'{\"short\":0.5}\'
+hold risk2-flow 100 30 120 4 72 240 \'{\"perSec\":4}\'
+hold long7 \'{\"gone\":80,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+hold conv7-roll \'{\"K\":40,\"roll\":12,\"asks\":false,\"habit\":{\"perSec\":1}}\' 97655 97656
+hold conv5-left \'{\"M\":12,\"pm\":60,\"left\":145,\"omit\":3}\' 7601 7602 7603 7604
+hold starts clean 60 13
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":30,\"gap\":10,\"gone\":120}\' 88202
+hold conv7-away \'{\"gone\":95,\"left\":36,\"near\":2,\"pm\":120}\' 9095 9195 9295
+hold risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":60}\' 5534 5535 5536 5537 5538 5539
+hold attacker4-start \'{\"seed\":511}\'
+hold conv7-away \'{\"gone\":100,\"left\":36,\"near\":2,\"pm\":120}\' 97478 97479 97480
+hold attacker6-rec \'{\"pat\":\"kkmm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":1,\"wait\":40,\"pm\":120}\' 7701 7702 7703 7704
+hold conv6-later \'{\"omit\":8,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 88401 88402 88403
+hold conv4-part 2 1 1 95 120 600 40 250 721,722,723,724,725,726
+hold attacker3-flow 90 40 60 8 flat 6
+hold attacker4-start \'{\"seed\":97119,\"X\":240,\"XM\":8,\"his\":\"unit\",\"pm\":120}\'
+hold attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"slow\"}\' 97070 97071 97072
+hold long7 \'{\"gone\":64,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold long7 \'{\"gone\":90,\"near\":25,\"left\":60,\"pm\":60}\' 97439 97440 97441 97442
+hold attacker4-start \'{\"seed\":502,\"X\":120,\"XM\":8,\"his\":\"worst\"}\'
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+hold conv3-start 10 5 0 10 124 60 128
+hold attacker3-flow 90 40 60 8 new 97267
+hold conv3-start 4 2 0 8 60 120 132
+hold risk2-flow 100 30 120 4 72 240 \'{\"perSec\":2}\'
+hold lossy 30 25 60 0 812 \'{\"perSec\":1}\'
+hold conv-atonce 40 40 60 0 25
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 97598 97599 97600
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 7217 7218 7219 7220 7221 7222 7223 7224
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"me\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kkmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 3 6 0 100 120 0 200 1500 97223,97224,97225,97226,97227,97228,97229,97230
+hold omit5 omit=6,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker4-start \'{\"seed\":509,\"M\":16,\"S\":3,\"N\":32,\"gap\":4,\"pm\":120,\"L\":12,\"ms\":400}\'
+hold conv6-later \'{\"omit\":2,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 60 6 60 0 71 \'{\"perSec\":1}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":30,\"gap\":10,\"gone\":120}\' 88203
+hold starts two-outage-hang 60 11
+hold omit5 omit=0,left=60,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker4-start \'{\"seed\":97122,\"habit\":{\"short\":0.5}}\'
+hold attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+hold conv3-start 10 5 0 10 124 60 127
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"lists\"}\' 97040 97041 97042
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":42,\"slot\":400}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-start 10 5 0 10 120 120 122
+hold risk4-start \'{\"kind\":\"reads\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.8}\' 5498 5499 5500 5501 5502 5503
+hold attacker4-start \'{\"seed\":532,\"M\":16,\"S\":2,\"gap\":15,\"N\":12}\'
+hold attacker-reopen 60 4 60 flat 3
+hold lossy 30 25 60 0 804 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"pat\":\"h\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-turn \'{\"hangs\":1}\' 40 8 120 152
+hold conv6-later \'{\"omit\":4,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-start 10 5 0 10 124 60 97137
+hold risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":70}\' 901 902 903 904
+hold attacker6-rec \'{\"M\":6,\"pat\":\"mmm\",\"near\":2,\"left\":36,\"pm\":60}\' 82003 82004
+hold attacker6-rec \'{\"pat\":\"e\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 112 120 0 200 1500 7233,7234,7235,7236,7237,7238,7239,7240
+hold lossy 30 25 60 0 97268 \'{\"loses\":0.4}\'
+hold conv4-part 2 4 1 118 120 0 200 800 711,712,713,714,715,716,717,718,719,720
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":720}\' 88401 88402 88403
+hold conv-atonce 40 40 60 0 97292
+hold attacker4-start \'{\"seed\":97114,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold long7 \'{\"gone\":31,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+hold risk2-window 60 limit 20 60 82
+hold attacker6-rec \'{\"M\":6,\"pat\":\"ehkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006 82007
+hold lossy 40 30 120 0 71 \'{\"fails\":0.3}\'
+hold risk4-start \'{\"kind\":\"lists\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7,\"sick\":7000}\' 5558 5559 5560 5561 5562 5563
+hold lossy 40 30 120 0 72 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":69,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+hold risk2-flow 100 30 120 4 71 240 \'{\"perSec\":2}\'
+hold attacker6-rec \'{\"pat\":\"h\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":40,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold omit5 omit=3,left=125 7101 7102 7103 7104 7105 7106 7107 7108
+hold risk2-flow 100 30 60 10 804 240 \'{\"fails\":0.3}\'
+hold risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 97535 97536 97537
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":530}\' 88401 88402 88403
+hold attacker5-once norec 5 2 4 90 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":3,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker4-start \'{\"seed\":552,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+hold omit5 omit=4,left=138 7301 7302 7303 7304 7305 7306 7307 7308
+hold attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[3000,9000]]},\"habit\":{\"hangs\":0.15}}\' 94 95 96
+hold risk2-flow 100 30 120 4 810 240 \'{\"short\":0.5}\'
+hold starts node 120 97240
+hold long7 \'{\"gone\":90,\"near\":0,\"left\":30,\"pm\":60}\' 97427 97428 97429 97430
+hold risk2-flow 100 30 120 4 803 240 \'{\"short\":0.5}\'
+hold attacker5-once norec 5 2 4 108 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold conv6-later \'{\"omit\":1,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 76 \'{\"loses\":0.4}\'
+hold risk2-flow 100 30 60 10 72 240 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"pat\":\"eee\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 60 0 806 \'{\"perSec\":1}\'
+hold lossy 30 25 60 0 73 \'{\"nulls\":0.1}\'
+hold attacker6-rec \'{\"pat\":\"me\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":3,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 120 0 71 \'{\"perSec\":4}\'
+hold lossy 40 30 120 0 804 \'{\"loses\":0.4}\'
+hold attacker7-windows \'{\"M\":4,\"launch\":2,\"begin\":10,\"gone\":{\"2\":[[0,9000]],\"3\":[[0,15000]]}}\' 94 95 96
+hold attacker6-rec \'{\"pat\":\"kkm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"M\":6,\"pat\":\"mmmmmmek\",\"near\":2,\"left\":36,\"pm\":60,\"miss\":[-1,-2]}\' 81150 81151 81152
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"short\":0.5}}\' 97619 97620 97621
+hold conv6-later \'{\"omit\":1,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold many2 100 120 any
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+hold attacker7-byhand \'{\"K\":2,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true}\' 88511 88512 88513
+hold risk2-flow 100 30 60 10 72 240 \'{\"perSec\":1}\'
+hold attacker-loss 40 30 120 0 51 0.4
+hold risk2-flow 100 30 120 4 71 240 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":120}\' 88401 88402 88403
+hold conv3-start 10 5 0 10 112 60 128
+hold attacker6-rec \'{\"M\":3,\"pat\":\"hm\",\"near\":1,\"left\":36,\"pm\":60}\' 81120 81121 81122
+hold risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":43}\'
+hold risk2-window 60 resume 112 0 79
+hold lossy 40 40 60 0 72 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+hold long7 \'{\"gone\":40,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold risk2-flow 120 40 60 8 92
+hold conv6-later \'{\"omit\":2,\"wait\":25}\' 8801 8802 8803 8804
+hold conv-issue623 80 100 120
+hold conv6-later \'{\"omit\":5,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mkm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv-back worst 75 97665 0 6
+hold conv4-part 2 4 1 100 120 0 200 2000 5264,5265,5266,5267,5268,5269,5270,5271
+hold lossy 30 25 60 0 806 \'{\"loses\":0.4}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":450}\' 88401 88402 88403
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"launch\"}\' 97076 97077 97078
+hold attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]]},\"habit\":{\"fails\":0.4}}\' 94 95 96
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"left\":40}\' 88411 88412 88413
+hold conv4-part 2 4 0 118 120 0 200 2000 5200,5201,5202,5203,5204,5205,5206,5207
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mm\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":530}\' 97559 97560 97561
+hold conv4-part 2 4 0 116 120 0 200 2000 7517,7518,7519,7520,7521,7522,7523,7524
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":135,\"omit\":5}\' 8851 8852 8853 8854
+hold attacker4-start \'{\"seed\":97121,\"habit\":{\"short\":0.5}}\'
+hold long7 \'{\"gone\":55,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold conv-back price 105 81 0 6
+hold conv6-later \'{\"omit\":3,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[3000,9000]]},\"habit\":{\"hangs\":0.15}}\' 91 92 93 94 95 96
+hold starts node 60 11
+hold long7 \'{\"gone\":31,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold conv6-later \'{\"omit\":0,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker4-start \'{\"seed\":97120,\"X\":240,\"XM\":8,\"his\":\"unit\",\"pm\":120}\'
+hold lossy 30 25 60 0 811 \'{\"nulls\":0.1}\'
+hold long7 \'{\"gone\":80,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold attacker3-flow 90 40 60 8 new 802
+hold long7 \'{\"gone\":80,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"pat\":\"h\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+hold starts outage-reads 120 12
+hold lossy 30 25 60 0 72 \'{\"nulls\":0.1}\'
+hold conv5-left \'{\"M\":6,\"pm\":120,\"left\":121,\"omit\":5}\' 7601 7602 7603 7604
+hold risk2-flow 100 30 120 4 72 240 \'{\"nulls\":0.1}\'
+hold risk-stale 60 48 10 stale 100 60 8
+hold starts crash 120 11
+hold lossy 40 30 120 0 811 \'{\"loses\":0.4}\'
+hold lossy 30 25 60 0 71 \'{\"perSec\":1}\'
+hold long7 \'{\"gone\":133,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+hold conv3-start 10 5 0 10 120 60 128
+hold attacker4-start \'{\"seed\":97125,\"habit\":{\"hangs\":0.2}}\'
+hold attacker4-start \'{\"seed\":97129,\"habit\":{\"perSec\":1}}\'
+hold risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":80}\' 5510 5511 5512 5513 5514 5515
+hold conv6-later \'{\"omit\":1,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=5,left=112 7301 7302 7303 7304 7305 7306 7307 7308
+hold attacker6-rec \'{\"pat\":\"mkm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=3,left=100,near=0 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker7-byhand \'{\"K\":3,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 88501 88502 88503
+hold omit5 omit=5,left=138 7301 7302 7303 7304 7305 7306 7307 7308
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+hold lossy 30 25 60 0 71 \'{\"nulls\":0.1}\'
+hold attacker6-rec \'{\"pat\":\"kh\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=0,left=100,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv4-part 2 4 0 110 60 0 40 250 309,310,311,312,313,314,315,316
+hold long7 \'{\"gone\":110,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold conv5-left \'{\"left\":100,\"mode\":\"dice\",\"sick\":60000,\"part\":0.5,\"M\":4,\"near\":3,\"far\":3}\' 5613 5614 5615 5616 5617 5618 5619 5620 5621 5622 5623 5624
+hold attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+hold conv-back worst 60 81 0 6
+hold lossy 40 30 120 0 801 \'{\"loses\":0.4}\'
+hold lossy 30 25 60 0 73 \'{\"short\":0.5}\'
+hold lossy 30 25 60 0 803 \'{\"nulls\":0.1}\'
+hold conv6-later \'{\"omit\":6,\"wait\":5,\"pm\":120}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mmm\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"kind\":\"reads\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.8}\' 901 902 903 904
+hold attacker4-start \'{\"seed\":97132,\"habit\":{\"fails\":0.3}}\'
+hold conv6-later \'{\"omit\":4,\"wait\":60}\' 70111 70112 70113 70114
+hold conv6-later \'{\"omit\":3,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+hold conv-atonce 40 40 60 0 97294
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":36}\' 8821 8822 8823 8824
+hold omit5 omit=2,left=50,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv6-later \'{\"omit\":4,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 804 \'{\"nulls\":0.1}\'
+hold attacker5-once norec 5 2 4 108 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold conv-atonce 20 20 120 0 53
+hold omit5 omit=4,left=130 7101 7102 7103 7104 7105 7106 7107 7108
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88401 88402 88403
+hold long7 \'{\"gone\":12,\"near\":25,\"left\":60,\"pm\":60}\' 97407 97408 97409 97410
+hold conv-atonce 60 60 60 0 97296
+hold starts outage-fail 60 11
+hold risk7-long \'{\"M\":12,\"X\":0,\"pm\":120,\"N\":50,\"gap\":5,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+hold attacker6-rec \'{\"pat\":\"me\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv-atonce 80 80 120 0 97298
+hold conv4-part 2 4 0 118 120 0 200 2000 5192,5193,5194,5195,5196,5197,5198,5199
+hold attacker5-once norec 2 2 4 10 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":450}\' 88401 88402 88403
+hold starts outage-reads 120 97244
+hold long7 \'{\"gone\":55,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+hold lossy 40 30 60 0 72 \'{\"perSec\":1}\'
+hold conv6-later \'{\"omit\":6,\"wait\":5,\"pm\":60}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"kh\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"M\":6,\"pat\":\"kemem\",\"near\":1,\"left\":30,\"pm\":120}\' 81280 81281 81282
+hold conv3-start 1 6 0 4 125 60 234
+hold lossy 40 30 120 0 73 \'{\"fails\":0.3}\'
+hold omit5 omit=6,left=138 7301 7302 7303 7304 7305 7306 7307 7308
+hold risk2-window 120 control 30 45 71
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+hold conv6-later \'{\"omit\":2,\"wait\":25}\' 70101 70102 70103 70104
+hold attacker7-windows \'{\"begin\":-60,\"M\":4,\"gone\":{\"1\":[[0,5000]],\"2\":[[2000,11000]],\"3\":[[0,16000]]},\"habit\":{\"hangs\":0.15}}\' 97586 97587 97588 97589 97590 97591
+hold omit5 omit=3,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":720}\' 88401 88402 88403
+hold conv4-part 2 4 1 100 120 0 200 1500 5248,5249,5250,5251,5252,5253,5254,5255
+hold risk2-flow 100 30 60 10 72 240 \'{\"fails\":0.3}\'
+hold attacker6-rec \'{\"M\":2,\"pat\":\"kmhhkkmmm\",\"near\":0,\"left\":36,\"pm\":60}\' 81290 81291 81292
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"M\":5,\"miss\":[-1,-2,-3],\"pat\":\"mmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"M\":3,\"pat\":\"m\",\"near\":2,\"left\":30,\"pm\":120}\' 81130 81131 81132
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"h\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":40,\"near\":25,\"left\":30,\"pm\":120}\' 97419 97420 97421 97422
+hold conv6-later \'{\"omit\":3,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-flow 100 30 60 10 73 240 \'{\"loses\":0.4}\'
+hold conv4-part 2 4 0 112 120 0 200 1500 7541,7542,7543,7544,7545,7546,7547,7548
+hold long7 \'{\"gone\":74,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold attacker5-once norec 5 2 4 10 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":30}\' 901 902 903 904
+hold risk2-window 120 limit 20 60 79
+hold conv3-start 10 5 0 10 116 60 127
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"ee\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-window 120 limit 20 60 81
+hold risk2-flow 100 30 60 10 72 240 \'{\"perSec\":2}\'
+hold attacker6-rec \'{\"M\":3,\"pat\":\"m\",\"near\":0,\"pm\":60,\"when\":\"launch\",\"wait\":20}\' 81190 81191 81192
+hold conv4-part 2 4 0 118 120 0 200 800 5160,5161,5162,5163,5164,5165,5166,5167
+hold attacker7-byhand \'{\"K\":1,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 88521 88522 88523
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":70,\"omit\":5}\' 8841 8842 8843 8844
+hold attacker-reopen 60 4 60 flat 1
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+hold conv5-left \'{\"M\":12,\"pm\":60,\"left\":145,\"omit\":5}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+hold risk4-400 120 701
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 7225 7226 7227 7228 7229 7230 7231 7232
+hold conv6-later \'{\"omit\":2,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 72 \'{\"fails\":0.3}\'
+hold risk7-long2 \'{\"M\":27,\"X\":2,\"pm\":60,\"N\":50,\"gap\":0,\"at\":300,\"gone\":600,\"farask\":\"hold\"}\' 7401 7402
+hold long7 \'{\"gone\":110,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"pat\":\"hm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv-stream 80 40 120 6 97301
+hold attacker6-rec \'{\"pat\":\"e\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":110,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker4-start \'{\"seed\":507,\"bad\":15000}\'
+hold conv4-part 2 4 0 100 120 0 200 800 5000,5001,5002,5003,5004,5005,5006,5007
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+hold risk-many 120 8 100
+hold risk2-flow 100 30 120 4 97255 240 \'{\"short\":0.5}\'
+hold risk2-flow 100 30 60 10 97263 240 \'{\"perSec\":1}\'
+hold lossy 40 30 120 0 72 \'{\"perSec\":2}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":57,\"gap\":10,\"gone\":640}\' 88401
+hold conv6-later \'{\"omit\":3,\"wait\":40,\"pm\":120}\' 7701 7702 7703 7704
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":100,\"omit\":2}\' 7601 7602 7603 7604
+hold attacker4-start \'{\"seed\":97107}\'
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":610}\' 97490 97491 97492
+hold attacker6-rec \'{\"M\":2,\"pat\":\"kem\",\"near\":0,\"left\":60,\"pm\":120}\' 81230 81231 81232
+hold attacker5-once norec 2 2 4 100 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold attacker6-rec \'{\"pat\":\"mh\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 120 0 97289 \'{\"short\":0.5}\'
+hold conv6-later \'{\"omit\":1,\"wait\":40,\"pm\":60}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"e\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":55,\"omit\":5}\' 7601 7602 7603 7604
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":900}\' 97505 97506 97507
+hold omit5 omit=3,left=145,M=4 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv5-left \'{\"M\":6,\"pm\":120,\"left\":145,\"omit\":2}\' 7601 7602 7603 7604
+hold starts two-outage-reads 120 12
+hold attacker6-rec \'{\"pat\":\"kkm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 118 120 0 200 1500 7525,7526,7527,7528,7529,7530,7531,7532
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":120}\' 88401 88402 88403
+hold attacker6-rec \'{\"pat\":\"ee\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"m\",\"near\":1,\"left\":100}\' 97307 97308 97309 97310
+hold attacker-reopen 60 4 60 new 1
+hold risk4-start \'{\"kind\":\"lists\",\"N\":4,\"M\":2,\"left\":80,\"part\":1,\"sick\":7000}\' 901 902 903 904
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":100}\' 97323 97324 97325 97326
+hold long7 \'{\"gone\":110,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold conv6-later \'{\"omit\":0,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":12,\"pm\":120,\"left\":145,\"omit\":3}\' 7601 7602 7603 7604
+hold conv5-left \'{\"M\":4,\"pm\":120,\"left\":145,\"omit\":5}\' 7601 7602 7603 7604
+hold risk2-flow 100 30 60 10 71 240 \'{\"lag\":20}\'
+hold starts outage-reads 60 11
+hold drain 120 40 40 30
+hold conv4-part 2 4 1 118 120 0 200 2000 97191,97192,97193,97194,97195,97196,97197,97198
+hold omit5 omit=3,left=115 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker4-start \'{\"seed\":546,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold risk4-start \'{\"N\":8,\"M\":4,\"pm\":120,\"left\":30}\' 5656 5657 5658 5659 5660 5661 5662 5663
+hold risk2-flow 120 40 60 10 172
+hold conv5-left \'{\"M\":4,\"pm\":120,\"left\":121,\"omit\":3}\' 7601 7602 7603 7604
+hold attacker3-stand 120 20 60 first worst 2 6
+hold conv4-part 2 4 1 118 120 0 200 2000 5408,5409,5410,5411,5412,5413,5414,5415
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":400,\"when\":\"launch\"}\' 97571 97572 97573
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"me\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"K\":2,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 90 91 92
+hold attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":145,\"omit\":0}\' 8801 8802 8803 8804
+hold long7 \'{\"gone\":80,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold omit5 omit=2,left=36,near=0,far=4 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv4-part 2 4 1 118 120 0 200 1500 5384,5385,5386,5387,5388,5389,5390,5391
+hold conv4-part 2 4 1 118 120 0 200 2000 97199,97200,97201,97202,97203,97204,97205,97206
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":121,\"omit\":2}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"kind\":\"reads\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.8}\' 5480 5481 5482 5483 5484 5485
+hold attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"hm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":12,\"pm\":60,\"left\":100,\"omit\":2}\' 7601 7602 7603 7604
+hold attacker-reopen 60 4 60 flat 2
+hold conv4-part 2 4 0 112 120 0 200 1500 7509,7510,7511,7512,7513,7514,7515,7516
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+hold risk2-flow 100 30 120 4 809 240 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"pat\":\"e\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 60 0 812 \'{\"perSec\":1}\'
+hold conv6-later \'{\"omit\":0,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":640}\' 88401 88402 88403
+hold attacker6-rec \'{\"pat\":\"mkm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":0,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7}\' 5432 5433 5434 5435 5436 5437
+hold conv4-part 2 4 1 100 120 600 40 250 861,862,863,864,865,866
+hold omit5 omit=3,left=60,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv5-left \'{\"M\":4,\"pm\":120,\"left\":55,\"omit\":3}\' 7601 7602 7603 7604
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":30,\"gap\":10,\"gone\":120}\' 88204
+hold conv6-later \'{\"omit\":3,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 60 6 60 0 73 \'{\"perSec\":2}\'
+hold conv4-part 2 4 1 112 120 0 200 800 5296,5297,5298,5299,5300,5301,5302,5303
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":120}\' 88401 88402 88403
+hold attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[0,6000]]},\"habit\":{\"takes\":[200,1200]}}\' 91 92 93 94 95 96
+hold lossy 40 30 120 0 810 \'{\"loses\":0.4}\'
+hold risk2-flow 100 30 60 10 808 240 \'{\"fails\":0.3}\'
+hold attacker6-rec \'{\"pat\":\"mem\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-flow 120 40 60 6 93
+hold attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4}\' 84 85 86
+hold conv7-away \'{\"gone\":110,\"left\":60,\"near\":0,\"pm\":60}\' 88701 88702 88703
+hold lossy 40 30 120 0 806 \'{\"loses\":0.4}\'
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":120}\' 88401 88402 88403
+hold conv4-part 2 4 1 118 120 600 40 250 861,862,863,864,865,866
+hold omit5 omit=2,left=32 7101 7102 7103 7104 7105 7106 7107 7108
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":570}\' 88401
+hold attacker7-byhand \'{\"K\":1}\' 71 72
+hold attacker6-rec \'{\"pat\":\"\",\"near\":1,\"left\":55}\' 8821 8822 8823 8824
+hold attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+hold risk2-flow 120 40 60 8 93
+hold starts two-outage-hang 120 97246
+hold conv6-later \'{\"omit\":0,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 120 0 71 \'{\"nulls\":0.1}\'
+hold attacker7-byhand \'{\"K\":2}\' 71 72
+hold risk2-flow 120 40 60 10 175
+hold conv4-part 2 4 0 116 120 0 200 2000 7533,7534,7535,7536,7537,7538,7539,7540
+hold risk4-start \'{\"N\":3,\"M\":3,\"pm\":60,\"left\":70}\' 901 902 903 904
+hold risk2-flow 120 40 60 8 171
+hold attacker7-byhand \'{\"K\":4,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"short\":0.5}}\' 97646 97647 97648
+hold risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7}\' 5450 5451 5452 5453 5454 5455
+hold attacker3-flow 90 40 60 8 new 803
+hold attacker-reopen 60 4 60 flat 97658
+hold conv4-part 2 4 1 112 120 0 200 1500 97159,97160,97161,97162,97163,97164,97165,97166
+hold conv6-later \'{\"omit\":8,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":4,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kkm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kkm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"fails\"}\' 97016 97017 97018
+hold conv6-later \'{\"omit\":8,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker3-flow 90 40 60 8 new 97265
+hold long7 \'{\"gone\":133,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold conv6-later \'{\"omit\":4,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mem\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kh\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold crowd 60 60 any
+hold conv6-later \'{\"omit\":0,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":70}\' 901 902 903 904
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":610}\' 97550 97551 97552
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"slow\"}\' 97073 97074 97075
+hold lossy 30 25 60 0 801 \'{\"loses\":0.4}\'
+hold attacker4-start \'{\"seed\":514,\"gap\":10,\"N\":16}\'
+hold conv5-left \'{\"M\":12,\"pm\":120,\"left\":145,\"omit\":5}\' 7601 7602 7603 7604
+hold conv6-later \'{\"omit\":1,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":2,\"wait\":5,\"pm\":60}\' 97363 97364 97365 97366
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+hold starts outage-reads 120 11
+hold conv6-later \'{\"omit\":6,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kkmm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":100,\"omit\":5}\' 7601 7602 7603 7604
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":530}\' 88401 88402 88403
+hold long7 \'{\"gone\":88,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold starts outage-fail 60 12
+hold lossy 60 6 60 0 73 \'{\"lag\":20}\'
+hold risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":42}\'
+hold conv-atonce 60 60 60 0 97297
+hold risk2-flow 120 40 60 6 171
+hold conv6-later \'{\"omit\":4,\"wait\":40,\"pm\":120}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-turn \'{\"hangs\":1}\' 40 8 60 152
+hold conv4-part 2 4 1 100 120 0 200 1500 5240,5241,5242,5243,5244,5245,5246,5247
+hold starts crash 120 13
+hold attacker6-rec \'{\"pat\":\"mh\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"K\":1,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+hold attacker4-start \'{\"seed\":97117,\"X\":120,\"XM\":8,\"his\":\"worst\"}\'
+hold crowd 300 120 hopeless
+hold long7 \'{\"gone\":88,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"M\":6,\"pat\":\"mmmmmemmm\",\"near\":1,\"left\":30,\"pm\":120,\"miss\":[-1,-2]}\' 81100 81101 81102
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82003 82004
+hold conv4-part 2 4 1 112 120 0 200 1500 5312,5313,5314,5315,5316,5317,5318,5319
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+hold long7 \'{\"gone\":69,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker5-once norec 5 2 4 90 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold starts two-outage-hang 60 12
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":0,\"gone\":600}\' 7501 7502 7503
+hold attacker6-rec \'{\"pat\":\"mh\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":121,\"omit\":2}\' 7601 7602 7603 7604
+hold attacker5-once norec 2 2 4 108 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+hold attacker3-flow 90 40 60 8 new 97264
+hold risk4-start \'{\"N\":8,\"M\":4,\"pm\":60,\"left\":30}\' 5640 5641 5642 5643 5644 5645 5646 5647
+hold conv6-later \'{\"omit\":6,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"hm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 0 118 120 0 200 1500 5168,5169,5170,5171,5172,5173,5174,5175
+hold omit5 omit=4,left=112 7301 7302 7303 7304 7305 7306 7307 7308
+hold attacker4-start \'{\"seed\":97116,\"X\":120,\"XM\":8,\"his\":\"worst\"}\'
+hold risk2-flow 100 30 120 4 72 240 \'{\"lag\":20}\'
+hold attacker7-windows \'{\"M\":3,\"begin\":20,\"N\":24,\"gap\":18,\"two\":20000,\"gone\":{\"1\":[[0,9000]],\"2\":[[4000,14000]]}}\' 94 95 96
+hold conv5-left \'{\"M\":6,\"pm\":120,\"left\":100,\"omit\":2}\' 7601 7602 7603 7604
+hold risk2-flow 120 40 60 8 94
+hold attacker5-once norec 3 2 4 118 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold lossy 40 30 120 0 808 \'{\"loses\":0.4}\'
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":70}\' 901 902 903 904
+hold lossy 30 25 60 0 804 \'{\"loses\":0.4}\'
+hold risk2-flow 120 40 60 8 91
+hold lossy 30 25 60 0 75 \'{\"loses\":0.4}\'
+hold conv6-later \'{\"omit\":0,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker3-flow 90 40 60 8 new 801
+hold long7 \'{\"gone\":55,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold risk2-flow 100 30 60 10 809 240 \'{\"fails\":0.3}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":40,\"gap\":10,\"gone\":300}\' 88301
+hold attacker6-rec \'{\"pat\":\"mh\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"left\":40}\' 88411 88412 88413
+hold lossy 30 25 60 0 808 \'{\"loses\":0.4}\'
+hold attacker4-start \'{\"seed\":564,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":30}\' 901 902 903 904
+hold attacker6-rec \'{\"pat\":\"eee\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=2,left=42,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+hold risk2-flow 100 30 60 10 71 240 \'{\"nulls\":0.1}\'
+hold conv6-later \'{\"omit\":1,\"wait\":5,\"pm\":120}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-flow 100 30 60 10 71 240 \'{\"fails\":0.3}\'
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":[8,140]}\' 901 902 903 904
+hold conv6-later \'{\"omit\":1,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-start 10 5 0 10 116 60 97136
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+hold conv4-part 2 4 1 116 120 0 200 2000 7209,7210,7211,7212,7213,7214,7215,7216
+hold attacker6-rec \'{\"pat\":\"mh\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=6,left=145 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv-back price 112 85 0 6
+hold conv3-turn \'{\"hangs\":1}\' 40 8 60 142
+hold lossy 30 25 60 0 811 \'{\"loses\":0.4}\'
+hold lossy 30 25 60 0 805 \'{\"short\":0.5}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 8811 8812
+hold conv6-later \'{\"omit\":4,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":4,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 120 0 97287 \'{\"perSec\":1}\'
+hold conv4-part 2 4 0 112 120 0 200 1500 7525,7526,7527,7528,7529,7530,7531,7532
+hold attacker3-flow 90 40 60 8 flat 7
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"none\"}\' 97091 97092 97093
+hold starts clean 120 11
+hold starts outage-reads 60 12
+hold conv-issue623 40 100 60
+hold conv4-part 2 4 1 100 120 600 40 250 251,252,253,254,255,256
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mh\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mkm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 116 120 0 200 2000 7217,7218,7219,7220,7221,7222,7223,7224
+hold omit5 omit=3,left=100,M=6 7101 7102 7103 7104 7105 7106 7107 7108
+hold omit5 omit=3,left=40 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker6-rec \'{\"M\":5,\"miss\":[-1,-2,-3],\"pat\":\"mm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 118 120 0 40 250 711,712,713,714,715,716,717,718,719,720
+hold long7 \'{\"gone\":23,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+hold risk2-flow 120 40 60 6 97252
+hold lossy 30 25 60 0 809 \'{\"perSec\":1}\'
+hold attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 97604 97605 97606
+hold conv4-part 2 4 1 112 120 0 200 1500 7241,7242,7243,7244,7245,7246,7247,7248
+hold attacker6-rec \'{\"pat\":\"e\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":40,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold long7 \'{\"gone\":40,\"near\":25,\"left\":30,\"pm\":60}\' 97415 97416 97417 97418
+hold long7 \'{\"gone\":55,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold long7 \'{\"gone\":23,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold conv4-part 2 4 1 112 120 0 200 1500 7201,7202,7203,7204,7205,7206,7207,7208
+hold attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+hold risk2-flow 100 30 60 10 806 240 \'{\"fails\":0.3}\'
+hold omit5 omit=5,left=145 7101 7102 7103 7104 7105 7106 7107 7108
+hold starts two-outage-hang 120 12
+hold starts two-outage-reads 120 11
+hold risk2-flow 100 30 120 4 802 240 \'{\"short\":0.5}\'
+hold lossy 30 25 60 0 810 \'{\"perSec\":1}\'
+hold attacker6-rec \'{\"pat\":\"mem\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 90 120 600 40 250 701,702,703,704,705,706
+hold lossy 40 30 60 0 807 \'{\"perSec\":1}\'
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+hold risk2-flow 100 30 60 10 97258 240 \'{\"fails\":0.3}\'
+hold attacker7-byhand \'{\"K\":2,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 88521 88522 88523
+hold conv5-left \'{\"M\":4,\"pm\":120,\"left\":145,\"omit\":3}\' 7601 7602 7603 7604
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300,\"when\":\"launch\"}\' 88421 88422 88423
+hold long7 \'{\"gone\":31,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold attacker4-none 120 592 3000 400
+hold attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+hold conv4-part 2 4 0 100 120 0 200 2000 97215,97216,97217,97218,97219,97220,97221,97222
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7}\' 5438 5439 5440 5441 5442 5443
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mmm\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"none\"}\' 97094 97095 97096
+hold conv6-later \'{\"omit\":5,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"left\":40}\' 88301
+hold long7 \'{\"gone\":110,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold long7 \'{\"gone\":69,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold conv6-later \'{\"omit\":5,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 97274 \'{\"perSec\":1}\'
+hold attacker7-byhand \'{\"K\":4,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"fails\":0.3}}\' 97643 97644 97645
+hold lossy 40 30 60 0 804 \'{\"perSec\":1}\'
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":50,\"omit\":5}\' 8841 8842 8843 8844
+hold lossy 30 25 60 0 809 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mm\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"me\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":60,\"omit\":5}\' 8841 8842 8843 8844
+hold long7 \'{\"gone\":64,\"near\":25,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold lossy 30 25 60 0 807 \'{\"nulls\":0.1}\'
+hold risk2-flow 100 30 60 10 71 240 \'{\"loses\":0.4}\'
+hold conv4-part 2 4 0 110 60 0 40 250 301,302,303,304,305,306,307,308
+hold risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":60}\' 5540 5541 5542 5543 5544 5545
+hold conv5-left \'{\"M\":4,\"pm\":120,\"left\":145,\"omit\":2}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"M\":4,\"pat\":\"k\",\"near\":1,\"left\":36,\"pm\":60,\"miss\":[-1,-2]}\' 81140 81141 81142
+hold attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,4000]],\"2\":[[0,9000]],\"3\":[[0,14000]]}}\' 91 92 93 94 95 96
+hold attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+hold lossy 60 6 60 0 72 \'{\"fails\":0.3}\'
+hold conv3-start 10 5 0 10 120 60 127
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+hold omit5 omit=3,left=130,M=4 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv4-part 2 4 1 80 120 600 40 250 701,702,703,704,705,706
+hold omit5 omit=5,left=100,M=4 7301 7302 7303 7304 7305 7306 7307 7308
+hold attacker6-rec \'{\"M\":6,\"pat\":\"kkmmmk\",\"near\":1,\"pm\":60,\"when\":\"launch\",\"wait\":0}\' 81180 81181 81182
+hold long7 \'{\"gone\":69,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold risk2-window 60 limit 20 60 97667
+hold attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+hold risk2-flow 100 30 120 4 71 240 \'{\"nulls\":0.1}\'
+hold conv3-start 10 5 0 10 116 60 97135
+hold risk2-flow 100 30 120 4 71 240 \'{\"lag\":20}\'
+hold attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 7501 7502 7503
+hold conv6-later \'{\"omit\":6,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 73 \'{\"perSec\":1}\'
+hold attacker6-rec \'{\"pat\":\"eee\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 100 120 0 200 1500 5256,5257,5258,5259,5260,5261,5262,5263
+hold long7 \'{\"gone\":110,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82007 82008 82009
+hold conv4-part 2 4 1 112 120 0 200 1500 5320,5321,5322,5323,5324,5325,5326,5327
+hold omit5 omit=3,left=100,M=4 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv5-left \'{\"M\":12,\"pm\":60,\"left\":55,\"omit\":3}\' 7601 7602 7603 7604
+hold conv-atonce 80 80 120 0 25
+hold lossy 60 6 60 0 71 \'{\"nulls\":0.1}\'
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":720}\' 88401 88402 88403
+hold attacker6-rec \'{\"pat\":\"me\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+hold omit5 omit=3,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv6-later \'{\"omit\":8,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 73 \'{\"lag\":20}\'
+hold attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4}\' 81 82 83
+hold lossy 30 25 60 0 806 \'{\"nulls\":0.1}\'
+hold attacker6-rec \'{\"pat\":\"mem\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 0 116 120 0 200 2000 831,832,833,834,835,836,837,838
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+hold conv5-left \'{\"M\":12,\"pm\":60,\"left\":100,\"omit\":5}\' 7601 7602 7603 7604
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":121,\"omit\":3}\' 7601 7602 7603 7604
+hold conv6-later \'{\"omit\":8,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":6,\"pm\":120,\"left\":121,\"omit\":3}\' 7601 7602 7603 7604
+hold starts two-outage-reads 120 97248
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"lists\"}\' 97037 97038 97039
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":57,\"gap\":10,\"gone\":640}\' 88402
+hold attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,700],[1500,9000]],\"2\":[[2500,12000]]}}\' 91 92 93
+hold conv6-later \'{\"omit\":3,\"wait\":25,\"pm\":120}\' 97367 97368 97369 97370
+hold long7 \'{\"gone\":12,\"near\":0,\"left\":30,\"pm\":60}\' 97395 97396 97397 97398
+hold lossy 40 40 60 0 71 \'{\"loses\":0.4}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":38,\"gap\":10,\"gone\":450}\' 88402
+hold conv4-part 3 6 0 110 120 0 40 250 301,302,303,304,305,306,307,308
+hold attacker7-byhand \'{\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"K\":0}\' 7602
+hold long7 \'{\"gone\":40,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold starts outage-hang 60 13
+hold attacker7-windows \'{\"M\":4,\"launch\":2,\"begin\":10,\"gone\":{\"2\":[[0,9000]],\"3\":[[0,15000]]}}\' 91 92 93 94 95 96
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"lists\"}\' 97043 97044 97045
+hold conv6-later \'{\"omit\":4,\"wait\":40,\"pm\":60}\' 7701 7702 7703 7704
+hold conv6-later \'{\"omit\":0,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":36,\"gap\":6,\"habit\":{\"perSec\":1}}\' 81 82 83
+hold conv6-later \'{\"omit\":0,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"K\":0,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+hold risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7}\' 901 902 903 904
+hold conv6-later \'{\"omit\":8,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":4,\"pm\":120,\"left\":100,\"omit\":3}\' 7601 7602 7603 7604
+hold conv5-left \'{\"M\":12,\"pm\":120,\"left\":55,\"omit\":3}\' 7601 7602 7603 7604
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":90}\' 97520 97521 97522
+hold risk2-flow 120 40 60 8 812
+hold attacker4-start \'{\"seed\":542,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold conv-atonce 40 30 120 0 51
+hold attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"asks\":false}\' 81 82 83
+hold long7 \'{\"gone\":80,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold conv4-part 2 4 0 100 120 0 200 1500 5032,5033,5034,5035,5036,5037,5038,5039
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":30}\' 901 902 903 904
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88401 88402 88403
+hold attacker4-start \'{\"seed\":97127,\"habit\":{\"perSec\":1}}\'
+hold attacker6-rec \'{\"pat\":\"hm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"N\":14,\"M\":2,\"S\":3,\"pm\":120,\"left\":[8,140],\"takes\":[200,2000]}\' 901 902 903 904
+hold attacker5-once norec 3 2 4 90 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold long7 \'{\"gone\":40,\"near\":25,\"left\":60,\"pm\":60}\' 97423 97424 97425 97426
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+hold omit5 omit=4,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mm\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+hold conv6-later \'{\"omit\":6,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 120 0 73 \'{\"short\":0.5}\'
+hold conv4-part 2 4 1 112 120 0 200 1500 97167,97168,97169,97170,97171,97172,97173,97174
+hold risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":45}\' 901 902 903 904
+hold conv6-later \'{\"omit\":8,\"wait\":80,\"pm\":60}\' 7701 7702 7703 7704
+hold conv4-part 2 4 0 116 120 0 200 2000 7509,7510,7511,7512,7513,7514,7515,7516
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"K\":8,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 97610 97611 97612
+hold lossy 60 6 120 0 71 \'{\"perSec\":4}\'
+hold conv5-left \'{\"M\":12,\"pm\":60,\"left\":121,\"omit\":5}\' 7601 7602 7603 7604
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 97379 97380 97381 97382 97383 97384 97385 97386
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+hold conv5-left \'{\"M\":6,\"pm\":120,\"left\":121,\"omit\":2}\' 7601 7602 7603 7604
+hold attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"pm\":120,\"alone\":true}\' 88531 88532 88533
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300}\' 88401 88402 88403
+hold omit5 omit=3,left=130 7101 7102 7103 7104 7105 7106 7107 7108
+hold omit5 omit=4,left=120 7301 7302 7303 7304 7305 7306 7307 7308
+hold long7 \'{\"gone\":133,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":120}\' 88401 88402 88403
+hold conv6-later \'{\"omit\":3,\"wait\":80,\"pm\":60}\' 7701 7702 7703 7704
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":145,\"omit\":2}\' 7601 7602 7603 7604
+hold long7 \'{\"gone\":88,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold conv6-later \'{\"omit\":4,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=5,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+hold risk-many 120 1 100
+hold attacker3-flow 90 40 60 8 new 810
+hold attacker6-rec \'{\"pat\":\"kkmm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":5,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 120 0 72 \'{\"loses\":0.4}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":90}\' 97508 97509 97510
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+hold long7 \'{\"gone\":88,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold conv6-later \'{\"omit\":6,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 97275 \'{\"perSec\":1}\'
+hold attacker6-rec \'{\"pat\":\"mh\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold more reopen 40 60 41
+hold attacker6-rec \'{\"M\":6,\"pat\":\"mmm\",\"near\":2,\"left\":36,\"pm\":60}\' 82001 82002
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"kmm\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=2,left=30 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker3-flow 90 40 60 8 new 97266
+hold risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":90}\' 97532 97533 97534
+hold risk2-flow 100 30 120 4 71 240 \'{\"fails\":0.3}\'
+hold attacker7-byhand \'{\"K\":2,\"M\":4,\"N\":16,\"gap\":20,\"pm\":120,\"habit\":{\"perSec\":2}}\' 87 88 89
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":120,\"left\":45}\' 901 902 903 904
+hold conv4-part 2 4 1 120 120 1500 40 250 251
+hold attacker-newdry 40 1 60 dry
+hold lossy 40 30 60 0 73 \'{\"perSec\":2}\'
+hold conv6-later \'{\"omit\":3,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":450}\' 88401 88402 88403
+hold long7 \'{\"gone\":23,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold conv7-away \'{\"gone\":70,\"left\":34,\"near\":1,\"pm\":60}\' 88701 88702 88703
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88401 88402 88403
+hold attacker6-rec \'{\"M\":2,\"pat\":\"ememhmmk\",\"near\":0,\"left\":110,\"pm\":60}\' 81210 81211 81212
+hold risk2-window 60 limit 20 60 73
+hold attacker5-once norec 5 2 4 10 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold conv7-roll \'{\"K\":0,\"roll\":24,\"asks\":false}\' 88601 88602
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"me\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 60 6 60 0 73 \'{\"fails\":0.3}\'
+hold omit5 omit=8,left=112 7301 7302 7303 7304 7305 7306 7307 7308
+hold omit5 omit=3,left=104 7301 7302 7303 7304 7305 7306 7307 7308
+hold attacker4-start \'{\"seed\":525,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+hold lossy 60 6 60 0 71 \'{\"perSec\":2}\'
+hold attacker6-rec \'{\"pat\":\"kkmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":69,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"pat\":\"kkmm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"K\":2,\"asks\":false,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+hold conv4-part 2 4 0 110 120 0 40 250 301,302,303,304,305,306,307,308
+hold attacker4-start \'{\"seed\":97126,\"habit\":{\"hangs\":0.2}}\'
+hold risk2-flow 120 40 60 10 173
+hold attacker6-rec \'{\"pat\":\"hm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker4-start \'{\"seed\":524,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold lossy 60 6 60 0 73 \'{\"short\":0.5}\'
+hold long7 \'{\"gone\":69,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold lossy 40 30 60 0 810 \'{\"perSec\":1}\'
+hold long7 \'{\"gone\":95,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold conv4-part 2 4 1 118 120 0 200 1500 7509,7510,7511,7512,7513,7514,7515,7516
+hold conv7-away \'{\"gone\":70,\"left\":40,\"near\":0,\"pm\":120}\' 9070 9170 9270
+hold conv3-start 10 5 0 10 105 60 97133
+hold lossy 40 30 120 0 97285 \'{\"nulls\":0.1}\'
+hold starts two-outage-reads 60 13
+hold risk2-flow 100 30 120 4 72 240 \'{\"fails\":0.3}\'
+hold attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+hold attacker4-start \'{\"seed\":583,\"habit\":{\"hangs\":0.2}}\'
+hold risk2-flow 60 30 60 10 172
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":100,\"omit\":3}\' 7601 7602 7603 7604
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300}\' 88401 88402 88403
+hold omit5 omit=3,left=106 7301 7302 7303 7304 7305 7306 7307 7308
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":45}\' 901 902 903 904
+hold long7 \'{\"gone\":90,\"near\":25,\"left\":30,\"pm\":60}\' 97431 97432 97433 97434
+hold lossy 30 25 60 0 97270 \'{\"loses\":0.4}\'
+hold attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,700],[1500,9000]],\"2\":[[2500,12000]]}}\' 94 95 96
+hold conv6-later \'{\"omit\":3,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"ee\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker3-flow 90 40 60 8 new 811
+hold attacker6-rec \'{\"pat\":\"eee\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 118 120 0 200 1500 7225,7226,7227,7228,7229,7230,7231,7232
+hold attacker6-rec \'{\"pat\":\"e\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-flow 100 30 60 10 97262 240 \'{\"perSec\":1}\'
+hold attacker4-start \'{\"seed\":521,\"M\":24,\"S\":2,\"gap\":6}\'
+hold attacker3-flow 90 40 60 8 new 812
+hold attacker7-windows \'{\"M\":4,\"launch\":3,\"begin\":10,\"pm\":60,\"gone\":{\"1\":[[0,9000]],\"2\":[[0,15000]],\"3\":[[0,5000]]}}\' 91 92 93 94 95 96
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mmm\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":6,\"pm\":120,\"left\":100,\"omit\":3}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"M\":4,\"pat\":\"mkkmmmm\",\"near\":0,\"left\":80,\"pm\":120,\"miss\":[-1,-2]}\' 81020 81021 81022
+hold risk2-window 120 limit 20 60 97669
+hold conv4-part 2 4 1 118 120 0 200 1500 7201,7202,7203,7204,7205,7206,7207,7208
+hold attacker5-once norec 5 2 4 118 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold attacker6-rec \'{\"pat\":\"ee\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-window 120 limit 20 60 71
+hold attacker6-rec \'{\"pat\":\"ee\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":400,\"when\":\"launch\"}\' 97568 97569 97570
+hold lossy 40 30 120 0 805 \'{\"loses\":0.4}\'
+hold risk-many 120 40 100
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":900}\' 97517 97518 97519
+hold lossy 30 25 60 0 77 \'{\"loses\":0.4}\'
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+hold conv6-later \'{\"omit\":3,\"wait\":80,\"pm\":120}\' 7701 7702 7703 7704
+hold drain 60 40 16 15
+hold long7 \'{\"gone\":80,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold lossy 30 25 60 0 805 \'{\"nulls\":0.1}\'
+hold attacker6-rec \'{\"pat\":\"mem\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":88,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold long7 \'{\"gone\":47,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":41}\'
+hold conv7-away \'{\"gone\":80,\"left\":36,\"near\":2,\"pm\":60}\' 97475 97476 97477
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88101 88102 88103 88104 88105 88106
+hold attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+hold conv4-part 2 4 0 112 120 0 200 1500 5104,5105,5106,5107,5108,5109,5110,5111
+hold conv6-later \'{\"omit\":4,\"wait\":5,\"pm\":120}\' 7701 7702 7703 7704
+hold omit5 omit=3,left=108 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv4-part 2 4 1 112 120 0 200 800 5304,5305,5306,5307,5308,5309,5310,5311
+hold attacker-spread 50 1 100 60
+hold omit5 omit=5,left=130,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+hold attacker6-rec \'{\"pat\":\"mem\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold starts two-outage-reads 60 97247
+hold attacker6-rec \'{\"pat\":\"e\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=6,left=112 7301 7302 7303 7304 7305 7306 7307 7308
+hold omit5 omit=4,left=145 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker4-start \'{\"seed\":522,\"M\":24,\"S\":2,\"gap\":6}\'
+hold attacker6-rec \'{\"pat\":\"ee\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker5-once norec 2 2 4 50 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold attacker7-byhand \'{\"K\":1,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"fails\":0.3}}\' 97625 97626 97627
+hold risk2-flow 120 40 60 8 808
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 0 112 120 0 200 800 5088,5089,5090,5091,5092,5093,5094,5095
+hold lossy 60 6 120 0 72 \'{\"perSec\":4}\'
+hold attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82001 82002
+hold attacker4-start \'{\"seed\":551,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+hold attacker4-start \'{\"seed\":97131,\"habit\":{\"fails\":0.3}}\'
+hold attacker6-rec \'{\"pat\":\"kh\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-flow 100 30 60 10 801 240 \'{\"fails\":0.3}\'
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":300}\' 88401 88402 88403
+hold lossy 40 30 60 0 809 \'{\"perSec\":1}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":610}\' 97514 97515 97516
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300,\"when\":\"launch\"}\' 88421 88422 88423
+hold lossy 30 25 60 0 808 \'{\"perSec\":1}\'
+hold conv4-part 2 4 0 112 120 0 200 1500 7533,7534,7535,7536,7537,7538,7539,7540
+hold conv5-left \'{\"M\":12,\"pm\":60,\"left\":145,\"omit\":2}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"pat\":\"hm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kkm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+hold risk2-flow 120 40 60 8 803
+hold conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false,\"habit\":{\"perSec\":1}}\' 88601 88602
+hold conv6-later \'{\"omit\":1,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv7-roll \'{\"K\":40,\"roll\":12,\"asks\":false}\' 97649 97650
+hold risk4-start \'{\"kind\":\"reads\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.8}\' 5492 5493 5494 5495 5496 5497
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 97487 97488 97489
+hold attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]]},\"habit\":{\"fails\":0.4}}\' 91 92 93
+hold attacker6-rec \'{\"M\":2,\"pat\":\"mmmhkkmek\",\"near\":1,\"left\":60,\"pm\":60}\' 81170 81171 81172
+hold attacker6-rec \'{\"pat\":\"h\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":31,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":600}\' 88431 88432 88433
+hold risk2-flow 100 30 60 10 97261 240 \'{\"perSec\":1}\'
+hold attacker4-start \'{\"seed\":541,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+hold lossy 40 30 120 0 97284 \'{\"nulls\":0.1}\'
+hold lossy 30 25 60 0 71 \'{\"short\":0.5}\'
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":720}\' 88401 88402 88403
+hold attacker6-rec \'{\"M\":2,\"pat\":\"kkkmk\",\"near\":2,\"left\":140,\"pm\":120}\' 81040 81041 81042
+hold lossy 30 25 60 0 72 \'{\"short\":0.5}\'
+hold starts crash 120 12
+hold conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false}\' 88601 88602
+hold attacker6-rec \'{\"pat\":\"ee\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":95,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+hold conv6-later \'{\"omit\":8,\"wait\":80,\"pm\":120}\' 7701 7702 7703 7704
+hold risk4-start \'{\"N\":6,\"M\":3,\"pm\":60,\"left\":30}\' 5616 5617 5618 5619 5620 5621 5622 5623
+hold conv6-later \'{\"omit\":2,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"K\":3,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"asks\":false}\' 88501 88502 88503
+hold conv3-start 10 5 0 10 112 60 127
+hold attacker7-windows \'{\"begin\":-60,\"M\":4,\"gone\":{\"1\":[[0,5000]],\"2\":[[2000,11000]],\"3\":[[0,16000]]},\"habit\":{\"takes\":[200,1200]}}\' 97592 97593 97594 97595 97596 97597
+hold conv6-later \'{\"omit\":4,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":450}\' 88401 88402 88403
+hold long7 \'{\"gone\":260,\"near\":0,\"left\":30,\"pm\":60}\' 97459 97460 97461 97462
+hold long7 \'{\"gone\":12,\"near\":25,\"left\":30,\"pm\":120}\' 97403 97404 97405 97406
+hold long7 \'{\"gone\":40,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"m\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+hold conv-stream 80 40 120 6 71
+hold lossy 40 30 120 0 71 \'{\"loses\":0.4}\'
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"clean\"}\' 97013 97014 97015
+hold attacker6-rec \'{\"pat\":\"mkm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 120 0 72 \'{\"lag\":20}\'
+hold risk2-flow 100 30 120 4 811 240 \'{\"short\":0.5}\'
+hold conv4-part 2 4 0 100 120 0 200 2000 5064,5065,5066,5067,5068,5069,5070,5071
+hold lossy 40 30 120 0 812 \'{\"loses\":0.4}\'
+hold conv6-later \'{\"omit\":6,\"wait\":80,\"pm\":120}\' 7701 7702 7703 7704
+hold conv5-left \'{\"M\":4,\"pm\":120,\"left\":100,\"omit\":2}\' 7601 7602 7603 7604
+hold conv6-later \'{\"omit\":2,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 808 \'{\"short\":0.5}\'
+hold long7 \'{\"gone\":23,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv-back worst 75 81 0 6
+hold conv3-start 4 2 0 8 105 120 135
+hold starts outage-reads 60 13
+hold risk4-start \'{\"kind\":\"lists\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7,\"sick\":7000}\' 5552 5553 5554 5555 5556 5557
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":450}\' 88401 88402 88403
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mem\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":720}\' 88401 88402 88403
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":65,\"gap\":10,\"gone\":720}\' 88401
+hold conv3-turn \'{\"hangs\":1}\' 40 8 120 142
+hold attacker6-rec \'{\"M\":6,\"pat\":\"m\",\"near\":0,\"left\":36,\"pm\":120,\"miss\":[-1,-2]}\' 81200 81201 81202
+hold conv6-later \'{\"omit\":1,\"wait\":5,\"pm\":60}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+hold conv6-later \'{\"omit\":1,\"wait\":25}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":8,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker4-start \'{\"seed\":513,\"gap\":10,\"N\":16}\'
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"slow\"}\' 97064 97065 97066
+hold risk2-flow 100 30 60 10 71 240 \'{\"perSec\":1}\'
+hold long7 \'{\"gone\":64,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold long7 \'{\"gone\":69,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold conv4-part 2 4 0 100 120 0 200 1500 5024,5025,5026,5027,5028,5029,5030,5031
+hold lossy 30 25 60 0 802 \'{\"nulls\":0.1}\'
+hold conv4-part 2 4 0 116 120 0 40 250 801,802,803,804,805,806,807,808,809,810,811,812,813,814,815,816
+hold risk2-flow 120 40 60 8 804
+hold lossy 30 25 60 0 801 \'{\"nulls\":0.1}\'
+hold lossy 40 30 120 0 97290 \'{\"short\":0.5}\'
+hold conv6-later \'{\"omit\":2,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":640}\' 88401 88402 88403
+hold conv4-part 2 4 1 118 120 0 200 800 5360,5361,5362,5363,5364,5365,5366,5367
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":60}\' 97351 97352 97353 97354
+hold omit5 omit=2,left=32,near=0,far=4 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv4-part 2 4 1 118 120 0 200 2000 251,252,253,254,255,256
+hold starts outage-hang 60 12
+hold lossy 30 25 60 0 78 \'{\"short\":0.5}\'
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"reads\"}\' 97049 97050 97051
+hold attacker4-start \'{\"seed\":506,\"ms\":400}\'
+hold attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mkm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":80}\' 5516 5517 5518 5519 5520 5521
+hold attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"asks\":false}\' 88501 88502 88503
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"lists\"}\' 97031 97032 97033
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88401 88402 88403
+hold long7 \'{\"gone\":47,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold conv5-left \'{\"left\":100,\"mode\":\"dice\",\"sick\":60000,\"lists\":0.5,\"M\":2,\"near\":2,\"far\":2}\' 5813 5814 5815 5816 5817 5818 5819 5820 5821 5822 5823 5824
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":610}\' 97562 97563 97564
+hold attacker6-rec \'{\"pat\":\"eee\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006
+hold conv6-later \'{\"omit\":5,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"N\":4,\"M\":2,\"pm\":60,\"left\":30}\' 5576 5577 5578 5579 5580 5581 5582 5583
+hold conv5-left \'{\"M\":12,\"pm\":60,\"left\":100,\"omit\":3}\' 7601 7602 7603 7604
+hold conv4-part 2 4 1 116 120 0 200 2000 7201,7202,7203,7204,7205,7206,7207,7208
+hold attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+hold long7 \'{\"gone\":133,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold conv4-part 2 4 1 112 120 0 200 1500 7225,7226,7227,7228,7229,7230,7231,7232
+hold attacker6-rec \'{\"M\":2,\"pat\":\"mmmkemmmm\",\"near\":0,\"pm\":60,\"when\":\"launch\",\"wait\":60}\' 81050 81051 81052
+hold long7 \'{\"gone\":55,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88401 88402 88403
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300}\' 88401 88402 88403
+hold attacker4-start \'{\"seed\":562,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold long7 \'{\"gone\":69,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold conv4-part 2 4 1 100 120 0 200 2000 5272,5273,5274,5275,5276,5277,5278,5279
+hold lossy 30 25 60 0 811 \'{\"perSec\":1}\'
+hold conv6-later \'{\"omit\":1,\"wait\":0,\"pm\":60}\' 97359 97360 97361 97362
+hold risk4-start \'{\"N\":6,\"M\":3,\"ms\":400,\"left\":30}\' 901 902 903 904
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88103
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":145,\"omit\":3}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+hold starts outage-hang 120 11
+hold attacker4-start \'{\"seed\":505,\"L\":20}\'
+hold conv4-part 2 4 0 116 120 0 200 2000 7501,7502,7503,7504,7505,7506,7507,7508
+hold long7 \'{\"gone\":88,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold risk2-flow 100 30 60 10 97260 240 \'{\"fails\":0.3}\'
+hold attacker7-byhand \'{\"K\":3,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1},\"asks\":false}\' 88521 88522 88523
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":300}\' 88431 88432 88433
+hold attacker7-windows \'{\"M\":4,\"launch\":3,\"begin\":10,\"pm\":60,\"gone\":{\"1\":[[0,9000]],\"2\":[[0,15000]],\"3\":[[0,5000]]}}\' 94 95 96
+hold conv6-later \'{\"omit\":0,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":42}\'
+hold attacker4-start \'{\"seed\":97106}\'
+hold risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88403
+hold omit5 omit=3,left=145,pm=60 7301 7302 7303 7304 7305 7306 7307 7308
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+hold conv5-left \'{\"M\":12,\"pm\":120,\"left\":55,\"omit\":2}\' 7601 7602 7603 7604
+hold conv6-later \'{\"omit\":3,\"wait\":5,\"pm\":60}\' 7701 7702 7703 7704
+hold attacker7-byhand \'{\"K\":3,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true,\"asks\":false}\' 88511 88512 88513
+hold risk-many 60 8 50
+hold risk2-flow 100 30 120 4 97257 240 \'{\"short\":0.5}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":900}\' 97529 97530 97531
+hold risk-stale 60 24 10 stale 60 60 8
+hold conv4-part 2 4 0 100 120 0 200 800 5008,5009,5010,5011,5012,5013,5014,5015
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 97613 97614 97615
+hold long7 \'{\"gone\":133,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[0,6000]]},\"habit\":{\"takes\":[200,1200]}}\' 94 95 96
+hold lossy 40 30 120 0 73 \'{\"loses\":0.4}\'
+hold risk2-flow 120 40 60 8 173
+hold risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":45}\' 901 902 903 904
+hold starts outage-hang 120 12
+hold attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 401
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":69,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold risk2-flow 100 30 120 4 805 240 \'{\"short\":0.5}\'
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 401 402 403
+hold conv4-part 2 4 1 112 120 0 200 1500 7217,7218,7219,7220,7221,7222,7223,7224
+hold risk2-flow 120 40 60 6 92
+hold attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+hold long7 \'{\"gone\":23,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold long7 \'{\"gone\":40,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold attacker4-start \'{\"seed\":97118,\"X\":240,\"XM\":8,\"his\":\"unit\",\"pm\":120}\'
+hold risk2-flow 120 40 60 10 176
+hold long7 \'{\"gone\":260,\"near\":25,\"left\":30,\"pm\":120}\' 97467 97468 97469 97470
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"km\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"h\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker-dry 40 101 60 dry 100 52
+hold attacker6-rec \'{\"pat\":\"ee\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"none\"}\' 97103 97104 97105
+hold attacker6-rec \'{\"pat\":\"kkmm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":640}\' 88401 88402 88403
+hold lossy 30 25 60 0 74 \'{\"short\":0.5}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88106
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+hold conv-stream 80 40 120 6 72
+hold lossy 40 30 120 0 802 \'{\"loses\":0.4}\'
+hold attacker7-byhand \'{\"K\":1,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 88501 88502 88503
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":530}\' 88401 88402 88403
+hold attacker7-windows \'{\"M\":4,\"launch\":2,\"begin\":10,\"gone\":{\"2\":[[0,9000]],\"3\":[[0,15000]]}}\' 91 92 93
+hold risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7}\' 5444 5445 5446 5447 5448 5449
+hold conv4-part 2 4 1 112 120 0 200 2000 5344,5345,5346,5347,5348,5349,5350,5351
+hold lossy 40 30 120 0 72 \'{\"nulls\":0.1}\'
+hold risk2-window 120 resume 112 0 79
+hold omit5 omit=5,left=145,M=4 7301 7302 7303 7304 7305 7306 7307 7308
+hold starts outage-reads 60 97243
+hold conv6-later \'{\"omit\":4,\"wait\":80,\"pm\":60}\' 7701 7702 7703 7704
+hold conv4-part 2 1 1 105 120 300 40 250 721,722,723,724,725,726
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+hold conv-stream 60 30 60 10 72
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":70,\"omit\":4}\' 8841 8842 8843 8844
+hold lossy 60 6 60 0 72 \'{\"perSec\":2}\'
+hold risk2-flow 60 30 60 10 171
+hold risk4-start \'{\"N\":14,\"M\":2,\"S\":3,\"pm\":120,\"left\":[8,140]}\' 901 902 903 904
+hold attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"ctl\":true}\' 88101 88102 88103
+hold attacker4-start \'{\"seed\":97115,\"X\":120,\"XM\":8,\"his\":\"worst\"}\'
+hold long7 \'{\"gone\":80,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold long7 \'{\"gone\":55,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold attacker4-start \'{\"seed\":573,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+hold attacker7-byhand \'{\"K\":2,\"M\":12,\"N\":36,\"gap\":6,\"habit\":{\"perSec\":1}}\' 81 82 83
+hold conv6-later \'{\"omit\":4,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"h\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":260,\"near\":25,\"left\":60,\"pm\":60}\' 97471 97472 97473 97474
+hold attacker6-rec \'{\"pat\":\"kkmm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-start 10 30 20 4 125 120 123
+hold lossy 40 30 60 0 808 \'{\"perSec\":1}\'
+hold starts two-outage-hang 60 13
+hold attacker4-start \'{\"seed\":97124,\"habit\":{\"hangs\":0.2}}\'
+hold lossy 30 25 60 0 71 \'{\"loses\":0.4}\'
+hold risk2-flow 100 30 60 10 802 240 \'{\"fails\":0.3}\'
+hold omit5 omit=2,left=60,M=6 7101 7102 7103 7104 7105 7106 7107 7108
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":90}\' 97556 97557 97558
+hold attacker3-flow 90 40 60 8 new 806
+hold omit5 omit=3,left=145,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+hold long7 \'{\"gone\":31,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":[25,140]}\' 901 902 903 904
+hold attacker6-rec \'{\"M\":5,\"miss\":[-1,-2,-3],\"pat\":\"mm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 120 0 71 \'{\"perSec\":4}\'
+hold long7 \'{\"gone\":55,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+hold conv4-part 2 4 0 100 120 0 200 1500 5040,5041,5042,5043,5044,5045,5046,5047
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mh\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-turn \'{\"hangs\":1}\' 40 8 120 151
+hold risk2-flow 100 30 120 4 808 240 \'{\"short\":0.5}\'
+hold attacker5-once norec 2 2 4 118 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold risk4-start \'{\"N\":8,\"M\":4,\"pm\":60,\"left\":30}\' 5648 5649 5650 5651 5652 5653 5654 5655
+hold attacker7-byhand \'{\"K\":4,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 97607 97608 97609
+hold risk-stale 120 100 10 stale 100 60 8
+hold lossy 30 25 60 0 803 \'{\"loses\":0.4}\'
+hold conv6-later \'{\"omit\":6,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mem\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":6,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker4-start \'{\"seed\":581,\"habit\":{\"short\":0.5}}\'
+hold omit5 omit=3,left=130,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker6-rec \'{\"M\":2,\"pat\":\"mmkk\",\"near\":2,\"left\":30,\"pm\":120}\' 81070 81071 81072
+hold lossy 60 6 60 0 72 \'{\"perSec\":1}\'
+hold conv6-later \'{\"omit\":8,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kkm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mkm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-turn \'{\"hangs\":1}\' 40 8 120 153
+hold conv-back price 112 81 0 6
+hold attacker7-byhand \'{\"K\":1,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true}\' 88511 88512 88513
+hold omit5 omit=3,left=60,age=300 7101 7102 7103 7104 7105 7106 7107 7108
+hold lossy 40 30 120 0 97283 \'{\"nulls\":0.1}\'
+hold omit5 omit=0,left=40 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv6-later \'{\"omit\":4,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-start 10 5 0 10 120 60 124
+hold omit5 omit=3,left=118 7301 7302 7303 7304 7305 7306 7307 7308
+hold long7 \'{\"gone\":12,\"near\":25,\"left\":30,\"pm\":60}\' 97399 97400 97401 97402
+hold conv7-roll \'{\"K\":0,\"asks\":false}\' 301
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":100,\"omit\":2}\' 7601 7602 7603 7604
+hold conv5-left \'{\"M\":12,\"pm\":60,\"left\":121,\"omit\":2}\' 7601 7602 7603 7604
+hold omit5 omit=8,left=120 7301 7302 7303 7304 7305 7306 7307 7308
+hold long7 \'{\"gone\":23,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"none\"}\' 97100 97101 97102
+hold attacker6-rec \'{\"pat\":\"m\",\"near\":0,\"left\":60}\' 97303 97304 97305 97306
+hold conv6-later \'{\"omit\":4,\"wait\":5,\"pm\":60}\' 7701 7702 7703 7704
+hold long7 \'{\"gone\":88,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold lossy 60 6 60 0 71 \'{\"loses\":0.4}\'
+hold conv4-part 2 4 0 112 120 0 200 1500 97143,97144,97145,97146,97147,97148,97149,97150
+hold lossy 30 25 60 0 802 \'{\"short\":0.5}\'
+hold starts outage-fail 120 13
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":640}\' 88401 88402 88403
+hold conv6-later \'{\"omit\":1,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":69,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold starts node 120 11
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+hold lossy 40 30 60 0 803 \'{\"perSec\":1}\'
+hold attacker7-windows \'{\"M\":4,\"launch\":3,\"begin\":10,\"pm\":60,\"gone\":{\"1\":[[0,9000]],\"2\":[[0,15000]],\"3\":[[0,5000]]}}\' 91 92 93
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+hold conv6-later \'{\"omit\":4,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 97278 \'{\"short\":0.5}\'
+hold lossy 30 25 60 0 811 \'{\"short\":0.5}\'
+hold long7 \'{\"gone\":74,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker7-byhand \'{\"K\":2,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"fails\":0.3}}\' 97634 97635 97636
+hold conv4-part 2 4 1 118 120 0 200 2000 5416,5417,5418,5419,5420,5421,5422,5423
+hold risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":60}\' 5546 5547 5548 5549 5550 5551
+hold conv4-part 2 4 0 112 120 0 200 800 5080,5081,5082,5083,5084,5085,5086,5087
+hold attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+hold conv3-start 20 3 0 20 112 120 97139
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"asks\":false}\' 88501 88502 88503
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":640}\' 88401 88402 88403
+hold conv-atonce 80 80 120 0 97300
+hold long7 \'{\"gone\":260,\"near\":25,\"left\":30,\"pm\":60}\' 97463 97464 97465 97466
+hold lossy 40 30 120 0 73 \'{\"perSec\":2}\'
+hold attacker6-rec \'{\"pat\":\"mh\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":4,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kh\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":4,\"pm\":120,\"left\":121,\"omit\":2}\' 7601 7602 7603 7604
+hold lossy 30 25 60 0 801 \'{\"perSec\":1}\'
+hold long7 \'{\"gone\":88,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold attacker7-byhand \'{\"K\":2,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1},\"asks\":false}\' 88521 88522 88523
+hold starts two-outage-reads 120 13
+hold attacker6-rec \'{\"pat\":\"kh\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-flow 100 30 120 4 807 240 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"M\":2,\"pat\":\"mmk\",\"near\":0,\"left\":36,\"pm\":120}\' 81060 81061 81062
+hold conv6-later \'{\"omit\":5,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006 82007
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":100,\"omit\":3}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+hold conv3-start 20 3 0 20 124 120 97142
+hold conv4-part 2 4 1 100 120 0 200 2000 5280,5281,5282,5283,5284,5285,5286,5287
+hold long7 \'{\"gone\":64,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+hold attacker5-once norec 3 2 4 50 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold conv6-later \'{\"omit\":8,\"wait\":5,\"pm\":60}\' 7701 7702 7703 7704
+hold conv-back worst 75 85 0 6
+hold attacker6-rec \'{\"M\":4,\"pat\":\"mmkmmk\",\"near\":0,\"left\":80,\"pm\":120}\' 81270 81271 81272
+hold lossy 30 25 60 0 97273 \'{\"nulls\":0.1}\'
+hold omit5 omit=5,left=145,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 84 85 86
+hold risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":610}\' 97538 97539 97540
+hold starts node 60 13
+hold conv-atonce 80 80 120 0 71
+hold risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":41}\'
+hold long7 \'{\"gone\":79,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold conv4-part 3 6 0 110 120 0 40 250 309,310,311,312,313,314,315,316
+hold attacker4-start \'{\"seed\":554,\"M\":8,\"S\":4,\"gap\":18,\"N\":8}\'
+hold conv4-part 2 4 0 100 120 0 200 800 5016,5017,5018,5019,5020,5021,5022,5023
+hold risk2-flow 100 30 60 10 811 240 \'{\"fails\":0.3}\'
+hold starts outage-hang 120 97242
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4,\"pm\":120,\"alone\":true}\' 88531 88532 88533
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":46,\"gap\":10,\"gone\":530}\' 88401
+hold risk7-long \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+hold omit5 omit=6,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv4-part 2 4 0 118 120 0 200 1500 97183,97184,97185,97186,97187,97188,97189,97190
+hold risk4-start \'{\"N\":14,\"M\":14,\"pm\":120,\"left\":45}\' 901 902 903 904
+hold lossy 30 25 60 0 71 \'{\"perSec\":2}\'
+hold long7 \'{\"gone\":95,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold risk4-start \'{\"kind\":\"lists\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7,\"sick\":7000}\' 5570 5571 5572 5573 5574 5575
+hold attacker3-flow 90 40 60 8 flat 2
+hold attacker6-rec \'{\"pat\":\"mkm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 804 \'{\"perSec\":1}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300}\' 88401 88402 88403
+hold attacker6-rec \'{\"M\":2,\"pat\":\"hemmmkmek\",\"near\":0,\"left\":140,\"pm\":60}\' 81160 81161 81162
+hold attacker3-refused 60 60 0.7 1 1 8
+hold long7 \'{\"gone\":64,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold conv4-part 2 4 1 118 120 0 200 1500 5392,5393,5394,5395,5396,5397,5398,5399
+hold conv3-turn \'{\"hangs\":1}\' 40 8 120 241
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":145,\"omit\":5}\' 8801 8802 8803 8804
+hold long7 \'{\"gone\":90,\"near\":25,\"left\":30,\"pm\":120}\' 97435 97436 97437 97438
+hold conv-issue620 400 60
+hold risk7-long2 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"habit\":{\"perSec\":1},\"gone\":600,\"farask\":\"hold\"}\' 7401 7402
+hold lossy 60 6 60 0 72 \'{\"nulls\":0.1}\'
+hold attacker7-byhand \'{\"K\":1,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 97601 97602 97603
+hold conv3-turn \'{\"hangs\":1}\' 40 8 120 97668
+hold lossy 30 25 60 0 805 \'{\"perSec\":1}\'
+hold omit5 omit=0,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":530}\' 97523 97524 97525
+hold lossy 40 40 60 0 71 \'{\"short\":0.5}\'
+hold attacker7-byhand \'{\"K\":2,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true,\"asks\":false}\' 88511 88512 88513
+hold attacker3-flow 90 40 60 8 flat 5
+hold lossy 40 30 60 0 801 \'{\"perSec\":1}\'
+hold attacker3-flow 90 40 60 8 new 1
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88101
+hold risk2-flow 100 30 60 10 73 240 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"M\":6,\"pat\":\"\",\"near\":2,\"left\":36,\"pm\":60}\' 82003 82004
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"when\":\"launch\"}\' 88421 88422 88423
+hold attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+hold risk2-flow 100 30 120 4 97256 240 \'{\"short\":0.5}\'
+hold risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":110,\"part\":0.5}\' 5468 5469 5470 5471 5472 5473
+hold attacker3-flow 90 40 60 8 new 807
+hold conv6-later \'{\"omit\":2,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 88401 88402 88403
+hold long7 \'{\"gone\":74,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold conv4-part 2 4 0 100 120 0 200 2000 97207,97208,97209,97210,97211,97212,97213,97214
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":145,\"omit\":3}\' 7601 7602 7603 7604
+hold risk3-mix \'{\"N\":24,\"M\":2,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":41}\'
+hold conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false}\' 302
+hold attacker6-rec \'{\"M\":6,\"pat\":\"\",\"near\":2,\"left\":36,\"pm\":60}\' 82001 82002
+hold long7 \'{\"gone\":110,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold lossy 40 30 120 0 97282 \'{\"loses\":0.4}\'
+hold conv6-later \'{\"omit\":5,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 806 \'{\"short\":0.5}\'
+hold risk2-flow 120 40 60 6 97254
+hold risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":42}\'
+hold attacker5-once norec 2 2 4 100 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":55}\' 8821 8822 8823 8824
+hold conv5-left \'{\"M\":12,\"pm\":120,\"left\":121,\"omit\":3}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":80,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold conv6-later \'{\"omit\":2,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+hold long7 \'{\"gone\":88,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"pat\":\"kkm\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":6,\"pm\":120,\"left\":100,\"omit\":5}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"m\",\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-start 10 5 0 10 105 60 127
+hold conv6-later \'{\"omit\":6,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 118 120 0 200 800 5368,5369,5370,5371,5372,5373,5374,5375
+hold long7 \'{\"gone\":170,\"near\":25,\"left\":60,\"pm\":60}\' 97455 97456 97457 97458
+hold risk-many 60 30 60
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"fails\"}\' 97025 97026 97027
+hold lossy 60 6 60 0 72 \'{\"loses\":0.4}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":450}\' 88401 88402 88403
+hold risk2-flow 120 40 60 8 811
+hold long7 \'{\"gone\":64,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold lossy 30 25 60 0 97276 \'{\"perSec\":1}\'
+hold attacker6-rec \'{\"pat\":\"kh\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-start 10 5 0 10 116 60 128
+hold risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":110,\"part\":0.5}\' 5462 5463 5464 5465 5466 5467
+hold risk2-window 120 limit 20 60 73
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":30,\"gap\":10,\"gone\":120}\' 88201
+hold conv3-start 20 3 0 20 124 120 97141
+hold lossy 30 25 60 0 802 \'{\"perSec\":1}\'
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=2,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv4-part 2 4 0 112 120 0 200 800 5072,5073,5074,5075,5076,5077,5078,5079
+hold attacker7-windows \'{\"M\":3,\"begin\":20,\"N\":24,\"gap\":18,\"two\":20000,\"gone\":{\"1\":[[0,9000]],\"2\":[[4000,14000]]}}\' 91 92 93 94 95 96
+hold attacker3-flow 90 40 60 8 new 809
+hold lossy 30 25 60 0 72 \'{\"lag\":20}\'
+hold risk2-flow 100 30 60 10 803 240 \'{\"fails\":0.3}\'
+hold omit5 omit=2,left=36,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+hold lossy 40 30 60 0 71 \'{\"perSec\":2}\'
+hold starts two-outage-hang 120 11
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 7217 7218 7219 7220 7221 7222 7223 7224
+hold lossy 40 30 60 0 805 \'{\"perSec\":1}\'
+hold attacker6-rec \'{\"pat\":\"h\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-flow 100 30 120 4 801 240 \'{\"short\":0.5}\'
+hold starts clean 60 11
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+hold omit5 omit=3,left=102 7301 7302 7303 7304 7305 7306 7307 7308
+hold attacker7-byhand \'{\"K\":4,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1}}\' 97640 97641 97642
+hold conv4-part 2 4 1 105 120 0 200 2000 711,712,713,714,715,716
+hold lossy 40 30 120 0 71 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"M\":4,\"miss\":[-1,-2],\"pat\":\"mm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"K\":1,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"short\":0.5}}\' 97628 97629 97630
+hold attacker3-refused 60 60 0.7 97661 1 8
+hold conv6-later \'{\"omit\":2,\"wait\":25}\' 9731
+hold conv-dry2 24 100 120 1 12 1
+hold attacker6-rec \'{\"pat\":\"mmmmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+hold conv4-part 2 4 0 118 120 0 200 1500 97175,97176,97177,97178,97179,97180,97181,97182
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":640}\' 88401 88402 88403
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":90}\' 97484 97485 97486
+hold conv6-later \'{\"omit\":5,\"wait\":40,\"pm\":60}\' 97371 97372 97373 97374
+hold attacker6-rec \'{\"M\":4,\"pat\":\"mm\",\"near\":0,\"left\":45,\"pm\":120,\"miss\":[-1,-2]}\' 81260 81261 81262
+hold attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 60 6 120 0 71 \'{\"perSec\":2}\'
+hold attacker7-byhand \'{\"K\":1,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1},\"asks\":false}\' 88521 88522 88523
+hold risk4-start \'{\"kind\":\"fails\",\"N\":4,\"M\":2,\"left\":110,\"part\":0.5}\' 5456 5457 5458 5459 5460 5461
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 7201 7202 7203 7204 7205 7206 7207 7208
+hold long7 \'{\"gone\":79,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"kind\":\"none\",\"N\":6,\"M\":3,\"pm\":60,\"lonely\":400}\' 901 902 903 904
+hold lossy 40 30 60 0 811 \'{\"perSec\":1}\'
+hold attacker6-rec \'{\"pat\":\"mh\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=3,left=110 7101 7102 7103 7104 7105 7106 7107 7108
+hold lossy 30 25 120 0 72 \'{\"perSec\":4}\'
+hold conv-back price 112 97664 0 6
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":121,\"omit\":3}\' 9911 9912 9913 9914
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88401 88402 88403
+hold attacker7-windows \'{\"gone\":{\"1\":[[0,6000]],\"2\":[[0,9000]]}}\' 71
+hold attacker6-rec \'{\"pat\":\"e\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv-atonce 60 60 60 0 62
+hold attacker6-rec \'{\"pat\":\"eee\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 7233 7234 7235 7236 7237 7238 7239 7240
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+hold risk4-400 120 702 restart
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":60}\' 97343 97344 97345 97346
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"launch\"}\' 97082 97083 97084
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":610}\' 97526 97527 97528
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"kkmm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"hm\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"M\":6,\"pat\":\"emkm\",\"near\":2,\"left\":30,\"pm\":120,\"miss\":[-1,-2]}\' 81000 81001 81002
+hold conv6-later \'{\"omit\":2,\"wait\":5,\"pm\":120}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+hold conv4-part 2 4 0 116 120 0 200 2000 7541,7542,7543,7544,7545,7546,7547,7548
+hold attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":64,\"near\":0,\"left\":60,\"pm\":120}\' 7801 7802 7803 7804
+hold long7 \'{\"gone\":95,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":1,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold starts node 60 12
+hold risk2-flow 100 30 60 10 805 240 \'{\"fails\":0.3}\'
+hold conv7-roll \'{\"K\":40,\"roll\":24,\"asks\":false}\' 97651 97652
+hold attacker6-rec \'{\"M\":6,\"pat\":\"kekk\",\"near\":1,\"left\":60,\"pm\":60}\' 81110 81111 81112
+hold risk2-flow 100 30 60 10 71 240 \'{\"short\":0.5}\'
+hold conv5-left \'{\"M\":12,\"pm\":120,\"left\":55,\"omit\":5}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+hold long7 \'{\"gone\":40,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold long7 \'{\"gone\":31,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold long7 \'{\"gone\":79,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":120}\' 88401 88402 88403
+hold conv6-later \'{\"omit\":0,\"wait\":25}\' 70101 70102 70103 70104
+hold conv6-later \'{\"omit\":0,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 802 \'{\"loses\":0.4}\'
+hold conv-idle 400 60 1500
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":0,\"left\":60}\' 97319 97320 97321 97322
+hold attacker5-once norec 5 2 4 100 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold conv5-left \'{\"left\":100,\"mode\":\"dice\",\"sick\":60000,\"lists\":0.5,\"M\":2,\"near\":2,\"far\":2}\' 5801 5802 5803 5804 5805 5806 5807 5808 5809 5810 5811 5812
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 401
+hold lossy 30 25 60 0 72 \'{\"perSec\":2}\'
+hold attacker6-rec \'{\"pat\":\"h\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv-back worst 60 85 0 6
+hold conv3-turn \'{\"hangs\":1}\' 40 8 60 97666
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"ee\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker4-start \'{\"seed\":523,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold lossy 40 40 60 0 73 \'{\"loses\":0.4}\'
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"clean\"}\' 97004 97005 97006
+hold attacker6-rec \'{\"pat\":\"me\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv-dry2 40 100 60 1 1 1
+hold long7 \'{\"gone\":69,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":30}\' 901 902 903 904
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 0 110 120 0 40 250 309,310,311,312,313,314,315,316
+hold risk4-start \'{\"kind\":\"slow\",\"N\":4,\"M\":2,\"left\":80}\' 5522 5523 5524 5525 5526 5527
+hold attacker4-start \'{\"seed\":526,\"M\":24,\"S\":2,\"gap\":4,\"pm\":120}\'
+hold attacker6-rec \'{\"M\":4,\"miss\":[-1,-2],\"pat\":\"mm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 0 118 120 0 200 1500 5184,5185,5186,5187,5188,5189,5190,5191
+hold conv4-part 2 4 1 112 120 0 200 2000 5352,5353,5354,5355,5356,5357,5358,5359
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":300}\' 88401 88402 88403
+hold conv6-later \'{\"omit\":1,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 810 \'{\"nulls\":0.1}\'
+hold omit5 omit=2,left=40,M=6 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv4-part 2 4 0 112 120 0 200 1500 97151,97152,97153,97154,97155,97156,97157,97158
+hold attacker3-flow 90 40 60 8 flat 4
+hold attacker4-start \'{\"seed\":531,\"M\":16,\"S\":2,\"gap\":15,\"N\":12}\'
+hold attacker6-rec \'{\"pat\":\"hm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+hold conv6-later \'{\"omit\":4,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"km\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv-atonce 40 40 60 0 97293
+hold omit5 omit=3,left=60,near=0 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv7-roll \'{\"K\":16,\"roll\":24,\"asks\":false,\"habit\":{\"perSec\":1}}\' 302
+hold conv6-later \'{\"omit\":4,\"wait\":25,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"clean\"}\' 97001 97002 97003
+hold lossy 30 25 60 0 806 \'{\"perSec\":1}\'
+hold conv7-away \'{\"gone\":70,\"left\":40,\"near\":0,\"pm\":120}\' 88701 88702 88703
+hold risk4-start \'{\"N\":6,\"M\":3,\"pm\":60,\"left\":30}\' 5608 5609 5610 5611 5612 5613 5614 5615
+hold conv7-away \'{\"gone\":70,\"left\":34,\"near\":1,\"pm\":60}\' 9070 9170 9270
+hold conv7-roll \'{\"K\":40,\"roll\":24,\"asks\":false,\"habit\":{\"perSec\":1}}\' 88601 88602
+hold conv6-later \'{\"omit\":6,\"wait\":40,\"pm\":120}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":12,\"pm\":120,\"left\":100,\"omit\":3}\' 7601 7602 7603 7604
+hold lossy 30 25 60 0 73 \'{\"loses\":0.4}\'
+hold risk2-flow 100 30 120 4 71 240 \'{\"loses\":0.4}\'
+hold lossy 40 30 120 0 97286 \'{\"perSec\":1}\'
+hold attacker6-rec \'{\"pat\":\"e\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":5,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker5-once norec 2 2 4 50 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold attacker6-rec \'{\"pat\":\"kkmm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"hm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":6,\"pm\":120,\"left\":55,\"omit\":3}\' 7601 7602 7603 7604
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":64}\' 7701 7702 7703 7704
+hold omit5 omit=2,left=52 7101 7102 7103 7104 7105 7106 7107 7108
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530,\"left\":40}\' 88411 88412 88413
+hold conv6-later \'{\"omit\":8,\"wait\":40,\"pm\":60}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":0,\"left\":130}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":3,\"wait\":15}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"K\":0,\"M\":12,\"N\":36,\"gap\":6,\"alone\":true,\"habit\":{\"perSec\":1},\"asks\":false}\' 88521 88522 88523
+hold long7 \'{\"gone\":23,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold lossy 60 6 60 0 73 \'{\"perSec\":1}\'
+hold risk2-flow 120 40 60 8 809
+hold attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[0,6000]]},\"habit\":{\"takes\":[200,1200]}}\' 91 92 93
+hold conv3-start 4 2 0 8 110 120 232
+hold conv4-part 2 4 1 118 120 0 100 1000 251,252,253,254,255,256
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88105
+hold long7 \'{\"gone\":80,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold conv4-part 2 4 0 112 120 0 200 2000 5120,5121,5122,5123,5124,5125,5126,5127
+hold conv4-part 2 4 1 118 120 0 200 1500 7517,7518,7519,7520,7521,7522,7523,7524
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":47,\"near\":25,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":55}\' 70171 70172 70173 70174
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530,\"left\":40}\' 88411 88412 88413
+hold attacker6-rec \'{\"M\":4,\"miss\":[-1,-2],\"pat\":\"mmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":40,\"near\":0,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold long7 \'{\"gone\":74,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold conv6-later \'{\"omit\":6,\"wait\":40,\"pm\":60}\' 7701 7702 7703 7704
+hold omit5 omit=3,left=60,M=6 7101 7102 7103 7104 7105 7106 7107 7108
+hold long7 \'{\"gone\":79,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold starts outage-hang 60 97241
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 88401 88402 88403
+hold conv7-away \'{\"gone\":95,\"left\":36,\"near\":2,\"pm\":120}\' 88701 88702 88703
+hold risk2-flow 120 40 60 10 174
+hold lossy 30 25 120 0 72 \'{\"perSec\":2}\'
+hold lossy 40 30 120 0 809 \'{\"loses\":0.4}\'
+hold conv4-part 2 4 1 118 120 0 40 250 251,252,253,254,255,256
+hold attacker6-rec \'{\"pat\":\"kkm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"slow\"}\' 97067 97068 97069
+hold risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":20,\"seed\":43}\'
+hold attacker3-refused 60 60 0.7 97659 1 8
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":36}\' 7701 7702 7703 7704
+hold lossy 30 25 120 0 71 \'{\"perSec\":2}\'
+hold omit5 omit=5,left=120 7301 7302 7303 7304 7305 7306 7307 7308
+hold long7 \'{\"gone\":110,\"near\":25,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold conv6-later \'{\"omit\":3,\"wait\":40,\"pm\":60}\' 7701 7702 7703 7704
+hold lossy 60 6 120 0 72 \'{\"perSec\":2}\'
+hold lossy 30 25 60 0 74 \'{\"loses\":0.4}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300,\"when\":\"launch\"}\' 88421 88422 88423
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":42,\"slot\":400}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 116 120 0 200 2000 7225,7226,7227,7228,7229,7230,7231,7232
+hold long7 \'{\"gone\":170,\"near\":25,\"left\":30,\"pm\":120}\' 97451 97452 97453 97454
+hold conv4-part 2 4 1 118 120 0 200 1500 7217,7218,7219,7220,7221,7222,7223,7224
+hold attacker4-start \'{\"seed\":572,\"M\":24,\"S\":2,\"gap\":5,\"N\":24,\"pm\":120}\'
+hold attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,4000]],\"2\":[[0,9000]],\"3\":[[0,14000]]}}\' 94 95 96
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+hold risk2-flow 120 40 60 10 171
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"M\":2,\"pat\":\"mmmeehmme\",\"near\":1,\"left\":45,\"pm\":120}\' 81220 81221 81222
+hold attacker6-rec \'{\"pat\":\"mmm\",\"near\":1,\"left\":100,\"slot\":400}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 71 \'{\"lag\":20}\'
+hold attacker6-rec \'{\"pat\":\"hm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"reads\"}\' 97058 97059 97060
+hold conv4-part 2 4 1 118 120 1500 40 250 251,252,253,254,255,256
+hold starts two-outage-hang 60 97245
+hold long7 \'{\"gone\":79,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 8901 8902
+hold conv4-part 2 4 0 118 120 0 200 1500 5176,5177,5178,5179,5180,5181,5182,5183
+hold lossy 40 40 60 0 73 \'{\"short\":0.5}\'
+hold starts crash 60 12
+hold long7 \'{\"gone\":88,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold risk2-flow 100 30 60 10 71 240 \'{\"perSec\":2}\'
+hold attacker3-remade 60 same 1 6 40
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":130}\' 7701 7702 7703 7704
+hold lossy 30 25 120 0 73 \'{\"perSec\":2}\'
+hold conv4-part 2 4 1 100 120 0 200 800 5224,5225,5226,5227,5228,5229,5230,5231
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":450}\' 88401 88402 88403
+hold attacker4-start \'{\"seed\":584,\"habit\":{\"hangs\":0.2}}\'
+hold long7 \'{\"gone\":47,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold lossy 30 25 60 0 97279 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=5,left=145,pm=60 7301 7302 7303 7304 7305 7306 7307 7308
+hold risk7-long3 \'{\"M\":16,\"X\":4,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":300}\' 88401 88402 88403
+hold risk7-long \'{\"M\":15,\"X\":3,\"pm\":120,\"N\":50,\"gap\":5,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+hold attacker-spread 50 25 100 60
+hold risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":97671}\'
+hold risk2-flow 120 40 60 8 802
+hold conv6-later \'{\"omit\":1,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv7-away \'{\"gone\":0,\"left\":60,\"near\":2,\"pm\":120}\' 900 910 920
+hold conv4-part 2 4 1 118 120 600 40 250 701,702,703,704,705,706
+hold lossy 60 6 60 0 71 \'{\"fails\":0.3}\'
+hold starts clean 120 12
+hold attacker7-windows \'{\"begin\":-60,\"M\":4,\"gone\":{\"1\":[[0,5000]],\"2\":[[2000,11000]],\"3\":[[0,16000]]},\"habit\":{\"fails\":0.4}}\' 97580 97581 97582 97583 97584 97585
+hold risk7-long3 \'{\"M\":18,\"X\":6,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":600}\' 88301
+hold conv6-later \'{\"omit\":1,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":610}\' 97502 97503 97504
+hold attacker3-end 40 60 10 60 1 1 none
+hold conv6-later \'{\"omit\":2,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"N\":6,\"M\":3,\"pm\":120,\"left\":30}\' 5632 5633 5634 5635 5636 5637 5638 5639
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"mh\",\"wait\":20}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 97277 \'{\"short\":0.5}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":0,\"gone\":300}\' 88441 88442 88443
+hold lossy 60 6 120 0 73 \'{\"perSec\":2}\'
+hold risk2-flow 100 30 60 10 72 240 \'{\"lag\":20}\'
+hold conv7-away \'{\"gone\":110,\"left\":60,\"near\":0,\"pm\":60}\' 90110 91110 92110
+hold attacker7-windows \'{\"begin\":-90,\"M\":4,\"gone\":{\"1\":[[0,4000]],\"2\":[[0,9000]],\"3\":[[0,14000]]}}\' 91 92 93
+hold conv-atonce 16 15 60 0 54
+hold attacker-loss 16 15 60 0 54 0.4
+hold omit5 omit=3,left=100,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+hold risk2-flow 120 40 60 6 172
+hold conv6-later \'{\"omit\":6,\"wait\":80,\"pm\":120}\' 97375 97376 97377 97378
+hold attacker7-byhand \'{\"K\":2,\"alone\":true,\"M\":4,\"N\":16,\"gap\":20,\"habit\":{\"perSec\":1}}\' 87 88 89
+hold risk4-start \'{\"N\":20,\"M\":20,\"pm\":120,\"left\":30}\' 901 902 903 904
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":1,\"left\":100}\' 97331 97332 97333 97334
+hold conv3-start 20 3 0 20 105 120 128
+hold lossy 40 30 120 0 807 \'{\"loses\":0.4}\'
+hold attacker4-start \'{\"seed\":512}\'
+hold attacker5-once norec 2 2 4 90 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":1,\"left\":28}\' 7701 7702 7703 7704
+hold lossy 30 25 60 0 807 \'{\"loses\":0.4}\'
+hold conv6-later \'{\"omit\":2,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"kind\":\"lists\",\"N\":4,\"M\":2,\"left\":80,\"part\":0.7,\"sick\":7000}\' 5564 5565 5566 5567 5568 5569
+hold attacker7-byhand \'{\"K\":3,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true}\' 88511 88512 88513
+hold starts two-outage-reads 60 12
+hold lossy 30 25 60 0 97271 \'{\"nulls\":0.1}\'
+hold risk2-flow 120 40 60 6 173
+hold conv4-part 2 4 1 118 120 0 200 800 5376,5377,5378,5379,5380,5381,5382,5383
+hold long7 \'{\"gone\":64,\"near\":0,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold more reopen 40 60 43
+hold lossy 30 25 60 0 72 \'{\"perSec\":1}\'
+hold conv6-later \'{\"omit\":2,\"wait\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 0 112 120 0 200 2000 5128,5129,5130,5131,5132,5133,5134,5135
+hold lossy 30 25 60 0 807 \'{\"short\":0.5}\'
+hold long7 \'{\"gone\":79,\"near\":25,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold long7 \'{\"gone\":31,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+hold attacker6-rec \'{\"M\":4,\"miss\":[-1,-2],\"pat\":\"mmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 7601
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":55,\"omit\":5}\' 7601 7602 7603 7604
+hold attacker3-end 40 60 10 60 1 1 worst
+hold risk4-start \'{\"N\":8,\"M\":4,\"pm\":120,\"left\":30}\' 5664 5665 5666 5667 5668 5669 5670 5671
+hold long7 \'{\"gone\":47,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+hold lossy 30 25 60 0 78 \'{\"loses\":0.4}\'
+hold lossy 40 30 120 0 803 \'{\"loses\":0.4}\'
+hold attacker7-byhand \'{\"K\":1,\"M\":4,\"N\":24,\"gap\":10,\"alone\":true,\"asks\":false}\' 88511 88512 88513
+hold risk7-long3 \'{\"M\":18,\"X\":6,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":300}\' 88431 88432 88433
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":36}\' 70161 70162 70163 70164
+hold attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 401 402 403
+hold conv6-later \'{\"omit\":4,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-flow 100 30 60 10 97259 240 \'{\"fails\":0.3}\'
+hold attacker7-byhand \'{\"K\":3}\' 71 72
+hold omit5 omit=3,left=112 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv4-part 2 4 1 118 120 0 200 1500 7233,7234,7235,7236,7237,7238,7239,7240
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 88401 88402 88403
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 403
+hold risk4-start \'{\"kind\":\"launch\",\"N\":4,\"M\":4,\"pm\":60,\"left\":60}\' 901 902 903 904
+hold long7 \'{\"gone\":23,\"near\":25,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":60,\"omit\":4}\' 8841 8842 8843 8844
+hold attacker6-rec \'{\"pat\":\"mem\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mem\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":95,\"near\":0,\"left\":30,\"pm\":60}\' 7811 7812 7813 7814
+hold long7 \'{\"gone\":69,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold conv-back price 95 97663 0 6
+hold attacker6-rec \'{\"pat\":\"eee\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 118 120 0 200 1500 7241,7242,7243,7244,7245,7246,7247,7248
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":900}\' 97553 97554 97555
+hold risk4-start \'{\"kind\":\"none\",\"N\":6,\"M\":3,\"pm\":120,\"lonely\":1500}\' 901 902 903 904
+hold risk2-flow 100 30 120 4 812 240 \'{\"short\":0.5}\'
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":300}\' 88431 88432 88433
+hold attacker6-rec \'{\"pat\":\"kkm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":5,\"wait\":25,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"M\":6,\"pat\":\"emhmkk\",\"near\":2,\"left\":36,\"pm\":60}\' 81090 81091 81092
+hold long7 \'{\"gone\":64,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold conv4-part 2 4 1 100 120 0 200 800 5216,5217,5218,5219,5220,5221,5222,5223
+hold conv5-left \'{\"M\":12,\"pm\":60,\"left\":121,\"omit\":3}\' 7601 7602 7603 7604
+hold risk4-start \'{\"N\":6,\"M\":3,\"pm\":120,\"left\":30}\' 5624 5625 5626 5627 5628 5629 5630 5631
+hold risk7-long3 \'{\"M\":17,\"X\":5,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":900}\' 97541 97542 97543
+hold attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]]},\"habit\":{\"fails\":0.4}}\' 91 92 93 94 95 96
+hold attacker6-rec \'{\"pat\":\"mh\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":35,\"kind\":\"fails\"}\' 97028 97029 97030
+hold conv4-part 2 4 1 118 120 0 200 1500 7501,7502,7503,7504,7505,7506,7507,7508
+hold lossy 40 30 60 0 802 \'{\"perSec\":1}\'
+hold lossy 40 30 60 0 72 \'{\"perSec\":2}\'
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 7209 7210 7211 7212 7213 7214 7215 7216
+hold conv6-later \'{\"omit\":2,\"wait\":5,\"pm\":60}\' 7701 7702 7703 7704
+hold conv4-part 2 4 1 112 120 0 200 2000 5336,5337,5338,5339,5340,5341,5342,5343
+hold risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":80,\"seed\":42}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 97511 97512 97513
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kh\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":5,\"wait\":60,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 73 \'{\"perSec\":2}\'
+hold omit5 omit=6,left=120 7301 7302 7303 7304 7305 7306 7307 7308
+hold starts node 120 13
+hold conv6-later \'{\"omit\":6,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-start 10 5 0 10 124 60 97138
+hold lossy 40 30 120 0 97288 \'{\"perSec\":1}\'
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,M=4,near=3,far=3 7241 7242 7243 7244 7245 7246 7247 7248
+hold long7 \'{\"gone\":133,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+hold conv6-later \'{\"omit\":8,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"K\":0}\' 7601
+hold attacker6-rec \'{\"pat\":\"mmmmmm\",\"near\":1,\"left\":100}\' 97339 97340 97341 97342
+hold omit5 omit=2,left=26 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv5-left \'{\"M\":12,\"pm\":60,\"left\":55,\"omit\":2}\' 7601 7602 7603 7604
+hold attacker3-flow 90 40 60 8 new 804
+hold risk2-flow 120 40 60 8 97251
+hold conv7-roll \'{\"K\":40,\"roll\":24,\"asks\":false}\' 88601 88602
+hold attacker6-rec \'{\"pat\":\"mkm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 3 6 0 118 120 0 200 2000 251,252,253,254,255,256
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":640}\' 88401 88402 88403
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"when\":\"launch\"}\' 88421 88422 88423
+hold lossy 30 25 60 0 76 \'{\"short\":0.5}\'
+hold conv3-start 4 2 0 8 125 60 233
+hold conv-atonce 40 30 120 30 54
+hold conv3-start 4 2 0 8 125 60 133
+hold risk2-flow 100 30 60 10 812 240 \'{\"fails\":0.3}\'
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker4-start \'{\"seed\":563,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold starts outage-reads 120 13
+hold attacker5-once norec 3 2 4 10 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold risk2-flow 120 40 60 8 97250
+hold long7 \'{\"gone\":74,\"near\":25,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold conv4-part 2 4 1 90 120 600 40 250 861,862,863,864,865,866
+hold omit5 omit=8,left=138 7301 7302 7303 7304 7305 7306 7307 7308
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":720}\' 88401 88402 88403
+hold attacker4-none 60 591 1500 240
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"left\":40}\' 88302
+hold attacker7-windows \'{\"M\":3,\"begin\":20,\"N\":24,\"gap\":18,\"two\":20000,\"gone\":{\"1\":[[0,9000]],\"2\":[[4000,14000]]}}\' 91 92 93
+hold attacker6-rec \'{\"M\":6,\"pat\":\"mmm\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006
+hold conv5-left \'{\"left\":100,\"omit\":3}\' 8811 8812 8813 8814
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":64,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold long7 \'{\"gone\":47,\"near\":0,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+hold attacker6-rec \'{\"pat\":\"kh\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 112 120 0 200 1500 5328,5329,5330,5331,5332,5333,5334,5335
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 402
+hold lossy 40 30 60 0 73 \'{\"perSec\":1}\'
+hold conv5-left \'{\"M\":12,\"pm\":60,\"left\":55,\"omit\":5}\' 7601 7602 7603 7604
+hold conv6-later \'{\"omit\":2,\"wait\":80,\"pm\":60}\' 7701 7702 7703 7704
+hold omit5 omit=1,left=100 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker6-rec \'{\"M\":5,\"miss\":[-1,-2,-3],\"pat\":\"mmm\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv3-turn \'{}\' 40 8 120 141
+hold conv6-later \'{\"omit\":3,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv-atonce 60 60 60 0 61
+hold lossy 40 30 120 0 73 \'{\"lag\":20}\'
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":90}\' 97544 97545 97546
+hold attacker6-rec \'{\"pat\":\"mmmmmmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+hold lossy 60 6 60 0 71 \'{\"lag\":20}\'
+hold omit5 omit=2,left=40,pm=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv4-part 2 4 0 116 120 0 100 600 821,822,823,824,825,826,827,828
+hold conv5-left \'{\"M\":4,\"pm\":120,\"left\":121,\"omit\":5}\' 7601 7602 7603 7604
+hold conv5-left \'{\"M\":12,\"pm\":120,\"left\":121,\"omit\":2}\' 7601 7602 7603 7604
+hold conv7-away \'{\"gone\":150,\"left\":36,\"near\":2,\"pm\":60}\' 97481 97482 97483
+hold attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+hold omit5 omit=3,left=130,pm=60 7301 7302 7303 7304 7305 7306 7307 7308
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":100}\' 97347 97348 97349 97350
+hold conv4-part 2 4 0 90 120 0 200 2000 831,832,833,834,835,836
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":35,\"kind\":\"launch\"}\' 97079 97080 97081
+hold lossy 40 30 120 0 97281 \'{\"loses\":0.4}\'
+hold risk2-flow 120 40 60 8 801
+hold lossy 40 30 120 0 71 \'{\"perSec\":2}\'
+hold attacker3-refused 60 60 0.7 2 1 8
+hold attacker5-once norec 2 2 4 10 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+hold long7 \'{\"gone\":95,\"near\":0,\"left\":34,\"pm\":60}\' 7811 7812 7813 7814
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":64}\' 7701 7702 7703 7704
+hold long7 \'{\"gone\":40,\"near\":0,\"left\":100,\"pm\":120}\' 7801 7802 7803 7804
+hold attacker4-start \'{\"seed\":582,\"habit\":{\"short\":0.5}}\'
+hold conv6-later \'{\"omit\":5,\"wait\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":40,\"near\":0,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":1,\"left\":100,\"slot\":400}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":36}\' 7701 7702 7703 7704
+hold omit5 omit=5,left=130,M=4 7301 7302 7303 7304 7305 7306 7307 7308
+hold long7 \'{\"gone\":40,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold lossy 40 40 60 0 72 \'{\"loses\":0.4}\'
+hold omit5 omit=1,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv5-left \'{\"M\":6,\"pm\":120,\"left\":55,\"omit\":5}\' 7601 7602 7603 7604
+hold omit5 omit=3,left=130,M=6 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker6-rec \'{\"pat\":\"h\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 60 6 60 0 71 \'{\"short\":0.5}\'
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":530}\' 88401 88402 88403
+hold conv6-later \'{\"omit\":8,\"wait\":40,\"pm\":120}\' 7701 7702 7703 7704
+hold risk-limit 60 48 10 limit 8 30
+hold attacker6-rec \'{\"pat\":\"mkm\",\"near\":1,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":0,\"wait\":25}\' 8801 8802 8803 8804
+hold attacker6-rec \'{\"pat\":\"mkm\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 30 25 60 0 803 \'{\"short\":0.5}\'
+hold attacker6-rec \'{\"pat\":\"me\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk2-flow 120 40 60 8 806
+hold long7 \'{\"gone\":40,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold conv6-later \'{\"omit\":1,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 60 6 60 0 72 \'{\"lag\":20}\'
+hold conv6-later \'{\"omit\":3,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":74,\"near\":25,\"left\":60,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker6-rec \'{\"M\":6,\"pat\":\"mmmme\",\"near\":1,\"left\":140,\"pm\":60,\"miss\":[-1,-2]}\' 81250 81251 81252
+hold attacker6-rec \'{\"pat\":\"mmmm\",\"near\":0,\"left\":60}\' 97327 97328 97329 97330
+hold conv6-later \'{\"omit\":6,\"wait\":5,\"M\":6}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv-back price 95 81 0 6
+hold conv-atonce 40 40 60 0 71
+hold attacker4-start \'{\"seed\":585,\"X\":120,\"XM\":8,\"his\":\"all\",\"L\":16}\'
+hold attacker6-rec \'{\"pat\":\"kkmm\",\"near\":1,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"me\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold starts outage-hang 120 13
+hold conv6-later \'{\"omit\":2,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":170,\"near\":0,\"left\":30,\"pm\":60}\' 97443 97444 97445 97446
+hold conv6-later \'{\"omit\":3,\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=2,left=32,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv4-part 3 6 0 100 120 0 200 1500 97231,97232,97233,97234,97235,97236,97237,97238
+hold conv7-away \'{\"gone\":0,\"left\":60,\"near\":2,\"pm\":120}\' 88701 88702 88703
+hold omit5 omit=3,left=100,pm=60 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv3-start 20 3 0 20 112 120 97140
+hold risk4-start \'{\"N\":4,\"M\":2,\"pm\":60,\"left\":30}\' 5584 5585 5586 5587 5588 5589 5590 5591
+hold attacker6-rec \'{\"pat\":\"me\",\"near\":0,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":8,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":55,\"omit\":2}\' 7601 7602 7603 7604
+hold attacker5-once norec 3 2 4 100 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":48}\' 7701 7702 7703 7704
+hold conv6-later \'{\"omit\":4,\"wait\":60,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":8,\"wait\":5,\"pm\":120}\' 7701 7702 7703 7704
+hold conv4-part 2 4 1 118 120 0 200 1500 711,712,713,714,715,716
+hold conv5-left \'{\"left\":92,\"omit\":3,\"near\":0}\' 9911 9912 9913 9914
+hold conv4-part 2 4 0 118 120 0 200 800 5144,5145,5146,5147,5148,5149,5150,5151
+hold conv6-later \'{\"omit\":8,\"wait\":5}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold long7 \'{\"gone\":55,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+hold lossy 40 30 120 0 73 \'{\"perSec\":4}\'
+hold conv4-part 2 4 0 112 120 0 200 1500 5112,5113,5114,5115,5116,5117,5118,5119
+hold attacker6-rec \'{\"pat\":\"kmmmmmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+hold conv6-later \'{\"omit\":3,\"wait\":5,\"pm\":120}\' 7701 7702 7703 7704
+hold lossy 30 25 60 0 71 \'{\"fails\":0.3}\'
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"none\"}\' 97097 97098 97099
+hold conv6-later \'{\"omit\":8,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"M\":6,\"pat\":\"\",\"near\":2,\"left\":36,\"pm\":60}\' 82005 82006
+hold omit5 omit=5,left=100,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+hold risk-many 120 30 40
+hold long7 \'{\"gone\":88,\"near\":25,\"left\":100,\"pm\":60}\' 7801 7802 7803 7804
+hold conv4-part 2 4 1 118 120 1000 40 250 251,252,253,254,255,256
+hold attacker6-rec \'{\"pat\":\"me\",\"near\":1,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv-issue620 400 120
+hold risk4-start \'{\"N\":20,\"M\":10,\"pm\":120,\"left\":20,\"kind\":\"launch\"}\' 97085 97086 97087
+hold conv6-later \'{\"omit\":0,\"wait\":40}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"M\":6,\"pat\":\"ehkk\",\"near\":2,\"left\":36,\"pm\":60}\' 81090 81091 81092
+hold lossy 30 25 120 0 73 \'{\"perSec\":4}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":300,\"left\":40}\' 88411 88412 88413
+hold omit5 left=100,mode=dice,sick=60000,part=0.5,lists=0.5 7225 7226 7227 7228 7229 7230 7231 7232
+hold attacker6-rec \'{\"pat\":\"ee\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"e\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":3,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long \'{\"M\":13,\"X\":1,\"pm\":120,\"N\":50,\"gap\":5,\"gone\":600,\"farask\":\"hold\"}\' 7201 7202
+hold starts crash 60 13
+hold conv6-later \'{\"omit\":1,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88401 88402 88403
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+hold risk2-flow 100 30 120 4 71 240 \'{\"perSec\":4}\'
+hold attacker7-byhand \'{\"K\":2,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true}\' 402
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":1,\"left\":90}\' 7701 7702 7703 7704
+hold attacker4-start \'{\"seed\":545,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold long7 \'{\"gone\":79,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
+hold long7 \'{\"gone\":40,\"near\":0,\"left\":30,\"pm\":60}\' 97411 97412 97413 97414
+hold omit5 omit=1,left=30 7101 7102 7103 7104 7105 7106 7107 7108
+hold conv4-part 2 4 0 118 120 0 200 2000 5208,5209,5210,5211,5212,5213,5214,5215
+hold conv3-turn \'{\"hangs\":1}\' 40 8 60 153
+hold attacker6-rec \'{\"pat\":\"mmkmm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"M\":4,\"pat\":\"khhmkkkke\",\"near\":0,\"left\":45,\"pm\":60}\' 81030 81031 81032
+hold long7 \'{\"gone\":64,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold attacker7-byhand \'{\"K\":1,\"M\":30,\"N\":60,\"gap\":4,\"alone\":true,\"asks\":false}\' 88501 88502 88503
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":1,\"left\":100}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"left\":100,\"omit\":0}\' 8811 8812 8813 8814
+hold attacker7-windows \'{\"begin\":-60,\"M\":3,\"gone\":{\"1\":[[0,6000]],\"2\":[[3000,9000]]},\"habit\":{\"hangs\":0.15}}\' 91 92 93
+hold omit5 omit=2,left=44 7101 7102 7103 7104 7105 7106 7107 7108
+hold attacker6-rec \'{\"pat\":\"kmmmm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold lossy 40 30 120 0 72 \'{\"perSec\":4}\'
+hold attacker6-rec \'{\"pat\":\"ee\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv7-roll \'{\"K\":0,\"asks\":false,\"habit\":{\"perSec\":1}}\' 302
+hold attacker6-rec \'{\"pat\":\"h\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold starts two-outage-hang 120 13
+hold long7 \'{\"gone\":170,\"near\":25,\"left\":30,\"pm\":60}\' 97447 97448 97449 97450
+hold conv6-later \'{\"omit\":5,\"wait\":25,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-windows \'{\"begin\":-60,\"M\":4,\"gone\":{\"1\":[[0,5000]],\"2\":[[2000,11000]],\"3\":[[0,16000]]}}\' 97574 97575 97576 97577 97578 97579
+hold risk4-start \'{\"N\":5,\"M\":5,\"pm\":60,\"left\":30}\' 901 902 903 904
+hold attacker6-rec \'{\"pat\":\"kh\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv6-later \'{\"omit\":8,\"wait\":5,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold omit5 omit=5,left=60 7101 7102 7103 7104 7105 7106 7107 7108
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":90}\' 97496 97497 97498
+hold omit5 omit=2,left=40 7101 7102 7103 7104 7105 7106 7107 7108
+hold omit5 omit=5,left=130,pm=60 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv3-turn \'{\"hangs\":1}\' 40 8 120 141
+hold risk3-mix \'{\"N\":24,\"M\":4,\"pm\":120,\"gap\":5,\"restart\":95,\"seed\":41}\'
+hold conv6-later \'{\"omit\":5,\"wait\":5,\"pm\":60}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"mm\",\"near\":0,\"left\":60}\' 97311 97312 97313 97314
+hold attacker5-once norec 5 2 4 50 120 7401,7402,7403,7404,7405,7406,7407,7408 0 0
+hold attacker6-rec \'{\"pat\":\"e\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv4-part 2 4 1 118 120 0 200 1500 7541,7542,7543,7544,7545,7546,7547,7548
+hold conv3-turn \'{\"hangs\":1}\' 40 8 60 151
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":0,\"left\":140}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":14,\"X\":2,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":530}\' 97499 97500 97501
+hold conv5-left \'{\"M\":4,\"pm\":60,\"left\":145,\"omit\":5}\' 7601 7602 7603 7604
+hold risk2-flow 120 40 60 8 810
+hold risk2-flow 100 30 60 10 810 240 \'{\"fails\":0.3}\'
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600}\' 88104
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":32}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker-reopen 60 4 60 new 3
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":120}\' 88401 88402 88403
+hold attacker6-rec \'{\"when\":\"launch\",\"pat\":\"m\",\"wait\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold starts crash 60 11
+hold long7 \'{\"gone\":74,\"near\":25,\"left\":30,\"pm\":120}\' 7801 7802 7803 7804
+hold attacker4-start \'{\"seed\":503,\"X\":120,\"XM\":8,\"his\":\"unit\"}\'
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":50,\"kind\":\"fails\"}\' 97022 97023 97024
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":600}\' 88431 88432 88433
+hold attacker5-once norec 3 2 4 10 120 7401,7402,7403,7404,7405,7406,7407,7408 0 1
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":25,\"gap\":20,\"gone\":600}\' 88302
+hold omit5 omit=6,left=130 7101 7102 7103 7104 7105 7106 7107 7108
+hold risk-many 60 40 40
+hold attacker6-rec \'{\"pat\":\"mh\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":28}\' 7701 7702 7703 7704
+hold omit5 omit=3,left=130,near=0 7301 7302 7303 7304 7305 7306 7307 7308
+hold conv6-later \'{\"omit\":4,\"wait\":80,\"pm\":120}\' 7701 7702 7703 7704
+hold conv5-left \'{\"M\":12,\"pm\":120,\"left\":100,\"omit\":5}\' 7601 7602 7603 7604
+hold risk2-flow 100 30 120 4 804 240 \'{\"short\":0.5}\'
+hold risk2-flow 120 40 60 8 97249
+hold attacker6-rec \'{\"pat\":\"kmmm\",\"near\":1,\"left\":48}\' 7701 7702 7703 7704
+hold risk4-start \'{\"N\":8,\"M\":8,\"pm\":60,\"left\":45}\' 901 902 903 904
+hold long7 \'{\"gone\":31,\"near\":0,\"left\":30,\"pm\":120}\' 7811 7812 7813 7814
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":70}\' 901 902 903 904
+hold conv6-later \'{\"omit\":1,\"wait\":80,\"pm\":60}\' 7701 7702 7703 7704
+hold attacker6-rec \'{\"pat\":\"h\",\"near\":1,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"K\":2,\"asks\":false}\' 71 72
+hold risk7-long3 \'{\"M\":18,\"X\":6,\"pm\":120,\"N\":100,\"gap\":5,\"gone\":600}\' 88302
+hold risk4-start \'{\"N\":10,\"M\":10,\"pm\":60,\"left\":26,\"kind\":\"reads\"}\' 97046 97047 97048
+hold conv5-left \'{\"M\":12,\"pm\":60,\"left\":145,\"omit\":3}\' 70131 70132
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":1,\"left\":55}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker7-byhand \'{\"K\":0,\"M\":30,\"N\":60,\"gap\":4}\' 81 82 83
+hold attacker4-start \'{\"seed\":561,\"M\":16,\"S\":2,\"gap\":10,\"N\":16}\'
+hold attacker6-rec \'{\"pat\":\"kkm\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"hm\",\"near\":0,\"left\":42}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold attacker6-rec \'{\"pat\":\"kmm\",\"near\":0,\"left\":90}\' 7701 7702 7703 7704
+hold conv6-later \'{\"omit\":2,\"wait\":60,\"near\":0}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold risk7-long3 \'{\"M\":15,\"X\":3,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":600,\"left\":100}\' 7501 7502 7503
+hold attacker3-flow 90 40 60 10 flat 1
+hold attacker6-rec \'{\"pat\":\"km\",\"near\":0,\"left\":75}\' 7601 7602 7603 7604 7605 7606 7607 7608
+hold conv5-left \'{\"M\":6,\"pm\":60,\"left\":100,\"omit\":5}\' 7601 7602 7603 7604
+hold starts two-outage-reads 60 11
+hold long7 \'{\"gone\":110,\"near\":0,\"left\":30,\"pm\":60}\' 7801 7802 7803 7804
+hold risk7-long3 \'{\"M\":13,\"X\":1,\"pm\":60,\"N\":50,\"gap\":10,\"gone\":900}\' 97493 97494 97495
+hold conv-atonce 60 60 60 0 25
+hold long7 \'{\"gone\":95,\"near\":25,\"left\":34,\"pm\":120}\' 7811 7812 7813 7814
