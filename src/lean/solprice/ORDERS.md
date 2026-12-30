@@ -19,15 +19,21 @@ USD of one SOL as a number until the rule has spoken, then whole 1e-6 USD, once,
 ## What happens when
 | away | opening | closing |
 |---|---|---|
-| Pyth, or Jupiter, or one exchange | goes on, perhaps later | goes on |
+| Jupiter, or one exchange | goes on | goes on |
+| Pyth | **mostly none**: Jupiter's block is often some seconds old, and then no second maker is new enough (measured below) | same through the servers; on the chain it goes on (ops 15 and 16), for the robots take words of 10 s and go on without Pyth |
 | Pyth and Jupiter | none: one maker is left | none through the servers; the robots have the same sources and stop too |
-| the pools' node of one home | that home goes on with Pyth, Jupiter and the exchanges | same |
-| all nodes of one home | the other two homes fill | same |
+| the pools' node of one home | that home needs Pyth and Jupiter both, so it mostly has none; the other two fill, if their pools' node is another company's | same |
+| one of a home's two nodes | goes on | goes on |
+| both nodes of a home, or its price services | the other two homes fill | same |
 | one home, one feed or one server | the other two fill | same |
-| two homes | none: two signatures are needed | none through the servers; on the chain (ops 15 and 16) only while two robots post |
+| two homes | none: two signatures are needed | none through the servers; on the chain only while two robots post |
 | the sources differ by more than 1 % | none | none until they agree again; the last way out is Core's wind-down |
-| the feed on the chain is paused, or no longer fits | none, "closing works" | goes on |
+| the feed on the chain is paused, or no longer fits | none, "closing works" | goes on; but a feed process that is started again then refuses until it fits |
 | all robots | none once the feed is old | goes on through the servers |
+
+So **Pyth's key is needed for quick orders**, not only wished for.
+
+Taken for granted: the clock of a home's machine does not jump back (a price from before the jump could look as if it came after an order); Pyth's and the exchanges' own times are true to about a second; two of the three nodes of a home are not late at once.
 
 GET `/` says the last price for orders and its age, the limit, the nodes and every source. `PFP ALERT kind=order_price`: this home had no price for orders for 10 s.
 
