@@ -332,3 +332,18 @@ test("a node that quotes the address it was asked at, with the key in it: no log
     const all = r.logs.join("\n") + fs.readFileSync(path.join(r.dir, "health.json"), "utf8"); assert.match(all, /stage=post/); assert.match(all, /stage=tick/); assert.ok(!all.includes(key), all);
   }
 });
+test("`keepYoung`: a post goes out before its time when the feed itself is older than the set allows, and only then", async () => {
+  for (const [keepYoung, behind, posts] of [[true, 80, 2], [true, 70, 1], [false, 80, 1]] as const) {
+    const r = rig({ prices: pricesOf(() => said(r.now.ms, 100, 1, 0)), opts: { keepYoung } }), feed = r.conn.accounts.get(r.policies[0]!.policy.feed)!; feed.data.writeBigUInt64LE(BigInt(r.conn.slot), 24); await r.pusher.init(); await r.pusher.tick();
+    r.now.ms += 2_000; feed.data.writeBigUInt64LE(BigInt(r.conn.slot - behind), 24); await r.pusher.tick(); assert.equal(r.conn.sent.length, posts, `${keepYoung} ${behind}`);
+  }
+});
+test("50,000 random clocks: a price of at most 10 s is never said to be from the chain's future, nor older than 10 s and a second, nor younger than it is by more than the chain is behind", () => {
+  let seed = 5; const r = () => ((seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647); let now = 1_800_000_000, chain = now, stored = 0n;
+  for (let n = 0; n < 50_000; n++) {
+    // the chain's clock never goes back; it stands still, runs, or catches up with ours
+    now += 1 + Math.floor(r() * 10); chain = r() < 0.2 ? chain : Math.max(chain, now + 2 - Math.floor(r() * r() * 60)); const age = Math.floor(r() * 11), behind = now - chain, was = stored, pub = postTime(now - age, behind, was);
+    if (pub < was) continue; // the robot skips it: the program takes none that goes back
+    assert.ok(pub <= BigInt(chain), `${n}: ${pub} at ${chain}`); assert.ok(BigInt(chain) - pub <= 11n); assert.ok(BigInt(chain) - pub >= BigInt(age - Math.max(0, behind)), `${n}`); stored = pub;
+  }
+});

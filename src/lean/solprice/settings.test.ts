@@ -46,7 +46,7 @@ test("a settings file that was changed after the approval, a file that others ca
   const j = files(); fs.writeFileSync(path.join(j.homeDir, "key.json"), JSON.stringify([...j.keys[1]!.secretKey])); assert.throws(() => start(j.args, NOW), /not the key of robot robot-1/);
 });
 test("what stands on the chain has to fit: the three keys and no other, a majority, the limits, and no robot with power over the program", () => {
-  const f = files(), s = start(f.args, NOW).settings, keys = f.keys.map((k) => ({ key: k.publicKey, live: true })), params = { k: 2n, confCapBps: 100n, bandBps: 100n, maxAgeSecs: 30n }, set = { nLive: 3, params, keys };
+  const f = files(), s = start(f.args, NOW).settings, keys = f.keys.map((k) => ({ key: k.publicKey, live: true })), params = { k: 2n, confCapBps: 100n, bandBps: 100n, maxAgeSecs: 30n, maxAgeSlots: 75n }, set = { nLive: 3, params, keys };
   checkSet(s, set, []); assert.throws(() => checkSet(s, { ...set, keys: [...keys.slice(0, 2), { key: Keypair.generate().publicKey, live: true }] }, []), /other keys/); assert.throws(() => checkSet(s, { ...set, nLive: 5 }, []), /minority/);
   assert.throws(() => checkSet(s, { ...set, params: { ...params, confCapBps: 50n } }, []), /confCapBps/); assert.throws(() => checkSet(s, { ...set, params: { ...params, maxAgeSecs: 20n } }, []), /holes/); assert.throws(() => checkSet(s, set, [f.keys[2]!.publicKey.toBase58()]), /admin, guardian or pauser/);
 });
@@ -62,4 +62,9 @@ test("the entry refuses without the files and without a fitting approval, before
   const f = files({ approval: (x) => { x.mode = "dry"; } }), devnet = { PFP_EXPECT_GENESIS: GENESIS_HASH.mainnet, PFP_RPC_URL: "https://x.example", PFP_KEYPAIR: "/k", PFP_PROGRAM_ID: "p", PFP_SET: "s", PFP_PROVIDERS: "/p", PFP_CORE_PROGRAM: "c", PFP_RELAY_PROGRAM: "r" };
   const [a, b, c] = await Promise.all([run("src/lean-sol-pusher.ts", ["--live"]), run("src/lean-sol-pusher.ts", [...f.args, "--live"]), run("src/lean-pushfeed-pusher.ts", [], devnet)]);
   assert.equal(a.code, 1); assert.match(a.out, /refusing to start: --settings FILE is missing/); assert.equal(b.code, 1); assert.match(b.out, /approval is for a dry run/); assert.ok(!/SETTINGS|START/.test(b.out)); assert.equal(c.code, 1); assert.match(c.out, /mainnet/);
+});
+test("after a key was taken out of the set in haste the two other robots still start, and say who is missing; limits of the set that make holes are refused", () => {
+  const f = files(), s = start(f.args, NOW).settings, keys = f.keys.map((k, i) => ({ key: k.publicKey, live: i < 2 })), params = { k: 2n, confCapBps: 100n, bandBps: 100n, maxAgeSecs: 30n, maxAgeSlots: 75n }, all = keys.map((k) => ({ ...k, live: true }));
+  assert.deepEqual(checkSet(s, { nLive: 2, params, keys }, []), ["robot-3"]); assert.deepEqual(checkSet(s, { nLive: 3, params, keys: all }, []), []);
+  assert.throws(() => checkSet(s, { nLive: 3, params: { ...params, bandBps: 50n }, keys: all }, []), /bandBps/); assert.throws(() => checkSet(s, { nLive: 3, params: { ...params, maxAgeSlots: 100n }, keys: all }, []), /maxAgeSlots/);
 });

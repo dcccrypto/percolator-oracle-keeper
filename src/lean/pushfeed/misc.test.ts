@@ -200,3 +200,12 @@ test("start-up retry: rate limits / network blips are retried with backoff; a re
   assert.equal(k, 3);
   assert.ok(isTransient(new Error("failed to get recent blockhash: x")) && !isTransient(new Error("not a PushFeed set account")));
 });
+test("with `oneIsEnough` a spare node that is away does not stop a start, and the first one that is there is used; a wrong chain still does, and nobody there too", async () => {
+  const g: Record<string, string> = { "https://a": DEVNET_GENESIS, "https://b": DEVNET_GENESIS }, get = async (u: string) => { if (!(u in g)) throw new Error("away"); return g[u]!; }, ring = (...u: string[]) => new EndpointRing(u, DEVNET_GENESIS, get, stub, () => {}, async () => {});
+  await ring("https://a", "https://away").verifyAll(true); const r = ring("https://away", "https://b"); await r.verifyAll(true); assert.equal(r.index, 1); await assert.rejects(ring("https://a", "https://away").verifyAll(), /endpoint #1/);
+  g["https://b"] = MAINNET_GENESIS; await assert.rejects(ring("https://a", "https://b").verifyAll(true), /endpoint #1/); await assert.rejects(ring("https://x", "https://y").verifyAll(true), /no rpc endpoint/);
+});
+test("failover goes past a second node that is away to a third one", async () => {
+  const ring = new EndpointRing(["https://a", "https://b", "https://c"], DEVNET_GENESIS, async (u) => { if (u !== "https://c") throw new Error("away"); return DEVNET_GENESIS; }, () => stub());
+  await assert.rejects(ring.getBalance(SET)); assert.equal(ring.index, 0); await assert.rejects(ring.getBalance(SET)); assert.equal(ring.index, 2);
+});

@@ -30,15 +30,15 @@ async function main() {
 
   const nodes = new Map(home.rpc.map((r) => [r.url, r])), conns = new Map<string, Connection>(), socket = createKeepAliveFetch({ maxSockets: 4 }).fetch;
   const mk = (url: string) => { let c = conns.get(url); if (!c) conns.set(url, (c = new Connection(url, { commitment: "confirmed", disableRetryOnRateLimit: true, httpHeaders: nodes.get(url)!.headers, fetch: ((u: string, o: RequestInit) => socket(u, { ...o, signal: AbortSignal.timeout(4_000) })) as never }))); return c; };
-  const ring = new EndpointRing([...nodes.keys()], settings.genesis, (u) => mk(u).getGenesisHash(), mk, log); await ring.verifyAll();
+  const ring = new EndpointRing([...nodes.keys()], settings.genesis, (u) => mk(u).getGenesisHash(), mk, log); await ring.verifyAll(true);
   const root = deriveRoot(programId)[0], [r, k] = (await retryTransient("set", () => ring.getMultipleAccountsInfoAndContext([root, set], "confirmed"), { log })).value;
   if (!r || !k || !r.owner.equals(programId) || !k.owner.equals(programId) || r.data.length !== ROOT_SIZE || k.data.length !== SET_SIZE) throw new Said("refusing to start: the price program's root or set is not on this chain");
-  const p = parseRoot(r.data); try { checkSet(settings, parseSet(k.data), [p.admin, p.guardian, p.pauser0, p.pauser1].map((x) => x.toBase58())); } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); }
+  const p = parseRoot(r.data); try { const gone = checkSet(settings, parseSet(k.data), [p.admin, p.guardian, p.pauser0, p.pauser1].map((x) => x.toBase58())); if (gone.length) log(pfp("ALERT", { kind: "robot_without_key", robots: gone.join(",") })); } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); }
 
   const env = { now: Date.now, sleep, fetch, log: (l: string) => log(pfp("PRICE", { said: l })), store: { get: () => undefined, set: () => {} } };
   const pools = policy.pools.map((l) => ({ ...POOLS[0]!, ...l })), prices = new SolPrices(env, MARKET, policy, [...policy.makers, ...policy.witnesses].map((id) => ({ maker: policy.makers.includes(id), source: makeSource(env, { id, ...(id === "pools" ? { pools, maxSpreadBps: policy.maxSpreadBps, node: home.node! } : {}), ...(home.keys[id] ? { key: home.keys[id] } : {}), ...(home.hosts[id] ? { host: home.hosts[id] } : {}) }) })));
   const pusher = new PushFeedPusher({
-    conn: ring, programId, set, payer: home.payer, policies: [policyOf(settings)], prices, live, log, tickMs: settings.tickMs, tickPhaseMs: Math.floor((settings.tickMs * home.index) / settings.robots.length), landWaitMs: 5_000, fee: settings.fee, lut: null,
+    conn: ring, programId, set, payer: home.payer, policies: [policyOf(settings)], prices, live, log, tickMs: settings.tickMs, tickPhaseMs: Math.floor((settings.tickMs * home.index) / settings.robots.length), landWaitMs: 5_000, keepYoung: true, fee: settings.fee, lut: null,
     lowBalanceLamports: Math.round(settings.lowBalanceSol * LAMPORTS_PER_SOL), ...(healthFile ? { healthFile } : {}), ...(home.archiveDir ? { archiveDir: home.archiveDir } : {}),
   });
   await retryTransient("init", () => pusher.init(), { log });

@@ -110,9 +110,13 @@ export function start(argv: string[], now: number): Start {
   return { live, once: single, settings, sha256: s.sha256, until, home: readHome(read(files["--home"]!, "home").json, path.resolve(files["--home"]!), settings) };
 }
 
-/** what the chain has to say before the first beat. `power`: admin, guardian and pausers of the program */
-export function checkSet(s: Settings, set: { nLive: number; params: { k: bigint; confCapBps: bigint; bandBps: bigint; maxAgeSecs: bigint }; keys: { key: PublicKey; live: boolean }[] }, power: string[]): void {
-  const live = set.keys.filter((k) => k.live).map((k) => k.key.toBase58()).sort().join(), ours = s.robots.map((r) => r.key).sort().join(); if (live !== ours) no("the set on the chain has other keys than the robots of the settings");
+/** What the chain has to say before the first beat. `power`: admin, guardian and pausers of the program. Says which robots have no key in the set (one that was taken out in haste: the others go on). */
+export function checkSet(s: Settings, set: { nLive: number; params: { k: bigint; confCapBps: bigint; bandBps: bigint; maxAgeSecs: bigint; maxAgeSlots: bigint }; keys: { key: PublicKey; live: boolean }[] }, power: string[]): string[] {
+  const live = set.keys.filter((k) => k.live).map((k) => k.key.toBase58()); if (live.some((k) => !s.robots.some((r) => r.key === k))) no("the set on the chain has other keys than the robots of the settings");
   if (set.params.k < CANON.kMin || set.params.k * 2n <= BigInt(set.nLive)) no("the set on the chain lets a minority of the robots make a price"); if (BigInt(s.policy.maxSpreadBps) > set.params.confCapBps) no("policy.maxSpreadBps is more than the set's confCapBps: the program would refuse what the rule allows");
+  if (BigInt(s.policy.maxSpreadBps) > set.params.bandBps) no("policy.maxSpreadBps is more than the set's bandBps: in a fast hour the robots would not be taken for agreeing");
+  // the readers take a price of 100 slots, and one robot that stops holds the feed back for the set's maxAgeSlots; then another has to see it and post
+  if (set.params.maxAgeSlots > 80n) no("the set's maxAgeSlots is more than 80: whenever one robot stops the feed would be too old for its readers");
   if (BigInt(s.policy.maxAgeSec + s.policy.heartbeatSec) >= set.params.maxAgeSecs) no("policy.maxAgeSec and heartbeatSec together are not shorter than the set's maxAgeSecs: the feed would have holes"); if (s.robots.some((r) => power.includes(r.key))) no("a robot's key is also admin, guardian or pauser of the price program");
+  return s.robots.filter((r) => !live.includes(r.key)).map((r) => r.name);
 }

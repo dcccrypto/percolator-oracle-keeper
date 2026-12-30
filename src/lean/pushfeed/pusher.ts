@@ -52,6 +52,7 @@ export interface PusherOpts {
   tickMs?: number; tickPhaseMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
   healthFile?: string; archiveDir?: string; lut?: AddressLookupTableAccount | null;
   lowBalanceLamports?: number; balanceEveryMs?: number; landWaitMs?: number; maxEntries?: number; logRepeatMs?: number;
+  /** post before its time, too, when the feed itself is older than the set's maxAgeSlots: a robot that stopped holds the feed at the slot of its last post until that does not count any more */ keepYoung?: boolean;
   /** a Post offers this for its place in a block, and twice as much after each that did not land, up to `most` */ fee?: { units: number; microLamports: number; mostMicroLamports: number };
 }
 export interface BatchResult { markets: string[]; entries: number; bytes: number; mode: TxMode; digest: string; dataHex: string; sig?: string; slot?: number }
@@ -188,7 +189,7 @@ export class PushFeedPusher {
     if (keyEnt.activeFrom > BigInt(slot)) { dropAll("key_inactive", `key becomes active at slot ${keyEnt.activeFrom}`); await this.balance(nowMs); return; }
 
     // 1. which markets may be served
-    const servable: LoadedPolicy[] = [], stored = new Map<string, bigint>(), mineBy = new Map<string, PostRecLite>();
+    const servable: LoadedPolicy[] = [], stored = new Map<string, bigint>(), old = new Set<string>(), mineBy = new Map<string, PostRecLite>();
     policies.forEach((lp, i) => {
       const m = this.h.markets[lp.policy.market]!, info = value[i + 1];
       m.servable = false;
@@ -203,6 +204,7 @@ export class PushFeedPusher {
       if (!f.limited) return this.skip(lp.policy.market, "feed_mismatch", "not a feed of version 2", res);
       if (f.paused) return this.skip(lp.policy.market, "paused", "feed is paused", res);
       if (f.aggCount === 0n) this.first.add(lp.policy.market); else this.first.delete(lp.policy.market);
+      if (this.o.keepYoung && f.publishSlot > 0n && BigInt(slot) - f.publishSlot > set.params.maxAgeSlots) old.add(lp.policy.market);
       const mine = f.posts[idx]!;
       m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;
       mineBy.set(lp.policy.market, mine);
@@ -224,8 +226,8 @@ export class PushFeedPusher {
       if (BigInt(Math.floor(this.now() / 1000 - this.behindSec)) - pubTime > set.params.maxAgeSecs - LANDING_SEC || (was !== undefined && pubTime < was)) { this.skip(p.market, "too_old", "the last price is too old for the program", res); continue; }
       m.lastValue = { price: price.toString(), conf: conf.toString(), pubTime: pubTime.toString(), atSec: nowSec };
       const due = isDue(p, price, this.lastPost.get(p.market), nowSec);
-      if (!due.due) { res.notDue.push(p.market); m.lastReason = "not_due"; m.consecutiveFailures = 0; continue; }
-      dueInfo.set(p.market, due.why);
+      if (!due.due && !old.has(p.market)) { res.notDue.push(p.market); m.lastReason = "not_due"; m.consecutiveFailures = 0; continue; }
+      dueInfo.set(p.market, due.due ? due.why : "feed_old");
       obsByMarket.set(p.market, { market: p.market, feed: p.feed, policyHash: lp.hashHex, unitExp: p.unitExp, sources: this.o.prices.sources?.(p.market) ?? [{ kind: "pools", id: p.market, price: x.px, time: Math.floor(x.at / 1000), state: "fresh", used: true }], value: { price: price.toString(), conf: conf.toString(), pubTime: pubTime.toString(), policyTag: lp.tag } });
       entries.push({ market: p.market, feed: new PublicKey(p.feed), price, conf, pubTime, policyTag: lp.tag });
     }

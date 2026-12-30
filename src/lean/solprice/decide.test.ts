@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decide, partBps, type Rule, type Voice } from "./decide.ts";
+import { decide, partBps, type Rule, type Voice, type Word } from "./decide.ts";
 import { SolPrices } from "./prices.ts";
-import { SOURCES, type SourceId } from "./sources.ts";
+import { Away, SOURCES, Unsure, type SourceId } from "./sources.ts";
 
 const RULE: Rule = { need: 3, maxSpreadBps: 100, maxAgeSec: 10 }, T = 1_800_000_000_000, MAKERS = ["pools", "jupiter", "pyth"], IDS = Object.keys(SOURCES) as SourceId[];
 /** [price, seconds old] or a price */
@@ -25,7 +25,7 @@ test("any one source may lie as it likes, stop or be late: the price stays betwe
   }
 });
 test("two may be wrong while three independent ones agree", () => {
-  assert.equal(of({ ...ALL, pools: 62, coinbase: 62 }), 60.04);
+  assert.equal(of({ ...ALL, coinbase: 62 }), 60.02); assert.equal(of({ ...ALL, pools: 62, coinbase: 62 }), "one_alone", "one root against two and two: none");
   const { pyth: _pyth, ...rest } = ALL; assert.equal(typeof of({ ...rest, kraken: 70 }), "number");
 });
 test("Jupiter and Pyth are one voice: when their one root lies there is no price", () => {
@@ -66,4 +66,24 @@ test("the robot's view: nothing from one source alone, no word that goes back in
   assert.equal(lines.filter((l) => /ALERT source kraken is \d+ bp away/.test(l)).length, 1); px.kraken = 60; await p.round(); assert.ok(lines.includes("source kraken is back"));
   const h = JSON.parse(p.health()); assert.deepEqual([h.price, h.sources.kraken.maker], [60.02, false]);
   clock.t += 11_000; assert.equal(p.mean("SOL-USD"), undefined); assert.equal(JSON.parse(p.health()).no, "few_makers");
+});
+test("a source that answers that it has no price now takes back what it said before: no old price is made of it, and it stops nobody else", async () => {
+  const clock = { t: T }, now: Partial<Record<SourceId, Word | Error>> = {}, p = new SolPrices({ now: () => clock.t, sleep: async () => {}, log: () => {} }, "SOL-USD", RULE, IDS.map((id) => ({ maker: MAKERS.includes(id), source: { id, read: async () => { const w = now[id]!; if (w instanceof Error) throw w; return w; } } })));
+  const say = (px: number, ids: SourceId[], unsure: SourceId[], away: SourceId[] = []) => { for (const id of ids) now[id] = { px, at: clock.t }; for (const id of unsure) now[id] = new Unsure(); for (const id of away) now[id] = new Away(503); };
+  say(100, IDS, []); await p.round(); assert.equal(p.mean("SOL-USD")!.px, 100);
+  // 5 % down: Jupiter still says the price of before, Pyth is not sure, one exchange is in an auction and one has a wide book
+  clock.t += 2_000; say(95, ["pools", "kraken"], ["pyth", "coinbase", "bitstamp"]); await p.round(); assert.equal(p.mean("SOL-USD"), undefined, "nothing of before");
+  say(95, ["jupiter"], []); await p.round(); assert.equal(p.mean("SOL-USD")!.px, 95, "three that are there and agree");
+  // back, but with an answer from before; then one that is only not reached: its word lives on
+  now.pyth = { px: 100, at: T - 1_000 }; await p.round(); assert.ok(!p.voices().some((v) => v.id === "pyth")); clock.t += 1_000; say(95, IDS, []); await p.round(); say(95, [], [], ["pyth"]); await p.round(); assert.ok(p.voices().some((v) => v.id === "pyth"));
+});
+test("one root alone, against venues that are apart, does not carry the price away from the middle of the others", () => {
+  assert.equal(of({ pools: 100, jupiter: 101.55, pyth: 101.55, coinbase: 100.55, kraken: 100.55, bitstamp: 100 }), "one_alone");
+  let seed = 11, priced = 0, most = 0; const r = () => ((seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647), groups = [...new Set(IDS.map((i) => SOURCES[i].group))], middle = (x: number[]) => { const s = [...x].sort((a, b) => a - b); return (s[(s.length - 1) >> 1]! + s[s.length >> 1]!) / 2; };
+  for (let n = 0; n < 40_000; n++) {
+    const liar = groups[Math.floor(r() * groups.length)]!, lie = 100 * (1 + (r() - 0.5) * 0.05), honest = new Map<string, number[]>();
+    const v = IDS.flatMap((id): Voice[] => { if (r() < 0.1) return []; const { group } = SOURCES[id], px = group === liar ? lie : 100 * (1 + (r() - 0.5) * 0.012); if (group !== liar) honest.set(group, [...(honest.get(group) ?? []), px]); return [{ id, px, at: T, group, maker: MAKERS.includes(id) }]; });
+    const d = decide(v, RULE, T); if ("px" in d) { priced++; most = Math.max(most, partBps(d.px, middle([...honest.values()].map(middle)))); }
+  }
+  assert.ok(priced > 20_000, `${priced}`); assert.ok(most <= 100.0001, `${most} bp from the middle of the honest ones`);
 });

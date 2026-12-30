@@ -2,23 +2,25 @@
 import type { Env } from "../price/nodes.ts";
 import type { SourceRecord } from "../pushfeed/pusher-types.ts";
 import { decide, fresh, partBps, type Rule, type Verdict, type Voice, type Word } from "./decide.ts";
-import { Away, SOURCES, type Source, type SourceId } from "./sources.ts";
+import { Away, SOURCES, Unsure, type Source, type SourceId } from "./sources.ts";
 
 /** a source that is away, late or apart for so long is told */
 export const TELL_MS = 60_000;
-interface State { source: Source; maker: boolean; word?: Word; ok: number; failed: number; code: number; /** since when it has not agreed */ offSince: number; told: boolean }
+interface State { source: Source; maker: boolean; word?: Word; /** the time of the newest word that it ever gave */ newest: number; ok: number; failed: number; code: number; /** since when it has not agreed */ offSince: number; told: boolean }
 
 export class SolPrices {
   private of: Map<SourceId, State>; private on = true; private lastNo = "";
   constructor(private env: Pick<Env, "now" | "sleep" | "log">, private market: string, private rule: Rule, sources: { source: Source; maker: boolean }[]) {
-    this.of = new Map(sources.map((s) => [s.source.id, { ...s, ok: 0, failed: 0, code: 0, offSince: env.now(), told: false }]));
+    this.of = new Map(sources.map((s) => [s.source.id, { ...s, newest: -Infinity, ok: 0, failed: 0, code: 0, offSince: env.now(), told: false }]));
   }
   start(): void {
     for (const [id, s] of this.of) void (async () => { while (this.on) { const t = this.env.now(); await this.ask(s); await this.env.sleep(Math.max(200, SOURCES[id].everyMs - (this.env.now() - t))); } })();
   }
   stop(): void { this.on = false; }
   async ask(s: State): Promise<void> {
-    try { const w = await s.source.read(); s.ok++; s.code = 0; if (!s.word || w.at >= s.word.at || s.word.at > this.env.now()) s.word = w; } catch (e) { s.failed++; s.code = e instanceof Away ? e.code : 2; }
+    try { const w = await s.source.read(); s.ok++; s.code = 0; if (w.at > s.newest || (s.word && w.at === s.newest) || s.newest > this.env.now()) { s.word = w; s.newest = w.at; } } catch (e) {
+      s.failed++; s.code = e instanceof Away ? e.code : 2; if (e instanceof Unsure) s.word = undefined; // (one that is only not reached keeps its word until that is old)
+    }
     this.look();
   }
   /** one round of all, for a run of one beat and for the tests */

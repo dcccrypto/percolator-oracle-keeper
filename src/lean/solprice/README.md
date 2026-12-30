@@ -13,19 +13,23 @@ One feed, SOL in USD, posted by three robots with a key and a home each; two mus
 - **Witnesses** because the exchanges' terms forbid to publish prices made of theirs. The code takes one as a maker only if the approval names it under `licensed`.
 - **Jupiter and Pyth are one voice:** Jupiter's documentation says that SOL's price there comes from an oracle, and not from which.
 - The accounts that Pyth and Chainlink keep on the chain are not used: on 30 Dec 2026 they were up to 54 and 123 seconds old.
+- Jupiter gives a block and no time. A block counts from when it was first seen here, and on 30 Dec 2026 it was 1 to 27 slots old by then, up to 6 s.
 - The hosts are in the code. A settings file cannot point a name somewhere else.
 
 ## The rule (`decide.ts`)
 The number is the middle one of the makers. It counts only if
 1. at least two makers are fresh (10 s, by their own time) and the two in the middle are within 1 % of each other;
 2. three independent voices (`need`), two makers among them, are within 1 % (`maxSpreadBps`) of it;
-3. that is more than half of all that are fresh.
+3. that is more than half of all that are fresh;
+4. nobody carries it alone: without Jupiter and Pyth, and then without the pools, the number still is within 1 % of the middle of all the other voices.
 
 Else there is **no price**, and the robot posts nothing. It never falls back on fewer sources, an older price or a guess.
 
-**What follows:** while fewer than three voices lie together, a price that comes out is within 1 % of what an honest source says at that moment. A single source that lies by more than that moves nothing. One that lies by less moves the price by at most half of it, and only while another maker is away. The common root of Jupiter and Pyth can move it by up to 1 %. A trade costs 1.1 %.
+**What follows:** while one voice lies, a price that comes out is within 1 % of the middle of all the honest ones; while two lie together, within 1 % of one honest source. A single maker that lies by more than 1 % moves nothing, and by less than that at most by half of it. The common root of Jupiter and Pyth can move it by up to 1 %. A trade costs 1.1 %.
 
-**Why 1 % and not 0.5 %:** on 10 Oct 2025 a robot would have had a price in 81 % of the worst hour instead of 57 %. On calm days there is no difference.
+**An answer that says "no price now"** (a book in an auction, crossed or wider than 0.5 %; a Pyth price in doubt by more than that; pools that differ) takes back what the source said before. One that is only not reached keeps its word until it is 10 s old.
+
+**Why 1 % and not 0.5 %:** on 10 Oct 2025 a robot would have had a price in 80 % of the worst hour instead of 56 %. On calm days there is no difference.
 
 **No price also when:** USDC is off its peg by more than that (the pools are in USDC), the chain stands still (the pools are read with the chain's clock), or this machine's clock is wrong.
 

@@ -26,15 +26,22 @@ export const SOURCES: Record<SourceId, { group: string; host: string; everyMs: n
 /** no answer by then is none */
 export const ANSWER_MS = 2_000;
 const MOST_CHARS = 64_000;
+/** the chain's clock is made of votes and may run ahead of ours by some seconds: then a state of now is as new as now. Behind, it counts as old: nobody can tell that from a node that is late */
+const CHAIN_AHEAD_MS = 10_000;
+/** Jupiter's blocks: more new ones than this in the time that passed can not be (a chain makes one in 215 to 400 ms). After so long without a new one, whatever it says is the first again */
+const JUMP = 50, BLOCK_MS = 100, FORGET_MS = 30_000;
 /** a book or an interval wider than this has no price */
 const WIDEST_BPS = 50;
 
-/** what went wrong, as a number: an HTTP status, 1 = no answer in time, 2 = not an answer that can be used, 3 = too long */
+/** what went wrong, as a number: an HTTP status, 1 = no answer in time, 2 = not an answer that can be used, 3 = too long, 4 = it has no price now (`Unsure`) */
 export class Away extends Error { constructor(readonly code: number) { super(`code ${code}`); } }
+/** it answers, and what it says is that there is no price now: a book in an auction, crossed or wide, a price in doubt, pools that differ. What it said before does not count any more, either */
+export class Unsure extends Away { constructor() { super(4); } }
 const bad = (): never => { throw new Away(2); };
+const unsure = (): never => { throw new Unsure(); };
 const num = (x: unknown): number => { const n = typeof x === "number" ? x : typeof x === "string" && /^\d+(\.\d+)?$/.test(x) ? Number(x) : NaN; return Number.isFinite(n) && n > 0 ? n : bad(); };
 /** the middle of a book; crossed or wide is none */
-const middle = (bid: number, ask: number): number => (bid <= ask && ((ask - bid) / bid) * 10_000 <= WIDEST_BPS ? (bid + ask) / 2 : bad());
+const middle = (bid: number, ask: number): number => (bid <= ask && ((ask - bid) / bid) * 10_000 <= WIDEST_BPS ? (bid + ask) / 2 : unsure());
 
 async function get(env: Pick<Env, "fetch" | "sleep">, url: string, headers: Record<string, string>): Promise<any> {
   const stop = new AbortController();
@@ -52,10 +59,10 @@ async function get(env: Pick<Env, "fetch" | "sleep">, url: string, headers: Reco
 export const READ: Record<Exclude<SourceId, "pools" | "jupiter">, { path: string; word(j: any): Word }> = {
   pyth: { path: `/v2/updates/price/latest?ids[]=${PYTH_SOL_USD}&parsed=true`, word: (j) => {
     const p = j?.parsed?.length === 1 ? j.parsed[0] : bad(); if (String(p?.id).replace(/^0x/, "") !== PYTH_SOL_USD) bad();
-    const e = p.price?.expo, px = num(p.price?.price) * 10 ** (Number.isInteger(e) && e <= 0 && e >= -18 ? e : bad()), conf = Number(p.price?.conf) * 10 ** e;
-    return { px: conf >= 0 && (conf / px) * 10_000 <= WIDEST_BPS ? px : bad(), at: num(p.price.publish_time) * 1_000 };
+    const e = p.price?.expo, px = num(p.price?.price) * 10 ** (Number.isInteger(e) && e <= 0 && e >= -18 ? e : bad()), doubt = p.price?.conf, conf = (typeof doubt === "number" ? doubt : typeof doubt === "string" && /^\d+$/.test(doubt) ? Number(doubt) : bad()) * 10 ** e;
+    return { px: !(conf >= 0) ? bad() : (conf / px) * 10_000 <= WIDEST_BPS ? px : unsure(), at: num(p.price.publish_time) * 1_000 };
   } },
-  coinbase: { path: "/products/SOL-USD/book?level=1", word: (j) => ({ px: j?.auction_mode === false ? middle(num(j.bids?.[0]?.[0]), num(j.asks?.[0]?.[0])) : bad(), at: num(Date.parse(String(j.time))) }) },
+  coinbase: { path: "/products/SOL-USD/book?level=1", word: (j) => ({ px: j?.auction_mode === false ? middle(num(j.bids?.[0]?.[0]), num(j.asks?.[0]?.[0])) : j?.auction_mode === true ? unsure() : bad(), at: num(Date.parse(String(j.time))) }) },
   // a level says when it changed last; the newest of ten a side says when the book was alive
   kraken: { path: "/0/public/Depth?pair=SOLUSD&count=10", word: (j) => { const b = j?.error?.length === 0 ? j.result?.SOLUSD : bad(); return { px: middle(num(b?.bids?.[0]?.[0]), num(b?.asks?.[0]?.[0])), at: Math.max(...[...b.bids, ...b.asks].map((x: unknown[]) => num(x[2]))) * 1_000 }; } },
   bitstamp: { path: "/api/v2/ticker/solusd/", word: (j) => ({ px: middle(num(j?.bid), num(j?.ask)), at: num(j?.timestamp) * 1_000 }) },
@@ -73,16 +80,17 @@ export function makeSource(env: Env, c: SourceCfg): Source {
       if (!node.may()) throw new Away(429);
       const p = await node.picture([clock, ...plan.keys(m)]).catch(() => { throw new Away(node.code); }), t = p.at.get(clock)?.data; if (!t || t.length < 40) return bad();
       let px: number | undefined; try { px = says(m, p.at, plan)?.px; } catch (e) { if (!(e instanceof More)) throw e; } // (a kind of pool that is priced by its vaults needs a second look)
-      return px === undefined ? bad() : { px, at: Number(t.readBigInt64LE(32)) * 1_000 };
+      if (px === undefined) return unsure(); const at = Number(t.readBigInt64LE(32)) * 1_000, now = env.now(); return { px, at: at > now && at - now <= CHAIN_AHEAD_MS ? now : at };
     } };
   }
   if (c.id === "jupiter") {
     // it names a block and no time. A block counts from when it was first seen here, and the first one, of which nobody knows how old it is, does not count
-    let block = 0, since: number | undefined;
+    let block = 0, came = 0, since: number | undefined;
     return { id: c.id, read: async () => {
       const x = (await get(env, `${host}/price/v3?ids=${SOL_MINT}`, headers))?.[SOL_MINT], px = num(x?.usdPrice), b = num(x?.blockId);
-      if (b > block) { since = block ? env.now() : undefined; block = b; } if (since === undefined || b < block) return bad(); return { px, at: since };
+      const now = env.now(); if (block && b < block && now - came > FORGET_MS) block = 0;
+      if (block && b - block > JUMP + (now - came) / BLOCK_MS) return bad(); if (b > block) { since = block ? now : undefined; block = b; came = now; } if (since === undefined || b < block) return bad(); return { px, at: since };
     } };
   }
-  const r = READ[c.id]; return { id: c.id, read: async () => { const j = await get(env, `${host}${r.path}`, headers); try { return r.word(j); } catch { return bad(); } } };
+  const r = READ[c.id]; return { id: c.id, read: async () => { const j = await get(env, `${host}${r.path}`, headers); try { return r.word(j); } catch (e) { throw e instanceof Away ? e : new Away(2); } } };
 }

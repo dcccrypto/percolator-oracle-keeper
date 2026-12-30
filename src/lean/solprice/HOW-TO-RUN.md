@@ -9,7 +9,7 @@ npx tsx src/lean/solprice/replay.ts out.jsonl         # three robots over it, wi
 ```
 
 ## 2. What must be there first
-- The PushFeed program, a set with **exactly** the three robots' keys, and a feed for SOL. Set: k 2, `maxAgeSlots` 100, `maxAgeSecs` 30, `bandBps` 100, `confCapBps` 100. (100 slots because mainnet made one in 215 ms on 30 Dec 2026: 75 would be 16 s.)
+- The PushFeed program, a set with **exactly** the three robots' keys, and a feed for SOL. Set: k 2, `maxAgeSlots` **75**, `maxAgeSecs` 30, `bandBps` 100, `confCapBps` 100. (Not 100 slots: when one robot stops, its last post holds the feed back until it is `maxAgeSlots` old, and the risk controller takes no price of more than 100. With 75 the feed got 87 old at most, with 100 it got 109 to 137. The robots refuse a set with more than 80.)
 - Three new keys, each made in its own home and never copied. None is admin, guardian or pauser of the program. SOL on each: see "Cost".
 - For each home: two nodes of two operators, a Jupiter key, a Pyth key. Best if no two homes read the pools at the same operator.
 
@@ -37,11 +37,12 @@ Dry first, all three, 48 hours. `--once` is one beat. If it does not start, the 
 | line or field in the health file | what it means | what to do |
 |---|---|---|
 | `at` older than 30 s | robot is down | start it; the other two carry the feed |
-| `prices.no` | no price, and why: `few_makers`, `few_agree`, `most_differ` | look at `prices.sources`. All three robots at once: the market has no price, openings stop; that is meant |
+| `prices.no` | no price, and why: `few_makers`, `few_agree`, `most_differ`, `one_alone` | look at `prices.sources`. All three robots at once: the market has no price, openings stop; that is meant |
 | `ALERT source X is N bp away` or `has said nothing` | one source wrong or away for a minute | nothing at once; a second one may stop the price |
 | `payerLow` | less than `lowBalanceSol` | send SOL |
 | `FAIL stage=post`, `consecutiveTxFailures` | posts do not land | the fee doubles by itself up to `mostMicroLamports`; raising that is a new settings file and approval |
 | `clock_apart` | the chain's clock and ours differ by over 10 s | check the machine's time |
+| `ALERT kind=robot_without_key` | a robot's key is not in the set (taken out) | the two others go on; a new key needs new settings and a new approval |
 
 **Stop:** SIGTERM. One robot off: the feed goes on. Two off: no new price.
 
@@ -49,16 +50,18 @@ Dry first, all three, 48 hours. `--once` is one beat. If it does not start, the 
 About 1,100 posts an hour for the three on a calm day, up to 3,000 in a crash, at 0.0000054 SOL each: **0.14 SOL a day calm, 0.4 at worst**, unless the fee has to rise.
 
 ## What was measured (30 Dec 2026)
-| | calm, live | 4 Dec 2026 22:00Z, SOL -15 % | 10 Oct 2025 21:00Z |
+| | calm, live, 1 h 57 | 4 Dec 2026 22:00Z, SOL -15 % | 10 Oct 2025 21:00Z |
 |---|---|---|---|
-| a robot has a price | 99.6 % | 100 % | 81 % |
-| feed young enough | 99.8 % | 99.9 % | 93 % |
-| longest gap | 9 s | 9 s | 241 s |
-| posted price from the middle of all sources, half the time / most | 1 / 4 bp | 3 / 149 bp | 11 / 333 bp |
+| a robot has a price | 99.3 % | 99.9 % | 80 % |
+| feed young enough (100 slots) | 100 % | 99.9 % | 93 % |
+| longest gap | 11 s | 9 s | 241 s |
+| posted price from the middle of all sources, half the time / most | 1 / 12 bp | 3 / 149 bp | 11 / 321 bp |
 | Coinbase from Kraken, most | a few bp | 8 % | 21 % |
 
-The two fast hours are real trades of Coinbase, Kraken, Binance and Bitfinex. Pools, Jupiter, Pyth and Bitstamp have no public history, so stand-ins took their places: Binance SOL/USDC for the pools, the middle of the four for the oracles, Bitfinex for Bitstamp. On 10 Oct Coinbase stood 4 to 10 % above the others for half an hour; there was no one price then, so "within 1 % of an honest source" can still be 3 % from the middle of all.
+The two fast hours are real trades of Coinbase, Kraken, Binance and Bitfinex. Pools, Jupiter, Pyth and Bitstamp have no public history, so stand-ins took their places: Binance SOL/USDC for the pools, the middle of the four for the oracles, Bitfinex for Bitstamp. On 10 Oct Coinbase stood 4 to 10 % above the others for half an hour; there was no one price then. (The distances are to what the sources say one or two seconds after the robot asked, so a fast second counts, too.)
 
-Both oracles wrong by 3 % together: no price at all on the calm day and on 4 Dec; on 10 Oct 32 posts in the hour, up to 3.8 % from the middle, because in those seconds two other independent sources really stood there too (the rule asks for three voices).
+Both oracles wrong by 3 % together: no price at all on the calm day and on 4 Dec; on 10 Oct 2 posts in the hour, 3.3 % from the middle, because the middle of the others really stood near there.
+
+The worst single fault on 10 Oct is Kraken 3 % off: a price in 38 % of the hour. Two sources off at once: mostly none. That is meant: none, not a guess.
 
 **The calm hour had no Pyth** (no key). Without Pyth only two makers are left: if the pools or Jupiter stop, there is no price. So the Pyth key is not optional for a market that must stay open. Pyth has not been read live by this code yet.
