@@ -20,7 +20,7 @@ import { STATUS, claimResolved, clearDeadLeg, deriveDexVault, marketsOf, refresh
 import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda, distribute, parseLauncherCfg } from "../rewrite/vendor/companions/launcher.js";
 import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose } from "../rewrite/vendor/companions/orders.js";
 import { REC_SIZE, crank, isUserMarket, parseRiskCfg, parseTakerRec, syncRec } from "../rewrite/vendor/companions/risk.js";
-import type { Rec } from "./reader.js";
+import { newerRec, type Rec } from "./reader.js";
 import { Saver } from "./saver.js";
 import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
 
@@ -45,7 +45,13 @@ export class Helper extends Saver {
 
   // ---- what only this one reads
   private async launched(): Promise<void> {
-    for (const x of (await this.ours((await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }])).rows))) if (x.oracleClass === ORACLE_CLASS.feedRelay) this.records.set(x.market.toBase58(), x); // (a record never goes away: a list without it is short)
+    const best = this.take(await this.ours((await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }])).rows));
+    for (const [k, x] of best) {
+      const cur = this.places.get(k), had = this.records.get(k);
+      if ((cur && newerRec(cur, x)) || (had && !newerRec(x, had))) continue;
+      if (x.oracleClass === ORACLE_CLASS.feedRelay) this.records.set(k, x);
+      else this.records.delete(k);
+    }
   }
   /** is there a new market, one whose creator is not done yet, or a close that an owner asked for? */
   private async grew(): Promise<boolean> {

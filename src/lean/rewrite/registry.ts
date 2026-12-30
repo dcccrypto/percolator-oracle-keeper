@@ -27,7 +27,7 @@ export interface Served {
   /** price accounts it reads (a two-sided adapter has two) */ sources: PublicKey[]; /** in seconds; of a PushFeed market in slots */ maxSourceAge: bigint; halted: boolean; /** its price is one of our PushFeed program: a "user market" */ push?: boolean;
   /** who made it (launcher record); null = manifest */ creator: PublicKey | null; /** its launcher record and the launcher cfg it was made under */ record: PublicKey | null; under: PublicKey | null; launchSlot: bigint;
 }
-interface Launch { key: string; market: PublicKey; cfg: PublicKey; creator: PublicKey | null; record: PublicKey | null; under: PublicKey | null; launchSlot: bigint; official: string | null; oracle: "relay" | "adapter"; sinceMs: number; atMs: number; /** the bank its config was read from */ bank?: number; /** what the last answer said against it, and its bank: only when a second one of a later bank says so too it is refused */ no?: { why: string; bank: number }; /** looks that found no cfg */ tries?: number; state: "wait" | "served" | "refused"; why: string }
+interface Launch { key: string; market: PublicKey; cfg: PublicKey; creator: PublicKey | null; record: PublicKey | null; under: PublicKey | null; marketId: bigint; launchSlot: bigint; official: string | null; oracle: "relay" | "adapter"; sinceMs: number; atMs: number; /** the bank its config was read from */ bank?: number; /** what the last answer said against it, and its bank: only when a second one of a later bank says so too it is refused */ no?: { why: string; bank: number }; /** looks that found no cfg */ tries?: number; state: "wait" | "served" | "refused"; why: string }
 
 /** the slow scan; a launch whose relay cfg is not there is looked at in every read for WAIT_MS, then with every slow look */
 export const SCAN_MS = 300_000, WAIT_MS = 600_000, LOOK_MS = 60_000;
@@ -47,7 +47,7 @@ export class Registry {
   /** why records were refused, for health and tests */
   readonly stats = { scans: 0, scanFails: 0, records: 0, refused: 0, waiting: 0 };
   constructor(private readonly pins: Pins, private readonly now: () => number, private readonly log: (l: string) => void, private readonly max = 200) {
-    for (const o of pins.official) this.launches.set(o.market.toBase58(), { key: o.market.toBase58(), market: o.market, cfg: o.cfg, creator: null, record: null, under: null, launchSlot: 0n, official: o.symbol, oracle: o.oracle, sinceMs: now(), atMs: -Infinity, state: "wait", why: "not read yet" });
+    for (const o of pins.official) this.launches.set(o.market.toBase58(), { key: o.market.toBase58(), market: o.market, cfg: o.cfg, creator: null, record: null, under: null, marketId: 0n, launchSlot: 0n, official: o.symbol, oracle: o.oracle, sinceMs: now(), atMs: -Infinity, state: "wait", why: "not read yet" });
   }
 
   /**
@@ -125,18 +125,36 @@ export class Registry {
     if (t - this.lastScanMs >= SCAN_MS) return true;
     return (this.grew && t - this.lastScanMs >= 1_000) || (this.short && t - this.lastScanMs >= Math.min(60_000, 3_000 * 2 ** Math.min(5, this.fails)));
   }
-  /** `rows` = all records of the launcher (null = the scan failed) */
+  /** `rows` = all records of the launcher (null = the scan failed). A closed market can be launched again at the same address: the Launcher keeps every record, so we go by the newest one (`marketId`, then `launchSlot`) regardless of the order the node returns them in. */
   scanResult(rows: readonly { pubkey: PublicKey; data: Buffer; owner?: PublicKey }[] | null): void {
     const t = this.now(); if (!rows) { this.fails++; this.stats.scanFails++; this.failMs = t; return; }
     this.lastScanMs = t; this.stats.scans++; const cfgs = new Set(this.pins.launcherCfgs.map((k) => k.toBase58())), n = new Map<string, number>(); this.stats.records = rows.length;
+    const newer = (a: { marketId: bigint; launchSlot: bigint }, b: { marketId: bigint; launchSlot: bigint }) => a.marketId > b.marketId || (a.marketId === b.marketId && a.launchSlot > b.launchSlot);
+    const best = new Map<string, { pubkey: PublicKey; r: ReturnType<typeof parseMarketRecord> }>();
     for (const row of rows) {
       let r: ReturnType<typeof parseMarketRecord>; try { r = parseMarketRecord(row.data); } catch { continue; }
       const cfg = r.cfg.toBase58(); if (!cfgs.has(cfg)) continue; n.set(cfg, (n.get(cfg) ?? 0) + 1);
-      const key = r.market.toBase58(), had = this.launches.get(key);
-      if (had) { if (!had.creator) { had.creator = r.creator; had.record = row.pubkey; had.under = r.cfg; } if (had.state === "refused" && had.why === GONE) { had.state = "wait"; had.sinceMs = t - WAIT_MS; had.atMs = -Infinity; } continue; } // (a market of the manifest that came from the launcher)
+      const key = r.market.toBase58(), prev = best.get(key);
+      if (!prev || newer(r, prev.r)) best.set(key, { pubkey: row.pubkey, r });
+    }
+    for (const [key, { pubkey, r }] of best) {
+      const had = this.launches.get(key);
+      if (had) {
+        if (had.official !== null) {
+          if (!had.creator || (r.adapterCfg.equals(had.cfg) && newer(r, had))) { had.creator = r.creator; had.record = pubkey; had.under = r.cfg; had.marketId = r.marketId; }
+          continue; // (a market of the manifest that came from the launcher)
+        }
+        if (newer(had, r)) continue; // an older record of an earlier life (e.g. from a scan that missed the newer one)
+        if (!newer(r, had)) {
+          if (had.state === "refused" && had.why === GONE) { had.state = "wait"; had.sinceMs = t - WAIT_MS; had.atMs = -Infinity; }
+          continue;
+        }
+        // a market closed and launched again at the same address: drop the earlier life and judge the newer record anew
+        this.served.delete(key);
+      }
       const bad = r.oracleClass !== ORACLE_CLASS.feedRelay ? `oracle class ${r.oracleClass}: only FeedRelay markets are served` : null;
       if (bad) { this.stats.refused++; this.log(`not served: market ${key}: ${bad}`); }
-      this.launches.set(key, { key, market: r.market, cfg: r.adapterCfg, creator: r.creator, record: row.pubkey, under: r.cfg, launchSlot: r.launchSlot, official: null, oracle: "relay", sinceMs: t, atMs: -Infinity, state: bad ? "refused" : "wait", why: bad ?? "" });
+      this.launches.set(key, { key, market: r.market, cfg: r.adapterCfg, creator: r.creator, record: pubkey, under: r.cfg, marketId: r.marketId, launchSlot: r.launchSlot, official: null, oracle: "relay", sinceMs: t, atMs: -Infinity, state: bad ? "refused" : "wait", why: bad ?? "" });
     }
     this.scanned = new Map(this.counts); this.short = [...this.counts].some(([k, c]) => c > BigInt(n.get(k) ?? 0)); this.fails = this.short ? this.fails + 1 : 0;
   }
