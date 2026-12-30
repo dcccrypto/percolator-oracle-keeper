@@ -34,6 +34,17 @@ The same with a losing side from before: longs that were opened at a lower price
 Ten markets priced in SOL, a pool of $10,000 each, SOL 20 % up, all opened at the old price: $7,258.00.
 
 ## 2. What the wait costs, measured in made-up time
+From which length on a stop counts, for a provider that is asked for its slot every 3 s (a look) or every 15 s (nothing else is wanted of it): the shortest that can, and the shortest that does whenever it begins (6 beginnings tried):
+
+| slots of | asked every 3 s: can | does | asked every 15 s: can | does |
+| --- | --- | --- | --- | --- |
+| 220 ms | 54 s | 57 s | 30 s | 43 s |
+| 400 ms | 54 s | 55 s | 30 s | 43 s |
+| 600 ms | 52 s | 52 s | 30 s | 43 s |
+| 1000 ms | 46 s | 46 s | 30 s | 43 s |
+| 1500 ms | 38 s | 38 s | 29 s | 38 s |
+| 2000 ms | 31 s | 31 s | 29 s | 31 s |
+
 The feed and the robots with the code of 34705d7d (GitHub 52749852009) in a made-up world: three providers, one market priced in SOL. SOL is 20 % up when the chain goes on, and the pools hear of it 40 slots later. Seconds from the end of the stop to the first price: the middle one of 5 seeds, the longest in brackets. "Old": prices of before that were served after the end.
 
 | slots of | a stop of | orders | old | robots | old | orders before #661 | old | robots before #661 | old |
