@@ -41,9 +41,11 @@ const LEAST = 3, SPAN_MS = 8_000;
 /** an order without a price ends after this, and what was said longer ago than this counts for no look */
 const GIVE_UP_MS = 9_000;
 // when to ask, and when to ask again. None of these makes a price
-const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** whose chain stood is asked no faster than this */ STOOD_MS = 2_000, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
+const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** whose chain stood is asked no faster than this */ STOOD_MS = 2_000, /** who was not heard for this long is asked for its slot, whether a price is wanted of it or not: else nobody could say that its chain did not stand; and again after */ BEAT_MS = 15_000, BEAT_AGAIN_MS = 3_000, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
 /** orders that come faster than this share a question: a stranger who sends many must not use up the calls that the robots need too */
 const BATCH_MS = 500;
+/** what is known of the providers' chain is written down this often, so that a start of ours within half a minute costs nobody a price */
+const SAVE_MS = 10_000;
 /** what a provider showed of a pool that has no price counts for so long in the health text */
 const MUTE_MS = 60_000;
 
@@ -108,13 +110,14 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   const others = (q: Question, i: number) => Math.max(...q.said.map((w, k) => (k === i ? -Infinity : (w.at(-1)?.t ?? -Infinity))));
   /** more of one voice alone never makes a price: one that has spoken is asked again only after somebody else. (One without a limit may be two words ahead: they lie on both sides of the other's then) */
   const useful = (q: Question, i: number) => { const own = q.said[i]!, last = own.at(nodes[i]!.limited ? -1 : -2); return last ? others(q, i) >= last.t : !own.length || others(q, i) > -Infinity; };
-  let stand = ""; const tick = () => {
-    const t = now(), s = Math.floor(t / 1_000), st = nodes.map((n) => n.stands).join(); if (st !== stand) { stand = st; rooms.save(); } // (a start of ours right after must know it)
+  let stand = "", savedAt = -Infinity; const beatAt = nodes.map(() => -Infinity); const tick = () => {
+    const t = now(), s = Math.floor(t / 1_000), st = nodes.map((n) => n.stands).join(); if (st !== stand || t - savedAt >= SAVE_MS || t < savedAt) { stand = st; savedAt = t; rooms.save(); }
     // on the second, so that the looks at many markets share their calls
     if (s !== second) { second = s; const looking = new Set([...open].filter((q) => q.look).map((q) => q.m.id)); for (const [id, m] of markets) if (!looking.has(id) && t - (lookedAt.get(id) ?? -Infinity) > READ_MS - 2 * TICK_MS) { lookedAt.set(id, t); begin(question(m, true), t); } }
     if (t - askedAt >= BATCH_MS) for (const [id, q] of wanted) { askedAt = t; wanted.delete(id); begin(q, t); }
     for (const q of open) if (q.look) q.said = q.said.map((w) => w.filter((x) => t - x.t < GIVE_UP_MS)); else if (t - q.at > GIVE_UP_MS) end(q, null);
     nodes.forEach((node, i) => {
+      if (!naming[i] && t - node.heardAt >= BEAT_MS && t - beatAt[i]! >= BEAT_AGAIN_MS && node.may()) { beatAt[i] = t; naming[i] = true; void node.slot().catch(() => {}).finally(() => { naming[i] = false; }); }
       const unnamed = naming[i] ? [] : [...open].filter((q) => q.from[i] === undefined && t >= q.next[i]!);
       if (unnamed.length && node.may(2)) { // (a slot without a call left for the pools is of no use)
         naming[i] = true; const wait = GAP * SLOT_MS * (node.limited ? 1.5 : 1) + (i === 2 ? THIRD_MS : 0);
@@ -134,7 +137,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   };
   const depths = async () => {
     const read = (i: number, ms: MarketCfg[]) => ask(i, ms, true, (m, s) => rooms.say(m, i, s)), all = [...markets.values()];
-    await Promise.all([read(0, all), read(1, all)]); await read(2, all.filter((m) => !rooms.sure(m.id))); rooms.minute([...markets.keys()]);
+    await Promise.all([read(0, all), read(1, all)]); await read(2, all.filter((m) => !rooms.sure(m.id))); rooms.minute([...markets.keys()], nodes.filter((n) => !n.stood).length >= 2);
   };
   const every = (ms: number, f: () => unknown) => void (async () => { while (on) { const t = now(); await f(); await env.sleep(Math.max(TICK_MS, ms - (now() - t))); } })();
 

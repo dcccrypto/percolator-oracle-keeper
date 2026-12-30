@@ -9,7 +9,7 @@ import { marketOf, toUnits, Volumes } from "./market.ts";
 import { Rooms } from "./room.ts";
 import type { MarketCfg } from "./pools.ts";
 import { fileStore, readProviders, sleep } from "./settings.ts";
-import { fakeProvider, pumpPools } from "./testkit.ts";
+import { fakeProvider, pumpPools, ran } from "./testkit.ts";
 import { expandUserPolicy, SOL_MINT, type FeedEvent } from "../pushfeed/user-policy.ts";
 import { Keypair } from "@solana/web3.js";
 
@@ -47,7 +47,7 @@ test("the room rises by a tenth an hour, falls at once, follows the least of an 
 test("the store: what is written is there after a restart; no file is nothing", () => { const s = fileStore(path.join(dir, "room")); assert.equal(s.get(), undefined); s.set("a"); s.set("b"); assert.equal(fileStore(path.join(dir, "room")).get(), "b"); });
 test("somebody who sends orders does not choose what the robots post: orders are not in the mean, and all orders of a moment share their calls", { timeout: 60_000 }, async () => {
   const mint = K(), pools = pumpPools([{ mint, usd: 1 }]), nodes = await Promise.all(["a", "b", "c"].map((k) => fakeProvider(pools.accounts, k))), m = marketOf("x", expandUserPolicy({ ...event([["ps", pools.at[0]!, "SOL"]]), m: mint }))!;
-  const p = createPrices({ now: Date.now, sleep, fetch, log: () => {}, store: { get: () => undefined, set: () => {} } }, { providers: nodes.map((n, i) => ({ url: n.url, headers: { "x-api-key": "abc"[i]! } })), markets: [m], devnet: true, rooms: false });
+  const p = createPrices({ now: Date.now, sleep, fetch, log: () => {}, store: { get: () => ran(Date.now()), set: () => {} } }, { providers: nodes.map((n, i) => ({ url: n.url, headers: { "x-api-key": "abc"[i]! } })), markets: [m], devnet: true, rooms: false });
   try {
     const looks: number[] = []; let push = false; p.onReading = (_, r) => { looks.push(r.px); }; while (!p.mean("x")) await sleep(50); const calls = nodes.reduce((n, x) => n + x.calls, 0); push = true; pools.move(0, 3); const waves = Array.from({ length: 4 }, async (_, i) => { await sleep(350 * (i + 1)); return p.order("x", "long"); }), got = await Promise.all(Array.from({ length: 50 }, () => p.order("x", "long"))); const cost = nodes.reduce((n, x) => n + x.calls, 0) - calls; got.push(...(await Promise.all(waves))); pools.move(0, 1); assert.ok(push && got.every((x) => x && Math.abs(x.px - 3) < 1e-6), "the orders are filled at the price then");
     console.log(`50 orders at once and 4 after them: ${cost} calls`); assert.ok(cost < 70, `${cost}`); /* three looks before the push and at most two in it: (3 x 1 + 2 x 3) / 5; with the five waves of orders it would be 2.2 or more */ const mean = p.mean("x")!; assert.ok(mean.px <= 1.8 + 1e-6, `${mean.px}`); assert.ok(looks.length < 16, `${looks}`);
@@ -56,7 +56,7 @@ test("somebody who sends orders does not choose what the robots post: orders are
 /** (how often a mean is missing hangs on how busy this machine is, up to 8 % in CI: that nobody misses one is shown in made-up time, quorum.test.ts "ten accounts a call") */
 test("a third provider that takes ten accounts a call and few calls stands in for one that is away: every market has its price, and it is not asked more than agreed", { timeout: 60_000 }, async () => {
   const mints = Array.from({ length: 14 }, K), pools = pumpPools(mints.map((mint, i) => ({ mint, usd: i + 1 }))), nodes = await Promise.all(["a", "b", "c"].map((k) => fakeProvider(pools.accounts, k))), ms = mints.map((mint, i) => marketOf(`m${i}`, expandUserPolicy({ ...event([["ps", pools.at[i]!, "SOL"]]), m: mint }))!); nodes[1]!.mode = "refuses";
-  const t0 = Date.now(), p = createPrices({ now: Date.now, sleep, fetch, log: () => {}, store: { get: () => undefined, set: () => {} } }, { providers: nodes.map((n, i) => ({ url: n.url, headers: { "x-api-key": "abc"[i]! }, ...(i === 2 ? { maxAccounts: 10, callsPerSecond: 1.2 } : {}) })), markets: ms, devnet: true, rooms: false });
+  const t0 = Date.now(), p = createPrices({ now: Date.now, sleep, fetch, log: () => {}, store: { get: () => ran(Date.now()), set: () => {} } }, { providers: nodes.map((n, i) => ({ url: n.url, headers: { "x-api-key": "abc"[i]! }, ...(i === 2 ? { maxAccounts: 10, callsPerSecond: 1.2 } : {}) })), markets: ms, devnet: true, rooms: false });
   try {
     while (!ms.every((m) => p.mean(m.id))) await sleep(50); await sleep(6_000); /* the start is over */ let none = 0, seen = 0; const end = Date.now() + 12_000; while (Date.now() < end) { for (const [i, m] of ms.entries()) { seen++; const x = p.mean(m.id); if (!x) none++; else assert.ok(Math.abs(x.px / (i + 1) - 1) < 1e-6); } await sleep(200); }
     const s = (Date.now() - t0) / 1_000; console.log(`${nodes[2]!.calls} calls in ${s.toFixed(0)} s, ${none} of ${seen} times no price`); assert.ok(none <= seen / 5, `${none} of ${seen} times no price`); assert.ok(nodes[2]!.calls <= 1.2 * s + 3, `${nodes[2]!.calls} calls in ${s} s`);
@@ -64,7 +64,7 @@ test("a third provider that takes ten accounts a call and few calls stands in fo
 });
 test("the mean: none before three looks, nothing older than 23 s in it, none when the last look is 15 s old", { timeout: 90_000 }, async () => {
   const mint = K(), pools = pumpPools([{ mint, usd: 1 }]), nodes = await Promise.all(["a", "b", "c"].map((k) => fakeProvider(pools.accounts, k))), m = marketOf("x", expandUserPolicy({ ...event([["ps", pools.at[0]!, "SOL"]]), m: mint }))!;
-  const p = createPrices({ now: Date.now, sleep, fetch, log: () => {}, store: { get: () => undefined, set: () => {} } }, { providers: nodes.map((n, i) => ({ url: n.url, headers: { "x-api-key": "abc"[i]! } })), markets: [m], devnet: true, rooms: false });
+  const p = createPrices({ now: Date.now, sleep, fetch, log: () => {}, store: { get: () => ran(Date.now()), set: () => {} } }, { providers: nodes.map((n, i) => ({ url: n.url, headers: { "x-api-key": "abc"[i]! } })), markets: [m], devnet: true, rooms: false });
   try {
     let looks = 0, last = 0; p.onReading = () => { looks++; last = p.last("x")!.at; }; while (looks < 3) { assert.equal(p.mean("x"), undefined, `${looks} looks`); await sleep(20); } while (looks < 4) await sleep(20); assert.ok(p.mean("x"));
     pools.move(0, 2); const moved = Date.now(); while (Date.now() - moved < 10_000) await sleep(100); assert.ok(p.mean("x")!.px > 1.1 && p.mean("x")!.px < 1.9, "a mean of before and after"); while (Date.now() - moved < 27_000) await sleep(100); assert.ok(Math.abs(p.mean("x")!.px - 2) < 1e-6, `what was 27 s ago counts: ${p.mean("x")!.px}`);
@@ -75,7 +75,7 @@ test("the depth is read again only when the last reading of it is done, and leav
   // the clock runs 40 times as fast
   const SPEED = 40, t0 = Date.now(), now = () => t0 + (Date.now() - t0) * SPEED, mints = Array.from({ length: 24 }, K), pools = pumpPools(mints.map((mint) => ({ mint, usd: 1 }))), ms = mints.map((mint, i) => marketOf(`m${i}`, expandUserPolicy({ ...event([["ps", pools.at[i]!, "SOL"]]), m: mint }))!);
   let waiting = 0, most = 0, seen = 0; const slot = () => Math.floor(now() / 400), js = (a?: { owner: string; data: Buffer }) => (a ? { owner: a.owner, data: [a.data.toString("base64"), "base64"] } : null);
-  const env = { now, log: () => {}, store: { get: () => undefined, set: () => {} }, sleep: async (n: number) => { most = Math.max(most, ++waiting); await sleep(n / SPEED); waiting--; }, fetch: (async (u: string, o: { body: string }) => {
+  const env = { now, log: () => {}, store: { get: () => ran(now()), set: () => {} }, sleep: async (n: number) => { most = Math.max(most, ++waiting); await sleep(n / SPEED); waiting--; }, fetch: (async (u: string, o: { body: string }) => {
     const j = JSON.parse(o.body); if (u.includes("two")) return new Response("", { status: 429 }); return Response.json({ result: j.method === "getSlot" ? slot() : { context: { slot: slot() }, value: j.params[0].map((k: string) => js(pools.accounts.get(k))) } }); }) as unknown as typeof fetch };
   const p = createPrices(env, { providers: [{ url: "https://one/" }, { url: "https://two/" }, { url: "https://three/", maxAccounts: 10, callsPerSecond: 0.2 }], markets: ms, devnet: false });
   try {
@@ -86,7 +86,7 @@ test("the depth is read again only when the last reading of it is done, and leav
 test("one provider is away and another refuses every second question for its slot, as the free ones do: it is asked again, and every order is filled", { timeout: 60_000 }, async () => {
   // the clock runs 10 times as fast
   const SPEED = 10, t0 = Date.now(), now = () => t0 + (Date.now() - t0) * SPEED, mint = K(), pools = pumpPools([{ mint, usd: 1 }]), m = marketOf("x", expandUserPolicy({ ...event([["ps", pools.at[0]!, "SOL"]]), m: mint }))!, slot = () => Math.floor(now() / 400); let n = 0;
-  const env = { now, log: () => {}, store: { get: () => undefined, set: () => {} }, sleep: (ms: number) => sleep(ms / SPEED), fetch: (async (u: string, o: { body: string }) => { const j = JSON.parse(o.body); if (u.includes("three") || (u.includes("two") && j.method === "getSlot" && n++ % 2 === 0)) return new Response("", { status: 429 });
+  const env = { now, log: () => {}, store: { get: () => ran(now()), set: () => {} }, sleep: (ms: number) => sleep(ms / SPEED), fetch: (async (u: string, o: { body: string }) => { const j = JSON.parse(o.body); if (u.includes("three") || (u.includes("two") && j.method === "getSlot" && n++ % 2 === 0)) return new Response("", { status: 429 });
     return Response.json({ result: j.method === "getSlot" ? slot() : { context: { slot: slot() }, value: j.params[0].map((k: string) => { const a = pools.accounts.get(k); return a ? { owner: a.owner, data: [a.data.toString("base64"), "base64"] } : null; }) } }); }) as unknown as typeof fetch };
   const p = createPrices(env, { providers: ["one", "two", "three"].map((x) => ({ url: `https://${x}/` })), markets: [m], devnet: true, rooms: false });
   try { const got: (object | null)[] = []; for (let i = 0; i < 25; i++) got.push(await p.order("x", i % 2 ? "long" : "short")); assert.equal(got.filter((x) => !x).length, 0, `${got.filter((x) => !x).length} of 25 orders have no price`); } finally { p.stop(); }

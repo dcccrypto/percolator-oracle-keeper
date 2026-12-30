@@ -13,7 +13,7 @@ import { errText, pfp, Said } from "./log.ts";
 import { clockAccount, feedAccount, manifestOf, setAccount, PROG, SET } from "./testkit.ts";
 import { loadPolicy } from "./policy.ts";
 import { expandUserPolicy, type FeedEvent } from "./user-policy.ts";
-import { fakeProvider, pumpPools } from "../price/testkit.ts";
+import { fakeProvider, pumpPools, ran } from "../price/testkit.ts";
 
 const ROOT = path.join(import.meta.dirname, "..", "..", "..");
 
@@ -145,7 +145,7 @@ async function entryFixture() {
   const kp = Keypair.generate(), ev: FeedEvent = { pf: 1, op: "feed", f: Keypair.generate().publicKey.toBase58(), m: mint, s: "FIX", d: 6, u: -9, p: [["ps", pools.at[0]!, "SOL"]], t: "thin", g: [] }, pol = loadPolicy(expandUserPolicy(ev));
   const accounts = new Map<string, AccountInfo<Buffer>>([[SYSVAR_CLOCK_PUBKEY.toBase58(), clockAccount(Date.now() / 1000)], [SET.toBase58(), setAccount({ keys: [{ key: Keypair.generate().publicKey }, { key: kp.publicKey }, { key: Keypair.generate().publicKey }], confCapBps: 100n })], [ev.f, feedAccount({ policyHash: pol.hash, unitExp: -9, aggCount: 1n })]]);
   const nodes = await Promise.all(KEYS.map((k) => fakeProvider(pools.accounts, k))), now = Math.floor(Date.now() / 1000), feedsFile = file("feeds.json", JSON.stringify({ v: 1, program: PROG.toBase58(), set: SET.toBase58(), cursor: "done", feeds: [{ event: ev, createdAt: now }], pending: [], wakes: [], used: [], places: [ev.f], nextWalkAt: now + 3_600 }));
-  const env = (rpc: string) => ({ PFP_RPC_URL: rpc, PFP_KEYPAIR: file("key.json", JSON.stringify([...kp.secretKey])), PFP_PROGRAM_ID: PROG.toBase58(), PFP_SET: SET.toBase58(), PFP_RELAY_PROGRAM: PROG.toBase58(), PFP_MANIFEST: file("m.json", manifestOf(PROG, SET)), PFP_CORE_PROGRAM: PROG.toBase58(), PFP_USER_FEEDS_STATE: feedsFile, PFP_HEALTH_FILE: path.join(dir, "h.json"), PFP_LUT_FILE: path.join(dir, "lut.json"),
+  file("feeds.json.chain", ran(Date.now())); const env = (rpc: string) => ({ PFP_RPC_URL: rpc, PFP_KEYPAIR: file("key.json", JSON.stringify([...kp.secretKey])), PFP_PROGRAM_ID: PROG.toBase58(), PFP_SET: SET.toBase58(), PFP_RELAY_PROGRAM: PROG.toBase58(), PFP_MANIFEST: file("m.json", manifestOf(PROG, SET)), PFP_CORE_PROGRAM: PROG.toBase58(), PFP_USER_FEEDS_STATE: feedsFile, PFP_HEALTH_FILE: path.join(dir, "h.json"), PFP_LUT_FILE: path.join(dir, "lut.json"),
     PFP_PROVIDERS: file("providers.json", JSON.stringify(nodes.map((n, i) => ({ url: n.url, header: "x-api-key", keyFile: file(`k${i}`, KEYS[i]!) })))) });
   return { dir, kp, accounts, env, pol, nodes, close: () => nodes.forEach((n) => n.close()) };
 }

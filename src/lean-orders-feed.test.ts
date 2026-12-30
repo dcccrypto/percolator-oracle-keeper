@@ -16,7 +16,7 @@ import { clockAccount, feedAccount, manifestOf, PROG, SET, setAccount } from "./
 import { policyHashOf } from "./lean/pushfeed/policy.ts";
 import { AWAKE_SEC } from "./lean/pushfeed/user-feeds.ts";
 import { expandUserPolicy, memoText, SOL_USD_LEG, type FeedEvent } from "./lean/pushfeed/user-policy.ts";
-import { fakeProvider, pumpPools, type Provider } from "./lean/price/testkit.ts";
+import { fakeProvider, pumpPools, ran, type Provider } from "./lean/price/testkit.ts";
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms)), KEYS = ["ab12", "k9x2short", "SECRET-with.dots_and-dashes"], STACK = "st4ck-node-key", CAP = 5_000_000_000n;
 const K = () => Keypair.generate().publicKey, put = (d: Buffer, k: PublicKey, o: number) => { k.toBuffer().copy(d, o); };
@@ -52,6 +52,7 @@ async function world(n: number, own = false, made: { cap?: bigint; genesis?: str
 }
 type Tick = { m: string; at: number; px: string; long: string; short: string; capUsd: string; got: number };
 function run(env: Record<string, string>) {
+  /* it ran until now: what it does when it did not is in price/halt.test.ts */ const kept = `${env.OF_MARKETS}.room`; fs.writeFileSync(kept, JSON.stringify({ ...(json(kept) as object | undefined), ...(JSON.parse(ran(Date.now())) as object) }));
   const me = { out: "", ticks: [] as Tick[], p: spawn(process.execPath, ["--import", "tsx/esm", "src/lean-orders-feed.ts"], { cwd: path.join(import.meta.dirname, ".."), env: { PATH: process.env.PATH ?? "", ...env } }) }, over = new Promise<number | null>((ok) => me.p.on("close", ok)); for (const s of [me.p.stdout, me.p.stderr]) s.on("data", (d) => { me.out += d; });
   const listen = async () => { while (!/ up\n/.test(me.out)) { assert.equal(me.p.exitCode, null, me.out); await sleep(50); } await new Promise<void>((ok) => http.get(`http://127.0.0.1:${env.OF_PORT}/ticks`, (r) => { ok(); let rest = ""; r.on("data", (d) => { const l = (rest + d).split("\n"); rest = l.pop()!; for (const x of l) me.ticks.push({ ...JSON.parse(x), got: Date.now() }); }); r.on("error", () => {}); }).on("error", () => {})); };
   /** how long an order waits for a price from after it came; Infinity = more than 9 s */
