@@ -23,6 +23,7 @@ import { UNDER_MOST, due, standing, type Job, type Kind } from "./work.js";
 /** The compute units that a transaction may use, by what is in it: a higher fee is paid for each unit asked for, used or not. The real programs use less than half (`Sim.fullest`): so much for an instruction, and for each seat of ops 22 and 23. What is not in the list may use OTHER_UNITS */
 const UNITS = 25_000, LEAST_UNITS = 50_000, OTHER_UNITS = 400_000, MOST_UNITS = 1_400_000, KNOWN: ReadonlySet<Kind> = new Set(<const>["mark", "ask", "fill", "refresh", "clear", "under", "two", "wish", "crank"]);
 /** closes that owners asked for in one transaction */ export const WISHES = 6;
+/** work of one kind on one market has a clock of its own; a mark that only gets a new stamp is another kind than one that has a way to go */ const sort = (j: Job): string => `${j.pause === undefined ? j.kind : "rest"}:${j.market}`;
 /** what was sent is sent again when a look so many slots later still shows it */ export const SEEN_SLOTS = 5;
 /** a blockhash serves for this long, and for OLD_MS when no new one is to be had (it lives for 150 slots, 30 s at the fastest) */ const HASH_MS = 10_000, OLD_MS = 20_000;
 /** The fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that this very thing waits since it was sent first (not when it may be that the program leaves him alone: that would be paid for ever). Nothing else raises it, and the next thing begins at the bottom.
@@ -56,7 +57,7 @@ export class Saver extends Reader {
   /** the same, and since when */
   plan(): Job[] {
     const out: Job[] = [], seen = new Set<string>(), late = (id: string) => { const d = this.due.get(id); return d && d.first !== null ? this.slot - d.first : 0; };
-    for (const j of this.wants(late)) { if (j.kind === "mark") j.id += `:${this.pools.get(j.market)!.pool.m.lastOracleSlot}`; out.push(j); for (const id of [j.id, `${j.kind}:${j.market}`]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0 }); }}
+    for (const j of this.wants(late)) { if (j.kind === "mark") j.id += `:${this.pools.get(j.market)!.pool.m.lastOracleSlot}${j.pause === undefined ? "" : ":rest"}`; out.push(j); for (const id of [j.id, sort(j)]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0 }); }}
     for (const id of this.due.keys()) if (!seen.has(id)) this.due.delete(id); return (this.jobs = out);
   }
   /** the instructions of one part of a transaction: one job, or several seats of one pool in one op 22 */
@@ -64,7 +65,7 @@ export class Saver extends Reader {
   /** Sends what is due as far as there are places; does not wait for the answers. Gives back how many transactions */
   send(jobs: readonly Job[], places: number): number {
     this.halvesMost = places; this.halves = 0;
-    const dice = this.o.dice ?? Math.random, ready = jobs.filter((j) => Math.min(this.pools.get(j.market)!.slot, ...j.who.map((k) => this.rows.get(k)?.slot ?? 0)) >= (j.every ? Math.max(this.due.get(j.id)!.sent, this.due.get(j.id)!.since) + j.every : this.due.get(j.id)!.sent + SEEN_SLOTS)), mix = <T>(l: readonly T[]) => l.map((x) => ({ x, n: dice() })).sort((a, b) => a.n - b.n).map((y) => y.x), loads: Load[] = [];
+    const dice = this.o.dice ?? Math.random, ready = jobs.filter((j) => Math.min(this.pools.get(j.market)!.slot, ...j.who.map((k) => this.rows.get(k)?.slot ?? 0)) >= (j.every ? Math.max(this.due.get(j.id)!.sent, this.due.get(j.id)!.since) + j.every : this.due.get(j.id)!.sent + Math.max(SEEN_SLOTS, j.pause ?? 0))), mix = <T>(l: readonly T[]) => l.map((x) => ({ x, n: dice() })).sort((a, b) => a.n - b.n).map((y) => y.x), loads: Load[] = [];
     // several parts in one transaction as far as it holds them: only what the refusal can name
     const pack = (l: readonly Job[][], most: number) => { let open: Load | null = null, had: TransactionInstruction[] = []; for (const x of l) { const more = this.made(x); if (open && open.length < most && txSize([...had, ...more], this.o.payer.publicKey) + 12 <= TX_MAX) { open.push(x); had.push(...more); } else { loads.push((open = [x])); had = [...more]; } } }, of = (kind: string) => mix(ready.filter((j) => j.kind === kind)).map((j) => [j]);
     pack(of("mark"), 8); pack(of("refresh"), 6); pack(of("ask"), 8); pack(of("crank"), 8);
@@ -81,7 +82,7 @@ export class Saver extends Reader {
   private still(load: Load): Load { return load.filter((l) => l.every((j) => this.due.has(j.id) && this.pools.has(j.market))); }
   /** `other`: with a refresh of the pool where it seemed to hold nothing, or without */
   private async fire(load: Load, other = false): Promise<void> {
-    if (!load.length) return; const at = this.slot, jobs = load.flat(), all = jobs.map((j) => this.due.get(j.id)!); for (const d of [...all, this.due.get(`${jobs[0].kind}:${jobs[0].market}`)!]) { d.sent = at; d.first ??= at; }
+    if (!load.length) return; const at = this.slot, jobs = load.flat(), all = jobs.map((j) => this.due.get(j.id)!); for (const d of [...all, ...jobs.map((j) => this.due.get(sort(j))!)]) { d.sent = at; d.first ??= at; }
     const up = Math.max(...jobs.map((j, i) => (j.sure ? Math.floor((at - all[i].first!) / (j.kind === "mark" ? STEP_SLOTS : SEAT_STEP_SLOTS)) : 0))), tries = Math.max(...all.map((d) => (other ? d.tries : d.tries++))), lead = jobs[0].kind === "wish" && !!this.pools.get(jobs[0].market)!.pool.lp!.legs.length !== other ? jobs[0].first!() : [], parts = load.map((l, i) => [...(i ? [] : lead), ...this.made(l)]), text = `${jobs[0].text}${jobs.length > 1 ? ` and ${jobs.length - 1} more` : ""}`;
     const units = Math.max(LEAST_UNITS, Math.min(MOST_UNITS, load.reduce((n, l, i) => n + (KNOWN.has(l[0].kind) ? UNITS * (parts[i].length + (l[0].seat ? l.length : l[0].kind === "two" ? 2 : 0)) : OTHER_UNITS), 0)));
     // (above the lowest fee only what the purse has. Not enough for this step: the lowest, so that it saves up for it; a step in between would be paid for and not land)
