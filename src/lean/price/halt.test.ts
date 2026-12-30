@@ -4,6 +4,8 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { said } from "../../../scripts/halt-figures.ts";
 import { Sim, type SimOpts } from "./corpus/sim.ts";
 import type { Fault } from "./corpus/world.ts";
 import { drawn } from "./corpus/stops.ts";
@@ -132,4 +134,9 @@ test("24 drawn stops: a wrong provider, a silent one, refusals, starts of ours a
 test("the control: with two wrong providers the drawn stops do let the old price through", async () => { let n = 0; for (let k = 1; k <= 16; k++) if ((await drawn(k, true)).bad.some((x) => x.startsWith("a reading"))) n++; assert.ok(n >= 6, `${n} of 16`); });
 test("mainnet: the room outlives a stop, it does not start from nothing", async () => {
   const g = await scene({ stop: 4_000, until: 330 }), was = g.rooms.filter((r) => r.s < -3_990).at(-1)!.usd, now = g.rooms.at(-1)!.usd; assert.ok(was > 0 && now >= was, `$${was} before, $${now} after`);
+});
+test("the dollars that the README names after a stop are the ones that the script works out", () => {
+  const text = readFileSync(new URL("./README.md", import.meta.url), "utf8"), at = text.indexOf("**After a stop.**"), part = text.slice(at, text.indexOf("\n**Keys**", at)), all = said(), money = /\$\d(?:[\d.,]*\d)?/g; assert.ok(at > 0 && part.length > 1_000);
+  for (const [what, x] of Object.entries(all)) assert.ok(part.includes(x), `${what}: ${x}`);
+  for (const x of part.match(money)!) assert.ok(Object.values(all).includes(x) || x === "$10,000", `${x} is not from the script`);
 });
