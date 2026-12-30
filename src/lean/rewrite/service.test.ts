@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { Keypair } from "@solana/web3.js";
 import { Connection } from "@solana/web3.js";
 import { patient, watchUrl } from "./main.js";
@@ -60,4 +60,8 @@ test("a websocket that is refused is opened again less and less often, and every
   const on = new Map<string, () => void>(), ws: any = { on: (e: string, f: () => void) => on.set(e, f), reconnect_interval: 1_000 }; patient({ _rpcWebSocket: ws } as any); const seen: number[] = []; for (let i = 0; i < 8; i++) { on.get("error")!(); seen.push(ws.reconnect_interval); }
   assert.deepEqual(seen, [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000]); on.get("open")!(); assert.equal(ws.reconnect_interval, 1_000);
   const real = new Connection("http://127.0.0.1:1") as any; assert.equal(typeof real._rpcWebSocket.on, "function"); assert.equal(real._rpcWebSocket.reconnect_interval, 1_000); assert.doesNotThrow(() => patient({} as any));
+});
+test("a node that takes the websocket and cuts it at once does not stop the process", async () => {
+  const run = (...a: string[]) => new Promise<string>((ok) => execFile(process.execPath, ["--import", "tsx/esm", path.join(import.meta.dirname, "e2e/cut.ts"), ...a], { timeout: 60_000 }, (_, out) => ok(out))), [now, bare] = await Promise.all([run(), run("bare")]);
+  assert.match(now, /^alive after 3 sockets/); assert.match(bare, /^HANGS/, "without our pause it does"); assert.equal(typeof (new Connection("http://127.0.0.1:1") as any)._rpcWebSocket.call, "function");
 });
