@@ -274,6 +274,31 @@ test("a wake counts only when the admin SIGNED it: named as a plain account in a
   await uf.poll(); assert.deepEqual(feeds(uf), []);
 });
 
+/** transactions that no read of this client gets: of a version that it cannot read */
+const unreadable = (chain: Chain, sigs: Set<string>) => { const base = chain.getTransaction.bind(chain); chain.getTransaction = async (sig: string) => { if (sigs.has(sig)) throw new Error("Transaction version (9) is not supported by the requesting client"); return base(sig); }; };
+
+test("twenty of a stranger's unreadable wakes, older and newer than the admin's, do not take every place of a round from it", async () => {
+  const { chain, clock, uf } = setup(), e = chain.create(); await uf.poll();
+  clock.sec += AWAKE_SEC + 1; await uf.poll(); assert.deepEqual(feeds(uf), []);
+  const theirs = new Set<string>(), wake = (at: number, signer?: PublicKey) => chain.send(memoText({ pf: 1, op: "wake", f: e.f }), at, signer);
+  for (let i = 0; i < 10; i++) theirs.add(wake(clock.sec - 30 + i, Keypair.generate().publicKey));
+  wake(clock.sec - 10);
+  for (let i = 0; i < 10; i++) theirs.add(wake(clock.sec - 9 + i, Keypair.generate().publicKey));
+  unreadable(chain, theirs);
+  await uf.poll(); await uf.poll(); assert.deepEqual(feeds(uf), [e.f]);
+});
+
+test("the admin's wake that one read failed on is read again, also while a stranger's new wakes fill every round", async () => {
+  const { chain, clock, uf } = setup(), e = chain.create(); await uf.poll();
+  clock.sec += AWAKE_SEC + 1; await uf.poll();
+  const wake = (signer?: PublicKey) => chain.send(memoText({ pf: 1, op: "wake", f: e.f }), clock.sec, signer), flood = () => { clock.sec++; for (let i = 0; i < 30; i++) wake(Keypair.generate().publicKey); };
+  const ours = wake(), base = chain.getTransaction.bind(chain); let failed = 0;
+  chain.getTransaction = async (sig: string) => { if (sig === ours && !failed++) throw new Error("getTransaction: 429"); return base(sig); };
+  await uf.poll(); assert.deepEqual([failed, feeds(uf)], [1, []]);
+  for (let i = 0; i < 3 && !feeds(uf).length; i++) { flood(); await uf.poll(); }
+  assert.deepEqual(feeds(uf), [e.f]);
+});
+
 test("junk that pushes a real feed out of the waiting list does not lose it: the log is read again", async () => {
   const { chain, uf, clock } = setup(), e = ev();
   chain.send(memoText(e)); await uf.poll(); // announced, but this node does not show the account yet

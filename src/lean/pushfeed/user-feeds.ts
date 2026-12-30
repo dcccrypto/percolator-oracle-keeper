@@ -89,6 +89,7 @@ export class UserFeeds {
   private accepted = new Map<string, Accepted>(); // by feed
   private pending = new Map<string, Pending>(); // by policy hash: a forged memo naming a real feed must not displace the real one
   private wakes = new Map<string, Wake>(); // by signature
+  private unread = new WeakMap<Wake, number>(); private reads = 0; // wakes whose transaction could not be read, and at which of the failed reads each was last
   private cursor: string | undefined;
   private walk: Walk | undefined;
   private used = new Map<string, Used>(); // feeds an Active market reads
@@ -280,7 +281,10 @@ export class UserFeeds {
     const soon = (a: Accepted) => this.used.has(a.event.f) || now - Math.max(a.createdAt, a.wokenAt ?? 0) < AWAKE_SEC / 2;
     // anybody can write one: those of a feed that is awake anyway are not asked for, and of the others the newest and the oldest in turn, so that a crowd of new ones does not hide the real one
     const known = [...this.wakes.values()].filter((w) => this.accepted.has(w.feed) && !soon(this.accepted.get(w.feed)!)).sort((a, b) => b.at - a.at), todo: Wake[] = [];
-    while (known.length && todo.length < WAKE_CHECKS_PER_POLL) { todo.push(known.shift()!); if (known.length) todo.push(known.pop()!); }
+    // one that could not be read waits behind those not tried, with a quarter of the places kept for such, the longest waiting first: else 20 of a stranger's are asked for every time, and nobody else's
+    const again = known.filter((w) => this.unread.has(w)).sort((a, b) => this.unread.get(a)! - this.unread.get(b)!), fresh = known.filter((w) => !this.unread.has(w)), most = WAKE_CHECKS_PER_POLL - Math.min(again.length, WAKE_CHECKS_PER_POLL / 4);
+    while (fresh.length && todo.length < most) { todo.push(fresh.shift()!); if (fresh.length && todo.length < most) todo.push(fresh.pop()!); }
+    todo.push(...again.slice(0, WAKE_CHECKS_PER_POLL - todo.length));
     if (!todo.length) return;
     const root = deriveRoot(this.o.programId)[0];
     const [info] = await this.o.conn.getMultipleAccountsInfo([root], "confirmed");
@@ -291,7 +295,7 @@ export class UserFeeds {
       if (!this.wakes.has(w.sig)) continue;
       const a = this.accepted.get(w.feed)!;
       if (w.at <= (a.wokenAt ?? 0)) { this.wakes.delete(w.sig); this.dirty = true; continue; }
-      let tx; try { tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: 1 }); } catch (e) { failed ??= e; continue; } // a stranger's may be of a version that cannot be read: the others are still looked at
+      let tx; try { tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: 1 }); } catch (e) { failed ??= e; this.unread.set(w, ++this.reads); continue; } // a stranger's may be of a version that cannot be read: the others are still looked at
       if (!tx) continue; // not served yet: ask again next poll
       this.wakes.delete(w.sig); this.dirty = true;
       const m = tx.transaction.message;
