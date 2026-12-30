@@ -7,7 +7,7 @@
  */
 import * as fs from "node:fs";
 import { PublicKey } from "@solana/web3.js";
-import { MARKET_RECORD_SIZE, parseLauncherCfg, parseMarketRecord } from "../rewrite/vendor/companions/launcher.js";
+import { MARKET_RECORD_SIZE, parseMarketRecord } from "../rewrite/vendor/companions/launcher.js";
 import { Said } from "./log.ts";
 
 /** the programs and singletons that are the same in every manifest of one stack; `exchanges`: each with the launcher configs under which its markets are made */
@@ -25,37 +25,39 @@ export function readStack(files: string): Stack {
   return first!;
 }
 
-/** a market by its address and its number */ export interface Named { market: string; marketId: bigint }
+/** a market as anybody can name it */ export interface Named { market: string; marketId: bigint }
+/** a market of ours, as its record names it; and what was seen of it since. Kept as JSON */
+export interface Mine { market: string; marketId: string; dex: string; relay: string; /** the price feed that its relay follows */ feed?: string; pools: { id: string; lp: string }[] }
 type List = (program: PublicKey, o: { filters: { dataSize: number }[] }) => Promise<readonly { account: { data: Uint8Array } }[]>;
-type Accounts = (keys: PublicKey[]) => Promise<readonly ({ owner: PublicKey; data: Uint8Array } | null)[]>;
-interface Kept { launcher: string; counted: [string, number][]; records: [string, { under: string; relay: string }][] }
+/** Who has no record yet is asked for in its first `LOOKS` looks, and then in every `SELDOM`th: anybody can make a pool or a relay that never has one */
+export const LOOKS = 10, SELDOM = 20;
 
+/**
+ * The markets that are proven ours. Only a record proves one, and nothing disproves it: an answer adds what it shows, and what it does not show (none, a part, an old state, a refusal) says nothing and changes nothing.
+ * Who has no record is "not yet" ours: not served, and asked for again. One read of the records answers for all of them together, so however many a stranger makes, a launch waits for nobody.
+ */
 export class Ours {
-  /** they never change and never go away, so one that was seen once stays */ private records = new Map<string, { under: string; relay: string }>();
-  /** how many markets each config has counted so far: it never counts fewer again, so a node that says fewer is behind */ private counted = new Map<string, number>();
-  /** all records there were at that moment have been seen once */ ready = false; private kept = 0;
-  /** `file`: keeps what was seen, so that a start begins with it. Written only when it is whole */
-  constructor(readonly stack: Stack, private read: { list: List; accounts: Accounts }, private file?: string) {
-    try { const d = JSON.parse(fs.readFileSync(file!, "utf8")) as Kept; if (d.launcher !== stack.launcher.toBase58() || !this.configs().every((k) => d.counted.some(([c]) => c === k))) return; const records = new Map(d.records), counted = new Map(d.counted); this.records = records; this.counted = counted; this.kept = this.records.size; this.ready = true; } catch { /* none yet, or not one of ours: it is made anew */ }
+  private mine = new Map<string, Mine>(); private tries = new Map<string, number>(); private looks = 0; private kept = "";
+  /** `file`: every proof is in it before it is used, so a start begins with what was known */
+  constructor(readonly stack: Stack, private list: List, private log: (l: string) => void, private file: string) {
+    if (!fs.existsSync(file)) { log("no file of the markets that are ours: it is made anew"); return; }
+    try { const text = fs.readFileSync(file, "utf8"), d = JSON.parse(text) as { launcher: string; core: string; mine: Mine[] }; if (d.launcher !== stack.launcher.toBase58() || d.core !== stack.core) throw new Error(); this.mine = new Map(d.mine.filter((m) => stack.exchanges.has(m.dex)).map((m) => [keyOf(m, m.dex), { ...m, pools: [...m.pools] }])); this.kept = text; } catch { log("the file of the markets that are ours is broken or of another stack: it is made anew"); }
   }
-  private configs() { return [...new Set([...this.stack.exchanges.values()].flatMap((l) => [...l]))]; }
-  /** how many records are still to be seen */
-  private short(): number { const have = new Map<string, number>(); for (const r of this.records.values()) have.set(r.under, (have.get(r.under) ?? 0) + 1); return this.configs().reduce((n, k) => n + Math.max(0, this.counted.get(k)! - (have.get(k) ?? 0)), 0); }
-  /**
-   * After this, who of these has no record is not ours. It throws when that can not be said: then nothing is known of the new ones, and the caller changes nothing for them.
-   *
-   * A node that shows no records, or some of them, says it with the same words as one that shows all. But each config counts the markets that were launched under it, and only a launch writes there: as many records as it counts are all of them.
-   * So a pool or a relay without a record, which anybody can make, costs one small read a look, and not the whole list.
-   */
-  async know(markets: readonly Named[]): Promise<void> {
-    if (markets.every((m) => this.records.has(nameOf(m)))) return;
-    const configs = this.configs(), got = await this.read.accounts(configs.map((k) => new PublicKey(k)));
-    configs.forEach((k, i) => { const a = got[i]; if (!a?.owner.equals(this.stack.launcher)) throw new Said("a config of the launcher was not shown"); this.counted.set(k, Math.max(this.counted.get(k) ?? 0, Number(parseLauncherCfg(Buffer.from(a.data)).marketCount))); });
-    if (this.short()) for (const { account } of await this.read.list(this.stack.launcher, { filters: [{ dataSize: MARKET_RECORD_SIZE }] })) try { const r = parseMarketRecord(Buffer.from(account.data)); this.records.set(nameOf({ market: r.market.toBase58(), marketId: r.marketId }), { under: r.cfg.toBase58(), relay: r.adapterCfg.toBase58() }); } catch { /* not a record */ }
-    if (this.short()) throw new Said(`${this.short()} records of the launcher were not shown`); this.ready = true;
-    if (this.file && this.kept !== this.records.size) { fs.writeFileSync(`${this.file}.new`, JSON.stringify({ launcher: this.stack.launcher.toBase58(), counted: [...this.counted], records: [...this.records] } satisfies Kept)); fs.renameSync(`${this.file}.new`, this.file); this.kept = this.records.size; }
+  all(): Iterable<Mine> { return this.mine.values(); }
+  get(m: Named, dex: string): Mine | undefined { return this.mine.get(keyOf(m, dex)); }
+  /** a proven market. The same address and number can be on two exchanges (closed on one, made again on the other): these are two */
+  add(m: Named, dex: string, relay: string): Mine { let e = this.get(m, dex); if (e?.relay !== relay) this.mine.set(keyOf(m, dex), e = { market: m.market, marketId: `${m.marketId}`, dex, relay, pools: [] }); return e; }
+  /** Asks for the records of these, if it is their time. Did it bring anything? */
+  async ask(without: readonly Named[]): Promise<boolean> {
+    const names = [...new Set(without.map(nameOf))], now = new Set(names), was = this.mine.size; this.looks++; for (const k of this.tries.keys()) if (!now.has(k)) this.tries.delete(k);
+    if (!names.some((k) => (this.tries.get(k) ?? 0) < LOOKS) && !(names.length && this.looks % SELDOM === 0)) return false;
+    for (const { account } of await this.list(this.stack.launcher, { filters: [{ dataSize: MARKET_RECORD_SIZE }] })) try {
+      const r = parseMarketRecord(Buffer.from(account.data)), under = r.cfg.toBase58(); for (const [dex, configs] of this.stack.exchanges) if (configs.has(under)) this.add({ market: r.market.toBase58(), marketId: r.marketId }, dex, r.adapterCfg.toBase58());
+    } catch { /* not a record */ }
+    const first = new Set(names.filter((k) => !this.tries.has(k))); for (const k of names) this.tries.set(k, (this.tries.get(k) ?? 0) + 1);
+    this.save(); const strange = without.filter((m) => first.has(nameOf(m)) && ![...this.stack.exchanges.keys()].some((dex) => this.get(m, dex))).map((m) => m.market); if (strange.length) this.log(`without a record of our launcher: ${strange.slice(0, 5).join(", ")}${strange.length > 5 ? ` and ${strange.length - 5} more` : ""}`);
+    return this.mine.size > was;
   }
-  /** the relay of this market, if it is one of ours: on `dex`, and launched under a config of that exchange */
-  relayOf(m: Named, dex: string): string | undefined { const r = this.records.get(nameOf(m)); return r && this.stack.exchanges.get(dex)?.has(r.under) ? r.relay : undefined; }
+  save() { const text = JSON.stringify({ launcher: this.stack.launcher.toBase58(), core: this.stack.core, mine: [...this.mine.values()] }); if (text !== this.kept) { fs.writeFileSync(`${this.file}.new`, text); fs.renameSync(`${this.file}.new`, this.file); this.kept = text; } }
 }
-const nameOf = (m: Named) => `${m.market}/${m.marketId}`;
+const nameOf = (m: { market: string; marketId: bigint | string }) => `${m.market}/${m.marketId}`, keyOf = (m: { market: string; marketId: bigint | string }, dex: string) => `${nameOf(m)}/${dex}`;
