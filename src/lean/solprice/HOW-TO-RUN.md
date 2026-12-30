@@ -18,10 +18,12 @@ Copy `example/settings.json`, fill in what is in `<...>`. Then
 ```
 npm run lean-sol-pusher -- --check settings.json
 ```
-says two hashes: `sha256` goes into the approval, `policyHash` onto the feed (InitFeed; later SetPolicy, which waits a day). A robot serves only a feed that carries the hash of its own policy, so all three have the same rule or do not post.
+says the chain and two hashes: `sha256` goes into the approval, `policyHash` onto the feed (InitFeed; later SetPolicy, which waits a day). A robot serves only a feed that carries the hash of its own policy, so all three have the same rule or do not post.
 
 ## 4. Approval
 `example/approval.json`: the settings' sha256, the three keys, `mode` `dry` or `live`, whose yes and in which words, until when (92 days at most). One changed letter in the settings makes it void. It is not signed: it stops mistakes, not somebody who has got into the home.
+
+**On devnet**, for the copy of the plan: `"cluster": "devnet"` and devnet's `genesisHash` in the settings, `"cluster": "devnet"` in the approval, devnet nodes under `rpc`. `poolsNode` stays a mainnet node, for the pools are there. All else is as strict as on mainnet. The nodes have to show the settings' genesis hash, so a file for one chain does nothing on the other.
 
 ## 5. Each home
 `example/home.json` beside its key files, all with mode 600. A node's key goes into a file, never into the url. The robot refuses if another robot's key lies in the same folder.
