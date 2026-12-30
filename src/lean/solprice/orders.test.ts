@@ -67,7 +67,7 @@ test("the pools: their node stands still while the chain's clock is ahead of our
   assert.equal(madeAfter({ ...old[0]!, block: undefined }, marks), undefined, "without a block there is no telling");
 });
 test("the chain's clock runs seconds behind for everybody: the pools are as new as their block, and orders go on", () => {
-  for (const behind of [3_100, 9_400, 60_000]) { const h = heard({ ...ALL, jupiter: [60.02, 5_000] }).map((v) => (v.id === "pools" ? { ...v, at: T - 1_500 - behind } : v)); assert.equal(priceFor(h, marks, RULE, T)?.at, T - 1_500, `${behind}`); }
+  for (const behind of [3_100, 9_400, 60_000]) { const { jupiter: _j, ...rest } = ALL, h = heard(rest).map((v) => (v.id === "pools" ? { ...v, at: T - 1_500 - behind } : v)); assert.equal(priceFor(h, marks, RULE, T)?.at, T - 1_500, `${behind}`); }
 });
 test("Jupiter's answer carries its block", async () => {
   let block = 500; const s = await listen(() => answer("jupiter", 60, Date.now(), block)), j = makeSource({ now: Date.now, sleep, fetch, log: () => {}, store: { get: () => undefined, set: () => {} } }, { id: "jupiter", host: s.url });
