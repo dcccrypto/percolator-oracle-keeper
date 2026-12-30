@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ComputeBudgetProgram, Keypair, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { groupInstructions, feedsNeedingUpdate, PythPusher, MAX_TX_BYTES } from "./pyth-pusher.ts";
+import { PusherService } from "./pusher-service.ts";
 import { derivePythPriceFeedAccount, PRICE_UPDATE_V2_DISC } from "./vendor/percolator-cli/lean/pyth.js";
 
 const BTC = "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43";
@@ -258,4 +259,59 @@ test("dry-run switch: a dry pusher signs and sends nothing (council keeper-stack
   assert.match(lines.join("\n"), /DRY would send/);
   const live = new PythPusher({ conn, payer: Keypair.generate(), feeds: [{ name: "BTC", feedId: BTC, pda: good }] });
   await assert.rejects(() => (live as unknown as { send(i: TransactionInstruction[]): Promise<string> }).send([]), /touched the chain/);
+});
+
+// ---- blind-improve-1229, find 1: hung getSignatureStatuses must not hold send() past confirmTimeoutMs
+async function beforeWatchdog<T>(p: Promise<T>, ms: number): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      p,
+      new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error(`still pending after ${ms} ms`)), ms); }),
+    ]);
+  } finally {
+    if (t !== undefined) clearTimeout(t);
+  }
+}
+
+test("hung getSignatureStatuses times out at confirmTimeoutMs instead of holding the pusher past its deadline", async () => {
+  const h = perFeedHarness();
+  const feeds = h.feeds.filter((f) => f.name === "BTC");
+  let rejectLate: ((e: Error) => void) | undefined;
+  const hungConn = {
+    ...(h.conn as object),
+    getSignatureStatuses: () => new Promise((_, rej) => { rejectLate = rej; }),
+  } as never;
+  const p = new PythPusher({ conn: hungConn, payer: Keypair.generate(), feeds, hermesFetch: h.hermesFetch, now: () => 2_000_000, confirmTimeoutMs: 80 });
+  await assert.rejects(() => beforeWatchdog(p.pushOnce(), 1_000), /not confirmed in time/);
+  // a late rejection from the abandoned RPC call must not surface as an unhandled rejection
+  rejectLate?.(new Error("late socket close"));
+  await new Promise((r) => setTimeout(r, 20));
+
+  // polling null statuses also stops at confirmTimeoutMs instead of sleeping a full 400 ms past the deadline
+  const waits: number[] = [];
+  const nullConn = { ...(h.conn as object), getSignatureStatuses: async () => ({ value: [null] }) } as never;
+  const p2 = new PythPusher({
+    conn: nullConn, payer: Keypair.generate(), feeds, hermesFetch: h.hermesFetch, now: () => 2_000_000, confirmTimeoutMs: 80,
+    sleep: (ms) => { waits.push(ms); return new Promise((r) => setTimeout(r, ms)); },
+  });
+  await assert.rejects(() => beforeWatchdog(p2.pushOnce(), 1_000), /not confirmed in time/);
+  assert.ok(waits.every((w) => w <= 80), `sleep must not exceed remaining deadline, got ${JSON.stringify(waits)}`);
+});
+
+test("hung getSignatureStatuses fails two cycles at confirmTimeoutMs so PusherService switches to the fallback RPC", async () => {
+  const h = perFeedHarness();
+  const feeds = h.feeds.filter((f) => f.name === "BTC");
+  const hungConn = { ...(h.conn as object), getSignatureStatuses: () => new Promise(() => {}) } as never;
+  const svc = new PusherService({
+    payer: Keypair.generate(), feeds, dry: false, urls: ["u0", "u1"], log: () => {}, mask: (x) => x,
+    genesisOk: async () => true, makeConn: (u) => (u === "u0" ? hungConn : h.conn),
+    extra: { hermesFetch: h.hermesFetch, now: () => 2_000_000, confirmTimeoutMs: 60 },
+  });
+  await beforeWatchdog((async () => { await svc.cycle(); await svc.cycle(); })(), 1_000);
+  assert.equal(svc.ci, 1, "switched to fallback RPC after two confirm-timeout cycles");
+  assert.equal(svc.stats.consecutiveFails, 2);
+  await svc.cycle();
+  assert.equal(svc.stats.consecutiveFails, 0);
+  assert.deepEqual(svc.stats.lastPosted, ["BTC"]);
 });

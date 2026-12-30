@@ -138,12 +138,22 @@ export class PythPusher {
     // skipPreflight: the node that preflights tx N+1 can still be behind tx N (the leader is not)
     const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 3 });
     const deadline = Date.now() + (this.o.confirmTimeoutMs ?? 30_000);
+    const timeoutMsg = `pyth pusher: transaction ${sig.slice(0, 12)}… not confirmed in time`;
     for (;;) {
-      const st = (await conn.getSignatureStatuses([sig])).value[0];
+      const left = deadline - Date.now();
+      if (left < 0) throw new Error(timeoutMsg);
+      const poll = Promise.resolve().then(() => conn.getSignatureStatuses([sig]));
+      poll.catch(() => {});
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const st = (await Promise.race([
+        poll,
+        new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(timeoutMsg)), left); }),
+      ]).finally(() => { if (timer !== undefined) clearTimeout(timer); })).value[0];
       if (st?.err) throw new Error(`pyth pusher: transaction ${sig.slice(0, 12)}… failed: ${JSON.stringify(st.err)}`);
       if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) return sig;
-      if (Date.now() > deadline) throw new Error(`pyth pusher: transaction ${sig.slice(0, 12)}… not confirmed in time`);
-      await sleep(400);
+      const wait = deadline - Date.now();
+      if (wait <= 0) throw new Error(timeoutMsg);
+      await sleep(Math.min(400, wait));
     }
   }
 }
