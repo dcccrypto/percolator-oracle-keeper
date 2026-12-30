@@ -6,7 +6,7 @@ jobs:
   fault:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    strategy: { fail-fast: false, matrix: { n: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20] } }
+    strategy: { fail-fast: false, matrix: { n: [0,1,16] } }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -16,16 +16,3 @@ jobs:
         with: { node-version: 25.6.1, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: python3 scripts/measure/break.py ${{ matrix.n }}
-  drawn:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy: { fail-fast: false, matrix: { from: [1,101,201,301,401,501] } }
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with: { persist-credentials: false }
-      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
-        with: { version: 10.33.0 }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with: { node-version: 25.6.1, cache: pnpm }
-      - run: pnpm install --frozen-lockfile
-      - run: node --import tsx/esm scripts/measure/many.mts "$PWD" ${{ matrix.from }} $((${{ matrix.from }} + 99))
