@@ -1,11 +1,11 @@
 #!/bin/bash
 # pack.sh PART : one part of the evidence for the council on #657, each file printed after a line "@@FILE name"
-P=src/lean/price; HEAD_SHA=a0e7cb02568ae3674a8fede173f88169b3e6727f; BASE=f60117b7; ROUND1=302818a4
+P=src/lean/price; HEAD_SHA=8b6aeb14d709b4565aa7894a1ad0a7ccf0387622; BASE=f60117b7; ROUND1=302818a4
 rows() { grep -E '^(✔|✖|ℹ (tests|pass|fail))|AssertionError' | grep -v 'failing tests' | sed -E 's/ \([0-9.]+m?s\)$//; s/^✔/PASS/; s/^✖/FAIL/' | awk '!seen[$0]++'; }
 hashes() { sha256sum $P/room.ts $P/pools.ts $P/room-volume.test.ts $P/pools.test.ts $P/golden.test.ts $P/golden.json $P/price.test.ts $P/corpus/room.test.ts $P/corpus/sim.ts; }
 run() { node --import tsx/esm --test "$@" 2>&1 | rows; }
 file() { echo "@@FILE $1"; cat "$1"; echo "@@END"; }
-git diff --quiet $HEAD_SHA -- src || { echo "src is not that of $HEAD_SHA"; exit 1; }
+git diff --quiet $HEAD_SHA -- src scripts/room-figures.ts || { echo "src is not that of $HEAD_SHA"; exit 1; }
 case $1 in
   rows)
     { echo "head $HEAD_SHA, GitHub $GITHUB_RUN_ID, $(date -u +%FT%TZ)"; hashes; run $P/room-volume.test.ts $P/pools.test.ts $P/golden.test.ts $P/price.test.ts $P/corpus/room.test.ts $P/corpus/price.test.ts $P/launch.test.ts; echo "GREEN when fail is 0"; } > green-head.log
@@ -15,7 +15,7 @@ case $1 in
       git checkout -q $HEAD_SHA -- $P/room.ts $P/pools.ts
     done
     file green-head.log; file red-on-$BASE.log; file red-on-$ROUND1.log ;;
-  push) { echo "head $HEAD_SHA, GitHub $GITHUB_RUN_ID"; hashes | head -1; node --import tsx/esm scripts/measure/push.mts "$PWD"; } > push-grid.txt; file push-grid.txt ;;
+  figures) { echo "head $HEAD_SHA, GitHub $GITHUB_RUN_ID"; sha256sum scripts/room-figures.ts $P/room.ts $P/README.md; node --import tsx/esm scripts/room-figures.ts scripts/measure/tokens.json; node --import tsx/esm scripts/measure/push.mts "$PWD"; } > figures.txt; file figures.txt ;;
   mutants) python3 scripts/measure/mutants.py mutants.tsv mutants.log; file mutants.tsv; file mutants.log ;;
   lives)
     many() { for i in 0 1 2 3; do node --import tsx/esm scripts/measure/lives.mts "$PWD" $((i * $1 + 1)) $(((i + 1) * $1)) $2 & done; wait; }
