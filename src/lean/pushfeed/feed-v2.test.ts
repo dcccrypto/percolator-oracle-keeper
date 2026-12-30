@@ -57,7 +57,7 @@ test("a market that our launcher did not make keeps no feed awake, so it holds n
   for (const [what, list] of [["no record", [theirs]], ["config", [theirs, swap(mine(), keyOfAccount("launcherCfg"))]], ["relay", [swap(mine(), keyOfAccount("relay"))]], ["number", [other]]] as [string, Buffer[]][]) { const w = world(); w.records.list = list; assert.deepEqual(await w.later(), [], what); assert.ok(!w.read.has(market), `${what}: it was read`); assert.equal(w.uf.places().doc.taken, 0, what); }
   for (const [what, edit] of [["exchange", (b: Buffer) => swap(b, DEX)], ["number", (b: Buffer) => { b.writeBigUInt64LE(b.readBigUInt64LE(8) + 1n, 8); return b; }]] as [string, (b: Buffer) => Buffer][]) { const w = world(); edit(w.accounts.get(market)!.data); assert.deepEqual(await w.later(), [], `${what} of the market itself`); }
 });
-/** a poll every 3 s for the first minute, as in the robot, and then every 30 s: a check is made once a minute, and again at the next poll when it failed */
+/** a poll every 3 s for the first minute, as in the robot, and then every 30 s: a check is made once a minute, and after a quarter of one when it failed */
 const ticks = (sec: number) => [...Array.from({ length: 21 }, (_, i) => i * 3), ...Array.from({ length: Math.max(0, sec / 30 - 2) }, (_, i) => 90 + i * 30)];
 /** a robot that starts anew on the file of one that had its place, long after its feed was made: it knows no record yet. When its feed had no price, and how often the records were listed */
 async function restarted(sec: number, at: (t: number, w: ReturnType<typeof world>) => void, w = world()) {
@@ -86,6 +86,10 @@ test("drawn: two hours from the launch on, of a robot that is started again now 
       if (rnd() < 0.02) stranger(w); if (rnd() < 0.02) { uf = w.make(); await uf.start(); starts++; } await uf.poll(); assert.deepEqual(uf.places().doc.served, [w.e.f], `seed ${seed}, ${t} s`);
     } assert.ok(starts && bad && kinds.size > 2, `seed ${seed}`);
   }
+});
+test("a check that failed is made again after a quarter of a minute, not at every poll: a stranger's relay and a node that refuses the records make no storm", async () => {
+  const w = world(); assert.deepEqual(await w.later(), [w.e.f]); stranger(w); w.records.refused = true; w.asked.length = 0; for (let t = 0; t < 600; t += 3) { await w.uf.poll(); w.clock.sec += 3; }
+  assert.ok(w.asked.length >= 60 && w.asked.length <= 2 * 41, `${w.asked.length} lists in ten minutes`); assert.deepEqual(w.uf.places().doc.served, [w.e.f]); w.records.refused = false; w.asked.length = 0; for (let t = 0; t < 21; t += 3) { await w.uf.poll(); w.clock.sec += 3; } assert.equal(w.asked.length, 2, "and once when it answers");
 });
 test("a stack that never had a market: a feed that nobody uses gives its place back; so does one whose market is closed, though its record stays", async () => {
   const w = world(); w.records.relay = false; w.records.list = []; assert.deepEqual(await w.later(), []); assert.equal(w.uf.places().doc.taken, 0); assert.doesNotMatch(w.logs.join("\n"), /feedmarkets/);

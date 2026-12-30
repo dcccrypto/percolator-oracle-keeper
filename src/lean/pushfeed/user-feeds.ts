@@ -27,6 +27,8 @@ import { expandUserPolicy, FEED_LOG_SEED, feedEventsInMemo, parseFeedEvent, type
 /** a feed nobody has opened a market on stays pushed this long after it was created or asked for again */
 export const AWAKE_SEC = 3_600;
 export const MARKET_CHECK_MS = 60_000;
+/** after a check that failed the next one is made so much later: a node that refuses is not asked at every poll */
+export const MARKET_RETRY_MS = 15_000;
 /** most markets read in one check: anyone can point an adapter at a feed, so the rest wait for the next one */
 export const MARKETS_PER_CHECK = 1_000;
 /** a feed whose market a check no longer finds is still pushed for this many checks: one answer that leaves something out is not proof that a market is gone */
@@ -94,7 +96,7 @@ export class UserFeeds {
   private lastFeed: string | undefined; private lastMarket = new Map<string, string>(); // whose turn it was last, and which market of each feed
   private auths = new Map<string, PublicKey>(); // adapter -> its oracle PDA: finding one costs ~0.4 ms, and strangers can make adapters
   private rewalk = false; private rewalkedAt = -Infinity; private nextWalkAt: number;
-  private marketAtMs = -Infinity;
+  private marketAtMs = -Infinity; private failedAtMs = -Infinity;
   private dirty = false; private copyAt = 0;
   private seats: Places; // who has a place
   private listed = false; // it has its list
@@ -185,7 +187,7 @@ export class UserFeeds {
     try { await this.checkWakes(); } catch (e) { this.fail("feedwake", e); }
     const t = (this.o.now ?? Date.now)(), sec = Math.floor(t / 1000); let checked = false;
     // who has a place and is no longer awake is looked at now, so that the place is free soon
-    if (this.accepted.size && (t - this.marketAtMs >= MARKET_CHECK_MS || this.seats.held.some((f) => !this.o.first?.includes(f) && !this.awake(this.accepted.get(f)!, sec)))) try { await this.checkMarkets(); this.marketAtMs = t; checked = true; } catch (e) { this.fail("feedmarkets", e); }
+    if (this.accepted.size && t - this.failedAtMs >= MARKET_RETRY_MS && (t - this.marketAtMs >= MARKET_CHECK_MS || this.seats.held.some((f) => !this.o.first?.includes(f) && !this.awake(this.accepted.get(f)!, sec)))) try { await this.checkMarkets(); this.marketAtMs = t; checked = true; } catch (e) { this.failedAtMs = t; this.fail("feedmarkets", e); }
     this.sleepers();
     // a place is taken back only after a look that found nobody: while the markets cannot be read nobody loses one
     const text = () => this.seats.held.join(), was = text(), has = new Set(this.seats.held);
