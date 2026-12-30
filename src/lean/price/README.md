@@ -38,7 +38,8 @@ The price robots, the orders feed and "how much may be open" all stand on this f
   * what was signed before the stop or in its first minute. The program takes it for 20 s by the chain's clock, but in the first blocks after a stop that clock still shows the time of before (6 Feb 2024, after five hours: two blocks, one of them with 916 transactions), and the order servers send it again until its last slot. It has to be closed there, not here.
   * pools that are still wrong after the minute (6 Feb 2024: the SOL pools were 1.4 % off the exchanges 80 s after, 0.5 % after 297 s).
   * blocks that go on while nothing is confirmed: that is not seen as a stop, as before.
-  * two providers that are wrong together, or two that climb through slots that are new to them, or to us after a start with an empty disk, while the third is silent or wrong.
+  * two providers that are wrong together.
+  * a stop in which no right provider is heard that still names the newest slot. Then one that climbs through old slots counts beside another that climbs or is wrong, when those slots are new to one of them, or to us after a start with an empty disk.
   * two that climb while ours starts with an empty disk, with the third one right too: when less than a minute is left of the stop, or the chain then goes on from an older slot.
 
 **Keys** are in a header, from a file of their own (`settings.ts`). A provider's text is never written anywhere: an error is a number, and a provider is `node 1`, `node 2`, `node 3`.
