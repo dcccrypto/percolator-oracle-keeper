@@ -32,6 +32,8 @@ USD of one SOL as a number until the rule has spoken, then whole 1e-6 USD, once,
 | Pyth | **mostly none**: Jupiter's block is often some seconds old, and then no second maker is new enough (measured below) | same through the servers; on the chain it goes on (ops 15 and 16), for the robots take words of 10 s and go on without Pyth |
 | Pyth and Jupiter | none: one maker is left | none through the servers; the robots have the same sources and stop too |
 | the pools' node of one home | that home needs Pyth and Jupiter both, so it mostly has none; the other two fill, if their pools' node is another company's | same |
+| one maker (Pyth, the pools, Jupiter) lies in one home | that home as above; the other two fill | same |
+| Pyth or the pools away or lying in two homes | mostly none, as without Pyth: a new order may do it | same |
 | one of a home's two nodes | goes on | goes on |
 | both nodes of a home, or its price services | the other two homes fill | same |
 | one home, one feed or one server | the other two fill | same |
