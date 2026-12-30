@@ -7,6 +7,8 @@ import { PROGRAMS } from "./pools.ts";
 
 export type Made = Map<string, { owner: string; data: Buffer }>;
 const K = () => Keypair.generate().publicKey, of = (n: number, f: (d: Buffer) => void): Buffer => { const d = Buffer.alloc(n); f(d); return d; }, put = (d: Buffer, k: PublicKey | string, o: number) => { new PublicKey(k).toBuffer().copy(d, o); };
+/** the disk of a process that ran until just now: of the providers' chain it knows that it goes on. Without it nobody has a price for the first minute (halt.test.ts) */
+export const ran = (t: number, slot = 1): string => JSON.stringify({ more: [0, 1, 2].map(() => ({ seen: [[t, slot]], heardAt: t, wentAt: t, stoodAt: null, stands: false })) });
 export const SOL_USD = 200, TOKENS = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const coin = (mint: PublicKey | string, n: bigint) => ({ owner: TOKENS, data: of(165, (d) => { put(d, mint, 0); d.writeBigUInt64LE(n, 64); }) });
 /** tokens of 6 decimals at `usd`, each in a PumpSwap pool with 1,000 SOL (SOL_USD each); `move` sets the price again, for one provider alone in the copy of the accounts that it has */

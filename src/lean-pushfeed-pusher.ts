@@ -5,7 +5,7 @@
  */
 import { Connection, PublicKey, Transaction, type Commitment, type TransactionInstruction } from "@solana/web3.js";
 import { loadKeypairFile } from "./lean/mainnet-guard.ts";
-import { carries, createPrices, type Prices } from "./lean/price/index.ts";
+import { carries, createPrices, MEAN_MS, type Prices } from "./lean/price/index.ts";
 import { marketOf } from "./lean/price/market.ts";
 import { fileStore, readProviders, sleep } from "./lean/price/settings.ts";
 import { parseConfig } from "./lean/pushfeed/config.ts";
@@ -86,7 +86,8 @@ async function main() {
   let stopping = false;
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { if (stopping) process.exit(1); stopping = true; log(pfp("STOP", { signal: s })); pusher.stop(); });
   if (cfg.once) {
-    await sleep(FIRST_LOOK_MS); const r = await pusher.tick();
+    for (let t = 0; t < FIRST_LOOK_MS && (t < MEAN_MS || !policies.some((l) => reader.mean(l.policy.market))); t += 1_000) await sleep(1_000);
+    const r = await pusher.tick();
     log(pfp("TICK", { once: true, sent: r.sent, batches: r.batches.length, skipped: Object.entries(r.skipped).map(([m, w]) => `${m}=${w}`).join(","), notDue: r.notDue.join(",") })); reader.stop(); return;
   }
   const table = lutKeeper(lutOpts, lut, (l) => pusher.setLut(l));
@@ -102,7 +103,7 @@ async function main() {
   reader.onReading = (id) => { if (pusher.waits(id)) void pusher.tick(); };
   await pusher.run(); reader.stop();
 }
-/** a run of one beat waits this long for the mean of the last looks */
-const FIRST_LOOK_MS = 26_000;
+/** a run of one beat waits for the first mean of the looks, at most this long: with an empty `.chain` nobody has a price for the first minute */
+const FIRST_LOOK_MS = 100_000;
 process.on("unhandledRejection", (e) => log(pfp("FAIL", { stage: "unhandled", err: errText(e) })));
 main().then(() => process.exit(0), (e) => { log(pfp("STOP", { err: errText(e) })); process.exit(e instanceof NoList ? 3 : 1); });

@@ -11,14 +11,15 @@ import type { Env, Prices } from "./index.ts";
 import { Node, type Memory } from "./nodes.ts";
 
 const AT = 90, OLD = 1, NEW = 1.2, sol: SimOpts["markets"] = [{ id: "A", sol: true, pools: [{ kind: "cl", depth: 500_000 }] }], usdc: SimOpts["markets"] = [{ id: "A", pools: [{ kind: "cp", depth: 500_000 }] }];
-interface O { stop: number; late?: number; slotMs?: number; markets?: SimOpts["markets"]; seed?: number; leap?: number; /** at the stop, at its end */ during?: (sim: Sim) => void; then?: (sim: Sim) => void; /** ours starts again so many seconds after the end (before, when negative), its disk kept */ again?: number; until?: number; devnet?: boolean; /** our clock is so much off */ skew?: (sim: Sim) => number }
+interface O { stop: number; late?: number; slotMs?: number; markets?: SimOpts["markets"]; seed?: number; leap?: number; /** from the first second on, at the stop, at its end */ before?: (sim: Sim) => void; during?: (sim: Sim) => void; then?: (sim: Sim) => void; /** ours starts again so many seconds after the end (before, when negative), its disk kept */ again?: number; until?: number; devnet?: boolean; /** our clock is so much off */ skew?: (sim: Sim) => number; /** as the price robots run: no room */ robots?: boolean; /** ours does not run from so many seconds after the beginning of the stop until so many after its end */ away?: [from: number, to: number]; /** the disk is empty when ours starts again */ empty?: boolean }
 /** the chain stands from second AT for `stop` seconds. An order every second; every reading, every price of the robots and the room, in seconds from the end of the stop */
 async function scene(o: O) {
   const sim = await Sim.make({ markets: o.markets ?? sol, seed: o.seed ?? 1, slotMs: o.slotMs ?? 400, devnet: o.devnet ?? false }), on = AT + o.stop, until = o.until ?? 130, read: { s: number; px: number; long: number; short: number }[] = [], posts: { s: number; px: number }[] = [], rooms: { s: number; usd: number }[] = [];
   const own = sim as unknown as { make: (...a: unknown[]) => Prices }, make = own.make; own.make = (env, ...a) => { const e = env as Env, p = make({ ...e, now: () => e.now() + (o.skew?.(sim) ?? 0) }, ...a); p.onReading = (_, r) => { read.push({ s: sim.s - on, px: r.px, long: r.long, short: r.short }); }; return p; };
+  if (o.robots) (sim.cfg as { rooms?: boolean }).rooms = false;
   try {
-    sim.start(); sim.at(AT, () => { sim.chain.pace(0); o.during?.(sim); if (o.late !== undefined) { const p = o.markets === usdc ? sim.m().pools[0]! : sim.solPool; p.set(sim.slot + (o.leap ?? 0) + o.late, { price: p.last.price * NEW }); } });
-    sim.at(on, () => { sim.chain.pace(o.slotMs ?? 400, o.leap ?? 0); o.then?.(sim); }); if (o.again !== undefined) sim.at(on + o.again, () => sim.restart());
+    sim.start(); if (o.away) { sim.at(AT + o.away[0], () => sim.impl.stop()); sim.at(on + o.away[1], () => sim.restart(o.empty && "all")); } o.before?.(sim); sim.at(AT, () => { sim.chain.pace(0); o.during?.(sim); if (o.late !== undefined) { const p = o.markets === usdc ? sim.m().pools[0]! : sim.solPool; p.set(sim.slot + (o.leap ?? 0) + o.late, { price: p.last.price * NEW }); } });
+    sim.at(on, () => { sim.chain.pace(o.slotMs ?? 400, o.leap ?? 0); o.then?.(sim); }); if (o.again !== undefined) sim.at(on + o.again, () => sim.restart(o.empty && "all"));
     const orders: { s: number; px?: number }[] = []; sim.every(1, () => { const x: { s: number; px?: number } = { s: sim.s - on }; orders.push(x); void sim.impl.order("A", "long").then((r) => { if (r) x.px = r.px; }); }, 30.3);
     sim.every(1, () => { void sim.impl.robot("A", null).then((r) => { if (r) posts.push({ s: sim.s - on, px: r.px }); }); rooms.push({ s: sim.s - on, usd: sim.impl.room("A") }); }, 30.6);
     await sim.run(on + until + 11); return { read, posts, rooms, orders, health: JSON.parse(sim.impl.health()) as { nodes: { stood?: boolean }[] } };
@@ -70,9 +71,9 @@ test("ours was away for the whole stop and starts 5 s after it, or provider 1 an
   quiet(await scene({ stop: 600, late: 20, during: (sim) => { for (const i of [0, 1]) fault(i, { hang: true })(sim); }, then: (sim) => sim.at(AT + 605, () => { for (const i of [0, 1]) fault(i, {})(sim); }) }), NEW, 85);
 });
 /** one provider alone, asked once in 2 s: `slot(s)` is what it names at second s; who does not count, second by second */
-async function alone(slot: (s: number) => number, to: number, clock: (s: number) => number = (s) => s, memory?: Memory): Promise<{ stood: boolean[]; memory: Memory }> {
-  let s = 0; const n = new Node("node 1", { now: () => 1_800_000_000_000 + clock(s) * 1_000, sleep: () => new Promise(() => {}), log: () => {}, store: { get: () => undefined, set: () => {} }, fetch: (async () => Response.json({ result: slot(s) })) as unknown as typeof fetch }, { url: "https://p1/" }), stood: boolean[] = [];
-  if (memory) n.recall(JSON.parse(JSON.stringify(memory))); for (; s <= to; s += 2) { await n.slot(); stood.push(n.stood); } return { stood, memory: n.memory };
+async function alone(slot: (s: number) => number, to: number, clock: (s: number) => number = (s) => s, /** null: none at all */ memory?: Memory | null): Promise<{ stood: boolean[]; memory: Memory }> {
+  let s = 0; const T0 = 1_800_000_000_000 + clock(0) * 1_000, knows: Memory = { seen: [[T0, slot(0)]], heardAt: T0, wentAt: T0, stoodAt: null, stands: false }, n = new Node("node 1", { now: () => 1_800_000_000_000 + clock(s) * 1_000, sleep: () => new Promise(() => {}), log: () => {}, store: { get: () => undefined, set: () => {} }, fetch: (async () => Response.json({ result: slot(s) })) as unknown as typeof fetch }, { url: "https://p1/" }), stood: boolean[] = [];
+  if (memory !== null) n.recall(JSON.parse(JSON.stringify(memory ?? knows))); for (; s <= to; s += 2) { await n.slot(); stood.push(n.stood); } return { stood, memory: n.memory };
 }
 const line = (s: number) => 400_000_000 + Math.floor(s / 0.4);
 test("no stop: a provider names slots that are far too high for 20 s, or for five minutes, and is right again, now and then some slots behind: it counts all the time", async () => {
@@ -86,8 +87,40 @@ test("ours starts again while a provider names slots that are too high: it is no
 test("one wrong number in the stop, and what stood still stands: it counts a minute after the chain goes on, not before", async () => {
   const { stood } = await alone((s) => (s === 400 ? 450_000_000 : s < 100 ? line(s) : s < 700 ? line(100) : line(s - 600)), 900); assert.ok(stood.slice(85, 378).every(Boolean), `it counts at ${2 * (85 + stood.slice(85, 378).findIndex((x) => !x))} s`); assert.ok(!stood.slice(388).some(Boolean));
 });
-test("our clock is set back by an hour, and later the chain stands: it is noticed all the same", async () => { const { stood } = await alone((s) => (s < 300 ? line(s) : line(300)), 420, (s) => (s < 100 ? s : s - 3_600)); assert.equal(stood.slice(0, 150).filter(Boolean).length, 0); assert.ok(stood.at(-1)); });
-test("a memory that is not of this form is as if it were not there", async () => { for (const bad of [null, 1, {}, { seen: 1 }, { seen: [[1, "x"]] }, { seen: [[9e15, 5]] }, { seen: [], before: 3, stoodAt: "x", stands: 1 }]) assert.equal((await alone(line, 200, undefined, bad as unknown as Memory)).stood.filter(Boolean).length, 0, JSON.stringify(bad)); });
+test("our clock is set back by an hour, and later the chain stands: it is noticed all the same", async () => { const { stood } = await alone((s) => (s < 300 ? line(s) : line(300)), 420, (s) => (s < 100 ? s : s - 3_600)); assert.equal(stood.slice(0, 50).filter(Boolean).length, 0); assert.ok(stood.slice(50, 80).every(Boolean), "how long it was is not known, so it is as after a stop"); assert.equal(stood.slice(83, 150).filter(Boolean).length, 0); assert.ok(stood.at(-1)); });
+test("nothing is remembered, or what is not of this form: nobody can say whether the chain has just stood, so it counts after a minute, once", async () => {
+  for (const bad of [null, 1, {}, { seen: 1 }, { seen: [[1, "x"]] }, { seen: [[9e15, 5]] }, { seen: [], before: 3, stoodAt: "x", stands: 1 }, { seen: [], heardAt: 9e15, wentAt: "x" }]) { const { stood } = await alone(line, 200, undefined, bad as unknown as Memory); assert.ok(stood.slice(0, 30).every(Boolean), JSON.stringify(bad)); assert.equal(stood.slice(32).filter(Boolean).length, 0, JSON.stringify(bad)); }
+});
+test("a leap of the chain, and a quarter of an hour later one wrong number in a stop: the stop is noticed when it is a minute old", async () => {
+  const at = (s: number) => line(s) + (s >= 100 ? 200 : 0), { stood } = await alone((s) => (s === 1_130 ? at(s) + 5_000 : s < 1_100 ? at(s) : s < 1_300 ? at(1_100) : at(s - 200)), 1_500);
+  assert.equal(stood.slice(0, 550).filter(Boolean).length, 0); assert.ok(stood.slice(583, 678).every(Boolean), `it counts at ${2 * (583 + stood.slice(583, 678).findIndex((x) => !x))} s`); assert.equal(stood.slice(688).filter(Boolean).length, 0);
+});
+// ours starts again: the robots, which keep no room, and the orders feed; in the stop, after it, or not there for a while around it
+for (const robots of [true, false]) for (const stop of [65, 100, 180, 600]) test(`${robots ? "a robot" : "the orders feed"}, a stop of ${stop} s: ours starts again in it or after it, at any moment`, async () => {
+  for (const again of [5 - stop, -50, -31, -10, 5, 30]) quiet(await scene({ stop, late: 20, again, robots }));
+  for (const from of [-29, 0, 30]) for (const to of [-10, 5]) quiet(await scene({ stop, late: 20, away: [from, to], robots }), NEW, 90);
+});
+for (const robots of [true, false]) test(`${robots ? "a robot" : "the orders feed"} starts with an empty disk, in the stop or after it: a minute from its start on nobody has a price, then everybody`, async () => {
+  for (const again of [-30, -2, 1, 5, 20]) { const g = await scene({ stop: 600, late: 20, again, robots, empty: true }); quiet(g, NEW, Math.max(80, again + 80)); assert.equal(g.read.filter((r) => r.s > again && r.s < again + 60).length, 0); }
+});
+for (const robots of [true, false]) test(`no stop, ${robots ? "a robot" : "the orders feed"} is not there for up to 30 s: everybody has a price at once. For 90 s: after a minute`, async () => {
+  for (const gone of [1, 10, 30]) served(await scene({ stop: 0.001, away: [5, 5 + gone], until: 5 + gone + 60, robots }), 5 + gone + 12, 5 + gone + 58);
+  const g = await scene({ stop: 0.001, away: [5, 95], until: 220, robots }); assert.equal(g.read.filter((r) => r.s > 95 && r.s < 155).length, 0); served(g, 95 + 80, 218);
+});
+test("a provider that was silent since long before the stop is back at its end, while another one says that nothing happened: nobody has the old price", async () => {
+  for (const [liar, silent] of [[0, 1], [1, 2], [2, 0]] as const) for (const long of [200, 40]) {
+    const during = (sim: Sim) => { const t0 = sim.clock.t, p = sim.world.providers[liar]!; sim.every(0.4, () => { p.fault = { claim: Math.floor((sim.clock.t - t0) / 400) }; }, 0, AT + long); };
+    quiet(await scene({ stop: long + 60, late: 20, during: (sim) => { during(sim); }, then: (sim) => { fault(liar, { lag: 0 })(sim); sim.at(AT + long + 63, () => fault(silent, {})(sim)); }, before: (sim) => sim.at(20, () => fault(silent, { hang: true })(sim)) }), NEW, 95);
+  }
+});
+test("our clock is set back by five minutes in the stop: nobody has the old price", async () => quiet(await scene({ stop: 600, late: 20, skew: (sim) => (sim.s > AT + 300 ? -300_000 : 0) })));
+test("no stop, our clock is set back by a second: nobody waits", async () => { for (const at of [0.2, 1.3, 2.4]) served(await scene({ stop: 0.001, until: 60, skew: (sim) => (sim.s > AT + at ? -1_000 : 0) }), 8, 55); });
+test("no stop, no orders for ten minutes: the third one is asked for its slot now and then, so when the first one fails it counts at once", async () => {
+  for (const second of [undefined, 0.3]) { const sim = await Sim.make({ markets: usdc!, seed: 3 }); if (second) sim.cfg.providers[1]!.callsPerSecond = second; try { sim.start(); sim.robot("A", 2); let was = 0; sim.at(300, () => { was = sim.world.providers[2]!.calls; }); sim.at(600, () => { const n = sim.world.providers[2]!.calls - was; assert.ok(n >= 19 && n <= 40 || second, `${n} calls in five minutes`); fault(0, { hang: true })(sim); }); await sim.run(700); sim.checkRobot("A", { from: 40 }); } finally { sim.close(); } }
+});
+test("mainnet: the room does not rise while the chain stands", async () => {
+  const g = await scene({ stop: 1_800, until: 200 }), at = (s: number) => g.rooms.filter((r) => r.s <= s).at(-1)!.usd; assert.ok(at(-1_600) > 0); assert.equal(at(-2), at(-1_600)); assert.ok(at(195) > at(-2), "and goes on after it");
+});
 test("24 drawn stops: a wrong provider, a silent one, refusals, starts of ours and leaps at once: no reading for 55 s after, and prices again", { timeout: 300_000 }, async () => { for (let k = 1; k <= 24; k++) { const x = await drawn(k); assert.deepEqual(x.bad.slice(0, 3), [], `${k}: ${x.what}`); } });
 test("the control: with two wrong providers the drawn stops do let the old price through", async () => { for (let k = 1; k <= 4; k++) assert.ok((await drawn(k, true)).bad.length, `${k}`); });
 test("mainnet: the room outlives a stop, it does not start from nothing", async () => {
