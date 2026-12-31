@@ -208,7 +208,7 @@ export class Sim {
   /** the most the design lets be open once the room has risen all the way, from everything that lies in the pools (`core`: without positions far from the price) */
   roomBound(id: string, slot = this.slot, core = false): number {
     const m = this.m(id), counted = m.pools.reduce((a, p) => a + p.value(slot, core) * (p.o.feeBps / 25), 0);
-    return Math.min(20_000, 0.0011 * counted + 0.0005 * m.cfg.dexVol24hUsd);
+    return Math.min(20_000, 0.0011 * counted + Math.min(0.0011 * counted, 0.0005 * Math.min(1, ...m.pools.map((p) => p.o.feeBps / 25)) * m.cfg.dexVol24hUsd));
   }
   /**
    * The room over the whole scene: never more than the formula allows for what lies in the pools, never rising faster than 10 % of that an hour from nothing

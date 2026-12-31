@@ -20,7 +20,7 @@ export interface PusherOpts {
   /** test seam: replaces fetchHermesLatest */
   hermesFetch?: typeof fetchHermesLatest;
   /** a feed that failed with a 4xx is not asked for again in the batch for this long (it is re-probed after) */
-  log?: (l: string) => void; sleep?: (ms: number) => Promise<void>; now?: () => number; confirmTimeoutMs?: number;
+  log?: (l: string) => void; sleep?: (ms: number) => Promise<void>; now?: () => number; confirmTimeoutMs?: number; rpcTimeoutMs?: number;
   /** the shared dry-run switch is on (src/dry-run-switch.ts): every post is planned and logged, nothing is signed or sent */
   dry?: boolean;
 }
@@ -52,8 +52,18 @@ export function feedsNeedingUpdate(feeds: PusherFeed[], hermesPublish: Record<st
 
 export class PythPusher {
   private readonly shard: number;
+  private readonly rpcMs: number;
   constructor(private readonly o: PusherOpts) {
     this.shard = o.shardId ?? 0;
+    this.rpcMs = o.rpcTimeoutMs ?? 10_000;
+    if (o.hermesUrl) {
+      let u: URL;
+      try { u = new URL(o.hermesUrl); } catch { throw new Error("pyth pusher: hermesUrl is not a URL (value withheld)"); }
+      // fetch refuses such an address and quotes it whole in its error, which goes to the log and the health file
+      if (u.username || u.password) throw new Error("pyth pusher: hermesUrl must not carry user:password@ (value withheld)");
+      const loopback = u.hostname === "127.0.0.1" || u.hostname === "localhost";
+      if (o.hermesKey && u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) throw new Error("pyth pusher: hermesUrl must be https when a Hermes key is set (http only for 127.0.0.1 / localhost)");
+    }
     for (const f of o.feeds) {
       const want = derivePythPriceFeedAccount(this.shard, f.feedId).toBase58();
       if (want !== f.pda) throw new Error(`pyth pusher: feed ${f.name} account ${f.pda} is not the shard-${this.shard} push-oracle account ${want}`);
@@ -61,8 +71,22 @@ export class PythPusher {
   }
   private log(l: string) { (this.o.log ?? (() => {}))(maskPythSecrets(l)); }
 
+  private withTimeout<T>(op: () => Promise<T>, ms: number, msg: string): Promise<T> {
+    const p = Promise.resolve().then(op);
+    p.catch(() => {}); // a late rejection from an abandoned RPC call must not surface as unhandled
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      p,
+      new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(msg)), Math.max(0, ms)); }),
+    ]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
+  }
+
   async chainPublishTimes(): Promise<Record<string, bigint | null>> {
-    const infos = await this.o.conn.getMultipleAccountsInfo(this.o.feeds.map((f) => new PublicKey(f.pda)), "confirmed");
+    const infos = await this.withTimeout(
+      () => this.o.conn.getMultipleAccountsInfo(this.o.feeds.map((f) => new PublicKey(f.pda)), "confirmed"),
+      this.rpcMs,
+      "pyth pusher: getMultipleAccountsInfo timed out",
+    );
     const out: Record<string, bigint | null> = {};
     this.o.feeds.forEach((f, i) => { const d = infos[i]?.data; try { out[f.name] = d ? parsePriceUpdateV2(Buffer.from(d)).publishTime : null; } catch { out[f.name] = null; } });
     return out;
@@ -119,8 +143,8 @@ export class PythPusher {
     if (!need.length) return { posted: [], skipped, ageSec, txs: 0, feedErrors };
 
     const scratch = await encodedVaaAddress(payer.publicKey);
-    const info = await conn.getAccountInfo(scratch, "confirmed");
-    const rentLamports = await conn.getMinimumBalanceForRentExemption(46 + hermes.update.vaa.length);
+    const info = await this.withTimeout(() => conn.getAccountInfo(scratch, "confirmed"), this.rpcMs, "pyth pusher: getAccountInfo timed out");
+    const rentLamports = await this.withTimeout(() => conn.getMinimumBalanceForRentExemption(46 + hermes.update.vaa.length), this.rpcMs, "pyth pusher: getMinimumBalanceForRentExemption timed out");
     const plan = await planPythPost({ payer: payer.publicKey, update: hermes.update, feeds: need.map((f) => f.feedId), shardId: this.shard, scratchState: classifyPythScratch(info), rentLamports });
     const units = Math.min(1_400_000, plan.computeUnits + 40_000);
     // `open` and `close` stay with their neighbours; every group is sent and confirmed in order
@@ -132,18 +156,28 @@ export class PythPusher {
   private async send(ixs: TransactionInstruction[]): Promise<string> {
     if (this.o.dry) { this.o.log?.(`DRY would send a ${ixs.length}-instruction pyth transaction (dry-run switch on: nothing is signed or sent)`); return "dry-run"; }
     const { conn, payer } = this.o, sleep = this.o.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
-    const bh = await conn.getLatestBlockhash("confirmed");
+    const bh = await this.withTimeout(() => conn.getLatestBlockhash("confirmed"), this.rpcMs, "pyth pusher: getLatestBlockhash timed out");
     const tx = new Transaction({ feePayer: payer.publicKey, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight }).add(...ixs);
     tx.sign(payer);
     // skipPreflight: the node that preflights tx N+1 can still be behind tx N (the leader is not)
-    const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 3 });
+    const sig = await this.withTimeout(() => conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 3 }), this.rpcMs, "pyth pusher: sendRawTransaction timed out");
     const deadline = Date.now() + (this.o.confirmTimeoutMs ?? 30_000);
+    const timeoutMsg = `pyth pusher: transaction ${sig.slice(0, 12)}… not confirmed in time`;
     for (;;) {
-      const st = (await conn.getSignatureStatuses([sig])).value[0];
+      const left = deadline - Date.now();
+      if (left < 0) throw new Error(timeoutMsg);
+      const poll = Promise.resolve().then(() => conn.getSignatureStatuses([sig]));
+      poll.catch(() => {});
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const st = (await Promise.race([
+        poll,
+        new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(timeoutMsg)), left); }),
+      ]).finally(() => { if (timer !== undefined) clearTimeout(timer); })).value[0];
       if (st?.err) throw new Error(`pyth pusher: transaction ${sig.slice(0, 12)}… failed: ${JSON.stringify(st.err)}`);
       if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) return sig;
-      if (Date.now() > deadline) throw new Error(`pyth pusher: transaction ${sig.slice(0, 12)}… not confirmed in time`);
-      await sleep(400);
+      const wait = deadline - Date.now();
+      if (wait <= 0) throw new Error(timeoutMsg);
+      await sleep(Math.min(400, wait));
     }
   }
 }

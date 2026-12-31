@@ -149,19 +149,21 @@ export class RelayCranker {
     for (const n of [...this.cache.keys()]) if (dead(n)) this.cache.delete(n);
     for (const n of [...this.lastFundCrankMs.keys()]) if (dead(n)) this.lastFundCrankMs.delete(n);
     for (const n of Object.keys(this.stats.perMarket)) if (dead(n)) delete this.stats.perMarket[n];
-    for (const k of [...this.alarms.keys()]) if (dead(k.slice(0, k.indexOf(":")))) this.alarms.delete(k);
+    for (const k of [...this.alarms.keys()]) if (dead(k.slice(0, k.indexOf(":")))) { this.alarms.delete(k); this.said.delete(`al:${k}`); }
   }
 
-  private sayOnce(key: string, line: string, everyMs = 120_000) {
+  /** `sig`: what makes the line another one. A line with an age or a price in it needs one, or it is another one at every tick */
+  private sayOnce(key: string, line: string, everyMs = 120_000, sig = line) {
     const p = this.said.get(key), t = this.now();
-    if (p && p.sig === line && t - p.atMs < everyMs) return;
-    this.said.set(key, { sig: line, atMs: t });
+    if (p && p.sig === sig && t - p.atMs < everyMs) return;
+    this.said.set(key, { sig, atMs: t });
     this.log(line);
   }
-  private alarm(m: RelayMarketCfg, key: string, why: string | null) {
-    if (why === null) { if (this.alarms.delete(`${m.name}:${key}`)) this.log(`RELAY ${m.name}: ${key} alarm cleared`); return; }
+  private alarm(m: RelayMarketCfg, key: string, why: string | null, sig?: string) {
+    // cleared and raised again is said again, however soon
+    if (why === null) { if (this.alarms.delete(`${m.name}:${key}`)) { this.said.delete(`al:${m.name}:${key}`); this.log(`RELAY ${m.name}: ${key} alarm cleared`); } return; }
     this.alarms.set(`${m.name}:${key}`, why);
-    this.sayOnce(`al:${m.name}:${key}`, `ALARM RELAY ${m.name}: ${why}`, 120_000);
+    this.sayOnce(`al:${m.name}:${key}`, `ALARM RELAY ${m.name}: ${why}`, 120_000, sig);
   }
   private bump() { this.nonce = (this.nonce + 1) % 1000; return this.nonce; }
 
@@ -206,7 +208,7 @@ export class RelayCranker {
     this.alarm(m, "halted", null);
     if (mkt.status !== STATUS.ACTIVE) { this.alarm(m, "status", `market status ${mkt.status} (not ACTIVE): nothing to crank`); return; }
     this.alarm(m, "status", null);
-    this.alarm(m, "stale", age > mkt.maxStaleness ? `oracle STALE (${age} > ${mkt.maxStaleness} slots): trading and liquidation revert until a crank lands; anyone can wind the market down` : null);
+    this.alarm(m, "stale", age > mkt.maxStaleness ? `oracle STALE (${age} > ${mkt.maxStaleness} slots): trading and liquidation revert until a crank lands; anyone can wind the market down` : null, "stale");
 
     // ---- what is due
     let target: bigint, staleSource = false;
@@ -220,7 +222,7 @@ export class RelayCranker {
       if (!p || !p.full || p.priceE6 === null) { this.alarm(m, "source", `source account ${cfg.sourceAccount.toBase58()} is not a verified PriceUpdateV2`); return; }
       const unixTs = pre.unixTs ?? (await this.clockUnix()).unixTs;   // external source: ONE clock read per tick, shared by every market (was one getSlot per market per tick)
       const srcAge = unixTs - p.publishTime;
-      this.alarm(m, "source", srcAge > cfg.maxSourceAge ? `source price is ${srcAge}s old (> maxSourceAge ${cfg.maxSourceAge}s): the relay will refuse (feedStale); the source must be updated by its own pusher` : null);
+      this.alarm(m, "source", srcAge > cfg.maxSourceAge ? `source price is ${srcAge}s old (> maxSourceAge ${cfg.maxSourceAge}s): the relay will refuse (feedStale); the source must be updated by its own pusher` : null, "old");
       target = p.priceE6;
       staleSource = srcAge > cfg.maxSourceAge + 2n;   // the relay refuses it (feedStale 300); +2 s margin so clock skew never skips a crank that would have landed
     }
@@ -254,7 +256,7 @@ export class RelayCranker {
     const tag = `RELAY ${m.name} crank [${reason}] mark ${mkt.markPrice} -> target ${target}`;
     if (sim.err) {
       const code = /^(\d+) /.exec(sim.err)?.[1];
-      if (code === String(RERR.tooSoon)) { this.sayOnce(`soon:${m.name}`, `${tag}: refused tooSoon (971): price unchanged and less than minFundDt (${cfg.minFundDt}) slots since the last crank`, 60_000); this.lastFundCrankMs.set(m.name, this.now()); return; }
+      if (code === String(RERR.tooSoon)) { this.sayOnce(`soon:${m.name}`, `${tag}: refused tooSoon (971): price unchanged and less than minFundDt (${cfg.minFundDt}) slots since the last crank`, 60_000, "soon"); this.lastFundCrankMs.set(m.name, this.now()); return; }
       if (code === String(RERR.halted)) { this.alarm(m, "halted", "halted (961)"); return; }
       const n = code === undefined ? null : Number(code);
       if (n !== null && TERMINAL_CODES.has(n)) {
@@ -276,7 +278,7 @@ export class RelayCranker {
       this.stats.holds++;
       const notActive = holdNotActive([hold.tag, ...hold.args]);
       if (notActive) { this.alarm(m, "status", `relay holds: market not ACTIVE (status ${hold.args[3]})`); return; }
-      this.sayOnce(`hold:${m.name}`, `HOLD ${tag}: the gate holds this crank (target ${hold.args[0]} dt ${hold.args[1]} need ${hold.args[2]} fundE6 ${hold.args[3]}); nothing sent, retried next tick`, 60_000);
+      this.sayOnce(`hold:${m.name}`, `HOLD ${tag}: the gate holds this crank (target ${hold.args[0]} dt ${hold.args[1]} need ${hold.args[2]} fundE6 ${hold.args[3]}); nothing sent, retried next tick`, 60_000, "hold");
       return;
     }
     if (!live) { this.log(`DRY would ${tag} (simulation OK)`); return; }

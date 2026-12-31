@@ -37,8 +37,8 @@ export const LOOKS = 10, SELDOM = 20;
  * Who has no record is "not yet" ours: not served, and asked for again. One read of the records answers for all of them together, so however many a stranger makes, a launch waits for nobody.
  */
 export class Ours {
-  private mine = new Map<string, Mine>(); private tries = new Map<string, number>(); private looks = 0; private kept = "";
-  /** `file`: every proof is in it before it is used, so a start begins with what was known */
+  private mine = new Map<string, Mine>(); private tries = new Map<string, number>(); private looks = 0; private kept = ""; private unwritten = false;
+  /** `file`: every proof is in it before it is used (if it can be written), so a start begins with what was known. */
   constructor(readonly stack: Stack, private list: List, private log: (l: string) => void, private file: string) {
     if (!fs.existsSync(file)) { log("no file of the markets that are ours: it is made anew"); return; }
     try { const text = fs.readFileSync(file, "utf8"), d = JSON.parse(text) as { launcher: string; core: string; mine: Mine[] }; if (d.launcher !== stack.launcher.toBase58() || d.core !== stack.core) throw new Error(); this.mine = new Map(d.mine.filter((m) => stack.exchanges.has(m.dex)).map((m) => [keyOf(m, m.dex), { ...m, pools: [...m.pools] }])); this.kept = text; } catch { log("the file of the markets that are ours is broken or of another stack: it is made anew"); }
@@ -47,10 +47,10 @@ export class Ours {
   get(m: Named, dex: string): Mine | undefined { return this.mine.get(keyOf(m, dex)); }
   /** a proven market. The same address and number can be on two exchanges (closed on one, made again on the other): these are two */
   add(m: Named, dex: string, relay: string): Mine { let e = this.get(m, dex); if (e?.relay !== relay) this.mine.set(keyOf(m, dex), e = { market: m.market, marketId: `${m.marketId}`, dex, relay, pools: [] }); return e; }
-  /** Asks for the records of these, if it is their time. Did it bring anything? */
-  async ask(without: readonly Named[]): Promise<boolean> {
+  /** Asks for the records of these, if it is their time. Did it bring anything? `seldom`: 1 for one who looks once a minute */
+  async ask(without: readonly Named[], seldom = SELDOM): Promise<boolean> {
     const names = [...new Set(without.map(nameOf))], now = new Set(names), was = this.mine.size; this.looks++; for (const k of this.tries.keys()) if (!now.has(k)) this.tries.delete(k);
-    if (!names.some((k) => (this.tries.get(k) ?? 0) < LOOKS) && !(names.length && this.looks % SELDOM === 0)) return false;
+    if (!names.some((k) => (this.tries.get(k) ?? 0) < LOOKS) && !(names.length && this.looks % seldom === 0)) return false;
     for (const { account } of await this.list(this.stack.launcher, { filters: [{ dataSize: MARKET_RECORD_SIZE }] })) try {
       const r = parseMarketRecord(Buffer.from(account.data)), under = r.cfg.toBase58(); for (const [dex, configs] of this.stack.exchanges) if (configs.has(under)) this.add({ market: r.market.toBase58(), marketId: r.marketId }, dex, r.adapterCfg.toBase58());
     } catch { /* not a record */ }
@@ -58,6 +58,10 @@ export class Ours {
     this.save(); const strange = without.filter((m) => first.has(nameOf(m)) && ![...this.stack.exchanges.keys()].some((dex) => this.get(m, dex))).map((m) => m.market); if (strange.length) this.log(`without a record of our launcher: ${strange.slice(0, 5).join(", ")}${strange.length > 5 ? ` and ${strange.length - 5} more` : ""}`);
     return this.mine.size > was;
   }
-  save() { const text = JSON.stringify({ launcher: this.stack.launcher.toBase58(), core: this.stack.core, mine: [...this.mine.values()] }); if (text !== this.kept) { fs.writeFileSync(`${this.file}.new`, text); fs.renameSync(`${this.file}.new`, this.file); this.kept = text; } }
+  /** A file that can not be written holds nobody up: what is known stays in memory, it is said once, and every call tries again */
+  save() {
+    const text = JSON.stringify({ launcher: this.stack.launcher.toBase58(), core: this.stack.core, mine: [...this.mine.values()] }); if (text === this.kept) return;
+    try { fs.writeFileSync(`${this.file}.new`, text); fs.renameSync(`${this.file}.new`, this.file); this.kept = text; this.unwritten = false; } catch (e) { if (!this.unwritten) this.log(`the file of the markets that are ours can not be written (${(e as NodeJS.ErrnoException).code}): a start would not know the newest`); this.unwritten = true; }
+  }
 }
 const nameOf = (m: { market: string; marketId: bigint | string }) => `${m.market}/${m.marketId}`, keyOf = (m: { market: string; marketId: bigint | string }, dex: string) => `${nameOf(m)}/${dex}`;
