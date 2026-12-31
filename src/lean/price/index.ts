@@ -7,7 +7,7 @@
  * Outside of that (two providers wrong or away) the answer is: no price.
  */
 import { Node, type Env, type Picture, type ProviderCfg } from "./nodes.ts";
-import { legs, More, Plan, says, SHARED, type MarketCfg, type Says } from "./pools.ts";
+import { legs, More, Plan, says, SHARED, SWEPT, type MarketCfg, type Says } from "./pools.ts";
 import { Rooms, ROOM_MS, type Limits } from "./room.ts";
 import { strike } from "./strike.ts";
 export type { Env, ProviderCfg } from "./nodes.ts";
@@ -110,7 +110,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   const others = (q: Question, i: number) => Math.max(...q.said.map((w, k) => (k === i ? -Infinity : (w.at(-1)?.t ?? -Infinity))));
   /** more of one voice alone never makes a price: one that has spoken is asked again only after somebody else. (One without a limit may be two words ahead: they lie on both sides of the other's then) */
   const useful = (q: Question, i: number) => { const own = q.said[i]!, last = own.at(nodes[i]!.limited ? -1 : -2); return last ? others(q, i) >= last.t : !own.length || others(q, i) > -Infinity; };
-  /** the next look at a market whose pool has had nothing to say for a whole round (empty, closed, not to be read): with the looks at the others, so that it costs no call of its own. Never for two pools that only stand apart: anybody can push them apart and back, and time that against a beat */
+  /** the next look at a market whose pool has had nothing to say for a whole round (empty, closed, not to be read): with the looks at the others, so that it costs no call of its own. Never for two pools that only stand apart, or a concentrated one with nothing at its price: anybody can push a pool there and back, and time that against a beat */
   const round = (q: Question) => { const from = Math.floor(q.at / 1_000) * 1_000; return from + (Math.floor((now() - from) / READ_MS) + 1) * READ_MS; };
   const tick = () => {
     const t = now(), s = Math.floor(t / 1_000);
@@ -131,7 +131,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
       void ask(i, [...new Map(due.map((q) => [q.m.id, q.m])).values()], false, (m, said, slot) => {
         for (const q of due) if (q.m.id === m.id) {
           const behind = q.from[i]! - slot; q.next[i] = now() + (slot < 0 ? TICK_MS : !slot ? FAILED_MS : behind > 0 ? Math.min(1_000, Math.max(TICK_MS, behind * SLOT_MS)) : AGAIN_MS);
-          if (q.look && slot > 0 && said === undefined && now() - q.at >= READ_MS) q.next[i] = round(q);
+          if (q.look && slot > 0 && said === undefined && now() - q.at >= READ_MS && !legs(q.m).some((l) => plans[i]!.mute.get(l.pool) === SWEPT)) q.next[i] = round(q);
           if (said?.px !== undefined && slot > 0 && behind <= 0) { q.said[i]!.push({ t, px: said.px }); settle(q); }
         }
       }).finally(() => { asking[i] = false; });
