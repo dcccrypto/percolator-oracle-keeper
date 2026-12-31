@@ -339,7 +339,7 @@ test("`keepYoung`: a post goes out before its time when the feed itself is older
   }
 });
 test("`fee`: a Post that did not land makes the next one offer twice as much for its place, up to the most", async () => {
-  const r = rig({ opts: { fee: { units: 200_000, microLamports: 10, mostMicroLamports: 30 } } }); r.conn.mode = "error"; await r.pusher.init(); for (let i = 0; i < 4; i++) { await r.pusher.tick(); r.now.ms += 2_000; }
+  const r = rig({ opts: { fee: { units: 200_000, microLamports: 10, mostMicroLamports: 30 } } }); r.conn.mode = "error"; await r.pusher.init(); for (let i = 0; i < 4; i++) { await r.pusher.tick(); r.now.ms += 11_000; /* past landWaitMs: it did not land */ }
   const offered = r.conn.sent.map((raw) => { const m = VersionedTransaction.deserialize(raw).message, ix = m.compiledInstructions.find((x) => m.staticAccountKeys[x.programIdIndex]!.equals(ComputeBudgetProgram.programId) && x.data[0] === 3)!; return Number(Buffer.from(ix.data).readBigUInt64LE(1)); });
   assert.deepEqual(offered, [10, 20, 30, 30]);
 });
