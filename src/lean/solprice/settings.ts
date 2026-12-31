@@ -113,7 +113,10 @@ export interface OrdersHome extends Asks { port: number; marketsFile: string; mi
 export function readOrdersHome(x: unknown, file: string, s: Settings): OrdersHome {
   const o = fields(x, "home", [...ASKS, "slotNodes?", "port", "marketsFile", "minUsd", "pool"]), p = fields(o.pool, "home.pool", ["controller", "cfg", "relay", "relayCfg"]), at = (k: keyof OrdersHome["pool"]) => address(p[k], `home.pool.${k}`);
   const pool = { controller: at("controller"), cfg: at("cfg"), relay: at("relay"), relayCfg: at("relayCfg") }; once([...Object.values(pool), s.program, s.set, s.feed], "home.pool: one address stands for two things");
-  return { ...readAsks(o, file, s), port: number(o.port, "home.port", s.cluster === "local" ? 0 : 1_024, 65_535), marketsFile: beside(o, file, "marketsFile"), minUsd: number(o.minUsd, "home.minUsd", 1, 1_000, false), pool };
+  const asks = readAsks(o, file, s), of = (r: ProviderCfg) => operator(new URL(r.url));
+  // a block is dated by three voices: the two nodes of `rpc` (or `slotNodes`) and the pools' node. Two of one company are away together, and late together: then the good one is taken for the wrong one, and old words count as new (orders.ts, `Marks`)
+  if (asks.node && (asks.slotNodes ?? asks.rpc).some((r) => of(r) === of(asks.node!))) no("home.poolsNode is of the operator of one of the nodes that date its blocks: it needs one of its own");
+  return { ...asks, port: number(o.port, "home.port", s.cluster === "local" ? 0 : 1_024, 65_535), marketsFile: beside(o, file, "marketsFile"), minUsd: number(o.minUsd, "home.minUsd", 1, 1_000, false), pool };
 }
 /** No approval: it signs nothing, and one that ends must not stand in the way of a close. What binds it is the chain: the feed there carries the hash of these settings' policy (`checkMarket`) */
 export function startOrders(argv: string[]): { settings: Settings; home: OrdersHome; sha256: string } {

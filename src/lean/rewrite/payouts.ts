@@ -7,7 +7,7 @@
  * A token account that is missing is made here and paid by us (0.002 SOL). A creator can close his after every payout and keep that, so his is made only when $5 wait: the protocol's and the buffer's part of them
  * (he does not get those back) are worth more. An account that exists but can not take the money is left alone, and the payout waits: any other caller can name another account of the same owner.
  */
-import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { SystemProgram, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { deriveSplitPda, distribute } from "./vendor/companions/launcher.js";
 import { RC_CFG_SIZE, deriveRiskCfg, parseRiskCfg } from "./vendor/companions/risk.js";
@@ -25,6 +25,9 @@ interface Way { split: PublicKey; mint: PublicKey; to: [PublicKey, PublicKey][];
 
 /** The portfolio of the creator's pool; null while there is none (no config, or one that is only prepared): the program takes the config alone then */
 function poolOf(a: Acct | null, program: PublicKey): PublicKey | null { if (!a || !a.owner.equals(program) || a.data.length !== RC_CFG_SIZE) return null; try { return parseRiskCfg(a.data).lpPortfolio; } catch { return null; } }
+
+/** no token account here yet: it can be made, also when somebody has sent SOL to the address (as the helper reads it, ../saver/payto.ts `nothingThere`) */
+const unmade = (a: Acct | null | undefined): boolean => !a || (a.owner.equals(SystemProgram.programId) && a.data.length === 0);
 
 /** ... for ten minutes: a market that can not be paid out is not kept for ever */
 const within10 = (m: Map<string, number>, k: string, now: number): boolean => { const since = m.get(k); if (since === undefined) m.set(k, now); return now - (since ?? now) < 2 * PAY_MS; };
@@ -54,11 +57,11 @@ export class Payouts {
       const m = markets.get(s.key), w = this.ways.get(s.key), key = `pay:${s.key}`; if (out.length >= PAYS) break; if (!m || !w || !m.bufferAuth || m.rewardAccrued < PAY_MIN || !this.o.batch.ready(key, slot)) continue;
       const got = w.to.map(([k]) => read.get(k.toBase58())), rcfg = w.pool ? read.get(w.pool.cfg.toBase58()) : null; if (rcfg === undefined || got.some((a) => a === undefined)) continue; // (that request failed)
       // the Launcher asks for the same: a token account of this mint and this owner that is not frozen
-      const bad = got.findIndex((a, i) => a && !(a.owner.equals(TOKEN_PROGRAM_ID) && a.data.length >= 165 && a.data.subarray(0, 32).equals(w.mint.toBuffer()) && a.data.subarray(32, 64).equals(w.to[i][1].toBuffer()) && a.data[108] === 1));
+      const bad = got.findIndex((a, i) => !unmade(a) && !(a!.owner.equals(TOKEN_PROGRAM_ID) && a!.data.length >= 165 && a!.data.subarray(0, 32).equals(w.mint.toBuffer()) && a!.data.subarray(32, 64).equals(w.to[i][1].toBuffer()) && a!.data[108] === 1));
       if (bad >= 0) { if (!this.stuck.has(s.key)) this.o.log(`fees of ${s.name} wait: the token account of the ${["protocol", "creator", "buffer"][bad]} can not take them`); this.stuck.add(s.key); this.nextMs.set(s.key, this.o.now() + 12 * PAY_MS); continue; }
-      this.stuck.delete(s.key); if (got[1] === null && m.rewardAccrued < OPEN_MIN) { this.nextMs.set(s.key, this.o.now() + PAY_MS); continue; }
+      this.stuck.delete(s.key); if (unmade(got[1]) && m.rewardAccrued < OPEN_MIN) { this.nextMs.set(s.key, this.o.now() + PAY_MS); continue; }
       if (!this.o.budgets.try(s.key)) continue;
-      const make: TransactionInstruction[] = w.to.flatMap(([k, owner], i) => (got[i] ? [] : [createAssociatedTokenAccountIdempotentInstruction(this.o.payer, k, owner, w.mint)])), [protocolTok, creatorTok, bufTok] = w.to.map(([k]) => k);
+      const make: TransactionInstruction[] = w.to.flatMap(([k, owner], i) => (unmade(got[i]) ? [createAssociatedTokenAccountIdempotentInstruction(this.o.payer, k, owner, w.mint)] : [])), [protocolTok, creatorTok, bufTok] = w.to.map(([k]) => k);
       out.push({ key, group: "pay", own: false, text: `PAY ${s.name} $${(Number(m.rewardAccrued) / 1e6).toFixed(2)}`, ixs: [...make, distribute(P.launcher!, { cfg: s.under!, record: s.record!, percolator: P.percolator, dex: P.dex, market: s.market, splitPda: w.split, mint: w.mint, dexVault: deriveDexVault(P.percolator, P.dex)[0], protocolTok, creatorTok, tokenProgram: TOKEN_PROGRAM_ID, bufTok, bufPool: m.bufferAuth, ...(w.pool ? { liquidity: { cfg: w.pool.cfg, portfolio: poolOf(rcfg, w.pool.program) } } : {}) })] });
     }
     return out;
