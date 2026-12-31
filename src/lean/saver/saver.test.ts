@@ -139,6 +139,7 @@ test("marks that only get a new stamp come to go together: when the pause of one
   const l = [T0, key().toBase58(), key().toBase58()], a = set(), rest = (i: number) => job("mark", l[i], { market: l[i], sure: false, pause: 100 }), of = (r: Sent[]) => r.map((x) => x.ids.map((y) => l.indexOf(y.split(":")[1])).sort());
   assert.deepEqual(of(await a.look(100, [rest(0)])), [[0]]); assert.deepEqual(of(await a.look(130, [0, 1].map(rest))), [[1]], "30 of 100"); assert.deepEqual(of(await a.look(175, [0, 1, 2].map(rest))), [[0, 2]], "75, 45 and none"); assert.equal((await a.look(229, [0, 1, 2].map(rest))).length, 0, "nobody's is over"); assert.deepEqual(of(await a.look(230, [0, 1, 2].map(rest))), [[0, 1, 2]]); assert.equal((await a.look(329, [0, 1, 2].map(rest))).length, 0); assert.deepEqual(of(await a.look(330, [0, 1, 2].map(rest))), [[0, 1, 2]]);
   const b = set(), x = job("fill", "a"); await b.look(100, [x]); assert.deepEqual((await b.look(103, [x, rest(1)])).flatMap((y) => y.ids), [`mark:${l[1]}`], "a close has its own time");
+  const c = set(); await c.look(100, [rest(0)]); assert.deepEqual((await c.look(160, [x, rest(0)])).flatMap((y) => y.ids), ["fill:a"], "a due close takes no resting mark along before its time");
 });
 test("who goes with whom is drawn anew in each look", async () => {
   const l = Array.from({ length: 8 }, (_, i) => under(`u${i}`)), alone = async (d: (i: number) => number) => { let i = 0; const r = await set({ dice: () => (i < 8 ? d(i++) : 0.5) }).look(100, l); return r.find((x) => x.ids.length === 1)!.ids[0]; };

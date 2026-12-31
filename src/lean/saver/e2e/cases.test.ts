@@ -19,6 +19,7 @@ import { Bench, Outsider } from "../outsider.js";
 import { prime, world } from "./machine.js";
 import { Sim, Watch, crankOf, type Habit } from "./sim.js";
 import { standing } from "../work.js";
+import { unsettledPnl } from "../../rewrite/vendor/core2/index.js";
 
 const N = 50, T = { skip: missingPush, timeout: 300_000 };
 interface Stage { s: Sim; p: Pool; wins: Seat[]; others: Seat[]; see: Watch; go: (x?: number) => Promise<void> }
@@ -212,7 +213,7 @@ test("AWAY a price that rests is renewed at an eighth of its life: when the prov
   for (const x of [p, q]) (x.l.feed as PushFeed).live = false; const n = s.w.landed.length; await s.run(life + 200); assert.ok(age(p) > life && age(q) > life); c.diagnostic(`${s.w.landed.length - n} transactions in the ${life + 200} slots without a price`);
   for (const x of [p, q]) assert.equal(at(x).status, core.STATUS.ACTIVE); assert.ok(l.every((y) => s.open(y)));
 });
-test("HELD a quiet market on the terms of the live ones, where a part of a unit of funding is left over: the relay holds its price for 7,875 slots; a new stamp is asked for no more often than where it lands, always for the lowest fee, and the mark goes with its price as soon as that moves", T, async (c) => {
+test("HELD a quiet market on the terms of the live ones, where a part of a unit of funding is left over: the relay holds its price for 7,875 slots; a new stamp is asked for at most 15 times more than once in 150 slots, always for the lowest fee, and the mark goes with its price as soon as that moves", T, async (c) => {
   const terms = { ...USER_TERMS }; Object.assign(USER_TERMS, { maxStaleness: 9_000n, fundingCfg: (3_600n << 48n) | (5n << 32n) }); try {
     const s = new Sim(97_001); s.slotMs = [300, 300]; const p = await s.market("T0", 50_000); s.sit(p, 300, true, 9_000); s.sit(p, 300, false, 9_000); s.sit(p, 40, true, 9_000);
     const m = () => s.w.M(p.l.market), left = () => parseRelayCfg(Buffer.from(s.w.get(p.l.relay)!.data)).fundCarry; let x = 1, by = 150; s.each.push((slot) => { if (slot % (by || 40) === 0) s.price(p, x); if (by && slot % by === 0) s.w.send([crankOf(s.w, p.l)]); });
@@ -221,6 +222,19 @@ test("HELD a quiet market on the terms of the live ones, where a part of a unit 
     const k = [s.saver([s.node()]), s.saver([s.node()], { as: Helper as any, perMin: 60 })], sent = () => k.map((y) => y.sends.sent), at = Number(m().lastOracleSlot); assert.ok(s.w.slot - at < 3_000, "it is held already"); const from = s.w.slot; await s.run(9_000, () => Number(m().lastOracleSlot) !== at);
     const old = Number(m().lastOracleSlot) - at, slots = s.w.slot - from, n = sent(); c.diagnostic(`held for ${old} slots, ${left()} left over: ${n} transactions in ${slots} slots, ${s.savers.map((y) => y.paid().over)} SOL above the lowest fee`); assert.ok(old >= 7_875 && old <= 7_900, `${old} slots`); for (const y of n) assert.ok(y <= slots / 150 + 15, `${y} transactions`); for (const y of s.savers) assert.ok(y.paid().over < 0.0001);
     await s.run(1_000); assert.ok(s.w.slot - Number(m().lastOracleSlot) > 900, "held again"); const was = m().markPrice, agreed = () => parseFeed(Buffer.from(s.w.get(p.l.feed.key)!.data)).price; x = 1.005; const before = agreed(); await s.run(60, () => agreed() !== before); assert.notEqual(agreed(), before, "the pushers did not agree on it"); const took = await s.run(200, () => m().markPrice !== was); c.diagnostic(`the mark moved ${took} slots after the pushers had agreed on its price`); assert.ok(took <= 16, `${took} slots`); // (it sees that at its next look, a second later; did a renewal go just before, the relay lets the mark go 10 slots after that)
+  } finally { Object.assign(USER_TERMS, terms); }
+});
+test("LATE_STAMP the funding of 7,800 slots in one stamp is no more than in one each 150 (premium alive, nobody trades, price stands)", T, async (c) => {
+  const terms = { ...USER_TERMS }; Object.assign(USER_TERMS, { maxStaleness: 9_000n, fundingCfg: (3_600n << 48n) | (5n << 32n) }); try {
+    /** what the long has paid, in millionths, when the stamp is renewed every `every` slots */
+    const paid = async (every: number) => {
+      const s = new Sim(97_001); s.slotMs = [300, 300]; const p = await s.market("T0", 50_000), long = s.sit(p, 300, true, 9_000); s.sit(p, 300, false, 9_000); s.sit(p, 40, true, 9_000);
+      const m = () => s.w.M(p.l.market), has = () => { const l = s.w.P(long).legs.find((y) => y.rawBasis > 0n)!; return l.posPnl + unsettledPnl(m(), l); };
+      s.w.send([crankOf(s.w, p.l)]); const from = s.w.slot, had = has(), stamp = m().lastOracleSlot; let next = from + every;
+      s.each.push((slot) => { if (slot % 40 === 0) s.price(p, 1); if (slot >= next && slot - from < 7_800) { s.w.send([crankOf(s.w, p.l)]); next += every; } });
+      await s.run(7_800); s.price(p, 1); s.w.send([crankOf(s.w, p.l)]); assert.ok(m().lastOracleSlot - stamp >= 7_800n, "the last stamp did not land"); return Number(had - has());
+    };
+    const often = await paid(150), once = await paid(1_000_000); c.diagnostic(`paid by a long of $300: ${often} with a stamp each 150 slots, ${once} with one after 7,800`); assert.ok(often > 0, "no funding at all"); assert.ok(once <= often, `${once} against ${often}`);
   } finally { Object.assign(USER_TERMS, terms); }
 });
 /** another config of our launcher, as the upgrade of the launch makes one */
