@@ -50,7 +50,7 @@ test("a stamp that the relay would take waits too: with transactions lost it get
 test("a price that goes back and forth across GAP_BPS over such a stamp begins pause and fee anew each time", async () => {
   // a full chain (nothing under 80,000 lands): more transactions than a saver that never rests (5,000; 3,000), and the stamp waits for the end of the hold
   for (const [per, least, most] of [[8, 9_400, 10_400], [16, 4_500, 5_200]]) { const r = await chain({ held: 0, free: 1, least: 80_000, far: (s) => s % per < per / 2 }); assert.ok(r.txs > least && r.txs < most && r.oldest > 7_875, `every ${per / 2}: ${r.txs} transactions, oldest ${r.oldest}`); }
-  // slow enough and it is as before: nothing waits
+  // as long away as near, and slow enough, it is as before: nothing waits. Short visits past GAP_BPS are not (docs/lean-saver.md)
   const slow = await chain({ held: 0, free: 1, least: 80_000, far: (s) => s % 56 < 28 }); assert.ok(slow.txs < 3_000 && slow.oldest < 200, `${slow.txs} transactions, oldest ${slow.oldest}`);
   // nothing lands at all: the fee never gets past the lowest, and more is sent than by a saver that never rests (494)
   const none = await chain({ held: 0, free: 1, slots: 4_000, least: 1e12, far: (s) => s % 24 < 12 }); assert.equal(none.high, 5_000); assert.ok(none.txs > 600 && none.txs < 700, `${none.txs}`);
