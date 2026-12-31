@@ -267,7 +267,7 @@ test("tick phase: every tick starts on a multiple of tickMs + phase (the first t
 });
 test("a 5 s beat: with a heartbeat of 4 s a price that stands is posted on every beat; unset, or longer than the feed's own 8 s, on every other one", async () => {
   for (const [opts, want] of [[{ heartbeatSec: 4 }, [1, 1, 1, 1]], [{}, [1, 0, 1, 0]], [{ heartbeatSec: 60 }, [1, 0, 1, 0]]] as const) {
-    const r = rig({ prices: pricesOf(() => said(r.now.ms, 100.1, 0)), opts: { ...opts } }); await r.pusher.init();
+    const r = rig({ prices: pricesOf(() => said(r.now.ms, 100.1, 0)), opts: opts as Partial<PusherOpts> }); await r.pusher.init();
     const got: number[] = []; for (let i = 0; i < 4; i++) { got.push((await r.pusher.tick()).sent); r.now.ms += 5_000; }
     assert.deepEqual(got, [...want], JSON.stringify(opts));
   }
@@ -275,8 +275,9 @@ test("a 5 s beat: with a heartbeat of 4 s a price that stands is posted on every
 test("config: PFP_HEARTBEAT_SEC unset = each feed's own; set = a number in [1, 3600]", async () => {
   const { parseConfig } = await import("./config.ts");
   const env = { PFP_RPC_URL: "http://127.0.0.1:8821/pushfeed", PFP_KEYPAIR: "k", PFP_PROGRAM_ID: "p", PFP_SET: "s", PFP_PROVIDERS: "f", PFP_ADAPTER_PROGRAM: "a", PFP_CORE_PROGRAM: "c" };
-  assert.equal(parseConfig(env, []).heartbeatSec, undefined);
-  assert.equal(parseConfig({ ...env, PFP_HEARTBEAT_SEC: "4" }, []).heartbeatSec, 4);
+  const beat = (e: Record<string, string>) => (parseConfig(e, []) as { heartbeatSec?: number }).heartbeatSec;
+  assert.equal(beat(env), undefined);
+  assert.equal(beat({ ...env, PFP_HEARTBEAT_SEC: "4" }), 4);
   for (const x of ["0", "3601", "soon"]) assert.throws(() => parseConfig({ ...env, PFP_HEARTBEAT_SEC: x }, []), /PFP_HEARTBEAT_SEC/);
 });
 test("config: PFP_TICK_PHASE_MS unset = no phase (today's loop); set = a number in [0, 3600000]", async () => {
