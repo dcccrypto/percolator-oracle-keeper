@@ -106,11 +106,12 @@ export class Reader {
     if (!raw.owner.equals(this.o.pins.percolator) || raw.data.length < 4 || raw.data.readUInt32LE(0) !== MAGIC.MARKET) return null;
     const m = readMarket(key, raw.data); return m.dex.equals(this.o.pins.dex) ? m : null;
   }
-  private nobody(market: string): boolean { return ![...this.rows.values()].some(({ p }) => p.legs.some((l) => mkt(l) === market && isOpen(l))); }
+  /** does nobody we know hold a position in it? `a`: an answer that shows something else at the market's address; who is gone in it too holds nothing */
+  private nobody(market: string, a?: Answer): boolean { return ![...this.rows].some(([k, { p }]) => a?.of.get(k) !== null && p.legs.some((l) => mkt(l) === market && isOpen(l))); }
   /** An answer that shows no account where the market still counts its position is wrong. A market that is gone itself was closed, if nobody we know holds a position in it.
    * A lower market number than the record's is an earlier launch (the node is behind); a higher one has other accounts, which come with its record */
   private adds(market: string, a: Answer): boolean {
-    const raw = a.of.get(market); let m: Mkt | null; try { m = raw ? this.marketAt(market, raw) : null; } catch { return false; } if (!m) return this.nobody(market); const x = this.places.get(market)!, was = x.marketId ?? m.marketId; if (m.marketId < was) return false; if (!m.rawBasisLong && !m.rawBasisShort) return true; if (m.marketId === was) for (const k of [x.relay, x.cfg, x.source, x.lp]) if (k && a.of.get(k.toBase58()) === null && (k !== x.cfg || isUserMarket(m))) return false; // (a market on a public feed can do without a pool)
+    const raw = a.of.get(market); let m: Mkt | null; try { m = raw ? this.marketAt(market, raw) : null; } catch { return false; } if (!m) return this.nobody(market, raw ? a : undefined); const x = this.places.get(market)!, was = x.marketId ?? m.marketId; if (m.marketId < was) return false; if (!m.rawBasisLong && !m.rawBasisShort) return true; if (m.marketId === was) for (const k of [x.relay, x.cfg, x.source, x.lp]) if (k && a.of.get(k.toBase58()) === null && (k !== x.cfg || isUserMarket(m))) return false; // (a market on a public feed can do without a pool)
     let gone = false, long = 0n, short = 0n; for (const [k, { p }] of this.rows) for (const l of p.legs) if (mkt(l) === market && isOpen(l)) if (a.of.get(k) === null) gone = true; else if (l.side === 1) long += l.rawBasis; else short += l.rawBasis; return !gone || (long >= m.rawBasisLong && short >= m.rawBasisShort);
   }
   private use(a: Answer, markets: readonly string[]): void {
@@ -122,7 +123,7 @@ export class Reader {
   /** gives back whether the market can be judged by what was shown: its price and its pool too, if somebody holds a position in it */
   private market(key: string, a: Answer): boolean {
     const { pins } = this.o, x = this.places.get(key)!, get = (k: PublicKey | null) => (k ? a.of.get(k.toBase58()) ?? null : null), raw = get(x.market), relay = get(x.relay), cfg = get(x.cfg); if (!raw) { this.empty.delete(key); return true; } const m = this.marketAt(key, raw);
-    if (!m) { if (!this.nobody(key)) { this.say(`m:${key}`, `MARKET ${key}: what is at its address is not its market`); return false; } this.pools.delete(key); this.empty.delete(key); this.aged.delete(key); return true; }
+    if (!m) { if (!this.nobody(key, a)) { this.say(`m:${key}`, `MARKET ${key}: what is at its address is not its market`); return false; } this.pools.delete(key); this.empty.delete(key); this.aged.delete(key); return true; }
     const held = m.rawBasisLong > 0n || m.rawBasisShort > 0n;
     if (x.marketId !== undefined && m.marketId !== x.marketId) { if (m.marketId < x.marketId) return false; this.pools.delete(key); this.empty.delete(key); if (held) this.aged.add(key); else this.aged.delete(key); return !held; }
     if (held) this.empty.delete(key); else this.empty.set(key, m); if (!a.of.has(x.cfg.toBase58())) return !held;

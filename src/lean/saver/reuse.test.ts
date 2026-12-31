@@ -28,11 +28,11 @@ const record = (id: bigint, pubkey = K("record"), relay?: PublicKey) => ({ pubke
 
 /** an outsider that learned the market number 50 and reads it; then `set` changes what the node shows */
 async function world() {
-  const pins = mkpins() as unknown as Pins, time = new Time(), now = { market: market(50n), records: [record(50n)], gone: false, asked: 0, lists: 0 };
+  const pins = mkpins() as unknown as Pins, time = new Time(), now = { market: market(50n) as ReturnType<typeof market> | null, records: [record(50n)], gone: false, closed: false, asked: 0, lists: 0 };
   let slot = SLOT;
   const clock = () => { const d = Buffer.alloc(40); d.writeBigUInt64LE(BigInt(slot), 0); d.writeBigInt64LE(1n, 32); return { data: d, owner: other }; };
   const conn = {
-    getMultipleAccountsInfoAndContext: async (keys: PublicKey[]) => { now.asked++; slot++; const m = new Map<string, unknown>([[k, now.market], ...(["relay", "feed", "launcherCfg", "riskCfg", "long", "short"] as const).filter((n) => !now.gone || (n !== "relay" && n !== "riskCfg")).map((n) => [K(n).toBase58(), account(n)] as const)]); return { context: { slot }, value: keys.map((q) => (q.equals(CLOCK) ? clock() : m.get(q.toBase58()) ?? null)) }; },
+    getMultipleAccountsInfoAndContext: async (keys: PublicKey[]) => { now.asked++; slot++; const m = new Map<string, unknown>([[k, now.market], ...(["relay", "feed", "launcherCfg", "riskCfg", "long", "short"] as const).filter((n) => (!now.gone || (n !== "relay" && n !== "riskCfg")) && (!now.closed || (n !== "long" && n !== "short"))).map((n) => [K(n).toBase58(), account(n)] as const)]); return { context: { slot }, value: keys.map((q) => (q.equals(CLOCK) ? clock() : m.get(q.toBase58()) ?? null)) }; },
     getProgramAccounts: async (p: PublicKey) => { if (p.equals(pins.launcher)) now.lists++; return { context: { slot }, value: p.equals(pins.launcher) ? now.records : [] }; },
     getBalance: async () => 1_000_000_000,
   } as unknown as Connection;
@@ -69,7 +69,20 @@ test("REUSE_HELD_ELSE something else at the address while our traders hold posit
     t.now.market = what; const x = await t.look(); assert.ok(x.asked > 1); assert.equal(x.read, false); assert.equal(t.z.pools.get(k), pool);
   }
   assert.ok(t.lines.some((l) => l.startsWith(`MARKET ${k}: what is at its address`)), "said");
+  // nothing at all at the address, and the traders not shown either: not believed, as before this change
+  t.now.market = null; t.now.closed = true; const x = await t.look(); assert.ok(x.asked > 1); assert.equal(x.read, false); assert.equal(t.z.rows.size, 2);
 });
+
+for (const [name, what] of [["LAMPORTS", { data: Buffer.alloc(0), owner: SystemProgram.programId, lamports: 890_880, slot: SLOT }], ["OTHER_DEX", market(1n, { dex: other })]] as const)
+  test(`REUSE_SEATS_GONE_${name} the traders that we still know are gone in the same answer: it is believed at once and they are forgotten`, async () => {
+    const t = await world();
+    t.now.market = market(50n, { held: true });
+    for (const n of ["long", "short"] as const) t.z.row(K(n).toBase58(), account(n), t.z.slot);
+    await t.look(); assert.ok(t.z.live().has(k));
+    t.now.market = what; t.now.closed = true;
+    const x = await t.look(); assert.deepEqual([x.ms, x.asked, x.read], [0, 1, true]); assert.equal(t.z.rows.size, 0); assert.equal(t.z.pools.has(k), false);
+    assert.deepEqual(await t.look(), { ms: 0, asked: 1, read: true });
+  });
 
 test("REUSE_BEHIND a lower number on our dex is an earlier launch: the node is behind and is asked again, the market does not count as read", async () => {
   const t = await world();
