@@ -72,6 +72,8 @@ Two of them, on two machines, do not know of each other. With `LEAN_WISH_BEHIND`
 
 **A halt.** While the guardian has the relay of a market halted, no mark moves and nobody can open there. Op 16 does not ask for the halt, so as long as the pushers agree, closes that owners ask for are filled by this process and by the helper (`WISH_HALTED`, `HELP_WISH_HALTED`). A feed that is paused has no price: nobody can fill then.
 
+**A market that winds down.** Op 16 would still take a close there, at the worse of mark and price. We send none: the helper clears all positions at the last mark after the market's exit window, asked for or not (`HELP_END`).
+
 **What it can not do.** An owner's wish beside a close by the pool (op 21): when the pool's 150 slots are over without a price and the owner's are not, the program would still fill it, and neither this process nor the helper does. Markets on a Pyth price instead of our own price servers: it leaves them to the helper. A chain that takes nothing at the lowest fee: it never offers more. Pushers that agree on no price between 15 and 150 slots after the wish. All its nodes away at once. Whoever owes more than he has is left to the saver. It says `ALARM RAN OUT` when a wish is over that the last look could have filled, that had no price until the end, or that was never looked at although more than one node could tell of it, and counts them (`ranOut` in its health file).
 
 ## How many seats
