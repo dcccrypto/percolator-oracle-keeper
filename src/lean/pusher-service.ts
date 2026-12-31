@@ -17,6 +17,7 @@ export interface ServiceDeps {
 }
 
 export const DEFAULT_RPC_TIMEOUT_MS = 10_000;
+const DEFAULT_CONFIRM_TIMEOUT_MS = 30_000; // PythPusher's default confirmation window
 
 /** Connection whose HTTP requests abort after `timeoutMs`. web3.js uses Node's fetch, which by itself gives up on a silent node only after about 300 s. */
 export function timedConnection(url: string, timeoutMs = DEFAULT_RPC_TIMEOUT_MS): Connection {
@@ -42,7 +43,11 @@ export class PusherService {
     this.stats = { startedAt: new Date().toISOString(), dry: d.dry, pushes: 0, fails: 0, consecutiveFails: 0, lastOkAt: "", lastError: "", feedErrors: {}, ageSec: {}, lastPosted: [] };
     this.pusher = this.build();
   }
-  private mk(u: string): Connection { return this.d.makeConn ? this.d.makeConn(u) : timedConnection(u, this.d.extra?.rpcTimeoutMs); }
+  // PythPusher limits each call itself. The fetch limit under it only frees the socket of an abandoned request, so it must not cut a status poll that
+  // still has time in the confirmation window.
+  private mk(u: string): Connection {
+    return this.d.makeConn ? this.d.makeConn(u) : timedConnection(u, Math.max(this.d.extra?.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS, this.d.extra?.confirmTimeoutMs ?? DEFAULT_CONFIRM_TIMEOUT_MS));
+  }
   private build(): PythPusher {
     const d = this.d;
     return new PythPusher({ conn: this.conn, payer: d.payer, feeds: d.feeds, ...(d.dry ? { dry: true } : {}), ...(d.hermesUrl ? { hermesUrl: d.hermesUrl } : {}), ...(d.hermesKey ? { hermesKey: d.hermesKey } : {}), log: d.log, ...(d.extra ?? {}) });
@@ -58,9 +63,11 @@ export class PusherService {
       recordFail(stats, this.names, d.mask((e as Error)?.message ?? e));
       d.log(`push failed (${stats.consecutiveFails} in a row): ${stats.lastError}`);
       if (stats.consecutiveFails % 2 === 0 && d.urls.length > 1) {
-        const next = (this.ci + 1) % d.urls.length;
-        if (await d.genesisOk(d.urls[next]!)) { this.ci = next; this.conn = this.mk(d.urls[next]!); this.pusher = this.build(); d.log(`switching to rpc endpoint #${next}`); }
-        else d.log(`not switching to rpc endpoint #${next}: it does not report the devnet genesis (or is unreachable)`);
+        for (let k = 1; k < d.urls.length; k++) {
+          const next = (this.ci + k) % d.urls.length;
+          if (await d.genesisOk(d.urls[next]!)) { this.ci = next; this.conn = this.mk(d.urls[next]!); this.pusher = this.build(); d.log(`switching to rpc endpoint #${next}`); break; }
+          d.log(`not switching to rpc endpoint #${next}: it does not report the devnet genesis (or is unreachable)`);
+        }
       }
     }
   }

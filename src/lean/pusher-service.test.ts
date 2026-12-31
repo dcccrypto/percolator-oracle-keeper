@@ -123,3 +123,44 @@ test("timedConnection keeps web3.js's retry on 429: a node that refuses twice an
     assert.equal(asked, 3);
   } finally { srv.close(); srv.closeAllConnections(); }
 });
+
+test("service loop: a fallback that fails its check does not hide the next one: the pusher moves on to the endpoint that answers", async () => {
+  const lines: string[] = [], checked: string[] = [];
+  const silent = { getMultipleAccountsInfo: () => new Promise(() => {}) } as never;
+  const svc = new PusherService({
+    payer: Keypair.generate(), feeds, dry: true, urls: ["u0", "u1", "u2"], log: (l) => lines.push(l), mask: (x) => x,
+    genesisOk: async (u) => { checked.push(u); return u === "u2"; },
+    makeConn: (u) => (u === "u0" ? silent : conn({}, [])),
+    extra: { hermesFetch: hermes, now: () => 2_000_000, rpcTimeoutMs: 50 },
+  });
+  await svc.cycle(); await svc.cycle();
+  assert.equal(svc.ci, 2, lines.join("\n"));
+  assert.deepEqual(checked, ["u1", "u2"]);
+  assert.ok(lines.some((l) => /not switching to rpc endpoint #1/.test(l)));
+  await svc.cycle();
+  assert.equal(svc.stats.consecutiveFails, 0);
+});
+
+test("one status poll slower than the call limit, inside the confirmation window: the push is confirmed, as before", async () => {
+  const srv = http.createServer((req, res) => {
+    let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => {
+      const q = JSON.parse(b || "{}"), m = q.method, ctx = { slot: 1 };
+      const result = m === "getMultipleAccounts" ? { context: ctx, value: [null] } : m === "getAccountInfo" ? { context: ctx, value: null }
+        : m === "getMinimumBalanceForRentExemption" ? 1_000_000 : m === "getLatestBlockhash" ? { context: ctx, value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 } }
+        : m === "sendTransaction" ? "1111111111111111111111111111111111111111111111111111111111111111"
+        : { context: ctx, value: [{ slot: 1, confirmations: 1, err: null, confirmationStatus: "confirmed" }] };
+      setTimeout(() => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ jsonrpc: "2.0", id: q.id, result })); }, m === "getSignatureStatuses" ? 400 : 0);
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  srv.unref();
+  try {
+    const svc = new PusherService({
+      payer: Keypair.generate(), feeds, dry: false, urls: [`http://127.0.0.1:${(srv.address() as net.AddressInfo).port}`], log: () => {}, mask: (x) => x, genesisOk: async () => true,
+      extra: { hermesFetch: hermes, now: () => 2_000_000, rpcTimeoutMs: 150, confirmTimeoutMs: 3_000 },
+    });
+    await svc.cycle();
+    assert.equal(svc.stats.lastError, "");
+    assert.deepEqual(svc.stats.lastPosted, ["BTC"]);
+  } finally { srv.close(); srv.closeAllConnections(); }
+});
