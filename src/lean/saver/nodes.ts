@@ -15,8 +15,8 @@ export class Nodes {
   /** requests made, by method */ readonly calls: Record<string, number> = {}; asked = 0;
   constructor(readonly list: readonly Connection[], readonly clock: Clock) { if (!list.length) throw new Error("no node"); }
 
-  ask<T>(method: string, f: (c: Connection) => Promise<T>, o: { /** give up after */ ms: number; good?: (x: T) => boolean; /** errors after which it is not asked again */ no?: (e: unknown) => boolean; /** any node will do; begin so many after our own */ skip?: number }): Promise<T> {
-    const { clock } = this, list = o.skip === undefined ? this.list.slice(0, 1) : this.list, end = clock.now() + o.ms; let n = 0, done = false, over = false, spare: { x: T } | null = null, last: unknown = new Error(`${method}: no answer within ${o.ms} ms`);
+  ask<T>(method: string, f: (c: Connection) => Promise<T>, o: { /** give up after */ ms: number; good?: (x: T) => boolean; /** errors after which it is not asked again */ no?: (e: unknown) => boolean; /** any node will do; begin so many after our own */ skip?: number; /** that one alone, counted from our own */ only?: number }): Promise<T> {
+    const { clock } = this, list = o.only !== undefined ? [this.list[o.only]] : o.skip === undefined ? this.list.slice(0, 1) : this.list, end = clock.now() + o.ms; let n = 0, done = false, over = false, spare: { x: T } | null = null, last: unknown = new Error(`${method}: no answer within ${o.ms} ms`);
     return new Promise<T>((yes, no) => {
       const finish = () => { if (done || !over) return; done = true; if (spare) yes(spare.x); else no(last); };
       void clock.sleep(o.ms).then(() => { over = true; finish(); });
