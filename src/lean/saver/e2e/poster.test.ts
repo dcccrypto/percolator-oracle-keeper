@@ -189,3 +189,17 @@ test("WISH_TWINS two of them on two machines: with the second one a few slots be
 test("WISH_WORST a worst price that does not hold: the wish is not ended by us, and is filled once the price is back, more than 30 s later, also when the clock of one of two nodes is 700 slots ahead; one that never holds stays until it is over and is no alarm", T, async (c) => {
   for (const ahead of [0, 700]) { const t = await stage(491, 2), { s, w, wire, l } = t, a = wire.sit(l[0], 100, true), b = wire.sit(l[1], 100, true); many(t, l, 4, 100); saver(t); await s.run(20); const { k } = ahead ? start(t, [{}, { forges: ahead }], [{}, { ahead }]) : start(t); await s.run(40); assert.ok(wire.ask(a, { worst: 1_020_000n })); assert.ok(wire.ask(b, { worst: 2n * U })); const from = s.t; await s.run(110); assert.equal(w.get(a.seat)!.data[6], 1, "it still stands"); for (const p of l) s.price(p, 1.04); await s.run(40, () => !s.open(a)); const ms = s.t - from, n = w.slot - wire.asked[0].at; await s.run(200); c.diagnostic(`${ahead ? "a clock ahead: " : ""}filled after ${n} slots, ${JSON.stringify(k.n)}, ${calls(k)}`); assert.ok(!s.open(a)); assert.ok(ms > 30_000, `${ms}`); assert.ok(s.open(b)); assert.equal(w.get(b.seat)!.data[6], 1); assert.equal(k.n.ranOut, 0); assert.equal(k.facts().waiting, 0); }
 });
+
+/** one owner of 1,000 contracts, the pool holds 600 and the price is 12 % under: he is filled in part */
+const inPart = async (seed: number) => { const t = await stage(seed, 1), { s, w, wire, l: [p] } = t, a = wire.sit(p, 1_000, true); wire.sit(p, 400, false); await s.run(20); return { t, s, w, a, p, go: async () => { await s.run(40); const mark = Number(w.M(p.l.market).markPrice) / 1e6; assert.ok(wire.ask(a)); s.price(p, mark * 0.88); await s.run(80); return mark; } }; };
+test("WISH_LINE_OF_ONE_NODE one of two nodes tells of each close of ours, before the other, that all was filled: the rest of a part is still filled", T, async (c) => {
+  for (const first of [true, false]) {
+    const x = await inPart(first ? 531 : 532), { s, w, a, p } = x, sigs: string[] = [], note: Habit = { also: (m, args) => { if (m === "sendTransaction") sigs.push(bs58.encode(Buffer.from(args[0]).subarray(1, 65))); return undefined; } };
+    let on = false; const other: EarHabit = { get late(): [number, number] { return on ? [1, 2] : [900, 901]; }, lies: (slot, tell) => { on = true; for (const signature of sigs) tell("logs", { signature, err: null, logs: ["Program log: 0xab, 0x2, 0xd6d80, 0xffffffffffff, 0x1"] }, slot); on = false; } };
+    const { k, rest } = start(x.t, [note, note], first ? [other, {}] : [{}, other]), mark = await x.go(); assert.ok(s.open(a), "the scene: filled in part"); s.price(p, mark * 0.97); await s.run(60, () => !s.open(a)); c.diagnostic(`${first ? "first" : "second"}: ${s.open(a) ? rest() : "filled"}`); assert.ok(!s.open(a)); assert.equal(w.conserved(), 0n);
+  }
+});
+test("WISH_PART_SAID the rest of a close that was filled in part runs out: one line says so, and it is counted", T, async (c) => {
+  const x = await inPart(533), { s, w, a } = x, { k, lines } = start(x.t); await x.go(); assert.ok(s.open(a) && w.get(a.seat)!.data[6] === 1, "the scene: filled in part, the rest still asked for"); await s.run(300);
+  c.diagnostic(`${JSON.stringify(k.n)} ${lines.filter((l) => /FILLED|RAN OUT/.test(l))}`); assert.equal(lines.filter((l) => /RAN OUT/.test(l)).length, 1); assert.equal((k.n as { partLeft?: number }).partLeft, 1); assert.equal(w.conserved(), 0n);
+});
