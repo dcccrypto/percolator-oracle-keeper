@@ -10,8 +10,10 @@ import { DEVNET_GENESIS, EndpointRing, MAINNET_GENESIS, expectedGenesis, type Pu
 import { parseConfig } from "./config.ts";
 import { chunk, ensureLut, LUT_EXTEND_CHUNK, lutMissing, lutPlan } from "./lut.ts";
 import { errText, pfp, Said } from "./log.ts";
-import { clockAccount, feedAccount, setAccount, PROG, SET } from "./testkit.ts";
+import { clockAccount, feedAccount, manifestOf, setAccount, PROG, SET } from "./testkit.ts";
 import { loadPolicy } from "./policy.ts";
+import { deriveRoot, ROOT_SIZE } from "./client.ts";
+import { AWAKE_SEC } from "./user-feeds.ts";
 import { expandUserPolicy, type FeedEvent } from "./user-policy.ts";
 import { fakeProvider, pumpPools } from "../price/testkit.ts";
 
@@ -58,7 +60,7 @@ test("failover: switches only after 2 failures AND only to an endpoint that repo
 });
 
 test("config: what is required, flags, mainnet genesis refused, limits", () => {
-  const base = { PFP_RPC_URL: "https://devnet.example", PFP_KEYPAIR: "/k.json", PFP_PROGRAM_ID: "p", PFP_SET: "s", PFP_PROVIDERS: "/p.json", PFP_CORE_PROGRAM: "c", PFP_RELAY_PROGRAM: "r" };
+  const base = { PFP_RPC_URL: "https://devnet.example", PFP_KEYPAIR: "/k.json", PFP_PROGRAM_ID: "p", PFP_SET: "s", PFP_PROVIDERS: "/p.json", PFP_CORE_PROGRAM: "c", PFP_RELAY_PROGRAM: "r", PFP_MANIFEST: "/m.json" };
   const c = parseConfig(base, []); assert.equal(c.live, false); assert.equal(c.tickMs, 10_000); assert.equal(c.feedsEveryMs, 3_000); assert.equal(parseConfig(base, ["--live"]).live, true); assert.throws(() => parseConfig(base, ["--yolo"]), /unknown argument/);
   for (const k of ["PFP_PROVIDERS", "PFP_RPC_URL", "PFP_SET", "PFP_CORE_PROGRAM"]) assert.throws(() => parseConfig({ ...base, [k]: "" }, []), new RegExp(`${k} is required`));
   assert.throws(() => parseConfig({ ...base, PFP_EXPECT_GENESIS: MAINNET_GENESIS }, []), /mainnet/); assert.throws(() => parseConfig({ ...base, PFP_TICK_MS: "10" }, []), /PFP_TICK_MS/);
@@ -111,14 +113,26 @@ test("lut live: creates, extends, writes the address file, waits until the table
   assert.ok(r); assert.equal(sent.length, 3); // create + 2 extends (20 + 5)
   assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).address, addr!.toBase58());
 });
+test("lut live: an address file that can not be written stops no table, new or grown, and the address that was there stays", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-lut-")), file = path.join(dir, "lut.json");
+  const { AddressLookupTableAccount } = await import("@solana/web3.js");
+  const payer = Keypair.generate(), want = [SET, Keypair.generate().publicKey], logs: string[] = []; let have = want, sends = 0;
+  const conn = { getSlot: async () => 1000, getAddressLookupTable: async (a: PublicKey) => ({ value: new AddressLookupTableAccount({ key: a, state: { deactivationSlot: 0xffffffffffffffffn, lastExtendedSlot: 10, lastExtendedSlotStartIndex: 0, authority: payer.publicKey, addresses: have } }) }) };
+  const lut = () => ensureLut({ conn, payer, want, file, live: true, log: (l) => logs.push(l), sleep: async () => {}, send: async () => { sends++; have = want; } });
+  fs.mkdirSync(file); assert.ok(await lut(), "a new one"); assert.equal(sends, 2);
+  fs.rmdirSync(file); fs.rmSync(`${file}.new`);
+  const kept = Keypair.generate().publicKey.toBase58(), text = JSON.stringify({ address: kept }); fs.writeFileSync(file, text); fs.mkdirSync(`${file}.new`); have = [SET]; sends = 0;
+  assert.equal((await lut())?.key.toBase58(), kept, "the grown one"); assert.equal(sends, 1); assert.equal(fs.readFileSync(file, "utf8"), text);
+  assert.equal(logs.filter((l) => l.includes("PFP LUT address not written (EISDIR)")).length, 3);
+});
 
 // ---- end to end: the real entry point against a fake JSON-RPC server
-function fakeRpc(genesis: string, accounts: Map<string, AccountInfo<Buffer>>) {
+function fakeRpc(genesis: string, accounts: Map<string, AccountInfo<Buffer>>, heard: (q: any) => void = () => {}) {
   const seen: string[] = [];
   const server = http.createServer((req, res) => {
     let body = ""; req.on("data", (d) => (body += d)); req.on("end", () => {
       const j = JSON.parse(body), one = (q: any) => {
-        seen.push(q.method);
+        seen.push(q.method); heard(q);
         const ctx = { slot: 5000, apiVersion: "2.0.0" };
         let result: unknown = null;
         if (q.method === "getGenesisHash") result = genesis;
@@ -145,7 +159,7 @@ async function entryFixture() {
   const kp = Keypair.generate(), ev: FeedEvent = { pf: 1, op: "feed", f: Keypair.generate().publicKey.toBase58(), m: mint, s: "FIX", d: 6, u: -9, p: [["ps", pools.at[0]!, "SOL"]], t: "thin", g: [] }, pol = loadPolicy(expandUserPolicy(ev));
   const accounts = new Map<string, AccountInfo<Buffer>>([[SYSVAR_CLOCK_PUBKEY.toBase58(), clockAccount(Date.now() / 1000)], [SET.toBase58(), setAccount({ keys: [{ key: Keypair.generate().publicKey }, { key: kp.publicKey }, { key: Keypair.generate().publicKey }], confCapBps: 100n })], [ev.f, feedAccount({ policyHash: pol.hash, unitExp: -9, aggCount: 1n })]]);
   const nodes = await Promise.all(KEYS.map((k) => fakeProvider(pools.accounts, k))), now = Math.floor(Date.now() / 1000), feedsFile = file("feeds.json", JSON.stringify({ v: 1, program: PROG.toBase58(), set: SET.toBase58(), cursor: "done", feeds: [{ event: ev, createdAt: now }], pending: [], wakes: [], used: [], places: [ev.f], nextWalkAt: now + 3_600 }));
-  const env = (rpc: string) => ({ PFP_RPC_URL: rpc, PFP_KEYPAIR: file("key.json", JSON.stringify([...kp.secretKey])), PFP_PROGRAM_ID: PROG.toBase58(), PFP_SET: SET.toBase58(), PFP_RELAY_PROGRAM: PROG.toBase58(), PFP_CORE_PROGRAM: PROG.toBase58(), PFP_USER_FEEDS_STATE: feedsFile, PFP_HEALTH_FILE: path.join(dir, "h.json"), PFP_LUT_FILE: path.join(dir, "lut.json"),
+  const env = (rpc: string) => ({ PFP_RPC_URL: rpc, PFP_KEYPAIR: file("key.json", JSON.stringify([...kp.secretKey])), PFP_PROGRAM_ID: PROG.toBase58(), PFP_SET: SET.toBase58(), PFP_RELAY_PROGRAM: PROG.toBase58(), PFP_MANIFEST: file("m.json", manifestOf(PROG, SET)), PFP_CORE_PROGRAM: PROG.toBase58(), PFP_USER_FEEDS_STATE: feedsFile, PFP_HEALTH_FILE: path.join(dir, "h.json"), PFP_LUT_FILE: path.join(dir, "lut.json"),
     PFP_PROVIDERS: file("providers.json", JSON.stringify(nodes.map((n, i) => ({ url: n.url, header: "x-api-key", keyFile: file(`k${i}`, KEYS[i]!) })))) });
   return { dir, kp, accounts, env, pol, nodes, close: () => nodes.forEach((n) => n.close()) };
 }
@@ -167,11 +181,22 @@ test("entry: a fallback endpoint on mainnet refuses the run even when the primar
     assert.notEqual(r.code, 0); assert.match(r.out, /endpoint #1/);
   } finally { good.server.close(); bad.server.close(); f.close(); }
 });
+test("entry: a manifest of another stack is refused: with another Core, FeedRelay or set no market would be ours", async () => {
+  const f = await entryFixture(), rpc = fakeRpc(DEVNET_GENESIS, f.accounts), url = await rpc.listen(), m = JSON.parse(manifestOf(PROG, SET)), other = Keypair.generate().publicKey.toBase58();
+  try { await Promise.all([{ ...m, programs: { ...m.programs, percolator: { id: other } } }, { ...m, programs: { ...m.programs, feed_relay: { id: other } } }, { ...m, singletons: { ...m.singletons, pushSet: other } }].map(async (x, i) => { const p = path.join(f.dir, `other${i}.json`); fs.writeFileSync(p, JSON.stringify(x)); const r = await runEntry({ ...f.env(url), PFP_MANIFEST: p }, ["--once"]); assert.notEqual(r.code, 0); assert.match(r.out, /PFP_MANIFEST is of another stack/); })); assert.ok(!rpc.seen.includes("sendTransaction")); } finally { rpc.server.close(); f.close(); }
+});
 test("entry: refuses to start when its key is not in the set", async () => {
   const f = await entryFixture(); f.accounts.set(SET.toBase58(), setAccount({ keys: [{ key: Keypair.generate().publicKey }] }));
   const rpc = fakeRpc(DEVNET_GENESIS, f.accounts), url = await rpc.listen();
   try { const r = await runEntry(f.env(url), ["--once"]); assert.notEqual(r.code, 0); assert.match(r.out, /not a live key in the set/); assert.ok(!rpc.seen.includes("sendTransaction")); }
   finally { rpc.server.close(); f.close(); }
+});
+test("entry: the robot asks the node for the transaction of a wake in version 1", async () => {
+  const f = await entryFixture(), now = Math.floor(Date.now() / 1000), asked: unknown[] = [];
+  const root = Buffer.alloc(ROOT_SIZE); Keypair.generate().publicKey.toBuffer().copy(root, 8); f.accounts.set(deriveRoot(PROG)[0].toBase58(), { data: root, owner: PROG, lamports: 1, executable: false });
+  const state = f.env("").PFP_USER_FEEDS_STATE, d = JSON.parse(fs.readFileSync(state, "utf8")); fs.writeFileSync(state, JSON.stringify({ ...d, feeds: [{ ...d.feeds[0], createdAt: now - 2 * AWAKE_SEC }], wakes: [{ feed: d.feeds[0].event.f, sig: "1".repeat(64), at: now }] }));
+  const rpc = fakeRpc(DEVNET_GENESIS, f.accounts, (q) => { if (q.method === "getTransaction") asked.push(q.params[1]?.maxSupportedTransactionVersion); }), url = await rpc.listen();
+  try { const r = await runEntry(f.env(url), ["--once"]); assert.ok(asked.length && asked.every((v) => v === 1), `${asked} ${r.out}`); } finally { rpc.server.close(); f.close(); }
 });
 test("entry dry-run (no --live): reads, prints PFP DRYRUN with the value, writes health, sends NOTHING (no sendTransaction call), creates no files besides health", async () => {
   const f = await entryFixture(), rpc = fakeRpc(DEVNET_GENESIS, f.accounts), url = await rpc.listen();

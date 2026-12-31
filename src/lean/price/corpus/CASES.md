@@ -30,7 +30,7 @@ The builder does not change these files. A case that is wrong: a note to price-c
 
 | Finding | Case | Expected now | Changed? |
 |---|---|---|---|
-| G1 push, then stand: honest trades "confirm" it | `R2-G1a`, `G1b`, `G1c` | the pool's 20 s mean: never beyond the pool, never none | **Yes.** A held push on a one-pool token IS published (stated limit: the program walks the mark 10 % a minute, the room bounds the loss). Holding 1.00 while others trade at 0.4 is right: the listed pool is the price. |
+| G1 push, then stand: honest trades "confirm" it | `R2-G1a`, `G1b`, `G1c` | the pool's 20 s mean: never beyond the pool, never none | **Yes.** A held push on a one-pool token IS published (stated limit: the program walks the mark 10 % a minute, the room is compared with openings and does not bound the loss). Holding 1.00 while others trade at 0.4 is right: the listed pool is the price. |
 | G2 one node names far slots for 10 s: no price for 1,000 s and more | `R2-G2` (+300, +1,000, +5,000, +50,000,000) | nothing stops | No |
 | G3 a trade of cents 5 % off every 50 s stops two or three pools | `R2-G3` | nothing stops | No |
 | G4 one pool, such trades going on, the pool moves or a restart | `R2-G4a`, `G4b` | the price follows | No |

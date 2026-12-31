@@ -55,3 +55,9 @@ test("drawn: two hours of looks with starts, launches, the same key on both exch
     assert.ok(starts && outages > 3 && asked > 100, `seed ${seed}: ${starts} starts, ${outages} outages, ${asked} reads`); if (seed === 40) assert.ok(twins && ghosts);
   }
 });
+test("a file that can not be written stops no proof: it is said once, every call tries again, and it is said again after the next time", async () => {
+  const w = world(), file = tmp(), ours = w.open(file), one = w.launch(w.a), said = () => w.logs.filter((l) => l.includes("can not be written (EISDIR)")).length; fs.mkdirSync(`${file}.new`);
+  assert.equal(await ours.ask([one]), true); assert.equal(ours.get(one, w.dex)?.relay, one.relay); ours.save(); ours.save(); assert.equal(said(), 1); assert.ok(!fs.existsSync(file));
+  fs.rmdirSync(`${file}.new`); ours.save(); assert.deepEqual([...w.open(file).all()], [...ours.all()]);
+  fs.mkdirSync(`${file}.new`); const two = w.launch(w.a); await ours.ask([two]); assert.equal(said(), 2); assert.equal([...w.open(file).all()].length, 1, "what was written stays");
+});

@@ -121,3 +121,22 @@ test("the stack manifest's coreRules wins over the run dir's older copy when the
   }
   n.close();
 });
+
+test("devnet keeper with a key and a plain http HERMES_URL: refused before any RPC request, neither key nor url printed", async () => {
+  const n = await fakeNode(GENESIS_HASH.devnet);
+  const r = await run({ LEAN_MANIFEST: manifestFile("d-hermes.json", DEVM()), LEAN_CLUSTER: "devnet", LEAN_RPC_URL: n.url, LEAN_RPC_FALLBACKS: "off", LEAN_KEYPAIR: NOKEY, LEAN_RPC_PACE: "0", PYTH_KEY: "secret-hermes-key", HERMES_URL: "http://hermes.provider.example" });
+  n.close();
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /HERMES_URL must be https/);
+  assert.doesNotMatch(r.out, /secret-hermes-key|hermes\.provider\.example/);
+  assert.deepEqual(n.methods, [], "no request reached the node");
+});
+
+test("manifest whose network and cluster disagree (LEAN_CLUSTER agreeing with network): refused before any RPC request", async () => {
+  const n = await fakeNode(GENESIS_HASH.devnet);
+  const r = await run({ LEAN_MANIFEST: manifestFile("d-two.json", DEVM({ network: "devnet", cluster: "mainnet-beta" })), LEAN_CLUSTER: "devnet", LEAN_RPC_URL: n.url, LEAN_RPC_FALLBACKS: "off", LEAN_KEYPAIR: NOKEY, LEAN_RPC_PACE: "0" });
+  n.close();
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /names two clusters/);
+  assert.deepEqual(n.methods, [], "no request reached the node");
+});
