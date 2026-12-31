@@ -224,7 +224,7 @@ test("HELD a quiet market on the terms of the live ones, where a part of a unit 
     await s.run(1_000); assert.ok(s.w.slot - Number(m().lastOracleSlot) > 900, "held again"); const was = m().markPrice, agreed = () => parseFeed(Buffer.from(s.w.get(p.l.feed.key)!.data)).price; x = 1.005; const before = agreed(); await s.run(60, () => agreed() !== before); assert.notEqual(agreed(), before, "the pushers did not agree on it"); const took = await s.run(200, () => m().markPrice !== was); c.diagnostic(`the mark moved ${took} slots after the pushers had agreed on its price`); assert.ok(took <= 16, `${took} slots`); // (it sees that at its next look, a second later; did a renewal go just before, the relay lets the mark go 10 slots after that)
   } finally { Object.assign(USER_TERMS, terms); }
 });
-test("LATE_STAMP the funding of 7,800 slots in one stamp is no more than in one each 150 (premium alive, nobody trades, price stands)", T, async (c) => {
+test("LATE_STAMP the funding of 7,800 slots in one stamp is about 40 % less than in one each 150 (premium alive, nobody trades, price stands)", T, async (c) => {
   const terms = { ...USER_TERMS }; Object.assign(USER_TERMS, { maxStaleness: 9_000n, fundingCfg: (3_600n << 48n) | (5n << 32n) }); try {
     /** what the long has paid, in millionths, when the stamp is renewed every `every` slots */
     const paid = async (every: number) => {
@@ -234,7 +234,7 @@ test("LATE_STAMP the funding of 7,800 slots in one stamp is no more than in one 
       s.each.push((slot) => { if (slot % 40 === 0) s.price(p, 1); if (slot >= next && slot - from < 7_800) { s.w.send([crankOf(s.w, p.l)]); next += every; } });
       await s.run(7_800); s.price(p, 1); s.w.send([crankOf(s.w, p.l)]); assert.ok(m().lastOracleSlot - stamp >= 7_800n, "the last stamp did not land"); return Number(had - has());
     };
-    const often = await paid(150), once = await paid(1_000_000); c.diagnostic(`paid by a long of $300: ${often} with a stamp each 150 slots, ${once} with one after 7,800`); assert.ok(often > 0, "no funding at all"); assert.ok(once <= often, `${once} against ${often}`);
+    const often = await paid(150), once = await paid(1_000_000); c.diagnostic(`paid by a long of $300: ${often} with a stamp each 150 slots, ${once} with one after 7,800`); assert.ok(often > 0, "no funding at all"); assert.ok(once > often * 0.55 && once < often * 0.65, `${once} against ${often}`);
   } finally { Object.assign(USER_TERMS, terms); }
 });
 /** another config of our launcher, as the upgrade of the launch makes one */

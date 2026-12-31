@@ -49,8 +49,8 @@ test("a price that goes back and forth across GAP_BPS over such a stamp begins p
   const full = await chain({ held: 0, free: 1, least: 80_000, far: (s) => s % 16 < 8 }); assert.ok(full.txs > 4_500 && full.txs < 5_200 && full.oldest > 7_875, `${full.txs} transactions, oldest ${full.oldest}`);
   // (when the price stays, the same full chain: such a stamp waits for the end of the hold, then its fee rises)
   const rests = await chain({ held: 0, free: 1, least: 80_000 }); assert.ok(rests.oldest > 7_875 && rests.oldest < 8_000 && rests.high >= 80_000, `oldest ${rests.oldest}, up to ${rests.high}`);
-  // nothing lands at all: the fee never gets past the lowest
-  assert.equal((await chain({ held: 0, free: 1, slots: 4_000, least: 1e12, far: (s) => s % 24 < 12 })).high, 5_000);
+  // nothing lands at all: the fee never gets past the lowest, and more is sent than by a saver that never rests (494)
+  const none = await chain({ held: 0, free: 1, slots: 4_000, least: 1e12, far: (s) => s % 24 < 12 }); assert.equal(none.high, 5_000); assert.ok(none.txs > 600 && none.txs < 700, `${none.txs}`);
 });
 test("a mark that is far away but that the relay would not let go yet waits like one that only gets a stamp", () => {
   const pins = { percolator: key(), dex: key() }, market = key(), m = { key: market.toBase58(), status: STATUS.ACTIVE, markPrice: MARK, lastOracleSlot: 0n, maxStaleness: 9_000n, maxMoveBps: 0n, fundingCfg: 1n, oiLong: 1n, oiShort: 1n };
