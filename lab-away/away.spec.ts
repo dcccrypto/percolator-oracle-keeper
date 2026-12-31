@@ -30,8 +30,8 @@ const listen = (page: Page) => page.addInitScript(`(() => {
 
 /** once the page says the close is asked: is the wallet button there and live, and if so what does a press of it do */
 const AGAIN = `(() => {
-  const said = [...document.querySelectorAll('[data-testid="seat-status"]')].map((e) => e.textContent || "").join(" ");
-  if (!said.includes("Your close is asked")) return null;
+  const said = [...document.querySelectorAll('[data-testid="seat-status"], [data-testid="order-toast"], [data-testid="seat-asked"]')].map((e) => e.textContent || "").join(" ");
+  if (!said.includes("Your close is asked") && !said.includes("Asked. It fills")) return null;
   const b = [...document.querySelectorAll('[data-testid="seat-ask-close"]')].find((e) => e.getClientRects().length);
   const askedShown = !!document.querySelector('[data-testid="seat-asked"]');
   if (!b) return { drawn: false, askedShown };

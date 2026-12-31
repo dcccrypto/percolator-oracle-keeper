@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: dcccrypto/percolator-lean, ref: f3bdb8cd6408c82b5cf234c5bcb917e257c33754, path: lean, persist-credentials: false }
       - uses: actions/checkout@v4
-        with: { repository: dcccrypto/percolator-launch, ref: 74362a72e1c6da3b07db3703d6e7e2304813b0f8, path: page, persist-credentials: false }
+        with: { repository: dcccrypto/percolator-launch, ref: a325f88751f33c1ebf27601ee9a7aebf0f862644, path: page, persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Agave 4.4.2 (pinned by sha256)
