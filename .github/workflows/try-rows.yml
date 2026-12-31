@@ -25,8 +25,6 @@ jobs:
         run: bash try-rows/red.sh
       - name: rules out one at a time
         if: ${{ !cancelled() }}
-        env:
-          ONLY: feed-blind,feed-behind,feed-bad,push-fee
         run: set -o pipefail; python3 -I try-rows/run.py | tee /tmp/mutants.log
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

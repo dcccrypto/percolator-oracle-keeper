@@ -679,10 +679,10 @@
   "pusher"
  ],
  [
-  "ring-third",
+  "ring-silent",
   "src/lean/pushfeed/endpoints.ts",
-  "for (let k = 1; k < this.urls.length; k++) {\n          const next = (from + k)",
-  "for (let k = 1; k < 2; k++) {\n          const next = (from + k)",
+  "this.inTime(`start ${i}`, () => this.genesis(i, 4), \"away\" as const)",
+  "this.genesis(i, 4)",
   "pusher"
  ],
  [

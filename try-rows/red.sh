@@ -2,7 +2,7 @@
 # The change's rows on the files of before (must fail) and on the head (must pass). Writes red.log and green.log.
 set -uo pipefail
 export TSX_DISABLE_CACHE=1 LEAN_REAL_PROGRAMS=1
-BASE=f742b09d   # rw/feed-room-devnet: what this change lands on
+BASE=4e3d86ff   # rw/feed-room-devnet: what this change lands on
 bad=0
 : > /tmp/red.log; : > /tmp/green.log
 run() { # log, pattern, test files...
