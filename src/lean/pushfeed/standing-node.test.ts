@@ -3,10 +3,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { robot, type Scene } from "./whole.ts";
 
-const run = async (name: string, o: Scene) => { const r = await robot(o); console.log(`${name}: ${r.taken} posts taken, longest time without one ${r.gap} s, endpoint #${r.endpoint} in use at the end`); return r; };
+const run = async (name: string, o: Scene) => { const r = await robot(o); console.log(`${name}: ${r.taken} posts taken, longest time without one ${r.gap} s, endpoint #${r.endpoint} in use at the end, ${r.compares} reads to compare endpoints in 700 s`); return r; };
 test("control: both are well", { timeout: 60_000 }, async () => { const r = await run("both well", {}); assert.ok(r.gap <= 30); assert.equal(r.endpoint, 0); });
 test("control: the first one refuses", { timeout: 60_000 }, async () => { const r = await run("the first refuses", { first: "refuses" }); assert.ok(r.gap <= 45); assert.equal(r.endpoint, 1); });
 test("the first one stands still: the robot goes to the second", { timeout: 60_000 }, async () => { const r = await run("the first stands still", { first: "stands" }); assert.equal(r.endpoint, 1); assert.ok(r.gap <= 60, `${r.gap} s without a post`); });
 test("the chain stands, or our own clock is wrong by a minute: no node is left for that", { timeout: 60_000 }, async () => {
   assert.equal((await run("the chain stands", { chain: "stands" })).switches, 0); const r = await run("our clock is a minute ahead", { now: (w) => () => w() + 60_000 }); assert.equal(r.switches, 0); assert.ok(r.gap <= 30);
+});
+// The second endpoint names, beside its answers, a slot far above the chain's. What counts is the chain's time in the answer itself
+test("an endpoint that names a slot far too high is left again when it stands still", { timeout: 60_000 }, async () => {
+  const r = await run("the first stands, then the far one does", { first: "stands until 200", second: "names a far slot and stands" }); assert.equal(r.endpoint, 0); assert.equal(r.switches, 2); assert.ok(r.gap <= 60, `${r.gap} s without a post`); assert.ok(r.compares <= 700 / 30 + 1, `${r.compares}`);
+});
+test("an endpoint that names a slot far too high is not taken for that: our own clock a minute ahead, both endpoints well", { timeout: 60_000 }, async () => {
+  const r = await run("a far slot, our clock ahead", { second: "names a far slot", now: (w) => () => w() + 60_000 }); assert.equal(r.switches, 0); assert.equal(r.endpoint, 0); assert.ok(r.gap <= 30); assert.ok(r.compares <= 700 / 30 + 1, `${r.compares}`);
 });
