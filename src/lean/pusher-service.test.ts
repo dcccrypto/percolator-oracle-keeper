@@ -133,7 +133,11 @@ test("service loop: a fallback that fails its check does not hide the next one: 
     makeConn: (u) => (u === "u0" ? silent : conn({}, [])),
     extra: { hermesFetch: hermes, now: () => 2_000_000, rpcTimeoutMs: 50 },
   });
-  await svc.cycle(); await svc.cycle();
+  let t: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    (async () => { await svc.cycle(); await svc.cycle(); })(),
+    new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error("stalled on the silent primary")), 1_500); }),
+  ]).finally(() => clearTimeout(t));
   assert.equal(svc.ci, 2, lines.join("\n"));
   assert.deepEqual(checked, ["u1", "u2"]);
   assert.ok(lines.some((l) => /not switching to rpc endpoint #1/.test(l)));
