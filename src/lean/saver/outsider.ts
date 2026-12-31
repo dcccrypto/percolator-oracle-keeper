@@ -7,6 +7,7 @@
  *
  *   0  every market was read by one of the nodes within the last minute, and nobody saw anything wrong
  *   2  somebody has to come now: something is unseen; or a pool is past its stop, somebody is broke or under his maintenance margin, or a mark stands far from a young price, for longer than a saver needs.
+ *      Or a seat of a pool is still open an hour after its last day (docs/creator-lock.md of percolator-lean, rule 4).
  *      It is the time in which it was so, in sum: when it is well in between, that takes off as much as it lasted. What a stranger can do (pay something in, crank now and then, mark a seat, close a small one) does not start it again
  *   1  one of the nodes shows nothing, prices are old, a key runs out of SOL, or somebody takes money out of a loss buffer (drains.ts)
  * One runs on each machine that has a saver (docs/lean-saver.md). Its file has the form of the keepers' health files, so the watch on the Mac reads it as one of them; that one also says when the file gets old.
@@ -20,6 +21,7 @@ import { KEYS, Reader, against } from "./reader.js";
 import type { Pool } from "./work.js";
 
 /** longer than this without a change, in slots. (The machine: a saver serves a pool within 50, whatever its nodes do) */ export const TOLD = { stop: 60, broke: 60, under: 100, mark: 100, /** past its stop while one of its winners is marked: he can be let go a while after that */ marked: 100, price: 150, /** a new market whose creator finished its relay has no first price so many slots after its launch; told until `firstOver` */ first: 300, firstOver: 9_000, /** past its stop at all, though somebody is let go all the time: worth a look */ long: 900, /** more seats than this with a position, on all markets: a saver may need longer than its promise when all fall together (docs/lean-saver.md) */ seats: 400 } as const;
+/** a seat is still open so many seconds after the moment from which every seat of an ended pool can be closed: worth a look, and somebody has to come */ const LAST_WARN = 300, LAST_BAD = 3_600;
 const EVERY_MS = 5_000, BLIND_MS = 60_000, /** the lists may be so much older, and the moment at which the seats of a market added up (in one that trades they are from different moments) */ LIST_MS = 60_000, /** the markets are listed so often */ LEARN_MS = 20_000, /** a balance could not be read for so long */ SOL_MS = 600_000, DAY_MS = 86_400_000, /** markets without a position that are looked at in one round */ IDLE_MOST = 300, usd = (x: bigint): string => `$${(Number(x) / 1e6).toFixed(0)}`;
 export interface Verdict { code: 0 | 1 | 2; reasons: string[] }
 
@@ -63,10 +65,12 @@ export class Outsider extends Reader {
     const late = this.unpriced().filter((k) => this.bare.get(k)).sort((a, b) => Number(this.places.get(b)!.launchSlot! - this.places.get(a)!.launchSlot!)); if (late.length) warn.push(`${late.length} market(s) have no first price ${TOLD.first} slots and more after their launch, ${late.slice(0, 3).map((k) => k.slice(0, 6)).join(", ")}: look at the helper (does it run, what does it log) and at the feed`);
     return { code: bad.length ? 2 : warn.length ? 1 : 0, reasons: [...bad, ...warn].slice(0, 12) };
   }
-  private judge({ m, name, cfg, lp, seats, feed, last }: Pool, at: number, now: Set<string>, bad: string[], warn: string[]): void {
+  private judge({ m, name, cfg, lp, seats, feed, last, lastFor }: Pool, at: number, now: Set<string>, bad: string[], warn: string[]): void {
     const active = m.status === STATUS.ACTIVE; if (!active && m.status !== STATUS.WINDDOWN) return; const slot = BigInt(at), leg = (p: Pfl) => p.legs.find((l) => mkt(l) === m.key && isOpen(l)), size = (p: Pfl) => { const l = leg(p); return l ? math.worth(sideOfMarket(m, l.side), l.rawBasis) * (l.side === 1 ? 1n : -1n) : 0n; }, late = (what: string, id: string, as: string | bigint, most: number, say: (n: number) => string) => { const n = this.stands(`${what}/${id}`, m.key, as, now, at); if (n >= most) bad.push(say(n)); };
     const own = lp ? leg(lp) : undefined, had = lp ? lp.capital + lp.totalLockedMm : 0n, gain = own ? own.posPnl + unsettledPnl(m, own) : 0n, x = { ...m, mark: m.markPrice, slot, equity: gain < 0n ? (had + gain > 0n ? had + gain : 0n) : had, owed: gain > 0n ? gain : 0n, position: lp ? size(lp) : 0n }, wins = seats.filter((s) => size(s.p) * x.position < 0n), money = x.equity + x.owed;
     const past = active && wins.length > 0 && !!lossBook(cfg, x)?.closeWinners;
+    // (by the chain's clock, so a restart of ours does not begin it anew; units that are worth no contract are the helper's)
+    if (active && (lastFor ?? 0) >= LAST_WARN) { const n = seats.filter((s) => size(s.p) !== 0n).length; if (n) (lastFor! >= LAST_BAD ? bad : warn).push(`${n} seat(s) of ${name} are open ${Math.floor(lastFor! / 60)} minutes after the last day of its pool: every one can be closed (op 22), so no saver does it, or no price comes`); }
     const gap = active && feed && m.markPrice > 0n ? Number(((feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 10_000n) / m.markPrice) : 0;
     // (at the stop of the pool the program keeps the mark where it is until the winners are out: then "stop" and "long" below say whether that goes on)
     if (gap >= 100 && !(past && markWaits(cfg, x) === (feed!.target > m.markPrice ? "up" : "down"))) { const n = this.lags(`mark/${m.key}`, m.key, m.markPrice, !!feed!.still, now, at); if (n >= TOLD.mark) bad.push(`the mark of ${name} stands ${(gap / 100).toFixed(1)} % from its price, ${n} slots behind`); }

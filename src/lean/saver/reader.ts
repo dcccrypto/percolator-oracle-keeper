@@ -11,11 +11,12 @@ import { feedPrice, pushPrice } from "../rewrite/answers.js";
 import { LEG_SIZE, MAGIC, PORTFOLIO_HEADER_SIZE, PORTFOLIO_SIZE } from "../rewrite/vendor/core2/index.js";
 import { SOURCE_PUSH, deriveRelayPda, paceRoom, parseRelayCfg } from "../rewrite/vendor/companions/feedrelay.js";
 import { MARKET_RECORD_SIZE, parseLauncherCfg, parseMarketRecord } from "../rewrite/vendor/companions/launcher.js";
-import { RC_CFG_SIZE, deriveRcPda, deriveRiskCfg, isUserMarket, lockEnded, parseRiskCfg } from "../rewrite/vendor/companions/risk.js";
+import { RC_CFG_SIZE, deriveRcPda, deriveRiskCfg, isUserMarket, lockEnded, lockOf, parseRiskCfg } from "../rewrite/vendor/companions/risk.js";
 import type { Nodes } from "./nodes.js";
 import { type Feed, type Pool, type Seat } from "./work.js";
 
 /** so long after the end of its creator's lock op 22 closes every seat of a pool, however far its price is from the mark, s */ const LAST_CALL = 86_400n;
+const lastFor = (cfg: Buffer | undefined, unix: bigint): number | undefined => { const end = cfg && lockOf(cfg)?.end, n = end == null ? -1n : unix - end - LAST_CALL; return n >= 0n ? Number(n) : undefined; };
 /** an answer is waited for so long */ export const LOOK_MS = 4_000; const LIST_MS = 15_000;
 /** all seats are listed again after this, and as soon as something does not add up */ const LIST_SLOTS = 60;
 /** an answer so many slots behind the newest one is only used when there is no other */ export const BEHIND = 12;
@@ -151,7 +152,7 @@ export class Reader {
     if (rc && mine) x.lp = rc.lpPortfolio; const own = get(x.lp); if (own && !this.rows.has(x.lp!.toBase58())) this.row(x.lp!.toBase58(), own, a.slot); /* (its config names it: no list has to show it) */ const lp = x.lp ? this.rows.get(x.lp.toBase58())?.p ?? null : null, ready = !!mine && !!lp && x.source !== null;
     const seats: Seat[] = []; for (const { p } of this.rows.values()) if (p.key !== lp?.key && p.legs.some((l) => mkt(l) === key && isOpen(l))) { const s = this.marks.get(p.key); seats.push({ p, state: s?.state ?? 0, since: s?.since ?? 0n }); }
     const keys = { program: pins.riskController, cfg: x.cfg, percolator: pins.percolator, dex: pins.dex, market: x.market, lpPortfolio: x.lp ?? x.market, rcPda: x.pda };
-    if (x.source) this.pools.set(key, { slot: a.slot, pool: { keys, name: key.slice(0, 6), relay: x.relay, source: x.source, authority: x.authority, feedRelay: pins.feedRelay, m, feed, agreed, cfg: mine?.data ?? Buffer.alloc(0), lp: ready ? lp : null, seats, ended: !!mine && lockEnded(mine.data, a.unix), last: !!mine && lockEnded(mine.data, a.unix - LAST_CALL) } }); return !held || ready || (!isUserMarket(m) && !mine && !!x.source);
+    if (x.source) this.pools.set(key, { slot: a.slot, pool: { keys, name: key.slice(0, 6), relay: x.relay, source: x.source, authority: x.authority, feedRelay: pins.feedRelay, m, feed, agreed, cfg: mine?.data ?? Buffer.alloc(0), lp: ready ? lp : null, seats, ended: !!mine && lockEnded(mine.data, a.unix), last: !!mine && lockEnded(mine.data, a.unix - LAST_CALL), lastFor: lastFor(mine?.data, a.unix) } }); return !held || ready || (!isUserMarket(m) && !mine && !!x.source);
   }
   /** the launcher's record of a market says where the rest is */
   private async find(markets: readonly string[]): Promise<void> {

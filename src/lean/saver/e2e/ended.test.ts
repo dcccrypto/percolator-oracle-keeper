@@ -9,6 +9,8 @@ import { deriveDexVault, refreshPortfolio } from "../../rewrite/vendor/core2/ind
 import { deriveRcPda, lockEnded, lockOf, lpWithdraw, notice } from "../../rewrite/vendor/companions/risk.js";
 import { closeUnder } from "../../rewrite/vendor/companions/orders.js";
 import { Helper } from "../helper.js";
+import { Nodes } from "../nodes.js";
+import { Outsider } from "../outsider.js";
 import { Sim, U, crankOf, type Habit } from "./sim.js";
 
 const T = { skip: missingPush, timeout: 900_000 }, DAY = 86_400_000;
@@ -74,4 +76,9 @@ for (const to of [1.25, 0.75]) test(`ENDED_PAUSE no price around that day, and t
 });
 test("ENDED_DEAD no price since a day: the helper starts the wind-down, and the creator gets the pool", T, async (c) => {
   const s = new Sim(12), p = await locked(s, "T0", 50_000), l = crowd(s, p, 5); s.saver([s.node()]); s.saver([s.node()], { as: Helper }); await s.run(60); says(s, p); (p.l.feed as any).live = false; await later(s, 7.01, false); const n = await s.run(6_000, () => s.w.M(p.l.market).statusName !== "Active"); c.diagnostic(`wound down after ${n} slots, ${left(s, l)} seats open`); assert.equal(s.w.M(p.l.market).statusName, "WindDown"); await s.run(400); assert.equal(takes(s, p), "paid");
+});
+test("ENDED_TOLD nobody closes: the outsider says 1 five minutes after the last day of a pool and 2 after an hour, of that pool alone, and nothing more once its seats are closed", T, async (c) => {
+  const s = new Sim(16, LAST), p = await locked(s, "T0", 50_000), q = await locked(s, "T1", 50_000), l = crowd(s, p, 3); crowd(s, q, 3); const o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: s.pins, log: () => undefined }), told = async () => { await s.run(60); const v = o.verdict(), x = v.reasons.filter((y) => /last day/.test(y)); return { code: v.code, x }; };
+  void o.run(new AbortController().signal); says(s, p); await later(s, 7.99); assert.deepEqual((await told()).x, []); await later(s, 0.0105); assert.deepEqual((await told()).x, [], "within the first five minutes"); await later(s, 0.01); const a = await told(); c.diagnostic(`${a.code}: ${a.x[0]}`); assert.equal(a.x.length, 1); assert.match(a.x[0], /^3 seat/); assert.ok(a.x[0].includes(p.l.market.toBase58().slice(0, 6))); assert.ok(a.code >= 1);
+  await later(s, 0.04); const b = await told(); c.diagnostic(`${b.code}: ${b.x[0]}`); assert.equal(b.code, 2); assert.equal(b.x.length, 1); s.saver([s.node()]); await s.run(400, () => !left(s, l)); assert.equal(left(s, l), 0); assert.deepEqual((await told()).x, []);
 });
