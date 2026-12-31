@@ -19,12 +19,21 @@ export interface ServiceDeps {
 export const DEFAULT_RPC_TIMEOUT_MS = 10_000;
 const DEFAULT_CONFIRM_TIMEOUT_MS = 30_000; // PythPusher's default confirmation window
 
-/** Connection whose HTTP requests abort after `timeoutMs`. web3.js uses Node's fetch, which by itself gives up on a silent node only after about 300 s. */
-export function timedConnection(url: string, timeoutMs = DEFAULT_RPC_TIMEOUT_MS): Connection {
+/**
+ * Connection on which a request, with every retry web3.js makes of it after a 429, ends after `timeoutMs` (a confirmation status poll: `statusMs`), plus at most
+ * a retry pause already begun (4 s). Past that nothing more is sent. web3.js uses Node's fetch, which by itself gives up on a silent node only after about 300 s.
+ */
+export function timedConnection(url: string, timeoutMs = DEFAULT_RPC_TIMEOUT_MS, statusMs = timeoutMs): Connection {
+  // web3.js repeats a refused request with the same options object: one deadline for all attempts
+  const deadlines = new WeakMap<object, AbortSignal>();
   return new Connection(url, {
     commitment: "confirmed",
     fetch: (input, init) => {
-      const t = AbortSignal.timeout(timeoutMs);
+      let t = init ? deadlines.get(init) : undefined;
+      if (!t) {
+        t = AbortSignal.timeout(String(init?.body).includes('"getSignatureStatuses"') ? statusMs : timeoutMs);
+        if (init) deadlines.set(init, t);
+      }
       const signal = init?.signal ? AbortSignal.any([init.signal, t]) : t;
       return fetch(input, { ...init, signal });
     },
@@ -43,10 +52,9 @@ export class PusherService {
     this.stats = { startedAt: new Date().toISOString(), dry: d.dry, pushes: 0, fails: 0, consecutiveFails: 0, lastOkAt: "", lastError: "", feedErrors: {}, ageSec: {}, lastPosted: [] };
     this.pusher = this.build();
   }
-  // PythPusher limits each call itself. The fetch limit under it only frees the socket of an abandoned request, so it must not cut a status poll that
-  // still has time in the confirmation window.
+  // a status poll may take as long as what is left of the confirmation window (PythPusher limits it); every other request has the call limit
   private mk(u: string): Connection {
-    return this.d.makeConn ? this.d.makeConn(u) : timedConnection(u, Math.max(this.d.extra?.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS, this.d.extra?.confirmTimeoutMs ?? DEFAULT_CONFIRM_TIMEOUT_MS));
+    return this.d.makeConn ? this.d.makeConn(u) : timedConnection(u, this.d.extra?.rpcTimeoutMs, this.d.extra?.confirmTimeoutMs ?? DEFAULT_CONFIRM_TIMEOUT_MS);
   }
   private build(): PythPusher {
     const d = this.d;

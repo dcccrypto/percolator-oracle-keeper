@@ -168,3 +168,46 @@ test("one status poll slower than the call limit, inside the confirmation window
     assert.deepEqual(svc.stats.lastPosted, ["BTC"]);
   } finally { srv.close(); srv.closeAllConnections(); }
 });
+
+/** a node that refuses with 429, each time after `delayMs`; `sends` counts the sendTransaction requests it got */
+async function refusingSends(delayMs: number): Promise<{ url: string; sends: () => number; close: () => void }> {
+  let sends = 0;
+  const srv = http.createServer((req, res) => {
+    let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => {
+      const q = JSON.parse(b || "{}"), m = q.method, ctx = { slot: 1 };
+      if (m === "sendTransaction") sends++;
+      const refuse = m === "sendTransaction" || m === "getGenesisHash";
+      const result = m === "getMultipleAccounts" ? { context: ctx, value: [null] } : m === "getAccountInfo" ? { context: ctx, value: null }
+        : m === "getMinimumBalanceForRentExemption" ? 1_000_000 : { context: ctx, value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 } };
+      setTimeout(() => { if (refuse) { res.writeHead(429); res.end("slow down"); return; } res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ jsonrpc: "2.0", id: q.id, result })); }, refuse ? delayMs : 0);
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  srv.unref();
+  return { url: `http://127.0.0.1:${(srv.address() as net.AddressInfo).port}`, sends: () => sends, close: () => { srv.close(); srv.closeAllConnections(); } };
+}
+
+test("one time limit for a request and all of web3.js's retries of it: a node that refuses slowly does not hold the genesis check", async () => {
+  const n = await refusingSends(400);
+  try {
+    const t0 = Date.now();
+    await assert.rejects(() => timedConnection(n.url, 1_000).getGenesisHash());
+    assert.ok(Date.now() - t0 < 4_000, `the check took ${Date.now() - t0} ms with a 1 s limit`);
+  } finally { n.close(); }
+});
+
+test("a send the pusher gave up on is not sent again by web3.js's 429 retry", async () => {
+  const n = await refusingSends(0);
+  try {
+    const svc = new PusherService({
+      payer: Keypair.generate(), feeds, dry: false, urls: [n.url], log: () => {}, mask: (x) => x, genesisOk: async () => true,
+      extra: { hermesFetch: hermes, now: () => 2_000_000, rpcTimeoutMs: 1_000, confirmTimeoutMs: 10_000 },
+    });
+    await svc.cycle();
+    assert.equal(svc.stats.consecutiveFails, 1, svc.stats.lastError);
+    const atGiveUp = n.sends();
+    assert.ok(atGiveUp >= 1);
+    await new Promise((r) => setTimeout(r, 4_000));
+    assert.equal(n.sends(), atGiveUp, "no new send after the cycle was recorded as failed");
+  } finally { n.close(); }
+});
