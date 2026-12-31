@@ -6,6 +6,7 @@ import { missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { FOUR, U, core, test } from "../../rewrite/e2e/world.js";
 import * as ord from "../../rewrite/vendor/companions/orders.js";
+import { setHalt } from "../../rewrite/vendor/companions/feedrelay.js";
 import { deriveTakerRec, parseRiskCfg, parseTakerRec } from "../../rewrite/vendor/companions/risk.js";
 import { deriveSplitPda, parseMarketRecord } from "../../rewrite/vendor/companions/launcher.js";
 import { Helper } from "../helper.js";
@@ -39,6 +40,9 @@ test("HELP_WISH the owner of a seat asks for a close on the chain: it is filled 
 test("HELP_WISH_PART the price is 12 % under the mark and the pool holds 600 of the 1,000 that an owner wants to close: he gets the 600, the rest of his wish is not ended by us and is filled when the price is back", T, async (c) => {
   const s = new Sim(21), p = await s.market("T0", 50_000), a = s.sit(p, 1_000, true, 9_000), b = s.sit(p, 400, false, 9_000), left = () => Number(s.w.P(a).legs[0]?.rawBasis ?? 0n) / 1e6; s.slotMs = [240, 240]; help(s, [{}], 120); await s.run(100); wish(s, a); s.price(p, 0.88); await s.run(80); const part = left(), asks = s.w.get(a.seat)!.data[6]; s.price(p, 0.97); await s.run(60, () => !s.open(a));
   const ended = s.w.landed.filter((x) => x.logs.some((l) => /^Program log: 0xab, 0x3, /.test(l))).map((x) => x.slot); c.diagnostic(`${part} left at 88 %, the wish ${asks === 1 ? "stands" : "is over"}, then ${left()} left; ended unfilled by op 16 in slots [${ended}]`); assert.ok(Math.abs(part - 400) < 1, `${part}`); assert.deepEqual(ended, []); assert.equal(asks, 1); assert.ok(!s.open(a) && s.open(b)); assert.equal(s.w.conserved(), 0n);
+});
+test("HELP_WISH_HALTED the guardian halts the relay and the pushers go on agreeing: an owner who asks for a close is filled", T, async (c) => {
+  const s = new Sim(22), p = await s.market("T0", 50_000), a = s.sit(p, 1_000, true, 9_000); help(s); await s.run(100); s.w.must([setHalt(s.w.ids.feed_relay, { cfg: p.l.relay, guardian: s.w.admin.publicKey, halt: true })]); await s.run(5); wish(s, a); const n = await s.run(145, () => !s.open(a)); c.diagnostic(`open ${s.open(a)} after ${n} slots`); assert.ok(!s.open(a)); assert.equal(ran(s, "risk_controller:16"), 1); assert.equal(s.w.conserved(), 0n);
 });
 test("HELP_WISHES forty owners ask at once", T, async (c) => { const s = new Sim(6), p = await s.market("T0", 50_000), all = Array.from({ length: 40 }, (_, i) => s.sit(p, 200, i % 2 === 0, 9_000)); help(s, [{}], 120); await s.run(100); for (const x of all) wish(s, x); const n = await s.run(150, () => !all.some((x) => s.open(x))); c.diagnostic(`${all.filter((x) => s.open(x)).length} are open after ${n} slots`); assert.ok(!all.some((x) => s.open(x))); assert.equal(s.w.conserved(), 0n); });
 test("HELP_PAY fees go to those they belong to once a dollar waits; a creator gets a token account from us only for five", T, async (c) => {

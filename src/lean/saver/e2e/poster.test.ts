@@ -9,6 +9,7 @@ import { USER_TERMS, missingPush, type PushFeed } from "../../rewrite/e2e/pushwo
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { TERMS, U, core, test } from "../../rewrite/e2e/world.js";
 import * as FR from "../../rewrite/vendor/companions/feedrelay.js";
+import * as PF from "../../rewrite/vendor/companions/pushfeed.js";
 import * as ord from "../../rewrite/vendor/companions/orders.js";
 import { Helper } from "../helper.js";
 import type { Wishes as WishesType } from "../wishes/wishes.js";
@@ -139,6 +140,11 @@ test("WISH_POOL_PART the price is far under the mark and the pool holds 600 of t
     assert.ok(Math.abs(had - left - 600) < 1, `${had} ${left}`); assert.equal(asks, 1); assert.ok(!s.open(a) && s.open(o)); for (const x of l) { assert.equal(x.k.n.ended, 0); assert.equal(x.lines.filter((y) => /ALARM/.test(y)).length, 0); } assert.equal(w.conserved(), 0n); }
   const t = await stage(520, 8, 400_000), { s, w, wire, l } = t; many(t, l, 400, 50); const us = l.map((p) => wire.sit(p, 1_000, true)); for (const p of l) wire.sit(p, 400, false); saver(t); s.saver([s.node()], { perMin: 60, as: Helper }); await s.run(200); const { k, rest } = start(t); await s.run(40); for (const p of l) s.price(p, 0.7); for (const x of us) { assert.ok(wire.ask(x)); await s.run(3); } await s.run(175);
   const left = us.map((x) => held(s, x)), stand = us.filter((x) => w.get(x.seat)!.data[6] === 1).length; c.diagnostic(`beside the helper: ${left} left, ${stand} wishes not ended by anybody; ${JSON.stringify(k.facts().looks)} ${JSON.stringify(k.n)}`); if (Math.max(...left) > 401) c.diagnostic(rest()); assert.ok(Math.max(...left) <= 401, `${left}`); assert.equal(stand, 8); assert.equal(k.n.ended, 0); assert.equal(w.conserved(), 0n);
+});
+test("WISH_HALTED the guardian halts the relay and the pushers go on agreeing: nobody can open, and the two owners who ask are filled all the same; a feed that is paused has no price, and nothing is sent", T, async (c) => {
+  for (const how of ["halted", "paused"]) { const t = await stage(521, 1), { s, w, wire, l: [p] } = t, a = wire.sit(p, 200, true), b = wire.sit(p, 200, false); wire.sit(p, 100, true); saver(t); await s.run(20); const { k, rest, lines } = start(t); await s.run(40);
+    w.must(how === "halted" ? [FR.setHalt(w.ids.feed_relay, { cfg: p.l.relay, guardian: w.admin.publicKey, halt: true })] : [PF.setPause(w.pf, { signer: w.pfAdmin.publicKey, feeds: [p.l.feed.key], on: true })], how === "halted" ? [] : [w.pfAdmin]); await s.run(5); assert.notEqual(w.fill(b, false, 10n * U).code, null, "the scene: nobody can open"); assert.ok(wire.ask(a)); assert.ok(wire.ask(b)); await s.run(100, done(wire)); await s.run(20); /* (its logs come later) */ c.diagnostic(`${how}: open ${[a, b].map((x) => s.open(x))}, ${wire.took()}, ${JSON.stringify(k.n)}`);
+    if (how === "halted") { if (s.open(a) || s.open(b)) c.diagnostic(rest()); assert.ok(!s.open(a) && !s.open(b)); assert.ok(Math.max(...wire.took()) <= 25, `${wire.took()}`); assert.equal(k.n.filled, 2); assert.equal(lines.filter((x) => /ALARM/.test(x)).length, 0); } else { assert.ok(s.open(a) && s.open(b)); assert.equal(k.calls.sendTransaction ?? 0, 0); assert.equal(w.get(a.seat)!.data[6], 1); } assert.equal(w.conserved(), 0n); }
 });
 test("WISH_POOL_TOLD the price is 12 % under the mark and one of two nodes names slots that are 700 too far for a close that landed: the next owner in that market is filled at once all the same", T, async (c) => {
   const t = await stage(514, 1), { s, w, wire, l: [p] } = t, a = wire.sit(p, 1_000, true), b = wire.sit(p, 1_000, true); await s.run(20); const { k, rest } = start(t, [{}, { forges: 700 }], [{}, { ahead: 700, late: [950, 1_000] }]); await s.run(40); const mark = Number(w.M(p.l.market).markPrice) / 1e6; assert.ok(wire.ask(a)); s.price(p, mark * 0.88); await s.run(60, () => !s.open(a)); assert.ok(!s.open(a)); await s.run(5); assert.ok(wire.ask(b)); await s.run(100, done(wire));

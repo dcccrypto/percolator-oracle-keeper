@@ -38,11 +38,12 @@ export function verdict(program: PublicKey, x: Place, wish: PublicKey, a: Answer
   if (a.slot > seat.askSlot + PUSH_LIFE) return { why: "late", seat };
   const [mk, lpa, pfa, ra, sa] = [keys.market, keys.lpPortfolio, seat.portfolio, x.relay, x.source].map(get);
   if (!mk || !lpa || !pfa || !ra || !sa || sa.data.length !== FEED_SIZE) return { why: "odd", seat };
-  let m: Mkt, p: Pfl, lp: Pfl, r: ReturnType<typeof parseRelayCfg>, f: ReturnType<typeof parseFeed>;
-  try { m = readMarket(keys.market, mk.data); p = readPortfolio(seat.portfolio, pfa.data); lp = readPortfolio(keys.lpPortfolio, lpa.data); r = parseRelayCfg(ra.data); f = parseFeed(sa.data); } catch { return { why: "odd", seat }; }
+  let m: Mkt, p: Pfl, lp: Pfl, f: ReturnType<typeof parseFeed>;
+  try { m = readMarket(keys.market, mk.data); p = readPortfolio(seat.portfolio, pfa.data); lp = readPortfolio(keys.lpPortfolio, lpa.data); parseRelayCfg(ra.data); f = parseFeed(sa.data); } catch { return { why: "odd", seat }; }
   if (m.status !== STATUS.ACTIVE) return { why: "ended", seat };
   const size = sizeOf(p, m); if (size === 0n) return { why: "empty", seat };
-  if (r.halt === 1 || f.paused || f.price === 0n || f.publishSlot < seat.askSlot + PUSH_DELAY || a.slot > f.publishSlot + PUSH_AGE || a.unix > f.aggTime + PUSH_AGE) return { why: "price", seat };
+  // (a halted relay moves no mark and lets nobody open, but op 16 does not ask for it: a close goes on. A paused feed has no price)
+  if (f.price === 0n || f.publishSlot < seat.askSlot + PUSH_DELAY || a.slot > f.publishSlot + PUSH_AGE || a.unix > f.aggTime + PUSH_AGE) return { why: "price", seat };
   // the worse of the mark and the price
   const long = size > 0n, px = long === m.markPrice < f.price ? m.markPrice : f.price, off = abs(px - m.markPrice); if (seat.askWorst !== 0n && (long ? px < seat.askWorst : px > seat.askWorst)) return { why: "worst", seat };
   const band = (m.markPrice * most0(m.imBps - m.mmBps)) / 10_000n, pool = sizeOf(lp, m), ours = pool !== 0n && pool > 0n !== long ? abs(pool) : 0n, want = seat.askQty < abs(size) ? seat.askQty : abs(size);

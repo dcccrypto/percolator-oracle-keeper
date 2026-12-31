@@ -38,6 +38,7 @@ const W = "wishes.ts", BREAKS: Break[] = [
   { guard: "one lot of looks waits for calls, and closes that go behind wait for it", row: "WISH_REPEATERS_1", edits: [[W, "&& !this.queued.size", ""], [W, "if (this.had(first.key, t) > best) break;", ""]] },
   { guard: "what the pool has less of than he wants is filled in part", row: "WISH_POOL_PART", edits: [["verdict.ts", "(off > band && ours === 0n)", "(off > band && ours < want)"]] },
   { guard: "a close that landed ends a wish only when the logs show that nothing is left of it", row: "WISH_POOL_PART", edits: [[W, "if (rest || w.slot >= slot)", "if (w.slot >= slot)"]] },
+  { guard: "a halted relay holds no close back", row: "WISH_HALTED", edits: [["verdict.ts", "if (f.price === 0n ||", "if (parseRelayCfg(ra.data).halt === 1 || f.price === 0n ||"]] },
 ];
 const at = fileURLToPath(new URL("..", import.meta.url));
 for (const [i, b] of BREAKS.entries()) test(`WISH_MUTANT_KILLS (10) without "${b.guard}" ${b.row.split(" ")[0]} turns red`, { skip: missingPush, timeout: 600_000 }, async (c) => {
