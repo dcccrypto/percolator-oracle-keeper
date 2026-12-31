@@ -36,12 +36,12 @@ async function world() {
     getProgramAccounts: async (p: PublicKey) => { if (p.equals(pins.launcher)) now.lists++; return { context: { slot }, value: p.equals(pins.launcher) ? now.records : [] }; },
     getBalance: async () => 1_000_000_000,
   } as unknown as Connection;
-  const z = new Outsider({ nodes: new Nodes([conn], time), pins, log: () => undefined }) as any;
+  const lines: string[] = [], z = new Outsider({ nodes: new Nodes([conn], time), pins, log: (l) => lines.push(l) }) as any;
   /** one look: how long it took, how often the node was asked, and whether the market counts as read in it */
   const look = async () => { const t = time.t, n = now.asked, was = z.read.get(k)?.slot ?? 0; await time.drive(z.see(() => 1)); return { ms: time.t - t, asked: now.asked - n, read: (z.read.get(k)?.slot ?? 0) > was }; };
   await time.drive(z.learn()); await look();
   assert.deepEqual(await look(), { ms: 0, asked: 1, read: true }, "before the address is used again");
-  return { z, now, pins, look };
+  return { z, now, pins, look, lines };
 }
 
 for (const [name, id] of [["LOWER", 1n], ["HIGHER", 999n]] as const)
@@ -68,6 +68,7 @@ test("REUSE_HELD_ELSE something else at the address while our traders hold posit
   for (const what of [{ data: Buffer.alloc(0), owner: SystemProgram.programId, lamports: 890_880, slot: SLOT }, market(1n, { dex: other })]) {
     t.now.market = what; const x = await t.look(); assert.ok(x.asked > 1); assert.equal(x.read, false); assert.equal(t.z.pools.get(k), pool);
   }
+  assert.ok(t.lines.some((l) => l.startsWith(`MARKET ${k}: what is at its address`)), "said");
 });
 
 test("REUSE_BEHIND a lower number on our dex is an earlier launch: the node is behind and is asked again, the market does not count as read", async () => {
