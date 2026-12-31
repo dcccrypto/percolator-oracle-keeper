@@ -170,12 +170,20 @@ test("REUSE_OLDER_ANSWER an answer from a bank before the one a trader was read 
   t.now.market = lamports; t.now.closed = true; const x = await t.look(); assert.ok(x.asked > 1); assert.equal(x.read, false); assert.equal(t.z.rows.size, 2);
 });
 
+test("REUSE_WRONG_NUMBER_ONCE after one answer with a higher number, the record's own number ends the asking for a newer record", async () => {
+  const t = await held();
+  t.now.market = market(51n, { held: true }); await t.look(); t.now.market = market(50n, { held: true });
+  await t.look(); await t.look(); // (the record may be asked for once, before the first right answer is there)
+  const lists = t.now.lists; for (let i = 0; i < 40; i++) await t.look();
+  assert.equal(t.now.lists, lists); assert.ok(t.z.pools.has(k)); assert.deepEqual(await t.look(), { ms: 0, asked: 1, read: true });
+});
+
 test("REUSE_TAKEN what was read of the earlier life goes when the newer record is taken", async () => {
   for (const make of [held, world]) {
     const t = await make(), time = t.z.o.nodes.clock as Time;
     assert.ok(make === held ? t.z.pools.has(k) : t.z.empty.has(k));
-    t.now.records = [record(50n), record(51n, PublicKey.unique())]; await time.drive(t.z.learn());
-    assert.equal(t.z.pools.has(k), false); assert.equal(t.z.empty.has(k), false); assert.equal(t.z.places.get(k).marketId, 51n);
+    t.z.aged.add(k); t.now.records = [record(50n), record(51n, PublicKey.unique())]; await time.drive(t.z.learn());
+    assert.equal(t.z.pools.has(k), false); assert.equal(t.z.empty.has(k), false); assert.equal(t.z.aged.has(k), false, "no newer record is looked for any more"); assert.equal(t.z.places.get(k).marketId, 51n);
   }
 });
 
