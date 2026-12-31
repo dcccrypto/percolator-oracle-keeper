@@ -197,7 +197,7 @@ test("WISH_LINE_OF_ONE_NODE one of two nodes tells of each close of ours, before
     const x = await inPart(first ? 531 : 532), { s, w, a, p } = x, sigs: string[] = [], note: Habit = { also: (m, args) => { if (m === "sendTransaction") sigs.push(bs58.encode(Buffer.from(args[0]).subarray(1, 65))); return undefined; } };
     let on = false; const other: EarHabit = { get late(): [number, number] { return on ? [1, 2] : [900, 901]; }, lies: (slot, tell) => { on = true; for (const signature of sigs) tell("logs", { signature, err: null, logs: ["Program log: 0xab, 0x2, 0xd6d80, 0xffffffffffff, 0x1"] }, slot); on = false; } };
     const { k, rest, lines } = start(x.t, [note, note], first ? [other, {}] : [{}, other]), mark = await x.go(); assert.ok(s.open(a), "the scene: filled in part"); s.price(p, mark * 0.97); await s.run(60, () => !s.open(a)); c.diagnostic(`${first ? "first" : "second"}: ${s.open(a) ? rest() : "filled"}`); assert.ok(!s.open(a)); assert.equal(w.conserved(), 0n);
-    await s.run(150); const said = lines.filter((l) => /^(FILLED |ALARM UNTOLD:|ALARM ENDED UNFILLED )/.test(l)); assert.ok(said.length >= 2, `no close of ours goes without a word: ${said}`);
+    await s.run(150); const said = lines.filter((l) => /^\d+ (FILLED |ALARM UNTOLD:|ALARM ENDED UNFILLED )/.test(l)); assert.ok(said.length >= 2, `no close of ours goes without a word: ${said}`);
   }
 });
 test("WISH_PART_SAID the rest of a close that was filled in part runs out: one line says so, and it is counted", T, async (c) => {
