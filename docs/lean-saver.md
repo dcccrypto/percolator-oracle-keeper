@@ -70,7 +70,7 @@ While the order servers are away an owner can ask for a close on the chain (op 1
 
 Two of them, on two machines, do not know of each other. With `LEAN_WISH_BEHIND` the second one waits so many times 0.4 s after its first look that could fill a close: in `WISH_TWINS` it paid nothing while the first one ran, and filled everybody when that one stopped.
 
-**A halt.** While the guardian has the relay of a market halted, no mark moves and nobody can open there. Op 16 does not ask for the halt, so while the pushers agree, closes that owners ask for are filled by this process and by the helper (`WISH_HALTED`, `HELP_WISH_HALTED`), until the mark is older than the market's `maxStaleness` (4,500 slots here, about 18 minutes): from then on Core refuses every close (106), whoever sends it. A feed that is paused has no price: nobody can fill then.
+**A halt.** While the guardian has the relay of a market halted, no mark moves and nobody can open there. Op 16 does not ask for the halt, so while the pushers agree, closes that owners ask for are filled by this process and by the helper (`WISH_HALTED`, `HELP_WISH_HALTED`), until the mark is older than the market's `maxStaleness` (on devnet 4,500 or 9,000 slots, about 18 or 36 minutes): from then on Core refuses every close (106), whoever sends it. A feed that is paused has no price: nobody can fill then.
 
 **A market that winds down.** Op 16 would still take a close there, at the worse of mark and price. We send none: the helper clears all positions at the last mark after the market's exit window, asked for or not (`HELP_END`).
 
