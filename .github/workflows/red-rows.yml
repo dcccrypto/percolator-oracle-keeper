@@ -1,0 +1,43 @@
+# Throwaway proof, not for merging: each commit's rows on the commit before it (must fail) and on itself (must pass).
+name: red-rows
+on:
+  push:
+    branches: ['red/**']
+permissions:
+  contents: read
+jobs:
+  rows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with: { version: 10.33.0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 25.6.1, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: rows
+        env:
+          TSX_DISABLE_CACHE: "1"
+        run: |
+          P=src/lean/price F=src/lean/pushfeed; bad=0
+          base=6c688975
+          stage() { # name, commit before, commit, row files..., then helpers after --
+            name=$1 prev=$2 c=$3; shift 3; rows=(); help=(); into=rows
+            for a in "$@"; do if [ "$a" = -- ]; then into=help; elif [ $into = rows ]; then rows+=("$a"); else help+=("$a"); fi; done
+            for side in without with; do
+              if [ $side = without ]; then git checkout -q -f "$prev"; git checkout -q "$c" -- "${rows[@]}" "${help[@]}"; else git checkout -q -f "$c"; fi
+              echo "=================== $name $side ($(git rev-parse --short HEAD))"
+              if node --import tsx/esm --test --test-reporter=spec "${rows[@]}"; then got=pass; else got=fail; fi
+              git reset -q --hard
+              echo "RESULT $name $side: $got"
+              if [ $side = without ] && [ $got != fail ]; then bad=1; fi
+              if [ $side = with ] && [ $got != pass ]; then bad=1; fi
+            done
+          }
+          stage C1 $base 2035a794 $P/calls.test.ts $P/named.test.ts
+          stage C2 2035a794 ba6702f0 $F/standing-node.test.ts $F/set-back.test.ts $F/health-away.test.ts -- $F/whole.ts
+          stage C3 ba6702f0 b85d25f7 $P/flicker.test.ts $P/away.test.ts $P/calls.test.ts
+          stage C4 52688c5f c75e976f $F/health-away.test.ts
+          exit $bad
