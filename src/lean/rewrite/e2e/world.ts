@@ -32,6 +32,8 @@ export const OLD: Record<string, string> = { risk_controller: path.join(here, "r
 export const FOUR: Record<string, string> = { launcher: path.join(here, "launcher_next.so") };
 /** the controller and the relay of the first program update: pools of a user's market with the creator's lock */
 export const LOCKED: Record<string, string> = { risk_controller: path.join(here, "risk_controller_next.so"), feed_relay: path.join(here, "feed_relay_next.so") };
+/** the same with the controller of the second update: from a day after the end op 22 closes every seat, however far the price is */
+export const LAST: Record<string, string> = { ...LOCKED, risk_controller: path.join(here, "risk_controller_next2.so") };
 export const missing: string | false = !CORE || !OURS || !LITE ? "set LEAN_REAL_PROGRAMS=1 to run the end-to-end tests on the real programs" : Object.values(files).find((f) => !fs.existsSync(f)) ? `no ${Object.values(files).find((f) => !fs.existsSync(f))}` : false;
 if (REAL && missing) throw new Error(missing);
 const only = process.env.CASE?.split(",").filter(Boolean), [turn, turns] = (process.env.SHARD ?? "0/1").split("/").map(Number); let cases = 0, said = false;

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { Keypair, SystemProgram } from "@solana/web3.js";
 import { missingPush } from "../../rewrite/e2e/pushworld.js";
-import { LOCKED, test } from "../../rewrite/e2e/world.js";
+import { LAST, LOCKED, test } from "../../rewrite/e2e/world.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { deriveDexVault, refreshPortfolio } from "../../rewrite/vendor/core2/index.js";
@@ -62,6 +62,15 @@ test("ENDED_UNPAID winners who are closed before the losses that pay them are bo
   const r = s.w.send([closeUnder(p.keys, { relayCfg: p.l.relay, source: p.l.feed.key, seats: wins.map((x) => ({ seat: x.seat, portfolio: x.pfl })) })]); c.diagnostic(`op 22 for the winners alone: ${r.code ?? "no error"}, ${left(s, wins)} open, owed ${wins.map((x) => owed(x).toFixed(2)).join()} of ${wins.map((x) => s.money(x).toFixed(2)).join()}`); assert.ok(wins.some((x) => owed(x) > 100), "the scene is not what it says: they were paid at once");
   const all = wins.map((x) => s.money(x)), k = s.saver([s.node()]), n = await s.run(1_500, () => !left(s, l)); c.diagnostic(`all closed after ${n} slots, ${JSON.stringify(k.sends)}`); assert.equal(left(s, l), 0); assert.equal(takes(s, p), "paid");
   wins.forEach((x, i) => { fresh(x); c.diagnostic(`winner ${i}: ${s.money(x).toFixed(2)}, still owed ${owed(x).toFixed(2)}`); assert.equal(owed(x), 0); assert.ok(s.money(x) >= all[i] - 0.01, `${s.money(x)} of ${all[i]}`); });
+});
+test("ENDED_LAST the price stays 1.5 % from the mark, on one side and then on the other: a day after the end every seat is closed all the same", T, async (c) => {
+  const s = new Sim(14, LAST), p = await locked(s, "T0", 50_000), l = crowd(s, p, 12); s.saver([s.node()]); says(s, p); await s.run(60); let i = 0; const apart = async (n: number) => { let k = 0; for (; k < n && left(s, l); k++) { s.price(p, (Number(s.w.M(p.l.market).markPrice) / 1e6) * (i++ % 2 ? 1.015 : 0.985)); await s.run(3); } return k; };
+  s.price(p, 0.985); await later(s, 7.01, false); s.price(p, 1.015); await apart(60); const open = l.filter((x) => s.open(x)); c.diagnostic(`on the first day ${open.length} of 12 are open after 60 such prices`); assert.ok(open.length, "the scene is not what it says"); const was = open.map((x) => s.money(x)), size = open.map((x) => 20 + 37 * l.indexOf(x));
+  s.w.ms += DAY; const n = await apart(60); c.diagnostic(`a day later all are closed after ${n} such prices, 3 slots each`); assert.equal(left(s, l), 0); assert.ok(n <= 25, `${n}`); open.forEach((x, k) => { const lost = was[k] - s.money(x); assert.ok(lost <= size[k] * 0.045 + 0.01, `$${size[k]} lost $${lost}`); }); assert.equal(takes(s, p), "paid");
+});
+for (const to of [1.25, 0.75]) test(`ENDED_PAUSE no price around that day, and the first one is ${to} of the last: both sides are closed at once, so the pool does not pay for the way`, T, async (c) => {
+  const s = new Sim(15, LAST), p = await locked(s, "T0", 50_000), l = Array.from({ length: 24 }, (_, i) => s.sit(p, 400, i % 2 === 0, 5_000)); s.saver([s.node()]); says(s, p); await s.run(60); (p.l.feed as any).live = false; await later(s, 8.02, false); await s.run(300); assert.equal(left(s, l), 24, "without a price nobody is closed"); const pool = s.money(p.lp as any);
+  (p.l.feed as any).live = true; s.price(p, to); const n = await s.run(400, () => !left(s, l)), more = s.money(p.lp as any) - pool; c.diagnostic(`all closed after ${n} slots, the pool has $${more.toFixed(2)} more; the way was worth $${(24 * 400 * 0.25 * 0.5).toFixed(0)} to one side`); assert.equal(left(s, l), 0); assert.ok(more >= -0.04 * 12 * 400, `${more}`); assert.equal(takes(s, p), "paid");
 });
 test("ENDED_DEAD no price since a day: the helper starts the wind-down, and the creator gets the pool", T, async (c) => {
   const s = new Sim(12, LOCKED), p = await locked(s, "T0", 50_000), l = crowd(s, p, 5); s.saver([s.node()]); s.saver([s.node()], { as: Helper }); await s.run(60); says(s, p); (p.l.feed as any).live = false; await later(s, 7.01, false); const n = await s.run(6_000, () => s.w.M(p.l.market).statusName !== "Active"); c.diagnostic(`wound down after ${n} slots, ${left(s, l)} seats open`); assert.equal(s.w.M(p.l.market).statusName, "WindDown"); await s.run(400); assert.equal(takes(s, p), "paid");
