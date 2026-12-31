@@ -22,3 +22,16 @@ test("a portfolio with a position and almost nothing locked is named after a min
   assert.equal(look([row("small", 9n, 0n)]).length, 0); assert.equal(look([row("pool", 1_000n, 0n)], new Set(["pool"])).length, 0);
   const d = new Drains(); d.look(served, m(U), [row("x", 1_000n, 0n)], none, 0); d.look(served, m(U), [row("x", 1_000n, 100n * U)], none, 30_000); d.look(served, m(U), [row("x", 1_000n, 0n)], none, 61_000); assert.equal(d.unlocked.size, 0, "the minute starts again");
 });
+
+/** each market starts at $1000 and falls by the given dollars in the second minute: the falling buffers as `fell` says them, and the drains */
+const falls = (fs: bigint[]): [string[], Drains] => { const d = new Drains(), keys = fs.map(() => Keypair.generate().publicKey.toBase58()), sv = new Map(keys.map((k, i) => [k, { name: `M${i}` }])), at = (f: (i: number) => bigint) => new Map(keys.map((k, i) => [k, { key: k, buffer: f(i) * U, markPrice: U, mmBps: 1_000n, oiLong: S, oiShort: S, rawBasisLong: S, rawBasisShort: S } as any]));
+  d.look(sv, at(() => 1_000n), [], none, 0); d.look(sv, at((i) => 1_000n - fs[i]), [], none, 60_000); return [d.fell(), d]; };
+
+test("falling buffers are one line: none, the sentence for one, and for more their number and the three largest falls, the largest first", () => {
+  assert.deepEqual(falls([])[0], [], "none");
+  assert.deepEqual(falls([100n])[0], ["the loss buffer of M0 fell from $1000.00 to $900.00 within an hour"], "one: the sentence of before");
+  const [two, d2] = falls([30n, 50n]); assert.equal(d2.falling.size, 2);
+  assert.deepEqual(two, ["2 loss buffers fell within an hour; the 2 largest falls, the largest first: the loss buffer of M1 fell from $1000.00 to $950.00; the loss buffer of M0 fell from $1000.00 to $970.00"], "two");
+  const [thirteen, d13] = falls([21n, 25n, 33n, 22n, 28n, 24n, 30n, 23n, 27n, 29n, 26n, 32n, 31n]); assert.equal(d13.falling.size, 13, "all of them still in `falling`");
+  assert.deepEqual(thirteen, ["13 loss buffers fell within an hour; the 3 largest falls, the largest first: the loss buffer of M2 fell from $1000.00 to $967.00; the loss buffer of M11 fell from $1000.00 to $968.00; the loss buffer of M12 fell from $1000.00 to $969.00"], "thirteen: one line, the number, three names");
+});

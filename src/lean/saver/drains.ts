@@ -9,18 +9,26 @@ export class Drains {
   /** market -> the most that its buffer had in each minute of the last hour */ private had = new Map<string, { ms: number; value: bigint }[]>();
   /** portfolio and market -> since when he has almost nothing locked there */ private bare = new Map<string, number>();
   /** buffers that fell by more than 2 % within an hour, by market */ falling = new Map<string, string>();
+  /** the same falls, for `fell`: the top and the now of each buffer (in units), and the sentence without "within an hour" */ private fells = new Map<string, { top: bigint; now: bigint; of: string }>();
   /** portfolios with a position and less than a twentieth of its maintenance margin locked */ unlocked = new Map<string, string>();
+
+  /** What the falling buffers say: nothing; one sentence for one; for more, their number and the three largest falls, the largest first. One line at most, whatever the number */
+  fell(): string[] {
+    const fall = (x: { top: bigint; now: bigint }) => x.top - x.now, all = [...this.fells.values()].sort((a, b) => (fall(a) < fall(b) ? 1 : fall(a) > fall(b) ? -1 : 0));
+    if (all.length < 2) return all.map((x) => `${x.of} within an hour`);
+    const top = all.slice(0, 3); return [`${all.length} loss buffers fell within an hour; the ${top.length} largest falls, the largest first: ${top.map((x) => x.of).join("; ")}`];
+  }
 
   look(served: ReadonlyMap<string, { name: string }>, markets: ReadonlyMap<string, Mkt>, rows: Iterable<{ p: Pfl }>, pools: ReadonlySet<string>, t: number): void {
     // (what is not served at this moment keeps its hour: a market comes and goes as its last position is closed and the next one opened)
     const had: Drains["had"] = new Map([...this.had].flatMap(([k, l]) => { const x = served.has(k) ? [] : l.filter((y) => t - y.ms <= HOUR_MS); return x.length ? [[k, x]] : []; })), bare: Drains["bare"] = new Map();
-    this.falling = new Map(); this.unlocked = new Map();
+    this.falling = new Map(); this.fells = new Map(); this.unlocked = new Map();
     for (const [k, s] of served) {
       const m = markets.get(k), l = (this.had.get(k) ?? []).filter((x) => t - x.ms <= HOUR_MS), last = l.at(-1);
       had.set(k, l); if (!m) continue;
       if (!last || t - last.ms >= EVERY_MS) l.push({ ms: t, value: m.buffer }); else if (m.buffer > last.value) last.value = m.buffer;
       const top = l.reduce((n, x) => (x.value > n ? x.value : n), 0n);
-      if (m.buffer * 100n < top * 98n) this.falling.set(k, `the loss buffer of ${s.name} fell from ${usd(top)} to ${usd(m.buffer)} within an hour`);
+      if (m.buffer * 100n < top * 98n) { const of = `the loss buffer of ${s.name} fell from ${usd(top)} to ${usd(m.buffer)}`; this.falling.set(k, `${of} within an hour`); this.fells.set(k, { top, now: m.buffer, of }); }
     }
     for (const { p } of rows) {
       if (pools.has(p.key)) continue;
