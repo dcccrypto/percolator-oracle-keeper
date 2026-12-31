@@ -25,8 +25,7 @@ export const limitsOf = (devnet: boolean, set: Partial<Limits> = {}): Readonly<L
 
 /**
  * What was traded in 24 hours adds this many times what the depth that is THERE gives, at the most. It is a sign that others would trade against a push, but it stays for a day when the money has left, and anybody can make it with himself.
- * 1, not more: then no room grows when the deepest of three pools is emptied (what counts halves at the least), and of the recorded tokens hardly one has less for it. When it is made only as small as the two others, more of the
- * volume counts for them, and the room can grow: to twice what the depth of the two gives, never past it, as with volume that somebody makes himself.
+ * 1, not more: volume adds at most as much room as the depth does. Of three pools no volume counts (`says`, pools.ts): the room is what the two smaller give, whatever was traded.
  */
 export const VOLUME_MOST = 1;
 /** `depthUsd`: both sides of the pools, within a quarter of the price. `feeBp`: the lowest fee of them; more than 25 bp does not count for more. Volume counts by the fee that it paid too: a dollar of fees makes 20 cents of room (where no fee is weighed, `fullFeeBp` 0, more) */

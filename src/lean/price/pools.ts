@@ -105,7 +105,7 @@ function readPool(l: PoolLeg, at: At, plan: Plan, deep: boolean): Pool {
   return { px, base: (first ? a : b) / 10 ** l.baseDecimals, quote: (first ? b : a) / 10 ** l.quoteDecimals, fee: fee() };
 }
 
-export interface Says { /** USD of one token; undefined = there is none now (two pools that do not agree) */ px?: number; /** both sides, USD, of the pools that have to be moved to move the price: the smallest ones, one more than half of them (one of one, both of two, two of three) */ depth: number; /** the part that this is of what lies in all of them */ share: number; /** the lowest fee, bp */ feeBp: number }
+export interface Says { /** USD of one token; undefined = there is none now (two pools that do not agree) */ px?: number; /** both sides, USD, of the pools that have to be moved to move the price: the smallest ones, one more than half of them (one of one, both of two, two of three) */ depth: number; /** the part that this is of what lies in all of them; 0 with three pools (no volume counts for them), and when one of them is dead */ share: number; /** the lowest fee, bp */ feeBp: number }
 /** what one picture says of a market; undefined = nothing. Throws More when it has to be asked again */
 export function says(m: MarketCfg, at: At, plan: Plan, deep = false): Says | undefined {
   try {
@@ -119,8 +119,8 @@ export function says(m: MarketCfg, at: At, plan: Plan, deep = false): Says | und
     const px = one(live.map((p) => p.px), m.maxSpreadBps);
     // the smaller side twice: a pool without one of the two is swept for what little of it there is
     const deeps = all.map((p) => 2 * Math.max(0, Math.min(p.base * p.px, p.quote * p.usd))).sort((x, y) => x - y), sum = (l: number[]) => l.reduce((n, x) => n + x, 0), depth = sum(deeps.slice(0, Math.floor(deeps.length / 2) + 1)), whole = sum(deeps);
-    // no room grows because a pool died: it counts as $0 with the fee that it had, and what was traded in it today cannot be told from the rest, so no volume counts
-    return { ...(px === undefined ? {} : { px }), depth, share: whole > 0 && alive ? depth / whole : 0, feeBp: Math.min(...all.map((p) => p.fee)) / 100 };
+    // no room grows because a pool died: it counts as $0 with the fee that it had, and what was traded in it today cannot be told from the rest, so no volume counts. Nor with three pools: the room is what the two smaller give, and the deepest may be emptied
+    return { ...(px === undefined ? {} : { px }), depth, share: whole > 0 && alive && all.length < 3 ? depth / whole : 0, feeBp: Math.min(...all.map((p) => p.fee)) / 100 };
   } catch (e) { if (e instanceof More) throw e; return undefined; }
 }
 /** one pool: its price; two: their mean, when they agree; three or more: the middle one */

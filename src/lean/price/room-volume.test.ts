@@ -59,7 +59,8 @@ test("whatever is traded, at any fee: the volume gives no more than the depth th
 });
 
 test("three pools: when the deepest one is emptied to a small rest that still lives the room does not rise, whatever was traded", () => {
-  const rnd = rng(11), cap = (d: number[], feeBp: number, vol: number) => { const s = [...d].sort((a, b) => a - b), two = s[0]! + s[1]!; return capOf(two, feeBp, (vol * two) / (two + s[2]!)); }; let rose = 0;
+  // of three pools the real rule counts no volume (pools.ts, `says`: share 0), so what was traded counts for 0 whatever it is
+  const rnd = rng(11), cap = (d: number[], feeBp: number, vol: number) => { const s = [...d].sort((a, b) => a - b), two = s[0]! + s[1]!; return capOf(two, feeBp, 0 * vol); }; let rose = 0;
   for (let i = 0; i < 20_000; i++) {
     const d = [0, 1, 2].map(() => 10 ** (2 + 5 * rnd())).sort((a, b) => a - b), vol = 10 ** (9 * rnd()), feeBp = [1, 5, 25, 100][Math.floor(4 * rnd())]!;
     if (cap([d[0]!, d[1]!, 0.001 * d[0]! * rnd()], feeBp, vol) > cap(d, feeBp, vol) * 1.0011) rose++;
@@ -67,13 +68,14 @@ test("three pools: when the deepest one is emptied to a small rest that still li
   assert.equal(rose, 0, `it rose in ${rose} of 20,000`);
 });
 
-test("three pools: whatever is left in the deepest one, the room is never more than twice what the depth of the pools that have to be moved gives; and that depth never grows by it", () => {
+test("three pools: whatever is left in the deepest one, the room is never more than twice what the depth of the pools that have to be moved gives; the room never grows by it, and that depth never grows by it", () => {
+  // of three pools the real rule counts no volume (pools.ts, `says`: share 0), so what was traded counts for 0 whatever it is
   const rnd = rng(12), two = (d: number[]) => { const s = [...d].sort((a, b) => a - b); return s[0]! + s[1]!; }; let rose = 0;
   for (let i = 0; i < 20_000; i++) {
-    const d = [0, 1, 2].map(() => 10 ** (2 + 5 * rnd())).sort((a, b) => a - b), vol = 10 ** (9 * rnd()), feeBp = [1, 5, 25, 100][Math.floor(4 * rnd())]!, less = [d[0]!, d[1]!, d[2]! * rnd()], cap = (x: number[]) => capOf(two(x), feeBp, (vol * two(x)) / (x[0]! + x[1]! + x[2]!));
+    const d = [0, 1, 2].map(() => 10 ** (2 + 5 * rnd())).sort((a, b) => a - b), vol = 10 ** (9 * rnd()), feeBp = [1, 5, 25, 100][Math.floor(4 * rnd())]!, less = [d[0]!, d[1]!, d[2]! * rnd()], cap = (x: number[]) => capOf(two(x), feeBp, 0 * vol);
     assert.ok(byDepth(two(less), feeBp) <= byDepth(two(d), feeBp)); assert.ok(cap(less) <= 2 * byDepth(two(d), feeBp) * (1 + 1e-9), `${d} to ${less[2]}`); if (cap(less) > cap(d) * 1.01) rose++;
   }
-  assert.ok(rose > 0, "it can grow, up to that: said in room.ts and in the README");
+  assert.equal(rose, 0, "the room rose when the deepest was emptied");
 });
 test("what the feed remembers from before this rule: bought room is gone with the first minute, honest room does not start from nothing", async () => {
   // as the head before wrote it: $1m at 25 bp with $2m a day has $2,100; $50,000 at 1 bp with $40m a day had $20,000
