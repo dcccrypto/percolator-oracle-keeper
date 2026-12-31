@@ -67,10 +67,10 @@ test("a node that takes the websocket and cuts it at once does not stop the proc
   assert.match(now, /^alive after 3 sockets/); assert.match(bare, /^HANGS/, "without our pause it does"); assert.equal(typeof (new Connection("http://127.0.0.1:1") as any)._rpcWebSocket.call, "function");
 });
 /** our websocket with the two price subscriptions, at the node of e2e/wsnode.ts; `seen` are the prices that reached the watch, in the order they came */
-async function watching(refuse: number, end: "hangUp" | "close" | undefined, then: (seen: string[], asked: () => number) => Promise<void>) {
+async function watching(refuse: number, end: "hangUp" | "close" | undefined, then: (seen: string[], asked: () => number, soonest: () => number) => Promise<void>) {
   const node = await wsNode(refuse, end), c = patient(new Connection("http://127.0.0.1:1", { wsEndpoint: node.url, commitment: "processed" })), seen: string[] = [], said = console.error; console.error = () => undefined;
   const push = Keypair.generate().publicKey, one = Keypair.generate().publicKey;
-  try { new Watch({ conn: c, push, now: () => 0, log: () => undefined, hit: (k, a) => seen.push(`${k === push.toBase58() ? "feeds" : "one"} ${a.slot}`) }).keep([one]); await then(seen, node.asked); }
+  try { new Watch({ conn: c, push, now: () => 0, log: () => undefined, hit: (k, a) => seen.push(`${k === push.toBase58() ? "feeds" : "one"} ${a.slot}`) }).keep([one]); await then(seen, node.asked, node.soonest); }
   // a client left behind asks no more: without the pause it would do so for ever and take the rows after this one with it
   finally { const ws = (c as any)._rpcWebSocket; ws.call = () => new Promise(() => undefined); ws.reconnect = false; ws.socket?.close(); node.stop(); console.error = said; }
 }
@@ -85,16 +85,22 @@ test("a price that is read together with the answer is not lost: at the first as
 test("a subscription refused just before the node closes the socket cleanly is asked again on the next one", async () => {
   await watching(2, "close", async (seen) => { await until(() => seen.length >= 4); both(seen, "over the next socket"); });
 });
-test("a node that refuses every subscription is asked again at a pace, not without a pause", async () => {
-  await watching(Infinity, undefined, async (_, asked) => { await new Promise((r) => setTimeout(r, 1_500)); assert.ok(asked() >= 4 && asked() <= 30, `asked ${asked()} times in 1.5 s`); });
+test("a node that refuses every subscription is asked again at a pace, each one 250 ms after its own refusal", async () => {
+  await watching(Infinity, undefined, async (_, asked, soonest) => {
+    await new Promise((r) => setTimeout(r, 1_500)); assert.ok(asked() >= 4 && asked() <= 30, `asked ${asked()} times in 1.5 s`); assert.ok(soonest() >= 240, `asked again after ${Math.round(soonest())} ms`);
+  });
 });
-test("a call and a price are left as web3.js has them; only its round after a failed call waits, and is dropped if the socket closed meanwhile", async () => {
-  const E = new Error("x"), works = Promise.resolve(7), ran: number[] = [], tell = () => undefined, ws: any = { on: () => undefined, call: (m: string) => (m === "good" ? works : Promise.reject(E)) };
-  const conn: any = { _rpcWebSocket: ws, _rpcWebSocketGeneration: 0, _handleServerNotification: tell, _updateSubscriptions: async () => { ran.push(performance.now()); } }; patient(conn);
-  assert.equal(conn._handleServerNotification, tell, "a price that is held back can meet an id that the node has given again");
-  assert.equal(ws.call("good"), works, "one step more and the price that comes with the answer is dropped");
-  const first = conn._updateSubscriptions(); assert.equal(ran.length, 1, "no failed call, no wait"); await first;
-  await assert.rejects(ws.call("bad"), (e) => e === E);
-  const t = performance.now(), next = conn._updateSubscriptions(); await new Promise((r) => setTimeout(r, 100)); assert.equal(ran.length, 1, "too early"); await next; assert.ok(ran[1]! - t >= 200);
-  await assert.rejects(ws.call("bad")); const gone = conn._updateSubscriptions(); conn._rpcWebSocketGeneration++; await gone; assert.equal(ran.length, 2, "the socket it was for is closed");
+test("only a failed ask is held back, each for its own 250 ms; calls and prices are left as web3.js has them", async () => {
+  const call = () => undefined, tell = () => undefined, subs: Record<string, { state: string }> = {}; let rounds = 0;
+  const conn: any = { _rpcWebSocket: { on: () => undefined, call }, _rpcWebSocketConnected: true, _subscriptionsByHash: subs, _handleServerNotification: tell, _setSubscription: (h: string, next: { state: string }) => { subs[h] = next; }, _updateSubscriptions: async () => { rounds++; } };
+  patient(conn); assert.equal(conn._rpcWebSocket.call, call, "one step more and the price that comes with the answer is dropped"); assert.equal(conn._handleServerNotification, tell, "a price held back can meet an id that the node has given again");
+  const set = (h: string, state: string) => conn._setSubscription(h, { state }), sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  for (const h of ["a", "b", "off", "gone"]) subs[h] = { state: "pending" };
+  set("a", "subscribing"); assert.equal(subs.a!.state, "subscribing"); set("b", "subscribing"); set("b", "subscribed"); assert.equal(subs.b!.state, "subscribed", "an ask that worked is not held");
+  subs.off = { state: "unsubscribing" }; subs.gone = { state: "subscribing" };
+  set("a", "pending"); set("gone", "pending"); await sleep(100); set("off", "subscribed"); subs.gone = { state: "pending" }; const closed = subs.gone;
+  assert.deepEqual([subs.a!.state, subs.off!.state, rounds], ["subscribing", "unsubscribing", 0], "too early");
+  await sleep(200); assert.deepEqual([subs.a!.state, subs.off!.state, rounds], ["pending", "unsubscribing", 1], "each has its own time");
+  await sleep(150); assert.deepEqual([subs.off!.state, rounds], ["subscribed", 2]); assert.equal(subs.gone, closed, "the close has said what it is");
+  conn._rpcWebSocketConnected = false; subs.a = { state: "subscribing" }; set("a", "pending"); assert.equal(subs.a.state, "pending", "what a close says is not held");
 });
