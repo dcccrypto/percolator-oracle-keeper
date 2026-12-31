@@ -5,7 +5,7 @@
  *   OF_MARKETS (the file it writes for the price servers; `.room` beside it is what it remembers of the depth, `.ours` the markets that are proven ours, `pushfeed/ours.ts`: a start begins with them), OF_PORT, OF_MIN_USD (5, the least order)
  *   On a chain that is not mainnet (by its genesis hash) only: OF_ROOM_SHARE (0.1 of the pools' depth; 0 to 1), OF_ROOM_MOST_USD (none but the feed's own; up to 1e9, not under the floor), OF_ROOM_LEAST_USD (200; up to 1e6), OF_ROOM_RISE (of the limit an hour; none; up to 1000).
  *   One that is not such a number stops the start. On mainnet they are not read.
- * A side has room only while the last post of the market's robots is at most 150 slots old (`YOUNG_SLOTS`): older than that and `capUsd` is 0. The price goes on all the same, and closing with it.
+ * A side has room only while the last price that the market's robots agreed on is at most 150 slots old (`YOUNG_SLOTS`): older than that and `capUsd` is 0. The price goes on all the same, and closing with it.
  * GET /ticks: one JSON line per price, `{m, at, px, long, short, capUsd}`, for as long as the connection stays: it serves every order that came before `at` (Date.now of this machine). A buyer pays `long`, a seller gets `short`.
  * GET /order?m=<pool>: an order waits for its price; GET /: health.
  */
@@ -45,9 +45,11 @@ function devnetLimits() {
 }
 /** Pools of version 8 (RiskController InitRisk since the priced orders) of OUR markets whose relay follows one of our robots' feeds. Every other pool on these feeds costs the price servers a start, and its fills their fees */
 const V_ORDERS = 8;
-/** slots: nothing is opened on a market whose robots posted longer ago than this (the relay's `maxSourceAge` of a user market). Robots that run post every few seconds, also a price that rests. A slot is taken as 250 ms (devnet: about 240), so that a market closes no later than that says while no younger post is shown */
+/** slots: nothing is opened on a market whose robots agreed on a price longer ago than this (the relay's `maxSourceAge` of a user market). Robots that run post every few seconds, also a price that rests. While no newer one is shown, a slot is taken as 250 ms (devnet: about 240) */
 const YOUNG_SLOTS = 150, SLOT_MS = 250;
-interface Market { cfg: MarketCfg; unitExp: number; /** the most a side that the feed's policy allows, 1e-6 USD */ capUsd: bigint; /** the slot of the robots' last post that was shown, and until when (`performance.now`) it is young */ post?: bigint; youngUntil: number; row: unknown }
+interface Market { cfg: MarketCfg; unitExp: number; /** the account that the market's robots post to */ feed: string; row: unknown }
+/** what a robots' feed showed: the most a side that its policy allows (1e-6 USD), the newest slot of a price of theirs, and until when (`performance.now`) that one is young */
+const posted = new Map<string, { capUsd: bigint; post: bigint; youngUntil: number }>();
 const markets = new Map<string, Market>(), last = new Map<string, string>(), outs = new Set<http.ServerResponse>();
 
 interface Row { pool: { cfg: string; percolator: string; dex: string; market: string; lpPortfolio: string }; relayCfg: string }
@@ -66,12 +68,10 @@ function ask() {
 
 /** One that does not answer is as one that refuses: what is known is served without it. At a start everybody waits for it, so it has 5 s; while it runs nobody does */
 const inTime = <T>(p: Promise<T>): Promise<T> => { const ms = prices ? 20_000 : 5_000; let t: NodeJS.Timeout; return Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new Said(`no answer in ${ms / 1_000} s`)), ms); })]).finally(() => clearTimeout(t)); };
-/** who is served, as enough of the robots' files said it last */ let events: Map<string, FeedEvent> | undefined;
 async function find(): Promise<Market[]> {
   const lists = S.feeds.flatMap((f) => { try { const { feeds, served } = JSON.parse(fs.readFileSync(f, "utf8")) as { feeds: { event: FeedEvent }[]; served?: string[] }; if (!Array.isArray(served)) return []; const on = new Set(served); return [new Map(feeds.filter((x) => on.has(x.event.f)).map((x) => [x.event.f, x.event]))]; } catch { return []; } }), most = Math.floor(S.feeds.length / 2) + 1;
-  // too few files say it: nothing changes in who is served, and the posts are read all the same, so that a market whose robots run stays open
-  if (lists.length >= most) events = new Map(lists.flatMap((l) => [...l]).filter(([f]) => lists.filter((l) => l.has(f)).length >= most));
-  else { const said = `${lists.length} of ${S.feeds.length} robots' files say who is served`; if (!events) throw new Said(said); log(`markets: ${said}`); }
+  if (lists.length < most) throw new Said(`${lists.length} of ${S.feeds.length} robots' files say who is served`);
+  const events = new Map(lists.flatMap((l) => [...l]).filter(([f]) => lists.filter((l) => l.has(f)).length >= most));
   // "confirmed": what is kept is not from a state that is taken back
   const [cfgs, relays] = await Promise.all([[S.stack.controller, RC_CFG_SIZE] as const, [S.stack.relay, RELAY_CFG_SIZE] as const].map(([p, dataSize]) => inTime(S.conn.getProgramAccounts(p, { commitment: "confirmed", filters: [{ dataSize }] })).catch((e) => { log(`accounts of ${p.toBase58()}: ${errText(e)}`); return []; })));
   const pools = cfgs!.flatMap((x) => { const d = x.account.data as Buffer, k = (o: number) => new PublicKey(d.subarray(o, o + 32)).toBase58(); return d.readUInt32LE(0) === 0x43524c50 && d[7] === V_ORDERS && k(8) === S.stack.core ? [{ id: x.pubkey.toBase58(), dex: k(40), market: k(72), lp: k(104), marketId: d.readBigUInt64LE(232) }] : []; });
@@ -80,35 +80,44 @@ async function find(): Promise<Market[]> {
   for (const p of pools) { const m = ours.get(p, p.dex); if (m) seen(m, p.id, p.lp); }
   for (const m of ours.all()) { const d = by.get(m.relay); if (d) m.feed = feedOf(d, m); } // one that is not shown is as it was
   ours.save(); without = pools.filter((p) => { const m = ours.get(p, p.dex); return !m?.feed || !by.has(m.relay); }); // (also one whose relay is not there: its record may name another one by now)
-  const found = [...ours.all()].flatMap((m) => { const e = m.feed && events!.get(m.feed); return e ? m.pools.map((p) => ({ ...m, id: p.id, lp: p.lp, feed: m.feed!, e })) : []; });
-  const out: Market[] = [];
-  for (let i = 0; i < found.length; i += 100) {
-    const part = found.slice(i, i + 100), asked = performance.now(), got = await inTime(S.conn.getMultipleAccountsInfoAndContext(part.map((f) => new PublicKey(f.feed)))).catch((e) => { log(`markets: ${errText(e)}, asked for the price feeds`); return undefined; });
-    part.forEach((f, j) => {
-      const a = got?.value[j], me = f.id, policy = expandUserPolicy(f.e), cfg = marketOf(me, policy); if (!cfg) return;
-      const was = markets.get(me), shown = a ? parseAnyFeed(a.data as Buffer) : undefined;
-      /* not shown: as it was, and growing old; at a start nothing may be opened until it is */ const capUsd = (a ? shown?.limited?.capUsd : was?.capUsd) ?? 0n;
-      let post = was?.post, youngUntil = was?.youngUntil ?? 0;
-      // by the slot of the answer itself; the same post again is no younger than before, also from a node that stands still
-      if (shown) { const till = asked + (YOUNG_SLOTS - (got!.context.slot - Number(shown.publishSlot))) * SLOT_MS; youngUntil = shown.publishSlot === post ? Math.min(youngUntil, till) : till; post = shown.publishSlot; }
-      const row = { pool: { program: S.stack.controller.toBase58(), cfg: me, percolator: S.stack.core, dex: f.dex, market: f.market, lpPortfolio: f.lp, rcPda: deriveRcPda(S.stack.controller, new PublicKey(f.id))[0].toBase58() }, relayCfg: f.relay, relayRoot: S.stack.relayRoot, pusherSet: S.stack.pushSet, capUsd: "0", minUsd: S.minUsd };
-      out.push({ cfg, unitExp: policy.unitExp, capUsd, post, youngUntil, row });
+  const found = [...ours.all()].flatMap((m) => { const e = m.feed && events.get(m.feed); return e ? m.pools.map((p) => ({ ...m, id: p.id, lp: p.lp, feed: m.feed!, e })) : []; });
+  return found.flatMap((f) => {
+    const me = f.id, policy = expandUserPolicy(f.e), cfg = marketOf(me, policy); if (!cfg) return [];
+    const row = { pool: { program: S.stack.controller.toBase58(), cfg: me, percolator: S.stack.core, dex: f.dex, market: f.market, lpPortfolio: f.lp, rcPda: deriveRcPda(S.stack.controller, new PublicKey(f.id))[0].toBase58() }, relayCfg: f.relay, relayRoot: S.stack.relayRoot, pusherSet: S.stack.pushSet, capUsd: "0", minUsd: S.minUsd };
+    return [{ cfg, unitExp: policy.unitExp, feed: f.feed, row }];
+  });
+}
+/** reads the robots' feeds, on a loop of their own: the lists may take long, and a price grows old meanwhile. One that is not shown stays as it was, and grows old; at a start nothing may be opened until it is */
+async function readFeeds(keys: string[]) {
+  for (let i = 0; i < keys.length; i += 100) {
+    const part = keys.slice(i, i + 100), asked = performance.now(), infos = await inTime(S.conn.getMultipleAccountsInfo(part.map((k) => new PublicKey(k)))).catch((e) => { log(`markets: ${errText(e)}, asked for the price feeds`); return []; });
+    // the chain's slot, asked after the prices. The one that comes with the accounts is not it behind the orders relay (there: that of the oldest write among them). With a "processed" blockhash comes the chain's, from the relay out of its memory
+    const slot = await inTime(S.conn.getLatestBlockhashAndContext("processed")).then((x) => x.context.slot, (e) => { log(`markets: ${errText(e)}, asked for the slot`); return undefined; });
+    part.forEach((k, j) => {
+      const a = infos[j]; if (!a) return;
+      const shown = parseAnyFeed(a.data as Buffer), was = posted.get(k), now = { capUsd: shown?.limited?.capUsd ?? 0n, post: was?.post ?? -1n, youngUntil: was?.youngUntil ?? 0 };
+      const age = shown && slot !== undefined ? slot - Number(shown.publishSlot) : undefined;
+      // a price from far beyond the chain's slot is not believed. Only one that is newer than all before makes young again: not the same from a node that stands still, nor an older one from a node that is behind
+      if (age !== undefined && age >= -YOUNG_SLOTS) { const till = asked + (YOUNG_SLOTS - Math.max(age, 0)) * SLOT_MS, older = shown!.publishSlot <= now.post; now.youngUntil = older ? Math.min(now.youngUntil, till) : till; if (!older) now.post = shown!.publishSlot; }
+      posted.set(k, now);
     });
   }
-  return out;
 }
+const feedsOf = (l: Market[]) => [...new Set(l.map((m) => m.feed))];
 const volumes = new Volumes({ now: Date.now, fetch, log }), poolsOf = (m: Market) => m.cfg.pools.map((p) => p.pool), cfgs = () => [...markets.values()].map((m) => ({ ...m.cfg, dexVol24hUsd: volumes.usd(poolsOf(m)) }));
 let was = "";
 async function look() {
   const now = await find(), text = JSON.stringify([...now.map((m) => m.row), ...[...before.values()].filter((r) => !now.some((m) => m.cfg.id === r.pool.cfg))]), added = now.filter((m) => !markets.has(m.cfg.id));
   if (added.length) await volumes.read(added.flatMap(poolsOf)); // before the first look at their depth: the room follows the least of an hour
+  await readFeeds(feedsOf(added).filter((f) => !posted.has(f))); // (the others are read all the time)
   markets.clear(); for (const m of now) markets.set(m.cfg.id, m); for (const k of [...last.keys()]) if (!markets.has(k)) last.delete(k); prices?.set(cfgs());
   ask(); // before the write: one that fails does not stop the question
   if (text !== was) { fs.writeFileSync(`${S.markets}.new`, text); fs.renameSync(`${S.markets}.new`, S.markets); was = text; log(`markets: ${now.length}`); }
 }
 function tick(id: string, r: Reading) {
   const m = markets.get(id), px = m && toUnits(r.px, m.unitExp), long = m && toUnits(r.long, m.unitExp), short = m && toUnits(r.short, m.unitExp); if (!m || !px || !long || !short) return;
-  const room = BigInt(Math.floor(prices!.room(id) * 1e6)), young = performance.now() < m.youngUntil, line = JSON.stringify({ m: id, at: r.at, px: `${px}`, long: `${long}`, short: `${short}`, capUsd: `${!young ? 0n : room < m.capUsd ? room : m.capUsd}` }) + "\n";
+  const f = posted.get(m.feed), cap = f && performance.now() < f.youngUntil ? f.capUsd : 0n;
+  const room = BigInt(Math.floor(prices!.room(id) * 1e6)), line = JSON.stringify({ m: id, at: r.at, px: `${px}`, long: `${long}`, short: `${short}`, capUsd: `${room < cap ? room : cap}` }) + "\n";
   last.set(id, line); for (const o of outs) o.write(line);
 }
 const every = async (ms: number, f: () => Promise<void>, what: string, pause: (ms: number) => Promise<void> = sleep) => { for (;;) { try { await f(); } catch (e) { log(`${what}: ${errText(e)}`); } await pause(ms); } };
@@ -119,7 +128,7 @@ if (!fs.existsSync(S.markets)) fs.writeFileSync(S.markets, "[]");
 try { await look(); /* nothing is known, so nobody waits */ if (!markets.size) { await Promise.race([question, sleep(5_000)]); await look(); } } catch (e) { log(`markets: ${errText(e)}`); }
 prices = createPrices({ now: Date.now, sleep, fetch, log, store: fileStore(`${S.markets}.room`) }, { providers: S.providers, markets: cfgs(), devnet: genesis !== GENESIS_HASH.mainnet, chain: genesis, ...(genesis !== GENESIS_HASH.mainnet ? { limits: devnetLimits() } : {}) });
 prices.onReading = tick;
-void every(3_000, look, "markets", (ms) => new Promise((ok) => { wake = ok; setTimeout(ok, ms); })); void every(600_000, () => volumes.read([...markets.values()].flatMap(poolsOf)), "volume");
+void every(3_000, look, "markets", (ms) => new Promise((ok) => { wake = ok; setTimeout(ok, ms); })); void every(3_000, () => readFeeds(feedsOf([...markets.values()])), "price feeds"); void every(600_000, () => volumes.read([...markets.values()].flatMap(poolsOf)), "volume");
 http.createServer((q, r) => {
   const u = new URL(q.url ?? "/", "http://x");
   if (u.pathname === "/ticks") { r.writeHead(200, { "content-type": "application/x-ndjson" }); last.forEach((t) => r.write(t)); outs.add(r); r.on("close", () => outs.delete(r)); return; }
