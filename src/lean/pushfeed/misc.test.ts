@@ -230,7 +230,8 @@ test("with `oneIsEnough` a spare node that is away does not stop a start, and th
   await ring("https://a", "https://away").verifyAll(true); const r = ring("https://away", "https://b"); await r.verifyAll(true); assert.equal(r.index, 1); await assert.rejects(ring("https://a", "https://away").verifyAll(), /endpoint #1/);
   g["https://b"] = MAINNET_GENESIS; await assert.rejects(ring("https://a", "https://b").verifyAll(true), /endpoint #1/); await assert.rejects(ring("https://x", "https://y").verifyAll(true), /no rpc endpoint/);
 });
-test("failover goes past a second node that is away to a third one", async () => {
-  const ring = new EndpointRing(["https://a", "https://b", "https://c"], DEVNET_GENESIS, async (u) => { if (u !== "https://c") throw new Error("away"); return DEVNET_GENESIS; }, () => stub());
-  await assert.rejects(ring.getBalance(SET)); assert.equal(ring.index, 0); await assert.rejects(ring.getBalance(SET)); assert.equal(ring.index, 2);
+test("with `oneIsEnough` a node that never answers does not hold the start up", async () => {
+  const get = (u: string) => (u === "https://a" ? Promise.resolve(DEVNET_GENESIS) : new Promise<string>(() => {})), ring = new EndpointRing(["https://silent", "https://a"], DEVNET_GENESIS, get, stub, () => {}, async () => {}, 0, 20);
+  let timer: ReturnType<typeof setTimeout> | undefined; const got = await Promise.race([ring.verifyAll(true).then(() => ring.index), new Promise<string>((r) => { timer = setTimeout(() => r("still waiting"), 2_000); })]); clearTimeout(timer);
+  assert.equal(got, 1);
 });
