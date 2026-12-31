@@ -36,11 +36,12 @@ interface Plan { name: string; /** seconds the position is left standing before 
 
 async function row(browser: Browser, base: string, plan: Plan) {
   const r: any = { name: plan.name, ok: false }; results.push(r);
-  const ctx = await browser.newContext({ baseURL: base, viewport: { width: 1440, height: 900 } }), kp = Keypair.generate(), signer = new Signer(kp), w = kp.publicKey.toBase58(), noise: string[] = [];
-  await ctx.route((u) => !["127.0.0.1", "localhost"].includes(u.hostname), (x) => x.abort());
+  const ctx = await browser.newContext({ baseURL: base, viewport: { width: 1440, height: 900 }, ignoreHTTPSErrors: true, bypassCSP: true }), kp = Keypair.generate(), signer = new Signer(kp), w = kp.publicKey.toBase58(), noise: string[] = [];
+  await ctx.route((u) => !["127.0.0.1", "localhost", "devnet.percolator.trade"].includes(u.hostname), (x) => x.abort());
   await installWallet(ctx, signer);
   const page = await ctx.newPage(); page.setDefaultTimeout(45_000); await listen(page);
   page.on("console", (m) => { if (m.type() === "error") noise.push(m.text().slice(0, 200)); });
+  page.on("response", (x) => { if (x.status() >= 400) noise.push(`${x.status()} ${new URL(x.url()).pathname.slice(0, 80)}`); });
   const tag = plan.name.replace(/\W+/g, "-"), shot = (n: string) => page.screenshot({ path: path.join(OUT, `${tag}-${n}.png`) }).catch(() => {});
   let tKill = 0;
   try {

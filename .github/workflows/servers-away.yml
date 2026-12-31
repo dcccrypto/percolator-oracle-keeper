@@ -85,18 +85,23 @@ jobs:
           DEVNET_RPC_URL=http://127.0.0.1:9100
           DEVNET_RPC_FALLBACK_URLS=
           RPC_RATE_LIMIT_PER_WINDOW=100000
+          LEAN_PUSHFEED_PROGRAM=$(j "d['programs']['push_feed']['id']")
+          LEAN_PUSHFEED_SET=$(j "d['singletons']['pushSet']")
           LEAN_PROGRAM_IDS=$(j "','.join(p['id'] for p in d['programs'].values())")
           EOF
           set -a; . <(grep -v '^NEXT_PUBLIC_LEAN_DEPLOYMENT=' $WORK/app.env); export NEXT_PUBLIC_LEAN_DEPLOYMENT="$(sed -n 's/^NEXT_PUBLIC_LEAN_DEPLOYMENT=//p' $WORK/app.env)"; set +a
           cd page; (npx --yes pnpm@9 --filter @percolator/shared build || true); (cd app && npx next build > $WORK/logs/build.log 2>&1) || { tail -60 $WORK/logs/build.log; exit 1; }
-          bash $KEEPER/lab-away/stack.sh start app
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=devnet.percolator.trade -addext subjectAltName=DNS:devnet.percolator.trade -keyout $WORK/tls.key -out $WORK/tls.crt 2>/dev/null
+          bash $KEEPER/lab-away/stack.sh start app tls
           for i in $(seq 60); do curl -sf -o /dev/null http://127.0.0.1:3000/ && break; sleep 2; done
+          curl -sk --resolve devnet.percolator.trade:3443:127.0.0.1 -H 'origin: https://devnet.percolator.trade:3443' -H 'content-type: application/json' https://devnet.percolator.trade:3443/api/rpc -d '{"jsonrpc":"2.0","id":1,"method":"getSlot"}' | head -c 200; echo
+          curl -sk --resolve devnet.percolator.trade:3443:127.0.0.1 https://devnet.percolator.trade:3443/api/lean/feeds | head -c 600; echo
           curl -sS -o /dev/null -w "trade page %{http_code}\n" http://127.0.0.1:3000/trade/$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['pool']['market'])" $KEEPER/lab-away/market.json)
       - name: The rows
         run: |
           cp $KEEPER/lab-away/away.spec.ts page/e2e/lean-devnet/away.spec.ts
           cd page; npx playwright install --with-deps chromium >/dev/null
-          LEAN_E2E_BASE_URL=http://127.0.0.1:3000 LEAN_E2E_OUT=$WORK/out STACK=$KEEPER/lab-away/stack.sh MARKET=$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['pool']['market'])" $KEEPER/lab-away/market.json) npx playwright test -c e2e/lean-devnet away.spec
+          LEAN_E2E_HOSTMAP=1 LEAN_E2E_BASE_URL=https://devnet.percolator.trade:3443 LEAN_E2E_OUT=$WORK/out STACK=$KEEPER/lab-away/stack.sh MARKET=$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['pool']['market'])" $KEEPER/lab-away/market.json) npx playwright test -c e2e/lean-devnet away.spec
       - if: always()
         run: |
           mkdir -p up; cp -r $WORK/out $WORK/logs up/ 2>/dev/null; cp $WORK/run/*.json up/ 2>/dev/null; rm -f up/s[0-9].json

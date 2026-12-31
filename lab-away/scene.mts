@@ -33,6 +33,16 @@ async function wishes(wallet: any, since: number) {
   }
   return out.reverse();
 }
+/** the token's announcement, as a launcher of a feed writes it: a copy of accounts carries no history. Anyone may write it; it counts because the feed account holds its hash */
+async function announce() {
+  const feeds = JSON.parse(fs.readFileSync(`${H}/feeds.json`, "utf8")).feeds, set = pk(man.singletons.pushSet), log = PublicKey.findProgramAddressSync([Buffer.from("percolator-feed-log"), set.toBuffer()], pk(man.programs.push_feed.id))[0];
+  for (const f of feeds) {
+    const carry = SystemProgram.transfer({ fromPubkey: admin.publicKey, toPubkey: admin.publicKey, lamports: 0 }); carry.keys.push(m(log, false, false));
+    await sendAndConfirmTransaction(c, new Transaction().add(carry, new TransactionInstruction({ programId: pk("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"), keys: [], data: Buffer.from(JSON.stringify(f.event)) })), [admin], { commitment: "confirmed" });
+  }
+  console.log(`announced ${feeds.length} token`);
+}
+await announce();
 http.createServer(async (q, s) => {
   const u = new URL(q.url!, "http://x"), w = u.searchParams.get("wallet"); s.setHeader("content-type", "application/json");
   try {

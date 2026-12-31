@@ -21,6 +21,7 @@ P
    wishes) e="LEAN_RPC_FALLBACKS=http://127.0.0.1:9110,http://127.0.0.1:9120 LEAN_RPC_PER_MIN=60 LEAN_WISH_BEHIND=0 LEAN_WISH_WS=ws://127.0.0.1:9101,ws://127.0.0.1:9111,ws://127.0.0.1:9121";; esac
    run $n $K env LEAN_KEEPER=$n LEAN_CLUSTER=devnet LEAN_STACK_MANIFEST=$M LEAN_RPC_URL=http://127.0.0.1:9100 $e LEAN_KEYPAIR=$W/keys/$n.json LEAN_HEALTH_FILE=$W/run/health-$n.json $TS src/lean-keeper.ts --live;;
  app) run $n $APP/app npx next start -p 3000;;
+ tls) run $n $H env WORK=$W node $H/tls.mjs;;
  esac; }
 c=$1; shift
 for n in "$@"; do p=$(cat $W/pids/$n.pid 2>/dev/null); case $c in
