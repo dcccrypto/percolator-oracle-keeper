@@ -216,3 +216,75 @@ test("lean-service.sh: devnet stays the default (live, public fallback); mainnet
   assert.match(service({ LEAN_PRICE_SOURCE: "mock" }).out, /pyth only/);
   assert.ok(!/x\.invalid/.test(service({ ...main, LEAN_RPC_URL: "https://x.invalid", CONFIRM_MAINNET: "yes" }).out), "no url in the output");
 });
+
+// ---------------------------------------------------------------- claim (b): plain http:// HERMES_URL would send the key in clear
+test("HERMES_URL on mainnet must be https (loopback http allowed), with or without a key, never echoing the url; public spellings still need a key", () => {
+  for (const url of ["http://hermes.provider.example", "http://hermes.pyth.network", "http://localhost.example.com", "ftp://x.example", "hermes.provider.example"]) {
+    for (const key of [{}, { PYTH_KEY: "secret-key" }, { HERMES_KEY_FILE: "/f" }]) {
+      assert.throws(
+        () => assertMainnetPriceSetup("mainnet", { ...key, HERMES_URL: url }),
+        (e: Error) => /HERMES_URL (must be https|is not a URL)/.test(e.message) && !e.message.includes(url) && !e.message.includes("secret-key"),
+        url,
+      );
+    }
+  }
+  for (const url of ["https://hermes.provider.example/x", "http://127.0.0.1:8080", "http://localhost:8080"]) {
+    assert.doesNotThrow(() => assertMainnetPriceSetup("mainnet", { HERMES_URL: url }));
+  }
+  for (const url of ["https://HERMES.pyth.network", "https://hermes.pyth.network:443/", "https://hermes.pyth.network/v2", "https://hermes.pyth.network./"]) {
+    assert.throws(() => assertMainnetPriceSetup("mainnet", { HERMES_URL: url }), /Hermes credential/, url);
+  }
+  assert.doesNotThrow(() => assertMainnetPriceSetup("devnet", { HERMES_URL: "http://hermes.provider.example" }));
+});
+
+// ---------------------------------------------------------------- claim (c): contradictory settings in mainnet-guard.ts
+test("contradictory manifest cluster fields (network vs cluster) are refused on every cluster; agreement is fine", () => {
+  for (const [network, cluster] of [["mainnet-beta", "devnet"], ["devnet", "mainnet-beta"], ["mainnet", "local"]]) {
+    for (const run of ["mainnet", "devnet", "local"] as const) {
+      assert.throws(
+        () => assertManifestForCluster(run, { ...mainnetManifest(), network, cluster, genesisHash: run === "local" ? undefined : GENESIS_HASH[run] }),
+        /names two clusters/,
+        `${network} vs ${cluster} on ${run}`,
+      );
+    }
+  }
+  assert.throws(() => resolveStackCluster({ network: "devnet", cluster: "mainnet-beta", genesisHash: GENESIS_HASH.devnet }, {}), /names two clusters/);
+  assert.throws(() => assertManifestForCluster("mainnet", { ...mainnetManifest(), network: "mainnet-beta", cluster: "moon" }), /unknown cluster/);
+  assert.doesNotThrow(() => assertManifestForCluster("mainnet", { ...mainnetManifest(), network: "mainnet-beta", cluster: "mainnet" }));
+});
+
+test("contradictory env settings in mainnet-guard.ts are refused (LEAN_CLUSTER vs mainnet run, LEAN_PRICE_SOURCE=mock on mainnet)", () => {
+  for (const badCluster of ["devnet", "local", "testnet"]) {
+    assert.throws(
+      () => assertMainnetRun("mainnet", { LEAN_CLUSTER: badCluster, CONFIRM_MAINNET: "yes" }, true),
+      /contradicts LEAN_CLUSTER/,
+      badCluster,
+    );
+  }
+  assert.throws(
+    () => assertMainnetPriceSetup("mainnet", { PYTH_KEY: "k", LEAN_PRICE_SOURCE: "mock" }),
+    /refused on mainnet/,
+  );
+  assert.doesNotThrow(() => assertMainnetPriceSetup("mainnet", { PYTH_KEY: "k", LEAN_PRICE_SOURCE: "pyth" }));
+});
+
+test("the keeper's HERMES_URL must be https on every cluster (loopback http allowed): the key goes along in a header", () => {
+  for (const cluster of ["local", "devnet", "mainnet"] as const) {
+    for (const key of [{}, { PYTH_KEY: "secret-key" }]) {
+      for (const url of ["http://hermes.provider.example", "http://localhost.example.com", "hermes.provider.example"]) {
+        assert.throws(() => withHermesKey({ ...key, HERMES_URL: url }, cluster), (e: Error) => /HERMES_URL (must be https \(|must be https on|is not a URL)/.test(e.message) && !e.message.includes(url) && !e.message.includes("secret-key"), `${cluster} ${url}`);
+      }
+      for (const url of ["https://hermes.provider.example/x", "http://127.0.0.1:8080", "http://localhost:8080", ""]) {
+        assert.doesNotThrow(() => withHermesKey({ ...key, HERMES_URL: url }, cluster), `${cluster} ${url}`);
+      }
+    }
+  }
+});
+
+test("HERMES_URL with user:password@ is refused by the keeper on every cluster and by the mainnet guard, and not printed", () => {
+  for (const url of ["https://user:pa55word@hermes.provider.example", "https://pa55word@hermes.provider.example"]) {
+    const said = (e: Error) => /must not carry user:password@/.test(e.message) && !e.message.includes("pa55word");
+    for (const cluster of ["local", "devnet", "mainnet"] as const) assert.throws(() => withHermesKey({ HERMES_URL: url }, cluster), said, `${cluster} ${url}`);
+    assert.throws(() => assertMainnetPriceSetup("mainnet", { HERMES_URL: url, PYTH_KEY: "k" }), said, url);
+  }
+});
