@@ -56,11 +56,13 @@ export class PythPusher {
   constructor(private readonly o: PusherOpts) {
     this.shard = o.shardId ?? 0;
     this.rpcMs = o.rpcTimeoutMs ?? 10_000;
-    if (o.hermesUrl && o.hermesKey) {
+    if (o.hermesUrl) {
       let u: URL;
       try { u = new URL(o.hermesUrl); } catch { throw new Error("pyth pusher: hermesUrl is not a URL (value withheld)"); }
+      // fetch refuses such an address and quotes it whole in its error, which goes to the log and the health file
+      if (u.username || u.password) throw new Error("pyth pusher: hermesUrl must not carry user:password@ (value withheld)");
       const loopback = u.hostname === "127.0.0.1" || u.hostname === "localhost";
-      if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) throw new Error("pyth pusher: hermesUrl must be https when a Hermes key is set (http only for 127.0.0.1 / localhost)");
+      if (o.hermesKey && u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) throw new Error("pyth pusher: hermesUrl must be https when a Hermes key is set (http only for 127.0.0.1 / localhost)");
     }
     for (const f of o.feeds) {
       const want = derivePythPriceFeedAccount(this.shard, f.feedId).toBase58();

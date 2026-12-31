@@ -280,3 +280,11 @@ test("the keeper's HERMES_URL must be https on every cluster (loopback http allo
     }
   }
 });
+
+test("HERMES_URL with user:password@ is refused by the keeper on every cluster and by the mainnet guard, and not printed", () => {
+  for (const url of ["https://user:pa55word@hermes.provider.example", "https://pa55word@hermes.provider.example"]) {
+    const said = (e: Error) => /must not carry user:password@/.test(e.message) && !e.message.includes("pa55word");
+    for (const cluster of ["local", "devnet", "mainnet"] as const) assert.throws(() => withHermesKey({ HERMES_URL: url }, cluster), said, `${cluster} ${url}`);
+    assert.throws(() => assertMainnetPriceSetup("mainnet", { HERMES_URL: url, PYTH_KEY: "k" }), said, url);
+  }
+});

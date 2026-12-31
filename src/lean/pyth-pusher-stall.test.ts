@@ -151,3 +151,12 @@ test("null statuses: polling stops at confirmTimeoutMs and no pause reaches past
   await assert.rejects(() => beforeWatchdog(p.pushOnce(), 1_000), /not confirmed in time/);
   assert.ok(waits.length > 0 && waits.every((w) => w <= 80), `sleep must not exceed remaining deadline, got ${JSON.stringify(waits)}`);
 });
+
+test("PythPusher: a hermesUrl with user:password@ is refused, with or without a key, and not printed (fetch would quote it whole in its error)", () => {
+  const feeds = [{ name: "BTC", feedId: BTC, pda: derivePythPriceFeedAccount(0, BTC).toBase58() }];
+  for (const url of ["https://user:pa55word@hermes.provider.example", "https://pa55word@hermes.provider.example", "http://user:pa55word@127.0.0.1:8080"]) {
+    for (const key of [{}, { hermesKey: "super-secret-token" }]) {
+      assert.throws(() => new PythPusher({ conn: {} as never, payer: Keypair.generate(), feeds, hermesUrl: url, ...key }), (e: Error) => /must not carry user:password@/.test(e.message) && !e.message.includes("pa55word"), url);
+    }
+  }
+});

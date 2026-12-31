@@ -69,3 +69,29 @@ test("pusher boot against an answering node: it gets past the genesis check, run
     assert.match(r.out, /push failed \(1 in a row\): hermes/);
   } finally { srv.close(); srv.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("pusher boot with user:password@ in HERMES_URL: refused at start, the password is not printed", async () => {
+  const srv = http.createServer((req, res) => {
+    let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ jsonrpc: "2.0", id: JSON.parse(b).id, result: GENESIS_HASH.devnet })); });
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  srv.unref();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pusher-entry-"));
+  const manifest = path.join(dir, "stack.json"), key = path.join(dir, "throwaway.json");
+  const BTC = "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43";
+  fs.writeFileSync(manifest, JSON.stringify({ genesisHash: GENESIS_HASH.devnet, pythFeeds: { BTC: { feedId: BTC, pda: derivePythPriceFeedAccount(0, BTC).toBase58() } } }));
+  fs.writeFileSync(key, JSON.stringify([...Keypair.generate().secretKey]), { mode: 0o600 });
+  const env = { PATH: process.env.PATH ?? "", LEAN_STACK_MANIFEST: manifest, LEAN_KEYPAIR: key, LEAN_RPC_URL: `http://127.0.0.1:${(srv.address() as net.AddressInfo).port}`, PUSH_FEEDS: "BTC", PUSH_EVERY_MS: "1000", HERMES_URL: "https://user:pa55word@127.0.0.1:1" };
+  try {
+    const r = await new Promise<{ code: number | null; out: string }>((resolve) => {
+      const p = spawn(process.execPath, ["--import", "tsx/esm", "src/lean-pyth-pusher.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
+      let out = ""; const on = (d: unknown) => { out += String(d); if (out.includes("push failed")) p.kill("SIGTERM"); };
+      p.stdout.on("data", on); p.stderr.on("data", on);
+      const t = setTimeout(() => p.kill("SIGKILL"), 30_000);
+      p.on("exit", (code) => { clearTimeout(t); resolve({ code, out }); });
+    });
+    assert.doesNotMatch(r.out, /pa55word/);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /must not carry user:password@/);
+  } finally { srv.close(); srv.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

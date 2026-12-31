@@ -105,6 +105,13 @@ export function assertMainnetRpcUrl(url: string, what: string, where = " on main
   if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) throw new Error(`${what} must be https${where} (http only for 127.0.0.1 / localhost)`);
 }
 
+/** HERMES_URL: https (loopback may be http) and no `user:password@`: fetch refuses such an address and quotes it whole in its error, which goes to the log. Never echoes the url. */
+export function assertHermesUrl(url: string, where?: string): void {
+  assertMainnetRpcUrl(url, "HERMES_URL", where);
+  const u = new URL(url);
+  if (u.username || u.password) throw new Error("HERMES_URL must not carry user:password@ (value withheld)");
+}
+
 /** `ls -led` output of a path: an extended ACL shows as a `+` after the mode string and/or as numbered entry lines (`0: group:everyone allow read`) */
 export function lsShowsAcl(out: string): boolean {
   const lines = out.split("\n");
@@ -137,7 +144,7 @@ export function assertMainnetPriceSetup(cluster: LeanCluster, env: Readonly<Reco
   for (const k of ["LEAN_TARGETS_FILE", "LEAN_RELAY_TARGETS_FILE", "LEAN_FEED_KEYPAIR", "LEAN_LOCAL_ADMIN_RPC"]) if (env[k]?.trim()) throw new Error(`${k} is a mock-price fixture and is refused on mainnet`);
   const hasKey = !!(env.PYTH_KEY?.trim() || env.HERMES_KEY_FILE?.trim());
   const url = env.HERMES_URL?.trim();
-  if (url) assertMainnetRpcUrl(url, "HERMES_URL"); // the key goes along in a header
+  if (url) assertHermesUrl(url); // the key goes along in a header
   const customUrl = !!url && new URL(url).hostname.replace(/\.$/, "") !== "hermes.pyth.network";
   if (!hasKey && !customUrl) throw new Error("mainnet needs a Hermes credential: HERMES_KEY_FILE (a 0600 file with the key) or PYTH_KEY, or HERMES_URL of your own / a provider's Hermes (the public hermes.pyth.network answers 401 without a key)");
 }
@@ -196,7 +203,7 @@ export function loadKeypairFile(path: string, o: { cluster: LeanCluster; what: s
 export function withHermesKey(env: Readonly<Record<string, string | undefined>>, cluster: LeanCluster, warn?: (l: string) => void, fsx?: FsLike): Record<string, string | undefined> {
   // the keeper sends the key to HERMES_URL in a header, so this holds on every cluster, not only on mainnet
   const url = env.HERMES_URL?.trim();
-  if (url) assertMainnetRpcUrl(url, "HERMES_URL", "");
+  if (url) assertHermesUrl(url, "");
   if (env.PYTH_KEY?.trim() || !env.HERMES_KEY_FILE?.trim()) return { ...env };
   const key = readSecretFile(env.HERMES_KEY_FILE.trim(), { cluster, what: "HERMES_KEY_FILE", ...(warn ? { warn } : {}), ...(fsx ? { fsx } : {}) }).split("\n")[0].trim();
   if (!key) throw new Error("HERMES_KEY_FILE is empty");
