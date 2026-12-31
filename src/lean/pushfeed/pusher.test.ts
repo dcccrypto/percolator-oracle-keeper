@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AddressLookupTableAccount, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, VersionedTransaction, type AccountInfo } from "@solana/web3.js";
+import { AddressLookupTableAccount, ComputeBudgetProgram, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, VersionedTransaction, type AccountInfo } from "@solana/web3.js";
 import { KEYS_MAX, KIND, parseFeed } from "./client.ts";
 import type { PusherConn } from "./endpoints.ts";
 import { loadPolicy, type LoadedPolicy, type Policy } from "./policy.ts";
@@ -337,6 +337,11 @@ test("`keepYoung`: a post goes out before its time when the feed itself is older
     const r = rig({ prices: pricesOf(() => said(r.now.ms, 100, 1, 0)), opts: { keepYoung } }), feed = r.conn.accounts.get(r.policies[0]!.policy.feed)!; feed.data.writeBigUInt64LE(BigInt(r.conn.slot), 24); await r.pusher.init(); await r.pusher.tick();
     r.now.ms += 2_000; feed.data.writeBigUInt64LE(BigInt(r.conn.slot - behind), 24); await r.pusher.tick(); assert.equal(r.conn.sent.length, posts, `${keepYoung} ${behind}`);
   }
+});
+test("`fee`: a Post that did not land makes the next one offer twice as much for its place, up to the most", async () => {
+  const r = rig({ opts: { fee: { units: 200_000, microLamports: 10, mostMicroLamports: 30 } } }); r.conn.mode = "error"; await r.pusher.init(); for (let i = 0; i < 4; i++) { await r.pusher.tick(); r.now.ms += 2_000; }
+  const offered = r.conn.sent.map((raw) => { const m = VersionedTransaction.deserialize(raw).message, ix = m.compiledInstructions.find((x) => m.staticAccountKeys[x.programIdIndex]!.equals(ComputeBudgetProgram.programId) && x.data[0] === 3)!; return Number(Buffer.from(ix.data).readBigUInt64LE(1)); });
+  assert.deepEqual(offered, [10, 20, 30, 30]);
 });
 test("50,000 random clocks: a price of at most 10 s is never said to be from the chain's future, nor older than 10 s and a second, nor younger than it is by more than the chain is behind", () => {
   let seed = 5; const r = () => ((seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647); let now = 1_800_000_000, chain = now, stored = 0n;
