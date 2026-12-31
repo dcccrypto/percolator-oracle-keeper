@@ -167,8 +167,8 @@ export class World {
   }
 
   // ---- launches, exactly the instructions that the app sends
-  launchIxs(feed: Feed, o: { terms?: Partial<LC.LaunchParams>; guardian?: PublicKey; relay?: Partial<FR.InitRelayParams>; cls?: 0 | 1; cfg?: PublicKey } = {}) {
-    const P = this.ids, market = Keypair.generate(), record = Keypair.generate(), relay = Keypair.generate(), creator = Keypair.generate(); this.set(creator.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000);
+  launchIxs(feed: Feed, o: { terms?: Partial<LC.LaunchParams>; guardian?: PublicKey; relay?: Partial<FR.InitRelayParams>; cls?: 0 | 1; cfg?: PublicKey; /** else a new one each time */ creator?: Keypair } = {}) {
+    const P = this.ids, market = Keypair.generate(), record = Keypair.generate(), relay = Keypair.generate(), creator = o.creator ?? Keypair.generate(); this.set(creator.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000);
     const [split, bump] = LC.deriveSplitPda(P.launcher, record.publicKey), [pool, bufBump] = LC.deriveBufferPool(P.insurance_module, market.publicKey, ...WAITS), [pda, pdaBump] = FR.deriveRelayPda(P.feed_relay, relay.publicKey), pay = this.admin.publicKey, cfg = o.cfg ?? this.launcherCfg.publicKey;
     const [adapterPda, adapterBump] = core.deriveOracleAuth(P.oracle_adapter, relay.publicKey), adapter = o.cls === 0;
     const first = [core.createProgramAccount({ payer: pay, account: market.publicKey, programId: P.percolator, space: core.MARKET_SIZE }), core.createProgramAccount({ payer: pay, account: record.publicKey, programId: P.launcher, space: LC.MARKET_RECORD_SIZE }),
