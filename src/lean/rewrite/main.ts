@@ -33,7 +33,7 @@ export function watchUrl(env: Env, cluster: string): string | null {
  * And it asks for a subscription again the moment that fails. On a socket that a node takes and cuts at once calls fail without waiting, so that can go round for ever and no timer of the process runs again. So a failed ask is held back:
  * the one change by which web3.js puts that subscription back to be asked (or, after a failed unsubscribe, back to subscribed) is made 250 ms later, unless web3.js has changed the subscription meanwhile (the socket closed). Timers run,
  * and the news of a closed socket can come. The call itself and the prices are left to web3.js: one step more on the call and it drops, without a word, a first price read together with the answer; a price held back can meet an id that the node
- * has given again. A refused unsubscribe goes back to subscribed only on the socket it was made on: on another one, or while that one is away at the 250 ms, it is pending, so web3.js asks anew or forgets it and the old id is never sent on the next socket */
+ * has given again. A refused unsubscribe goes back to subscribed only on the socket it was made on: on another one, or while that one is away at the 250 ms, it is pending, so web3.js asks anew or forgets it and the old id is never sent on the next socket. After a clean close (1000) web3.js only opens the next socket and leaves every subscription with its old id, so each one is set to pending here as for the other codes, and the callbacks by old id are dropped */
 export function patient(conn: Connection): Connection {
   const c = conn as any, ws = c._rpcWebSocket, first = 1_000; if (typeof ws?.on !== "function") return conn; let ms = first; const set = (x: number) => { ms = ws.reconnect_interval = x; };
   if (typeof c._setSubscription === "function") {
@@ -43,7 +43,10 @@ export function patient(conn: Connection): Connection {
       if (!failed) set(hash, next); else { const generation = c._rpcWebSocketGeneration, socket = ws.underlyingSocket; setTimeout(() => { if (c._subscriptionsByHash[hash] === now) { const same = generation === c._rpcWebSocketGeneration && socket === ws.underlyingSocket && c._rpcWebSocketConnected; set(hash, same ? next : { ...next, state: "pending" }); void c._updateSubscriptions(); } }, 250); }
     };
   }
-  ws.on("error", () => set(Math.min(60_000, ms * 2))); ws.on("open", () => set(first)); return conn;
+  ws.on("error", () => set(Math.min(60_000, ms * 2))); ws.on("open", () => set(first));
+  // web3.js's own close listener, registered first, has already asked for the next socket if there are subscriptions: this only marks them and never asks for a socket itself. With none (an idle close) it does nothing
+  ws.on("close", (code: number) => { if (code !== 1000 || typeof c._setSubscription !== "function") return; c._subscriptionCallbacksByServerSubscriptionId = {}; for (const hash of Object.keys(c._subscriptionsByHash ?? {})) c._setSubscription(hash, { ...c._subscriptionsByHash[hash], state: "pending" }); });
+  return conn;
 }
 
 /** which process */
