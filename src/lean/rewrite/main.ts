@@ -29,9 +29,20 @@ export function watchUrl(env: Env, cluster: string): string | null {
   if (!/^wss?:\/\//.test(raw)) throw new Error("LEAN_WS_URL must start with wss:// or ws://"); if (cluster === "mainnet" && !/^wss:\/\//.test(raw) && !/^ws:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(raw)) throw new Error("LEAN_WS_URL must be wss:// on mainnet"); return raw;
 }
 
-/** web3.js opens a refused websocket again every second, for ever, and the refusals count against our address: here the pause doubles, up to a minute, until it opens */
+/** web3.js opens a refused websocket again every second, for ever, and the refusals count against our address: here the pause of that retry doubles, up to a minute, until it opens.
+ * And it asks for a subscription again the moment that fails. On a socket that a node takes and cuts at once calls fail without waiting, so that can go round for ever and no timer of the process runs again. So a failed ask is held back:
+ * the one change by which web3.js puts that subscription back to be asked (or, after a failed unsubscribe, back to subscribed) is made 250 ms later, unless web3.js has changed the subscription meanwhile (the socket closed). Timers run,
+ * and the news of a closed socket can come. The call itself and the prices are left to web3.js: one step more on the call and it drops, without a word, a first price read together with the answer; a price held back can meet an id that the node
+ * has given again */
 export function patient(conn: Connection): Connection {
-  const ws = (conn as any)._rpcWebSocket, first = 1_000; if (typeof ws?.on !== "function") return conn; let ms = first; const set = (x: number) => { ms = ws.reconnect_interval = x; };
+  const c = conn as any, ws = c._rpcWebSocket, first = 1_000; if (typeof ws?.on !== "function") return conn; let ms = first; const set = (x: number) => { ms = ws.reconnect_interval = x; };
+  if (typeof c._setSubscription === "function") {
+    const set = c._setSubscription.bind(c);
+    c._setSubscription = (hash: string, next: { state: string }) => {
+      const now = c._subscriptionsByHash[hash], failed = c._rpcWebSocketConnected && ((now?.state === "subscribing" && next.state === "pending") || (now?.state === "unsubscribing" && next.state === "subscribed"));
+      if (!failed) set(hash, next); else setTimeout(() => { if (c._subscriptionsByHash[hash] === now) { set(hash, next); void c._updateSubscriptions(); } }, 250);
+    };
+  }
   ws.on("error", () => set(Math.min(60_000, ms * 2))); ws.on("open", () => set(first)); return conn;
 }
 
