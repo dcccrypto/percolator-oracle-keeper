@@ -61,12 +61,14 @@ function ask() {
   question = Promise.race([ours.ask(without), late]).then((more) => { if (more) wake(); }, (e) => log(`new markets wait: ${errText(e)}`)).finally(() => { asking = false; late.catch(() => {}); });
 }
 
+/** One that does not answer is as one that refuses: what is known is served without it. At a start everybody waits for it, so it has 5 s; while it runs nobody does */
+const inTime = <T>(p: Promise<T>): Promise<T> => { const ms = prices ? 20_000 : 5_000; let t: NodeJS.Timeout; return Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new Said(`no answer in ${ms / 1_000} s`)), ms); })]).finally(() => clearTimeout(t)); };
 async function find(): Promise<Market[]> {
   const lists = S.feeds.flatMap((f) => { try { const { feeds, served } = JSON.parse(fs.readFileSync(f, "utf8")) as { feeds: { event: FeedEvent }[]; served?: string[] }; if (!Array.isArray(served)) return []; const on = new Set(served); return [new Map(feeds.filter((x) => on.has(x.event.f)).map((x) => [x.event.f, x.event]))]; } catch { return []; } }), most = Math.floor(S.feeds.length / 2) + 1;
   if (lists.length < most) throw new Said(`${lists.length} of ${S.feeds.length} robots' files say who is served`);
   const events = new Map(lists.flatMap((l) => [...l]).filter(([f]) => lists.filter((l) => l.has(f)).length >= most));
   // "confirmed": what is kept is not from a state that is taken back
-  const [cfgs, relays] = await Promise.all([[S.stack.controller, RC_CFG_SIZE] as const, [S.stack.relay, RELAY_CFG_SIZE] as const].map(([p, dataSize]) => S.conn.getProgramAccounts(p, { commitment: "confirmed", filters: [{ dataSize }] }).catch((e) => { log(`accounts of ${p.toBase58()}: ${errText(e)}`); return []; })));
+  const [cfgs, relays] = await Promise.all([[S.stack.controller, RC_CFG_SIZE] as const, [S.stack.relay, RELAY_CFG_SIZE] as const].map(([p, dataSize]) => inTime(S.conn.getProgramAccounts(p, { commitment: "confirmed", filters: [{ dataSize }] })).catch((e) => { log(`accounts of ${p.toBase58()}: ${errText(e)}`); return []; })));
   const pools = cfgs!.flatMap((x) => { const d = x.account.data as Buffer, k = (o: number) => new PublicKey(d.subarray(o, o + 32)).toBase58(); return d.readUInt32LE(0) === 0x43524c50 && d[7] === V_ORDERS && k(8) === S.stack.core ? [{ id: x.pubkey.toBase58(), dex: k(40), market: k(72), lp: k(104), marketId: d.readBigUInt64LE(232) }] : []; });
   const by = new Map(relays!.map((r) => [r.pubkey.toBase58(), r.account.data as Buffer]));
   for (const [id, r] of before) { const d = by.get(r.relayCfg), c = d && relayOf(d); if (!d) continue; before.delete(id); if (c?.market.toBase58() === r.pool.market) seen(ours.add({ market: r.pool.market, marketId: c.marketId }, r.pool.dex, r.relayCfg), id, r.pool.lpPortfolio); }
@@ -76,7 +78,7 @@ async function find(): Promise<Market[]> {
   const found = [...ours.all()].flatMap((m) => { const e = m.feed && events.get(m.feed); return e ? m.pools.map((p) => ({ ...m, id: p.id, lp: p.lp, feed: m.feed!, e })) : []; });
   const out: Market[] = [];
   for (let i = 0; i < found.length; i += 100) {
-    const part = found.slice(i, i + 100), infos = await S.conn.getMultipleAccountsInfo(part.map((f) => new PublicKey(f.feed))).catch((e) => { log(`markets: ${errText(e)}, asked for the price feeds`); return []; });
+    const part = found.slice(i, i + 100), infos = await inTime(S.conn.getMultipleAccountsInfo(part.map((f) => new PublicKey(f.feed)))).catch((e) => { log(`markets: ${errText(e)}, asked for the price feeds`); return []; });
     part.forEach((f, j) => {
       const a = infos[j], me = f.id, policy = expandUserPolicy(f.e), cfg = marketOf(me, policy); if (!cfg) return;
       /* not shown: as it was; at a start nothing may be opened until it is */ const capUsd = (a ? parseAnyFeed(a.data as Buffer)?.limited?.capUsd : markets.get(me)?.capUsd) ?? 0n;
@@ -103,7 +105,7 @@ function tick(id: string, r: Reading) {
 const every = async (ms: number, f: () => Promise<void>, what: string, pause: (ms: number) => Promise<void> = sleep) => { for (;;) { try { await f(); } catch (e) { log(`${what}: ${errText(e)}`); } await pause(ms); } };
 
 let prices: ReturnType<typeof createPrices> | undefined;
-let genesis = ""; for (let i = 0; !genesis; i++) try { genesis = await S.conn.getGenesisHash(); } catch (e) { log(`the stack's chain does not answer: ${errText(e)}`); if (i === 9) process.exit(1); await sleep(1_000); }
+let genesis = ""; for (let i = 0; !genesis; i++) try { genesis = await inTime(S.conn.getGenesisHash()); } catch (e) { log(`the stack's chain does not answer: ${errText(e)}`); if (i === 9) process.exit(1); await sleep(1_000); }
 if (!fs.existsSync(S.markets)) fs.writeFileSync(S.markets, "[]");
 try { await look(); /* nothing is known, so nobody waits */ if (!markets.size) { await Promise.race([question, sleep(5_000)]); await look(); } } catch (e) { log(`markets: ${errText(e)}`); }
 prices = createPrices({ now: Date.now, sleep, fetch, log, store: fileStore(`${S.markets}.room`) }, { providers: S.providers, markets: cfgs(), devnet: genesis !== GENESIS_HASH.mainnet, chain: genesis, ...(genesis !== GENESIS_HASH.mainnet ? { limits: devnetLimits() } : {}) });
