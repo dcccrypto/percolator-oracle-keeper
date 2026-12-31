@@ -130,3 +130,15 @@ test("the real websocket: an unsubscribe the node refuses, and a clean close 100
     assert.deepEqual(node.unsubscribed(), ["1:2"], "the refused unsubscribe, and nothing on the next socket: `2:` would be the old id on another socket");
   } finally { const ws = (c as any)._rpcWebSocket; ws.call = () => new Promise(() => undefined); ws.reconnect = false; ws.socket?.close(); node.stop(); console.error = said; }
 });
+test("the real websocket: a clean close of the socket by the node: both prices are asked anew on the next socket and come again, and a price given up after it is unsubscribed with its new id", async () => {
+  const node = await wsNode(0, "cleanClose"), c = patient(new Connection("http://127.0.0.1:1", { wsEndpoint: node.url, commitment: "processed" })), seen: string[] = [], said = console.error; console.error = () => undefined;
+  const push = Keypair.generate().publicKey, one = Keypair.generate().publicKey;
+  try {
+    const w = new Watch({ conn: c, push, now: () => 0, log: () => undefined, hit: (k, a) => seen.push(`${k === push.toBase58() ? "feeds" : "one"} ${a.slot}`) });
+    w.keep([one]); await until(() => seen.length >= 8);
+    for (const of of ["feeds", "one"]) assert.deepEqual(seen.filter((x) => x.startsWith(of)), [1, 2, 1, 2].map((s) => `${of} ${s}`), `${of}, before and after the clean close`);
+    assert.equal(node.asked(), 4, "both subscriptions asked anew on the second socket, not only the prices kept");
+    w.keep([]); await new Promise((r) => setTimeout(r, 700));
+    assert.deepEqual(node.unsubscribed(), ["2:4"], "given up on the second socket, with the id it got there");
+  } finally { const ws = (c as any)._rpcWebSocket; ws.call = () => new Promise(() => undefined); ws.reconnect = false; ws.socket?.close(); node.stop(); console.error = said; }
+});
