@@ -25,7 +25,7 @@ The number is the middle one of the makers. It counts only if
 
 Else there is **no price**, and the robot posts nothing. It never falls back on fewer sources, an older price or a guess.
 
-**What follows:** while one voice lies, a price that comes out is within 1 % of the middle of all the honest ones; while two lie together, within 1 % of one honest source. A single maker that lies moves the number only within what the honest makers say; as one of two fresh makers, by half of its lie at most, and past 1 % there is no price. The common root of Jupiter and Pyth can move it by up to 1 %. A trade costs 1.1 %.
+**What follows:** while one voice lies, or two together, a price that comes out is within 1 % of at least one honest source. A single maker that lies moves the number only within what the honest makers say; as one of two fresh makers, by half of its lie at most, and past 1 % there is no price. The common root of Jupiter and Pyth can move it by up to 1 %. A trade costs 1.1 %.
 
 **An answer that says "no price now"** (a book in an auction, crossed or wider than 0.5 %; a Pyth price in doubt by more than that; pools that differ) takes back what the source said before. One that is only not reached keeps its word until it is 10 s old.
 

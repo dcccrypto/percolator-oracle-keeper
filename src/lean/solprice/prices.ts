@@ -50,7 +50,7 @@ export class SolPrices {
   heard(): Heard[] { return this.voices().map((v) => ({ ...v, asked: this.of.get(v.id as SourceId)!.asked })); }
   /**
    * ms: how far this machine's clock may be behind the true time. Nobody can say a word before he has made it, so a word whose time is ahead of our clock at the answer shows it. The best word of the last minute came 0.1 to 0.65 s after its own
-   * time (30 Dec 2026, eight minutes, three exchanges), so the clock is behind by that best one and 0.65 s at most. The second best host counts: one with a wrong clock changes nothing. The pools and Jupiter write no time of their own.
+   * time (30 Dec 2026, eight minutes, three exchanges), so the clock is behind by that best one and 0.65 s, if that best one is no older than it was measured to be (ORDERS.md). The second best host counts: one with a wrong clock changes nothing. The pools and Jupiter write no time of their own.
    * undefined: fewer than two such hosts have been heard for 20 s, or lately
    */
   slow(): number | undefined {

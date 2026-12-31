@@ -12,7 +12,7 @@ export const MOST_AGE_MS = 4_000;
 export const SAID_BY_MS = 3_000;
 /** ms: with a clock that may be behind by more than this nothing opens; by more than the second one there is no price */
 export const SLOW_MS = 1_000, SLOWEST_MS = 3_000;
-/** ms: a fill lands at most so long after the oldest word in its price was made. The loss is flat until 4.8 s and jumps at 5.2 s (CLOCKS, 30 Dec 2026); slots that suddenly take more than a quarter longer add up to 0.2 s, so it aims at a little
+/** ms: a fill lands at most so long after the oldest word in its price was made. The loss is flat until 4.8 s and jumps at 5.2 s (CLOCKS, 30 Dec 2026); slots that suddenly take more than a quarter longer add up to 0.4 s, so it aims at a little
  *  less. The servers sign it so that the program keeps to it (`landMs`) */
 export const LAND_MS = 4_600;
 /** slots: an honest node names a slot that is 0 to 3 behind the newest one (../price/index.ts) */
