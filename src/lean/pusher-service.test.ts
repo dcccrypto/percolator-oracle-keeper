@@ -145,7 +145,8 @@ test("service loop: a fallback that fails its check does not hide the next one: 
   assert.equal(svc.stats.consecutiveFails, 0);
 });
 
-test("one status poll slower than the call limit, inside the confirmation window: the push is confirmed, as before", async () => {
+/** a healthy node whose status poll answers only after `delayMs` */
+async function slowStatus(delayMs: number): Promise<{ url: string; close: () => void }> {
   const srv = http.createServer((req, res) => {
     let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => {
       const q = JSON.parse(b || "{}"), m = q.method, ctx = { slot: 1 };
@@ -153,20 +154,33 @@ test("one status poll slower than the call limit, inside the confirmation window
         : m === "getMinimumBalanceForRentExemption" ? 1_000_000 : m === "getLatestBlockhash" ? { context: ctx, value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 } }
         : m === "sendTransaction" ? "1111111111111111111111111111111111111111111111111111111111111111"
         : { context: ctx, value: [{ slot: 1, confirmations: 1, err: null, confirmationStatus: "confirmed" }] };
-      setTimeout(() => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ jsonrpc: "2.0", id: q.id, result })); }, m === "getSignatureStatuses" ? 1_500 : 0);
+      setTimeout(() => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ jsonrpc: "2.0", id: q.id, result })); }, m === "getSignatureStatuses" ? delayMs : 0);
     });
   });
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
   srv.unref();
+  return { url: `http://127.0.0.1:${(srv.address() as net.AddressInfo).port}`, close: () => { srv.close(); srv.closeAllConnections(); } };
+}
+
+async function pushWithSlowStatus(delayMs: number, limits: { rpcTimeoutMs?: number; confirmTimeoutMs?: number }): Promise<void> {
+  const n = await slowStatus(delayMs);
   try {
     const svc = new PusherService({
-      payer: Keypair.generate(), feeds, dry: false, urls: [`http://127.0.0.1:${(srv.address() as net.AddressInfo).port}`], log: () => {}, mask: (x) => x, genesisOk: async () => true,
-      extra: { hermesFetch: hermes, now: () => 2_000_000, rpcTimeoutMs: 1_000, confirmTimeoutMs: 10_000 },
+      payer: Keypair.generate(), feeds, dry: false, urls: [n.url], log: () => {}, mask: (x) => x, genesisOk: async () => true,
+      extra: { hermesFetch: hermes, now: () => 2_000_000, ...limits },
     });
     await svc.cycle();
     assert.equal(svc.stats.lastError, "");
     assert.deepEqual(svc.stats.lastPosted, ["BTC"]);
-  } finally { srv.close(); srv.closeAllConnections(); }
+  } finally { n.close(); }
+}
+
+test("one status poll slower than the call limit, inside the confirmation window: the push is confirmed, as before", async () => {
+  await pushWithSlowStatus(1_500, { rpcTimeoutMs: 1_000, confirmTimeoutMs: 10_000 });
+});
+
+test("the default limits: a status poll that answers after 11 s is waited for, its limit is the 30 s confirmation window", async () => {
+  await pushWithSlowStatus(11_000, {});
 });
 
 /** a node that refuses with 429, each time after `delayMs`; `sends` counts the sendTransaction requests it got */
@@ -209,5 +223,19 @@ test("a send the pusher gave up on is not sent again by web3.js's 429 retry", as
     assert.ok(atGiveUp >= 1);
     await new Promise((r) => setTimeout(r, 4_000));
     assert.equal(n.sends(), atGiveUp, "no new send after the cycle was recorded as failed");
+  } finally { n.close(); }
+});
+
+test("a process that stands still past the limit, in a 429 pause, starts no new attempt when it runs again", async () => {
+  const n = await refusingSends(0);
+  try {
+    const sent = timedConnection(n.url, 1_000).sendRawTransaction(Buffer.alloc(100, 1), { skipPreflight: true }).then(() => "sent", () => "rejected");
+    while (n.sends() < 1) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 200)); // inside web3.js's first pause (500 ms)
+    const t0 = Date.now();
+    while (Date.now() - t0 < 1_500) { /* the whole process stands still, past the limit */ }
+    assert.equal(await sent, "rejected");
+    await new Promise((r) => setTimeout(r, 1_000));
+    assert.equal(n.sends(), 1, "a new attempt went out after the limit");
   } finally { n.close(); }
 });

@@ -21,20 +21,23 @@ const DEFAULT_CONFIRM_TIMEOUT_MS = 30_000; // PythPusher's default confirmation 
 
 /**
  * Connection on which a request, with every retry web3.js makes of it after a 429, ends after `timeoutMs` (a confirmation status poll: `statusMs`), plus at most
- * a retry pause already begun (4 s). Past that nothing more is sent. web3.js uses Node's fetch, which by itself gives up on a silent node only after about 300 s.
+ * a retry pause already begun (4 s). Past that no new attempt is started. web3.js uses Node's fetch, which by itself gives up on a silent node only after about 300 s.
  */
 export function timedConnection(url: string, timeoutMs = DEFAULT_RPC_TIMEOUT_MS, statusMs = timeoutMs): Connection {
   // web3.js repeats a refused request with the same options object: one deadline for all attempts
-  const deadlines = new WeakMap<object, AbortSignal>();
+  const deadlines = new WeakMap<object, { at: number; signal: AbortSignal }>();
   return new Connection(url, {
     commitment: "confirmed",
     fetch: (input, init) => {
-      let t = init ? deadlines.get(init) : undefined;
-      if (!t) {
-        t = AbortSignal.timeout(String(init?.body).includes('"getSignatureStatuses"') ? statusMs : timeoutMs);
-        if (init) deadlines.set(init, t);
+      let d = init ? deadlines.get(init) : undefined;
+      if (!d) {
+        const ms = String(init?.body).includes('"getSignatureStatuses"') ? statusMs : timeoutMs;
+        d = { at: performance.now() + ms, signal: AbortSignal.timeout(ms) };
+        if (init) deadlines.set(init, d);
       }
-      const signal = init?.signal ? AbortSignal.any([init.signal, t]) : t;
+      // a process that stood still runs web3.js's due retry pause before the limit's own timer: read the clock too
+      if (performance.now() >= d.at) return Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+      const signal = init?.signal ? AbortSignal.any([init.signal, d.signal]) : d.signal;
       return fetch(input, { ...init, signal });
     },
   });
