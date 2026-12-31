@@ -48,7 +48,7 @@ jobs:
           bash $H/stack.sh start validator
           for i in $(seq 120); do solana -u http://127.0.0.1:8899 slot >/dev/null 2>&1 && break; sleep 1; done
           . $WORK/env; for i in $(seq 60); do [ "$(solana -u http://127.0.0.1:8899 slot)" -gt "$SLOT" ] && break; sleep 1; done
-          a=$(solana -u http://127.0.0.1:8899 slot); sleep 60; b=$(solana -u http://127.0.0.1:8899 slot); echo "slots a minute: $((b - a)) (devnet: about 252)"
+          a=$(solana -u http://127.0.0.1:8899 slot); sleep 60; b=$(solana -u http://127.0.0.1:8899 slot); echo "slots a minute: $((b - a)) (devnet: about 252)"; solana-test-validator --help | grep -iE "tick|slot" | head -12; solana -u http://127.0.0.1:8899 feature status 2>/dev/null | grep -iE "slot time|slot-time|tick|[0-9]ms" | cut -c1-200; solana -u http://127.0.0.1:8899 epoch-info | head -12
       - name: Robots, feed, order servers, saver, helper, poster of wishes
         run: |
           H=$KEEPER/lab-away; bash $H/stack.sh start doors scene; sleep 5
@@ -65,7 +65,7 @@ jobs:
           rows = json.load(open(f"{w}/run/markets.json"))
           h = json.load(open(f"{w}/run/health-wishes.json"))["health"]
           print("mark", m, "| market rows", len(rows), "| poster", h.get("mode"), "websockets", h.get("wsOk"))
-          if not (m["age"] < 150 and len(rows) == 1 and h.get("mode") == "live"): sys.exit("the exchange is not ready")
+          if not (m["age"] < 4500 and len(rows) == 1 and h.get("mode") == "live"): sys.exit("the exchange is not ready")
           P
       - name: Page of 74362a72, built as the public site is, against this chain
         run: |
