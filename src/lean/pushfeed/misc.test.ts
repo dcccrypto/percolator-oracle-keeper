@@ -12,6 +12,8 @@ import { chunk, ensureLut, LUT_EXTEND_CHUNK, lutMissing, lutPlan } from "./lut.t
 import { errText, pfp, Said } from "./log.ts";
 import { clockAccount, feedAccount, manifestOf, setAccount, PROG, SET } from "./testkit.ts";
 import { loadPolicy } from "./policy.ts";
+import { deriveRoot, ROOT_SIZE } from "./client.ts";
+import { AWAKE_SEC } from "./user-feeds.ts";
 import { expandUserPolicy, type FeedEvent } from "./user-policy.ts";
 import { fakeProvider, pumpPools } from "../price/testkit.ts";
 
@@ -125,12 +127,12 @@ test("lut live: an address file that can not be written stops no table, new or g
 });
 
 // ---- end to end: the real entry point against a fake JSON-RPC server
-function fakeRpc(genesis: string, accounts: Map<string, AccountInfo<Buffer>>) {
+function fakeRpc(genesis: string, accounts: Map<string, AccountInfo<Buffer>>, heard: (q: any) => void = () => {}) {
   const seen: string[] = [];
   const server = http.createServer((req, res) => {
     let body = ""; req.on("data", (d) => (body += d)); req.on("end", () => {
       const j = JSON.parse(body), one = (q: any) => {
-        seen.push(q.method);
+        seen.push(q.method); heard(q);
         const ctx = { slot: 5000, apiVersion: "2.0.0" };
         let result: unknown = null;
         if (q.method === "getGenesisHash") result = genesis;
@@ -188,6 +190,13 @@ test("entry: refuses to start when its key is not in the set", async () => {
   const rpc = fakeRpc(DEVNET_GENESIS, f.accounts), url = await rpc.listen();
   try { const r = await runEntry(f.env(url), ["--once"]); assert.notEqual(r.code, 0); assert.match(r.out, /not a live key in the set/); assert.ok(!rpc.seen.includes("sendTransaction")); }
   finally { rpc.server.close(); f.close(); }
+});
+test("entry: the robot asks the node for the transaction of a wake in version 1", async () => {
+  const f = await entryFixture(), now = Math.floor(Date.now() / 1000), asked: unknown[] = [];
+  const root = Buffer.alloc(ROOT_SIZE); Keypair.generate().publicKey.toBuffer().copy(root, 8); f.accounts.set(deriveRoot(PROG)[0].toBase58(), { data: root, owner: PROG, lamports: 1, executable: false });
+  const state = f.env("").PFP_USER_FEEDS_STATE, d = JSON.parse(fs.readFileSync(state, "utf8")); fs.writeFileSync(state, JSON.stringify({ ...d, feeds: [{ ...d.feeds[0], createdAt: now - 2 * AWAKE_SEC }], wakes: [{ feed: d.feeds[0].event.f, sig: "1".repeat(64), at: now }] }));
+  const rpc = fakeRpc(DEVNET_GENESIS, f.accounts, (q) => { if (q.method === "getTransaction") asked.push(q.params[1]?.maxSupportedTransactionVersion); }), url = await rpc.listen();
+  try { const r = await runEntry(f.env(url), ["--once"]); assert.ok(asked.length && asked.every((v) => v === 1), `${asked} ${r.out}`); } finally { rpc.server.close(); f.close(); }
 });
 test("entry dry-run (no --live): reads, prints PFP DRYRUN with the value, writes health, sends NOTHING (no sendTransaction call), creates no files besides health", async () => {
   const f = await entryFixture(), rpc = fakeRpc(DEVNET_GENESIS, f.accounts), url = await rpc.listen();
