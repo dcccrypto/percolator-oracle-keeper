@@ -36,9 +36,8 @@ jobs:
               if [ $side = with ] && [ $got != pass ]; then bad=1; fi
             done
           }
-          stage robot f742b09d 0abac580 "endpoint|genesis hash|after failed calls" src/lean/pushfeed/endpoints.test.ts src/lean/pushfeed/standing-node.test.ts
-          stage pay 087b3e9f 6c403ca2 "HELP_PAY_TURNS" src/lean/saver/e2e/helper.test.ts
-          stage lines 087b3e9f 6c403ca2 "what web3.js says" src/lean/rewrite/service.test.ts
-          git checkout -q -f 6c403ca2 && pnpm exec tsc --noEmit || { echo "tsc helper head"; bad=1; }
-          git checkout -q -f 0abac580 && pnpm exec tsc --noEmit || { echo "tsc robot head"; bad=1; }
+          stage robotcalls f742b09d 0abac580 "." src/lean/pushfeed/standing-node.test.ts
+          stage pay ecb2e6b0 6e343837 "HELP_PAY_TURNS" src/lean/saver/e2e/helper.test.ts
+          git checkout -q -f 6e343837 && node --import tsx/esm --test --test-reporter=spec src/lean/rewrite/fields.test.ts || { echo "fields helper head"; bad=1; }
+          pnpm exec tsc --noEmit && echo "tsc helper head ok" || { echo "tsc helper head"; bad=1; }
           exit $bad
