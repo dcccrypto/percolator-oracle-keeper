@@ -1,7 +1,8 @@
 /** Fees of launches with a pool share, and of markets that have ended, reach their owners. On the program files of the launch (programs/launch: launcher, risk_controller, feed_relay). */
 import assert from "node:assert/strict";
 import * as path from "node:path";
-import { PublicKey } from "@solana/web3.js";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { PublicKey, SystemProgram } from "@solana/web3.js";
 import { LC, RC, U, World, core, test, type Launched, type Trader } from "./world.js";
 
 const PAID = "launcher:2", env = { LEAN_USER_SHARE: "90" }, file = (n: string) => path.join(import.meta.dirname, "programs", "launch", `${n}.so`);
@@ -40,6 +41,13 @@ test("SHARE_PAID a launch with a pool share is paid: with the creator's pool (wh
 
 test("SHARE_NONE a launch under a config without a pool share, on the same program files, is paid as before", {}, async () => {
   const w = new World(LAUNCH), { k, list: [l], a, b } = await stage(w); assert.equal(record(w, l).liquidityBps, 0n); earn(w, l, a, b, 8n); const all = waits(w, l);
+  await w.run(k, 120_000, () => waits(w, l) === 0n); assert.equal(waits(w, l), 0n, w.lines.slice(-20).join("\n")); assert.deepEqual(sums(w, l), LC.feeParts(record(w, l), all, { buffer: false, pool: false })); assert.equal(w.conserved(), 0n);
+});
+
+test("SHARE_BARE_SOL a token account that is not made yet, with only SOL at its address, is made and paid", {}, async () => {
+  const w = new World(LAUNCH), { k, list: [l], a, b } = await stage(w), split = LC.deriveSplitPda(w.ids.launcher, l.record)[0], at = [split, l.creator.publicKey].map((o) => getAssociatedTokenAddressSync(w.mint, o, true));
+  for (const x of at) { assert.equal(w.get(x), null, "not made yet"); w.set(x, Buffer.alloc(0), SystemProgram.programId, 890_880); }
+  earn(w, l, a, b, 8n); const all = waits(w, l);
   await w.run(k, 120_000, () => waits(w, l) === 0n); assert.equal(waits(w, l), 0n, w.lines.slice(-20).join("\n")); assert.deepEqual(sums(w, l), LC.feeParts(record(w, l), all, { buffer: false, pool: false })); assert.equal(w.conserved(), 0n);
 });
 
