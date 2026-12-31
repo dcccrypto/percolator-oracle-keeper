@@ -730,14 +730,14 @@
  [
   "jupiter-after-set-back",
   "src/lean/solprice/sources.ts",
-  "Math.max(0, now - came)",
-  "(now - came)",
+  "if (now < came) came = now; ",
+  "",
   "pure"
  ],
  [
   "rest-after-set-back",
   "src/lean/price/nodes.ts",
-  " && this.restUntil - t <= MOST_REST_MS",
+  "if (this.restUntil - t > MOST_REST_MS) this.restUntil = -Infinity; ",
   "",
   "pure"
  ],
@@ -767,6 +767,13 @@
   "src/lean/solprice/prices.ts",
   "const now = onward(wall, passed),",
   "const now = wall,",
+  "pure"
+ ],
+ [
+  "word-from-before-set-back",
+  "src/lean/solprice/prices.ts",
+  "if (s.newest > this.env.now() + AHEAD_MS) { s.newest = -Infinity; s.word = undefined; }",
+  "",
   "pure"
  ]
 ]
