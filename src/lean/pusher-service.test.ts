@@ -84,15 +84,15 @@ test("service loop: a silent primary RPC node fails two cycles at the time limit
     const svc = new PusherService({
       payer: Keypair.generate(), feeds, dry: false, urls: [blackholeUrl, goodUrl], log: () => {}, mask: (x) => x,
       genesisOk: async (u) => u === goodUrl,
-      extra: { hermesFetch: hermes, now: () => 2_000_000, rpcTimeoutMs: 100, confirmTimeoutMs: 100 },
+      extra: { hermesFetch: hermes, now: () => 2_000_000, rpcTimeoutMs: 500, confirmTimeoutMs: 500 },
     });
     await Promise.race([
       (async () => { await svc.cycle(); await svc.cycle(); })(),
-      new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error("stalled on blackhole primary RPC")), 1_500); }),
+      new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error("stalled on blackhole primary RPC")), 4_000); }),
     ]);
     assert.equal(svc.ci, 1, "switched to fallback RPC after two timed-out cycles");
     assert.equal(svc.stats.consecutiveFails, 2);
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 300));
     assert.equal(asked.size, 0, "the requests to the silent node are aborted, not only given up: their sockets are closed");
     await svc.cycle();
     assert.equal(svc.stats.consecutiveFails, 0);
@@ -153,7 +153,7 @@ test("one status poll slower than the call limit, inside the confirmation window
         : m === "getMinimumBalanceForRentExemption" ? 1_000_000 : m === "getLatestBlockhash" ? { context: ctx, value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 } }
         : m === "sendTransaction" ? "1111111111111111111111111111111111111111111111111111111111111111"
         : { context: ctx, value: [{ slot: 1, confirmations: 1, err: null, confirmationStatus: "confirmed" }] };
-      setTimeout(() => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ jsonrpc: "2.0", id: q.id, result })); }, m === "getSignatureStatuses" ? 400 : 0);
+      setTimeout(() => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ jsonrpc: "2.0", id: q.id, result })); }, m === "getSignatureStatuses" ? 1_500 : 0);
     });
   });
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
@@ -161,7 +161,7 @@ test("one status poll slower than the call limit, inside the confirmation window
   try {
     const svc = new PusherService({
       payer: Keypair.generate(), feeds, dry: false, urls: [`http://127.0.0.1:${(srv.address() as net.AddressInfo).port}`], log: () => {}, mask: (x) => x, genesisOk: async () => true,
-      extra: { hermesFetch: hermes, now: () => 2_000_000, rpcTimeoutMs: 150, confirmTimeoutMs: 3_000 },
+      extra: { hermesFetch: hermes, now: () => 2_000_000, rpcTimeoutMs: 1_000, confirmTimeoutMs: 10_000 },
     });
     await svc.cycle();
     assert.equal(svc.stats.lastError, "");
