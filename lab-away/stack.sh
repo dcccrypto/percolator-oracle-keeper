@@ -5,7 +5,7 @@ j() { python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));print(eval(s
 run() { n=$1; d=$2; shift 2; ( cd "$d" && exec nohup "$@" >> "$W/logs/$n.log" 2>&1 ) & echo $! > "$W/pids/$n.pid"; }
 TS="node --import tsx/esm"
 one() { n=$1; case $n in
- validator) . $W/env; run $n $W solana-test-validator --ledger $W/ledger --reset --quiet --mint $PAYER --account-dir $W/accounts --warp-slot $((SLOT + 200)) --ticks-per-slot 49 --url https://api.devnet.solana.com --clone-feature-set --limit-blockstore-size 50000000;;
+ validator) . $W/env; run $n $W solana-test-validator --ledger $W/ledger --reset --quiet --mint $PAYER --account-dir $W/accounts --warp-slot $((SLOT + 200)) --ticks-per-slot 49 --url https://api.devnet.solana.com --clone-feature-set --deactivate-feature rent6iVy6PDoViPBeJ6k5EJQrkj62h7DPyLbWGHwjrC --deactivate-feature rntCigrTppP5JdZz7K8TyN9sMzLdAcXp8SejYpVpX6D --limit-blockstore-size 50000000;;
  doors) run $n $H node $H/door.mjs 9100 9110 9120;;
  scene) run $n $K env KEEPER=$K HERE=$H WORK=$W $TS $H/scene.mts;;
  robot-*) i=${n#robot-}; [ -f $W/run/user-feeds-$i.json ] || cp $H/feeds.json $W/run/user-feeds-$i.json

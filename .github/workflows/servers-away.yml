@@ -48,6 +48,8 @@ jobs:
           bash $H/stack.sh start validator
           for i in $(seq 120); do solana -u http://127.0.0.1:8899 slot >/dev/null 2>&1 && break; sleep 1; done
           . $WORK/env; for i in $(seq 60); do [ "$(solana -u http://127.0.0.1:8899 slot)" -gt "$SLOT" ] && break; sleep 1; done
+          # devnet charges 659200 lamports to hold 128 bytes; the page funds its new accounts for that price, not for a fresh chain's
+          r=$(curl -s http://127.0.0.1:8899 -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getMinimumBalanceForRentExemption","params":[128]}'); echo "rent for 128 bytes: $r"; echo "$r" | grep -q '"result":659200'
           a=$(solana -u http://127.0.0.1:8899 slot); sleep 60; b=$(solana -u http://127.0.0.1:8899 slot); echo "slots a minute: $((b - a)) (devnet: about 252)"; solana-test-validator --help | grep -iE "tick|slot" | head -12; solana -u http://127.0.0.1:8899 feature status 2>/dev/null | grep -iE "slot|tick|alpenglow" | cut -c1-200; solana -u http://127.0.0.1:8899 epoch-info | head -12
       - name: Robots, feed, order servers, saver, helper, poster of wishes
         run: |

@@ -20,6 +20,9 @@ const live = JSON.parse(fs.readFileSync(`${here}/pushers.json`, "utf8"));
 live.forEach((a, i) => swap(man.singletons.pushSet, pk(a), K[`pusher-${i}`], `price key ${i}`));
 edit(man.mint, (b) => { if (b.readUInt32LE(0) !== 1) throw new Error("the mint has no authority"); K.admin.toBuffer().copy(b, 4); });
 const SYS = "11111111111111111111111111111111"; for (const n of ["admin", "pusher-0", "pusher-1", "pusher-2", "saver", "helper", "wishes"]) A[K[n].toBase58()] = { l: 100_000_000_000, o: SYS, x: false, d: "" };
+// devnet's rent: a rent change applies only when its feature is newly switched on, and genesis cannot be told the price.
+// These two are left waiting (the validator is told to leave them off), so the warp's epoch boundary switches them on.
+for (const id of ["rent6iVy6PDoViPBeJ6k5EJQrkj62h7DPyLbWGHwjrC", "rntCigrTppP5JdZz7K8TyN9sMzLdAcXp8SejYpVpX6D"]) A[id] = { l: 1_000_000_000, o: "Feature111111111111111111111111111111111111", x: false, d: Buffer.alloc(9).toString("base64") };
 for (const [k, a] of Object.entries(A)) { const b = Buffer.from(a.d, "base64"); fs.writeFileSync(path.join(dir, "accounts", `${k}.json`), JSON.stringify({ pubkey: k, account: { lamports: a.l, data: [a.d, "base64"], owner: a.o, executable: a.x, rentEpoch: 0, space: b.length } }).replace(/"rentEpoch":0/, '"rentEpoch":18446744073709551615')); }
 fs.writeFileSync(path.join(dir, "env"), `SLOT=${S.slot1}\nPAYER=${K.payer}\nKEYS="${[0, 1, 2].map((i) => K[`pusher-${i}`]).join(" ")}"\n`);
 console.log(`${Object.keys(A).length} accounts of ${S.at} (slot ${S.slot1}), ${dropped} of other markets left out`);
