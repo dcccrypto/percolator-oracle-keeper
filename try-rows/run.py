@@ -63,14 +63,17 @@ def main():
         print("sha256", hashlib.sha256(open(os.path.join(ROOT, f), "rb").read()).hexdigest(), f)
     sys.stdout.flush()
     jobs = [(f"C{i:03d}", "untouched", None, "", "", g) for i, g in enumerate(GROUPS)]
-    jobs += [(f"M{i:03d}", n, p, a, b, g) for i, (n, p, a, b, g) in enumerate(LIST, 1)]
+    only = [x for x in os.environ.get("ONLY", "").split(",") if x]
+    jobs += [(f"M{i:03d}", n, p, a, b, g) for i, (n, p, a, b, g) in enumerate(LIST, 1) if not only or n in only]
+    if only:
+        print("only", ",".join(only))
     with cf.ThreadPoolExecutor(3) as ex:
         out = []
         for line in ex.map(one, jobs):
             out.append(line)
             print(line, flush=True)
     bad = [x for x in out if re.search(r"SURVIVED|FATAL|NOT-APPLIED|CONTROL-RED", x)]
-    print(f"{len(LIST)} mutants, {sum(' KILLED ' in x for x in out)} killed, {len(bad)} to look at")
+    print(f"{len(jobs) - len(GROUPS)} mutants of {len(LIST)}, {sum(' KILLED ' in x for x in out)} killed, {len(bad)} to look at")
     sys.exit(1 if bad else 0)
 
 
