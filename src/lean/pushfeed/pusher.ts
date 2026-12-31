@@ -49,7 +49,7 @@ export function postTime(atSec: number, behindSec: number, stored = 0n): bigint 
 
 export interface PusherOpts {
   conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; prices: Pick<Prices, "mean" | "last" | "health">; live: boolean; log: Log;
-  tickMs?: number; tickPhaseMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
+  tickMs?: number; tickPhaseMs?: number; now?: () => number; /** the machine's clock, where `now` is another (`onward`) */ wall?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
   healthFile?: string; archiveDir?: string; lut?: AddressLookupTableAccount | null;
   lowBalanceLamports?: number; balanceEveryMs?: number; landWaitMs?: number; maxEntries?: number; logRepeatMs?: number;
 }
@@ -80,7 +80,7 @@ export class PushFeedPusher {
   private bhFails = 0; private bhRetryAt = 0;
   constructor(private o: PusherOpts) {
     this.h = {
-      startedAt: new Date((o.now ?? Date.now)()).toISOString(), at: "", pusher: o.payer.publicKey.toBase58(), keyIdx: null, dryRun: !o.live, tickMs: o.tickMs ?? 2_000, ticks: 0,
+      startedAt: new Date((o.wall ?? o.now ?? Date.now)()).toISOString(), at: "", pusher: o.payer.publicKey.toBase58(), keyIdx: null, dryRun: !o.live, tickMs: o.tickMs ?? 2_000, ticks: 0,
       payerLamports: null, payerLow: false, consecutiveTxFailures: 0, txLanded: 0, txFailed: 0, lastError: "", lastErrorAt: null, consecutiveReadFailures: 0, lastReadAt: null, clockBehindSec: null, prices: null, tokens: null,
       markets: Object.fromEntries(o.policies.map((p) => [p.policy.market, newMarketHealth(p.policy.market, p.policy.feed)])),
     };
@@ -115,7 +115,9 @@ export class PushFeedPusher {
     this.lastLog.set(key, { text: line, atMs: t }); this.o.log(line);
   }
   get health(): HealthDoc { return this.h; }
-  private failed(why: string) { this.h.lastError = why; this.h.lastErrorAt = new Date(this.now()).toISOString(); }
+  /** the machine's time, for what is read by people and other programs. `now` is for waiting: after a clock that was fast is put right it stays ahead for a while */
+  private stamp(): string { return new Date((this.o.wall ?? this.o.now ?? Date.now)()).toISOString(); }
+  private failed(why: string) { this.h.lastError = why; this.h.lastErrorAt = this.stamp(); }
   setLut(l: AddressLookupTableAccount | null) { this.o.lut = l; }
   stop() { this.stopped = true; }
   /** a feed that can be served and never had a price */
@@ -165,7 +167,7 @@ export class PushFeedPusher {
     this.applyPolicies(); this.h.ticks++;
     try { await this.tickInner(res, nowMs, Math.floor(nowMs / 1000)); }
     catch (e) { res.error = errText(e); this.failed(res.error); this.logOnce("fail:tick", pfp("FAIL", { stage: "tick", err: res.error })); }
-    this.h.at = new Date(this.now()).toISOString(); const prices = JSON.parse(this.o.prices.health()) as { markets?: Record<string, { dead?: Record<string, string> }> }; this.h.prices = prices;
+    this.h.at = this.stamp(); const prices = JSON.parse(this.o.prices.health()) as { markets?: Record<string, { dead?: Record<string, string> }> }; this.h.prices = prices;
     // of three pools the two others go on; of fewer there is no price, and once the mark is older than the market's maxStaleness anybody can end the market at it (price/README.md, "A dead pool")
     for (const [market, x] of Object.entries(prices.markets ?? {})) if (x.dead && this.h.markets[market]) this.logOnce(`pool:${market}`, pfp("ALERT", { kind: "dead_pool", market, pools: Object.entries(x.dead).map(([pool, why]) => `${pool} ${why}`).join(", "), price: this.o.prices.mean(market) ? "goes_on" : "none" }));
     writeHealth(this.o.healthFile, this.h);
@@ -178,10 +180,11 @@ export class PushFeedPusher {
       // what was so at the last read is not said of now
       this.h.consecutiveReadFailures++; this.h.clockBehindSec = null; for (const p of policies) this.h.markets[p.policy.market]!.servable = false; throw e;
     });
-    this.h.consecutiveReadFailures = 0; this.h.lastReadAt = new Date(this.now()).toISOString();
-    const chainSec = unixOf(clock), off = chainSec === undefined ? undefined : Math.round(this.now() / 1000 - chainSec); this.h.clockBehindSec = off ?? null; if (off !== undefined) this.behindSec = off;
-    if (off === undefined || Math.abs(off) > CLOCK_ALARM_SEC) this.logOnce("alert:clock", pfp("ALERT", { kind: off === undefined ? "clock_unread" : "clock_apart", chainBehindSec: off === undefined ? "?" : Math.round(off / 5) * 5 }));
-    if (off !== undefined && off > CLOCK_ALARM_SEC) void conn.behind?.(slot).catch(() => {});
+    this.h.consecutiveReadFailures = 0; this.h.lastReadAt = this.stamp();
+    const chainSec = unixOf(clock), off = chainSec === undefined ? undefined : Math.round(this.now() / 1000 - chainSec); if (off !== undefined) this.behindSec = off; // prices are dated by the clock that is waited by
+    const apart = off === undefined ? undefined : off - Math.round((this.now() - (this.o.wall ?? this.o.now ?? Date.now)()) / 1000); this.h.clockBehindSec = apart ?? null; // and what is told is the machine's
+    if (apart === undefined || Math.abs(apart) > CLOCK_ALARM_SEC) this.logOnce("alert:clock", pfp("ALERT", { kind: apart === undefined ? "clock_unread" : "clock_apart", chainBehindSec: apart === undefined ? "?" : Math.round(apart / 5) * 5 }));
+    if (apart !== undefined && apart > CLOCK_ALARM_SEC) void conn.behind?.(slot).catch(() => {});
     const setInfo = value[0];
     if (!setInfo || !setInfo.owner.equals(this.o.programId) || setInfo.data.length !== SET_SIZE) throw new Said("set account missing or not owned by the program");
     const set = parseSet(Buffer.from(setInfo.data));

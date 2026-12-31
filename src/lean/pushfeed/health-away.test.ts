@@ -22,3 +22,17 @@ test("the health file tells an outage of now from one that is over", async () =>
   assert.equal(well.servable, true); assert.equal(out.servable, false); assert.equal(out.h.clockBehindSec, null); assert.equal(out.h.consecutiveReadFailures, 60); assert.equal(out.h.lastReadAt, well.h.lastReadAt); assert.equal(out.h.lastErrorAt, out.h.at);
   assert.equal(again.servable, true); assert.equal(again.h.consecutiveReadFailures, 0); assert.equal(again.h.clockBehindSec, 0); assert.equal(again.h.lastErrorAt, out.h.lastErrorAt); assert.equal(again.h.lastReadAt, again.h.at);
 });
+
+test("a clock that ran an hour fast and was put right: the health file says the machine's time, not the one the robot waits by", async () => {
+  const real = 1_800_000_000_000; let ms = real; const ahead = 3_600_000, payer = Keypair.generate(), feed = Keypair.generate().publicKey, lines: string[] = [];
+  const policy = loadPolicy({ market: "M", feed: feed.toBase58(), class: "major", unitExp: -6, maxSpreadBps: 100, minSources: 2, moveBps: 10, heartbeatSec: 8, sources: [{ kind: "fixed", price: 1, maxAgeSec: 10 }, { kind: "fixed", price: 2, maxAgeSec: 10 }] });
+  const set = setAccount({ keys: [{ key: payer.publicKey }] }), f = feedAccount({ policyHash: policy.hash });
+  const conn: PusherConn = {
+    async getMultipleAccountsInfoAndContext(keys) { return { context: { slot: 1_000 + Math.floor((ms - real) / 400) }, value: keys.map((k) => (k.equals(SYSVAR_CLOCK_PUBKEY) ? clockAccount(ms / 1_000) : k.equals(SET) ? set : f)) }; },
+    async getBalance() { return 2e9; }, async getLatestBlockhash() { return { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 9 }; }, async getSignatureStatuses() { return { value: [null] }; }, async sendRawTransaction() { return "s"; },
+  };
+  // as src/lean-pushfeed-pusher.ts gives them: `now` is `onward`, still ahead of the machine's clock
+  const p = new PushFeedPusher({ conn, programId: PROG, set: SET, payer, policies: [policy], prices: pricesOf(() => ({ px: 100, at: ms + ahead - 1_000 })), live: false, log: (l) => lines.push(l), now: () => ms + ahead, wall: () => ms } as ConstructorParameters<typeof PushFeedPusher>[0]); await p.init();
+  await p.tick(); ms += 10_000; await p.tick();
+  const h = p.health; assert.equal(h.at, new Date(ms).toISOString()); assert.equal(h.lastReadAt, h.at); assert.equal(h.clockBehindSec, 0); assert.deepEqual(lines.filter((l) => l.includes("clock_apart")), []);
+});

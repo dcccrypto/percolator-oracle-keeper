@@ -61,7 +61,7 @@ async function main() {
   const reader = prices = createPrices({ now, sleep, fetch, log: (l) => log(pfp("PRICE", { said: l })), store: { get: () => undefined, set: () => {} } }, { providers, markets: marketsOf(policies), devnet: true, rooms: false });
 
   const pusher = new PushFeedPusher({
-    conn: ring, programId, set, payer, policies, prices: reader, now, live: cfg.live, log, tickMs: cfg.tickMs, ...(cfg.tickPhaseMs !== undefined ? { tickPhaseMs: cfg.tickPhaseMs } : {}), landWaitMs: cfg.landWaitMs,
+    conn: ring, programId, set, payer, policies, prices: reader, now, wall: Date.now, live: cfg.live, log, tickMs: cfg.tickMs, ...(cfg.tickPhaseMs !== undefined ? { tickPhaseMs: cfg.tickPhaseMs } : {}), landWaitMs: cfg.landWaitMs,
     lowBalanceLamports: Math.round(cfg.lowBalanceSol * LAMPORTS_PER_SOL), ...(cfg.healthFile ? { healthFile: cfg.healthFile } : {}), ...(cfg.archiveDir ? { archiveDir: cfg.archiveDir } : {}),
   });
   pusher.setPolicies(policies, doc);
