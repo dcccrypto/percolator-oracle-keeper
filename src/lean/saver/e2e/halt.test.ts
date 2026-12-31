@@ -11,6 +11,7 @@ import { Nodes } from "../nodes.js";
 import { Outsider } from "../outsider.js";
 import { due, type Pool as Read } from "../work.js";
 import { setHalt } from "../../rewrite/vendor/companions/feedrelay.js";
+import * as PF from "../../rewrite/vendor/companions/pushfeed.js";
 import { prime } from "./machine.js";
 import { Sim, crankOf } from "./sim.js";
 
@@ -71,5 +72,7 @@ test("HALT_DUE what is due on a halted market: what was marked is filled and a b
 test("HALT_READ which price a halted relay leaves for a close: the one that it would take otherwise; none that is too old or paused, and none while it is not halted", T, async () => {
   const b = await read(), { s, p } = b, look = async (f?: () => void) => { f?.(); const o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: s.pins, log: () => undefined }), stop = new AbortController(); void o.run(stop.signal); await s.run(30); stop.abort(); await s.run(10); const { feed, halted } = o.pools.get(p.l.market.toBase58())!.pool; return [!!feed, !!halted]; };
   assert.deepEqual(await look(), [true, false]); assert.deepEqual(await look(() => halt(s, p)), [false, true]);
+  assert.deepEqual(await look(() => s.w.must([PF.setPause(s.w.pf, { signer: s.w.pfAdmin.publicKey, feeds: [p.l.feed.key], on: true })], [s.w.pfAdmin])), [false, false], "paused");
+  assert.deepEqual(await look(() => s.w.must([PF.setPause(s.w.pf, { signer: s.w.pfAdmin.publicKey, feeds: [p.l.feed.key], on: false })], [s.w.pfAdmin])), [false, true], "the scene: on again");
   (p.l.feed as PushFeed).live = false; await s.run(200); assert.deepEqual(await look(), [false, false], "older than the relay takes it");
 });
