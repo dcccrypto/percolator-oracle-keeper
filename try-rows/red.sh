@@ -28,5 +28,6 @@ pair node-client $BASE "src/lean/price/nodes.ts" "$S/sources.test.ts src/lean/pr
 pair lock-bit-and-band d262627d "$S/market.ts" "$S/orders.test.ts" "program's own bit|as the program can hold it"
 pair pools-node-operator 97ab7154 "$S/settings.ts" "$S/orders.test.ts" "operator of its own"
 pair bare-sol 97ab7154 "$R/payouts.ts" "$R/e2e/pool-share.test.ts" "SHARE_BARE_SOL"
+pair clock-set-back 9a97d2a0 "$S/prices.ts $S/sources.ts src/lean/price/nodes.ts src/lean-sol-orders.ts" "$S/setback.test.ts" ""
 cat /tmp/red.log; echo ----- green; cat /tmp/green.log
 exit $bad

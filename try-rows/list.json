@@ -719,5 +719,54 @@
   "if (unmade(got[1]) && m.rewardAccrued < OPEN_MIN)",
   "if (got[1] === null && m.rewardAccrued < OPEN_MIN)",
   "payouts"
+ ],
+ [
+  "loop-pause-after-set-back",
+  "src/lean/solprice/prices.ts",
+  "- Math.max(0, this.env.now() - t)",
+  "- (this.env.now() - t)",
+  "pure"
+ ],
+ [
+  "jupiter-after-set-back",
+  "src/lean/solprice/sources.ts",
+  "Math.max(0, now - came)",
+  "(now - came)",
+  "pure"
+ ],
+ [
+  "rest-after-set-back",
+  "src/lean/price/nodes.ts",
+  " && this.restUntil - t <= MOST_REST_MS",
+  "",
+  "pure"
+ ],
+ [
+  "set-back-is-seen",
+  "src/lean/solprice/prices.ts",
+  "return back > mostMs ? back : 0;",
+  "return 0;",
+  "pure"
+ ],
+ [
+  "feed-ends-on-set-back",
+  "src/lean-sol-orders.ts",
+  "setInterval(still, 100);",
+  "",
+  "pure"
+ ],
+ [
+  "robot-price-age-after-set-back",
+  "src/lean/solprice/prices.ts",
+  "x && { ...x, at: x.at + (now() - wall()) }",
+  "x",
+  "pure"
+ ],
+ [
+  "robot-waits-by-onward",
+  "src/lean/solprice/prices.ts",
+  "const now = onward(wall, passed),",
+  "const now = wall,",
+  "pure"
  ]
 ]

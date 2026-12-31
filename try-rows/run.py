@@ -2,7 +2,7 @@
 import concurrent.futures as cf, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 ROOT = os.getcwd()
 S = "src/lean/solprice/"
-PURE = [S + f for f in ("orders.test.ts", "decide.test.ts", "sources.test.ts", "settings.test.ts")]
+PURE = [S + f for f in ("orders.test.ts", "decide.test.ts", "sources.test.ts", "settings.test.ts", "setback.test.ts")]
 GROUPS = {
     "pure": (["--test-skip-pattern=the process as it runs"], PURE),
     "feed": (["--test-name-pattern=the process as it runs"], [S + "orders.test.ts"]),
