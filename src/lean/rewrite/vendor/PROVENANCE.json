@@ -22,9 +22,9 @@
    "commit": "82f3668544df32ff2927b380fb8a2d3a563eee3d"
   },
   "companions/risk.ts": {
-   "tree": "percolator-lean rw/orders-c40 (#103)",
+   "tree": "percolator-lean rw/launch (#132, #144)",
    "path": "companions/client",
-   "commit": "7e0b17f1c5eaa4d0912c334e94e415eb51c0adf7"
+   "commit": "ef4e0e4f32843dd8f280752358174b3e861ecb70"
   },
   "companions/orders.ts": {
    "tree": "percolator-lean rw/orders-c40 (#103)",
@@ -43,7 +43,7 @@
   "companions/orders.ts": "ef576a217ded25679f68d428e86bb59783e9953f46bb872da4754a7d64855a24",
   "companions/pushfeed.ts": "a7a8949975fad6c62de9da69f1aaec699e94ceae3fbdae2c7a94e59f49e69fa6",
   "companions/risk-exit.ts": "e3078c806b24cfc1b102c21a0e42f10ead2605bcdf98288fb1da93b3b5bafbb4",
-  "companions/risk.ts": "d6875af24e731e6ff6f702b99d34b176c7f7a9fb1c13ef42ded0eb48edf90267",
+  "companions/risk.ts": "4892266b918f5c5587906c62e1f8c15062c98d800dde19c3a32e80f675082e5d",
   "core2/accounts.ts": "157d0497d70cf2d75ec86381818fef99e05baaae2f71f70bb2493470fd2ae45f",
   "core2/bytes.ts": "4b440e480e5f8460e0b70cfc1748aabc590ac917a90744e9e16f9351ba0cb503",
   "core2/constants.ts": "6f9b7d651cbcfde1c98b2bbccc2cb1104a4d408ca18159c0e24f13acdba61220",
