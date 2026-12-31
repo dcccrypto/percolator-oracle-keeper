@@ -20,6 +20,7 @@
 
 ## Whatever fails, opening stops before closing
 - **The robots are silent:** no opening lands later than 60 slots after their last post (13 s). A line carries that slot (`until`), the servers count it into the fill, and the program refuses it later. The owner's own close on the chain (op 16) takes a post that is no older, and only one made at least 15 slots after the owner's wish for it (op 15): with silent robots it is there for a wish that was filed early enough before the last post, and for no other. The other closes there take a post up to 150 slots old. Closes through the servers go on, for up to Core's `maxStaleness` (4,500 slots, 16 minutes): after that a close at a loss waits for the wind-down. After a halt of the chain the same by its clock: 60 s after the robots last agreed.
+- **The chain is slow**, at 600 ms a slot: the words of the pools and of Jupiter are dated three slots before their block and are too old to be sent, so no home has a price for orders: nothing opens and nothing closes through the servers; the chain's own closes go on while two robots post. Seen on a local chain; where between 215 and 600 ms it begins is not measured.
 - **What the program itself calls no price** (paused, price 0, a slot of the future, doubt over the relay's limit), or a relay that is halted: no openings.
 - **No node shows the pool for 10 s, or names a new slot for 3.5 s:** no openings. What a node shows that is more than 25 slots behind does not count.
 - **Our clock is late:** above.
