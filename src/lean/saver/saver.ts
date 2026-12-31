@@ -60,7 +60,7 @@ export class Saver extends Reader {
     for (const [k, { pool: { m } }] of this.pools) { const d = this.due.get(`mark:${k}`); if (d && d.of !== m.markPrice && this.slot - (d.no ?? -Infinity) >= TURN) this.due.delete(`mark:${k}`); }
     const out: Job[] = [], seen = new Set<string>(), late = (id: string) => { const d = this.due.get(id); return d && d.first !== null ? this.slot - d.first : 0; };
     for (const j of this.wants(late)) { if (j.kind === "mark") j.id += `:${this.pools.get(j.market)!.pool.m.lastOracleSlot}${j.pause === undefined ? "" : ":rest"}`; out.push(j); for (const id of [j.id, sort(j)]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0, of: this.pools.get(j.market)!.pool.m.markPrice }); }}
-    for (const id of this.due.keys()) if (!seen.has(id)) this.due.delete(id); return (this.jobs = out);
+    for (const [id, d] of this.due) if (!seen.has(id) && !(d.first !== null && this.kept(id))) this.due.delete(id); return (this.jobs = out);
   }
   /** the instructions of one part of a transaction: one job, or several seats of one pool in one op 22 */
   private made(l: readonly Job[]): TransactionInstruction[] { if (!l[0].seat) return l[0].ixs(); const { pool } = this.pools.get(l[0].market)!; return [...(l[0].first?.() ?? []), closeUnder(pool.keys, { relayCfg: pool.relay, source: pool.source, seats: l.map((j) => j.seat!) })]; }
@@ -81,8 +81,10 @@ export class Saver extends Reader {
   /** what of it is still due: a look since then can have shown that some of it is done */
   private still(load: Load): Load { return load.filter((l) => l.every((j) => this.due.has(j.id) && this.pools.has(j.market))); }
   /** this one is about to be replaced: it starts no further transaction */ protected get leaving(): boolean { return false; }
+  /** these are about to be sent */ protected tried(_: readonly Job[]): void {}
+  /** what is known of the sends of this job stays also while it has no place among the jobs */ protected kept(_: string): boolean { return false; }
   private async fire(load: Load): Promise<void> {
-    if (!load.length || this.leaving) return; const at = this.slot, jobs = load.flat(), all = jobs.map((j) => this.due.get(j.id)!); for (const d of [...all, ...jobs.map((j) => this.due.get(sort(j)))]) if (d) { d.sent = at; d.first ??= at; }
+    if (!load.length || this.leaving) return; const at = this.slot, jobs = load.flat(), all = jobs.map((j) => this.due.get(j.id)!); this.tried(jobs); for (const d of [...all, ...jobs.map((j) => this.due.get(sort(j)))]) if (d) { d.sent = at; d.first ??= at; }
     const up = Math.max(...jobs.map((j, i) => (j.sure ? Math.floor((at - all[i].first!) / (j.kind === "mark" ? STEP_SLOTS : SEAT_STEP_SLOTS)) : 0))), tries = Math.max(...all.map((d) => d.tries++)), parts = load.map((l) => this.made(l)), text = `${jobs[0].text}${jobs.length > 1 ? ` and ${jobs.length - 1} more` : ""}`;
     const units = Math.max(LEAST_UNITS, Math.min(MOST_UNITS, load.reduce((n, l, i) => n + (KNOWN.has(l[0].kind) ? UNITS * (parts[i].length + (l[0].seat ? l.length : l[0].kind === "two" ? 2 : 0)) : OTHER_UNITS), 0)));
     // (above the lowest fee only what the purse has. Not enough for this step: the lowest, so that it saves up for it; a step in between would be paid for and not land)
