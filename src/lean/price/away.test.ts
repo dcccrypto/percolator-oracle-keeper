@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Sim, one } from "./corpus/sim.ts";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { Node, type Env } from "./nodes.ts";
+import { Node, QUIET_MS, type Env } from "./nodes.ts";
 import type { createPrices } from "./index.ts";
 type PriceCfg = Parameters<typeof createPrices>[1];
 
@@ -32,11 +32,12 @@ test("a place rests after three failures in a row, and not after one or two", as
   let t = 0, ok = false; const env = { now: () => t, sleep: () => new Promise<void>(() => {}), log: () => {}, store: { get: () => undefined, set: () => {} }, fetch: (async () => (ok ? new Response(JSON.stringify({ result: 5 })) : new Response("", { status: 503 }))) as unknown as typeof fetch };
   const n = new Node("n", env, { url: "http://x" }), ask = async (good: boolean) => { ok = good; await n.slot().catch(() => 0); return n.may(); }, rest = () => { let ms = 0; while (!n.may()) { t += 100; ms += 100; } return ms; };
   assert.deepEqual([await ask(false), await ask(false), await ask(true), await ask(false), await ask(false)], [true, true, true, true, true]);
+  t += QUIET_MS; // it has to have been quiet for so long
   const rests: number[] = []; for (let i = 0; i < 5; i++) { assert.equal(await ask(false), false); rests.push(rest()); } assert.deepEqual(rests, [700, 1_400, 2_800, 3_000, 3_000]);
   assert.equal(await ask(true), true); assert.equal(await ask(false), true);
 });
-/** a place that answers with `say()`, at a time that stands */
-const place = (say: () => Response) => { const c = { t: 0, calls: 0 }; return Object.assign(c, { node: new Node("n", { now: () => c.t, sleep: () => new Promise<void>(() => {}), log: () => {}, store: { get: () => undefined, set: () => {} }, fetch: (async () => { c.calls++; return say(); }) as unknown as typeof fetch }, { url: "http://x" }) }); };
+/** a place that answers with `say()`, at a time that stands, QUIET_MS after it started: it has been quiet long enough to be rested */
+const place = (say: () => Response) => { const c = { t: 0, calls: 0 }; const made = Object.assign(c, { node: new Node("n", { now: () => c.t, sleep: () => new Promise<void>(() => {}), log: () => {}, store: { get: () => undefined, set: () => {} }, fetch: (async () => { c.calls++; return say(); }) as unknown as typeof fetch }, { url: "http://x" }) }); c.t = QUIET_MS; return made; };
 const said = (result: unknown) => () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result })), KEY = "11111111111111111111111111111111", acc = { owner: KEY, data: ["", "base64"] };
 for (const [name, result] of [["nothing", null], ["no slot", { context: {}, value: [acc] }], ["too few accounts", { context: { slot: 5 }, value: [] }], ["too many accounts", { context: { slot: 5 }, value: [acc, acc] }], ["an account without data", { context: { slot: 5 }, value: [{ owner: KEY }] }]] as const) test(`an answer with ${name} is no answer: it is counted as failed, and the place rests as for a refusal`, async () => {
   const p = place(said(result)); for (let i = 0; i < 3; i++) { assert.equal(p.node.may(), true); await assert.rejects(p.node.picture([KEY])); }
@@ -58,4 +59,16 @@ test("a pool that names new accounts every time is asked for with the others, ev
   }) as unknown as typeof fetch }, { ...cfg, markets: [...cfg.markets, market] });
   try { s.start(); await s.run(60); was = P.map((p) => p.calls); await s.run(180); all = P.map((p, i) => (p.calls - was[i]!) / 120); } finally { s.close(); }
   console.log(`one odd pool among ten good ones: ${all.map((r) => r.toFixed(2)).join(", ")} calls a second`); for (const i of [0, 2]) assert.ok(all[i]! < 1.4, `place ${i + 1}: ${all[i]!.toFixed(2)} calls a second`);
+});
+
+test("a place that answers now and then is never rested, however many of its calls fail: its answers are prices", async () => {
+  let t = 0, ok = false; const env = { now: () => t, sleep: () => new Promise<void>(() => {}), log: () => {}, store: { get: () => undefined, set: () => {} }, fetch: (async () => (ok ? new Response(JSON.stringify({ result: 5 })) : new Response("", { status: 503 }))) as unknown as typeof fetch } as Env;
+  const n = new Node("n", env, { url: "http://x" });
+  for (let i = 0; i < 200; i++) { t += 500; ok = i % 40 === 39; await n.slot().catch(() => 0); assert.equal(n.may(), true, `call ${i}`); } // one answer in 20 s
+});
+for (const seed of [5, 9]) test(`places 1 and 3 refuse 70 % of their calls: orders still get a price (seed ${seed})`, { timeout: 200_000 }, async () => {
+  const s = await Sim.make({ markets: [one("A"), one("B")], seed }); s.cfg.providers[1]!.callsPerSecond = 0.3; (s.cfg as { rooms?: boolean }).rooms = false;
+  const P = s.world.providers; let n = 0, got = 0, x = seed * 7919; const rand = () => (x = (x * 48271) % 2147483647) / 2147483647;
+  try { s.start(); s.every(0.1, () => { for (const i of [0, 2]) P[i]!.fault = rand() < 0.7 ? { refuse: "http" } : {}; }, 60); for (let t = 61; t < 440; t += 5.3) s.at(t, () => { n++; void s.impl.order("A", "long").then((r) => { if (r) got++; }); }); await s.run(460); } finally { s.close(); }
+  console.log(`70 % refused, seed ${seed}: ${got} of ${n} orders with a price`); assert.ok(got >= n - 6, `${got} of ${n}`);
 });
