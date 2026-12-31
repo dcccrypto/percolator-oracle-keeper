@@ -33,14 +33,14 @@ export function watchUrl(env: Env, cluster: string): string | null {
  * And it asks for a subscription again the moment that fails. On a socket that a node takes and cuts at once calls fail without waiting, so that can go round for ever and no timer of the process runs again. So a failed ask is held back:
  * the one change by which web3.js puts that subscription back to be asked (or, after a failed unsubscribe, back to subscribed) is made 250 ms later, unless web3.js has changed the subscription meanwhile (the socket closed). Timers run,
  * and the news of a closed socket can come. The call itself and the prices are left to web3.js: one step more on the call and it drops, without a word, a first price read together with the answer; a price held back can meet an id that the node
- * has given again */
+ * has given again. A refused unsubscribe goes back to subscribed only on the socket it was made on: on another one, or while that one is away at the 250 ms, it is pending, so web3.js asks anew or forgets it and the old id is never sent on the next socket */
 export function patient(conn: Connection): Connection {
   const c = conn as any, ws = c._rpcWebSocket, first = 1_000; if (typeof ws?.on !== "function") return conn; let ms = first; const set = (x: number) => { ms = ws.reconnect_interval = x; };
   if (typeof c._setSubscription === "function") {
     const set = c._setSubscription.bind(c);
     c._setSubscription = (hash: string, next: { state: string }) => {
       const now = c._subscriptionsByHash[hash], failed = c._rpcWebSocketConnected && ((now?.state === "subscribing" && next.state === "pending") || (now?.state === "unsubscribing" && next.state === "subscribed"));
-      if (!failed) set(hash, next); else setTimeout(() => { if (c._subscriptionsByHash[hash] === now) { set(hash, next); void c._updateSubscriptions(); } }, 250);
+      if (!failed) set(hash, next); else { const generation = c._rpcWebSocketGeneration, socket = ws.underlyingSocket; setTimeout(() => { if (c._subscriptionsByHash[hash] === now) { const same = generation === c._rpcWebSocketGeneration && socket === ws.underlyingSocket && c._rpcWebSocketConnected; set(hash, same ? next : { ...next, state: "pending" }); void c._updateSubscriptions(); } }, 250); }
     };
   }
   ws.on("error", () => set(Math.min(60_000, ms * 2))); ws.on("open", () => set(first)); return conn;
