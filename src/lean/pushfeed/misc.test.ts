@@ -111,6 +111,18 @@ test("lut live: creates, extends, writes the address file, waits until the table
   assert.ok(r); assert.equal(sent.length, 3); // create + 2 extends (20 + 5)
   assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).address, addr!.toBase58());
 });
+test("lut live: an address file that can not be written stops no table, new or grown, and the address that was there stays", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-lut-")), file = path.join(dir, "lut.json");
+  const { AddressLookupTableAccount } = await import("@solana/web3.js");
+  const payer = Keypair.generate(), want = [SET, Keypair.generate().publicKey], logs: string[] = []; let have = want, sends = 0;
+  const conn = { getSlot: async () => 1000, getAddressLookupTable: async (a: PublicKey) => ({ value: new AddressLookupTableAccount({ key: a, state: { deactivationSlot: 0xffffffffffffffffn, lastExtendedSlot: 10, lastExtendedSlotStartIndex: 0, authority: payer.publicKey, addresses: have } }) }) };
+  const lut = () => ensureLut({ conn, payer, want, file, live: true, log: (l) => logs.push(l), sleep: async () => {}, send: async () => { sends++; have = want; } });
+  fs.mkdirSync(file); assert.ok(await lut(), "a new one"); assert.equal(sends, 2);
+  fs.rmdirSync(file); fs.rmSync(`${file}.new`);
+  const kept = Keypair.generate().publicKey.toBase58(), text = JSON.stringify({ address: kept }); fs.writeFileSync(file, text); fs.mkdirSync(`${file}.new`); have = [SET]; sends = 0;
+  assert.equal((await lut())?.key.toBase58(), kept, "the grown one"); assert.equal(sends, 1); assert.equal(fs.readFileSync(file, "utf8"), text);
+  assert.equal(logs.filter((l) => l.includes("PFP LUT address not written (EISDIR)")).length, 3);
+});
 
 // ---- end to end: the real entry point against a fake JSON-RPC server
 function fakeRpc(genesis: string, accounts: Map<string, AccountInfo<Buffer>>) {
