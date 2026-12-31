@@ -130,9 +130,24 @@ test("the pool, its relay and its feed on the chain have to be those of these se
   // openings end with the last slot, and the last second, in which the owner's own close still takes the robots' price; the rest is what the program itself calls no price (FeedRelay.pushState), and a relay that is halted
   const sec = Math.floor(NOW / 1_000); assert.deepEqual([good.lastSlot, good.lastSec, good.clock, good.row.landMs], [1_060, sec + 52, sec, LAND_MS]);
   for (const [what, m, slot = 1_000] of [["price 0", but(settings.feed, (b) => { b.writeBigUInt64LE(0n, 8); })], ["a slot of the future", f.at, 999], ["doubt", but(settings.feed, (b) => { b.writeBigUInt64LE(1_540_001n, 16); })], ["halted", but(f.pool.relayCfg, (b) => { b[7] = 1; })]] as [string, typeof f.at, number?][]) assert.equal(checkMarket(settings, home, m, slot).capUsd, 0n, what);
-  { const lock = (end: bigint, mark = 0x31765f4b434f4c50n) => checkMarket(settings, home, but(f.pool.cfg, (b) => { b.writeBigUInt64LE(end, 200); b.writeBigUInt64LE(mark, 216); b.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224); }), 1_000).lastSec; assert.deepEqual([lock(BigInt(sec + 20)), lock((1n << 64n) - 1n), lock(BigInt(sec + 20), 5n), lock(BigInt(sec + 900))], [sec + 12, sec + 52, sec + 52, sec + 52], "a pool that ends: no opening may land after it"); }
+  { const lock = (end: bigint, mark = 0x31765f4b434f4c50n) => checkMarket(settings, home, but(f.pool.cfg, (b) => { b[6] = 0x80; /* (the program's own bit) */ b.writeBigUInt64LE(end, 200); b.writeBigUInt64LE(mark, 216); b.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224); }), 1_000).lastSec; assert.deepEqual([lock(BigInt(sec + 20)), lock((1n << 64n) - 1n), lock(BigInt(sec + 20), 5n), lock(BigInt(sec + 900))], [sec + 12, sec + 52, sec + 52, sec + 52], "a pool that ends: no opening may land after it"); }
   assert.equal(checkMarket(settings, home, but(settings.feed, (b) => { b.writeBigUInt64LE(1_540_000n, 16); }), 1_000).capUsd, 1_000_000_000n, "doubt that still counts");
   assert.throws(() => checkMarket(settings, home, new Map(f.at).set(settings.set, null), 1_000), /the set (is not on|has another)/);
+});
+
+/** the fixture of the row above, with one account changed */
+function changed() {
+  const f = ordersFiles(), { home, settings } = startOrders(f.args), but = (k: string, w: (b: Buffer) => void) => { const a = f.at.get(k)!, d = Buffer.from(a.data); w(d); return new Map(f.at).set(k, { owner: a.owner, data: d }); };
+  return { f, home, settings, but };
+}
+test("a lock mark counts only with the program's own bit in byte 6, as the program, the client and the servers read it", () => {
+  const { f, home, settings, but } = changed(), sec = Math.floor(NOW / 1_000), lastSec = (bit: number) => checkMarket(settings, home, but(f.pool.cfg, (b) => { b[6] = bit; b.writeBigUInt64LE(BigInt(sec + 20), 200); b.writeBigUInt64LE(0x31765f4b434f4c50n, 216); b.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224); }), 1_000).lastSec;
+  assert.deepEqual([lastSec(0x80), lastSec(0), lastSec(0x7f)], [sec + 12, sec + 52, sec + 52]);
+});
+// a number that the program can not hold is not believed from a node: the set's band is 10 to 100 bps (PushFeed, the canon), and the servers would take up to 1,000 for a close
+test("the set's band goes into the servers' line only as the program can hold it", () => {
+  const { f, home, settings, but } = changed(), band = (bps: bigint) => checkMarket(settings, home, but(settings.set, (b) => { b.writeBigUInt64LE(bps, 40); }), 1_000).row.closeGapBps;
+  assert.deepEqual([band(10n), band(50n), band(100n)], [10, 50, 100]); for (const bps of [0n, 9n, 101n, 1_000n, (1n << 64n) - 1n]) assert.throws(() => band(bps), /the set's band is none that the program can hold/, `${bps}`);
 });
 
 test("the process as it runs: its own price whatever the chain's feed says, with a source or a node away; none when the sources part; closing stays possible when the pool looks wrong", { timeout: 240_000 }, async () => {
