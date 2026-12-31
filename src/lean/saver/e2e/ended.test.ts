@@ -7,6 +7,7 @@ import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { deriveDexVault, refreshPortfolio } from "../../rewrite/vendor/core2/index.js";
 import { deriveRcPda, lockEnded, lockOf, lpWithdraw, notice } from "../../rewrite/vendor/companions/risk.js";
+import { closeUnder } from "../../rewrite/vendor/companions/orders.js";
 import { Helper } from "../helper.js";
 import { Sim, U, crankOf, type Habit } from "./sim.js";
 
@@ -53,6 +54,12 @@ test("ENDED_AGAIN nobody can open after the end, and what is closed stays closed
 });
 test("ENDED_WINS the price has gone up by 40 %: the losers pay first, then the winners get theirs", T, async (c) => {
   const s = new Sim(11, LOCKED), p = await locked(s, "T0", 20_000), l = [s.sit(p, 3_000, true, 9_000), s.sit(p, 2_000, false, 9_000), s.sit(p, 500, false, 9_000)]; s.saver([s.node()]); says(s, p); for (let x = 1.05; x < 1.41; x += 0.05) { s.price(p, x); await s.run(150); } const was = l.map((x) => s.money(x)); await later(s, 7.01); const n = await s.run(1_500, () => !left(s, l)); c.diagnostic(`closed after ${n} slots: ${was.map((x) => x.toFixed(2)).join()} -> ${l.map((x) => s.money(x).toFixed(2)).join()}`); assert.equal(left(s, l), 0); assert.equal(takes(s, p), "paid");
+});
+test("ENDED_UNPAID the winners cannot be paid before the losses are booked: that is done first, then they are closed", T, async (c) => {
+  // nobody looks while the price goes up by 45 %: only the mark is moved, so no loss of the shorts or of the pool is booked
+  const s = new Sim(13, LOCKED), p = await locked(s, "T0", 6_000), wins = [s.sit(p, 1_400, true, 9_000), s.sit(p, 1_300, true, 9_000)], lose = Array.from({ length: 12 }, () => s.sit(p, 60, false, 60_000)), l = [...wins, ...lose]; says(s, p); for (let x = 1.05; x < 1.46; x += 0.05) { s.price(p, x); for (let i = 0; i < 40; i++) { await s.run(5); s.w.send([crankOf(s.w, p.l)]); } }
+  await later(s, 7.01); await s.run(2); s.w.send([crankOf(s.w, p.l)]); assert.equal(left(s, l), l.length); const code = s.w.send([closeUnder(p.keys, { relayCfg: p.l.relay, source: p.l.feed.key, seats: [{ seat: wins[0].seat, portfolio: wins[0].pfl }] })]).code, alone = s.open(wins[0]); c.diagnostic(`op 22 for a winner alone: ${code ?? "no error"}, he is ${alone ? "still open" : "closed"}`); assert.ok(alone, "the scene is not what it says: he could be paid at once");
+  const k = s.saver([s.node()]), n = await s.run(1_500, () => !left(s, l)); c.diagnostic(`all closed after ${n} slots, ${JSON.stringify(k.sends)}`); assert.equal(left(s, l), 0); await s.run(30); const r = takes(s, p); assert.equal(r, "paid");
 });
 test("ENDED_DEAD no price since a day: the helper starts the wind-down, and the creator gets the pool", T, async (c) => {
   const s = new Sim(12, LOCKED), p = await locked(s, "T0", 50_000), l = crowd(s, p, 5); s.saver([s.node()]); s.saver([s.node()], { as: Helper }); await s.run(60); says(s, p); (p.l.feed as any).live = false; await later(s, 7.01, false); const n = await s.run(6_000, () => s.w.M(p.l.market).statusName !== "Active"); c.diagnostic(`wound down after ${n} slots, ${left(s, l)} seats open`); assert.equal(s.w.M(p.l.market).statusName, "WindDown"); await s.run(400); assert.equal(takes(s, p), "paid");
