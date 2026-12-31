@@ -5,7 +5,8 @@
  * (associated) account to another key: it is then refused for good (908), the fees wait, and whoever leaves the market's buffer meanwhile leaves without a share of them. So another account of the
  * creator's is taken then. We can make one without the creator, at an address that follows from our key and theirs and is found again. SOL that somebody sent to such an address is no hindrance.
  *
- * The same rule and the same addresses (for the same payer) as `creatorFeeAccount` of @percolator/lean (percolator-sdk).
+ * The addresses of the further ones are the same (for the same payer) as those of `creatorFeeAccount` of @percolator/lean (percolator-sdk). Unlike it, this does not look for an account that
+ * somebody else made for the creator.
  */
 import { PublicKey, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, createInitializeAccount3Instruction } from "@solana/spl-token";
