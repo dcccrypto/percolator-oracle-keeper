@@ -775,5 +775,208 @@
   "if (s.newest > this.env.now() + AHEAD_MS) { s.newest = -Infinity; s.word = undefined; }",
   "",
   "pure"
+ ],
+ [
+  "cap-highest",
+  "src/lean-sol-orders.ts",
+  "(x < a ? x : a)",
+  "(x > a ? x : a)",
+  "feed"
+ ],
+ [
+  "cap-first-node",
+  "src/lean-sol-orders.ts",
+  "good.map((m) => m.capUsd).reduce((a, x) => (x < a ? x : a))",
+  "good[0]!.capUsd",
+  "feed"
+ ],
+ [
+  "cap-last-node",
+  "src/lean-sol-orders.ts",
+  "good.map((m) => m.capUsd).reduce((a, x) => (x < a ? x : a))",
+  "good.at(-1)!.capUsd",
+  "feed"
+ ],
+ [
+  "slotnodes-operator",
+  "src/lean/solprice/settings.ts",
+  "if (slotNodes) once(",
+  "if (false) once(",
+  "pure"
+ ],
+ [
+  "robot-dry",
+  "src/lean-sol-pusher.ts",
+  "live, log, tickMs: settings.tickMs",
+  "live: true, log, tickMs: settings.tickMs",
+  "robot"
+ ],
+ [
+  "robot-genesis",
+  "src/lean-sol-pusher.ts",
+  "await ring.verifyAll(true);",
+  "",
+  "robot"
+ ],
+ [
+  "robot-checkset",
+  "src/lean-sol-pusher.ts",
+  "const gone = checkSet(settings, parseSet(k.data), [p.admin, p.guardian, p.pauser0, p.pauser1].map((x) => x.toBase58()));",
+  "const gone: string[] = [];",
+  "robot"
+ ],
+ [
+  "robot-payerlow",
+  "src/lean-sol-pusher.ts",
+  "lowBalanceLamports: Math.round(settings.lowBalanceSol * LAMPORTS_PER_SOL), ",
+  "",
+  "robot"
+ ],
+ [
+  "robot-approval-ends",
+  "src/lean-sol-pusher.ts",
+  "< 7 * 86_400_000) log(",
+  "< 0) log(",
+  "robot"
+ ],
+ [
+  "robot-once",
+  "src/lean-sol-pusher.ts",
+  "if (s.once) {",
+  "if (false) {",
+  "robot"
+ ],
+ [
+  "approval-92",
+  "src/lean/solprice/settings.ts",
+  "until - date > 93 * 86_400_000",
+  "until - date > 186 * 86_400_000",
+  "pure"
+ ],
+ [
+  "spread-1pct",
+  "src/lean/solprice/settings.ts",
+  "\"policy.maxSpreadBps\", 10, 100)",
+  "\"policy.maxSpreadBps\", 10, 200)",
+  "pure"
+ ],
+ [
+  "set-80",
+  "src/lean/solprice/settings.ts",
+  "set.params.maxAgeSlots > 80n",
+  "set.params.maxAgeSlots > 99n",
+  "pure"
+ ],
+ [
+  "book-width",
+  "src/lean/solprice/sources.ts",
+  "const WIDEST_BPS = 50;",
+  "const WIDEST_BPS = 99;",
+  "pure"
+ ],
+ [
+  "land-ms",
+  "src/lean/solprice/orders.ts",
+  "export const LAND_MS = 4_600;",
+  "export const LAND_MS = 9_200;",
+  "pure"
+ ],
+ [
+  "slowest",
+  "src/lean/solprice/orders.ts",
+  "SLOWEST_MS = 3_000;",
+  "SLOWEST_MS = 6_000;",
+  "pure"
+ ],
+ [
+  "pools-date-blocks",
+  "src/lean-sol-orders.ts",
+  "marks.note(\"pools\", (noted = pools.asked), pools.block);",
+  "noted = pools.asked;",
+  "feed"
+ ],
+ [
+  "slotnodes-mainnet",
+  "src/lean/solprice/settings.ts",
+  "o.slotNodes !== undefined && s.cluster === \"mainnet-beta\"",
+  "false",
+  "pure"
+ ],
+ [
+  "slotnodes-two",
+  "src/lean/solprice/settings.ts",
+  "list(o.slotNodes, \"home.slotNodes\", [2, 4])",
+  "list(o.slotNodes, \"home.slotNodes\", [1, 4])",
+  "pure"
+ ],
+ [
+  "relay-mode",
+  "src/lean/solprice/market.ts",
+  "r.mode !== 1 || ",
+  "",
+  "pure"
+ ],
+ [
+  "relay-owner",
+  "src/lean/solprice/market.ts",
+  " || r.sourceOwner.toBase58() !== s.program",
+  "",
+  "pure"
+ ],
+ [
+  "relay-core",
+  "src/lean/solprice/market.ts",
+  "|| r.percolator.toBase58() !== core ",
+  "",
+  "pure"
+ ],
+ [
+  "quiet-alert",
+  "src/lean-sol-orders.ts",
+  "QUIET_MS = 10_000;",
+  "QUIET_MS = 1e12;",
+  "feed"
+ ],
+ [
+  "ask-pace-source",
+  "src/lean-sol-orders.ts",
+  "jupiter: 2_000, pyth: 1_000",
+  "jupiter: 200, pyth: 1_000",
+  "feed"
+ ],
+ [
+  "ask-pace-node",
+  "src/lean-sol-orders.ts",
+  "SLOT_MS = 1_000, LOOK_MS",
+  "SLOT_MS = 100, LOOK_MS",
+  "feed"
+ ],
+ [
+  "ended-ten-min",
+  "src/lean/rewrite/payouts.ts",
+  "now - (since ?? now) < 2 * PAY_MS;",
+  "true;",
+  "payouts"
+ ],
+ [
+  "setback-half-second",
+  "src/lean/solprice/prices.ts",
+  "mostMs = 500",
+  "mostMs = 5_000",
+  "pure"
+ ],
+ [
+  "block-gap",
+  "src/lean/solprice/orders.ts",
+  "export const GAP = 3;",
+  "export const GAP = 1;",
+  "pure"
+ ],
+ [
+  "local-hosts",
+  "src/lean/solprice/settings.ts",
+  "new URL(h!).hostname !== \"127.0.0.1\"",
+  "false",
+  "pure"
  ]
 ]

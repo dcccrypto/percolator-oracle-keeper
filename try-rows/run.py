@@ -9,6 +9,7 @@ GROUPS = {
     "payouts": ([], ["src/lean/rewrite/e2e/pool-share.test.ts"]),
     "pusher": ([], ["src/lean/pushfeed/pusher.test.ts", "src/lean/pushfeed/misc.test.ts"]),
     "node": ([], [S + "sources.test.ts", "src/lean/price/corpus/price.test.ts"]),
+    "robot": (["--test-name-pattern=the robot as it starts"], [S + "chain.test.ts"]),
 }
 LIST = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "list.json")))
 
@@ -48,6 +49,8 @@ def one(job):
         code, rows, passed = test(d, group)
         if not path:
             return f"{ident} {name} group={group} exit={code} pass={passed} failed={rows[:3]}" + (" CONTROL-GREEN" if code == 0 else " CONTROL-RED")
+        if code == 124:
+            return f"{ident} {name} {path}:{line} NO-ANSWER group={group}"  # a run that hangs shows nothing about a row
         if code == 0:
             return f"{ident} {name} {path}:{line} SURVIVED group={group}"
         named = [x for x in rows if not x.endswith(".ts")]
@@ -72,7 +75,7 @@ def main():
         for line in ex.map(one, jobs):
             out.append(line)
             print(line, flush=True)
-    bad = [x for x in out if re.search(r"SURVIVED|FATAL|NOT-APPLIED|CONTROL-RED", x)]
+    bad = [x for x in out if re.search(r"SURVIVED|NO-ANSWER|FATAL|NOT-APPLIED|CONTROL-RED", x)]
     print(f"{len(jobs) - len(GROUPS)} mutants of {len(LIST)}, {sum(' KILLED ' in x for x in out)} killed, {len(bad)} to look at")
     sys.exit(1 if bad else 0)
 
