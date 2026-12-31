@@ -43,7 +43,7 @@ export class Node {
     const { env, cfg } = this, stop = new AbortController(); this.left--;
     try {
       const ask = (async () => {
-        const r = await env.fetch(cfg.url, { method: "POST", headers: { "content-type": "application/json", ...cfg.headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: stop.signal });
+        const r = await env.fetch(cfg.url, { method: "POST", headers: { "content-type": "application/json", ...cfg.headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: stop.signal, redirect: "error" /* a header with a key would go along */ });
         if (!r.ok) throw new Refused(r.status, 1_000 * (Number(r.headers.get("retry-after")) || 0));
         const j = JSON.parse(await text(r, most)) as { result?: unknown; error?: { code?: unknown } } | null;
         if (j?.error) throw new Refused(Number.isSafeInteger(j.error.code) ? (j.error.code as number) : 2);

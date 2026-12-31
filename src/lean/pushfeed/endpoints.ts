@@ -34,14 +34,20 @@ export class EndpointRing implements PusherConn {
     this.conns = urls.map((u) => this.make(u));
   }
   /** a wrong genesis is final; an unreachable / rate-limited endpoint is retried `attempts` times (free RPCs answer 429 when several pushers start together) */
-  private async genesisOk(i: number, attempts = 1): Promise<boolean> {
+  private async genesis(i: number, attempts = 1): Promise<"ok" | "wrong" | "away"> {
     for (let a = 1; ; a++) {
-      try { return (await this.getGenesis(this.urls[i]!)) === this.expected; } catch { if (a >= attempts) return false; await this.sleep(500 * 2 ** (a - 1)); }
+      try { return (await this.getGenesis(this.urls[i]!)) === this.expected ? "ok" : "wrong"; } catch { if (a >= attempts) return "away"; await this.sleep(500 * 2 ** (a - 1)); }
     }
   }
-  /** every endpoint must report the expected genesis (fail closed) */
-  async verifyAll(): Promise<void> {
-    for (let i = 0; i < this.urls.length; i++) if (!(await this.genesisOk(i, 6))) throw new Said(`refusing to run: rpc endpoint #${i} does not report the expected devnet genesis (or is unreachable)`);
+  private async genesisOk(i: number, attempts = 1): Promise<boolean> { return (await this.genesis(i, attempts)) === "ok"; }
+  /** every endpoint must report the expected genesis (fail closed). `oneIsEnough`: one that is away may stay away (nothing is asked of it before it has shown its genesis), one on another chain may not */
+  async verifyAll(oneIsEnough = false): Promise<void> {
+    if (oneIsEnough) {
+      const all = await Promise.all(this.urls.map((_, i) => this.genesis(i, 4))), wrong = all.indexOf("wrong"), first = all.indexOf("ok");
+      if (wrong >= 0) throw new Said(`refusing to run: rpc endpoint #${wrong} does not report the expected genesis`); if (first < 0) throw new Said("refusing to run: no rpc endpoint answers");
+      this.i = first; all.forEach((x, i) => { if (x === "away") this.log(`PFP RPC away endpoint=#${i}`); }); return;
+    }
+    for (let i = 0; i < this.urls.length; i++) if (!(await this.genesisOk(i, 6))) throw new Said(`refusing to run: rpc endpoint #${i} does not report the expected genesis (or is unreachable)`);
   }
   get index() { return this.i; }
   private async call<T>(f: (c: PusherConn) => Promise<T>): Promise<T> {
@@ -49,8 +55,11 @@ export class EndpointRing implements PusherConn {
     catch (e) {
       this.fails++;
       if (this.fails >= 2 && this.urls.length > 1) {
-        const next = (this.i + 1) % this.urls.length;
-        if (await this.genesisOk(next)) { this.i = next; this.fails = 0; this.log(`PFP RPC switch endpoint=#${next}`); } else this.log(`PFP RPC no-switch endpoint=#${next} (does not report the devnet genesis, or unreachable)`);
+        const from = this.i; for (let k = 1; k < this.urls.length; k++) {
+          const next = (from + k) % this.urls.length;
+          if (await this.genesisOk(next)) { this.i = next; this.fails = 0; this.log(`PFP RPC switch endpoint=#${next}`); break; }
+          this.log(`PFP RPC no-switch endpoint=#${next} (does not report the expected genesis, or unreachable)`);
+        }
       }
       throw e;
     }

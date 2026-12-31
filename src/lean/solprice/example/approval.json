@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "approves": "percolator SOL price robot",
+  "cluster": "mainnet-beta",
+  "settingsSha256": "<sha256 that --check says>",
+  "robots": [
+    "<address of key 1>",
+    "<address of key 2>",
+    "<address of key 3>"
+  ],
+  "mode": "dry",
+  "licensed": [],
+  "by": "<who approves>",
+  "words": "<the yes, in his own words>",
+  "date": "<day, as 2027-01-31>",
+  "until": "<day, at most 92 later>"
+}
