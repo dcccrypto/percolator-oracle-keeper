@@ -113,5 +113,5 @@ test("what web3.js says at every try that fails is written once, and then once i
     await new Promise((r) => setTimeout(r, 1_700));
   } finally { const ws = (c as any)._rpcWebSocket; ws.call = () => new Promise(() => undefined); ws.reconnect = false; ws.socket?.close(); node.stop(); console.error = said; short?.end(); }
   const counted = lines.reduce((n, l) => n + Number(/^(\d+) more like this/.exec(l)?.[1] ?? 1), 0), kinds = lines.filter((l) => !/more like this/.test(l)).length;
-  assert.ok(spoken >= 40, `the library spoke ${spoken} times`); assert.equal(counted, spoken, "each one is in a line or in a count"); assert.ok(lines.length <= 5 * kinds, `${lines.length} lines for ${spoken}`); assert.ok(lines.every((l) => l.length <= 700 && !l.includes("\n")));
+  assert.ok(spoken >= 40, `the library spoke ${spoken} times`); assert.equal(counted, spoken, "each one is in a line or in a count"); assert.ok(lines.length <= 12 && kinds <= 3, `${lines.length} lines for ${spoken}`); assert.ok(lines.every((l) => l.length <= 700 && !l.includes("\n")));
 });
