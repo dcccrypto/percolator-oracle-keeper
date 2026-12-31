@@ -1,0 +1,106 @@
+# The whole way of a close while the three order servers are away, on a chain of this runner (a copy of public devnet accounts, cut to one of our test markets, with fresh keys). Devnet is only read, once, for its feature list.
+name: servers-away
+on:
+  push:
+    branches: ['lab/servers-away']
+permissions:
+  contents: read
+concurrency:
+  group: servers-away
+  cancel-in-progress: true
+jobs:
+  scene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      WORK: ${{ github.workspace }}/work
+      KEEPER: ${{ github.workspace }}/keeper
+      LEAN: ${{ github.workspace }}/lean
+      FEED: ${{ github.workspace }}/feed
+      APP: ${{ github.workspace }}/page
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: keeper, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: dcccrypto/percolator-oracle-keeper, ref: f742b09d, path: feed, persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/checkout@v4
+        with: { repository: dcccrypto/percolator-lean, ref: f3bdb8cd6, path: lean, persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/checkout@v4
+        with: { repository: dcccrypto/percolator-launch, ref: 74362a72, path: page, persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Agave 4.4.2 (pinned by sha256)
+        run: |
+          curl -sSfL --retry 5 -o "$RUNNER_TEMP/a.tar.bz2" https://github.com/anza-xyz/agave/releases/download/v4.4.2/solana-release-x86_64-unknown-linux-gnu.tar.bz2
+          echo "165d29fa81f8a0bce57c647124e38b3e0f1a03fedbb29c2d197df1a780467b1b  $RUNNER_TEMP/a.tar.bz2" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/agave"; tar -xjf "$RUNNER_TEMP/a.tar.bz2" -C "$RUNNER_TEMP/agave"; echo "$RUNNER_TEMP/agave/solana-release/bin" >> "$GITHUB_PATH"
+      - name: Install
+        run: |
+          (cd keeper && npx --yes pnpm@10.33.0 install --frozen-lockfile)
+          (cd feed && npx --yes pnpm@10.33.0 install --frozen-lockfile)
+          (cd lean/companions && npm ci --no-audit --no-fund)
+          (cd page && npx --yes pnpm@9 install --frozen-lockfile)
+      - name: Chain
+        run: |
+          H=$KEEPER/lab-away; mkdir -p $WORK
+          (cd $KEEPER && node $H/prep.mjs $H/live.json.gz $WORK)
+          bash $H/stack.sh start validator
+          for i in $(seq 120); do solana -u http://127.0.0.1:8899 slot >/dev/null 2>&1 && break; sleep 1; done
+          . $WORK/env; for i in $(seq 60); do [ "$(solana -u http://127.0.0.1:8899 slot)" -gt "$SLOT" ] && break; sleep 1; done
+          a=$(solana -u http://127.0.0.1:8899 slot); sleep 60; b=$(solana -u http://127.0.0.1:8899 slot); echo "slots a minute: $((b - a)) (devnet: about 252)"
+      - name: Robots, feed, order servers, saver, helper, poster of wishes
+        run: |
+          H=$KEEPER/lab-away; bash $H/stack.sh start doors scene; sleep 5
+          bash $H/stack.sh start robot-0 robot-1 robot-2; sleep 45
+          bash $H/stack.sh start feed; sleep 20; bash $H/stack.sh start server-0 server-1 server-2 saver helper wishes; sleep 75
+          bash $H/stack.sh status validator doors scene robot-0 robot-1 robot-2 feed server-0 server-1 server-2 saver helper wishes
+          curl -s http://127.0.0.1:9190/health; echo; head -c 1500 $WORK/run/markets.json; echo
+          for f in $WORK/run/health-*.json; do echo "== $f"; head -c 900 "$f"; echo; done
+          for f in $WORK/logs/*.log; do echo "== $f"; grep -v 'bigint: Failed' "$f" | tail -8 | cut -c1-300; done
+          python3 -I - <<'P'
+          import json, os, sys, urllib.request
+          w = os.environ["WORK"]
+          m = json.load(urllib.request.urlopen("http://127.0.0.1:9190/health"))["mark"]
+          rows = json.load(open(f"{w}/run/markets.json"))
+          h = json.load(open(f"{w}/run/health-wishes.json"))["health"]
+          print("mark", m, "| market rows", len(rows), "| poster", h.get("mode"), "websockets", h.get("wsOk"))
+          if not (m["age"] < 150 and len(rows) == 1 and h.get("mode") == "live"): sys.exit("the exchange is not ready")
+          P
+      - name: Page of 74362a72, built as the public site is, against this chain
+        run: |
+          M=$KEEPER/lab-away/manifest.json; j() { python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));print(eval(sys.argv[2]))" $M "$1"; }
+          cat > $WORK/app.env <<EOF
+          NEXT_PUBLIC_LEAN_DEPLOYMENT=$(python3 -I -c "import json,sys;print(json.dumps(json.load(open(sys.argv[1])),separators=(',',':')))" $M)
+          NEXT_PUBLIC_PERCOLATOR_ENGINE=lean
+          NEXT_PUBLIC_LEAN_CLUSTER=devnet
+          NEXT_PUBLIC_DEFAULT_NETWORK=devnet
+          NEXT_PUBLIC_LEAN_MOVED=1
+          NEXT_PUBLIC_LEAN_ORDER_SERVERS=ws://127.0.0.1:24851,ws://127.0.0.1:24852,ws://127.0.0.1:24853
+          NEXT_PUBLIC_SOLANA_WS_URL=ws://127.0.0.1:9101
+          NEXT_PUBLIC_SUPABASE_URL=https://example.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy
+          NEXT_PUBLIC_PRIVY_APP_ID=cltestappid00000000000000
+          PLAYGROUND_GATE_ENABLED=false
+          DEVNET_RPC_URL=http://127.0.0.1:9100
+          DEVNET_RPC_FALLBACK_URLS=
+          RPC_RATE_LIMIT_PER_WINDOW=100000
+          LEAN_PROGRAM_IDS=$(j "','.join(p['id'] for p in d['programs'].values())")
+          EOF
+          set -a; . <(grep -v '^NEXT_PUBLIC_LEAN_DEPLOYMENT=' $WORK/app.env); export NEXT_PUBLIC_LEAN_DEPLOYMENT="$(sed -n 's/^NEXT_PUBLIC_LEAN_DEPLOYMENT=//p' $WORK/app.env)"; set +a
+          cd page; (npx --yes pnpm@9 --filter @percolator/shared build || true); (cd app && npx next build > $WORK/logs/build.log 2>&1) || { tail -60 $WORK/logs/build.log; exit 1; }
+          bash $KEEPER/lab-away/stack.sh start app
+          for i in $(seq 60); do curl -sf -o /dev/null http://127.0.0.1:3000/ && break; sleep 2; done
+          curl -sS -o /dev/null -w "trade page %{http_code}\n" http://127.0.0.1:3000/trade/$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['pool']['market'])" $KEEPER/lab-away/market.json)
+      - name: The rows
+        run: |
+          cp $KEEPER/lab-away/away.spec.ts page/e2e/lean-devnet/away.spec.ts
+          cd page; npx playwright install --with-deps chromium >/dev/null
+          LEAN_E2E_BASE_URL=http://127.0.0.1:3000 LEAN_E2E_OUT=$WORK/out STACK=$KEEPER/lab-away/stack.sh MARKET=$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['pool']['market'])" $KEEPER/lab-away/market.json) npx playwright test -c e2e/lean-devnet away.spec
+      - if: always()
+        run: |
+          mkdir -p up; cp -r $WORK/out $WORK/logs up/ 2>/dev/null; cp $WORK/run/*.json up/ 2>/dev/null; rm -f up/s[0-9].json
+          for f in $WORK/logs/wishes.log $WORK/logs/helper.log $WORK/logs/server-0.log; do echo "== $f"; grep -v 'bigint: Failed' "$f" 2>/dev/null | tail -40 | cut -c1-400; done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: scene, path: up }
