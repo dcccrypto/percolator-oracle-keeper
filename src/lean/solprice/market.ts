@@ -9,11 +9,11 @@ import { policyOf, type OrdersHome, type Settings } from "./settings.ts";
 
 /** pools with priced orders (RiskController InitRisk) */
 const V_ORDERS = 8;
-/** slots, and seconds: older than this the owner's own close takes no price of the robots (PoolOrders.lean, op 16). Opening ends then too */
+/** slots, and seconds: older than this the owner's own close takes no price of the robots (PoolOrders.lean, op 16; it also wants a post made after the owner's wish, `laterPush`, which no opening can see to). Opening ends then too */
 export const PUSH_AGE = 60;
 /** s: so much earlier openings end by the chain's clock: a fill that is signed now may land up to 8 s later when the slots stop (`timeFor` in the server). By the slots the server counts itself (`until`) */
 const LANDS_SEC = 8;
-export interface Market { /** the most a side, 1e-6 USD, as the feed says; 0 while no price of the robots counts for the program (`FeedRelay.pushState`), or its relay is halted */ capUsd: bigint; /** the last slot in which the owner's own close could still take the robots' price: no opening lands later */ lastSlot: number; /** the last second of the chain's clock in which an opening may be signed, for the same */ lastSec: number; /** the chain's clock in these accounts, s */ clock: number; /** the line for the servers; their `capUsd` comes with every price */ row: Record<string, unknown> }
+export interface Market { /** the most a side, 1e-6 USD, as the feed says; 0 while no price of the robots counts for the program (`FeedRelay.pushState`), or its relay is halted */ capUsd: bigint; /** the last slot in which the robots' last post is young enough for the owner's own close: no opening lands later */ lastSlot: number; /** the last second of the chain's clock in which an opening may be signed, for the same */ lastSec: number; /** the chain's clock in these accounts, s */ clock: number; /** the line for the servers; their `capUsd` comes with every price */ row: Record<string, unknown> }
 export const accountsOf = (s: Settings, h: OrdersHome): string[] => [s.feed, h.pool.cfg, h.pool.relayCfg, s.set, SYSVAR_CLOCK_PUBKEY.toBase58()];
 
 /** the end (s, the chain's clock) of the pool of a creator who has given notice: from then on the program opens nothing (percolator-lean, PoolLock.lean: 32 bytes at 200, the end and a mark, which counts with the program's own bit in byte 6). Infinity: it has none, or no notice was given */
