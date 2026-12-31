@@ -20,13 +20,14 @@ import { STATUS, claimResolved, clearDeadLeg, deriveDexVault, marketsOf, refresh
 import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda, distribute, parseLauncherCfg } from "../rewrite/vendor/companions/launcher.js";
 import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose } from "../rewrite/vendor/companions/orders.js";
 import { REC_SIZE, crank, isUserMarket, parseRiskCfg, parseTakerRec, syncRec } from "../rewrite/vendor/companions/risk.js";
-import type { Rec } from "./reader.js";
+import { KEYS, type Rec } from "./reader.js";
 import { Saver } from "./saver.js";
+import { creatorTo, further, nothingThere, takes } from "./payto.js";
 import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
 
 /** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000;
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
-const DOLLAR = 1_000_000n, /** a creator without a token account gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
+const DOLLAR = 1_000_000n, /** a creator without a token account that can take the fees gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
 /** for so long after its launch a market without a price is looked at every NEW_MS: its creator needs a second transaction */ const YOUNG_SLOTS = 300n;
 
 export class Helper extends Saver {
@@ -56,18 +57,31 @@ export class Helper extends Saver {
     const { rows } = await this.many(this.o.pins.riskController, [{ dataSize: REC_SIZE }]), by = new Map([...this.places].map(([k, x]) => [x.cfg.toBase58(), k])); this.stale = [];
     for (const row of rows) try { const r = parseTakerRec(row.data), market = by.get(r.cfg.toBase58()); if (!market || r.mag === 0n) continue; const l = this.rows.get(r.portfolio.toBase58())?.p.legs.find((x) => mkt(x) === market && isOpen(x)), has = l && (l.side === 1) === r.isLong ? l.rawBasis : 0n; if (r.mag > has) this.stale.push({ rec: new PublicKey(row.key), cfg: r.cfg, market, portfolio: r.portfolio, size: r.mag - has }); } catch { /* not a record */ }
   }
-  /** `Distribute` pays all fees of a market at once, a part to its pool if the config that it was launched under says so. A token account that can not take them (frozen, of somebody else) holds up this market alone */
+  /** `Distribute` pays all fees of a market at once, a part to its pool if the config that it was launched under says so. A token account of the protocol or the buffer that can not take them (frozen, of somebody else) holds up this market alone; for the creator another one of theirs is taken (payto.ts) */
   private async fees(): Promise<void> {
     this.pays = []; const { pins, payer } = this.o, due = [...this.pools].filter(([k, { pool: { m } }]) => this.records.has(k) && m.rewardAccrued >= DOLLAR && m.bufferAuth).sort(([, a], [, b]) => (b.pool.m.rewardAccrued > a.pool.m.rewardAccrued ? 1 : -1)).slice(0, 25); if (!due.length) return;
     const cfgs = new Map([...(await this.get([...this.cfgs.values()])).of].map(([k, a]) => [k, a && parseLauncherCfg(a.data)])), ways = due.flatMap(([k, { pool }]) => { const r = this.records.get(k)!, c = cfgs.get(r.cfg.toBase58()); if (!c) return []; const split = deriveSplitPda(pins.launcher, r.key)[0]; return [{ k, pool, r, c, split, to: [c.protocolOwner, r.creator, split].map((owner) => ({ owner, at: getAssociatedTokenAddressSync(c.quoteMint, owner, true) })) }]; });
-    const has = (await this.get([...new Map(ways.flatMap((w) => w.to.map((x) => [x.at.toBase58(), x.at]))).values()])).of;
-    for (const { k, pool, r, c, split, to } of ways) {
-      const m = pool.m, got = to.map((x) => has.get(x.at.toBase58()) ?? null), bad = got.findIndex((a, i) => a && !(a.owner.equals(TOKEN_PROGRAM_ID) && a.data.length >= 165 && a.data.subarray(0, 32).equals(c.quoteMint.toBuffer()) && a.data.subarray(32, 64).equals(to[i].owner.toBuffer()) && a.data[108] === 1));
-      if (bad >= 0) { this.say(`pay:${k}`, `FEES of ${pool.name} wait: the token account of the ${["protocol", "creator", "buffer"][bad]} can not take them`); continue; } if (!got[1] && m.rewardAccrued < OPEN_MIN) continue;
-      const make = to.flatMap((x, i) => (got[i] ? [] : [createAssociatedTokenAccountIdempotentInstruction(payer.publicKey, x.at, x.owner, c.quoteMint)]));
-      this.pays.push(job("pay", k, k, m.rewardAccrued, `pay ${pool.name} $${(Number(m.rewardAccrued) / 1e6).toFixed(2)}`, () => [...make, distribute(pins.launcher, { cfg: r.cfg, record: r.key, percolator: pins.percolator, dex: pins.dex, market: r.market, splitPda: split, mint: c.quoteMint, dexVault: deriveDexVault(pins.percolator, pins.dex)[0], protocolTok: to[0].at, creatorTok: to[1].at, tokenProgram: TOKEN_PROGRAM_ID, bufTok: to[2].at, bufPool: m.bufferAuth!, ...(r.liquidityBps ? { liquidity: { cfg: this.places.get(k)!.cfg, portfolio: this.places.get(k)!.lp } } : {}) })]));
+    // (in pieces that one request holds beside the clock: with 25 creators whose usual account is gone there are a hundred further ones)
+    const read = async (keys: PublicKey[]) => { const l = [...new Map(keys.map((x) => [x.toBase58(), x])).values()], of = new Map<string, { data: Buffer; owner: PublicKey } | null>(); for (let i = 0; i < l.length; i += KEYS - 1) for (const [k, a] of (await this.get(l.slice(i, i + KEYS - 1))).of) of.set(k, a); return of; };
+    const has = await read(ways.flatMap((w) => w.to.map((x) => x.at)));
+    // the creator's usual account can be somebody else's by now, or frozen: then their further ones are read
+    const spoilt = ways.filter((w) => { const a = has.get(w.to[1].at.toBase58()) ?? null; return !nothingThere(a) && !takes(a, w.c.quoteMint, w.r.creator); });
+    const others = new Map(await Promise.all(spoilt.map(async (w) => [w.k, await further(payer.publicKey, w.r.creator)] as const))), there = spoilt.length ? await read([...others.values()].flat().map((x) => x.at)) : has;
+    const plans = ways.flatMap((w) => {
+      const { k, pool, r, c, to } = w, got = to.map((x) => has.get(x.at.toBase58()) ?? null);
+      const bad = [0, 2].find((i) => !nothingThere(got[i]) && !takes(got[i], c.quoteMint, to[i].owner)), him = creatorTo({ payer: payer.publicKey, creator: r.creator, mint: c.quoteMint, usual: to[1].at, has: got[1], others: others.get(k) ?? [], read: (at) => there.get(at.toBase58()) ?? null });
+      if (bad !== undefined || !him) { this.say(`pay:${k}`, `FEES of ${pool.name} wait: the token account of the ${bad === 0 ? "protocol" : bad === 2 ? "buffer" : "creator"} can not take them`); return []; }
+      return him.make.length && pool.m.rewardAccrued < OPEN_MIN ? [] : [{ ...w, got, him }];
+    });
+    // a further account can be made only once: of the markets of one creator that would make it, one does, in turns (so one that is refused for something else keeps no other waiting); the others follow when it is there
+    const same = new Map<string, string[]>(), turn = this.payRounds++; for (const { k, him } of plans) if (him.once) same.set(him.at.toBase58(), [...(same.get(him.at.toBase58()) ?? []), k]);
+    for (const { k, pool, r, c, split, to, got, him } of plans) {
+      const m = pool.m, l = him.once ? same.get(him.at.toBase58())! : null; if (l && l[turn % l.length] !== k) continue;
+      const own = (i: number) => (nothingThere(got[i]) ? [createAssociatedTokenAccountIdempotentInstruction(payer.publicKey, to[i].at, to[i].owner, c.quoteMint)] : []), make = [...own(0), ...him.make, ...own(2)];
+      this.pays.push(job("pay", k, k, m.rewardAccrued, `pay ${pool.name} $${(Number(m.rewardAccrued) / 1e6).toFixed(2)}`, () => [...make, distribute(pins.launcher, { cfg: r.cfg, record: r.key, percolator: pins.percolator, dex: pins.dex, market: r.market, splitPda: split, mint: c.quoteMint, dexVault: deriveDexVault(pins.percolator, pins.dex)[0], protocolTok: to[0].at, creatorTok: him.at, tokenProgram: TOKEN_PROGRAM_ID, bufTok: to[2].at, bufPool: m.bufferAuth!, ...(r.liquidityBps ? { liquidity: { cfg: this.places.get(k)!.cfg, portfolio: this.places.get(k)!.lp } } : {}) })]));
     }
   }
+  private payRounds = 0;
 
   // ---- what is due
   protected override wants(): Job[] {

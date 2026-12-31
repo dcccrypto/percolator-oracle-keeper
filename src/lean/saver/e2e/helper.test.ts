@@ -63,6 +63,10 @@ test("HELP_PAY_SENT SOL that a stranger sent to the address of an account that i
   for (const k of at) { assert.equal(w.get(k), null); w.set(k, Buffer.alloc(0), SystemProgram.programId, 1_000_000); } earn(s, p, 5.5); help(s); await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n); assert.equal(held(s, ata(s, creator)).amount, record(s, p).cumCreator);
   const other = await further(s, creator); tokens(s, ata(s, creator), w.owner.publicKey); w.set(other, Buffer.alloc(0), SystemProgram.programId, 1_000_000); earn(s, p, 5.5); await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n); assert.equal(held(s, other).owner, creator.toBase58()); fine(s);
 });
+test("HELP_PAY_CROWD twenty-six markets whose creators' usual accounts are all gone: the further accounts are more than one request holds, and every market is paid", T, async () => {
+  const s = new Sim(7), { w } = s, l: Pool[] = []; for (let i = 0; i < 26; i++) { const p = await s.market(`C${i}`, 20_000); l.push(p); tokens(s, ata(s, p.l.creator.publicKey), w.owner.publicKey); } for (const p of l) earn(s, p, 5.5);
+  help(s, [{}], 120); await s.run(1_500, () => l.every((p) => M(s, p).rewardAccrued === 0n)); assert.deepEqual(l.filter((p) => M(s, p).rewardAccrued > 0n).length, 0); for (const p of l) assert.equal(held(s, await further(s, p.l.creator.publicKey)).amount, record(s, p).cumCreator); fine(s);
+});
 test("HELP_PAY_NONE the creator has handed on every account that we can make for him: his market's fees wait, it is said, and nothing is sent", T, async () => {
   const s = new Sim(7), { w } = s, p = await s.market("T0", 50_000), creator = p.l.creator.publicKey; tokens(s, ata(s, creator), w.owner.publicKey); for (let i = 0; i < 4; i++) tokens(s, await further(s, creator, i), w.owner.publicKey);
   earn(s, p, 5.5); const all = M(s, p).rewardAccrued; help(s); await s.run(600); assert.equal(M(s, p).rewardAccrued, all); assert.equal(ran(s, "launcher:2"), 0); assert.ok(s.lines.some((x) => /FEES of .* wait: the token account of the creator/.test(x))); fine(s);
