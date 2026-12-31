@@ -13,13 +13,16 @@ import { LEG_SIZE, MAGIC, PORTFOLIO_HEADER_SIZE, PORTFOLIO_SIZE } from "../rewri
 import { SOURCE_PUSH, deriveRelayPda, paceRoom, parseRelayCfg } from "../rewrite/vendor/companions/feedrelay.js";
 import { MARKET_RECORD_SIZE, parseLauncherCfg, parseMarketRecord } from "../rewrite/vendor/companions/launcher.js";
 import { RC_CFG_SIZE, deriveRcPda, deriveRiskCfg, isUserMarket, lockEnded, lockOf, parseRiskCfg } from "../rewrite/vendor/companions/risk.js";
+import { PUSH_LIFE } from "../rewrite/vendor/companions/orders.js";
+import { FEED_SIZE, parseFeed } from "../rewrite/vendor/companions/pushfeed.js";
 import type { Nodes } from "./nodes.js";
 import { type Feed, type Pool, type Seat } from "./work.js";
 
 /** so long after the end of its creator's lock op 22 closes every seat of a pool, however far its price is from the mark, s */ const LAST_CALL = 86_400n;
 const lastFor = (cfg: Buffer | undefined, unix: bigint): number | undefined => { const end = cfg && lockOf(cfg)?.end, n = end == null ? -1n : unix - end - LAST_CALL; return n >= 0n ? Number(n) : undefined; };
-/** The RiskController of the first update (b2caba49), by what `get` reads of its program data after the header of 45 bytes. It knows no such day: there op 22 and op 23 go on as on the first day after the end. Every later file does. Asked for from the end of a pool on, and as long as the answer is no (or there is none) once in RULE_MS: the program can be updated while this runs */
-const BEFORE = "2725cc34dc2e796bb04a2d2ec26f80bac029c875ea6779b49be75597b97bed91", RULE_MS = 60_000, LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+export const RULE_MS = 60_000, AGAIN_MS = 5_000;
+/** The RiskController of the first update (b2caba49), by what `get` reads of its program data after the header of 45 bytes. It knows no such day: there op 22 and op 23 go on as on the first day after the end. Every later file does. Asked for once in RULE_MS while somebody holds a position in a pool that has ended: the program can be updated, or put back, while this runs. As long as there was no answer at all, once in AGAIN_MS */
+const BEFORE = "2725cc34dc2e796bb04a2d2ec26f80bac029c875ea6779b49be75597b97bed91", LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 /** an answer is waited for so long */ export const LOOK_MS = 4_000; const LIST_MS = 15_000;
 /** all seats are listed again after this, and as soon as something does not add up */ const LIST_SLOTS = 60;
 /** an answer so many slots behind the newest one is only used when there is no other */ export const BEHIND = 12;
@@ -76,10 +79,10 @@ export class Reader {
     };
     const a = await this.o.nodes.ask("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([CLOCK, ...keys], { commitment: "confirmed", dataSlice: { offset: 0, length: 1_024 } }).then(parse), { ms: LOOK_MS, no, only, good: (x) => x.slot >= this.slot - BEHIND && good(x) }); this.newest(a.slot); return a;
   }
-  /** has the program that is live the rule of a pool's last day? null: not known yet */ private rule: boolean | null = null; private ruled = false; private ruleMs = -Infinity;
+  /** has the program that is live the rule of a pool's last day? null: not known yet */ private rule: boolean | null = null; private ruled = false; private ruleMs = -Infinity; /* (`ruled`: this worker's node has shown it) */
   private async learnRule(): Promise<void> {
-    if (this.ruled || this.now - this.ruleMs < RULE_MS) return; this.ruleMs = this.now; const key = PublicKey.findProgramAddressSync([this.o.pins.riskController.toBuffer()], LOADER)[0], a = (await this.get([key]).catch(() => null))?.of.get(key.toBase58());
-    if (!a || a.data.length < 46) { this.rule ??= true; return; } /* (no answer: as if it had it. Then a close that does nothing is asked for; the other way a pool would pay for one that is not) */ const is = createHash("sha256").update(a.data.subarray(45, 1_024)).digest("hex") !== BEFORE; if (is !== this.rule) this.o.log(`the RiskController ${is ? "closes" : "does not close"} every seat from a day after a pool's end on`); this.rule = this.ruled = is;
+    if (this.now - this.ruleMs < (this.ruled ? RULE_MS : AGAIN_MS)) return; this.ruleMs = this.now; const key = PublicKey.findProgramAddressSync([this.o.pins.riskController.toBuffer()], LOADER)[0], a = (await this.get([key]).catch(() => null))?.of.get(key.toBase58());
+    if (!a || a.data.length < 46) { this.rule ??= true; return; } /* (no answer yet: as if it had it. Then a close that does nothing is asked for; the other way a pool would pay for one that is not. Later: as it was) */ const is = createHash("sha256").update(a.data.subarray(45, 1_024)).digest("hex") !== BEFORE; if (is !== this.rule) this.o.log(`the RiskController ${is ? "closes" : "does not close"} every seat from a day after a pool's end on`); this.rule = is; this.ruled = true;
   }
   /** markets without a position, as last read */ protected readonly empty = new Map<string, Mkt>();
   /** markets without a position that we know of, to be looked at too (outsider) */ protected idle(): string[] { return []; }
@@ -153,15 +156,15 @@ export class Reader {
     if (x.marketId !== undefined && m.marketId !== x.marketId) { if (m.marketId < x.marketId || (!held && this.shownHolds(key, a))) return false; this.pools.delete(key); this.empty.delete(key); if (held) this.aged.add(key); else this.aged.delete(key); return !held; }
     this.aged.delete(key); // (it has its record's number: a higher one that was shown before was wrong)
     if (held) this.empty.delete(key); else this.empty.set(key, m); if (!a.of.has(x.cfg.toBase58())) return !held;
-    let feed: Feed | null = null, halted: Feed | null = null, agreed: Pool["agreed"] = null, stopped = false; if (relay && relay.owner.equals(pins.feedRelay)) { const r = parseRelayCfg(relay.data); stopped = r.halt === 1; if (!x.source) this.more = true; x.source = r.sourceAccount; const s = get(x.source), acct = s && { ...s, slot: a.slot, lamports: 0 }, push = r.sourceType === SOURCE_PUSH, f = !acct ? "its price account was not read" : push ? pushPrice(acct, a.slot, a.unix) : feedPrice(acct, a.unix);
-      const its = m.oracleAuth.equals(x.authority); if (its && push && typeof f !== "string") agreed = { price: f.price, age: f.ageS };
+    let feed: Feed | null = null, halted: Feed | null = null, agreed: Pool["agreed"] = null, silent = false; if (relay && relay.owner.equals(pins.feedRelay)) { const r = parseRelayCfg(relay.data); if (!x.source) this.more = true; x.source = r.sourceAccount; const s = get(x.source), acct = s && { ...s, slot: a.slot, lamports: 0 }, push = r.sourceType === SOURCE_PUSH, f = !acct ? "its price account was not read" : push ? pushPrice(acct, a.slot, a.unix) : feedPrice(acct, a.unix);
+      const its = m.oracleAuth.equals(x.authority); if (its && push && typeof f !== "string") agreed = { price: f.price, age: f.ageS }; silent = its && push && r.halt !== 1 && acct?.data.length === FEED_SIZE && !parseFeed(acct.data).paused && (typeof f === "string" || f.ageS > PUSH_LIFE);
       if (!its) this.say(`auth:${key}`, `MARKET ${key}: its relay is not its oracle`); else if (r.halt === 1 || typeof f === "string" || f.ageS > r.maxSourceAge || (!push && f.conf !== undefined && f.conf * 10_000n > f.price * r.maxConfBps)) { if (typeof f === "string") this.say(`feed:${key}`, `MARKET ${key}: ${f}`); else if (push && r.halt === 1 && f.ageS <= r.maxSourceAge) halted = { target: f.price, price: f.price, age: f.ageS }; } else { const room = push && held ? paceRoom(r, m.markPrice, { aggCount: f.aggCount! }, BigInt(a.slot)) : 0n; feed = { target: held ? f.price : f.limited ?? f.price, price: f.price, age: f.ageS, owed: r.fundCarry, still: push && held && (room + 1n) * PACE <= m.markPrice * PAID_SLOTS, /* (Core moves it by `maxMoveBps` at most in one go) */ room: room * 10_000n < m.markPrice * m.maxMoveBps ? room : (m.markPrice * m.maxMoveBps) / 10_000n }; } }
     const rc = cfg && cfg.owner.equals(pins.riskController) && cfg.data.length === RC_CFG_SIZE ? parseRiskCfg(cfg.data) : null, mine = rc && rc.marketId !== m.marketId ? null : cfg; // (a creator has one address for the config of every launch of this market, and that of an earlier launch can still be there)
     if (rc && mine) x.lp = rc.lpPortfolio; const own = get(x.lp); if (own && !this.rows.has(x.lp!.toBase58())) this.row(x.lp!.toBase58(), own, a.slot); /* (its config names it: no list has to show it) */ const lp = x.lp ? this.rows.get(x.lp.toBase58())?.p ?? null : null, ready = !!mine && !!lp && x.source !== null;
     const seats: Seat[] = []; for (const { p } of this.rows.values()) if (p.key !== lp?.key && p.legs.some((l) => mkt(l) === key && isOpen(l))) { const s = this.marks.get(p.key); seats.push({ p, state: s?.state ?? 0, since: s?.since ?? 0n }); }
     const over = !!mine && lockEnded(mine.data, a.unix); if (over && held) void this.learnRule();
     const keys = { program: pins.riskController, cfg: x.cfg, percolator: pins.percolator, dex: pins.dex, market: x.market, lpPortfolio: x.lp ?? x.market, rcPda: x.pda };
-    if (x.source) this.pools.set(key, { slot: a.slot, pool: { keys, name: key.slice(0, 6), relay: x.relay, source: x.source, authority: x.authority, feedRelay: pins.feedRelay, m, feed, halted, agreed, stopped, cfg: mine?.data ?? Buffer.alloc(0), lp: ready ? lp : null, seats, ended: over, last: over && this.rule === true && lockEnded(mine!.data, a.unix - LAST_CALL), lastFor: lastFor(mine?.data, a.unix) } }); return !held || ready || (!isUserMarket(m) && !mine && !!x.source);
+    if (x.source) this.pools.set(key, { slot: a.slot, pool: { keys, name: key.slice(0, 6), relay: x.relay, source: x.source, authority: x.authority, feedRelay: pins.feedRelay, m, feed, halted, agreed, silent, cfg: mine?.data ?? Buffer.alloc(0), lp: ready ? lp : null, seats, ended: over, last: over && this.rule === true && lockEnded(mine!.data, a.unix - LAST_CALL), lastFor: lastFor(mine?.data, a.unix) } }); return !held || ready || (!isUserMarket(m) && !mine && !!x.source);
   }
   /** the launcher's record of a market says where the rest is */
   private async find(markets: readonly string[]): Promise<void> {
