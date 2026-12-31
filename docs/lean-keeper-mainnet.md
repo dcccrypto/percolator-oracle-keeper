@@ -46,7 +46,7 @@ Free tier now: public RPC + a Hermes key from the free allowance if any. The pai
 ## Known limits
 - Genesis is vetted at boot and when an endpoint is first used (`src/rpc-failover.ts`, `genesisOk` is set once and never reset), not re-checked per call or on a timer. An endpoint that changes cluster after it was vetted (a provider re-pointing a URL) keeps being served and no `REFUSED` line appears. Switching to a different, wrong-cluster endpoint is refused. Treat a provider that re-points a URL as an incident. Not changed by this PR (existing behaviour; a periodic re-check after `markDown` / every N minutes is the fix).
 - macOS ACL detection uses `ls -led`; Linux POSIX ACLs are caught only through the group bits (the ACL mask) and were reasoned about, not run.
-- Hermes: `HERMES_URL` may be any non-default URL, including `http://` (price forgery is still blocked: the VAAs are verified on-chain by the Pyth receiver); mock-fixture variables are trimmed in the guard but not where used (no effect: read only for `mock`).
+- Hermes: `HERMES_URL` must be https on mainnet (plain http only for `127.0.0.1` / `localhost`): the key goes along in a header. Mock-fixture variables are trimmed in the guard but not where used (no effect: read only for `mock`).
 
 ## Not covered
 - Real mainnet behaviour (rate limits, priority fees: the keeper sets no priority fee; congestion handling is untested on mainnet).

@@ -16,6 +16,20 @@ export interface ServiceDeps {
   extra?: Partial<PusherOpts>;
 }
 
+export const DEFAULT_RPC_TIMEOUT_MS = 10_000;
+
+/** Connection whose HTTP requests abort after `timeoutMs` so a node that accepts TCP and never answers frees its socket. */
+export function timedConnection(url: string, timeoutMs = DEFAULT_RPC_TIMEOUT_MS): Connection {
+  return new Connection(url, {
+    commitment: "confirmed",
+    fetch: (input, init) => {
+      const t = AbortSignal.timeout(timeoutMs);
+      const signal = init?.signal ? AbortSignal.any([init.signal, t]) : t;
+      return fetch(input, { ...init, signal });
+    },
+  });
+}
+
 export class PusherService {
   readonly stats: PusherStats;
   ci = 0;
@@ -28,7 +42,7 @@ export class PusherService {
     this.stats = { startedAt: new Date().toISOString(), dry: d.dry, pushes: 0, fails: 0, consecutiveFails: 0, lastOkAt: "", lastError: "", feedErrors: {}, ageSec: {}, lastPosted: [] };
     this.pusher = this.build();
   }
-  private mk(u: string): Connection { return this.d.makeConn ? this.d.makeConn(u) : new Connection(u, "confirmed"); }
+  private mk(u: string): Connection { return this.d.makeConn ? this.d.makeConn(u) : timedConnection(u, this.d.extra?.rpcTimeoutMs); }
   private build(): PythPusher {
     const d = this.d;
     return new PythPusher({ conn: this.conn, payer: d.payer, feeds: d.feeds, ...(d.dry ? { dry: true } : {}), ...(d.hermesUrl ? { hermesUrl: d.hermesUrl } : {}), ...(d.hermesKey ? { hermesKey: d.hermesKey } : {}), log: d.log, ...(d.extra ?? {}) });

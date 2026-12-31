@@ -7,10 +7,10 @@
  */
 import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
-import { Connection, Keypair } from "@solana/web3.js";
+import { Keypair } from "@solana/web3.js";
 import { maskPythSecrets } from "./lean/vendor/percolator-cli/lean/pyth.js";
 import type { PusherFeed } from "./lean/pyth-pusher.ts";
-import { PusherService } from "./lean/pusher-service.ts";
+import { PusherService, timedConnection } from "./lean/pusher-service.ts";
 import { leanLiveDecision } from "./lean/live-switch.ts";
 import { txDefaults } from "./lean/tx.ts";
 
@@ -33,9 +33,9 @@ async function main() {
   // Fail closed: the manifest MUST name the devnet genesis, and EVERY endpoint (primary and fallbacks, at start and before each switch) must report exactly that genesis.
   if (!m.genesisHash) throw new Error("refusing to run: the stack manifest has no genesisHash");
   if (m.genesisHash === MAINNET_GENESIS) throw new Error("refusing to run on mainnet");
-  const genesisOk = async (u: string): Promise<boolean> => { try { return (await new Connection(u, "confirmed").getGenesisHash()) === m.genesisHash; } catch { return false; } };
+  const genesisOk = async (u: string): Promise<boolean> => { try { return (await timedConnection(u).getGenesisHash()) === m.genesisHash; } catch { return false; } };
   if (!(await genesisOk(urls[0]!))) throw new Error(`refusing to run: the primary RPC endpoint does not report the stack's devnet genesis`);
-  let ci = 0, conn = new Connection(urls[0]!, "confirmed");
+  let ci = 0, conn = timedConnection(urls[0]!);
   const names = (env.PUSH_FEEDS ?? "BTC,SOL,ETH").split(",").map((s) => s.trim()).filter(Boolean);
   const feeds: PusherFeed[] = names.map((n) => { const f = m.pythFeeds?.[n]; if (!f) throw new Error(`manifest has no pythFeeds.${n}`); return { name: n, feedId: f.feedId, pda: f.pda }; });
   const hkFile = env.HERMES_KEY_FILE?.trim();

@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as http from "node:http";
+import * as net from "node:net";
 import { Keypair, type Connection } from "@solana/web3.js";
 import { derivePythPriceFeedAccount } from "./vendor/percolator-cli/lean/pyth.js";
-import { PusherService } from "./pusher-service.ts";
+import { PusherService, timedConnection } from "./pusher-service.ts";
 
 const BTC = "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43";
 const feeds = [{ name: "BTC", feedId: BTC, pda: derivePythPriceFeedAccount(0, BTC).toBase58() }];
@@ -49,4 +51,56 @@ test("service loop: a switch to an endpoint that fails the genesis check is refu
   await svc.cycle(); await svc.cycle();
   assert.equal(svc.ci, 0);
   assert.ok(lines.some((l) => /not switching to rpc endpoint #1/.test(l)));
+});
+
+test("service loop: a primary RPC node that accepts TCP and never answers fails two cycles and switches to the healthy fallback", async () => {
+  const sockets = new Set<net.Socket>();
+  const blackhole = net.createServer((s) => { sockets.add(s); s.on("close", () => sockets.delete(s)); });
+  await new Promise<void>((r) => blackhole.listen(0, "127.0.0.1", () => r()));
+  blackhole.unref();
+  const blackholeUrl = `http://127.0.0.1:${(blackhole.address() as net.AddressInfo).port}`;
+
+  const goodSrv = http.createServer((req, res) => {
+    let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => {
+      const q = JSON.parse(b || "{}");
+      const m = q.method;
+      const result = m === "getMultipleAccounts" ? { context: { slot: 1 }, value: [null] }
+        : m === "getAccountInfo" ? { context: { slot: 1 }, value: null }
+        : m === "getMinimumBalanceForRentExemption" ? 1_000_000
+        : m === "getLatestBlockhash" ? { context: { slot: 1 }, value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 } }
+        : m === "sendTransaction" ? "1111111111111111111111111111111111111111111111111111111111111111"
+        : m === "getSignatureStatuses" ? { context: { slot: 1 }, value: [{ slot: 1, confirmations: 1, err: null, confirmationStatus: "confirmed" }] }
+        : null;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: q.id, result }));
+    });
+  });
+  await new Promise<void>((r) => goodSrv.listen(0, "127.0.0.1", () => r()));
+  goodSrv.unref();
+  const goodUrl = `http://127.0.0.1:${(goodSrv.address() as net.AddressInfo).port}`;
+
+  let t: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const svc = new PusherService({
+      payer: Keypair.generate(), feeds, dry: false, urls: [blackholeUrl, goodUrl], log: () => {}, mask: (x) => x,
+      genesisOk: async (u) => u === goodUrl,
+      extra: { hermesFetch: hermes, now: () => 2_000_000, rpcTimeoutMs: 100, confirmTimeoutMs: 100 },
+    });
+    await Promise.race([
+      (async () => { await svc.cycle(); await svc.cycle(); })(),
+      new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error("stalled on blackhole primary RPC")), 1_500); }),
+    ]);
+    assert.equal(svc.ci, 1, "switched to fallback RPC after two timed-out cycles");
+    assert.equal(svc.stats.consecutiveFails, 2);
+    await svc.cycle();
+    assert.equal(svc.stats.consecutiveFails, 0);
+    assert.deepEqual(svc.stats.lastPosted, ["BTC"]);
+    // timedConnection itself also aborts genesis checks against a silent TCP node
+    await assert.rejects(() => timedConnection(blackholeUrl, 100).getGenesisHash(), /timed out|timeout|aborted/i);
+  } finally {
+    if (t !== undefined) clearTimeout(t);
+    for (const s of sockets) s.destroy();
+    blackhole.close();
+    goodSrv.close(); goodSrv.closeAllConnections();
+  }
 });
