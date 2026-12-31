@@ -308,31 +308,6 @@ test("a feed that never had a price takes the first single reading; one that had
   const young = of(0n); await young.pusher.init(); assert.equal(young.pusher.waits("M0"), false, "nothing is read yet"); await young.pusher.tick(); assert.equal(entry(young.conn.sent[0]!).price, 7_000_000n); assert.equal(young.pusher.waits("M0"), false, "sent, not landed: no second one");
   const old = of(1n); await old.pusher.init(); assert.equal((await old.pusher.tick()).skipped.M0, "no_price"); assert.equal(old.pusher.waits("M0"), false);
 });
-test("a price of 28 s ago would be too old when it lands (30 s): it is not posted", async () => { for (const [age, want] of [[26, undefined], [28, "too_old"]] as const) { const r = rig({ prices: pricesOf(() => said(r.now.ms, 100, age)) }); await r.pusher.init(); assert.equal((await r.pusher.tick()).skipped.M0, want, `${age} s`); } });
-test("the chain's clock is behind ours or ahead: a post is as old as its price by the chain's clock, never from its future, and never before our last one", async () => {
-  for (const off of [-20, -1, 0, 1, 12, 60]) {
-    const r = rig(); r.conn.chain = () => r.now.ms / 1000 - off; await r.pusher.init();
-    let was = 0; for (let i = 0; i < 5; i++) { await r.pusher.tick(); const e = entry(r.conn.sent.at(-1)!), chain = r.conn.chain(); assert.ok(e.pubTime <= chain && e.pubTime >= chain - 3 && e.pubTime >= was, `${off}: ${e.pubTime} at ${chain}`); was = e.pubTime; r.now.ms += 10_000; }
-    assert.equal(r.conn.sent.length, 5); assert.equal(r.pusher.health.clockBehindSec, off); assert.equal(r.logs.some((l) => l.includes("kind=clock_apart")), Math.abs(off) > 10, `${off}`);
-  }
-  // the chain's clock stands still for 9 s, then goes on
-  assert.equal(postTime(1_000, 9, 995n), 995n, "our last post may stand"); assert.equal(postTime(1_000, 9, 1_001n), 991n, "not when it says more than the price does"); assert.equal(postTime(1_000.9, 0), 1_000n);
-});
-test("isDue: first, moved, heartbeat", () => {
-  const p = { moveBps: 40, heartbeatSec: 8 }, last = { price: 10_000n, atSec: 100 }; assert.equal(isDue(p, 1n, undefined, 0).why, "first");
-  assert.equal(isDue(p, 10_040n, last, 101).due, false); assert.equal(isDue(p, 10_041n, last, 101).why, "move"); assert.equal(isDue(p, 9_959n, last, 101).why, "move"); assert.equal(isDue(p, 10_000n, last, 107).due, false); assert.equal(isDue(p, 10_000n, last, 108).why, "heartbeat");
-});
-test("beats that are asked for while one runs wait for its end, and none is lost", async () => {
-  const r = rig(); await r.pusher.init(); let at = 0, most = 0; const read = r.conn.getMultipleAccountsInfoAndContext.bind(r.conn); r.conn.getMultipleAccountsInfoAndContext = async (k) => { most = Math.max(most, ++at); await new Promise((ok) => setTimeout(ok, 5)); at--; return read(k); };
-  await Promise.all([r.pusher.tick(), r.pusher.tick(), r.pusher.tick()]); assert.equal(most, 1); assert.equal(r.pusher.health.ticks, 3); assert.equal(r.conn.sent.length, 1);
-});
-test("a node that quotes the address it was asked at, with the key in it: no log line, no health and no archive has any of it", async () => {
-  for (const key of ["ab12", "k9x2short", "A".repeat(80), "SECRET-with.dots_and-dashes"]) for (const [i, said2] of [`401 bad key ${key}`, `${key}`, `Error: 429 ${key}: slow down`, `fetch https://x/?api-key=${key} failed`].entries()) {
-    const r = rig(); await r.pusher.init(); r.conn.sendRawTransaction = async () => { throw Object.assign(new Error(said2), i === 1 ? { code: key, cause: { code: key } } : {}); }; await r.pusher.tick(); r.conn.getMultipleAccountsInfoAndContext = async () => { throw new Error(said2); }; await r.pusher.tick(); r.conn.getLatestBlockhash = async () => { throw new Error(said2); };
-    const all = r.logs.join("\n") + fs.readFileSync(path.join(r.dir, "health.json"), "utf8"); assert.match(all, /stage=post/); assert.match(all, /stage=tick/); assert.ok(!all.includes(key), all);
-  }
-});
-
 /* ---- a market that a running robot is given between two beats: a reading asks `waits` whether it is worth a beat of its own (lean-pushfeed-pusher.ts, `onReading`) ---- */
 /** M0 served since the start and read by one beat; M1 (and M2) come from then on. No market has a mean; every one has a single reading */
 async function running(o: Parameters<typeof rig>[0] = {}) {
@@ -373,4 +348,28 @@ test("two newly served at once: the first reading's beat reads both, and the sec
 });
 test("a market that is taken away again before any beat waits for nothing", async () => {
   const r = await running(); r.pusher.setPolicies([r.policies[0]!]); assert.equal(r.pusher.waits("M1"), false);
+});
+test("a price of 28 s ago would be too old when it lands (30 s): it is not posted", async () => { for (const [age, want] of [[26, undefined], [28, "too_old"]] as const) { const r = rig({ prices: pricesOf(() => said(r.now.ms, 100, age)) }); await r.pusher.init(); assert.equal((await r.pusher.tick()).skipped.M0, want, `${age} s`); } });
+test("the chain's clock is behind ours or ahead: a post is as old as its price by the chain's clock, never from its future, and never before our last one", async () => {
+  for (const off of [-20, -1, 0, 1, 12, 60]) {
+    const r = rig(); r.conn.chain = () => r.now.ms / 1000 - off; await r.pusher.init();
+    let was = 0; for (let i = 0; i < 5; i++) { await r.pusher.tick(); const e = entry(r.conn.sent.at(-1)!), chain = r.conn.chain(); assert.ok(e.pubTime <= chain && e.pubTime >= chain - 3 && e.pubTime >= was, `${off}: ${e.pubTime} at ${chain}`); was = e.pubTime; r.now.ms += 10_000; }
+    assert.equal(r.conn.sent.length, 5); assert.equal(r.pusher.health.clockBehindSec, off); assert.equal(r.logs.some((l) => l.includes("kind=clock_apart")), Math.abs(off) > 10, `${off}`);
+  }
+  // the chain's clock stands still for 9 s, then goes on
+  assert.equal(postTime(1_000, 9, 995n), 995n, "our last post may stand"); assert.equal(postTime(1_000, 9, 1_001n), 991n, "not when it says more than the price does"); assert.equal(postTime(1_000.9, 0), 1_000n);
+});
+test("isDue: first, moved, heartbeat", () => {
+  const p = { moveBps: 40, heartbeatSec: 8 }, last = { price: 10_000n, atSec: 100 }; assert.equal(isDue(p, 1n, undefined, 0).why, "first");
+  assert.equal(isDue(p, 10_040n, last, 101).due, false); assert.equal(isDue(p, 10_041n, last, 101).why, "move"); assert.equal(isDue(p, 9_959n, last, 101).why, "move"); assert.equal(isDue(p, 10_000n, last, 107).due, false); assert.equal(isDue(p, 10_000n, last, 108).why, "heartbeat");
+});
+test("beats that are asked for while one runs wait for its end, and none is lost", async () => {
+  const r = rig(); await r.pusher.init(); let at = 0, most = 0; const read = r.conn.getMultipleAccountsInfoAndContext.bind(r.conn); r.conn.getMultipleAccountsInfoAndContext = async (k) => { most = Math.max(most, ++at); await new Promise((ok) => setTimeout(ok, 5)); at--; return read(k); };
+  await Promise.all([r.pusher.tick(), r.pusher.tick(), r.pusher.tick()]); assert.equal(most, 1); assert.equal(r.pusher.health.ticks, 3); assert.equal(r.conn.sent.length, 1);
+});
+test("a node that quotes the address it was asked at, with the key in it: no log line, no health and no archive has any of it", async () => {
+  for (const key of ["ab12", "k9x2short", "A".repeat(80), "SECRET-with.dots_and-dashes"]) for (const [i, said2] of [`401 bad key ${key}`, `${key}`, `Error: 429 ${key}: slow down`, `fetch https://x/?api-key=${key} failed`].entries()) {
+    const r = rig(); await r.pusher.init(); r.conn.sendRawTransaction = async () => { throw Object.assign(new Error(said2), i === 1 ? { code: key, cause: { code: key } } : {}); }; await r.pusher.tick(); r.conn.getMultipleAccountsInfoAndContext = async () => { throw new Error(said2); }; await r.pusher.tick(); r.conn.getLatestBlockhash = async () => { throw new Error(said2); };
+    const all = r.logs.join("\n") + fs.readFileSync(path.join(r.dir, "health.json"), "utf8"); assert.match(all, /stage=post/); assert.match(all, /stage=tick/); assert.ok(!all.includes(key), all);
+  }
 });
