@@ -9,6 +9,7 @@
  * Order at start, as before: mode and cluster guards, then the genesis hash of the RPC, then the key file. It signs only with --live (or LEAN_LIVE=1 off mainnet) and never under the dry-run switch.
  */
 import { Connection } from "@solana/web3.js";
+import { format } from "node:util";
 import { writeHealthSnapshot } from "../../cross-cluster/health-file.ts";
 import { GENESIS_HASH, rpcFailoverHealth } from "../../rpc-failover.ts";
 import { parseLeanCluster } from "../config.ts";
@@ -46,6 +47,15 @@ export function patient(conn: Connection): Connection {
   ws.on("error", () => set(Math.min(60_000, ms * 2))); ws.on("open", () => set(first)); return conn;
 }
 
+/** web3.js writes a line of its own, with console.error, at every try of its websocket that fails: a node that refuses for ever makes it write without end, and the log is cut only at start.
+ * Each kind (the first thing that is said) is written at once, cut short; and then once in `everyMs` how many more of it there were, with the last one. `end` writes what is still counted */
+export function inShort(write: (l: string) => void, everyMs = 60_000): { error: (...a: unknown[]) => void; end: () => void } {
+  const more = new Map<string, { n: number; last: string }>(), short = (a: unknown[]) => format(...a).replace(/\s+/g, " ").slice(0, 600);
+  const tell = () => { for (const [k, x] of more) if (x.n) { write(`${x.n} more like this, the last: ${x.last}`); x.n = 0; } else more.delete(k); };
+  const timer = setInterval(tell, everyMs); timer.unref();
+  return { error: (...a) => { const k = String(a[0]).slice(0, 80), x = more.get(k); if (x) { x.n++; x.last = short(a); } else { more.set(k, { n: 0, last: "" }); write(short(a)); } }, end: () => { clearInterval(timer); tell(); } };
+}
+
 /** which process */
 export function whichKeeper(env: Env): "full" | Part { const x = env.LEAN_KEEPER?.trim() || "full"; if (x !== "full" && x !== "saver" && x !== "helper" && x !== "outsider") throw new Error(`LEAN_KEEPER must be "saver", "helper", "outsider" or "full", got "${x}"${x === "launch" ? ": the launch keeper is two processes now, docs/lean-saver.md" : ""}`); return x; }
 
@@ -63,6 +73,7 @@ export async function runRewrite(manifest: any, env: Env, argv: readonly string[
   log(`rewrite keeper "${cfg.name}" (${kind}) ${live ? "LIVE" : "DRY"} on ${cluster}: core ${k(cfg.pins.percolator)} dex ${k(cfg.pins.dex)} launcher ${k(cfg.pins.launcher)} (${cfg.pins.launcherCfgs.length} cfg) relay ${k(cfg.pins.feedRelay)} controller ${k(cfg.pins.riskController)} markets ${cfg.pins.official.map((o) => o.symbol).join(",") || "none"} takeover portfolios ${cfg.takers.length} and ${cfg.userTakers.length} for users' markets, signer ${payer.publicKey.toBase58()} budget ${cfg.perMin}/min`);
   if (cfg.takers.length && cfg.takers.length < 2 * cfg.pins.official.length) log(`${cfg.takers.length} takeover portfolios for ${cfg.pins.official.length} markets of our own: with fewer than ${2 * cfg.pins.official.length} (one for each side of each) a pause of one market can stop takeovers in another`);
   const on = cluster !== "local", ws = watchUrl(env, cluster), watch = ws === null ? null : patient(new Connection(need("LEAN_RPC_URL"), { commitment: "processed", ...(ws ? { wsEndpoint: ws } : {}) }));
+  const library = watch && inShort(log); if (library) console.error = console.warn = library.error;
   const o = { cfg, conn: rpc.conn, watch, payer, live, log, warnLamports: sol(env, "LEAN_PAYER_WARN_SOL", on ? 0.5 : 0), critLamports: sol(env, "LEAN_PAYER_CRIT_SOL", on ? 0.1 : 0) }, keeper = new Keeper({ ...o, journal: live ? journal ?? null : null });
   const ac = new AbortController(); for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { log(`${sig}: stopping`); ac.abort(); });
   const json = async () => JSON.stringify({ ...keeper.health(), rpcHealth: rpcFailoverHealth().fields }), file = env.LEAN_HEALTH_FILE?.trim(), timers: NodeJS.Timeout[] = [];
@@ -70,5 +81,5 @@ export async function runRewrite(manifest: any, env: Env, argv: readonly string[
   timers.push(setInterval(() => { const h = keeper.health() as any; log(`health code ${h.code}${h.reasons.length ? ` (${h.reasons.join("; ").slice(0, 400)})` : ""} | ${h.markets.served} markets, ${h.markets.withPositions} with positions, ${h.seats?.known ?? h.positions.portfolios} portfolios | cranks ${h.cranks.items} in ${h.cranks.sent} tx (${h.cranks.refused} refused) | ${h.seats ? `closed ${h.seats.closed} broke, ${h.seats.belowMargin} below their margin, ${h.seats.broke} broke now` : `takeovers ${h.takeovers.landed}/${h.takeovers.sent} closed ${h.positions.liquidations}`} | ${h.rpc.perMinute} requests/min, budget ${Math.round(h.rpc.fill * 100)}%`); }, 60_000));
   for (const t of timers) t.unref?.();
   try { await keeper.run(ac.signal); } finally { for (const t of timers) clearInterval(t); if (file) await writeHealthSnapshot(json, file, "lean-keeper"); }
-  log("stopped");
+  library?.end(); log("stopped");
 }

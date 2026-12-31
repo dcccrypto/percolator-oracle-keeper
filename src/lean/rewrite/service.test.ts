@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { execFile, spawnSync } from "node:child_process";
 import { Keypair } from "@solana/web3.js";
 import { Connection } from "@solana/web3.js";
+import * as entry from "./main.js";
 import { patient, watchUrl } from "./main.js";
 import { Watch } from "./watch.js";
 import { wsNode } from "./e2e/wsnode.js";
@@ -103,4 +104,14 @@ test("only a failed ask is held back, each for its own 250 ms; calls and prices 
   await sleep(200); assert.deepEqual([subs.a!.state, subs.off!.state, rounds], ["pending", "unsubscribing", 1], "each has its own time");
   await sleep(150); assert.deepEqual([subs.off!.state, rounds], ["subscribed", 2]); assert.equal(subs.gone, closed, "the close has said what it is");
   conn._rpcWebSocketConnected = false; subs.a = { state: "subscribing" }; set("a", "pending"); assert.equal(subs.a.state, "pending", "what a close says is not held");
+});
+test("what web3.js says at every try that fails is written once, and then once in a while with how many more there were", async () => {
+  const lines: string[] = [], said = console.error, short = (entry as Partial<typeof entry>).inShort?.((l) => lines.push(l), 500), write = short?.error ?? ((...a: unknown[]) => { lines.push(a.join(" ")); });
+  const node = await wsNode(Infinity), c = patient(new Connection("http://127.0.0.1:1", { wsEndpoint: node.url, commitment: "processed" })); let spoken = 0; console.error = (...a: unknown[]) => { spoken++; write(...a); };
+  try {
+    new Watch({ conn: c, push: Keypair.generate().publicKey, now: () => 0, log: () => undefined, hit: () => undefined }).keep(Array.from({ length: 10 }, () => Keypair.generate().publicKey));
+    await new Promise((r) => setTimeout(r, 1_700));
+  } finally { const ws = (c as any)._rpcWebSocket; ws.call = () => new Promise(() => undefined); ws.reconnect = false; ws.socket?.close(); node.stop(); console.error = said; short?.end(); }
+  const counted = lines.reduce((n, l) => n + Number(/^(\d+) more like this/.exec(l)?.[1] ?? 1), 0), kinds = lines.filter((l) => !/more like this/.test(l)).length;
+  assert.ok(spoken >= 40, `the library spoke ${spoken} times`); assert.equal(counted, spoken, "each one is in a line or in a count"); assert.ok(lines.length <= 5 * kinds, `${lines.length} lines for ${spoken}`); assert.ok(lines.every((l) => l.length <= 700 && !l.includes("\n")));
 });
