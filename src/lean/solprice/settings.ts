@@ -25,7 +25,7 @@ export const POOLS: PoolLeg[] = [leg("orca-whirlpool", "Czfq3xZZDmsdGdUyrNLtRhGc
 export const MARKET = "SOL-USD", APPROVES = "percolator SOL price robot";
 
 export interface SolPolicy extends Rule { market: string; unitExp: number; makers: SourceId[]; witnesses: SourceId[]; pools: { dex: PoolLeg["dex"]; pool: string }[]; moveBps: number; heartbeatSec: number }
-export interface Settings { cluster: "mainnet-beta" | "local"; genesis: string; program: string; set: string; feed: string; policy: SolPolicy; tickMs: number; robots: { name: string; key: string; home: string }[]; lowBalanceSol: number; fee: { units: number; microLamports: number; mostMicroLamports: number } }
+export interface Settings { cluster: "mainnet-beta" | "devnet" | "local"; genesis: string; program: string; set: string; feed: string; policy: SolPolicy; tickMs: number; robots: { name: string; key: string; home: string }[]; lowBalanceSol: number; fee: { units: number; microLamports: number; mostMicroLamports: number } }
 export interface HomeCfg { index: number; name: string; payer: Keypair; rpc: ProviderCfg[]; node?: ProviderCfg; keys: Partial<Record<SourceId, string>>; hosts: Partial<Record<SourceId, string>>; healthFile?: string; archiveDir?: string }
 
 type Obj = Record<string, unknown>;
@@ -51,8 +51,9 @@ function read(file: string, what: string): { json: unknown; sha256: string } {
 
 export function parseSettings(x: unknown): Settings {
   const o = fields(x, "settings", ["v", "cluster", "genesisHash", "program", "set", "feed", "policy", "tickMs", "robots", "lowBalanceSol", "fee"]), genesis = text(o.genesisHash, "genesisHash"); if (o.v !== 1) no("settings: v must be 1");
-  const cluster = o.cluster === "mainnet-beta" || o.cluster === "local" ? o.cluster : no("settings: cluster must be mainnet-beta (or local, for a test)");
-  if (cluster === "mainnet-beta" ? genesis !== GENESIS_HASH.mainnet : genesis === GENESIS_HASH.mainnet || genesis === GENESIS_HASH.devnet) no(`settings: genesisHash is not of ${cluster}`);
+  const cluster = o.cluster === "mainnet-beta" || o.cluster === "devnet" || o.cluster === "local" ? o.cluster : no("settings: cluster must be mainnet-beta (or devnet for the copy there, or local for a test)");
+  // the file says which chain it is, by name and by the hash of its first block, and the nodes have to show the same hash: nothing here falls back from one chain to another
+  if (cluster !== "local" ? genesis !== GENESIS_HASH[cluster === "devnet" ? "devnet" : "mainnet"] : genesis === GENESIS_HASH.mainnet || genesis === GENESIS_HASH.devnet) no(`settings: genesisHash is not of ${cluster}`);
   const p = fields(o.policy, "policy", ["market", "unitExp", "makers", "witnesses", "pools", "need", "maxSpreadBps", "maxAgeSec", "moveBps", "heartbeatSec"]), ids = (k: "makers" | "witnesses", n: [number, number]) => list(p[k], `policy.${k}`, n).map((s) => (typeof s === "string" && Object.hasOwn(SOURCES, s) ? (s as SourceId) : no(`policy.${k}: unknown source ${JSON.stringify(s)}`)));
   if (p.market !== MARKET) no(`policy.market must be ${MARKET}`); const makers = ids("makers", [2, 6]), witnesses = ids("witnesses", [0, 4]), all = [...makers, ...witnesses], groups = (l: SourceId[]) => new Set(l.map((s) => SOURCES[s].group)).size; once(all, "policy: a source is named twice");
   const pools = list(p.pools, "policy.pools", all.includes("pools") ? [1, 3] : [0, 0]).map((l, i) => { const q = fields(l, `policy.pools[${i}]`, ["dex", "pool"]); return typeof q.dex === "string" && Object.hasOwn(PROGRAMS, q.dex) ? { dex: q.dex as PoolLeg["dex"], pool: address(q.pool, `policy.pools[${i}].pool`) } : no(`policy.pools[${i}]: unknown dex`); }); once(pools.map((l) => l.pool), "policy: a pool is named twice");

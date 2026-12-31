@@ -17,10 +17,15 @@ test("it starts with three written files that fit together; dry unless --live", 
   const f = files(); for (const a of [[], ["--live"], f.args.slice(0, 4), f.args.slice(2), [...f.args, "--yes"], [...f.args, "--home", "x"]]) assert.throws(() => start(a, NOW), /is missing|unknown argument/);
 });
 test("settings: the chain, the accounts and the three robots", () => refused([
-  [/genesisHash is not of mainnet-beta/, { settings: (x) => { x.genesisHash = GENESIS_HASH.devnet; } }], [/cluster must be/, { settings: (x) => { x.cluster = "devnet"; } }], [/genesisHash is not of local/, { settings: (x) => { x.cluster = "local"; } }],
+  [/genesisHash is not of mainnet-beta/, { settings: (x) => { x.genesisHash = GENESIS_HASH.devnet; } }], [/cluster must be/, { settings: (x) => { x.cluster = "testnet"; } }], [/cluster is missing/, { settings: (x) => { delete x.cluster; } }], [/genesisHash is not of devnet/, { settings: (x) => { x.cluster = "devnet"; } }], [/genesisHash is not of local/, { settings: (x) => { x.cluster = "local"; } }],
   [/unknown field "extra"/, { settings: (x) => { x.extra = 1; } }], [/no address/, { settings: (x) => { x.set = "UNSET"; } }], [/one address stands for two/, { settings: (x) => { x.feed = x.set; } }],
   [/two have the same home/, { settings: (x) => { x.robots[1].home = "AWS"; } }], [/two have the same key/, { settings: (x) => { x.robots[1].key = x.robots[0].key; } }], [/robots must be a list of 3/, { settings: (x) => { x.robots.pop(); } }],
 ]));
+test("devnet, for the copy of the plan there: only when settings and approval both name it, and as strict as mainnet", () => {
+  const settings = (x: any) => { x.cluster = "devnet"; x.genesisHash = GENESIS_HASH.devnet; }; assert.equal(go({ settings }).settings.cluster, "devnet"); assert.equal(go({ settings }).settings.genesis, GENESIS_HASH.devnet);
+  refused([[/approval is for "mainnet-beta", the settings are for devnet/, { settings, approval: (x) => { x.cluster = "mainnet-beta"; } }], [/approval is for "devnet", the settings are for mainnet-beta/, { approval: (x) => { x.cluster = "devnet"; } }], [/genesisHash is not of local/, { settings: (x) => { x.cluster = "local"; x.genesisHash = GENESIS_HASH.devnet; } }],
+    [/must be a list of 2/, { settings, home: (x) => { x.rpc.pop(); } }], [/https/, { settings, home: (x) => { x.rpc[0].url = "http://rpc.one.example/"; } }], [/local test only/, { settings, home: (x) => { x.hosts = { kraken: "http://127.0.0.1:1" }; } }], [/Pyth answers nobody/, { settings, home: (x) => { delete x.keyFiles.pyth; } }]]);
+});
 test("settings: the rule for the price can not be made weaker than three independent sources", () => refused([
   [/policy.need must be/, { settings: (x) => { x.policy.need = 2; } }], [/makers all stand on one root/, { settings: (x) => { x.policy.makers = ["jupiter", "pyth"]; x.policy.pools = []; } }], [/would stop the price/, { settings: (x) => { x.policy.witnesses = ["kraken"]; } }],
   [/unknown source "binance"/, { settings: (x) => { x.policy.witnesses.push("binance"); } }], [/unknown source "constructor"/, { settings: (x) => { x.policy.witnesses.push("constructor"); } }], [/named twice/, { settings: (x) => { x.policy.witnesses.push("pyth"); } }], [/maxSpreadBps must be/, { settings: (x) => { x.policy.maxSpreadBps = 300; } }], [/unknown dex/, { settings: (x) => { x.policy.pools[0].dex = "mydex"; } }],
