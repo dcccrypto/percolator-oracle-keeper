@@ -3,7 +3,7 @@
  * that behaves like a node: reads carry their slot, sendTransaction simulates first and refuses with the node's words, a transaction lands one slot after it was sent, a blockhash dies,
  * a signature has a status. Time stands still between two calls and moves with `pass`; 0.4 s are one slot.
  *
- *   LEAN_REAL_PROGRAMS=1   run on the program files in ./programs (those of the stack on devnet, 24 Dec 2026) and litesvm of this repository. What is missing then is an error, not a skip. CI does this
+ *   LEAN_REAL_PROGRAMS=1   run on the program files in ./programs (those on devnet since the first program update, 31 Dec 2026; launcher.so and the _v7 files are older ones that some cases ask for) and litesvm of this repository. What is missing then is an error, not a skip. CI does this
  *   LEAN_ELF_CORE, LEAN_ELF_OURS, LITESVM_DIR   other program files (percolator, insurance_module, oracle_adapter / feed_relay, launcher, risk_controller), another litesvm
  *   CASE=NAME,...          only the cases whose name starts with one of these      SHARD=i/n   every n-th case of each file, from the i-th (0 is the first)
  * With none of the first four the end-to-end tests are skipped and say so.
@@ -30,10 +30,8 @@ const files: Record<string, string> = { percolator: path.join(CORE, "percolator.
 export const OLD: Record<string, string> = { risk_controller: path.join(here, "risk_controller_v7.so"), /** (the relays from c42 on do not take that controller) */ feed_relay: path.join(here, "feed_relay_v7.so") };
 /** the next Launcher, with a config that gives a fourth part of the fees to the pool */
 export const FOUR: Record<string, string> = { launcher: path.join(here, "launcher_next.so") };
-/** the controller and the relay of the first program update: pools of a user's market with the creator's lock */
-export const LOCKED: Record<string, string> = { risk_controller: path.join(here, "risk_controller_next.so"), feed_relay: path.join(here, "feed_relay_next.so") };
-/** the same with the controller of the second update: from a day after the end op 22 closes every seat, however far the price is */
-export const LAST: Record<string, string> = { ...LOCKED, risk_controller: path.join(here, "risk_controller_next2.so") };
+/** the controller of the second program update: from a day after a locked pool's end op 22 closes every seat, however far the price is */
+export const LAST: Record<string, string> = { risk_controller: path.join(here, "risk_controller_next.so") };
 export const missing: string | false = !CORE || !OURS || !LITE ? "set LEAN_REAL_PROGRAMS=1 to run the end-to-end tests on the real programs" : Object.values(files).find((f) => !fs.existsSync(f)) ? `no ${Object.values(files).find((f) => !fs.existsSync(f))}` : false;
 if (REAL && missing) throw new Error(missing);
 const only = process.env.CASE?.split(",").filter(Boolean), [turn, turns] = (process.env.SHARD ?? "0/1").split("/").map(Number); let cases = 0, said = false;

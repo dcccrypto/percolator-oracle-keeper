@@ -33,6 +33,8 @@ export const RERR = {
   /** no opening now: the price is catching up (mark further from the source than the pool's spread, at most 0.3 %), the source is old, unsure or halted, there is no FeedCheck in this slot, or (user market) open interest over the cap; a covered close still works */ feedGate: 1034,
   /** v8h (option B): LpWithdraw or a SetDials σ lowering while holder records are open (rcLong + rcShort > 0) on an ACTIVE market. docs/risk-spec-2.11.md "The LP lock while records are open" */
   recordsOpen: 1036,
+  /** the creator's lock (docs/creator-lock.md): LpWithdraw before the pool's end; an order that opens after it; Notice for a pool without a lock, or a second one */
+  locked: 1056, ended: 1057, noNotice: 1058,
   /** InitRisk (op 0) payer does not control the market's immutable rewardRecipient (directly, or through a Launcher MarketRecord that names it creator) */
   notAuthority: 1039,
 } as const;
@@ -266,6 +268,8 @@ export const REC_RENT = 1_447_680n;
  *  Safe to send in any case: InitRec does nothing to a record that exists. */
 export function recordFirst(program: PublicKey, a: { cfg: PublicKey; payer: PublicKey; takerPortfolio: PublicKey }, rec: { owner: PublicKey; lamports: number | bigint } | null): TransactionInstruction[] {
   if (!rec || rec.owner.equals(program) || BigInt(rec.lamports) === 0n) return [];
+  // (the balance is a node's word: one below nothing is refused as `readSnapshot` does, else more than the rent would leave the payer)
+  if (BigInt(rec.lamports) < 0n) throw new Error(`the node says that the record's address holds ${rec.lamports} lamports: ask another node`);
   const missing = REC_RENT - BigInt(rec.lamports), make = initRec(program, a);
   return [...(missing > 0n ? [SystemProgram.transfer({ fromPubkey: a.payer, toPubkey: deriveTakerRec(program, a.cfg, a.takerPortfolio)[0], lamports: missing })] : []), make, make]; // Allocate, then Assign
 }
@@ -331,6 +335,9 @@ export function lockOf(cfg: Uint8Array): { end: bigint | null } | null {
 /** in byte 6: this program made the lock. The mark alone is no lock: before it, whoever made a pool on a public feed could choose those bytes himself */
 export const LOCK_BIT = 0x80;
 export const LOCK_MARK = [0x31765f4b434f4c50n, 0xd3a97c1e5b60f284n] as const, NOTICE_SECS = 604_800n;
+/** Can this market have one pool only? The lock's promise is for such a market: `Crank` stops the price for the pool that its sender names, so with a second pool the first one can lose everything (docs/creator-lock.md,
+ *  "What the lock promises"). True where the market's fees go to the address of a record of OUR Launcher: only that record can vouch for a pool then, and it names one creator for good. `record`: the Launcher's own account. */
+export const onePool = (launcher: PublicKey, record: PublicKey, market: { rewardRecipient: PublicKey }): boolean => PublicKey.findProgramAddressSync([MREC.splitSeed, record.toBuffer()], launcher)[0].equals(market.rewardRecipient);
 /** has the pool's end come? `now`: the chain's clock in seconds, not this computer's */
 export const lockEnded = (cfg: Uint8Array, now: bigint) => { const l = lockOf(cfg); return !!l && l.end !== null && now >= l.end; };
 /** Op 24 Notice `[cfg(W), creator(S)]`: the pool ends in 7 days. Once, and it cannot be taken back. It works in every state of the market, also when that is deleted. */
@@ -338,7 +345,7 @@ export const notice = (program: PublicKey, a: { cfg: PublicKey; creator: PublicK
 
 export interface RiskCfg {
   bump: number; venueMode: number; attMaxTier: number; /** 8: this pool trades only by priced orders (orders.ts); 7: an older pool, `trade` */ version: number;
-  percolator: PublicKey; dex: PublicKey; market: PublicKey; lpPortfolio: PublicKey; riskAuth: PublicKey; lpAuth: PublicKey; riskKey: PublicKey;
+  percolator: PublicKey; dex: PublicKey; market: PublicKey; lpPortfolio: PublicKey; riskAuth: PublicKey; lpAuth: PublicKey; /** the report key; none (zero) in a locked pool, whose lock stands there (`lockOf`) */ riskKey: PublicKey;
   marketId: bigint; lambdaBps: bigint; kinkBps: bigint; utilMaxBps: bigint; spreadBps: bigint; lLaunch: bigint; lTier: bigint;
   thr: bigint[]; lev: bigint[]; epochSlots: bigint; minAgeSlots: bigint; t0Slot: bigint; ceilX100: bigint; ceilSlot: bigint;
   /** the market's buffer when it was last looked at; a fall means bad debt (or its owner took money out) */

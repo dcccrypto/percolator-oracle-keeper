@@ -104,3 +104,29 @@ test("only a failed ask is held back, each for its own 250 ms; calls and prices 
   await sleep(150); assert.deepEqual([subs.off!.state, rounds], ["subscribed", 2]); assert.equal(subs.gone, closed, "the close has said what it is");
   conn._rpcWebSocketConnected = false; subs.a = { state: "subscribing" }; set("a", "pending"); assert.equal(subs.a.state, "pending", "what a close says is not held");
 });
+test("a refused unsubscribe is put back to subscribed only on the socket it was made on: after a close, a counter gone round, or a socket still away at 250 ms it is pending, so web3.js asks anew or forgets it", async () => {
+  const subs: Record<string, { state: string; serverSubscriptionId?: number }> = {}, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)); let rounds = 0;
+  const ws: any = { on: () => undefined, call: () => undefined, underlyingSocket: {} };
+  const conn: any = { _rpcWebSocket: ws, _rpcWebSocketConnected: true, _rpcWebSocketGeneration: 0, _subscriptionsByHash: subs, _setSubscription: (h: string, next: { state: string }) => { subs[h] = next; }, _updateSubscriptions: async () => { rounds++; } };
+  patient(conn);
+  // as web3.js does it: the unsubscribe is set, the node refuses it, and the socket may change before the 250 ms are over
+  const refuse = (h: string) => { subs[h] = { state: "subscribed", serverSubscriptionId: 7 }; conn._setSubscription(h, { state: "unsubscribing", serverSubscriptionId: 7 }); conn._setSubscription(h, { state: "subscribed", serverSubscriptionId: 7 }); };
+  refuse("same"); await sleep(100); assert.equal(subs.same!.state, "unsubscribing", "too early");
+  await sleep(200); assert.deepEqual([subs.same!.state, subs.same!.serverSubscriptionId, rounds], ["subscribed", 7, 1], "the same socket, still connected: subscribed again, as before");
+  refuse("closed"); conn._rpcWebSocketConnected = false; conn._rpcWebSocketGeneration += 1; ws.underlyingSocket = {}; conn._rpcWebSocketConnected = true; // the node closed cleanly and the new socket is open again
+  await sleep(300); assert.deepEqual([subs.closed!.state, rounds], ["pending", 2], "a close within the 250 ms: asked anew on the next socket, not put back");
+  refuse("round"); ws.underlyingSocket = {}; // the counter has gone round to the same number: only the socket tells it apart
+  await sleep(300); assert.deepEqual([subs.round!.state, rounds], ["pending", 3], "a full round of the counter: not put back");
+  refuse("away"); conn._rpcWebSocketConnected = false; // the socket is still away at 250 ms
+  await sleep(300); assert.deepEqual([subs.away!.state, rounds], ["pending", 4], "a socket still away at 250 ms: not put back");
+  conn._rpcWebSocketConnected = true;
+});
+test("the real websocket: an unsubscribe the node refuses, and a clean close 100 ms later, never sends the old id on the next socket", async () => {
+  const node = await wsNode(0, "refuseUnsub"), c = patient(new Connection("http://127.0.0.1:1", { wsEndpoint: node.url, commitment: "processed" })), seen: string[] = [], said = console.error; console.error = () => undefined;
+  const push = Keypair.generate().publicKey, one = Keypair.generate().publicKey;
+  try {
+    const w = new Watch({ conn: c, push, now: () => 0, log: () => undefined, hit: (k, a) => seen.push(`${k === push.toBase58() ? "feeds" : "one"} ${a.slot}`) });
+    w.keep([one]); await until(() => seen.filter((x) => x.startsWith("one")).length >= 2); w.keep([]); await new Promise((r) => setTimeout(r, 700));
+    assert.deepEqual(node.unsubscribed(), ["1:2"], "the refused unsubscribe, and nothing on the next socket: `2:` would be the old id on another socket");
+  } finally { const ws = (c as any)._rpcWebSocket; ws.call = () => new Promise(() => undefined); ws.reconnect = false; ws.socket?.close(); node.stop(); console.error = said; }
+});

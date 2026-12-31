@@ -4,7 +4,7 @@
  *   LEAN_MANIFEST or LEAN_STACK_MANIFEST   the public stack manifest. It is only read at start: launched markets are found on chain, not in a file
  *   LEAN_CLUSTER, LEAN_RPC_URL, LEAN_RPC_FALLBACKS, LEAN_KEYPAIR, LEAN_HEALTH_FILE, LEAN_HEALTH_MS, LEAN_INFLIGHT_FILE, LEAN_PAYER_WARN_SOL, LEAN_PAYER_CRIT_SOL   as for the other keeper
  *   LEAN_WS_URL   websocket that tells when a price changes: default the public one on devnet, that of LEAN_RPC_URL elsewhere; `off` = the rounds find the prices
- *   LEAN_KEEPER   `saver` = the process that keeps the pools' money, `helper` = everything that can wait, `outsider` = the one that says whether they do it: the three of the public launch (../saver, docs/lean-saver.md). `full` or nothing = keeper.ts, which also takes over between users
+ *   LEAN_KEEPER   `saver` = the process that keeps the pools' money, `helper` = everything that can wait, `outsider` = the one that says whether they do it, `wishes` = closes that owners ask for on the chain: those of the public launch (../saver, docs/lean-saver.md). `full` or nothing = keeper.ts, which also takes over between users
  *   the rest: rewrite/config.ts
  * Order at start, as before: mode and cluster guards, then the genesis hash of the RPC, then the key file. It signs only with --live (or LEAN_LIVE=1 off mainnet) and never under the dry-run switch.
  */
@@ -33,21 +33,21 @@ export function watchUrl(env: Env, cluster: string): string | null {
  * And it asks for a subscription again the moment that fails. On a socket that a node takes and cuts at once calls fail without waiting, so that can go round for ever and no timer of the process runs again. So a failed ask is held back:
  * the one change by which web3.js puts that subscription back to be asked (or, after a failed unsubscribe, back to subscribed) is made 250 ms later, unless web3.js has changed the subscription meanwhile (the socket closed). Timers run,
  * and the news of a closed socket can come. The call itself and the prices are left to web3.js: one step more on the call and it drops, without a word, a first price read together with the answer; a price held back can meet an id that the node
- * has given again */
+ * has given again. A refused unsubscribe goes back to subscribed only on the socket it was made on: on another one, or while that one is away at the 250 ms, it is pending, so web3.js asks anew or forgets it and the old id is never sent on the next socket */
 export function patient(conn: Connection): Connection {
   const c = conn as any, ws = c._rpcWebSocket, first = 1_000; if (typeof ws?.on !== "function") return conn; let ms = first; const set = (x: number) => { ms = ws.reconnect_interval = x; };
   if (typeof c._setSubscription === "function") {
     const set = c._setSubscription.bind(c);
     c._setSubscription = (hash: string, next: { state: string }) => {
       const now = c._subscriptionsByHash[hash], failed = c._rpcWebSocketConnected && ((now?.state === "subscribing" && next.state === "pending") || (now?.state === "unsubscribing" && next.state === "subscribed"));
-      if (!failed) set(hash, next); else setTimeout(() => { if (c._subscriptionsByHash[hash] === now) { set(hash, next); void c._updateSubscriptions(); } }, 250);
+      if (!failed) set(hash, next); else { const generation = c._rpcWebSocketGeneration, socket = ws.underlyingSocket; setTimeout(() => { if (c._subscriptionsByHash[hash] === now) { const same = generation === c._rpcWebSocketGeneration && socket === ws.underlyingSocket && c._rpcWebSocketConnected; set(hash, same ? next : { ...next, state: "pending" }); void c._updateSubscriptions(); } }, 250); }
     };
   }
   ws.on("error", () => set(Math.min(60_000, ms * 2))); ws.on("open", () => set(first)); return conn;
 }
 
 /** which process */
-export function whichKeeper(env: Env): "full" | Part { const x = env.LEAN_KEEPER?.trim() || "full"; if (x !== "full" && x !== "saver" && x !== "helper" && x !== "outsider") throw new Error(`LEAN_KEEPER must be "saver", "helper", "outsider" or "full", got "${x}"${x === "launch" ? ": the launch keeper is two processes now, docs/lean-saver.md" : ""}`); return x; }
+export function whichKeeper(env: Env): "full" | Part { const x = env.LEAN_KEEPER?.trim() || "full"; if (x !== "full" && x !== "saver" && x !== "helper" && x !== "outsider" && x !== "wishes") throw new Error(`LEAN_KEEPER must be "saver", "helper", "outsider", "wishes" or "full", got "${x}"${x === "launch" ? ": the launch keeper is two processes now, docs/lean-saver.md" : ""}`); return x; }
 
 export async function runRewrite(manifest: any, env: Env, argv: readonly string[], log: (l: string) => void, setMainnetUrls: (u: string[]) => void): Promise<void> {
   const need = (name: string): string => { const v = env[name]?.trim(); if (!v) throw new Error(`${name} is required`); return v; };
