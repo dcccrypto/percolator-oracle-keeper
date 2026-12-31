@@ -7,7 +7,7 @@
  * Outside of that (two providers wrong or away) the answer is: no price.
  */
 import { Node, type Env, type Picture, type ProviderCfg } from "./nodes.ts";
-import { legs, More, Plan, says, SHARED, type MarketCfg, type Says } from "./pools.ts";
+import { legs, More, Plan, says, SHARED, SWEPT, type MarketCfg, type Says } from "./pools.ts";
 import { Rooms, ROOM_MS, type Limits } from "./room.ts";
 import { strike } from "./strike.ts";
 export type { Env, ProviderCfg } from "./nodes.ts";
@@ -98,7 +98,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
         while (!node.may()) { if (!on || !deep) return none(-1); await env.sleep(TICK_MS); }
         try { const p = await node.picture(keys.slice(k, k + node.most)); slot = p.slot; for (const [x, a] of p.at) at.set(x, a); } catch { return none(0); }
       }
-      for (const m of c.ms) { let s: Says | undefined; try { s = says(m, at, plan, deep); } catch (e) { if (!(e instanceof More)) throw e; if (again) more.push(m); else use(m, undefined, 0); continue; } for (const l of legs(m)) { const why = plan.mute.get(l.pool); if (why) mute[i]!.set(l.pool, { why, t: now() }); else mute[i]!.delete(l.pool); } use(m, s, slot); }
+      for (const m of c.ms) { let s: Says | undefined; try { s = says(m, at, plan, deep); } catch (e) { if (!(e instanceof More)) throw e; if (again) more.push(m); else use(m, undefined, slot); /* it has answered, only without a price */ continue; } for (const l of legs(m)) { const why = plan.mute.get(l.pool); if (why) mute[i]!.set(l.pool, { why, t: now() }); else mute[i]!.delete(l.pool); } use(m, s, slot); }
     };
     if (deep) for (const c of calls) await make(c); else await Promise.all(calls.map(make));
     if (more.length) await ask(i, more, deep, use, false);
@@ -108,7 +108,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   const others = (q: Question, i: number) => Math.max(...q.said.map((w, k) => (k === i ? -Infinity : (w.at(-1)?.t ?? -Infinity))));
   /** more of one voice alone never makes a price: one that has spoken is asked again only after somebody else. (One without a limit may be two words ahead: they lie on both sides of the other's then) */
   const useful = (q: Question, i: number) => { const own = q.said[i]!, last = own.at(nodes[i]!.limited ? -1 : -2); return last ? others(q, i) >= last.t : !own.length || others(q, i) > -Infinity; };
-  /** the next look at a market that has had no price for a whole round: with the looks at the others, so that it costs no call of its own. (While it is young it is asked again at once: two pools may stand apart for a moment) */
+  /** the next look at a market whose pool has had nothing to say for a whole round (empty, closed, not to be read): with the looks at the others, so that it costs no call of its own. Never for two pools that only stand apart, or a concentrated one with nothing at its price: anybody can push a pool there and back, and time that against a beat */
   const round = (q: Question) => { const from = Math.floor(q.at / 1_000) * 1_000; return from + (Math.floor((now() - from) / READ_MS) + 1) * READ_MS; };
   const tick = () => {
     const t = now(), s = Math.floor(t / 1_000);
@@ -129,7 +129,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
       void ask(i, [...new Map(due.map((q) => [q.m.id, q.m])).values()], false, (m, said, slot) => {
         for (const q of due) if (q.m.id === m.id) {
           const behind = q.from[i]! - slot; q.next[i] = now() + (slot < 0 ? TICK_MS : !slot ? FAILED_MS : behind > 0 ? Math.min(1_000, Math.max(TICK_MS, behind * SLOT_MS)) : AGAIN_MS);
-          if (q.look && slot > 0 && said?.px === undefined && now() - q.at >= READ_MS) q.next[i] = round(q);
+          if (q.look && slot > 0 && said === undefined && now() - q.at >= READ_MS && !legs(q.m).some((l) => plans[i]!.mute.get(l.pool) === SWEPT)) q.next[i] = round(q);
           if (said?.px !== undefined && slot > 0 && behind <= 0) { q.said[i]!.push({ t, px: said.px }); settle(q); }
         }
       }).finally(() => { asking[i] = false; });

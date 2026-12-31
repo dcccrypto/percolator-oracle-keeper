@@ -83,6 +83,8 @@ export const legs = (m: MarketCfg): PoolLeg[] => [...m.pools, ...(m.quote && m.p
 
 export type At = ReadonlyMap<string, Account | null>;
 /** `dead`: the picture is whole, and shows that nobody can trade in this pool now: it is closed, empty, frozen or without liquidity at its price. That is no fault of the picture (`No`) */
+/** a concentrated pool with nothing at its price: a swap can do that, and the next one can undo it */
+export const SWEPT = "nothing at its price";
 interface Pool { px: number; base: number; quote: number; fee: number; dead?: string }
 /** one pool: quote per base, and with `deep` how many whole quote and base tokens lie within a quarter of it, and its fee */
 function readPool(l: PoolLeg, at: At, plan: Plan, deep: boolean): Pool {
@@ -96,7 +98,7 @@ function readPool(l: PoolLeg, at: At, plan: Plan, deep: boolean): Pool {
   const vault = (k: string, mint: string, take: bigint) => { const d = get(k); if (d.length < 72 || pk(d, 0) !== mint) no("not its vault"); if (d[108] === 2) frozen = true; return Number(u64(d, 64) - take); };
   let a = 0, b = 0, raw: number; const c = v.curve;
   if (!c || deep) { a = vault(v.va, v.a, v.takeA); b = vault(v.vb, v.b, v.takeB); if (frozen) return dead("frozen"); }
-  if (c) { if (!(c.root > 0)) no("no price"); if (!(c.liquidity > 0)) return dead("nothing at its price"); raw = c.root ** 2; } else { if (a < 0 || b < 0) no("not its sums"); if (!(a > 0 && b + Number(v.virtualB) > 0)) return dead("empty"); raw = (b + Number(v.virtualB)) / a; }
+  if (c) { if (!(c.root > 0)) no("no price"); if (!(c.liquidity > 0)) return dead(SWEPT); raw = c.root ** 2; } else { if (a < 0 || b < 0) no("not its sums"); if (!(a > 0 && b + Number(v.virtualB) > 0)) return dead("empty"); raw = (b + Number(v.virtualB)) / a; }
   if (deep && fresh && c?.every) throw new More();
   if (deep && c) { const ticks = c.every ? stepAccounts(l.pool, v).flatMap((k) => { const s = at.get(k); if (s === undefined) throw new More(); return s && s.owner === program ? ticksOf(s.data, c.every!) : []; }) : [], even = evenLiquidity(c, ticks); a = Math.min(a, even / c.root); b = Math.min(b, even * c.root); }
   const bPerA = raw * 10 ** (decA - decB), px = first ? bPerA : 1 / bPerA; if (!(px > 0 && Number.isFinite(px))) no("no price");
