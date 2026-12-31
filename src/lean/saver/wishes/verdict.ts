@@ -1,7 +1,8 @@
 /**
  * saver/wishes/verdict.ts — what one answer of one node says about one wish. Pure: no memory, no requests.
  *
- * Op 16 ENDS a wish that it can not fill (its worst price is missed, or the pool would have to take over contracts at a price that Core refuses), whoever sends it. So it is only sent when it fills at the prices of the look.
+ * Op 16 ENDS a wish that it can not fill (its worst price is missed, or the price is outside Core's band round the mark and the pool holds nothing of the other side), whoever sends it. So it is only sent when it fills at the prices of the look.
+ * Outside the band it fills what the pool holds, if that is less than he wants, and the rest stays as his wish.
  * Everything else is left to the program: what is not known here is tried, and refused by the node before it costs anything, mostly.
  */
 import type { PublicKey } from "@solana/web3.js";
@@ -22,9 +23,9 @@ export type Why =
   | /** nobody asks any more */ "gone" | /** its 150 slots are over */ "late"
   | /** this answer can not be right, or does not show all: the next node is asked at once */ "odd"
   | /** no price that is young enough was agreed on PUSH_DELAY slots after the wish */ "price"
-  | /** at the price of now op 16 would end it, not fill it */ "worst" | "far"
+  | /** at the price of now op 16 would end it, not fill it: his worst price; the pool has nothing for him. (Or `near`: it would be refused) */ "worst" | "far"
   | /** he owes more than he has: the savers' work */ "broke" | "empty" | /** the market does not run */ "ended";
-export type Verdict = { why: Why; /** what this node shows of the seat, while somebody asks there */ seat?: Seat } | { why: "go"; seat: Seat; m: Mkt; p: Pfl; lp: Pfl; /** contracts, long above 0 */ size: bigint; /** the price is so far from the mark that op 16 only fills what the pool can hand over of its own position */ outside: boolean; /** contracts that he wants, and that the pool has for him */ wants: bigint; ours: bigint };
+export type Verdict = { why: Why; /** what this node shows of the seat, while somebody asks there */ seat?: Seat } | { why: "go"; seat: Seat; m: Mkt; p: Pfl; lp: Pfl; /** contracts, long above 0 */ size: bigint; /** the price is so far from the mark that op 16 only fills what the pool can hand over of its own position, which may be less than he wants */ outside: boolean; /** contracts that he wants, and that the pool has for him */ wants: bigint; ours: bigint };
 
 const abs = (x: bigint): bigint => (x < 0n ? -x : x), most0 = (x: bigint): bigint => (x > 0n ? x : 0n);
 
@@ -45,7 +46,7 @@ export function verdict(program: PublicKey, x: Place, wish: PublicKey, a: Answer
   // the worse of the mark and the price
   const long = size > 0n, px = long === m.markPrice < f.price ? m.markPrice : f.price, off = abs(px - m.markPrice); if (seat.askWorst !== 0n && (long ? px < seat.askWorst : px > seat.askWorst)) return { why: "worst", seat };
   const band = (m.markPrice * most0(m.imBps - m.mmBps)) / 10_000n, pool = sizeOf(lp, m), ours = pool !== 0n && pool > 0n !== long ? abs(pool) : 0n, want = seat.askQty < abs(size) ? seat.askQty : abs(size);
-  if ((off > band && ours < want) || (seat.near && off > (band < m.markPrice / 10n ? band : m.markPrice / 10n))) return { why: "far", seat };
+  if ((off > band && ours === 0n) || (seat.near && off > (band < m.markPrice / 10n ? band : m.markPrice / 10n))) return { why: "far", seat };
   if (check(p, new Map([[m.key, m]]), a.slot + 1n).state === "broke") return { why: "broke", seat };
   return { why: "go", seat, m, p, lp, size, outside: off > band, wants: want, ours };
 }
