@@ -30,9 +30,12 @@ export function watchUrl(env: Env, cluster: string): string | null {
 }
 
 /** web3.js opens a refused websocket again every second, for ever, and the refusals count against our address: here the pause doubles, up to a minute, until it opens.
- * And it asks for a subscription again the moment that fails. On a socket that a node takes and cuts at once each call fails without waiting, so that goes round for ever and no timer of the process runs again. So a call that fails waits first: then the news that the socket is closed comes */
+ * And it asks for a subscription again the moment that fails. On a socket that a node takes and cuts at once each call fails without waiting, so that goes round for ever and no timer of the process runs again. So a call that fails waits first: then the news that the socket is closed comes.
+ * That wait is chained to the call, so the answer of a call that works is also handed on a step later, and a price that was read together with the answer would come before web3.js has stored the subscription: it drops such a price
+ * without a word. So every price is handed to its listeners only after what is already waiting to run (`setImmediate`) */
 export function patient(conn: Connection): Connection {
-  const ws = (conn as any)._rpcWebSocket, first = 1_000; if (typeof ws?.on !== "function") return conn; let ms = first; if (typeof ws.call === "function") { const call = ws.call.bind(ws); ws.call = (...a: unknown[]) => call(...a).catch((e: unknown) => new Promise((_, no) => setTimeout(() => no(e), 250))); } const set = (x: number) => { ms = ws.reconnect_interval = x; };
+  const c = conn as any, ws = c._rpcWebSocket, first = 1_000; if (typeof ws?.on !== "function") return conn; let ms = first; if (typeof ws.call === "function") { const call = ws.call.bind(ws); ws.call = (...a: unknown[]) => call(...a).catch((e: unknown) => new Promise((_, no) => setTimeout(() => no(e), 250))); } const set = (x: number) => { ms = ws.reconnect_interval = x; };
+  if (typeof c._handleServerNotification === "function") { const tell = c._handleServerNotification.bind(c); c._handleServerNotification = (...a: unknown[]) => void setImmediate(tell, ...a); }
   ws.on("error", () => set(Math.min(60_000, ms * 2))); ws.on("open", () => set(first)); return conn;
 }
 
