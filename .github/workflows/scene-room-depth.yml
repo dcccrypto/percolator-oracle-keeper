@@ -8,7 +8,7 @@ permissions:
 jobs:
   scene:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -23,36 +23,35 @@ jobs:
       - name: the scene on each ref
         env:
           TSX_DISABLE_CACHE: "1"
-          GIT_AUTHOR_NAME: scene
-          GIT_AUTHOR_EMAIL: scene@localhost
-          GIT_COMMITTER_NAME: scene
-          GIT_COMMITTER_EMAIL: scene@localhost
         run: |
           set -u
           live=19e953430d5f4c46f5bcab99daad39ab327c839b
           : > summary.txt
-          for x in live:$live longtail:9f165b457a7e02e84b8f7c27b8e23dd8603ecca1 launch:ee424137c5ab991274bae52b73907c7cb0265efc pr661:67b3be57fc5c8d1aff33dd4f43f85272716acdc4 pr662:39bdb80e6c40500216918fc8cb7f3250d14312a5 pr662-on-live:39bdb80e6c40500216918fc8cb7f3250d14312a5; do
+          # live: what runs. candidate: live, and for a feed of three pools no volume counts. old: the rule before (runs nowhere; here the rows show that they can fail)
+          for x in live:$live candidate:$live old:ee424137c5ab991274bae52b73907c7cb0265efc; do
             name=${x%%:*}; sha=${x#*:}; d=$RUNNER_TEMP/$name
             echo "::group::$name $sha"
-            if [ "$name" = pr662-on-live ]; then
-              git worktree add -q --detach "$d" $live
-              git -C "$d" merge -q --no-edit -X ours "$sha" || { echo "$name: MERGE FAILED" >> summary.txt; echo "::endgroup::"; continue; }
-            else
-              git worktree add -q --detach "$d" "$sha"
+            git worktree add -q --detach "$d" "$sha"
+            if [ "$name" = candidate ]; then
+              sed -i 's|share: whole > 0 \&\& alive ? depth / whole : 0|share: whole > 0 \&\& alive \&\& all.length < 3 ? depth / whole : 0|' "$d/src/lean/price/pools.ts"
+              if git -C "$d" diff --quiet; then echo "candidate: NOT APPLIED" >> summary.txt; echo "::endgroup::"; continue; fi
+              git -C "$d" diff
             fi
-            if [ ! -f "$d/src/lean/price/room.ts" ]; then
-              echo "$name $sha: NO src/lean/price/room.ts" >> summary.txt
-              echo "lines that name a room rule or a day's volume:"
-              git -C "$d" grep -n -i -E "capOf|dexVol|volume24|h24|VOLUME_SHARE" -- src ':!src/lean/vendor' | head -20
-              echo "(end of lines)"
-            else
-              cp scene/room-depth.test.ts "$d/src/lean/price/room-depth.test.ts"
-              if (cd "$d" && pnpm install --frozen-lockfile --silent && SCENE_REF=$name node --import tsx/esm --test --test-reporter=spec src/lean/price/room-depth.test.ts) > out-$name.txt 2>&1; then r=GREEN; else r=RED; fi
-              cat out-$name.txt
-              echo "$name $sha: $r ($(grep -E '^ℹ (pass|fail)' out-$name.txt | tr '\n' ' '))" >> summary.txt
-              grep '^SCENE ' out-$name.txt >> summary.txt
-              echo "$name room.ts: $(git -C "$d" hash-object src/lean/price/room.ts)" >> summary.txt
+            (cd "$d" && pnpm install --frozen-lockfile --silent) || { echo "$name: INSTALL FAILED" >> summary.txt; echo "::endgroup::"; continue; }
+            # the package's own price tests, before the scene is copied in: what the candidate changes beside it
+            if [ "$name" != old ]; then
+              if (cd "$d" && timeout 900 node --import tsx/esm --test --test-reporter=spec "src/lean/price/**/*.test.ts") > suite-$name.txt 2>&1; then r=GREEN; else r=RED; fi
+              cat suite-$name.txt
+              echo "$name price tests: $r ($(grep -E '^ℹ (tests|pass|fail)' suite-$name.txt | tr '\n' ' '))" >> summary.txt
+              grep -E '^ *✖ ' suite-$name.txt | sed 's/ ([0-9.]*ms)$//' | sort -u | head -20 | sed "s/^/$name failed: /" >> summary.txt
             fi
+            cp scene/room-depth.test.ts "$d/src/lean/price/room-depth.test.ts"
+            if (cd "$d" && SCENE_REF=$name node --import tsx/esm --test --test-reporter=spec src/lean/price/room-depth.test.ts) > out-$name.txt 2>&1; then r=GREEN; else r=RED; fi
+            cat out-$name.txt
+            echo "$name $sha: $r ($(grep -E '^ℹ (tests|pass|fail)' out-$name.txt | tr '\n' ' '))" >> summary.txt
+            grep -E '^ *✖ ' out-$name.txt | sed 's/ ([0-9.]*ms)$//' | sort -u | sed "s/^/$name red: /" >> summary.txt
+            grep '^SCENE ' out-$name.txt >> summary.txt
+            echo "$name room.ts: $(git -C "$d" hash-object src/lean/price/room.ts) pools.ts: $(git -C "$d" hash-object src/lean/price/pools.ts)" >> summary.txt
             echo "::endgroup::"
           done
           echo "===== SUMMARY"; cat summary.txt
