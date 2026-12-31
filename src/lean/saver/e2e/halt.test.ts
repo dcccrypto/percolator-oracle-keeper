@@ -35,9 +35,8 @@ test("HALT_22 halted relay, a seat under the line of its pool at the mark and at
   assert.ok(s.open(a)); assert.equal(after(s, ord.closeUnder(p.keys, { relayCfg: p.l.relay, source: p.l.feed.key, seats: [of(a)] }), a), 0n, "the scene: op 22 would close him");
   s.saver([s.node()]); const n = await s.run(100, () => !s.open(a)); c.diagnostic(`open ${s.open(a)} after ${n} slots, op 22 ${ran(s, 22)}`); assert.ok(!s.open(a)); assert.ok(ran(s, 22) >= 1); assert.equal(units(s, b), had); assert.equal(s.w.conserved(), 0n);
 });
-test("HALT_23 halted relay, a side worth more than half of the pool's money: op 23 closes a long against a short", T, async (c) => {
-  const { s, p } = await stage(34, 10_000), a = s.sit(p, 1_900, true, 9_000), z = s.sit(p, 1_800, false, 40_000); await move(s, p, 3); /* (nobody may open past a fifth of the pool; a side that has tripled since is over half of it, and the pool, short of 100, is not at its stop) */ halt(s, p); const had = [units(s, a), units(s, z)];
-  assert.ok(after(s, ord.closeTwo(p.keys, { relayCfg: p.l.relay, source: p.l.feed.key, long: of(a), short: of(z) }), a) < had[0]!, "the scene: op 23 would close some of him");
-  s.saver([s.node()]); const n = await s.run(100, () => units(s, a) < had[0]!); c.diagnostic(`after ${n} slots: long ${had[0]} to ${units(s, a)}, short ${had[1]} to ${units(s, z)}, op 23 ${ran(s, 23)}`); assert.ok(units(s, a) < had[0]!); assert.ok(units(s, z) < had[1]!); assert.ok(ran(s, 23) >= 1); assert.equal(s.w.conserved(), 0n)
+test("HALT_23 halted relay, a side worth more than half of the pool's money: op 23 closes longs against shorts", T, async (c) => {
+  const { s, p } = await stage(34, 20_000), l = Array.from({ length: 8 }, () => [s.sit(p, 1_100, true, 9_000), s.sit(p, 1_100, false, 70_000)]), longs = l.map((q) => q[0]!), shorts = l.map((q) => q[1]!), sum = (q: Seat[]) => q.reduce((n, x) => n + units(s, x), 0n); await move(s, p, 3); halt(s, p); const had = [sum(longs), sum(shorts)];
+  assert.ok(after(s, ord.closeTwo(p.keys, { relayCfg: p.l.relay, source: p.l.feed.key, long: of(longs[0]!), short: of(shorts[0]!) }), longs[0]!) < units(s, longs[0]!), "the scene: op 23 would close some of him");
+  s.saver([s.node()]); const n = await s.run(100, () => ran(s, 23) > 0); await s.run(30); c.diagnostic(`after ${n} slots: longs ${had[0]} to ${sum(longs)}, shorts ${had[1]} to ${sum(shorts)}, op 23 ${ran(s, 23)}`); assert.ok(ran(s, 23) >= 1); assert.ok(sum(longs) < had[0]!); assert.ok(sum(shorts) < had[1]!); assert.equal(s.w.conserved(), 0n);
 });
-
