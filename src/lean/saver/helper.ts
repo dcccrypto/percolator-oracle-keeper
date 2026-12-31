@@ -105,7 +105,7 @@ export class Helper extends Saver {
       const has = await read(ways.flatMap((w) => w.to.map((x) => x.at)), no); for (const [k] of due) this.odd.delete(k); // (answered: the node shows their accounts)
       // the creator's usual account can be somebody else's by now, or frozen: then their further ones are read
       const spoilt = ways.filter((w) => { const a = has.get(w.to[1].at.toBase58()) ?? null; return !nothingThere(a) && !takes(a, w.c.quoteMint, w.r.creator); });
-      const others = new Map(await Promise.all(spoilt.map(async (w) => [w.k, await further(payer.publicKey, w.r.creator)] as const))), there = spoilt.length ? await read([...others.values()].flat().map((x) => x.at), no).catch((e) => { if ((refused(e) || inner(e)) && due.length > 1) throw e; return null; }) : has; // (refused with others: thrown on, so that the split finds the one)
+      const others = new Map(await Promise.all(spoilt.map(async (w) => [w.k, await further(payer.publicKey, w.r.creator)] as const))), there = spoilt.length ? await read([...others.values()].flat().map((x) => x.at), no).catch((e) => { if (refused(e) || inner(e)) { if (due.length > 1) throw e; this.odd.add(due[0][0]); } return null; }) : has; // (refused with others: thrown on, so that the split finds the one; refused alone: that one is asked for by itself from now on)
       // (they could not be read: those markets wait for the next round, the others are paid)
       const found = ways.flatMap((w) => {
         const { k, pool, r, c, to } = w, got = to.map((x) => has.get(x.at.toBase58()) ?? null);
@@ -117,7 +117,7 @@ export class Helper extends Saver {
       for (const [k] of due) if (!found.some((p) => p.k === k)) this.place(k);
       return found;
     };
-    // a look whose request the node refuses, or that answers -32603 to the end of its time, is split in two, each half looked at by itself, until one market is alone. Within a split a -32603 is a refusal at once. A market refused alone waits (and is asked for by itself from now on: `odd`). Any other error is not split
+    // a look whose request the node refuses, or that answers -32603 to the end of its time, is split in two, each half looked at by itself, until one market is alone. Within a split a -32603 is a refusal at once. A market refused alone waits, and is asked for by itself from now on (`odd`), where a -32603 is a refusal at once too: many of them must not wait four seconds each. Any other error is not split
     const quick = (e: unknown) => refused(e) || inner(e), lookPiece = async (due: typeof line, got: Awaited<ReturnType<typeof look>>, inside: boolean): Promise<void> => {
       try { got.push(...(await look(due, inside ? quick : undefined))); } catch (e) {
         if (!(refused(e) || inner(e))) throw e;
@@ -128,7 +128,7 @@ export class Helper extends Saver {
     const plans: Awaited<ReturnType<typeof look>> = [];
     for (let i = 0; plans.length < 25 && i < line.length && (!i || !this.unpaid.has(line[i][0])); i += 25) {
       const piece = line.slice(i, i + 25), got: Awaited<ReturnType<typeof look>> = [];
-      try { for (const u of [piece.filter(([k]) => !this.odd.has(k)), ...piece.filter(([k]) => this.odd.has(k)).map((x) => [x])]) if (u.length) await lookPiece(u, got, false); } catch (e) { if (!i && !got.length) throw e; plans.push(...got); this.say("pays", `FEES: a further look got no answer: ${String((e as Error)?.message ?? e).slice(0, 120)}`); break; }
+      try { for (const u of [piece.filter(([k]) => !this.odd.has(k)), ...piece.filter(([k]) => this.odd.has(k)).map((x) => [x])]) if (u.length) await lookPiece(u, got, u.length === 1 && this.odd.has(u[0][0])); } catch (e) { if (!i && !got.length) throw e; plans.push(...got); this.say("pays", `FEES: a further look got no answer: ${String((e as Error)?.message ?? e).slice(0, 120)}`); break; }
       plans.push(...got);
     }
     plans.splice(25);

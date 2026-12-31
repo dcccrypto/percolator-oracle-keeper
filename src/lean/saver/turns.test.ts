@@ -21,12 +21,12 @@ async function world(n: number, nodes = 1, down: readonly number[] = [], /** so 
   for (const m of same) m.creator = same[0].creator; const gone = one ? usual(same[0].creator) : "";
   for (const m of l) { h.records.set(m.k, { key: key(), cfg, market: new PublicKey(m.k), creator: m.creator, liquidityBps: 0n }); h.places.set(m.k, { cfg: key(), lp: key() }); for (const a of [usual(m.creator), ...(await further(payer.publicKey, m.creator)).map((x) => x.at.toBase58())]) whose.set(a, m); }
   const far = { places: 1_000, /** the launcher's config is left out of the answers */ noCfg: false, /** the so-manyth request of a round is answered by nobody */ dead: 0, /** accounts that the node refuses: a request that holds one throws, with `code` (-32602 or -32603) */ refuse: new Set<string>(), code: -32602 };
-  let asked = 0; h.get = async (keys: PublicKey[]) => { if (++asked === far.dead) throw new Error("no answer"); if (keys.some((p) => far.refuse.has(p.toBase58()))) throw Object.assign(new Error(far.code === -32602 ? "Invalid param: not supported" : "Internal error"), { code: far.code }); return { slot, unix: 0n, of: new Map(keys.map((p) => { const a = p.toBase58(), m = whose.get(a); return [a, a === cfg.toBase58() ? (far.noCfg ? null : { data: cfgData, owner: pins.launcher }) : a === gone ? account(stranger) : m && same.includes(m) ? (made.has(a) ? account(m.creator) : null) : m ? account(m.takes ? m.creator : stranger) : null]; })) }; };
+  let asked = 0, quick: boolean[] = []; h.get = async (keys: PublicKey[], _good: unknown, no?: (e: unknown) => boolean) => { quick.push(!!no?.(Object.assign(new Error("Internal error"), { code: -32603 }))); if (++asked === far.dead) throw new Error("no answer"); if (keys.some((p) => far.refuse.has(p.toBase58()))) throw Object.assign(new Error(far.code === -32602 ? "Invalid param: not supported" : "Internal error"), { code: far.code }); return { slot, unix: 0n, of: new Map(keys.map((p) => { const a = p.toBase58(), m = whose.get(a); return [a, a === cfg.toBase58() ? (far.noCfg ? null : { data: cfgData, owner: pins.launcher }) : a === gone ? account(stranger) : m && same.includes(m) ? (made.has(a) ? account(m.creator) : null) : m ? account(m.takes ? m.creator : stranger) : null]; })) }; };
   const fire = h.fire.bind(h); h.fire = (x: any[][]) => { load = x.flat().map((j) => j.market); return fire(x); }; h.wants = () => h.pays; h.made = () => [];
   h.hand = async (_: unknown, _fee: number, _units: number, tries: number) => { sent.push(...load); if (down.includes(tries % nodes) || load.some((k) => by.get(k)!.no || by.get(k)!.closed)) return { ok: false, refused: true, index: -1, code: 908, why: "no", logs: [] }; for (const k of load) { const m = by.get(k)!; m.fees = 0n; if (same.includes(m)) made.add((await further(payer.publicKey, m.creator))[0].at.toBase58()); } return { ok: true, sig: "s" }; };
   /** one round: the markets that had a place in it, and how many requests it made */
-  return { l, far, h, logs, count: () => asked, round: async () => {
-    ms += 20_000; h.slot = slot += 80; sent = []; asked = 0; for (const m of l) if (m.closed) h.use({ slot, unix: 0n, of: new Map([[m.k, null]]) }, [m.k]); else h.pools.set(m.k, { slot, pool: { name: m.k, m: { rewardAccrued: m.fees, bufferAuth: owner } } });
+  return { l, far, h, logs, count: () => asked, /** for each request of the round: does the first -32603 end it? */ quick: () => quick, round: async () => {
+    ms += 20_000; h.slot = slot += 80; sent = []; asked = 0; quick = []; for (const m of l) if (m.closed) h.use({ slot, unix: 0n, of: new Map([[m.k, null]]) }, [m.k]); else h.pools.set(m.k, { slot, pool: { name: m.k, m: { rewardAccrued: m.fees, bufferAuth: owner } } });
     await h.fees(); const n = h.pays.length; const want = h.send(h.plan(), far.places); for (let i = 0; i < 1_000 && sent.length < want; i++) await new Promise((r) => setImmediate(r)); assert.equal(sent.length, want); if (far.places > 25) assert.equal(want, n, "who has a place is sent"); assert.ok(n <= 25); return { sent: new Set(sent), asked };
   } };
 }
@@ -106,4 +106,15 @@ test("a market refused alone that gets no answer when it is asked for by itself:
 test("a look whose request gets no answer is not split: nobody is paid, and the look asks as it did before (the launcher's config, then the one request)", async () => {
   const w = await world(25); for (const m of w.l) { m.fees = 9n * D; w.h.pools.set(m.k, { slot: 1_000, pool: { name: m.k, m: { rewardAccrued: m.fees, bufferAuth: owner } } }); }
   w.far.dead = 2; await assert.rejects(w.h.fees(), /no answer/); assert.equal(w.count(), 2); assert.equal(w.h.pays.length, 0);
+});
+test("the further accounts of a creator whose usual one is gone are refused: the others are paid in the first round, and the second asks for it by itself", async () => {
+  const base = await world(25), w = await world(25), bad = w.l[7], same = base.l[7]; for (const x of [base, w]) for (const m of x.l) m.fees = 9n * D; bad.takes = same.takes = false;
+  for (const x of await further(w.h.o.payer.publicKey, bad.creator)) if (x.at.toBase58() !== usual(bad.creator)) w.far.refuse.add(x.at.toBase58());
+  await base.round(); const { sent } = await w.round(); assert.equal(sent.size, 24); assert.ok(!sent.has(bad.k)); for (const x of [base, w]) for (const m of x.l) m.fees ||= 9n * D;
+  const a = await base.round(), b = await w.round(); assert.equal(b.sent.size, 24); assert.ok(b.asked - a.asked <= 2, `${b.asked} requests, ${a.asked} in a world where they are shown`);
+});
+test("markets that were refused alone are not waited for: the first -32603 ends the request for each of them, and not the one for the others", async () => {
+  const w = await world(25); for (const m of w.l) m.fees = 9n * D; w.far.code = -32603; for (const m of w.l.slice(0, 5)) w.far.refuse.add(usual(m.creator));
+  await w.round(); for (const m of w.l) m.fees ||= 9n * D; const { sent, asked } = await w.round();
+  assert.equal(sent.size, 20); assert.equal(asked, 7); assert.deepEqual(w.quick(), [false, false, true, true, true, true, true]);
 });
