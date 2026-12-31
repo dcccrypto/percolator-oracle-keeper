@@ -3,6 +3,8 @@
  */
 export interface Env {
   now(): number; sleep(ms: number): Promise<void>; fetch: typeof fetch; log(line: string): void;
+  /** where `now` is not the machine's clock (`feedClock`): a moment of it in the machine's time, for what outlives the process */
+  saidAt?(at: number): number;
   /** the only disk; a restart may find it empty */ store: { get(): string | undefined; set(v: string): void };
 }
 export interface ProviderCfg { url: string; headers?: Record<string, string>; /** accounts in a call; 100 when left out */ maxAccounts?: number; /** calls that this process may make, whoever waits; no limit when left out */ callsPerSecond?: number }

@@ -71,7 +71,9 @@ export class Rooms {
       const r = this.of.get(id); if (!r) continue; const c = this.cap(r), since = Math.min(t - r.t, 2 * ROOM_MS); r.t = t; if (!c?.sure) continue;
       r.low = r.low.filter(([m]) => m > minute - 60); if (!r.low.length) r.v = 0; /* an hour of not knowing: from nothing again */ r.low.push([minute, c.cap]); const low = Math.min(...r.low.map(([, x]) => x)); r.v = this.l.rise === Infinity ? low : Math.min(low, r.v + (this.l.rise * low * since) / HOUR);
     }
-    try { this.env.store.set(JSON.stringify({ mark: this.mark, rule: this.rule, rooms: Object.fromEntries(this.of) })); } catch { this.env.log("room: not written"); }
+    // written in the machine's time: a restart reads it by that clock, and what is later than it is not taken
+    const w = this.env.saidAt ?? ((at: number) => at), kept = [...this.of].map(([k, r]) => [k, { ...r, t: w(r.t), low: r.low.map(([m, x]) => [Math.floor(w(m * ROOM_MS) / ROOM_MS), x]), words: r.words.map((x) => x && { ...x, t: w(x.t) }) }]);
+    try { this.env.store.set(JSON.stringify({ mark: this.mark, rule: this.rule, rooms: Object.fromEntries(kept) })); } catch { this.env.log("room: not written"); }
   }
   /** what holds NOW: a word that is too old by then has gone, whenever the last minute was worked out */
   room(id: string): number { const r = this.of.get(id), c = r && this.cap(r), v = c ? (this.l.rise === Infinity ? c.cap : Math.min(r.v, c.cap)) : 0; return Math.max(this.l.least, v); }

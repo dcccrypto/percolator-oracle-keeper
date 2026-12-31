@@ -3,6 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Sim, one } from "./corpus/sim.ts";
 import * as settings from "./settings.ts";
+import { Rooms } from "./room.ts";
+import type { MarketCfg } from "./pools.ts";
 
 type Clocks = { now: () => number; saidAt: (at: number) => number };
 /** as src/lean-orders-feed.ts makes them: Date.now for both, or `feedClock` where there is one */
@@ -28,4 +30,17 @@ test("a moment is never said to be later than it was, and at most an eighth of i
     real += 100; if (rand() < 0.0005) set += Math.floor(rand() * 20_000); if (rand() < 0.0003) set = 0; said.push({ at: c.now(), real, set }); if (said.length > 90) said.shift();
     const x = said[Math.floor(rand() * said.length)]!, at = c.saidAt(x.at) + set, age = real - x.real; assert.ok(at <= x.real + 1, `${at - x.real} ms later than it was`); assert.ok(set !== x.set || at >= x.real - age / 8 - 2, `${x.real - at} ms earlier, its age is ${age}`);
   }
+});
+
+test("the orders feed's clock set back an hour, and a restart: what it remembers of the depth is still there", () => {
+  const { feedClock } = settings as { feedClock?: (wall: () => number, passed: () => number) => Clocks }; assert.ok(feedClock);
+  let wall = 1_800_000_000_000, passed = 0, disk: string | undefined; const tickOn = () => { wall += 60_000; passed += 60_000; };
+  const env = (c: Clocks) => ({ now: c.now, saidAt: c.saidAt, sleep: async () => {}, fetch, log: () => {}, store: { get: () => disk, set: (v: string) => { disk = v; } } });
+  const m: MarketCfg = { id: "x", pools: [], maxSpreadBps: 200, dexVol24hUsd: 0 }, says = { depth: 1_000_000, feeBp: 25, share: 1 } as never, limits = { share: 0.1, most: Infinity, rise: 1, fullFeeBp: 0 };
+  const r = new Rooms(env(feedClock(() => wall, () => passed)), true, limits, "A");
+  const run = (n: number) => { for (let i = 0; i < n; i++) { tickOn(); for (const k of [0, 1]) r.say(m, k, says); r.minute(["x"]); } };
+  run(120); wall -= 3_600_000; run(30); const before = r.room("x"); assert.ok(before > 1_000, `${before}`);
+  let started = 0; const again = new Rooms(env(feedClock(() => wall, () => started)), true, limits, "A"); // a new process: it starts at the machine's time
+  for (const k of [0, 1]) again.say(m, k, says);
+  assert.ok(again.room("x") > before * 0.8, `${again.room("x")} after a restart, ${before} before`);
 });

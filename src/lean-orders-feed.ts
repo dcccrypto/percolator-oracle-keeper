@@ -107,7 +107,7 @@ let prices: ReturnType<typeof createPrices> | undefined;
 let genesis = ""; for (let i = 0; !genesis; i++) try { genesis = await S.conn.getGenesisHash(); } catch (e) { log(`the stack's chain does not answer: ${errText(e)}`); if (i === 9) process.exit(1); await sleep(1_000); }
 if (!fs.existsSync(S.markets)) fs.writeFileSync(S.markets, "[]");
 try { await look(); /* nothing is known, so nobody waits */ if (!markets.size) { await Promise.race([question, sleep(5_000)]); await look(); } } catch (e) { log(`markets: ${errText(e)}`); }
-prices = createPrices({ now: clock.now, sleep, fetch, log, store: fileStore(`${S.markets}.room`) }, { providers: S.providers, markets: cfgs(), devnet: genesis !== GENESIS_HASH.mainnet, chain: genesis, ...(genesis !== GENESIS_HASH.mainnet ? { limits: devnetLimits() } : {}) });
+prices = createPrices({ now: clock.now, saidAt: clock.saidAt, sleep, fetch, log, store: fileStore(`${S.markets}.room`) }, { providers: S.providers, markets: cfgs(), devnet: genesis !== GENESIS_HASH.mainnet, chain: genesis, ...(genesis !== GENESIS_HASH.mainnet ? { limits: devnetLimits() } : {}) });
 prices.onReading = tick;
 void every(3_000, look, "markets", (ms) => new Promise((ok) => { wake = ok; setTimeout(ok, ms); })); void every(600_000, () => volumes.read([...markets.values()].flatMap(poolsOf)), "volume");
 http.createServer((q, r) => {
