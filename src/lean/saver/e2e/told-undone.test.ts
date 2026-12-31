@@ -41,7 +41,7 @@ test("TOLD_FELL 13 loss buffers fall within an hour and a key is below its warni
   s.each.push(() => { b.verdict(); }); await s.run(300); // a sample at least a minute apart: the top of each is $1000
   for (const [i, k] of ms.entries()) setBuffer(w, k, (1_000n - BigInt(21 + i)) * U); await s.run(200);
   const r = b.verdict().reasons; c.diagnostic(r.join("; "));
-  assert.ok(r.some((x) => /^13 loss buffers fell within an hour; the 3 largest falls, the largest first: the loss buffer of \S+ fell from \$1000\.00 to \$9\d\d\.00; /.test(x)), r.join("; "));
+  assert.equal(r.filter((x) => /^the loss buffer of \S+ fell from \$1000\.00 to \$9\d\d\.00 within an hour$/.test(x)).length, 3, r.join("; ")); assert.ok(r.includes("10 more loss buffer(s) fell within an hour, none by more dollars than these"), r.join("; "));
   assert.ok(r.some((x) => /^the key \S+ has 0\.500 SOL left$/.test(x)), r.join("; "));
 });
 

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Keypair } from "@solana/web3.js";
 import { Drains } from "./drains.js";
+import { Nodes } from "./nodes.js";
+import { Outsider } from "./outsider.js";
 
 const U = 1_000_000n, market = Keypair.generate().publicKey, K = market.toBase58(), served = new Map([[K, { name: "ABC" }]]), S = 1n << 60n;
 const m = (buffer: bigint) => new Map([[K, { key: K, buffer, markPrice: U, mmBps: 1_000n, oiLong: S, oiShort: S, rawBasisLong: S, rawBasisShort: S } as any]]);
@@ -27,11 +29,22 @@ test("a portfolio with a position and almost nothing locked is named after a min
 const falls = (fs: bigint[]): [string[], Drains] => { const d = new Drains(), keys = fs.map(() => Keypair.generate().publicKey.toBase58()), sv = new Map(keys.map((k, i) => [k, { name: `M${i}` }])), at = (f: (i: number) => bigint) => new Map(keys.map((k, i) => [k, { key: k, buffer: f(i) * U, markPrice: U, mmBps: 1_000n, oiLong: S, oiShort: S, rawBasisLong: S, rawBasisShort: S } as any]));
   d.look(sv, at(() => 1_000n), [], none, 0); d.look(sv, at((i) => 1_000n - fs[i]), [], none, 60_000); return [d.fell(), d]; };
 
-test("falling buffers are one line: none, the sentence for one, and for more their number and the three largest falls, the largest first", () => {
-  assert.deepEqual(falls([])[0], [], "none");
-  assert.deepEqual(falls([100n])[0], ["the loss buffer of M0 fell from $1000.00 to $900.00 within an hour"], "one: the sentence of before");
-  const [two, d2] = falls([30n, 50n]); assert.equal(d2.falling.size, 2);
-  assert.deepEqual(two, ["2 loss buffers fell within an hour; the 2 largest falls, the largest first: the loss buffer of M1 fell from $1000.00 to $950.00; the loss buffer of M0 fell from $1000.00 to $970.00"], "two");
-  const [thirteen, d13] = falls([21n, 25n, 33n, 22n, 28n, 24n, 30n, 23n, 27n, 29n, 26n, 32n, 31n]); assert.equal(d13.falling.size, 13, "all of them still in `falling`");
-  assert.deepEqual(thirteen, ["13 loss buffers fell within an hour; the 3 largest falls, the largest first: the loss buffer of M2 fell from $1000.00 to $967.00; the loss buffer of M11 fell from $1000.00 to $968.00; the loss buffer of M12 fell from $1000.00 to $969.00"], "thirteen: one line, the number, three names");
+test("the three largest falls each in the sentence of before, the largest first, and one line for the others", () => {
+  const say = (i: number, to: number) => `the loss buffer of M${i} fell from $1000.00 to $${to}.00 within an hour`;
+  assert.deepEqual(falls([])[0], []); assert.deepEqual(falls([100n])[0], [say(0, 900)]); assert.deepEqual(falls([30n, 50n, 40n])[0], [say(1, 950), say(2, 960), say(0, 970)]);
+  assert.deepEqual(falls([30n, 50n, 40n, 60n])[0], [say(3, 940), say(1, 950), say(2, 960), "1 more loss buffer(s) fell within an hour, none by more dollars than these"]);
+  const [thirteen, d] = falls([21n, 25n, 33n, 22n, 28n, 24n, 30n, 23n, 27n, 29n, 26n, 32n, 31n]); assert.equal(d.falling.size, 13);
+  assert.deepEqual(thirteen, [say(2, 967), say(11, 968), say(12, 969), "10 more loss buffer(s) fell within an hour, none by more dollars than these"]);
+});
+
+test("in the answer, which ends after 12, neither falls nor old marks of empty markets hide a fall or our own keys", () => {
+  for (const [idle, fall] of [[0, 13], [11, 1], [12, 1], [12, 13], [40, 40]] as const) {
+    const key = Keypair.generate().publicKey, x = new Outsider({ nodes: new Nodes([{} as never], { now: () => 0, sleep: async () => undefined }), pins: {} as never, log: () => undefined, keys: [key] }) as any;
+    x.slot = 1_000_000; x.sol.set(key.toBase58(), { x: 4e8, ms: 0, paid: 0 });
+    for (let i = 0; i < idle; i++) { const k = Keypair.generate().publicKey.toBase58(); x.empty.set(k, { key: k, status: 0, buffer: 0n, markPrice: U, maxStaleness: 1_000n, lastOracleSlot: 0n }); }
+    x.drains = Object.assign(falls(Array.from({ length: fall }, (_, i) => 21n + BigInt(i)))[1], { look: () => undefined });
+    const r = x.verdict().reasons as string[], n = r.join("; ");
+    assert.match(r[0], /^the loss buffer of M\d+ fell from /, n); assert.ok(r.some((y) => /^the key \S+ has 0\.400 SOL left$/.test(y)), n); assert.ok(r.length <= 12);
+    if (idle) assert.ok(r.some((y) => y.includes("where nobody holds a position")), n);
+  }
 });
