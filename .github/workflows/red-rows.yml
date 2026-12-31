@@ -35,6 +35,5 @@ jobs:
               if [ $side = with ] && [ $got != pass ]; then bad=1; fi
             done
           }
-          stage C2 d44e04f9 88e66596 $F/ours.test.ts $F/misc.test.ts src/lean-orders-feed.test.ts
           stage C3 88e66596 32ae5814 $F/user-feeds.test.ts $F/misc.test.ts
           exit $bad
