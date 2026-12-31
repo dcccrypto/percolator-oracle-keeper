@@ -127,7 +127,7 @@ export class Keeper {
     this.watch?.keep([...now.values()].filter((s) => !s.push && s.sources.length === 1).flatMap((s) => s.sources)); this.unseen = [...now.values()].some((s) => (users || s.official) && !served.has(s.key) && s.sources.some((x) => !read.has(x.toBase58())));
     const known = (k: string) => now.has(k) || foreign.has(k) || this.markets.has(k), take = (x: ReadonlyMap<string, Acct | null>) => { this.put(x, [...x.keys()].filter(known)); for (const [k, a] of x) if (!known(k) && (this.book.rows.has(k) || this.liquidator.mine.has(k))) this.book.put(k, a); };
     take(read); const t = this.now(); for (const k of others) if (read.has(k)) this.foreignMs.set(k, t);
-    for (const [k, m] of this.markets) if (m.status === STATUS.RESOLVED && m.totalPosPnl === 0n && m.activeLegs === 0n && now.has(k)) { this.registry.drop(k, "resolved, and every gain is paid", true); now.delete(k); log(`market ${k} is resolved and empty: not served any more`); }
+    for (const [k, m] of this.markets) if (m.status === STATUS.RESOLVED && m.totalPosPnl === 0n && m.activeLegs === 0n && now.has(k) && this.registry.drop(k, "resolved, and every gain is paid", true, this.slots.get(k))) { now.delete(k); log(`market ${k} is resolved and empty: not served any more`); }
     this.book.watch(this.markets, now.keys(), (k) => now.get(k)?.official === true); this.controllers.use(read, this.markets); this.budgets.keep(new Set(now.keys()));
 
     // prices: markets with positions first; an empty one costs its own budget, and waits when ours is nearly used up - unless its price gets too old to trade at (once in 3/4 of the price's life, 12 in a transaction)

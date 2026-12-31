@@ -19,7 +19,7 @@ export const PAY_MS = 300_000, /** least that is paid out */ PAY_MIN = 1_000_000
 /** a market that has ended is paid out sooner: it is dropped once it is empty */
 const ENDED_MS = 30_000, /** markets whose token accounts are read in one round */ LOOKS = 5;
 /** what is fixed for a market. `to`: the protocol, the creator, the buffer, each as [token account, its owner] */
-interface Way { split: PublicKey; mint: PublicKey; to: [PublicKey, PublicKey][] }
+interface Way { record: PublicKey; split: PublicKey; mint: PublicKey; to: [PublicKey, PublicKey][] }
 
 
 export class Payouts {
@@ -29,8 +29,8 @@ export class Payouts {
   get due(): boolean { return this.list.length > 0; }
 
   private way(s: Served): Way | null {
-    const had = this.ways.get(s.key); if (had) return had; const c = s.under && this.o.registry.cfgs.get(s.under.toBase58()); if (!c || !s.record || !s.creator) return null;
-    const split = deriveSplitPda(this.o.pins.launcher!, s.record)[0], w: Way = { split, mint: c.quoteMint, to: [c.protocolOwner, s.creator, split].map((x) => [getAssociatedTokenAddressSync(c.quoteMint, x, true), x]) }; this.ways.set(s.key, w); return w;
+    const had = this.ways.get(s.key); if (had && s.record && had.record.equals(s.record)) return had; const c = s.under && this.o.registry.cfgs.get(s.under.toBase58()); if (!c || !s.record || !s.creator) return null;
+    const split = deriveSplitPda(this.o.pins.launcher!, s.record)[0], w: Way = { record: s.record, split, mint: c.quoteMint, to: [c.protocolOwner, s.creator, split].map((x) => [getAssociatedTokenAddressSync(c.quoteMint, x, true), x]) }; this.ways.set(s.key, w); return w;
   }
   /** token accounts that the next read should contain: of the markets that are due, the largest first */
   wants(served: ReadonlyMap<string, Served>, markets: ReadonlyMap<string, Market>): PublicKey[] {

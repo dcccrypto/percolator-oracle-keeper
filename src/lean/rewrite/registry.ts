@@ -27,7 +27,7 @@ export interface Served {
   /** price accounts it reads (a two-sided adapter has two) */ sources: PublicKey[]; /** in seconds; of a PushFeed market in slots */ maxSourceAge: bigint; halted: boolean; /** its price is one of our PushFeed program: a "user market" */ push?: boolean;
   /** who made it (launcher record); null = manifest */ creator: PublicKey | null; /** its launcher record and the launcher cfg it was made under */ record: PublicKey | null; under: PublicKey | null; launchSlot: bigint;
 }
-interface Launch { key: string; market: PublicKey; cfg: PublicKey; creator: PublicKey | null; record: PublicKey | null; under: PublicKey | null; launchSlot: bigint; official: string | null; oracle: "relay" | "adapter"; sinceMs: number; atMs: number; /** the bank its config was read from */ bank?: number; /** what the last answer said against it, and its bank: only when a second one of a later bank says so too it is refused */ no?: { why: string; bank: number }; /** looks that found no cfg */ tries?: number; state: "wait" | "served" | "refused"; why: string }
+interface Launch { key: string; market: PublicKey; cfg: PublicKey; creator: PublicKey | null; record: PublicKey | null; under: PublicKey | null; marketId: bigint; launchSlot: bigint; official: string | null; oracle: "relay" | "adapter"; sinceMs: number; atMs: number; /** the bank its config was read from */ bank?: number; /** what the last answer said against it, and its bank: only when a second one of a later bank says so too it is refused */ no?: { why: string; bank: number }; /** looks that found no cfg */ tries?: number; state: "wait" | "served" | "refused"; why: string }
 
 /** the slow scan; a launch whose relay cfg is not there is looked at in every read for WAIT_MS, then with every slow look */
 export const SCAN_MS = 300_000, WAIT_MS = 600_000, LOOK_MS = 60_000;
@@ -47,7 +47,7 @@ export class Registry {
   /** why records were refused, for health and tests */
   readonly stats = { scans: 0, scanFails: 0, records: 0, refused: 0, waiting: 0 };
   constructor(private readonly pins: Pins, private readonly now: () => number, private readonly log: (l: string) => void, private readonly max = 200) {
-    for (const o of pins.official) this.launches.set(o.market.toBase58(), { key: o.market.toBase58(), market: o.market, cfg: o.cfg, creator: null, record: null, under: null, launchSlot: 0n, official: o.symbol, oracle: o.oracle, sinceMs: now(), atMs: -Infinity, state: "wait", why: "not read yet" });
+    for (const o of pins.official) this.launches.set(o.market.toBase58(), { key: o.market.toBase58(), market: o.market, cfg: o.cfg, creator: null, record: null, under: null, marketId: 0n, launchSlot: 0n, official: o.symbol, oracle: o.oracle, sinceMs: now(), atMs: -Infinity, state: "wait", why: "not read yet" });
   }
 
   /**
@@ -72,7 +72,8 @@ export class Registry {
       const no = "no" in r ? r.no : null; if (no === null) delete l.no; if ("wait" in r) { l.why = r.wait; l.tries = Math.min(20, (l.tries ?? 0) + 1); if (l.state !== "served") l.state = "wait"; continue; } // a served one stays: a node that is behind does not show it
       // a market of the manifest is never given up: it is looked at again, whatever a read or a setting said
       if ("no" in r && l.official !== null) { if (l.why !== r.no) this.log(`ALARM market ${l.key}: ${r.no}`); this.served.delete(l.key); l.state = "wait"; l.why = r.no; continue; }
-      const at = Math.min(bank || Infinity, read.get(l.key)?.slot ?? Infinity); if (no !== null && (!l.no || l.no.why !== no || at <= l.no.bank)) { if (!l.no || l.no.why !== no) l.no = { why: no, bank: at }; if (l.state !== "served") l.why = no; continue; } // one answer can be wrong, or from before the launch
+      const at = Math.min(bank || Infinity, read.get(l.key)?.slot ?? Infinity); if (no !== null && at < l.launchSlot) continue; // a bank from before the launch says nothing about it
+      if (no !== null && (!l.no || l.no.why !== no || at <= l.no.bank)) { if (!l.no || l.no.why !== no) l.no = { why: no, bank: at }; if (l.state !== "served") l.why = no; continue; } // one answer can be wrong, or from before the launch
       if ("no" in r) { this.log(`not served: market ${l.key}: ${r.no}`); this.served.delete(l.key); l.state = "refused"; l.why = r.no; this.stats.refused++; continue; }
       if (l.state !== "served") this.log(`SERVING ${r.ok.name} ${l.key} (${r.ok.oracle}, ${l.official ? "manifest" : `launched in slot ${l.launchSlot} by ${l.creator!.toBase58()}`})`);
       l.state = "served"; l.why = ""; { const was = this.served.get(l.key)?.halted ?? false; if (was !== r.ok.halted) this.log(r.ok.halted ? `PAUSED ${r.ok.name}: the guardian stopped its relay; no price, no takeover and no liquidation there until he starts it again` : `the relay of ${r.ok.name} runs again`); } this.served.set(l.key, r.ok);
@@ -125,26 +126,44 @@ export class Registry {
     if (t - this.lastScanMs >= SCAN_MS) return true;
     return (this.grew && t - this.lastScanMs >= 1_000) || (this.short && t - this.lastScanMs >= Math.min(60_000, 3_000 * 2 ** Math.min(5, this.fails)));
   }
-  /** `rows` = all records of the launcher (null = the scan failed) */
+  /** `rows` = all records of the launcher (null = the scan failed). A closed market can be launched again at the same address: the Launcher keeps every record, so we go by the newest one (`marketId`, then `launchSlot`) regardless of the order the node returns them in (a market of the manifest takes a newer one only with the same relay). */
   scanResult(rows: readonly { pubkey: PublicKey; data: Buffer; owner?: PublicKey }[] | null): void {
     const t = this.now(); if (!rows) { this.fails++; this.stats.scanFails++; this.failMs = t; return; }
     this.lastScanMs = t; this.stats.scans++; const cfgs = new Set(this.pins.launcherCfgs.map((k) => k.toBase58())), n = new Map<string, number>(); this.stats.records = rows.length;
+    const newer = (a: { marketId: bigint; launchSlot: bigint }, b: { marketId: bigint; launchSlot: bigint }) => a.marketId > b.marketId || (a.marketId === b.marketId && a.launchSlot > b.launchSlot);
+    const best = new Map<string, { pubkey: PublicKey; r: ReturnType<typeof parseMarketRecord> }>();
     for (const row of rows) {
       let r: ReturnType<typeof parseMarketRecord>; try { r = parseMarketRecord(row.data); } catch { continue; }
       const cfg = r.cfg.toBase58(); if (!cfgs.has(cfg)) continue; n.set(cfg, (n.get(cfg) ?? 0) + 1);
-      const key = r.market.toBase58(), had = this.launches.get(key);
-      if (had) { if (!had.creator) { had.creator = r.creator; had.record = row.pubkey; had.under = r.cfg; } if (had.state === "refused" && had.why === GONE) { had.state = "wait"; had.sinceMs = t - WAIT_MS; had.atMs = -Infinity; } continue; } // (a market of the manifest that came from the launcher)
+      const key = r.market.toBase58(), prev = best.get(key);
+      if (!prev || newer(r, prev.r)) best.set(key, { pubkey: row.pubkey, r });
+    }
+    for (const [key, { pubkey, r }] of best) {
+      const had = this.launches.get(key);
+      if (had) {
+        if (had.official !== null) {
+          if (!had.creator || (r.adapterCfg.equals(had.cfg) && newer(r, had))) { had.creator = r.creator; had.record = pubkey; had.under = r.cfg; had.marketId = r.marketId; }
+          continue; // (a market of the manifest that came from the launcher)
+        }
+        if (newer(had, r)) continue; // an older record of an earlier life (e.g. from a scan that missed the newer one)
+        if (!newer(r, had)) {
+          if (had.state === "refused" && had.why === GONE) { had.state = "wait"; had.sinceMs = t - WAIT_MS; had.atMs = -Infinity; }
+          continue;
+        }
+        // a market closed and launched again at the same address: drop the earlier life and judge the newer record anew
+        this.served.delete(key);
+      }
       const bad = r.oracleClass !== ORACLE_CLASS.feedRelay ? `oracle class ${r.oracleClass}: only FeedRelay markets are served` : null;
       if (bad) { this.stats.refused++; this.log(`not served: market ${key}: ${bad}`); }
-      this.launches.set(key, { key, market: r.market, cfg: r.adapterCfg, creator: r.creator, record: row.pubkey, under: r.cfg, launchSlot: r.launchSlot, official: null, oracle: "relay", sinceMs: t, atMs: -Infinity, state: bad ? "refused" : "wait", why: bad ?? "" });
+      this.launches.set(key, { key, market: r.market, cfg: r.adapterCfg, creator: r.creator, record: pubkey, under: r.cfg, marketId: r.marketId, launchSlot: r.launchSlot, official: null, oracle: "relay", sinceMs: t, atMs: -Infinity, state: bad ? "refused" : "wait", why: bad ?? "" });
     }
     this.scanned = new Map(this.counts); this.short = [...this.counts].some(([k, c]) => c > BigInt(n.get(k) ?? 0)); this.fails = this.short ? this.fails + 1 : 0;
   }
   scanFilters() { return [{ dataSize: MARKET_RECORD_SIZE }]; }
 
   /** a market that is gone for good (closed, or resolved with nothing left) */
-  /** `ended` = the program itself has ended it; else a market of the manifest is looked at again */
-  drop(key: string, why: string, ended = false): void { const l = this.launches.get(key); if (l) { l.state = l.official !== null && !ended ? "wait" : "refused"; l.why = why; } this.served.delete(key); }
+  /** `ended` = the program itself has ended it; else a market of the manifest is looked at again. `bank`: the slot of the answer that said so; one from before the launch says nothing about it, and nothing is dropped */
+  drop(key: string, why: string, ended = false, bank?: number): boolean { const l = this.launches.get(key); if (l && bank !== undefined && bank < l.launchSlot) return false; if (l) { l.state = l.official !== null && !ended ? "wait" : "refused"; l.why = why; } this.served.delete(key); return true; }
 
   /** the served markets, at most `max`: ours first, whatever others launch, then those with real open interest, then those with a pool, then the newest. The rest is `cut`, an alarm; `over` names those of them with real positions first */
   pick(markets: ReadonlyMap<string, Market>, pooled: (k: string) => boolean = () => false, /** what the seats that we know hold there: a market that is cut is not read in every round, and somebody may have opened since */ seats: (k: string) => bigint = () => 0n): { list: Served[]; cut: number; over: Served[] } {
