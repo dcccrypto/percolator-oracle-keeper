@@ -94,8 +94,8 @@ async function look() {
   const now = await find(), text = JSON.stringify([...now.map((m) => m.row), ...[...before.values()].filter((r) => !now.some((m) => m.cfg.id === r.pool.cfg))]), added = now.filter((m) => !markets.has(m.cfg.id));
   if (added.length) await volumes.read(added.flatMap(poolsOf)); // before the first look at their depth: the room follows the least of an hour
   markets.clear(); for (const m of now) markets.set(m.cfg.id, m); for (const k of [...last.keys()]) if (!markets.has(k)) last.delete(k); prices?.set(cfgs());
+  ask(); // before the write: one that fails does not stop the question
   if (text !== was) { fs.writeFileSync(`${S.markets}.new`, text); fs.renameSync(`${S.markets}.new`, S.markets); was = text; log(`markets: ${now.length}`); }
-  ask();
 }
 function tick(id: string, r: Reading) {
   const m = markets.get(id), px = m && toUnits(r.px, m.unitExp), long = m && toUnits(r.long, m.unitExp), short = m && toUnits(r.short, m.unitExp); if (!m || !px || !long || !short) return;

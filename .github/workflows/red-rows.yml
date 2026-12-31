@@ -28,12 +28,12 @@ jobs:
             for side in without with; do
               if [ $side = without ]; then git checkout -q -f "$prev"; git checkout -q "$c" -- "$@"; else git checkout -q -f "$c"; fi
               echo "=================== $name $side ($(git rev-parse --short HEAD))"
-              if node --import tsx/esm --test --test-reporter=spec "$@"; then got=pass; else got=fail; fi
+              if node --import tsx/esm --test --test-reporter=spec --test-name-pattern="can not be written either" "$@"; then got=pass; else got=fail; fi
               git reset -q --hard
               echo "RESULT $name $side: $got"
               if [ $side = without ] && [ $got != fail ]; then bad=1; fi
               if [ $side = with ] && [ $got != pass ]; then bad=1; fi
             done
           }
-          stage C3 88e66596 32ae5814 $F/user-feeds.test.ts $F/misc.test.ts
+          stage C4 32ae5814 fe587800 src/lean-orders-feed.test.ts
           exit $bad
