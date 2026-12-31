@@ -332,3 +332,45 @@ test("a node that quotes the address it was asked at, with the key in it: no log
     const all = r.logs.join("\n") + fs.readFileSync(path.join(r.dir, "health.json"), "utf8"); assert.match(all, /stage=post/); assert.match(all, /stage=tick/); assert.ok(!all.includes(key), all);
   }
 });
+
+/* ---- a market that a running robot is given between two beats: a reading asks `waits` whether it is worth a beat of its own (lean-pushfeed-pusher.ts, `onReading`) ---- */
+/** M0 served since the start and read by one beat; M1 (and M2) come from then on. No market has a mean; every one has a single reading */
+async function running(o: Parameters<typeof rig>[0] = {}) {
+  const r = rig({ markets: 2, prices: pricesOf(() => undefined, () => ({ px: 7, at: r.now.ms - 500 })), ...o }), [a, ...later] = r.policies;
+  r.pusher.setPolicies([a!]); await r.pusher.init(); await r.pusher.tick(); r.now.ms += 2_000; r.conn.sent.length = 0;
+  r.pusher.setPolicies([a!, ...later]);
+  return { ...r, later };
+}
+test("a market that is newly served and never had a price is worth a beat of its own at its first reading", async () => {
+  const r = await running();
+  assert.equal(r.pusher.waits("M1"), true);
+  await r.pusher.tick();
+  assert.equal(entry(r.conn.sent[0]!).price, 7_000_000n); assert.equal(r.conn.sent.length, 1);
+  assert.equal(r.pusher.waits("M1"), false, "sent, not landed: no second one");
+});
+test("a newly served market that had a price before is read at once and still waits for the mean", async () => {
+  const r = await running({ feedOver: (i) => ({ aggCount: i ? 3n : 0n }) });
+  assert.equal(r.pusher.waits("M1"), true, "not read yet: nobody can say");
+  assert.equal((await r.pusher.tick()).skipped.M1, "no_price");
+  assert.equal(r.pusher.waits("M1"), false);
+});
+test("a newly served market that cannot be served is asked for once, not at every reading", async () => {
+  for (const feedOver of [(i: number) => ({ paused: i === 1 }), (i: number) => ({ v1: i === 1 })]) {
+    const r = await running({ feedOver }); assert.equal(r.pusher.waits("M1"), true); await r.pusher.tick(); assert.equal(r.pusher.waits("M1"), false);
+  }
+  const gone = await running(); gone.conn.accounts.delete(gone.later[0]!.policy.feed); await gone.pusher.tick(); assert.equal(gone.pusher.waits("M1"), false);
+});
+test("a beat that cannot read the chain leaves a newly served market to the next beat", async () => {
+  const r = await running(); const read = r.conn.getMultipleAccountsInfoAndContext.bind(r.conn);
+  r.conn.getMultipleAccountsInfoAndContext = async () => { throw new Error("rpc down"); }; await r.pusher.tick(); assert.equal(r.pusher.waits("M1"), false); assert.equal(r.conn.sent.length, 0);
+  r.conn.getMultipleAccountsInfoAndContext = read; r.now.ms += 10_000; await r.pusher.tick(); assert.ok(r.conn.sent.length > 0);
+});
+test("two newly served at once: the first reading's beat reads both, and the second asks for no beat", async () => {
+  const r = await running({ markets: 3 });
+  const one = r.pusher.waits("M1") ? r.pusher.tick() : undefined;
+  assert.ok(one); assert.equal(r.pusher.waits("M2"), false, "the beat under way reads it"); await one;
+  assert.equal(r.conn.sent.length, 1); assert.equal(r.pusher.health.markets.M1!.lastReason, "sent"); assert.equal(r.pusher.health.markets.M2!.lastReason, "sent");
+});
+test("a market that is taken away again before any beat waits for nothing", async () => {
+  const r = await running(); r.pusher.setPolicies([r.policies[0]!]); assert.equal(r.pusher.waits("M1"), false);
+});
