@@ -27,9 +27,9 @@
    "commit": "ef4e0e4f32843dd8f280752358174b3e861ecb70"
   },
   "companions/orders.ts": {
-   "tree": "percolator-lean rw/orders-c40 (#103)",
+   "tree": "percolator-lean rw/closing-day (#145)",
    "path": "companions/client",
-   "commit": "55cd7b59367c9a599815ea68803fa67d2d6fc117"
+   "commit": "403e8eafbf807a11d39250778f120b146aef32fd"
   },
   "companions/pushfeed.ts": {
    "tree": "percolator-lean rw/orders-c40 (#103)",
@@ -40,7 +40,7 @@
  "sha256": {
   "companions/feedrelay.ts": "2f86b6214a818c618fd8a28b75c711ebd62bc085773032bf85a92259c06873e2",
   "companions/launcher.ts": "a9bf643d6ac44e3cdb8772185df615b8a27392de5f172afe1527e14d3e34456e",
-  "companions/orders.ts": "ef576a217ded25679f68d428e86bb59783e9953f46bb872da4754a7d64855a24",
+  "companions/orders.ts": "fdbd7dbfd8400fb908306097a8b249e94f0b46b1e6135007e784afa0f369de7c",
   "companions/pushfeed.ts": "a7a8949975fad6c62de9da69f1aaec699e94ceae3fbdae2c7a94e59f49e69fa6",
   "companions/risk-exit.ts": "e3078c806b24cfc1b102c21a0e42f10ead2605bcdf98288fb1da93b3b5bafbb4",
   "companions/risk.ts": "4892266b918f5c5587906c62e1f8c15062c98d800dde19c3a32e80f675082e5d",
